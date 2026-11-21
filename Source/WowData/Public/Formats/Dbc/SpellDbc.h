@@ -71,6 +71,8 @@ struct FSpellDbcEntry
     uint32 DescriptionVariablesID=0;
     FString ToolTip;
     uint32 ManaCostPercentage;
+    uint32 StartRecoveryCategory;
+    uint32 StartRecoveryTime;
     uint32 SpellFamilyName;
     uint32 DmgClass;
     uint32 SchoolMask;
@@ -95,6 +97,8 @@ public:
     struct FRange { float Min[2] = {}, Max[2] = {}; uint32 Flags = 0; };
     bool LoadRanges(const FDbcParser& Parser);
     bool LoadRadii(const FDbcParser& Parser);
+    void LoadCategoryFlags(const FDbcParser& Parser);
+    uint32 GetCategoryFlags(uint32 Id) const { return CategoryFlags.FindRef(Id); }
     bool LoadTimes(const FDbcParser& Parser,bool CastTimes);
     bool LoadDescriptionVariables(const FDbcParser& Parser);
     float Duration(uint32 Id) const { const auto* Value=Durations.Find(Id); return Value?*Value:0; }
@@ -108,6 +112,7 @@ private:
     TArray<FSpellDbcEntry> Entries;
     TMap<uint32, int32> IdIndex;
     TMap<uint32, FRange> Ranges;
+    TMap<uint32, uint32> CategoryFlags;
     TMap<uint32,float> Radii;
     TMap<uint32,float> Durations,CastTimes;
     TMap<uint32,TMap<FString,FString>> DescriptionVariables;

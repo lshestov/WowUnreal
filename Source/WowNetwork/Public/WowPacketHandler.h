@@ -9,6 +9,8 @@
 #include "WowAchievementState.h"
 #include "WowSpellLaunch.h"
 
+struct FSpellDbcEntry;
+
 DECLARE_DELEGATE_OneParam(FOnWowCombatLog,const FWowCombatEntry&);
 DECLARE_DELEGATE_RetVal_OneParam(uint32,FOnWowCombatFlags,uint64);
 DECLARE_DELEGATE_FiveParams(FOnWowCastResult,uint64,uint32,uint8,bool,uint8);
@@ -290,11 +292,6 @@ public:
     /** Action bar data (144 slots, first 12 are main action bar) */
     TArray<uint32> ActionButtons;
 
-    /** Spell cooldowns (SpellId -> expiry time as FPlatformTime::Seconds()) */
-    TMap<uint32, double> SpellCooldowns;
-    struct FCooldownInfo { double Start=0; float Duration=0; };
-    TMap<uint32,FCooldownInfo> SpellCooldownInfo;
-
     /** Player name cache */
     TMap<uint64, FString> PlayerNameCache;
 
@@ -355,7 +352,6 @@ public:
 
     /** Guild information */
     FString GuildName;
-    FString GuildMotd;
     FString GuildInfoText;
     TArray<FWowGuildRankAccess> GuildRankAccess;
     bool GuildCanRepair=false,GuildRepairRequested=false;
@@ -517,10 +513,42 @@ public:
     /** Get remaining cooldown time in seconds */
     float GetSpellCooldownRemaining(uint32 SpellId) const;
 
+    struct FCooldownInfo
+    {
+        double Start = 0.0;
+        double Duration = 0.0;
+        bool bServerAuthoritative = false;
+        double End() const { return Start + Duration; }
+    };
+
+    /** The active spell timer in the same clock as Lua GetTime(). */
+    const FCooldownInfo* GetActiveSpellCooldown(uint32 SpellId, bool bIncludeShared = true) const;
+    void ResetSpellCooldowns();
+    void TrackLocalSpellCooldownRequest(uint8 Counter, uint32 SpellId);
+
     /** Fired for every processed SMSG opcode — wire to EventSystem for UI events */
     FOnOpcodeReceived OnOpcodeReceived;
 
 private:
+    struct FLocalSpellCooldownRequest
+    {
+        uint32 SpellId;
+        double SentAt;
+    };
+    struct FGlobalSpellCooldown
+    {
+        FCooldownInfo Timer;
+        uint32 SpellId = 0;
+        TOptional<uint8> RequestCounter;
+    };
+    static constexpr uint32 PlayerGlobalCooldownCategory = 133;
+    TMap<uint8, FLocalSpellCooldownRequest> PendingLocalSpellCooldowns;
+    TMap<uint32, FCooldownInfo> SpellCooldowns;
+    TMap<uint32, TMap<uint32, FCooldownInfo>> CategoryCooldowns;
+    TOptional<FGlobalSpellCooldown> GlobalSpellCooldown;
+    bool StartGlobalSpellCooldown(const FSpellDbcEntry& Spell, double Start, TOptional<uint8> RequestCounter);
+    void NotifySpellCooldownChanged(uint32 SpellId);
+    void StartLocalCastCooldown(const FWowSpellLaunch& Launch, const FSpellDbcEntry* Spell);
     void RegisterLfgHandlers();
     void HandleLfgPlayerInfo(FPacketReader& R);
     void HandleLfgPartyInfo(FPacketReader& R);
@@ -601,6 +629,7 @@ private:
     void HandleSpellGo(FPacketReader& R);
     void HandleSpellFailure(FPacketReader& R);
     void HandleSpellCooldown(FPacketReader& R);
+    void HandleClearSpellCooldown(FPacketReader& R);
     void HandleAttackerStateUpdate(FPacketReader& R);
     void HandleSpellDamageLog(FPacketReader& R);
     void HandleSpellHealLog(FPacketReader& R);

@@ -51,6 +51,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_SPELL_GO,                 &FWowPacketHandler::HandleSpellGo);
     Handlers.Add(WowOpcode::SMSG_SPELL_FAILURE,            &FWowPacketHandler::HandleSpellFailure);
     Handlers.Add(WowOpcode::SMSG_SPELL_COOLDOWN,           &FWowPacketHandler::HandleSpellCooldown);
+    Handlers.Add(WowOpcode::SMSG_CLEAR_COOLDOWN,           &FWowPacketHandler::HandleClearSpellCooldown);
     Handlers.Add(WowOpcode::SMSG_ATTACKERSTATEUPDATE,      &FWowPacketHandler::HandleAttackerStateUpdate);
     Handlers.Add(0x0250,&FWowPacketHandler::HandleSpellDamageLog);
     Handlers.Add(0x0150,&FWowPacketHandler::HandleSpellHealLog);
@@ -264,7 +265,7 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
         FPacketReader R(Data); if(R.CanRead(9)) { R.ReadFloat(); R.ReadU8(); const uint32 Count=R.ReadU32(); if(Count<=128 && R.CanRead(Count*8)) for(uint32 N=0;N<Count;++N) { const uint32 I=R.ReadU32(); const int32 Standing=int32(R.ReadU32()); if(Reputations.IsValidIndex(I)) Reputations[I].Standing=Standing; } }
     }
     if(Opcode==0x03F0 || Opcode==0x03F1 || Opcode==0x03F2) {FPacketReader Users(Data); HandleChannelUserList(Users,Opcode==0x03F1);}
-    if(Opcode==0x0032 || Opcode==0x0130 || Opcode==0x0139 || Opcode==0x013A || Opcode==0x014F || Opcode==0x0151 || Opcode==0x01D7 || Opcode==0x01E2 || Opcode==0x01F5 || Opcode==0x024B || Opcode==0x024C || Opcode==0x024E || Opcode==0x024F || Opcode==0x0260 || Opcode==0x0262 || Opcode==0x0263 || Opcode==0x027B || Opcode==0x032F || Opcode==0x0333)
+    if(Opcode==0x0032 || Opcode==WowOpcode::SMSG_CAST_FAILED || Opcode==0x0139 || Opcode==0x013A || Opcode==0x014F || Opcode==0x0151 || Opcode==0x01D7 || Opcode==0x01E2 || Opcode==0x01F5 || Opcode==0x024B || Opcode==0x024C || Opcode==0x024E || Opcode==0x024F || Opcode==0x0260 || Opcode==0x0262 || Opcode==0x0263 || Opcode==0x027B || Opcode==0x032F || Opcode==0x0333)
     {FPacketReader Combat(Data); HandleCombatPacket(Opcode,Combat); return;}
     HandlerFunc* Found = Handlers.Find(Opcode);
     if(Opcode==0x01BA && Data.Num()>=4) { FPacketReader BankResult(Data); OnBankSlotResult.Broadcast(BankResult.ReadU32()); }
@@ -925,11 +926,13 @@ void FWowPacketHandler::ParseMessageChat(FPacketReader& R,bool Gm)
 
 void FWowPacketHandler::HandleInitialSpells(FPacketReader& R)
 {
+    if (!R.CanRead(3)) return;
     R.ReadU8(); // talent spec
     uint16 SpellCount = R.ReadU16();
+    if (!R.CanRead(SpellCount * 6 + 2)) return;
 
     KnownSpells.Empty(SpellCount);
-    SpellCooldowns.Reset(); SpellCooldownInfo.Reset();
+    ResetSpellCooldowns();
     for (int32 i = 0; i < SpellCount; ++i)
     {
         uint32 SpellId = R.ReadU32();
@@ -938,22 +941,32 @@ void FWowPacketHandler::HandleInitialSpells(FPacketReader& R)
     }
 
     uint16 CooldownCount = R.ReadU16();
-    for (int32 i = 0; i < CooldownCount; ++i)
+    const double Now = FPlatformTime::Seconds();
+    TSet<uint32> UpdatedSpells;
+    for (int32 i = 0; i < CooldownCount && R.CanRead(16); ++i)
     {
-        uint32 SpellId = R.ReadU32();
-        R.ReadU16(); // item ID
-        R.ReadU16(); // spell category
+        const uint32 SpellId = R.ReadU32();
+        const uint16 ItemId = R.ReadU16();
+        const uint16 Category = R.ReadU16();
         uint32 CooldownMs = R.ReadU32();
-        CooldownMs=FMath::Max(CooldownMs,R.ReadU32()); // category cooldown
-
-        if (CooldownMs > 0)
+        const uint32 CategoryMs = R.ReadU32();
+        if (Category && !ItemId && CategoryMs && CategoryMs < 0x80000000u)
         {
-            double ExpiryTime = FPlatformTime::Seconds() + CooldownMs / 1000.0;
-            SpellCooldowns.Add(SpellId, ExpiryTime);
-            SpellCooldownInfo.Add(SpellId,{ExpiryTime-CooldownMs/1000.0,CooldownMs/1000.f});
-            OnSpellCooldown.Broadcast(SpellId, CooldownMs / 1000.0f);
+            CategoryCooldowns.FindOrAdd(Category).Add(SpellId, {Now, CategoryMs / 1000.0, true});
+            UpdatedSpells.Add(SpellId);
+        }
+        else
+        {
+            // Keep the existing per-spell representation for item and on-hold entries.
+            CooldownMs = FMath::Max(CooldownMs, CategoryMs);
+        }
+        if (CooldownMs)
+        {
+            SpellCooldowns.Add(SpellId, {Now, CooldownMs / 1000.0, true});
+            UpdatedSpells.Add(SpellId);
         }
     }
+    for (uint32 SpellId : UpdatedSpells) NotifySpellCooldownChanged(SpellId);
 
     UE_LOG(LogWowPacket, Log, TEXT("INITIAL_SPELLS: %d spells stored, %d cooldowns"), SpellCount, CooldownCount);
 
@@ -1022,42 +1035,81 @@ void FWowPacketHandler::HandleTimeSyncReq(FPacketReader& R)
 // ── SMSG_SPELL_COOLDOWN ──────────────────────────────────────────────────
 // SMSG_SPELL_COOLDOWN format (3.3.5a):
 // - uint64 CasterGuid
-// - uint8 Flags (1 = ON_LOGIN)
+// - uint8 Flags (0x1 includes global cooldown, 0x2 includes event-started cooldowns)
 // - Then repeated until end of packet:
 //   - uint32 SpellId
 //   - uint32 CooldownMs
 
 void FWowPacketHandler::HandleSpellCooldown(FPacketReader& R)
 {
-    if (!R.CanRead(9)) // minimum: guid (8) + flags (1)
-    {
-        UE_LOG(LogWowPacket, Warning, TEXT("SPELL_COOLDOWN: packet too short"));
-        return;
-    }
+    constexpr int32 HeaderBytes = 9;
+    constexpr int32 EntryBytes = 8;
+    if (!R.CanRead(HeaderBytes) || (R.Remaining() - HeaderBytes) % EntryBytes != 0) return;
 
-    uint64 CasterGuid = R.ReadU64();
-    uint8 Flags = R.ReadU8();
-    if(EntityManager.LocalPlayerGuid && CasterGuid!=EntityManager.LocalPlayerGuid) return;
+    const uint64 CasterGuid = R.ReadU64();
+    const uint8 Flags = R.ReadU8();
+    if (!CasterGuid || CasterGuid != EntityManager.LocalPlayerGuid) return;
 
-    int32 CooldownsProcessed = 0;
-    while (R.CanRead(8)) // spell id (4) + cooldown ms (4)
+    const double Now = FPlatformTime::Seconds();
+    TSet<uint32> UpdatedSpells;
+    while (R.CanRead(EntryBytes))
     {
-        uint32 SpellId = R.ReadU32();
+        const uint32 SpellId = R.ReadU32();
         uint32 CooldownMs = R.ReadU32();
+        if (!SpellId) continue;
 
-        if (CooldownMs > 0)
+        const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId);
+        if (!CooldownMs && Spell)
         {
-            double ExpiryTime = FPlatformTime::Seconds() + CooldownMs / 1000.0;
-            SpellCooldowns.Add(SpellId, ExpiryTime);
-            SpellCooldownInfo.Add(SpellId,{ExpiryTime-CooldownMs/1000.0,CooldownMs/1000.f});
-            OnSpellCooldown.Broadcast(SpellId, CooldownMs / 1000.0f);
-            CooldownsProcessed++;
+            // A zero wire duration requests the unmodified individual/category timers from Spell.dbc.
+            CooldownMs = Spell->RecoveryTime;
+            constexpr uint32 CooldownOnEvent = 0x02000000;
+            constexpr uint32 CategoryStartsOnEvent = 0x04;
+            const uint32 CategoryFlags = FDbcStore::Get().Spells().GetCategoryFlags(Spell->Category);
+            if ((Spell->Attributes & CooldownOnEvent) || (CategoryFlags & CategoryStartsOnEvent))
+                CooldownMs = FMath::Max(CooldownMs, Spell->CategoryRecoveryTime);
+            else if (Spell->Category && Spell->CategoryRecoveryTime)
+            {
+                CategoryCooldowns.FindOrAdd(Spell->Category).Add(SpellId, {Now, Spell->CategoryRecoveryTime / 1000.0, true});
+                UpdatedSpells.Add(SpellId);
+            }
         }
-        else { SpellCooldowns.Remove(SpellId); SpellCooldownInfo.Remove(SpellId); }
+        if (CooldownMs)
+        {
+            SpellCooldowns.Add(SpellId, {Now, CooldownMs / 1000.0, true});
+            UpdatedSpells.Add(SpellId);
+        }
+        if ((Flags & 0x1) && Spell && StartGlobalSpellCooldown(*Spell, Now, {})) UpdatedSpells.Add(SpellId);
     }
 
+    // FrameXML queries the current state when it receives the cooldown events.
+    for (uint32 SpellId : UpdatedSpells) NotifySpellCooldownChanged(SpellId);
     UE_LOG(LogWowPacket, Log, TEXT("SPELL_COOLDOWN: caster=%llu flags=%u processed=%d cooldowns"),
-        CasterGuid, Flags, CooldownsProcessed);
+        CasterGuid, Flags, UpdatedSpells.Num());
+}
+
+void FWowPacketHandler::HandleClearSpellCooldown(FPacketReader& R)
+{
+    if (R.Remaining() != 12) return;
+    const uint32 SpellId = R.ReadU32();
+    const uint64 CasterGuid = R.ReadU64();
+    if (!SpellId || !CasterGuid || CasterGuid != EntityManager.LocalPlayerGuid) return;
+
+    const auto* Previous = SpellCooldowns.Find(SpellId);
+    bool bHadTimer = Previous && Previous->Duration > 0.0;
+    // Preserve the server's clear for a local cast still awaiting its launch packet.
+    SpellCooldowns.Add(SpellId, {FPlatformTime::Seconds(), 0.0, true});
+    for (auto It = CategoryCooldowns.CreateIterator(); It; ++It)
+    {
+        bHadTimer |= It.Value().Remove(SpellId) != 0;
+        if (It.Value().IsEmpty()) It.RemoveCurrent();
+    }
+    if (GlobalSpellCooldown.IsSet() && GlobalSpellCooldown->SpellId == SpellId)
+    {
+        GlobalSpellCooldown.Reset();
+        bHadTimer = true;
+    }
+    if (bHadTimer) NotifySpellCooldownChanged(SpellId);
 }
 
 // ── SMSG_ATTACKERSTATEUPDATE ────────────────────────────────────────────
@@ -2130,22 +2182,83 @@ void FWowPacketHandler::HandleCreatureQueryResponse(FPacketReader& R)
 
 // ── Cooldown Helper Methods ──────────────────────────────────────────────────
 
+void FWowPacketHandler::ResetSpellCooldowns()
+{
+    PendingLocalSpellCooldowns.Reset();
+    SpellCooldowns.Reset();
+    CategoryCooldowns.Reset();
+    GlobalSpellCooldown.Reset();
+}
+
+bool FWowPacketHandler::StartGlobalSpellCooldown(const FSpellDbcEntry& Spell, double Start, TOptional<uint8> RequestCounter)
+{
+    if (Spell.StartRecoveryCategory != PlayerGlobalCooldownCategory || !Spell.StartRecoveryTime) return false;
+    const double Now = FPlatformTime::Seconds();
+    if (RequestCounter.IsSet())
+    {
+        if (GlobalSpellCooldown.IsSet() && GlobalSpellCooldown->Timer.End() > Now)
+            return false; // A second request does not replace an already running timer.
+        const auto* Previous = SpellCooldowns.Find(Spell.ID);
+        if (Previous && Previous->bServerAuthoritative && Previous->Duration == 0.0 && Previous->Start >= Start)
+            return false;
+    }
+
+    int32 Milliseconds = static_cast<int32>(Spell.StartRecoveryTime);
+    constexpr uint32 AbilityOrRanged = 0x00000012;
+    if (Milliseconds == 1500 && Spell.DmgClass != 2 && Spell.DmgClass != 3 && !(Spell.Attributes & AbilityOrRanged))
+    {
+        const auto* Player = EntityManager.GetLocalPlayer();
+        const float CastSpeed = Player ? Player->GetFieldFloat(UnitField::MOD_CAST_SPEED) : 1.0f;
+        if (FMath::IsFinite(CastSpeed) && CastSpeed > 0.0f)
+            Milliseconds = FMath::FloorToInt(FMath::Clamp(1500.0 * CastSpeed, 1000.0, 1500.0));
+    }
+
+    const FCooldownInfo Timer{Start, Milliseconds / 1000.0, !RequestCounter.IsSet()};
+    if (Timer.End() <= Now) return false;
+    if (GlobalSpellCooldown.IsSet() && GlobalSpellCooldown->Timer.Start == Start && GlobalSpellCooldown->Timer.End() >= Timer.End())
+        return false;
+
+    GlobalSpellCooldown.Emplace(FGlobalSpellCooldown{Timer, Spell.ID, RequestCounter});
+    return true;
+}
+
+void FWowPacketHandler::NotifySpellCooldownChanged(uint32 SpellId)
+{
+    const auto* Cooldown = GetActiveSpellCooldown(SpellId);
+    OnSpellCooldown.Broadcast(SpellId, Cooldown ? static_cast<float>(Cooldown->Duration) : 0.0f);
+}
+
 bool FWowPacketHandler::IsSpellOnCooldown(uint32 SpellId) const
 {
-    const double* ExpiryTime = SpellCooldowns.Find(SpellId);
-    return ExpiryTime && FPlatformTime::Seconds() < *ExpiryTime;
+    return GetActiveSpellCooldown(SpellId) != nullptr;
 }
 
 float FWowPacketHandler::GetSpellCooldownRemaining(uint32 SpellId) const
 {
-    const double* ExpiryTime = SpellCooldowns.Find(SpellId);
-    if (!ExpiryTime)
-    {
-        return 0.0f;
-    }
+    const auto* Cooldown = GetActiveSpellCooldown(SpellId);
+    return Cooldown ? static_cast<float>(FMath::Max(0.0, Cooldown->End() - FPlatformTime::Seconds())) : 0.0f;
+}
 
-    double Remaining = *ExpiryTime - FPlatformTime::Seconds();
-    return FMath::Max(0.0f, static_cast<float>(Remaining));
+const FWowPacketHandler::FCooldownInfo* FWowPacketHandler::GetActiveSpellCooldown(uint32 SpellId, bool bIncludeShared) const
+{
+    const FCooldownInfo* Active = nullptr;
+    double Latest = FPlatformTime::Seconds();
+    const auto Consider = [&](const FCooldownInfo& Timer)
+    {
+        if (Timer.End() <= Latest) return;
+        Active = &Timer;
+        Latest = Timer.End();
+    };
+    if (const auto* Individual = SpellCooldowns.Find(SpellId)) Consider(*Individual);
+    if (!bIncludeShared) return Active;
+    if (const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId))
+    {
+        if (const auto* Category = CategoryCooldowns.Find(Spell->Category))
+            for (const auto& Entry : *Category) Consider(Entry.Value);
+        if (Spell->StartRecoveryCategory == PlayerGlobalCooldownCategory && GlobalSpellCooldown.IsSet())
+            Consider(GlobalSpellCooldown->Timer);
+    }
+    return Active;
 }
 
 // ── Emote Handlers ───────────────────────────────────────────────────────

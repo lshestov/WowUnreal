@@ -2821,8 +2821,8 @@ static int LF_GetHorizontalScroll(lua_State* L)
 static int LF_SetCooldown(lua_State* L)
 {
 	luaL_checktype(L, 1, LUA_TTABLE);
-	float StartTime = static_cast<float>(luaL_checknumber(L, 2));
-	float Duration = static_cast<float>(luaL_checknumber(L, 3));
+	const double StartTime = luaL_checknumber(L, 2);
+	const double Duration = luaL_checknumber(L, 3);
 
 	// Store in Lua table
 	lua_pushnumber(L, StartTime);
@@ -2835,7 +2835,7 @@ static int LF_SetCooldown(lua_State* L)
 	if (Ctx && Ctx->FrameManager)
 	{
 		int64 Handle = GetFrameHandle(L);
-		Ctx->FrameManager->SetCooldown(Handle, static_cast<double>(StartTime), Duration);
+		Ctx->FrameManager->SetCooldown(Handle, StartTime, Duration);
 	}
 
 	return 0;

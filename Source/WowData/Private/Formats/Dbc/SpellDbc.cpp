@@ -221,6 +221,14 @@ bool FSpellDbc::LoadRanges(const FDbcParser& Parser)
 
 DEFINE_LOG_CATEGORY_STATIC(LogSpellDbc, Log, All);
 
+void FSpellDbc::LoadCategoryFlags(const FDbcParser& Parser)
+{
+    CategoryFlags.Reset();
+    if (Parser.GetFieldCount() < 2) return;
+    for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        CategoryFlags.Add(Parser.GetUInt(Row, 0), Parser.GetUInt(Row, 1));
+}
+
 bool FSpellDbc::Load(const FDbcParser& Parser)
 {
     if (!Parser.IsValid())
@@ -311,6 +319,8 @@ bool FSpellDbc::Load(const FDbcParser& Parser)
         if(Parser.GetFieldCount()>232) E.DescriptionVariablesID=Parser.GetUInt(i,232);
         E.ToolTip = Parser.GetString(i, 187);
         E.ManaCostPercentage = Parser.GetUInt(i, 204);
+        E.StartRecoveryCategory = Parser.GetUInt(i, 205);
+        E.StartRecoveryTime = Parser.GetUInt(i, 206);
         E.SpellFamilyName = Parser.GetUInt(i, 208);
         E.DmgClass = Parser.GetUInt(i, 213);
         E.SchoolMask = Parser.GetUInt(i, 225);

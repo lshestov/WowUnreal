@@ -121,11 +121,11 @@ int SpellTexture(lua_State* L)
     if(Icon) lua_pushstring(L,TCHAR_TO_UTF8(*Icon->TexturePath)); else lua_pushnil(L); return 1;
 }
 }
-int WowLuaApi::PushSpellCooldown(lua_State* L,uint32 SpellId)
+int WowLuaApi::PushSpellCooldown(lua_State* L, uint32 SpellId, bool bIncludeShared)
 {
-    const auto* C=GetContext(L); const auto* Info=C && C->ConnectionManager?C->ConnectionManager->PacketHandler.SpellCooldownInfo.Find(SpellId):nullptr;
-    const bool Active=Info && Info->Start+Info->Duration>FPlatformTime::Seconds();
-    lua_pushnumber(L,Active?Info->Start:0); lua_pushnumber(L,Active?Info->Duration:0); lua_pushinteger(L,1); return 3;
+    const auto* C=GetContext(L);
+    const auto* Info=C && C->ConnectionManager?C->ConnectionManager->PacketHandler.GetActiveSpellCooldown(SpellId, bIncludeShared):nullptr;
+    lua_pushnumber(L,Info?Info->Start:0); lua_pushnumber(L,Info?Info->Duration:0); lua_pushinteger(L,1); return 3;
 }
 int WowLuaApi::SetSpellTooltip(lua_State* L)
 {
@@ -196,7 +196,11 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         lua_pushboolean(S,Context && Context->ConnectionManager && Context->ConnectionManager->PacketHandler.IsLocalCurrentSpell(Spell));
         return 1;
     });
-    RegisterSpell(L,"GetSpellCooldown",[](lua_State* S)->int { return PushSpellCooldown(S,Resolve(S)); });
+    RegisterSpell(L, "GetSpellCooldown", [](lua_State* S) -> int
+    {
+        const bool bPetBook = lua_isstring(S, 2) && FCStringAnsi::Strcmp(lua_tostring(S, 2), "pet") == 0;
+        return PushSpellCooldown(S, Resolve(S), !bPetBook);
+    });
     RegisterSpell(L,"GetSpellAutocast",[](lua_State* S)->int {
         auto* C=GetContext(S); const uint32 Id=Resolve(S); bool Allowed=false,Enabled=false;
         if(C && C->ConnectionManager) for(const auto& Slot:C->ConnectionManager->PacketHandler.PetActionBar.ActionSlots)
@@ -240,7 +244,7 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         if(P) for(int32 I=0;I<List.Num();++I) { const auto* Spell=FDbcStore::Get().Spells().GetById(List[I]); for(int32 E=0;E<3;++E) if(Spell->EffectApplyAuraName[E]==36 && Spell->EffectMiscValue[E]==P->GetFieldByte(UnitField::BYTES_2,3)) Active=I+1; }
         lua_pushinteger(S,Active); return 1;
     });
-    RegisterSpell(L,"GetShapeshiftFormCooldown",[](lua_State* S)->int { return PushSpellCooldown(S,Form(S)); });
+    RegisterSpell(L,"GetShapeshiftFormCooldown",[](lua_State* S)->int { return PushSpellCooldown(S,Form(S),true); });
     RegisterSpell(L,"CastShapeshiftForm",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Id=Form(S); if(C && C->ConnectionManager && Id) C->ConnectionManager->SendCastSpell(Id,C->EntityManager->LocalPlayerGuid); return 0; });
 }
 void WowLuaApi::NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Kind,bool HasRequest,uint8 Counter)
@@ -260,6 +264,6 @@ void WowLuaApi::NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Ki
 void WowLuaApi::RegisterSpellApi(lua_State*) {}
 int WowLuaApi::SetSpellTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetAuraTooltip(lua_State*,const char*) { return 0; }
-int WowLuaApi::PushSpellCooldown(lua_State*,uint32) { return 0; }
+int WowLuaApi::PushSpellCooldown(lua_State*, uint32, bool) { return 0; }
 void WowLuaApi::NotifyCastState(lua_State*,uint64,uint32,uint8,bool,uint8) {}
 #endif

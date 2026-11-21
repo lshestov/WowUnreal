@@ -130,7 +130,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
             PacketHandler.LocalAutoRepeatSpell=0; PacketHandler.LocalMeleeAttacking=false;
             PacketHandler.SetLocalQueuedMeleeSpell(0);
             PacketHandler.KnownSpells.Reset(); PacketHandler.ActionButtons.Reset(); PacketHandler.QuestLog.Reset(); PacketHandler.ResetTalentState(); PacketHandler.Reputations.Reset(); PacketHandler.ForcedReactions.Reset();
-            PacketHandler.SpellCooldowns.Reset(); PacketHandler.SpellCooldownInfo.Reset(); PacketHandler.CombatHistory.Reset(); PacketHandler.Casts.Reset(); PacketHandler.RecentSpellLaunches.Reset(); PendingGroundSpell=0; PacketHandler.CastFailures.Reset(); PacketHandler.LocalCastRequests.Reset(); PacketHandler.HasPendingAttackCast=false;
+            PacketHandler.ResetSpellCooldowns(); PacketHandler.CombatHistory.Reset(); PacketHandler.Casts.Reset(); PacketHandler.RecentSpellLaunches.Reset(); PendingGroundSpell=0; PacketHandler.CastFailures.Reset(); PacketHandler.LocalCastRequests.Reset(); PacketHandler.HasPendingAttackCast=false;
             PacketHandler.ResetGroupState(); PacketHandler.PetActionBar=FWowPetActionBarState(); PacketHandler.ResetChannels();
             PacketHandler.ResetMapState();
             PacketHandler.ResetGossipState();
@@ -403,6 +403,7 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
 
     PacketHandler.CastFailures.Remove(PacketHandler.EntityManager.LocalPlayerGuid); PacketHandler.LocalCastRequests.Add(CastCounter,Spell); OnLocalCastSent.ExecuteIfBound(Spell,CastCounter);
     WorldSocket->SendPacket(WowOpcode::CMSG_CAST_SPELL, Data);
+    PacketHandler.TrackLocalSpellCooldownRequest(CastCounter, Spell);
     UE_LOG(LogWowNet, Log, TEXT("Cast spell %d on target %lld"), SpellId, ResolvedTargetGuid);
 }
 
@@ -414,7 +415,9 @@ bool UWowConnectionManager::PlaceGroundSpell(const FVector& Position)
     const auto Append=[&](auto V){Data.Append(reinterpret_cast<const uint8*>(&V),sizeof(V));};
     Append(Spell); Data.Add(0); Append(uint32(0x40)); Data.Add(0); Append(float(Position.X)); Append(float(Position.Y)); Append(float(Position.Z));
     CancelGroundSpell(); PacketHandler.CastFailures.Remove(Player->Guid); PacketHandler.LocalCastRequests.Add(Counter,Spell); OnLocalCastSent.ExecuteIfBound(Spell,Counter);
-    WorldSocket->SendPacket(WowOpcode::CMSG_CAST_SPELL,Data); return true;
+    WorldSocket->SendPacket(WowOpcode::CMSG_CAST_SPELL,Data);
+    PacketHandler.TrackLocalSpellCooldownRequest(Counter, Spell);
+    return true;
 }
 
 void UWowConnectionManager::SendSetActionButton(int32 SlotIndex, uint32 ActionId, uint8 ActionType)
@@ -1571,6 +1574,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 
 void UWowConnectionManager::Disconnect()
 {
+    PacketHandler.ResetSpellCooldowns();
     bCharacterCreatePending=false;
     PacketHandler.ResetRealmClock();
     CancelGlyphUse();

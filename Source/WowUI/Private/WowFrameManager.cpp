@@ -2,6 +2,7 @@
 #include "WowConnectionManager.h"
 #include "WowTextBlock.h"
 #include "WowBackdropWidget.h"
+#include "WowCooldownSwipe.h"
 #include "WowEventSystem.h"
 #include "WowFontManager.h"
 #include "Components/CanvasPanel.h"
@@ -11,6 +12,7 @@
 #include "Components/ProgressBar.h"
 #include "Components/Slider.h"
 #include "Components/Image.h"
+#include "Components/NativeWidgetHost.h"
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
 #include "Slate/SlateBrushAsset.h"
@@ -1976,101 +1978,49 @@ void FWowFrameManager::SyncChildVisibility()
     for(const auto& Pair:Frames) UpdateFrameVisibility(Pair.Key);
 }
 
-void FWowFrameManager::SetCooldown(int64 Handle, double StartTime, float Duration)
+void FWowFrameManager::SetCooldown(int64 Handle, double StartTime, double Duration)
 {
-	if (Duration <= 0.0f)
+	auto* Overlay = CooldownOverlayWidgets.FindRef(Handle).Get();
+	const double EndTime = StartTime + Duration;
+	if (!FMath::IsFinite(EndTime) || Duration <= 0.0 || EndTime <= FPlatformTime::Seconds())
 	{
-		// Clear cooldown
-		CooldownStates.Remove(Handle);
-		if (TWeakObjectPtr<UImage>* OverlayPtr = CooldownOverlayWidgets.Find(Handle))
-		{
-			if (OverlayPtr->IsValid())
-			{
-				(*OverlayPtr)->SetVisibility(ESlateVisibility::Collapsed);
-			}
-		}
+		CooldownEnds.Remove(Handle);
+		if (Overlay) Overlay->SetVisibility(ESlateVisibility::Collapsed);
 		return;
 	}
 
-	FCooldownState& State = CooldownStates.FindOrAdd(Handle);
-	State.StartTime = StartTime;
-	State.Duration = Duration;
-
-	// Create overlay if needed
-	if (!CooldownOverlayWidgets.Contains(Handle))
+	if (!Overlay)
 	{
-		const FFrameEntry* Entry = Frames.Find(Handle);
-		if (Entry && Entry->Widget.IsValid())
-		{
-			UCanvasPanel* Container = Cast<UCanvasPanel>(Entry->Widget.Get());
-			if (Container)
-			{
-				UImage* Overlay = NewObject<UImage>(Container);
-				FSlateBrush DarkBrush;
-				if(auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_WowUiCooldown.M_WowUiCooldown")))
-					DarkBrush.SetResourceObject(UMaterialInstanceDynamic::Create(Base,Overlay));
-				DarkBrush.DrawAs=ESlateBrushDrawType::Image;
-				DarkBrush.TintColor = FLinearColor::White;
-				Overlay->SetBrush(DarkBrush);
-				Overlay->SetColorAndOpacity(FLinearColor::White);
-				UCanvasPanelSlot* Slot = Container->AddChildToCanvas(Overlay);
-				if (Slot)
-				{
-					// Fill parent
-					Slot->SetAnchors(FAnchors(0, 0, 1, 1));
-					Slot->SetOffsets(FMargin(0));
-				}
-				CooldownOverlayWidgets.Add(Handle, Overlay);
-			}
-		}
+		auto* Container = Cast<UCanvasPanel>(GetWidgetForHandle(Handle));
+		if (!Container) return;
+		Overlay = NewObject<UNativeWidgetHost>(Container);
+		Overlay->SetContent(SNew(SWowCooldownSwipe));
+		auto* Slot = Container->AddChildToCanvas(Overlay);
+		Slot->SetAnchors(FAnchors(0, 0, 1, 1));
+		Slot->SetOffsets(FMargin(0));
+		CooldownOverlayWidgets.Add(Handle, Overlay);
 	}
 
-	// Show overlay
-	if (TWeakObjectPtr<UImage>* OverlayPtr = CooldownOverlayWidgets.Find(Handle))
+	auto Swipe = StaticCastSharedPtr<SWowCooldownSwipe>(Overlay->GetContent());
+	if (!Swipe)
 	{
-		if (OverlayPtr->IsValid())
-		{
-			(*OverlayPtr)->SetVisibility(ESlateVisibility::HitTestInvisible);
-		}
+		Swipe = SNew(SWowCooldownSwipe);
+		Overlay->SetContent(Swipe.ToSharedRef());
 	}
+	Swipe->SetInterval(StartTime, Duration);
+	Overlay->SetVisibility(ESlateVisibility::HitTestInvisible);
+	CooldownEnds.Add(Handle, EndTime);
 }
 
 void FWowFrameManager::TickCooldowns()
 {
 	const double Now = FPlatformTime::Seconds();
-	TArray<int64> Expired;
-
-	for (auto& [Handle, State] : CooldownStates)
+	for (auto It = CooldownEnds.CreateIterator(); It; ++It)
 	{
-		double Elapsed = Now - State.StartTime;
-		if (Elapsed >= State.Duration)
-		{
-			// Cooldown expired — hide overlay
-			Expired.Add(Handle);
-			if (TWeakObjectPtr<UImage>* OverlayPtr = CooldownOverlayWidgets.Find(Handle))
-			{
-				if (OverlayPtr->IsValid())
-				{
-					(*OverlayPtr)->SetVisibility(ESlateVisibility::Collapsed);
-				}
-			}
-		}
-		else
-		{
-			const float Progress=FMath::Clamp(float(Elapsed/State.Duration),0.f,1.f);
-			if (TWeakObjectPtr<UImage>* OverlayPtr = CooldownOverlayWidgets.Find(Handle))
-			{
-				if (OverlayPtr->IsValid())
-				{
-					if(auto* Material=Cast<UMaterialInstanceDynamic>((*OverlayPtr)->GetBrush().GetResourceObject())) Material->SetScalarParameterValue(TEXT("Progress"),Progress);
-				}
-			}
-		}
-	}
-
-	for (int64 H : Expired)
-	{
-		CooldownStates.Remove(H);
+		if (Now < It.Value()) continue;
+		if (auto* Overlay = CooldownOverlayWidgets.FindRef(It.Key()).Get())
+			Overlay->SetVisibility(ESlateVisibility::Collapsed);
+		It.RemoveCurrent();
 	}
 }
 

@@ -1,0 +1,106 @@
+{
+  "qaGm": true,
+  "qaClass": 8,
+  "qaLevel": 1,
+  "qaSpells": [
+    133
+  ],
+  "width": 1280,
+  "height": 900,
+  "networkTrace": true,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 100
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 35
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellBookFrame and ActionButton1Cooldown and PlayerFrame:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "\nassert(select(2, GetActionInfo(1)) == 133 or GetSpellInfo(133))\nPickupSpell(133)\nPlaceAction(1)\nClearCursor()\nassert(select(2, GetActionInfo(1)) == 133, \"Fireball action is missing\")\nToggleSpellBook(BOOKTYPE_SPELL)\nassert(SpellBookFrame:IsVisible())\nfor tab=1,GetNumSpellTabs() do\n    SpellBookSkillLineTab_OnClick(nil, tab)\n    UpdateSpells()\n    local _,_,_,visible=SpellBook_GetTabInfo(tab)\n    for button=1,math.min(SPELLS_PER_PAGE,visible) do\n        local slot=SpellBook_GetSpellID(button)\n        if select(2,GetSpellBookItemInfo(slot,BOOKTYPE_SPELL))==133 then\n            QAspell=slot\n            QAbook=_G[\"SpellButton\"..button..\"Cooldown\"]\n            assert(_G[\"SpellButton\"..button..\"SpellName\"]:GetText()==GetSpellInfo(133), \"Fireball row is not drawn\")\n            break\n        end\n    end\n    if QAspell then break end\nend\nQAaction=ActionButton1Cooldown\nassert(QAspell and QAbook and QAaction, \"Fireball spellbook/action frames are missing\")\nQAspellUpdates, QAactionUpdates, QAcastFailures=0,0,0\nlocal watcher=CreateFrame(\"Frame\")\nwatcher:RegisterEvent(\"SPELL_UPDATE_COOLDOWN\")\nwatcher:RegisterEvent(\"ACTIONBAR_UPDATE_COOLDOWN\")\nwatcher:RegisterEvent(\"UNIT_SPELLCAST_FAILED\")\nwatcher:SetScript(\"OnEvent\",function(_,event,unit)\n    if event==\"SPELL_UPDATE_COOLDOWN\" then QAspellUpdates=QAspellUpdates+1 end\n    if event==\"ACTIONBAR_UPDATE_COOLDOWN\" then QAactionUpdates=QAactionUpdates+1 end\n    if event==\"UNIT_SPELLCAST_FAILED\" and unit==\"player\" then QAcastFailures=QAcastFailures+1 end\nend)\nfunction QAreport(phase)\n    local spellStart,spellDuration=GetSpellCooldown(QAspell,BOOKTYPE_SPELL)\n    local actionStart,actionDuration=GetActionCooldown(1)\n    local remaining=spellDuration>0 and spellStart+spellDuration-GetTime() or 0\n    print(string.format(\"QA cooldown %s book=%.6f/%.9f action=%.6f/%.9f remaining=%.3f bookEvents=%d actionEvents=%d castFailures=%d\",\n        phase,spellStart,spellDuration,actionStart,actionDuration,remaining,\n        QAspellUpdates,QAactionUpdates,QAcastFailures))\n    assert(spellStart==actionStart and spellDuration==actionDuration, \"spellbook/action disagree\")\n    return spellStart,spellDuration,remaining\nend\nfunction QAcommand(line)\n    assert(UnitName(\"player\"):match(\"^Uiq\"), \"the GM command requires an owned QA character\")\n    SendChatMessage(line,\"SAY\")\nend\nassert(select(2,QAreport(\"idle\"))==0)\n"
+    },
+    {
+      "op": "capture",
+      "name": "01-fireball-ready"
+    },
+    {
+      "op": "lua",
+      "code": "QAcommand(\".debug cooldown 133 1500\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "math.abs(select(2,GetSpellCooldown(QAspell,BOOKTYPE_SPELL))-1.5)<0.005",
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "local s,d,r=QAreport(\"1500ms-start\"); print(string.format(\"QA native overlays book=%s action=%s\",tostring(QAbook.__cooldownDuration),tostring(QAaction.__cooldownDuration))); assert(s>0 and math.abs(d-1.5)<0.002 and r>0.7 and QAspellUpdates>=1 and QAactionUpdates>=1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "math.abs(select(2,GetSpellCooldown(QAspell,BOOKTYPE_SPELL))-0)<0.005",
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(2,QAreport(\"1500ms-expired\"))==0)"
+    },
+    {
+      "op": "lua",
+      "code": "QAcommand(\".debug cooldown 133 6000\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "math.abs(select(2,GetSpellCooldown(QAspell,BOOKTYPE_SPELL))-6)<0.005",
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "local s,d,r=QAreport(\"6000ms-start\"); QAstart, QAduration, QAremaining=s,d,r; assert(math.abs(d-6)<0.002 and r>4)"
+    },
+    {
+      "op": "capture",
+      "name": "02-fireball-countdown-early"
+    },
+    {
+      "op": "lua",
+      "code": "QAcommand(\".debug send spellfail 12\")"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "local s,d,r=QAreport(\"cast-failed-unchanged\"); assert(s==QAstart and d==QAduration and r>0 and r<QAremaining and QAcastFailures==1)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "03-fireball-countdown-later"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "math.abs(select(2,GetSpellCooldown(QAspell,BOOKTYPE_SPELL))-0)<0.005",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "04-fireball-expired"
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(2,QAreport(\"6000ms-expired\"))==0)"
+    }
+  ]
+}

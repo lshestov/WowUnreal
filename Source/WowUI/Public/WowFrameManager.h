@@ -319,7 +319,7 @@ public:
 	float GetHorizontalScrollRange(int64 ScrollFrameHandle) const;
 
 	/** Cooldown API */
-	void SetCooldown(int64 Handle, double StartTime, float Duration);
+    void SetCooldown(int64 Handle, double StartTime, double Duration);
 	void TickCooldowns();
 	struct FMessage { FString Text; FLinearColor Color; int32 Id=0; double At=0; };
 	struct FMessageState
@@ -400,14 +400,8 @@ private:
 	TMap<int64, int64> ScrollChildHandles;
     TMap<int64,TWeakObjectPtr<UCanvasPanel>> ScrollViewports;
 
-	/** Cooldown state per frame */
-	struct FCooldownState
-	{
-		double StartTime = 0.0;
-		float Duration = 0.0f;
-	};
-	TMap<int64, FCooldownState> CooldownStates;
-	TMap<int64, TWeakObjectPtr<UImage>> CooldownOverlayWidgets;
+	TMap<int64, double> CooldownEnds;
+	TMap<int64, TWeakObjectPtr<class UNativeWidgetHost>> CooldownOverlayWidgets;
 
 	TMap<int64, FFrameEntry> Frames;
 	TMap<FString, int64> NameToHandle;

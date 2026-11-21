@@ -1835,49 +1835,19 @@ static int L_GetActionCount(lua_State* L)
 
 static int L_GetActionCooldown(lua_State* L)
 {
-    // GetActionCooldown(slot) → start, duration, enabled
-    FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    int32 Slot = SafeActionSlot(L);
-
-    if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144)
+    const auto* Ctx = WowLuaApi::GetContext(L);
+    const int32 Slot = SafeActionSlot(L);
+    uint32 SpellId = 0;
+    if (Ctx && Ctx->ConnectionManager && Slot < 144)
     {
-        const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-        if (Slot < ActionButtons.Num() && ActionButtons[Slot] != 0)
+        const auto& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
+        if (ActionButtons.IsValidIndex(Slot))
         {
-            uint32 ActionData = ActionButtons[Slot];
-            uint8 ActionType = (ActionData >> 24) & 0xFF;
-            uint32 ActionId = ActionData & 0x00FFFFFF;
-
-            if (ActionType == 0) // Spell
-            {
-                // Check spell cooldown
-                const FWowPacketHandler& Handler = Ctx->ConnectionManager->PacketHandler;
-                float RemainingTime = Handler.GetSpellCooldownRemaining(ActionId);
-
-                if (RemainingTime > 0.0f)
-                {
-                    // Get the cooldown expiry time from SpellCooldowns
-                    const double* ExpiryTime = Handler.SpellCooldowns.Find(ActionId);
-                    if (ExpiryTime)
-                    {
-                        double CurrentTime = FPlatformTime::Seconds();
-                        double CooldownDuration = *ExpiryTime - CurrentTime + RemainingTime;
-                        double StartTime = CurrentTime - (CooldownDuration - RemainingTime);
-
-                        lua_pushnumber(L, StartTime);         // start time
-                        lua_pushnumber(L, CooldownDuration);  // duration
-                        lua_pushnumber(L, 1);                // enabled
-                        return 3;
-                    }
-                }
-            }
+            const uint32 Action = ActionButtons[Slot];
+            if ((Action >> 24) == 0) SpellId = Action & 0x00FFFFFF;
         }
     }
-
-    lua_pushnumber(L, 0); // start
-    lua_pushnumber(L, 0); // duration
-    lua_pushnumber(L, 1); // enabled
-    return 3;
+    return WowLuaApi::PushSpellCooldown(L, SpellId, true);
 }
 
 static int L_PetHasActionBar(lua_State* L)
@@ -2155,51 +2125,7 @@ static int L_GetSpellInfo(lua_State* L)
 
 static int L_GetSpellCooldown(lua_State* L)
 {
-    // GetSpellCooldown(spellId) → start, duration, enabled
-    FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    int32 SpellId = static_cast<int32>(luaL_checknumber(L, 1));
-
-    if (Ctx && Ctx->ConnectionManager)
-    {
-        const FWowPacketHandler& Handler = Ctx->ConnectionManager->PacketHandler;
-        float RemainingTime = Handler.GetSpellCooldownRemaining(SpellId);
-
-        if (RemainingTime > 0.0f)
-        {
-            // Get the cooldown expiry time from SpellCooldowns
-            const double* ExpiryTime = Handler.SpellCooldowns.Find(SpellId);
-            if (ExpiryTime)
-            {
-                double CurrentTime = FPlatformTime::Seconds();
-                double CooldownDuration = *ExpiryTime - CurrentTime + RemainingTime;
-                double StartTime = CurrentTime - (CooldownDuration - RemainingTime);
-
-                lua_pushnumber(L, StartTime);         // start time
-                lua_pushnumber(L, CooldownDuration);  // duration
-                lua_pushnumber(L, 1);                // enabled
-            }
-            else
-            {
-                lua_pushnumber(L, 0); // start
-                lua_pushnumber(L, 0); // duration
-                lua_pushnumber(L, 1); // enabled
-            }
-        }
-        else
-        {
-            // Spell is not on cooldown
-            lua_pushnumber(L, 0); // start
-            lua_pushnumber(L, 0); // duration
-            lua_pushnumber(L, 1); // enabled
-        }
-    }
-    else
-    {
-        lua_pushnumber(L, 0); // start
-        lua_pushnumber(L, 0); // duration
-        lua_pushnumber(L, 1); // enabled
-    }
-    return 3;
+    return WowLuaApi::PushSpellCooldown(L, static_cast<uint32>(luaL_checknumber(L, 1)), true);
 }
 
 static int L_CastSpellByID(lua_State* L)

@@ -91,8 +91,10 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_AURA_UPDATE             = 0x0496;
     inline constexpr uint16 SMSG_ATTACKERSTATEUPDATE     = 0x014A;
     inline constexpr uint16 SMSG_SPELL_FAILURE           = 0x0133;
-    inline constexpr uint16 SMSG_SPELL_COOLDOWN          = 0x0130;
+    inline constexpr uint16 SMSG_CAST_FAILED             = 0x0130;
+    inline constexpr uint16 SMSG_SPELL_COOLDOWN          = 0x0134;
     inline constexpr uint16 SMSG_COOLDOWN_EVENT          = 0x0135;
+    inline constexpr uint16 SMSG_CLEAR_COOLDOWN          = 0x01DE;
     inline constexpr uint16 SMSG_CHAR_CREATE              = 0x003A;
     inline constexpr uint16 SMSG_CHAR_ENUM               = 0x003B;
     inline constexpr uint16 SMSG_CHAR_DELETE              = 0x003C;

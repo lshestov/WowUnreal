@@ -33,10 +33,12 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
     Config->TryGetNumberField(TEXT("class"),ClassNumber);Config->TryGetNumberField(TEXT("race"),RaceNumber);Config->TryGetNumberField(TEXT("gender"),GenderNumber);
     const TSet<double> Classes={1,2,3,4,5,6,7,8,9,11},Races={1,2,3,4,5,6,7,8,10,11};
     if(!Classes.Contains(ClassNumber) || !Races.Contains(RaceNumber) || (GenderNumber!=0 && GenderNumber!=1)) return 1;
-    // Preparation/disbanding keeps the original bounded Human QA recipes.
+    // Disposable gameplay fixtures use human classes or a draenei shaman.
     // Deletion also accepts a UI-created participant, requiring an exact
     // race/class/gender match in addition to the registration/name/GUID guards.
-    if(Mode!=TEXT("delete") && ((ClassNumber!=1 && ClassNumber!=2 && ClassNumber!=4 && ClassNumber!=5 && ClassNumber!=8) || RaceNumber!=1 || GenderNumber!=0)) return 1;
+    const bool HumanFixture = RaceNumber == 1 && (ClassNumber == 1 || ClassNumber == 2 || ClassNumber == 4 || ClassNumber == 5 || ClassNumber == 8);
+    const bool ShamanFixture = RaceNumber == 11 && ClassNumber == 7;
+    if (Mode != TEXT("delete") && (GenderNumber != 0 || !(HumanFixture || ShamanFixture))) return 1;
     FString GuildName; double GuildNumber=0; TSet<uint64> Owned;
     const bool ArenaDisband=Mode==TEXT("disband_arena");
     if(Mode==TEXT("disband") || ArenaDisband)
@@ -77,7 +79,7 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
                 else if(!Deleting) {Deleting=true; Client->DeleteCharacter(int64(Guid));}
             }
             else if(Mode==TEXT("delete")) {Result=TEXT("deleted"); break;}
-            else if(!Creating) {Creating=true; Client->CreateCharacter(Name,1,uint8(ClassNumber),0);}
+            else if(!Creating) {Creating=true; Client->CreateCharacter(Name,uint8(RaceNumber),uint8(ClassNumber),uint8(GenderNumber));}
         }
         else if(State==EWowSessionState::WorldInGame && ArenaDisband)
         {

@@ -1,0 +1,24 @@
+{
+  "qaClass": 7, "qaLevel": 20, "qaGm": false, "qaSpells": [8042, 8050, 8056, 548],
+  "qaSpawnEntry": 94, "qaSpawnGuid": 79893, "qaSpawnOffset": -30,
+  "width": 1280, "height": 900, "networkTrace": true,
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":45},
+    {"op":"select_entry","entry":94,"timeout":24},
+    {"op":"approach","range":12,"timeout":22},
+    {"op":"lua","code":"assert(select(2,UnitClass('player'))=='SHAMAN' and UnitCanAttack('player','target'))\nShockSpells={8042,8050,8056,548}\nfor slot,id in ipairs(ShockSpells) do PickupSpell(id); PlaceAction(slot); ClearCursor(); assert(select(2,GetActionInfo(slot))==id) end\nShockSucceeded=0\nlocal f=CreateFrame('Frame'); f:RegisterEvent('UNIT_SPELLCAST_SUCCEEDED'); f:SetScript('OnEvent',function(_,_,unit,name) if unit=='player' and name==GetSpellInfo(8042) then ShockSucceeded=ShockSucceeded+1 end end)\nfunction ShockPhase(label,expected)\n  local starts={}\n  for slot,id in ipairs(ShockSpells) do\n    local s,d=GetSpellCooldown(id); local a,t=GetActionCooldown(slot); starts[slot]=s\n    print(string.format('QA shock %s slot=%d spell=%d book=%.6f/%.3f action=%.6f/%.3f',label,slot,id,s,d,a,t))\n    assert(s==a and d==t, 'Book and action disagree: '..id)\n    if expected then assert(math.abs(d-expected[slot])<0.002, 'Unexpected '..label..' duration for '..id..': '..d) end\n  end\n  return starts\nend\nShockPhase('ready',{0,0,0,0})"},
+    {"op":"capture","name":"01-shaman-ready"},
+    {"op":"click_frame","name":"ActionButton1"},
+    {"op":"move_pointer","x":0.83,"y":0.32},
+    {"op":"lua_wait","condition":"ShockSucceeded==1","timeout":8},
+    {"op":"lua","code":"ShockStart=ShockPhase('after-cast',{6,6,6,1.5}); assert(ShockStart[1]==ShockStart[2] and ShockStart[1]==ShockStart[3])"},
+    {"op":"capture","name":"02-three-shocks-and-global-cooldown"},
+    {"op":"wait","seconds":2},
+    {"op":"lua","code":"local s=ShockPhase('after-global',{6,6,6,0}); assert(s[1]==ShockStart[1] and s[2]==ShockStart[2] and s[3]==ShockStart[3])"},
+    {"op":"capture","name":"03-lightning-bolt-ready"},
+    {"op":"lua_wait","condition":"select(2,GetActionCooldown(1))==0","timeout":7},
+    {"op":"lua","code":"ShockPhase('expired',{0,0,0,0}); assert(ShockSucceeded==1)"},
+    {"op":"capture","name":"04-all-shaman-abilities-ready"}
+  ]
+}

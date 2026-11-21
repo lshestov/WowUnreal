@@ -163,7 +163,7 @@ namespace WowLuaApi
     void ApplySavedUiSettings(lua_State* L);
     int32 GetUiPreference(lua_State* L,const FString& Key,int32 Default=0);
     void SetUiPreference(lua_State* L,const FString& Key,int32 Value);
-    int PushSpellCooldown(lua_State* L,uint32 SpellId);
+    int PushSpellCooldown(lua_State* L, uint32 SpellId, bool bIncludeShared = false);
     FWowEntity* ResolveUnitToken(lua_State* L,int32 Index=1);
     uint32 CombatLogFlags(FWowLuaContext* Context,uint64 Guid);
     void RegisterFrameApi(lua_State* L);

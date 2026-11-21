@@ -1,0 +1,25 @@
+{
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": false,
+  "qaSpells": [122],
+  "width": 1280,
+  "height": 900,
+  "networkTrace": true,
+  "steps": [
+    {"op":"wait_world","timeout":100},
+    {"op":"wait_floor","timeout":35},
+    {"op":"lua_wait","condition":"ActionButton1 and PlayerFrame:IsVisible() and GetSpellInfo(122)","timeout":5},
+    {"op":"lua","code":"PickupSpell(122); PlaceAction(1); ClearCursor(); assert(select(2,GetActionInfo(1))==122); QANovaSuccess=0; QANovaFail=0; local f=CreateFrame('Frame'); f:RegisterEvent('UNIT_SPELLCAST_SUCCEEDED'); f:RegisterEvent('UNIT_SPELLCAST_FAILED'); f:SetScript('OnEvent',function(_,event,unit,spell) if unit=='player' and spell==GetSpellInfo(122) then if event=='UNIT_SPELLCAST_SUCCEEDED' then QANovaSuccess=QANovaSuccess+1 else QANovaFail=QANovaFail+1 end end end)"},
+    {"op":"click_frame","name":"ActionButton1"},
+    {"op":"lua_wait","condition":"QANovaSuccess==1","timeout":9},
+    {"op":"lua","code":"local s,d=GetSpellCooldown(122); local a,t=GetActionCooldown(1); print(string.format('QA ordinary Frost Nova after SPELL_GO book=%.6f/%.9f action=%.6f/%.9f successes=%d',s,d,a,t,QANovaSuccess)); assert(s>0 and s==a and d==25 and t==25); QANovaStart=s"},
+    {"op":"capture","name":"01-ordinary-frost-nova-cooldown"},
+    {"op":"wait","seconds":2},
+    {"op":"click_frame","name":"ActionButton1"},
+    {"op":"wait","seconds":1},
+    {"op":"lua","code":"local s,d=GetSpellCooldown(122); local a,t=GetActionCooldown(1); print(string.format('QA ordinary Frost Nova early retry book=%.6f/%.9f action=%.6f/%.9f successes=%d failures=%d',s,d,a,t,QANovaSuccess,QANovaFail)); assert(QANovaSuccess==1 and QANovaFail==1); assert(s==QANovaStart and s==a and d==25 and t==25)"},
+    {"op":"lua_wait","condition":"select(2,GetSpellCooldown(122))==0 and select(2,GetActionCooldown(1))==0","timeout":26},
+    {"op":"capture","name":"02-ordinary-frost-nova-ready"}
+  ]
+}

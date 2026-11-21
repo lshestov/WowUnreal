@@ -673,12 +673,14 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
     RegisterItem(L,"GetActionCooldown",[](lua_State* S)->int {
         auto* C=GetContext(S); const int32 Slot=luaL_checkinteger(S,1)-1;
         uint32 Id=0;
+        bool bSpellAction = false;
         if(C && C->ConnectionManager && C->ConnectionManager->PacketHandler.ActionButtons.IsValidIndex(Slot))
         {
             const uint32 Packed=C->ConnectionManager->PacketHandler.ActionButtons[Slot]; Id=Packed&0xffffff;
+            bSpellAction = (Packed >> 24) == 0;
             if((Packed>>24)==128) { const auto* T=Template(C,Id); Id=T?T->UseSpellId:0; }
         }
-        return PushSpellCooldown(S,Id);
+        return PushSpellCooldown(S, Id, bSpellAction);
     });
     RegisterItem(L,"GetContainerItemCooldown",[](lua_State* S)->int { auto* C=GetContext(S); auto* Item=BagItem(C,luaL_checkinteger(S,1),luaL_checkinteger(S,2)); const auto* T=Item?Template(C,Item->Entry):nullptr; return PushSpellCooldown(S,T?T->UseSpellId:0); });
     RegisterItem(L,"GetCurrencyListSize",[](lua_State* S)->int { lua_pushinteger(S,CurrencyRows(GetContext(S)).Num()); return 1; });

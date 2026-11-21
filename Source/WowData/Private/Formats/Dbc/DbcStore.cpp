@@ -315,6 +315,7 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SpellDescriptionVariables.dbc"),Parser)) SpellDbc.LoadDescriptionVariables(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellRange.dbc"), Parser)) SpellDbc.LoadRanges(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellRadius.dbc"), Parser)) SpellDbc.LoadRadii(Parser);
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellCategory.dbc"), Parser)) SpellDbc.LoadCategoryFlags(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\Spell.dbc"), Parser))
     {
         SpellDbc.Load(Parser);
