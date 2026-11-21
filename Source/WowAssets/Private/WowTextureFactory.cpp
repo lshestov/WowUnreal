@@ -1,12 +1,22 @@
 #include "WowTextureFactory.h"
 #include "Engine/Texture2D.h"
+#include "RHIGlobals.h"
 #include "TextureResource.h"
+#include "UObject/UObjectGlobals.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowTexture, Log, All);
 
 UTexture2D* FWowTextureFactory::CreateTexture(const FBlpTexture& BlpData, const FString& Name, bool bUseAuthoredMips)
 {
     if (!BlpData.bIsValid || BlpData.MipLevels.Num() == 0) return nullptr;
+
+    const uint32 MaxDimension = GetMax2DTextureDimension();
+    if (!BlpData.Width || !BlpData.Height || BlpData.Width > MaxDimension || BlpData.Height > MaxDimension)
+    {
+        UE_LOG(LogWowTexture, Warning, TEXT("Invalid dimensions for BLP '%s': %ux%u (maximum %u)"),
+            *Name, BlpData.Width, BlpData.Height, MaxDimension);
+        return nullptr;
+    }
 
     EPixelFormat PF;
     const TCHAR* PFName = TEXT("Unknown");
@@ -24,8 +34,11 @@ UTexture2D* FWowTextureFactory::CreateTexture(const FBlpTexture& BlpData, const 
     const auto& Mip0 = BlpData.MipLevels[0];
     const uint64 BaseBytes = GPixelFormats[PF].Get2DImageSizeInBytes(BlpData.Width, BlpData.Height);
     if (!BaseBytes || BaseBytes > uint64(Mip0.Data.Num())) return nullptr;
-    UTexture2D* Tex = UTexture2D::CreateTransient(BlpData.Width, BlpData.Height, PF, *Name,
-        TConstArrayView64<uint8>(Mip0.Data.GetData(), int64(BaseBytes)));
+
+    const FName ObjectName = MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), FName(*Name));
+    // Passing image data to CreateTransient publishes the render resource immediately.
+    // Populate every mip before publishing it so the render thread sees a complete chain.
+    UTexture2D* Tex = UTexture2D::CreateTransient(BlpData.Width, BlpData.Height, PF, ObjectName);
     if (!Tex)
     {
         UE_LOG(LogWowTexture, Error, TEXT("CreateTransient failed for '%s' (%dx%d %s)"),
@@ -36,6 +49,10 @@ UTexture2D* FWowTextureFactory::CreateTexture(const FBlpTexture& BlpData, const 
     Tex->SRGB = true;
     Tex->NeverStream = true;
     auto& Mips = Tex->GetPlatformData()->Mips;
+    auto& BaseBulk = Mips[0].BulkData;
+    void* BasePixels = BaseBulk.Lock(LOCK_READ_WRITE);
+    FMemory::Memcpy(BasePixels, Mip0.Data.GetData(), BaseBytes);
+    BaseBulk.Unlock();
     for (int32 Level = 1; bUseAuthoredMips && Level < BlpData.MipLevels.Num(); ++Level)
     {
         const auto& Prior = BlpData.MipLevels[Level-1];
