@@ -1,9 +1,11 @@
-"""Cookable unlit particle parents; game sprites stay in the user's MPQs."""
+"""Cookable unlit M2 particle and creature effects; textures stay in the user's MPQs."""
 import unreal
 
 edit = unreal.MaterialEditingLibrary
 for name, blend in [('M_WowParticleAlpha', unreal.BlendMode.BLEND_TRANSLUCENT),
-                    ('M_WowParticleAdd', unreal.BlendMode.BLEND_ADDITIVE)]:
+                    ('M_WowParticleAdd', unreal.BlendMode.BLEND_ADDITIVE),
+                    ('M_WowCreatureAdd', unreal.BlendMode.BLEND_ADDITIVE),
+                    ('M_WowCreatureModulate', unreal.BlendMode.BLEND_MODULATE)]:
     path = '/Game/Materials/' + name
     asset = unreal.load_asset(path)
     if asset is None:
@@ -25,10 +27,42 @@ for name, blend in [('M_WowParticleAlpha', unreal.BlendMode.BLEND_TRANSLUCENT),
     texture = node(unreal.MaterialExpressionTextureSampleParameter2D)
     texture.set_editor_property('parameter_name', 'ParticleTexture')
     texture.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
+    if name.startswith('M_WowCreature'):
+        asset.set_editor_property('used_with_skeletal_mesh', True)
+        uv = node(unreal.MaterialExpressionTextureCoordinate)
+        reflection = node(unreal.MaterialExpressionReflectionVectorWS)
+        view_reflection = node(unreal.MaterialExpressionTransform)
+        view_reflection.set_editor_property('transform_source_type', unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
+        view_reflection.set_editor_property('transform_type', unreal.MaterialVectorCoordTransform.TRANSFORM_VIEW)
+        link(reflection, '', view_reflection, '')
+        sphere_uv = node(unreal.MaterialExpressionCustom)
+        sphere_uv.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT2)
+        sphere_uv.set_editor_property('code', 'return .5 + float2(R.x, -R.y) * (.5 * rsqrt(max(.0001, 2 + 2 * R.z)));')
+        reflection_input = unreal.CustomInput()
+        reflection_input.set_editor_property('input_name', 'R')
+        sphere_uv.set_editor_property('inputs', [reflection_input])
+        link(view_reflection, '', sphere_uv, 'R')
+        sphere_map = node(unreal.MaterialExpressionScalarParameter)
+        sphere_map.set_editor_property('parameter_name', 'SphereMap')
+        sphere_map.set_editor_property('default_value', 0)
+        coords = node(unreal.MaterialExpressionLinearInterpolate)
+        link(uv, '', coords, 'A')
+        link(sphere_uv, '', coords, 'B')
+        link(sphere_map, '', coords, 'Alpha')
+        link(coords, '', texture, 'UVs')
     vertex = node(unreal.MaterialExpressionVertexColor)
     color = node(unreal.MaterialExpressionMultiply)
     link(texture, 'RGB', color, 'A')
     link(vertex, '', color, 'B')
+    if blend == unreal.BlendMode.BLEND_MODULATE:
+        asset.set_editor_property('translucency_pass', unreal.MaterialTranslucencyPass.MTP_BEFORE_DOF)
+        gain = node(unreal.MaterialExpressionScalarParameter)
+        gain.set_editor_property('parameter_name', 'ModulationGain')
+        gain.set_editor_property('default_value', 1)
+        modulated = node(unreal.MaterialExpressionMultiply)
+        link(color, '', modulated, 'A')
+        link(gain, '', modulated, 'B')
+        color = modulated
     edit.connect_material_property(color, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     opaque = node(unreal.MaterialExpressionConstant)
     opaque.set_editor_property('r', 1)
@@ -42,7 +76,8 @@ for name, blend in [('M_WowParticleAlpha', unreal.BlendMode.BLEND_TRANSLUCENT),
     opacity = node(unreal.MaterialExpressionMultiply)
     link(texture_alpha, '', opacity, 'A')
     link(vertex, 'A', opacity, 'B')
-    edit.connect_material_property(opacity, '', unreal.MaterialProperty.MP_OPACITY)
+    if blend != unreal.BlendMode.BLEND_MODULATE:
+        edit.connect_material_property(opacity, '', unreal.MaterialProperty.MP_OPACITY)
     edit.layout_material_expressions(asset)
     edit.recompile_material(asset)
     if not unreal.EditorAssetLibrary.save_loaded_asset(asset):

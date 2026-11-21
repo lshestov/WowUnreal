@@ -19,6 +19,7 @@ struct WOWASSETS_API FGeosetSectionInfo
 	uint16 GeosetGroup = 0;  // GeosetId / 100 (0=body, 1=hair, 2=facial, 4=gloves, 8=tabard, etc.)
 	uint16 GeosetVariant = 0; // GeosetId % 100 (0=default, 1+=specific customization/equipment)
 	uint16 TextureIndex = 0; // Index into M2Data.TexturePaths for this section's render pass
+	int32 RenderPassIndex = INDEX_NONE;
 };
 
 /**

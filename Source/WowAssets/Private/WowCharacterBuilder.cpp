@@ -938,9 +938,9 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
             {
                 for (int32 MatIdx = 0; MatIdx < SkeletalMesh->GetMaterials().Num(); ++MatIdx)
                 {
-                    UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, SkelMesh);
                     UTexture2D* SectionTexture = SkinTexture;
-                    const int32 TextureIndex = GeosetInfo.IsValidIndex(MatIdx) ? GeosetInfo[MatIdx].TextureIndex : 0;
+                    const FGeosetSectionInfo* Section = GeosetInfo.IsValidIndex(MatIdx) ? &GeosetInfo[MatIdx] : nullptr;
+                    const int32 TextureIndex = Section ? Section->TextureIndex : 0;
                     const uint32 Type = M2Data->TextureTypes.IsValidIndex(TextureIndex) ? M2Data->TextureTypes[TextureIndex] : 0;
                     if (Type == 0 && M2Data->TexturePaths.IsValidIndex(TextureIndex) && !M2Data->TexturePaths[TextureIndex].IsEmpty())
                         SectionTexture = LoadBlpTexture(Mpq, Cache, M2Data->TexturePaths[TextureIndex]);
@@ -949,6 +949,29 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
                     if (Type == 2 && BodyEquipment && BodyEquipment->CapeDisplayId)
                         if (const auto* Cape = FDbcStore::Get().ItemDisplayInfo().GetById(BodyEquipment->CapeDisplayId))
                             SectionTexture = ResolveCreatureTextureOverride(Mpq, Cache, TEXT("Item\\ObjectComponents\\Cape\\Cape.m2"), Cape->ModelTextures[0]);
+
+                    const FM2RenderPass* Pass = Section && M2Data->RenderPasses.IsValidIndex(Section->RenderPassIndex)
+                        ? &M2Data->RenderPasses[Section->RenderPassIndex] : nullptr;
+                    if (SectionTexture && Pass && Pass->TextureCount == 1 &&
+                        Pass->BlendMode >= 3 && Pass->BlendMode <= 6 &&
+                        (Pass->TexCoord == 0 || Pass->TexCoord == MAX_uint16))
+                    {
+                        const bool bModulate = Pass->BlendMode >= 5;
+                        const TCHAR* MaterialPath = bModulate ? TEXT("/Game/Materials/M_WowCreatureModulate") : TEXT("/Game/Materials/M_WowCreatureAdd");
+                        if (UMaterial* EffectMaterial = LoadObject<UMaterial>(nullptr, MaterialPath))
+                        {
+                            auto* MID = UMaterialInstanceDynamic::Create(EffectMaterial, SkelMesh);
+                            MID->SetTextureParameterValue(TEXT("ParticleTexture"), SectionTexture);
+                            MID->SetScalarParameterValue(TEXT("SphereMap"), Pass->TexCoord == MAX_uint16 ? 1.0f : 0.0f);
+                            if (bModulate)
+                                MID->SetScalarParameterValue(TEXT("ModulationGain"), Pass->BlendMode == 6 ? 2.0f : 1.0f);
+                            else
+                                MID->SetScalarParameterValue(TEXT("IgnoreAlpha"), Pass->BlendMode == 3 ? 1.0f : 0.0f);
+                            SkelMesh->SetMaterial(MatIdx, MID);
+                            continue;
+                        }
+                    }
+                    UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, SkelMesh);
                     if (SectionTexture) MID->SetTextureParameterValue(TEXT("BaseTexture"), SectionTexture);
                     SkelMesh->SetMaterial(MatIdx, MID);
                 }

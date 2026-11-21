@@ -448,6 +448,7 @@ USkeletalMesh* FWowSkeletalMeshBuilder::CreateSkeletalMesh(const FM2Data& Data, 
 					Info.GeosetGroup = Info.GeosetId / 100;
 					Info.GeosetVariant = Info.GeosetId % 100;
 					Info.TextureIndex = Pass.TextureIndex;
+					Info.RenderPassIndex = OrigPassIdx;
 				}
 			}
 		}
@@ -598,16 +599,19 @@ USkeletalMesh* FWowSkeletalMeshBuilder::CreateSkeletalMesh(const FM2Data& Data, 
 
 	// Materials MUST be set BEFORE Build(). Each section needs a UNIQUE material instance
 	// to prevent UE5 from merging sections during Build() (which breaks per-section overrides).
+	// The editor importer also matches polygon groups to imported material slot names.
 	{
 		UMaterial* DefaultMat = UMaterial::GetDefaultMaterial(MD_Surface);
+		auto PolygonGroupMaterialNames = SkelAttrs.GetPolygonGroupMaterialSlotNames();
 		SkelMesh->GetMaterials().Reset();
 		for (int32 i = 0; i < NumSections; ++i)
 		{
 			FName SlotName = FName(*FString::Printf(TEXT("Section_%d"), i));
+			PolygonGroupMaterialNames[PolyGroups[i]] = SlotName;
 			// Create unique MID per section so Build() keeps them separate
 			UMaterialInstanceDynamic* UniqueMat = UMaterialInstanceDynamic::Create(DefaultMat, SkelMesh,
 				FName(*FString::Printf(TEXT("SkelMat_%d"), i)));
-			SkelMesh->GetMaterials().Add(FSkeletalMaterial(UniqueMat, true, false, SlotName));
+			SkelMesh->GetMaterials().Add(FSkeletalMaterial(UniqueMat, SlotName, SlotName));
 		}
 	}
 
