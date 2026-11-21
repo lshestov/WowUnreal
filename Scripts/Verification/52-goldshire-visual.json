@@ -1,0 +1,398 @@
+{
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": false,
+  "qaSpawnEntry": 514,
+  "qaSpawnOffset": 10,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "timeout": 8,
+      "op": "lua_wait",
+      "condition": "tonumber(GetCVar('UnitNameNPC'))==0"
+    },
+    {
+      "marker": "TalkToMe",
+      "entry": 240,
+      "op": "inspect_unit_overhead",
+      "showName": false,
+      "timeout": 15,
+      "label": "dughan-unselected-names-off"
+    },
+    {
+      "op": "select_entry",
+      "entry": 240,
+      "timeout": 25
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 675
+    },
+    {
+      "op": "capture",
+      "name": "01-road-approach-to-goldshire"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9448.55,
+        68.236,
+        56.3225
+      ],
+      "timeout": 30
+    },
+    {
+      "op": "capture",
+      "name": "02-plaza-and-inn-exterior"
+    },
+    {
+      "op": "approach",
+      "range": 3.6,
+      "timeout": 25
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 440
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7
+    },
+    {
+      "op": "capture",
+      "name": "02a-dughan-with-player-back"
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 450,
+      "sideView": true
+    },
+    {
+      "op": "wait",
+      "seconds": 0.55
+    },
+    {
+      "marker": "TalkToMe",
+      "entry": 240,
+      "op": "inspect_unit_overhead",
+      "showName": true,
+      "timeout": 12,
+      "label": "dughan-selected-name-visible"
+    },
+    {
+      "op": "capture",
+      "name": "03-dughan-face-clothing-and-overhead"
+    },
+    {
+      "code": "SetCVar('UnitNameNPC',1); assert(tonumber(GetCVar('UnitNameNPC'))==1)",
+      "op": "lua"
+    },
+    {
+      "seconds": 0.3,
+      "op": "wait"
+    },
+    {
+      "name": "03a-explicit-npc-names-on",
+      "op": "capture"
+    },
+    {
+      "code": "SetCVar('UnitNameNPC',0)",
+      "op": "lua"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "03b-dughan-greeting-on-walk"
+    },
+    {
+      "click": true,
+      "op": "dialog_button",
+      "timeout": 12,
+      "nativeMouse": true,
+      "label": "walk-select-fargodeep",
+      "text": "The Fargodeep Mine"
+    },
+    {
+      "id": 62,
+      "op": "wait_dialog",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "03c-fargodeep-offer-on-walk"
+    },
+    {
+      "click": true,
+      "op": "dialog_button",
+      "timeout": 12,
+      "nativeMouse": true,
+      "label": "walk-accept-fargodeep",
+      "text": "Accept"
+    },
+    {
+      "id": 62,
+      "op": "wait_quest",
+      "timeout": 15
+    },
+    {
+      "condition": "not QuestLogFrame:IsVisible() and (function() local i=1; local title,_,_,_,_,_,complete=GetQuestLogTitle(i); if title~='The Fargodeep Mine' or complete or GetNumQuestLeaderBoards(i)~=1 then return false end; local text,kind,done=GetQuestLogLeaderBoard(1,i); return text=='Scout through the Fargodeep Mine' and kind=='event' and not done end)()",
+      "op": "lua_wait",
+      "timeout": 18
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 8
+    },
+    {
+      "event": "press",
+      "name": "L",
+      "op": "input_key"
+    },
+    {
+      "event": "release",
+      "name": "L",
+      "op": "input_key"
+    },
+    {
+      "condition": "QuestLogFrame:IsVisible() and GetQuestLogTitle(1)=='The Fargodeep Mine'",
+      "op": "lua_wait",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "03d-fargodeep-journal-on-walk"
+    },
+    {
+      "event": "press",
+      "name": "L",
+      "op": "input_key"
+    },
+    {
+      "event": "release",
+      "name": "L",
+      "op": "input_key"
+    },
+    {
+      "op": "select_entry",
+      "entry": 253,
+      "timeout": 25
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 525
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9453.1,
+        57.4,
+        56.7
+      ],
+      "timeout": 22
+    },
+    {
+      "op": "capture",
+      "name": "04-inn-entry-approach"
+    },
+    {
+      "op": "survey",
+      "min": [
+        -9468,
+        37,
+        54
+      ],
+      "max": [
+        -9453,
+        53,
+        61
+      ],
+      "spacing": 1,
+      "name": "inn-threshold-floor-grid"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9458.8,
+        49.8,
+        57
+      ],
+      "timeout": 15,
+      "direct": true
+    },
+    {
+      "op": "capture",
+      "name": "05-inn-outer-threshold"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9460.3,
+        43.5,
+        57
+      ],
+      "timeout": 15,
+      "direct": true
+    },
+    {
+      "op": "capture",
+      "name": "06-crossing-inn-doorway"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9460.3,
+        34.4,
+        57
+      ],
+      "timeout": 18
+    },
+    {
+      "op": "capture",
+      "name": "07-inn-interior-after-entering"
+    },
+    {
+      "name": "inn-common-room-low-floor-grid",
+      "spacing": 0.5,
+      "max": [
+        -9450,
+        40,
+        57.3
+      ],
+      "op": "survey",
+      "min": [
+        -9482,
+        15,
+        54
+      ]
+    },
+    {
+      "direct": true,
+      "op": "walk",
+      "position": [
+        -9461.15,
+        39.3,
+        56.97
+      ],
+      "timeout": 16
+    },
+    {
+      "direct": true,
+      "op": "walk",
+      "position": [
+        -9469.93,
+        36.58,
+        56.97
+      ],
+      "timeout": 16
+    },
+    {
+      "direct": true,
+      "op": "walk",
+      "position": [
+        -9466.72,
+        29.95,
+        56.97
+      ],
+      "timeout": 16
+    },
+    {
+      "name": "07a-west-turn-to-inn-ramp",
+      "op": "capture"
+    },
+    {
+      "direct": true,
+      "op": "walk",
+      "position": [
+        -9467.1,
+        25.5,
+        56.34
+      ],
+      "timeout": 16
+    },
+    {
+      "name": "07b-descended-inn-ramp",
+      "op": "capture"
+    },
+    {
+      "direct": true,
+      "op": "walk",
+      "position": [
+        -9463.61,
+        22.3,
+        56.34
+      ],
+      "timeout": 16
+    },
+    {
+      "direct": true,
+      "op": "walk",
+      "position": [
+        -9462.17,
+        18.44,
+        56.34
+      ],
+      "timeout": 16
+    },
+    {
+      "name": "07a-inn-common-room-after-turn",
+      "op": "capture"
+    },
+    {
+      "op": "select_entry",
+      "entry": 295,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3.7,
+      "timeout": 28
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 400,
+      "sideView": true
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "capture",
+      "name": "08-farley-face-clothing-and-hearth"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "09-farley-greeting"
+    }
+  ]
+}
