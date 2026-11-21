@@ -11,6 +11,7 @@ class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UPointLightComponent;
 class UPostProcessComponent;
+class UMaterialParameterCollection;
 class UMaterialParameterCollectionInstance;
 struct FLightDbcEntry;
 
@@ -70,6 +71,9 @@ private:
 	float CharacterAmbientScale = 1.f;
 	float TargetCharacterAmbientScale = 1.f;
 	FLinearColor OutdoorAmbientBand = FLinearColor::Black;
+	// The per-world instance keeps a weak reference to its collection.
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialParameterCollection> TerrainLightingCollection;
 	UPROPERTY()
 	TObjectPtr<UMaterialParameterCollectionInstance> TerrainLighting;
 	UPROPERTY()

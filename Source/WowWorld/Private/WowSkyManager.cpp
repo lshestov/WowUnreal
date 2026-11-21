@@ -138,8 +138,9 @@ AWowSkyManager::AWowSkyManager()
 void AWowSkyManager::BeginPlay()
 {
 	Super::BeginPlay();
-	if (auto* Collection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/Materials/MPC_WowTerrainLight")))
-		TerrainLighting = GetWorld()->GetParameterCollectionInstance(Collection);
+	TerrainLightingCollection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/Materials/MPC_WowTerrainLight"));
+	if (TerrainLightingCollection)
+		TerrainLighting = GetWorld()->GetParameterCollectionInstance(TerrainLightingCollection);
 
 	// Create sun directional light
 	SunLight = NewObject<UDirectionalLightComponent>(this, TEXT("SunLight"));
