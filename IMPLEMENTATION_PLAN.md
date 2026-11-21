@@ -38,6 +38,7 @@ Build a performant WoW 3.3.5a client in UE 5.7 that reads original MPQ data file
 - [x] Runtime Virtual Textures
 - [x] Terrain collision (complex-as-simple)
 - [x] Water rendering (MH2O, ocean plane, WMO liquid)
+- [x] Outdoor lake water uses Wrath's depth-dependent colors and 30 MPQ ripple frames. Packaged scenario 74 checks the half-cycle and the 1.25-second repeat from the same shore and records the night view for comparison with the original client.
 - [x] Nanite for WMO static meshes
 
 ### World Objects
@@ -105,6 +106,9 @@ Build a performant WoW 3.3.5a client in UE 5.7 that reads original MPQ data file
 - [x] Zone detection from MCNK area IDs
 
 ### WoW UI System (Lua + FrameXML)
+- [x] The stock Breath bar shows the server's remaining air, refill and stop. Packaged scenario 75 checks the caption over its fill and waits for the bar to disappear after resurfacing.
+- [x] Wrapped chat rows use the same backing text for layout and painting. Verified the line that previously crashed the client during a dive and the Goldshire chat with indentation toggled (scenarios 75 and 53).
+- [x] Moving a conversation from a player's name menu preserves its history and routes new whispers to the named tab. Packaged scenario 76 uses two server characters and checks the history, tab identity, report eligibility and colors before and after recoloring.
 - [x] Functional inventory interface: server item metadata/icons, owned item counts, item/equipment tooltips, exact bag-slot moves and action-bar drag/drop. Native server round trips restore the original inventory and action slots.
 - [x] Core interface: live player/target portraits, health/resource, auras, action/spell icons and cooldowns, minimap and zone map, UTF-8 chat round trips, menus, ReloadUI, saved character preferences, keyboard bindings and window/pointer focus.
 - [x] Core panels: character/stats, skills, reputation, known spellbook, quest text/rewards/tracking/scrolling, audio/video/interface settings and key bindings. Native autologin scenarios verify controls at 1280x720 and 1920x1080. Re-entry streaming and lobby-preview timer lifetime are covered during the same workflow.
