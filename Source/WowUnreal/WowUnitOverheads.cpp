@@ -117,6 +117,7 @@ void AWowGameplayController::RemoveUnitNameLayer()
 
 void AWowGameplayController::EndPlay(const EEndPlayReason::Type Reason)
 {
+    ClearSpellImpacts();
     RemoveUnitNameLayer();
     Super::EndPlay(Reason);
 }

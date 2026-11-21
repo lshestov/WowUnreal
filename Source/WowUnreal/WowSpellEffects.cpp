@@ -49,16 +49,14 @@ FVector AWowGameplayController::SpellAttachment(AActor* Actor,uint32 Attachment,
     }
     return Actor->GetActorTransform().TransformPosition(EffectOffset(Offset))+FVector(0,0,Attachment==19?0:100);
 }
-UWowM2EmitterComponent* AWowGameplayController::SpawnSpellModel(AActor* Actor,uint32 EffectId,uint32 Attachment,float Duration,bool WorldSpace,const FVector& Position,const FString& ModelPath)
+namespace
 {
-    if(!IsValid(Actor) || (!EffectId && ModelPath.IsEmpty())) return nullptr;
-    CacheWorldResources(); if(!CachedMpq || !CachedAssetCache) return nullptr;
-    const auto* Effect=FDbcStore::Get().SpellVisualEffectNames().GetById(EffectId); if(!Effect && ModelPath.IsEmpty()) return nullptr;
-    const FString Path=ModelPath.IsEmpty()?Effect->FilePath:ModelPath;
-    const auto Model=FWowDoodadManager::GetOrParseM2(Path,CachedMpq); if(!Model) return nullptr;
-    auto* Component=NewObject<UWowM2EmitterComponent>(Actor); Actor->AddInstanceComponent(Component);
-    bool Attached=false;
-    if(!WorldSpace) if(auto* Animation=SpellAnimation(Actor)) if(auto CharacterModel=Animation->GetRuntimeModel()) if(auto* Mesh=Animation->GetModelMesh())
+void AttachSpellModel(UWowM2EmitterComponent& Component,AActor& Actor,uint32 Attachment)
+{
+    USceneComponent* Parent = Actor.GetRootComponent();
+    FName Socket;
+    FVector Offset = Attachment == 19 ? FVector::ZeroVector : FVector(0,0,100);
+    if(auto* Animation=SpellAnimation(&Actor)) if(auto CharacterModel=Animation->GetRuntimeModel()) if(auto* Mesh=Animation->GetModelMesh())
     {
         const auto* A=CharacterModel->Attachments.FindByPredicate([&](const auto& V){return V.Id==Attachment;});
         if(A && CharacterModel->Bones.IsValidIndex(A->Bone))
@@ -66,29 +64,55 @@ UWowM2EmitterComponent* AWowGameplayController::SpawnSpellModel(AActor* Actor,ui
             const FName Bone=FWowSkeletalMeshBuilder::GetBoneName(A->Bone);
             if(Mesh->GetBoneIndex(Bone)>=0)
             {
-                Component->SetupAttachment(Mesh,Bone);
-                Component->SetRelativeLocation(FWowEquipmentManager::GetAttachmentOffset(*CharacterModel,static_cast<FWowEquipmentManager::EAttachmentPoint>(Attachment))); Attached=true;
+                Parent = Mesh;
+                Socket = Bone;
+                Offset = FWowEquipmentManager::GetAttachmentOffset(*CharacterModel,static_cast<FWowEquipmentManager::EAttachmentPoint>(Attachment));
             }
         }
     }
-    if(!Attached)
+    if (Component.IsRegistered())
     {
-        if(!WorldSpace) {Component->SetupAttachment(Actor->GetRootComponent()); Component->SetRelativeLocation(Attachment==19?FVector::ZeroVector:FVector(0,0,100));}
-        else {Component->SetAbsolute(true,true,true); Component->SetWorldLocation(Position);}
+        auto* PreviousParent = Component.GetAttachParent();
+        if (Component.AttachToComponent(Parent, FAttachmentTransformRules::KeepRelativeTransform, Socket) && PreviousParent != Parent)
+        {
+            if (PreviousParent) Component.RemoveTickPrerequisiteComponent(PreviousParent);
+            if (Parent) Component.AddTickPrerequisiteComponent(Parent);
+        }
     }
+    else
+        Component.SetupAttachment(Parent, Socket);
+    Component.SetRelativeLocation(Offset);
+}
+}
+
+UWowM2EmitterComponent* AWowGameplayController::SpawnSpellModel(AActor* Actor,uint32 EffectId,uint32 Attachment,float Duration,bool WorldSpace,const FVector& Position,const FString& ModelPath,bool bPreserveImpact)
+{
+    if(!IsValid(Actor) || (!EffectId && ModelPath.IsEmpty())) return nullptr;
+    CacheWorldResources(); if(!CachedMpq || !CachedAssetCache) return nullptr;
+    const auto* Effect=FDbcStore::Get().SpellVisualEffectNames().GetById(EffectId); if(!Effect && ModelPath.IsEmpty()) return nullptr;
+    const FString Path=ModelPath.IsEmpty()?Effect->FilePath:ModelPath;
+    const auto Model=FWowDoodadManager::GetOrParseM2(Path,CachedMpq); if(!Model) return nullptr;
+    if (bPreserveImpact && !IsValid(SpellImpactOwner))
+        SpellImpactOwner = GetWorld()->SpawnActor<AActor>();
+    AActor* EffectOwner = bPreserveImpact ? SpellImpactOwner.Get() : Actor;
+    if (!EffectOwner) return nullptr;
+    auto* Component=NewObject<UWowM2EmitterComponent>(EffectOwner); EffectOwner->AddInstanceComponent(Component);
+    if (WorldSpace) {Component->SetAbsolute(true,true,true); Component->SetWorldLocation(Position);}
+    else AttachSpellModel(*Component, *Actor, Attachment);
     const float Scale=Effect && FMath::IsFinite(Effect->Scale) && Effect->Scale>0?FMath::Clamp(Effect->Scale,.01f,10.f):1.f;
     Component->SetRelativeScale3D(FVector(Scale)); Component->ComponentTags.Add(*Path); Component->RegisterComponent();
     if(!Component->Initialize(Model,CachedMpq,CachedAssetCache,Duration>0?Duration:UWowM2EmitterComponent::OneShotSeconds(*Model))) {Component->DestroyComponent(); return nullptr;}
+    if (bPreserveImpact) SpellImpactEffects.Add({Component, Actor, Attachment, WorldSpace});
     return Component;
 }
-TArray<TWeakObjectPtr<UWowM2EmitterComponent>> AWowGameplayController::SpawnSpellKit(AActor* Actor,uint32 KitId,float Duration,const TCHAR* Phase,uint32 Spell,uint64 Caster,uint8 Counter,bool WorldSpace,const FVector& Position)
+TArray<TWeakObjectPtr<UWowM2EmitterComponent>> AWowGameplayController::SpawnSpellKit(AActor* Actor,uint32 KitId,float Duration,const TCHAR* Phase,uint32 Spell,uint64 Caster,uint8 Counter,bool WorldSpace,const FVector& Position,bool bPreserveImpact)
 {
     TArray<TWeakObjectPtr<UWowM2EmitterComponent>> Result;
     const auto* Kit=FDbcStore::Get().SpellVisualKits().GetById(KitId); if(!Kit || !IsValid(Actor)) return Result;
     struct FSlot {uint32 Attachment,Effect;};
     const FSlot Slots[]={{20,Kit->HeadEffectID},{34,Kit->ChestEffectID},{19,Kit->BaseEffectID},{21,Kit->LeftHandEffectID},{22,Kit->RightHandEffectID},{17,Kit->BreathEffectID},{15,Kit->LeftWeaponEffectID},{16,Kit->RightWeaponEffectID},{23,Kit->SpecialEffectIDs[0]},{24,Kit->SpecialEffectIDs[1]},{25,Kit->SpecialEffectIDs[2]}};
-    for(const auto& Slot:Slots) if(auto* Effect=SpawnSpellModel(Actor,Slot.Effect,Slot.Attachment,Duration,WorldSpace,Position)) Result.Add(Effect);
-    if(auto* Effect=SpawnSpellModel(Actor,Kit->WorldEffectID,19,Duration,true,WorldSpace?Position:SpellAttachment(Actor,19))) Result.Add(Effect);
+    for(const auto& Slot:Slots) if(auto* Effect=SpawnSpellModel(Actor,Slot.Effect,Slot.Attachment,Duration,WorldSpace,Position,FString(),bPreserveImpact)) Result.Add(Effect);
+    if(auto* Effect=SpawnSpellModel(Actor,Kit->WorldEffectID,19,Duration,true,WorldSpace?Position:SpellAttachment(Actor,19),FString(),bPreserveImpact)) Result.Add(Effect);
     for(const auto& Weak:Result) if(auto* E=Weak.Get()) {E->ComponentTags.Add(*FString::Printf(TEXT("spell:%u"),Spell)); E->ComponentTags.Add(*FString::Printf(TEXT("phase:%s"),Phase));}
     if(Result.Num()) UE_LOG(LogTemp,Log,TEXT("Authored phase=%s spell=%u caster=%llu counter=%u kit=%u components=%d"),Phase,Spell,Caster,Counter,KitId,Result.Num());
     return Result;
@@ -97,8 +121,39 @@ void AWowGameplayController::SpellImpact(const FWowSpellLaunch& Launch,uint64 Ta
 {
     const auto* V=SpellVisual(Launch.SpellId); if(!V || !Hit) return;
     AActor* Actor=Ground?this:SpellActor(Target); if(!IsValid(Actor)) return;
-    SpawnSpellKit(Actor,Ground?V->ImpactAreaKit:V->ImpactKit,0,TEXT("impact"),Launch.SpellId,Launch.CasterGuid,Launch.Counter,Ground,Position);
-    if(!Ground) SpawnSpellKit(Actor,V->TargetImpactKit,0,TEXT("target-impact"),Launch.SpellId,Launch.CasterGuid,Launch.Counter);
+    SpellImpactEffects.RemoveAll([](const FSpellImpactEffect& Effect){return !Effect.Component.IsValid();});
+    SpawnSpellKit(Actor,Ground?V->ImpactAreaKit:V->ImpactKit,0,TEXT("impact"),Launch.SpellId,Launch.CasterGuid,Launch.Counter,Ground,Position,true);
+    if(!Ground) SpawnSpellKit(Actor,V->TargetImpactKit,0,TEXT("target-impact"),Launch.SpellId,Launch.CasterGuid,Launch.Counter,false,FVector::ZeroVector,true);
+}
+
+void AWowGameplayController::TransferSpellImpacts(AActor* Previous,AActor* Replacement)
+{
+    for (auto& Impact : SpellImpactEffects)
+    {
+        auto* Component = Impact.Component.Get();
+        if (!Component || Impact.Target.Get() != Previous) continue;
+        Impact.Target = Replacement;
+        if (!Impact.bWorldSpace) AttachSpellModel(*Component, *Replacement, Impact.Attachment);
+    }
+}
+
+void AWowGameplayController::ClearSpellImpacts(const AActor* Target)
+{
+    if (!Target)
+    {
+        SpellImpactEffects.Reset();
+        if (IsValid(SpellImpactOwner)) SpellImpactOwner->Destroy();
+        SpellImpactOwner = nullptr;
+        return;
+    }
+    SpellImpactEffects.RemoveAll([Target](const FSpellImpactEffect& Impact)
+    {
+        auto* Component = Impact.Component.Get();
+        if (!Component) return true;
+        if (Impact.Target.Get() != Target) return false;
+        Component->DestroyComponent();
+        return true;
+    });
 }
 void AWowGameplayController::SpawnSpellMissile(const FWowSpellLaunch& Launch)
 {

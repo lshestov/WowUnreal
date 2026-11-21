@@ -1041,6 +1041,12 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 	}
 	else
 	{
+		if (Entity.IsUnit() && !Entity.IsPlayer())
+		{
+			const uint32 Display = Entity.GetDisplayId() ? Entity.GetDisplayId() : Entity.GetNativeDisplayId();
+			if (Display && Display != RenderedCreatureDisplays.FindRef(Entity.Guid))
+				SpawnEntityModel(Entity);
+		}
 		// Non-local entity: update actor position if we spawned one
 		// Don't override position when entity is moving via spline (SMSG_MONSTER_MOVE).
 		// Instead, smoothly lerp to the server position to avoid teleporting.
@@ -1265,6 +1271,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 void AWowGameplayController::PrepareCharacterSelect()
 {
+    ClearSpellImpacts();
     bIsAutoAttacking=false; AutoAttackTargetGuid=0; TargetGuid=0; bIsCasting=false;
     GetWorldTimerManager().ClearTimer(LocalPlayerModelRetry);
     TArray<uint64> EquippedGuids;
@@ -1274,6 +1281,7 @@ void AWowGameplayController::PrepareCharacterSelect()
     for(auto& Pair:SpawnedEntityActors) if(IsValid(Pair.Value)) Pair.Value->Destroy();
     RemoveUnitNameLayer();
     SpawnedEntityActors.Reset(); UnitOverheads.Reset(); NextOverheadUpdate = 0; DeadEntityGuids.Reset();
+    RenderedCreatureDisplays.Reset();
     NpcGroundOffsets.Reset(); NpcReferenceFeet.Reset(); LocalPlayerAppearance.Reset();
     bHasServerPosition=false;
     if(TargetHighlightCircle) TargetHighlightCircle->SetVisibility(false);
@@ -1979,6 +1987,7 @@ void AWowGameplayController::OnEntityDeath(uint64 Guid)
 
 void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 {
+	RenderedCreatureDisplays.Remove(Guid);
 	ClearWorldHandEquipment(Guid);
     StopAuthoredCastEffects(Guid,0,0); LastVisualLaunches.Remove(Guid);
 	NpcGroundOffsets.Remove(Guid);
@@ -1988,6 +1997,7 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 	TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Guid);
 	if (ActorPtr && *ActorPtr)
 	{
+		ClearSpellImpacts(ActorPtr->Get());
 		(*ActorPtr)->Destroy();
 		UE_LOG(LogWowGameplay, Log, TEXT("Destroyed entity model for GUID %llu"), Guid);
 	}
@@ -2070,6 +2080,20 @@ void AWowGameplayController::SpawnEntityModel(const FWowEntity& Entity)
 
 	if (SpawnedActor)
 	{
+		AActor* Previous = SpawnedEntityActors.FindRef(Entity.Guid);
+		if (IsValid(Previous))
+		{
+			// A transform changes the body of the existing server unit. Keep its
+			// interpolated position, facing, target and combat state.
+			SpawnedActor->SetActorLocationAndRotation(Previous->GetActorLocation(), Previous->GetActorQuat());
+			ClearWorldHandEquipment(Entity.Guid);
+			UnitOverheads.Remove(Entity.Guid);
+			NpcReferenceFeet.Remove(Entity.Guid);
+			NpcGroundOffsets.Remove(Entity.Guid);
+			if (NpcCaptureTarget.Get() == Previous) NpcCaptureTarget = SpawnedActor;
+		}
+		if (!Entity.IsPlayer())
+			RenderedCreatureDisplays.Add(Entity.Guid, Entity.GetDisplayId() ? Entity.GetDisplayId() : Entity.GetNativeDisplayId());
 		ApplyUnitScale(SpawnedActor, Entity);
 		// Tag actor with GUID for targeting
 		SpawnedActor->Tags.Add(FName(*FString::Printf(TEXT("%llu"), Entity.Guid)));
@@ -2108,6 +2132,23 @@ void AWowGameplayController::SpawnEntityModel(const FWowEntity& Entity)
 			Selection->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 			Selection->SetGenerateOverlapEvents(false);
 			Selection->RegisterComponent();
+		}
+		if (IsValid(Previous))
+		{
+			if (Entity.Guid == TargetGuid) UpdateTargetHighlight();
+			if (DeadEntityGuids.Contains(Entity.Guid))
+			{
+				if (auto* Animation = FWowCharacterBuilder::GetAnimationController(SpawnedActor))
+					Animation->UpdateDeathPose();
+			}
+			// Aura and channel components belong to the old mesh. The next
+			// visual update recreates active kits on the replacement's bones.
+			for (auto It = PersistentSpellEffects.CreateIterator(); It; ++It)
+				if (It.Value().Unit == Entity.Guid) It.RemoveCurrent();
+			if (const auto* Cast = ConnectionManager->PacketHandler.Casts.Find(Entity.Guid); Cast && !Cast->Channel)
+				StartAuthoredCastEffects(Entity.Guid, Cast->Spell);
+			TransferSpellImpacts(Previous, SpawnedActor);
+			Previous->Destroy();
 		}
 	}
 }

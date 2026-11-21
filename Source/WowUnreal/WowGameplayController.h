@@ -347,6 +347,7 @@ private:
 
     UPROPERTY()
     TMap<uint64, TObjectPtr<AActor>> SpawnedEntityActors;
+    TMap<uint64, uint32> RenderedCreatureDisplays;
 
     struct FUnitOverhead
     {
@@ -545,8 +546,19 @@ private:
     const struct FSpellVisualDbcEntry* SpellVisual(uint32 Spell) const;
     AActor* SpellActor(uint64 Guid) const;
     FVector SpellAttachment(AActor* Actor,uint32 Attachment,const FVector& Offset=FVector::ZeroVector) const;
-    UWowM2EmitterComponent* SpawnSpellModel(AActor* Actor,uint32 Effect,uint32 Attachment,float Duration,bool WorldSpace=false,const FVector& Position=FVector::ZeroVector,const FString& ModelPath=FString());
-    TArray<TWeakObjectPtr<UWowM2EmitterComponent>> SpawnSpellKit(AActor* Actor,uint32 Kit,float Duration,const TCHAR* Phase,uint32 Spell,uint64 Caster,uint8 Counter,bool WorldSpace=false,const FVector& Position=FVector::ZeroVector);
+    UWowM2EmitterComponent* SpawnSpellModel(AActor* Actor,uint32 Effect,uint32 Attachment,float Duration,bool WorldSpace=false,const FVector& Position=FVector::ZeroVector,const FString& ModelPath=FString(),bool bPreserveImpact=false);
+    TArray<TWeakObjectPtr<UWowM2EmitterComponent>> SpawnSpellKit(AActor* Actor,uint32 Kit,float Duration,const TCHAR* Phase,uint32 Spell,uint64 Caster,uint8 Counter,bool WorldSpace=false,const FVector& Position=FVector::ZeroVector,bool bPreserveImpact=false);
+    void TransferSpellImpacts(AActor* Previous,AActor* Replacement);
+    void ClearSpellImpacts(const AActor* Target = nullptr);
+    struct FSpellImpactEffect
+    {
+        TWeakObjectPtr<UWowM2EmitterComponent> Component;
+        TWeakObjectPtr<AActor> Target;
+        uint32 Attachment = 0;
+        bool bWorldSpace = false;
+    };
+    TArray<FSpellImpactEffect> SpellImpactEffects;
+    UPROPERTY(Transient) TObjectPtr<AActor> SpellImpactOwner;
     void SpellImpact(const FWowSpellLaunch& Launch,uint64 Target,bool Hit,const FVector& Position,bool Ground=false);
     void UpdateSpellEffects();
     void SynchronizeSpellAnimation(uint64 Guid);
