@@ -1,0 +1,33 @@
+{
+  "qaClass":4, "qaLevel":20, "qaGm":true, "qaSpells":[674], "qaSpawnEntry":240, "qaSpawnOffset":20,
+  "width":1280, "height":900,
+  "steps":[
+    {"op":"wait_world","timeout":140}, {"op":"wait_floor","timeout":80},
+    {"op":"time","minutes":720},
+    {"op":"lua","code":"assert(select(2,UnitClass('player'))=='ROGUE'); TargetUnit('player'); assert(UnitIsUnit('target','player')); SendChatMessage('.additem 2632 1','SAY'); SendChatMessage('.additem 2207 1','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(2632)==1 and GetItemCount(2207)==1 and GetItemInfo(2632) and GetItemInfo(2207)","timeout":18},
+    {"op":"lua","code":"EquipItemByName(2632,16)"},
+    {"op":"lua_wait","condition":"GetInventoryItemID('player',16)==2632","timeout":12},
+    {"op":"lua","code":"EquipItemByName(2207,17)"},
+    {"op":"lua_wait","condition":"GetInventoryItemID('player',17)==2207","timeout":12},
+    {"op":"lua","code":"ClearTarget(); ChatFrame1:Clear()"},
+    {"op":"inspect_hip_daggers","animation":0,"label":"idle","timeout":8},
+    {"op":"capture","name":"01-idle-two-daggers"},
+    {"op":"input_key","name":"W","event":"press"}, {"op":"wait","seconds":0.45},
+    {"op":"inspect_hip_daggers","animation":5,"label":"run","timeout":8},
+    {"op":"capture","name":"02-run-two-daggers"},
+    {"op":"input_key","name":"W","event":"release"}, {"op":"wait","seconds":0.65},
+    {"op":"inspect_hip_daggers","animation":0,"label":"stop","timeout":8},
+    {"op":"capture","name":"03-stop-two-daggers"},
+    {"op":"input_key","name":"Slash","event":"press"},
+    {"op":"input_key","name":"Slash","event":"release"},
+    {"op":"input_key","name":"W","event":"press"}, {"op":"wait","seconds":0.5},
+    {"op":"inspect_hip_daggers","animation":4,"label":"walk","timeout":8},
+    {"op":"capture","name":"04-walk-two-daggers"},
+    {"op":"input_key","name":"W","event":"release"}, {"op":"wait","seconds":0.65},
+    {"op":"input_key","name":"A","event":"press"}, {"op":"wait","seconds":0.25},
+    {"op":"input_key","name":"A","event":"release"}, {"op":"wait","seconds":0.6},
+    {"op":"inspect_hip_daggers","animation":0,"label":"turned-idle","timeout":8},
+    {"op":"capture","name":"05-turned-two-daggers"}
+  ]
+}

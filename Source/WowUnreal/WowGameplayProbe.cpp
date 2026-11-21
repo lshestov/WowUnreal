@@ -280,7 +280,7 @@ struct FWowGameplayProbe
         return Guid;
     }
 
-    bool RouteWorldClick(AWowGameplayController& C,bool Down)
+    bool RouteWorldClick(AWowGameplayController& C,bool Down,bool RightButton=false)
     {
         auto* Client=C.GetWorld()->GetGameViewport();
         const auto Window=Client?Client->GetWindow():nullptr;
@@ -298,8 +298,9 @@ struct FWowGameplayProbe
         // dispatched release; restoring earlier would turn this click into a drag.
         if(Down && !SavedSlateCursor.IsSet()) SavedSlateCursor=Slate.GetCursorPos();
         Slate.SetCursorPos(Screen);
-        const TSet<FKey> Buttons=Down?TSet<FKey>{EKeys::LeftMouseButton}:TSet<FKey>{};
-        const FPointerEvent Event(FSlateApplication::CursorPointerIndex,Screen,Screen,Buttons,EKeys::LeftMouseButton,0,FModifierKeysState());
+        const FKey Key=RightButton?EKeys::RightMouseButton:EKeys::LeftMouseButton;
+        const TSet<FKey> Buttons=Down?TSet<FKey>{Key}:TSet<FKey>{};
+        const FPointerEvent Event(FSlateApplication::CursorPointerIndex,Screen,Screen,Buttons,Key,0,FModifierKeysState());
         UE_LOG(LogTemp,Log,TEXT("GameplayProbe: Slate world click %s path=%s desktop=(%.1f,%.1f)"),Down?TEXT("down"):TEXT("up"),*Path.ToString(),Screen.X,Screen.Y);
         TGuardValue<bool> Synthetic(C.bProbeSyntheticKeyboard,true);
         return (Down?Slate.RoutePointerDownEvent(Path,Event):Slate.RoutePointerUpEvent(Path,Event)).IsEventHandled();
@@ -1314,9 +1315,11 @@ struct FWowGameplayProbe
             if (Corpse && !Corpse->IsPlayer() && Corpse->GetHealth()==0 && C.SpawnedEntityActors.Contains(Corpse->Guid))
             { C.SetTarget(Corpse->Guid); Done=true; }
         }
-        else if (Op==TEXT("click_world_unit") || Op==TEXT("click_world_unit_slate") || Op==TEXT("hover_world_unit"))
+        else if (Op==TEXT("click_world_unit") || Op==TEXT("click_world_unit_slate") || Op==TEXT("hover_world_unit") ||
+            Op==TEXT("click_world_mailbox") || Op==TEXT("hover_world_mailbox"))
         {
-            const bool ThroughSlate=Op==TEXT("click_world_unit_slate");
+            const bool Mailbox=Op==TEXT("click_world_mailbox") || Op==TEXT("hover_world_mailbox");
+            const bool ThroughSlate=Mailbox || Op==TEXT("click_world_unit_slate");
             if (PendingWorldClick)
             {
                 if (!bWorldClickReleased)
@@ -1325,7 +1328,7 @@ struct FWowGameplayProbe
                     {
                         float X=0,Y=0;
                         const bool SamePixel=C.GetMousePosition(X,Y) && FVector2D::Distance(FVector2D(X,Y),SlateClickPoint)<=2;
-                        const bool Released=RouteWorldClick(C,false);
+                        const bool Released=RouteWorldClick(C,false,Mailbox);
                         if (!SamePixel || !Released)
                         {
                             Failure=FString::Printf(TEXT("Slate click did not reach the expected viewport pixel (wanted %.0f,%.0f actual %.0f,%.0f released=%d)"),
@@ -1342,11 +1345,14 @@ struct FWowGameplayProbe
                     bWorldClickReleased=true;
                     return;
                 }
-                Done=C.TargetGuid==PendingWorldClick && uint64(Connection->GetTargetGuid())==PendingWorldClick;
+                Done=Mailbox ? Handler.CurrentMailboxGuid==PendingWorldClick :
+                    C.TargetGuid==PendingWorldClick && uint64(Connection->GetTargetGuid())==PendingWorldClick;
                 if (!Done)
                 {
-                    Failure=FString::Printf(TEXT("Released left mouse input did not select the visible world unit (expected=%llu controller=%llu connection=%llu %s)"),
-                        PendingWorldClick,C.TargetGuid,uint64(Connection->GetTargetGuid()),*DescribeWorldClick(C));
+                    Failure=Mailbox ? FString::Printf(TEXT("Released right mouse input did not open the world mailbox (expected=%llu actual=%llu)"),
+                        PendingWorldClick,Handler.CurrentMailboxGuid) :
+                        FString::Printf(TEXT("Released left mouse input did not select the visible world unit (expected=%llu controller=%llu connection=%llu %s)"),
+                            PendingWorldClick,C.TargetGuid,uint64(Connection->GetTargetGuid()),*DescribeWorldClick(C));
                     Finish(C,false); return;
                 }
                 RestoreSlateCursor();
@@ -1365,8 +1371,10 @@ struct FWowGameplayProbe
                 for (const auto& Unit:C.SpawnedEntityActors)
                 {
                     const auto* Entity=Handler.EntityManager.Find(Unit.Key);
-                    if (!Entity || Entity->Entry!=Entry || (!IncludeDead && Entity->GetHealth()<=0) || !IsValid(Unit.Value)) continue;
-                    const auto* Body=FindObjectFast<UBoxComponent>(Unit.Value.Get(),TEXT("UnitSelection"));
+                    if (!Entity || Entity->Entry!=Entry || !IsValid(Unit.Value)) continue;
+                    if (Mailbox && (!Entity->IsGameObject() || Entity->GetFieldByte(GameObjectField::BYTES_1,1)!=WowGameObjectType::MAILBOX)) continue;
+                    if (!Mailbox && !IncludeDead && Entity->GetHealth()<=0) continue;
+                    const auto* Body=FindObjectFast<UBoxComponent>(Unit.Value.Get(),Mailbox?TEXT("GameObjectSelection"):TEXT("UnitSelection"));
                     if (!Body) continue;
                     const double Distance=FVector::DistSquared(Body->GetComponentLocation(),C.GetPawn()->GetActorLocation());
                     FVector2D Point;
@@ -1379,17 +1387,22 @@ struct FWowGameplayProbe
                 {
                     C.GameplayProbePointer=Pointer;
                     C.UIManager->GetFrameManager()->UpdateMouseHover(Pointer.X,Pointer.Y);
-                    if (Op==TEXT("hover_world_unit")) Done=true;
+                    if (Op==TEXT("hover_world_unit") || Op==TEXT("hover_world_mailbox")) Done=true;
                     else
                     {
-                        if (C.TargetGuid==Guid) { Failure=TEXT("Clear or change the target before verifying a world click"); Finish(C,false); return; }
+                        if (Mailbox ? Handler.CurrentMailboxGuid!=0 : C.TargetGuid==Guid)
+                        {
+                            Failure=Mailbox?TEXT("Close the inbox before verifying a world mailbox click"):
+                                TEXT("Clear or change the target before verifying a world click");
+                            Finish(C,false); return;
+                        }
                         if (ThroughSlate)
                         {
                             // Let the real viewport derive the pointer from the
                             // Slate event. The target setter must read that pixel.
                             C.GameplayProbePointer.Reset();
                             SlateClickPoint=Pointer;
-                            if (!RouteWorldClick(C,true)) { Failure=TEXT("Slate could not route the click to the game window"); Finish(C,false); return; }
+                            if (!RouteWorldClick(C,true,Mailbox)) { Failure=TEXT("Slate could not route the click to the game window"); Finish(C,false); return; }
                         }
                         else
                         {
@@ -1432,6 +1445,62 @@ struct FWowGameplayProbe
             double Tolerance=1.5; Step->TryGetNumberField(TEXT("tolerance"),Tolerance); Tolerance=FMath::Clamp(Tolerance,.01,10.);
             const auto* Player=C.ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
             Done=Player && FVector::Distance(FWowCoordinate::UEToWow(Feet),Expected)<=Tolerance && FVector::Distance(Player->Movement.Position,Expected)<=Tolerance;
+        }
+        else if (Op==TEXT("inspect_hip_daggers"))
+        {
+            using Attachment=FWowEquipmentManager::EAttachmentPoint;
+            const auto* Character=Cast<AWowPlayerCharacter>(C.GetPawn());
+            const auto* Animation=Character?Character->AnimationController.Get():nullptr;
+            const auto* Runtime=Animation?Animation->GetRuntimeInstance():nullptr;
+            const auto Model=Animation?Animation->GetRuntimeModel():nullptr;
+            const auto* Equipment=C.WorldHandEquipment.Find(Handler.EntityManager.LocalPlayerGuid);
+            const auto* Self=Handler.EntityManager.GetLocalPlayer();
+            const int32 ExpectedAnimation=Step->GetIntegerField(TEXT("animation"));
+            if(!Runtime || !Model || !Equipment || !Self || Runtime->GetM2AnimationId()!=ExpectedAnimation) return;
+            const auto* Mesh=Equipment->Mesh.Get();
+            const auto* Stand=Model->AnimationTracks.FindByPredicate([](const FM2AnimationData& Clip)
+            {
+                return Clip.AnimationId==0 && Clip.SubAnimationId==0;
+            });
+            if(!Mesh || !Stand) return;
+            auto State=MakeShared<FJsonObject>();
+            State->SetNumberField(TEXT("animation"),Runtime->GetM2AnimationId());
+            State->SetNumberField(TEXT("sheathState"),Self->GetSheathState());
+            bool Valid=Self->GetSheathState()==0;
+            for(int32 SlotIndex=0;SlotIndex<2;++SlotIndex)
+            {
+                const auto Expected=SlotIndex==0?Attachment::MainHandHip:Attachment::OffHandHip;
+                const auto& Slot=Equipment->Slots[SlotIndex];
+                const auto* Component=Slot.Component.Get();
+                const auto* Socket=Model->Attachments.FindByPredicate([Expected](const FM2Attachment& A)
+                {
+                    return A.Id==static_cast<uint32>(Expected);
+                });
+                if(!Component || !Socket || !Stand->BoneTracks.IsValidIndex(Socket->Bone)) return;
+                const auto& Keys=Stand->BoneTracks[Socket->Bone].RotValues;
+                if(Keys.IsEmpty()) return;
+                const FName BoneName=FWowEquipmentManager::GetAttachmentBoneName(*Model,Expected);
+                const auto Actual=Mesh->GetSocketTransform(BoneName,RTS_ParentBoneSpace).GetRotation();
+                const auto Authored=FWowCoordinate::ModelRotationToUE(Keys[0]);
+                const double Error=FMath::RadiansToDegrees(Actual.AngularDistance(Authored));
+                auto Report=MakeShared<FJsonObject>();
+                Report->SetNumberField(TEXT("display"),Slot.DisplayId);
+                Report->SetNumberField(TEXT("attachment"),static_cast<uint32>(Slot.Attachment));
+                Report->SetStringField(TEXT("bone"),Component->GetAttachSocketName().ToString());
+                Report->SetNumberField(TEXT("componentId"),Component->GetUniqueID());
+                Report->SetNumberField(TEXT("socketRotationErrorDegrees"),Error);
+                State->SetObjectField(SlotIndex==0?TEXT("mainHand"):TEXT("offHand"),Report);
+                Valid=Valid && Slot.Attachment==Expected && Component->GetAttachSocketName()==BoneName &&
+                    Component->GetRelativeLocation().Equals(FWowEquipmentManager::GetAttachmentOffset(*Model,Expected),.01) &&
+                    Error<10;
+            }
+            Inspections->SetObjectField(Step->GetStringField(TEXT("label")),State);
+            if(!Valid)
+            {
+                Failure=TEXT("The sheathed dagger pair did not retain its authored hip attachment poses");
+                Finish(C,false); return;
+            }
+            Done=true;
         }
         else if (Op==TEXT("walk"))
         {

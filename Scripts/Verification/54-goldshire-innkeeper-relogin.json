@@ -1,0 +1,8 @@
+{
+  "width":1280, "height":720,
+  "steps":[
+    {"op":"wait_world","timeout":140}, {"op":"wait_floor","timeout":80},
+    {"op":"lua_wait","condition":"GetBindLocation()=='Goldshire'","timeout":15},
+    {"op":"capture","name":"06-goldshire-bind-survives-relogin"}
+  ]
+}

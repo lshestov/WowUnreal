@@ -1,0 +1,143 @@
+{
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": false,
+  "qaSpawnEntry": 240,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 720,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "position": [
+        -9453.1,
+        57.4,
+        56.7
+      ],
+      "op": "walk",
+      "timeout": 24
+    },
+    {
+      "position": [
+        -9458.8,
+        49.8,
+        57
+      ],
+      "op": "walk",
+      "timeout": 17,
+      "direct": true
+    },
+    {
+      "position": [
+        -9457,
+        46.9,
+        56.44
+      ],
+      "op": "walk",
+      "timeout": 15,
+      "direct": true
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "x": 0.77,
+      "y": 0.58,
+      "op": "move_pointer"
+    },
+    {
+      "op": "lua",
+      "code": "ChatFrame1:SetFading(false); ChatFrame1:Clear(); ChatFrame1:AddMessage('Goldshire mailbox: meet me by the inn.',1,1,1); ChatFrame1:AddMessage('The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog.',1,1,0); ChatFrame1:AddMessage('Meet |cff00ff00Marshal Dughan|r at the Goldshire inn.',1,0.8,0.5)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "01-goldshire-mailbox-and-chat"
+    },
+    {
+      "timeout": 14,
+      "entry": 142075,
+      "op": "hover_world_mailbox"
+    },
+    {
+      "op": "capture",
+      "name": "02-goldshire-mailbox-hit"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not MailFrame:IsVisible()); GoldshireMailWatch=CreateFrame('Frame'); GoldshireMailWatch.inbox=0; GoldshireMailWatch:RegisterEvent('MAIL_INBOX_UPDATE'); GoldshireMailWatch:SetScript('OnEvent',function(self) self.inbox=self.inbox+1 end)"
+    },
+    {
+      "timeout": 14,
+      "entry": 142075,
+      "op": "click_world_mailbox"
+    },
+    {
+      "condition": "MailFrame:IsVisible() and GoldshireMailWatch.inbox>=1 and GetInboxNumItems()==0",
+      "timeout": 15,
+      "op": "lua_wait"
+    },
+    {
+      "op": "capture",
+      "name": "03-empty-inbox-after-right-click"
+    },
+    {
+      "timeout": 8,
+      "name": "InboxCloseButton",
+      "op": "click_frame"
+    },
+    {
+      "condition": "not MailFrame:IsVisible()",
+      "timeout": 8,
+      "op": "lua_wait"
+    },
+    {
+      "op": "capture",
+      "name": "04-mailbox-closed"
+    },
+    {
+      "op": "lua",
+      "code": "GoldshireDefaultIndent=ChatFrame1:GetIndentedWordWrap(); ChatFrame1:SetIndentedWordWrap(false); assert(not ChatFrame1:GetIndentedWordWrap()); assert(ChatFrame1:GetNumMessages()==3)"
+    },
+    {
+      "op": "capture",
+      "name": "05-chat-indentation-off"
+    },
+    {
+      "op": "lua",
+      "code": "ChatFrame1:SetIndentedWordWrap(true); assert(ChatFrame1:GetIndentedWordWrap()); assert(ChatFrame1:GetNumMessages()==3)"
+    },
+    {
+      "op": "capture",
+      "name": "06-chat-indentation-on"
+    },
+    {
+      "op": "lua",
+      "code": "ChatFrame1:SetIndentedWordWrap(GoldshireDefaultIndent and true or false)"
+    },
+    {
+      "op": "capture",
+      "name": "07-chat-default-restored"
+    }
+  ],
+  "networkTrace": true
+}
