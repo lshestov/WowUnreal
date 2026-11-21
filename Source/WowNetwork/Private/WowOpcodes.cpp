@@ -35,6 +35,7 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_ACCOUNT_DATA_TIMES:       return TEXT("SMSG_ACCOUNT_DATA_TIMES");
     case SMSG_SET_PROFICIENCY:          return TEXT("SMSG_SET_PROFICIENCY");
     case SMSG_POWER_UPDATE:             return TEXT("SMSG_POWER_UPDATE");
+    case SMSG_UPDATE_COMBO_POINTS:      return TEXT("SMSG_UPDATE_COMBO_POINTS");
     case SMSG_AURA_UPDATE:              return TEXT("SMSG_AURA_UPDATE");
     case SMSG_ADDON_INFO:               return TEXT("SMSG_ADDON_INFO");
     case SMSG_WARDEN_DATA:              return TEXT("SMSG_WARDEN_DATA");

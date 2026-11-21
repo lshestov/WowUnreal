@@ -78,6 +78,44 @@ bool LoadCombatDbc()
 constexpr uint64 Victim=0xF130000005000001ULL;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCombatComboPoints, "WowUnreal.Hud.CombatComboPoints",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FCombatComboPoints::RunTest(const FString&)
+{
+    FCombatFixture Fixture;
+    auto& Handler = Fixture.Connection->PacketHandler;
+    Handler.EntityManager.GetLocalPlayer()->SetField(UnitField::BYTES_0, 1 | (4 << 8));
+    Fixture.Connection->SendSetSelection(static_cast<int64>(Victim));
+    int32 Updates = 0;
+    Handler.OnComboPointsUpdated.AddLambda([&Updates]() { ++Updates; });
+
+    FCombatPacket Points;
+    Points.Guid(Victim);
+    Points.Byte(2);
+    Handler.HandlePacket(WowOpcode::SMSG_UPDATE_COMBO_POINTS, Points.Data);
+    TestEqual(TEXT("Authoritative packet notifies UI once"), Updates, 1);
+    TestTrue(TEXT("Lua reports points for the selected victim only"),
+        Fixture.Lua.ExecuteString(TEXT("assert(GetComboPoints('player','target') == 2 and GetComboPoints('player') == 2 and GetComboPoints('player','player') == 0 and GetComboPoints('target') == 0)")));
+    TestTrue(TEXT("Wrath uses the current selection when an optional target token resolves to no unit"),
+        Fixture.Lua.ExecuteString(TEXT("assert(not UnitExists('party1') and not UnitExists('mouseover') and GetComboPoints('player','party1') == 2 and GetComboPoints('player','mouseover') == 2)")));
+
+    Points.Data.Pop();
+    Handler.HandlePacket(WowOpcode::SMSG_UPDATE_COMBO_POINTS, Points.Data);
+    TestEqual(TEXT("Truncated packet preserves the last amount"), Handler.GetComboPoints(Victim), uint8(2));
+    TestEqual(TEXT("Truncated packet does not notify UI"), Updates, 1);
+
+    Fixture.Connection->SendSetSelection(1);
+    TestTrue(TEXT("Changing selection hides the previous target's points"),
+        Fixture.Lua.ExecuteString(TEXT("assert(GetComboPoints('player','target') == 0)")));
+    Fixture.Connection->SendSetSelection(static_cast<int64>(Victim));
+    Points.Byte(0);
+    Handler.HandlePacket(WowOpcode::SMSG_UPDATE_COMBO_POINTS, Points.Data);
+    TestEqual(TEXT("Spending points notifies UI"), Updates, 2);
+    TestTrue(TEXT("Lua clears points when the server consumes them"),
+        Fixture.Lua.ExecuteString(TEXT("assert(GetComboPoints('player','target') == 0)")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCombatWrathTuple,"WowUnreal.Hud.CombatWrathTuple",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FCombatWrathTuple::RunTest(const FString&)
 {

@@ -425,6 +425,19 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
 }
 
 void FWowPacketHandler::HandleAuraUpdate(FPacketReader& R) {uint64 Target=0; if(Guid(R,Target)) HandleAuraRecords(R,Target);}
+
+void FWowPacketHandler::HandleComboPointsUpdate(FPacketReader& R)
+{
+    uint64 TargetGuid = 0;
+    if (!Guid(R, TargetGuid) || R.Remaining() != 1)
+    {
+        return;
+    }
+
+    ComboTargetGuid = TargetGuid;
+    ComboPoints = R.ReadU8();
+    OnComboPointsUpdated.Broadcast();
+}
 void FWowPacketHandler::HandleAuraUpdateAll(FPacketReader& R) {uint64 Target=0; if(Guid(R,Target)) HandleAuraRecords(R,Target,true);}
 void FWowPacketHandler::HandleAuraRecords(FPacketReader& R,uint64 TargetGuid,bool All)
 {

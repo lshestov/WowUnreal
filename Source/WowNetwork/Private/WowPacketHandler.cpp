@@ -60,6 +60,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_AURA_UPDATE,              &FWowPacketHandler::HandleAuraUpdate);
     Handlers.Add(WowOpcode::SMSG_AURA_UPDATE_ALL,          &FWowPacketHandler::HandleAuraUpdateAll);
     Handlers.Add(WowOpcode::SMSG_POWER_UPDATE,             &FWowPacketHandler::HandlePowerUpdate);
+    Handlers.Add(WowOpcode::SMSG_UPDATE_COMBO_POINTS,      &FWowPacketHandler::HandleComboPointsUpdate);
     Handlers.Add(WowOpcode::SMSG_MONSTER_MOVE,             &FWowPacketHandler::HandleMonsterMove);
 
     // Inventory system handlers
@@ -334,6 +335,8 @@ void FWowPacketHandler::HandleLoginVerifyWorld(FPacketReader& R)
 
     // Clear quest log on zone change
     QuestLog.Empty();
+    ComboTargetGuid = 0;
+    ComboPoints = 0;
 
     CurrentMapId=MapId;
     LastLocalMovementGuid = 0;

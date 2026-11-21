@@ -5562,40 +5562,21 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "PetHasActionBar", L_PetHasActionBar);
     lua_register(L, "HasFullControl", [](lua_State* L2) -> int { lua_pushboolean(L2, 1); return 1; });
     lua_register(L, "GetComboPoints", [](lua_State* L2) -> int {
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        if (!Ctx || !Ctx->EntityManager)
+        luaL_checkstring(L2, 1);
+        const FWowLuaContext* Context = WowLuaApi::GetContext(L2);
+        const FWowPlayerEntity* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+        uint8 Points = 0;
+        if (Player && Context->ConnectionManager && ResolveUnitGuid(L2) == Player->Guid
+            && (Player->GetClassId() == 4 || Player->GetClassId() == 11))
         {
-            lua_pushnumber(L2, 0);
-            return 1;
+            uint64 TargetGuid = lua_isnoneornil(L2, 2) ? 0 : ResolveUnitGuid(L2, 2);
+            if (TargetGuid == 0)
+            {
+                TargetGuid = static_cast<uint64>(Context->ConnectionManager->GetTargetGuid());
+            }
+            Points = Context->ConnectionManager->PacketHandler.GetComboPoints(TargetGuid);
         }
-
-        FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer();
-        if (!Player)
-        {
-            lua_pushnumber(L2, 0);
-            return 1;
-        }
-
-        // Get target (combo points are typically on target)
-        uint64 TargetGuid = ResolveUnitGuid(L2, 2); // second parameter is target
-        if (TargetGuid == 0 && Ctx->ConnectionManager)
-        {
-            TargetGuid = static_cast<uint64>(Ctx->ConnectionManager->GetTargetGuid());
-        }
-
-        // Combo points are stored as part of unit fields
-        // For 3.3.5a, they're typically in a power field or custom field
-        // This would need the exact field mapping, for now return based on class
-        uint8 ClassId = Player->GetClassId();
-        if (ClassId == 4 || ClassId == 11) // Rogue or Druid
-        {
-            // Return 0-5 combo points - would read from actual field in real implementation
-            lua_pushnumber(L2, 0);
-        }
-        else
-        {
-            lua_pushnumber(L2, 0);
-        }
+        lua_pushinteger(L2, Points);
         return 1;
     });
     lua_register(L, "GetPVPLifetimeStats", [](lua_State* L2) -> int {

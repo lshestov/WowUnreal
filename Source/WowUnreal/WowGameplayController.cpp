@@ -322,6 +322,11 @@ void AWowGameplayController::BindEntityEvents()
 		if(Guid==ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid) FireUIEvent(TEXT("UNIT_AURA"),{TEXT("player")});
 		else if(Guid==TargetGuid) FireUIEvent(TEXT("UNIT_AURA"),{TEXT("target")});
 	});
+	ConnectionManager->PacketHandler.OnComboPointsUpdated.AddWeakLambda(this, [this]()
+	{
+		FireUIEvent(TEXT("UNIT_COMBO_POINTS"), {TEXT("player")});
+		FireUIEvent(TEXT("ACTIONBAR_UPDATE_USABLE"));
+	});
 
 	// Listen for login verify world — teleport pawn to spawn position
 	ConnectionManager->PacketHandler.OnLoginVerifyWorld.AddUObject(

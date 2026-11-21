@@ -185,6 +185,11 @@ public:
     FOnWowCombatFlags OnResolveCombatFlags;
     FOnWowCastResult OnCastResult;
     FOnWowCastState OnCastState;
+    uint8 GetComboPoints(uint64 TargetGuid) const
+    {
+        return TargetGuid != 0 && TargetGuid == ComboTargetGuid ? ComboPoints : 0;
+    }
+    FSimpleMulticastDelegate OnComboPointsUpdated;
     struct FCast {uint32 Spell=0; uint8 Counter=0; double Started=0,Ends=0; bool Channel=false;};
     TMap<uint64,FWowSpellLaunch> RecentSpellLaunches;
     TMap<uint64,FCast> Casts;
@@ -608,6 +613,9 @@ private:
     void HandleCancelAutoRepeat(FPacketReader& R);
     void HandleAttackStop(FPacketReader& R);
     void HandleAuraUpdate(FPacketReader& R);
+    void HandleComboPointsUpdate(FPacketReader& R);
+    uint64 ComboTargetGuid = 0;
+    uint8 ComboPoints = 0;
     void HandleAuraUpdateAll(FPacketReader& R);
     void HandleAuraRecords(FPacketReader& R,uint64 TargetGuid,bool All=false);
     void HandlePowerUpdate(FPacketReader& R);
