@@ -182,17 +182,30 @@ UMaterial* GetEquipmentMaterial()
         UE_LOG(LogWowEquip, Error, TEXT("Missing cookable M_WowCharacter material for equipment"));
     return CachedMaterial.Get();
 }
-void ApplyEquipmentMaterial(UPrimitiveComponent* Component, UTexture2D* Texture)
+void ApplyEquipmentMaterial(UPrimitiveComponent* Component, UTexture2D* Texture, const USkeletalMeshComponent& CharacterMesh)
 {
-    if (!Component || !Texture)
+    float DisplayOpacity = 1.0f;
+    // The character material also carries the display's alpha when the server
+    // attaches a hand item after the creature was spawned.
+    const FMaterialParameterInfo Parameter(FWowRuntimeMeshMaterials::DisplayOpacityParameter);
+    for (int32 Slot = 0; Slot < CharacterMesh.GetNumMaterials(); ++Slot)
     {
-        return;
+        const UMaterialInterface* Material = CharacterMesh.GetMaterial(Slot);
+        if (Material && Material->GetScalarParameterValue(Parameter, DisplayOpacity))
+            break;
     }
 
-    if (UMaterial* BaseMat = GetEquipmentMaterial())
+    UMaterialInterface* AlphaMaterial = DisplayOpacity < 1.0f ? FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial() : nullptr;
+    if (!Texture && !AlphaMaterial)
+        return;
+
+    if (UMaterialInterface* BaseMat = AlphaMaterial ? AlphaMaterial : GetEquipmentMaterial())
     {
         UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, Component);
-        MID->SetTextureParameterValue(TEXT("BaseTexture"), Texture);
+        if (Texture)
+            MID->SetTextureParameterValue(TEXT("BaseTexture"), Texture);
+        if (AlphaMaterial)
+            MID->SetScalarParameterValue(FWowRuntimeMeshMaterials::DisplayOpacityParameter, DisplayOpacity);
         Component->SetMaterial(0, MID);
     }
 }
@@ -546,7 +559,7 @@ USceneComponent* FWowEquipmentManager::AttachEquipment(FMpqManager* Mpq, FWowAss
         EquipmentTexture = LoadBlpTexture(Mpq, Cache, TexPath);
     }
 
-    ApplyEquipmentMaterial(WeaponComp, EquipmentTexture);
+    ApplyEquipmentMaterial(WeaponComp, EquipmentTexture, *CharacterMesh);
 
     UE_LOG(LogWowEquip, Log, TEXT("Attached equipment %d (%s) to bone %s"),
         ItemDisplayId, *ModelPath, *BoneName.ToString());

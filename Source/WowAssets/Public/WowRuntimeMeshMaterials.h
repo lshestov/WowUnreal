@@ -12,4 +12,7 @@ public:
     static void Assign(UStaticMesh* Mesh, FMeshDescription& Description,
         const TArray<UMaterialInterface*>& Materials);
     static void AssignSingle(UStaticMesh* Mesh, FMeshDescription& Description, UMaterialInterface* Material);
+
+    static UMaterialInterface* GetCreatureAlphaMaterial();
+    static const FName DisplayOpacityParameter;
 };

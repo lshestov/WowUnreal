@@ -5,6 +5,7 @@
 #include "WowSkeletalMeshBuilder.h"
 #include "WowCharacterTexture.h"
 #include "WowEquipmentManager.h"
+#include "WowRuntimeMeshMaterials.h"
 #include "WowAssetCache.h"
 #include "WowTextureFactory.h"
 #include "WowAnimationController.h"
@@ -209,19 +210,38 @@ UTexture2D* LoadBlpTexture(FMpqManager* Mpq, FWowAssetCache* Cache, const FStrin
     return Texture;
 }
 
-void ApplyTexturedMaterial(UPrimitiveComponent* Component, UTexture2D* Texture)
+void ApplyCharacterMaterial(UPrimitiveComponent* Component, int32 Slot, UMaterialInterface* BaseMaterial,
+    UMaterialInterface* AlphaMaterial, UTexture2D* Texture, float DisplayOpacity, const FM2RenderPass* Pass = nullptr)
 {
-    if (!Component || !Texture)
-    {
-        return;
-    }
-
-    if (UMaterial* BaseMat = GetCharacterMaterial())
-    {
-        UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, Component);
+    auto* MID = UMaterialInstanceDynamic::Create(AlphaMaterial ? AlphaMaterial : BaseMaterial, Component);
+    if (Texture)
         MID->SetTextureParameterValue(TEXT("BaseTexture"), Texture);
-        Component->SetMaterial(0, MID);
+    if (AlphaMaterial)
+    {
+        MID->SetScalarParameterValue(FWowRuntimeMeshMaterials::DisplayOpacityParameter, DisplayOpacity);
+        if (Pass)
+        {
+            MID->SetScalarParameterValue(TEXT("TextureAlphaMode"), FMath::Min(Pass->BlendMode, uint16(2)));
+            MID->SetScalarParameterValue(TEXT("TextureAlphaCutoff"), 224.0f / 255.0f);
+            MID->SetScalarParameterValue(TEXT("ShowBackfaces"), (Pass->Flags & 4) ? 1.0f : 0.0f);
+        }
     }
+    Component->SetMaterial(Slot, MID);
+}
+
+UTexture2D* LoadHairTexture(FMpqManager* Mpq, FWowAssetCache* Cache,
+    const FWowCharacterTexture::FCustomization& Customization)
+{
+    for (const FCharSectionsDbcEntry& Entry : FDbcStore::Get().CharSections().GetAll())
+    {
+        if (Entry.RaceID == Customization.RaceId && Entry.SexID == Customization.Gender &&
+            Entry.Type == 3 && Entry.Variation == Customization.HairStyle &&
+            Entry.Color == Customization.HairColor && !Entry.Textures[0].IsEmpty())
+        {
+            return LoadBlpTexture(Mpq, Cache, Entry.Textures[0]);
+        }
+    }
+    return nullptr;
 }
 
 UTexture2D* ResolveCreatureTextureOverride(FMpqManager* Mpq, FWowAssetCache* Cache,
@@ -665,7 +685,8 @@ AActor* FWowCharacterBuilder::SpawnCharacterWithEquipment(UWorld* World, FMpqMan
     if (const auto* Helm = Params.Equipment.FindByPredicate([](const FEquipmentSlot& Slot)
         { return Slot.AttachPoint == FWowEquipmentManager::EAttachmentPoint::Helmet; }))
         VisibleEquipment.HelmetDisplayId = Helm->ItemDisplayId;
-    AActor* Actor = SpawnM2Actor(World, Mpq, Cache, ModelPath, Location, Rotation, Params.Scale, FinalTex, &Params.Customization, &VisibleEquipment);
+    AActor* Actor = SpawnM2Actor(World, Mpq, Cache, ModelPath, Location, Rotation, Params.Scale, FinalTex,
+        &Params.Customization, &VisibleEquipment, nullptr, Params.DisplayOpacity);
     if (!Actor) return nullptr;
 
     // Attach equipment
@@ -741,9 +762,10 @@ AActor* FWowCharacterBuilder::SpawnCreatureByDisplayId(UWorld* World, FMpqManage
         ModelPath = ModelPath.Left(ModelPath.Len() - 4) + TEXT(".m2");
     }
 
-    float Scale = DisplayInfo->Scale * ModelData->Scale;
-    UE_LOG(LogWowCharacter, Log, TEXT("Spawning creature: DisplayID=%d Model=%s Scale=%.2f"),
-        DisplayId, *ModelPath, Scale);
+    const float Scale = DisplayInfo->Scale * ModelData->Scale;
+    const float DisplayOpacity = FMath::Min(DisplayInfo->Opacity, 255u) / 255.0f;
+    UE_LOG(LogWowCharacter, Log, TEXT("Spawning creature: DisplayID=%d Model=%s Scale=%.2f Opacity=%.4f"),
+        DisplayId, *ModelPath, Scale, DisplayOpacity);
 
     if (const auto* Extra = Dbc.CreatureDisplayInfoExtra().GetById(DisplayInfo->ExtendedDisplayInfoID))
     {
@@ -754,6 +776,7 @@ AActor* FWowCharacterBuilder::SpawnCreatureByDisplayId(UWorld* World, FMpqManage
             Extra->HairStyle, Extra->HairColor, Extra->FacialHair};
         Params.ModelPathOverride = ModelPath;
         Params.Scale = Scale;
+        Params.DisplayOpacity = DisplayOpacity;
         if (!Extra->BakedTexture.IsEmpty())
         {
             Params.BakedTexturePath = TEXT("Textures\\BakedNpcTextures\\") + Extra->BakedTexture;
@@ -780,13 +803,14 @@ AActor* FWowCharacterBuilder::SpawnCreatureByDisplayId(UWorld* World, FMpqManage
     const FString Skins[] = {DisplayInfo->Texture1, DisplayInfo->Texture2, DisplayInfo->Texture3};
     for (int32 Skin = 0; Skin < 3; ++Skin)
         if (auto* Texture = ResolveCreatureTextureOverride(Mpq, Cache, ModelPath, Skins[Skin])) Replacements.Add(11 + Skin, Texture);
-    return SpawnM2Actor(World, Mpq, Cache, ModelPath, Location, Rotation, Scale, nullptr, nullptr, nullptr, &Replacements);
+    return SpawnM2Actor(World, Mpq, Cache, ModelPath, Location, Rotation, Scale,
+        nullptr, nullptr, nullptr, &Replacements, DisplayOpacity);
 }
 
 AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWowAssetCache* Cache,
     const FString& ModelPath, const FVector& Location, const FRotator& Rotation, float Scale,
     UTexture2D* OverrideTexture, const FWowCharacterTexture::FCustomization* Customization,
-    const FBodyEquipment* BodyEquipment, const TMap<uint32, UTexture2D*>* ReplacementTextures)
+    const FBodyEquipment* BodyEquipment, const TMap<uint32, UTexture2D*>* ReplacementTextures, float DisplayOpacity)
 {
     if (!World || !Mpq) return nullptr;
 
@@ -838,6 +862,12 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
     AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform(Rotation, Location));
     if (!Actor) return nullptr;
 
+    // Retain the unit, bounds and animation for displays that draw no geometry.
+    if (DisplayOpacity <= 0.0f)
+        Actor->SetActorHiddenInGame(true);
+    UMaterialInterface* AlphaMaterial = DisplayOpacity > 0.0f && DisplayOpacity < 1.0f
+        ? FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial() : nullptr;
+
     USceneComponent* Root = NewObject<USceneComponent>(Actor, TEXT("Root"));
     Actor->SetRootComponent(Root);
     Root->RegisterComponent();
@@ -880,8 +910,7 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
             }
         }
 
-        // Build BODY mesh (excludes hair sections that need different texture)
-        // Hair sections are identified by M2 texture type 6
+        // Hair sections are identified by M2 texture type 6.
         TMap<uint16, uint16> BodyGeosets = VisibleGeosets;
         TMap<uint16, uint16> HairOnlyGeosets;
         bool bHasHairSections = false;
@@ -934,6 +963,7 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
             // Fix M2 model orientation: M2 models face +Y in WoW space, need -90 degree yaw for UE5
             SkelMesh->SetRelativeRotation(FRotator(0, -90, 0));
 
+            UTexture2D* HairTexture = bHasHairSections ? LoadHairTexture(Mpq, Cache, *Customization) : nullptr;
             if (UMaterial* BaseMat = GetCharacterMaterial())
             {
                 for (int32 MatIdx = 0; MatIdx < SkeletalMesh->GetMaterials().Num(); ++MatIdx)
@@ -946,6 +976,9 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
                         SectionTexture = LoadBlpTexture(Mpq, Cache, M2Data->TexturePaths[TextureIndex]);
                     if (ReplacementTextures)
                         if (UTexture2D* const* Replacement = ReplacementTextures->Find(Type)) SectionTexture = *Replacement;
+                    // Blending the hair from two components would compound its opacity.
+                    if (AlphaMaterial && Type == 6 && HairTexture)
+                        SectionTexture = HairTexture;
                     if (Type == 2 && BodyEquipment && BodyEquipment->CapeDisplayId)
                         if (const auto* Cape = FDbcStore::Get().ItemDisplayInfo().GetById(BodyEquipment->CapeDisplayId))
                             SectionTexture = ResolveCreatureTextureOverride(Mpq, Cache, TEXT("Item\\ObjectComponents\\Cape\\Cape.m2"), Cape->ModelTextures[0]);
@@ -962,6 +995,8 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
                         {
                             auto* MID = UMaterialInstanceDynamic::Create(EffectMaterial, SkelMesh);
                             MID->SetTextureParameterValue(TEXT("ParticleTexture"), SectionTexture);
+                            if (AlphaMaterial)
+                                MID->SetScalarParameterValue(FWowRuntimeMeshMaterials::DisplayOpacityParameter, DisplayOpacity);
                             MID->SetScalarParameterValue(TEXT("SphereMap"), Pass->TexCoord == MAX_uint16 ? 1.0f : 0.0f);
                             if (bModulate)
                                 MID->SetScalarParameterValue(TEXT("ModulationGain"), Pass->BlendMode == 6 ? 2.0f : 1.0f);
@@ -971,9 +1006,7 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
                             continue;
                         }
                     }
-                    UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, SkelMesh);
-                    if (SectionTexture) MID->SetTextureParameterValue(TEXT("BaseTexture"), SectionTexture);
-                    SkelMesh->SetMaterial(MatIdx, MID);
+                    ApplyCharacterMaterial(SkelMesh, MatIdx, BaseMat, AlphaMaterial, SectionTexture, DisplayOpacity, Pass);
                 }
             }
             SkelMesh->RegisterComponent();
@@ -985,51 +1018,31 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
             }
 
             // Build SEPARATE hair mesh if there are hair-textured sections
-            if (bHasHairSections && Customization)
+            if (HairTexture && !AlphaMaterial)
             {
-                // Load hair texture
-                UTexture2D* HairTexture = nullptr;
-                for (const FCharSectionsDbcEntry& Entry : FDbcStore::Get().CharSections().GetAll())
+                // Build hair-only mesh: include ONLY render passes with texture type 6
+                USkeletalMesh* HairMesh = FWowSkeletalMeshBuilder::CreateSkeletalMeshByTextureType(
+                    *M2Data, Skeleton, ModelPath + TEXT("_hair"), Mpq, Cache, 6, GeosetFilter);
+
+                if (HairMesh)
                 {
-                    if (Entry.RaceID == Customization->RaceId && Entry.SexID == Customization->Gender &&
-                        Entry.Type == 3 && Entry.Variation == Customization->HairStyle &&
-                        Entry.Color == Customization->HairColor && !Entry.Textures[0].IsEmpty())
+                    USkeletalMeshComponent* HairComp = NewObject<USkeletalMeshComponent>(Actor, TEXT("HairMesh"));
+                    HairComp->SetupAttachment(SkelMesh);
+                    HairComp->SetSkeletalMesh(HairMesh);
+                    HairComp->SetRelativeTransform(FTransform::Identity);
+                    HairComp->SetCastShadow(true);
+                    HairComp->SetLightingChannels(true,true,false);
+                    HairComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                    HairComp->SetLeaderPoseComponent(SkelMesh); // Follow body animations
+
+                    if (UMaterial* BaseMat = GetCharacterMaterial())
                     {
-                        HairTexture = LoadBlpTexture(Mpq, Cache, Entry.Textures[0]);
-                        break;
+                        for (int32 MatIdx = 0; MatIdx < HairMesh->GetMaterials().Num(); ++MatIdx)
+                            ApplyCharacterMaterial(HairComp, MatIdx, BaseMat, nullptr, HairTexture, 1.0f);
                     }
-                }
-
-                if (HairTexture)
-                {
-                    // Build hair-only mesh: include ONLY render passes with texture type 6
-                    USkeletalMesh* HairMesh = FWowSkeletalMeshBuilder::CreateSkeletalMeshByTextureType(
-                        *M2Data, Skeleton, ModelPath + TEXT("_hair"), Mpq, Cache, 6, GeosetFilter);
-
-                    if (HairMesh)
-                    {
-                        USkeletalMeshComponent* HairComp = NewObject<USkeletalMeshComponent>(Actor, TEXT("HairMesh"));
-                        HairComp->SetupAttachment(SkelMesh);
-                        HairComp->SetSkeletalMesh(HairMesh);
-                        HairComp->SetRelativeTransform(FTransform::Identity);
-                        HairComp->SetCastShadow(true);
-                        HairComp->SetLightingChannels(true,true,false);
-                        HairComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-                        HairComp->SetLeaderPoseComponent(SkelMesh); // Follow body animations
-
-                        if (UMaterial* BaseMat = GetCharacterMaterial())
-                        {
-                            for (int32 MatIdx = 0; MatIdx < HairMesh->GetMaterials().Num(); ++MatIdx)
-                            {
-                                UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, HairComp);
-                                MID->SetTextureParameterValue(TEXT("BaseTexture"), HairTexture);
-                                HairComp->SetMaterial(MatIdx, MID);
-                            }
-                        }
-                        HairComp->RegisterComponent();
-                        UE_LOG(LogWowCharacter, Log, TEXT("Created separate hair mesh with texture: %s"),
-                            *HairTexture->GetName());
-                    }
+                    HairComp->RegisterComponent();
+                    UE_LOG(LogWowCharacter, Log, TEXT("Created separate hair mesh with texture: %s"),
+                        *HairTexture->GetName());
                 }
             }
 
@@ -1093,7 +1106,8 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
         TexToApply = LoadBlpTexture(Mpq, Cache, M2Data->TexturePaths[0]);
     }
 
-    ApplyTexturedMaterial(ProcMesh, TexToApply);
+    if (TexToApply || AlphaMaterial)
+        ApplyCharacterMaterial(ProcMesh, 0, GetCharacterMaterial(), AlphaMaterial, TexToApply, DisplayOpacity);
 
     ProcMesh->RegisterComponent();
 

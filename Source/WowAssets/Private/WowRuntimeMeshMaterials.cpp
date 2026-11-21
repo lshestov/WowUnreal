@@ -1,6 +1,17 @@
 #include "WowRuntimeMeshMaterials.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/Material.h"
 #include "StaticMeshAttributes.h"
+#include "UObject/StrongObjectPtr.h"
+
+const FName FWowRuntimeMeshMaterials::DisplayOpacityParameter(TEXT("WowDisplayOpacity"));
+
+UMaterialInterface* FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial()
+{
+    static TStrongObjectPtr<UMaterial> Material(LoadObject<UMaterial>(nullptr,
+        TEXT("/Game/Materials/M_WowCharacterAlpha.M_WowCharacterAlpha")));
+    return Material.Get();
+}
 
 void FWowRuntimeMeshMaterials::Assign(UStaticMesh* Mesh, FMeshDescription& Description,
     const TArray<UMaterialInterface*>& Materials)

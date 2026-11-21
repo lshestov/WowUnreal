@@ -6,6 +6,7 @@
 #include "Coord/WowCoordinate.h"
 #include "Engine/Texture2D.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Formats/Dbc/CreatureDisplayInfoExtraDbc.h"
@@ -14,6 +15,7 @@
 #include "WowCharacterBuilder.h"
 #include "WowAnimationController.h"
 #include "WowM2AnimInstance.h"
+#include "WowRuntimeMeshMaterials.h"
 #include "WowPacketHandler.h"
 #include "WowGameplayController.h"
 #include "WowConnectionManager.h"
@@ -228,6 +230,92 @@ bool FIdleWowNpcFacingTest::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowCreatureDisplayOpacity, "WowUnreal.Npc.CreatureDisplayOpacity",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowCreatureDisplayOpacity::RunTest(const FString&)
+{
+    FString DataPath;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath))
+    {
+        AddError(TEXT("Supply -wowdata=<existing client Data>"));
+        return false;
+    }
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Existing client MPQs open"), Mpq.Initialize(DataPath))) return false;
+    auto& Dbc = FDbcStore::Get();
+    Dbc.LoadAll(Mpq);
+    Dbc.LoadDeferred(Mpq);
+    FWowAssetCache Cache;
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+
+    const FMaterialParameterInfo OpacityParameter(FWowRuntimeMeshMaterials::DisplayOpacityParameter);
+    const FMaterialParameterInfo BaseTextureParameter(TEXT("BaseTexture"));
+    TArray<UTexture*> OpaqueWolfTextures;
+    struct FDisplay { uint32 Id; uint32 Opacity; };
+    const FDisplay Displays[] = {{161, 255}, {25265, 130}, {1355, 255}, {14212, 0}, {26454, 255}, {26814, 85}};
+    for (const FDisplay& Display : Displays)
+    {
+        AddInfo(FString::Printf(TEXT("Creature display %u with authored alpha %u"), Display.Id, Display.Opacity));
+        const auto* Appearance = Dbc.CreatureDisplayInfo().GetById(Display.Id);
+        if (!TestNotNull(TEXT("Original appearance record"), Appearance)) continue;
+        TestEqual(TEXT("Original DBC alpha byte"), Appearance->Opacity, Display.Opacity);
+        auto* Actor = FWowCharacterBuilder::SpawnCreatureByDisplayId(World, &Mpq, &Cache, Display.Id, FVector::ZeroVector);
+        if (!TestNotNull(TEXT("The unit remains present for all alpha values"), Actor)) continue;
+        TestEqual(TEXT("Only zero alpha hides all rendered parts"), Actor->IsHidden(), Display.Opacity == 0);
+        TestNotNull(TEXT("Alpha retains the native animation controller"), FWowCharacterBuilder::GetAnimationController(Actor));
+        auto* Mesh = Actor->FindComponentByClass<USkeletalMeshComponent>();
+        if (!TestNotNull(TEXT("The display keeps the skeletal mesh and its bounds"), Mesh)) continue;
+        TestTrue(TEXT("The display keeps non-empty bounds"), Mesh->Bounds.SphereRadius > 0.0);
+        const bool bPartial = Display.Opacity > 0 && Display.Opacity < 255;
+        for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
+        {
+            const auto* Material = Mesh->GetMaterial(Slot);
+            if (!TestNotNull(TEXT("Skeletal section has a material"), Material)) continue;
+            if (bPartial)
+            {
+                float Opacity = 0.0f;
+                TestTrue(TEXT("Every partial section receives the authored alpha"),
+                    Material->GetScalarParameterValue(OpacityParameter, Opacity) && FMath::IsNearlyEqual(Opacity, Display.Opacity / 255.0f));
+                TestTrue(TEXT("Partial sections use translucency or their authored effect blend"),
+                    Material->GetBlendMode() == BLEND_Translucent || Material->GetBlendMode() == BLEND_Additive ||
+                    Material->GetBlendMode() == BLEND_Modulate);
+            }
+            if (Display.Id == 161 || Display.Id == 25265)
+            {
+                UTexture* Texture = nullptr;
+                TestTrue(TEXT("Wolf section retains its resolved texture"),
+                    Material->GetTextureParameterValue(BaseTextureParameter, Texture) && Texture);
+                if (Display.Id == 161)
+                {
+                    TestTrue(TEXT("Fully opaque wolf keeps its original masked parent"), Material->GetBlendMode() == BLEND_Masked);
+                    OpaqueWolfTextures.Add(Texture);
+                }
+                else
+                {
+                    TestTrue(TEXT("The opacity-only wolf variant uses the same texture for this layer"),
+                        OpaqueWolfTextures.IsValidIndex(Slot) && OpaqueWolfTextures[Slot] == Texture);
+                }
+            }
+        }
+        if (Display.Id == 26814)
+        {
+            TInlineComponentArray<UStaticMeshComponent*> Equipment(Actor);
+            TestTrue(TEXT("The translucent dwarf retains its shoulder models"), !Equipment.IsEmpty());
+            for (const auto* Item : Equipment)
+            {
+                float Opacity = 0.0f;
+                const auto* Material = Item->GetMaterial(0);
+                TestTrue(TEXT("The attached model inherits the display opacity"), Material && Material->GetBlendMode() == BLEND_Translucent &&
+                    Material->GetScalarParameterValue(OpacityParameter, Opacity) && FMath::IsNearlyEqual(Opacity, 85.0f / 255.0f));
+            }
+        }
+    }
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowNpcModels, "WowUnreal.Npc.MpqModels",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FIdleWowNpcModels::RunTest(const FString& Parameters)
@@ -280,9 +368,9 @@ bool FIdleWowNpcModels::RunTest(const FString& Parameters)
             {
                 UTexture* Bound = nullptr;
                 const auto* Material = Mesh->GetMaterial(Slot);
-                if (!TestTrue(TEXT("CreatureDisplayInfo replacement is bound to its M2 layer"), Material &&
+                if (!TestTrue(FString::Printf(TEXT("M2 layer %d binds the CreatureDisplayInfo replacement %s"), Slot, Expected[Slot]), Material &&
                     Material->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseTexture")), Bound) &&
-                    Bound && Bound->GetName().EndsWith(Expected[Slot]))) continue;
+                    Bound && Bound->GetFName().GetPlainNameString().EndsWith(Expected[Slot]))) continue;
                 const auto* Skin = Cast<UTexture2D>(Bound);
                 TestTrue(TEXT("Original wolf skin has all nine sampling levels"), Skin && Skin->GetNumMips() == 9 &&
                     Skin->Filter == TF_Trilinear);

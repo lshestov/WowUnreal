@@ -2,14 +2,19 @@
 import unreal
 
 edit = unreal.MaterialEditingLibrary
-path = '/Game/Materials/M_WowCharacter'
+translucent = '-WowCreatureMaterialsOnly' in unreal.SystemLibrary.get_command_line().split()
+name = 'M_WowCharacterAlpha' if translucent else 'M_WowCharacter'
+path = '/Game/Materials/' + name
 asset = unreal.load_asset(path)
 if asset is None:
     asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
-        'M_WowCharacter', '/Game/Materials', unreal.Material, unreal.MaterialFactoryNew())
+        name, '/Game/Materials', unreal.Material, unreal.MaterialFactoryNew())
 edit.delete_all_material_expressions(asset)
 asset.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
-asset.set_editor_property('blend_mode', unreal.BlendMode.BLEND_MASKED)
+asset.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT if translucent else unreal.BlendMode.BLEND_MASKED)
+if translucent:
+    asset.set_editor_property('translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    asset.set_editor_property('translucency_pass', unreal.MaterialTranslucencyPass.MTP_BEFORE_DOF)
 asset.set_editor_property('two_sided', True)
 asset.set_editor_property('used_with_skeletal_mesh', True)
 
@@ -26,11 +31,44 @@ def prop(source, output, target):
     if not edit.connect_material_property(source, output, target):
         raise RuntimeError('Cannot connect material property ' + str(target))
 
+def parameter(name, value):
+    scalar = node(unreal.MaterialExpressionScalarParameter)
+    scalar.set_editor_property('parameter_name', name)
+    scalar.set_editor_property('default_value', value)
+    return scalar
+
 tex = node(unreal.MaterialExpressionTextureSampleParameter2D)
 tex.set_editor_property('parameter_name', 'BaseTexture')
 tex.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
 prop(tex, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
-prop(tex, 'A', unreal.MaterialProperty.MP_OPACITY_MASK)
+if translucent:
+    coverage = node(unreal.MaterialExpressionCustom)
+    coverage.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    # Wrath's alpha test is relative to the current model alpha. Test the
+    # original texture alpha before blending the model with the background.
+    coverage.set_editor_property('code', '''
+float Coverage = Mode < 0.5 ? 1.0 : (Mode < 1.5 ? step(Cutout, TextureAlpha) * TextureAlpha : TextureAlpha);
+return DisplayOpacity * Coverage * max(saturate(FaceSign), ShowBackfaces);
+''')
+    sources = [
+        ('TextureAlpha', tex, 'A'),
+        ('DisplayOpacity', parameter('WowDisplayOpacity', 1), ''),
+        ('Mode', parameter('TextureAlphaMode', 1), ''),
+        ('Cutout', parameter('TextureAlphaCutoff', 1 / 3), ''),
+        ('FaceSign', node(unreal.MaterialExpressionTwoSidedSign), ''),
+        ('ShowBackfaces', parameter('ShowBackfaces', 1), ''),
+    ]
+    inputs = []
+    for key, _, _ in sources:
+        entry = unreal.CustomInput()
+        entry.set_editor_property('input_name', key)
+        inputs.append(entry)
+    coverage.set_editor_property('inputs', inputs)
+    for key, source, output in sources:
+        link(source, output, coverage, key)
+    prop(coverage, '', unreal.MaterialProperty.MP_OPACITY)
+else:
+    prop(tex, 'A', unreal.MaterialProperty.MP_OPACITY_MASK)
 ambient = node(unreal.MaterialExpressionVectorParameter)
 ambient.set_editor_property('parameter_name', 'WowInteriorAmbient')
 ambient.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 1))
@@ -41,10 +79,7 @@ prop(emission, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 for name, value, target in [('Roughness', 1, unreal.MaterialProperty.MP_ROUGHNESS),
                             ('Specular', 0, unreal.MaterialProperty.MP_SPECULAR),
                             ('Metallic', 0, unreal.MaterialProperty.MP_METALLIC)]:
-    scalar = node(unreal.MaterialExpressionScalarParameter)
-    scalar.set_editor_property('parameter_name', name)
-    scalar.set_editor_property('default_value', value)
-    prop(scalar, '', target)
+    prop(parameter(name, value), '', target)
 edit.layout_material_expressions(asset)
 edit.recompile_material(asset)
 if not unreal.EditorAssetLibrary.save_loaded_asset(asset):

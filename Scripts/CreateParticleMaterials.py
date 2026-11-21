@@ -2,10 +2,13 @@
 import unreal
 
 edit = unreal.MaterialEditingLibrary
-for name, blend in [('M_WowParticleAlpha', unreal.BlendMode.BLEND_TRANSLUCENT),
-                    ('M_WowParticleAdd', unreal.BlendMode.BLEND_ADDITIVE),
-                    ('M_WowCreatureAdd', unreal.BlendMode.BLEND_ADDITIVE),
-                    ('M_WowCreatureModulate', unreal.BlendMode.BLEND_MODULATE)]:
+creature_only = '-WowCreatureMaterialsOnly' in unreal.SystemLibrary.get_command_line().split()
+materials = [('M_WowCreatureAdd', unreal.BlendMode.BLEND_ADDITIVE),
+             ('M_WowCreatureModulate', unreal.BlendMode.BLEND_MODULATE)]
+if not creature_only:
+    materials += [('M_WowParticleAlpha', unreal.BlendMode.BLEND_TRANSLUCENT),
+                  ('M_WowParticleAdd', unreal.BlendMode.BLEND_ADDITIVE)]
+for name, blend in materials:
     path = '/Game/Materials/' + name
     asset = unreal.load_asset(path)
     if asset is None:
@@ -27,7 +30,11 @@ for name, blend in [('M_WowParticleAlpha', unreal.BlendMode.BLEND_TRANSLUCENT),
     texture = node(unreal.MaterialExpressionTextureSampleParameter2D)
     texture.set_editor_property('parameter_name', 'ParticleTexture')
     texture.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
-    if name.startswith('M_WowCreature'):
+    creature = name.startswith('M_WowCreature')
+    if creature:
+        display_opacity = node(unreal.MaterialExpressionScalarParameter)
+        display_opacity.set_editor_property('parameter_name', 'WowDisplayOpacity')
+        display_opacity.set_editor_property('default_value', 1)
         asset.set_editor_property('used_with_skeletal_mesh', True)
         uv = node(unreal.MaterialExpressionTextureCoordinate)
         reflection = node(unreal.MaterialExpressionReflectionVectorWS)
@@ -62,7 +69,12 @@ for name, blend in [('M_WowParticleAlpha', unreal.BlendMode.BLEND_TRANSLUCENT),
         modulated = node(unreal.MaterialExpressionMultiply)
         link(color, '', modulated, 'A')
         link(gain, '', modulated, 'B')
-        color = modulated
+        neutral = node(unreal.MaterialExpressionConstant)
+        neutral.set_editor_property('r', 1)
+        color = node(unreal.MaterialExpressionLinearInterpolate)
+        link(neutral, '', color, 'A')
+        link(modulated, '', color, 'B')
+        link(display_opacity, '', color, 'Alpha')
     edit.connect_material_property(color, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     opaque = node(unreal.MaterialExpressionConstant)
     opaque.set_editor_property('r', 1)
@@ -77,6 +89,11 @@ for name, blend in [('M_WowParticleAlpha', unreal.BlendMode.BLEND_TRANSLUCENT),
     link(texture_alpha, '', opacity, 'A')
     link(vertex, 'A', opacity, 'B')
     if blend != unreal.BlendMode.BLEND_MODULATE:
+        if creature:
+            visible_opacity = node(unreal.MaterialExpressionMultiply)
+            link(opacity, '', visible_opacity, 'A')
+            link(display_opacity, '', visible_opacity, 'B')
+            opacity = visible_opacity
         edit.connect_material_property(opacity, '', unreal.MaterialProperty.MP_OPACITY)
     edit.layout_material_expressions(asset)
     edit.recompile_material(asset)

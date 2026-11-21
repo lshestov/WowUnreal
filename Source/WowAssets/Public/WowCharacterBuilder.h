@@ -51,6 +51,7 @@ public:
         FString ModelPathOverride;
         FString BakedTexturePath;
         float Scale = 1.0f;
+        float DisplayOpacity = 1.0f;
     };
 
     /** Get the M2 model path for a race/gender combo using ChrRaces.dbc */
@@ -111,5 +112,6 @@ private:
         UTexture2D* OverrideTexture = nullptr,
         const FWowCharacterTexture::FCustomization* Customization = nullptr,
         const FBodyEquipment* BodyEquipment = nullptr,
-        const TMap<uint32, UTexture2D*>* ReplacementTextures = nullptr);
+        const TMap<uint32, UTexture2D*>* ReplacementTextures = nullptr,
+        float DisplayOpacity = 1.0f);
 };
