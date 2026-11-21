@@ -1,4 +1,5 @@
 #include "WowWaterRenderer.h"
+#include "WowOutdoorWaterSubsystem.h"
 #include "WowRuntimeStaticMesh.h"
 #include "WowWaterMaterial.h"
 #include "Formats/AdtTypes.h"
@@ -6,6 +7,7 @@
 #include "Coord/WowCoordinate.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "StaticMeshResources.h"
 #include "Materials/Material.h"
 
@@ -36,7 +38,7 @@ static UStaticMesh* BuildLiquidStaticMesh(
 	const TArray<int32>& Indices,
 	const TArray<FVector2D>& UVs,
 	const TArray<FVector4f>& Colors,
-	UMaterial* Material)
+	UMaterialInterface* Material)
 {
     // Preserve authored positions, triangles, UVs, +X tangent and depth alpha.
     // Build runtime buffers directly; the editor mesh builder also cooked an
@@ -58,6 +60,8 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 
 	const auto& LiquidTypes = FDbcStore::Get().LiquidTypes();
 	const FVector TileCenter = FWowCoordinate::TileToWorld(TileX, TileY);
+	auto* World = Owner->GetWorld();
+	auto* OutdoorWater = World ? World->GetSubsystem<UWowOutdoorWaterSubsystem>() : nullptr;
 	int32 WaterSectionIndex = 0;
 
 	for (int32 ChunkIdx = 0; ChunkIdx < 256; ChunkIdx++)
@@ -88,6 +92,24 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 
 			const auto* LiquidType = LiquidTypes.GetById(Layer.LiquidType);
 			const uint32 Category = LiquidType && LiquidType->Type <= 3 ? LiquidType->Type : 0;
+			const bool bIsWater = Category <= 1;
+			UMaterialInterface* LiquidMat = bIsWater && OutdoorWater ? OutdoorWater->GetMaterial(Layer.LiquidType, LiquidType) :
+				FWowWaterMaterial::GetMaterialForCategory(Category);
+			const bool bTranslucentWater = bIsWater && LiquidMat && LiquidMat->GetBlendMode() == BLEND_Translucent;
+			const float WaveScale = LiquidType && FMath::IsFinite(LiquidType->WaveUVScale) ? LiquidType->WaveUVScale : 1.f;
+			const float WaveAngle = LiquidType && FMath::IsFinite(LiquidType->WaveUVAngle) ? LiquidType->WaveUVAngle : 0.f;
+			const float WaveCos = FMath::Cos(WaveAngle), WaveSin = FMath::Sin(WaveAngle);
+			const uint32 DepthTable = LiquidType ? LiquidType->DepthTable : 0;
+			const auto WaveCoordinates = [&](float NgX, float NgZ)
+			{
+				const float WowX = FWowCoordinate::MAP_ORIGIN - NgZ;
+				const float WowY = FWowCoordinate::MAP_ORIGIN - NgX;
+				return FVector2D(WowX * WaveCos - WowY * WaveSin, WowX * WaveSin + WowY * WaveCos) * (0.06f * WaveScale);
+			};
+			const FVector2D FirstWaveUV = WaveCoordinates(ChunkNgX + Layer.XOffset * SubTileSize, ChunkNgZ + Layer.YOffset * SubTileSize);
+			// Subtract whole repetitions so the packed UV buffer has enough
+			// precision even far from the origin. Adjacent layers still wrap in phase.
+			const FVector2D WaveUVOrigin(FMath::FloorToDouble(FirstWaveUV.X), FMath::FloorToDouble(FirstWaveUV.Y));
 
 			for (int32 Row = 0; Row <= Layer.Height; Row++)
 			{
@@ -101,42 +123,20 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 
 					// The terrain tile root already supplies the world translation.
 					Vertices.Add(FWowCoordinate::AdtToUE(NgX, NgY, NgZ) - TileCenter);
-					UVs.Add(FVector2D((float)Col / (float)Layer.Width, (float)Row / (float)Layer.Height));
-
-					// Encode the depth for the liquid material. Its coverage is
-					// masked, and the ADT cell mask describes the shoreline.
-					float DepthAlpha = 0.7f; // default medium opacity
-					if (HeightIdx < Layer.Depths.Num())
+					if (bIsWater)
 					{
-						const float NormDepth = Layer.Depths[HeightIdx] / 255.0f;
-						DepthAlpha = FMath::Lerp(0.3f, 0.9f, NormDepth);
+						// Wrath tiles its normal water sequence in world coordinates.
+						UVs.Add(WaveCoordinates(NgX, NgZ) - WaveUVOrigin);
 					}
-
-					// For lava/slime, full opacity
-					if (Category == 2 || Category == 3)
+					else UVs.Emplace(float(Col) / Layer.Width, float(Row) / Layer.Height);
+					const uint8 Depth = Layer.Depths.IsValidIndex(HeightIdx) ? Layer.Depths[HeightIdx] : 0;
+					if (bTranslucentWater)
 					{
-						DepthAlpha = 1.0f;
+						Colors.Emplace(1.f, 1.f, 1.f, UWowOutdoorWaterSubsystem::DepthCoordinate(Depth, DepthTable));
 					}
-
-					// RGB carries liquid tint, Alpha carries depth opacity
-					FVector4f VertColor;
-					switch (Category)
-					{
-					case 0: // water
-					case 1: // ocean
-						VertColor = FVector4f(0.1f, 0.3f, 0.6f, DepthAlpha);
-						break;
-					case 2: // magma
-						VertColor = FVector4f(1.0f, 0.4f, 0.1f, 1.0f);
-						break;
-					case 3: // slime
-						VertColor = FVector4f(0.2f, 0.7f, 0.1f, 1.0f);
-						break;
-					default:
-						VertColor = FVector4f(0.1f, 0.3f, 0.6f, DepthAlpha);
-						break;
-					}
-					Colors.Add(VertColor);
+					else if (bIsWater) Colors.Emplace(.1f, .3f, .6f, 1.f);
+					else if (Category == 2) Colors.Emplace(1.f, .4f, .1f, 1.f);
+					else Colors.Emplace(.2f, .7f, .1f, 1.f);
 				}
 			}
 
@@ -170,9 +170,6 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 			}
 
 			if (Indices.Num() == 0) continue;
-
-			// Get proper material for this liquid type
-			UMaterial* LiquidMat = FWowWaterMaterial::GetMaterialForCategory(Category);
 
 			UStaticMesh* SM = BuildLiquidStaticMesh(Vertices, Indices, UVs, Colors, LiquidMat);
 

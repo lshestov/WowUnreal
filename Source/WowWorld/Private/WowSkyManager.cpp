@@ -1,4 +1,5 @@
 #include "WowSkyManager.h"
+#include "WowOutdoorWaterSubsystem.h"
 #include "WowWorldManager.h"
 #include "WowWmoArea.h"
 #include "WowWmoLighting.h"
@@ -851,7 +852,7 @@ void AWowSkyManager::Tick(float DeltaTime)
 			LoadLightZones(CurrentMapId);
 		// DBC/room work stays bounded at 10 Hz; it must not quantize shadows.
 		UpdateInteriorUnits(EnvironmentElapsed); EnvironmentElapsed=0;
-		UpdateLightColors(); UpdateFog(); UpdateSkydome(); UpdateClouds();
+		UpdateLightColors(); UpdateOutdoorWaterLighting(); UpdateFog(); UpdateSkydome(); UpdateClouds();
 	}
 }
 
@@ -1215,6 +1216,29 @@ float AWowSkyManager::InterpolateDbcFloat(uint32 ParamID, ELightFloatProperty Pr
 	return FMath::Lerp(LowVal, HighVal, FMath::Clamp(Alpha, 0.0f, 1.0f));
 }
 
+void AWowSkyManager::UpdateOutdoorWaterLighting()
+{
+	auto* Water = GetWorld()->GetSubsystem<UWowOutdoorWaterSubsystem>();
+	if (!Water || !Water->HasWaterMaterials()) return;
+
+	FWowOutdoorWaterLighting Lighting;
+	if (bHasDbcLights && SunLight)
+	{
+		const auto* Pawn = UGameplayStatics::GetPlayerPawn(this, 0);
+		const FVector Position = Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector;
+		Lighting.OceanShallow = BlendZoneColor(LP_OceanShallow, Position);
+		Lighting.OceanDeep = BlendZoneColor(LP_OceanDeep, Position);
+		Lighting.RiverShallow = BlendZoneColor(LP_RiverShallow, Position);
+		Lighting.RiverDeep = BlendZoneColor(LP_RiverDeep, Position);
+		const FVector TowardSun = -SunLight->GetForwardVector();
+		const float Incidence = FMath::Clamp(float(TowardSun.Z), 0.f, 1.f);
+		Lighting.SurfaceLight = (OutdoorAmbientBand + BlendZoneColor(LP_GlobalDiffuse, Position) * Incidence).GetClamped();
+		Lighting.SunSpecular = BlendZoneColor(LP_SunColor, Position);
+		Lighting.DirectionToLight = FLinearColor(float(TowardSun.X), float(TowardSun.Y), float(TowardSun.Z), 0.f);
+	}
+	Water->SetLighting(Lighting);
+}
+
 FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVector& PlayerPos) const
 {
 	if (MapLights.Num() == 0)
@@ -1228,9 +1252,29 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 	}
 
 	FVector WowPos = FWowCoordinate::UEToWow(PlayerPos);
-	FLinearColor Result = FLinearColor::Black;
+	const bool bWaterBand = Property >= LP_OceanShallow && Property <= LP_RiverDeep;
+	FLinearColor Result = bWaterBand ? FLinearColor::Transparent : FLinearColor::Black;
 	float TotalWeight = 0.0f;
 	const FLightDbcEntry* DefaultLight = nullptr;
+	const auto Sample = [&](uint32 ParamID)
+	{
+		FLinearColor Value = InterpolateDbcColor(ParamID, Property);
+		if (!bWaterBand) return Value;
+		if (const auto* Params = FDbcStore::Get().LightParams().GetById(ParamID))
+		{
+			switch (Property)
+			{
+			case LP_OceanShallow: Value.A = Params->OceanShallowAlpha; break;
+			case LP_OceanDeep: Value.A = Params->OceanDeepAlpha; break;
+			case LP_RiverShallow: Value.A = Params->WaterShallowAlpha; break;
+			case LP_RiverDeep: Value.A = Params->WaterDeepAlpha; break;
+			default: break;
+			}
+		}
+		else if (Property == LP_OceanShallow) Value.A = .75f;
+		else if (Property == LP_RiverShallow) Value.A = .5f;
+		return Value;
+	};
 
 	for (const FLightDbcEntry* Light : MapLights)
 	{
@@ -1253,7 +1297,7 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 		uint32 ParamID = Light->ParamIDs[0];
 		if (ParamID == 0) continue;
 
-		Result += InterpolateDbcColor(ParamID, Property) * Weight;
+		Result += Sample(ParamID) * Weight;
 		TotalWeight += Weight;
 	}
 
@@ -1263,7 +1307,7 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 		if (DefaultParamID != 0)
 		{
 			float DefaultWeight = 1.0f - TotalWeight;
-			Result += InterpolateDbcColor(DefaultParamID, Property) * DefaultWeight;
+			Result += Sample(DefaultParamID) * DefaultWeight;
 			TotalWeight += DefaultWeight;
 		}
 	}

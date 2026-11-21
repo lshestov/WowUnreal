@@ -9,6 +9,7 @@
 #include "WowFrameManager.h"
 #include "WowWorldCollision.h"
 #include "WowWorldManager.h"
+#include "WowOutdoorWaterSubsystem.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "WowSkyManager.h"
 #include "WowSpellMissile.h"
@@ -1386,6 +1387,53 @@ struct FWowGameplayProbe
         {
             if (auto* Sky=Cast<AWowSkyManager>(UGameplayStatics::GetActorOfClass(C.GetWorld(),AWowSkyManager::StaticClass())))
             { Sky->FreezeTime(Step->GetNumberField(TEXT("minutes"))); Done=true; }
+        }
+        else if (Op==TEXT("water_phase"))
+        {
+            auto* Water = C.GetWorld()->GetSubsystem<UWowOutdoorWaterSubsystem>();
+            const int32 LiquidType = Step->GetIntegerField(TEXT("liquidType"));
+            const FString Label = Step->GetStringField(TEXT("label"));
+            if (!Water || LiquidType < 1 || LiquidType > MAX_uint16 || Label.IsEmpty())
+            {
+                Failure = TEXT("Water phase requires a loaded world, liquid type and evidence label");
+                Finish(C,false);
+                return;
+            }
+            double ElapsedSeconds = 0;
+            const bool bControlClock = Step->TryGetNumberField(TEXT("seconds"), ElapsedSeconds);
+            if (bControlClock && (!FMath::IsFinite(ElapsedSeconds) || ElapsedSeconds < -1 || ElapsedSeconds > 60))
+            {
+                Failure = TEXT("Water phase time is outside the verification range");
+                Finish(C,false);
+                return;
+            }
+            if (!bInvoked && bControlClock) Water->SetVerificationElapsed(ElapsedSeconds);
+            bInvoked = true;
+            const int32 Frame = Water->GetFrameNumber(uint16(LiquidType));
+            int32 ExpectedFrame = INDEX_NONE;
+            if (Step->TryGetNumberField(TEXT("expectedFrame"), ExpectedFrame) && Frame != ExpectedFrame) return;
+            FString CompareLabel;
+            if (Step->TryGetStringField(TEXT("differentFrom"), CompareLabel))
+            {
+                const TSharedPtr<FJsonObject>* Previous = nullptr;
+                if (!Inspections->TryGetObjectField(CompareLabel, Previous) || !Previous || !Previous->IsValid())
+                {
+                    Failure = TEXT("Water phase requires a previous sample to compare");
+                    Finish(C,false);
+                    return;
+                }
+                if (Frame == (*Previous)->GetIntegerField(TEXT("frame"))) return;
+            }
+            if (Frame > 0)
+            {
+                auto Row = MakeShared<FJsonObject>();
+                Row->SetNumberField(TEXT("liquidType"), LiquidType);
+                Row->SetNumberField(TEXT("frame"), Frame);
+                if (bControlClock) Row->SetNumberField(TEXT("elapsedSeconds"), ElapsedSeconds);
+                Inspections->SetObjectField(Label, Row);
+                UE_LOG(LogTemp, Display, TEXT("GameplayProbe: water phase %s type=%d frame=%d"), *Label, LiquidType, Frame);
+                Done = true;
+            }
         }
         else if (Op==TEXT("profile"))
         {

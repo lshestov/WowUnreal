@@ -10,6 +10,12 @@ struct FLiquidTypeDbcEntry
     uint32 Type = 0;        // 3
     uint32 SoundID = 0;     // 4
     uint32 SpellID = 0;     // 5
+    uint32 MaterialID = 0;  // 14
+    FString WaveTexture;    // 15
+    float WaveUVScale = 1.f; // 23
+    float WaveUVAngle = 0.f; // 24, radians
+    uint32 DepthTable = 0;  // 41
+    uint32 WavePeriodMs = 0; // 42
 };
 
 class WOWDATA_API FLiquidTypeDbc

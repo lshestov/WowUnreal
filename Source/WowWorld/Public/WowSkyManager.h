@@ -152,6 +152,10 @@ private:
 		LP_SkyFogColor = 7,
 		LP_ShadowOpacity = 8,
 		LP_SunColor = 9,
+		LP_OceanShallow = 14,
+		LP_OceanDeep = 15,
+		LP_RiverShallow = 16,
+		LP_RiverDeep = 17,
 		LP_MAX = 18
 	};
 
@@ -182,6 +186,7 @@ private:
 
 	/** Update lighting colors based on time */
 	void UpdateLightColors();
+	void UpdateOutdoorWaterLighting();
 
 	/** Update fog based on time */
 	void UpdateFog();

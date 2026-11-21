@@ -19,6 +19,12 @@ bool FLiquidTypeDbc::Load(const FDbcParser& Parser)
         E.Type = Parser.GetUInt(i, 3);
         E.SoundID = Parser.GetUInt(i, 4);
         E.SpellID = Parser.GetUInt(i, 5);
+        E.MaterialID = Parser.GetUInt(i, 14);
+        E.WaveTexture = Parser.GetString(i, 15);
+        if (Parser.GetFieldCount() > 23) E.WaveUVScale = Parser.GetFloat(i, 23);
+        E.WaveUVAngle = Parser.GetFloat(i, 24);
+        E.DepthTable = Parser.GetUInt(i, 41);
+        E.WavePeriodMs = Parser.GetUInt(i, 42);
 
         IdIndex.Add(E.ID, Entries.Num());
         Entries.Add(MoveTemp(E));

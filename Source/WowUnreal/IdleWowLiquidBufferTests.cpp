@@ -4,8 +4,11 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Engine/StaticMesh.h"
+#include "Formats/Dbc/LiquidTypeDbc.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/Material.h"
 #include "Misc/ScopeExit.h"
+#include "WowOutdoorWaterSubsystem.h"
 #include "WowRuntimeStaticMesh.h"
 #include "WowTerrainTile.h"
 #include "WowWaterRenderer.h"
@@ -41,6 +44,15 @@ bool FIdleWowLiquidSurface::RunTest(const FString&)
     TestFalse(TEXT("A dry hole has no water surface"), FWowWaterRenderer::SampleLayer(Shore, 3.5, 4.5).IsSet());
     const auto Surface = FWowWaterRenderer::SampleLayer(Shore, 7.5, 4.5);
     TestTrue(TEXT("Independent MLIQ surface at Crystal Lake is 57.631 yards"), Surface && FMath::IsNearlyEqual(*Surface, 57.631f, .002f));
+    FLiquidTypeDbc LiquidTypes;
+    FDbcParser Dbc;
+    if (!TestTrue(TEXT("Stock LiquidType table loads from MPQ"), Mpq.ReadFile(TEXT("DBFilesClient\\LiquidType.dbc"), Bytes) &&
+        Dbc.Parse(Bytes) && LiquidTypes.Load(Dbc))) return false;
+    const auto* SlowWater = LiquidTypes.GetById(Shore.LiquidType);
+    if (!TestNotNull(TEXT("The Crystal Lake layer resolves to its stock liquid type"), SlowWater)) return false;
+    TestEqual(TEXT("Slow Water uses the original animated lake texture"), SlowWater->WaveTexture, FString(TEXT("XTextures\\river\\lake_a.%d.blp")));
+    TestEqual(TEXT("The DBC specifies one full wave cycle in 1,250 ms"), SlowWater->WavePeriodMs, 1250u);
+    TestEqual(TEXT("Slow Water uses the depth-in-yards table"), SlowWater->DepthTable, 0u);
     return true;
 }
 
@@ -118,14 +130,33 @@ bool FIdleWowLiquidTilePlacement::RunTest(const FString&)
         TestTrue(TEXT("Liquid mesh is registered and visible"), Component->IsRegistered() && Component->IsVisible());
         TestEqual(TEXT("Only the authored wet cell supplies two rendered triangles"), Component->GetStaticMesh()->GetNumTriangles(0), 2);
         const auto* Material = Component->GetMaterial(0);
-        TestTrue(TEXT("Liquid binds the double-sided water shader with a surviving mask"),
-            Material && Material->GetFName() == TEXT("M_WowWater") && Material->IsTwoSided() &&
-            Material->GetBlendMode() == BLEND_Masked && Material->GetOpacityMaskClipValue() < 0.3f);
+        TestTrue(TEXT("Liquid binds the double-sided translucent outdoor water shader"),
+            Material && Material->GetMaterial()->GetFName() == TEXT("M_WowOutdoorWater") && Material->IsTwoSided() &&
+            Material->GetBlendMode() == BLEND_Translucent);
+        float WaveStrength = -1.f;
+        TestTrue(TEXT("The absent MPQ wave sequence leaves a visible flat-water gradient"),
+            Material && Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WaveStrength")), WaveStrength) && WaveStrength == 0.f);
     };
     CheckCell(LakeWet, TEXT("Lake mesh shares the world-space center of its wet cell"));
     CheckCell(OceanWet, TEXT("Ocean mesh shares the world-space center of its wet cell"));
     TestTrue(TEXT("Lake wet cell has a physical surface"), Tile->GetOutdoorLiquidSurfaceZ(LakeWet).IsSet());
     TestFalse(TEXT("The neighboring masked lake cell remains dry"), Tile->GetOutdoorLiquidSurfaceZ(LakeDry).IsSet());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowOutdoorWaterPlayback, "WowUnreal.Rendering.OutdoorWaterPlayback",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowOutdoorWaterPlayback::RunTest(const FString&)
+{
+    TestEqual(TEXT("The first wave frame starts the stock cycle"), UWowOutdoorWaterSubsystem::SelectFrame(.020, 1250, 30), 0);
+    TestEqual(TEXT("The sixteenth wave frame starts at half a cycle"), UWowOutdoorWaterSubsystem::SelectFrame(.645, 1250, 30), 15);
+    TestEqual(TEXT("The thirtieth rendered frame precedes the wrap"), UWowOutdoorWaterSubsystem::SelectFrame(1.240, 1250, 30), 29);
+    TestEqual(TEXT("The thirty-first rendered frame repeats the first source frame"), UWowOutdoorWaterSubsystem::SelectFrame(1.270, 1250, 30), 0);
+    TestEqual(TEXT("A static or incomplete source remains on a real frame"), UWowOutdoorWaterSubsystem::SelectFrame(.645, 0, 1), 0);
+    TestEqual(TEXT("Very shallow water uses the shallow end of the river lighting ramp"), UWowOutdoorWaterSubsystem::DepthCoordinate(0, 0), 0.f);
+    TestEqual(TEXT("A depth byte of 21 represents half of the 4.667-yard river ramp"), UWowOutdoorWaterSubsystem::DepthCoordinate(21, 0), .5f);
+    TestEqual(TEXT("The deep end of the river lighting ramp saturates"), UWowOutdoorWaterSubsystem::DepthCoordinate(84, 0), 1.f);
+    TestEqual(TEXT("The second DBC depth table preserves normalized alpha"), UWowOutdoorWaterSubsystem::DepthCoordinate(84, 1), 84.f / 255.f);
     return true;
 }
 #endif
