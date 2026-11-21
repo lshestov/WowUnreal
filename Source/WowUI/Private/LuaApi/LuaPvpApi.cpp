@@ -145,7 +145,32 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
     Reg(L,"RequestBattlefieldPositions",[](lua_State* S)->int {auto* C=GetContext(S); if(C && FPlatformTime::Seconds()>=View(C).PositionAt) {View(C).PositionAt=FPlatformTime::Seconds()+1; Send(C,0x2E9);} return 0;});
     Reg(L,"GetNumBattlefieldPositions",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); lua_pushinteger(S,H?H->Pvp.Positions.Num():0); return 1;});
     Reg(L,"GetNumBattlefieldFlagPositions",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); lua_pushinteger(S,H?H->Pvp.Flags.Num():0); return 1;});
-    const auto Position=[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const bool Flags=lua_toboolean(S,lua_upvalueindex(1))!=0; const int32 I=luaL_checkinteger(S,1)-1; if(!H) return 0; const auto& Rows=Flags?H->Pvp.Flags:H->Pvp.Positions; if(!Rows.IsValidIndex(I)) return 0; const auto& R=Rows[I]; const auto XY=WowMapUi::Project(C,H->CurrentMapId,FVector(R.World.X,R.World.Y,0)); lua_pushnumber(S,XY.X); lua_pushnumber(S,XY.Y); if(Flags) {lua_pushstring(S,Alliance(Race(C,R.Guid))?"Alliance":"Horde"); return 3;} const auto* Name=H->PlayerNameCache.Find(R.Guid); String(S,Name?*Name:FString()); return 3;};
+    const auto Position=[](lua_State* S)->int {
+        auto* C=GetContext(S);
+        const auto* H=Handler(C);
+        const bool Flags=lua_toboolean(S,lua_upvalueindex(1))!=0;
+        const auto Index=luaL_checkinteger(S,1);
+        const auto* Rows=H ? (Flags ? &H->Pvp.Flags : &H->Pvp.Positions) : nullptr;
+        if(!Rows || Index<1 || Index>Rows->Num())
+        {
+            // FrameXML visits every raid marker slot and expects numeric coordinates for empty slots.
+            lua_pushnumber(S,0);
+            lua_pushnumber(S,0);
+            return 2;
+        }
+
+        const auto& Row=(*Rows)[static_cast<int32>(Index)-1];
+        const auto XY=WowMapUi::Project(C,H->CurrentMapId,FVector(Row.World.X,Row.World.Y,0));
+        lua_pushnumber(S,XY.X);
+        lua_pushnumber(S,XY.Y);
+        if(Flags) lua_pushstring(S,Alliance(Race(C,Row.Guid))?"Alliance":"Horde");
+        else
+        {
+            const auto* Name=H->PlayerNameCache.Find(Row.Guid);
+            String(S,Name?*Name:FString());
+        }
+        return 3;
+    };
     lua_pushboolean(L,false); lua_pushcclosure(L,Position,1); lua_setglobal(L,"GetBattlefieldPosition"); lua_pushboolean(L,true); lua_pushcclosure(L,Position,1); lua_setglobal(L,"GetBattlefieldFlagPosition");
     Reg(L,"GetNumWorldStateUI",[](lua_State* S)->int {lua_pushinteger(S,WorldRows(GetContext(S),false).Num()); return 1;});
     Reg(L,"GetWorldStateUIInfo",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const auto Rows=WorldRows(C,false); const int32 I=luaL_checkinteger(S,1)-1; if(!H || !Rows.IsValidIndex(I)) return 0; const auto& R=*Rows[I]; lua_pushinteger(S,R.Type); lua_pushinteger(S,H->WorldStates.FindRef(R.Variable)); String(S,FormatState(C,R.Text)); String(S,FormatState(C,R.Icon)); String(S,FormatState(C,R.DynamicIcon)); String(S,FormatState(C,R.Tooltip)); String(S,FormatState(C,R.DynamicTooltip)); String(S,R.ExtendedUi); for(auto Id:R.Extended) lua_pushinteger(S,H->WorldStates.FindRef(Id)); return 11;});

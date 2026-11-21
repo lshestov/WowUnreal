@@ -140,10 +140,32 @@ void WowLuaApi::RegisterWorldMapApi(lua_State* L)
     Reg(L,"ShowMiniWorldMapArrowFrame",[](lua_State* S)->int {return ShowArrow(S,true);});
     Reg(L,"UpdateWorldMapArrowFrames",[](lua_State* S)->int {auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; if(P && C->FrameManager) for(const TCHAR* N:{TEXT("PlayerArrowFrameTexture"),TEXT("PlayerMiniArrowFrameTexture")}) if(auto* I=C->FrameManager->GetNamedTexture(N)) I->SetRenderTransformAngle(-FMath::RadiansToDegrees(P->Movement.Orientation)); return 0;});
     Reg(L,"InitWorldMapPing",[](lua_State* S)->int {
-        auto* C=GetContext(S); if(!C || !C->FrameManager) return 0; auto& F=*C->FrameManager; const auto H=F.FindFrame(TEXT("WorldMapPing"));
-        if(H<0 || F.GetNamedTexture(TEXT("WorldMapPingTexture"))) return 0;
-        TArray<uint8> Bytes,Skin; if(auto* Mpq=F.GetMpqManager(); Mpq && Mpq->ReadFile(TEXT("Interface\\MiniMap\\Ping\\MinimapPing.m2"),Bytes) && Mpq->ReadFile(TEXT("Interface\\MiniMap\\Ping\\MinimapPing00.skin"),Skin))
-        {const auto Model=FM2Parser::Parse(Bytes,Skin); for(const auto& Path:Model.TexturePaths) if(!Path.IsEmpty()) {FWowTextureElement T; T.Name=TEXT("WorldMapPingTexture"); T.File=Path; T.bSetAllPoints=true; F.LoadTextureDefinition(T,TEXT("WorldMapPing")); break;}}
+        auto* C=GetContext(S);
+        if(!C || !C->FrameManager) return 0;
+        auto& Frames=*C->FrameManager;
+        if(Frames.FindFrame(TEXT("WorldMapPing"))<0 || Frames.GetNamedTexture(TEXT("WorldMapPingTexture"))) return 0;
+
+        auto* Mpq=Frames.GetMpqManager();
+        TArray<uint8> Bytes,Skin;
+        if(!Mpq || !Mpq->ReadFile(TEXT("Interface\\MiniMap\\Ping\\MinimapPing.m2"),Bytes)
+            || !Mpq->ReadFile(TEXT("Interface\\MiniMap\\Ping\\MinimapPing00.skin"),Skin)) return 0;
+
+        const auto Model=FM2Parser::Parse(Bytes,Skin);
+        for(const auto& Pass:Model.RenderPasses)
+        {
+            if(!Model.TexturePaths.IsValidIndex(Pass.TextureIndex)) continue;
+            const auto& Path=Model.TexturePaths[Pass.TextureIndex];
+            if(Path.IsEmpty()) continue;
+
+            FWowTextureElement Texture;
+            Texture.Name=TEXT("WorldMapPingTexture");
+            Texture.File=Path;
+            Texture.bSetAllPoints=true;
+            // The original ping has opaque black texels and uses additive M2 passes.
+            Texture.bAdditive=Pass.BlendMode==3 || Pass.BlendMode==4;
+            Frames.LoadTextureDefinition(Texture,TEXT("WorldMapPing"));
+            break;
+        }
         return 0;
     });
     Reg(L,"GetNumMapDebugObjects",[](lua_State* S)->int {lua_pushinteger(S,0); return 1;});

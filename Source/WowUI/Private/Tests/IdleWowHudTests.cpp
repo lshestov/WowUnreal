@@ -1286,6 +1286,28 @@ bool FHudWorldMap::RunTest(const FString&)
         assert(GetCVarDefault('questPOI')=='1' and GetCVarBool('questPOI')); SetupFullscreenScale(MapBlobFixture); assert(MapBlobFixture:GetScale()>0 and MapBlobFixture:GetScale()<=1)
         assert(GetNumBattlefieldVehicles()==0 and GetBattlefieldVehicleInfo(1)==nil)
     )LUA")));
+    TestTrue(TEXT("Empty battlefield positions return numeric map coordinates"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(GetNumBattlefieldPositions()==0 and GetNumBattlefieldFlagPositions()==0)
+        for _,getPosition in ipairs({GetBattlefieldPosition,GetBattlefieldFlagPosition}) do
+            local x,y,name=getPosition(1)
+            assert(x==0 and y==0 and name==nil)
+        end
+    )LUA")));
+    H.PlayerNameCache.Add(42,TEXT("Teammate"));
+    H.PlayerIdentities.Add(42,{1,0,1,TEXT("")});
+    H.Pvp.Positions.Add({42,{-8895,-88}});
+    H.Pvp.Flags.Add({42,{-8895,-88}});
+    TestTrue(TEXT("Populated battlefield positions keep their coordinates and tokens and return zeroes outside the list"),F.Lua.ExecuteString(TEXT(R"LUA(
+        local x,y,name=GetBattlefieldPosition(1)
+        local fx,fy,faction=GetBattlefieldFlagPosition(1)
+        assert(x>0 and y>0 and name=='Teammate' and fx==x and fy==y and faction=='Alliance')
+        for _,getPosition in ipairs({GetBattlefieldPosition,GetBattlefieldFlagPosition}) do
+            for _,index in ipairs({0,2,40}) do
+                local emptyX,emptyY,token=getPosition(index)
+                assert(emptyX==0 and emptyY==0 and token==nil)
+            end
+        end
+    )LUA")));
     FWowQuestLogEntry Q; Q.QuestId=783; H.QuestLog.Add(Q); FWowQuestTemplate T; T.Id=783; T.CreatureId[0]=1; T.CreatureCount[0]=5; T.CompletedText=TEXT("Return to Marshal McBride"); H.QuestTemplates.Add(783,T);
     TestTrue(TEXT("An uncached quest target requests its name without inventing an objective"),F.Lua.ExecuteString(TEXT("assert(GetQuestLogLeaderBoard(1,1)=='…')")) && WowMapUi::View(&F.Context).ObjectiveNameRequests.Contains(1));
     H.CreatureNameCache.Add(1,TEXT("Kobold Vermin"));
