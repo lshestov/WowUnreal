@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 
+from native_client_log import inspect_client_log
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -80,8 +82,10 @@ def main() -> int:
             raise RuntimeError('Recovery requires an empty realm')
     output.mkdir(parents=True)
     runs = []
+    finished_runs = []
     original_cleanup = primary.cleanup
     installed = []
+    removed_addons = []
 
     def install_addons() -> None:
         config = peer.read_json(root / 'runtime/client-wowunreal/idle-wow.json')
@@ -120,34 +124,51 @@ def main() -> int:
                                 key=lambda p: len(p.parts), reverse=True):
                 child.rmdir()
             directory.rmdir()
+            removed_addons.append(str(directory))
 
-    def capture_evidence(fixture: dict) -> None:
-        run = Path(fixture['lastRun'])
+    def record_run(run: Path) -> dict:
         report = peer.read_json(run / 'probe.json')
-        if not report or not report.get('passed'):
+        completed = report.get('completedSteps') if isinstance(report, dict) else None
+        if type(completed) is not int or completed < 0:
+            completed = None
+        evidence = {
+            'run': str(run), 'steps': completed, 'completedSteps': completed,
+            'stepsPassed': completed is not None and report.get('passed') is True,
+            'clientLog': inspect_client_log(run / 'client.log'),
+        }
+        runs.append(evidence)
+        return evidence
+
+    def capture_evidence(evidence: dict, index: int) -> None:
+        if not evidence['stepsPassed']:
             raise RuntimeError('A native route failed; inspect its probe report')
-        captures = output / f'captures-{len(runs)}.json'
+        run = Path(evidence['run'])
+        captures = output / f'captures-{index}.json'
         subprocess.run([str(peer.PWSH), '-NoLogo', '-NoProfile', '-File',
                         str(root / 'logs/wowunreal-ui-completion/Test-Captures.ps1'),
                         '-RunPath', str(run), '-ReportPath', str(captures)], check=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
-        evidence = {'run': str(run), 'steps': report['completedSteps'], 'captures': str(captures)}
-        if peer.read_json(specs[len(runs)]).get('qaVerifyUnitPortraits'):
-            portraits = output / f'portraits-{len(runs)}.json'
+        evidence['captures'] = str(captures)
+        if peer.read_json(specs[index]).get('qaVerifyUnitPortraits'):
+            portraits = output / f'portraits-{index}.json'
             subprocess.run([str(peer.PWSH), '-NoProfile', '-File',
                             str(Path(__file__).with_name('Test-UnitPortraitCapture.ps1')),
                             '-RunPath', str(run), '-ReportPath', str(portraits)], check=True,
                            creationflags=subprocess.CREATE_NO_WINDOW)
             evidence['portraits'] = str(portraits)
-        runs.append(evidence)
+        finished_runs.append(evidence)
 
     def finish_with_restarts(fixture: dict, name: str, resume: bool = False) -> None:
         retained = False
         try:
             if not resume:
                 if not fixture.get('lastRun'):
+                    if fixture.get('manifest'):
+                        owned = peer.read_json(Path(fixture['manifest']))
+                        if owned:
+                            record_run(Path(owned['output']))
                     return
-                capture_evidence(fixture)
+                capture_evidence(record_run(Path(fixture['lastRun'])), 0)
             first = 0 if resume else 1
             for index, path in enumerate(specs[first:], first):
                 if hashlib.sha256(exe.read_bytes()).hexdigest() != exe_hash:
@@ -163,21 +184,24 @@ def main() -> int:
                 peer.write_json(generated, scenario)
                 fixture['manifest'] = str(manifest)
                 peer.write_json(primary.FIXTURE, fixture)
-                with (output / f'restart-{index}-console.log').open('w', encoding='utf-8') as log:
-                    result = subprocess.run([str(peer.PWSH), '-NoLogo', '-NoProfile', '-File',
-                        str(root / 'scripts/test-wowunreal-gameplay.ps1'), '-RequireEmptyRealm',
-                        '-StepsFile', str(generated), '-ProcessManifest', str(manifest),
-                        '-UserDir', fixture['userDir'], '-Width', str(scenario.get('width', 1280)),
-                        '-Height', str(scenario.get('height', 900)),
-                        *(['-NetworkTrace'] if scenario.get('networkTrace') else [])], stdout=log,
-                        stderr=subprocess.STDOUT, timeout=850, creationflags=subprocess.CREATE_NO_WINDOW)
-                owned = peer.read_json(manifest)
-                if owned:
-                    fixture['lastRun'] = owned['output']
-                    peer.write_json(primary.FIXTURE, fixture)
+                try:
+                    with (output / f'restart-{index}-console.log').open('w', encoding='utf-8') as log:
+                        result = subprocess.run([str(peer.PWSH), '-NoLogo', '-NoProfile', '-File',
+                            str(root / 'scripts/test-wowunreal-gameplay.ps1'), '-RequireEmptyRealm',
+                            '-StepsFile', str(generated), '-ProcessManifest', str(manifest),
+                            '-UserDir', fixture['userDir'], '-Width', str(scenario.get('width', 1280)),
+                            '-Height', str(scenario.get('height', 900)),
+                            *(['-NetworkTrace'] if scenario.get('networkTrace') else [])], stdout=log,
+                            stderr=subprocess.STDOUT, timeout=850, creationflags=subprocess.CREATE_NO_WINDOW)
+                finally:
+                    owned = peer.read_json(manifest)
+                    if owned:
+                        fixture['lastRun'] = owned['output']
+                        peer.write_json(primary.FIXTURE, fixture)
+                        evidence = record_run(Path(owned['output']))
                 if result.returncode or not owned:
                     raise RuntimeError('Restart route failed; inspect its console and probe reports')
-                capture_evidence(fixture)
+                capture_evidence(evidence, index)
                 if reward:
                     peer.wait_offline(fixture['guid'], fixture['accountId'])
                     after = primary.read_quest_reward(fixture['guid'], fixture['accountId'], reward)
@@ -186,6 +210,8 @@ def main() -> int:
                     })
                     if before['rewarded'] or not after['rewarded']:
                         raise RuntimeError(f'Quest {reward} did not become rewarded during the restart route')
+            if args.retain_on_failure and any(run['clientLog']['status'] != 'clean' for run in runs):
+                raise RuntimeError('Client log verification failed; inspect the native index')
         except Exception:
             last_run = fixture.get('lastRun')
             if args.retain_on_failure and last_run and (Path(last_run) / 'probe.json').is_file():
@@ -197,7 +223,7 @@ def main() -> int:
                         'fixtureSlot': slot,
                         'runtimeSha256': exe_hash,
                         'lastRun': last_run,
-                        'finishedRuns': runs,
+                        'finishedRuns': finished_runs,
                     })
                     retained = True
                     print(f'Owned fixture retained offline in isolated slot {slot}', flush=True)
@@ -208,37 +234,56 @@ def main() -> int:
             if not retained:
                 original_cleanup(fixture, name)
 
-    if args.resume_slot:
-        finish_with_restarts(previous, args.name, resume=True)
-        result = 0
-    else:
-        primary.cleanup = finish_with_restarts
-        argv = sys.argv
-        try:
-            install_addons()
-            sys.argv = [str(primary.__file__), '--steps', str(specs[0]), '--name', args.name,
-                        *(['--fixture-slot', slot] if args.isolated_fixture else [])]
-            result = primary.main()
-        finally:
-            sys.argv = argv
-            primary.cleanup = original_cleanup
-            remove_addons()
-    fixture = peer.read_json(primary.FIXTURE)
-    if result or not fixture or not fixture.get('closed') or not fixture.get('restored') \
-            or fixture.get('password') or (Path(fixture['userDir']) / 'Saved/WowCredentials.json').exists():
+    workflow_verified = False
+    try:
+        if args.resume_slot:
+            finish_with_restarts(previous, args.name, resume=True)
+            result = 0
+        else:
+            primary.cleanup = finish_with_restarts
+            argv = sys.argv
+            try:
+                install_addons()
+                sys.argv = [str(primary.__file__), '--steps', str(specs[0]), '--name', args.name,
+                            *(['--fixture-slot', slot] if args.isolated_fixture else [])]
+                result = primary.main()
+            finally:
+                sys.argv = argv
+                primary.cleanup = original_cleanup
+                remove_addons()
+        if hashlib.sha256(exe.read_bytes()).hexdigest() != exe_hash:
+            raise RuntimeError('Executable changed during verification')
+        if any(hashlib.sha256(p.read_bytes()).hexdigest() != spec_hashes[str(p)] for p in specs):
+            raise RuntimeError('Replay specification changed during verification')
+        workflow_verified = result == 0
+    finally:
+        fixture = peer.read_json(primary.FIXTURE)
+        closed = bool(fixture and fixture.get('closed') and fixture.get('restored'))
+        credentials_removed = bool(fixture and fixture.get('userDir') and not fixture.get('password')
+                                   and not (Path(fixture['userDir']) / 'Saved/WowCredentials.json').exists())
+        all_runs_recorded = len(runs) == len(specs)
+        steps_passed = all_runs_recorded and all(run['stepsPassed'] for run in runs)
+        log_statuses = {run['clientLog']['status'] for run in runs}
+        log_status = 'unknown'
+        if 'errors' in log_statuses:
+            log_status = 'errors'
+        elif all_runs_recorded and log_statuses == {'clean'}:
+            log_status = 'clean'
+        passed = workflow_verified and closed and credentials_removed and steps_passed and log_status == 'clean'
+        index = output / 'index.json'
+        peer.write_json(index, {
+            'passed': passed, 'sha256': exe_hash, 'runs': runs,
+            'completedSteps': sum(run['completedSteps'] or 0 for run in runs),
+            'stepsPassed': steps_passed, 'clientLogStatus': log_status,
+            'specs': [{'path': str(p), 'sha256': spec_hashes[str(p)]} for p in specs],
+            'ownedFixturesClosed': closed, 'credentialsRemoved': credentials_removed,
+            'fullClientRestarts': max(0, len(runs) - (0 if args.resume_slot else 1)),
+            'customQaAddonsRemoved': list(reversed(removed_addons)),
+        })
+    if not workflow_verified or not closed or not credentials_removed:
         raise RuntimeError('Native verification/owned cleanup failed')
-    if hashlib.sha256(exe.read_bytes()).hexdigest() != exe_hash:
-        raise RuntimeError('Executable changed during verification')
-    if any(hashlib.sha256(p.read_bytes()).hexdigest() != spec_hashes[str(p)] for p in specs):
-        raise RuntimeError('Replay specification changed during verification')
-    peer.write_json(output / 'index.json', {
-        'passed': True, 'sha256': exe_hash, 'runs': runs,
-        'specs': [{'path': str(p), 'sha256': spec_hashes[str(p)]} for p in specs],
-        'ownedFixturesClosed': True, 'credentialsRemoved': True,
-        'fullClientRestarts': len(specs) - (0 if args.resume_slot else 1),
-        'customQaAddonsRemoved': [str(item['directory']) for item in installed]})
-    print(json.dumps({'passed': True, 'evidence': str(output / 'index.json')}))
-    return 0
+    print(json.dumps({'passed': passed, 'clientLogStatus': log_status, 'evidence': str(index)}))
+    return 0 if passed else 1
 
 
 if __name__ == '__main__':
