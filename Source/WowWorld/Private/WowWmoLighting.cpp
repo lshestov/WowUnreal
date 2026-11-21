@@ -1,4 +1,30 @@
 #include "WowWmoLighting.h"
+#include "Components/InstancedStaticMeshComponent.h"
+
+void FWowWmoPropLight::UseOutdoorLight()
+{
+    if (!Interior) return;
+    Interior = false;
+    Update();
+}
+
+void FWowWmoPropLight::Bind(UStaticMeshComponent* Component, int32 Instance)
+{
+    Visual = Component;
+    InstanceIndex = Instance;
+    Update();
+}
+
+void FWowWmoPropLight::Update() const
+{
+    UStaticMeshComponent* Component = Visual.Get();
+    if (!Component) return;
+    const float Values[] = {Tint.R / 255.f, Tint.G / 255.f, Tint.B / 255.f, Interior ? 1.f : 0.f};
+    if (InstanceIndex == INDEX_NONE)
+        Component->SetCustomPrimitiveDataFloatArray(0, MakeArrayView(Values));
+    else if (auto* Instances = Cast<UInstancedStaticMeshComponent>(Component))
+        Instances->SetCustomData(InstanceIndex, MakeArrayView(Values), true);
+}
 
 FLinearColor FWowWmoLighting::UnitAmbient(const FLinearColor& Floor)
 {

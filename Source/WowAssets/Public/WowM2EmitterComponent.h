@@ -19,7 +19,8 @@ class WOWASSETS_API UWowM2EmitterComponent : public USceneComponent
     GENERATED_BODY()
 public:
     UWowM2EmitterComponent();
-    bool Initialize(TSharedPtr<const FM2Data> InModel,FMpqManager* Mpq,FWowAssetCache* Cache,float EmitSeconds,bool DepthGeometry=false);
+    bool Initialize(TSharedPtr<const FM2Data> InModel,FMpqManager* Mpq,FWowAssetCache* Cache,float EmitSeconds,bool DepthGeometry=false,
+        bool IncludeModelGeometry=true);
     void StopEmitting();
     void ExtendEmission(double Deadline) {if(Emitting) EmitUntil=FMath::Max(EmitUntil,Deadline);}
     static float OneShotSeconds(const FM2Data& Data);

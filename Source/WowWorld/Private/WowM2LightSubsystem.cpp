@@ -1,9 +1,12 @@
 #include "WowM2LightSubsystem.h"
 #include "WowM2Lighting.h"
+#include "WowWmoLighting.h"
 #include "WowDoodadManager.h"
+#include "WowM2EmitterComponent.h"
 #include "Coord/WowCoordinate.h"
 #include "WowWorldCollision.h"
 #include "Formats/M2Parser.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/Material.h"
@@ -12,11 +15,16 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
+#include "Engine/Texture.h"
 #include "Mpq/MpqManager.h"
 #include "HAL/IConsoleManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogM2Lights,Log,All);
-namespace {constexpr int32 LightBudget=32; constexpr float DrawDistance=15000;}
+namespace
+{
+constexpr int32 LightBudget=32, WmoEmitterBudget=16;
+constexpr float DrawDistance=15000, WmoEmitterDistance=5000;
+}
 static FIntPoint Cell(const FVector& P) {return FIntPoint(FMath::FloorToInt(P.X/DrawDistance),FMath::FloorToInt(P.Y/DrawDistance));}
 static TAutoConsoleVariable<int32> CVarM2Lights(TEXT("wow.M2Lights.Enabled"),1,TEXT("Render authored M2 point lights"));
 
@@ -26,11 +34,22 @@ uint32 UWowM2LightSubsystem::RegisterModel(USceneComponent* Anchor,TSharedPtr<co
     const uint32 Id=NextId++; FSource S; S.Anchor=Anchor; S.Model=MoveTemp(Model); S.Local=Local; S.Started=GetWorld()->GetTimeSeconds();
     Sources.Add(Id,MoveTemp(S)); SelectionTimer=0; return Id;
 }
-void UWowM2LightSubsystem::QueueWmoModel(USceneComponent* Anchor,const FString& Path,const FTransform& Local,FMpqManager* Mpq,FWowAssetCache* Cache)
+void UWowM2LightSubsystem::RegisterWorldEmitters(USceneComponent* Anchor,TSharedPtr<const FM2Data> Model,const FString& Path,
+    FMpqManager* Mpq,FWowAssetCache* Cache)
+{
+    if(!IsValid(Anchor) || !Model || Model->ParticleEmitters.IsEmpty() || !Mpq || !Cache) return;
+    FPending Placement;
+    Placement.Anchor=Anchor; Placement.Path=Path; Placement.Local=FTransform::Identity;
+    Placement.Position=Anchor->GetComponentLocation(); Placement.Mpq=Mpq; Placement.Cache=Cache;
+    WmoEmitters.Add({MoveTemp(Placement),MoveTemp(Model)});
+    SelectionTimer=0;
+}
+void UWowM2LightSubsystem::QueueWmoModel(USceneComponent* Anchor,const FString& Path,const FTransform& Local,FMpqManager* Mpq,FWowAssetCache* Cache,TSharedPtr<FWowWmoPropLight> PropLight)
 {
     const FString Key=Path.ToLower().Replace(TEXT("/"),TEXT("\\"));
-    if(!Anchor || !Mpq || !Cache || Key.IsEmpty() || UnlitPaths.Contains(Key)) return;
+    if(!IsValid(Anchor) || !Mpq || !Cache || Key.IsEmpty()) return;
     FPending P; P.Anchor=Anchor; P.Path=Key; P.Local=Local; P.Mpq=Mpq; P.Cache=Cache;
+    P.PropLight=MoveTemp(PropLight);
     P.Position=Anchor->GetComponentTransform().TransformPosition(Local.GetLocation());
     Pending.FindOrAdd(Cell(P.Position)).Add(MoveTemp(P)); ++PendingCount;
 }
@@ -40,14 +59,31 @@ void UWowM2LightSubsystem::RemoveModel(uint32 Id)
     for(auto It=Active.CreateIterator();It;++It) if(It.Value().Source==Id)
         {if(It.Value().Light.IsValid()) It.Value().Light->DestroyComponent(); It.RemoveCurrent();}
 }
+
+static void ApplyWmoPropMaterial(UStaticMeshComponent& Component)
+{
+    auto* Base = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowWmoProp.M_WowWmoProp"));
+    if (!Base) return;
+    const FMaterialParameterInfo TextureParameter(TEXT("Layer0Texture"));
+    for (int32 Slot = 0; Slot < Component.GetNumMaterials(); ++Slot)
+    {
+        UTexture* Texture = nullptr;
+        const auto* Existing = Component.GetMaterial(Slot);
+        if (!Existing || !Existing->GetTextureParameterValue(TextureParameter, Texture) || !Texture) continue;
+        auto* Material = UMaterialInstanceDynamic::Create(Base, &Component);
+        Material->SetTextureParameterValue(TextureParameter.Name, Texture);
+        Component.SetMaterial(Slot, Material);
+    }
+}
+
 void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
 {
-    int32 Best=INDEX_NONE; FIntPoint BestCell; double Distance=FMath::Square(double(DrawDistance));
+    int32 Best=INDEX_NONE; FIntPoint BestCell=FIntPoint::ZeroValue; double Distance=FMath::Square(double(DrawDistance));
     const FIntPoint Center=Cell(Focus);
     for(int32 X=-1;X<=1;++X) for(int32 Y=-1;Y<=1;++Y)
     {
         const FIntPoint Key=Center+FIntPoint(X,Y); auto* Bucket=Pending.Find(Key); if(!Bucket) continue;
-        PendingCount-=Bucket->RemoveAllSwap([&](const auto& P){return !P.Anchor.IsValid() || UnlitPaths.Contains(P.Path);});
+        PendingCount-=Bucket->RemoveAllSwap([](const auto& P){return !P.Anchor.IsValid();});
         for(int32 I=0;I<Bucket->Num();++I)
         {
             const double D=FVector::DistSquared(Focus,(*Bucket)[I].Position);
@@ -55,17 +91,29 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
         }
     }
     if(Best<0) return;
-    // One nearby model read/build per frame, never an entire building's doodads.
-    const double Before=FPlatformTime::Seconds(); auto& Bucket=Pending.FindChecked(BestCell); const auto P=Bucket[Best]; Bucket.RemoveAtSwap(Best); --PendingCount;
-    TArray<uint8> Raw;
-    if(!P.Mpq->ReadFile(P.Path,Raw) || !FM2Parser::HasLightTable(Raw)) UnlitPaths.Add(P.Path);
-    else if(auto Model=FWowDoodadManager::GetOrParseM2(P.Path,P.Mpq); Model && !Model->Lights.IsEmpty())
+    // Build at most one nearby model per frame. Repeated props share the
+    // WMO actor's component and retain their model-local transforms.
+    const double Before=FPlatformTime::Seconds();
+    auto& Bucket=Pending.FindChecked(BestCell);
+    const FPending P=MoveTemp(Bucket[Best]);
+    Bucket.RemoveAtSwap(Best);
+    --PendingCount;
+    USceneComponent* Anchor=P.Anchor.Get();
+    AActor* Owner=Anchor ? Anchor->GetOwner() : nullptr;
+    if(!IsValid(Owner) || Owner->IsActorBeingDestroyed() || !Anchor->IsRegistered()) return;
+
+    auto Model=FWowDoodadManager::GetOrParseM2(P.Path,P.Mpq);
+    const bool HasEmitters=Model && (!Model->ParticleEmitters.IsEmpty() || !Model->Ribbons.IsEmpty());
+    if(HasEmitters) WmoEmitters.Add({P,Model});
+    if(Model && !Model->Lights.IsEmpty())
     {
-        USceneComponent* Anchor=P.Anchor.Get(); FTransform Local=P.Local;
+        FTransform Local=P.Local;
         if(auto* Mesh=FWowDoodadManager::GetOrCreateStaticMesh(P.Path,P.Mpq,P.Cache))
         {
-            auto* Visual=NewObject<UStaticMeshComponent>(Anchor->GetOwner()); Visual->SetupAttachment(Anchor); Visual->SetRelativeTransform(Local);
+            auto* Visual=NewObject<UStaticMeshComponent>(Owner); Owner->AddInstanceComponent(Visual); Visual->SetupAttachment(Anchor); Visual->SetRelativeTransform(Local);
             Visual->SetMobility(EComponentMobility::Movable); Visual->SetStaticMesh(Mesh); Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            ApplyWmoPropMaterial(*Visual);
+            P.PropLight->Bind(Visual);
             Visual->SetCastShadow(true); Visual->RegisterComponent(); Anchor=Visual; Local=FTransform::Identity;
             TArray<FVector> Vertices; TArray<int32> Indices;
             FWowWorldCollision::AppendM2(*Model,FTransform::Identity,Vertices,Indices); FWowWorldCollision::Create(Visual,TEXT("LitDoodadCollision"),Vertices,Indices);
@@ -73,7 +121,101 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
         RegisterModel(Anchor,Model,Local);
         UE_LOG(LogM2Lights,Display,TEXT("AuthoredM2Light source=%s lights=%d at=%s"),*P.Path,Model->Lights.Num(),*(Local*Anchor->GetComponentTransform()).GetLocation().ToString());
     }
+    else if(Model)
+    {
+        auto& Visual=WmoVisuals.FindOrAdd(P.Anchor).FindOrAdd(P.Path);
+        if(!Visual.IsValid())
+        {
+            if(auto* Mesh=FWowDoodadManager::GetOrCreateStaticMesh(P.Path,P.Mpq,P.Cache))
+            {
+                auto* Instanced=NewObject<UInstancedStaticMeshComponent>(Owner);
+                Owner->AddInstanceComponent(Instanced);
+                Instanced->SetupAttachment(Anchor);
+                Instanced->SetMobility(EComponentMobility::Static);
+                Instanced->SetStaticMesh(Mesh);
+                Instanced->SetNumCustomDataFloats(4);
+                ApplyWmoPropMaterial(*Instanced);
+                Instanced->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Instanced->SetCullDistances(0,DrawDistance);
+                Instanced->SetCastShadow(true);
+                Instanced->RegisterComponent();
+                Visual=Instanced;
+                UE_LOG(LogM2Lights,Verbose,TEXT("WMO doodad visual model=%s at=%s"),*P.Path,
+                    *(P.Local*Anchor->GetComponentTransform()).GetLocation().ToString());
+            }
+        }
+        if(auto* Instanced=Visual.Get())
+        {
+            TArray<FTransform> Transforms{P.Local};
+            TArray<TSharedPtr<FWowWmoPropLight>> Lights{P.PropLight};
+            if(!HasEmitters) PendingCount-=Bucket.RemoveAllSwap([&](const FPending& Candidate)
+            {
+                if(Candidate.Anchor!=P.Anchor || Candidate.Path!=P.Path ||
+                    FVector::DistSquared(Focus,Candidate.Position)>=FMath::Square(double(DrawDistance))) return false;
+                Transforms.Add(Candidate.Local);
+                Lights.Add(Candidate.PropLight);
+                return true;
+            });
+            const TArray<int32> Indices = Instanced->AddInstances(Transforms,true,false,false);
+            for (int32 I = 0; I < Indices.Num(); ++I)
+                Lights[I]->Bind(Instanced, Indices[I]);
+        }
+    }
     MaxLoadMilliseconds=FMath::Max(MaxLoadMilliseconds,(FPlatformTime::Seconds()-Before)*1000);
+}
+void UWowM2LightSubsystem::UpdateWmoEmitters(const FVector& Focus)
+{
+    struct FCandidate {int32 Index; double Distance;};
+    TArray<FCandidate> Candidates;
+    for(int32 Index=0;Index<WmoEmitters.Num();++Index)
+    {
+        const auto& Source=WmoEmitters[Index];
+        const auto* Anchor=Source.Placement.Anchor.Get();
+        if(Source.bUnsupported || !IsValid(Anchor) || !Anchor->IsRegistered()) continue;
+        const double Distance=FVector::DistSquared(Focus,Anchor->GetComponentTransform().TransformPosition(Source.Placement.Local.GetLocation()));
+        if(Distance<FMath::Square(double(WmoEmitterDistance))) Candidates.Add({Index,Distance});
+    }
+    Candidates.Sort([](const auto& A,const auto& B){return A.Distance==B.Distance?A.Index<B.Index:A.Distance<B.Distance;});
+    if(Candidates.Num()>WmoEmitterBudget) Candidates.SetNum(WmoEmitterBudget);
+    TSet<int32> Selected;
+    for(const auto& Candidate:Candidates) Selected.Add(Candidate.Index);
+
+    // Drop out-of-range effects before allocating their replacements.
+    for(int32 Index=0;Index<WmoEmitters.Num();++Index)
+    {
+        auto& Source=WmoEmitters[Index];
+        if(!Selected.Contains(Index) && Source.Effect.IsValid())
+        {
+            Source.Effect->DestroyComponent();
+            Source.Effect.Reset();
+        }
+    }
+    for(const auto& Candidate:Candidates)
+    {
+        auto& Source=WmoEmitters[Candidate.Index];
+        if(Source.Effect.IsValid()) continue;
+        const auto& P=Source.Placement;
+        auto* Anchor=P.Anchor.Get();
+        auto* Owner=Anchor->GetOwner();
+        if(!IsValid(Owner) || Owner->IsActorBeingDestroyed()) continue;
+        auto* Effect=NewObject<UWowM2EmitterComponent>(Owner);
+        Owner->AddInstanceComponent(Effect);
+        Effect->SetupAttachment(Anchor);
+        Effect->SetRelativeTransform(P.Local);
+        Effect->RegisterComponent();
+        if(Effect->Initialize(Source.Model,P.Mpq,P.Cache,60.f,false,false))
+        {
+            Effect->ExtendEmission(TNumericLimits<double>::Max());
+            Source.Effect=Effect;
+            UE_LOG(LogM2Lights,Display,TEXT("AuthoredWorldEmitters source=%s count=%d at=%s"),
+                *P.Path,Effect->GetEmitterCount(),*P.Position.ToString());
+        }
+        else
+        {
+            Effect->DestroyComponent();
+            Source.bUnsupported=true;
+        }
+    }
 }
 void UWowM2LightSubsystem::Tick(float DeltaTime)
 {
@@ -84,9 +226,12 @@ void UWowM2LightSubsystem::Tick(float DeltaTime)
         PruneTimer=1;
         for(auto It=Pending.CreateIterator();It;++It)
         {
-            PendingCount-=It.Value().RemoveAllSwap([&](const auto& P){return !P.Anchor.IsValid() || UnlitPaths.Contains(P.Path);});
+            PendingCount-=It.Value().RemoveAllSwap([](const auto& P){return !P.Anchor.IsValid();});
             if(It.Value().IsEmpty()) It.RemoveCurrent();
         }
+        for(auto It=WmoVisuals.CreateIterator();It;++It)
+            if(!It.Key().IsValid()) It.RemoveCurrent();
+        WmoEmitters.RemoveAllSwap([](const FWmoEmitter& Source){return !Source.Placement.Anchor.IsValid();});
     }
     TArray<uint32> Gone; for(const auto& Pair:Sources) if(!Pair.Value.Anchor.IsValid() || !Pair.Value.Anchor->IsRegistered()) Gone.Add(Pair.Key);
     for(uint32 Id:Gone) RemoveModel(Id);
@@ -97,6 +242,7 @@ void UWowM2LightSubsystem::Tick(float DeltaTime)
     if(SelectionTimer<=0)
     {
         SelectionTimer=.1f;
+        UpdateWmoEmitters(Focus);
         struct FCandidate {uint64 Key; uint32 Source; int32 Index; double Distance;}; TArray<FCandidate> Candidates;
         for(const auto& Pair:Sources)
         {
@@ -159,5 +305,7 @@ void UWowM2LightSubsystem::Tick(float DeltaTime)
 void UWowM2LightSubsystem::Deinitialize()
 {
     for(auto& Pair:Active) if(Pair.Value.Light.IsValid()) Pair.Value.Light->DestroyComponent();
-    Active.Reset(); Sources.Reset(); Pending.Reset(); PendingCount=0; UnlitPaths.Reset(); Super::Deinitialize();
+    for(auto& Source:WmoEmitters) if(Source.Effect.IsValid()) Source.Effect->DestroyComponent();
+    WmoEmitters.Reset();
+    Active.Reset(); Sources.Reset(); Pending.Reset(); PendingCount=0; WmoVisuals.Reset(); Super::Deinitialize();
 }

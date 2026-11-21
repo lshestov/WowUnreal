@@ -2,6 +2,22 @@
 #include "CoreMinimal.h"
 #include "Formats/WmoTypes.h"
 
+class UStaticMeshComponent;
+
+// A placement can be referenced by several streamed rooms. Any exterior-lit
+// reference takes precedence, including one discovered after the mesh appears.
+struct FWowWmoPropLight
+{
+    FColor Tint = FColor::Black;
+    bool Interior = true;
+    void UseOutdoorLight();
+    void Bind(UStaticMeshComponent* Component, int32 Instance = INDEX_NONE);
+private:
+    TWeakObjectPtr<UStaticMeshComponent> Visual;
+    int32 InstanceIndex = INDEX_NONE;
+    void Update() const;
+};
+
 /** WotLK vertex-light preparation. RGB is linear light; A is outdoor weight. */
 struct WOWWORLD_API FWowWmoLighting
 {

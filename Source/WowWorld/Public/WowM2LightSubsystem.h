@@ -7,16 +7,20 @@ class FMpqManager;
 class FWowAssetCache;
 class USceneComponent;
 class UPointLightComponent;
+class UInstancedStaticMeshComponent;
+class UWowM2EmitterComponent;
 struct FM2Data;
+struct FWowWmoPropLight;
 
-/** Bounded local-light rendering shared by streamed ADT and WMO M2 instances. */
+/** Streams WMO M2 props and renders bounded local lights for ADT and WMO models. */
 UCLASS()
 class WOWWORLD_API UWowM2LightSubsystem : public UTickableWorldSubsystem
 {
     GENERATED_BODY()
 public:
     uint32 RegisterModel(USceneComponent* Anchor,TSharedPtr<const FM2Data> Model,const FTransform& Local=FTransform::Identity);
-    void QueueWmoModel(USceneComponent* Anchor,const FString& Path,const FTransform& Local,FMpqManager* Mpq,FWowAssetCache* Cache);
+    void RegisterWorldEmitters(USceneComponent* Anchor,TSharedPtr<const FM2Data> Model,const FString& Path,FMpqManager* Mpq,FWowAssetCache* Cache);
+    void QueueWmoModel(USceneComponent* Anchor,const FString& Path,const FTransform& Local,FMpqManager* Mpq,FWowAssetCache* Cache,TSharedPtr<FWowWmoPropLight> PropLight);
     void RemoveModel(uint32 Id);
     virtual void Tick(float DeltaTime) override;
     virtual TStatId GetStatId() const override {RETURN_QUICK_DECLARE_CYCLE_STAT(UWowM2LightSubsystem,STATGROUP_Tickables);}
@@ -42,16 +46,26 @@ private:
         FVector Position=FVector::ZeroVector;
         FMpqManager* Mpq=nullptr;
         FWowAssetCache* Cache=nullptr;
+        TSharedPtr<FWowWmoPropLight> PropLight;
     };
     struct FActive {TWeakObjectPtr<UPointLightComponent> Light; uint32 Source=0; int32 Index=0;};
+    struct FWmoEmitter
+    {
+        FPending Placement;
+        TSharedPtr<const FM2Data> Model;
+        TWeakObjectPtr<UWowM2EmitterComponent> Effect;
+        bool bUnsupported=false;
+    };
     TMap<uint32,FSource> Sources;
     TMap<FIntPoint,TArray<FPending>> Pending;
     int32 PendingCount=0;
-    TSet<FString> UnlitPaths;
+    TMap<TWeakObjectPtr<USceneComponent>,TMap<FString,TWeakObjectPtr<UInstancedStaticMeshComponent>>> WmoVisuals;
+    TArray<FWmoEmitter> WmoEmitters;
     TMap<uint64,FActive> Active;
     uint32 NextId=1;
     float SelectionTimer=0;
     float PruneTimer=0;
     double TickMilliseconds=0,MaxLoadMilliseconds=0;
     void ProcessPending(const FVector& Focus);
+    void UpdateWmoEmitters(const FVector& Focus);
 };

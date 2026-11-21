@@ -32,7 +32,8 @@ UWowM2EmitterComponent::UWowM2EmitterComponent()
 {
     PrimaryComponentTick.bCanEverTick=true; PrimaryComponentTick.TickGroup=TG_PostUpdateWork;
 }
-bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqManager* Mpq,FWowAssetCache* Cache,float EmitSeconds,bool DepthGeometry)
+bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqManager* Mpq,FWowAssetCache* Cache,float EmitSeconds,
+    bool DepthGeometry,bool IncludeModelGeometry)
 {
     if(!InModel || !Mpq || !Cache || !GetOwner() || !GetWorld()) return false;
     Model=MoveTemp(InModel); Random.Initialize(GetUniqueID());
@@ -47,7 +48,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
         auto* Material=UMaterialInstanceDynamic::Create(Parent,this); Material->SetTextureParameterValue(TEXT("ParticleTexture"),Texture); Material->SetScalarParameterValue(TEXT("IgnoreAlpha"),E.BlendMode==3?1:0);
         ActiveEmitters.Add(I); Textures.Add(Texture); Materials.Add(Material);
     }
-    for(int32 I=0;I<Model->RenderPasses.Num();++I)
+    for(int32 I=0;IncludeModelGeometry && I<Model->RenderPasses.Num();++I)
     {
         const auto& Pass=Model->RenderPasses[I]; if(!Model->TexturePaths.IsValidIndex(Pass.TextureIndex) || !Model->Submeshes.IsValidIndex(Pass.SubmeshIndex)) continue;
         auto* Texture=ParticleTexture(Model->TexturePaths[Pass.TextureIndex],Mpq,Cache,bGlueScene && Model->TextureFlags.IsValidIndex(Pass.TextureIndex)?Model->TextureFlags[Pass.TextureIndex]:-1,bGlueScene); if(!Texture) continue;

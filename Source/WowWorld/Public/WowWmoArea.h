@@ -6,6 +6,7 @@
 
 class UPrimitiveComponent;
 class UWowWmoAreaComponent;
+struct FWowWmoPropLight;
 struct WOWWORLD_API FWowWmoLocation
 {
     TWeakObjectPtr<UWowWmoAreaComponent> Component;
@@ -43,7 +44,7 @@ public:
     uint32 RootId=0,NameSet=0;
     FBox Bounds=FBox(ForceInit);
     TArray<FGroup> Groups;
-    TSet<int32> QueuedLightDoodads;
+    TMap<int32, TSharedPtr<FWowWmoPropLight>> DoodadLighting;
     TArray<FVector> PortalVertices;
     TArray<FWmoRootData::FPortal> Portals;
     TArray<FWmoRootData::FPortalRef> PortalRefs;

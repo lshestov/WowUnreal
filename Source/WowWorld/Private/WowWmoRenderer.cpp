@@ -251,9 +251,20 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
         Room.FallbackLight=FLinearColor(RootData.AmbientColor.R/255.f,RootData.AmbientColor.G/255.f,RootData.AmbientColor.B/255.f);
         if(auto* Lights=World->GetSubsystem<UWowM2LightSubsystem>()) for(uint16 Ref:GroupData.DoodadRefs)
         {
-            if(!RootData.Doodads.IsValidIndex(Ref) || !RootData.IsDoodadInSet(Ref,Placement.DoodadSet) || Area->QueuedLightDoodads.Contains(Ref)) continue;
-            Area->QueuedLightDoodads.Add(Ref); const auto& D=RootData.Doodads[Ref];
-            if(!D.Path.IsEmpty()) Lights->QueueWmoModel(RootComp,D.Path,FTransform(FWowCoordinate::ModelRotationToUE(D.Rotation),FWowCoordinate::ModelToUE(D.Position),FVector(D.Scale)),Mpq,Cache);
+            if(!RootData.Doodads.IsValidIndex(Ref) || !RootData.IsDoodadInSet(Ref,Placement.DoodadSet)) continue;
+            const auto& D = RootData.Doodads[Ref];
+            if (D.Path.IsEmpty()) continue;
+            const bool Interior = !(GroupData.Flags & 0x48);
+            if (const auto* ExistingLight = Area->DoodadLighting.Find(Ref))
+            {
+                if (!Interior) (*ExistingLight)->UseOutdoorLight();
+                continue;
+            }
+            auto Light = MakeShared<FWowWmoPropLight>();
+            Light->Tint = D.Color;
+            Light->Interior = Interior;
+            Area->DoodadLighting.Add(Ref, Light);
+            Lights->QueueWmoModel(RootComp,D.Path,FTransform(FWowCoordinate::ModelRotationToUE(D.Rotation),FWowCoordinate::ModelToUE(D.Position),FVector(D.Scale)),Mpq,Cache,Light);
         }
 
         // Create UStaticMesh with Nanite for this group
@@ -494,6 +505,8 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
                 {
                     UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, SM);
                     MID->SetTextureParameterValue(FName(TEXT("Layer0Texture")), Tex);
+                    MID->SetScalarParameterValue(TEXT("UseTextureAlpha"), WmoMat.BlendMode != 0 ? 1.f : 0.f);
+                    MID->SetScalarParameterValue(TEXT("ShowBackfaces"), (WmoMat.Flags & 0x4) ? 1.f : 0.f);
                     const bool Baked=LightingCount==GroupData.Vertices.Num();
                     MID->SetScalarParameterValue(TEXT("BakedLightStrength"),Baked?1.f:0.f);
                     MID->SetVectorParameterValue(TEXT("WmoAmbient"),(RootData.Flags&2) || GroupData.VertexColors.IsEmpty()?FLinearColor::Black:FLinearColor(RootData.AmbientColor.R/255.f,RootData.AmbientColor.G/255.f,RootData.AmbientColor.B/255.f));

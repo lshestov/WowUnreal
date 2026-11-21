@@ -3448,10 +3448,10 @@ bool FWmoParserBasic::RunTest(const FString& Parameters)
     }
 
     TArray<uint8> Data;
-    if (!Mpq.ReadFile(TEXT("World\\wmo\\Azeroth\\Buildings\\GoldShireInn\\GoldShire_Inn.wmo"), Data))
+    if (!TestTrue(TEXT("Original GoldshireInn.wmo is readable"),
+        Mpq.ReadFile(TEXT("World\\WMO\\Azeroth\\Buildings\\GoldshireInn\\GoldshireInn.wmo"), Data)))
     {
-        AddWarning(TEXT("Could not find GoldShire_Inn.wmo — skipping"));
-        return true;
+        return false;
     }
 
     FWmoRootData Root = FWmoParser::ParseRoot(Data);
