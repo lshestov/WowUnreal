@@ -1,6 +1,8 @@
 #include "WowGameplayController.h"
+#include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Coord/WowCoordinate.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Formats/DbcParser.h"
 #include "Formats/M2Types.h"
@@ -11,14 +13,28 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowGameObjectVisuals,Log,All);
 
-void AWowGameplayController::SyncSpellFocusVisual(const FWowGameObjectEntity& Entity)
+void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
+{
+    if(Entity.GetFieldByte(GameObjectField::BYTES_1,1)!=WowGameObjectType::MAILBOX) return;
+    const auto* Mailbox=SpawnedEntityActors.FindRef(Entity.Guid).Get();
+    const auto* PlayerPawn=GetPawn().Get();
+    constexpr double InteractionRange=5.0*FWowCoordinate::SCALE;
+    if(!IsValid(Mailbox) || !PlayerPawn || FVector::DistSquared(PlayerPawn->GetActorLocation(),Mailbox->GetActorLocation())>FMath::Square(InteractionRange))
+        return;
+    UE_LOG(LogWowGameObjectVisuals,Log,TEXT("Opening mailbox guid=%llu entry=%u"),Entity.Guid,Entity.Entry);
+    ShowMailbox(static_cast<int64>(Entity.Guid));
+}
+
+void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& Entity)
 {
     constexpr uint8 SpellFocusType=8;
-    static const FName VisualTag(TEXT("WowSpellFocusVisual"));
+    static const FName VisualTag(TEXT("WowGameObjectVisual"));
     auto* ExistingActor=SpawnedEntityActors.FindRef(Entity.Guid).Get();
     const uint32 DisplayId=Entity.GetGameObjectDisplayId();
-    const bool IsSpellFocus=Entity.GetGameObjectType()==SpellFocusType && DisplayId!=0;
-    const FName DisplayTag=IsSpellFocus ? FName(*FString::Printf(TEXT("WowSpellFocusDisplay_%u"),DisplayId)) : NAME_None;
+    const uint8 Type=Entity.GetGameObjectType();
+    const bool IsMailbox=Type==WowGameObjectType::MAILBOX;
+    const bool HasVisual=DisplayId!=0 && (IsMailbox || Type==SpellFocusType);
+    const FName DisplayTag=HasVisual ? FName(*FString::Printf(TEXT("WowGameObjectDisplay_%u_%u"),uint32(Type),DisplayId)) : NAME_None;
     const FVector Position=FWowCoordinate::WowToUE(Entity.Movement.Position);
     const float Scale=FMath::IsFinite(Entity.Scale) && Entity.Scale>0 ? Entity.Scale : 1.f;
     const bool HasTransform=!Position.ContainsNaN() && FMath::IsFinite(Entity.Movement.Orientation);
@@ -27,7 +43,7 @@ void AWowGameplayController::SyncSpellFocusVisual(const FWowGameObjectEntity& En
     if(IsValid(ExistingActor))
     {
         if(!ExistingActor->ActorHasTag(VisualTag)) return;
-        if(IsSpellFocus && ExistingActor->ActorHasTag(DisplayTag))
+        if(HasVisual && ExistingActor->ActorHasTag(DisplayTag))
         {
             if(HasTransform && !ExistingActor->GetActorTransform().Equals(Transform))
                 ExistingActor->SetActorTransform(Transform);
@@ -36,7 +52,7 @@ void AWowGameplayController::SyncSpellFocusVisual(const FWowGameObjectEntity& En
         ExistingActor->Destroy();
         SpawnedEntityActors.Remove(Entity.Guid);
     }
-    if(!IsSpellFocus || !HasTransform) return;
+    if(!HasVisual || !HasTransform) return;
 
     CacheWorldResources();
     auto* World=GetWorld();
@@ -64,29 +80,45 @@ void AWowGameplayController::SyncSpellFocusVisual(const FWowGameObjectEntity& En
     const FString* Path=GameObjectDisplayModels.Find(DisplayId);
     if(!Path) return;
 
-    // Only spell focuses with an authored visual effect are handled here.
-    // Their network lifecycle is unchanged and their meshes do not affect interaction or movement.
     const auto Model=FWowDoodadManager::GetOrParseM2(*Path,CachedMpq);
-    if(!Model || Model->ParticleEmitters.IsEmpty()) return;
+    if(!Model || (!IsMailbox && Model->ParticleEmitters.IsEmpty())) return;
+    auto* StaticMesh=FWowDoodadManager::GetOrCreateStaticMesh(*Path,CachedMpq,CachedAssetCache);
+    if(IsMailbox && !StaticMesh) return;
     auto* Lights=World->GetSubsystem<UWowM2LightSubsystem>();
-    if(!Lights) return;
+    if(!IsMailbox && !Lights) return;
     auto* Actor=World->SpawnActor<AActor>();
     if(!Actor) return;
 
     auto* Mesh=NewObject<UStaticMeshComponent>(Actor);
     Actor->AddInstanceComponent(Mesh);
     Actor->SetRootComponent(Mesh);
-    Actor->SetActorEnableCollision(false);
+    Actor->SetActorEnableCollision(IsMailbox);
     Mesh->SetMobility(EComponentMobility::Movable);
     Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Mesh->SetCanEverAffectNavigation(false);
-    Mesh->SetStaticMesh(FWowDoodadManager::GetOrCreateStaticMesh(*Path,CachedMpq,CachedAssetCache));
+    Mesh->SetStaticMesh(StaticMesh);
     Mesh->RegisterComponent();
     Actor->SetActorTransform(Transform);
     Actor->Tags.Add(VisualTag);
     Actor->Tags.Add(DisplayTag);
-    Lights->RegisterWorldEmitters(Mesh,Model,*Path,CachedMpq,CachedAssetCache);
+    if(Lights) Lights->RegisterWorldEmitters(Mesh,Model,*Path,CachedMpq,CachedAssetCache);
+    if(IsMailbox)
+    {
+        const FBox Bounds=StaticMesh->GetBoundingBox();
+        auto* Selection=NewObject<UBoxComponent>(Actor,TEXT("GameObjectSelection"));
+        Actor->AddInstanceComponent(Selection);
+        Selection->SetupAttachment(Mesh);
+        Selection->SetRelativeLocation(Bounds.GetCenter());
+        Selection->SetBoxExtent(Bounds.GetExtent());
+        Selection->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Selection->SetCollisionObjectType(ECC_Pawn);
+        Selection->SetCollisionResponseToAllChannels(ECR_Ignore);
+        Selection->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
+        Selection->SetGenerateOverlapEvents(false);
+        Selection->SetCanEverAffectNavigation(false);
+        Selection->RegisterComponent();
+    }
     SpawnedEntityActors.Add(Entity.Guid,Actor);
-    UE_LOG(LogWowGameObjectVisuals,Log,TEXT("Spell focus visual guid=%llu entry=%u display=%u model=%s"),
-        Entity.Guid,Entity.Entry,DisplayId,**Path);
+    UE_LOG(LogWowGameObjectVisuals,Log,TEXT("%s visual guid=%llu entry=%u display=%u model=%s"),
+        IsMailbox?TEXT("Mailbox"):TEXT("Spell focus"),Entity.Guid,Entity.Entry,DisplayId,**Path);
 }

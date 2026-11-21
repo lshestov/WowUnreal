@@ -312,7 +312,8 @@ private:
 
     // Entity model spawning
     void OnEntityCreated(const FWowEntity& Entity);
-    void SyncSpellFocusVisual(const FWowGameObjectEntity& Entity);
+    void SyncGameObjectVisual(const FWowGameObjectEntity& Entity);
+    void InteractWithGameObject(const FWowEntity& Entity);
     TMap<uint32, FString> GameObjectDisplayModels;
     bool bReadGameObjectDisplayModels = false;
     void OnEntityDestroyed(uint64 Guid);

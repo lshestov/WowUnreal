@@ -855,7 +855,7 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 {
 	if (!ConnectionManager) return;
 
-	if (Entity.IsGameObject()) SyncSpellFocusVisual(static_cast<const FWowGameObjectEntity&>(Entity));
+	if (Entity.IsGameObject()) SyncGameObjectVisual(static_cast<const FWowGameObjectEntity&>(Entity));
 
 	const uint64 LocalGuid = ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid;
 
@@ -1727,6 +1727,12 @@ void AWowGameplayController::ApplyWorldClick(uint64 Picked,bool RightButton,bool
         if(TargetGuid) SetTarget(0);
         return;
     }
+    const auto* Entity=ConnectionManager->PacketHandler.EntityManager.Find(Picked);
+    if(Entity && Entity->IsGameObject())
+    {
+        if(RightButton) InteractWithGameObject(*Entity);
+        return;
+    }
     if(!ConnectionManager->PacketHandler.FindUiUnit(Picked)) return;
     if(Picked!=TargetGuid) SetTarget(Picked);
     if(RightButton) InteractWithTarget();
@@ -1835,7 +1841,7 @@ void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 
 	if (Entity.IsGameObject())
 	{
-		SyncSpellFocusVisual(static_cast<const FWowGameObjectEntity&>(Entity));
+		SyncGameObjectVisual(static_cast<const FWowGameObjectEntity&>(Entity));
 		return;
 	}
 
@@ -2406,14 +2412,7 @@ void AWowGameplayController::InteractWithTarget()
 
 	if (TargetEntity->IsGameObject())
 	{
-		const uint8 GameObjectType = TargetEntity->GetFieldByte(GameObjectField::BYTES_1, 1);
-		UE_LOG(LogWowGameplay, Log, TEXT("Right-click gameobject %llu: GoType=%u"), TargetGuid, GameObjectType);
-
-		if (GameObjectType == WowGameObjectType::MAILBOX)
-		{
-			UE_LOG(LogWowGameplay, Log, TEXT("  -> Opening mailbox"));
-			ShowMailbox(static_cast<int64>(TargetGuid));
-		}
+		InteractWithGameObject(*TargetEntity);
 		return;
 	}
 
