@@ -26,6 +26,7 @@
 #include "WowMacros.h"
 #include "WowCombatLogUi.h"
 #include "WowCombatTextUi.h"
+#include "WowMirrorTimerUi.h"
 #include "Misc/Paths.h"
 
 #if __has_include("lua.h")
@@ -149,7 +150,11 @@ void UWowUIManager::InitializeCore()
 
 void UWowUIManager::Deinitialize()
 {
-	if (ConnectionManager) ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
+	if (ConnectionManager)
+	{
+		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
+		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
+	}
 	ModelRenderer.Reset();
 	MapRenderer.Reset();
     CursorRenderer.Reset();
@@ -317,6 +322,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	{
 		EventSystem->EndOnLoadBatch();
 	}
+	WowMirrorTimerUi::FixFrameHandlers(*LuaVM);
 
     // The stock name is centred over a slightly wider painted strip. Use its
     // available width so Slate's glyph advances don't cut off the two ends.
@@ -716,19 +722,27 @@ void UWowUIManager::UpdateInventory()
 void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionManager)
 {
 	if (ConnectionManager && ConnectionManager != InConnectionManager)
+	{
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
+		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
+	}
 	ConnectionManager = InConnectionManager;
     if(FrameManager) FrameManager->SetSpellSource(InConnectionManager);
 
 	// Update the Lua context with connection manager and entity manager
-	if (UIContext && ConnectionManager)
+	if (UIContext)
 	{
 		UIContext->ConnectionManager = ConnectionManager;
-		UIContext->EntityManager = &ConnectionManager->PacketHandler.EntityManager;
+		UIContext->EntityManager = ConnectionManager ? &ConnectionManager->PacketHandler.EntityManager : nullptr;
+	}
+	if (UIContext && ConnectionManager)
+	{
         ConnectionManager->PacketHandler.OnMailLockItems.RemoveAll(this);
         ConnectionManager->PacketHandler.OnMailLockItems.AddUObject(this,&UWowUIManager::OnMailLockItems);
         ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
         ConnectionManager->PacketHandler.OnServerMotdReceived.AddUObject(this, &UWowUIManager::DispatchPendingServerMotd);
+        ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnMirrorTimer.AddUObject(this, &UWowUIManager::OnMirrorTimer);
 
 		UE_LOG(LogWowUIManager, Log, TEXT("Updated Lua context with ConnectionManager and EntityManager"));
 	}
@@ -756,6 +770,12 @@ void UWowUIManager::DispatchPendingServerMotd()
     for (const FString& Line : Lines.GetValue())
         EventSystem->FireChatMessage(0, 0, 0, FString(), Line, FString(), 0, TEXT("MOTD"));
     EventSystem->FireEvent(TEXT("KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATED"));
+}
+
+void UWowUIManager::OnMirrorTimer(EWowMirrorTimerEvent Event, uint32 Slot)
+{
+    if (bUILoaded && EventSystem && ConnectionManager)
+        WowMirrorTimerUi::Dispatch(*EventSystem, ConnectionManager->PacketHandler, Event, Slot);
 }
 
 void UWowUIManager::OnMailLockItems(int32 Index,uint64 Guid)

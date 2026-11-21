@@ -20,6 +20,32 @@ DECLARE_DELEGATE(FOnWowActionStateChanged);
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnLoginVerifyWorld, uint32 /*MapId*/, float /*X*/, float /*Y*/, float /*Z*/, float /*Orientation*/);
 DECLARE_MULTICAST_DELEGATE(FOnRealmClockChanged);
 
+enum class EWowMirrorTimerEvent : uint8
+{
+    Start,
+    Pause,
+    Stop
+};
+
+struct FWowMirrorTimer
+{
+    static constexpr uint32 SlotCount = 3;
+    double ValueMilliseconds = 0.0;
+    int32 MaximumMilliseconds = 0;
+    int32 Scale = 0;
+    bool bPaused = false;
+    uint32 SpellId = 0;
+    double UpdatedAt = 0.0;
+
+    double ProgressAt(double Now) const
+    {
+        if (bPaused) return ValueMilliseconds;
+        return ValueMilliseconds + FMath::FloorToDouble(FMath::Max(0.0, Now - UpdatedAt) * 1000.0) * Scale;
+    }
+};
+
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnMirrorTimer, EWowMirrorTimerEvent, uint32 /*Slot*/);
+
 struct FWowRealmClock
 {
     int32 MinuteOfDay;
@@ -430,6 +456,9 @@ public:
     const TOptional<FString>& GetServerMotd() const { return ServerMotd; }
     TOptional<TArray<FString>> TakePendingServerMotd();
     void ResetServerMotd();
+    FOnMirrorTimer OnMirrorTimer;
+    const FWowMirrorTimer* GetMirrorTimer(uint32 Slot) const;
+    void ResetMirrorTimers();
     FOnSpellStart OnSpellStart;
     FOnSpellGo OnSpellGo;
     FOnSpellLaunch OnSpellLaunch;
@@ -556,6 +585,10 @@ private:
     void StartLocalCastCooldown(const FWowSpellLaunch& Launch, const FSpellDbcEntry* Spell);
     TOptional<FString> ServerMotd;
     TOptional<TArray<FString>> PendingServerMotd;
+    TOptional<FWowMirrorTimer> MirrorTimers[FWowMirrorTimer::SlotCount];
+    void HandleStartMirrorTimer(FPacketReader& R);
+    void HandlePauseMirrorTimer(FPacketReader& R);
+    void HandleStopMirrorTimer(FPacketReader& R);
     void RegisterLfgHandlers();
     void HandleLfgPlayerInfo(FPacketReader& R);
     void HandleLfgPartyInfo(FPacketReader& R);

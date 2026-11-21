@@ -45,6 +45,9 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_CAST_FAILED:              return TEXT("SMSG_CAST_FAILED");
     case SMSG_SPELL_COOLDOWN:           return TEXT("SMSG_SPELL_COOLDOWN");
     case SMSG_CLEAR_COOLDOWN:           return TEXT("SMSG_CLEAR_COOLDOWN");
+    case SMSG_START_MIRROR_TIMER:       return TEXT("SMSG_START_MIRROR_TIMER");
+    case SMSG_PAUSE_MIRROR_TIMER:       return TEXT("SMSG_PAUSE_MIRROR_TIMER");
+    case SMSG_STOP_MIRROR_TIMER:        return TEXT("SMSG_STOP_MIRROR_TIMER");
     case MSG_MOVE_HEARTBEAT:            return TEXT("MSG_MOVE_HEARTBEAT");
     case CMSG_PLAYER_LOGIN:             return TEXT("CMSG_PLAYER_LOGIN");
     case CMSG_CHAR_ENUM:                return TEXT("CMSG_CHAR_ENUM");

@@ -4880,14 +4880,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "ChatEdit_OnUpdate", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "MessageFrameScrollButton_OnUpdate", [](lua_State* L2) -> int { return 0; });
 
-    // Mirror timer (breath bar etc.)
-    lua_register(L, "GetMirrorTimerProgress", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
-    lua_register(L, "GetMirrorTimerInfo", [](lua_State* L2) -> int {
-        lua_pushstring(L2, "UNKNOWN"); lua_pushnumber(L2, 0); lua_pushnumber(L2, 0);
-        lua_pushnumber(L2, 0); lua_pushboolean(L2, 0); lua_pushstring(L2, "");
-        return 6;
-    });
-
     // Input state
     lua_register(L, "IsModifierKeyDown", [](lua_State* L2) -> int {
         if (FSlateApplication::IsInitialized())

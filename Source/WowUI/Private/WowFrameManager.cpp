@@ -1225,6 +1225,10 @@ int32 FWowFrameManager::GetFrameSlotOrder(const FWowFrameDef& Def, int64 ParentH
 		// A canvas holds both regions and child frames. Reserve its middle for
 		// the owner's backdrop and draw layers, independent of the owner's strata.
 		Order -= static_cast<int32>(Parent->Def.Strata) * 1000 + Parent->Def.FrameLevel;
+		// At the same frame level, the default status-bar texture paints in ARTWORK
+		// alongside the parent's regions. Mirror timers lower their bar to this level.
+		if (Order == 0 && Def.Type == EWowFrameType::StatusBar)
+			return static_cast<int32>(EWowDrawLayer::ARTWORK) * DrawLayerStride;
 		Order += Order >= 0 ? 1000 : -1000;
 	}
 	// Background decoration wins the earlier paint position among tied siblings.

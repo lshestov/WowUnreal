@@ -17,6 +17,7 @@ class FMpqManager;
 class FWowAssetCache;
 class UCanvasPanel;
 class UWowConnectionManager;
+enum class EWowMirrorTimerEvent : uint8;
 
 /**
  * GameInstanceSubsystem that owns the WoW UI systems (Lua VM, FrameManager, EventSystem).
@@ -77,8 +78,10 @@ public:
 private:
     friend class FIdleWowNativeBindingsTest;
     friend class FWowServerMotdTest;
+    friend class FWowMirrorTimerTest;
 	void InitializeCore();
     void DispatchPendingServerMotd();
+    void OnMirrorTimer(EWowMirrorTimerEvent Event, uint32 Slot);
     void OnMailLockItems(int32 Index,uint64 Guid);
 	UPROPERTY() TObjectPtr<UCanvasPanel> RootCanvas;
 	UPROPERTY() TObjectPtr<UCanvasPanel> CursorCanvas;

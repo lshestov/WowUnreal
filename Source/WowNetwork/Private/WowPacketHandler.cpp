@@ -44,6 +44,9 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_DESTROY_OBJECT,           &FWowPacketHandler::HandleDestroyObject);
     Handlers.Add(WowOpcode::SMSG_MESSAGECHAT,              &FWowPacketHandler::HandleMessageChat);
     Handlers.Add(WowOpcode::SMSG_MOTD,                     &FWowPacketHandler::HandleServerMotd);
+    Handlers.Add(WowOpcode::SMSG_START_MIRROR_TIMER,       &FWowPacketHandler::HandleStartMirrorTimer);
+    Handlers.Add(WowOpcode::SMSG_PAUSE_MIRROR_TIMER,       &FWowPacketHandler::HandlePauseMirrorTimer);
+    Handlers.Add(WowOpcode::SMSG_STOP_MIRROR_TIMER,        &FWowPacketHandler::HandleStopMirrorTimer);
     Handlers.Add(0x03B3, &FWowPacketHandler::HandleGmMessageChat);
     Handlers.Add(WowOpcode::SMSG_INITIAL_SPELLS,           &FWowPacketHandler::HandleInitialSpells);
     Handlers.Add(WowOpcode::SMSG_ACTION_BUTTONS,           &FWowPacketHandler::HandleActionButtons);
@@ -2134,6 +2137,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
            MapId, X, Y, Z, Orientation);
 
     CurrentMapId=MapId;
+    ResetMirrorTimers();
     LastLocalMovementGuid = 0;
     ServerAreaMapId=MapId; ServerZoneId=ServerAreaId=0; WorldStates.Reset(); ++WorldStateRevision;
     // A far teleport replaces visible world objects, while the player,

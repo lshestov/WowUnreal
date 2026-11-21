@@ -2,6 +2,7 @@
 #include "WowKeyBindings.h"
 #include "WowMacros.h"
 #include "WowCombatLogUi.h"
+#include "WowMirrorTimerUi.h"
 
 #if __has_include("lua.h")
 extern "C" {
@@ -54,6 +55,7 @@ void WowLuaApi::RegisterAll(lua_State* L)
     FWowKeyBindings::RegisterApi(L);
     FWowMacros::RegisterApi(L);
     FWowCombatLogUi::RegisterApi(L);
+    WowMirrorTimerUi::RegisterApi(L);
     RegisterFrameApi(L);
     RegisterQuestMapApi(L);
     RegisterMinimapApi(L);

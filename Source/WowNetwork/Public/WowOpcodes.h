@@ -106,6 +106,9 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_LOG_XPGAIN              = 0x01D0;
     inline constexpr uint16 SMSG_EXPLORATION_EXPERIENCE  = 0x01F8;
     inline constexpr uint16 SMSG_ENVIRONMENTAL_DAMAGE_LOG = 0x01FC;
+    inline constexpr uint16 SMSG_START_MIRROR_TIMER      = 0x01D9;
+    inline constexpr uint16 SMSG_PAUSE_MIRROR_TIMER      = 0x01DA;
+    inline constexpr uint16 SMSG_STOP_MIRROR_TIMER       = 0x01DB;
     inline constexpr uint16 SMSG_BINDPOINTUPDATE         = 0x0155;
     inline constexpr uint16 CMSG_BINDER_ACTIVATE         = 0x01B5;
     inline constexpr uint16 SMSG_BINDER_CONFIRM          = 0x02EB;
