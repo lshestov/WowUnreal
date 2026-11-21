@@ -71,6 +71,8 @@ private:
     TWeakObjectPtr<class UWowUIManager> ItemUI;
     TWeakObjectPtr<class UWowConnectionManager> ItemConnection;
     TSharedRef<class STextBlock> WrappedText(const FString& Text,const FTextBlockStyle& Style,float Width) const;
+    TSharedRef<class STextBlock> ParchmentText(const FString& Text,const FTextBlockStyle& Style,float Width,
+        FVector2f InkOffset = FVector2f::ZeroVector) const;
     TArray<TStrongObjectPtr<UObject>> Artwork;
     FTextBlockStyle TitleText, BodyText, RowText, CaptionText, RewardNumber, StackNumber, SmallQuestText;
     TSharedPtr<class STextBlock> NpcName;

@@ -16,6 +16,8 @@
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Components/Image.h"
@@ -99,19 +101,16 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
         [PanelButton(FString(),FOnClicked::CreateSP(this,&SWowQuestDialog::OnDeclineClicked),32,true)];
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(22,380,128,64))
         [SNew(SImage).Image(&GreetingFooter).Visibility_Lambda([this](){return CurrentQuest.QuestId?EVisibility::Hidden:EVisibility::HitTestInvisible;})];
-    // UIPanelScrollFrameTemplate keeps the scrollbar outside the parchment text column.
-    const auto ScrollBar = SNew(SScrollBar).Orientation(Orient_Vertical).Thickness(FVector2D(12,12));
+    // Slate tracks the scroll range while the stock controls draw outside the parchment.
+    const auto ScrollBar = SNew(SScrollBar).Orientation(Orient_Vertical);
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(23,81,300,334))
         [SAssignNew(ContentArea,SScrollBox).Orientation(Orient_Vertical)
             .ExternalScrollbar(ScrollBar).Clipping(EWidgetClipping::ClipToBounds)];
-    auto TurnIn = [this] { return bIsRewardDialog || CurrentQuest.RequestedItems.IsSet(); };
-    Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(325,81,19,334))
-        [SNew(SBox).Visibility_Lambda([TurnIn] { return TurnIn() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })[ScrollBar]];
-    // UIPanelScrollFrameTemplate keeps both arrows visible at zero range and hides its fixed-size thumb.
+    // Wrath parks the fixed-size thumb at the top when the parchment fits.
     for (int32 Index = 0; Index < 2; ++Index)
     {
-        const auto Arrow = SNew(SButton).ButtonStyle(&ScrollArrowStyle[Index]).ContentPadding(0)
-            .Visibility_Lambda([TurnIn] { return TurnIn() ? EVisibility::Visible : EVisibility::Collapsed; })
+        const auto Arrow = SNew(SButton).Tag(FName(Index == 0 ? TEXT("QuestScrollUp") : TEXT("QuestScrollDown")))
+            .ButtonStyle(&ScrollArrowStyle[Index]).ContentPadding(0)
             .IsEnabled_Lambda([this,Index]
             {
                 if (Index == 0) return ContentArea->GetScrollOffset() > .005f;
@@ -131,11 +130,10 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
         }));
         Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(328,Index == 0 ? 81 : 399,18,16))[Arrow];
     }
-    auto HasRange = [this,TurnIn] { return TurnIn() && ContentArea->GetScrollOffsetOfEnd() >= 1.f; };
+    auto HasRange = [this] { return ContentArea->GetScrollOffsetOfEnd() >= 1.f; };
     auto Fraction = [this] { return FMath::Clamp(ContentArea->GetScrollOffset() / FMath::Max(1.f,ContentArea->GetScrollOffsetOfEnd()),0.f,1.f); };
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset_Lambda([Fraction] { return FMargin(328,97 + Fraction() * 278,18,24); })
-        [SNew(SImage).Image(&ScrollKnob).Visibility_Lambda([this,HasRange]
-            { return CurrentQuest.RequestedItems.IsSet() || HasRange() ? EVisibility::HitTestInvisible : EVisibility::Hidden; })];
+        [SNew(SImage).Image(&ScrollKnob).Visibility(EVisibility::HitTestInvisible)];
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(328,109,18,278))
         [SNew(SSlider).Orientation(Orient_Vertical).IndentHandle(false).IsFocusable(false).RenderOpacity(0)
             .Visibility_Lambda([HasRange] { return HasRange() ? EVisibility::Visible : EVisibility::Hidden; })
@@ -423,6 +421,26 @@ TSharedRef<STextBlock> SWowQuestDialog::WrappedText(const FString& Text,const FT
         });
 }
 
+TSharedRef<STextBlock> SWowQuestDialog::ParchmentText(const FString& Text,const FTextBlockStyle& Style,float Width,FVector2f InkOffset) const
+{
+    // Wrath's parchment glyphs widen with aspect while the pane follows viewport height.
+    // Bind both the wrap width and ink scale so an open dialog follows window resizes.
+    const auto GetAspect = []() -> float
+    {
+        FVector2D ViewportSize(1024, 768);
+        if (GEngine && GEngine->GameViewport) GEngine->GameViewport->GetViewportSize(ViewportSize);
+        return ViewportSize.Y > 0 ? FMath::Max(1.0, ViewportSize.X * 0.75 / ViewportSize.Y) : 1.f;
+    };
+    const auto Block = WrappedText(Text, Style, Width);
+    Block->SetWrapTextAt(TAttribute<float>::CreateLambda([Width, GetAspect]() { return Width / GetAspect(); }));
+    Block->SetRenderTransformPivot(FVector2D::ZeroVector);
+    Block->SetRenderTransform(TAttribute<TOptional<FSlateRenderTransform>>::CreateLambda([InkOffset, GetAspect]() -> TOptional<FSlateRenderTransform>
+    {
+        return FSlateRenderTransform(FScale2D(GetAspect(), 1.f), InkOffset);
+    }));
+    return Block;
+}
+
 TSharedRef<SWidget> SWowQuestDialog::GossipRow(const FString& Label,const FSlateBrush* Icon,FOnClicked Action,bool bEnabled)
 {
     return SNew(SButton).ButtonStyle(&RowStyle).ContentPadding(FMargin(0,1)).IsEnabled(bEnabled)
@@ -431,7 +449,7 @@ TSharedRef<SWidget> SWowQuestDialog::GossipRow(const FString& Label,const FSlate
             +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(3,0,1,0)
                 [SNew(SBox).WidthOverride(16).HeightOverride(16)[SNew(SImage).Image(Icon)]]
             +SHorizontalBox::Slot().FillWidth(1.f)
-                [WrappedText(Label,RowText,275)]];
+                [ParchmentText(Label,RowText,275)]];
 }
 
 void SWowQuestDialog::ShowQuestDetails(const FWowQuestDetails& QuestDetails)
@@ -491,7 +509,7 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
     bUsesGossipFrame = !Menu.bQuestList;
     ContentArea->ClearChildren();  ButtonArea->ClearChildren();
     ContentArea->AddSlot()[SNew(SSpacer).Size(FVector2D(1,10))];
-    GreetingText = WrappedText(Menu.Greeting, Menu.bQuestList ? BodyText : RowText, 270);
+    GreetingText = ParchmentText(Menu.Greeting, Menu.bQuestList ? BodyText : RowText, 270);
     ContentArea->AddSlot()
         [SAssignNew(GreetingBlock,SBox).Padding(FMargin(10,0,20,Menu.bQuestList ? 0 : 20))
             [GreetingText.ToSharedRef()]];
@@ -510,7 +528,7 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
             auto IsInSection = [bActive](const FWowGossipQuest& Quest){ return (Quest.Icon == 4) == bActive; };
             if (!Menu.Quests.ContainsByPredicate(IsInSection)) return false;
             ContentArea->AddSlot().Padding(10,10,20,5)
-                [WrappedText(Heading,TitleText,270)];
+                [ParchmentText(Heading,TitleText,270)];
             for (const auto& Quest : Menu.Quests)
                 if (IsInSection(Quest)) AddQuestRow(Quest);
             return true;
@@ -555,13 +573,10 @@ void SWowQuestDialog::RefreshContent()
     const bool bProgress = CurrentQuest.RequestedItems.IsSet();
     auto AddParagraph = [&](const FString& Text, const FTextBlockStyle& Style, float Top, float Width = 285.f)
     {
-        const auto Paragraph = WrappedText(Text,Style,Width);
-        if (bProgress || bIsRewardDialog)
-        {
-            // Align Slate's ink with the original parchment FontString baseline.
-            // Keep the FrameXML line box and the item anchors below it unchanged.
-            Paragraph->SetRenderTransform(FSlateRenderTransform(FVector2f(2.f, &Style == &TitleText ? -3.f : -2.f)));
-        }
+        // Keep the existing ink correction for the turn-in baseline.
+        const FVector2f InkOffset = bProgress || bIsRewardDialog
+            ? FVector2f(2.f, &Style == &TitleText ? -3.f : -2.f) : FVector2f::ZeroVector;
+        const auto Paragraph = ParchmentText(Text,Style,Width,InkOffset);
         ContentArea->AddSlot().HAlign(HAlign_Left).Padding(5,Top,0,0)[Paragraph];
     };
     AddParagraph(CurrentQuest.Title, TitleText, 10);

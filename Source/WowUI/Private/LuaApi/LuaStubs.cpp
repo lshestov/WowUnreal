@@ -3444,7 +3444,7 @@ static FString GetDefaultCVarValue(const FString& Name)
     static const TMap<FString, FString> ExplicitDefaults = {
         { TEXT("deselectonclick"), TEXT("1") },
         { TEXT("questpoi"), TEXT("1") },
-        { TEXT("unitnamenpc"), TEXT("1") },
+        { TEXT("unitnamenpc"), TEXT("0") },
         { TEXT("buffdurations"), TEXT("1") },
         { TEXT("showarenaenemyframes"), TEXT("1") },
         { TEXT("showarenaenemycastbar"), TEXT("1") },

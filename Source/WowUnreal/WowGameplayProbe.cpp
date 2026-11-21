@@ -49,6 +49,7 @@
 #include "Widgets/SViewport.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Images/SImage.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Rendering/DrawElements.h"
 #include "Types/PaintArgs.h"
 #include "Fonts/CompositeFont.h"
@@ -85,7 +86,7 @@ public:
     bool HandleMouseButtonDownEvent(FSlateApplication&,const FPointerEvent&) override { return !SyntheticPointer; }
     bool HandleMouseButtonUpEvent(FSlateApplication&,const FPointerEvent&) override { return !SyntheticPointer; }
     bool HandleMouseButtonDoubleClickEvent(FSlateApplication&,const FPointerEvent&) override { return true; }
-    bool HandleMouseWheelOrGestureEvent(FSlateApplication&,const FPointerEvent&,const FPointerEvent*) override { return true; }
+    bool HandleMouseWheelOrGestureEvent(FSlateApplication&,const FPointerEvent&,const FPointerEvent*) override { return !SyntheticPointer; }
 };
 
 namespace
@@ -611,6 +612,39 @@ struct FWowGameplayProbe
         });
         if (Op == TEXT("wait_dialog_closed")) return !Dialog;
         if (!Dialog) return false;
+        if (Op == TEXT("inspect_quest_dialog_scroll"))
+        {
+            const auto Scroll = StaticCastSharedPtr<SScrollBox>(FindVisibleWidget(Dialog.ToSharedRef(), [](SWidget& Widget) {
+                return Widget.GetType() == TEXT("SScrollBox");
+            }));
+            if (!Scroll) return false;
+            const double Offset = Scroll->GetScrollOffset();
+            const double Range = Scroll->GetScrollOffsetOfEnd();
+            double MinOffset = 0, MaxOffset = TNumericLimits<double>::Max();
+            double MinRange = 0, MaxRange = TNumericLimits<double>::Max();
+            Step.TryGetNumberField(TEXT("minOffset"), MinOffset);
+            Step.TryGetNumberField(TEXT("maxOffset"), MaxOffset);
+            Step.TryGetNumberField(TEXT("minRange"), MinRange);
+            Step.TryGetNumberField(TEXT("maxRange"), MaxRange);
+            bool AtEnd = false;
+            Step.TryGetBoolField(TEXT("atEnd"), AtEnd);
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetNumberField(TEXT("offset"), Offset);
+            Row->SetNumberField(TEXT("range"), Range);
+            const auto CheckArrow = [&](const TCHAR* Tag, const TCHAR* Field) {
+                const auto Arrow = FindVisibleWidget(Dialog.ToSharedRef(), [Tag](SWidget& Widget) {
+                    return Widget.GetTag() == FName(Tag);
+                });
+                if (Arrow) Row->SetBoolField(Field, Arrow->IsEnabled());
+                bool Expected = false;
+                return !Step.TryGetBoolField(Field, Expected) || (Arrow && Arrow->IsEnabled() == Expected);
+            };
+            const bool UpMatches = CheckArrow(TEXT("QuestScrollUp"), TEXT("upEnabled"));
+            const bool DownMatches = CheckArrow(TEXT("QuestScrollDown"), TEXT("downEnabled"));
+            Inspections->SetObjectField(Step.GetStringField(TEXT("label")), Row);
+            return Offset >= MinOffset && Offset <= MaxOffset && Range >= MinRange && Range <= MaxRange
+                && (!AtEnd || FMath::IsNearlyEqual(Offset, Range, .5)) && UpMatches && DownMatches;
+        }
         if (Op==TEXT("check_quest_item_layout")) return CheckQuestItemLayout(C,Step,Window,Dialog.ToSharedRef());
         FString Label, Tag;
         Step.TryGetStringField(TEXT("text"), Label);
@@ -1005,10 +1039,49 @@ struct FWowGameplayProbe
             {
                 BeforeWheelDistance=Player->CameraBoom->TargetArmLength; bInvoked=true;
                 TGuardValue<bool> Synthetic(C.bProbeSyntheticKeyboard,true);
-                const FKey Key=Delta>0?EKeys::MouseScrollUp:EKeys::MouseScrollDown;
-                C.InputKey(FInputKeyEventArgs::CreateSimulated(Key,IE_Pressed,1.f));
-                C.InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::MouseWheelAxis,IE_Axis,Delta,1));
-                C.InputKey(FInputKeyEventArgs::CreateSimulated(Key,IE_Released,0.f));
+                bool NativeSlate = false;
+                Step->TryGetBoolField(TEXT("nativeSlate"), NativeSlate);
+                if (NativeSlate)
+                {
+                    auto* Client = C.GetWorld()->GetGameViewport();
+                    const auto Viewport = Client ? Client->GetGameViewportWidget() : nullptr;
+                    if (!Viewport || !C.GameplayProbePointer.IsSet())
+                    {
+                        Failure = TEXT("Slate mouse wheel requires a viewport and a probe pointer position");
+                        Finish(C, false);
+                        return;
+                    }
+                    int32 Width = 0, Height = 0;
+                    C.GetViewportSize(Width, Height);
+                    if (Width < 1 || Height < 1)
+                    {
+                        Failure = TEXT("Slate mouse wheel requires a visible viewport");
+                        Finish(C, false);
+                        return;
+                    }
+                    auto& Slate = FSlateApplication::Get();
+                    const auto& Geometry = Viewport->GetCachedGeometry();
+                    const FVector2D Relative = C.GameplayProbePointer.GetValue() / FVector2D(Width, Height);
+                    const FVector2D Screen = Geometry.LocalToAbsolute(Relative * Geometry.GetLocalSize());
+                    const auto User = Slate.GetCursorUser()->GetUserIndex();
+                    const TSet<FKey> Buttons;
+                    const FPointerEvent Wheel(User, FSlateApplication::CursorPointerIndex, Screen, Screen,
+                        Buttons, EKeys::Invalid, Delta, FModifierKeysState());
+                    TGuardValue<bool> AllowPointer(InputGuard->SyntheticPointer, true);
+                    if (!Slate.ProcessMouseWheelOrGestureEvent(Wheel, nullptr))
+                    {
+                        Failure = TEXT("Native Slate did not handle the mouse wheel");
+                        Finish(C, false);
+                        return;
+                    }
+                }
+                else
+                {
+                    const FKey Key=Delta>0?EKeys::MouseScrollUp:EKeys::MouseScrollDown;
+                    C.InputKey(FInputKeyEventArgs::CreateSimulated(Key,IE_Pressed,1.f));
+                    C.InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::MouseWheelAxis,IE_Axis,Delta,1));
+                    C.InputKey(FInputKeyEventArgs::CreateSimulated(Key,IE_Released,0.f));
+                }
             }
             else if(Now-StepStarted>.15)
             {
@@ -1716,7 +1789,7 @@ struct FWowGameplayProbe
             }
         }
         else if (Op==TEXT("wait_dialog")) Done=C.GameUI->GetShownQuestId()==uint32(Step->GetIntegerField(TEXT("id")));
-        else if (Op==TEXT("dialog_button") || Op==TEXT("wait_dialog_text") || Op==TEXT("wait_dialog_closed") || Op==TEXT("check_quest_item_layout")) Done=ProbeDialog(C,*Step,Op);
+        else if (Op==TEXT("dialog_button") || Op==TEXT("wait_dialog_text") || Op==TEXT("wait_dialog_closed") || Op==TEXT("check_quest_item_layout") || Op==TEXT("inspect_quest_dialog_scroll")) Done=ProbeDialog(C,*Step,Op);
         else if (Op==TEXT("accept")) { C.GameUI->AcceptQuest(); Done=true; }
         else if (Op==TEXT("abandon_quest")) { Connection->SendQuestAbandon(Step->GetIntegerField(TEXT("id"))); Done=true; }
         else if (Op==TEXT("complete")) { C.GameUI->CompleteQuest(); Done=true; }

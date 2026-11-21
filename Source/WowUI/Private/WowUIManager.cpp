@@ -580,7 +580,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
 
 void UWowUIManager::GetNpcOverheadSettings(bool& ShowNames, bool& TrackTrivial) const
 {
-    ShowNames = !LuaVM || !LuaVM->GetState() || WowLuaApi::GetUiPreference(LuaVM->GetState(), TEXT("cvar_unitnamenpc"), 1) != 0;
+    ShowNames = LuaVM && LuaVM->GetState() && WowLuaApi::GetUiPreference(LuaVM->GetState(), TEXT("cvar_unitnamenpc"), 0) != 0;
     TrackTrivial = UIContext && WowMinimapUi::View(UIContext).CommonKey == TEXT("MINIMAP_TRACKING_TRIVIAL_QUESTS");
 }
 
