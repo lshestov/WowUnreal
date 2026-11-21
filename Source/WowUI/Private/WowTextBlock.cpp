@@ -12,6 +12,14 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Text/SRichTextBlock.h"
 
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Application/SlateApplicationBase.h"
+#include "Fonts/FontMeasure.h"
+#include "Misc/AutomationTest.h"
+#include "Rendering/SlateRenderer.h"
+#include "Styling/CoreStyle.h"
+#endif
+
 namespace
 {
 FString EscapeLabel(FString Text)
@@ -210,12 +218,31 @@ public:
         LineViews.SetNum(1);
         for(FLineView Line:Continuation->GetLineViews())
         {
-            const FIntPoint Source=TailSources[Line.ModelIndex];
-            Line.ModelIndex=Source.X;
-            Line.Range.BeginIndex+=Source.Y;
-            Line.Range.EndIndex+=Source.Y;
-            Line.Offset+=Offset;
-            for(const auto& Block:Line.Blocks) Block->SetLocationOffset(Block->GetLocationOffset()+Offset);
+            const FIntPoint Source = TailSources[Line.ModelIndex];
+            const FLineModel& SourceLine = LineModels[Source.X];
+            Line.ModelIndex = Source.X;
+            Line.Range.BeginIndex += Source.Y;
+            Line.Range.EndIndex += Source.Y;
+            Line.Offset += Offset;
+
+            for (auto& Block : Line.Blocks)
+            {
+                const FVector2D Position = Block->GetLocationOffset() + Offset;
+                if (Source.Y != 0)
+                {
+                    // Slate shapes the full line during paint and then extracts
+                    // the block. Both ranges must index the same backing text.
+                    auto Run = Block->GetRun()->Clone();
+                    const FTextRange RunRange = Run->GetTextRange();
+                    Run->Move(SourceLine.Text, FTextRange(RunRange.BeginIndex + Source.Y, RunRange.EndIndex + Source.Y));
+                    const FTextRange BlockRange = Block->GetTextRange();
+                    FLayoutBlockTextContext Context = Block->GetTextContext();
+                    Context.ShapedTextCache = SourceLine.ShapedTextCache;
+                    Block = Run->CreateBlock(BlockRange.BeginIndex + Source.Y, BlockRange.EndIndex + Source.Y,
+                        Block->GetSize(), Context, Block->GetRenderer());
+                }
+                Block->SetLocationOffset(Position);
+            }
             LineViews.Add(MoveTemp(Line));
         }
         TextLayoutSize.DrawWidth=FMath::Max(float(LineViews[0].Size.X),float(X+Continuation->TextLayoutSize.DrawWidth));
@@ -398,3 +425,53 @@ void UWowTextBlock::ReleaseSlateResources(bool Children) { Super::ReleaseSlateRe
 void UWowTextBlock::OnWrapTextAtChanged(float Value) { Super::OnWrapTextAtChanged(Value); RefreshRichStyle(); }
 void UWowTextBlock::OnAutoWrapTextChanged(bool Value) { Super::OnAutoWrapTextChanged(Value); RefreshRichStyle(); }
 void UWowTextBlock::OnJustificationChanged(ETextJustify::Type Value) { Super::OnJustificationChanged(Value); LabelJustification=Value; RefreshRichStyle(); }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowIndentedTextRanges, "WowUnreal.Hud.IndentedTextRanges",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowIndentedTextRanges::RunTest(const FString&)
+{
+    const FString Prefix = TEXT("The diagnostic prefix is long ");
+    const FString Label = TEXT("link");
+    const auto Text = MakeShared<FString>(Prefix + Label);
+    const auto Owner = SNew(SBox);
+    FTextBlockStyle Style;
+    Style.SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 12.0f));
+    const auto Measure = FSlateApplicationBase::Get().GetRenderer()->GetFontMeasureService();
+    const double PrefixWidth = Measure->Measure(Prefix, Style.Font).X;
+    const double FullWidth = Measure->Measure(*Text, Style.Font).X;
+    constexpr float Indent = 24.0f;
+    const auto Layout = MakeShared<FWowIndentedTextLayout>(&Owner.Get(), Style, Indent);
+    Layout->SetWrappingWidth(static_cast<float>((PrefixWidth + FullWidth) / 2.0));
+
+    FRunInfo Hyperlink;
+    Hyperlink.MetaData.Add(TEXT("wowLink"), TEXT("0"));
+    TArray<TSharedRef<IRun>> Runs;
+    Runs.Add(FSlateTextRun::Create(FRunInfo(), Text, Style, FTextRange(0, Prefix.Len())));
+    Runs.Add(FSlateTextRun::Create(Hyperlink, Text, Style, FTextRange(Prefix.Len(), Text->Len())));
+    Layout->AddLine(FTextLayout::FNewLineData(Text, MoveTemp(Runs)));
+    Layout->UpdateIfNeeded();
+
+    const auto& Lines = Layout->GetLineViews();
+    if (!TestEqual(TEXT("The short link wraps within the same source line"), Lines.Num(), 2)) return false;
+    const auto& Wrapped = Lines[1];
+    if (!TestEqual(TEXT("The continuation contains the linked tail"), Wrapped.Blocks.Num(), 1)) return false;
+    const auto& Block = Wrapped.Blocks[0];
+    const FTextRange Range = Block->GetTextRange();
+    TestTrue(TEXT("The paint line and run block index the same slice of source text"),
+        Wrapped.ModelIndex == 0 && Wrapped.Range.BeginIndex == Prefix.Len() &&
+        Wrapped.Range.EndIndex == Text->Len() && Range.BeginIndex == Wrapped.Range.BeginIndex &&
+        Range.EndIndex == Wrapped.Range.EndIndex);
+    TestTrue(TEXT("The block uses the source line's shaped text cache"),
+        Block->GetTextContext().ShapedTextCache == Layout->GetLineModels()[0].ShapedTextCache);
+    const auto Run = Block->GetRun();
+    FString PaintedText;
+    Run->AppendTextTo(PaintedText, Range);
+    TestEqual(TEXT("The rebased run still paints the linked label"), PaintedText, Label);
+    TestTrue(TEXT("Link metadata and the hanging indent survive rebasing"),
+        Run->GetRunInfo().MetaData.Contains(TEXT("wowLink")) &&
+        FMath::IsNearlyEqual(Block->GetLocationOffset().X, double(Indent), 0.1));
+    return true;
+}
+#endif
