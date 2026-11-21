@@ -149,6 +149,14 @@ def main() -> int:
                         '-RunPath', str(run), '-ReportPath', str(captures)], check=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
         evidence['captures'] = str(captures)
+        image_check = peer.read_json(specs[index]).get('qaImageCheck')
+        if image_check:
+            report = output / f'gameplay-pixels-{index}.json'
+            subprocess.run([str(peer.PWSH), '-NoProfile', '-File',
+                            str(Path(__file__).with_name('Test-GameplayCapture.ps1')),
+                            '-Case', image_check, '-RunPath', str(run), '-ReportPath', str(report)],
+                           check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            evidence['gameplayPixels'] = str(report)
         if peer.read_json(specs[index]).get('qaVerifyUnitPortraits'):
             portraits = output / f'portraits-{index}.json'
             subprocess.run([str(peer.PWSH), '-NoProfile', '-File',
