@@ -1,0 +1,218 @@
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Coord/WowCoordinate.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "Formats/Dbc/DbcStore.h"
+#include "InputActionValue.h"
+#include "Misc/ScopeExit.h"
+#include "WowConnectionManager.h"
+#include "WowGameplayController.h"
+#include "WowPlayerCharacter.h"
+#include "WowPlayerMovementComponent.h"
+#include "WowTerrainTile.h"
+#include "WowWorldManager.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowOutdoorSwimmingTest, "WowUnreal.Player.OutdoorSwimming",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowOutdoorSwimmingTest::RunTest(const FString&)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Swimming test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    ON_SCOPE_EXIT
+    {
+        World->DestroyWorld(false);
+        GEngine->DestroyWorldContext(World);
+    };
+
+    // Physical MH2O surface. At a capsule
+    // height of 176, Wrath's 75% entry point is 132 cm below the surface.
+    const FVector OpenWater(-1000, 1000, 0);
+    auto* Manager = World->SpawnActor<AWowWorldManager>();
+    auto* Tile = World->SpawnActor<AWowTerrainTile>();
+    Tile->TileCoord = FWowCoordinate::WorldToTile(OpenWater);
+    const FIntPoint Chunk = FWowCoordinate::WorldToChunk(OpenWater);
+    auto& Liquid = Tile->LiquidChunks.FindOrAdd(Chunk.Y * 16 + Chunk.X).Layers.AddDefaulted_GetRef();
+    Liquid.LiquidType = 1;
+    Liquid.MinHeight = 3.f;
+    Liquid.MaxHeight = 3.f;
+    Liquid.ExistsBitmap = MAX_uint64;
+    Manager->LoadedTiles.Add(AWowWorldManager::TileKey(Tile->TileCoord.X, Tile->TileCoord.Y), Tile);
+    const auto SurfaceZ = Manager->GetOutdoorLiquidSurfaceZ(OpenWater);
+    if (!TestTrue(TEXT("Player is over the loaded MH2O surface at 300 cm"), SurfaceZ && FMath::IsNearlyEqual(*SurfaceZ, 300.0)))
+        return false;
+
+    auto* Controller = World->SpawnActor<AWowGameplayController>();
+    auto* Pawn = World->SpawnActor<AWowPlayerCharacter>();
+    Controller->SetAsLocalPlayerController();
+    Controller->Possess(Pawn);
+    auto* Movement = CastChecked<UWowPlayerMovementComponent>(Pawn->GetCharacterMovement());
+    Pawn->ApplyServerSpeeds(7.f, 2.5f, 4.5f, 4.f, 2.25f);
+    FDbcStore TestDbc;
+    const FVector CapsuleOffset(0, 0, Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+    if (!TestTrue(TEXT("The standalone controller possesses the local swimmer"), Pawn->GetController() == Controller && Pawn->IsLocallyControlled()) ||
+        !TestTrue(TEXT("The capsule and character movement are initialized"), Movement->HasValidData()) ||
+        !TestTrue(TEXT("The local swimmer is eligible for outdoor liquid"), Movement->CanUseOutdoorLiquid(Movement->GetLocalPlayerEntity())))
+        return false;
+    const auto PlaceFeet = [&](const FVector& Feet)
+    {
+        Pawn->SetActorLocation(Feet + CapsuleOffset, false, nullptr, ETeleportType::TeleportPhysics);
+        Movement->StopMovementImmediately();
+    };
+    const auto SampleDepth = [&](double FeetZ)
+    {
+        PlaceFeet(FVector(OpenWater.X, OpenWater.Y, FeetZ));
+        Movement->UpdateOutdoorSwimming(TestDbc);
+    };
+    const auto Box = [&](const FVector& Position, const FVector& Extent)
+    {
+        auto* Actor = World->SpawnActor<AActor>();
+        auto* Shape = NewObject<UBoxComponent>(Actor);
+        Actor->SetRootComponent(Shape);
+        Shape->SetBoxExtent(Extent);
+        Shape->SetCollisionObjectType(ECC_WorldStatic);
+        Shape->SetCollisionResponseToAllChannels(ECR_Block);
+        Shape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Shape->SetWorldLocation(Position);
+        Shape->RegisterComponent();
+    };
+
+    Movement->SetMovementMode(MOVE_Walking);
+    PlaceFeet(FVector(OpenWater.X, OpenWater.Y, 166));
+    if (!TestTrue(TEXT("The test surface has unobstructed water above the player's feet"),
+        Movement->HasLiquidClearance(Pawn->GetActorLocation() - CapsuleOffset, *SurfaceZ))) return false;
+    SampleDepth(170);
+    TestTrue(TEXT("130 cm of water is below the entry threshold"), Movement->IsMovingOnGround());
+    SampleDepth(166);
+    TestTrue(TEXT("134 cm of water starts swimming"), Movement->IsSwimming());
+    SampleDepth(170);
+    TestTrue(TEXT("The same 130 cm depth keeps an already swimming character in water"), Movement->IsSwimming());
+    Box(FVector(OpenWater.X, OpenWater.Y, 160), FVector(80, 80, 10));
+    SampleDepth(172);
+    TestTrue(TEXT("128 cm of water over a walkable bank returns to walking"), Movement->IsMovingOnGround());
+
+    const FVector BridgeFeet(-2200, 1000, 350);
+    Box(BridgeFeet - FVector(0, 0, 12), FVector(120, 120, 10));
+    PlaceFeet(BridgeFeet);
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestTrue(TEXT("A bridge above the same water stays walkable"), Movement->IsMovingOnGround());
+
+    const FVector TunnelFeet(-2400, 1900, 2);
+    Box(TunnelFeet - FVector(0, 0, 12), FVector(120, 120, 10));
+    Box(TunnelFeet + FVector(0, 0, 220), FVector(120, 120, 10));
+    PlaceFeet(TunnelFeet);
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestTrue(TEXT("A solid tunnel ceiling excludes exterior water above it"), Movement->IsMovingOnGround());
+
+    const FVector Start(-2000, 2400, 0);
+    PlaceFeet(Start);
+    Movement->SetMovementMode(MOVE_Falling);
+    Movement->Velocity.Z = 100;
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestTrue(TEXT("An upward jump stays airborne until it descends"), Movement->IsFalling());
+    Movement->Velocity.Z = -100;
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestTrue(TEXT("Descending into deep water enters swimming and clears fall velocity"),
+        Movement->IsSwimming() && Movement->Velocity.IsNearlyZero());
+
+    const auto Swim = [&](const FVector& Direction)
+    {
+        Movement->Acceleration = Direction * Movement->GetMaxAcceleration();
+        for (int32 Index = 0; Index < 25; ++Index) Movement->PhysSwimming(0.02f, 0);
+        Movement->Acceleration = FVector::ZeroVector;
+    };
+    Swim(FVector::ForwardVector);
+    TestTrue(TEXT("Swimming uses the four-yard server cap and produces horizontal displacement"),
+        FMath::IsNearlyEqual(Movement->Velocity.X, 400.0, 1.0) && Pawn->GetActorLocation().X > Start.X + 150);
+
+    Pawn->OnMove(FInputActionValue(FVector2D(0, -1)));
+    Pawn->ConsumeMovementInputVector();
+    Swim(-FVector::ForwardVector);
+    TestTrue(TEXT("Swimming backwards uses the separate 2.25-yard server cap"),
+        FMath::IsNearlyEqual(Movement->Velocity.X, -225.0, 1.0));
+    Pawn->OnMove(FInputActionValue(FVector2D::ZeroVector));
+
+    Pawn->OnJumpPressed();
+    Swim(FVector::ZeroVector);
+    Swim(FVector::ZeroVector);
+    const double FeetZ = Pawn->GetActorLocation().Z - CapsuleOffset.Z;
+    TestTrue(TEXT("Space ascends to the 168 cm surface limit and stays in swimming mode"),
+        Movement->IsSwimming() && FMath::IsNearlyEqual(FeetZ, 168.0, 1.0));
+    Pawn->OnJumpReleased();
+    Swim(FVector::ZeroVector);
+    TestTrue(TEXT("Without input a swimmer holds depth"), Movement->Velocity.IsNearlyZero() &&
+        FMath::IsNearlyEqual(Pawn->GetActorLocation().Z - CapsuleOffset.Z, FeetZ, 0.1));
+
+    Controller->ConnectionManager = NewObject<UWowConnectionManager>(Controller);
+    auto& Entities = Controller->ConnectionManager->PacketHandler.EntityManager;
+    Entities.LocalPlayerGuid = 1;
+    auto& Report = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Report.Movement.TransportGuid = 2;
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestFalse(TEXT("A transport passenger leaves local swimming"), Movement->IsSwimming());
+    PlaceFeet(Start);
+    Report.Movement.TransportGuid = 0;
+    Report.Movement.bHasActiveSpline = true;
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestFalse(TEXT("An active server spline prevents local swimming"), Movement->IsSwimming());
+    Report.Movement.bHasActiveSpline = false;
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestTrue(TEXT("The same feet position starts swimming after server movement ends"), Movement->IsSwimming());
+
+    // The stock Human male native display references model 49, whose collision
+    // height is 2.031 yards and whose display/model scales are both 1.
+    const auto DbcRow = [](uint32 Fields)
+    {
+        const uint32 Header[] = {0x43424457, 1, Fields, Fields * 4, 1};
+        TArray<uint8> Bytes;
+        Bytes.Append(reinterpret_cast<const uint8*>(Header), sizeof(Header));
+        Bytes.AddZeroed(Fields * 4 + 1);
+        return Bytes;
+    };
+    const auto WriteField = [](TArray<uint8>& Row, int32 Column, const auto& Value)
+    {
+        static_assert(sizeof(Value) == 4);
+        FMemory::Memcpy(Row.GetData() + 20 + Column * 4, &Value, sizeof(Value));
+    };
+    auto Display = DbcRow(16);
+    WriteField(Display, 0, 49u);
+    WriteField(Display, 1, 49u);
+    WriteField(Display, 4, 1.f);
+    auto Model = DbcRow(17);
+    WriteField(Model, 0, 49u);
+    WriteField(Model, 4, 1.f);
+    WriteField(Model, 14, 0.6666667f);
+    WriteField(Model, 15, 2.031f);
+    FDbcParser Parser;
+    if (!TestTrue(TEXT("Stock Human display and model fields load"),
+        Parser.Parse(Display) && TestDbc.CreatureDisplayInfo().Load(Parser) &&
+        Parser.Parse(Model) && TestDbc.CreatureModelData().Load(Parser))) return false;
+    Report.SetField(UnitField::NATIVEDISPLAYID, 49);
+    Report.Scale = 0.5f;
+    TestEqual(TEXT("Object scales below one retain the stock 152.325 cm entry depth"),
+        Movement->GetSwimEntryDepth(TestDbc), 152.325, 0.001);
+    Report.Scale = 1.25f;
+    TestEqual(TEXT("Object scales above one multiply the native collision height"),
+        Movement->GetSwimEntryDepth(TestDbc), 190.40625, 0.001);
+    Report.Scale = 1.f;
+    Movement->SetMovementMode(MOVE_Falling);
+    const auto SampleNativeDepth = [&](double Depth)
+    {
+        PlaceFeet(FVector(Start.X, Start.Y, 300 - Depth));
+        Movement->UpdateOutdoorSwimming(TestDbc);
+        return Movement->IsSwimming();
+    };
+    TestFalse(TEXT("151 cm of water is below the stock Human entry threshold"), SampleNativeDepth(151));
+    TestTrue(TEXT("153 cm of water enters stock Human swimming"), SampleNativeDepth(153));
+    TestTrue(TEXT("150 cm of water stays above the stock 149.547 cm exit threshold"), SampleNativeDepth(150));
+    TestFalse(TEXT("149 cm of water exits stock Human swimming"), SampleNativeDepth(149));
+    TestEqual(TEXT("The stock liquid thresholds leave the Unreal capsule height unchanged"),
+        Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(), 88.f);
+    return true;
+}
+#endif

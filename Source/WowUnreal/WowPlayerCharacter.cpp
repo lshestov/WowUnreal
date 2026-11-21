@@ -58,6 +58,8 @@ AWowPlayerCharacter::AWowPlayerCharacter(const FObjectInitializer& ObjectInitial
 	Mov->AirControl = 0.2f;
 	Mov->GravityScale = 1.5f;
 	Mov->BrakingDecelerationWalking = 2000.0f;
+	Mov->BrakingDecelerationSwimming = 2000.0f;
+	Mov->GetNavAgentPropertiesRef().bCanSwim = true;
 	// Wrath lets a normal-sized player step up one yard, including WMO entrance stairs.
 	Mov->MaxStepHeight = FWowCoordinate::SCALE;
 	Mov->SetWalkableFloorAngle(50.0f);
@@ -191,6 +193,17 @@ void AWowPlayerCharacter::Landed(const FHitResult& Hit)
 	}
 }
 
+void AWowPlayerCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode)
+{
+	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
+	if (GetCharacterMovement()->MovementMode == MOVE_None) bSwimAscendHeld = false;
+	if (GetCharacterMovement()->IsSwimming())
+	{
+		bIsFalling = false;
+		StopJumping();
+	}
+}
+
 void AWowPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
@@ -208,6 +221,7 @@ void AWowPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		{
 			EI->BindAction(JumpAction, ETriggerEvent::Started, this, &AWowPlayerCharacter::OnJumpPressed);
 			EI->BindAction(JumpAction, ETriggerEvent::Completed, this, &AWowPlayerCharacter::OnJumpReleased);
+			EI->BindAction(JumpAction, ETriggerEvent::Canceled, this, &AWowPlayerCharacter::OnJumpReleased);
 		}
 		if (ZoomAction) EI->BindAction(ZoomAction, ETriggerEvent::Triggered, this, &AWowPlayerCharacter::OnZoom);
 		if (ToggleWalkAction) EI->BindAction(ToggleWalkAction, ETriggerEvent::Started, this, &AWowPlayerCharacter::OnToggleWalk);
@@ -220,7 +234,8 @@ void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
     if (bAwaitingSpiritRelease) return;
 	const FVector2D Input = Value.Get<FVector2D>();
 	bIsBackpedaling = Input.Y < 0.f;
-	GetCharacterMovement()->bOrientRotationToMovement = !bIsBackpedaling;
+	const bool bSwimStrafe = GetCharacterMovement()->IsSwimming() && Input.X != 0.0;
+	GetCharacterMovement()->bOrientRotationToMovement = !bIsBackpedaling && !bSwimStrafe;
 	RefreshGroundSpeed();
 	if (Input.IsNearlyZero()) return;
 
@@ -229,8 +244,8 @@ void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
 		bIsAutoRunning = false;
 	}
 
-	// Reverse input preserves the character's facing, including while the camera is orbiting.
-	const FRotator ControlRot = bIsBackpedaling ? GetActorRotation() : GetControlRotation();
+	// Backpedaling and swimming sideways preserve the character's facing.
+	const FRotator ControlRot = bIsBackpedaling || bSwimStrafe ? GetActorRotation() : GetControlRotation();
 	const FRotator YawRot(0.0f, ControlRot.Yaw, 0.0f);
 	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
 	const FVector Right = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
@@ -258,14 +273,28 @@ void AWowPlayerCharacter::OnLook(const FInputActionValue& Value)
 
 void AWowPlayerCharacter::OnJumpPressed()
 {
-    if (bAwaitingSpiritRelease) return;
-	// Swimming: space = swim up (handled by character movement in swimming mode)
-	Jump();
+	const auto* Movement = GetCharacterMovement();
+	if (bAwaitingSpiritRelease || Movement->MovementMode == MOVE_None) return;
+	bSwimAscendHeld = true;
+	if (!Movement->IsSwimming()) Jump();
 }
 
 void AWowPlayerCharacter::OnJumpReleased()
 {
+	bSwimAscendHeld = false;
 	StopJumping();
+}
+
+bool AWowPlayerCharacter::HasOutdoorSwimAscendInput() const
+{
+	return bSwimAscendHeld && !IsMoveInputIgnored();
+}
+
+float AWowPlayerCharacter::GetOutdoorSwimPitch() const
+{
+	const auto* PC = Cast<APlayerController>(GetController());
+	if (!PC || !PC->IsInputKeyDown(EKeys::RightMouseButton)) return 0.0f;
+	return FMath::DegreesToRadians(FMath::Clamp(FRotator::NormalizeAxis(PC->GetControlRotation().Pitch), -89.0, 89.0));
 }
 
 void AWowPlayerCharacter::OnZoom(const FInputActionValue& Value)

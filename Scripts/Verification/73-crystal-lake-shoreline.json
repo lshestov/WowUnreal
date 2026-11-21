@@ -1,0 +1,27 @@
+{
+  "description": "Deterministic daytime camera setup on the north shore of Crystal Lake.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "networkTrace": true,
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"wait_floor","timeout":45},
+    {"op":"time","minutes":630},
+    {"op":"lua","code":"SendChatMessage('.go xyz -9452.083 -72.917 59.35 0 4.71239','SAY')"},
+    {"op":"assert_position","position":[-9452.083,-72.917,59.248],"tolerance":0.6,"timeout":35},
+    {"op":"wait_floor","timeout":40},
+    {"op":"move_pointer","x":0.82,"y":0.45},
+    {"op":"input_key","name":"RightMouseButton","event":"press"},
+    {"op":"mouse_axis","dx":0,"dy":-125,"expectedPitchSign":-1,"timeout":5},
+    {"op":"input_key","name":"RightMouseButton","event":"release"},
+    {"op":"mouse_wheel","delta":-1,"expectedZoom":true,"timeout":5},
+    {"op":"mouse_wheel","delta":-1,"expectedZoom":true,"timeout":5},
+    {"op":"mouse_wheel","delta":-1,"expectedZoom":true,"timeout":5},
+    {"op":"mouse_wheel","delta":-1,"expectedZoom":true,"timeout":5},
+    {"op":"wait","seconds":1.75},
+    {"op":"capture","name":"01-crystal-lake-surface-from-shore"}
+  ]
+}

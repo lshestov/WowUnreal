@@ -63,15 +63,6 @@ struct WOWDATA_API FMH2OInstance
 	TArray<float> Heights;
 	/** Depth values: (Width+1)*(Height+1) uint8 */
 	TArray<uint8> Depths;
-
-	/** 0=water, 1=ocean, 2=magma, 3=slime based on LiquidType ranges */
-	int32 GetLiquidCategory() const
-	{
-		if (LiquidType <= 3) return 0; // water
-		if (LiquidType <= 7) return 1; // ocean (or more water types)
-		if (LiquidType <= 11) return 2; // magma
-		return 3; // slime
-	}
 };
 
 /** Water data for one chunk (up to multiple layers, usually 0-1) */

@@ -1,17 +1,33 @@
 #include "WowWaterRenderer.h"
 #include "WowRuntimeStaticMesh.h"
-#include "WowRuntimeMeshMaterials.h"
 #include "WowWaterMaterial.h"
 #include "Formats/AdtTypes.h"
+#include "Formats/Dbc/DbcStore.h"
 #include "Coord/WowCoordinate.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "StaticMeshResources.h"
-#include "MeshDescription.h"
-#include "StaticMeshAttributes.h"
 #include "Materials/Material.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowWater, Log, All);
+
+TOptional<float> FWowWaterRenderer::SampleLayer(const FMH2OInstance& Layer, double CellX, double CellY)
+{
+    if (!(CellX >= Layer.XOffset && CellX < Layer.XOffset + Layer.Width && CellX < 8 &&
+          CellY >= Layer.YOffset && CellY < Layer.YOffset + Layer.Height && CellY < 8)) return {};
+    const int32 X = FMath::FloorToInt(CellX), Y = FMath::FloorToInt(CellY);
+    if (!(Layer.ExistsBitmap & (uint64(1) << (Y * 8 + X)))) return {};
+    if (Layer.Heights.IsEmpty()) return Layer.MinHeight;
+
+    const int32 Stride = Layer.Width + 1;
+    const int32 I = (Y - Layer.YOffset) * Stride + X - Layer.XOffset;
+    if (!Layer.Heights.IsValidIndex(I + Stride + 1)) return {};
+    const float U = CellX - X, V = CellY - Y;
+    const float TL = Layer.Heights[I], TR = Layer.Heights[I + 1];
+    const float BL = Layer.Heights[I + Stride], BR = Layer.Heights[I + Stride + 1];
+    // Wrath's liquid-state query interpolates the four corners of the current cell.
+    return FMath::Lerp(FMath::Lerp(TL, TR, U), FMath::Lerp(BL, BR, U), V);
+}
 
 // ── Helper: build a UStaticMesh from vertices/indices/UVs/colors ───────────────
 
@@ -38,8 +54,10 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 	AActor* Owner, const FAdtData& AdtData, int32 TileX, int32 TileY)
 {
 	TArray<UStaticMeshComponent*> Result;
-	if (!Owner) return Result;
+	if (!Owner || !Owner->GetRootComponent()) return Result;
 
+	const auto& LiquidTypes = FDbcStore::Get().LiquidTypes();
+	const FVector TileCenter = FWowCoordinate::TileToWorld(TileX, TileY);
 	int32 WaterSectionIndex = 0;
 
 	for (int32 ChunkIdx = 0; ChunkIdx < 256; ChunkIdx++)
@@ -68,7 +86,8 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 			UVs.Reserve(VW * VH);
 			Colors.Reserve(VW * VH);
 
-			int32 Category = Layer.GetLiquidCategory();
+			const auto* LiquidType = LiquidTypes.GetById(Layer.LiquidType);
+			const uint32 Category = LiquidType && LiquidType->Type <= 3 ? LiquidType->Type : 0;
 
 			for (int32 Row = 0; Row <= Layer.Height; Row++)
 			{
@@ -80,18 +99,16 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 					int32 HeightIdx = Row * VW + Col;
 					float NgY = (HeightIdx < Layer.Heights.Num()) ? Layer.Heights[HeightIdx] : Layer.MinHeight;
 
-					FVector UEPos = FWowCoordinate::AdtToUE(NgX, NgY, NgZ);
-					Vertices.Add(UEPos);
+					// The terrain tile root already supplies the world translation.
+					Vertices.Add(FWowCoordinate::AdtToUE(NgX, NgY, NgZ) - TileCenter);
 					UVs.Add(FVector2D((float)Col / (float)Layer.Width, (float)Row / (float)Layer.Height));
 
-					// Depth-based vertex color: alpha = opacity from depth map
-					// Depth 0 = shallow (more transparent), 255 = deep (more opaque)
+					// Encode the depth for the liquid material. Its coverage is
+					// masked, and the ADT cell mask describes the shoreline.
 					float DepthAlpha = 0.7f; // default medium opacity
 					if (HeightIdx < Layer.Depths.Num())
 					{
-						// MH2O depth is 0-255: 0 = surface/shallow, 255 = deep
-						float NormDepth = Layer.Depths[HeightIdx] / 255.0f;
-						// Map: shallow (0) → 0.3 opacity, deep (1) → 0.9 opacity
+						const float NormDepth = Layer.Depths[HeightIdx] / 255.0f;
 						DepthAlpha = FMath::Lerp(0.3f, 0.9f, NormDepth);
 					}
 
@@ -161,13 +178,11 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 
 			FString CompName = FString::Printf(TEXT("Water_%d"), WaterSectionIndex++);
 			UStaticMeshComponent* WaterMeshComp = NewObject<UStaticMeshComponent>(Owner, *CompName);
+			WaterMeshComp->SetupAttachment(Owner->GetRootComponent());
 			WaterMeshComp->SetStaticMesh(SM);
-			WaterMeshComp->RegisterComponent();
-			WaterMeshComp->AttachToComponent(Owner->GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
 			WaterMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			WaterMeshComp->SetCastShadow(false);
-
-			// Note: water uses masked blend (not translucent) to avoid Metal crash
+			WaterMeshComp->RegisterComponent();
 
 			Result.Add(WaterMeshComp);
 		}
@@ -179,83 +194,4 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 	}
 
 	return Result;
-}
-
-// ── Ocean Plane ────────────────────────────────────────────────────────────────
-
-UStaticMeshComponent* FWowWaterRenderer::CreateOceanPlane(
-	AActor* Owner, float OceanHeight, int32 TileX, int32 TileY)
-{
-	if (!Owner) return nullptr;
-
-	// Create a large flat plane centered on this tile, extending well beyond tile edges
-	// for a seamless ocean. Each tile is TILE_SIZE in WoW coordinates.
-	// The ocean plane extends 2 tiles in each direction for overlap.
-	float TileSize = FWowCoordinate::TILE_SIZE;
-	float Extent = TileSize * 2.0f; // extend 2 tiles outward
-
-	float CenterNgX = TileX * TileSize + TileSize * 0.5f;
-	float CenterNgZ = TileY * TileSize + TileSize * 0.5f;
-
-	// Generate a grid of vertices for the ocean plane (low poly is fine)
-	const int32 GridRes = 8; // 8x8 grid
-	float Step = (Extent * 2.0f) / GridRes;
-
-	TArray<FVector> Vertices;
-	TArray<FVector2D> UVs;
-	TArray<FVector4f> Colors;
-	Vertices.Reserve((GridRes + 1) * (GridRes + 1));
-	UVs.Reserve((GridRes + 1) * (GridRes + 1));
-	Colors.Reserve((GridRes + 1) * (GridRes + 1));
-
-	for (int32 Row = 0; Row <= GridRes; Row++)
-	{
-		for (int32 Col = 0; Col <= GridRes; Col++)
-		{
-			float NgX = (CenterNgX - Extent) + Col * Step;
-			float NgZ = (CenterNgZ - Extent) + Row * Step;
-
-			FVector UEPos = FWowCoordinate::AdtToUE(NgX, OceanHeight, NgZ);
-			Vertices.Add(UEPos);
-			UVs.Add(FVector2D((float)Col / GridRes, (float)Row / GridRes));
-			// Deep ocean: high opacity
-			Colors.Add(FVector4f(0.05f, 0.15f, 0.35f, 0.85f));
-		}
-	}
-
-	TArray<int32> Indices;
-	int32 VW = GridRes + 1;
-	for (int32 Row = 0; Row < GridRes; Row++)
-	{
-		for (int32 Col = 0; Col < GridRes; Col++)
-		{
-			int32 TL = Row * VW + Col;
-			int32 TR = TL + 1;
-			int32 BL = TL + VW;
-			int32 BR = BL + 1;
-
-			Indices.Add(TL);
-			Indices.Add(BL);
-			Indices.Add(TR);
-
-			Indices.Add(TR);
-			Indices.Add(BL);
-			Indices.Add(BR);
-		}
-	}
-
-	UMaterial* WaterMat = FWowWaterMaterial::GetWaterMaterial();
-	UStaticMesh* SM = BuildLiquidStaticMesh(Vertices, Indices, UVs, Colors, WaterMat);
-
-	UStaticMeshComponent* OceanComp = NewObject<UStaticMeshComponent>(Owner, TEXT("OceanPlane"));
-	OceanComp->SetStaticMesh(SM);
-	OceanComp->RegisterComponent();
-	OceanComp->AttachToComponent(Owner->GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
-	OceanComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	OceanComp->SetCastShadow(false);
-	// Note: uses masked blend (not translucent) to avoid Metal crash
-
-	UE_LOG(LogWowWater, Log, TEXT("Created ocean plane at height %.1f for tile %d,%d"), OceanHeight, TileX, TileY);
-
-	return OceanComp;
 }

@@ -24,6 +24,7 @@ public:
     bool StreamNextDoodad();
     void ApplyRuntimeVirtualTexture(URuntimeVirtualTexture* RVT);
     FIntPoint GetTileCoord() const { return TileCoord; }
+    TOptional<double> GetOutdoorLiquidSurfaceZ(const FVector& Position) const;
 
     // ---- Distance-based streaming data ----
     // Parsed placement data stored for deferred spawning
@@ -54,6 +55,8 @@ public:
     TArray<uint32> ChunkAreaIds;
 
 private:
+    friend class FIdleWowOutdoorSwimmingTest;
+
     UPROPERTY()
     TObjectPtr<USceneComponent> RootScene;
 
@@ -64,6 +67,7 @@ private:
     TArray<TObjectPtr<UStaticMeshComponent>> WaterMeshes;
 
     FIntPoint TileCoord;
+    TMap<int32, FMH2OChunkData> LiquidChunks;
     bool MeshReused=false;
     TArray<TArray<FAdtDoodadPlacement>> PendingDoodads;
 

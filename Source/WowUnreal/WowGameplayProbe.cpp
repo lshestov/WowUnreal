@@ -1998,6 +1998,33 @@ struct FWowGameplayProbe
         else if (Op==TEXT("jump")) { if (auto* Character=Cast<ACharacter>(C.GetPawn())) { bJumpRequested=true; bJumpObserved=false; Character->Jump(); Done=true; } }
         else if (Op==TEXT("release_jump")) { if (auto* Character=Cast<ACharacter>(C.GetPawn())) { Character->StopJumping(); Done=true; } }
         else if (Op==TEXT("wait_landed")) { const auto* Character=Cast<ACharacter>(C.GetPawn()); Done=bJumpObserved && Character && Character->GetCharacterMovement()->IsMovingOnGround() && Now-StepStarted>.5; if(Done)bJumpRequested=false; }
+        else if(Op==TEXT("inspect_waterline"))
+        {
+            const auto* Player = Cast<AWowPlayerCharacter>(C.GetPawn());
+            const auto* Manager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(&C, AWowWorldManager::StaticClass()));
+            if (!Player || !Manager) return;
+            const auto* Movement = Player->GetCharacterMovement();
+            const FVector Feet = Movement->GetActorFeetLocation();
+            const FVector WowFeet = FWowCoordinate::UEToWow(Feet);
+            const TOptional<double> Surface = Manager->GetOutdoorLiquidSurfaceZ(Feet);
+            const bool ExpectSwim = Step->GetBoolField(TEXT("swimming"));
+            const bool SentSwim = (C.LastSentMovementFlags & 0x00200000) != 0;
+            Done = (ExpectSwim ? Movement->IsSwimming() : Movement->IsMovingOnGround()) && SentSwim == ExpectSwim &&
+                WowFeet.Z >= Step->GetNumberField(TEXT("minFeetZ")) && WowFeet.Z <= Step->GetNumberField(TEXT("maxFeetZ"));
+            double Expected = 0;
+            if (Step->TryGetNumberField(TEXT("surfaceZ"), Expected))
+                Done = Done && Surface && FMath::IsNearlyEqual(*Surface / FWowCoordinate::SCALE, Expected, .03);
+            if (Done)
+            {
+                auto Row = MakeShared<FJsonObject>();
+                Row->SetNumberField(TEXT("feetWowZ"), WowFeet.Z);
+                Row->SetBoolField(TEXT("swimming"), Movement->IsSwimming());
+                Row->SetNumberField(TEXT("lastSentFlags"), C.LastSentMovementFlags);
+                Row->SetNumberField(TEXT("maxSpeedYardsPerSecond"), Movement->GetMaxSpeed() / FWowCoordinate::SCALE);
+                if (Surface) Row->SetNumberField(TEXT("surfaceWowZ"), *Surface / FWowCoordinate::SCALE);
+                Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+            }
+        }
         else if(Op==TEXT("wait_floor")) { const auto* Character=Cast<ACharacter>(C.GetPawn()); Done=Character && Character->GetCharacterMovement()->IsMovingOnGround() && Character->GetCharacterMovement()->CurrentFloor.IsWalkableFloor(); }
         else if(Op==TEXT("assert_map")) {const auto* Manager=Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(&C,AWowWorldManager::StaticClass())); const uint32 Id=Step->GetIntegerField(TEXT("id")); const auto* Map=FDbcStore::Get().Maps().GetById(Id); if(!Manager || !Map || Handler.CurrentMapId!=Id || Manager->GetMapName()!=Map->InternalName || !Manager->IsInitialLoadComplete()) {Failure=TEXT("Rendered terrain does not match the server map"); Finish(C,false); return;} Done=true;}
         else if (Op==TEXT("wait_menu")) Done=(Handler.GossipMenu.Guid==C.TargetGuid && (Handler.GossipMenu.Quests.Num() || Handler.GossipMenu.Options.Num())) || (Handler.QuestDetails.QuestGiverGuid==C.TargetGuid && C.GameUI->GetShownQuestId()!=0);

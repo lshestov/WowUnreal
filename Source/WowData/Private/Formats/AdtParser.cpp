@@ -708,15 +708,25 @@ FAdtData FAdtParser::Parse(const TArray<uint8>& Data, bool bBigAlpha)
 
                     int32 NextLayerPos = R.Pos; // save position for next layer
 
-                    // Read existence bitmap (8 bytes)
+                    if (!Inst.Width || !Inst.Height || Inst.XOffset + Inst.Width > 8 || Inst.YOffset + Inst.Height > 8)
+                        continue;
+                    // On disk the layer rectangle is a continuous bit stream. Store it in chunk coordinates.
                     if (OfsMask != 0)
                     {
-                        R.Seek(Mh2oStart + OfsMask);
+                        const int32 NumCells = Inst.Width * Inst.Height;
+                        const uint32 NumBytes = (NumCells + 7) / 8;
+                        if (OfsMask > Size || NumBytes > Size - OfsMask || int64(Mh2oStart) + OfsMask + NumBytes > R.Size)
+                            continue;
                         Inst.ExistsBitmap = 0;
-                        for (int32 Row = 0; Row < Inst.Height; Row++)
+                        const uint8* Bits = R.Base + Mh2oStart + OfsMask;
+                        for (int32 Cell = 0; Cell < NumCells; ++Cell)
                         {
-                            uint8 RowBits = R.ReadU8();
-                            Inst.ExistsBitmap |= ((uint64)RowBits) << (Row * 8);
+                            if (Bits[Cell / 8] & (1u << (Cell % 8)))
+                            {
+                                const int32 X = Inst.XOffset + Cell % Inst.Width;
+                                const int32 Y = Inst.YOffset + Cell / Inst.Width;
+                                Inst.ExistsBitmap |= uint64(1) << (Y * 8 + X);
+                            }
                         }
                     }
                     else
@@ -725,30 +735,26 @@ FAdtData FAdtParser::Parse(const TArray<uint8>& Data, bool bBigAlpha)
                         Inst.ExistsBitmap = 0xFFFFFFFFFFFFFFFFULL;
                     }
 
-                    // Read height map: (Width+1) * (Height+1) floats
-                    int32 VertCount = (Inst.Width + 1) * (Inst.Height + 1);
-                    if (OfsHeightmap != 0 && Inst.VertexFormat == 0)
+                    const int32 VertCount = (Inst.Width + 1) * (Inst.Height + 1);
+                    if (OfsHeightmap != 0 && Inst.VertexFormat <= 2)
                     {
+                        // Wrath uses height/depth, height/texture coordinates, or depth only.
+                        const bool HasHeights = Inst.VertexFormat != 2;
+                        const bool HasDepths = Inst.VertexFormat != 1;
+                        const uint32 Required = VertCount * ((HasHeights ? 4 : 0) + (HasDepths ? 1 : 0));
+                        if (OfsHeightmap > Size || Required > Size - OfsHeightmap ||
+                            int64(Mh2oStart) + OfsHeightmap + Required > R.Size)
+                            continue;
                         R.Seek(Mh2oStart + OfsHeightmap);
-                        Inst.Heights.SetNum(VertCount);
-                        for (int32 v = 0; v < VertCount; v++)
+                        if (HasHeights)
                         {
-                            Inst.Heights[v] = R.ReadF32();
+                            Inst.Heights.SetNumUninitialized(VertCount);
+                            for (float& Height : Inst.Heights) Height = R.ReadF32();
                         }
-                        // Depth data follows heights
-                        Inst.Depths.SetNum(VertCount);
-                        for (int32 v = 0; v < VertCount; v++)
+                        if (HasDepths)
                         {
-                            Inst.Depths[v] = R.ReadU8();
-                        }
-                    }
-                    else if (Inst.VertexFormat != 0)
-                    {
-                        // Non-zero vertex format: use flat height at MinHeight
-                        Inst.Heights.SetNum(VertCount);
-                        for (int32 v = 0; v < VertCount; v++)
-                        {
-                            Inst.Heights[v] = Inst.MinHeight;
+                            Inst.Depths.SetNumUninitialized(VertCount);
+                            R.ReadBytes(Inst.Depths.GetData(), VertCount);
                         }
                     }
 

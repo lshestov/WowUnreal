@@ -3,15 +3,14 @@
 
 class UStaticMeshComponent;
 struct FAdtData;
+struct FMH2OInstance;
 
 class WOWWORLD_API FWowWaterRenderer
 {
 public:
-	/** Create water mesh components for all water chunks in an ADT, attach to Owner */
+    /** Height in WoW units at a fractional cell coordinate within an eight-by-eight chunk. */
+    static TOptional<float> SampleLayer(const FMH2OInstance& Layer, double CellX, double CellY);
+	/** Create liquid meshes from authored cells under the terrain tile's root. */
 	static TArray<UStaticMeshComponent*> CreateWaterMeshes(
 		AActor* Owner, const FAdtData& AdtData, int32 TileX, int32 TileY);
-
-	/** Create a large ocean plane at the given height, centered on the tile */
-	static UStaticMeshComponent* CreateOceanPlane(
-		AActor* Owner, float OceanHeight, int32 TileX, int32 TileY);
 };

@@ -53,6 +53,7 @@ class WOWWORLD_API AWowWorldManager : public AActor
     friend class FIdleWowServerMapSelection;
     friend class FIdleWowGlobalWmo;
     friend class FIdleWowWdlWorker;
+    friend class FIdleWowOutdoorSwimmingTest;
     GENERATED_BODY()
 public:
     AWowWorldManager();
@@ -103,6 +104,7 @@ public:
     int32 GetActiveWmoGroupCount() const { return ActiveWmoGroupCount; }
     const FString& GetMapName() const { return MapName; }
     uint32 GetAreaAt(const FVector& Position) const;
+    TOptional<double> GetOutdoorLiquidSurfaceZ(const FVector& Position) const;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "WoW")
     FString MapName = TEXT("Azeroth");

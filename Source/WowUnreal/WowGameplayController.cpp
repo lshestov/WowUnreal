@@ -1304,7 +1304,9 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 {
 	ACharacter* Char = Cast<ACharacter>(GetPawn());
 	if (!Char || !bHasServerPosition) return;
-	if (const auto* LocalCharacter = Cast<AWowPlayerCharacter>(Char); LocalCharacter && LocalCharacter->IsAwaitingSpiritRelease()) return;
+	const auto* LocalCharacter = Cast<AWowPlayerCharacter>(Char);
+	if (LocalCharacter && LocalCharacter->IsAwaitingSpiritRelease()) return;
+	if (const auto* Movement = Char->GetCharacterMovement(); Movement && Movement->MovementMode == MOVE_None) return;
 	if (bDeferSpawnTeleport || bHasDeferredSpawn || !Char->GetActorEnableCollision()) return;
 
 	FVector Pos = Char->GetActorLocation();
@@ -1312,7 +1314,6 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	const FVector FeetPos = Pos - FVector(0, 0, Char->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	FVector WowPos = FWowCoordinate::UEToWow(FeetPos);
 	const uint32 EnteredAreaTrigger = bCheckAreaTriggers ? UpdateAreaTriggers(WowPos) : 0;
-	if (!bSendRegularMovement && EnteredAreaTrigger == 0) return;
 
 	// Convert UE yaw to WoW orientation
 	// UE yaw and WoW orientation relationship: WoW_ori = -(UE_yaw_rad)
@@ -1322,45 +1323,54 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 
 	// Derive MoveFlags from character movement state
 	uint32 MoveFlags = 0;
+	float SwimPitch = 0.0f;
 	UCharacterMovementComponent* Movement = Char->GetCharacterMovement();
 	if (Movement)
 	{
-		FVector Velocity = Movement->Velocity;
-		float Speed2D = Velocity.Size2D();
+		const bool bSwimming = Movement->IsSwimming();
+		const FVector Direction = bSwimming ? Movement->GetLastInputVector().GetSafeNormal2D() :
+			(Movement->Velocity.SizeSquared2D() > 100.0 ? Movement->Velocity.GetSafeNormal2D() : FVector::ZeroVector);
 
-		if (Speed2D > 10.0f)
+		if (!Direction.IsNearlyZero())
 		{
 			// Determine forward/backward based on velocity vs facing direction
-			FVector Forward = Char->GetActorForwardVector();
-			float Dot = FVector::DotProduct(Forward, Velocity.GetSafeNormal2D());
+			const double Dot = FVector::DotProduct(Char->GetActorForwardVector(), Direction);
 			if (Dot > 0.3f)
-				MoveFlags |= 0x00000001; // FORWARD
+				MoveFlags |= WowMovementFlags::FORWARD;
 			else if (Dot < -0.3f)
-				MoveFlags |= 0x00000002; // BACKWARD
+				MoveFlags |= WowMovementFlags::BACKWARD;
 
 			// Check strafing
-			FVector Right = Char->GetActorRightVector();
-			float SideDot = FVector::DotProduct(Right, Velocity.GetSafeNormal2D());
+			const double SideDot = FVector::DotProduct(Char->GetActorRightVector(), Direction);
 			if (SideDot > 0.5f)
-				MoveFlags |= 0x00000008; // STRAFE_RIGHT
+				MoveFlags |= WowMovementFlags::STRAFE_RIGHT;
 			else if (SideDot < -0.5f)
-				MoveFlags |= 0x00000004; // STRAFE_LEFT
+				MoveFlags |= WowMovementFlags::STRAFE_LEFT;
 		}
 
-		if (Movement->IsSwimming())
-			MoveFlags |= 0x00200000; // SWIMMING
+		if (bSwimming)
+		{
+			MoveFlags |= WowMovementFlags::SWIMMING;
+			if (LocalCharacter)
+			{
+				SwimPitch = LocalCharacter->GetOutdoorSwimPitch();
+				if (LocalCharacter->HasOutdoorSwimAscendInput()) MoveFlags |= WowMovementFlags::ASCENDING;
+			}
+		}
 
 		if (Movement->IsFalling())
-		{
-			MoveFlags |= 0x00001000; // FALLING applies to both ascending and descending jumps.
-		}
+			MoveFlags |= WowMovementFlags::FALLING; // Both ascending and descending jumps.
 
-		if (const auto* PlayerChar = Cast<AWowPlayerCharacter>(Char); PlayerChar && PlayerChar->bIsWalking)
-			MoveFlags |= 0x00000100; // WALK_MODE
+		if (LocalCharacter && LocalCharacter->bIsWalking)
+			MoveFlags |= WowMovementFlags::WALK_MODE;
 	}
 
+	const bool bSwimming = (MoveFlags & WowMovementFlags::SWIMMING) != 0;
+	const bool bSwimChanged = ((MoveFlags ^ LastSentMovementFlags) & WowMovementFlags::SWIMMING) != 0;
+	if (!bSendRegularMovement && EnteredAreaTrigger == 0 && !bSwimChanged) return;
+
 	const double Now=FPlatformTime::Seconds();
-	const bool Falling=(MoveFlags&0x1000)!=0, WasFalling=(LastSentMovementFlags&0x1000)!=0;
+	const bool Falling=(MoveFlags&WowMovementFlags::FALLING)!=0, WasFalling=(LastSentMovementFlags&WowMovementFlags::FALLING)!=0;
 	if (Falling && !WasFalling)
 	{
 		MovementFallStarted=Now;
@@ -1368,7 +1378,8 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	}
 	FWowMovementInfo Info;
 	Info.Position=WowPos; Info.Orientation=WowOrientation; Info.MoveFlags=MoveFlags;
-	if (Falling || WasFalling)
+	Info.Pitch = SwimPitch;
+	if (!bSwimming && (Falling || WasFalling))
 	{
 		Info.FallTime=uint32(FMath::Max(0.0,Now-MovementFallStarted)*1000);
 		Info.JumpZSpeed=MovementJumpZSpeed;
@@ -1386,13 +1397,17 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 
 	if (EnteredAreaTrigger != 0 || bPositionChanged || bFlagsChanged || bTurned || Now-LastMovementPacketTime>=1)
 	{
-		const int32 Opcode=Falling && !WasFalling && MovementJumpZSpeed>0?WowOpcode::MSG_MOVE_JUMP:
-			(!Falling && WasFalling?WowOpcode::MSG_MOVE_FALL_LAND:WowOpcode::MSG_MOVE_HEARTBEAT);
+		int32 Opcode = WowOpcode::MSG_MOVE_HEARTBEAT;
+		if (bSwimChanged) Opcode = bSwimming ? WowOpcode::MSG_MOVE_START_SWIM : WowOpcode::MSG_MOVE_STOP_SWIM;
+		else if (Falling && !WasFalling && MovementJumpZSpeed>0) Opcode = WowOpcode::MSG_MOVE_JUMP;
+		else if (!Falling && WasFalling) Opcode = WowOpcode::MSG_MOVE_FALL_LAND;
 		LastSentPosition = Pos;
 		LastSentMovementFlags=MoveFlags;
 		LastSentOrientation=WowOrientation;
 		LastMovementPacketTime=Now;
 		ConnectionManager->SendMovementInfo(Opcode,Info);
+		UE_CLOG(bSwimChanged, LogWowGameplay, Log, TEXT("Sent %s flags=0x%08X pitch=%.3f position=(%.2f, %.2f, %.2f)"),
+			bSwimming ? TEXT("MSG_MOVE_START_SWIM") : TEXT("MSG_MOVE_STOP_SWIM"), MoveFlags, Info.Pitch, WowPos.X, WowPos.Y, WowPos.Z);
 	}
 	if (EnteredAreaTrigger != 0)
 	{

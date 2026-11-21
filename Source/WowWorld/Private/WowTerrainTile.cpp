@@ -121,7 +121,7 @@ void AWowTerrainTile::BuildFromAdtData(const FAdtData& Data, int32 TX, int32 TY,
             TX, TY, SectionMaterials.Num(), Geometry->TexturedChunks, Geometry->HeightChunks, Geometry->Chunks, 256-Geometry->Chunks);
     }
 
-    // Spawn water meshes from MH2O data
+    // MH2O cells describe the extent of lakes and oceans alike.
     {
         FWowStreamingProfile P(TEXT("terrainWater"));
         TArray<UStaticMeshComponent*> WaterComps = FWowWaterRenderer::CreateWaterMeshes(this, Data, TX, TY);
@@ -130,30 +130,6 @@ void AWowTerrainTile::BuildFromAdtData(const FAdtData& Data, int32 TX, int32 TY,
             WaterMeshes.Add(WC);
         }
 
-        // Check for ocean liquid type and spawn ocean plane if found
-        float OceanHeight = 0.0f;
-        bool bHasOcean = false;
-        for (int32 i = 0; i < 256; i++)
-        {
-            for (const FMH2OInstance& Layer : Data.WaterChunks[i].Layers)
-            {
-                if (Layer.GetLiquidCategory() == 1) // ocean
-                {
-                    OceanHeight = Layer.MinHeight;
-                    bHasOcean = true;
-                    break;
-                }
-            }
-            if (bHasOcean) break;
-        }
-        if (bHasOcean)
-        {
-            UStaticMeshComponent* OceanComp = FWowWaterRenderer::CreateOceanPlane(this, OceanHeight, TX, TY);
-            if (OceanComp)
-            {
-                WaterMeshes.Add(OceanComp);
-            }
-        }
     }
 
     // Preserve every placement, but build only one model group per streaming job.
@@ -171,13 +147,37 @@ void AWowTerrainTile::BuildFromAdtData(const FAdtData& Data, int32 TX, int32 TY,
 
     // Store area IDs per chunk for zone detection
     ChunkAreaIds.SetNum(256);
+    LiquidChunks.Reset();
     for (int32 i = 0; i < 256; ++i)
     {
         ChunkAreaIds[i] = Data.Chunks[i].AreaId;
+        if (Data.WaterChunks[i].HasWater()) LiquidChunks.Add(i, Data.WaterChunks[i]);
     }
 
     UE_LOG(LogTerrainTile, Log, TEXT("Tile %d,%d: %d instanced doodad HISMCs, %d WMO placements for streaming"),
         TX, TY, InstancedDoodads.Num(), WmoPlacements.Num());
+}
+
+TOptional<double> AWowTerrainTile::GetOutdoorLiquidSurfaceZ(const FVector& Position) const
+{
+    const FIntPoint Chunk = FWowCoordinate::WorldToChunk(Position);
+    const auto* Water = LiquidChunks.Find(Chunk.Y * 16 + Chunk.X);
+    if (!Water) return {};
+    const double Unit = FWowCoordinate::CHUNK_SIZE / 8.0;
+    const double X = (Position.Y / FWowCoordinate::SCALE + FWowCoordinate::ADT_CENTER_X -
+        TileCoord.X * FWowCoordinate::TILE_SIZE - Chunk.X * FWowCoordinate::CHUNK_SIZE) / Unit;
+    const double Y = (-Position.X / FWowCoordinate::SCALE + FWowCoordinate::ADT_CENTER_Z -
+        TileCoord.Y * FWowCoordinate::TILE_SIZE - Chunk.Y * FWowCoordinate::CHUNK_SIZE) / Unit;
+    TOptional<double> Nearest;
+    for (const FMH2OInstance& Layer : Water->Layers)
+    {
+        const auto Height = FWowWaterRenderer::SampleLayer(Layer, X, Y);
+        if (!Height) continue;
+        const double Z = *Height * FWowCoordinate::SCALE;
+        if (FMath::IsFinite(Z) && (!Nearest || FMath::Abs(Z - Position.Z) < FMath::Abs(*Nearest - Position.Z)))
+            Nearest = Z;
+    }
+    return Nearest;
 }
 
 void AWowTerrainTile::ApplyRuntimeVirtualTexture(URuntimeVirtualTexture* RVT)

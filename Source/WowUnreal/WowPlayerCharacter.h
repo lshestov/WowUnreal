@@ -22,6 +22,7 @@ public:
     virtual void Tick(float DeltaTime) override;
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
     virtual void Landed(const FHitResult& Hit) override;
+    virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
 
     // ── Camera ────────────────────────────────────────────────────────────────
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
@@ -86,6 +87,8 @@ public:
 
     void SetAwaitingSpiritRelease(bool bAwaiting);
     bool IsAwaitingSpiritRelease() const { return bAwaitingSpiritRelease; }
+    float GetOutdoorSwimPitch() const;
+    bool HasOutdoorSwimAscendInput() const;
 
     /** Apply server spawn data */
     void ApplyLoginSpawn(const FVector& SpawnPos, float OrientationRadians);
@@ -110,9 +113,11 @@ private:
     TOptional<float> ServerSwimCap;
     TOptional<float> ServerSwimBackCap;
     friend class FIdleWowRuntimeAnimations;
+    friend class FIdleWowOutdoorSwimmingTest;
     void RefreshGroundSpeed();
     bool bAwaitingSpiritRelease = false;
     bool bIsBackpedaling = false;
+    bool bSwimAscendHeld = false;
     void OnMove(const FInputActionValue& Value);
     void OnLook(const FInputActionValue& Value);
     void OnJumpPressed();

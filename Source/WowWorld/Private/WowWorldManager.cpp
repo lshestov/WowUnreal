@@ -1461,6 +1461,13 @@ void AWowWorldManager::SpawnLod1Tile(int32 TX,int32 TY,const FAdtData& AdtData,T
     UE_LOG(LogWowWorld, Log, TEXT("Spawned LOD 1 tile %d,%d (%d chunks, %d materials)"), TX, TY, TotalChunks, SectionMaterials.Num());
 }
 
+TOptional<double> AWowWorldManager::GetOutdoorLiquidSurfaceZ(const FVector& Position) const
+{
+    const auto Tile = FWowCoordinate::WorldToTile(Position);
+    const auto* Found = LoadedTiles.Find(TileKey(Tile.X, Tile.Y));
+    return Found && IsValid(*Found) ? (*Found)->GetOutdoorLiquidSurfaceZ(Position) : TOptional<double>();
+}
+
 uint32 AWowWorldManager::GetAreaAt(const FVector& Position) const
 {
     for(const auto& Map:FDbcStore::Get().Maps().GetAll()) if(Map.InternalName.Equals(MapName,ESearchCase::IgnoreCase))

@@ -4,7 +4,9 @@
 #include "WowConnectionManager.h"
 #include "WowPacketHandler.h"
 #include "WowUpdateFields.h"
+#include "WowAnimationController.h"
 #include "WowEventSystem.h"
+#include "Coord/WowCoordinate.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Formats/Dbc/SpellDbc.h"
 #include "Formats/Dbc/SpellIconDbc.h"
@@ -15,6 +17,8 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "UnrealClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Misc/App.h"
@@ -640,19 +644,49 @@ static int L_IsFlying(lua_State* L)
 static int L_IsSwimming(lua_State* L)
 {
     FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    if (Ctx && Ctx->EntityManager)
+    const auto* Player = Ctx && Ctx->EntityManager ? Ctx->EntityManager->GetLocalPlayer() : nullptr;
+    bool bSwimming = Player && (Player->Movement.MoveFlags & WowMovementFlags::SWIMMING);
+    if (Player && Ctx->ResolveActor && !Player->Movement.bHasActiveSpline)
     {
-        FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer();
-        if (Player)
+        const auto* Character = Cast<ACharacter>(Ctx->ResolveActor(Player->Guid));
+        if (const auto* Movement = Character ? Character->GetCharacterMovement() : nullptr)
+            bSwimming = Movement->IsSwimming();
+    }
+    if (bSwimming) lua_pushnumber(L, 1.0);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int L_GetUnitSpeed(lua_State* L)
+{
+    luaL_checkstring(L, 1);
+    const auto* Unit = ResolveUnit(L);
+    double Speed = 0.0;
+    if (Unit && Unit->IsUnit())
+    {
+        const auto& Move = Unit->Movement;
+        const auto* Ctx = WowLuaApi::GetContext(L);
+        const auto* Character = Unit->Guid == Ctx->EntityManager->LocalPlayerGuid && Ctx->ResolveActor ?
+            Cast<ACharacter>(Ctx->ResolveActor(Unit->Guid)) : nullptr;
+        if (Move.bHasActiveSpline)
+            Speed = Move.GetSplineSpeed();
+        else if (const auto* Movement = Character ? Character->GetCharacterMovement() : nullptr)
+            Speed = (Movement->IsSwimming() || Movement->IsFlying() ? Movement->Velocity.Size() : Movement->Velocity.Size2D()) / FWowCoordinate::SCALE;
+        else
         {
-            uint32 MoveFlags = Player->Movement.MoveFlags;
-            // Check MOVEMENTFLAG_SWIMMING (0x200000)
-            bool IsSwimming = (MoveFlags & 0x200000) != 0;
-            lua_pushboolean(L, IsSwimming ? 1 : 0);
-            return 1;
+            const uint32 Flags = Move.MoveFlags;
+            const bool bBackwards = (Flags & WowMovementFlags::BACKWARD) != 0;
+            if (Flags & (WowMovementFlags::FORWARD | WowMovementFlags::BACKWARD | WowMovementFlags::STRAFE_LEFT |
+                WowMovementFlags::STRAFE_RIGHT | WowMovementFlags::ASCENDING | WowMovementFlags::DESCENDING))
+            {
+                if (Flags & WowMovementFlags::SWIMMING) Speed = bBackwards ? Move.SwimBackSpeed : Move.SwimSpeed;
+                else if (Flags & WowMovementFlags::FLYING) Speed = bBackwards ? Move.FlightBackSpeed : Move.FlightSpeed;
+                else if (Flags & WowMovementFlags::WALK_MODE) Speed = Move.WalkSpeed;
+                else Speed = bBackwards ? Move.RunBackSpeed : Move.RunSpeed;
+            }
         }
     }
-    lua_pushboolean(L, 0);
+    lua_pushnumber(L, Speed);
     return 1;
 }
 
@@ -4583,6 +4617,7 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "IsMounted", L_IsMounted);
     lua_register(L, "IsFlying", L_IsFlying);
     lua_register(L, "IsSwimming", L_IsSwimming);
+    lua_register(L, "GetUnitSpeed", L_GetUnitSpeed);
     lua_register(L, "IsFalling", L_IsFalling);
     lua_register(L, "IsStealthed", L_IsStealthed);
     lua_register(L, "GetPlayerMapPosition", L_GetPlayerMapPosition);

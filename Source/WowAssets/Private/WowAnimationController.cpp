@@ -122,13 +122,29 @@ void UWowAnimationController::UpdateAnimationState(const FWowMovementInfo& Movem
         RuntimeInstance->SetM2MovementSpeed(MovementInfo.GetSplineSpeed(), MeshComponent->GetComponentScale().GetAbsMax());
 }
 
+namespace
+{
+    bool IsMovingSwimAnimation(EWowAnimState State)
+    {
+        return State == EWowAnimState::Swimming || State == EWowAnimState::SwimmingLeft ||
+            State == EWowAnimState::SwimmingRight || State == EWowAnimState::SwimmingBackwards;
+    }
+
+    EWowAnimState DirectionalSwimAnimation(bool bLeft, bool bRight, bool bBackward)
+    {
+        if (bLeft) return EWowAnimState::SwimmingLeft;
+        if (bRight) return EWowAnimState::SwimmingRight;
+        return bBackward ? EWowAnimState::SwimmingBackwards : EWowAnimState::Swimming;
+    }
+}
+
 void UWowAnimationController::UpdateLocomotion(EWowAnimState NewState, bool bDescending)
 {
     const bool bAirborne = NewState == EWowAnimState::Jumping || NewState == EWowAnimState::Falling;
     const bool bGroundMovement = NewState == EWowAnimState::Walking || NewState == EWowAnimState::Running || NewState == EWowAnimState::WalkingBackwards;
     const bool bWasAirborne = bJumpAirborne;
     bJumpAirborne = bAirborne;
-    if (bWasAirborne && !bAirborne && NewState != EWowAnimState::Swimming && NewState != EWowAnimState::SwimmingIdle)
+    if (bWasAirborne && !bAirborne && !IsMovingSwimAnimation(NewState) && NewState != EWowAnimState::SwimmingIdle)
     {
         if (!bGroundMovement && PlayAnimationById(EWowAnimId::JumpEnd, false))
         {
@@ -157,8 +173,14 @@ void UWowAnimationController::UpdateLocalPlayerState(ACharacter* PlayerCharacter
     EWowAnimState NewState = DetermineLocalPlayerState(PlayerCharacter, bWalking);
     if (NewState == EWowAnimState::Idle && bInCombat) NewState = EWowAnimState::Combat;
     UpdateLocomotion(NewState, PlayerCharacter->GetVelocity().Z <= 0.f);
-    if (RuntimeInstance && (NewState == EWowAnimState::Walking || NewState == EWowAnimState::Running || NewState == EWowAnimState::WalkingBackwards))
-        RuntimeInstance->SetM2MovementSpeed(PlayerCharacter->GetVelocity().Size2D() / 100.0f, MeshComponent->GetComponentScale().GetAbsMax());
+    if (RuntimeInstance)
+    {
+        const FVector Velocity = PlayerCharacter->GetVelocity();
+        const float ModelScale = MeshComponent->GetComponentScale().GetAbsMax();
+        if (IsMovingSwimAnimation(NewState)) RuntimeInstance->SetM2MovementSpeed(Velocity.Size() / 100.0f, ModelScale);
+        else if (NewState == EWowAnimState::Walking || NewState == EWowAnimState::Running || NewState == EWowAnimState::WalkingBackwards)
+            RuntimeInstance->SetM2MovementSpeed(Velocity.Size2D() / 100.0f, ModelScale);
+    }
 }
 
 // NOTE: PlayAnimationById defined at end of file (needs AnimationCache + AllAnimations)
@@ -175,14 +197,11 @@ EWowAnimState UWowAnimationController::DetermineAnimationState(const FWowMovemen
     // Check for swimming
     if (MovementInfo.MoveFlags & WowMovementFlags::SWIMMING)
     {
-        if (IsMoving(MovementInfo))
-        {
-            return EWowAnimState::Swimming;
-        }
-        else
-        {
-            return EWowAnimState::SwimmingIdle;
-        }
+        const uint32 Flags = MovementInfo.MoveFlags;
+        if (IsMoving(MovementInfo) || (Flags & (WowMovementFlags::ASCENDING | WowMovementFlags::DESCENDING)))
+            return DirectionalSwimAnimation((Flags & WowMovementFlags::STRAFE_LEFT) != 0,
+                (Flags & WowMovementFlags::STRAFE_RIGHT) != 0, (Flags & WowMovementFlags::BACKWARD) != 0);
+        return EWowAnimState::SwimmingIdle;
     }
 
     // Check for jumping/falling
@@ -231,15 +250,12 @@ EWowAnimState UWowAnimationController::DetermineLocalPlayerState(ACharacter* Pla
     // Check if swimming
     if (Movement->IsSwimming())
     {
-        FVector Velocity = Movement->Velocity;
-        if (Velocity.Size2D() > 10.0f) // Moving threshold
-        {
-            return EWowAnimState::Swimming;
-        }
-        else
-        {
-            return EWowAnimState::SwimmingIdle;
-        }
+        const FVector Velocity = Movement->Velocity;
+        if (Velocity.SizeSquared() <= 100.0) return EWowAnimState::SwimmingIdle;
+        const FVector Direction = Velocity.GetSafeNormal2D();
+        const double Side = FVector::DotProduct(PlayerCharacter->GetActorRightVector(), Direction);
+        const double Forward = FVector::DotProduct(PlayerCharacter->GetActorForwardVector(), Direction);
+        return DirectionalSwimAnimation(Side < -0.5, Side > 0.5, Forward < -0.3);
     }
 
     // Check if falling
@@ -294,6 +310,12 @@ EWowAnimId UWowAnimationController::GetAnimationForState(EWowAnimState State) co
             return EWowAnimId::Run;
         case EWowAnimState::Swimming:
             return EWowAnimId::Swim;
+        case EWowAnimState::SwimmingLeft:
+            return EWowAnimId::SwimLeft;
+        case EWowAnimState::SwimmingRight:
+            return EWowAnimId::SwimRight;
+        case EWowAnimState::SwimmingBackwards:
+            return EWowAnimId::SwimBackward;
         case EWowAnimState::SwimmingIdle:
             return EWowAnimId::SwimIdle;
         case EWowAnimState::Jumping:
@@ -341,7 +363,13 @@ void UWowAnimationController::SetAnimationState(EWowAnimState NewState, bool bFo
             break;
     }
 
-    if (PlayAnimationById(AnimId, bShouldLoop))
+    bool bPlayed = PlayAnimationById(AnimId, bShouldLoop);
+    if (!bPlayed && IsMovingSwimAnimation(NewState) && AnimId != EWowAnimId::Swim)
+    {
+        AnimId = EWowAnimId::Swim;
+        bPlayed = PlayAnimationById(AnimId, bShouldLoop);
+    }
+    if (bPlayed)
     {
         // Takeoff is a movement phase, not an uninterruptible action. It must
         // yield to airborne/fall/landing even if the source clip is longer.

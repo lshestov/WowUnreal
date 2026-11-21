@@ -120,7 +120,10 @@ enum class EWowAnimState : uint8
     Channeling,     // Spell channeling
     Dead,           // Death state
     WalkingBackwards,
-    Landing
+    Landing,
+    SwimmingLeft,
+    SwimmingRight,
+    SwimmingBackwards
 };
 
 enum class EWowSpellPosePhase : uint8 { Precast, Release, Channel };
@@ -137,6 +140,8 @@ struct FWowSpellAnimationPlan
 namespace WowMovementFlags
 {
     static constexpr uint32 SWIMMING = 0x00200000;
+    static constexpr uint32 ASCENDING = 0x00400000;
+    static constexpr uint32 DESCENDING = 0x00800000;
     static constexpr uint32 FLYING = 0x02000000;
     static constexpr uint32 FALLING = 0x00001000;
     static constexpr uint32 FORWARD = 0x00000001;
