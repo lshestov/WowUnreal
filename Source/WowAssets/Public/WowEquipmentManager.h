@@ -5,6 +5,7 @@ class FMpqManager;
 class FWowAssetCache;
 class USkeletalMeshComponent;
 class AActor;
+class USceneComponent;
 struct FM2Data;
 
 /**
@@ -27,8 +28,29 @@ public:
         LeftShoulder = 6,
         Helmet = 11,
         Back = 12,           // BACK — cape/cloak attachment
-        Shield = 26          // RIGHT_BACK_SHEATH — shield sheathed on back
+        Shield = 26,         // Existing preview attachment
+        MainHandSheath = 26,
+        OffHandSheath = 27,
+        ShieldSheath = 28,
+        MainHandBack = 30,
+        OffHandBack = 31,
+        MainHandHip = 32,
+        OffHandHip = 33,
+        None = MAX_uint32
     };
+
+    // Slots are main hand, off hand and ranged, in UNIT_VIRTUAL_ITEM_SLOT_ID order.
+    static EAttachmentPoint GetWorldHandAttachment(uint8 Slot, uint32 InventoryType, uint32 Sheath, uint8 SheathState);
+
+    struct FWorldHandSlot
+    {
+        uint32 DisplayId = 0;
+        EAttachmentPoint Attachment = EAttachmentPoint::None;
+        TWeakObjectPtr<USceneComponent> Component;
+    };
+    static void UpdateWorldHandSlot(FMpqManager* Mpq, FWowAssetCache* Cache,
+        USkeletalMeshComponent* Mesh, const FM2Data& Model, FWorldHandSlot& Slot,
+        uint32 DisplayId, EAttachmentPoint Attachment);
 
     /**
      * Attach a weapon or equipment model to a character's attachment point.
@@ -41,7 +63,8 @@ public:
      */
     static USceneComponent* AttachEquipment(FMpqManager* Mpq, FWowAssetCache* Cache,
         uint32 ItemDisplayId, EAttachmentPoint AttachPoint,
-        USkeletalMeshComponent* CharacterMesh, const FM2Data& CharacterM2, uint32 RaceId, uint32 Gender);
+        USkeletalMeshComponent* CharacterMesh, const FM2Data& CharacterM2, uint32 RaceId, uint32 Gender,
+        bool bWorldHandItem = false);
 
     /** Get the bone name for a given attachment point from M2 data */
     static FName GetAttachmentBoneName(const FM2Data& M2Data, EAttachmentPoint AttachPoint);
@@ -51,5 +74,6 @@ public:
 
     /** Resolve a display ID into a concrete M2/BLP pair for a specific attachment point. */
     static bool ResolveEquipmentPaths(FMpqManager* Mpq, uint32 ItemDisplayId, EAttachmentPoint AttachPoint,
-        FString& OutModelPath, FString* OutTexturePath = nullptr, uint32 RaceId = 0, uint32 Gender = 0);
+        FString& OutModelPath, FString* OutTexturePath = nullptr, uint32 RaceId = 0, uint32 Gender = 0,
+        bool bWorldHandItem = false);
 };

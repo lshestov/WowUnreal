@@ -121,6 +121,34 @@ bool FIdleWowEquipmentModels::RunTest(const FString& Parameters)
     TestEqual(TEXT("Player retains weapon after temporary model is destroyed"), EquipmentParts(Player).Num(), 1);
 
     using Attachment = FWowEquipmentManager::EAttachmentPoint;
+    const auto* Greatsword = Dbc.ItemUi().ItemModel(49778);
+    const auto PlayerModel = Player->AnimationController->GetRuntimeModel();
+    if (TestNotNull(TEXT("Starter sword is present in Item.dbc"), Greatsword)
+        && TestTrue(TEXT("Player has a runtime model"), PlayerModel.IsValid()))
+    {
+        FWowEquipmentManager::ClearEquipment(Player->GetMesh());
+        FWowEquipmentManager::FWorldHandSlot MainHand;
+        const auto Update = [&](uint8 State)
+        {
+            FWowEquipmentManager::UpdateWorldHandSlot(&Mpq, &Cache, Player->GetMesh(), *PlayerModel, MainHand,
+                Greatsword->DisplayId, FWowEquipmentManager::GetWorldHandAttachment(0, Greatsword->InventoryType, Greatsword->Sheath, State));
+        };
+        Update(0);
+        auto* Sword = MainHand.Component.Get();
+        if (TestNotNull(TEXT("Starter greatsword attaches when sheathed"), Sword))
+        {
+            TestEqual(TEXT("Starter greatsword follows its back sheath bone"), Sword->GetAttachSocketName(),
+                FWowEquipmentManager::GetAttachmentBoneName(*PlayerModel, Attachment::MainHandSheath));
+            Update(1);
+            TestEqual(TEXT("Drawing preserves the same sword component"), MainHand.Component.Get(), Sword);
+            TestEqual(TEXT("The drawn sword follows the right palm"), Sword->GetAttachSocketName(),
+                FWowEquipmentManager::GetAttachmentBoneName(*PlayerModel, Attachment::RightHand));
+            Update(0);
+            Update(0);
+            TestEqual(TEXT("Repeated sheath updates retain just one sword"), EquipmentParts(Player).Num(), 1);
+        }
+    }
+
     FString ModelPath, TexturePath;
     TestTrue(TEXT("Human male guard helmet resolves"), FWowEquipmentManager::ResolveEquipmentPaths(&Mpq, 14964, Attachment::Helmet, ModelPath, &TexturePath, 1, 0));
     TestTrue(TEXT("The human model and shared Stormwind texture come from the head directory"),
@@ -143,6 +171,17 @@ bool FIdleWowEquipmentModels::RunTest(const FString& Parameters)
     TestEqual(TEXT("Both pauldrons and the helmet spawn for Deputy Willem"), Parts.Num(), 3);
     const auto* Animation = FWowCharacterBuilder::GetAnimationController(Npc);
     const auto* Model = Animation ? Animation->GetRuntimeModel().Get() : nullptr;
+    if (const auto* Mace = Dbc.ItemUi().ItemModel(3361); TestNotNull(TEXT("NPC mace is present in Item.dbc"), Mace) && Model)
+    {
+        FWowEquipmentManager::FWorldHandSlot VirtualMainHand;
+        auto* NpcMesh = Npc->FindComponentByClass<USkeletalMeshComponent>();
+        const auto Sheath = FWowEquipmentManager::GetWorldHandAttachment(0, Mace->InventoryType, Mace->Sheath, 0);
+        FWowEquipmentManager::UpdateWorldHandSlot(&Mpq, &Cache, NpcMesh, *Model, VirtualMainHand, Mace->DisplayId, Sheath);
+        TestTrue(TEXT("NPC virtual mace has a rendered equipment component"), VirtualMainHand.Component.IsValid());
+        TestEqual(TEXT("A virtual weapon coexists with the NPC armor"), EquipmentParts(Npc).Num(), 4);
+        FWowEquipmentManager::UpdateWorldHandSlot(&Mpq, &Cache, NpcMesh, *Model, VirtualMainHand, 0, Attachment::None);
+        TestEqual(TEXT("Removing virtual equipment preserves the helmet and pauldrons"), EquipmentParts(Npc).Num(), 3);
+    }
     const FName HeadBone = Model ? FWowEquipmentManager::GetAttachmentBoneName(*Model, Attachment::Helmet) : NAME_None;
     const UTexture2D* HelmetTexture = Cache.FindTexture(TexturePath);
     bool bHasStormwindHelmet = false;
@@ -175,6 +214,31 @@ bool FIdleWowEquipmentModels::RunTest(const FString& Parameters)
     FWowEquipmentManager::ClearEquipment(Player->GetMesh());
     TestEqual(TEXT("Rebuilding a naked model can clear prior equipment"), EquipmentParts(Player).Num(), 0);
     World->DestroyWorld(false); GEngine->DestroyWorldContext(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowWorldHandAttachmentRules, "WowUnreal.Equipment.WorldHandAttachmentRules",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowWorldHandAttachmentRules::RunTest(const FString& Parameters)
+{
+    const auto Check = [this](const TCHAR* What, uint8 Slot, uint32 InventoryType, uint32 Sheath, uint8 State, uint32 Expected)
+    {
+        TestEqual(What, static_cast<uint32>(FWowEquipmentManager::GetWorldHandAttachment(Slot, InventoryType, Sheath, State)), Expected);
+    };
+    Check(TEXT("Main hand draws to the right palm"), 0, 17, 1, 1, 1);
+    Check(TEXT("Off-hand weapon draws to the left palm"), 1, 22, 2, 1, 2);
+    Check(TEXT("A drawn shield uses the left wrist"), 1, 14, 4, 1, 0);
+    Check(TEXT("The right and left primary sheaths use separate links"), 0, 17, 1, 0, 26);
+    Check(TEXT("The off-hand primary sheath has its own link"), 1, 22, 1, 0, 27);
+    Check(TEXT("A sheathed shield uses the shield link"), 1, 14, 4, 0, 28);
+    Check(TEXT("Back sheath right"), 0, 17, 2, 0, 30);
+    Check(TEXT("Back sheath left"), 1, 22, 2, 0, 31);
+    Check(TEXT("Hip sheath right"), 0, 13, 3, 0, 32);
+    Check(TEXT("Hip sheath left"), 1, 22, 3, 0, 33);
+    Check(TEXT("Items without a sheath are hidden when their hand is idle"), 1, 23, 0, 0, MAX_uint32);
+    Check(TEXT("A bow is hidden in melee mode"), 2, 15, 0, 1, MAX_uint32);
+    Check(TEXT("A bow uses the left palm in ranged mode"), 2, 15, 0, 2, 2);
+    Check(TEXT("An equipped melee weapon is sheathed in ranged mode"), 0, 13, 3, 2, 32);
     return true;
 }
 #endif

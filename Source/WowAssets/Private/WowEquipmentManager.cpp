@@ -95,6 +95,7 @@ TArray<FString> GetCandidateDirs(FWowEquipmentManager::EAttachmentPoint AttachPo
             TEXT("Item\\ObjectComponents\\Cloak\\")
         };
     case FWowEquipmentManager::EAttachmentPoint::Shield:
+    case FWowEquipmentManager::EAttachmentPoint::ShieldSheath:
     case FWowEquipmentManager::EAttachmentPoint::ShieldInHand:
         return {
             TEXT("Item\\ObjectComponents\\Shield\\"),
@@ -197,6 +198,59 @@ void ApplyEquipmentMaterial(UPrimitiveComponent* Component, UTexture2D* Texture)
 }
 }
 
+FWowEquipmentManager::EAttachmentPoint FWowEquipmentManager::GetWorldHandAttachment(
+    uint8 Slot, uint32 InventoryType, uint32 Sheath, uint8 SheathState)
+{
+    // WotLK CGUnit_C::AddHandItem and CCharacterComponent::GetSheatheLink.
+    constexpr uint8 MeleeMode = 1;
+    constexpr uint8 RangedMode = 2;
+    if (Slot == 2)
+    {
+        if (SheathState != RangedMode) return EAttachmentPoint::None;
+        return (InventoryType == 25 || InventoryType == 26) ? EAttachmentPoint::RightHand : EAttachmentPoint::LeftHand;
+    }
+    if (Slot > 2) return EAttachmentPoint::None;
+    const bool bMainHand = Slot == 0;
+    if (SheathState == MeleeMode)
+    {
+        if (bMainHand) return EAttachmentPoint::RightHand;
+        return InventoryType == 14 ? EAttachmentPoint::ShieldInHand : EAttachmentPoint::LeftHand;
+    }
+    switch (Sheath)
+    {
+        case 1: return bMainHand ? EAttachmentPoint::MainHandSheath : EAttachmentPoint::OffHandSheath;
+        case 2: return bMainHand ? EAttachmentPoint::MainHandBack : EAttachmentPoint::OffHandBack;
+        case 3: return bMainHand ? EAttachmentPoint::MainHandHip : EAttachmentPoint::OffHandHip;
+        case 4: return EAttachmentPoint::ShieldSheath;
+        default: return EAttachmentPoint::None;
+    }
+}
+
+void FWowEquipmentManager::UpdateWorldHandSlot(FMpqManager* Mpq, FWowAssetCache* Cache,
+    USkeletalMeshComponent* Mesh, const FM2Data& Model, FWorldHandSlot& Slot,
+    uint32 DisplayId, EAttachmentPoint Attachment)
+{
+    if (Slot.DisplayId == DisplayId && Slot.Attachment == Attachment) return;
+
+    USceneComponent* Component = Slot.Component.Get();
+    const bool bHasAttachment = DisplayId && Attachment != EAttachmentPoint::None && FindAttachment(Model, Attachment);
+    if (bHasAttachment && Component && Slot.DisplayId == DisplayId)
+    {
+        Component->AttachToComponent(Mesh, FAttachmentTransformRules::KeepRelativeTransform,
+            GetAttachmentBoneName(Model, Attachment));
+        Component->SetRelativeLocation(GetAttachmentOffset(Model, Attachment));
+    }
+    else
+    {
+        if (Component) Component->DestroyComponent();
+        Slot.Component = bHasAttachment
+            ? AttachEquipment(Mpq, Cache, DisplayId, Attachment, Mesh, Model, 0, 0, true)
+            : nullptr;
+    }
+    Slot.DisplayId = DisplayId;
+    Slot.Attachment = Attachment;
+}
+
 FName FWowEquipmentManager::GetAttachmentBoneName(const FM2Data& M2Data, EAttachmentPoint AttachPoint)
 {
     if (const FM2Attachment* Attachment = FindAttachment(M2Data, AttachPoint))
@@ -257,7 +311,7 @@ void FWowEquipmentManager::CopyEquipment(USkeletalMeshComponent* Source, USkelet
 }
 
 bool FWowEquipmentManager::ResolveEquipmentPaths(FMpqManager* Mpq, uint32 ItemDisplayId, EAttachmentPoint AttachPoint,
-    FString& OutModelPath, FString* OutTexturePath, uint32 RaceId, uint32 Gender)
+    FString& OutModelPath, FString* OutTexturePath, uint32 RaceId, uint32 Gender, bool bWorldHandItem)
 {
     const FItemDisplayInfoDbcEntry* DisplayInfo = FDbcStore::Get().ItemDisplayInfo().GetById(ItemDisplayId);
     if (!DisplayInfo)
@@ -283,7 +337,7 @@ bool FWowEquipmentManager::ResolveEquipmentPaths(FMpqManager* Mpq, uint32 ItemDi
         TextureFile = DisplayInfo->ModelTextures[1];
         if (TextureFile.IsEmpty()) TextureFile = DisplayInfo->ModelTextures[0];
     }
-    else if (AttachPoint == EAttachmentPoint::LeftHand)
+    else if (AttachPoint == EAttachmentPoint::LeftHand && !bWorldHandItem)
     {
         ModelFile = DisplayInfo->ModelNames[1];
         TextureFile = DisplayInfo->ModelTextures[1];
@@ -301,7 +355,8 @@ bool FWowEquipmentManager::ResolveEquipmentPaths(FMpqManager* Mpq, uint32 ItemDi
         return false;
     }
 
-    const TArray<FString> CandidateDirs = GetCandidateDirs(AttachPoint);
+    const TArray<FString> CandidateDirs = GetCandidateDirs(
+        bWorldHandItem && AttachPoint == EAttachmentPoint::MainHandSheath ? EAttachmentPoint::RightHand : AttachPoint);
     bool bResolved = false;
     if (AttachPoint == EAttachmentPoint::Helmet && Gender <= 2)
     {
@@ -332,13 +387,13 @@ bool FWowEquipmentManager::ResolveEquipmentPaths(FMpqManager* Mpq, uint32 ItemDi
 
 USceneComponent* FWowEquipmentManager::AttachEquipment(FMpqManager* Mpq, FWowAssetCache* Cache,
     uint32 ItemDisplayId, EAttachmentPoint AttachPoint,
-    USkeletalMeshComponent* CharacterMesh, const FM2Data& CharacterM2, uint32 RaceId, uint32 Gender)
+    USkeletalMeshComponent* CharacterMesh, const FM2Data& CharacterM2, uint32 RaceId, uint32 Gender, bool bWorldHandItem)
 {
     if (!Mpq || !CharacterMesh) return nullptr;
 
     FString ModelPath;
     FString OverrideTexturePath;
-    if (!ResolveEquipmentPaths(Mpq, ItemDisplayId, AttachPoint, ModelPath, &OverrideTexturePath, RaceId, Gender))
+    if (!ResolveEquipmentPaths(Mpq, ItemDisplayId, AttachPoint, ModelPath, &OverrideTexturePath, RaceId, Gender, bWorldHandItem))
     {
         UE_LOG(LogWowEquip, Verbose, TEXT("No equipment visual for display %d at attachment %d"),
             ItemDisplayId, static_cast<uint32>(AttachPoint));

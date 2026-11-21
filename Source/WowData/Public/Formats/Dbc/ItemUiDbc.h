@@ -7,6 +7,13 @@ class WOWDATA_API FItemUiDbc
 {
 public:
     struct FWeaponSequences { uint8 Attack=16, Ready=25; };
+    struct FItemModel
+    {
+        uint32 DisplayId = 0;
+        uint32 InventoryType = 0;
+        uint32 Sheath = 0;
+    };
+    const FItemModel* ItemModel(uint32 Entry) const { return ItemModels.Find(Entry); }
     FWeaponSequences MeleeSequences(uint32 Entry) const;
     FWeaponSequences MeleeSequencesForSubclass(uint32 Subclass) const { return WeaponSequences.FindRef(Subclass); }
     struct FExtendedCost { uint32 Honor=0,Arena=0,Bracket=0,Items[5]={},Counts[5]={},Rating=0,Group=0; };
@@ -31,6 +38,7 @@ public:
     const FString* MailSubject(uint32 Id) const { return MailSubjects.Find(Id); }
     uint32 RepairCost(uint32 Level,uint32 Quality,uint32 Class,uint32 Subclass,uint32 Lost,float Discount=1) const;
 private:
+    TMap<uint32,FItemModel> ItemModels;
     TMap<uint32,uint8> WeaponSubclasses;
     TMap<uint32,FWeaponSequences> WeaponSequences;
     TMap<uint32,FExtendedCost> ExtendedCosts;

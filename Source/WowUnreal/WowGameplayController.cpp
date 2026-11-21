@@ -855,6 +855,8 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 {
 	if (!ConnectionManager) return;
 
+	if (Entity.IsGameObject()) SyncSpellFocusVisual(static_cast<const FWowGameObjectEntity&>(Entity));
+
 	const uint64 LocalGuid = ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid;
 
 	// Track health changes for combat log and death detection
@@ -1034,6 +1036,7 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 		// Instead, smoothly lerp to the server position to avoid teleporting.
 		TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Entity.Guid);
 		if (ActorPtr && *ActorPtr) ApplyUnitScale(ActorPtr->Get(), Entity);
+		if (ActorPtr && *ActorPtr) UpdateWorldHandEquipment(Entity, ActorPtr->Get());
 		if (ActorPtr && *ActorPtr && Entity.Movement.Position != FVector::ZeroVector
             && !Entity.Movement.bHasActiveSpline)
 		{
@@ -1242,6 +1245,10 @@ void AWowGameplayController::Tick(float DeltaTime)
 void AWowGameplayController::PrepareCharacterSelect()
 {
     bIsAutoAttacking=false; AutoAttackTargetGuid=0; TargetGuid=0; bIsCasting=false;
+    GetWorldTimerManager().ClearTimer(LocalPlayerModelRetry);
+    TArray<uint64> EquippedGuids;
+    WorldHandEquipment.GetKeys(EquippedGuids);
+    for (uint64 Guid : EquippedGuids) ClearWorldHandEquipment(Guid);
     if(auto* PawnCharacter=Cast<AWowPlayerCharacter>(GetPawn())) if(PawnCharacter->AnimationController) PawnCharacter->AnimationController->StopSpellAnimation(true);
     for(auto& Pair:SpawnedEntityActors) if(IsValid(Pair.Value)) Pair.Value->Destroy();
     RemoveUnitNameLayer();
@@ -1826,6 +1833,12 @@ void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 		}
 	}
 
+	if (Entity.IsGameObject())
+	{
+		SyncSpellFocusVisual(static_cast<const FWowGameObjectEntity&>(Entity));
+		return;
+	}
+
 	// Only spawn models for units and players
 	if (!Entity.IsUnit() && !Entity.IsPlayer()) return;
 
@@ -1899,6 +1912,7 @@ void AWowGameplayController::OnEntityDeath(uint64 Guid)
 
 void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 {
+	ClearWorldHandEquipment(Guid);
     StopAuthoredCastEffects(Guid,0,0); LastVisualLaunches.Remove(Guid);
 	NpcGroundOffsets.Remove(Guid);
 	NpcReferenceFeet.Remove(Guid);
@@ -1993,6 +2007,7 @@ void AWowGameplayController::SpawnEntityModel(const FWowEntity& Entity)
 		// Tag actor with GUID for targeting
 		SpawnedActor->Tags.Add(FName(*FString::Printf(TEXT("%llu"), Entity.Guid)));
 		SpawnedEntityActors.Add(Entity.Guid, SpawnedActor);
+		UpdateWorldHandEquipment(Entity, SpawnedActor);
 
 		// Runtime M2 meshes have no physics asset. Size a query-only box to
 		// the rendered body in mesh space so scale and orientation follow it.
@@ -2028,6 +2043,60 @@ void AWowGameplayController::SpawnEntityModel(const FWowEntity& Entity)
 			Selection->RegisterComponent();
 		}
 	}
+}
+
+void AWowGameplayController::ClearWorldHandEquipment(uint64 Guid)
+{
+    FWorldHandEquipment Equipment;
+    if (!WorldHandEquipment.RemoveAndCopyValue(Guid, Equipment)) return;
+    for (const auto& Slot : Equipment.Slots)
+        if (USceneComponent* Component = Slot.Component.Get()) Component->DestroyComponent();
+}
+
+void AWowGameplayController::UpdateWorldHandEquipment(const FWowEntity& Entity, AActor* Actor, bool bLocalPlayer)
+{
+    if (!Entity.IsUnit() || !IsValid(Actor) || !CachedMpq || !CachedAssetCache || !ConnectionManager) return;
+
+    uint32 Entries[3];
+    for (uint8 Slot = 0; Slot < UE_ARRAY_COUNT(Entries); ++Slot)
+    {
+        Entries[Slot] = Entity.IsPlayer()
+            ? WowVisibleEquipment::GetEntry(Entity, PlayerField::EQUIPMENT_SLOT_MAINHAND + Slot)
+            : Entity.GetField(UnitField::VIRTUAL_ITEM_SLOT_ID + Slot);
+    }
+    if (!(Entries[0] || Entries[1] || Entries[2]))
+    {
+        ClearWorldHandEquipment(Entity.Guid);
+        return;
+    }
+
+    const auto* LocalPawn = bLocalPlayer ? Cast<AWowPlayerCharacter>(Actor) : nullptr;
+    auto* Mesh = LocalPawn ? LocalPawn->GetMesh() : Actor->FindComponentByClass<USkeletalMeshComponent>();
+    const auto* Animation = LocalPawn ? LocalPawn->AnimationController.Get() : FWowCharacterBuilder::GetAnimationController(Actor);
+    const auto Model = Animation ? Animation->GetRuntimeModel() : nullptr;
+    if (!Mesh || !Model) return;
+
+    if (const auto* Previous = WorldHandEquipment.Find(Entity.Guid); Previous && Previous->Mesh.Get() != Mesh)
+        ClearWorldHandEquipment(Entity.Guid);
+    auto& Equipment = WorldHandEquipment.FindOrAdd(Entity.Guid);
+    Equipment.Mesh = Mesh;
+
+    uint8 SheathState = static_cast<const FWowUnitEntity&>(Entity).GetSheathState();
+    // The local attack input starts melee before any server sheath update arrives.
+    if (bLocalPlayer && bIsAutoAttacking && SheathState == 0) SheathState = 1;
+
+    const auto& ItemDbc = FDbcStore::Get().ItemUi();
+    for (uint8 Slot = 0; Slot < UE_ARRAY_COUNT(Entries); ++Slot)
+    {
+        const auto* DbcItem = ItemDbc.ItemModel(Entries[Slot]);
+        const auto* ServerItem = Entity.IsPlayer() ? ConnectionManager->PacketHandler.ItemTemplates.Find(Entries[Slot]) : nullptr;
+        const uint32 DisplayId = ServerItem ? ServerItem->DisplayId : DbcItem ? DbcItem->DisplayId : 0;
+        const uint32 InventoryType = ServerItem ? ServerItem->InventoryType : DbcItem ? DbcItem->InventoryType : 0;
+        const auto Attachment = FWowEquipmentManager::GetWorldHandAttachment(
+            Slot, InventoryType, DbcItem ? DbcItem->Sheath : 0, SheathState);
+        FWowEquipmentManager::UpdateWorldHandSlot(CachedMpq, CachedAssetCache, Mesh, *Model,
+            Equipment.Slots[Slot], DisplayId, Attachment);
+    }
 }
 
 void AWowGameplayController::UpdateEntityFacing(const FWowEntity& Entity, AActor* Actor) const
@@ -2639,13 +2708,15 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
 		UE_LOG(LogWowGameplay, Warning, TEXT("Cannot setup local player model - missing world resources. Retrying later..."));
 
 		// Try again in 1 second - the world manager might not be ready yet
-		FTimerHandle RetryHandle;
-		GetWorldTimerManager().SetTimer(
-			RetryHandle,
-			[this, Entity]() { SetupLocalPlayerCharacterModel(Entity); },
-			1.0f,
-			false
-		);
+		if (!GetWorldTimerManager().IsTimerActive(LocalPlayerModelRetry))
+		{
+			GetWorldTimerManager().SetTimer(LocalPlayerModelRetry, FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				if (!ConnectionManager) return;
+				const auto& Entities = ConnectionManager->PacketHandler.EntityManager;
+				if (const auto* Local = Entities.Find(Entities.LocalPlayerGuid)) SetupLocalPlayerCharacterModel(*Local);
+			}), 1.0f, false);
+		}
 		return;
 	}
 
@@ -2727,6 +2798,7 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
 	bool bMetadataReady=true;
 	for (uint8 Slot=0; Slot<19; ++Slot)
 	{
+		if (Slot >= PlayerField::EQUIPMENT_SLOT_MAINHAND && Slot <= PlayerField::EQUIPMENT_SLOT_RANGED) continue;
 		const uint32 Entry=WowVisibleEquipment::GetEntry(Entity,Slot);
 		Appearance.Add(Entry);
 		if (!Entry) continue;
@@ -2742,10 +2814,14 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
         const auto* Guild=ConnectionManager->PacketHandler.Guilds.Find(Entity.GetField(PlayerField::GUILD_ID));
         if(Guild) {Emblem={Guild->Emblem[0],Guild->Emblem[1],Guild->Emblem[2],Guild->Emblem[3],Guild->Emblem[4]}; EmblemPtr=&Emblem; Appearance.Add(Emblem.Hash());}
     }
-	if (!bMetadataReady || (Appearance==LocalPlayerAppearance && PlayerChar->GetMesh()->GetSkeletalMeshAsset())) return;
-	PlayerChar->SetCharacterModelWithEquipment(World,CachedMpq,CachedAssetCache,
-		RaceId,Gender,SkinColor,Face,HairStyle,HairColor,FacialHair,&Equipment,EmblemPtr);
-	LocalPlayerAppearance=MoveTemp(Appearance);
+	if (bMetadataReady && (Appearance!=LocalPlayerAppearance || !PlayerChar->GetMesh()->GetSkeletalMeshAsset()))
+	{
+		ClearWorldHandEquipment(Entity.Guid);
+		PlayerChar->SetCharacterModelWithEquipment(World,CachedMpq,CachedAssetCache,
+			RaceId,Gender,SkinColor,Face,HairStyle,HairColor,FacialHair,&Equipment,EmblemPtr);
+		LocalPlayerAppearance=MoveTemp(Appearance);
+	}
+	UpdateWorldHandEquipment(Entity, PlayerChar, true);
 }
 
 void AWowGameplayController::UpdatePlayerAnimations()
@@ -2773,7 +2849,11 @@ void AWowGameplayController::UpdatePlayerAnimations()
 			// Spell torso tracks are independent of locomotion and its play rate.
 			const auto& Handler = ConnectionManager->PacketHandler;
 			const auto* Self = Handler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid);
-			if (Self) AnimController->SetCombatReadyAnimation(static_cast<EWowAnimId>(GetMeleeSequences(Handler,*Self).Ready));
+			if (Self)
+			{
+				UpdateWorldHandEquipment(*Self, PlayerChar, true);
+				AnimController->SetCombatReadyAnimation(static_cast<EWowAnimId>(GetMeleeSequences(Handler,*Self).Ready));
+			}
 			AnimController->UpdateLocalPlayerState(PlayerChar, PlayerChar->bIsWalking, Self && (Self->GetField(UnitField::FLAGS) & 0x00080000));
 		}
 	}

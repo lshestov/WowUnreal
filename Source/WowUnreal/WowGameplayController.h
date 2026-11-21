@@ -6,6 +6,7 @@
 #include "Math/InterpCurve.h"
 #include "Components/PointLightComponent.h"
 #include "WowAnimationController.h"
+#include "WowEquipmentManager.h"
 #include "WowGameplayController.generated.h"
 
 class UWowConnectionManager;
@@ -20,6 +21,7 @@ class FWowAssetCache;
 class SWowCombatLog;
 class SWowChatWindow;
 struct FWowEntity;
+struct FWowGameObjectEntity;
 struct FWowSpellLaunch;
 struct FWowPetActionBarState;
 class SWowActionBar;
@@ -310,9 +312,21 @@ private:
 
     // Entity model spawning
     void OnEntityCreated(const FWowEntity& Entity);
+    void SyncSpellFocusVisual(const FWowGameObjectEntity& Entity);
+    TMap<uint32, FString> GameObjectDisplayModels;
+    bool bReadGameObjectDisplayModels = false;
     void OnEntityDestroyed(uint64 Guid);
     void SpawnEntityModel(const FWowEntity& Entity);
     void SetupLocalPlayerCharacterModel(const FWowEntity& Entity);
+    void UpdateWorldHandEquipment(const FWowEntity& Entity, AActor* Actor, bool bLocalPlayer = false);
+    void ClearWorldHandEquipment(uint64 Guid);
+    struct FWorldHandEquipment
+    {
+        TWeakObjectPtr<USkeletalMeshComponent> Mesh;
+        FWowEquipmentManager::FWorldHandSlot Slots[3];
+    };
+    TMap<uint64, FWorldHandEquipment> WorldHandEquipment;
+    FTimerHandle LocalPlayerModelRetry;
     TArray<uint32> LocalPlayerAppearance;
     void CacheWorldResources();
 

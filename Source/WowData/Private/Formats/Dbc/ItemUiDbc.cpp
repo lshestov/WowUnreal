@@ -40,9 +40,14 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
     if(Read(TEXT("ItemClass.dbc"),20)) { Classes.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I) Classes.Add(Parser.GetUInt(I,0),Parser.GetString(I,3)); }
     if (Read(TEXT("Item.dbc"),8))
     {
+        ItemModels.Reset();
         WeaponSubclasses.Reset();
         for (uint32 I=0; I<Parser.GetRecordCount(); ++I)
-            if (Parser.GetUInt(I,1)==2) WeaponSubclasses.Add(Parser.GetUInt(I,0),Parser.GetUInt(I,2));
+        {
+            const uint32 Entry = Parser.GetUInt(I,0);
+            ItemModels.Add(Entry, {Parser.GetUInt(I,5), Parser.GetUInt(I,6), Parser.GetUInt(I,7)});
+            if (Parser.GetUInt(I,1)==2) WeaponSubclasses.Add(Entry,Parser.GetUInt(I,2));
+        }
     }
     if (Read(TEXT("ItemSubClass.dbc"),44))
     {
