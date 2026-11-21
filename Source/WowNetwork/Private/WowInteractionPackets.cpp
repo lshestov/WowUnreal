@@ -51,6 +51,8 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
         Option.Text=R.ReadCString(); Option.Confirmation=R.ReadCString(); Menu.Options.Add(MoveTemp(Option));
     }
     if (!R.CanRead(4) || !ReadQuests(R,R.ReadU32(),Menu.Quests)) return;
+    PendingBinderGuid=0;
+    bShowBinderConfirmation=false;
     GossipMenu=MoveTemp(Menu);
     if (const auto* Cached = NpcTextCache.Find(GossipMenu.TextId))
     {
@@ -71,6 +73,9 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
 void FWowPacketHandler::ResetGossipState()
 {
     GossipMenu = FWowGossipMenu();
+    PendingBinderGuid=0;
+    BindAreaId=0;
+    bShowBinderConfirmation=false;
     NpcTextCache.Reset();
 }
 
@@ -126,6 +131,16 @@ void FWowPacketHandler::HandleNpcTextUpdate(FPacketReader& R)
 
 void FWowPacketHandler::HandleGossipComplete(FPacketReader& R)
 {if(R.Remaining()) return; GossipMenu=FWowGossipMenu(); OnGossipClosed.Broadcast();}
+
+void FWowPacketHandler::HandleBinderConfirm(FPacketReader& R)
+{
+    if(R.Remaining()!=sizeof(uint64)) return;
+    const uint64 Guid=R.ReadU64();
+    if(!Guid) return;
+    PendingBinderGuid=Guid;
+    bShowBinderConfirmation=true;
+}
+
 void FWowPacketHandler::HandleQuestgiverQuestList(FPacketReader& R)
 {
     if (!R.CanRead(9)) return;

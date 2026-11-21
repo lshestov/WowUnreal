@@ -210,6 +210,9 @@ public:
     /** Quest log entries */
     TArray<FWowQuestLogEntry> QuestLog;
     FWowGossipMenu GossipMenu;
+    uint64 PendingBinderGuid=0;
+    uint32 BindAreaId=0;
+    bool bShowBinderConfirmation=false;
     void ResetGossipState();
     FWowQuestDetails QuestDetails;
     FWowLootState Loot;
@@ -693,6 +696,7 @@ private:
     void HandleExplorationExperience(FPacketReader& R);
     void HandleEnvironmentalDamageLog(FPacketReader& R);
     void HandleBindPointUpdate(FPacketReader& R);
+    void HandleBinderConfirm(FPacketReader& R);
     void HandlePlayedTime(FPacketReader& R);
 
     // ── World state handlers ────────────────────────────────────────────────

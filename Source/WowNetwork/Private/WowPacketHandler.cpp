@@ -175,6 +175,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_EXPLORATION_EXPERIENCE,  &FWowPacketHandler::HandleExplorationExperience);
     Handlers.Add(WowOpcode::SMSG_ENVIRONMENTAL_DAMAGE_LOG, &FWowPacketHandler::HandleEnvironmentalDamageLog);
     Handlers.Add(WowOpcode::SMSG_BINDPOINTUPDATE,         &FWowPacketHandler::HandleBindPointUpdate);
+    Handlers.Add(WowOpcode::SMSG_BINDER_CONFIRM,          &FWowPacketHandler::HandleBinderConfirm);
     Handlers.Add(WowOpcode::SMSG_PLAYED_TIME,             &FWowPacketHandler::HandlePlayedTime);
 
     // ── World state handlers ────────────────────────────────────────────────
@@ -1338,6 +1339,11 @@ void FWowPacketHandler::HandleListInventory(FPacketReader& R)
 
     UE_LOG(LogWowPacket, Log, TEXT("LIST_INVENTORY: vendor=%llu items=%d"), VendorGuid, ItemCount);
     Merchant.Guid=VendorGuid; Merchant.Items=MoveTemp(Items); Merchant.Open=true; ++Merchant.Revision;
+    if(GossipMenu.Guid==VendorGuid)
+    {
+        GossipMenu=FWowGossipMenu();
+        OnGossipClosed.Broadcast();
+    }
     OnVendorOpened.Broadcast(VendorGuid, Merchant.Items);
 }
 
@@ -2291,6 +2297,7 @@ void FWowPacketHandler::HandleBindPointUpdate(FPacketReader& R)
     UE_LOG(LogWowPacket, Log, TEXT("BINDPOINTUPDATE: Map %u, Area %u, Position (%.2f, %.2f, %.2f)"),
            MapId, AreaId, X, Y, Z);
 
+    BindAreaId=AreaId;
     OnBindPointUpdate.Broadcast(X, Y, Z, MapId, AreaId);
 }
 

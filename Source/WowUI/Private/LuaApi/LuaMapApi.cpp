@@ -4,6 +4,9 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "WowMapUi.h"
 #include "WowMinimapUi.h"
+#include "Coord/WowCoordinate.h"
+#include "GameFramework/Actor.h"
+#include "WowOpcodes.h"
 
 uint32 WowLuaApi::ResolveAreaId(const FWowLuaContext* C)
 {
@@ -30,6 +33,29 @@ const FAreaTableDbcEntry* Zone(const FAreaTableDbcEntry* A)
 }
 void Register(lua_State* L,const char* Name,lua_CFunction Function) {lua_pushcfunction(L,Function); lua_setglobal(L,Name);}
 int ZoneText(lua_State* L) {const auto* A=Zone(Area(L)); lua_pushstring(L,A?TCHAR_TO_UTF8(*A->Name):""); return 1;}
+FString HomeInnText(lua_State* L)
+{
+    lua_getglobal(L,"HOME_INN");
+    const char* Text=lua_tostring(L,-1);
+    const FString Result=Text ? UTF8_TO_TCHAR(Text) : TEXT("");
+    lua_pop(L,1);
+    return Result;
+}
+bool BinderInRange(const FWowLuaContext* C,uint64 BinderGuid)
+{
+    if(!BinderGuid || !C || !C->EntityManager) return false;
+    const auto* Player=C->EntityManager->GetLocalPlayer();
+    const auto* Binder=C->EntityManager->Find(BinderGuid);
+    if(!Player || !Binder || !Binder->IsUnit() || Binder->IsPlayer()) return false;
+    const auto Position=[C](const FWowEntity& Unit)
+    {
+        if(C->ResolveActor)
+            if(const auto* Actor=C->ResolveActor(Unit.Guid)) return FWowCoordinate::UEToWow(Actor->GetActorLocation());
+        return Unit.Movement.Position;
+    };
+    const float Range=4.f+FMath::Max(0.f,Binder->GetFieldFloat(UnitField::COMBATREACH));
+    return FVector::DistSquared(Position(*Player),Position(*Binder))<=FMath::Square(Range);
+}
 TPair<FString,FString> Names(lua_State* L)
 {
     const auto* A=Area(L); const auto* Z=Zone(A); TPair<FString,FString> Result(Z?Z->Name:FString(),A && Z && A->ID!=Z->ID?A->Name:FString());
@@ -48,6 +74,43 @@ void WowLuaApi::RegisterMapApi(lua_State* L)
     Register(L,"GetZoneText",[](lua_State* S)->int {const auto N=Names(S); lua_pushstring(S,TCHAR_TO_UTF8(*N.Key)); return 1;});
     Register(L,"GetSubZoneText",[](lua_State* S)->int {const auto N=Names(S); lua_pushstring(S,TCHAR_TO_UTF8(*N.Value)); return 1;});
     Register(L,"GetMinimapZoneText",[](lua_State* S)->int {const auto N=Names(S); lua_pushstring(S,TCHAR_TO_UTF8(*(N.Value.IsEmpty()?N.Key:N.Value))); return 1;});
+    Register(L,"GetBindLocation",[](lua_State* S)->int {
+        const auto* C=GetContext(S);
+        const auto* A=C && C->ConnectionManager ? FDbcStore::Get().AreaTable().GetById(C->ConnectionManager->PacketHandler.BindAreaId) : nullptr;
+        const FString Text=A ? A->Name : HomeInnText(S);
+        lua_pushstring(S,TCHAR_TO_UTF8(*Text));
+        return 1;
+    });
+    Register(L,"CheckBinderDist",[](lua_State* S)->int {
+        auto* C=GetContext(S);
+        if(C && C->ConnectionManager)
+        {
+            auto& H=C->ConnectionManager->PacketHandler;
+            if(BinderInRange(C,H.PendingBinderGuid))
+            {
+                lua_pushinteger(S,1);
+                return 1;
+            }
+            H.PendingBinderGuid=0;
+        }
+        lua_pushnil(S);
+        return 1;
+    });
+    Register(L,"ConfirmBinder",[](lua_State* S)->int {
+        auto* C=GetContext(S);
+        if(!C || !C->ConnectionManager) return 0;
+        auto& H=C->ConnectionManager->PacketHandler;
+        const uint64 Guid=H.PendingBinderGuid;
+        H.PendingBinderGuid=0;
+        H.bShowBinderConfirmation=false;
+        if(BinderInRange(C,Guid))
+        {
+            TArray<uint8> Data;
+            Data.Append(reinterpret_cast<const uint8*>(&Guid),sizeof(Guid));
+            C->ConnectionManager->SendRawPacket(WowOpcode::CMSG_BINDER_ACTIVATE,Data);
+        }
+        return 0;
+    });
     Register(L,"GetZonePVPInfo",[](lua_State* S)->int {
         const auto* A=Area(S); const auto* Z=Zone(A); if(!A || !Z) return 0;
         const char* Type=A->Flags&0x800?"sanctuary":A->Flags&0x80?"arena":A->Flags&0x1000000?"combat":nullptr;
@@ -68,7 +131,17 @@ void WowLuaApi::UpdateMapState(lua_State* L)
     auto* C=GetContext(L); if(!C || !C->ConnectionManager || C->ConnectionManager->GetState()!=EWowSessionState::WorldInGame || !C->EventSystem) return;
     C->ConnectionManager->RequestQuestPois();
     C->ConnectionManager->UpdateCorpseMarkers();
-    const auto& H=C->ConnectionManager->PacketHandler; auto& V=WowMapUi::View(C);
+    auto& H=C->ConnectionManager->PacketHandler; auto& V=WowMapUi::View(C);
+    if(H.bShowBinderConfirmation)
+    {
+        H.bShowBinderConfirmation=false;
+        if(BinderInRange(C,H.PendingBinderGuid))
+        {
+            const auto* Subzone=Area(L);
+            C->EventSystem->FireEvent(TEXT("CONFIRM_BINDER"),{Subzone ? Subzone->Name : HomeInnText(L)});
+        }
+        else H.PendingBinderGuid=0;
+    }
     const auto* Player=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr;
     uint32 Explored=0,Quests=0,ObjectiveNames=0;
     if(Player) {for(int32 I=0;I<128;++I) Explored=HashCombineFast(Explored,Player->GetField(PlayerField::BASE+0x037D+I)); for(int32 I=0;I<125;++I) Quests=HashCombineFast(Quests,Player->GetField(PlayerField::BASE+0x000A+I));}
