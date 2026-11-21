@@ -2273,19 +2273,20 @@ void FWowPacketHandler::HandleExplorationExperience(FPacketReader& R)
     // SMSG_EXPLORATION_EXPERIENCE
     // uint32 AreaId, uint32 XPAmount
 
-    if (!R.CanRead(8)) // 4 + 4
+    if (R.Remaining() != 8)
     {
-        UE_LOG(LogWowPacket, Warning, TEXT("EXPLORATION_EXPERIENCE: packet too short"));
+        UE_LOG(LogWowPacket, Warning, TEXT("EXPLORATION_EXPERIENCE: invalid packet length"));
         return;
     }
 
-    uint32 AreaId = R.ReadU32();
-    uint32 XPAmount = R.ReadU32();
+    const uint32 AreaId = R.ReadU32();
+    const uint32 XPAmount = R.ReadU32();
 
     UE_LOG(LogWowPacket, Log, TEXT("EXPLORATION_EXPERIENCE: +%u XP for exploring area %u"), XPAmount, AreaId);
 
     // Broadcast as XP gain (type 1 = non-kill)
     OnXPGain.Broadcast(XPAmount, 1);
+    OnExplorationExperience.Broadcast(AreaId, XPAmount);
 }
 
 void FWowPacketHandler::HandleEnvironmentalDamageLog(FPacketReader& R)

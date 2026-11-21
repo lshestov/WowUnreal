@@ -39,6 +39,7 @@ public:
     void FireEventStringNumber(const FString& EventName,const FString& Text,double Number);
 	void FireChatMessage(uint8 Type, uint32 Language, uint64 SenderGuid,
 		const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement=0);
+	void FireExplorationExperience(const FString& AreaName, uint32 Experience, bool bExperienceEnabled);
 
 	/** Compile a script handler for a frame and store the Lua function reference */
 	void SetFrameScript(int64 Handle, const FString& ScriptName, const FString& Code);

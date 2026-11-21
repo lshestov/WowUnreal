@@ -3,6 +3,8 @@
 #include "WowFrameXmlParser.h"
 #include "WowEventSystem.h"
 #include "WowLuaVM.h"
+#include "WowOpcodes.h"
+#include "WowPacketHandler.h"
 #include "WowTextBlock.h"
 #include "../LuaApi/LuaApiRegistry.h"
 #include "Components/CanvasPanel.h"
@@ -10,6 +12,74 @@
 #include "Components/CanvasPanelSlot.h"
 #include "UObject/StrongObjectPtr.h"
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudExplorationNotifications, "WowUnreal.Hud.ExplorationNotifications", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudExplorationNotifications::RunTest(const FString&)
+{
+    FWowLuaVM Lua;
+    Lua.Initialize();
+    FWowFrameManager Frames;
+    FWowEventSystem Events;
+    FWowLuaContext Context;
+    TStrongObjectPtr<UCanvasPanel> Canvas(NewObject<UCanvasPanel>());
+    Context.FrameManager = &Frames;
+    Context.EventSystem = &Events;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    Events.SetLuaVM(&Lua);
+    Events.SetFrameManager(&Frames);
+    Frames.SetEventSystem(&Events);
+    Frames.Initialize(Canvas.Get());
+    Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+    TestTrue(TEXT("Frame listeners capture discovery, XP and attack events"), Lua.ExecuteString(TEXT(R"lua(
+        ERR_ZONE_EXPLORED = 'Discovered: %s'
+        ERR_ZONE_EXPLORED_XP = 'Discovered %s: %d experience gained'
+        discoveries, experience, attacks = {}, {}, 0
+        local frame = CreateFrame('Frame', nil, UIParent)
+        frame:RegisterEvent('UI_INFO_MESSAGE')
+        frame:RegisterEvent('CHAT_MSG_SYSTEM')
+        frame:RegisterEvent('ZONE_UNDER_ATTACK')
+        frame:SetScript('OnEvent', function(_, event, message)
+            if event == 'UI_INFO_MESSAGE' then table.insert(discoveries, message) end
+            if event == 'CHAT_MSG_SYSTEM' then table.insert(experience, message) end
+            if event == 'ZONE_UNDER_ATTACK' then attacks = attacks + 1 end
+        end)
+    )lua")));
+
+    FWowPacketHandler Handler;
+    bool bExperienceEnabled = true;
+    int32 Notifications = 0;
+    Handler.OnExplorationExperience.AddLambda([&](uint32 AreaId, uint32 Experience)
+    {
+        ++Notifications;
+        Events.FireExplorationExperience(AreaId == 107 ? TEXT("Saldean's Farm") : TEXT(""), Experience, bExperienceEnabled);
+    });
+
+    const uint16 Opcode = WowOpcode::SMSG_EXPLORATION_EXPERIENCE;
+    TestTrue(TEXT("Exploration has no untyped opcode event"), FWowEventSystem::OpcodeToEvent(Opcode).IsEmpty());
+    Handler.HandlePacket(Opcode, {107, 0, 0, 0, 100, 0, 0, 0});
+    TestTrue(TEXT("Discovery appears in the HUD and earned XP appears once in system chat"), Lua.ExecuteString(TEXT(
+        "assert(#discoveries == 1 and discoveries[1] == \"Discovered: Saldean's Farm\"); "
+        "assert(#experience == 1 and experience[1] == \"Discovered Saldean's Farm: 100 experience gained\"); assert(attacks == 0)")));
+
+    Handler.HandlePacket(Opcode, {107, 0, 0, 0, 0, 0, 0, 0});
+    bExperienceEnabled = false;
+    Handler.HandlePacket(Opcode, {107, 0, 0, 0, 100, 0, 0, 0});
+    TestTrue(TEXT("Zero and disabled XP still announce the discovery without adding a chat reward"), Lua.ExecuteString(TEXT(
+        "assert(#discoveries == 3 and discoveries[2] == discoveries[1] and discoveries[3] == discoveries[1]); assert(#experience == 1 and attacks == 0)")));
+
+    bExperienceEnabled = true;
+    Handler.HandlePacket(Opcode, {255, 255, 0, 0, 100, 0, 0, 0});
+    AddExpectedError(TEXT("EXPLORATION_EXPERIENCE: invalid packet length"), EAutomationExpectedErrorFlags::Contains, 2);
+    Handler.HandlePacket(Opcode, {107, 0, 0, 0, 100, 0, 0});
+    Handler.HandlePacket(Opcode, {107, 0, 0, 0, 100, 0, 0, 0, 0});
+    TestEqual(TEXT("Malformed packets publish no exploration notification"), Notifications, 4);
+    TestTrue(TEXT("An unknown area and malformed packets produce no UI messages"), Lua.ExecuteString(TEXT(
+        "assert(#discoveries == 3 and #experience == 1 and attacks == 0)")));
+
+    WowLuaApi::ClearContext(Lua.GetState());
+    Lua.Shutdown();
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudTimedMessages,"WowUnreal.Hud.TimedMessages",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudTimedMessages::RunTest(const FString&)
 {

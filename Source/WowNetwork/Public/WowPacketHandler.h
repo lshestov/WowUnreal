@@ -87,6 +87,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnUnitPowerUpdate, uint64 /*EntityGuid*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnEmote, uint64 /*EntityGuid*/, uint32 /*EmoteId*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLevelUp, uint32 /*NewLevel*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnXPGain, uint32 /*Amount*/, uint8 /*Type*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnExplorationExperience, uint32 /*AreaId*/, uint32 /*Experience*/);
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnBindPointUpdate, float /*X*/, float /*Y*/, float /*Z*/, uint32 /*MapId*/, uint32 /*AreaId*/);
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnWeatherUpdate, uint32 /*WeatherType*/, float /*Grade*/, uint8 /*Sound*/);
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnWorldStatesInit, uint32 /*MapId*/, uint32 /*AreaId*/, uint32 /*SubAreaId*/);
@@ -490,6 +491,7 @@ public:
     FOnEmote OnEmote;
     FOnLevelUp OnLevelUp;
     FOnXPGain OnXPGain;
+    FOnExplorationExperience OnExplorationExperience;
     FOnBindPointUpdate OnBindPointUpdate;
     FOnWeatherUpdate OnWeatherUpdate;
     FOnWorldStatesInit OnWorldStatesInit;

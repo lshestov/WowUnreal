@@ -423,6 +423,17 @@ void AWowGameplayController::BindEntityEvents()
 	ConnectionManager->PacketHandler.OnCreatureNameReceived.AddUObject(
 		this, &AWowGameplayController::OnCreatureNameReceived);
 
+	ConnectionManager->PacketHandler.OnExplorationExperience.AddWeakLambda(this, [this](uint32 AreaId, uint32 Experience)
+	{
+		auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+		const auto* Area = FDbcStore::Get().AreaTable().GetById(AreaId);
+		if (!Events || !Area) return;
+
+		const auto* Player = ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
+		constexpr uint32 NoExperienceGainFlag = 0x02000000;
+		Events->FireExplorationExperience(Area->Name, Experience, Player && !(Player->GetPlayerFlags() & NoExperienceGainFlag));
+	});
+
 	// Listen for action button updates to refresh action bar
 	ConnectionManager->PacketHandler.OnOpcodeReceived.AddLambda([this](uint16 Opcode)
 	{

@@ -212,6 +212,27 @@ void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 Sender
 		FString::Printf(TEXT("0x%016llX"),SenderGuid)});
 }
 
+void FWowEventSystem::FireExplorationExperience(const FString& AreaName, uint32 Experience, bool bExperienceEnabled)
+{
+	if (AreaName.IsEmpty()) return;
+
+	const FString DiscoveryKey = TEXT("ERR_ZONE_EXPLORED");
+	const FString DiscoveryFormat = ResolveText(DiscoveryKey);
+	if (DiscoveryFormat != DiscoveryKey)
+		FireEvent(TEXT("UI_INFO_MESSAGE"), {DiscoveryFormat.Replace(TEXT("%s"), *AreaName, ESearchCase::CaseSensitive)});
+
+	if (Experience == 0 || !bExperienceEnabled) return;
+
+	const FString ExperienceKey = TEXT("ERR_ZONE_EXPLORED_XP");
+	const FString ExperienceFormat = ResolveText(ExperienceKey);
+	if (ExperienceFormat != ExperienceKey)
+	{
+		const FString Message = ExperienceFormat.Replace(TEXT("%d"), *LexToString(Experience), ESearchCase::CaseSensitive)
+			.Replace(TEXT("%s"), *AreaName, ESearchCase::CaseSensitive);
+		FireChatMessage(0, 0, 0, FString(), Message, FString());
+	}
+}
+
 void FWowEventSystem::FireEvent(const FString& EventName,const TArray<FString>& Args)
 {
 #if HAS_LUA
@@ -1851,7 +1872,7 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
 	// Player progression
 	case 0x01D0: return TEXT("COMBAT_XP_GAIN");                  // SMSG_LOG_XPGAIN
 	case 0x01D4: return TEXT("PLAYER_LEVEL_UP");                 // SMSG_LEVELUP_INFO
-	case 0x01F8: return TEXT("ZONE_UNDER_ATTACK");               // SMSG_EXPLORATION_EXPERIENCE
+	case 0x01F8: return FString(); // The exploration delegate supplies the area and XP.
 
 	// Weather/Environment
 	case 0x02F4: return TEXT("WEATHER_CHANGED");                 // SMSG_WEATHER
