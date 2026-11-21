@@ -11,6 +11,19 @@ struct FWowXmlDirective;
 class FWowFontManager;
 struct lua_State;
 
+struct FWowChatRecord
+{
+    uint32 LineId = 0;
+    uint64 SenderGuid = 0;
+    uint32 SenderContext = 0;
+    uint32 ChannelId = 0;
+    uint8 Type = 0;
+    FString SenderName;
+    FString Message;
+    FString Description;
+    double ReceivedAt = 0;
+};
+
 /**
  * Maps SMSG opcodes to WoW event names and dispatches events to registered frames.
  */
@@ -39,7 +52,9 @@ public:
     void FireEventStringNumber(const FString& EventName,const FString& Text,double Number);
 	void FireChatMessage(uint8 Type, uint32 Language, uint64 SenderGuid,
 		const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement=0,
-		const FString& Flags = FString());
+		const FString& Flags = FString(), uint32 SenderContext = 0);
+    const FWowChatRecord* FindChatRecord(uint32 LineId, const FString& Name, const FString& Text) const;
+    void RestoreChatHistory(FWowEventSystem& Previous);
 	void FireExplorationExperience(const FString& AreaName, uint32 Experience, bool bExperienceEnabled);
 
 	/** Compile a script handler for a frame and store the Lua function reference */
@@ -99,6 +114,10 @@ public:
 	static FString OpcodeToEvent(uint16 Opcode);
 
 private:
+    uint32 NextChatLineId = 0;
+    TArray<FWowChatRecord> ChatRecords;
+    uint32 RecordChat(uint8 Type, uint64 SenderGuid, uint32 SenderContext, uint32 ChannelId,
+        const FString& SenderName, const FString& Message, const FString& Channel, uint64 LocalGuid);
 	FWowLuaVM* LuaVM = nullptr;
 	FWowFrameManager* FrameManager = nullptr;
     int32 AnimationFactoryRef=-2,AnimationTickRef=-2;

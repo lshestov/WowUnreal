@@ -43,6 +43,8 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_COMPRESSED_UPDATE_OBJECT, &FWowPacketHandler::HandleCompressedUpdateObject);
     Handlers.Add(WowOpcode::SMSG_DESTROY_OBJECT,           &FWowPacketHandler::HandleDestroyObject);
     Handlers.Add(WowOpcode::SMSG_MESSAGECHAT,              &FWowPacketHandler::HandleMessageChat);
+    Handlers.Add(WowOpcode::SMSG_FEATURE_SYSTEM_STATUS,    &FWowPacketHandler::HandleFeatureSystemStatus);
+    Handlers.Add(WowOpcode::SMSG_COMPLAIN_RESULT,          &FWowPacketHandler::HandleChatComplaintResult);
     Handlers.Add(WowOpcode::SMSG_MOTD,                     &FWowPacketHandler::HandleServerMotd);
     Handlers.Add(WowOpcode::SMSG_START_MIRROR_TIMER,       &FWowPacketHandler::HandleStartMirrorTimer);
     Handlers.Add(WowOpcode::SMSG_PAUSE_MIRROR_TIMER,       &FWowPacketHandler::HandlePauseMirrorTimer);
@@ -253,7 +255,7 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
         else if(Opcode==0x0219) Text=TEXT("You can only whisper to members of your faction.");
         else if(Opcode==0x01CB) Text=R.ReadCString();
         else Text=TEXT("The server has restricted this chat message.");
-        OnChatMessage.Broadcast(0,0,0,TEXT(""),Text,TEXT(""),0);
+        OnChatMessage.Broadcast(0,0,0,TEXT(""),Text,TEXT(""),0,0);
     }
     else if(Opcode==0x0122)
     {
@@ -876,7 +878,7 @@ void FWowPacketHandler::ParseMessageChat(FPacketReader& R,bool Gm)
     uint8 Type = R.ReadU8();
     uint32 Language = R.ReadU32();
     uint64 SenderGuid = R.ReadU64();
-    R.ReadU32(); // flags
+    const uint32 SenderContext = R.ReadU32();
 
     FString SenderName;
     const bool Monster=(Type>=12 && Type<=16) || Type==41 || Type==42 || Type==47;
@@ -907,6 +909,15 @@ void FWowPacketHandler::ParseMessageChat(FPacketReader& R,bool Gm)
     uint32 Achievement=0;
     if(Type==48 || Type==49) {if(R.Remaining()!=4) return; Achievement=R.ReadU32(); if(!Achievement) return;}
 
+    if (Monster)
+    {
+        if (IsChatComplaintIgnored(TargetGuid)) return;
+    }
+    else if (Foreign || (!Battleground && !Achievement && Type != 9 && Type != 25 && Type != 46 && !(ChatTag & 0x4)))
+    {
+        if (IsChatComplaintIgnored(SenderGuid)) return;
+    }
+
     // Get sender name from cache
     if (SenderName.IsEmpty() && SenderGuid != 0)
     {
@@ -923,7 +934,7 @@ void FWowPacketHandler::ParseMessageChat(FPacketReader& R,bool Gm)
 
     UE_LOG(LogWowPacket, Log, TEXT("CHAT type=%d lang=%d sender=%s channel=%s: %s"),
            Type, Language, *SenderName, *Channel, *Message);
-    OnChatMessage.Broadcast(Type, Language, SenderGuid, SenderName, Message, Channel, Achievement);
+    OnChatMessage.Broadcast(Type, Language, SenderGuid, SenderName, Message, Channel, Achievement, SenderContext);
 }
 
 void FWowPacketHandler::HandleServerMotd(FPacketReader& R)
@@ -2373,7 +2384,7 @@ void FWowPacketHandler::HandleTextEmote(FPacketReader& R)
         }
 
         // Broadcast as a special chat message (emote type)
-        OnChatMessage.Broadcast(0, 0, SenderGuid, SenderName, EmoteText, TEXT(""),0);
+        OnChatMessage.Broadcast(0, 0, SenderGuid, SenderName, EmoteText, TEXT(""),0,0);
     }
 
     // Also trigger the animation if we have the EmoteNum

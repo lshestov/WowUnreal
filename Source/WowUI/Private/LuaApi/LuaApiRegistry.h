@@ -37,6 +37,7 @@ struct FWowGuildEmblem;
 /** Context passed to Lua API functions so they can access game state */
 struct FWowLuaContext
 {
+    TSharedPtr<struct FWowChatWindows> ChatWindows;
     FWowEntityManager* EntityManager = nullptr;
     UWowConnectionManager* ConnectionManager = nullptr;
     FWowEventSystem* EventSystem = nullptr;

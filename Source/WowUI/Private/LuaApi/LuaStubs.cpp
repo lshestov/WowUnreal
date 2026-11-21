@@ -3376,16 +3376,28 @@ struct FChatWindowOptions
     int32 Dock = 0;
     float Width = 430, Height = 120, OffsetX = 0, OffsetY = 0;
     FString Point;
+    TArray<FString> Groups;
 };
-static TMap<int32,FChatWindowOptions> ChatWindowOptions;
+struct FWowChatWindows
+{
+    TMap<int32,FChatWindowOptions> Options;
+};
 static FChatWindowOptions& ChatOptions(lua_State* State)
 {
     const int32 Id=luaL_optinteger(State,1,1);
+    auto* Context = WowLuaApi::GetContext(State);
+    if (!Context) luaL_error(State, "chat window context unavailable");
+    if (!Context->ChatWindows) Context->ChatWindows = MakeShared<FWowChatWindows>();
+    auto& ChatWindowOptions = Context->ChatWindows->Options;
     auto* Existing=ChatWindowOptions.Find(Id);
     if (!Existing)
     {
         FChatWindowOptions Options; Options.Name=Id==2?TEXT("Combat Log"):TEXT("General");
         Options.Shown=Id==1; Options.Dock=Id>=1 && Id<=2?Id:0;
+        if (Id == 1)
+            Options.Groups = {TEXT("SYSTEM"), TEXT("SAY"), TEXT("EMOTE"), TEXT("YELL"), TEXT("WHISPER"), TEXT("PARTY"),
+                TEXT("RAID"), TEXT("GUILD"), TEXT("OFFICER"), TEXT("LOOT"), TEXT("MONEY"), TEXT("SKILL"),
+                TEXT("OPENING"), TEXT("TRADESKILLS"), TEXT("ACHIEVEMENT"), TEXT("GUILD_ACHIEVEMENT")};
         return ChatWindowOptions.Add(Id,MoveTemp(Options));
     }
     return *Existing;
@@ -3393,6 +3405,26 @@ static FChatWindowOptions& ChatOptions(lua_State* State)
 static bool ChatOptionBool(lua_State* State,int32 Index)
 {
     return lua_isnumber(State,Index)?lua_tonumber(State,Index)!=0:lua_toboolean(State,Index)!=0;
+}
+
+static int SetChatWindowGroup(lua_State* L, bool bEnabled)
+{
+    const int32 Window = luaL_checkinteger(L, 1);
+    const char* Name = luaL_checkstring(L, 2);
+    if (Window < 1 || Window > 10) return 0;
+    const FString Group = FString(UTF8_TO_TCHAR(Name)).ToUpper();
+    lua_getglobal(L, "ChatTypeGroup");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return 0; }
+    lua_getfield(L, -1, TCHAR_TO_UTF8(*Group));
+    const bool bKnownGroup = lua_istable(L, -1);
+    lua_pop(L, 2);
+    if (bKnownGroup)
+    {
+        auto& Groups = ChatOptions(L).Groups;
+        if (bEnabled) Groups.AddUnique(Group);
+        else Groups.Remove(Group);
+    }
+    return 0;
 }
 
 static FString NormalizeCVarName(const FString& Name)
@@ -5707,12 +5739,16 @@ lua_pushboolean(L2, PLATFORM_MAC);
     });
 
     // ── Final batch: remaining missing functions from error log ──
-    lua_register(L, "GetChatWindowMessages", ([](lua_State* State) -> int {
-        if (luaL_optinteger(State,1,1)!=1) return 0;
-        const char* Groups[]={"SYSTEM","SAY","EMOTE","YELL","WHISPER","PARTY","RAID","GUILD","OFFICER","LOOT","MONEY","SKILL","OPENING","TRADESKILLS","ACHIEVEMENT","GUILD_ACHIEVEMENT"};
-        for (const auto* Group:Groups) lua_pushstring(State,Group);
-        return UE_ARRAY_COUNT(Groups);
-    }));
+    lua_register(L, "GetChatWindowMessages", [](lua_State* State) -> int {
+        const int32 Window = luaL_checkinteger(State, 1);
+        if (Window < 1 || Window > 10) return 0;
+        const auto& Groups = ChatOptions(State).Groups;
+        luaL_checkstack(State, Groups.Num(), "chat message groups");
+        for (const auto& Group : Groups) lua_pushstring(State, TCHAR_TO_UTF8(*Group));
+        return Groups.Num();
+    });
+    lua_register(L, "AddChatWindowMessages", [](lua_State* State) -> int { return SetChatWindowGroup(State, true); });
+    lua_register(L, "RemoveChatWindowMessages", [](lua_State* State) -> int { return SetChatWindowGroup(State, false); });
     lua_register(L, "GetChatWindowChannels", [](lua_State*) -> int { return 0; });
     lua_register(L, "FauxScrollFrame_GetOffset", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
     lua_register(L, "FauxScrollFrame_OnVerticalScroll", [](lua_State* L2) -> int { return 0; });
@@ -6561,13 +6597,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
             }
         }
         lua_pushnil(L2);
-        return 1;
-    });
-    lua_register(L, "GetChatTypeIndex", [](lua_State* L2) -> int {
-        // GetChatTypeIndex(chatType) -> index
-        const char* chatType = luaL_optstring(L2, 1, "");
-        // Return a valid index for common chat types
-        lua_pushnumber(L2, 1);
         return 1;
     });
     lua_register(L, "GetNumEquipmentSets", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });

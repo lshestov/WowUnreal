@@ -57,7 +57,7 @@ struct FWowRealmClock
         return FMath::Fmod(MinuteOfDay + FMath::Max(0., RealSeconds - ReceivedAt) * MinutesPerSecond, 1440.);
     }
 };
-DECLARE_MULTICAST_DELEGATE_SevenParams(FOnChatMessage, uint8 /*Type*/, uint32 /*Language*/, uint64 /*SenderGuid*/, const FString& /*SenderName*/, const FString& /*Message*/, const FString& /*Channel*/, uint32 /*Achievement*/);
+DECLARE_MULTICAST_DELEGATE_EightParams(FOnChatMessage, uint8 /*Type*/, uint32 /*Language*/, uint64 /*SenderGuid*/, const FString& /*SenderName*/, const FString& /*Message*/, const FString& /*Channel*/, uint32 /*Achievement*/, uint32 /*SenderContext*/);
 DECLARE_MULTICAST_DELEGATE_FourParams(FOnSpellStart, uint64 /*CasterGuid*/, uint32 /*SpellId*/, uint32 /*CastFlags*/, int32 /*CastTime*/);
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnSpellGo, uint64 /*CasterGuid*/, uint32 /*SpellId*/, uint32 /*CastFlags*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnSpellLaunch,const FWowSpellLaunch&);
@@ -452,6 +452,11 @@ public:
     TOptional<FWowRealmClock> RealmClock;
     void ResetRealmClock();
     FOnChatMessage OnChatMessage;
+    FSimpleMulticastDelegate OnChatComplaintAcknowledged;
+    uint8 ChatComplaintMode = 0; // Disabled, enabled, or enabled with automatic ignore.
+    bool HasComplainedAboutChatSender(uint64 SenderGuid) const { return ComplainedChatSenders.Contains(SenderGuid); }
+    bool IsChatComplaintIgnored(uint64 SenderGuid) const { return ChatComplaintMode == 2 && HasComplainedAboutChatSender(SenderGuid); }
+    void ResetChatComplaintState();
     FSimpleMulticastDelegate OnServerMotdReceived;
     const TOptional<FString>& GetServerMotd() const { return ServerMotd; }
     TOptional<TArray<FString>> TakePendingServerMotd();
@@ -660,6 +665,12 @@ private:
     uint64 LastLocalMovementGuid = 0;
     FWowMovementInfo LastLocalMovement;
     void HandleMessageChat(FPacketReader& R);
+    void HandleFeatureSystemStatus(FPacketReader& R);
+    void HandleChatComplaintResult(FPacketReader& R);
+    friend class UWowConnectionManager;
+    friend class FWowChatComplaintPacketsTest;
+    TArray<uint64> ComplainedChatSenders;
+    void RememberChatComplaint(uint64 SenderGuid);
     void HandleServerMotd(FPacketReader& R);
     void HandleGmMessageChat(FPacketReader& R);
     void ParseMessageChat(FPacketReader& R,bool Gm);

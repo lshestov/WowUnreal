@@ -32,6 +32,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowFrame, Log, All);
 
 namespace
 {
+constexpr int32 DrawLayerStride = 100;
+
 FString BuildParentFrameAliasName(const FString& ParentName, const FString& ChildName)
 {
 	if (!ParentName.EndsWith(TEXT("Frame")) || ChildName.StartsWith(ParentName) || ParentName.Len() <= 5)
@@ -893,7 +895,7 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 
 	for (const FWowLayer& Layer : Def.Layers)
 	{
-		int32 ZOrder = static_cast<int32>(Layer.Level) * 100;
+		int32 ZOrder = static_cast<int32>(Layer.Level) * DrawLayerStride;
 
 		// Create UImage widgets for textures
 		for (const FWowTextureElement& SourceTexture : Layer.Textures)
@@ -2028,14 +2030,69 @@ void FWowFrameManager::TickCooldowns()
 	}
 }
 
-void FWowFrameManager::AddMessage(int64 Handle,const FString& Text,FLinearColor Color,int32 Id)
+void FWowFrameManager::AddMessage(int64 Handle, const FString& Text, FLinearColor Color, int32 Id,
+	bool bBackfill, int32 AccessId, int32 ExtraData)
 {
-	if(Text.IsEmpty() || !Frames.Contains(Handle)) return;
-	auto& State=MessageFrames.FindOrAdd(Handle);
-	State.Lines.Add({Text,Color,Id,FPlatformTime::Seconds()});
-	if(State.Lines.Num()>State.Limit) State.Lines.RemoveAt(0,State.Lines.Num()-State.Limit);
-	if(State.Offset>0) State.Offset=FMath::Min(State.Offset+1,State.Lines.Num()-1);
+	if (Text.IsEmpty() || !Frames.Contains(Handle)) return;
+	auto& State = MessageFrames.FindOrAdd(Handle);
+	if (State.Lines.Num() >= State.Limit)
+		State.Lines.RemoveAt(0, State.Lines.Num() - State.Limit + 1);
+	FMessage Line{Text, Color, Id, FPlatformTime::Seconds(), AccessId, ExtraData};
+	if (bBackfill)
+		State.Lines.Insert(MoveTemp(Line), 0);
+	else
+	{
+		State.Lines.Add(MoveTemp(Line));
+		if (State.Offset > 0)
+			State.Offset = FMath::Min(State.Offset + 1, State.Lines.Num() - 1);
+	}
 	DrawMessages(Handle);
+}
+
+int32 FWowFrameManager::CountMessages(int64 Handle, int32 AccessId) const
+{
+	const auto* State = MessageFrames.Find(Handle);
+	if (!State) return 0;
+	if (AccessId == 0) return State->Lines.Num();
+	int32 Count = 0;
+	for (const auto& Line : State->Lines)
+		if (Line.AccessId == AccessId) ++Count;
+	return Count;
+}
+
+const FWowFrameManager::FMessage* FWowFrameManager::FindMessage(int64 Handle, int32 Index, int32 AccessId) const
+{
+	const auto* State = MessageFrames.Find(Handle);
+	if (!State || Index < 1 || Index > State->Lines.Num()) return nullptr;
+	if (AccessId == 0) return &State->Lines[Index - 1];
+	for (const auto& Line : State->Lines)
+		if (Line.AccessId == AccessId && --Index == 0) return &Line;
+	return nullptr;
+}
+
+void FWowFrameManager::RemoveMessagesByAccessId(int64 Handle, int32 AccessId)
+{
+	auto* State = MessageFrames.Find(Handle);
+	if (!State) return;
+	if (State->Lines.RemoveAll([AccessId](const FMessage& Line) { return Line.AccessId == AccessId; }) > 0)
+	{
+		State->Offset = 0;
+		DrawMessages(Handle);
+	}
+}
+
+void FWowFrameManager::UpdateMessageColorById(int64 Handle, int32 TypeId, const FLinearColor& Color)
+{
+	auto* State = MessageFrames.Find(Handle);
+	if (!State || !TypeId) return;
+	bool bChanged = false;
+	for (FMessage& Line : State->Lines)
+	{
+		if (Line.Id != TypeId || Line.Color == Color) continue;
+		Line.Color = Color;
+		bChanged = true;
+	}
+	if (bChanged) DrawMessages(Handle);
 }
 
 void FWowFrameManager::SetChecked(int64 Handle,bool Checked)

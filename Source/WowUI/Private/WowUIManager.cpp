@@ -1,4 +1,5 @@
 #include "WowUIManager.h"
+#include "WowChatColors.h"
 #include "WowLuaVM.h"
 #include "WowFrameManager.h"
 #include "WowEventSystem.h"
@@ -398,6 +399,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 
 	// 3. Fire post-addon startup events in WoW order.
 	FrameManager->LoadUserPlacedFrames(FPaths::Combine(FWowSavedVariables::GetCharacterDirectory(), TEXT("layout-local.txt")));
+	WowChatColors::Publish(LuaVM->GetState(), *EventSystem);
 	EventSystem->FireEvent(TEXT("VARIABLES_LOADED"));
 	EventSystem->FireEvent(TEXT("PLAYER_LOGIN"));
 	EventSystem->FireEvent(TEXT("PLAYER_ENTERING_WORLD"));
@@ -645,9 +647,11 @@ void UWowUIManager::ProcessPendingReload()
     CursorCanvas->ClearChildren();
     WowLuaApi::ClearContext(LuaVM->GetState());
     delete UIContext; UIContext=nullptr;
-    LuaVM->Shutdown(); EventSystem.Reset(); FrameManager.Reset(); FontManager.Reset(); LuaVM.Reset();
+    auto PreviousEvents = MoveTemp(EventSystem);
+    LuaVM->Shutdown(); FrameManager.Reset(); FontManager.Reset(); LuaVM.Reset();
     bUILoaded=false;
     InitializeCore();
+    EventSystem->RestoreChatHistory(*PreviousEvents);
     UIContext->ResolveActor=MoveTemp(Resolver); UIContext->SelectedRows=MoveTemp(Rows);
     UIContext->ResolveArea=MoveTemp(AreaResolver);
     UIContext->KeyDown=MoveTemp(KeyResolver);

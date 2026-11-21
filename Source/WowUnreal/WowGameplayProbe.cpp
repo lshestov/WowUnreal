@@ -1048,6 +1048,14 @@ struct FWowGameplayProbe
             }
         }
         else if(Op==TEXT("peer_target")) {if(Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid())) {C.SetTarget(Peer->Guid()); Done=true;}}
+        else if (Op == TEXT("peer_whisper"))
+        {
+            if (Peer && Peer->Ready())
+            {
+                Peer->Get()->SendChatMessage(Step->GetStringField(TEXT("text")), 7 /* WHISPER */, Connection->GetCharacterName());
+                Done = true;
+            }
+        }
         else if(Op==TEXT("peer_trade") || Op==TEXT("peer_command"))
         {
             if(Peer) {double Slot=0,Value=0; Step->TryGetNumberField(TEXT("slot"),Slot); Step->TryGetNumberField(TEXT("value"),Value); Done=Peer->Command(Step->GetStringField(TEXT("action")),int32(Slot),uint32(Value));}

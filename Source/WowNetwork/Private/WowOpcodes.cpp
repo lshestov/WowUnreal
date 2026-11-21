@@ -10,6 +10,9 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_LOGIN_VERIFY_WORLD:       return TEXT("SMSG_LOGIN_VERIFY_WORLD");
     case SMSG_LOGIN_SETTIMESPEED:       return TEXT("SMSG_LOGIN_SETTIMESPEED");
     case SMSG_MESSAGECHAT:              return TEXT("SMSG_MESSAGECHAT");
+    case CMSG_COMPLAIN:                 return TEXT("CMSG_COMPLAIN");
+    case SMSG_COMPLAIN_RESULT:          return TEXT("SMSG_COMPLAIN_RESULT");
+    case SMSG_FEATURE_SYSTEM_STATUS:    return TEXT("SMSG_FEATURE_SYSTEM_STATUS");
     case SMSG_INITIAL_SPELLS:           return TEXT("SMSG_INITIAL_SPELLS");
     case SMSG_ACTION_BUTTONS:           return TEXT("SMSG_ACTION_BUTTONS");
     case SMSG_AUTH_CHALLENGE:           return TEXT("SMSG_AUTH_CHALLENGE");

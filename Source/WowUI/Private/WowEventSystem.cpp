@@ -1,4 +1,5 @@
 #include "WowEventSystem.h"
+#include "WowChatColors.h"
 #include "WowLuaVM.h"
 #include "WowFrameTypes.h"
 #include "WowFrameManager.h"
@@ -192,12 +193,9 @@ void FWowEventSystem::UnregisterAllEvents(int64 FrameHandle)
 }
 
 void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 SenderGuid,
-	const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement, const FString& Flags)
+	const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement, const FString& Flags, uint32 SenderContext)
 {
-	static const TCHAR* Names[] = {TEXT("SYSTEM"),TEXT("SAY"),TEXT("PARTY"),TEXT("RAID"),TEXT("GUILD"),TEXT("OFFICER"),
-		TEXT("YELL"),TEXT("WHISPER"),TEXT("WHISPER_FOREIGN"),TEXT("WHISPER_INFORM"),TEXT("EMOTE"),TEXT("TEXT_EMOTE"),
-		TEXT("MONSTER_SAY"),TEXT("MONSTER_PARTY"),TEXT("MONSTER_YELL"),TEXT("MONSTER_WHISPER"),TEXT("MONSTER_EMOTE"),TEXT("CHANNEL")};
-	const FString Event = FString(TEXT("CHAT_MSG_")) + (Type==48?TEXT("ACHIEVEMENT"):Type==49?TEXT("GUILD_ACHIEVEMENT"):(Type < UE_ARRAY_COUNT(Names) ? Names[Type] : TEXT("SYSTEM")));
+	const FString Event = FString(TEXT("CHAT_MSG_")) + WowChatColors::GetPacketTypeName(Type);
 	FString Body=Message;
 	if((Type==48 || Type==49) && Achievement)
 		if(const auto* Row=FDbcStore::Get().Achievements().Achievement(Achievement))
@@ -205,10 +203,16 @@ void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 Sender
 	const FString LanguageName = Language == 7 ? TEXT("Common") : Language == 1 ? TEXT("Orcish") : TEXT("");
     uint32 ChannelId=0; int32 ChannelNumber=0; FString Display=Channel;
 #if HAS_LUA
-    if(Type==17 && LuaVM) if(const auto* Context=WowLuaApi::GetContext(LuaVM->GetState()); Context && Context->ConnectionManager)
-        if(const auto* Row=Context->ConnectionManager->PacketHandler.FindChannel(Channel)) {ChannelId=Row->Id; ChannelNumber=Row->Number; Display=FString::Printf(TEXT("%d. %s"),ChannelNumber,*Row->Name);}
+    const auto* Context = LuaVM && LuaVM->GetState() ? WowLuaApi::GetContext(LuaVM->GetState()) : nullptr;
+    const auto* Connection = Context ? Context->ConnectionManager : nullptr;
+    if (Type == 17 && Connection)
+        if (const auto* Row = Connection->PacketHandler.FindChannel(Channel)) {ChannelId=Row->Id; ChannelNumber=Row->Number; Display=FString::Printf(TEXT("%d. %s"),ChannelNumber,*Row->Name);}
+    const uint64 LocalGuid = Connection ? Connection->PacketHandler.EntityManager.LocalPlayerGuid : 0;
+#else
+    const uint64 LocalGuid = 0;
 #endif
-	FireEvent(Event, {Body,SenderName,LanguageName,Display,TEXT(""),Flags,FString::FromInt(ChannelId),FString::FromInt(ChannelNumber),Channel,TEXT(""),TEXT("0"),
+    const uint32 LineId = RecordChat(Type, SenderGuid, SenderContext, ChannelId, SenderName, Body, Channel, LocalGuid);
+	FireEvent(Event, {Body,SenderName,LanguageName,Display,TEXT(""),Flags,FString::FromInt(ChannelId),FString::FromInt(ChannelNumber),Channel,TEXT(""),LexToString(LineId),
 		FString::Printf(TEXT("0x%016llX"),SenderGuid)});
 }
 
@@ -243,7 +247,7 @@ void FWowEventSystem::FireEvent(const FString& EventName,const TArray<FString>& 
 		{
             if ((EventName.StartsWith(TEXT("CHAT_MSG_")) && (Index == 6 || Index == 7 || Index == 10))
                 || ((EventName==TEXT("BAG_UPDATE") || EventName==TEXT("ACTIONBAR_SLOT_CHANGED")) && Index==0))
-				lua_pushnumber(L, FCString::Atoi(*Args[Index]));
+				lua_pushnumber(L, FCString::Atoi64(*Args[Index]));
 			else
 			{
 				FTCHARToUTF8 UTF8Arg(*Args[Index]);

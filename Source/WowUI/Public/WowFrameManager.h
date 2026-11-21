@@ -321,7 +321,15 @@ public:
 	/** Cooldown API */
     void SetCooldown(int64 Handle, double StartTime, double Duration);
 	void TickCooldowns();
-	struct FMessage { FString Text; FLinearColor Color; int32 Id=0; double At=0; };
+	struct FMessage
+	{
+		FString Text;
+		FLinearColor Color;
+		int32 Id = 0;
+		double At = 0;
+		int32 AccessId = 0;
+		int32 ExtraData = 0;
+	};
 	struct FMessageState
 	{
 		TArray<FMessage> Lines;
@@ -342,7 +350,12 @@ public:
 	};
 	TMap<int64,FMessageState> MessageFrames;
 	void SetMessageFont(int64 Handle, const FString& Path, float Height);
-	void AddMessage(int64 Handle,const FString& Text,FLinearColor Color,int32 Id=0);
+	void AddMessage(int64 Handle, const FString& Text, FLinearColor Color, int32 Id = 0,
+		bool bBackfill = false, int32 AccessId = 0, int32 ExtraData = 0);
+	int32 CountMessages(int64 Handle, int32 AccessId = 0) const;
+	const FMessage* FindMessage(int64 Handle, int32 Index, int32 AccessId = 0) const;
+	void RemoveMessagesByAccessId(int64 Handle, int32 AccessId);
+	void UpdateMessageColorById(int64 Handle, int32 TypeId, const FLinearColor& Color);
 	void ScrollMessages(int64 Handle,int32 Offset,bool Absolute=false);
 	void DrawMessages(int64 Handle,double Now=-1);
     void TickMessages(double Now);

@@ -384,6 +384,11 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnServerAttackStop);
 	ConnectionManager->PacketHandler.OnChatMessage.AddUObject(
 		this, &AWowGameplayController::OnChatMessage);
+    ConnectionManager->PacketHandler.OnChatComplaintAcknowledged.AddWeakLambda(this, [this]()
+    {
+        if (UIManager && UIManager->GetEventSystem())
+            OnChatMessage(0, 0, 0, FString(), UIManager->GetEventSystem()->ResolveText(TEXT("COMPLAINT_ADDED")), FString(), 0);
+    });
 
 	// Bind spell and action bar events
 	ConnectionManager->PacketHandler.OnInitialSpells.AddUObject(
@@ -4430,7 +4435,7 @@ void AWowGameplayController::OnAttackerStateUpdate(uint64 AttackerGuid, uint64 V
 }
 
 
-void AWowGameplayController::OnChatMessage(uint8 Type, uint32 Language, uint64 SenderGuid, const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement)
+void AWowGameplayController::OnChatMessage(uint8 Type, uint32 Language, uint64 SenderGuid, const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement, uint32 SenderContext)
 {
 	// Forward to chat window if available
 	if (ChatWindow.IsValid())
@@ -4444,7 +4449,7 @@ void AWowGameplayController::OnChatMessage(uint8 Type, uint32 Language, uint64 S
 	}
 
     if (UIManager && UIManager->GetEventSystem())
-        UIManager->GetEventSystem()->FireChatMessage(Type, Language, SenderGuid, SenderName, Message, Channel, Achievement);
+        UIManager->GetEventSystem()->FireChatMessage(Type, Language, SenderGuid, SenderName, Message, Channel, Achievement, FString(), SenderContext);
 }
 
 void AWowGameplayController::OnQuestRewarded(uint32 QuestId, uint32 Experience)

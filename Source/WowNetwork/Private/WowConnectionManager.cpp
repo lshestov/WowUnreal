@@ -122,6 +122,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
         }
         if(Opcode==0x004D)
         {
+            PacketHandler.ResetChatComplaintState();
             PacketHandler.ResetRealmClock();
             PacketHandler.ResetMirrorTimers();
             OnLogoutComplete.Broadcast();
@@ -233,6 +234,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
     }
 
     PacketHandler.EntityManager.LocalPlayerGuid = static_cast<uint64>(G);
+    PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetRealmClock();
     PacketHandler.ResetServerMotd();
     PacketHandler.ResetMirrorTimers();
@@ -1578,6 +1580,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 
 void UWowConnectionManager::Disconnect()
 {
+    PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetSpellCooldowns();
     PacketHandler.ResetServerMotd();
     PacketHandler.ResetMirrorTimers();

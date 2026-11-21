@@ -133,7 +133,7 @@ bool FGameplayChatAndFaction::RunTest(const FString&)
     Update.Data.SetNum(Update.Data.Num()-1); Handler.HandlePacket(0x0124,Update.Data); TestEqual(TEXT("Truncated standing cannot overwrite cached state"),Handler.Reputations[0].Standing,1000);
     FString LastSender,LastMessage; int32 ChatEvents=0;
     uint32 ChatAchievement=0;
-    Handler.OnChatMessage.AddLambda([&](uint8,uint32,uint64,const FString& Name,const FString& Message,const FString&,uint32 Achievement) { LastSender=Name; LastMessage=Message; ChatAchievement=Achievement; ++ChatEvents; });
+    Handler.OnChatMessage.AddLambda([&](uint8,uint32,uint64,const FString& Name,const FString& Message,const FString&,uint32 Achievement,uint32) { LastSender=Name; LastMessage=Message; ChatAchievement=Achievement; ++ChatEvents; });
     FWire Gm; Gm.Add(uint8(1)).Add(uint32(7)).Add(uint64(1)).Add(uint32(0)).Add(uint32(7)).Text("Tester").Add(uint64(0)).Add(uint32(6)).Text("Hello").Add(uint8(3));
     Handler.HandlePacket(0x03B3,Gm.Data); TestEqual(TEXT("GM chat includes the explicit sender name"),LastSender,FString(TEXT("Tester"))); TestEqual(TEXT("GM chat body is aligned after the name and receiver"),LastMessage,FString(TEXT("Hello")));
     Gm.Data.SetNum(Gm.Data.Num()-2); Handler.HandlePacket(0x03B3,Gm.Data); TestEqual(TEXT("Truncated GM chat is rejected"),ChatEvents,1);

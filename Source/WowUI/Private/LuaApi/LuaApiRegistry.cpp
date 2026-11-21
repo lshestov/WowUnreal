@@ -1,6 +1,7 @@
 #include "LuaApiRegistry.h"
 #include "WowKeyBindings.h"
 #include "WowMacros.h"
+#include "WowChatColors.h"
 #include "WowCombatLogUi.h"
 #include "WowMirrorTimerUi.h"
 
@@ -25,6 +26,7 @@ void WowLuaApi::RegisterAll(lua_State* L)
     if (!L) return;
     RegisterGlobals(L);
     RegisterStubs(L);
+    WowChatColors::RegisterLua(L);
     RegisterItemApi(L);
     RegisterMerchantApi(L);
     RegisterBankApi(L);

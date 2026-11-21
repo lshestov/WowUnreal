@@ -408,6 +408,8 @@ static int L_CreateFrame(lua_State* L)
 	Def.Type = ParseFrameType(TypeStr);
 	if (Name) Def.Name = UTF8_TO_TCHAR(Name);
 	if (TemplateName) Def.Inherits = UTF8_TO_TCHAR(TemplateName);
+    // Inherited OnLoad scripts use the fifth CreateFrame argument to find siblings.
+    if (lua_isnumber(L, 5)) Def.FrameID = static_cast<int32>(lua_tointeger(L, 5));
 
 	// Resolve parent
 	if (lua_istable(L, 3))
@@ -3017,12 +3019,89 @@ static int LF_RegisterForClicks(lua_State* L)
 	return 0;
 }
 
-// scrollingmsgframe:AddMessage(text, r, g, b) — for now, just log the message
 static int LF_AddMessage(lua_State* L)
 {
 	const char* Text = luaL_optstring(L, 2, "");
+	auto* Context = WowLuaApi::GetContext(L);
+	if (!Context || !Context->FrameManager || !*Text) return 0;
+	const int64 Handle = GetFrameHandle(L);
+	const auto* Def = Context->FrameManager->GetFrameDef(Handle);
 	UE_LOG(LogWowLuaFrame, Log, TEXT("ScrollingMessageFrame:AddMessage: %s"), UTF8_TO_TCHAR(Text));
-	if(auto* C=WowLuaApi::GetContext(L); C && C->FrameManager) C->FrameManager->AddMessage(GetFrameHandle(L),UTF8_TO_TCHAR(Text),FLinearColor(luaL_optnumber(L,3,1),luaL_optnumber(L,4,1),luaL_optnumber(L,5,1)),luaL_optinteger(L,6,0));
+	if (!Def || Def->Type != EWowFrameType::ScrollingMessageFrame)
+	{
+		const FLinearColor Color(luaL_optnumber(L, 3, 1), luaL_optnumber(L, 4, 1), luaL_optnumber(L, 5, 1));
+		Context->FrameManager->AddMessage(Handle, UTF8_TO_TCHAR(Text), Color, luaL_optinteger(L, 6, 0));
+		return 0;
+	}
+	const bool bHasColor = lua_isnumber(L, 3) && lua_isnumber(L, 4) && lua_isnumber(L, 5);
+	FLinearColor Color = FLinearColor::White;
+	if (bHasColor)
+		Color = FLinearColor(lua_tonumber(L, 3), lua_tonumber(L, 4), lua_tonumber(L, 5));
+	else
+	{
+		const char* Keys[] = {"__textColorR", "__textColorG", "__textColorB"};
+		for (int32 Channel = 0; Channel < 3; ++Channel)
+		{
+			lua_getfield(L, 1, Keys[Channel]);
+			if (lua_isnumber(L, -1)) Color.Component(Channel) = lua_tonumber(L, -1);
+			lua_pop(L, 1);
+		}
+	}
+	const int32 IdArg = bHasColor ? 6 : 3;
+	const int32 Id = lua_tointeger(L, IdArg);
+	const bool bBackfill = lua_isboolean(L, IdArg + 1) && lua_toboolean(L, IdArg + 1);
+	Context->FrameManager->AddMessage(Handle, UTF8_TO_TCHAR(Text), Color, Id, bBackfill,
+		lua_tointeger(L, IdArg + 2), lua_tointeger(L, IdArg + 3));
+	return 0;
+}
+
+static int LF_GetNumMessages(lua_State* L)
+{
+	auto* Context = WowLuaApi::GetContext(L);
+	const auto* Frames = Context ? Context->FrameManager : nullptr;
+	lua_pushinteger(L, Frames ? Frames->CountMessages(GetFrameHandle(L), lua_tointeger(L, 2)) : 0);
+	return 1;
+}
+
+// A Lua 5.1 argument error on Win64 must not unwind through a TCHAR conversion.
+static FORCENOINLINE int PushMessageInfo(lua_State* L, const FWowFrameManager::FMessage& Line)
+{
+	lua_pushstring(L, TCHAR_TO_UTF8(*Line.Text));
+	lua_pushinteger(L, Line.AccessId);
+	lua_pushinteger(L, Line.Id);
+	lua_pushinteger(L, Line.ExtraData);
+	return 4;
+}
+
+static int LF_GetMessageInfo(lua_State* L)
+{
+	const int32 Index = luaL_checkinteger(L, 2);
+	const int32 AccessId = lua_tointeger(L, 3);
+	auto* Context = WowLuaApi::GetContext(L);
+	const auto* Frames = Context ? Context->FrameManager : nullptr;
+	const auto* Line = Frames ? Frames->FindMessage(GetFrameHandle(L), Index, AccessId) : nullptr;
+	if (!Line) return luaL_error(L, "GetMessageInfo: no message at index %d with accessID %d", Index, AccessId);
+	return PushMessageInfo(L, *Line);
+}
+
+static int LF_RemoveMessagesByAccessID(lua_State* L)
+{
+	const int32 AccessId = luaL_checkinteger(L, 2);
+	auto* Context = WowLuaApi::GetContext(L);
+	if (Context && Context->FrameManager)
+		Context->FrameManager->RemoveMessagesByAccessId(GetFrameHandle(L), AccessId);
+	return 0;
+}
+
+static int LF_UpdateColorByID(lua_State* L)
+{
+	auto* Context = WowLuaApi::GetContext(L);
+	if (!Context || !Context->FrameManager || !lua_isnumber(L, 2) || !lua_isnumber(L, 3) || !lua_isnumber(L, 4) || !lua_isnumber(L, 5))
+		return 0;
+	const double Red = lua_tonumber(L, 3), Green = lua_tonumber(L, 4), Blue = lua_tonumber(L, 5);
+	if (FMath::IsFinite(Red) && FMath::IsFinite(Green) && FMath::IsFinite(Blue))
+		Context->FrameManager->UpdateMessageColorById(GetFrameHandle(L), lua_tointeger(L, 2),
+			FLinearColor(FMath::Clamp(Red, 0.0, 1.0), FMath::Clamp(Green, 0.0, 1.0), FMath::Clamp(Blue, 0.0, 1.0)));
 	return 0;
 }
 
@@ -3574,6 +3653,7 @@ static const luaL_Reg FrameMethods[] =
 	{"GetHyperlinksEnabled", [](lua_State* L)->int { const auto* C=WowLuaApi::GetContext(L); const auto* State=C && C->FrameManager?C->FrameManager->MessageFrames.Find(GetFrameHandle(L)):nullptr; lua_pushboolean(L,!State || State->Hyperlinks); return 1; }},
 	{"GetMaxLines", [](lua_State* L) -> int { lua_pushnumber(L, 0); return 1; }},
 	{"SetHistoryLines", [](lua_State* L) -> int { lua_pushinteger(L,FMath::Clamp(int32(luaL_checkinteger(L,2)),0,100)); lua_setfield(L,1,"__historyLimit"); return 0; }},
+	{"ClearHistory", [](lua_State* L) -> int { lua_pushnil(L); lua_setfield(L, 1, "__history"); return 0; }},
 	{"AddHistoryLine", [](lua_State* L) -> int {
 		const char* Text=luaL_checkstring(L,2); lua_getfield(L,1,"__historyLimit"); const int32 Limit=lua_isnumber(L,-1)?lua_tointeger(L,-1):32; lua_pop(L,1);
 		if(!Limit || !*Text) return 0;
@@ -3635,7 +3715,10 @@ static const luaL_Reg FrameMethods[] =
 		return 1;
 	}},
 	{"SetScrollRange", [](lua_State* L) -> int { return 0; }},
-	{"GetNumMessages", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushinteger(L,C && C->FrameManager?C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).Lines.Num():0); return 1; }},
+	{"GetNumMessages", LF_GetNumMessages},
+	{"GetMessageInfo", LF_GetMessageInfo},
+	{"RemoveMessagesByAccessID", LF_RemoveMessagesByAccessID},
+	{"UpdateColorByID", LF_UpdateColorByID},
 	{"GetNumLinesDisplayed", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushinteger(L,C && C->FrameManager?C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).Displayed:0); return 1; }},
 	{"GetCurrentScroll", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushinteger(L,C && C->FrameManager?C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).Offset:0); return 1; }},
 	{"AtTop", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager && C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).AtTop) lua_pushinteger(L,1); else lua_pushnil(L); return 1; }},

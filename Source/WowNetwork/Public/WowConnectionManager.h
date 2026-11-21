@@ -58,6 +58,8 @@ public:
     FOnLogoutResponse OnLogoutResponse;
     FOnLogoutComplete OnLogoutComplete;
     static TArray<uint8> BuildChatPacket(const FString& Message,int32 Type,const FString& Target,int32 Language);
+    static TArray<uint8> BuildChatComplaintPacket(uint64 SenderGuid, uint32 SenderContext, uint32 Type,
+        uint32 ChannelId, uint32 AgeSeconds, const FString& Description);
     UFUNCTION(BlueprintCallable) EWowSessionState GetState() const { return State; }
 
     /** Send a movement packet to the server */
@@ -73,6 +75,8 @@ public:
 
     /** Send a chat message */
     UFUNCTION(BlueprintCallable) void SendChatMessage(const FString& Message, int32 Type = 1 /*SAY*/, const FString& Target = TEXT(""), int32 Language = 7 /*Common*/);
+    bool SendChatComplaint(uint64 SenderGuid, uint32 SenderContext, uint32 Type, uint32 ChannelId,
+        uint32 AgeSeconds, const FString& Description);
 
     /** Send keep-alive heartbeat */
     UFUNCTION(BlueprintCallable) void SendKeepAlive();

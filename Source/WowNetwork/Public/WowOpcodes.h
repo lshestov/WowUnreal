@@ -64,6 +64,9 @@ namespace WowOpcode
 
     // ── Server → Client ──────────────────────────────────────────────────────
     inline constexpr uint16 SMSG_MESSAGECHAT             = 0x0096;
+    inline constexpr uint16 CMSG_COMPLAIN                = 0x03C7;
+    inline constexpr uint16 SMSG_COMPLAIN_RESULT         = 0x03C8;
+    inline constexpr uint16 SMSG_FEATURE_SYSTEM_STATUS   = 0x03C9;
     inline constexpr uint16 SMSG_UPDATE_OBJECT           = 0x00A9;
     inline constexpr uint16 SMSG_DESTROY_OBJECT          = 0x00AA;
     inline constexpr uint16 SMSG_MONSTER_MOVE            = 0x00DD;
