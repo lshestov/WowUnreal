@@ -1,0 +1,24 @@
+{
+  "qaClass": 5, "qaLevel": 18, "qaGm": false, "qaSpells": [589,139],
+  "qaSpawnEntry": 36, "qaSpawnGuid": 90142, "qaSpawnOffset": 22,
+  "width": 1280, "height": 720, "networkTrace": true,
+  "steps": [
+    {"op":"wait_world","timeout":140}, {"op":"wait_floor","timeout":55}, {"op":"time","minutes":670},
+    {"op":"select_entry","entry":36,"timeout":24}, {"op":"approach","range":14,"timeout":18},
+    {"op":"inspect_target_model","label":"harvestGolem","referenceMeshes":[{"display":367,"bones":63,"vertices":772}],"timeout":8},
+    {"op":"capture","name":"01-westfall-harvest-golem"},
+    {"op":"frame_camera_target","sideView":true,"distance":820},
+    {"op":"lua","code":"assert(select(2,UnitClass('player'))=='PRIEST' and IsSpellKnown(589) and IsSpellKnown(139)); PriestGUID=UnitGUID('player'); GolemGUID=UnitGUID('target'); GolemHP=UnitHealth('target'); PriestMana=UnitPower('player',0); PainTicks={}; RenewTicks={}; function PriestAura(unit,kind,id) for i=1,40 do local name,_,_,_,_,_,_,_,_,_,aura=kind(unit,i); if not name then return false end; if aura==id then return true end end return false end; PriestEvents=CreateFrame('Frame'); PriestEvents:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED'); PriestEvents:SetScript('OnEvent',function(_,_,...) local _,kind,src,_,_,dst,_,_,id,_,_,amount,over=...; if src==PriestGUID and dst==GolemGUID and id==589 and kind=='SPELL_PERIODIC_DAMAGE' then PainTicks[#PainTicks+1]=amount elseif src==PriestGUID and dst==PriestGUID and id==139 and kind=='SPELL_PERIODIC_HEAL' then RenewTicks[#RenewTicks+1]=amount-(over or 0) elseif src==GolemGUID and dst==PriestGUID and kind=='SWING_DAMAGE' then GolemLanded=true end end); CastSpellByID(589,'target')"},
+    {"op":"lua_wait","condition":"PriestAura('target',UnitDebuff,589) and UnitGUID('target')==GolemGUID and UnitPower('player',0)<PriestMana","timeout":8},
+    {"op":"lua_wait","condition":"#PainTicks>=2 and UnitHealth('target')<GolemHP and GolemLanded and UnitHealth('player')<UnitHealthMax('player')","timeout":20},
+    {"op":"lua","code":"print('Westfall golem',UnitName('target'),'Pain ticks',PainTicks[1],PainTicks[2],'target health',GolemHP,UnitHealth('target'),'priest health',UnitHealth('player'),UnitHealthMax('player')); CastSpellByID(139,'player')"},
+    {"op":"lua_wait","condition":"PriestAura('player',UnitBuff,139) and PriestAura('target',UnitDebuff,589)","timeout":6},
+    {"op":"capture","name":"02-priest-pain-and-renew"},
+    {"op":"lua_wait","condition":"#RenewTicks>=2 and RenewTicks[1]+RenewTicks[2]>0 and #PainTicks>=3 and UnitGUID('target')==GolemGUID","timeout":12},
+    {"op":"lua","code":"print('Westfall priest Renew effective heals',RenewTicks[1],RenewTicks[2],'Pain ticks',#PainTicks,'mana',PriestMana,UnitPower('player',0))"},
+    {"op":"capture","name":"03-priest-combat-ticks"},
+    {"op":"lua_wait","condition":"#PainTicks==6 and #RenewTicks==5 and not PriestAura('target',UnitDebuff,589) and not PriestAura('player',UnitBuff,139) and UnitGUID('target')==GolemGUID and UnitHealth('player')>0 and UnitHealth('target')>0","timeout":19},
+    {"op":"lua","code":"print('Natural expiry: Pain',#PainTicks,'ticks, Renew',#RenewTicks,'ticks, target health',UnitHealth('target'),'priest health',UnitHealth('player'))"},
+    {"op":"capture","name":"04-priest-auras-expired"}
+  ]
+}

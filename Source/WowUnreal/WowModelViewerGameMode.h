@@ -26,6 +26,7 @@ private:
     void RespawnCharacter();
     void SpawnCreature(uint32 DisplayId);
     void DestroyCurrentModel();
+    void CaptureCreaturePose(TArray<uint32> Displays, FString Output, int32 DisplayIndex = 0, int32 PoseIndex = 0);
 
     UPROPERTY() TObjectPtr<AActor> CurrentModelActor;
     UPROPERTY() TObjectPtr<AWowWorldManager> WorldMgr;

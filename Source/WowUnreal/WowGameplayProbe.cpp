@@ -1724,8 +1724,32 @@ struct FWowGameplayProbe
         else if(Op==TEXT("inspect_target_model"))
         {
             const auto* Unit=Handler.EntityManager.FindUnit(C.TargetGuid);
-            const uint32 Display=Step->GetIntegerField(TEXT("display"));
+            uint32 Display=Unit ? Unit->GetDisplayId() : 0;
+            Step->TryGetNumberField(TEXT("display"),Display);
             Done=Unit && Display && C.ConfigureNpcCapture(Display,C.TargetGuid);
+            const TArray<TSharedPtr<FJsonValue>>* MeshReferences=nullptr;
+            if (Done && Step->TryGetArrayField(TEXT("referenceMeshes"),MeshReferences))
+            {
+                const auto* Controller = FWowCharacterBuilder::GetAnimationController(C.SpawnedEntityActors.FindRef(C.TargetGuid));
+                const auto Model = Controller ? Controller->GetRuntimeModel() : nullptr;
+                const auto* Mesh = Controller ? Controller->GetModelMesh() : nullptr;
+                Done = Model && Mesh && Mesh->GetSkeletalMeshAsset() && Mesh->IsVisible() &&
+                    MeshReferences->ContainsByPredicate([&](const TSharedPtr<FJsonValue>& Ref) {
+                        const auto& Fields = Ref->AsObject();
+                        return Fields && Fields->GetIntegerField(TEXT("display")) == Display &&
+                            Fields->GetIntegerField(TEXT("bones")) == Model->Bones.Num() &&
+                            Fields->GetIntegerField(TEXT("vertices")) == Model->Vertices.Num();
+                    });
+                if (Done)
+                {
+                    auto State = MakeShared<FJsonObject>();
+                    State->SetNumberField(TEXT("display"),Display);
+                    State->SetNumberField(TEXT("m2Bones"),Model->Bones.Num());
+                    State->SetNumberField(TEXT("m2Vertices"),Model->Vertices.Num());
+                    State->SetStringField(TEXT("guid"),LexToString(C.TargetGuid));
+                    Inspections->SetObjectField(Step->GetStringField(TEXT("label")),State);
+                }
+            }
             if(Done) C.LogNpcCapture();
         }
         else if(Op==TEXT("frame_camera_target"))
@@ -1780,10 +1804,17 @@ struct FWowGameplayProbe
             int32 Components=0,Particles=0,Geometry=0; TArray<TSharedPtr<FJsonValue>> Models,Ids;
             for(TActorIterator<AActor> It(C.GetWorld());It;++It)
             {
-                if (Entry && *It != TargetActor) continue;
+                if (Entry && *It != TargetActor && *It != C.SpellImpactOwner.Get()) continue;
                 TInlineComponentArray<UWowM2EmitterComponent*> Effects(*It);
                 for(auto* Effect:Effects) if(Effect->ComponentHasTag(SpellTag) && Effect->ComponentHasTag(PhaseTag))
                 {
+                    if (Entry && *It != TargetActor &&
+                        !C.SpellImpactEffects.ContainsByPredicate([Effect,TargetActor](const auto& Impact)
+                        {
+                            return TargetActor && Impact.Component.Get() == Effect && Impact.Target.Get() == TargetActor &&
+                                (Impact.bWorldSpace || (Effect->GetAttachParent() && Effect->GetAttachParent()->GetOwner() == TargetActor));
+                        }))
+                        continue;
                     if(Effect->GetParticleCount()==0 && (!Effect->IsEmitting() || Effect->GetGeometryCount()==0)) continue;
                     ++Components; Particles+=Effect->GetParticleCount(); Geometry+=Effect->GetGeometryCount(); Ids.Add(MakeShared<FJsonValueNumber>(Effect->GetUniqueID()));
                     if(Effect->ComponentTags.Num()) Models.Add(MakeShared<FJsonValueString>(Effect->ComponentTags[0].ToString()));

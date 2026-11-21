@@ -1,0 +1,29 @@
+{
+  "qaClass": 8, "qaLevel": 20, "qaGm": false, "qaSpells": [118,2136],
+  "qaSpawnEntry": 94, "qaSpawnGuid": 79893, "qaSpawnOffset": 15,
+  "width": 1280, "height": 720, "networkTrace": true,
+  "steps": [
+    {"op":"wait_world","timeout":140}, {"op":"wait_floor","timeout":40}, {"op":"time","minutes":675},
+    {"op":"select_entry","entry":94,"timeout":22}, {"op":"approach","range":7,"timeout":18},
+    {"op":"frame_camera_target","sideView":true,"distance":950}, {"op":"wait","seconds":0.9},
+    {"op":"lua","code":"function SheepAura() for i=1,40 do local name,_,_,_,_,_,_,_,_,_,id=UnitDebuff('target',i); if not name then return false end; if id==118 then return true end end return false end; assert(select(2,UnitClass('player'))=='MAGE' and IsSpellKnown(118) and UnitCanAttack('player','target')); SheepGuid=UnitGUID('target'); SheepHealth=UnitHealth('target'); assert(not SheepAura()); print('Polymorph subject',UnitName('target'),SheepGuid,SheepHealth)"},
+    {"op":"inspect_target_model","label":"cutpurseMesh","referenceMeshes":[{"display":2361,"bones":138,"vertices":5264},{"display":2362,"bones":122,"vertices":6305}],"timeout":6},
+    {"op":"capture","name":"01-cutpurse-before-polymorph"},
+    {"op":"lua","code":"CastSpellByID(118,'target')"},
+    {"op":"lua_wait","condition":"SheepAura() and UnitGUID('target')==SheepGuid","timeout":7},
+    {"op":"inspect_target_model","label":"sheepMesh","referenceMeshes":[{"display":856,"bones":50,"vertices":222},{"display":857,"bones":50,"vertices":222}],"timeout":6},
+    {"op":"wait_spell_effect","entry":94,"spell":118,"phase":"impact","label":"sheepAppears","requireAura":true,"minParticles":4,"timeout":3},
+    {"op":"wait","seconds":0.25}, {"op":"capture","name":"02a-polymorph-cloud"},
+    {"op":"wait","seconds":2.0},
+    {"op":"capture","name":"02-sheep-with-polymorph"},
+    {"op":"approach","range":10,"timeout":10}, {"op":"wait","seconds":0.6},
+    {"op":"lua","code":"assert(SheepAura() and UnitHealth('target')==SheepHealth); CastSpellByID(2136,'target')"},
+    {"op":"lua_wait","condition":"not SheepAura() and UnitGUID('target')==SheepGuid and UnitHealth('target')>0 and UnitHealth('target')<SheepHealth","timeout":7},
+    {"op":"inspect_target_model","label":"restoredCutpurseMesh","referenceMeshes":[{"display":2361,"bones":138,"vertices":5264},{"display":2362,"bones":122,"vertices":6305}],"timeout":6},
+    {"op":"wait_spell_effect","entry":94,"spell":2136,"phase":"impact","label":"humanoidRestored","minParticles":2,"timeout":3},
+    {"op":"frame_camera_target","sideView":true,"distance":580},
+    {"op":"wait","seconds":0.25},
+    {"op":"capture","name":"03-cutpurse-restored-after-damage"},
+    {"op":"wait","seconds":1.1}, {"op":"capture","name":"04-cutpurse-after-fire-clears"}
+  ]
+}

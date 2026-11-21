@@ -91,6 +91,23 @@ void AWowModelViewerGameMode::SetupTestScene(UWorld* World, AWowWorldManager* Wo
     FTimerHandle UITimer;
     World->GetTimerManager().SetTimer(UITimer, [this]()
     {
+        FString CaptureDisplays, CaptureOutput;
+        if (FParse::Value(FCommandLine::Get(), TEXT("capturecreatures="), CaptureDisplays, false)
+            && FParse::Value(FCommandLine::Get(), TEXT("capturecreatureoutput="), CaptureOutput))
+        {
+            TArray<FString> Fields;
+            CaptureDisplays.ParseIntoArray(Fields, TEXT(","));
+            TArray<uint32> Displays;
+            for (const FString& Field : Fields)
+            {
+                uint32 Display = 0;
+                if (LexTryParseString(Display, *Field) && Display > 0) Displays.Add(Display);
+            }
+            IFileManager::Get().MakeDirectory(*CaptureOutput, true);
+            CaptureCreaturePose(MoveTemp(Displays), MoveTemp(CaptureOutput));
+            return;
+        }
+
         CreateUI();
         RespawnCharacter();
 
@@ -392,6 +409,8 @@ void AWowModelViewerGameMode::SpawnCreature(uint32 DisplayId)
         GetWorld(), WorldMgr->GetMpqManager(), WorldMgr->GetAssetCache(),
         DisplayId, FVector::ZeroVector, FacingCamera);
 
+    if (!ViewerWidget.IsValid()) return;
+
     if (CurrentModelActor)
     {
         ViewerWidget->SetStatusText(FString::Printf(TEXT("Creature DisplayId=%d"), DisplayId));
@@ -400,6 +419,77 @@ void AWowModelViewerGameMode::SpawnCreature(uint32 DisplayId)
     {
         ViewerWidget->SetStatusText(FString::Printf(TEXT("Failed: DisplayId=%d not found"), DisplayId));
     }
+}
+
+void AWowModelViewerGameMode::CaptureCreaturePose(TArray<uint32> Displays, FString Output, int32 DisplayIndex, int32 PoseIndex)
+{
+    const TCHAR* Poses[] = {TEXT("stand"), TEXT("run"), TEXT("wound"), TEXT("attack"), TEXT("corpse")};
+    if (DisplayIndex == Displays.Num())
+    {
+        FPlatformMisc::RequestExitWithStatus(false, Displays.IsEmpty() ? 3 : 0);
+        return;
+    }
+
+    const uint32 Display = Displays[DisplayIndex];
+    if (PoseIndex == 0)
+    {
+        SpawnCreature(Display);
+        auto* PC = GetWorld()->GetFirstPlayerController();
+        auto* Camera = PC ? Cast<AWowOrbitCamera>(PC->GetPawn()) : nullptr;
+        if (Camera && CurrentModelActor)
+        {
+            const FBox Bounds = CurrentModelActor->GetComponentsBoundingBox(true);
+            const FVector Extent = Bounds.GetExtent();
+            Camera->OrbitYaw = 225.f;
+            Camera->OrbitDistance = FMath::Max(135.f, 3.0f * float(Extent.GetMax()));
+            Camera->SetFocalPoint(Bounds.GetCenter() + FVector(0, 0, 0.25 * Extent.Z));
+        }
+    }
+
+    auto* Animation = FWowCharacterBuilder::GetAnimationController(CurrentModelActor);
+    auto* Runtime = Animation ? Animation->GetRuntimeInstance() : nullptr;
+    if (!Runtime)
+    {
+        UE_LOG(LogModelViewer, Error, TEXT("CreaturePoseCapture display=%u missing runtime animation"), Display);
+        FPlatformMisc::RequestExitWithStatus(false, 3);
+        return;
+    }
+
+    bool Started = true;
+    switch (PoseIndex)
+    {
+    case 0: Started = Animation->PlayAnimationById(EWowAnimId::Stand); break;
+    case 1: Started = Animation->PlayAnimationById(EWowAnimId::Run); break;
+    case 2: Started = Animation->PlayWoundAnimation(); break;
+    case 3: Started = Animation->PlayAttackAnimation(); break;
+    case 4: Animation->UpdateDeathPose(); break;
+    }
+    const float Duration = Runtime->GetM2Duration();
+    const float Delay = PoseIndex == 4 ? Duration + 0.05f : FMath::Clamp(Duration * 0.35f, 0.03f, 0.6f);
+    const FString Pose = Poses[PoseIndex];
+    const int32 NextPose = (PoseIndex + 1) % UE_ARRAY_COUNT(Poses);
+    const int32 NextDisplay = DisplayIndex + (NextPose == 0 ? 1 : 0);
+    FTimerHandle ShotTimer;
+    GetWorldTimerManager().SetTimer(ShotTimer,
+        [this, Displays = MoveTemp(Displays), Output = MoveTemp(Output), Display, Pose, PoseIndex, Started, NextDisplay, NextPose]()
+        {
+            auto* CurrentAnimation = FWowCharacterBuilder::GetAnimationController(CurrentModelActor);
+            auto* CurrentRuntime = CurrentAnimation ? CurrentAnimation->GetRuntimeInstance() : nullptr;
+            if (!CurrentRuntime)
+            {
+                FPlatformMisc::RequestExitWithStatus(false, 3);
+                return;
+            }
+            if (PoseIndex == 4) CurrentAnimation->UpdateDeathPose();
+            UE_LOG(LogModelViewer, Display, TEXT("CreaturePoseCapture display=%u pose=%s started=%d anim=%d variation=%d time=%.3f duration=%.3f"),
+                Display, *Pose, Started, CurrentRuntime->GetM2AnimationId(), CurrentRuntime->GetM2VariationId(),
+                CurrentRuntime->GetM2Time(), CurrentRuntime->GetM2Duration());
+            FScreenshotRequest::RequestScreenshot(Output / FString::Printf(TEXT("%u-%s.png"), Display, *Pose), false, false);
+            FTimerHandle NextTimer;
+            GetWorldTimerManager().SetTimer(NextTimer,
+                [this, Displays, Output, NextDisplay, NextPose]() { CaptureCreaturePose(Displays, Output, NextDisplay, NextPose); },
+                0.35f, false);
+        }, Delay, false);
 }
 
 void AWowModelViewerGameMode::DestroyCurrentModel()
