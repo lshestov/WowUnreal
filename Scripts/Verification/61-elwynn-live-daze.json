@@ -1,0 +1,19 @@
+{
+  "qaClass": 1,
+  "qaLevel": 8,
+  "qaGm": false,
+  "qaSpawnEntry": 1922,
+  "qaSpawnGuid": 80939,
+  "qaSpawnOffset": -17.18,
+  "width": 1280,
+  "height": 720,
+  "networkTrace": true,
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"walk","position":[-9553,-655.504,61.73],"timeout":12},
+    {"op":"capture","name":"01-road-before-daze"},
+    {"op":"observe_daze_run","route":[[-9547,-651.8,61.87],[-9536,-651.7,62.5],[-9513,-649.5,64.7],[-9455,-649.5,65.09],[-9513,-649.5,64.7],[-9536,-651.7,62.5],[-9553,-655.504,61.73]],"timeout":95},
+    {"op":"capture","name":"03-normal-run-restored"}
+  ]
+}

@@ -137,6 +137,8 @@ struct FWowGameplayProbe
     uint64 OfflineFacingGuid=0, SavedOfflineNpcTarget=0;
     float SavedOfflineNpcOrientation=0, OfflineNpcRawOrientation=0;
     FVector SavedOfflinePlayerPosition=FVector::ZeroVector;
+    TOptional<FVector> SavedProbePawnPosition;
+    TOptional<FVector> SavedProbeServerPosition;
     FRotator SavedOfflinePlayerRotation=FRotator::ZeroRotator;
     TSet<int32> SwingVariations;
     TArray<TSharedPtr<FJsonValue>> SwingSamples;
@@ -149,6 +151,16 @@ struct FWowGameplayProbe
     FVector SideCameraOffset = FVector::ZeroVector;
     TWeakObjectPtr<UPrimitiveComponent> Avoiding;
     float AvoidSide=1;
+    struct FRunSample
+    {
+        double Seconds=0, Yards=0, ServerSpeed=0, LocalCap=0;
+    };
+    FRunSample DazeRunSamples[3];
+    int32 DazeWaypoint=0;
+    double DazePreviousAt=0, DazeStableSince=0, DazeAppliedAt=0, DazeLastApplicationAt=0, DazeExpiredAt=0;
+    int32 DazeRefreshes=0;
+    FVector DazePreviousPosition=FVector::ZeroVector;
+    bool bDazeCaptured=false;
     TMap<FString,TArray<double>> Profile;
     double PreviousProfileTime=0;
     TSharedPtr<FJsonObject> Inspections=MakeShared<FJsonObject>();
@@ -835,6 +847,103 @@ struct FWowGameplayProbe
         Pawn->AddMovementInput(Direction,1); return false;
     }
 
+    bool ObserveDazeRun(AWowGameplayController& C,const FJsonObject& Step,double Now)
+    {
+        const auto* Entity=C.ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
+        auto* LocalCharacter=Cast<ACharacter>(C.GetPawn());
+        const TArray<TSharedPtr<FJsonValue>>* Route=nullptr;
+        if (!LocalCharacter || !Entity || !Entity->GetHealth() || !Step.TryGetArrayField(TEXT("route"),Route) || Route->Num()<2)
+        {
+            Failure=TEXT("Daze measurement requires a living player and two road waypoints");
+            return false;
+        }
+        const auto& Position=LocalCharacter->GetActorLocation();
+        auto* Movement=LocalCharacter->GetCharacterMovement();
+        const auto* DazeAura=Entity->Auras.FindByPredicate([](const FAuraInfo& Aura) { return Aura.bActive && Aura.SpellId==1604; });
+        const bool bDazed=DazeAura!=nullptr;
+        if (bDazed && DazeAppliedAt==0 && DazeRunSamples[0].Seconds>=.7)
+        {
+            DazeAppliedAt=Now;
+            DazeLastApplicationAt=DazeAura->UpdatedAt;
+            DazeStableSince=Now;
+        }
+        if (bDazed && DazeAppliedAt!=0 && DazeExpiredAt==0 && DazeAura->UpdatedAt>DazeLastApplicationAt)
+        {
+            DazeLastApplicationAt=DazeAura->UpdatedAt;
+            ++DazeRefreshes;
+        }
+        if (!bDazed && DazeAppliedAt!=0 && DazeExpiredAt==0)
+        {
+            DazeExpiredAt=Now;
+            DazeStableSince=Now;
+        }
+        if (DazeStableSince==0) DazeStableSince=Now;
+        const int32 Phase=DazeExpiredAt!=0 ? 2 : (DazeAppliedAt!=0 ? 1 : 0);
+        auto& Sample=DazeRunSamples[Phase];
+        const double Delta=Now-DazePreviousAt;
+        const double Distance=FVector::Dist2D(Position,DazePreviousPosition)/100.;
+        const bool bExpectedAura=Phase==1;
+        if (bDazed==bExpectedAura && Now-DazeStableSince>=.30 && Delta>0 && Delta<=.25 &&
+            Movement->IsMovingOnGround() && Distance/Delta>1.5 && Sample.Seconds<1.1)
+        {
+            Sample.Seconds+=Delta;
+            Sample.Yards+=Distance;
+            Sample.ServerSpeed+=Entity->Movement.RunSpeed*Delta;
+            Sample.LocalCap+=Movement->MaxWalkSpeed/100.*Delta;
+        }
+        DazePreviousAt=Now;
+        DazePreviousPosition=Position;
+
+        const FString CapturePath=Output/TEXT("02-live-daze.png");
+        if (bDazed && Phase==1 && Sample.Seconds>=.45 && !bDazeCaptured)
+        {
+            FScreenshotRequest::RequestScreenshot(CapturePath,true,false);
+            bDazeCaptured=true;
+        }
+        if (Phase==2 && Sample.Seconds>=.7)
+        {
+            const TCHAR* Names[]={TEXT("before"),TEXT("dazed"),TEXT("after")};
+            const double Expected[]={7.,3.5,7.};
+            auto Report=MakeShared<FJsonObject>();
+            const double Duration=DazeExpiredAt-DazeLastApplicationAt;
+            Report->SetNumberField(TEXT("auraSeconds"),DazeExpiredAt-DazeAppliedAt);
+            Report->SetNumberField(TEXT("secondsAfterLastApplication"),Duration);
+            Report->SetNumberField(TEXT("refreshes"),DazeRefreshes);
+            bool bValid=Duration>=3.4 && Duration<=4.6;
+            for (int32 I=0; I<3; ++I)
+            {
+                const auto& Run=DazeRunSamples[I];
+                const double Time=FMath::Max(Run.Seconds,UE_DOUBLE_SMALL_NUMBER);
+                auto Row=MakeShared<FJsonObject>();
+                Row->SetNumberField(TEXT("sampleSeconds"),Run.Seconds);
+                Row->SetNumberField(TEXT("yardsPerSecond"),Run.Yards/Time);
+                Row->SetNumberField(TEXT("serverSpeed"),Run.ServerSpeed/Time);
+                Row->SetNumberField(TEXT("localCap"),Run.LocalCap/Time);
+                Report->SetObjectField(Names[I],Row);
+                bValid&=Run.Seconds>=.7 && FMath::IsNearlyEqual(Run.Yards/Time,Expected[I],.85) &&
+                    FMath::IsNearlyEqual(Run.ServerSpeed/Time,Expected[I],.15) &&
+                    FMath::IsNearlyEqual(Run.LocalCap/Time,Expected[I],.15);
+            }
+            Inspections->SetObjectField(TEXT("dazeRun"),Report);
+            if (!bValid || !bDazeCaptured || IFileManager::Get().FileSize(*CapturePath)<=0)
+                Failure=TEXT("Live Daze must slow real ground movement for four seconds, then restore speed");
+            Movement->StopMovementImmediately();
+            return bValid && Failure.IsEmpty();
+        }
+        const auto& Point=(*Route)[DazeWaypoint]->AsArray();
+        if (Point.Num()!=3)
+        {
+            Failure=TEXT("A Daze road waypoint must have three coordinates");
+            return false;
+        }
+        if (Walk(C,FWowCoordinate::WowToUE(Point[0]->AsNumber(),Point[1]->AsNumber(),Point[2]->AsNumber()),1.5f))
+        {
+            DazeWaypoint=(DazeWaypoint+1)%Route->Num();
+            DazeStableSince=Now;
+        }
+        return false;
+    }
+
     FVector SideViewFocus(const APawn& Pawn, const UBoxComponent& Target) const
     {
         FVector Focus = (Pawn.GetActorLocation() + Target.Bounds.Origin) * .5;
@@ -1436,6 +1545,24 @@ struct FWowGameplayProbe
             double Range=3; Step->TryGetNumberField(TEXT("range"),Range);
             if (Actor && IsValid(*Actor)) Done=Walk(C,(*Actor)->GetActorLocation(),Range);
         }
+        else if (Op==TEXT("remember_position") || Op==TEXT("assert_position_unchanged"))
+        {
+            const auto* Pawn = C.GetPawn().Get();
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            if (!Pawn || !Player) { Failure=TEXT("No player to inspect"); Finish(C,false); return; }
+            if (Op==TEXT("remember_position"))
+            {
+                SavedProbePawnPosition = Pawn->GetActorLocation();
+                SavedProbeServerPosition = Player->Movement.Position;
+            }
+            else if (!SavedProbePawnPosition.IsSet() || !SavedProbeServerPosition.IsSet() ||
+                !Pawn->GetActorLocation().Equals(SavedProbePawnPosition.GetValue(), 5.0) ||
+                !Player->Movement.Position.Equals(SavedProbeServerPosition.GetValue(), 0.05))
+            {
+                Failure=TEXT("Player position changed after attempted movement"); Finish(C,false); return;
+            }
+            Done=true;
+        }
         else if (Op==TEXT("assert_position"))
         {
             const auto Values=Step->GetArrayField(TEXT("position"));
@@ -1506,7 +1633,10 @@ struct FWowGameplayProbe
         {
             const auto Values=Step->GetArrayField(TEXT("position"));
             bool Direct=false; Step->TryGetBoolField(TEXT("direct"),Direct);
-            Done=Walk(C,FWowCoordinate::WowToUE(Values[0]->AsNumber(),Values[1]->AsNumber(),Values[2]->AsNumber()),1.5f,!Direct);
+            double Range=1.5;
+            Step->TryGetNumberField(TEXT("range"),Range);
+            Done=Walk(C,FWowCoordinate::WowToUE(Values[0]->AsNumber(),Values[1]->AsNumber(),Values[2]->AsNumber()),
+                FMath::Clamp(static_cast<float>(Range),.2f,5.f),!Direct);
         }
         else if (Op==TEXT("survey"))
         {
@@ -2192,6 +2322,11 @@ struct FWowGameplayProbe
                 }
                 Done=Capture.IsEmpty() || IFileManager::Get().FileSize(*Path)>0;
             }
+        }
+        else if (Op==TEXT("observe_daze_run"))
+        {
+            Done=ObserveDazeRun(C,*Step,Now);
+            if (!Failure.IsEmpty()) { Finish(C,false); return; }
         }
         else if (Op==TEXT("capture"))
         {

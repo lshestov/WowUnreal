@@ -22,11 +22,22 @@ def main() -> int:
     parser.add_argument('--spec', required=True, type=Path)
     parser.add_argument('--restart-spec', action='append', default=[], type=Path)
     parser.add_argument('--addon-dir', action='append', default=[], type=Path)
+    parser.add_argument('--isolated-fixture', action='store_true',
+                        help='Use a separate owned account receipt named for this evidence run')
+    parser.add_argument('--retain-on-failure', action='store_true',
+                        help='Keep an offline isolated character after a failed native run for replay recovery')
+    parser.add_argument('--resume-slot',
+                        help='Run these steps on an explicitly retained isolated character')
     parser.add_argument('--baseline-approval', help=argparse.SUPPRESS)  # Older launch commands pass this option.
     parser.add_argument('--name', required=True)
     args = parser.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_-]+', args.name) or len(args.restart_spec) > 3:
         raise RuntimeError('A bounded route and a unique evidence name are required')
+    if args.retain_on_failure and not args.isolated_fixture:
+        raise RuntimeError('Recovery retention requires an independent fixture slot')
+    if args.resume_slot and (not args.isolated_fixture or args.addon_dir
+                             or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.resume_slot)):
+        raise RuntimeError('Recovery must name an independent fixture slot and cannot add addons')
     root = args.root.resolve()
     output = root / 'logs/wowunreal-ui-wave' / args.name
     if output.exists():
@@ -35,9 +46,18 @@ def main() -> int:
         'owned_primary', root / 'scripts/test-wowunreal-ui-primary.py')
     primary = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(primary)
+    slot = args.resume_slot or args.name
+    if args.isolated_fixture:
+        primary.select_fixture_slot(slot)
     peer = primary.peer
     previous = peer.read_json(primary.FIXTURE)
-    if primary.FIXTURE.exists() and (not previous or not previous.get('closed') or not previous.get('restored')):
+    if args.resume_slot:
+        if not previous or previous.get('closed') or not previous.get('guid') or not previous.get('accountId'):
+            raise RuntimeError('The named recovery fixture is unavailable')
+        recovery = peer.read_json(root / 'logs/wowunreal-ui-wave' / slot / 'recovery.json')
+        if not recovery or recovery.get('fixtureSlot') != slot:
+            raise RuntimeError('The named fixture was not retained for recovery')
+    elif primary.FIXTURE.exists() and (not previous or not previous.get('closed') or not previous.get('restored')):
         raise RuntimeError('The previous disposable QA account still needs cleanup')
     specs = [args.spec.resolve(), *(p.resolve() for p in args.restart_spec)]
     spec_hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in specs}
@@ -45,8 +65,19 @@ def main() -> int:
         value = peer.read_json(spec)
         if not value or not isinstance(value.get('steps'), list):
             raise RuntimeError('Every route requires a steps list')
+        reward = value.get('qaVerifyQuestReward', 0)
+        if type(reward) is not int or not 0 <= reward <= 1000000:
+            raise RuntimeError('Invalid quest ID for reward verification')
     exe = root / 'runtime/client-wowunreal/WowUnreal/Binaries/Win64/WowUnreal.exe'
     exe_hash = hashlib.sha256(exe.read_bytes()).hexdigest()
+    if args.resume_slot:
+        expected_dir = root / 'runtime/private' / ('wowunreal-ui-primary-' + previous['token'])
+        if recovery.get('runtimeSha256') != exe_hash or Path(previous['userDir']).resolve() != expected_dir.resolve() \
+                or peer.owned_account(previous) != previous['accountId']:
+            raise RuntimeError('The retained fixture or installed executable no longer matches its recovery receipt')
+        peer.wait_offline(previous['guid'], previous['accountId'])
+        if peer.sql('SELECT COUNT(*) FROM idlewow_characters.characters WHERE online<>0;') != [['0']]:
+            raise RuntimeError('Recovery requires an empty realm')
     output.mkdir(parents=True)
     runs = []
     original_cleanup = primary.cleanup
@@ -110,14 +141,22 @@ def main() -> int:
             evidence['portraits'] = str(portraits)
         runs.append(evidence)
 
-    def finish_with_restarts(fixture: dict, name: str) -> None:
+    def finish_with_restarts(fixture: dict, name: str, resume: bool = False) -> None:
+        retained = False
         try:
-            if not fixture.get('lastRun'):
-                return
-            capture_evidence(fixture)
-            for index, path in enumerate(specs[1:], 1):
+            if not resume:
+                if not fixture.get('lastRun'):
+                    return
+                capture_evidence(fixture)
+            first = 0 if resume else 1
+            for index, path in enumerate(specs[first:], first):
+                if hashlib.sha256(exe.read_bytes()).hexdigest() != exe_hash:
+                    raise RuntimeError('Executable changed before native restart')
                 peer.wait_offline(fixture['guid'], fixture.get('accountId'))
                 scenario = peer.read_json(path)
+                reward = scenario.get('qaVerifyQuestReward', 0)
+                if reward:
+                    before = primary.read_quest_reward(fixture['guid'], fixture['accountId'], reward)
                 scenario['character'] = fixture['character']
                 generated = output / f'restart-{index}.json'
                 manifest = output / f'restart-{index}-process.json'
@@ -129,29 +168,61 @@ def main() -> int:
                         str(root / 'scripts/test-wowunreal-gameplay.ps1'), '-RequireEmptyRealm',
                         '-StepsFile', str(generated), '-ProcessManifest', str(manifest),
                         '-UserDir', fixture['userDir'], '-Width', str(scenario.get('width', 1280)),
-                        '-Height', str(scenario.get('height', 900))], stdout=log,
+                        '-Height', str(scenario.get('height', 900)),
+                        *(['-NetworkTrace'] if scenario.get('networkTrace') else [])], stdout=log,
                         stderr=subprocess.STDOUT, timeout=850, creationflags=subprocess.CREATE_NO_WINDOW)
                 owned = peer.read_json(manifest)
+                if owned:
+                    fixture['lastRun'] = owned['output']
+                    peer.write_json(primary.FIXTURE, fixture)
                 if result.returncode or not owned:
                     raise RuntimeError('Restart route failed; inspect its console and probe reports')
-                fixture['lastRun'] = owned['output']
-                peer.write_json(primary.FIXTURE, fixture)
                 capture_evidence(fixture)
+                if reward:
+                    peer.wait_offline(fixture['guid'], fixture['accountId'])
+                    after = primary.read_quest_reward(fixture['guid'], fixture['accountId'], reward)
+                    peer.write_json(Path(owned['output']) / 'quest-xp-server.json', {
+                        'questId': reward, 'before': before, 'after': after,
+                    })
+                    if before['rewarded'] or not after['rewarded']:
+                        raise RuntimeError(f'Quest {reward} did not become rewarded during the restart route')
+        except Exception:
+            last_run = fixture.get('lastRun')
+            if args.retain_on_failure and last_run and (Path(last_run) / 'probe.json').is_file():
+                primary.stop_owned_client(fixture)
+                account = peer.owned_account(fixture)
+                if account == fixture.get('accountId') and fixture.get('guid'):
+                    peer.wait_offline(fixture['guid'], account)
+                    peer.write_json(output / 'recovery.json', {
+                        'fixtureSlot': slot,
+                        'runtimeSha256': exe_hash,
+                        'lastRun': last_run,
+                        'finishedRuns': runs,
+                    })
+                    retained = True
+                    print(f'Owned fixture retained offline in isolated slot {slot}', flush=True)
+            raise
         finally:
             # The original helper waits for logout, verifies registration ownership,
             # deletes only this fixture and removes its credentials.
-            original_cleanup(fixture, name)
+            if not retained:
+                original_cleanup(fixture, name)
 
-    primary.cleanup = finish_with_restarts
-    argv = sys.argv
-    try:
-        install_addons()
-        sys.argv = [str(primary.__file__), '--steps', str(specs[0]), '--name', args.name]
-        result = primary.main()
-    finally:
-        sys.argv = argv
-        primary.cleanup = original_cleanup
-        remove_addons()
+    if args.resume_slot:
+        finish_with_restarts(previous, args.name, resume=True)
+        result = 0
+    else:
+        primary.cleanup = finish_with_restarts
+        argv = sys.argv
+        try:
+            install_addons()
+            sys.argv = [str(primary.__file__), '--steps', str(specs[0]), '--name', args.name,
+                        *(['--fixture-slot', slot] if args.isolated_fixture else [])]
+            result = primary.main()
+        finally:
+            sys.argv = argv
+            primary.cleanup = original_cleanup
+            remove_addons()
     fixture = peer.read_json(primary.FIXTURE)
     if result or not fixture or not fixture.get('closed') or not fixture.get('restored') \
             or fixture.get('password') or (Path(fixture['userDir']) / 'Saved/WowCredentials.json').exists():
@@ -164,7 +235,7 @@ def main() -> int:
         'passed': True, 'sha256': exe_hash, 'runs': runs,
         'specs': [{'path': str(p), 'sha256': spec_hashes[str(p)]} for p in specs],
         'ownedFixturesClosed': True, 'credentialsRemoved': True,
-        'fullClientRestarts': len(specs) - 1,
+        'fullClientRestarts': len(specs) - (0 if args.resume_slot else 1),
         'customQaAddonsRemoved': [str(item['directory']) for item in installed]})
     print(json.dumps({'passed': True, 'evidence': str(output / 'index.json')}))
     return 0

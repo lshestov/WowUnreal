@@ -1,0 +1,1023 @@
+{
+  "qaClass": 1,
+  "qaLevel": 19,
+  "qaGm": false,
+  "qaSpawnEntry": 240,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',7)==4800 and GetInventoryItemID('player',8)==14742 and GetInventoryItemID('player',16)==4817",
+      "timeout": 12
+    },
+    {
+      "op": "time",
+      "minutes": 630
+    },
+    {
+      "op": "select_entry",
+      "entry": 240,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 3.4,
+      "timeout": 20
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 450,
+      "sideView": true
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "The Fargodeep Mine",
+      "label": "dughan-fargodeep",
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog",
+      "id": 62,
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "01-dughan-fargodeep-offer"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "accept-fargodeep",
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "wait_quest",
+      "id": 62,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumQuestLeaderBoards(1)==1 and GetQuestLogLeaderBoard(1,1)=='Scout through the Fargodeep Mine'",
+      "timeout": 10
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 560
+    },
+    {
+      "position": [
+        -9469.07,
+        78.67,
+        57.92
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9474.67,
+        83.2,
+        57.92
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9493.33,
+        99.47,
+        58.45
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9509.87,
+        117.33,
+        59.52
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9518.67,
+        123.2,
+        60.58
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9565.33,
+        144.8,
+        61.38
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "name": "02-elwynn-south-road",
+      "op": "capture"
+    },
+    {
+      "position": [
+        -9621.33,
+        170.67,
+        46.56
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9728,
+        192,
+        50.56
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9781.6,
+        205.33,
+        43.62
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9786.4,
+        206.93,
+        43.09
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9795.73,
+        212.53,
+        37.22
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 0.6
+    },
+    {
+      "position": [
+        -9822.67,
+        214.13,
+        16.96
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 0.6
+    },
+    {
+      "position": [
+        -9823.73,
+        213.33,
+        15.36
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 0.6
+    },
+    {
+      "op": "select_entry",
+      "entry": 475,
+      "timeout": 15
+    },
+    {
+      "op": "approach",
+      "range": 3,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Kobold Tunneler' and UnitCanAttack('player','target')); FargodeepKoboldLootMoney=GetMoney()"
+    },
+    {
+      "op": "start_melee"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "02b-kobold-tunneler-combat"
+    },
+    {
+      "op": "wait_dead",
+      "timeout": 35
+    },
+    {
+      "op": "select_last_corpse",
+      "timeout": 10
+    },
+    {
+      "op": "approach",
+      "range": 2.5,
+      "timeout": 14
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_loot",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "LootFrame:IsVisible() and GetNumLootItems()>0",
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "02c-kobold-tunneler-loot"
+    },
+    {
+      "op": "loot_all"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()>FargodeepKoboldLootMoney and not LootFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "position": [
+        -9825.07,
+        208,
+        14.82
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 0.6
+    },
+    {
+      "position": [
+        -9826.8,
+        205.47,
+        14.8
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 0.6
+    },
+    {
+      "timeout": 10,
+      "op": "wait_floor"
+    },
+    {
+      "name": "03-fargodeep-mine-entrance",
+      "op": "capture"
+    },
+    {
+      "position": [
+        -9824.93,
+        196.8,
+        14.6
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9824.53,
+        192,
+        13.6
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9823.33,
+        180.4,
+        12.4
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "name": "04-interior-beyond-mine-mouth",
+      "op": "capture"
+    },
+    {
+      "position": [
+        -9825.47,
+        171.2,
+        9.7
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9826.13,
+        170.67,
+        9.5
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9833.33,
+        164.27,
+        9.4
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9834.67,
+        162.8,
+        8.9
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9839.87,
+        154.93,
+        6.3
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9840.53,
+        154.8,
+        6.3
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9849.33,
+        149.33,
+        7.8
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9851.33,
+        148,
+        7.7
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9852.13,
+        140.4,
+        7.3
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9852.13,
+        138.4,
+        7.0
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9845.07,
+        131.47,
+        6.0
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9843.54,
+        127.525,
+        5.37
+      ],
+      "op": "walk",
+      "timeout": 20,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "timeout": 10,
+      "op": "wait_floor"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 15,
+      "condition": "GetQuestLogTitle(1)=='The Fargodeep Mine' and select(7,GetQuestLogTitle(1))==1 and GetQuestLogCompletionText(1)=='Return to Marshal Dughan at Goldshire in Elwynn Forest.'"
+    },
+    {
+      "name": "05-fargodeep-explored-and-ready-to-return",
+      "op": "capture"
+    },
+    {
+      "position": [
+        -9845.07,
+        131.47,
+        6.0
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9852.13,
+        138.4,
+        7.0
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9852.13,
+        140.4,
+        7.3
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9851.33,
+        148,
+        7.7
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9849.33,
+        149.33,
+        7.8
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9840.53,
+        154.8,
+        6.3
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9839.87,
+        154.93,
+        6.3
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9834.67,
+        162.8,
+        8.9
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9833.33,
+        164.27,
+        9.4
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9826.13,
+        170.67,
+        9.5
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9825.47,
+        171.2,
+        9.7
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9823.33,
+        180.4,
+        12.4
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9824.53,
+        192,
+        13.6
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9824.93,
+        196.8,
+        14.6
+      ],
+      "op": "walk",
+      "timeout": 22,
+      "range": 0.5,
+      "direct": true
+    },
+    {
+      "position": [
+        -9826.8,
+        205.47,
+        14.8
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 0.6
+    },
+    {
+      "name": "06-emerged-from-fargodeep-mine",
+      "op": "capture"
+    },
+    {
+      "position": [
+        -9825.07,
+        208,
+        14.82
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 0.6
+    },
+    {
+      "position": [
+        -9823.73,
+        213.33,
+        15.36
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 0.6
+    },
+    {
+      "position": [
+        -9822.67,
+        214.13,
+        16.96
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 0.6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9830,
+        221,
+        16.87
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9845,
+        220,
+        14.91
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9852,
+        223,
+        14.69
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9852,
+        228,
+        16.31
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9846,
+        242,
+        22.43
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9846,
+        250,
+        28.62
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9831,
+        252,
+        38.14
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9816,
+        252,
+        41.39
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9801,
+        247,
+        41.65
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9786,
+        237,
+        44.33
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9771,
+        234,
+        46.25
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9756,
+        219,
+        47.36
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9741,
+        205,
+        49.52
+      ],
+      "direct": true,
+      "range": 0.6,
+      "timeout": 25
+    },
+    {
+      "position": [
+        -9728,
+        192,
+        50.56
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9621.33,
+        170.67,
+        46.56
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9565.33,
+        144.8,
+        61.38
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9518.67,
+        123.2,
+        60.58
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "position": [
+        -9509.87,
+        117.33,
+        59.52
+      ],
+      "op": "walk",
+      "timeout": 32,
+      "range": 1.4
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9496,
+        104.7,
+        57.11
+      ],
+      "direct": true,
+      "range": 0.45,
+      "timeout": 20
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9490,
+        104.7,
+        56.7
+      ],
+      "direct": true,
+      "range": 0.45,
+      "timeout": 20
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9472,
+        88,
+        57.01
+      ],
+      "direct": true,
+      "range": 0.45,
+      "timeout": 20
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9468.5,
+        80.5,
+        57.85
+      ],
+      "direct": true,
+      "range": 0.45,
+      "timeout": 20
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9468.5,
+        79,
+        57.64
+      ],
+      "direct": true,
+      "range": 0.45,
+      "timeout": 20
+    },
+    {
+      "entry": 240,
+      "op": "select_entry",
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "timeout": 16,
+      "range": 3.25
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 485,
+      "sideView": true
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "timeout": 15,
+      "op": "wait_menu"
+    },
+    {
+      "timeout": 12,
+      "op": "dialog_button",
+      "click": true,
+      "label": "dughan-return-fargodeep",
+      "text": "The Fargodeep Mine"
+    },
+    {
+      "op": "wait_dialog",
+      "timeout": 15,
+      "id": 62
+    },
+    {
+      "op": "wait_dialog_text",
+      "timeout": 12,
+      "text": "Experience:"
+    },
+    {
+      "name": "07-dughan-reward-after-exploration",
+      "op": "capture"
+    },
+    {
+      "op": "lua",
+      "code": "FargodeepRewardMoney=GetMoney(); FargodeepRewardXP=UnitXP('player'); FargodeepRewardLevel=UnitLevel('player')"
+    },
+    {
+      "timeout": 12,
+      "op": "dialog_button",
+      "click": true,
+      "label": "turn-in-fargodeep",
+      "text": "Complete Quest"
+    },
+    {
+      "op": "wait_quest_removed",
+      "timeout": 15,
+      "id": 62
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==FargodeepRewardMoney+125 and (UnitLevel('player')>FargodeepRewardLevel or UnitXP('player')>FargodeepRewardXP)",
+      "timeout": 15
+    },
+    {
+      "name": "08-fargodeep-quest-turned-in",
+      "op": "capture"
+    }
+  ],
+  "qaVerifyQuestReward": 62,
+  "networkTrace": true,
+  "qaReplaceStarterEquipment": {
+    "6": 4800,
+    "7": 14742,
+    "15": 4817
+  },
+  "qaSpells": [
+    285,
+    8198,
+    5242
+  ]
+}
