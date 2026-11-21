@@ -1076,8 +1076,14 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 				TextWidget->SetText(FText::FromString(ResolvedCaption));
 			}
 
-			// Apply color
-			UWowTextBlock::SetWowTextColor(*TextWidget, FS.Color);
+			// Anonymous XML regions inherit font colors without creating a Lua global.
+			FLinearColor TextColor = FS.Color;
+			if (EventSystem && FS.Name.IsEmpty() && !FS.bHasColor && !FS.Inherits.IsEmpty())
+			{
+				const auto InheritedColor = EventSystem->GetFontObjectColor(FS.Inherits);
+				if (InheritedColor.IsSet()) TextColor = InheritedColor.GetValue();
+			}
+			UWowTextBlock::SetWowTextColor(*TextWidget, TextColor);
 
 			// Apply font from font manager or fallback to default
 			FSlateFontInfo FontInfo;

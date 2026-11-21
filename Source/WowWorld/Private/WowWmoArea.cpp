@@ -79,8 +79,11 @@ FWowWmoLocation UWowWmoAreaComponent::Location(int32 Index,const FVector& Positi
     if(Root) L.ZoneName=Root->Name; if(Room) L.SubzoneName=Room->Name;
     L.Indoors=!(G.Flags&8); const uint32 Flags=Room?Room->Flags:Root?Root->Flags:0;
     if(Flags&2) L.Indoors=true; if(Flags&4) L.Indoors=false;
-    L.WholeMap=Root && (Root->Flags&0x18) && (G.Flags&0x48);
-    L.Minimap=!(Flags&0x60) && (L.Indoors || L.WholeMap || (Root && (Root->Flags&1)));
+    const bool bRootHasWholeAtlas = Root && (Root->Flags & 0x18);
+    L.WholeMap = bRootHasWholeAtlas && (G.Flags & 0x48);
+    // A room outside the root's map-wide atlas groups keeps the geographic map.
+    // Standalone indoor WMOs still draw their portal-connected room tiles.
+    L.Minimap = !(Flags & 0x60) && (bRootHasWholeAtlas ? L.WholeMap : L.Indoors || (Root && (Root->Flags & 1)));
     L.FloorId=FDbcStore::Get().MapUi().FloorAt(MapId,G.Id,FWowCoordinate::UEToWow(Position).Z);
     return L;
 }

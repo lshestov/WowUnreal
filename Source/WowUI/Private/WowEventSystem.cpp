@@ -806,6 +806,36 @@ void FWowEventSystem::ApplyRegionFont(const FString& RegionName,const FString& F
 #endif
 }
 
+TOptional<FLinearColor> FWowEventSystem::GetFontObjectColor(const FString& FontName) const
+{
+#if HAS_LUA
+    if (!LuaVM || FontName.IsEmpty()) return {};
+    lua_State* L = LuaVM->GetState();
+    if (!L) return {};
+    TOptional<FLinearColor> Color;
+    lua_getglobal(L, TCHAR_TO_UTF8(*FontName));
+    if (lua_istable(L, -1))
+    {
+        FLinearColor Value = FLinearColor::White;
+        float* Channels[] = {&Value.R, &Value.G, &Value.B, &Value.A};
+        const char* Keys[] = {"__textColorR", "__textColorG", "__textColorB", "__textColorA"};
+        bool bHasRgb = true;
+        for (int32 I = 0; I < UE_ARRAY_COUNT(Keys); ++I)
+        {
+            lua_getfield(L, -1, Keys[I]);
+            if (lua_isnumber(L, -1)) *Channels[I] = lua_tonumber(L, -1);
+            else if (I < 3) bHasRgb = false;
+            lua_pop(L, 1);
+        }
+        if (bHasRgb) Color = Value;
+    }
+    lua_pop(L, 1);
+    return Color;
+#else
+    return {};
+#endif
+}
+
 void FWowEventSystem::RegisterFontDefinition(FWowLuaVM* VM,FWowFontManager* Fonts,const FWowXmlDirective& Definition)
 {
     if(Definition.FontName.IsEmpty()) return;
@@ -1825,11 +1855,6 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
 
 	// Weather/Environment
 	case 0x02F4: return TEXT("WEATHER_CHANGED");                 // SMSG_WEATHER
-
-	// Death / resurrection
-	case 0x02E7: return TEXT("PLAYER_DEAD");
-	case 0x0163: return TEXT("PLAYER_ALIVE");
-	case 0x015E: return TEXT("CORPSE_IN_RANGE");
 
 	default:
 		return FString();

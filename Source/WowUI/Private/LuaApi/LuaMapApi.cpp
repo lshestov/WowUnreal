@@ -119,10 +119,15 @@ void WowLuaApi::RegisterMapApi(lua_State* L)
         if(!C || !C->ConnectionManager || !Player) return 0;
         bool PvpRealm=false; for(const auto& R:C->ConnectionManager->GetCachedRealms()) if(R.Name==C->ConnectionManager->GetRealmName()) PvpRealm=R.Type==1 || R.Type==8;
         if(!PvpRealm && !(Z->Flags&0x10)) return 0;
-        const auto* Race=FDbcStore::Get().ChrRaces().GetById(Player->GetRaceId()); const uint32 Team=Race && Race->FactionGroup==1?2:4;
+        const auto* Race=FDbcStore::Get().ChrRaces().GetById(Player->GetRaceId());
+        if(!Race) return 0;
+        // ChrRaces uses 0 for Alliance and 1 for Horde. AreaTable uses masks.
+        constexpr uint32 AllianceTeamMask=2;
+        constexpr uint32 HordeTeamMask=4;
+        const uint32 Team=Race->FactionGroup==1?HordeTeamMask:AllianceTeamMask;
         Type=A->Flags&0x40000?"contested":Z->Team&Team?"friendly":Z->Team && Z->Team!=6?"hostile":"contested";
         lua_pushstring(S,Type); lua_pushnil(S);
-        const char* Faction=Z->Team==2?"FACTION_ALLIANCE":Z->Team==4?"FACTION_HORDE":nullptr;
+        const char* Faction=Z->Team==AllianceTeamMask?"FACTION_ALLIANCE":Z->Team==HordeTeamMask?"FACTION_HORDE":nullptr;
         if(Faction) {lua_getglobal(S,Faction); if(!lua_isstring(S,-1)) {lua_pop(S,1); lua_pushstring(S,"");}} else lua_pushstring(S,""); return 3;
     });
 }

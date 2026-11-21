@@ -389,6 +389,46 @@ bool FHudFontAlignment::RunTest(const FString&)
     TestTrue(TEXT("Watch title retains the stock display RGB in Slate"), WatchText && WatchText->GetColorAndOpacity().GetSpecifiedColor().ToFColorSRGB() == FColor(191,156,0,128));
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudAnonymousFontColor,"WowUnreal.Hud.AnonymousFontColor",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudAnonymousFontColor::RunTest(const FString&)
+{
+    FHudFixture F;
+    const char* Xml = R"XML(<Ui>
+        <Font name="BankColorBase"><Color r="1" g=".82" b="0" a="1"/></Font>
+        <Font name="BankColorDerived" inherits="BankColorBase"/>
+        <Frame name="BankColorPanel" parent="UIParent">
+            <Size x="300" y="200"/><Anchors><Anchor point="CENTER"/></Anchors>
+            <Layers><Layer>
+                <FontString inherits="BankColorDerived" text="Item Slots"/>
+                <FontString inherits="BankColorDerived" text="Bag Slots"/>
+                <FontString inherits="BankColorDerived" text="Explicit Color"><Color r=".25" g=".5" b=".75" a="1"/></FontString>
+            </Layer></Layers>
+        </Frame>
+    </Ui>)XML";
+    TArray<uint8> Bytes;
+    Bytes.Append(reinterpret_cast<const uint8*>(Xml), FCStringAnsi::Strlen(Xml));
+    for (const auto& Directive : FWowFrameXmlParser::ParseXml(Bytes, TEXT("BankAnonymousFontFixture")))
+    {
+        if (Directive.Type == FWowXmlDirective::EType::Font)
+            FWowEventSystem::RegisterFontDefinition(&F.Lua, nullptr, Directive);
+        else if (Directive.Type == FWowXmlDirective::EType::Frame)
+            F.Frames.CreateFrame(Directive.FrameDef);
+    }
+    const auto Handle = F.Frames.FindFrame(TEXT("BankColorPanel"));
+    const auto* Panel = Cast<UCanvasPanel>(F.Frames.GetWidgetForHandle(Handle));
+    if (!TestNotNull(TEXT("XML panel is rendered"), Panel)) return false;
+    TMap<FString, FLinearColor> Colors;
+    for (const auto* Child : Panel->GetAllChildren())
+        if (const auto* Label = Cast<UTextBlock>(Child))
+            Colors.Add(Label->GetText().ToString(), UWowTextBlock::GetWowTextColor(*Label));
+    TestTrue(TEXT("Both anonymous bank-style labels inherit the gold font object color"),
+        Colors.FindRef(TEXT("Item Slots")).Equals(FLinearColor(1, .82f, 0, 1)) &&
+        Colors.FindRef(TEXT("Bag Slots")).Equals(FLinearColor(1, .82f, 0, 1)));
+    TestTrue(TEXT("An explicit region color overrides the inherited anonymous font color"),
+        Colors.FindRef(TEXT("Explicit Color")).Equals(FLinearColor(.25f, .5f, .75f, 1)));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudUnitReactions,"WowUnreal.Hud.UnitReactions",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudUnitReactions::RunTest(const FString&)
 {
@@ -1191,6 +1231,56 @@ bool FHudMinimapPackets::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudDeathState,"WowUnreal.Hud.DeathState",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudDeathState::RunTest(const FString&)
+{
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Handler = Connection->PacketHandler;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Handler.EntityManager;
+    Handler.EntityManager.LocalPlayerGuid = 1;
+    auto& Player = Handler.EntityManager.PromoteToTyped(1, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Player.SetField(UnitField::MAXHEALTH, 100);
+    Player.SetField(UnitField::HEALTH, 100);
+    Player.SetField(PlayerField::FIELD_BYTES, 8);
+    TestTrue(TEXT("Original FrameXML event listeners can observe transitions"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            DeathEvents={}; DeathWatch=CreateFrame('Frame')
+            for _,e in ipairs({'PLAYER_DEAD','PLAYER_ALIVE','PLAYER_UNGHOST','CORPSE_IN_RANGE','CORPSE_OUT_OF_RANGE'}) do
+                DeathWatch:RegisterEvent(e)
+            end
+            DeathWatch:SetScript('OnEvent',function(self,event) table.insert(DeathEvents,event) end)
+        )LUA")));
+    WowLuaApi::UpdateDeathState(F.Lua.GetState());
+    Player.SetField(UnitField::HEALTH, 0);
+    WowLuaApi::UpdateDeathState(F.Lua.GetState());
+    WowLuaApi::UpdateDeathState(F.Lua.GetState());
+    TestTrue(TEXT("Repeated dead field updates produce one genuine death event"),
+        F.Lua.ExecuteString(TEXT("assert(#DeathEvents==1 and DeathEvents[1]=='PLAYER_DEAD' and UnitIsDeadOrGhost('player') and not UnitIsGhost('player') and GetReleaseTimeRemaining()>350)")));
+
+    Handler.HandlePacket(0x0269, {0x30, 0x75, 0x00, 0x00}); // 30,000 ms
+    TestTrue(TEXT("The server's corpse delay is reported in seconds"),
+        F.Lua.ExecuteString(TEXT("assert(GetCorpseRecoveryDelay()>28 and GetCorpseRecoveryDelay()<=30)")));
+    Player.SetField(PlayerField::FLAGS, 0x10);
+    Player.SetField(UnitField::HEALTH, 1);
+    auto& Corpse = Handler.EntityManager.PromoteToTyped(2, WowTypeMask::CORPSE);
+    Corpse.SetField(CorpseField::OWNER, 1);
+    Corpse.Movement.Position = FVector(26, 0, 0);
+    WowLuaApi::UpdateDeathState(F.Lua.GetState());
+    TestTrue(TEXT("Ghost flag distinguishes released spirit from a living player"),
+        F.Lua.ExecuteString(TEXT("assert(#DeathEvents==3 and DeathEvents[2]=='PLAYER_ALIVE' and DeathEvents[3]=='CORPSE_IN_RANGE' and UnitIsGhost('player') and UnitIsDeadOrGhost('player'))")));
+    Player.SetField(PlayerField::FLAGS, 0);
+    Player.SetField(UnitField::HEALTH, 50);
+    WowLuaApi::UpdateDeathState(F.Lua.GetState());
+    TestTrue(TEXT("Returning to the body closes corpse interactions once"),
+        F.Lua.ExecuteString(TEXT("assert(#DeathEvents==6 and DeathEvents[5]=='PLAYER_UNGHOST' and DeathEvents[6]=='CORPSE_OUT_OF_RANGE' and not UnitIsDeadOrGhost('player'))")));
+    TestTrue(TEXT("Loot and Warden opcodes do not announce player death or resurrection"),
+        FWowEventSystem::OpcodeToEvent(0x0163)!=TEXT("PLAYER_ALIVE") &&
+        FWowEventSystem::OpcodeToEvent(0x02E7)!=TEXT("PLAYER_DEAD"));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudAreaZones,"WowUnreal.Hud.AreaZones",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudAreaZones::RunTest(const FString&)
 {
@@ -1210,6 +1300,14 @@ bool FHudAreaZones::RunTest(const FString&)
     TestTrue(TEXT("Server area initializes the real Northshire subzone before terrain"),F.Lua.ExecuteString(TEXT("assert(GetZoneText()=='Elwynn Forest' and GetRealZoneText()=='Elwynn Forest' and GetSubZoneText()=='Northshire Valley' and GetMinimapZoneText()=='Northshire Valley' and not IsFlyableArea())")));
     uint32 Area=1519; F.Context.ResolveArea=[&]{return Area;};
     TestTrue(TEXT("Loaded terrain replaces the fallback with the actual city"),F.Lua.ExecuteString(TEXT("assert(GetZoneText()=='Stormwind City' and GetSubZoneText()=='' and GetMinimapZoneText()=='Stormwind City')")));
+    TestTrue(TEXT("Stormwind is friendly territory for a human"),F.Lua.ExecuteString(TEXT("assert(GetZonePVPInfo()=='friendly')")));
+    Player.SetField(UnitField::BYTES_0,2|(1<<8));
+    TestTrue(TEXT("Stormwind is hostile territory for an orc"),F.Lua.ExecuteString(TEXT("assert(GetZonePVPInfo()=='hostile')")));
+    H.CurrentMapId=1; Area=1637;
+    TestTrue(TEXT("Orgrimmar is friendly territory for an orc"),F.Lua.ExecuteString(TEXT("assert(GetZonePVPInfo()=='friendly')")));
+    Player.SetField(UnitField::BYTES_0,1|(1<<8));
+    TestTrue(TEXT("Orgrimmar is hostile territory for a human"),F.Lua.ExecuteString(TEXT("assert(GetZonePVPInfo()=='hostile')")));
+    H.CurrentMapId=0;
     Area=14;
     TestTrue(TEXT("An area from a different map cannot override current server state"),F.Lua.ExecuteString(TEXT("assert(GetMinimapZoneText()=='Northshire Valley')")));
     H.CurrentMapId=1;

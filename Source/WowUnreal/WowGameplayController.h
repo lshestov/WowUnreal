@@ -7,6 +7,7 @@
 #include "Components/PointLightComponent.h"
 #include "WowAnimationController.h"
 #include "WowEquipmentManager.h"
+#include "Formats/Dbc/AreaTriggerDbc.h"
 #include "WowGameplayController.generated.h"
 
 class UWowConnectionManager;
@@ -205,7 +206,12 @@ public:
 
 private:
     // Movement sync
-    void SendMovementUpdate();
+    void SendMovementUpdate(bool bSendRegularMovement, bool bCheckAreaTriggers);
+    uint32 UpdateAreaTriggers(const FVector& WowPosition);
+    FAreaTriggerDbc AreaTriggers;
+    bool bLoadedAreaTriggers = false;
+    uint32 ActiveAreaTriggerId = 0;
+    float AreaTriggerTimer = 0.0f;
     FVector LastSentPosition = FVector::ZeroVector;
     float MovementSyncTimer = 0.0f;
     float MovementSyncInterval = 0.2f; // 200ms heartbeat // 500ms heartbeat

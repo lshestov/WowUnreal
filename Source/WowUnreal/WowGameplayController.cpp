@@ -40,6 +40,8 @@
 #include "WowEquipmentManager.h"
 #include "Formats/M2Types.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Formats/DbcParser.h"
+#include "Mpq/MpqManager.h"
 #include "WowTooltipManager.h"
 #include "UI/SWowActionBar.h"
 #include "UI/SWowMinimap.h"
@@ -440,7 +442,11 @@ void AWowGameplayController::BindEntityEvents()
 	{
 		if (GameUI) GameUI->ShowGossip(Menu);
 	});
-    ConnectionManager->PacketHandler.OnGossipClosed.AddLambda([this](){if(GameUI) GameUI->HideQuestDialog();});
+    ConnectionManager->PacketHandler.OnGossipClosed.AddLambda([this]()
+    {
+        if (GameUI) GameUI->HideQuestDialog();
+        FireUIEvent(TEXT("GOSSIP_CLOSED"));
+    });
     ConnectionManager->PacketHandler.OnGossipGreetingUpdated.AddLambda([this](const FWowGossipMenu& Menu)
     {
         if (GameUI) GameUI->UpdateGossipGreeting(Menu.Greeting);
@@ -714,6 +720,7 @@ void AWowGameplayController::OnRealmClockChanged()
 
 void AWowGameplayController::OnLoginVerifyWorld(uint32 MapId, float X, float Y, float Z, float Orientation)
 {
+	ActiveAreaTriggerId = 0;
 	FVector SpawnPos = FWowCoordinate::WowToUE(X, Y, Z);
 
 	UE_LOG(LogWowGameplay, Log, TEXT("LoginVerifyWorld: map=%d wow=(%.1f,%.1f,%.1f) orient=%.2f ue=(%.0f,%.0f,%.0f)"),
@@ -1006,12 +1013,10 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 	if (Entity.Guid == LocalGuid)
 	{
 		// Apply server speeds to character
-		if (Entity.Movement.RunSpeed > 0.0f)
+		if (AWowPlayerCharacter* PlayerChar = Cast<AWowPlayerCharacter>(GetPawn()))
 		{
-			if (AWowPlayerCharacter* PlayerChar = Cast<AWowPlayerCharacter>(GetPawn()))
-			{
-				PlayerChar->ApplyServerSpeeds(Entity.Movement.RunSpeed, Entity.Movement.WalkSpeed, Entity.Movement.RunBackSpeed);
-			}
+			const FWowMovementInfo& Speed = Entity.Movement;
+			PlayerChar->ApplyServerSpeeds(Speed.RunSpeed, Speed.WalkSpeed, Speed.RunBackSpeed, Speed.SwimSpeed, Speed.SwimBackSpeed);
 		}
 
 		// Check if this is the first time we're receiving entity data for the local player
@@ -1098,6 +1103,13 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 
 void AWowGameplayController::Tick(float DeltaTime)
 {
+    if (auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn()); LocalCharacter && ConnectionManager)
+    {
+        const auto* LocalPlayerEntity = ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
+        const bool bUnreleased = LocalPlayerEntity && LocalPlayerEntity->GetMaxHealth() > 0 &&
+            LocalPlayerEntity->GetHealth() <= 0 && !(LocalPlayerEntity->GetPlayerFlags() & 0x10);
+        LocalCharacter->SetAwaitingSpiritRelease(bUnreleased);
+    }
 	Super::Tick(DeltaTime);
 	TickGameplayProbe();
     FVector2D WorldPointer;
@@ -1180,11 +1192,15 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 	// Movement heartbeat — send position to server while moving
 	MovementSyncTimer += DeltaTime;
-	if (MovementSyncTimer >= MovementSyncInterval)
-	{
+	AreaTriggerTimer += DeltaTime;
+	const bool bSendRegularMovement = MovementSyncTimer >= MovementSyncInterval;
+	const bool bCheckAreaTriggers = AreaTriggerTimer >= 0.1f;
+	if (bSendRegularMovement)
 		MovementSyncTimer = 0.0f;
-		SendMovementUpdate();
-	}
+	if (bCheckAreaTriggers)
+		AreaTriggerTimer = 0.0f;
+	if (bSendRegularMovement || bCheckAreaTriggers)
+		SendMovementUpdate(bSendRegularMovement, bCheckAreaTriggers);
 
 	// Keep-alive
 	KeepAliveTimer += DeltaTime;
@@ -1260,16 +1276,19 @@ void AWowGameplayController::PrepareCharacterSelect()
     if(UIManager) UIManager->HideBankWindow();
 }
 
-void AWowGameplayController::SendMovementUpdate()
+void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool bCheckAreaTriggers)
 {
 	ACharacter* Char = Cast<ACharacter>(GetPawn());
 	if (!Char || !bHasServerPosition) return;
+	if (const auto* LocalCharacter = Cast<AWowPlayerCharacter>(Char); LocalCharacter && LocalCharacter->IsAwaitingSpiritRelease()) return;
 	if (bDeferSpawnTeleport || bHasDeferredSpawn || !Char->GetActorEnableCollision()) return;
 
 	FVector Pos = Char->GetActorLocation();
 	// WoW positions refer to the feet; UE's Character actor is at capsule center.
 	const FVector FeetPos = Pos - FVector(0, 0, Char->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	FVector WowPos = FWowCoordinate::UEToWow(FeetPos);
+	const uint32 EnteredAreaTrigger = bCheckAreaTriggers ? UpdateAreaTriggers(WowPos) : 0;
+	if (!bSendRegularMovement && EnteredAreaTrigger == 0) return;
 
 	// Convert UE yaw to WoW orientation
 	// UE yaw and WoW orientation relationship: WoW_ori = -(UE_yaw_rad)
@@ -1312,7 +1331,7 @@ void AWowGameplayController::SendMovementUpdate()
 			MoveFlags |= 0x00001000; // FALLING applies to both ascending and descending jumps.
 		}
 
-		if (Movement->MaxWalkSpeed <= 250.0f && Speed2D > 10.0f)
+		if (const auto* PlayerChar = Cast<AWowPlayerCharacter>(Char); PlayerChar && PlayerChar->bIsWalking)
 			MoveFlags |= 0x00000100; // WALK_MODE
 	}
 
@@ -1341,7 +1360,7 @@ void AWowGameplayController::SendMovementUpdate()
 	bool bFlagsChanged = MoveFlags != LastSentMovementFlags;
 	const bool bTurned=FMath::Abs(FMath::FindDeltaAngleRadians(LastSentOrientation,WowOrientation))>.01f;
 
-	if (bPositionChanged || bFlagsChanged || bTurned || Now-LastMovementPacketTime>=1)
+	if (EnteredAreaTrigger != 0 || bPositionChanged || bFlagsChanged || bTurned || Now-LastMovementPacketTime>=1)
 	{
 		const int32 Opcode=Falling && !WasFalling && MovementJumpZSpeed>0?WowOpcode::MSG_MOVE_JUMP:
 			(!Falling && WasFalling?WowOpcode::MSG_MOVE_FALL_LAND:WowOpcode::MSG_MOVE_HEARTBEAT);
@@ -1351,6 +1370,38 @@ void AWowGameplayController::SendMovementUpdate()
 		LastMovementPacketTime=Now;
 		ConnectionManager->SendMovementInfo(Opcode,Info);
 	}
+	if (EnteredAreaTrigger != 0)
+	{
+		// The server validates the volume against the position in the preceding movement packet.
+		TArray<uint8> Payload;
+		Payload.Append(reinterpret_cast<const uint8*>(&EnteredAreaTrigger), sizeof(EnteredAreaTrigger));
+		ConnectionManager->SendRawPacket(WowOpcode::CMSG_AREATRIGGER, Payload);
+		UE_LOG(LogWowGameplay, Log, TEXT("Sent CMSG_AREATRIGGER id=%u map=%u position=(%.2f, %.2f, %.2f)"),
+			EnteredAreaTrigger, ConnectionManager->PacketHandler.CurrentMapId, WowPos.X, WowPos.Y, WowPos.Z);
+	}
+}
+
+uint32 AWowGameplayController::UpdateAreaTriggers(const FVector& WowPosition)
+{
+	const auto& PacketHandler = ConnectionManager->PacketHandler;
+	const auto* LocalCharacter = PacketHandler.EntityManager.GetLocalPlayer();
+	if (!LocalCharacter || LocalCharacter->GetHealth() <= 0)
+		return 0;
+
+	if (!bLoadedAreaTriggers)
+	{
+		if (!CachedMpq)
+			CacheWorldResources();
+		if (!CachedMpq)
+			return 0;
+
+		TArray<uint8> Raw;
+		FDbcParser Parser;
+		bLoadedAreaTriggers = true;
+		if (!CachedMpq->ReadFile(TEXT("DBFilesClient\\AreaTrigger.dbc"), Raw) || !Parser.Parse(Raw) || !AreaTriggers.Load(Parser))
+			UE_LOG(LogWowGameplay, Warning, TEXT("Could not load DBFilesClient/AreaTrigger.dbc"));
+	}
+	return AreaTriggers.Update(PacketHandler.CurrentMapId, WowPosition, ActiveAreaTriggerId);
 }
 
 void AWowGameplayController::OnOpcodeReceived(uint16 Opcode)
@@ -1359,6 +1410,11 @@ void AWowGameplayController::OnOpcodeReceived(uint16 Opcode)
 
 	FWowEventSystem* EventSystem = UIManager->GetEventSystem();
 	if (!EventSystem) return;
+	if (Opcode == WowOpcode::SMSG_NEW_TAXI_PATH)
+	{
+		FireUIEvent(TEXT("UI_INFO_MESSAGE"), {EventSystem->ResolveText(TEXT("ERR_NEWTAXIPATH"))});
+		return;
+	}
 
 	if(Opcode==WowOpcode::SMSG_TALENTS_INFO && ConnectionManager)
 	{
@@ -2231,6 +2287,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 
 void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation)
 {
+	ActiveAreaTriggerId = 0;
 	UE_LOG(LogWowGameplay, Log, TEXT("Map transfer to: map=%u pos=(%.1f,%.1f,%.1f) orient=%.2f"),
 		MapId, X, Y, Z, Orientation);
 
@@ -2853,6 +2910,12 @@ void AWowGameplayController::UpdatePlayerAnimations()
 				UpdateWorldHandEquipment(*Self, PlayerChar, true);
 				AnimController->SetCombatReadyAnimation(static_cast<EWowAnimId>(GetMeleeSequences(Handler,*Self).Ready));
 			}
+            if (PlayerChar->IsAwaitingSpiritRelease())
+            {
+                AnimController->UpdateDeathPose();
+                return;
+            }
+            AnimController->RestoreLivingPose();
 			AnimController->UpdateLocalPlayerState(PlayerChar, PlayerChar->bIsWalking, Self && (Self->GetField(UnitField::FLAGS) & 0x00080000));
 		}
 	}
@@ -3958,6 +4021,13 @@ void AWowGameplayController::OnTaxiNodesShown(uint64 NpcGuid, uint32 CurrentNode
 	UE_LOG(LogWowGameplay, Log, TEXT("Taxi nodes shown by NPC %llu, current node: %d"),
 		NpcGuid, CurrentNodeId);
 
+	if (UIManager && UIManager->IsUILoaded() && UIManager->GetFrameManager()->FindFrame(TEXT("TaxiFrame")) >= 0 &&
+		!ConnectionManager->PacketHandler.TaxiData.VisibleNodes.IsEmpty())
+	{
+		FireUIEvent(TEXT("TAXIMAP_OPENED"));
+		return;
+	}
+
 	// Create taxi map widget if needed
 	if (!TaxiMapWidget.IsValid())
 	{
@@ -4007,6 +4077,7 @@ void AWowGameplayController::OnTaxiActivateReply(uint8 Result)
 
 	if (Result != 0)
 	{
+		FireUIEvent(TEXT("UI_ERROR_MESSAGE"), {FString::Printf(TEXT("Cannot use taxi: %s"), ResultName)});
 		// Show error message
 		if (ChatWindow.IsValid())
 		{
@@ -4016,6 +4087,8 @@ void AWowGameplayController::OnTaxiActivateReply(uint8 Result)
 	}
 	else
 	{
+		ConnectionManager->PacketHandler.TaxiData.Clear();
+		FireUIEvent(TEXT("TAXIMAP_CLOSED"));
 		// Success - player should start flying
 		// Close taxi map
 		if (TaxiMapWidget.IsValid())

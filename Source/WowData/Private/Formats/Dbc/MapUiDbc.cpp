@@ -29,7 +29,9 @@ bool FMapUiDbc::Load(FMpqManager& Mpq)
     if(Read(TEXT("WorldMapContinent.dbc"),14)) for(uint32 I=0;I<P.GetRecordCount();++I)
     {
         FContinent C; C.Id=P.GetUInt(I,0); C.MapId=P.GetUInt(I,1); C.Left=P.GetUInt(I,2); C.Right=P.GetUInt(I,3); C.Top=P.GetUInt(I,4); C.Bottom=P.GetUInt(I,5);
-        C.Offset={P.GetFloat(I,6),P.GetFloat(I,7)}; C.Scale=P.GetFloat(I,8); C.WorldMap=P.GetUInt(I,13); ContinentRows.Add(C);
+        C.Offset={P.GetFloat(I,6),P.GetFloat(I,7)}; C.Scale=P.GetFloat(I,8); C.WorldMap=P.GetUInt(I,13);
+        C.TaxiMin={P.GetFloat(I,9),P.GetFloat(I,10)}; C.TaxiMax={P.GetFloat(I,11),P.GetFloat(I,12)};
+        ContinentRows.Add(C);
     }
     if(Read(TEXT("DungeonMap.dbc"),8)) for(uint32 I=0;I<P.GetRecordCount();++I)
     {

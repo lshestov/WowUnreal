@@ -14,6 +14,9 @@
 #include "Formats/M2Types.h"
 #include "Formats/M2Parser.h"
 #include "Mpq/MpqManager.h"
+#include "WowPlayerCharacter.h"
+#include "WowPlayerMovementComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 namespace
@@ -95,6 +98,73 @@ bool FIdleWowWmoCollisionFlags::RunTest(const FString& Parameters)
         TestFalse(TEXT("Detail-only triangles do not create invisible blockers"), FWowWorldCollision::FindFloor(World, FVector(20,320,150), nullptr, Hit));
         TestTrue(TEXT("Material 255 collision-only face is retained"), FWowWorldCollision::FindFloor(World, FVector(20,620,150), nullptr, Hit));
         TestTrue(TEXT("Explicit collision flag is retained"), FWowWorldCollision::FindFloor(World, FVector(20,920,150), nullptr, Hit));
+        DestroyCollisionWorld(World);
+        return true;
+    }));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowSaldeanStairs, "WowUnreal.Collision.SaldeanStairs",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowSaldeanStairs::RunTest(const FString&)
+{
+    FString DataPath;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath)) { AddError(TEXT("Supply -wowdata=<existing Data>")); return false; }
+    FMpqManager Mpq;
+    TArray<uint8> Bytes;
+    if (!TestTrue(TEXT("Read original Saldean farmhouse exterior"),
+        Mpq.Initialize(DataPath) && Mpq.ReadFile(TEXT("World\\WMO\\Azeroth\\Buildings\\Westfall_HumanTwoStory\\Westfall_HumanTwoStory_000.wmo"), Bytes)))
+        return false;
+    const auto Exterior = FWmoParser::ParseGroup(Bytes);
+    if (!TestTrue(TEXT("Original stair ramp triangles are available"),
+        Exterior.Indices.Num() >= 1105 * 3 && Exterior.HasCollision(1103) && Exterior.HasCollision(1104)))
+        return false;
+    if (!TestTrue(TEXT("Read original Saldean farmhouse interior"),
+        Mpq.ReadFile(TEXT("World\\WMO\\Azeroth\\Buildings\\Westfall_HumanTwoStory\\Westfall_HumanTwoStory_001.wmo"), Bytes)))
+        return false;
+
+    UWorld* World = CollisionWorld();
+    auto* Root = CollisionRoot(World);
+    FWowWorldCollision::AddWmo(Root, TEXT("FarmExterior"), Exterior);
+    FWowWorldCollision::AddWmo(Root, TEXT("FarmInterior"), FWmoParser::ParseGroup(Bytes));
+    // The approach terrain clips the lower portion of the original ramp at
+    // approximately local Z -1.78 yards. Continue that floor around the facade.
+    FWowWorldCollision::Create(Root, TEXT("FarmTerrain"),
+        {{-1900,500,-178}, {-800,500,-178}, {-800,2400,-178}, {-1900,2400,-178}}, {0,1,2,0,2,3});
+    FWowWorldCollision::Create(Root, TEXT("SteepTerrainControl"),
+        {{-1900,2700,-178}, {-1120,2700,-178}, {-1120,3300,-178}, {-1900,3300,-178},
+         {-930,2700,122}, {-930,3300,122}}, {0,1,2,0,2,3,1,4,5,1,5,2});
+    const double Started = FPlatformTime::Seconds();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, World, Root, Started]()
+    {
+        if (!FWowWorldCollision::IsReady(Root->GetOwner()) && FPlatformTime::Seconds() - Started < 8)
+            return false;
+        FActorSpawnParameters Params;
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        const auto Walk = [this, World, &Params](double Y)
+        {
+            auto* Player = World->SpawnActor<AWowPlayerCharacter>(FVector(-1410,Y,-88), FRotator::ZeroRotator, Params);
+            auto* Movement = Player->GetCharacterMovement();
+            TestTrue(TEXT("The player uses the production movement component"), Movement->IsA<UWowPlayerMovementComponent>());
+            Movement->bRunPhysicsWithNoController = true;
+            Movement->SetMovementMode(MOVE_Walking);
+            for (int32 Tick = 0; Tick < 85; ++Tick)
+            {
+                Player->AddMovementInput(FVector::ForwardVector, 1.0f, true);
+                Movement->TickComponent(1.0f / 60.0f, LEVELTICK_All, nullptr);
+            }
+            const FVector End = Player->GetActorLocation();
+            Player->Destroy();
+            return End;
+        };
+        const FVector ThroughDoor = Walk(1171.5);
+        const FVector AtFacade = Walk(800.0);
+        const FVector AtCliff = Walk(3000.0);
+        AddInfo(FString::Printf(TEXT("Normal walking end %s; off-axis facade end %s; steep terrain end %s"),
+            *ThroughDoor.ToString(), *AtFacade.ToString(), *AtCliff.ToString()));
+        TestTrue(TEXT("A walking player reaches the real upper landing"), ThroughDoor.X > -985 && ThroughDoor.Z > -55);
+        TestTrue(TEXT("The off-axis farmhouse wall stays solid"), AtFacade.X < -710);
+        TestTrue(TEXT("Steep terrain still blocks ordinary walking"), AtCliff.X < -1000 && AtCliff.Z < -45);
         DestroyCollisionWorld(World);
         return true;
     }));
@@ -216,6 +286,41 @@ bool FIdleWowWmoAreas::RunTest(const FString&)
     TestTrue(TEXT("Portal limit and graph traversal preserve current-room priority"),CurrentOnly.Num()==1 && CurrentOnly[0].Group==0 && Rooms.Num()>1 && Connected.Last().Group==0);
     TArray<uint8> ArtBytes; Mpq.ReadFile(TEXT("Textures\\Minimap\\8d5e281bd5678bdfb6e6e18717d4b3ab.blp"),ArtBytes); const auto Art=FBlpParser::Parse(ArtBytes);
     TestTrue(TEXT("Generated half-yard quads match the real 128px room tile and two-texel border"),Art.bIsValid && Art.Width==128 && CurrentOnly.Num()==1 && FMath::IsNearlyEqual(CurrentOnly[0].Bounds.GetSize().X,Art.Width*.5+2));
+
+    auto* AtlasActor = World->SpawnActor<AActor>();
+    auto* Atlas = NewObject<UWowWmoAreaComponent>(AtlasActor);
+    AtlasActor->AddInstanceComponent(Atlas);
+    Atlas->Groups.SetNum(1);
+    const auto SelectAtlas = [this, &Mpq, Atlas, &Position](const TCHAR* Wmo, uint32 NameSet, int32 Group)
+    {
+        TArray<uint8> Bytes;
+        if (!TestTrue(TEXT("Original WMO atlas root is readable"), Mpq.ReadFile(FString(Wmo) + TEXT(".wmo"), Bytes)))
+            return FWowWmoLocation();
+        const auto WmoRoot = FWmoParser::ParseRoot(Bytes);
+        Atlas->RootId = WmoRoot.RootId;
+        Atlas->NameSet = NameSet;
+        if (!TestTrue(TEXT("Original WMO atlas group is readable"),
+                Mpq.ReadFile(FString::Printf(TEXT("%s_%03d.wmo"), Wmo, Group), Bytes)))
+            return FWowWmoLocation();
+        const auto RoomData = FWmoParser::ParseGroup(Bytes);
+        Atlas->Groups[0].Id = RoomData.GroupId;
+        Atlas->Groups[0].Flags = RoomData.Flags;
+        return Atlas->Location(0, Position, 0);
+    };
+    const TCHAR* City = TEXT("World\\WMO\\Azeroth\\Buildings\\Stormwind\\Stormwind");
+    const auto BankRoom = SelectAtlas(City, 0, 81);
+    TestTrue(TEXT("A city room keeps the geographic minimap and indoor identity"),
+        BankRoom.AreaId == 1519 && BankRoom.Indoors && !BankRoom.Minimap && !BankRoom.WholeMap);
+    const auto CityAtlas = SelectAtlas(City, 0, 257);
+    TestTrue(TEXT("The authored city atlas group still uses the whole map"),
+        CityAtlas.AreaId == 1519 && CityAtlas.Minimap && CityAtlas.WholeMap);
+    const auto MineRoom = SelectAtlas(TEXT("World\\WMO\\Dungeon\\MD_Goldmine\\MD_Goldmine_VariantA"), 3, 13);
+    TestTrue(TEXT("Fargodeep still uses portal-connected room minimap art"),
+        MineRoom.AreaId == 57 && MineRoom.Indoors && MineRoom.Minimap && !MineRoom.WholeMap);
+    const auto SpiderMineRoom = SelectAtlas(TEXT("World\\WMO\\Dungeon\\MD_Spidermine\\MD_Spidermine"), 3, 4);
+    TestTrue(TEXT("Jasperlode still uses portal-connected room minimap art"),
+        SpiderMineRoom.AreaId == 54 && SpiderMineRoom.Indoors && SpiderMineRoom.Minimap && !SpiderMineRoom.WholeMap);
+
     const double Started=FPlatformTime::Seconds();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,World,Meta,Position,Started]()
     {

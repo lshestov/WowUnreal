@@ -229,6 +229,8 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
         return;
     }
 
+    if (HandleForcedSpeed(Opcode, Data)) return;
+
     if(Opcode==0x0329 || Opcode==0x04EB)
     {
         FPacketReader R(Data); if(R.CanRead(4)) { auto& Difficulty=Opcode==0x0329?DungeonDifficulty:RaidDifficulty; Difficulty=R.ReadU32(); }
@@ -334,6 +336,7 @@ void FWowPacketHandler::HandleLoginVerifyWorld(FPacketReader& R)
     QuestLog.Empty();
 
     CurrentMapId=MapId;
+    LastLocalMovementGuid = 0;
     OnLoginVerifyWorld.Broadcast(MapId, X, Y, Z, O);
 }
 
@@ -1545,11 +1548,13 @@ void FWowPacketHandler::HandleGroupInvite(FPacketReader& R)
 
 void FWowPacketHandler::HandleShowTaxiNodes(FPacketReader& R)
 {
-    if (!R.CanRead(16)) return; // windowFlags + npcGuid + currentNodeId
+    constexpr uint32 MaskWords = 14;
+    if (!R.CanRead(16 + MaskWords * sizeof(uint32))) return;
 
     uint32 WindowFlags = R.ReadU32();
     uint64 NpcGuid = R.ReadU64();
     uint32 CurrentNodeId = R.ReadU32();
+    if (NpcGuid == 0 || CurrentNodeId == 0 || CurrentNodeId > MaskWords * 32) return;
 
     UE_LOG(LogWowPacket, Log, TEXT("SHOWTAXINODES: npc=%llu current=%d flags=0x%X"),
            NpcGuid, CurrentNodeId, WindowFlags);
@@ -1575,33 +1580,51 @@ void FWowPacketHandler::HandleShowTaxiNodes(FPacketReader& R)
         }
     }
 
-    // Read known nodes bitmask (variable length)
-    // Each byte contains 8 node flags, calculate how many bytes we need
-    int32 MaxNodeId = 256;
-    if (!TaxiData.AllNodes.IsEmpty())
+    TaxiData.KnownNodes.Init(false, MaskWords * 32 + 1);
+    for (uint32 Word = 0; Word < MaskWords; ++Word)
     {
-        MaxNodeId = 0;
-        for (const auto& Node : TaxiData.AllNodes)
-        {
-            MaxNodeId = FMath::Max(MaxNodeId, (int32)Node.Id);
-        }
+        const uint32 Mask = R.ReadU32();
+        for (uint32 Bit = 0; Bit < 32; ++Bit)
+            TaxiData.KnownNodes[Word * 32 + Bit + 1] = (Mask & (1u << Bit)) != 0;
     }
-    const int32 BitmaskBytes = (MaxNodeId + 7) / 8;
 
-    TaxiData.KnownNodes.SetNum(MaxNodeId + 1);
-    TaxiData.KnownNodes.Init(false, MaxNodeId + 1);
-
-    for (int32 ByteIndex = 0; ByteIndex < BitmaskBytes && R.CanRead(1); ++ByteIndex)
+    if (const auto* Current = TaxiData.FindNode(CurrentNodeId))
     {
-        uint8 Byte = R.ReadU8();
-        for (int32 BitIndex = 0; BitIndex < 8; ++BitIndex)
+        const auto& Dbc = FDbcStore::Get();
+        const auto Map = [&Dbc](const FWowTaxiNode& Node)
         {
-            const int32 NodeId = ByteIndex * 8 + BitIndex;
-            if (NodeId < TaxiData.KnownNodes.Num() && (Byte & (1 << BitIndex)))
+            FVector Position(Node.X, Node.Y, Node.Z);
+            uint32 Floor = 0;
+            return Dbc.MapUi().Transform(Node.MapId, Position, Floor);
+        };
+        TaxiData.DisplayMapId = Map(*Current);
+        for (const auto& Node : TaxiData.AllNodes)
+            if ((TaxiData.IsNodeKnown(Node.Id) || Node.Id == CurrentNodeId) && Map(Node) == TaxiData.DisplayMapId)
+                TaxiData.VisibleNodes.Add(Node.Id);
+        TaxiData.VisibleNodes.Sort();
+
+        // Direct connections take precedence. For the rest, walk only routes
+        // whose intermediate nodes the realm says the player has discovered.
+        TaxiData.Routes.Add(CurrentNodeId, {{CurrentNodeId}, 0});
+        TArray<uint32> Pending = {CurrentNodeId};
+        for (int32 QueueIndex = 0; QueueIndex < Pending.Num(); ++QueueIndex)
+        {
+            const uint32 From = Pending[QueueIndex];
+            const auto* Paths = Dbc.TaxiNodes().PathsFrom(From);
+            if (!Paths) continue;
+            const FWowTaxiData::FRoute ParentRoute = TaxiData.Routes.FindChecked(From);
+            for (const auto& Path : *Paths)
             {
-                TaxiData.KnownNodes[NodeId] = true;
+                if (TaxiData.Routes.Contains(Path.To) || !TaxiData.VisibleNodes.Contains(Path.To))
+                    continue;
+                FWowTaxiData::FRoute Route = ParentRoute;
+                Route.Nodes.Add(Path.To);
+                Route.Cost += Path.Cost;
+                TaxiData.Routes.Add(Path.To, MoveTemp(Route));
+                Pending.Add(Path.To);
             }
         }
+        TaxiData.Routes.Remove(CurrentNodeId);
     }
 
     int32 KnownCount = 0;
@@ -1611,6 +1634,11 @@ void FWowPacketHandler::HandleShowTaxiNodes(FPacketReader& R)
     }
     UE_LOG(LogWowPacket, Log, TEXT("Player knows %d taxi nodes"), KnownCount);
 
+    if (GossipMenu.Guid == NpcGuid)
+    {
+        GossipMenu = FWowGossipMenu();
+        OnGossipClosed.Broadcast();
+    }
     OnTaxiNodesShown.Broadcast(NpcGuid, CurrentNodeId);
 }
 
@@ -1625,9 +1653,6 @@ void FWowPacketHandler::HandleActivateTaxiReply(FPacketReader& R)
     UE_LOG(LogWowPacket, Log, TEXT("ACTIVATETAXIREPLY: result=%d"), Result);
 
     OnTaxiActivateReply.Broadcast(static_cast<uint8>(Result));
-
-    // Close taxi window
-    TaxiData.bTaxiWindowOpen = false;
 }
 
 // ── SMSG_NEW_TAXI_PATH ──────────────────────────────────────────────────────
@@ -1637,9 +1662,6 @@ void FWowPacketHandler::HandleNewTaxiPath(FPacketReader& R)
 {
     UE_LOG(LogWowPacket, Log, TEXT("NEW_TAXI_PATH: refreshing taxi data"));
 
-    // This packet indicates that the player's taxi path has been updated
-    // The client should refresh its taxi information
-    TaxiData.bTaxiWindowOpen = false;
 }
 
 // ── SMSG_WHO ────────────────────────────────────────────────────────────────
@@ -1910,30 +1932,39 @@ void FWowPacketHandler::SendWardenResponse(uint32 Opcode, const TArray<uint8>& D
 // ──────────────────────────────────────────────────────────────────────────
 
 // ── SMSG_CORPSE_RECLAIM_DELAY ────────────────────────────────────────────
-// uint32 delayTimeInSeconds
+// uint32 delayTimeInMilliseconds
 
 void FWowPacketHandler::HandleCorpseReclaimDelay(FPacketReader& R)
 {
-    if (!R.CanRead(4)) return;
+    if (R.Remaining() != 4) return;
 
-    uint32 DelayTime = R.ReadU32();
-    float DelayInSeconds = static_cast<float>(DelayTime);
+    const uint32 DelayTime = R.ReadU32();
+    const float DelayInSeconds = DelayTime / 1000.f;
+    CorpseReclaimReadyAt = FPlatformTime::Seconds() + DelayInSeconds;
 
-    UE_LOG(LogWowPacket, Log, TEXT("CORPSE_RECLAIM_DELAY: delay=%u seconds"), DelayTime);
+    UE_LOG(LogWowPacket, Log, TEXT("CORPSE_RECLAIM_DELAY: delay=%u ms"), DelayTime);
 
     OnCorpseReclaimDelay.Broadcast(DelayInSeconds);
 }
 
 // ── SMSG_RESURRECT_REQUEST ───────────────────────────────────────────────
-// uint64 resurrectorGuid, FString resurrectorName, uint8 unk
+// uint64 GUID, uint32 name bytes, terminated name, uint8 reserved,
+// uint8 resurrection sickness, optional uint32 delay override.
 
 void FWowPacketHandler::HandleResurrectRequest(FPacketReader& R)
 {
-    if (!R.CanRead(8)) return;
-
-    uint64 ResurrectorGuid = R.ReadU64();
-    FString ResurrectorName = R.ReadCString();
-    uint8 Unknown = R.ReadU8();
+    if (!R.CanRead(15)) return;
+    const uint64 ResurrectorGuid = R.ReadU64();
+    const uint32 NameLength = R.ReadU32();
+    if (!NameLength || NameLength > 1024 || !R.CanRead(NameLength + 2)) return;
+    const int32 BeforeName = R.Remaining();
+    const FString ResurrectorName = R.ReadCString();
+    if (BeforeName - R.Remaining() != NameLength) return;
+    R.ReadU8();
+    const uint8 Sickness = R.ReadU8();
+    if (Sickness > 1 || (R.Remaining() != 0 && R.Remaining() != 4)) return;
+    if (R.Remaining() == 4)
+        CorpseReclaimReadyAt = FPlatformTime::Seconds() + R.ReadU32() / 1000.0;
 
     UE_LOG(LogWowPacket, Log, TEXT("RESURRECT_REQUEST: resurrector=%llu name=%s"),
         ResurrectorGuid, *ResurrectorName);
@@ -1955,6 +1986,7 @@ void FWowPacketHandler::HandleMoveTeleport(FPacketReader& R)
     FWowMovementInfo Move=Entity->Movement; uint32 Time=0;
     if(!ParseMovementPayload(R,Move,Time)) return;
     Entity->Movement=Move;
+    LastLocalMovementGuid = 0;
     OnTeleportRequest.Broadcast(Guid,OrderCounter,Time,Move.Position,Move.Orientation);
     EntityManager.OnEntityUpdated.Broadcast(*Entity);
     OnPlayerTeleport.Broadcast(CurrentMapId,Move.Position.X,Move.Position.Y,Move.Position.Z);
@@ -2001,6 +2033,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
            MapId, X, Y, Z, Orientation);
 
     CurrentMapId=MapId;
+    LastLocalMovementGuid = 0;
     ServerAreaMapId=MapId; ServerZoneId=ServerAreaId=0; WorldStates.Reset(); ++WorldStateRevision;
     // A far teleport replaces visible world objects, while the player,
     // inventory, quest log and remote group roster retain their identities.

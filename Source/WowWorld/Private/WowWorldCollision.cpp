@@ -63,7 +63,9 @@ UProceduralMeshComponent* FWowWorldCollision::AddWmo(USceneComponent* Parent, FN
         // already converts the handedness; reversing again inverts sweep normals.
         Indices.Append({Group.Indices[I], Group.Indices[I + 1], Group.Indices[I + 2]});
     }
-    return Create(Parent, Name, Vertices, Indices);
+    UProceduralMeshComponent* Component = Create(Parent, Name, Vertices, Indices);
+    if (Component) Component->ComponentTags.Add(TEXT("WowWmoCollision"));
+    return Component;
 }
 
 void FWowWorldCollision::AppendM2(const FM2Data& Model, const FTransform& Transform,

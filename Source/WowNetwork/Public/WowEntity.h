@@ -1476,15 +1476,22 @@ struct FWowTaxiData
 {
     uint64 NpcGuid = 0;
     uint32 CurrentNodeId = 0;
+    uint32 DisplayMapId = 0;
+    TArray<uint32> VisibleNodes;
     TArray<bool> KnownNodes;        // Known taxi nodes (bitmask converted to array)
     TArray<FWowTaxiNode> AllNodes;  // All taxi nodes from DBC
+    struct FRoute { TArray<uint32> Nodes; uint32 Cost=0; };
+    TMap<uint32, FRoute> Routes;
     bool bTaxiWindowOpen = false;
 
     void Clear()
     {
         NpcGuid = 0;
         CurrentNodeId = 0;
+        DisplayMapId = 0;
+        VisibleNodes.Reset();
         KnownNodes.Empty();
+        Routes.Reset();
         bTaxiWindowOpen = false;
     }
 

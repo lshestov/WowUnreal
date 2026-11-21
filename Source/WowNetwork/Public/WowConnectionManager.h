@@ -63,7 +63,8 @@ public:
     /** Send a movement packet to the server */
     UFUNCTION(BlueprintCallable) void SendMovement(int32 Opcode, const FVector& Position, float Orientation, int32 MoveFlags);
     void SendMovementInfo(int32 Opcode,const FWowMovementInfo& Movement);
-    static TArray<uint8> BuildMovementPacket(uint64 Guid,const FWowMovementInfo& Movement,uint32 TimeMilliseconds);
+    static TArray<uint8> BuildMovementPacket(uint64 Guid,const FWowMovementInfo& Movement,uint32 TimeMilliseconds,
+        TOptional<uint32> OrderCounter = {});
     void SendTeleportAck(uint64 Guid,uint32 OrderCounter,uint32 TimeMilliseconds);
     static TArray<uint8> BuildTeleportAckPacket(uint64 Guid,uint32 OrderCounter,uint32 TimeMilliseconds);
     void RequestQuestPois();

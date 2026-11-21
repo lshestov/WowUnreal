@@ -545,6 +545,9 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
         }
     }
 
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\TaxiPath.dbc"), Parser))
+        TaxiNodesDbc.LoadPaths(Parser);
+
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SkillLine.dbc"),Parser)) SpellBookDbc.LoadSkills(Parser);
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SpellDuration.dbc"),Parser)) SpellDbc.LoadTimes(Parser,false);
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SpellCastTimes.dbc"),Parser)) SpellDbc.LoadTimes(Parser,true);

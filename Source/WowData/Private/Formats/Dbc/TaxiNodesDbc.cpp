@@ -1,5 +1,18 @@
 #include "Formats/Dbc/TaxiNodesDbc.h"
 
+bool FTaxiNodesDbc::LoadPaths(const FDbcParser& Parser)
+{
+    Paths.Reset();
+    if (!Parser.IsValid() || Parser.GetFieldCount() < 4)
+        return false;
+    for (uint32 Index = 0; Index < Parser.GetRecordCount(); ++Index)
+    {
+        const uint32 From = Parser.GetUInt(Index, 1);
+        Paths.FindOrAdd(From).Add({Parser.GetUInt(Index, 2), Parser.GetUInt(Index, 3)});
+    }
+    return true;
+}
+
 DEFINE_LOG_CATEGORY_STATIC(LogTaxiNodesDbc, Log, All);
 
 bool FTaxiNodesDbc::Load(const FDbcParser& Parser)

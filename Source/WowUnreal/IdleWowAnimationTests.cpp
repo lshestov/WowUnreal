@@ -152,8 +152,13 @@ bool FIdleWowRuntimeAnimations::RunTest(const FString& Parameters)
     Player->ApplyServerSpeeds(7.f,2.5f,4.5f);
     Movement->SetMovementMode(MOVE_Walking);
     Movement->Velocity = FVector(700, 0, 0);
+    Player->ApplyServerSpeeds(3.5f, 2.5f, 4.5f, 4.722f, 2.5f);
+    TestEqual(TEXT("Daze clamps moving ground velocity immediately"), Movement->Velocity.Size2D(), 350.0);
+    TestEqual(TEXT("A run-only order keeps the independent swim cap"), Movement->MaxSwimSpeed, 4.722f * 100.f);
     Controller->UpdateLocalPlayerState(Player, false);
-    TestEqual(TEXT("Normal movement uses Run"), Instance->GetM2AnimationId(), 5);
+    TestEqual(TEXT("Dazed running keeps the Run gait"), Instance->GetM2AnimationId(), 5);
+    Player->ApplyServerSpeeds(7.f, 2.5f, 4.5f);
+    TestEqual(TEXT("Expiring Daze restores the run cap"), Movement->MaxWalkSpeed, 700.f);
     Controller->UpdateLocalPlayerState(Player, true);
     TestEqual(TEXT("Walking toggle uses Walk"), Instance->GetM2AnimationId(), 4);
     Movement->Velocity = -Player->GetActorForwardVector()*450.f;

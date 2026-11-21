@@ -46,8 +46,10 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case CMSG_CHAR_ENUM:                return TEXT("CMSG_CHAR_ENUM");
     case CMSG_KEEP_ALIVE:               return TEXT("CMSG_KEEP_ALIVE");
     case CMSG_GAMEOBJ_USE:              return TEXT("CMSG_GAMEOBJ_USE");
+    case CMSG_AREATRIGGER:              return TEXT("CMSG_AREATRIGGER");
     case CMSG_GET_MAIL_LIST:            return TEXT("CMSG_GET_MAIL_LIST");
     case CMSG_BANKER_ACTIVATE:          return TEXT("CMSG_BANKER_ACTIVATE");
+    case CMSG_BINDER_ACTIVATE:          return TEXT("CMSG_BINDER_ACTIVATE");
     case CMSG_INITIATE_TRADE:           return TEXT("CMSG_INITIATE_TRADE");
     case CMSG_BEGIN_TRADE:              return TEXT("CMSG_BEGIN_TRADE");
     case CMSG_ACCEPT_TRADE:             return TEXT("CMSG_ACCEPT_TRADE");

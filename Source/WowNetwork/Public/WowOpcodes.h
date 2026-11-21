@@ -194,9 +194,9 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_NPC_TEXT_UPDATE         = 0x0180;
 
     // Quest system opcodes
-    inline constexpr uint16 CMSG_QUESTGIVER_HELLO        = 0x0182;
+    inline constexpr uint16 CMSG_QUESTGIVER_HELLO        = 0x0184;
     inline constexpr uint16 SMSG_QUESTGIVER_STATUS       = 0x0183;
-    inline constexpr uint16 SMSG_QUESTGIVER_QUEST_LIST   = 0x0184;
+    inline constexpr uint16 SMSG_QUESTGIVER_QUEST_LIST   = 0x0185;
     inline constexpr uint16 CMSG_QUESTGIVER_QUERY_QUEST = 0x0186;
     inline constexpr uint16 SMSG_QUESTGIVER_QUEST_DETAILS = 0x0188;
     inline constexpr uint16 CMSG_QUESTGIVER_ACCEPT_QUEST = 0x0189;
@@ -256,15 +256,18 @@ namespace WowOpcode
 
     // ── Taxi / Flight Path System ───────────────────────────────────────────
     inline constexpr uint16 SMSG_SHOWTAXINODES          = 0x01A9;
-    inline constexpr uint16 SMSG_ACTIVATETAXIREPLY      = 0x01AA;
+    inline constexpr uint16 SMSG_ACTIVATETAXIREPLY      = 0x01AE;
     inline constexpr uint16 CMSG_ACTIVATETAXI           = 0x01AD;
-    inline constexpr uint16 SMSG_NEW_TAXI_PATH          = 0x01AE;
+    inline constexpr uint16 SMSG_NEW_TAXI_PATH          = 0x01AF;
+    inline constexpr uint16 CMSG_ACTIVATETAXIEXPRESS    = 0x0312;
 
     // ── Death / Corpse / Resurrection ────────────────────────────────────────
     inline constexpr uint16 CMSG_REPOP_REQUEST          = 0x015A;
-    inline constexpr uint16 SMSG_CORPSE_RECLAIM_DELAY   = 0x015B;
-    inline constexpr uint16 SMSG_RESURRECT_REQUEST      = 0x015C;
-    inline constexpr uint16 CMSG_RESURRECT_RESPONSE     = 0x015F;
+    inline constexpr uint16 CMSG_RECLAIM_CORPSE         = 0x01D2;
+    inline constexpr uint16 CMSG_SELF_RES               = 0x02B3;
+    inline constexpr uint16 SMSG_CORPSE_RECLAIM_DELAY   = 0x0269;
+    inline constexpr uint16 SMSG_RESURRECT_REQUEST      = 0x015B;
+    inline constexpr uint16 CMSG_RESURRECT_RESPONSE     = 0x015C;
 
     // ── Mail System ─────────────────────────────────────────────────────────
     inline constexpr uint16 CMSG_SEND_MAIL             = 0x0238;
@@ -274,9 +277,10 @@ namespace WowOpcode
 
     // ── GameObject Interaction ─────────────────────────────────────────────
     inline constexpr uint16 CMSG_GAMEOBJ_USE           = 0x00B1;
+    inline constexpr uint16 CMSG_AREATRIGGER           = 0x00B4;
 
     // ── Bank System ────────────────────────────────────────────────────────
-    inline constexpr uint16 CMSG_BANKER_ACTIVATE       = 0x01B5;
+    inline constexpr uint16 CMSG_BANKER_ACTIVATE       = 0x01B7;
     inline constexpr uint16 SMSG_SHOW_BANK             = 0x01B8;
 
     // Auth result codes

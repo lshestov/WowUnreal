@@ -177,6 +177,8 @@ namespace PlayerField
     inline constexpr uint16 FLAGS         = BASE + 0x0002;
     inline constexpr uint16 BYTES         = BASE + 0x0005;
     inline constexpr uint16 BYTES_2       = BASE + 0x0006;
+    inline constexpr uint16 FIELD_BYTES   = BASE + 0x0419;
+    inline constexpr uint16 SELF_RES_SPELL = BASE + 0x041B;
     inline constexpr uint16 FIELD_BYTES2  = BASE + 0x0439; // Private player field; byte 3 holds aura vision.
     inline constexpr uint16 XP            = BASE + 0x01E6;
     inline constexpr uint16 NEXT_LEVEL_XP = BASE + 0x01E7;
@@ -295,7 +297,8 @@ namespace CorpseField
 
     inline constexpr uint16 OWNER = BASE + 0x0000; // 2
 
-    inline constexpr uint16 END = BASE + 0x0012;
+    inline constexpr uint16 FLAGS = BASE + 0x001B;
+    inline constexpr uint16 END = BASE + 0x001E;
 }
 
 // UpdateObject block types

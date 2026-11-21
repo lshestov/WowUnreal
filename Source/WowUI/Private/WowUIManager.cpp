@@ -558,6 +558,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
     {
         NextItemComparisonUpdate=Now+.2; LuaVM->BeginCallback();
         WowLuaApi::UpdateGroupState(LuaVM->GetState());
+        WowLuaApi::UpdateDeathState(LuaVM->GetState());
         WowLuaApi::UpdateLootState(LuaVM->GetState());
         WowLuaApi::UpdateGuildState(LuaVM->GetState());
         WowLuaApi::UpdateInspectState(LuaVM->GetState());
@@ -572,6 +573,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         WowLuaApi::UpdateItemComparisons(LuaVM->GetState());
         WowLuaApi::UpdateMerchant(LuaVM->GetState());
         WowLuaApi::UpdateBank(LuaVM->GetState());
+        WowLuaApi::UpdateTaxi(LuaVM->GetState());
         WowLuaApi::UpdateMail(LuaVM->GetState());
         WowLuaApi::UpdateTrade(LuaVM->GetState());
         WowLuaApi::UpdateChannels(LuaVM->GetState());

@@ -16,6 +16,9 @@ class WOWDATA_API FTaxiNodesDbc
 {
 public:
     bool Load(const FDbcParser& Parser);
+    bool LoadPaths(const FDbcParser& Parser);
+    struct FPath { uint32 To=0, Cost=0; };
+    const TArray<FPath>* PathsFrom(uint32 From) const { return Paths.Find(From); }
     const FTaxiNodesDbcEntry* GetById(uint32 ID) const;
     const TArray<FTaxiNodesDbcEntry>& GetAll() const { return Entries; }
     int32 Num() const { return Entries.Num(); }
@@ -23,4 +26,5 @@ public:
 private:
     TArray<FTaxiNodesDbcEntry> Entries;
     TMap<uint32, int32> IdIndex;
+    TMap<uint32, TArray<FPath>> Paths;
 };

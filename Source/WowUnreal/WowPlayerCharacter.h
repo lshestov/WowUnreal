@@ -16,7 +16,7 @@ class WOWUNREAL_API AWowPlayerCharacter : public ACharacter
 {
     GENERATED_BODY()
 public:
-    AWowPlayerCharacter();
+    explicit AWowPlayerCharacter(const FObjectInitializer& ObjectInitializer);
 
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaTime) override;
@@ -81,7 +81,11 @@ public:
     float FallDamageMinHeight = 1500.0f; // ~15 WoW yards
 
     /** Apply speeds received from the server entity */
-    void ApplyServerSpeeds(float ServerRunSpeed, float ServerWalkSpeed, float ServerRunBackSpeed = 4.5f);
+    void ApplyServerSpeeds(float ServerRunSpeed, float ServerWalkSpeed, float ServerRunBackSpeed,
+        float ServerSwimSpeed = 4.722f, float ServerSwimBackSpeed = 2.5f);
+
+    void SetAwaitingSpiritRelease(bool bAwaiting);
+    bool IsAwaitingSpiritRelease() const { return bAwaitingSpiritRelease; }
 
     /** Apply server spawn data */
     void ApplyLoginSpawn(const FVector& SpawnPos, float OrientationRadians);
@@ -101,8 +105,13 @@ public:
     void SetupAnimationController(class UWowAnimationController* AnimController);
 
 private:
+    TOptional<float> ServerWalkCap;
+    TOptional<float> ServerRunBackCap;
+    TOptional<float> ServerSwimCap;
+    TOptional<float> ServerSwimBackCap;
     friend class FIdleWowRuntimeAnimations;
     void RefreshGroundSpeed();
+    bool bAwaitingSpiritRelease = false;
     bool bIsBackpedaling = false;
     void OnMove(const FInputActionValue& Value);
     void OnLook(const FInputActionValue& Value);

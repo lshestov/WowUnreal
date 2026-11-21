@@ -1,4 +1,6 @@
 #include "WowPlayerCharacter.h"
+#include "WowPlayerMovementComponent.h"
+#include "Coord/WowCoordinate.h"
 #include "Components/CapsuleComponent.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -30,7 +32,8 @@ static UInputAction* CreateInputAction(UObject* Outer, const TCHAR* Name, EInput
 	return Action;
 }
 
-AWowPlayerCharacter::AWowPlayerCharacter()
+AWowPlayerCharacter::AWowPlayerCharacter(const FObjectInitializer& ObjectInitializer)
+    : Super(ObjectInitializer.SetDefaultSubobjectClass<UWowPlayerMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
 	PrimaryActorTick.bCanEverTick = true;
 
@@ -55,7 +58,8 @@ AWowPlayerCharacter::AWowPlayerCharacter()
 	Mov->AirControl = 0.2f;
 	Mov->GravityScale = 1.5f;
 	Mov->BrakingDecelerationWalking = 2000.0f;
-	Mov->MaxStepHeight = 45.0f;
+	// Wrath lets a normal-sized player step up one yard, including WMO entrance stairs.
+	Mov->MaxStepHeight = FWowCoordinate::SCALE;
 	Mov->SetWalkableFloorAngle(50.0f);
 	Mov->MaxSwimSpeed = RunSpeed * SwimSpeedFactor;
 
@@ -213,6 +217,7 @@ void AWowPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 
 void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
 {
+    if (bAwaitingSpiritRelease) return;
 	const FVector2D Input = Value.Get<FVector2D>();
 	bIsBackpedaling = Input.Y < 0.f;
 	GetCharacterMovement()->bOrientRotationToMovement = !bIsBackpedaling;
@@ -253,6 +258,7 @@ void AWowPlayerCharacter::OnLook(const FInputActionValue& Value)
 
 void AWowPlayerCharacter::OnJumpPressed()
 {
+    if (bAwaitingSpiritRelease) return;
 	// Swimming: space = swim up (handled by character movement in swimming mode)
 	Jump();
 }
@@ -283,6 +289,7 @@ void AWowPlayerCharacter::OnToggleWalk()
 
 void AWowPlayerCharacter::OnToggleAutoRun()
 {
+    if (bAwaitingSpiritRelease) return;
 	bIsAutoRunning = !bIsAutoRunning;
 	if (bIsAutoRunning)
 	{
@@ -293,22 +300,58 @@ void AWowPlayerCharacter::OnToggleAutoRun()
 	UE_LOG(LogWowPlayerChar, Log, TEXT("Auto-run: %s"), bIsAutoRunning ? TEXT("ON") : TEXT("OFF"));
 }
 
-void AWowPlayerCharacter::RefreshGroundSpeed()
+void AWowPlayerCharacter::SetAwaitingSpiritRelease(bool bAwaiting)
 {
-	const float Speed = bIsWalking ? RunSpeed * WalkSpeedFactor : RunSpeed;
-	GetCharacterMovement()->MaxWalkSpeed = bIsBackpedaling ? FMath::Min(Speed, RunSpeed * BackpedalFactor) : Speed;
+    if (bAwaitingSpiritRelease == bAwaiting) return;
+    bAwaitingSpiritRelease = bAwaiting;
+    auto* Movement = GetCharacterMovement();
+    if (bAwaiting)
+    {
+        bIsAutoRunning = false;
+        StopJumping();
+        ConsumeMovementInputVector();
+        Movement->StopMovementImmediately();
+        Movement->DisableMovement();
+    }
+    else if (Movement->MovementMode == MOVE_None)
+    {
+        Movement->SetMovementMode(MOVE_Walking);
+    }
 }
 
-void AWowPlayerCharacter::ApplyServerSpeeds(float ServerRunSpeed, float ServerWalkSpeed, float ServerRunBackSpeed)
+void AWowPlayerCharacter::RefreshGroundSpeed()
 {
-	RunSpeed = ServerRunSpeed * 100.0f; // WoW units → cm
-	WalkSpeedFactor = (ServerRunSpeed > 0.0f) ? (ServerWalkSpeed / ServerRunSpeed) : 0.357f;
-	BackpedalFactor = ServerRunSpeed > 0.f ? ServerRunBackSpeed / ServerRunSpeed : 0.f;
+	auto* Movement = GetCharacterMovement();
+	const float WalkCap = ServerWalkCap.Get(RunSpeed * WalkSpeedFactor);
+	Movement->MaxWalkSpeed = bIsWalking ? WalkCap :
+		(bIsBackpedaling ? ServerRunBackCap.Get(RunSpeed * BackpedalFactor) : RunSpeed);
+	const float SwimCap = ServerSwimCap.Get(RunSpeed * SwimSpeedFactor);
+	Movement->MaxSwimSpeed = bIsBackpedaling ? ServerSwimBackCap.Get(SwimCap) : SwimCap;
+}
+
+void AWowPlayerCharacter::ApplyServerSpeeds(float ServerRunSpeed, float ServerWalkSpeed, float ServerRunBackSpeed,
+	float ServerSwimSpeed, float ServerSwimBackSpeed)
+{
+	// WoW units per second to Unreal centimeters per second.
+	RunSpeed = ServerRunSpeed * 100.f;
+	ServerWalkCap = ServerWalkSpeed * 100.f;
+	ServerRunBackCap = ServerRunBackSpeed * 100.f;
+	ServerSwimCap = ServerSwimSpeed * 100.f;
+	ServerSwimBackCap = ServerSwimBackSpeed * 100.f;
 
 	if (UCharacterMovementComponent* Mov = GetCharacterMovement())
 	{
+		const float OldCap = Mov->GetMaxSpeed();
 		RefreshGroundSpeed();
-		Mov->MaxSwimSpeed = RunSpeed * SwimSpeedFactor;
+		const float NewCap = Mov->GetMaxSpeed();
+		if (NewCap < OldCap && Mov->IsMovingOnGround())
+		{
+			Mov->Velocity = Mov->Velocity.GetClampedToMaxSize2D(NewCap);
+		}
+		else if (NewCap < OldCap && Mov->IsSwimming())
+		{
+			Mov->Velocity = Mov->Velocity.GetClampedToMaxSize(NewCap);
+		}
 	}
 }
 

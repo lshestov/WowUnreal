@@ -5,6 +5,7 @@ void FWowPacketHandler::ResetMapState()
     ServerAreaMapId=MAX_uint32; ServerZoneId=ServerAreaId=0;
     QuestPois.Reset(); QuestPoiRequests.Reset(); GossipPoi=FGossipPoi(); WorldStates.Reset();
     CorpseMarker=FDeathMarker(); ReleaseMarker=FDeathMarker(); CorpseKnown=CorpseRequested=false; CorpseDeadline=0;
+    CorpseReclaimReadyAt=0;
     QuestGiverStatuses.Reset(); ++QuestGiverStatusRevision; GameObjectTemplates.Reset(); GameObjectQueries.Reset(); MissingGameObjects.Reset();
     MinimapPing=FMinimapPing(); ++MinimapPingRevision;
     ++WorldStateRevision; ++QuestPoiRevision; ++MapPoiRevision;
@@ -58,8 +59,10 @@ void UWowConnectionManager::UpdateCorpseMarkers()
 {
     if(GetState()!=EWowSessionState::WorldInGame) return;
     auto& H=PacketHandler; const auto* P=H.EntityManager.GetLocalPlayer(); if(!P) return;
-    if(!P->IsDead() && !(P->GetField(PlayerField::FLAGS)&0x10))
+    if(!(P->GetField(PlayerField::FLAGS)&0x10))
     {
+        // The realm creates the corpse only after Release Spirit.
+        if(P->IsDead()) return;
         if(H.CorpseMarker.Present || H.ReleaseMarker.Present) ++H.MapPoiRevision;
         H.CorpseMarker=FWowPacketHandler::FDeathMarker(); H.ReleaseMarker=FWowPacketHandler::FDeathMarker(); H.CorpseKnown=H.CorpseRequested=false; return;
     }

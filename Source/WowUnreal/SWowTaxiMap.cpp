@@ -103,6 +103,8 @@ void SWowTaxiMap::ShowTaxiMap(const FWowTaxiData& TaxiData)
 
 void SWowTaxiMap::CloseTaxiMap()
 {
+    if (ConnectionManager.IsValid() && ConnectionManager->PacketHandler.TaxiData.NpcGuid == CurrentTaxiData.NpcGuid)
+        ConnectionManager->PacketHandler.TaxiData.Clear();
     CurrentTaxiData.Clear();
     NodeWidgets.Empty();
     NodesCanvas->ClearChildren();

@@ -29,6 +29,7 @@ struct FWowPvpUiView;
 struct FWowLfgUiView;
 struct FWowLfrUiView;
 struct FWowAchievementUiView;
+struct FWowDeathUiView;
 struct FWowItemTemplate;
 struct FWowItemEntity;
 struct FWowGuildEmblem;
@@ -56,6 +57,7 @@ struct FWowLuaContext
     TSharedPtr<FWowLfgUiView> LfgUi;
     TSharedPtr<FWowLfrUiView> LfrUi;
     TSharedPtr<FWowAchievementUiView> AchievementUi;
+    TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
     TFunction<uint32()> ResolveDungeonFloor;
     TFunction<uint32()> ResolveArea;
@@ -86,6 +88,8 @@ namespace WowLuaApi
     void UpdateMerchant(lua_State* L);
     void RegisterBankApi(lua_State* L);
     void UpdateBank(lua_State* L);
+    void RegisterTaxiApi(lua_State* L);
+    void UpdateTaxi(lua_State* L);
     void RegisterMailApi(lua_State* L);
     void UpdateMail(lua_State* L);
     void RegisterTradeApi(lua_State* L);
@@ -120,6 +124,8 @@ namespace WowLuaApi
     int SetGlyphTooltip(lua_State* L);
     int SetTalentTooltip(lua_State* L);
     void RegisterUnitApi(lua_State* L);
+    void RegisterDeathApi(lua_State* L);
+    void UpdateDeathState(lua_State* L);
     void UpdateCharacterStats(lua_State* L);
     void RegisterGroupApi(lua_State* L);
     void UpdateGroupState(lua_State* L);

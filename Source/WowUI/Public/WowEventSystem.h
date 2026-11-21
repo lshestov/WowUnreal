@@ -55,6 +55,7 @@ public:
 	/** Create a Lua global table for a named texture/fontstring region */
 	void CreateTextureRegionGlobal(const FString& RegionName, int64 ParentHandle = -1, const FString& ObjectType = TEXT("Texture"), const FString& InitialText = FString());
 	void ApplyRegionFont(const FString& RegionName,const FString& FontName);
+	TOptional<FLinearColor> GetFontObjectColor(const FString& FontName) const;
     static void RegisterFontDefinition(FWowLuaVM* VM,FWowFontManager* Fonts,const FWowXmlDirective& Definition);
 	void InitializeTextureRegion(const FWowTextureElement& Texture,const FString& Layer);
     /** Parent is on top of the Lua stack; pushes its new animation group. */

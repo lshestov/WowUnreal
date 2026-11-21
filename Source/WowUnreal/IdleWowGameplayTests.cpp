@@ -320,8 +320,8 @@ bool FGameplayGossipPackets::RunTest(const FString&)
     FWire QuestList;
     QuestList.Add(uint64(123)).Text("Welcome").Add(uint32(0)).Add(uint32(0)).Add(uint8(1))
         .Add(uint32(7)).Add(uint32(2)).Add(uint32(2)).Add(uint32(0)).Add(uint8(0)).Text("Kobold Camp Cleanup");
-    Handler.HandlePacket(WowOpcode::SMSG_QUESTGIVER_QUEST_LIST,QuestList.Data);
-    TestTrue(TEXT("Questgiver-only list also opens a selectable quest"),Handler.GossipMenu.Quests.Num()==1 && Handler.GossipMenu.Quests[0].Id==7);
+    Handler.HandlePacket(0x0185,QuestList.Data); // SMSG_QUESTGIVER_QUEST_LIST in client build 12340
+    TestTrue(TEXT("A questgiver-only list opens its own selectable quest"),Handler.GossipMenu.bQuestList && Handler.GossipMenu.Quests.Num()==1 && Handler.GossipMenu.Quests[0].Id==7);
     Handler.HandlePacket(WowOpcode::SMSG_NPC_TEXT_UPDATE, NpcText.Data);
     TestTrue(TEXT("Late gossip text cannot overwrite the direct quest-list greeting"),
         Handler.GossipMenu.bQuestList && Handler.GossipMenu.Greeting == TEXT("Welcome") && Updates == 1);
@@ -502,6 +502,62 @@ bool FTraversalMovementPackets::RunTest(const FString&)
     FPacketReader TimeReader(Response);
     TestEqual(TEXT("Time sync echoes the server counter"),TimeReader.ReadU32(),9u);
     TestTrue(TEXT("Time sync uses the movement millisecond clock"),uint32(TimeReader.ReadU32()-Before)<=uint32(After-Before));
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FForcedMovementSpeeds,"WowUnreal.Traversal.ForcedMovementSpeeds",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FForcedMovementSpeeds::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    constexpr uint64 Guid = 0x3456;
+    Handler.EntityManager.LocalPlayerGuid = Guid;
+    auto& Player = Handler.EntityManager.PromoteToTyped(Guid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    FWowMovementInfo Current;
+    Current.Position = FVector(-9123, -451, 63);
+    Current.MoveFlags = 1;
+    Handler.RememberLocalMovement(Guid, Current);
+    TArray<uint8> Ack;
+    uint32 AckOpcode = 0;
+    int32 Updates = 0;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>& Data) { AckOpcode = Opcode; Ack = Data; });
+    Handler.EntityManager.OnEntityUpdated.AddLambda([&](const FWowEntity&) { ++Updates; });
+    const auto Order = [&](uint16 Opcode, float Speed, bool bRun, uint8 LowGuid = 0x56)
+    {
+        FWire Request;
+        Request.Add(uint8(3)).Add(LowGuid).Add(uint8(0x34)).Add(uint32(0x87654321));
+        if (bRun) Request.Add(uint8(0));
+        Request.Add(Speed);
+        Handler.HandlePacket(Opcode, Request.Data);
+    };
+    Order(0xE2, 3.5f, true);
+    TestEqual(TEXT("Daze updates authoritative run speed"), Player.Movement.RunSpeed, 3.5f);
+    TestEqual(TEXT("The run order uses the run ACK"), AckOpcode, 0xE3u);
+    FPacketReader Reader(Ack);
+    TestEqual(TEXT("ACK contains the packed mover GUID"), Reader.ReadPackedGuid(), Guid);
+    TestEqual(TEXT("ACK echoes the speed order"), Reader.ReadU32(), 0x87654321u);
+    TestEqual(TEXT("ACK uses actual running flags"), Reader.ReadU32(), 1u);
+    Reader.Skip(6);
+    TestEqual(TEXT("ACK uses recent movement position"), Reader.ReadFloat(), -9123.f);
+    Reader.Skip(16);
+    TestEqual(TEXT("ACK speed follows the complete movement block"), Reader.ReadFloat(), 3.5f);
+    TestEqual(TEXT("ACK layout has no extra bytes"), Reader.Remaining(), 0);
+    const struct { uint16 Opcode; float FWowMovementInfo::*Speed; } Modes[] = {
+        {0xE4, &FWowMovementInfo::RunBackSpeed}, {0xE6, &FWowMovementInfo::SwimSpeed},
+        {0x2DA, &FWowMovementInfo::WalkSpeed}, {0x2DC, &FWowMovementInfo::SwimBackSpeed}
+    };
+    for (const auto& Mode : Modes)
+    {
+        Order(Mode.Opcode, 1.75f, false);
+        TestEqual(TEXT("Non-run orders omit the reserved byte"), Player.Movement.*(Mode.Speed), 1.75f);
+        TestEqual(TEXT("Each mode has its own ACK"), AckOpcode, uint32(Mode.Opcode + 1));
+    }
+    Order(0xE2, 12.f, true, 0x55);
+    Handler.HandlePacket(0xE2, {3, 0x56, 0x34, 1, 0, 0, 0, 0});
+    Order(0xE2, -1.f, true);
+    TestEqual(TEXT("Wrong mover, malformed orders and negative speeds do not update the pawn"), Updates, 5);
+    Order(0xE2, 0.f, true);
+    TestEqual(TEXT("A valid zero speed remains zero"), Player.Movement.RunSpeed, 0.f);
+    Order(0xE2, 7.f, true);
+    TestEqual(TEXT("Expiring Daze restores speed via the same message"), Player.Movement.RunSpeed, 7.f);
     return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUiCursorAndAudio,"WowUnreal.Gameplay.CursorAndAudio",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)

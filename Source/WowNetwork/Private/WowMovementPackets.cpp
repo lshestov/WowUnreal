@@ -1,5 +1,8 @@
 #include "WowConnectionManager.h"
 #include "Net/WowWorldSocket.h"
+#include "Algo/Find.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogWowMovement, Log, All);
 
 namespace
 {
@@ -15,10 +18,12 @@ void PackedMoveGuid(TArray<uint8>& Data,uint64 Guid)
 }
 }
 
-TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowMovementInfo& Move,uint32 TimeMilliseconds)
+TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowMovementInfo& Move,uint32 TimeMilliseconds,
+    TOptional<uint32> OrderCounter)
 {
     TArray<uint8> Data;
     PackedMoveGuid(Data,Guid);
+    if (OrderCounter.IsSet()) AppendMove(Data, OrderCounter.GetValue());
     AppendMove(Data,Move.MoveFlags); AppendMove(Data,Move.MoveFlags2); AppendMove(Data,TimeMilliseconds);
     AppendMove(Data,float(Move.Position.X)); AppendMove(Data,float(Move.Position.Y)); AppendMove(Data,float(Move.Position.Z)); AppendMove(Data,Move.Orientation);
     if (Move.MoveFlags&0x00000200)
@@ -41,6 +46,7 @@ TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowM
 void UWowConnectionManager::SendMovementInfo(int32 Opcode,const FWowMovementInfo& Movement)
 {
     if (!WorldSocket.IsValid() || State!=EWowSessionState::WorldInGame) return;
+    PacketHandler.RememberLocalMovement(PacketHandler.EntityManager.LocalPlayerGuid, Movement);
     if (auto* Local=PacketHandler.EntityManager.GetLocalPlayer())
     {
         Local->Movement.Position=Movement.Position; Local->Movement.Orientation=Movement.Orientation; Local->Movement.MoveFlags=Movement.MoveFlags;
@@ -48,6 +54,62 @@ void UWowConnectionManager::SendMovementInfo(int32 Opcode,const FWowMovementInfo
     // The protocol clock is milliseconds, independent of the CPU cycle counter.
     const uint32 Time=uint32(uint64(FPlatformTime::Seconds()*1000.0));
     WorldSocket->SendPacket(uint32(Opcode),BuildMovementPacket(PacketHandler.EntityManager.LocalPlayerGuid,Movement,Time));
+}
+
+void FWowPacketHandler::RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement)
+{
+    LastLocalMovementGuid = Guid;
+    LastLocalMovement = Movement;
+}
+
+bool FWowPacketHandler::HandleForcedSpeed(uint16 Opcode, const TArray<uint8>& Data)
+{
+    struct FSpeedOrder
+    {
+        uint16 Opcode;
+        uint16 Ack;
+        float FWowMovementInfo::*Speed;
+    };
+    static constexpr FSpeedOrder Orders[] = {
+        {0x00E2, 0x00E3, &FWowMovementInfo::RunSpeed},
+        {0x00E4, 0x00E5, &FWowMovementInfo::RunBackSpeed},
+        {0x00E6, 0x00E7, &FWowMovementInfo::SwimSpeed},
+        {0x02DA, 0x02DB, &FWowMovementInfo::WalkSpeed},
+        {0x02DC, 0x02DD, &FWowMovementInfo::SwimBackSpeed},
+        {0x0381, 0x0382, &FWowMovementInfo::FlightSpeed},
+        {0x0383, 0x0384, &FWowMovementInfo::FlightBackSpeed}
+    };
+    const FSpeedOrder* Order = Algo::FindBy(Orders, Opcode, &FSpeedOrder::Opcode);
+    if (!Order) return false;
+    if (Data.IsEmpty()) return true;
+
+    // 3.3.5a run orders include a reserved byte after the movement counter.
+    const bool bRun = Order->Speed == &FWowMovementInfo::RunSpeed;
+    int32 GuidBytes = 0;
+    for (uint8 Mask = Data[0]; Mask; Mask >>= 1) GuidBytes += Mask & 1;
+    if (Data.Num() != 1 + GuidBytes + 4 + int32(bRun) + 4) return true;
+
+    FPacketReader Reader(Data);
+    const uint64 Guid = Reader.ReadPackedGuid();
+    const uint32 Counter = Reader.ReadU32();
+    if (bRun) Reader.ReadU8();
+    const float Speed = Reader.ReadFloat();
+    FWowEntity* Player = EntityManager.GetLocalPlayer();
+    if (!Player || Guid != Player->Guid || !FMath::IsFinite(Speed) || Speed < 0.f) return true;
+
+    Player->Movement.*(Order->Speed) = Speed;
+    const FWowMovementInfo& Current = LastLocalMovementGuid == Guid ? LastLocalMovement : Player->Movement;
+    const uint32 Time = uint32(uint64(FPlatformTime::Seconds() * 1000.0));
+    TArray<uint8> Ack = UWowConnectionManager::BuildMovementPacket(Guid, Current, Time, Counter);
+    AppendMove(Ack, Speed);
+    if (OnSendPacket.IsBound())
+    {
+        OnSendPacket.Execute(Order->Ack, Ack);
+        if (bRun)
+            UE_LOG(LogWowMovement, Verbose, TEXT("Accepted run speed %.3f yd/s; queued ACK 0x%04X counter=%u"),Speed,Order->Ack,Counter);
+    }
+    EntityManager.OnEntityUpdated.Broadcast(*Player);
+    return true;
 }
 
 TArray<uint8> UWowConnectionManager::BuildTeleportAckPacket(uint64 Guid,uint32 OrderCounter,uint32 TimeMilliseconds)

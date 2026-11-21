@@ -1,0 +1,232 @@
+#include "LuaApiRegistry.h"
+#include "Coord/WowCoordinate.h"
+#include "Formats/Dbc/DbcStore.h"
+#include "GameFramework/Actor.h"
+#include "WowConnectionManager.h"
+#include "WowEntityManager.h"
+#include "WowEventSystem.h"
+#include "WowOpcodes.h"
+
+#if __has_include("lua.h")
+extern "C" {
+#include "lua.h"
+}
+
+namespace
+{
+constexpr uint32 GhostFlag = 0x10;
+constexpr uint32 OutOfBoundsFlag = 0x4000;
+constexpr uint32 ReleaseTimerFlag = 0x08;
+constexpr uint32 CorpseBonesFlag = 0x01;
+constexpr uint32 PreventResurrectionAura = 314;
+constexpr double ReleaseDurationSeconds = 360.0;
+constexpr double CorpseReclaimRadius = 39.0;
+
+enum class EDeathState : uint8 { Alive, Dead, Ghost };
+
+bool IsGhost(const FWowEntity* Unit)
+{
+    return Unit && Unit->IsPlayer() && (Unit->GetField(PlayerField::FLAGS) & GhostFlag) != 0;
+}
+
+bool IsDead(const FWowEntity* Unit)
+{
+    return Unit && Unit->IsUnit() &&
+        ((Unit->GetMaxHealth() > 0 && Unit->GetHealth() <= 0) ||
+         Unit->GetFieldByte(UnitField::BYTES_1, 0) == WowStandState::DEAD);
+}
+
+const FWowPlayerEntity* Player(const FWowLuaContext* Context)
+{
+    return Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+}
+
+bool CannotResurrect(const FWowPlayerEntity* P)
+{
+    if (!P) return false;
+    const auto& Spells = FDbcStore::Get().Spells();
+    for (const auto& Aura : P->Auras)
+    {
+        if (!Aura.bActive || !Aura.SpellId) continue;
+        if (const auto* Spell = Spells.GetById(Aura.SpellId))
+            for (const uint32 Type : Spell->EffectApplyAuraName)
+                if (Type == PreventResurrectionAura) return true;
+    }
+    return false;
+}
+
+uint64 CorpseInRange(const FWowLuaContext& Context, const FWowPlayerEntity& P)
+{
+    FVector Position = P.Movement.Position;
+    if (Context.ResolveActor)
+        if (const AActor* Actor = Context.ResolveActor(P.Guid))
+            Position = FWowCoordinate::UEToWow(Actor->GetActorLocation());
+    for (const auto& Pair : Context.EntityManager->GetAll())
+    {
+        const auto& Corpse = *Pair.Value;
+        if (Corpse.IsCorpse() && Corpse.GetField64(CorpseField::OWNER) == P.Guid &&
+            !(Corpse.GetField(CorpseField::FLAGS) & CorpseBonesFlag) &&
+            FVector::DistSquared(Position, Corpse.Movement.Position) <= FMath::Square(CorpseReclaimRadius))
+            return Corpse.Guid;
+    }
+    return 0;
+}
+
+bool InWorld(const FWowLuaContext* Context)
+{
+    return Context && Context->ConnectionManager &&
+        Context->ConnectionManager->GetState() == EWowSessionState::WorldInGame;
+}
+
+double CorpseDelay(const FWowLuaContext* Context)
+{
+    return Context && Context->ConnectionManager
+        ? FMath::Max(0.0, Context->ConnectionManager->PacketHandler.CorpseReclaimReadyAt - FPlatformTime::Seconds())
+        : 0.0;
+}
+
+void Register(lua_State* L, const char* Name, lua_CFunction Function)
+{
+    lua_pushcfunction(L, Function);
+    lua_setglobal(L, Name);
+}
+}
+
+struct FWowDeathUiView
+{
+    uint64 Guid = 0;
+    EDeathState State = EDeathState::Alive;
+    double ReleaseDeadline = 0;
+    uint64 NearbyCorpse = 0;
+};
+
+void WowLuaApi::RegisterDeathApi(lua_State* L)
+{
+    Register(L, "UnitIsGhost", [](lua_State* S) -> int
+    {
+        lua_pushboolean(S, IsGhost(ResolveUnitToken(S)));
+        return 1;
+    });
+    Register(L, "UnitIsDeadOrGhost", [](lua_State* S) -> int
+    {
+        const auto* Unit = ResolveUnitToken(S);
+        lua_pushboolean(S, IsDead(Unit) || IsGhost(Unit));
+        return 1;
+    });
+    Register(L, "GetReleaseTimeRemaining", [](lua_State* S) -> int
+    {
+        const auto* Context = GetContext(S);
+        const auto* P = Player(Context);
+        double Remaining = 0.0;
+        if (IsDead(P) && !IsGhost(P))
+        {
+            Remaining = -1.0;
+            if (Context->DeathUi && (P->GetField(PlayerField::FIELD_BYTES) & ReleaseTimerFlag))
+                Remaining = FMath::Max(0.0, Context->DeathUi->ReleaseDeadline - FPlatformTime::Seconds());
+        }
+        lua_pushnumber(S, Remaining);
+        return 1;
+    });
+    Register(L, "CannotBeResurrected", [](lua_State* S) -> int
+    {
+        lua_pushboolean(S, CannotResurrect(Player(GetContext(S))));
+        return 1;
+    });
+    Register(L, "IsOutOfBounds", [](lua_State* S) -> int
+    {
+        const auto* P = Player(GetContext(S));
+        lua_pushboolean(S, P && (P->GetField(PlayerField::FLAGS) & OutOfBoundsFlag));
+        return 1;
+    });
+    Register(L, "HasSoulstone", [](lua_State* S) -> int
+    {
+        const auto* P = Player(GetContext(S));
+        const auto* Spell = P ? FDbcStore::Get().Spells().GetById(P->GetField(PlayerField::SELF_RES_SPELL)) : nullptr;
+        if (IsDead(P) && !IsGhost(P) && Spell && !Spell->SpellName.IsEmpty())
+            lua_pushstring(S, TCHAR_TO_UTF8(*Spell->SpellName));
+        else
+            lua_pushnil(S);
+        return 1;
+    });
+    Register(L, "UseSoulstone", [](lua_State* S) -> int
+    {
+        auto* Context = GetContext(S);
+        const auto* P = Player(Context);
+        if (InWorld(Context) && IsDead(P) && !IsGhost(P) && !CannotResurrect(P) &&
+            P->GetField(PlayerField::SELF_RES_SPELL))
+            Context->ConnectionManager->SendRawPacket(WowOpcode::CMSG_SELF_RES);
+        return 0;
+    });
+    Register(L, "RepopMe", [](lua_State* S) -> int
+    {
+        auto* Context = GetContext(S);
+        const auto* P = Player(Context);
+        if (InWorld(Context) && IsDead(P) && !IsGhost(P) && !CannotResurrect(P))
+            Context->ConnectionManager->SendRawPacket(WowOpcode::CMSG_REPOP_REQUEST, {0});
+        return 0;
+    });
+    Register(L, "GetCorpseRecoveryDelay", [](lua_State* S) -> int
+    {
+        lua_pushnumber(S, CorpseDelay(GetContext(S)));
+        return 1;
+    });
+    Register(L, "RetrieveCorpse", [](lua_State* S) -> int
+    {
+        auto* Context = GetContext(S);
+        const auto* P = Player(Context);
+        if (!InWorld(Context) || !IsGhost(P) || CorpseDelay(Context) > 0.0) return 0;
+        const uint64 Guid = CorpseInRange(*Context, *P);
+        if (!Guid) return 0;
+        TArray<uint8> Data;
+        Data.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+        Context->ConnectionManager->SendRawPacket(WowOpcode::CMSG_RECLAIM_CORPSE, Data);
+        return 0;
+    });
+}
+
+void WowLuaApi::UpdateDeathState(lua_State* L)
+{
+    auto* Context = GetContext(L);
+    if (!Context || !Context->EventSystem) return;
+    const auto* P = Player(Context);
+    if (!P || (!IsGhost(P) && P->GetMaxHealth() <= 0))
+    {
+        Context->DeathUi.Reset();
+        return;
+    }
+
+    if (!Context->DeathUi || Context->DeathUi->Guid != P->Guid)
+    {
+        Context->DeathUi = MakeShared<FWowDeathUiView>();
+        Context->DeathUi->Guid = P->Guid;
+    }
+    auto& View = *Context->DeathUi;
+    const EDeathState NewState = IsGhost(P) ? EDeathState::Ghost
+        : IsDead(P) ? EDeathState::Dead : EDeathState::Alive;
+    const EDeathState PreviousState = View.State;
+    if (NewState != PreviousState)
+    {
+        View.State = NewState;
+        if (NewState == EDeathState::Dead)
+        {
+            View.ReleaseDeadline = FPlatformTime::Seconds() + ReleaseDurationSeconds;
+            Context->EventSystem->FireEvent(TEXT("PLAYER_DEAD"));
+        }
+        else
+        {
+            Context->EventSystem->FireEvent(TEXT("PLAYER_ALIVE"));
+            if (PreviousState == EDeathState::Ghost)
+                Context->EventSystem->FireEvent(TEXT("PLAYER_UNGHOST"));
+        }
+    }
+    const uint64 Corpse = NewState == EDeathState::Ghost ? CorpseInRange(*Context, *P) : 0;
+    if (Corpse != View.NearbyCorpse)
+    {
+        View.NearbyCorpse = Corpse;
+        Context->EventSystem->FireEvent(Corpse ? TEXT("CORPSE_IN_RANGE") : TEXT("CORPSE_OUT_OF_RANGE"));
+    }
+}
+#else
+void WowLuaApi::RegisterDeathApi(lua_State*) {}
+void WowLuaApi::UpdateDeathState(lua_State*) {}
+#endif

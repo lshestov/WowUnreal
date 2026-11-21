@@ -21,7 +21,13 @@ public:
         uint32 Id=0,MapAreaId=0,Areas[4]={}; FString Name;
         int32 Width=0,Height=0,X=0,Y=0,MapPointX=0,MapPointY=0,Top=0,Left=0,Bottom=0,Right=0;
     };
-    struct FContinent {uint32 Id=0,MapId=0,WorldMap=0; int32 Left=0,Right=0,Top=0,Bottom=0; FVector2D Offset=FVector2D::ZeroVector; float Scale=1;};
+    struct FContinent
+    {
+        uint32 Id=0,MapId=0,WorldMap=0;
+        int32 Left=0,Right=0,Top=0,Bottom=0;
+        FVector2D Offset=FVector2D::ZeroVector, TaxiMin=FVector2D::ZeroVector, TaxiMax=FVector2D::ZeroVector;
+        float Scale=1;
+    };
     struct FFloor
     {
         uint32 Id=0,MapId=0,Index=0,Parent=0; float MinX=0,MaxX=0,MinY=0,MaxY=0;

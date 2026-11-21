@@ -322,6 +322,7 @@ public:
     TMap<uint32,double> QuestPoiRequests;
     struct FGossipPoi {uint32 MapId=0,Flags=0,Icon=0; FVector Position=FVector::ZeroVector; FString Name; bool Present=false;} GossipPoi;
     struct FDeathMarker {uint32 MapId=0,CorpseMap=0; FVector Position=FVector::ZeroVector; bool Present=false;} CorpseMarker,ReleaseMarker;
+    double CorpseReclaimReadyAt = 0;
     bool CorpseKnown=false,CorpseRequested=false;
     double CorpseDeadline=0;
     void ResetMapState();
@@ -468,6 +469,7 @@ public:
     FOnTaxiNodesShown OnTaxiNodesShown;
     FOnTaxiActivateReply OnTaxiActivateReply;
     FOnTeleportRequest OnTeleportRequest;
+    void RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement);
     FOnMapTransfer OnMapTransfer;
     FOnPlayerDeath OnPlayerDeath;
     FOnEntityDeath OnEntityDeath;
@@ -579,6 +581,9 @@ private:
     void HandleCompressedUpdateObject(FPacketReader& R);
     void HandleDestroyObject(FPacketReader& R);
     void HandleMovement(FPacketReader& R);
+    bool HandleForcedSpeed(uint16 Opcode, const TArray<uint8>& Data);
+    uint64 LastLocalMovementGuid = 0;
+    FWowMovementInfo LastLocalMovement;
     void HandleMessageChat(FPacketReader& R);
     void HandleGmMessageChat(FPacketReader& R);
     void ParseMessageChat(FPacketReader& R,bool Gm);

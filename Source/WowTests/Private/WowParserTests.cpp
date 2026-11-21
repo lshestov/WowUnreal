@@ -1,6 +1,8 @@
 #include "Misc/AutomationTest.h"
 #include "Mpq/MpqManager.h"
 #include "Formats/DbcParser.h"
+#include "Formats/Dbc/AreaTriggerDbc.h"
+#include "Formats/Dbc/DbcStore.h"
 #include "Formats/BlpParser.h"
 #include "Formats/BlpTypes.h"
 #include "Formats/AdtParser.h"
@@ -146,6 +148,37 @@ namespace WowTestUtils
 // ====================================================================
 // Coordinate Conversion Tests (pure math, no data dependency)
 // ====================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStockAreaTriggers, "WowUnreal.Gameplay.StockAreaTriggers",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FStockAreaTriggers::RunTest(const FString&)
+{
+    TArray<uint8> Bytes;
+    FDbcParser Parser;
+    FAreaTriggerDbc Triggers;
+    if (!TestTrue(TEXT("Original AreaTrigger.dbc opens"),
+            WowTestUtils::GetMpq().ReadFile(TEXT("DBFilesClient\\AreaTrigger.dbc"), Bytes)) ||
+        !TestTrue(TEXT("Original trigger table parses"), Parser.Parse(Bytes) && Triggers.Load(Parser)))
+        return false;
+
+    uint32 Active = 0;
+    const FVector Mine(-9843.54, 127.525, 5.3698);
+    const FVector AboveMine = Mine + FVector(0, 0, 30);
+    TestEqual(TEXT("Surface does not activate underground trigger"), Triggers.Update(0, AboveMine, Active), 0u);
+    TestEqual(TEXT("Correct map activates Fargodeep"), Triggers.Update(0, Mine, Active), 88u);
+    TestEqual(TEXT("Remaining inside does not repeat"), Triggers.Update(0, Mine, Active), 0u);
+    TestEqual(TEXT("Exiting clears the active volume"), Triggers.Update(0, AboveMine, Active), 0u);
+    TestEqual(TEXT("Re-entering activates again"), Triggers.Update(0, Mine, Active), 88u);
+    TestEqual(TEXT("Different map cannot use the trigger"), Triggers.Update(1, Mine, Active), 0u);
+
+    FAreaTriggerDbcEntry Box;
+    Box.HalfExtent = FVector(4, 1, 2);
+    Box.YawRadians = HALF_PI;
+    TestTrue(TEXT("Yaw turns the longest box axis"), Box.Contains(FVector(0, 3, 0)));
+    TestFalse(TEXT("Point outside the turned short axis"), Box.Contains(FVector(3, 0, 0)));
+    TestFalse(TEXT("Exact box height boundary is outside"), Box.Contains(FVector(0, 0, 2)));
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCoordAdtToUE, "WowUnreal.Coord.AdtToUE",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -711,6 +744,80 @@ bool FLuaInventoryPickupFlowsQueueEquipAndUnequipPackets::RunTest(const FString&
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTaxiFramePackets, "WowUnreal.UI.TaxiFramePackets",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FTaxiFramePackets::RunTest(const FString&)
+{
+#if __has_include("lua.h")
+    auto& Dbc = FDbcStore::Get();
+    auto& Mpq = WowTestUtils::GetMpq();
+    if (!TestTrue(TEXT("Original DBCs initialize"), Dbc.LoadAll(Mpq))) return false;
+    Dbc.LoadDeferred(Mpq);
+
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    const uint64 FlightMaster = 0xF13000020B0070EAull;
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, FlightMaster);
+    auto& Handler = Connection->PacketHandler;
+    const auto Append = [](TArray<uint8>& Bytes, auto Value)
+    {
+        Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+    };
+    TArray<uint8> Packet;
+    Append(Packet, 1u);
+    Append(Packet, FlightMaster);
+    Append(Packet, 4u);
+    Append(Packet, (1u << (2 - 1)) | (1u << (4 - 1)));
+    for (int32 I = 1; I < 14; ++I) Append(Packet, I == 13 ? (1u << 30) : 0u);
+    auto Truncated = Packet;
+    Truncated.Pop();
+    Handler.GossipMenu.Guid = FlightMaster;
+    bool bGreetingClosed = false;
+    bool bMapOpenedAfterGreeting = false;
+    Handler.OnGossipClosed.AddLambda([&]() { bGreetingClosed = true; });
+    Handler.OnTaxiNodesShown.AddLambda([&](uint64, uint32)
+    {
+        bMapOpenedAfterGreeting = bGreetingClosed && Handler.GossipMenu.Guid == 0;
+    });
+    Handler.HandlePacket(0x01A9, Truncated);
+    TestFalse(TEXT("Truncated packet cannot open taxi state"), Handler.TaxiData.bTaxiWindowOpen);
+    TestFalse(TEXT("An incomplete taxi response keeps the flight master's greeting"), bGreetingClosed);
+    Handler.HandlePacket(0x01A9, Packet);
+    TestTrue(TEXT("The flight map replaces the same NPC's greeting"), bMapOpenedAfterGreeting);
+    TestTrue(TEXT("Network taxi mask is based on ID minus one"), Handler.TaxiData.IsNodeKnown(2) &&
+        Handler.TaxiData.IsNodeKnown(4) && Handler.TaxiData.IsNodeKnown(447) &&
+        !Handler.TaxiData.IsNodeKnown(1) && !Handler.TaxiData.IsNodeKnown(3));
+
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Lua VM initializes"), Lua.Initialize())) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Handler.EntityManager;
+    WowTestUtils::SetLuaContext(Lua, Context);
+    TestTrue(TEXT("Stock texture, real locations and direct DBC cost"), Lua.ExecuteString(
+        TEXT("local map={SetTexture=function(self,p) self.path=p end}; SetTaxiMap(map); ")
+        TEXT("assert(map.path and map.path:find('TAXIMAP0',1,true)); ")
+        TEXT("assert(NumTaxiNodes()==2 and TaxiNodeGetType(1)=='REACHABLE' and TaxiNodeGetType(2)=='CURRENT'); ")
+        TEXT("assert(TaxiNodeName(1)=='Stormwind, Elwynn' and TaxiNodeName(2)=='Sentinel Hill, Westfall'); ")
+        TEXT("local x,y=TaxiNodePosition(2); assert(x>.38 and x<.40 and y>.20 and y<.21); ")
+        TEXT("assert(GetNumRoutes(1)==1 and TaxiNodeCost(1)==110 and TaxiGetSrcX(1,1)==x and TaxiGetSrcY(1,1)==y); TakeTaxiNode(1)"),
+        TEXT("TaxiFramePackets")));
+    uint32 Opcode = 0;
+    TArray<uint8> Payload;
+    if (TestTrue(TEXT("Reachable node queues the direct taxi request"),
+        WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload) && Opcode == 0x01AD && Payload.Num() == 16))
+    {
+        FPacketReader Reader(Payload);
+        TestEqual(TEXT("Taxi request uses the authenticated NPC GUID"), Reader.ReadU64(), FlightMaster);
+        TestEqual(TEXT("Taxi source is Sentinel Hill"), Reader.ReadU32(), 4u);
+        TestEqual(TEXT("Taxi destination is Stormwind"), Reader.ReadU32(), 2u);
+    }
+    TestTrue(TEXT("Closing invalidates any previously available destination"),
+        Lua.ExecuteString(TEXT("CloseTaxiMap(); assert(NumTaxiNodes()==0); TakeTaxiNode(1)"), TEXT("TaxiFrameClose")));
+    TestFalse(TEXT("Closed map cannot send a taxi activation"), WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload));
+#endif
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMerchantPackets,"WowUnreal.UI.MerchantPackets",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FMerchantPackets::RunTest(const FString&)
 {
@@ -786,6 +893,9 @@ bool FBankPackets::RunTest(const FString&)
     uint32 Opcode=0; TArray<uint8> Payload;
     TestFalse(TEXT("Closed banks cannot accept automatic moves or bag purchases"),Connection->SendBankItem(255,23,true) || Connection->SendBuyBankSlot());
     TArray<uint8> Open; const uint64 Banker=0xF130000012345678ull; Open.Append(reinterpret_cast<const uint8*>(&Banker),8);
+    Connection->SendBankerActivate(static_cast<int64>(Banker));
+    TestTrue(TEXT("Opening a bank sends the build 12340 request and full banker GUID"),
+        WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload) && Opcode==0x01B7 && Payload==Open);
     bool Observed=false; H.OnBankOpened.AddLambda([&](uint64 Guid){ Observed=Guid==Banker && H.CurrentBankerGuid==Banker; });
     H.HandlePacket(WowOpcode::SMSG_SHOW_BANK,Open); TestTrue(TEXT("Bank identity is ready before the original UI event"),Observed);
     TestTrue(TEXT("Deposit queues only bag and slot"),Connection->SendBankItem(255,23,true) && WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload) && Opcode==0x0283 && Payload==TArray<uint8>({255,23}));
