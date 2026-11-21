@@ -76,7 +76,9 @@ public:
 
 private:
     friend class FIdleWowNativeBindingsTest;
+    friend class FWowServerMotdTest;
 	void InitializeCore();
+    void DispatchPendingServerMotd();
     void OnMailLockItems(int32 Index,uint64 Guid);
 	UPROPERTY() TObjectPtr<UCanvasPanel> RootCanvas;
 	UPROPERTY() TObjectPtr<UCanvasPanel> CursorCanvas;

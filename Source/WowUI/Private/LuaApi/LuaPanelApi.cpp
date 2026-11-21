@@ -149,6 +149,14 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
         lua_pushboolean(S,Used); lua_pushboolean(S,0); return 4;
     });
     RegisterPanel(L,"GetGuildRosterMOTD",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushstring(S,C && C->ConnectionManager?TCHAR_TO_UTF8(*C->ConnectionManager->PacketHandler.GuildMotd):""); return 1; });
+    RegisterPanel(L, "KBSystem_GetMOTD", [](lua_State* S) -> int
+    {
+        const auto* Context = GetContext(S);
+        const auto* Motd = Context && Context->ConnectionManager ? &Context->ConnectionManager->PacketHandler.GetServerMotd() : nullptr;
+        if (Motd && Motd->IsSet()) lua_pushstring(S, TCHAR_TO_UTF8(*Motd->GetValue()));
+        else lua_pushnil(S);
+        return 1;
+    });
     RegisterPanel(L,"UnitSex",[](lua_State* S)->int { const auto* E=ResolveUnitToken(S); lua_pushinteger(S,E?E->GetFieldByte(UnitField::BYTES_0,2)+2:0); return 1; });
     RegisterPanel(L,"GetDailyQuestsCompleted",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; int32 Count=0; if(P) for(int32 I=0;I<25;++I) Count+=P->GetField(PlayerField::BASE+0x046C+I)!=0; lua_pushinteger(S,Count); return 1; });
     RegisterPanel(L,"GetMaxDailyQuests",[](lua_State* S)->int { lua_pushinteger(S,25); return 1; });

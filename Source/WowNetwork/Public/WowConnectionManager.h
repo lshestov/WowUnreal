@@ -384,6 +384,7 @@ private:
         uint32 SourceVendorSlot=0;
     };
 
+    friend class FWowServerMotdTest;
     EWowSessionState State = EWowSessionState::Disconnected;
     void SetState(EWowSessionState S);
     void BroadcastActionButtonsChanged();

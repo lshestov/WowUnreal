@@ -192,7 +192,7 @@ void FWowEventSystem::UnregisterAllEvents(int64 FrameHandle)
 }
 
 void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 SenderGuid,
-	const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement)
+	const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement, const FString& Flags)
 {
 	static const TCHAR* Names[] = {TEXT("SYSTEM"),TEXT("SAY"),TEXT("PARTY"),TEXT("RAID"),TEXT("GUILD"),TEXT("OFFICER"),
 		TEXT("YELL"),TEXT("WHISPER"),TEXT("WHISPER_FOREIGN"),TEXT("WHISPER_INFORM"),TEXT("EMOTE"),TEXT("TEXT_EMOTE"),
@@ -208,7 +208,7 @@ void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 Sender
     if(Type==17 && LuaVM) if(const auto* Context=WowLuaApi::GetContext(LuaVM->GetState()); Context && Context->ConnectionManager)
         if(const auto* Row=Context->ConnectionManager->PacketHandler.FindChannel(Channel)) {ChannelId=Row->Id; ChannelNumber=Row->Number; Display=FString::Printf(TEXT("%d. %s"),ChannelNumber,*Row->Name);}
 #endif
-	FireEvent(Event, {Body,SenderName,LanguageName,Display,TEXT(""),TEXT(""),FString::FromInt(ChannelId),FString::FromInt(ChannelNumber),Channel,TEXT(""),TEXT("0"),
+	FireEvent(Event, {Body,SenderName,LanguageName,Display,TEXT(""),Flags,FString::FromInt(ChannelId),FString::FromInt(ChannelNumber),Channel,TEXT(""),TEXT("0"),
 		FString::Printf(TEXT("0x%016llX"),SenderGuid)});
 }
 
@@ -1810,6 +1810,7 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
 
 	// Chat messages
 	case 0x0096: return FString(); // The typed chat delegate supplies the event and payload.
+	case WowOpcode::SMSG_MOTD: return FString(); // The HUD releases waiting lines when chat is ready.
 
 	// Spells and actions
 	case 0x012A: return TEXT("SPELLS_CHANGED");                  // SMSG_INITIAL_SPELLS (correct opcode)

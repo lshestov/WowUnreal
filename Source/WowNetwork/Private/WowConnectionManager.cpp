@@ -131,6 +131,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
             PacketHandler.SetLocalQueuedMeleeSpell(0);
             PacketHandler.KnownSpells.Reset(); PacketHandler.ActionButtons.Reset(); PacketHandler.QuestLog.Reset(); PacketHandler.ResetTalentState(); PacketHandler.Reputations.Reset(); PacketHandler.ForcedReactions.Reset();
             PacketHandler.ResetSpellCooldowns(); PacketHandler.CombatHistory.Reset(); PacketHandler.Casts.Reset(); PacketHandler.RecentSpellLaunches.Reset(); PendingGroundSpell=0; PacketHandler.CastFailures.Reset(); PacketHandler.LocalCastRequests.Reset(); PacketHandler.HasPendingAttackCast=false;
+            PacketHandler.ResetServerMotd();
             PacketHandler.ResetGroupState(); PacketHandler.PetActionBar=FWowPetActionBarState(); PacketHandler.ResetChannels();
             PacketHandler.ResetMapState();
             PacketHandler.ResetGossipState();
@@ -232,6 +233,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
 
     PacketHandler.EntityManager.LocalPlayerGuid = static_cast<uint64>(G);
     PacketHandler.ResetRealmClock();
+    PacketHandler.ResetServerMotd();
     for(const auto& Character:CachedCharacters) if(Character.Guid==G) PacketHandler.PlayerNameCache.Add(uint64(G),Character.Name);
 
     // Listen for LOGIN_VERIFY_WORLD to transition to InGame state
@@ -1575,6 +1577,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 void UWowConnectionManager::Disconnect()
 {
     PacketHandler.ResetSpellCooldowns();
+    PacketHandler.ResetServerMotd();
     bCharacterCreatePending=false;
     PacketHandler.ResetRealmClock();
     CancelGlyphUse();

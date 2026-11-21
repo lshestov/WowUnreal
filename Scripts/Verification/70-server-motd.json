@@ -1,0 +1,28 @@
+{
+  "qaClass": 8,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 3,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op": "wait_world", "timeout": 140},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "lua_wait", "condition": "ChatFrame1:IsVisible() and FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK) == ChatFrame1 and ChatFrame1:AtBottom()", "timeout": 15},
+    {"op": "capture", "name": "01-server-motd"},
+    {
+      "op": "inspect_chat_history",
+      "name": "ChatFrame1",
+      "label": "server-motd",
+      "expectedMessages": [
+        "Welcome to an AzerothCore server.",
+        "|cffFF4A2DThis server runs on AzerothCore|r |cff3CE7FFwww.azerothcore.org|r"
+      ]
+    },
+    {
+      "op": "lua",
+      "code": "assert(KBSystem_GetMOTD() == 'Welcome to an AzerothCore server.\\n|cffFF4A2DThis server runs on AzerothCore|r |cff3CE7FFwww.azerothcore.org|r', 'Unexpected Knowledge Base MOTD')"
+    }
+  ]
+}

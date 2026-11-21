@@ -149,6 +149,7 @@ void UWowUIManager::InitializeCore()
 
 void UWowUIManager::Deinitialize()
 {
+	if (ConnectionManager) ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 	ModelRenderer.Reset();
 	MapRenderer.Reset();
     CursorRenderer.Reset();
@@ -406,6 +407,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 
 	UE_LOG(LogWowUIManager, Log, TEXT("WoW UI loaded successfully (%d frames total)"),
 		FrameManager ? FrameManager->GetFrameCount() : 0);
+	DispatchPendingServerMotd();
 
 	if (FrameManager)
 	{
@@ -713,6 +715,8 @@ void UWowUIManager::UpdateInventory()
 
 void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionManager)
 {
+	if (ConnectionManager && ConnectionManager != InConnectionManager)
+		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 	ConnectionManager = InConnectionManager;
     if(FrameManager) FrameManager->SetSpellSource(InConnectionManager);
 
@@ -723,6 +727,8 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 		UIContext->EntityManager = &ConnectionManager->PacketHandler.EntityManager;
         ConnectionManager->PacketHandler.OnMailLockItems.RemoveAll(this);
         ConnectionManager->PacketHandler.OnMailLockItems.AddUObject(this,&UWowUIManager::OnMailLockItems);
+        ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnServerMotdReceived.AddUObject(this, &UWowUIManager::DispatchPendingServerMotd);
 
 		UE_LOG(LogWowUIManager, Log, TEXT("Updated Lua context with ConnectionManager and EntityManager"));
 	}
@@ -736,6 +742,20 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 	{
 		CharacterPanel->SetConnectionManager(ConnectionManager);
 	}
+	DispatchPendingServerMotd();
+}
+
+void UWowUIManager::DispatchPendingServerMotd()
+{
+    if (!bUILoaded || bReloadRequested || !ConnectionManager || !EventSystem ||
+        ConnectionManager->GetState() != EWowSessionState::WorldInGame) return;
+
+    const auto Lines = ConnectionManager->PacketHandler.TakePendingServerMotd();
+    if (!Lines.IsSet()) return;
+
+    for (const FString& Line : Lines.GetValue())
+        EventSystem->FireChatMessage(0, 0, 0, FString(), Line, FString(), 0, TEXT("MOTD"));
+    EventSystem->FireEvent(TEXT("KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATED"));
 }
 
 void UWowUIManager::OnMailLockItems(int32 Index,uint64 Guid)

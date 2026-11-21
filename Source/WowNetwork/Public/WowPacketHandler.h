@@ -352,6 +352,7 @@ public:
 
     /** Guild information */
     FString GuildName;
+    FString GuildMotd;
     FString GuildInfoText;
     TArray<FWowGuildRankAccess> GuildRankAccess;
     bool GuildCanRepair=false,GuildRepairRequested=false;
@@ -425,6 +426,10 @@ public:
     TOptional<FWowRealmClock> RealmClock;
     void ResetRealmClock();
     FOnChatMessage OnChatMessage;
+    FSimpleMulticastDelegate OnServerMotdReceived;
+    const TOptional<FString>& GetServerMotd() const { return ServerMotd; }
+    TOptional<TArray<FString>> TakePendingServerMotd();
+    void ResetServerMotd();
     FOnSpellStart OnSpellStart;
     FOnSpellGo OnSpellGo;
     FOnSpellLaunch OnSpellLaunch;
@@ -549,6 +554,8 @@ private:
     bool StartGlobalSpellCooldown(const FSpellDbcEntry& Spell, double Start, TOptional<uint8> RequestCounter);
     void NotifySpellCooldownChanged(uint32 SpellId);
     void StartLocalCastCooldown(const FWowSpellLaunch& Launch, const FSpellDbcEntry* Spell);
+    TOptional<FString> ServerMotd;
+    TOptional<TArray<FString>> PendingServerMotd;
     void RegisterLfgHandlers();
     void HandleLfgPlayerInfo(FPacketReader& R);
     void HandleLfgPartyInfo(FPacketReader& R);
@@ -620,6 +627,7 @@ private:
     uint64 LastLocalMovementGuid = 0;
     FWowMovementInfo LastLocalMovement;
     void HandleMessageChat(FPacketReader& R);
+    void HandleServerMotd(FPacketReader& R);
     void HandleGmMessageChat(FPacketReader& R);
     void ParseMessageChat(FPacketReader& R,bool Gm);
     void HandleInitialSpells(FPacketReader& R);

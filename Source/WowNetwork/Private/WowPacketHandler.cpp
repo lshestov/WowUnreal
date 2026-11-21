@@ -43,6 +43,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_COMPRESSED_UPDATE_OBJECT, &FWowPacketHandler::HandleCompressedUpdateObject);
     Handlers.Add(WowOpcode::SMSG_DESTROY_OBJECT,           &FWowPacketHandler::HandleDestroyObject);
     Handlers.Add(WowOpcode::SMSG_MESSAGECHAT,              &FWowPacketHandler::HandleMessageChat);
+    Handlers.Add(WowOpcode::SMSG_MOTD,                     &FWowPacketHandler::HandleServerMotd);
     Handlers.Add(0x03B3, &FWowPacketHandler::HandleGmMessageChat);
     Handlers.Add(WowOpcode::SMSG_INITIAL_SPELLS,           &FWowPacketHandler::HandleInitialSpells);
     Handlers.Add(WowOpcode::SMSG_ACTION_BUTTONS,           &FWowPacketHandler::HandleActionButtons);
@@ -920,6 +921,51 @@ void FWowPacketHandler::ParseMessageChat(FPacketReader& R,bool Gm)
     UE_LOG(LogWowPacket, Log, TEXT("CHAT type=%d lang=%d sender=%s channel=%s: %s"),
            Type, Language, *SenderName, *Channel, *Message);
     OnChatMessage.Broadcast(Type, Language, SenderGuid, SenderName, Message, Channel, Achievement);
+}
+
+void FWowPacketHandler::HandleServerMotd(FPacketReader& R)
+{
+    if (!R.CanRead(4)) return;
+    const uint32 Count = R.ReadU32();
+    if (Count > uint32(R.Remaining())) return; // Each line requires at least its terminator.
+
+    TArray<FString> Lines;
+    Lines.Reserve(static_cast<int32>(Count));
+    for (uint32 Index = 0; Index < Count; ++Index)
+    {
+        if (!R.CanRead(1)) return;
+        const int32 Start = R.Pos;
+        FString Line = R.ReadCString();
+        if (R.Pos == Start || R.Data[R.Pos - 1] != 0) return;
+
+        // The converter substitutes malformed UTF-8; verify it preserved the wire bytes.
+        const FTCHARToUTF8 Encoded(*Line);
+        if (Encoded.Length() != R.Pos - Start - 1 || FMemory::Memcmp(Encoded.Get(), R.Data + Start, Encoded.Length()) != 0)
+            return;
+
+        Lines.Add(MoveTemp(Line));
+    }
+    if (R.Remaining()) return;
+
+    const FString Text = FString::Join(Lines, TEXT("\n"));
+    ServerMotd.Reset();
+    if (!Text.IsEmpty()) ServerMotd.Emplace(Text);
+    PendingServerMotd.Emplace(MoveTemp(Lines));
+    UE_LOG(LogWowPacket, Log, TEXT("SMSG_MOTD: %u lines"), Count);
+    OnServerMotdReceived.Broadcast();
+}
+
+TOptional<TArray<FString>> FWowPacketHandler::TakePendingServerMotd()
+{
+    TOptional<TArray<FString>> Lines = MoveTemp(PendingServerMotd);
+    PendingServerMotd.Reset();
+    return Lines;
+}
+
+void FWowPacketHandler::ResetServerMotd()
+{
+    ServerMotd.Reset();
+    PendingServerMotd.Reset();
 }
 
 // ── SMSG_INITIAL_SPELLS ──────────────────────────────────────────────────────

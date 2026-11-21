@@ -2104,6 +2104,59 @@ struct FWowGameplayProbe
             if(!VM->ExecuteString(TEXT("QAProbeCondition=tostring(not not (")+Step->GetStringField(TEXT("condition"))+TEXT("))"),TEXT("=GameplayProbeCondition"))) {Failure=TEXT("Lua wait condition failed"); Finish(C,false); return;}
             Done=VM->GetGlobalString(TEXT("QAProbeCondition"))==TEXT("true");
         }
+        else if (Op == TEXT("inspect_chat_history"))
+        {
+            const FString Name = Step->GetStringField(TEXT("name"));
+            const auto* Frames = C.UIManager->GetFrameManager();
+            const auto* History = Frames->MessageFrames.Find(Frames->FindFrame(Name));
+            const TArray<TSharedPtr<FJsonValue>>* Expected = nullptr;
+            if (!Step->TryGetArrayField(TEXT("expectedMessages"), Expected) || Expected->IsEmpty())
+            {
+                Failure = TEXT("Chat history inspection requires expectedMessages");
+                Finish(C, false);
+                return;
+            }
+
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("frame"), Name);
+            Row->SetNumberField(TEXT("historySize"), History ? History->Lines.Num() : 0);
+            TArray<TSharedPtr<FJsonValue>> Matches;
+            int32 PreviousIndex = INDEX_NONE;
+            Done = History != nullptr;
+            for (const auto& Value : *Expected)
+            {
+                const FString Message = Value->AsString();
+                int32 Count = 0;
+                int32 FirstIndex = INDEX_NONE;
+                if (History)
+                {
+                    for (int32 LineIndex = 0; LineIndex < History->Lines.Num(); ++LineIndex)
+                    {
+                        if (!History->Lines[LineIndex].Text.Equals(Message, ESearchCase::CaseSensitive))
+                            continue;
+                        if (++Count == 1)
+                            FirstIndex = LineIndex;
+                    }
+                }
+
+                const auto Match = MakeShared<FJsonObject>();
+                Match->SetStringField(TEXT("text"), Message);
+                Match->SetNumberField(TEXT("count"), Count);
+                if (Count > 0)
+                    Match->SetNumberField(TEXT("position"), FirstIndex + 1);
+                Matches.Add(MakeShared<FJsonValueObject>(Match));
+                Done &= Count == 1 && FirstIndex > PreviousIndex;
+                PreviousIndex = FirstIndex;
+            }
+            Row->SetArrayField(TEXT("matches"), Matches);
+            Inspections->SetObjectField(TEXT("chat:") + Step->GetStringField(TEXT("label")), Row);
+            if (!Done)
+            {
+                Failure = FString::Printf(TEXT("Expected unique ordered messages in '%s'"), *Name);
+                Finish(C, false);
+                return;
+            }
+        }
         else if(Op==TEXT("drop_action_cursor")) { Done=Connection->DropActionCursor(); if(!Done) { Failure=TEXT("No action is held by the cursor"); Finish(C,false); return; } }
         else if(Op==TEXT("request_delete_cursor")) { Done=C.RequestCursorItemDeletion(); if(!Done) { Failure=TEXT("No valid item is held by the cursor"); Finish(C,false); return; } }
         else if(Op==TEXT("click_link") || Op==TEXT("hover_link"))
