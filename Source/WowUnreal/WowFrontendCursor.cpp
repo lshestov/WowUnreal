@@ -6,7 +6,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/SLeafWidget.h"
-#include "Widgets/SNullWidget.h"
+#include "Widgets/Layout/SSpacer.h"
 #include "Rendering/DrawElements.h"
 #include "Types/PaintArgs.h"
 #include "Styling/SlateBrush.h"
@@ -87,11 +87,12 @@ void FWowFrontendCursor::Show(UGameViewportClient* InViewport)
     // Suppress native arrows, hands and edit-beams through the viewport's
     // cursor mapper. Drawing the glove in the viewport keeps it in captures
     // and above every menu/modal without intercepting pointer input.
+    const TSharedRef<SWidget> EmptyCursorWidget = SNew(SSpacer);
     for (int32 I = EMouseCursor::None + 1; I < EMouseCursor::TotalCursorCount; ++I)
     {
         const auto Type = static_cast<EMouseCursor::Type>(I);
         PreviousCursors.Add(I, InViewport->GetSoftwareCursorWidget(Type));
-        InViewport->SetSoftwareCursorWidget(Type, SNullWidget::NullWidget);
+        InViewport->SetSoftwareCursorWidget(Type, EmptyCursorWidget);
     }
     InViewport->SetUseSoftwareCursorWidgets(true);
     InViewport->AddViewportWidgetContent(Widget.ToSharedRef(), 10000);

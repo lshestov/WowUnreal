@@ -14,6 +14,19 @@
 #include "Widgets/SNullWidget.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+// Exercise the visibility change FSlateUser::ProcessCursorReply makes on its cursor widget.
+static bool IsMutableEmptyCursor(const TSharedPtr<SWidget>& Mapping)
+{
+    if (!Mapping || Mapping == SNullWidget::NullWidget) return false;
+    const auto Previous = Mapping->GetVisibility();
+    Mapping->SetVisibility(EVisibility::HitTestInvisible);
+    Mapping->SlatePrepass(1.0f);
+    const bool bEmpty = Mapping->GetVisibility() == EVisibility::HitTestInvisible &&
+        Mapping->GetDesiredSize().IsNearlyZero();
+    Mapping->SetVisibility(Previous);
+    return bEmpty;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowDialogCursorTest, "WowUnreal.Input.NativeWidgetCursor",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FIdleWowDialogCursorTest::RunTest(const FString&)
@@ -49,7 +62,7 @@ bool FIdleWowDialogCursorTest::RunTest(const FString&)
     {
         const auto Mapping = Viewport->MapCursor(nullptr, FCursorReply::Cursor(Requested));
         TestTrue(FString::Printf(TEXT("Native cursor request %d keeps the hardware pointer hidden under the WoW cursor"), int32(Requested)),
-            Mapping.IsSet() && Mapping.GetValue() == SNullWidget::NullWidget);
+            Mapping.IsSet() && IsMutableEmptyCursor(Mapping.GetValue()));
     }
     Controller->CurrentMouseCursor = EMouseCursor::Default;
     const auto Mapping = Viewport->MapCursor(nullptr, FCursorReply::Cursor(EMouseCursor::Default));
@@ -91,7 +104,7 @@ bool FIdleWowFrontendPresentationTest::RunTest(const FString&)
         TestTrue(TEXT("Frontend cursor owns the viewport"),Cursor.IsActive());
         TestTrue(TEXT("Frontend suppresses OS cursor through viewport mapping"),Viewport->GetIsUsingSoftwareCursorWidgets());
         for(auto Type:{EMouseCursor::Default,EMouseCursor::TextEditBeam,EMouseCursor::Hand})
-            TestTrue(TEXT("Arrow, edit beam and hand are hidden under the drawn glove"),Viewport->GetSoftwareCursorWidget(Type)==SNullWidget::NullWidget);
+            TestTrue(TEXT("Arrow, edit beam and hand are hidden under the drawn glove"),IsMutableEmptyCursor(Viewport->GetSoftwareCursorWidget(Type)));
         Cursor.Hide();
         TestFalse(TEXT("World entry relinquishes cursor ownership"),Cursor.IsActive());
         TestTrue(TEXT("Previous arrow mapping survives menu round trip"),Viewport->GetSoftwareCursorWidget(EMouseCursor::Default)==Previous);

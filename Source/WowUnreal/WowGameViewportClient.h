@@ -19,4 +19,6 @@ private:
     void RefreshNativeCursor(float DeltaTime);
     FDelegateHandle SlatePostTick;
 #endif
+private:
+    TSharedPtr<SWidget> EmptyCursorWidget;
 };

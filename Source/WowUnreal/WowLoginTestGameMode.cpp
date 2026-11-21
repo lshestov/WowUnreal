@@ -62,8 +62,11 @@ void AWowLoginTestGameMode::Tick(float Delta)
                 if(!Cursor || !Cursor->IsActive() || !Cursor->IsReady())
                 {Finish(false,TEXT("Frontend cursor is not ready in the viewport"));return;}
                 for(auto Type:{EMouseCursor::Default,EMouseCursor::TextEditBeam,EMouseCursor::Hand})
-                    if(GEngine->GameViewport->GetSoftwareCursorWidget(Type)!=SNullWidget::NullWidget)
+                {
+                    const auto Mapping = GEngine->GameViewport->GetSoftwareCursorWidget(Type);
+                    if(!Mapping || Mapping == SNullWidget::NullWidget || !Mapping->GetDesiredSize().IsNearlyZero())
                     {Finish(false,TEXT("Native cursor was not suppressed over a frontend control"));return;}
+                }
                 // Reassert the real Slate cursor immediately before the UE
                 // capture; a person may have moved it during the settle wait.
                 const auto& Pointer=Step->GetArrayField(TEXT("cursor"));

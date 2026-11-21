@@ -4,7 +4,7 @@
 #include "WowFrameManager.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
-#include "Widgets/SNullWidget.h"
+#include "Widgets/Layout/SSpacer.h"
 #if PLATFORM_WINDOWS
 #include "Framework/Application/SlateApplication.h"
 #include "GenericPlatform/GenericWindow.h"
@@ -28,7 +28,11 @@ TOptional<TSharedRef<SWidget>> UWowGameViewportClient::MapCursor(FViewport* InVi
     // while the controller is drawing the WoW cursor above their window.
     const auto* Controller = GetWorld() ? Cast<AWowGameplayController>(GetWorld()->GetFirstPlayerController()) : nullptr;
     if (Controller && Controller->CurrentMouseCursor == EMouseCursor::None)
-        return TSharedRef<SWidget>(SNullWidget::NullWidget);
+    {
+        // Slate changes the visibility of the mapped widget when the cursor moves.
+        if (!EmptyCursorWidget) EmptyCursorWidget = SNew(SSpacer);
+        return EmptyCursorWidget.ToSharedRef();
+    }
 
     return Super::MapCursor(InViewport, CursorReply);
 }
