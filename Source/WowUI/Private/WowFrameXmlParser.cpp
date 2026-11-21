@@ -1209,7 +1209,12 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
             Def.EditFont=UTF8_TO_TCHAR(Child.attribute("inherits").as_string());
         }
         else if(Tag==TEXT("FontString") && (Def.Type==EWowFrameType::MessageFrame || Def.Type==EWowFrameType::ScrollingMessageFrame))
-        {Def.MessageFont=UTF8_TO_TCHAR(Child.attribute("inherits").as_string()); Def.MessageJustifyH=UTF8_TO_TCHAR(Child.attribute("justifyH").as_string());}
+        {
+            Def.MessageFont=UTF8_TO_TCHAR(Child.attribute("inherits").as_string());
+            Def.MessageJustifyH=UTF8_TO_TCHAR(Child.attribute("justifyH").as_string());
+            if(const auto Attribute=Child.attribute("indented")) Def.MessageIndented=Attribute.as_bool()?1:0;
+            if(const auto Attribute=Child.attribute("nonspacewrap")) Def.MessageNonSpaceWrap=Attribute.as_bool()?1:0;
+        }
 		else if(Tag==TEXT("NormalFont") || Tag==TEXT("HighlightFont") || Tag==TEXT("DisabledFont"))
         {
             const FString Font=UTF8_TO_TCHAR(Child.attribute("style").as_string());
@@ -1374,7 +1379,13 @@ static FWowFrameDef ParseFrameNode(const FXmlNode* Node)
             Def.EditFont=Child->GetAttribute(TEXT("inherits"));
         }
         else if(Tag==TEXT("FontString") && (Def.Type==EWowFrameType::MessageFrame || Def.Type==EWowFrameType::ScrollingMessageFrame))
-        {Def.MessageFont=Child->GetAttribute(TEXT("inherits")); Def.MessageJustifyH=Child->GetAttribute(TEXT("justifyH"));}
+        {
+            Def.MessageFont=Child->GetAttribute(TEXT("inherits"));
+            Def.MessageJustifyH=Child->GetAttribute(TEXT("justifyH"));
+            const FString Indented=Child->GetAttribute(TEXT("indented")),NonSpace=Child->GetAttribute(TEXT("nonspacewrap"));
+            if(!Indented.IsEmpty()) Def.MessageIndented=Indented.ToBool()?1:0;
+            if(!NonSpace.IsEmpty()) Def.MessageNonSpaceWrap=NonSpace.ToBool()?1:0;
+        }
 		else if(Tag==TEXT("NormalFont") || Tag==TEXT("HighlightFont") || Tag==TEXT("DisabledFont"))
         {
             const FString Font=Child->GetAttribute(TEXT("style"));

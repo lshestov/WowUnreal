@@ -658,6 +658,8 @@ void FWowFrameManager::MergeTemplate(FWowFrameDef& Target, const FWowFrameDef& T
     if(Target.MessageDuration<0) Target.MessageDuration=Template.MessageDuration; if(Target.MessageFade<0) Target.MessageFade=Template.MessageFade;
     if(Target.MessageFading<0) Target.MessageFading=Template.MessageFading; if(Target.MessageInsertMode.IsEmpty()) Target.MessageInsertMode=Template.MessageInsertMode;
     if(Target.MessageFont.IsEmpty()) Target.MessageFont=Template.MessageFont; if(Target.MessageJustifyH.IsEmpty()) Target.MessageJustifyH=Template.MessageJustifyH;
+    if(Target.MessageIndented<0) Target.MessageIndented=Template.MessageIndented;
+    if(Target.MessageNonSpaceWrap<0) Target.MessageNonSpaceWrap=Template.MessageNonSpaceWrap;
 
 	// Strata/level — use template if target is at default
 	if (Target.Strata == EWowFrameStrata::MEDIUM && Template.Strata != EWowFrameStrata::MEDIUM)
@@ -1737,6 +1739,8 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
         auto& State=MessageFrames.FindOrAdd(Handle); const bool Transient=Resolved.Type==EWowFrameType::MessageFrame;
         State.TimeVisible=Resolved.MessageDuration>=0?Resolved.MessageDuration:Transient?10:120; State.FadeDuration=Resolved.MessageFade>=0?Resolved.MessageFade:3;
         State.Fading=Resolved.MessageFading>=0?Resolved.MessageFading!=0:Transient; State.InsertTop=Resolved.MessageInsertMode.Equals(TEXT("TOP"),ESearchCase::IgnoreCase);
+        State.Indented=Resolved.MessageIndented>0;
+        State.NonSpaceWrap=Resolved.MessageNonSpaceWrap>0;
     }
 
 	// Register frame as Lua global FIRST (so children and scripts can find it)
@@ -2092,6 +2096,13 @@ void FWowFrameManager::ScrollMessages(int64 Handle,int32 Offset,bool Absolute)
 
 namespace
 {
+float MessageTextAspect(const FWowFrameDef* Def,const FVector2D& Viewport)
+{
+    if(!Def || Def->Type!=EWowFrameType::ScrollingMessageFrame || Viewport.Y<=0) return 1.f;
+    // Wrath scales chat glyph advances horizontally relative to a 4:3 viewport.
+    return FMath::Max(1.0,Viewport.X*.75/Viewport.Y);
+}
+
 float MessageOpacity(const FWowFrameManager::FMessageState& State,const FWowFrameManager::FMessage& Line,double Now)
 {
     if(!State.Fading || State.Offset>0) return 1; const double Fade=Now-Line.At-State.TimeVisible; if(Fade<=0) return 1;
@@ -2112,7 +2123,9 @@ void FWowFrameManager::TickMessages(double Now)
             const FVector2D Size(R.Z/Scale,R.W/Scale);
             const float TextScale=RawViewportScale/UIScale;
             if(!State.LayoutSize.Equals(Size,.01f) || State.AppliedFontScale!=UIScale ||
-                !FMath::IsNearlyEqual(State.TextLayoutScale,TextScale)) DrawMessages(Pair.Key,Now);
+                !FMath::IsNearlyEqual(State.TextLayoutScale,TextScale) ||
+                !FMath::IsNearlyEqual(State.ViewportTextAspect,MessageTextAspect(GetFrameDef(Pair.Key),LayoutViewport)))
+                DrawMessages(Pair.Key,Now);
         }
         if(!State.Fading) continue;
         const auto* Def=GetFrameDef(Pair.Key);
@@ -2142,6 +2155,7 @@ void FWowFrameManager::DrawMessages(int64 Handle,double Now)
 	State.LayoutSize=FVector2D(R.Z/FrameScale,R.W/FrameScale);
 	// Def.Scale is a render transform, not part of Slate's text layout scale.
 	State.TextLayoutScale=RawViewportScale/UIScale;
+	State.ViewportTextAspect=MessageTextAspect(Def,LayoutViewport);
 	const float Height=FMath::Max(float(State.LayoutSize.Y),1.f),Width=FMath::Max(float(State.LayoutSize.X),1.f);
 	const FString FontName = State.FontPath.IsEmpty() && Def ? Def->MessageFont : State.FontPath;
 	const float FontHeight = State.FontHeight>0 ? State.FontHeight : FontManager ? FontManager->GetFontSize(FontName) : 12;
@@ -2165,6 +2179,8 @@ void FWowFrameManager::DrawMessages(int64 Handle,double Now)
 	while(State.Widgets.Num()<Visible)
 	{
 		auto* Text=CreateTextBlock(Content); Text->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Text->SetRenderTransformPivot(FVector2D::ZeroVector);
+		CastChecked<UWowTextBlock>(Text)->SetNonSpaceWrapping(State.NonSpaceWrap);
 		Text->SetJustification(Def && Def->MessageJustifyH==TEXT("CENTER")?ETextJustify::Center:Def && Def->MessageJustifyH==TEXT("RIGHT")?ETextJustify::Right:ETextJustify::Left); Text->SetAutoWrapText(false);
 		Content->AddChildToCanvas(Text); State.Widgets.Add(Text);
 	}
@@ -2177,6 +2193,9 @@ void FWowFrameManager::DrawMessages(int64 Handle,double Now)
 		FSlateFontInfo Font = GetDefault<UTextBlock>()->GetFont();
 		if (FontManager) Font = FontName.IsEmpty() ? FontManager->GetDefaultFont(Pixels) : FontManager->GetFont(FontName,Pixels);
 		else Font.Size = FMath::Max(1,FMath::RoundToInt(Pixels*.75f));
+		// Arial Narrow's stock padded and rounded glyph advances measure wider than Slate's.
+		State.FontWidthFactor=Def && Def->Type==EWowFrameType::ScrollingMessageFrame &&
+			Font.TypefaceFontName==FName(TEXT("ARIALN")) ? 1.25f : 1.f;
 		for (int32 I=FirstFontRow; I<State.Widgets.Num(); ++I)
 			if (auto* Label=State.Widgets[I].Get())
 			{
@@ -2186,6 +2205,10 @@ void FWowFrameManager::DrawMessages(int64 Handle,double Now)
 			}
 		State.AppliedFontScale = UIScale;
 	}
+	State.TextAspect=State.ViewportTextAspect*State.FontWidthFactor;
+	// Wrap in the row's untransformed coordinates. The clipping canvas stays in viewport units.
+	const float RowWidth=Width*UIScale/State.TextAspect;
+	const float ContinuationIndent=State.Indented?24.f*UIScale/State.FontWidthFactor:0.f;
 	float Bottom=State.InsertTop?0:Height*UIScale;
 	State.Displayed=0;
 	State.AtTop=false;
@@ -2193,14 +2216,17 @@ void FWowFrameManager::DrawMessages(int64 Handle,double Now)
 	{
 		const int32 Index=State.Lines.Num()-1-State.Offset-I;
 		if(I>=Visible || Index<0 || (State.InsertTop?Bottom>=Height*UIScale:Bottom<=0)) { Text->SetVisibility(ESlateVisibility::Collapsed); continue; }
-		const auto& Line=State.Lines[Index]; Text->SetText(FText::FromString(Line.Text)); UWowTextBlock::SetWowTextColor(*Text, Line.Color); Text->SetWrapTextAt(Width*UIScale);
+		auto* Label=CastChecked<UWowTextBlock>(Text);
+		Label->SetContinuationIndent(ContinuationIndent);
+		const auto& Line=State.Lines[Index]; Text->SetText(FText::FromString(Line.Text)); UWowTextBlock::SetWowTextColor(*Text, Line.Color);
+		Text->SetWrapTextAt(RowWidth);
+		Text->SetRenderScale(FVector2D(State.TextAspect,1));
 		++State.Displayed;
 		State.AtTop=Index==0;
-		auto* Label=CastChecked<UWowTextBlock>(Text);
 		Label->TakeWidget(); Label->RefreshRichStyle(UIScale);
 		const float RowHeight=FMath::Max(RowSpacing*UIScale,Label->MeasureRenderedText(State.TextLayoutScale).Y);
 		if(!State.InsertTop) Bottom-=RowHeight;
-		if(auto* Slot=Cast<UCanvasPanelSlot>(Text->Slot)) { Slot->SetAnchors(FAnchors(0,0)); Slot->SetAlignment(FVector2D::ZeroVector); Slot->SetPosition(FVector2D(0,Bottom)); Slot->SetSize(FVector2D(Width*UIScale,RowHeight)); Slot->SetZOrder(200); }
+		if(auto* Slot=Cast<UCanvasPanelSlot>(Text->Slot)) { Slot->SetAnchors(FAnchors(0,0)); Slot->SetAlignment(FVector2D::ZeroVector); Slot->SetPosition(FVector2D(0,Bottom)); Slot->SetSize(FVector2D(RowWidth,RowHeight)); Slot->SetZOrder(200); }
 		Text->SetRenderOpacity(MessageOpacity(State,Line,Now)); Text->SetVisibility(ESlateVisibility::HitTestInvisible); if(State.InsertTop) Bottom+=RowHeight;
 	}
 }
@@ -2213,7 +2239,12 @@ bool FWowFrameManager::MessageHyperlinkAt(int64 Handle,FVector2D Screen,FString&
     if(Point.X<0 || Point.Y<0 || Point.X>=Rect.Z || Point.Y>=Rect.W) return false;
     const FVector2D Native=Point*UIScale/FMath::Max(.001f,GetEffectiveFrameScale(Handle));
     for(const auto& Widget:State->Widgets) if(auto* Label=Cast<UWowTextBlock>(Widget.Get()); Label && Label->IsVisible() && Label->GetRenderOpacity()>0)
-        if(const auto* Slot=Cast<UCanvasPanelSlot>(Label->Slot)) if(const auto Link=Label->HyperlinkAt(Native-Slot->GetPosition()); Link.IsSet()) {Data=Link->Data; Text=Link->Text; return true;}
+        if(const auto* Slot=Cast<UCanvasPanelSlot>(Label->Slot))
+        {
+            FVector2D Local=Native-Slot->GetPosition();
+            Local.X/=State->TextAspect;
+            if(const auto Link=Label->HyperlinkAt(Local); Link.IsSet()) {Data=Link->Data; Text=Link->Text; return true;}
+        }
     return false;
 }
 bool FWowFrameManager::MessageHyperlinkPoint(int64 Handle,const FString& Data,FVector2D& Screen)
@@ -2225,7 +2256,8 @@ bool FWowFrameManager::MessageHyperlinkPoint(int64 Handle,const FString& Data,FV
         Label->ForceLayoutPrepass(); const auto* Slot=Cast<UCanvasPanelSlot>(Label->Slot); if(!Slot) continue;
         for(const auto& Hit:Label->HyperlinkRects()) if(Hit.Link.Data==Data)
         {
-            const FVector2D Local=(Slot->GetPosition()+FVector2D(Hit.Rect.X+Hit.Rect.Z*.5,Hit.Rect.Y+Hit.Rect.W*.5))*Owner/FMath::Max(.001f,UIScale);
+            const FVector2D Center((Hit.Rect.X+Hit.Rect.Z*.5)*State->TextAspect,Hit.Rect.Y+Hit.Rect.W*.5);
+            const FVector2D Local=(Slot->GetPosition()+Center)*Owner/FMath::Max(.001f,UIScale);
             if(Local.X<0 || Local.Y<0 || Local.X>=Rect.Z || Local.Y>=Rect.W) continue;
             Screen=(FVector2D(Rect.X,Rect.Y)+Local)*Scale;
             if(HitTestFrames(Screen.X,Screen.Y)==Handle) return true;

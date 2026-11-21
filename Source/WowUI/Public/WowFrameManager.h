@@ -331,11 +331,12 @@ public:
 		int32 Displayed=0;
 		bool AtTop=false;
 		bool Hyperlinks=true,Fading=false,InsertTop=false;
+		bool Indented=false,NonSpaceWrap=false;
 		float TimeVisible=120,FadeDuration=3;
 		FString FontPath;
 		float FontHeight=0,AppliedFontScale=0;
 		FVector2D LayoutSize=FVector2D::ZeroVector;
-		float TextLayoutScale=0;
+		float TextLayoutScale=0,ViewportTextAspect=1,TextAspect=1,FontWidthFactor=1;
 		FVector2D ShadowOffset=FVector2D::ZeroVector;
 		FLinearColor ShadowColor=FLinearColor::Black;
 	};

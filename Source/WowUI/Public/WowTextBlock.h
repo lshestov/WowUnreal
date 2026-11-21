@@ -40,6 +40,7 @@ public:
     void SetWordWrapping(bool Value) { WordWrapping=Value; }
     bool CanWordWrap() const { return WordWrapping; }
     void SetNonSpaceWrapping(bool Value);
+    void SetContinuationIndent(float Value);
     bool CanNonSpaceWrap() const { return NonSpaceWrapping; }
     void SetPixelSpacing(float Value);
     float GetPixelSpacing() const { return PixelSpacing; }
@@ -68,6 +69,7 @@ private:
     FString VerticalJustification=TEXT("MIDDLE");
     bool WordWrapping=true,NonSpaceWrapping=false;
     float PixelSpacing=0;
+    float ContinuationIndent=0;
     UPROPERTY(Transient) TArray<TObjectPtr<UTexture2D>> IconTextures;
     TSharedPtr<FWowRichLabelState> RichState;
     TSharedPtr<SBox> Host;

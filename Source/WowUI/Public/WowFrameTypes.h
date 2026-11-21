@@ -218,7 +218,7 @@ struct WOWUI_API FWowFrameDef
 	FString Orientation; // HORIZONTAL, VERTICAL (for Slider/StatusBar)
 	FString BarTexture;
 	TOptional<FLinearColor> BarColor;
-    float MessageDuration=-1,MessageFade=-1; int8 MessageFading=-1;
+    float MessageDuration=-1,MessageFade=-1; int8 MessageFading=-1,MessageIndented=-1,MessageNonSpaceWrap=-1;
     FString MessageInsertMode,MessageFont,MessageJustifyH;
 };
 

@@ -4,6 +4,7 @@
 #include "Framework/Text/ITextDecorator.h"
 #include "Framework/Text/SlateImageRun.h"
 #include "Framework/Text/SlateTextRun.h"
+#include "Framework/Text/SlateTextLayout.h"
 #include "Framework/Text/SlateWidgetRun.h"
 #include "Framework/Text/TextLayout.h"
 #include "Framework/Text/ILayoutBlock.h"
@@ -133,9 +134,108 @@ FWowLabelMarkup UWowTextBlock::ParseMarkup(const FString& Text)
     Flush(); return Result;
 }
 
+namespace
+{
+class FWowIndentedTextLayout : public FSlateTextLayout
+{
+public:
+    FWowIndentedTextLayout(SWidget* Owner,const FTextBlockStyle& Style,float InIndent)
+        : FSlateTextLayout(Owner,Style),LayoutOwner(Owner),Indent(InIndent)
+    {
+    }
+
+    void SetIndent(float Value)
+    {
+        if(Indent==Value) return;
+        Indent=Value;
+        DirtyLayout();
+    }
+
+    void UpdateIfNeeded() override
+    {
+        const bool Reflow=(DirtyFlags & ETextLayoutDirtyState::Layout)!=0;
+        FSlateTextLayout::UpdateIfNeeded();
+        if(!Reflow) return;
+        Continuation.Reset();
+        if(Indent<=0 || WrappingWidth<=0 || LineViews.Num()<2) return;
+
+        // Wrap the first line across the full row. Reflow the remainder through
+        // Slate with the continuation inset, preserving styled and linked runs.
+        const FLineView& First=LineViews[0];
+        const int32 FirstModel=First.ModelIndex;
+        const int32 FirstEnd=First.Range.EndIndex;
+        const double Top=First.Offset.Y+First.Size.Y;
+        TArray<FNewLineData> Tail;
+        TArray<FIntPoint> TailSources;
+        for(int32 Index=FirstModel;Index<LineModels.Num();++Index)
+        {
+            const FLineModel& Line=LineModels[Index];
+            int32 Start=0;
+            if(Index==FirstModel)
+            {
+                Start=FirstEnd;
+                while(Start<Line.Text->Len() && FChar::IsWhitespace((*Line.Text)[Start])) ++Start;
+                if(Start>=Line.Text->Len()) continue;
+            }
+            const auto Text=MakeShared<FString>(Line.Text->Mid(Start));
+            TArray<TSharedRef<IRun>> Runs;
+            for(const FRunModel& Model:Line.Runs)
+            {
+                const FTextRange Range=Model.GetTextRange();
+                if(Range.EndIndex<=Start) continue;
+                auto Run=Model.GetRun()->Clone();
+                Run->Move(Text,FTextRange(FMath::Max(Start,Range.BeginIndex)-Start,Range.EndIndex-Start));
+                Runs.Add(MoveTemp(Run));
+            }
+            if(Runs.IsEmpty()) Runs.Add(CreateDefaultTextRun(Text,FTextRange(0,0)));
+            Tail.Emplace(Text,MoveTemp(Runs));
+            TailSources.Emplace(Index,Start);
+        }
+        if(Tail.IsEmpty()) return;
+
+        Continuation=MakeShared<FWowIndentedTextLayout>(LayoutOwner,DefaultTextStyle,0);
+        Continuation->SetScale(Scale);
+        Continuation->SetWrappingWidth(FMath::Max(1.f,WrappingWidth-Indent));
+        Continuation->SetWrappingPolicy(WrappingPolicy);
+        Continuation->SetTextShapingMethod(TextShapingMethod);
+        Continuation->SetTextFlowDirection(TextFlowDirection);
+        Continuation->SetLineHeightPercentage(LineHeightPercentage);
+        Continuation->SetApplyLineHeightToBottomLine(ApplyLineHeightToBottomLine);
+        Continuation->SetJustification(Justification);
+        Continuation->AddLines(Tail);
+        Continuation->UpdateIfNeeded();
+
+        const double X=Justification==ETextJustify::Left?Indent*Scale:0;
+        const FVector2D Offset(X,Top);
+        LineViews.SetNum(1);
+        for(FLineView Line:Continuation->GetLineViews())
+        {
+            const FIntPoint Source=TailSources[Line.ModelIndex];
+            Line.ModelIndex=Source.X;
+            Line.Range.BeginIndex+=Source.Y;
+            Line.Range.EndIndex+=Source.Y;
+            Line.Offset+=Offset;
+            for(const auto& Block:Line.Blocks) Block->SetLocationOffset(Block->GetLocationOffset()+Offset);
+            LineViews.Add(MoveTemp(Line));
+        }
+        TextLayoutSize.DrawWidth=FMath::Max(float(LineViews[0].Size.X),float(X+Continuation->TextLayoutSize.DrawWidth));
+        TextLayoutSize.WrappedWidth=FMath::Max(float(LineViews[0].Size.X),float(X+Continuation->TextLayoutSize.WrappedWidth));
+        TextLayoutSize.Height=Top+Continuation->TextLayoutSize.Height;
+        OverHeight=Continuation->OverHeight;
+        AggregateChildren();
+    }
+
+private:
+    SWidget* const LayoutOwner;
+    float Indent=0;
+    TSharedPtr<FWowIndentedTextLayout> Continuation;
+};
+}
+
 struct FWowRichLabelState
 {
     TWeakPtr<FTextLayout> Layout;
+    TWeakPtr<FWowIndentedTextLayout> IndentedLayout;
     FTextBlockStyle Style;
     float Scale=0;
     float Wrap=-1;
@@ -213,10 +313,18 @@ void UWowTextBlock::SetText(FText InText)
 void UWowTextBlock::RebuildContent()
 {
     if(!Host.IsValid()) return;
-    if(!Parsed.Formatted) { RichWidget.Reset(); RichState.Reset(); Host->SetContent(PlainWidget.ToSharedRef()); return; }
+    if(!Parsed.Formatted && ContinuationIndent==0) { RichWidget.Reset(); RichState.Reset(); Host->SetContent(PlainWidget.ToSharedRef()); return; }
     RichState=MakeShared<FWowRichLabelState>();
     TArray<TSharedRef<ITextDecorator>> Decorators; Decorators.Add(MakeShared<FWowLabelDecorator>(RichState.ToSharedRef()));
-    RichWidget=SNew(SRichTextBlock).Text(FText::FromString(Parsed.Rich)).Decorators(Decorators).Clipping(EWidgetClipping::Inherit);
+    RichWidget=SNew(SRichTextBlock).Text(FText::FromString(Parsed.Rich)).Decorators(Decorators).Clipping(EWidgetClipping::Inherit)
+        .CreateSlateTextLayout(FCreateSlateTextLayout::CreateLambda(
+            [State=RichState,Indent=ContinuationIndent](SWidget* Owner,const FTextBlockStyle& Style)->TSharedRef<FSlateTextLayout>
+            {
+                const auto Layout=MakeShared<FWowIndentedTextLayout>(Owner,Style,Indent);
+                State->Layout=Layout;
+                State->IndentedLayout=Layout;
+                return Layout;
+            }));
     RefreshRichStyle(); Host->SetContent(RichWidget.ToSharedRef()); SetNonSpaceWrapping(NonSpaceWrapping); SetPixelSpacing(PixelSpacing);
 }
 void UWowTextBlock::RefreshRichStyle(float Scale)
@@ -266,6 +374,15 @@ void UWowTextBlock::SetNonSpaceWrapping(bool Value)
 {
     NonSpaceWrapping=Value; SetWrappingPolicy(Value?ETextWrappingPolicy::AllowPerCharacterWrapping:ETextWrappingPolicy::DefaultWrapping);
     if(RichWidget) RichWidget->SetWrappingPolicy(Value?ETextWrappingPolicy::AllowPerCharacterWrapping:ETextWrappingPolicy::DefaultWrapping);
+}
+void UWowTextBlock::SetContinuationIndent(float Value)
+{
+    if(ContinuationIndent==Value) return;
+    const bool NeedsNewContent=!Parsed.Formatted && (ContinuationIndent==0 || Value==0);
+    ContinuationIndent=Value;
+    if(NeedsNewContent) RebuildContent();
+    else if(RichState)
+        if(const auto Layout=RichState->IndentedLayout.Pin()) Layout->SetIndent(Value);
 }
 void UWowTextBlock::SetPixelSpacing(float Value)
 {

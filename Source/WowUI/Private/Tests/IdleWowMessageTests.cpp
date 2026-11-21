@@ -37,6 +37,19 @@ bool FHudTimedMessages::RunTest(const FString&)
     Frames.TickMessages(ChatAt+5); TestTrue(TEXT("Faded chat keeps its scrollable history"),Chat.Lines.Num()==2 && Chat.Widgets[0]->GetRenderOpacity()==0);
     Frames.ScrollMessages(History,1,true); Frames.TickMessages(ChatAt+5); TestEqual(TEXT("Scrolling back reveals old messages"),Chat.Widgets[0]->GetRenderOpacity(),1.f);
     TestTrue(TEXT("Clearing history resets the scroll offset for future messages"),Lua.ExecuteString(TEXT("History:Clear(); History:AddMessage('after clear'); assert(History:GetNumMessages()==1)")) && Chat.Offset==0);
+    TestTrue(TEXT("Indented word wrap can be toggled on existing chat history"),Lua.ExecuteString(TEXT(
+        "History:Clear(); History:SetFading(false); "
+        "History:AddMessage('|cff00ff00|Hitem:1|hfirst|h|r|n|Hitem:2|hsecond|h'); "
+        "assert(not History:GetIndentedWordWrap()); History:SetIndentedWordWrap(1); assert(History:GetIndentedWordWrap()==1)")));
+    const auto* Wrapped=Cast<UWowTextBlock>(Chat.Widgets[0].Get());
+    const auto Indented=Wrapped->HyperlinkRects();
+    TestTrue(TEXT("Only the continuation link is inset"),Indented.Num()==2 &&
+        FMath::IsNearlyZero(Indented[0].Rect.X,.1) && FMath::IsNearlyEqual(Indented[1].Rect.X,24*Frames.GetUIScale(),.1));
+    TestTrue(TEXT("Disabling the indent leaves the continuation link at the left edge"),Lua.ExecuteString(TEXT(
+        "History:SetIndentedWordWrap(false); assert(not History:GetIndentedWordWrap())")));
+    const auto FlushLeft=Wrapped->HyperlinkRects();
+    TestTrue(TEXT("Visible link rectangles reflow when toggling the indent"),FlushLeft.Num()==2 &&
+        FMath::IsNearlyZero(FlushLeft[1].Rect.X,.1));
     WowLuaApi::ClearContext(Lua.GetState()); Lua.Shutdown(); return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMessageReflow,"WowUnreal.Hud.MessageResizeAndWrapping",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)

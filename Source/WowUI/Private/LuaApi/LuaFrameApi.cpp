@@ -1801,6 +1801,25 @@ static int LF_TextSpacing(lua_State* L,bool Get)
     if(Get) { if(Label) lua_pushnumber(L,Label->GetPixelSpacing()); else { lua_getfield(L,1,"__spacing"); if(!lua_isnumber(L,-1)) { lua_pop(L,1); lua_pushnumber(L,0); } } return 1; }
     const float Value=luaL_checknumber(L,2); lua_pushnumber(L,Value); lua_setfield(L,1,"__spacing"); if(Label) Label->SetPixelSpacing(Value); InvalidateLabel(L); return 0;
 }
+static int LF_IndentedWordWrap(lua_State* L,bool Get)
+{
+    const auto* C=WowLuaApi::GetContext(L);
+    auto* Frames=C ? C->FrameManager : nullptr;
+    const int64 Handle=GetFrameHandle(L);
+    auto* State=Frames ? Frames->MessageFrames.Find(Handle) : nullptr;
+    if(Get)
+    {
+        if(State && State->Indented) lua_pushinteger(L,1); else lua_pushnil(L);
+        return 1;
+    }
+    const bool Enabled=lua_isnoneornil(L,2) || (lua_toboolean(L,2)!=0 && (!lua_isnumber(L,2) || lua_tonumber(L,2)!=0));
+    if(State && Enabled!=State->Indented)
+    {
+        State->Indented=Enabled;
+        Frames->DrawMessages(Handle);
+    }
+    return 0;
+}
 static int LF_TextShadow(lua_State* L,bool Offset,bool Get)
 {
     auto* T=GetTextBlockWidgetForTable(L); const auto* C=WowLuaApi::GetContext(L); const float Scale=C && C->FrameManager?C->FrameManager->GetUIScale():1;
@@ -3546,7 +3565,8 @@ static const luaL_Reg FrameMethods[] =
 	// Missing common methods
 	{"SetPadding", [](lua_State* L) -> int { return 0; }},
 	{"GetPadding", [](lua_State* L) -> int { lua_pushnumber(L, 0); lua_pushnumber(L, 0); lua_pushnumber(L, 0); lua_pushnumber(L, 0); return 4; }},
-	{"SetIndentedWordWrap", [](lua_State* L) -> int { return 0; }},
+	{"SetIndentedWordWrap", [](lua_State* L) -> int { return LF_IndentedWordWrap(L,false); }},
+	{"GetIndentedWordWrap", [](lua_State* L) -> int { return LF_IndentedWordWrap(L,true); }},
 	{"SetClampRectInsets", [](lua_State* L)->int { return LF_ClampInsets(L,false); }},
 	{"GetClampRectInsets", [](lua_State* L)->int { return LF_ClampInsets(L,true); }},
 	{"IsClampedToScreen", [](lua_State* L)->int { return LF_GetFrameFlag(L,false,true); }},
