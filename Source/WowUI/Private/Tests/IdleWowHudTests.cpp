@@ -1314,6 +1314,30 @@ bool FHudWorldMap::RunTest(const FString&)
     H.QuestTemplates[783].CreatureId[1]=0x80000002u; H.QuestTemplates[783].CreatureCount[1]=1;
     H.GameObjectTemplates.FindOrAdd(2).Name=TEXT("Supply Crate");
     TestTrue(TEXT("Creature and gameobject objectives resolve their own template namespaces"),F.Lua.ExecuteString(TEXT("assert(GetQuestLogLeaderBoard(1,1)=='Kobold Vermin: 0/5'); local text,kind=GetQuestLogLeaderBoard(2,1); assert(text=='Supply Crate: 0/1' and kind=='object')")));
+    FWowQuestLogEntry Exploration;
+    Exploration.QuestId=62;
+    H.QuestLog.Add(Exploration);
+    auto& ExplorationTemplate=H.QuestTemplates.FindOrAdd(62);
+    ExplorationTemplate.Id=62;
+    ExplorationTemplate.AreaDescription=TEXT("Scout through the Fargodeep Mine");
+    ExplorationTemplate.CompletedText=TEXT("Return to Marshal Dughan at Goldshire in Elwynn Forest.");
+    TestTrue(TEXT("An incomplete exploration quest reports its event before the return text"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(GetNumQuestLeaderBoards(2)==1)
+        local text,kind,done=GetQuestLogLeaderBoard(1,2)
+        assert(text=='Scout through the Fargodeep Mine' and kind=='event' and done==nil)
+        assert(GetQuestLogLeaderBoard(2,2)==nil)
+    )LUA")));
+    ExplorationTemplate.CreatureId[0]=1;
+    ExplorationTemplate.CreatureCount[0]=5;
+    H.QuestLog.Last().State=1;
+    TestTrue(TEXT("A completed event still precedes regular objectives and reports numeric completion"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(GetNumQuestLeaderBoards(2)==2)
+        local text,kind,done=GetQuestLogLeaderBoard(1,2)
+        assert(text=='Scout through the Fargodeep Mine' and kind=='event' and done==1)
+        assert(GetQuestLogLeaderBoard(2,2)=='Kobold Vermin: 0/5')
+    )LUA")));
+    H.QuestLog.Pop();
+    H.QuestTemplates.Remove(62);
     FWowPacketHandler::FQuestPoi Poi; Poi.MapId=0; Poi.AreaId=30; Poi.Objective=0; Poi.Points={{-8900,-100},{-8880,-100},{-8880,-80},{-8900,-80}}; H.QuestPois.Add(783,{Poi});
     auto ReturnPoi=Poi; ReturnPoi.Objective=-1; ReturnPoi.AreaId=301; H.QuestPois[783].Insert(ReturnPoi,0);
     TestTrue(TEXT("Real quest polygons and objective indexes feed original map APIs"),F.Lua.ExecuteString(TEXT(R"LUA(

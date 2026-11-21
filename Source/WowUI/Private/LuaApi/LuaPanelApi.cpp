@@ -217,10 +217,31 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
         lua_pushstring(S,TCHAR_TO_UTF8(*Link)); lua_pushstring(S,Display?TCHAR_TO_UTF8(*(TEXT("Interface\\Icons\\")+Display->Icon1)):""); lua_pushinteger(S,CountItem(C,Item->Id)); return 3;
     });
     RegisterPanel(L,"GetQuestLogSpecialItemCooldown",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C,luaL_checkinteger(S,1))); const auto* Item=Q?C->ConnectionManager->PacketHandler.ItemTemplates.Find(Q->SourceItemId):nullptr; return PushSpellCooldown(S,Item?Item->UseSpellId:0); });
-    RegisterPanel(L,"GetNumQuestLeaderBoards",[](lua_State* S)->int { auto* C=GetContext(S); const auto* T=QuestData(C,SelectedQuest(C,luaL_optinteger(S,1,0))); int32 Count=0; if(T) { for(uint32 Id:T->CreatureId) Count+=Id!=0; for(uint32 Id:T->ItemId) Count+=Id!=0; } lua_pushinteger(S,Count); return 1; });
+    RegisterPanel(L,"GetNumQuestLeaderBoards",[](lua_State* S)->int {
+        auto* C=GetContext(S);
+        const auto* T=QuestData(C,SelectedQuest(C,luaL_optinteger(S,1,0)));
+        int32 Count=0;
+        if(T)
+        {
+            Count+=!T->AreaDescription.IsEmpty();
+            for(uint32 Id:T->CreatureId) Count+=Id!=0;
+            for(uint32 Id:T->ItemId) Count+=Id!=0;
+        }
+        lua_pushinteger(S,Count);
+        return 1;
+    });
     RegisterPanel(L,"GetQuestLogLeaderBoard",[](lua_State* S)->int {
         auto* C=GetContext(S); const int32 Wanted=luaL_checkinteger(S,1); const auto* Q=SelectedQuest(C,luaL_optinteger(S,2,0)); const auto* T=QuestData(C,Q); if(!Q || !T) { lua_pushnil(S); return 1; }
-        int32 Row=0; FString Text,Type; uint32 Current=0,Required=0;
+        int32 Row=0;
+        if(!T->AreaDescription.IsEmpty() && ++Row==Wanted)
+        {
+            lua_pushstring(S,TCHAR_TO_UTF8(*T->AreaDescription));
+            lua_pushliteral(S,"event");
+            if(Q->State&1) lua_pushnumber(S,1);
+            else lua_pushnil(S);
+            return 3;
+        }
+        FString Text,Type; uint32 Current=0,Required=0;
         const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const uint16 Field=QuestField(C,Q->QuestId); const uint64 Counters=P && Field?P->GetField64(Field+2):0;
         for(int32 I=0; I<4; ++I) if(T->CreatureId[I] && ++Row==Wanted)
         {
