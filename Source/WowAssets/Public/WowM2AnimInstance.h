@@ -50,6 +50,7 @@ private:
     TArray<FTransform> BlendFromPose;
     int32 TrackIndex = INDEX_NONE;
     float PlaybackTime = 0;
+    double GlobalTimeMs = 0;
     float PlaybackRate = 1;
     float BlendElapsed = 0;
     bool bLoop = true;
@@ -60,7 +61,7 @@ private:
     TArray<bool> SpellTorsoMask;
     TArray<FTransform> SpellBlendFromPose;
     int32 FindClip(int32 AnimationId) const;
-    void SampleClip(int32 Clip, float Time, TArray<FTransform>& OutPose) const;
+    void SampleClip(int32 Clip, float Time, TArray<FTransform>& OutPose, bool UseGlobalClock=true) const;
     void UpdateSpellAnimation(float DeltaSeconds);
     static constexpr float BlendDuration = 0.12f;
 };

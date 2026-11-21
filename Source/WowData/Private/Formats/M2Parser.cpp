@@ -584,7 +584,10 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                 // Parse translation block
                 const FAnimBlock* TransBlock = reinterpret_cast<const FAnimBlock*>(Bone.TransBlock);
                 Track.TranslationGlobal=TransBlock->GlobalSequence;
-                if (TransBlock->nTimestampArrays > animIdx && TransBlock->nValueArrays > animIdx)
+                // A global sequence stores its keys in array zero, shared by
+                // every animation. Hip sheath bones use this for their rest rotation.
+                const uint32 TranslationIndex = Track.TranslationGlobal >= 0 ? 0 : animIdx;
+                if (TransBlock->nTimestampArrays > TranslationIndex && TransBlock->nValueArrays > TranslationIndex)
                 {
                     const FSubArrayHeader* TimestampHeaders = nullptr;
                     const FSubArrayHeader* ValueHeaders = nullptr;
@@ -592,8 +595,8 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                     if (SafeRead(M2Base, M2Size, TransBlock->ofsTimestampArrays, TransBlock->nTimestampArrays, TimestampHeaders) &&
                         SafeRead(M2Base, M2Size, TransBlock->ofsValueArrays, TransBlock->nValueArrays, ValueHeaders))
                     {
-                        const FSubArrayHeader& TimestampHeader = TimestampHeaders[animIdx];
-                        const FSubArrayHeader& ValueHeader = ValueHeaders[animIdx];
+                        const FSubArrayHeader& TimestampHeader = TimestampHeaders[TranslationIndex];
+                        const FSubArrayHeader& ValueHeader = ValueHeaders[TranslationIndex];
 
                         if (TimestampHeader.nEntries > 0 && ValueHeader.nEntries > 0)
                         {
@@ -612,7 +615,7 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                                 {
                                     Track.TransValues[i] = FVector(Values[i * 3], Values[i * 3 + 1], Values[i * 3 + 2]);
                                 }
-                                bHasAnyKeyframes = true;
+                                bHasAnyKeyframes |= TranslationIndex == animIdx || (AnimSeq.Flags & 0x20) != 0;
                             }
                         }
                     }
@@ -621,7 +624,8 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                 // Parse rotation block
                 const FAnimBlock* RotBlock = reinterpret_cast<const FAnimBlock*>(Bone.RotBlock);
                 Track.RotationGlobal=RotBlock->GlobalSequence;
-                if (RotBlock->nTimestampArrays > animIdx && RotBlock->nValueArrays > animIdx)
+                const uint32 RotationIndex = Track.RotationGlobal >= 0 ? 0 : animIdx;
+                if (RotBlock->nTimestampArrays > RotationIndex && RotBlock->nValueArrays > RotationIndex)
                 {
                     const FSubArrayHeader* TimestampHeaders = nullptr;
                     const FSubArrayHeader* ValueHeaders = nullptr;
@@ -629,8 +633,8 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                     if (SafeRead(M2Base, M2Size, RotBlock->ofsTimestampArrays, RotBlock->nTimestampArrays, TimestampHeaders) &&
                         SafeRead(M2Base, M2Size, RotBlock->ofsValueArrays, RotBlock->nValueArrays, ValueHeaders))
                     {
-                        const FSubArrayHeader& TimestampHeader = TimestampHeaders[animIdx];
-                        const FSubArrayHeader& ValueHeader = ValueHeaders[animIdx];
+                        const FSubArrayHeader& TimestampHeader = TimestampHeaders[RotationIndex];
+                        const FSubArrayHeader& ValueHeader = ValueHeaders[RotationIndex];
 
                         if (TimestampHeader.nEntries > 0 && ValueHeader.nEntries > 0)
                         {
@@ -653,7 +657,7 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                                     int16 w = Values[i * 4 + 3];
                                     Track.RotValues[i] = UnpackQuaternion(x, y, z, w);
                                 }
-                                bHasAnyKeyframes = true;
+                                bHasAnyKeyframes |= RotationIndex == animIdx || (AnimSeq.Flags & 0x20) != 0;
                             }
                         }
                     }
@@ -662,7 +666,8 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                 // Parse scale block
                 const FAnimBlock* ScaleBlock = reinterpret_cast<const FAnimBlock*>(Bone.ScaleBlock);
                 Track.ScaleGlobal=ScaleBlock->GlobalSequence;
-                if (ScaleBlock->nTimestampArrays > animIdx && ScaleBlock->nValueArrays > animIdx)
+                const uint32 ScaleIndex = Track.ScaleGlobal >= 0 ? 0 : animIdx;
+                if (ScaleBlock->nTimestampArrays > ScaleIndex && ScaleBlock->nValueArrays > ScaleIndex)
                 {
                     const FSubArrayHeader* TimestampHeaders = nullptr;
                     const FSubArrayHeader* ValueHeaders = nullptr;
@@ -670,8 +675,8 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                     if (SafeRead(M2Base, M2Size, ScaleBlock->ofsTimestampArrays, ScaleBlock->nTimestampArrays, TimestampHeaders) &&
                         SafeRead(M2Base, M2Size, ScaleBlock->ofsValueArrays, ScaleBlock->nValueArrays, ValueHeaders))
                     {
-                        const FSubArrayHeader& TimestampHeader = TimestampHeaders[animIdx];
-                        const FSubArrayHeader& ValueHeader = ValueHeaders[animIdx];
+                        const FSubArrayHeader& TimestampHeader = TimestampHeaders[ScaleIndex];
+                        const FSubArrayHeader& ValueHeader = ValueHeaders[ScaleIndex];
 
                         if (TimestampHeader.nEntries > 0 && ValueHeader.nEntries > 0)
                         {
@@ -690,7 +695,7 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                                 {
                                     Track.ScaleValues[i] = FVector(Values[i * 3], Values[i * 3 + 1], Values[i * 3 + 2]);
                                 }
-                                bHasAnyKeyframes = true;
+                                bHasAnyKeyframes |= ScaleIndex == animIdx || (AnimSeq.Flags & 0x20) != 0;
                             }
                         }
                     }

@@ -56,6 +56,7 @@ void UWowM2AnimInstance::InitializeModel(TSharedPtr<const FM2Data> InModel)
     Model = MoveTemp(InModel);
     VariationRandom.GenerateNewSeed();
     TrackIndex = INDEX_NONE;
+    GlobalTimeMs = 0;
     ReferencePose.Reset();
     PortraitStandPose.Reset();
     ModelBoneIndices.Reset();
@@ -177,6 +178,7 @@ float UWowM2AnimInstance::GetM2Duration() const
 void UWowM2AnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
     Super::NativeUpdateAnimation(DeltaSeconds);
+    GlobalTimeMs += double(FMath::Max(0.0f, DeltaSeconds)) * 1000.0;
     const float Duration = GetM2Duration();
     if (Duration > 0)
     {
@@ -274,12 +276,18 @@ void UWowM2AnimInstance::SetM2MovementSpeed(float Speed, float ModelScale)
         ? FMath::Clamp(Speed / (ClipSpeed * ModelScale), 0.1f, 4.0f) : 1.0f;
 }
 
-void UWowM2AnimInstance::SampleClip(int32 Clip,float Time,TArray<FTransform>& OutPose) const
+void UWowM2AnimInstance::SampleClip(int32 Clip,float Time,TArray<FTransform>& OutPose,bool UseGlobalClock) const
 {
     OutPose = ReferencePose;
     if (!Model || !Model->AnimationTracks.IsValidIndex(Clip)) return;
     const auto& Animation = Model->AnimationTracks[Clip];
     const double TimeMs = double(Time) * 1000;
+    const auto TrackTime = [&](int16 GlobalIndex)
+    {
+        if(!Model->GlobalSequenceDurations.IsValidIndex(GlobalIndex)) return TimeMs;
+        const uint32 Duration=Model->GlobalSequenceDurations[GlobalIndex];
+        return UseGlobalClock && Duration ? FMath::Fmod(GlobalTimeMs,double(Duration)) : 0.0;
+    };
     const auto VectorLerp = [](const FVector& A, const FVector& B, double Alpha) { return FMath::Lerp(A, B, Alpha); };
     for (int32 Bone = 0; Bone < OutPose.Num(); ++Bone)
     {
@@ -287,9 +295,9 @@ void UWowM2AnimInstance::SampleClip(int32 Clip,float Time,TArray<FTransform>& Ou
         if (Animation.BoneTracks.IsValidIndex(ModelBone))
         {
             const auto& Track = Animation.BoneTracks[ModelBone];
-            const FVector T = SampleKeys(Track.TransTimestamps, Track.TransValues, TimeMs, FVector::ZeroVector, VectorLerp);
-            const FVector S = SampleKeys(Track.ScaleTimestamps, Track.ScaleValues, TimeMs, FVector::OneVector, VectorLerp);
-            const FQuat R = SampleKeys(Track.RotTimestamps, Track.RotValues, TimeMs, FQuat::Identity,
+            const FVector T = SampleKeys(Track.TransTimestamps, Track.TransValues, TrackTime(Track.TranslationGlobal), FVector::ZeroVector, VectorLerp);
+            const FVector S = SampleKeys(Track.ScaleTimestamps, Track.ScaleValues, TrackTime(Track.ScaleGlobal), FVector::OneVector, VectorLerp);
+            const FQuat R = SampleKeys(Track.RotTimestamps, Track.RotValues, TrackTime(Track.RotationGlobal), FQuat::Identity,
                 [](const FQuat& A, const FQuat& B, double Alpha) { return FQuat::Slerp(A, B, Alpha).GetNormalized(); });
             // Reflect the M2 X/Y basis, matching the mesh and reference skeleton.
             OutPose[Bone].AddToTranslation(FVector(T.Y, T.X, T.Z) * FWowCoordinate::SCALE);
@@ -301,7 +309,7 @@ void UWowM2AnimInstance::SampleClip(int32 Clip,float Time,TArray<FTransform>& Ou
 
 const TArray<FTransform>& UWowM2AnimInstance::GetPortraitStandPose()
 {
-    if (PortraitStandPose.IsEmpty()) SampleClip(FindClip(0), 0.f, PortraitStandPose);
+    if (PortraitStandPose.IsEmpty()) SampleClip(FindClip(0), 0.f, PortraitStandPose, false);
     return PortraitStandPose;
 }
 

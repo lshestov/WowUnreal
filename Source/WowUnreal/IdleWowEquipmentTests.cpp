@@ -10,12 +10,14 @@
 #include "Materials/Material.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Formats/Dbc/ItemDisplayInfoDbc.h"
+#include "Coord/WowCoordinate.h"
 #include "Mpq/MpqManager.h"
 #include "WowAssetCache.h"
 #include "WowAnimationController.h"
 #include "WowCharacterBuilder.h"
 #include "WowCharacterTexture.h"
 #include "WowEquipmentManager.h"
+#include "WowM2AnimInstance.h"
 #include "WowPlayerCharacter.h"
 #include "WowSessionState.h"
 #include "UObject/StrongObjectPtr.h"
@@ -147,6 +149,50 @@ bool FIdleWowEquipmentModels::RunTest(const FString& Parameters)
             Update(0);
             TestEqual(TEXT("Repeated sheath updates retain just one sword"), EquipmentParts(Player).Num(), 1);
         }
+    }
+
+    if (PlayerModel && TestNotNull(TEXT("Player samples an animated M2 pose"),Player->AnimationController->GetRuntimeInstance()))
+    {
+        FWowEquipmentManager::ClearEquipment(Player->GetMesh());
+        auto* Runtime=Player->AnimationController->GetRuntimeInstance();
+        const auto* Stand=PlayerModel->AnimationTracks.FindByPredicate([](const FM2AnimationData& Clip)
+        {
+            return Clip.AnimationId==0 && Clip.SubAnimationId==0;
+        });
+        FWowEquipmentManager::FWorldHandSlot Daggers[2];
+        const uint32 DaggerIds[]={2632,2207};
+        for (uint8 Slot=0;Slot<2;++Slot)
+        {
+            const auto* Item=Dbc.ItemUi().ItemModel(DaggerIds[Slot]);
+            if (!TestNotNull(TEXT("Actual dagger is present in Item.dbc"),Item)) continue;
+            const auto Point=FWowEquipmentManager::GetWorldHandAttachment(Slot,Item->InventoryType,Item->Sheath,0);
+            const auto* Socket=PlayerModel->Attachments.FindByPredicate([Point](const FM2Attachment& A)
+            {
+                return A.Id==static_cast<uint32>(Point);
+            });
+            if (!TestNotNull(TEXT("Dagger's authored hip socket is present"),Socket) ||
+                !TestTrue(TEXT("Stand carries an authored hip rotation"),Stand && Stand->BoneTracks.IsValidIndex(Socket->Bone) &&
+                    !Stand->BoneTracks[Socket->Bone].RotValues.IsEmpty())) continue;
+            const auto& StandTrack=Stand->BoneTracks[Socket->Bone];
+            TestTrue(TEXT("Human hip socket rotation belongs to a global sequence"),StandTrack.RotationGlobal>=0);
+            const FQuat Authored=FWowCoordinate::ModelRotationToUE(StandTrack.RotValues[0]);
+            const FName Bone=FWowEquipmentManager::GetAttachmentBoneName(*PlayerModel,Point);
+            const int32 MeshBone=Player->GetMesh()->GetBoneIndex(Bone);
+            FWowEquipmentManager::UpdateWorldHandSlot(&Mpq,&Cache,Player->GetMesh(),*PlayerModel,Daggers[Slot],Item->DisplayId,Point);
+            const auto* Component=Daggers[Slot].Component.Get();
+            if (!TestNotNull(TEXT("Dagger attaches to the sheathed character"),Component)) continue;
+            for (const int32 AnimationId : {0,4,5,0})
+            {
+                if(!TestTrue(TEXT("Authored Stand/Walk/Run sequence plays"),Runtime->PlayM2Animation(AnimationId,true))) continue;
+                Runtime->NativeUpdateAnimation(.2f);
+                TArray<FTransform> Pose;
+                Runtime->SampleLocalPose(Pose);
+                TestTrue(TEXT("Moving and stopping preserve the authored hip rotation"),
+                    Pose.IsValidIndex(MeshBone) && Pose[MeshBone].GetRotation().Equals(Authored,.001));
+                TestEqual(TEXT("Each dagger retains its authored socket"),Component->GetAttachSocketName(),Bone);
+            }
+        }
+        FWowEquipmentManager::ClearEquipment(Player->GetMesh());
     }
 
     FString ModelPath, TexturePath;
