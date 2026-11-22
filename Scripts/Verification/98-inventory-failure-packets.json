@@ -1,0 +1,29 @@
+{
+  "description": "Attempt to equip a robe with a level requirement and drag a shirt into the off hand. Check the stock error text and preserve both items.",
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaVerifyWorldState": {"addonReplies":[1]},
+  "qaPacketFrames": [
+    {"name":"emptyRealmAddonInfo","direction":"rx","opcode":"02EF","minBytes":4,"maxBytes":4,"minCount":1,"maxCount":1},
+    {"name":"attemptRobeAutoEquip","direction":"tx","opcode":"010A","minBytes":2,"maxBytes":2,"minCount":1,"maxCount":1},
+    {"name":"levelRestrictionFromServer","direction":"rx","opcode":"0112","minBytes":22,"maxBytes":22,"minCount":1,"maxCount":1},
+    {"name":"attemptShirtIntoOffHand","direction":"tx","opcode":"010C","minBytes":4,"maxBytes":4,"minCount":1,"maxCount":1},
+    {"name":"wrongEquipmentSlotFromServer","direction":"rx","opcode":"0112","minBytes":18,"maxBytes":18,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==1); SendChatMessage('.additem 2572','SAY'); SendChatMessage('.additem 2575','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(2572)==1 and GetItemCount(2575)==1 and GetItemInfo(2572) and GetItemInfo(2575)","timeout":15},
+    {"op":"lua","code":"QASlotOf=function(item) for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==item then return slot end end end; QARobeSlot=assert(QASlotOf(2572)); QAShirtSlot=assert(QASlotOf(2575)); QAChestBefore=GetInventoryItemID('player',5); QAOffHandBefore=GetInventoryItemID('player',17); QAErrors={}; local f=CreateFrame('Frame'); f:RegisterEvent('UI_ERROR_MESSAGE'); f:SetScript('OnEvent',function(_,_,text) QAErrors[#QAErrors+1]=text end); QAErrorShown=function(expected) if not UIErrorsFrame:IsVisible() then return false end; for i=1,UIErrorsFrame:GetNumMessages() do if UIErrorsFrame:GetMessageInfo(i)==expected then return true end end end; ToggleCharacter('PaperDollFrame'); OpenBackpack(); UseContainerItem(0,QARobeSlot)"},
+    {"op":"lua_wait","condition":"#QAErrors==1 and QAErrors[1]=='You must reach level 5 to use that item.' and QAErrorShown(QAErrors[1])","timeout":10},
+    {"op":"capture","name":"01-required-level-visible"},
+    {"op":"lua","code":"assert(GetInventoryItemID('player',5)==QAChestBefore and GetContainerItemID(0,QARobeSlot)==2572 and not CursorHasItem()); PickupContainerItem(0,QAShirtSlot); assert(CursorHasItem()); PickupInventoryItem(17)"},
+    {"op":"lua_wait","condition":"#QAErrors==2 and QAErrors[2]=='This item cannot be equipped.' and QAErrorShown(QAErrors[2])","timeout":10},
+    {"op":"capture","name":"02-invalid-equipment-slot-visible"},
+    {"op":"lua","code":"assert(GetInventoryItemID('player',17)==QAOffHandBefore and GetContainerItemID(0,QAShirtSlot)==2575 and GetItemCount(2572)==1 and GetItemCount(2575)==1 and not CursorHasItem())"}
+  ]
+}

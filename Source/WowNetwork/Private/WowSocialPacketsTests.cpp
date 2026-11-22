@@ -57,6 +57,25 @@ bool FWowContactPacketsTest::RunTest(const FString&)
     Handler.HandlePacket(WowOpcode::SMSG_FRIEND_STATUS, {5,42,0,0,0,0,0,0,0});
     Handler.HandlePacket(WowOpcode::SMSG_FRIEND_STATUS, {16,43,0,0,0,0,0,0,0});
     TestTrue(TEXT("Both removals take effect"), Handler.FriendsList.IsEmpty() && Handler.IgnoreList.IsEmpty());
+    Handler.ContactNotices.Reset();
+    Handler.HandlePacket(WowOpcode::SMSG_FRIEND_STATUS, {9,0,0,0,0,0,0,0,0});
+    Handler.HandlePacket(WowOpcode::SMSG_FRIEND_STATUS, {9,0,0,0,0,0,0,0,0,99});
+    TestTrue(TEXT("A complete nameless error is delivered once"), Handler.ContactNotices.Num()==1 &&
+        Handler.ContactNotices[0].Result==9 && !Handler.ContactNotices[0].NameGuid);
+    int32 Lookups=0;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>&)
+    {
+        if (Opcode==WowOpcode::CMSG_NAME_QUERY) ++Lookups;
+    });
+    Handler.HandlePacket(WowOpcode::SMSG_FRIEND_STATUS, {8,99,0,0,0,0,0,0,0});
+    Handler.HandlePacket(WowOpcode::SMSG_FRIEND_STATUS, {8,99,0,0,0,0,0,0,0});
+    TestEqual(TEXT("Several messages about an unknown friend share one name query"), Lookups, 1);
+    TestEqual(TEXT("The UI retains each actual result until its name arrives"), Handler.ContactNotices.Num(), 3);
+    Handler.HandlePacket(WowOpcode::SMSG_NAME_QUERY_RESPONSE,{1,99,1});
+    TestTrue(TEXT("Failed name lookup releases waiting messages"), Handler.MissingContactNames.Contains(99));
+    Handler.ResetContacts();
+    TestTrue(TEXT("Character logout discards pending messages and name lookups"),
+        Handler.ContactNotices.IsEmpty() && Handler.PendingContactNames.IsEmpty() && Handler.MissingContactNames.IsEmpty());
     return true;
 }
 #endif

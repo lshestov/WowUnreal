@@ -12,12 +12,14 @@
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
-    {"name":"twoPlayerResurrectionRequests","direction":"rx","opcode":"015B","minBytes":18,"minCount":2,"maxCount":2},
+    {"name":"twoPlayerResurrectionRequests","direction":"rx","opcode":"015B","minBytes":15,"maxBytes":19,"minCount":2,"maxCount":2},
     {"name":"nineByteDeclineAndAccept","direction":"tx","opcode":"015C","minBytes":9,"maxBytes":9,"minCount":2,"maxCount":2}
   ],
   "steps": [
     {"op":"wait_world","timeout":140},
     {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm off','SAY')"},
+    {"op":"wait","seconds":0.5},
     {"op":"peer_start","timeout":65},
     {"op":"peer_wait_for_primary","timeout":10},
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); TargetUnit('player'); QAResPopup=function() return StaticPopup_FindVisible('RESURRECT_NO_SICKNESS') or StaticPopup_FindVisible('RESURRECT_NO_TIMER') or StaticPopup_FindVisible('RESURRECT') end; QAResFindButton=function(index) local p=QAResPopup(); if not p then return false end; local b=p['button'..index]; if not b or not b:IsVisible() or b:IsEnabled()~=1 then return false end; QAResButton=b:GetName(); return QAResButton~=nil end"},

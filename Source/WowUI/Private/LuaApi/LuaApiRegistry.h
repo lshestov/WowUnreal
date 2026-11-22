@@ -31,6 +31,8 @@ struct FWowLfrUiView;
 struct FWowAchievementUiView;
 struct FWowTrainerUiView;
 struct FWowWhoUiView;
+struct FWowPendingEquipConfirmation;
+struct FWowInventoryFailure;
 struct FWowDeathUiView;
 struct FWowItemTemplate;
 struct FWowItemEntity;
@@ -63,8 +65,10 @@ struct FWowLuaContext
     TSharedPtr<FWowAchievementUiView> AchievementUi;
     TSharedPtr<FWowTrainerUiView> TrainerUi;
     TSharedPtr<FWowWhoUiView> WhoUi;
+    TSharedPtr<FWowPendingEquipConfirmation> PendingEquip;
     TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
+    TOptional<bool> LastThreatWarningEnabled;
     uint64 TutorialsShown = 0;
     TFunction<uint32()> ResolveDungeonFloor;
     TFunction<uint32()> ResolveArea;
@@ -94,6 +98,8 @@ namespace WowLuaApi
     void RegisterGlobals(lua_State* L);
     void RegisterStubs(lua_State* L);
     void RegisterItemApi(lua_State* L);
+    void RegisterInventoryFailureApi(lua_State* L);
+    void DispatchInventoryFailure(lua_State* L, const FWowInventoryFailure& Failure);
     void RegisterTrainerApi(lua_State* L);
     void RegisterEquipmentSetApi(lua_State* L);
     void UpdateEquipmentSets(lua_State* L);
@@ -148,6 +154,7 @@ namespace WowLuaApi
     void RegisterGroupApi(lua_State* L);
     void UpdateGroupState(lua_State* L);
     void RegisterLootApi(lua_State* L);
+    void RefreshLootAfterInventoryFailure(lua_State* L, uint64 Item);
     bool IsAutoLooting(lua_State* L);
     void UpdateLootState(lua_State* L);
     void RegisterGuildApi(lua_State* L);
@@ -155,6 +162,8 @@ namespace WowLuaApi
     void UpdateSocialState(lua_State* L);
     void RegisterWhoApi(lua_State* L);
     void UpdateWhoState(lua_State* L);
+    void RegisterThreatApi(lua_State* L);
+    void UpdateThreatEvents(lua_State* L);
     void UpdateGuildState(lua_State* L);
     void RegisterInspectApi(lua_State* L);
     void UpdateInspectState(lua_State* L);

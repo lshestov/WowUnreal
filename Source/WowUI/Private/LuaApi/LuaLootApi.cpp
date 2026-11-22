@@ -166,6 +166,17 @@ int WowLuaApi::SetLootItemTooltip(lua_State* L)
 int WowLuaApi::SetLootRollItemTooltip(lua_State* L)
 {auto* C=GetContext(L); const auto* R=Roll(C,luaL_checkinteger(L,2)); return Tooltip(L,R?Link(C,R->ItemId,R->RandomProperty,R->RandomSuffix):FString());}
 
+void WowLuaApi::RefreshLootAfterInventoryFailure(lua_State* L, uint64 Item)
+{
+    auto* Context = GetContext(L);
+    const auto* Packets = Handler(Context);
+    if (!Packets || !Packets->Loot.Open) return;
+    if (Item && Packets->Loot.Guid == Item)
+        Close(Context);
+    else if (Context->LootUi && Context->LootUi->AutoGuid == Packets->Loot.Guid && Context->EventSystem)
+        Context->EventSystem->FireEventNumbers(TEXT("LOOT_OPENED"), {1.});
+}
+
 void WowLuaApi::UpdateLootState(lua_State* L)
 {
     auto* C=GetContext(L); auto* H=Handler(C); if(!H || !C->EventSystem) return;
@@ -270,6 +281,7 @@ void WowLuaApi::UpdateLootState(lua_State* L)
 bool WowLuaApi::IsAutoLooting(lua_State*) {return false;}
 void WowLuaApi::RegisterLootApi(lua_State*) {}
 void WowLuaApi::UpdateLootState(lua_State*) {}
+void WowLuaApi::RefreshLootAfterInventoryFailure(lua_State*, uint64) {}
 int WowLuaApi::SetLootItemTooltip(lua_State*) {return 0;}
 int WowLuaApi::SetLootRollItemTooltip(lua_State*) {return 0;}
 #endif

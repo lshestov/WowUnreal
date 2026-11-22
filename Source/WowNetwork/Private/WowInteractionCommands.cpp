@@ -70,8 +70,8 @@ void UWowConnectionManager::SendQuestAbandon(uint32 Quest)
 
 void UWowConnectionManager::RequestItemTemplate(uint32 Id)
 {
-    if (!Id || PacketHandler.ItemTemplates.Contains(Id) || RequestedItems.Contains(Id) || GetState()!=EWowSessionState::WorldInGame) return;
-    RequestedItems.Add(Id);
+    if (!Id || PacketHandler.ItemTemplates.Contains(Id) || PacketHandler.RequestedItems.Contains(Id) || GetState()!=EWowSessionState::WorldInGame) return;
+    PacketHandler.RequestedItems.Add(Id);
     TArray<uint8> Data; Append(Data,Id); SendRawPacket(WowOpcode::CMSG_ITEM_QUERY_SINGLE,Data);
 }
 

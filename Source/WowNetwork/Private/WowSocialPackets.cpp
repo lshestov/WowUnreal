@@ -47,13 +47,18 @@ void FWowPacketHandler::RefreshContacts(uint32 Mask)
     };
     if (Mask & FriendMask) { Resolve(FriendsList); ++FriendRevision; }
     if (Mask & IgnoreMask) { Resolve(IgnoreList); ++IgnoreRevision; }
-    for (uint64 Guid : Missing)
-    {
-        TArray<uint8> Request;
-        Request.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
-        OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_NAME_QUERY, Request);
-    }
+    for (uint64 Guid : Missing) RequestContactName(Guid);
     if (Mask & FriendMask) OnFriendListUpdated.Broadcast();
+}
+
+void FWowPacketHandler::RequestContactName(uint64 Guid)
+{
+    if (!Guid || PlayerNameCache.Contains(Guid) || PendingContactNames.Contains(Guid) || !OnSendPacket.IsBound()) return;
+    PendingContactNames.Add(Guid);
+    MissingContactNames.Remove(Guid);
+    TArray<uint8> Request;
+    Request.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+    OnSendPacket.Execute(WowOpcode::CMSG_NAME_QUERY, Request);
 }
 
 void FWowPacketHandler::SendWhoQuery(const FWhoQuery& Query)
@@ -79,6 +84,8 @@ void FWowPacketHandler::SendWhoQuery(const FWhoQuery& Query)
 
 void FWowPacketHandler::UpdateContactName(uint64 Guid, const FString& Name)
 {
+    PendingContactNames.Remove(Guid);
+    MissingContactNames.Remove(Guid);
     const auto Update = [&](TArray<FWowFriendInfo>& Rows)
     {
         auto* Row = Rows.FindByPredicate([Guid](const auto& Entry) { return Entry.Guid == Guid; });
@@ -93,6 +100,9 @@ void FWowPacketHandler::UpdateContactName(uint64 Guid, const FString& Name)
 
 void FWowPacketHandler::ResetContacts()
 {
+    ContactNotices.Reset();
+    PendingContactNames.Reset();
+    MissingContactNames.Reset();
     WhoResults.Reset();
     WhoTotal=0;
     WhoRevision=0;
@@ -141,7 +151,6 @@ void FWowPacketHandler::HandleFriendStatus(FPacketReader& R)
     const uint8 Result = R.ReadU8();
     FWowFriendInfo Contact;
     Contact.Guid = R.ReadU64();
-    if (!Contact.Guid) return;
     const auto Matches = [&](const FWowFriendInfo& Entry) { return Entry.Guid == Contact.Guid; };
     const bool Added = Result == 6 || Result == 7;
     if (Added && !ReadNote(R, Contact.Note)) return;
@@ -153,6 +162,18 @@ void FWowPacketHandler::HandleFriendStatus(FPacketReader& R)
         if (!ReadPresenceDetails(R, Contact)) return;
     }
     if (R.Remaining()) return;
+
+    // The observed friend/ignore errors with no name still carry a zero GUID.
+    const bool Named = Result == 2 || Result == 3 || (Result >= 5 && Result <= 8)
+        || (Result >= 14 && Result <= 16) || (Result >= 21 && Result <= 23);
+    if (Result <= 24 || Result == 28)
+    {
+        if (Named && !Contact.Guid) return;
+        if (ContactNotices.Num() >= 256) ContactNotices.RemoveAt(0);
+        ContactNotices.Add({Result, Named ? Contact.Guid : 0});
+        if (Named) RequestContactName(Contact.Guid);
+    }
+    if (!Contact.Guid) return;
 
     switch (Result)
     {

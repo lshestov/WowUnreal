@@ -127,6 +127,14 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_AUTH_CHALLENGE          = 0x01EC;
     inline constexpr uint16 SMSG_AUTH_RESPONSE           = 0x01EE;
     inline constexpr uint16 SMSG_COMPRESSED_UPDATE_OBJECT = 0x01F6;
+    inline constexpr uint16 SMSG_DISMOUNT = 0x03AC;
+    inline constexpr uint16 SMSG_CLIENTCACHE_VERSION = 0x04AB;
+    inline constexpr uint16 SMSG_LEARNED_DANCE_MOVES = 0x0455;
+    inline constexpr uint16 SMSG_AI_REACTION = 0x013C;
+    inline constexpr uint16 SMSG_HIGHEST_THREAT_UPDATE = 0x0482;
+    inline constexpr uint16 SMSG_THREAT_UPDATE = 0x0483;
+    inline constexpr uint16 SMSG_THREAT_REMOVE = 0x0484;
+    inline constexpr uint16 SMSG_THREAT_CLEAR = 0x0485;
     inline constexpr uint16 SMSG_ACCOUNT_DATA_TIMES      = 0x0209;
     inline constexpr uint16 CMSG_READY_FOR_ACCOUNT_DATA_TIMES = 0x04FF;
     inline constexpr uint16 SMSG_INSTANCE_DIFFICULTY     = 0x033B;

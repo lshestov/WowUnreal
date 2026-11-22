@@ -112,3 +112,23 @@ forwarded by the server. The flight route pairs each order with its acknowledgem
 and counter, then checks the movement flags and height. The social route checks a populated
 stock friends window, the change to offline status and the retained note after a fresh client
 login. It finishes by removing the friend and exercising the ignore list.
+
+### Auditing client packets by executable
+
+The 3.3.5a inventory uses one row per opcode and direction. The stock client and the paired
+AzerothCore sources establish the layout and the endpoints. Each release has a separate
+matrix with its own executable hash, source snapshot, Editor results and native session
+receipts. Open the reconciliation table to see which ordinary client paths still lack field
+or gameplay coverage. A successful login exercises only a subset of the inventory.
+
+Use `Run-NativePacketChecks.py protocol` with the selected numbered JSON scenario. Pass the
+installation receipt for the running executable and use a fresh run name. The disposable
+fixture verifies its pre-existing state after cleanup. The run records the exact scenario hash.
+For example, scenario 85 saves, equips, overwrites and deletes sets through the character
+window across two launches. Scenarios 89 and 90 compare actual quest money and attachment
+enchantments with text shown in the stock UI.
+
+On the Windows build `23894F302EE4`, eight complete scenarios produced 6,976 observed
+frames in eleven client launches. The cast, mail, quest, equipment and movement receipts
+are available alongside the individual results. The full original namespace and remaining
+coverage are searchable in the same directory. [Native results](../../../logs/wowunreal-packet-audit/phase4/native-verification-phase4final.json) · [Build matrix](../../../logs/wowunreal-packet-audit/phase4/matrix/packets.html)

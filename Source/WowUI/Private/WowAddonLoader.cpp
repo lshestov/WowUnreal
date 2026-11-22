@@ -5,6 +5,8 @@
 #include "WowSavedVariables.h"
 #include "WowFrameManager.h"
 #include "WowEventSystem.h"
+#include "WowConnectionManager.h"
+#include "LuaApi/LuaApiRegistry.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
@@ -543,6 +545,13 @@ bool LoadAddonInternal(
 		return false;
 	}
 
+    if (AddonName.IsEmpty() || AddonName.Contains(TEXT("/")) || AddonName.Contains(TEXT("\\"))
+        || AddonName.Contains(TEXT(":")) || AddonName == TEXT(".") || AddonName == TEXT("..")) return false;
+    const auto* Context = WowLuaApi::GetContext(LuaVM->GetState());
+    const auto* RealmRules = Context && Context->ConnectionManager
+        ? &Context->ConnectionManager->PacketHandler.RealmAddonRules : nullptr;
+    if (RealmRules && RealmRules->IsAwaitingReply()) return false;
+
 	const FString LoadingKey = AddonName.ToLower();
 	if (IsAddonLoaded(AddonName))
 	{
@@ -569,6 +578,25 @@ bool LoadAddonInternal(
 	}
 
 	FWowTocData Toc = FWowAddonLoader::ParseToc(TocData);
+
+    if (RealmRules && RealmRules->HasRestrictions())
+    {
+        if (RealmRules->IsBanned(AddonName, Toc.Version))
+        {
+            LoadingStack.Remove(LoadingKey);
+            return false;
+        }
+        // File lookup is case-insensitive. Compare the installed module spelling as well.
+        for (const FString& Installed : FWowAddonLoader::DiscoverAddons(Mpq))
+        {
+            if (Installed.Equals(AddonName, ESearchCase::IgnoreCase) && !Installed.Equals(AddonName, ESearchCase::CaseSensitive)
+                && RealmRules->IsBanned(Installed, Toc.Version))
+            {
+                LoadingStack.Remove(LoadingKey);
+                return false;
+            }
+        }
+    }
 
 	if (Toc.bDisabled)
 	{

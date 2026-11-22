@@ -638,6 +638,34 @@
       ],
       "reference": "src/azerothcore-wotlk/src/server/game/Groups/Group.cpp:1095",
       "layout": "Roll GUID and four u32 fields."
+    },
+    {
+      "name": "SMSG_HIGHEST_THREAT_UPDATE",
+      "direction": "rx",
+      "min": 8,
+      "reference": "src/azerothcore-wotlk/src/server/game/Combat/ThreatManager.cpp:888",
+      "layout": "Nonzero packed mob and selected tank GUIDs, u32 count and per-row packed participant GUID plus u32 threat. The GUID byte masks make row length variable."
+    },
+    {
+      "name": "SMSG_THREAT_UPDATE",
+      "direction": "rx",
+      "min": 6,
+      "reference": "src/azerothcore-wotlk/src/server/game/Combat/ThreatManager.cpp:888",
+      "layout": "Nonzero packed mob GUID, u32 count and per-row packed participant GUID plus u32 threat."
+    },
+    {
+      "name": "SMSG_THREAT_REMOVE",
+      "direction": "rx",
+      "min": 4,
+      "reference": "src/azerothcore-wotlk/src/server/game/Combat/ThreatManager.cpp:880",
+      "layout": "Nonzero packed mob and participant GUIDs."
+    },
+    {
+      "name": "SMSG_THREAT_CLEAR",
+      "direction": "rx",
+      "min": 2,
+      "reference": "src/azerothcore-wotlk/src/server/game/Combat/ThreatManager.cpp:873",
+      "layout": "Nonzero packed mob GUID only."
     }
   ]
 }

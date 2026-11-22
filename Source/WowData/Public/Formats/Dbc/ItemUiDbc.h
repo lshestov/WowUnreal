@@ -26,6 +26,7 @@ public:
     const FExtendedCost* ExtendedCost(uint32 Id) const { return ExtendedCosts.Find(Id); }
     const FString* SpellFocusName(uint32 Id) const { return SpellFocusNames.Find(Id); }
     const FString* MechanicName(uint32 Id) const { return MechanicNames.Find(Id); }
+    const FString* BagFamilyName(uint32 Id) const { return BagFamilyNames.Find(Id); }
     const FString* TotemCategoryName(uint32 Id) const { return TotemCategoryNames.Find(Id); }
     const FString* SubclassMaskName(uint32 Class, uint32 Mask) const { return SubclassMaskNames.Find((uint64(Class)<<32)|Mask); }
     struct FItemLimit { FString Name; uint32 Quantity; };
@@ -45,6 +46,7 @@ public:
     uint32 RepairCost(uint32 Level,uint32 Quality,uint32 Class,uint32 Subclass,uint32 Lost,float Discount=1) const;
 private:
     TMap<uint32,FString> SpellFocusNames, MechanicNames, TotemCategoryNames;
+    TMap<uint32,FString> BagFamilyNames;
     TMap<uint64,FString> SubclassMaskNames;
     TMap<uint32,FItemLimit> ItemLimits;
     TMap<uint32,FItemModel> ItemModels;

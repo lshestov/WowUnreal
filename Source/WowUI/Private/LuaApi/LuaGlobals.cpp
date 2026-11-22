@@ -998,7 +998,7 @@ R"LUA(Target"
 
         -- Friends
         FRIENDS_ONLINE = FRIENDS_ONLINE or "Online"
-        WHO_NUM_RESULTS = WHO_NUM_RESULTS or "%d players found"
+        WHO_NUM_RESULTS = WHO_NUM_RESULTS or "%d |4player:players; total"
 
         -- Raid info
         RAID_ID = RAID_ID or "Raid ID"

@@ -155,6 +155,7 @@ void UWowUIManager::Deinitialize()
 	{
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
 	}
 	ModelRenderer.Reset();
 	MapRenderer.Reset();
@@ -583,6 +584,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         }
     }
     if(bUILoaded && LuaVM) WowLuaApi::UpdateMapArt(LuaVM->GetState());
+    if(bUILoaded && LuaVM) WowLuaApi::UpdateThreatEvents(LuaVM->GetState());
     if(bUILoaded && CursorRenderer && LuaVM) CursorRenderer->Tick(LuaVM->GetState());
     if(ModelRenderer) ModelRenderer->Tick(World);
     if(bUILoaded && LuaVM) FWowCombatTextUi::Tick(LuaVM->GetState(),World);
@@ -761,6 +763,7 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 	{
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
 	}
 	ConnectionManager = InConnectionManager;
     if(FrameManager) FrameManager->SetSpellSource(InConnectionManager);
@@ -768,6 +771,7 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 	// Update the Lua context with connection manager and entity manager
 	if (UIContext)
 	{
+        if (UIContext->ConnectionManager != ConnectionManager) UIContext->PendingEquip.Reset();
 		UIContext->ConnectionManager = ConnectionManager;
 		UIContext->EntityManager = ConnectionManager ? &ConnectionManager->PacketHandler.EntityManager : nullptr;
 	}
@@ -779,6 +783,8 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
         ConnectionManager->PacketHandler.OnServerMotdReceived.AddUObject(this, &UWowUIManager::DispatchPendingServerMotd);
         ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
         ConnectionManager->PacketHandler.OnMirrorTimer.AddUObject(this, &UWowUIManager::OnMirrorTimer);
+        ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnInventoryFailure.AddUObject(this, &UWowUIManager::OnInventoryFailure);
 
 		UE_LOG(LogWowUIManager, Log, TEXT("Updated Lua context with ConnectionManager and EntityManager"));
 	}
@@ -835,4 +841,11 @@ void UWowUIManager::OnMailLockItems(int32 Index,uint64 Guid)
     const FString Link=WowLuaApi::ItemLinkForUi(UIContext,Item->Entry);
     EventSystem->FireEventTyped(TEXT("MAIL_LOCK_SEND_ITEMS"),[&](lua_State* L){lua_pushinteger(L,Index); lua_pushstring(L,TCHAR_TO_UTF8(*Link)); return 2;});
 #endif
+}
+
+void UWowUIManager::OnInventoryFailure(const FWowInventoryFailure& Failure)
+{
+    if (!bUILoaded || !LuaVM || !LuaVM->GetState()) return;
+    LuaVM->BeginCallback();
+    WowLuaApi::DispatchInventoryFailure(LuaVM->GetState(), Failure);
 }

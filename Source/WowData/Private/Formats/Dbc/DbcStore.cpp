@@ -19,6 +19,15 @@ int32 FDbcStore::FFaction::BaseFor(uint8 Race,uint8 Class) const
     return 0;
 }
 
+const FDbcStore::FCreatureReactionSounds* FDbcStore::CreatureReactionSounds(uint32 DisplayId) const
+{
+    const auto* Display = CreatureDisplayInfoDbc.GetById(DisplayId);
+    if (!Display) return nullptr;
+    if (const auto* Override = CreatureSounds.Find(Display->SoundID)) return Override;
+    const auto* Model = CreatureModelDataDbc.GetById(Display->ModelID);
+    return Model ? CreatureSounds.Find(Model->SoundDataID) : nullptr;
+}
+
 static bool TryLoadSingleDbc(FMpqManager& Mpq, const TCHAR* DbcPath, FDbcParser& OutParser)
 {
     TArray<uint8> Data;
@@ -244,6 +253,14 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
             for (uint32 Locale=5; Locale<21 && State.Name.IsEmpty(); ++Locale)
                 State.Name=Parser.GetString(Row,Locale);
         }
+        ++Loaded;
+    }
+
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\CreatureSoundData.dbc"), Parser) && Parser.GetFieldCount() > 13)
+    {
+        CreatureSounds.Reset();
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+            CreatureSounds.Add(Parser.GetUInt(Row,0), FCreatureReactionSounds{Parser.GetUInt(Row,13), Parser.GetUInt(Row,10)});
         ++Loaded;
     }
 

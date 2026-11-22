@@ -3,6 +3,7 @@
 #include "WowUpdateFields.h"
 #include "WowWardenHandler.h"
 #include "Misc/Compression.h"
+#include "Misc/ScopeExit.h"
 #include "Formats/Dbc/DbcStore.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacket, Log, All);
@@ -28,6 +29,7 @@ FWowPacketHandler::FWowPacketHandler()
     RegisterPvpHandlers();
     RegisterLfgHandlers();
     RegisterAchievementHandlers();
+    RegisterThreatHandlers();
     // Register handlers
     Handlers.Add(0x02A5,&FWowPacketHandler::HandleForcedReactions);
     Handlers.Add(WowOpcode::SMSG_GOSSIP_MESSAGE, &FWowPacketHandler::HandleGossipMessage);
@@ -45,6 +47,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_MESSAGECHAT,              &FWowPacketHandler::HandleMessageChat);
     Handlers.Add(WowOpcode::SMSG_TUTORIAL_FLAGS,           &FWowPacketHandler::HandleTutorialFlags);
     Handlers.Add(WowOpcode::SMSG_FEATURE_SYSTEM_STATUS,    &FWowPacketHandler::HandleFeatureSystemStatus);
+    Handlers.Add(WowOpcode::SMSG_ADDON_INFO,                &FWowPacketHandler::HandleAddonInfo);
     Handlers.Add(WowOpcode::SMSG_COMPLAIN_RESULT,          &FWowPacketHandler::HandleChatComplaintResult);
     Handlers.Add(WowOpcode::SMSG_MOTD,                     &FWowPacketHandler::HandleServerMotd);
     Handlers.Add(WowOpcode::SMSG_START_MIRROR_TIMER,       &FWowPacketHandler::HandleStartMirrorTimer);
@@ -207,6 +210,10 @@ FWowPacketHandler::FWowPacketHandler()
 
     // ── Account/Party handlers ──────────────────────────────────────────────
     Handlers.Add(WowOpcode::SMSG_SET_PROFICIENCY,         &FWowPacketHandler::HandleSetProficiency);
+    Handlers.Add(WowOpcode::SMSG_DISMOUNT, &FWowPacketHandler::HandleDismount);
+    Handlers.Add(WowOpcode::SMSG_CLIENTCACHE_VERSION, &FWowPacketHandler::HandleClientCacheVersion);
+    Handlers.Add(WowOpcode::SMSG_LEARNED_DANCE_MOVES, &FWowPacketHandler::HandleLearnedDanceMoves);
+    Handlers.Add(WowOpcode::SMSG_AI_REACTION, &FWowPacketHandler::HandleAiReaction);
     Handlers.Add(WowOpcode::SMSG_ACCOUNT_DATA_TIMES,      &FWowPacketHandler::HandleAccountDataTimes);
     Handlers.Add(WowOpcode::SMSG_PARTY_MEMBER_STATS,      &FWowPacketHandler::HandlePartyMemberStats);
 
@@ -244,6 +251,7 @@ FWowPacketHandler::FWowPacketHandler()
 
 void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
 {
+    ON_SCOPE_EXIT { if (!DeferredDismounts.IsEmpty()) FinishDeferredDismounts(); };
     // Reject values beyond the opcode range used by the world protocol.
     if (Opcode > 0x0FFF)
     {
@@ -1376,89 +1384,6 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
     EntityManager.OnEntityUpdated.Broadcast(*Entity);
     if (bLocalMover) OnLocalMonsterMove.Broadcast(Move);
 }
-// ── SMSG_INVENTORY_CHANGE_FAILURE ─────────────────────────────────────────
-// uint8 error code
-
-void FWowPacketHandler::HandleInventoryChangeFailure(FPacketReader& R)
-{
-    if (!R.CanRead(1)) return;
-
-    uint8 ErrorCode = R.ReadU8();
-
-    const TCHAR* ErrorMsg = TEXT("Unknown error");
-    switch (ErrorCode)
-    {
-    case 0:  ErrorMsg = TEXT("CANT_EQUIP_LEVEL_I"); break;
-    case 1:  ErrorMsg = TEXT("CANT_EQUIP_SKILL"); break;
-    case 2:  ErrorMsg = TEXT("ITEM_DOESNT_GO_TO_SLOT"); break;
-    case 3:  ErrorMsg = TEXT("BAG_FULL"); break;
-    case 4:  ErrorMsg = TEXT("NONEMPTY_BAG_OVER_OTHER_BAG"); break;
-    case 5:  ErrorMsg = TEXT("CANT_TRADE_EQUIP_BAGS"); break;
-    case 6:  ErrorMsg = TEXT("ONLY_AMMO_CAN_GO_HERE"); break;
-    case 7:  ErrorMsg = TEXT("NO_REQUIRED_PROFICIENCY"); break;
-    case 8:  ErrorMsg = TEXT("NO_EQUIPMENT_SLOT_AVAILABLE"); break;
-    case 9:  ErrorMsg = TEXT("YOU_CAN_NEVER_USE_THAT_ITEM"); break;
-    case 10: ErrorMsg = TEXT("YOU_CAN_NEVER_USE_THAT_ITEM2"); break;
-    case 11: ErrorMsg = TEXT("NO_EQUIPMENT_SLOT_AVAILABLE2"); break;
-    case 12: ErrorMsg = TEXT("CANT_EQUIP_WITH_TWOHANDED"); break;
-    case 13: ErrorMsg = TEXT("CANT_DUAL_WIELD"); break;
-    case 14: ErrorMsg = TEXT("ITEM_DOESNT_GO_INTO_BAG"); break;
-    case 15: ErrorMsg = TEXT("ITEM_DOESNT_GO_INTO_BAG2"); break;
-    case 16: ErrorMsg = TEXT("CANT_CARRY_MORE_OF_THIS"); break;
-    case 17: ErrorMsg = TEXT("NO_EQUIPMENT_SLOT_AVAILABLE3"); break;
-    case 18: ErrorMsg = TEXT("ITEM_CANT_STACK"); break;
-    case 19: ErrorMsg = TEXT("ITEM_CANT_BE_EQUIPPED"); break;
-    case 20: ErrorMsg = TEXT("ITEMS_CANT_BE_SWAPPED"); break;
-    case 21: ErrorMsg = TEXT("SLOT_IS_EMPTY"); break;
-    case 22: ErrorMsg = TEXT("ITEM_NOT_FOUND"); break;
-    case 23: ErrorMsg = TEXT("CANT_DROP_SOULBOUND"); break;
-    case 24: ErrorMsg = TEXT("OUT_OF_RANGE"); break;
-    case 25: ErrorMsg = TEXT("TRIED_TO_SPLIT_MORE_THAN_COUNT"); break;
-    case 26: ErrorMsg = TEXT("COULDNT_SPLIT_ITEMS"); break;
-    case 27: ErrorMsg = TEXT("MISSING_REAGENT"); break;
-    case 28: ErrorMsg = TEXT("NOT_ENOUGH_MONEY"); break;
-    case 29: ErrorMsg = TEXT("NOT_A_BAG"); break;
-    case 30: ErrorMsg = TEXT("CAN_ONLY_DO_WITH_EMPTY_BAGS"); break;
-    case 31: ErrorMsg = TEXT("DONT_OWN_THAT_ITEM"); break;
-    case 32: ErrorMsg = TEXT("CAN_EQUIP_ONLY1_QUIVER"); break;
-    case 33: ErrorMsg = TEXT("MUST_PURCHASE_THAT_BAG_SLOT"); break;
-    case 34: ErrorMsg = TEXT("TOO_FAR_AWAY_FROM_BANK"); break;
-    case 35: ErrorMsg = TEXT("ITEM_LOCKED"); break;
-    case 36: ErrorMsg = TEXT("YOU_ARE_STUNNED"); break;
-    case 37: ErrorMsg = TEXT("YOU_ARE_DEAD"); break;
-    case 38: ErrorMsg = TEXT("CANT_DO_RIGHT_NOW"); break;
-    case 39: ErrorMsg = TEXT("INT_BAG_ERROR"); break;
-    case 40: ErrorMsg = TEXT("CAN_EQUIP_ONLY1_BOLT"); break;
-    case 41: ErrorMsg = TEXT("CAN_EQUIP_ONLY1_AMMOPOUCH"); break;
-    case 42: ErrorMsg = TEXT("STACKABLE_CANT_BE_WRAPPED"); break;
-    case 43: ErrorMsg = TEXT("EQUIPPED_CANT_BE_WRAPPED"); break;
-    case 44: ErrorMsg = TEXT("WRAPPED_CANT_BE_WRAPPED"); break;
-    case 45: ErrorMsg = TEXT("BOUND_CANT_BE_WRAPPED"); break;
-    case 46: ErrorMsg = TEXT("UNIQUE_CANT_BE_WRAPPED"); break;
-    case 47: ErrorMsg = TEXT("BAGS_CANT_BE_WRAPPED"); break;
-    case 48: ErrorMsg = TEXT("ALREADY_LOOTED"); break;
-    case 49: ErrorMsg = TEXT("INVENTORY_FULL"); break;
-    case 50: ErrorMsg = TEXT("BANK_FULL"); break;
-    case 51: ErrorMsg = TEXT("ITEM_IS_CURRENTLY_SOLD_OUT"); break;
-    case 52: ErrorMsg = TEXT("BAG_FULL3"); break;
-    case 53: ErrorMsg = TEXT("ITEM_NOT_FOUND2"); break;
-    case 54: ErrorMsg = TEXT("ITEM_CANT_STACK2"); break;
-    case 55: ErrorMsg = TEXT("BAG_FULL4"); break;
-    case 56: ErrorMsg = TEXT("ITEM_SOLD_OUT"); break;
-    case 57: ErrorMsg = TEXT("OBJECT_IS_BUSY"); break;
-    case 58: ErrorMsg = TEXT("NONE"); break;
-    case 59: ErrorMsg = TEXT("NOT_IN_COMBAT"); break;
-    case 60: ErrorMsg = TEXT("NOT_WHILE_DISARMED"); break;
-    case 61: ErrorMsg = TEXT("BAG_FULL6"); break;
-    case 62: ErrorMsg = TEXT("CANT_EQUIP_RANK"); break;
-    case 63: ErrorMsg = TEXT("CANT_EQUIP_REPUTATION"); break;
-    case 64: ErrorMsg = TEXT("TOO_MANY_SPECIAL_BAGS"); break;
-    case 65: ErrorMsg = TEXT("LOOT_CANT_LOOT_THAT_NOW"); break;
-    }
-
-    UE_LOG(LogWowPacket, Warning, TEXT("INVENTORY_CHANGE_FAILURE: error=%d (%s)"), ErrorCode, ErrorMsg);
-}
-
 // ── SMSG_LIST_INVENTORY ──────────────────────────────────────────────────────
 // full uint64 vendor_guid, uint8 item_count, then eight uint32 fields per item.
 
@@ -1752,7 +1677,7 @@ void FWowPacketHandler::HandleNewTaxiPath(FPacketReader& R)
 
 // ── SMSG_WHO ────────────────────────────────────────────────────────────────
 // uint32 displayCount, uint32 matchCount, for each: FString name, FString guildName,
-// uint32 level, uint32 classId, uint32 raceId, uint32 zoneId
+// uint32 level, uint32 classId, uint32 raceId, uint8 gender, uint32 zoneId
 
 void FWowPacketHandler::HandleWho(FPacketReader& R)
 {
@@ -2154,6 +2079,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
 
     CurrentMapId=MapId;
     ResetMirrorTimers();
+    ResetThreatState();
     InstanceDifficulty = DynamicDifficulty = 0;
     LastLocalMovementGuid = 0;
     ServerAreaMapId=MapId; ServerZoneId=ServerAreaId=0; WorldStates.Reset(); ++WorldStateRevision;
@@ -2180,7 +2106,7 @@ void FWowPacketHandler::HandleNameQueryResponse(FPacketReader& R)
     if (!Guid) return;
     uint8 Found = R.ReadU8();
 
-    if (Found==0 && R.CanRead(1))
+    if (Found==0)
     {
         const auto ReadText = [&R](FString& Value)
         {
@@ -2220,9 +2146,10 @@ void FWowPacketHandler::HandleNameQueryResponse(FPacketReader& R)
         }
         OnPlayerNameReceived.Broadcast(Guid, Name);
     }
-    else
+    else if (Found == 1 && !R.Remaining())
     {
         UE_LOG(LogWowPacket, Warning, TEXT("NAME_QUERY_RESPONSE: GUID=%llu not found"), Guid);
+        if (PendingContactNames.Remove(Guid)) MissingContactNames.Add(Guid);
     }
 }
 

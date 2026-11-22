@@ -4,6 +4,12 @@
   "qaLevel": 80,
   "qaGm": true,
   "qaVerifyMovementOrders": "collision",
+  "qaVerifyWorldState": {"cacheVersion":0,"learnedDanceMask":"0000000000000000","localDismount":true},
+  "qaPacketFrames": [
+    {"name":"realmCacheVersion","direction":"rx","opcode":"04AB","minBytes":4,"maxBytes":4},
+    {"name":"learnedDanceMask","direction":"rx","opcode":"0455","minBytes":8,"maxBytes":8},
+    {"name":"serverDismountAfterAuraCancellation","phase":"revoke","direction":"rx","opcode":"03AC","minBytes":2,"maxBytes":9}
+  ],
   "qaPosition": {"map":530,"x":-1838.16,"y":5301.79,"z":-12.428,"facing":5.9517},
   "width": 1280,
   "height": 900,

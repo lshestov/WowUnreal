@@ -3438,7 +3438,7 @@ static FString GetDefaultCVarValue(const FString& Name)
         { TEXT("locale"), TEXT("enUS") },
         { TEXT("targetoftargetmode"), TEXT("5") },
         { TEXT("displayworldpvpobjectives"), TEXT("2") },
-        { TEXT("threatwarning"), TEXT("0") },
+        { TEXT("threatwarning"), TEXT("3") },
         { TEXT("combattextfloatmode"), TEXT("1") },
         { TEXT("enablecombattext"), TEXT("1") },
         { TEXT("combatdamage"), TEXT("1") },
@@ -5241,6 +5241,14 @@ lua_pushboolean(L2, PLATFORM_MAC);
         lua_pushboolean(L2, 0);
         return 1;
     });
+    lua_register(L, "UnitIsControlling", [](lua_State* S) -> int {
+        const FWowEntity* Unit = ResolveUnit(S, 1);
+        if (Unit && Unit->IsUnit() && (Unit->GetField64(UnitField::CHARM) || Unit->GetField64(UnitField::SUMMON)))
+            lua_pushinteger(S, 1);
+        else
+            lua_pushnil(S);
+        return 1;
+    });
     lua_register(L, "UnitIsCharmed", [](lua_State* L2) -> int { lua_pushboolean(L2, 0); return 1; });
     lua_register(L, "UnitIsPossessed", [](lua_State* L2) -> int { lua_pushboolean(L2, 0); return 1; });
     lua_register(L, "UnitCanAssist", [](lua_State* L2) -> int {
@@ -6045,21 +6053,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         lua_pushnumber(L2, 0); lua_pushnumber(L2, 0); lua_pushnumber(L2, 1);
         return 3;
     });
-    lua_register(L, "UnitThreatSituation", [](lua_State* L2) -> int {
-        // UnitThreatSituation(unit, otherUnit) → threatStatus (0=none, 1=low, 2=medium, 3=high)
-        // For now, return 0 (no threat)
-        lua_pushnumber(L2, 0);
-        return 1;
-    });
-    lua_register(L, "GetThreatStatusColor", [](lua_State* L2) -> int {
-        lua_pushnumber(L2, 0); lua_pushnumber(L2, 1); lua_pushnumber(L2, 0);
-        return 3;
-    });
-    lua_register(L, "UnitDetailedThreatSituation", [](lua_State* L2) -> int {
-        lua_pushboolean(L2, false); lua_pushnumber(L2, 0); lua_pushnumber(L2, 0);
-        lua_pushnumber(L2, 0); lua_pushnumber(L2, 0);
-        return 5;
-    });
     lua_register(L, "GetPetActionInfo", L_GetPetActionInfo);
     lua_register(L, "GetPetActionsUsable", L_GetPetActionsUsable);
     lua_register(L, "UnitInRange", [](lua_State* L2) -> int {
@@ -6443,8 +6436,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "GetPendingInviteConfirmations", [](lua_State* L2) -> int { lua_pushnil(L2); return 1; });
 
     // Functions that fix remaining OnLoad errors
-    lua_register(L, "IsThreatWarningEnabled", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
-    lua_register(L, "GetThreatWarningEnabled", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
 
     // UI toggle functions (called from keybinds — FrameXML should define these,
     // but we register fallback stubs in case the FrameXML versions failed to load)

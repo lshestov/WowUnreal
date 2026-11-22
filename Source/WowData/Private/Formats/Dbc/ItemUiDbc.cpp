@@ -46,6 +46,7 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
     };
     ReadNames(TEXT("SpellFocusObject.dbc"), SpellFocusNames);
     ReadNames(TEXT("SpellMechanic.dbc"), MechanicNames);
+    ReadNames(TEXT("ItemBagFamily.dbc"), BagFamilyNames);
     ReadNames(TEXT("TotemCategory.dbc"), TotemCategoryNames);
     if (Read(TEXT("ItemSubClassMask.dbc"),19))
     {

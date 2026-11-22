@@ -448,6 +448,16 @@ bool FHudFontAlignment::RunTest(const FString&)
     )LUA")));
     const auto* WatchText = F.Frames.GetNamedFontString(TEXT("WatchLine"));
     TestTrue(TEXT("Watch title retains the stock display RGB in Slate"), WatchText && WatchText->GetColorAndOpacity().GetSpecifiedColor().ToFColorSRGB() == FColor(191,156,0,128));
+    TestTrue(TEXT("A stock trainer header can restore unset subtext colors on hover leave"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            local trainerHeader={}
+            WatchLine:SetTextColor(trainerHeader.r,trainerHeader.g,trainerHeader.b)
+            local r,g,b,a=WatchLine:GetTextColor()
+            assert(r==0 and g==0 and b==0 and a==1)
+            WatchLine:SetTextColor(2,-1,'0.5',2)
+            r,g,b,a=WatchLine:GetTextColor()
+            assert(r==1 and g==0 and b==.5 and a==1)
+        )LUA")));
     return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudAnonymousFontColor,"WowUnreal.Hud.AnonymousFontColor",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)

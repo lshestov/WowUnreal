@@ -5026,6 +5026,54 @@
       "fields": "Packed mover, echoed u32 order, shared MovementInfo and f32 angular rate. Client path uses the local controlled player. Conditional transport and alternate mover effects need separate validation.",
       "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:340",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:681"
+    },
+    {
+      "name": "SMSG_HIGHEST_THREAT_UPDATE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed mob GUID, packed server-selected tank GUID, u32 row count, then packed participant GUID and u32 threat in hundredths per row. The selected tank may differ from the greatest raw threat row. Client replaces the selected tank and merges entries for the tracked mob.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowThreatPackets.cpp:46",
+      "server": "src/azerothcore-wotlk/src/server/game/Combat/ThreatManager.cpp:888",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:17791",
+      "automation": "WowUnreal.Network.ThreatPackets",
+      "baseline_status": "gap",
+      "baseline_fields": "Phase 4 main observed this packet with no world threat state consumer."
+    },
+    {
+      "name": "SMSG_THREAT_UPDATE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed mob GUID, u32 row count, then packed participant GUID and u32 threat in hundredths per row. Client merges rows without replacing the selected tank or deleting participants omitted from the server update.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowThreatPackets.cpp:46",
+      "server": "src/azerothcore-wotlk/src/server/game/Combat/ThreatManager.cpp:888",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:17791",
+      "automation": "WowUnreal.Network.ThreatPackets",
+      "baseline_status": "gap",
+      "baseline_fields": "Phase 4 main observed this packet with no world threat state consumer."
+    },
+    {
+      "name": "SMSG_THREAT_REMOVE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed mob GUID followed by packed participant GUID, with no count or threat value. Client deletes that participant from this mob only and clears the tank selection if this was the selected participant.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowThreatPackets.cpp:118",
+      "server": "src/azerothcore-wotlk/src/server/game/Combat/ThreatManager.cpp:880",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:17807",
+      "automation": "WowUnreal.Network.ThreatPackets",
+      "baseline_status": "gap",
+      "baseline_fields": "Phase 4 main observed this packet with no world threat state consumer."
+    },
+    {
+      "name": "SMSG_THREAT_CLEAR",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed mob GUID only. Client drops that mob's tank and all entries while preserving other mobs' lists. This branch has separate fixture coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowThreatPackets.cpp:135",
+      "server": "src/azerothcore-wotlk/src/server/game/Combat/ThreatManager.cpp:873",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:17825",
+      "automation": "WowUnreal.Network.ThreatPackets",
+      "baseline_status": "gap",
+      "baseline_fields": "Phase 4 main had no world threat state consumer for this paired-server direction."
     }
   ]
 }

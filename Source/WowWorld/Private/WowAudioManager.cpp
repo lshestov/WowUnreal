@@ -251,9 +251,18 @@ FString AWowAudioManager::GetSoundFilePath(uint32 SoundEntryId)
     return FString::Printf(TEXT("%s\\%s"), *DirBase, *FileName);
 }
 
-void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location)
+void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location, uint64 ReactionSource)
 {
     if (!Mpq || !bSoundEnabled || !bEffectsEnabled) return;
+    if (ReactionSource)
+    {
+        for (auto It = CreatureReactionAudio.CreateIterator(); It; ++It)
+        {
+            UAudioComponent* Active = It.Value().Get();
+            if (!Active || !Active->IsPlaying()) It.RemoveCurrent();
+            else if (It.Key() == ReactionSource) return;
+        }
+    }
 
     FString FilePath = GetSoundFilePath(SoundEntryId);
     if (FilePath.IsEmpty()) return;
@@ -281,6 +290,7 @@ void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> L
     if (Component)
     {
         // Stop finite procedural sources once their remaining audio is silence.
+        if (ReactionSource) CreatureReactionAudio.Add(ReactionSource, Component);
         FTimerHandle Handle;
         TWeakObjectPtr<UAudioComponent> Weak = Component;
         GetWorldTimerManager().SetTimer(Handle,[Weak](){if(Weak.IsValid()) Weak->Stop();},Sound->Duration+.05f,false);

@@ -31,6 +31,7 @@ MOVEMENT_ORDER = re.compile(r'LogWowPacketAuditMovement: movement direction=(rx|
 COLLISION_HEIGHT = re.compile(r'LogWowPlayerChar: Server collision height (\d+\.\d+) '
                               r'capsule height cm (\d+\.\d+) center delta cm (-?\d+\.\d+)\s*$')
 COMPOUND_CHILD = re.compile(r'LogWowPacketAuditMovement: movement direction=rx opcode=0x051E child=(0x[0-9A-F]{4})\s*$')
+WORLD_STATE_AUDIT = re.compile(r'LogWowPacketAuditWorldState: ([a-z-]+) (.+)$')
 MOTION_IDS = {0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xBB, 0xC9, 0xEE, 0x343, 0x344, 0x345, 0x346, 0x359, 0x35A}
 SOCIAL_IDS = {0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E}
 STATE_QUERIES = (
@@ -135,7 +136,7 @@ def extract_timeline(log_file, file, route, expected_ids=()):
     elif route == 'ground':
         relevant = MOTION_IDS
     elif route == 'flight':
-        relevant = {0x343, 0x344, 0x345, 0x346, 0xBB, 0xC9, 0x136}
+        relevant = {0x343, 0x344, 0x345, 0x346, 0xBB, 0xC9, 0x136} | set(expected_ids)
     else:
         relevant = set(expected_ids)
     timeline = []
@@ -160,9 +161,11 @@ def frame_checks(timeline, expectations):
     checks = {}
     for expected in expectations:
         direction, opcode = expected['direction'], int(expected['opcode'], 16)
+        phase = expected.get('phase')
         minimum, maximum = expected.get('minBytes', 0), expected.get('maxBytes', 0xFFFFFF)
-        count = sum(observed_direction == direction and observed_opcode == opcode and minimum <= size <= maximum
-                    for _, observed_direction, observed_opcode, size in timeline)
+        count = sum((phase is None or observed_phase == phase) and observed_direction == direction
+                    and observed_opcode == opcode and minimum <= size <= maximum
+                    for observed_phase, observed_direction, observed_opcode, size in timeline)
         checks[expected['name']] = expected.get('minCount', 1) <= count <= expected.get('maxCount', 0xFFFFFF)
     return checks
 
@@ -185,6 +188,39 @@ def check_world_session_fields(log_file, timeline):
         'decodedCharacterMask': {'mode': 1, 'mask': '0xEA', 'count': 5} in account_times,
         'decodedInstanceDifficulty': bool(instance),
     }
+
+
+def check_world_state(log_file, own_guid, expected):
+    fields = {'cacheVersions': [], 'learnedDanceMasks': [], 'dismountDisplays': [], 'creatureReactions': [], 'addonReplies': []}
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            event = WORLD_STATE_AUDIT.search(line)
+            if not event:
+                continue
+            kind, body = event.groups()
+            if kind == 'addon-info' and (match := re.fullmatch(r'replies=(\d+)', body)):
+                fields['addonReplies'].append(int(match[1]))
+            elif kind == 'cache-version' and (match := re.fullmatch(r'value=(\d+)', body)):
+                fields['cacheVersions'].append(int(match[1]))
+            elif kind == 'learned-dance' and (match := re.fullmatch(r'mask=([0-9A-Fa-f]{16})', body)):
+                fields['learnedDanceMasks'].append(match[1].upper())
+            elif kind == 'dismount' and (match := re.fullmatch(r'guid=([0-9A-Fa-f]{16}) display-before=(\d+)', body)):
+                if int(match[1], 16) == own_guid:
+                    fields['dismountDisplays'].append(int(match[2]))
+            elif kind == 'ai-reaction' and (match := re.fullmatch(r'guid=[0-9A-Fa-f]{16} type=(\d+) display=(\d+) kit=(\d+)', body)):
+                fields['creatureReactions'].append({'type': int(match[1]), 'display': int(match[2]), 'kit': int(match[3])})
+    checks = {}
+    if 'addonReplies' in expected:
+        checks['decodedRealmAddonPolicy'] = fields['addonReplies'] == expected['addonReplies']
+    if 'cacheVersion' in expected:
+        checks['decodedRealmCacheVersion'] = expected['cacheVersion'] in fields['cacheVersions']
+    if 'learnedDanceMask' in expected:
+        checks['decodedLearnedDanceMask'] = expected['learnedDanceMask'] in fields['learnedDanceMasks']
+    if expected.get('localDismount'):
+        checks['decodedLocalServerDismount'] = bool(fields['dismountDisplays'])
+    if 'creatureReaction' in expected:
+        checks['decodedCreatureReaction'] = expected['creatureReaction'] in fields['creatureReactions']
+    return fields, checks
 
 
 def check_movement_orders(log_file, own_guid, family):
@@ -445,7 +481,12 @@ def main():
         elif args.route == 'social':
             checks = social_checks(timeline, relog=bool(sessions))
         else:
-            checks = frame_checks(timeline, expectations)
+            checks = {}
+        checks.update(frame_checks(timeline, expectations))
+        if expected := scenario.get('qaVerifyWorldState'):
+            fields, field_checks = check_world_state(log_file, fixture['guid'], expected)
+            checks.update(field_checks)
+            peer.write_json(run / 'world-state-fields.json', fields)
         if scenario.get('qaVerifyAccountDataTimes'):
             fields, field_checks = check_world_session_fields(log_file, timeline)
             checks.update(field_checks)
@@ -469,7 +510,7 @@ def main():
                    'packets': packets,
                    'checks': checks}
         if report:
-            inspections = report.get('inspections', {})
+            inspections = report.get('ui', {})
             measured = {step['label']: inspections[step['label']] for step in scenario['steps']
                         if step['op'] in ('inspect_vertical_motion', 'inspect_waterline', 'peer_wait_for_primary_run_speed')
                         and step['label'] in inspections}

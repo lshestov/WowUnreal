@@ -430,6 +430,7 @@ void AWowLoginController::InitializeWorldSystems()
         {
             if (UWowUIManager* UIManager = GI->GetSubsystem<UWowUIManager>())
             {
+                UIManager->SetConnectionManager(ConnectionManager);
                 if(UIManager->IsUILoaded())
                 {
                     UIManager->SetWorldUiVisible(true);

@@ -371,7 +371,7 @@ private:
     bool bCharacterCreatePending=false;
     uint32 CharacterCreateSendCount=0;
     uint8 NextSpellCastCount=0;
-    TSet<uint32> RequestedItems;
+    FString WorldQueryCacheRealm;
     enum class ECursorPayloadType : uint8
     {
         None,

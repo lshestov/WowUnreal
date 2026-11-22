@@ -23,6 +23,7 @@
     {"op":"wait_floor","timeout":80},
     {"op":"peer_start","timeout":65},
     {"op":"peer_wait_for_primary","timeout":10},
+    {"op":"wait","seconds":5.3},
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); QAWhoEvents=0; QABeforeLevel=UnitLevel('player'); local f=CreateFrame('Frame'); f:RegisterEvent('WHO_LIST_UPDATE'); f:RegisterEvent('PLAYER_LEVEL_UP'); f:SetScript('OnEvent',function(_,event,...) if event=='WHO_LIST_UPDATE' then QAWhoEvents=QAWhoEvents+1 else QALevelArgs={...}; QALevelArgCount=select('#',...) end end); SetWhoToUI(1); SendWho('n-\"'..QAUiPeerName..'\"')"},
     {"op":"lua_wait","condition":"QAWhoEvents>=1 and GetNumWhoResults()==1","timeout":16},
     {"op":"lua","code":"local name,guild,level,race,class,zone,classFile=GetWhoInfo(1); assert(select('#',GetWhoInfo(1))==7 and name==QAUiPeerName and guild=='' and level==14 and race=='Human' and class=='Warrior' and zone=='Elwynn Forest' and classFile=='WARRIOR'); TargetUnit('player')"},

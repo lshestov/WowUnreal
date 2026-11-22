@@ -9,6 +9,8 @@
 #include "WowAchievementState.h"
 #include "WowSpellLaunch.h"
 #include "WowEquipmentSet.h"
+#include "WowInventoryFailure.h"
+#include "WowRealmAddonRules.h"
 
 struct FSpellDbcEntry;
 
@@ -69,6 +71,7 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FOnAttackStart, uint64 /*AttackerGuid*/, ui
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnAttackStop, uint64 /*AttackerGuid*/, uint64 /*VictimGuid*/);
 DECLARE_MULTICAST_DELEGATE_FourParams(FOnLootOpened, uint64 /*LootGuid*/, uint8 /*LootType*/, uint32 /*Gold*/, const TArray<FWowLootItem>& /*Items*/);
 DECLARE_MULTICAST_DELEGATE(FOnLootClosed);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnInventoryFailure, const FWowInventoryFailure&);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLootCompleted, uint64 /*LootGuid*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnVendorOpened, uint64 /*VendorGuid*/, const TArray<FWowVendorItem>& /*Items*/);
 DECLARE_MULTICAST_DELEGATE(FOnVendorUpdated);
@@ -209,6 +212,7 @@ class WOWNETWORK_API FWowPacketHandler
 {
 public:
     FWowPacketHandler();
+    FWowRealmAddonRules RealmAddonRules;
 
     /** Handle an incoming server packet (called from game thread) */
     void HandlePacket(uint16 Opcode, const TArray<uint8>& Data);
@@ -216,6 +220,19 @@ public:
     /** Entity manager — tracks all objects in the world */
     FWowEntityManager EntityManager;
     FWowCombatHistory CombatHistory;
+    struct FThreatSituation
+    {
+        bool bTanking = false;
+        uint8 Status = 0;
+        uint8 RawPercent = 0;
+        float ScaledPercent = 0;
+        int32 Threat = 0;
+    };
+    struct FThreatEvents { TSet<uint64> Lists, Situations; };
+    TOptional<FThreatSituation> FindThreatSituation(uint64 ParticipantGuid, uint64 MobGuid) const;
+    TOptional<uint8> FindThreatStatus(uint64 ParticipantGuid) const;
+    FThreatEvents TakeThreatEvents();
+    void ResetThreatState();
     FOnWowCombatLog OnCombatLog;
     FOnWowCombatFlags OnResolveCombatFlags;
     FOnWowCastResult OnCastResult;
@@ -271,6 +288,10 @@ public:
     FWowLootRoll* FindLootRoll(uint64 Guid,uint32 Slot);
     void ResetLootState();
     void RecordLootRollEvent(FWowLootRollEvent Event);
+    void ResetWorldQueryCaches();
+    TOptional<uint32> ClientCacheVersion;
+    uint64 LearnedDanceMoves = 0;
+    TSet<uint32> RequestedItems;
     TMap<uint32,FWowItemTemplate> ItemTemplates;
     FWowMerchantState Merchant;
     uint64 CurrentBankerGuid=0;
@@ -388,6 +409,7 @@ public:
     void ClearCharacterAccountTimes();
     DECLARE_MULTICAST_DELEGATE_TwoParams(FOnObjectSound,uint32,uint64);
     FOnObjectSound OnObjectSound;
+    FOnObjectSound OnCreatureReactionSound;
     struct FSavedInstance { uint32 Map=0,Difficulty=0,Reset=0; uint64 Id=0; bool Locked=false,Extended=false; };
     TArray<FSavedInstance> SavedInstances;
     struct FReputation { int32 Standing=0; uint8 Flags=0; };
@@ -417,6 +439,10 @@ public:
     /** Friends list */
     TArray<FWowFriendInfo> FriendsList;
     TArray<FWowFriendInfo> IgnoreList;
+    struct FContactNotice { uint8 Result; uint64 NameGuid; };
+    TArray<FContactNotice> ContactNotices;
+    TSet<uint64> PendingContactNames, MissingContactNames;
+    void RequestContactName(uint64 Guid);
     uint32 FriendRevision = 0;
     struct FWhoRow
     {
@@ -552,6 +578,7 @@ public:
     FOnAttackStop OnAttackStop;
     FOnLootOpened OnLootOpened;
     FOnLootClosed OnLootClosed;
+    FOnInventoryFailure OnInventoryFailure;
     FOnLootCompleted OnLootCompleted;
     FOnVendorOpened OnVendorOpened;
     struct FTrainerOffer
@@ -724,6 +751,27 @@ private:
     void HandleLfrList(FPacketReader& R);
     void HandleLfrSearchActive(FPacketReader& R);
     void RegisterAchievementHandlers();
+    struct FThreatEntry
+    {
+        int32 Threat = 0;
+        uint8 RawPercent = 255;
+        uint8 Status = 0;
+    };
+    struct FThreatList
+    {
+        uint64 TankGuid = 0;
+        TMap<uint64, FThreatEntry> Entries;
+    };
+    TMap<uint64, FThreatList> ThreatLists;
+    FThreatEvents PendingThreatEvents;
+    void RegisterThreatHandlers();
+    void HandleHighestThreatUpdate(FPacketReader& R);
+    void HandleThreatUpdate(FPacketReader& R);
+    void ReadThreatUpdate(FPacketReader& R, bool bHasTank);
+    void HandleThreatRemove(FPacketReader& R);
+    void HandleThreatClear(FPacketReader& R);
+    void ClearThreatList(uint64 MobGuid);
+    void UpdateThreatTankStatus(FThreatList& List);
     void HandleAllAchievements(FPacketReader& R);
     void HandleInspectAchievements(FPacketReader& R);
     void HandleAchievementEarned(FPacketReader& R);
@@ -831,6 +879,7 @@ private:
     void HandlePowerUpdate(FPacketReader& R);
     void HandleMonsterMove(FPacketReader& R);
     void HandleInventoryChangeFailure(FPacketReader& R);
+    void HandleAddonInfo(FPacketReader& R);
     void HandleEquipmentSetList(FPacketReader& R);
     void HandleEquipmentSetSaved(FPacketReader& R);
     void HandleEquipmentSetUseResult(FPacketReader& R);
@@ -939,6 +988,12 @@ private:
 
     // ── Proficiency handlers ────────────────────────────────────────────────
     void HandleSetProficiency(FPacketReader& R);
+    void HandleDismount(FPacketReader& R);
+    TMap<uint64,uint32> DeferredDismounts;
+    void FinishDeferredDismounts();
+    void HandleClientCacheVersion(FPacketReader& R);
+    void HandleLearnedDanceMoves(FPacketReader& R);
+    void HandleAiReaction(FPacketReader& R);
     void HandleAccountDataTimes(FPacketReader& R);
     void HandleStandStateUpdate(FPacketReader& R);
     void HandleTrainerList(FPacketReader& R);

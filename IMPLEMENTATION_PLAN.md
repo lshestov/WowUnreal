@@ -74,6 +74,9 @@ Build a performant WoW 3.3.5a client in UE 5.7 that reads original MPQ data file
 - [x] Movement sync (heartbeat, server correction)
 - [x] Chat, spells, combat, quest, talent, social, inventory handlers
 - [x] Keep-alive, time sync
+- [x] Inventory both directions of the build-12340 world and authentication protocols,
+  retain the original and paired-server references, and publish hash-specific native
+  and field evidence. [Verification procedure](Docs/InterfaceVerification.md#auditing-client-packets-by-executable)
 
 ### Login & World Entry Flow
 - [x] WoW-themed login screen with expansion tabs (Classic/BC/WotLK)

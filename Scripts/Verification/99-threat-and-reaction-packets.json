@@ -1,0 +1,36 @@
+{
+  "description": "Build actual Fireball threat on a Tunnel Rat Kobold, verify the Lua events and situation, and confirm the original aggro sound kit and subsequent threat removal.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 1202,
+  "qaSpawnGuid": 8670,
+  "qaSpawnOffset": 8,
+  "qaSpells": [133],
+  "width": 1280,
+  "height": 900,
+  "qaVerifyWorldState": {"creatureReaction":{"type":2,"display":26,"kit":694}},
+  "qaPacketFrames": [
+    {"name":"combatReaction","direction":"rx","opcode":"013C","minBytes":12,"maxBytes":12},
+    {"name":"highestThreat","direction":"rx","opcode":"0482","minBytes":16},
+    {"name":"subsequentThreat","direction":"rx","opcode":"0483","minBytes":14},
+    {"name":"threatRemoved","direction":"rx","opcode":"0484","minBytes":4}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"select_entry","entry":1202,"timeout":22},
+    {"op":"approach","range":8,"timeout":18},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitName('target')=='Tunnel Rat Kobold'); SetCVar('threatWarning','3'); SetCVar('threatShowNumeric','1'); QAThreatChanged=0; QAThreatListChanged=0; local watch=CreateFrame('Frame'); watch:RegisterEvent('UNIT_THREAT_LIST_UPDATE'); watch:RegisterEvent('UNIT_THREAT_SITUATION_UPDATE'); watch:SetScript('OnEvent',function(_,event,unit) if event=='UNIT_THREAT_LIST_UPDATE' and unit=='target' then QAThreatListChanged=QAThreatListChanged+1 elseif event=='UNIT_THREAT_SITUATION_UPDATE' and unit=='player' then QAThreatChanged=QAThreatChanged+1 end end); SendChatMessage('.gm off','SAY')"},
+    {"op":"wait","seconds":0.4},
+    {"op":"lua","code":"assert(UnitCanAttack('player','target')); CastSpellByID(133)"},
+    {"op":"lua_wait","condition":"(function() local tank,status,pct,raw,threat=UnitDetailedThreatSituation('player','target'); return tank==1 and status==3 and pct==100 and raw==100 and type(threat)=='number' and threat>0 and UnitThreatSituation('player')==3 and UnitThreatSituation('player','target')==3 and QAThreatChanged>=1 and QAThreatListChanged>=1 end)()","timeout":15},
+    {"op":"lua_wait","condition":"TargetFrameNumericalThreat:IsVisible() and TargetFrameNumericalThreat.text:GetText()=='100%'","timeout":5},
+    {"op":"capture","name":"01-kobold-combat-threat"},
+    {"op":"lua","code":"CastSpellByID(133)"},
+    {"op":"wait","seconds":3.1},
+    {"op":"lua","code":"assert(UnitExists('target') and not UnitIsDead('target')); QAThreatBeforeEnd=QAThreatChanged; QAMobBeforeEnd=QAThreatListChanged; SendChatMessage('.gm on','SAY'); SendChatMessage('.combatstop '..UnitName('player'),'SAY')"},
+    {"op":"lua_wait","condition":"UnitExists('target') and UnitDetailedThreatSituation('player','target')==nil and UnitThreatSituation('player','target')==nil and UnitThreatSituation('player')==nil and QAThreatChanged>QAThreatBeforeEnd and QAThreatListChanged>QAMobBeforeEnd","timeout":15},
+    {"op":"capture","name":"02-kobold-after-threat-removal"}
+  ]
+}

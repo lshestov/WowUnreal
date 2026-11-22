@@ -98,6 +98,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
 
     PacketHandler.ResetTutorialFlags();
     PacketHandler.AccountDataTimes = {};
+    PacketHandler.RealmAddonRules.StartRealm();
     SetState(EWowSessionState::WorldConnecting);
 
     // Disconnect auth socket -- no longer needed
@@ -107,6 +108,13 @@ void UWowConnectionManager::SelectRealm(int32 I)
         AuthSocket.Reset();
     }
 
+    const FString CacheRealm = FString::Printf(TEXT("%s:%d/%u"), *Realm.Address, Realm.Port, uint32(Realm.RealmId));
+    if (WorldQueryCacheRealm != CacheRealm)
+    {
+        PacketHandler.ResetWorldQueryCaches();
+        PacketHandler.ClientCacheVersion.Reset();
+        WorldQueryCacheRealm = CacheRealm;
+    }
     // Create and connect world socket
     WorldSocket = MakeShared<FWowWorldSocket, ESPMode::ThreadSafe>();
     WorldSocket->OnAuthResult.BindUObject(this, &UWowConnectionManager::OnWorldAuthResult);
@@ -125,6 +133,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
         if(Opcode==0x004D)
         {
             PacketHandler.ClearCharacterAccountTimes();
+            PacketHandler.LearnedDanceMoves = 0;
             PacketHandler.ResetChatComplaintState();
             PacketHandler.ResetRealmClock();
             PacketHandler.ResetMirrorTimers();
@@ -245,6 +254,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
     PacketHandler.ResetRealmClock();
     PacketHandler.ResetServerMotd();
     PacketHandler.ResetMirrorTimers();
+    PacketHandler.ResetThreatState();
     for(const auto& Character:CachedCharacters) if(Character.Guid==G) PacketHandler.PlayerNameCache.Add(uint64(G),Character.Name);
 
     // Listen for LOGIN_VERIFY_WORLD to transition to InGame state
@@ -1637,6 +1647,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 void UWowConnectionManager::Disconnect()
 {
     PacketHandler.AccountDataTimes = {};
+    PacketHandler.RealmAddonRules.Reset();
     PacketHandler.ResetTutorialFlags();
     PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetSpellCooldowns();
@@ -1661,6 +1672,7 @@ void UWowConnectionManager::Disconnect()
     }
 
     PacketHandler.EntityManager.Clear();
+    PacketHandler.ResetThreatState();
     PacketHandler.ResetLocalStandState();
             PacketHandler.Merchant.Clear(); PacketHandler.CurrentBankerGuid=0; ResetMailState(); ResetTradeState();
     PacketHandler.ResetContacts();
@@ -1670,6 +1682,7 @@ void UWowConnectionManager::Disconnect()
     PacketHandler.LocalAutoRepeatSpell=0; PacketHandler.LocalMeleeAttacking=false;
     PacketHandler.SetLocalQueuedMeleeSpell(0);
     PacketHandler.CombatHistory.Reset(); PacketHandler.Casts.Reset(); PacketHandler.RecentSpellLaunches.Reset(); PendingGroundSpell=0; PacketHandler.CastFailures.Reset(); PacketHandler.LocalCastRequests.Reset(); PacketHandler.HasPendingAttackCast=false;
+    PacketHandler.LearnedDanceMoves = 0;
     PacketHandler.OnLoginVerifyWorld.Clear();
     PacketHandler.OnSendPacket.Unbind();
 

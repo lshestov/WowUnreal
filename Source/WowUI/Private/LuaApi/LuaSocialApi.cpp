@@ -12,6 +12,40 @@ extern "C" {
 
 namespace
 {
+FString ContactNoticeText(lua_State* L, uint8 Result, const FString& Name, bool Missing)
+{
+    static constexpr const char* Keys[] = {
+        "ERR_FRIEND_NOT_FOUND", "ERR_FRIEND_LIST_FULL", "ERR_FRIEND_ONLINE_SS", "ERR_FRIEND_OFFLINE_S",
+        "ERR_FRIEND_NOT_FOUND", "ERR_FRIEND_REMOVED_S", "ERR_FRIEND_ADDED_S", "ERR_FRIEND_ADDED_S",
+        "ERR_FRIEND_ALREADY_S", "ERR_FRIEND_SELF", "ERR_FRIEND_WRONG_FACTION", "ERR_IGNORE_FULL",
+        "ERR_IGNORE_SELF", "ERR_IGNORE_NOT_FOUND", "ERR_IGNORE_ALREADY_S", "ERR_IGNORE_ADDED_S",
+        "ERR_IGNORE_REMOVED_S", "ERR_IGNORE_AMBIGUOUS", "ERR_VOICE_IGNORE_FULL", "ERR_VOICE_IGNORE_SELF",
+        "ERR_VOICE_IGNORE_NOT_FOUND", "ERR_VOICE_IGNORE_ALREADY_S", "ERR_VOICE_IGNORE_ADDED_S",
+        "ERR_VOICE_IGNORE_REMOVED_S", "ERR_VOICE_IGNORE_AMBIGUOUS"
+    };
+    const char* Key = Result < UE_ARRAY_COUNT(Keys) ? Keys[Result] : "ERR_FRIEND_ERROR";
+    if (Missing)
+    {
+        if (Result == 5) Key = "ERR_FRIEND_DELETED";
+        else if (Result == 16) Key = "ERR_IGNORE_DELETED";
+        else if (Result == 23) Key = "ERR_VOICE_IGNORE_DELETED";
+        else return {};
+    }
+    lua_getglobal(L, Key);
+    if (!lua_isstring(L,-1)) { lua_pop(L,1); return {}; }
+    if (!Name.IsEmpty())
+    {
+        lua_getglobal(L,"format");
+        lua_insert(L,-2);
+        lua_pushstring(L,TCHAR_TO_UTF8(*Name));
+        if (Result == 2) lua_pushstring(L,TCHAR_TO_UTF8(*Name)); // clickable link and its caption
+        if (lua_pcall(L, Result == 2 ? 3 : 2, 1, 0) != 0) { lua_pop(L,1); return {}; }
+    }
+    const FString Text = UTF8_TO_TCHAR(lua_tostring(L,-1));
+    lua_pop(L,1);
+    return Text;
+}
+
 UWowConnectionManager* Connection(lua_State* L)
 {
     auto* Context = WowLuaApi::GetContext(L);
@@ -176,7 +210,7 @@ void WowLuaApi::UpdateSocialState(lua_State* L)
 #if __has_include("lua.h")
     auto* Context = GetContext(L);
     if (!Context || !Context->ConnectionManager || !Context->EventSystem) return;
-    const auto& Handler = Context->ConnectionManager->PacketHandler;
+    auto& Handler = Context->ConnectionManager->PacketHandler;
     if (Context->FriendRevision != Handler.FriendRevision)
     {
         Context->FriendRevision = Handler.FriendRevision;
@@ -186,6 +220,21 @@ void WowLuaApi::UpdateSocialState(lua_State* L)
     {
         Context->IgnoreRevision = Handler.IgnoreRevision;
         Context->EventSystem->FireEvent(TEXT("IGNORELIST_UPDATE"));
+    }
+    auto Notices = MoveTemp(Handler.ContactNotices);
+    for (const auto& Notice : Notices)
+    {
+        FString Name = Handler.PlayerNameCache.FindRef(Notice.NameGuid);
+        const bool Missing = Handler.MissingContactNames.Contains(Notice.NameGuid);
+        if (Notice.NameGuid && Name.IsEmpty() && !Missing)
+        {
+            Handler.ContactNotices.Add(Notice);
+            continue;
+        }
+        if (const auto* Identity = Handler.PlayerIdentities.Find(Notice.NameGuid); Identity && !Identity->Realm.IsEmpty() && !Name.IsEmpty())
+            Name += TEXT("-") + Identity->Realm;
+        const FString Text = ContactNoticeText(L, Notice.Result, Name, Missing);
+        if (!Text.IsEmpty()) Context->EventSystem->FireChatMessage(0, 0, 0, FString(), Text, FString());
     }
 #endif
 }

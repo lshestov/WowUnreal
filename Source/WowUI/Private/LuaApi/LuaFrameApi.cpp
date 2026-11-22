@@ -1634,10 +1634,11 @@ static int LF_FontStringGetText(lua_State* L)
 static int LF_FontStringSetTextColor(lua_State* L)
 {
 	luaL_checktype(L, 1, LUA_TTABLE);
-	float R = static_cast<float>(luaL_checknumber(L, 2));
-	float G = static_cast<float>(luaL_checknumber(L, 3));
-	float B = static_cast<float>(luaL_checknumber(L, 4));
-	float A = lua_isnumber(L, 5) ? static_cast<float>(lua_tonumber(L, 5)) : 1.0f;
+    // Wrath's FrameScript_GetColor reads nil RGB channels as zero and defaults alpha to one.
+    const float R = FMath::Clamp(float(lua_tonumber(L, 2)), 0.f, 1.f);
+    const float G = FMath::Clamp(float(lua_tonumber(L, 3)), 0.f, 1.f);
+    const float B = FMath::Clamp(float(lua_tonumber(L, 4)), 0.f, 1.f);
+    const float A = lua_isnumber(L, 5) ? FMath::Clamp(float(lua_tonumber(L, 5)), 0.f, 1.f) : 1.f;
 
 	// Store in Lua table
 	lua_pushnumber(L, R); lua_setfield(L, 1, "__textColorR");

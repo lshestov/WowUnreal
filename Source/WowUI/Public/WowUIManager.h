@@ -84,6 +84,7 @@ private:
     void DispatchPendingServerMotd();
     void OnMirrorTimer(EWowMirrorTimerEvent Event, uint32 Slot);
     void OnMailLockItems(int32 Index,uint64 Guid);
+    void OnInventoryFailure(const struct FWowInventoryFailure& Failure);
 	UPROPERTY() TObjectPtr<UCanvasPanel> RootCanvas;
 	UPROPERTY() TObjectPtr<UCanvasPanel> RaisedFrameCanvas;
 	UPROPERTY() TObjectPtr<UCanvasPanel> CursorCanvas;

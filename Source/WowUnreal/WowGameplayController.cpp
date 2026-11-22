@@ -392,15 +392,20 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnServerAttackStart);
 	ConnectionManager->PacketHandler.OnAttackStop.AddUObject(
 		this, &AWowGameplayController::OnServerAttackStop);
-    ConnectionManager->PacketHandler.OnObjectSound.AddWeakLambda(this, [this](uint32 Sound, uint64 Guid)
+    const auto PlayUnitSound = [this](uint32 Sound, uint64 Guid, bool Reaction)
     {
         const auto* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Guid);
         auto* Audio = Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(this, AWowAudioManager::StaticClass()));
         if (!Entity || !Audio) return;
         const AActor* Actor = Guid == ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid
             ? static_cast<AActor*>(GetPawn()) : SpawnedEntityActors.FindRef(Guid).Get();
-        Audio->PlaySoundEffect(Sound, IsValid(Actor) ? Actor->GetActorLocation() : FWowCoordinate::WowToUE(Entity->Movement.Position));
-    });
+        Audio->PlaySoundEffect(Sound, IsValid(Actor) ? Actor->GetActorLocation() : FWowCoordinate::WowToUE(Entity->Movement.Position),
+            Reaction ? Guid : 0);
+    };
+    ConnectionManager->PacketHandler.OnObjectSound.AddWeakLambda(this,
+        [PlayUnitSound](uint32 Sound, uint64 Guid) { PlayUnitSound(Sound, Guid, false); });
+    ConnectionManager->PacketHandler.OnCreatureReactionSound.AddWeakLambda(this,
+        [PlayUnitSound](uint32 Sound, uint64 Guid) { PlayUnitSound(Sound, Guid, true); });
 	ConnectionManager->PacketHandler.OnChatMessage.AddUObject(
 		this, &AWowGameplayController::OnChatMessage);
     ConnectionManager->PacketHandler.OnChatComplaintAcknowledged.AddWeakLambda(this, [this]()

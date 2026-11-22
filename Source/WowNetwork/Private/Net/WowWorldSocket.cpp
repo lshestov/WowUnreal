@@ -25,7 +25,6 @@ static constexpr uint16 SMSG_AUTH_RESPONSE       = 0x01EE;
 static constexpr uint16 SMSG_CHAR_CREATE         = 0x003A;
 static constexpr uint16 SMSG_CHAR_ENUM           = 0x003B;
 static constexpr uint16 SMSG_CHAR_DELETE         = 0x003C;
-static constexpr uint16 SMSG_ADDON_INFO          = 0x02EF;
 static constexpr uint16 SMSG_WARDEN_DATA         = 0x02E6;
 
 // Auth result codes
@@ -293,9 +292,6 @@ uint32 FWowWorldSocket::Run()
                 });
                 break;
             }
-            case SMSG_ADDON_INFO:
-                UE_LOG(LogWowWorld, Log, TEXT("Received SMSG_ADDON_INFO (%d bytes) -- ignored"), Payload.Num());
-                break;
             default:
                 UE_LOG(LogWowWorld, Verbose, TEXT("Recv opcode=0x%04X size=%d"), Opcode, Size);
                 DispatchToGameThread([Opcode, Payload](FWowWorldSocket& Self)

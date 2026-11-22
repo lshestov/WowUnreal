@@ -842,7 +842,7 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
         TArray<uint8> SkinRaw;
         Mpq->ReadFile(SkinPath, SkinRaw);
 
-        M2Data = MakeShared<FM2Data>(FM2Parser::Parse(M2Raw, SkinRaw));
+        M2Data = MakeShared<FM2Data>(FM2Parser::Parse(M2Raw, SkinRaw, Mpq, ModelPath));
         if (!M2Data->bIsValid)
         {
             UE_LOG(LogWowCharacter, Warning, TEXT("Failed to parse M2: %s"), *ModelPath);

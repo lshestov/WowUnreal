@@ -36,7 +36,7 @@ public:
     void SetCurrentZone(uint32 ZoneId, uint32 AreaId);
 
     /** Play a sound effect by SoundEntries.dbc ID (one-shot) */
-    void PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location = {});
+    void PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location = {}, uint64 ReactionSource = 0);
     bool GetUiOption(const FString& Name,FString& Value) const;
     bool SetUiOption(const FString& Name,const FString& Value);
 
@@ -82,6 +82,7 @@ private:
 
     /** Current zone/area */
     uint32 CurrentZoneId = 0;
+    TMap<uint64,TWeakObjectPtr<UAudioComponent>> CreatureReactionAudio;
     uint32 CurrentAreaId = 0;
     uint32 PendingZoneMusicId = 0;
     uint32 PendingAmbienceId = 0;

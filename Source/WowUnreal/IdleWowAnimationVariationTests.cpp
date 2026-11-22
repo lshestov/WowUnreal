@@ -121,7 +121,7 @@ bool FIdleWowOriginalAttackVariants::RunTest(const FString&)
     FMpqManager Mpq;if(!Mpq.Initialize(Path)) return false;
     TArray<uint8> Bytes,Skin;const FString Base=TEXT("Character\\Dwarf\\Male\\DwarfMale");
     if(!TestTrue(TEXT("User's original dwarf model and skin are readable"),Mpq.ReadFile(Base+TEXT(".m2"),Bytes) && Mpq.ReadFile(Base+TEXT("00.skin"),Skin))) return false;
-    const auto Data=MakeShared<FM2Data>(FM2Parser::Parse(Bytes,Skin));
+    const auto Data=MakeShared<FM2Data>(FM2Parser::Parse(Bytes,Skin,&Mpq,Base+TEXT(".m2")));
     UWorld* World=UWorld::CreateWorld(EWorldType::Game,false);
     GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
     auto* Skeleton=FWowSkeletalMeshBuilder::CreateSkeleton(*Data,TEXT("DwarfAttackVariationTest"));

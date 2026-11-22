@@ -10,7 +10,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditMovement, Log, All);
 
 namespace WowPacketAudit
 {
-    static bool Enabled()
+    bool Enabled()
     {
         static const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("WowPacketAudit"));
         return bEnabled;

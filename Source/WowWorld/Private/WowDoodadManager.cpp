@@ -82,7 +82,7 @@ TSharedPtr<FM2Data> FWowDoodadManager::GetOrParseM2(const FString& M2Path, FMpqM
     const bool HasSkin=Mpq->FileExists(SkinPath) && Mpq->ReadFile(SkinPath,SkinRaw);
 
     // Parse
-    TSharedPtr<FM2Data> Data = MakeShared<FM2Data>(FM2Parser::Parse(M2Raw, SkinRaw));
+    TSharedPtr<FM2Data> Data = MakeShared<FM2Data>(FM2Parser::Parse(M2Raw, SkinRaw, Mpq, M2Path));
     if (!Data->bIsValid || (!HasSkin && Data->Vertices.Num()>0))
     {
         UE_LOG(LogWowDoodad, Verbose, TEXT("Failed to parse M2: %s"), *M2Path);
