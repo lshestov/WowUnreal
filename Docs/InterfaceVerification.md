@@ -58,3 +58,39 @@ counters describe the preceding frame, outside the requested interval. Profile
 intervals run for their requested duration, up to 60 seconds. Initial FrameXML
 bootstrap remains visible in the startup log and is separate from world-streaming
 and steady gameplay measurements.
+
+## Packet verification (Wrath 12340)
+
+Run `Scripts/Verification/Inventory-WorldOpcodes.py --output world.json` against the local client
+and matching AzerothCore checkout. The inventory scans the world opcode enum, server registrations
+and packet producers, client socket dispatch, gameplay readers, numeric sends, movement tables
+and the separate QA entry points. Each direction has its own state and source locations.
+`Inventory-ProtocolChecks.py --output checks.json` inventories the independent auth command
+namespace and literal opcode exercises in registered C++ tests. Run the named Editor tests
+and keep the resulting automation index to identify which exercises actually ran.
+
+Launch a normal owned client session with `-WowPacketAudit`. The `LogWowPacketAudit` category
+records channel, direction and numeric ID. World rows also include the body size in bytes.
+An outbound world row is emitted after its complete socket write. Incoming world rows include
+socket-handled and unhandled messages. The auth trace covers the supported logon and realm-list exchange.
+The flag defaults to off. Keep per-run executable hashes with the traces.
+
+Run `Collect-PacketObservations.py --run <native-run-dir> --output current.json`, repeating
+`--run` for each successful session. A directory may contain the native probe and log, or a
+sanitized `packets.tsv` with its verified `result.json` receipt. The latter also checks frame
+counts, cleanup and build identity. For earlier logs, the independent
+`--history-through run-YYYYMMDD-HHMMSS-mmm` option collects labeled incoming world frames
+up to the chosen cutoff. This historical mode has incomplete socket coverage.
+
+In PowerShell, from the project's `Scripts/Verification` directory:
+
+```powershell
+python Report-ClientPackets.py --world world.json --checks checks.json --current current.json `
+  --historical historical.json --shapes PacketShapeContracts.json --editor <automation-index.json> `
+  --field-review <review.json> --install <installation.json> --out <report-directory>
+```
+
+The report includes a searchable HTML table, a JSON matrix, and totals. Field reviews name both
+ends of the specific layout reviewed. Size checks enforce only the documented length or stride.
+A registered handler, a frame seen on the socket and an in-game result are independent pieces
+of evidence. Preserve rare, ungenerated and directionally inapplicable opcodes in the source inventory.

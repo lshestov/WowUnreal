@@ -1,0 +1,204 @@
+{
+  "contracts": [
+    {
+      "name": "CMSG_TEXT_EMOTE", "direction": "tx", "sizes": [16],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/ChatHandler.cpp:713",
+      "layout": "Two uint32 emote fields followed by the full uint64 target GUID."
+    },
+    {
+      "name": "SMSG_TEXT_EMOTE", "direction": "rx", "min": 21,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/ChatHandler.cpp:695",
+      "layout": "uint64 sender, three uint32 fields and at least one NUL byte. With a named target the string length must also agree with the declared byte count; the receive fixture checks that relationship."
+    },
+    {
+      "name": "SMSG_EMOTE", "direction": "rx", "sizes": [12],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/ChatPackets.cpp:20",
+      "layout": "uint32 animation ID followed by uint64 unit GUID."
+    },
+    {
+      "name": "CMSG_GROUP_ACCEPT", "direction": "tx", "sizes": [4],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:240",
+      "layout": "The Wrath receiver consumes one reserved uint32. Both client UI entry points write zero."
+    },
+    {
+      "name": "CMSG_GROUP_DECLINE", "direction": "tx", "sizes": [0],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:332",
+      "layout": "The normal Decline button sends an empty body. The server uses the invitation in the session."
+    },
+    {
+      "name": "SMSG_LOGIN_VERIFY_WORLD", "direction": "rx", "sizes": [20],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:818",
+      "layout": "uint32 map ID, four float32 values for X, Y, Z and orientation. The re-entry path at line 1151 writes the same fields."
+    },
+    {
+      "name": "SMSG_TUTORIAL_FLAGS", "direction": "rx", "sizes": [32],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1074",
+      "layout": "Eight uint32 tutorial flag words."
+    },
+    {
+      "name": "SMSG_TIME_SYNC_REQ", "direction": "rx", "sizes": [4],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1534",
+      "layout": "uint32 sequence counter."
+    },
+    {
+      "name": "SMSG_PONG", "direction": "rx", "sizes": [4],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/WorldSocket.cpp:796",
+      "layout": "uint32 counter echoed from the ping request."
+    },
+    {
+      "name": "SMSG_INITIALIZE_FACTIONS", "direction": "rx", "sizes": [644],
+      "reference": "src/azerothcore-wotlk/src/server/game/Reputation/ReputationMgr.cpp:211",
+      "layout": "uint32 count fixed at 128, then 128 entries of uint8 flags and 32-bit standing, including absent slots."
+    },
+    {
+      "name": "SMSG_SET_FORCED_REACTIONS", "direction": "rx", "min": 4, "base": 4, "stride": 8,
+      "reference": "src/azerothcore-wotlk/src/server/game/Reputation/ReputationMgr.cpp:165",
+      "layout": "uint32 count, then uint32 faction ID and uint32 reaction rank for each entry."
+    },
+    {
+      "name": "SMSG_SET_FACTION_STANDING", "direction": "rx", "min": 17, "base": 9, "stride": 8,
+      "reference": "src/azerothcore-wotlk/src/server/game/Reputation/ReputationMgr.cpp:178",
+      "layout": "float32 zero, uint8 increase flag and uint32 count; one or more pairs of uint32 reputation list index and 32-bit standing."
+    },
+    {
+      "name": "SMSG_INIT_WORLD_STATES", "direction": "rx", "min": 14, "base": 14, "stride": 8,
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/WorldStatePackets.cpp:22",
+      "layout": "Three int32 values for map, zone and area, uint16 count, then int32 variable ID and int32 value per entry."
+    },
+    {
+      "name": "SMSG_UPDATE_WORLD_STATE", "direction": "rx", "sizes": [8],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/WorldStatePackets.cpp:40",
+      "layout": "int32 variable ID and int32 value."
+    },
+    {
+      "name": "SMSG_QUESTGIVER_STATUS", "direction": "rx", "sizes": [9],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:380",
+      "layout": "uint64 questgiver GUID and uint8 dialog status."
+    },
+    {
+      "name": "SMSG_QUESTGIVER_QUEST_COMPLETE", "direction": "rx", "sizes": [24],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:27",
+      "layout": "Six 32-bit scalars for quest ID, XP, money, honor, talent points and arena points."
+    },
+    {
+      "name": "SMSG_QUESTUPDATE_ADD_KILL", "direction": "rx", "sizes": [24],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:78",
+      "layout": "Four uint32 values for quest ID, creature/object entry, current count and required count, then uint64 objective GUID."
+    },
+    {
+      "name": "SMSG_QUESTUPDATE_COMPLETE", "direction": "rx", "sizes": [4],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:20",
+      "layout": "uint32 quest ID."
+    },
+    {
+      "name": "SMSG_START_MIRROR_TIMER", "direction": "rx", "sizes": [21],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:101",
+      "layout": "uint32 timer ID, uint32 value, uint32 maximum, int32 scale, uint8 paused state and uint32 spell ID."
+    },
+    {
+      "name": "SMSG_PAUSE_MIRROR_TIMER", "direction": "rx", "sizes": [5],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:113",
+      "layout": "uint32 timer ID and uint8 paused state."
+    },
+    {
+      "name": "SMSG_STOP_MIRROR_TIMER", "direction": "rx", "sizes": [4],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:121",
+      "layout": "uint32 timer ID."
+    },
+    {
+      "name": "SMSG_SPELL_COOLDOWN", "direction": "rx", "min": 9, "base": 9, "stride": 8,
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16748",
+      "layout": "uint64 caster GUID and uint8 flags, then pairs of uint32 spell ID and uint32 duration. The batch variant at line 16757 changes the number of pairs."
+    },
+    {
+      "name": "SMSG_CAST_FAILED", "direction": "rx", "min": 6,
+      "reference": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:4726",
+      "layout": "uint8 cast counter, uint32 spell ID and uint8 result, with additional data selected by result."
+    },
+    {
+      "name": "SMSG_CLEAR_COOLDOWN", "direction": "rx", "sizes": [12],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:15124",
+      "layout": "uint32 spell ID and uint64 target GUID."
+    },
+    {
+      "name": "MSG_MOVE_HEARTBEAT", "direction": "rx", "min": 31,
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1213",
+      "layout": "Packed mover GUID, uint32 flags, uint16 flags2, uint32 time, four float32 values for X/Y/Z/orientation and uint32 fall time. Flags can add transport, pitch, jump or spline fields."
+    },
+    {
+      "name": "CMSG_CHAR_ENUM", "direction": "tx", "sizes": [0],
+      "reference": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:622",
+      "layout": "Empty character enumeration request. The corresponding server reader at CharacterHandler.cpp:247 consumes no payload."
+    },
+    {
+      "name": "CMSG_PLAYER_LOGIN", "direction": "tx", "sizes": [8],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:690",
+      "layout": "uint64 selected player GUID."
+    },
+    {
+      "name": "CMSG_KEEP_ALIVE", "direction": "tx", "sizes": [0],
+      "reference": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:948",
+      "layout": "Empty keep-alive. AzerothCore registers the opcode as 0x407 in Opcodes.cpp:1162."
+    },
+    {
+      "name": "CMSG_TIME_SYNC_RESP", "direction": "tx", "sizes": [8],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:926",
+      "layout": "uint32 sequence counter and uint32 client timestamp."
+    },
+    {
+      "name": "CMSG_SET_SELECTION", "direction": "tx", "sizes": [8],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:534",
+      "layout": "uint64 target GUID, including zero to clear a selection."
+    },
+    {
+      "name": "CMSG_CAST_SPELL", "direction": "tx", "min": 10,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/SpellHandler.cpp:386",
+      "layout": "uint8 cast counter, uint32 spell ID, uint8 cast flags and uint32 target mask. Target/cast flags select extra fields; the target reader is Spell.cpp:163."
+    },
+    {
+      "name": "MSG_MOVE_HEARTBEAT", "direction": "tx", "min": 31,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:379",
+      "layout": "Packed mover GUID then MovementInfo as read at WorldSession.cpp:1099. Its base is uint32 flags, uint16 flags2, uint32 time, float32 X/Y/Z/orientation and uint32 fall time. Optional fields vary with flags."
+    },
+    {
+      "name": "MSG_MOVE_START_SWIM", "direction": "tx", "min": 31,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:379",
+      "layout": "Packed mover GUID plus MovementInfo. The swimming flag adds a float32 pitch before fall time. This lower bound only checks the fixed prefix and fall time."
+    },
+    {
+      "name": "CMSG_QUESTGIVER_STATUS_QUERY", "direction": "tx", "sizes": [8],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:36",
+      "layout": "uint64 questgiver GUID."
+    },
+    {
+      "name": "CMSG_QUESTGIVER_HELLO", "direction": "tx", "sizes": [8],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:79",
+      "layout": "uint64 questgiver GUID."
+    },
+    {
+      "name": "CMSG_QUESTGIVER_QUERY_QUEST", "direction": "tx", "sizes": [13],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:203",
+      "layout": "uint64 questgiver GUID, uint32 quest ID and one trailing byte read as unk1."
+    },
+    {
+      "name": "CMSG_QUESTGIVER_ACCEPT_QUEST", "direction": "tx", "sizes": [16],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:113",
+      "layout": "uint64 questgiver GUID, uint32 quest ID and a trailing uint32 read as unk1."
+    },
+    {
+      "name": "CMSG_QUESTGIVER_COMPLETE_QUEST", "direction": "tx", "sizes": [12],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:478",
+      "layout": "uint64 questgiver GUID and uint32 quest ID."
+    },
+    {
+      "name": "CMSG_QUESTGIVER_REQUEST_REWARD", "direction": "tx", "sizes": [12],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:355",
+      "layout": "uint64 questgiver GUID and uint32 quest ID."
+    },
+    {
+      "name": "CMSG_QUESTGIVER_CHOOSE_REWARD", "direction": "tx", "sizes": [16],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:250",
+      "layout": "uint64 questgiver GUID, uint32 quest ID and uint32 reward index."
+    }
+  ]
+}

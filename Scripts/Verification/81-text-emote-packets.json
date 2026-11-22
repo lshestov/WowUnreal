@@ -1,0 +1,27 @@
+{
+  "description": "Wave at Deputy Willem and then with no target. Check the localized server messages in the stock chat frame.",
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 3,
+  "networkTrace": true,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"select_entry","entry":823,"timeout":30},
+    {"op":"lua_wait","condition":"UnitName('target')=='Deputy Willem' and ChatFrame1:IsVisible()","timeout":15},
+    {"op":"lua","code":"QAEmoteSender=UnitName('player'); QAEmoteTarget=UnitName('target'); assert(QAEmoteSender and QAEmoteSender~='Unknown'); QAEmoteNamed='You wave at '..QAEmoteTarget..'.'; QAEmoteUntargeted='You wave.'; QAEmotes={}; QAEmoteWatch=CreateFrame('Frame'); QAEmoteWatch:RegisterEvent('CHAT_MSG_TEXT_EMOTE'); QAEmoteWatch:SetScript('OnEvent',function(_,_,text,sender) if sender==QAEmoteSender then QAEmotes[#QAEmotes+1]=text end end); QAEmoteHudCount=function(expected) local count=0; for i=1,ChatFrame1:GetNumMessages() do local text=ChatFrame1:GetMessageInfo(i); if text and text:find(expected,1,true) then count=count+1 end end return count end; assert(QAEmoteHudCount(QAEmoteNamed)==0 and QAEmoteHudCount(QAEmoteUntargeted)==0)"},
+    {"op":"capture","name":"01-before-wave"},
+    {"op":"lua","code":"assert(type(DoEmote)=='function','The stock slash-command entry point DoEmote is missing'); DoEmote('WAVE')"},
+    {"op":"lua_wait","condition":"#QAEmotes==1 and QAEmotes[1]==QAEmoteNamed and QAEmoteHudCount(QAEmoteNamed)==1","timeout":10},
+    {"op":"capture","name":"02-wave-at-target"},
+    {"op":"lua","code":"ClearTarget(); assert(not UnitExists('target')); DoEmote('wave','')"},
+    {"op":"lua_wait","condition":"#QAEmotes==2 and QAEmotes[2]==QAEmoteUntargeted and QAEmoteHudCount(QAEmoteUntargeted)==1","timeout":10},
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"assert(ChatFrame1:IsVisible() and #QAEmotes==2 and QAEmoteHudCount(QAEmoteNamed)==1 and QAEmoteHudCount(QAEmoteUntargeted)==1,'Each server emote must be shown once in the General chat frame')"},
+    {"op":"capture","name":"03-wave-without-target"}
+  ]
+}
