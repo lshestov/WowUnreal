@@ -75,6 +75,9 @@ public:
 
     /** Send a chat message */
     UFUNCTION(BlueprintCallable) void SendChatMessage(const FString& Message, int32 Type = 1 /*SAY*/, const FString& Target = TEXT(""), int32 Language = 7 /*Common*/);
+    bool SendTutorialFlag(int32 ZeroBasedId);
+    bool SendTutorialClear();
+    bool SendTutorialReset();
     bool SendChatComplaint(uint64 SenderGuid, uint32 SenderContext, uint32 Type, uint32 ChannelId,
         uint32 AgeSeconds, const FString& Description);
 

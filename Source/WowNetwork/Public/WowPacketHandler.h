@@ -458,6 +458,11 @@ public:
     bool IsChatComplaintIgnored(uint64 SenderGuid) const { return ChatComplaintMode == 2 && HasComplainedAboutChatSender(SenderGuid); }
     void ResetChatComplaintState();
     FSimpleMulticastDelegate OnServerMotdReceived;
+    // Realm-authenticated account state. Character changes retain the flags.
+    FSimpleMulticastDelegate OnTutorialFlagsChanged;
+    bool HasTutorialFlags() const { return bHasTutorialFlags; }
+    bool HasAnyTutorialFlag() const;
+    bool IsTutorialFlagged(int32 ZeroBasedId) const;
     const TOptional<FString>& GetServerMotd() const { return ServerMotd; }
     TOptional<TArray<FString>> TakePendingServerMotd();
     void ResetServerMotd();
@@ -665,6 +670,14 @@ private:
     uint64 LastLocalMovementGuid = 0;
     FWowMovementInfo LastLocalMovement;
     void HandleMessageChat(FPacketReader& R);
+    void HandleTutorialFlags(FPacketReader& R);
+    void ResetTutorialFlags();
+    bool SetTutorialFlag(int32 ZeroBasedId);
+    bool SetAllTutorialFlags(bool bFlagged);
+    static constexpr int32 TutorialWordCount = 8;
+    uint32 TutorialFlags[TutorialWordCount] = {};
+    bool bHasTutorialFlags = false;
+    friend class FWowTutorialPacketsTest;
     void HandleFeatureSystemStatus(FPacketReader& R);
     void HandleChatComplaintResult(FPacketReader& R);
     friend class UWowConnectionManager;

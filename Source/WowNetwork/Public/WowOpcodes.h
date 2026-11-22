@@ -73,6 +73,9 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_EMOTE                   = 0x0103;
     inline constexpr uint16 SMSG_TEXT_EMOTE              = 0x0105;
     inline constexpr uint16 SMSG_TUTORIAL_FLAGS          = 0x00FD;
+    inline constexpr uint16 CMSG_TUTORIAL_FLAG           = 0x00FE;
+    inline constexpr uint16 CMSG_TUTORIAL_CLEAR          = 0x00FF;
+    inline constexpr uint16 CMSG_TUTORIAL_RESET          = 0x0100;
     inline constexpr uint16 SMSG_ACTION_BUTTONS          = 0x0129;
     inline constexpr uint16 SMSG_INITIAL_SPELLS          = 0x012A;
     inline constexpr uint16 SMSG_SET_PROFICIENCY         = 0x0127;

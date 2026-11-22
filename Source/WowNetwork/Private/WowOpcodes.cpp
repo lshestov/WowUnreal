@@ -35,6 +35,9 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_PET_ACTION_FEEDBACK:      return TEXT("SMSG_PET_ACTION_FEEDBACK");
     case SMSG_TIME_SYNC_REQ:            return TEXT("SMSG_TIME_SYNC_REQ");
     case SMSG_TUTORIAL_FLAGS:           return TEXT("SMSG_TUTORIAL_FLAGS");
+    case CMSG_TUTORIAL_FLAG:            return TEXT("CMSG_TUTORIAL_FLAG");
+    case CMSG_TUTORIAL_CLEAR:           return TEXT("CMSG_TUTORIAL_CLEAR");
+    case CMSG_TUTORIAL_RESET:           return TEXT("CMSG_TUTORIAL_RESET");
     case SMSG_ACCOUNT_DATA_TIMES:       return TEXT("SMSG_ACCOUNT_DATA_TIMES");
     case SMSG_SET_PROFICIENCY:          return TEXT("SMSG_SET_PROFICIENCY");
     case SMSG_POWER_UPDATE:             return TEXT("SMSG_POWER_UPDATE");

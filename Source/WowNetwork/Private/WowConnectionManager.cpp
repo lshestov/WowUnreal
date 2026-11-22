@@ -96,6 +96,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
         return;
     }
 
+    PacketHandler.ResetTutorialFlags();
     SetState(EWowSessionState::WorldConnecting);
 
     // Disconnect auth socket -- no longer needed
@@ -1580,6 +1581,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 
 void UWowConnectionManager::Disconnect()
 {
+    PacketHandler.ResetTutorialFlags();
     PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetSpellCooldowns();
     PacketHandler.ResetServerMotd();
