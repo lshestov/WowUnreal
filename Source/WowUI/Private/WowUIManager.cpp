@@ -156,6 +156,7 @@ void UWowUIManager::Deinitialize()
 	{
         ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
         ConnectionManager->PacketHandler.OnArenaUnitDestroyed.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnPetSpellNotice.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
@@ -778,6 +779,7 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 	if (ConnectionManager && ConnectionManager != InConnectionManager)
 	{
         ConnectionManager->PacketHandler.OnArenaUnitDestroyed.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnPetSpellNotice.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
@@ -808,6 +810,11 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
         ConnectionManager->PacketHandler.OnRunePowerChanged.AddUObject(this, &UWowUIManager::OnRunePowerChanged);
         ConnectionManager->PacketHandler.OnArenaUnitDestroyed.RemoveAll(this);
         ConnectionManager->PacketHandler.OnArenaUnitDestroyed.AddUObject(this, &UWowUIManager::OnArenaUnitDestroyed);
+        ConnectionManager->PacketHandler.OnPetSpellNotice.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnPetSpellNotice.AddWeakLambda(this, [this](uint32 SpellId, bool bLearned)
+        {
+            if (bUILoaded && EventSystem) EventSystem->FirePetSpellNotice(SpellId, bLearned);
+        });
         ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRuneTypeChanged.AddUObject(this, &UWowUIManager::OnRuneTypeChanged);
 

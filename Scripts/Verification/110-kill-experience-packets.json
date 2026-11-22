@@ -21,7 +21,7 @@
     {"op":"select_entry","entry":38,"timeout":20},
     {"op":"approach","range":8,"timeout":18},
     {"op":"wait","seconds":0.75},
-    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitName('target')=='Defias Thug' and IsSpellKnown(143)); QAXPBefore=UnitXP('player'); QAXPVictim=UnitName('target'); QAKillXP=nil; QALastCast=0; local watcher=CreateFrame('Frame'); watcher:RegisterEvent('CHAT_MSG_COMBAT_XP_GAIN'); watcher:SetScript('OnEvent',function(_,_,text) if type(text)=='string' and text:find(QAXPVictim,1,true) and text:lower():find('experience',1,true) and text:match('%d+') then QAKillXP=text end end); if ChatFrame2 then ChatFrame2:AddMessageGroup('COMBAT_XP_GAIN'); FCF_SelectDockFrame(ChatFrame2) end"},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitName('target')=='Defias Thug' and IsSpellKnown(143)); QAXPBefore=UnitXP('player'); QAXPVictim=UnitName('target'); QAKillXP=nil; QALastCast=0; local watcher=CreateFrame('Frame'); watcher:RegisterEvent('CHAT_MSG_COMBAT_XP_GAIN'); watcher:SetScript('OnEvent',function(_,_,text) if type(text)=='string' and text:find(QAXPVictim,1,true) and text:lower():find('experience',1,true) and text:match('%d+') then QAKillXP=text end end); ChatFrame_AddMessageGroup(ChatFrame1,'COMBAT_XP_GAIN')"},
     {"op":"lua_wait","condition":"(function() if QAKillXP or UnitIsDead('target') or not UnitExists('target') then return true end; if UnitCanAttack('player','target') and not UnitCastingInfo('player') and GetTime()-QALastCast>1.2 then QALastCast=GetTime(); CastSpellByID(143) end return false end)()","timeout":24},
     {"op":"lua_wait","condition":"QAKillXP and UnitXP('player')>QAXPBefore","timeout":10},
     {"op":"capture","name":"01-kill-experience-combat-chat"}

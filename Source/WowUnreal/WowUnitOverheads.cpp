@@ -117,6 +117,8 @@ void AWowGameplayController::RemoveUnitNameLayer()
 
 void AWowGameplayController::EndPlay(const EEndPlayReason::Type Reason)
 {
+    ClearMountedActors();
+    ClearRetiringGameObjectVisuals();
     ClearSpellImpacts();
     RemoveUnitNameLayer();
     Super::EndPlay(Reason);

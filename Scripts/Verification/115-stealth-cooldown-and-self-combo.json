@@ -1,0 +1,201 @@
+{
+  "description": "Break Stealth with Sinister Strike and spend combo points. Check the held spell cooldown starts on the realm event and the self-mover copy of pet combo points leaves the pet UI unchanged.",
+  "qaClass": 4,
+  "qaLevel": 16,
+  "qaGm": false,
+  "qaSpells": [
+    1784,
+    1752,
+    2098
+  ],
+  "qaSpawnEntry": 94,
+  "qaSpawnGuid": 79893,
+  "qaSpawnOffset": -40,
+  "width": 1280,
+  "height": 900,
+  "networkTrace": true,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 45
+    },
+    {
+      "op": "time",
+      "minutes": 675
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(2,UnitClass('player'))=='ROGUE' and UnitPowerType('player')==3 and GetInventoryItemID('player',16))\nRogueHits={}; RoguePoints={}; RogueRetry={}; RogueAttempts={}\nfunction RogueHit(id)\n  if RogueHits[id] then return true end\n  if RogueRetry[id] and GetTime()>=RogueRetry[id] and (RogueAttempts[id] or 0)<4 and UnitPower('player',3)>=(id==1752 and 45 or 35) and UnitGUID('target')==RogueVictim then\n    RogueRetry[id]=nil; RogueAttempts[id]=(RogueAttempts[id] or 0)+1; CastSpellByID(id,'target')\n  end\n  return false\nend\nRogueEvents=CreateFrame('Frame')\nfor _,event in ipairs({'COMBAT_LOG_EVENT_UNFILTERED','UNIT_COMBO_POINTS','UNIT_SPELLCAST_FAILED'}) do RogueEvents:RegisterEvent(event) end\nRogueEvents:SetScript('OnEvent',function(_,event,...)\n  if event=='UNIT_COMBO_POINTS' then\n    if (...)=='player' then local points=GetComboPoints('player','target'); RoguePoints[#RoguePoints+1]=points end\n  elseif event=='UNIT_SPELLCAST_FAILED' then\n    local who,_,_,_,id=...; if who=='player' and (id==1752 or id==2098) then RogueRetry[id]=GetTime()+1.3 end\n  else\n    local _,kind,src,_,_,dst,_,_,id,_,_,amount=...\n    if src~=UnitGUID('player') or dst~=RogueVictim then return end\n    if kind=='SPELL_DAMAGE' then RogueHits[id]=amount elseif kind=='SPELL_MISSED' then RogueRetry[id]=GetTime()+1.3 end\n  end\nend)\nCastSpellByID(1784,'player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsStealthed()",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local s,d,e=GetSpellCooldown(1784); return e==0 and d>=4 and s>0 end)()",
+      "timeout": 6
+    },
+    {
+      "op": "select_entry",
+      "entry": 94,
+      "timeout": 22
+    },
+    {
+      "op": "approach",
+      "range": 3.0,
+      "timeout": 22
+    },
+    {
+      "op": "frame_camera_target",
+      "sideView": true,
+      "distance": 660
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsStealthed() and GetComboPoints('player','target')==0 and UnitCanAttack('player','target')); RogueVictim=UnitGUID('target'); RogueHP=UnitHealth('target'); RogueEnergy=UnitPower('player',3)"
+    },
+    {
+      "op": "capture",
+      "name": "01-rogue-stealth-and-target"
+    },
+    {
+      "op": "approach",
+      "range": 3.2,
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "lua",
+      "code": "CastSpellByID(1752,'target')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.4
+    },
+    {
+      "op": "approach",
+      "range": 3.2,
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "RogueHit(1752) and RogueHits[1752]>0 and not IsStealthed() and UnitHealth('target')<RogueHP and UnitPower('player',3)<RogueEnergy",
+      "timeout": 18
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "lua",
+      "code": "RogueBuilt=GetComboPoints('player','target'); RogueLit=ComboFrame:IsShown() and COMBO_FRAME_LAST_NUM_POINTS==1; assert(GetComboPoints('player','player')==0); print('Sinister Strike',RogueHits[1752],'target HP',UnitHealth('target'),'energy',RogueEnergy,UnitPower('player',3),'combo',RogueBuilt,'first point visible',tostring(RogueLit))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local s,d,e=GetSpellCooldown(1784); return e==1 and s>0 and d>=4 and not IsStealthed() and GetComboPoints('pet','target')==0 end)()",
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "02-sinister-strike-combo-point"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.0
+    },
+    {
+      "op": "approach",
+      "range": 3.2,
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "lua",
+      "code": "CastSpellByID(2098,'target')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.4
+    },
+    {
+      "op": "approach",
+      "range": 3.2,
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "RogueHit(2098) and RogueHits[2098]>0 and GetComboPoints('player','target')==0",
+      "timeout": 18
+    },
+    {
+      "op": "wait",
+      "seconds": 0.2
+    },
+    {
+      "op": "lua",
+      "code": "print('Eviscerate',RogueHits[2098],'combo',GetComboPoints('player','target'),'energy',UnitPower('player',3)); StopAttack()"
+    },
+    {
+      "op": "capture",
+      "name": "03-eviscerate-spent-combo-point"
+    },
+    {
+      "op": "lua",
+      "code": "assert(RogueBuilt==1 and RogueLit and RoguePoints[#RoguePoints-1]==1 and RoguePoints[#RoguePoints]==0 and not ComboFrame:IsShown() and COMBO_FRAME_LAST_NUM_POINTS==0,'stock combo frame and target count must follow builder and finisher')"
+    },
+    {
+      "op": "lua",
+      "code": "QAFinishRogueAt=0; if UnitGUID('target')==RogueVictim and UnitCanAttack('player','target') then StartAttack() end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() if not UnitAffectingCombat('player') then return true end; if UnitGUID('target')==RogueVictim and UnitCanAttack('player','target') and UnitPower('player',3)>=45 and GetTime()-QAFinishRogueAt>1.3 then QAFinishRogueAt=GetTime(); CastSpellByID(1752,'target') end; return false end)()",
+      "timeout": 35
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "releaseHeldStealthCooldown",
+      "direction": "rx",
+      "opcode": "0135",
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "ordinaryRogueComboPoints",
+      "direction": "rx",
+      "opcode": "039D",
+      "minBytes": 2
+    },
+    {
+      "name": "petComboForSelfMover",
+      "direction": "rx",
+      "opcode": "0492",
+      "minBytes": 4
+    }
+  ]
+}

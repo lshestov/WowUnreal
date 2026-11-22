@@ -29,6 +29,8 @@
     {"op":"lua_wait","condition":"GetNumPartyMembers()==2 and not UnitIsPartyLeader('player')","timeout":12},
     {"op":"peer_command","peer":0,"action":"group_uninvite_primary","timeout":12},
     {"op":"lua_wait","condition":"GetNumPartyMembers()==0 and not UnitExists('party1') and QAKicked==1 and QAClosedSummon==1","timeout":15},
+    {"op":"lua_wait","condition":"PartyMemberFrame1 and PartyMemberFrame2 and not PartyMemberFrame1:IsShown() and not PartyMemberFrame2:IsShown()","timeout":8},
+    {"op":"wait","seconds":0.25},
     {"op":"capture","name":"02-party-uninvite-message"},
     {"op":"peer_cleanup","peer":0,"timeout":75},
     {"op":"peer_cleanup","peer":1,"timeout":75}

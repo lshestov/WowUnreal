@@ -3,6 +3,7 @@
 #include "Misc/Parse.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Mpq/MpqManager.h"
+#include "WowConnectionManager.h"
 #include "WowPacketHandler.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -11,6 +12,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowWorldUiFeedbackPacketsTest, "WowUnreal.Netw
 
 bool FWowWorldUiFeedbackPacketsTest::RunTest(const FString&)
 {
+    const TArray<uint8> ItemQuery{0x34, 0x12, 0, 0, 0, 0, 0, 0x40, 184, 0, 0, 0, 1};
+    const TArray<uint8> NpcQuery{0x18, 0, 0, 0, 0x27, 1, 0x30, 0xf1, 62, 0, 0, 0, 1};
+    TestTrue(TEXT("Item and NPC quest queries share the original 13-byte writer and final byte 1"),
+        UWowConnectionManager::BuildQuestQueryPacket(0x4000000000001234ull, 184) == ItemQuery &&
+        UWowConnectionManager::BuildQuestQueryPacket(0xF130012700000018ull, 62) == NpcQuery);
+
     FWowPacketHandler Handler;
     TArray<uint32> Sent;
     TArray<TArray<uint8>> Payloads;

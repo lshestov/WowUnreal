@@ -29,6 +29,8 @@
     {"op":"wait_dialog_text","text":"You will learn:","timeout":10},
     {"op":"wait_dialog_text","text":"Redemption","timeout":10},
     {"op":"lua","code":"local icon,name,trade,learn=GetRewardSpell(); assert(icon and name=='Redemption' and not trade and learn==1 and not IsSpellKnown(7328))"},
+    {"op":"dialog_button","tag":"QuestScrollDown","label":"scroll-to-redemption","nativeMouse":true,"click":true,"timeout":8},
+    {"op":"inspect_quest_dialog_scroll","label":"redemption-visible-at-end","minOffset":1,"atEnd":true,"timeout":8},
     {"op":"capture","name":"01-native-redemption-reward"},
     {"op":"dialog_button","text":"Complete Quest","nativeMouse":true,"click":true,"timeout":12},
     {"op":"wait_quest_removed","id":1788,"timeout":15},

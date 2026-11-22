@@ -17,6 +17,7 @@ namespace WowSplineFlags
     inline constexpr uint32 Falling = 0x00000200;
     inline constexpr uint32 NoSpline = 0x00000400;
     inline constexpr uint32 Parabolic = 0x00000800;
+    inline constexpr uint32 Flying = 0x00002000;
     inline constexpr uint32 FixedOrientation = 0x00004000;
     inline constexpr uint32 FinalPoint = 0x00008000;
     inline constexpr uint32 FinalTarget = 0x00010000;
@@ -43,18 +44,26 @@ struct FWowCreateSpline
 
 namespace WowMovementFlags
 {
+    inline constexpr uint32 ON_TRANSPORT = 0x00000200;
     inline constexpr uint32 DISABLE_GRAVITY = 0x00000400;
     inline constexpr uint32 PITCH_UP = 0x00000040;
     inline constexpr uint32 PITCH_DOWN = 0x00000080;
     inline constexpr uint32 ROOT = 0x00000800;
     inline constexpr uint32 FALLING = 0x00001000;
     inline constexpr uint32 FALLING_FAR = 0x00002000;
+    inline constexpr uint32 PENDING_STOP = 0x00004000;
+    inline constexpr uint32 PENDING_STRAFE_STOP = 0x00008000;
+    inline constexpr uint32 PENDING_FORWARD = 0x00010000;
+    inline constexpr uint32 PENDING_BACKWARD = 0x00020000;
+    inline constexpr uint32 PENDING_STRAFE_LEFT = 0x00040000;
+    inline constexpr uint32 PENDING_STRAFE_RIGHT = 0x00080000;
     inline constexpr uint32 PENDING_ROOT = 0x00100000;
     inline constexpr uint32 SWIMMING = 0x00200000;
     inline constexpr uint32 ASCENDING = 0x00400000;
     inline constexpr uint32 DESCENDING = 0x00800000;
     inline constexpr uint32 CAN_FLY = 0x01000000;
     inline constexpr uint32 FLYING = 0x02000000;
+    inline constexpr uint32 SPLINE_ELEVATION = 0x04000000;
     inline constexpr uint32 WATER_WALK = 0x10000000;
     inline constexpr uint32 SAFE_FALL = 0x20000000;
     inline constexpr uint32 HOVER = 0x40000000;
@@ -63,6 +72,8 @@ namespace WowMovementFlags
 
 namespace WowMovementFlag2
 {
+    inline constexpr uint16 NoStrafe = 0x0001;
+    inline constexpr uint16 DisableGravity = 0x0004;
     inline constexpr uint16 AlwaysAllowPitching = 0x0020;
     inline constexpr uint16 InterpolatedMovement = 0x0400;
 }
@@ -98,6 +109,8 @@ struct WOWNETWORK_API FWowMovementInfo
     int8 TransportSeat = -1;
     float SplineElevation = 0;
     double KnockbackReceivedAt = 0;
+    double SplineFlightFallStartedAt = 0;
+    double GetSplineFlightFallDistance(double Now) const;
 
     // Spline movement data from SMSG_MONSTER_MOVE
     bool bHasActiveSpline = false;
@@ -1197,6 +1210,8 @@ struct WOWNETWORK_API FWowPlayerEntity : public FWowUnitEntity
 
 struct WOWNETWORK_API FWowGameObjectEntity : public FWowEntity
 {
+    uint32 DespawnAnimationRevision = 0;
+
     FWowGameObjectEntity() = default;
     explicit FWowGameObjectEntity(const FWowEntity& Other) : FWowEntity(Other) {}
 

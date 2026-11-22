@@ -1,0 +1,25 @@
+{
+  "description": "Learn and remove two mage talents on a temporary character. Check the original GetSpellInfo positions for Fireball cast time and Frostbolt range against real flat and percentage modifier messages.",
+  "qaClass": 8,
+  "qaLevel": 30,
+  "qaGm": true,
+  "qaSpells": [133,116],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"flatMageCastModifierAndRemoval","direction":"rx","opcode":"0266","minBytes":6,"maxBytes":6,"minCount":2},
+    {"name":"percentMageRangeModifierAndRemoval","direction":"rx","opcode":"0267","minBytes":6,"maxBytes":6,"minCount":2}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='MAGE'); assert(IsSpellKnown(133) and IsSpellKnown(116) and not IsSpellKnown(11069) and not IsSpellKnown(16757)); ClearTarget(); local name,rank,icon,cost,perSecond,power,cast,minimum,maximum=GetSpellInfo(133); assert(name=='Fireball' and cost>0 and perSecond==false and power==0 and cast>100 and minimum==0 and maximum>0); QAFireCast=cast; QAFireRange=maximum; QAFrostCast=select(7,GetSpellInfo(116)); QAFrostRange=select(9,GetSpellInfo(116)); assert(QAFrostRange>0); print('Fireball',QAFireCast,'ms; Frostbolt',QAFrostRange,'yd'); SendChatMessage('.learn 11069','SAY'); SendChatMessage('.learn 16757','SAY')"},
+    {"op":"lua_wait","condition":"IsSpellKnown(11069) and IsSpellKnown(16757) and math.abs(select(7,GetSpellInfo(133))-(QAFireCast-100))<1 and math.abs(select(9,GetSpellInfo(116))-QAFrostRange*1.10)<0.01","timeout":15},
+    {"op":"lua","code":"assert(select(7,GetSpellInfo(116))==QAFrostCast and select(9,GetSpellInfo(133))==QAFireRange); print('Improved Fireball',select(7,GetSpellInfo(133)),'ms; Arctic Reach',select(9,GetSpellInfo(116)),'yd')"},
+    {"op":"capture","name":"01-mage-talents-applied"},
+    {"op":"lua","code":"SendChatMessage('.unlearn 11069','SAY'); SendChatMessage('.unlearn 16757','SAY')"},
+    {"op":"lua_wait","condition":"not IsSpellKnown(11069) and not IsSpellKnown(16757) and select(7,GetSpellInfo(133))==QAFireCast and select(9,GetSpellInfo(116))==QAFrostRange","timeout":15},
+    {"op":"lua","code":"print('Fireball',select(7,GetSpellInfo(133)),'ms; Frostbolt',select(9,GetSpellInfo(116)),'yd')"},
+    {"op":"capture","name":"02-mage-talents-removed"}
+  ]
+}

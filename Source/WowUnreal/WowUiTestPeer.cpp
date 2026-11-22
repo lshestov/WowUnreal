@@ -174,11 +174,13 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
         if(!Direction.IsNearlyZero()) Client->SendMovement(WowOpcode::MSG_MOVE_SET_FACING,Player->Movement.Position,FMath::Atan2(Direction.Y,Direction.X),0);
         Client->SendCastSpell(Value,Slot?CharacterGuid:MasterGuid); return true;
     }
-    if(Action==TEXT("duel_accept"))
+    if(Action==TEXT("duel_accept") || Action==TEXT("duel_forfeit"))
     {
         const auto& D=Client->PacketHandler.CurrentDuel;
         if(D.InitiatorGuid!=MasterGuid || !D.ArbiterGuid) return false;
-        Client->SendAcceptDuel(int64(D.ArbiterGuid)); return true;
+        if (Action==TEXT("duel_accept")) Client->SendAcceptDuel(int64(D.ArbiterGuid));
+        else Client->SendCancelDuel(int64(D.ArbiterGuid));
+        return true;
     }
     if(Action.StartsWith(TEXT("lfg_")))
     {

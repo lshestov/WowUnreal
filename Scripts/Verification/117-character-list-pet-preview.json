@@ -7,10 +7,12 @@
   "qaSpawnOffset": 8,
   "qaSpells": [688],
   "qaRelogCharacterSelectionPet": true,
+  "qaExpectedRosterPet": {"petDisplayId":4449,"petLevel":12,"petFamily":23},
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
     {"name":"summonImpBySpell","direction":"tx","opcode":"012E","minBytes":9},
+    {"name":"realmPetLearnedSpell","direction":"rx","opcode":"0499","minBytes":4,"maxBytes":4},
     {"name":"ordinaryLogout","direction":"tx","opcode":"004B","minBytes":0,"maxBytes":0}
   ],
   "qaRelogPacketFrames": [
@@ -21,8 +23,8 @@
   "steps": [
     {"op":"wait_world","timeout":145},
     {"op":"wait_floor","timeout":70},
-    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARLOCK' and IsSpellKnown(688)); CastSpellByID(688)"},
-    {"op":"lua_wait","condition":"UnitExists('pet') and UnitHealth('pet')>0 and UnitLevel('pet')>0","timeout":18},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARLOCK' and IsSpellKnown(688)); QAPetLearning={}; local watcher=CreateFrame('Frame'); watcher:RegisterEvent('CHAT_MSG_SYSTEM'); watcher:SetScript('OnEvent',function(_,_,message) for _,template in ipairs({ERR_PET_LEARN_SPELL_S,ERR_PET_LEARN_ABILITY_S}) do local slot=template:find('%s',1,true); local prefix,suffix=template:sub(1,slot-1),template:sub(slot+2); if type(message)=='string' and message:sub(1,#prefix)==prefix and message:sub(-#suffix)==suffix and #message>#prefix+#suffix and not message:find('%s',1,true) then QAPetLearning[#QAPetLearning+1]=message end end end); CastSpellByID(688)"},
+    {"op":"lua_wait","condition":"UnitExists('pet') and UnitHealth('pet')>0 and UnitLevel('pet')==12 and #QAPetLearning>0","timeout":18},
     {"op":"capture","name":"01-imp-summoned-in-world"}
   ],
   "qaRelogSteps": [

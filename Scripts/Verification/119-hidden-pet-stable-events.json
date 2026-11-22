@@ -1,0 +1,22 @@
+{
+  "description": "Summon an actual Water Elemental and let it expire. Verify the closed original Pet Stable handles both realm-driven pet changes and logout without opening or requesting stable services.",
+  "qaClass": 8,
+  "qaLevel": 60,
+  "qaSpells": [31687],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"realPetActionBar","direction":"rx","opcode":"0179","minBytes":58},
+    {"name":"noStableServiceOpened","direction":"tx","opcode":"026F","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and IsSpellKnown(31687) and not UnitExists('pet')); assert(PetStableFrame and not PetStableFrame:IsShown() and GetSelectedStablePet()==-1 and not IsAtStableMaster()); QAPetEvents,QAStableOpen=0,0; local f=CreateFrame('Frame'); f:RegisterEvent('UNIT_PET'); f:RegisterEvent('PET_STABLE_SHOW'); f:SetScript('OnEvent',function(_,event,unit) if event=='PET_STABLE_SHOW' then QAStableOpen=QAStableOpen+1 elseif unit=='player' then QAPetEvents=QAPetEvents+1 end end); CastSpellByID(31687)"},
+    {"op":"lua_wait","condition":"UnitExists('pet') and UnitName('pet')=='Water Elemental' and QAPetEvents>0","timeout":15},
+    {"op":"lua","code":"assert(not PetStableFrame:IsShown() and not IsAtStableMaster() and not GetPetIcon() and QAStableOpen==0); QAWithPet=QAPetEvents"},
+    {"op":"capture","name":"01-elemental-with-closed-stable"},
+    {"op":"lua_wait","condition":"not UnitExists('pet') and QAPetEvents>QAWithPet","timeout":63},
+    {"op":"lua","code":"assert(not PetStableFrame:IsShown() and not PetStablePurchaseButton:IsShown() and not IsAtStableMaster() and GetSelectedStablePet()==-1 and GetNumStablePets()==0 and GetNumStableSlots()==0 and QAStableOpen==0); local icon,name,level=GetStablePetInfo(0); assert(not icon and not name and level==0)"}
+  ]
+}

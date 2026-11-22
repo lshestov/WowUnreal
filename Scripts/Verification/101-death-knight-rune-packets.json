@@ -2,7 +2,7 @@
   "description": "Spend both Frost runes with Icy Touch and verify the stock spell and action become resource-limited until recharge.",
   "qaClass": 6,
   "qaLevel": 55,
-  "qaGm": false,
+  "qaGm": true,
   "qaSpawnEntry": 604,
   "qaSpawnGuid": 5977,
   "qaSpawnStatic": true,
@@ -19,6 +19,7 @@
     {"op":"wait_world","timeout":145},
     {"op":"wait_floor","timeout":70},
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='DEATHKNIGHT' and IsSpellKnown(45477)); QAReadyRunes=function() local n=0; for i=1,6 do n=n+GetRuneCount(i) end return n end; for slot,expected in ipairs({1,1,2,2,3,3}) do local _,_,ready=GetRuneCooldown(slot); assert(GetRuneType(slot)==expected and ready==true) end; assert(QAReadyRunes()==6); QAIcyTouch=GetSpellInfo(45477); PickupSpell(45477); PlaceAction(1); ClearCursor(); assert(select(2,GetActionInfo(1))==45477 and ActionButton1Icon and IsUsableSpell(QAIcyTouch) and IsUsableAction(1)); QAConsumed={}; QARegained={}; QAUsableEvents=0; local watch=CreateFrame('Frame'); watch:RegisterEvent('RUNE_POWER_UPDATE'); watch:RegisterEvent('SPELL_UPDATE_USABLE'); watch:SetScript('OnEvent',function(_,event,slot,ready) if event=='SPELL_UPDATE_USABLE' then QAUsableEvents=QAUsableEvents+1 elseif ready then QARegained[slot]=(QARegained[slot] or 0)+1 else QAConsumed[slot]=(QAConsumed[slot] or 0)+1 end end)"},
+    {"op":"lua","code":"SendChatMessage('.gm off','SAY')"},
     {"op":"select_entry","entry":604,"timeout":22},
     {"op":"approach","range":8,"timeout":18},
     {"op":"lua","code":"assert(UnitCanAttack('player','target') and UnitHealth('target')>=700); CastSpellByID(45477)"},
@@ -30,6 +31,8 @@
     {"op":"lua","code":"QABeforeRecovery=QAUsableEvents"},
     {"op":"lua_wait","condition":"(function() local r,g,b=ActionButton1Icon:GetVertexColor(); return QAReadyRunes()>=5 and QARegained[QASpentRune] and QAUsableEvents>QABeforeRecovery and IsUsableSpell(QAIcyTouch) and IsUsableAction(1) and r>.98 and g>.98 and b>.98 end)()","timeout":14},
     {"op":"capture","name":"02-first-frost-rune-ready-restored-action"},
-    {"op":"lua_wait","condition":"QAReadyRunes()==6 and QARegained[5] and QARegained[6] and select(3,GetRuneCooldown(5)) and select(3,GetRuneCooldown(6))","timeout":8}
+    {"op":"lua_wait","condition":"QAReadyRunes()==6 and QARegained[5] and QARegained[6] and select(3,GetRuneCooldown(5)) and select(3,GetRuneCooldown(6))","timeout":8},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); ClearTarget(); SendChatMessage('.gm on','SAY')"},
+    {"op":"lua_wait","condition":"not UnitAffectingCombat('player')","timeout":45}
   ]
 }

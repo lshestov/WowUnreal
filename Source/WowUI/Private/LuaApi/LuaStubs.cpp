@@ -1817,26 +1817,8 @@ static int L_GetActionTexture(lua_State* L)
 
             if (ActionType == 0) // Spell
             {
-                // Look up spell icon from SpellIcon.dbc
-                const FSpellDbcEntry* SpellEntry = FDbcStore::Get().Spells().GetById(ActionId);
-                if (SpellEntry)
-                {
-                    const FSpellIconDbcEntry* IconEntry = FDbcStore::Get().SpellIcons().GetById(SpellEntry->SpellIconID);
-                    if (IconEntry && !IconEntry->TexturePath.IsEmpty())
-                    {
-                        UE_LOG(LogWowLuaStub, Verbose, TEXT("GetActionTexture: slot %d spell %d icon %d -> %s"),
-                            Slot+1, ActionId, SpellEntry->SpellIconID, *IconEntry->TexturePath);
-                        lua_pushstring(L, TCHAR_TO_UTF8(*IconEntry->TexturePath));
-                        return 1;
-                    }
-                    UE_LOG(LogWowLuaStub, Warning, TEXT("GetActionTexture: spell %d iconID %d not found in SpellIcon.dbc"),
-                        ActionId, SpellEntry->SpellIconID);
-                }
-                else
-                {
-                    UE_LOG(LogWowLuaStub, Warning, TEXT("GetActionTexture: spell %d not found in Spell.dbc"), ActionId);
-                }
-                lua_pushstring(L, "Interface\\Icons\\INV_Misc_QuestionMark");
+                const FString Icon = WowLuaApi::SpellIconForUi(Ctx, ActionId);
+                lua_pushstring(L, Icon.IsEmpty() ? "Interface\\Icons\\INV_Misc_QuestionMark" : TCHAR_TO_UTF8(*Icon));
                 return 1;
             }
             else if (ActionType == 128) // Item
@@ -2171,44 +2153,6 @@ static int L_GetCurrentActionBarPage(lua_State* L)
 }
 
 // ─── Spell functions ────────────────────────────────────────────────────────────
-static int L_GetSpellInfo(lua_State* L)
-{
-    // GetSpellInfo(spellId) → name, rank, icon, castTime, minRange, maxRange
-    int32 SpellId = static_cast<int32>(luaL_checknumber(L, 1));
-    const FSpellDbcEntry* SpellEntry = FDbcStore::Get().Spells().GetById(SpellId);
-    if (SpellEntry)
-    {
-        lua_pushstring(L, TCHAR_TO_UTF8(*SpellEntry->SpellName));  // name
-        lua_pushstring(L, TCHAR_TO_UTF8(*SpellEntry->Rank));        // rank
-
-        // Look up icon from SpellIcon.dbc
-        const FSpellIconDbcEntry* IconEntry = FDbcStore::Get().SpellIcons().GetById(SpellEntry->SpellIconID);
-        if (IconEntry)
-        {
-            lua_pushstring(L, TCHAR_TO_UTF8(*IconEntry->TexturePath)); // icon
-        }
-        else
-        {
-            lua_pushstring(L, "Interface\\Icons\\INV_Misc_QuestionMark"); // fallback icon
-        }
-
-        const auto& Spells = FDbcStore::Get().Spells();
-        const auto* Context = WowLuaApi::GetContext(L);
-        const auto* Handler = Context && Context->ConnectionManager ? &Context->ConnectionManager->PacketHandler : nullptr;
-        const double CastTime = Spells.CastTime(SpellEntry->CastingTimeIndex) * 1000.0;
-        using EModifier = FWowPacketHandler::ESpellModifierOp;
-        lua_pushnumber(L, FMath::Max(0.0, Handler ? Handler->ApplySpellModifier(*SpellEntry, EModifier::CastTime, CastTime) : CastTime));
-        const auto* Range = Spells.GetRange(SpellEntry->RangeIndex);
-        lua_pushnumber(L, Range ? Range->Min[0] : 0);
-        lua_pushnumber(L, Range
-            ? FMath::Max(0.0, Handler ? Handler->ApplySpellModifier(*SpellEntry, EModifier::Range, Range->Max[0]) : double(Range->Max[0]))
-            : 0);
-        return 6;
-    }
-    lua_pushnil(L);
-    return 1;
-}
-
 static int L_GetSpellCooldown(lua_State* L)
 {
     return WowLuaApi::PushSpellCooldown(L, static_cast<uint32>(luaL_checknumber(L, 1)), true);
@@ -4734,7 +4678,6 @@ void WowLuaApi::RegisterStubs(lua_State* L)
 
     // Spell
     lua_register(L, "PickupSpell", L_PickupSpell);
-    lua_register(L, "GetSpellInfo", L_GetSpellInfo);
     lua_register(L, "GetSpellCooldown", L_GetSpellCooldown);
     lua_register(L, "GetSpellTexture", L_GetSpellTexture);
     lua_register(L, "GetNumSpellTabs", L_GetNumSpellTabs);

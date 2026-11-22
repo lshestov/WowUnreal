@@ -22,6 +22,11 @@ bool FCreatureFamilyDbc::Load(const FDbcParser& Parser)
         Entry.MinScaleLevel = int32(Parser.GetUInt(Row, 2));
         Entry.MaxScale = Parser.GetFloat(Row, 3);
         Entry.MaxScaleLevel = int32(Parser.GetUInt(Row, 4));
+        if (Parser.GetFieldCount() >= 28)
+        {
+            Entry.FoodMask = Parser.GetUInt(Row, 7);
+            Entry.Icon = Parser.GetString(Row, 27);
+        }
         for (uint32 Locale=0; Locale<16 && 10+Locale<Parser.GetFieldCount() && Entry.Name.IsEmpty(); ++Locale)
             Entry.Name=Parser.GetString(Row,10+Locale);
         Entries.Add(Entry.ID, Entry);

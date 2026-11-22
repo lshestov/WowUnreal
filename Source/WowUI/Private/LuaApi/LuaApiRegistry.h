@@ -69,6 +69,7 @@ struct FWowLuaContext
     TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
     bool bQuestRewardDialogActive = false;
+    uint64 StableSelectedPetGuid = 0;
     TOptional<bool> LastThreatWarningEnabled;
     uint64 TutorialsShown = 0;
     TFunction<uint32()> ResolveDungeonFloor;
@@ -192,6 +193,8 @@ namespace WowLuaApi
     FLinearColor UnitSelectionColor(const FWowLuaContext* Context,const FWowEntity* Unit);
     void UpdateUnitReactions(lua_State* L);
     void RegisterPanelApi(lua_State* L);
+    void RegisterPetStableApi(lua_State* L);
+    FString SpellIconForUi(FWowLuaContext* Context, uint32 SpellId);
     void RegisterReputationApi(lua_State* L);
     void RegisterSettingsApi(lua_State* L);
     void RegisterTutorialApi(lua_State* L);

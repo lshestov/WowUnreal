@@ -96,6 +96,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_FEATURE_SYSTEM_STATUS   = 0x03C9;
     inline constexpr uint16 SMSG_UPDATE_OBJECT           = 0x00A9;
     inline constexpr uint16 SMSG_DESTROY_OBJECT          = 0x00AA;
+    inline constexpr uint16 SMSG_GAMEOBJECT_DESPAWN_ANIM = 0x0215;
     inline constexpr uint16 SMSG_MONSTER_MOVE            = 0x00DD;
     inline constexpr uint16 SMSG_MOVE_WATER_WALK         = 0x00DE;
     inline constexpr uint16 SMSG_MOVE_LAND_WALK          = 0x00DF;
@@ -123,6 +124,8 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_SPLINE_MOVE_SET_RUN_MODE = 0x030D;
     inline constexpr uint16 SMSG_SPLINE_MOVE_SET_WALK_MODE = 0x030E;
     inline constexpr uint16 SMSG_SPLINE_MOVE_ROOT        = 0x031A;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_SET_FLYING   = 0x0422;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_UNSET_FLYING = 0x0423;
     inline constexpr uint16 SMSG_SPLINE_MOVE_GRAVITY_DISABLE = 0x04D3;
     inline constexpr uint16 SMSG_SPLINE_MOVE_GRAVITY_ENABLE  = 0x04D4;
     inline constexpr uint16 SMSG_SPLINE_SET_FLIGHT_SPEED = 0x0385;
@@ -279,6 +282,8 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_PET_ACTION              = 0x0175;
     inline constexpr uint16 SMSG_PET_SPELLS              = 0x0179;
     inline constexpr uint16 SMSG_PET_MODE                = 0x017A;
+    inline constexpr uint16 SMSG_PET_LEARNED_SPELL       = 0x0499;
+    inline constexpr uint16 SMSG_PET_UNLEARNED_SPELL     = 0x049A;
     inline constexpr uint16 CMSG_PET_CAST_SPELL          = 0x01F0;
     inline constexpr uint16 CMSG_REQUEST_PET_INFO        = 0x0279;
     inline constexpr uint16 SMSG_PET_ACTION_FEEDBACK     = 0x02C6;

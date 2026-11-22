@@ -1,0 +1,35 @@
+{
+  "description": "Drink a Minor Healing Potion in real combat. The second potion remains on hold until the fight ends, then displays the one-minute category cooldown.",
+  "qaClass": 8,
+  "qaLevel": 6,
+  "qaGm": true,
+  "qaSpawnEntry": 38,
+  "qaSpawnGuid": 80147,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 10,
+  "qaSpells": [143],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"drinkPotion","direction":"tx","opcode":"00AB","minBytes":16},
+    {"name":"releaseItemCooldown","direction":"rx","opcode":"0135","minBytes":12,"maxBytes":12}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and IsSpellKnown(143)); SendChatMessage('.gm off','SAY'); SendChatMessage('.additem 118 2','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(118)>=2 and GetItemInfo(118)=='Minor Healing Potion'","timeout":16},
+    {"op":"lua","code":"function QAPotionSlot() for i=1,GetContainerNumSlots(0) do if GetContainerItemID(0,i)==118 then return i end end end; assert(QAPotionSlot()); OpenBackpack()"},
+    {"op":"select_entry","entry":38,"timeout":20},
+    {"op":"approach","range":2.5,"timeout":20},
+    {"op":"lua","code":"assert(UnitCanAttack('player','target')); StartAttack()"},
+    {"op":"lua_wait","condition":"UnitAffectingCombat('player') and UnitHealth('player')<UnitHealthMax('player')","timeout":24},
+    {"op":"lua","code":"StopAttack(); QAPotionCount=GetItemCount(118); UseContainerItem(0,QAPotionSlot())"},
+    {"op":"lua_wait","condition":"(function() local i=QAPotionSlot(); if not i then return false end; local s,d,e=GetContainerItemCooldown(0,i); return GetItemCount(118)==QAPotionCount-1 and UnitAffectingCombat('player') and s>0 and d>=59 and e==0 end)()","timeout":9},
+    {"op":"capture","name":"01-potion-held-during-combat"},
+    {"op":"lua","code":"QAPotionLastCast=0; StartAttack()"},
+    {"op":"lua_wait","condition":"(function() if not UnitAffectingCombat('player') then return true end; if UnitCanAttack('player','target') and not UnitCastingInfo('player') and GetTime()-QAPotionLastCast>1.5 then CastSpellByID(143,'target'); QAPotionLastCast=GetTime() end; return false end)()","timeout":36},
+    {"op":"lua_wait","condition":"(function() local s,d,e=GetContainerItemCooldown(0,QAPotionSlot()); return s>0 and d>=59 and e==1 and s+d>GetTime() end)()","timeout":9},
+    {"op":"capture","name":"02-potion-recharging-after-combat"}
+  ]
+}

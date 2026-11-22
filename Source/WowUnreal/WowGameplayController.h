@@ -106,6 +106,8 @@ private:
     friend class FIdleWowNpcFacingTest;
     friend class FIdleWowSelfBotMovementTest;
     friend class FIdleWowNpcFamilyScaleTest;
+    friend class FIdleWowMountedActors;
+    friend class FIdleWowGameObjectDespawnVisual;
     friend class FQueuedMeleeFeedbackTest;
     TSharedPtr<struct FWowGameplayProbe> GameplayProbe;
     bool bGameplayProbeChecked=false;
@@ -332,14 +334,38 @@ private:
     // Entity model spawning
     void OnEntityCreated(const FWowEntity& Entity);
     void SyncGameObjectVisual(const FWowGameObjectEntity& Entity);
+    void StartGameObjectDespawn(const FWowGameObjectEntity& Entity, AActor& Actor);
+    bool RetireGameObjectVisual(AActor& Actor);
+    void ClearRetiringGameObjectVisuals();
     void InteractWithGameObject(const FWowEntity& Entity);
     TMap<uint32, FString> GameObjectDisplayModels;
+    TMap<uint64, uint32> AppliedGameObjectDespawnRevisions;
+    TArray<TWeakObjectPtr<AActor>> RetiringGameObjectVisuals;
     bool bReadGameObjectDisplayModels = false;
     void OnEntityDestroyed(uint64 Guid);
     void SpawnEntityModel(const FWowEntity& Entity);
     void SetupLocalPlayerCharacterModel(const FWowEntity& Entity);
     void UpdateWorldHandEquipment(const FWowEntity& Entity, AActor* Actor, bool bLocalPlayer = false);
     void ClearWorldHandEquipment(uint64 Guid);
+    bool UpdateMountedActor(const FWowEntity& Entity, AActor& Rider, UWowAnimationController& RiderAnimation);
+    void ClearMountedActor(uint64 Guid);
+    void ClearMountedActors();
+    struct FMountedActor
+    {
+        uint32 DisplayId = 0;
+        TWeakObjectPtr<AActor> Actor;
+        TWeakObjectPtr<USkeletalMeshComponent> MountMesh;
+        TWeakObjectPtr<USkeletalMeshComponent> RiderMesh;
+        TWeakObjectPtr<USceneComponent> RiderParent;
+        FName RiderSocket;
+        FTransform GroundedRiderTransform;
+        FVector SeatOffset = FVector::ZeroVector;
+        FVector MountedRiderScale = FVector::OneVector;
+        double CapsuleHalfHeight = 0.0;
+        bool bPoseReported = false;
+        bool bFlightReported = false;
+    };
+    TMap<uint64, FMountedActor> MountedActors;
     struct FWorldHandEquipment
     {
         TWeakObjectPtr<USkeletalMeshComponent> Mesh;

@@ -136,6 +136,10 @@ public:
     const FCreatureDisplayInfoExtraDbc& CreatureDisplayInfoExtra() const { return CreatureDisplayInfoExtraDbc; }
     const FCreatureModelDataDbc& CreatureModelData() const { return CreatureModelDataDbc; }
     const FCreatureFamilyDbc& CreatureFamilies() const { return CreatureFamilyDbc; }
+    const FString* PetFoodName(uint32 Id) const { return PetFoodNames.Find(Id); }
+    uint32 StableSlotPrice(uint32 Slot) const { return StableSlotPrices.FindRef(Slot); }
+    struct FPetPersonality { uint32 Threshold[3] = {}; float Damage[3] = {}; };
+    const FPetPersonality* HunterPetPersonality() const { return PetPersonality.IsSet() ? &PetPersonality.GetValue() : nullptr; }
     const FItemDisplayInfoDbc& ItemDisplayInfo() const { return ItemDisplayInfoDbc; }
     const FSpellDbc& Spells() const { return SpellDbc; }
     const FSpellBookDbc& SpellBook() const { return SpellBookDbc; }
@@ -179,6 +183,9 @@ private:
     FCreatureDisplayInfoExtraDbc CreatureDisplayInfoExtraDbc;
     FCreatureModelDataDbc CreatureModelDataDbc;
     FCreatureFamilyDbc CreatureFamilyDbc;
+    TMap<uint32, FString> PetFoodNames;
+    TMap<uint32, uint32> StableSlotPrices;
+    TOptional<FPetPersonality> PetPersonality;
     FItemDisplayInfoDbc ItemDisplayInfoDbc;
     FSpellDbc SpellDbc;
     TMap<uint32,uint32> SummonSlots;

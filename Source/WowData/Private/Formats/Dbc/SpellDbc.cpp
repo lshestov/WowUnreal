@@ -6,7 +6,14 @@ bool FSpellDbc::LoadTimes(const FDbcParser& Parser,bool Cast)
 {
     if(!Parser.IsValid() || Parser.GetFieldCount()<4) return false;
     auto& Values=Cast?CastTimes:Durations; Values.Reset();
-    for(uint32 I=0; I<Parser.GetRecordCount(); ++I) Values.Add(Parser.GetUInt(I,0),int32(Parser.GetUInt(I,1))/1000.f);
+    if (Cast) CastTimings.Reset();
+    for (uint32 I = 0; I < Parser.GetRecordCount(); ++I)
+    {
+        const uint32 Id = Parser.GetUInt(I, 0);
+        const int32 Base = int32(Parser.GetUInt(I, 1));
+        Values.Add(Id, Base / 1000.f);
+        if (Cast) CastTimings.Add(Id, {Base, int32(Parser.GetUInt(I, 2)), int32(Parser.GetUInt(I, 3))});
+    }
     return true;
 }
 
@@ -324,6 +331,9 @@ bool FSpellDbc::Load(const FDbcParser& Parser)
         E.DurationIndex = Parser.GetUInt(i, 40);
         E.PowerType = Parser.GetUInt(i, 41);
         E.ManaCost = Parser.GetUInt(i, 42);
+        E.ManaCostPerLevel = int32(Parser.GetUInt(i, 43));
+        E.ManaPerSecond = int32(Parser.GetUInt(i, 44));
+        E.ManaPerSecondPerLevel = int32(Parser.GetUInt(i, 45));
         E.RangeIndex = Parser.GetUInt(i, 46);
         E.Speed = Parser.GetFloat(i, 47);
         E.StackAmount = Parser.GetUInt(i, 49);

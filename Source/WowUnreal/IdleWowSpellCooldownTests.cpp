@@ -209,9 +209,17 @@ bool FWowLocalCastSpellCooldownTest::RunTest(const FString&)
     Handler.TrackLocalSpellCooldownRequest(9, 133);
     const int32 FireballSent = Changes;
     Launch(9, 133);
+    TestEqual(TEXT("Fireball with zero recovery publishes no separate timer"),Changes,FireballSent);
     Handler.TrackLocalSpellCooldownRequest(10, 5384);
     Launch(10, 5384); // Feign Death recovery begins on an event.
-    TestEqual(TEXT("Fireball's zero recovery and Feign Death's held recovery add no personal/category timer"), Changes, FireballSent);
+    const auto* HeldFeign=Handler.GetActiveSpellCooldown(5384);
+    TestTrue(TEXT("Feign Death shows its held recovery before the aura ends"),
+        HeldFeign && HeldFeign->bOnHold && HeldFeign->Duration>0);
+    TestEqual(TEXT("The held recovery notifies the action bar once"),Changes,FireballSent+1);
+    Handler.HandlePacket(WowOpcode::SMSG_COOLDOWN_EVENT,{0x08,0x15,0,0,1,0,0,0,0,0,0,0});
+    const auto* ReleasedFeign=Handler.GetActiveSpellCooldown(5384);
+    TestTrue(TEXT("The matching 0135 starts the authored recovery"),
+        ReleasedFeign && !ReleasedFeign->bOnHold && ReleasedFeign->End()>FPlatformTime::Seconds());
     Handler.TrackLocalSpellCooldownRequest(11, 11958);
     Launch(11, 11958);
     TestEqual(TEXT("Cold Snap uses its own 480-second recovery"), Duration(11958), 480.0);

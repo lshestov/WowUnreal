@@ -182,6 +182,11 @@ void FWowMovementInfo::CacheCreateSplineLengths()
     }
 }
 
+double FWowMovementInfo::GetSplineFlightFallDistance(double Now) const
+{
+    return SplineFallDistance(FMath::Max(0.0, Now - SplineFlightFallStartedAt));
+}
+
 float FWowMovementInfo::GetSplineSpeed() const
 {
     if (!bHasActiveSpline || SplineDuration == 0) return 0;

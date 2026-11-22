@@ -27,6 +27,43 @@ bool ReadMovementGuid(FPacketReader& Reader, uint64& Guid)
     Guid = Reader.ReadPackedGuid();
     return Guid != 0;
 }
+
+void ApplySplineFlight(FWowMovementInfo& Move, bool Enable)
+{
+    using namespace WowMovementFlags;
+    uint32& Flags = Move.MoveFlags;
+    if (Enable)
+    {
+        // StartFlight uses the existing permission. The separate player grant carries a counter.
+        if (!(Flags & CAN_FLY) || (Flags & PENDING_ROOT)) return;
+        Flags = (Flags & ~(FALLING | FALLING_FAR | SWIMMING | SPLINE_ELEVATION)) | FLYING;
+        Move.SplineFlightFallStartedAt = 0;
+        constexpr uint32 Forward = 1, Backward = 2, Left = 4, Right = 8;
+        if (Flags & PENDING_STOP)
+        {
+            Flags &= ~(Forward | Backward);
+            Move.bHasActiveSpline = false;
+        }
+        if (Flags & PENDING_STRAFE_STOP) Flags &= ~(Left | Right);
+        if (Flags & (PENDING_FORWARD | PENDING_BACKWARD))
+            Flags = (Flags & ~(Forward | Backward)) | ((Flags & PENDING_FORWARD) ? Forward : Backward);
+        if (!(Move.MoveFlags2 & WowMovementFlag2::NoStrafe) && (Flags & (PENDING_STRAFE_LEFT | PENDING_STRAFE_RIGHT)))
+            Flags = (Flags & ~(Left | Right)) | ((Flags & PENDING_STRAFE_LEFT) ? Left : Right);
+        Flags &= ~(PENDING_STOP | PENDING_STRAFE_STOP | PENDING_FORWARD | PENDING_BACKWARD | PENDING_STRAFE_LEFT | PENDING_STRAFE_RIGHT);
+        return;
+    }
+
+    Flags &= ~(PITCH_UP | PITCH_DOWN | ASCENDING | DESCENDING | FLYING);
+    Move.Pitch = 0;
+    const uint32 Spline = Move.bHasActiveSpline ? Move.SplineFlags : 0;
+    if ((Flags & (ON_TRANSPORT | ROOT | FALLING | SWIMMING | DISABLE_GRAVITY))
+        || (Move.MoveFlags2 & WowMovementFlag2::DisableGravity)
+        || (Spline & (WowSplineFlags::Falling | WowSplineFlags::Parabolic | WowSplineFlags::Flying))) return;
+    Flags = (Flags & ~SPLINE_ELEVATION) | FALLING;
+    Move.FallTime = 0;
+    Move.JumpZSpeed = 0;
+    Move.SplineFlightFallStartedAt = FPlatformTime::Seconds();
+}
 }
 
 TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowMovementInfo& Move,uint32 TimeMilliseconds,
@@ -233,7 +270,8 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
     const bool bWalkMode = Opcode == SMSG_SPLINE_MOVE_SET_WALK_MODE || Opcode == SMSG_SPLINE_MOVE_SET_RUN_MODE;
     const bool bSplineRoot = Opcode == SMSG_SPLINE_MOVE_ROOT || Opcode == SMSG_SPLINE_MOVE_UNROOT;
     const bool bGravity = Opcode == SMSG_SPLINE_MOVE_GRAVITY_ENABLE || Opcode == SMSG_SPLINE_MOVE_GRAVITY_DISABLE;
-    if (!ObserverOrder && !SplineOrder && !bRootOrder && !bLocalHeightOrder && !bObserverHeight && !bSwimMode && !bWalkMode && !bSplineRoot && !bGravity) return false;
+    const bool bSplineFlight = Opcode == SMSG_SPLINE_MOVE_SET_FLYING || Opcode == SMSG_SPLINE_MOVE_UNSET_FLYING;
+    if (!ObserverOrder && !SplineOrder && !bRootOrder && !bLocalHeightOrder && !bObserverHeight && !bSwimMode && !bWalkMode && !bSplineRoot && !bGravity && !bSplineFlight) return false;
 
     FPacketReader Reader(Data);
     uint64 Guid;
@@ -241,6 +279,18 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
     FWowEntity* Entity = EntityManager.Find(Guid);
     if (!Entity || !Entity->IsUnit()) return true;
 
+    if (bSplineFlight)
+    {
+        if (Reader.Remaining()) return true;
+        auto& Movement = Entity->Movement;
+        const uint32 Before = Movement.MoveFlags;
+        const bool Enabled = Opcode == SMSG_SPLINE_MOVE_SET_FLYING;
+        ApplySplineFlight(Movement, Enabled);
+        if (WowPacketAudit::Enabled())
+            UE_LOG(LogWowMovement, Log, TEXT("spline-flight guid=%016llX enabled=%d before=%08X flags=%08X"), Guid, Enabled, Before, Movement.MoveFlags);
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return true;
+    }
     if (bGravity)
     {
         if (Reader.Remaining()) return true;
@@ -255,6 +305,7 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
             {
                 Movement.MoveFlags &= ~(FALLING | FALLING_FAR);
                 Movement.FallTime=0;
+                Movement.SplineFlightFallStartedAt=0;
             }
         }
         if (WowPacketAudit::Enabled())
@@ -552,6 +603,7 @@ bool FWowPacketHandler::ParseMovementPayload(FPacketReader& R, FWowMovementInfo&
 {
     FWowMovementInfo Move=Out;
     Move.KnockbackReceivedAt=0;
+    Move.SplineFlightFallStartedAt=0;
     const auto ReadGuid=[&](uint64& Guid) {
         if(!R.CanRead(1)) return false; const uint8 Mask=R.ReadU8(); int32 Count=0;
         for(int32 I=0;I<8;++I) if(Mask&(1<<I)) ++Count; if(!R.CanRead(Count)) return false;

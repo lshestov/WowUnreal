@@ -64,6 +64,26 @@ int AttackPower(lua_State* L,bool Ranged)
     const uint16 Base=UnitField::BASE+(Ranged?0x0078:0x0075); const uint32 Mods=uint32(Field(L,Base+1));
     lua_pushinteger(L,Field(L,Base)); lua_pushinteger(L,int16(Mods&0xffff)); lua_pushinteger(L,int16(Mods>>16)); return 3;
 }
+
+double ResourceModifier(lua_State* L, bool bHealth)
+{
+    luaL_checkstring(L, 1);
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Unit = WowLuaApi::ResolveUnitToken(L);
+    if (!Context || !Context->EntityManager || !Context->ConnectionManager || !Unit || !Unit->IsUnit()) return 0.0;
+
+    const bool bPet = Unit->GetField(UnitField::PETNUMBER) != 0;
+    if (!bPet && Unit->Guid != Context->EntityManager->LocalPlayerGuid) return 0.0;
+    if (bPet)
+    {
+        const auto* Owner = Context->EntityManager->FindPlayer(Unit->GetField64(UnitField::CREATEDBY));
+        if (Owner && Owner->GetClassId() == 3) return 1.0;
+    }
+
+    const auto* Details = Context->ConnectionManager->PacketHandler.CreatureQueryDetails.Find(Unit->Entry);
+    if (!Details) return 0.0;
+    return bHealth ? Details->HealthModifier : Details->ManaModifier;
+}
 }
 void WowLuaApi::UpdateCharacterStats(lua_State* L)
 {
@@ -195,6 +215,8 @@ void WowLuaApi::RegisterUnitApi(lua_State* L)
         lua_pushnumber(S,Mana?P->GetFieldFloat(UnitField::BASE+0x0029)+.001f:0); return 2;
     });
     RegisterUnit(L,"GetExpertisePercent",[](lua_State* S)->int { lua_settop(S,0); lua_pushstring(S,"player"); lua_pushnumber(S,Field(S,PlayerField::BASE+0x036F)*.25); lua_pushnumber(S,Field(S,PlayerField::BASE+0x0370)*.25); return 2; });
+    RegisterUnit(L,"GetUnitHealthModifier",[](lua_State* S)->int { lua_pushnumber(S,ResourceModifier(S,true)); return 1; });
+    RegisterUnit(L,"GetUnitPowerModifier",[](lua_State* S)->int { lua_pushnumber(S,ResourceModifier(S,false)); return 1; });
     RegisterUnit(L,"GetUnitMaxHealthModifier",[](lua_State* S)->int {
         const auto* E=ResolveUnitToken(S); double Factor=1;
         if(E) for(const auto& Aura:E->Auras) if(Aura.bActive) if(const auto* Spell=FDbcStore::Get().Spells().GetById(Aura.SpellId))

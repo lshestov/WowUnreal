@@ -7,9 +7,12 @@
   "qaSpawnEntry": 823,
   "qaSpawnOffset": 8,
   "qaVerifySplineGravity": true,
+  "qaVerifySplineFlight": true,
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
+    {"name":"splineFlightSet","direction":"rx","opcode":"0422","minBytes":2,"maxBytes":9},
+    {"name":"splineFlightUnsetAfterDismount","direction":"rx","opcode":"0423","minBytes":2,"maxBytes":9,"minCount":2},
     {"name":"splineGravityDisabled","direction":"rx","opcode":"04D3","minBytes":2,"maxBytes":9},
     {"name":"splineGravityRestored","direction":"rx","opcode":"04D4","minBytes":2,"maxBytes":9}
   ],

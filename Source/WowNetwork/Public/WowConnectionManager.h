@@ -288,6 +288,7 @@ public:
     UFUNCTION(BlueprintCallable) void SendGossipHello(int64 NpcGuid);
     void SendGossipSelect(uint64 NpcGuid, uint32 MenuId, uint32 OptionId);
     void SendQuestQuery(uint64 NpcGuid, uint32 QuestId);
+    static TArray<uint8> BuildQuestQueryPacket(uint64 GiverGuid, uint32 QuestId);
     void SendItemQuestQuery(uint64 ItemGuid, uint32 QuestId);
     void SendQuestComplete(uint64 NpcGuid, uint32 QuestId);
     void SendQuestRequestReward(uint64 NpcGuid, uint32 QuestId);

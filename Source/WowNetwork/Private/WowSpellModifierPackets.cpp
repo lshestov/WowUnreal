@@ -23,7 +23,7 @@ void FWowPacketHandler::ReadSpellModifier(FPacketReader& R, TMap<uint16, int32>&
     else Values.Remove(Index);
 }
 
-double FWowPacketHandler::ApplySpellModifier(const FSpellDbcEntry& Spell, ESpellModifierOp Operation, double Value) const
+double FWowPacketHandler::ApplySpellModifier(const FSpellDbcEntry& Spell, ESpellModifierOp Operation, double Value, bool bApplyFlat) const
 {
     // Client class sets are the Wrath SpellFamilyName values. Death knights use 15.
     constexpr uint32 FamilyByClass[] = {0, 4, 10, 9, 8, 6, 15, 11, 3, 5, 0, 7};
@@ -38,7 +38,7 @@ double FWowPacketHandler::ApplySpellModifier(const FSpellDbcEntry& Spell, ESpell
     {
         if (!(Spell.SpellFamilyFlags[Group / 32] & (1u << (Group % 32)))) continue;
         const uint16 Index = Group * 32 + static_cast<uint8>(Operation);
-        Flat += FlatSpellModifiers.FindRef(Index);
+        if (bApplyFlat) Flat += FlatSpellModifiers.FindRef(Index);
         Percent += PercentSpellModifiers.FindRef(Index);
     }
     return (Value + Flat) * FMath::Max(int64(0), Percent) / 100.0;

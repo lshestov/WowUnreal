@@ -38,6 +38,9 @@ struct FSpellDbcEntry
     uint32 DurationIndex;
     uint32 PowerType;
     uint32 ManaCost;
+    int32 ManaCostPerLevel;
+    int32 ManaPerSecond;
+    int32 ManaPerSecondPerLevel;
     uint32 RangeIndex;
     float Speed;
     uint32 StackAmount;
@@ -98,6 +101,7 @@ public:
     bool Load(const FDbcParser& Parser);
     const FSpellDbcEntry* GetById(uint32 ID) const;
     struct FRange { float Min[2] = {}, Max[2] = {}; uint32 Flags = 0; };
+    struct FCastTiming { int32 BaseMs; int32 PerLevelMs; int32 MinimumMs; };
     struct FRuneCost { uint32 Blood = 0, Unholy = 0, Frost = 0; };
     bool LoadRanges(const FDbcParser& Parser);
     bool LoadRadii(const FDbcParser& Parser);
@@ -109,6 +113,7 @@ public:
     bool LoadDescriptionVariables(const FDbcParser& Parser);
     float Duration(uint32 Id) const { const auto* Value=Durations.Find(Id); return Value?*Value:0; }
     float CastTime(uint32 Id) const { const auto* Value=CastTimes.Find(Id); return Value?*Value:0; }
+    const FCastTiming* GetCastTiming(uint32 Id) const { return CastTimings.Find(Id); }
     FString Description(uint32 Id,int32 Level=1,bool Aura=false,const FSpellTextStats& Stats={}) const;
     const FRange* GetRange(uint32 ID) const { return Ranges.Find(ID); }
     const TArray<FSpellDbcEntry>& GetAll() const { return Entries; }
@@ -121,6 +126,7 @@ private:
     TMap<uint32, uint32> CategoryFlags;
     TMap<uint32,float> Radii;
     TMap<uint32,float> Durations,CastTimes;
+    TMap<uint32,FCastTiming> CastTimings;
     TMap<uint32, FRuneCost> RuneCosts;
     TMap<uint32,TMap<FString,FString>> DescriptionVariables;
 };

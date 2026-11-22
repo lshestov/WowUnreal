@@ -46,6 +46,7 @@ void WowLuaApi::RegisterAll(lua_State* L)
     RegisterGroupApi(L);
     RegisterLootApi(L);
     RegisterPanelApi(L);
+    RegisterPetStableApi(L);
     RegisterGuildApi(L);
     RegisterSocialApi(L);
     RegisterWhoApi(L);

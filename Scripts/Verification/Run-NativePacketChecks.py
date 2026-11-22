@@ -33,9 +33,15 @@ COLLISION_HEIGHT = re.compile(r'LogWowPlayerChar: Server collision height (\d+\.
 COMPOUND_CHILD = re.compile(r'LogWowPacketAuditMovement: movement direction=rx opcode=0x051E child=(0x[0-9A-F]{4})\s*$')
 WORLD_STATE_AUDIT = re.compile(r'LogWowPacketAuditWorldState: ([a-z-]+) (.+)$')
 SPLINE_FLAG = re.compile(r'LogWowMovement: spline-(swim|gravity) guid=([0-9A-F]{16}) enabled=([01]) flags=([0-9A-F]{8})\s*$')
+SPLINE_FLIGHT = re.compile(r'LogWowMovement: spline-flight guid=([0-9A-F]{16}) enabled=([01]) '
+                           r'before=([0-9A-F]{8}) flags=([0-9A-F]{8})\s*$')
 CREATE_SPLINE = re.compile(r'LogWowObjectUpdate: create-spline entry=(\d+) elapsed=(\d+) duration=(\d+) mode=(linear|catmull-rom) points=(\d+)\s*$')
 LOOT_ASSIGNMENTS = re.compile(r'LogWowLootAssignments: loot-owners unit=([0-9A-F]{16}) master=([0-9A-F]{16}) looter=([0-9A-F]{16})\s*$')
 DIRECT_SPELL_KIT = re.compile(r'LogTemp: Direct spell kit=(\d+) phase=([a-z-]+) animation=(-?\d+) played=([01]) components=(\d+)\s*$')
+MOUNT_ATTACHED = re.compile(r'LogWowMountPresentation: mount-attached display=(\d+) local=([01]) attachment=(\d+) pose=(\d+) seat-z=(-?\d+\.\d+)\s*$')
+MOUNT_REMOVED = re.compile(r'LogWowMountPresentation: mount-removed display=(\d+) rider-restored=([01])\s*$')
+MOUNT_FLIGHT = re.compile(r'LogWowMountPresentation: mount-flight display=(\d+) animation=(\d+)\s*$')
+GAMEOBJECT_DESPAWN = re.compile(r'LogWowGameObjectVisuals: gameobject-despawn entry=(\d+) animation=(\d+) duration-ms=(\d+)\s*$')
 KNOCKBACK = re.compile(r'LogWowMovement: knockback mover=([0-9A-F]{16}) counter=(\d+) cos=(-?\d+\.\d+) sin=(-?\d+\.\d+) '
                        r'xy=(-?\d+\.\d+) z=(-?\d+\.\d+) flags=([0-9A-F]{8})\s*$')
 OBSERVER_KNOCKBACK = re.compile(r'LogWowMovement: knockback-observer mover=([0-9A-F]{16}) xy=(-?\d+\.\d+) z=(-?\d+\.\d+)\s*$')
@@ -265,6 +271,44 @@ def check_create_spline(log_file, entry):
     return rows, {'decodedCreatureCreateSplineInProgress': any(0 < row['elapsedMs'] < row['durationMs'] and row['points'] for row in rows)}
 
 
+def check_spline_flight(log_file):
+    rows, actors, progress, correct_flags = [], {}, {}, True
+    forced_flight_acks = set()
+    expected = (('flight', True), ('gravity', False), ('flight', False), ('gravity', True))
+    can_fly, pending_root, flying = 0x01000000, 0x00100000, 0x02000000
+    flight_motion_flags = flying | 0x00400000 | 0x00800000 | 0x00000040 | 0x00000080
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if match := SPLINE_FLIGHT.search(line):
+                guid, enabled, before, flags = match.groups()
+                enabled, before, flags = enabled == '1', int(before, 16), int(flags, 16)
+                kind = 'flight'
+                if enabled:
+                    may_fly = (before & can_fly) and not (before & pending_root)
+                    correct_flags &= bool(flags & flying) == bool(may_fly or (before & flying))
+                else:
+                    correct_flags &= (flags & flight_motion_flags) == 0
+            elif (match := SPLINE_FLAG.search(line)) and match[1] == 'gravity':
+                kind, guid, enabled, flags = match.groups()
+                enabled, before, flags = enabled == '1', None, int(flags, 16)
+            else:
+                if (match := FLIGHT_AUDIT.search(line)) and match[1] == 'tx' and match[2] == '0x0345':
+                    forced_flight_acks.add(int(match[3]))
+                continue
+            actor = actors.setdefault(guid, len(actors) + 1)
+            row = {'actor': actor, 'order': kind, 'enabled': enabled, 'flags': f'0x{flags:08X}'}
+            if before is not None:
+                row['previousFlags'] = f'0x{before:08X}'
+            rows.append(row)
+            index = progress.get(actor, 0)
+            if index < len(expected) and (kind, enabled) == expected[index]:
+                progress[actor] = index + 1
+    companions = {int(guid, 16) for guid, actor in actors.items() if progress.get(actor, 0) == len(expected)}
+    return rows, {'matchedFlightAndGravityOrdersForSameCompanion': bool(companions),
+                  'splineFlightFlagsFollowOriginalPermission': bool(rows) and correct_flags,
+                  'noForcedFlightAcknowledgementForCompanion': bool(companions) and not (companions & forced_flight_acks)}
+
+
 def check_loot_assignments(log_file, fixture):
     actors, rows = {}, []
     names = {0: 'none', fixture['guid']: 'primary', fixture['secondary']['guid']: 'peer'}
@@ -287,6 +331,25 @@ def check_direct_spell_kits(log_file, expected):
                 rows.append({'kit': int(match[1]), 'phase': match[2], 'animation': int(match[3]),
                              'played': match[4] == '1', 'components': int(match[5])})
     return rows, {'playedOriginalTrainingVisualKits': all(kit in rows for kit in expected)}
+
+
+def check_mount_presentation(log_file, display):
+    rows, attached, flew, restored = [], False, False, False
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if (record := MOUNT_ATTACHED.search(line)) and int(record[1]) == display and record[2] == '1':
+                attachment, pose = int(record[3]), int(record[4])
+                rows.append({'display': display, 'attachment': attachment, 'riderPose': pose, 'seatZ': float(record[5])})
+                attached |= attachment == 0 and pose == 91
+            elif (record := MOUNT_FLIGHT.search(line)) and int(record[1]) == display:
+                clip = int(record[2])
+                rows.append({'display': display, 'flightAnimation': clip})
+                flew |= attached and clip == 41
+            elif (record := MOUNT_REMOVED.search(line)) and int(record[1]) == display:
+                restored |= flew and record[2] == '1'
+                rows.append({'display': display, 'riderRestored': record[2] == '1'})
+    return rows, {'renderedGryphonAndRiderSeat': attached, 'playedOriginalGryphonFlightClip': flew,
+                  'reattachedRiderAfterServerDismount': restored}
 
 
 def check_knockback(log_file, own_guid):
@@ -315,6 +378,15 @@ def check_knockback(log_file, own_guid):
         'matchedActualKnockbackAck': bool(impulse),
         'observerDecodedSameKnockback': bool(impulse and any(all(row[k] == impulse[k] for k in row) for row in observed)),
     }
+
+
+def check_gameobject_despawn(log_file, expected):
+    rows = []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if record := GAMEOBJECT_DESPAWN.search(line):
+                rows.append(dict(zip(('entry', 'animation', 'durationMs'), map(int, record.groups()))))
+    return rows, {'playedOriginalGameObjectDespawnAnimation': expected in rows}
 
 
 def check_client_control(log_file, own_guid):
@@ -617,7 +689,8 @@ def main():
         if selection:
             preview = report.get('preview', {}) if report else {}
             checks['renderedPetFromOwnedRealmCharacter'] = (preview.get('class') == fixture['class']
-                                                           and preview.get('petDisplayId', 0) > 0 and preview.get('petLevel', 0) > 0)
+                and preview.get('petDisplayId', 0) > 0 and preview.get('petLevel', 0) > 0
+                and all(preview.get(field) == value for field, value in scenario.get('qaExpectedRosterPet', {}).items()))
             peer.write_json(run / 'character-selection-pet.json', preview)
         if expected := scenario.get('qaRelogVerifyWorldState' if sessions and 'qaRelogVerifyWorldState' in scenario else 'qaVerifyWorldState'):
             fields, field_checks = check_world_state(log_file, fixture['guid'], expected)
@@ -631,6 +704,10 @@ def main():
             fields, transitioned, flags_valid = check_spline_flag(log_file, 'gravity', 0x00000400, False)
             checks.update(decodedSplineGravityDisabledAndRestored=transitioned, splineGravityFlagMatchesState=flags_valid)
             peer.write_json(run / 'spline-gravity-fields.json', fields)
+        if scenario.get('qaVerifySplineFlight'):
+            fields, field_checks = check_spline_flight(log_file)
+            checks.update(field_checks)
+            peer.write_json(run / 'spline-flight-fields.json', fields)
         if entry := scenario.get('qaVerifyCreateSplineEntry'):
             fields, field_checks = check_create_spline(log_file, entry)
             checks.update(field_checks)
@@ -643,10 +720,18 @@ def main():
             fields, field_checks = check_direct_spell_kits(log_file, kits)
             checks.update(field_checks)
             peer.write_json(run / 'direct-spell-kits-fields.json', fields)
+        if display := scenario.get('qaVerifyMountPresentation'):
+            fields, field_checks = check_mount_presentation(log_file, display)
+            checks.update(field_checks)
+            peer.write_json(run / 'mount-presentation-fields.json', fields)
         if scenario.get('qaVerifyKnockback'):
             fields, field_checks = check_knockback(log_file, fixture['guid'])
             checks.update(field_checks)
             peer.write_json(run / 'knockback-fields.json', fields)
+        if expected_despawn := scenario.get('qaVerifyGameObjectDespawn'):
+            fields, field_checks = check_gameobject_despawn(log_file, expected_despawn)
+            checks.update(field_checks)
+            peer.write_json(run / 'gameobject-despawn-fields.json', fields)
         if scenario.get('qaVerifyClientControl'):
             fields, field_checks = check_client_control(log_file, fixture['guid'])
             checks.update(field_checks)

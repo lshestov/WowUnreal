@@ -137,6 +137,7 @@ namespace UnitField
     inline constexpr uint16 FLAGS                = BASE + 0x0035;
     inline constexpr uint16 FLAGS_2              = BASE + 0x0036;
     inline constexpr uint16 NPC_FLAGS            = BASE + 0x004C;
+    inline constexpr uint16 RANGED_ATTACK_TIME   = BASE + 0x003A;
     inline constexpr uint16 BOUNDINGRADIUS       = BASE + 0x003B;
     inline constexpr uint16 COMBATREACH          = BASE + 0x003C;
     inline constexpr uint16 DISPLAYID            = BASE + 0x003D;
@@ -144,6 +145,8 @@ namespace UnitField
     inline constexpr uint16 MOUNTDISPLAYID       = BASE + 0x003F;
     inline constexpr uint16 BYTES_1              = BASE + 0x0044; // byte0=StandState, byte1=PetTalents, byte2=StandFlags, byte3=AnimTier
     inline constexpr uint16 PETNUMBER            = BASE + 0x0045;
+    inline constexpr uint16 PET_EXPERIENCE       = BASE + 0x0047;
+    inline constexpr uint16 PET_NEXT_LEVEL_XP    = BASE + 0x0048;
     inline constexpr uint16 DYNAMIC_FLAGS        = BASE + 0x0049;
     inline constexpr uint16 MOD_CAST_SPEED       = BASE + 0x004A;
     inline constexpr uint16 CREATED_BY_SPELL     = BASE + 0x004B;
@@ -158,12 +161,16 @@ namespace UnitField
 
     // Resistances (Physical/Armor, Holy, Fire, Nature, Frost, Shadow, Arcane)
     inline constexpr uint16 RESISTANCES          = BASE + 0x005D; // 7 values
+    inline constexpr uint16 BASE_MANA            = BASE + 0x0072;
+    inline constexpr uint16 BASE_HEALTH          = BASE + 0x0073;
 
     inline constexpr uint16 BYTES_2              = BASE + 0x0074; // byte0=SheathState, byte1=PvpFlags, byte2=PetFlags, byte3=ShapeshiftForm
 
     // Attack Power
     inline constexpr uint16 ATTACK_POWER         = BASE + 0x0075;
     inline constexpr uint16 RANGED_ATTACK_POWER  = BASE + 0x0078;
+    inline constexpr uint16 POWER_COST_MODIFIER  = BASE + 0x007D; // 7 school values
+    inline constexpr uint16 POWER_COST_MULTIPLIER = BASE + 0x0084; // 7 school values
     inline constexpr uint16 HOVERHEIGHT         = BASE + 0x008C;
 
     inline constexpr uint16 END = BASE + 0x008E;
@@ -182,6 +189,7 @@ namespace PlayerField
     inline constexpr uint16 FIELD_BYTES   = BASE + 0x0419;
     inline constexpr uint16 SELF_RES_SPELL = BASE + 0x041B;
     inline constexpr uint16 RUNE_REGEN_1   = BASE + 0x0485;
+    inline constexpr uint16 PET_SPELL_POWER = BASE + 0x0499;
     inline constexpr uint16 FARSIGHT       = BASE + 0x01DC;
     inline constexpr uint16 FIELD_BYTES2  = BASE + 0x0439; // Private player field; byte 3 holds aura vision.
     inline constexpr uint16 XP            = BASE + 0x01E6;

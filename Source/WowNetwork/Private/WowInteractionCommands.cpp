@@ -18,8 +18,16 @@ void UWowConnectionManager::SendGossipSelect(uint64 Guid, uint32 Menu, uint32 Op
 void UWowConnectionManager::SendQuestQuery(uint64 Guid, uint32 Quest)
 {
     if (GetState()!=EWowSessionState::WorldInGame) return;
-    TArray<uint8> Data; Append(Data,Guid); Append(Data,Quest); Data.Add(0);
-    SendRawPacket(WowOpcode::CMSG_QUESTGIVER_QUERY_QUEST,Data);
+    SendRawPacket(WowOpcode::CMSG_QUESTGIVER_QUERY_QUEST, BuildQuestQueryPacket(Guid, Quest));
+}
+
+TArray<uint8> UWowConnectionManager::BuildQuestQueryPacket(uint64 GiverGuid, uint32 QuestId)
+{
+    TArray<uint8> Data;
+    Append(Data, GiverGuid);
+    Append(Data, QuestId);
+    Data.Add(1); // Build 12340 CGPlayer_C::QueryQuest uses this byte for both NPCs and items.
+    return Data;
 }
 
 void UWowConnectionManager::SendItemQuestQuery(uint64 ItemGuid, uint32 QuestId)

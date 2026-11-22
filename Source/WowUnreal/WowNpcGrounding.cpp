@@ -17,13 +17,17 @@ void AWowGameplayController::UpdateEntityGrounding()
     {
         NpcGroundCursor %= Guids.Num();
         const uint64 Guid = Guids[NpcGroundCursor++];
-        const auto* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Guid);
+        auto* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Guid);
         AActor* Actor = SpawnedEntityActors.FindRef(Guid);
         if (!Entity || Entity->IsPlayer() || !IsValid(Actor) || DeadEntityGuids.Contains(Guid)) continue;
         // Liquid support, hover, swimming and airborne routes retain their server altitude.
         constexpr uint32 PreservedAltitude = WowMovementFlags::DISABLE_GRAVITY | WowMovementFlags::HOVER | WowMovementFlags::WATER_WALK |
             WowMovementFlags::FLYING | WowMovementFlags::SWIMMING | WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR;
-        if ((Entity->Movement.MoveFlags & PreservedAltitude)
+        auto& Movement = Entity->Movement;
+        const bool bLanding = Movement.SplineFlightFallStartedAt > 0 && !Movement.bHasActiveSpline
+            && (Movement.MoveFlags & WowMovementFlags::FALLING);
+        const uint32 Retain = bLanding ? PreservedAltitude & ~(WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR) : PreservedAltitude;
+        if ((Movement.MoveFlags & Retain)
             || (Entity->Movement.bHasActiveSpline && (Entity->Movement.SplineFlags & (0x00002000 | 0x00000800 | 0x00000200))))
         {
             if (NpcGroundOffsets.Remove(Guid))
@@ -57,8 +61,20 @@ void AWowGameplayController::UpdateEntityGrounding()
         const float FootOffset = NpcReferenceFeet.FindRef(Guid);
         const FVector ExpectedFeet(Actor->GetActorLocation().X, Actor->GetActorLocation().Y, Server.Z + FootOffset);
         FHitResult Floor;
-        if (!FWowWorldCollision::FindFloor(GetWorld(), ExpectedFeet, Actor, Floor, 75, 1000)) continue;
-        const double RootZ = Floor.ImpactPoint.Z + 2.0 - FootOffset;
+        const double FallDistance = bLanding ? Movement.GetSplineFlightFallDistance(Started) * FWowCoordinate::SCALE : 0;
+        const float SearchDepth = static_cast<float>(FMath::Clamp(FallDistance + 100.0, 1000.0, 50000.0));
+        if (!FWowWorldCollision::FindFloor(GetWorld(), ExpectedFeet, Actor, Floor, 75, SearchDepth)) continue;
+        double RootZ = Floor.ImpactPoint.Z + 2.0 - FootOffset;
+        if (bLanding)
+        {
+            const double AirborneZ = Server.Z - FallDistance;
+            if (AirborneZ > RootZ) RootZ = AirborneZ;
+            else
+            {
+                Movement.SplineFlightFallStartedAt = 0;
+                Movement.MoveFlags &= ~(WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR);
+            }
+        }
         NpcGroundOffsets.Add(Guid, RootZ - Server.Z);
         FVector Visual = Actor->GetActorLocation();
         Visual.Z = RootZ;

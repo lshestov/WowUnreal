@@ -28,6 +28,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_UPDATE_OBJECT,            &FWowPacketHandler::HandleUpdateObject);
     Handlers.Add(WowOpcode::SMSG_COMPRESSED_UPDATE_OBJECT, &FWowPacketHandler::HandleCompressedUpdateObject);
     Handlers.Add(WowOpcode::SMSG_DESTROY_OBJECT,           &FWowPacketHandler::HandleDestroyObject);
+    Handlers.Add(WowOpcode::SMSG_GAMEOBJECT_DESPAWN_ANIM,  &FWowPacketHandler::HandleGameObjectDespawnAnimation);
     Handlers.Add(WowOpcode::SMSG_MESSAGECHAT,              &FWowPacketHandler::HandleMessageChat);
     Handlers.Add(WowOpcode::SMSG_TUTORIAL_FLAGS,           &FWowPacketHandler::HandleTutorialFlags);
     Handlers.Add(WowOpcode::SMSG_FEATURE_SYSTEM_STATUS,    &FWowPacketHandler::HandleFeatureSystemStatus);
@@ -233,6 +234,8 @@ FWowPacketHandler::FWowPacketHandler()
 
     // ── Pet system handlers ─────────────────────────────────────────────────
     Handlers.Add(WowOpcode::SMSG_PET_SPELLS,              &FWowPacketHandler::HandlePetSpells);
+    Handlers.Add(WowOpcode::SMSG_PET_LEARNED_SPELL,       &FWowPacketHandler::HandlePetLearnedSpell);
+    Handlers.Add(WowOpcode::SMSG_PET_UNLEARNED_SPELL,     &FWowPacketHandler::HandlePetUnlearnedSpell);
 
     // ── Duel system handlers ────────────────────────────────────────────────
     Handlers.Add(WowOpcode::SMSG_DUEL_REQUESTED,          &FWowPacketHandler::HandleDuelRequested);
@@ -841,6 +844,7 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
     // Parse into a copy so a truncated update cannot destroy a valid route.
     FWowMovementInfo Move = Entity->Movement;
     Move.Position = Move.SplineStartPosition = FVector(X, Y, Z);
+    Move.SplineFlightFallStartedAt = 0;
     Move.SplineId = SplineId;
     Move.SplineMoveType = Type;
     Move.SplineElapsed = 0;

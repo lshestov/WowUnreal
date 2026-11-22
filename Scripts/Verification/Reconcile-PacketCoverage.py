@@ -66,6 +66,7 @@ ROUTE_CHECKS = {
     },
 }
 GAMEPLAY_CHECKS = {
+    "60-elwynn-death-release-and-reclaim.json": {"durabilityLossOnDeath", "ordinaryReleaseSpirit", "preResurrectOnRelease", "ordinaryCorpseReclaim"},
     "85-equipment-set-roundtrip.json": {
         "twoCreatesAndOneOverwrite", "twoNewSetAcknowledgements", "twoSetUses", "twoEquipAcknowledgements",
         "populatedRelogSetList", "reloadSetUse", "reloadSetUseResult", "removeSavedSet",
@@ -93,6 +94,18 @@ GAMEPLAY_CHECKS = {
     "102-melee-range-feedback.json": {"ordinaryAttackStart", "meleeOutOfRange"},
     "104-home-bind-and-direct-sound.json": {"changedAuthoritativeBindPoint", "oneBindNotice", "serverDirectSound", "usedRealHearthstone"},
     "105-corpse-loot-assignments.json": {"soloLootWithoutAssignedPlayer", "groupLootWithAssignedPlayer"},
+    "107-item-starting-quest.json": {"queriedQuestOnItem", "realQuestDetailsOpened", "acceptedQuestFromSameItem"},
+    "108-duel-knockback-packets.json": {"knockbackOrder", "knockbackAcknowledgement", "observerKnockbackRelay", "ordinaryLandingAfterKnockback"},
+    "109-fear-control-packets.json": {"relinquishAndRestoreControl", "acknowledgeInactiveMover", "restoreActiveMover", "movementResumesAfterFear"},
+    "110-kill-experience-packets.json": {"ordinaryKillExperience"},
+    "111-party-removal-feedback.json": {"realGroupLists", "kickedByPartyLeader"},
+    "112-flight-master-discovery-marker.json": {"askedThorTaxiStatusOnce", "firstUnknownThenKnown", "newFlightPathNotification", "knownNodeAnsweredOnNewSession"},
+    "113-arena-battlefield-feedback.json": {"realInstanceOwnership", "teammateJoined", "teammateLeft", "arenaUnitDestroyed"},
+    "114-quest-visible-spell-reward.json": {"realQuestRewardList", "nativeCompleteButton", "realQuestCompletionReceipt"},
+    "115-stealth-cooldown-and-self-combo.json": {"releaseHeldStealthCooldown", "ordinaryRogueComboPoints", "petComboForSelfMover"},
+    "116-potion-event-cooldown.json": {"drinkPotion", "releaseItemCooldown"},
+    "117-character-list-pet-preview.json": {"realCharacterListContainsWarlock"},
+    "118-creature-query-classification.json": {"realCreatureTemplatesReceived"},
 }
 FIELD_CHECKS = {
     "decodedGlobalMask": ("rx SMSG_ACCOUNT_DATA_TIMES",),
@@ -109,6 +122,12 @@ FIELD_CHECKS = {
     "decodedCreatureReaction": ("rx SMSG_AI_REACTION",),
     "decodedSplineSwimStartAndStop": ("rx SMSG_SPLINE_MOVE_START_SWIM", "rx SMSG_SPLINE_MOVE_STOP_SWIM"),
     "playedOriginalTrainingVisualKits": ("rx SMSG_PLAY_SPELL_VISUAL", "rx SMSG_PLAY_SPELL_IMPACT"),
+    "matchedActualKnockbackAck": ("rx SMSG_MOVE_KNOCK_BACK", "tx CMSG_MOVE_KNOCK_BACK_ACK"),
+    "observerDecodedSameKnockback": ("rx MSG_MOVE_KNOCK_BACK",),
+    "decodedOrdinarySoloKillExperience": ("rx SMSG_LOG_XPGAIN",),
+    "serverRelinquishedAndRestoredLocalControl": ("rx SMSG_CLIENT_CONTROL_UPDATE",),
+    "decodedPreResurrectForOwnedPlayer": ("rx SMSG_PRE_RESURRECT",),
+    "decodedDurabilityLoss": ("rx SMSG_DURABILITY_DAMAGE_DEATH",),
 }
 
 

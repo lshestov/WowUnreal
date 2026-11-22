@@ -718,6 +718,65 @@
       ],
       "reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:14880",
       "layout": "Full target GUID and u32 SpellVisualKit ID."
+    },
+    {
+      "name": "SMSG_GAMEOBJECT_DESPAWN_ANIM",
+      "direction": "rx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Object/Object.cpp:2198",
+      "layout": "Full u64 game-object GUID."
+    },
+    {
+      "name": "SMSG_PET_LEARNED_SPELL",
+      "direction": "rx",
+      "sizes": [
+        4
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/PetPackets.cpp:42",
+      "layout": "One u32 spell ID."
+    },
+    {
+      "name": "SMSG_PET_UNLEARNED_SPELL",
+      "direction": "rx",
+      "sizes": [
+        4
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/PetPackets.cpp:48",
+      "layout": "One u32 spell ID."
+    },
+    {
+      "name": "SMSG_SPLINE_MOVE_SET_FLYING",
+      "direction": "rx",
+      "sizes": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16307",
+      "layout": "Packed nonzero mover GUID."
+    },
+    {
+      "name": "SMSG_SPLINE_MOVE_UNSET_FLYING",
+      "direction": "rx",
+      "sizes": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16307",
+      "layout": "Packed nonzero mover GUID."
     }
   ]
 }

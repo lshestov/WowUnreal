@@ -104,6 +104,35 @@ bool FWowSurfaceMovementPacketTest::RunTest(const FString&)
     Handler.HandlePacket(0x04D4, RemoteSpline);
     TestEqual(TEXT("Enabling gravity restores terrain grounding for this mover"), Remote.Movement.MoveFlags, 0x00200010u);
 
+    using namespace WowMovementFlags;
+    auto& Flight = Remote.Movement;
+    Handler.HandlePacket(0x0422, RemoteSpline);
+    TestEqual(TEXT("An ordinary spline flight message cannot grant the missing flight permission"), Flight.MoveFlags, 0x00200010u);
+    Flight.MoveFlags = CAN_FLY | FALLING | SWIMMING | SPLINE_ELEVATION | PENDING_BACKWARD;
+    Flight.bHasActiveSpline = true;
+    Flight.SplineFlags = WowSplineFlags::Flying;
+    Handler.HandlePacket(0x0422, RemoteSpline);
+    TestEqual(TEXT("A permitted creature starts flight and resolves the queued backward action"), Flight.MoveFlags, CAN_FLY | FLYING | 2u);
+    TestTrue(TEXT("Starting flight preserves the existing route"), Flight.bHasActiveSpline);
+    Flight.MoveFlags |= ASCENDING | PITCH_UP;
+    Flight.Pitch = 0.6f;
+    Handler.HandlePacket(0x0423, RemoteSpline);
+    TestTrue(TEXT("Ending flight on an airborne spline resets pitch and defers height to the path"),
+        Flight.MoveFlags == (CAN_FLY | 2u) && Flight.Pitch == 0 && Flight.SplineFlightFallStartedAt == 0);
+    Flight.bHasActiveSpline = false;
+    Flight.MoveFlags |= PENDING_ROOT;
+    Handler.HandlePacket(0x0422, RemoteSpline);
+    TestFalse(TEXT("A pending root prevents takeoff"), (Flight.MoveFlags & FLYING) != 0);
+    Flight.MoveFlags = CAN_FLY | FLYING;
+    TArray<uint8> InvalidSplineFlight = RemoteSpline;
+    InvalidSplineFlight.Add(0);
+    Handler.HandlePacket(0x0423, InvalidSplineFlight);
+    TestEqual(TEXT("Only an exact packed GUID can change flight"), Flight.MoveFlags, CAN_FLY | FLYING);
+    Handler.HandlePacket(0x0423, RemoteSpline);
+    TestTrue(TEXT("Free flight ends in a gravity-driven descent while keeping the flight permission"),
+        Flight.MoveFlags == (CAN_FLY | FALLING) && Flight.SplineFlightFallStartedAt > 0 &&
+        FMath::IsNearlyEqual(Flight.GetSplineFlightFallDistance(Flight.SplineFlightFallStartedAt + 0.5), 2.411388, .001));
+
     FWowMovementInfo ObserverMove;
     ObserverMove.Position.Z = 14.5;
     ObserverMove.MoveFlags = 0x70000000u;

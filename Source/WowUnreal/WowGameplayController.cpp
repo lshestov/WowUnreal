@@ -1415,6 +1415,8 @@ void AWowGameplayController::Tick(float DeltaTime)
 void AWowGameplayController::PrepareCharacterSelect()
 {
     DialogEmoteQueues.Reset();
+    ClearMountedActors();
+    ClearRetiringGameObjectVisuals();
     ClearSpellImpacts();
     bIsAutoAttacking=false; AutoAttackTargetGuid=0; TargetGuid=0; bIsCasting=false;
     GetWorldTimerManager().ClearTimer(LocalPlayerModelRetry);
@@ -2241,6 +2243,8 @@ void AWowGameplayController::OnEntityDeath(uint64 Guid)
 void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 {
     DialogEmoteQueues.Remove(Guid);
+    ClearMountedActor(Guid);
+    AppliedGameObjectDespawnRevisions.Remove(Guid);
     if (ConnectionManager && ConnectionManager->PacketHandler.Trainer.Guid==Guid)
         ConnectionManager->PacketHandler.CloseTrainer();
 	RenderedCreatureDisplays.Remove(Guid);
@@ -2254,7 +2258,7 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 	if (ActorPtr && *ActorPtr)
 	{
 		ClearSpellImpacts(ActorPtr->Get());
-		(*ActorPtr)->Destroy();
+		if (!RetireGameObjectVisual(*ActorPtr->Get())) (*ActorPtr)->Destroy();
 		UE_LOG(LogWowGameplay, Log, TEXT("Destroyed entity model for GUID %llu"), Guid);
 	}
 	SpawnedEntityActors.Remove(Guid);
@@ -3419,6 +3423,7 @@ void AWowGameplayController::UpdatePlayerAnimations()
 			{
 				UpdateWorldHandEquipment(*Self, PlayerChar, true);
 				AnimController->SetCombatReadyAnimation(static_cast<EWowAnimId>(GetMeleeSequences(Handler,*Self).Ready));
+				if (UpdateMountedActor(*Self, *PlayerChar, *AnimController)) return;
 			}
             if (PlayerChar->IsAwaitingSpiritRelease())
             {
@@ -3476,7 +3481,8 @@ void AWowGameplayController::UpdateEntityAnimations()
 
 		// Get the entity data to determine animation state
 		const FWowEntity* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Guid);
-		if (!Entity) continue;
+		if (!Entity || !Entity->IsUnit()) continue;
+		if (UpdateMountedActor(*Entity, *Actor, *AnimController)) continue;
 
 		// Check server-authoritative stand state from UNIT_FIELD_BYTES_1
 		uint8 StandState = Entity->GetFieldByte(UnitField::BYTES_1, 0);

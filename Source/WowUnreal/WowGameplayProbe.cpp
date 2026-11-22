@@ -1153,24 +1153,34 @@ struct FWowGameplayProbe
         }
         else if (Op == TEXT("arena_leave_owned"))
         {
-            const auto RatedMatch = [](const FWowPacketHandler& Packets) -> const FWowPvpState::FQueue*
+            const auto ActiveMatch = [](const FWowPacketHandler& Packets) -> const FWowPvpState::FQueue*
             {
                 for (const auto& Queue : Packets.Pvp.Queues) if (Queue.Status == 3 && Queue.Arena == 2) return &Queue;
                 return nullptr;
             };
-            const auto* CurrentMatch = RatedMatch(Handler);
-            const FString Side = Step->GetStringField(TEXT("side"));
-            if (CurrentMatch && Handler.Pvp.Winner >= 0 && (Side == TEXT("opponent") || Side == TEXT("ally")))
+            const auto* CurrentMatch = ActiveMatch(Handler);
+            if (CurrentMatch)
             {
+                TSet<uint64> Participants{Handler.EntityManager.LocalPlayerGuid};
+                TArray<FWowUiTestPeer*> Allies, Opponents;
                 for (const auto& FixturePeer : Peers)
                 {
                     if (!FixturePeer || !FixturePeer->Ready()) continue;
                     const auto& PeerPackets = FixturePeer->Get()->PacketHandler;
-                    const auto* PeerMatch = RatedMatch(PeerPackets);
-                    if (!PeerMatch || PeerMatch->Instance != CurrentMatch->Instance || PeerPackets.CurrentMapId != Handler.CurrentMapId ||
-                        (PeerMatch->Team != CurrentMatch->Team) != (Side == TEXT("opponent"))) continue;
-                    Done = FixturePeer->Command(TEXT("arena_leave"), 0, 0);
-                    if (Done) break;
+                    const auto* PeerMatch = ActiveMatch(PeerPackets);
+                    // Arenas deliberately advertise client instance ID zero.
+                    // Reciprocal live player objects prove the same arena instance.
+                    if (!PeerMatch || PeerPackets.CurrentMapId != Handler.CurrentMapId ||
+                        !Handler.EntityManager.Find(FixturePeer->Guid()) ||
+                        !PeerPackets.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid)) continue;
+                    Participants.Add(FixturePeer->Guid());
+                    (PeerMatch->Team == CurrentMatch->Team ? Allies : Opponents).Add(FixturePeer.Get());
+                }
+                if (Participants.Num() == 4 && Allies.Num() == 1 && Opponents.Num() == 2)
+                {
+                    const bool OpponentAsked = Opponents[0]->Command(TEXT("arena_leave"), 0, 0);
+                    const bool AllyAsked = Allies[0]->Command(TEXT("arena_leave"), 0, 0);
+                    Done = OpponentAsked && AllyAsked;
                 }
             }
         }

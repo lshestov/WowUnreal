@@ -590,6 +590,33 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SkillLineAbility.dbc"),Parser)) SpellBookDbc.LoadAbilities(Parser);
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SkillRaceClassInfo.dbc"),Parser)) SpellBookDbc.LoadRaceClassInfo(Parser);
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\CreatureFamily.dbc"),Parser)) TalentTabDbc.LoadPetFamilies(Parser);
+    PetFoodNames.Reset();
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\ItemPetFood.dbc"), Parser) && Parser.GetFieldCount() == 18)
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+            for (uint32 Locale = 0; Locale < 16; ++Locale)
+            {
+                FString Name = Parser.GetString(Row, 1 + Locale);
+                if (Name.IsEmpty()) continue;
+                PetFoodNames.Add(Parser.GetUInt(Row, 0), MoveTemp(Name));
+                break;
+            }
+    StableSlotPrices.Reset();
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\StableSlotPrices.dbc"), Parser) && Parser.GetFieldCount() == 2)
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+            StableSlotPrices.Add(Parser.GetUInt(Row, 0), Parser.GetUInt(Row, 1));
+    PetPersonality.Reset();
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\PetPersonality.dbc"), Parser) && Parser.GetFieldCount() == 24)
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            if (Parser.GetUInt(Row, 0) != 1) continue; // CGUnit_C::GetPetPersonality selects the hunter pet row.
+            auto& Personality = PetPersonality.Emplace();
+            for (uint32 Index = 0; Index < 3; ++Index)
+            {
+                Personality.Threshold[Index] = Parser.GetUInt(Row, 18 + Index);
+                Personality.Damage[Index] = Parser.GetFloat(Row, 21 + Index);
+            }
+            break;
+        }
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\GlyphProperties.dbc"),Parser) && Parser.GetFieldCount()>=4)
     { GlyphProperties.Reset(); for(uint32 I=0;I<Parser.GetRecordCount();++I) GlyphProperties.Add(Parser.GetUInt(I,0),{Parser.GetUInt(I,1),Parser.GetUInt(I,2),Parser.GetUInt(I,3)}); }
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\GlyphSlot.dbc"),Parser) && Parser.GetFieldCount()>=3)

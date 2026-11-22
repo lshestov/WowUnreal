@@ -90,16 +90,20 @@ FWowSpellBookView* Book(FWowLuaContext* C)
     }
     return B;
 }
+bool UsesPetSpellbook(lua_State* L, int32 Index)
+{
+    return lua_type(L, Index + 1) == LUA_TSTRING && FCStringAnsi::Stricmp(lua_tostring(L, Index + 1), "pet") == 0;
+}
 uint32 Resolve(lua_State* L,int32 Index=1)
 {
     auto* C=WowLuaApi::GetContext(L);
-    if(lua_gettop(L)>Index && lua_isstring(L,Index+1) && FString(UTF8_TO_TCHAR(lua_tostring(L,Index+1)))==TEXT("pet"))
+    if(UsesPetSpellbook(L, Index))
     {
         const int32 Slot=luaL_checkinteger(L,Index)-1;
         const auto* Spells=C && C->ConnectionManager?&C->ConnectionManager->PacketHandler.PetActionBar.KnownSpells:nullptr;
         return Spells && Spells->IsValidIndex(Slot)?(*Spells)[Slot]:0;
     }
-    if(lua_gettop(L)>Index && lua_isstring(L,Index+1) && FString(UTF8_TO_TCHAR(lua_tostring(L,Index+1)))==TEXT("spell"))
+    if(lua_type(L,Index+1)==LUA_TSTRING && FCStringAnsi::Stricmp(lua_tostring(L,Index+1),"spell")==0)
     {
         const int32 Slot=luaL_checkinteger(L,Index)-1; auto* B=Book(C); return B && B->Spells.IsValidIndex(Slot)?B->Spells[Slot]:0;
     }
@@ -109,6 +113,151 @@ uint32 Resolve(lua_State* L,int32 Index=1)
         if(const auto* Spell=FDbcStore::Get().Spells().GetById(Id); Spell && Spell->SpellName.Equals(Name,ESearchCase::IgnoreCase)) Found=FMath::Max(Found,Id);
     return Found;
 }
+
+using EModifier = FWowPacketHandler::ESpellModifierOp;
+
+const FWowItemTemplate* EquippedItemTemplate(const FWowLuaContext* Context, const FWowPlayerEntity* Player, int32 Slot)
+{
+    if (!Context || !Context->ConnectionManager || !Context->EntityManager || !Player) return nullptr;
+    const auto* Item = Context->EntityManager->FindItem(Player->GetEquipmentItemGuid(Slot));
+    return Item ? Context->ConnectionManager->PacketHandler.ItemTemplates.Find(Item->Entry) : nullptr;
+}
+
+int32 SpellRankLevel(const FWowEntity* Caster, const FSpellDbcEntry& Spell)
+{
+    if (!Caster) return 0;
+    const int32 Level = FMath::Max(0, int32(Caster->GetField(UnitField::LEVEL)));
+    return Spell.MaxLevel ? FMath::Min(Level, int32(Spell.MaxLevel)) : Level;
+}
+
+int32 PowerBase(const FWowEntity& Caster, int32 Type)
+{
+    switch (Type)
+    {
+    case -2: return int32(Caster.GetField(UnitField::BASE_HEALTH));
+    case 0: return int32(Caster.GetField(UnitField::BASE_MANA));
+    case 1: case 6: return 1000;
+    case 2: case 3: return 100;
+    case 5: return 1;
+    default: return 0;
+    }
+}
+
+double SpellCost(const FSpellDbcEntry& Spell, const FWowEntity& Caster, const FWowPlayerEntity* Player,
+    const FWowLuaContext* Context, const FWowPacketHandler* Packets, int32 RankOffset)
+{
+    double Cost = int32(Spell.ManaCost) + double(Spell.ManaCostPerLevel) * RankOffset;
+    Cost += int64(Spell.ManaCostPercentage) * PowerBase(Caster, int32(Spell.PowerType)) / 100;
+    if (Player && Player->Guid == Caster.Guid && (Spell.AttributesEx4 & 0x400))
+    {
+        const auto* Weapon = EquippedItemTemplate(Context, Player, Spell.AttributesEx3 & 0x01000000 ? 16 : 15);
+        const uint32 Delay = Weapon && Weapon->Delay ? Weapon->Delay : 2000;
+        Cost += Delay / 100;
+    }
+    TOptional<int32> SchoolFlat;
+    TOptional<double> SchoolMultiplier;
+    for (uint16 School = 0; School < 7; ++School)
+    {
+        if (!(Spell.SchoolMask & (1u << School))) continue;
+        const int32 Flat = int32(Caster.GetField(UnitField::POWER_COST_MODIFIER + School));
+        const double Multiplier = Caster.GetFieldFloat(UnitField::POWER_COST_MULTIPLIER + School);
+        if (!SchoolFlat || Flat < *SchoolFlat) SchoolFlat = Flat;
+        if (FMath::IsFinite(Multiplier) && (!SchoolMultiplier || Multiplier < *SchoolMultiplier)) SchoolMultiplier = Multiplier;
+    }
+    Cost = FMath::RoundToDouble((Cost + SchoolFlat.Get(0)) * (1.0 + SchoolMultiplier.Get(0.0)));
+    if (Packets) Cost = Packets->ApplySpellModifier(Spell, EModifier::Cost, Cost);
+    return FMath::Max(0.0, Cost);
+}
+
+double SpellCastTimeMs(const FSpellDbcEntry& Spell, const FSpellDbc& Data, const FWowEntity* Caster,
+    const FWowPlayerEntity* Player, const FWowLuaContext* Context, const FWowPacketHandler* Packets, int32 RankOffset)
+{
+    if (Spell.Attributes & 0x40) return 0;
+    const auto* Timing = Data.GetCastTiming(Spell.CastingTimeIndex);
+    if (!Timing) return 0;
+    double Time = FMath::Max(double(Timing->MinimumMs), Timing->BaseMs + double(Timing->PerLevelMs) * RankOffset);
+    if (Packets) Time = Packets->ApplySpellModifier(Spell, EModifier::CastTime, Time);
+    if (Caster && Time > 0 && !(Spell.Attributes & 0x30) && !(Spell.AttributesEx3 & 0x20000000))
+    {
+        const float Speed = Caster->GetFieldFloat(UnitField::MOD_CAST_SPEED);
+        if (FMath::IsFinite(Speed) && Speed > 0) Time *= Speed;
+    }
+    if (Spell.Attributes & 2)
+    {
+        Time += 500;
+        if (Caster == Player && Player)
+            if (const auto* Weapon = EquippedItemTemplate(Context, Player, 17); Weapon && Weapon->Delay)
+                if (const uint32 Speed = Caster->GetField(UnitField::RANGED_ATTACK_TIME)) Time *= double(Speed) / Weapon->Delay;
+    }
+    return FMath::RoundToDouble(FMath::Max(0.0, Time));
+}
+
+bool UsesFriendlyRange(const FSpellDbcEntry& Spell)
+{
+    if (Spell.Targets & 0x100) return true;
+    if (Spell.Targets & 0x80) return false;
+    static constexpr uint32 Harmful[] = {2, 6, 15, 16, 24, 28, 53, 54, 93};
+    static constexpr uint32 Helpful[] = {3, 4, 5, 20, 21, 27, 29, 30, 31, 33, 34, 35, 45, 56, 57, 58, 59, 61, 62};
+    for (int32 Index = 0; Index < 3; ++Index)
+        for (const uint32 Target : {Spell.EffectImplicitTargetA[Index], Spell.EffectImplicitTargetB[Index]})
+            if (MakeArrayView(Harmful).Contains(Target)) return false;
+    for (int32 Index = 0; Index < 3; ++Index)
+        for (const uint32 Target : {Spell.EffectImplicitTargetA[Index], Spell.EffectImplicitTargetB[Index]})
+            if ((Target == 1 && Spell.EffectApplyAuraName[Index] != 4) || MakeArrayView(Helpful).Contains(Target)) return true;
+    return false;
+}
+
+int SpellInfo(lua_State* L)
+{
+    const auto& Dbc = FDbcStore::Get();
+    const auto* Spell = Dbc.Spells().GetById(Resolve(L));
+    if (!Spell) return 0;
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    const auto* Packets = Context && Context->ConnectionManager ? &Context->ConnectionManager->PacketHandler : nullptr;
+    const bool bPet = UsesPetSpellbook(L, 1);
+    const FWowEntity* Caster = Player;
+    if (bPet)
+    {
+        const uint64 Charm = Player ? Player->GetField64(UnitField::CHARM) : 0;
+        Caster = Player ? Context->EntityManager->FindUnit(Charm ? Charm : Player->GetField64(UnitField::SUMMON)) : nullptr;
+    }
+
+    lua_pushstring(L, TCHAR_TO_UTF8(*Spell->SpellName));
+    lua_pushstring(L, TCHAR_TO_UTF8(*Spell->Rank));
+    const FString Icon = WowLuaApi::SpellIconForUi(Context, Spell->ID);
+    if (Icon.IsEmpty() && ((Spell->Effect[0] == 78) || ((Spell->Attributes & 2) && (Spell->AttributesEx2 & 0x20)))) lua_pushnil(L);
+    else lua_pushstring(L, TCHAR_TO_UTF8(*Icon));
+    static constexpr int32 PowerDivisor[] = {1, 10, 1, 1, 1000, 1, 10};
+    const int32 Divisor = Spell->PowerType < UE_ARRAY_COUNT(PowerDivisor) ? PowerDivisor[Spell->PowerType] : 1;
+    const int32 RankOffset = SpellRankLevel(Caster, *Spell) - int32(Spell->BaseLevel);
+    double PerSecond = Caster ? Spell->ManaPerSecond + double(Spell->ManaPerSecondPerLevel) * RankOffset : 0.0;
+    if (PerSecond > 0 && Packets) PerSecond = Packets->ApplySpellModifier(*Spell, EModifier::Cost, PerSecond, false);
+    const int32 DisplayPerSecond = int32(FMath::Clamp(PerSecond / Divisor, 0.0, double(MAX_int32)));
+    const double Cost = Caster ? SpellCost(*Spell, *Caster, Player, Context, Packets, RankOffset) : double(MAX_uint32);
+    lua_pushnumber(L, DisplayPerSecond > 0 ? double(DisplayPerSecond) : FMath::FloorToDouble(Cost / Divisor));
+    lua_pushboolean(L, DisplayPerSecond > 0);
+    lua_pushinteger(L, int32(Spell->PowerType));
+    lua_pushnumber(L, SpellCastTimeMs(*Spell, Dbc.Spells(), Caster, Player, Context, Packets, RankOffset));
+    if (!Player || !Caster) return 7;
+
+    double Min = 0.0, Max = 0.0;
+    if (const auto* Range = Dbc.Spells().GetRange(Spell->RangeIndex); Range && !(Range->Flags & 1))
+    {
+        if (Spell->IsNextMeleeSwing()) Max = 100.0;
+        else
+        {
+            const int32 Side = UsesFriendlyRange(*Spell) ? 1 : 0;
+            Min = Range->Min[Side] + (Range->Flags & 2 ? 5.0 : 0.0);
+            Max = Range->Max[Side];
+            if (Packets) Max = Packets->ApplySpellModifier(*Spell, EModifier::Range, Max);
+        }
+    }
+    lua_pushnumber(L, Min);
+    lua_pushnumber(L, FMath::Max(0.0, Max));
+    return 9;
+}
+
 int SpellName(lua_State* L)
 {
     const auto* S=FDbcStore::Get().Spells().GetById(Resolve(L));
@@ -121,6 +270,27 @@ int SpellTexture(lua_State* L)
     if(Icon) lua_pushstring(L,TCHAR_TO_UTF8(*Icon->TexturePath)); else lua_pushnil(L); return 1;
 }
 }
+FString WowLuaApi::SpellIconForUi(FWowLuaContext* Context, uint32 SpellId)
+{
+    const auto& Dbc = FDbcStore::Get();
+    const auto* Spell = Dbc.Spells().GetById(SpellId);
+    if (!Spell) return {};
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    const bool bMelee = Spell->Effect[0] == 78;
+    const bool bRanged = (Spell->Attributes & 2) && (Spell->AttributesEx2 & 0x20);
+    if (bMelee || bRanged)
+    {
+        if (!Player) return {};
+        const bool bDisarmed = bRanged ? (Player->GetField(UnitField::FLAGS_2) & 0x400) != 0
+                                      : (Player->GetField(UnitField::FLAGS) & 0x00200000) != 0;
+        const auto* Weapon = bDisarmed ? nullptr : EquippedItemTemplate(Context, Player, bMelee ? 15 : 17);
+        if (Weapon && (!bRanged || Weapon->Subclass != 16)) return WowLuaApi::ItemIconForUi(Context, Weapon->Id);
+        return bMelee ? FString(TEXT("Interface\\Buttons\\Spell-Reset")) : FString();
+    }
+    const auto* Icon = Dbc.SpellIcons().GetById(Spell->SpellIconID);
+    return Icon ? Icon->TexturePath : FString();
+}
+
 int WowLuaApi::PushSpellCooldown(lua_State* L, uint32 SpellId, bool bIncludeShared)
 {
     const auto* C=GetContext(L);
@@ -169,6 +339,7 @@ int WowLuaApi::SetAuraTooltip(lua_State* L,const char* DefaultFilter)
 }
 void WowLuaApi::RegisterSpellApi(lua_State* L)
 {
+    RegisterSpell(L, "GetSpellInfo", SpellInfo);
     RegisterSpell(L,"GetNumCompanions",[](lua_State* S)->int { lua_pushinteger(S,Companions(S).Num()); return 1; });
     RegisterSpell(L,"GetCompanionInfo",[](lua_State* S)->int {
         const auto List=Companions(S); const int32 I=luaL_checkinteger(S,2)-1; if(!List.IsValidIndex(I)) { lua_pushnil(S); return 1; }

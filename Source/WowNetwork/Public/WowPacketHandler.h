@@ -86,6 +86,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnMailboxShown, uint64 /*MailboxGuid*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnTradeUpdated, const FWowTradeState& /*TradeState*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnDuelUpdated, const FWowDuelState& /*DuelState*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnPetBarUpdated, const FWowPetActionBarState& /*PetActionBar*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnPetSpellNotice, uint32 /*Spell*/, bool /*Learned*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnBankOpened, uint64 /*BankerGuid*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnQuestDialog, const FWowQuestDetails& /*QuestDetails*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnQuestRewardDialog, const FWowQuestDetails& /*QuestDetails*/);
@@ -671,6 +672,7 @@ public:
     FOnTradeClientError OnTradeClientError;
     FOnDuelUpdated OnDuelUpdated;
     FOnPetBarUpdated OnPetBarUpdated;
+    FOnPetSpellNotice OnPetSpellNotice;
     FOnBankOpened OnBankOpened;
     DECLARE_MULTICAST_DELEGATE_OneParam(FBankSlotResult,uint32);
     FBankSlotResult OnBankSlotResult;
@@ -772,7 +774,7 @@ public:
     const FCooldownInfo* GetActiveItemCooldown(uint32 ItemId) const;
     void ResetSpellCooldowns();
     enum class ESpellModifierOp : uint8 { Range = 5, CastTime = 10, Cooldown = 11, Cost = 14 };
-    double ApplySpellModifier(const FSpellDbcEntry& Spell, ESpellModifierOp Operation, double Value) const;
+    double ApplySpellModifier(const FSpellDbcEntry& Spell, ESpellModifierOp Operation, double Value, bool bApplyFlat = true) const;
     void ResetSpellModifiers();
     void TrackLocalSpellCooldownRequest(uint8 Counter, uint32 SpellId, uint64 ItemGuid = 0, uint32 ItemId = 0);
     FSimpleMulticastDelegate OnPetCooldownEvent;
@@ -916,6 +918,7 @@ private:
     void HandleUpdateObject(FPacketReader& R);
     void HandleCompressedUpdateObject(FPacketReader& R);
     void HandleDestroyObject(FPacketReader& R);
+    void HandleGameObjectDespawnAnimation(FPacketReader& R);
     void HandleMovement(FPacketReader& R);
     void HandleLocalKnockBack(FPacketReader& R);
     void HandleObserverKnockBack(FPacketReader& R);
@@ -1154,6 +1157,9 @@ private:
 
     // ── Pet system handlers ─────────────────────────────────────────────────
     void HandlePetSpells(FPacketReader& R);
+    void HandlePetLearnedSpell(FPacketReader& R);
+    void HandlePetUnlearnedSpell(FPacketReader& R);
+    void HandlePetSpellNotice(FPacketReader& R, bool bLearned);
 
     // ── Duel system handlers ────────────────────────────────────────────────
     void HandleDuelRequested(FPacketReader& R);

@@ -29,6 +29,8 @@
     {"op":"inspect_unit_overhead","entry":523,"marker":"","showName":true,"label":"thor-learned","timeout":15},
     {"op":"capture","name":"02-thor-flight-marker-cleared"},
     {"op":"interact"},
+    {"op":"wait_menu","timeout":12},
+    {"op":"dialog_button","text":"I need a ride.","label":"sentinel-hill-flight-map","click":true,"timeout":12},
     {"op":"lua_wait","condition":"TaxiFrame:IsVisible() and TaxiMerchant:GetText()=='Thor' and NumTaxiNodes()>0","timeout":15},
     {"op":"capture","name":"03-known-sentinel-hill-flight-map"}
   ],

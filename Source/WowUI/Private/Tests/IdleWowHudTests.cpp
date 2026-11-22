@@ -2928,6 +2928,8 @@ bool FHudMacroFlow::RunTest(const FString&)
     TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
     F.Context.ConnectionManager=Connection.Get(); F.Context.EntityManager=&Connection->PacketHandler.EntityManager;
     auto& H=Connection->PacketHandler; H.KnownSpells.Add(78); H.ActionButtons.SetNumZeroed(144);
+    H.EntityManager.LocalPlayerGuid = 1;
+    H.EntityManager.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
     Connection->OnMacroUse.BindLambda([&F](uint32 Id) { return FWowMacros::RunWireMacro(F.Lua.GetState(),Id); });
     TestTrue(TEXT("Account and character macros support editing, display indices and action pickup"),F.Lua.ExecuteString(TEXT(R"LUA(
         assert(GetNumMacros()==0 and select(2,GetNumMacros())==0)

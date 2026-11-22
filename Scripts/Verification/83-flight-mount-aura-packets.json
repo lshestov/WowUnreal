@@ -1,10 +1,11 @@
 {
-  "description": "Cancel a real flying-mount aura over Shattrath and verify the resulting live fall and ordinary jump.",
+  "description": "Ride the visible Golden Gryphon over Shattrath, cancel its real aura, and verify the unmounted fall and ordinary jump.",
   "qaClass": 8,
   "qaLevel": 80,
   "qaGm": true,
   "qaVerifyMovementOrders": "collision",
   "qaVerifyWorldState": {"cacheVersion":17,"learnedDanceMask":"0000000000000000","localDismount":true},
+  "qaVerifyMountPresentation": 17697,
   "qaPacketFrames": [
     {"name":"realmCacheVersion","direction":"rx","opcode":"04AB","minBytes":4,"maxBytes":4},
     {"name":"learnedDanceMask","direction":"rx","opcode":"0455","minBytes":8,"maxBytes":8},
@@ -19,6 +20,8 @@
     {"op":"wait_floor","timeout":60},
     {"op":"lua","code":"assert(not IsFlying()); print('QA_FLIGHT grant'); SendChatMessage('.aura 32235','SAY')"},
     {"op":"lua_wait","condition":"IsMounted() and UnitBuff('player', (GetSpellInfo(32235)))","timeout":15},
+    {"op":"wait_unit_animation","unit":"player","id":91,"timeout":8},
+    {"op":"capture","name":"00-gryphon-mounted-ground"},
     {"op":"input_key","name":"SpaceBar","event":"press"},
     {"op":"wait","seconds":0.85},
     {"op":"input_key","name":"SpaceBar","event":"release"},

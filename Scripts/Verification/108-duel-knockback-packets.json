@@ -3,8 +3,7 @@
   "qaClass": 8,
   "qaLevel": 60,
   "qaGm": false,
-  "qaSpawnEntry": 823,
-  "qaSpawnOffset": 8,
+  "qaPosition": {"map":0,"x":-9385.36,"y":52.5792,"z":59.7772,"facing":3.15888},
   "qaSpells": [7266],
   "qaPeer": true,
   "peerClass": 8,
@@ -12,13 +11,15 @@
   "peerOffset": 4,
   "peerSpells": [11113],
   "qaVerifyKnockback": true,
+  "qaVerifyGameObjectDespawn": {"entry":21680,"animation":157,"durationMs":2000},
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
     {"name":"knockbackOrder","direction":"rx","opcode":"00EF","minBytes":21},
     {"name":"knockbackAcknowledgement","direction":"tx","opcode":"00F0","minBytes":35},
     {"name":"observerKnockbackRelay","direction":"rx","opcode":"00F1","minBytes":32},
-    {"name":"ordinaryLandingAfterKnockback","direction":"tx","opcode":"00C9","minBytes":30}
+    {"name":"ordinaryLandingAfterKnockback","direction":"tx","opcode":"00C9","minBytes":30},
+    {"name":"realDuelFlagDespawnAnimation","direction":"rx","opcode":"0215","minBytes":8,"maxBytes":8}
   ],
   "steps": [
     {"op":"wait_world","timeout":145},
@@ -37,6 +38,11 @@
     {"op":"wait_floor","timeout":8},
     {"op":"peer_wait_for_primary_displacement","minimumYards":1.5,"label":"knockbackVisibleToObserver","timeout":8},
     {"op":"capture","name":"02-landed-after-blast-wave"},
+    {"op":"frame_camera_target","distance":650},
+    {"op":"peer_command","action":"duel_forfeit","timeout":8},
+    {"op":"lua_wait","condition":"UnitExists('focus') and not UnitCanAttack('player','focus')","timeout":5},
+    {"op":"wait","seconds":0.25},
+    {"op":"capture","name":"03-duel-flag-despawn-sequence"},
     {"op":"peer_cleanup","timeout":75}
   ]
 }
