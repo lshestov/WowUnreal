@@ -68,6 +68,7 @@ struct FWowLuaContext
     TSharedPtr<FWowPendingEquipConfirmation> PendingEquip;
     TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
+    bool bQuestRewardDialogActive = false;
     TOptional<bool> LastThreatWarningEnabled;
     uint64 TutorialsShown = 0;
     TFunction<uint32()> ResolveDungeonFloor;
@@ -180,6 +181,8 @@ namespace WowLuaApi
     int SetLfgRewardTooltip(lua_State* L);
     int SetLfgCompletionRewardTooltip(lua_State* L);
     void UpdatePvpState(lua_State* L);
+    void NotifyArenaUnitDestroyed(lua_State* L, uint64 Guid);
+    uint64 ArenaPetGuid(const FWowEntity* Owner);
     void UpdateTabardState(lua_State* L);
     int TabardModelMethod(lua_State* L,int32 Method);
     int SetLootItemTooltip(lua_State* L);

@@ -40,6 +40,7 @@
 #include "Formats/BlpParser.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/OutputDeviceRedirector.h"
 #include "UnrealClient.h"
@@ -105,7 +106,9 @@ void AWowLoginController::StartLoginFlow()
     FParse::Value(FCommandLine::Get(), TEXT("-worldscreenshot="), WorldScreenshotPath);
     FParse::Value(FCommandLine::Get(), TEXT("-worldscreenshotdelay="), WorldScreenshotDelaySeconds);
     WorldScreenshotDelaySeconds = FMath::Clamp(WorldScreenshotDelaySeconds, 0.0f, 60.0f);
-    bQuitAfterWorldScreenshot = FParse::Param(FCommandLine::Get(), TEXT("quitafterworldscreenshot"));
+    FParse::Value(FCommandLine::Get(), TEXT("qacharacterpetcapture="), PetPreviewCaptureDirectory);
+    bQuitAfterWorldScreenshot = FParse::Param(FCommandLine::Get(), TEXT("quitafterworldscreenshot"))
+        || !PetPreviewCaptureDirectory.IsEmpty();
     if (!WorldScreenshotPath.IsEmpty())
     {
         if (FPaths::IsRelative(WorldScreenshotPath))
@@ -279,6 +282,25 @@ void AWowLoginController::OnCharacterList(const TArray<FWowCharacterInfo>& Chara
             return;
         }
         bAutoLoginActive = false; // One automatic entry per launch, including list refreshes.
+        if (!PetPreviewCaptureDirectory.IsEmpty())
+        {
+            const auto& Character = Characters[Index];
+            const auto Realms = ConnectionManager->GetCachedRealms();
+            const bool bOwnedFixture = ConnectionManager->GetAccountName().StartsWith(TEXT("QA_UI_"))
+                && AutoLoginOptions.CharacterName == Character.Name && Character.Name.StartsWith(TEXT("Uiq"))
+                && (Character.Class == 3 || Character.Class == 9)
+                && Realms.Num() == 1 && Realms[0].Address == TEXT("127.0.0.1") && Realms[0].Port == 8085;
+            if (!bOwnedFixture || FPaths::GetCleanFilename(PetPreviewCaptureDirectory) != TEXT("captures")
+                || !IFileManager::Get().DirectoryExists(*PetPreviewCaptureDirectory))
+            {
+                StopAutoLogin(TEXT("Pet preview requires an owned local QA character and capture directory."));
+                return;
+            }
+            HighlightedCharacterGuid = Character.Guid;
+            PetPreviewCaptureStartedAt = FPlatformTime::Seconds();
+            ShowCharacterSelectScreen(Characters);
+            return;
+        }
         UE_LOG(LogWowLogin, Log, TEXT("Autologin: entering world with '%s' (GUID %lld)"),
             *Characters[Index].Name, Characters[Index].Guid);
         HandleCharacterSelected(Characters[Index].Guid);
@@ -605,8 +627,49 @@ void AWowLoginController::Tick(float DeltaTime)
     {
         TryFinalizeGroundSnap();
     }
-    UpdateWorldCapture();
+    if (PetPreviewCaptureStartedAt == 0.0) UpdateWorldCapture();
+    else UpdatePetPreviewCapture();
     TickCreationProbe();
+}
+
+void AWowLoginController::UpdatePetPreviewCapture()
+{
+    const double Now = FPlatformTime::Seconds();
+    if (Now - PetPreviewCaptureStartedAt > 35.0)
+    {
+        StopAutoLogin(TEXT("The realm character and pet did not finish rendering in the selection preview."));
+        return;
+    }
+    if (!CharacterPreview || !CharacterPreview->IsReady()) return;
+    const AActor* Pet = CharacterPreview->GetPetActor();
+    const auto* Mesh = IsValid(Pet) ? Pet->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+    if (!Mesh || !Mesh->GetSkeletalMeshAsset()) return;
+
+    const auto& Character = CharacterPreview->GetShownCharacter();
+    if (Character.Guid != HighlightedCharacterGuid || Character.PetDisplayId <= 0 || Character.PetLevel <= 0) return;
+    if (PetPreviewReadyAt == 0.0) PetPreviewReadyAt = Now;
+    if (Now - PetPreviewReadyAt < 1.0) return;
+
+    const FString Screenshot = PetPreviewCaptureDirectory / TEXT("01-warlock-pet-character-selection.png");
+    if (!bPetPreviewCaptureRequested)
+    {
+        bPetPreviewCaptureRequested = true;
+        FScreenshotRequest::RequestScreenshot(Screenshot, true, false);
+        return;
+    }
+    if (IFileManager::Get().FileSize(*Screenshot) <= 0) return;
+
+    const FString Report = FString::Printf(TEXT("{\"passed\":true,\"steps\":[{\"op\":\"capture_character_selection_pet\"}],")
+        TEXT("\"preview\":{\"petDisplayId\":%d,\"petLevel\":%d,\"petFamily\":%d,\"class\":%d}}"),
+        Character.PetDisplayId, Character.PetLevel, Character.PetFamily, int32(Character.Class));
+    if (!FFileHelper::SaveStringToFile(Report, *(PetPreviewCaptureDirectory / TEXT("probe.json"))))
+    {
+        StopAutoLogin(TEXT("Could not save the character-selection pet proof."));
+        return;
+    }
+    UE_LOG(LogWowLogin, Log, TEXT("Character selection: rendered pet display=%d level=%d family=%d"),
+        Character.PetDisplayId, Character.PetLevel, Character.PetFamily);
+    FPlatformMisc::RequestExitWithStatus(false, 0);
 }
 
 void AWowLoginController::StopAutoLogin(const FString& Message)

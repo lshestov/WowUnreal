@@ -136,7 +136,16 @@ void UWowGameUI::PrepareQuestDialog(uint64 Guid, const FWowQuestDetails* Details
     auto* UI = GameInstance ? GameInstance->GetSubsystem<UWowUIManager>() : nullptr;
     if (!UI || !UI->GetFrameManager() || !QuestDialog) return;
     const auto* Entity = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.Find(Guid) : nullptr;
-    const FString Name = Entity ? ConnectionManager->PacketHandler.CreatureNameCache.FindRef(Entity->Entry) : FString();
+    FString Name;
+    if (Entity)
+    {
+        const auto& Packets = ConnectionManager->PacketHandler;
+        if (Packets.EntityManager.FindItem(Guid))
+        {
+            if (const auto* Item = Packets.ItemTemplates.Find(Entity->Entry)) Name = Item->Name;
+        }
+        else Name = Packets.CreatureNameCache.FindRef(Entity->Entry);
+    }
     QuestDialog->SetPresentation(*UI->GetFrameManager(),Name,Entity && Entity->IsUnit() ? Guid : 0);
     if (Details) QuestDialog->PrepareItems(*UI, ConnectionManager, *Details);
 }

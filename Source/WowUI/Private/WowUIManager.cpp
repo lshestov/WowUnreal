@@ -13,6 +13,7 @@
 #include "WowAddonLoader.h"
 #include "LuaApi/LuaApiRegistry.h"
 #include "Mpq/MpqManager.h"
+#include "Formats/Dbc/DbcStore.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "WowEntity.h"
@@ -154,6 +155,7 @@ void UWowUIManager::Deinitialize()
 	if (ConnectionManager)
 	{
         ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnArenaUnitDestroyed.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
@@ -617,6 +619,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         WowLuaApi::UpdateInspectState(LuaVM->GetState());
         WowLuaApi::UpdateTabardState(LuaVM->GetState());
         WowLuaApi::UpdatePvpState(LuaVM->GetState());
+        DispatchInstanceResetNotices();
         WowLuaApi::UpdateLfgState(LuaVM->GetState());
         WowLuaApi::UpdateAchievementState(LuaVM->GetState());
         WowLuaApi::UpdateUnitReactions(LuaVM->GetState());
@@ -774,6 +777,7 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 {
 	if (ConnectionManager && ConnectionManager != InConnectionManager)
 	{
+        ConnectionManager->PacketHandler.OnArenaUnitDestroyed.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
@@ -802,6 +806,8 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
         ConnectionManager->PacketHandler.OnInventoryFailure.AddUObject(this, &UWowUIManager::OnInventoryFailure);
         ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRunePowerChanged.AddUObject(this, &UWowUIManager::OnRunePowerChanged);
+        ConnectionManager->PacketHandler.OnArenaUnitDestroyed.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnArenaUnitDestroyed.AddUObject(this, &UWowUIManager::OnArenaUnitDestroyed);
         ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRuneTypeChanged.AddUObject(this, &UWowUIManager::OnRuneTypeChanged);
 
@@ -877,7 +883,36 @@ void UWowUIManager::OnRunePowerChanged(int32 Slot, bool Ready)
         lua_pushinteger(L,Slot); lua_pushboolean(L,Ready); return 2;
     });
     EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN"));
+    EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_USABLE"));
+    EventSystem->FireEvent(TEXT("SPELL_UPDATE_USABLE"));
 #endif
+}
+
+void UWowUIManager::OnArenaUnitDestroyed(uint64 Guid)
+{
+    if (!bUILoaded || !LuaVM || !LuaVM->GetState()) return;
+    LuaVM->BeginCallback();
+    WowLuaApi::NotifyArenaUnitDestroyed(LuaVM->GetState(), Guid);
+}
+
+void UWowUIManager::DispatchInstanceResetNotices()
+{
+    if (!ConnectionManager || !EventSystem) return;
+    auto Notices = MoveTemp(ConnectionManager->PacketHandler.InstanceResetNotices);
+    ConnectionManager->PacketHandler.InstanceResetNotices.Reset();
+    for (const auto& Notice : Notices)
+    {
+        static const TCHAR* Keys[] = {TEXT("INSTANCE_RESET_SUCCESS"), TEXT("INSTANCE_RESET_FAILED"),
+            TEXT("INSTANCE_RESET_FAILED_OFFLINE"), TEXT("INSTANCE_RESET_FAILED_ZONING")};
+        const TCHAR* Key = Keys[Notice.Reason + 1];
+        FString Message = EventSystem->ResolveText(Key);
+        if (Message == Key) continue;
+        const auto* Map = FDbcStore::Get().Maps().GetById(Notice.Map);
+        const FString Name = Map ? Map->Name : FString::Printf(TEXT("%u"), Notice.Map);
+        Message.ReplaceInline(TEXT("%1$s"), *Name);
+        Message.ReplaceInline(TEXT("%s"), *Name);
+        EventSystem->FireChatMessage(0, 0, 0, FString(), Message, FString());
+    }
 }
 
 void UWowUIManager::OnRuneTypeChanged(int32 Slot)
@@ -885,6 +920,7 @@ void UWowUIManager::OnRuneTypeChanged(int32 Slot)
 #if HAS_LUA
     if (!bUILoaded || !EventSystem) return;
     EventSystem->FireEventTyped(TEXT("RUNE_TYPE_UPDATE"), [Slot](lua_State* L) { lua_pushinteger(L,Slot); return 1; });
+    EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_USABLE"));
     EventSystem->FireEvent(TEXT("SPELL_UPDATE_USABLE"));
 #endif
 }

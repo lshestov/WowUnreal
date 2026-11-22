@@ -24,6 +24,7 @@ void FWowPacketHandler::ResetWorldQueryCaches()
     CreatureNameCache.Reset();
     CreatureTitleCache.Reset();
     CreatureTypes.Reset();
+    CreatureQueryDetails.Reset();
     CreatureFamilies.Reset();
     NpcTextCache.Reset();
     PlayerNameCache.Reset();

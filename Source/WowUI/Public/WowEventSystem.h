@@ -56,6 +56,7 @@ public:
     const FWowChatRecord* FindChatRecord(uint32 LineId, const FString& Name, const FString& Text) const;
     void RestoreChatHistory(FWowEventSystem& Previous);
 	void FireExplorationExperience(const FString& AreaName, uint32 Experience, bool bExperienceEnabled);
+    void FireExperienceGain(class FWowPacketHandler& Packets, const struct FWowExperienceGain& Gain);
 
 	/** Compile a script handler for a frame and store the Lua function reference */
 	void SetFrameScript(int64 Handle, const FString& ScriptName, const FString& Code);

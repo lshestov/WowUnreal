@@ -15,7 +15,17 @@ struct FWowPvpUiView
     uint32 ArenaResult=0,Level=0;
     bool InArena=false;
     TSet<uint64> VisibleOpponents;
+    TMap<uint64, int32> ArenaPets;
+    TSet<uint64> DestroyedOpponents;
 };
+
+uint64 WowLuaApi::ArenaPetGuid(const FWowEntity* Owner)
+{
+    if (!Owner) return 0;
+    const uint64 Charm = Owner->GetField64(UnitField::CHARM);
+    return Charm ? Charm : Owner->GetField64(UnitField::SUMMON);
+}
+
 #if __has_include("lua.h")
 extern "C" {
 #include "lua.h"
@@ -43,6 +53,35 @@ const FWowPvpState::FQueue* Queue(FWowLuaContext* C,int32 Index) {const auto* H=
 const FWowPvpState::FQueue* Active(FWowLuaContext* C) {const auto* H=Handler(C); if(H) for(const auto& Q:H->Pvp.Queues) if(Q.Status==3) return &Q; return nullptr;}
 uint32 Elapsed(const FWowPvpState::FQueue* Q) {return Q?uint32(FMath::Min(4294967295.,FMath::Max(0.,FPlatformTime::Seconds()-Q->At)*1000.)):0;}
 bool Arena(FWowLuaContext* C) {if(const auto* Q=Active(C)) return Q->Arena!=0; const auto* H=Handler(C); const auto* M=H?FDbcStore::Get().Maps().GetById(H->CurrentMapId):nullptr; return M && M->MapType==4;}
+void DeliverBattlegroundNotices(FWowLuaContext& C, FWowPacketHandler& H)
+{
+    auto& Notices = H.Pvp.BattlegroundNotices;
+    const double Now = FPlatformTime::Seconds();
+    TArray<FWowPvpState::FBattlegroundNotice> Ready;
+    for (int32 Index = 0; Index < Notices.Num(); )
+    {
+        const auto& Notice = Notices[Index];
+        const bool bReady = H.PlayerNameCache.Contains(Notice.Guid);
+        if (bReady) Ready.Add(Notice);
+        if (bReady || Now >= Notice.ExpiresAt || H.MissingContactNames.Contains(Notice.Guid)) Notices.RemoveAt(Index);
+        else ++Index;
+    }
+
+    for (const auto& Notice : Ready)
+    {
+        FString Name = H.PlayerNameCache.FindRef(Notice.Guid);
+        if (Name.IsEmpty()) continue;
+        if (const auto* Identity = H.PlayerIdentities.Find(Notice.Guid); Identity && !Identity->Realm.IsEmpty())
+            Name += TEXT("-") + Identity->Realm;
+        const TCHAR* Key = Notice.bJoined ? TEXT("ERR_BG_PLAYER_JOINED_SS") : TEXT("ERR_BG_PLAYER_LEFT_S");
+        FString Text = C.EventSystem->ResolveText(Key);
+        if (Text == Key) continue;
+        Text.ReplaceInline(TEXT("%1$s"), *Name);
+        Text.ReplaceInline(TEXT("%2$s"), *Name);
+        Text.ReplaceInline(TEXT("%s"), *Name);
+        C.EventSystem->FireChatMessage(0, 0, 0, FString(), Text, FString());
+    }
+}
 FString QueueName(const FWowPvpState::FQueue* Q) {if(!Q) return FString(); const auto* B=Data().Battlefield(Q->Type); if(Q->Status==3 && Q->Map) if(const auto* M=FDbcStore::Get().Maps().GetById(Q->Map)) return M->Name; return B?B->Name:FString();}
 bool Eligible(FWowLuaContext* C,const FBattlefield& B) {const auto* P=Player(C); const uint32 Level=P?uint32(P->GetLevel()):0; return P && (B.Id==32?Level>=80:Level>=B.Min && (!B.Max || Level<=B.Max));}
 bool Holiday(FWowLuaContext* C,const FBattlefield& B) {const auto* H=Handler(C); return H && B.Holiday && H->WorldStates.FindRef(B.Holiday)!=0;}
@@ -202,6 +241,7 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
 void WowLuaApi::UpdatePvpState(lua_State* L)
 {
     auto* C=GetContext(L); auto* H=Handler(C); if(!H || !C->EventSystem) return; auto& V=View(C); auto& P=H->Pvp;
+    DeliverBattlegroundNotices(*C, *H);
     const auto Event=[&](const TCHAR* Name) {C->EventSystem->FireEvent(Name);};
     const auto* LocalPlayer=Player(C); const uint32 Level=LocalPlayer?uint32(LocalPlayer->GetLevel()):0;
     if(Level!=V.Level) {V.Level=Level; Event(TEXT("PVPQUEUE_ANYWHERE_UPDATE_AVAILABLE"));}
@@ -239,21 +279,56 @@ void WowLuaApi::UpdatePvpState(lua_State* L)
     if(Hash!=V.HonorHash) {V.HonorHash=Hash; Event(TEXT("PLAYER_PVP_KILLS_CHANGED")); Event(TEXT("HONOR_CURRENCY_UPDATE")); Event(TEXT("ARENA_TEAM_UPDATE"));}
     if(V.World!=H->WorldStateRevision) {V.World=H->WorldStateRevision; Event(TEXT("UPDATE_WORLD_STATES")); Event(TEXT("ARENA_SEASON_WORLD_STATE"));}
     const bool InArena=Arena(C);
-    if(!InArena) {if(V.InArena) {C->ArenaOpponents.Reset(); V.VisibleOpponents.Reset();} V.InArena=false;}
+    if(!InArena) {if(V.InArena) {C->ArenaOpponents.Reset(); V.VisibleOpponents.Reset(); V.ArenaPets.Reset(); V.DestroyedOpponents.Reset();} V.InArena=false;}
     else
     {
         if(!V.InArena) {C->ArenaOpponents.Reset(); V.VisibleOpponents.Reset(); V.InArena=true; lua_getglobal(L,"LoadAddOn"); lua_pushstring(L,"Blizzard_ArenaUI"); lua_call(L,1,1); lua_pop(L,1);}
         TSet<uint64> Visible; const auto* Local=Player(C);
-        for(const auto& Pair:H->EntityManager.GetAll()) if(Pair.Value->IsPlayer() && Local && Pair.Key!=Local->Guid && CanUnitAttack(C,Local,Pair.Value.Get()))
+        for (auto It = V.DestroyedOpponents.CreateIterator(); It; ++It)
+            if (!H->EntityManager.Find(*It)) It.RemoveCurrent();
+        for(const auto& Pair:H->EntityManager.GetAll()) if(Pair.Value->IsPlayer() && Local && Pair.Key!=Local->Guid && !V.DestroyedOpponents.Contains(Pair.Key) && CanUnitAttack(C,Local,Pair.Value.Get()))
         {
             int32 Index=C->ArenaOpponents.Find(Pair.Key); if(Index==INDEX_NONE && C->ArenaOpponents.Num()<5) Index=C->ArenaOpponents.Add(Pair.Key);
-            if(Index!=INDEX_NONE) {Visible.Add(Pair.Key); if(!V.VisibleOpponents.Contains(Pair.Key)) C->EventSystem->FireEvent(TEXT("ARENA_OPPONENT_UPDATE"),{FString::Printf(TEXT("arena%d"),Index+1),TEXT("seen")});}
+            if (Index != INDEX_NONE)
+            {
+                Visible.Add(Pair.Key);
+                if (!V.VisibleOpponents.Contains(Pair.Key)) C->EventSystem->FireEvent(TEXT("ARENA_OPPONENT_UPDATE"), {FString::Printf(TEXT("arena%d"), Index + 1), TEXT("seen")});
+                if (const uint64 Pet = ArenaPetGuid(Pair.Value.Get()); Pet && !V.DestroyedOpponents.Contains(Pet)) V.ArenaPets.Add(Pet, Index);
+            }
         }
         for(const auto Guid:V.VisibleOpponents) if(!Visible.Contains(Guid)) C->EventSystem->FireEvent(TEXT("ARENA_OPPONENT_UPDATE"),{FString::Printf(TEXT("arena%d"),C->ArenaOpponents.Find(Guid)+1),TEXT("unseen")});
         V.VisibleOpponents=MoveTemp(Visible);
     }
 }
+
+void WowLuaApi::NotifyArenaUnitDestroyed(lua_State* L, uint64 Guid)
+{
+    auto* C = GetContext(L);
+    auto* H = Handler(C);
+    if (!H || !C->EventSystem || !Arena(C)) return;
+    auto& V = View(C);
+    if (V.DestroyedOpponents.Contains(Guid)) return;
+
+    const int32 Opponent = C->ArenaOpponents.Find(Guid);
+    int32 PetIndex = INDEX_NONE;
+    if (Opponent == INDEX_NONE)
+    {
+        for (int32 Index = 0; Index < C->ArenaOpponents.Num(); ++Index)
+            if (ArenaPetGuid(H->EntityManager.Find(C->ArenaOpponents[Index])) == Guid) { PetIndex = Index; break; }
+        if (PetIndex == INDEX_NONE)
+            if (const int32* SeenIndex = V.ArenaPets.Find(Guid)) PetIndex = *SeenIndex;
+        if (PetIndex == INDEX_NONE) return;
+        V.ArenaPets.Remove(Guid);
+    }
+
+    V.VisibleOpponents.Remove(Guid);
+    V.DestroyedOpponents.Add(Guid);
+    const FString Token = Opponent == INDEX_NONE ? FString::Printf(TEXT("arenapet%d"), PetIndex + 1)
+                                                  : FString::Printf(TEXT("arena%d"), Opponent + 1);
+    C->EventSystem->FireEvent(TEXT("ARENA_OPPONENT_UPDATE"), {Token, TEXT("destroyed")});
+}
 #else
 void WowLuaApi::RegisterPvpApi(lua_State*) {}
 void WowLuaApi::UpdatePvpState(lua_State*) {}
+void WowLuaApi::NotifyArenaUnitDestroyed(lua_State*, uint64) {}
 #endif

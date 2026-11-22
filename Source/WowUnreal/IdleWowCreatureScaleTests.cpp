@@ -27,6 +27,7 @@ TArray<uint8> WolfQuery(uint32 Entry)
     AppendScaleBytes(Bytes, uint32(0)); // type flags
     AppendScaleBytes(Bytes, uint32(1)); // beast
     AppendScaleBytes(Bytes, uint32(1)); // wolf family
+    Bytes.AddZeroed(65); // rank through movement record in the 12340 reply
     return Bytes;
 }
 }
@@ -111,6 +112,25 @@ bool FIdleWowNpcFamilyScaleTest::RunTest(const FString&)
     { MetadataReadyAtNotification = Handler.CreatureFamilies.FindRef(Entry) == 1 && Handler.CreatureTypes.FindRef(Entry) == 1; });
     Handler.HandlePacket(WowOpcode::SMSG_CREATURE_QUERY_RESPONSE, WolfQuery(705));
     TestTrue(TEXT("Type and family are available to query-response callbacks"), MetadataReadyAtNotification);
+    const auto& Details=Handler.CreatureQueryDetails.FindChecked(705);
+    TestEqual(TEXT("Normal wolf rank from creature template"),Details.Rank,0u);
+    auto& Example=Handler.EntityManager.PromoteToTyped(705,WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Example.Entry=705;
+    Example.SetField(UnitField::FLAGS,0x12);
+    Example.SetField(UnitField::FLAGS_2,8);
+    TestTrue(TEXT("Combat and movement flags do not grant elite status"),FCStringAnsi::Strcmp(Handler.GetCreatureClassification(&Example),"normal")==0);
+    auto Ranked=WolfQuery(705);
+    Ranked[Ranked.Num()-65]=1;
+    Ranked.Last()=0x12;
+    Handler.HandlePacket(WowOpcode::SMSG_CREATURE_QUERY_RESPONSE,Ranked);
+    TestTrue(TEXT("Server rank 1 is an elite"),FCStringAnsi::Strcmp(Handler.GetCreatureClassification(&Example),"elite")==0);
+    TestEqual(TEXT("Final movement field read at the correct offset"),Handler.CreatureQueryDetails.FindChecked(705).MovementId,0x12000000u);
+    Example.SetField(UnitField::PETNUMBER,7);
+    TestTrue(TEXT("Tamed pet of an elite is normal"),FCStringAnsi::Strcmp(Handler.GetCreatureClassification(&Example),"normal")==0);
+    Ranked.SetNum(Ranked.Num()-1);
+    Ranked[Ranked.Num()-64]=4;
+    Handler.HandlePacket(WowOpcode::SMSG_CREATURE_QUERY_RESPONSE,Ranked);
+    TestEqual(TEXT("Incomplete reply retains the last complete template"),Handler.CreatureQueryDetails.FindChecked(705).Rank,1u);
     TArray<uint8> Missing; AppendScaleBytes(Missing, uint32(0x800002c1));
     Handler.HandlePacket(WowOpcode::SMSG_CREATURE_QUERY_RESPONSE, Missing);
     TestFalse(TEXT("Unknown templates do not introduce a high-bit family cache key"), Handler.CreatureFamilies.Contains(0x800002c1));

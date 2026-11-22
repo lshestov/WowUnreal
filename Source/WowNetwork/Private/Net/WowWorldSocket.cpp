@@ -1,6 +1,7 @@
 #include "Net/WowWorldSocket.h"
 #include "Net/WowPacketAudit.h"
 #include "WowSessionState.h"
+#include "WowPacketHandler.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
 #include "IPAddress.h"
@@ -472,142 +473,50 @@ void FWowWorldSocket::HandleAuthResponse(const TArray<uint8>& Data)
 
 // ── Character Enum Handler ─────────────────────────────────────────────────────
 
+bool FWowWorldSocket::DecodeCharacterList(const TArray<uint8>& Body, TArray<FWowCharacterInfo>& Characters)
+{
+    FPacketReader Reader(Body);
+    if (!Reader.CanRead(1)) return false;
+    const uint8 Count=Reader.ReadU8();
+    TArray<FWowCharacterInfo> Roster;
+    Roster.Reserve(Count);
+    for (int32 Row=0; Row<Count; ++Row)
+    {
+        if (!Reader.CanRead(9)) return false;
+        auto& C=Roster.AddDefaulted_GetRef();
+        C.Guid=Reader.ReadU64();
+        C.Name=Reader.ReadCString();
+        if (!C.Guid || C.Name.IsEmpty() || !Reader.CanRead(261)) return false;
+        C.Race=Reader.ReadU8(); C.Class=Reader.ReadU8(); C.Gender=Reader.ReadU8();
+        C.Skin=Reader.ReadU8(); C.Face=Reader.ReadU8(); C.HairStyle=Reader.ReadU8();
+        C.HairColor=Reader.ReadU8(); C.FacialHair=Reader.ReadU8(); C.Level=Reader.ReadU8();
+        C.ZoneId=Reader.ReadU32(); C.MapId=Reader.ReadU32();
+        C.Position={Reader.ReadFloat(),Reader.ReadFloat(),Reader.ReadFloat()};
+        if (C.Position.ContainsNaN()) return false;
+        C.GuildId=Reader.ReadU32(); C.CharacterFlags=Reader.ReadU32(); C.CustomizationFlags=Reader.ReadU32();
+        C.FirstLogin=Reader.ReadU8()!=0;
+        C.PetDisplayId=Reader.ReadU32(); C.PetLevel=Reader.ReadU32(); C.PetFamily=Reader.ReadU32();
+        C.Equipment.Reserve(23);
+        for (int32 Slot=0; Slot<23; ++Slot)
+        {
+            auto& Item=C.Equipment.AddDefaulted_GetRef();
+            Item.Slot=Slot;
+            Item.DisplayId=Reader.ReadU32();
+            Item.InventoryType=Reader.ReadU8();
+            Item.EnchantAuraId=Reader.ReadU32();
+        }
+    }
+    if (Reader.Remaining()) return false;
+    Characters=MoveTemp(Roster);
+    return true;
+}
+
 void FWowWorldSocket::HandleCharEnum(const TArray<uint8>& Data)
 {
-    if (Data.Num() < 1)
-    {
-        UE_LOG(LogWowWorld, Error, TEXT("CHAR_ENUM too short"));
-        return;
-    }
-
-    uint8 NumChars = Data[0];
-    int32 Offset = 1;
-
     TArray<FWowCharacterInfo> Characters;
-    Characters.Reserve(NumChars);
-
-    UE_LOG(LogWowWorld, Log, TEXT("CHAR_ENUM: %d chars, %d bytes total"), NumChars, Data.Num());
-
-    for (int32 i = 0; i < NumChars && Offset < Data.Num(); ++i)
-    {
-        int32 CharStart = Offset;
-        FWowCharacterInfo Info;
-
-        // uint64 guid
-        if (Offset + 8 > Data.Num()) break;
-        FMemory::Memcpy(&Info.Guid, Data.GetData() + Offset, 8);
-        Offset += 8;
-
-        // null-terminated name
-        FString Name;
-        while (Offset < Data.Num() && Data[Offset] != 0)
-        {
-            Name += static_cast<TCHAR>(Data[Offset++]);
-        }
-        Offset++; // skip null terminator
-        Info.Name = Name;
-
-        // uint8 race, class, gender
-        if (Offset + 3 > Data.Num()) break;
-        Info.Race   = Data[Offset++];
-        Info.Class  = Data[Offset++];
-        Info.Gender = Data[Offset++];
-
-        // uint8 skin, face, hairStyle, hairColor, facialHair
-        if (Offset + 5 > Data.Num()) break;
-        Info.Skin = Data[Offset++];
-        Info.Face = Data[Offset++];
-        Info.HairStyle = Data[Offset++];
-        Info.HairColor = Data[Offset++];
-        Info.FacialHair = Data[Offset++];
-
-        // uint8 level
-        if (Offset + 1 > Data.Num()) break;
-        Info.Level = Data[Offset++];
-
-        // uint32 zoneId
-        if (Offset + 4 > Data.Num()) break;
-        FMemory::Memcpy(&Info.ZoneId, Data.GetData() + Offset, 4);
-        Offset += 4;
-
-        // uint32 mapId
-        if (Offset + 4 > Data.Num()) break;
-        FMemory::Memcpy(&Info.MapId, Data.GetData() + Offset, 4);
-        Offset += 4;
-
-        // float x, y, z
-        if (Offset + 12 > Data.Num()) break;
-        float X, Y, Z;
-        FMemory::Memcpy(&X, Data.GetData() + Offset, 4); Offset += 4;
-        FMemory::Memcpy(&Y, Data.GetData() + Offset, 4); Offset += 4;
-        FMemory::Memcpy(&Z, Data.GetData() + Offset, 4); Offset += 4;
-        Info.Position = FVector(X, Y, Z);
-
-        // uint32 guildId
-        if (Offset + 4 > Data.Num()) break;
-        Offset += 4;
-
-        // uint32 charFlags
-        if (Offset + 4 > Data.Num()) break;
-        Offset += 4;
-
-        // uint32 recustomizationFlags
-        if (Offset + 4 > Data.Num()) break;
-        Offset += 4;
-
-        // uint8 firstLogin
-        if (Offset + 1 > Data.Num()) break;
-        Offset += 1;
-
-        // uint32 petDisplayId, petLevel, petFamily
-        if (Offset + 12 > Data.Num()) break;
-        Offset += 12;
-
-        // Equipment: 23 slots × (uint32 displayId + uint8 invType + uint32 enchant) = 23 × 9 = 207 bytes
-        // In 3.3.5 SMSG_CHAR_ENUM each slot is: displayInfoID(4) + inventoryType(1) + auraId(4) = 9 bytes × 23 slots
-        Info.Equipment.Reserve(23);
-        for (int32 SlotIdx = 0; SlotIdx < 23; ++SlotIdx)
-        {
-            if (Offset + 9 > Data.Num()) break;
-
-            FWowCharacterEquipment Equipment;
-            Equipment.Slot = SlotIdx;
-            uint32 TempDisplayId = 0;
-            uint32 TempAuraId = 0;
-            FMemory::Memcpy(&TempDisplayId, &Data[Offset], 4); // uint32 displayId
-            Equipment.DisplayId = static_cast<int32>(TempDisplayId);
-            Offset += 4;
-            Equipment.InventoryType = Data[Offset]; // uint8 inventoryType
-            Offset += 1;
-            FMemory::Memcpy(&TempAuraId, &Data[Offset], 4); // uint32 enchant aura
-            Equipment.EnchantAuraId = static_cast<int32>(TempAuraId);
-            Offset += 4;
-
-            Info.Equipment.Add(Equipment);
-        }
-
-        // Log equipment with display IDs
-        {
-            int32 EquippedCount = 0;
-            for (const auto& Eq : Info.Equipment)
-            {
-                if (Eq.DisplayId > 0) ++EquippedCount;
-            }
-            if (EquippedCount > 0)
-            {
-                UE_LOG(LogWowWorld, Log, TEXT("  Equipment: %d items equipped"), EquippedCount);
-            }
-        }
-
-        Characters.Add(Info);
-        UE_LOG(LogWowWorld, Log, TEXT("Character[%d]: '%s' Level %d Race %d Class %d GUID %llu (offset %d→%d, %d bytes)"),
-               i, *Info.Name, Info.Level, Info.Race, Info.Class, Info.Guid,
-               CharStart, Offset, Offset - CharStart);
-    }
-
+    if (!DecodeCharacterList(Data,Characters)) return;
     UE_LOG(LogWowWorld, Log, TEXT("Received %d characters"), Characters.Num());
-
-    DispatchToGameThread([Characters](FWowWorldSocket& Self)
+    DispatchToGameThread([Characters=MoveTemp(Characters)](FWowWorldSocket& Self)
     {
         Self.OnCharacterList.ExecuteIfBound(Characters);
     });

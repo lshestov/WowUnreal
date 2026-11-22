@@ -556,6 +556,22 @@ bool UWowAnimationController::PlayStandPose(EWowAnimId AnimId)
     return true;
 }
 
+float UWowAnimationController::PlayEmoteSequence(uint32 AnimationId)
+{
+    if (AnimationId>=506) return 0.f;
+    if (AnimationId<=MAX_uint8)
+    {
+        if (!PlayAnimationById(static_cast<EWowAnimId>(AnimationId),false)) return 0.f;
+    }
+    else
+    {
+        if (!RuntimeInstance || !RuntimeInstance->PlayM2Animation(int32(AnimationId),false)) return 0.f;
+        bPlayingOneShot=true;
+        OneShotEndTime=FPlatformTime::Seconds()+RuntimeInstance->GetM2Duration();
+    }
+    return RuntimeInstance ? RuntimeInstance->GetM2Duration() : FMath::Max(0.f,float(OneShotEndTime-FPlatformTime::Seconds()));
+}
+
 bool UWowAnimationController::PlayAnimationById(EWowAnimId AnimId, bool bLooping)
 {
     if (!MeshComponent) return false;

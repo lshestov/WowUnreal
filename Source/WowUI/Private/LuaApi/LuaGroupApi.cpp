@@ -208,7 +208,7 @@ void WowLuaApi::UpdateGroupState(lua_State* L)
     for(int32 I=0;I<C->ArenaOpponents.Num();++I)
     {
         const uint64 Guid=C->ArenaOpponents[I]; Update(TEXT("arena")+FString::FromInt(I+1),Guid,C->EntityManager->Find(Guid)?1:0);
-        if(const auto* E=H.FindUiUnit(Guid); E && E->GetField64(UnitField::SUMMON)) Update(TEXT("arenapet")+FString::FromInt(I+1),E->GetField64(UnitField::SUMMON),1);
+        if(const uint64 Pet=ArenaPetGuid(H.FindUiUnit(Guid))) Update(TEXT("arenapet")+FString::FromInt(I+1),Pet,1);
     }
     V.Units=MoveTemp(Units);
     const bool TimedOut=H.ReadyCheck.bActive && H.ReadyCheck.GetTimeLeftSeconds()<=0;

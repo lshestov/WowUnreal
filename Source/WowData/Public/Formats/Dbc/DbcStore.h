@@ -147,6 +147,8 @@ public:
     const FLoadingScreensDbc& LoadingScreens() const { return LoadingScreensDbc; }
     const FGroundEffectTextureDbc& GroundEffectTextures() const { return GroundEffectTextureDbc; }
     const FEmotesTextDbc& EmotesText() const { return EmotesTextDbc; }
+    struct FEmoteAnimation { uint32 AnimationId=0, SpecialProcedure=0; };
+    const FEmoteAnimation* EmoteAnimation(uint32 Id) const { return EmoteAnimations.Find(Id); }
     const FTalentDbc& Talents() const { return TalentDbc; }
     const FTalentTabDbc& TalentTabs() const { return TalentTabDbc; }
     const FZoneMusicDbc& ZoneMusic() const { return ZoneMusicDbc; }
@@ -202,6 +204,7 @@ private:
     FLoadingScreensDbc LoadingScreensDbc;
     FGroundEffectTextureDbc GroundEffectTextureDbc;
     FEmotesTextDbc EmotesTextDbc;
+    TMap<uint32,FEmoteAnimation> EmoteAnimations;
     FTalentDbc TalentDbc;
     FTalentTabDbc TalentTabDbc;
     FZoneMusicDbc ZoneMusicDbc;

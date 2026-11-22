@@ -1,0 +1,36 @@
+{
+  "description": "Form a real three-player party with two owned peers, promote one peer, and verify removal from the party on the kicked primary client.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaPeer": true,
+  "qaExtraPeers": 1,
+  "peerClass": 1,
+  "peerLevel": 10,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"realGroupLists","direction":"rx","opcode":"007D","minBytes":28,"minCount":3},
+    {"name":"promotedPeer","direction":"tx","opcode":"0078","minBytes":8,"maxBytes":8,"minCount":1,"maxCount":1},
+    {"name":"kickedByPartyLeader","direction":"rx","opcode":"0077","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":75},
+    {"op":"peer_start","peer":0,"timeout":65},
+    {"op":"peer_start","peer":1,"timeout":65},
+    {"op":"peer_wait_for_primary","peer":0,"timeout":15},
+    {"op":"peer_wait_for_primary","peer":1,"timeout":15},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); InviteUnit(QAUiPeerNames[1]); InviteUnit(QAUiPeerNames[2])"},
+    {"op":"peer_command","peer":0,"action":"group_accept","timeout":12},
+    {"op":"peer_command","peer":1,"action":"group_accept","timeout":12},
+    {"op":"lua_wait","condition":"GetNumPartyMembers()==2 and UnitIsPartyLeader('player')","timeout":12},
+    {"op":"capture","name":"01-primary-in-owned-party"},
+    {"op":"lua","code":"QAKicked,QAClosedSummon=0,0; local f=CreateFrame('Frame'); f:RegisterEvent('CHAT_MSG_SYSTEM'); f:RegisterEvent('CANCEL_SUMMON'); f:SetScript('OnEvent',function(_,event,text) if event=='CHAT_MSG_SYSTEM' and text==ERR_UNINVITE_YOU then QAKicked=QAKicked+1 elseif event=='CANCEL_SUMMON' then QAClosedSummon=QAClosedSummon+1 end end); PromoteToLeader(QAUiPeerNames[1])"},
+    {"op":"lua_wait","condition":"GetNumPartyMembers()==2 and not UnitIsPartyLeader('player')","timeout":12},
+    {"op":"peer_command","peer":0,"action":"group_uninvite_primary","timeout":12},
+    {"op":"lua_wait","condition":"GetNumPartyMembers()==0 and not UnitExists('party1') and QAKicked==1 and QAClosedSummon==1","timeout":15},
+    {"op":"capture","name":"02-party-uninvite-message"},
+    {"op":"peer_cleanup","peer":0,"timeout":75},
+    {"op":"peer_cleanup","peer":1,"timeout":75}
+  ]
+}

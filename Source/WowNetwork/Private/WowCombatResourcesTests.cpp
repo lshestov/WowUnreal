@@ -29,6 +29,7 @@ bool FWowDeathKnightRunes::RunTest(const FString&)
     Handler.HandlePacket(WowOpcode::SMSG_SPELL_GO,Remote);
     Handler.HandlePacket(WowOpcode::SMSG_SPELL_GO,TArray<uint8>(Cast.GetData(), Cast.Num()-1));
     TestEqual(TEXT("Remote and incomplete casts cannot spend a local rune"),Powers.Num(),0);
+    Player.SetField(UnitField::FLAGS_2,0x100);
     Handler.HandlePacket(WowOpcode::SMSG_SPELL_GO,Cast);
     Handler.HandlePacket(WowOpcode::SMSG_SPELL_GO,Cast);
     TestTrue(TEXT("One stock event for a spent frost rune, even after a repeated result"),

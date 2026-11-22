@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "WowSpellLaunch.h"
+#include "WowEntity.h"
 #include "GameFramework/PlayerController.h"
 #include "Fonts/SlateFontInfo.h"
 #include "Math/InterpCurve.h"
@@ -445,10 +446,17 @@ private:
     void OnPetBarUpdated(const FWowPetActionBarState& PetActionBar);
 
     /** Play emote animation on a character actor */
-    void PlayEmoteAnimation(AActor* CharacterActor, uint32 EmoteId);
+    float PlayEmoteAnimation(AActor* CharacterActor, uint32 EmoteId);
 
-    /** Map emote ID to animation ID */
-    EWowAnimId GetAnimationForEmoteId(uint32 EmoteId);
+    struct FDialogEmoteQueue
+    {
+        TArray<FWowDialogEmote> Emotes;
+        int32 Next=0;
+        double DueAt=0;
+    };
+    TMap<uint64,FDialogEmoteQueue> DialogEmoteQueues;
+    void QueueDialogEmotes(uint64 Guid,const TArray<FWowDialogEmote>& Emotes);
+    void UpdateDialogEmotes();
 
     /** Map stand state to animation ID */
     EWowAnimId GetAnimationIdForStandState(uint8 StandState);
@@ -580,6 +588,7 @@ private:
     struct FVisualState {uint64 Unit=0,Caster=0; uint32 Spell=0,DoneKit=0,RequiredAuraVisionMask=0; uint8 Counter=0; bool Channel=false; double Updated=0,Accumulator=0; TArray<TWeakObjectPtr<UWowM2EmitterComponent>> Components;};
     TMap<FString,FVisualState> PersistentSpellEffects;
     void SpawnSpellMissile(const FWowSpellLaunch& Launch);
+    void ClearMissilesForTarget(uint64 Guid);
 
     // Active spell cast effects (destroyed when cast completes)
     UPROPERTY()

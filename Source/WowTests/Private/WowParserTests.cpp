@@ -1033,8 +1033,8 @@ bool FTransportMovementWireLayout::RunTest(const FString&)
             Bytes.Add(0x01);
             Bytes.Add(0x02); // Packed transport GUID 2.
             for (float Value : {1.f, 2.f, 3.f, 0.25f}) Put(Bytes, Value);
-            Put(Bytes, uint32(0)); // The client packet uses a placeholder transport time and seat.
-            Put(Bytes, uint8(0));
+            Put(Bytes, uint32(76543));
+            Put(Bytes, int8(-1)); // -1 is a passenger standing on deck.
             if (Case.HasInterpolatedTime) Put(Bytes, Time2);
             if (Case.HasPitch) Put(Bytes, 0.75f);
             Put(Bytes, FallTime);
@@ -1049,11 +1049,14 @@ bool FTransportMovementWireLayout::RunTest(const FString&)
         Move.TransportGuid = 2;
         Move.TransportOffset = FVector(1, 2, 3);
         Move.TransportOrientation = 0.25f;
+        Move.TransportTime = 76543;
+        Move.TransportTime2 = InterpolatedTime;
+        Move.TransportSeat = -1;
         Move.Pitch = 0.75f;
         Move.FallTime = FallTime;
         const FString Label = FString::Printf(TEXT("Movement flags2 0x%04X"), Case.ExtraFlags);
         TestTrue(Label + TEXT(" sends the exact Transport MovementInfo fields"),
-            UWowConnectionManager::BuildMovementPacket(1, Move, Time) == GoldenMovement(0));
+            UWowConnectionManager::BuildMovementPacket(1, Move, Time) == GoldenMovement(InterpolatedTime));
 
         FWowPacketHandler Handler;
         Handler.EntityManager.GetOrCreate(1);
@@ -1063,7 +1066,8 @@ bool FTransportMovementWireLayout::RunTest(const FString&)
         const float ExpectedPitch = Case.HasPitch ? 0.75f : 0.f;
         TestTrue(Label + TEXT(" receives transport coordinates and the aligned fall time"),
             Received.Position == Move.Position && Received.TransportGuid == 2 && Received.TransportOffset == Move.TransportOffset
-            && Received.Pitch == ExpectedPitch && Received.FallTime == FallTime);
+            && Received.TransportTime==76543 && Received.TransportTime2==(Case.HasInterpolatedTime ? InterpolatedTime : 0)
+            && Received.TransportSeat==-1 && Received.Pitch == ExpectedPitch && Received.FallTime == FallTime);
 
         constexpr uint64 RemovedGuid = 3;
         Handler.EntityManager.GetOrCreate(RemovedGuid);

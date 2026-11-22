@@ -40,7 +40,7 @@ bool FMapDbc::LoadDifficulties(const FDbcParser& Parser)
     for (uint32 Row=0; Row<Parser.GetRecordCount(); ++Row)
     {
         const uint64 Key = (uint64(Parser.GetUInt(Row,1)) << 32) | Parser.GetUInt(Row,2);
-        Difficulties.Add(Key, {Parser.GetString(Row,22), Parser.GetUInt(Row,21)});
+        Difficulties.Add(Key, {Parser.GetString(Row,22), Parser.GetUInt(Row,21), Parser.GetUInt(Row,20)});
     }
     return true;
 }

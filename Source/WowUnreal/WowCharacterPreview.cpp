@@ -191,6 +191,7 @@ void AWowCharacterPreview::Rebuild()
     }
     else for (const auto& E:C.Equipment) if (E.DisplayId>0)
     {
+        if ((E.Slot==0 && (C.CharacterFlags & 0x400)) || (E.Slot==14 && (C.CharacterFlags & 0x800))) continue;
         if(C.Class==3 && (E.InventoryType==13 || E.InventoryType==17 || E.InventoryType==21 || E.InventoryType==22)) continue;
         AddItem(P,E.DisplayId,E.InventoryType,E.Slot,C.Class==3);
     }
@@ -200,17 +201,24 @@ void AWowCharacterPreview::Rebuild()
     // An Outer does not retain a UObject. Keep the controller alive for this
     // preview's entire lifetime, including engine garbage collections.
     CurrentAnimationController=FWowCharacterBuilder::GetAnimationController(CurrentCharacterActor);
-    CurrentCharacterActor->SetActorEnableCollision(false);
-    TInlineComponentArray<UPrimitiveComponent*> Components(CurrentCharacterActor);
-    for (auto* Component:Components)
+    IncludeInCapture(CurrentCharacterActor);
+    if (!bStarter && C.PetDisplayId && SceneModel &&
+        SceneModel->Attachments.ContainsByPredicate([](const auto& A){return A.Id==1;}))
     {
-        Component->SetLightingChannels(true,false,false);
-        if(bCreationScene)
-            for(int32 I=0;I<Component->GetNumMaterials();++I)
-                if(auto* MID=Cast<UMaterialInstanceDynamic>(Component->GetMaterial(I))) MID->SetVectorParameterValue(TEXT("WowInteriorAmbient"),SceneAmbient);
-        if (auto* Mesh=Cast<USkeletalMeshComponent>(Component)) Mesh->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+        CurrentPetActor=FWowCharacterBuilder::SpawnCreatureByDisplayId(GetWorld(),WorldManager->GetMpqManager(),
+            WorldManager->GetAssetCache(),C.PetDisplayId,GetActorLocation());
+        if (CurrentPetActor)
+        {
+            const auto& Dbc=FDbcStore::Get();
+            const auto* Display=Dbc.CreatureDisplayInfo().GetById(C.PetDisplayId);
+            const auto* Model=Display ? Dbc.CreatureModelData().GetById(Display->ModelID) : nullptr;
+            const auto* Family=Dbc.CreatureFamilies().GetById(C.PetFamily);
+            const float BaseScale=Model ? Model->Scale*Display->Scale : 1.f;
+            if (Family && BaseScale>0.f) PetScaleRatio=Family->ModelScale(BaseScale,C.PetLevel,true)/BaseScale;
+            PetAnimationController=FWowCharacterBuilder::GetAnimationController(CurrentPetActor);
+            IncludeInCapture(CurrentPetActor);
+        }
     }
-    CaptureComponent->ShowOnlyActorComponents(CurrentCharacterActor);
     if(SceneActor) CaptureComponent->ShowOnlyActorComponents(SceneActor);
     UpdateSceneAttachment();
     FBox Bounds(ForceInit);
@@ -229,6 +237,22 @@ void AWowCharacterPreview::Rebuild()
     const float Tan=FMath::Tan(FMath::DegreesToRadians(CaptureComponent->FOVAngle*.5f));
     Distance=FMath::Max(Extent.Z*Aspect,FMath::Max(Extent.X,Extent.Y))/Tan*1.12f+Extent.X;
     PositionCamera();
+}
+void AWowCharacterPreview::IncludeInCapture(AActor* Actor)
+{
+    Actor->SetActorEnableCollision(false);
+    TInlineComponentArray<UPrimitiveComponent*> Components(Actor);
+    for (auto* Component:Components)
+    {
+        Component->SetLightingChannels(true,false,false);
+        if (bCreationScene)
+            for (int32 I=0; I<Component->GetNumMaterials(); ++I)
+                if (auto* MID=Cast<UMaterialInstanceDynamic>(Component->GetMaterial(I)))
+                    MID->SetVectorParameterValue(TEXT("WowInteriorAmbient"),SceneAmbient);
+        if (auto* Mesh=Cast<USkeletalMeshComponent>(Component))
+            Mesh->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    }
+    CaptureComponent->ShowOnlyActorComponents(Actor);
 }
 bool AWowCharacterPreview::SetupCreationScene()
 {
@@ -304,6 +328,17 @@ void AWowCharacterPreview::UpdateSceneAttachment()
     const FQuat Rotation=Bone.GetRotation()*FRotator(0,Yaw-90,0).Quaternion();
     CurrentCharacterActor->SetActorLocationAndRotation(GetActorLocation()+Position,Rotation);
     CurrentCharacterActor->SetActorScale3D(Bone.GetScale3D());
+    if (CurrentPetActor)
+    {
+        const auto* PetAttachment=SceneModel->Attachments.FindByPredicate([](const auto& A){return A.Id==1;});
+        if (PetAttachment)
+        {
+            const FTransform PetBone=SceneRenderer->GetModelBoneTransform(PetAttachment->Bone);
+            const FVector Offset=PetBone.TransformPosition(FWowCoordinate::ModelToUE(PetAttachment->Position));
+            CurrentPetActor->SetActorLocationAndRotation(GetActorLocation()+Offset,PetBone.GetRotation()*FRotator(0,90,0).Quaternion());
+            CurrentPetActor->SetActorScale3D(PetBone.GetScale3D()*PetScaleRatio);
+        }
+    }
     const FVector Front=(SceneCamera-Position).GetSafeNormal2D();
     const FVector Right=FVector::CrossProduct(FVector::UpVector,Front);
     KeyLight->SetRelativeLocation(Position+Front*250-Right*200+FVector(0,0,350));
@@ -351,6 +386,10 @@ void AWowCharacterPreview::ClearCharacter(bool ClearScene)
     if (IsValid(CurrentCharacterActor)) CurrentCharacterActor->Destroy();
     CurrentCharacterActor=nullptr;
     CurrentAnimationController=nullptr;
+    if (IsValid(CurrentPetActor)) CurrentPetActor->Destroy();
+    CurrentPetActor=nullptr;
+    PetAnimationController=nullptr;
+    PetScaleRatio=1.f;
     if(ClearScene)
     {
         for(auto& Light:ScenePointLights) if(Light) Light->DestroyComponent();

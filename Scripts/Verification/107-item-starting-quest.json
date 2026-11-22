@@ -1,0 +1,33 @@
+{
+  "description": "Use the Westfall Deed from the backpack, accept the quest it opens from the server, and check that the journal and quest item follow the server's response.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"queriedQuestOnItem","direction":"tx","opcode":"0186","minBytes":13,"maxBytes":13,"minCount":1,"maxCount":1},
+    {"name":"realQuestDetailsOpened","direction":"rx","opcode":"0188","minBytes":55,"minCount":1,"maxCount":1},
+    {"name":"acceptedQuestFromSameItem","direction":"tx","opcode":"0189","minBytes":16,"maxBytes":16,"minCount":1,"maxCount":1},
+    {"name":"starterItemDidNotSendSpellCast","direction":"tx","opcode":"00AB","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==10 and GetItemCount(1972)==0); SendChatMessage('.additem 1972','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(1972)==1 and GetItemInfo(1972)=='Westfall Deed'","timeout":15},
+    {"op":"lua","code":"for i=1,GetContainerNumSlots(0) do if GetContainerItemID(0,i)==1972 then QADeedSlot=i; break end end; assert(QADeedSlot); OpenBackpack(); GameTooltip:SetOwner(UIParent,'ANCHOR_NONE'); GameTooltip:ClearAllPoints(); GameTooltip:SetPoint('CENTER',UIParent,'CENTER',0,35); GameTooltip:SetBagItem(0,QADeedSlot); GameTooltip:Show(); local found=false; for i=1,GameTooltip:NumLines() do if _G['GameTooltipTextLeft'..i]:GetText()==ITEM_STARTS_QUEST then found=true end end; assert(found)"},
+    {"op":"capture","name":"01-deed-starts-quest"},
+    {"op":"lua","code":"GameTooltip:Hide(); ClearTarget(); UseContainerItem(0,QADeedSlot)"},
+    {"op":"wait_dialog","id":184,"timeout":15},
+    {"op":"wait_dialog_text","text":"Farmer Furlbrow","timeout":8},
+    {"op":"capture","name":"02-item-opens-quest-offer"},
+    {"op":"dialog_button","text":"Accept","label":"accept-item-quest","click":true,"nativeMouse":true,"timeout":10},
+    {"op":"wait_quest","id":184,"timeout":15},
+    {"op":"wait_dialog_closed","timeout":8},
+    {"op":"lua_wait","condition":"GetItemCount(1972)==0 and GetItemCount(1971)==1","timeout":10},
+    {"op":"input_key","name":"L","event":"press"},
+    {"op":"input_key","name":"L","event":"release"},
+    {"op":"capture","name":"03-item-quest-in-journal"}
+  ]
+}

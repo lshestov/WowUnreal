@@ -101,6 +101,9 @@ public:
     bool HasFlightPermission() const { return bCanFly; }
     bool IsPlayerFlying() const;
     void SetServerMovementRooted(bool bRooted);
+    void SetRealmInputAllowed(bool Allowed);
+    void ApplyRealmKnockback(const FVector& Velocity);
+    bool IsRealmKnockback() const { return bRealmKnockback; }
     uint32 GetServerRootFlags() const;
     void SetServerCollisionHeight(float Height);
     void ResetServerMovementOrders();
@@ -150,6 +153,8 @@ private:
     bool bCanFly = false;
     bool bPlayerFlightActive = false;
     bool bServerMovementRooted = false;
+    bool bRealmInputAllowed = true;
+    bool bRealmKnockback = false;
     void OnMove(const FInputActionValue& Value);
     void OnLook(const FInputActionValue& Value);
     void OnJumpPressed();

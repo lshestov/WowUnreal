@@ -20,6 +20,7 @@ public:
 
     /** Send CMSG_CHAR_ENUM to request character list */
     void SendCharEnum();
+    static bool DecodeCharacterList(const TArray<uint8>& Body, TArray<FWowCharacterInfo>& Characters);
 
     /** Send CMSG_CHAR_CREATE to create a new character */
     void SendCharCreate(const FString& Name, uint8 Race, uint8 Class, uint8 Gender,

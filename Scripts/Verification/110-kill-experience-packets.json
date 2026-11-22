@@ -1,0 +1,29 @@
+{
+  "description": "Earn actual solo kill experience from a Defias Thug and verify the ordinary combat-chat XP line and the player XP bar state.",
+  "qaClass": 8,
+  "qaLevel": 6,
+  "qaGm": false,
+  "qaSpawnEntry": 38,
+  "qaSpawnGuid": 80147,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 12,
+  "qaSpells": [143],
+  "qaVerifyKillExperience": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"ordinaryKillExperience","direction":"rx","opcode":"01D0","minBytes":22,"maxBytes":22},
+    {"name":"regularSpellCompletion","direction":"rx","opcode":"0132","minBytes":24}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"select_entry","entry":38,"timeout":20},
+    {"op":"approach","range":8,"timeout":18},
+    {"op":"wait","seconds":0.75},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitName('target')=='Defias Thug' and IsSpellKnown(143)); QAXPBefore=UnitXP('player'); QAXPVictim=UnitName('target'); QAKillXP=nil; QALastCast=0; local watcher=CreateFrame('Frame'); watcher:RegisterEvent('CHAT_MSG_COMBAT_XP_GAIN'); watcher:SetScript('OnEvent',function(_,_,text) if type(text)=='string' and text:find(QAXPVictim,1,true) and text:lower():find('experience',1,true) and text:match('%d+') then QAKillXP=text end end); if ChatFrame2 then ChatFrame2:AddMessageGroup('COMBAT_XP_GAIN'); FCF_SelectDockFrame(ChatFrame2) end"},
+    {"op":"lua_wait","condition":"(function() if QAKillXP or UnitIsDead('target') or not UnitExists('target') then return true end; if UnitCanAttack('player','target') and not UnitCastingInfo('player') and GetTime()-QALastCast>1.2 then QALastCast=GetTime(); CastSpellByID(143) end return false end)()","timeout":24},
+    {"op":"lua_wait","condition":"QAKillXP and UnitXP('player')>QAXPBefore","timeout":10},
+    {"op":"capture","name":"01-kill-experience-combat-chat"}
+  ]
+}

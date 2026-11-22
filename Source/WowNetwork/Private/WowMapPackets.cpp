@@ -2,6 +2,11 @@
 
 void FWowPacketHandler::ResetMapState()
 {
+    SavedInstances.Reset();
+    InstanceResetNotices.Reset();
+    bOwnsInstance = false;
+    LastResettableMap = MAX_uint32;
+    LastResettableInstanceAt = 0.0;
     InstanceDifficulty = DynamicDifficulty = 0;
     ResurrectionOffer = {};
     ServerAreaMapId=MAX_uint32; ServerZoneId=ServerAreaId=0;

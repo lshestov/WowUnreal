@@ -283,6 +283,15 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
             if(G.LeaderGuid!=CharacterGuid) return false;
             TArray<uint8> Bytes; Bytes.Append(reinterpret_cast<const uint8*>(&MasterGuid),8); Client->SendRawPacket(0x0078,Bytes); return true;
         }
+        if (Action == TEXT("group_uninvite_primary"))
+        {
+            if (MasterName.IsEmpty() || G.LeaderGuid != CharacterGuid || G.MemberCount != 3) return false;
+            TArray<uint8> Bytes;
+            Bytes.Append(reinterpret_cast<const uint8*>(&MasterGuid), sizeof(MasterGuid));
+            Bytes.Add(0);
+            Client->SendRawPacket(0x0076, Bytes);
+            return true;
+        }
         if(Action==TEXT("group_ready")) {if(!H.ReadyCheck.bActive) return false; Client->SendReadyCheckConfirm(true); return true;}
         if(Action==TEXT("group_leave")) {Client->SendRawPacket(0x007B,{}); return true;}
         if(Action==TEXT("group_walk"))

@@ -57,7 +57,7 @@
     {"op":"lua_wait","condition":"UnitCastingInfo('player')=='Hearthstone'","timeout":12},
     {"op":"wait","seconds":11.0},
     {"op":"lua","code":"assert(GetBindLocation()=='Goldshire' and QABindNotices==1 and GetItemCount(6948)==1)"},
-    {"op":"capture","name":"03-hearthstone-returned-to-inn"}
+    {"op":"assert_position","position":[-9466.398,16.191,56.983],"tolerance":2,"timeout":12}
   ],
   "qaRelogSteps": [
     {"op":"wait_world","timeout":140},

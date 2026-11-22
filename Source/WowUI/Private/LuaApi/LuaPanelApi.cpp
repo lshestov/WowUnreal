@@ -6,6 +6,7 @@
 #include "WowSavedVariables.h"
 #include "WowUiText.h"
 #include "WowMapUi.h"
+#include "WowQuestRewardUi.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "GameFramework/GameUserSettings.h"
 #include "UnrealClient.h"
@@ -50,6 +51,27 @@ const FWowQuestLogEntry* SelectedQuest(FWowLuaContext* C,int32 Index=0)
 const FWowQuestTemplate* QuestData(FWowLuaContext* C,const FWowQuestLogEntry* Quest)
 {
     return C && C->ConnectionManager && Quest?C->ConnectionManager->PacketHandler.QuestTemplates.Find(Quest->QuestId):nullptr;
+}
+const FWowQuestDetails* DialogReward(const FWowLuaContext* C)
+{
+    return C && C->bQuestRewardDialogActive && C->ConnectionManager ? &C->ConnectionManager->PacketHandler.QuestDetails : nullptr;
+}
+int PushQuestRewardSpell(lua_State* L, uint32 Display, int32 Cast)
+{
+    const auto Spell = WowQuestRewardUi::Spell(Display, Cast);
+    if (Spell.Icon.IsEmpty()) lua_pushnil(L); else lua_pushstring(L, TCHAR_TO_UTF8(*Spell.Icon));
+    if (Spell.Name.IsEmpty()) lua_pushnil(L); else lua_pushstring(L, TCHAR_TO_UTF8(*Spell.Name));
+    if (Spell.bTradeskill) lua_pushinteger(L, 1); else lua_pushnil(L);
+    if (Spell.bLearned) lua_pushinteger(L, 1); else lua_pushnil(L);
+    return 4;
+}
+int PushQuestRewardTitle(lua_State* L, const FWowLuaContext* C, uint32 Id)
+{
+    const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    const FString Title = WowQuestRewardUi::Title(Id, Player && Player->GetGenderId() == 1,
+        C && C->ConnectionManager ? C->ConnectionManager->GetCharacterName() : FString());
+    if (Title.IsEmpty()) lua_pushnil(L); else lua_pushstring(L, TCHAR_TO_UTF8(*Title));
+    return 1;
 }
 FString QuestText(FWowLuaContext* C,const FString& Text)
 {
@@ -126,6 +148,18 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"SetDungeonDifficulty",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Mode=luaL_checkinteger(S,1)-1; if(C && C->ConnectionManager && Mode<2) { TArray<uint8> Data; Data.Append(reinterpret_cast<const uint8*>(&Mode),4); C->ConnectionManager->SendRawPacket(0x329,Data); } return 0; });
     RegisterPanel(L,"SetRaidDifficulty",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Mode=luaL_checkinteger(S,1)-1; if(C && C->ConnectionManager && Mode<4) { TArray<uint8> Data; Data.Append(reinterpret_cast<const uint8*>(&Mode),4); C->ConnectionManager->SendRawPacket(0x4EB,Data); } return 0; });
     RegisterPanel(L,"RequestRaidInfo",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->SendRawPacket(0x2CD,{}); return 0; });
+    RegisterPanel(L, "CanShowResetInstances", [](lua_State* S)->int {
+        const auto* C = GetContext(S);
+        if (C && C->ConnectionManager && C->ConnectionManager->PacketHandler.CanShowResetInstances()) lua_pushinteger(S, 1);
+        else lua_pushnil(S);
+        return 1;
+    });
+    RegisterPanel(L, "ResetInstances", [](lua_State* S)->int {
+        auto* C = GetContext(S);
+        if (C && C->ConnectionManager && C->ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+            C->ConnectionManager->PacketHandler.SendResetInstances();
+        return 0;
+    });
     RegisterPanel(L,"GetNumSavedInstances",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushinteger(S,C && C->ConnectionManager?C->ConnectionManager->PacketHandler.SavedInstances.Num():0); return 1; });
     RegisterPanel(L,"GetSavedInstanceInfo",[](lua_State* S)->int {
         auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; if(!C || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.SavedInstances.IsValidIndex(I)) { lua_pushnil(S); return 1; }
@@ -197,17 +231,24 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetNumQuestLogChoices",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); lua_pushinteger(S,Q?Q->Choices.Num():0); return 1; });
     RegisterPanel(L,"GetQuestLogRewardInfo",[](lua_State* S)->int { return QuestRewardInfo(S,false); });
     RegisterPanel(L,"GetQuestLogChoiceInfo",[](lua_State* S)->int { return QuestRewardInfo(S,true); });
+    RegisterPanel(L,"GetRewardHonor",[](lua_State* S)->int { const auto* Q = DialogReward(GetContext(S)); lua_pushinteger(S, Q ? Q->HonorTenths / 10 : 0); return 1; });
+    RegisterPanel(L,"GetRewardTalents",[](lua_State* S)->int { const auto* Q = DialogReward(GetContext(S)); lua_pushinteger(S, Q ? Q->Talents : 0); return 1; });
+    RegisterPanel(L,"GetRewardArenaPoints",[](lua_State* S)->int { const auto* Q = DialogReward(GetContext(S)); lua_pushinteger(S, Q ? Q->ArenaPoints : 0); return 1; });
+    RegisterPanel(L,"GetRewardTitle",[](lua_State* S)->int {
+        const auto* C = GetContext(S); const auto* Q = DialogReward(C); return PushQuestRewardTitle(S, C, Q ? Q->TitleId : 0);
+    });
+    RegisterPanel(L,"GetRewardSpell",[](lua_State* S)->int {
+        const auto* Q = DialogReward(GetContext(S)); return PushQuestRewardSpell(S, Q ? Q->DisplaySpell : 0, Q ? Q->CastSpell : 0);
+    });
     RegisterPanel(L,"GetQuestLogRewardHonor",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); lua_pushinteger(S,Q?Q->Honor:0); return 1; });
     RegisterPanel(L,"GetQuestLogRewardTalents",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); lua_pushinteger(S,Q?Q->Talents:0); return 1; });
     RegisterPanel(L,"GetQuestLogRewardArenaPoints",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); lua_pushinteger(S,Q?Q->ArenaPoints:0); return 1; });
     RegisterPanel(L,"GetQuestLogRewardTitle",[](lua_State* S)->int {
-        auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); const auto* T=Q?FDbcStore::Get().TitleById(Q->TitleId):nullptr; const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr;
-        if(T && P) { FString Name=P->GetGenderId()==1?T->Female:T->Male; Name=Name.Replace(TEXT("%s"),*C->ConnectionManager->GetCharacterName()); lua_pushstring(S,TCHAR_TO_UTF8(*Name)); } else lua_pushnil(S); return 1;
+        auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); return PushQuestRewardTitle(S, C, Q ? Q->TitleId : 0);
     });
     RegisterPanel(L,"GetQuestLogRewardSpell",[](lua_State* S)->int {
-        auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); const uint32 Id=Q?(Q->RewardSpell?Q->RewardSpell:Q->RewardSpellCast):0; const auto* Spell=FDbcStore::Get().Spells().GetById(Id);
-        if(!Spell) { lua_pushnil(S); return 1; } const auto* Icon=FDbcStore::Get().SpellIcons().GetById(Spell->SpellIconID);
-        lua_pushstring(S,Icon?TCHAR_TO_UTF8(*Icon->TexturePath):""); lua_pushstring(S,TCHAR_TO_UTF8(*Spell->SpellName)); lua_pushboolean(S,Spell->Effect[0]==36); lua_pushboolean(S,Q->RewardSpell!=0); return 4;
+        auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C));
+        return PushQuestRewardSpell(S, Q ? Q->RewardSpell : 0, Q ? int32(Q->RewardSpellCast) : 0);
     });
     RegisterPanel(L,"GetQuestLogRewardXP",[](lua_State* S)->int {
         auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; uint32 XP=0;

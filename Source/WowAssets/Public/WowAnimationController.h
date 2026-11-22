@@ -194,6 +194,7 @@ public:
      */
     UFUNCTION(BlueprintCallable)
     bool PlayAnimationById(EWowAnimId AnimId, bool bLooping = true);
+    float PlayEmoteSequence(uint32 AnimationId);
     bool PlayStandPose(EWowAnimId AnimId);
 
     /** Character pose from the spell's original precast/cast visual kit. */

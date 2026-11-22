@@ -33,6 +33,7 @@ namespace WowPacketAudit
         const bool bCollision = Opcode == (bReceive ? SMSG_MOVE_SET_COLLISION_HGT : CMSG_MOVE_SET_COLLISION_HGT_ACK);
         const bool bRoot = bReceive ? Opcode == SMSG_FORCE_MOVE_ROOT || Opcode == SMSG_FORCE_MOVE_UNROOT
             : Opcode == CMSG_FORCE_MOVE_ROOT_ACK || Opcode == CMSG_FORCE_MOVE_UNROOT_ACK;
+        const bool bKnockback = Opcode == (bReceive ? SMSG_MOVE_KNOCK_BACK : CMSG_MOVE_KNOCK_BACK_ACK);
         const bool bSurfaceEffect = bReceive
             ? Opcode == SMSG_MOVE_WATER_WALK || Opcode == SMSG_MOVE_LAND_WALK ||
                 (Opcode >= SMSG_MOVE_FEATHER_FALL && Opcode <= SMSG_MOVE_UNSET_HOVER)
@@ -40,7 +41,7 @@ namespace WowPacketAudit
         const bool bSplineRate = bReceive && ((Opcode >= SMSG_SPLINE_SET_RUN_SPEED && Opcode <= SMSG_SPLINE_SET_TURN_RATE)
             || Opcode == SMSG_SPLINE_SET_FLIGHT_SPEED || Opcode == SMSG_SPLINE_SET_FLIGHT_BACK_SPEED
             || Opcode == SMSG_SPLINE_SET_PITCH_RATE);
-        if (!bCollision && !bRoot && !bSplineRate && !bSurfaceEffect) return;
+        if (!bCollision && !bRoot && !bKnockback && !bSplineRate && !bSurfaceEffect) return;
 
         uint64 Guid;
         if (!ReadAuditGuid(Reader, Guid) || !Reader.CanRead(4)) return;
@@ -54,7 +55,7 @@ namespace WowPacketAudit
         const uint32 Counter = Reader.ReadU32();
         if (bReceive)
         {
-            if ((bRoot || bSurfaceEffect) && Reader.Remaining() == 0)
+            if (((bRoot || bSurfaceEffect) && Reader.Remaining() == 0) || (bKnockback && Reader.Remaining() == 16))
                 UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=rx opcode=0x%04X guid=%llu counter=%u"), Opcode, Guid, Counter);
             if (bCollision && Reader.Remaining() == 4)
             {
@@ -64,7 +65,8 @@ namespace WowPacketAudit
             }
             return;
         }
-        if (!Reader.CanRead(bCollision || bSurfaceEffect ? 34 : 30)) return;
+        const int32 MinimumMovementBytes = bKnockback ? 46 : bCollision || bSurfaceEffect ? 34 : 30;
+        if (!Reader.CanRead(MinimumMovementBytes)) return;
         const uint32 Flags = Reader.ReadU32();
         Reader.Skip(14); // Extra flags, movement clock, X and Y.
         const float Z = Reader.ReadFloat();

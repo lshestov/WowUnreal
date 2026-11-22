@@ -584,25 +584,29 @@
     {
       "name": "SMSG_CHAR_ENUM",
       "direction": "rx",
-      "status": "partial",
-      "fields": "The server starts with a u8 count. Each emitted row begins u64 character ID, UTF-8 C-string name, u8 race/class/gender, five appearance bytes and u8 level, then u32 zone/map and float32 X/Y/Z. Client consumes those fields, skips u32 guild/status/customization, u8 first-login and three u32 pet fields, then reads all 23 visual equipment entries of u32 display, u8 inventory type and u32 aura. Server ghost/customization/pet branches vary field values while preserving widths. Server row serializer is Player.cpp:1155.",
-      "impact": "Ordinary character selection matches row offsets. The client omits status/recustomization and pet preview fields and constructs names byte-by-byte, so an allowed non-ASCII name would not decode as the original UTF-8.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:479",
-      "server": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:219"
+      "status": "reviewed_match",
+      "fields": "u8 count, then u64 character, UTF-8 name, u8 race/class/gender, five appearance bytes and u8 level, u32 zone/map, three coordinates, u32 guild/flags/customization, u8 first login, three u32 pet fields and 23 equipment records (u32 display, u8 inventory type, u32 enchant aura). Empty lists and final record rejection are fixture cases. Row flags choose helm/cloak visibility, and the preview attaches a received pet display to attachment 1.",
+      "impact": "Source and Editor fixture bind all fields. Native character-selection appearance, non-ASCII display and pet positioning depend on the accepted scenario for the corresponding SHA.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:476",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:1155",
+      "automation": "WowUnreal.Network.CharacterRoster",
+      "baseline_status": "partial",
+      "baseline_fields": "The earlier reader skipped u32 guild/status/customization, u8 first login and three u32 pet fields. It decoded the name byte by byte and consumed all 23 equipment entries."
     },
     {
       "name": "SMSG_COMPRESSED_UPDATE_OBJECT",
       "direction": "rx",
       "status": "partial",
-      "fields": "Для блока LIVING проверены transport.time2 по flags2 0x0400, pitch по flags2 0x0020, положение fallTime, девяти скоростей и следующего блока. Другие варианты UPDATE_OBJECT в этой строке не проверены.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:669",
-      "server": "src/azerothcore-wotlk/src/server/game/Entities/Object/Object.cpp:341",
-      "baseline_status": "discrepancy",
-      "baseline_fields": "0x0200 вместо 0x0400 для time2, а отдельный pitch по flags2 0x0020 пропускался.",
-      "baseline_client": "logs/wowunreal-packet-audit/before/Source/WowNetwork/Private/WowPacketHandler.cpp:671",
-      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout",
+      "fields": "u32 uncompressed size followed by zlib with the same bounded object-block body. The active create spline and later entity fields are checked through the identical decoder with regular and compressed envelopes. This does not certify every update-field family.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowObjectUpdates.cpp:135",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSocket.cpp:118",
+      "baseline_status": "partial",
+      "baseline_fields": "Для блока LIVING проверены transport.time2 по flags2 0x0400, pitch по flags2 0x0020, положение fallTime, девяти скоростей и следующего блока. Другие варианты UPDATE_OBJECT в этой строке не проверены.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:669",
+      "automation": "WowUnreal.Network.CreateSplineObjectUpdates",
       "flag_reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/UnitDefines.h:435",
-      "server_movement": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:15570"
+      "server_movement": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:15570",
+      "original": "src/wowdecomp/WoW/Source/Object/CClientMoveUpdate.cpp:24"
     },
     {
       "name": "SMSG_CONTACT_LIST",
@@ -620,11 +624,14 @@
     {
       "name": "SMSG_CREATURE_QUERY_RESPONSE",
       "direction": "rx",
-      "status": "partial",
-      "fields": "u32 entry, and an entry with the high bit set is the full missing-template reply. Success prefix is main name, three empty alternate C strings, title and icon C strings, then u32 flags/type/family. Client stores name/title/type/family and discards the flags and entire remaining rank, kill-credit, display, resource scaling and movement tail. The deployed uncached path also includes six quest-item slots.",
-      "impact": "The visible name/title and family come from aligned fields. A creature model or tooltip feature depending exclusively on other template fields cannot use them from this reader. Other object updates may already provide the data.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2291",
-      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:112"
+      "status": "reviewed_match",
+      "fields": "u32 entry with a high-bit missing reply, else four name C strings, title and icon C strings, then a 77-byte tail. Tail contains u32 flags, type, family, rank, two kill credits, four displays, f32 health/mana modifiers, u8 racial leader, six u32 quest items and u32 movement ID. Runtime caches this record. UnitClassification uses rank and pet guard, and UnitCreatureFamily resolves the DBC family.",
+      "impact": "Scene and FrameXML now have source-backed elite classification and creature family. Native checks for a visible elite and for family are separate from the field comparison.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1709",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:112",
+      "automation": "WowUnreal.Npc.FamilyModelScale",
+      "baseline_status": "partial",
+      "baseline_fields": "The earlier reader kept name/title/type/family and discarded rank, model, resource, quest-item and movement metadata."
     },
     {
       "name": "SMSG_CRITERIA_UPDATE",
@@ -801,7 +808,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u64 sender, u32 menu and title-text IDs, u32 options count. Each option has u32 index, u8 icon, u8 coded flag, u32 box money and two C strings. Quest count is u32 and each valid quest has u32 ID/icon, int32 level, u32 flags, u8 repeatable and localized title. The ordinary option and quest layouts align. Server's nonexistent quest-template branch would omit that row despite count; invalid DB data is outside this finding.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:39",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:48",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:197"
     },
     {
@@ -1035,11 +1042,14 @@
     {
       "name": "SMSG_NPC_TEXT_UPDATE",
       "direction": "rx",
-      "status": "partial",
-      "fields": "u32 text ID, then eight records of float32 weight, two localized C strings, u32 language and three pairs of u32 emote delay and emote ID. Server's fallback emits the same slots with greeting strings and zeros. Client reads weight and text, skips all 28 metadata bytes per record.",
-      "impact": "Greeting text is available. This reader cannot deliver the server's greeting language or timed emotes.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:106",
-      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:286"
+      "status": "reviewed_match",
+      "fields": "u32 text ID, then eight records of f32 weight, male/female C strings, u32 language, and three (u32 delay, u32 emote) pairs. The fallback has the same widths. Runtime selects the weighted speaker greeting, keeps its language and queues its timed gestures. Language translation or obfuscation has no proven player scenario.",
+      "impact": "Native source/fixture scope includes the greeting and emote payload. Confirm localized display and visible gesture for the specific runtime SHA.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:152",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:286",
+      "automation": "WowUnreal.Gameplay.GossipPackets",
+      "baseline_status": "partial",
+      "baseline_fields": "Reader kept weights and strings but skipped the per-row language and emote metadata."
     },
     {
       "name": "SMSG_PARTYKILLLOG",
@@ -1076,11 +1086,14 @@
     {
       "name": "SMSG_QUESTGIVER_OFFER_REWARD",
       "direction": "rx",
-      "status": "partial",
-      "fields": "Both endpoints align on uint64 giver GUID, uint32 quest ID, title/reward text C strings, uint8 auto finish, uint32 flags, uint32 suggested group size, uint32 emote count and that many pairs of uint32 delay and emote ID. The reader skips the three metadata fields and all emotes. Its ReadRewards reads both count-prefixed item groups with uint32 ID, count and display ID per entry, then uint32 money and XP. Each item display ID is present even without a template, when the server writes zero. The reader stops before the server's honor x10, float32 zero, uint32 8, spell to display, signed spell to cast, title, talent and arena values, uint32 zero and three five-entry faction arrays (uint32 IDs, int32 value IDs, uint32 overrides).",
-      "impact": "The reward-dialog state cannot show the honor, spell, title, talent, arena or faction reward supplied by this message alone. A quest with nonzero reward fields is needed to check the resulting dialog. The server still grants rewards authoritatively.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:207",
-      "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:659"
+      "status": "reviewed_match",
+      "fields": "u64 giver, u32 quest, title/reward C strings, u8 continue, u32 flags and suggested players, u32 emote count and (u32 delay, u32 ID) pairs. Then counted choice/guaranteed rows of u32 item/count/display, u32 money/XP/honor×10, f32 honor placeholder, the fixed offer-only u32 8, display spell, i32 cast spell, title, talents, arena, faction mask placeholder and three five-entry faction arrays. The body is fully bounded and its timed gestures go to the actor animation queue.",
+      "impact": "Known award values are available to the reward dialog. A native quest with nonzero honor, title, spell, or faction rewards is needed to establish each specialized presentation.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:273",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:659",
+      "automation": "WowUnreal.Gameplay.QuestPackets",
+      "baseline_status": "partial",
+      "baseline_fields": "The earlier reader skipped the gesture list and stopped after base money and XP."
     },
     {
       "name": "SMSG_QUESTGIVER_QUEST_COMPLETE",
@@ -1094,11 +1107,14 @@
     {
       "name": "SMSG_QUESTGIVER_QUEST_DETAILS",
       "direction": "rx",
-      "status": "partial",
-      "fields": "Client reads u64 giver, skips u64 divider, reads u32 quest ID, title/details/objectives C strings and u8 activate, u32 flags, u32 suggested group, u8 finished. It selects auto-accept from the flags and reads count-prefixed reward rows of u32 item/count/display plus money and XP. Server hidden rewards uses four zero u32 slots there. Client stops before server honor, unknown float, reward spells, title/talents/arena, faction arrays and emote/delay list.",
-      "impact": "The tested ordinary accept dialog and base rewards can use this packet. Conditional reward details and NPC quest-greeting emotes are omitted from this reader.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:159",
-      "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:404"
+      "status": "reviewed_match",
+      "fields": "u64 giver and divider, u32 quest, three C strings, u8 activate, u32 flags and suggested players, u8 finished. Hidden rewards send zero choice/item counts, money and XP while preserving the remaining layout. The resource/spell/title/talent/arena/faction reward tail is read, then u32 emote count and (u32 emote ID, u32 delay) pairs. This order differs from the offer reward packet. Gameplay queues gestures with the model animation duration and 500 ms separation.",
+      "impact": "The acceptance dialog has specialized reward metadata, and shared quests retain the divider for the accept response. Run the shared flow and timed visible gestures on the exact build to verify gameplay.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:214",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:404",
+      "automation": "WowUnreal.Gameplay.QuestPackets",
+      "baseline_status": "partial",
+      "baseline_fields": "The earlier reader skipped the divider and stopped before supplemental reward and emote fields."
     },
     {
       "name": "SMSG_QUESTGIVER_REQUEST_ITEMS",
@@ -1256,10 +1272,42 @@
       "name": "SMSG_SPELL_GO",
       "direction": "rx",
       "status": "partial",
-      "fields": "Два packed GUID, u8 счётчика, u32 ID/флагов/времени. Основные списки попаданий и промахов сверены. Дальнейшие ветки целей/рун/снаряда и остальных флагов не покрыты полностью.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:242",
+      "fields": "Two packed GUIDs, u8 counter, u32 ID/flags/time, hit/miss arrays, optional reflect and the target tail. Local power, two rune masks plus spent-slot progress, and optional missile angle and delay are parsed and consumed. Rune slot updates feed the stock spell/action eligibility check using the DBC spell rune cost and death substitution. Specialized target and visual branches remain outside this review.",
+      "impact": "The earlier timer-only #101 and the newer two-rune stock action usability scenario must be evaluated on their own SHAs.",
+      "automation": "WowUnreal.Hud.DeathKnightRuneUsability",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:259",
       "server": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:5035",
       "server_hits": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:5185"
+    },
+    {
+      "name": "SMSG_CONVERT_RUNE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u8 zero-based slot and u8 current type with Blood 0, Unholy 1, Frost 2 and Death 3. Runtime preserves each slot's cooldown, fires its type event and refreshes spell and action eligibility.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatResources.cpp:139",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:13794",
+      "original": "src/wowdecomp/WoW/Source/Ui/RuneInfo.cpp:346",
+      "automation": "WowUnreal.Hud.DeathKnightRuneUsability"
+    },
+    {
+      "name": "SMSG_RESYNC_RUNES",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 slot count followed by that many (u8 type, u8 cooldown progress) pairs. A value of 255 represents full restoration. The client validates all types and lengths before replacing the slot count and timings.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatResources.cpp:148",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:13802",
+      "original": "src/wowdecomp/WoW/Source/Ui/RuneInfo.cpp:395",
+      "automation": "WowUnreal.Network.DeathKnightRunes"
+    },
+    {
+      "name": "SMSG_ADD_RUNE_POWER",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 bits address zero-based slots. Each selected cooling slot becomes ready and refreshes eligibility through its rune event.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatResources.cpp:165",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:13814",
+      "original": "src/wowdecomp/WoW/Source/Ui/RuneInfo.cpp:420",
+      "automation": "WowUnreal.Network.DeathKnightRunes"
     },
     {
       "name": "SMSG_SPELL_START",
@@ -1440,15 +1488,16 @@
       "name": "SMSG_UPDATE_OBJECT",
       "direction": "rx",
       "status": "partial",
-      "fields": "Для блока LIVING проверены transport.time2 по flags2 0x0400, pitch по flags2 0x0020, положение fallTime, девяти скоростей и следующего блока. Другие варианты UPDATE_OBJECT в этой строке не проверены.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:669",
+      "fields": "Validated complete counted object blocks before publication. LIVING shared movement data and nine speeds precede a full active create spline, including facing union, elapsed/duration/ID, modifiers, timed effect and full nodes/mode/endpoint. Linear and Catmull-Rom, cyclic and transport-local geometry, plus next-entity field alignment have a targeted fixture. Other object-field conditional semantic routes remain separate.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowObjectUpdates.cpp:150",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Object/Object.cpp:341",
-      "baseline_status": "discrepancy",
-      "baseline_fields": "0x0200 вместо 0x0400 для time2, а отдельный pitch по flags2 0x0020 пропускался.",
-      "baseline_client": "logs/wowunreal-packet-audit/before/Source/WowNetwork/Private/WowPacketHandler.cpp:671",
-      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout",
+      "baseline_status": "partial",
+      "baseline_fields": "Для блока LIVING проверены transport.time2 по flags2 0x0400, pitch по flags2 0x0020, положение fallTime, девяти скоростей и следующего блока. Другие варианты UPDATE_OBJECT в этой строке не проверены.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:669",
+      "automation": "WowUnreal.Network.CreateSplineObjectUpdates",
       "flag_reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/UnitDefines.h:435",
-      "server_movement": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:15570"
+      "server_movement": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:15570",
+      "original": "src/wowdecomp/WoW/Source/Object/CClientMoveUpdate.cpp:24"
     },
     {
       "name": "SMSG_UPDATE_WORLD_STATE",
@@ -2175,9 +2224,10 @@
       "name": "CMSG_QUESTGIVER_ACCEPT_QUEST",
       "direction": "tx",
       "status": "reviewed_match",
-      "fields": "uint64 questgiver GUID, uint32 quest ID, uint32 unknown field written as zero. SendQuestAccept uses this builder and the server reads all three before selecting NPC, object, item or player-specific logic.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionCommands.cpp:31",
-      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:113"
+      "fields": "u64 giver or active shared quest's u64 divider, u32 quest, u32 finished from the matching offer or zero. Server reads all three before choosing NPC, object, item or player-specific logic. The divider is used only when the offer matches both giver and quest.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionCommands.cpp:41",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:113",
+      "automation": "WowUnreal.Gameplay.QuestPackets"
     },
     {
       "name": "CMSG_QUESTGIVER_CHOOSE_REWARD",
@@ -5074,6 +5124,66 @@
       "automation": "WowUnreal.Network.ThreatPackets",
       "baseline_status": "gap",
       "baseline_fields": "Phase 4 main had no world threat state consumer for this paired-server direction."
+    },
+    {
+      "name": "SMSG_COOLDOWN_EVENT",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 spell and full caster GUID. Matching local or pet history starts the already-held timer, which retains normal item/category duration. Duplicate events preserve running timers. The real potion-after-combat path still needs a live case.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowEventCooldownPackets.cpp:54",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:11309",
+      "original": "src/wowdecomp/WoW/Source/Magic/MagicClient/Spell_C.cpp:4409",
+      "automation": "WowUnreal.Network.EventSpellState"
+    },
+    {
+      "name": "SMSG_SET_FLAT_SPELL_MODIFIER",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "u8 class-mask bit, u8 operation, i32 replacement amount. Applies signed flat changes with 96 spell-family bits in range, cast-time, action-resource and inferred cooldown consumers. Other stock operations and live effects remain unverified.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSpellModifierPackets.cpp:14",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:10123",
+      "original": "src/wowdecomp/WoW/Source/Magic/MagicClient/Spell_C.cpp:2894",
+      "automation": "WowUnreal.Network.EventSpellState"
+    },
+    {
+      "name": "SMSG_SET_PCT_SPELL_MODIFIER",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "u8 class-mask bit, u8 operation, i32 replacement percentage. The signed table combines flat values first and then the aggregate percentage for a matching current-class spell. Only wired client consumers and specific branches have been reviewed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSpellModifierPackets.cpp:14",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:10123",
+      "original": "src/wowdecomp/WoW/Source/Magic/MagicClient/Spell_C.cpp:2894",
+      "automation": "WowUnreal.Network.EventSpellState"
+    },
+    {
+      "name": "SMSG_PET_UPDATE_COMBO_POINTS",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed current pet GUID, packed combo target GUID, u8 points. PET LUA query scopes points to the selected or explicit matching target and separate pet events, including the zero clear. Live acquisition has not been repeated.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSpellModifierPackets.cpp:53",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:12981",
+      "original": "src/wowdecomp/WoW/Source/Ui/PetInfo.cpp:1194",
+      "automation": "WowUnreal.Network.EventSpellState"
+    },
+    {
+      "name": "SMSG_PLAY_SPELL_VISUAL",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Full unit GUID then u32 SpellVisualKit ID. Ordinary trainer visual kit 179 plays the corresponding cast animation. Kit-only body is independent of ordinary spell start/go.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowDirectSpellVisualPackets.cpp:13",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:14872",
+      "original": "src/wowdecomp/WoW/Source/Magic/MagicClient/Spell_C.cpp:4825",
+      "automation": "WowUnreal.Network.DirectSpellVisualKits"
+    },
+    {
+      "name": "SMSG_PLAY_SPELL_IMPACT",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Full target GUID then u32 SpellVisualKit ID. Tracked target receives the impact attachment and animation. Ordinary trainer kit 362 references character animation 113 and a base kit attachment.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowDirectSpellVisualPackets.cpp:13",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:14880",
+      "original": "src/wowdecomp/WoW/Source/Magic/MagicClient/Spell_C.cpp:4846",
+      "automation": "WowUnreal.Network.DirectSpellVisualKits"
     }
   ]
 }

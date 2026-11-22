@@ -1,0 +1,42 @@
+{
+  "description": "Discover Sentinel Hill's flight path from the stock interaction and verify Thor's green overhead marker disappears and stays gone after reconnecting.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaSpawnEntry": 523,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"askedThorTaxiStatusOnce","direction":"tx","opcode":"01AA","minBytes":8,"maxBytes":8,"minCount":1,"maxCount":1},
+    {"name":"firstUnknownThenKnown","direction":"rx","opcode":"01AB","minBytes":9,"maxBytes":9,"minCount":2},
+    {"name":"newFlightPathNotification","direction":"rx","opcode":"01AF","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"knownNodeAnsweredOnNewSession","direction":"rx","opcode":"01AB","minBytes":9,"maxBytes":9,"minCount":1},
+    {"name":"noRepeatedDiscovery","direction":"rx","opcode":"01AF","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"select_entry","entry":523,"timeout":25},
+    {"op":"approach","range":3.75,"timeout":20},
+    {"op":"frame_camera_target","distance":425,"sideView":true},
+    {"op":"move_pointer","x":0.77,"y":0.36},
+    {"op":"inspect_unit_overhead","entry":523,"marker":"TalkToMeGreen","showName":true,"label":"thor-undiscovered","timeout":15},
+    {"op":"capture","name":"01-thor-unlearned-flight-node"},
+    {"op":"interact"},
+    {"op":"inspect_unit_overhead","entry":523,"marker":"","showName":true,"label":"thor-learned","timeout":15},
+    {"op":"capture","name":"02-thor-flight-marker-cleared"},
+    {"op":"interact"},
+    {"op":"lua_wait","condition":"TaxiFrame:IsVisible() and TaxiMerchant:GetText()=='Thor' and NumTaxiNodes()>0","timeout":15},
+    {"op":"capture","name":"03-known-sentinel-hill-flight-map"}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"select_entry","entry":523,"timeout":25},
+    {"op":"frame_camera_target","distance":425,"sideView":true},
+    {"op":"inspect_unit_overhead","entry":523,"marker":"","showName":true,"label":"thor-already-known-after-relog","timeout":12}
+  ]
+}

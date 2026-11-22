@@ -6,6 +6,7 @@
 struct WOWDATA_API FCreatureFamilyDbcEntry
 {
     uint32 ID = 0;
+    FString Name;
     float MinScale = 1, MaxScale = 1;
     int32 MinScaleLevel = 1, MaxScaleLevel = 1;
 

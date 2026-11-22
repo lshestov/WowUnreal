@@ -1086,6 +1086,26 @@ struct FWowGameplayProbe
                 Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Sample);
             }
         }
+        else if (Op == TEXT("peer_wait_for_primary_displacement"))
+        {
+            const auto* Observer = Peer && Peer->Ready() ? Peer->Get() : nullptr;
+            const auto* ObservedPlayer = Observer ? Observer->PacketHandler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid) : nullptr;
+            const auto* Pawn = C.GetPawn().Get();
+            if (ObservedPlayer && Pawn && SavedProbePawnPosition.IsSet() && SavedProbeServerPosition.IsSet())
+            {
+                const double ObservedDistance = FVector::Dist2D(ObservedPlayer->Movement.Position, SavedProbeServerPosition.GetValue());
+                const double LocalDistance = FVector::Dist2D(Pawn->GetActorLocation(), SavedProbePawnPosition.GetValue()) / FWowCoordinate::SCALE;
+                const double Minimum = Step->GetNumberField(TEXT("minimumYards"));
+                if (ObservedDistance >= Minimum && LocalDistance >= Minimum)
+                {
+                    const auto Row = MakeShared<FJsonObject>();
+                    Row->SetNumberField(TEXT("observerDisplacementYards"), ObservedDistance);
+                    Row->SetNumberField(TEXT("localDisplacementYards"), LocalDistance);
+                    Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+                    Done = true;
+                }
+            }
+        }
         else if(Op==TEXT("peer_target")) {if(Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid())) {C.SetTarget(Peer->Guid()); Done=true;}}
         else if (Op == TEXT("peer_whisper"))
         {
@@ -1129,6 +1149,29 @@ struct FWowGameplayProbe
                 // Deal damage through the normal reward path: .die can leave the
                 // creature's required player damage unmet and skip encounter credit.
                 Connection->SendChatMessage(TEXT(".damage 100000")); Done=true;
+            }
+        }
+        else if (Op == TEXT("arena_leave_owned"))
+        {
+            const auto RatedMatch = [](const FWowPacketHandler& Packets) -> const FWowPvpState::FQueue*
+            {
+                for (const auto& Queue : Packets.Pvp.Queues) if (Queue.Status == 3 && Queue.Arena == 2) return &Queue;
+                return nullptr;
+            };
+            const auto* CurrentMatch = RatedMatch(Handler);
+            const FString Side = Step->GetStringField(TEXT("side"));
+            if (CurrentMatch && Handler.Pvp.Winner >= 0 && (Side == TEXT("opponent") || Side == TEXT("ally")))
+            {
+                for (const auto& FixturePeer : Peers)
+                {
+                    if (!FixturePeer || !FixturePeer->Ready()) continue;
+                    const auto& PeerPackets = FixturePeer->Get()->PacketHandler;
+                    const auto* PeerMatch = RatedMatch(PeerPackets);
+                    if (!PeerMatch || PeerMatch->Instance != CurrentMatch->Instance || PeerPackets.CurrentMapId != Handler.CurrentMapId ||
+                        (PeerMatch->Team != CurrentMatch->Team) != (Side == TEXT("opponent"))) continue;
+                    Done = FixturePeer->Command(TEXT("arena_leave"), 0, 0);
+                    if (Done) break;
+                }
             }
         }
         else if(Op==TEXT("arena_finish_owned") || Op==TEXT("arena_damage_owned"))

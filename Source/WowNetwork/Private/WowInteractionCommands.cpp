@@ -22,15 +22,30 @@ void UWowConnectionManager::SendQuestQuery(uint64 Guid, uint32 Quest)
     SendRawPacket(WowOpcode::CMSG_QUESTGIVER_QUERY_QUEST,Data);
 }
 
+void UWowConnectionManager::SendItemQuestQuery(uint64 ItemGuid, uint32 QuestId)
+{
+    const auto* Item = PacketHandler.EntityManager.FindItem(ItemGuid);
+    const auto* Data = Item ? PacketHandler.ItemTemplates.Find(Item->Entry) : nullptr;
+    if (!Data || !QuestId || Data->StartQuest != QuestId || IsItemInTrade(ItemGuid) || IsItemInOutgoingMail(ItemGuid)) return;
+    const auto Position = PacketHandler.FindEquipmentSetItem(ItemGuid);
+    if (!Position || (Position->Bag == 255 ? Position->Slot >= 39 : Position->Bag >= 67)) return;
+    SendQuestQuery(ItemGuid, QuestId);
+}
+
 void UWowConnectionManager::RequestQuestTemplate(uint32 Id)
 {
     if(GetState()!=EWowSessionState::WorldInGame || !Id || PacketHandler.QuestTemplates.Contains(Id) || PacketHandler.RequestedQuestTemplates.Contains(Id)) return;
     PacketHandler.RequestedQuestTemplates.Add(Id); TArray<uint8> Data; Append(Data,Id); SendRawPacket(WowOpcode::CMSG_QUEST_QUERY,Data);
 }
 
-TArray<uint8> UWowConnectionManager::BuildQuestAcceptPacket(uint64 Guid,uint32 Quest)
+TArray<uint8> UWowConnectionManager::BuildQuestAcceptPacket(uint64 Guid,uint32 Quest,const FWowQuestDetails* Offer)
 {
-    TArray<uint8> Data; Append(Data,Guid); Append(Data,Quest); Append(Data,uint32(0)); return Data;
+    const bool Matches=Offer && Offer->QuestId==Quest && Offer->QuestGiverGuid==Guid;
+    TArray<uint8> Data;
+    Append(Data,Matches && Offer->DividerGuid ? Offer->DividerGuid : Guid);
+    Append(Data,Quest);
+    Append(Data,Matches ? uint32(Offer->Finished) : 0u);
+    return Data;
 }
 
 void UWowConnectionManager::SendQuestComplete(uint64 Guid, uint32 Quest)

@@ -156,7 +156,7 @@ void AWowPlayerCharacter::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 
 	// Auto-run: inject forward movement each tick
-	if (bIsAutoRunning && !bServerSplineMovement)
+	if (bIsAutoRunning && !bServerSplineMovement && bRealmInputAllowed && !bRealmKnockback)
 	{
 		const FRotator ControlRot = GetControlRotation();
 		const FVector Forward = FRotationMatrix(FRotator(0, ControlRot.Yaw, 0)).GetUnitAxis(EAxis::X);
@@ -205,6 +205,7 @@ void AWowPlayerCharacter::Landed(const FHitResult& Hit)
 void AWowPlayerCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode)
 {
 	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
+    if (!GetCharacterMovement()->IsFalling()) bRealmKnockback=false;
 	if (GetCharacterMovement()->MovementMode == MOVE_None) bAscendHeld = false;
 	if (!GetCharacterMovement()->IsFlying() && !bServerSplineMovement) bPlayerFlightActive = false;
 	if (GetCharacterMovement()->IsSwimming() || (PrevMovementMode == MOVE_Falling &&
@@ -331,7 +332,7 @@ void AWowPlayerCharacter::OnSitOrDescendReleased()
 void AWowPlayerCharacter::Jump()
 {
 	auto* Movement = GetCharacterMovement();
-	if (bAwaitingSpiritRelease || bServerSplineMovement || bServerMovementRooted || Movement->MovementMode == MOVE_None) return;
+	if (bAwaitingSpiritRelease || bServerSplineMovement || IsMoveInputIgnored() || Movement->MovementMode == MOVE_None) return;
 	bAscendHeld = true;
 	if (Movement->IsSwimming() || Movement->IsFlying()) return;
 	if (!bCanFly)
@@ -356,7 +357,33 @@ void AWowPlayerCharacter::StopJumping()
 
 bool AWowPlayerCharacter::IsMoveInputIgnored() const
 {
-	return bServerMovementRooted || Super::IsMoveInputIgnored();
+	return !bRealmInputAllowed || bRealmKnockback || bServerMovementRooted || Super::IsMoveInputIgnored();
+}
+
+void AWowPlayerCharacter::SetRealmInputAllowed(bool Allowed)
+{
+    bRealmInputAllowed=Allowed;
+    if (Allowed) return;
+    bIsAutoRunning=false;
+    ClearHorizontalMovementInput();
+    ConsumeMovementInputVector();
+    StopJumping();
+    SetDescendInput(false);
+    if (GetCharacterMovement()->IsMovingOnGround()) GetCharacterMovement()->StopMovementImmediately();
+}
+
+void AWowPlayerCharacter::ApplyRealmKnockback(const FVector& Velocity)
+{
+    SetServerSplineMovement(false);
+    SetFlightPermission(false);
+    bIsAutoRunning=false;
+    ClearHorizontalMovementInput();
+    ConsumeMovementInputVector();
+    StopJumping();
+    auto* Movement=GetCharacterMovement();
+    Movement->SetMovementMode(MOVE_Falling);
+    Movement->Velocity=Velocity;
+    bRealmKnockback=true;
 }
 
 void AWowPlayerCharacter::SetServerMovementRooted(bool bRooted)
@@ -468,7 +495,7 @@ void AWowPlayerCharacter::OnToggleWalk()
 
 void AWowPlayerCharacter::OnToggleAutoRun()
 {
-    if (bAwaitingSpiritRelease || bServerSplineMovement) return;
+    if (bAwaitingSpiritRelease || bServerSplineMovement || IsMoveInputIgnored()) return;
 	bIsAutoRunning = !bIsAutoRunning;
 	if (bIsAutoRunning)
 	{

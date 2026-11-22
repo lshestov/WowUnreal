@@ -52,6 +52,24 @@ void FWowPacketHandler::ResetGroupState()
     OnGroupUpdated.Broadcast(); if(Icons) OnRaidTargetsUpdated.Broadcast(RaidTargets); if(Ready) OnReadyCheckUpdated.Broadcast(ReadyCheck);
 }
 void FWowPacketHandler::HandleGroupDestroyed(FPacketReader& R) {if(!R.Remaining()) ResetGroupState();}
+void FWowPacketHandler::HandleGroupUninvite(FPacketReader& R)
+{
+    if (R.Remaining()) return;
+    ResetGroupState();
+    Lfg.PartyLocks.Reset();
+    ++Lfg.InfoRevision;
+    if (Lfg.RoleCheck.State == 2)
+    {
+        Lfg.RoleCheck = {};
+        ++Lfg.RoleRevision;
+    }
+    if (Lfg.Proposal.Valid)
+    {
+        Lfg.Proposal = {};
+        ++Lfg.ProposalRevision;
+    }
+    OnGroupUninvited.Broadcast();
+}
 void FWowPacketHandler::HandleGroupLeader(FPacketReader& R)
 {
     FString Name; if(!Text(R,Name) || R.Remaining()) return; uint64 Leader=0;

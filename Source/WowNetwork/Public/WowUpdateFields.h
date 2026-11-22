@@ -182,6 +182,7 @@ namespace PlayerField
     inline constexpr uint16 FIELD_BYTES   = BASE + 0x0419;
     inline constexpr uint16 SELF_RES_SPELL = BASE + 0x041B;
     inline constexpr uint16 RUNE_REGEN_1   = BASE + 0x0485;
+    inline constexpr uint16 FARSIGHT       = BASE + 0x01DC;
     inline constexpr uint16 FIELD_BYTES2  = BASE + 0x0439; // Private player field; byte 3 holds aura vision.
     inline constexpr uint16 XP            = BASE + 0x01E6;
     inline constexpr uint16 NEXT_LEVEL_XP = BASE + 0x01E7;

@@ -12,6 +12,37 @@
 #include "Components/CanvasPanelSlot.h"
 #include "UObject/StrongObjectPtr.h"
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudExperienceMessages,"WowUnreal.Hud.ExperienceMessages",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudExperienceMessages::RunTest(const FString&)
+{
+    FWowLuaVM Lua;
+    Lua.Initialize();
+    FWowFrameManager Frames;
+    FWowEventSystem Events;
+    TStrongObjectPtr<UCanvasPanel> Canvas(NewObject<UCanvasPanel>());
+    FWowLuaContext Context;
+    Context.FrameManager=&Frames;
+    Context.EventSystem=&Events;
+    WowLuaApi::SetContext(Lua.GetState(),&Context);
+    Events.SetLuaVM(&Lua); Events.SetFrameManager(&Frames);
+    Frames.SetEventSystem(&Events); Frames.Initialize(Canvas.Get());
+    Lua.ExecuteString(TEXT("COMBATLOG_XPGAIN_FIRSTPERSON='%s dies, you gain %d experience.'; COMBATLOG_XPGAIN_FIRSTPERSON_GROUP='%s dies, you gain %d experience. (+%d group bonus)'; COMBATLOG_XPGAIN_FIRSTPERSON_UNNAMED='You gain %d experience.'; XP={}; local f=CreateFrame('Frame'); f:RegisterEvent('CHAT_MSG_COMBAT_XP_GAIN'); f:SetScript('OnEvent', function(_,ev,body) table.insert(XP,body) end)"));
+    FWowPacketHandler Handler;
+    auto& Mob=Handler.EntityManager.PromoteToTyped(3,WowTypeMask::OBJECT|WowTypeMask::UNIT);
+    Mob.Entry=38;
+    Handler.CreatureNameCache.Add(38,TEXT("Defias Thug"));
+    Handler.OnExperienceGain.AddLambda([&](const FWowExperienceGain& Gain){ Events.FireExperienceGain(Handler,Gain); });
+    TArray<uint8> Kill={3,0,0,0,0,0,0,0,90,0,0,0,0,90,0,0,0,0,0,0xC0,0x3F,0};
+    Handler.HandlePacket(WowOpcode::SMSG_LOG_XPGAIN,Kill);
+    Kill.Pop();
+    Handler.HandlePacket(WowOpcode::SMSG_LOG_XPGAIN,Kill);
+    Handler.HandlePacket(WowOpcode::SMSG_LOG_XPGAIN,{0,0,0,0,0,0,0,0,70,0,0,0,1,0});
+    TestTrue(TEXT("The actual chat event includes the kill name, group bonus and non-kill total once each"),
+        Lua.ExecuteString(TEXT("assert(#XP==2 and XP[1]=='Defias Thug dies, you gain 90 experience. (+30 group bonus)' and XP[2]=='You gain 70 experience.')")));
+    WowLuaApi::ClearContext(Lua.GetState());
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudExplorationNotifications, "WowUnreal.Hud.ExplorationNotifications", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FHudExplorationNotifications::RunTest(const FString&)
 {

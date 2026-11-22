@@ -1,0 +1,42 @@
+{
+  "description": "Have an owned mage use ordinary Blast Wave in a duel, verify the physical knockback and observe the displacement from the second client.",
+  "qaClass": 8,
+  "qaLevel": 60,
+  "qaGm": false,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "qaSpells": [7266],
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 60,
+  "peerOffset": 4,
+  "peerSpells": [11113],
+  "qaVerifyKnockback": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"knockbackOrder","direction":"rx","opcode":"00EF","minBytes":21},
+    {"name":"knockbackAcknowledgement","direction":"tx","opcode":"00F0","minBytes":35},
+    {"name":"observerKnockbackRelay","direction":"rx","opcode":"00F1","minBytes":32},
+    {"name":"ordinaryLandingAfterKnockback","direction":"tx","opcode":"00C9","minBytes":30}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"peer_start","timeout":65},
+    {"op":"peer_wait_for_primary","timeout":12},
+    {"op":"peer_target","timeout":12},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitName('target')==QAUiPeerName and IsSpellKnown(7266)); FocusUnit('target'); CastSpellByID(7266,'focus')"},
+    {"op":"peer_command","action":"duel_accept","timeout":10},
+    {"op":"lua_wait","condition":"UnitCanAttack('player','focus')","timeout":10},
+    {"op":"frame_camera_target","distance":650},
+    {"op":"remember_position"},
+    {"op":"peer_command","action":"cast_owned","value":11113,"slot":1,"timeout":8},
+    {"op":"inspect_vertical_motion","label":"knockbackAirborne","falling":true,"minSpeed":0,"maxSpeed":40,"minDisplacement":0.05,"maxDisplacement":5,"timeout":5},
+    {"op":"capture","name":"01-blast-wave-airborne"},
+    {"op":"wait_floor","timeout":8},
+    {"op":"peer_wait_for_primary_displacement","minimumYards":1.5,"label":"knockbackVisibleToObserver","timeout":8},
+    {"op":"capture","name":"02-landed-after-blast-wave"},
+    {"op":"peer_cleanup","timeout":75}
+  ]
+}

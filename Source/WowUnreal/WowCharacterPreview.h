@@ -40,6 +40,7 @@ public:
     void ResetCamera();
     bool IsReady() const { return IsValid(CurrentCharacterActor) && !bPending; }
     AActor* GetCharacterActor() const { return CurrentCharacterActor; }
+    AActor* GetPetActor() const { return CurrentPetActor; }
     const FWowCharacterInfo& GetShownCharacter() const { return Requested; }
     uint32 GetRevision() const { return Revision; }
     UTextureRenderTarget2D* GetRenderTarget() const { return RenderTarget; }
@@ -51,6 +52,7 @@ private:
     void PositionCamera();
     bool SetupCreationScene();
     void UpdateSceneAttachment();
+    void IncludeInCapture(AActor* Actor);
     void UpdateSceneLights();
     UPROPERTY() TObjectPtr<USceneCaptureComponent2D> CaptureComponent;
     UPROPERTY() TObjectPtr<UTextureRenderTarget2D> RenderTarget;
@@ -64,6 +66,9 @@ private:
     FLinearColor SceneAmbient=FLinearColor::Black;
     UPROPERTY() TObjectPtr<AActor> CurrentCharacterActor;
     UPROPERTY() TObjectPtr<UWowAnimationController> CurrentAnimationController;
+    UPROPERTY() TObjectPtr<AActor> CurrentPetActor;
+    UPROPERTY() TObjectPtr<UWowAnimationController> PetAnimationController;
+    float PetScaleRatio=1.f;
     UPROPERTY() TObjectPtr<AWowWorldManager> WorldManager;
     UPROPERTY() TObjectPtr<AActor> SceneActor;
     UPROPERTY() TObjectPtr<UWowM2EmitterComponent> SceneRenderer;

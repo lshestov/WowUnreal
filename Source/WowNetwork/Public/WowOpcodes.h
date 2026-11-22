@@ -27,6 +27,13 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_SET_ACTION_BUTTON      = 0x0128;
     inline constexpr uint16 CMSG_AUTH_SESSION            = 0x01ED;
     inline constexpr uint16 CMSG_SET_ACTIVE_MOVER       = 0x026A;
+    inline constexpr uint16 CMSG_MOVE_NOT_ACTIVE_MOVER  = 0x02D1;
+    inline constexpr uint16 SMSG_CLIENT_CONTROL_UPDATE = 0x0159;
+    inline constexpr uint16 SMSG_MOVE_KNOCK_BACK        = 0x00EF;
+    inline constexpr uint16 CMSG_MOVE_KNOCK_BACK_ACK    = 0x00F0;
+    inline constexpr uint16 MSG_MOVE_KNOCK_BACK         = 0x00F1;
+    inline constexpr uint16 SMSG_PRE_RESURRECT         = 0x0494;
+    inline constexpr uint16 SMSG_DURABILITY_DAMAGE_DEATH = 0x02BD;
     inline constexpr uint16 CMSG_MOVE_TIME_SKIPPED      = 0x02CE;
     inline constexpr uint16 CMSG_FORCE_MOVE_ROOT_ACK    = 0x00E9;
     inline constexpr uint16 CMSG_FORCE_MOVE_UNROOT_ACK  = 0x00EB;
@@ -182,6 +189,9 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_CAST_FAILED             = 0x0130;
     inline constexpr uint16 SMSG_SPELL_COOLDOWN          = 0x0134;
     inline constexpr uint16 SMSG_COOLDOWN_EVENT          = 0x0135;
+    inline constexpr uint16 SMSG_SET_FLAT_SPELL_MODIFIER = 0x0266;
+    inline constexpr uint16 SMSG_SET_PCT_SPELL_MODIFIER  = 0x0267;
+    inline constexpr uint16 SMSG_PET_UPDATE_COMBO_POINTS = 0x0492;
     inline constexpr uint16 SMSG_CLEAR_COOLDOWN          = 0x01DE;
     inline constexpr uint16 SMSG_CHAR_CREATE              = 0x003A;
     inline constexpr uint16 SMSG_CHAR_ENUM               = 0x003B;
@@ -346,6 +356,7 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_GROUP_ACCEPT            = 0x0072;
     inline constexpr uint16 CMSG_GROUP_DECLINE           = 0x0073;
     inline constexpr uint16 CMSG_GROUP_UNINVITE          = 0x0075;
+    inline constexpr uint16 SMSG_GROUP_UNINVITE          = 0x0077;
     inline constexpr uint16 CMSG_GROUP_DISBAND           = 0x007B;
     inline constexpr uint16 SMSG_RAID_GROUP_ONLY         = 0x0286;
     inline constexpr uint16 MSG_RAID_TARGET_UPDATE       = 0x0321;
@@ -361,6 +372,16 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_ACTIVATETAXIREPLY      = 0x01AE;
     inline constexpr uint16 CMSG_ACTIVATETAXI           = 0x01AD;
     inline constexpr uint16 SMSG_NEW_TAXI_PATH          = 0x01AF;
+    inline constexpr uint16 CMSG_TAXINODE_STATUS_QUERY = 0x01AA;
+    inline constexpr uint16 SMSG_TAXINODE_STATUS        = 0x01AB;
+    inline constexpr uint16 SMSG_BATTLEGROUND_PLAYER_JOINED = 0x02EC;
+    inline constexpr uint16 SMSG_BATTLEGROUND_PLAYER_LEFT = 0x02ED;
+    inline constexpr uint16 SMSG_ARENA_UNIT_DESTROYED   = 0x04C7;
+    inline constexpr uint16 CMSG_RESET_INSTANCES        = 0x031D;
+    inline constexpr uint16 SMSG_INSTANCE_RESET         = 0x031E;
+    inline constexpr uint16 SMSG_INSTANCE_RESET_FAILED  = 0x031F;
+    inline constexpr uint16 SMSG_UPDATE_LAST_INSTANCE   = 0x0320;
+    inline constexpr uint16 SMSG_UPDATE_INSTANCE_OWNERSHIP = 0x032B;
     inline constexpr uint16 CMSG_ACTIVATETAXIEXPRESS    = 0x0312;
 
     // ── Death / Corpse / Resurrection ────────────────────────────────────────

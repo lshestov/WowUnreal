@@ -4,6 +4,8 @@ struct FWowPvpState
 {
     struct FQueue {uint32 Type=0,Instance=0,Status=0,Map=0,Wait=0,Elapsed=0,Expiry=0; uint8 Arena=0,Min=0,Max=0,Team=0; bool Rated=false; double At=0;};
     FQueue Queues[3];
+    struct FBattlegroundNotice { uint64 Guid; double ExpiresAt; bool bJoined; };
+    TArray<FBattlegroundNotice> BattlegroundNotices;
     struct FRewards {bool Won=false; uint32 Honor=0,Arena=0,LossHonor=0;};
     struct FList {uint64 Vendor=0; uint32 Type=0; uint8 Source=1; bool Random=false; FRewards Reward,RandomReward; TArray<uint32> Instances;} List;
     struct FScore {uint64 Guid=0; uint32 Blows=0,Kills=0,Deaths=0,Honor=0,Damage=0,Healing=0; uint8 Team=0; TArray<uint32> Extra;};

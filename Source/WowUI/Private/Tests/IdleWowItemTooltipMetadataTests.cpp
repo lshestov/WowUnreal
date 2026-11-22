@@ -110,11 +110,24 @@ bool FIdleWowItemMetadataTooltipTest::RunTest(const FString&)
     TestTrue(TEXT("The socket art and set rows are distinct, with the correct values from the original DBC"),
         Lua.ExecuteString(TEXT(R"LUA(
             ItemDataTip:SetBagItem(0,2)
-            assert(ItemText('Yellow Socket')==2 and ItemText('UI-EmptySocket-Yellow.blp')==2 and ItemText('Red Socket')==1)
+            assert(ItemText('Yellow Socket')==2 and ItemText('Red Socket')==1)
             assert(ItemText('Socket Bonus: +4 Dodge Rating')==1)
             assert(ItemText('Warbringer Armor (0/5)')==1 and ItemText('Warbringer Greathelm')==1)
             assert(ItemText('(2) Set: You have a chance')==1 and ItemText('(4) Set: Your Revenge ability')==1 and ItemText('$')==0)
         )LUA")));
+    const int64 TooltipHandle = Frames.FindFrame(TEXT("ItemDataTip"));
+    const auto* EmptySockets = Frames.GetTooltipState(TooltipHandle);
+    int32 YellowArt = 0, RedArt = 0;
+    if (EmptySockets)
+    {
+        for (const auto& Line : EmptySockets->Lines)
+        {
+            if (Line.Text.Contains(TEXT("UI-EmptySocket-Yellow.blp"))) ++YellowArt;
+            if (Line.Text.Contains(TEXT("UI-EmptySocket-Red.blp"))) ++RedArt;
+        }
+    }
+    TestEqual(TEXT("Two empty yellow sockets use the stock yellow art"), YellowArt, 2);
+    TestEqual(TEXT("The empty red socket uses the stock red art"), RedArt, 1);
 
     Player.SetField(PlayerField::INV_SLOT_HEAD, 13);
     Player.SetField(PlayerField::INV_SLOT_HEAD + 4 * 2, 12);
@@ -133,7 +146,7 @@ bool FIdleWowItemMetadataTooltipTest::RunTest(const FString&)
             assert(ItemText('Red Socket')==0 and ItemText('Yellow Socket')==0)
             assert(ItemText('(2) Set: You have a chance')==0 and ItemText('Set: You have a chance')==1 and ItemText('(4) Set: Your Revenge ability')==1)
         )LUA")));
-    const auto* Tooltip = Frames.GetTooltipState(Frames.FindFrame(TEXT("ItemDataTip")));
+    const auto* Tooltip = Frames.GetTooltipState(TooltipHandle);
     const auto* BonusLine = Tooltip ? Tooltip->Lines.FindByPredicate([](const FTooltipLine& Line)
     {
         return Line.Text == TEXT("Socket Bonus: +4 Dodge Rating");

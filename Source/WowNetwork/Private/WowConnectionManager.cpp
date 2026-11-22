@@ -256,6 +256,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
     PacketHandler.ResetServerMotd();
     PacketHandler.ResetMirrorTimers();
     PacketHandler.ResetThreatState();
+    PacketHandler.ResetSpellModifiers();
     for(const auto& Character:CachedCharacters) if(Character.Guid==G) PacketHandler.PlayerNameCache.Add(uint64(G),Character.Name);
 
     // Listen for LOGIN_VERIFY_WORLD to transition to InGame state
@@ -943,6 +944,7 @@ bool UWowConnectionManager::UseActionSlot(int32 SlotIndex)
         {
             const auto* Item=PacketHandler.EntityManager.FindItem(Guid);
             if(!Item || Item->Entry!=Invocation.ActionId) return false;
+            if(T->StartQuest) { SendItemQuestQuery(Guid,T->StartQuest); return true; }
             if(T->UseSpellId) { SendUseItem(Bag,Slot,Guid,T->UseSpellId,Invocation.TargetGuid); return true; }
             if(T->InventoryType) { SendAutoEquipItem(Bag,Slot); return true; }
             return false;
@@ -1133,6 +1135,8 @@ void UWowConnectionManager::SendUseItem(uint8 Bag,uint8 Slot,uint64 ItemGuid,uin
     if(GlyphSocket<0) if(const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId)) for(const uint32 Effect:Spell->Effect) if(Effect==74) { BeginGlyphUse(Bag,Slot,ItemGuid,SpellId); return; }
     if(GlyphSocket>=6) return;
     const uint8 Count=NextSpellCastCount++; PacketHandler.CastFailures.Remove(PacketHandler.EntityManager.LocalPlayerGuid); PacketHandler.LocalCastRequests.Add(Count,SpellId); OnLocalCastSent.ExecuteIfBound(SpellId,Count);
+    if (const auto* Item = PacketHandler.EntityManager.FindItem(ItemGuid))
+        PacketHandler.TrackLocalSpellCooldownRequest(Count, SpellId, ItemGuid, Item->Entry);
     WorldSocket->SendPacket(WowOpcode::CMSG_USE_ITEM,BuildUseItemPacket(Bag,Slot,ItemGuid,SpellId,ExplicitTargetGuid,GlyphSocket<0?0:GlyphSocket,Count));
 }
 
@@ -1523,7 +1527,7 @@ void UWowConnectionManager::SendQuestAccept(int64 QuestGiverGuid, int32 QuestId)
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
 
-    const auto Data=BuildQuestAcceptPacket(static_cast<uint64>(QuestGiverGuid),static_cast<uint32>(QuestId));
+    const auto Data=BuildQuestAcceptPacket(static_cast<uint64>(QuestGiverGuid),static_cast<uint32>(QuestId),&PacketHandler.QuestDetails);
 
     WorldSocket->SendPacket(WowOpcode::CMSG_QUESTGIVER_ACCEPT_QUEST, Data);
     UE_LOG(LogWowNet, Log, TEXT("Accept quest %d from questgiver %lld"), QuestId, QuestGiverGuid);
@@ -1653,6 +1657,7 @@ void UWowConnectionManager::Disconnect()
     PacketHandler.ResetTutorialFlags();
     PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetSpellCooldowns();
+    PacketHandler.ResetSpellModifiers();
     PacketHandler.ResetServerMotd();
     PacketHandler.ResetMirrorTimers();
     bCharacterCreatePending=false;

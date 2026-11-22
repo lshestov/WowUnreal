@@ -1,0 +1,31 @@
+{
+  "description": "Summon the owned warlock's Imp, log out normally, and render the actual realm character-selection record and its saved pet on a fresh native login.",
+  "qaClass": 9,
+  "qaLevel": 12,
+  "qaGm": false,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "qaSpells": [688],
+  "qaRelogCharacterSelectionPet": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"summonImpBySpell","direction":"tx","opcode":"012E","minBytes":9},
+    {"name":"ordinaryLogout","direction":"tx","opcode":"004B","minBytes":0,"maxBytes":0}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"newCharacterListRequest","direction":"tx","opcode":"0037","minBytes":0,"maxBytes":0},
+    {"name":"realCharacterListContainsWarlock","direction":"rx","opcode":"003B","minBytes":50},
+    {"name":"selectionCapturedBeforeAutomaticWorldEntry","direction":"tx","opcode":"003D","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARLOCK' and IsSpellKnown(688)); CastSpellByID(688)"},
+    {"op":"lua_wait","condition":"UnitExists('pet') and UnitHealth('pet')>0 and UnitLevel('pet')>0","timeout":18},
+    {"op":"capture","name":"01-imp-summoned-in-world"}
+  ],
+  "qaRelogSteps": [
+    {"op":"capture_character_selection_pet"}
+  ]
+}

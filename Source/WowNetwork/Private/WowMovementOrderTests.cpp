@@ -213,4 +213,50 @@ bool FWowObserverMovementRates::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowKnockbackControlTest, "WowUnreal.Network.KnockbackAndControl",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowKnockbackControlTest::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    Handler.EntityManager.LocalPlayerGuid=1;
+    auto& Self=Handler.EntityManager.PromoteToTyped(1,WowTypeMask::OBJECT|WowTypeMask::UNIT|WowTypeMask::PLAYER);
+    auto& Peer=Handler.EntityManager.PromoteToTyped(2,WowTypeMask::OBJECT|WowTypeMask::UNIT|WowTypeMask::PLAYER);
+    TArray<uint32> Sent;
+    TArray<uint8> Body;
+    Handler.OnSendPacket.BindLambda([&](uint32 Op,const TArray<uint8>& Data){ Sent.Add(Op); Body=Data; });
+    TArray<uint8> Order={1,1,0x21,0x43,0x65,0x87};
+    for (const float V : {0.6f,0.8f,12.f,-7.f}) AppendMovementOrderValue(Order,V);
+    Handler.HandlePacket(WowOpcode::SMSG_MOVE_KNOCK_BACK,TArray<uint8>(Order.GetData(),Order.Num()-1));
+    TestEqual(TEXT("Incomplete launch does not acknowledge or move"),Sent.Num(),0);
+    Handler.HandlePacket(WowOpcode::SMSG_MOVE_KNOCK_BACK,Order);
+    FPacketReader Ack(Body);
+    TestTrue(TEXT("Knockback ACK echoes mover, counter and post-launch fall flags"),
+        Sent.Num()==1 && Sent[0]==0xF0 && Ack.ReadPackedGuid()==1 && Ack.ReadU32()==0x87654321 && (Ack.ReadU32()&0x5001u)==0x5001u);
+    TestTrue(TEXT("All four signed knockback quantities survive on the character"),Self.Movement.JumpCosAngle==.6f
+        && Self.Movement.JumpSinAngle==.8f && Self.Movement.JumpXYSpeed==12 && Self.Movement.JumpZSpeed==-7);
+    auto Observer=UWowConnectionManager::BuildMovementPacket(2,Self.Movement,17);
+    for (const float V : {.8f,.6f,12.f,-7.f}) AppendMovementOrderValue(Observer,V);
+    Handler.HandlePacket(WowOpcode::MSG_MOVE_KNOCK_BACK,Observer);
+    TestTrue(TEXT("Observer consumes a movement snapshot and the separate trajectory trailer"),
+        Peer.Movement.KnockbackReceivedAt>0 && Peer.Movement.JumpCosAngle==.6f && Peer.Movement.JumpZSpeed==-7 && Sent.Num()==1);
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE,{1,1,0});
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE,{1,1,0});
+    TestTrue(TEXT("Control loss relinquishes the old mover exactly once"),Handler.GetActiveMover()==0 && Sent.Num()==2 && Sent.Last()==0x2D1);
+    Handler.HandlePacket(WowOpcode::SMSG_MOVE_KNOCK_BACK,Order);
+    TestEqual(TEXT("The disabled mover cannot acknowledge a new impulse"),Sent.Num(),2);
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE,{1,1,1});
+    FPacketReader Active(Body);
+    TestTrue(TEXT("Regaining local control sends the full eight-byte mover identity"),Handler.GetActiveMover()==1
+        && Sent.Num()==3 && Sent.Last()==0x26A && Active.Remaining()==8 && Active.ReadU64()==1);
+    int32 Clears=0, Durability=0;
+    Handler.OnClearMissilesForTarget.AddLambda([&](uint64 Guid){ if (Guid==2) ++Clears; });
+    Handler.OnDurabilityDeath.AddLambda([&](){ ++Durability; });
+    Handler.HandlePacket(WowOpcode::SMSG_PRE_RESURRECT,{1,2});
+    Handler.HandlePacket(WowOpcode::SMSG_PRE_RESURRECT,{1,2,0});
+    Handler.HandlePacket(WowOpcode::SMSG_DURABILITY_DAMAGE_DEATH,{});
+    Handler.HandlePacket(WowOpcode::SMSG_DURABILITY_DAMAGE_DEATH,{0});
+    TestTrue(TEXT("Missile cleanup and death repair chat each fire for the correctly shaped packet only"),Clears==1 && Durability==1);
+    return true;
+}
 #endif

@@ -97,6 +97,7 @@ struct WOWNETWORK_API FWowMovementInfo
     uint32 TransportTime2 = 0;
     int8 TransportSeat = -1;
     float SplineElevation = 0;
+    double KnockbackReceivedAt = 0;
 
     // Spline movement data from SMSG_MONSTER_MOVE
     bool bHasActiveSpline = false;
@@ -326,6 +327,10 @@ struct FWowQuestItemRequest
 };
 
 // Quest details for dialog
+struct FWowDialogEmote
+{
+    uint32 DelayMs=0, Id=0;
+};
 struct FWowQuestDetails
 {
     uint64 QuestGiverGuid = 0;
@@ -339,6 +344,14 @@ struct FWowQuestDetails
     TArray<FWowQuestRewardItem> ChoiceRewards;
     uint32 RewardMoney = 0;
     uint32 RewardXP = 0;
+    uint64 DividerGuid=0;
+    uint32 Flags=0, SuggestedPlayers=0, HonorTenths=0, DisplaySpell=0, TitleId=0, Talents=0, ArenaPoints=0, FactionMask=0;
+    int32 CastSpell=0;
+    float HonorMultiplier=0.f;
+    uint32 RewardFactions[5]{};
+    int32 RewardFactionValues[5]{}, RewardFactionOverrides[5]{};
+    uint8 Activate=0, Finished=0;
+    TArray<FWowDialogEmote> Emotes;
 };
 
 struct FWowGossipOption
@@ -364,6 +377,8 @@ struct FWowGossipMenu
     uint32 MenuId = 0, TextId = 0;
     bool bQuestList = false;
     FString Greeting;
+    uint32 Language=0;
+    TArray<FWowDialogEmote> Emotes;
     TArray<FWowGossipOption> Options;
     TArray<FWowGossipQuest> Quests;
 };
@@ -425,7 +440,7 @@ struct FWowItemTemplate
     uint32 UseSpellId=0,RequiredDisenchantSkill=0;
     int32 Resistances[6] = {};
     FSpell Spells[5];
-    uint32 ItemSet = 0, SocketBonus = 0, GemProperties = 0;
+    uint32 StartQuest = 0, ItemSet = 0, SocketBonus = 0, GemProperties = 0;
     FSocket Sockets[3];
     FString Name, Description;
 };
@@ -771,6 +786,8 @@ struct FWowPetActionSlot
 struct FWowPetActionBarState
 {
     uint64 PetGuid = 0;
+    uint64 ComboTarget = 0;
+    uint8 ComboPoints = 0;
     uint16 Family = 0;
     uint32 DurationMs = 0;
     uint8 ReactState = 0;
@@ -779,6 +796,7 @@ struct FWowPetActionBarState
     TArray<FWowPetActionSlot> ActionSlots;
     TArray<uint32> KnownSpells;
     TMap<uint32, double> SpellCooldownExpirySeconds;
+    TSet<uint32> HeldSpellCooldowns;
 
     FWowPetActionBarState()
     {
@@ -788,6 +806,8 @@ struct FWowPetActionBarState
     void Clear()
     {
         PetGuid = 0;
+        ComboTarget = 0;
+        ComboPoints = 0;
         Family = 0;
         DurationMs = 0;
         ReactState = 0;
@@ -796,6 +816,7 @@ struct FWowPetActionBarState
         ActionSlots.Init(FWowPetActionSlot{}, WOW_PET_ACTION_SLOT_COUNT);
         KnownSpells.Empty();
         SpellCooldownExpirySeconds.Empty();
+        HeldSpellCooldowns.Empty();
     }
 
     bool HasPet() const

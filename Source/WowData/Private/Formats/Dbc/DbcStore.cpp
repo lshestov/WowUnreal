@@ -336,6 +336,7 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellRange.dbc"), Parser)) SpellDbc.LoadRanges(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellRadius.dbc"), Parser)) SpellDbc.LoadRadii(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellCategory.dbc"), Parser)) SpellDbc.LoadCategoryFlags(Parser);
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellRuneCost.dbc"), Parser)) SpellDbc.LoadRuneCosts(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\Spell.dbc"), Parser))
     {
         SpellDbc.Load(Parser);
@@ -427,6 +428,13 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
         UE_LOG(LogDbcStore, Verbose, TEXT("GroundEffectTexture: %d records"), GroundEffectTextureDbc.Num());
     }
 
+    if (LoadSingleDbc(Mpq,TEXT("DBFilesClient\\Emotes.dbc"),Parser) && Parser.GetFieldCount()>=7)
+    {
+        EmoteAnimations.Reset();
+        for (uint32 Row=0; Row<Parser.GetRecordCount(); ++Row)
+            EmoteAnimations.Add(Parser.GetUInt(Row,0),FEmoteAnimation{Parser.GetUInt(Row,2),Parser.GetUInt(Row,4)});
+        ++Loaded;
+    }
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\EmotesText.dbc"), Parser))
     {
         EmotesTextDbc.Load(Parser);

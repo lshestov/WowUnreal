@@ -10,6 +10,18 @@ bool FSpellDbc::LoadTimes(const FDbcParser& Parser,bool Cast)
     return true;
 }
 
+bool FSpellDbc::LoadRuneCosts(const FDbcParser& Parser)
+{
+    if (!Parser.IsValid() || Parser.GetFieldCount() != 5) return false;
+    RuneCosts.Reset();
+    for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+    {
+        const FRuneCost Cost{Parser.GetUInt(Row, 1), Parser.GetUInt(Row, 2), Parser.GetUInt(Row, 3)};
+        RuneCosts.Add(Parser.GetUInt(Row, 0), Cost);
+    }
+    return true;
+}
+
 bool FSpellDbc::LoadDescriptionVariables(const FDbcParser& Parser)
 {
     if(!Parser.IsValid() || Parser.GetFieldCount()<2) return false;
@@ -358,8 +370,10 @@ bool FSpellDbc::Load(const FDbcParser& Parser)
         E.StartRecoveryCategory = Parser.GetUInt(i, 205);
         E.StartRecoveryTime = Parser.GetUInt(i, 206);
         E.SpellFamilyName = Parser.GetUInt(i, 208);
+        for (int32 Word = 0; Word < 3; ++Word) E.SpellFamilyFlags[Word] = Parser.GetUInt(i, 209 + Word);
         E.DmgClass = Parser.GetUInt(i, 213);
         E.SchoolMask = Parser.GetUInt(i, 225);
+        if (Parser.GetFieldCount() > 226) E.RuneCostId = Parser.GetUInt(i, 226);
 
         IdIndex.Add(E.ID, Entries.Num());
         Entries.Add(MoveTemp(E));

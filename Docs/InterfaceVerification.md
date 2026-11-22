@@ -132,3 +132,16 @@ On the Windows build `23894F302EE4`, eight complete scenarios produced 6,976 obs
 frames in eleven client launches. The cast, mail, quest, equipment and movement receipts
 are available alongside the individual results. The full original namespace and remaining
 coverage are searchable in the same directory. [Native results](../../../logs/wowunreal-packet-audit/phase4/native-verification-phase4final.json) · [Build matrix](../../../logs/wowunreal-packet-audit/phase4/matrix/packets.html)
+
+The cross-build [observed packet table](../../../logs/wowunreal-packet-audit/phase4/observed-union.html)
+links each observed direction to its build and evidence. Filter by direction and origin to
+distinguish ordinary rendered sessions, the observer used in two-player routes and older
+name-only captures. The per-build tables separately record source-level field checks,
+decoded values in a running client, and demonstrated gameplay.
+
+On `8701E748C210`, two-player tests cover backward movement, revocation of flight, water
+walking and the observer's movement speed during Sprint. On `2ECC38482DD0`, the same
+resurrection target declines, accepts a second request and returns alive. Trainer purchases,
+threat, inventory failures and social state have independent routes.
+[Movement receipts](../../../logs/wowunreal-packet-audit/phase4/native-verification-phase4supplement.json) ·
+[World and interface receipts](../../../logs/wowunreal-packet-audit/phase4/native-verification-phase4release.json)

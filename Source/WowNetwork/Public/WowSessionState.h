@@ -52,6 +52,13 @@ struct WOWNETWORK_API FWowCharacterInfo
     UPROPERTY(BlueprintReadOnly) int32 MapId = 0;
     UPROPERTY(BlueprintReadOnly) int32 ZoneId = 0;
     UPROPERTY(BlueprintReadOnly) FVector Position = FVector::ZeroVector;
+    UPROPERTY(BlueprintReadOnly) int32 GuildId = 0;
+    UPROPERTY(BlueprintReadOnly) int32 CharacterFlags = 0;
+    UPROPERTY(BlueprintReadOnly) int32 CustomizationFlags = 0;
+    UPROPERTY(BlueprintReadOnly) bool FirstLogin = false;
+    UPROPERTY(BlueprintReadOnly) int32 PetDisplayId = 0;
+    UPROPERTY(BlueprintReadOnly) int32 PetLevel = 0;
+    UPROPERTY(BlueprintReadOnly) int32 PetFamily = 0;
 
     // Equipment: 23 slots as sent by SMSG_CHAR_ENUM
     UPROPERTY(BlueprintReadOnly) TArray<FWowCharacterEquipment> Equipment;

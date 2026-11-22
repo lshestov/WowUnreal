@@ -14,6 +14,14 @@
 #include "Coord/WowCoordinate.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+
+void AWowGameplayController::ClearMissilesForTarget(uint64 Guid)
+{
+    if (!GetWorld() || !Guid) return;
+    for (TActorIterator<AWowSpellMissile> It(GetWorld()); It; ++It)
+        if (It->IsFlying() && It->GetTargetGuid()==Guid) It->Destroy();
+}
 
 const FSpellVisualDbcEntry* AWowGameplayController::SpellVisual(uint32 Spell) const
 {

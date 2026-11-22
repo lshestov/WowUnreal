@@ -18,21 +18,30 @@ bool ReadQuests(FPacketReader& R, uint32 Count, TArray<FWowGossipQuest>& Quests)
     }
     return true;
 }
-bool ReadRewards(FPacketReader& R, FWowQuestDetails& Quest)
+bool ReadRewards(FPacketReader& R, FWowQuestDetails& Quest, bool bOffer)
 {
     for (auto* Items : {&Quest.ChoiceRewards, &Quest.RewardItems})
     {
         if (!R.CanRead(4)) return false;
         const uint32 Count=R.ReadU32();
-        if (Count>6 || !R.CanRead(Count*12)) return false;
+        const uint32 MaxCount=Items==&Quest.ChoiceRewards ? 6 : 4;
+        if (Count>MaxCount || !R.CanRead(Count*12)) return false;
         for (uint32 I=0; I<Count; ++I)
         {
             FWowQuestRewardItem Item;
             Item.ItemId=R.ReadU32(); Item.Count=R.ReadU32(); Item.DisplayId=R.ReadU32(); Items->Add(Item);
         }
     }
-    if (!R.CanRead(8)) return false;
-    Quest.RewardMoney=R.ReadU32(); Quest.RewardXP=R.ReadU32(); return true;
+    if (!R.CanRead(bOffer ? 104 : 100)) return false;
+    Quest.RewardMoney=R.ReadU32(); Quest.RewardXP=R.ReadU32();
+    Quest.HonorTenths=R.ReadU32(); Quest.HonorMultiplier=R.ReadFloat();
+    if (bOffer) R.ReadU32(); // additional offer field in build 12340
+    Quest.DisplaySpell=R.ReadU32(); Quest.CastSpell=int32(R.ReadU32()); Quest.TitleId=R.ReadU32();
+    Quest.Talents=R.ReadU32(); Quest.ArenaPoints=R.ReadU32(); Quest.FactionMask=R.ReadU32();
+    for (auto& Id:Quest.RewardFactions) Id=R.ReadU32();
+    for (auto& Value:Quest.RewardFactionValues) Value=int32(R.ReadU32());
+    for (auto& Value:Quest.RewardFactionOverrides) Value=int32(R.ReadU32());
+    return FMath::IsFinite(Quest.HonorMultiplier);
 }
 }
 
@@ -72,6 +81,8 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
 
 void FWowPacketHandler::ResetGossipState()
 {
+    TaxiNodeKnown.Reset();
+    PendingTaxiNodeStatus.Reset();
     CloseTrainer();
     UnlearnedTrainerSpells.Reset();
     GossipMenu = FWowGossipMenu();
@@ -81,9 +92,42 @@ void FWowPacketHandler::ResetGossipState()
     NpcTextCache.Reset();
 }
 
+void FWowPacketHandler::RequestTaxiNodeStatus(uint64 Guid)
+{
+    const auto* Npc = EntityManager.Find(Guid);
+    if (!Npc || !Npc->IsUnit() || !(Npc->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::FLIGHTMASTER) || TaxiNodeKnown.Contains(Guid) ||
+        PendingTaxiNodeStatus.Contains(Guid) || !OnSendPacket.IsBound()) return;
+
+    PendingTaxiNodeStatus.Add(Guid);
+    TArray<uint8> Query;
+    Query.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+    OnSendPacket.Execute(WowOpcode::CMSG_TAXINODE_STATUS_QUERY, Query);
+}
+
+bool FWowPacketHandler::IsUndiscoveredTaxiNode(uint64 Guid) const
+{
+    const bool* Known = TaxiNodeKnown.Find(Guid);
+    return Known && !*Known;
+}
+
+void FWowPacketHandler::HandleTaxiNodeStatus(FPacketReader& R)
+{
+    if (R.Remaining() != 9) return;
+    const uint64 Guid = R.ReadU64();
+    const uint8 Status = R.ReadU8();
+    const auto* Npc = EntityManager.Find(Guid);
+    if (!Guid || Status > 1 || (!PendingTaxiNodeStatus.Contains(Guid) &&
+        (!Npc || !Npc->IsUnit() || !(Npc->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::FLIGHTMASTER)))) return;
+
+    PendingTaxiNodeStatus.Remove(Guid);
+    TaxiNodeKnown.Add(Guid, Status != 0);
+}
+
 void FWowPacketHandler::SelectGossipGreeting(const TArray<FNpcTextOption>& Options)
 {
     GossipMenu.Greeting.Reset();
+    GossipMenu.Emotes.Reset();
+    GossipMenu.Language=0;
     if (Options.IsEmpty()) return;
     double TotalWeight = 0;
     for (const auto& Option : Options) TotalWeight += Option.Weight;
@@ -101,6 +145,8 @@ void FWowPacketHandler::SelectGossipGreeting(const TArray<FNpcTextOption>& Optio
     const bool Female = Speaker && Speaker->GetGenderId() == 1;
     const bool UseFemaleText = Selected->Male.IsEmpty() || (Female && !Selected->Female.IsEmpty());
     GossipMenu.Greeting = UseFemaleText ? Selected->Female : Selected->Male;
+    GossipMenu.Language=Selected->Language;
+    GossipMenu.Emotes=Selected->Emotes;
 }
 
 void FWowPacketHandler::HandleNpcTextUpdate(FPacketReader& R)
@@ -119,7 +165,14 @@ void FWowPacketHandler::HandleNpcTextUpdate(FPacketReader& R)
         Option.Male = R.ReadCString();
         Option.Female = R.ReadCString();
         if (!R.CanRead(28)) return;
-        R.Skip(28);
+        Option.Language=R.ReadU32();
+        bool EndOfQueue=false;
+        for (int32 I=0; I<3; ++I)
+        {
+            const FWowDialogEmote Emote{R.ReadU32(),R.ReadU32()};
+            if (!Emote.Id) EndOfQueue=true;
+            if (!EndOfQueue) Option.Emotes.Add(Emote);
+        }
         if (!Option.Male.IsEmpty() || !Option.Female.IsEmpty()) Options.Add(MoveTemp(Option));
     }
     if (R.Remaining()) return;
@@ -149,8 +202,10 @@ void FWowPacketHandler::HandleQuestgiverQuestList(FPacketReader& R)
     FWowGossipMenu Menu;
     Menu.bQuestList=true; Menu.Guid=R.ReadU64(); Menu.Greeting=R.ReadCString();
     if (!R.CanRead(9)) return;
-    R.Skip(8); const uint8 Count=R.ReadU8();
-    if (!ReadQuests(R,Count,Menu.Quests)) return;
+    const FWowDialogEmote Emote{R.ReadU32(),R.ReadU32()};
+    if (Emote.Id) Menu.Emotes.Add(Emote);
+    const uint8 Count=R.ReadU8();
+    if (!ReadQuests(R,Count,Menu.Quests) || R.Remaining()) return;
     GossipMenu=MoveTemp(Menu);
     UE_LOG(LogWowInteraction,Log,TEXT("QuestList: guid=%llu quests=%d"),GossipMenu.Guid,GossipMenu.Quests.Num());
     OnGossipMenu.Broadcast(GossipMenu);
@@ -160,13 +215,20 @@ void FWowPacketHandler::HandleQuestgiverQuestDetails(FPacketReader& R)
 {
     if (!R.CanRead(20)) return;
     FWowQuestDetails Quest;
-    Quest.QuestGiverGuid=R.ReadU64(); R.ReadU64(); // divider GUID, present in 3.3.5a
+    Quest.QuestGiverGuid=R.ReadU64(); Quest.DividerGuid=R.ReadU64();
     Quest.QuestId=R.ReadU32(); Quest.Title=R.ReadCString(); Quest.Details=R.ReadCString(); Quest.Objectives=R.ReadCString();
     if (!R.CanRead(10)) return;
-    R.ReadU8(); // activateAccept
-    Quest.bAutoAccepted = (R.ReadU32() & 0x00080000u) != 0; // QUEST_FLAGS_AUTO_ACCEPT
-    R.Skip(5); // suggested players, finished
-    if (!ReadRewards(R,Quest)) return;
+    Quest.Activate=R.ReadU8(); Quest.Flags=R.ReadU32();
+    Quest.bAutoAccepted=(Quest.Flags & 0x00080000u)!=0;
+    Quest.SuggestedPlayers=R.ReadU32(); Quest.Finished=R.ReadU8();
+    if (!ReadRewards(R,Quest,false) || !R.CanRead(4)) return;
+    const uint32 Count=R.ReadU32();
+    if (Count>4 || R.Remaining()!=Count*8) return;
+    for (uint32 Index=0; Index<Count; ++Index)
+    {
+        const uint32 Id=R.ReadU32(), Delay=R.ReadU32();
+        if (Id) Quest.Emotes.Add({Delay,Id});
+    }
     QuestDetails=MoveTemp(Quest);
     UE_LOG(LogWowInteraction,Log,TEXT("QuestDetails: id=%u title=%s choices=%d"),QuestDetails.QuestId,*QuestDetails.Title,QuestDetails.ChoiceRewards.Num());
     OnQuestDialog.Broadcast(QuestDetails);
@@ -181,7 +243,10 @@ void FWowPacketHandler::HandleQuestgiverRequestItems(FPacketReader& R)
     Quest.Title = R.ReadCString();
     Quest.Details = R.ReadCString();
     if (!Quest.QuestGiverGuid || !Quest.QuestId || !R.CanRead(28)) return;
-    R.Skip(20); // Emote delay, emote, close-on-cancel, quest flags and suggested party size.
+    const FWowDialogEmote Emote{R.ReadU32(),R.ReadU32()};
+    if (Emote.Id) Quest.Emotes.Add(Emote);
+    R.ReadU32(); // close-on-cancel
+    Quest.Flags=R.ReadU32(); Quest.SuggestedPlayers=R.ReadU32();
     auto& Request = Quest.RequestedItems.Emplace();
     Request.Money = R.ReadU32();
     const uint32 Count = R.ReadU32();
@@ -210,10 +275,15 @@ void FWowPacketHandler::HandleQuestgiverOfferReward(FPacketReader& R)
     FWowQuestDetails Quest;
     Quest.QuestGiverGuid=R.ReadU64(); Quest.QuestId=R.ReadU32(); Quest.Title=R.ReadCString(); Quest.Details=R.ReadCString();
     if (!R.CanRead(13)) return;
-    R.Skip(9); const uint32 Emotes=R.ReadU32();
-    if (Emotes>32 || !R.CanRead(Emotes*8)) return;
-    R.Skip(Emotes*8);
-    if (!ReadRewards(R,Quest)) return;
+    Quest.Activate=R.ReadU8(); Quest.Flags=R.ReadU32(); Quest.SuggestedPlayers=R.ReadU32();
+    const uint32 Emotes=R.ReadU32();
+    if (Emotes>4 || !R.CanRead(Emotes*8)) return;
+    for (uint32 Index=0; Index<Emotes; ++Index)
+    {
+        const FWowDialogEmote Emote{R.ReadU32(),R.ReadU32()};
+        if (Emote.Id) Quest.Emotes.Add(Emote);
+    }
+    if (!ReadRewards(R,Quest,true) || R.Remaining()) return;
     QuestDetails=MoveTemp(Quest);
     UE_LOG(LogWowInteraction,Log,TEXT("QuestReward: id=%u choices=%d"),QuestDetails.QuestId,QuestDetails.ChoiceRewards.Num());
     OnQuestRewardDialog.Broadcast(QuestDetails);
@@ -413,8 +483,9 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     }
     Item.Bonding = R.ReadU32();
     if (!ReadString(&Item.Description) || R.Remaining() != AfterDescription) return;
-    // Page text through block, followed by set, durability, area/map and bag family.
-    R.Skip(40);
+    R.Skip(12); // Page text, language, page material.
+    Item.StartQuest = R.ReadU32();
+    R.Skip(24); // Lock ID through block.
     Item.ItemSet = R.ReadU32();
     Item.MaxDurability = R.ReadU32();
     R.Skip(8);

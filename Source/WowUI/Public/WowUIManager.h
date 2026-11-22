@@ -85,6 +85,8 @@ private:
     void OnMirrorTimer(EWowMirrorTimerEvent Event, uint32 Slot);
     void OnMailLockItems(int32 Index,uint64 Guid);
     void OnInventoryFailure(const struct FWowInventoryFailure& Failure);
+    void OnArenaUnitDestroyed(uint64 Guid);
+    void DispatchInstanceResetNotices();
     void OnRunePowerChanged(int32 Slot, bool Ready);
     void OnRuneTypeChanged(int32 Slot);
 	UPROPERTY() TObjectPtr<UCanvasPanel> RootCanvas;

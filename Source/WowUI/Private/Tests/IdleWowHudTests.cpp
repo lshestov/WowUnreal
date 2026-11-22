@@ -77,6 +77,62 @@ struct FHudFixture
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudWorldUiFeedback, "WowUnreal.Hud.WorldUiFeedback",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudWorldUiFeedback::RunTest(const FString&)
+{
+    FHudFixture F;
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Packets = Connection->PacketHandler;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Packets.EntityManager;
+    const TArray<uint8> Opponent{0x2A, 0, 0, 0, 0, 0, 0, 0};
+    const TArray<uint8> Pet{0x90, 0, 0, 0, 0, 0, 0, 0xF1};
+    TestTrue(TEXT("Set up the original localized resources and normal event subscriptions"), F.Lua.ExecuteString(TEXT(R"LUA(
+        ERR_BG_PLAYER_JOINED_SS='|Hplayer:%1$s|h[%2$s]|h has joined the battle'
+        ERR_BG_PLAYER_LEFT_S='%s has left the battle'
+        SeenChat, ArenaChanges={},{}
+        local watch=CreateFrame('Frame')
+        watch:RegisterEvent('CHAT_MSG_SYSTEM')
+        watch:RegisterEvent('ARENA_OPPONENT_UPDATE')
+        watch:SetScript('OnEvent',function(_,event,value,status)
+            if event=='CHAT_MSG_SYSTEM' then SeenChat[#SeenChat+1]=value
+            else ArenaChanges[#ArenaChanges+1]=value..':'..status end
+        end)
+    )LUA")));
+    Packets.HandlePacket(WowOpcode::SMSG_BATTLEGROUND_PLAYER_JOINED, Opponent);
+    Packets.HandlePacket(WowOpcode::SMSG_BATTLEGROUND_PLAYER_LEFT, Opponent);
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    TestTrue(TEXT("A previously unknown participant produces no placeholder message"), F.Lua.ExecuteString(TEXT("assert(#SeenChat==0)")));
+    Packets.PlayerNameCache.Add(42, TEXT("Fellow"));
+    Packets.PlayerIdentities.Add(42, {1, 0, 1, TEXT("OtherRealm")});
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    TestTrue(TEXT("Both names render exactly once, with a clickable join notice"), F.Lua.ExecuteString(TEXT(
+        "assert(#SeenChat==2 and SeenChat[1]=='|Hplayer:Fellow-OtherRealm|h[Fellow-OtherRealm]|h has joined the battle' "
+        "and SeenChat[2]=='Fellow-OtherRealm has left the battle')")));
+
+    constexpr uint32 UnitType = WowTypeMask::OBJECT | WowTypeMask::UNIT;
+    auto& Enemy = Packets.EntityManager.PromoteToTyped(42, UnitType | WowTypeMask::PLAYER);
+    constexpr uint64 PetGuid = 0xF100000000000090ull;
+    Enemy.SetField(UnitField::CHARM, uint32(PetGuid & 0xffffffffull));
+    Enemy.SetField(UnitField::CHARM + 1, uint32(PetGuid >> 32));
+    F.Context.ArenaOpponents = {42};
+    Packets.OnArenaUnitDestroyed.AddLambda([&](uint64 Guid) { WowLuaApi::NotifyArenaUnitDestroyed(F.Lua.GetState(), Guid); });
+    Packets.HandlePacket(WowOpcode::SMSG_ARENA_UNIT_DESTROYED, Opponent);
+    TestTrue(TEXT("Outside the arena the destruction hint leaves the frame alone"), F.Lua.ExecuteString(TEXT("assert(#ArenaChanges==0)")));
+    Packets.Pvp.Queues[0].Status = 3;
+    Packets.Pvp.Queues[0].Arena = 2;
+    Packets.HandlePacket(WowOpcode::SMSG_ARENA_UNIT_DESTROYED, Opponent);
+    Packets.HandlePacket(WowOpcode::SMSG_ARENA_UNIT_DESTROYED, Opponent);
+    Packets.HandlePacket(WowOpcode::SMSG_ARENA_UNIT_DESTROYED, Pet);
+    TestTrue(TEXT("An opponent and its charmed pet notify their stock frame tokens in order without removing the unit"),
+        Packets.EntityManager.Find(42) && F.Lua.ExecuteString(TEXT(
+        "assert(#ArenaChanges==2 and ArenaChanges[1]=='arena1:destroyed' and ArenaChanges[2]=='arenapet1:destroyed')")));
+    TestTrue(TEXT("Fresh characters do not see an instance reset option"), F.Lua.ExecuteString(TEXT("assert(CanShowResetInstances()==nil)")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudHighlightDrawLayer, "WowUnreal.Hud.HighlightDrawLayer",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FHudHighlightDrawLayer::RunTest(const FString&)

@@ -89,6 +89,8 @@ def main():
     parser.add_argument("--frozen-stage", type=Path, help="Optional independent frozen staging hash receipt")
     parser.add_argument("--client-root", type=Path, default=SCRIPTS.parents[1],
                         help="Client source or frozen staging tree matching the install")
+    parser.add_argument("--archived-executable", action="store_true",
+                        help="Verify the exact packaged executable named in the installation receipt")
     parser.add_argument("--editor", type=Path, required=True)
     parser.add_argument("--editor-index", type=Path, required=True)
     parser.add_argument("--ledger", type=Path, default=SCRIPTS / "Fixtures/PacketFieldReviews.json")
@@ -108,8 +110,10 @@ def main():
     editor_path, index_path = phase / args.editor, phase / args.editor_index
     install, stage, editor, index = map(read, (install_path, stage_path, editor_path, index_path))
     sha = install["installedRuntimeSha256"].lower()
-    exe = ROOT / "runtime/client-wowunreal/WowUnreal/Binaries/Win64/WowUnreal.exe"
-    require(digest(exe) == sha, "Selected executable is no longer installed")
+    exe_rel = Path("WowUnreal/Binaries/Win64/WowUnreal.exe")
+    binary_root = Path(install["package"]) if args.archived_executable else ROOT / "runtime/client-wowunreal"
+    exe = (binary_root / exe_rel).resolve()
+    require(exe.is_relative_to(ROOT) and digest(exe) == sha, "Executable does not match the installation receipt")
     require(stage["sourceRevision"] == install["sourceRevision"] and stage["releaseReady"] is True
             and not stage["unexpectedSourceDifferences"]
             and stage["normalizedSourceManifestSha256"] == stage["normalizedStagedManifestSha256"],
@@ -169,6 +173,7 @@ def main():
                 "editor_receipt": relative(editor_path), "editor_index": relative(index_path),
                 "editor_summary": {key: editor[key] for key in ("succeeded", "succeededWithWarnings", "failed", "notRun")},
                 "source_revision": install["sourceRevision"], "client_source_root": relative(sources_root),
+                "verified_executable": relative(exe),
                 "ledger": relative(ledger), "ledger_sha256": digest(ledger),
                 "shape_contracts": relative(shapes), "shape_contracts_sha256": digest(shapes),
                 "historical_input": relative(history), "routes": routes}

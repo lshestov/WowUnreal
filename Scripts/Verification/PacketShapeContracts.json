@@ -666,6 +666,58 @@
       "min": 2,
       "reference": "src/azerothcore-wotlk/src/server/game/Combat/ThreatManager.cpp:873",
       "layout": "Nonzero packed mob GUID only."
+    },
+    {
+      "name": "SMSG_COOLDOWN_EVENT",
+      "direction": "rx",
+      "sizes": [
+        12
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:11309",
+      "layout": "u32 spell and full caster GUID."
+    },
+    {
+      "name": "SMSG_SET_FLAT_SPELL_MODIFIER",
+      "direction": "rx",
+      "sizes": [
+        6
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:10123",
+      "layout": "u8 group, u8 operation and i32 total flat modifier."
+    },
+    {
+      "name": "SMSG_SET_PCT_SPELL_MODIFIER",
+      "direction": "rx",
+      "sizes": [
+        6
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:10123",
+      "layout": "u8 group, u8 operation and i32 total percent modifier."
+    },
+    {
+      "name": "SMSG_PET_UPDATE_COMBO_POINTS",
+      "direction": "rx",
+      "min": 4,
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:12981",
+      "layout": "Nonzero packed pet, nullable packed target and u8 points."
+    },
+    {
+      "name": "SMSG_PLAY_SPELL_VISUAL",
+      "direction": "rx",
+      "sizes": [
+        12
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:14872",
+      "layout": "Full unit GUID and u32 SpellVisualKit ID."
+    },
+    {
+      "name": "SMSG_PLAY_SPELL_IMPACT",
+      "direction": "rx",
+      "sizes": [
+        12
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:14880",
+      "layout": "Full target GUID and u32 SpellVisualKit ID."
     }
   ]
 }

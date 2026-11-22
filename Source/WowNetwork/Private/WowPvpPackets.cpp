@@ -7,11 +7,34 @@ void FWowPacketHandler::RegisterPvpHandlers()
 {
     Handlers.Add(0x2D4,&FWowPacketHandler::HandleBattlefieldStatus); Handlers.Add(0x23D,&FWowPacketHandler::HandleBattlefieldList);
     Handlers.Add(0x2E0,&FWowPacketHandler::HandlePvpScores); Handlers.Add(0x2E9,&FWowPacketHandler::HandlePvpPositions); Handlers.Add(0x2E8,&FWowPacketHandler::HandlePvpResult);
+    Handlers.Add(WowOpcode::SMSG_BATTLEGROUND_PLAYER_JOINED, &FWowPacketHandler::HandleBattlegroundPlayerJoined);
+    Handlers.Add(WowOpcode::SMSG_BATTLEGROUND_PLAYER_LEFT, &FWowPacketHandler::HandleBattlegroundPlayerLeft);
+    Handlers.Add(WowOpcode::SMSG_ARENA_UNIT_DESTROYED, &FWowPacketHandler::HandleArenaUnitDestroyed);
     Handlers.Add(0x34E,&FWowPacketHandler::HandleArenaRoster); Handlers.Add(0x35B,&FWowPacketHandler::HandleArenaStats); Handlers.Add(0x350,&FWowPacketHandler::HandleArenaInvite);
     Handlers.Add(0x349,&FWowPacketHandler::HandleArenaResult); Handlers.Add(0x357,&FWowPacketHandler::HandleArenaEvent);
     Handlers.Add(0x4DE,&FWowPacketHandler::HandleWorldPvpEntry); Handlers.Add(0x4E1,&FWowPacketHandler::HandleWorldPvpQueueInvite); Handlers.Add(0x4E4,&FWowPacketHandler::HandleWorldPvpQueued); Handlers.Add(0x4E0,&FWowPacketHandler::HandleWorldPvpEntered); Handlers.Add(0x4E6,&FWowPacketHandler::HandleWorldPvpLeft);
 }
 void FWowPacketHandler::ResetPvpState() {const uint32 Revision=Pvp.Revision+1,Sequence=Pvp.NextWorldEvent; Pvp=FWowPvpState(); Pvp.Revision=Revision; Pvp.NextWorldEvent=Sequence;}
+
+void FWowPacketHandler::HandleBattlegroundPlayerJoined(FPacketReader& R) { HandleBattlegroundNotice(R, true); }
+void FWowPacketHandler::HandleBattlegroundPlayerLeft(FPacketReader& R) { HandleBattlegroundNotice(R, false); }
+
+void FWowPacketHandler::HandleBattlegroundNotice(FPacketReader& R, bool bJoined)
+{
+    if (R.Remaining() != 8) return;
+    const uint64 Guid = R.ReadU64();
+    if (!Guid || (Guid >> 48) || MissingContactNames.Contains(Guid)) return;
+    if (Pvp.BattlegroundNotices.Num() >= 128) Pvp.BattlegroundNotices.RemoveAt(0);
+    Pvp.BattlegroundNotices.Add({Guid, FPlatformTime::Seconds() + 15.0, bJoined});
+    RequestPlayerName(Guid);
+}
+
+void FWowPacketHandler::HandleArenaUnitDestroyed(FPacketReader& R)
+{
+    if (R.Remaining() != 8) return;
+    const uint64 Guid = R.ReadU64();
+    if (Guid) OnArenaUnitDestroyed.Broadcast(Guid);
+}
 void FWowPacketHandler::HandleBattlefieldStatus(FPacketReader& R)
 {
     if(!R.CanRead(12)) return; const uint32 Slot=R.ReadU32(); if(Slot>=3) return; const uint64 Identity=R.ReadU64(); FWowPvpState::FQueue Q;

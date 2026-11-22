@@ -138,7 +138,7 @@ void FWowPacketHandler::HandleSpellStart(FPacketReader& R)
     TargetInfo.CasterGuid=Caster;
     if(!Targets(R,Target,&TargetInfo) || !CastTail(R,TargetInfo,false)) return;
     const auto* Definition=FDbcStore::Get().Spells().GetById(Spell);
-    ApplyCastResources(TargetInfo, Definition);
+    ApplyCastResources(TargetInfo, Definition, false);
     if (Definition && Caster && Caster == EntityManager.LocalPlayerGuid && Object == Caster && !(Flags & 0x1))
     {
         const auto* Request = PendingLocalSpellCooldowns.Find(Counter);
@@ -189,10 +189,11 @@ void FWowPacketHandler::HandleCancelAutoRepeat(FPacketReader& R)
         SetLocalAutoRepeatSpell(0);
 }
 
-void FWowPacketHandler::TrackLocalSpellCooldownRequest(uint8 Counter, uint32 SpellId)
+void FWowPacketHandler::TrackLocalSpellCooldownRequest(uint8 Counter, uint32 SpellId, uint64 ItemGuid, uint32 ItemId)
 {
     const double SentAt = FPlatformTime::Seconds();
-    PendingLocalSpellCooldowns.Add(Counter, {SpellId, SentAt});
+    PendingLocalSpellCooldowns.Add(Counter, {SpellId, SentAt, ItemGuid, ItemId});
+    if (ItemGuid) return;
     if (IsSpellOnCooldown(SpellId)) return; // A known unavailable spell cannot predict another global cooldown.
     if (const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId))
         if (StartGlobalSpellCooldown(*Spell, SentAt, Counter)) NotifySpellCooldownChanged(SpellId);
@@ -201,12 +202,13 @@ void FWowPacketHandler::TrackLocalSpellCooldownRequest(uint8 Counter, uint32 Spe
 void FWowPacketHandler::StartLocalCastCooldown(const FWowSpellLaunch& Launch, const FSpellDbcEntry* Spell)
 {
     constexpr uint32 CastFlagPending = 0x00000001;
-    if (!Launch.CasterGuid || Launch.CasterGuid != EntityManager.LocalPlayerGuid ||
-        Launch.CastObjectGuid != Launch.CasterGuid || (Launch.CastFlags & CastFlagPending)) return;
+    if (!Launch.CasterGuid || Launch.CasterGuid != EntityManager.LocalPlayerGuid || (Launch.CastFlags & CastFlagPending)) return;
 
     const auto* Request = PendingLocalSpellCooldowns.Find(Launch.Counter);
-    if (!Request || Request->SpellId != Launch.SpellId) return;
+    if (!Request || Request->SpellId != Launch.SpellId ||
+        (Launch.CastObjectGuid != Launch.CasterGuid && Launch.CastObjectGuid != Request->ItemGuid)) return;
     const double SentAt = Request->SentAt;
+    const uint32 ItemId = Request->ItemId;
     PendingLocalSpellCooldowns.Remove(Launch.Counter);
 
     if (!Spell) return;
@@ -214,41 +216,60 @@ void FWowPacketHandler::StartLocalCastCooldown(const FWowSpellLaunch& Launch, co
     if (Previous && Previous->bServerAuthoritative && Previous->Duration == 0.0 && Previous->Start >= SentAt)
         return; // A targeted clear also cancels this cast's inferred category timer.
 
+    constexpr uint32 CooldownOnEvent = 0x02000000;
+    constexpr uint32 CategoryStartsOnEvent = 0x04;
+    const uint32 CategoryFlags = FDbcStore::Get().Spells().GetCategoryFlags(Spell->Category);
+    const bool bWaitForEvent = (Spell->Attributes & CooldownOnEvent) || (CategoryFlags & CategoryStartsOnEvent);
+    if (ItemId)
+    {
+        const auto* Item = ItemTemplates.Find(ItemId);
+        const bool bPotion = Item && Item->Class == 0 && Item->Subclass == 1;
+        if (StoreEventCooldown(Launch.SpellId, ItemId, Launch.ReceivedAt, bWaitForEvent || bPotion, false))
+            NotifySpellCooldownChanged(Launch.SpellId);
+        return;
+    }
+
     bool bChanged = StartGlobalSpellCooldown(*Spell, SentAt, Launch.Counter);
 
     constexpr uint32 Passive = 0x00000040;
-    constexpr uint32 CooldownOnEvent = 0x02000000;
     constexpr uint32 AutoRepeatRanged = 0x00000020;
-    if ((Spell->Attributes & (Passive | CooldownOnEvent)) || (Spell->AttributesEx2 & AutoRepeatRanged))
+    if ((Spell->Attributes & Passive) || (Spell->AttributesEx2 & AutoRepeatRanged))
     {
         if (bChanged) NotifySpellCooldownChanged(Launch.SpellId);
         return;
     }
+    if (bWaitForEvent)
+    {
+        bChanged |= StoreEventCooldown(Launch.SpellId, 0, Launch.ReceivedAt, true, false);
+        if (bChanged) NotifySpellCooldownChanged(Launch.SpellId);
+        return;
+    }
 
-    constexpr uint32 CategoryStartsOnEvent = 0x04;
     constexpr uint32 CategoryScalesWithWeaponSpeed = 0x01;
     constexpr uint32 UsesRangedSlot = 0x00000002;
     constexpr uint32 DoNotResetCombatTimers = 0x00020000;
-    const uint32 CategoryFlags = FDbcStore::Get().Spells().GetCategoryFlags(Spell->Category);
     const bool bUsesWeaponRecovery = (CategoryFlags & CategoryScalesWithWeaponSpeed) ||
         ((Spell->Attributes & UsesRangedSlot) && !(Spell->AttributesEx2 & DoNotResetCombatTimers));
-    if (!bUsesWeaponRecovery && !(CategoryFlags & CategoryStartsOnEvent))
+    if (!bUsesWeaponRecovery)
     {
         const auto IsAuthoritative = [&](const FCooldownInfo* Timer)
         {
             return Timer && Timer->bServerAuthoritative && (Timer->Start >= SentAt || Timer->End() > Launch.ReceivedAt);
         };
-        if (Spell->RecoveryTime && !IsAuthoritative(Previous))
+        const double Recovery = Spell->RecoveryTime ? ApplySpellModifier(*Spell, ESpellModifierOp::Cooldown, Spell->RecoveryTime) : 0;
+        const double CategoryRecovery = Spell->CategoryRecoveryTime
+            ? ApplySpellModifier(*Spell, ESpellModifierOp::Cooldown, Spell->CategoryRecoveryTime) : 0;
+        if (Recovery > 0 && !IsAuthoritative(Previous))
         {
-            SpellCooldowns.Add(Launch.SpellId, {Launch.ReceivedAt, Spell->RecoveryTime / 1000.0});
+            SpellCooldowns.Add(Launch.SpellId, {Launch.ReceivedAt, Recovery / 1000.0});
             bChanged = true;
         }
-        if (Spell->Category && Spell->CategoryRecoveryTime)
+        if (Spell->Category && CategoryRecovery > 0)
         {
             auto& Timers = CategoryCooldowns.FindOrAdd(Spell->Category);
             if (!IsAuthoritative(Timers.Find(Launch.SpellId)))
             {
-                Timers.Add(Launch.SpellId, {Launch.ReceivedAt, Spell->CategoryRecoveryTime / 1000.0});
+                Timers.Add(Launch.SpellId, {Launch.ReceivedAt, CategoryRecovery / 1000.0});
                 bChanged = true;
             }
         }
@@ -280,7 +301,7 @@ void FWowPacketHandler::HandleSpellGo(FPacketReader& R)
         }
     }
     uint64 ExplicitTarget=0; if(!Targets(R,ExplicitTarget,&Launch) || !CastTail(R,Launch,true)) return; if(ExplicitTarget) Target=ExplicitTarget;
-    ApplyCastResources(Launch, Definition);
+    ApplyCastResources(Launch, Definition, true);
     Launch.ExplicitTargetGuid=ExplicitTarget;
     if(Caster==EntityManager.LocalPlayerGuid && LocalQueuedMeleeSpell==Spell && LocalQueuedMeleeCounter==Counter)
         SetLocalQueuedMeleeSpell(0);

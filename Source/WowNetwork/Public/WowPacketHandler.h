@@ -113,6 +113,7 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalSurfaceEffectsChanged, uint32 /*Fla
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnMapTransfer, uint32 /*MapId*/, float /*X*/, float /*Y*/, float /*Z*/, float /*Orientation*/);
 DECLARE_MULTICAST_DELEGATE(FOnPlayerDeath);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnEntityDeath, uint64 /*Guid*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnArenaUnitDestroyed, uint64 /*Guid*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnCorpseReclaimDelay, float /*DelayInSeconds*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnResurrectRequest, const FString& /*RequesterName*/);
 DECLARE_MULTICAST_DELEGATE_FourParams(FOnPlayerTeleport, uint32 /*MapId*/, float /*X*/, float /*Y*/, float /*Z*/);
@@ -124,6 +125,15 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnUnitPowerUpdate, uint64 /*EntityGuid*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnEmote, uint64 /*EntityGuid*/, uint32 /*EmoteId*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLevelUp, uint32 /*NewLevel*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnXPGain, uint32 /*Amount*/, uint8 /*Type*/);
+struct FWowExperienceGain
+{
+    uint64 Victim=0;
+    uint32 Amount=0, Base=0;
+    uint8 Kind=0;
+    float GroupRate=1;
+    bool Recruit=false;
+};
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnExperienceGain, const FWowExperienceGain&);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnExplorationExperience, uint32 /*AreaId*/, uint32 /*Experience*/);
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnBindPointUpdate, float /*X*/, float /*Y*/, float /*Z*/, uint32 /*MapId*/, uint32 /*AreaId*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnPlayerBound, uint64 /*Binder*/, uint32 /*Area*/);
@@ -244,6 +254,7 @@ public:
         return TargetGuid != 0 && TargetGuid == ComboTargetGuid ? ComboPoints : 0;
     }
     FSimpleMulticastDelegate OnComboPointsUpdated;
+    FSimpleMulticastDelegate OnPetComboPointsUpdated;
     struct FCast {uint32 Spell=0; uint8 Counter=0; double Started=0,Ends=0; bool Channel=false;};
     TMap<uint64,FWowSpellLaunch> RecentSpellLaunches;
     TMap<uint64,FCast> Casts;
@@ -275,6 +286,7 @@ public:
     void ResetLocalCombatResources();
     double GetRuneDuration(int32 Slot) const;
     void UpdateRuneTimers(double Now);
+    bool HasSpellPower(const FWowUnitEntity& Caster, uint32 SpellId) const;
     uint32 LocalAutoRepeatSpell=0;
     uint32 LocalQueuedMeleeSpell=0;
     uint8 LocalQueuedMeleeCounter=0;
@@ -294,6 +306,8 @@ public:
     uint32 BindAreaId=0;
     bool bShowBinderConfirmation=false;
     void ResetGossipState();
+    void RequestTaxiNodeStatus(uint64 Guid);
+    bool IsUndiscoveredTaxiNode(uint64 Guid) const;
     FWowQuestDetails QuestDetails;
     FWowLootState Loot;
     uint32 LootOpenSerial=0;
@@ -383,6 +397,15 @@ public:
     TMap<uint32,uint32> CreatureTypes;
     TMap<uint32,uint32> CreatureFamilies;
     TMap<uint32, FString> CreatureTitleCache;
+    struct FCreatureQueryDetails
+    {
+        FString AlternateNames[3], IconName;
+        uint32 TypeFlags=0, Rank=0, KillCredit[2]{}, DisplayIds[4]{}, QuestItems[6]{}, MovementId=0;
+        float HealthModifier=1.f, ManaModifier=1.f;
+        bool RacialLeader=false;
+    };
+    TMap<uint32,FCreatureQueryDetails> CreatureQueryDetails;
+    const ANSICHAR* GetCreatureClassification(const FWowEntity* Unit) const;
     const FString* GetCreatureTitle(const FWowEntity& Unit) const
     {
         if (!Unit.IsUnit() || Unit.IsPlayer() || Unit.GetField(UnitField::PETNUMBER)) return nullptr;
@@ -436,6 +459,10 @@ public:
     FOnDirectSpellVisual OnDirectSpellVisual;
     struct FSavedInstance { uint32 Map=0,Difficulty=0,Reset=0; uint64 Id=0; bool Locked=false,Extended=false; };
     TArray<FSavedInstance> SavedInstances;
+    bool CanShowResetInstances() const;
+    void SendResetInstances();
+    struct FInstanceResetNotice { uint32 Map; int32 Reason; };
+    TArray<FInstanceResetNotice> InstanceResetNotices;
     struct FReputation { int32 Standing=0; uint8 Flags=0; };
     TArray<FReputation> Reputations;
     TMap<uint32,uint8> ForcedReactions; // Faction.dbc ID -> Lua reaction rank (1..8).
@@ -665,6 +692,8 @@ public:
     FOnRaidTargetsUpdated OnRaidTargetsUpdated;
     FOnReadyCheckUpdated OnReadyCheckUpdated;
     FOnGroupInviteReceived OnGroupInviteReceived;
+    FSimpleMulticastDelegate OnGroupUninvited;
+    FOnArenaUnitDestroyed OnArenaUnitDestroyed;
     FOnPartyCommandResult OnPartyCommandResult;
     FOnTaxiNodesShown OnTaxiNodesShown;
     FOnTaxiActivateReply OnTaxiActivateReply;
@@ -672,6 +701,16 @@ public:
     FOnLocalMonsterMove OnLocalMonsterMove;
     FOnLocalFlightPermissionChanged OnLocalFlightPermissionChanged;
     FOnLocalRootChanged OnLocalRootChanged;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FKnockBack, FWowMovementInfo&);
+    FKnockBack OnLocalKnockBack;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FMovementControl, bool);
+    FMovementControl OnLocalMovementControl;
+    TMap<uint64, bool> ClientControlOrders;
+    TOptional<uint64> ActiveMoverOverride;
+    uint64 GetActiveMover() const { return ActiveMoverOverride.IsSet() ? ActiveMoverOverride.GetValue() : EntityManager.LocalPlayerGuid; }
+    void ReconcileClientControl();
+    FOnEntityDeath OnClearMissilesForTarget;
+    FSimpleMulticastDelegate OnDurabilityDeath;
     FOnLocalCollisionHeightChanged OnLocalCollisionHeightChanged;
     FOnLocalSurfaceEffectsChanged OnLocalSurfaceEffectsChanged;
     void RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement);
@@ -690,6 +729,7 @@ public:
     FOnEmote OnEmote;
     FOnLevelUp OnLevelUp;
     FOnXPGain OnXPGain;
+    FOnExperienceGain OnExperienceGain;
     FOnExplorationExperience OnExplorationExperience;
     FOnBindPointUpdate OnBindPointUpdate;
     FOnPlayerBound OnPlayerBound;
@@ -723,13 +763,19 @@ public:
         double Start = 0.0;
         double Duration = 0.0;
         bool bServerAuthoritative = false;
-        double End() const { return Start + Duration; }
+        bool bOnHold = false;
+        double End() const { return bOnHold ? TNumericLimits<double>::Max() : Start + Duration; }
     };
 
     /** The active spell timer in the same clock as Lua GetTime(). */
     const FCooldownInfo* GetActiveSpellCooldown(uint32 SpellId, bool bIncludeShared = true) const;
+    const FCooldownInfo* GetActiveItemCooldown(uint32 ItemId) const;
     void ResetSpellCooldowns();
-    void TrackLocalSpellCooldownRequest(uint8 Counter, uint32 SpellId);
+    enum class ESpellModifierOp : uint8 { Range = 5, CastTime = 10, Cooldown = 11, Cost = 14 };
+    double ApplySpellModifier(const FSpellDbcEntry& Spell, ESpellModifierOp Operation, double Value) const;
+    void ResetSpellModifiers();
+    void TrackLocalSpellCooldownRequest(uint8 Counter, uint32 SpellId, uint64 ItemGuid = 0, uint32 ItemId = 0);
+    FSimpleMulticastDelegate OnPetCooldownEvent;
 
     /** Fired for every processed SMSG opcode — wire to EventSystem for UI events */
     FOnOpcodeReceived OnOpcodeReceived;
@@ -739,6 +785,8 @@ private:
     {
         uint32 SpellId;
         double SentAt;
+        uint64 ItemGuid = 0;
+        uint32 ItemId = 0;
     };
     struct FGlobalSpellCooldown
     {
@@ -751,6 +799,14 @@ private:
     TMap<uint32, FCooldownInfo> SpellCooldowns;
     TMap<uint32, TMap<uint32, FCooldownInfo>> CategoryCooldowns;
     TOptional<FGlobalSpellCooldown> GlobalSpellCooldown;
+    TMap<uint16, int32> FlatSpellModifiers;
+    TMap<uint16, int32> PercentSpellModifiers;
+    void HandleFlatSpellModifier(FPacketReader& R);
+    void HandlePercentSpellModifier(FPacketReader& R);
+    void ReadSpellModifier(FPacketReader& R, TMap<uint16, int32>& Values);
+    void HandlePetComboPoints(FPacketReader& R);
+    void HandleCooldownEvent(FPacketReader& R);
+    bool StoreEventCooldown(uint32 SpellId, uint32 ItemId, double Start, bool bHold, bool bAuthoritative);
     bool StartGlobalSpellCooldown(const FSpellDbcEntry& Spell, double Start, TOptional<uint8> RequestCounter);
     void NotifySpellCooldownChanged(uint32 SpellId);
     void StartLocalCastCooldown(const FWowSpellLaunch& Launch, const FSpellDbcEntry* Spell);
@@ -807,7 +863,20 @@ private:
     void HandleAchievementDeleted(FPacketReader& R);
     void HandleCriteriaDeleted(FPacketReader& R);
     void RegisterPvpHandlers();
+    void RegisterInstanceResetHandlers();
+    void RememberResettableInstance(uint32 FromMap, uint32 ToMap);
+    void HandleInstanceOwnership(FPacketReader& R);
+    void HandleLastInstance(FPacketReader& R);
+    void HandleInstanceReset(FPacketReader& R);
+    void HandleInstanceResetFailed(FPacketReader& R);
+    bool bOwnsInstance = false;
+    uint32 LastResettableMap = MAX_uint32;
+    double LastResettableInstanceAt = 0.0;
     void HandleBattlefieldStatus(FPacketReader& R);
+    void HandleBattlegroundPlayerJoined(FPacketReader& R);
+    void HandleBattlegroundPlayerLeft(FPacketReader& R);
+    void HandleBattlegroundNotice(FPacketReader& R, bool bJoined);
+    void HandleArenaUnitDestroyed(FPacketReader& R);
     void HandleBattlefieldList(FPacketReader& R);
     void HandlePvpScores(FPacketReader& R);
     void HandlePvpPositions(FPacketReader& R);
@@ -848,6 +917,11 @@ private:
     void HandleCompressedUpdateObject(FPacketReader& R);
     void HandleDestroyObject(FPacketReader& R);
     void HandleMovement(FPacketReader& R);
+    void HandleLocalKnockBack(FPacketReader& R);
+    void HandleObserverKnockBack(FPacketReader& R);
+    void HandleClientControl(FPacketReader& R);
+    void HandlePreResurrect(FPacketReader& R);
+    void HandleDurabilityDeath(FPacketReader& R);
     void HandleMultipleMoves(FPacketReader& R);
     bool HandleMovementOrder(uint16 Opcode, const TArray<uint8>& Data);
     bool HandleMovementEffect(uint16 Opcode, const TArray<uint8>& Data);
@@ -880,7 +954,7 @@ private:
     void HandleTimeSyncReq(FPacketReader& R);
     void HandleSpellStart(FPacketReader& R);
     void HandleSpellGo(FPacketReader& R);
-    void ApplyCastResources(const FWowSpellLaunch& Cast, const FSpellDbcEntry* Definition);
+    void ApplyCastResources(const FWowSpellLaunch& Cast, const FSpellDbcEntry* Definition, bool bLaunched);
     void ApplyRuneProgress(int32 Slot, uint8 Progress, double Now);
     void HandleConvertRune(FPacketReader& R);
     void HandleResyncRunes(FPacketReader& R);
@@ -987,6 +1061,9 @@ private:
     void HandleShowTaxiNodes(FPacketReader& R);
     void HandleActivateTaxiReply(FPacketReader& R);
     void HandleNewTaxiPath(FPacketReader& R);
+    void HandleTaxiNodeStatus(FPacketReader& R);
+    TMap<uint64, bool> TaxiNodeKnown;
+    TSet<uint64> PendingTaxiNodeStatus;
     void HandleNameQueryResponse(FPacketReader& R);
     void HandleCreatureQueryResponse(FPacketReader& R);
 
@@ -1049,6 +1126,7 @@ private:
     void HandlePartyMemberStatsFull(FPacketReader& R);
     void ParsePartyMemberStats(FPacketReader& R,bool Full);
     void HandleGroupDestroyed(FPacketReader& R);
+    void HandleGroupUninvite(FPacketReader& R);
     void HandleGroupLeader(FPacketReader& R);
     void HandleForcedReactions(FPacketReader& R);
 
@@ -1059,6 +1137,8 @@ private:
         float Weight = 0;
         FString Male;
         FString Female;
+        uint32 Language=0;
+        TArray<FWowDialogEmote> Emotes;
     };
     TMap<uint32, TArray<FNpcTextOption>> NpcTextCache;
     void SelectGossipGreeting(const TArray<FNpcTextOption>& Options);

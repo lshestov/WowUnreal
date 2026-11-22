@@ -157,16 +157,28 @@ bool FGameplayQuestPackets::RunTest(const FString&)
         .Add(uint8(1)).Add(uint32(0)).Add(uint32(0)).Add(uint8(0))
         .Add(uint32(2)).Add(uint32(80)).Add(uint32(1)).Add(uint32(100)).Add(uint32(6070)).Add(uint32(1)).Add(uint32(200))
         .Add(uint32(1)).Add(uint32(117)).Add(uint32(4)).Add(uint32(300)).Add(uint32(42)).Add(uint32(100));
+    Details.Add(uint32(130)).Add(0.f).Add(uint32(123)).Add(int32(-12)).Add(uint32(15))
+        .Add(uint32(1)).Add(uint32(23)).Add(uint32(0));
+    for (uint32 I=0; I<15; ++I) Details.Add(I);
+    Details.Add(uint32(1)).Add(uint32(1)).Add(uint32(450));
     int32 Calls=0; Handler.OnQuestDialog.AddLambda([&Calls](const auto&){++Calls;});
     Handler.HandlePacket(WowOpcode::SMSG_QUESTGIVER_QUEST_DETAILS,Details.Data);
     TestEqual(TEXT("Divider GUID does not shift quest id"),Handler.QuestDetails.QuestId,uint32(783));
     TestEqual(TEXT("Actual title is preserved"),Handler.QuestDetails.Title,FString(TEXT("A Threat Within")));
     TestEqual(TEXT("Choice rewards are parsed"),Handler.QuestDetails.ChoiceRewards.Num(),2);
     TestEqual(TEXT("Money follows both reward arrays"),Handler.QuestDetails.RewardMoney,uint32(42));
+    TestTrue(TEXT("Reputation, spell and emote follow the Wrath reward layout"),
+        Handler.QuestDetails.RewardFactionOverrides[4]==14 && Handler.QuestDetails.DisplaySpell==123 &&
+        Handler.QuestDetails.CastSpell==-12 && Handler.QuestDetails.Emotes.Num()==1 &&
+        Handler.QuestDetails.Emotes[0].DelayMs==450 && Handler.QuestDetails.Emotes[0].Id==1);
     Details.Data.SetNum(Details.Data.Num()-2);
     Handler.HandlePacket(WowOpcode::SMSG_QUESTGIVER_QUEST_DETAILS,Details.Data);
     TestEqual(TEXT("Truncated packet does not replace a valid dialog"),Calls,1);
     const auto Accept=UWowConnectionManager::BuildQuestAcceptPacket(1,7);
+    const auto Shared=UWowConnectionManager::BuildQuestAcceptPacket(Guid,783,&Handler.QuestDetails);
+    FPacketReader SharedReader(Shared);
+    TestTrue(TEXT("A shared quest answers the player named in this offer"),
+        SharedReader.ReadU64()==0x0102030405060708 && SharedReader.ReadU32()==783 && SharedReader.ReadU32()==0);
     const TArray<uint8> Expected={1,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0};
     TestTrue(TEXT("Accept includes the server's final uint32 field"),Accept==Expected);
 
@@ -246,7 +258,13 @@ bool FGameplayQuestItemTurnIn::RunTest(const FString&)
         .Add(uint8(1)).Add(uint32(0)).Add(uint32(0)).Add(uint32(0))
         .Add(uint32(2)).Add(uint32(719)).Add(uint32(1)).Add(uint32(10)).Add(uint32(6171)).Add(uint32(1)).Add(uint32(20))
         .Add(uint32(0)).Add(uint32(0)).Add(uint32(170));
+    Offer.Add(uint32(120)).Add(0.f).Add(uint32(8)).Add(uint32(234)).Add(int32(345))
+        .Add(uint32(11)).Add(uint32(2)).Add(uint32(25)).Add(uint32(0));
+    for (int32 I=0; I<15; ++I) Offer.Add(int32(-I));
     Handler.HandlePacket(0x018D, Offer.Data);
+    TestTrue(TEXT("Offer contains an extra field before the displayed spell"),
+        Handler.QuestDetails.DisplaySpell==234 && Handler.QuestDetails.Talents==2 &&
+        Handler.QuestDetails.RewardFactionOverrides[4]==-14);
     TestTrue(TEXT("The server offer replaces requirements with the reward choices"), Offers == 1 && !Handler.QuestDetails.RequestedItems.IsSet()
         && Handler.QuestDetails.ChoiceRewards.Num() == 2 && Handler.QuestDetails.ChoiceRewards[1].ItemId == 6171);
     return true;
@@ -308,7 +326,7 @@ bool FGameplayGossipPackets::RunTest(const FString&)
         NpcText.Add(Index == 2 ? 1.f : 0.f)
             .Text(Index == 2 ? "Male greeting" : Index == 0 ? "Unused variant" : "")
             .Text(Index == 2 ? "Female greeting" : "");
-        for (int32 Field = 0; Field < 7; ++Field) NpcText.Add(uint32(0));
+        NpcText.Add(uint32(7)).Add(uint32(125)).Add(uint32(1)).Add(uint32(300)).Add(uint32(2)).Add(uint32(0)).Add(uint32(0));
     }
     auto Cut = NpcText.Data;
     Cut.Pop();
@@ -318,6 +336,9 @@ bool FGameplayGossipPackets::RunTest(const FString&)
     Handler.HandlePacket(WowOpcode::SMSG_NPC_TEXT_UPDATE, NpcText.Data);
     TestTrue(TEXT("The asynchronous reply selects the weighted greeting for the speaker"),
         Handler.GossipMenu.Greeting == TEXT("Female greeting") && Updates == 1);
+    TestTrue(TEXT("Greeting retains its language and ordered delay/emote pairs"),
+        Handler.GossipMenu.Language==7 && Handler.GossipMenu.Emotes.Num()==2 &&
+        Handler.GossipMenu.Emotes[0].DelayMs==125 && Handler.GossipMenu.Emotes[1].Id==2);
     Handler.HandlePacket(WowOpcode::SMSG_GOSSIP_MESSAGE, Menu.Data);
     TestTrue(TEXT("Reopening the same text ID immediately uses its cached reply"),
         Handler.GossipMenu.Greeting == TEXT("Female greeting") && TextQueries == 1);
@@ -474,7 +495,7 @@ bool FGameplayItemTemplate::RunTest(const FString&)
         && Template->Spells[0].Charges == -3 && Template->Spells[0].Cooldown == 5000
         && Template->Spells[0].Category == 17 && Template->Spells[0].CategoryCooldown == 25000
         && Template->Spells[1].Id == 22683 && Template->Spells[1].Trigger == 1 && Template->Spells[1].Cooldown == -1);
-    TestTrue(TEXT("The true tail locates set, socket and neighboring fields"), Template && Template->ItemSet == 654
+    TestTrue(TEXT("The true tail locates starting quest, set, socket and neighboring fields"), Template && Template->StartQuest == 103 && Template->ItemSet == 654
         && Template->Sockets[0].Color == 4 && Template->Sockets[1].Color == 2 && Template->Sockets[1].Content == 44
         && Template->Sockets[2].Color == 8 && Template->SocketBonus == 2871 && Template->GemProperties == 16
         && Template->RequiredDisenchantSkill == 275 && Notifications == 1);

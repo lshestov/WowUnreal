@@ -1,0 +1,33 @@
+{
+  "description": "Read real realm templates for Hogger and a Diseased Young Wolf and check the stock target frame, rank and family.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 448,
+  "qaSpawnGuid": 80531,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"creatureTemplateRequested","direction":"tx","opcode":"0060","minBytes":12,"minCount":2},
+    {"name":"realCreatureTemplatesReceived","direction":"rx","opcode":"0061","minBytes":52,"minCount":2}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"select_entry","entry":448,"timeout":20},
+    {"op":"frame_camera_target","distance":700},
+    {"op":"lua_wait","condition":"UnitName('target')=='Hogger' and UnitClassification('target')=='elite' and UnitClassification('player')=='normal'","timeout":10},
+    {"op":"wait","seconds":0.8},
+    {"op":"capture","name":"01-hogger-elite-target-frame"},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.go xyz -9354.00 66.00 61.20 0 0','SAY')"},
+    {"op":"assert_position","position":[-9354.00,66.00,61.20],"tolerance":4,"timeout":30},
+    {"op":"wait_floor","timeout":20},
+    {"op":"wait","seconds":1.25},
+    {"op":"select_entry","entry":299,"timeout":20},
+    {"op":"frame_camera_target","distance":650},
+    {"op":"lua_wait","condition":"UnitName('target')=='Diseased Young Wolf' and UnitClassification('target')=='normal' and UnitCreatureFamily('target')=='Wolf'","timeout":10},
+    {"op":"capture","name":"02-normal-wolf-target-frame"}
+  ]
+}

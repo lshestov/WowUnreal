@@ -1,9 +1,11 @@
 #include "WowPacketHandler.h"
-#include "Formats/Dbc/SpellDbc.h"
+#include "Formats/Dbc/DbcStore.h"
 
 void FWowPacketHandler::ResetLocalCombatResources()
 {
     LocalSwingError = 0;
+    ClientControlOrders.Reset();
+    ActiveMoverOverride.Reset();
     NextSwingErrorAt = 0;
     RuneCount = MaxRunes;
     for (int32 Slot = 0; Slot < MaxRunes; ++Slot)
@@ -42,6 +44,36 @@ double FWowPacketHandler::GetRuneDuration(int32 Slot) const
     return FMath::IsFinite(Rate) && Rate > 0.01f ? 1.0 / Rate : 0;
 }
 
+bool FWowPacketHandler::HasSpellPower(const FWowUnitEntity& Caster, uint32 SpellId) const
+{
+    const auto& Spells = FDbcStore::Get().Spells();
+    const auto* Spell = Spells.GetById(SpellId);
+    if (!Spell || SpellId == 6603) return true;
+    if (Spell->PowerType != 5)
+    {
+        return Spell->PowerType > 6 || Caster.GetPower(Spell->PowerType)
+            >= ApplySpellModifier(*Spell, ESpellModifierOp::Cost, Spell->ManaCost);
+    }
+    if (&Caster != EntityManager.GetLocalPlayer()) return false;
+
+    const auto* RuneCost = Spells.GetRuneCost(Spell->RuneCostId);
+    if (!RuneCost) return true;
+    const double Percent = ApplySpellModifier(*Spell, ESpellModifierOp::Cost, 100.0);
+    if (Percent <= 0.0) return true;
+
+    int32 Ready[4] = {};
+    for (int32 Slot = 0; Slot < RuneCount; ++Slot)
+        if (!Runes[Slot].Started) ++Ready[Runes[Slot].Type];
+
+    // Stock rune eligibility applies increases to each whole-rune requirement.
+    const double Scale = FMath::Max(Percent, 100.0) / 100.0;
+    const uint32 Cost[] = {RuneCost->Blood, RuneCost->Unholy, RuneCost->Frost};
+    double Missing = 0.0;
+    for (int32 Type = 0; Type < UE_ARRAY_COUNT(Cost); ++Type)
+        Missing += FMath::Max(0.0, FMath::FloorToDouble(Cost[Type] * Scale) - Ready[Type]);
+    return Missing <= Ready[3];
+}
+
 void FWowPacketHandler::ApplyRuneProgress(int32 Slot, uint8 Progress, double Now)
 {
     FRuneSlot& Rune = Runes[Slot];
@@ -73,11 +105,11 @@ void FWowPacketHandler::UpdateRuneTimers(double Now)
     }
 }
 
-void FWowPacketHandler::ApplyCastResources(const FWowSpellLaunch& Cast, const FSpellDbcEntry* Definition)
+void FWowPacketHandler::ApplyCastResources(const FWowSpellLaunch& Cast, const FSpellDbcEntry* Definition, bool bLaunched)
 {
     if (!Cast.PowerRemaining.IsSet()) return;
     auto* Unit = EntityManager.FindUnit(Cast.CasterGuid);
-    if (!Unit || (Unit->GetUnitFlags2() & 0x100)) return;
+    if (!Unit || (!bLaunched && (Unit->GetUnitFlags2() & 0x100))) return;
     if ((Cast.CastFlags & 0x200000) && Cast.CasterGuid == EntityManager.LocalPlayerGuid
         && (!Definition || Definition->PowerType == 5))
     {
@@ -96,7 +128,7 @@ void FWowPacketHandler::ApplyCastResources(const FWowSpellLaunch& Cast, const FS
                 ApplyRuneProgress(Slot, Cast.RuneProgress[Slot], Now);
         }
     }
-    if (!Definition || Definition->PowerType == 5) return;
+    if (!Definition || Definition->PowerType == 5 || (Unit->GetUnitFlags2() & 0x100)) return;
     if (Definition->PowerType > 6 && Definition->PowerType != 0xFFFFFFFEu) return;
     const uint16 Field = Definition->PowerType <= 6 ? UnitField::POWER1 + Definition->PowerType : UnitField::HEALTH;
     if (Unit->GetField(Field) == Cast.PowerRemaining.GetValue()) return;

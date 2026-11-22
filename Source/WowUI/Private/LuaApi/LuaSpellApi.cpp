@@ -125,7 +125,10 @@ int WowLuaApi::PushSpellCooldown(lua_State* L, uint32 SpellId, bool bIncludeShar
 {
     const auto* C=GetContext(L);
     const auto* Info=C && C->ConnectionManager?C->ConnectionManager->PacketHandler.GetActiveSpellCooldown(SpellId, bIncludeShared):nullptr;
-    lua_pushnumber(L,Info?Info->Start:0); lua_pushnumber(L,Info?Info->Duration:0); lua_pushinteger(L,1); return 3;
+    lua_pushnumber(L, Info ? (Info->bOnHold ? FPlatformTime::Seconds() : Info->Start) : 0);
+    lua_pushnumber(L, Info ? Info->Duration : 0);
+    lua_pushinteger(L, Info && Info->bOnHold ? 0 : 1);
+    return 3;
 }
 int WowLuaApi::SetSpellTooltip(lua_State* L)
 {
@@ -185,6 +188,28 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         lua_pushinteger(S,T.Offset); lua_pushinteger(S,T.Count); lua_pushinteger(S,T.HighestOffset); lua_pushinteger(S,T.HighestCount); return 6;
     });
     RegisterSpell(L,"GetSpellName",SpellName); RegisterSpell(L,"GetSpellTexture",SpellTexture);
+    RegisterSpell(L, "IsUsableSpell", [](lua_State* S) -> int
+    {
+        auto* Context = GetContext(S);
+        const uint32 Id = Resolve(S);
+        bool bUsable = false;
+        bool bNoPower = false;
+        if (Id && Context && Context->ConnectionManager && Context->EntityManager)
+        {
+            const auto& Handler = Context->ConnectionManager->PacketHandler;
+            const bool bPetBook = lua_isstring(S, 2) && FCStringAnsi::Strcmp(lua_tostring(S, 2), "pet") == 0;
+            const auto* Caster = bPetBook ? Context->EntityManager->FindUnit(Handler.PetActionBar.PetGuid)
+                                         : Context->EntityManager->GetLocalPlayer();
+            if (Caster && (bPetBook || Handler.KnownSpells.Contains(Id)))
+            {
+                bNoPower = !Handler.HasSpellPower(*Caster, Id);
+                bUsable = !bNoPower;
+            }
+        }
+        lua_pushboolean(S, bUsable);
+        lua_pushboolean(S, bNoPower);
+        return 2;
+    });
     RegisterSpell(L,"IsAutoRepeatSpell",[](lua_State* S)->int {
         const auto* Context=GetContext(S);
         const uint32 Spell=Resolve(S);

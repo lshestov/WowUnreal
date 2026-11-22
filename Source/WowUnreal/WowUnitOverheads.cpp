@@ -176,7 +176,7 @@ void AWowGameplayController::RefreshUnitOverheads()
     NextOverheadUpdate = Now + .12;
     bool ShowNames = true, TrackTrivial = false;
     UIManager->GetNpcOverheadSettings(ShowNames, TrackTrivial);
-    const auto& Handler = ConnectionManager->PacketHandler;
+    auto& Handler = ConnectionManager->PacketHandler;
     int32 Width, Height; GetViewportSize(Width, Height);
     for (const auto& Pair : SpawnedEntityActors)
     {
@@ -190,6 +190,11 @@ void AWowGameplayController::RefreshUnitOverheads()
             FVector::DistSquared(GetPawn()->GetActorLocation(), Actor->GetActorLocation()) < FMath::Square(40 * FWowCoordinate::SCALE);
         const TCHAR* Model = Nearby && (Entity->GetField(UnitField::NPC_FLAGS) & 2) ?
             QuestMarkerModel(UIManager->GetQuestGiverStatus(Pair.Key), TrackTrivial) : nullptr;
+        if (Nearby && (Entity->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::FLIGHTMASTER) && UIManager->GetUnitSelectionColor(Pair.Key).G > 0.5f)
+        {
+            Handler.RequestTaxiNodeStatus(Pair.Key);
+            if (!Model && Handler.IsUndiscoveredTaxiNode(Pair.Key)) Model = TEXT("TalkToMeGreen");
+        }
         // The marker inherits the unit's movement, but keeps its own world size.
         auto* Marker = Info.Marker.Get();
         if (Model && CachedMpq && CachedAssetCache)

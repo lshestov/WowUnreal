@@ -216,6 +216,66 @@ void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 Sender
 		FString::Printf(TEXT("0x%016llX"),SenderGuid)});
 }
 
+void FWowEventSystem::FireExperienceGain(FWowPacketHandler& Packets, const FWowExperienceGain& Gain)
+{
+#if HAS_LUA
+    if (!LuaVM || !LuaVM->GetState()) return;
+    const auto* Player=Packets.EntityManager.GetLocalPlayer();
+    FString Key;
+    TArray<FString> Args;
+    const int64 Amount=int32(Gain.Amount);
+    if (Player && Player->Guid==Gain.Victim)
+    {
+        Key=TEXT("COMBATLOG_XPLOSS_FIRSTPERSON_UNNAMED");
+        Args.Add(LexToString(-Amount));
+    }
+    else
+    {
+        const auto* Unit=Packets.EntityManager.FindUnit(Gain.Victim);
+        FString Name;
+        if (Unit) Name=Unit->IsPlayer() ? Packets.PlayerNameCache.FindRef(Unit->Guid) : Packets.CreatureNameCache.FindRef(Unit->Entry);
+        if (Unit && Name.IsEmpty()) Name=ResolveText(TEXT("UNKNOWNOBJECT"));
+        const uint32 Rest=Gain.Recruit ? 6 : Player ? Player->GetFieldByte(PlayerField::BYTES_2,3) : 0;
+        const auto* Rested=FDbcStore::Get().RestState(Rest);
+        int64 GroupDifference=0;
+        if (Unit && Gain.Kind==0 && Rested && Rest>0 && Rest!=3 && Rest<=6 && Rested->Factor!=0.f && Rested->Factor!=1.f)
+        {
+            Key=FString::Printf(TEXT("COMBATLOG_XPGAIN_EXHAUSTION%u"),Rest==6 ? 1u : Rest);
+            const int64 Bonus=Amount-int64(Gain.Base);
+            Args={Name,LexToString(Amount),FString::Printf(TEXT("%+lld"),Bonus),Rested->Name};
+            GroupDifference=int64(Gain.Base)-int64(double(Gain.Base)/Gain.GroupRate);
+        }
+        else if (Gain.Recruit && (Gain.Kind==1 || Gain.Kind==6) && Rested)
+        {
+            Key=TEXT("COMBATLOG_XPGAIN_QUEST");
+            const int64 Bonus=FMath::RoundToInt64(Amount*(2./3.));
+            Args={LexToString(Amount),FString::Printf(TEXT("%+lld"),Bonus),Rested->Name};
+        }
+        else
+        {
+            Key=Unit ? TEXT("COMBATLOG_XPGAIN_FIRSTPERSON") : TEXT("COMBATLOG_XPGAIN_FIRSTPERSON_UNNAMED");
+            if (Unit) Args.Add(Name);
+            Args.Add(LexToString(Amount));
+            GroupDifference=Amount-int64(double(Amount)/Gain.GroupRate);
+        }
+        if (GroupDifference)
+        {
+            Key+=GroupDifference>0 ? TEXT("_GROUP") : TEXT("_RAID");
+            Args.Add(LexToString(FMath::Abs(GroupDifference)));
+        }
+    }
+    lua_State* L=LuaVM->GetState();
+    const int32 Top=lua_gettop(L);
+    lua_getglobal(L,"format");
+    lua_getglobal(L,TCHAR_TO_UTF8(*Key));
+    for (const FString& Arg : Args) lua_pushstring(L,TCHAR_TO_UTF8(*Arg));
+    FString Text;
+    if (lua_pcall(L,Args.Num()+1,1,0)==0 && lua_isstring(L,-1)) Text=UTF8_TO_TCHAR(lua_tostring(L,-1));
+    lua_settop(L,Top);
+    if (!Text.IsEmpty()) FireChatMessage(0x21,0,0,FString(),Text,FString());
+#endif
+}
+
 void FWowEventSystem::FireExplorationExperience(const FString& AreaName, uint32 Experience, bool bExperienceEnabled)
 {
 	if (AreaName.IsEmpty()) return;
@@ -1876,7 +1936,6 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
     // Achievement events follow validated snapshots and carry the actual ID.
 
 	// Player progression
-	case 0x01D0: return TEXT("COMBAT_XP_GAIN");                  // SMSG_LOG_XPGAIN
 	case 0x01D4: return FString(); // The level-up delegate supplies all nine FrameXML arguments.
 	case 0x01F8: return FString(); // The exploration delegate supplies the area and XP.
 

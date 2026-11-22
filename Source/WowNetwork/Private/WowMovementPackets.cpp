@@ -57,6 +57,7 @@ TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowM
 void UWowConnectionManager::SendMovementInfo(int32 Opcode,const FWowMovementInfo& Movement)
 {
     if (!WorldSocket.IsValid() || State!=EWowSessionState::WorldInGame) return;
+    if (PacketHandler.GetActiveMover()!=PacketHandler.EntityManager.LocalPlayerGuid) return;
     PacketHandler.RememberLocalMovement(PacketHandler.EntityManager.LocalPlayerGuid, Movement);
     if (auto* Local=PacketHandler.EntityManager.GetLocalPlayer())
     {
@@ -87,6 +88,91 @@ void FWowPacketHandler::SendMovementOrderAck(uint16 Opcode, uint64 Guid, uint32 
     TArray<uint8> Ack = UWowConnectionManager::BuildMovementPacket(Guid, Movement, Time, Counter);
     if (Value.IsSet()) AppendMove(Ack, Value.GetValue());
     OnSendPacket.Execute(Opcode, Ack);
+}
+
+void FWowPacketHandler::HandleLocalKnockBack(FPacketReader& Reader)
+{
+    uint64 Guid;
+    if (!ReadMovementGuid(Reader, Guid) || Reader.Remaining()!=20 || Guid!=GetActiveMover()) return;
+    auto* Unit=EntityManager.FindUnit(Guid);
+    if (!Unit) return;
+    const uint32 Counter=Reader.ReadU32();
+    const float Cos=Reader.ReadFloat(), Sin=Reader.ReadFloat(), XY=Reader.ReadFloat(), Z=Reader.ReadFloat();
+    if (!FMath::IsFinite(Cos) || !FMath::IsFinite(Sin) || !FMath::IsFinite(XY) || XY<0 || !FMath::IsFinite(Z)) return;
+    auto Move=LastLocalMovementGuid==Guid ? LastLocalMovement : Unit->Movement;
+    using namespace WowMovementFlags;
+    if (Move.MoveFlags & ROOT) Move.MoveFlags |= PENDING_ROOT;
+    Move.MoveFlags &= ~(ROOT|SWIMMING|FLYING|CAN_FLY|ASCENDING|DESCENDING|FALLING_FAR|0x04000002u);
+    Move.MoveFlags |= FALLING|0x00004001u; // FORWARD | PENDING_STOP during forced displacement
+    Move.FallTime=0;
+    Move.JumpCosAngle=Cos; Move.JumpSinAngle=Sin; Move.JumpXYSpeed=XY; Move.JumpZSpeed=Z;
+    if (Guid==EntityManager.LocalPlayerGuid) OnLocalKnockBack.Broadcast(Move);
+    Unit->Movement=Move;
+    RememberLocalMovement(Guid,Move);
+    SendMovementOrderAck(WowOpcode::CMSG_MOVE_KNOCK_BACK_ACK,Guid,Counter,Move);
+    if (WowPacketAudit::Enabled())
+        UE_LOG(LogWowMovement, Log, TEXT("knockback mover=%016llX counter=%u cos=%.4f sin=%.4f xy=%.3f z=%.3f flags=%08X"),
+            Guid,Counter,Cos,Sin,XY,Z,Move.MoveFlags);
+}
+
+void FWowPacketHandler::HandleObserverKnockBack(FPacketReader& Reader)
+{
+    uint64 Guid;
+    if (!ReadMovementGuid(Reader,Guid) || Guid==GetActiveMover() || Reader.Remaining()<16) return;
+    auto* Unit=EntityManager.FindUnit(Guid);
+    if (!Unit) return;
+    FPacketReader Payload(Reader.Data+Reader.Pos,Reader.Remaining()-16);
+    auto Move=Unit->Movement;
+    uint32 Stamp;
+    if (!ParseMovementPayload(Payload,Move,Stamp)) return;
+    Reader.Skip(Payload.Pos);
+    const float Sin=Reader.ReadFloat(), Cos=Reader.ReadFloat(), XY=Reader.ReadFloat(), Z=Reader.ReadFloat();
+    if (!FMath::IsFinite(Cos) || !FMath::IsFinite(Sin) || !FMath::IsFinite(XY) || XY<0 || !FMath::IsFinite(Z)) return;
+    Move.JumpSinAngle=Sin; Move.JumpCosAngle=Cos; Move.JumpXYSpeed=XY; Move.JumpZSpeed=Z;
+    Move.KnockbackReceivedAt=FPlatformTime::Seconds();
+    Unit->Movement=Move;
+    EntityManager.OnEntityUpdated.Broadcast(*Unit);
+    if (WowPacketAudit::Enabled())
+        UE_LOG(LogWowMovement, Log, TEXT("knockback-observer mover=%016llX xy=%.3f z=%.3f"),Guid,XY,Z);
+}
+
+void FWowPacketHandler::HandleClientControl(FPacketReader& Reader)
+{
+    uint64 Guid;
+    if (!ReadMovementGuid(Reader,Guid) || Reader.Remaining()!=1) return;
+    const uint8 Allowed=Reader.ReadU8();
+    if (Allowed>1) return;
+    ClientControlOrders.Add(Guid,Allowed!=0);
+    ReconcileClientControl();
+    if (WowPacketAudit::Enabled())
+        UE_LOG(LogWowMovement, Log, TEXT("client-control guid=%016llX allowed=%d active=%016llX"),Guid,Allowed,GetActiveMover());
+}
+
+void FWowPacketHandler::ReconcileClientControl()
+{
+    const auto* Player=EntityManager.GetLocalPlayer();
+    if (!Player || ClientControlOrders.IsEmpty()) return;
+    const uint64 Camera=Player->GetField64(PlayerField::FARSIGHT);
+    const uint64 View=Camera && EntityManager.FindUnit(Camera) ? Camera : Player->Guid;
+    const bool* Order=ClientControlOrders.Find(View);
+    const uint64 Next=Order ? (*Order ? View : 0) : (View==Player->Guid ? View : 0);
+    const uint64 Previous=GetActiveMover();
+    if (Next==Previous) return;
+    ActiveMoverOverride=Next;
+    if (Previous==Player->Guid && !Player->Movement.bHasActiveSpline)
+    {
+        auto Move=LastLocalMovementGuid==Previous ? LastLocalMovement : Player->Movement;
+        Move.MoveFlags &= ~(0xFu|WowMovementFlags::PITCH_UP|WowMovementFlags::PITCH_DOWN);
+        const uint32 Time=uint32(uint64(FPlatformTime::Seconds()*1000.0));
+        OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_MOVE_NOT_ACTIVE_MOVER,UWowConnectionManager::BuildMovementPacket(Previous,Move,Time));
+    }
+    if (Next)
+    {
+        TArray<uint8> Body;
+        AppendMove(Body,Next);
+        OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_SET_ACTIVE_MOVER,Body);
+    }
+    OnLocalMovementControl.Broadcast(Next==Player->Guid);
 }
 
 void FWowPacketHandler::HandleMultipleMoves(FPacketReader& Reader)
@@ -465,6 +551,7 @@ void UWowConnectionManager::SendTeleportAck(uint64 Guid,uint32 OrderCounter,uint
 bool FWowPacketHandler::ParseMovementPayload(FPacketReader& R, FWowMovementInfo& Out, uint32& Time, bool bRequireEnd)
 {
     FWowMovementInfo Move=Out;
+    Move.KnockbackReceivedAt=0;
     const auto ReadGuid=[&](uint64& Guid) {
         if(!R.CanRead(1)) return false; const uint8 Mask=R.ReadU8(); int32 Count=0;
         for(int32 I=0;I<8;++I) if(Mask&(1<<I)) ++Count; if(!R.CanRead(Count)) return false;

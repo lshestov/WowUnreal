@@ -329,6 +329,12 @@ void AWowGameplayController::BindEntityEvents()
 		FireUIEvent(TEXT("UNIT_COMBO_POINTS"), {TEXT("player")});
 		FireUIEvent(TEXT("ACTIONBAR_UPDATE_USABLE"));
 	});
+    ConnectionManager->PacketHandler.OnPetComboPointsUpdated.AddWeakLambda(this, [this]()
+    {
+        FireUIEvent(TEXT("UNIT_COMBO_POINTS"), {TEXT("pet")});
+        FireUIEvent(TEXT("ACTIONBAR_UPDATE_USABLE"));
+        FireUIEvent(TEXT("PET_BAR_UPDATE_USABLE"));
+    });
 
 	// Listen for login verify world — teleport pawn to spawn position
 	ConnectionManager->PacketHandler.OnLoginVerifyWorld.AddUObject(
@@ -345,6 +351,21 @@ void AWowGameplayController::BindEntityEvents()
 	ConnectionManager->PacketHandler.OnLocalFlightPermissionChanged.AddUObject(
 		this, &AWowGameplayController::OnLocalFlightPermissionChanged);
 	ConnectionManager->PacketHandler.OnLocalRootChanged.AddUObject(this, &AWowGameplayController::OnLocalRootChanged);
+    ConnectionManager->PacketHandler.OnLocalMovementControl.AddWeakLambda(this,[this](bool Allowed)
+    {
+        if (auto* Character=Cast<AWowPlayerCharacter>(GetPawn())) Character->SetRealmInputAllowed(Allowed);
+    });
+    ConnectionManager->PacketHandler.OnLocalKnockBack.AddWeakLambda(this,[this](FWowMovementInfo& Move)
+    {
+        auto* Character=Cast<AWowPlayerCharacter>(GetPawn());
+        if (!Character) return;
+        CaptureMovementOrderPose(*Character,Move);
+        const FVector Impulse(Move.JumpCosAngle*Move.JumpXYSpeed,-Move.JumpSinAngle*Move.JumpXYSpeed,-Move.JumpZSpeed);
+        Character->ApplyRealmKnockback(Impulse*FWowCoordinate::SCALE);
+        MovementFallStarted=FPlatformTime::Seconds();
+        MovementJumpZSpeed=Move.JumpZSpeed;
+        LastSentMovementFlags=Move.MoveFlags;
+    });
 	ConnectionManager->PacketHandler.OnLocalCollisionHeightChanged.AddUObject(this, &AWowGameplayController::OnLocalCollisionHeightChanged);
 	ConnectionManager->PacketHandler.OnLocalSurfaceEffectsChanged.AddUObject(this, &AWowGameplayController::OnLocalSurfaceEffectsChanged);
 	ConnectionManager->OnStanceInput.BindUObject(this, &AWowGameplayController::SetSitOrDescendInput);
@@ -413,6 +434,17 @@ void AWowGameplayController::BindEntityEvents()
         if (auto* Audio = Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(this, AWowAudioManager::StaticClass())))
             Audio->PlaySoundEffect(Kit, {}, 0, true);
     });
+    ConnectionManager->PacketHandler.OnClearMissilesForTarget.AddUObject(this,&AWowGameplayController::ClearMissilesForTarget);
+    ConnectionManager->PacketHandler.OnDurabilityDeath.AddWeakLambda(this,[this]()
+    {
+        if (auto* Events=UIManager ? UIManager->GetEventSystem() : nullptr)
+            Events->FireChatMessage(0x20,0,0,FString(),Events->ResolveText(TEXT("DURABILITYDAMAGE_DEATH")),FString());
+    });
+    ConnectionManager->PacketHandler.OnExperienceGain.AddWeakLambda(this,[this](const FWowExperienceGain& Gain)
+    {
+        if (auto* Events=UIManager ? UIManager->GetEventSystem() : nullptr)
+            Events->FireExperienceGain(ConnectionManager->PacketHandler,Gain);
+    });
 	ConnectionManager->PacketHandler.OnPlayerBound.AddWeakLambda(this, [this](uint64, uint32 AreaId)
     {
         if (!UIManager || !UIManager->GetEventSystem()) return;
@@ -455,6 +487,16 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnDuelUpdated);
 	ConnectionManager->PacketHandler.OnGroupInviteReceived.AddUObject(
 		this, &AWowGameplayController::OnGroupInviteReceived);
+    ConnectionManager->PacketHandler.OnGroupUninvited.AddWeakLambda(this, [this]
+    {
+        FireUIEvent(TEXT("CANCEL_SUMMON"));
+        if (UIManager && UIManager->GetEventSystem())
+        {
+            const FString Text = UIManager->GetEventSystem()->ResolveText(TEXT("ERR_UNINVITE_YOU"));
+            OnChatMessage(0, 0, 0, FString(), Text == TEXT("ERR_UNINVITE_YOU") ? TEXT("You have been removed from the group.") : Text,
+                FString(), 0);
+        }
+    });
 	ConnectionManager->PacketHandler.OnPartyCommandResult.AddUObject(
 		this, &AWowGameplayController::OnPartyCommandResult);
 
@@ -499,6 +541,10 @@ void AWowGameplayController::BindEntityEvents()
 			ActionBarWidget->UpdateCooldown(SpellId, Duration);
 		}
 	});
+    ConnectionManager->PacketHandler.OnPetCooldownEvent.AddWeakLambda(this, [this]()
+    {
+        FireUIEvent(TEXT("PET_BAR_UPDATE_COOLDOWN"));
+    });
 
 	// Bind game UI events
     ConnectionManager->PacketHandler.OnLevelUp.AddWeakLambda(this,[this](uint32 Level)
@@ -531,6 +577,7 @@ void AWowGameplayController::BindEntityEvents()
     });
 	ConnectionManager->PacketHandler.OnGossipMenu.AddLambda([this](const FWowGossipMenu& Menu)
 	{
+        QueueDialogEmotes(Menu.Guid,Menu.Emotes);
 		if (GameUI) GameUI->ShowGossip(Menu);
 	});
     ConnectionManager->PacketHandler.OnGossipClosed.AddLambda([this]()
@@ -540,6 +587,7 @@ void AWowGameplayController::BindEntityEvents()
     });
     ConnectionManager->PacketHandler.OnGossipGreetingUpdated.AddLambda([this](const FWowGossipMenu& Menu)
     {
+        QueueDialogEmotes(Menu.Guid,Menu.Emotes);
         if (GameUI) GameUI->UpdateGossipGreeting(Menu.Greeting);
     });
 	ConnectionManager->PacketHandler.OnQuestLogChanged.AddLambda([this]()
@@ -767,6 +815,7 @@ void AWowGameplayController::BindEntityEvents()
 	ConnectionManager->PacketHandler.OnQuestDialog.AddLambda(
 		[this](const FWowQuestDetails& QuestDetails)
 		{
+            QueueDialogEmotes(QuestDetails.QuestGiverGuid,QuestDetails.Emotes);
 			if (GameUI)
 			{
 				GameUI->ShowQuestDialog(QuestDetails);
@@ -777,6 +826,7 @@ void AWowGameplayController::BindEntityEvents()
 	ConnectionManager->PacketHandler.OnQuestRewardDialog.AddLambda(
 		[this](const FWowQuestDetails& QuestDetails)
 		{
+            QueueDialogEmotes(QuestDetails.QuestGiverGuid,QuestDetails.Emotes);
 			if (GameUI)
 			{
 				GameUI->ShowQuestRewardDialog(QuestDetails);
@@ -1210,6 +1260,7 @@ void AWowGameplayController::Tick(float DeltaTime)
         LocalCharacter->SetAwaitingSpiritRelease(bUnreleased);
     }
 	Super::Tick(DeltaTime);
+    UpdateDialogEmotes();
 	UpdateLocalSplineMovement(DeltaTime);
 	TickGameplayProbe();
     FVector2D WorldPointer;
@@ -1363,6 +1414,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 void AWowGameplayController::PrepareCharacterSelect()
 {
+    DialogEmoteQueues.Reset();
     ClearSpellImpacts();
     bIsAutoAttacking=false; AutoAttackTargetGuid=0; TargetGuid=0; bIsCasting=false;
     GetWorldTimerManager().ClearTimer(LocalPlayerModelRetry);
@@ -1416,6 +1468,7 @@ void AWowGameplayController::SetSitOrDescendInput(bool bPressed)
 
 void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool bCheckAreaTriggers)
 {
+    if (!ConnectionManager || ConnectionManager->PacketHandler.GetActiveMover()!=ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid) return;
 	ACharacter* Char = Cast<ACharacter>(GetPawn());
 	if (!Char || !bHasServerPosition) return;
 	const auto* LocalCharacter = Cast<AWowPlayerCharacter>(Char);
@@ -1502,6 +1555,7 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 
     const auto* NetworkPlayer=ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
     if (NetworkPlayer) MoveFlags |= NetworkPlayer->Movement.MoveFlags & (0x00000200u | 0x04000000u);
+    if (LocalCharacter && LocalCharacter->IsRealmKnockback()) MoveFlags |= 0x4001u;
 	const bool bSwimming = (MoveFlags & WowMovementFlags::SWIMMING) != 0;
 	constexpr uint32 StandOnMove = WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING
 		| WowMovementFlags::SWIMMING | WowMovementFlags::FLYING;
@@ -2186,6 +2240,7 @@ void AWowGameplayController::OnEntityDeath(uint64 Guid)
 
 void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 {
+    DialogEmoteQueues.Remove(Guid);
     if (ConnectionManager && ConnectionManager->PacketHandler.Trainer.Guid==Guid)
         ConnectionManager->PacketHandler.CloseTrainer();
 	RenderedCreatureDisplays.Remove(Guid);
@@ -2475,9 +2530,18 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
 		TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Entity.Guid);
 		if (ActorPtr && *ActorPtr)
 		{
-            if (WasOnSpline)
+            if (WasOnSpline || Entity.Movement.KnockbackReceivedAt>0)
             {
-                FVector UEPos = FWowCoordinate::WowToUE(Entity.Movement.Position);
+                const auto& Move=Entity.Movement;
+                FVector Position=Move.Position;
+                if (!WasOnSpline && Move.KnockbackReceivedAt>0)
+                {
+                    // Extrapolate the first relay briefly until the mover's regular updates arrive.
+                    const double T=FMath::Clamp(FPlatformTime::Seconds()-Move.KnockbackReceivedAt,0.,0.25);
+                    Position+=FVector(Move.JumpCosAngle*Move.JumpXYSpeed*T,Move.JumpSinAngle*Move.JumpXYSpeed*T,
+                        -Move.JumpZSpeed*T-.5*19.291105*T*T);
+                }
+                FVector UEPos = FWowCoordinate::WowToUE(Position);
                 UEPos.Z += NpcGroundOffsets.FindRef(Entity.Guid);
                 if (UEPos.ContainsNaN()) continue; // Skip invalid positions
                 (*ActorPtr)->SetActorLocation(UEPos);
@@ -4635,6 +4699,12 @@ void AWowGameplayController::OnCreatureNameReceived(uint32 Entry, const FString&
     if(ConnectionManager && ConnectionManager->PacketHandler.CurrentMailboxGuid) FireUIEvent(TEXT("MAIL_INBOX_UPDATE"));
 	if (ConnectionManager)
 	{
+        const auto* Target=ConnectionManager->PacketHandler.EntityManager.Find(TargetGuid);
+        if (Target && !Target->IsPlayer() && Target->Entry==Entry)
+        {
+            FireUIEvent(TEXT("UNIT_NAME_UPDATE"),{TEXT("target")});
+            FireUIEvent(TEXT("UNIT_CLASSIFICATION_CHANGED"),{TEXT("target")});
+        }
 		for (const auto& Pair : SpawnedEntityActors)
 		{
 			const auto* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Pair.Key);
@@ -4915,72 +4985,46 @@ void AWowGameplayController::OnEmote(uint64 EntityGuid, uint32 EmoteId)
 	}
 }
 
-void AWowGameplayController::PlayEmoteAnimation(AActor* CharacterActor, uint32 EmoteId)
+float AWowGameplayController::PlayEmoteAnimation(AActor* Actor,uint32 EmoteId)
 {
-	if (!CharacterActor)
-	{
-		return;
-	}
-
-	// Get the animation controller using the standard approach
-	UWowAnimationController* AnimController = nullptr;
-
-	// Try AWowPlayerCharacter first (for local player)
-	if (AWowPlayerCharacter* PlayerChar = Cast<AWowPlayerCharacter>(CharacterActor))
-	{
-		AnimController = PlayerChar->AnimationController;
-	}
-	else
-	{
-		// For spawned entities, use FWowCharacterBuilder
-		AnimController = FWowCharacterBuilder::GetAnimationController(CharacterActor);
-	}
-
-	if (!AnimController)
-	{
-		UE_LOG(LogWowGameplay, Warning, TEXT("PlayEmoteAnimation: No animation controller found on character"));
-		return;
-	}
-
-	// Map emote IDs to animation IDs
-	EWowAnimId AnimId = GetAnimationForEmoteId(EmoteId);
-	if (AnimId != EWowAnimId::Stand) // Stand is our "invalid" fallback
-	{
-		AnimController->PlayAnimationById(AnimId, false); // Don't loop emotes
-		UE_LOG(LogWowGameplay, Log, TEXT("Playing emote animation %u -> %u on character"), EmoteId, static_cast<uint32>(AnimId));
-	}
-	else
-	{
-		UE_LOG(LogWowGameplay, Warning, TEXT("Unknown emote ID: %u"), EmoteId);
-	}
+    const auto* Emote=FDbcStore::Get().EmoteAnimation(EmoteId);
+    if (!Actor || !Emote) return 0.f;
+    const auto* PawnCharacter=Cast<AWowPlayerCharacter>(Actor);
+    auto* Controller=PawnCharacter ? PawnCharacter->AnimationController.Get() : FWowCharacterBuilder::GetAnimationController(Actor);
+    if (!Controller) return 0.f;
+    const float Duration=Controller->PlayEmoteSequence(Emote->AnimationId);
+    UE_LOG(LogWowGameplay,Verbose,TEXT("Emote %u animation %u duration %.3f"),EmoteId,Emote->AnimationId,Duration);
+    return Duration;
 }
 
-EWowAnimId AWowGameplayController::GetAnimationForEmoteId(uint32 EmoteId)
+void AWowGameplayController::QueueDialogEmotes(uint64 Guid,const TArray<FWowDialogEmote>& Emotes)
 {
-	// Map common emote IDs to WoW animation IDs
-	// Reference: https://wowdev.wiki/Emotes.dbc
-	switch (EmoteId)
-	{
-		case 10:  return EWowAnimId::Dance;      // Dance
-		case 2:   return EWowAnimId::EmoteBow;   // Bow
-		case 4:   return EWowAnimId::EmoteTalk;  // Cheer (use talk for now)
-		case 60:  return EWowAnimId::EmoteTalk;  // Talk
-		case 61:  return EWowAnimId::EmoteEat;   // Eat
-		case 69:  return EWowAnimId::SitGround;  // Sit
-		case 0:   return EWowAnimId::Stand;      // Stand
-		case 72:  return EWowAnimId::Kneel;      // Kneel
-		case 71:  return EWowAnimId::Sleep;      // Sleep
+    if (!Guid || Emotes.IsEmpty()) return;
+    FDialogEmoteQueue Queue;
+    for (const auto& Node:Emotes)
+    {
+        const auto* Record=FDbcStore::Get().EmoteAnimation(Node.Id);
+        if (Record && !Record->SpecialProcedure) Queue.Emotes.Add(Node);
+    }
+    if (Queue.Emotes.IsEmpty()) { DialogEmoteQueues.Remove(Guid); return; }
+    Queue.DueAt=FPlatformTime::Seconds()+Queue.Emotes[0].DelayMs*.001;
+    DialogEmoteQueues.Add(Guid,MoveTemp(Queue));
+}
 
-		// Add more mappings as needed
-		default:
-			// For unknown emotes, try to use the EmoteId as a direct animation ID
-			// if it's within reasonable bounds
-			if (EmoteId <= 200)
-			{
-				return static_cast<EWowAnimId>(EmoteId);
-			}
-			return EWowAnimId::Stand; // Fallback
-	}
+void AWowGameplayController::UpdateDialogEmotes()
+{
+    if (DialogEmoteQueues.IsEmpty()) return;
+    const double Now=FPlatformTime::Seconds();
+    for (auto It=DialogEmoteQueues.CreateIterator(); It; ++It)
+    {
+        auto& Queue=It.Value();
+        if (Now<Queue.DueAt) continue;
+        const auto* Actor=SpawnedEntityActors.Find(It.Key());
+        if (!Actor || !IsValid(Actor->Get())) { It.RemoveCurrent(); continue; }
+        const float Duration=PlayEmoteAnimation(Actor->Get(),Queue.Emotes[Queue.Next++].Id);
+        if (Queue.Next==Queue.Emotes.Num()) It.RemoveCurrent();
+        else Queue.DueAt=Now+Duration+.5+Queue.Emotes[Queue.Next].DelayMs*.001;
+    }
 }
 
 EWowAnimId AWowGameplayController::GetAnimationIdForStandState(uint8 StandState)

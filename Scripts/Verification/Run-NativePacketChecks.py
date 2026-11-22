@@ -36,6 +36,12 @@ SPLINE_FLAG = re.compile(r'LogWowMovement: spline-(swim|gravity) guid=([0-9A-F]{
 CREATE_SPLINE = re.compile(r'LogWowObjectUpdate: create-spline entry=(\d+) elapsed=(\d+) duration=(\d+) mode=(linear|catmull-rom) points=(\d+)\s*$')
 LOOT_ASSIGNMENTS = re.compile(r'LogWowLootAssignments: loot-owners unit=([0-9A-F]{16}) master=([0-9A-F]{16}) looter=([0-9A-F]{16})\s*$')
 DIRECT_SPELL_KIT = re.compile(r'LogTemp: Direct spell kit=(\d+) phase=([a-z-]+) animation=(-?\d+) played=([01]) components=(\d+)\s*$')
+KNOCKBACK = re.compile(r'LogWowMovement: knockback mover=([0-9A-F]{16}) counter=(\d+) cos=(-?\d+\.\d+) sin=(-?\d+\.\d+) '
+                       r'xy=(-?\d+\.\d+) z=(-?\d+\.\d+) flags=([0-9A-F]{8})\s*$')
+OBSERVER_KNOCKBACK = re.compile(r'LogWowMovement: knockback-observer mover=([0-9A-F]{16}) xy=(-?\d+\.\d+) z=(-?\d+\.\d+)\s*$')
+CLIENT_CONTROL = re.compile(r'LogWowMovement: client-control guid=([0-9A-F]{16}) allowed=([01]) active=([0-9A-F]{16})\s*$')
+PRE_RESURRECT = re.compile(r'LogWowDirectFeedback: pre-resurrect target=([0-9A-F]{16})\s*$')
+KILL_XP = re.compile(r'LogWowPacket: xp-gain victim=([0-9A-F]{16}) amount=(\d+) kind=(\d+) base=(\d+) group=(\d+\.\d+) raf=([01])\s*$')
 MOTION_IDS = {0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xBB, 0xC9, 0xEE, 0x343, 0x344, 0x345, 0x346, 0x359, 0x35A}
 SOCIAL_IDS = {0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E}
 STATE_QUERIES = (
@@ -283,6 +289,60 @@ def check_direct_spell_kits(log_file, expected):
     return rows, {'playedOriginalTrainingVisualKits': all(kit in rows for kit in expected)}
 
 
+def check_knockback(log_file, own_guid):
+    orders, wire, observed, pending = [], [], [], set()
+    echoed = set()
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if (record := MOVEMENT_ORDER.search(line)) and int(record[3]) == own_guid and record[2] in ('0x00EF', '0x00F0'):
+                counter = int(record[4])
+                frame = {'direction': record[1], 'opcode': record[2], 'counter': counter}
+                if record[1] == 'rx':
+                    pending.add(counter)
+                else:
+                    frame.update(flags=record[5], z=float(record[6]))
+                    if counter in pending and int(record[5], 16) & 0x1000:
+                        echoed.add(counter)
+                wire.append(frame)
+            elif (record := KNOCKBACK.search(line)) and int(record[1], 16) == own_guid:
+                orders.append({'counter': int(record[2]), 'cos': float(record[3]), 'sin': float(record[4]),
+                               'horizontalSpeed': float(record[5]), 'verticalWireSpeed': float(record[6]), 'flags': f'0x{record[7]}'})
+            elif (record := OBSERVER_KNOCKBACK.search(line)) and int(record[1], 16) == own_guid:
+                observed.append({'horizontalSpeed': float(record[2]), 'verticalWireSpeed': float(record[3])})
+    impulse = next((row for row in orders if row['counter'] in echoed and row['horizontalSpeed'] > 0 and row['verticalWireSpeed'] < 0
+                    and abs(row['cos'] ** 2 + row['sin'] ** 2 - 1) < .005), None)
+    return {'frames': wire, 'orders': orders, 'observedRelays': observed}, {
+        'matchedActualKnockbackAck': bool(impulse),
+        'observerDecodedSameKnockback': bool(impulse and any(all(row[k] == impulse[k] for k in row) for row in observed)),
+    }
+
+
+def check_client_control(log_file, own_guid):
+    rows = []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if (record := CLIENT_CONTROL.search(line)) and int(record[1], 16) == own_guid:
+                active = int(record[3], 16)
+                rows.append({'allowed': record[2] == '1', 'activeMover': 'self' if active == own_guid else 'other' if active else 'none'})
+    relinquished = {'allowed': False, 'activeMover': 'none'}
+    restored = {'allowed': True, 'activeMover': 'self'}
+    return rows, {'serverRelinquishedAndRestoredLocalControl': relinquished in rows and restored in rows[rows.index(relinquished)+1:]}
+
+
+def check_player_feedback(log_file, own_guid):
+    feedback = {'ownPreResurrect': 0, 'durabilityLoss': 0, 'experience': []}
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if (record := PRE_RESURRECT.search(line)) and int(record[1], 16) == own_guid:
+                feedback['ownPreResurrect'] += 1
+            elif line.rstrip().endswith('LogWowDirectFeedback: durability-death'):
+                feedback['durabilityLoss'] += 1
+            elif record := KILL_XP.search(line):
+                feedback['experience'].append({'hasVictim': int(record[1], 16) != 0, 'amount': int(record[2]), 'kind': int(record[3]),
+                                               'base': int(record[4]), 'groupMultiplier': float(record[5]), 'raf': record[6] == '1'})
+    return feedback
+
+
 def check_movement_orders(log_file, own_guid, family):
     frames, capsules, children = [], [], []
     with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
@@ -462,7 +522,9 @@ def main():
     if source.parent != SPECS.resolve():
         parser.error('Use a scenario in the source verification directory')
 
-    primary = load('owned_primary', ROOT / 'scripts/test-wowunreal-ui-primary.py')
+    driver_path = ROOT / 'scripts/test-wowunreal-ui-primary.py'
+    driver_hash = digest(driver_path)
+    primary = load('owned_primary', driver_path)
     from native_client_log import inspect_client_log
 
     runtime_hash = digest(EXE)
@@ -483,19 +545,23 @@ def main():
                 for query in STATE_QUERIES}
 
     baseline = state_fingerprint()
-    spec = peer.read_json(source)
+    spec_bytes = source.read_bytes()
+    spec = json.loads(spec_bytes.decode('utf-8-sig'))
     generated = private / 'route.json'
     peer.write_json(generated, spec)
     sessions = []
     result = {'route': args.route, 'runtimeSha256': runtime_hash, 'sourceRevision': receipt['sourceRevision'],
-              'spec': source.name, 'specSha256': digest(source), 'baseline': args.baseline, 'sessions': sessions}
+              'spec': source.name, 'specSha256': hashlib.sha256(spec_bytes).hexdigest(),
+              'fixtureDriverSha256': driver_hash, 'baseline': args.baseline, 'sessions': sessions}
 
     def run_native_probe(fixture, run_name, scenario):
         if args.seed_equipment_baseline and not sessions:
             seed_equipment_baseline(peer, fixture)
         if sessions and scenario.get('qaMailEnchantFixture'):
             enchant_owned_mail_fixture(peer, fixture)
-        scenario = {**scenario, 'steps': [*scenario['steps'], *LOGOUT_STEPS]}
+        selection = bool(sessions and scenario.get('qaRelogCharacterSelectionPet'))
+        if not selection:
+            scenario = {**scenario, 'steps': [*scenario['steps'], *LOGOUT_STEPS]}
         launch = private / run_name
         launch.mkdir()
         manifest = launch / 'process.json'
@@ -510,14 +576,19 @@ def main():
         if not any(step.get('nativeMouse') for step in scenario['steps']):
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startup.wShowWindow = subprocess.SW_HIDE
+        probe_argument = f'-gameplayprobe={launch_spec}'
+        if selection:
+            Path(scenario['output']).mkdir()
+            probe_argument = f'-qacharacterpetcapture={scenario["output"]}'
         launch_args = [str(EXE), f'-wowdata={cfg["DataPath"]}', f'-UserDir={fixture["userDir"]}',
-                       f'-abslog={log_file}', f'-character={fixture["character"]}', f'-gameplayprobe={launch_spec}',
+                       f'-abslog={log_file}', f'-character={fixture["character"]}', probe_argument,
                        '-autologin', '-autologintimeout=120', '-windowed', '-nosplash', '-WowPacketAudit',
                        f'-resx={scenario.get("width", 1280)}', f'-resy={scenario.get("height", 720)}']
         with subprocess.Popen(launch_args, cwd=EXE.parents[3], startupinfo=startup,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
-                owned = {'pid': process.pid, 'output': scenario['output'], 'steps': str(launch_spec)}
+                owned = {'pid': process.pid, 'output': scenario['output'],
+                         'steps': scenario['output'] if selection else str(launch_spec)}
                 peer.write_json(manifest, owned)
                 process_exit = process.wait(timeout=720)
             finally:
@@ -543,6 +614,11 @@ def main():
         else:
             checks = {}
         checks.update(frame_checks(timeline, expectations))
+        if selection:
+            preview = report.get('preview', {}) if report else {}
+            checks['renderedPetFromOwnedRealmCharacter'] = (preview.get('class') == fixture['class']
+                                                           and preview.get('petDisplayId', 0) > 0 and preview.get('petLevel', 0) > 0)
+            peer.write_json(run / 'character-selection-pet.json', preview)
         if expected := scenario.get('qaRelogVerifyWorldState' if sessions and 'qaRelogVerifyWorldState' in scenario else 'qaVerifyWorldState'):
             fields, field_checks = check_world_state(log_file, fixture['guid'], expected)
             checks.update(field_checks)
@@ -567,6 +643,22 @@ def main():
             fields, field_checks = check_direct_spell_kits(log_file, kits)
             checks.update(field_checks)
             peer.write_json(run / 'direct-spell-kits-fields.json', fields)
+        if scenario.get('qaVerifyKnockback'):
+            fields, field_checks = check_knockback(log_file, fixture['guid'])
+            checks.update(field_checks)
+            peer.write_json(run / 'knockback-fields.json', fields)
+        if scenario.get('qaVerifyClientControl'):
+            fields, field_checks = check_client_control(log_file, fixture['guid'])
+            checks.update(field_checks)
+            peer.write_json(run / 'client-control-fields.json', fields)
+        if scenario.get('qaVerifyDeathNotifications') or scenario.get('qaVerifyKillExperience'):
+            fields = check_player_feedback(log_file, fixture['guid'])
+            if scenario.get('qaVerifyDeathNotifications'):
+                checks.update(decodedPreResurrectForOwnedPlayer=bool(fields['ownPreResurrect']), decodedDurabilityLoss=bool(fields['durabilityLoss']))
+            if scenario.get('qaVerifyKillExperience'):
+                checks['decodedOrdinarySoloKillExperience'] = any(row['hasVictim'] and row['kind'] == 0 and row['amount'] >= row['base'] > 0
+                                                                 and row['groupMultiplier'] == 1 and not row['raf'] for row in fields['experience'])
+            peer.write_json(run / 'player-feedback-fields.json', fields)
         if scenario.get('qaVerifyAccountDataTimes'):
             fields, field_checks = check_world_session_fields(log_file, timeline)
             checks.update(field_checks)
@@ -592,7 +684,8 @@ def main():
         if report:
             inspections = report.get('ui', {})
             measured = {step['label']: inspections[step['label']] for step in scenario['steps']
-                        if step['op'] in ('inspect_vertical_motion', 'inspect_waterline', 'peer_wait_for_primary_run_speed', 'observe_create_spline')
+                        if step['op'] in ('inspect_vertical_motion', 'inspect_waterline', 'peer_wait_for_primary_run_speed',
+                                          'peer_wait_for_primary_displacement', 'observe_create_spline')
                         and step['label'] in inspections}
             if measured:
                 summary['movementMeasurements'] = measured

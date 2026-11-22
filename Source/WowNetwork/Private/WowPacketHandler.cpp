@@ -10,6 +10,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowPacket, Log, All);
 FWowPacketHandler::FWowPacketHandler()
 {
     RegisterPvpHandlers();
+    RegisterInstanceResetHandlers();
     RegisterLfgHandlers();
     RegisterAchievementHandlers();
     RegisterThreatHandlers();
@@ -41,6 +42,11 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_ACTION_BUTTONS,           &FWowPacketHandler::HandleActionButtons);
     Handlers.Add(WowOpcode::SMSG_TIME_SYNC_REQ,            &FWowPacketHandler::HandleTimeSyncReq);
     Handlers.Add(WowOpcode::SMSG_SPELL_START,              &FWowPacketHandler::HandleSpellStart);
+    Handlers.Add(WowOpcode::SMSG_MOVE_KNOCK_BACK,          &FWowPacketHandler::HandleLocalKnockBack);
+    Handlers.Add(WowOpcode::MSG_MOVE_KNOCK_BACK,           &FWowPacketHandler::HandleObserverKnockBack);
+    Handlers.Add(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE,    &FWowPacketHandler::HandleClientControl);
+    Handlers.Add(WowOpcode::SMSG_PRE_RESURRECT,            &FWowPacketHandler::HandlePreResurrect);
+    Handlers.Add(WowOpcode::SMSG_DURABILITY_DAMAGE_DEATH,  &FWowPacketHandler::HandleDurabilityDeath);
     Handlers.Add(WowOpcode::SMSG_SPELL_GO,                 &FWowPacketHandler::HandleSpellGo);
     Handlers.Add(WowOpcode::SMSG_SPELL_FAILURE,            &FWowPacketHandler::HandleSpellFailure);
     Handlers.Add(WowOpcode::SMSG_SPELL_FAILED_OTHER,       &FWowPacketHandler::HandleSpellFailedOther);
@@ -55,6 +61,10 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_TRAINER_BUY_FAILED,       &FWowPacketHandler::HandleTrainerBuyFailed);
     Handlers.Add(WowOpcode::SMSG_SEND_UNLEARN_SPELLS,      &FWowPacketHandler::HandleUnlearnedTrainerSpells);
     Handlers.Add(WowOpcode::SMSG_SPELL_COOLDOWN,           &FWowPacketHandler::HandleSpellCooldown);
+    Handlers.Add(WowOpcode::SMSG_COOLDOWN_EVENT,           &FWowPacketHandler::HandleCooldownEvent);
+    Handlers.Add(WowOpcode::SMSG_SET_FLAT_SPELL_MODIFIER,  &FWowPacketHandler::HandleFlatSpellModifier);
+    Handlers.Add(WowOpcode::SMSG_SET_PCT_SPELL_MODIFIER,   &FWowPacketHandler::HandlePercentSpellModifier);
+    Handlers.Add(WowOpcode::SMSG_PET_UPDATE_COMBO_POINTS,  &FWowPacketHandler::HandlePetComboPoints);
     Handlers.Add(WowOpcode::SMSG_CLEAR_COOLDOWN,           &FWowPacketHandler::HandleClearSpellCooldown);
     Handlers.Add(WowOpcode::SMSG_ATTACKERSTATEUPDATE,      &FWowPacketHandler::HandleAttackerStateUpdate);
     Handlers.Add(0x0250,&FWowPacketHandler::HandleSpellDamageLog);
@@ -137,6 +147,8 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(0x009B,&FWowPacketHandler::HandleChannelList);
     Handlers.Add(WowOpcode::SMSG_GROUP_LIST,               &FWowPacketHandler::HandleGroupList);
     Handlers.Add(0x007C,&FWowPacketHandler::HandleGroupDestroyed);
+    Handlers.Add(WowOpcode::SMSG_GROUP_UNINVITE,&FWowPacketHandler::HandleGroupUninvite);
+    Handlers.Add(WowOpcode::SMSG_TAXINODE_STATUS,&FWowPacketHandler::HandleTaxiNodeStatus);
     Handlers.Add(0x0079,&FWowPacketHandler::HandleGroupLeader);
     Handlers.Add(0x02F2,&FWowPacketHandler::HandlePartyMemberStatsFull);
     Handlers.Add(WowOpcode::MSG_RAID_TARGET_UPDATE,        &FWowPacketHandler::HandleRaidTargetUpdate);
@@ -582,6 +594,11 @@ void FWowPacketHandler::HandleInitialSpells(FPacketReader& R)
         const uint16 Category = R.ReadU16();
         uint32 CooldownMs = R.ReadU32();
         const uint32 CategoryMs = R.ReadU32();
+        if (CategoryMs & 0x80000000u)
+        {
+            if (StoreEventCooldown(SpellId, ItemId, Now, true, true)) UpdatedSpells.Add(SpellId);
+            continue;
+        }
         if (Category && !ItemId && CategoryMs && CategoryMs < 0x80000000u)
         {
             CategoryCooldowns.FindOrAdd(Category).Add(SpellId, {Now, CategoryMs / 1000.0, true});
@@ -1605,6 +1622,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
     UE_LOG(LogWowPacket, Log, TEXT("NEW_WORLD: map=%u pos=(%.1f,%.1f,%.1f) orient=%.2f"),
            MapId, X, Y, Z, Orientation);
 
+    RememberResettableInstance(CurrentMapId, MapId);
     CurrentMapId=MapId;
     ResetMirrorTimers();
     ResetThreatState();
@@ -1691,37 +1709,41 @@ void FWowPacketHandler::HandleNameQueryResponse(FPacketReader& R)
 void FWowPacketHandler::HandleCreatureQueryResponse(FPacketReader& R)
 {
     if (!R.CanRead(4)) return;
+    const uint32 Entry=R.ReadU32();
+    if (!Entry || (Entry & 0x80000000u)) return;
+    if (!R.CanRead(6+77)) return;
+    FCreatureQueryDetails Details;
+    FString Name=R.ReadCString();
+    for (auto& Alternate:Details.AlternateNames) Alternate=R.ReadCString();
+    FString Title=R.ReadCString();
+    Details.IconName=R.ReadCString();
+    if (Name.IsEmpty() || R.Remaining()!=77) return;
+    Details.TypeFlags=R.ReadU32();
+    const uint32 Type=R.ReadU32(), Family=R.ReadU32();
+    Details.Rank=R.ReadU32();
+    for (auto& Credit:Details.KillCredit) Credit=R.ReadU32();
+    for (auto& Display:Details.DisplayIds) Display=R.ReadU32();
+    Details.HealthModifier=R.ReadFloat(); Details.ManaModifier=R.ReadFloat();
+    Details.RacialLeader=R.ReadU8()!=0;
+    for (auto& Item:Details.QuestItems) Item=R.ReadU32();
+    Details.MovementId=R.ReadU32();
+    if (!FMath::IsFinite(Details.HealthModifier) || !FMath::IsFinite(Details.ManaModifier)) return;
 
-    uint32 Entry = R.ReadU32();
-    if (Entry & 0x80000000u) return; // Unknown creature template.
-    FString Name = R.ReadCString();
-    for(int32 I=0;I<3;++I) R.ReadCString(); // alternate name slots
-    FString Title = R.ReadCString(); // SubName follows all four names
+    CreatureTypes.Add(Entry,Type);
+    CreatureFamilies.Add(Entry,Family);
+    CreatureQueryDetails.Add(Entry,MoveTemp(Details));
+    CreatureNameCache.Add(Entry,Name);
+    CreatureTitleCache.Add(Entry,Title);
+    UE_LOG(LogWowPacket,Log,TEXT("CREATURE_QUERY_RESPONSE: Entry=%u, Name=%s, Title=%s"),Entry,*Name,*Title);
+    OnCreatureNameReceived.Broadcast(Entry,Name,Title);
+}
 
-    // Publish template metadata before notifying the renderer: a query commonly
-    // arrives after the actor's create packet, and family affects its model size.
-    if (R.Remaining())
-    {
-        R.ReadCString(); // icon name
-        if (R.CanRead(8))
-        {
-            R.ReadU32(); // type flags
-            CreatureTypes.Add(Entry, R.ReadU32());
-            if (R.CanRead(4)) CreatureFamilies.Add(Entry, R.ReadU32());
-        }
-    }
-
-    if (!Name.IsEmpty())
-    {
-        CreatureNameCache.Add(Entry, Name);
-        CreatureTitleCache.Add(Entry, Title);
-
-        UE_LOG(LogWowPacket, Log, TEXT("CREATURE_QUERY_RESPONSE: Entry=%u, Name=%s, Title=%s"),
-            Entry, *Name, *Title);
-
-        OnCreatureNameReceived.Broadcast(Entry, Name, Title);
-    }
-
+const ANSICHAR* FWowPacketHandler::GetCreatureClassification(const FWowEntity* Unit) const
+{
+    if (!Unit || !Unit->IsUnit() || Unit->IsPlayer() || Unit->GetField(UnitField::PETNUMBER)) return "normal";
+    const auto* Details=CreatureQueryDetails.Find(Unit->Entry);
+    static constexpr const ANSICHAR* Names[]={"normal","elite","rareelite","worldboss","rare","trivial"};
+    return Details && Details->Rank<UE_ARRAY_COUNT(Names) ? Names[Details->Rank] : Names[0];
 }
 
 // ── Cooldown Helper Methods ──────────────────────────────────────────────────
@@ -1780,7 +1802,8 @@ bool FWowPacketHandler::IsSpellOnCooldown(uint32 SpellId) const
 float FWowPacketHandler::GetSpellCooldownRemaining(uint32 SpellId) const
 {
     const auto* Cooldown = GetActiveSpellCooldown(SpellId);
-    return Cooldown ? static_cast<float>(FMath::Max(0.0, Cooldown->End() - FPlatformTime::Seconds())) : 0.0f;
+    return Cooldown ? static_cast<float>(Cooldown->bOnHold
+        ? Cooldown->Duration : FMath::Max(0.0, Cooldown->End() - FPlatformTime::Seconds())) : 0.0f;
 }
 
 const FWowPacketHandler::FCooldownInfo* FWowPacketHandler::GetActiveSpellCooldown(uint32 SpellId, bool bIncludeShared) const
@@ -1789,9 +1812,11 @@ const FWowPacketHandler::FCooldownInfo* FWowPacketHandler::GetActiveSpellCooldow
     double Latest = FPlatformTime::Seconds();
     const auto Consider = [&](const FCooldownInfo& Timer)
     {
-        if (Timer.End() <= Latest) return;
-        Active = &Timer;
-        Latest = Timer.End();
+        if (Timer.End() > Latest || (Active && Timer.bOnHold && Active->bOnHold && Timer.Duration > Active->Duration))
+        {
+            Active = &Timer;
+            Latest = Timer.End();
+        }
     };
     if (const auto* Individual = SpellCooldowns.Find(SpellId)) Consider(*Individual);
     if (!bIncludeShared) return Active;
@@ -1876,22 +1901,21 @@ void FWowPacketHandler::HandleLevelUpInfo(FPacketReader& R)
 
 void FWowPacketHandler::HandleLogXPGain(FPacketReader& R)
 {
-    // SMSG_LOG_XPGAIN
-    // uint64 VictimGuid, uint32 XPAmount, uint8 Type (0=kill, 1=non-kill)
-
-    if (!R.CanRead(13)) // 8 + 4 + 1
+    if (!R.CanRead(14)) return;
+    FWowExperienceGain Gain;
+    Gain.Victim=R.ReadU64(); Gain.Amount=R.ReadU32(); Gain.Kind=R.ReadU8();
+    if (R.Remaining() != (Gain.Kind==0 ? 9 : 1)) return;
+    if (Gain.Kind==0)
     {
-        UE_LOG(LogWowPacket, Warning, TEXT("LOG_XPGAIN: packet too short"));
-        return;
+        Gain.Base=R.ReadU32();
+        Gain.GroupRate=R.ReadFloat();
+        if (!FMath::IsFinite(Gain.GroupRate) || Gain.GroupRate<=0) return;
     }
-
-    uint64 VictimGuid = R.ReadU64();
-    uint32 XPAmount = R.ReadU32();
-    uint8 Type = R.ReadU8();
-
-    UE_LOG(LogWowPacket, Log, TEXT("LOG_XPGAIN: +%u XP from GUID %llu (type %u)"), XPAmount, VictimGuid, Type);
-
-    OnXPGain.Broadcast(XPAmount, Type);
+    Gain.Recruit=R.ReadU8()!=0;
+    UE_LOG(LogWowPacket, Log, TEXT("xp-gain victim=%016llX amount=%u kind=%u base=%u group=%.3f raf=%d"),
+        Gain.Victim,Gain.Amount,Gain.Kind,Gain.Base,Gain.GroupRate,Gain.Recruit);
+    OnExperienceGain.Broadcast(Gain);
+    OnXPGain.Broadcast(Gain.Amount,Gain.Kind);
 }
 
 void FWowPacketHandler::HandleExplorationExperience(FPacketReader& R)
@@ -2270,13 +2294,19 @@ void FWowPacketHandler::HandlePetSpells(FPacketReader& R)
         for(uint32 I=0;I<Count;++I)
         {
             const uint32 Id=R.ReadU32(); R.ReadU16(); const uint32 SpellMs=R.ReadU32(),CategoryMs=R.ReadU32(),Ms=FMath::Max(SpellMs,CategoryMs);
-            if(Id && Ms) Incoming.SpellCooldownExpirySeconds.Add(Id,FPlatformTime::Seconds()+Ms/1000.);
+            if (Id && (CategoryMs & 0x80000000u)) Incoming.HeldSpellCooldowns.Add(Id);
+            else if(Id && Ms) Incoming.SpellCooldownExpirySeconds.Add(Id,FPlatformTime::Seconds()+Ms/1000.);
         }
     }
     if(R.CanRead(1)) return;
     if(Incoming.PetGuid!=PetActionBar.PetGuid)
     {
         PetTalents.Reset(); PetFreeTalentPoints=0; HasPetTalentInfo=false; ++PetTalentRevision; ++TalentRevision;
+    }
+    else
+    {
+        Incoming.ComboTarget = PetActionBar.ComboTarget;
+        Incoming.ComboPoints = PetActionBar.ComboPoints;
     }
     PetActionBar=MoveTemp(Incoming);
     UE_LOG(LogWowPacket,Log,TEXT("PET_SPELLS: pet=%llu family=%u actions=%d spells=%d"),PetActionBar.PetGuid,PetActionBar.Family,PetActionBar.ActionSlots.Num(),PetActionBar.KnownSpells.Num());

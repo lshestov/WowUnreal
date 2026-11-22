@@ -159,6 +159,7 @@ bool FWowPacketHandler::ApplyObjectUpdatePacket(FPacketReader& R, uint32& BlockC
     }
     if (R.Remaining()) return false;
     for (const FObjectUpdate& Update : Updates) ApplyUpdateBlock(Update);
+    ReconcileClientControl();
     return true;
 }
 

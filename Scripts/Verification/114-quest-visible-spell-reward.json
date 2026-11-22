@@ -1,0 +1,37 @@
+{
+  "description": "Turn in the original Paladin quest The Tome of Divinity and verify Duthorian's reward panel lists Redemption before the server teaches it.",
+  "qaClass": 2,
+  "qaLevel": 12,
+  "qaGm": true,
+  "qaSpawnEntry": 6171,
+  "qaSpawnGuid": 39536,
+  "qaSpawnOffset": 4,
+  "qaVerifyQuestReward": 1788,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"realQuestRewardList","direction":"rx","opcode":"018D","minBytes":125},
+    {"name":"nativeCompleteButton","direction":"tx","opcode":"018E","minBytes":16,"maxBytes":16,"minCount":1,"maxCount":1},
+    {"name":"realQuestCompletionReceipt","direction":"rx","opcode":"0191","minBytes":24,"maxBytes":24,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==12); if IsSpellKnown(7328) then SendChatMessage('.unlearn 7328','SAY') end; SendChatMessage('.quest add 1788','SAY')"},
+    {"op":"wait_quest","id":1788,"timeout":15},
+    {"op":"lua","code":"SendChatMessage('.quest complete 1788','SAY')"},
+    {"op":"select_entry","entry":6171,"timeout":20},
+    {"op":"approach","range":3.75,"timeout":20},
+    {"op":"interact"},
+    {"op":"wait_menu","timeout":12},
+    {"op":"dialog_button","text":"The Tome of Divinity","nativeMouse":true,"click":true,"timeout":12},
+    {"op":"wait_dialog","id":1788,"timeout":12},
+    {"op":"wait_dialog_text","text":"You will learn:","timeout":10},
+    {"op":"wait_dialog_text","text":"Redemption","timeout":10},
+    {"op":"lua","code":"local icon,name,trade,learn=GetRewardSpell(); assert(icon and name=='Redemption' and not trade and learn==1 and not IsSpellKnown(7328))"},
+    {"op":"capture","name":"01-native-redemption-reward"},
+    {"op":"dialog_button","text":"Complete Quest","nativeMouse":true,"click":true,"timeout":12},
+    {"op":"wait_quest_removed","id":1788,"timeout":15},
+    {"op":"lua_wait","condition":"IsSpellKnown(7328) and not GetRewardSpell() and not GetRewardTitle()","timeout":15}
+  ]
+}

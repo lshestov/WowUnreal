@@ -1,5 +1,6 @@
 #include "Widgets/SWowQuestDialog.h"
 #include "WowQuestItemTooltip.h"
+#include "WowQuestRewardUi.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Brushes/SlateNoResource.h"
@@ -259,6 +260,11 @@ void SWowQuestDialog::PrepareItems(UWowUIManager& UI, UWowConnectionManager* Con
     ItemUI = &UI;
     ItemConnection = Connection;
     ItemIcons.Reset();
+    RewardSpellIcon.Reset();
+    const auto Spell = WowQuestRewardUi::Spell(Quest.DisplaySpell, Quest.CastSpell);
+    if (!Spell.Icon.IsEmpty())
+        if (auto* Texture = UI.GetFrameManager()->LoadUITexture(Spell.Icon))
+            RewardSpellIcon = FDeferredCleanupSlateBrush::CreateBrush(Texture);
     auto Prepare = [&](const TArray<FWowQuestRewardItem>& Items)
     {
         for (const auto& Item : Items)
@@ -274,6 +280,13 @@ void SWowQuestDialog::PrepareItems(UWowUIManager& UI, UWowConnectionManager* Con
     if (Quest.RequestedItems.IsSet()) Prepare(Quest.RequestedItems->Items);
     Prepare(Quest.RewardItems);
     Prepare(Quest.ChoiceRewards);
+}
+
+void SWowQuestDialog::SetRewardApiActive(bool bActive)
+{
+    if (auto* VM = ItemUI.IsValid() ? ItemUI->GetLuaVM() : nullptr)
+        if (auto* Context = VM->GetState() ? WowLuaApi::GetContext(VM->GetState()) : nullptr)
+            Context->bQuestRewardDialogActive = bActive;
 }
 
 FString SWowQuestDialog::Label(const TCHAR* Key, const TCHAR* Fallback) const
@@ -457,6 +470,7 @@ void SWowQuestDialog::ShowQuestDetails(const FWowQuestDetails& QuestDetails)
     ContentArea->ScrollToStart();
     CurrentQuest = QuestDetails;
     bIsRewardDialog = false;
+    SetRewardApiActive(!CurrentQuest.RequestedItems.IsSet());
     SelectedRewardChoice = 0;
 
     RefreshContent();
@@ -470,6 +484,7 @@ void SWowQuestDialog::ShowQuestReward(const FWowQuestDetails& QuestDetails)
     ContentArea->ScrollToStart();
     CurrentQuest = QuestDetails;
     bIsRewardDialog = true;
+    SetRewardApiActive(true);
     SelectedRewardChoice = QuestDetails.ChoiceRewards.IsEmpty() ? 0 : INDEX_NONE;
 
     RefreshContent();
@@ -480,6 +495,7 @@ void SWowQuestDialog::ShowQuestReward(const FWowQuestDetails& QuestDetails)
 
 void SWowQuestDialog::CloseDialog()
 {
+    SetRewardApiActive(false);
     if (Portrait.IsValid()) Portrait->SetVisibility(ESlateVisibility::Collapsed);
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
     GreetingBlock.Reset();
@@ -502,6 +518,7 @@ void SWowQuestDialog::CompleteCurrentQuest()
 
 void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
 {
+    SetRewardApiActive(false);
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
     ContentArea->ScrollToStart();
     CurrentQuest=FWowQuestDetails();
@@ -609,8 +626,15 @@ void SWowQuestDialog::RefreshContent()
             AddParagraph(CurrentQuest.Objectives,BodyText,5);
         }
         const bool bChoices = !CurrentQuest.ChoiceRewards.IsEmpty();
-        const bool bReceives = CurrentQuest.RewardMoney || CurrentQuest.RewardXP || !CurrentQuest.RewardItems.IsEmpty();
-        if (bChoices || bReceives)
+        const auto Spell = WowQuestRewardUi::Spell(CurrentQuest.DisplaySpell, CurrentQuest.CastSpell);
+        const auto* Player = ItemConnection.IsValid() ? ItemConnection->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
+        const FString Title = WowQuestRewardUi::Title(CurrentQuest.TitleId, Player && Player->GetGenderId() == 1,
+            ItemConnection.IsValid() ? ItemConnection->GetCharacterName() : FString());
+        const uint32 Honor = CurrentQuest.HonorTenths / 10;
+        const bool bHasSpell = !Spell.Name.IsEmpty() && !Spell.Icon.IsEmpty();
+        const bool bReceives = CurrentQuest.RewardMoney || CurrentQuest.RewardXP || Honor || CurrentQuest.ArenaPoints ||
+            CurrentQuest.Talents || !Title.IsEmpty() || !CurrentQuest.RewardItems.IsEmpty();
+        if (bChoices || bHasSpell || bReceives)
             AddParagraph(Label(TEXT("QUEST_REWARDS"),TEXT("Rewards")),TitleText,bIsRewardDialog ? 10 : 15);
         if (bChoices)
         {
@@ -619,9 +643,32 @@ void SWowQuestDialog::RefreshContent()
             AddParagraph(ChooseText,BodyText,5);
             AddItemGrid(CurrentQuest.ChoiceRewards,bIsRewardDialog ? EItemGroup::Choice : EItemGroup::Fixed,2,5);
         }
+        if (bHasSpell)
+        {
+            const FString Heading = Spell.bTradeskill ? Label(TEXT("REWARD_TRADESKILL_SPELL"), TEXT("You will learn how to create:")) :
+                Spell.bLearned ? Label(TEXT("REWARD_SPELL"), TEXT("You will learn:")) :
+                                 Label(TEXT("REWARD_AURA"), TEXT("The following spell will be cast on you:"));
+            AddParagraph(Heading, BodyText, 5);
+            const auto Card = SNew(SConstraintCanvas);
+            const auto Icon = RewardSpellIcon;
+            Card->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(0,0,39,39))
+                [SNew(SImage).Tag(TEXT("QuestRewardSpellIcon")).Image_Lambda([Icon] { return FDeferredCleanupSlateBrush::TrySlateBrush(Icon); })];
+            Card->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(29,-12.5f,128,64))[SNew(SImage).Image(&ItemNameFrame)];
+            Card->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(46,1.5f,90,36))
+                [SNew(SBox).VAlign(VAlign_Center)[WrappedText(Spell.Name, CaptionText, 90.f)]];
+            const auto Button = SNew(SButton).Tag(TEXT("QuestRewardSpell")).ButtonStyle(&ItemStyle).ContentPadding(0)[Card];
+            const TWeakPtr<SButton> Weak = Button;
+            Button->SetOnHovered(FSimpleDelegate::CreateLambda([this, Weak, Id=CurrentQuest.DisplaySpell]
+            {
+                if (const auto Widget = Weak.Pin(); Widget && ItemUI.IsValid()) WowQuestItemTooltip::ShowSpell(*ItemUI.Get(), Id, Widget->GetCachedGeometry());
+            }));
+            Button->SetOnUnhovered(FSimpleDelegate::CreateLambda([this] { if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get()); }));
+            ContentArea->AddSlot().HAlign(HAlign_Left).Padding(2,5,0,0)
+                [SNew(SBox).WidthOverride(147).HeightOverride(41)[Button]];
+        }
         if (bReceives)
         {
-            const FString ReceiveText = bChoices ? Label(TEXT("REWARD_ITEMS"),TEXT("You will also receive:")) :
+            const FString ReceiveText = bChoices || bHasSpell ? Label(TEXT("REWARD_ITEMS"),TEXT("You will also receive:")) :
                 Label(TEXT("REWARD_ITEMS_ONLY"),TEXT("You will receive:"));
             // QuestInfo.lua anchors the receive line to the last left-hand card, or directly to the header.
             const float Left = bChoices ? 5.f : 8.f;
@@ -638,16 +685,25 @@ void SWowQuestDialog::RefreshContent()
             if (CurrentQuest.RewardMoney)
                 Receive->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(15,0,0,0)[MoneyAmount(CurrentQuest.RewardMoney,false)];
             ContentArea->AddSlot().HAlign(HAlign_Left).Padding(Left,5,0,0)[Receive];
-            if (CurrentQuest.RewardXP)
+            auto AddRewardAmount = [&](uint32 Amount, const TCHAR* Key, const TCHAR* Fallback, const TCHAR* RewardTag)
             {
+                if (!Amount) return;
                 ContentArea->AddSlot().HAlign(HAlign_Left).Padding(Left,5,0,0)
                     [SNew(SBox).WidthOverride(280).HeightOverride(20)
                         [SNew(SHorizontalBox)
                             +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                                [RewardLabel(Label(TEXT("EXPERIENCE_COLON"),TEXT("Experience:")),180)]
+                                [RewardLabel(Label(Key,Fallback),180)]
                             +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(15,0,0,0)
-                                [SNew(STextBlock).Tag(TEXT("QuestRewardXP")).TextStyle(&RewardNumber)
-                                    .Text(FText::AsNumber(CurrentQuest.RewardXP))]]];
+                                [SNew(STextBlock).Tag(FName(RewardTag)).TextStyle(&RewardNumber).Text(FText::AsNumber(Amount))]]];
+            };
+            AddRewardAmount(CurrentQuest.RewardXP, TEXT("EXPERIENCE_COLON"), TEXT("Experience:"), TEXT("QuestRewardXP"));
+            AddRewardAmount(Honor, TEXT("BONUS_HONOR"), TEXT("Bonus honor:"), TEXT("QuestRewardHonor"));
+            AddRewardAmount(CurrentQuest.ArenaPoints, TEXT("BONUS_ARENA_POINTS"), TEXT("Bonus arena points:"), TEXT("QuestRewardArenaPoints"));
+            AddRewardAmount(CurrentQuest.Talents, TEXT("BONUS_TALENTS"), TEXT("Bonus talents:"), TEXT("QuestRewardTalents"));
+            if (!Title.IsEmpty())
+            {
+                AddParagraph(Label(TEXT("REWARD_TITLE"), TEXT("You shall be granted the title:")), BodyText, 5);
+                AddParagraph(Title, BodyText, 5);
             }
             AddItemGrid(CurrentQuest.RewardItems,EItemGroup::Fixed,Left-3,5);
         }

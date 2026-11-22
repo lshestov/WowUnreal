@@ -75,8 +75,10 @@ struct FSpellDbcEntry
     uint32 StartRecoveryCategory;
     uint32 StartRecoveryTime;
     uint32 SpellFamilyName;
+    uint32 SpellFamilyFlags[3] = {};
     uint32 DmgClass;
     uint32 SchoolMask;
+    uint32 RuneCostId = 0;
 };
 
 struct FSpellTextStats
@@ -96,11 +98,14 @@ public:
     bool Load(const FDbcParser& Parser);
     const FSpellDbcEntry* GetById(uint32 ID) const;
     struct FRange { float Min[2] = {}, Max[2] = {}; uint32 Flags = 0; };
+    struct FRuneCost { uint32 Blood = 0, Unholy = 0, Frost = 0; };
     bool LoadRanges(const FDbcParser& Parser);
     bool LoadRadii(const FDbcParser& Parser);
     void LoadCategoryFlags(const FDbcParser& Parser);
     uint32 GetCategoryFlags(uint32 Id) const { return CategoryFlags.FindRef(Id); }
     bool LoadTimes(const FDbcParser& Parser,bool CastTimes);
+    bool LoadRuneCosts(const FDbcParser& Parser);
+    const FRuneCost* GetRuneCost(uint32 Id) const { return RuneCosts.Find(Id); }
     bool LoadDescriptionVariables(const FDbcParser& Parser);
     float Duration(uint32 Id) const { const auto* Value=Durations.Find(Id); return Value?*Value:0; }
     float CastTime(uint32 Id) const { const auto* Value=CastTimes.Find(Id); return Value?*Value:0; }
@@ -116,5 +121,6 @@ private:
     TMap<uint32, uint32> CategoryFlags;
     TMap<uint32,float> Radii;
     TMap<uint32,float> Durations,CastTimes;
+    TMap<uint32, FRuneCost> RuneCosts;
     TMap<uint32,TMap<FString,FString>> DescriptionVariables;
 };

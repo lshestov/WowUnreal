@@ -1,0 +1,111 @@
+#include "WowPacketHandler.h"
+#include "Formats/Dbc/DbcStore.h"
+
+namespace
+{
+const FWowItemTemplate::FSpell* FindItemSpell(const FWowItemTemplate* Item, uint32 Spell)
+{
+    if (!Item) return nullptr;
+    for (const auto& Entry : Item->Spells)
+        if (Entry.Id == Spell) return &Entry;
+    return nullptr;
+}
+
+bool HasItemRecovery(const FWowItemTemplate::FSpell* Entry)
+{
+    return Entry && (Entry->Cooldown >= 0 || Entry->CategoryCooldown >= 0);
+}
+}
+
+bool FWowPacketHandler::StoreEventCooldown(uint32 SpellId, uint32 ItemId, double Start, bool bHold, bool bAuthoritative)
+{
+    if (!SpellId) return false;
+    const auto* ItemSpell = FindItemSpell(ItemTemplates.Find(ItemId), SpellId);
+    const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId);
+    uint32 Category = 0;
+    double SpellMilliseconds = 0;
+    double CategoryMilliseconds = 0;
+    if (HasItemRecovery(ItemSpell))
+    {
+        Category = ItemSpell->Category;
+        SpellMilliseconds = ItemSpell->Cooldown;
+        CategoryMilliseconds = ItemSpell->CategoryCooldown;
+    }
+    else if (Spell)
+    {
+        Category = Spell->Category;
+        SpellMilliseconds = Spell->RecoveryTime ? ApplySpellModifier(*Spell, ESpellModifierOp::Cooldown, Spell->RecoveryTime) : 0;
+        CategoryMilliseconds = Spell->CategoryRecoveryTime
+            ? ApplySpellModifier(*Spell, ESpellModifierOp::Cooldown, Spell->CategoryRecoveryTime) : 0;
+    }
+    const auto Store = [&](TMap<uint32, FCooldownInfo>& Timers, double Milliseconds)
+    {
+        if (Milliseconds <= 0) return false;
+        const auto* Current = Timers.Find(SpellId);
+        if (!bAuthoritative && Current && Current->bServerAuthoritative && Current->End() > Start) return false;
+        Timers.Add(SpellId, {Start, Milliseconds / 1000.0, bAuthoritative, bHold});
+        return true;
+    };
+    bool bChanged = Store(SpellCooldowns, Category ? SpellMilliseconds : FMath::Max(SpellMilliseconds, CategoryMilliseconds));
+    if (Category && CategoryMilliseconds > 0) bChanged |= Store(CategoryCooldowns.FindOrAdd(Category), CategoryMilliseconds);
+    return bChanged;
+}
+
+void FWowPacketHandler::HandleCooldownEvent(FPacketReader& R)
+{
+    if (R.Remaining() != 12) return;
+    const uint32 SpellId = R.ReadU32();
+    const uint64 Owner = R.ReadU64();
+    if (!SpellId || !Owner) return;
+    if (Owner == PetActionBar.PetGuid && Owner != EntityManager.LocalPlayerGuid)
+    {
+        if (PetActionBar.HeldSpellCooldowns.Remove(SpellId))
+        {
+            if (const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId))
+            {
+                const uint32 Milliseconds = FMath::Max(Spell->RecoveryTime, Spell->CategoryRecoveryTime);
+                if (Milliseconds) PetActionBar.SpellCooldownExpirySeconds.Add(SpellId, FPlatformTime::Seconds() + Milliseconds / 1000.0);
+            }
+        }
+        OnPetCooldownEvent.Broadcast();
+        return;
+    }
+    if (Owner != EntityManager.LocalPlayerGuid) return;
+    const double Now = FPlatformTime::Seconds();
+    const auto Release = [SpellId, Now](TMap<uint32, FCooldownInfo>& Timers)
+    {
+        if (auto* Timer = Timers.Find(SpellId); Timer && Timer->bOnHold)
+        {
+            Timer->Start = Now;
+            Timer->bOnHold = false;
+            Timer->bServerAuthoritative = true;
+        }
+    };
+    Release(SpellCooldowns);
+    for (auto& Category : CategoryCooldowns) Release(Category.Value);
+    NotifySpellCooldownChanged(SpellId);
+}
+
+const FWowPacketHandler::FCooldownInfo* FWowPacketHandler::GetActiveItemCooldown(uint32 ItemId) const
+{
+    const auto* Item = ItemTemplates.Find(ItemId);
+    if (!Item || !Item->UseSpellId) return nullptr;
+    const auto* Active = GetActiveSpellCooldown(Item->UseSpellId, false);
+    const auto* ItemSpell = FindItemSpell(Item, Item->UseSpellId);
+    const auto* Spell = FDbcStore::Get().Spells().GetById(Item->UseSpellId);
+    const uint32 Category = HasItemRecovery(ItemSpell) ? ItemSpell->Category : Spell ? Spell->Category : 0;
+    if (const auto* Shared = CategoryCooldowns.Find(Category))
+    {
+        double End = Active ? Active->End() : FPlatformTime::Seconds();
+        for (const auto& Entry : *Shared)
+        {
+            const auto& Timer = Entry.Value;
+            if (Timer.End() > End || (Active && Timer.bOnHold && Active->bOnHold && Timer.Duration > Active->Duration))
+            {
+                Active = &Timer;
+                End = Active->End();
+            }
+        }
+    }
+    return Active;
+}

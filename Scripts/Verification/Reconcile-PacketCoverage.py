@@ -88,6 +88,11 @@ GAMEPLAY_CHECKS = {
     "98-inventory-failure-packets.json": {"attemptRobeAutoEquip", "levelRestrictionFromServer",
                                          "attemptShirtIntoOffHand", "wrongEquipmentSlotFromServer"},
     "99-threat-and-reaction-packets.json": {"highestThreat", "threatRemoved"},
+    "100-item-tooltip-metadata.json": {"receivedFullItemTemplates", "equippedTwoSetPieces"},
+    "101-death-knight-rune-packets.json": {"castIcyTouch", "castIcyTouchTwice", "serverSpellGo"},
+    "102-melee-range-feedback.json": {"ordinaryAttackStart", "meleeOutOfRange"},
+    "104-home-bind-and-direct-sound.json": {"changedAuthoritativeBindPoint", "oneBindNotice", "serverDirectSound", "usedRealHearthstone"},
+    "105-corpse-loot-assignments.json": {"soloLootWithoutAssignedPlayer", "groupLootWithAssignedPlayer"},
 }
 FIELD_CHECKS = {
     "decodedGlobalMask": ("rx SMSG_ACCOUNT_DATA_TIMES",),
@@ -102,6 +107,8 @@ FIELD_CHECKS = {
     "decodedLearnedDanceMask": ("rx SMSG_LEARNED_DANCE_MOVES",),
     "decodedLocalServerDismount": ("rx SMSG_DISMOUNT",),
     "decodedCreatureReaction": ("rx SMSG_AI_REACTION",),
+    "decodedSplineSwimStartAndStop": ("rx SMSG_SPLINE_MOVE_START_SWIM", "rx SMSG_SPLINE_MOVE_STOP_SWIM"),
+    "playedOriginalTrainingVisualKits": ("rx SMSG_PLAY_SPELL_VISUAL", "rx SMSG_PLAY_SPELL_IMPACT"),
 }
 
 
@@ -269,6 +276,10 @@ def native_oracles(root, matrix, source_manifest):
             gameplay = {**route_checks, **{key: value for key, value in frames.items() if key in gameplay_checks}}
             if receipt["checks"].get("echoedHeightsReachedCapsule") is True:
                 gameplay["echoedHeightsReachedCapsule"] = FIELD_CHECKS["twoDistinctEchoedCollisionHeights"]
+            if receipt["checks"].get("playedOriginalTrainingVisualKits") is True:
+                gameplay["playedOriginalTrainingVisualKits"] = FIELD_CHECKS["playedOriginalTrainingVisualKits"]
+            if receipt["checks"].get("splineSwimFlagMatchesState") is True:
+                gameplay["splineSwimFlagMatchesState"] = FIELD_CHECKS["decodedSplineSwimStartAndStop"]
             for kind, checks in (("behavior", gameplay), ("fields", FIELD_CHECKS), ("frames", frames)):
                 for check, keys in checks.items():
                     if receipt["checks"].get(check) is not True:

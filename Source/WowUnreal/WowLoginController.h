@@ -50,6 +50,7 @@ private:
     void LeaveLoadingScreenAfterError();
     void UpdateWorldCapture();
     void OnWorldScreenshotProcessed();
+    void UpdatePetPreviewCapture();
 
     UFUNCTION() void OnStateChanged(EWowSessionState NewState);
     UFUNCTION() void OnRealmList(const TArray<FWowRealmInfo>& Realms);
@@ -149,4 +150,9 @@ private:
     double WorldReadyAt = -1.0;
     double WorldScreenshotRequestedAt = 0.0;
     FDelegateHandle WorldScreenshotProcessedHandle;
+
+    FString PetPreviewCaptureDirectory;
+    double PetPreviewCaptureStartedAt = 0.0;
+    double PetPreviewReadyAt = 0.0;
+    bool bPetPreviewCaptureRequested = false;
 };

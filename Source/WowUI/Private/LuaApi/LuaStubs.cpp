@@ -182,7 +182,8 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
         const bool Pet=UnitToken.StartsWith(TEXT("arenapet"),ESearchCase::IgnoreCase); const FString Index=UnitToken.RightChop(Pet?8:5);
         if(Index.Len()!=1 || Index[0]<TCHAR('1') || Index[0]>TCHAR('5') || !Ctx->ArenaOpponents.IsValidIndex(Index[0]-TCHAR('1'))) return 0;
         const uint64 Guid=Ctx->ArenaOpponents[Index[0]-TCHAR('1')]; if(!Pet) return Guid;
-        const auto* Owner=Ctx->ConnectionManager?Ctx->ConnectionManager->PacketHandler.FindUiUnit(Guid):Ctx->EntityManager->Find(Guid); return Owner?Owner->GetField64(UnitField::SUMMON):0;
+        const auto* Owner=Ctx->ConnectionManager?Ctx->ConnectionManager->PacketHandler.FindUiUnit(Guid):Ctx->EntityManager->Find(Guid);
+        return WowLuaApi::ArenaPetGuid(Owner);
     }
 
     if (UnitToken.Equals(TEXT("mouseover"), ESearchCase::IgnoreCase))
@@ -194,6 +195,7 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
     {
         if (FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer())
         {
+            if (const uint64 Charmed = Player->GetField64(UnitField::CHARM)) return Charmed;
             return Player->GetField64(UnitField::SUMMON);
         }
 
@@ -1988,6 +1990,14 @@ static int L_GetPetActionCooldown(lua_State* L)
     const FWowPetActionSlot* Slot = (PetActionBar && SlotIndex >= 0) ? PetActionBar->GetSlot(SlotIndex) : nullptr;
     if (PetActionBar && Slot && Slot->IsUsable())
     {
+        if (PetActionBar->HeldSpellCooldowns.Contains(Slot->ActionId))
+        {
+            const auto* Spell = FDbcStore::Get().Spells().GetById(Slot->ActionId);
+            lua_pushnumber(L, FPlatformTime::Seconds());
+            lua_pushnumber(L, Spell ? FMath::Max(Spell->RecoveryTime, Spell->CategoryRecoveryTime) / 1000.0 : 0);
+            lua_pushinteger(L, 0);
+            return 3;
+        }
         const float RemainingTime = PetActionBar->GetCooldownRemaining(SlotIndex);
         if (RemainingTime > 0.0f)
         {
@@ -2110,30 +2120,10 @@ static int L_IsUsableAction(lua_State* L)
                 const FWowPacketHandler& Handler = Ctx->ConnectionManager->PacketHandler;
                 if (Handler.KnownSpells.Contains(ActionId))
                 {
-                    // Check mana/resource requirements for the spell
-                    bool bHasResource = true;
-                    bool bNoMana = false;
-
-                    if (Ctx->EntityManager)
-                    {
-                        FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer();
-                        if (Player)
-                        {
-                            // Auto-attack doesn't require resources
-                            if (ActionId != 6603)
-                            {
-                                const auto* Spell=FDbcStore::Get().Spells().GetById(ActionId);
-                                if (Spell && Spell->PowerType<=6 && Player->GetPower(Spell->PowerType)<static_cast<int32>(Spell->ManaCost))
-                                {
-                                    bHasResource = false;
-                                    bNoMana = true;
-                                }
-                            }
-                        }
-                    }
-
-                    lua_pushboolean(L, bHasResource ? 1 : 0); // usable
-                    lua_pushboolean(L, bNoMana ? 1 : 0); // noMana
+                    const auto* Player = Ctx->EntityManager ? Ctx->EntityManager->GetLocalPlayer() : nullptr;
+                    const bool bNoPower = Player && !Handler.HasSpellPower(*Player, ActionId);
+                    lua_pushboolean(L, !bNoPower);
+                    lua_pushboolean(L, bNoPower);
                     return 2;
                 }
             }
@@ -2202,10 +2192,17 @@ static int L_GetSpellInfo(lua_State* L)
             lua_pushstring(L, "Interface\\Icons\\INV_Misc_QuestionMark"); // fallback icon
         }
 
-        lua_pushnumber(L, 0);  // castTime (would need CastingTime DBC lookup)
-        const auto* Range=FDbcStore::Get().Spells().GetRange(SpellEntry->RangeIndex);
-        lua_pushnumber(L,Range?Range->Min[0]:0);
-        lua_pushnumber(L,Range?Range->Max[0]:0);
+        const auto& Spells = FDbcStore::Get().Spells();
+        const auto* Context = WowLuaApi::GetContext(L);
+        const auto* Handler = Context && Context->ConnectionManager ? &Context->ConnectionManager->PacketHandler : nullptr;
+        const double CastTime = Spells.CastTime(SpellEntry->CastingTimeIndex) * 1000.0;
+        using EModifier = FWowPacketHandler::ESpellModifierOp;
+        lua_pushnumber(L, FMath::Max(0.0, Handler ? Handler->ApplySpellModifier(*SpellEntry, EModifier::CastTime, CastTime) : CastTime));
+        const auto* Range = Spells.GetRange(SpellEntry->RangeIndex);
+        lua_pushnumber(L, Range ? Range->Min[0] : 0);
+        lua_pushnumber(L, Range
+            ? FMath::Max(0.0, Handler ? Handler->ApplySpellModifier(*SpellEntry, EModifier::Range, Range->Max[0]) : double(Range->Max[0]))
+            : 0);
         return 6;
     }
     lua_pushnil(L);
@@ -2366,34 +2363,6 @@ static int L_GetSpellTabInfo(lua_State* L)
     lua_pushnumber(L, 0);
     lua_pushnumber(L, 0);
     return 4;
-}
-
-static int L_IsUsableSpell(lua_State* L)
-{
-    // IsUsableSpell(spell) → usable, noMana
-    FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    if (Ctx && Ctx->ConnectionManager)
-    {
-        const char* SpellName = luaL_optstring(L, 1, "");
-        if (SpellName && strlen(SpellName) > 0)
-        {
-            // TODO: Look up spell ID by name from SpellDBC
-            // For now, check if it's a known spell by name comparison
-            const TSet<uint32>& KnownSpells = Ctx->ConnectionManager->PacketHandler.KnownSpells;
-
-            // Simple check - assume spell is usable if we have any spells
-            bool bUsable = !KnownSpells.IsEmpty();
-            bool bNoMana = false; // TODO: Check if player has enough mana/power
-
-            lua_pushboolean(L, bUsable ? 1 : 0);
-            lua_pushboolean(L, bNoMana ? 1 : 0);
-            return 2;
-        }
-    }
-
-    lua_pushboolean(L, 0);
-    lua_pushboolean(L, 0);
-    return 2;
 }
 
 static int PushSpellRange(lua_State* L,uint32 SpellId,const FWowEntity* Target)
@@ -4770,7 +4739,6 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "GetSpellTexture", L_GetSpellTexture);
     lua_register(L, "GetNumSpellTabs", L_GetNumSpellTabs);
     lua_register(L, "GetSpellTabInfo", L_GetSpellTabInfo);
-    lua_register(L, "IsUsableSpell", L_IsUsableSpell);
     lua_register(L, "IsSpellInRange", L_IsSpellInRange);
     lua_register(L, "GetSpellBookItemInfo", L_GetSpellBookItemInfo);
     lua_register(L, "CastSpellByName", L_CastSpellByName);
@@ -5144,53 +5112,17 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 1;
     });
     lua_register(L, "UnitCreatureFamily", [](lua_State* L2) -> int {
-        // UnitCreatureFamily(unit) → family name for beasts, "" for most
-        FWowEntity* Entity = ResolveUnit(L2, 1);
-        if (Entity && Entity->IsUnit()) {
-            // TODO: Check creature family from NPC data for beasts
-            lua_pushstring(L2, "");
-        } else {
-            lua_pushstring(L2, "");
-        }
+        const auto* Unit=ResolveUnit(L2,1);
+        const auto* Handler=ActionHandler(L2);
+        const uint32 Id=Unit && Unit->IsUnit() && !Unit->IsPlayer() && Handler ? Handler->CreatureFamilies.FindRef(Unit->Entry) : 0;
+        const auto* Family=Id ? FDbcStore::Get().CreatureFamilies().GetById(Id) : nullptr;
+        if (Family && !Family->Name.IsEmpty()) lua_pushstring(L2,TCHAR_TO_UTF8(*Family->Name));
+        else lua_pushnil(L2);
         return 1;
     });
     lua_register(L, "UnitClassification", [](lua_State* L2) -> int {
-        FWowEntity* Entity = ResolveUnit(L2, 1);
-        if (!Entity || !Entity->IsUnit())
-        {
-            lua_pushstring(L2, "normal");
-            return 1;
-        }
-
-        FWowUnitEntity* Unit = static_cast<FWowUnitEntity*>(Entity);
-        uint32 UnitFlags = Unit->GetUnitFlags();
-        uint32 UnitFlags2 = Unit->GetUnitFlags2();
-
-        // Check for specific classifications based on flags
-        // These are common 3.3.5a flag values
-        if (UnitFlags2 & 0x8) // UNIT_FLAG2_WORLD_BOSS
-        {
-            lua_pushstring(L2, "worldboss");
-        }
-        else if (UnitFlags & 0x10) // UNIT_FLAG_RARE
-        {
-            if (UnitFlags & 0x2) // UNIT_FLAG_ELITE
-            {
-                lua_pushstring(L2, "rareelite");
-            }
-            else
-            {
-                lua_pushstring(L2, "rare");
-            }
-        }
-        else if (UnitFlags & 0x2) // UNIT_FLAG_ELITE
-        {
-            lua_pushstring(L2, "elite");
-        }
-        else
-        {
-            lua_pushstring(L2, "normal");
-        }
+        const auto* Handler=ActionHandler(L2);
+        lua_pushstring(L2,Handler ? Handler->GetCreatureClassification(ResolveUnit(L2,1)) : "normal");
         return 1;
     });
     lua_register(L, "UnitIsPVP", [](lua_State* L2) -> int {
@@ -5535,15 +5467,19 @@ lua_pushboolean(L2, PLATFORM_MAC);
         const FWowLuaContext* Context = WowLuaApi::GetContext(L2);
         const FWowPlayerEntity* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
         uint8 Points = 0;
-        if (Player && Context->ConnectionManager && ResolveUnitGuid(L2) == Player->Guid
-            && (Player->GetClassId() == 4 || Player->GetClassId() == 11))
+        if (Player && Context->ConnectionManager)
         {
+            const uint64 Unit = ResolveUnitGuid(L2);
             uint64 TargetGuid = lua_isnoneornil(L2, 2) ? 0 : ResolveUnitGuid(L2, 2);
             if (TargetGuid == 0)
             {
                 TargetGuid = static_cast<uint64>(Context->ConnectionManager->GetTargetGuid());
             }
-            Points = Context->ConnectionManager->PacketHandler.GetComboPoints(TargetGuid);
+            const auto& Handler = Context->ConnectionManager->PacketHandler;
+            if (Unit == Player->Guid && (Player->GetClassId() == 4 || Player->GetClassId() == 11))
+                Points = Handler.GetComboPoints(TargetGuid);
+            else if (Unit && Unit == Handler.PetActionBar.PetGuid && TargetGuid == Handler.PetActionBar.ComboTarget)
+                Points = Handler.PetActionBar.ComboPoints;
         }
         lua_pushinteger(L2, Points);
         return 1;
@@ -5973,10 +5909,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         // Spell charges system doesn't exist in WotLK (3.3.5)
         lua_pushnil(L2);
         return 1;
-    });
-    lua_register(L, "GetItemCooldown", [](lua_State* L2) -> int {
-        lua_pushnumber(L2, 0); lua_pushnumber(L2, 0); lua_pushnumber(L2, 0);
-        return 3;
     });
     lua_register(L, "GetWeaponEnchantInfo", [](lua_State* L2) -> int {
         lua_pushboolean(L2, false); lua_pushnil(L2); lua_pushnil(L2);

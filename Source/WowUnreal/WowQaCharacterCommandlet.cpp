@@ -36,7 +36,7 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
     // Disposable gameplay fixtures use human classes or a draenei shaman.
     // Deletion also accepts a UI-created participant, requiring an exact
     // race/class/gender match in addition to the registration/name/GUID guards.
-    const bool HumanFixture = RaceNumber == 1 && (ClassNumber == 1 || ClassNumber == 2 || ClassNumber == 4 || ClassNumber == 5 || ClassNumber == 6 || ClassNumber == 8);
+    const bool HumanFixture = RaceNumber == 1 && (ClassNumber == 1 || ClassNumber == 2 || ClassNumber == 4 || ClassNumber == 5 || ClassNumber == 6 || ClassNumber == 8 || ClassNumber == 9);
     const bool ShamanFixture = RaceNumber == 11 && ClassNumber == 7;
     if (Mode != TEXT("delete") && (GenderNumber != 0 || !(HumanFixture || ShamanFixture))) return 1;
     FString GuildName; double GuildNumber=0; TSet<uint64> Owned;
