@@ -99,7 +99,7 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case CMSG_DEL_FRIEND:               return TEXT("CMSG_DEL_FRIEND");
     case CMSG_ADD_IGNORE:               return TEXT("CMSG_ADD_IGNORE");
     case CMSG_DEL_IGNORE:               return TEXT("CMSG_DEL_IGNORE");
-    case SMSG_IGNORE_LIST:              return TEXT("SMSG_IGNORE_LIST");
+    case CMSG_SET_CONTACT_NOTES:        return TEXT("CMSG_SET_CONTACT_NOTES");
     case CMSG_GUILD_ROSTER:             return TEXT("CMSG_GUILD_ROSTER");
     case CMSG_WHO:                      return TEXT("CMSG_WHO");
     case CMSG_GROUP_INVITE:             return TEXT("CMSG_GROUP_INVITE");

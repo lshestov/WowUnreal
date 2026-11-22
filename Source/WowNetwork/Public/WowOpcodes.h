@@ -240,7 +240,7 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_DEL_FRIEND              = 0x006A;
     inline constexpr uint16 CMSG_ADD_IGNORE              = 0x006C;
     inline constexpr uint16 CMSG_DEL_IGNORE              = 0x006D;
-    inline constexpr uint16 SMSG_IGNORE_LIST             = 0x006B;
+    inline constexpr uint16 CMSG_SET_CONTACT_NOTES       = 0x006B;
     inline constexpr uint16 SMSG_GUILD_ROSTER            = 0x008A;
     inline constexpr uint16 SMSG_GUILD_EVENT             = 0x0092;
     inline constexpr uint16 CMSG_GUILD_ROSTER            = 0x0089;

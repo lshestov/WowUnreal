@@ -1,4 +1,5 @@
 #include "Net/WowAuthSocket.h"
+#include "Net/WowPacketAudit.h"
 #include "Crypto/WowSRP6.h"
 #include "WowSessionState.h"
 #include "Sockets.h"
@@ -112,6 +113,7 @@ uint32 FWowAuthSocket::Run()
 {
     // Step 1: Send logon challenge
     SendLogonChallenge();
+    if (!bRunning) return 1;
 
     // Step 2: Handle logon challenge response
     HandleLogonChallenge();
@@ -135,8 +137,7 @@ uint32 FWowAuthSocket::Run()
             TArray<uint8> Packet;
             Packet.Add(CMD_REALM_LIST);
             Packet.Add(0); Packet.Add(0); Packet.Add(0); Packet.Add(0); // uint32 padding = 0
-            SendBytes(Packet);
-
+            if (!SendBytes(Packet)) break;
             HandleRealmList();
         }
         else
@@ -213,7 +214,7 @@ void FWowAuthSocket::SendLogonChallenge()
         Packet.Add(static_cast<uint8>(UserUtf8.Get()[i]));
     }
 
-    SendBytes(Packet);
+    if (!SendBytes(Packet)) return;
     UE_LOG(LogWowAuth, Log, TEXT("Sent logon challenge for user: %s"), *Username);
 }
 
@@ -235,6 +236,8 @@ void FWowAuthSocket::HandleLogonChallenge()
 
     if (Cmd != CMD_AUTH_LOGON_CHALLENGE || Error != 0)
     {
+        if (Cmd == CMD_AUTH_LOGON_CHALLENGE)
+            WowPacketAudit::Auth(WowPacketAudit::EDirection::Rx, Cmd);
         UE_LOG(LogWowAuth, Error, TEXT("Logon challenge failed: cmd=%d error=%d"), Cmd, Error);
         bRunning = false;
         AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
@@ -312,19 +315,20 @@ void FWowAuthSocket::HandleLogonChallenge()
     if (SecurityFlags & 0x01)
     {
         TArray<uint8> PinData;
-        RecvBytes(PinData, 20); // uint32 + 16 bytes
+        if (!RecvBytes(PinData, 20)) { bRunning = false; return; }
     }
     if (SecurityFlags & 0x02)
     {
         TArray<uint8> MatrixData;
-        RecvBytes(MatrixData, 12); // 4 uint8 + uint64
+        if (!RecvBytes(MatrixData, 12)) { bRunning = false; return; }
     }
     if (SecurityFlags & 0x04)
     {
         TArray<uint8> TokenData;
-        RecvBytes(TokenData, 1);
+        if (!RecvBytes(TokenData, 1)) { bRunning = false; return; }
     }
 
+    WowPacketAudit::Auth(WowPacketAudit::EDirection::Rx, Cmd);
     UE_LOG(LogWowAuth, Log, TEXT("Received logon challenge response: B=%d bytes, g=%d bytes, N=%d bytes"),
            B_bytes.Num(), g_bytes.Num(), N_bytes.Num());
 
@@ -361,7 +365,7 @@ void FWowAuthSocket::HandleLogonChallenge()
     // security_flags
     ProofPacket.Add(0);
 
-    SendBytes(ProofPacket);
+    if (!SendBytes(ProofPacket)) return;
     UE_LOG(LogWowAuth, Log, TEXT("Sent logon proof"));
 }
 
@@ -393,7 +397,8 @@ void FWowAuthSocket::HandleLogonProof()
         UE_LOG(LogWowAuth, Error, TEXT("Logon proof failed with error: %d"), Error);
         // On error, server sends 2 more bytes (LoginFlags)
         TArray<uint8> ExtraData;
-        RecvBytes(ExtraData, 2);
+        if (RecvBytes(ExtraData, 2))
+            WowPacketAudit::Auth(WowPacketAudit::EDirection::Rx, Cmd);
         bRunning = false;
         AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
         return;
@@ -409,6 +414,7 @@ void FWowAuthSocket::HandleLogonProof()
         return;
     }
 
+    WowPacketAudit::Auth(WowPacketAudit::EDirection::Rx, Cmd);
     // Extract M2 (first 20 bytes)
     TArray<uint8> M2;
     M2.SetNumUninitialized(20);
@@ -450,6 +456,7 @@ void FWowAuthSocket::HandleRealmList()
         return;
     }
 
+    WowPacketAudit::Auth(WowPacketAudit::EDirection::Rx, Header[0]);
     // Parse realm list
     // uint32 unused (4 bytes)
     // uint16 realm_count (2 bytes) -- in 3.3.5 this is actually at offset 0 after the unused field
@@ -552,13 +559,21 @@ void FWowAuthSocket::HandleRealmList()
 bool FWowAuthSocket::SendBytes(const TArray<uint8>& Data)
 {
     FScopeLock Lock(&SocketLock);
-    if (!Socket)
+    int32 TotalSent = 0;
+    while (TotalSent < Data.Num())
     {
-        return false;
+        int32 Sent = 0;
+        if (!Socket || !Socket->Send(Data.GetData() + TotalSent, Data.Num() - TotalSent, Sent) || Sent <= 0)
+        {
+            bRunning = false;
+            AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+            return false;
+        }
+        TotalSent += Sent;
     }
-
-    int32 BytesSent = 0;
-    return Socket->Send(Data.GetData(), Data.Num(), BytesSent);
+    if (Data.Num() > 0)
+        WowPacketAudit::Auth(WowPacketAudit::EDirection::Tx, Data[0]);
+    return true;
 }
 
 bool FWowAuthSocket::RecvBytes(TArray<uint8>& OutData, int32 NumBytes)

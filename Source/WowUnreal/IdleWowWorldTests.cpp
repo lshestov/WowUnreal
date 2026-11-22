@@ -218,8 +218,9 @@ bool FIdleWowCorpseLootInteractionTest::RunTest(const FString&)
     Controller->TargetGuid=Guid;
     const auto ExpectPacket=[&](const TCHAR* Label,uint32 ExpectedOpcode)
     {
-        TArray<uint8> Packet;
-        if(!TestTrue(Label,Socket.SendQueue.Dequeue(Packet) && Packet.Num()==14)) return;
+        FWowWorldSocket::FQueuedPacket Queued;
+        if(!TestTrue(Label,Socket.SendQueue.Dequeue(Queued) && Queued.Frame.Num()==14)) return;
+        const TArray<uint8>& Packet=Queued.Frame;
         uint32 Opcode=0; uint64 Target=0;
         FMemory::Memcpy(&Opcode,Packet.GetData()+2,4); FMemory::Memcpy(&Target,Packet.GetData()+6,8);
         TestEqual(TEXT("Interaction uses the intended opcode"),Opcode,ExpectedOpcode);

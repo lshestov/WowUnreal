@@ -70,7 +70,12 @@ private:
     bool bEncrypted = false;
 
     // Thread-safe send queue
-    TQueue<TArray<uint8>> SendQueue;
+    struct FQueuedPacket
+    {
+        uint32 Opcode;
+        TArray<uint8> Frame;
+    };
+    TQueue<FQueuedPacket> SendQueue;
 
     FCriticalSection SocketLock;
 };

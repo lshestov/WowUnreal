@@ -124,9 +124,10 @@ bool FIdleWowNativeBindingsTest::RunTest(const FString&)
     Handler.ActionButtons.SetNumZeroed(144); Handler.ActionButtons[73]=78;
     uint32 SentSpell=0; Connection.OnLocalCastSent.BindLambda([&](uint32 Spell,uint8){SentSpell=Spell;});
     Tap(EKeys::Two);
-    TArray<uint8> Packet;
-    if(TestTrue(TEXT("Native action 2 submits the Heroic Strike request"),Connection.WorldSocket->SendQueue.Dequeue(Packet) && Packet.Num()>=16))
+    FWowWorldSocket::FQueuedPacket Queued;
+    if(TestTrue(TEXT("Native action 2 submits the Heroic Strike request"),Connection.WorldSocket->SendQueue.Dequeue(Queued) && Queued.Frame.Num()>=16))
     {
+        const TArray<uint8>& Packet=Queued.Frame;
         uint32 Opcode=0; FMemory::Memcpy(&Opcode,Packet.GetData()+2,4);
         FPacketReader Reader(Packet.GetData()+6,Packet.Num()-6); Reader.ReadU8(); const uint32 Spell=Reader.ReadU32(); Reader.ReadU8();
         TestTrue(TEXT("Heroic Strike keeps its actual opcode, spell and unit target"),Opcode==WowOpcode::CMSG_CAST_SPELL && Spell==78 && SentSpell==78 && Reader.ReadU32()==2 && Reader.ReadPackedGuid()==2);

@@ -240,6 +240,7 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
 
     if (HandleForcedSpeed(Opcode, Data)) return;
 
+    bool bHandledInline = true;
     if(Opcode==0x0329 || Opcode==0x04EB)
     {
         FPacketReader R(Data); if(R.CanRead(4)) { auto& Difficulty=Opcode==0x0329?DungeonDifficulty:RaidDifficulty; Difficulty=R.ReadU32(); }
@@ -271,14 +272,19 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
     {
         FPacketReader R(Data); if(R.CanRead(9)) { R.ReadFloat(); R.ReadU8(); const uint32 Count=R.ReadU32(); if(Count<=128 && R.CanRead(Count*8)) for(uint32 N=0;N<Count;++N) { const uint32 I=R.ReadU32(); const int32 Standing=int32(R.ReadU32()); if(Reputations.IsValidIndex(I)) Reputations[I].Standing=Standing; } }
     }
-    if(Opcode==0x03F0 || Opcode==0x03F1 || Opcode==0x03F2) {FPacketReader Users(Data); HandleChannelUserList(Users,Opcode==0x03F1);}
+    else if(Opcode==0x03F0 || Opcode==0x03F1 || Opcode==0x03F2) {FPacketReader Users(Data); HandleChannelUserList(Users,Opcode==0x03F1);}
+    else
+    {
+        bHandledInline = false;
+    }
     if(Opcode==0x0032 || Opcode==WowOpcode::SMSG_CAST_FAILED || Opcode==0x0139 || Opcode==0x013A || Opcode==0x014F || Opcode==0x0151 || Opcode==0x01D7 || Opcode==0x01E2 || Opcode==0x01F5 || Opcode==0x024B || Opcode==0x024C || Opcode==0x024E || Opcode==0x024F || Opcode==0x0260 || Opcode==0x0262 || Opcode==0x0263 || Opcode==0x027B || Opcode==0x032F || Opcode==0x0333)
     {FPacketReader Combat(Data); HandleCombatPacket(Opcode,Combat); return;}
     HandlerFunc* Found = Handlers.Find(Opcode);
-    if(Opcode==0x01BA && Data.Num()>=4) { FPacketReader BankResult(Data); OnBankSlotResult.Broadcast(BankResult.ReadU32()); }
+    if(Opcode==0x01BA && Data.Num()>=4) { FPacketReader BankResult(Data); OnBankSlotResult.Broadcast(BankResult.ReadU32()); bHandledInline = true; }
     if(Opcode==0x03FE && Data.Num()>=4)
     {
         FPacketReader Withdraw(Data); const uint32 Money=Withdraw.ReadU32(); GuildWithdrawMoney=Money==MAX_uint32?-1:int64(Money); OnVendorUpdated.Broadcast();
+        bHandledInline = true;
     }
     if(Opcode==0x0127 && Data.Num()>=5)
     {
@@ -286,13 +292,14 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
         if(Class==2) { WeaponProficiency=Mask; HasWeaponProficiency=true; }
         else if(Class==4) { ArmorProficiency=Mask; HasArmorProficiency=true; }
         OnPlayerInventoryUpdate.Broadcast();
+        bHandledInline = true;
     }
     if (Found)
     {
         FPacketReader R(Data);
         (this->**Found)(R);
     }
-    else
+    else if (!bHandledInline)
     {
         UE_LOG(LogWowPacket, Verbose, TEXT("Unhandled opcode 0x%04X (%s) — %d bytes"),
             Opcode, WowOpcode::GetName(Opcode), Data.Num());

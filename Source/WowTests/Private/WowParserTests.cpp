@@ -77,13 +77,15 @@ namespace WowTestUtils
 
     static bool DequeueClientPacket(FWowWorldSocket& Socket, uint32& OutOpcode, TArray<uint8>& OutPayload)
     {
-        TArray<uint8> Packet;
-        if (!Socket.SendQueue.Dequeue(Packet) || Packet.Num() < 6)
+        FWowWorldSocket::FQueuedPacket Queued;
+        if (!Socket.SendQueue.Dequeue(Queued) || Queued.Frame.Num() < 6)
         {
             return false;
         }
 
+        const TArray<uint8>& Packet = Queued.Frame;
         FMemory::Memcpy(&OutOpcode, Packet.GetData() + 2, sizeof(OutOpcode));
+        if (OutOpcode != Queued.Opcode) return false;
         OutPayload.SetNumUninitialized(Packet.Num() - 6);
         if (OutPayload.Num() > 0)
         {

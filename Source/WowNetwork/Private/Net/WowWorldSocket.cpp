@@ -1,4 +1,5 @@
 #include "Net/WowWorldSocket.h"
+#include "Net/WowPacketAudit.h"
 #include "WowSessionState.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
@@ -142,16 +143,17 @@ uint32 FWowWorldSocket::Run()
     {
         // ── Flush outgoing send queue ──────────────────────────────────────
         {
-            TArray<uint8> Queued;
+            FQueuedPacket Queued;
             while (SendQueue.Dequeue(Queued))
             {
                 FScopeLock Lock(&SocketLock);
-                if (!SendRawBytes(Queued.GetData(), Queued.Num()))
+                if (!SendRawBytes(Queued.Frame.GetData(), Queued.Frame.Num()))
                 {
                     UE_LOG(LogWowWorld, Error, TEXT("Send failed, disconnecting"));
                     bRunning = false;
                     return 1;
                 }
+                WowPacketAudit::World(WowPacketAudit::EDirection::Tx, Queued.Opcode, Queued.Frame.Num() - 6);
             }
         }
 
@@ -203,6 +205,7 @@ uint32 FWowWorldSocket::Run()
                 }
             }
 
+            WowPacketAudit::World(WowPacketAudit::EDirection::Rx, Opcode, Payload.Num());
             UE_LOG(LogWowWorld, Log, TEXT("Recv unencrypted opcode=0x%04X size=%d"), Opcode, Size);
 
             if (Opcode == SMSG_AUTH_CHALLENGE)
@@ -267,6 +270,7 @@ uint32 FWowWorldSocket::Run()
             }
 
             // Dispatch
+            WowPacketAudit::World(WowPacketAudit::EDirection::Rx, Opcode, Payload.Num());
             switch (Opcode)
             {
             case SMSG_AUTH_RESPONSE:
@@ -434,6 +438,7 @@ void FWowWorldSocket::HandleAuthChallenge(const TArray<uint8>& Data)
         }
     }
 
+    WowPacketAudit::World(WowPacketAudit::EDirection::Tx, CMSG_AUTH_SESSION, Payload.Num());
     UE_LOG(LogWowWorld, Log, TEXT("Sent CMSG_AUTH_SESSION for account: %s realm=%u (payload %d bytes)"), *AccountName, RealmId, Payload.Num());
 
     // Initialise encryption AFTER sending AUTH_SESSION (the response will be encrypted)
@@ -692,7 +697,7 @@ void FWowWorldSocket::SendPacket(uint32 Opcode, const TArray<uint8>& Data)
         Crypt.EncryptSend(Packet.GetData(), 6);
     }
 
-    SendQueue.Enqueue(MoveTemp(Packet));
+    SendQueue.Enqueue(FQueuedPacket{Opcode, MoveTemp(Packet)});
 }
 
 // ── Raw I/O ────────────────────────────────────────────────────────────────────
