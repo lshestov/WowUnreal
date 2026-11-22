@@ -1,7 +1,8 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('CrystalLake', 'Breath', 'Whispers')][string]$Case,
+    [Parameter(Mandatory)][ValidateSet('OutdoorWater', 'CrystalLake', 'Breath', 'Whispers')][string]$Case,
     [Parameter(Mandatory)][string]$RunPath,
-    [Parameter(Mandatory)][string]$ReportPath
+    [Parameter(Mandatory)][string]$ReportPath,
+    [string]$ScenarioPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,13 +50,23 @@ function Measure-TextInk($Frame, [int[]]$Region) {
 try {
     $report = [ordered]@{ version = 1; case = $Case; run = (Split-Path -Leaf $RunPath) }
     switch ($Case) {
-        CrystalLake {
+        { $_ -in 'OutdoorWater', 'CrystalLake' } {
             $first = Open-Capture '01-water-frame-1.png'
             $middle = Open-Capture '02-water-frame-16.png'
             $repeat = Open-Capture '03-water-frame-1-after-loop.png'
-            # Open water, clear of text and reeds. The dry shore controls for camera motion.
-            $water = @(185, 285, 365, 320)
-            $bank = @(815, 345, 995, 405)
+            if (!$ScenarioPath -and $Case -eq 'CrystalLake') {
+                $ScenarioPath = Join-Path $PSScriptRoot '74-crystal-lake-water-animation.json'
+            }
+            $regions = (Get-Content -LiteralPath $ScenarioPath -Raw | ConvertFrom-Json).qaWaterRegions
+            foreach ($region in 'surface', 'dryShore') {
+                [int[]]$box = $regions.$region
+                if ($box.Count -ne 4 -or $box[0] -lt 0 -or $box[1] -lt 0 -or $box[2] -gt $first.Width -or $box[3] -gt $first.Height -or $box[0] -ge $box[2] -or $box[1] -ge $box[3]) {
+                    throw "Invalid $region pixel rectangle in $ScenarioPath"
+                }
+            }
+            $water = $regions.surface
+            $bank = $regions.dryShore
+            $report.regions = $regions
             $report.halfCycle = Measure-FrameChange $first $middle $water
             $report.fullCycle = Measure-FrameChange $first $repeat $water
             $report.dryShore = Measure-FrameChange $first $middle $bank

@@ -1,0 +1,30 @@
+{
+  "description": "Check the ocean branch of the outdoor renderer at Longshore using the separate ocean texture sequence and palette.",
+  "qaImageCheck": "OutdoorWater",
+  "qaWaterRegions": {"surface":[850,370,1050,445],"dryShore":[75,440,295,510]},
+  "qaClass": 1,
+  "qaLevel": 60,
+  "qaGm": false,
+  "qaPosition": {"map":0,"x":-9897.917,"y":1872.917,"z":0.62,"facing":1.570796},
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"wait_floor","timeout":45},
+    {"op":"assert_position","position":[-9897.917,1872.917,0.518],"tolerance":0.8,"timeout":12},
+    {"op":"time","minutes":630},
+    {"op":"wait","seconds":5},
+    {"op":"water_phase","liquidType":2,"seconds":0.645,"expectedFrame":16,"label":"loadedFrame16","timeout":40},
+    {"op":"water_phase","liquidType":2,"seconds":0.020,"expectedFrame":1,"label":"phaseStart","timeout":8},
+    {"op":"wait","seconds":0.45},
+    {"op":"capture","name":"01-water-frame-1"},
+    {"op":"water_phase","liquidType":2,"seconds":0.645,"expectedFrame":16,"label":"phaseHalf","timeout":8},
+    {"op":"wait","seconds":0.45},
+    {"op":"capture","name":"02-water-frame-16"},
+    {"op":"water_phase","liquidType":2,"seconds":1.270,"expectedFrame":1,"label":"phaseLoop","timeout":8},
+    {"op":"wait","seconds":0.45},
+    {"op":"capture","name":"03-water-frame-1-after-loop"},
+    {"op":"water_phase","liquidType":2,"seconds":-1,"label":"liveWaterFirst","timeout":8},
+    {"op":"water_phase","liquidType":2,"differentFrom":"liveWaterFirst","label":"liveWaterAdvanced","timeout":8}
+  ]
+}

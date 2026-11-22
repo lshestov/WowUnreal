@@ -1,0 +1,188 @@
+{
+  "description": "Repeat quest 783 with tutorials disabled on a separate owned account and verify that the original client marks the lesson silently.",
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaVerifyQuestReward": 783,
+  "qaVerifyTutorialFlags": {
+    "set": [
+      34
+    ],
+    "clear": [
+      35,
+      58
+    ]
+  },
+  "width": 1280,
+  "height": 900,
+  "networkTrace": true,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "time",
+      "minutes": 630
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitLevel('player')==1 and UnitXP('player')==0 and GetNumQuestLogEntries()==0",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QATutorialEvents=0; QATutorialWatch=CreateFrame('Frame'); QATutorialWatch:RegisterEvent('TUTORIAL_TRIGGER'); QATutorialWatch:SetScript('OnEvent',function(_,_,id) if tonumber(id)==34 then QATutorialEvents=QATutorialEvents+1 end end); SetCVar('showTutorials','0'); assert(not GetTutorialsEnabled() and not IsTutorialFlagged(34) and not IsTutorialFlagged(35) and not IsTutorialFlagged(58))"
+    },
+    {
+      "op": "hover_world_unit",
+      "entry": 823,
+      "timeout": 15
+    },
+    {
+      "op": "input_key",
+      "name": "RightMouseButton",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "RightMouseButton",
+      "event": "release"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "A Threat Within",
+      "label": "select-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog",
+      "id": 783,
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "acknowledge-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_quest",
+      "id": 783,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 8
+    },
+    {
+      "op": "walk",
+      "position": [
+        -8916,
+        -129,
+        83
+      ],
+      "timeout": 45
+    },
+    {
+      "op": "walk",
+      "position": [
+        -8911,
+        -140,
+        83
+      ],
+      "direct": true,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -8907,
+        -150,
+        83
+      ],
+      "direct": true,
+      "timeout": 25
+    },
+    {
+      "op": "walk",
+      "position": [
+        -8903,
+        -159,
+        83
+      ],
+      "direct": true,
+      "timeout": 25
+    },
+    {
+      "op": "hover_world_unit",
+      "entry": 197,
+      "timeout": 15
+    },
+    {
+      "op": "input_key",
+      "name": "RightMouseButton",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "RightMouseButton",
+      "event": "release"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "A Threat Within",
+      "label": "select-reward",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog",
+      "id": 783,
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "Complete Quest",
+      "label": "turn-in",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_quest_removed",
+      "id": 783,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 15,
+      "condition": "UnitXP('player')==40 and IsTutorialFlagged(34) and not IsTutorialFlagged(35)"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not GetTutorialsEnabled() and QATutorialEvents==0 and not TutorialFrame:IsVisible() and not TutorialFrameAlertButton:IsVisible())"
+    },
+    {
+      "name": "01-tutorials-disabled-after-quest",
+      "op": "capture"
+    }
+  ]
+}

@@ -293,7 +293,7 @@ struct FWowGameplayProbe
         return Guid;
     }
 
-    bool RouteWorldClick(AWowGameplayController& C,bool Down,bool RightButton=false)
+    bool RouteViewportClick(AWowGameplayController& C,bool Down,bool RightButton=false)
     {
         auto* Client=C.GetWorld()->GetGameViewport();
         const auto Window=Client?Client->GetWindow():nullptr;
@@ -314,7 +314,7 @@ struct FWowGameplayProbe
         const FKey Key=RightButton?EKeys::RightMouseButton:EKeys::LeftMouseButton;
         const TSet<FKey> Buttons=Down?TSet<FKey>{Key}:TSet<FKey>{};
         const FPointerEvent Event(FSlateApplication::CursorPointerIndex,Screen,Screen,Buttons,Key,0,FModifierKeysState());
-        UE_LOG(LogTemp,Log,TEXT("GameplayProbe: Slate world click %s path=%s desktop=(%.1f,%.1f)"),Down?TEXT("down"):TEXT("up"),*Path.ToString(),Screen.X,Screen.Y);
+        UE_LOG(LogTemp,Log,TEXT("GameplayProbe: Slate viewport click %s path=%s desktop=(%.1f,%.1f)"),Down?TEXT("down"):TEXT("up"),*Path.ToString(),Screen.X,Screen.Y);
         TGuardValue<bool> Synthetic(C.bProbeSyntheticKeyboard,true);
         return (Down?Slate.RoutePointerDownEvent(Path,Event):Slate.RoutePointerUpEvent(Path,Event)).IsEventHandled();
     }
@@ -1493,7 +1493,7 @@ struct FWowGameplayProbe
                     {
                         float X=0,Y=0;
                         const bool SamePixel=C.GetMousePosition(X,Y) && FVector2D::Distance(FVector2D(X,Y),SlateClickPoint)<=2;
-                        const bool Released=RouteWorldClick(C,false,Mailbox);
+                        const bool Released=RouteViewportClick(C,false,Mailbox);
                         if (!SamePixel || !Released)
                         {
                             Failure=FString::Printf(TEXT("Slate click did not reach the expected viewport pixel (wanted %.0f,%.0f actual %.0f,%.0f released=%d)"),
@@ -1567,7 +1567,7 @@ struct FWowGameplayProbe
                             // Slate event. The target setter must read that pixel.
                             C.GameplayProbePointer.Reset();
                             SlateClickPoint=Pointer;
-                            if (!RouteWorldClick(C,true,Mailbox)) { Failure=TEXT("Slate could not route the click to the game window"); Finish(C,false); return; }
+                            if (!RouteViewportClick(C,true,Mailbox)) { Failure=TEXT("Slate could not route the click to the game window"); Finish(C,false); return; }
                         }
                         else
                         {
@@ -2251,6 +2251,47 @@ struct FWowGameplayProbe
                 if(Op==TEXT("click_link")) {FString Button=TEXT("LeftButton"); Step->TryGetStringField(TEXT("button"),Button); Frames->DispatchMouseDown(Handle,Button); Frames->DispatchMouseUp(Handle,Button);}
                 Done=true;
             }
+        }
+        else if (Op == TEXT("click_frame") && Step->HasTypedField<EJson::Boolean>(TEXT("nativeMouse")) && Step->GetBoolField(TEXT("nativeMouse")))
+        {
+            const FString Name = Step->GetStringField(TEXT("name"));
+            if (!bInvoked)
+            {
+                auto* Frames = C.UIManager->GetFrameManager();
+                const int64 Handle = Frames->FindFrame(Name);
+                if (Handle < 0 || !Frames->IsFrameDrawn(Handle))
+                {
+                    Failure = FString::Printf(TEXT("Native mouse target '%s' is not visible"), *Name);
+                    Finish(C, false);
+                    return;
+                }
+                Frames->RefreshLayout();
+                const FVector4 Rect = Frames->GetLayoutRect(Handle);
+                SlateClickPoint = FVector2D(Rect.X + Rect.Z / 2, Rect.Y + Rect.W / 2) * Frames->GetScreenScale();
+                C.GameplayProbePointer.Reset();
+                if (!RouteViewportClick(C, true))
+                {
+                    Failure = FString::Printf(TEXT("Slate did not handle a mouse press at '%s'"), *Name);
+                    Finish(C, false);
+                    return;
+                }
+                DialogPressFrame = GFrameCounter;
+                bInvoked = true;
+                return;
+            }
+            if (GFrameCounter == DialogPressFrame) return;
+            if (!RouteViewportClick(C, false))
+            {
+                Failure = FString::Printf(TEXT("Slate did not handle a mouse release at '%s'"), *Name);
+                Finish(C, false);
+                return;
+            }
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("frame"), Name);
+            Row->SetNumberField(TEXT("x"), SlateClickPoint.X);
+            Row->SetNumberField(TEXT("y"), SlateClickPoint.Y);
+            Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+            Done = true;
         }
         else if (Op==TEXT("click_frame") || Op==TEXT("drag_frame") || Op==TEXT("hover_frame") || Op==TEXT("wheel_frame"))
         {

@@ -1,6 +1,7 @@
 {
   "description": "Compare two authored Slow Water frames and a full 1.25-second loop while holding the Crystal Lake camera and daylight fixed.",
-  "qaImageCheck": "CrystalLake",
+  "qaImageCheck": "OutdoorWater",
+  "qaWaterRegions": {"surface":[185,285,365,320],"dryShore":[815,345,995,405]},
   "qaClass": 1,
   "qaLevel": 10,
   "qaGm": true,

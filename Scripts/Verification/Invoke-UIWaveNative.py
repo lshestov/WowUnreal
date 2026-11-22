@@ -154,7 +154,8 @@ def main() -> int:
             report = output / f'gameplay-pixels-{index}.json'
             subprocess.run([str(peer.PWSH), '-NoProfile', '-File',
                             str(Path(__file__).with_name('Test-GameplayCapture.ps1')),
-                            '-Case', image_check, '-RunPath', str(run), '-ReportPath', str(report)],
+                            '-Case', image_check, '-RunPath', str(run), '-ReportPath', str(report),
+                            '-ScenarioPath', str(specs[index])],
                            check=True, creationflags=subprocess.CREATE_NO_WINDOW)
             evidence['gameplayPixels'] = str(report)
         if peer.read_json(specs[index]).get('qaVerifyUnitPortraits'):
