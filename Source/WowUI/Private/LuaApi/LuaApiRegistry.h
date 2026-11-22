@@ -60,6 +60,7 @@ struct FWowLuaContext
     TSharedPtr<FWowAchievementUiView> AchievementUi;
     TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
+    uint64 TutorialsShown = 0;
     TFunction<uint32()> ResolveDungeonFloor;
     TFunction<uint32()> ResolveArea;
     uint32 LastAreaId=0,LastZoneId=0;
@@ -161,6 +162,8 @@ namespace WowLuaApi
     void RegisterPanelApi(lua_State* L);
     void RegisterReputationApi(lua_State* L);
     void RegisterSettingsApi(lua_State* L);
+    void RegisterTutorialApi(lua_State* L);
+    void TriggerTutorial(lua_State* L, int32 TutorialId);
     void ApplySavedUiSettings(lua_State* L);
     int32 GetUiPreference(lua_State* L,const FString& Key,int32 Default=0);
     void SetUiPreference(lua_State* L,const FString& Key,int32 Value);

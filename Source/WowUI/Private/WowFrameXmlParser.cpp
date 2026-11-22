@@ -431,21 +431,14 @@ static FWowAnchor ParseAnchorNode(const FXmlNode* Node)
 	if (!OX.IsEmpty()) Anchor.OffsetX = FCString::Atof(*OX);
 	if (!OY.IsEmpty()) Anchor.OffsetY = FCString::Atof(*OY);
 
-	// Or from <Offset> child
+	// Explicit child dimensions override the shorthand attributes.
 	const FXmlNode* OffsetNode = Node->FindChildNode(TEXT("Offset"));
-	if (OffsetNode)
+	const FXmlNode* Dimensions = OffsetNode ? OffsetNode->FindChildNode(TEXT("AbsDimension")) : Node->FindChildNode(TEXT("AbsDimension"));
+	if (!Dimensions) Dimensions = OffsetNode;
+	if (Dimensions)
 	{
-		const FXmlNode* AbsDim = OffsetNode->FindChildNode(TEXT("AbsDimension"));
-		if (AbsDim)
-		{
-			OX = AbsDim->GetAttribute(TEXT("x"));
-			OY = AbsDim->GetAttribute(TEXT("y"));
-		}
-		else
-		{
-			OX = OffsetNode->GetAttribute(TEXT("x"));
-			OY = OffsetNode->GetAttribute(TEXT("y"));
-		}
+		OX = Dimensions->GetAttribute(TEXT("x"));
+		OY = Dimensions->GetAttribute(TEXT("y"));
 		if (!OX.IsEmpty()) Anchor.OffsetX = FCString::Atof(*OX);
 		if (!OY.IsEmpty()) Anchor.OffsetY = FCString::Atof(*OY);
 	}
@@ -798,6 +791,33 @@ static FWowFrameDef ParseFrameNode(const FXmlNode* Node);
 static FWowTextureElement ParseTextureNode(const FXmlNode* Node);
 
 #if HAS_PUGIXML
+static TArray<FWowAnchor> ParseAnchors_Pugi(const pugi::xml_node& Anchors)
+{
+	TArray<FWowAnchor> Result;
+	for (const pugi::xml_node Node : Anchors.children("Anchor"))
+	{
+		FWowAnchor& Anchor = Result.AddDefaulted_GetRef();
+		Anchor.Point = FWowFrameXmlParser::ParseAnchorPoint(UTF8_TO_TCHAR(Node.attribute("point").as_string()));
+		Anchor.RelativeTo = UTF8_TO_TCHAR(Node.attribute("relativeTo").as_string());
+		const char* RelativePoint = Node.attribute("relativePoint").as_string();
+		Anchor.RelativePoint = RelativePoint[0]
+			? FWowFrameXmlParser::ParseAnchorPoint(UTF8_TO_TCHAR(RelativePoint))
+			: Anchor.Point;
+		Anchor.OffsetX = Node.attribute("x").as_float();
+		Anchor.OffsetY = Node.attribute("y").as_float();
+
+		const auto Offset = Node.child("Offset");
+		auto Dimensions = Offset ? Offset.child("AbsDimension") : Node.child("AbsDimension");
+		if (!Dimensions) Dimensions = Offset;
+		if (Dimensions)
+		{
+			Anchor.OffsetX = Dimensions.attribute("x").as_float(Anchor.OffsetX);
+			Anchor.OffsetY = Dimensions.attribute("y").as_float(Anchor.OffsetY);
+		}
+	}
+	return Result;
+}
+
 static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 {
 	FWowFrameDef Def;
@@ -865,45 +885,7 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 		}
 		else if (Tag == TEXT("Anchors"))
 		{
-			for (pugi::xml_node Anchor = Child.child("Anchor"); Anchor; Anchor = Anchor.next_sibling("Anchor"))
-			{
-				FWowAnchor A;
-				A.Point = FWowFrameXmlParser::ParseAnchorPoint(UTF8_TO_TCHAR(Anchor.attribute("point").as_string()));
-				A.RelativeTo = UTF8_TO_TCHAR(Anchor.attribute("relativeTo").as_string());
-				// WoW default: if relativePoint not specified, it equals point
-				const char* RelPointStr = Anchor.attribute("relativePoint").as_string("");
-				A.RelativePoint = (RelPointStr[0] != '\0')
-					? FWowFrameXmlParser::ParseAnchorPoint(UTF8_TO_TCHAR(RelPointStr))
-					: A.Point;
-				pugi::xml_node Offset = Anchor.child("Offset");
-				if (Offset)
-				{
-					// Handle nested: <Offset><AbsDimension x="..." y="..."/></Offset>
-					pugi::xml_node OffAbsDim = Offset.child("AbsDimension");
-					if (OffAbsDim)
-					{
-						A.OffsetX = OffAbsDim.attribute("x").as_float(0.0f);
-						A.OffsetY = OffAbsDim.attribute("y").as_float(0.0f);
-					}
-					else
-					{
-						// Direct: <Offset x="..." y="..."/>
-						A.OffsetX = Offset.attribute("x").as_float(0.0f);
-						A.OffsetY = Offset.attribute("y").as_float(0.0f);
-					}
-				}
-				else
-				{
-					// Direct AbsDimension: <AbsDimension x="..." y="..."/>
-					pugi::xml_node DirectAbsDim = Anchor.child("AbsDimension");
-					if (DirectAbsDim)
-					{
-						A.OffsetX = DirectAbsDim.attribute("x").as_float(0.0f);
-						A.OffsetY = DirectAbsDim.attribute("y").as_float(0.0f);
-					}
-				}
-				Def.Anchors.Add(A);
-			}
+			Def.Anchors.Append(ParseAnchors_Pugi(Child));
 		}
 		else if (Tag == TEXT("Layers"))
 		{
@@ -940,46 +922,7 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 							}
 						}
 
-						// Anchors
-						pugi::xml_node TexAnchors = Tex.child("Anchors");
-						if (TexAnchors)
-						{
-							for (pugi::xml_node TexAnchor = TexAnchors.child("Anchor"); TexAnchor; TexAnchor = TexAnchor.next_sibling("Anchor"))
-							{
-								FWowAnchor A;
-								A.Point = FWowFrameXmlParser::ParseAnchorPoint(UTF8_TO_TCHAR(TexAnchor.attribute("point").as_string()));
-								A.RelativeTo = UTF8_TO_TCHAR(TexAnchor.attribute("relativeTo").as_string());
-								const char* TexRelPoint = TexAnchor.attribute("relativePoint").as_string("");
-								A.RelativePoint = (TexRelPoint[0] != '\0')
-									? FWowFrameXmlParser::ParseAnchorPoint(UTF8_TO_TCHAR(TexRelPoint))
-									: A.Point;
-								pugi::xml_node TexOffset = TexAnchor.child("Offset");
-								if (TexOffset)
-								{
-									pugi::xml_node TexOffAbsDim = TexOffset.child("AbsDimension");
-									if (TexOffAbsDim)
-									{
-										A.OffsetX = TexOffAbsDim.attribute("x").as_float(0.0f);
-										A.OffsetY = TexOffAbsDim.attribute("y").as_float(0.0f);
-									}
-									else
-									{
-										A.OffsetX = TexOffset.attribute("x").as_float(0.0f);
-										A.OffsetY = TexOffset.attribute("y").as_float(0.0f);
-									}
-								}
-								else
-								{
-									pugi::xml_node TexDirectAbsDim = TexAnchor.child("AbsDimension");
-									if (TexDirectAbsDim)
-									{
-										A.OffsetX = TexDirectAbsDim.attribute("x").as_float(0.0f);
-										A.OffsetY = TexDirectAbsDim.attribute("y").as_float(0.0f);
-									}
-								}
-								T.Anchors.Add(A);
-							}
-						}
+						T.Anchors = ParseAnchors_Pugi(Tex.child("Anchors"));
 
 						// TexCoords
 						pugi::xml_node TexCoords = Tex.child("TexCoords");
@@ -1036,46 +979,7 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 							}
 						}
 
-						// Anchors
-						pugi::xml_node FSAnchors = Tex.child("Anchors");
-						if (FSAnchors)
-						{
-							for (pugi::xml_node FSAnchor = FSAnchors.child("Anchor"); FSAnchor; FSAnchor = FSAnchor.next_sibling("Anchor"))
-							{
-								FWowAnchor A;
-								A.Point = FWowFrameXmlParser::ParseAnchorPoint(UTF8_TO_TCHAR(FSAnchor.attribute("point").as_string()));
-								A.RelativeTo = UTF8_TO_TCHAR(FSAnchor.attribute("relativeTo").as_string());
-								const char* FSRelPoint = FSAnchor.attribute("relativePoint").as_string("");
-								A.RelativePoint = (FSRelPoint[0] != '\0')
-									? FWowFrameXmlParser::ParseAnchorPoint(UTF8_TO_TCHAR(FSRelPoint))
-									: A.Point;
-								pugi::xml_node FSOffset = FSAnchor.child("Offset");
-								if (FSOffset)
-								{
-									pugi::xml_node FSOffAbsDim = FSOffset.child("AbsDimension");
-									if (FSOffAbsDim)
-									{
-										A.OffsetX = FSOffAbsDim.attribute("x").as_float(0.0f);
-										A.OffsetY = FSOffAbsDim.attribute("y").as_float(0.0f);
-									}
-									else
-									{
-										A.OffsetX = FSOffset.attribute("x").as_float(0.0f);
-										A.OffsetY = FSOffset.attribute("y").as_float(0.0f);
-									}
-								}
-								else
-								{
-									pugi::xml_node FSDirectAbsDim = FSAnchor.child("AbsDimension");
-									if (FSDirectAbsDim)
-									{
-										A.OffsetX = FSDirectAbsDim.attribute("x").as_float(0.0f);
-										A.OffsetY = FSDirectAbsDim.attribute("y").as_float(0.0f);
-									}
-								}
-								FS.Anchors.Add(A);
-							}
-						}
+						FS.Anchors = ParseAnchors_Pugi(Tex.child("Anchors"));
 
 						pugi::xml_node FH = Tex.child("FontHeight");
 						if (FH)

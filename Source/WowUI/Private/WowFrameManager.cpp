@@ -297,6 +297,7 @@ bool FWowFrameManager::ReparentFrame(int64 Handle,int64 ParentHandle)
     auto* Canvas=ParentHandle<0?RootCanvas.Get():Cast<UCanvasPanel>(GetWidgetForHandle(ParentHandle));
     if(!Canvas && ParentHandle==FindFrame(TEXT("UIParent"))) Canvas=RootCanvas.Get();
     if(!Canvas || !Entry->Widget.IsValid()) return false;
+    if (FrameAboveNativeWindows == Handle) FrameAboveNativeWindows = -1;
     Entry->Widget->RemoveFromParent(); auto* Slot=Canvas->AddChildToCanvas(Entry->Widget.Get());
     if(Slot) Slot->SetZOrder(GetFrameSlotOrder(Entry->Def,ParentHandle,Entry->Def.FrameLevel));
     if(auto* OldParent=Frames.Find(Entry->ParentHandle)) OldParent->Children.Remove(Handle);
@@ -308,6 +309,34 @@ bool FWowFrameManager::ReparentFrame(int64 Handle,int64 ParentHandle)
         if(Entry->Def.Strata<Parent->Def.Strata) SetFrameStrata(Handle,Parent->Def.Strata);
     }
     FrameRects.Reset(); bLayoutDirty=true; ApplyAnchors(Entry->Widget.Get(),Entry->Def); return true;
+}
+
+bool FWowFrameManager::PlaceFrameAboveNativeWindows(int64 Handle, UCanvasPanel& Canvas)
+{
+    auto* Widget = GetWidgetForHandle(Handle);
+    if (!Widget || GetParentHandle(Handle) != FindFrame(TEXT("UIParent")) || Handle < 0) return false;
+    if (FrameAboveNativeWindows == Handle && Widget->GetParent() == &Canvas) return true;
+    if (FrameAboveNativeWindows >= 0 && FrameAboveNativeWindows != Handle) return false;
+
+    const auto* OldSlot = Cast<UCanvasPanelSlot>(Widget->Slot);
+    if (!OldSlot) return false;
+    const auto Layout = OldSlot->GetLayout();
+    const int32 Order = OldSlot->GetZOrder();
+    Widget->RemoveFromParent();
+    auto* NewSlot = Canvas.AddChildToCanvas(Widget);
+    NewSlot->SetLayout(Layout);
+    NewSlot->SetZOrder(Order);
+    FrameAboveNativeWindows = Handle;
+    UpdateFrameVisibility(Handle);
+    return true;
+}
+
+bool FWowFrameManager::IsPointerOverFrameAboveNativeWindows(float ScreenX, float ScreenY) const
+{
+    if (FrameAboveNativeWindows < 0) return false;
+    for (int64 Handle = HitTestFrames(ScreenX, ScreenY); Handle >= 0; Handle = GetParentHandle(Handle))
+        if (Handle == FrameAboveNativeWindows) return true;
+    return false;
 }
 
 bool FWowFrameManager::ReparentRegion(const FString& Name,int64 ParentHandle)
@@ -1974,7 +2003,10 @@ void FWowFrameManager::UpdateFrameVisibility(int64 Handle)
         if(!Parent->Def.bVirtual && !Parent->Def.bSetAllPoints && Parent->Def.Anchors.IsEmpty() && !HasExternalRegionAnchors(Parent->Def)) Visible=false;
         if(!Parent->Def.Parent.IsEmpty() && Parent->ParentHandle<0) Visible=false;
     }
-    Entry->Widget->SetVisibility(Visible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+    // The raised panel owns its Slate hit path, so clicks pass to the viewport
+    // rather than hitting a native widget painted below it.
+    const auto Shown = FrameAboveNativeWindows == Handle ? ESlateVisibility::Visible : ESlateVisibility::SelfHitTestInvisible;
+    Entry->Widget->SetVisibility(Visible ? Shown : ESlateVisibility::Collapsed);
 }
 
 void FWowFrameManager::SyncChildVisibility()
@@ -2373,6 +2405,10 @@ int64 FWowFrameManager::HitTestFrames(float ScreenX, float ScreenY,bool ForWheel
     const float X = ScreenX / RawViewportScale, Y = ScreenY / RawViewportScale;
     int64 Best = -1;
     int32 BestZ = MIN_int32;
+    bool bBestAboveNative = false;
+    const auto* OverlayWidget = GetWidgetForHandle(FrameAboveNativeWindows);
+    const auto* Overlay = OverlayWidget ? OverlayWidget->GetParent() : nullptr;
+    const bool bOverlayVisible = Overlay && Overlay->IsVisible();
     for (const auto& Pair : Frames)
     {
         const auto& Entry = Pair.Value;
@@ -2383,22 +2419,29 @@ int64 FWowFrameManager::HitTestFrames(float ScreenX, float ScreenY,bool ForWheel
             if(!const_cast<FWowFrameManager*>(this)->MessageHyperlinkAt(Pair.Key,FVector2D(ScreenX,ScreenY),Data,Text)) continue;
         }
         bool Visible = true;
+        bool bAboveNative = false;
         int64 Ancestor = Pair.Key, Descendant=-1;
         for (int32 Depth = 0; Ancestor >= 0 && Depth < 64; ++Depth)
         {
             const auto* Parent = Frames.Find(Ancestor);
             if (!Parent) break;
+            bAboveNative |= Ancestor == FrameAboveNativeWindows;
             if (Parent->Def.bHidden || (Parent->Widget.IsValid() && Parent->Widget->GetVisibility() == ESlateVisibility::Collapsed)) { Visible = false; break; }
             if(Parent->Def.Type==EWowFrameType::ScrollFrame && GetScrollChild(Ancestor)==Descendant)
                 if(const auto* Clip=FrameRects.Find(Parent->Def.Name); Clip && (X<Clip->X || X>Clip->X+Clip->W || Y<Clip->Y || Y>Clip->Y+Clip->H)) { Visible=false; break; }
             Descendant=Ancestor; Ancestor = Parent->ParentHandle;
         }
-        if (!Visible) continue;
+        if (!Visible || (bAboveNative && !bOverlayVisible)) continue;
         const auto* Rect = FrameRects.Find(Entry.Def.Name);
         const auto Insets=Entry.Def.HitInsets*GetEffectiveFrameScale(Pair.Key);
         if (!Rect || X < Rect->X+Insets.X || X > Rect->X+Rect->W-Insets.Y || Y < Rect->Y+Insets.Z || Y > Rect->Y+Rect->H-Insets.W) continue;
         const int32 Z = static_cast<int32>(Entry.Def.Strata) * 1000 + Entry.Def.FrameLevel;
-        if (Z > BestZ || (Z == BestZ && Pair.Key > Best)) { Best = Pair.Key; BestZ = Z; }
+        if (bAboveNative != bBestAboveNative ? bAboveNative : Z > BestZ || (Z == BestZ && Pair.Key > Best))
+        {
+            Best = Pair.Key;
+            BestZ = Z;
+            bBestAboveNative = bAboveNative;
+        }
     }
     return Best;
 }

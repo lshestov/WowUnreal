@@ -171,6 +171,7 @@ int GetCvar(lua_State* L)
 {
     const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(L,1))).ToLower(); FString Value;
     if(NativeValue(L,Name,Value) || Preference(L,Name,Value)) { Value=SettingValue(Name,Value); if(Name==TEXT("lasttalkedtogm") && Value==TEXT("0")) Value.Reset(); lua_pushstring(L,TCHAR_TO_UTF8(*Value)); return 1; }
+    if(Name==TEXT("showtutorials")) { lua_pushstring(L,"1"); return 1; }
     if(const auto* Option=EffectOption(Name)) { lua_pushstring(L,TCHAR_TO_UTF8(Option->Default)); return 1; }
     lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_call(L,1,1); return 1;
 }
@@ -225,7 +226,7 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
     lua_getglobal(L,"SetCVar"); lua_pushcclosure(L,SetCvar,1); lua_setglobal(L,"SetCVar");
     lua_getglobal(L,"GetCVarDefault"); lua_pushcclosure(L,[](lua_State* S)->int {
         const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(S,1))).ToLower();
-        if(Name==TEXT("gamma") || Name==TEXT("gxwindow")) { lua_pushstring(S,"1"); return 1; }
+        if(Name==TEXT("gamma") || Name==TEXT("gxwindow") || Name==TEXT("showtutorials")) { lua_pushstring(S,"1"); return 1; }
         if(const auto* Option=EffectOption(Name)) { lua_pushstring(S,TCHAR_TO_UTF8(Option->Default)); return 1; }
         lua_pushvalue(S,lua_upvalueindex(1)); lua_pushvalue(S,1); lua_call(S,1,1); return 1;
     },1); lua_setglobal(L,"GetCVarDefault");

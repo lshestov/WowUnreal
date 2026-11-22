@@ -159,6 +159,10 @@ void UWowUIManager::Deinitialize()
 	ModelRenderer.Reset();
 	MapRenderer.Reset();
     CursorRenderer.Reset();
+    if (RaisedFrameViewportRoot && GEngine && GEngine->GameViewport)
+        GEngine->GameViewport->RemoveViewportWidgetContent(RaisedFrameViewportRoot.ToSharedRef());
+    RaisedFrameViewportRoot.Reset();
+    RaisedFrameCanvas = nullptr;
     if (CursorViewportRoot && GEngine && GEngine->GameViewport)
         GEngine->GameViewport->RemoveViewportWidgetContent(CursorViewportRoot.ToSharedRef());
     CursorViewportRoot.Reset();
@@ -402,12 +406,16 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	WowChatColors::Publish(LuaVM->GetState(), *EventSystem);
 	EventSystem->FireEvent(TEXT("VARIABLES_LOADED"));
 	EventSystem->FireEvent(TEXT("PLAYER_LOGIN"));
-	EventSystem->FireEvent(TEXT("PLAYER_ENTERING_WORLD"));
-	EventSystem->FireEvent(TEXT("UPDATE_CHAT_WINDOWS"));
+    bWorldEntryPending = true;
+    DispatchWorldEntryEvents();
 
 	// Second visibility pass — catches addon frames (GMChatUI etc.) created after first SyncChildVisibility
 	if (FrameManager)
 	{
+		const int64 Tutorial = FrameManager->FindFrame(TEXT("TutorialFrame"));
+		const auto* TutorialDef = FrameManager->GetFrameDef(Tutorial);
+		if (RaisedFrameCanvas && TutorialDef && TutorialDef->Strata == EWowFrameStrata::HIGH)
+			FrameManager->PlaceFrameAboveNativeWindows(Tutorial, *RaisedFrameCanvas);
 		FrameManager->SyncChildVisibility();
 	}
 
@@ -482,6 +490,15 @@ void UWowUIManager::SetRootCanvas(UCanvasPanel* Canvas)
 					return Viewport.Y/768.f/FMath::Max(Dpi,.01f);
 				})[UIOverlay.ToSharedRef()];
 			GEngine->GameViewport->AddViewportWidgetContent(NativeWindowRoot.ToSharedRef(), 80);
+            if (!RaisedFrameViewportRoot)
+            {
+                RaisedFrameCanvas = NewObject<UCanvasPanel>(this);
+                RaisedFrameCanvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+                RaisedFrameViewportRoot = RaisedFrameCanvas->TakeWidget();
+                // TutorialFrame is HIGH in FrameXML, above ordinary quest and
+                // interaction windows on layer 90. Tooltips and cursors stay above it.
+                GEngine->GameViewport->AddViewportWidgetContent(RaisedFrameViewportRoot.ToSharedRef(), 91);
+            }
             // The pointing glove and held items share one visual above both FrameXML and native windows.
             if (CursorCanvas && !CursorViewportRoot)
             {
@@ -533,6 +550,7 @@ void UWowUIManager::SetKeyResolver(TFunction<bool(const FKey&)> Resolver) {if(UI
 
 void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
 {
+    DispatchWorldEntryEvents();
     if (bUILoaded && UIContext && LuaVM)
     {
         const bool Changed=UIContext->WorldMouseoverGuid!=MouseoverGuid;
@@ -644,6 +662,7 @@ void UWowUIManager::ProcessPendingReload()
     auto Spell=FrameManager->OnSecureSpellDispatch;
     ModelRenderer.Reset(); MapRenderer.Reset(); CursorRenderer.Reset();
     RootCanvas->ClearChildren();
+    if (RaisedFrameCanvas) RaisedFrameCanvas->ClearChildren();
     CursorCanvas->ClearChildren();
     WowLuaApi::ClearContext(LuaVM->GetState());
     delete UIContext; UIContext=nullptr;
@@ -667,7 +686,9 @@ void UWowUIManager::ProcessPendingReload()
 
 void UWowUIManager::SetWorldUiVisible(bool Visible)
 {
+    if (!Visible) bWorldEntryPending = false;
     if(RootCanvas) RootCanvas->SetVisibility(Visible?ESlateVisibility::SelfHitTestInvisible:ESlateVisibility::Collapsed);
+    if(RaisedFrameCanvas) RaisedFrameCanvas->SetVisibility(Visible?ESlateVisibility::SelfHitTestInvisible:ESlateVisibility::Collapsed);
     if(CursorCanvas) CursorCanvas->SetVisibility(Visible?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
     if(UIOverlay) UIOverlay->SetVisibility(Visible?EVisibility::SelfHitTestInvisible:EVisibility::Collapsed);
 }
@@ -721,6 +742,7 @@ void UWowUIManager::UpdateInventory()
 	}
 
 	InventoryManager->UpdateFromPlayerEntity(*LocalPlayer, ConnectionManager->PacketHandler.EntityManager);
+    DispatchWorldEntryEvents();
 }
 
 void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionManager)
@@ -763,9 +785,22 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 	DispatchPendingServerMotd();
 }
 
+void UWowUIManager::DispatchWorldEntryEvents()
+{
+    if (!bWorldEntryPending || bReloadRequested || !EventSystem) return;
+    // LOGIN_VERIFY_WORLD precedes the player's object update. FrameXML reads
+    // the actual inventory on entry, including the free slots in the backpack.
+    if (ConnectionManager && !ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer()) return;
+
+    bWorldEntryPending = false;
+    EventSystem->FireEvent(TEXT("PLAYER_ENTERING_WORLD"));
+    EventSystem->FireEvent(TEXT("UPDATE_CHAT_WINDOWS"));
+    DispatchPendingServerMotd();
+}
+
 void UWowUIManager::DispatchPendingServerMotd()
 {
-    if (!bUILoaded || bReloadRequested || !ConnectionManager || !EventSystem ||
+    if (!bUILoaded || bWorldEntryPending || bReloadRequested || !ConnectionManager || !EventSystem ||
         ConnectionManager->GetState() != EWowSessionState::WorldInGame) return;
 
     const auto Lines = ConnectionManager->PacketHandler.TakePendingServerMotd();

@@ -54,7 +54,16 @@ local group=setmetatable({}, {__index=common}); group.__index=group
 local function named(o,parent,name,key)
     o.parent=parent
     if name and name~='' then
-        o.__name=name:gsub('%$parent',parent:GetName() or '')
+        o.__name=name
+        if name:sub(1,7):lower()=='$parent' then
+            local ancestor,ownerName=parent,'Top'
+            while ancestor do
+                local candidate=ancestor:GetName()
+                if candidate and candidate~='' then ownerName=candidate; break end
+                ancestor=ancestor:GetParent()
+            end
+            o.__name=ownerName..name:sub(8)
+        end
         _G[o.__name]=o
     end
     if key and key~='' then parent[key]=o end

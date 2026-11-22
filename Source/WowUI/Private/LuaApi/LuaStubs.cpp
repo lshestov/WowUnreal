@@ -6386,14 +6386,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "GetLFGQueueStats", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
     lua_register(L, "GetBattlefieldStatus", [](lua_State* L2) -> int { lua_pushstring(L2, "none"); return 1; });
 
-    // Tutorial
-    lua_register(L, "GetTutorialsEnabled", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
-    lua_register(L, "SetTutorialsEnabled", [](lua_State* L2) -> int { return 0; });
-    lua_register(L, "ClearTutorials", [](lua_State* L2) -> int { return 0; });
-    lua_register(L, "TriggerTutorial", [](lua_State* L2) -> int { return 0; });
-    lua_register(L, "IsTutorialFlagged", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
-    lua_register(L, "FlagTutorial", [](lua_State* L2) -> int { return 0; });
-
     // Missing video/display
     lua_register(L, "GetMaxMultisampleFormat", [](lua_State* L2) -> int { lua_pushnumber(L2, 1); return 1; });
     lua_register(L, "RestartGx", [](lua_State* L2) -> int { return 0; });
@@ -6898,22 +6890,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "GetCurrentMapZone", [](lua_State* L2) -> int {
         lua_pushnumber(L2, 0);
         return 1;
-    });
-
-    // Container/bag
-    lua_register(L, "GetContainerNumFreeSlots", [](lua_State* L2) -> int {
-        // Returns: numFreeSlots, bagType
-        const auto* Context=WowLuaApi::GetContext(L2);
-        auto* Player=Context && Context->EntityManager?Context->EntityManager->GetLocalPlayer():nullptr;
-        const int32 Bag=luaL_optinteger(L2,1,0);
-        int32 Free=0;
-        if (Player && Bag==0) for (int32 I=0; I<16; ++I) Free+=Player->GetBackpackItemGuid(I)==0;
-        else if (Player && Bag>=1 && Bag<=4)
-            if (const auto* Container=Context->EntityManager->FindContainer(Player->GetBagGuid(Bag)))
-                for (int32 I=0; I<FMath::Min(Container->GetNumSlots(),36); ++I) Free+=Container->GetItemGuidAtSlot(I)==0;
-        lua_pushnumber(L2, Free);
-        lua_pushnumber(L2, 0);
-        return 2;
     });
 
     // GM ticket system

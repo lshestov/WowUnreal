@@ -6,6 +6,8 @@
 #include "Widgets/SWowVendorWindow.h"
 #include "Widgets/SWowQuestDialog.h"
 #include "WowUIManager.h"
+#include "WowLuaVM.h"
+#include "LuaApi/LuaApiRegistry.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "WowConnectionManager.h"
@@ -33,6 +35,17 @@ static FWowQuestDetails FormatQuest(const FWowQuestDetails& Input, UWowConnectio
         *Text = FormatNpcText(*Text, Connection);
     return Quest;
 }
+
+static void TriggerQuestCompletionTutorial(UWorld* World, const UWowConnectionManager* Connection)
+{
+    constexpr int32 QuestCompletionTutorial = 34;
+    if (!World || !Connection || Connection->GetState() != EWowSessionState::WorldInGame) return;
+    auto* GameInstance = World->GetGameInstance();
+    auto* UI = GameInstance ? GameInstance->GetSubsystem<UWowUIManager>() : nullptr;
+    if (UI && UI->IsUILoaded() && UI->GetLuaVM())
+        WowLuaApi::TriggerTutorial(UI->GetLuaVM()->GetState(), QuestCompletionTutorial);
+}
+
 UWowGameUI::UWowGameUI()
 {
     PrimaryComponentTick.bCanEverTick = false;
@@ -178,7 +191,11 @@ void UWowGameUI::SelectGossipQuest(uint32 Id)
     const auto& Menu=ConnectionManager->PacketHandler.GossipMenu;
     const auto* Quest=Menu.Quests.FindByPredicate([Id](const auto& Q){return Q.Id==Id;});
     if (!Quest) return;
-    if (Quest->Icon==4) ConnectionManager->SendQuestComplete(Menu.Guid,Id);
+    if (Quest->Icon==4)
+    {
+        TriggerQuestCompletionTutorial(GetWorld(), ConnectionManager);
+        ConnectionManager->SendQuestComplete(Menu.Guid,Id);
+    }
     else ConnectionManager->SendQuestQuery(Menu.Guid,Id);
 }
 
@@ -245,7 +262,11 @@ void UWowGameUI::CreateWidgets()
         .OnQuestAccept_UObject(this, &UWowGameUI::OnQuestAccept)
         .OnQuestContinue_Lambda([this](uint64 Guid, uint32 Quest)
         {
-            if (ConnectionManager) ConnectionManager->SendQuestRequestReward(Guid, Quest);
+            if (ConnectionManager)
+            {
+                TriggerQuestCompletionTutorial(GetWorld(), ConnectionManager);
+                ConnectionManager->SendQuestRequestReward(Guid, Quest);
+            }
         })
         .OnQuestComplete_UObject(this, &UWowGameUI::OnQuestComplete)
         .OnQuestDecline_UObject(this, &UWowGameUI::OnQuestDecline)
@@ -387,6 +408,7 @@ void UWowGameUI::OnQuestComplete(uint64 QuestGiverGuid, uint32 QuestId, int32 Re
 {
     if (ConnectionManager)
     {
+        TriggerQuestCompletionTutorial(GetWorld(), ConnectionManager);
         ConnectionManager->SendQuestChooseReward(QuestGiverGuid, QuestId, RewardChoice);
         UE_LOG(LogWowGameUI, Log, TEXT("Completing quest %u with reward choice %d from questgiver %llu"), QuestId, RewardChoice, QuestGiverGuid);
     }

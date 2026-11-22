@@ -1661,7 +1661,9 @@ bool AWowGameplayController::IsPointerOverNativeWindow(FVector2D* OutViewportPix
 	}
 	if (!Geometry.IsUnderLocation(Desktop)) return false;
 	if (OutViewportPixel) *OutViewportPixel = Pixel;
-	return (GameUI && GameUI->IsPointerOverWindow(Desktop)) || (UIManager && UIManager->IsPointerOverWindow(Desktop));
+	const bool OverNative = (GameUI && GameUI->IsPointerOverWindow(Desktop)) || (UIManager && UIManager->IsPointerOverWindow(Desktop));
+	const auto* Frames = UIManager ? UIManager->GetFrameManager() : nullptr;
+	return OverNative && (!Frames || !Frames->IsPointerOverFrameAboveNativeWindows(Pixel.X, Pixel.Y));
 }
 
 int64 AWowGameplayController::GetUiFrameUnderCursor() const
@@ -4966,13 +4968,14 @@ void AWowGameplayController::UpdateQuestTracker()
 
 void AWowGameplayController::OnPlayerInventoryUpdated()
 {
+    const auto* LocalEntity = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
+    if (!LocalEntity) return;
+
 	if (UIManager)
 	{
 		UIManager->UpdateInventory();
 	}
-	if (ConnectionManager)
-		if (const auto* LocalEntity=ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer())
-			SetupLocalPlayerCharacterModel(*LocalEntity);
+    SetupLocalPlayerCharacterModel(*LocalEntity);
 
 	// Fire inventory events
     if(UIManager && UIManager->GetEventSystem()) for(int32 Bag=-1;Bag<=11;++Bag)

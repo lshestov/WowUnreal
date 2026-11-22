@@ -191,6 +191,67 @@ bool FHudAnonymousHierarchy::RunTest(const FString&)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudInlineXmlScript,"WowUnreal.Hud.InlineXmlScript",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudXmlAnchorOffsets, "WowUnreal.Hud.XmlAnchorOffsets",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudXmlAnchorOffsets::RunTest(const FString&)
+{
+    FHudFixture F;
+    // Use the mixed anchor forms and navigation sizes from TutorialFrame.xml.
+    const char* Xml = R"XML(<Ui>
+      <Frame name="AnchorPanel" parent="UIParent">
+        <Size x="364" y="200"/>
+        <Anchors><Anchor point="TOPLEFT" x="80" y="-30"/></Anchors>
+        <Layers><Layer>
+          <Texture name="AnchorBackground"><Color r="0" g="0" b="0"/>
+            <Anchors><Anchor point="TOPLEFT" x="13" y="-35"/><Anchor point="BOTTOMRIGHT" x="-3" y="5"/></Anchors>
+          </Texture>
+          <Texture name="AnchorIcon"><Size x="12" y="12"/><Color r="1" g="1" b="1"/>
+            <Anchors><Anchor point="TOPLEFT"><AbsDimension x="4" y="-8"/></Anchor></Anchors>
+          </Texture>
+          <FontString name="AnchorTitle" text="Title"><Size x="60" y="16"/>
+            <Anchors><Anchor point="TOP" x="15" y="-17"/></Anchors>
+          </FontString>
+        </Layer></Layers>
+        <Frames>
+          <Button name="AnchorClose"><Size x="108" y="22"/>
+            <Anchors><Anchor point="BOTTOMRIGHT"><Offset><AbsDimension x="-7" y="7"/></Offset></Anchor></Anchors>
+          </Button>
+          <Button name="AnchorPrev"><Size x="26" y="26"/>
+            <Anchors><Anchor point="BOTTOMLEFT" x="100" y="3"><Offset x="30"/></Anchor></Anchors>
+          </Button>
+          <Button name="AnchorNext"><Size x="26" y="26"/>
+            <Anchors><Anchor point="BOTTOMRIGHT" x="-132" y="3"/></Anchors>
+          </Button>
+        </Frames>
+      </Frame>
+    </Ui>)XML";
+    TArray<uint8> Bytes;
+    Bytes.Append(reinterpret_cast<const uint8*>(Xml), FCStringAnsi::Strlen(Xml));
+    const auto Parsed = FWowFrameXmlParser::ParseXml(Bytes, TEXT("AnchorOffsetFixture"));
+    if (!TestEqual(TEXT("Anchor panel parsed"), Parsed.Num(), 1)) return false;
+
+    const auto PanelHandle = F.Frames.CreateFrame(Parsed[0].FrameDef);
+    const auto CloseHandle = F.Frames.FindFrame(TEXT("AnchorClose"));
+    const auto PrevHandle = F.Frames.FindFrame(TEXT("AnchorPrev"));
+    const auto NextHandle = F.Frames.FindFrame(TEXT("AnchorNext"));
+    F.Frames.RefreshLayout();
+    const FVector4 Panel = F.Frames.GetLayoutRect(PanelHandle);
+    TestTrue(TEXT("Direct attributes position the panel"), Panel.Equals(FVector4(80, 30, 364, 200), 0.01));
+    const FVector4 Origin(Panel.X, Panel.Y, 0, 0);
+    TestTrue(TEXT("Shorthand edge anchors inset the texture"), (F.Frames.GetRegionRect(TEXT("AnchorBackground")) - Origin).Equals(FVector4(13, 35, 348, 160), 0.01));
+    TestTrue(TEXT("Direct AbsDimension still positions a region"), (F.Frames.GetRegionRect(TEXT("AnchorIcon")) - Origin).Equals(FVector4(4, 8, 12, 12), 0.01));
+    TestTrue(TEXT("Shorthand offsets position the title"), (F.Frames.GetRegionRect(TEXT("AnchorTitle")) - Origin).Equals(FVector4(167, 17, 60, 16), 0.01));
+    TestTrue(TEXT("Nested Offset retains the Close bounds"), (F.Frames.GetLayoutRect(CloseHandle) - Origin).Equals(FVector4(249, 171, 108, 22), 0.01));
+    TestTrue(TEXT("Flat Offset overrides only its supplied axis"), (F.Frames.GetLayoutRect(PrevHandle) - Origin).Equals(FVector4(30, 171, 26, 26), 0.01));
+    TestTrue(TEXT("Shorthand Offset restores the 17-unit gap before Close"), (F.Frames.GetLayoutRect(NextHandle) - Origin).Equals(FVector4(206, 171, 26, 26), 0.01));
+
+    const float Scale = F.Frames.GetScreenScale();
+    const float ButtonY = (Panel.Y + 184) * Scale;
+    TestEqual(TEXT("Next receives clicks at its stock position"), F.Frames.HitTestFrames((Panel.X + 219) * Scale, ButtonY), NextHandle);
+    TestEqual(TEXT("Close receives clicks in the former overlap"), F.Frames.HitTestFrames((Panel.X + 350) * Scale, ButtonY), CloseHandle);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudStructuralAnchors,"WowUnreal.Hud.StructuralAnchors",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudStructuralAnchors::RunTest(const FString&)
 {
@@ -1626,7 +1687,7 @@ bool FHudInventoryItems::RunTest(const FString&)
         assert(name=='Ragged Leather Boots' and stack==20 and equip=='INVTYPE_FEET' and price==20)
         assert(GetItemInfo(link)==name and GetItemInfo(999999)==nil)
         assert(GetItemInfo(GetContainerItemLink(0,1))==name)
-        assert(GetContainerNumSlots(0)==16 and GetContainerFreeSlots(0)==15)
+        assert(GetContainerNumSlots(0)==16 and GetContainerNumFreeSlots(0)==15)
         assert(GetContainerItemInfo(0,2)==nil and GetContainerItemID(0,1)==1367)
         assert(select(2,GetContainerItemInfo(0,1))==3)
         assert(GetInventoryItemID('player',8)==1367 and GetInventoryItemCount('player',8)==3)

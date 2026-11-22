@@ -80,11 +80,14 @@ private:
     friend class FWowServerMotdTest;
     friend class FWowMirrorTimerTest;
 	void InitializeCore();
+    void DispatchWorldEntryEvents();
     void DispatchPendingServerMotd();
     void OnMirrorTimer(EWowMirrorTimerEvent Event, uint32 Slot);
     void OnMailLockItems(int32 Index,uint64 Guid);
 	UPROPERTY() TObjectPtr<UCanvasPanel> RootCanvas;
+	UPROPERTY() TObjectPtr<UCanvasPanel> RaisedFrameCanvas;
 	UPROPERTY() TObjectPtr<UCanvasPanel> CursorCanvas;
+	TSharedPtr<SWidget> RaisedFrameViewportRoot;
 	TSharedPtr<SWidget> CursorViewportRoot;
 	FMpqManager* LoadedMpq = nullptr;
 	FWowAssetCache* LoadedCache = nullptr;
@@ -101,6 +104,7 @@ private:
 
 	FWowLuaContext* UIContext = nullptr;
 	bool bUILoaded = false;
+    bool bWorldEntryPending = false;
     double NextItemComparisonUpdate=0;
     uint32 WorldMouseoverType=0;
 

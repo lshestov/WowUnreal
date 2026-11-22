@@ -54,6 +54,7 @@ void WowLuaApi::RegisterAll(lua_State* L)
     RegisterWorldMapApi(L);
     RegisterReputationApi(L);
     RegisterSettingsApi(L);
+    RegisterTutorialApi(L);
     FWowKeyBindings::RegisterApi(L);
     FWowMacros::RegisterApi(L);
     FWowCombatLogUi::RegisterApi(L);

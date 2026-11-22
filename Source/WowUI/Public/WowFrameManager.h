@@ -192,6 +192,8 @@ public:
 
 	/** Get the UWidget for a frame handle (nullptr if not found or invalid) */
 	UWidget* GetWidgetForHandle(int64 Handle) const;
+	bool PlaceFrameAboveNativeWindows(int64 Handle, UCanvasPanel& Canvas);
+	bool IsPointerOverFrameAboveNativeWindows(float ScreenX, float ScreenY) const;
 
 	/** Load a BLP texture from MPQ and cache it */
 	UTexture2D* LoadUITexture(const FString& TexturePath);
@@ -385,6 +387,7 @@ private:
 
 	/** Handle of the frame currently under the mouse cursor (-1 if none) */
 	int64 HoverFrameHandle = -1;
+	int64 FrameAboveNativeWindows = -1;
     int64 FocusedEditHandle=-1;
     uint32 EditFocusRevision=0;
     int64 HyperlinkHoverFrame=-1,HyperlinkPressedFrame=-1;

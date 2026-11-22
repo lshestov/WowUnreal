@@ -206,11 +206,62 @@ int BagPortrait(lua_State* L)
     if(Bag>=1 && Bag<=4) if(auto* Item=Equipped(C,Bag+19)) Path=Icon(Template(C,Item->Entry));
     Texture(L,1,Path); return 0;
 }
-int FreeSlots(lua_State* L)
+bool VisitFreeSlots(FWowLuaContext* Context, int32 Bag, TFunctionRef<void(int32)> Visit, uint32* Family = nullptr)
 {
-    auto* C=WowLuaApi::GetContext(L); const int32 Bag=luaL_checkinteger(L,1); int32 Free=0;
-    for(int32 I=1; I<=Slots(C,Bag); ++I) if(!BagItem(C,Bag,I)) ++Free;
-    lua_pushinteger(L,Free); lua_pushinteger(L,0); return 2;
+    const auto* Entities = Context ? Context->EntityManager : nullptr;
+    const auto* Player = Entities ? Entities->GetLocalPlayer() : nullptr;
+    const bool bBankOpen = Context && Context->ConnectionManager && Context->ConnectionManager->PacketHandler.CurrentBankerGuid;
+    if (Player && (Bag == 0 || (Bag == -1 && bBankOpen)))
+    {
+        for (int32 Slot = 0; Slot < Slots(Context, Bag); ++Slot)
+            if (!(Bag == 0 ? Player->GetBackpackItemGuid(Slot) : Player->GetBankItemGuid(Slot)))
+                Visit(Slot + 1);
+        if (Family) *Family = 0;
+        return true;
+    }
+    if (Player && Bag >= 1 && (Bag <= 4 || (bBankOpen && Bag <= 11)))
+    {
+        const uint64 BagGuid = Bag <= 4 ? Player->GetBagGuid(Bag) : Player->GetBankBagGuid(Bag - 5);
+        if (const auto* Container = Entities->FindContainer(BagGuid))
+        {
+            const int32 Count = FMath::Clamp(Container->GetNumSlots(), 0, 36);
+            for (int32 Slot = 0; Slot < Count; ++Slot)
+                if (!Container->GetItemGuidAtSlot(Slot))
+                    Visit(Slot + 1);
+            if (Family)
+            {
+                const auto* Info = Template(Context, Container->Entry);
+                *Family = Info ? Info->BagFamily : 0;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+int CountFreeSlots(lua_State* L)
+{
+    const int32 Bag = luaL_checkinteger(L, 1);
+    int32 Count = 0;
+    uint32 Family = 0;
+    const bool bValidBag = VisitFreeSlots(WowLuaApi::GetContext(L), Bag, [&](int32) { ++Count; }, &Family);
+    lua_pushinteger(L, Count);
+    if (!bValidBag) return 1;
+    lua_pushinteger(L, Family);
+    return 2;
+}
+int ListFreeSlots(lua_State* L)
+{
+    const int32 Bag = luaL_checkinteger(L, 1);
+    if (lua_istable(L, 2)) lua_pushvalue(L, 2);
+    else lua_newtable(L);
+
+    int32 Index = 1;
+    if (!VisitFreeSlots(WowLuaApi::GetContext(L), Bag, [&](int32 Slot) {
+        lua_pushinteger(L, Index++);
+        lua_pushinteger(L, Slot);
+        lua_settable(L, -3);
+    })) return 0;
+    return 1;
 }
 bool Position(FWowLuaContext* C,int32 Bag,int32 Slot,uint8& WireBag,uint8& WireSlot)
 {
@@ -659,7 +710,9 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
     RegisterItem(L,"IsEquippedItem",[](lua_State* S)->int {auto* C=GetContext(S); const uint32 Id=ItemId(S,1); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; bool Found=false; if(P) for(uint8 I=0;I<19;++I) if(const auto* Item=C->EntityManager->FindItem(P->GetEquipmentItemGuid(I))) Found|=Item->Entry==Id; lua_pushboolean(S,Found); return 1;});
     RegisterItem(L,"GetItemInfo",Info); RegisterItem(L,"GetContainerItemInfo",BagInfo); RegisterItem(L,"GetContainerItemLink",BagLink);
     RegisterItem(L,"GetInventoryItemTexture",InventoryTexture); RegisterItem(L,"GetInventoryItemLink",InventoryLink);
-    RegisterItem(L,"GetContainerFreeSlots",FreeSlots); RegisterItem(L,"SetBagPortraitTexture",BagPortrait);
+    RegisterItem(L,"GetContainerNumFreeSlots",CountFreeSlots);
+    RegisterItem(L,"GetContainerFreeSlots",ListFreeSlots);
+    RegisterItem(L,"SetBagPortraitTexture",BagPortrait);
     RegisterItem(L,"GetInventoryItemCooldown",[](lua_State* S)->int { auto* C=GetContext(S); auto* Item=Equipped(C,luaL_checkinteger(S,2)); const auto* T=Item?Template(C,Item->Entry):nullptr; return PushSpellCooldown(S,T?T->UseSpellId:0); });
     RegisterItem(L,"GetActionTexture",[](lua_State* S)->int {
         auto* C=GetContext(S); const int32 Slot=luaL_checkinteger(S,1)-1;
