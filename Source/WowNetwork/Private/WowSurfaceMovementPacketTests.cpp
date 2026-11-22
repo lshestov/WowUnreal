@@ -84,6 +84,25 @@ bool FWowSurfaceMovementPacketTest::RunTest(const FString&)
     for (const uint16 Opcode : {0x030A, 0x0306, 0x0308}) Handler.HandlePacket(Opcode, RemoteSpline);
     TestEqual(TEXT("Remote spline effects clear independently"), Remote.Movement.MoveFlags, 0u);
     TestTrue(TEXT("Spline effect toggles preserve the server route"), Remote.Movement.bHasActiveSpline);
+    Handler.HandlePacket(0x030B, RemoteSpline);
+    Handler.HandlePacket(0x030E, RemoteSpline);
+    Handler.HandlePacket(0x030C, {5, 0x35, 0x12, 0});
+    TestEqual(TEXT("Swim and walk coexist; a trailing byte invalidates the order"), Remote.Movement.MoveFlags, 0x00200100u);
+    Handler.HandlePacket(0x030C, RemoteSpline);
+    Handler.HandlePacket(0x030D, RemoteSpline);
+    TestEqual(TEXT("Leaving water and switching to run clears both independent flags"), Remote.Movement.MoveFlags, 0u);
+    TestTrue(TEXT("Changing creature locomotion keeps its active route"), Remote.Movement.bHasActiveSpline);
+    Remote.Movement.MoveFlags = 0x00200011u;
+    Handler.HandlePacket(0x031A, RemoteSpline);
+    TestTrue(TEXT("Rooting the creature stops its route while preserving swim and turning"),
+        !Remote.Movement.bHasActiveSpline && Remote.Movement.MoveFlags == 0x00200810u);
+    Handler.HandlePacket(0x0304, RemoteSpline);
+    TestEqual(TEXT("Spline unroot clears just the root flag"), Remote.Movement.MoveFlags, 0x00200010u);
+    Remote.Movement.MoveFlags |= WowMovementFlags::FALLING;
+    Handler.HandlePacket(0x04D3, RemoteSpline);
+    TestEqual(TEXT("Disabling gravity stops free fall and preserves swim mode"), Remote.Movement.MoveFlags, 0x00200410u);
+    Handler.HandlePacket(0x04D4, RemoteSpline);
+    TestEqual(TEXT("Enabling gravity restores terrain grounding for this mover"), Remote.Movement.MoveFlags, 0x00200010u);
 
     FWowMovementInfo ObserverMove;
     ObserverMove.Position.Z = 14.5;

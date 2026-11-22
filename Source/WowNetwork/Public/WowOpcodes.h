@@ -16,6 +16,10 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_ATTACKSWING            = 0x0141;
     inline constexpr uint16 CMSG_ATTACKSTOP             = 0x0142;
     inline constexpr uint16 SMSG_ATTACKSTART            = 0x0143;
+    inline constexpr uint16 SMSG_ATTACKSWING_NOTINRANGE = 0x0145;
+    inline constexpr uint16 SMSG_ATTACKSWING_BADFACING  = 0x0146;
+    inline constexpr uint16 SMSG_ATTACKSWING_DEADTARGET = 0x0148;
+    inline constexpr uint16 SMSG_ATTACKSWING_CANT_ATTACK = 0x0149;
     inline constexpr uint16 SMSG_ATTACKSTOP             = 0x0144;
     inline constexpr uint16 SMSG_CANCEL_AUTO_REPEAT     = 0x029C;
     inline constexpr uint16 CMSG_CANCEL_AUTO_REPEAT_SPELL = 0x026D;
@@ -100,12 +104,20 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_SPLINE_SET_WALK_SPEED   = 0x0301;
     inline constexpr uint16 SMSG_SPLINE_SET_SWIM_BACK_SPEED = 0x0302;
     inline constexpr uint16 SMSG_SPLINE_SET_TURN_RATE    = 0x0303;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_UNROOT      = 0x0304;
     inline constexpr uint16 SMSG_SPLINE_MOVE_FEATHER_FALL = 0x0305;
     inline constexpr uint16 SMSG_SPLINE_MOVE_NORMAL_FALL = 0x0306;
     inline constexpr uint16 SMSG_SPLINE_MOVE_SET_HOVER   = 0x0307;
     inline constexpr uint16 SMSG_SPLINE_MOVE_UNSET_HOVER = 0x0308;
     inline constexpr uint16 SMSG_SPLINE_MOVE_WATER_WALK  = 0x0309;
     inline constexpr uint16 SMSG_SPLINE_MOVE_LAND_WALK   = 0x030A;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_START_SWIM  = 0x030B;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_STOP_SWIM   = 0x030C;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_SET_RUN_MODE = 0x030D;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_SET_WALK_MODE = 0x030E;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_ROOT        = 0x031A;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_GRAVITY_DISABLE = 0x04D3;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_GRAVITY_ENABLE  = 0x04D4;
     inline constexpr uint16 SMSG_SPLINE_SET_FLIGHT_SPEED = 0x0385;
     inline constexpr uint16 SMSG_SPLINE_SET_FLIGHT_BACK_SPEED = 0x0386;
     inline constexpr uint16 SMSG_SPLINE_SET_PITCH_RATE   = 0x045E;
@@ -124,6 +136,9 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_SET_PROFICIENCY         = 0x0127;
     inline constexpr uint16 SMSG_SPELL_START             = 0x0131;
     inline constexpr uint16 SMSG_SPELL_GO                = 0x0132;
+    inline constexpr uint16 SMSG_CONVERT_RUNE            = 0x0486;
+    inline constexpr uint16 SMSG_RESYNC_RUNES            = 0x0487;
+    inline constexpr uint16 SMSG_ADD_RUNE_POWER          = 0x0488;
     inline constexpr uint16 SMSG_AUTH_CHALLENGE          = 0x01EC;
     inline constexpr uint16 SMSG_AUTH_RESPONSE           = 0x01EE;
     inline constexpr uint16 SMSG_COMPRESSED_UPDATE_OBJECT = 0x01F6;
@@ -142,6 +157,9 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_STANDSTATECHANGE        = 0x0101;
     inline constexpr uint16 SMSG_CANCEL_COMBAT           = 0x014E;
     inline constexpr uint16 SMSG_PLAY_OBJECT_SOUND       = 0x0278;
+    inline constexpr uint16 SMSG_PLAY_SPELL_VISUAL        = 0x01F3;
+    inline constexpr uint16 SMSG_PLAY_SPELL_IMPACT        = 0x01F7;
+    inline constexpr uint16 SMSG_PLAY_SOUND              = 0x02D2;
     inline constexpr uint16 CMSG_TRAINER_LIST            = 0x01B0;
     inline constexpr uint16 SMSG_TRAINER_LIST            = 0x01B1;
     inline constexpr uint16 CMSG_TRAINER_BUY_SPELL       = 0x01B2;
@@ -180,6 +198,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_PAUSE_MIRROR_TIMER      = 0x01DA;
     inline constexpr uint16 SMSG_STOP_MIRROR_TIMER       = 0x01DB;
     inline constexpr uint16 SMSG_BINDPOINTUPDATE         = 0x0155;
+    inline constexpr uint16 SMSG_PLAYERBOUND             = 0x0158;
     inline constexpr uint16 CMSG_BINDER_ACTIVATE         = 0x01B5;
     inline constexpr uint16 SMSG_BINDER_CONFIRM          = 0x02EB;
     inline constexpr uint16 SMSG_PLAYED_TIME             = 0x01CD;
@@ -213,6 +232,7 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_LOOT_MONEY              = 0x015E;
     inline constexpr uint16 CMSG_LOOT_RELEASE            = 0x015F;
     inline constexpr uint16 SMSG_LOOT_RESPONSE           = 0x0160;
+    inline constexpr uint16 SMSG_LOOT_LIST               = 0x03F9;
     inline constexpr uint16 SMSG_LOOT_RELEASE_RESPONSE   = 0x0161;
     inline constexpr uint16 SMSG_LOOT_REMOVED            = 0x0162;
     inline constexpr uint16 SMSG_LOOT_CLEAR_MONEY        = 0x0165;

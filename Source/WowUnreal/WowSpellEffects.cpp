@@ -126,6 +126,24 @@ void AWowGameplayController::SpellImpact(const FWowSpellLaunch& Launch,uint64 Ta
     if(!Ground) SpawnSpellKit(Actor,V->TargetImpactKit,0,TEXT("target-impact"),Launch.SpellId,Launch.CasterGuid,Launch.Counter,false,FVector::ZeroVector,true);
 }
 
+void AWowGameplayController::OnDirectSpellVisual(uint64 Guid, uint32 KitId, bool bImpact)
+{
+    AActor* Actor = SpellActor(Guid);
+    const auto* Kit = FDbcStore::Get().SpellVisualKits().GetById(KitId);
+    if (!IsValid(Actor) || !Kit) return;
+
+    const TCHAR* Phase = bImpact ? TEXT("direct-impact") : TEXT("direct-visual");
+    const auto Components = SpawnSpellKit(Actor, KitId, 0, Phase, 0, Guid, 0, false, FVector::ZeroVector, bImpact);
+    bool bPlayedAnimation = false;
+    if (auto* Animation = SpellAnimation(Actor); Animation && Kit->AnimID >= 0)
+        bPlayedAnimation = Animation->PlayAnimationById(static_cast<EWowAnimId>(Kit->AnimID), false);
+    if (Kit->SoundID) ConnectionManager->PacketHandler.OnObjectSound.Broadcast(Kit->SoundID, Guid);
+
+    if (bPlayedAnimation || !Components.IsEmpty())
+        UE_LOG(LogTemp, Log, TEXT("Direct spell kit=%u phase=%s animation=%d played=%d components=%d"),
+            KitId, Phase, Kit->AnimID, bPlayedAnimation, Components.Num());
+}
+
 void AWowGameplayController::TransferSpellImpacts(AActor* Previous,AActor* Replacement)
 {
     for (auto& Impact : SpellImpactEffects)
@@ -172,11 +190,15 @@ void AWowGameplayController::SpawnSpellMissile(const FWowSpellLaunch& Launch)
         const FVector End=Ground?GroundPosition:SpellAttachment(TargetActor,FSpellVisualDbcEntry::EffectAttachment(V->MissileDestinationAttachment,(V->Flags&0x200)!=0),ImpactOffset);
         const auto* TE=Entities.Find(Target);
         const float Distance=CE && (TE || Ground)?FVector::Distance(CE->Movement.Position,Ground?FWowCoordinate::UEToWow(End):TE->Movement.Position):FVector::Distance(Start,End)/FWowCoordinate::SCALE;
-        const uint32 FlightMs=Target==Launch.CasterGuid && !Ground?0:Ground?(S->Speed>0?uint32(FMath::Clamp(FMath::FloorToDouble(Distance/S->Speed*1000.),0.,60000.)):0):AWowSpellMissile::TravelMilliseconds(Distance,Reach,S->Speed);
+        uint32 FlightMs=0;
+        if (Launch.TrajectoryDelayMs.IsSet()) FlightMs=Launch.TrajectoryDelayMs.GetValue();
+        else if (Ground && S->Speed>0) FlightMs=uint32(FMath::Clamp(FMath::FloorToDouble(Distance/S->Speed*1000.),0.,60000.));
+        else if (!Ground && Target!=Launch.CasterGuid) FlightMs=AWowSpellMissile::TravelMilliseconds(Distance,Reach,S->Speed);
         const float Elapsed=Launch.ReceivedAt>0?FMath::Max(0.f,float(FPlatformTime::Seconds()-Launch.ReceivedAt)):0;
         if(!FlightMs) {SpellImpact(Launch,Target,Hit,End,Ground); return;}
         auto* Missile=GetWorld()->SpawnActor<AWowSpellMissile>(); if(!Missile) return;
-        Missile->Initialize(Start,End,FlightMs/1000.f,Elapsed);
+        Missile->Initialize(Start,End,FlightMs/1000.f,Elapsed,
+            Launch.TrajectoryDelayMs.IsSet() ? TOptional<float>(Launch.TrajectoryElevation) : TOptional<float>());
         Missile->BindTarget(Launch.SpellId,Launch.CasterGuid,Target,TargetActor,TargetActor?End-TargetActor->GetActorLocation():FVector::ZeroVector);
         if(V->HasMissile && V->MissileModel>0) if(auto* E=SpawnSpellModel(Missile,V->MissileModel,19,FlightMs/1000.f))
         {E->ComponentTags.Add(*FString::Printf(TEXT("spell:%u"),Launch.SpellId)); E->ComponentTags.Add(TEXT("phase:missile"));}

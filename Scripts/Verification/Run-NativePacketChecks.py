@@ -32,6 +32,10 @@ COLLISION_HEIGHT = re.compile(r'LogWowPlayerChar: Server collision height (\d+\.
                               r'capsule height cm (\d+\.\d+) center delta cm (-?\d+\.\d+)\s*$')
 COMPOUND_CHILD = re.compile(r'LogWowPacketAuditMovement: movement direction=rx opcode=0x051E child=(0x[0-9A-F]{4})\s*$')
 WORLD_STATE_AUDIT = re.compile(r'LogWowPacketAuditWorldState: ([a-z-]+) (.+)$')
+SPLINE_FLAG = re.compile(r'LogWowMovement: spline-(swim|gravity) guid=([0-9A-F]{16}) enabled=([01]) flags=([0-9A-F]{8})\s*$')
+CREATE_SPLINE = re.compile(r'LogWowObjectUpdate: create-spline entry=(\d+) elapsed=(\d+) duration=(\d+) mode=(linear|catmull-rom) points=(\d+)\s*$')
+LOOT_ASSIGNMENTS = re.compile(r'LogWowLootAssignments: loot-owners unit=([0-9A-F]{16}) master=([0-9A-F]{16}) looter=([0-9A-F]{16})\s*$')
+DIRECT_SPELL_KIT = re.compile(r'LogTemp: Direct spell kit=(\d+) phase=([a-z-]+) animation=(-?\d+) played=([01]) components=(\d+)\s*$')
 MOTION_IDS = {0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xBB, 0xC9, 0xEE, 0x343, 0x344, 0x345, 0x346, 0x359, 0x35A}
 SOCIAL_IDS = {0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E}
 STATE_QUERIES = (
@@ -191,9 +195,11 @@ def check_world_session_fields(log_file, timeline):
 
 
 def check_world_state(log_file, own_guid, expected):
-    fields = {'cacheVersions': [], 'learnedDanceMasks': [], 'dismountDisplays': [], 'creatureReactions': [], 'addonReplies': []}
+    fields = {'cacheVersions': [], 'learnedDanceMasks': [], 'dismountDisplays': [], 'creatureReactions': [], 'addonReplies': [], 'directSoundKits': []}
     with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
         for line in stream:
+            if sound := re.search(r'LogWowAudio: server-direct-sound kit=(\d+)\s*$', line):
+                fields['directSoundKits'].append(int(sound[1]))
             event = WORLD_STATE_AUDIT.search(line)
             if not event:
                 continue
@@ -212,6 +218,8 @@ def check_world_state(log_file, own_guid, expected):
     checks = {}
     if 'addonReplies' in expected:
         checks['decodedRealmAddonPolicy'] = fields['addonReplies'] == expected['addonReplies']
+    if 'directSoundKits' in expected:
+        checks['directServerSoundsPlayed'] = fields['directSoundKits'] == expected['directSoundKits']
     if 'cacheVersion' in expected:
         checks['decodedRealmCacheVersion'] = expected['cacheVersion'] in fields['cacheVersions']
     if 'learnedDanceMask' in expected:
@@ -221,6 +229,58 @@ def check_world_state(log_file, own_guid, expected):
     if 'creatureReaction' in expected:
         checks['decodedCreatureReaction'] = expected['creatureReaction'] in fields['creatureReactions']
     return fields, checks
+
+
+def check_spline_flag(log_file, mode, bit, enabled_sets_flag):
+    rows, actors = [], {}
+    started = set()
+    saw_transition = False
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if (match := SPLINE_FLAG.search(line)) and match[1] == mode:
+                actor = actors.setdefault(match[2], len(actors) + 1)
+                enabled = match[3] == '1'
+                rows.append({'actor': actor, 'enabled': enabled, 'flags': f'0x{match[4]}'})
+                if enabled == enabled_sets_flag:
+                    started.add(actor)
+                elif actor in started:
+                    saw_transition = True
+    correct_flags = all(bool(int(row['flags'], 16) & bit) == (row['enabled'] == enabled_sets_flag) for row in rows)
+    return rows, saw_transition, bool(rows) and correct_flags
+
+
+def check_create_spline(log_file, entry):
+    rows = []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if (match := CREATE_SPLINE.search(line)) and int(match[1]) == entry:
+                rows.append({'entry': entry, 'elapsedMs': int(match[2]), 'durationMs': int(match[3]),
+                             'mode': match[4], 'points': int(match[5])})
+    return rows, {'decodedCreatureCreateSplineInProgress': any(0 < row['elapsedMs'] < row['durationMs'] and row['points'] for row in rows)}
+
+
+def check_loot_assignments(log_file, fixture):
+    actors, rows = {}, []
+    names = {0: 'none', fixture['guid']: 'primary', fixture['secondary']['guid']: 'peer'}
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if match := LOOT_ASSIGNMENTS.search(line):
+                unit = actors.setdefault(match[1], len(actors) + 1)
+                rows.append({'corpse': unit, 'master': names.get(int(match[2], 16), 'other'),
+                             'looter': names.get(int(match[3], 16), 'other')})
+    solo = {row['corpse'] for row in rows if row['master'] == row['looter'] == 'none'}
+    assigned = {row['corpse'] for row in rows if row['looter'] in ('primary', 'peer')}
+    return rows, {'soloLootHasNoAssignment': bool(solo), 'anotherCorpseHasOwnedPartyLooter': bool(assigned - solo)}
+
+
+def check_direct_spell_kits(log_file, expected):
+    rows = []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if match := DIRECT_SPELL_KIT.search(line):
+                rows.append({'kit': int(match[1]), 'phase': match[2], 'animation': int(match[3]),
+                             'played': match[4] == '1', 'components': int(match[5])})
+    return rows, {'playedOriginalTrainingVisualKits': all(kit in rows for kit in expected)}
 
 
 def check_movement_orders(log_file, own_guid, family):
@@ -483,10 +543,30 @@ def main():
         else:
             checks = {}
         checks.update(frame_checks(timeline, expectations))
-        if expected := scenario.get('qaVerifyWorldState'):
+        if expected := scenario.get('qaRelogVerifyWorldState' if sessions and 'qaRelogVerifyWorldState' in scenario else 'qaVerifyWorldState'):
             fields, field_checks = check_world_state(log_file, fixture['guid'], expected)
             checks.update(field_checks)
             peer.write_json(run / 'world-state-fields.json', fields)
+        if scenario.get('qaVerifySplineSwim'):
+            fields, transitioned, flags_valid = check_spline_flag(log_file, 'swim', 0x00200000, True)
+            checks.update(decodedSplineSwimStartAndStop=transitioned, splineSwimFlagMatchesState=flags_valid)
+            peer.write_json(run / 'spline-swim-fields.json', fields)
+        if scenario.get('qaVerifySplineGravity'):
+            fields, transitioned, flags_valid = check_spline_flag(log_file, 'gravity', 0x00000400, False)
+            checks.update(decodedSplineGravityDisabledAndRestored=transitioned, splineGravityFlagMatchesState=flags_valid)
+            peer.write_json(run / 'spline-gravity-fields.json', fields)
+        if entry := scenario.get('qaVerifyCreateSplineEntry'):
+            fields, field_checks = check_create_spline(log_file, entry)
+            checks.update(field_checks)
+            peer.write_json(run / 'create-spline-fields.json', fields)
+        if scenario.get('qaVerifyLootAssignments'):
+            fields, field_checks = check_loot_assignments(log_file, fixture)
+            checks.update(field_checks)
+            peer.write_json(run / 'loot-assignments-fields.json', fields)
+        if kits := scenario.get('qaVerifyDirectSpellKits'):
+            fields, field_checks = check_direct_spell_kits(log_file, kits)
+            checks.update(field_checks)
+            peer.write_json(run / 'direct-spell-kits-fields.json', fields)
         if scenario.get('qaVerifyAccountDataTimes'):
             fields, field_checks = check_world_session_fields(log_file, timeline)
             checks.update(field_checks)
@@ -512,7 +592,7 @@ def main():
         if report:
             inspections = report.get('ui', {})
             measured = {step['label']: inspections[step['label']] for step in scenario['steps']
-                        if step['op'] in ('inspect_vertical_motion', 'inspect_waterline', 'peer_wait_for_primary_run_speed')
+                        if step['op'] in ('inspect_vertical_motion', 'inspect_waterline', 'peer_wait_for_primary_run_speed', 'observe_create_spline')
                         and step['label'] in inspections}
             if measured:
                 summary['movementMeasurements'] = measured

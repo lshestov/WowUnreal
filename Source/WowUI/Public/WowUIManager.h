@@ -85,6 +85,8 @@ private:
     void OnMirrorTimer(EWowMirrorTimerEvent Event, uint32 Slot);
     void OnMailLockItems(int32 Index,uint64 Guid);
     void OnInventoryFailure(const struct FWowInventoryFailure& Failure);
+    void OnRunePowerChanged(int32 Slot, bool Ready);
+    void OnRuneTypeChanged(int32 Slot);
 	UPROPERTY() TObjectPtr<UCanvasPanel> RootCanvas;
 	UPROPERTY() TObjectPtr<UCanvasPanel> RaisedFrameCanvas;
 	UPROPERTY() TObjectPtr<UCanvasPanel> CursorCanvas;
@@ -108,6 +110,7 @@ private:
     bool bWorldEntryPending = false;
     double NextItemComparisonUpdate=0;
     uint32 WorldMouseoverType=0;
+    uint32 WorldLootAssignmentRevision=0;
 
 	// UI Windows
 	TSharedPtr<SWowBagWindow> BagWindow;

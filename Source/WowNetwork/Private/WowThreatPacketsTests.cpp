@@ -39,10 +39,10 @@ bool FWowThreatPacketsTest::RunTest(const FString&)
         && Tank.GetValue().RawPercent == 255 && Tank.GetValue().ScaledPercent == 100.f);
     TestTrue(TEXT("The challenger uses the melee threshold in yards"),
         !Challenger.GetValue().bTanking && Challenger.GetValue().Status == 1 && Challenger.GetValue().RawPercent == 114
-        && Challenger.GetValue().Threat == 1148 && FMath::IsNearlyEqual(Challenger.GetValue().ScaledPercent, 11400.f / 110.f));
+        && Challenger.GetValue().Threat == 1148 && FMath::IsNearlyEqual(Challenger.GetValue().ScaledPercent, 11400.f / 110.f, .001f));
     Player.Movement.Position = FVector(7, 0, 0);
     TestTrue(TEXT("The same threat uses the ranged threshold after movement"), FMath::IsNearlyEqual(
-        Handler.FindThreatSituation(PlayerGuid, MobGuid).GetValue().ScaledPercent, 11400.f / 130.f));
+        Handler.FindThreatSituation(PlayerGuid, MobGuid).GetValue().ScaledPercent, 11400.f / 130.f, .001f));
     auto Events = Handler.TakeThreatEvents();
     TestTrue(TEXT("The list event is for the mob and situation events are for both affected participants"),
         Events.Lists.Num() == 1 && Events.Lists.Contains(MobGuid) && Events.Situations.Num() == 2

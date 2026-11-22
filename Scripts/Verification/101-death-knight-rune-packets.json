@@ -1,0 +1,28 @@
+{
+  "description": "Cast real Icy Touch as a Death Knight and verify the cooldown and power-change events of the spent Frost rune.",
+  "qaClass": 6,
+  "qaLevel": 55,
+  "qaGm": false,
+  "qaSpawnEntry": 1202,
+  "qaSpawnGuid": 8670,
+  "qaSpawnOffset": 8,
+  "qaSpells": [45477],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"castIcyTouch","direction":"tx","opcode":"012E","minBytes":10},
+    {"name":"serverSpellGo","direction":"rx","opcode":"0132","minBytes":24}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='DEATHKNIGHT' and IsSpellKnown(45477)); QAReadyRunes=function() local n=0; for i=1,6 do n=n+GetRuneCount(i) end return n end; for slot,expected in ipairs({1,1,2,2,3,3}) do local _,_,ready=GetRuneCooldown(slot); assert(GetRuneType(slot)==expected and ready==true) end; assert(QAReadyRunes()==6); QAConsumed={}; QARegained={}; local watch=CreateFrame('Frame'); watch:RegisterEvent('RUNE_POWER_UPDATE'); watch:SetScript('OnEvent',function(_,_,slot,ready) if ready then QARegained[slot]=(QARegained[slot] or 0)+1 else QAConsumed[slot]=(QAConsumed[slot] or 0)+1 end end)"},
+    {"op":"select_entry","entry":1202,"timeout":22},
+    {"op":"approach","range":8,"timeout":18},
+    {"op":"lua","code":"assert(UnitCanAttack('player','target')); CastSpellByID(45477)"},
+    {"op":"lua_wait","condition":"(function() if QAReadyRunes()~=5 then return false end; for i=5,6 do if GetRuneCount(i)==0 and QAConsumed[i] then local start,duration,ready=GetRuneCooldown(i); if start>0 and duration>=8 and duration<=12 and ready==false then QASpentRune=i; return true end end end return false end)()","timeout":8},
+    {"op":"capture","name":"01-frost-rune-cooling-down"},
+    {"op":"lua_wait","condition":"QASpentRune and QAReadyRunes()==6 and QARegained[QASpentRune] and select(3,GetRuneCooldown(QASpentRune))==true","timeout":16},
+    {"op":"capture","name":"02-frost-rune-ready"}
+  ]
+}

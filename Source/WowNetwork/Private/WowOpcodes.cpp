@@ -11,6 +11,8 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_CLIENTCACHE_VERSION: return TEXT("SMSG_CLIENTCACHE_VERSION");
     case SMSG_LEARNED_DANCE_MOVES: return TEXT("SMSG_LEARNED_DANCE_MOVES");
     case SMSG_AI_REACTION: return TEXT("SMSG_AI_REACTION");
+    case SMSG_PLAY_SPELL_VISUAL: return TEXT("SMSG_PLAY_SPELL_VISUAL");
+    case SMSG_PLAY_SPELL_IMPACT: return TEXT("SMSG_PLAY_SPELL_IMPACT");
     case SMSG_HIGHEST_THREAT_UPDATE: return TEXT("SMSG_HIGHEST_THREAT_UPDATE");
     case SMSG_THREAT_UPDATE: return TEXT("SMSG_THREAT_UPDATE");
     case SMSG_THREAT_REMOVE: return TEXT("SMSG_THREAT_REMOVE");
@@ -120,6 +122,8 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case CMSG_GET_MAIL_LIST:            return TEXT("CMSG_GET_MAIL_LIST");
     case CMSG_BANKER_ACTIVATE:          return TEXT("CMSG_BANKER_ACTIVATE");
     case CMSG_BINDER_ACTIVATE:          return TEXT("CMSG_BINDER_ACTIVATE");
+    case SMSG_PLAYERBOUND:             return TEXT("SMSG_PLAYERBOUND");
+    case SMSG_PLAY_SOUND:              return TEXT("SMSG_PLAY_SOUND");
     case CMSG_INITIATE_TRADE:           return TEXT("CMSG_INITIATE_TRADE");
     case CMSG_BEGIN_TRADE:              return TEXT("CMSG_BEGIN_TRADE");
     case CMSG_ACCEPT_TRADE:             return TEXT("CMSG_ACCEPT_TRADE");

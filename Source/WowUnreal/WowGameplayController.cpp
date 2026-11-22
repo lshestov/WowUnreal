@@ -384,6 +384,8 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnSpellStart);
 	ConnectionManager->PacketHandler.OnSpellLaunch.AddUObject(
 		this, &AWowGameplayController::OnSpellGo);
+    ConnectionManager->PacketHandler.OnDirectSpellVisual.AddUObject(
+        this, &AWowGameplayController::OnDirectSpellVisual);
 	ConnectionManager->PacketHandler.OnSpellFailure.AddUObject(
 		this, &AWowGameplayController::OnSpellFailure);
 	ConnectionManager->PacketHandler.OnAttackerStateUpdate.AddUObject(
@@ -406,6 +408,22 @@ void AWowGameplayController::BindEntityEvents()
         [PlayUnitSound](uint32 Sound, uint64 Guid) { PlayUnitSound(Sound, Guid, false); });
     ConnectionManager->PacketHandler.OnCreatureReactionSound.AddWeakLambda(this,
         [PlayUnitSound](uint32 Sound, uint64 Guid) { PlayUnitSound(Sound, Guid, true); });
+    ConnectionManager->PacketHandler.OnDirectSound.AddWeakLambda(this, [this](uint32 Kit)
+    {
+        if (auto* Audio = Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(this, AWowAudioManager::StaticClass())))
+            Audio->PlaySoundEffect(Kit, {}, 0, true);
+    });
+	ConnectionManager->PacketHandler.OnPlayerBound.AddWeakLambda(this, [this](uint64, uint32 AreaId)
+    {
+        if (!UIManager || !UIManager->GetEventSystem()) return;
+        const auto* Area = FDbcStore::Get().AreaTable().GetById(AreaId);
+        if (!Area || Area->Name.IsEmpty()) return;
+        FString Text = UIManager->GetEventSystem()->ResolveText(TEXT("ERR_DEATHBIND_SUCCESS_S"));
+        if (Text.IsEmpty() || Text == TEXT("ERR_DEATHBIND_SUCCESS_S")) Text = TEXT("%s is now your home.");
+        Text.ReplaceInline(TEXT("%1$s"), *Area->Name);
+        Text.ReplaceInline(TEXT("%s"), *Area->Name);
+        OnChatMessage(0, 0, 0, FString(), Text, FString(), 0);
+    });
 	ConnectionManager->PacketHandler.OnChatMessage.AddUObject(
 		this, &AWowGameplayController::OnChatMessage);
     ConnectionManager->PacketHandler.OnChatComplaintAcknowledged.AddWeakLambda(this, [this]()
@@ -1482,6 +1500,8 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 			MoveFlags |= WowMovement->GetSurfaceEffects();
 	}
 
+    const auto* NetworkPlayer=ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
+    if (NetworkPlayer) MoveFlags |= NetworkPlayer->Movement.MoveFlags & (0x00000200u | 0x04000000u);
 	const bool bSwimming = (MoveFlags & WowMovementFlags::SWIMMING) != 0;
 	constexpr uint32 StandOnMove = WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING
 		| WowMovementFlags::SWIMMING | WowMovementFlags::FLYING;
@@ -1503,8 +1523,27 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 		MovementJumpZSpeed=FMath::Max(0.f,float(Movement->Velocity.Z/100));
 	}
 	FWowMovementInfo Info;
+    if (NetworkPlayer)
+    {
+        const auto& Previous=NetworkPlayer->Movement;
+        Info.MoveFlags2=Previous.MoveFlags2;
+        Info.SplineElevation=Previous.SplineElevation;
+        if (MoveFlags & 0x200u)
+        {
+            Info.TransportGuid=Previous.TransportGuid;
+            Info.TransportSeat=Previous.TransportSeat;
+            Info.TransportTime=Previous.TransportTime;
+            Info.TransportTime2=Previous.TransportTime2;
+            const auto* Transport=ConnectionManager->PacketHandler.EntityManager.Find(Previous.TransportGuid);
+            const float Yaw=Transport ? Transport->Movement.Orientation : Previous.Orientation-Previous.TransportOrientation;
+            const FVector Delta=WowPos - (Transport ? Transport->Movement.Position : Previous.Position);
+            Info.TransportOffset=Delta.RotateAngleAxis(-FMath::RadiansToDegrees(Yaw),FVector::UpVector);
+            if (!Transport) Info.TransportOffset+=Previous.TransportOffset;
+            Info.TransportOrientation=FMath::UnwindRadians(WowOrientation-Yaw);
+        }
+    }
 	Info.Position=WowPos; Info.Orientation=WowOrientation; Info.MoveFlags=MoveFlags;
-	Info.Pitch = SwimPitch;
+	Info.Pitch = (bSwimming || (MoveFlags & WowMovementFlags::FLYING) || !NetworkPlayer) ? SwimPitch : NetworkPlayer->Movement.Pitch;
 	if (!bSwimming && (Falling || WasFalling))
 	{
 		Info.FallTime=uint32(FMath::Max(0.0,Now-MovementFallStarted)*1000);
@@ -2428,7 +2467,9 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
         if (WasOnSpline)
         {
             const FWowEntity* FacingTarget = EntityManager.Find(Entity.Movement.SplineFacingTarget);
-            Entity.Movement.AdvanceSpline(DeltaTime, FacingTarget ? &FacingTarget->Movement.Position : nullptr);
+            const FWowEntity* Transport = EntityManager.Find(Entity.Movement.TransportGuid);
+            Entity.Movement.AdvanceSpline(DeltaTime, FacingTarget ? &FacingTarget->Movement.Position : nullptr,
+                Transport ? &Transport->Movement : nullptr);
         }
 		// Update the visual actor position
 		TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Entity.Guid);
@@ -2592,7 +2633,9 @@ void AWowGameplayController::UpdateLocalSplineMovement(float DeltaTime)
 	FWowMovementInfo& Movement = LocalPlayerEntity->Movement;
 	const auto& Entities = ConnectionManager->PacketHandler.EntityManager;
 	const auto* FacingTarget = Entities.Find(Movement.SplineFacingTarget);
-	Movement.AdvanceSpline(DeltaTime, FacingTarget ? &FacingTarget->Movement.Position : nullptr);
+	const auto* Transport = Entities.Find(Movement.TransportGuid);
+	Movement.AdvanceSpline(DeltaTime, FacingTarget ? &FacingTarget->Movement.Position : nullptr,
+		Transport ? &Transport->Movement : nullptr);
 	ApplyLocalSplinePose(*LocalCharacter, Movement);
 	if (!Movement.bHasActiveSpline) LocalCharacter->SetServerSplineMovement(false);
 }

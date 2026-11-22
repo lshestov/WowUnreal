@@ -4,7 +4,7 @@
   "qaLevel": 80,
   "qaGm": true,
   "qaVerifyMovementOrders": "collision",
-  "qaVerifyWorldState": {"cacheVersion":0,"learnedDanceMask":"0000000000000000","localDismount":true},
+  "qaVerifyWorldState": {"cacheVersion":17,"learnedDanceMask":"0000000000000000","localDismount":true},
   "qaPacketFrames": [
     {"name":"realmCacheVersion","direction":"rx","opcode":"04AB","minBytes":4,"maxBytes":4},
     {"name":"learnedDanceMask","direction":"rx","opcode":"0455","minBytes":8,"maxBytes":8},

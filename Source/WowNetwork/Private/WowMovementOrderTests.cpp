@@ -197,6 +197,19 @@ bool FWowObserverMovementRates::RunTest(const FString&)
         Handler.HandlePacket(Packet.Opcode, Body);
     }
     TestEqual(TEXT("Only complete observer updates publish"), Updates, int32(UE_ARRAY_COUNT(Cases)));
+    Movement.MoveFlags=0x04000200u;
+    Movement.MoveFlags2=WowMovementFlag2::InterpolatedMovement;
+    Movement.TransportGuid=0xA004;
+    Movement.TransportTime=0x12345678;
+    Movement.TransportTime2=0x87654321;
+    Movement.TransportSeat=-1;
+    Movement.SplineElevation=2.25f;
+    const auto Passenger=UWowConnectionManager::BuildMovementPacket(RemoteGuid, Movement, 6789);
+    Handler.HandlePacket(WowOpcode::MSG_MOVE_HEARTBEAT, Passenger);
+    TestTrue(TEXT("Transport seat, both clocks and elevation round-trip in the ordinary movement path"),
+        Unit.Movement.TransportTime==0x12345678 && Unit.Movement.TransportTime2==0x87654321
+        && Unit.Movement.TransportSeat==-1 && Unit.Movement.SplineElevation==2.25f &&
+        UWowConnectionManager::BuildMovementPacket(RemoteGuid, Unit.Movement, 6789)==Passenger);
     return true;
 }
 

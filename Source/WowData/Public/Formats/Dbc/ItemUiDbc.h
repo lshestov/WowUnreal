@@ -31,6 +31,15 @@ public:
     const FString* SubclassMaskName(uint32 Class, uint32 Mask) const { return SubclassMaskNames.Find((uint64(Class)<<32)|Mask); }
     struct FItemLimit { FString Name; uint32 Quantity; };
     const FItemLimit* ItemLimit(uint32 Id) const { return ItemLimits.Find(Id); }
+    struct FItemSet
+    {
+        struct FBonus { uint32 Spell = 0, Threshold = 0; };
+        FString Name;
+        TArray<uint32> Items;
+        TArray<FBonus> Bonuses;
+        uint32 Skill = 0, SkillRank = 0;
+    };
+    const FItemSet* ItemSet(uint32 Id) const { return ItemSets.Find(Id); }
     const FString* ClassName(uint32 Class) const { return Classes.Find(Class); }
     const FString* SubclassName(uint32 Class,uint32 Subclass) const { return Subclasses.Find((uint64(Class)<<32)|Subclass); }
     uint32 FactionForTemplate(uint32 Id) const { return FactionTemplates.FindRef(Id); }
@@ -49,6 +58,7 @@ private:
     TMap<uint32,FString> BagFamilyNames;
     TMap<uint64,FString> SubclassMaskNames;
     TMap<uint32,FItemLimit> ItemLimits;
+    TMap<uint32,FItemSet> ItemSets;
     TMap<uint32,FItemModel> ItemModels;
     TMap<uint32,uint8> WeaponSubclasses;
     TMap<uint32,FWeaponSequences> WeaponSequences;

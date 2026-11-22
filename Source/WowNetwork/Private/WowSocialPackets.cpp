@@ -47,11 +47,11 @@ void FWowPacketHandler::RefreshContacts(uint32 Mask)
     };
     if (Mask & FriendMask) { Resolve(FriendsList); ++FriendRevision; }
     if (Mask & IgnoreMask) { Resolve(IgnoreList); ++IgnoreRevision; }
-    for (uint64 Guid : Missing) RequestContactName(Guid);
+    for (uint64 Guid : Missing) RequestPlayerName(Guid);
     if (Mask & FriendMask) OnFriendListUpdated.Broadcast();
 }
 
-void FWowPacketHandler::RequestContactName(uint64 Guid)
+void FWowPacketHandler::RequestPlayerName(uint64 Guid)
 {
     if (!Guid || PlayerNameCache.Contains(Guid) || PendingContactNames.Contains(Guid) || !OnSendPacket.IsBound()) return;
     PendingContactNames.Add(Guid);
@@ -171,7 +171,7 @@ void FWowPacketHandler::HandleFriendStatus(FPacketReader& R)
         if (Named && !Contact.Guid) return;
         if (ContactNotices.Num() >= 256) ContactNotices.RemoveAt(0);
         ContactNotices.Add({Result, Named ? Contact.Guid : 0});
-        if (Named) RequestContactName(Contact.Guid);
+        if (Named) RequestPlayerName(Contact.Guid);
     }
     if (!Contact.Guid) return;
 

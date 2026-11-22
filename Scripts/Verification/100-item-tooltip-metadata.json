@@ -1,0 +1,31 @@
+{
+  "description": "Read the server's fire resistance and equip spell on Onyxia Scale Cloak, then compare the socket and set details of Warbringer Chestguard before and after equipping two pieces.",
+  "qaClass": 1,
+  "qaLevel": 70,
+  "qaSpells": [750],
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"requestItemTemplates","direction":"tx","opcode":"0056","minBytes":4,"maxBytes":4,"minCount":3},
+    {"name":"receivedFullItemTemplates","direction":"rx","opcode":"0058","minBytes":418,"minCount":3},
+    {"name":"equippedTwoSetPieces","direction":"tx","opcode":"010F","minBytes":9,"maxBytes":9,"minCount":2,"maxCount":2}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==70); SendChatMessage('.additem 15138','SAY'); SendChatMessage('.additem 29012','SAY'); SendChatMessage('.additem 29011','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(15138)==1 and GetItemCount(29012)==1 and GetItemCount(29011)==1 and GetItemInfo(15138) and GetItemInfo(29012) and GetItemInfo(29011)","timeout":15},
+    {"op":"lua","code":"QASlotOf=function(item) for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==item then return slot end end end; QATooltipCount=function(needle) local count=0; for i=1,GameTooltip:NumLines() do local row=_G['GameTooltipTextLeft'..i]; if row and row:GetText() and row:GetText():find(needle,1,true) then count=count+1 end end; return count end; QAShowBagTip=function(item) GameTooltip:SetOwner(UIParent,'ANCHOR_NONE'); GameTooltip:ClearAllPoints(); GameTooltip:SetPoint('CENTER',UIParent,'CENTER',0,30); GameTooltip:SetBagItem(0,assert(QASlotOf(item))); GameTooltip:Show() end; OpenBackpack(); QAShowBagTip(15138)"},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and QATooltipCount('43 Armor')==1 and QATooltipCount('+16 Fire Resistance')==1 and QATooltipCount('Equip: Protects the wearer from being fully engulfed by Shadow Flame.')==1","timeout":10},
+    {"op":"capture","name":"01-cloak-resistance-equip"},
+    {"op":"lua","code":"QAShowBagTip(29012)"},
+    {"op":"lua_wait","condition":"QATooltipCount('Warbringer Armor (0/5)')==1 and QATooltipCount('Yellow Socket')==2 and QATooltipCount('Red Socket')==1 and QATooltipCount('Socket Bonus: +4 Dodge Rating')==1 and QATooltipCount('(2) Set: You have a chance')==1 and QATooltipCount('(4) Set: Your Revenge ability')==1","timeout":10},
+    {"op":"capture","name":"02-chestguard-sockets-and-inactive-set"},
+    {"op":"lua","code":"GameTooltip:Hide(); EquipItemByName(29012,5); EquipItemByName(29011,1)"},
+    {"op":"lua_wait","condition":"GetInventoryItemID('player',5)==29012 and GetInventoryItemID('player',1)==29011","timeout":15},
+    {"op":"lua","code":"ToggleCharacter('PaperDollFrame'); GameTooltip:SetOwner(UIParent,'ANCHOR_NONE'); GameTooltip:ClearAllPoints(); GameTooltip:SetPoint('CENTER',UIParent,'CENTER',0,30); GameTooltip:SetInventoryItem('player',5); GameTooltip:Show()"},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and QATooltipCount('Warbringer Armor (2/5)')==1 and QATooltipCount('Warbringer Greathelm')==1 and QATooltipCount('(2) Set: You have a chance')==0 and QATooltipCount('Set: You have a chance')==1 and QATooltipCount('(4) Set: Your Revenge ability')==1","timeout":10},
+    {"op":"capture","name":"03-chestguard-active-two-piece-bonus"}
+  ]
+}

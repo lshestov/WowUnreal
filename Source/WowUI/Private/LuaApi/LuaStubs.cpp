@@ -6091,10 +6091,24 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 5;
     });
     lua_register(L, "GetRuneCooldown", [](lua_State* L2) -> int {
-        lua_pushnumber(L2, 0); lua_pushnumber(L2, 0); lua_pushboolean(L2, true);
+        const int32 Slot = luaL_checkint(L2, 1) - 1;
+        if (Slot < 0 || Slot >= 8) return luaL_error(L2, "Invalid slot");
+        const auto* C = WowLuaApi::GetContext(L2);
+        if (!C || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer()) return 0;
+        const auto& Packets = C->ConnectionManager->PacketHandler;
+        const double Start = Slot < Packets.RuneCount ? Packets.Runes[Slot].Started : 0;
+        lua_pushnumber(L2, Start); lua_pushnumber(L2, Packets.GetRuneDuration(Slot)); lua_pushboolean(L2, Start == 0);
         return 3;
     });
-    lua_register(L, "GetRuneType", [](lua_State* L2) -> int { lua_pushnumber(L2, 1); return 1; });
+    lua_register(L, "GetRuneType", [](lua_State* L2) -> int {
+        const auto* C = WowLuaApi::GetContext(L2);
+        if (!C || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer()) return 0;
+        const auto& Packets = C->ConnectionManager->PacketHandler;
+        const int32 Slot = luaL_checkint(L2, 1) - 1;
+        if (Slot < 0 || Slot >= Packets.RuneCount) return 0;
+        lua_pushinteger(L2, Packets.Runes[Slot].Type + 1);
+        return 1;
+    });
     // GetMinimapZoneText — real implementation registered earlier (L_GetMinimapZoneText)
     lua_register(L, "SetMapToCurrentZone", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "GetPlayerMapPosition2", [](lua_State* L2) -> int {
@@ -6399,7 +6413,15 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "GetInventorySlotInfo", L_GetInventorySlotInfo);
 
     // Rune frame (Death Knight)
-    lua_register(L, "GetRuneCount", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
+    lua_register(L, "GetRuneCount", [](lua_State* L2) -> int {
+        const auto* C = WowLuaApi::GetContext(L2);
+        if (!C || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer()) return 0;
+        const auto& Packets = C->ConnectionManager->PacketHandler;
+        const int32 Slot = luaL_checkint(L2, 1) - 1;
+        if (Slot < 0 || Slot >= 8) return 0;
+        lua_pushinteger(L2, Slot < Packets.RuneCount && !Packets.Runes[Slot].Started ? 1 : 0);
+        return 1;
+    });
 
     // Class color sort order table
     lua_register(L, "GetLFGRoleUpdate", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });

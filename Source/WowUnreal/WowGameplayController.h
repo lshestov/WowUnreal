@@ -557,6 +557,7 @@ private:
     // Spell visual effects
     const struct FSpellVisualDbcEntry* SpellVisual(uint32 Spell) const;
     AActor* SpellActor(uint64 Guid) const;
+    void OnDirectSpellVisual(uint64 Guid, uint32 KitId, bool bImpact);
     FVector SpellAttachment(AActor* Actor,uint32 Attachment,const FVector& Offset=FVector::ZeroVector) const;
     UWowM2EmitterComponent* SpawnSpellModel(AActor* Actor,uint32 Effect,uint32 Attachment,float Duration,bool WorldSpace=false,const FVector& Position=FVector::ZeroVector,const FString& ModelPath=FString(),bool bPreserveImpact=false);
     TArray<TWeakObjectPtr<UWowM2EmitterComponent>> SpawnSpellKit(AActor* Actor,uint32 Kit,float Duration,const TCHAR* Phase,uint32 Spell,uint64 Caster,uint8 Counter,bool WorldSpace=false,const FVector& Position=FVector::ZeroVector,bool bPreserveImpact=false);

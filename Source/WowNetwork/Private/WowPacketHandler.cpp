@@ -2,27 +2,10 @@
 #include "WowOpcodes.h"
 #include "WowUpdateFields.h"
 #include "WowWardenHandler.h"
-#include "Misc/Compression.h"
 #include "Misc/ScopeExit.h"
 #include "Formats/Dbc/DbcStore.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacket, Log, All);
-
-namespace
-{
-bool ReadObjectPosition(FPacketReader& R,FWowMovementInfo& Movement)
-{
-    if(!R.CanRead(1)) return false;
-    const uint8 Mask=R.Data[R.Pos]; int32 Bytes=0; for(int32 I=0;I<8;++I) Bytes+=(Mask>>I)&1;
-    if(!R.CanRead(1+Bytes+32)) return false;
-    FWowMovementInfo Next=Movement; Next.TransportGuid=R.ReadPackedGuid();
-    const float X=R.ReadFloat(),Y=R.ReadFloat(),Z=R.ReadFloat(); Next.Position=FVector(X,Y,Z);
-    const float TX=R.ReadFloat(),TY=R.ReadFloat(),TZ=R.ReadFloat(); Next.TransportOffset=FVector(TX,TY,TZ);
-    Next.Orientation=R.ReadFloat(); Next.TransportOrientation=R.ReadFloat();
-    if(Next.Position.ContainsNaN() || Next.TransportOffset.ContainsNaN() || !FMath::IsFinite(Next.Orientation) || !FMath::IsFinite(Next.TransportOrientation)) return false;
-    Movement=MoveTemp(Next); return true;
-}
-}
 
 FWowPacketHandler::FWowPacketHandler()
 {
@@ -65,6 +48,8 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_STANDSTATE_UPDATE,        &FWowPacketHandler::HandleStandStateUpdate);
     Handlers.Add(WowOpcode::SMSG_INSTANCE_DIFFICULTY,      &FWowPacketHandler::HandleInstanceDifficulty);
     Handlers.Add(WowOpcode::SMSG_PLAY_OBJECT_SOUND,        &FWowPacketHandler::HandlePlayObjectSound);
+    Handlers.Add(WowOpcode::SMSG_PLAY_SPELL_VISUAL,         &FWowPacketHandler::HandlePlaySpellVisual);
+    Handlers.Add(WowOpcode::SMSG_PLAY_SPELL_IMPACT,         &FWowPacketHandler::HandlePlaySpellImpact);
     Handlers.Add(WowOpcode::SMSG_TRAINER_LIST,             &FWowPacketHandler::HandleTrainerList);
     Handlers.Add(WowOpcode::SMSG_TRAINER_BUY_SUCCEEDED,    &FWowPacketHandler::HandleTrainerBuySucceeded);
     Handlers.Add(WowOpcode::SMSG_TRAINER_BUY_FAILED,       &FWowPacketHandler::HandleTrainerBuyFailed);
@@ -75,6 +60,13 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(0x0250,&FWowPacketHandler::HandleSpellDamageLog);
     Handlers.Add(0x0150,&FWowPacketHandler::HandleSpellHealLog);
     Handlers.Add(WowOpcode::SMSG_ATTACKSTART,              &FWowPacketHandler::HandleAttackStart);
+    Handlers.Add(WowOpcode::SMSG_ATTACKSWING_NOTINRANGE,   &FWowPacketHandler::HandleMeleeRangeError);
+    Handlers.Add(WowOpcode::SMSG_ATTACKSWING_BADFACING,    &FWowPacketHandler::HandleMeleeFacingError);
+    Handlers.Add(WowOpcode::SMSG_ATTACKSWING_DEADTARGET,   &FWowPacketHandler::HandleCancelCombat);
+    Handlers.Add(WowOpcode::SMSG_ATTACKSWING_CANT_ATTACK,  &FWowPacketHandler::HandleCancelCombat);
+    Handlers.Add(WowOpcode::SMSG_CONVERT_RUNE,             &FWowPacketHandler::HandleConvertRune);
+    Handlers.Add(WowOpcode::SMSG_RESYNC_RUNES,             &FWowPacketHandler::HandleResyncRunes);
+    Handlers.Add(WowOpcode::SMSG_ADD_RUNE_POWER,           &FWowPacketHandler::HandleAddRunePower);
     Handlers.Add(WowOpcode::SMSG_ATTACKSTOP,               &FWowPacketHandler::HandleAttackStop);
     Handlers.Add(WowOpcode::SMSG_CANCEL_AUTO_REPEAT,       &FWowPacketHandler::HandleCancelAutoRepeat);
     Handlers.Add(WowOpcode::SMSG_AURA_UPDATE,              &FWowPacketHandler::HandleAuraUpdate);
@@ -90,6 +82,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_EQUIPMENT_SET_SAVED,      &FWowPacketHandler::HandleEquipmentSetSaved);
     Handlers.Add(WowOpcode::SMSG_EQUIPMENT_SET_USE_RESULT, &FWowPacketHandler::HandleEquipmentSetUseResult);
     Handlers.Add(WowOpcode::SMSG_LOOT_RESPONSE,            &FWowPacketHandler::HandleLootResponse);
+    Handlers.Add(WowOpcode::SMSG_LOOT_LIST,                &FWowPacketHandler::HandleLootList);
     Handlers.Add(WowOpcode::SMSG_LOOT_RELEASE_RESPONSE,    &FWowPacketHandler::HandleLootReleaseResponse);
     Handlers.Add(0x02A1,&FWowPacketHandler::HandleLootStartRoll);
     Handlers.Add(0x02A2,&FWowPacketHandler::HandleLootRoll);
@@ -200,6 +193,8 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_EXPLORATION_EXPERIENCE,  &FWowPacketHandler::HandleExplorationExperience);
     Handlers.Add(WowOpcode::SMSG_ENVIRONMENTAL_DAMAGE_LOG, &FWowPacketHandler::HandleEnvironmentalDamageLog);
     Handlers.Add(WowOpcode::SMSG_BINDPOINTUPDATE,         &FWowPacketHandler::HandleBindPointUpdate);
+    Handlers.Add(WowOpcode::SMSG_PLAYERBOUND,             &FWowPacketHandler::HandlePlayerBound);
+    Handlers.Add(WowOpcode::SMSG_PLAY_SOUND,              &FWowPacketHandler::HandlePlaySound);
     Handlers.Add(WowOpcode::SMSG_BINDER_CONFIRM,          &FWowPacketHandler::HandleBinderConfirm);
     Handlers.Add(WowOpcode::SMSG_PLAYED_TIME,             &FWowPacketHandler::HandlePlayedTime);
 
@@ -405,464 +400,6 @@ void FWowPacketHandler::HandleQuestQueryResponse(FPacketReader& R)
     for(int32 I=0; I<6; ++I) { Q.ItemId[I]=R.ReadU32(); Q.ItemCount[I]=R.ReadU32(); }
     for(int32 I=0; I<4; ++I) Q.ObjectiveText[I]=R.ReadCString();
     QuestTemplates.Add(Q.Id,MoveTemp(Q)); OnQuestLogChanged.Broadcast();
-}
-
-// ── SMSG_UPDATE_OBJECT ───────────────────────────────────────────────────────
-// uint32 blockCount, then blockCount update blocks
-
-void FWowPacketHandler::HandleUpdateObject(FPacketReader& R)
-{
-    uint32 BlockCount = R.ReadU32();
-
-    for (uint32 i = 0; i < BlockCount && R.Remaining() > 0; ++i)
-    {
-        ParseUpdateBlock(R);
-    }
-
-    UE_LOG(LogWowPacket, Log, TEXT("UPDATE_OBJECT: %d blocks (total entities: %d created, %d updated, %d destroyed, %d tracked)"),
-        BlockCount, EntitiesCreated, EntitiesUpdated, EntitiesDestroyed, EntityManager.Num());
-}
-
-// ── SMSG_COMPRESSED_UPDATE_OBJECT ────────────────────────────────────────────
-// uint32 decompressedSize, then zlib-compressed UPDATE_OBJECT payload
-
-void FWowPacketHandler::HandleCompressedUpdateObject(FPacketReader& R)
-{
-    uint32 DecompSize = R.ReadU32();
-    int32 CompSize = R.Remaining();
-
-    if (CompSize <= 0 || DecompSize == 0 || DecompSize > 10 * 1024 * 1024)
-    {
-        UE_LOG(LogWowPacket, Warning, TEXT("COMPRESSED_UPDATE_OBJECT: invalid sizes (comp=%d, decomp=%u)"), CompSize, DecompSize);
-        return;
-    }
-
-    TArray<uint8> Decompressed;
-    Decompressed.SetNumUninitialized(DecompSize);
-
-    // zlib decompress
-    int32 UncompSize = static_cast<int32>(DecompSize);
-    if (!FCompression::UncompressMemory(NAME_Zlib, Decompressed.GetData(), UncompSize,
-            R.Data + R.Pos, CompSize))
-    {
-        UE_LOG(LogWowPacket, Warning, TEXT("COMPRESSED_UPDATE_OBJECT: zlib decompress failed"));
-        return;
-    }
-
-    UE_LOG(LogWowPacket, Verbose, TEXT("COMPRESSED_UPDATE_OBJECT: decompressed %d → %d bytes"), CompSize, UncompSize);
-
-    // Parse as regular UPDATE_OBJECT
-    FPacketReader DecompReader(Decompressed);
-    uint32 BlockCount = DecompReader.ReadU32();
-    for (uint32 i = 0; i < BlockCount && DecompReader.Remaining() > 0; ++i)
-    {
-        ParseUpdateBlock(DecompReader);
-    }
-
-    UE_LOG(LogWowPacket, Log, TEXT("COMPRESSED_UPDATE_OBJECT: %d blocks (total: %d entities tracked)"),
-        BlockCount, EntityManager.Num());
-}
-
-// ── Parse a single update block ──────────────────────────────────────────────
-
-void FWowPacketHandler::ParseUpdateBlock(FPacketReader& R)
-{
-    uint8 Type = R.ReadU8();
-
-    switch (Type)
-    {
-    case UpdateType::VALUES:
-    {
-        uint64 Guid = R.ReadPackedGuid();
-        FWowEntity* Entity = EntityManager.Find(Guid);
-        if (Entity)
-        {
-            const int32 PreviousHealth=Entity->IsUnit()?Entity->GetHealth():0;
-            ParseUpdateFields(R, *Entity);
-            if(PreviousHealth>0 && Entity->IsUnit() && Entity->GetHealth()==0)
-            {RecordUnitDeath(Guid); OnEntityDeath.Broadcast(Guid);}
-            if (const uint32 UpdatedTypeMask = Entity->GetField(ObjectField::TYPE); UpdatedTypeMask != 0)
-            {
-                Entity = &EntityManager.PromoteToTyped(Guid, UpdatedTypeMask);
-                Entity->Entry = Entity->GetField(ObjectField::ENTRY);
-                Entity->Scale = Entity->GetFieldFloat(ObjectField::SCALE_X);
-                if (Entity->Scale == 0.0f)
-                {
-                    Entity->Scale = 1.0f;
-                }
-            }
-
-            // Check for player death
-            if (Entity->Guid == EntityManager.LocalPlayerGuid && Entity->IsUnit())
-            {
-                int32 Health = Entity->GetHealth();
-                if (Health == 0)
-                {
-                    UE_LOG(LogWowPacket, Warning, TEXT("Player has died! Health = 0"));
-                    OnPlayerDeath.Broadcast();
-                }
-            }
-
-            EntitiesUpdated++;
-            EntityManager.OnEntityUpdated.Broadcast(*Entity);
-        }
-        else
-        {
-            UE_LOG(LogWowPacket, Warning, TEXT("VALUES update for unknown GUID %llu"), Guid);
-            // Must consume the field block to keep packet aligned
-            uint8 SkipBlockCount = R.ReadU8();
-            TArray<uint32> SkipMask;
-            SkipMask.SetNum(SkipBlockCount);
-            for (int32 m = 0; m < SkipBlockCount; ++m)
-            {
-                SkipMask[m] = R.ReadU32();
-            }
-            for (int32 Block = 0; Block < SkipBlockCount; ++Block)
-            {
-                for (int32 Bit = 0; Bit < 32; ++Bit)
-                {
-                    if (SkipMask[Block] & (1u << Bit))
-                    {
-                        R.Skip(4);
-                    }
-                }
-            }
-            break;
-        }
-        break;
-    }
-
-    case UpdateType::MOVEMENT:
-    {
-        uint64 Guid = R.ReadPackedGuid();
-        FWowEntity& Entity = EntityManager.GetOrCreate(Guid);
-        // Movement block
-        {
-            uint16 Flags = R.ReadU16();
-            if (Flags & UpdateFlag::LIVING)
-            {
-                ParseMovementInfo(R, Entity.Movement);
-            }
-            else if(Flags & UpdateFlag::POSITION)
-            {if(!ReadObjectPosition(R,Entity.Movement)) return;}
-            else if (Flags & UpdateFlag::STATIONARY_POSITION)
-            {
-                Entity.Movement.Position.X = R.ReadFloat();
-                Entity.Movement.Position.Y = R.ReadFloat();
-                Entity.Movement.Position.Z = R.ReadFloat();
-                Entity.Movement.Orientation = R.ReadFloat();
-            }
-        }
-        EntityManager.OnEntityUpdated.Broadcast(Entity);
-        break;
-    }
-
-    case UpdateType::CREATE_OBJECT:
-    case UpdateType::CREATE_OBJECT2:
-    {
-        uint64 Guid = R.ReadPackedGuid();
-        uint8 ObjTypeId = R.ReadU8();
-
-        FWowEntity& BaseEntity = EntityManager.GetOrCreate(Guid);
-        BaseEntity.ObjectTypeId = ObjTypeId;
-
-        // Movement/position block
-        uint16 Flags = R.ReadU16();
-
-        if (Flags & UpdateFlag::LIVING)
-        {
-            ParseMovementInfo(R, BaseEntity.Movement);
-        }
-        else if(Flags & UpdateFlag::POSITION)
-        {if(!ReadObjectPosition(R,BaseEntity.Movement)) return;}
-        else if (Flags & UpdateFlag::STATIONARY_POSITION)
-        {
-            BaseEntity.Movement.Position.X = R.ReadFloat();
-            BaseEntity.Movement.Position.Y = R.ReadFloat();
-            BaseEntity.Movement.Position.Z = R.ReadFloat();
-            BaseEntity.Movement.Orientation = R.ReadFloat();
-        }
-
-        if(Flags & 0x8) {if(!R.CanRead(4)) return; R.ReadU32();}
-        if (Flags & UpdateFlag::LOWGUID)
-        {
-            R.ReadU32(); // lowGuid extra
-        }
-
-        if (Flags & UpdateFlag::HAS_TARGET)
-        {
-            R.ReadPackedGuid(); // target GUID
-        }
-
-        if (Flags & UpdateFlag::TRANSPORT)
-        {
-            R.ReadU32(); // transport timer
-        }
-
-        if (Flags & UpdateFlag::VEHICLE)
-        {
-            BaseEntity.VehicleId=R.ReadU32();
-            R.ReadFloat(); // vehicle aim adjustment
-        }
-
-        if (Flags & UpdateFlag::ROTATION)
-        {
-            R.ReadU64(); // packed rotation (gameobjects)
-        }
-
-        // Update fields
-        ParseUpdateFields(R, BaseEntity);
-
-        // Extract common fields
-        BaseEntity.TypeMask = BaseEntity.GetField(ObjectField::TYPE);
-        BaseEntity.Entry = BaseEntity.GetField(ObjectField::ENTRY);
-        BaseEntity.Scale = BaseEntity.GetFieldFloat(ObjectField::SCALE_X);
-        if (BaseEntity.Scale == 0.0f)
-        {
-            BaseEntity.Scale = 1.0f;
-        }
-
-        FWowEntity& Entity = EntityManager.PromoteToTyped(Guid, BaseEntity.TypeMask);
-        Entity.ObjectTypeId = ObjTypeId;
-        Entity.Entry = Entity.GetField(ObjectField::ENTRY);
-        Entity.Scale = Entity.GetFieldFloat(ObjectField::SCALE_X);
-        if (Entity.Scale == 0.0f)
-        {
-            Entity.Scale = 1.0f;
-        }
-
-        EntitiesCreated++;
-        if (Guid==EntityManager.LocalPlayerGuid) RefreshQuestLog();
-        EntityManager.OnEntityCreated.Broadcast(Entity);
-        if (Entity.IsItem()) OnPlayerInventoryUpdate.Broadcast();
-
-        UE_LOG(LogWowPacket, Verbose, TEXT("Created %s GUID=%llu type=%d entry=%u pos=(%.1f,%.1f,%.1f)"),
-            Entity.GetEntityKindName(), Guid, ObjTypeId, Entity.Entry,
-            Entity.Movement.Position.X, Entity.Movement.Position.Y, Entity.Movement.Position.Z);
-        break;
-    }
-
-    case UpdateType::OUT_OF_RANGE_OBJECTS:
-    {
-        uint32 Count = R.ReadU32();
-        for (uint32 i = 0; i < Count && R.Remaining() > 0; ++i)
-        {
-            uint64 Guid = R.ReadPackedGuid();
-            CacheGroupUnit(Guid);
-            EntityManager.Remove(Guid);
-            EntitiesDestroyed++;
-        }
-        UE_LOG(LogWowPacket, Verbose, TEXT("OUT_OF_RANGE: %d objects removed"), Count);
-        break;
-    }
-
-    case UpdateType::NEAR_OBJECTS:
-    {
-        uint32 Count = R.ReadU32();
-        for (uint32 i = 0; i < Count && R.Remaining() > 0; ++i)
-        {
-            R.ReadPackedGuid(); // just acknowledge
-        }
-        break;
-    }
-
-    default:
-        UE_LOG(LogWowPacket, Warning, TEXT("Unknown update block type: %d (remaining: %d bytes) - skipping rest of packet to avoid corruption"),
-            Type, R.Remaining());
-
-        // Unknown block type - we can't safely parse this packet any further
-        // Skip to end of packet to avoid reading corrupted data
-        R.Skip(R.Remaining());
-        return;
-    }
-}
-
-// ── Parse movement info for LIVING entities ──────────────────────────────────
-
-void FWowPacketHandler::ParseMovementInfo(FPacketReader& R, FWowMovementInfo& Out)
-{
-    Out.MoveFlags = R.ReadU32();
-    Out.MoveFlags2 = R.ReadU16();
-    R.ReadU32(); // timestamp
-
-    Out.Position.X = R.ReadFloat();
-    Out.Position.Y = R.ReadFloat();
-    Out.Position.Z = R.ReadFloat();
-    Out.Orientation = R.ReadFloat();
-
-    // Transport
-    if (Out.MoveFlags & 0x00000200) // MOVEMENTFLAG_ONTRANSPORT
-    {
-        Out.TransportGuid = R.ReadPackedGuid();
-        Out.TransportOffset.X = R.ReadFloat();
-        Out.TransportOffset.Y = R.ReadFloat();
-        Out.TransportOffset.Z = R.ReadFloat();
-        Out.TransportOrientation = R.ReadFloat();
-        R.ReadU32(); // transport time
-        R.ReadU8();  // transport seat
-
-        if (Out.MoveFlags2 & WowMovementFlag2::InterpolatedMovement)
-        {
-            R.ReadU32(); // transport time 2
-        }
-    }
-
-    // Swimming, flying, or an explicit pitch field in the extra flags.
-    Out.Pitch = 0.f;
-    if ((Out.MoveFlags & (0x00200000 | 0x02000000)) || (Out.MoveFlags2 & WowMovementFlag2::AlwaysAllowPitching))
-    {
-        Out.Pitch = R.ReadFloat();
-    }
-
-    Out.FallTime = R.ReadU32();
-
-    // Falling
-    if (Out.MoveFlags & 0x00001000) // FALLING
-    {
-        R.ReadFloat(); // jump velocity
-        R.ReadFloat(); // jump sin
-        R.ReadFloat(); // jump cos
-        R.ReadFloat(); // jump xy speed
-    }
-
-    // Spline elevation
-    if (Out.MoveFlags & 0x04000000) // SPLINE_ELEVATION
-    {
-        R.ReadFloat();
-    }
-
-    // Speeds (9 speeds for living entities)
-    Out.WalkSpeed = R.ReadFloat();
-    Out.RunSpeed = R.ReadFloat();
-    Out.RunBackSpeed = R.ReadFloat();
-    Out.SwimSpeed = R.ReadFloat();
-    Out.SwimBackSpeed = R.ReadFloat();
-    Out.FlightSpeed = R.ReadFloat();
-    Out.FlightBackSpeed = R.ReadFloat();
-    Out.TurnRate = R.ReadFloat();
-    Out.PitchRate = R.ReadFloat();
-
-    // Spline data
-    if (Out.MoveFlags & 0x08000000) // SPLINE_ENABLED
-    {
-        // Skip spline data — variable length, complex
-        uint32 SplineFlags = R.ReadU32();
-        if (SplineFlags & 0x00020000) // SPLINEFLAG_FINAL_ANGLE
-        {
-            R.ReadFloat();
-        }
-        else if (SplineFlags & 0x00040000) // SPLINEFLAG_FINAL_TARGET
-        {
-            R.ReadU64();
-        }
-        else if (SplineFlags & 0x00080000) // SPLINEFLAG_FINAL_POINT
-        {
-            R.ReadFloat();
-            R.ReadFloat();
-            R.ReadFloat();
-        }
-
-        R.ReadU32(); // spline time passed
-        R.ReadU32(); // spline duration
-        R.ReadU32(); // spline id
-
-        R.ReadFloat(); // spline duration multiplier
-        R.ReadFloat(); // spline duration multiplier next
-
-        R.ReadU32(); // spline vertical acceleration
-
-        R.ReadU32(); // spline time started
-
-        uint32 SplineCount = R.ReadU32();
-        for (uint32 i = 0; i < SplineCount; ++i)
-        {
-            R.ReadFloat(); R.ReadFloat(); R.ReadFloat(); // point
-        }
-
-        R.ReadU8(); // spline mode
-
-        R.ReadFloat(); R.ReadFloat(); R.ReadFloat(); // endpoint
-    }
-}
-
-// ── Parse bitmask-based update fields ────────────────────────────────────────
-
-void FWowPacketHandler::ParseUpdateFields(FPacketReader& R, FWowEntity& Entity)
-{
-    // The update fields block starts with a count of uint32 bitmask blocks
-    uint8 BlockCount = R.ReadU8();
-
-    if (BlockCount == 0) return;
-
-    // Read the bitmask
-    TArray<uint32> Mask;
-    Mask.SetNum(BlockCount);
-    for (int32 i = 0; i < BlockCount; ++i)
-    {
-        Mask[i] = R.ReadU32();
-    }
-
-    bool bInventoryFieldUpdated = false;
-    bool bHealthFieldUpdated = false;
-    bool bPowerFieldUpdated = false;
-
-    // Each set bit in the mask means a uint32 value follows
-    for (int32 Block = 0; Block < BlockCount; ++Block)
-    {
-        for (int32 Bit = 0; Bit < 32; ++Bit)
-        {
-            if (Mask[Block] & (1u << Bit))
-            {
-                uint16 FieldIndex = static_cast<uint16>(Block * 32 + Bit);
-                uint32 Value = R.ReadU32();
-                Entity.SetField(FieldIndex, Value);
-
-                // Check if this is a player inventory field update
-                if (Entity.IsPlayer() &&
-                    ((FieldIndex >= PlayerField::INV_SLOT_HEAD && FieldIndex <= PlayerField::INV_SLOT_LAST + 1) ||
-                     (FieldIndex >= PlayerField::PACK_SLOT_START && FieldIndex <= PlayerField::PACK_SLOT_END) ||
-                     (FieldIndex >= PlayerField::BANK_SLOT_START && FieldIndex <= PlayerField::BANK_SLOT_END) ||
-                     (FieldIndex >= PlayerField::BANKBAG_SLOT_1 && FieldIndex <= PlayerField::BANKBAG_SLOT_END) ||
-                     FieldIndex == PlayerField::BYTES_2))
-                {
-                    bInventoryFieldUpdated = true;
-                }
-
-                // Check if this is a unit health field update
-                if (Entity.IsUnit() && (FieldIndex == UnitField::HEALTH || FieldIndex == UnitField::MAXHEALTH))
-                {
-                    bHealthFieldUpdated = true;
-                }
-
-                // Check if this is a unit power field update (covers all 7 power types: mana, rage, focus, energy, happiness, runes, runic power)
-                if (Entity.IsUnit() && ((FieldIndex >= UnitField::POWER1 && FieldIndex <= UnitField::POWER7) ||
-                                        (FieldIndex >= UnitField::MAXPOWER1 && FieldIndex <= UnitField::MAXPOWER7)))
-                {
-                    bPowerFieldUpdated = true;
-                }
-            }
-        }
-    }
-
-    if (Entity.Guid == EntityManager.LocalPlayerGuid) RefreshQuestLog();
-
-    // Fire inventory update event if player inventory was updated
-    if (bInventoryFieldUpdated)
-    {
-        OnPlayerInventoryUpdate.Broadcast();
-    }
-
-    // Fire health update event if unit health fields were updated
-    if (bHealthFieldUpdated)
-    {
-        OnUnitHealthUpdate.Broadcast(Entity.Guid);
-    }
-
-    // Fire power update event if unit power fields were updated
-    if (bPowerFieldUpdated)
-    {
-        OnUnitPowerUpdate.Broadcast(Entity.Guid);
-    }
 }
 
 // ── SMSG_DESTROY_OBJECT ──────────────────────────────────────────────────────
@@ -1221,6 +758,7 @@ void FWowPacketHandler::HandleAttackStart(FPacketReader& R)
     if(AttackerGuid && VictimGuid && AttackerGuid==EntityManager.LocalPlayerGuid && !LocalMeleeAttacking)
     {
         LocalMeleeAttacking=true;
+        LocalSwingError=0;
         OnAttackModeChanged.ExecuteIfBound(false,true);
     }
     if(AttackerGuid==EntityManager.LocalPlayerGuid && HasPendingAttackCast) {HasPendingAttackCast=false; OnCastResult.ExecuteIfBound(AttackerGuid,6603,PendingAttackCounter,true,0);}
@@ -1238,6 +776,7 @@ void FWowPacketHandler::HandleAttackStop(FPacketReader& R)
     if(AttackerGuid==EntityManager.LocalPlayerGuid && LocalMeleeAttacking)
     {
         LocalMeleeAttacking=false;
+        LocalSwingError=0;
         OnAttackModeChanged.ExecuteIfBound(false,false);
     }
     if(AttackerGuid==EntityManager.LocalPlayerGuid && HasPendingAttackCast) {HasPendingAttackCast=false; OnCastResult.ExecuteIfBound(AttackerGuid,6603,PendingAttackCounter,false,0);}
@@ -1252,27 +791,15 @@ void FWowPacketHandler::HandleAttackStop(FPacketReader& R)
 
 void FWowPacketHandler::HandlePowerUpdate(FPacketReader& R)
 {
-    if (!R.CanRead(6)) // minimum: packed guid + power type + power value
-    {
-        UE_LOG(LogWowPacket, Warning, TEXT("POWER_UPDATE: packet too short"));
-        return;
-    }
-
-    uint64 TargetGuid = R.ReadPackedGuid();
-    uint8 PowerType = R.ReadU8();
-    uint32 PowerValue = R.ReadU32();
-
-    FWowEntity* Entity = EntityManager.Find(TargetGuid);
-    if (Entity)
-    {
-        // Update power field in entity based on power type
-        if (PowerType < 7) // Valid power types: 0=mana, 1=rage, 2=focus, 3=energy, 4=happiness, 5=runes, 6=runic power
-        {
-            // WoW power fields start at UNIT_FIELD_POWER1 + power_type
-            uint16 PowerFieldIndex = UnitField::POWER1 + PowerType;
-            Entity->SetField(PowerFieldIndex, PowerValue);
-        }
-    }
+    if (!R.CanRead(1)) return;
+    const uint64 TargetGuid = R.ReadPackedGuid();
+    if (R.Remaining() != 5) return;
+    const uint8 PowerType = R.ReadU8();
+    const uint32 PowerValue = R.ReadU32();
+    auto* Entity = EntityManager.FindUnit(TargetGuid);
+    if (!Entity || PowerType >= 7) return;
+    Entity->SetField(UnitField::POWER1 + PowerType, PowerValue);
+    EntityManager.OnEntityUpdated.Broadcast(*Entity);
 
     UE_LOG(LogWowPacket, Log, TEXT("POWER_UPDATE: target=%llu type=%d value=%u"),
         TargetGuid, PowerType, PowerValue);
@@ -1302,6 +829,7 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
     Move.SplineElapsed = 0;
     Move.bHasActiveSpline = false;
     Move.SplineWaypoints.Reset();
+    Move.CreateSpline.Reset();
     Move.SplineFacingTarget = 0;
     if (Type != 1)
     {
@@ -2127,6 +1655,7 @@ void FWowPacketHandler::HandleNameQueryResponse(FPacketReader& R)
                 if (!ReadText(DeclinedNames.AddDefaulted_GetRef())) return;
         if (R.Remaining()) return;
         PlayerNameCache.Add(Guid, Name);
+        if (PendingLootOwnerNames.Remove(Guid)) ++LootAssignmentRevision;
         PlayerIdentities.Add(Guid,{Race,Gender,Class,RealmName,MoveTemp(DeclinedNames)});
         if(auto* State=RemoteGroupMembers.Find(Guid))
         {
@@ -2150,6 +1679,7 @@ void FWowPacketHandler::HandleNameQueryResponse(FPacketReader& R)
     {
         UE_LOG(LogWowPacket, Warning, TEXT("NAME_QUERY_RESPONSE: GUID=%llu not found"), Guid);
         if (PendingContactNames.Remove(Guid)) MissingContactNames.Add(Guid);
+        PendingLootOwnerNames.Remove(Guid);
     }
 }
 
@@ -2636,6 +2166,7 @@ void FWowPacketHandler::HandleCancelCombat(FPacketReader& R)
     const bool WasAttacking = LocalMeleeAttacking;
     if (WasAttacking || HasPendingAttackCast) OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_ATTACKSTOP, {});
     LocalMeleeAttacking = false;
+    LocalSwingError = 0;
     SetLocalQueuedMeleeSpell(0);
     if (HasPendingAttackCast)
     {

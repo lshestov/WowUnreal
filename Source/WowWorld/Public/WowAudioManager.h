@@ -36,7 +36,7 @@ public:
     void SetCurrentZone(uint32 ZoneId, uint32 AreaId);
 
     /** Play a sound effect by SoundEntries.dbc ID (one-shot) */
-    void PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location = {}, uint64 ReactionSource = 0);
+    void PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location = {}, uint64 ReactionSource = 0, bool bFromPacket = false);
     bool GetUiOption(const FString& Name,FString& Value) const;
     bool SetUiOption(const FString& Name,const FString& Value);
 

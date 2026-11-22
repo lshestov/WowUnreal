@@ -153,6 +153,8 @@ void UWowUIManager::Deinitialize()
 {
 	if (ConnectionManager)
 	{
+        ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
         ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
@@ -564,10 +566,12 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         const auto* Unit=MouseoverGuid && ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.FindUnit(MouseoverGuid) : nullptr;
         const uint32 Type=Unit && !Unit->IsPlayer() ? ConnectionManager->PacketHandler.CreatureTypes.FindRef(Unit->Entry) : 0;
         // A creature query can complete while the pointer is stationary.
-        if(Changed || Type!=WorldMouseoverType)
+        const uint32 LootRevision = Unit && Unit->IsDead() ? ConnectionManager->PacketHandler.LootAssignmentRevision : 0;
+        if(Changed || Type!=WorldMouseoverType || LootRevision!=WorldLootAssignmentRevision)
         {
             UIContext->WorldMouseoverGuid=MouseoverGuid;
             WorldMouseoverType=Type;
+            WorldLootAssignmentRevision=LootRevision;
             LuaVM->ExecuteString(TEXT(R"LUA(
                 if GameTooltip and GameTooltip_SetDefaultAnchor then
                     if UnitExists('mouseover') then
@@ -590,6 +594,15 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
     if(bUILoaded && LuaVM) FWowCombatTextUi::Tick(LuaVM->GetState(),World);
     if(MapRenderer) MapRenderer->Tick(World);
     const double Now=FPlatformTime::Seconds();
+    if (ConnectionManager && bUILoaded && EventSystem)
+    {
+        auto& Packets = ConnectionManager->PacketHandler;
+        Packets.UpdateRuneTimers(Now);
+#if HAS_LUA
+        if (const char* Key = Packets.PollMeleeSwingError(Now))
+            EventSystem->FireEventTyped(TEXT("UI_ERROR_MESSAGE"), [Key](lua_State* L) { lua_getglobal(L,Key); return 1; });
+#endif
+    }
     if(bUILoaded && LuaVM && Now>=NextItemComparisonUpdate)
     {
         NextItemComparisonUpdate=Now+.2; LuaVM->BeginCallback();
@@ -761,6 +774,8 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 {
 	if (ConnectionManager && ConnectionManager != InConnectionManager)
 	{
+        ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
         ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
@@ -785,6 +800,10 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
         ConnectionManager->PacketHandler.OnMirrorTimer.AddUObject(this, &UWowUIManager::OnMirrorTimer);
         ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
         ConnectionManager->PacketHandler.OnInventoryFailure.AddUObject(this, &UWowUIManager::OnInventoryFailure);
+        ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnRunePowerChanged.AddUObject(this, &UWowUIManager::OnRunePowerChanged);
+        ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
+        ConnectionManager->PacketHandler.OnRuneTypeChanged.AddUObject(this, &UWowUIManager::OnRuneTypeChanged);
 
 		UE_LOG(LogWowUIManager, Log, TEXT("Updated Lua context with ConnectionManager and EntityManager"));
 	}
@@ -848,4 +867,24 @@ void UWowUIManager::OnInventoryFailure(const FWowInventoryFailure& Failure)
     if (!bUILoaded || !LuaVM || !LuaVM->GetState()) return;
     LuaVM->BeginCallback();
     WowLuaApi::DispatchInventoryFailure(LuaVM->GetState(), Failure);
+}
+
+void UWowUIManager::OnRunePowerChanged(int32 Slot, bool Ready)
+{
+#if HAS_LUA
+    if (!bUILoaded || !EventSystem) return;
+    EventSystem->FireEventTyped(TEXT("RUNE_POWER_UPDATE"), [=](lua_State* L) {
+        lua_pushinteger(L,Slot); lua_pushboolean(L,Ready); return 2;
+    });
+    EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN"));
+#endif
+}
+
+void UWowUIManager::OnRuneTypeChanged(int32 Slot)
+{
+#if HAS_LUA
+    if (!bUILoaded || !EventSystem) return;
+    EventSystem->FireEventTyped(TEXT("RUNE_TYPE_UPDATE"), [Slot](lua_State* L) { lua_pushinteger(L,Slot); return 1; });
+    EventSystem->FireEvent(TEXT("SPELL_UPDATE_USABLE"));
+#endif
 }

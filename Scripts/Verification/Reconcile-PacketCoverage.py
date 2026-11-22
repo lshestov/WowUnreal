@@ -85,6 +85,9 @@ GAMEPLAY_CHECKS = {
     "96-hover-and-slow-fall-packets.json": {"hoverOrder", "unhoverOrder", "bothHoverAcks", "slowFallOrder",
                                           "normalFallOrder", "bothFallAcks"},
     "97-compound-aura-ack-packets.json": {"waterWalkingAckAfterLogin", "slowFallAckAfterLogin", "hoverAckAfterLogin"},
+    "98-inventory-failure-packets.json": {"attemptRobeAutoEquip", "levelRestrictionFromServer",
+                                         "attemptShirtIntoOffHand", "wrongEquipmentSlotFromServer"},
+    "99-threat-and-reaction-packets.json": {"highestThreat", "threatRemoved"},
 }
 FIELD_CHECKS = {
     "decodedGlobalMask": ("rx SMSG_ACCOUNT_DATA_TIMES",),
@@ -94,6 +97,11 @@ FIELD_CHECKS = {
     "echoedUnrootWithClearFlags": ("rx SMSG_FORCE_MOVE_UNROOT", "tx CMSG_FORCE_MOVE_UNROOT_ACK"),
     "twoDistinctEchoedCollisionHeights": ("rx SMSG_MOVE_SET_COLLISION_HGT", "tx CMSG_MOVE_SET_COLLISION_HGT_ACK"),
     "compoundMovementChildren": ("rx SMSG_MULTIPLE_MOVES",),
+    "decodedRealmAddonPolicy": ("rx SMSG_ADDON_INFO",),
+    "decodedRealmCacheVersion": ("rx SMSG_CLIENTCACHE_VERSION",),
+    "decodedLearnedDanceMask": ("rx SMSG_LEARNED_DANCE_MOVES",),
+    "decodedLocalServerDismount": ("rx SMSG_DISMOUNT",),
+    "decodedCreatureReaction": ("rx SMSG_AI_REACTION",),
 }
 
 
@@ -298,6 +306,8 @@ def reconcile(matrix, world, stock, stock_rx, stock_tx, oracles):
         shape_mismatches = (row.get("shape_current") or {}).get("different_sizes", {})
         if shape_mismatches:
             remaining = f"Observed body length outside selected contract: {shape_mismatches}."
+        elif decision == "gap" and row["client_state"] == "qa_only":
+            remaining = "Observed output originates in the QA observer setup. The ordinary client endpoint still needs implementation."
         elif decision == "gap" and field != "discrepancy":
             remaining = "No ordinary client endpoint was confirmed. Paired writer/reader evidence is linked separately."
         elif decision in {"gap", "fields-partial"}:
@@ -377,6 +387,7 @@ def main():
     for row in rows:
         groups[row["family"]].append(row)
     ordinary = [row for row in rows if row["implementation_scope"] == "ordinary_active_or_source_candidate"]
+    implemented = [row for row in ordinary if row["client_path"] != "no_regular_path"]
     implementation_groups = defaultdict(Counter)
     for row in ordinary:
         implementation_groups[row["family"]][row["disposition"]] += 1
@@ -398,6 +409,8 @@ def main():
             for channel in ("world", "auth") for direction in ("tx", "rx")},
         "by_family": {name: counts(group) for name, group in sorted(groups.items())},
         "ordinary_client_paths": dict(Counter(row["client_path"] for row in ordinary)),
+        "ordinary_implemented_fields": dict(Counter(row["field"] for row in implemented)),
+        "ordinary_without_regular_path": len(ordinary) - len(implemented),
         "live_judgments_by_direction": {f"{channel}_{direction}": Counter(
             row["judgment"] for row in rows if row["channel"] == channel and row["direction"] == direction and row["live_frames"])
             for channel in ("world", "auth") for direction in ("tx", "rx")},

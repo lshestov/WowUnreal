@@ -1,0 +1,29 @@
+{
+  "description": "Attempt a legitimate melee attack beyond weapon reach and verify the original error reaches the stock UI.",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpawnEntry": 38,
+  "qaSpawnGuid": 80147,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"ordinaryAttackStart","direction":"tx","opcode":"0141","minBytes":8,"maxBytes":8},
+    {"name":"meleeOutOfRange","direction":"rx","opcode":"0145","minBytes":0,"maxBytes":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"select_entry","entry":38,"timeout":22},
+    {"op":"approach","range":9,"timeout":18},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and type(ERR_BADATTACKPOS)=='string'); QAOutOfRange=0; local watch=CreateFrame('Frame'); watch:RegisterEvent('UI_ERROR_MESSAGE'); watch:SetScript('OnEvent',function(_,_,text) if text==ERR_BADATTACKPOS then QAOutOfRange=QAOutOfRange+1 end end); SendChatMessage('.gm off','SAY')"},
+    {"op":"wait","seconds":0.75},
+    {"op":"lua","code":"assert(UnitCanAttack('player','target')); StartAttack()"},
+    {"op":"lua_wait","condition":"(function() if QAOutOfRange<1 or not UIErrorsFrame:IsVisible() then return false end; for i=1,UIErrorsFrame:GetNumMessages() do if UIErrorsFrame:GetMessageInfo(i)==ERR_BADATTACKPOS then return true end end return false end)()","timeout":10},
+    {"op":"capture","name":"01-melee-target-out-of-range"},
+    {"op":"lua","code":"StopAttack(); SendChatMessage('.combatstop '..UnitName('player'),'SAY')"},
+    {"op":"lua_wait","condition":"not UnitAffectingCombat('player')","timeout":10}
+  ]
+}

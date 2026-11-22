@@ -146,6 +146,11 @@ struct FWowGameplayProbe
     double OfflineSplinePitch=0, OfflineSplineZoom=0, OfflineSplineOrbit=0;
     uint32 OfflineSplineId=0;
     TOptional<FVector> LiveLocalMovementSample;
+    FVector CreateSplineActorPosition=FVector::ZeroVector;
+    FVector CreateSplineRealmPosition=FVector::ZeroVector;
+    uint64 CreateSplineActorGuid=0;
+    uint32 CreateSplineActorPath=0;
+    float CreateSplineInitialElapsed=0;
     TSet<int32> SwingVariations;
     TArray<TSharedPtr<FJsonValue>> SwingSamples;
     int32 SwingCount=0;
@@ -1428,6 +1433,57 @@ struct FWowGameplayProbe
                 Inspections->SetObjectField(FString::Printf(TEXT("liveMovement:%d"),Index),Row);
                 LiveLocalMovementSample=Feet;
                 Done=true;
+            }
+        }
+        else if(Op==TEXT("observe_create_spline"))
+        {
+            if (!C.GetPawn() || !Connection->GetCharacterName().StartsWith(TEXT("Uiq")))
+            {
+                Failure=TEXT("Live creature spline observation requires an in-world disposable QA character");
+                Finish(C,false); return;
+            }
+            const uint32 Entry=Step->GetIntegerField(TEXT("entry"));
+            const bool bFollowup=Step->GetBoolField(TEXT("followup"));
+            const FWowEntity* Candidate=nullptr;
+            const AActor* CandidateActor=nullptr;
+            double BestDistance=FMath::Square(5000.0);
+            for (const auto& Pair : C.SpawnedEntityActors)
+            {
+                const auto* Entity=Handler.EntityManager.FindUnit(Pair.Key);
+                const auto* Actor=Pair.Value.Get();
+                if (!Entity || Entity->IsPlayer() || (Entry && Entity->Entry!=Entry) || !IsValid(Actor)) continue;
+                const auto& Move=Entity->Movement;
+                if (!Move.bHasActiveSpline || !Move.CreateSpline.IsSet() || Move.SplineElapsed<=0) continue;
+                if (bFollowup ? (Entity->Guid!=CreateSplineActorGuid || Move.SplineId!=CreateSplineActorPath ||
+                    Move.SplineElapsed<=CreateSplineInitialElapsed) : Move.SplineDuration-Move.SplineElapsed<950) continue;
+                const double Distance=FVector::DistSquared2D(Actor->GetActorLocation(),C.GetPawn()->GetActorLocation());
+                if (Distance>=BestDistance) continue;
+                BestDistance=Distance; Candidate=Entity; CandidateActor=Actor;
+            }
+            if (Candidate && CandidateActor)
+            {
+                const auto& Move=Candidate->Movement;
+                const FVector Position=CandidateActor->GetActorLocation();
+                const double ActorDistance=bFollowup?FVector::Dist2D(CreateSplineActorPosition,Position)*.01:0;
+                const double RealmDistance=bFollowup?FVector::Dist2D(CreateSplineRealmPosition,Move.Position):0;
+                if (!bFollowup || (ActorDistance>=.25 && RealmDistance>=.25))
+                {
+                    const auto Row=MakeShared<FJsonObject>();
+                    Row->SetNumberField(TEXT("entry"),Candidate->Entry);
+                    Row->SetNumberField(TEXT("elapsedMs"),Move.SplineElapsed);
+                    Row->SetNumberField(TEXT("durationMs"),Move.SplineDuration);
+                    Row->SetNumberField(TEXT("actorYardsMoved"),ActorDistance);
+                    Row->SetNumberField(TEXT("realmYardsMoved"),RealmDistance);
+                    Inspections->SetObjectField(Step->GetStringField(TEXT("label")),Row);
+                    if (!bFollowup)
+                    {
+                        CreateSplineActorGuid=Candidate->Guid; CreateSplineActorPath=Move.SplineId;
+                        CreateSplineActorPosition=Position; CreateSplineRealmPosition=Move.Position;
+                        CreateSplineInitialElapsed=Move.SplineElapsed;
+                        C.SetTarget(Candidate->Guid);
+                    }
+                    Done=true;
+                }
             }
         }
         else if(Op==TEXT("offline_npc_facing"))

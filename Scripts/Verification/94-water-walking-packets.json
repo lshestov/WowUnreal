@@ -5,12 +5,15 @@
   "qaGm": true,
   "qaPosition": {"map":0,"x":-9452.083,"y":-72.917,"z":59.35,"facing":4.71239},
   "qaVerifyMovementOrders": "water-walk",
+  "qaVerifySplineSwim": true,
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
     {"name":"waterWalkOrder","direction":"rx","opcode":"00DE","minBytes":5},
     {"name":"landWalkOrder","direction":"rx","opcode":"00DF","minBytes":5},
-    {"name":"bothWaterWalkAcks","direction":"tx","opcode":"02D0","minBytes":39,"minCount":2}
+    {"name":"bothWaterWalkAcks","direction":"tx","opcode":"02D0","minBytes":39,"minCount":2},
+    {"name":"splineSwimStart","direction":"rx","opcode":"030B","minBytes":2,"maxBytes":9},
+    {"name":"splineSwimStop","direction":"rx","opcode":"030C","minBytes":2,"maxBytes":9}
   ],
   "steps": [
     {"op":"wait_world","timeout":140},

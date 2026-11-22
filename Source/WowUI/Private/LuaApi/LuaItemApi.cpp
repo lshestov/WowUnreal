@@ -422,6 +422,9 @@ TMap<FString,float> ItemStats(const FWowItemTemplate* T)
 {
     TMap<FString,float> Values; if(!T) return Values;
     if(T->Armor) Values.Add(TEXT("RESISTANCE0_NAME"),T->Armor);
+    for (int32 School = 0; School < UE_ARRAY_COUNT(T->Resistances); ++School)
+        if (T->Resistances[School])
+            Values.Add(FString::Printf(TEXT("RESISTANCE%d_NAME"), School + 1), T->Resistances[School]);
     if(T->DamageMax>0 && T->Delay) Values.Add(TEXT("ITEM_MOD_DAMAGE_PER_SECOND_SHORT"),(T->DamageMin+T->DamageMax)*500.f/T->Delay);
     for(const auto& Stat:T->Stats) { const auto Key=StatKey(Stat.Key); if(!Key.IsEmpty()) Values.FindOrAdd(Key)+=Stat.Value; }
     return Values;
@@ -472,6 +475,214 @@ FString ItemTooltipNumbers(lua_State* L, const TCHAR* Key, const TCHAR* Fallback
     return Pattern;
 }
 
+FString ItemTooltipText(lua_State* L, const TCHAR* Key, const TCHAR* Fallback, std::initializer_list<FString> Values)
+{
+    const FString Pattern = Localized(L, Key, Fallback);
+    lua_getglobal(L, "format");
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 1);
+        return {};
+    }
+    lua_pushstring(L, TCHAR_TO_UTF8(*Pattern));
+    for (const FString& Value : Values) lua_pushstring(L, TCHAR_TO_UTF8(*Value));
+    const int32 Result = lua_pcall(L, 1 + int32(Values.size()), 1, 0);
+    const FString Text = Result == 0 && lua_isstring(L, -1) ? UTF8_TO_TCHAR(lua_tostring(L, -1)) : TEXT("");
+    lua_pop(L, 1);
+    return Text;
+}
+
+void AddItemResistances(lua_State* L, FWowFrameManager& Frames, int64 Handle, const FWowItemTemplate& Data)
+{
+    bool bEqual = true;
+    for (const int32 Value : Data.Resistances) bEqual &= Value == Data.Resistances[0];
+    if (bEqual)
+    {
+        const int32 Value = Data.Resistances[0];
+        if (Value)
+            Frames.TooltipAddLine(Handle, ItemTooltipText(L, TEXT("ITEM_RESIST_ALL"), TEXT("%c%d to All Resistances"),
+                {LexToString(int32(Value > 0 ? '+' : '-')), LexToString(FMath::Abs(int64(Value)))}), 1, 1, 1, false);
+        return;
+    }
+    static const TCHAR* Schools[] = {TEXT("Holy"), TEXT("Fire"), TEXT("Nature"), TEXT("Frost"), TEXT("Shadow"), TEXT("Arcane")};
+    for (int32 School = 0; School < UE_ARRAY_COUNT(Schools); ++School)
+    {
+        const int32 Value = Data.Resistances[School];
+        if (!Value) continue;
+        const FString SchoolName = Localized(L, FString::Printf(TEXT("SPELL_SCHOOL%d_CAP"), School + 1), Schools[School]);
+        Frames.TooltipAddLine(Handle, ItemTooltipText(L, TEXT("ITEM_RESIST_SINGLE"), TEXT("%c%d %s Resistance"),
+            {LexToString(int32(Value > 0 ? '+' : '-')), LexToString(FMath::Abs(int64(Value))), SchoolName}), 1, 1, 1, false);
+    }
+}
+
+void AddItemSpellEffects(lua_State* L, FWowLuaContext& Context, int64 Handle, const FWowItemTemplate& Data)
+{
+    auto& Frames = *Context.FrameManager;
+    const auto* Player = Context.EntityManager ? Context.EntityManager->GetLocalPlayer() : nullptr;
+    const auto AddEffect = [&](uint32 SpellId, const TCHAR* Token, const TCHAR* Fallback)
+    {
+        FString Description = Frames.DescribeSpell(SpellId, Player ? Player->GetLevel() : 1);
+        if (Description.IsEmpty())
+            if (const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId))
+                Description = Spell->SpellName;
+        if (!Description.IsEmpty())
+            Frames.TooltipAddLine(Handle, Localized(L, Token, Fallback) + TEXT(" ") + Description, 0, 1, 0, true);
+    };
+    bool bHasUseRecord = false;
+    for (const auto& Spell : Data.Spells)
+    {
+        if (!Spell.Id) continue;
+        switch (Spell.Trigger)
+        {
+        case 0:
+        case 5:
+            bHasUseRecord = true;
+            AddEffect(Spell.Id, TEXT("ITEM_SPELL_TRIGGER_ONUSE"), TEXT("Use:"));
+            break;
+        case 1:
+            AddEffect(Spell.Id, TEXT("ITEM_SPELL_TRIGGER_ONEQUIP"), TEXT("Equip:"));
+            break;
+        case 2:
+            AddEffect(Spell.Id, TEXT("ITEM_SPELL_TRIGGER_ONPROC"), TEXT("Chance on hit:"));
+            break;
+        }
+    }
+    if (!bHasUseRecord && Data.UseSpellId) AddEffect(Data.UseSpellId, TEXT("ITEM_SPELL_TRIGGER_ONUSE"), TEXT("Use:"));
+}
+
+void AddItemSockets(lua_State* L, FWowLuaContext& Context, int64 Handle, const FWowItemTemplate& Data,
+    const FWowItemEntity* Item)
+{
+    auto& Frames = *Context.FrameManager;
+    const auto& ItemDbc = FDbcStore::Get().ItemUi();
+    const auto GetEnchant = [Item](int32 Slot)
+    {
+        return Item ? Item->GetEnchantmentId(Slot) : 0u;
+    };
+    bool bPrismatic = GetEnchant(6) != 0;
+    static const TCHAR* Colors[] = {TEXT("Meta"), TEXT("Red"), TEXT("Yellow"), TEXT("Blue")};
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Data.Sockets); ++Index)
+    {
+        const uint32 Color = Data.Sockets[Index].Color;
+        const bool bUsePrismatic = !Color && bPrismatic;
+        if (bUsePrismatic) bPrismatic = false;
+        if (!Color && !bUsePrismatic) continue;
+        if (const auto* Enchant = ItemDbc.Enchant(GetEnchant(Index + 2)); Enchant && !Enchant->Name.IsEmpty())
+        {
+            const FString IconPath = Enchant->Gem ? WowLuaApi::ItemIconForUi(&Context, Enchant->Gem) : FString();
+            const FString Text = IconPath.IsEmpty() ? Enchant->Name :
+                FString::Printf(TEXT("|T%s:13:13|t %s"), *IconPath, *Enchant->Name);
+            Frames.TooltipAddLine(Handle, Text, 1, 1, 1, false);
+            continue;
+        }
+        const bool bAnyColor = bUsePrismatic || !(Color & 15u) || (Color & 15u) == 14u;
+        const TCHAR* Name = bAnyColor ? TEXT("No_Color") : Colors[FMath::CountTrailingZeros(Color & 15u)];
+        const FString ColorName(Name);
+        const FString Key = TEXT("EMPTY_SOCKET_") + ColorName.ToUpper();
+        const FString Fallback = bAnyColor ? FString(TEXT("Prismatic Socket")) : ColorName + TEXT(" Socket");
+        const FString Text = Localized(L, Key, Fallback);
+        const FString SocketArt = bAnyColor ? TEXT("UI-EmptySocket.blp") : FString::Printf(TEXT("UI-EmptySocket-%s.blp"), Name);
+        Frames.TooltipAddLine(Handle, FString::Printf(TEXT("|TInterface\\ItemSocketingFrame\\%s:13:13|t %s"), *SocketArt, *Text),
+            .5f, .5f, .5f, false);
+    }
+    if (const auto* Bonus = Data.SocketBonus ? ItemDbc.Enchant(Data.SocketBonus) : nullptr; Bonus && !Bonus->Name.IsEmpty())
+    {
+        const bool bActive = GetEnchant(5) == Data.SocketBonus;
+        const FString Text = ItemTooltipText(L, TEXT("ITEM_SOCKET_BONUS"), TEXT("Socket Bonus: %s"), {Bonus->Name});
+        Frames.TooltipAddLine(Handle, Text, bActive ? 0.f : .5f, bActive ? 1.f : .5f, bActive ? 0.f : .5f, false);
+    }
+}
+
+uint32 ItemSetInventoryGroup(uint32 InventoryType)
+{
+    return InventoryType == 20 ? 5 : InventoryType; // Robes and chest armor occupy the same set position.
+}
+
+void AddItemSet(lua_State* L, FWowLuaContext& Context, int64 Handle, const FWowItemTemplate& Data)
+{
+    const auto& ItemDbc = FDbcStore::Get().ItemUi();
+    const auto* Set = ItemDbc.ItemSet(Data.ItemSet);
+    if (!Set || Set->Name.IsEmpty()) return;
+    const auto* Player = Context.EntityManager ? Context.EntityManager->GetLocalPlayer() : nullptr;
+    auto& Frames = *Context.FrameManager;
+    TArray<uint32> ListedEquipped;
+    ListedEquipped.SetNumZeroed(Set->Items.Num());
+    TArray<const FWowItemTemplate*> Alternatives;
+    int32 EquippedCount = 0;
+    for (int32 Slot = 1; Player && Slot <= 19; ++Slot)
+    {
+        const auto* Instance = Equipped(&Context, Slot);
+        if (!Instance) continue;
+        const auto* EquippedItem = Template(&Context, Instance->Entry);
+        if (!EquippedItem || EquippedItem->ItemSet != Data.ItemSet) continue;
+        ++EquippedCount;
+        const int32 Index = Set->Items.Find(EquippedItem->Id);
+        if (ListedEquipped.IsValidIndex(Index) && !ListedEquipped[Index]) ListedEquipped[Index] = EquippedItem->Id;
+        else Alternatives.Add(EquippedItem);
+    }
+    for (const auto* Alternative : Alternatives)
+    {
+        for (int32 Index = 0; Index < Set->Items.Num(); ++Index)
+        {
+            const auto* Member = ItemDbc.ItemModel(Set->Items[Index]);
+            if (ListedEquipped[Index] || !Member
+                || ItemSetInventoryGroup(Member->InventoryType) != ItemSetInventoryGroup(Alternative->InventoryType)) continue;
+            ListedEquipped[Index] = Alternative->Id;
+            break;
+        }
+    }
+    int32 Total = 0;
+    TSet<uint32> Groups;
+    for (const uint32 Entry : Set->Items)
+    {
+        const auto* Member = ItemDbc.ItemModel(Entry);
+        const uint32 Group = Member ? ItemSetInventoryGroup(Member->InventoryType) : 0;
+        if (!Group || Group == 11 || Group == 12 || Group == 13 || !Groups.Contains(Group)) ++Total;
+        if (Group) Groups.Add(Group);
+    }
+    Frames.TooltipAddLine(Handle, TEXT(" "), 1, 1, 1, false);
+    Frames.TooltipAddLine(Handle, ItemTooltipText(L, TEXT("ITEM_SET_NAME"), TEXT("%s (%d/%d)"),
+        {Set->Name, LexToString(EquippedCount), LexToString(Total)}), 1, .82f, 0, false);
+
+    bool bMeetsSkill = !Set->Skill;
+    if (Set->Skill)
+    {
+        for (int32 Index = 0; Player && Index < 128; ++Index)
+        {
+            const uint16 Field = PlayerField::SKILL_INFO + Index * 3;
+            if ((Player->GetField(Field) & 0xffffu) != Set->Skill) continue;
+            bMeetsSkill = (Player->GetField(Field + 1) & 0xffffu) >= Set->SkillRank;
+            break;
+        }
+        const auto* Skill = FDbcStore::Get().SpellBook().Skill(Set->Skill);
+        const FString Name = Skill ? Skill->Name : Localized(L, TEXT("UNKNOWN"), TEXT("Unknown"));
+        const FString Text = Set->SkillRank
+            ? ItemTooltipText(L, TEXT("ITEM_MIN_SKILL"), TEXT("Requires %s (%d)"), {Name, LexToString(Set->SkillRank)})
+            : ItemTooltipText(L, TEXT("ITEM_REQ_SKILL"), TEXT("Requires %s"), {Name});
+        Frames.TooltipAddLine(Handle, Text, 1, bMeetsSkill ? 1.f : .1f, bMeetsSkill ? 1.f : .1f, false);
+    }
+    for (int32 Index = 0; Index < Set->Items.Num(); ++Index)
+    {
+        const bool bEquipped = ListedEquipped[Index] != 0;
+        const auto* Member = Template(&Context, bEquipped ? ListedEquipped[Index] : Set->Items[Index]);
+        if (Member)
+            Frames.TooltipAddLine(Handle, TEXT("  ") + Member->Name, bEquipped ? 1.f : .5f, bEquipped ? .82f : .5f,
+                bEquipped ? 0.f : .5f, false);
+    }
+    if (Set->Bonuses.IsEmpty()) return;
+    Frames.TooltipAddLine(Handle, TEXT(" "), 1, 1, 1, false);
+    for (const auto& Bonus : Set->Bonuses)
+    {
+        const FString Description = Frames.DescribeSpell(Bonus.Spell, Player ? Player->GetLevel() : 1);
+        if (Description.IsEmpty()) continue;
+        const bool bActive = bMeetsSkill && uint32(EquippedCount) >= Bonus.Threshold;
+        const FString Text = bActive
+            ? ItemTooltipText(L, TEXT("ITEM_SET_BONUS"), TEXT("Set: %s"), {Description})
+            : ItemTooltipText(L, TEXT("ITEM_SET_BONUS_GRAY"), TEXT("(%d) Set: %s"), {LexToString(Bonus.Threshold), Description});
+        Frames.TooltipAddLine(Handle, Text, bActive ? 0.f : .5f, bActive ? 1.f : .5f, bActive ? 0.f : .5f, true);
+    }
+}
+
 void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* T,uint32 Id,const FWowItemEntity* Item=nullptr,EItemTooltipView View=EItemTooltipView::Standard)
 {
     auto* F=C->FrameManager; F->TooltipClearLines(H);
@@ -504,6 +715,7 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
         }
         if(T->Armor) F->TooltipAddLine(H,ItemTooltipNumbers(L,TEXT("ARMOR_TEMPLATE"),TEXT("%d Armor"),{T->Armor}),1,1,1,false);
         for(const auto& Stat:T->Stats) if(const auto Key=StatKey(Stat.Key); !Key.IsEmpty()) F->TooltipAddLine(H,FString::Printf(TEXT("%+d %s"),Stat.Value,*StatLabel(L,Key)),1,1,1,false);
+        AddItemResistances(L, *F, H, *T);
         if (Item)
         {
             const uint32 EnchantId = Item->GetField(ItemField::ENCHANTMENT_1_1);
@@ -512,7 +724,9 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
         }
         if(T->RequiredLevel>1) F->TooltipAddLine(H,FString::Printf(TEXT("Requires Level %u"),T->RequiredLevel),1,1,1,false);
         if(!T->Description.IsEmpty()) F->TooltipAddLine(H,T->Description,1,.82f,0,true);
-        if(T->UseSpellId) { const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const auto Text=F->DescribeSpell(T->UseSpellId,P?P->GetLevel():1); if(!Text.IsEmpty()) F->TooltipAddLine(H,TEXT("Use: ")+Text,0,1,0,true); }
+        AddItemSockets(L, *C, H, *T, Item);
+        AddItemSpellEffects(L, *C, H, *T);
+        if (T->ItemSet) AddItemSet(L, *C, H, *T);
         const uint32 Maximum = Item ? Item->GetField(ItemField::MAX_DURABILITY) : View == EItemTooltipView::QuestPreview ? T->MaxDurability : 0;
         if (Maximum)
         {

@@ -1,0 +1,370 @@
+#include "WowPacketHandler.h"
+#include "Misc/Compression.h"
+#include "Net/WowPacketAudit.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogWowObjectUpdate, Log, All);
+
+namespace
+{
+bool ReadPackedUpdateGuid(FPacketReader& Reader, uint64& Guid)
+{
+    if (!Reader.CanRead(1)) return false;
+    const uint8 Mask = Reader.Data[Reader.Pos];
+    int32 Bytes = 1;
+    for (int32 Bit = 0; Bit < 8; ++Bit) Bytes += (Mask >> Bit) & 1;
+    if (!Reader.CanRead(Bytes)) return false;
+    Guid = Reader.ReadPackedGuid();
+    return true;
+}
+
+bool ReadUpdateVector(FPacketReader& Reader, FVector& Vector)
+{
+    if (!Reader.CanRead(12)) return false;
+    Vector = {Reader.ReadFloat(), Reader.ReadFloat(), Reader.ReadFloat()};
+    return !Vector.ContainsNaN();
+}
+
+bool ReadUpdateOrientation(FPacketReader& Reader, float& Angle)
+{
+    if (!Reader.CanRead(4)) return false;
+    Angle = Reader.ReadFloat();
+    return FMath::IsFinite(Angle);
+}
+
+bool ReadCreateSpline(FPacketReader& Reader, FWowMovementInfo& Move)
+{
+    if (!Reader.CanRead(4)) return false;
+    using namespace WowSplineFlags;
+    Move.SplineFlags = Reader.ReadU32();
+    if (Move.SplineFlags & FinalAngle)
+    {
+        Move.SplineMoveType = 4;
+        if (!ReadUpdateOrientation(Reader, Move.SplineFacingAngle)) return false;
+    }
+    else if (Move.SplineFlags & FinalTarget)
+    {
+        Move.SplineMoveType = 3;
+        if (!Reader.CanRead(8)) return false;
+        Move.SplineFacingTarget = Reader.ReadU64();
+    }
+    else if (Move.SplineFlags & FinalPoint)
+    {
+        Move.SplineMoveType = 2;
+        if (!ReadUpdateVector(Reader, Move.SplineFacingPoint)) return false;
+    }
+
+    if (!Reader.CanRead(32)) return false;
+    Move.SplineElapsed = static_cast<float>(Reader.ReadU32());
+    Move.SplineDuration = Reader.ReadU32();
+    Move.SplineId = Reader.ReadU32();
+    FWowCreateSpline Shape;
+    Shape.DurationModifier = Reader.ReadFloat();
+    Shape.NextDurationModifier = Reader.ReadFloat();
+    Shape.VerticalAcceleration = Reader.ReadFloat();
+    Shape.EffectStart = Reader.ReadU32();
+    Shape.bTransportRelative = Move.TransportGuid != 0;
+    if (!FMath::IsFinite(Shape.DurationModifier) || !FMath::IsFinite(Shape.NextDurationModifier)
+        || !FMath::IsFinite(Shape.VerticalAcceleration)
+        || Shape.DurationModifier <= 0.f || Shape.NextDurationModifier <= 0.f) return false;
+
+    const uint32 NodeCount = Reader.ReadU32();
+    constexpr int32 TailBytes = 1 + 12;
+    if (Reader.Remaining() < TailBytes
+        || NodeCount > static_cast<uint32>((Reader.Remaining() - TailBytes) / 12)
+        || (NodeCount > 0 && NodeCount < 4)) return false;
+    if (NodeCount > 0)
+    {
+        // A create spline carries both virtual controls. These shape the
+        // curve and are outside the playable node range.
+        if (!ReadUpdateVector(Reader, Shape.LeadingControl) || !ReadUpdateVector(Reader, Move.SplineStartPosition)) return false;
+        Move.SplineWaypoints.Reserve(static_cast<int32>(NodeCount) - 3);
+        for (uint32 Index = 2; Index < NodeCount - 1; ++Index)
+        {
+            FVector Node;
+            if (!ReadUpdateVector(Reader, Node)) return false;
+            Move.SplineWaypoints.Emplace(Node);
+        }
+        if (!ReadUpdateVector(Reader, Shape.TrailingControl)) return false;
+    }
+
+    const uint8 Mode = Reader.ReadU8();
+    if (Mode > 1 || !ReadUpdateVector(Reader, Shape.Endpoint)) return false;
+    Shape.bCatmullRom = Mode == 1;
+    Move.bHasActiveSpline = NodeCount > 0 && Move.SplineDuration > 0 && !(Move.SplineFlags & (Done | NoSpline));
+    if (Move.bHasActiveSpline)
+    {
+        Move.CreateSpline = MoveTemp(Shape);
+        Move.CacheCreateSplineLengths();
+    }
+    else
+    {
+        Move.SplineWaypoints.Reset();
+    }
+    return true;
+}
+
+void ApplyObjectMovement(FWowEntity& Entity, uint16 Flags, const FWowMovementInfo& Movement)
+{
+    if (Flags & UpdateFlag::LIVING)
+    {
+        const float CollisionHeight = Entity.Movement.CollisionHeight;
+        Entity.Movement = Movement;
+        Entity.Movement.CollisionHeight = CollisionHeight;
+    }
+    else if (Flags & (UpdateFlag::POSITION | UpdateFlag::STATIONARY_POSITION))
+    {
+        Entity.Movement.Position = Movement.Position;
+        Entity.Movement.Orientation = Movement.Orientation;
+        if (Flags & UpdateFlag::POSITION)
+        {
+            Entity.Movement.TransportGuid = Movement.TransportGuid;
+            Entity.Movement.TransportOffset = Movement.TransportOffset;
+            Entity.Movement.TransportOrientation = Movement.TransportOrientation;
+        }
+    }
+}
+}
+
+void FWowPacketHandler::HandleUpdateObject(FPacketReader& R)
+{
+    uint32 BlockCount = 0;
+    if (!ApplyObjectUpdatePacket(R, BlockCount)) return;
+    UE_LOG(LogWowObjectUpdate, Verbose, TEXT("UPDATE_OBJECT: %u blocks (%d entities tracked)"), BlockCount, EntityManager.Num());
+}
+
+void FWowPacketHandler::HandleCompressedUpdateObject(FPacketReader& R)
+{
+    if (!R.CanRead(4)) return;
+    const uint32 Size = R.ReadU32();
+    if (!R.Remaining() || Size == 0 || Size > 10 * 1024 * 1024) return;
+    TArray<uint8> Decompressed;
+    Decompressed.SetNumUninitialized(static_cast<int32>(Size));
+    if (!FCompression::UncompressMemory(NAME_Zlib, Decompressed.GetData(), Decompressed.Num(), R.Data + R.Pos, R.Remaining())) return;
+    FPacketReader Body(Decompressed);
+    uint32 BlockCount = 0;
+    if (!ApplyObjectUpdatePacket(Body, BlockCount)) return;
+    UE_LOG(LogWowObjectUpdate, Verbose, TEXT("COMPRESSED_UPDATE_OBJECT: %u blocks (%d entities tracked)"),
+        BlockCount, EntityManager.Num());
+}
+
+bool FWowPacketHandler::ApplyObjectUpdatePacket(FPacketReader& R, uint32& BlockCount)
+{
+    if (!R.CanRead(4)) return false;
+    BlockCount = R.ReadU32();
+    if (BlockCount > static_cast<uint32>(R.Remaining() / 2)) return false;
+    TArray<FObjectUpdate, TInlineAllocator<4>> Updates;
+    for (uint32 Index = 0; Index < BlockCount; ++Index)
+    {
+        if (!ReadUpdateBlock(R, Updates.AddDefaulted_GetRef())) return false;
+    }
+    if (R.Remaining()) return false;
+    for (const FObjectUpdate& Update : Updates) ApplyUpdateBlock(Update);
+    return true;
+}
+
+bool FWowPacketHandler::ReadUpdateBlock(FPacketReader& R, FObjectUpdate& Update)
+{
+    if (!R.CanRead(1)) return false;
+    Update.Type = R.ReadU8();
+    if (Update.Type == UpdateType::OUT_OF_RANGE_OBJECTS || Update.Type == UpdateType::NEAR_OBJECTS)
+    {
+        if (!R.CanRead(4)) return false;
+        const uint32 Count = R.ReadU32();
+        if (Count > static_cast<uint32>(R.Remaining())) return false;
+        for (uint32 Index = 0; Index < Count; ++Index)
+        {
+            uint64 Guid = 0;
+            if (!ReadPackedUpdateGuid(R, Guid)) return false;
+            if (Update.Type == UpdateType::OUT_OF_RANGE_OBJECTS) Update.Removed.Add(Guid);
+        }
+        return true;
+    }
+
+    if (Update.Type > UpdateType::CREATE_OBJECT2 || !ReadPackedUpdateGuid(R, Update.Guid) || !Update.Guid) return false;
+    if (Update.Type == UpdateType::VALUES) return ReadUpdateFields(R, Update.Fields);
+    if (Update.Type != UpdateType::MOVEMENT)
+    {
+        if (!R.CanRead(1)) return false;
+        Update.ObjectType = R.ReadU8();
+    }
+    if (!ReadUpdateMovement(R, Update)) return false;
+    return Update.Type == UpdateType::MOVEMENT || ReadUpdateFields(R, Update.Fields);
+}
+
+bool FWowPacketHandler::ReadUpdateMovement(FPacketReader& R, FObjectUpdate& Update)
+{
+    if (!R.CanRead(2)) return false;
+    const uint16 Flags = R.ReadU16();
+    Update.MovementFlags = Flags;
+    auto& Move = Update.Movement;
+    if (Flags & UpdateFlag::LIVING)
+    {
+        if (!ReadMovementInfo(R, Move)) return false;
+    }
+    else if (Flags & UpdateFlag::POSITION)
+    {
+        if (!ReadPackedUpdateGuid(R, Move.TransportGuid)
+            || !ReadUpdateVector(R, Move.Position) || !ReadUpdateVector(R, Move.TransportOffset)
+            || !ReadUpdateOrientation(R, Move.Orientation) || !ReadUpdateOrientation(R, Move.TransportOrientation)) return false;
+    }
+    else if (Flags & UpdateFlag::STATIONARY_POSITION)
+    {
+        if (!ReadUpdateVector(R, Move.Position) || !ReadUpdateOrientation(R, Move.Orientation)) return false;
+    }
+
+    const int32 EarlyTrailerBytes = ((Flags & 0x0008) ? 4 : 0) + ((Flags & UpdateFlag::LOWGUID) ? 4 : 0);
+    if (!R.CanRead(EarlyTrailerBytes)) return false;
+    R.Skip(EarlyTrailerBytes);
+    if (Flags & UpdateFlag::HAS_TARGET)
+    {
+        uint64 Target = 0;
+        if (!ReadPackedUpdateGuid(R, Target)) return false;
+    }
+    if (Flags & UpdateFlag::TRANSPORT)
+    {
+        if (!R.CanRead(4)) return false;
+        R.Skip(4);
+    }
+    if (Flags & UpdateFlag::VEHICLE)
+    {
+        if (!R.CanRead(8)) return false;
+        Update.VehicleId = R.ReadU32();
+        if (!FMath::IsFinite(R.ReadFloat())) return false;
+    }
+    if (Flags & UpdateFlag::ROTATION)
+    {
+        if (!R.CanRead(8)) return false;
+        R.Skip(8);
+    }
+    return true;
+}
+
+bool FWowPacketHandler::ReadMovementInfo(FPacketReader& R, FWowMovementInfo& Out)
+{
+    uint32 Time = 0;
+    if (!ParseMovementPayload(R, Out, Time, false) || !R.CanRead(36)) return false;
+    float* Speeds[] = {&Out.WalkSpeed, &Out.RunSpeed, &Out.RunBackSpeed, &Out.SwimSpeed, &Out.SwimBackSpeed,
+        &Out.FlightSpeed, &Out.FlightBackSpeed, &Out.TurnRate, &Out.PitchRate};
+    for (float* Speed : Speeds)
+    {
+        *Speed = R.ReadFloat();
+        if (!FMath::IsFinite(*Speed)) return false;
+    }
+    return !(Out.MoveFlags & 0x08000000) || ReadCreateSpline(R, Out);
+}
+
+bool FWowPacketHandler::ReadUpdateFields(FPacketReader& R, TArray<TPair<uint16, uint32>>& Fields)
+{
+    if (!R.CanRead(1)) return false;
+    const uint8 Count = R.ReadU8();
+    if (!R.CanRead(Count * 4)) return false;
+    TArray<uint32, TInlineAllocator<8>> Masks;
+    for (int32 Index = 0; Index < Count; ++Index) Masks.Add(R.ReadU32());
+    for (int32 Block = 0; Block < Count; ++Block)
+    {
+        const uint32 Mask = Masks[Block];
+        for (int32 Bit = 0; Bit < 32; ++Bit)
+        {
+            if (!(Mask & (1u << Bit))) continue;
+            if (!R.CanRead(4)) return false;
+            Fields.Emplace(static_cast<uint16>(Block * 32 + Bit), R.ReadU32());
+        }
+    }
+    return true;
+}
+
+void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
+{
+    const uint64 Guid = Update.Guid;
+    if (Update.Type == UpdateType::NEAR_OBJECTS) return;
+    if (Update.Type == UpdateType::OUT_OF_RANGE_OBJECTS)
+    {
+        for (const uint64 Removed : Update.Removed)
+        {
+            CacheGroupUnit(Removed);
+            EntityManager.Remove(Removed);
+            ++EntitiesDestroyed;
+        }
+        return;
+    }
+    if (Update.Type == UpdateType::VALUES)
+    {
+        FWowEntity* Entity = EntityManager.Find(Guid);
+        if (!Entity) return;
+        const int32 PreviousHealth = Entity->IsUnit() ? Entity->GetHealth() : 0;
+        ApplyUpdateFields(Update.Fields, *Entity);
+        if (PreviousHealth > 0 && Entity->IsUnit() && Entity->GetHealth() == 0)
+        {
+            RecordUnitDeath(Guid);
+            OnEntityDeath.Broadcast(Guid);
+        }
+        if (const uint32 TypeMask = Entity->GetField(ObjectField::TYPE); TypeMask != 0)
+        {
+            Entity = &EntityManager.PromoteToTyped(Guid, TypeMask);
+            Entity->Entry = Entity->GetField(ObjectField::ENTRY);
+            Entity->Scale = Entity->GetFieldFloat(ObjectField::SCALE_X);
+            if (Entity->Scale == 0.f) Entity->Scale = 1.f;
+        }
+        if (Guid == EntityManager.LocalPlayerGuid && Entity->IsUnit() && Entity->GetHealth() == 0)
+            OnPlayerDeath.Broadcast();
+        ++EntitiesUpdated;
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return;
+    }
+
+    FWowEntity& BaseEntity = EntityManager.GetOrCreate(Guid);
+    ApplyObjectMovement(BaseEntity, Update.MovementFlags, Update.Movement);
+    if (Update.MovementFlags & UpdateFlag::VEHICLE) BaseEntity.VehicleId = Update.VehicleId;
+    if (Update.Type == UpdateType::MOVEMENT)
+    {
+        EntityManager.OnEntityUpdated.Broadcast(BaseEntity);
+        return;
+    }
+
+    BaseEntity.ObjectTypeId = Update.ObjectType;
+    ApplyUpdateFields(Update.Fields, BaseEntity);
+    BaseEntity.TypeMask = BaseEntity.GetField(ObjectField::TYPE);
+    FWowEntity& Entity = EntityManager.PromoteToTyped(Guid, BaseEntity.TypeMask);
+    Entity.ObjectTypeId = Update.ObjectType;
+    Entity.Entry = Entity.GetField(ObjectField::ENTRY);
+    Entity.Scale = Entity.GetFieldFloat(ObjectField::SCALE_X);
+    if (Entity.Scale == 0.f) Entity.Scale = 1.f;
+    if (Entity.Movement.CreateSpline.IsSet() && WowPacketAudit::Enabled())
+    {
+        const auto& Move = Entity.Movement;
+        const auto& Shape = Move.CreateSpline.GetValue();
+        UE_LOG(LogWowObjectUpdate, Log, TEXT("create-spline entry=%u elapsed=%.0f duration=%u mode=%s points=%d"),
+            Entity.Entry, Move.SplineElapsed, Move.SplineDuration, Shape.bCatmullRom ? TEXT("catmull-rom") : TEXT("linear"),
+            Move.SplineWaypoints.Num());
+    }
+    ++EntitiesCreated;
+    if (Guid == EntityManager.LocalPlayerGuid) RefreshQuestLog();
+    EntityManager.OnEntityCreated.Broadcast(Entity);
+    if (Entity.IsItem()) OnPlayerInventoryUpdate.Broadcast();
+}
+
+void FWowPacketHandler::ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& Fields, FWowEntity& Entity)
+{
+    if (Fields.IsEmpty()) return;
+    bool bInventoryUpdated = false;
+    bool bHealthUpdated = false;
+    bool bPowerUpdated = false;
+    for (const auto& Field : Fields)
+    {
+        const uint16 Index = Field.Key;
+        Entity.SetField(Index, Field.Value);
+        bInventoryUpdated |= Entity.IsPlayer()
+            && ((Index >= PlayerField::INV_SLOT_HEAD && Index <= PlayerField::INV_SLOT_LAST + 1)
+                || (Index >= PlayerField::PACK_SLOT_START && Index <= PlayerField::PACK_SLOT_END)
+                || (Index >= PlayerField::BANK_SLOT_START && Index <= PlayerField::BANK_SLOT_END)
+                || (Index >= PlayerField::BANKBAG_SLOT_1 && Index <= PlayerField::BANKBAG_SLOT_END)
+                || Index == PlayerField::BYTES_2);
+        bHealthUpdated |= Entity.IsUnit() && (Index == UnitField::HEALTH || Index == UnitField::MAXHEALTH);
+        bPowerUpdated |= Entity.IsUnit() && ((Index >= UnitField::POWER1 && Index <= UnitField::POWER7)
+            || (Index >= UnitField::MAXPOWER1 && Index <= UnitField::MAXPOWER7));
+    }
+    if (Entity.Guid == EntityManager.LocalPlayerGuid) RefreshQuestLog();
+    if (bInventoryUpdated) OnPlayerInventoryUpdate.Broadcast();
+    if (bHealthUpdated) OnUnitHealthUpdate.Broadcast(Entity.Guid);
+    if (bPowerUpdated) OnUnitPowerUpdate.Broadcast(Entity.Guid);
+}

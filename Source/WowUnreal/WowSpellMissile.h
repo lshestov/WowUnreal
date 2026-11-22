@@ -10,7 +10,7 @@ class WOWUNREAL_API AWowSpellMissile : public AActor
     GENERATED_BODY()
 public:
     AWowSpellMissile();
-    void Initialize(const FVector& Start,const FVector& End,float TravelTime,float Elapsed=0);
+    void Initialize(const FVector& Start,const FVector& End,float TravelTime,float Elapsed=0,TOptional<float> Elevation={});
     static uint32 TravelMilliseconds(float Distance,float CasterReach,float Speed);
     void BindTarget(uint32 Spell,uint64 Caster,uint64 Target,AActor* Actor,const FVector& Offset);
     uint32 GetSpellId() const {return SpellId;}
@@ -24,6 +24,7 @@ public:
 private:
     FVector StartPos=FVector::ZeroVector,EndPos=FVector::ZeroVector;
     float TotalTravelTime=0;
+    double ArcHeight=0;
     double FlightStartedAt=0;
     bool bIsInitialized=false;
     uint32 SpellId=0;

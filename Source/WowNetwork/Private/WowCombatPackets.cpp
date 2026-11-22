@@ -49,20 +49,33 @@ bool Targets(FPacketReader& R,uint64& Target,FWowSpellLaunch* Launch=nullptr)
     return true;
 }
 // Validate every flagged trailer before changing cast state or publishing rows.
-bool CastTail(FPacketReader& R,uint32 Flags,uint32 TargetMask,bool Go)
+bool CastTail(FPacketReader& R,FWowSpellLaunch& Cast,bool Go)
 {
+    const uint32 Flags = Cast.CastFlags, TargetMask = Cast.TargetMask;
     const auto Skip=[&](int32 Bytes) {if(!R.CanRead(Bytes)) return false; R.Skip(Bytes); return true;};
-    if((Flags&0x800) && !Skip(4)) return false; // remaining power
+    if (Flags & 0x800)
+    {
+        if (!R.CanRead(4)) return false;
+        Cast.PowerRemaining = R.ReadU32();
+    }
     if(Flags&0x200000) // before/after rune masks, then cooldowns of spent runes
     {
         if(!R.CanRead(2)) return false;
-        const uint8 Before=R.ReadU8(),After=R.ReadU8();
-        for(int32 I=0;I<6;++I) if((Before&(1<<I)) && !(After&(1<<I)) && !Skip(1)) return false;
+        Cast.RunesBefore=R.ReadU8();
+        Cast.RunesAfter=R.ReadU8();
+        for (int32 Slot=0; Slot<6; ++Slot)
+        {
+            if (!(Cast.RunesBefore & ~Cast.RunesAfter & (1 << Slot))) continue;
+            if (!R.CanRead(1)) return false;
+            Cast.RuneProgress[Slot] = R.ReadU8();
+        }
     }
     if(Go && (Flags&0x20000))
     {
-        if(!R.CanRead(8) || !FMath::IsFinite(R.ReadFloat())) return false;
-        R.ReadU32(); // trajectory delay
+        if(!R.CanRead(8)) return false;
+        Cast.TrajectoryElevation=R.ReadFloat();
+        if(!FMath::IsFinite(Cast.TrajectoryElevation)) return false;
+        Cast.TrajectoryDelayMs=R.ReadU32();
     }
     if((Flags&0x20) && !Skip(8)) return false; // ammo display and inventory type
     if(Go && (Flags&0x80000) && !Skip(8)) return false; // visual chain
@@ -120,8 +133,12 @@ void FWowPacketHandler::HandleSpellStart(FPacketReader& R)
     uint64 Object=0,Caster=0,Target=0;
     if(!Guid(R,Object) || !Guid(R,Caster) || !R.CanRead(13)) return;
     FWowSpellLaunch TargetInfo;
-    const uint8 Counter=R.ReadU8(); const uint32 Spell=R.ReadU32(),Flags=R.ReadU32(); const int32 Time=int32(R.ReadU32()); if(!Targets(R,Target,&TargetInfo) || !CastTail(R,Flags,TargetInfo.TargetMask,false)) return;
+    const uint8 Counter=R.ReadU8(); const uint32 Spell=R.ReadU32(),Flags=R.ReadU32(); const int32 Time=int32(R.ReadU32());
+    TargetInfo.CastFlags=Flags;
+    TargetInfo.CasterGuid=Caster;
+    if(!Targets(R,Target,&TargetInfo) || !CastTail(R,TargetInfo,false)) return;
     const auto* Definition=FDbcStore::Get().Spells().GetById(Spell);
+    ApplyCastResources(TargetInfo, Definition);
     if (Definition && Caster && Caster == EntityManager.LocalPlayerGuid && Object == Caster && !(Flags & 0x1))
     {
         const auto* Request = PendingLocalSpellCooldowns.Find(Counter);
@@ -262,7 +279,8 @@ void FWowPacketHandler::HandleSpellGo(FPacketReader& R)
             Missed.Add(MoveTemp(Reflected));
         }
     }
-    uint64 ExplicitTarget=0; if(!Targets(R,ExplicitTarget,&Launch) || !CastTail(R,Flags,Launch.TargetMask,true)) return; if(ExplicitTarget) Target=ExplicitTarget;
+    uint64 ExplicitTarget=0; if(!Targets(R,ExplicitTarget,&Launch) || !CastTail(R,Launch,true)) return; if(ExplicitTarget) Target=ExplicitTarget;
+    ApplyCastResources(Launch, Definition);
     Launch.ExplicitTargetGuid=ExplicitTarget;
     if(Caster==EntityManager.LocalPlayerGuid && LocalQueuedMeleeSpell==Spell && LocalQueuedMeleeCounter==Counter)
         SetLocalQueuedMeleeSpell(0);
@@ -391,6 +409,7 @@ void FWowPacketHandler::HandleAttackerStateUpdate(FPacketReader& R)
     if(!Miss.IsEmpty()) { E.Event=TEXT("SWING_MISSED"); E.Values={V::S(Miss)}; if(Miss==TEXT("ABSORB") || Miss==TEXT("RESIST") || Miss==TEXT("BLOCK")) E.Values.Add(V::N(Miss==TEXT("ABSORB")?Absorb:Miss==TEXT("RESIST")?Resist:Blocked)); }
     else { E.Event=TEXT("SWING_DAMAGE"); E.Values={V::N(Damage),V::N(Overkill),V::N(School?School:1),V::Optional(Resist),V::Optional(Blocked),V::Optional(Absorb),V::B((Hit&0x200)!=0),V::B((Hit&0x10000)!=0),V::B((Hit&0x20000)!=0)}; }
     const uint64 Source=E.Source,Destination=E.Destination;
+    if (Source == EntityManager.LocalPlayerGuid) LocalSwingError=0;
     RecordCombat(MoveTemp(E));
     OnAttackerStateUpdate.Broadcast(Source,Destination,Hit,Damage);
 }

@@ -60,6 +60,27 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
         for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
             ItemLimits.Add(Parser.GetUInt(Row,0), FItemLimit{Localized(Row,1), Parser.GetUInt(Row,18)});
     }
+    if (Read(TEXT("ItemSet.dbc"), 53))
+    {
+        ItemSets.Reset();
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            FItemSet Set;
+            Set.Name = Localized(Row, 1);
+            for (uint32 Column = 18; Column < 35; ++Column)
+                if (const uint32 Item = Parser.GetUInt(Row, Column)) Set.Items.Add(Item);
+            for (uint32 Index = 0; Index < 8; ++Index)
+                if (const uint32 Spell = Parser.GetUInt(Row, 35 + Index))
+                    Set.Bonuses.Add({Spell, Parser.GetUInt(Row, 43 + Index)});
+            Set.Bonuses.StableSort([](const FItemSet::FBonus& A, const FItemSet::FBonus& B)
+            {
+                return A.Threshold < B.Threshold;
+            });
+            Set.Skill = Parser.GetUInt(Row, 51);
+            Set.SkillRank = Parser.GetUInt(Row, 52);
+            ItemSets.Add(Parser.GetUInt(Row, 0), MoveTemp(Set));
+        }
+    }
     if(Read(TEXT("ItemExtendedCost.dbc"),16))
     {
         ExtendedCosts.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I)
@@ -117,7 +138,7 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
     }
     if(Read(TEXT("SpellItemEnchantment.dbc"),38))
     {
-        Enchants.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I) { FEnchant Row; Row.Name=Parser.GetString(I,14); Row.Gem=Parser.GetUInt(I,33); Row.Flags=Parser.GetUInt(I,32); Enchants.Add(Parser.GetUInt(I,0),MoveTemp(Row)); }
+        Enchants.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I) { FEnchant Row; Row.Name=Localized(I,14); Row.Gem=Parser.GetUInt(I,33); Row.Flags=Parser.GetUInt(I,32); Enchants.Add(Parser.GetUInt(I,0),MoveTemp(Row)); }
     }
     if(Read(TEXT("ChatChannels.dbc"),37))
     {

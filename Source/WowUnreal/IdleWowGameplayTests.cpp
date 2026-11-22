@@ -442,15 +442,42 @@ bool FGameplayItemTemplate::RunTest(const FString&)
     Item.Add(uint32(0)).Add(uint32(20)).Add(uint32(0)).Add(uint32(1)).Add(uint32(7)).Add(int32(5));
     Item.Add(uint32(0)).Add(uint32(0)); // scaling
     Item.Add(2.f).Add(3.f).Add(uint32(0)).Add(0.f).Add(0.f).Add(uint32(0));
-    Item.Add(uint32(32)); for(int32 I=0; I<6; ++I) Item.Add(uint32(0));
+    Item.Add(uint32(32)).Add(int32(1)).Add(int32(16)).Add(int32(-2)).Add(int32(4)).Add(int32(5)).Add(int32(6));
     Item.Add(uint32(1500)).Add(uint32(0)).Add(0.f);
-    for(int32 I=0; I<5; ++I) { Item.Add(uint32(I==0?6995:0)).Add(uint32(0)); for(int32 J=0; J<4; ++J) Item.Add(uint32(0)); }
+    Item.Add(uint32(6995)).Add(uint32(0)).Add(int32(-3)).Add(int32(5000)).Add(uint32(17)).Add(int32(25000));
+    Item.Add(uint32(22683)).Add(uint32(1)).Add(int32(0)).Add(int32(-1)).Add(uint32(0)).Add(int32(-1));
+    for (int32 I = 0; I < 3; ++I)
+        Item.Add(uint32(0)).Add(uint32(0)).Add(int32(0)).Add(int32(-1)).Add(uint32(0)).Add(int32(-1));
     Item.Add(uint32(1)).Text("A server supplied description");
-    for(int32 I=0; I<16; ++I) Item.Add(uint32(I==11?40:I==14?8:0));
+    for (int32 I = 0; I < 10; ++I) Item.Add(uint32(100 + I)); // Page text through block.
+    Item.Add(uint32(654)).Add(uint32(40)).Add(uint32(85)).Add(uint32(1)).Add(uint32(8)).Add(uint32(4));
+    Item.Add(uint32(4)).Add(uint32(0)).Add(uint32(2)).Add(uint32(44)).Add(uint32(8)).Add(uint32(0));
+    Item.Add(uint32(2871)).Add(uint32(16)).Add(uint32(275));
+    Item.Add(1.5f).Add(uint32(1800)).Add(uint32(24)).Add(uint32(141));
+    int32 Notifications = 0;
+    Handler.OnPlayerInventoryUpdate.AddLambda([&] { ++Notifications; });
+    for (int32 Omitted = 1; Omitted <= Item.Data.Num(); ++Omitted)
+        Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE,
+            TArray<uint8>(Item.Data.GetData(), Item.Data.Num() - Omitted));
+    TArray<uint8> Trailing = Item.Data;
+    Trailing.Add(0);
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE, Trailing);
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE, {0x57, 0x05, 0x00, 0x80});
+    TestTrue(TEXT("Incomplete, trailing or negative replies never add a template"), Handler.ItemTemplates.IsEmpty() && Notifications == 0);
     Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE,Item.Data);
     const auto* Template=Handler.ItemTemplates.Find(1367);
     TestTrue(TEXT("Item metadata supplies its actual name and equipment type"),Template && Template->Name==TEXT("Ragged Leather Boots") && Template->InventoryType==8 && Template->RequiredLevel==1);
     TestTrue(TEXT("Item tooltip and use metadata follow the complete WotLK response"),Template && Template->SellPrice==20 && Template->ItemLevel==2 && Template->MaxStack==20 && Template->Armor==32 && Template->Delay==1500 && Template->UseSpellId==6995 && Template->Description==TEXT("A server supplied description") && Template->MaxDurability==40 && Template->BagFamily==8 && Template->Stats.Num()==1 && Template->Stats[0].Key==7 && Template->Stats[0].Value==5);
+    TestTrue(TEXT("Six resistances and equip and use spell records preserve their separate signed fields"), Template
+        && Template->Resistances[0] == 1 && Template->Resistances[1] == 16 && Template->Resistances[2] == -2
+        && Template->Resistances[3] == 4 && Template->Resistances[4] == 5 && Template->Resistances[5] == 6
+        && Template->Spells[0].Charges == -3 && Template->Spells[0].Cooldown == 5000
+        && Template->Spells[0].Category == 17 && Template->Spells[0].CategoryCooldown == 25000
+        && Template->Spells[1].Id == 22683 && Template->Spells[1].Trigger == 1 && Template->Spells[1].Cooldown == -1);
+    TestTrue(TEXT("The true tail locates set, socket and neighboring fields"), Template && Template->ItemSet == 654
+        && Template->Sockets[0].Color == 4 && Template->Sockets[1].Color == 2 && Template->Sockets[1].Content == 44
+        && Template->Sockets[2].Color == 8 && Template->SocketBonus == 2871 && Template->GemProperties == 16
+        && Template->RequiredDisenchantSkill == 275 && Notifications == 1);
     return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGameplayAuraPackets,"WowUnreal.Gameplay.AuraPackets",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)

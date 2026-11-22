@@ -24,7 +24,7 @@
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitName('target')=='Tunnel Rat Kobold'); SetCVar('threatWarning','3'); SetCVar('threatShowNumeric','1'); QAThreatChanged=0; QAThreatListChanged=0; local watch=CreateFrame('Frame'); watch:RegisterEvent('UNIT_THREAT_LIST_UPDATE'); watch:RegisterEvent('UNIT_THREAT_SITUATION_UPDATE'); watch:SetScript('OnEvent',function(_,event,unit) if event=='UNIT_THREAT_LIST_UPDATE' and unit=='target' then QAThreatListChanged=QAThreatListChanged+1 elseif event=='UNIT_THREAT_SITUATION_UPDATE' and unit=='player' then QAThreatChanged=QAThreatChanged+1 end end); SendChatMessage('.gm off','SAY')"},
     {"op":"wait","seconds":0.4},
     {"op":"lua","code":"assert(UnitCanAttack('player','target')); CastSpellByID(133)"},
-    {"op":"lua_wait","condition":"(function() local tank,status,pct,raw,threat=UnitDetailedThreatSituation('player','target'); return tank==1 and status==3 and pct==100 and raw==100 and type(threat)=='number' and threat>0 and UnitThreatSituation('player')==3 and UnitThreatSituation('player','target')==3 and QAThreatChanged>=1 and QAThreatListChanged>=1 end)()","timeout":15},
+    {"op":"lua_wait","condition":"(function() local tank,status,pct,raw,threat=UnitDetailedThreatSituation('player','target'); return tank==1 and status==3 and pct==100 and raw==255 and type(threat)=='number' and threat>0 and UnitThreatSituation('player')==3 and UnitThreatSituation('player','target')==3 and QAThreatChanged>=1 and QAThreatListChanged>=1 end)()","timeout":15},
     {"op":"lua_wait","condition":"TargetFrameNumericalThreat:IsVisible() and TargetFrameNumericalThreat.text:GetText()=='100%'","timeout":5},
     {"op":"capture","name":"01-kobold-combat-threat"},
     {"op":"lua","code":"CastSpellByID(133)"},

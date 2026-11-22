@@ -14,6 +14,11 @@ struct FWowSpellLaunch
     uint32 SpellId=0,CastFlags=0,ServerTimeMs=0;
     uint8 Counter=0;
     uint32 TargetMask=0;
+    TOptional<uint32> PowerRemaining;
+    uint8 RunesBefore=0, RunesAfter=0;
+    uint8 RuneProgress[6] = {};
+    TOptional<uint32> TrajectoryDelayMs;
+    float TrajectoryElevation=0;
     uint64 SourceTransport=0,DestinationTransport=0;
     FVector Source=FVector::ZeroVector,Destination=FVector::ZeroVector;
     double ReceivedAt=0;

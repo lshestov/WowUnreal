@@ -3363,6 +3363,34 @@ static int LF_TooltipSetUnit(lua_State* L)
 	if(!Race.IsEmpty()) Details+=TEXT(" ")+Race;
 	if(!Class.IsEmpty()) Details+=TEXT(" ")+Class;
 	Ctx->FrameManager->TooltipAddLine(TooltipHandle,Details,1,1,1,false);
+    if (Ctx->ConnectionManager)
+    {
+        auto& Packets = Ctx->ConnectionManager->PacketHandler;
+        const auto* Unit = Packets.EntityManager.FindUnit(Entity->Guid);
+        if (Unit && Unit->IsDead())
+        {
+            const auto AddOwner = [&](uint64 Guid, const char* Label)
+            {
+                if (!Guid) return;
+                const FString* Name = Packets.PlayerNameCache.Find(Guid);
+                if (!Name)
+                {
+                    if (!Packets.MissingContactNames.Contains(Guid))
+                    {
+                        Packets.PendingLootOwnerNames.Add(Guid);
+                        Packets.RequestPlayerName(Guid);
+                    }
+                    return;
+                }
+                lua_getglobal(L, Label);
+                const char* Text = lua_tostring(L, -1);
+                if (Text) Ctx->FrameManager->TooltipAddLine(TooltipHandle, FString(UTF8_TO_TCHAR(Text)) + TEXT(": ") + *Name, 1,1,1,false);
+                lua_pop(L, 1);
+            };
+            AddOwner(Unit->MasterLooterGuid, "MASTER_LOOTER");
+            AddOwner(Unit->LooterGuid, "LOOT");
+        }
+    }
 	Ctx->FrameManager->SetFrameVisible(TooltipHandle,true);
 	if(Ctx->EventSystem) Ctx->EventSystem->RunFrameScript(TooltipHandle,TEXT("OnTooltipSetUnit"));
 	lua_pushboolean(L,true); return 1;

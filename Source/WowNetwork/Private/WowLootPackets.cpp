@@ -1,4 +1,28 @@
 #include "WowPacketHandler.h"
+#include "Net/WowPacketAudit.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogWowLootAssignments, Log, All);
+
+void FWowPacketHandler::HandleLootList(FPacketReader& Reader)
+{
+    if (!Reader.CanRead(10)) return;
+    auto* Victim = EntityManager.FindUnit(Reader.ReadU64());
+    if (!Victim) return;
+    const auto ReadOwner = [&Reader](uint64& Guid)
+    {
+        if (!Reader.CanRead(1) || !Reader.CanRead(1 + FMath::CountBits(Reader.Data[Reader.Pos]))) return false;
+        Guid = Reader.ReadPackedGuid();
+        return true;
+    };
+    uint64 Master, Looter;
+    if (!ReadOwner(Master) || !ReadOwner(Looter) || Reader.Remaining()) return;
+    Victim->MasterLooterGuid=Master;
+    Victim->LooterGuid=Looter;
+    ++LootAssignmentRevision;
+    if (WowPacketAudit::Enabled())
+        UE_LOG(LogWowLootAssignments, Log, TEXT("loot-owners unit=%016llX master=%016llX looter=%016llX"), Victim->Guid, Master, Looter);
+    EntityManager.OnEntityUpdated.Broadcast(*Victim);
+}
 
 FWowLootRoll* FWowPacketHandler::FindLootRoll(uint64 Guid,uint32 Slot)
 {
@@ -7,6 +31,8 @@ FWowLootRoll* FWowPacketHandler::FindLootRoll(uint64 Guid,uint32 Slot)
 }
 void FWowPacketHandler::ResetLootState()
 {
+    PendingLootOwnerNames.Reset();
+    ++LootAssignmentRevision;
     const uint32 Revision=Loot.Revision+1; Loot=FWowLootState(); Loot.Revision=Revision;
     // UI contexts can survive a session transition. Keep their public IDs and
     // event sequence monotonic so an old frame cannot suppress a new roll.

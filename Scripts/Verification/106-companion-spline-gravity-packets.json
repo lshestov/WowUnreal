@@ -1,0 +1,31 @@
+{
+  "description": "Summon a Gryphon Hatchling, mount and dismount, and match the companion's realm spline-gravity state changes.",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpells": [69535],
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "qaVerifySplineGravity": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"splineGravityDisabled","direction":"rx","opcode":"04D3","minBytes":2,"maxBytes":9},
+    {"name":"splineGravityRestored","direction":"rx","opcode":"04D4","minBytes":2,"maxBytes":9}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and IsSpellKnown(69535)); CastSpellByID(69535)"},
+    {"op":"select_entry","entry":36908,"timeout":20},
+    {"op":"frame_camera_target","distance":650},
+    {"op":"lua","code":"assert(UnitName('target')=='Gryphon Hatchling'); SendChatMessage('.aura 458','SAY')"},
+    {"op":"lua_wait","condition":"IsMounted() and UnitBuff('player',(GetSpellInfo(458)))","timeout":10},
+    {"op":"wait","seconds":2.5},
+    {"op":"capture","name":"01-mounted-with-companion"},
+    {"op":"lua","code":"CancelUnitBuff('player',(GetSpellInfo(458)))"},
+    {"op":"lua_wait","condition":"not IsMounted()","timeout":10},
+    {"op":"wait","seconds":2.5},
+    {"op":"capture","name":"02-dismounted-with-companion"}
+  ]
+}

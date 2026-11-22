@@ -126,6 +126,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnLevelUp, uint32 /*NewLevel*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnXPGain, uint32 /*Amount*/, uint8 /*Type*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnExplorationExperience, uint32 /*AreaId*/, uint32 /*Experience*/);
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnBindPointUpdate, float /*X*/, float /*Y*/, float /*Z*/, uint32 /*MapId*/, uint32 /*AreaId*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnPlayerBound, uint64 /*Binder*/, uint32 /*Area*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnDirectSound, uint32 /*SoundKit*/);
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnWeatherUpdate, uint32 /*WeatherType*/, float /*Grade*/, uint8 /*Sound*/);
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnWorldStatesInit, uint32 /*MapId*/, uint32 /*AreaId*/, uint32 /*SubAreaId*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnWorldStateUpdate, uint32 /*Field*/, uint32 /*Value*/);
@@ -253,6 +255,26 @@ public:
     uint8 PendingAttackCounter=0;
     bool HasPendingAttackCast=false;
     bool LocalMeleeAttacking=false;
+    uint16 LocalSwingError = 0;
+    double NextSwingErrorAt = 0;
+    const char* PollMeleeSwingError(double Now);
+    struct FRuneSlot
+    {
+        uint8 Type = 0;
+        double Started = 0;
+        double Deadline = 0;
+        double Duration = 0;
+    };
+    static constexpr int32 MaxRunes = 6;
+    FRuneSlot Runes[MaxRunes] = {{0}, {0}, {1}, {1}, {2}, {2}};
+    uint8 RuneCount = MaxRunes;
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FRunePowerChanged, int32, bool);
+    DECLARE_MULTICAST_DELEGATE_OneParam(FRuneTypeChanged, int32);
+    FRunePowerChanged OnRunePowerChanged;
+    FRuneTypeChanged OnRuneTypeChanged;
+    void ResetLocalCombatResources();
+    double GetRuneDuration(int32 Slot) const;
+    void UpdateRuneTimers(double Now);
     uint32 LocalAutoRepeatSpell=0;
     uint32 LocalQueuedMeleeSpell=0;
     uint8 LocalQueuedMeleeCounter=0;
@@ -410,6 +432,8 @@ public:
     DECLARE_MULTICAST_DELEGATE_TwoParams(FOnObjectSound,uint32,uint64);
     FOnObjectSound OnObjectSound;
     FOnObjectSound OnCreatureReactionSound;
+    DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnDirectSpellVisual, uint64, uint32, bool);
+    FOnDirectSpellVisual OnDirectSpellVisual;
     struct FSavedInstance { uint32 Map=0,Difficulty=0,Reset=0; uint64 Id=0; bool Locked=false,Extended=false; };
     TArray<FSavedInstance> SavedInstances;
     struct FReputation { int32 Standing=0; uint8 Flags=0; };
@@ -442,7 +466,9 @@ public:
     struct FContactNotice { uint8 Result; uint64 NameGuid; };
     TArray<FContactNotice> ContactNotices;
     TSet<uint64> PendingContactNames, MissingContactNames;
-    void RequestContactName(uint64 Guid);
+    void RequestPlayerName(uint64 Guid);
+    uint32 LootAssignmentRevision = 0;
+    TSet<uint64> PendingLootOwnerNames;
     uint32 FriendRevision = 0;
     struct FWhoRow
     {
@@ -666,6 +692,8 @@ public:
     FOnXPGain OnXPGain;
     FOnExplorationExperience OnExplorationExperience;
     FOnBindPointUpdate OnBindPointUpdate;
+    FOnPlayerBound OnPlayerBound;
+    FOnDirectSound OnDirectSound;
     FOnWeatherUpdate OnWeatherUpdate;
     FOnWorldStatesInit OnWorldStatesInit;
     FOnWorldStateUpdate OnWorldStateUpdate;
@@ -852,6 +880,13 @@ private:
     void HandleTimeSyncReq(FPacketReader& R);
     void HandleSpellStart(FPacketReader& R);
     void HandleSpellGo(FPacketReader& R);
+    void ApplyCastResources(const FWowSpellLaunch& Cast, const FSpellDbcEntry* Definition);
+    void ApplyRuneProgress(int32 Slot, uint8 Progress, double Now);
+    void HandleConvertRune(FPacketReader& R);
+    void HandleResyncRunes(FPacketReader& R);
+    void HandleAddRunePower(FPacketReader& R);
+    void HandleMeleeRangeError(FPacketReader& R);
+    void HandleMeleeFacingError(FPacketReader& R);
     void HandleSpellFailure(FPacketReader& R);
     void HandleSpellFailedOther(FPacketReader& R);
     void ReadSpellFailure(FPacketReader& R, ECastFailurePacket Source);
@@ -891,6 +926,7 @@ private:
     uint32 EquipmentSetSwapRevision = 0;
     bool bEquipmentSetListLoaded = false;
     void HandleLootResponse(FPacketReader& R);
+    void HandleLootList(FPacketReader& R);
     void HandleLootReleaseResponse(FPacketReader& R);
     void HandleItemPushResult(FPacketReader& R);
     void HandleLootMoneyNotify(FPacketReader& R);
@@ -978,6 +1014,8 @@ private:
     void HandleExplorationExperience(FPacketReader& R);
     void HandleEnvironmentalDamageLog(FPacketReader& R);
     void HandleBindPointUpdate(FPacketReader& R);
+    void HandlePlayerBound(FPacketReader& R);
+    void HandlePlaySound(FPacketReader& R);
     void HandleBinderConfirm(FPacketReader& R);
     void HandlePlayedTime(FPacketReader& R);
 
@@ -1004,6 +1042,9 @@ private:
     void HandleCancelCombat(FPacketReader& R);
     void HandleInstanceDifficulty(FPacketReader& R);
     void HandlePlayObjectSound(FPacketReader& R);
+    void HandlePlaySpellVisual(FPacketReader& R);
+    void HandlePlaySpellImpact(FPacketReader& R);
+    void ReadDirectSpellVisual(FPacketReader& R, bool bImpact);
     void HandlePartyMemberStats(FPacketReader& R);
     void HandlePartyMemberStatsFull(FPacketReader& R);
     void ParsePartyMemberStats(FPacketReader& R,bool Full);
@@ -1050,10 +1091,25 @@ private:
     void HandleShowBank(FPacketReader& R);
 
     // Internal parsing
-    void ParseUpdateBlock(FPacketReader& R);
-    void ParseMovementInfo(FPacketReader& R, FWowMovementInfo& Out);
-    static bool ParseMovementPayload(FPacketReader& R,FWowMovementInfo& Out,uint32& Time);
-    void ParseUpdateFields(FPacketReader& R, FWowEntity& Entity);
+    struct FObjectUpdate
+    {
+        uint8 Type = 0;
+        uint8 ObjectType = 0;
+        uint16 MovementFlags = 0;
+        uint64 Guid = 0;
+        uint32 VehicleId = 0;
+        FWowMovementInfo Movement;
+        TArray<TPair<uint16, uint32>> Fields;
+        TArray<uint64> Removed;
+    };
+    bool ApplyObjectUpdatePacket(FPacketReader& R, uint32& BlockCount);
+    static bool ReadUpdateBlock(FPacketReader& R, FObjectUpdate& Update);
+    static bool ReadUpdateMovement(FPacketReader& R, FObjectUpdate& Update);
+    static bool ReadMovementInfo(FPacketReader& R, FWowMovementInfo& Out);
+    static bool ParseMovementPayload(FPacketReader& R, FWowMovementInfo& Out, uint32& Time, bool bRequireEnd = true);
+    static bool ReadUpdateFields(FPacketReader& R, TArray<TPair<uint16, uint32>>& Fields);
+    void ApplyUpdateBlock(const FObjectUpdate& Update);
+    void ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& Fields, FWowEntity& Entity);
 
     // Internal Warden response sender (bound to WardenHandler)
     void SendWardenResponse(uint32 Opcode, const TArray<uint8>& Data);

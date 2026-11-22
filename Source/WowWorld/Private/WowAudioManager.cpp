@@ -9,6 +9,8 @@
 #include "WowPcmSoundWave.h"
 #include "Async/Async.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Internationalization/Regex.h"
 #if WITH_DR_LIBS_MP3
@@ -251,7 +253,7 @@ FString AWowAudioManager::GetSoundFilePath(uint32 SoundEntryId)
     return FString::Printf(TEXT("%s\\%s"), *DirBase, *FileName);
 }
 
-void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location, uint64 ReactionSource)
+void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location, uint64 ReactionSource, bool bFromPacket)
 {
     if (!Mpq || !bSoundEnabled || !bEffectsEnabled) return;
     if (ReactionSource)
@@ -289,6 +291,11 @@ void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> L
     else Component = UGameplayStatics::SpawnSound2D(this, Sound, Volume);
     if (Component)
     {
+        if (bFromPacket)
+        {
+            static const bool bAudit = FParse::Param(FCommandLine::Get(), TEXT("WowPacketAudit"));
+            if (bAudit) UE_LOG(LogWowAudio, Log, TEXT("server-direct-sound kit=%u"), SoundEntryId);
+        }
         // Stop finite procedural sources once their remaining audio is silence.
         if (ReactionSource) CreatureReactionAudio.Add(ReactionSource, Component);
         FTimerHandle Handle;

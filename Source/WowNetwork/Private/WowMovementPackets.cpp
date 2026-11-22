@@ -1,5 +1,6 @@
 #include "WowConnectionManager.h"
 #include "Net/WowWorldSocket.h"
+#include "Net/WowPacketAudit.h"
 #include "Algo/Find.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowMovement, Log, All);
@@ -40,8 +41,8 @@ TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowM
     {
         PackedMoveGuid(Data,Move.TransportGuid);
         AppendMove(Data,float(Move.TransportOffset.X)); AppendMove(Data,float(Move.TransportOffset.Y)); AppendMove(Data,float(Move.TransportOffset.Z));
-        AppendMove(Data,Move.TransportOrientation); AppendMove(Data,uint32(0)); AppendMove(Data,uint8(0));
-        if (Move.MoveFlags2 & WowMovementFlag2::InterpolatedMovement) AppendMove(Data,uint32(0));
+        AppendMove(Data,Move.TransportOrientation); AppendMove(Data,Move.TransportTime); AppendMove(Data,Move.TransportSeat);
+        if (Move.MoveFlags2 & WowMovementFlag2::InterpolatedMovement) AppendMove(Data,Move.TransportTime2);
     }
     if ((Move.MoveFlags&(0x00200000|0x02000000)) || (Move.MoveFlags2 & WowMovementFlag2::AlwaysAllowPitching)) AppendMove(Data,Move.Pitch);
     AppendMove(Data,Move.FallTime);
@@ -49,7 +50,7 @@ TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowM
     {
         AppendMove(Data,Move.JumpZSpeed); AppendMove(Data,Move.JumpSinAngle); AppendMove(Data,Move.JumpCosAngle); AppendMove(Data,Move.JumpXYSpeed);
     }
-    if (Move.MoveFlags&0x04000000) AppendMove(Data,0.f);
+    if (Move.MoveFlags&0x04000000) AppendMove(Data,Move.SplineElevation);
     return Data;
 }
 
@@ -59,7 +60,13 @@ void UWowConnectionManager::SendMovementInfo(int32 Opcode,const FWowMovementInfo
     PacketHandler.RememberLocalMovement(PacketHandler.EntityManager.LocalPlayerGuid, Movement);
     if (auto* Local=PacketHandler.EntityManager.GetLocalPlayer())
     {
-        Local->Movement.Position=Movement.Position; Local->Movement.Orientation=Movement.Orientation; Local->Movement.MoveFlags=Movement.MoveFlags;
+        auto& Current=Local->Movement;
+        Current.Position=Movement.Position; Current.Orientation=Movement.Orientation; Current.MoveFlags=Movement.MoveFlags;
+        Current.MoveFlags2=Movement.MoveFlags2;
+        Current.TransportGuid=Movement.TransportGuid; Current.TransportOffset=Movement.TransportOffset;
+        Current.TransportOrientation=Movement.TransportOrientation; Current.TransportSeat=Movement.TransportSeat;
+        Current.TransportTime=Movement.TransportTime; Current.TransportTime2=Movement.TransportTime2;
+        Current.SplineElevation=Movement.SplineElevation; Current.Pitch=Movement.Pitch;
     }
     // The protocol clock is milliseconds, independent of the CPU cycle counter.
     const uint32 Time=uint32(uint64(FPlatformTime::Seconds()*1000.0));
@@ -136,13 +143,69 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
     const bool bRootOrder = Opcode == SMSG_FORCE_MOVE_ROOT || Opcode == SMSG_FORCE_MOVE_UNROOT;
     const bool bLocalHeightOrder = Opcode == SMSG_MOVE_SET_COLLISION_HGT;
     const bool bObserverHeight = Opcode == MSG_MOVE_SET_COLLISION_HGT;
-    if (!ObserverOrder && !SplineOrder && !bRootOrder && !bLocalHeightOrder && !bObserverHeight) return false;
+    const bool bSwimMode = Opcode == SMSG_SPLINE_MOVE_START_SWIM || Opcode == SMSG_SPLINE_MOVE_STOP_SWIM;
+    const bool bWalkMode = Opcode == SMSG_SPLINE_MOVE_SET_WALK_MODE || Opcode == SMSG_SPLINE_MOVE_SET_RUN_MODE;
+    const bool bSplineRoot = Opcode == SMSG_SPLINE_MOVE_ROOT || Opcode == SMSG_SPLINE_MOVE_UNROOT;
+    const bool bGravity = Opcode == SMSG_SPLINE_MOVE_GRAVITY_ENABLE || Opcode == SMSG_SPLINE_MOVE_GRAVITY_DISABLE;
+    if (!ObserverOrder && !SplineOrder && !bRootOrder && !bLocalHeightOrder && !bObserverHeight && !bSwimMode && !bWalkMode && !bSplineRoot && !bGravity) return false;
 
     FPacketReader Reader(Data);
     uint64 Guid;
     if (!ReadMovementGuid(Reader, Guid)) return true;
     FWowEntity* Entity = EntityManager.Find(Guid);
     if (!Entity || !Entity->IsUnit()) return true;
+
+    if (bGravity)
+    {
+        if (Reader.Remaining()) return true;
+        using namespace WowMovementFlags;
+        auto& Movement = Entity->Movement;
+        const bool Enabled = Opcode == SMSG_SPLINE_MOVE_GRAVITY_ENABLE;
+        if (Enabled) Movement.MoveFlags &= ~DISABLE_GRAVITY;
+        else
+        {
+            Movement.MoveFlags |= DISABLE_GRAVITY;
+            if (!(Movement.bHasActiveSpline && (Movement.SplineFlags & WowSplineFlags::Falling)))
+            {
+                Movement.MoveFlags &= ~(FALLING | FALLING_FAR);
+                Movement.FallTime=0;
+            }
+        }
+        if (WowPacketAudit::Enabled())
+            UE_LOG(LogWowMovement, Log, TEXT("spline-gravity guid=%016llX enabled=%d flags=%08X"), Guid, Enabled, Movement.MoveFlags);
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return true;
+    }
+    if (bSplineRoot)
+    {
+        if (Reader.Remaining()) return true;
+        using namespace WowMovementFlags;
+        auto& Movement = Entity->Movement;
+        if (Opcode == SMSG_SPLINE_MOVE_ROOT)
+        {
+            // Stop the uncontrolled unit at its current authoritative position; keep its facing and surface mode.
+            Movement.MoveFlags &= ~(0x0Fu | PITCH_UP | PITCH_DOWN | FALLING | FALLING_FAR | ASCENDING | DESCENDING | FLYING | 0x0C000000u);
+            Movement.MoveFlags |= ROOT;
+            Movement.bHasActiveSpline = false;
+            Movement.SplineWaypoints.Reset();
+            Movement.CreateSpline.Reset();
+        }
+        else Movement.MoveFlags &= ~ROOT;
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return true;
+    }
+    if (bSwimMode || bWalkMode)
+    {
+        if (Reader.Remaining()) return true;
+        const uint32 Flag = bSwimMode ? WowMovementFlags::SWIMMING : 0x100u; // MOVEFLAG_WALKING
+        const bool Enabled = Opcode == SMSG_SPLINE_MOVE_START_SWIM || Opcode == SMSG_SPLINE_MOVE_SET_WALK_MODE;
+        if (Enabled) Entity->Movement.MoveFlags |= Flag;
+        else Entity->Movement.MoveFlags &= ~Flag;
+        if (bSwimMode && WowPacketAudit::Enabled())
+            UE_LOG(LogWowMovement, Log, TEXT("spline-swim guid=%016llX enabled=%d flags=%08X"), Guid, Enabled, Entity->Movement.MoveFlags);
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return true;
+    }
 
     if (SplineOrder)
     {
@@ -399,7 +462,7 @@ void UWowConnectionManager::SendTeleportAck(uint64 Guid,uint32 OrderCounter,uint
     WorldSocket->SendPacket(WowOpcode::MSG_MOVE_TELEPORT_ACK,BuildTeleportAckPacket(Guid,OrderCounter,TimeMilliseconds));
 }
 
-bool FWowPacketHandler::ParseMovementPayload(FPacketReader& R,FWowMovementInfo& Out,uint32& Time)
+bool FWowPacketHandler::ParseMovementPayload(FPacketReader& R, FWowMovementInfo& Out, uint32& Time, bool bRequireEnd)
 {
     FWowMovementInfo Move=Out;
     const auto ReadGuid=[&](uint64& Guid) {
@@ -412,15 +475,17 @@ bool FWowPacketHandler::ParseMovementPayload(FPacketReader& R,FWowMovementInfo& 
     Move.Position={R.ReadFloat(),R.ReadFloat(),R.ReadFloat()}; Move.Orientation=R.ReadFloat();
     if(Move.Position.ContainsNaN() || !FMath::IsFinite(Move.Orientation) || FMath::Abs(Move.Position.X)>20000 || FMath::Abs(Move.Position.Y)>20000) return false;
     Move.TransportGuid=0; Move.TransportOffset=FVector::ZeroVector; Move.TransportOrientation=0;
+    Move.TransportSeat=-1; Move.TransportTime=Move.TransportTime2=0;
     if(Move.MoveFlags&0x200)
     {
         if(!ReadGuid(Move.TransportGuid) || !R.CanRead(21)) return false;
-        Move.TransportOffset={R.ReadFloat(),R.ReadFloat(),R.ReadFloat()}; Move.TransportOrientation=R.ReadFloat(); R.ReadU32(); R.ReadU8();
+        Move.TransportOffset={R.ReadFloat(),R.ReadFloat(),R.ReadFloat()}; Move.TransportOrientation=R.ReadFloat();
+        Move.TransportTime=R.ReadU32(); Move.TransportSeat=int8(R.ReadU8());
         if(Move.TransportOffset.ContainsNaN() || !FMath::IsFinite(Move.TransportOrientation)) return false;
         if (Move.MoveFlags2 & WowMovementFlag2::InterpolatedMovement)
         {
             if (!R.CanRead(4)) return false;
-            R.ReadU32();
+            Move.TransportTime2=R.ReadU32();
         }
     }
     Move.Pitch=0;
@@ -432,7 +497,13 @@ bool FWowPacketHandler::ParseMovementPayload(FPacketReader& R,FWowMovementInfo& 
         if(!R.CanRead(16)) return false; Move.JumpZSpeed=R.ReadFloat(); Move.JumpSinAngle=R.ReadFloat(); Move.JumpCosAngle=R.ReadFloat(); Move.JumpXYSpeed=R.ReadFloat();
         if(!FMath::IsFinite(Move.JumpZSpeed) || !FMath::IsFinite(Move.JumpSinAngle) || !FMath::IsFinite(Move.JumpCosAngle) || !FMath::IsFinite(Move.JumpXYSpeed)) return false;
     }
-    if(Move.MoveFlags&0x04000000) {if(!R.CanRead(4) || !FMath::IsFinite(R.ReadFloat())) return false;}
-    if(R.Remaining()) return false;
-    Move.bHasActiveSpline=false; Move.SplineWaypoints.Reset(); Out=Move; Time=Stamp; return true;
+    Move.SplineElevation=0;
+    if(Move.MoveFlags&0x04000000)
+    {
+        if(!R.CanRead(4)) return false;
+        Move.SplineElevation=R.ReadFloat();
+        if(!FMath::IsFinite(Move.SplineElevation)) return false;
+    }
+    if(bRequireEnd && R.Remaining()) return false;
+    Move.bHasActiveSpline=false; Move.SplineWaypoints.Reset(); Move.CreateSpline.Reset(); Out=Move; Time=Stamp; return true;
 }

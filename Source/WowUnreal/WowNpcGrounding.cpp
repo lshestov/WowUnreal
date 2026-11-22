@@ -21,7 +21,7 @@ void AWowGameplayController::UpdateEntityGrounding()
         AActor* Actor = SpawnedEntityActors.FindRef(Guid);
         if (!Entity || Entity->IsPlayer() || !IsValid(Actor) || DeadEntityGuids.Contains(Guid)) continue;
         // Liquid support, hover, swimming and airborne routes retain their server altitude.
-        constexpr uint32 PreservedAltitude = 0x00000400u | WowMovementFlags::HOVER | WowMovementFlags::WATER_WALK |
+        constexpr uint32 PreservedAltitude = WowMovementFlags::DISABLE_GRAVITY | WowMovementFlags::HOVER | WowMovementFlags::WATER_WALK |
             WowMovementFlags::FLYING | WowMovementFlags::SWIMMING | WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR;
         if ((Entity->Movement.MoveFlags & PreservedAltitude)
             || (Entity->Movement.bHasActiveSpline && (Entity->Movement.SplineFlags & (0x00002000 | 0x00000800 | 0x00000200))))

@@ -339,35 +339,97 @@ void FWowPacketHandler::RefreshQuestLog()
 
 void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
 {
-    if (!R.CanRead(16)) return;
+    if (!R.CanRead(4)) return;
     FWowItemTemplate Item;
-    Item.Id=R.ReadU32(); if (Item.Id&0x80000000) return;
-    Item.Class=R.ReadU32(); Item.Subclass=R.ReadU32(); R.Skip(4);
-    Item.Name=R.ReadCString(); R.ReadCString(); R.ReadCString(); R.ReadCString();
-    if (!R.CanRead(44)) return;
-    Item.DisplayId=R.ReadU32(); Item.Quality=R.ReadU32(); Item.Flags=R.ReadU32(); Item.Flags2=R.ReadU32(); Item.BuyPrice=R.ReadU32(); Item.SellPrice=R.ReadU32();
-    Item.InventoryType=R.ReadU32(); Item.AllowableClass=R.ReadU32(); Item.AllowableRace=R.ReadU32(); Item.ItemLevel=R.ReadU32(); Item.RequiredLevel=R.ReadU32();
-    // The remainder follows AzerothCore's WotLK SMSG_ITEM_QUERY_SINGLE_RESPONSE.
-    if (R.CanRead(44))
+    Item.Id = R.ReadU32();
+    if (!Item.Id || (Item.Id & 0x80000000u) || !R.CanRead(12)) return;
+    Item.Class = R.ReadU32();
+    Item.Subclass = R.ReadU32();
+    R.Skip(4); // Sound override subclass.
+
+    const auto ReadString = [&](FString* Out)
     {
-        Item.RequiredSkill=R.ReadU32(); Item.RequiredSkillRank=R.ReadU32(); Item.RequiredSpell=R.ReadU32(); R.Skip(8);
-        Item.RequiredReputationFaction=R.ReadU32(); Item.RequiredReputationRank=R.ReadU32(); R.Skip(4);
-        Item.MaxStack=FMath::Max(int32(R.ReadU32()),1); Item.ContainerSlots=R.ReadU32();
-        const uint32 Stats=R.ReadU32();
-        if (Stats>10 || !R.CanRead(Stats*8+261)) return;
-        for(uint32 I=0; I<Stats; ++I) { const uint32 Type=R.ReadU32(); Item.Stats.Emplace(Type,int32(R.ReadU32())); }
-        R.Skip(8); Item.DamageMin=R.ReadFloat(); Item.DamageMax=R.ReadFloat(); R.Skip(16);
-        Item.Armor=R.ReadU32(); R.Skip(24); Item.Delay=R.ReadU32(); R.Skip(8);
-        for(int32 I=0; I<5; ++I)
-        {
-            const uint32 Spell=R.ReadU32(),Trigger=R.ReadU32(); R.Skip(16);
-            if(Spell && (Trigger==0 || Trigger==5) && !Item.UseSpellId) Item.UseSpellId=Spell;
-        }
-        Item.Bonding=R.ReadU32(); Item.Description=R.ReadCString();
-        if(!R.CanRead(64)) return;
-        R.Skip(44); Item.MaxDurability=R.ReadU32(); R.Skip(8); Item.BagFamily=R.ReadU32();
-        if(R.CanRead(40)) {R.Skip(36); Item.RequiredDisenchantSkill=R.ReadU32();}
+        int32 Length = 0;
+        while (Length < R.Remaining() && R.Data[R.Pos + Length]) ++Length;
+        if (Length == R.Remaining()) return false;
+        if (Out) *Out = R.ReadCString();
+        else R.Skip(Length + 1);
+        return true;
+    };
+    if (!ReadString(&Item.Name)) return;
+    for (int32 Alternate = 0; Alternate < 3; ++Alternate)
+        if (!ReadString(nullptr)) return;
+    if (!R.CanRead(88)) return;
+
+    Item.DisplayId = R.ReadU32();
+    Item.Quality = R.ReadU32();
+    Item.Flags = R.ReadU32();
+    Item.Flags2 = R.ReadU32();
+    Item.BuyPrice = R.ReadU32();
+    Item.SellPrice = R.ReadU32();
+    Item.InventoryType = R.ReadU32();
+    Item.AllowableClass = R.ReadU32();
+    Item.AllowableRace = R.ReadU32();
+    Item.ItemLevel = R.ReadU32();
+    Item.RequiredLevel = R.ReadU32();
+    Item.RequiredSkill = R.ReadU32();
+    Item.RequiredSkillRank = R.ReadU32();
+    Item.RequiredSpell = R.ReadU32();
+    R.Skip(8); // Honor rank, city rank.
+    Item.RequiredReputationFaction = R.ReadU32();
+    Item.RequiredReputationRank = R.ReadU32();
+    R.Skip(4); // Max owned copies.
+    Item.MaxStack = FMath::Max(int32(R.ReadU32()), 1);
+    Item.ContainerSlots = R.ReadU32();
+    const uint32 StatCount = R.ReadU32();
+    constexpr int32 BeforeDescription = 196;
+    constexpr int32 AfterDescription = 116;
+    if (StatCount > 10 || !R.CanRead(int32(StatCount) * 8 + BeforeDescription + 1 + AfterDescription)) return;
+    for (uint32 Index = 0; Index < StatCount; ++Index)
+    {
+        const uint32 Type = R.ReadU32();
+        Item.Stats.Emplace(Type, int32(R.ReadU32()));
     }
+    R.Skip(8); // Scaling distribution and value.
+    Item.DamageMin = R.ReadFloat();
+    Item.DamageMax = R.ReadFloat();
+    R.Skip(16); // First damage school, then the second damage record.
+    Item.Armor = R.ReadU32();
+    for (int32& Resistance : Item.Resistances) Resistance = int32(R.ReadU32());
+    Item.Delay = R.ReadU32();
+    R.Skip(8); // Ammo class and ranged range modifier.
+    for (auto& Spell : Item.Spells)
+    {
+        Spell.Id = R.ReadU32();
+        Spell.Trigger = R.ReadU32();
+        Spell.Charges = int32(R.ReadU32());
+        Spell.Cooldown = int32(R.ReadU32());
+        Spell.Category = R.ReadU32();
+        Spell.CategoryCooldown = int32(R.ReadU32());
+        if (Spell.Id && (Spell.Trigger == 0 || Spell.Trigger == 5) && !Item.UseSpellId)
+        {
+            Item.UseSpellId = Spell.Id;
+        }
+    }
+    Item.Bonding = R.ReadU32();
+    if (!ReadString(&Item.Description) || R.Remaining() != AfterDescription) return;
+    // Page text through block, followed by set, durability, area/map and bag family.
+    R.Skip(40);
+    Item.ItemSet = R.ReadU32();
+    Item.MaxDurability = R.ReadU32();
+    R.Skip(8);
+    Item.BagFamily = R.ReadU32();
+    R.Skip(4); // Totem category.
+    for (auto& Socket : Item.Sockets)
+    {
+        Socket.Color = R.ReadU32();
+        Socket.Content = R.ReadU32();
+    }
+    Item.SocketBonus = R.ReadU32();
+    Item.GemProperties = R.ReadU32();
+    Item.RequiredDisenchantSkill = R.ReadU32();
+    R.Skip(16); // Armor damage modifier, duration, item limit category, holiday.
+
     const auto& Stored=ItemTemplates.Add(Item.Id,MoveTemp(Item));
     bool LootChanged=false;
     for (auto& LootItem : Loot.Items) if (LootItem.ItemId==Stored.Id) { LootItem.Name=Stored.Name; LootItem.Quality=Stored.Quality; LootChanged=true; }

@@ -142,6 +142,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
             for(uint64 Guid:Guids) PacketHandler.EntityManager.Remove(Guid);
             PacketHandler.EntityManager.LocalPlayerGuid=0; TargetGuid=0; CursorPayload=FCursorPayloadState();
             PacketHandler.LocalAutoRepeatSpell=0; PacketHandler.LocalMeleeAttacking=false;
+            PacketHandler.ResetLocalCombatResources();
             PacketHandler.SetLocalQueuedMeleeSpell(0);
             PacketHandler.KnownSpells.Reset(); PacketHandler.ActionButtons.Reset(); PacketHandler.QuestLog.Reset(); PacketHandler.ResetTalentState(); PacketHandler.Reputations.Reset(); PacketHandler.ForcedReactions.Reset();
             PacketHandler.ResetSpellCooldowns(); PacketHandler.CombatHistory.Reset(); PacketHandler.Casts.Reset(); PacketHandler.RecentSpellLaunches.Reset(); PendingGroundSpell=0; PacketHandler.CastFailures.Reset(); PacketHandler.LocalCastRequests.Reset(); PacketHandler.HasPendingAttackCast=false;
@@ -1647,6 +1648,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 void UWowConnectionManager::Disconnect()
 {
     PacketHandler.AccountDataTimes = {};
+    PacketHandler.ResetLocalCombatResources();
     PacketHandler.RealmAddonRules.Reset();
     PacketHandler.ResetTutorialFlags();
     PacketHandler.ResetChatComplaintState();

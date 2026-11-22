@@ -1,0 +1,25 @@
+{
+  "description": "Bring a roaming Diseased Young Wolf into view and observe the same rendered creature advancing along the spline that arrived with its creation update.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "qaVerifyCreateSplineEntry": 299,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"compressedObjectUpdates","direction":"rx","opcode":"01F6","minBytes":12}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":145},
+    {"op":"wait_floor","timeout":70},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.go xyz -9296.78 93.2141 70.1062 0 0','SAY')"},
+    {"op":"assert_position","position":[-9296.78,93.2141,70.1062],"tolerance":4,"timeout":30},
+    {"op":"observe_create_spline","entry":299,"followup":false,"label":"createdMovingCreature","timeout":12},
+    {"op":"frame_camera_target","distance":650},
+    {"op":"capture","name":"01-creature-first-spline-sample"},
+    {"op":"observe_create_spline","entry":299,"followup":true,"label":"advancedOnCreationSpline","timeout":1},
+    {"op":"capture","name":"02-creature-moved-on-creation-spline"}
+  ]
+}

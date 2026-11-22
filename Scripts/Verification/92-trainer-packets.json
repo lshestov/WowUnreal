@@ -5,6 +5,10 @@
   "qaGm": true,
   "qaSpawnEntry": 198,
   "qaSpawnOffset": 2,
+  "qaVerifyDirectSpellKits": [
+    {"kit":179,"phase":"direct-visual","animation":53,"played":true,"components":0},
+    {"kit":362,"phase":"direct-impact","animation":113,"played":true,"components":1}
+  ],
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
@@ -12,6 +16,8 @@
     {"name":"populatedTrainerList","direction":"rx","opcode":"01B1","minBytes":24},
     {"name":"trainerBuySpell","direction":"tx","opcode":"01B2","minBytes":12,"maxBytes":12},
     {"name":"trainerBuySucceeded","direction":"rx","opcode":"01B3","minBytes":12},
+    {"name":"serverTrainingVisualKit","direction":"rx","opcode":"01F3","minBytes":12,"maxBytes":12},
+    {"name":"serverTrainingImpactKit","direction":"rx","opcode":"01F7","minBytes":12,"maxBytes":12},
     {"name":"castPurchasedSpell","direction":"tx","opcode":"012E","minBytes":10},
     {"name":"serverCastCompleted","direction":"rx","opcode":"0132","minBytes":12}
   ],

@@ -11,8 +11,39 @@ struct FWowSplineWaypoint
     FWowSplineWaypoint(const FVector& InPosition) : Position(InPosition) {}
 };
 
+namespace WowSplineFlags
+{
+    inline constexpr uint32 Done = 0x00000100;
+    inline constexpr uint32 Falling = 0x00000200;
+    inline constexpr uint32 NoSpline = 0x00000400;
+    inline constexpr uint32 Parabolic = 0x00000800;
+    inline constexpr uint32 FixedOrientation = 0x00004000;
+    inline constexpr uint32 FinalPoint = 0x00008000;
+    inline constexpr uint32 FinalTarget = 0x00010000;
+    inline constexpr uint32 FinalAngle = 0x00020000;
+    inline constexpr uint32 Cyclic = 0x00080000;
+    inline constexpr uint32 Animation = 0x00200000;
+    inline constexpr uint32 Frozen = 0x00400000;
+    inline constexpr uint32 Backward = 0x08000000;
+}
+
+struct FWowCreateSpline
+{
+    FVector LeadingControl = FVector::ZeroVector;
+    FVector TrailingControl = FVector::ZeroVector;
+    FVector Endpoint = FVector::ZeroVector;
+    TArray<double> SegmentLengths;
+    float DurationModifier = 1.f;
+    float NextDurationModifier = 1.f;
+    float VerticalAcceleration = 0.f;
+    uint32 EffectStart = 0;
+    bool bCatmullRom = false;
+    bool bTransportRelative = false;
+};
+
 namespace WowMovementFlags
 {
+    inline constexpr uint32 DISABLE_GRAVITY = 0x00000400;
     inline constexpr uint32 PITCH_UP = 0x00000040;
     inline constexpr uint32 PITCH_DOWN = 0x00000080;
     inline constexpr uint32 ROOT = 0x00000800;
@@ -62,6 +93,10 @@ struct WOWNETWORK_API FWowMovementInfo
     uint64 TransportGuid = 0;
     FVector TransportOffset = FVector::ZeroVector;
     float TransportOrientation = 0.0f;
+    uint32 TransportTime = 0;
+    uint32 TransportTime2 = 0;
+    int8 TransportSeat = -1;
+    float SplineElevation = 0;
 
     // Spline movement data from SMSG_MONSTER_MOVE
     bool bHasActiveSpline = false;
@@ -75,8 +110,11 @@ struct WOWNETWORK_API FWowMovementInfo
     FVector SplineFacingPoint = FVector::ZeroVector;
     uint64 SplineFacingTarget = 0;
     float SplineFacingAngle = 0;
+    TOptional<FWowCreateSpline> CreateSpline;
+    void CacheCreateSplineLengths();
     float GetSplineSpeed() const;
-    void AdvanceSpline(float DeltaSeconds, const FVector* FacingTargetPosition = nullptr);
+    void AdvanceSpline(float DeltaSeconds, const FVector* FacingTargetPosition = nullptr,
+        const FWowMovementInfo* Transport = nullptr);
 };
 
 // Aura information for a single aura slot
@@ -370,6 +408,14 @@ struct FWowLootNotification
 
 struct FWowItemTemplate
 {
+    struct FSpell
+    {
+        uint32 Id = 0, Trigger = 0;
+        int32 Charges = 0, Cooldown = -1;
+        uint32 Category = 0;
+        int32 CategoryCooldown = -1;
+    };
+    struct FSocket { uint32 Color = 0, Content = 0; };
     uint32 Id=0, Class=0, Subclass=0, DisplayId=0, Quality=0, InventoryType=0, RequiredLevel=0;
     uint32 Flags=0, SellPrice=0, ItemLevel=0, MaxStack=1, ContainerSlots=0, Armor=0, Delay=0, MaxDurability=0, BagFamily=0;
     uint32 Flags2=0,BuyPrice=0,AllowableClass=MAX_uint32,AllowableRace=MAX_uint32;
@@ -377,6 +423,10 @@ struct FWowItemTemplate
     float DamageMin=0, DamageMax=0;
     TArray<TPair<uint32,int32>> Stats;
     uint32 UseSpellId=0,RequiredDisenchantSkill=0;
+    int32 Resistances[6] = {};
+    FSpell Spells[5];
+    uint32 ItemSet = 0, SocketBonus = 0, GemProperties = 0;
+    FSocket Sockets[3];
     FString Name, Description;
 };
 
@@ -1000,6 +1050,8 @@ struct WOWNETWORK_API FWowContainerEntity : public FWowItemEntity
 
 struct WOWNETWORK_API FWowUnitEntity : public FWowEntity
 {
+    uint64 MasterLooterGuid = 0;
+    uint64 LooterGuid = 0;
     FWowUnitEntity() = default;
     explicit FWowUnitEntity(const FWowEntity& Other) : FWowEntity(Other) {}
 
