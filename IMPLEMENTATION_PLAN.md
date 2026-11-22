@@ -39,6 +39,7 @@ Build a performant WoW 3.3.5a client in UE 5.7 that reads original MPQ data file
 - [x] Terrain collision (complex-as-simple)
 - [x] Water rendering (MH2O, ocean plane, WMO liquid)
 - [x] Outdoor lake water uses Wrath's depth-dependent colors and 30 MPQ ripple frames. Packaged scenario 74 checks the half-cycle and the 1.25-second repeat from the same shore and records the night view for comparison with the original client.
+- [x] Import older MCLQ terrain liquid into the shared water mesh and movement queries. The archive test matches all 636 legacy-only tiles against build 12340. Packaged scenarios 78–80 cover the lake in Redridge, the ocean at Longshore, and wading, swimming and returning to land at Serpent Lake.
 - [x] Nanite for WMO static meshes
 
 ### World Objects
@@ -607,6 +608,7 @@ build, automation, native autologin and rendered screenshot verification):
 - [x] RAF summon helper API coverage for UnitPopup/FriendsFrame (`GetSummonFriendCooldown`, `CanSummonFriend`, `CanGrantLevel`, `SummonFriend`, `GrantLevel`)
 - [x] Video options dropdown API shape parity (`GetMultisampleFormats`, `GetRefreshRates`, and no-op setters return the types Blizzard expects)
 - [x] FrameXML animation-object global exposure for tutorial callouts (named `<Animations>` descendants resolve `$parent`, register in Lua, and support `Play`/`Stop`)
+- [x] Show the original quest-completion tutorial using the realm's account flags, the saved Help preference and actual inventory readiness. Packaged scenario 77 verifies both Help settings, a full client restart, an adjacent tutorial, and its Close button over an open quest window.
 - [x] Frame hover hit-testing parity for `IsMouseOver` (Lua method routes through cached frame rects and cursor position with WoW-style top/bottom/left/right offsets)
 - [x] UIParent arena layout stub parity (`GetNumArenaOpponents` returns a safe non-arena default for watch-frame placement)
 - [x] Scoped XML `OnLoad function="..."` parity for LFR browse bootstrap (`LFRBrowseFrame_OnLoad` is allowed without reopening broad handler compilation)
