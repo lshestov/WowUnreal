@@ -197,3 +197,12 @@ including seven with warnings. [Ground](../../../logs/wowunreal-packet-audit/pha
 [Flight](../../../logs/wowunreal-packet-audit/phase4/p4-flightlook-release9/initial/result.json) ·
 [Swimming](../../../logs/wowunreal-packet-audit/phase4/p4-swimkeys-release9/initial/result.json) ·
 [Editor](../../../logs/wowunreal-packet-audit/phase4/editor-phase4release9-result.json)
+
+On the installed Windows build `D13299A02237`, the observing client
+applied permission, takeoff and airborne revocation in order. The S-key,
+walk/run, directional mouse flight, landing and mounted orientation routes
+also passed. The three native runs completed 179 steps and recorded 3,165
+packets. All 158 selected Editor tests passed, seven with warnings.
+[Verification report](../../../logs/wowunreal-packet-audit/phase4/native-verification-phase4release10.json) ·
+[Observer state](../../../logs/wowunreal-packet-audit/phase4/p4-flightlook-release10/initial/observer-flight-state.json) ·
+[Mounted ascent](../../../logs/wowunreal-packet-audit/phase4/p4-collision-release10/initial/01a-upright-during-ascent.png)

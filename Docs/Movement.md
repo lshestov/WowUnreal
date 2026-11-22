@@ -101,14 +101,64 @@ falling flag, landed and jumped normally.
 
 Two wider views on this executable revealed that the mount and rider tilted
 sideways during vertical ascent. The network acknowledgements, seat and model
-were present. Their world-space orientation needs its own regression check.
+were present. On `A15EA84457AF`, 0.758 s into uninterrupted upward flight,
+the mount and pawn both measured 1.000 on the world up axis. The animated
+seat and the rider measured 0.9928.
 [Airborne side view on 64E2](../../../logs/wowunreal-packet-audit/phase4/p4-collision-elevated6/initial/01b-mounted-flight-side.png)
+· [Upright ascent on A15E](../../../logs/wowunreal-packet-audit/phase4/p4-collision-release7/initial/mount-flight-orientation.json)
 
-A companion uses separate spline messages. On the same build the summoned
+On `F60D245374EB`, the mount mesh faces the same direction as its rider.
+Holding W and Space together pitched the gryphon up 45 degrees. S and Space
+pitched it down 45 degrees. Both signs reversed on descent, and strafing
+while gaining height held the model level. The capsule remained upright in all
+five cases. [Measured pitch and heading](../../../logs/wowunreal-packet-audit/phase4/p4-collision-release8/initial/directional-flight-pitch.json)
+· [Rider in vertical flight](../../../logs/wowunreal-packet-audit/phase4/p4-collision-release8/initial/01a-upright-during-ascent.png)
+
+A companion uses separate spline messages. On `64E2E1EA7F4C` the summoned
 Gryphon Hatchling received 0x0422, 0x04D3, 0x0423 and 0x04D4 in order. Its
 state lacked CAN_FLY, so the flight request correctly left FLYING clear. The
 two gravity orders changed its gravity flag. The client only acknowledged the
 separate player flight order. [Companion states](../../../logs/wowunreal-packet-audit/phase4/p4-gravity-release6/initial/spline-flight-fields.json)
+
+## Flight pitch on the wire
+
+On `F60D245374EB`, looking up and down while hovering produced no
+`MSG_MOVE_SET_PITCH` on either connection. Repeating that mouse input on
+`9B16C8039E87` captured +0.49087 and −0.65450 radians on both connections.
+After releasing the right mouse button, pressing W sent the retained value.
+The first movement raised Z from 10.602 to 18.310 yards. The second lowered Z
+to 8.320 yards. In both cases the observer received the same start and stop
+positions, with both dedicated vertical-input flags clear.
+[Earlier trace](../../../logs/wowunreal-packet-audit/phase4/p4-flightlook-baseline8/initial/packets.tsv) ·
+[Mouse-look and altitude on both connections](../../../logs/wowunreal-packet-audit/phase4/p4-flightlook-release9/initial/flight-mouse-look-wire.json)
+
+In the same session Space sent `MSG_MOVE_START_ASCEND` (0x0359), X sent
+`MSG_MOVE_START_DESCEND` (0x03A7), and releasing either sent
+`MSG_MOVE_STOP_ASCEND` (0x035A). The observer received each transition and
+the matching movement flags. [Vertical input fields](../../../logs/wowunreal-packet-audit/phase4/p4-flightlook-release9/initial/movement-edge-fields.json)
+
+On the ground, pressing the walk/run binding sent 0x00C3 with bit 0x100 set
+and 0x00C2 with the bit clear. The second client received both. Turning while
+moving sent 0x00DA with the same facing on the two connections. Holding S
+sent 0x00B6 followed by position heartbeats and 0x00B7 on release.
+[Ground fields](../../../logs/wowunreal-packet-audit/phase4/p4-ground-release9/initial/movement-edge-fields.json) ·
+[Two-client timeline](../../../logs/wowunreal-packet-audit/phase4/p4-ground-release9/initial/timeline.tsv)
+
+On `D13299A02237`, the observing client applied the flight grant (0x03AD)
+at Z −12.408 yards. The paired realm then relayed takeoff using 0x0346 at
+the same height. The remote player's state changed from CAN_FLY alone to
+CAN_FLY and FLYING on that packet. On revocation at Z 6.184 the observer
+cleared both flags, set FALLING and cleared pitch. The grant, takeoff and
+revoke messages occupied 33, 37 and 49 bytes in this session, including the
+variable-length packed GUID. [Remote state at each packet](../../../logs/wowunreal-packet-audit/phase4/p4-flightlook-release10/initial/observer-flight-state.json) ·
+[Flight trace](../../../logs/wowunreal-packet-audit/phase4/p4-flightlook-release10/initial/packets.tsv)
+
+In an independent local-player run the revoke acknowledgement echoed counter
+8 and the player's GUID with FALLING and apply value 0.0 at Z 36.79.
+The character reached ground at Z −11.53. The ground route reproduced the
+start, heartbeat and stop sequence for the S key on both connections.
+[Local acknowledgement](../../../logs/wowunreal-packet-audit/phase4/p4-collision-release10/initial/flight-fields.json) ·
+[Ground trace](../../../logs/wowunreal-packet-audit/phase4/p4-ground-release10/initial/timeline.tsv)
 
 ## Knockback in a duel
 
