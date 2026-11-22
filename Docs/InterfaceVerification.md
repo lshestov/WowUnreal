@@ -145,3 +145,35 @@ resurrection target declines, accepts a second request and returns alive. Traine
 threat, inventory failures and social state have independent routes.
 [Movement receipts](../../../logs/wowunreal-packet-audit/phase4/native-verification-phase4supplement.json) ·
 [World and interface receipts](../../../logs/wowunreal-packet-audit/phase4/native-verification-phase4release.json)
+
+On `12EBB899C38E`, a hearthstone cast returned the character to the Goldshire inn
+and a cold login preserved the new bind. Other routes cover two-piece set bonus
+text on actual equipped items, a creature created mid-route, runes, spell visuals
+and corpse ownership. [Native receipts](../../../logs/wowunreal-packet-audit/phase4/native-verification-phase4release4.json)
+
+On `DA7939D3881E`, eleven routes passed across twelve client sessions. They cover
+the two-player knockback and fear paths, XP in stock combat chat, a real death,
+durability loss and corpse recovery, a spell reward and a quest opened from a
+carried item. The potion route checks the original cooldown both during combat
+and after the enemy dies. The executable-specific report also lists attempts
+with failed assertions or cleanup. [Native receipts](../../../logs/wowunreal-packet-audit/phase4/native-verification-phase4release5.json) ·
+[Packet evidence](../../../logs/wowunreal-packet-audit/phase4/release5-matrix/packets.html)
+
+The next Windows executable, `64E2E1EA7F4C`, received three four-byte spell
+notices while an actual Warlock summoned an imp. The stock chat showed Phase
+Shift, Firebolt (Rank 2) and Blood Pact (Rank 1), and the imp appeared on the
+character screen after a restart. With two mage talents, the ordinary spell API
+reported Fireball changing from 1500 to 1400 ms and Frostbolt from 30 to 33 yd.
+Removing the talents restored the original values. In a four-character arena,
+the original interface announced an ally joining and leaving. The primary
+client subsequently loaded its outdoor map again.
+[Imp notices](../../../logs/wowunreal-packet-audit/phase4/p4-petpreview-release6/initial/01-imp-summoned-in-world.png) ·
+[Talent results](../../../logs/wowunreal-packet-audit/phase4/p4-spellmodifiers-release6/result.json) ·
+[Arena](../../../logs/wowunreal-packet-audit/phase4/p4-arena-settle6/result.json)
+
+The original Editor report contains 155 results. One test used Lua boolean
+negation for a disabled button that returns the number zero. With that single
+assertion corrected, the same test passed against the installed Game and
+network-module hashes. The initial report and the targeted rerun each keep their
+own record. [Full Editor results](../../../logs/wowunreal-packet-audit/phase4/editor-phase4release6-result.json) ·
+[Corrected assertion](../../../logs/wowunreal-packet-audit/phase4/editor-phase4release6-pet-oracle-provenance.json)

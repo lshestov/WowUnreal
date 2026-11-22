@@ -94,6 +94,7 @@ GAMEPLAY_CHECKS = {
     "102-melee-range-feedback.json": {"ordinaryAttackStart", "meleeOutOfRange"},
     "104-home-bind-and-direct-sound.json": {"changedAuthoritativeBindPoint", "oneBindNotice", "serverDirectSound", "usedRealHearthstone"},
     "105-corpse-loot-assignments.json": {"soloLootWithoutAssignedPlayer", "groupLootWithAssignedPlayer"},
+    "106-companion-spline-gravity-packets.json": {"splineFlightSet", "splineFlightUnsetAfterDismount", "splineGravityDisabled", "splineGravityRestored"},
     "107-item-starting-quest.json": {"queriedQuestOnItem", "realQuestDetailsOpened", "acceptedQuestFromSameItem"},
     "108-duel-knockback-packets.json": {"knockbackOrder", "knockbackAcknowledgement", "observerKnockbackRelay", "ordinaryLandingAfterKnockback"},
     "109-fear-control-packets.json": {"relinquishAndRestoreControl", "acknowledgeInactiveMover", "restoreActiveMover", "movementResumesAfterFear"},
@@ -104,8 +105,10 @@ GAMEPLAY_CHECKS = {
     "114-quest-visible-spell-reward.json": {"realQuestRewardList", "nativeCompleteButton", "realQuestCompletionReceipt"},
     "115-stealth-cooldown-and-self-combo.json": {"releaseHeldStealthCooldown", "ordinaryRogueComboPoints", "petComboForSelfMover"},
     "116-potion-event-cooldown.json": {"drinkPotion", "releaseItemCooldown"},
-    "117-character-list-pet-preview.json": {"realCharacterListContainsWarlock"},
+    "117-character-list-pet-preview.json": {"realmPetLearnedSpell", "realCharacterListContainsWarlock"},
     "118-creature-query-classification.json": {"realCreatureTemplatesReceived"},
+    "119-hidden-pet-stable-events.json": {"realPetActionBar"},
+    "120-spell-modifier-packets.json": {"flatMageCastModifierAndRemoval", "percentMageRangeModifierAndRemoval"},
 }
 FIELD_CHECKS = {
     "decodedGlobalMask": ("rx SMSG_ACCOUNT_DATA_TIMES",),
@@ -128,6 +131,10 @@ FIELD_CHECKS = {
     "serverRelinquishedAndRestoredLocalControl": ("rx SMSG_CLIENT_CONTROL_UPDATE",),
     "decodedPreResurrectForOwnedPlayer": ("rx SMSG_PRE_RESURRECT",),
     "decodedDurabilityLoss": ("rx SMSG_DURABILITY_DAMAGE_DEATH",),
+    "decodedSplineGravityDisabledAndRestored": ("rx SMSG_SPLINE_MOVE_GRAVITY_DISABLE", "rx SMSG_SPLINE_MOVE_GRAVITY_ENABLE"),
+    "matchedFlightAndGravityOrdersForSameCompanion": ("rx SMSG_SPLINE_MOVE_SET_FLYING", "rx SMSG_SPLINE_MOVE_UNSET_FLYING"),
+    "renderedPetFromOwnedRealmCharacter": ("rx SMSG_CHAR_ENUM",),
+    "playedOriginalGameObjectDespawnAnimation": ("rx SMSG_GAMEOBJECT_DESPAWN_ANIM",),
 }
 
 
@@ -299,6 +306,10 @@ def native_oracles(root, matrix, source_manifest):
                 gameplay["playedOriginalTrainingVisualKits"] = FIELD_CHECKS["playedOriginalTrainingVisualKits"]
             if receipt["checks"].get("splineSwimFlagMatchesState") is True:
                 gameplay["splineSwimFlagMatchesState"] = FIELD_CHECKS["decodedSplineSwimStartAndStop"]
+            if receipt["checks"].get("reattachedRiderAfterServerDismount") is True:
+                gameplay["reattachedRiderAfterServerDismount"] = ("rx SMSG_DISMOUNT",)
+            if receipt["checks"].get("playedOriginalGameObjectDespawnAnimation") is True:
+                gameplay["playedOriginalGameObjectDespawnAnimation"] = FIELD_CHECKS["playedOriginalGameObjectDespawnAnimation"]
             for kind, checks in (("behavior", gameplay), ("fields", FIELD_CHECKS), ("frames", frames)):
                 for check, keys in checks.items():
                     if receipt["checks"].get(check) is not True:

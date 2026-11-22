@@ -89,10 +89,45 @@ revoke, a fall and the return to a normal jump. With
 `-WowPacketAudit`, the socket log records the GUID and counter on both sides
 and the serialized flags, Z and apply value on each ACK.
 
-The mounted run also exposed a rendering gap. `IsMounted()` read a nonzero
-`UNIT_FIELD_MOUNTDISPLAYID`, and the flight capture shows the rider standing
-in the air without the gryphon. The field currently drives Lua state. Mount
-rendering needs to resolve the creature display, attach the rider at the
-mount's M2 attachment 0, apply the mounted pose, and remove the model when
-the field clears. [Native flight capture](../../../logs/wowunreal-packet-audit/phase3/mount-final/initial/01-mounted-flight.png) ·
+On build `64E2E1EA7F4C`, the mount display field creates the Golden Gryphon
+(17697). The rider attaches to M2 attachment 0 in mounted pose 91. The model
+plays its airborne animation (41) on takeoff. Canceling the aura cleared the
+display and restored the rider to the character actor. During the same run
+the client acknowledged the airborne revoke with order counter 8 and the
+falling flag, landed and jumped normally.
+[Mounted rider](../../../logs/wowunreal-packet-audit/phase4/p4-collision-release6/initial/00-gryphon-mounted-ground.png) ·
+[Dismounted rider](../../../logs/wowunreal-packet-audit/phase4/p4-collision-release6/initial/02-after-dismount.png) ·
 [Original mount presentation](../../wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp#L21363)
+
+Two wider views on this executable revealed that the mount and rider tilted
+sideways during vertical ascent. The network acknowledgements, seat and model
+were present. Their world-space orientation needs its own regression check.
+[Airborne side view on 64E2](../../../logs/wowunreal-packet-audit/phase4/p4-collision-elevated6/initial/01b-mounted-flight-side.png)
+
+A companion uses separate spline messages. On the same build the summoned
+Gryphon Hatchling received 0x0422, 0x04D3, 0x0423 and 0x04D4 in order. Its
+state lacked CAN_FLY, so the flight request correctly left FLYING clear. The
+two gravity orders changed its gravity flag. The client only acknowledged the
+separate player flight order. [Companion states](../../../logs/wowunreal-packet-audit/phase4/p4-gravity-release6/initial/spline-flight-fields.json)
+
+## Knockback in a duel
+
+Blast Wave in Goldshire sent a knockback order for the local mage. The client
+echoed the mover and order counter in its acknowledgement. The server then
+relayed the trajectory to the second client. On Windows build `DA7939D3881E`,
+wire Z was −8 yd/s and the first airborne sample measured +7.378 yd/s. The
+observer measured 14.424 yd of displacement. The local client landed and sent
+its ordinary landing packet. [Order and acknowledgement](../../../logs/wowunreal-packet-audit/phase4/p4-knockback-rel5-retry/initial/knockback-fields.json) ·
+[Native measurements](../../../logs/wowunreal-packet-audit/phase4/p4-knockback-rel5-retry/initial/result.json)
+
+## Fear and the active mover
+
+Psychic Scream transferred movement to the server in a second duel on the same
+build. The realm had already started the fear spline when control was taken
+away. The original client omits the inactive-mover report on this branch.
+Holding W produced no forward-start packet during fear. The observer saw the
+victim move 11.06 yd on the server path. After control returned, the client
+sent the eight-byte active-mover GUID and W produced a new forward start.
+The no-spline branch that sends the previous mover's MovementInfo has separate
+coverage in `WowUnreal.Network.KnockbackAndControl`. [Original branch](../../wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp#L13251) ·
+[Control and movement results](../../../logs/wowunreal-packet-audit/phase4/p4-fear-fear-verify/initial/result.json)

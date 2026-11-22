@@ -125,7 +125,7 @@ bool FHudHiddenPetStable::RunTest(const FString&)
         local xp,nextXP=GetPetExperience(); assert(xp==0 and nextXP==0)
         local happiness,damage=GetPetHappiness(); assert(happiness==nil and damage==100)
         assert(GetPetSpellBonusDamage()==47 and not PetCanBeAbandoned() and not PetCanBeRenamed())
-        assert(GetSelectedStablePet()==-1 and not PetStableFrame:IsShown() and not PetStableCurrentPet:IsEnabled())
+        assert(GetSelectedStablePet()==-1 and not PetStableFrame:IsShown() and PetStableCurrentPet:IsEnabled()==0)
     )LUA")));
     Entities.Clear();
     Events.FireEvent(TEXT("UNIT_PET"), {TEXT("player")});

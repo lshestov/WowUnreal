@@ -65,10 +65,12 @@ Build a performant WoW 3.3.5a client in UE 5.7 that reads original MPQ data file
 - [x] Animation parsing (M2 → UAnimSequence)
 - [x] Creature spawning by DisplayId
 
-### Networking (121 opcodes)
+### Networking (Wrath build 12340)
 - [x] SRP6 auth + ARC4 encryption
 - [x] Realm selection, character enum/create/delete
-- [x] SMSG_CHAR_ENUM parsing (fixed firstLogin byte)
+- [x] Decode each complete Wrath character roster entry, including appearance,
+  character flags, guild, pet preview and all 23 equipment display records.
+  A truncated reply preserves the last complete roster.
 - [x] Player login + SMSG_LOGIN_VERIFY_WORLD
 - [x] Entity system (UPDATE_OBJECT, typed hierarchy)
 - [x] Movement sync (heartbeat, server correction)
@@ -650,5 +652,6 @@ build, automation, native autologin and rendered screenshot verification):
   including cancellation of a flying mount aura.
 - [x] Load populated friend and ignore lists. Verify online presence, the last known
   zone at disconnect, persisted notes after a second login and removal from both lists.
-- [ ] Verify a populated equipment-set list, equip a saved set through the stock
-  manager and check the stored equipment after a second login.
+- [x] Equip, overwrite and delete a saved set through the stock equipment manager.
+  A second login verified the persisted equipment and set list.
+  [Native equipment run](../../logs/wowunreal-packet-audit/phase4/p4-equipment-final/result.json)
