@@ -1434,6 +1434,31 @@ static int L_SendChatMessage(lua_State* L)
     return 0;
 }
 
+static int L_DoEmote(lua_State* L)
+{
+    const FString Token = UTF8_TO_TCHAR(luaL_checkstring(L, 1));
+    const FString Target = UTF8_TO_TCHAR(luaL_optstring(L, 2, ""));
+    const auto* Ctx = WowLuaApi::GetContext(L);
+    if (!Ctx || !Ctx->ConnectionManager || !Ctx->EntityManager) return 0;
+
+    const auto* Emote = FDbcStore::Get().EmotesText().GetAll().FindByPredicate([&Token](const FEmotesTextDbcEntry& Entry)
+    {
+        return Entry.Name.Equals(Token, ESearchCase::IgnoreCase);
+    });
+    if (!Emote) return 0;
+
+    uint64 TargetGuid = Ctx->ConnectionManager->GetTargetGuid();
+    if (!Target.IsEmpty() && Target[0] != TEXT('%'))
+    {
+        const uint64 NamedGuid = ResolveGuidByName(Ctx, Target);
+        TargetGuid = Ctx->EntityManager->FindPlayer(NamedGuid) ? NamedGuid : 0;
+    }
+    if (TargetGuid == Ctx->EntityManager->LocalPlayerGuid) TargetGuid = 0;
+
+    Ctx->ConnectionManager->SendTextEmote(Emote->ID, TargetGuid);
+    return 0;
+}
+
 static int L_GetNumLanguages(lua_State* L)
 {
     lua_pushnumber(L, 1); // Just Common for now
@@ -4744,6 +4769,7 @@ void WowLuaApi::RegisterStubs(lua_State* L)
 
     // Chat
     lua_register(L, "SendChatMessage", L_SendChatMessage);
+    lua_register(L, "DoEmote", L_DoEmote);
     lua_register(L, "GetNumLanguages", L_GetNumLanguages);
     lua_register(L, "GetDefaultLanguage", L_GetDefaultLanguage);
     lua_register(L, "GetLanguageByIndex", L_GetLanguageByIndex);

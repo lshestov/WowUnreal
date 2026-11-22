@@ -48,6 +48,7 @@ private:
     friend class FIdleWowWorldSocketLifetimeTest;
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
+    friend class FIdleWowPartyInvitePacketTest;
 #endif
     void DispatchToGameThread(TFunction<void(FWowWorldSocket&)> Callback);
     TWeakPtr<FWowWorldSocket, ESPMode::ThreadSafe> CallbackOwner;

@@ -1003,6 +1003,90 @@ bool FMailPackets::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTransportMovementWireLayout, "WowUnreal.Gameplay.TransportMovementWireLayout",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FTransportMovementWireLayout::RunTest(const FString&)
+{
+    // Golden field order from AzerothCore WorldSession::Read/WriteMovementInfo
+    // and Unit::BuildMovementPacket. Keep wire flag values independent of the client constants.
+    const auto Put = [](TArray<uint8>& Bytes, auto Value)
+    {
+        Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+    };
+    struct FCase
+    {
+        uint16 ExtraFlags;
+        bool HasInterpolatedTime;
+        bool HasPitch;
+    };
+    const FCase Cases[] = {{0x0400, true, false}, {0x0200, false, false}, {0x0420, true, true}, {0x0220, false, true}};
+    constexpr uint32 Time = 12345, FallTime = 321, InterpolatedTime = 0x01020304;
+    for (const FCase& Case : Cases)
+    {
+        const auto GoldenMovement = [&](uint32 Time2)
+        {
+            TArray<uint8> Bytes{0x01, 0x01}; // Packed mover GUID 1.
+            Put(Bytes, uint32(0x00000200));
+            Put(Bytes, Case.ExtraFlags);
+            Put(Bytes, Time);
+            for (float Value : {11.f, 22.f, 33.f, 0.5f}) Put(Bytes, Value);
+            Bytes.Add(0x01);
+            Bytes.Add(0x02); // Packed transport GUID 2.
+            for (float Value : {1.f, 2.f, 3.f, 0.25f}) Put(Bytes, Value);
+            Put(Bytes, uint32(0)); // The client packet uses a placeholder transport time and seat.
+            Put(Bytes, uint8(0));
+            if (Case.HasInterpolatedTime) Put(Bytes, Time2);
+            if (Case.HasPitch) Put(Bytes, 0.75f);
+            Put(Bytes, FallTime);
+            return Bytes;
+        };
+
+        FWowMovementInfo Move;
+        Move.MoveFlags = 0x00000200;
+        Move.MoveFlags2 = Case.ExtraFlags;
+        Move.Position = FVector(11, 22, 33);
+        Move.Orientation = 0.5f;
+        Move.TransportGuid = 2;
+        Move.TransportOffset = FVector(1, 2, 3);
+        Move.TransportOrientation = 0.25f;
+        Move.Pitch = 0.75f;
+        Move.FallTime = FallTime;
+        const FString Label = FString::Printf(TEXT("Movement flags2 0x%04X"), Case.ExtraFlags);
+        TestTrue(Label + TEXT(" sends the exact Transport MovementInfo fields"),
+            UWowConnectionManager::BuildMovementPacket(1, Move, Time) == GoldenMovement(0));
+
+        FWowPacketHandler Handler;
+        Handler.EntityManager.GetOrCreate(1);
+        const TArray<uint8> ServerMovement = GoldenMovement(InterpolatedTime);
+        Handler.HandlePacket(WowOpcode::MSG_MOVE_HEARTBEAT, ServerMovement);
+        const auto& Received = Handler.EntityManager.Find(1)->Movement;
+        const float ExpectedPitch = Case.HasPitch ? 0.75f : 0.f;
+        TestTrue(Label + TEXT(" receives transport coordinates and the aligned fall time"),
+            Received.Position == Move.Position && Received.TransportGuid == 2 && Received.TransportOffset == Move.TransportOffset
+            && Received.Pitch == ExpectedPitch && Received.FallTime == FallTime);
+
+        constexpr uint64 RemovedGuid = 3;
+        Handler.EntityManager.GetOrCreate(RemovedGuid);
+        TArray<uint8> Update;
+        Put(Update, uint32(2)); // Living movement block followed by another update block.
+        Update.Add(UpdateType::MOVEMENT);
+        Update.Append(ServerMovement.GetData(), 2);
+        Put(Update, uint16(UpdateFlag::LIVING));
+        Update.Append(ServerMovement.GetData() + 2, ServerMovement.Num() - 2);
+        for (float Value : {2.f, 8.f, 4.f, 5.f, 3.f, 9.f, 6.f, 7.f, 10.f}) Put(Update, Value);
+        Update.Add(UpdateType::OUT_OF_RANGE_OBJECTS);
+        Put(Update, uint32(1));
+        Update.Add(0x01);
+        Update.Add(uint8(RemovedGuid));
+        Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Update);
+        const auto& Embedded = Handler.EntityManager.Find(1)->Movement;
+        TestTrue(Label + TEXT(" aligns living movement, speeds and the following object update"),
+            Embedded.Pitch == ExpectedPitch && Embedded.FallTime == FallTime && Embedded.RunSpeed == 8.f
+            && Embedded.PitchRate == 10.f && !Handler.EntityManager.Find(RemovedGuid));
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNearTeleportPackets,"WowUnreal.Gameplay.NearTeleportPackets",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FNearTeleportPackets::RunTest(const FString&)
 {
@@ -1010,7 +1094,7 @@ bool FNearTeleportPackets::RunTest(const FString&)
     constexpr uint64 Guid=0x1000200030004001ULL; H.EntityManager.LocalPlayerGuid=Guid; H.CurrentMapId=530;
     H.EntityManager.PromoteToTyped(Guid,WowTypeMask::PLAYER|WowTypeMask::UNIT);
     auto* Player=H.EntityManager.GetLocalPlayer(); Player->Movement.RunSpeed=12;
-    FWowMovementInfo Move; Move.Position={-8895,-88,86}; Move.Orientation=1.25; Move.MoveFlags=0x200|0x1000|0x04000000; Move.MoveFlags2=0x220;
+    FWowMovementInfo Move; Move.Position={-8895,-88,86}; Move.Orientation=1.25; Move.MoveFlags=0x200|0x1000|0x04000000; Move.MoveFlags2=0x420;
     Move.TransportGuid=0xF01000000000001FULL; Move.TransportOffset={1,2,3}; Move.TransportOrientation=.5f; Move.Pitch=.25f; Move.FallTime=125;
     Move.JumpZSpeed=4; Move.JumpXYSpeed=2; Move.JumpSinAngle=.6f; Move.JumpCosAngle=.8f;
     constexpr uint32 Order=0xA1020304u,Time=1234567;

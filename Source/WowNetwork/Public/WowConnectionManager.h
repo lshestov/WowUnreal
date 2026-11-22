@@ -359,6 +359,7 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
+    friend class FIdleWowPartyInvitePacketTest;
 #endif
     bool bCharacterCreatePending=false;
     uint32 CharacterCreateSendCount=0;

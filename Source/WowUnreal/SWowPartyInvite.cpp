@@ -73,9 +73,8 @@ FReply SWowPartyInvite::OnAcceptClicked()
 
     if (ConnectionManager.IsValid())
     {
-        // Send CMSG_GROUP_ACCEPT with no payload
-        TArray<uint8> Data;
-        ConnectionManager->SendRawPacket(WowOpcode::CMSG_GROUP_ACCEPT, Data);
+        // AzerothCore reads a reserved uint32 before accepting the invite.
+        ConnectionManager->SendRawPacket(WowOpcode::CMSG_GROUP_ACCEPT, {0, 0, 0, 0});
     }
 
     CloseDialog();

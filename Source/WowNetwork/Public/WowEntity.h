@@ -11,6 +11,12 @@ struct FWowSplineWaypoint
     FWowSplineWaypoint(const FVector& InPosition) : Position(InPosition) {}
 };
 
+namespace WowMovementFlag2
+{
+    inline constexpr uint16 AlwaysAllowPitching = 0x0020;
+    inline constexpr uint16 InterpolatedMovement = 0x0400;
+}
+
 // Movement info for a living entity
 struct WOWNETWORK_API FWowMovementInfo
 {

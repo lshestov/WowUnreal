@@ -420,6 +420,9 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
         }
     }
 
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\EmotesTextData.dbc"), Parser) && EmotesTextDbc.LoadMessages(Parser))
+        ++Loaded;
+
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\Talent.dbc"), Parser))
     {
         TalentDbc.Load(Parser);

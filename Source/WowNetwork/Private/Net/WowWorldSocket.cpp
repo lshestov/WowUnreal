@@ -18,7 +18,6 @@ static constexpr uint16 CMSG_CHAR_CREATE   = 0x0036;
 static constexpr uint16 CMSG_CHAR_ENUM     = 0x0037;
 static constexpr uint16 CMSG_CHAR_DELETE   = 0x0038;
 static constexpr uint16 CMSG_PLAYER_LOGIN  = 0x003D;
-static constexpr uint16 CMSG_KEEP_ALIVE    = 0x0406;
 
 // Server -> Client
 static constexpr uint16 SMSG_AUTH_CHALLENGE      = 0x01EC;

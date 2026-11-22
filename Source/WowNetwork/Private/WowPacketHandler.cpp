@@ -675,16 +675,17 @@ void FWowPacketHandler::ParseMovementInfo(FPacketReader& R, FWowMovementInfo& Ou
         R.ReadU32(); // transport time
         R.ReadU8();  // transport seat
 
-        if (Out.MoveFlags2 & 0x0200) // MOVEMENTFLAG2_INTERP_MOVEMENT
+        if (Out.MoveFlags2 & WowMovementFlag2::InterpolatedMovement)
         {
             R.ReadU32(); // transport time 2
         }
     }
 
-    // Swimming / Flying
-    if (Out.MoveFlags & (0x00200000 | 0x02000000)) // SWIMMING | FLYING
+    // Swimming, flying, or an explicit pitch field in the extra flags.
+    Out.Pitch = 0.f;
+    if ((Out.MoveFlags & (0x00200000 | 0x02000000)) || (Out.MoveFlags2 & WowMovementFlag2::AlwaysAllowPitching))
     {
-        R.ReadFloat(); // pitch
+        Out.Pitch = R.ReadFloat();
     }
 
     Out.FallTime = R.ReadU32();
@@ -2354,52 +2355,31 @@ void FWowPacketHandler::HandleEmote(FPacketReader& R)
 
 void FWowPacketHandler::HandleTextEmote(FPacketReader& R)
 {
-    // SMSG_TEXT_EMOTE
-    // uint32 textEmoteId + uint32 emoteNum + uint64 senderGuid + string emoteText
+    if (!R.CanRead(21)) return;
 
-    if (!R.CanRead(16)) // 4 + 4 + 8
-    {
-        UE_LOG(LogWowPacket, Error, TEXT("TEXT_EMOTE packet too short"));
-        return;
-    }
+    const uint64 SenderGuid = R.ReadU64();
+    const uint32 TextEmoteId = R.ReadU32();
+    R.ReadU32(); // Text emote sound variant. SMSG_EMOTE carries the animation separately.
+    const uint32 TargetNameBytes = R.ReadU32();
+    // The AzerothCore writer omits the terminator from the name length. Lengths 0 and 1 write only NUL.
+    const uint64 SerializedNameBytes = TargetNameBytes > 1 ? uint64(TargetNameBytes) + 1 : 1;
+    if (SerializedNameBytes != uint64(R.Remaining()) || R.Data[R.Size - 1] != 0) return;
+    const FString TargetName = R.ReadCString();
+    if (R.Remaining() || !SenderGuid || IsChatComplaintIgnored(SenderGuid)) return;
 
-    uint32 TextEmoteId = R.ReadU32();
-    uint32 EmoteNum = R.ReadU32();
-    uint64 SenderGuid = R.ReadU64();
+    const FString* SenderName = PlayerNameCache.Find(SenderGuid);
+    if (!SenderName || SenderName->IsEmpty()) return;
 
-    FString EmoteText;
-    if (R.CanRead(1))
-    {
-        EmoteText = R.ReadCString();
-    }
-
-    UE_LOG(LogWowPacket, Log, TEXT("TEXT_EMOTE: TextEmoteId=%u, EmoteNum=%u, Sender=%llu, Text=%s"),
-           TextEmoteId, EmoteNum, SenderGuid, *EmoteText);
-
-    // Show the text emote in chat
-    if (!EmoteText.IsEmpty())
-    {
-        // Get sender name
-        FString SenderName;
-        const FString* CachedName = PlayerNameCache.Find(SenderGuid);
-        if (CachedName)
-        {
-            SenderName = *CachedName;
-        }
-        else
-        {
-            SenderName = TEXT("Unknown");
-        }
-
-        // Broadcast as a special chat message (emote type)
-        OnChatMessage.Broadcast(0, 0, SenderGuid, SenderName, EmoteText, TEXT(""),0,0);
-    }
-
-    // Also trigger the animation if we have the EmoteNum
-    if (EmoteNum > 0)
-    {
-        OnEmote.Broadcast(SenderGuid, EmoteNum);
-    }
+    const auto* Sender = EntityManager.FindPlayer(SenderGuid);
+    const auto* Identity = PlayerIdentities.Find(SenderGuid);
+    const bool bFemale = (Identity ? Identity->Gender : Sender ? Sender->GetGenderId() : 0) == 1;
+    const bool bLocalSender = SenderGuid == EntityManager.LocalPlayerGuid;
+    const FString* LocalName = PlayerNameCache.Find(EntityManager.LocalPlayerGuid);
+    const bool bLocalTarget = !TargetName.IsEmpty() && LocalName && TargetName == *LocalName;
+    const FString Text = FDbcStore::Get().EmotesText().FormatMessage(TextEmoteId, bFemale, bLocalSender,
+        bLocalTarget, *SenderName, TargetName);
+    if (!Text.IsEmpty())
+        OnChatMessage.Broadcast(11, 0, SenderGuid, *SenderName, Text, FString(), 0, 0); // CHAT_MSG_TEXT_EMOTE
 }
 
 // ── Player progression handlers ─────────────────────────────────────────

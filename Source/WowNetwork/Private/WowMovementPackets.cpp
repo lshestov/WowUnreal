@@ -31,9 +31,9 @@ TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowM
         PackedMoveGuid(Data,Move.TransportGuid);
         AppendMove(Data,float(Move.TransportOffset.X)); AppendMove(Data,float(Move.TransportOffset.Y)); AppendMove(Data,float(Move.TransportOffset.Z));
         AppendMove(Data,Move.TransportOrientation); AppendMove(Data,uint32(0)); AppendMove(Data,uint8(0));
-        if (Move.MoveFlags2&0x0200) AppendMove(Data,uint32(0));
+        if (Move.MoveFlags2 & WowMovementFlag2::InterpolatedMovement) AppendMove(Data,uint32(0));
     }
-    if ((Move.MoveFlags&(0x00200000|0x02000000)) || (Move.MoveFlags2&0x0020)) AppendMove(Data,Move.Pitch);
+    if ((Move.MoveFlags&(0x00200000|0x02000000)) || (Move.MoveFlags2 & WowMovementFlag2::AlwaysAllowPitching)) AppendMove(Data,Move.Pitch);
     AppendMove(Data,Move.FallTime);
     if (Move.MoveFlags&0x00001000)
     {
@@ -140,10 +140,14 @@ bool FWowPacketHandler::ParseMovementPayload(FPacketReader& R,FWowMovementInfo& 
         if(!ReadGuid(Move.TransportGuid) || !R.CanRead(21)) return false;
         Move.TransportOffset={R.ReadFloat(),R.ReadFloat(),R.ReadFloat()}; Move.TransportOrientation=R.ReadFloat(); R.ReadU32(); R.ReadU8();
         if(Move.TransportOffset.ContainsNaN() || !FMath::IsFinite(Move.TransportOrientation)) return false;
-        if(Move.MoveFlags2&0x200) {if(!R.CanRead(4)) return false; R.ReadU32();}
+        if (Move.MoveFlags2 & WowMovementFlag2::InterpolatedMovement)
+        {
+            if (!R.CanRead(4)) return false;
+            R.ReadU32();
+        }
     }
     Move.Pitch=0;
-    if((Move.MoveFlags&0x02200000) || (Move.MoveFlags2&0x20)) {if(!R.CanRead(4)) return false; Move.Pitch=R.ReadFloat(); if(!FMath::IsFinite(Move.Pitch)) return false;}
+    if((Move.MoveFlags&0x02200000) || (Move.MoveFlags2 & WowMovementFlag2::AlwaysAllowPitching)) {if(!R.CanRead(4)) return false; Move.Pitch=R.ReadFloat(); if(!FMath::IsFinite(Move.Pitch)) return false;}
     if(!R.CanRead(4)) return false; Move.FallTime=R.ReadU32();
     Move.JumpZSpeed=Move.JumpSinAngle=Move.JumpXYSpeed=0; Move.JumpCosAngle=1;
     if(Move.MoveFlags&0x1000)
