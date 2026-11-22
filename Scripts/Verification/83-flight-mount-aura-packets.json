@@ -6,6 +6,7 @@
   "qaVerifyMovementOrders": "collision",
   "qaVerifyWorldState": {"cacheVersion":17,"learnedDanceMask":"0000000000000000","localDismount":true},
   "qaVerifyMountPresentation": 17697,
+  "qaVerifyMountOrientation": {"ascentSeconds":0.75,"minimumUpZ":{"pawnUpZ":0.99,"mountUpZ":0.99,"seatUpZ":0.94,"riderUpZ":0.94},"seatRiderTolerance":0.02},
   "qaPacketFrames": [
     {"name":"realmCacheVersion","direction":"rx","opcode":"04AB","minBytes":4,"maxBytes":4},
     {"name":"learnedDanceMask","direction":"rx","opcode":"0455","minBytes":8,"maxBytes":8},

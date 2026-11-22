@@ -19,6 +19,9 @@ public:
     virtual float GetMaxSpeed() const override;
 
 protected:
+    virtual FRotator ComputeOrientToMovementRotation(const FRotator& CurrentRotation, float DeltaTime,
+        FRotator& DeltaRotation) const override;
+    virtual bool ShouldRemainVertical() const override;
     virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
     virtual void UpdateCharacterStateAfterMovement(float DeltaSeconds) override;
     virtual void PhysSwimming(float DeltaSeconds, int32 Iterations) override;
@@ -28,6 +31,7 @@ protected:
         FStepDownResult* OutStepDownResult) override;
 
 private:
+    friend class FIdleWowFlyingBodyOrientationTest;
     friend class FIdleWowOutdoorSwimmingTest;
     friend class FIdleWowSurfaceEffectPhysicsTest;
 

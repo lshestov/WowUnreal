@@ -65,6 +65,27 @@ float UWowPlayerMovementComponent::GetMaxSpeed() const
     return IsSurfaceMovement() ? MaxWalkSpeed : Super::GetMaxSpeed();
 }
 
+FRotator UWowPlayerMovementComponent::ComputeOrientToMovementRotation(const FRotator& CurrentRotation,
+    float DeltaTime, FRotator& DeltaRotation) const
+{
+    if (!IsFlying()) return Super::ComputeOrientToMovementRotation(CurrentRotation, DeltaTime, DeltaRotation);
+
+    // Space and descend add vertical thrust independently of the mover's facing.
+    const FVector HorizontalAcceleration(Acceleration.X, Acceleration.Y, 0.0);
+    if (!HorizontalAcceleration.IsNearlyZero()) return HorizontalAcceleration.Rotation();
+    if (bHasRequestedVelocity)
+    {
+        const FVector HorizontalRequest(RequestedVelocity.X, RequestedVelocity.Y, 0.0);
+        if (!HorizontalRequest.IsNearlyZero()) return HorizontalRequest.Rotation();
+    }
+    return FRotator(0.0, CurrentRotation.Yaw, 0.0);
+}
+
+bool UWowPlayerMovementComponent::ShouldRemainVertical() const
+{
+    return IsFlying() || Super::ShouldRemainVertical();
+}
+
 FVector UWowPlayerMovementComponent::NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const
 {
     if (DeltaTime <= 0.0f) return InitialVelocity;

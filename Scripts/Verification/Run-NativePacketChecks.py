@@ -41,6 +41,10 @@ DIRECT_SPELL_KIT = re.compile(r'LogTemp: Direct spell kit=(\d+) phase=([a-z-]+) 
 MOUNT_ATTACHED = re.compile(r'LogWowMountPresentation: mount-attached display=(\d+) local=([01]) attachment=(\d+) pose=(\d+) seat-z=(-?\d+\.\d+)\s*$')
 MOUNT_REMOVED = re.compile(r'LogWowMountPresentation: mount-removed display=(\d+) rider-restored=([01])\s*$')
 MOUNT_FLIGHT = re.compile(r'LogWowMountPresentation: mount-flight display=(\d+) animation=(\d+)\s*$')
+MOUNT_FLIGHT_ORIENTATION = re.compile(
+    r'LogWowMountPresentation: mount-flight-orientation local=([01]) vertical=(ground|ascending|descending) '
+    r'elapsed=(\d+\.\d+) pawn-up-z=(-?\d+\.\d+) mount-up-z=(-?\d+\.\d+) '
+    r'seat-up-z=(-?\d+\.\d+) rider-up-z=(-?\d+\.\d+)\s*$')
 GAMEOBJECT_DESPAWN = re.compile(r'LogWowGameObjectVisuals: gameobject-despawn entry=(\d+) animation=(\d+) duration-ms=(\d+)\s*$')
 KNOCKBACK = re.compile(r'LogWowMovement: knockback mover=([0-9A-F]{16}) counter=(\d+) cos=(-?\d+\.\d+) sin=(-?\d+\.\d+) '
                        r'xy=(-?\d+\.\d+) z=(-?\d+\.\d+) flags=([0-9A-F]{8})\s*$')
@@ -378,6 +382,27 @@ def check_knockback(log_file, own_guid):
         'matchedActualKnockbackAck': bool(impulse),
         'observerDecodedSameKnockback': bool(impulse and any(all(row[k] == impulse[k] for k in row) for row in observed)),
     }
+
+
+def check_mount_orientation(log_file, expected):
+    rows = []
+    measurements = ('elapsedSeconds', 'pawnUpZ', 'mountUpZ', 'seatUpZ', 'riderUpZ')
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if (record := MOUNT_FLIGHT_ORIENTATION.search(line)) and record[1] == '1':
+                rows.append({'vertical': record[2], **dict(zip(measurements, map(float, record.groups()[2:])))})
+    ascending = [row for row in rows if row['vertical'] == 'ascending' and row['elapsedSeconds'] >= expected['ascentSeconds']]
+    grounded = [row for row in rows if row['vertical'] == 'ground']
+
+    def upright(phase):
+        return bool(phase) and all(
+            all(row[axis] >= minimum for axis, minimum in expected['minimumUpZ'].items())
+            and abs(row['seatUpZ'] - row['riderUpZ']) <= expected['seatRiderTolerance']
+            for row in phase
+        )
+
+    return rows, {'sampledUprightMountAndRiderOnGround': upright(grounded),
+                  'sampledUprightMountAndRiderDuringAscent': upright(ascending)}
 
 
 def check_gameobject_despawn(log_file, expected):
@@ -724,6 +749,10 @@ def main():
             fields, field_checks = check_mount_presentation(log_file, display)
             checks.update(field_checks)
             peer.write_json(run / 'mount-presentation-fields.json', fields)
+        if orientation := scenario.get('qaVerifyMountOrientation'):
+            fields, field_checks = check_mount_orientation(log_file, orientation)
+            checks.update(field_checks)
+            peer.write_json(run / 'mount-flight-orientation.json', fields)
         if scenario.get('qaVerifyKnockback'):
             fields, field_checks = check_knockback(log_file, fixture['guid'])
             checks.update(field_checks)

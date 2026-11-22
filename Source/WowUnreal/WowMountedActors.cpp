@@ -5,6 +5,7 @@
 #include "WowEntity.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
@@ -126,7 +127,8 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
     }
 
     auto* Mount = Mounted->Actor.Get();
-    if (!Mount || RiderMesh->GetAttachParent() != Mounted->MountMesh.Get()) return false;
+    auto* MountMesh = Mounted->MountMesh.Get();
+    if (!Mount || !MountMesh || RiderMesh->GetAttachParent() != MountMesh) return false;
     const FTransform Grounded = CurrentGroundedTransform(Mounted->GroundedRiderTransform, Mounted->CapsuleHalfHeight, &Rider);
     Mount->GetRootComponent()->SetRelativeLocationAndRotation(Grounded.GetLocation(), Grounded.GetRotation());
     // The capsule-height order may also adjust the attached character mesh in this frame.
@@ -136,6 +138,28 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
     {
         const auto Flags = LocalCharacter ? LocalCharacter->GetHorizontalMovementInputFlags() : Entity.Movement.MoveFlags;
         const bool bFlying = LocalCharacter ? LocalCharacter->IsPlayerFlying() : (Flags & WowMovementFlags::FLYING) != 0;
+        if (LocalCharacter && IsMountAuditEnabled())
+        {
+            const int32 Vertical = bFlying && !Flags ? int32(LocalCharacter->HasAscendInput()) - int32(LocalCharacter->HasDescendInput()) : 0;
+            const double Now = GetWorld()->GetTimeSeconds();
+            if (Vertical != Mounted->FlightOrientationDirection)
+            {
+                Mounted->FlightOrientationDirection = Vertical;
+                Mounted->FlightOrientationStarted = Now;
+                Mounted->bFlightOrientationReported = false;
+            }
+            const double Elapsed = Vertical ? Now - Mounted->FlightOrientationStarted : 0.0;
+            const bool bGroundSample = !bFlying && !Mounted->bGroundOrientationReported;
+            if (bGroundSample || (Vertical && !Mounted->bFlightOrientationReported && Elapsed >= 0.75))
+            {
+                Mounted->bGroundOrientationReported |= bGroundSample;
+                Mounted->bFlightOrientationReported |= !bGroundSample;
+                const FTransform SeatWorld = MountMesh->GetSocketTransform(RiderMesh->GetAttachSocketName(), RTS_World);
+                UE_LOG(LogWowMountPresentation, Log, TEXT("mount-flight-orientation local=1 vertical=%s elapsed=%.3f pawn-up-z=%.4f mount-up-z=%.4f seat-up-z=%.4f rider-up-z=%.4f"),
+                    bGroundSample ? TEXT("ground") : Vertical > 0 ? TEXT("ascending") : TEXT("descending"),
+                    Elapsed, Rider.GetActorUpVector().Z, MountMesh->GetUpVector().Z, SeatWorld.GetUnitAxis(EAxis::Z).Z, RiderMesh->GetUpVector().Z);
+            }
+        }
         bool bFlightClip = false;
         if (bFlying)
         {
@@ -168,6 +192,7 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Coord/WowCoordinate.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Formats/Dbc/DbcStore.h"
@@ -242,6 +267,45 @@ bool FIdleWowMountedActors::RunTest(const FString&)
             && Animation->GetRuntimeInstance()->GetM2AnimationId() == 91);
         if (!Cast<AWowPlayerCharacter>(Rider))
         {
+            auto* Runtime = MountAnimation->GetRuntimeInstance();
+            const auto& Skeleton = MountMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
+            const int32 SeatIndex = Skeleton.FindBoneIndex(FWowSkeletalMeshBuilder::GetBoneName(60));
+            const int32 LeftWing = Skeleton.FindBoneIndex(FWowSkeletalMeshBuilder::GetBoneName(34));
+            const int32 RightWing = Skeleton.FindBoneIndex(FWowSkeletalMeshBuilder::GetBoneName(35));
+            if (TestTrue(TEXT("Original gryphon has the seat and paired outer wing bones"),
+                Runtime && SeatIndex != INDEX_NONE && LeftWing != INDEX_NONE && RightWing != INDEX_NONE))
+            {
+                const auto VerifyMountPose = [&](int32 Clip, bool bAirborne)
+                {
+                    if (!TestTrue(TEXT("The reference M2 clip can be sampled"), Runtime->PlayM2Animation(Clip, true))) return;
+                    Runtime->NativeUpdateAnimation(.2f); // Start after blending from the previous clip.
+                    bool bAuthoredPose = true;
+                    for (int32 Step = 0; Step < 20; ++Step)
+                    {
+                        TArray<FTransform> Pose;
+                        Runtime->SampleLocalPose(Pose);
+                        const auto ComponentBone = [&](int32 Bone)
+                        {
+                            FTransform Transform = Pose[Bone];
+                            for (int32 Parent = Skeleton.GetParentIndex(Bone); Parent != INDEX_NONE; Parent = Skeleton.GetParentIndex(Parent))
+                                Transform *= Pose[Parent];
+                            return Transform;
+                        };
+                        const FVector Wings = (ComponentBone(LeftWing).GetLocation() - ComponentBone(RightWing).GetLocation()) / FWowCoordinate::SCALE;
+                        const double WingSpan = FMath::Abs(Wings.X); // M2's lateral Y axis maps to Unreal X.
+                        const double SeatUp = ComponentBone(SeatIndex).GetUnitAxis(EAxis::Z).Z;
+                        // Independently sampling original MD20 gives seat up >= .942 on Stand and >= .958 on SwimIdle.
+                        // The outer wing span changes from 2.05–2.15 yards to 4.31–6.69 yards; the tips remain level.
+                        bAuthoredPose &= bAirborne ? SeatUp > .95 && WingSpan > 4.25 && WingSpan < 6.75 && FMath::Abs(Wings.Z) < .12
+                            : SeatUp > .93 && WingSpan > 2.0 && WingSpan < 2.2 && FMath::Abs(Wings.Z) < .32;
+                        Runtime->NativeUpdateAnimation(.1f);
+                    }
+                    TestTrue(bAirborne ? TEXT("Original hovering pose keeps the seat above the body and wing tips level")
+                        : TEXT("Original standing pose keeps the seat up and wings folded symmetrically"), bAuthoredPose);
+                };
+                VerifyMountPose(0, false);
+                VerifyMountPose(41, true);
+            }
             Entity.Movement.MoveFlags = WowMovementFlags::FLYING | WowMovementFlags::FORWARD;
             Controller->UpdateMountedActor(Entity, *Rider, *Animation);
             TestTrue(TEXT("Flying observer plays original wing movement in the mount while the rider stays seated"),
