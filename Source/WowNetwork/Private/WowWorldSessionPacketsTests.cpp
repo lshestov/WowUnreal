@@ -72,4 +72,41 @@ bool FWowWorldSessionPackets::RunTest(const FString&)
     TestEqual(TEXT("Other observer can resolve a failure independently"), Failures, 2);
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCastFailureWords, "WowUnreal.Network.CastFailureWords",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowCastFailureWords::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    Handler.EntityManager.LocalPlayerGuid = 42;
+    int32 Failures = 0;
+    Handler.OnSpellFailure.AddLambda([&](uint64, uint32, uint8) { ++Failures; });
+    // The nearby-caster variant has no reagent field. The private result supplies it.
+    Handler.HandlePacket(WowOpcode::SMSG_SPELL_FAILURE, {1,42, 1, 133,0,0,0, 100});
+    Handler.HandlePacket(WowOpcode::SMSG_CAST_FAILED, {1, 133,0,0,0, 100, 0x7c,0x42,0,0});
+    Handler.HandlePacket(WowOpcode::SMSG_SPELL_FAILED_OTHER, {1,42, 1, 133,0,0,0, 100});
+    TestEqual(TEXT("One failed cast for all three messages"), Failures, 1);
+    TestEqual(TEXT("One combat event including private details"), Handler.CombatHistory.Num(), 1);
+    if (const auto* Entry = Handler.CombatHistory.Find(Handler.CombatHistory.First()))
+        TestEqual(TEXT("Exact reagent supplied by server"), Entry->CastFailureArgs.First, 17020u);
+    Handler.HandlePacket(WowOpcode::SMSG_CAST_FAILED, {2, 133,0,0,0, 100});
+    Handler.HandlePacket(WowOpcode::SMSG_CAST_FAILED, {2, 133,0,0,0, 150, 43,0,0,0});
+    Handler.HandlePacket(WowOpcode::SMSG_CAST_FAILED, {2, 133,0,0,0, 27, 1,0,0,0});
+    TestEqual(TEXT("Malformed reason-specific suffixes leave the cast state alone"), Failures, 1);
+    Handler.HandlePacket(WowOpcode::SMSG_CAST_FAILED, {2, 133,0,0,0, 150, 43,0,0,0, 75,0,0,0});
+    if (const auto* Entry = Handler.CombatHistory.Find(Handler.CombatHistory.End() - 1))
+    {
+        TestEqual(TEXT("Skill ID"), Entry->CastFailureArgs.First, 43u);
+        TestEqual(TEXT("Required skill rank"), Entry->CastFailureArgs.Second, 75u);
+    }
+    for (int Count = 0; Count <= 2; ++Count)
+    {
+        TArray<uint8> Totems = {uint8(3 + Count), 133,0,0,0, 131};
+        Totems.AddZeroed(Count * 4);
+        Handler.HandlePacket(WowOpcode::SMSG_CAST_FAILED, Totems);
+    }
+    TestEqual(TEXT("Totem orders support zero, one or two items"), Failures, 5);
+    return true;
+}
 #endif

@@ -15,6 +15,12 @@ struct FWowCombatLogView
     uint32 Group=0;
     bool Dirty=true;
     TOptional<FWowCombatEntry> Active;
+    struct FPendingCastError
+    {
+        FWowCombatEntry Entry;
+        double ExpiresAt = 0;
+    };
+    TArray<FPendingCastError> PendingCastErrors;
 };
 #if __has_include("lua.h")
 extern "C" {
@@ -78,14 +84,20 @@ void PushName(lua_State* L,uint64 Guid)
     }
     if(Name && !Name->IsEmpty()) lua_pushstring(L,TCHAR_TO_UTF8(**Name)); else lua_pushnil(L);
 }
+FString CombatGlobalText(lua_State* L, const TCHAR* Name)
+{
+    lua_getglobal(L, TCHAR_TO_UTF8(Name));
+    const FString Text = lua_isstring(L, -1) ? UTF8_TO_TCHAR(lua_tostring(L, -1)) : TEXT("");
+    lua_pop(L, 1);
+    return Text;
+}
+FString CastFailureFallback(lua_State* L)
+{
+    const FString Text = CombatGlobalText(L, TEXT("SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW"));
+    return Text.IsEmpty() ? FString(TEXT("Cannot cast that spell right now.")) : Text;
+}
 FString LocalizedCombatText(lua_State* L,const FString& Key,uint32 SpellId)
 {
-    const auto Read=[&](const TCHAR* Name)
-    {
-        lua_getglobal(L,TCHAR_TO_UTF8(Name));
-        FString Text=lua_isstring(L,-1)?UTF8_TO_TCHAR(lua_tostring(L,-1)):TEXT("");
-        lua_pop(L,1); return Text;
-    };
     // Build 12340 uses the spell's resource-specific UI error for NO_POWER;
     // there is no usable generic SPELL_FAILED_NO_POWER in GlobalStrings.lua.
     if(Key==TEXT("SPELL_FAILED_NO_POWER")) if(const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId))
@@ -94,11 +106,117 @@ FString LocalizedCombatText(lua_State* L,const FString& Key,uint32 SpellId)
             TEXT("ERR_OUT_OF_ENERGY"),TEXT("ERR_NOT_HAPPY_ENOUGH"),TEXT("ERR_OUT_OF_RUNES"),TEXT("ERR_OUT_OF_RUNIC_POWER")};
         const TCHAR* Error=Spell->PowerType<UE_ARRAY_COUNT(Errors)?Errors[Spell->PowerType]:
             int32(Spell->PowerType)==-2?TEXT("ERR_OUT_OF_HEALTH"):nullptr;
-        if(Error) {FString Text=Read(Error); if(!Text.IsEmpty()) return Text;}
+        if(Error) { FString Text = CombatGlobalText(L, Error); if (!Text.IsEmpty()) return Text; }
     }
-    FString Text=Read(*Key);
-    if(Text.IsEmpty()) Text=Read(TEXT("SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW"));
-    return Text.IsEmpty()?TEXT("Cannot cast that spell right now."):Text;
+    FString Text = CombatGlobalText(L, *Key);
+    return Text.IsEmpty() ? CastFailureFallback(L) : Text;
+}
+FString FormatCastError(lua_State* L, const FString& Format, TConstArrayView<FWowCombatValue> Args)
+{
+    if (Format.IsEmpty()) return CastFailureFallback(L);
+    if (!Format.Contains(TEXT("%"))) return Format;
+    lua_getglobal(L, "format");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return CastFailureFallback(L); }
+    lua_pushstring(L, TCHAR_TO_UTF8(*Format));
+    for (const auto& Arg : Args)
+    {
+        if (Arg.Kind == FWowCombatValue::EKind::Number) lua_pushnumber(L, Arg.Number);
+        else lua_pushstring(L, TCHAR_TO_UTF8(*Arg.String));
+    }
+    const int32 Status = lua_pcall(L, int32(Args.Num()) + 1, 1, 0);
+    const FString Value = !Status && lua_isstring(L, -1) ? UTF8_TO_TCHAR(lua_tostring(L, -1)) : TEXT("");
+    lua_pop(L, 1);
+    return Value.IsEmpty() ? CastFailureFallback(L) : Value;
+}
+
+const FString* CastSubclassName(const FItemUiDbc& Items, uint32 Class, uint32 Mask)
+{
+    if (const auto* Name = Items.SubclassMaskName(Class, Mask)) return Name;
+    for (uint32 Index = 0; Index < 32; ++Index)
+        if ((Mask & (1u << Index)) && Items.SubclassName(Class, Index)) return Items.SubclassName(Class, Index);
+    return nullptr;
+}
+
+struct FCastErrorText
+{
+    FString Text;
+    uint32 MissingItem = 0;
+    bool bSilent = false;
+};
+
+FCastErrorText ResolveCastError(lua_State* L, const FWowCombatEntry& Entry, bool bWaitForItems)
+{
+    if (Entry.Values.IsEmpty()) return {};
+    if (Entry.Values[0].Kind == FWowCombatValue::EKind::String) return {Entry.Values[0].String};
+    const auto& Key = Entry.Values[0].String;
+    const auto& Args = Entry.CastFailureArgs;
+    const auto& Dbc = FDbcStore::Get();
+    const auto& Items = Dbc.ItemUi();
+    FString Format = LocalizedCombatText(L, Key, Entry.Spell);
+    TArray<FWowCombatValue, TInlineAllocator<2>> Values;
+    using V = FWowCombatValue;
+    const auto AddName = [&](const FString* Name) { if (Name && !Name->IsEmpty()) Values.Add(V::S(*Name)); };
+    const auto UnknownName = [&]()
+    {
+        const FString Unknown = CombatGlobalText(L, TEXT("UNKNOWN"));
+        return Unknown.IsEmpty() ? FString(TEXT("Unknown")) : Unknown;
+    };
+
+    if (Key == TEXT("SPELL_FAILED_CUSTOM_ERROR") && Args.Count)
+    {
+        const FString CustomKey = FString::Printf(TEXT("SPELL_FAILED_CUSTOM_ERROR_%u"), Args.First);
+        Format = CombatGlobalText(L, *CustomKey);
+        if (Format.IsEmpty()) Format = CombatGlobalText(L, *(CustomKey + TEXT("_NONE")));
+    }
+    else if (Args.Count)
+    {
+        if (Key == TEXT("SPELL_FAILED_EQUIPPED_ITEM_CLASS") || Key == TEXT("SPELL_FAILED_EQUIPPED_ITEM_CLASS_MAINHAND")
+            || Key == TEXT("SPELL_FAILED_EQUIPPED_ITEM_CLASS_OFFHAND"))
+        {
+            AddName(CastSubclassName(Items, Args.First, Args.Second));
+        }
+        else if (Key == TEXT("SPELL_FAILED_NEED_EXOTIC_AMMO"))
+        {
+            const FString* Name = CastSubclassName(Items, 6, Args.First);
+            AddName(Name ? Name : Items.SubclassName(6, Args.First));
+        }
+        else if (Key == TEXT("SPELL_FAILED_NEED_MORE_ITEMS") || Key == TEXT("SPELL_FAILED_REAGENTS") || Key == TEXT("SPELL_FAILED_TOTEMS"))
+        {
+            if (Key == TEXT("SPELL_FAILED_REAGENTS") && Args.First == 0xfffffffeu) return {CastFailureFallback(L), 0, true};
+            const uint32 ItemId = Key == TEXT("SPELL_FAILED_TOTEMS") && !Args.First ? Args.Second : Args.First;
+            const auto* C = WowLuaApi::GetContext(L);
+            const auto* Template = C && C->ConnectionManager ? C->ConnectionManager->PacketHandler.ItemTemplates.Find(ItemId) : nullptr;
+            if (ItemId && ItemId < 0x80000000u && (!Template || Template->Name.IsEmpty()) && bWaitForItems)
+                return {CastFailureFallback(L), ItemId};
+            if (Key == TEXT("SPELL_FAILED_NEED_MORE_ITEMS")) Values.Add(V::N(Args.Second));
+            Values.Add(V::S(Template && !Template->Name.IsEmpty() ? Template->Name : UnknownName()));
+        }
+        else if (Key == TEXT("SPELL_FAILED_REQUIRES_AREA"))
+        {
+            if (const auto* Area = Dbc.AreaTable().GetById(Args.First)) AddName(&Area->Name);
+        }
+        else if (Key == TEXT("SPELL_FAILED_REQUIRES_SPELL_FOCUS")) AddName(Items.SpellFocusName(Args.First));
+        else if (Key == TEXT("SPELL_FAILED_TOTEM_CATEGORY")) AddName(Items.TotemCategoryName(Args.First ? Args.First : Args.Second));
+        else if (Key == TEXT("SPELL_FAILED_PREVENTED_BY_MECHANIC")) AddName(Items.MechanicName(Args.First));
+        else if (Key == TEXT("SPELL_FAILED_TOO_MANY_OF_ITEM"))
+        {
+            if (const auto* Limit = Items.ItemLimit(Args.First))
+            {
+                Format = CombatGlobalText(L, TEXT("ERR_ITEM_MAX_LIMIT_CATEGORY_COUNT_EXCEEDED_IS"));
+                Values.Add(V::N(Limit->Quantity));
+                Values.Add(V::S(Limit->Name));
+            }
+        }
+        else if (Key == TEXT("SPELL_FAILED_MIN_SKILL"))
+        {
+            const auto* Skill = Dbc.SpellBook().Skill(Args.First);
+            Values.Add(V::S(Skill ? Skill->Name : UnknownName()));
+            Values.Add(V::N(Args.Second));
+        }
+        else if (Key == TEXT("SPELL_FAILED_FISHING_TOO_LOW")) Values.Add(V::N(Args.First));
+    }
+
+    return {FormatCastError(L, Format, Values)};
 }
 int Push(lua_State* L,const FWowCombatEntry* E)
 {
@@ -113,10 +231,16 @@ int Push(lua_State* L,const FWowCombatEntry* E)
         const auto* Spell=FDbcStore::Get().Spells().GetById(E->Spell);
         lua_pushinteger(L,E->Spell); if(Spell) lua_pushstring(L,TCHAR_TO_UTF8(*Spell->SpellName)); else lua_pushnil(L); lua_pushinteger(L,E->School); Count+=3;
     }
-    for(const auto& V:E->Values)
+    for (int32 Index = 0; Index < E->Values.Num(); ++Index)
     {
+        const auto& V = E->Values[Index];
         if(V.Kind==FWowCombatValue::EKind::Nil) lua_pushnil(L);
-        else if(V.Kind==FWowCombatValue::EKind::Localized) lua_pushstring(L,TCHAR_TO_UTF8(*LocalizedCombatText(L,V.String,E->Spell)));
+        else if (V.Kind == FWowCombatValue::EKind::Localized)
+        {
+            const FString Text = Index == 0 && E->Event == TEXT("SPELL_CAST_FAILED")
+                ? ResolveCastError(L, *E, true).Text : LocalizedCombatText(L, V.String, E->Spell);
+            lua_pushstring(L, TCHAR_TO_UTF8(*Text));
+        }
         else if(V.Kind==FWowCombatValue::EKind::String) lua_pushstring(L,TCHAR_TO_UTF8(*V.String)); else lua_pushnumber(L,V.Number);
         ++Count;
     }
@@ -162,19 +286,52 @@ void FWowCombatLogUi::RegisterApi(lua_State* L)
 void FWowCombatLogUi::Dispatch(lua_State* L,const FWowCombatEntry& Entry)
 {
     auto* C=WowLuaApi::GetContext(L); auto* V=View(L); if(!C || !C->EventSystem || !V) return;
-    const auto Previous=V->Active; V->Active=Entry;
-    C->EventSystem->FireEventTyped(TEXT("COMBAT_LOG_EVENT_UNFILTERED"),[&](lua_State* S) { return Push(S,&Entry); });
-    if(Matches(L,Entry)) C->EventSystem->FireEventTyped(TEXT("COMBAT_LOG_EVENT"),[&](lua_State* S) { return Push(S,&Entry); });
-    if(Entry.Event==TEXT("SPELL_CAST_FAILED") && C->EntityManager && Entry.Source==C->EntityManager->LocalPlayerGuid && !Entry.Values.IsEmpty())
+    const auto Previous=V->Active;
+    const bool bCastFailure = Entry.Event == TEXT("SPELL_CAST_FAILED") && !Entry.Values.IsEmpty();
+    const bool bLocalFailure = bCastFailure && C->EntityManager && Entry.Source == C->EntityManager->LocalPlayerGuid;
+    FCastErrorText Error;
+    TOptional<FWowCombatEntry> Published;
+    if (bCastFailure)
     {
-        FString Message=LocalizedCombatText(L,Entry.Values[0].String,Entry.Spell);
-        if(Message.IsEmpty() || Message.Contains(TEXT("%"))) {lua_getglobal(L,"SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW"); Message=lua_isstring(L,-1)?UTF8_TO_TCHAR(lua_tostring(L,-1)):TEXT("Cannot cast that spell right now."); lua_pop(L,1);}
-        C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"),{Message});
+        Error = ResolveCastError(L, Entry, true);
+        Published = Entry;
+        Published->Values[0] = FWowCombatValue::S(Error.Text);
+    }
+    const auto& Delivered = Published.IsSet() ? Published.GetValue() : Entry;
+    V->Active = Delivered;
+    C->EventSystem->FireEventTyped(TEXT("COMBAT_LOG_EVENT_UNFILTERED"), [&](lua_State* S) { return Push(S, &Delivered); });
+    if (Matches(L, Delivered)) C->EventSystem->FireEventTyped(TEXT("COMBAT_LOG_EVENT"), [&](lua_State* S) { return Push(S, &Delivered); });
+    if (bLocalFailure && !Error.bSilent)
+    {
+        if (Error.MissingItem && C->ConnectionManager)
+        {
+            C->ConnectionManager->RequestItemTemplate(Error.MissingItem);
+            V->PendingCastErrors.Add({Entry, FPlatformTime::Seconds() + 5.0});
+        }
+        else if (!Error.Text.IsEmpty()) C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Error.Text});
     }
     V->Active=Previous;
     FWowCombatTextUi::Dispatch(L,Entry);
 }
+
+void FWowCombatLogUi::UpdatePendingCastErrors(lua_State* L)
+{
+    auto* C = WowLuaApi::GetContext(L);
+    auto* V = C ? C->CombatLog.Get() : nullptr;
+    if (!V || !C->EventSystem || !C->EntityManager || V->PendingCastErrors.IsEmpty()) return;
+    const double Now = FPlatformTime::Seconds();
+    const uint64 LocalGuid = C->EntityManager->LocalPlayerGuid;
+    auto Pending = MoveTemp(V->PendingCastErrors);
+    for (auto& Error : Pending)
+    {
+        if (Error.Entry.Source != LocalGuid) continue;
+        const auto Text = ResolveCastError(L, Error.Entry, Now < Error.ExpiresAt);
+        if (Text.MissingItem) V->PendingCastErrors.Add(MoveTemp(Error));
+        else if (!Text.bSilent && !Text.Text.IsEmpty()) C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Text.Text});
+    }
+}
 #else
 void FWowCombatLogUi::RegisterApi(lua_State*) {}
 void FWowCombatLogUi::Dispatch(lua_State*,const FWowCombatEntry&) {}
+void FWowCombatLogUi::UpdatePendingCastErrors(lua_State*) {}
 #endif

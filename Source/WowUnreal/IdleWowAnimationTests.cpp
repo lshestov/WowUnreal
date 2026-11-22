@@ -68,7 +68,7 @@ bool FIdleWowRuntimeAnimations::RunTest(const FString& Parameters)
     Data->BoundingBox = FBox(FVector::ZeroVector, FVector(1, 1, 1));
     Data->Cameras.Add({1,.6f,FVector(10,0,2),FVector(0,0,2)});
     Data->Cameras.Add({0,PI/4,FVector(.6,-.4,1.9),FVector(.06,.03,1.86)});
-    for (int32 Id : {0, 1, 4, 5, 13, 25, 28, 37, 38, 39, 40, 16, 19, 109})
+    for (int32 Id : {0, 1, 4, 5, 13, 25, 28, 37, 38, 39, 40, 16, 19, 69})
     {
         FM2AnimationData Clip;
         Clip.AnimationId = Id;

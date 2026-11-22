@@ -9,8 +9,8 @@
       "status": "partial",
       "fields": "Forward input raises the longitudinal forward bit. The shared writer emits a packed mover and MovementInfo, including conditional flags. Actual transport timestamps and seat are not supplied by the normal local input path.",
       "client": "src/WowUnreal/Source/WowUnreal/WowLocalMovementTransitions.h:34",
-      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1444",
-      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1526",
+      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:379",
       "automation": "WowUnreal.Traversal.LocalMovementTransitions",
       "baseline_status": "discrepancy",
@@ -23,8 +23,8 @@
       "status": "partial",
       "fields": "Backward input raises the longitudinal backward bit. The shared writer emits a packed mover and MovementInfo, including conditional flags. Actual transport timestamps and seat are not supplied by the normal local input path.",
       "client": "src/WowUnreal/Source/WowUnreal/WowLocalMovementTransitions.h:35",
-      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1444",
-      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1526",
+      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:379",
       "automation": "WowUnreal.Traversal.LocalMovementTransitions",
       "baseline_status": "discrepancy",
@@ -37,8 +37,8 @@
       "status": "partial",
       "fields": "Left strafe input raises the strafe-left bit. The shared writer emits a packed mover and MovementInfo, including conditional flags. Actual transport timestamps and seat are not supplied by the normal local input path.",
       "client": "src/WowUnreal/Source/WowUnreal/WowLocalMovementTransitions.h:43",
-      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1444",
-      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1526",
+      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:379",
       "automation": "WowUnreal.Traversal.LocalMovementTransitions",
       "baseline_status": "discrepancy",
@@ -51,8 +51,8 @@
       "status": "partial",
       "fields": "Right strafe input raises the strafe-right bit. The ground route chiefly exercises the left variant. The shared writer emits a packed mover and MovementInfo, including conditional flags. Actual transport timestamps and seat are not supplied by the normal local input path.",
       "client": "src/WowUnreal/Source/WowUnreal/WowLocalMovementTransitions.h:44",
-      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1444",
-      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1526",
+      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:379",
       "automation": "WowUnreal.Traversal.LocalMovementTransitions",
       "baseline_status": "discrepancy",
@@ -65,8 +65,8 @@
       "status": "partial",
       "fields": "Clearing the strafe input sends a dedicated stop. When longitudinal input stops in the same update, it is a separate event and flags represent each edge in order. The shared writer emits a packed mover and MovementInfo, including conditional flags. Actual transport timestamps and seat are not supplied by the normal local input path.",
       "client": "src/WowUnreal/Source/WowUnreal/WowLocalMovementTransitions.h:42",
-      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1444",
-      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1526",
+      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:379",
       "automation": "WowUnreal.Traversal.LocalMovementTransitions",
       "baseline_status": "discrepancy",
@@ -78,8 +78,8 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Packed mover and u32 order counter. A valid notification for the local player enables the CAN_FLY bit and permission for takeoff. The server sends it directly to the controlling session. The stock client queues the corresponding movement order. Controlled non-player movers and vehicle mode are outside this implementation.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:65",
-      "client_dispatch": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:241",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:288",
+      "client_dispatch": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:254",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16298",
       "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:12631",
       "baseline_status": "discrepancy",
@@ -91,8 +91,8 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Packed mover and u32 order counter are shared with SET. On a local player the controller clears permission, preserves ground movement and switches active flight to falling before sampling the ACK. AzerothCore also uses this order for initial sync even when the player is grounded. Controlled non-player movers and vehicle mode are outside this implementation.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:65",
-      "client_effect": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:2371",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:288",
+      "client_effect": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:2455",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16298",
       "original": "src/wowdecomp/WoW/Source/Object/Movement.cpp:5092",
       "baseline_status": "discrepancy",
@@ -104,8 +104,8 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed mover, echoed u32 order counter, current MovementInfo and four-byte apply value. Client uses stock float32 1.0 on enable and 0.0 on disable. AzerothCore consumes the four bytes into u32 and uses MovementInfo flags to apply flight state. A matching current-map order clears the server pending state after movement validation. Transport timestamp/seat and non-player control are outside the reviewed path.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:108",
-      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:331",
+      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1496",
       "original": "src/wowdecomp/WoW/Source/Object/Movement.cpp:5087",
       "baseline_status": "discrepancy",
@@ -117,8 +117,8 @@
       "direction": "tx",
       "status": "partial",
       "fields": "On initial takeoff, the normal player sender emits CMSG_MOVE_SET_FLY with the shared packed mover and MovementInfo. CAN_FLY and FLYING describe the active flight and make pitch present. Server registers the shared MovementInfo reader. Ground/air poses are distinct from the permission ACK. Transport and vehicle behavior were not checked.",
-      "client": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1440",
-      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1522",
+      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:969",
       "original": "src/wowdecomp/WoW/Source/Object/Movement.cpp:5071",
       "baseline_status": "discrepancy",
@@ -131,7 +131,7 @@
       "status": "partial",
       "fields": "Server writes u8 result and u64 player. Results 6/7 append a note C string. Results 2/6 then include u8 presence and all three u32 presence details, even if the presence byte is zero. This differs from the snapshot, where the three numbers are conditional on nonzero presence. Result 3 has no replacement area, class or level. The client clears only the connected state and preserves last known zone and note, matching original same-session behavior. Add, remove and ignore mutations are also implemented.",
       "impact": "Supported results update the visible friend or ignore list. Notification text and unsuccessful result types are outside this path. A cold login with an offline snapshot has no last known area.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocialPackets.cpp:114",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocialPackets.cpp:138",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/SocialMgr.cpp:263",
       "original": "src/wowdecomp/WoW/Source/WowSvcs/WowSvcsClient/FriendList.cpp:1928",
       "original_offline_update": "src/wowdecomp/WoW/Source/WowSvcs/WowSvcsClient/FriendList.cpp:1653",
@@ -273,7 +273,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент потребляет, но не сохраняет часы/место транспорта.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:125",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:348",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1213",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -286,7 +286,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент потребляет, но не сохраняет часы/место транспорта.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:125",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:348",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1213",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -299,7 +299,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент потребляет, но не сохраняет часы/место транспорта.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:125",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:348",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1213",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -312,7 +312,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент потребляет, но не сохраняет часы/место транспорта.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:125",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:348",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1213",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -325,9 +325,9 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID и MovementInfo сервера. Останов и варианты flags2 0x0400/0x0200 используют тот же проверенный формат. Транспортные часы и место потребляются без сохранения.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:861",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1213",
-      "client_parser": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:125",
+      "client_parser": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:348",
       "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
     },
     {
@@ -335,7 +335,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент потребляет, но не сохраняет часы/место транспорта.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:125",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:348",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1213",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -348,7 +348,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID, u32 счётчика приказа и MovementInfo. Флаг transport.time2 сверён. Клиент потребляет, но не сохраняет часы/место транспорта.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2108",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2155",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:1392",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -370,7 +370,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID инициатора.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1606",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1619",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:785"
     },
     {
@@ -378,7 +378,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID отвечающего, затем u8 готовности.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1621",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1576",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:797"
     },
     {
@@ -386,7 +386,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Server broadcast создаёт пакет без полей, клиент требует нулевую длину.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1637",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1650",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:813"
     },
     {
@@ -395,7 +395,7 @@
       "status": "partial",
       "fields": "Server emits u32 mode, u32 fixed 1 and u32 group-membership flag. Client stores the correct mode and ignores the remaining 8 bytes. Observed all seven packets at the expected 12-byte length.",
       "impact": "The difficulty getter can update. Packet-derived in-group state is unavailable from this path; no UI failure observed.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:244",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:262",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/InstancePackets.cpp:35"
     },
     {
@@ -404,7 +404,7 @@
       "status": "reviewed_match",
       "fields": "u32 server Unix time, u8 mode marker, u32 mask, u32 timestamp for each set bit in ascending cache-slot order. The paired schema uses eight slots. Corrected parser merges global and character masks and retains only globals after character logout. This is the timestamp contract; cache I/O is a separate path.",
       "impact": "Cache timestamp diagnostics are wrong. This handler only logs values, so these traces do not demonstrate a player-facing settings sync failure.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2591",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2763",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1045",
       "baseline_status": "discrepancy",
       "baseline_fields": "Server writes u32 Unix time, u8 fixed marker 1, u32 cache-type mask and a u32 timestamp for each set bit. Client reads the correct time, treats the marker as its mask, then consumes the real mask as its first timestamp. The deployed writer's 29-byte form carries five timestamp values.",
@@ -415,7 +415,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u8 state followed by 144 packed u32 actions for states 0 and 1. State 2 is a one-byte clear. Client derives row count from valid packet length and clears its array in the one-byte case. Each action retains the low 24-bit ID and high eight-bit type. Only populated state was captured.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1048",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1061",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:5745"
     },
     {
@@ -431,7 +431,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "u32 HitInfo, packed GUID обеих сторон, u32 урона и сверхурона, u8 числа строк. Строки u32 школы, float и u32 урона; затем по флагам массивы поглощения/сопротивления, состояние цели и дополнительные поля. Редкие комбинации debug/rage/block не подтверждены нативным покрытием.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:329",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:369",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:6725"
     },
     {
@@ -439,7 +439,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Два несжатых u64 GUID: атакующий, затем цель.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1189",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1202",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:3271"
     },
     {
@@ -447,7 +447,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Два packed GUID (маска u8 и ненулевые байты от младшего к старшему), затем u32 флага смерти цели. Клиент читает последнее поле без использования.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1204",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1217",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CombatPackets.cpp:25"
     },
     {
@@ -455,20 +455,20 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID цели, затем записи до конца пакета. В каждой u8 слота и u32 ID (0 удаляет ауру), иначе u8 флагов, уровня и стаков/зарядов. Нет GUID заклинателя при flags 0x08, иначе packed GUID. При 0x20 идут два u32 длительности в мс.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:513",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:559",
       "server": "src/azerothcore-wotlk/src/server/game/Spells/Auras/SpellAuras.cpp:229",
       "server_aura_record": "src/azerothcore-wotlk/src/server/game/Spells/Auras/SpellAuras.cpp:187",
-      "client_parser": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:528"
+      "client_parser": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:574"
     },
     {
       "name": "SMSG_AURA_UPDATE_ALL",
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID цели, затем записи до конца пакета. В каждой u8 слота и u32 ID (0 удаляет ауру), иначе u8 флагов, уровня и стаков/зарядов. Нет GUID заклинателя при flags 0x08, иначе packed GUID. При 0x20 идут два u32 длительности в мс. Пустой список после GUID также является полным снимком.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:527",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:573",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:12364",
       "server_aura_record": "src/azerothcore-wotlk/src/server/game/Spells/Auras/SpellAuras.cpp:187",
-      "client_parser": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:528"
+      "client_parser": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:574"
     },
     {
       "channel": "world",
@@ -476,7 +476,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "The installed core writes a 40-byte challenge for this world connection. The client accepts the Wrath form and continues to the session request. Other protocol generations were outside the comparison.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:320",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:321",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSocket.cpp:226"
     },
     {
@@ -485,7 +485,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Unreal reads the first result byte for success or failure. The core also has account expansion, billing and optional queue fields. The ordinary successful entry was tested; a non-empty login queue was not.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:452",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:453",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/AuthHandler.cpp:35"
     },
     {
@@ -501,7 +501,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Exactly one full u64 innkeeper GUID. Client requires eight bytes and a nonzero GUID and stores it for the confirmation dialog. No conditional fields.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:135",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:137",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:9136"
     },
     {
@@ -509,7 +509,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Both server writers (initial state and SpellEffects.cpp:6665 on inn bind) emit float32 X,Y,Z followed by u32 map and area. The client consumes and delivers all five fields in order. Twenty bytes, no conditional tail.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2486",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2543",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:11793"
     },
     {
@@ -517,7 +517,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 кода результата покупки банковской сумки.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:283",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:296",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/BankPackets.cpp:37"
     },
     {
@@ -541,7 +541,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Empty body. Client stops local queued melee and tracked ranged auto-repeat and may publish an ordinary attack-stop command when relevant; actual combat behavior requires a gameplay scenario.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2636",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2705",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/PlayerMisc.cpp:144",
       "baseline_status": "discrepancy",
       "baseline_fields": "Сервер отправляет пустой пакет прекращения боя. Отдельного обработчика у клиента нет.",
@@ -553,7 +553,7 @@
       "status": "partial",
       "fields": "The client reads uint8 cast sequence, uint32 spell ID, uint8 reason in server order. It does not read the server's switch-selected uint32 suffix: focus ID, area ID, up to two totem or totem-category IDs, equipment class and subclass mask, optional item-limit category, custom error ID, missing reagent ID, mechanic, ammunition mask, item/count placeholders, skill ID/amount placeholders or fishing skill placeholder. Default result carries no suffix.",
       "impact": "A failed cast can be correlated and rejected with the generic reason, but the UI cannot obtain the specific missing reagent, focus or custom error from the packet. An ordinary recipe attempt without its reagent is a candidate for a comparison run.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:407",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:447",
       "server": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:4726"
     },
     {
@@ -570,7 +570,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Один u8 результата создания персонажа.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:147",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:150",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:2609"
     },
     {
@@ -578,7 +578,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Один u8 результата удаления персонажа.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:147",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:150",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:2616"
     },
     {
@@ -587,7 +587,7 @@
       "status": "partial",
       "fields": "The server starts with a u8 count. Each emitted row begins u64 character ID, UTF-8 C-string name, u8 race/class/gender, five appearance bytes and u8 level, then u32 zone/map and float32 X/Y/Z. Client consumes those fields, skips u32 guild/status/customization, u8 first-login and three u32 pet fields, then reads all 23 visual equipment entries of u32 display, u8 inventory type and u32 aura. Server ghost/customization/pet branches vary field values while preserving widths. Server row serializer is Player.cpp:1155.",
       "impact": "Ordinary character selection matches row offsets. The client omits status/recustomization and pet preview fields and constructs names byte-by-byte, so an allowed non-ASCII name would not decode as the original UTF-8.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:478",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:479",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:219"
     },
     {
@@ -595,7 +595,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Для блока LIVING проверены transport.time2 по flags2 0x0400, pitch по flags2 0x0020, положение fallTime, девяти скоростей и следующего блока. Другие варианты UPDATE_OBJECT в этой строке не проверены.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:656",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:669",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Object/Object.cpp:341",
       "baseline_status": "discrepancy",
       "baseline_fields": "0x0200 вместо 0x0400 для time2, а отдельный pitch по flags2 0x0020 пропускался.",
@@ -609,7 +609,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 list mask and u32 count, followed by u64 player, u32 flags and a note C string per row. A friend flag includes u8 presence. Nonzero presence in a snapshot adds u32 area, level and class. Reader validates the entire snapshot before committing friends and ignored entries selected by the mask. A friend-only refresh preserves ignores. The checked feature scope is friends and ignores.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocialPackets.cpp:81",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocialPackets.cpp:105",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/SocialMgr.cpp:134",
       "original": "src/wowdecomp/WoW/Source/WowSvcs/WowSvcsClient/FriendList.cpp:318",
       "automation": "WowUnreal.Network.ContactList",
@@ -623,7 +623,7 @@
       "status": "partial",
       "fields": "u32 entry, and an entry with the high bit set is the full missing-template reply. Success prefix is main name, three empty alternate C strings, title and icon C strings, then u32 flags/type/family. Client stores name/title/type/family and discards the flags and entire remaining rank, kill-credit, display, resource scaling and movement tail. The deployed uncached path also includes six quest-item slots.",
       "impact": "The visible name/title and family come from aligned fields. A creature model or tooltip feature depending exclusively on other template fields cannot use them from this reader. Other object updates may already provide the data.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2224",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2291",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:112"
     },
     {
@@ -631,7 +631,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 criterion, packed counter, packed player identity, u32 timed flag, u32 packed date, u32 elapsed and u32 second elapsed value computed differently for average criteria. Both branches use the same field positions. Client verifies the local owner, runtime date and full length before updating progress.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowAchievementPackets.cpp:67",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowAchievementPackets.cpp:75",
       "server": "src/azerothcore-wotlk/src/server/game/Achievements/AchievementMgr.cpp:773"
     },
     {
@@ -639,7 +639,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID объекта, u8 признака OnDeath. Сверка формата отдельно от реакции клиента на OnDeath.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:844",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:857",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Object/Object.cpp:289"
     },
     {
@@ -647,7 +647,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Один u8: 0 для прерывания, 1 при завершении.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2781",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2917",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:6636"
     },
     {
@@ -655,7 +655,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 длительности в миллисекундах. Сервер DuelHandler.cpp:48–49 передаёт 3000, клиент переводит это в 3 секунды.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2821",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2957",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:15829"
     },
     {
@@ -663,7 +663,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Клиент меняет состояние дуэли по самому opcode.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2773",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2909",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:6607"
     },
     {
@@ -671,7 +671,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Клиент меняет состояние дуэли по самому opcode.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2765",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2901",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:6597"
     },
     {
@@ -679,7 +679,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Два несжатых u64 GUID: арбитр и инициатор.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2749",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2885",
       "server": "src/azerothcore-wotlk/src/server/game/Spells/SpellEffects.cpp:4359"
     },
     {
@@ -687,7 +687,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u8 причины исхода, C-строка имени победителя, C-строка имени проигравшего.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2803",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2939",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:6646"
     },
     {
@@ -703,7 +703,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 explored area and u32 XP. Exactly eight bytes with no alternate suffix. Client delivers generic XP and area-specific exploration events from these fields.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2440",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2497",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/PlayerMisc.cpp:161"
     },
     {
@@ -719,7 +719,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID, u32 счётчика серверного приказа, float новой скорости.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:65",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:288",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:11163",
       "server_opcode_table": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.h:657"
     },
@@ -728,7 +728,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID, u32 счётчика серверного приказа, float новой скорости.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:65",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:288",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:11163",
       "server_opcode_table": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.h:657"
     },
@@ -748,7 +748,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID, u32 счётчика серверного приказа, float новой скорости.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:65",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:288",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:11163",
       "server_opcode_table": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.h:657"
     },
@@ -757,7 +757,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID, u32 счётчика серверного приказа, дополнительный u8 (только RUN), float новой скорости.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:65",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:288",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:11163",
       "server_opcode_table": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.h:657"
     },
@@ -766,7 +766,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID, u32 счётчика серверного приказа, float новой скорости.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:65",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:288",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:11163",
       "server_opcode_table": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.h:657"
     },
@@ -775,7 +775,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID, u32 счётчика серверного приказа, float новой скорости.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:65",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:288",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:11163",
       "server_opcode_table": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.h:657"
     },
@@ -784,7 +784,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID, u32 счётчика серверного приказа, float новой скорости.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:65",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:288",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:11163",
       "server_opcode_table": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.h:657"
     },
@@ -793,7 +793,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Сервер отправляет пустой пакет при закрытии диалога.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:132",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:134",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:243"
     },
     {
@@ -825,7 +825,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 count fixed at 128, then 128 u8 flags and signed standings stored in the same 32-bit encoding. Server fills unused slots with zero. Client reads all entries in the same index order in the observed 644-byte packets.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:265",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:278",
       "server": "src/azerothcore-wotlk/src/server/game/Reputation/ReputationMgr.cpp:211"
     },
     {
@@ -834,7 +834,7 @@
       "status": "partial",
       "fields": "u8 zero, u16 spell count, repeated u32 spell ID and u16 zero, then u16 cooldown count and 16-byte rows (u32 spell, u16 cast item, u16 category, u32 spell time, u32 category time). The writer may omit rows even if included in its count, so the client stops when fewer than 16 bytes remain. Server's on-hold 1/0x80000000 times become a finite merged duration, and cast item identity is not retained in cooldown state.",
       "impact": "Spellbook and ordinary cooldown fields align. Reagent/item and held cooldown behavior after login require a separate route.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:996",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1009",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:2788"
     },
     {
@@ -842,7 +842,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Три 32-битных значения карты, зоны и области, u16 количества и пары 32-битных ID/значений. Байтовая раскладка совпала, значения i32 сервера хранятся в uint32 клиента; семантика отрицательных значений не проверена.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2557",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2614",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/WorldStatePackets.cpp:22"
     },
     {
@@ -851,7 +851,7 @@
       "status": "partial",
       "fields": "Server success begins u32 ID/class/subclass/sound override, four C strings (main name plus three empty slots), eleven u32 display/quality/flags/prices/inventory/masks/levels, fixed requirements, u32 stat count and 32-bit type/value pairs. Client reads this structure and selected later fields. It skips scaling, secondary damage/resistances, most spell metadata, and packed portions of the page/socket suffix, and stops after disenchant requirement. Both avoid caching the four-byte high-bit missing reply as a real item. Server has separate DB versus DBC spell-cooldown branches with identical widths.",
       "impact": "Observed same-length paths only establish common item templates. Full sockets, spell trigger metadata, duration and other advanced details are unavailable to this reader.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:332",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:340",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:414"
     },
     {
@@ -892,7 +892,7 @@
       "status": "partial",
       "fields": "u64 vendor and u8 row count. Populated rows are eight 32-bit fields (slot, item, display, signed stock, price, durability, buy count, extended cost). Client consumes all fields, preserving the unlimited stock bits. Server appends a u8 error/reserved 0 when no rows can be sent. Client opens an empty list but does not consume or dispatch that byte.",
       "impact": "The observed populated window uses matching row offsets. Special empty-inventory feedback is not derived from the server byte.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1447",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1460",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:893"
     },
     {
@@ -900,7 +900,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 упакованного игрового времени, float скорости и дополнительный u32, который текущий сервер пишет как 0. Клиент проверяет время и потребляет третье поле.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:321",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:334",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:11821"
     },
     {
@@ -908,7 +908,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 ID карты, четыре float: X, Y, Z, ориентация.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:340",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:353",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:818"
     },
     {
@@ -916,7 +916,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Серверный Write возвращает пустой пакет.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:124",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:125",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CharacterPackets.h:66"
     },
     {
@@ -924,7 +924,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 результата выхода, затем u8 признака мгновенного выхода.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:118",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:119",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CharacterPackets.cpp:30"
     },
     {
@@ -933,7 +933,7 @@
       "status": "partial",
       "fields": "u64 victim or zero, u32 total XP, u8 kind. Kill branch then adds u32 XP before bonus and float32 group rate, and both branches end with u8 recruit-a-friend flag. Client reads the common 13-byte prefix and publishes total XP and kind. Captures were the 14-byte non-kill variant.",
       "impact": "Total XP is available. Group-rate and recruit-a-friend breakdowns cannot be reconstructed from the delivered event.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2420",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2477",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:2384"
     },
     {
@@ -941,7 +941,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Сервер отправляет пустой пакет, клиент обнуляет деньги открытой добычи.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:272",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:280",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:8425"
     },
     {
@@ -957,7 +957,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID источника, u8 подтверждения освобождения (1).",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:279",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:287",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:8000"
     },
     {
@@ -965,7 +965,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Один u8 индекса удалённого слота.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:263",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:271",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:8431"
     },
     {
@@ -974,7 +974,7 @@
       "status": "partial",
       "fields": "Both endpoints align on uint32 total, uint8 included count and each row's uint16 size including the size field, uint32 message ID and uint8 type. Normal mail sends a uint64 player GUID. Creature, object, auction and calendar send a uint32 sender entry. The row then contains COD, reserved zero, stationery, money and flags as uint32, float32 expiry days, uint32 template ID, two C strings and uint8 item count. Each 118-byte attachment is uint8 index, uint32 counter, uint32 entry, seven triples of uint32 enchant ID/duration/charges, int32 random property, five uint32 suffix factor/count/charges/max durability/durability, then uint8 unknown. Client skips the 84-byte enchant block and final unknown byte, and retains the other attachment fields. The server writes the same slots as zero when an attachment's item object is absent.",
       "impact": "Mailbox attachment presentation ignores the packet's enchants. GetInboxItemLink constructs an entry-only link (LuaMailApi.cpp line 181), so an enchanted attachment preview cannot distinguish its modifiers from another item with the same entry. Item transfer remains server-authoritative.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2687",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2823",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MailHandler.cpp:698"
     },
     {
@@ -983,7 +983,7 @@
       "status": "partial",
       "fields": "The primary server writer and reader align on u8 type, 32-bit language, u64 sender, u32 context, type-specific sender name or channel name, u64 receiver, optional type-dependent receiver name, u32 text bytes including NUL, C-string text and u8 tag. Achievement types add u32 achievement. The client reads the receiver-name branches but discards that string and does not expose all routing/tag fields. Primary writer checked by branch; special producers, numeric type mapping and reporting differences have not all been exercised.",
       "impact": "Ordinary chat and whisper text have a matching wire prefix and body. Packet support for all chat types and receiver information was not verified in gameplay.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:884",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:897",
       "server": "src/azerothcore-wotlk/src/server/game/Chat/Chat.cpp:273"
     },
     {
@@ -991,8 +991,8 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Сверены packed GUID объекта, u8 расширения, XYZ, u32 идентификатора движения и u8 формы. Для остановки заголовок завершает тело. Для обычного перемещения сверены порядок флагов, длительности и пути. Полная проверка всех сочетаний spline flags, циклов и анимации остаётся открытой.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1259",
-      "server": "src/azerothcore-wotlk/src/server/game/Movement/Spline/MovementPacketBuilder.cpp:42",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1272",
+      "server": "src/azerothcore-wotlk/src/server/game/Movement/Spline/MovementPacketBuilder.cpp:43",
       "server_packet": "src/azerothcore-wotlk/src/server/game/Movement/Spline/MoveSplineInit.cpp:114"
     },
     {
@@ -1000,7 +1000,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 localized message-line count followed by exactly that many NUL-terminated UTF-8 strings. The client preserves order and color markup before publishing each line. The checked server writer has no conditional trailer.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:949",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:962",
       "server": "src/azerothcore-wotlk/src/server/game/Motd/MotdMgr.cpp:155"
     },
     {
@@ -1008,7 +1008,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 size of remaining bytes followed by child frames with u8 total child length including u16 opcode, then child body. Parser first checks all boundaries, then dispatches. This review covers the container, not each contained message.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:84",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:85",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:11884",
       "baseline_status": "discrepancy",
       "baseline_fields": "Сервер отправляет контейнер дополнительных состояний движения, когда такие состояния активны после входа/смены карты. Клиент передаёт opcode через generic dispatch без декодирования блока.",
@@ -1017,10 +1017,10 @@
     {
       "name": "SMSG_NAME_QUERY_RESPONSE",
       "direction": "rx",
-      "status": "partial",
-      "fields": "Both endpoints use packed player identity then u8 unknown-name flag. For known names, client reads Name and RealmName C strings and three u8 fields (race, sex, class) in server order. Server then writes u8 declined flag and, when set, five C strings, which the client never reads. Unknown-name branch has no suffix.",
+      "status": "reviewed_match",
+      "fields": "Packed player GUID and u8 name-unknown flag; positive response adds name and realm C strings, u8 race, sex, class and declined-name presence. The true branch has five C strings. Client atomically updates identity and resolves pending offers only after complete parsing.",
       "impact": "Name and identity data populate normally. Locale-specific grammatical name forms are unavailable to this client path.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2186",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2176",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QueryPackets.cpp:25"
     },
     {
@@ -1028,7 +1028,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 ID карты и четыре float X, Y, Z, ориентация. Сервер выбирает мировые или относительные координаты транспорта при одинаковом формате.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2143",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2205",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:1631",
       "server_serializer": "src/azerothcore-wotlk/src/server/game/Entities/Object/Position.cpp:212"
     },
@@ -1038,7 +1038,7 @@
       "status": "partial",
       "fields": "u32 text ID, then eight records of float32 weight, two localized C strings, u32 language and three pairs of u32 emote delay and emote ID. Server's fallback emits the same slots with greeting strings and zeros. Client reads weight and text, skips all 28 metadata bytes per record.",
       "impact": "Greeting text is available. This reader cannot deliver the server's greeting language or timed emotes.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:104",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:106",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:286"
     },
     {
@@ -1046,7 +1046,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Два несжатых u64 GUID: игрок, нанёсший финальный удар, затем жертва.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:472",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:518",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:13695"
     },
     {
@@ -1062,7 +1062,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 общего времени игры, u32 времени на текущем уровне, затем u8 признака объявления.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2510",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2567",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CharacterPackets.cpp:42"
     },
     {
@@ -1070,7 +1070,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID цели, u8 типа ресурса и u32 значения.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1227",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1240",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:12126"
     },
     {
@@ -1079,7 +1079,7 @@
       "status": "partial",
       "fields": "Both endpoints align on uint64 giver GUID, uint32 quest ID, title/reward text C strings, uint8 auto finish, uint32 flags, uint32 suggested group size, uint32 emote count and that many pairs of uint32 delay and emote ID. The reader skips the three metadata fields and all emotes. Its ReadRewards reads both count-prefixed item groups with uint32 ID, count and display ID per entry, then uint32 money and XP. Each item display ID is present even without a template, when the server writes zero. The reader stops before the server's honor x10, float32 zero, uint32 8, spell to display, signed spell to cast, title, talent and arena values, uint32 zero and three five-entry faction arrays (uint32 IDs, int32 value IDs, uint32 overrides).",
       "impact": "The reward-dialog state cannot show the honor, spell, title, talent, arena or faction reward supplied by this message alone. A quest with nonzero reward fields is needed to check the resulting dialog. The server still grants rewards authoritatively.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:205",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:207",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:659"
     },
     {
@@ -1088,7 +1088,7 @@
       "status": "partial",
       "fields": "The server writes 24 bytes in six 32-bit slots for quest ID, experience, reward money, honor, talents and arena points. The client enforces 24 bytes, reads the first two in order and skips all four reward values.",
       "impact": "The quest-completion callback supplies quest ID and experience for the chat line. It cannot report the other reward totals from this packet. Other updates may still show changes to character state.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:220",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:222",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:27"
     },
     {
@@ -1097,7 +1097,7 @@
       "status": "partial",
       "fields": "Client reads u64 giver, skips u64 divider, reads u32 quest ID, title/details/objectives C strings and u8 activate, u32 flags, u32 suggested group, u8 finished. It selects auto-accept from the flags and reads count-prefixed reward rows of u32 item/count/display plus money and XP. Server hidden rewards uses four zero u32 slots there. Client stops before server honor, unknown float, reward spells, title/talents/arena, faction arrays and emote/delay list.",
       "impact": "The tested ordinary accept dialog and base rewards can use this packet. Conditional reward details and NPC quest-greeting emotes are omitted from this reader.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:157",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:159",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:404"
     },
     {
@@ -1106,7 +1106,7 @@
       "status": "partial",
       "fields": "Full giver GUID, u32 quest, title/body C strings, five u32 presentation fields, u32 required money, u32 item count, repeated u32 item/count/display, four u32 readiness flags. Paired first flag is 0 or 3 and remaining are nonzero. Client gates Continue using all four; emote/close/presentation are consumed without use.",
       "impact": "The item list and Continue state use server fields. This packet's emote, close-on-cancel and suggested group information cannot influence the client dialogue through this reader. No separate UI route was exercised for them.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:173",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:175",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:790"
     },
     {
@@ -1114,7 +1114,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "uint64 questgiver GUID then uint8 dialog status. The client expects exactly nine bytes and accepts nonzero GUID plus status 0 through 10, the server's QuestGiverStatus range. No optional fields.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1830",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1844",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Creature/GossipDef.cpp:378"
     },
     {
@@ -1130,7 +1130,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "uint32 quest ID, uint32 creature or encoded gameobject entry, uint32 current count, uint32 required count and full uint64 objective GUID. Both endpoints use this unconditional 24-byte layout. The review covers field alignment. Quest log matching and interpretation of the entry flag are separate behavior.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1841",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1855",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:78"
     },
     {
@@ -1138,7 +1138,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "One uint32 quest ID. The reader marks that quest complete and publishes its ID. No conditional fields.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1888",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1902",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:20"
     },
     {
@@ -1147,7 +1147,7 @@
       "status": "partial",
       "fields": "u32 quest count, then u32 quest ID, u32 POI count, followed by u32 POI ID, int32 objective, u32 map/area/floor, two opaque u32 fields, u32 point count and int32 X/Y pairs. Server emits zero POIs for invalid/no-objective rows. Client consumes the same layout with bounds, but its Priority/Flags names for the two opaque fields lack a semantic reference.",
       "impact": "Observed lengths include populated objectives, but map behavior depending on the two opaque fields was not verified.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMapPackets.cpp:26",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMapPackets.cpp:28",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:427"
     },
     {
@@ -1156,7 +1156,7 @@
       "status": "partial",
       "fields": "The u32 quest ID and high-bit missing branch agree. Success fields align by position through quest method and levels, objective/reward/money/spell/honor scalars, four guaranteed and six choice item/count pairs, three five-entry faction arrays, four POI scalars and five C strings. Client consumes four creature/object rows (u32 entry/count plus two skipped u32) and six item/count rows and four objective strings. It skips method, faction objectives, next link, kills, POI scalars and item drops. Server hidden-reward branch zeroes money and fixed-size item rows, so no offsets change.",
       "impact": "Common quest details render; skipped reputation-objective, player-kill, chain and related metadata have no representation from this reader. Missing and hidden-reward forms were reviewed in source only.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:361",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:374",
       "server": "src/azerothcore-wotlk/src/server/game/Quests/QuestDef.cpp:328"
     },
     {
@@ -1164,7 +1164,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 saved-instance count, then each 22-byte row has u32 map, u32 difficulty, full u64 instance ID, u8 unexpired/locked, u8 extended and u32 seconds to reset. Server includes permanent binds only, client uses the same field offsets. Captures contain the count-only empty form.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:248",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:261",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/PlayerStorage.cpp:6708"
     },
     {
@@ -1181,7 +1181,7 @@
       "status": "partial",
       "fields": "The writer emits float32 zero, uint8 increase flag, uint32 entry count, then one or more pairs of uint32 list index and 32-bit standing. Both use the same layout. The client converts standing to signed int32 and updates valid indexes, but discards the increase byte while the server explicitly computes it.",
       "impact": "Numeric standing updates. The client's reputation handling does not retain the server's increase indication for any associated UI effect. The visible effect needs a comparison with the reference client.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:273",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:286",
       "server": "src/azerothcore-wotlk/src/server/game/Reputation/ReputationMgr.cpp:178"
     },
     {
@@ -1197,7 +1197,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "uint8 item class then uint32 item-subclass bitmask, independent of class. The client reads both and broadcasts them. An inline client branch also applies class 2 (weapon) and class 4 (armor) to its inventory proficiency masks.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2619",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2744",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:10298"
     },
     {
@@ -1213,7 +1213,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Packed GUID, u32 ID заклинания, u32 числа эффектов; каждый эффект начинается с u32 ID, остальное определяется эффектом. Сверка ограничена общим заголовком и поддерживаемыми ветками клиента. Неизвестная ветка прекращает декодирование.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:481",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:527",
       "server": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:5248"
     },
     {
@@ -1221,7 +1221,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID цели и источника. Далее u32 ID/урона/сверхурона, u8 школы, u32 поглощения/сопротивления, два u8 флагов, u32 блока/HitInfo, заключительный u8. Сервер пишет нулевой признак допданных.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:357",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:397",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:6497",
       "server_alternate": "src/azerothcore-wotlk/src/server/game/Entities/Object/Object.cpp:3860"
     },
@@ -1230,7 +1230,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Packed GUID заклинателя и u32 задержки каста в миллисекундах.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:382",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:422",
       "server": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:8159"
     },
     {
@@ -1398,7 +1398,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u8 pet discriminator and u32 free points are common. Player body adds u8 spec count and active index, then per spec u8 talent count, rows of u32 ID/u8 rank and u8 glyph count with u16 glyph IDs. Pet form instead writes just a u8 talent count and the same talent rows, including zero entries for no eligible pet. Client handles both and consumes the entire packet; captures are 21-byte player records.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1918",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1932",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:14894"
     },
     {
@@ -1406,7 +1406,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID отправителя, u32 ID, u32 номера эмоции, u32 длины цели, затем C-строка цели при длине > 1 либо один нулевой байт при длинах 0 и 1.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2363",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2373",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/ChatHandler.cpp:695",
       "baseline_client": "logs/wowunreal-packet-audit/before/Source/WowNetwork/Private/WowPacketHandler.cpp:2355",
       "baseline_status": "discrepancy",
@@ -1417,7 +1417,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "The server writes one uint32 sequence counter. The client reads it directly, then echoes it in its response. No optional fields. The status covers the emitted server form, where the client assumes four bytes.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1089",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1102",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1532"
     },
     {
@@ -1425,7 +1425,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Общий u32 ID карты читается. Клиент игнорирует серверную пару u32 шаблона транспорта и текущей карты в транспортном варианте.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2127",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2116",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:1611"
     },
     {
@@ -1441,7 +1441,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Для блока LIVING проверены transport.time2 по flags2 0x0400, pitch по flags2 0x0020, положение fallTime, девяти скоростей и следующего блока. Другие варианты UPDATE_OBJECT в этой строке не проверены.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:656",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:669",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Object/Object.cpp:341",
       "baseline_status": "discrepancy",
       "baseline_fields": "0x0200 вместо 0x0400 для time2, а отдельный pitch по flags2 0x0020 пропускался.",
@@ -1455,7 +1455,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Два 32-битных поля ID/значения. Раскладка совпала, клиент хранит i32 значение сервера в uint32. Отрицательное значение не проверено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2594",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2663",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/WorldStatePackets.cpp:40"
     },
     {
@@ -1464,7 +1464,7 @@
       "direction": "rx",
       "status": "envelope_only",
       "fields": "The registered direction and occurrence were checked using the socket metadata. The body was not included in the field comparison.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:168",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:181",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:873"
     },
     {
@@ -1472,7 +1472,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 ID погоды, float интенсивности, u8 признака мгновенной смены. Низкоуровневая ширина и порядок совпали, клиент называет последний байт Sound.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2537",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2594",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:25"
     },
     {
@@ -1480,7 +1480,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Клиент добавляет u32 ревизии партнёра. Текущий серверный обработчик игнорирует всё тело, поэтому проверка ревизии на сервере по этой посылке не доказана.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1164",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1218",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/TradeHandler.cpp:237"
     },
     {
@@ -1488,7 +1488,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "u32 ID триггера области.",
-      "client": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1431",
+      "client": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1513",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:691"
     },
     {
@@ -1496,7 +1496,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Сервер завершает автоатаку без чтения данных пакета.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:944",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:998",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/CombatHandler.cpp:68"
     },
     {
@@ -1504,7 +1504,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID цели.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:927",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:981",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/CombatHandler.cpp:28"
     },
     {
@@ -1513,7 +1513,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "The world client sends its normal session request after the challenge. Both implementations use the build and realm identity, then exchange the result before character selection. Optional addon and other platform configurations were not verified.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:320",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:321",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSocket.cpp:528"
     },
     {
@@ -1529,7 +1529,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Два u8: исходная сумка, исходный слот.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1023",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1077",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:49"
     },
     {
@@ -1545,7 +1545,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Три u8: исходная сумка, исходный слот, целевая сумка.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1080",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1134",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:108"
     },
     {
@@ -1561,7 +1561,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Один u8 индекса слота добычи.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:984",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1039",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/LootHandler.cpp:35"
     },
     {
@@ -1569,7 +1569,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID банкира.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1428",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1482",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/BankHandler.cpp:44"
     },
     {
@@ -1593,7 +1593,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Сервер открывает окно без чтения тела.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1154",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1208",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/TradeHandler.cpp:692"
     },
     {
@@ -1649,7 +1649,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Сервер отменяет обмен без чтения тела.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1187",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1241",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/TradeHandler.cpp:714"
     },
     {
@@ -1657,7 +1657,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "u8 счётчика, u32 ID, u8 флагов, u32 маски целей. Обычная цель — packed GUID, для выбранной позиции — packed GUID транспорта (клиент задаёт 0) и три float. Другие сочетания целей и полей флагов не проверены.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:371",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:376",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/SpellHandler.cpp:386",
       "server_targets": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:163"
     },
@@ -1698,7 +1698,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "u32 шаблона существа, несжатый u64 GUID экземпляра.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1509",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1563",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:88"
     },
     {
@@ -1706,7 +1706,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Шесть u8: сумка, слот, количество и три зарезервированных байта, отправляемых как нули.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1118",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1172",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:55"
     },
     {
@@ -1714,7 +1714,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID арбитра дуэли.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1219",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1273",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/DuelHandler.cpp:25"
     },
     {
@@ -1722,7 +1722,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID арбитра дуэли.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1232",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1286",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/DuelHandler.cpp:52"
     },
     {
@@ -1730,7 +1730,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID, u32 полученного счётчика, MovementInfo в порядке полей обычного перемещения, затем float скорости. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:103",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:326",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:678",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -1743,7 +1743,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID, u32 полученного счётчика, MovementInfo в порядке полей обычного перемещения, затем float скорости. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:103",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:326",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:678",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -1756,7 +1756,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID, u32 полученного счётчика, MovementInfo в порядке полей обычного перемещения, затем float скорости. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:103",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:326",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:678",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -1769,7 +1769,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID, u32 полученного счётчика, MovementInfo в порядке полей обычного перемещения, затем float скорости. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:103",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:326",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:678",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -1782,7 +1782,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID, u32 полученного счётчика, MovementInfo в порядке полей обычного перемещения, затем float скорости. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:103",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:326",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:678",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -1795,7 +1795,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID, u32 полученного счётчика, MovementInfo в порядке полей обычного перемещения, затем float скорости. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:103",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:326",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:678",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -1808,7 +1808,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID, u32 полученного счётчика, MovementInfo в порядке полей обычного перемещения, затем float скорости. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:103",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:326",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:678",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -1829,7 +1829,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID игрового объекта.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1415",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1469",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/SpellHandler.cpp:329"
     },
     {
@@ -1837,7 +1837,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "One full uint64 mailbox GUID. The client gates sends by world state, mailbox GUID and pending work. The server ObjectGuid reader extracts all eight bytes before validating access to that mailbox.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1441",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1496",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MailHandler.cpp:681"
     },
     {
@@ -1845,7 +1845,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID NPC.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1402",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1456",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/NPCHandler.cpp:139"
     },
     {
@@ -1862,7 +1862,7 @@
       "status": "reviewed_match",
       "fields": "Клиент отправляет зарезервированный u32 = 0 и из штатной Lua-ветки, и из резервного Slate-диалога до загрузки FrameXML.",
       "client": "src/WowUnreal/Source/WowUnreal/SWowPartyInvite.cpp:77",
-      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:239",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:240",
       "alternate_client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGroupApi.cpp:89",
       "baseline_client": "logs/wowunreal-packet-audit/before/Source/WowUnreal/SWowPartyInvite.cpp:78",
       "baseline_status": "discrepancy",
@@ -2023,7 +2023,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID партнёра.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1138",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1192",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/TradeHandler.cpp:721"
     },
     {
@@ -2063,7 +2063,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело штатной отправки 0x0407. Сервер проверяет состояние подключения, не читая payload.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:948",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1003",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSocket.cpp:449"
     },
     {
@@ -2095,7 +2095,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Read() типизированного запроса пуст.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:295",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:300",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CharacterPackets.h:74"
     },
     {
@@ -2103,7 +2103,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Read() типизированного запроса пуст.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:290",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:295",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CharacterPackets.h:47"
     },
     {
@@ -2111,7 +2111,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID источника добычи.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:954",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1008",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/LootHandler.cpp:289"
     },
     {
@@ -2127,7 +2127,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID источника добычи.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:971",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1025",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/LootHandler.cpp:315"
     },
     {
@@ -2135,7 +2135,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "u32 типа и u32 языка. Для whisper/channel перед текстом идёт C-строка адресата/канала. Для обычных сообщений сервер читает сразу C-строку сообщения. Другие специальные режимы чата этой сверкой не охвачены.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:298",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:320",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/ChatHandler.cpp:61",
       "server_text_dispatch": "src/azerothcore-wotlk/src/server/game/Handlers/ChatHandler.cpp:258"
     },
@@ -2144,7 +2144,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатый u64 GUID персонажа.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1496",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1550",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QueryPackets.cpp:20"
     },
     {
@@ -2184,7 +2184,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "uint64 questgiver GUID at offset 0, uint32 quest ID at offset 8, uint32 reward index at offset 12. The server reads fields in that order before checking the bounds of the reward index.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1466",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1520",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:250"
     },
     {
@@ -2193,7 +2193,7 @@
       "status": "reviewed_match",
       "fields": "Full questgiver GUID followed by u32 quest ID. Server chooses the relevant request-items or reward flow from its quest state.",
       "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionCommands.cpp:36",
-      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:477"
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:478"
     },
     {
       "name": "CMSG_QUESTGIVER_QUERY_QUEST",
@@ -2209,7 +2209,7 @@
       "status": "reviewed_match",
       "fields": "Full questgiver GUID followed by u32 quest ID. Emitted only for the matching requested-items dialog when all readiness flags permit Continue.",
       "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionCommands.cpp:43",
-      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:354"
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:355"
     },
     {
       "name": "CMSG_QUESTGIVER_STATUS_MULTIPLE_QUERY",
@@ -2224,7 +2224,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "u32 числа квестов, затем ровно это число u32 ID. Клиент и сервер используют предел 25.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMapPackets.cpp:13",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMapPackets.cpp:15",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:411"
     },
     {
@@ -2248,7 +2248,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Серверный RequestPetInfo::Read() пуст.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1251",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1305",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/PetPackets.h:91"
     },
     {
@@ -2264,7 +2264,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Несжатые u64 GUID торговца и предмета, u32 количества; ноль обозначает весь стак.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1001",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1055",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:71"
     },
     {
@@ -2272,7 +2272,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "u8 слота и u32 со значением действия в младших 24 битах и типом в старших 8 битах. Ноль очищает слот. Автообновление ранга передает тот же формат для типа заклинания 0.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:429",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:434",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:899",
       "alternate_client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2003"
     },
@@ -2297,7 +2297,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "The Win64 writer stores one little-endian uint64 target GUID at offset 0. The server ObjectGuid reader consumes the same eight bytes, including zero to clear the selection. No optional fields.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:329",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:334",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:534"
     },
     {
@@ -2305,7 +2305,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Знаковый i32 индекса титула.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1073",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1128",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1236"
     },
     {
@@ -2313,7 +2313,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "u32 суммы в медных.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1199",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1253",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/TradeHandler.cpp:858"
     },
     {
@@ -2329,7 +2329,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Один u8 логического состояния, клиент пишет 0 или 1.",
-      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaSettingsApi.cpp:224",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaSettingsApi.cpp:229",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CharacterPackets.cpp:20"
     },
     {
@@ -2337,7 +2337,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Один u8 логического состояния, клиент пишет 0 или 1.",
-      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaSettingsApi.cpp:223",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaSettingsApi.cpp:228",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CharacterPackets.cpp:25"
     },
     {
@@ -2345,7 +2345,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Две пары u8 исходной и целевой сумки/слота, затем u32 количества.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1098",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1152",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:20"
     },
     {
@@ -2353,7 +2353,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Четыре u8: целевая сумка и слот, затем исходная сумка и слот.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1039",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1093",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:41"
     },
     {
@@ -2361,7 +2361,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "u32 ID текстовой эмоции, u32 номера эмоции, несжатый u64 GUID цели.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1528",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1582",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/ChatHandler.cpp:714"
     },
     {
@@ -2369,7 +2369,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "uint32 echoed sequence then uint32 client millisecond timestamp. The Win64 writer copies the sequence at offset 0 and wrapping 32-bit movement-clock time at offset 4. The server reads both fields in that order before looking up the pending sequence.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1095",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1108",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:926"
     },
     {
@@ -2401,7 +2401,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Сервер снимает принятие без чтения тела.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1176",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1230",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/TradeHandler.cpp:683"
     },
     {
@@ -2410,7 +2410,7 @@
       "direction": "tx",
       "status": "envelope_only",
       "fields": "The outgoing type and the registered server endpoint were matched. The body was not included in the field comparison.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:226",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:239",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:874"
     },
     {
@@ -2450,7 +2450,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1099",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -2463,7 +2463,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1099",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -2476,7 +2476,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1099",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -2489,7 +2489,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1099",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -2503,9 +2503,9 @@
       "status": "partial",
       "fields": "Clearing the local longitudinal input now emits MSG_MOVE_STOP and keeps any active strafe bit. It uses the same packed mover and MovementInfo writer as the other directional events. Actual transport timestamps and seat are outside the checked local path.",
       "client": "src/WowUnreal/Source/WowUnreal/WowLocalMovementTransitions.h:33",
-      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1444",
+      "client_producer": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:1526",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:379",
-      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client_serializer": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "automation": "WowUnreal.Traversal.LocalMovementTransitions",
       "baseline_status": "partial",
       "baseline_fields": "The QA peer had a direct stop sender, but normal local input release used the heartbeat instead of the dedicated longitudinal stop.",
@@ -2516,7 +2516,7 @@
       "direction": "tx",
       "status": "partial",
       "fields": "Packed GUID движущегося объекта, затем MovementInfo (u32 флагов, u16 дополнительных флагов, u32 миллисекунд, XYZO). При 0x0200 основных флагов: packed GUID транспорта, XYZO, u32 transport.time, u8 seat и u32 transport.time2 только при дополнительных 0x0400. Далее флаговые pitch, u32 fallTime, прыжковые float и splineElevation. Клиент по-прежнему пишет нули для транспортных часов/места и splineElevation; присвоение реальных значений не подтверждено.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:21",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:31",
       "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1099",
       "baseline_status": "discrepancy",
       "baseline_fields": "Клиент использовал 0x0200 для transport.time2. Сервер использует 0x0400 в UnitDefines.h:440.",
@@ -2529,7 +2529,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Packed GUID, u32 счётчика приказа и u32 времени. ACK не содержит блока позиции.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:118",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:341",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:292",
       "automation": "WowUnreal.Gameplay.NearTeleportPackets"
     },
@@ -2538,7 +2538,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело подтверждения перехода, сервер не читает полей.",
-      "client": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:2478",
+      "client": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:2631",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:45"
     },
     {
@@ -2554,7 +2554,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустой запрос старта или ровно u8 состояния готовности в ответе игрока.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1364",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1418",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:760"
     },
     {
@@ -2562,7 +2562,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Пустое тело. Сервер не читает входные поля.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1390",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1445",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:804"
     },
     {
@@ -2570,7 +2570,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "u8 индекса. При 0xFF это запрос без дополнительных полей, иначе идёт несжатый u64 GUID цели.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1336",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1390",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:610"
     },
     {
@@ -2634,7 +2634,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Single full u64 object GUID. Client stores it as the active mailbox and publishes the mailbox event.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2672",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2741",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/NPCHandler.cpp:74"
     },
     {
@@ -2682,7 +2682,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Single u8 stand state. The local player updates the lowest byte of UNIT_FIELD_BYTES_1 and preserves the upper bytes.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2625",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2692",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:12809"
     },
     {
@@ -2690,7 +2690,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 map difficulty, u32 dynamic heroic indicator. The client reads both at world entry; this is distinct from the selectable dungeon and raid difficulty settings.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2617",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2664",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:11807"
     },
     {
@@ -2698,7 +2698,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 sound kit ID followed by full u64 source-object GUID. Client forwards a positional sound event only for a nonzero sound and an already tracked object.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2658",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2727",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:55"
     },
     {
@@ -2738,7 +2738,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Packed existing set GUID only. Client removes the local row when issuing the ordinary delete operation.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowEquipmentSetPackets.cpp:199",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowEquipmentSetPackets.cpp:200",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:1844"
     },
     {
@@ -2746,7 +2746,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Nineteen tuples of packed item GUID, u8 source bag, u8 source slot. Sender emits ignored-slot sentinel for selected combat-restricted or missing items. Paired server consumes source coordinates but resolves items by GUID.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowEquipmentSetPackets.cpp:211",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowEquipmentSetPackets.cpp:212",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:1854"
     },
     {
@@ -2810,7 +2810,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 spell and u16 reserved zero. Updates known spell and invokes action replacement where relevant.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1928",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1933",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:3147"
     },
     {
@@ -2818,7 +2818,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Two u32 spell IDs, old then new. Client removes old spell, adds current rank and replaces matching actions.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1959",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1964",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:3189"
     },
     {
@@ -2826,7 +2826,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "Full caster GUID, u8 flags, zero or more u32 spell/u32 duration pairs, no count. Local player branch applies individual duration and INCLUDE_GCD flag. Cooldowns addressed to a different controlled unit are not applied.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1126",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1130",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16755"
     },
     {
@@ -2834,7 +2834,7 @@
       "direction": "rx",
       "status": "partial",
       "fields": "u32 spell then full caster GUID. Client clears the local player timer. Server takes an arbitrary target, so the controlled pet branch is not covered.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1174",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1178",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:15124"
     },
     {
@@ -2866,7 +2866,7 @@
       "direction": "tx",
       "status": "reviewed_match",
       "fields": "Full pet GUID, u32 spell ID, u8 boolean for autocast. Sender requires a current valid autocast-capable slot.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1359",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1360",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/PetPackets.cpp:35"
     },
     {
@@ -2882,7 +2882,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Single u32 delay in milliseconds. Client converts to seconds and stores the reclaim deadline.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2019",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2024",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:13337"
     },
     {
@@ -2914,7 +2914,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Full victim GUID, u8 damage type, u32 damage, u32 resisted, u32 absorbed. Parser emits these components in the stock-style combat event.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2414",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2461",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CombatLogPackets.cpp:20"
     },
     {
@@ -3251,7 +3251,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 state; BEGIN adds full partner GUID, OPEN adds u32 trade ID, CLOSE adds u32 result, u8 target-error and u32 limited item, WRONG_REALM/NOT_ON_TAPLIST add u8 slot. Other paired states have no suffix.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2867",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2914",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/TradeHandler.cpp:37"
     },
     {
@@ -3259,7 +3259,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u8 side and u32 ID, revision, state, gold and spell; remaining 73-byte rows carry slot, entry/display/count/wrapped, full gift creator, four u32 enchants, full creator, and six u32 charges/suffix/property/lock/durability-related words as written. Empty rows are supported.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2905",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2952",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/TradeHandler.cpp:78"
     },
     {
@@ -3275,7 +3275,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "u32 window mode, full flight master GUID, u32 current node, then fourteen u32 known-node mask words from PlayerTaxi.cpp:116. Client uses DBC points and routes for the selected current node.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1636",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1635",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/TaxiHandler.cpp:98"
     },
     {
@@ -3324,7 +3324,7 @@
       "status": "partial",
       "fields": "Common header u8 type, i32 language, full sender and u32 context. In regular GM forms a u32 size and sender C string precede recipient. Default, channel, monster/foreign and achievement branches differ; this review covers the ordinary GM sender name and common tail, with special-type behavior separately pending.",
       "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:898",
-      "server": "src/azerothcore-wotlk/src/server/game/Chat/Chat.cpp:272"
+      "server": "src/azerothcore-wotlk/src/server/game/Chat/Chat.cpp:273"
     },
     {
       "name": "SMSG_BATTLEFIELD_STATUS",
@@ -3614,19 +3614,25 @@
     {
       "name": "SMSG_RESURRECT_REQUEST",
       "direction": "rx",
-      "status": "discrepancy",
-      "fields": "Full offerer GUID, u32 name length with C-string terminator, two u8 flags and the paired optional u32 duration. Bytes are consumed, but only the raw name is sent to a logging listener. Player offers intentionally have empty name, and stock resolves GUID then opens the response prompt. No normal recipient prompt is implemented.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2040",
+      "status": "reviewed_match",
+      "fields": "Full offerer, u32 name length and terminated name bytes, u8 sickness and timer flags, optional u32 paired delay. Nonempty creature name is used directly. Player offers resolve by full GUID through the cache or matching name response before triggering the dead/ghost recipient prompt.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2041",
       "server": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:5423",
-      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:12564"
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:12564",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Full offerer GUID, u32 name length with C-string terminator, two u8 flags and the paired optional u32 duration. Bytes are consumed, but only the raw name is sent to a logging listener. Player offers intentionally have empty name, and stock resolves GUID then opens the response prompt. No normal recipient prompt is implemented.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2040"
     },
     {
       "name": "CMSG_RESURRECT_RESPONSE",
       "direction": "tx",
-      "status": "discrepancy",
-      "fields": "Paired server reads a full offerer GUID and one u8 answer. Unreal declares the opcode but has no ordinary sender from a resurrection prompt.",
-      "client": "src/WowUnreal/Source/WowNetwork/Public/WowOpcodes.h:323",
-      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:668"
+      "status": "reviewed_match",
+      "fields": "Full offerer GUID and u8 choice. Zero declines, one accepts. The sender uses the announced pending offer and clears it locally to prevent a second response.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2083",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:668",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Paired server reads a full offerer GUID and one u8 answer. Unreal declares the opcode but has no ordinary sender from a resurrection prompt.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Public/WowOpcodes.h:323"
     },
     {
       "name": "CMSG_QUESTLOG_REMOVE_QUEST",
@@ -3753,7 +3759,7 @@
       "direction": "rx",
       "status": "reviewed_match",
       "fields": "Single u32 removed spell ID. Client removes it from known spells.",
-      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1978",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1979",
       "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:3154"
     },
     {
@@ -3771,6 +3777,1255 @@
       "fields": "Single full member GUID. Client uses it to populate newly tracked roster entries.",
       "client": "src/WowUnreal/Source/WowNetwork/Private/WowGroupPackets.cpp:119",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:1003"
+    },
+    {
+      "name": "CMSG_CHAR_CREATE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "UTF-8 name C string followed by nine u8 values, race, class, gender, skin, face, hairstyle, hair color, facial hair and outfit. The ordinary client sends default outfit zero.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/Net/WowWorldSocket.cpp:630",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:264"
+    },
+    {
+      "name": "SMSG_WHO",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Two u32 counts. Each row has name and guild C strings, u32 level/class/race, u8 gender, u32 zone. Client consumes full rows, stores up to the stock display limit and retains total matches separately for the Who UI.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1757",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:396",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Two u32 counts, rows with name/guild C strings, u32 level/class/race, u8 gender, u32 zone. Client omits gender and begins the zone one byte early; subsequent rows are also misaligned. Handler logs rows and does not populate the stock Who list.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1757"
+    },
+    {
+      "name": "CMSG_LOOT_METHOD",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 loot method, full master-looter GUID and u32 quality threshold, in that order.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGroupApi.cpp:72",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:516"
+    },
+    {
+      "name": "CMSG_GROUP_CHANGE_SUB_GROUP",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Character-name C string then u8 zero-based destination subgroup. Lua presentation uses one-based groups.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGroupApi.cpp:128",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:672"
+    },
+    {
+      "name": "CMSG_GROUP_SWAP_SUB_GROUP",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Two character-name C strings, occupying source then destination slots.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGroupApi.cpp:129",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:1154"
+    },
+    {
+      "name": "SMSG_INVENTORY_CHANGE_FAILURE",
+      "direction": "rx",
+      "status": "discrepancy",
+      "fields": "u8 inventory result, and on nonzero result two full item GUIDs and u8 bag subclass. Error-dependent suffix is u32 required level/category or full GUID/u32 slot/full container GUID. Client only reads the first byte and logs it using a shifted error-name table (paired 4 is BAG_FULL), with no in-game notification in this path.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:1382",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/PlayerStorage.cpp:4134"
+    },
+    {
+      "name": "SMSG_LEVELUP_INFO",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Exact 14 u32 words: level, health gain, seven power gains and five stat gains. Client stores the full values and retains its level event. Display of individual gained stats remains separate.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2404",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:34",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "u32 level, health, seven power deltas and five stat deltas. Client assumes only one power field and logs the remaining power deltas as stat gains. Level event uses the correct first word.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2351"
+    },
+    {
+      "name": "MSG_MOVE_ROOT",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Observer relay contains packed mover and shared MovementInfo including root flags. No order counter in this message. Known remote entity path accepts it; transport-dependent movement fields are outside this check.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:1042"
+    },
+    {
+      "name": "MSG_MOVE_UNROOT",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Observer relay has packed mover and shared MovementInfo carrying cleared root flags. Counter appears only in the direct order and ACK. Conditional transport payload needs a separate check.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:1042"
+    },
+    {
+      "name": "CMSG_GUILD_REMOVE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single removed character C string.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGuildApi.cpp:110",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/GuildPackets.cpp:234"
+    },
+    {
+      "name": "SMSG_GUILD_COMMAND_RESULT",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "i32 command, target C string and i32 result. Client retains the recognized nonnegative values for stock guild UI.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowGuildPackets.cpp:80",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/GuildPackets.cpp:83"
+    },
+    {
+      "name": "MSG_SAVE_GUILD_EMBLEM",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full vendor GUID followed by five 32-bit emblem style, color, border style, border color and background fields.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaTabardApi.cpp:52",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/GuildPackets.cpp:443"
+    },
+    {
+      "name": "CMSG_GUILD_RANK",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 rank index and rights, rank-name C string, u32 withdrawal limit and six u32 tab-right/item-limit pairs.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGuildApi.cpp:132",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/GuildPackets.cpp:180"
+    },
+    {
+      "name": "CMSG_GUILD_ADD_RANK",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single rank-name C string.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGuildApi.cpp:133",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/GuildPackets.cpp:208"
+    },
+    {
+      "name": "CMSG_GUILD_DEL_RANK",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty body. Both sides use the lowest rank deletion path.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGuildApi.cpp:134",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GuildHandler.cpp:217"
+    },
+    {
+      "name": "CMSG_GUILD_SET_PUBLIC_NOTE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Two C strings, character name then new note. Opcode selects public note.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGuildApi.cpp:78",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/GuildPackets.cpp:218"
+    },
+    {
+      "name": "CMSG_GUILD_SET_OFFICER_NOTE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Two C strings, character name then new note. Opcode selects officer note.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGuildApi.cpp:78",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/GuildPackets.cpp:218"
+    },
+    {
+      "name": "CMSG_STANDSTATECHANGE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 stand state. Local transitions serialize the same full enum value the server reads.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2645",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:560"
+    },
+    {
+      "name": "CMSG_CANCEL_AUTO_REPEAT_SPELL",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty body. Paired server cancels its current ordinary auto-repeat spell.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:2678",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/SpellHandler.cpp:654"
+    },
+    {
+      "name": "SMSG_RECEIVED_MAIL",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 reserved zero. Client raises unread-mail state and refresh notification.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMail.cpp:230",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:2983"
+    },
+    {
+      "name": "CMSG_GROUP_ASSISTANT_LEADER",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full member GUID and u8 boolean to clear/set assistant.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGroupApi.cpp:65",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:709"
+    },
+    {
+      "name": "CMSG_LOOT_ROLL",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full roll-item GUID, u32 slot, u8 choice. Client uses supported pass, need, greed, and disenchant options from its vote mask.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLootApi.cpp:91",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:549"
+    },
+    {
+      "name": "CMSG_LOOT_MASTER_GIVE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full loot-source GUID, u8 slot, full target player GUID.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLootApi.cpp:161",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LootHandler.cpp:491"
+    },
+    {
+      "name": "CMSG_BATTLEFIELD_PORT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u8 arena type, u8 marker, u32 battleground type, u16 reserved and u8 requested action. Accept requires the current invitation in normal UI.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:101",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/BattleGroundHandler.cpp:393"
+    },
+    {
+      "name": "MSG_PVP_LOG_DATA",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty scoreboard refresh request.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:137",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/BattleGroundHandler.cpp:349"
+    },
+    {
+      "name": "CMSG_LEAVE_BATTLEFIELD",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u8 arena type and reserved byte, u32 battleground type and u16 constant. Paired receiver consumes the eight bytes and uses the current instance.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:132",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/BattleGroundHandler.cpp:619"
+    },
+    {
+      "name": "CMSG_BATTLEMASTER_JOIN",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full battlemaster GUID, u32 battleground type and instance, u8 join-as-group. Zero instance means first available.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:122",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/BattleGroundHandler.cpp:72"
+    },
+    {
+      "name": "CMSG_BATTLEMASTER_JOIN_ARENA",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full battlemaster GUID followed by u8 arena slot, u8 as-group and u8 rated flags.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:122",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/BattleGroundHandler.cpp:698"
+    },
+    {
+      "name": "MSG_SET_DUNGEON_DIFFICULTY",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single u32 requested difficulty in the client request direction.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPanelApi.cpp:126",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/InstancePackets.cpp:44"
+    },
+    {
+      "name": "MSG_SET_RAID_DIFFICULTY",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single u32 requested raid difficulty. Server responses have other fields.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPanelApi.cpp:127",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/InstancePackets.cpp:65"
+    },
+    {
+      "name": "CMSG_CANCEL_MOUNT_AURA",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty body, distinct from CMSG_CANCEL_AURA which may carry a spell identifier.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaSpellApi.cpp:178",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1475"
+    },
+    {
+      "name": "CMSG_HEARTH_AND_RESURRECT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty body. Client only invokes the path while dead in the applicable area.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:195",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1686"
+    },
+    {
+      "name": "CMSG_QUERY_INSPECT_ACHIEVEMENTS",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full inspected player GUID.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaAchievementApi.cpp:151",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1590"
+    },
+    {
+      "name": "MSG_GUILD_PERMISSIONS",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty request for current member permissions.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGuildApi.cpp:142",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GuildHandler.cpp:273"
+    },
+    {
+      "name": "MSG_GUILD_BANK_MONEY_WITHDRAWN",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty request for remaining daily withdrawal budget.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaMerchantApi.cpp:118",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GuildHandler.cpp:265"
+    },
+    {
+      "name": "MSG_GUILD_PERMISSIONS",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Three 32-bit rank, rights and gold words, u8 purchased tab count, then six fixed pairs of 32-bit tab flags/withdrawal amounts.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowGuildPackets.cpp:101",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/GuildPackets.cpp:164"
+    },
+    {
+      "name": "CMSG_READY_FOR_ACCOUNT_DATA_TIMES",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty account cache readiness request. Paired session responds with global timestamps.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:193",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1624"
+    },
+    {
+      "name": "SMSG_ARENA_TEAM_COMMAND_RESULT",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 action, two C strings for team and player, u32 error. Client stores error and names for the matching arena notice.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:82",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:406"
+    },
+    {
+      "name": "CMSG_ARENA_TEAM_QUERY",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single u32 arena team ID. Server sends team definition plus current stats.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:64",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:63"
+    },
+    {
+      "name": "SMSG_ARENA_TEAM_QUERY_RESPONSE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 team ID, team name C string, u32 size and five u32 visual fields for background, icon/style colors and border.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInspectPackets.cpp:48",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlegrounds/ArenaTeam.cpp:490"
+    },
+    {
+      "name": "CMSG_ARENA_TEAM_ROSTER",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single u32 arena team ID. Server responds with the roster.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:64",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:75"
+    },
+    {
+      "name": "SMSG_ARENA_TEAM_ROSTER",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 team ID, u8 extra-row flag, u32 count and team size; rows contain full GUID, online u8, name, u32 captain role, u8 level/class and five u32 game/win/rating statistics. Optional flag appends two f32 values; paired writer uses zero.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:63",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlegrounds/ArenaTeam.cpp:454"
+    },
+    {
+      "name": "CMSG_ARENA_TEAM_INVITE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 team ID then character-name C string.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:187",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:84"
+    },
+    {
+      "name": "SMSG_ARENA_TEAM_INVITE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Inviter then arena team C strings. Client retains shared pending invitation for accept/decline.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:80",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:160"
+    },
+    {
+      "name": "CMSG_ARENA_TEAM_ACCEPT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty body. Server uses the currently pending team invitation.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:189",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:168"
+    },
+    {
+      "name": "CMSG_ARENA_TEAM_DECLINE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty body. Server clears the currently pending team invitation.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:190",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:201"
+    },
+    {
+      "name": "CMSG_ARENA_TEAM_LEAVE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single u32 ID of the team to leave.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:187",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:209"
+    },
+    {
+      "name": "CMSG_ARENA_TEAM_REMOVE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 team ID then target roster member C string.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:187",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:298"
+    },
+    {
+      "name": "CMSG_ARENA_TEAM_DISBAND",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single u32 arena team ID. Server checks captain.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:187",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:266"
+    },
+    {
+      "name": "CMSG_ARENA_TEAM_LEADER",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 arena team ID then new captain C string.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:187",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:363"
+    },
+    {
+      "name": "SMSG_ARENA_TEAM_STATS",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Seven u32 fields, team ID, rating, weekly games and wins, season games and wins, rank.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:75",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlegrounds/ArenaTeam.cpp:505"
+    },
+    {
+      "name": "MSG_INSPECT_ARENA_TEAMS",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single full GUID of the inspected player.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaInspectApi.cpp:29",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ArenaTeamHandler.cpp:29"
+    },
+    {
+      "name": "MSG_INSPECT_ARENA_TEAMS",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Full inspected GUID, u8 team slot, six u32 values for team ID, rating, season games/wins, member participated games and personal rating.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInspectPackets.cpp:42",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlegrounds/ArenaTeam.cpp:531"
+    },
+    {
+      "name": "MSG_BATTLEGROUND_PLAYER_POSITIONS",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Two u32 counted arrays with full GUID/f32 X/f32 Y per row. Paired writer keeps first array empty and includes available flag carriers in the second.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:55",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/BattleGroundHandler.cpp:324"
+    },
+    {
+      "name": "SMSG_GROUP_JOINED_BATTLEGROUND",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Single i32 result. Timeout/failure branches append full affected player GUID, currently zero in the paired writer.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:61",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlegrounds/BattlegroundMgr.cpp:250"
+    },
+    {
+      "name": "CMSG_REPORT_PVP_AFK",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full reported player GUID for an active battleground participant.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:192",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/BattleGroundHandler.cpp:928"
+    },
+    {
+      "name": "MSG_PARTY_ASSIGNMENT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u8 assignment type, u8 apply boolean, full member GUID.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaGroupApi.cpp:79",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:728"
+    },
+    {
+      "name": "CMSG_LFG_JOIN",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 roles, u8 partial-clear and achievement settings, u8 dungeon count and u32 dungeon entries, u8 needs count and three u8 needs, then comment C string. Client supplies ordinary zero preference values and marker three.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLfgApi.cpp:158",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/LFGPackets.cpp:20"
+    },
+    {
+      "name": "CMSG_LFG_LEAVE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty queue leave request.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLfgApi.cpp:164",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:78"
+    },
+    {
+      "name": "CMSG_SEARCH_LFG_JOIN",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 dungeon entry. Server masks the type bits for the raid browser.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaRaidBrowserApi.cpp:87",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:265"
+    },
+    {
+      "name": "CMSG_SEARCH_LFG_LEAVE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 current browse dungeon ID. Server consumes it and removes the current browse registration.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaRaidBrowserApi.cpp:98",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:278"
+    },
+    {
+      "name": "CMSG_LFG_PROPOSAL_RESULT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 current proposal ID and u8 accept flag.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLfgApi.cpp:175",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:95"
+    },
+    {
+      "name": "CMSG_SET_LFG_COMMENT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "One UTF-8 C string. Shared by dungeon finder and raid browser comments on the paired server.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLfgApi.cpp:153",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:122"
+    },
+    {
+      "name": "CMSG_LFG_SET_ROLES",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "One u8 role mask, zero for declining the active role check.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLfgApi.cpp:167",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:106"
+    },
+    {
+      "name": "CMSG_LFG_SET_BOOT_VOTE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "One u8 boolean vote on the current removal proposal.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLfgApi.cpp:177",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:133"
+    },
+    {
+      "name": "CMSG_LFG_TELEPORT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single u8 boolean direction, true to leave and false to enter.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLfgApi.cpp:181",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:143"
+    },
+    {
+      "name": "CMSG_LFD_PARTY_LOCK_INFO_REQUEST",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Empty request for current party lock states.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaLfgApi.cpp:147",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:230"
+    },
+    {
+      "name": "SMSG_LFG_PARTY_INFO",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u8 member count, then each full GUID and u32 lock count with u32 dungeon/reason rows.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowLfgPackets.cpp:43",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:260"
+    },
+    {
+      "name": "SMSG_LFG_ROLE_CHOSEN",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Full player GUID, u8 ready and u32 role mask.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowLfgPackets.cpp:91",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:391"
+    },
+    {
+      "name": "SMSG_LFG_ROLE_CHECK_UPDATE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 state, u8 initializing and dungeon count, u32 dungeon entries, u8 member count. Member rows are full GUID, u8 ready, u32 role mask and u8 level. Paired sender lists leader first.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowLfgPackets.cpp:82",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:407"
+    },
+    {
+      "name": "SMSG_LFG_QUEUE_STATUS",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 dungeon, five i32 average/individual/tank/healer/damage waits, three u8 needed counts, u32 waited time.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowLfgPackets.cpp:73",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:465"
+    },
+    {
+      "name": "SMSG_LFG_BOOT_PROPOSAL_UPDATE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Three u8 progress/voted/agree flags, full victim GUID, four u32 vote/time/threshold values, then reason C string.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowLfgPackets.cpp:103",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:536"
+    },
+    {
+      "name": "SMSG_LFG_DISABLED",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Empty response. Client marks group-finding disabled.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowLfgPackets.cpp:81",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/LFGHandler.cpp:628"
+    },
+    {
+      "name": "SMSG_SET_FACTION_ATWAR",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Client expects a u32 reputation-list index and u8 at-war flag. Paired server defines/registers this direction but no producing writer was identified. This is distinct from the reviewed inverse command.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:284",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:918"
+    },
+    {
+      "name": "CMSG_COMPLAIN",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u8 mode and full reported sender GUID. Mail mode carries three u32 mail metadata fields. Chat mode carries four u32 chat metadata fields and a description C string. Verified independent ordinary UI send paths in LuaMailApi.cpp and WowChatComplaintPackets.cpp.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowChatComplaintPackets.cpp:47",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:144"
+    },
+    {
+      "name": "SMSG_GUILD_BANK_LIST",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "u64 money, u8 tab, i32 withdrawals, u8 full update; tab zero/full carries counted name/icon C strings. Item rows are u8 slot/u32 item and, if nonzero, i32 flags, property, conditional seed, count/enchant, u8 charges/socket count and u8/i32 per socket. Client validates item rows but only publishes tab metadata.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowGuildPackets.cpp:111",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/GuildPackets.cpp:285"
+    },
+    {
+      "name": "CMSG_SET_CHANNEL_WATCH",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single channel C string. Server marks the active channel as watched by the user.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaChannelApi.cpp:74",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ChannelHandler.cpp:321"
+    },
+    {
+      "name": "SMSG_USERLIST_ADD",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Full member GUID, u8 member flags, u8 channel flags, u32 population, channel C string. Shared non-remove receiver adds/updates the roster row.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowChannels.cpp:109",
+      "server": "src/azerothcore-wotlk/src/server/game/Chat/Channels/Channel.cpp:1170"
+    },
+    {
+      "name": "CMSG_PET_LEARN_TALENT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full current pet GUID followed by u32 talent and zero-based requested rank.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1627",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/PetHandler.cpp:1128"
+    },
+    {
+      "name": "CMSG_REMOVE_GLYPH",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single u32 zero-based glyph socket index.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowGlyphUse.cpp:46",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/CharacterHandler.cpp:1599"
+    },
+    {
+      "name": "CMSG_DISMISS_CRITTER",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single full GUID for the current cosmetic companion.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaSpellApi.cpp:178",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/PetPackets.cpp:20"
+    },
+    {
+      "name": "SMSG_CRITERIA_DELETED",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Single u32 criterion ID. Client removes the matching cached achievement progress.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowAchievementPackets.cpp:82",
+      "server": "src/azerothcore-wotlk/src/server/game/Achievements/AchievementMgr.cpp:506"
+    },
+    {
+      "name": "SMSG_ITEM_REFUND_RESULT",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Full item GUID and u32 result. Success adds u32 money/honor/arena and five u32 item/count pairs. Client checks presence of the full success suffix but consumes only the result and invalidates refund state; authoritative currencies and items arrive separately.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMerchant.cpp:137",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:16148"
+    },
+    {
+      "name": "CMSG_LEARN_PREVIEW_TALENTS",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 count and repeated u32 talent/rank pairs. Client serialization uses the ordinary 0–4 zero-based rank range.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1612",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/SkillHandler.cpp:34"
+    },
+    {
+      "name": "CMSG_LEARN_PREVIEW_TALENTS_PET",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full pet GUID prefix, u32 count and repeated u32 talent/rank pairs. Paired pet reader processes up to thirty; stock pet talents are below that limit.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1612",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/PetHandler.cpp:1140"
+    },
+    {
+      "name": "CMSG_BATTLEFIELD_MGR_ENTRY_INVITE_RESPONSE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 battle ID and u8 accepted flag.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:197",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlefield/BattlefieldHandler.cpp:105"
+    },
+    {
+      "name": "CMSG_BATTLEFIELD_MGR_QUEUE_INVITE_RESPONSE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 battle ID and u8 accepted flag for the queue invitation.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:197",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlefield/BattlefieldHandler.cpp:89"
+    },
+    {
+      "name": "CMSG_BATTLEFIELD_MGR_QUEUE_REQUEST",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "Client sends u32 battle ID for explicit queue request. The paired registration has no implemented receiver; current supported queue transition requires an invitation.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:197",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:1382"
+    },
+    {
+      "name": "CMSG_BATTLEFIELD_MGR_EXIT_REQUEST",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Single u32 battle ID for leaving the queue.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:197",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlefield/BattlefieldHandler.cpp:125"
+    },
+    {
+      "name": "SMSG_BATTLEFIELD_MGR_ENTERED",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 battle ID and three u8 fields (two constants and clear-AFK flag). Client removes the queue entry and publishes clear-AFK state.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:101",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlefield/BattlefieldHandler.cpp:70"
+    },
+    {
+      "name": "SMSG_BATTLEFIELD_MGR_QUEUE_INVITE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 battle ID and u8 warmup mark.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:97",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlefield/BattlefieldHandler.cpp:44"
+    },
+    {
+      "name": "SMSG_BATTLEFIELD_MGR_QUEUE_REQUEST_RESPONSE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 battle ID, u32 zone ID, and u8 accepted/login/warmup flags.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:99",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlefield/BattlefieldHandler.cpp:57"
+    },
+    {
+      "name": "SMSG_BATTLEFIELD_MGR_EJECTED",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "u32 battle ID, u8 reason, u8 battle status, u8 relocated flag.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPvpPackets.cpp:103",
+      "server": "src/azerothcore-wotlk/src/server/game/Battlefield/BattlefieldHandler.cpp:80"
+    },
+    {
+      "name": "MSG_SET_RAID_DIFFICULTY",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Three u32 difficulty, reserved, and group indicator. Unreal only reads and applies the first word; group status and padding are not consumed by this path.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:262",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/InstancePackets.cpp:56"
+    },
+    {
+      "name": "MSG_MOVE_START_FORWARD",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_START_BACKWARD",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_START_STRAFE_LEFT",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_START_STRAFE_RIGHT",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_STOP_STRAFE",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_START_TURN_LEFT",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_START_TURN_RIGHT",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_STOP_TURN",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_START_PITCH_UP",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_START_PITCH_DOWN",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_STOP_PITCH",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_SET_RUN_MODE",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_SET_WALK_MODE",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_SET_FACING",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_SET_PITCH",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer broadcast retains the direction opcode and writes a packed mover GUID and shared MovementInfo. General receiver updates a known entity, including position/orientation and mode bits; conditional transport fields are consumed but not all retained. Dedicated animation or movement transition behavior is not established by this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:879",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411"
+    },
+    {
+      "name": "MSG_MOVE_SET_RUN_SPEED",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay is packed mover GUID, shared MovementInfo then f32 speed/rate. Client now reads the dedicated trailing value and applies it to the matching remote movement property with the movement snapshot. Conditional transport branches and full observer behavior still need live coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:123",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:749",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Observer speed relay serializes packed mover GUID, shared MovementInfo and f32 speed/rate. Client paths that use bare MovementInfo reject the trailing rate, and unregistered aliases need a dedicated receiver. The NPC spline speed orders and local direct force-speed orders are separate.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:418"
+    },
+    {
+      "name": "MSG_MOVE_SET_RUN_BACK_SPEED",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay is packed mover GUID, shared MovementInfo then f32 speed/rate. Client now reads the dedicated trailing value and applies it to the matching remote movement property with the movement snapshot. Conditional transport branches and full observer behavior still need live coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:123",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:749",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Observer speed relay serializes packed mover GUID, shared MovementInfo and f32 speed/rate. Client paths that use bare MovementInfo reject the trailing rate, and unregistered aliases need a dedicated receiver. The NPC spline speed orders and local direct force-speed orders are separate.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:418"
+    },
+    {
+      "name": "MSG_MOVE_SET_WALK_SPEED",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay is packed mover GUID, shared MovementInfo then f32 speed/rate. Client now reads the dedicated trailing value and applies it to the matching remote movement property with the movement snapshot. Conditional transport branches and full observer behavior still need live coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:123",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:749",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Observer speed relay serializes packed mover GUID, shared MovementInfo and f32 speed/rate. Client paths that use bare MovementInfo reject the trailing rate, and unregistered aliases need a dedicated receiver. The NPC spline speed orders and local direct force-speed orders are separate.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:418"
+    },
+    {
+      "name": "MSG_MOVE_SET_SWIM_SPEED",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay is packed mover GUID, shared MovementInfo then f32 speed/rate. Client now reads the dedicated trailing value and applies it to the matching remote movement property with the movement snapshot. Conditional transport branches and full observer behavior still need live coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:123",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:749",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Observer speed relay serializes packed mover GUID, shared MovementInfo and f32 speed/rate. Client paths that use bare MovementInfo reject the trailing rate, and unregistered aliases need a dedicated receiver. The NPC spline speed orders and local direct force-speed orders are separate.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:418"
+    },
+    {
+      "name": "MSG_MOVE_SET_SWIM_BACK_SPEED",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay is packed mover GUID, shared MovementInfo then f32 speed/rate. Client now reads the dedicated trailing value and applies it to the matching remote movement property with the movement snapshot. Conditional transport branches and full observer behavior still need live coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:123",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:749",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Observer speed relay serializes packed mover GUID, shared MovementInfo and f32 speed/rate. Client paths that use bare MovementInfo reject the trailing rate, and unregistered aliases need a dedicated receiver. The NPC spline speed orders and local direct force-speed orders are separate.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:418"
+    },
+    {
+      "name": "MSG_MOVE_SET_TURN_RATE",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay is packed mover GUID, shared MovementInfo then f32 speed/rate. Client now reads the dedicated trailing value and applies it to the matching remote movement property with the movement snapshot. Conditional transport branches and full observer behavior still need live coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:123",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:749",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Observer speed relay serializes packed mover GUID, shared MovementInfo and f32 speed/rate. Client paths that use bare MovementInfo reject the trailing rate, and unregistered aliases need a dedicated receiver. The NPC spline speed orders and local direct force-speed orders are separate.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:418"
+    },
+    {
+      "name": "MSG_MOVE_SET_FLIGHT_SPEED",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay is packed mover GUID, shared MovementInfo then f32 speed/rate. Client now reads the dedicated trailing value and applies it to the matching remote movement property with the movement snapshot. Conditional transport branches and full observer behavior still need live coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:123",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:749",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Observer speed relay serializes packed mover GUID, shared MovementInfo and f32 speed/rate. Client paths that use bare MovementInfo reject the trailing rate, and unregistered aliases need a dedicated receiver. The NPC spline speed orders and local direct force-speed orders are separate.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:418"
+    },
+    {
+      "name": "MSG_MOVE_SET_FLIGHT_BACK_SPEED",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay is packed mover GUID, shared MovementInfo then f32 speed/rate. Client now reads the dedicated trailing value and applies it to the matching remote movement property with the movement snapshot. Conditional transport branches and full observer behavior still need live coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:123",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:749",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Observer speed relay serializes packed mover GUID, shared MovementInfo and f32 speed/rate. Client paths that use bare MovementInfo reject the trailing rate, and unregistered aliases need a dedicated receiver. The NPC spline speed orders and local direct force-speed orders are separate.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:418"
+    },
+    {
+      "name": "MSG_MOVE_SET_PITCH_RATE",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay is packed mover GUID, shared MovementInfo then f32 speed/rate. Client now reads the dedicated trailing value and applies it to the matching remote movement property with the movement snapshot. Conditional transport branches and full observer behavior still need live coverage.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:123",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:749",
+      "baseline_status": "discrepancy",
+      "baseline_fields": "Observer speed relay serializes packed mover GUID, shared MovementInfo and f32 speed/rate. Client paths that use bare MovementInfo reject the trailing rate, and unregistered aliases need a dedicated receiver. The NPC spline speed orders and local direct force-speed orders are separate.",
+      "baseline_client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:418"
+    },
+    {
+      "name": "MSG_MOVE_TOGGLE_LOGGING",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:327"
+    },
+    {
+      "name": "MSG_MOVE_TELEPORT_CHEAT",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:329"
+    },
+    {
+      "name": "MSG_MOVE_TOGGLE_FALL_LOGGING",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:331"
+    },
+    {
+      "name": "MSG_MOVE_SET_RUN_SPEED_CHEAT",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:335"
+    },
+    {
+      "name": "MSG_MOVE_SET_RUN_BACK_SPEED_CHEAT",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:337"
+    },
+    {
+      "name": "MSG_MOVE_SET_WALK_SPEED_CHEAT",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:339"
+    },
+    {
+      "name": "MSG_MOVE_SET_SWIM_SPEED_CHEAT",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:341"
+    },
+    {
+      "name": "MSG_MOVE_SET_SWIM_BACK_SPEED_CHEAT",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:343"
+    },
+    {
+      "name": "MSG_MOVE_SET_ALL_SPEED_CHEAT",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:345"
+    },
+    {
+      "name": "MSG_MOVE_SET_TURN_RATE_CHEAT",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:346"
+    },
+    {
+      "name": "MSG_MOVE_TOGGLE_COLLISION_CHEAT",
+      "direction": "rx",
+      "status": "envelope_only",
+      "fields": "Numeric slot falls within Unreal generic registration. Paired registration is disabled and no writer was identified for this direction. No field or gameplay coverage claimed.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:172",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.cpp:348"
+    },
+    {
+      "name": "SMSG_MOVE_WATER_WALK",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired water/land walk controlled order is packed mover GUID and u32 sequence counter. Client applies flag and answers on the local player path. Other controlled movers are outside this path.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16427"
+    },
+    {
+      "name": "SMSG_MOVE_LAND_WALK",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired water/land walk controlled order is packed mover GUID and u32 sequence counter. Client applies flag and answers on the local player path. Other controlled movers are outside this path.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16427"
+    },
+    {
+      "name": "SMSG_SPLINE_MOVE_WATER_WALK",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed GUID only for tracked unit water/land walk spline toggle. No order counter or ACK on this variant.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16436"
+    },
+    {
+      "name": "SMSG_SPLINE_MOVE_LAND_WALK",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed GUID only for tracked unit water/land walk spline toggle. No order counter or ACK on this variant.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16436"
+    },
+    {
+      "name": "CMSG_MOVE_WATER_WALK_ACK",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "Packed mover, echoed u32 counter, shared MovementInfo and f32 1.0/0.0 apply word for water/land walk. Paired server consumes all four trailing bytes and uses movement flags. Transport/alternate movers are separate.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:284",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1496"
+    },
+    {
+      "name": "MSG_MOVE_WATER_WALK",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay uses packed mover and shared MovementInfo carrying water/land walk flag. It omits order counter and apply word. Conditional transport behavior remains separate.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:251",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1553"
+    },
+    {
+      "name": "SMSG_MOVE_FEATHER_FALL",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired slow/normal fall controlled order is packed mover GUID and u32 sequence counter. Client applies flag and answers on the local player path. Other controlled movers are outside this path.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16333"
+    },
+    {
+      "name": "SMSG_MOVE_NORMAL_FALL",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired slow/normal fall controlled order is packed mover GUID and u32 sequence counter. Client applies flag and answers on the local player path. Other controlled movers are outside this path.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16333"
+    },
+    {
+      "name": "SMSG_SPLINE_MOVE_FEATHER_FALL",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed GUID only for tracked unit slow/normal fall spline toggle. No order counter or ACK on this variant.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16348"
+    },
+    {
+      "name": "SMSG_SPLINE_MOVE_NORMAL_FALL",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed GUID only for tracked unit slow/normal fall spline toggle. No order counter or ACK on this variant.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16348"
+    },
+    {
+      "name": "CMSG_MOVE_FEATHER_FALL_ACK",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "Packed mover, echoed u32 counter, shared MovementInfo and f32 1.0/0.0 apply word for slow/normal fall. Paired server consumes all four trailing bytes and uses movement flags. Transport/alternate movers are separate.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:284",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1496"
+    },
+    {
+      "name": "MSG_MOVE_FEATHER_FALL",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay uses packed mover and shared MovementInfo carrying slow/normal fall flag. It omits order counter and apply word. Conditional transport behavior remains separate.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:251",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1553"
+    },
+    {
+      "name": "SMSG_MOVE_SET_HOVER",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired hover controlled order is packed mover GUID and u32 sequence counter. Client applies flag and answers on the local player path. Other controlled movers are outside this path.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16389"
+    },
+    {
+      "name": "SMSG_MOVE_UNSET_HOVER",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired hover controlled order is packed mover GUID and u32 sequence counter. Client applies flag and answers on the local player path. Other controlled movers are outside this path.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16389"
+    },
+    {
+      "name": "SMSG_SPLINE_MOVE_SET_HOVER",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed GUID only for tracked unit hover spline toggle. No order counter or ACK on this variant.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16401"
+    },
+    {
+      "name": "SMSG_SPLINE_MOVE_UNSET_HOVER",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed GUID only for tracked unit hover spline toggle. No order counter or ACK on this variant.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:222",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:16401"
+    },
+    {
+      "name": "CMSG_MOVE_HOVER_ACK",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "Packed mover, echoed u32 counter, shared MovementInfo and f32 1.0/0.0 apply word for hover. Paired server consumes all four trailing bytes and uses movement flags. Transport/alternate movers are separate.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:284",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1496"
+    },
+    {
+      "name": "MSG_MOVE_HOVER",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Paired observer relay uses packed mover and shared MovementInfo carrying hover flag. It omits order counter and apply word. Conditional transport behavior remains separate.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:251",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1553"
+    },
+    {
+      "name": "CMSG_WHO",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "u32 min/max levels, name and guild C strings, u32 race/class masks, u32 zone count and IDs, u32 word count and C strings. Ordinary filter builder caps zone IDs at ten and words at four to match paired reader.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocialPackets.cpp:59",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:221"
+    },
+    {
+      "name": "SMSG_FORCE_TURN_RATE_CHANGE",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Controlled unit order has packed GUID, u32 order and f32 angular rate. No reserved byte for either angular rate. Client handles the local player branch only.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:340",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:11165"
+    },
+    {
+      "name": "CMSG_FORCE_TURN_RATE_CHANGE_ACK",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "Packed mover, echoed u32 order, shared MovementInfo and f32 angular rate. Client path uses the local controlled player. Conditional transport and alternate mover effects need separate validation.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:340",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:681"
+    },
+    {
+      "name": "SMSG_FORCE_PITCH_RATE_CHANGE",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Controlled unit order has packed GUID, u32 order and f32 angular rate. No reserved byte for either angular rate. Client handles the local player branch only.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:340",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:11165"
+    },
+    {
+      "name": "CMSG_FORCE_PITCH_RATE_CHANGE_ACK",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "Packed mover, echoed u32 order, shared MovementInfo and f32 angular rate. Client path uses the local controlled player. Conditional transport and alternate mover effects need separate validation.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:340",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:681"
     }
   ]
 }

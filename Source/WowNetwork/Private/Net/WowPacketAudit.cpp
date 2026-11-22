@@ -33,10 +33,14 @@ namespace WowPacketAudit
         const bool bCollision = Opcode == (bReceive ? SMSG_MOVE_SET_COLLISION_HGT : CMSG_MOVE_SET_COLLISION_HGT_ACK);
         const bool bRoot = bReceive ? Opcode == SMSG_FORCE_MOVE_ROOT || Opcode == SMSG_FORCE_MOVE_UNROOT
             : Opcode == CMSG_FORCE_MOVE_ROOT_ACK || Opcode == CMSG_FORCE_MOVE_UNROOT_ACK;
+        const bool bSurfaceEffect = bReceive
+            ? Opcode == SMSG_MOVE_WATER_WALK || Opcode == SMSG_MOVE_LAND_WALK ||
+                (Opcode >= SMSG_MOVE_FEATHER_FALL && Opcode <= SMSG_MOVE_UNSET_HOVER)
+            : Opcode == CMSG_MOVE_WATER_WALK_ACK || Opcode == CMSG_MOVE_FEATHER_FALL_ACK || Opcode == CMSG_MOVE_HOVER_ACK;
         const bool bSplineRate = bReceive && ((Opcode >= SMSG_SPLINE_SET_RUN_SPEED && Opcode <= SMSG_SPLINE_SET_TURN_RATE)
             || Opcode == SMSG_SPLINE_SET_FLIGHT_SPEED || Opcode == SMSG_SPLINE_SET_FLIGHT_BACK_SPEED
             || Opcode == SMSG_SPLINE_SET_PITCH_RATE);
-        if (!bCollision && !bRoot && !bSplineRate) return;
+        if (!bCollision && !bRoot && !bSplineRate && !bSurfaceEffect) return;
 
         uint64 Guid;
         if (!ReadAuditGuid(Reader, Guid) || !Reader.CanRead(4)) return;
@@ -50,7 +54,7 @@ namespace WowPacketAudit
         const uint32 Counter = Reader.ReadU32();
         if (bReceive)
         {
-            if (bRoot && Reader.Remaining() == 0)
+            if ((bRoot || bSurfaceEffect) && Reader.Remaining() == 0)
                 UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=rx opcode=0x%04X guid=%llu counter=%u"), Opcode, Guid, Counter);
             if (bCollision && Reader.Remaining() == 4)
             {
@@ -60,7 +64,7 @@ namespace WowPacketAudit
             }
             return;
         }
-        if (!Reader.CanRead(bCollision ? 34 : 30)) return;
+        if (!Reader.CanRead(bCollision || bSurfaceEffect ? 34 : 30)) return;
         const uint32 Flags = Reader.ReadU32();
         Reader.Skip(14); // Extra flags, movement clock, X and Y.
         const float Z = Reader.ReadFloat();
@@ -70,6 +74,13 @@ namespace WowPacketAudit
             const float Height = HeightReader.ReadFloat();
             UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=tx opcode=0x%04X guid=%llu counter=%u flags=0x%08X z=%.2f height=%.5f"),
                 Opcode, Guid, Counter, Flags, Z, Height);
+        }
+        else if (bSurfaceEffect)
+        {
+            FPacketReader ApplyReader(Reader.Data + Reader.Size - 4, 4);
+            const float Apply = ApplyReader.ReadFloat();
+            UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=tx opcode=0x%04X guid=%llu counter=%u flags=0x%08X z=%.2f apply=%.1f"),
+                Opcode, Guid, Counter, Flags, Z, Apply);
         }
         else
             UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=tx opcode=0x%04X guid=%llu counter=%u flags=0x%08X z=%.2f"),

@@ -27,7 +27,7 @@ ACCOUNT_TIMES = re.compile(r'LogWowPacket: ACCOUNT_DATA_TIMES mode=(\d+) mask=0x
 INSTANCE_DIFFICULTY = re.compile(r'LogWowPacket: INSTANCE_DIFFICULTY difficulty=(\d+) dynamic=(\d+)\s*$')
 MOVEMENT_ORDER = re.compile(r'LogWowPacketAuditMovement: movement direction=(rx|tx) opcode=(0x[0-9A-F]{4}) '
                             r'guid=(\d+) counter=(\d+)(?: flags=(0x[0-9A-F]{8}) z=(-?\d+\.\d+))?'
-                            r'(?: height=(\d+\.\d+))?\s*$')
+                            r'(?: height=(\d+\.\d+))?(?: apply=([01]\.0))?\s*$')
 COLLISION_HEIGHT = re.compile(r'LogWowPlayerChar: Server collision height (\d+\.\d+) '
                               r'capsule height cm (\d+\.\d+) center delta cm (-?\d+\.\d+)\s*$')
 COMPOUND_CHILD = re.compile(r'LogWowPacketAuditMovement: movement direction=rx opcode=0x051E child=(0x[0-9A-F]{4})\s*$')
@@ -198,6 +198,8 @@ def check_movement_orders(log_file, own_guid, family):
                     frame.update(flags=order[5], z=float(order[6]))
                 if order[7]:
                     frame['height'] = float(order[7])
+                if order[8]:
+                    frame['apply'] = float(order[8])
                 frames.append(frame)
             capsule = COLLISION_HEIGHT.search(line)
             if capsule:
@@ -229,8 +231,25 @@ def check_movement_orders(log_file, own_guid, family):
                   'echoedHeightsReachedCapsule': len(heights) >= 2 and all(
                       any(abs(sample['serverHeight'] - height) < 0.001 and
                           abs(sample['capsuleHeightCm'] - height * 100) < 0.02 for sample in capsules) for height in heights)}
+    elif family in ('water-walk', 'hover-slow-fall'):
+        expected = {'waterWalk': ('0x00DE', '0x00DF', '0x02D0', 0x10000000)} if family == 'water-walk' else {
+            'hover': ('0x00F4', '0x00F5', '0x00F6', 0x40000000),
+            'slowFall': ('0x00F2', '0x00F3', '0x02CF', 0x20000000),
+        }
+        checks = {}
+        for name, (enable, disable, reply, flag) in expected.items():
+            checks[name + 'Enabled'] = any(ack.get('apply') == 1 and int(ack['flags'], 16) & flag
+                                           for _, ack in matched_orders(enable, reply))
+            checks[name + 'Cleared'] = any(ack.get('apply') == 0 and not int(ack['flags'], 16) & flag
+                                           for _, ack in matched_orders(disable, reply))
     else:
         checks = {'compoundMovementChildren': {'0x00DE', '0x00F2'} <= set(children)}
+        if family == 'compound-aura-acks':
+            checks['compoundHoverChild'] = '0x00F4' in children
+            for enable, reply, flag in (('0x00DE', '0x02D0', 0x10000000), ('0x00F2', '0x02CF', 0x20000000),
+                                        ('0x00F4', '0x00F6', 0x40000000)):
+                checks[f'echoedCompoundOrder{enable}'] = any(ack.get('apply') == 1 and int(ack['flags'], 16) & flag
+                                                            for _, ack in matched_orders(enable, reply))
     return {'framesForOwnedCharacter': frames, 'capsuleUpdates': capsules, 'compoundChildren': children}, checks
 
 
@@ -449,6 +468,13 @@ def main():
                    'metadataRows': sum(packet['count'] for packet in packets), 'rejectedMetadataRows': malformed,
                    'packets': packets,
                    'checks': checks}
+        if report:
+            inspections = report.get('inspections', {})
+            measured = {step['label']: inspections[step['label']] for step in scenario['steps']
+                        if step['op'] in ('inspect_vertical_motion', 'inspect_waterline', 'peer_wait_for_primary_run_speed')
+                        and step['label'] in inspections}
+            if measured:
+                summary['movementMeasurements'] = measured
         if report and not passed:
             step = len(report['steps'])
             summary['failedStep'] = scenario['steps'][step]['op'] if step < len(scenario['steps']) else 'shutdown'

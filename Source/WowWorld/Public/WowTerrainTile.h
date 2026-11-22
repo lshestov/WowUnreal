@@ -56,6 +56,7 @@ public:
 
 private:
     friend class FIdleWowOutdoorSwimmingTest;
+    friend class FIdleWowSurfaceEffectPhysicsTest;
 
     UPROPERTY()
     TObjectPtr<USceneComponent> RootScene;

@@ -1,6 +1,12 @@
 #pragma once
 #include "CoreMinimal.h"
 
+// Optional words in the private build-12340 cast rejection.
+struct FWowCastFailureArgs
+{
+    uint32 First = 0, Second = 0;
+    int32 Count = 0;
+};
 struct FWowCombatValue
 {
     enum class EKind : uint8 { Number,Nil,String,Localized } Kind=EKind::Number;
@@ -22,6 +28,7 @@ struct FWowCombatEntry
     uint32 Spell=0,School=1;
     uint32 SourceFlags=0,DestinationFlags=0;
     bool FlagsCaptured=false;
+    FWowCastFailureArgs CastFailureArgs;
     TArray<FWowCombatValue> Values;
 };
 

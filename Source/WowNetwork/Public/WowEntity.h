@@ -24,6 +24,10 @@ namespace WowMovementFlags
     inline constexpr uint32 DESCENDING = 0x00800000;
     inline constexpr uint32 CAN_FLY = 0x01000000;
     inline constexpr uint32 FLYING = 0x02000000;
+    inline constexpr uint32 WATER_WALK = 0x10000000;
+    inline constexpr uint32 SAFE_FALL = 0x20000000;
+    inline constexpr uint32 HOVER = 0x40000000;
+    inline constexpr uint32 SurfaceEffects = WATER_WALK | SAFE_FALL | HOVER;
 }
 
 namespace WowMovementFlag2

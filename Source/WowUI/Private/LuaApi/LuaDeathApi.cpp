@@ -102,6 +102,30 @@ struct FWowDeathUiView
 
 void WowLuaApi::RegisterDeathApi(lua_State* L)
 {
+    Register(L,"ResurrectHasSickness",[](lua_State* S)->int {
+        const auto* C=GetContext(S);
+        if (C && C->ConnectionManager && C->ConnectionManager->PacketHandler.ResurrectionOffer.Sickness) lua_pushinteger(S,1);
+        else lua_pushnil(S);
+        return 1;
+    });
+    Register(L,"ResurrectHasTimer",[](lua_State* S)->int {
+        const auto* C=GetContext(S);
+        const auto* H=C && C->ConnectionManager ? &C->ConnectionManager->PacketHandler : nullptr;
+        const auto* Map=H ? FDbcStore::Get().Maps().GetById(H->CurrentMapId) : nullptr;
+        if (H && H->ResurrectionOffer.UseTimer && (!Map || Map->MapType!=4)) lua_pushinteger(S,1);
+        else lua_pushnil(S);
+        return 1;
+    });
+    Register(L,"AcceptResurrect",[](lua_State* S)->int {
+        auto* C=GetContext(S);
+        if (InWorld(C) && !CannotResurrect(Player(C))) C->ConnectionManager->PacketHandler.RespondToResurrection(true);
+        return 0;
+    });
+    Register(L,"DeclineResurrect",[](lua_State* S)->int {
+        auto* C=GetContext(S);
+        if (InWorld(C)) C->ConnectionManager->PacketHandler.RespondToResurrection(false);
+        return 0;
+    });
     Register(L, "UnitIsGhost", [](lua_State* S) -> int
     {
         lua_pushboolean(S, IsGhost(ResolveUnitToken(S)));
@@ -207,6 +231,8 @@ void WowLuaApi::UpdateDeathState(lua_State* L)
     if (NewState != PreviousState)
     {
         View.State = NewState;
+        if (NewState==EDeathState::Alive && Context->ConnectionManager)
+            Context->ConnectionManager->PacketHandler.ResurrectionOffer = {};
         if (NewState == EDeathState::Dead)
         {
             View.ReleaseDeadline = FPlatformTime::Seconds() + ReleaseDurationSeconds;

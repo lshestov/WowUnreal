@@ -59,6 +59,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/Material.h"
 #include "WowWorldCollision.h"
+#include "WowPlayerMovementComponent.h"
 #include "WowTerrainMaterial.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/DecalComponent.h"
@@ -345,6 +346,7 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnLocalFlightPermissionChanged);
 	ConnectionManager->PacketHandler.OnLocalRootChanged.AddUObject(this, &AWowGameplayController::OnLocalRootChanged);
 	ConnectionManager->PacketHandler.OnLocalCollisionHeightChanged.AddUObject(this, &AWowGameplayController::OnLocalCollisionHeightChanged);
+	ConnectionManager->PacketHandler.OnLocalSurfaceEffectsChanged.AddUObject(this, &AWowGameplayController::OnLocalSurfaceEffectsChanged);
 	ConnectionManager->OnStanceInput.BindUObject(this, &AWowGameplayController::SetSitOrDescendInput);
 
 	// Listen for map transfers
@@ -476,6 +478,18 @@ void AWowGameplayController::BindEntityEvents()
 	});
 
 	// Bind game UI events
+    ConnectionManager->PacketHandler.OnLevelUp.AddWeakLambda(this,[this](uint32 Level)
+    {
+        if (!UIManager || !UIManager->GetEventSystem()) return;
+        const auto& Gain=ConnectionManager->PacketHandler.LastLevelUp;
+        UIManager->GetEventSystem()->FireEventNumbers(TEXT("PLAYER_LEVEL_UP"),{
+            double(Level),double(Gain.Health),double(Gain.Power[0]),Level>=10 ? 1.0 : 0.0,
+            double(Gain.Stats[0]),double(Gain.Stats[1]),double(Gain.Stats[2]),double(Gain.Stats[3]),double(Gain.Stats[4])});
+    });
+    ConnectionManager->PacketHandler.OnResurrectRequest.AddWeakLambda(this,[this](const FString& Name)
+    {
+        FireUIEvent(TEXT("RESURRECT_REQUEST"), {Name});
+    });
     ConnectionManager->PacketHandler.OnAchievementEffect.AddWeakLambda(this,[this](uint64 Guid,uint32 Id)
     {
         const auto* Record = FDbcStore::Get().Achievements().Achievement(Id);
@@ -1459,6 +1473,8 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 			MoveFlags |= WowMovementFlags::WALK_MODE;
 		if (LocalCharacter)
 			MoveFlags |= LocalCharacter->GetServerRootFlags();
+		if (const auto* WowMovement = Cast<UWowPlayerMovementComponent>(Movement))
+			MoveFlags |= WowMovement->GetSurfaceEffects();
 	}
 
 	const bool bSwimming = (MoveFlags & WowMovementFlags::SWIMMING) != 0;
@@ -2497,6 +2513,42 @@ void AWowGameplayController::OnLocalCollisionHeightChanged(float Height, FWowMov
 		LocalCharacter->SetServerCollisionHeight(Height);
 		CaptureMovementOrderPose(*LocalCharacter, Report);
 	}
+}
+
+void AWowGameplayController::OnLocalSurfaceEffectsChanged(uint32 Flags, FWowMovementInfo& Report)
+{
+	auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn());
+	if (!LocalCharacter) return;
+	auto* Mover = CastChecked<UWowPlayerMovementComponent>(LocalCharacter->GetCharacterMovement());
+	const auto* LocalEntity = ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
+	const float Height = LocalEntity ? LocalEntity->GetFieldFloat(UnitField::HOVERHEIGHT) : 1.0f;
+	const bool bWasFalling = Mover->IsFalling();
+	const bool bChangedFallSpeed = ((Mover->GetSurfaceEffects() ^ Flags) & WowMovementFlags::SAFE_FALL) != 0;
+	Mover->SetServerSurfaceEffects(Flags, Height > 0.0f ? Height : 1.0f);
+	if (!CaptureMovementOrderPose(*LocalCharacter, Report)) return;
+
+	using namespace WowMovementFlags;
+	if (Mover->IsFalling())
+	{
+		Report.MoveFlags |= FALLING;
+		if (!bWasFalling || bChangedFallSpeed)
+		{
+			MovementFallStarted = FPlatformTime::Seconds();
+			MovementJumpZSpeed = 0.0f;
+			if (!bWasFalling)
+			{
+				Report.FallTime = 0;
+				Report.JumpZSpeed = 0.0f;
+				Report.JumpXYSpeed = Mover->Velocity.Size2D() / FWowCoordinate::SCALE;
+				const FVector Direction = Mover->Velocity.GetSafeNormal2D();
+				Report.JumpSinAngle = -Direction.Y;
+				Report.JumpCosAngle = Direction.IsNearlyZero() ? 1.0f : Direction.X;
+			}
+		}
+	}
+	else
+		Report.MoveFlags &= ~(FALLING | FALLING_FAR);
+	LastSentMovementFlags = (LastSentMovementFlags & ~SurfaceEffects) | Flags;
 }
 
 bool AWowGameplayController::CaptureMovementOrderPose(const AWowPlayerCharacter& LocalCharacter, FWowMovementInfo& Report) const

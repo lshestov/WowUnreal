@@ -120,11 +120,23 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
         {SMSG_SPLINE_SET_FLIGHT_BACK_SPEED, &FWowMovementInfo::FlightBackSpeed},
         {SMSG_SPLINE_SET_PITCH_RATE, &FWowMovementInfo::PitchRate}
     };
+    static constexpr FSplineSpeedOrder ObserverOrders[] = {
+        {MSG_MOVE_SET_RUN_SPEED, &FWowMovementInfo::RunSpeed},
+        {MSG_MOVE_SET_RUN_BACK_SPEED, &FWowMovementInfo::RunBackSpeed},
+        {MSG_MOVE_SET_SWIM_SPEED, &FWowMovementInfo::SwimSpeed},
+        {MSG_MOVE_SET_WALK_SPEED, &FWowMovementInfo::WalkSpeed},
+        {MSG_MOVE_SET_SWIM_BACK_SPEED, &FWowMovementInfo::SwimBackSpeed},
+        {MSG_MOVE_SET_TURN_RATE, &FWowMovementInfo::TurnRate},
+        {MSG_MOVE_SET_FLIGHT_SPEED, &FWowMovementInfo::FlightSpeed},
+        {MSG_MOVE_SET_FLIGHT_BACK_SPEED, &FWowMovementInfo::FlightBackSpeed},
+        {MSG_MOVE_SET_PITCH_RATE, &FWowMovementInfo::PitchRate}
+    };
+    const FSplineSpeedOrder* ObserverOrder = Algo::FindBy(ObserverOrders, Opcode, &FSplineSpeedOrder::Opcode);
     const FSplineSpeedOrder* SplineOrder = Algo::FindBy(SplineOrders, Opcode, &FSplineSpeedOrder::Opcode);
     const bool bRootOrder = Opcode == SMSG_FORCE_MOVE_ROOT || Opcode == SMSG_FORCE_MOVE_UNROOT;
     const bool bLocalHeightOrder = Opcode == SMSG_MOVE_SET_COLLISION_HGT;
     const bool bObserverHeight = Opcode == MSG_MOVE_SET_COLLISION_HGT;
-    if (!SplineOrder && !bRootOrder && !bLocalHeightOrder && !bObserverHeight) return false;
+    if (!ObserverOrder && !SplineOrder && !bRootOrder && !bLocalHeightOrder && !bObserverHeight) return false;
 
     FPacketReader Reader(Data);
     uint64 Guid;
@@ -143,16 +155,20 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
         return true;
     }
 
-    if (bObserverHeight)
+    if (bObserverHeight || ObserverOrder)
     {
         if (Guid == EntityManager.LocalPlayerGuid || Reader.Remaining() < 4) return true;
         FPacketReader MovementReader(Reader.Data + Reader.Pos, Reader.Remaining() - 4);
-        FPacketReader HeightReader(Data.GetData() + Data.Num() - 4, 4);
-        const float Height = HeightReader.ReadFloat();
+        FPacketReader ValueReader(Data.GetData() + Data.Num() - 4, 4);
+        const float Value = ValueReader.ReadFloat();
         FWowMovementInfo Movement = Entity->Movement;
         uint32 Time = 0;
-        if (!FMath::IsFinite(Height) || Height <= 0.0f || !ParseMovementPayload(MovementReader, Movement, Time)) return true;
-        Movement.CollisionHeight = Height;
+        if (!FMath::IsFinite(Value) || Value < 0.0f || (bObserverHeight && Value == 0.0f)) return true;
+        if (!ParseMovementPayload(MovementReader, Movement, Time)) return true;
+        if (ObserverOrder)
+            Movement.*(ObserverOrder->Value) = Value;
+        else
+            Movement.CollisionHeight = Value;
         Entity->Movement = MoveTemp(Movement);
         EntityManager.OnEntityUpdated.Broadcast(*Entity);
         return true;
@@ -200,6 +216,72 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
         RememberLocalMovement(Guid, Report);
         SendMovementOrderAck(CMSG_MOVE_SET_COLLISION_HGT_ACK, Guid, Counter, Report, Height);
     }
+    return true;
+}
+
+bool FWowPacketHandler::HandleMovementEffect(uint16 Opcode, const TArray<uint8>& Data)
+{
+    using namespace WowOpcode;
+    using namespace WowMovementFlags;
+    struct FMovementEffect
+    {
+        uint16 Enable, Disable, Ack, Observer, SplineEnable, SplineDisable;
+        uint32 Flag;
+    };
+    static constexpr FMovementEffect Effects[] = {
+        {SMSG_MOVE_WATER_WALK, SMSG_MOVE_LAND_WALK, CMSG_MOVE_WATER_WALK_ACK, MSG_MOVE_WATER_WALK,
+            SMSG_SPLINE_MOVE_WATER_WALK, SMSG_SPLINE_MOVE_LAND_WALK, WATER_WALK},
+        {SMSG_MOVE_FEATHER_FALL, SMSG_MOVE_NORMAL_FALL, CMSG_MOVE_FEATHER_FALL_ACK, MSG_MOVE_FEATHER_FALL,
+            SMSG_SPLINE_MOVE_FEATHER_FALL, SMSG_SPLINE_MOVE_NORMAL_FALL, SAFE_FALL},
+        {SMSG_MOVE_SET_HOVER, SMSG_MOVE_UNSET_HOVER, CMSG_MOVE_HOVER_ACK, MSG_MOVE_HOVER,
+            SMSG_SPLINE_MOVE_SET_HOVER, SMSG_SPLINE_MOVE_UNSET_HOVER, HOVER}
+    };
+    const FMovementEffect* Effect = Algo::FindByPredicate(Effects, [Opcode](const FMovementEffect& Candidate)
+    {
+        return Opcode == Candidate.Enable || Opcode == Candidate.Disable || Opcode == Candidate.Observer
+            || Opcode == Candidate.SplineEnable || Opcode == Candidate.SplineDisable;
+    });
+    if (!Effect) return false;
+
+    FPacketReader Reader(Data);
+    uint64 Guid;
+    if (!ReadMovementGuid(Reader, Guid)) return true;
+    FWowEntity* Entity = EntityManager.Find(Guid);
+    if (!Entity || !Entity->IsUnit()) return true;
+    const bool bLocal = Guid == EntityManager.LocalPlayerGuid;
+    if (Opcode == Effect->Observer)
+    {
+        if (bLocal) return true;
+        FWowMovementInfo Movement = Entity->Movement;
+        uint32 Time = 0;
+        if (!ParseMovementPayload(Reader, Movement, Time)) return true;
+        Entity->Movement = MoveTemp(Movement);
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return true;
+    }
+
+    const bool bForceOrder = Opcode == Effect->Enable || Opcode == Effect->Disable;
+    const bool bEnable = Opcode == Effect->Enable || Opcode == Effect->SplineEnable;
+    if (Reader.Remaining() != (bForceOrder ? 4 : 0) || (bForceOrder && !bLocal)) return true;
+    const auto ApplyFlag = [Effect, bEnable](uint32 Flags)
+    {
+        return bEnable ? Flags | Effect->Flag : Flags & ~Effect->Flag;
+    };
+    if (!bLocal)
+    {
+        Entity->Movement.MoveFlags = ApplyFlag(Entity->Movement.MoveFlags);
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return true;
+    }
+
+    FWowMovementInfo Report = LastLocalMovementGuid == Guid ? LastLocalMovement : Entity->Movement;
+    const uint32 Flags = ApplyFlag(Entity->Movement.MoveFlags) & SurfaceEffects;
+    Report.MoveFlags = (Report.MoveFlags & ~SurfaceEffects) | Flags;
+    OnLocalSurfaceEffectsChanged.Broadcast(Flags, Report);
+    Entity->Movement.MoveFlags = Report.MoveFlags;
+    RememberLocalMovement(Guid, Report);
+    if (bForceOrder)
+        SendMovementOrderAck(Effect->Ack, Guid, Reader.ReadU32(), Report, bEnable ? 1.0f : 0.0f);
     return true;
 }
 
@@ -270,7 +352,9 @@ bool FWowPacketHandler::HandleForcedSpeed(uint16 Opcode, const TArray<uint8>& Da
         {0x02DA, 0x02DB, &FWowMovementInfo::WalkSpeed},
         {0x02DC, 0x02DD, &FWowMovementInfo::SwimBackSpeed},
         {0x0381, 0x0382, &FWowMovementInfo::FlightSpeed},
-        {0x0383, 0x0384, &FWowMovementInfo::FlightBackSpeed}
+        {0x0383, 0x0384, &FWowMovementInfo::FlightBackSpeed},
+        {0x02DE, 0x02DF, &FWowMovementInfo::TurnRate},
+        {0x045C, 0x045D, &FWowMovementInfo::PitchRate}
     };
     const FSpeedOrder* Order = Algo::FindBy(Orders, Opcode, &FSpeedOrder::Opcode);
     if (!Order) return false;

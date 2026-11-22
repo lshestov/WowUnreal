@@ -1,0 +1,34 @@
+{
+  "description": "Walk on Crystal Lake with the server's Water Walking aura, then remove the aura and descend into swimming mode.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaPosition": {"map":0,"x":-9452.083,"y":-72.917,"z":59.35,"facing":4.71239},
+  "qaVerifyMovementOrders": "water-walk",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"waterWalkOrder","direction":"rx","opcode":"00DE","minBytes":5},
+    {"name":"landWalkOrder","direction":"rx","opcode":"00DF","minBytes":5},
+    {"name":"bothWaterWalkAcks","direction":"tx","opcode":"02D0","minBytes":39,"minCount":2}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"time","minutes":630},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.aura 546','SAY')"},
+    {"op":"lua_wait","condition":"UnitBuff('player',(GetSpellInfo(546)))~=nil","timeout":12},
+    {"op":"walk","position":[-9452.083,-85.417,57.631],"range":0.6,"direct":true,"timeout":15},
+    {"op":"walk","position":[-9452.083,-102.083,57.631],"range":0.6,"direct":true,"timeout":25},
+    {"op":"inspect_waterline","label":"feetOnWater","swimming":false,"minFeetZ":57.40,"maxFeetZ":57.95,"surfaceZ":57.631,"timeout":10},
+    {"op":"lua","code":"assert(not IsSwimming())"},
+    {"op":"capture","name":"01-walking-above-lake"},
+    {"op":"lua","code":"SendChatMessage('.unaura 546','SAY')"},
+    {"op":"lua_wait","condition":"not UnitBuff('player',(GetSpellInfo(546)))","timeout":12},
+    {"op":"inspect_waterline","label":"feetUnderWater","swimming":true,"minFeetZ":53.5,"maxFeetZ":56.9,"surfaceZ":57.631,"timeout":14},
+    {"op":"lua","code":"assert(IsSwimming())"},
+    {"op":"capture","name":"02-swimming-after-water-walk-ended"},
+    {"op":"walk","position":[-9452.083,-72.917,59.35],"range":0.8,"direct":true,"timeout":25},
+    {"op":"wait_floor","timeout":15}
+  ]
+}

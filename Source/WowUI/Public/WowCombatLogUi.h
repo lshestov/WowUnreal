@@ -7,4 +7,5 @@ class WOWUI_API FWowCombatLogUi
 public:
     static void RegisterApi(lua_State* L);
     static void Dispatch(lua_State* L,const FWowCombatEntry& Entry);
+    static void UpdatePendingCastErrors(lua_State* L);
 };

@@ -5447,7 +5447,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "GetLootRollItemLink", [](lua_State* L2) -> int { lua_pushstring(L2, ""); return 1; });
 
     // Misc
-    lua_register(L, "SetWhoToUI", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "GetNumVoiceSessions", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
     lua_register(L, "GetTrackingTexture", [](lua_State* L2) -> int { lua_pushnil(L2); return 1; });
     lua_register(L, "GetExistingLocales", [](lua_State* L2) -> int { lua_pushstring(L2, "enUS"); return 1; });

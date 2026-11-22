@@ -164,6 +164,7 @@ namespace UnitField
     // Attack Power
     inline constexpr uint16 ATTACK_POWER         = BASE + 0x0075;
     inline constexpr uint16 RANGED_ATTACK_POWER  = BASE + 0x0078;
+    inline constexpr uint16 HOVERHEIGHT         = BASE + 0x008C;
 
     inline constexpr uint16 END = BASE + 0x008E;
 }

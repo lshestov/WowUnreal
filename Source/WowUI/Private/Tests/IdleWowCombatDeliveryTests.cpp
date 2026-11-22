@@ -52,12 +52,12 @@ struct FCombatFixture
     bool Listen()
     {
         return Lua.ExecuteString(TEXT(R"LUA(
-            Rows={}; Filtered={}; Errors=0
+            Rows={}; Filtered={}; Errors=0; ErrorTexts={}
             local function pack(...) return {n=select('#',...),...} end
             Probe=CreateFrame('Frame')
             for _,e in ipairs({'COMBAT_LOG_EVENT_UNFILTERED','COMBAT_LOG_EVENT','UI_ERROR_MESSAGE'}) do Probe:RegisterEvent(e) end
             Probe:SetScript('OnEvent',function(self,event,...)
-                if event=='UI_ERROR_MESSAGE' then Errors=Errors+1; return end
+                if event=='UI_ERROR_MESSAGE' then Errors=Errors+1; ErrorTexts[Errors]=...; return end
                 local row=pack(...); local current=pack(CombatLogGetCurrentEventInfo())
                 assert(row.n==current.n)
                 for i=1,row.n do assert(row[i]==current[i] and type(row[i])==type(current[i])) end
@@ -76,6 +76,64 @@ bool LoadCombatDbc()
     return Dbc.Spells().GetById(139) && Dbc.Spells().GetById(133);
 }
 constexpr uint64 Victim=0xF130000005000001ULL;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCombatParameterizedCastErrors, "WowUnreal.Hud.ParameterizedCastErrors",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FCombatParameterizedCastErrors::RunTest(const FString&)
+{
+    if (!TestTrue(TEXT("Load original Wrath spell, area and skill tables"), LoadCombatDbc())) return false;
+    FCombatFixture Fixture;
+    auto& Handler = Fixture.Connection->PacketHandler;
+    TestTrue(TEXT("Observe stock combat log and UI error events"), Fixture.Listen());
+    TestTrue(TEXT("Use stock-compatible error format strings"), Fixture.Lua.ExecuteString(TEXT(R"LUA(
+        SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW='Generic fixture fallback.'
+        SPELL_FAILED_REAGENTS='Missing reagent: %s'
+        SPELL_FAILED_NEED_MORE_ITEMS='Requires %2$s × %1$d.'
+        SPELL_FAILED_MIN_SKILL='Your skill is not high enough.  Requires %s (%d).'
+        SPELL_FAILED_REQUIRES_AREA='You need to be in %s.'
+        SPELL_FAILED_CUSTOM_ERROR_14_NONE='You must be close to a marked tree.'
+        SPELL_FAILED_FISHING_TOO_LOW='Requires Fishing %d'
+    )LUA")));
+    uint8 Counter = 0;
+    auto Reject = [&](uint8 Reason, std::initializer_list<uint32> Args)
+    {
+        FCombatPacket Wire;
+        Wire.Byte(++Counter);
+        Wire.Word(133);
+        Wire.Byte(Reason);
+        for (uint32 Arg : Args) Wire.Word(Arg);
+        Handler.HandlePacket(WowOpcode::SMSG_CAST_FAILED, Wire.Data);
+    };
+
+    Reject(100, {17020});
+    FWowCombatLogUi::UpdatePendingCastErrors(Fixture.Lua.GetState());
+    TestTrue(TEXT("Uncached reagent yields one combat row and defers the visible error"), Fixture.Lua.ExecuteString(TEXT(
+        "assert(#Rows==1 and #Filtered==1 and Errors==0 and Rows[1][12]=='Generic fixture fallback.')")));
+    Handler.ItemTemplates.FindOrAdd(17020).Name = TEXT("Arcane Powder");
+    FWowCombatLogUi::UpdatePendingCastErrors(Fixture.Lua.GetState());
+    FWowCombatLogUi::UpdatePendingCastErrors(Fixture.Lua.GetState());
+    TestTrue(TEXT("Availability of the item name emits one UI error with no second combat row"), Fixture.Lua.ExecuteString(TEXT(
+        "assert(#Rows==1 and #Filtered==1 and Errors==1 and ErrorTexts[1]=='Missing reagent: Arcane Powder')")));
+
+    Reject(55, {17020, 3});
+    Reject(150, {43, 75});
+    Reject(101, {12});
+    Reject(172, {14});
+    Reject(181, {125});
+    TestTrue(TEXT("Packet arguments use positional formats, numeric formatting, DBC names and custom globals"), Fixture.Lua.ExecuteString(TEXT(R"LUA(
+        assert(#Rows==6 and #Filtered==6 and Errors==6)
+        assert(ErrorTexts[2]=='Requires Arcane Powder × 3.')
+        assert(ErrorTexts[3]=='Your skill is not high enough.  Requires Swords (75).')
+        assert(ErrorTexts[4]=='You need to be in Elwynn Forest.')
+        assert(ErrorTexts[5]=='You must be close to a marked tree.')
+        assert(ErrorTexts[6]=='Requires Fishing 125')
+        for i=2,6 do assert(Rows[i][12]==ErrorTexts[i] and not ErrorTexts[i]:find('%',1,true)) end
+    )LUA")));
+    Reject(100, {0xfffffffeu});
+    FWowCombatLogUi::UpdatePendingCastErrors(Fixture.Lua.GetState());
+    TestTrue(TEXT("Wrath sentinel suppresses the private reagent UI error"), Fixture.Lua.ExecuteString(TEXT("assert(Errors==6)")));
+    return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCombatComboPoints, "WowUnreal.Hud.CombatComboPoints",

@@ -17,23 +17,170 @@
 #include "Misc/Parse.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowWmoStep, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogWowSurfaceMovement, Log, All);
 
 namespace
 {
     constexpr double SwimDepthFraction = 0.75;
     constexpr double SwimExitTolerance = 0.027777778 * FWowCoordinate::SCALE;
+    constexpr double SlowFallTerminalSpeed = 7.0 * FWowCoordinate::SCALE;
+    constexpr double NormalFallTerminalSpeed = 60.148003 * FWowCoordinate::SCALE;
+    constexpr double HoverAdjustmentSpeed = 3.5 * FWowCoordinate::SCALE;
+    constexpr uint8 SurfaceMovementMode = 1;
+
+    void LogSurfaceSupport(bool bSupported, uint32 Flags, double FeetZ)
+    {
+        static const bool bAudit = FParse::Param(FCommandLine::Get(), TEXT("WowPacketAudit"));
+        UE_CLOG(bAudit, LogWowSurfaceMovement, Log, TEXT("surface movement supported=%d flags=0x%08X feetZ=%.2f"),
+            bSupported, Flags, FeetZ);
+    }
+}
+
+void UWowPlayerMovementComponent::SetServerSurfaceEffects(uint32 Flags, float HoverHeight)
+{
+    using namespace WowMovementFlags;
+    SurfaceEffects = Flags & WowMovementFlags::SurfaceEffects;
+    HoverHeightCm = FMath::IsFinite(HoverHeight) && HoverHeight >= 0.0f ? HoverHeight * FWowCoordinate::SCALE : FWowCoordinate::SCALE;
+    if (IsFalling() && (SurfaceEffects & SAFE_FALL)) Velocity.Z = FMath::Max(Velocity.Z, -SlowFallTerminalSpeed);
+    if (IsSurfaceMovement() && !(SurfaceEffects & (WATER_WALK | HOVER)))
+    {
+        const double FeetZ = UpdatedComponent->GetComponentLocation().Z - CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+        LeaveOutdoorSwimming();
+        LogSurfaceSupport(false, SurfaceEffects, FeetZ);
+    }
+}
+
+bool UWowPlayerMovementComponent::IsSurfaceMovement() const
+{
+    return MovementMode == MOVE_Custom && CustomMovementMode == SurfaceMovementMode;
+}
+
+bool UWowPlayerMovementComponent::IsMovingOnGround() const
+{
+    return IsSurfaceMovement() || Super::IsMovingOnGround();
+}
+
+float UWowPlayerMovementComponent::GetMaxSpeed() const
+{
+    return IsSurfaceMovement() ? MaxWalkSpeed : Super::GetMaxSpeed();
+}
+
+FVector UWowPlayerMovementComponent::NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const
+{
+    if (DeltaTime <= 0.0f) return InitialVelocity;
+    const FVector NextVelocity = InitialVelocity + Gravity * DeltaTime;
+    const FVector Down = Gravity.GetSafeNormal();
+    const double Terminal = SurfaceEffects & WowMovementFlags::SAFE_FALL ? SlowFallTerminalSpeed : NormalFallTerminalSpeed;
+    return NextVelocity - Down * FMath::Max(0.0, FVector::DotProduct(NextVelocity, Down) - Terminal);
 }
 
 void UWowPlayerMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSeconds)
 {
     Super::UpdateCharacterStateBeforeMovement(DeltaSeconds);
-    if (!IsSwimming()) UpdateOutdoorSwimming(FDbcStore::Get());
+    if (!HasValidData()) return;
+    FeetBeforeMovementZ = UpdatedComponent->GetComponentLocation().Z - CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    UpdateSurfaceMovement(FeetBeforeMovementZ, 0.0f);
+    if (!IsSwimming() && !IsSurfaceMovement()) UpdateOutdoorSwimming(FDbcStore::Get());
 }
 
 void UWowPlayerMovementComponent::UpdateCharacterStateAfterMovement(float DeltaSeconds)
 {
     Super::UpdateCharacterStateAfterMovement(DeltaSeconds);
-    if (!IsSwimming()) UpdateOutdoorSwimming(FDbcStore::Get());
+    UpdateSurfaceMovement(FeetBeforeMovementZ, DeltaSeconds);
+    if (!IsSwimming() && !IsSurfaceMovement()) UpdateOutdoorSwimming(FDbcStore::Get());
+}
+
+void UWowPlayerMovementComponent::CacheOutdoorLiquidManager()
+{
+    if (!WorldManager.IsValid())
+        WorldManager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(this, AWowWorldManager::StaticClass()));
+}
+
+TOptional<double> UWowPlayerMovementComponent::FindSurfaceSupport(const FVector& Feet, double PreviousFeetZ) const
+{
+    const bool bHover = (SurfaceEffects & WowMovementFlags::HOVER) && HoverHeightCm > 0.0f;
+    if ((SurfaceEffects & WowMovementFlags::WATER_WALK) && WorldManager.IsValid())
+    {
+        if (const auto LiquidZ = WorldManager->GetOutdoorLiquidSurfaceZ(Feet))
+        {
+            const double Target = *LiquidZ + (bHover ? HoverHeightCm : 0.0f);
+            const double Approach = bHover ? HoverHeightCm : 0.0;
+            const bool bCrossesPlane = PreviousFeetZ >= *LiquidZ - MAX_FLOOR_DIST &&
+                Feet.Z <= Target + MAX_FLOOR_DIST;
+            const bool bContinuesOnSurface = IsSurfaceMovement() &&
+                FMath::Abs(Feet.Z - Target) <= FMath::Max(double(MaxStepHeight), Approach + MAX_FLOOR_DIST);
+            const bool bSurfacesFromSwimming = IsSwimming() && Feet.Z >= *LiquidZ - MAX_FLOOR_DIST &&
+                Feet.Z <= *LiquidZ + MAX_FLOOR_DIST;
+            if ((bCrossesPlane || bContinuesOnSurface || bSurfacesFromSwimming) && HasLiquidClearance(Feet, *LiquidZ))
+                return Target;
+        }
+    }
+    if (!bHover || IsSwimming()) return {};
+
+    const float SearchDistance = 2.0f * HoverHeightCm + MAX_FLOOR_DIST;
+    FFindFloorResult Floor;
+    ComputeFloorDist(UpdatedComponent->GetComponentLocation(), SearchDistance, SearchDistance, Floor,
+        CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleRadius());
+    if (Floor.IsWalkableFloor()) return Feet.Z - Floor.GetDistanceToFloor() + HoverHeightCm;
+    return {};
+}
+
+void UWowPlayerMovementComponent::UpdateSurfaceMovement(double PreviousFeetZ, float DeltaSeconds)
+{
+    constexpr uint32 SupportEffects = WowMovementFlags::WATER_WALK | WowMovementFlags::HOVER;
+    if (!HasValidData() || !(SurfaceEffects & SupportEffects) || (IsFalling() && Velocity.Z > 0.0)) return;
+    if (!IsSurfaceMovement() && !IsMovingOnGround() && !IsFalling() && !IsSwimming()) return;
+    if (!CanUseOutdoorLiquid(GetLocalPlayerEntity())) return;
+
+    if (SurfaceEffects & WowMovementFlags::WATER_WALK) CacheOutdoorLiquidManager();
+    const double HalfHeight = CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const FVector Feet = UpdatedComponent->GetComponentLocation() - FVector(0, 0, HalfHeight);
+    const auto Support = FindSurfaceSupport(Feet, PreviousFeetZ);
+    if (!Support)
+    {
+        if (IsSurfaceMovement())
+        {
+            LeaveOutdoorSwimming();
+            LogSurfaceSupport(false, SurfaceEffects, Feet.Z);
+        }
+        return;
+    }
+
+    if (!IsSurfaceMovement())
+    {
+        SetMovementMode(MOVE_Custom, SurfaceMovementMode);
+        Velocity.Z = 0.0;
+        LogSurfaceSupport(true, SurfaceEffects, Feet.Z);
+    }
+    const double HeightDelta = *Support - Feet.Z;
+    const double MaxAdjustment = SurfaceEffects & WowMovementFlags::HOVER
+        ? HoverAdjustmentSpeed * DeltaSeconds : FMath::Abs(HeightDelta);
+    const double Step = FMath::Clamp(HeightDelta, -MaxAdjustment, MaxAdjustment);
+    if (FMath::Abs(Step) > UE_SMALL_NUMBER)
+    {
+        FHitResult Hit;
+        SafeMoveUpdatedComponent(FVector(0, 0, Step), UpdatedComponent->GetComponentQuat(), true, Hit);
+    }
+}
+
+void UWowPlayerMovementComponent::PhysCustom(float DeltaSeconds, int32 Iterations)
+{
+    if (!IsSurfaceMovement())
+    {
+        Super::PhysCustom(DeltaSeconds, Iterations);
+        return;
+    }
+    if (DeltaSeconds < MIN_TICK_TIME || !HasValidData()) return;
+    CalcVelocity(DeltaSeconds, GroundFriction, false, BrakingDecelerationWalking);
+    Velocity.Z = 0.0;
+    const FVector Delta = Velocity * DeltaSeconds;
+    FHitResult Hit;
+    SafeMoveUpdatedComponent(Delta, UpdatedComponent->GetComponentQuat(), true, Hit);
+    if (Hit.IsValidBlockingHit())
+    {
+        HandleImpact(Hit, DeltaSeconds, Delta);
+        if (HasValidData() && IsSurfaceMovement()) SlideAlongSurface(Delta, 1.0f - Hit.Time, Hit.Normal, Hit, true);
+    }
 }
 
 const FWowEntity* UWowPlayerMovementComponent::GetLocalPlayerEntity() const
@@ -104,8 +251,7 @@ TOptional<double> UWowPlayerMovementComponent::UpdateOutdoorSwimming(const FDbcS
 
     if (CanUseOutdoorLiquid(GetLocalPlayerEntity()))
     {
-        if (!WorldManager.IsValid())
-            WorldManager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(this, AWowWorldManager::StaticClass()));
+        CacheOutdoorLiquidManager();
 
         if (WorldManager.IsValid())
         {
@@ -116,7 +262,8 @@ TOptional<double> UWowPlayerMovementComponent::UpdateOutdoorSwimming(const FDbcS
             {
                 const double EntryDepth = GetSwimEntryDepth(Dbc);
                 const double Depth = *SurfaceZ - Feet.Z;
-                const bool bHasDepth = bWasSwimming ? Depth >= EntryDepth - SwimExitTolerance : Depth > EntryDepth;
+                const double ExitDepth = SurfaceEffects & WowMovementFlags::WATER_WALK ? -MAX_FLOOR_DIST : EntryDepth - SwimExitTolerance;
+                const bool bHasDepth = bWasSwimming ? Depth >= ExitDepth : Depth > EntryDepth;
                 if (bHasDepth && (bWasSwimming || !IsFalling() || Velocity.Z <= 0.0) && HasLiquidClearance(Feet, *SurfaceZ))
                 {
                     if (!bWasSwimming)
@@ -181,7 +328,10 @@ void UWowPlayerMovementComponent::PhysSwimming(float DeltaSeconds, int32 Iterati
         const FVector Start = UpdatedComponent->GetComponentLocation();
         FVector Delta = Velocity * StepTime;
         if (Delta.Z > 0.0)
-            Delta.Z = FMath::Min(Delta.Z, FMath::Max(0.0, *SurfaceZ + HalfHeight - EntryDepth - Start.Z));
+        {
+            const double SurfaceDepth = SurfaceEffects & WowMovementFlags::WATER_WALK ? 0.0 : EntryDepth;
+            Delta.Z = FMath::Min(Delta.Z, FMath::Max(0.0, *SurfaceZ + HalfHeight - SurfaceDepth - Start.Z));
+        }
 
         bJustTeleported = false;
         const FQuat Rotation = UpdatedComponent->GetComponentQuat();
@@ -197,7 +347,9 @@ void UWowPlayerMovementComponent::PhysSwimming(float DeltaSeconds, int32 Iterati
 
         if (!bJustTeleported)
             Velocity = ((UpdatedComponent->GetComponentLocation() - Start) / StepTime).GetClampedToMaxSize(MaxSwimSpeed);
-        SurfaceZ = UpdateOutdoorSwimming(Dbc);
+        if (SurfaceEffects & WowMovementFlags::WATER_WALK)
+            UpdateSurfaceMovement(Start.Z - HalfHeight, 0.0f);
+        SurfaceZ = IsSwimming() ? UpdateOutdoorSwimming(Dbc) : TOptional<double>();
     }
 
     if (Remaining >= MIN_TICK_TIME && !IsSwimming()) StartNewPhysics(Remaining, Iterations);

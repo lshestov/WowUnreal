@@ -12,16 +12,29 @@ class UWowPlayerMovementComponent : public UCharacterMovementComponent
 {
     GENERATED_BODY()
 
+public:
+    void SetServerSurfaceEffects(uint32 Flags, float HoverHeight);
+    uint32 GetSurfaceEffects() const { return SurfaceEffects; }
+    virtual bool IsMovingOnGround() const override;
+    virtual float GetMaxSpeed() const override;
+
 protected:
     virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
     virtual void UpdateCharacterStateAfterMovement(float DeltaSeconds) override;
     virtual void PhysSwimming(float DeltaSeconds, int32 Iterations) override;
+    virtual void PhysCustom(float DeltaSeconds, int32 Iterations) override;
+    virtual FVector NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const override;
     virtual bool StepUp(const FVector& Gravity, const FVector& Delta, const FHitResult& Hit,
         FStepDownResult* OutStepDownResult) override;
 
 private:
     friend class FIdleWowOutdoorSwimmingTest;
+    friend class FIdleWowSurfaceEffectPhysicsTest;
 
+    bool IsSurfaceMovement() const;
+    void UpdateSurfaceMovement(double PreviousFeetZ, float DeltaSeconds);
+    TOptional<double> FindSurfaceSupport(const FVector& Feet, double PreviousFeetZ) const;
+    void CacheOutdoorLiquidManager();
     TOptional<double> UpdateOutdoorSwimming(const FDbcStore& Dbc);
     const FWowEntity* GetLocalPlayerEntity() const;
     double GetSwimEntryDepth(const FDbcStore& Dbc) const;
@@ -30,4 +43,7 @@ private:
     void LeaveOutdoorSwimming();
 
     TWeakObjectPtr<AWowWorldManager> WorldManager;
+    uint32 SurfaceEffects = 0;
+    float HoverHeightCm = 100.0f;
+    double FeetBeforeMovementZ = 0.0;
 };

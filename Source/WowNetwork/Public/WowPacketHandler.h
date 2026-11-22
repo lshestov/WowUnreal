@@ -106,6 +106,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnLocalMonsterMove, const FWowMovementInfo&
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalFlightPermissionChanged, bool /*bCanFly*/, FWowMovementInfo& /*Movement*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalRootChanged, bool /*bRooted*/, FWowMovementInfo& /*Movement*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalCollisionHeightChanged, float /*Height*/, FWowMovementInfo& /*Movement*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalSurfaceEffectsChanged, uint32 /*Flags*/, FWowMovementInfo& /*Movement*/);
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnMapTransfer, uint32 /*MapId*/, float /*X*/, float /*Y*/, float /*Z*/, float /*Orientation*/);
 DECLARE_MULTICAST_DELEGATE(FOnPlayerDeath);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnEntityDeath, uint64 /*Guid*/);
@@ -312,6 +313,11 @@ public:
     FWowLfgState Lfg;
     void ResetLfgState();
     FWowAchievementState Achievements;
+    struct FLevelUp
+    {
+        uint32 Level=0, Health=0;
+        uint32 Power[7]{}, Stats[5]{};
+    } LastLevelUp;
     DECLARE_MULTICAST_DELEGATE_TwoParams(FOnAchievementEffect,uint64,uint32);
     FOnAchievementEffect OnAchievementEffect;
     void ResetAchievementState();
@@ -360,6 +366,14 @@ public:
     struct FGossipPoi {uint32 MapId=0,Flags=0,Icon=0; FVector Position=FVector::ZeroVector; FString Name; bool Present=false;} GossipPoi;
     struct FDeathMarker {uint32 MapId=0,CorpseMap=0; FVector Position=FVector::ZeroVector; bool Present=false;} CorpseMarker,ReleaseMarker;
     double CorpseReclaimReadyAt = 0;
+    struct FResurrectionOffer
+    {
+        uint64 Guid=0;
+        FString Name;
+        bool Sickness=false, UseTimer=false, Announced=false;
+    } ResurrectionOffer;
+    void AnnounceResurrectionOffer();
+    void RespondToResurrection(bool Accept);
     bool CorpseKnown=false,CorpseRequested=false;
     double CorpseDeadline=0;
     void ResetMapState();
@@ -404,6 +418,22 @@ public:
     TArray<FWowFriendInfo> FriendsList;
     TArray<FWowFriendInfo> IgnoreList;
     uint32 FriendRevision = 0;
+    struct FWhoRow
+    {
+        FString Name, Guild;
+        uint32 Level=0, Class=0, Race=0, Zone=0;
+        uint8 Gender=0;
+    };
+    struct FWhoQuery
+    {
+        uint32 MinLevel=0, MaxLevel=100, RaceMask=MAX_uint32, ClassMask=MAX_uint32;
+        FString Name, Guild;
+        TArray<uint32> Zones;
+        TArray<FString> Words;
+    };
+    TArray<FWhoRow> WhoResults;
+    uint32 WhoTotal=0, WhoRevision=0;
+    void SendWhoQuery(const FWhoQuery& Query);
     uint32 IgnoreRevision = 0;
     void ResetContacts();
     void UpdateContactName(uint64 Guid, const FString& Name);
@@ -447,7 +477,7 @@ public:
     /** Group/Party information */
     FWowGroupInfo GroupInfo;
     TMap<uint64,FWowRemoteGroupMember> RemoteGroupMembers;
-    struct FPlayerIdentity {uint8 Race=0,Gender=0,Class=0; FString Realm;};
+    struct FPlayerIdentity {uint8 Race=0,Gender=0,Class=0; FString Realm; TArray<FString> DeclinedNames={};};
     TMap<uint64,FPlayerIdentity> PlayerIdentities;
     uint32 GroupRevision=0,RemoteGroupRevision=0;
     FString PendingGroupInviter;
@@ -590,6 +620,7 @@ public:
     FOnLocalFlightPermissionChanged OnLocalFlightPermissionChanged;
     FOnLocalRootChanged OnLocalRootChanged;
     FOnLocalCollisionHeightChanged OnLocalCollisionHeightChanged;
+    FOnLocalSurfaceEffectsChanged OnLocalSurfaceEffectsChanged;
     void RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement);
     FOnMapTransfer OnMapTransfer;
     FOnPlayerDeath OnPlayerDeath;
@@ -743,6 +774,7 @@ private:
     void HandleMovement(FPacketReader& R);
     void HandleMultipleMoves(FPacketReader& R);
     bool HandleMovementOrder(uint16 Opcode, const TArray<uint8>& Data);
+    bool HandleMovementEffect(uint16 Opcode, const TArray<uint8>& Data);
     void SendMovementOrderAck(uint16 Opcode, uint64 Guid, uint32 Counter,
         const FWowMovementInfo& Movement, TOptional<float> Value = {});
     bool HandleForcedSpeed(uint16 Opcode, const TArray<uint8>& Data);
@@ -782,8 +814,8 @@ private:
     void HandleSpellHealLog(FPacketReader& R);
     void HandleCombatPacket(uint32 Opcode,FPacketReader& R);
     void RecordSpellCombat(FWowCombatEntry Entry);
-    void RecordCastFailure(uint64 Caster,uint32 Spell,uint8 Reason);
-    void HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source);
+    void RecordCastFailure(uint64 Caster,uint32 Spell,uint8 Reason,const FWowCastFailureArgs& Args);
+    void HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source,const FWowCastFailureArgs& Args = {});
     void RecordUnitDeath(uint64 Guid);
     void RecordAuraChanges(uint64 Guid,const TArray<FAuraInfo>& Previous,bool Initial);
     void HandleAttackStart(FPacketReader& R);

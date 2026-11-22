@@ -56,6 +56,27 @@ void FWowPacketHandler::RefreshContacts(uint32 Mask)
     if (Mask & FriendMask) OnFriendListUpdated.Broadcast();
 }
 
+void FWowPacketHandler::SendWhoQuery(const FWhoQuery& Query)
+{
+    if (!OnSendPacket.IsBound() || Query.Zones.Num()>10 || Query.Words.Num()>4) return;
+    TArray<uint8> Payload;
+    const auto Number=[&](uint32 Value){ Payload.Append(reinterpret_cast<const uint8*>(&Value),sizeof(Value)); };
+    const auto String=[&](const FString& Value)
+    {
+        const FTCHARToUTF8 Bytes(*Value);
+        Payload.Append(reinterpret_cast<const uint8*>(Bytes.Get()),Bytes.Length());
+        Payload.Add(0);
+    };
+    Number(Query.MinLevel); Number(Query.MaxLevel);
+    String(Query.Name); String(Query.Guild);
+    Number(Query.RaceMask); Number(Query.ClassMask);
+    Number(Query.Zones.Num());
+    for (uint32 Zone : Query.Zones) Number(Zone);
+    Number(Query.Words.Num());
+    for (const auto& Word : Query.Words) String(Word);
+    OnSendPacket.Execute(WowOpcode::CMSG_WHO,Payload);
+}
+
 void FWowPacketHandler::UpdateContactName(uint64 Guid, const FString& Name)
 {
     const auto Update = [&](TArray<FWowFriendInfo>& Rows)
@@ -72,6 +93,9 @@ void FWowPacketHandler::UpdateContactName(uint64 Guid, const FString& Name)
 
 void FWowPacketHandler::ResetContacts()
 {
+    WhoResults.Reset();
+    WhoTotal=0;
+    WhoRevision=0;
     FriendsList.Reset();
     IgnoreList.Reset();
     ++FriendRevision;

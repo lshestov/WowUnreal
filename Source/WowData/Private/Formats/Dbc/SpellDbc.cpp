@@ -76,6 +76,22 @@ TOptional<double> EvaluateSpellExpression(FString Expr, FBasicMathExpressionEval
     if(!Number.IsValid() || !FMath::IsFinite(Number.GetValue())) return {};
     return Number.GetValue();
 }
+
+void AdvanceSpellFormulaDepth(const FString& Text, int32& Cursor, int32 End, int32& Depth)
+{
+    for (; Cursor < End; ++Cursor)
+    {
+        if (Text[Cursor] == '$' && Cursor + 1 < Text.Len() && Text[Cursor + 1] == '{')
+        {
+            ++Depth;
+            ++Cursor;
+        }
+        else if (Text[Cursor] == '}' && Depth)
+        {
+            --Depth;
+        }
+    }
+}
 }
 
 FString FSpellDbc::Description(uint32 Id,int32 Level,bool Aura,const FSpellTextStats& Stats) const
@@ -92,20 +108,25 @@ FString FSpellDbc::Description(uint32 Id,int32 Level,bool Aura,const FSpellTextS
         }
     }
     // Original 12340 descriptions use talent/glyph and player-level clauses.
-    FRegexMatcher Condition(FRegexPattern(TEXT("\\$\\?(?:\\(?s([0-9]+)\\)?|\\$gte\\(\\$pl,([0-9]+)\\))\\[([^\\[\\]]*)\\]\\[([^\\[\\]]*)\\]")),Text);
-    FString ConditionalText;
-    int32 ConditionalEnd=0;
-    while(Condition.FindNext())
+    const FRegexPattern ConditionPattern(TEXT("\\$\\?(?:\\(?s([0-9]+)\\)?|\\$gte\\(\\$pl,([0-9]+)\\))\\[([^\\[\\]]*)\\]\\[([^\\[\\]]*)\\]"));
+    for (int32 Pass = 0; Pass < 16; ++Pass)
     {
-        ConditionalText+=Text.Mid(ConditionalEnd,Condition.GetMatchBeginning()-ConditionalEnd);
-        const uint32 RequiredSpell=FCString::Atoi(*Condition.GetCaptureGroup(1));
-        const bool Known=Condition.GetCaptureGroup(2).IsEmpty()
-            ? Stats.bKnown && ((Stats.KnownSpells && Stats.KnownSpells->Contains(RequiredSpell)) || Stats.ActiveSpells.Contains(RequiredSpell))
-            : Level>=FCString::Atoi(*Condition.GetCaptureGroup(2));
-        ConditionalText+=Condition.GetCaptureGroup(Known?3:4);
-        ConditionalEnd=Condition.GetMatchEnding();
+        FRegexMatcher Condition(ConditionPattern, Text);
+        FString ConditionalText;
+        int32 ConditionalEnd = 0;
+        while (Condition.FindNext())
+        {
+            ConditionalText += Text.Mid(ConditionalEnd, Condition.GetMatchBeginning() - ConditionalEnd);
+            const uint32 RequiredSpell = FCString::Atoi(*Condition.GetCaptureGroup(1));
+            const bool bKnown = Condition.GetCaptureGroup(2).IsEmpty()
+                ? Stats.bKnown && ((Stats.KnownSpells && Stats.KnownSpells->Contains(RequiredSpell)) || Stats.ActiveSpells.Contains(RequiredSpell))
+                : Level >= FCString::Atoi(*Condition.GetCaptureGroup(2));
+            ConditionalText += Condition.GetCaptureGroup(bKnown ? 3 : 4);
+            ConditionalEnd = Condition.GetMatchEnding();
+        }
+        if (!ConditionalEnd) break;
+        Text = ConditionalText + Text.Mid(ConditionalEnd);
     }
-    Text=ConditionalText+Text.Mid(ConditionalEnd);
     // Match entire identifiers first: $M is an effect maximum, $MWS a weapon speed.
     FRegexMatcher Stat(FRegexPattern(TEXT("\\$([A-Za-z]{2,})(?![A-Za-z_(])")),Text);
     FString WithStats;
@@ -134,6 +155,7 @@ FString FSpellDbc::Description(uint32 Id,int32 Level,bool Aura,const FSpellTextS
     Text=WithStats+Text.Mid(Last);
     FRegexMatcher Match(FRegexPattern(TEXT("\\$(?:([*/])([0-9]+(?:\\.[0-9]+)?);)?(?:(\\d+))?([aAbBdDeEfFhHiImMnNoOqQrRsStTuUxX])([1-3])?(?![a-zA-Z])")),Text);
     FString Result; int32 Previous=0;
+    int32 FormulaCursor = 0, FormulaDepth = 0;
     while(Match.FindNext())
     {
         Result+=Text.Mid(Previous,Match.GetMatchBeginning()-Previous);
@@ -147,8 +169,8 @@ FString FSpellDbc::Description(uint32 Id,int32 Level,bool Aura,const FSpellTextS
             const int32 Sides=Referenced->EffectDieSides[Effect];
             const int32 First=FMath::Abs(Base+(Sides!=0)),LastRoll=FMath::Abs(Base+Sides);
             const int32 Points=FMath::Min(First,LastRoll),Maximum=FMath::Max(First,LastRoll);
-            const int32 Start=Match.GetMatchBeginning();
-            const bool InsideFormula=Text.Find(TEXT("${"),ESearchCase::CaseSensitive,ESearchDir::FromEnd,Start)>Text.Find(TEXT("}"),ESearchCase::CaseSensitive,ESearchDir::FromEnd,Start);
+            AdvanceSpellFormulaDepth(Text, FormulaCursor, Match.GetMatchBeginning(), FormulaDepth);
+            const bool InsideFormula = FormulaDepth > 0;
             if(Token=='d')
             {
                 const float Seconds=Duration(Referenced->DurationIndex);
@@ -187,19 +209,32 @@ FString FSpellDbc::Description(uint32 Id,int32 Level,bool Aura,const FSpellTextS
     Result+=Text.Mid(Previous);
     // DBC descriptions contain numeric expressions such as ${$s1/10}.
     // Evaluate only the arithmetic grammar, after resolving spell tokens.
-    FRegexMatcher Formula(FRegexPattern(TEXT("\\$\\{([^{}]+)\\}(?:\\.([0-9]))?")),Result);
-    FString Expanded; Previous=0; FBasicMathExpressionEvaluator Evaluator;
-    while(Formula.FindNext())
+    const FRegexPattern FormulaPattern(TEXT("\\$\\{([^{}]+)\\}(?:\\.([0-9]))?"));
+    FBasicMathExpressionEvaluator Evaluator;
+    for (int32 Pass = 0; Pass < 16; ++Pass)
     {
-        Expanded+=Result.Mid(Previous,Formula.GetMatchBeginning()-Previous);
-        const auto Number=EvaluateSpellExpression(Formula.GetCaptureGroup(1),Evaluator);
-        const int32 Precision=FCString::Atoi(*Formula.GetCaptureGroup(2));
-        if(!Number.IsSet()) Expanded+=Formula.GetCaptureGroup(1).Contains(TEXT("?"))?TEXT("?"):Formula.GetCaptureGroup(0);
-        else if(Precision) Expanded+=FString::Printf(TEXT("%.*f"),Precision,Number.GetValue());
-        else Expanded+=FString::Printf(TEXT("%.0f"),FMath::TruncToDouble(Number.GetValue()));
-        Previous=Formula.GetMatchEnding();
+        FRegexMatcher Formula(FormulaPattern, Result);
+        FString Expanded;
+        Previous = 0;
+        FormulaCursor = 0;
+        FormulaDepth = 0;
+        while (Formula.FindNext())
+        {
+            Expanded += Result.Mid(Previous, Formula.GetMatchBeginning() - Previous);
+            const auto Number = EvaluateSpellExpression(Formula.GetCaptureGroup(1), Evaluator);
+            const int32 Precision = FCString::Atoi(*Formula.GetCaptureGroup(2));
+            AdvanceSpellFormulaDepth(Result, FormulaCursor, Formula.GetMatchBeginning(), FormulaDepth);
+            if (!Number.IsSet()) Expanded += Formula.GetCaptureGroup(1).Contains(TEXT("?")) ? TEXT("?") : Formula.GetCaptureGroup(0);
+            else if (Precision) Expanded += FString::Printf(TEXT("%.*f"), Precision, Number.GetValue());
+            else if (FormulaDepth) Expanded += FString::SanitizeFloat(Number.GetValue());
+            else Expanded += FString::Printf(TEXT("%.0f"), FMath::TruncToDouble(Number.GetValue()));
+            Previous = Formula.GetMatchEnding();
+        }
+        if (!Previous) break;
+        Expanded += Result.Mid(Previous);
+        if (Expanded == Result) break;
+        Result = MoveTemp(Expanded);
     }
-    Result=Expanded+Result.Mid(Previous);
     FRegexMatcher Plural(FRegexPattern(TEXT("\\$[lLgG]([^:;]*):([^;]*);")),Result); FString Clean; Previous=0;
     while(Plural.FindNext()) { Clean+=Result.Mid(Previous,Plural.GetMatchBeginning()-Previous)+Plural.GetCaptureGroup(2); Previous=Plural.GetMatchEnding(); }
     return Clean+Result.Mid(Previous);

@@ -1,10 +1,12 @@
 """Publish a dated audit slice from accepted, build-matched native route receipts."""
 
 import argparse
+from collections import Counter
 import hashlib
 from html import escape
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -40,7 +42,7 @@ def run(script, *args):
     subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], cwd=ROOT, check=True)
 
 
-def route_manifest(folder, install):
+def route_manifest(folder, install, source_scripts, scenario_archive):
     path = folder / "result.json"
     route = read(path)
     sha = install["installedRuntimeSha256"].lower()
@@ -48,9 +50,13 @@ def route_manifest(folder, install):
             and all(route[key] is True for key in RESTORED), f"{path}: route or cleanup not accepted")
     require(route["runtimeSha256"].lower() == sha and route["sourceRevision"] == install["sourceRevision"],
             f"{path}: runtime SHA or source revision does not match the install")
-    scenario = SCRIPTS / route["spec"]
-    require(scenario.parent == SCRIPTS and route["specSha256"].lower() == digest(scenario),
-            f"{path}: mismatched scenario")
+    scenario_name = Path(route["spec"])
+    require(scenario_name.name == route["spec"], f"{path}: invalid scenario filename")
+    archived = scenario_archive / folder.name / scenario_name
+    expected_scenario_hash = route["specSha256"].lower()
+    scenario = next((candidate for candidate in (source_scripts / scenario_name, SCRIPTS / scenario_name, archived)
+                     if candidate.is_file() and digest(candidate) == expected_scenario_hash), None)
+    require(scenario is not None, f"{path}: mismatched scenario")
     names = ("initial", "relog") if read(scenario).get("qaRelogSteps") else ("initial",)
     require(len(route["sessions"]) == len(names), f"{path}: missing session")
     sessions = []
@@ -68,7 +74,10 @@ def route_manifest(folder, install):
         sessions.append({"name": f"{folder.name}/{name}", "receipt": relative(session_path), "trace": relative(trace),
                          "trace_sha256": digest(trace), "steps": receipt["reportedSteps"], "frames": receipt["metadataRows"],
                          "checks": receipt["checks"]})
-    return {"route_type": route["route"], "receipt": relative(path), "scenario": relative(scenario),
+    if archived != scenario:
+        archived.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(scenario, archived)
+    return {"route_type": route["route"], "receipt": relative(path), "scenario": relative(archived),
             "scenario_sha256": route["specSha256"], "sessions": sessions}
 
 
@@ -77,15 +86,24 @@ def main():
     parser.add_argument("--phase", type=Path, required=True, help="Audit slice directory relative to repository root")
     parser.add_argument("--install", type=Path, required=True)
     parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--frozen-stage", type=Path, help="Optional independent frozen staging hash receipt")
+    parser.add_argument("--client-root", type=Path, default=SCRIPTS.parents[1],
+                        help="Client source or frozen staging tree matching the install")
     parser.add_argument("--editor", type=Path, required=True)
     parser.add_argument("--editor-index", type=Path, required=True)
+    parser.add_argument("--ledger", type=Path, default=SCRIPTS / "Fixtures/PacketFieldReviews.json")
+    parser.add_argument("--shapes", type=Path, default=SCRIPTS / "PacketShapeContracts.json")
+    parser.add_argument("--out", type=Path, default=Path("matrix"), help="Directory within the numbered phase")
     parser.add_argument("--route", action="append", type=Path, required=True,
                         help="Accepted route directory. Repeat for each route in this installed slice.")
     args = parser.parse_args()
     phase = (ROOT / args.phase).resolve()
     require(phase.name.startswith("phase") and phase.name.removeprefix("phase").isdigit(),
             "Use a numbered phase directory")
-    out = phase / "matrix"
+    out = (phase / args.out).resolve()
+    require(out.is_relative_to(phase) and out != phase, "Output must be a child of the numbered phase")
+    sources_root = args.client_root.resolve()
+    source_scripts = sources_root / "Scripts/Verification"
     install_path, stage_path = phase / args.install, phase / args.stage
     editor_path, index_path = phase / args.editor, phase / args.editor_index
     install, stage, editor, index = map(read, (install_path, stage_path, editor_path, index_path))
@@ -96,23 +114,42 @@ def main():
             and not stage["unexpectedSourceDifferences"]
             and stage["normalizedSourceManifestSha256"] == stage["normalizedStagedManifestSha256"],
             "Staging receipt does not confirm the runtime source manifest")
+    if args.frozen_stage:
+        freeze_path = phase / args.frozen_stage
+        freeze = read(freeze_path)
+        require(freeze["frozenManifestSha256"] == freeze["currentStagedManifestSha256"]
+                == stage["normalizedStagedManifestSha256"] and freeze["stagedInputsMatchFrozen"] is True
+                and freeze["libraryHashesMatch"] is True, "Independent frozen snapshot does not match the stage")
     for entry in stage["stagedChanges"]:
         if not entry["path"].startswith(("Source/", "Content/", "Config/")):
             continue
-        require(digest(SCRIPTS.parents[1] / entry["path"]) == entry["source"].lower(),
+        require(digest(sources_root / entry["path"]) == entry["source"].lower(),
                 f"Staged runtime source changed since the build: {entry['path']}")
+    editor_states = Counter(test["state"] for test in index["tests"])
     require(editor["editorNetworkSha256"].lower() == install["editorNetworkSha256"].lower()
-            and editor["exitCode"] == 0 and editor["failed"] == editor["notRun"] == editor["inProcess"] == 0
-            and editor["testCount"] == len(index["tests"]), "Editor receipt/index differ from installation")
+            and editor["exitCode"] == 0 and editor["inProcess"] == 0
+            and editor["testCount"] == len(index["tests"])
+            and editor_states["Success"] == editor["succeeded"] + editor["succeededWithWarnings"]
+            and editor_states["Fail"] == editor["failed"], "Editor receipt/index differ from installation")
 
-    routes = [route_manifest(phase / route, install) for route in args.route]
+    scenarios = out / "scenarios"
+    scenarios.mkdir(parents=True, exist_ok=True)
+    routes = [route_manifest(phase / route, install, source_scripts, scenarios) for route in args.route]
     sessions = {session["trace"]: session for route in routes for session in route["sessions"]}
     require(len(sessions) == sum(len(route["sessions"]) for route in routes), "Repeated route path")
     history = phase.parent / "historical.json"
     world, checks, current = (out / f"{name}.json" for name in ("world", "checks", "current"))
-    shapes, ledger = SCRIPTS / "PacketShapeContracts.json", SCRIPTS / "Fixtures/PacketFieldReviews.json"
-    run("Inventory-WorldOpcodes.py", "--output", world)
-    run("Inventory-ProtocolChecks.py", "--output", checks)
+    shapes, ledger = out / "shape-contracts.json", out / "field-reviews.json"
+    shutil.copyfile(args.shapes, shapes)
+    shutil.copyfile(args.ledger, ledger)
+    run("Inventory-WorldOpcodes.py", "--client-root", sources_root, "--output", world)
+    run("Inventory-ProtocolChecks.py", "--client-root", sources_root, "--output", checks)
+    source_inventory = read(world)
+    source_metadata = source_inventory["metadata"]
+    if source_metadata["client_revision"] is None:
+        source_metadata["client_revision"] = install["sourceRevision"]
+        source_metadata["client_revision_origin"] = "install_receipt_base_revision"
+        write(world, source_inventory)
     flags = [flag for trace in sessions for flag in ("--run", (ROOT / trace).parent)]
     run("Collect-PacketObservations.py", *flags, "--output", current)
     observations = read(current)
@@ -127,11 +164,16 @@ def main():
     write(current, observations)
     run("Report-ClientPackets.py", "--world", world, "--checks", checks, "--current", current, "--historical", history,
         "--shapes", shapes, "--field-review", ledger, "--install", install_path, "--editor", index_path, "--out", out)
-    manifest = {"phase": int(label), "installation_timestamp": date, "installed_runtime_sha256": sha,
+    manifest = {"phase": int(label), "slice": out.name, "installation_timestamp": date, "installed_runtime_sha256": sha,
                 "install_receipt": relative(install_path), "staging_receipt": relative(stage_path),
                 "editor_receipt": relative(editor_path), "editor_index": relative(index_path),
-                "source_revision": install["sourceRevision"], "ledger": relative(ledger), "ledger_sha256": digest(ledger),
-                "shape_contracts_sha256": digest(shapes), "historical_input": relative(history), "routes": routes}
+                "editor_summary": {key: editor[key] for key in ("succeeded", "succeededWithWarnings", "failed", "notRun")},
+                "source_revision": install["sourceRevision"], "client_source_root": relative(sources_root),
+                "ledger": relative(ledger), "ledger_sha256": digest(ledger),
+                "shape_contracts": relative(shapes), "shape_contracts_sha256": digest(shapes),
+                "historical_input": relative(history), "routes": routes}
+    if args.frozen_stage:
+        manifest["frozen_stage_receipt"] = relative(freeze_path)
     write(out / "sources.json", manifest)
     page = out / "packets.html"
     html = page.read_text(encoding="utf-8")

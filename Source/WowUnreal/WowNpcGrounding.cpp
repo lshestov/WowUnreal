@@ -20,8 +20,10 @@ void AWowGameplayController::UpdateEntityGrounding()
         const auto* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Guid);
         AActor* Actor = SpawnedEntityActors.FindRef(Guid);
         if (!Entity || Entity->IsPlayer() || !IsValid(Actor) || DeadEntityGuids.Contains(Guid)) continue;
-        // Disable gravity, hover, flying, swimming and airborne routes are intentional.
-        if ((Entity->Movement.MoveFlags & (0x00000400 | 0x40000000 | 0x02000000 | 0x00200000 | 0x00003000))
+        // Liquid support, hover, swimming and airborne routes retain their server altitude.
+        constexpr uint32 PreservedAltitude = 0x00000400u | WowMovementFlags::HOVER | WowMovementFlags::WATER_WALK |
+            WowMovementFlags::FLYING | WowMovementFlags::SWIMMING | WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR;
+        if ((Entity->Movement.MoveFlags & PreservedAltitude)
             || (Entity->Movement.bHasActiveSpline && (Entity->Movement.SplineFlags & (0x00002000 | 0x00000800 | 0x00000200))))
         {
             if (NpcGroundOffsets.Remove(Guid))

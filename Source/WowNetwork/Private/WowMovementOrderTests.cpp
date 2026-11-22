@@ -164,4 +164,40 @@ bool FWowSplineMovementRateTest::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowObserverMovementRates, "WowUnreal.Network.ObserverMovementRates",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowObserverMovementRates::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    constexpr uint64 RemoteGuid = 0x100022;
+    auto& Unit = Handler.EntityManager.PromoteToTyped(RemoteGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Handler.OnSendPacket.BindLambda([&](uint32, const TArray<uint8>&) { AddError(TEXT("Remote speed sent an acknowledgement")); });
+    int32 Updates = 0;
+    Handler.EntityManager.OnEntityUpdated.AddLambda([&](const FWowEntity&) { ++Updates; });
+    struct FCase { uint16 Opcode; float FWowMovementInfo::*Field; };
+    const FCase Cases[] = {
+        {0xCD, &FWowMovementInfo::RunSpeed}, {0xCF, &FWowMovementInfo::RunBackSpeed},
+        {0xD1, &FWowMovementInfo::WalkSpeed}, {0xD3, &FWowMovementInfo::SwimSpeed},
+        {0xD5, &FWowMovementInfo::SwimBackSpeed}, {0xD8, &FWowMovementInfo::TurnRate},
+        {0x37E, &FWowMovementInfo::FlightSpeed}, {0x380, &FWowMovementInfo::FlightBackSpeed},
+        {0x45B, &FWowMovementInfo::PitchRate}
+    };
+    FWowMovementInfo Movement;
+    for (const FCase& Packet : Cases)
+    {
+        Movement.Position.X += 1;
+        const float Rate = float(Movement.Position.X) * 0.5f;
+        TArray<uint8> Body = UWowConnectionManager::BuildMovementPacket(RemoteGuid, Movement, 43);
+        AppendMovementOrderValue(Body, Rate);
+        Handler.HandlePacket(Packet.Opcode, Body);
+        TestEqual(TEXT("Observer adopts trailing rate"), Unit.Movement.*(Packet.Field), Rate);
+        TestTrue(TEXT("Observer adopts the same frame's position"), Unit.Movement.Position.Equals(Movement.Position));
+        Body.Pop();
+        Handler.HandlePacket(Packet.Opcode, Body);
+    }
+    TestEqual(TEXT("Only complete observer updates publish"), Updates, int32(UE_ARRAY_COUNT(Cases)));
+    return true;
+}
+
 #endif

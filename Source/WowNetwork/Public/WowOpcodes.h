@@ -26,6 +26,9 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_MOVE_TIME_SKIPPED      = 0x02CE;
     inline constexpr uint16 CMSG_FORCE_MOVE_ROOT_ACK    = 0x00E9;
     inline constexpr uint16 CMSG_FORCE_MOVE_UNROOT_ACK  = 0x00EB;
+    inline constexpr uint16 CMSG_MOVE_HOVER_ACK         = 0x00F6;
+    inline constexpr uint16 CMSG_MOVE_FEATHER_FALL_ACK  = 0x02CF;
+    inline constexpr uint16 CMSG_MOVE_WATER_WALK_ACK    = 0x02D0;
     inline constexpr uint16 CMSG_MOVE_SET_COLLISION_HGT_ACK = 0x0517;
     inline constexpr uint16 CMSG_MOVE_SET_CAN_FLY_ACK   = 0x0345;
     inline constexpr uint16 CMSG_MOVE_SET_FLY           = 0x0346;
@@ -61,12 +64,18 @@ namespace WowOpcode
     inline constexpr uint16 MSG_MOVE_SET_SWIM_SPEED      = 0x00D3;
     inline constexpr uint16 MSG_MOVE_SET_SWIM_BACK_SPEED = 0x00D5;
     inline constexpr uint16 MSG_MOVE_SET_TURN_RATE       = 0x00D8;
+    inline constexpr uint16 MSG_MOVE_SET_FLIGHT_SPEED      = 0x037E;
+    inline constexpr uint16 MSG_MOVE_SET_FLIGHT_BACK_SPEED = 0x0380;
+    inline constexpr uint16 MSG_MOVE_SET_PITCH_RATE        = 0x045B;
     inline constexpr uint16 MSG_MOVE_SET_FACING          = 0x00DA;
     inline constexpr uint16 MSG_MOVE_SET_PITCH           = 0x00DB;
     inline constexpr uint16 MSG_MOVE_WORLDPORT_ACK       = 0x00DC;
     inline constexpr uint16 MSG_MOVE_ROOT                = 0x00EC;
     inline constexpr uint16 MSG_MOVE_UNROOT              = 0x00ED;
     inline constexpr uint16 MSG_MOVE_HEARTBEAT           = 0x00EE;
+    inline constexpr uint16 MSG_MOVE_HOVER               = 0x00F7;
+    inline constexpr uint16 MSG_MOVE_FEATHER_FALL        = 0x02B0;
+    inline constexpr uint16 MSG_MOVE_WATER_WALK          = 0x02B1;
     inline constexpr uint16 MSG_MOVE_SET_COLLISION_HGT   = 0x0518;
 
     // ── Server → Client ──────────────────────────────────────────────────────
@@ -77,6 +86,12 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_UPDATE_OBJECT           = 0x00A9;
     inline constexpr uint16 SMSG_DESTROY_OBJECT          = 0x00AA;
     inline constexpr uint16 SMSG_MONSTER_MOVE            = 0x00DD;
+    inline constexpr uint16 SMSG_MOVE_WATER_WALK         = 0x00DE;
+    inline constexpr uint16 SMSG_MOVE_LAND_WALK          = 0x00DF;
+    inline constexpr uint16 SMSG_MOVE_FEATHER_FALL       = 0x00F2;
+    inline constexpr uint16 SMSG_MOVE_NORMAL_FALL        = 0x00F3;
+    inline constexpr uint16 SMSG_MOVE_SET_HOVER          = 0x00F4;
+    inline constexpr uint16 SMSG_MOVE_UNSET_HOVER        = 0x00F5;
     inline constexpr uint16 SMSG_FORCE_MOVE_ROOT        = 0x00E8;
     inline constexpr uint16 SMSG_FORCE_MOVE_UNROOT      = 0x00EA;
     inline constexpr uint16 SMSG_SPLINE_SET_RUN_SPEED    = 0x02FE;
@@ -85,6 +100,12 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_SPLINE_SET_WALK_SPEED   = 0x0301;
     inline constexpr uint16 SMSG_SPLINE_SET_SWIM_BACK_SPEED = 0x0302;
     inline constexpr uint16 SMSG_SPLINE_SET_TURN_RATE    = 0x0303;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_FEATHER_FALL = 0x0305;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_NORMAL_FALL = 0x0306;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_SET_HOVER   = 0x0307;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_UNSET_HOVER = 0x0308;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_WATER_WALK  = 0x0309;
+    inline constexpr uint16 SMSG_SPLINE_MOVE_LAND_WALK   = 0x030A;
     inline constexpr uint16 SMSG_SPLINE_SET_FLIGHT_SPEED = 0x0385;
     inline constexpr uint16 SMSG_SPLINE_SET_FLIGHT_BACK_SPEED = 0x0386;
     inline constexpr uint16 SMSG_SPLINE_SET_PITCH_RATE   = 0x045E;

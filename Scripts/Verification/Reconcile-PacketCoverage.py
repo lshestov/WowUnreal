@@ -11,20 +11,34 @@ ROOT = Path(__file__).resolve().parents[4]
 ORIGINAL_ENUM = Path("src/wowdecomp/WoW/Source/Net/Types.h")
 ORIGINAL_ENTRY = re.compile(r"^\s*((?:[CSU]?MSG_)[A-Z0-9_]+)\s*=\s*(0x[\da-fA-F]+|\d+),")
 ORIGINAL_HANDLER = re.compile(r"\bSetMessageHandler\(\s*((?:[CSU]?MSG_)[A-Z0-9_]+)\s*,")
+ORIGINAL_WRITE = re.compile(r"\.(?:Put|PutUInt32|PutInt32)\(\s*(?:static_cast<\w+>\(\s*)?((?:[CU]?MSG_)[A-Z0-9_]+)\b")
 OBSOLETE = re.compile(r"OBSOLETE|UNUSED|DEPRECATED")
+RETIRED_DEBUG = re.compile(r"_CHEAT(?:_|$)|_TOGGLE_(?:FALL_)?LOGGING$")
+SERVICE_OPCODES = {
+    "SMSG_AUTH_CHALLENGE", "CMSG_AUTH_SESSION", "SMSG_AUTH_RESPONSE",
+    "CMSG_PING", "SMSG_PONG", "CMSG_KEEP_ALIVE", "SMSG_ADDON_INFO",
+    "SMSG_CLIENTCACHE_VERSION", "CMSG_READY_FOR_ACCOUNT_DATA_TIMES", "SMSG_ACCOUNT_DATA_TIMES",
+    "CMSG_REQUEST_ACCOUNT_DATA", "SMSG_UPDATE_ACCOUNT_DATA", "CMSG_UPDATE_ACCOUNT_DATA",
+    "SMSG_UPDATE_ACCOUNT_DATA_COMPLETE", "SMSG_TIME_SYNC_REQ", "CMSG_TIME_SYNC_RESP",
+    "SMSG_MULTIPLE_PACKETS", "SMSG_COMPRESSED_MOVES", "SMSG_MULTIPLE_MOVES", "SMSG_COMBAT_LOG_MULTIPLE",
+    "CMSG_BUG", "CMSG_QUERY_TIME", "SMSG_QUERY_TIME_RESPONSE", "CMSG_REALM_SPLIT", "SMSG_REALM_SPLIT",
+}
 FAMILIES = {
-    "movement": r"MOVE|TRANSPORT|TELEPORT|KNOCK_BACK|MONSTER_MOVE|ACTIVE_MOVER|COLLISION_HGT|SPLINE",
-    "equipment_inventory": r"EQUIPMENT|ITEM|INVENTORY|BAG|BANK|DURABILITY|SOCKET_GEMS|ENCHANT",
-    "combat_spells": r"SPELL|AURA|ATTACK|COMBAT|DAMAGE|THREAT|DUEL|RUNE|COOLDOWN|RESURRECT|CORPSE",
-    "character_session": r"CHAR_|LOGOUT|LOGIN|ENTER_WORLD|WORLDPORT|AUTH_SESSION|PING|PONG|ACCOUNT_DATA|CACHE",
-    "quests_npcs": r"QUEST|GOSSIP|NPC_TEXT|TRAINER|VENDOR|CREATURE_QUERY|BINDER",
-    "group_guild": r"LFG|LFR|PARTY|GROUP|RAID|GUILD|INSTANCE_DIFFICULTY|DUNGEON_DIFFICULTY",
-    "social_chat": r"CHAT|EMOTE|FRIEND|IGNORE|CONTACT|CHANNEL|WHO",
-    "economy": r"AUCTION|MAIL|TRADE|BUY|SELL|LOOT|MONEY|PETITION",
+    "calendar": r"CALENDAR",
+    "movement": r"MOVE_|FORCE_|TRANSPORT|TELEPORT|KNOCK_BACK|MONSTER_MOVE|ACTIVE_MOVER|COLLISION_HGT|SPLINE",
+    "pets_vehicles": r"PET_|PETS|VEHICLE|MOUNT|DISMOUNT|COMPANION|CRITTER|PASSENGER|TOTEM|STABLE",
+    "instances": r"INSTANCE|RAID_DIFFICULTY|DUNGEON_DIFFICULTY|PLAYERBOUND|RESET_FAILED_NOTIFY",
+    "combat_spells": r"SPELL|AURA|ATTACK|COMBAT|DAMAGE|THREAT|DUEL|RUNE|COOLDOWN|RESURRECT|CORPSE|SPIRIT_HEALER|AI_REACTION|TARGET|SHEATHED|MISSILE|PROJECTILE|MIRRORIMAGE",
+    "character_session": r"CHAR_|LOGOUT|LOGIN|ENTER_WORLD|WORLDPORT|AUTH_SESSION|PING|PONG|ACCOUNT_DATA|CACHE|TRANSFER|PLAY_TIME|REALM_SPLIT",
+    "character_customization": r"BARBER|ALTER_APPEARANCE|DECLINED_NAMES|DANCE",
+    "economy": r"AUCTION|MAIL|TRADE|BUY|SELL|LOOT|MONEY|PETITION|RANDOM_ROLL",
+    "equipment_inventory": r"EQUIPMENT|ITEM|INVENTORY|BAG|BANK|DURABILITY|SOCKET_GEMS|ENCHANT|AMMO",
+    "quests_npcs": r"QUEST|PUSHQUEST|GOSSIP|NPC_TEXT|TRAINER|VENDOR|CREATURE_QUERY|BINDER",
+    "group_guild": r"LFG|LFR|PARTY|GROUP|RAID|GUILD|SUMMON",
+    "social_chat": r"CHAT|EMOTE|FRIEND|IGNORE|CONTACT|CHANNEL|WHO|VOICE",
     "pvp": r"BATTLE|ARENA|RATED|HONOR|PVP|COMMENTATOR",
-    "character_progress": r"SKILL|TALENT|ACHIEV|TITLE|REPUTATION|PROFICIENCY|XPGAIN|FACTION",
-    "pets_vehicles": r"PET_|VEHICLE|MOUNT",
-    "world_interaction": r"GAMEOBJECT|OBJECT_|TAXI|SOUND|CINEMATIC|WORLD_STATE|WEATHER|ZONE|STANDSTATE|GAMETIME",
+    "character_progress": r"SKILL|TALENT|ACHIEV|TITLE|REPUTATION|PROFICIENCY|XPGAIN|FACTION|GRANT_LEVEL|LEVEL_GRANT|ACTIONBAR",
+    "world_interaction": r"GAMEOBJ|OBJECT_|TAXI|SOUND|CINEMATIC|WORLD_STATE|WEATHER|ZONE|STANDSTATE|GAMETIME|PAGE_TEXT|FISH|MUSIC|FAR_SIGHT|AREA_TRIGGER|LIGHT|PHASE_SHIFT|TRIGGER_MOVIE|CLIENT_CONTROL|ENABLETAXI|INEBRIATION",
 }
 RECEIVER_STATES = {"STATUS_AUTHED", "STATUS_LOGGEDIN", "STATUS_TRANSFER", "STATUS_LOGGEDIN_OR_RECENTLY_LOGGOUT"}
 CLIENT_PATHS = {"send_path", "decoded_or_dispatched", "range_dispatch"}
@@ -51,6 +65,36 @@ ROUTE_CHECKS = {
         "addedAndRemovedIgnore": ("tx CMSG_ADD_IGNORE", "tx CMSG_DEL_IGNORE"),
     },
 }
+GAMEPLAY_CHECKS = {
+    "85-equipment-set-roundtrip.json": {
+        "twoCreatesAndOneOverwrite", "twoNewSetAcknowledgements", "twoSetUses", "twoEquipAcknowledgements",
+        "populatedRelogSetList", "reloadSetUse", "reloadSetUseResult", "removeSavedSet",
+    },
+    "86-world-session-packets.json": {"standStateWhileEatingAndMoving", "standOnMovementAndTwoXTransitions"},
+    "87-ground-root-packets.json": {"forceRoot", "forceUnroot", "rootAck", "unrootAck"},
+    "88-spell-failure-packets.json": {"castFailureWithExtraField", "cancelCast", "interruptedSpellFailure",
+                                     "interruptedSpellFailureBroadcast", "cancelCombat"},
+    "89-quest-reward-packets.json": {"questgiverOfferReward", "stockChooseReward", "fullQuestCompletionReceipt"},
+    "90-mail-attachment-packets.json": {"listWithTwoAttachments", "takeMailItem", "mailResult"},
+    "92-trainer-packets.json": {"populatedTrainerList", "trainerBuySpell", "trainerBuySucceeded", "castPurchasedSpell",
+                               "serverCastCompleted"},
+    "93-player-resurrection-packets.json": {"twoPlayerResurrectionRequests", "nineByteDeclineAndAccept"},
+    "94-water-walking-packets.json": {"waterWalkOrder", "landWalkOrder", "bothWaterWalkAcks"},
+    "95-who-and-level-up-packets.json": {"whoRequest", "populatedWhoResponse", "completeLevelUpReceipt",
+                                        "localRunSpeedOrders", "localRunSpeedAcknowledgements", "runSpeedRelayedToObserver"},
+    "96-hover-and-slow-fall-packets.json": {"hoverOrder", "unhoverOrder", "bothHoverAcks", "slowFallOrder",
+                                          "normalFallOrder", "bothFallAcks"},
+    "97-compound-aura-ack-packets.json": {"waterWalkingAckAfterLogin", "slowFallAckAfterLogin", "hoverAckAfterLogin"},
+}
+FIELD_CHECKS = {
+    "decodedGlobalMask": ("rx SMSG_ACCOUNT_DATA_TIMES",),
+    "decodedCharacterMask": ("rx SMSG_ACCOUNT_DATA_TIMES",),
+    "decodedInstanceDifficulty": ("rx SMSG_INSTANCE_DIFFICULTY",),
+    "echoedRootWithRootFlag": ("rx SMSG_FORCE_MOVE_ROOT", "tx CMSG_FORCE_MOVE_ROOT_ACK"),
+    "echoedUnrootWithClearFlags": ("rx SMSG_FORCE_MOVE_UNROOT", "tx CMSG_FORCE_MOVE_UNROOT_ACK"),
+    "twoDistinctEchoedCollisionHeights": ("rx SMSG_MOVE_SET_COLLISION_HGT", "tx CMSG_MOVE_SET_COLLISION_HGT_ACK"),
+    "compoundMovementChildren": ("rx SMSG_MULTIPLE_MOVES",),
+}
 
 
 def load(path):
@@ -58,7 +102,7 @@ def load(path):
 
 
 def originals(root):
-    definitions, registrations = {}, defaultdict(list)
+    definitions, registrations, writes = {}, defaultdict(list), defaultdict(list)
     for line, text in enumerate((root / ORIGINAL_ENUM).read_text(encoding="utf-8-sig").splitlines(), 1):
         match = ORIGINAL_ENTRY.match(text)
         if match:
@@ -69,11 +113,12 @@ def originals(root):
     name_to_id = {entry["name"]: opcode for opcode, entry in definitions.items()}
     for path in sorted((root / "src/wowdecomp/WoW/Source").rglob("*.cpp")):
         source = path.read_text(encoding="utf-8-sig", errors="replace")
-        for match in ORIGINAL_HANDLER.finditer(source):
-            if match[1] in name_to_id:
-                line = source.count("\n", 0, match.start(1)) + 1
-                registrations[name_to_id[match[1]]].append(f"{path.relative_to(root).as_posix()}:{line}")
-    return definitions, registrations
+        for pattern, sites in ((ORIGINAL_HANDLER, registrations), (ORIGINAL_WRITE, writes)):
+            for match in pattern.finditer(source):
+                if match[1] in name_to_id:
+                    line = source.count("\n", 0, match.start(1)) + 1
+                    sites[name_to_id[match[1]]].append(f"{path.relative_to(root).as_posix()}:{line}")
+    return definitions, registrations, writes
 
 
 def family(row):
@@ -82,7 +127,8 @@ def family(row):
     name = row["name"]
     if "WARDEN" in name:
         return "protection_envelope"
-    return next((name_group for name_group, pattern in FAMILIES.items() if re.search(pattern, name)), "other")
+    return next((name_group for name_group, pattern in FAMILIES.items()
+                 if re.search(r"(?:^|_)(?:" + pattern + ")", name)), "other")
 
 
 def server_applicability(row, reference, original):
@@ -118,6 +164,30 @@ def server_applicability(row, reference, original):
     return "paired_rx_production_unconfirmed"
 
 
+def implementation_scope(row, reference, original, applicability):
+    name = row["name"]
+    current_or_old = bool(row["current"] or row["historical"])
+    registrations = reference["server"]["registrations"] if reference else []
+    disabled = any(site["kind"] == "client_receiver" and site.get("status") == "STATUS_NEVER"
+                   and site.get("target") == "Handle_NULL" for site in registrations)
+    if applicability == "legacy_declared_no_paired_path":
+        return "obsolete_or_legacy"
+    if row["channel"] == "auth" or name in SERVICE_OPCODES or applicability in {
+        "envelope_only", "extension_outside_original_namespace",
+    } or re.match(r"(?:[CSU]?MSG_)GM(?:_|TICKET|RESPONSE|SURVEY)", name):
+        return "service_or_envelope"
+    marked = OBSOLETE.search(name + " " + (original or {}).get("name", ""))
+    has_runtime_path = applicability in {"paired_rx_live", "paired_rx_historically_observed", "paired_rx_static_writer_candidate",
+                                         "paired_session_receiver", "paired_socket_receiver"}
+    if not current_or_old and not has_runtime_path and (marked or (disabled and RETIRED_DEBUG.search(name))):
+        return "obsolete_or_legacy"
+    if applicability in {"paired_tx_disabled_or_unimplemented", "paired_tx_no_registration"}:
+        return "paired_direction_disabled_or_unregistered"
+    if has_runtime_path:
+        return "ordinary_active_or_source_candidate"
+    return "producer_or_direction_unconfirmed"
+
+
 def disposition(row, applicability, field):
     if applicability in {"envelope_only", "legacy_declared_no_paired_path", "paired_tx_disabled_or_unimplemented",
                          "obsolete_marked_no_paired_writer", "extension_outside_original_namespace",
@@ -135,15 +205,49 @@ def disposition(row, applicability, field):
     return "applicability_unresolved"
 
 
+def client_path(row):
+    if row["client_state"] in {"send_path", "decoded_or_dispatched"}:
+        return "normal_direct"
+    if row["client_state"] == "range_dispatch":
+        return "generic_range"
+    return "no_regular_path"
+
+
+def judgment(row, scope, disposition_value, field, behavior):
+    if (row.get("shape_current") or {}).get("different_sizes") or field == "discrepancy":
+        return "gap"
+    if scope == "ordinary_active_or_source_candidate" and disposition_value == "paired_path_without_normal_client_coverage":
+        return "gap"
+    if field == "partial":
+        return "fields-partial"
+    if field == "reviewed_match" and behavior and row["current"]:
+        return "closed"
+    return "evidence-only"
+
+
+def partial_group(details):
+    if re.search(r"transpor|транспорт|mover|движени|vehicle|сплайн", details, re.I):
+        return "movement_conditions_or_state"
+    if re.search(r"optional|conditional|only|case|вариант|услов|только|ветв", details, re.I):
+        return "optional_or_result_branch"
+    if re.search(r"consum|ignor|skip|пропуск|потреб|расход", details, re.I):
+        return "unconsumed_field_or_use"
+    return "bounded_review"
+
+
 def native_oracles(root, matrix, source_manifest):
     world = {f"{row['direction']} {row['name']}": row for row in matrix if row["channel"] == "world"}
-    evidence = defaultdict(list)
+    by_id = {(row["direction"], row["opcode"]): key for key, row in world.items()}
+    evidence = {kind: defaultdict(list) for kind in ("behavior", "fields", "frames")}
     if not source_manifest.is_file():
         return evidence
     manifest = load(source_manifest)
     for route in manifest["routes"]:
         route_checks = ROUTE_CHECKS.get(route["route_type"], {})
-        for session in route["sessions"]:
+        scenario_path = root / route["scenario"]
+        scenario = load(scenario_path)
+        gameplay_checks = GAMEPLAY_CHECKS.get(scenario_path.name, set())
+        for index, session in enumerate(route["sessions"]):
             receipt = load(root / session["receipt"])
             if (receipt["nativeRoutePassed"] is not True or receipt["nativeClientLog"]["status"] != "clean"
                     or receipt["runtimeSha256"].lower() != manifest["installed_runtime_sha256"].lower()
@@ -151,18 +255,26 @@ def native_oracles(root, matrix, source_manifest):
                 raise ValueError(f"Route receipt fails behavior evidence check: {session['receipt']}")
             packets = {(row["direction"], int(row["opcode"], 16)) for row in receipt["packets"]
                        if row["channel"] == "world" and row["count"] > 0}
-            for check, keys in route_checks.items():
-                if receipt["checks"].get(check) is not True:
-                    continue
-                for key in keys:
-                    row = world[key]
-                    if not row["current"] or (row["direction"], row["opcode"]) not in packets:
-                        raise ValueError(f"{session['receipt']} passed {check} without a live {key}")
-                    evidence[key].append({"check": check, "receipt": session["receipt"], "scenario": route["scenario"]})
+            frame_checks = scenario.get("qaRelogPacketFrames" if index else "qaPacketFrames", [])
+            frames = {check["name"]: (by_id[check["direction"], int(check["opcode"], 16)],)
+                      for check in frame_checks if int(check.get("minCount", 1)) > 0}
+            gameplay = {**route_checks, **{key: value for key, value in frames.items() if key in gameplay_checks}}
+            if receipt["checks"].get("echoedHeightsReachedCapsule") is True:
+                gameplay["echoedHeightsReachedCapsule"] = FIELD_CHECKS["twoDistinctEchoedCollisionHeights"]
+            for kind, checks in (("behavior", gameplay), ("fields", FIELD_CHECKS), ("frames", frames)):
+                for check, keys in checks.items():
+                    if receipt["checks"].get(check) is not True:
+                        continue
+                    for key in keys:
+                        row = world[key]
+                        if not row["current"] or (row["direction"], row["opcode"]) not in packets:
+                            raise ValueError(f"{session['receipt']} passed {check} without a live {key}")
+                        evidence[kind][key].append(
+                            {"check": check, "receipt": session["receipt"], "scenario": route["scenario"]})
     return evidence
 
 
-def reconcile(matrix, world, stock, stock_rx, oracles):
+def reconcile(matrix, world, stock, stock_rx, stock_tx, oracles):
     reference = {row["number"]: row for row in world["rows"]}
     rows = []
     for row in matrix:
@@ -170,27 +282,52 @@ def reconcile(matrix, world, stock, stock_rx, oracles):
         server_row = reference.get(opcode) if channel == "world" else None
         original = stock.get(opcode) if channel == "world" else None
         applicability = server_applicability(row, server_row, original)
+        scope = implementation_scope(row, server_row, original, applicability)
         review = row.get("field_review") or {}
         field = review.get("status", "unreviewed")
         group = family(row)
+        disp = disposition(row, applicability, field)
         stock_sites = stock_rx.get(opcode, []) if direction == "rx" and channel == "world" else []
+        stock_writes = stock_tx.get(opcode, []) if direction == "tx" and channel == "world" else []
         evidence = [] if group == "protection_envelope" else row["server_sites"]
+        behavior = oracles["behavior"].get(f"{direction} {row['name']}", []) if channel == "world" else []
+        details = review.get("fields", "") if group != "protection_envelope" else ""
+        if not isinstance(details, str):
+            details = json.dumps(details, ensure_ascii=False)
+        decision = judgment(row, scope, disp, field, behavior)
+        shape_mismatches = (row.get("shape_current") or {}).get("different_sizes", {})
+        if shape_mismatches:
+            remaining = f"Observed body length outside selected contract: {shape_mismatches}."
+        elif decision == "gap" and field != "discrepancy":
+            remaining = "No ordinary client endpoint was confirmed. Paired writer/reader evidence is linked separately."
+        elif decision in {"gap", "fields-partial"}:
+            remaining = details
+        elif decision == "evidence-only" and field == "unreviewed":
+            remaining = "Field order and ordinary effect have not been independently compared."
+        else:
+            remaining = ""
         rows.append({
             "channel": channel, "direction": direction, "opcode": opcode, "hex": row["hex"], "name": row["name"],
-            "family": group, "applicability": applicability, "disposition": disposition(row, applicability, field),
+            "family": group, "implementation_scope": scope, "applicability": applicability,
+            "disposition": disp, "judgment": decision, "client_path": client_path(row),
+            "missing_field_or_effect": remaining,
+            "partial_group": partial_group(details) if decision == "fields-partial" else None,
             "server_reference_kind": row["reference"], "server_sites": evidence,
             "original_definition": original, "original_rx_registry": stock_sites if group != "protection_envelope" else [],
+            "original_tx_write_candidates": stock_writes if group != "protection_envelope" else [],
             "client_state": row["client_state"], "field": field, "field_sites": {
                 side: review[side] for side in ("client", "server")
                 if side in review and group != "protection_envelope"
             },
             "live_frames": (row.get("current") or {}).get("count", 0),
             "live_shape_frames": (row.get("shape_current") or {}).get("frames_checked", 0),
-            "live_shape_discrepancies": (row.get("shape_current") or {}).get("different_sizes", {}),
+            "live_shape_discrepancies": shape_mismatches,
             "historical_frames": (row.get("historical") or {}).get("count", 0),
             "fixtures_passed": sorted({test["automation_test"] for test in row["fixtures"] if test["editor_state"] == "Success"})
                 if group != "protection_envelope" else [],
-            "ordinary_behavior_oracles": oracles.get(f"{direction} {row['name']}", []) if channel == "world" else [],
+            "ordinary_behavior_oracles": behavior,
+            "native_field_oracles": oracles["fields"].get(f"{direction} {row['name']}", []) if channel == "world" else [],
+            "native_frame_oracles": oracles["frames"].get(f"{direction} {row['name']}", []) if channel == "world" else [],
         })
     keys = {(row["channel"], row["direction"], row["opcode"]) for row in rows}
     if len(keys) != len(rows):
@@ -209,8 +346,14 @@ def counts(rows):
         "historical_only_directions": sum(bool(row["historical_frames"]) and not row["live_frames"] for row in rows),
         "fixture_directions": sum(bool(row["fixtures_passed"]) for row in rows),
         "mapped_native_behavior_directions": sum(bool(row["ordinary_behavior_oracles"]) for row in rows),
+        "mapped_native_field_directions": sum(bool(row["native_field_oracles"]) for row in rows),
+        "mapped_native_frame_directions": sum(bool(row["native_frame_oracles"]) for row in rows),
         "field": Counter(row["field"] for row in rows),
+        "judgment": Counter(row["judgment"] for row in rows),
+        "client_path": Counter(row["client_path"] for row in rows),
+        "partial_groups": Counter(row["partial_group"] for row in rows if row["partial_group"]),
         "applicability": Counter(row["applicability"] for row in rows),
+        "implementation_scope": Counter(row["implementation_scope"] for row in rows),
         "disposition": Counter(row["disposition"] for row in rows),
         "live_shape_frames": sum(row["live_shape_frames"] for row in rows),
         "live_shape_mismatched_frames": sum(sum(row["live_shape_discrepancies"].values()) for row in rows),
@@ -223,16 +366,20 @@ def main():
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    stock, stock_rx = originals(args.root)
+    stock, stock_rx, stock_tx = originals(args.root)
     world = load(args.matrix_dir / "world.json")
     matrix = load(args.matrix_dir / "matrix.json")
     oracles = native_oracles(args.root, matrix, args.matrix_dir / "sources.json")
-    rows = reconcile(matrix, world, stock, stock_rx, oracles)
+    rows = reconcile(matrix, world, stock, stock_rx, stock_tx, oracles)
     world_ids = {row["number"] for row in world["rows"]} - {0}
     stock_ids = set(stock) - {0}
     groups = defaultdict(list)
     for row in rows:
         groups[row["family"]].append(row)
+    ordinary = [row for row in rows if row["implementation_scope"] == "ordinary_active_or_source_candidate"]
+    implementation_groups = defaultdict(Counter)
+    for row in ordinary:
+        implementation_groups[row["family"]][row["disposition"]] += 1
     out = {
         "schema_version": 1,
         "source": args.matrix_dir.as_posix(),
@@ -250,6 +397,11 @@ def main():
             [row for row in rows if row["channel"] == channel and row["direction"] == direction])
             for channel in ("world", "auth") for direction in ("tx", "rx")},
         "by_family": {name: counts(group) for name, group in sorted(groups.items())},
+        "ordinary_client_paths": dict(Counter(row["client_path"] for row in ordinary)),
+        "live_judgments_by_direction": {f"{channel}_{direction}": Counter(
+            row["judgment"] for row in rows if row["channel"] == channel and row["direction"] == direction and row["live_frames"])
+            for channel in ("world", "auth") for direction in ("tx", "rx")},
+        "ordinary_implementation_by_family": dict(sorted(implementation_groups.items())),
         "rows": rows,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

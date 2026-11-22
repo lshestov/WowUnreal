@@ -207,7 +207,8 @@ void AWowPlayerCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, 
 	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
 	if (GetCharacterMovement()->MovementMode == MOVE_None) bAscendHeld = false;
 	if (!GetCharacterMovement()->IsFlying() && !bServerSplineMovement) bPlayerFlightActive = false;
-	if (GetCharacterMovement()->IsSwimming())
+	if (GetCharacterMovement()->IsSwimming() || (PrevMovementMode == MOVE_Falling &&
+		GetCharacterMovement()->MovementMode == MOVE_Custom && GetCharacterMovement()->IsMovingOnGround()))
 	{
 		bIsFalling = false;
 		Super::StopJumping();
@@ -335,7 +336,8 @@ void AWowPlayerCharacter::Jump()
 	if (Movement->IsSwimming() || Movement->IsFlying()) return;
 	if (!bCanFly)
 	{
-		Super::Jump();
+		if (!(CastChecked<UWowPlayerMovementComponent>(Movement)->GetSurfaceEffects() & WowMovementFlags::HOVER))
+			Super::Jump();
 		return;
 	}
 
@@ -403,6 +405,7 @@ void AWowPlayerCharacter::SetServerCollisionHeight(float Height)
 void AWowPlayerCharacter::ResetServerMovementOrders()
 {
 	SetServerMovementRooted(false);
+	CastChecked<UWowPlayerMovementComponent>(GetCharacterMovement())->SetServerSurfaceEffects(0, 1.0f);
 	const auto* DefaultCapsule = GetClass()->GetDefaultObject<AWowPlayerCharacter>()->GetCapsuleComponent();
 	const float DefaultHeight = DefaultCapsule->GetUnscaledCapsuleHalfHeight() * GetCapsuleComponent()->GetShapeScale() * 2.0f;
 	SetServerCollisionHeight(DefaultHeight / FWowCoordinate::SCALE);

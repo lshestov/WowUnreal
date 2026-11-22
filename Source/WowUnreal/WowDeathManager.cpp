@@ -142,7 +142,6 @@ void UWowDeathManager::OnCorpseReclaimDelay(float DelayInSeconds)
 void UWowDeathManager::OnResurrectRequest(const FString& RequesterName)
 {
     UE_LOG(LogWowDeath, Log, TEXT("Resurrection request from: %s"), *RequesterName);
-    // TODO: Show accept/decline resurrection UI
 }
 
 void UWowDeathManager::OnPlayerTeleport(uint32 MapId, float X, float Y, float Z)

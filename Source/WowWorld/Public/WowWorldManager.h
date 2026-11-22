@@ -54,6 +54,7 @@ class WOWWORLD_API AWowWorldManager : public AActor
     friend class FIdleWowGlobalWmo;
     friend class FIdleWowWdlWorker;
     friend class FIdleWowOutdoorSwimmingTest;
+    friend class FIdleWowSurfaceEffectPhysicsTest;
     GENERATED_BODY()
 public:
     AWowWorldManager();

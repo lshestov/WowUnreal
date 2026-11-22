@@ -1069,6 +1069,18 @@ struct FWowGameplayProbe
             Done = Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid()) &&
                 Peer->Get()->PacketHandler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid);
         }
+        else if (Op == TEXT("peer_wait_for_primary_run_speed"))
+        {
+            const auto* Observer = Peer && Peer->Ready() ? Peer->Get() : nullptr;
+            const auto* ObservedPlayer = Observer ? Observer->PacketHandler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid) : nullptr;
+            Done = ObservedPlayer && FMath::IsNearlyEqual(double(ObservedPlayer->Movement.RunSpeed), Step->GetNumberField(TEXT("yardsPerSecond")), 0.05);
+            if (Done)
+            {
+                const auto Sample = MakeShared<FJsonObject>();
+                Sample->SetNumberField(TEXT("observedRunSpeedYardsPerSecond"), ObservedPlayer->Movement.RunSpeed);
+                Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Sample);
+            }
+        }
         else if(Op==TEXT("peer_target")) {if(Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid())) {C.SetTarget(Peer->Guid()); Done=true;}}
         else if (Op == TEXT("peer_whisper"))
         {
@@ -2234,6 +2246,25 @@ struct FWowGameplayProbe
                 Row->SetNumberField(TEXT("maxSpeedYardsPerSecond"), Movement->GetMaxSpeed() / FWowCoordinate::SCALE);
                 if (Surface) Row->SetNumberField(TEXT("surfaceWowZ"), *Surface / FWowCoordinate::SCALE);
                 Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+            }
+        }
+        else if (Op == TEXT("inspect_vertical_motion"))
+        {
+            const auto* Character = Cast<ACharacter>(C.GetPawn());
+            if (!Character || !SavedProbePawnPosition.IsSet()) return;
+            const auto* Movement = Character->GetCharacterMovement();
+            const double VerticalSpeed = Movement->Velocity.Z / FWowCoordinate::SCALE;
+            const double VerticalDisplacement = (Character->GetActorLocation().Z - SavedProbePawnPosition.GetValue().Z) / FWowCoordinate::SCALE;
+            Done = Movement->IsFalling() == Step->GetBoolField(TEXT("falling")) &&
+                VerticalSpeed >= Step->GetNumberField(TEXT("minSpeed")) && VerticalSpeed <= Step->GetNumberField(TEXT("maxSpeed")) &&
+                VerticalDisplacement >= Step->GetNumberField(TEXT("minDisplacement")) && VerticalDisplacement <= Step->GetNumberField(TEXT("maxDisplacement"));
+            if (Done)
+            {
+                const auto Sample = MakeShared<FJsonObject>();
+                Sample->SetNumberField(TEXT("verticalSpeedYardsPerSecond"), VerticalSpeed);
+                Sample->SetNumberField(TEXT("verticalDisplacementYards"), VerticalDisplacement);
+                Sample->SetBoolField(TEXT("falling"), Movement->IsFalling());
+                Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Sample);
             }
         }
         else if(Op==TEXT("wait_floor")) { const auto* Character=Cast<ACharacter>(C.GetPawn()); Done=Character && Character->GetCharacterMovement()->IsMovingOnGround() && Character->GetCharacterMovement()->CurrentFloor.IsWalkableFloor(); }

@@ -300,7 +300,26 @@ void FWowPacketHandler::ReadSpellFailure(FPacketReader& R, ECastFailurePacket So
     const uint8 Reason=R.ReadU8();
     HandleCastFailure(Caster,Spell,Counter,Reason,Source);
 }
-void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source)
+namespace
+{
+FIntPoint CastFailureWordRange(uint8 Reason)
+{
+    // Spell::WriteCastResultInfo on the paired 3.3.5a server.
+    switch (Reason)
+    {
+        case 29: case 30: case 31: // Equipped item class and subclass mask
+        case 55: case 150:        // Item count, skill rank
+            return {2,2};
+        case 54: case 100: case 101: case 102: // Ammo, reagent, area, focus
+        case 147: case 172: case 181:          // Mechanic, custom error, fishing rank
+            return {1,1};
+        case 129: return {0,1}; // Item limit category, if set
+        case 130: case 131: return {0,2}; // Totem categories or items
+        default: return {0,0};
+    }
+}
+}
+void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source,const FWowCastFailureArgs& Args)
 {
     if (Caster && Caster == EntityManager.LocalPlayerGuid)
     {
@@ -315,11 +334,14 @@ void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Count
     }
     // A cast can produce a private result and two public failure messages.
     // A fresh start/request or a repeated source begins a new attempt.
+    const bool PrivateDetails = Caster == EntityManager.LocalPlayerGuid && CastFailureWordRange(Reason).Y != 0;
     const uint8 SourceBit=static_cast<uint8>(Source);
     if(auto* Previous=CastFailures.Find(Caster); Previous && Previous->Spell==Spell &&
         Previous->Counter==Counter && !(Previous->Received & SourceBit))
     {
         Previous->Received |= SourceBit;
+        if (PrivateDetails && Source == ECastFailurePacket::Private)
+            RecordCastFailure(Caster,Spell,Reason,Args);
         return;
     }
     if(CastFailures.Num()>=256) CastFailures.Reset();
@@ -328,7 +350,8 @@ void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Count
         && (LocalQueuedMeleeSpell!=Spell || LocalQueuedMeleeCounter!=Counter);
     if(Caster==EntityManager.LocalPlayerGuid && LocalQueuedMeleeSpell==Spell && LocalQueuedMeleeCounter==Counter)
         SetLocalQueuedMeleeSpell(0);
-    RecordCastFailure(Caster,Spell,Reason);
+    if (!PrivateDetails || Source == ECastFailurePacket::Private)
+        RecordCastFailure(Caster,Spell,Reason,Args);
     const auto* Active=Casts.Find(Caster);
     const bool DifferentCast=Active && (Active->Spell!=Spell || Active->Counter!=Counter);
     if(Active && !DifferentCast) Casts.Remove(Caster);
@@ -336,12 +359,12 @@ void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Count
     OnCastState.ExecuteIfBound(Caster,Spell,Reason==40?7:2,Counter);
     if(!DifferentCast && !DifferentQueue) OnSpellFailure.Broadcast(Caster,Spell,Reason);
 }
-void FWowPacketHandler::RecordCastFailure(uint64 Caster,uint32 Spell,uint8 Reason)
+void FWowPacketHandler::RecordCastFailure(uint64 Caster,uint32 Spell,uint8 Reason,const FWowCastFailureArgs& Args)
 {
     static const TCHAR* Keys[]={
 #include "WowSpellFailureKeys.inl"
     };
-    if(Reason && Reason!=27) {FWowCombatEntry E; E.Source=Caster; E.Spell=Spell; E.Event=TEXT("SPELL_CAST_FAILED"); E.Values={V::L(Reason<UE_ARRAY_COUNT(Keys)?Keys[Reason]:TEXT("SPELL_FAILED_ERROR"))}; RecordSpellCombat(MoveTemp(E));}
+    if(Reason && Reason!=27) {FWowCombatEntry E; E.CastFailureArgs=Args; E.Source=Caster; E.Spell=Spell; E.Event=TEXT("SPELL_CAST_FAILED"); E.Values={V::L(Reason<UE_ARRAY_COUNT(Keys)?Keys[Reason]:TEXT("SPELL_FAILED_ERROR"))}; RecordSpellCombat(MoveTemp(E));}
 }
 void FWowPacketHandler::HandleAttackerStateUpdate(FPacketReader& R)
 {
@@ -424,8 +447,14 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
     else if(Opcode==WowOpcode::SMSG_CAST_FAILED)
     {
         if(!R.CanRead(6)) return; const uint8 Counter=R.ReadU8(); const uint32 Spell=R.ReadU32(); const uint8 Reason=R.ReadU8();
-        // Selected failures include additional numeric parameters for the error UI.
-        HandleCastFailure(EntityManager.LocalPlayerGuid,Spell,Counter,Reason,ECastFailurePacket::Private); return;
+        const FIntPoint Range = CastFailureWordRange(Reason);
+        if ((R.Remaining() % 4) || R.Remaining() < 4 * Range.X || R.Remaining() > 4 * Range.Y) return;
+        FWowCastFailureArgs Args;
+        Args.Count = R.Remaining() / 4;
+        if (Args.Count > 0) Args.First = R.ReadU32();
+        if (Args.Count > 1) Args.Second = R.ReadU32();
+        HandleCastFailure(EntityManager.LocalPlayerGuid,Spell,Counter,Reason,ECastFailurePacket::Private,Args);
+        return;
     }
     else if(Opcode==0x024E) // periodic aura log; every effect is validated before publishing any
     {

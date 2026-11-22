@@ -45,6 +45,15 @@ bool FHudTooltipReuse::RunTest(const FString&)
     TestTrue(TEXT("The real weapon-oil description uses the player's level gate"),
         Spells.Description(37360,67).Contains(TEXT("Cannot be used on items")) &&
         !Spells.Description(37360,68).Contains(TEXT("Cannot be used on items")) && !Spells.Description(37360,68).Contains(TEXT("$")));
+    KnownSpells.Reset();
+    const FString BaseFrostbolt = Spells.Description(116, 4, false, Stats);
+    TestTrue(TEXT("Original rank-one Frostbolt resolves nested talent clauses and formulas"),
+        BaseFrostbolt.Contains(TEXT("18 to 20 Frost damage")) && !BaseFrostbolt.Contains(TEXT("$")));
+    KnownSpells.Add(31678); // Arctic Winds rank five.
+    KnownSpells.Add(12953); // Piercing Ice rank three.
+    const FString TalentedFrostbolt = Spells.Description(116, 4, false, Stats);
+    TestTrue(TEXT("Nested formulas preserve fractional talent multipliers until the final damage"),
+        TalentedFrostbolt.Contains(TEXT("20 to 22 Frost damage")) && !TalentedFrostbolt.Contains(TEXT("$")));
 
     FWowLuaVM Lua;
     FWowFrameManager Frames;
@@ -62,8 +71,18 @@ bool FHudTooltipReuse::RunTest(const FString&)
     auto& Entities=*Context.EntityManager;
     Entities.LocalPlayerGuid=1;
     auto& Player=Entities.PromoteToTyped(1,WowTypeMask::PLAYER|WowTypeMask::UNIT);
-    Player.SetField(UnitField::LEVEL,20);
+    Player.SetField(UnitField::LEVEL,4);
     Player.SetField(UnitField::HEALTH,200);
+    auto& Packets = Connection->PacketHandler;
+    Packets.Trainer.Guid = 42;
+    Packets.Trainer.Offers.AddDefaulted_GetRef().Spell = 116;
+    ++Packets.TrainerRevision;
+    TestTrue(TEXT("The stock trainer detail API uses the shared resolved spell description"), Lua.ExecuteString(TEXT(R"LUA(
+        local text=GetTrainerServiceDescription(assert(GetTrainerSelectionIndex()))
+        assert(text:find('18 to 20 Frost damage',1,true) and not text:find('$',1,true))
+    )LUA")));
+    Packets.CloseTrainer();
+    Player.SetField(UnitField::LEVEL,20);
     auto& Aura=Player.Auras[0];
     Aura.bActive=true; Aura.SpellId=21084; Aura.Level=20; Aura.CasterGuid=1;
     Aura.Flags=0x39; Aura.DurationMs=Aura.RemainingMs=1800000; Aura.UpdatedAt=FPlatformTime::Seconds();

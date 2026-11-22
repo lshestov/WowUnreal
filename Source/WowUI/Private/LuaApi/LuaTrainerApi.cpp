@@ -2,6 +2,7 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
+#include "WowFrameManager.h"
 #include "WowUiText.h"
 
 #if __has_include("lua.h")
@@ -509,6 +510,7 @@ void WowLuaApi::RegisterTrainerApi(lua_State* L)
     });
     lua_register(L, "GetTrainerServiceDescription", [](lua_State* S)
     {
+        const auto* Context = GetContext(S);
         const auto* Offer = OfferArgument(S);
         const auto* H = Packets(S);
         const auto* P = H ? H->EntityManager.GetLocalPlayer() : nullptr;
@@ -518,9 +520,13 @@ void WowLuaApi::RegisterTrainerApi(lua_State* L)
         if (Entry)
         {
             const int32 Level = P ? P->GetLevel() : 1;
-            Text = Spells.Description(Entry->ID, Level);
+            const auto Describe = [&](uint32 Id)
+            {
+                return Context && Context->FrameManager ? Context->FrameManager->DescribeSpell(Id, Level) : Spells.Description(Id, Level);
+            };
+            Text = Describe(Entry->ID);
             const auto* Taught = TaughtSpell(Entry);
-            if (Text.IsEmpty() && Taught != Entry) Text = Spells.Description(Taught->ID, Level);
+            if (Text.IsEmpty() && Taught != Entry) Text = Describe(Taught->ID);
             if (Text.IsEmpty())
                 if (const auto* Item = QueryItemTemplate(GetContext(S), CreatedItem(Entry))) Text = Item->Description;
         }

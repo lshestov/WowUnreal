@@ -1,0 +1,40 @@
+{
+  "description": "Decline then accept a real Resurrection cast by an owned second character through the stock popup.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 7,
+  "qaPeer": true,
+  "peerClass": 5,
+  "peerLevel": 20,
+  "peerSpells": [2006],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"twoPlayerResurrectionRequests","direction":"rx","opcode":"015B","minBytes":18,"minCount":2,"maxCount":2},
+    {"name":"nineByteDeclineAndAccept","direction":"tx","opcode":"015C","minBytes":9,"maxBytes":9,"minCount":2,"maxCount":2}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"peer_start","timeout":65},
+    {"op":"peer_wait_for_primary","timeout":10},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); TargetUnit('player'); QAResPopup=function() return StaticPopup_FindVisible('RESURRECT_NO_SICKNESS') or StaticPopup_FindVisible('RESURRECT_NO_TIMER') or StaticPopup_FindVisible('RESURRECT') end; QAResFindButton=function(index) local p=QAResPopup(); if not p then return false end; local b=p['button'..index]; if not b or not b:IsVisible() or b:IsEnabled()~=1 then return false end; QAResButton=b:GetName(); return QAResButton~=nil end"},
+    {"op":"lua_wait","condition":"UnitName('target')==UnitName('player')","timeout":6},
+    {"op":"lua","code":"SendChatMessage('.die','SAY')"},
+    {"op":"lua_wait","condition":"UnitIsDead('player') and not UnitIsGhost('player') and StaticPopup_Visible('DEATH')","timeout":12},
+    {"op":"peer_command","action":"cast_owned","slot":0,"value":2006,"timeout":10},
+    {"op":"lua_wait","condition":"QAResFindButton(2) and UnitIsDead('player')","timeout":25},
+    {"op":"capture","name":"01-peer-resurrection-request"},
+    {"op":"click_frame","nameFromGlobal":"QAResButton","timeout":10},
+    {"op":"lua_wait","condition":"UnitIsDead('player') and not QAResPopup() and StaticPopup_Visible('DEATH')","timeout":10},
+    {"op":"peer_command","action":"cast_owned","slot":0,"value":2006,"timeout":10},
+    {"op":"lua_wait","condition":"QAResFindButton(1) and UnitIsDead('player')","timeout":25},
+    {"op":"click_frame","nameFromGlobal":"QAResButton","timeout":10},
+    {"op":"lua_wait","condition":"not UnitIsDeadOrGhost('player') and UnitHealth('player')>1 and not QAResPopup()","timeout":16},
+    {"op":"wait_floor","timeout":12},
+    {"op":"capture","name":"02-revived-by-peer"},
+    {"op":"peer_cleanup","timeout":75}
+  ]
+}

@@ -3,6 +3,7 @@
 void FWowPacketHandler::ResetMapState()
 {
     InstanceDifficulty = DynamicDifficulty = 0;
+    ResurrectionOffer = {};
     ServerAreaMapId=MAX_uint32; ServerZoneId=ServerAreaId=0;
     QuestPois.Reset(); QuestPoiRequests.Reset(); GossipPoi=FGossipPoi(); WorldStates.Reset();
     CorpseMarker=FDeathMarker(); ReleaseMarker=FDeathMarker(); CorpseKnown=CorpseRequested=false; CorpseDeadline=0;

@@ -30,6 +30,7 @@ struct FWowLfgUiView;
 struct FWowLfrUiView;
 struct FWowAchievementUiView;
 struct FWowTrainerUiView;
+struct FWowWhoUiView;
 struct FWowDeathUiView;
 struct FWowItemTemplate;
 struct FWowItemEntity;
@@ -61,6 +62,7 @@ struct FWowLuaContext
     TSharedPtr<FWowLfrUiView> LfrUi;
     TSharedPtr<FWowAchievementUiView> AchievementUi;
     TSharedPtr<FWowTrainerUiView> TrainerUi;
+    TSharedPtr<FWowWhoUiView> WhoUi;
     TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
     uint64 TutorialsShown = 0;
@@ -151,6 +153,8 @@ namespace WowLuaApi
     void RegisterGuildApi(lua_State* L);
     void RegisterSocialApi(lua_State* L);
     void UpdateSocialState(lua_State* L);
+    void RegisterWhoApi(lua_State* L);
+    void UpdateWhoState(lua_State* L);
     void UpdateGuildState(lua_State* L);
     void RegisterInspectApi(lua_State* L);
     void UpdateInspectState(lua_State* L);

@@ -6,7 +6,7 @@
       "sizes": [
         16
       ],
-      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/ChatHandler.cpp:713",
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/ChatHandler.cpp:714",
       "layout": "Two uint32 emote fields followed by the full uint64 target GUID."
     },
     {
@@ -243,7 +243,7 @@
       "sizes": [
         0
       ],
-      "reference": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:948",
+      "reference": "src/WowUnreal/Source/WowNetwork/Private/WowConnectionManager.cpp:1003",
       "layout": "Empty keep-alive. AzerothCore registers the opcode as 0x407 in Opcodes.cpp:1162."
     },
     {
@@ -521,6 +521,123 @@
       ],
       "reference": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1045",
       "layout": "u32 clock, u8 mode, u32 account cache mask, up to eight u32 timestamps."
+    },
+    {
+      "name": "SMSG_LEVELUP_INFO",
+      "direction": "rx",
+      "sizes": [
+        56
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:34",
+      "layout": "u32 level, health, seven power and five stat deltas."
+    },
+    {
+      "name": "CMSG_RESURRECT_RESPONSE",
+      "direction": "tx",
+      "sizes": [
+        9
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:668",
+      "layout": "Full offerer GUID and u8 selected answer."
+    },
+    {
+      "name": "SMSG_TRAINER_BUY_SUCCEEDED",
+      "direction": "rx",
+      "sizes": [
+        12
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/NPCPackets.cpp:63",
+      "layout": "Full trainer GUID and i32 purchased spell."
+    },
+    {
+      "name": "SMSG_TRAINER_BUY_FAILED",
+      "direction": "rx",
+      "sizes": [
+        16
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/NPCPackets.cpp:54",
+      "layout": "Full trainer GUID, i32 spell and i32 failure reason."
+    },
+    {
+      "name": "CMSG_TRAINER_BUY_SPELL",
+      "direction": "tx",
+      "sizes": [
+        12
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/NPCPackets.cpp:48",
+      "layout": "Full trainer GUID and i32 spell."
+    },
+    {
+      "name": "CMSG_TRAINER_LIST",
+      "direction": "tx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/NPCPackets.cpp:20",
+      "layout": "Full trainer GUID."
+    },
+    {
+      "name": "SMSG_SHOWTAXINODES",
+      "direction": "rx",
+      "sizes": [
+        72
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/TaxiHandler.cpp:98",
+      "layout": "u32 selector, full flight master GUID, u32 node and fourteen u32 mask words."
+    },
+    {
+      "name": "CMSG_PET_ACTION",
+      "direction": "tx",
+      "sizes": [
+        20
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/PetHandler.cpp:57",
+      "layout": "Full pet GUID, u32 action and full target GUID."
+    },
+    {
+      "name": "CMSG_PET_SPELL_AUTOCAST",
+      "direction": "tx",
+      "sizes": [
+        13
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/PetPackets.cpp:35",
+      "layout": "Full pet GUID, u32 spell and u8 enable."
+    },
+    {
+      "name": "SMSG_ITEM_PUSH_RESULT",
+      "direction": "rx",
+      "sizes": [
+        45
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Player/PlayerStorage.cpp:4861",
+      "layout": "Full player GUID, three u32 delivery indicators, u8 bag and six u32 fields."
+    },
+    {
+      "name": "SMSG_LOOT_ROLL",
+      "direction": "rx",
+      "sizes": [
+        35
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Groups/Group.cpp:1048",
+      "layout": "Loot and voter state with two GUIDs, four u32 fields and three u8 flags."
+    },
+    {
+      "name": "SMSG_LOOT_ROLL_WON",
+      "direction": "rx",
+      "sizes": [
+        34
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Groups/Group.cpp:1072",
+      "layout": "Loot fields, winner GUID and two u8 roll fields."
+    },
+    {
+      "name": "SMSG_LOOT_ALL_PASSED",
+      "direction": "rx",
+      "sizes": [
+        24
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Groups/Group.cpp:1095",
+      "layout": "Roll GUID and four u32 fields."
     }
   ]
 }

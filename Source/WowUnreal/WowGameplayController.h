@@ -242,6 +242,7 @@ private:
     void OnLocalFlightPermissionChanged(bool bCanFly, FWowMovementInfo& Report);
     void OnLocalRootChanged(bool bRooted, FWowMovementInfo& Report);
     void OnLocalCollisionHeightChanged(float Height, FWowMovementInfo& Report);
+    void OnLocalSurfaceEffectsChanged(uint32 Flags, FWowMovementInfo& Report);
     bool CaptureMovementOrderPose(const AWowPlayerCharacter& LocalCharacter, FWowMovementInfo& Report) const;
     void UpdateLocalSplineMovement(float DeltaTime);
     void ApplyLocalSplinePose(AWowPlayerCharacter& LocalCharacter, const FWowMovementInfo& Movement);

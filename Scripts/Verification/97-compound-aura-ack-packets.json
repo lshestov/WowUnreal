@@ -1,0 +1,35 @@
+{
+  "description": "Reconnect with three retained movement auras and require an ACK for each child order in the compound frame.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 9,
+  "qaVerifyRelogMovementOrders": "compound-aura-acks",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"appliedWaterWalking","direction":"rx","opcode":"00DE","minBytes":5},
+    {"name":"appliedSlowFall","direction":"rx","opcode":"00F2","minBytes":5},
+    {"name":"appliedHover","direction":"rx","opcode":"00F4","minBytes":5}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"compoundMovementAtLogin","direction":"rx","opcode":"051E","minBytes":25},
+    {"name":"waterWalkingAckAfterLogin","direction":"tx","opcode":"02D0","minBytes":39},
+    {"name":"slowFallAckAfterLogin","direction":"tx","opcode":"02CF","minBytes":39},
+    {"name":"hoverAckAfterLogin","direction":"tx","opcode":"00F6","minBytes":39}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.aura 546','SAY'); SendChatMessage('.aura 130','SAY'); SendChatMessage('.aura 11010','SAY')"},
+    {"op":"lua_wait","condition":"UnitBuff('player',(GetSpellInfo(546))) and UnitBuff('player',(GetSpellInfo(130))) and UnitBuff('player',(GetSpellInfo(11010)))","timeout":12},
+    {"op":"capture","name":"01-three-movement-auras"}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"lua_wait","condition":"UnitBuff('player',(GetSpellInfo(546))) and UnitBuff('player',(GetSpellInfo(130))) and UnitBuff('player',(GetSpellInfo(11010)))","timeout":12},
+    {"op":"wait","seconds":1.0},
+    {"op":"capture","name":"02-all-three-auras-after-login"}
+  ]
+}

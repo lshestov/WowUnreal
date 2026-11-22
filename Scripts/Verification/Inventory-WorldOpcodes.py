@@ -481,6 +481,7 @@ def review_forwarding(inventory, source, filename, sender, expression, offset, t
         ("WowMovementPackets.cpp", "SendPacket", "uint32(Opcode)"),
         ("WowMovementPackets.cpp", "OnSendPacket.Execute", "Opcode"),
         ("WowMovementPackets.cpp", "OnSendPacket.Execute", "Order->Ack"),
+        ("WowMovementPackets.cpp", "SendMovementOrderAck", "Effect->Ack"),
         ("WowPacketHandler.cpp", "OnSendPacket.Execute", "Opcode"),
         ("WowChannels.cpp", "SendPacket", "Opcode"),
         ("LuaChannelApi.cpp", "ChannelCommand", "Opcode"),
@@ -524,16 +525,28 @@ def scan_tables(inventory, sources, world_socket):
     order_handler = r"\bFWowPacketHandler::HandleMovementOrder\s*\([^)]*\)"
     if re.search(order_handler, movement.code):
         start, end = body(movement, order_handler)
-        speed_orders = re.compile(r"\bFSplineSpeedOrder\s+SplineOrders\[\]\s*=\s*\{(.*?)\}\s*;", re.S)
-        table = speed_orders.search(movement.code, start, end)
-        if not table:
+        speed_orders = re.compile(r"\bFSplineSpeedOrder\s+(?:SplineOrders|ObserverOrders)\[\]\s*=\s*\{(.*?)\}\s*;", re.S)
+        tables = list(speed_orders.finditer(movement.code, start, end))
+        if not tables:
             raise ValueError("could not find the movement order speed table")
-        for match in re.compile(rf"\{{\s*({OPCODE})\s*,\s*&FWowMovementInfo::\w+\s*\}}").finditer(
-            movement.code, table.start(1), table.end(1)
-        ):
-            inventory.incoming(movement, match.start(1), match[1], "inline_dispatch", "HandleMovementOrder")
+        entries = re.compile(rf"\{{\s*({OPCODE})\s*,\s*&FWowMovementInfo::\w+\s*\}}")
+        for table in tables:
+            for match in entries.finditer(movement.code, table.start(1), table.end(1)):
+                inventory.incoming(movement, match.start(1), match[1], "inline_dispatch", "HandleMovementOrder")
         for offset, expression in compare_uses(movement, start, end):
             inventory.incoming(movement, offset, expression, "inline_dispatch", "HandleMovementOrder")
+    effect_handler = r"\bFWowPacketHandler::HandleMovementEffect\s*\([^)]*\)"
+    if re.search(effect_handler, movement.code):
+        start, end = body(movement, effect_handler)
+        effects = re.compile(r"\bFMovementEffect\s+Effects\[\]\s*=\s*\{(.*?)\}\s*;", re.S)
+        table = effects.search(movement.code, start, end)
+        if not table:
+            raise ValueError("could not find the movement effect table")
+        fields = re.compile(r"\{\s*" + r"\s*,\s*".join([rf"({OPCODE})"] * 6) + r"\s*,\s*\w+\s*\}")
+        for match in fields.finditer(movement.code, table.start(1), table.end(1)):
+            for index in (1, 2, 4, 5, 6):
+                inventory.incoming(movement, match.start(index), match[index], "inline_dispatch", "HandleMovementEffect")
+            inventory.out(movement, match.start(3), match[3], "ack_table", "HandleMovementEffect")
 
 
 def set_states(inventory):

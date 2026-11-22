@@ -1877,7 +1877,7 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
 
 	// Player progression
 	case 0x01D0: return TEXT("COMBAT_XP_GAIN");                  // SMSG_LOG_XPGAIN
-	case 0x01D4: return TEXT("PLAYER_LEVEL_UP");                 // SMSG_LEVELUP_INFO
+	case 0x01D4: return FString(); // The level-up delegate supplies all nine FrameXML arguments.
 	case 0x01F8: return FString(); // The exploration delegate supplies the area and XP.
 
 	// Weather/Environment

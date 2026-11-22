@@ -1,0 +1,41 @@
+{
+  "description": "Query the owned peer by name and check the nine ordinary Lua arguments of level-up notification.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 7,
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 14,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"whoRequest","direction":"tx","opcode":"0062","minBytes":22},
+    {"name":"populatedWhoResponse","direction":"rx","opcode":"0063","minBytes":24},
+    {"name":"completeLevelUpReceipt","direction":"rx","opcode":"01D4","minBytes":56,"maxBytes":56,"minCount":1,"maxCount":1},
+    {"name":"localRunSpeedOrders","direction":"rx","opcode":"00E2","minBytes":9,"minCount":2},
+    {"name":"localRunSpeedAcknowledgements","direction":"tx","opcode":"00E3","minBytes":39,"minCount":2},
+    {"name":"runSpeedRelayedToObserver","direction":"rx","opcode":"00CD","minBytes":35,"minCount":2}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"peer_start","timeout":65},
+    {"op":"peer_wait_for_primary","timeout":10},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); QAWhoEvents=0; QABeforeLevel=UnitLevel('player'); local f=CreateFrame('Frame'); f:RegisterEvent('WHO_LIST_UPDATE'); f:RegisterEvent('PLAYER_LEVEL_UP'); f:SetScript('OnEvent',function(_,event,...) if event=='WHO_LIST_UPDATE' then QAWhoEvents=QAWhoEvents+1 else QALevelArgs={...}; QALevelArgCount=select('#',...) end end); SetWhoToUI(1); SendWho('n-\"'..QAUiPeerName..'\"')"},
+    {"op":"lua_wait","condition":"QAWhoEvents>=1 and GetNumWhoResults()==1","timeout":16},
+    {"op":"lua","code":"local name,guild,level,race,class,zone,classFile=GetWhoInfo(1); assert(select('#',GetWhoInfo(1))==7 and name==QAUiPeerName and guild=='' and level==14 and race=='Human' and class=='Warrior' and zone=='Elwynn Forest' and classFile=='WARRIOR'); TargetUnit('player')"},
+    {"op":"lua_wait","condition":"UnitName('target')==UnitName('player')","timeout":6},
+    {"op":"lua","code":"SendChatMessage('.levelup 1','SAY')"},
+    {"op":"lua_wait","condition":"UnitLevel('player')==QABeforeLevel+1 and QALevelArgCount==9","timeout":16},
+    {"op":"lua","code":"assert(QALevelArgs[1]==UnitLevel('player')); for i=1,9 do assert(type(QALevelArgs[i])=='number') end"},
+    {"op":"capture","name":"01-owned-peer-and-level-up"},
+    {"op":"peer_wait_for_primary_run_speed","yardsPerSecond":7,"label":"observerInitialRunSpeed","timeout":6},
+    {"op":"lua","code":"SendChatMessage('.aura 2983','SAY')"},
+    {"op":"peer_wait_for_primary_run_speed","yardsPerSecond":10.5,"label":"observerBuffedRunSpeed","timeout":12},
+    {"op":"lua","code":"SendChatMessage('.unaura 2983','SAY')"},
+    {"op":"peer_wait_for_primary_run_speed","yardsPerSecond":7,"label":"observerRestoredRunSpeed","timeout":12},
+    {"op":"peer_cleanup","timeout":75}
+  ]
+}

@@ -28,6 +28,37 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
         TArray<uint8> Bytes; const bool Valid=Mpq.ReadFile(FString(TEXT("DBFilesClient\\"))+File,Bytes) && Parser.Parse(Bytes) && Parser.GetFieldCount()>=Fields;
         if(!Valid) { UE_LOG(LogTemp,Warning,TEXT("Missing item UI DBC: %s"),File); Complete=false; } return Valid;
     };
+    const auto Localized = [&](uint32 Row, uint32 First)
+    {
+        for (uint32 Column = First; Column < First + 16; ++Column)
+        {
+            FString Name = Parser.GetString(Row, Column);
+            if (!Name.IsEmpty()) return Name;
+        }
+        return FString();
+    };
+    const auto ReadNames = [&](const TCHAR* Path, TMap<uint32,FString>& Names)
+    {
+        if (!Read(Path,18)) return;
+        Names.Reset();
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+            Names.Add(Parser.GetUInt(Row,0), Localized(Row,1));
+    };
+    ReadNames(TEXT("SpellFocusObject.dbc"), SpellFocusNames);
+    ReadNames(TEXT("SpellMechanic.dbc"), MechanicNames);
+    ReadNames(TEXT("TotemCategory.dbc"), TotemCategoryNames);
+    if (Read(TEXT("ItemSubClassMask.dbc"),19))
+    {
+        SubclassMaskNames.Reset();
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+            SubclassMaskNames.Add((uint64(Parser.GetUInt(Row,0))<<32)|Parser.GetUInt(Row,1), Localized(Row,2));
+    }
+    if (Read(TEXT("ItemLimitCategory.dbc"),20))
+    {
+        ItemLimits.Reset();
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+            ItemLimits.Add(Parser.GetUInt(Row,0), FItemLimit{Localized(Row,1), Parser.GetUInt(Row,18)});
+    }
     if(Read(TEXT("ItemExtendedCost.dbc"),16))
     {
         ExtendedCosts.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I)

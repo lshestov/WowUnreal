@@ -256,7 +256,7 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
         HandleLocalFlightPermission(Opcode == WowOpcode::SMSG_MOVE_SET_CAN_FLY, Data);
         return;
     }
-    if (HandleMovementOrder(Opcode, Data) || HandleForcedSpeed(Opcode, Data)) return;
+    if (HandleMovementEffect(Opcode, Data) || HandleMovementOrder(Opcode, Data) || HandleForcedSpeed(Opcode, Data)) return;
 
     bool bHandledInline = true;
     if(Opcode==0x0329 || Opcode==0x04EB)
@@ -1758,25 +1758,26 @@ void FWowPacketHandler::HandleWho(FPacketReader& R)
 {
     if (!R.CanRead(8)) return;
 
-    uint32 DisplayCount = R.ReadU32();
-    uint32 MatchCount = R.ReadU32();
-
-    UE_LOG(LogWowPacket, Log, TEXT("WHO: displaying %d of %d matches"), DisplayCount, MatchCount);
-
-    for (uint32 i = 0; i < DisplayCount; ++i)
+    const uint32 Count=R.ReadU32(), Total=R.ReadU32();
+    if (Count>Total || Count>uint32(R.Remaining()/19)) return;
+    TArray<FWhoRow> Rows;
+    Rows.Reserve(FMath::Min(Count,50u));
+    for (uint32 Index=0; Index<Count; ++Index)
     {
-        FString Name = R.ReadCString();
-        FString PlayerGuild = R.ReadCString();
-
-        if (!R.CanRead(16)) break; // level + class + race + zone
-        uint32 Level = R.ReadU32();
-        uint32 ClassId = R.ReadU32();
-        uint32 RaceId = R.ReadU32();
-        uint32 ZoneId = R.ReadU32();
-
-        UE_LOG(LogWowPacket, Verbose, TEXT("  %s <%s> level %d class=%d race=%d zone=%d"),
-               *Name, *PlayerGuild, Level, ClassId, RaceId, ZoneId);
+        FWhoRow Row;
+        if (!R.CanRead(2)) return;
+        Row.Name=R.ReadCString();
+        if (Row.Name.IsEmpty() || !R.CanRead(1)) return;
+        Row.Guild=R.ReadCString();
+        if (!R.CanRead(17)) return;
+        Row.Level=R.ReadU32(); Row.Class=R.ReadU32(); Row.Race=R.ReadU32();
+        Row.Gender=R.ReadU8(); Row.Zone=R.ReadU32();
+        if (Rows.Num()<50) Rows.Add(MoveTemp(Row));
     }
+    if (R.Remaining()) return;
+    WhoResults=MoveTemp(Rows);
+    WhoTotal=Total;
+    ++WhoRevision;
 }
 
 // ── SMSG_QUESTGIVER_STATUS ───────────────────────────────────────────────
@@ -2042,20 +2043,53 @@ void FWowPacketHandler::HandleResurrectRequest(FPacketReader& R)
     if (!R.CanRead(15)) return;
     const uint64 ResurrectorGuid = R.ReadU64();
     const uint32 NameLength = R.ReadU32();
-    if (!NameLength || NameLength > 1024 || !R.CanRead(NameLength + 2)) return;
+    if (!ResurrectorGuid || !NameLength || NameLength > 1024 || !R.CanRead(NameLength + 2)) return;
     const int32 BeforeName = R.Remaining();
     const FString ResurrectorName = R.ReadCString();
     if (BeforeName - R.Remaining() != NameLength) return;
-    R.ReadU8();
     const uint8 Sickness = R.ReadU8();
-    if (Sickness > 1 || (R.Remaining() != 0 && R.Remaining() != 4)) return;
+    const uint8 UseTimer = R.ReadU8();
+    if (Sickness > 1 || UseTimer > 1 || (R.Remaining() != 0 && R.Remaining() != 4)) return;
+    const auto* Player = EntityManager.GetLocalPlayer();
+    if (!Player || (!Player->IsDead() && !(Player->GetPlayerFlags() & 0x10))) return;
     if (R.Remaining() == 4)
         CorpseReclaimReadyAt = FPlatformTime::Seconds() + R.ReadU32() / 1000.0;
 
     UE_LOG(LogWowPacket, Log, TEXT("RESURRECT_REQUEST: resurrector=%llu name=%s"),
         ResurrectorGuid, *ResurrectorName);
 
-    OnResurrectRequest.Broadcast(ResurrectorName);
+    ResurrectionOffer = {ResurrectorGuid,ResurrectorName,Sickness!=0,UseTimer!=0,false};
+    if (ResurrectionOffer.Name.IsEmpty())
+        ResurrectionOffer.Name = PlayerNameCache.FindRef(ResurrectorGuid);
+    if (!ResurrectionOffer.Name.IsEmpty())
+        AnnounceResurrectionOffer();
+    else
+    {
+        TArray<uint8> Query;
+        Query.Append(reinterpret_cast<const uint8*>(&ResurrectorGuid),sizeof(ResurrectorGuid));
+        OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_NAME_QUERY,Query);
+    }
+}
+
+void FWowPacketHandler::AnnounceResurrectionOffer()
+{
+    if (!ResurrectionOffer.Guid || ResurrectionOffer.Name.IsEmpty() || ResurrectionOffer.Announced) return;
+    const auto* Player = EntityManager.GetLocalPlayer();
+    if (!Player || (!Player->IsDead() && !(Player->GetPlayerFlags() & 0x10))) { ResurrectionOffer = {}; return; }
+    ResurrectionOffer.Announced = true;
+    OnResurrectRequest.Broadcast(ResurrectionOffer.Name);
+}
+
+void FWowPacketHandler::RespondToResurrection(bool Accept)
+{
+    const auto* Player = EntityManager.GetLocalPlayer();
+    if (!ResurrectionOffer.Announced || !OnSendPacket.IsBound() || !Player) return;
+    if (!Player->IsDead() && !(Player->GetPlayerFlags() & 0x10)) { ResurrectionOffer = {}; return; }
+    TArray<uint8> Data;
+    Data.Append(reinterpret_cast<const uint8*>(&ResurrectionOffer.Guid),sizeof(ResurrectionOffer.Guid));
+    Data.Add(Accept ? 1 : 0);
+    ResurrectionOffer = {};
+    OnSendPacket.Execute(WowOpcode::CMSG_RESURRECT_RESPONSE,Data);
 }
 
 // ── Teleport Handling ────────────────────────────────────────────────────────
@@ -2141,19 +2175,33 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
 
 void FWowPacketHandler::HandleNameQueryResponse(FPacketReader& R)
 {
+    if (!R.CanRead(1) || !R.CanRead(2 + FMath::CountBits(R.Data[R.Pos]))) return;
     uint64 Guid = R.ReadPackedGuid();
+    if (!Guid) return;
     uint8 Found = R.ReadU8();
 
     if (Found==0 && R.CanRead(1))
     {
-        FString Name = R.ReadCString();
-        FString RealmName = R.ReadCString();
+        const auto ReadText = [&R](FString& Value)
+        {
+            if (!R.CanRead(1)) return false;
+            Value=R.ReadCString();
+            return R.Data[R.Pos-1]==0;
+        };
+        FString Name, RealmName;
+        if (!ReadText(Name) || Name.IsEmpty() || !ReadText(RealmName) || !R.CanRead(4)) return;
         uint8 Race = R.ReadU8();
         uint8 Gender = R.ReadU8();
         uint8 Class = R.ReadU8();
-
+        const uint8 HasDeclensions = R.ReadU8();
+        if (HasDeclensions>1) return;
+        TArray<FString> DeclinedNames;
+        if (HasDeclensions)
+            for (int32 Case=0; Case<5; ++Case)
+                if (!ReadText(DeclinedNames.AddDefaulted_GetRef())) return;
+        if (R.Remaining()) return;
         PlayerNameCache.Add(Guid, Name);
-        PlayerIdentities.Add(Guid,{Race,Gender,Class,RealmName});
+        PlayerIdentities.Add(Guid,{Race,Gender,Class,RealmName,MoveTemp(DeclinedNames)});
         if(auto* State=RemoteGroupMembers.Find(Guid))
         {
             State->Player.SetField(UnitField::BYTES_0,(State->Player.GetField(UnitField::BYTES_0)&0xff000000u)|uint32(Race)|(uint32(Class)<<8)|(uint32(Gender)<<16));
@@ -2165,6 +2213,11 @@ void FWowPacketHandler::HandleNameQueryResponse(FPacketReader& R)
             Guid, *Name, *RealmName);
 
         UpdateContactName(Guid, Name);
+        if (ResurrectionOffer.Guid==Guid && !ResurrectionOffer.Announced)
+        {
+            ResurrectionOffer.Name = Name;
+            AnnounceResurrectionOffer();
+        }
         OnPlayerNameReceived.Broadcast(Guid, Name);
     }
     else
@@ -2351,27 +2404,17 @@ void FWowPacketHandler::HandleTextEmote(FPacketReader& R)
 void FWowPacketHandler::HandleLevelUpInfo(FPacketReader& R)
 {
     // SMSG_LEVELUP_INFO
-    // uint32 Level, uint32 HealthGained, uint32 ManaGained, then 5x uint32 stat gains (STR/AGI/STA/INT/SPI)
+    // Build 12340 sends all seven power gains, including powers this class doesn't use.
 
-    if (!R.CanRead(28)) // 7 * 4 bytes
-    {
-        UE_LOG(LogWowPacket, Warning, TEXT("LEVELUP_INFO: packet too short"));
-        return;
-    }
-
-    uint32 Level = R.ReadU32();
-    uint32 HealthGained = R.ReadU32();
-    uint32 ManaGained = R.ReadU32();
-    uint32 StrGained = R.ReadU32();
-    uint32 AgiGained = R.ReadU32();
-    uint32 StaGained = R.ReadU32();
-    uint32 IntGained = R.ReadU32();
-    uint32 SpiGained = R.ReadU32();
-
-    UE_LOG(LogWowPacket, Log, TEXT("LEVELUP_INFO: Level %u, HP+%u, MP+%u, STR+%u, AGI+%u, STA+%u, INT+%u, SPI+%u"),
-           Level, HealthGained, ManaGained, StrGained, AgiGained, StaGained, IntGained, SpiGained);
-
-    OnLevelUp.Broadcast(Level);
+    if (R.Remaining()!=14*sizeof(uint32)) return;
+    FLevelUp Result;
+    Result.Level=R.ReadU32();
+    Result.Health=R.ReadU32();
+    for (auto& Power : Result.Power) Power=R.ReadU32();
+    for (auto& Stat : Result.Stats) Stat=R.ReadU32();
+    if (!Result.Level) return;
+    LastLevelUp=Result;
+    OnLevelUp.Broadcast(Result.Level);
 }
 
 void FWowPacketHandler::HandleLogXPGain(FPacketReader& R)
