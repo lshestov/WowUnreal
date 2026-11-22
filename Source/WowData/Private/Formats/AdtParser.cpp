@@ -27,6 +27,7 @@ namespace
     const uint32 MAGIC_MCAL = MakeFourCC('L','A','C','M');
     const uint32 MAGIC_MCSH = MakeFourCC('H','S','C','M');
     const uint32 MAGIC_MCCV = MakeFourCC('V','C','C','M');
+    const uint32 MAGIC_MCLQ = MakeFourCC('Q','L','C','M');
 
     // MCNK header flags
     const uint32 MCNK_FLAG_HAS_MCSH = 0x01;
@@ -294,9 +295,86 @@ namespace
         }
     }
 
-    // ── Parse a single MCNK chunk ───────────────────────────────────────────
+    void ParseMCLQ(FBinaryReader& R, int32 McnkStart, int32 McnkEnd, uint32 Flags,
+                   uint32 Offset, uint32 Size, uint32 MapId, FMH2OChunkData& Water)
+    {
+        constexpr int32 HeaderSize = 8;
+        constexpr int32 GridSize = 8;
+        constexpr int32 VertexCount = (GridSize + 1) * (GridSize + 1);
+        constexpr int32 VertexBytes = 8;
+        constexpr int32 TileCount = GridSize * GridSize;
+        // SMLiquidChunk starts with min/max heights and ends with the flow count and two flow records.
+        constexpr int32 TileOffset = 2 * sizeof(float) + VertexCount * VertexBytes;
+        constexpr int32 LayerBytes = TileOffset + TileCount + 4 + 2 * 40;
+        constexpr uint32 FirstLiquidFlag = 0x4;
+        constexpr uint32 LiquidFlags = 0xf * FirstLiquidFlag;
+        const int64 SubchunkStart = int64(McnkStart) + Offset;
+        if (!(Flags & LiquidFlags) || Offset < HeaderSize + 128 || Size <= HeaderSize || SubchunkStart + Size > McnkEnd)
+            return;
 
-    void ParseMCNK(FBinaryReader& R, uint32 McnkSize, bool bBigAlpha, FAdtChunkData& Chunk)
+        R.Seek(static_cast<int32>(SubchunkStart));
+        if (R.ReadU32() != MAGIC_MCLQ)
+            return;
+
+        // The MCNK length includes the MCLQ header. The size in the MCLQ header itself is zero in stock ADTs.
+        R.Skip(sizeof(uint32));
+        const int32 LiquidEnd = static_cast<int32>(SubchunkStart + Size);
+        int32 LegacyLayerCount = 0;
+        for (uint16 Type = 1; Type <= 4; ++Type)
+        {
+            if (!(Flags & (FirstLiquidFlag << (Type - 1))))
+                continue;
+            if (LiquidEnd - R.Pos < LayerBytes)
+                break;
+
+            const int32 LayerStart = R.Pos;
+            FMH2OInstance Layer;
+            Layer.LiquidType = MapId == 530 && Type == 3 ? 15 : Type;
+            // The Wrath LiquidType/LiquidMaterial tables use height/depth for river and ocean,
+            // and height/texture coordinates for magma and slime (including Outland type 15).
+            Layer.VertexFormat = Type <= 2 ? 0 : 1;
+            const uint8* Tiles = R.Base + LayerStart + TileOffset;
+            for (int32 Cell = 0; Cell < TileCount; ++Cell)
+            {
+                const uint8 TileType = Tiles[Cell] & 0xf;
+                // CChunkLiquid::GetTileInfo ignores the fishable and deep flags when matching the type.
+                if (TileType != 0xf && ((TileType ^ (Layer.LiquidType - 1)) & 3) == 0)
+                    Layer.ExistsBitmap |= uint64(1) << Cell;
+            }
+
+            if (Layer.ExistsBitmap != 0)
+            {
+                Layer.MinHeight = R.ReadF32();
+                Layer.MaxHeight = R.ReadF32();
+                Layer.Heights.SetNumUninitialized(VertexCount);
+                const bool bHasDepths = Layer.VertexFormat == 0;
+                if (bHasDepths)
+                    Layer.Depths.SetNumUninitialized(VertexCount);
+                for (int32 Vertex = 0; Vertex < VertexCount; ++Vertex)
+                {
+                    if (bHasDepths)
+                    {
+                        Layer.Depths[Vertex] = R.ReadU8();
+                        R.Skip(3);
+                    }
+                    else
+                    {
+                        R.Skip(4);
+                    }
+                    const float Height = R.ReadF32();
+                    // Replace the stock ADT's unset heights before they reach the mesh bounds calculation.
+                    Layer.Heights[Vertex] = FMath::IsFinite(Height) && FMath::Abs(Height) < MAX_flt ? Height : Layer.MinHeight;
+                }
+
+                // CMapChunk::CreateLiquids creates legacy layers before the MH2O layers of the same chunk.
+                Water.Layers.Insert(MoveTemp(Layer), LegacyLayerCount++);
+            }
+            R.Seek(LayerStart + LayerBytes);
+        }
+    }
+
+    void ParseMCNK(FBinaryReader& R, uint32 McnkSize, bool bBigAlpha, uint32 MapId,
+                   FAdtChunkData& Chunk, FMH2OChunkData& Water)
     {
         // MCNK sub-chunk offsets are relative to the MCNK chunk START (including magic+size).
         // R.Pos is right after reading the MCNK magic+size (8 bytes).
@@ -429,6 +507,8 @@ namespace
             ParseMCCV(R, Chunk);
         }
 
+        ParseMCLQ(R, McnkDataStart, McnkDataEnd, Flags, OfsLiquid, SizeLiquid, MapId, Water);
+
         // Seek past this entire MCNK chunk
         R.Seek(McnkDataEnd);
     }
@@ -437,7 +517,7 @@ namespace
 
 // ── Public API ───────────────────────────────────────────────────────────────
 
-FAdtData FAdtParser::Parse(const TArray<uint8>& Data, bool bBigAlpha)
+FAdtData FAdtParser::Parse(const TArray<uint8>& Data, bool bBigAlpha, uint32 MapId)
 {
     FAdtData Result;
     Result.bBigAlpha = bBigAlpha;
@@ -804,7 +884,7 @@ FAdtData FAdtParser::Parse(const TArray<uint8>& Data, bool bBigAlpha)
                 continue;
             }
 
-            ParseMCNK(R, Size, bBigAlpha, Result.Chunks[i]);
+            ParseMCNK(R, Size, bBigAlpha, MapId, Result.Chunks[i], Result.WaterChunks[i]);
             ++McnksParsed;
         }
     }
@@ -823,7 +903,7 @@ FAdtData FAdtParser::Parse(const TArray<uint8>& Data, bool bBigAlpha)
 
             if (Magic == MAGIC_MCNK)
             {
-                ParseMCNK(R, Size, bBigAlpha, Result.Chunks[McnksParsed]);
+                ParseMCNK(R, Size, bBigAlpha, MapId, Result.Chunks[McnksParsed], Result.WaterChunks[McnksParsed]);
                 ++McnksParsed;
             }
             else

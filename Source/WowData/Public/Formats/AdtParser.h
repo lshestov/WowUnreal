@@ -5,5 +5,5 @@
 class WOWDATA_API FAdtParser
 {
 public:
-    static FAdtData Parse(const TArray<uint8>& Data, bool bBigAlpha = false);
+    static FAdtData Parse(const TArray<uint8>& Data, bool bBigAlpha = false, uint32 MapId = 0);
 };

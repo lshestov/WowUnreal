@@ -55,6 +55,16 @@ constexpr uint8 WdlTransition_East = 1 << 3;
 constexpr int32 WdlTransitionSamples = 16 * 8 + 1;
 constexpr float WdlTransitionDepthOffset = 15.0f;
 
+uint32 FindTerrainMapId(const FString& MapName)
+{
+    for (const FMapDbcEntry& Map : FDbcStore::Get().Maps().GetAll())
+    {
+        if (Map.InternalName.Equals(MapName, ESearchCase::IgnoreCase))
+            return Map.ID;
+    }
+    return 0;
+}
+
 int32 OuterVertexIndex(int32 X, int32 Y)
 {
     return Y * 17 + X;
@@ -788,7 +798,7 @@ void AWowWorldManager::LoadTile(int32 TX, int32 TY)
     }
 
     bool bBigAlpha = WdtData ? WdtData->bUseBigAlpha : false;
-    FAdtData AdtData = FAdtParser::Parse(AdtRaw, bBigAlpha);
+    FAdtData AdtData = FAdtParser::Parse(AdtRaw, bBigAlpha, FindTerrainMapId(MapName));
     if (!AdtData.bIsValid)
     {
         UE_LOG(LogWowWorld, Warning, TEXT("Failed to parse ADT: %s"), *AdtPath);
@@ -865,13 +875,14 @@ void AWowWorldManager::StartPendingTileLoads()
         if(Best<0) break;
         auto& P=PendingLoads[Best]; const int32 TX=P.TX,TY=P.TY; const bool Lod1=P.Lod1,Wdl=P.Wdl,BigAlpha=WdtData && WdtData->bUseBigAlpha;
         FMpqManager* Mpq=MpqManager.Get(); const FString Map=MapName;
-        P.Future=Async(EAsyncExecution::ThreadPool,[Mpq,Map,TX,TY,Lod1,Wdl,BigAlpha]()
+        const uint32 MapId = FindTerrainMapId(Map);
+        P.Future=Async(EAsyncExecution::ThreadPool,[Mpq,Map,MapId,TX,TY,Lod1,Wdl,BigAlpha]()
         {
             FWowStreamingProfile Profile(Wdl?TEXT("wdlTransitionWorker"):TEXT("tileReadWorker"));
             FWowPreparedTile Result; TArray<uint8> Raw;
             if(Mpq->ReadFile(FString::Printf(TEXT("World\\Maps\\%s\\%s_%d_%d.adt"),*Map,*Map,TX,TY),Raw))
             {
-                auto Data=MakeShared<FAdtData>(FAdtParser::Parse(Raw,BigAlpha));
+                auto Data=MakeShared<FAdtData>(FAdtParser::Parse(Raw,BigAlpha,MapId));
                 if(Data->bIsValid){if(!Wdl) Result.Geometry=MakeShared<FWowTerrainGeometry>(*Data,TX,TY,Lod1); Result.Data=MoveTemp(Data);}
             }
             return Result;

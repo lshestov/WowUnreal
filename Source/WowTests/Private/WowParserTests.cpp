@@ -3503,6 +3503,147 @@ bool FAdtParserBasic::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAdtLegacyLiquidSerpentLake, "WowUnreal.Parser.ADT.LegacyLiquid.SerpentLake",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FAdtLegacyLiquidSerpentLake::RunTest(const FString& Parameters)
+{
+    FMpqManager& Mpq = WowTestUtils::GetMpq();
+    if (!Mpq.IsInitialized())
+    {
+        AddWarning(TEXT("MPQ not available, skipping Serpent Lake ADT"));
+        return true;
+    }
+
+    TArray<uint8> Data;
+    if (!TestTrue(TEXT("Stock Serpent Lake ADT is available"),
+        Mpq.ReadFile(TEXT("World\\Maps\\Expansion01\\Expansion01_19_31.adt"), Data))) return false;
+
+    const FAdtData Tile = FAdtParser::Parse(Data, false, 530);
+    if (!TestTrue(TEXT("Serpent Lake ADT is valid"), Tile.bIsValid)) return false;
+    TestEqual(TEXT("Shore chunk area"), Tile.Chunks[8].AreaId, uint32(3653));
+    const auto& ShoreLayers = Tile.WaterChunks[8].Layers;
+    const auto& DeepLayers = Tile.WaterChunks[7].Layers;
+    if (!TestEqual(TEXT("Shore liquid layer count"), ShoreLayers.Num(), 1) ||
+        !TestEqual(TEXT("Deep liquid layer count"), DeepLayers.Num(), 1)) return false;
+
+    const auto& Shore = ShoreLayers[0];
+    const auto& Deep = DeepLayers[0];
+    const uint64 DryCell = uint64(1) << (6 * 8 + 5);
+    const uint64 ShallowCell = uint64(1) << (6 * 8 + 2);
+    const uint64 DeepCell = uint64(1) << (6 * 8 + 7);
+    TestEqual(TEXT("River liquid type"), Shore.LiquidType, uint16(1));
+    TestEqual(TEXT("River vertex format"), Shore.VertexFormat, uint16(0));
+    TestTrue(TEXT("Dry cell is masked"), (Shore.ExistsBitmap & DryCell) == 0);
+    TestTrue(TEXT("Shallow and deep cells are present"), (Shore.ExistsBitmap & ShallowCell) != 0 && (Deep.ExistsBitmap & DeepCell) != 0);
+    if (!TestEqual(TEXT("Shore height grid"), Shore.Heights.Num(), 81) ||
+        !TestEqual(TEXT("Shore depth grid"), Shore.Depths.Num(), 81) ||
+        !TestEqual(TEXT("Deep depth grid"), Deep.Depths.Num(), 81)) return false;
+
+    for (int32 Corner : {56, 57, 65, 66})
+    {
+        TestEqual(TEXT("Authored shallow water height"), Shore.Heights[Corner], 18.267616271972656f);
+    }
+    TestEqual(TEXT("Authored shallow depth"), Shore.Depths[56], uint8(25));
+    TestEqual(TEXT("Authored deep depth"), Deep.Depths[61], uint8(86));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAdtLegacyLiquidLayerBounds, "WowUnreal.Parser.ADT.LegacyLiquid.LayerBounds",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FAdtLegacyLiquidLayerBounds::RunTest(const FString& Parameters)
+{
+    TArray<uint8> Data;
+    const auto Write = [&Data](int32 Offset, auto Value)
+    {
+        FMemory::Memcpy(Data.GetData() + Offset, &Value, sizeof(Value));
+    };
+    const auto AddChunk = [&Data, &Write](const char* Tag, uint32 PayloadSize)
+    {
+        const int32 Start = Data.AddZeroed(8 + PayloadSize);
+        FMemory::Memcpy(Data.GetData() + Start, Tag, 4);
+        Write(Start + 4, PayloadSize);
+        return Start + 8;
+    };
+
+    Write(AddChunk("REVM", 4), uint32(18));
+    const int32 Mhdr = AddChunk("RDHM", 64);
+    const int32 Mh2oHeader = Data.Num();
+    const int32 Mh2o = AddChunk("O2HM", 256 * 12 + 24);
+    Write(Mhdr + 40, uint32(Mh2oHeader - Mhdr));
+    Write(Mh2o, uint32(256 * 12));
+    Write(Mh2o + 4, uint32(1));
+    Write(Mh2o + 256 * 12, uint16(5));
+    Write(Mh2o + 256 * 12 + 4, 42.0f);
+    Write(Mh2o + 256 * 12 + 14, uint8(1));
+    Write(Mh2o + 256 * 12 + 15, uint8(1));
+
+    const auto WriteLayer = [&Data, &Write](int32 Start, float MinHeight)
+    {
+        Write(Start, MinHeight);
+        Write(Start + 4, MinHeight + 20.0f);
+        for (int32 Vertex = 0; Vertex < 81; ++Vertex)
+        {
+            Write(Start + 8 + Vertex * 8, uint8(Vertex));
+            Write(Start + 12 + Vertex * 8, MinHeight + Vertex * 0.25f);
+        }
+        FMemory::Memset(Data.GetData() + Start + 656, 0x0f, 64);
+    };
+
+    constexpr int32 LayerSize = 804;
+    for (int32 Chunk = 0; Chunk < 256; ++Chunk)
+    {
+        const int32 LiquidBytes = Chunk < 3 ? 8 + 2 * LayerSize : 0;
+        const int32 Mcnk = AddChunk("KNCM", 128 + LiquidBytes);
+        Write(Mcnk + 4, uint32(Chunk % 16));
+        Write(Mcnk + 8, uint32(Chunk / 16));
+        if (LiquidBytes == 0) continue;
+
+        Write(Mcnk, uint32(0x18));  // Ocean and magma.
+        Write(Mcnk + 0x60, uint32(8 + 128));
+        // Chunk 1's claimed liquid extends beyond MCNK. Chunk 2's MCLQ ends inside the second layer.
+        Write(Mcnk + 0x64, uint32(LiquidBytes + (Chunk == 1 ? 8 : Chunk == 2 ? -1 : 0)));
+        FMemory::Memcpy(Data.GetData() + Mcnk + 128, "QLCM", 4);
+        const int32 Ocean = Mcnk + 128 + 8;
+        const int32 Magma = Ocean + LayerSize;
+        WriteLayer(Ocean, 10.0f);
+        Write(Ocean + 12, MAX_flt);
+        Write(Ocean + 656, uint8(0x4f));
+        Write(Ocean + 656 + 2, uint8(0x04));
+        Write(Ocean + 656 + 11, uint8(0xc1));
+        Write(Ocean + 656 + 63, uint8(0xc5));
+        WriteLayer(Magma, 60.0f);
+        Write(Magma + 656 + 36, uint8(0x46));
+    }
+
+    const FAdtData Tile = FAdtParser::Parse(Data, false, 530);
+    if (!TestTrue(TEXT("Synthetic ADT is valid without MCIN"), Tile.bIsValid)) return false;
+    const auto& Layers = Tile.WaterChunks[0].Layers;
+    if (!TestEqual(TEXT("Two legacy layers coexist with MH2O"), Layers.Num(), 3)) return false;
+    TestTrue(TEXT("Out-of-MCNK size is rejected"), Tile.WaterChunks[1].Layers.IsEmpty());
+    TestEqual(TEXT("Only the complete legacy layer survives truncation"), Tile.WaterChunks[2].Layers.Num(), 1);
+
+    const auto& Ocean = Layers[0];
+    const auto& Magma = Layers[1];
+    TestEqual(TEXT("Ocean type in first legacy layer"), Ocean.LiquidType, uint16(2));
+    TestEqual(TEXT("Outland magma type in second legacy layer"), Magma.LiquidType, uint16(15));
+    TestEqual(TEXT("MH2O type follows the legacy layers"), Layers[2].LiquidType, uint16(5));
+    TestEqual(TEXT("Ocean mask honors type and hidden nibble"), Ocean.ExistsBitmap, (uint64(1) << 11) | (uint64(1) << 63));
+    TestEqual(TEXT("Outland magma mask accepts encoded type 6"), Magma.ExistsBitmap, uint64(1) << 36);
+    TestTrue(TEXT("Magma vertex format contains heights and no depths"), Magma.VertexFormat == 1 && Magma.Depths.IsEmpty());
+    if (!TestEqual(TEXT("Ocean height count"), Ocean.Heights.Num(), 81) ||
+        !TestEqual(TEXT("Ocean depth count"), Ocean.Depths.Num(), 81) ||
+        !TestEqual(TEXT("Magma height count"), Magma.Heights.Num(), 81)) return false;
+
+    TestEqual(TEXT("Unset shore vertex is replaced for mesh bounds"), Ocean.Heights[0], 10.0f);
+    TestEqual(TEXT("Active ocean corner retains its height"), Ocean.Heights[80], 30.0f);
+    TestEqual(TEXT("Depth comes from the first byte of the active ocean vertex"), Ocean.Depths[80], uint8(80));
+    TestEqual(TEXT("Interleaved magma height comes from the second word"), Magma.Heights[40], 70.0f);
+    const auto StandardMap = MakeUnique<FAdtData>(FAdtParser::Parse(Data));
+    if (!TestEqual(TEXT("Standard map layer count"), StandardMap->WaterChunks[0].Layers.Num(), 3)) return false;
+    TestEqual(TEXT("Standard magma type outside Outland"), StandardMap->WaterChunks[0].Layers[1].LiquidType, uint16(3));
+    return true;
+}
+
 // ====================================================================
 // M2 Parser Tests (require MPQ data)
 // ====================================================================
