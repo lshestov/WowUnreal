@@ -6,6 +6,19 @@
   "qaSpawnEntry": 823,
   "qaSpawnOffset": 4,
   "qaPeer": true,
+  "qaRelayedMovementEdges": [
+    {"name":"relayedWalkFlag","phase":"walk-mode","opcode":"0x00C3","mask":"00000100","value":"00000100"},
+    {"name":"relayedRunFlag","phase":"run-mode","opcode":"0x00C2","mask":"00000100","value":"00000000"},
+    {"name":"relayedChangedHeading","phase":"face","opcode":"0x00DA","mask":"00000000","value":"00000000"}
+  ],
+  "qaPacketFrames": [
+    {"name":"walkModeSent","phase":"walk-mode","direction":"tx","opcode":"00C3"},
+    {"name":"walkModeRelayed","phase":"walk-mode","direction":"rx","opcode":"00C3"},
+    {"name":"runModeSent","phase":"run-mode","direction":"tx","opcode":"00C2"},
+    {"name":"runModeRelayed","phase":"run-mode","direction":"rx","opcode":"00C2"},
+    {"name":"changedHeadingSent","phase":"face","direction":"tx","opcode":"00DA"},
+    {"name":"changedHeadingRelayed","phase":"face","direction":"rx","opcode":"00DA"}
+  ],
   "width": 1280,
   "height": 900,
   "steps": [
@@ -42,6 +55,23 @@
     {"op":"input_key","name":"SpaceBar","event":"release"},
     {"op":"wait_floor","timeout":10},
     {"op":"wait","seconds":0.4},
+    {"op":"lua","code":"print('QA_MOVE walk-mode')"},
+    {"op":"input_key","name":"Slash","event":"press"},
+    {"op":"input_key","name":"Slash","event":"release"},
+    {"op":"wait","seconds":0.55},
+    {"op":"lua","code":"print('QA_MOVE run-mode')"},
+    {"op":"input_key","name":"Slash","event":"press"},
+    {"op":"input_key","name":"Slash","event":"release"},
+    {"op":"wait","seconds":0.55},
+    {"op":"lua","code":"print('QA_MOVE face')"},
+    {"op":"move_pointer","x":0.82,"y":0.39},
+    {"op":"input_key","name":"RightMouseButton","event":"press"},
+    {"op":"mouse_axis","dx":290,"dy":0,"timeout":5},
+    {"op":"input_key","name":"RightMouseButton","event":"release"},
+    {"op":"input_key","name":"W","event":"press"},
+    {"op":"wait","seconds":0.9},
+    {"op":"input_key","name":"W","event":"release"},
+    {"op":"wait","seconds":0.55},
     {"op":"lua","code":"print('QA_MOVE end')"},
     {"op":"peer_cleanup","timeout":75}
   ]

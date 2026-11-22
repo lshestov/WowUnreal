@@ -110,6 +110,8 @@ public:
     uint32 GetHorizontalMovementInputFlags() const;
     void ClearHorizontalMovementInput();
     float GetOutdoorSwimPitch() const;
+    float GetPlayerFlightPitch() const { return PlayerFlightPitch; }
+    void ResetPlayerFlightPitch();
     bool HasAscendInput() const;
     bool HasDescendInput() const { return bDescendHeld && !IsMoveInputIgnored(); }
     void SetDescendInput(bool bHeld) { bDescendHeld = bHeld; }
@@ -138,10 +140,14 @@ private:
     TOptional<float> ServerSwimBackCap;
     float FlightCap = 700.0f;
     float FlightBackCap = 450.0f;
+    float PlayerFlightPitch = 0.0f;
     friend class FIdleWowRuntimeAnimations;
     friend class FIdleWowSelfBotMovementTest;
     friend class FIdleWowOutdoorSwimmingTest;
+    friend class FIdleWowFlightMouseLookTest;
     void RefreshGroundSpeed();
+    void SampleFlightLookPitch();
+    FVector ApplyFlightPitch(const FVector& PlanarForward) const;
     bool bAwaitingSpiritRelease = false;
     bool bServerSplineMovement = false;
     EMovementMode MovementModeBeforeSpline = MOVE_Walking;
@@ -152,6 +158,7 @@ private:
     bool bDescendHeld = false;
     bool bCanFly = false;
     bool bPlayerFlightActive = false;
+    bool bFlightPitchFromLookPending = false;
     bool bServerMovementRooted = false;
     bool bRealmInputAllowed = true;
     bool bRealmKnockback = false;

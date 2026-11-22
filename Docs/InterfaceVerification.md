@@ -177,3 +177,10 @@ assertion corrected, the same test passed against the installed Game and
 network-module hashes. The initial report and the targeted rerun each keep their
 own record. [Full Editor results](../../../logs/wowunreal-packet-audit/phase4/editor-phase4release6-result.json) ·
 [Corrected assertion](../../../logs/wowunreal-packet-audit/phase4/editor-phase4release6-pet-oracle-provenance.json)
+
+On `A15EA84457AF`, two participants on each arena team were present when the
+primary client requested the score. During the active match it sent one empty
+`MSG_PVP_LOG_DATA`. The realm sent the 58-byte score after the match ended.
+The route then returned the primary character to its outdoor map.
+[Score request and reply](../../../logs/wowunreal-packet-audit/phase4/p4-arena-score7/initial/timeline.tsv)
+· [Native checks](../../../logs/wowunreal-packet-audit/phase4/p4-arena-score7/initial/result.json)

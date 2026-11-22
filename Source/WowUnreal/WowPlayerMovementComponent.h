@@ -24,6 +24,7 @@ protected:
     virtual bool ShouldRemainVertical() const override;
     virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
     virtual void UpdateCharacterStateAfterMovement(float DeltaSeconds) override;
+    virtual void PhysFlying(float DeltaSeconds, int32 Iterations) override;
     virtual void PhysSwimming(float DeltaSeconds, int32 Iterations) override;
     virtual void PhysCustom(float DeltaSeconds, int32 Iterations) override;
     virtual FVector NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const override;
@@ -32,6 +33,7 @@ protected:
 
 private:
     friend class FIdleWowFlyingBodyOrientationTest;
+    friend class FIdleWowFlightMouseLookTest;
     friend class FIdleWowOutdoorSwimmingTest;
     friend class FIdleWowSurfaceEffectPhysicsTest;
 

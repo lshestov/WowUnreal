@@ -86,6 +86,18 @@ bool UWowPlayerMovementComponent::ShouldRemainVertical() const
     return IsFlying() || Super::ShouldRemainVertical();
 }
 
+void UWowPlayerMovementComponent::PhysFlying(float DeltaSeconds, int32 Iterations)
+{
+    const auto* Player = Cast<AWowPlayerCharacter>(CharacterOwner);
+    if (Player && Player->IsPlayerFlying() && Acceleration.IsNearlyZero() && !bHasRequestedVelocity
+        && !HasAnimRootMotion() && !CurrentRootMotion.HasOverrideVelocity() && !CurrentRootMotion.HasAdditiveVelocity())
+    {
+        // Releasing the movement inputs returns to a stationary hover while retaining the aimed pitch.
+        Velocity = FVector::ZeroVector;
+    }
+    Super::PhysFlying(DeltaSeconds, Iterations);
+}
+
 FVector UWowPlayerMovementComponent::NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const
 {
     if (DeltaTime <= 0.0f) return InitialVelocity;

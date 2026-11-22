@@ -49,6 +49,12 @@ MOUNT_FLIGHT_PITCH = re.compile(
     r'LogWowMountPresentation: mount-flight-pitch local=1 movement=(forward|backward|strafe) '
     r'vertical=(ascending|descending) elapsed=(\d+\.\d+) forward-z=(-?\d+\.\d+) '
     r'pawn-up-z=(-?\d+\.\d+) heading-dot=(-?\d+\.\d+)\s*$')
+FLIGHT_MOUSE_PITCH = re.compile(
+    r'LogWowPacketAuditFlight: flight-pitch direction=(tx|rx) opcode=(0x[0-9A-F]{4}) guid=(\d+) '
+    r'flags=(0x[0-9A-F]{8}) pitch=(-?\d+\.\d+) z=(-?\d+\.\d+)\s*$')
+MOTION_EDGE = re.compile(
+    r'LogWowPacketAuditMovement: motion-edge direction=(tx|rx) opcode=(0x[0-9A-F]{4}) guid=(\d+) '
+    r'flags=(0x[0-9A-F]{8}) facing=(-?\d+\.\d+)\s*$')
 GAMEOBJECT_DESPAWN = re.compile(r'LogWowGameObjectVisuals: gameobject-despawn entry=(\d+) animation=(\d+) duration-ms=(\d+)\s*$')
 KNOCKBACK = re.compile(r'LogWowMovement: knockback mover=([0-9A-F]{16}) counter=(\d+) cos=(-?\d+\.\d+) sin=(-?\d+\.\d+) '
                        r'xy=(-?\d+\.\d+) z=(-?\d+\.\d+) flags=([0-9A-F]{8})\s*$')
@@ -158,7 +164,7 @@ def extract_timeline(log_file, file, route, expected_ids=()):
     if route == 'social':
         relevant = SOCIAL_IDS
     elif route == 'ground':
-        relevant = MOTION_IDS
+        relevant = MOTION_IDS | set(expected_ids)
     elif route == 'flight':
         relevant = {0x343, 0x344, 0x345, 0x346, 0xBB, 0xC9, 0x136} | set(expected_ids)
     else:
@@ -435,6 +441,59 @@ def check_gameobject_despawn(log_file, expected):
             if record := GAMEOBJECT_DESPAWN.search(line):
                 rows.append(dict(zip(('entry', 'animation', 'durationMs'), map(int, record.groups()))))
     return rows, {'playedOriginalGameObjectDespawnAnimation': expected in rows}
+
+
+def check_relayed_movement_edges(log_file, own_guid, cases):
+    samples = []
+    phase = ''
+    phases = {case['phase'] for case in cases}
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if marker := PHASES.search(line):
+                phase = marker[2]
+            if phase in phases and (event := MOTION_EDGE.search(line)) and int(event[3]) == own_guid:
+                samples.append(dict(phase=phase, direction=event[1], opcode=event[2], flags=event[4], facing=float(event[5])))
+    checks = {}
+    for case in cases:
+        mask, value = int(case['mask'], 16), int(case['value'], 16)
+        matched = [r for r in samples if r['phase'] == case['phase'] and r['opcode'] == case['opcode']]
+        sent = [r for r in matched if r['direction'] == 'tx']
+        relayed = [r for r in matched if r['direction'] == 'rx']
+        checks[case['name']] = bool(sent and relayed) and (
+            all(int(r['flags'], 16) & mask == value for r in matched)
+            and any(abs(tx['facing'] - rx['facing']) < .001 for tx in sent for rx in relayed))
+    return samples, checks
+
+
+def check_flight_mouse_look(log_file, own_guid):
+    samples = []
+    phase = None
+    phases = {'look-up', 'climb', 'look-down', 'dive'}
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if marker := PHASES.search(line):
+                phase = marker[2]
+            if phase not in phases or not (wire := FLIGHT_MOUSE_PITCH.search(line)):
+                continue
+            direction, opcode, guid, flags, pitch, z = wire.groups()
+            if int(guid) == own_guid:
+                samples.append(dict(phase=phase, direction=direction, opcode=opcode, flags=flags,
+                                    pitchRadians=float(pitch), zYards=float(z)))
+    checks = {}
+    for look, motion, sign in [('look-up', 'climb', 1), ('look-down', 'dive', -1)]:
+        stationary = [r for r in samples if r['phase'] == look and r['opcode'] == '0x00DB'
+                      and not (int(r['flags'], 16) & 0x00C0000F) and 0.18 < sign * r['pitchRadians'] < 1.55]
+        sent = [r['pitchRadians'] for r in stationary if r['direction'] == 'tx']
+        relayed = [r['pitchRadians'] for r in stationary if r['direction'] == 'rx']
+        checks[look + '-stationary-pitch-relayed'] = bool(sent) and any(abs(sent[-1] - p) < .002 for p in relayed)
+        for direction in ('tx', 'rx'):
+            rows = [r for r in samples if r['phase'] == motion and r['direction'] == direction]
+            starts = [r for r in rows if r['opcode'] == '0x00B5' and int(r['flags'], 16) & 1]
+            stops = [r for r in rows if r['opcode'] == '0x00B7' and not (int(r['flags'], 16) & 0xF)]
+            checks[motion + '-' + direction + '-uses-released-mouse-pitch'] = bool(sent and starts and stops) and (
+                all(not (int(r['flags'], 16) & 0x00C00000) and abs(r['pitchRadians'] - sent[-1]) < .002 for r in rows)
+                and sign * (stops[-1]['zYards'] - starts[0]['zYards']) >= 2.0)
+    return samples, checks
 
 
 def check_client_control(log_file, own_guid):
@@ -780,6 +839,14 @@ def main():
             fields, field_checks = check_directional_flight_pitch(log_file, directional_pitch)
             checks.update(field_checks)
             peer.write_json(run / 'directional-flight-pitch.json', fields)
+        if scenario.get('qaVerifyFlightMouseLook'):
+            fields, field_checks = check_flight_mouse_look(log_file, fixture['guid'])
+            checks.update(field_checks)
+            peer.write_json(run / 'flight-mouse-look-wire.json', fields)
+        if edge_cases := scenario.get('qaRelayedMovementEdges'):
+            fields, field_checks = check_relayed_movement_edges(log_file, fixture['guid'], edge_cases)
+            checks.update(field_checks)
+            peer.write_json(run / 'movement-edge-fields.json', fields)
         if scenario.get('qaVerifyKnockback'):
             fields, field_checks = check_knockback(log_file, fixture['guid'])
             checks.update(field_checks)

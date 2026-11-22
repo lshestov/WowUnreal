@@ -185,6 +185,9 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::MSG_MOVE_ROOT, &FWowPacketHandler::HandleMovement);
     Handlers.Add(WowOpcode::MSG_MOVE_UNROOT, &FWowPacketHandler::HandleMovement);
     Handlers.Add(WowOpcode::MSG_MOVE_HEARTBEAT, &FWowPacketHandler::HandleMovement);
+    Handlers.Add(WowOpcode::MSG_MOVE_START_ASCEND, &FWowPacketHandler::HandleMovement);
+    Handlers.Add(WowOpcode::MSG_MOVE_STOP_ASCEND, &FWowPacketHandler::HandleMovement);
+    Handlers.Add(WowOpcode::MSG_MOVE_START_DESCEND, &FWowPacketHandler::HandleMovement);
 
     // Warden and teleport handlers
     Handlers.Add(WowOpcode::SMSG_WARDEN_DATA,       &FWowPacketHandler::HandleWardenData);

@@ -154,13 +154,14 @@ void AWowPlayerCharacter::BeginPlay()
 void AWowPlayerCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	SampleFlightLookPitch();
 
 	// Auto-run: inject forward movement each tick
 	if (bIsAutoRunning && !bServerSplineMovement && bRealmInputAllowed && !bRealmKnockback)
 	{
 		const FRotator ControlRot = GetControlRotation();
 		const FVector Forward = FRotationMatrix(FRotator(0, ControlRot.Yaw, 0)).GetUnitAxis(EAxis::X);
-		AddMovementInput(Forward, 1.0f);
+		AddMovementInput(ApplyFlightPitch(Forward), 1.0f);
 	}
 	if (IsPlayerFlying())
 	{
@@ -207,7 +208,11 @@ void AWowPlayerCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, 
 	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
     if (!GetCharacterMovement()->IsFalling()) bRealmKnockback=false;
 	if (GetCharacterMovement()->MovementMode == MOVE_None) bAscendHeld = false;
-	if (!GetCharacterMovement()->IsFlying() && !bServerSplineMovement) bPlayerFlightActive = false;
+	if (!GetCharacterMovement()->IsFlying() && !bServerSplineMovement)
+	{
+		bPlayerFlightActive = false;
+		ResetPlayerFlightPitch();
+	}
 	if (GetCharacterMovement()->IsSwimming() || (PrevMovementMode == MOVE_Falling &&
 		GetCharacterMovement()->MovementMode == MOVE_Custom && GetCharacterMovement()->IsMovingOnGround()))
 	{
@@ -269,7 +274,7 @@ void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
 	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
 	const FVector Right = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
 
-	AddMovementInput(Forward, Input.Y); // W/S
+	AddMovementInput(ApplyFlightPitch(Forward), Input.Y); // W/S
 	AddMovementInput(Right, Input.X);   // A/D
 }
 
@@ -306,7 +311,30 @@ void AWowPlayerCharacter::OnLook(const FInputActionValue& Value)
 		// Mouse Y is positive upwards; the configured legacy pitch scale is
 		// negative. Cancel that inversion so dragging down looks down.
 		AddControllerPitchInput(-Input.Y);
+		if (!Input.IsNearlyZero() && IsPlayerFlying() && !IsMoveInputIgnored()) bFlightPitchFromLookPending = true;
 	}
+}
+
+void AWowPlayerCharacter::SampleFlightLookPitch()
+{
+	if (!bFlightPitchFromLookPending) return;
+	bFlightPitchFromLookPending = false;
+	if (IsPlayerFlying() && !IsMoveInputIgnored() && GetController())
+		PlayerFlightPitch = FMath::DegreesToRadians(FMath::Clamp(FRotator::NormalizeAxis(GetControlRotation().Pitch), -89.0, 89.0));
+}
+
+void AWowPlayerCharacter::ResetPlayerFlightPitch()
+{
+	PlayerFlightPitch = 0.0f;
+	bFlightPitchFromLookPending = false;
+}
+
+FVector AWowPlayerCharacter::ApplyFlightPitch(const FVector& PlanarForward) const
+{
+	// Space and descend provide their own vertical motion. Backpedaling negates
+	// this entire forward vector and strafing has its own horizontal vector.
+	if (!IsPlayerFlying() || HasAscendInput() != HasDescendInput()) return PlanarForward;
+	return PlanarForward * FMath::Cos(PlayerFlightPitch) + FVector::UpVector * FMath::Sin(PlayerFlightPitch);
 }
 
 void AWowPlayerCharacter::OnJumpPressed()
@@ -451,6 +479,7 @@ bool AWowPlayerCharacter::IsPlayerFlying() const
 void AWowPlayerCharacter::SetFlightPermission(bool bAllowed)
 {
 	bCanFly = bAllowed;
+	if (!bAllowed) ResetPlayerFlightPitch();
 	if (bAllowed || !bPlayerFlightActive) return;
 
 	bPlayerFlightActive = false;
@@ -597,6 +626,7 @@ void AWowPlayerCharacter::ApplyServerSpeeds(float ServerRunSpeed, float ServerWa
 
 void AWowPlayerCharacter::ApplyLoginSpawn(const FVector& SpawnPos, float OrientationRadians)
 {
+	ResetPlayerFlightPitch();
 	// Aerial mode: used for automated verification screenshots (stable top-down view)
 	const bool bIsAutomatedCapture = FParse::Param(FCommandLine::Get(), TEXT("aerialview"));
 	const float CapsuleHalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0f;

@@ -117,6 +117,7 @@ private:
     double LastOnUpdateMilliseconds=0,LastHoverMilliseconds=0,LastLayoutMilliseconds=0,LastWidgetMilliseconds=0;
     uint32 LastSentMovementFlags=0;
     float LastSentOrientation=0;
+    float LastSentPitch=0;
     double MovementFallStarted=0;
     double LastMovementPacketTime=0;
     float MovementJumpZSpeed=0;

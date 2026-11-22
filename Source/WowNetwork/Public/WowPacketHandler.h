@@ -716,6 +716,7 @@ public:
     FOnLocalCollisionHeightChanged OnLocalCollisionHeightChanged;
     FOnLocalSurfaceEffectsChanged OnLocalSurfaceEffectsChanged;
     void RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement);
+    static bool ParseMovementPayload(FPacketReader& R, FWowMovementInfo& Out, uint32& Time, bool bRequireEnd = true);
     FOnMapTransfer OnMapTransfer;
     FOnPlayerDeath OnPlayerDeath;
     FOnEntityDeath OnEntityDeath;
@@ -1192,7 +1193,6 @@ private:
     static bool ReadUpdateBlock(FPacketReader& R, FObjectUpdate& Update);
     static bool ReadUpdateMovement(FPacketReader& R, FObjectUpdate& Update);
     static bool ReadMovementInfo(FPacketReader& R, FWowMovementInfo& Out);
-    static bool ParseMovementPayload(FPacketReader& R, FWowMovementInfo& Out, uint32& Time, bool bRequireEnd = true);
     static bool ReadUpdateFields(FPacketReader& R, TArray<TPair<uint16, uint32>>& Fields);
     void ApplyUpdateBlock(const FObjectUpdate& Update);
     void ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& Fields, FWowEntity& Entity);

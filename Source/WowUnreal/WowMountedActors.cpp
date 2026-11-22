@@ -159,10 +159,11 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
     const bool bFlying = LocalCharacter ? LocalCharacter->IsPlayerFlying() : (Flags & WowMovementFlags::FLYING) != 0;
     if (bFlying && LocalCharacter)
     {
-        if (LocalCharacter->HasAscendInput()) Flags |= WowMovementFlags::ASCENDING;
-        if (LocalCharacter->HasDescendInput()) Flags |= WowMovementFlags::DESCENDING;
+        const int32 Vertical = int32(LocalCharacter->HasAscendInput()) - int32(LocalCharacter->HasDescendInput());
+        if (Vertical > 0) Flags |= WowMovementFlags::ASCENDING;
+        else if (Vertical < 0) Flags |= WowMovementFlags::DESCENDING;
     }
-    const double MovePitch = LocalCharacter ? LocalCharacter->GetOutdoorSwimPitch() : Entity.Movement.Pitch;
+    const double MovePitch = LocalCharacter ? LocalCharacter->GetPlayerFlightPitch() : Entity.Movement.Pitch;
     const double TargetPitch = bFlying ? TargetMountPitch(Flags, MovePitch, LocalCharacter != nullptr) : 0.0;
     Mounted->VisualFlightPitch = bFlying && LocalCharacter
         ? SmoothMountPitch(Mounted->VisualFlightPitch, TargetPitch, GetWorld()->GetDeltaSeconds()) : TargetPitch;

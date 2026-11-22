@@ -119,6 +119,24 @@ namespace WowPacketAudit
         UE_LOG(LogWowPacketAudit, Log, TEXT("channel=world direction=%s opcode=0x%04X bytes=%d"),
             DirectionName, Opcode, PayloadBytes);
         if (!Payload || PayloadBytes < 1) return;
+        const bool bMovementEdge = Opcode == WowOpcode::MSG_MOVE_SET_FACING || Opcode == WowOpcode::MSG_MOVE_SET_WALK_MODE
+            || Opcode == WowOpcode::MSG_MOVE_SET_RUN_MODE || Opcode == WowOpcode::MSG_MOVE_START_ASCEND
+            || Opcode == WowOpcode::MSG_MOVE_STOP_ASCEND || Opcode == WowOpcode::MSG_MOVE_START_DESCEND;
+        if (bMovementEdge || Opcode == WowOpcode::MSG_MOVE_SET_PITCH || Opcode == WowOpcode::MSG_MOVE_START_FORWARD
+            || Opcode == WowOpcode::MSG_MOVE_HEARTBEAT || Opcode == WowOpcode::MSG_MOVE_STOP)
+        {
+            FPacketReader Fields(Payload, PayloadBytes);
+            uint64 Mover;
+            uint32 Time;
+            FWowMovementInfo Move;
+            if (ReadAuditGuid(Fields, Mover) && FWowPacketHandler::ParseMovementPayload(Fields, Move, Time))
+            {
+                UE_CLOG(bMovementEdge, LogWowPacketAuditMovement, Log, TEXT("motion-edge direction=%s opcode=0x%04X guid=%llu flags=0x%08X facing=%.5f"),
+                    DirectionName, Opcode, Mover, Move.MoveFlags, Move.Orientation);
+                UE_CLOG(!bMovementEdge && (Move.MoveFlags & WowMovementFlags::FLYING), LogWowPacketAuditFlight, Log, TEXT("flight-pitch direction=%s opcode=0x%04X guid=%llu flags=0x%08X pitch=%.5f z=%.3f"),
+                    DirectionName, Opcode, Mover, Move.MoveFlags, Move.Pitch, Move.Position.Z);
+            }
+        }
         if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_MULTIPLE_MOVES)
             CompoundMovement(FPacketReader(Payload, PayloadBytes));
         else

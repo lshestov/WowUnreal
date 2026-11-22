@@ -69,6 +69,9 @@ namespace WowOpcode
     inline constexpr uint16 MSG_MOVE_FALL_LAND           = 0x00C9;
     inline constexpr uint16 MSG_MOVE_START_SWIM          = 0x00CA;
     inline constexpr uint16 MSG_MOVE_STOP_SWIM           = 0x00CB;
+    inline constexpr uint16 MSG_MOVE_START_ASCEND        = 0x0359;
+    inline constexpr uint16 MSG_MOVE_STOP_ASCEND         = 0x035A;
+    inline constexpr uint16 MSG_MOVE_START_DESCEND       = 0x03A7;
     inline constexpr uint16 MSG_MOVE_SET_RUN_SPEED       = 0x00CD;
     inline constexpr uint16 MSG_MOVE_SET_RUN_BACK_SPEED  = 0x00CF;
     inline constexpr uint16 MSG_MOVE_SET_WALK_SPEED      = 0x00D1;
@@ -418,6 +421,7 @@ namespace WowOpcode
     inline bool IsMovementOpcode(uint16 Op)
     {
         return (Op >= MSG_MOVE_START_FORWARD && Op <= MSG_MOVE_SET_PITCH)
+            || Op == MSG_MOVE_START_ASCEND || Op == MSG_MOVE_STOP_ASCEND || Op == MSG_MOVE_START_DESCEND
             || Op == MSG_MOVE_ROOT || Op == MSG_MOVE_UNROOT || Op == MSG_MOVE_HEARTBEAT;
     }
 

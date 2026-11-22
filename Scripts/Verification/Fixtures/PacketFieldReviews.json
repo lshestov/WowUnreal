@@ -4770,6 +4770,97 @@
       "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
     },
     {
+      "name": "MSG_MOVE_SET_RUN_MODE",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "A local transition to running clears movement flag 0x00000100. A packed mover GUID precedes ordinary MovementInfo. The checked fields include movement flags, elapsed clock, world position and facing, optional flight pitch and fall time. Alternate movers and transport seating require separate native cases.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:68",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1118",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
+      "name": "MSG_MOVE_SET_WALK_MODE",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "A local transition to walking sets movement flag 0x00000100. A packed mover GUID precedes ordinary MovementInfo. The checked fields include movement flags, elapsed clock, world position and facing, optional flight pitch and fall time. Alternate movers and transport seating require separate native cases.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:68",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1118",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
+      "name": "MSG_MOVE_SET_FACING",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "A heading update supplies the new world facing in radians. A packed mover GUID precedes ordinary MovementInfo. The checked fields include movement flags, elapsed clock, world position and facing, optional flight pitch and fall time. Alternate movers and transport seating require separate native cases.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:68",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1118",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
+      "name": "MSG_MOVE_START_ASCEND",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "The vertical movement transition sets ASCENDING (0x00400000). A packed mover GUID precedes ordinary MovementInfo. The checked fields include movement flags, elapsed clock, world position and facing, optional flight pitch and fall time. Alternate movers and transport seating require separate native cases.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:68",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1118",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
+      "name": "MSG_MOVE_STOP_ASCEND",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "Releasing upward or downward movement clears both vertical direction flags. A packed mover GUID precedes ordinary MovementInfo. The checked fields include movement flags, elapsed clock, world position and facing, optional flight pitch and fall time. Alternate movers and transport seating require separate native cases.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:68",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1118",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
+      "name": "MSG_MOVE_START_DESCEND",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "The vertical movement transition sets DESCENDING (0x00800000). A packed mover GUID precedes ordinary MovementInfo. The checked fields include movement flags, elapsed clock, world position and facing, optional flight pitch and fall time. Alternate movers and transport seating require separate native cases.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:68",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1118",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
+      "name": "MSG_MOVE_START_ASCEND",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "The realm relays the complete updated mover state with ASCENDING set. A packed mover GUID precedes ordinary MovementInfo. The checked fields include movement flags, elapsed clock, world position and facing, optional flight pitch and fall time. Alternate movers and transport seating require separate native cases.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:436",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1231",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
+      "name": "MSG_MOVE_STOP_ASCEND",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "The realm relays the complete updated mover state with both vertical direction flags clear. A packed mover GUID precedes ordinary MovementInfo. The checked fields include movement flags, elapsed clock, world position and facing, optional flight pitch and fall time. Alternate movers and transport seating require separate native cases.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:436",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1231",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
+      "name": "MSG_MOVE_START_DESCEND",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "The realm relays the complete updated mover state with DESCENDING set. A packed mover GUID precedes ordinary MovementInfo. The checked fields include movement flags, elapsed clock, world position and facing, optional flight pitch and fall time. Alternate movers and transport seating require separate native cases.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:436",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1231",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
+      "name": "MSG_MOVE_SET_PITCH",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "The client sends the packed active-mover GUID and the ordinary MovementInfo snapshot. For a flying player this includes u32 movement flags, u16 extra flags, u32 movement time, four position/facing floats, the signed f32 flight pitch in radians and u32 fall time. Mount animation pitch is independent. Optional transport, jump and alternate-mover variants are outside the flight mouse-look route.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:68",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/WorldSession.cpp:1118",
+      "original": "src/wowdecomp/WoW/Source/Object/Movement.cpp:4461",
+      "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
+    },
+    {
       "name": "MSG_MOVE_SET_RUN_SPEED",
       "direction": "rx",
       "status": "partial",

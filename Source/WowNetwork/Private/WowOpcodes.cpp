@@ -119,6 +119,13 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_PAUSE_MIRROR_TIMER:       return TEXT("SMSG_PAUSE_MIRROR_TIMER");
     case SMSG_STOP_MIRROR_TIMER:        return TEXT("SMSG_STOP_MIRROR_TIMER");
     case MSG_MOVE_HEARTBEAT:            return TEXT("MSG_MOVE_HEARTBEAT");
+    case MSG_MOVE_START_ASCEND:         return TEXT("MSG_MOVE_START_ASCEND");
+    case MSG_MOVE_STOP_ASCEND:          return TEXT("MSG_MOVE_STOP_ASCEND");
+    case MSG_MOVE_START_DESCEND:        return TEXT("MSG_MOVE_START_DESCEND");
+    case MSG_MOVE_SET_RUN_MODE:         return TEXT("MSG_MOVE_SET_RUN_MODE");
+    case MSG_MOVE_SET_WALK_MODE:        return TEXT("MSG_MOVE_SET_WALK_MODE");
+    case MSG_MOVE_SET_FACING:           return TEXT("MSG_MOVE_SET_FACING");
+    case MSG_MOVE_SET_PITCH:            return TEXT("MSG_MOVE_SET_PITCH");
     case CMSG_PLAYER_LOGIN:             return TEXT("CMSG_PLAYER_LOGIN");
     case CMSG_CHAR_ENUM:                return TEXT("CMSG_CHAR_ENUM");
     case CMSG_KEEP_ALIVE:               return TEXT("CMSG_KEEP_ALIVE");
