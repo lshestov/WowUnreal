@@ -1,0 +1,35 @@
+{
+  "description": "A real friend appears online with their note, goes offline, survives a fresh client login and can be removed or ignored.",
+  "networkTrace": true, "qaClass": 8, "qaLevel": 1, "qaGm": false, "qaPeer": true,
+  "qaSpawnEntry": 823, "qaSpawnOffset": 3, "width": 1280, "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":140}, {"op":"wait_floor","timeout":80},
+    {"op":"peer_start","timeout":65},
+    {"op":"lua","code":"assert(GetNumFriends()==0); QAContactName=QAUiPeerName; AddFriend(QAContactName,'First note')"},
+    {"op":"lua_wait","condition":"GetNumFriends()==1 and GetFriendInfo(1)==QAContactName and select(5,GetFriendInfo(1))==1 and select(7,GetFriendInfo(1))=='First note'","timeout":18},
+    {"op":"lua","code":"local name,level,class,zone,online,status,note=GetFriendInfo(QAContactName); assert(level>=1 and class and class~=UNKNOWN and zone and zone~=UNKNOWN and status==''); QAContactZone=zone; SetSelectedFriend(1); assert(GetSelectedFriend()==1); SetFriendNotes(1,'Meet at the inn')"},
+    {"op":"lua_wait","condition":"select(7,GetFriendInfo(1))=='Meet at the inn'","timeout":12},
+    {"op":"lua","code":"ToggleFriendsPanel()"},
+    {"op":"lua_wait","condition":"FriendsFrame:IsVisible() and FriendsFrameFriendsScrollFrameButton1:IsVisible() and (FriendsFrameFriendsScrollFrameButton1.name:GetText() or ''):find(QAContactName,1,true) and FriendsFrameFriendsScrollFrameButton1.info:GetText()==select(4,GetFriendInfo(1))","timeout":12},
+    {"op":"capture","name":"01-friend-online"},
+    {"op":"peer_disconnect","timeout":75},
+    {"op":"lua_wait","condition":"GetNumFriends()==1 and select(2,GetNumFriends())==0 and GetFriendInfo(1)==QAContactName and not select(5,GetFriendInfo(1)) and select(7,GetFriendInfo(1))=='Meet at the inn'","timeout":16},
+    {"op":"lua_wait","condition":"FriendsFrameFriendsScrollFrameButton1.name:GetText()==QAContactName and FriendsFrameFriendsScrollFrameButton1.info:GetText()==QAContactZone","timeout":12},
+    {"op":"capture","name":"02-friend-offline"}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","timeout":140}, {"op":"wait_floor","timeout":80},
+    {"op":"lua_wait","condition":"GetNumFriends()==1 and select(2,GetNumFriends())==0 and GetFriendInfo(1) and GetFriendInfo(1)~=UNKNOWN and select(7,GetFriendInfo(1))=='Meet at the inn'","timeout":18},
+    {"op":"lua","code":"QAContactName=GetFriendInfo(1); assert(GetFriendInfo(QAContactName)==QAContactName); ToggleFriendsPanel()"},
+    {"op":"lua_wait","condition":"FriendsFrame:IsVisible() and FriendsFrameFriendsScrollFrameButton1:IsVisible() and FriendsFrameFriendsScrollFrameButton1.name:GetText()==QAContactName","timeout":12},
+    {"op":"capture","name":"03-friend-after-relogin"},
+    {"op":"lua","code":"RemoveFriend(1)"},
+    {"op":"lua_wait","condition":"GetNumFriends()==0 and not GetFriendInfo(QAContactName)","timeout":12},
+    {"op":"lua","code":"AddIgnore(QAContactName)"},
+    {"op":"lua_wait","condition":"GetNumIgnores()==1 and GetIgnoreName(1)==QAContactName and GetNumFriends()==0","timeout":12},
+    {"op":"lua","code":"QAFriendEvent=0; QARefresh=CreateFrame('Frame'); QARefresh:RegisterEvent('FRIENDLIST_UPDATE'); QARefresh:SetScript('OnEvent',function() QAFriendEvent=QAFriendEvent+1 end); ShowFriends()"},
+    {"op":"lua_wait","condition":"QAFriendEvent>0 and GetNumIgnores()==1 and GetIgnoreName(1)==QAContactName","timeout":12},
+    {"op":"lua","code":"DelIgnore(QAContactName)"},
+    {"op":"lua_wait","condition":"GetNumIgnores()==0 and GetNumFriends()==0","timeout":12}
+  ]
+}

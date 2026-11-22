@@ -48,3 +48,51 @@ their movement facing. Spline completion and stop packets clear stale horizontal
 movement flags. `WowUnreal.Npc.StationaryTargetFacing` covers target field updates,
 spline stops, target removal and the restrictions; the disconnected rendered
 route `44-keybinds-facing-offline.json` also checks target tracking and removal.
+
+## Directional movement packets
+
+Forward and backward each send their own start opcode, and releasing the
+longitudinal input sends `MSG_MOVE_STOP`. Left and right strafe have separate
+start opcodes and share `MSG_MOVE_STOP_STRAFE`. The direction edges carry the
+movement flags for that step. A switchover sends the new start opcode, and each
+axis can stop while the other remains active. Heartbeats continue to report
+position while a key is held. [Original movement event dispatch](../../wowdecomp/WoW/Source/Object/Movement.cpp#L4788)
+
+`WowUnreal.Traversal.LocalMovementTransitions` covers direction changes and
+their ordering alongside swim, jump and land transitions. The live
+[`82-ground-movement-packets.json`](../Scripts/Verification/82-ground-movement-packets.json)
+route verified backward, forward, strafe, jumps and held-input heartbeats.
+A second connected client received the backward start and stop from the server.
+
+## Flight permission
+
+`SMSG_MOVE_SET_CAN_FLY` (0x0343) and `SMSG_MOVE_UNSET_CAN_FLY` (0x0344) for the
+local player both receive `CMSG_MOVE_SET_CAN_FLY_ACK` (0x0345). The ACK contains
+the packed mover GUID, the echoed order counter, the current MovementInfo and a
+trailing float32 of 1.0 for grant or 0.0 for revoke. Space starts flight after
+the grant. An airborne revoke clears flight and ascent flags, starts falling and
+removes the permission before the ACK. A grounded revoke retains ground movement.
+[AzerothCore order](../../azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp#L16267) ·
+[AzerothCore ACK receiver](../../azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp#L1496) ·
+[Original flight events](../../wowdecomp/WoW/Source/Object/Movement.cpp#L5087) ·
+[Original ACK serialization](../../wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp#L11004)
+
+`WowUnreal.Network.LocalFlightPermission` verifies the byte layout, the
+grounded and airborne replies, and the handling of malformed or foreign orders.
+[`83-flight-permission-packets.json`](../Scripts/Verification/83-flight-permission-packets.json)
+verified the cold-login revoke, a server grant, takeoff, an airborne server
+revoke, descent and a normal jump after landing.
+[`83-flight-mount-aura-packets.json`](../Scripts/Verification/83-flight-mount-aura-packets.json)
+verified takeoff after applying the Golden Gryphon aura to a temporary character
+in Shattrath. Canceling the buff through `CancelUnitBuff` caused a server
+revoke, a fall and the return to a normal jump. With
+`-WowPacketAudit`, the socket log records the GUID and counter on both sides
+and the serialized flags, Z and apply value on each ACK.
+
+The mounted run also exposed a rendering gap. `IsMounted()` read a nonzero
+`UNIT_FIELD_MOUNTDISPLAYID`, and the flight capture shows the rider standing
+in the air without the gryphon. The field currently drives Lua state. Mount
+rendering needs to resolve the creature display, attach the rider at the
+mount's M2 attachment 0, apply the mounted pose, and remove the model when
+the field clears. [Native flight capture](../../../logs/wowunreal-packet-audit/phase3/mount-final/initial/01-mounted-flight.png) ·
+[Original mount presentation](../../wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp#L21363)

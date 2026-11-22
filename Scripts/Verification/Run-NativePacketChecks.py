@@ -1,0 +1,327 @@
+"""Run motion and social packet checks using the disposable native test fixture."""
+
+import argparse
+from collections import Counter
+import csv
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+
+SPECS = Path(__file__).resolve().parent
+ROOT = SPECS.parents[3]
+PRIVATE = ROOT / 'runtime/private/wowunreal-packet-audit-runs'
+EXE = ROOT / 'runtime/client-wowunreal/WowUnreal/Binaries/Win64/WowUnreal.exe'
+CASES = {'ground': '82-ground-movement-packets.json', 'flight': '83-flight-permission-packets.json'}
+PHASES = re.compile(r'(?:\[Lua\]|ScrollingMessageFrame:AddMessage:) QA_(MOVE|FLIGHT) ([a-z-]+)\s*$')
+AUDIT_RECORD = re.compile(r'^(?:\[[^\]\r\n]*\]\s*){0,2}LogWowPacketAudit:\s*'
+                          r'channel=(auth|world) direction=(rx|tx) opcode=(0x[0-9A-Fa-f]{1,8})(?: bytes=(\d{1,7}))?\s*$')
+FLIGHT_AUDIT = re.compile(r'LogWowPacketAudit(?:Flight)?: flight direction=(rx|tx) opcode=(0x03[0-9A-F]{2}) '
+                          r'guid=(\d+) counter=(\d+)(?: flags=(0x[0-9A-F]{8}) z=(-?\d+\.\d+) apply=([01]\.0))?\s*$')
+MOTION_IDS = {0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xBB, 0xC9, 0xEE, 0x343, 0x344, 0x345, 0x346, 0x359, 0x35A}
+SOCIAL_IDS = {0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E}
+STATE_QUERIES = (
+    'SELECT * FROM idlewow_characters.characters ORDER BY guid;',
+    'SELECT * FROM idlewow_characters.character_inventory ORDER BY guid,bag,slot,item;',
+    'SELECT * FROM idlewow_characters.item_instance ORDER BY guid;',
+    'SELECT * FROM idlewow_characters.character_social ORDER BY guid,friend,flags;',
+)
+LOGOUT_STEPS = (
+    {'op': 'lua', 'code': "QAPacketDeparture=false; QAPacketLogout=CreateFrame('Frame'); "
+     "QAPacketLogout:RegisterEvent('PLAYER_LEAVING_WORLD'); "
+     "QAPacketLogout:SetScript('OnEvent',function() QAPacketDeparture=true end); Logout()"},
+    {'op': 'lua_wait', 'condition': 'QAPacketDeparture', 'timeout': 45},
+)
+
+
+def load(name, path):
+    module_spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def extract_packets(log_file, file):
+    packets = Counter()
+    rejected = 0
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream, file.open('w', encoding='utf-8', newline='') as out:
+        writer = csv.writer(out, delimiter='\t', lineterminator='\n')
+        writer.writerow(('channel', 'direction', 'opcode', 'body_bytes'))
+        for line in stream:
+            if 'LogWowPacketAudit:' not in line:
+                continue
+            match = AUDIT_RECORD.fullmatch(line.rstrip('\r\n'))
+            if not match or (match[1] == 'world') != (match[4] is not None):
+                rejected += 1
+                continue
+            channel, direction, opcode, size = match.groups()
+            opcode = f'0x{int(opcode, 16):04X}'
+            packets[channel, direction, opcode] += 1
+            writer.writerow((channel, direction, opcode, size or ''))
+    return [dict(channel=channel, direction=direction, opcode=opcode, count=count)
+            for (channel, direction, opcode), count in sorted(packets.items())], rejected
+
+
+def motion_checks(timeline):
+    rows = {phase: [opcode for name, direction, opcode, _ in timeline if name == phase and direction == 'tx']
+            for phase in ('backward', 'strafe', 'forward', 'jump')}
+    edges = {0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xBB, 0xC9}
+    expected = {'backward': [0xB6, 0xB7], 'strafe': [0xB8, 0xB6, 0xB7, 0xBA],
+                'forward': [0xB5, 0xB7], 'jump': [0xBB, 0xC9]}
+    result = {name: [opcode for opcode in data if opcode in edges] == expected[name]
+              for name, data in rows.items()}
+    back = rows['backward']
+    result['heartbeatWhileHeld'] = result['backward'] and 0xEE in back[back.index(0xB6)+1:back.index(0xB7)]
+    observed_back = [opcode for name, direction, opcode, _ in timeline if name == 'backward' and direction == 'rx' and opcode in edges]
+    result['observerReceivedEdges'] = observed_back == [0xB6, 0xB7]
+    return result
+
+
+def flight_checks(timeline):
+    pairs = {phase: [(direction, opcode) for name, direction, opcode, _ in timeline
+                     if name == phase and opcode in {0x343, 0x344, 0x345}]
+             for phase in ('login', 'grant', 'revoke')}
+    retry = [opcode for name, direction, opcode, _ in timeline if name == 'retry' and direction == 'tx']
+    return {
+        'initialUnsetAcknowledged': pairs['login'][:2] == [('rx', 0x344), ('tx', 0x345)],
+        'grantAcknowledged': pairs['grant'][:2] == [('rx', 0x343), ('tx', 0x345)],
+        'airborneBeforeRevoke': any(phase == 'airborne' for phase, *_ in timeline),
+        'airborneUnsetAcknowledged': pairs['revoke'][:2] == [('rx', 0x344), ('tx', 0x345)],
+        'ordinaryJumpAfterRevoke': 0xBB in retry and 0x346 not in retry,
+    }
+
+
+def social_checks(timeline, relog):
+    tx = {opcode for _, direction, opcode, _ in timeline if direction == 'tx'}
+    rx = [(opcode, size) for _, direction, opcode, size in timeline if direction == 'rx']
+    checks = {
+        'populatedContactList': any(opcode == 0x67 and size > 8 for opcode, size in rx),
+        'friendStatus': any(opcode == 0x68 for opcode, _ in rx),
+    }
+    if relog:
+        checks.update(removedFriend=0x6A in tx, addedAndRemovedIgnore={0x6C, 0x6D} <= tx)
+    else:
+        checks.update(addedFriend=0x69 in tx, updatedNoteAndRefetchedList={0x66, 0x6B} <= tx)
+    return checks
+
+
+def extract_timeline(log_file, file, route):
+    phase = 'login'
+    relevant = SOCIAL_IDS if route == 'social' else MOTION_IDS if route == 'ground' else {0x343, 0x344, 0x345, 0x346, 0xBB, 0xC9, 0x136}
+    timeline = []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            marker = PHASES.search(line)
+            if marker:
+                phase = marker[2]
+                timeline.append((phase, '', 0, 0))
+            packet = AUDIT_RECORD.fullmatch(line.rstrip('\r\n'))
+            if packet and packet[1] == 'world' and int(packet[3], 16) in relevant:
+                timeline.append((phase, packet[2], int(packet[3], 16), int(packet[4])))
+    with file.open('w', encoding='utf-8', newline='') as stream:
+        writer = csv.writer(stream, delimiter='\t', lineterminator='\n')
+        writer.writerow(('phase', 'direction', 'opcode', 'body_bytes'))
+        for name, direction, opcode, size in timeline:
+            writer.writerow((name, direction, f'0x{opcode:04X}' if opcode else '', size if opcode else ''))
+    return [row for row in timeline if row[1]] if route != 'flight' else timeline
+
+
+def check_flight_fields(log_file, own_guid, landing_z, require_phases):
+    phase = 'login'
+    audit_rows = []
+    recognized_standard_rows = 0
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            marker = PHASES.search(line)
+            if marker:
+                phase = marker[2]
+            wire = FLIGHT_AUDIT.search(line)
+            if wire:
+                direction, opcode, guid, counter, flags, z, apply = wire.groups()
+                if (direction == 'tx') != (flags is not None):
+                    continue
+                recognized_standard_rows += 'LogWowPacketAudit:' in line
+                entry = {'phase': phase, 'direction': direction, 'opcode': opcode, 'guidMatchesFixture': int(guid) == own_guid,
+                         'counter': int(counter)}
+                if flags:
+                    entry.update(flags=flags, z=float(z), apply=float(apply))
+                audit_rows.append(entry)
+    if not require_phases:
+        return audit_rows, recognized_standard_rows, {}
+
+    def find_pair(phase, opcode, apply, required=0, forbidden=0):
+        rows = [row for row in audit_rows if row['phase'] == phase and row['guidMatchesFixture']]
+        if len(rows) != 2:
+            return None
+        rx, tx = rows
+        if rx['direction'] != 'rx' or rx['opcode'] != opcode or tx['direction'] != 'tx' or tx['opcode'] != '0x0345':
+            return None
+        flags = int(tx['flags'], 16)
+        if rx['counter'] != tx['counter'] or tx['apply'] != apply or flags & required != required or flags & forbidden:
+            return None
+        return tx
+
+    can_fly, flying, falling = 0x01000000, 0x02000000, 0x00001000
+    login = find_pair('login', '0x0344', 0, forbidden=can_fly | flying)
+    grant = find_pair('grant', '0x0343', 1, required=can_fly, forbidden=flying)
+    revoke = find_pair('revoke', '0x0344', 0, required=falling, forbidden=can_fly | flying)
+    return audit_rows, recognized_standard_rows, {
+        'initialUnsetFields': bool(login), 'grantFields': bool(grant), 'airborneUnsetFields': bool(revoke),
+        'measuredClimbAndLanding': bool(grant and revoke and landing_z is not None and
+                                       revoke['z'] - grant['z'] > 1 and revoke['z'] - landing_z > 1),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('route', choices=(*CASES, 'social'))
+    parser.add_argument('name')
+    parser.add_argument('--spec', type=Path)
+    parser.add_argument('--receipt', required=True, type=Path)
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--baseline', action='store_true')
+    args = parser.parse_args()
+    if not re.fullmatch(r'[a-z0-9-]{1,32}', args.name):
+        parser.error('Use a simple unique run name')
+    if not args.spec and args.route not in CASES:
+        parser.error('Supply the social scenario with --spec')
+    source = (args.spec or SPECS / CASES[args.route]).resolve()
+    if source.parent != SPECS.resolve():
+        parser.error('Use a scenario in the source verification directory')
+
+    primary = load('owned_primary', ROOT / 'scripts/test-wowunreal-ui-primary.py')
+    from native_client_log import inspect_client_log
+
+    runtime_hash = digest(EXE)
+    receipt = json.loads(args.receipt.read_text(encoding='utf-8-sig'))
+    if runtime_hash != receipt['installedRuntimeSha256'].lower():
+        raise RuntimeError('Installed executable differs from the selected receipt')
+    public = args.output.resolve() / args.name
+    private = PRIVATE / args.name
+    public.mkdir(exist_ok=False)
+    private.mkdir(exist_ok=False)
+    primary.LOGS = private
+    peer = primary.peer
+    peer.LOGS = private
+
+    def state_fingerprint():
+        return tuple(hashlib.sha256(json.dumps(peer.sql(query), ensure_ascii=False).encode()).hexdigest() for query in STATE_QUERIES)
+
+    baseline = state_fingerprint()
+    spec = peer.read_json(source)
+    generated = private / 'route.json'
+    peer.write_json(generated, spec)
+    sessions = []
+    result = {'route': args.route, 'runtimeSha256': runtime_hash, 'sourceRevision': receipt['sourceRevision'],
+              'spec': source.name, 'specSha256': digest(source), 'baseline': args.baseline, 'sessions': sessions}
+
+    def run_native_probe(fixture, run_name, scenario):
+        scenario = {**scenario, 'steps': [*scenario['steps'], *LOGOUT_STEPS]}
+        launch = private / run_name
+        launch.mkdir()
+        manifest = launch / 'process.json'
+        launch_spec = launch / 'route.json'
+        log_file = launch / 'client.log'
+        scenario['output'] = str(launch / 'captures')
+        peer.write_json(launch_spec, scenario)
+        fixture['manifest'] = str(manifest)
+        peer.write_json(primary.FIXTURE, fixture)
+        cfg = peer.read_json(ROOT / 'runtime/client-wowunreal/idle-wow.json')
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        launch_args = [str(EXE), f'-wowdata={cfg["DataPath"]}', f'-UserDir={fixture["userDir"]}',
+                       f'-abslog={log_file}', f'-character={fixture["character"]}', f'-gameplayprobe={launch_spec}',
+                       '-autologin', '-autologintimeout=120', '-windowed', '-nosplash', '-WowPacketAudit',
+                       f'-resx={scenario.get("width", 1280)}', f'-resy={scenario.get("height", 720)}']
+        with subprocess.Popen(launch_args, cwd=EXE.parents[3], startupinfo=startup,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+            try:
+                owned = {'pid': process.pid, 'output': scenario['output'], 'steps': str(launch_spec)}
+                peer.write_json(manifest, owned)
+                process_exit = process.wait(timeout=720)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=10)
+        captures = Path(scenario['output'])
+        report = peer.read_json(captures / 'probe.json')
+        passed = bool(report and report.get('passed') and process_exit == 0)
+        run = public / ('relog' if sessions else 'initial')
+        run.mkdir()
+        packets, malformed = extract_packets(log_file, run / 'packets.tsv')
+        timeline = extract_timeline(log_file, run / 'timeline.tsv', args.route)
+        if args.route == 'ground':
+            checks = motion_checks(timeline)
+        elif args.route == 'flight':
+            checks = flight_checks(timeline)
+            if source.name == '83-flight-mount-aura-packets.json':
+                checks['normalMountAuraCancel'] = ('revoke', 'tx', 0x136, 4) in timeline
+        else:
+            checks = social_checks(timeline, relog=bool(sessions))
+        audit_rows, recognized, field_checks = check_flight_fields(
+            log_file, fixture['guid'], report.get('z') if report else None, args.route == 'flight')
+        checks.update(field_checks)
+        malformed -= recognized
+        if audit_rows and args.route == 'flight':
+            peer.write_json(run / 'flight-fields.json', {'frames': audit_rows, 'finalActorZ': report.get('z') if report else None})
+        if passed:
+            for screenshot in captures.glob('*.png'):
+                shutil.copyfile(screenshot, run / screenshot.name)
+        summary = {'nativeProcessExit': process_exit, 'nativeRoutePassed': passed, 'plannedSteps': len(scenario['steps']),
+                   'reportedSteps': len(report['steps']) if report else 0, 'nativeClientLog': inspect_client_log(log_file),
+                   'metadataRows': sum(packet['count'] for packet in packets), 'rejectedMetadataRows': malformed,
+                   'packets': packets,
+                   'checks': checks}
+        if report and not passed:
+            step = len(report['steps'])
+            summary['failedStep'] = scenario['steps'][step]['op'] if step < len(scenario['steps']) else 'shutdown'
+        sessions.append(summary)
+        return owned, passed
+
+    primary.run_native_probe = run_native_probe
+    sys.argv = [str(primary.__file__), '--steps', str(generated), '--name', args.name]
+    if not spec.get('qaPeer'):
+        sys.argv += ['--fixture-slot', args.name]
+    try:
+        result['routeExit'] = primary.main()
+    except Exception as error:
+        result['routeExit'] = 1
+        result['exceptionType'] = type(error).__name__
+        (private / 'failure.txt').write_text(str(error), encoding='utf-8')
+    finally:
+        fixture = peer.read_json(primary.FIXTURE)
+        result['ownedFixtureClosed'] = bool(fixture and fixture.get('closed') and fixture.get('restored'))
+        result['credentialsRemoved'] = bool(fixture and not fixture.get('password') and
+                                            not (Path(fixture['userDir']) / 'Saved/WowCredentials.json').exists())
+        result['preexistingStateMatched'] = baseline == state_fingerprint()
+        result['runtimeUnchanged'] = runtime_hash == digest(EXE)
+        result['realmOffline'] = peer.sql('SELECT COUNT(*) FROM idlewow_characters.characters WHERE online<>0;') == [['0']]
+    cleanup = all(result[k] for k in ('ownedFixtureClosed', 'credentialsRemoved', 'preexistingStateMatched', 'runtimeUnchanged', 'realmOffline'))
+    complete = len(sessions) == (2 if spec.get('qaRelogSteps') else 1)
+    accepted = complete and result['routeExit'] == 0 and all(
+        s['nativeRoutePassed'] and s['nativeClientLog']['status'] == 'clean' and s['metadataRows'] and
+        not s['rejectedMetadataRows'] and all(s['checks'].values()) for s in sessions)
+    result['accepted'] = accepted and cleanup
+    for directory, session in zip(('initial', 'relog'), sessions):
+        evidence = {'runtimeSha256': runtime_hash, 'auditEnabled': True, 'ownedFixtureClosed': result['ownedFixtureClosed'],
+                    'credentialsRemoved': result['credentialsRemoved'], 'preexistingStateMatched': result['preexistingStateMatched'],
+                    'runtimeUnchanged': result['runtimeUnchanged']}
+        peer.write_json(public / directory / 'result.json', {**evidence, **session})
+    peer.write_json(public / 'result.json', result)
+    print(f'{args.name}: {len(sessions)} sessions, acceptance={accepted}, fixture cleanup={cleanup}', flush=True)
+    return int(not cleanup or (not args.baseline and not accepted))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,0 +1,32 @@
+{
+  "description": "Cancel a real flying-mount aura over Shattrath and verify the resulting live fall and ordinary jump.",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {"map":530,"x":-1838.16,"y":5301.79,"z":-12.428,"facing":5.9517},
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":160},
+    {"op":"assert_map","id":530,"timeout":100},
+    {"op":"wait_floor","timeout":60},
+    {"op":"lua","code":"assert(not IsFlying()); print('QA_FLIGHT grant'); SendChatMessage('.aura 32235','SAY')"},
+    {"op":"lua_wait","condition":"IsMounted() and UnitBuff('player', (GetSpellInfo(32235)))","timeout":15},
+    {"op":"input_key","name":"SpaceBar","event":"press"},
+    {"op":"wait","seconds":0.85},
+    {"op":"input_key","name":"SpaceBar","event":"release"},
+    {"op":"capture","name":"01-mounted-flight"},
+    {"op":"lua","code":"print(IsFlying() and 'QA_FLIGHT airborne' or 'QA_FLIGHT on-ground'); print('QA_FLIGHT revoke'); CancelUnitBuff('player', (GetSpellInfo(32235)))"},
+    {"op":"lua_wait","condition":"not IsFlying() and not IsMounted()","timeout":8},
+    {"op":"wait_floor","timeout":15},
+    {"op":"capture","name":"02-after-dismount"},
+    {"op":"lua","code":"print('QA_FLIGHT retry')"},
+    {"op":"input_key","name":"SpaceBar","event":"press"},
+    {"op":"wait_unit_animation","unit":"player","id":37,"timeout":5},
+    {"op":"lua","code":"assert(not IsFlying())"},
+    {"op":"input_key","name":"SpaceBar","event":"release"},
+    {"op":"wait","seconds":0.25},
+    {"op":"wait_floor","timeout":10},
+    {"op":"lua","code":"assert(not IsFlying()); print('QA_FLIGHT end')"}
+  ]
+}

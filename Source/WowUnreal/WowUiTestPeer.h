@@ -10,6 +10,7 @@ public:
     bool Start(const FString& Fixture,uint64 MainGuid,bool CleanupOnly=false);
     void Tick();
     void Stop();
+    bool LogoutKeepingCharacter();
     bool Ready() const;
     bool Complete() const { return Finished; }
     const FString& Error() const { return Failure; }
@@ -21,6 +22,7 @@ private:
     FString Path,Token,Character,Failure,LastPhase;
     uint64 MasterGuid=0,CharacterGuid=0;
     bool Creating=false,Entering=false,Stopping=false,Deleting=false,Finished=false,Cleanup=false,WorldReady=false;
+    bool KeepCharacterOnLogout=false;
     double LastPing=0,StopAt=0;
     bool Walking=false,WalkComplete=false;
     int32 WalkRequest=0;

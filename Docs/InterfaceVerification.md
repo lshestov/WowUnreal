@@ -94,3 +94,21 @@ The report includes a searchable HTML table, a JSON matrix, and totals. Field re
 ends of the specific layout reviewed. Size checks enforce only the documented length or stride.
 A registered handler, a frame seen on the socket and an in-game result are independent pieces
 of evidence. Preserve rare, ungenerated and directionally inapplicable opcodes in the source inventory.
+
+### Movement orders and contact lists
+
+Run these checks from `Scripts/Verification` against the local AzerothCore realm. Use a fresh
+run name and the installation receipt for the executable being tested. Each invocation creates
+its own QA characters and keeps its captures and packet receipts under the output directory.
+
+```powershell
+python Run-NativePacketChecks.py ground ground-check --receipt $receipt --output $output
+python Run-NativePacketChecks.py flight flight-check --receipt $receipt --output $output
+python Run-NativePacketChecks.py social contacts-check --spec 84-contact-list-roundtrip.json --receipt $receipt --output $output
+```
+
+The ground route uses the normal bound keys and a second player to check the movement packets
+forwarded by the server. The flight route pairs each order with its acknowledgement by mover
+and counter, then checks the movement flags and height. The social route checks a populated
+stock friends window, the change to offline status and the retained note after a fresh client
+login. It finishes by removing the friend and exercising the ignore list.

@@ -65,6 +65,16 @@ void FWowUiTestPeer::Stop()
     if(Client->PacketHandler.GroupInfo.FindMember(MasterGuid)) Client->SendRawPacket(0x007B,{});
     if(Client->GetState()==EWowSessionState::WorldInGame) Client->RequestLogout();
 }
+
+bool FWowUiTestPeer::LogoutKeepingCharacter()
+{
+    if (KeepCharacterOnLogout) return true;
+    if (Cleanup || !Ready() || CharacterGuid == 0) return false;
+    KeepCharacterOnLogout = true;
+    Stop();
+    return true;
+}
+
 void FWowUiTestPeer::Tick()
 {
     if(!Client.IsValid() || Finished) return;
@@ -85,6 +95,21 @@ void FWowUiTestPeer::Tick()
     if(State==EWowSessionState::WorldHaveCharList)
     {
         const auto Characters=Client->GetCachedCharacters();
+        if (Stopping && KeepCharacterOnLogout)
+        {
+            if (Characters.Num() != 1 || Characters[0].Name != Character || uint64(Characters[0].Guid) != CharacterGuid)
+            {
+                Client->Disconnect();
+                Failure = TEXT("QA peer character identity changed during logout");
+                Finished = true;
+                Status(TEXT("cleanup_failed"));
+                return;
+            }
+            Client->Disconnect();
+            Finished = true;
+            Status(TEXT("offline"));
+            return;
+        }
         if(Characters.Num()>1 || (Characters.Num()==1 && Characters[0].Name!=Character)) {Fail(TEXT("QA peer account contains an unexpected character")); return;}
         if(Characters.Num()==1) CharacterGuid=uint64(Characters[0].Guid);
         if(Stopping || Cleanup)

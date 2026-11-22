@@ -1,0 +1,32 @@
+{
+  "description": "Observe cold login flight permission, ascend on Space after a server grant, revoke in the air and verify ordinary jump afterward.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(not IsFlying()); print('QA_FLIGHT grant'); SendChatMessage('.gm fly on','SAY')"},
+    {"op":"wait","seconds":1},
+    {"op":"input_key","name":"SpaceBar","event":"press"},
+    {"op":"wait","seconds":1.1},
+    {"op":"input_key","name":"SpaceBar","event":"release"},
+    {"op":"capture","name":"01-after-server-grant"},
+    {"op":"lua","code":"print(IsFlying() and 'QA_FLIGHT airborne' or 'QA_FLIGHT on-ground'); print('QA_FLIGHT revoke'); SendChatMessage('.gm fly off','SAY')"},
+    {"op":"lua_wait","condition":"not IsFlying()","timeout":5},
+    {"op":"wait_floor","timeout":15},
+    {"op":"capture","name":"02-after-server-revoke"},
+    {"op":"lua","code":"print('QA_FLIGHT retry')"},
+    {"op":"input_key","name":"SpaceBar","event":"press"},
+    {"op":"wait_unit_animation","unit":"player","id":37,"timeout":5},
+    {"op":"lua","code":"assert(not IsFlying())"},
+    {"op":"input_key","name":"SpaceBar","event":"release"},
+    {"op":"wait","seconds":0.25},
+    {"op":"wait_floor","timeout":10},
+    {"op":"lua","code":"assert(not IsFlying()); print('QA_FLIGHT end')"}
+  ]
+}

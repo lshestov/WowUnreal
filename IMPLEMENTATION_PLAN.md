@@ -637,3 +637,15 @@ build, automation, native autologin and rendered screenshot verification):
 - `./Scripts/run_map.sh <MapName>` — Launch specific test map
 - `./Scripts/run_model_viewer.sh` — Model viewer with orbit camera
 - Network test: `-testscene=network` (headless E2E)
+
+### Wrath movement and social packet regressions
+
+- [x] Send start and stop events for forward, backward and strafe input. Verify
+  the backward start and stop in the observing player's session on the local realm.
+- [x] Acknowledge flight permission changes with the mover's current state and the
+  server counter. Verify revocation in the air, descent and the next ground jump,
+  including cancellation of a flying mount aura.
+- [x] Load populated friend and ignore lists. Verify online presence, the last known
+  zone at disconnect, persisted notes after a second login and removal from both lists.
+- [ ] Verify a populated equipment-set list, equip a saved set through the stock
+  manager and check the stored equipment after a second login.

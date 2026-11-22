@@ -35,7 +35,7 @@ PRIMARY_SENDERS = ("SendRawPacket", "SendPacket", "SendMovementInfo", "SendMovem
                    "OnSendPacket.Execute", "OnSendPacket.ExecuteIfBound", "OnSendResponse.Execute",
                    "OnSendResponse.ExecuteIfBound")
 LUA_SENDERS = {"LuaGuildApi.cpp", "LuaGroupApi.cpp", "LuaInspectApi.cpp", "LuaLfgApi.cpp", "LuaLootApi.cpp",
-               "LuaPvpApi.cpp", "LuaRaidBrowserApi.cpp"}
+               "LuaPvpApi.cpp", "LuaRaidBrowserApi.cpp", "LuaSocialApi.cpp"}
 
 
 class Source:
@@ -422,6 +422,7 @@ def one(sources, name):
 
 
 def scan_send_calls(inventory, sources):
+    transitions = next((source for source in sources if source.path.endswith("/WowLocalMovementTransitions.h")), None)
     for source in sources:
         filename = source.path.rsplit("/", 1)[-1]
         calls = dict.fromkeys(PRIMARY_SENDERS, 0)
@@ -446,12 +447,33 @@ def scan_send_calls(inventory, sources):
             kind = "qa_send" if filename in QA_FILES else "send"
             if filename == "WowGameplayProbe.cpp" and match[1] == "SendPacket" and expression.startswith("OfflineSpline"):
                 continue  # The probe lambda calls FWowPacketHandler directly, with no world socket.
-            if review_forwarding(inventory, source, filename, match[1], expression, offset):
+            if review_forwarding(inventory, source, filename, match[1], expression, offset, transitions):
                 continue
             inventory.out(source, offset, expression, kind, match[1])
 
 
-def review_forwarding(inventory, source, filename, sender, expression, offset):
+def scan_opcode_assignments(inventory, source, start, end, kind, target):
+    for match in re.compile(r"\bOpcode\s*=(?!=)\s*([^;]+);").finditer(source.code, start, end):
+        if values_in_expression(match[1]):
+            inventory.out(source, match.start(1), match[1], kind, target)
+
+
+def review_movement_event_send(inventory, source, expression, offset, transitions):
+    start, end = body(source, r"\bvoid\s+AWowGameplayController::SendMovementUpdate\s*\([^)]*\)")
+    if not start < offset < end:
+        return False
+    if expression == "Event.Opcode":
+        loop = re.compile(r"\bEvent\s*:\s*WowLocalMovement::BuildEvents\s*\([^()]*\bOpcode\s*\)\s*\)\s*\{")
+        if not transitions or not loop.search(source.code, start, offset):
+            return False
+        first, last = body(transitions, r"\bBuildEvents\s*\([^)]*\)")
+        scan_opcode_assignments(inventory, transitions, first, last, "movement_event_assignment",
+                                "WowLocalMovement::BuildEvents -> SendMovementInfo")
+    scan_opcode_assignments(inventory, source, start, offset, "opcode_assignment", "SendMovementInfo")
+    return True
+
+
+def review_forwarding(inventory, source, filename, sender, expression, offset, transitions):
     # These forward a value already accounted for at a scanned caller or table.
     passthrough = {
         ("WowConnectionManager.cpp", "SendPacket", "Opcode"),
@@ -471,11 +493,8 @@ def review_forwarding(inventory, source, filename, sender, expression, offset):
         for match in re.finditer(rf"\bOpcode\s*=\s*({OPCODE})\s*;", source.code[:offset]):
             inventory.out(source, match.start(1), match[1], "opcode_assignment", sender)
         return True
-    if filename == "WowGameplayController.cpp" and sender == "SendMovementInfo" and expression == "Opcode":
-        for match in re.finditer(r"\bOpcode\s*=\s*([^;]+);", source.code[:offset]):
-            if values_in_expression(match[1]):
-                inventory.out(source, match.start(1), match[1], "opcode_assignment", sender)
-        return True
+    if filename == "WowGameplayController.cpp" and sender == "SendMovementInfo" and expression in ("Opcode", "Event.Opcode"):
+        return review_movement_event_send(inventory, source, expression, offset, transitions)
     if filename == "LuaPvpApi.cpp" and sender == "Send" and expression == "Op":
         pushed = list(re.finditer(r"\blua_pushinteger\(L,(\w+)\[I\]\)", source.code[:offset]))
         if pushed:

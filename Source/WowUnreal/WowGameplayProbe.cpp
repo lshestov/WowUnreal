@@ -1052,6 +1052,23 @@ struct FWowGameplayProbe
                 C.UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("QAUiPeerGuid=%llu; QAUiPeerName='%s'; QAUiPeerGuids=QAUiPeerGuids or {}; QAUiPeerNames=QAUiPeerNames or {}; QAUiPeerGuids[%d]=QAUiPeerGuid; QAUiPeerNames[%d]=QAUiPeerName"),Peer->Guid(),*Peer->Get()->GetCharacterName(),int32(PeerIndex)+1,int32(PeerIndex)+1));
             }
         }
+        else if (Op == TEXT("peer_disconnect"))
+        {
+            const TArray<TSharedPtr<FJsonValue>>* RelogSteps = nullptr;
+            if (!Spec->TryGetArrayField(TEXT("qaRelogSteps"), RelogSteps) || RelogSteps->IsEmpty() ||
+                !Peer || !Peer->LogoutKeepingCharacter())
+            {
+                Failure = TEXT("Preserving an owned QA peer requires a relog scenario and an active peer login");
+                Finish(C, false);
+                return;
+            }
+            Done = Peer->Complete();
+        }
+        else if (Op == TEXT("peer_wait_for_primary"))
+        {
+            Done = Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid()) &&
+                Peer->Get()->PacketHandler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid);
+        }
         else if(Op==TEXT("peer_target")) {if(Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid())) {C.SetTarget(Peer->Guid()); Done=true;}}
         else if (Op == TEXT("peer_whisper"))
         {
