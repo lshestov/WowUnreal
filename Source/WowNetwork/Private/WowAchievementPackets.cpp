@@ -59,10 +59,18 @@ void FWowPacketHandler::HandleInspectAchievements(FPacketReader& R)
 void FWowPacketHandler::HandleAchievementEarned(FPacketReader& R)
 {
     uint64 Guid=0; if(!Packed(R,Guid) || !R.CanRead(12)) return;
-    const uint32 Id=R.ReadU32(),When=R.ReadU32(); R.ReadU32();
-    if(!Id || Guid!=EntityManager.LocalPlayerGuid || !Guid || !Date(When) || R.Remaining()) return;
-    const bool New=!Achievements.Own.Completed.Contains(Id); Achievements.Own.Completed.Add(Id,When); ++Achievements.Revision;
-    if(New) {if(Achievements.Earned.Num()>=256) Achievements.Earned.RemoveAt(0); Achievements.Earned.Add(Id);}
+    const uint32 Id=R.ReadU32(),When=R.ReadU32(),Silent=R.ReadU32();
+    if(!Id || !Guid || !Date(When) || R.Remaining()) return;
+    if (Guid==EntityManager.LocalPlayerGuid)
+    {
+        const bool New=!Achievements.Own.Completed.Contains(Id);
+        Achievements.Own.Completed.Add(Id,When);
+        ++Achievements.Revision;
+        if (!New || Silent) return;
+        if (Achievements.Earned.Num()>=256) Achievements.Earned.RemoveAt(0);
+        Achievements.Earned.Add(Id);
+    }
+    if (!Silent) OnAchievementEffect.Broadcast(Guid,Id);
 }
 void FWowPacketHandler::HandleAchievementCriteria(FPacketReader& R)
 {

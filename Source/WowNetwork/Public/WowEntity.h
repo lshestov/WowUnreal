@@ -15,7 +15,10 @@ namespace WowMovementFlags
 {
     inline constexpr uint32 PITCH_UP = 0x00000040;
     inline constexpr uint32 PITCH_DOWN = 0x00000080;
+    inline constexpr uint32 ROOT = 0x00000800;
     inline constexpr uint32 FALLING = 0x00001000;
+    inline constexpr uint32 FALLING_FAR = 0x00002000;
+    inline constexpr uint32 PENDING_ROOT = 0x00100000;
     inline constexpr uint32 SWIMMING = 0x00200000;
     inline constexpr uint32 ASCENDING = 0x00400000;
     inline constexpr uint32 DESCENDING = 0x00800000;
@@ -51,6 +54,7 @@ struct WOWNETWORK_API FWowMovementInfo
     float TurnRate = 3.1415f;
     float PitchRate = 0.0f;
     float WalkSpeed = 2.5f;
+    float CollisionHeight = 0.0f;
     uint64 TransportGuid = 0;
     FVector TransportOffset = FVector::ZeroVector;
     float TransportOrientation = 0.0f;
@@ -144,12 +148,15 @@ struct FWowMailAttachment
     uint8 AttachmentIndex = 0;
     uint32 ItemGuidLow = 0;
     uint32 ItemEntry = 0;
+    struct FEnchantment { uint32 Id=0, Duration=0, Charges=0; };
+    FEnchantment Enchantments[7]{};
     int32 RandomPropertyId = 0;
     uint32 SuffixFactor = 0;
     uint32 Count = 0;
     uint32 Charges = 0;
     uint32 MaxDurability = 0;
     uint32 Durability = 0;
+    uint8 Reserved = 0;
 };
 
 // Mail header/body plus attachment data

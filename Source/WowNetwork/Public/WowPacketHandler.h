@@ -8,6 +8,7 @@
 #include "WowLfgState.h"
 #include "WowAchievementState.h"
 #include "WowSpellLaunch.h"
+#include "WowEquipmentSet.h"
 
 struct FSpellDbcEntry;
 
@@ -103,6 +104,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnTaxiActivateReply, uint8 /*Result*/);
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnTeleportRequest, uint64 /*Guid*/, uint32 /*OrderCounter*/, uint32 /*Time*/, FVector /*Position*/, float /*Orientation*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLocalMonsterMove, const FWowMovementInfo&);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalFlightPermissionChanged, bool /*bCanFly*/, FWowMovementInfo& /*Movement*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalRootChanged, bool /*bRooted*/, FWowMovementInfo& /*Movement*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalCollisionHeightChanged, float /*Height*/, FWowMovementInfo& /*Movement*/);
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnMapTransfer, uint32 /*MapId*/, float /*X*/, float /*Y*/, float /*Z*/, float /*Orientation*/);
 DECLARE_MULTICAST_DELEGATE(FOnPlayerDeath);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnEntityDeath, uint64 /*Guid*/);
@@ -225,7 +228,8 @@ public:
     TMap<uint64,FWowSpellLaunch> RecentSpellLaunches;
     TMap<uint64,FCast> Casts;
     // Wrath reports a local rejection privately and then broadcasts the same cast.
-    struct FCastFailure {uint32 Spell=0; uint8 Counter=0; bool Private=false;};
+    enum class ECastFailurePacket : uint8 { Private=1, Failure=2, FailedOther=4 };
+    struct FCastFailure {uint32 Spell=0; uint8 Counter=0; uint8 Received=0;};
     TMap<uint64,FCastFailure> CastFailures;
     TMap<uint8,uint32> LocalCastRequests;
     uint8 PendingAttackCounter=0;
@@ -308,6 +312,8 @@ public:
     FWowLfgState Lfg;
     void ResetLfgState();
     FWowAchievementState Achievements;
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnAchievementEffect,uint64,uint32);
+    FOnAchievementEffect OnAchievementEffect;
     void ResetAchievementState();
     void ResetPvpState();
     void ResetInspectState(uint64 Guid=0);
@@ -358,11 +364,40 @@ public:
     double CorpseDeadline=0;
     void ResetMapState();
     uint32 DungeonDifficulty=0,RaidDifficulty=0;
+    uint32 InstanceDifficulty=0, DynamicDifficulty=0;
+    struct FAccountDataTimes
+    {
+        uint32 ServerTime=0;
+        uint32 KnownMask=0;
+        uint32 Timestamps[8]{};
+    } AccountDataTimes;
+    void ClearCharacterAccountTimes();
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnObjectSound,uint32,uint64);
+    FOnObjectSound OnObjectSound;
     struct FSavedInstance { uint32 Map=0,Difficulty=0,Reset=0; uint64 Id=0; bool Locked=false,Extended=false; };
     TArray<FSavedInstance> SavedInstances;
     struct FReputation { int32 Standing=0; uint8 Flags=0; };
     TArray<FReputation> Reputations;
     TMap<uint32,uint8> ForcedReactions; // Faction.dbc ID -> Lua reaction rank (1..8).
+
+    const TArray<FWowEquipmentSet>& GetEquipmentSets() const { return EquipmentSets; }
+    const FWowEquipmentSet* FindEquipmentSet(uint32 Index) const;
+    const FWowEquipmentSet* FindEquipmentSet(const FString& Name) const;
+    TOptional<FWowEquipmentSetItemLocation> FindEquipmentSetItem(uint64 Guid) const;
+    uint32 GetEquipmentSetRevision() const { return EquipmentSetRevision; }
+    uint32 GetEquipmentSetSession() const { return EquipmentSetSession; }
+    uint32 GetEquipmentSetSwapRevision() const { return EquipmentSetSwapRevision; }
+    const FWowEquipmentSetSwap& GetEquipmentSetSwap() const { return EquipmentSetSwap; }
+    bool HasPendingEquipmentSetSwap() const { return !PendingEquipmentSetName.IsEmpty(); }
+    bool HasEquipmentSetList() const { return bEquipmentSetListLoaded; }
+    void ResetEquipmentSets();
+    uint8 GetLocalStandState() const;
+    bool RequestLocalStandState(uint8 State);
+    void ResetLocalStandState() { PendingLocalStandState.Reset(); }
+    bool SaveEquipmentSet(const FString& Name, const FString& Icon, uint32 IgnoredSlots,
+        const FWowEquipmentSet* Existing = nullptr);
+    bool DeleteEquipmentSet(uint32 Index);
+    bool UseEquipmentSet(uint32 Index, FWowEquipmentSetWarnings& Warnings);
 
     /** ── Social System ──────────────────────────────────────────────────── */
     /** Friends list */
@@ -489,6 +524,28 @@ public:
     FOnLootClosed OnLootClosed;
     FOnLootCompleted OnLootCompleted;
     FOnVendorOpened OnVendorOpened;
+    struct FTrainerOffer
+    {
+        uint32 Spell=0, Cost=0, TalentCost=0, ProfessionCost=0, Skill=0, Rank=0;
+        uint32 RequiredSpells[3]{};
+        uint8 State=0, Level=0;
+    };
+    struct FTrainer
+    {
+        uint64 Guid=0;
+        uint32 Type=0, Selected=0, PendingPurchase=0;
+        FString Greeting;
+        TArray<FTrainerOffer> Offers;
+    } Trainer;
+    uint32 TrainerRevision=0;
+    TSet<uint32> UnlearnedTrainerSpells;
+    DECLARE_MULTICAST_DELEGATE(FOnTrainer);
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnTrainerFailure,uint32);
+    FOnTrainer OnTrainerShow, OnTrainerUpdate, OnTrainerClosed;
+    FOnTrainerFailure OnTrainerFailure;
+    void RequestTrainerList(uint64 Guid);
+    void BuyTrainerSpell(uint32 Spell);
+    void CloseTrainer();
     FOnVendorUpdated OnVendorUpdated;
     FOnVendorError OnVendorError;
     DECLARE_MULTICAST_DELEGATE_OneParam(FRefundResult,uint32);
@@ -512,6 +569,12 @@ public:
     FOnQuestAccepted OnQuestAccepted;
     FOnQuestComplete OnQuestComplete;
     FOnQuestRewarded OnQuestRewarded;
+    struct FQuestRewardReceipt
+    {
+        uint32 QuestId=0, Experience=0;
+        int32 Money=0;
+        uint32 HonorTenths=0, Talents=0, ArenaPoints=0;
+    } LastQuestReward;
     FOnTalentsUpdated OnTalentsUpdated;
     FOnFriendListUpdated OnFriendListUpdated;
     FOnGuildRosterUpdated OnGuildRosterUpdated;
@@ -525,6 +588,8 @@ public:
     FOnTeleportRequest OnTeleportRequest;
     FOnLocalMonsterMove OnLocalMonsterMove;
     FOnLocalFlightPermissionChanged OnLocalFlightPermissionChanged;
+    FOnLocalRootChanged OnLocalRootChanged;
+    FOnLocalCollisionHeightChanged OnLocalCollisionHeightChanged;
     void RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement);
     FOnMapTransfer OnMapTransfer;
     FOnPlayerDeath OnPlayerDeath;
@@ -676,6 +741,10 @@ private:
     void HandleCompressedUpdateObject(FPacketReader& R);
     void HandleDestroyObject(FPacketReader& R);
     void HandleMovement(FPacketReader& R);
+    void HandleMultipleMoves(FPacketReader& R);
+    bool HandleMovementOrder(uint16 Opcode, const TArray<uint8>& Data);
+    void SendMovementOrderAck(uint16 Opcode, uint64 Guid, uint32 Counter,
+        const FWowMovementInfo& Movement, TOptional<float> Value = {});
     bool HandleForcedSpeed(uint16 Opcode, const TArray<uint8>& Data);
     void HandleLocalFlightPermission(bool bCanFly, const TArray<uint8>& Data);
     uint64 LastLocalMovementGuid = 0;
@@ -704,6 +773,8 @@ private:
     void HandleSpellStart(FPacketReader& R);
     void HandleSpellGo(FPacketReader& R);
     void HandleSpellFailure(FPacketReader& R);
+    void HandleSpellFailedOther(FPacketReader& R);
+    void ReadSpellFailure(FPacketReader& R, ECastFailurePacket Source);
     void HandleSpellCooldown(FPacketReader& R);
     void HandleClearSpellCooldown(FPacketReader& R);
     void HandleAttackerStateUpdate(FPacketReader& R);
@@ -712,7 +783,7 @@ private:
     void HandleCombatPacket(uint32 Opcode,FPacketReader& R);
     void RecordSpellCombat(FWowCombatEntry Entry);
     void RecordCastFailure(uint64 Caster,uint32 Spell,uint8 Reason);
-    void HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,bool Private);
+    void HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source);
     void RecordUnitDeath(uint64 Guid);
     void RecordAuraChanges(uint64 Guid,const TArray<FAuraInfo>& Previous,bool Initial);
     void HandleAttackStart(FPacketReader& R);
@@ -728,6 +799,16 @@ private:
     void HandlePowerUpdate(FPacketReader& R);
     void HandleMonsterMove(FPacketReader& R);
     void HandleInventoryChangeFailure(FPacketReader& R);
+    void HandleEquipmentSetList(FPacketReader& R);
+    void HandleEquipmentSetSaved(FPacketReader& R);
+    void HandleEquipmentSetUseResult(FPacketReader& R);
+    TArray<FWowEquipmentSet> EquipmentSets;
+    FString PendingEquipmentSetName;
+    FWowEquipmentSetSwap EquipmentSetSwap;
+    uint32 EquipmentSetRevision = 0;
+    uint32 EquipmentSetSession = 0;
+    uint32 EquipmentSetSwapRevision = 0;
+    bool bEquipmentSetListLoaded = false;
     void HandleLootResponse(FPacketReader& R);
     void HandleLootReleaseResponse(FPacketReader& R);
     void HandleItemPushResult(FPacketReader& R);
@@ -827,6 +908,15 @@ private:
     // ── Proficiency handlers ────────────────────────────────────────────────
     void HandleSetProficiency(FPacketReader& R);
     void HandleAccountDataTimes(FPacketReader& R);
+    void HandleStandStateUpdate(FPacketReader& R);
+    void HandleTrainerList(FPacketReader& R);
+    void HandleTrainerBuySucceeded(FPacketReader& R);
+    void HandleTrainerBuyFailed(FPacketReader& R);
+    void HandleUnlearnedTrainerSpells(FPacketReader& R);
+    TOptional<uint8> PendingLocalStandState;
+    void HandleCancelCombat(FPacketReader& R);
+    void HandleInstanceDifficulty(FPacketReader& R);
+    void HandlePlayObjectSound(FPacketReader& R);
     void HandlePartyMemberStats(FPacketReader& R);
     void HandlePartyMemberStatsFull(FPacketReader& R);
     void ParsePartyMemberStats(FPacketReader& R,bool Full);

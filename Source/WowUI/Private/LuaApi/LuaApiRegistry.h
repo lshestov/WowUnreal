@@ -29,9 +29,11 @@ struct FWowPvpUiView;
 struct FWowLfgUiView;
 struct FWowLfrUiView;
 struct FWowAchievementUiView;
+struct FWowTrainerUiView;
 struct FWowDeathUiView;
 struct FWowItemTemplate;
 struct FWowItemEntity;
+struct FWowMailAttachment;
 struct FWowGuildEmblem;
 
 /** Context passed to Lua API functions so they can access game state */
@@ -58,6 +60,7 @@ struct FWowLuaContext
     TSharedPtr<FWowLfgUiView> LfgUi;
     TSharedPtr<FWowLfrUiView> LfrUi;
     TSharedPtr<FWowAchievementUiView> AchievementUi;
+    TSharedPtr<FWowTrainerUiView> TrainerUi;
     TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
     uint64 TutorialsShown = 0;
@@ -70,6 +73,8 @@ struct FWowLuaContext
     TFunction<void()> ReloadUI;
     TFunction<void(int64,const FWowGuildEmblem&,uint32)> TabardPreview;
     uint32 FriendRevision = 0, IgnoreRevision = 0;
+    uint32 EquipmentSetRevision = 0, EquipmentSetSession = 0, EquipmentSetSwapRevision = 0;
+    uint32 EquipmentSetIgnoredSlots = 0;
     uint64 SelectedFriend = 0, SelectedIgnore = 0;
     TMap<FName,int32> SelectedRows;
     TMap<FString,uint64> UnitReactionState;
@@ -87,6 +92,12 @@ namespace WowLuaApi
     void RegisterGlobals(lua_State* L);
     void RegisterStubs(lua_State* L);
     void RegisterItemApi(lua_State* L);
+    void RegisterTrainerApi(lua_State* L);
+    void RegisterEquipmentSetApi(lua_State* L);
+    void UpdateEquipmentSets(lua_State* L);
+    void ApplyEquipmentSetOption(lua_State* L, bool bEnabled);
+    bool UseEquipmentSetAction(lua_State* L, const FString& Name);
+    int SetEquipmentSetTooltip(lua_State* L);
     void RegisterMerchantApi(lua_State* L);
     void RegisterCursorApi(lua_State* L);
     void UpdateMerchant(lua_State* L);
@@ -114,6 +125,7 @@ namespace WowLuaApi
     int SetSendMailItemTooltip(lua_State* L);
     const FWowItemTemplate* QueryItemTemplate(FWowLuaContext* Context,uint32 Id);
     FString ItemLinkForUi(FWowLuaContext* Context,uint32 Id);
+    FString ItemLinkForUi(FWowLuaContext* Context,const FWowMailAttachment& Attachment);
     FString ItemIconForUi(FWowLuaContext* Context,uint32 Id,uint32 Display=0);
     FString CoinIcon(uint32 Amount);
     bool CanUseItem(FWowLuaContext* Context,const FWowItemTemplate& Item);

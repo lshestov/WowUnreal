@@ -3,6 +3,8 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "Components/AudioComponent.h"
 #include "Sound/SoundWave.h"
+#include "Sound/SoundAttenuation.h"
+#include "Coord/WowCoordinate.h"
 #include "Kismet/GameplayStatics.h"
 #include "WowPcmSoundWave.h"
 #include "Async/Async.h"
@@ -249,9 +251,9 @@ FString AWowAudioManager::GetSoundFilePath(uint32 SoundEntryId)
     return FString::Printf(TEXT("%s\\%s"), *DirBase, *FileName);
 }
 
-void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId)
+void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location)
 {
-    if (!Mpq) return;
+    if (!Mpq || !bSoundEnabled || !bEffectsEnabled) return;
 
     FString FilePath = GetSoundFilePath(SoundEntryId);
     if (FilePath.IsEmpty()) return;
@@ -259,15 +261,30 @@ void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId)
     USoundWave* Sound = LoadSoundFromMpq(FilePath);
     if (!Sound) return;
 
-    if(bSoundEnabled && bEffectsEnabled)
-        if(auto* Component=UGameplayStatics::SpawnSound2D(this,Sound,MasterVolume*EffectsVolume))
+    UAudioComponent* Component = nullptr;
+    const float Volume = MasterVolume * EffectsVolume;
+    if (Location.IsSet())
+    {
+        const auto* Entry = FDbcStore::Get().SoundEntries().GetById(SoundEntryId);
+        if (!Entry) return;
+        auto* Attenuation = NewObject<USoundAttenuation>(this);
+        auto& Settings = Attenuation->Attenuation;
+        if (Entry->DistanceCutoff > Entry->MinDistance)
         {
-            // A procedural source supplies full audio quanta, including trailing
-            // silence. Stop finite effects explicitly so silent sources cannot
-            // occupy mixer channels indefinitely.
-            FTimerHandle Handle; TWeakObjectPtr<UAudioComponent> Weak=Component;
-            GetWorldTimerManager().SetTimer(Handle,[Weak](){if(Weak.IsValid()) Weak->Stop();},Sound->Duration+.05f,false);
+            Settings.AttenuationShapeExtents.X = FMath::Max(0.f, Entry->MinDistance) * FWowCoordinate::SCALE;
+            Settings.FalloffDistance = (Entry->DistanceCutoff - Entry->MinDistance) * FWowCoordinate::SCALE;
         }
+        Component = UGameplayStatics::SpawnSoundAtLocation(this, Sound, Location.GetValue(),
+            FRotator::ZeroRotator, Volume * Entry->VolumeFloat, 1.f, 0.f, Attenuation);
+    }
+    else Component = UGameplayStatics::SpawnSound2D(this, Sound, Volume);
+    if (Component)
+    {
+        // Stop finite procedural sources once their remaining audio is silence.
+        FTimerHandle Handle;
+        TWeakObjectPtr<UAudioComponent> Weak = Component;
+        GetWorldTimerManager().SetTimer(Handle,[Weak](){if(Weak.IsValid()) Weak->Stop();},Sound->Duration+.05f,false);
+    }
 }
 
 AWowAudioManager::FDecodedSound AWowAudioManager::DecodeSound(const TArray<uint8>& Raw)

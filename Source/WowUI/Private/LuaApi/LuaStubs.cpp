@@ -493,15 +493,21 @@ static int L_GetInstanceInfo(lua_State* L)
     const auto* Map=H?FDbcStore::Get().Maps().GetById(H->CurrentMapId):nullptr;
     const char* Types[]={"none","party","raid","pvp","arena"};
     const uint32 Type=Map && Map->MapType<UE_ARRAY_COUNT(Types)?Map->MapType:0;
-    if(Type) lua_pushstring(L,TCHAR_TO_UTF8(*Map->Name)); else lua_pushnil(L);
+    if(Map) lua_pushstring(L,TCHAR_TO_UTF8(*Map->Name)); else lua_pushnil(L);
     lua_pushstring(L,Types[Type]);
-    const uint32 Difficulty=H?(Type==2?H->RaidDifficulty:Type==1?H->DungeonDifficulty:0)+1:1;
+    const uint32 Difficulty=Map ? H->InstanceDifficulty+1 : 0;
     lua_pushinteger(L,Difficulty);
-    if(Type==1 || Type==2) {const FString Key=Type==2?FString::Printf(TEXT("RAID_DIFFICULTY%d"),Difficulty):FString::Printf(TEXT("DUNGEON_DIFFICULTY%d"),Difficulty); lua_getglobal(L,TCHAR_TO_UTF8(*Key));}
+    const auto* Detail = Map ? FDbcStore::Get().Maps().GetDifficulty(Map->ID,H->InstanceDifficulty) : nullptr;
+    if (Detail && !Detail->Label.IsEmpty())
+    {
+        lua_getglobal(L,TCHAR_TO_UTF8(*Detail->Label));
+        if (!lua_isstring(L,-1)) { lua_pop(L,1); lua_pushstring(L,""); }
+    }
     else lua_pushstring(L,"");
-    uint32 Max=Type?Map->MaxPlayers:0;
-    if(Type==4 && H) for(const auto& Q:H->Pvp.Queues) if(Q.Status==3 && Q.Arena) Max=Q.Arena*2;
-    lua_pushinteger(L,Max); lua_pushinteger(L,Type?Difficulty:0); lua_pushboolean(L,false); return 7;
+    const uint32 Max=Detail ? Detail->MaxPlayers : 0;
+    lua_pushinteger(L,Max); lua_pushinteger(L,Map ? H->DynamicDifficulty : 0);
+    if (Map) lua_pushboolean(L,(Map->Flags & 0x100)!=0); else lua_pushnil(L);
+    return 7;
 }
 
 static int L_GetNumPartyMembers(lua_State* L)
@@ -1634,6 +1640,11 @@ static int L_GetCursorInfo(lua_State* L)
     if (Ctx && Ctx->ConnectionManager && Ctx->ConnectionManager->GetCursorInfo(Type, Id, Detail))
     {
         lua_pushstring(L, TCHAR_TO_UTF8(*Type));
+        if (Type == TEXT("equipmentset"))
+        {
+            lua_pushstring(L, TCHAR_TO_UTF8(*Detail));
+            return 2;
+        }
         lua_pushnumber(L, Id);
         if (!Detail.IsEmpty())
         {
@@ -1767,6 +1778,14 @@ static int L_GetActionInfo(lua_State* L)
                 lua_pushstring(L, "item");
                 lua_pushnumber(L, ActionId);
                 return 2;
+            case FWowEquipmentSet::ActionType:
+                if (const auto* Set = Ctx->ConnectionManager->PacketHandler.FindEquipmentSet(ActionId))
+                {
+                    lua_pushliteral(L, "equipmentset");
+                    lua_pushstring(L, TCHAR_TO_UTF8(*Set->Name));
+                    return 2;
+                }
+                return 0;
             default:
                 lua_pushstring(L, "unknown");
                 lua_pushnumber(L, ActionId);
@@ -2074,6 +2093,17 @@ static int L_IsUsableAction(lua_State* L)
             uint8 ActionType = (ActionData >> 24) & 0xFF;
             uint32 ActionId = ActionData & 0x00FFFFFF;
 
+            if (ActionType == FWowEquipmentSet::ActionType)
+            {
+                const auto& Handler = Ctx->ConnectionManager->PacketHandler;
+                lua_getglobal(L, "CanUseEquipmentSets");
+                lua_call(L, 0, 1);
+                const bool bUsable = lua_tointeger(L, -1) != 0 && Handler.FindEquipmentSet(ActionId);
+                lua_pop(L, 1);
+                lua_pushboolean(L, bUsable);
+                lua_pushboolean(L, 0);
+                return 2;
+            }
             if (ActionType == 0) // Spell
             {
                 // Check if player knows the spell
@@ -4622,6 +4652,16 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "UnitIsFriend", L_UnitIsFriend);
     lua_register(L, "UnitIsEnemy", L_UnitIsEnemy);
     lua_register(L, "UnitAffectingCombat", L_UnitAffectingCombat);
+    lua_register(L, "SitStandOrDescendStart", [](lua_State* S) -> int {
+        auto* C = WowLuaApi::GetContext(S);
+        if (C && C->ConnectionManager) C->ConnectionManager->OnStanceInput.ExecuteIfBound(true);
+        return 0;
+    });
+    lua_register(L, "DescendStop", [](lua_State* S) -> int {
+        auto* C = WowLuaApi::GetContext(S);
+        if (C && C->ConnectionManager) C->ConnectionManager->OnStanceInput.ExecuteIfBound(false);
+        return 0;
+    });
 
     // Tapped/tagged unit checks (for grey health bars on tapped mobs)
     lua_register(L, "UnitIsTapped", [](lua_State* L2) -> int {
@@ -5037,19 +5077,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         lua_pushnumber(L2, 1); lua_pushnumber(L2, 1); lua_pushnumber(L2, 1);
         lua_pushstring(L2, "|cffffffff");
         return 4;
-    });
-    lua_register(L, "GetNumEquipmentSets", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
-    lua_register(L, "UnitCharacterPoints", [](lua_State* L2) -> int {
-        // UnitCharacterPoints(unit) → unspentTalentPoints
-        FWowEntity* Entity = ResolveUnit(L2, 1);
-        if (Entity && Entity->IsUnit()) {
-            FWowUnitEntity* Unit = static_cast<FWowUnitEntity*>(Entity);
-            // TODO: Get from entity data when talent system is implemented
-            lua_pushnumber(L2, 0);
-        } else {
-            lua_pushnumber(L2, 0);
-        }
-        return 1;
     });
 
     // Chat system functions
@@ -5871,6 +5898,12 @@ lua_pushboolean(L2, PLATFORM_MAC);
                 uint8 ActionType = (ActionData >> 24) & 0xFF;
                 uint32 ActionId = ActionData & 0x00FFFFFF;
 
+                if (ActionType == FWowEquipmentSet::ActionType)
+                {
+                    const auto* Set = Ctx->ConnectionManager->PacketHandler.FindEquipmentSet(ActionId);
+                    lua_pushstring(L2, Set ? TCHAR_TO_UTF8(*Set->Name) : "");
+                    return 1;
+                }
                 if (ActionType == 0) // Spell action
                 {
                     // For spells, return empty string (spells don't have text)
@@ -6541,8 +6574,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         lua_pushnil(L2);
         return 1;
     });
-    lua_register(L, "GetNumEquipmentSets", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
-    lua_register(L, "GetEquipmentSetInfo", [](lua_State* L2) -> int { lua_pushnil(L2); return 1; });
 
     // Ready check
     lua_register(L, "GetReadyCheckStatus", [](lua_State* L2) -> int {

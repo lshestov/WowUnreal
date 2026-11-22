@@ -16,6 +16,8 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLogoutResponse, uint32, bool);
 DECLARE_MULTICAST_DELEGATE(FOnLogoutComplete);
 DECLARE_MULTICAST_DELEGATE(FOnWowCursorChanged);
 DECLARE_DELEGATE_RetVal_OneParam(bool,FOnWowMacroUse,uint32);
+DECLARE_DELEGATE_RetVal_OneParam(bool,FOnWowEquipmentSetAction,const FString&);
+DECLARE_DELEGATE_OneParam(FOnWowStanceInput,bool);
 DECLARE_DELEGATE_TwoParams(FOnWowLocalCastSent,uint32,uint8);
 DECLARE_DELEGATE_RetVal_OneParam(uint64,FOnWowActionTarget,uint64);
 
@@ -26,6 +28,7 @@ enum class EWowActionInvocationKind : uint8
     AutoAttack,
     ItemUse,
     Macro,
+    EquipmentSet,
 };
 
 struct FWowActionInvocation
@@ -36,7 +39,7 @@ struct FWowActionInvocation
 
     bool IsValid() const
     {
-        return Kind != EWowActionInvocationKind::None && ActionId != 0;
+        return Kind == EWowActionInvocationKind::EquipmentSet || (Kind != EWowActionInvocationKind::None && ActionId != 0);
     }
 };
 
@@ -105,7 +108,11 @@ public:
     /** Cursor payload helpers for spell/action pickup flows */
     void PickupSpellCursor(int32 SpellId, const FString& BookType = TEXT("spell"));
     void PickupMacroCursor(uint32 Id);
+    void PickupEquipmentSetCursor(uint32 Index);
+    void RemoveEquipmentSetActions(uint32 Index);
     FOnWowMacroUse OnMacroUse;
+    FOnWowEquipmentSetAction OnEquipmentSetAction;
+    FOnWowStanceInput OnStanceInput;
     FOnWowLocalCastSent OnLocalCastSent;
     FOnWowActionTarget OnResolveActionTarget;
     void PickupActionCursor(int32 SlotIndex);

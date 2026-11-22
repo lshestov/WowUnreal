@@ -39,7 +39,13 @@ bool FAchievementPacketsTest::RunTest(const FString&)
     TestEqual(TEXT("Criteria counters retain their high bytes"),H.Achievements.Own.Progress[123].Counter,0x100000001ull);
     FWire Earned; Earned.Packed(1).Add(uint32(964)).Add(When).Add(uint32(0)); if(!Atomic(0x468,Earned.B)) return false;
     H.HandlePacket(0x468,Earned.B); TestTrue(TEXT("Duplicate notifications do not enqueue duplicate toasts"),H.Achievements.Earned.Num()==1 && H.Achievements.Earned[0]==964);
+    uint64 EffectOwner=0; int32 Effects=0;
+    H.OnAchievementEffect.AddLambda([&](uint64 Guid,uint32){EffectOwner=Guid; ++Effects;});
     FWire Other; Other.Packed(2).Add(uint32(7)).Add(When).Add(uint32(0)); H.HandlePacket(0x468,Other.B); TestFalse(TEXT("Nearby players' achievements are not earned by the local player"),H.Achievements.Own.Completed.Contains(7));
+    TestEqual(TEXT("Effect follows nearby achiever"),EffectOwner,uint64(2));
+    FWire Silent; Silent.Packed(1).Add(uint32(10)).Add(When).Add(uint32(1)); H.HandlePacket(0x468,Silent.B);
+    TestTrue(TEXT("Silent local award updates completion without effect or toast"),
+        H.Achievements.Own.Completed.Contains(10) && Effects==1 && H.Achievements.Earned.Num()==1);
     H.Achievements.CompareGuid=2; FWire Inspect; Inspect.Packed(2).Add(uint32(7)).Add(When).Add(MAX_uint32).Progress(123,9,2).Add(MAX_uint32); if(!Atomic(0x46C,Inspect.B,true)) return false;
     TestTrue(TEXT("Comparison replies are isolated from own progress"),H.Achievements.Comparison.Completed.Contains(7) && H.Achievements.Comparison.Progress[123].Counter==9 && !H.Achievements.Own.Completed.Contains(7));
     H.Achievements.CompareGuid=3; const uint32 Revision=H.Achievements.ComparisonRevision; H.HandlePacket(0x46C,Inspect.B); TestEqual(TEXT("A late inspect reply cannot replace a new target"),H.Achievements.ComparisonRevision,Revision);

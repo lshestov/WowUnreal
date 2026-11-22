@@ -57,6 +57,15 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_SPELL_START,              &FWowPacketHandler::HandleSpellStart);
     Handlers.Add(WowOpcode::SMSG_SPELL_GO,                 &FWowPacketHandler::HandleSpellGo);
     Handlers.Add(WowOpcode::SMSG_SPELL_FAILURE,            &FWowPacketHandler::HandleSpellFailure);
+    Handlers.Add(WowOpcode::SMSG_SPELL_FAILED_OTHER,       &FWowPacketHandler::HandleSpellFailedOther);
+    Handlers.Add(WowOpcode::SMSG_CANCEL_COMBAT,            &FWowPacketHandler::HandleCancelCombat);
+    Handlers.Add(WowOpcode::SMSG_STANDSTATE_UPDATE,        &FWowPacketHandler::HandleStandStateUpdate);
+    Handlers.Add(WowOpcode::SMSG_INSTANCE_DIFFICULTY,      &FWowPacketHandler::HandleInstanceDifficulty);
+    Handlers.Add(WowOpcode::SMSG_PLAY_OBJECT_SOUND,        &FWowPacketHandler::HandlePlayObjectSound);
+    Handlers.Add(WowOpcode::SMSG_TRAINER_LIST,             &FWowPacketHandler::HandleTrainerList);
+    Handlers.Add(WowOpcode::SMSG_TRAINER_BUY_SUCCEEDED,    &FWowPacketHandler::HandleTrainerBuySucceeded);
+    Handlers.Add(WowOpcode::SMSG_TRAINER_BUY_FAILED,       &FWowPacketHandler::HandleTrainerBuyFailed);
+    Handlers.Add(WowOpcode::SMSG_SEND_UNLEARN_SPELLS,      &FWowPacketHandler::HandleUnlearnedTrainerSpells);
     Handlers.Add(WowOpcode::SMSG_SPELL_COOLDOWN,           &FWowPacketHandler::HandleSpellCooldown);
     Handlers.Add(WowOpcode::SMSG_CLEAR_COOLDOWN,           &FWowPacketHandler::HandleClearSpellCooldown);
     Handlers.Add(WowOpcode::SMSG_ATTACKERSTATEUPDATE,      &FWowPacketHandler::HandleAttackerStateUpdate);
@@ -70,9 +79,13 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_POWER_UPDATE,             &FWowPacketHandler::HandlePowerUpdate);
     Handlers.Add(WowOpcode::SMSG_UPDATE_COMBO_POINTS,      &FWowPacketHandler::HandleComboPointsUpdate);
     Handlers.Add(WowOpcode::SMSG_MONSTER_MOVE,             &FWowPacketHandler::HandleMonsterMove);
+    Handlers.Add(WowOpcode::SMSG_MULTIPLE_MOVES,           &FWowPacketHandler::HandleMultipleMoves);
 
     // Inventory system handlers
     Handlers.Add(WowOpcode::SMSG_INVENTORY_CHANGE_FAILURE, &FWowPacketHandler::HandleInventoryChangeFailure);
+    Handlers.Add(WowOpcode::SMSG_EQUIPMENT_SET_LIST,       &FWowPacketHandler::HandleEquipmentSetList);
+    Handlers.Add(WowOpcode::SMSG_EQUIPMENT_SET_SAVED,      &FWowPacketHandler::HandleEquipmentSetSaved);
+    Handlers.Add(WowOpcode::SMSG_EQUIPMENT_SET_USE_RESULT, &FWowPacketHandler::HandleEquipmentSetUseResult);
     Handlers.Add(WowOpcode::SMSG_LOOT_RESPONSE,            &FWowPacketHandler::HandleLootResponse);
     Handlers.Add(WowOpcode::SMSG_LOOT_RELEASE_RESPONSE,    &FWowPacketHandler::HandleLootReleaseResponse);
     Handlers.Add(0x02A1,&FWowPacketHandler::HandleLootStartRoll);
@@ -231,7 +244,7 @@ FWowPacketHandler::FWowPacketHandler()
 
 void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
 {
-    // Validate opcode is in valid WoW 3.3.5a range (max opcode ~0x04F6)
+    // Reject values beyond the opcode range used by the world protocol.
     if (Opcode > 0x0FFF)
     {
         UE_LOG(LogWowPacket, Warning, TEXT("Ignoring out-of-range opcode 0x%04X (%d bytes)"), Opcode, Data.Num());
@@ -243,7 +256,7 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
         HandleLocalFlightPermission(Opcode == WowOpcode::SMSG_MOVE_SET_CAN_FLY, Data);
         return;
     }
-    if (HandleForcedSpeed(Opcode, Data)) return;
+    if (HandleMovementOrder(Opcode, Data) || HandleForcedSpeed(Opcode, Data)) return;
 
     bool bHandledInline = true;
     if(Opcode==0x0329 || Opcode==0x04EB)
@@ -2107,6 +2120,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
 
     CurrentMapId=MapId;
     ResetMirrorTimers();
+    InstanceDifficulty = DynamicDifficulty = 0;
     LastLocalMovementGuid = 0;
     ServerAreaMapId=MapId; ServerZoneId=ServerAreaId=0; WorldStates.Reset(); ++WorldStateRevision;
     // A far teleport replaces visible world objects, while the player,
@@ -2580,31 +2594,99 @@ void FWowPacketHandler::HandleSetProficiency(FPacketReader& R)
 
 void FWowPacketHandler::HandleAccountDataTimes(FPacketReader& R)
 {
-    // SMSG_ACCOUNT_DATA_TIMES
-    // uint32 Time, uint8 Mask, then up to 8x uint32 timestamps
+    if (!R.CanRead(9)) return;
+    const uint32 ServerTime = R.ReadU32();
+    const uint8 Mode = R.ReadU8();
+    const uint32 Mask = R.ReadU32();
+    const int32 Count = FMath::CountBits(Mask);
+    if ((Mask & ~0xffu) || R.Remaining() != Count * 4) return;
 
-    if (!R.CanRead(5)) // 4 + 1
+    AccountDataTimes.ServerTime = ServerTime;
+    AccountDataTimes.KnownMask |= Mask;
+    for (uint32 Index=0; Index<UE_ARRAY_COUNT(AccountDataTimes.Timestamps); ++Index)
     {
-        UE_LOG(LogWowPacket, Warning, TEXT("ACCOUNT_DATA_TIMES: packet too short"));
-        return;
+        if (Mask & (1u << Index)) AccountDataTimes.Timestamps[Index] = R.ReadU32();
     }
+    UE_LOG(LogWowPacket, Log, TEXT("ACCOUNT_DATA_TIMES mode=%u mask=0x%02X count=%d"), Mode, Mask, Count);
+}
 
-    uint32 Time = R.ReadU32();
-    uint8 Mask = R.ReadU8();
+void FWowPacketHandler::ClearCharacterAccountTimes()
+{
+    constexpr uint32 GlobalMask = 0x15;
+    AccountDataTimes.KnownMask &= GlobalMask;
+    for (uint32 Index=0; Index<UE_ARRAY_COUNT(AccountDataTimes.Timestamps); ++Index)
+        if (!(GlobalMask & (1u << Index))) AccountDataTimes.Timestamps[Index] = 0;
+}
 
-    UE_LOG(LogWowPacket, Log, TEXT("ACCOUNT_DATA_TIMES: Time %u, Mask 0x%02X"), Time, Mask);
+void FWowPacketHandler::HandleInstanceDifficulty(FPacketReader& R)
+{
+    if (R.Remaining()!=8) return;
+    InstanceDifficulty = R.ReadU32();
+    DynamicDifficulty = R.ReadU32();
+    UE_LOG(LogWowPacket, Log, TEXT("INSTANCE_DIFFICULTY difficulty=%u dynamic=%u"), InstanceDifficulty, DynamicDifficulty);
+}
 
-    // Read timestamps for each enabled bit
-    for (int32 i = 0; i < 8; ++i)
+uint8 FWowPacketHandler::GetLocalStandState() const
+{
+    const auto* Player = EntityManager.GetLocalPlayer();
+    return PendingLocalStandState.Get(Player ? Player->GetStandState() : WowStandState::STAND);
+}
+
+bool FWowPacketHandler::RequestLocalStandState(uint8 State)
+{
+    const auto* Player = EntityManager.GetLocalPlayer();
+    if (!Player || Player->IsDead() || !OnSendPacket.IsBound() || GetLocalStandState() == State) return false;
+    if (State != WowStandState::STAND && State != WowStandState::SIT && State != WowStandState::SLEEP && State != WowStandState::KNEEL)
+        return false;
+    const uint32 WireState = State;
+    TArray<uint8> Body;
+    Body.Append(reinterpret_cast<const uint8*>(&WireState), sizeof(WireState));
+    PendingLocalStandState = State;
+    OnSendPacket.Execute(WowOpcode::CMSG_STANDSTATECHANGE, Body);
+    return true;
+}
+
+void FWowPacketHandler::HandleStandStateUpdate(FPacketReader& R)
+{
+    if (R.Remaining()!=1) return;
+    const uint8 State = R.ReadU8();
+    auto* Player = EntityManager.GetLocalPlayer();
+    if (!Player || State>WowStandState::SUBMERGED) return;
+    if (PendingLocalStandState.IsSet() && PendingLocalStandState.GetValue() == State) PendingLocalStandState.Reset();
+    if (Player->GetStandState()==State) return;
+    const uint32 Bytes = Player->GetField(UnitField::BYTES_1);
+    Player->SetField(UnitField::BYTES_1, (Bytes & 0xffffff00u) | State);
+    EntityManager.OnEntityUpdated.Broadcast(*Player);
+}
+
+void FWowPacketHandler::HandleCancelCombat(FPacketReader& R)
+{
+    if (R.Remaining() || !EntityManager.LocalPlayerGuid) return;
+    const uint64 Player = EntityManager.LocalPlayerGuid;
+    const bool WasAttacking = LocalMeleeAttacking;
+    if (WasAttacking || HasPendingAttackCast) OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_ATTACKSTOP, {});
+    LocalMeleeAttacking = false;
+    SetLocalQueuedMeleeSpell(0);
+    if (HasPendingAttackCast)
     {
-        if ((Mask & (1 << i)) && R.CanRead(4))
-        {
-            uint32 Timestamp = R.ReadU32();
-            UE_LOG(LogWowPacket, VeryVerbose, TEXT("  Account data %d timestamp: %u"), i, Timestamp);
-        }
+        HasPendingAttackCast = false;
+        OnCastResult.ExecuteIfBound(Player, 6603, PendingAttackCounter, false, 0);
     }
+    if (WasAttacking) OnAttackModeChanged.ExecuteIfBound(false, false);
+    if (LocalAutoRepeatSpell == 75 || LocalAutoRepeatSpell == 5019)
+    {
+        OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_CANCEL_AUTO_REPEAT_SPELL, {});
+        SetLocalAutoRepeatSpell(0);
+    }
+    OnAttackStop.Broadcast(Player, 0);
+}
 
-    // No action needed - just prevents server disconnect
+void FWowPacketHandler::HandlePlayObjectSound(FPacketReader& R)
+{
+    if (R.Remaining()!=12) return;
+    const uint32 Sound = R.ReadU32();
+    const uint64 Object = R.ReadU64();
+    if (Sound && EntityManager.Find(Object)) OnObjectSound.Broadcast(Sound, Object);
 }
 
 // ── NPC interaction handlers ────────────────────────────────────────────
@@ -2652,12 +2734,23 @@ void FWowPacketHandler::HandleMailListResult(FPacketReader& R)
         const uint8 Items=M.ReadU8(); if(Items>12 || !M.CanRead(Items*118)) return;
         for(uint32 N=0;N<Items;++N)
         {
-            FWowMailAttachment Item; Item.AttachmentIndex=M.ReadU8(); Item.ItemGuidLow=M.ReadU32(); Item.ItemEntry=M.ReadU32(); M.Skip(84);
-            Item.RandomPropertyId=int32(M.ReadU32()); Item.SuffixFactor=M.ReadU32(); Item.Count=M.ReadU32(); Item.Charges=M.ReadU32(); Item.MaxDurability=M.ReadU32(); Item.Durability=M.ReadU32(); M.ReadU8(); Row.Attachments.Add(Item);
+            FWowMailAttachment Item;
+            Item.AttachmentIndex=M.ReadU8(); Item.ItemGuidLow=M.ReadU32(); Item.ItemEntry=M.ReadU32();
+            for (auto& Enchant : Item.Enchantments)
+            {
+                Enchant.Id = M.ReadU32();
+                Enchant.Duration = M.ReadU32();
+                Enchant.Charges = M.ReadU32();
+            }
+            Item.RandomPropertyId=int32(M.ReadU32()); Item.SuffixFactor=M.ReadU32(); Item.Count=M.ReadU32(); Item.Charges=M.ReadU32();
+            Item.MaxDurability=M.ReadU32(); Item.Durability=M.ReadU32(); Item.Reserved=M.ReadU8();
+            Row.Attachments.Add(Item);
         }
+        if (M.Remaining()) return;
         Row.ReceivedAt=FPlatformTime::Seconds(); Parsed.Add(MoveTemp(Row)); R.Pos=End;
     }
-    MailInbox=MoveTemp(Parsed); MailInboxTotalCount=FMath::Max(Total,uint32(Count));
+    if (R.Remaining() || Total < Count) return;
+    MailInbox=MoveTemp(Parsed); MailInboxTotalCount=Total;
     OnMailListReceived.Broadcast(MailInbox);
 }
 

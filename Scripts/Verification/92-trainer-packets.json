@@ -1,0 +1,42 @@
+{
+  "description": "Use Khelden Bremen's normal trainer gossip, buy Frostbolt rank 1 and cast the learned spell at a wolf.",
+  "qaClass": 8,
+  "qaLevel": 6,
+  "qaGm": true,
+  "qaSpawnEntry": 198,
+  "qaSpawnOffset": 2,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"trainerGossipSelection","direction":"tx","opcode":"017C","minBytes":16},
+    {"name":"populatedTrainerList","direction":"rx","opcode":"01B1","minBytes":24},
+    {"name":"trainerBuySpell","direction":"tx","opcode":"01B2","minBytes":16,"maxBytes":16},
+    {"name":"trainerBuySucceeded","direction":"rx","opcode":"01B3","minBytes":12},
+    {"name":"castPurchasedSpell","direction":"tx","opcode":"012E","minBytes":10},
+    {"name":"serverCastCompleted","direction":"rx","opcode":"0132","minBytes":12}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and not IsSpellKnown(116)); SendChatMessage('.modify money 1000','SAY')"},
+    {"op":"lua_wait","condition":"GetMoney()==1000","timeout":10},
+    {"op":"select_entry","entry":198,"timeout":14},
+    {"op":"approach","range":3.5,"timeout":12},
+    {"op":"interact"},
+    {"op":"wait_menu","timeout":15},
+    {"op":"dialog_button","text":"I am interested in mage training.","click":true,"timeout":12},
+    {"op":"lua_wait","condition":"ClassTrainerFrame and ClassTrainerFrame:IsVisible() and GetNumTrainerServices()>0","timeout":14},
+    {"op":"lua","code":"for row=1,GetNumTrainerServices() do local name,rank,kind=GetTrainerServiceInfo(row); if name==GetSpellInfo(116) and kind=='available' and GetTrainerServiceCost(row)==100 then QAFrostboltTrainerRow=row; break end end assert(QAFrostboltTrainerRow,'Expected Frostbolt Rank 1 at 1 silver'); SelectTrainerService(QAFrostboltTrainerRow)"},
+    {"op":"capture","name":"01-available-trainer-spell"},
+    {"op":"click_frame","name":"ClassTrainerTrainButton"},
+    {"op":"lua_wait","condition":"IsSpellKnown(116) and GetMoney()==900","timeout":12},
+    {"op":"capture","name":"02-learned-trainer-spell"},
+    {"op":"lua","code":"CloseTrainer(); SendChatMessage('.go xyz -9387.36 52.5792 59.7772 0 3.15888','SAY')"},
+    {"op":"assert_position","position":[-9387.36,52.5792,59.7772],"tolerance":3,"timeout":35},
+    {"op":"wait_floor","timeout":18},
+    {"op":"select_entry","entry":299,"timeout":16},
+    {"op":"lua","code":"assert(UnitCanAttack('player','target')); QALearnedCast=false; local watch=CreateFrame('Frame'); watch:RegisterEvent('UNIT_SPELLCAST_SUCCEEDED'); watch:SetScript('OnEvent',function(_,_,unit,name) if unit=='player' and name==GetSpellInfo(116) then QALearnedCast=true end end); CastSpellByID(116)"},
+    {"op":"lua_wait","condition":"QALearnedCast","timeout":12},
+    {"op":"capture","name":"03-cast-trained-frostbolt"}
+  ]
+}

@@ -180,7 +180,9 @@ void WowLuaApi::UpdateAchievementState(lua_State* L)
     {
         V.Revision=A.Revision; bool Changed=false; for(int I=V.Tracked.Num()-1;I>=0;--I) if(A.Own.Completed.Contains(V.Tracked[I])) {V.Tracked.RemoveAt(I); Changed=true;}
         if(Changed) {SaveTracking(L,C); TrackingEvent(C);} C->EventSystem->FireEvent(TEXT("CRITERIA_UPDATE"));
-        const auto Earned=MoveTemp(A.Earned); A.Earned.Reset(); for(uint32 Id:Earned) C->EventSystem->FireEventTyped(TEXT("ACHIEVEMENT_EARNED"),[Id](lua_State* S){lua_pushinteger(S,Id); return 1;});
+        const auto Earned=MoveTemp(A.Earned); A.Earned.Reset();
+        for(uint32 Id:Earned)
+            if (Data().Achievement(Id)) C->EventSystem->FireEventTyped(TEXT("ACHIEVEMENT_EARNED"),[Id](lua_State* S){lua_pushinteger(S,Id); return 1;});
     }
     if(V.Comparison!=A.ComparisonRevision) {V.Comparison=A.ComparisonRevision; if(A.Comparison.Ready) C->EventSystem->FireEvent(TEXT("INSPECT_ACHIEVEMENT_READY"));}
 }

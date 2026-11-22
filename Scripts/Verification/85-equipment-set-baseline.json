@@ -1,0 +1,19 @@
+{
+  "description": "Look for a real populated ledger entry on the original packaged client after an owned fixture seed.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"populatedEquipmentSetList","direction":"rx","opcode":"04BC","minBytes":12}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"ToggleCharacter('PaperDollFrame'); GearManagerDialog:Show()"},
+    {"op":"lua_wait","condition":"PaperDollFrame:IsVisible() and GearManagerDialog:IsVisible()","timeout":8},
+    {"op":"capture","name":"01-equipment-set-missing"},
+    {"op":"lua_wait","condition":"GetNumEquipmentSets()==1 and GetEquipmentSetInfo(1)=='QA Baseline'","timeout":5}
+  ]
+}

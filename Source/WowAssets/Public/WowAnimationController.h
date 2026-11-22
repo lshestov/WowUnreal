@@ -85,17 +85,19 @@ enum class EWowAnimId : uint8
     EmoteEat = 61,          // Eat emote
     EmoteWork = 62,         // Work emote
     EmoteUseStanding = 63,  // Use standing emote
-    ChannelCast = 65,       // Channel cast directed
-    ChannelCastOmni = 66,   // Channel cast omni-directional
+    EmoteBow = 66,          // Bow emote
     Whirlwind = 67,         // Whirlwind
     Kick = 68,              // Kick
-    SitGround = 69,         // Sit on ground
-    SitChair = 70,          // Sit on chair
-    Sleep = 71,             // Sleeping
-    Kneel = 72,             // Kneeling
+    Dance = 69,             // Dance emote
     AttackOffhand = 87,
-    Dance = 109,            // Dance emote
-    EmoteBow = 115,         // Bow emote
+    SitGround = 97,
+    Sleep = 100,
+    SitChairLow = 102,
+    SitChairMedium = 103,
+    SitChairHigh = 104,
+    Kneel = 115,
+    ChannelCast = 124,      // Channel cast directed
+    ChannelCastOmni = 125,  // Channel cast omni-directional
     FlyRun = 147,           // Flying run
     FlyWalk = 148,          // Flying walk
     FlyStand = 149,         // Flying stand
@@ -146,7 +148,6 @@ namespace WowMovementFlags
     static constexpr uint32 TURN_LEFT = 0x00000010;
     static constexpr uint32 TURN_RIGHT = 0x00000020;
     static constexpr uint32 WALK_MODE = 0x00000100;
-    static constexpr uint32 FALLING_FAR = 0x00002000;
 }
 
 /**
@@ -193,6 +194,7 @@ public:
      */
     UFUNCTION(BlueprintCallable)
     bool PlayAnimationById(EWowAnimId AnimId, bool bLooping = true);
+    bool PlayStandPose(EWowAnimId AnimId);
 
     /** Character pose from the spell's original precast/cast visual kit. */
     static int32 ResolveSpellAnimation(uint32 SpellId, bool bRelease);
@@ -283,6 +285,7 @@ protected:
 
     /** Jump sequence tracking */
     bool bJumpAirborne = false;
+    bool bPlayingStandPose = false;
     EWowAnimId CombatReady = EWowAnimId::ReadyUnarmed;
 
     /** One-shot animation lock — prevents state machine from overriding non-looping anims */

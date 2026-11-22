@@ -1,0 +1,31 @@
+{
+  "description": "Keep Water Walking and Slow Fall on a disposable character over a real reconnect and inspect the login's compound movement packet.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 7,
+  "qaVerifyRelogMovementOrders": "compound",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"appliedWaterWalking","direction":"rx","opcode":"00DE","minBytes":5},
+    {"name":"appliedSlowFall","direction":"rx","opcode":"00F2","minBytes":5}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"compoundMovementAtLogin","direction":"rx","opcode":"051E","minBytes":19}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.aura 546','SAY'); SendChatMessage('.aura 130','SAY')"},
+    {"op":"lua_wait","condition":"UnitBuff('player',(GetSpellInfo(546))) and UnitBuff('player',(GetSpellInfo(130)))","timeout":12},
+    {"op":"capture","name":"01-two-movement-auras"}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua_wait","condition":"UnitBuff('player',(GetSpellInfo(546))) and UnitBuff('player',(GetSpellInfo(130)))","timeout":12},
+    {"op":"capture","name":"02-two-movement-auras-after-login"}
+  ]
+}

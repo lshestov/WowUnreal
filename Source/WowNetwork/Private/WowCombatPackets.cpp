@@ -285,10 +285,22 @@ void FWowPacketHandler::HandleSpellGo(FPacketReader& R)
 }
 void FWowPacketHandler::HandleSpellFailure(FPacketReader& R)
 {
-    uint64 Caster=0; if(!Guid(R,Caster) || !R.CanRead(6)) return; const uint8 Counter=R.ReadU8(); const uint32 Spell=R.ReadU32(); const uint8 Reason=R.ReadU8();
-    HandleCastFailure(Caster,Spell,Counter,Reason,false);
+    ReadSpellFailure(R, ECastFailurePacket::Failure);
 }
-void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,bool Private)
+void FWowPacketHandler::HandleSpellFailedOther(FPacketReader& R)
+{
+    ReadSpellFailure(R, ECastFailurePacket::FailedOther);
+}
+void FWowPacketHandler::ReadSpellFailure(FPacketReader& R, ECastFailurePacket Source)
+{
+    uint64 Caster=0;
+    if (!Guid(R,Caster) || !Caster || R.Remaining()!=6) return;
+    const uint8 Counter=R.ReadU8();
+    const uint32 Spell=R.ReadU32();
+    const uint8 Reason=R.ReadU8();
+    HandleCastFailure(Caster,Spell,Counter,Reason,Source);
+}
+void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source)
 {
     if (Caster && Caster == EntityManager.LocalPlayerGuid)
     {
@@ -301,12 +313,17 @@ void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Count
             NotifySpellCooldownChanged(Spell);
         }
     }
-    // Suppress only the complementary packet for this identity, never a later
-    // attempt with the same spell. Starts and local requests clear this pairing.
-    if(const auto* Previous=CastFailures.Find(Caster); Previous && Previous->Spell==Spell && Previous->Counter==Counter && Previous->Private!=Private)
-    {CastFailures.Remove(Caster); return;}
+    // A cast can produce a private result and two public failure messages.
+    // A fresh start/request or a repeated source begins a new attempt.
+    const uint8 SourceBit=static_cast<uint8>(Source);
+    if(auto* Previous=CastFailures.Find(Caster); Previous && Previous->Spell==Spell &&
+        Previous->Counter==Counter && !(Previous->Received & SourceBit))
+    {
+        Previous->Received |= SourceBit;
+        return;
+    }
     if(CastFailures.Num()>=256) CastFailures.Reset();
-    CastFailures.Add(Caster,{Spell,Counter,Private});
+    CastFailures.Add(Caster,{Spell,Counter,SourceBit});
     const bool DifferentQueue=Caster==EntityManager.LocalPlayerGuid && LocalQueuedMeleeSpell
         && (LocalQueuedMeleeSpell!=Spell || LocalQueuedMeleeCounter!=Counter);
     if(Caster==EntityManager.LocalPlayerGuid && LocalQueuedMeleeSpell==Spell && LocalQueuedMeleeCounter==Counter)
@@ -408,7 +425,7 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
     {
         if(!R.CanRead(6)) return; const uint8 Counter=R.ReadU8(); const uint32 Spell=R.ReadU32(); const uint8 Reason=R.ReadU8();
         // Selected failures include additional numeric parameters for the error UI.
-        HandleCastFailure(EntityManager.LocalPlayerGuid,Spell,Counter,Reason,true); return;
+        HandleCastFailure(EntityManager.LocalPlayerGuid,Spell,Counter,Reason,ECastFailurePacket::Private); return;
     }
     else if(Opcode==0x024E) // periodic aura log; every effect is validated before publishing any
     {

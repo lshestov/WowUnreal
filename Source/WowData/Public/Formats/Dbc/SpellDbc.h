@@ -53,6 +53,7 @@ struct FSpellDbcEntry
     uint32 EffectImplicitTargetA[3];
     uint32 EffectImplicitTargetB[3];
     uint32 EffectApplyAuraName[3];
+    uint32 EffectItemType[3];
     int32 EffectMiscValue[3];
     uint32 EffectMiscValueB[3];
     uint32 EffectTriggerSpell[3];

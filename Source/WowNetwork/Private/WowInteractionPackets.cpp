@@ -72,6 +72,8 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
 
 void FWowPacketHandler::ResetGossipState()
 {
+    CloseTrainer();
+    UnlearnedTrainerSpells.Reset();
     GossipMenu = FWowGossipMenu();
     PendingBinderGuid=0;
     BindAreaId=0;
@@ -220,10 +222,16 @@ void FWowPacketHandler::HandleQuestgiverOfferReward(FPacketReader& R)
 void FWowPacketHandler::HandleQuestgiverQuestComplete(FPacketReader& R)
 {
     if (R.Remaining() != 6 * sizeof(uint32)) return;
-    const uint32 QuestId = R.ReadU32();
-    const uint32 Experience = R.ReadU32();
-    R.Skip(4 * sizeof(uint32)); // Money, honor, talent points and arena points.
-    if (QuestId) OnQuestRewarded.Broadcast(QuestId, Experience);
+    FQuestRewardReceipt Reward;
+    Reward.QuestId = R.ReadU32();
+    Reward.Experience = R.ReadU32();
+    Reward.Money = static_cast<int32>(R.ReadU32());
+    Reward.HonorTenths = R.ReadU32();
+    Reward.Talents = R.ReadU32();
+    Reward.ArenaPoints = R.ReadU32();
+    if (!Reward.QuestId) return;
+    LastQuestReward = Reward;
+    OnQuestRewarded.Broadcast(Reward.QuestId, Reward.Experience);
 }
 
 void FWowPacketHandler::HandleLootResponse(FPacketReader& R)

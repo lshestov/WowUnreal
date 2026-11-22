@@ -6,6 +6,7 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAudit, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditFlight, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditMovement, Log, All);
 
 namespace WowPacketAudit
 {
@@ -13,6 +14,82 @@ namespace WowPacketAudit
     {
         static const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("WowPacketAudit"));
         return bEnabled;
+    }
+
+    static bool ReadAuditGuid(FPacketReader& Reader, uint64& Guid)
+    {
+        if (!Reader.CanRead(1)) return false;
+        int32 GuidBytes = 0;
+        for (uint8 Mask = Reader.Data[Reader.Pos]; Mask; Mask >>= 1) GuidBytes += Mask & 1;
+        if (!Reader.CanRead(1 + GuidBytes)) return false;
+        Guid = Reader.ReadPackedGuid();
+        return Guid != 0;
+    }
+
+    static void MovementOrder(EDirection Direction, uint32 Opcode, FPacketReader Reader)
+    {
+        using namespace WowOpcode;
+        const bool bReceive = Direction == EDirection::Rx;
+        const bool bCollision = Opcode == (bReceive ? SMSG_MOVE_SET_COLLISION_HGT : CMSG_MOVE_SET_COLLISION_HGT_ACK);
+        const bool bRoot = bReceive ? Opcode == SMSG_FORCE_MOVE_ROOT || Opcode == SMSG_FORCE_MOVE_UNROOT
+            : Opcode == CMSG_FORCE_MOVE_ROOT_ACK || Opcode == CMSG_FORCE_MOVE_UNROOT_ACK;
+        const bool bSplineRate = bReceive && ((Opcode >= SMSG_SPLINE_SET_RUN_SPEED && Opcode <= SMSG_SPLINE_SET_TURN_RATE)
+            || Opcode == SMSG_SPLINE_SET_FLIGHT_SPEED || Opcode == SMSG_SPLINE_SET_FLIGHT_BACK_SPEED
+            || Opcode == SMSG_SPLINE_SET_PITCH_RATE);
+        if (!bCollision && !bRoot && !bSplineRate) return;
+
+        uint64 Guid;
+        if (!ReadAuditGuid(Reader, Guid) || !Reader.CanRead(4)) return;
+        if (bSplineRate && Reader.Remaining() == 4)
+        {
+            const float Value = Reader.ReadFloat();
+            UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=rx opcode=0x%04X guid=%llu value=%.5f"), Opcode, Guid, Value);
+            return;
+        }
+
+        const uint32 Counter = Reader.ReadU32();
+        if (bReceive)
+        {
+            if (bRoot && Reader.Remaining() == 0)
+                UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=rx opcode=0x%04X guid=%llu counter=%u"), Opcode, Guid, Counter);
+            if (bCollision && Reader.Remaining() == 4)
+            {
+                const float Height = Reader.ReadFloat();
+                UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=rx opcode=0x%04X guid=%llu counter=%u height=%.5f"),
+                    Opcode, Guid, Counter, Height);
+            }
+            return;
+        }
+        if (!Reader.CanRead(bCollision ? 34 : 30)) return;
+        const uint32 Flags = Reader.ReadU32();
+        Reader.Skip(14); // Extra flags, movement clock, X and Y.
+        const float Z = Reader.ReadFloat();
+        if (bCollision)
+        {
+            FPacketReader HeightReader(Reader.Data + Reader.Size - 4, 4);
+            const float Height = HeightReader.ReadFloat();
+            UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=tx opcode=0x%04X guid=%llu counter=%u flags=0x%08X z=%.2f height=%.5f"),
+                Opcode, Guid, Counter, Flags, Z, Height);
+        }
+        else
+            UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=tx opcode=0x%04X guid=%llu counter=%u flags=0x%08X z=%.2f"),
+                Opcode, Guid, Counter, Flags, Z);
+    }
+
+    static void CompoundMovement(FPacketReader Reader)
+    {
+        if (!Reader.CanRead(4)) return;
+        const uint32 PackedBytes = Reader.ReadU32();
+        if (PackedBytes != uint32(Reader.Remaining())) return;
+        while (Reader.Remaining())
+        {
+            const int32 Size = Reader.ReadU8();
+            if (Size < 2 || Size > Reader.Remaining()) return;
+            const uint16 Opcode = Reader.ReadU16();
+            UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement direction=rx opcode=0x051E child=0x%04X"), Opcode);
+            MovementOrder(EDirection::Rx, Opcode, FPacketReader(Reader.Data + Reader.Pos, Size - 2));
+            Reader.Skip(Size - 2);
+        }
     }
 
     void Auth(EDirection Direction, uint8 Command)
@@ -28,17 +105,20 @@ namespace WowPacketAudit
         const TCHAR* DirectionName = Direction == EDirection::Tx ? TEXT("tx") : TEXT("rx");
         UE_LOG(LogWowPacketAudit, Log, TEXT("channel=world direction=%s opcode=0x%04X bytes=%d"),
             DirectionName, Opcode, PayloadBytes);
+        if (!Payload || PayloadBytes < 1) return;
+        if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_MULTIPLE_MOVES)
+            CompoundMovement(FPacketReader(Payload, PayloadBytes));
+        else
+            MovementOrder(Direction, Opcode, FPacketReader(Payload, PayloadBytes));
 
         const bool bFlightAck = Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_MOVE_SET_CAN_FLY_ACK;
         const bool bFlightOrder = Direction == EDirection::Rx &&
             (Opcode == WowOpcode::SMSG_MOVE_SET_CAN_FLY || Opcode == WowOpcode::SMSG_MOVE_UNSET_CAN_FLY);
-        if ((!bFlightAck && !bFlightOrder) || !Payload || PayloadBytes < 1) return;
+        if (!bFlightAck && !bFlightOrder) return;
 
-        int32 GuidBytes = 0;
-        for (uint8 Mask = Payload[0]; Mask; Mask >>= 1) GuidBytes += Mask & 1;
         FPacketReader Reader(Payload, PayloadBytes);
-        if (!Reader.CanRead(1 + GuidBytes + 4)) return;
-        const uint64 Guid = Reader.ReadPackedGuid();
+        uint64 Guid;
+        if (!ReadAuditGuid(Reader, Guid) || !Reader.CanRead(4)) return;
         const uint32 Counter = Reader.ReadU32();
         if (bFlightOrder && Reader.Remaining() == 0)
         {

@@ -28,6 +28,8 @@ void WowLuaApi::RegisterAll(lua_State* L)
     RegisterStubs(L);
     WowChatColors::RegisterLua(L);
     RegisterItemApi(L);
+    RegisterTrainerApi(L);
+    RegisterEquipmentSetApi(L);
     RegisterMerchantApi(L);
     RegisterBankApi(L);
     RegisterTaxiApi(L);

@@ -23,6 +23,7 @@ public:
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
     virtual void Jump() override;
     virtual void StopJumping() override;
+    virtual bool IsMoveInputIgnored() const override;
     virtual void Landed(const FHitResult& Hit) override;
     virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
 
@@ -51,6 +52,9 @@ public:
 
     UPROPERTY()
     TObjectPtr<UInputAction> JumpAction;
+
+    UPROPERTY()
+    TObjectPtr<UInputAction> SitOrDescendAction;
 
     UPROPERTY()
     TObjectPtr<UInputAction> ZoomAction;
@@ -86,7 +90,8 @@ public:
     /** Apply speeds received from the server entity */
     void ApplyServerSpeeds(float ServerRunSpeed, float ServerWalkSpeed, float ServerRunBackSpeed,
         float ServerSwimSpeed = 4.722f, float ServerSwimBackSpeed = 2.5f,
-        float ServerFlightSpeed = 7.0f, float ServerFlightBackSpeed = 4.5f);
+        float ServerFlightSpeed = 7.0f, float ServerFlightBackSpeed = 4.5f,
+        float ServerTurnRate = 3.1415f, float ServerPitchRate = 3.14f);
 
     void SetAwaitingSpiritRelease(bool bAwaiting);
     bool IsAwaitingSpiritRelease() const { return bAwaitingSpiritRelease; }
@@ -95,10 +100,16 @@ public:
     void SetFlightPermission(bool bAllowed);
     bool HasFlightPermission() const { return bCanFly; }
     bool IsPlayerFlying() const;
+    void SetServerMovementRooted(bool bRooted);
+    uint32 GetServerRootFlags() const;
+    void SetServerCollisionHeight(float Height);
+    void ResetServerMovementOrders();
     uint32 GetHorizontalMovementInputFlags() const;
     void ClearHorizontalMovementInput();
     float GetOutdoorSwimPitch() const;
     bool HasAscendInput() const;
+    bool HasDescendInput() const { return bDescendHeld && !IsMoveInputIgnored(); }
+    void SetDescendInput(bool bHeld) { bDescendHeld = bHeld; }
 
     /** Apply server spawn data */
     void ApplyLoginSpawn(const FVector& SpawnPos, float OrientationRadians);
@@ -135,12 +146,16 @@ private:
     bool bIsBackpedaling = false;
     FVector2D HorizontalMovementInput = FVector2D::ZeroVector;
     bool bAscendHeld = false;
+    bool bDescendHeld = false;
     bool bCanFly = false;
     bool bPlayerFlightActive = false;
+    bool bServerMovementRooted = false;
     void OnMove(const FInputActionValue& Value);
     void OnLook(const FInputActionValue& Value);
     void OnJumpPressed();
     void OnJumpReleased();
+    void OnSitOrDescendPressed();
+    void OnSitOrDescendReleased();
     void OnZoom(const FInputActionValue& Value);
     void OnToggleWalk();
     void OnToggleAutoRun();

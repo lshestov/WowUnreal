@@ -31,7 +31,7 @@ SERVER_REGISTRATION = re.compile(
 SERVER_WRITER = re.compile(r"\b(?:WorldPacket\s+\w+|WorldPacket|ServerPacket|Initialize|SetOpcode)\s*\(")
 MASK = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\[\s\S]|[^\"\\\n])*\"|(?<!\w)'(?:\\.|[^'\\\n])*'")
 QA_FILES = {"WowUiTestPeer.cpp", "WowGameplayProbe.cpp", "WowCharacterCreationProbe.cpp", "WowQaCharacterCommandlet.cpp"}
-PRIMARY_SENDERS = ("SendRawPacket", "SendPacket", "SendMovementInfo", "SendMovement", "ChannelCommand",
+PRIMARY_SENDERS = ("SendRawPacket", "SendPacket", "SendMovementInfo", "SendMovement", "SendMovementOrderAck", "ChannelCommand",
                    "OnSendPacket.Execute", "OnSendPacket.ExecuteIfBound", "OnSendResponse.Execute",
                    "OnSendResponse.ExecuteIfBound")
 LUA_SENDERS = {"LuaGuildApi.cpp", "LuaGroupApi.cpp", "LuaInspectApi.cpp", "LuaLfgApi.cpp", "LuaLootApi.cpp",
@@ -479,6 +479,7 @@ def review_forwarding(inventory, source, filename, sender, expression, offset, t
         ("WowConnectionManager.cpp", "SendPacket", "Opcode"),
         ("WowConnectionManager.cpp", "SendMovementInfo", "Opcode"),
         ("WowMovementPackets.cpp", "SendPacket", "uint32(Opcode)"),
+        ("WowMovementPackets.cpp", "OnSendPacket.Execute", "Opcode"),
         ("WowMovementPackets.cpp", "OnSendPacket.Execute", "Order->Ack"),
         ("WowPacketHandler.cpp", "OnSendPacket.Execute", "Opcode"),
         ("WowChannels.cpp", "SendPacket", "Opcode"),
@@ -520,6 +521,19 @@ def scan_tables(inventory, sources, world_socket):
     for match in pairs.finditer(movement.code, table.start(1), table.end(1)):
         inventory.incoming(movement, match.start(1), match[1], "inline_dispatch", "HandleForcedSpeed")
         inventory.out(movement, match.start(2), match[2], "ack_table", "HandleForcedSpeed")
+    order_handler = r"\bFWowPacketHandler::HandleMovementOrder\s*\([^)]*\)"
+    if re.search(order_handler, movement.code):
+        start, end = body(movement, order_handler)
+        speed_orders = re.compile(r"\bFSplineSpeedOrder\s+SplineOrders\[\]\s*=\s*\{(.*?)\}\s*;", re.S)
+        table = speed_orders.search(movement.code, start, end)
+        if not table:
+            raise ValueError("could not find the movement order speed table")
+        for match in re.compile(rf"\{{\s*({OPCODE})\s*,\s*&FWowMovementInfo::\w+\s*\}}").finditer(
+            movement.code, table.start(1), table.end(1)
+        ):
+            inventory.incoming(movement, match.start(1), match[1], "inline_dispatch", "HandleMovementOrder")
+        for offset, expression in compare_uses(movement, start, end):
+            inventory.incoming(movement, offset, expression, "inline_dispatch", "HandleMovementOrder")
 
 
 def set_states(inventory):

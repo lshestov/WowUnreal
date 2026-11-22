@@ -1,4 +1,4 @@
-"""Run motion and social packet checks using the disposable native test fixture."""
+"""Run native packet checks using the disposable game fixture."""
 
 import argparse
 from collections import Counter
@@ -23,6 +23,14 @@ AUDIT_RECORD = re.compile(r'^(?:\[[^\]\r\n]*\]\s*){0,2}LogWowPacketAudit:\s*'
                           r'channel=(auth|world) direction=(rx|tx) opcode=(0x[0-9A-Fa-f]{1,8})(?: bytes=(\d{1,7}))?\s*$')
 FLIGHT_AUDIT = re.compile(r'LogWowPacketAudit(?:Flight)?: flight direction=(rx|tx) opcode=(0x03[0-9A-F]{2}) '
                           r'guid=(\d+) counter=(\d+)(?: flags=(0x[0-9A-F]{8}) z=(-?\d+\.\d+) apply=([01]\.0))?\s*$')
+ACCOUNT_TIMES = re.compile(r'LogWowPacket: ACCOUNT_DATA_TIMES mode=(\d+) mask=0x([0-9A-F]{2}) count=(\d+)\s*$')
+INSTANCE_DIFFICULTY = re.compile(r'LogWowPacket: INSTANCE_DIFFICULTY difficulty=(\d+) dynamic=(\d+)\s*$')
+MOVEMENT_ORDER = re.compile(r'LogWowPacketAuditMovement: movement direction=(rx|tx) opcode=(0x[0-9A-F]{4}) '
+                            r'guid=(\d+) counter=(\d+)(?: flags=(0x[0-9A-F]{8}) z=(-?\d+\.\d+))?'
+                            r'(?: height=(\d+\.\d+))?\s*$')
+COLLISION_HEIGHT = re.compile(r'LogWowPlayerChar: Server collision height (\d+\.\d+) '
+                              r'capsule height cm (\d+\.\d+) center delta cm (-?\d+\.\d+)\s*$')
+COMPOUND_CHILD = re.compile(r'LogWowPacketAuditMovement: movement direction=rx opcode=0x051E child=(0x[0-9A-F]{4})\s*$')
 MOTION_IDS = {0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xBB, 0xC9, 0xEE, 0x343, 0x344, 0x345, 0x346, 0x359, 0x35A}
 SOCIAL_IDS = {0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E}
 STATE_QUERIES = (
@@ -30,6 +38,11 @@ STATE_QUERIES = (
     'SELECT * FROM idlewow_characters.character_inventory ORDER BY guid,bag,slot,item;',
     'SELECT * FROM idlewow_characters.item_instance ORDER BY guid;',
     'SELECT * FROM idlewow_characters.character_social ORDER BY guid,friend,flags;',
+    'SELECT * FROM idlewow_characters.character_equipmentsets ORDER BY guid,setindex,setguid;',
+    'SELECT * FROM idlewow_characters.character_queststatus_rewarded ORDER BY guid,quest;',
+    'SELECT * FROM idlewow_characters.mail ORDER BY id;',
+    'SELECT * FROM idlewow_characters.mail_items ORDER BY mail_id,item_guid;',
+    'SELECT accountId,type,time,SHA2(data,256) FROM idlewow_characters.account_data ORDER BY accountId,type;',
 )
 LOGOUT_STEPS = (
     {'op': 'lua', 'code': "QAPacketDeparture=false; QAPacketLogout=CreateFrame('Frame'); "
@@ -115,9 +128,16 @@ def social_checks(timeline, relog):
     return checks
 
 
-def extract_timeline(log_file, file, route):
+def extract_timeline(log_file, file, route, expected_ids=()):
     phase = 'login'
-    relevant = SOCIAL_IDS if route == 'social' else MOTION_IDS if route == 'ground' else {0x343, 0x344, 0x345, 0x346, 0xBB, 0xC9, 0x136}
+    if route == 'social':
+        relevant = SOCIAL_IDS
+    elif route == 'ground':
+        relevant = MOTION_IDS
+    elif route == 'flight':
+        relevant = {0x343, 0x344, 0x345, 0x346, 0xBB, 0xC9, 0x136}
+    else:
+        relevant = set(expected_ids)
     timeline = []
     with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
         for line in stream:
@@ -134,6 +154,131 @@ def extract_timeline(log_file, file, route):
         for name, direction, opcode, size in timeline:
             writer.writerow((name, direction, f'0x{opcode:04X}' if opcode else '', size if opcode else ''))
     return [row for row in timeline if row[1]] if route != 'flight' else timeline
+
+
+def frame_checks(timeline, expectations):
+    checks = {}
+    for expected in expectations:
+        direction, opcode = expected['direction'], int(expected['opcode'], 16)
+        minimum, maximum = expected.get('minBytes', 0), expected.get('maxBytes', 0xFFFFFF)
+        count = sum(observed_direction == direction and observed_opcode == opcode and minimum <= size <= maximum
+                    for _, observed_direction, observed_opcode, size in timeline)
+        checks[expected['name']] = expected.get('minCount', 1) <= count <= expected.get('maxCount', 0xFFFFFF)
+    return checks
+
+
+def check_world_session_fields(log_file, timeline):
+    account_times, instance = [], []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            times = ACCOUNT_TIMES.search(line)
+            difficulty = INSTANCE_DIFFICULTY.search(line)
+            if times:
+                account_times.append({'mode': int(times[1]), 'mask': f'0x{times[2]}', 'count': int(times[3])})
+            if difficulty:
+                instance.append({'difficulty': int(difficulty[1]), 'dynamic': int(difficulty[2])})
+    ready = ('login', 'tx', 0x4FF, 0)
+    global_times = ('login', 'rx', 0x209, 21)
+    return {'accountDataTimes': account_times, 'instanceDifficulty': instance}, {
+        'loginRequestsGlobalTimes': ready in timeline and global_times in timeline and timeline.index(ready) < timeline.index(global_times),
+        'decodedGlobalMask': {'mode': 1, 'mask': '0x15', 'count': 3} in account_times,
+        'decodedCharacterMask': {'mode': 1, 'mask': '0xEA', 'count': 5} in account_times,
+        'decodedInstanceDifficulty': bool(instance),
+    }
+
+
+def check_movement_orders(log_file, own_guid, family):
+    frames, capsules, children = [], [], []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            order = MOVEMENT_ORDER.search(line)
+            if order and int(order[3]) == own_guid:
+                frame = {'direction': order[1], 'opcode': order[2], 'counter': int(order[4])}
+                if order[5]:
+                    frame.update(flags=order[5], z=float(order[6]))
+                if order[7]:
+                    frame['height'] = float(order[7])
+                frames.append(frame)
+            capsule = COLLISION_HEIGHT.search(line)
+            if capsule:
+                capsules.append({'serverHeight': float(capsule[1]), 'capsuleHeightCm': float(capsule[2]), 'centerDeltaCm': float(capsule[3])})
+            child = COMPOUND_CHILD.search(line)
+            if child:
+                children.append(child[1])
+
+    def matched_orders(request, reply):
+        pairs = []
+        pending = {}
+        for frame in frames:
+            counter = frame['counter']
+            if frame['opcode'] == request and frame['direction'] == 'rx':
+                pending[counter] = frame
+            elif frame['opcode'] == reply and frame['direction'] == 'tx' and counter in pending:
+                pairs.append((pending.pop(counter), frame))
+        return pairs
+
+    if family == 'root':
+        checks = {
+            'echoedRootWithRootFlag': any(int(ack['flags'], 16) & 0x00000800 for _, ack in matched_orders('0x00E8', '0x00E9')),
+            'echoedUnrootWithClearFlags': any(not int(ack['flags'], 16) & 0x00100800 for _, ack in matched_orders('0x00EA', '0x00EB')),
+        }
+    elif family == 'collision':
+        pairs = matched_orders('0x0516', '0x0517')
+        heights = {request.get('height') for request, ack in pairs if request.get('height') == ack.get('height')}
+        checks = {'twoDistinctEchoedCollisionHeights': len(heights) >= 2,
+                  'echoedHeightsReachedCapsule': len(heights) >= 2 and all(
+                      any(abs(sample['serverHeight'] - height) < 0.001 and
+                          abs(sample['capsuleHeightCm'] - height * 100) < 0.02 for sample in capsules) for height in heights)}
+    else:
+        checks = {'compoundMovementChildren': {'0x00DE', '0x00F2'} <= set(children)}
+    return {'framesForOwnedCharacter': frames, 'capsuleUpdates': capsules, 'compoundChildren': children}, checks
+
+
+def seed_equipment_baseline(peer, fixture):
+    guid, account = int(fixture['guid']), int(fixture['accountId'])
+    if peer.owned_account(fixture) != account:
+        raise RuntimeError('Equipment baseline requires a verified disposable account')
+    item = peer.sql(
+        'SELECT i.item FROM idlewow_characters.character_inventory i '
+        'JOIN idlewow_characters.item_instance item ON item.guid=i.item AND item.owner_guid=i.guid '
+        'JOIN idlewow_characters.characters c ON c.guid=i.guid '
+        f'WHERE c.guid={guid} AND c.account={account} AND c.online=0 AND i.bag=0 AND i.slot=15;'
+    )
+    if len(item) != 1 or peer.sql(f'SELECT setguid FROM idlewow_characters.character_equipmentsets WHERE guid={guid};'):
+        raise RuntimeError('Equipment baseline requires one owned equipped starter weapon and no existing sets')
+    inserted = peer.sql(
+        'INSERT INTO idlewow_characters.character_equipmentsets (guid,setindex,name,iconname,ignore_mask,item15) '
+        f"SELECT guid,0,'QA Baseline','Interface\\\\Icons\\\\INV_Sword_04',512,{int(item[0][0])} "
+        f'FROM idlewow_characters.characters WHERE guid={guid} AND account={account} AND online=0; SELECT ROW_COUNT();'
+    )
+    if inserted != [['1']]:
+        raise RuntimeError('Expected one populated equipment set on the verified account')
+
+
+def enchant_owned_mail_fixture(peer, fixture):
+    guid, account = int(fixture['guid']), int(fixture['accountId'])
+    if peer.owned_account(fixture) != account:
+        raise RuntimeError('Mail fixture requires a verified disposable account')
+    owned_attachment = (
+        'FROM idlewow_characters.item_instance i '
+        'JOIN idlewow_characters.mail_items a ON a.item_guid=i.guid AND a.receiver=i.owner_guid '
+        'JOIN idlewow_characters.mail m ON m.id=a.mail_id AND m.receiver=a.receiver '
+        'JOIN idlewow_characters.characters c ON c.guid=a.receiver '
+        f"WHERE c.guid={guid} AND c.account={account} AND c.online=0 AND m.sender={guid} "
+        "AND m.subject='QA Enchanted Mail' AND i.itemEntry=2496 AND i.count=1"
+    )
+    rows = peer.sql(f'SELECT i.guid,i.enchantments {owned_attachment};')
+    if len(rows) != 1 or len(rows[0][1].split()) != 36 or any(int(value) for value in rows[0][1].split()):
+        raise RuntimeError('Expected one unenchanted, mailed sword on the owned offline account')
+    enchanted = '1900 ' + '0 ' * 35
+    updated = peer.sql(
+        'UPDATE idlewow_characters.item_instance i '
+        f"SET enchantments='{enchanted}' WHERE i.guid={int(rows[0][0])} AND i.owner_guid={guid} "
+        f'AND EXISTS (SELECT 1 FROM idlewow_characters.characters c WHERE c.guid=i.owner_guid AND c.account={account} AND c.online=0); '
+        'SELECT ROW_COUNT();'
+    )
+    if updated != [['1']]:
+        raise RuntimeError('Expected to prepare one enchantment on the owned offline attachment')
 
 
 def check_flight_fields(log_file, own_guid, landing_z, require_phases):
@@ -184,17 +329,20 @@ def check_flight_fields(log_file, own_guid, landing_z, require_phases):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('route', choices=(*CASES, 'social'))
+    parser.add_argument('route', choices=(*CASES, 'social', 'protocol'))
     parser.add_argument('name')
     parser.add_argument('--spec', type=Path)
     parser.add_argument('--receipt', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--baseline', action='store_true')
+    parser.add_argument('--seed-equipment-baseline', action='store_true')
     args = parser.parse_args()
     if not re.fullmatch(r'[a-z0-9-]{1,32}', args.name):
         parser.error('Use a simple unique run name')
     if not args.spec and args.route not in CASES:
-        parser.error('Supply the social scenario with --spec')
+        parser.error('Supply the scenario with --spec')
+    if args.seed_equipment_baseline and (not args.baseline or args.route != 'protocol'):
+        parser.error('Seeding a saved set is only for the disposable protocol baseline')
     source = (args.spec or SPECS / CASES[args.route]).resolve()
     if source.parent != SPECS.resolve():
         parser.error('Use a scenario in the source verification directory')
@@ -215,7 +363,9 @@ def main():
     peer.LOGS = private
 
     def state_fingerprint():
-        return tuple(hashlib.sha256(json.dumps(peer.sql(query), ensure_ascii=False).encode()).hexdigest() for query in STATE_QUERIES)
+        return {query.split()[query.split().index('FROM') + 1]:
+                hashlib.sha256(json.dumps(peer.sql(query), ensure_ascii=False).encode()).hexdigest()
+                for query in STATE_QUERIES}
 
     baseline = state_fingerprint()
     spec = peer.read_json(source)
@@ -226,6 +376,10 @@ def main():
               'spec': source.name, 'specSha256': digest(source), 'baseline': args.baseline, 'sessions': sessions}
 
     def run_native_probe(fixture, run_name, scenario):
+        if args.seed_equipment_baseline and not sessions:
+            seed_equipment_baseline(peer, fixture)
+        if sessions and scenario.get('qaMailEnchantFixture'):
+            enchant_owned_mail_fixture(peer, fixture)
         scenario = {**scenario, 'steps': [*scenario['steps'], *LOGOUT_STEPS]}
         launch = private / run_name
         launch.mkdir()
@@ -238,8 +392,9 @@ def main():
         peer.write_json(primary.FIXTURE, fixture)
         cfg = peer.read_json(ROOT / 'runtime/client-wowunreal/idle-wow.json')
         startup = subprocess.STARTUPINFO()
-        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startup.wShowWindow = subprocess.SW_HIDE
+        if not any(step.get('nativeMouse') for step in scenario['steps']):
+            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startup.wShowWindow = subprocess.SW_HIDE
         launch_args = [str(EXE), f'-wowdata={cfg["DataPath"]}', f'-UserDir={fixture["userDir"]}',
                        f'-abslog={log_file}', f'-character={fixture["character"]}', f'-gameplayprobe={launch_spec}',
                        '-autologin', '-autologintimeout=120', '-windowed', '-nosplash', '-WowPacketAudit',
@@ -260,22 +415,33 @@ def main():
         run = public / ('relog' if sessions else 'initial')
         run.mkdir()
         packets, malformed = extract_packets(log_file, run / 'packets.tsv')
-        timeline = extract_timeline(log_file, run / 'timeline.tsv', args.route)
+        expectations = scenario.get('qaRelogPacketFrames' if sessions else 'qaPacketFrames', [])
+        timeline = extract_timeline(log_file, run / 'timeline.tsv', args.route, (int(row['opcode'], 16) for row in expectations))
         if args.route == 'ground':
             checks = motion_checks(timeline)
         elif args.route == 'flight':
             checks = flight_checks(timeline)
             if source.name == '83-flight-mount-aura-packets.json':
                 checks['normalMountAuraCancel'] = ('revoke', 'tx', 0x136, 4) in timeline
-        else:
+        elif args.route == 'social':
             checks = social_checks(timeline, relog=bool(sessions))
+        else:
+            checks = frame_checks(timeline, expectations)
+        if scenario.get('qaVerifyAccountDataTimes'):
+            fields, field_checks = check_world_session_fields(log_file, timeline)
+            checks.update(field_checks)
+            peer.write_json(run / 'world-session-fields.json', fields)
+        if family := scenario.get('qaVerifyRelogMovementOrders' if sessions else 'qaVerifyMovementOrders'):
+            fields, field_checks = check_movement_orders(log_file, fixture['guid'], family)
+            checks.update(field_checks)
+            peer.write_json(run / 'movement-orders.json', fields)
         audit_rows, recognized, field_checks = check_flight_fields(
             log_file, fixture['guid'], report.get('z') if report else None, args.route == 'flight')
         checks.update(field_checks)
         malformed -= recognized
         if audit_rows and args.route == 'flight':
             peer.write_json(run / 'flight-fields.json', {'frames': audit_rows, 'finalActorZ': report.get('z') if report else None})
-        if passed:
+        if passed or args.baseline:
             for screenshot in captures.glob('*.png'):
                 shutil.copyfile(screenshot, run / screenshot.name)
         summary = {'nativeProcessExit': process_exit, 'nativeRoutePassed': passed, 'plannedSteps': len(scenario['steps']),
@@ -304,7 +470,9 @@ def main():
         result['ownedFixtureClosed'] = bool(fixture and fixture.get('closed') and fixture.get('restored'))
         result['credentialsRemoved'] = bool(fixture and not fixture.get('password') and
                                             not (Path(fixture['userDir']) / 'Saved/WowCredentials.json').exists())
-        result['preexistingStateMatched'] = baseline == state_fingerprint()
+        final_state = state_fingerprint()
+        result['changedStateTables'] = sorted(table for table, before in baseline.items() if final_state[table] != before)
+        result['preexistingStateMatched'] = not result['changedStateTables']
         result['runtimeUnchanged'] = runtime_hash == digest(EXE)
         result['realmOffline'] = peer.sql('SELECT COUNT(*) FROM idlewow_characters.characters WHERE online<>0;') == [['0']]
     cleanup = all(result[k] for k in ('ownedFixtureClosed', 'credentialsRemoved', 'preexistingStateMatched', 'runtimeUnchanged', 'realmOffline'))

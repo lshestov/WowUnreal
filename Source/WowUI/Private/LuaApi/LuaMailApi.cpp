@@ -178,7 +178,12 @@ void WowLuaApi::RegisterMailApi(lua_State* L)
 {
     Register(L,"GetInboxNumItems",[](lua_State* S)->int { auto* H=Handler(GetContext(S)); lua_pushinteger(S,H?H->MailInbox.Num():0); lua_pushinteger(S,H?H->MailInboxTotalCount:0); return 2; });
     Register(L,"GetInboxHeaderInfo",HeaderInfo); Register(L,"GetInboxItem",InboxItem); Register(L,"GetInboxText",InboxText); Register(L,"GetInboxInvoiceInfo",InvoiceInfo);
-    Register(L,"GetInboxItemLink",[](lua_State* S)->int { auto* C=GetContext(S); const auto* A=Attachment(Row(C,luaL_checkinteger(S,1)),luaL_optinteger(S,2,0)); if(A) lua_pushstring(S,TCHAR_TO_UTF8(*ItemLinkForUi(C,A->ItemEntry))); else lua_pushnil(S); return 1; });
+    Register(L,"GetInboxItemLink",[](lua_State* S)->int {
+        auto* C=GetContext(S);
+        const auto* A=Attachment(Row(C,luaL_checkinteger(S,1)),luaL_optinteger(S,2,0));
+        if(A) lua_pushstring(S,TCHAR_TO_UTF8(*ItemLinkForUi(C,*A))); else lua_pushnil(S);
+        return 1;
+    });
     Register(L,"TakeInboxMoney",[](lua_State* S)->int {return Action(S,1);}); Register(L,"TakeInboxItem",[](lua_State* S)->int {return Action(S,2);});
     Register(L,"ReturnInboxItem",[](lua_State* S)->int {return Action(S,3);}); Register(L,"DeleteInboxItem",[](lua_State* S)->int {return Action(S,4);}); Register(L,"TakeInboxTextItem",[](lua_State* S)->int {return Action(S,5);});
     Register(L,"InboxItemCanDelete",[](lua_State* S)->int { const auto* M=Row(GetContext(S),luaL_checkinteger(S,1)); lua_pushboolean(S,M && CanDelete(*M)); return 1; });

@@ -144,6 +144,12 @@ void UWowAnimationController::UpdateLocomotion(EWowAnimState NewState, bool bDes
     const bool bGroundMovement = NewState == EWowAnimState::Walking || NewState == EWowAnimState::Running || NewState == EWowAnimState::WalkingBackwards;
     const bool bWasAirborne = bJumpAirborne;
     bJumpAirborne = bAirborne;
+    if (bPlayingStandPose)
+    {
+        bPlayingStandPose = false;
+        SetAnimationState(NewState, true);
+        return;
+    }
     if (bWasAirborne && !bAirborne && !IsMovingSwimAnimation(NewState) && NewState != EWowAnimState::SwimmingIdle)
     {
         if (!bGroundMovement && PlayAnimationById(EWowAnimId::JumpEnd, false))
@@ -541,6 +547,13 @@ bool UWowAnimationController::IsPlayingOneShot() const
 {
     if (!bPlayingOneShot || FPlatformTime::Seconds() >= OneShotEndTime) return false;
     return !RuntimeInstance || RuntimeInstance->GetM2Time() < RuntimeInstance->GetM2Duration();
+}
+
+bool UWowAnimationController::PlayStandPose(EWowAnimId AnimId)
+{
+    if (AnimId == EWowAnimId::Stand || !PlayAnimationById(AnimId, true)) return false;
+    bPlayingStandPose = true;
+    return true;
 }
 
 bool UWowAnimationController::PlayAnimationById(EWowAnimId AnimId, bool bLooping)

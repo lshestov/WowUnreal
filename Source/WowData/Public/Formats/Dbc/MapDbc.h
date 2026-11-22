@@ -19,6 +19,9 @@ class WOWDATA_API FMapDbc
 {
 public:
     bool Load(const FDbcParser& Parser);
+    struct FDifficulty { FString Label; uint32 MaxPlayers=0; };
+    bool LoadDifficulties(const FDbcParser& Parser);
+    const FDifficulty* GetDifficulty(uint32 MapId,uint32 Difficulty) const;
     const FMapDbcEntry* GetById(uint32 ID) const;
     const TArray<FMapDbcEntry>& GetAll() const { return Entries; }
     int32 Num() const { return Entries.Num(); }
@@ -26,4 +29,5 @@ public:
 private:
     TArray<FMapDbcEntry> Entries;
     TMap<uint32, int32> IdIndex;
+    TMap<uint64, FDifficulty> Difficulties;
 };

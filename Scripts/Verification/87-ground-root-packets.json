@@ -1,0 +1,35 @@
+{
+  "description": "Apply and remove a real AzerothCore root aura to the owned player and check movement and ACKs.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 7,
+  "qaVerifyMovementOrders": "root",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"forceRoot","direction":"rx","opcode":"00E8","minBytes":5},
+    {"name":"forceUnroot","direction":"rx","opcode":"00EA","minBytes":5},
+    {"name":"rootAck","direction":"tx","opcode":"00E9","minBytes":35},
+    {"name":"unrootAck","direction":"tx","opcode":"00EB","minBytes":35}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.aura 339','SAY')"},
+    {"op":"lua_wait","condition":"UnitDebuff('player',(GetSpellInfo(339)))~=nil","timeout":12},
+    {"op":"input_key","name":"W","event":"press"},
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"QARootedSpeed=GetUnitSpeed('player')"},
+    {"op":"capture","name":"01-held-forward-while-rooted"},
+    {"op":"input_key","name":"W","event":"release"},
+    {"op":"lua","code":"SendChatMessage('.unaura 339','SAY')"},
+    {"op":"lua_wait","condition":"not UnitDebuff('player',(GetSpellInfo(339)))","timeout":12},
+    {"op":"input_key","name":"W","event":"press"},
+    {"op":"lua_wait","condition":"GetUnitSpeed('player')>1","timeout":8},
+    {"op":"capture","name":"02-forward-after-unroot"},
+    {"op":"input_key","name":"W","event":"release"},
+    {"op":"lua","code":"assert(QARootedSpeed==0, 'Movement advanced while the server root aura was active')"}
+  ]
+}

@@ -102,6 +102,9 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
         }
     }
 
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\MapDifficulty.dbc"), Parser) && MapDbc.LoadDifficulties(Parser))
+        ++Loaded;
+
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\AreaTable.dbc"), Parser))
     {
         AreaTableDbc.Load(Parser);

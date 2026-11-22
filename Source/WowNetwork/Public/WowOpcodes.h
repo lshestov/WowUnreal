@@ -18,11 +18,15 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_ATTACKSTART            = 0x0143;
     inline constexpr uint16 SMSG_ATTACKSTOP             = 0x0144;
     inline constexpr uint16 SMSG_CANCEL_AUTO_REPEAT     = 0x029C;
+    inline constexpr uint16 CMSG_CANCEL_AUTO_REPEAT_SPELL = 0x026D;
     inline constexpr uint16 CMSG_TEXT_EMOTE             = 0x0104;
     inline constexpr uint16 CMSG_SET_ACTION_BUTTON      = 0x0128;
     inline constexpr uint16 CMSG_AUTH_SESSION            = 0x01ED;
     inline constexpr uint16 CMSG_SET_ACTIVE_MOVER       = 0x026A;
     inline constexpr uint16 CMSG_MOVE_TIME_SKIPPED      = 0x02CE;
+    inline constexpr uint16 CMSG_FORCE_MOVE_ROOT_ACK    = 0x00E9;
+    inline constexpr uint16 CMSG_FORCE_MOVE_UNROOT_ACK  = 0x00EB;
+    inline constexpr uint16 CMSG_MOVE_SET_COLLISION_HGT_ACK = 0x0517;
     inline constexpr uint16 CMSG_MOVE_SET_CAN_FLY_ACK   = 0x0345;
     inline constexpr uint16 CMSG_MOVE_SET_FLY           = 0x0346;
     inline constexpr uint16 CMSG_TIME_SYNC_RESP          = 0x0391;
@@ -63,6 +67,7 @@ namespace WowOpcode
     inline constexpr uint16 MSG_MOVE_ROOT                = 0x00EC;
     inline constexpr uint16 MSG_MOVE_UNROOT              = 0x00ED;
     inline constexpr uint16 MSG_MOVE_HEARTBEAT           = 0x00EE;
+    inline constexpr uint16 MSG_MOVE_SET_COLLISION_HGT   = 0x0518;
 
     // ── Server → Client ──────────────────────────────────────────────────────
     inline constexpr uint16 SMSG_MESSAGECHAT             = 0x0096;
@@ -72,6 +77,19 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_UPDATE_OBJECT           = 0x00A9;
     inline constexpr uint16 SMSG_DESTROY_OBJECT          = 0x00AA;
     inline constexpr uint16 SMSG_MONSTER_MOVE            = 0x00DD;
+    inline constexpr uint16 SMSG_FORCE_MOVE_ROOT        = 0x00E8;
+    inline constexpr uint16 SMSG_FORCE_MOVE_UNROOT      = 0x00EA;
+    inline constexpr uint16 SMSG_SPLINE_SET_RUN_SPEED    = 0x02FE;
+    inline constexpr uint16 SMSG_SPLINE_SET_RUN_BACK_SPEED = 0x02FF;
+    inline constexpr uint16 SMSG_SPLINE_SET_SWIM_SPEED   = 0x0300;
+    inline constexpr uint16 SMSG_SPLINE_SET_WALK_SPEED   = 0x0301;
+    inline constexpr uint16 SMSG_SPLINE_SET_SWIM_BACK_SPEED = 0x0302;
+    inline constexpr uint16 SMSG_SPLINE_SET_TURN_RATE    = 0x0303;
+    inline constexpr uint16 SMSG_SPLINE_SET_FLIGHT_SPEED = 0x0385;
+    inline constexpr uint16 SMSG_SPLINE_SET_FLIGHT_BACK_SPEED = 0x0386;
+    inline constexpr uint16 SMSG_SPLINE_SET_PITCH_RATE   = 0x045E;
+    inline constexpr uint16 SMSG_MOVE_SET_COLLISION_HGT  = 0x0516;
+    inline constexpr uint16 SMSG_MULTIPLE_MOVES          = 0x051E;
     inline constexpr uint16 SMSG_MOVE_SET_CAN_FLY         = 0x0343;
     inline constexpr uint16 SMSG_MOVE_UNSET_CAN_FLY       = 0x0344;
     inline constexpr uint16 SMSG_EMOTE                   = 0x0103;
@@ -89,6 +107,19 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_AUTH_RESPONSE           = 0x01EE;
     inline constexpr uint16 SMSG_COMPRESSED_UPDATE_OBJECT = 0x01F6;
     inline constexpr uint16 SMSG_ACCOUNT_DATA_TIMES      = 0x0209;
+    inline constexpr uint16 CMSG_READY_FOR_ACCOUNT_DATA_TIMES = 0x04FF;
+    inline constexpr uint16 SMSG_INSTANCE_DIFFICULTY     = 0x033B;
+    inline constexpr uint16 SMSG_STANDSTATE_UPDATE       = 0x029D;
+    inline constexpr uint16 CMSG_STANDSTATECHANGE        = 0x0101;
+    inline constexpr uint16 SMSG_CANCEL_COMBAT           = 0x014E;
+    inline constexpr uint16 SMSG_PLAY_OBJECT_SOUND       = 0x0278;
+    inline constexpr uint16 CMSG_TRAINER_LIST            = 0x01B0;
+    inline constexpr uint16 SMSG_TRAINER_LIST            = 0x01B1;
+    inline constexpr uint16 CMSG_TRAINER_BUY_SPELL       = 0x01B2;
+    inline constexpr uint16 SMSG_TRAINER_BUY_SUCCEEDED   = 0x01B3;
+    inline constexpr uint16 SMSG_TRAINER_BUY_FAILED      = 0x01B4;
+    inline constexpr uint16 SMSG_SEND_UNLEARN_SPELLS     = 0x041E;
+    inline constexpr uint16 SMSG_SPELL_FAILED_OTHER      = 0x02A6;
     inline constexpr uint16 SMSG_LOGIN_SETTIMESPEED      = 0x0042;
     inline constexpr uint16 SMSG_LOGIN_VERIFY_WORLD      = 0x0236;
     inline constexpr uint16 SMSG_ADDON_INFO              = 0x02EF;
@@ -143,6 +174,12 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_AUTOSTORE_LOOT_ITEM     = 0x0108;
     inline constexpr uint16 CMSG_DESTROYITEM             = 0x0111;
     inline constexpr uint16 SMSG_INVENTORY_CHANGE_FAILURE = 0x0112;
+    inline constexpr uint16 SMSG_EQUIPMENT_SET_SAVED     = 0x0137;
+    inline constexpr uint16 CMSG_DELETEEQUIPMENT_SET     = 0x013E;
+    inline constexpr uint16 SMSG_EQUIPMENT_SET_LIST      = 0x04BC;
+    inline constexpr uint16 CMSG_EQUIPMENT_SET_SAVE      = 0x04BD;
+    inline constexpr uint16 CMSG_EQUIPMENT_SET_USE       = 0x04D5;
+    inline constexpr uint16 SMSG_EQUIPMENT_SET_USE_RESULT = 0x04D6;
     inline constexpr uint16 CMSG_LOOT                    = 0x015D;
     inline constexpr uint16 CMSG_LOOT_MONEY              = 0x015E;
     inline constexpr uint16 CMSG_LOOT_RELEASE            = 0x015F;

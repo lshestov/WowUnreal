@@ -1,4 +1,5 @@
 #include "WowPlayerCharacter.h"
+#include "WowGameplayController.h"
 #include "WowPlayerMovementComponent.h"
 #include "Coord/WowCoordinate.h"
 #include "Components/CapsuleComponent.h"
@@ -86,6 +87,7 @@ AWowPlayerCharacter::AWowPlayerCharacter(const FObjectInitializer& ObjectInitial
 	MoveAction = CreateInputAction(this, TEXT("IA_Move"), EInputActionValueType::Axis2D);
 	LookAction = CreateInputAction(this, TEXT("IA_Look"), EInputActionValueType::Axis2D);
 	JumpAction = CreateInputAction(this, TEXT("IA_Jump"), EInputActionValueType::Boolean);
+	SitOrDescendAction = CreateInputAction(this, TEXT("IA_SitOrDescend"), EInputActionValueType::Boolean);
 	ZoomAction = CreateInputAction(this, TEXT("IA_Zoom"), EInputActionValueType::Axis1D);
 	ToggleWalkAction = CreateInputAction(this, TEXT("IA_ToggleWalk"), EInputActionValueType::Boolean);
 	AutoRunAction = CreateInputAction(this, TEXT("IA_AutoRun"), EInputActionValueType::Boolean);
@@ -122,6 +124,7 @@ AWowPlayerCharacter::AWowPlayerCharacter(const FObjectInitializer& ObjectInitial
 
 	// Jump
 	GameplayContext->MapKey(JumpAction, EKeys::SpaceBar);
+	GameplayContext->MapKey(SitOrDescendAction, EKeys::X);
 
 	// Zoom (mouse wheel)
 	GameplayContext->MapKey(ZoomAction, EKeys::MouseWheelAxis);
@@ -159,7 +162,11 @@ void AWowPlayerCharacter::Tick(float DeltaTime)
 		const FVector Forward = FRotationMatrix(FRotator(0, ControlRot.Yaw, 0)).GetUnitAxis(EAxis::X);
 		AddMovementInput(Forward, 1.0f);
 	}
-	if (IsPlayerFlying() && HasAscendInput()) AddMovementInput(FVector::UpVector);
+	if (IsPlayerFlying())
+	{
+		const int32 Vertical = int32(HasAscendInput()) - int32(HasDescendInput());
+		if (Vertical) AddMovementInput(FVector::UpVector, Vertical);
+	}
 
 	// Fall tracking
 	UCharacterMovementComponent* Mov = GetCharacterMovement();
@@ -176,6 +183,7 @@ void AWowPlayerCharacter::Tick(float DeltaTime)
 void AWowPlayerCharacter::Landed(const FHitResult& Hit)
 {
 	Super::Landed(Hit);
+	if (bServerMovementRooted) GetCharacterMovement()->StopMovementImmediately();
 
 	if (bIsFalling)
 	{
@@ -224,6 +232,12 @@ void AWowPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 			EI->BindAction(JumpAction, ETriggerEvent::Started, this, &AWowPlayerCharacter::OnJumpPressed);
 			EI->BindAction(JumpAction, ETriggerEvent::Completed, this, &AWowPlayerCharacter::OnJumpReleased);
 			EI->BindAction(JumpAction, ETriggerEvent::Canceled, this, &AWowPlayerCharacter::OnJumpReleased);
+		}
+		if (SitOrDescendAction)
+		{
+			EI->BindAction(SitOrDescendAction, ETriggerEvent::Started, this, &AWowPlayerCharacter::OnSitOrDescendPressed);
+			EI->BindAction(SitOrDescendAction, ETriggerEvent::Completed, this, &AWowPlayerCharacter::OnSitOrDescendReleased);
+			EI->BindAction(SitOrDescendAction, ETriggerEvent::Canceled, this, &AWowPlayerCharacter::OnSitOrDescendReleased);
 		}
 		if (ZoomAction) EI->BindAction(ZoomAction, ETriggerEvent::Triggered, this, &AWowPlayerCharacter::OnZoom);
 		if (ToggleWalkAction) EI->BindAction(ToggleWalkAction, ETriggerEvent::Started, this, &AWowPlayerCharacter::OnToggleWalk);
@@ -303,10 +317,20 @@ void AWowPlayerCharacter::OnJumpReleased()
 	StopJumping();
 }
 
+void AWowPlayerCharacter::OnSitOrDescendPressed()
+{
+	if (auto* StanceController = Cast<AWowGameplayController>(GetController())) StanceController->SetSitOrDescendInput(true);
+}
+
+void AWowPlayerCharacter::OnSitOrDescendReleased()
+{
+	SetDescendInput(false);
+}
+
 void AWowPlayerCharacter::Jump()
 {
 	auto* Movement = GetCharacterMovement();
-	if (bAwaitingSpiritRelease || bServerSplineMovement || Movement->MovementMode == MOVE_None) return;
+	if (bAwaitingSpiritRelease || bServerSplineMovement || bServerMovementRooted || Movement->MovementMode == MOVE_None) return;
 	bAscendHeld = true;
 	if (Movement->IsSwimming() || Movement->IsFlying()) return;
 	if (!bCanFly)
@@ -326,6 +350,62 @@ void AWowPlayerCharacter::StopJumping()
 {
 	bAscendHeld = false;
 	Super::StopJumping();
+}
+
+bool AWowPlayerCharacter::IsMoveInputIgnored() const
+{
+	return bServerMovementRooted || Super::IsMoveInputIgnored();
+}
+
+void AWowPlayerCharacter::SetServerMovementRooted(bool bRooted)
+{
+	if (bServerMovementRooted == bRooted) return;
+	bServerMovementRooted = bRooted;
+	if (!bRooted) return;
+	ClearHorizontalMovementInput();
+	ConsumeMovementInputVector();
+	StopJumping();
+	SetDescendInput(false);
+	auto* Movement = GetCharacterMovement();
+	if (!Movement->IsFalling())
+		Movement->StopMovementImmediately();
+}
+
+uint32 AWowPlayerCharacter::GetServerRootFlags() const
+{
+	if (!bServerMovementRooted) return 0;
+	return GetCharacterMovement()->IsFalling() ? WowMovementFlags::PENDING_ROOT : WowMovementFlags::ROOT;
+}
+
+void AWowPlayerCharacter::SetServerCollisionHeight(float Height)
+{
+	if (!FMath::IsFinite(Height) || Height <= 0.0f) return;
+	auto* Capsule = GetCapsuleComponent();
+	const float ShapeScale = Capsule->GetShapeScale();
+	if (ShapeScale <= UE_SMALL_NUMBER) return;
+	const float NewHalfHeight = Height * (FWowCoordinate::SCALE * 0.5f) / ShapeScale;
+	if (!FMath::IsFinite(NewHalfHeight)) return;
+	const float DefaultRadius = GetClass()->GetDefaultObject<AWowPlayerCharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleRadius();
+	const float NewRadius = FMath::Min(DefaultRadius, NewHalfHeight);
+	const float PreviousHalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	Capsule->SetCapsuleSize(NewRadius, NewHalfHeight, false);
+	const float HalfHeightDelta = Capsule->GetScaledCapsuleHalfHeight() - PreviousHalfHeight;
+	const FVector CenterDelta(0, 0, HalfHeightDelta);
+	SetActorLocation(GetActorLocation() + CenterDelta, false, nullptr, ETeleportType::TeleportPhysics);
+	GetMesh()->SetRelativeLocation(GetMesh()->GetRelativeLocation() - CenterDelta);
+	CacheInitialMeshOffset(GetMesh()->GetRelativeLocation(), GetMesh()->GetRelativeRotation());
+	GetCharacterMovement()->bForceNextFloorCheck = true;
+	UE_CLOG(FParse::Param(FCommandLine::Get(), TEXT("WowPacketAudit")), LogWowPlayerChar, Log,
+		TEXT("Server collision height %.5f capsule height cm %.3f center delta cm %.3f"),
+		Height, Capsule->GetScaledCapsuleHalfHeight() * 2.0f, HalfHeightDelta);
+}
+
+void AWowPlayerCharacter::ResetServerMovementOrders()
+{
+	SetServerMovementRooted(false);
+	const auto* DefaultCapsule = GetClass()->GetDefaultObject<AWowPlayerCharacter>()->GetCapsuleComponent();
+	const float DefaultHeight = DefaultCapsule->GetUnscaledCapsuleHalfHeight() * GetCapsuleComponent()->GetShapeScale() * 2.0f;
+	SetServerCollisionHeight(DefaultHeight / FWowCoordinate::SCALE);
 }
 
 bool AWowPlayerCharacter::HasAscendInput() const
@@ -455,7 +535,8 @@ void AWowPlayerCharacter::RefreshGroundSpeed()
 }
 
 void AWowPlayerCharacter::ApplyServerSpeeds(float ServerRunSpeed, float ServerWalkSpeed, float ServerRunBackSpeed,
-	float ServerSwimSpeed, float ServerSwimBackSpeed, float ServerFlightSpeed, float ServerFlightBackSpeed)
+	float ServerSwimSpeed, float ServerSwimBackSpeed, float ServerFlightSpeed, float ServerFlightBackSpeed,
+	float ServerTurnRate, float ServerPitchRate)
 {
 	// WoW units per second to Unreal centimeters per second.
 	RunSpeed = ServerRunSpeed * 100.f;
@@ -468,6 +549,8 @@ void AWowPlayerCharacter::ApplyServerSpeeds(float ServerRunSpeed, float ServerWa
 
 	if (UCharacterMovementComponent* Mov = GetCharacterMovement())
 	{
+		Mov->RotationRate.Yaw = FMath::RadiansToDegrees(ServerTurnRate);
+		Mov->RotationRate.Pitch = FMath::RadiansToDegrees(ServerPitchRate);
 		const float OldCap = Mov->GetMaxSpeed();
 		RefreshGroundSpeed();
 		const float NewCap = Mov->GetMaxSpeed();

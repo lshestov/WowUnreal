@@ -2747,9 +2747,9 @@ bool FMailListPacketParsesInbox::RunTest(const FString& Parameters)
     AppendU32(MailBlock, ItemEntry);
     for (int32 EnchantIndex = 0; EnchantIndex < 7; ++EnchantIndex)
     {
-        AppendU32(MailBlock, 0u);
-        AppendU32(MailBlock, 0u);
-        AppendU32(MailBlock, 0u);
+        AppendU32(MailBlock, 100 + EnchantIndex);
+        AppendU32(MailBlock, 200 + EnchantIndex);
+        AppendU32(MailBlock, 300 + EnchantIndex);
     }
     AppendU32(MailBlock, static_cast<uint32>(-42)); // random property id
     AppendU32(MailBlock, 99u); // suffix factor
@@ -2792,6 +2792,9 @@ bool FMailListPacketParsesInbox::RunTest(const FString& Parameters)
     TestEqual(TEXT("Attachment entry parsed"), Attachment.ItemEntry, ItemEntry);
     TestEqual(TEXT("Attachment count parsed"), Attachment.Count, 2u);
     TestEqual(TEXT("Attachment random property id parsed as signed"), Attachment.RandomPropertyId, -42);
+    TestEqual(TEXT("Permanent enchant"), Attachment.Enchantments[0].Id,100u);
+    TestEqual(TEXT("Socket enchant duration"), Attachment.Enchantments[2].Duration,202u);
+    TestEqual(TEXT("Seventh enchant charges"), Attachment.Enchantments[6].Charges,306u);
 
     bCalled=false; PacketData.Pop(); PacketHandler.HandlePacket(WowOpcode::SMSG_MAIL_LIST_RESULT,PacketData);
     TestTrue(TEXT("A truncated list cannot replace the last complete inbox or fire a refresh"),!bCalled && PacketHandler.MailInbox.Num()==1 && PacketHandler.MailInbox[0].Attachments[0].ItemGuidLow==77);

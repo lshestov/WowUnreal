@@ -1,0 +1,39 @@
+{
+  "description": "Ask the realm to reject a missing-reagent spell, interrupt a legitimate Fireball, and end an ordinary fight.",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpawnEntry": 299,
+  "qaSpawnOffset": 8,
+  "qaSpells": [133, 23028],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"castFailureWithExtraField","direction":"rx","opcode":"0130","minBytes":10},
+    {"name":"cancelCast","direction":"tx","opcode":"012F","minBytes":5,"maxBytes":5},
+    {"name":"interruptedSpellFailure","direction":"rx","opcode":"0133","minBytes":8},
+    {"name":"interruptedSpellFailureBroadcast","direction":"rx","opcode":"02A6","minBytes":8},
+    {"name":"cancelCombat","direction":"rx","opcode":"014E","minBytes":0,"maxBytes":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm off','SAY')"},
+    {"op":"wait","seconds":0.4},
+    {"op":"lua","code":"assert(GetItemCount(17020)==0); CastSpellByID(23028)"},
+    {"op":"wait","seconds":1},
+    {"op":"capture","name":"01-missing-arcane-powder"},
+    {"op":"select_entry","entry":299,"timeout":22},
+    {"op":"lua","code":"assert(UnitCanAttack('player','target')); CastSpellByID(133)"},
+    {"op":"lua_wait","condition":"UnitCastingInfo('player')==GetSpellInfo(133)","timeout":12},
+    {"op":"lua","code":"SpellStopCasting()"},
+    {"op":"lua_wait","condition":"not UnitCastingInfo('player')","timeout":12},
+    {"op":"capture","name":"02-interrupted-fireball"},
+    {"op":"wait","seconds":0.4},
+    {"op":"lua","code":"StartAttack()"},
+    {"op":"wait","seconds":0.2},
+    {"op":"lua","code":"SendChatMessage('.combatstop '..UnitName('player'),'SAY')"},
+    {"op":"lua_wait","condition":"not UnitAffectingCombat('player')","timeout":15},
+    {"op":"capture","name":"03-after-combat"}
+  ]
+}

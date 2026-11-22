@@ -1,0 +1,46 @@
+{
+  "description": "Read and take a real enchanted item from the stock mailbox after a fresh client login.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaPosition": {"map":0,"x":-9457,"y":46.9,"z":56.44,"facing":0.9},
+  "qaMailEnchantFixture": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"receivedIncomingMailNotice","direction":"rx","opcode":"0285"},
+    {"name":"listWithTwoAttachments","direction":"rx","opcode":"023B","minBytes":248}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"listWithTwoAttachments","direction":"rx","opcode":"023B","minBytes":248},
+    {"name":"takeMailItem","direction":"tx","opcode":"0246","minBytes":16,"maxBytes":16},
+    {"name":"mailResult","direction":"rx","opcode":"0239","minBytes":20}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"local name=UnitName('player'); assert(name:match('^Uiq')); SendChatMessage('.send items '..name..' \"QA Enchanted Mail\" \"Hold for verification\" 2496 117:2','SAY')"},
+    {"op":"lua_wait","condition":"HasNewMail()","timeout":15},
+    {"op":"hover_world_mailbox","entry":142075,"timeout":14},
+    {"op":"click_world_mailbox","entry":142075,"timeout":14},
+    {"op":"lua_wait","condition":"MailFrame:IsVisible() and GetInboxNumItems()==1 and select(4,GetInboxHeaderInfo(1))=='QA Enchanted Mail' and select(8,GetInboxHeaderInfo(1))==2","timeout":15},
+    {"op":"capture","name":"01-populated-mail-inbox"}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"wait","seconds":0.3},
+    {"op":"hover_world_mailbox","entry":142075,"timeout":14},
+    {"op":"click_world_mailbox","entry":142075,"timeout":14},
+    {"op":"lua_wait","condition":"MailFrame:IsVisible() and GetInboxNumItems()==1 and select(8,GetInboxHeaderInfo(1))==2","timeout":15},
+    {"op":"lua","code":"for i=1,2 do local link=GetInboxItemLink(1,i); if link and link:find('item:2496:',1,true) then QASwordSlot=i; QASwordLink=link end end assert(QASwordSlot); assert(select(3,GetInboxItem(1,3-QASwordSlot))==2 and GetItemCount(2496)==0)"},
+    {"op":"click_frame","name":"MailItem1Button"},
+    {"op":"lua_wait","condition":"OpenMailFrame:IsVisible() and _G['OpenMailAttachmentButton'..QASwordSlot]:IsVisible()","timeout":8},
+    {"op":"lua","code":"OpenMailAttachment_OnEnter(_G['OpenMailAttachmentButton'..QASwordSlot],QASwordSlot)"},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:NumLines()>1","timeout":8},
+    {"op":"capture","name":"02-enchanted-mail-before-take"},
+    {"op":"lua","code":"assert(QASwordLink:find('item:2496:1900:',1,true), 'Incoming item link omitted the permanent enchantment'); local found=false; for i=1,GameTooltip:NumLines() do local text=_G['GameTooltipTextLeft'..i]:GetText() or ''; if text:lower():find('crusader',1,true) then found=true end end assert(found, 'Stock attachment tooltip omitted Crusader'); OpenMailAttachment_OnClick(_G['OpenMailAttachmentButton'..QASwordSlot],QASwordSlot)"},
+    {"op":"lua_wait","condition":"GetItemCount(2496)==1 and select(8,GetInboxHeaderInfo(1))==1","timeout":15},
+    {"op":"capture","name":"03-mail-attachment-received"}
+  ]
+}

@@ -1838,14 +1838,16 @@ bool FHudMailApi::RunTest(const FString&)
     auto& Item=E.PromoteToTyped(101,WowTypeMask::OBJECT|WowTypeMask::ITEM); Item.Entry=T.Id; Item.SetField(ItemField::STACK_COUNT,3); P.SetField(PlayerField::PACK_SLOT_START,101);
     H.MailComposer.Items[3]=101;
     FWowMailMessage M; M.MessageId=77; M.SenderGuid=2; M.Subject=TEXT("A message"); M.Body=TEXT("Body"); M.Money=50; M.Stationery=41; M.DaysLeft=30;
-    FWowMailAttachment A; A.AttachmentIndex=9; A.ItemGuidLow=88; A.ItemEntry=2589; A.Count=5; M.Attachments.Add(A); H.MailInbox.Add(M); H.MailInboxTotalCount=8; H.PlayerNameCache.Add(2,TEXT("Sender"));
+    FWowMailAttachment A; A.AttachmentIndex=9; A.ItemGuidLow=88; A.ItemEntry=2589; A.Count=5;
+    A.Enchantments[0].Id=139; A.Enchantments[2].Id=77; A.RandomPropertyId=-9; A.SuffixFactor=200;
+    M.Attachments.Add(A); H.MailInbox.Add(M); H.MailInboxTotalCount=8; H.PlayerNameCache.Add(2,TEXT("Sender"));
     TestTrue(TEXT("Original mailbox tuples preserve sparse attachment slots and server counts"),F.Lua.ExecuteString(TEXT(R"LUA(
         local shown,total=GetInboxNumItems(); assert(shown==1 and total==8)
         local icon,stationery,sender,subject,money,cod,days,count,read,copied,returned,reply,gm,stack=GetInboxHeaderInfo(1)
         assert(icon and sender=='Sender' and subject=='A message' and money==50 and cod==0 and days==30 and count==1)
         assert(not read and not copied and not returned and reply and not gm and stack==5)
         local name,_,n,q,usable=GetInboxItem(1,10); assert(name=='Cloth' and n==5 and q==-1 and usable)
-        assert(GetInboxItem(1,1)==nil and GetInboxItemLink(1,10):find('item:2589:'))
+        assert(GetInboxItem(1,1)==nil and GetInboxItemLink(1,10):find('item:2589:139:77:0:0:0:-9:200:',1,true))
         assert(not InboxItemCanDelete(1)); assert(select('#',GetInboxHeaderInfo(99))==14)
         assert(GetCoinIcon(0):find('Coin_05') and GetCoinIcon(100):find('Coin_03') and GetCoinIcon(100000):find('Coin_02'))
         assert(GetCoinText(10203,' / ')=='1 Gold / 2 Silver / 3 Copper' and GetCoinText(0)=='')

@@ -1,0 +1,167 @@
+#include "WowConnectionManager.h"
+#include "WowPacketHandler.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include <limits>
+
+namespace
+{
+template <typename T>
+void AppendMovementOrderValue(TArray<uint8>& Bytes, T Value)
+{
+    Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowLocalMovementOrderTest, "WowUnreal.Network.LocalMovementOrders",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowLocalMovementOrderTest::RunTest(const FString&)
+{
+    constexpr uint64 LocalGuid = 0x120034;
+    constexpr uint64 RemoteGuid = 0x120035;
+    const TArray<uint8> Root = {0x05, 0x34, 0x12, 0x78, 0x56, 0x34, 0x12};
+    TArray<uint8> Height = Root;
+    Height[3] = 0x79;
+    AppendMovementOrderValue(Height, 2.75f);
+
+    FWowPacketHandler Handler;
+    auto& Entities = Handler.EntityManager;
+    Entities.LocalPlayerGuid = LocalGuid;
+    auto& Local = Entities.PromoteToTyped(LocalGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    auto& Remote = Entities.PromoteToTyped(RemoteGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Local.Movement.Position = FVector(1, 2, 3);
+    Local.Movement.MoveFlags = 0x00400001; // Forward and ascend.
+
+    TArray<uint32> ReplyOpcodes;
+    TArray<TArray<uint8>> Replies;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>& Data)
+    {
+        ReplyOpcodes.Add(Opcode);
+        Replies.Add(Data);
+    });
+    int32 RootNotifications = 0;
+    Handler.OnLocalRootChanged.AddLambda([&](bool, FWowMovementInfo& Report)
+    {
+        ++RootNotifications;
+        Report.Position.Z = 4.0;
+    });
+    int32 HeightNotifications = 0;
+    Handler.OnLocalCollisionHeightChanged.AddLambda([&](float NewHeight, FWowMovementInfo&)
+    {
+        ++HeightNotifications;
+        TestEqual(TEXT("Collision delegate receives the original server height"), NewHeight, 2.75f);
+    });
+
+    for (int32 Length = 0; Length < Root.Num(); ++Length)
+        Handler.HandlePacket(0x00E8, TArray<uint8>(Root.GetData(), Length));
+    TArray<uint8> WrongGuid = Root;
+    WrongGuid[1] = 0x35;
+    Handler.HandlePacket(0x00E8, WrongGuid);
+    TArray<uint8> InvalidHeight = Root;
+    AppendMovementOrderValue(InvalidHeight, std::numeric_limits<float>::infinity());
+    Handler.HandlePacket(0x0516, InvalidHeight);
+    TestEqual(TEXT("Malformed and foreign orders produce no ACK"), Replies.Num(), 0);
+    TestEqual(TEXT("Malformed and foreign root does not notify the mover"), RootNotifications, 0);
+    TestEqual(TEXT("Invalid collision height does not notify the mover"), HeightNotifications, 0);
+
+    TArray<uint8> Compound = {24, 0, 0, 0, 9, 0xE8, 0x00};
+    Compound.Append(Root);
+    Compound.Add(13);
+    Compound.Add(0x16);
+    Compound.Add(0x05);
+    Compound.Append(Height);
+    TArray<uint8> TruncatedCompound = Compound;
+    TruncatedCompound.Pop();
+    --TruncatedCompound[0]; // Correct wrapper size with an incomplete second child.
+    Handler.HandlePacket(0x051E, TruncatedCompound);
+    TestEqual(TEXT("A bad last child boundary prevents dispatch of the first child"), Replies.Num(), 0);
+
+    Handler.HandlePacket(0x051E, Compound);
+    if (!TestEqual(TEXT("Well-formed child orders dispatch in wire order"), Replies.Num(), 2)) return false;
+    TestEqual(TEXT("Ground root updates the local movement state"), Local.Movement.MoveFlags, 0x800u);
+    TestEqual(TEXT("Collision height becomes authoritative"), Local.Movement.CollisionHeight, 2.75f);
+
+    const auto CheckReply = [&](int32 Index, uint32 Opcode, uint32 Counter, uint32 Flags, int32 TailBytes)
+    {
+        TestEqual(TEXT("ACK selects the matching opcode"), ReplyOpcodes[Index], Opcode);
+        FPacketReader Reader(Replies[Index]);
+        TestEqual(TEXT("ACK echoes the sparse packed mover GUID"), Reader.ReadPackedGuid(), LocalGuid);
+        TestEqual(TEXT("ACK echoes the counter"), Reader.ReadU32(), Counter);
+        TestEqual(TEXT("ACK moves in the correct root or pending root state"), Reader.ReadU32(), Flags);
+        Reader.Skip(14);
+        TestEqual(TEXT("ACK samples the latest mover feet before sending"), Reader.ReadFloat(), 4.0f);
+        Reader.Skip(8); // Orientation and fall time.
+        if (Flags & 0x00001000) Reader.Skip(16);
+        TestEqual(TEXT("Only the collision ACK has a trailing value"), Reader.Remaining(), TailBytes);
+        if (TailBytes) TestEqual(TEXT("ACK echoes collision height verbatim"), Reader.ReadFloat(), 2.75f);
+    };
+    CheckReply(0, 0x00E9, 0x12345678, 0x00000800, 0);
+    CheckReply(1, 0x0517, 0x12345679, 0x00000800, 4);
+
+    Handler.HandlePacket(0x00EA, Root);
+    if (!TestEqual(TEXT("Ground unroot sends one ACK"), Replies.Num(), 3)) return false;
+    CheckReply(2, 0x00EB, 0x12345678, 0, 0);
+
+    FWowMovementInfo Airborne = Local.Movement;
+    Airborne.MoveFlags = 0x00001001; // Falling forward already.
+    Handler.RememberLocalMovement(LocalGuid, Airborne);
+    Handler.HandlePacket(0x00E8, Root);
+    Handler.HandlePacket(0x00EA, Root);
+    if (!TestEqual(TEXT("Airborne root and unroot each send an immediate ACK"), Replies.Num(), 5)) return false;
+    CheckReply(3, 0x00E9, 0x12345678, 0x00101001, 0);
+    CheckReply(4, 0x00EB, 0x12345678, 0x00001001, 0);
+
+    FWowMovementInfo RemoteMovement;
+    RemoteMovement.Position.Z = 7.0;
+    TArray<uint8> Observe = UWowConnectionManager::BuildMovementPacket(RemoteGuid, RemoteMovement, 5);
+    AppendMovementOrderValue(Observe, 2.25f);
+    Handler.HandlePacket(0x0518, Observe);
+    TestEqual(TEXT("Observer height is stored on the remote mover"), Remote.Movement.CollisionHeight, 2.25f);
+    TestEqual(TEXT("Observer movement position is consumed before height"), Remote.Movement.Position.Z, 7.0);
+    TestEqual(TEXT("Observers never echo an ACK"), Replies.Num(), 5);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowSplineMovementRateTest, "WowUnreal.Network.SplineMovementRates",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowSplineMovementRateTest::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    auto& Unit = Handler.EntityManager.PromoteToTyped(0x100022, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Unit.Movement.bHasActiveSpline = true;
+    Unit.Movement.SplineDuration = 1000;
+    int32 Updates = 0;
+    Handler.EntityManager.OnEntityUpdated.AddLambda([&](const FWowEntity&) { ++Updates; });
+    Handler.OnSendPacket.BindLambda([&](uint32, const TArray<uint8>&) { AddError(TEXT("A spline speed must never emit an ACK")); });
+    struct FPacketCase { uint16 Opcode; float FWowMovementInfo::*Field; };
+    const FPacketCase Orders[] = {
+        {0x02FE, &FWowMovementInfo::RunSpeed}, {0x02FF, &FWowMovementInfo::RunBackSpeed},
+        {0x0300, &FWowMovementInfo::SwimSpeed}, {0x0301, &FWowMovementInfo::WalkSpeed},
+        {0x0302, &FWowMovementInfo::SwimBackSpeed}, {0x0303, &FWowMovementInfo::TurnRate},
+        {0x0385, &FWowMovementInfo::FlightSpeed}, {0x0386, &FWowMovementInfo::FlightBackSpeed},
+        {0x045E, &FWowMovementInfo::PitchRate}
+    };
+    float Value = 0.0f;
+    for (const FPacketCase& Order : Orders)
+    {
+        TArray<uint8> Data = {5, 0x22, 0x10};
+        AppendMovementOrderValue(Data, Value);
+        Handler.HandlePacket(Order.Opcode, Data);
+        TestEqual(TEXT("The server rate updates exactly its movement field"), Unit.Movement.*(Order.Field), Value);
+        Value += 0.5f;
+    }
+    const TArray<uint8> Short = {5, 0x22, 0x10, 0, 0, 0};
+    Handler.HandlePacket(0x02FE, Short);
+    TArray<uint8> Invalid = {5, 0x22, 0x10};
+    AppendMovementOrderValue(Invalid, -1.0f);
+    Handler.HandlePacket(0x02FE, Invalid);
+    TestEqual(TEXT("Malformed rates never trigger an update"), Updates, int32(UE_ARRAY_COUNT(Orders)));
+    TestTrue(TEXT("Speed updates preserve the active server route"), Unit.Movement.bHasActiveSpline);
+    TestEqual(TEXT("Speed updates preserve the route's wire duration"), Unit.Movement.SplineDuration, 1000u);
+    return true;
+}
+
+#endif

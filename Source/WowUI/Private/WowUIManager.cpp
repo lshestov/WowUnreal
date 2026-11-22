@@ -258,6 +258,12 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 		LuaVM->BeginCallback();
 		return FWowMacros::RunWireMacro(LuaVM->GetState(),Id);
 	});
+	if (ConnectionManager) ConnectionManager->OnEquipmentSetAction.BindWeakLambda(this, [this](const FString& Name)
+	{
+		if (!LuaVM || !bUILoaded) return false;
+		LuaVM->BeginCallback();
+		return WowLuaApi::UseEquipmentSetAction(LuaVM->GetState(), Name);
+	});
 	if(ConnectionManager) ConnectionManager->OnLocalCastSent.BindWeakLambda(this,[this](uint32 Spell,uint8 Counter)
 	{if(LuaVM) FWowMacros::CastSent(LuaVM->GetState(),Spell,Counter);});
     if(ConnectionManager) ConnectionManager->OnResolveActionTarget.BindWeakLambda(this,[this](uint64 Selected)->uint64
@@ -590,6 +596,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         WowLuaApi::UpdateLootState(LuaVM->GetState());
         WowLuaApi::UpdateGuildState(LuaVM->GetState());
         WowLuaApi::UpdateSocialState(LuaVM->GetState());
+        WowLuaApi::UpdateEquipmentSets(LuaVM->GetState());
         WowLuaApi::UpdateInspectState(LuaVM->GetState());
         WowLuaApi::UpdateTabardState(LuaVM->GetState());
         WowLuaApi::UpdatePvpState(LuaVM->GetState());

@@ -300,6 +300,7 @@ bool FSpellDbc::Load(const FDbcParser& Parser)
             E.EffectImplicitTargetA[j] = Parser.GetUInt(i, 86 + j);
             E.EffectImplicitTargetB[j] = Parser.GetUInt(i, 89 + j);
             E.EffectApplyAuraName[j] = Parser.GetUInt(i, 95 + j);
+            E.EffectItemType[j] = Parser.GetUInt(i, 107 + j);
             E.EffectMiscValue[j] = static_cast<int32>(Parser.GetUInt(i, 110 + j));
             // Build 12340 also gates detection visuals implicitly through their aura effects.
             if (E.EffectApplyAuraName[j] == 17) E.RequiredAuraVisionMask |= 0x20; // MOD_STEALTH_DETECT

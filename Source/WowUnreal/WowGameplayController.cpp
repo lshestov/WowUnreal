@@ -343,6 +343,9 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnLocalMonsterMove);
 	ConnectionManager->PacketHandler.OnLocalFlightPermissionChanged.AddUObject(
 		this, &AWowGameplayController::OnLocalFlightPermissionChanged);
+	ConnectionManager->PacketHandler.OnLocalRootChanged.AddUObject(this, &AWowGameplayController::OnLocalRootChanged);
+	ConnectionManager->PacketHandler.OnLocalCollisionHeightChanged.AddUObject(this, &AWowGameplayController::OnLocalCollisionHeightChanged);
+	ConnectionManager->OnStanceInput.BindUObject(this, &AWowGameplayController::SetSitOrDescendInput);
 
 	// Listen for map transfers
 	ConnectionManager->PacketHandler.OnMapTransfer.AddUObject(
@@ -387,6 +390,15 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnServerAttackStart);
 	ConnectionManager->PacketHandler.OnAttackStop.AddUObject(
 		this, &AWowGameplayController::OnServerAttackStop);
+    ConnectionManager->PacketHandler.OnObjectSound.AddWeakLambda(this, [this](uint32 Sound, uint64 Guid)
+    {
+        const auto* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Guid);
+        auto* Audio = Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(this, AWowAudioManager::StaticClass()));
+        if (!Entity || !Audio) return;
+        const AActor* Actor = Guid == ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid
+            ? static_cast<AActor*>(GetPawn()) : SpawnedEntityActors.FindRef(Guid).Get();
+        Audio->PlaySoundEffect(Sound, IsValid(Actor) ? Actor->GetActorLocation() : FWowCoordinate::WowToUE(Entity->Movement.Position));
+    });
 	ConnectionManager->PacketHandler.OnChatMessage.AddUObject(
 		this, &AWowGameplayController::OnChatMessage);
     ConnectionManager->PacketHandler.OnChatComplaintAcknowledged.AddWeakLambda(this, [this]()
@@ -464,6 +476,22 @@ void AWowGameplayController::BindEntityEvents()
 	});
 
 	// Bind game UI events
+    ConnectionManager->PacketHandler.OnAchievementEffect.AddWeakLambda(this,[this](uint64 Guid,uint32 Id)
+    {
+        const auto* Record = FDbcStore::Get().Achievements().Achievement(Id);
+        AActor* Actor = SpellActor(Guid);
+        if (!Record || (Record->Flags & 4) || !IsValid(Actor)) return;
+        const auto* Effect = FDbcStore::Get().SpellVisualEffectNames().GetAll().FindByPredicate(
+            [](const auto& Entry){ return Entry.Name.Equals(TEXT("HARDCODED Achievement Base"),ESearchCase::IgnoreCase); });
+        if (Effect) SpawnSpellModel(Actor,Effect->ID,19,0);
+    });
+    ConnectionManager->PacketHandler.OnTrainerShow.AddWeakLambda(this, [this](){ FireUIEvent(TEXT("TRAINER_SHOW")); });
+    ConnectionManager->PacketHandler.OnTrainerUpdate.AddWeakLambda(this, [this](){ FireUIEvent(TEXT("TRAINER_UPDATE")); });
+    ConnectionManager->PacketHandler.OnTrainerClosed.AddWeakLambda(this, [this](){ FireUIEvent(TEXT("TRAINER_CLOSED")); });
+    ConnectionManager->PacketHandler.OnTrainerFailure.AddWeakLambda(this, [](uint32 Reason)
+    {
+        UE_LOG(LogWowGameplay, Log, TEXT("Trainer purchase failed: reason=%u"), Reason);
+    });
 	ConnectionManager->PacketHandler.OnGossipMenu.AddLambda([this](const FWowGossipMenu& Menu)
 	{
 		if (GameUI) GameUI->ShowGossip(Menu);
@@ -1043,7 +1071,8 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 		{
 			const FWowMovementInfo& Speed = Entity.Movement;
 			PlayerChar->ApplyServerSpeeds(Speed.RunSpeed, Speed.WalkSpeed, Speed.RunBackSpeed,
-				Speed.SwimSpeed, Speed.SwimBackSpeed, Speed.FlightSpeed, Speed.FlightBackSpeed);
+				Speed.SwimSpeed, Speed.SwimBackSpeed, Speed.FlightSpeed, Speed.FlightBackSpeed,
+				Speed.TurnRate, Speed.PitchRate);
 		}
 
 		// Check if this is the first time we're receiving entity data for the local player
@@ -1307,6 +1336,7 @@ void AWowGameplayController::PrepareCharacterSelect()
     {
         PawnCharacter->SetServerSplineMovement(false);
         PawnCharacter->SetFlightPermission(false);
+        PawnCharacter->ResetServerMovementOrders();
         if (PawnCharacter->AnimationController) PawnCharacter->AnimationController->StopSpellAnimation(true);
     }
     for(auto& Pair:SpawnedEntityActors) if(IsValid(Pair.Value)) Pair.Value->Destroy();
@@ -1319,6 +1349,32 @@ void AWowGameplayController::PrepareCharacterSelect()
     if(TargetHighlightCircle) TargetHighlightCircle->SetVisibility(false);
     if(GameUI) { GameUI->HideLootWindow(); GameUI->HideVendorWindow(); GameUI->HideQuestDialog(); GameUI->HideTradeWindow(); }
     if(UIManager) UIManager->HideBankWindow();
+}
+
+void AWowGameplayController::SetSitOrDescendInput(bool bPressed)
+{
+	auto* StancePawn = Cast<AWowPlayerCharacter>(GetPawn());
+	if (!StancePawn) return;
+	StancePawn->SetDescendInput(bPressed);
+	if (!bPressed || !ConnectionManager || ConnectionManager->GetState() != EWowSessionState::WorldInGame) return;
+
+	const auto* Movement = StancePawn->GetCharacterMovement();
+	auto& Packets = ConnectionManager->PacketHandler;
+	const auto* StancePlayer = Packets.EntityManager.GetLocalPlayer();
+	if (!Movement || !StancePlayer || StancePlayer->IsDead() || StancePlayer->GetMountDisplayId() || StancePawn->IsServerSplineMovement()
+		|| StancePawn->IsMoveInputIgnored() || !Movement->IsMovingOnGround()
+		|| (StancePlayer->GetField(UnitField::FLAGS) & 0x00100000u) || (StancePlayer->GetField(UnitField::FLAGS_2) & 1u)) return;
+
+	if (Packets.GetLocalStandState() != WowStandState::STAND)
+	{
+		Packets.RequestLocalStandState(WowStandState::STAND);
+		return;
+	}
+
+	if (StancePawn->GetHorizontalMovementInputFlags() || !StancePawn->GetPendingMovementInputVector().IsNearlyZero()
+		|| Movement->Velocity.SizeSquared2D() > FMath::Square(5.0) || Packets.Casts.Contains(StancePlayer->Guid)
+		|| StancePlayer->GetField(UnitField::CHANNEL_SPELL)) return;
+	Packets.RequestLocalStandState(WowStandState::SIT);
 }
 
 void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool bCheckAreaTriggers)
@@ -1376,6 +1432,7 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 			{
 				SwimPitch = LocalCharacter->GetOutdoorSwimPitch();
 				if (LocalCharacter->HasAscendInput()) MoveFlags |= WowMovementFlags::ASCENDING;
+				if (LocalCharacter->HasDescendInput()) MoveFlags |= WowMovementFlags::DESCENDING;
 			}
 		}
 
@@ -1386,6 +1443,7 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 			{
 				MoveFlags |= WowMovementFlags::FLYING;
 				if (LocalCharacter->HasAscendInput()) MoveFlags |= WowMovementFlags::ASCENDING;
+				if (LocalCharacter->HasDescendInput()) MoveFlags |= WowMovementFlags::DESCENDING;
 			}
 		}
 
@@ -1399,13 +1457,21 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 
 		if (LocalCharacter && LocalCharacter->bIsWalking)
 			MoveFlags |= WowMovementFlags::WALK_MODE;
+		if (LocalCharacter)
+			MoveFlags |= LocalCharacter->GetServerRootFlags();
 	}
 
 	const bool bSwimming = (MoveFlags & WowMovementFlags::SWIMMING) != 0;
+	constexpr uint32 StandOnMove = WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING
+		| WowMovementFlags::SWIMMING | WowMovementFlags::FLYING;
+	if (MoveFlags & StandOnMove)
+		ConnectionManager->PacketHandler.RequestLocalStandState(WowStandState::STAND);
 	const uint32 ChangedFlags = MoveFlags ^ LastSentMovementFlags;
 	const bool bSwimChanged = (ChangedFlags & WowMovementFlags::SWIMMING) != 0;
 	const bool bStartingFlight = (ChangedFlags & MoveFlags & WowMovementFlags::FLYING) != 0;
-	const bool bMovementEvent = (ChangedFlags & (WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING)) != 0;
+	constexpr uint32 MovementEvents = WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING |
+		WowMovementFlags::ROOT | WowMovementFlags::PENDING_ROOT;
+	const bool bMovementEvent = (ChangedFlags & MovementEvents) != 0;
 	if (!bSendRegularMovement && EnteredAreaTrigger == 0 && !bSwimChanged && !bStartingFlight && !bMovementEvent) return;
 
 	const double Now=FPlatformTime::Seconds();
@@ -2060,6 +2126,8 @@ void AWowGameplayController::OnEntityDeath(uint64 Guid)
 
 void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 {
+    if (ConnectionManager && ConnectionManager->PacketHandler.Trainer.Guid==Guid)
+        ConnectionManager->PacketHandler.CloseTrainer();
 	RenderedCreatureDisplays.Remove(Guid);
 	ClearWorldHandEquipment(Guid);
     StopAuthoredCastEffects(Guid,0,0); LastVisualLaunches.Remove(Guid);
@@ -2375,12 +2443,7 @@ void AWowGameplayController::OnLocalFlightPermissionChanged(bool bCanFly, FWowMo
 
 	const bool bWasFlying = LocalCharacter->IsPlayerFlying();
 	LocalCharacter->SetFlightPermission(bCanFly);
-	if (!bHasServerPosition || bDeferSpawnTeleport || bHasDeferredSpawn || !LocalCharacter->GetActorEnableCollision()) return;
-
-	const FVector Feet = LocalCharacter->GetActorLocation() -
-		FVector(0, 0, LocalCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-	Report.Position = FWowCoordinate::UEToWow(Feet);
-	Report.Orientation = -FMath::DegreesToRadians(LocalCharacter->GetActorRotation().Yaw);
+	if (!CaptureMovementOrderPose(*LocalCharacter, Report)) return;
 
 	if (LocalCharacter->IsPlayerFlying())
 	{
@@ -2406,6 +2469,44 @@ void AWowGameplayController::OnLocalFlightPermissionChanged(bool bCanFly, FWowMo
 	constexpr uint32 FlightAndFall = WowMovementFlags::CAN_FLY | WowMovementFlags::FLYING |
 		WowMovementFlags::ASCENDING | WowMovementFlags::DESCENDING | WowMovementFlags::FALLING;
 	LastSentMovementFlags = (LastSentMovementFlags & ~FlightAndFall) | (Report.MoveFlags & FlightAndFall);
+}
+
+void AWowGameplayController::OnLocalRootChanged(bool bRooted, FWowMovementInfo& Report)
+{
+	auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn());
+	if (!LocalCharacter) return;
+	if (bRooted) LocalCharacter->SetServerSplineMovement(false);
+	LocalCharacter->SetServerMovementRooted(bRooted);
+	if (!CaptureMovementOrderPose(*LocalCharacter, Report)) return;
+
+	using namespace WowMovementFlags;
+	if (LocalCharacter->GetCharacterMovement()->IsFalling())
+		Report.MoveFlags |= FALLING;
+	else
+		Report.MoveFlags &= ~(FALLING | FALLING_FAR);
+	LastSentMovementFlags &= ~(ROOT | PENDING_ROOT);
+	LastSentMovementFlags |= LocalCharacter->GetServerRootFlags();
+	if (LastSentMovementFlags & ROOT)
+		LastSentMovementFlags &= ~(WowLocalMovement::HorizontalMask | ASCENDING | DESCENDING);
+}
+
+void AWowGameplayController::OnLocalCollisionHeightChanged(float Height, FWowMovementInfo& Report)
+{
+	if (auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn()))
+	{
+		LocalCharacter->SetServerCollisionHeight(Height);
+		CaptureMovementOrderPose(*LocalCharacter, Report);
+	}
+}
+
+bool AWowGameplayController::CaptureMovementOrderPose(const AWowPlayerCharacter& LocalCharacter, FWowMovementInfo& Report) const
+{
+	if (!bHasServerPosition || bDeferSpawnTeleport || bHasDeferredSpawn || !LocalCharacter.GetActorEnableCollision()) return false;
+	const FVector Feet = LocalCharacter.GetActorLocation() -
+		FVector(0, 0, LocalCharacter.GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	Report.Position = FWowCoordinate::UEToWow(Feet);
+	Report.Orientation = -FMath::DegreesToRadians(LocalCharacter.GetActorRotation().Yaw);
+	return true;
 }
 
 void AWowGameplayController::UpdateLocalSplineMovement(float DeltaTime)
@@ -2745,6 +2846,8 @@ void AWowGameplayController::InteractWithTarget()
 	uint32 NpcFlags = TargetEntity->GetField(UnitField::NPC_FLAGS);
 	UE_LOG(LogWowGameplay, Log, TEXT("Right-click NPC %llu: NpcFlags=0x%08X"), TargetGuid, NpcFlags);
     if(ConnectionManager->PacketHandler.Merchant.Open && ConnectionManager->PacketHandler.Merchant.Guid!=TargetGuid) { ConnectionManager->CloseMerchant(); FireUIEvent(TEXT("MERCHANT_CLOSED")); }
+    if (ConnectionManager->PacketHandler.Trainer.Guid && ConnectionManager->PacketHandler.Trainer.Guid!=TargetGuid)
+        ConnectionManager->PacketHandler.CloseTrainer();
 
 	if (NpcFlags & WowNpcFlags::MAILBOX)
 	{
@@ -2756,6 +2859,10 @@ void AWowGameplayController::InteractWithTarget()
 		UE_LOG(LogWowGameplay, Log, TEXT("  -> Sending banker activate"));
 		ConnectionManager->SendBankerActivate(static_cast<int64>(TargetGuid));
 	}
+    else if ((NpcFlags & WowNpcFlags::TRAINER) && !(NpcFlags & (WowNpcFlags::GOSSIP | WowNpcFlags::QUESTGIVER)))
+    {
+        ConnectionManager->PacketHandler.RequestTrainerList(TargetGuid);
+    }
     else if((NpcFlags&WowNpcFlags::VENDOR) && !(NpcFlags&(WowNpcFlags::GOSSIP|WowNpcFlags::QUESTGIVER)))
     {
         ConnectionManager->RequestVendorInventory(TargetGuid);
@@ -3156,6 +3263,10 @@ void AWowGameplayController::UpdatePlayerAnimations()
             }
             AnimController->RestoreLivingPose();
 			const bool bInCombat = Self && (Self->GetField(UnitField::FLAGS) & 0x00080000);
+			const auto* Movement = PlayerChar->GetCharacterMovement();
+			if (Self && Movement && Movement->IsMovingOnGround() && !PlayerChar->IsServerSplineMovement()
+				&& !PlayerChar->GetHorizontalMovementInputFlags() && Movement->Velocity.SizeSquared2D() <= FMath::Square(5.0)
+				&& AnimController->PlayStandPose(GetAnimationIdForStandState(Handler.GetLocalStandState()))) return;
 			if (Self && PlayerChar->IsServerSplineMovement())
 			{
 				FWowMovementInfo AnimationMovement = Self->Movement;
@@ -3246,18 +3357,10 @@ void AWowGameplayController::UpdateEntityAnimations()
 		}
 
 		// Check for stand state-based animations (sit, kneel, sleep) that override movement
-		if (!bIsOnSpline && AnimMovement.MoveFlags == 0) // Only for non-moving entities
-		{
-			EWowAnimId StandStateAnim = GetAnimationIdForStandState(StandState);
-			if (StandStateAnim != EWowAnimId::Stand) // Non-default stand state
-			{
-				// Play the stand state animation (sit, kneel, sleep, etc.)
-				if (AnimController->PlayAnimationById(StandStateAnim, true))
-				{
-					continue; // Skip regular movement-based animation update
-				}
-			}
-		}
+		constexpr uint32 ActiveMovement = WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING
+			| WowMovementFlags::FALLING_FAR | WowMovementFlags::SWIMMING | WowMovementFlags::FLYING;
+		if (!bIsOnSpline && !(AnimMovement.MoveFlags & ActiveMovement)
+			&& AnimController->PlayStandPose(GetAnimationIdForStandState(StandState))) continue;
 
 		const bool bEntityInCombat = (Entity->GetField(UnitField::FLAGS) & 0x00080000) != 0;
 		if (bEntityInCombat) AnimController->SetCombatReadyAnimation(static_cast<EWowAnimId>(GetMeleeSequences(ConnectionManager->PacketHandler,*Entity).Ready));
@@ -4645,6 +4748,29 @@ void AWowGameplayController::OnQuestRewarded(uint32 QuestId, uint32 Experience)
 		OnChatMessage(0, 0, 0, FString(), Events->ResolveText(TEXT("ERR_QUEST_COMPLETE_S")).Replace(TEXT("%s"), *Title), FString(), 0);
 	if (Experience)
 		OnChatMessage(0, 0, 0, FString(), Events->ResolveText(TEXT("ERR_QUEST_REWARD_EXP_I")).Replace(TEXT("%d"), *LexToString(Experience)), FString(), 0);
+    const auto& Reward = Packets.LastQuestReward;
+    if (Reward.Money > 0)
+    {
+        TArray<FString> Coins;
+        const auto AddCoin = [&](int32 Amount, const TCHAR* Key)
+        {
+            if (Amount) Coins.Add(Events->ResolveText(Key).Replace(TEXT("%d"), *LexToString(Amount)));
+        };
+        AddCoin(Reward.Money / 10000, TEXT("GOLD_AMOUNT"));
+        AddCoin(Reward.Money / 100 % 100, TEXT("SILVER_AMOUNT"));
+        AddCoin(Reward.Money % 100, TEXT("COPPER_AMOUNT"));
+        const FString Text = Events->ResolveText(TEXT("ERR_QUEST_REWARD_MONEY_S")).Replace(TEXT("%s"), *FString::Join(Coins, TEXT(", ")));
+        OnChatMessage(0, 0, 0, {}, Text, {}, 0);
+    }
+    const auto Award = [&](uint32 Amount, uint8 ChatType, const TCHAR* Key)
+    {
+        if (!Amount) return;
+        const FString Text = Events->ResolveText(Key).Replace(TEXT("%d"), *LexToString(Amount));
+        OnChatMessage(ChatType, 0, 0, {}, Text, {}, 0);
+    };
+    Award(Reward.HonorTenths / 10, 0x22, TEXT("COMBATLOG_HONORAWARD"));
+    Award(Reward.Talents, 0x1c, TEXT("LEVEL_UP_CHAR_POINTS"));
+    Award(Reward.ArenaPoints, 0x32, TEXT("COMBATLOG_ARENAPOINTSAWARD"));
 }
 
 void AWowGameplayController::OnEmote(uint64 EntityGuid, uint32 EmoteId)
@@ -4766,11 +4892,14 @@ EWowAnimId AWowGameplayController::GetAnimationIdForStandState(uint8 StandState)
 		case WowStandState::STAND:
 			return EWowAnimId::Stand;
 		case WowStandState::SIT:
+			return EWowAnimId::SitGround;
 		case WowStandState::SIT_CHAIR:
 		case WowStandState::SIT_LOW:
+			return EWowAnimId::SitChairLow;
 		case WowStandState::SIT_MED:
+			return EWowAnimId::SitChairMedium;
 		case WowStandState::SIT_HIGH:
-			return EWowAnimId::SitGround; // Use SitGround for all sit variants
+			return EWowAnimId::SitChairHigh;
 		case WowStandState::SLEEP:
 			return EWowAnimId::Sleep;
 		case WowStandState::KNEEL:

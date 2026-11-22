@@ -97,6 +97,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
     }
 
     PacketHandler.ResetTutorialFlags();
+    PacketHandler.AccountDataTimes = {};
     SetState(EWowSessionState::WorldConnecting);
 
     // Disconnect auth socket -- no longer needed
@@ -123,6 +124,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
         }
         if(Opcode==0x004D)
         {
+            PacketHandler.ClearCharacterAccountTimes();
             PacketHandler.ResetChatComplaintState();
             PacketHandler.ResetRealmClock();
             PacketHandler.ResetMirrorTimers();
@@ -141,6 +143,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
             PacketHandler.Merchant.Clear(); PacketHandler.CurrentBankerGuid=0; ResetMailState(); ResetTradeState();
             PacketHandler.ResetLootState();
             PacketHandler.ResetContacts();
+            PacketHandler.ResetEquipmentSets();
             RepairCursor=false; PacketHandler.GuildCanRepair=false; PacketHandler.GuildRepairRequested=false; PacketHandler.GuildRepairId=0; PacketHandler.GuildWithdrawMoney=0; PacketHandler.ResetGuildState(); PacketHandler.ResetInspectState(); PacketHandler.ArenaIdentities.Reset(); PacketHandler.ResetPvpState(); PacketHandler.ResetLfgState(); PacketHandler.ResetAchievementState(); PacketHandler.ItemRefunds.Empty(); PacketHandler.RequestedItemRefunds.Empty(); PacketHandler.TotalPlayedTime=0; PacketHandler.PlayedTimeReceived=0; PacketHandler.PlayedTimeRequested=false;
             PacketHandler.WeaponProficiency=PacketHandler.ArmorProficiency=0; PacketHandler.HasWeaponProficiency=PacketHandler.HasArmorProficiency=false;
             RequestCharacterList(); return;
@@ -187,6 +190,7 @@ void UWowConnectionManager::OnWorldAuthResult(bool bSuccess)
     if (bSuccess)
     {
         UE_LOG(LogWowNet, Log, TEXT("World server authenticated"));
+        WorldSocket->SendPacket(WowOpcode::CMSG_READY_FOR_ACCOUNT_DATA_TIMES, {});
         SetState(EWowSessionState::WorldAuthenticated);
 
         // Initialize Warden anti-cheat system with session key
@@ -236,6 +240,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
     }
 
     PacketHandler.EntityManager.LocalPlayerGuid = static_cast<uint64>(G);
+    PacketHandler.ResetLocalStandState();
     PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetRealmClock();
     PacketHandler.ResetServerMotd();
@@ -484,6 +489,35 @@ void UWowConnectionManager::PickupMacroCursor(uint32 Id)
     OnCursorChanged.Broadcast();
 }
 
+void UWowConnectionManager::PickupEquipmentSetCursor(uint32 Index)
+{
+    const auto* Set = PacketHandler.FindEquipmentSet(Index);
+    if (!Set || !Set->Guid) return;
+    RepairCursor = false;
+    CursorPayload = FCursorPayloadState();
+    CursorPayload.Type = ECursorPayloadType::Action;
+    CursorPayload.PrimaryId = Index;
+    CursorPayload.ActionType = FWowEquipmentSet::ActionType;
+    CursorPayload.SourceActionSlot = -1;
+    OnCursorChanged.Broadcast();
+}
+
+void UWowConnectionManager::RemoveEquipmentSetActions(uint32 Index)
+{
+    const uint32 Action = (uint32(FWowEquipmentSet::ActionType) << 24) | Index;
+    bool bChanged = false;
+    for (int32 Slot = 0; Slot < PacketHandler.ActionButtons.Num(); ++Slot)
+    {
+        if (PacketHandler.ActionButtons[Slot] != Action) continue;
+        PacketHandler.ActionButtons[Slot] = 0;
+        SendClearActionButton(Slot);
+        bChanged = true;
+    }
+    if (CursorPayload.Type == ECursorPayloadType::Action && CursorPayload.ActionType == FWowEquipmentSet::ActionType
+        && uint32(CursorPayload.PrimaryId) == Index) ClearCursorPayload();
+    if (bChanged) BroadcastActionButtonsChanged();
+}
+
 void UWowConnectionManager::PickupActionCursor(int32 SlotIndex)
 {
     if (SlotIndex < 0 || SlotIndex >= 144 || !PacketHandler.ActionButtons.IsValidIndex(SlotIndex))
@@ -586,6 +620,15 @@ bool UWowConnectionManager::GetCursorInfo(FString& OutType, int32& OutId, FStrin
 
     if (CursorPayload.Type == ECursorPayloadType::Action)
     {
+        if (CursorPayload.ActionType == FWowEquipmentSet::ActionType)
+        {
+            const auto* Set = PacketHandler.FindEquipmentSet(uint32(CursorPayload.PrimaryId));
+            if (!Set) return false;
+            OutType = TEXT("equipmentset");
+            OutId = CursorPayload.PrimaryId;
+            OutDetail = Set->Name;
+            return true;
+        }
         if(CursorPayload.SourceActionSlot<0)
         {
             OutType=CursorPayload.ActionType==0x80?TEXT("item"):CursorPayload.ActionType==0?TEXT("spell"):TEXT("macro");
@@ -819,12 +862,12 @@ FWowActionInvocation UWowConnectionManager::ResolveActionInvocation(uint32 Packe
     Invocation.ActionId = PackedAction & 0x00FFFFFFu;
     Invocation.TargetGuid = InTargetGuid;
 
-    if (Invocation.ActionId == 0)
+    const uint8 ActionType = static_cast<uint8>((PackedAction >> 24) & 0xFF);
+    if (Invocation.ActionId == 0 && ActionType != FWowEquipmentSet::ActionType)
     {
         return Invocation;
     }
 
-    const uint8 ActionType = static_cast<uint8>((PackedAction >> 24) & 0xFF);
     switch (ActionType)
     {
     case ACTION_BUTTON_TYPE_SPELL:
@@ -834,6 +877,9 @@ FWowActionInvocation UWowConnectionManager::ResolveActionInvocation(uint32 Packe
         break;
     case 64:
         Invocation.Kind = EWowActionInvocationKind::Macro;
+        break;
+    case FWowEquipmentSet::ActionType:
+        Invocation.Kind = EWowActionInvocationKind::EquipmentSet;
         break;
     case 128:
         Invocation.Kind = EWowActionInvocationKind::ItemUse;
@@ -899,6 +945,14 @@ bool UWowConnectionManager::UseActionSlot(int32 SlotIndex)
 
     case EWowActionInvocationKind::Macro:
         return OnMacroUse.IsBound() && OnMacroUse.Execute(Invocation.ActionId);
+
+    case EWowActionInvocationKind::EquipmentSet:
+        if (const auto* Set = PacketHandler.FindEquipmentSet(Invocation.ActionId); Set && OnEquipmentSetAction.IsBound())
+        {
+            const FString Name = Set->Name;
+            return OnEquipmentSetAction.Execute(Name);
+        }
+        return false;
 
     case EWowActionInvocationKind::None:
     default:
@@ -1582,6 +1636,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 
 void UWowConnectionManager::Disconnect()
 {
+    PacketHandler.AccountDataTimes = {};
     PacketHandler.ResetTutorialFlags();
     PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetSpellCooldowns();
@@ -1606,8 +1661,10 @@ void UWowConnectionManager::Disconnect()
     }
 
     PacketHandler.EntityManager.Clear();
+    PacketHandler.ResetLocalStandState();
             PacketHandler.Merchant.Clear(); PacketHandler.CurrentBankerGuid=0; ResetMailState(); ResetTradeState();
     PacketHandler.ResetContacts();
+    PacketHandler.ResetEquipmentSets();
     RepairCursor=false; PacketHandler.GuildCanRepair=false; PacketHandler.GuildRepairRequested=false; PacketHandler.GuildRepairId=0; PacketHandler.GuildWithdrawMoney=0; PacketHandler.ResetGuildState(); PacketHandler.ResetInspectState(); PacketHandler.ArenaIdentities.Reset(); PacketHandler.ResetPvpState(); PacketHandler.ResetLfgState(); PacketHandler.ResetAchievementState(); PacketHandler.ItemRefunds.Empty(); PacketHandler.RequestedItemRefunds.Empty(); PacketHandler.TotalPlayedTime=0; PacketHandler.PlayedTimeReceived=0; PacketHandler.PlayedTimeRequested=false;
     PacketHandler.WeaponProficiency=PacketHandler.ArmorProficiency=0; PacketHandler.HasWeaponProficiency=PacketHandler.HasArmorProficiency=false;
     PacketHandler.LocalAutoRepeatSpell=0; PacketHandler.LocalMeleeAttacking=false;

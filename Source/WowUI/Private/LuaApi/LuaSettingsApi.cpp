@@ -121,6 +121,11 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
 }
 void ApplyNative(lua_State* L,const FString& Name,const FString& Value)
 {
+    if (Name == TEXT("equipmentmanager"))
+    {
+        WowLuaApi::ApplyEquipmentSetOption(L, Value.ToBool() || FCString::Atof(*Value) != 0);
+        return;
+    }
     if(Name==TEXT("buffdurations"))
     {
         lua_pushstring(L,TCHAR_TO_UTF8(*Value));

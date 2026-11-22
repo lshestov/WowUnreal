@@ -16,6 +16,16 @@ void PackedMoveGuid(TArray<uint8>& Data,uint64 Guid)
     for (int32 I=0; I<8; ++I)
         if (const uint8 Byte=uint8(Guid>>(I*8))) { Data[MaskPosition]|=uint8(1<<I); Data.Add(Byte); }
 }
+
+bool ReadMovementGuid(FPacketReader& Reader, uint64& Guid)
+{
+    if (!Reader.CanRead(1)) return false;
+    int32 GuidBytes = 0;
+    for (uint8 Mask = Reader.Data[Reader.Pos]; Mask; Mask >>= 1) GuidBytes += Mask & 1;
+    if (!Reader.CanRead(1 + GuidBytes)) return false;
+    Guid = Reader.ReadPackedGuid();
+    return Guid != 0;
+}
 }
 
 TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowMovementInfo& Move,uint32 TimeMilliseconds,
@@ -60,6 +70,137 @@ void FWowPacketHandler::RememberLocalMovement(uint64 Guid, const FWowMovementInf
 {
     LastLocalMovementGuid = Guid;
     LastLocalMovement = Movement;
+}
+
+void FWowPacketHandler::SendMovementOrderAck(uint16 Opcode, uint64 Guid, uint32 Counter,
+    const FWowMovementInfo& Movement, TOptional<float> Value)
+{
+    if (!OnSendPacket.IsBound()) return;
+    const uint32 Time = uint32(uint64(FPlatformTime::Seconds() * 1000.0));
+    TArray<uint8> Ack = UWowConnectionManager::BuildMovementPacket(Guid, Movement, Time, Counter);
+    if (Value.IsSet()) AppendMove(Ack, Value.GetValue());
+    OnSendPacket.Execute(Opcode, Ack);
+}
+
+void FWowPacketHandler::HandleMultipleMoves(FPacketReader& Reader)
+{
+    if (!Reader.CanRead(4)) return;
+    const uint32 PackedBytes = Reader.ReadU32();
+    if (PackedBytes != uint32(Reader.Remaining())) return;
+
+    struct FMoveFrame { uint16 Opcode; int32 Offset; int32 Length; };
+    TArray<FMoveFrame, TInlineAllocator<4>> Frames;
+    while (Reader.Remaining() > 0)
+    {
+        const int32 Size = Reader.ReadU8();
+        if (Size < 2 || Size > Reader.Remaining()) return;
+        const uint16 Opcode = Reader.ReadU16();
+        if (Opcode == WowOpcode::SMSG_MULTIPLE_MOVES || Opcode == 0x02FB) return; // Compressed moves wrapper.
+        Frames.Add({Opcode, Reader.Pos, Size - 2});
+        Reader.Skip(Size - 2);
+    }
+
+    // Validate every frame boundary before dispatching any of the child messages.
+    for (const FMoveFrame& Frame : Frames)
+        HandlePacket(Frame.Opcode, TArray<uint8>(Reader.Data + Frame.Offset, Frame.Length));
+}
+
+bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& Data)
+{
+    using namespace WowOpcode;
+    struct FSplineSpeedOrder { uint16 Opcode; float FWowMovementInfo::*Value; };
+    static constexpr FSplineSpeedOrder SplineOrders[] = {
+        {SMSG_SPLINE_SET_RUN_SPEED, &FWowMovementInfo::RunSpeed},
+        {SMSG_SPLINE_SET_RUN_BACK_SPEED, &FWowMovementInfo::RunBackSpeed},
+        {SMSG_SPLINE_SET_SWIM_SPEED, &FWowMovementInfo::SwimSpeed},
+        {SMSG_SPLINE_SET_WALK_SPEED, &FWowMovementInfo::WalkSpeed},
+        {SMSG_SPLINE_SET_SWIM_BACK_SPEED, &FWowMovementInfo::SwimBackSpeed},
+        {SMSG_SPLINE_SET_TURN_RATE, &FWowMovementInfo::TurnRate},
+        {SMSG_SPLINE_SET_FLIGHT_SPEED, &FWowMovementInfo::FlightSpeed},
+        {SMSG_SPLINE_SET_FLIGHT_BACK_SPEED, &FWowMovementInfo::FlightBackSpeed},
+        {SMSG_SPLINE_SET_PITCH_RATE, &FWowMovementInfo::PitchRate}
+    };
+    const FSplineSpeedOrder* SplineOrder = Algo::FindBy(SplineOrders, Opcode, &FSplineSpeedOrder::Opcode);
+    const bool bRootOrder = Opcode == SMSG_FORCE_MOVE_ROOT || Opcode == SMSG_FORCE_MOVE_UNROOT;
+    const bool bLocalHeightOrder = Opcode == SMSG_MOVE_SET_COLLISION_HGT;
+    const bool bObserverHeight = Opcode == MSG_MOVE_SET_COLLISION_HGT;
+    if (!SplineOrder && !bRootOrder && !bLocalHeightOrder && !bObserverHeight) return false;
+
+    FPacketReader Reader(Data);
+    uint64 Guid;
+    if (!ReadMovementGuid(Reader, Guid)) return true;
+    FWowEntity* Entity = EntityManager.Find(Guid);
+    if (!Entity || !Entity->IsUnit()) return true;
+
+    if (SplineOrder)
+    {
+        if (Reader.Remaining() != 4) return true;
+        const float Value = Reader.ReadFloat();
+        if (!FMath::IsFinite(Value) || Value < 0.0f) return true;
+        // Active spline position remains governed by the server's route and duration.
+        Entity->Movement.*(SplineOrder->Value) = Value;
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return true;
+    }
+
+    if (bObserverHeight)
+    {
+        if (Guid == EntityManager.LocalPlayerGuid || Reader.Remaining() < 4) return true;
+        FPacketReader MovementReader(Reader.Data + Reader.Pos, Reader.Remaining() - 4);
+        FPacketReader HeightReader(Data.GetData() + Data.Num() - 4, 4);
+        const float Height = HeightReader.ReadFloat();
+        FWowMovementInfo Movement = Entity->Movement;
+        uint32 Time = 0;
+        if (!FMath::IsFinite(Height) || Height <= 0.0f || !ParseMovementPayload(MovementReader, Movement, Time)) return true;
+        Movement.CollisionHeight = Height;
+        Entity->Movement = MoveTemp(Movement);
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return true;
+    }
+
+    if (Guid != EntityManager.LocalPlayerGuid || Reader.Remaining() != (bRootOrder ? 4 : 8)) return true;
+    const uint32 Counter = Reader.ReadU32();
+    FWowMovementInfo Report = LastLocalMovementGuid == Guid ? LastLocalMovement : Entity->Movement;
+    if (bRootOrder)
+    {
+        using namespace WowMovementFlags;
+        const bool bRooted = Opcode == SMSG_FORCE_MOVE_ROOT;
+        if (bRooted && Entity->Movement.bHasActiveSpline)
+        {
+            Report.bHasActiveSpline = false;
+            Report.SplineWaypoints.Reset();
+            Report.MoveFlags &= ~0x08000000u; // Clear server spline ownership on a local force-root.
+            Entity->Movement.bHasActiveSpline = false;
+            Entity->Movement.SplineWaypoints.Reset();
+        }
+
+        OnLocalRootChanged.Broadcast(bRooted, Report);
+        Report.MoveFlags &= ~(ROOT | PENDING_ROOT);
+        if (bRooted)
+        {
+            if (Report.MoveFlags & FALLING)
+                Report.MoveFlags |= PENDING_ROOT;
+            else
+            {
+                Report.MoveFlags &= ~(0x3Fu | PITCH_UP | PITCH_DOWN | ASCENDING | DESCENDING);
+                Report.MoveFlags |= ROOT;
+            }
+        }
+        Entity->Movement.MoveFlags = Report.MoveFlags;
+        RememberLocalMovement(Guid, Report);
+        SendMovementOrderAck(bRooted ? CMSG_FORCE_MOVE_ROOT_ACK : CMSG_FORCE_MOVE_UNROOT_ACK, Guid, Counter, Report);
+    }
+    else
+    {
+        const float Height = Reader.ReadFloat();
+        if (!FMath::IsFinite(Height) || Height <= 0.0f) return true;
+        OnLocalCollisionHeightChanged.Broadcast(Height, Report);
+        Report.CollisionHeight = Height;
+        Entity->Movement.CollisionHeight = Height;
+        RememberLocalMovement(Guid, Report);
+        SendMovementOrderAck(CMSG_MOVE_SET_COLLISION_HGT_ACK, Guid, Counter, Report, Height);
+    }
+    return true;
 }
 
 void FWowPacketHandler::HandleLocalFlightPermission(bool bCanFly, const TArray<uint8>& Data)

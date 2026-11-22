@@ -171,12 +171,16 @@ bool FGameplayQuestPackets::RunTest(const FString&)
     TestTrue(TEXT("Accept includes the server's final uint32 field"),Accept==Expected);
 
     FWire Receipt;
-    Receipt.Add(uint32(783)).Add(uint32(40)).Add(uint32(0)).Add(uint32(0)).Add(uint32(0)).Add(uint32(0));
+    Receipt.Add(uint32(783)).Add(uint32(40)).Add(uint32(132)).Add(uint32(350)).Add(uint32(2)).Add(uint32(25));
     int32 Receipts=0;
     Handler.OnQuestRewarded.AddLambda([&](uint32 QuestId,uint32 Experience) {
         ++Receipts;
         TestEqual(TEXT("Reward belongs to the turned-in quest"),QuestId,uint32(783));
         TestEqual(TEXT("Reward uses the actual awarded XP"),Experience,uint32(40));
+        TestEqual(TEXT("Reward copper"),Handler.LastQuestReward.Money,132);
+        TestEqual(TEXT("Honor in protocol tenths"),Handler.LastQuestReward.HonorTenths,350u);
+        TestEqual(TEXT("Quest talent points"),Handler.LastQuestReward.Talents,2u);
+        TestEqual(TEXT("Quest arena points"),Handler.LastQuestReward.ArenaPoints,25u);
     });
     Handler.HandlePacket(0x0191,Receipt.Data);
     TestEqual(TEXT("Build 12340 questgiver completion confirms a reward"),Receipts,1);

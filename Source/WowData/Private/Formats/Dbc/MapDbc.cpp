@@ -32,3 +32,20 @@ const FMapDbcEntry* FMapDbc::GetById(uint32 ID) const
     const int32* Idx = IdIndex.Find(ID);
     return Idx ? &Entries[*Idx] : nullptr;
 }
+
+bool FMapDbc::LoadDifficulties(const FDbcParser& Parser)
+{
+    if (!Parser.IsValid() || Parser.GetFieldCount()!=23) return false;
+    Difficulties.Reset();
+    for (uint32 Row=0; Row<Parser.GetRecordCount(); ++Row)
+    {
+        const uint64 Key = (uint64(Parser.GetUInt(Row,1)) << 32) | Parser.GetUInt(Row,2);
+        Difficulties.Add(Key, {Parser.GetString(Row,22), Parser.GetUInt(Row,21)});
+    }
+    return true;
+}
+
+const FMapDbc::FDifficulty* FMapDbc::GetDifficulty(uint32 MapId,uint32 Difficulty) const
+{
+    return Difficulties.Find((uint64(MapId) << 32) | Difficulty);
+}

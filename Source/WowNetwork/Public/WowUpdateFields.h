@@ -185,6 +185,7 @@ namespace PlayerField
     inline constexpr uint16 NEXT_LEVEL_XP = BASE + 0x01E7;
     inline constexpr uint16 SKILL_INFO = BASE + 0x01E8; // 128 triples: id, rank/max, temporary/permanent bonus
     inline constexpr uint16 CHARACTER_POINTS1 = BASE + 0x0368;
+    inline constexpr uint16 CHARACTER_POINTS2 = BASE + 0x0369;
     inline constexpr uint16 GLYPH_SLOTS_1 = BASE + 0x048C; // Six GlyphSlot.dbc IDs.
     inline constexpr uint16 GLYPHS_1 = BASE + 0x0492; // Six active GlyphProperties.dbc IDs.
     inline constexpr uint16 GLYPHS_ENABLED = BASE + 0x0498;

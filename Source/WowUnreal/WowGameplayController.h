@@ -86,6 +86,7 @@ public:
 
     /** Wire entity events from the packet handler (call after setting ConnectionManager) */
     void BindEntityEvents();
+    void SetSitOrDescendInput(bool bPressed);
     void PrepareCharacterSelect();
     bool ConfigureNpcCapture(uint32 DisplayId, uint64 Guid = 0);
     void LogNpcCapture() const;
@@ -239,6 +240,9 @@ private:
     void OnEntityUpdated(const FWowEntity& Entity);
     void OnLocalMonsterMove(const FWowMovementInfo& Movement);
     void OnLocalFlightPermissionChanged(bool bCanFly, FWowMovementInfo& Report);
+    void OnLocalRootChanged(bool bRooted, FWowMovementInfo& Report);
+    void OnLocalCollisionHeightChanged(float Height, FWowMovementInfo& Report);
+    bool CaptureMovementOrderPose(const AWowPlayerCharacter& LocalCharacter, FWowMovementInfo& Report) const;
     void UpdateLocalSplineMovement(float DeltaTime);
     void ApplyLocalSplinePose(AWowPlayerCharacter& LocalCharacter, const FWowMovementInfo& Movement);
 

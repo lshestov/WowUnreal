@@ -77,6 +77,10 @@ void FWowUiCursorRenderer::Tick(lua_State* L)
         else if(Type==TEXT("action")) Path=ApiIcon(L,"GetActionTexture",Id);
         else if(Type==TEXT("spell")) Path=ApiIcon(L,"GetSpellTexture",Id);
         else if(Type==TEXT("macro")) Path=ApiIcon(L,"GetMacroInfo",Id,2,3);
+        else if(Type==TEXT("equipmentset"))
+        {
+            if (const auto* Set = Connection->PacketHandler.FindEquipmentSet(uint32(Id))) Path = Set->GetIconPath();
+        }
         if(Path.IsEmpty()) Path=TEXT("Interface\\Icons\\INV_Misc_QuestionMark");
     }
     else if(Connection && Connection->HasPendingItemSpell()) Path=TEXT("Interface\\Cursor\\Cast");

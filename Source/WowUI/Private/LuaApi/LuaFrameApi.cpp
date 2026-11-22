@@ -3774,6 +3774,7 @@ static const luaL_Reg FrameMethods[] =
     {"SetSendMailItem",WowLuaApi::SetSendMailItemTooltip},
     {"SetTradePlayerItem",WowLuaApi::SetTradePlayerItemTooltip},
     {"SetTradeTargetItem",WowLuaApi::SetTradeTargetItemTooltip},
+    {"SetEquipmentSet", WowLuaApi::SetEquipmentSetTooltip},
 	{"SetAction", WowLuaApi::SetActionTooltip},
 	{"SetSpell", WowLuaApi::SetSpellTooltip},
 	{"SetSpellByID", WowLuaApi::SetSpellTooltip},
