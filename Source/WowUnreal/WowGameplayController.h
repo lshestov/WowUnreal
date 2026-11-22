@@ -238,6 +238,7 @@ private:
     void OnRealmClockChanged();
     void OnEntityUpdated(const FWowEntity& Entity);
     void OnLocalMonsterMove(const FWowMovementInfo& Movement);
+    void OnLocalFlightPermissionChanged(bool bCanFly, FWowMovementInfo& Report);
     void UpdateLocalSplineMovement(float DeltaTime);
     void ApplyLocalSplinePose(AWowPlayerCharacter& LocalCharacter, const FWowMovementInfo& Movement);
 

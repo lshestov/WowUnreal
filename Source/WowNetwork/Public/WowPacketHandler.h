@@ -102,6 +102,7 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FOnTaxiNodesShown, uint64 /*NpcGuid*/, uint
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnTaxiActivateReply, uint8 /*Result*/);
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnTeleportRequest, uint64 /*Guid*/, uint32 /*OrderCounter*/, uint32 /*Time*/, FVector /*Position*/, float /*Orientation*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLocalMonsterMove, const FWowMovementInfo&);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalFlightPermissionChanged, bool /*bCanFly*/, FWowMovementInfo& /*Movement*/);
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnMapTransfer, uint32 /*MapId*/, float /*X*/, float /*Y*/, float /*Z*/, float /*Orientation*/);
 DECLARE_MULTICAST_DELEGATE(FOnPlayerDeath);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnEntityDeath, uint64 /*Guid*/);
@@ -523,6 +524,7 @@ public:
     FOnTaxiActivateReply OnTaxiActivateReply;
     FOnTeleportRequest OnTeleportRequest;
     FOnLocalMonsterMove OnLocalMonsterMove;
+    FOnLocalFlightPermissionChanged OnLocalFlightPermissionChanged;
     void RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement);
     FOnMapTransfer OnMapTransfer;
     FOnPlayerDeath OnPlayerDeath;
@@ -675,6 +677,7 @@ private:
     void HandleDestroyObject(FPacketReader& R);
     void HandleMovement(FPacketReader& R);
     bool HandleForcedSpeed(uint16 Opcode, const TArray<uint8>& Data);
+    void HandleLocalFlightPermission(bool bCanFly, const TArray<uint8>& Data);
     uint64 LastLocalMovementGuid = 0;
     FWowMovementInfo LastLocalMovement;
     void HandleMessageChat(FPacketReader& R);

@@ -145,10 +145,18 @@ bool FIdleWowRuntimeAnimations::RunTest(const FString& Parameters)
     TestEqual(TEXT("Releasing reverse input restores the current server run speed"),Movement->MaxWalkSpeed,350.f);
     Player->OnMove(FInputActionValue(FVector2D(1,0)));
     TestEqual(TEXT("Sideways input preserves the server run speed"),Movement->MaxWalkSpeed,350.f);
-    TestTrue(TEXT("Sideways input keeps the existing orientation behavior"),Movement->bOrientRotationToMovement);
+    TestFalse(TEXT("Strafing preserves the character's facing"),Movement->bOrientRotationToMovement);
+    TestEqual(TEXT("Sideways input reports only strafe"),Player->GetHorizontalMovementInputFlags(),WowMovementFlags::STRAFE_RIGHT);
+    Player->OnMove(FInputActionValue(FVector2D(-1,-1)));
+    TestEqual(TEXT("Diagonal input reports both directions"),Player->GetHorizontalMovementInputFlags(),
+        WowMovementFlags::BACKWARD | WowMovementFlags::STRAFE_LEFT);
     Player->OnMove(FInputActionValue(FVector2D(0,1)));
     TestEqual(TEXT("Forward input preserves the server run speed"),Movement->MaxWalkSpeed,350.f);
     Player->OnMove(FInputActionValue(FVector2D::ZeroVector));
+    TestEqual(TEXT("Input completion clears all movement directions"),Player->GetHorizontalMovementInputFlags(),0u);
+    Player->OnMove(FInputActionValue(FVector2D(0,-1)));
+    Player->ClearHorizontalMovementInput();
+    TestEqual(TEXT("Input flushing also clears active movement directions"),Player->GetHorizontalMovementInputFlags(),0u);
     Player->ApplyServerSpeeds(7.f,2.5f,4.5f);
     Movement->SetMovementMode(MOVE_Walking);
     Movement->Velocity = FVector(700, 0, 0);

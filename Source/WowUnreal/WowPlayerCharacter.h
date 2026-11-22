@@ -21,6 +21,8 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaTime) override;
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+    virtual void Jump() override;
+    virtual void StopJumping() override;
     virtual void Landed(const FHitResult& Hit) override;
     virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
 
@@ -83,14 +85,20 @@ public:
 
     /** Apply speeds received from the server entity */
     void ApplyServerSpeeds(float ServerRunSpeed, float ServerWalkSpeed, float ServerRunBackSpeed,
-        float ServerSwimSpeed = 4.722f, float ServerSwimBackSpeed = 2.5f);
+        float ServerSwimSpeed = 4.722f, float ServerSwimBackSpeed = 2.5f,
+        float ServerFlightSpeed = 7.0f, float ServerFlightBackSpeed = 4.5f);
 
     void SetAwaitingSpiritRelease(bool bAwaiting);
     bool IsAwaitingSpiritRelease() const { return bAwaitingSpiritRelease; }
     void SetServerSplineMovement(bool bActive);
     bool IsServerSplineMovement() const { return bServerSplineMovement; }
+    void SetFlightPermission(bool bAllowed);
+    bool HasFlightPermission() const { return bCanFly; }
+    bool IsPlayerFlying() const;
+    uint32 GetHorizontalMovementInputFlags() const;
+    void ClearHorizontalMovementInput();
     float GetOutdoorSwimPitch() const;
-    bool HasOutdoorSwimAscendInput() const;
+    bool HasAscendInput() const;
 
     /** Apply server spawn data */
     void ApplyLoginSpawn(const FVector& SpawnPos, float OrientationRadians);
@@ -114,6 +122,8 @@ private:
     TOptional<float> ServerRunBackCap;
     TOptional<float> ServerSwimCap;
     TOptional<float> ServerSwimBackCap;
+    float FlightCap = 700.0f;
+    float FlightBackCap = 450.0f;
     friend class FIdleWowRuntimeAnimations;
     friend class FIdleWowSelfBotMovementTest;
     friend class FIdleWowOutdoorSwimmingTest;
@@ -123,7 +133,10 @@ private:
     EMovementMode MovementModeBeforeSpline = MOVE_Walking;
     uint8 CustomModeBeforeSpline = 0;
     bool bIsBackpedaling = false;
-    bool bSwimAscendHeld = false;
+    FVector2D HorizontalMovementInput = FVector2D::ZeroVector;
+    bool bAscendHeld = false;
+    bool bCanFly = false;
+    bool bPlayerFlightActive = false;
     void OnMove(const FInputActionValue& Value);
     void OnLook(const FInputActionValue& Value);
     void OnJumpPressed();

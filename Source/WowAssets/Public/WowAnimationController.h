@@ -139,19 +139,12 @@ struct FWowSpellAnimationPlan
  */
 namespace WowMovementFlags
 {
-    static constexpr uint32 SWIMMING = 0x00200000;
-    static constexpr uint32 ASCENDING = 0x00400000;
-    static constexpr uint32 DESCENDING = 0x00800000;
-    static constexpr uint32 FLYING = 0x02000000;
-    static constexpr uint32 FALLING = 0x00001000;
     static constexpr uint32 FORWARD = 0x00000001;
     static constexpr uint32 BACKWARD = 0x00000002;
     static constexpr uint32 STRAFE_LEFT = 0x00000004;
     static constexpr uint32 STRAFE_RIGHT = 0x00000008;
     static constexpr uint32 TURN_LEFT = 0x00000010;
     static constexpr uint32 TURN_RIGHT = 0x00000020;
-    static constexpr uint32 PITCH_UP = 0x00000040;
-    static constexpr uint32 PITCH_DOWN = 0x00000080;
     static constexpr uint32 WALK_MODE = 0x00000100;
     static constexpr uint32 FALLING_FAR = 0x00002000;
 }

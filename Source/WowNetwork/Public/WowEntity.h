@@ -11,6 +11,18 @@ struct FWowSplineWaypoint
     FWowSplineWaypoint(const FVector& InPosition) : Position(InPosition) {}
 };
 
+namespace WowMovementFlags
+{
+    inline constexpr uint32 PITCH_UP = 0x00000040;
+    inline constexpr uint32 PITCH_DOWN = 0x00000080;
+    inline constexpr uint32 FALLING = 0x00001000;
+    inline constexpr uint32 SWIMMING = 0x00200000;
+    inline constexpr uint32 ASCENDING = 0x00400000;
+    inline constexpr uint32 DESCENDING = 0x00800000;
+    inline constexpr uint32 CAN_FLY = 0x01000000;
+    inline constexpr uint32 FLYING = 0x02000000;
+}
+
 namespace WowMovementFlag2
 {
     inline constexpr uint16 AlwaysAllowPitching = 0x0020;

@@ -159,6 +159,7 @@ void AWowPlayerCharacter::Tick(float DeltaTime)
 		const FVector Forward = FRotationMatrix(FRotator(0, ControlRot.Yaw, 0)).GetUnitAxis(EAxis::X);
 		AddMovementInput(Forward, 1.0f);
 	}
+	if (IsPlayerFlying() && HasAscendInput()) AddMovementInput(FVector::UpVector);
 
 	// Fall tracking
 	UCharacterMovementComponent* Mov = GetCharacterMovement();
@@ -196,11 +197,12 @@ void AWowPlayerCharacter::Landed(const FHitResult& Hit)
 void AWowPlayerCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode)
 {
 	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
-	if (GetCharacterMovement()->MovementMode == MOVE_None) bSwimAscendHeld = false;
+	if (GetCharacterMovement()->MovementMode == MOVE_None) bAscendHeld = false;
+	if (!GetCharacterMovement()->IsFlying() && !bServerSplineMovement) bPlayerFlightActive = false;
 	if (GetCharacterMovement()->IsSwimming())
 	{
 		bIsFalling = false;
-		StopJumping();
+		Super::StopJumping();
 	}
 }
 
@@ -232,10 +234,11 @@ void AWowPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
 {
     if (bAwaitingSpiritRelease || bServerSplineMovement) return;
-	const FVector2D Input = Value.Get<FVector2D>();
+	const FVector2D Input = IsMoveInputIgnored() ? FVector2D::ZeroVector : Value.Get<FVector2D>();
+	HorizontalMovementInput = Input.IsNearlyZero() ? FVector2D::ZeroVector : Input;
 	bIsBackpedaling = Input.Y < 0.f;
-	const bool bSwimStrafe = GetCharacterMovement()->IsSwimming() && Input.X != 0.0;
-	GetCharacterMovement()->bOrientRotationToMovement = !bIsBackpedaling && !bSwimStrafe;
+	const bool bStrafing = Input.X != 0.0;
+	GetCharacterMovement()->bOrientRotationToMovement = !bIsBackpedaling && !bStrafing;
 	RefreshGroundSpeed();
 	if (Input.IsNearlyZero()) return;
 
@@ -244,14 +247,33 @@ void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
 		bIsAutoRunning = false;
 	}
 
-	// Backpedaling and swimming sideways preserve the character's facing.
-	const FRotator ControlRot = bIsBackpedaling || bSwimStrafe ? GetActorRotation() : GetControlRotation();
+	// Backpedaling and strafing are relative to the character's facing.
+	const FRotator ControlRot = bIsBackpedaling || bStrafing ? GetActorRotation() : GetControlRotation();
 	const FRotator YawRot(0.0f, ControlRot.Yaw, 0.0f);
 	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
 	const FVector Right = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
 
 	AddMovementInput(Forward, Input.Y); // W/S
 	AddMovementInput(Right, Input.X);   // A/D
+}
+
+uint32 AWowPlayerCharacter::GetHorizontalMovementInputFlags() const
+{
+	if (IsMoveInputIgnored()) return 0;
+	if (bIsAutoRunning) return WowMovementFlags::FORWARD;
+
+	uint32 Flags = 0;
+	if (HorizontalMovementInput.Y > 0.0) Flags |= WowMovementFlags::FORWARD;
+	else if (HorizontalMovementInput.Y < 0.0) Flags |= WowMovementFlags::BACKWARD;
+	if (HorizontalMovementInput.X > 0.0) Flags |= WowMovementFlags::STRAFE_RIGHT;
+	else if (HorizontalMovementInput.X < 0.0) Flags |= WowMovementFlags::STRAFE_LEFT;
+	return Flags;
+}
+
+void AWowPlayerCharacter::ClearHorizontalMovementInput()
+{
+	OnMove(FInputActionValue(FVector2D::ZeroVector));
+	ConsumeMovementInputVector();
 }
 
 void AWowPlayerCharacter::OnLook(const FInputActionValue& Value)
@@ -273,21 +295,66 @@ void AWowPlayerCharacter::OnLook(const FInputActionValue& Value)
 
 void AWowPlayerCharacter::OnJumpPressed()
 {
-	const auto* Movement = GetCharacterMovement();
-	if (bAwaitingSpiritRelease || Movement->MovementMode == MOVE_None) return;
-	bSwimAscendHeld = true;
-	if (!Movement->IsSwimming()) Jump();
+	Jump();
 }
 
 void AWowPlayerCharacter::OnJumpReleased()
 {
-	bSwimAscendHeld = false;
 	StopJumping();
 }
 
-bool AWowPlayerCharacter::HasOutdoorSwimAscendInput() const
+void AWowPlayerCharacter::Jump()
 {
-	return bSwimAscendHeld && !IsMoveInputIgnored();
+	auto* Movement = GetCharacterMovement();
+	if (bAwaitingSpiritRelease || bServerSplineMovement || Movement->MovementMode == MOVE_None) return;
+	bAscendHeld = true;
+	if (Movement->IsSwimming() || Movement->IsFlying()) return;
+	if (!bCanFly)
+	{
+		Super::Jump();
+		return;
+	}
+
+	Super::StopJumping();
+	bPlayerFlightActive = true;
+	bIsFalling = false;
+	Movement->Velocity.Z = 0.0;
+	Movement->SetMovementMode(MOVE_Flying);
+}
+
+void AWowPlayerCharacter::StopJumping()
+{
+	bAscendHeld = false;
+	Super::StopJumping();
+}
+
+bool AWowPlayerCharacter::HasAscendInput() const
+{
+	return bAscendHeld && !IsMoveInputIgnored();
+}
+
+bool AWowPlayerCharacter::IsPlayerFlying() const
+{
+	return bPlayerFlightActive && GetCharacterMovement()->IsFlying();
+}
+
+void AWowPlayerCharacter::SetFlightPermission(bool bAllowed)
+{
+	bCanFly = bAllowed;
+	if (bAllowed || !bPlayerFlightActive) return;
+
+	bPlayerFlightActive = false;
+	StopJumping();
+	auto* Movement = GetCharacterMovement();
+	if (Movement->IsFlying())
+	{
+		Movement->Velocity.Z = 0.0;
+		Movement->SetMovementMode(MOVE_Falling);
+	}
+	if (bServerSplineMovement && MovementModeBeforeSpline == MOVE_Flying)
+	{
+		MovementModeBeforeSpline = MOVE_Falling;
+	}
 }
 
 float AWowPlayerCharacter::GetOutdoorSwimPitch() const
@@ -337,6 +404,7 @@ void AWowPlayerCharacter::SetAwaitingSpiritRelease(bool bAwaiting)
     if (bAwaiting)
     {
         bIsAutoRunning = false;
+        HorizontalMovementInput = FVector2D::ZeroVector;
         StopJumping();
         ConsumeMovementInputVector();
         Movement->StopMovementImmediately();
@@ -360,6 +428,7 @@ void AWowPlayerCharacter::SetServerSplineMovement(bool bActive)
         MovementModeBeforeSpline = Movement->IsSwimming() ? MOVE_Falling : Movement->MovementMode.GetValue();
         CustomModeBeforeSpline = Movement->CustomMovementMode;
         bIsAutoRunning = false;
+        HorizontalMovementInput = FVector2D::ZeroVector;
         bIsBackpedaling = false;
         bIsFalling = false;
         StopJumping();
@@ -382,10 +451,11 @@ void AWowPlayerCharacter::RefreshGroundSpeed()
 		(bIsBackpedaling ? ServerRunBackCap.Get(RunSpeed * BackpedalFactor) : RunSpeed);
 	const float SwimCap = ServerSwimCap.Get(RunSpeed * SwimSpeedFactor);
 	Movement->MaxSwimSpeed = bIsBackpedaling ? ServerSwimBackCap.Get(SwimCap) : SwimCap;
+	Movement->MaxFlySpeed = bIsBackpedaling ? FlightBackCap : FlightCap;
 }
 
 void AWowPlayerCharacter::ApplyServerSpeeds(float ServerRunSpeed, float ServerWalkSpeed, float ServerRunBackSpeed,
-	float ServerSwimSpeed, float ServerSwimBackSpeed)
+	float ServerSwimSpeed, float ServerSwimBackSpeed, float ServerFlightSpeed, float ServerFlightBackSpeed)
 {
 	// WoW units per second to Unreal centimeters per second.
 	RunSpeed = ServerRunSpeed * 100.f;
@@ -393,6 +463,8 @@ void AWowPlayerCharacter::ApplyServerSpeeds(float ServerRunSpeed, float ServerWa
 	ServerRunBackCap = ServerRunBackSpeed * 100.f;
 	ServerSwimCap = ServerSwimSpeed * 100.f;
 	ServerSwimBackCap = ServerSwimBackSpeed * 100.f;
+	FlightCap = ServerFlightSpeed * 100.f;
+	FlightBackCap = ServerFlightBackSpeed * 100.f;
 
 	if (UCharacterMovementComponent* Mov = GetCharacterMovement())
 	{
@@ -403,7 +475,7 @@ void AWowPlayerCharacter::ApplyServerSpeeds(float ServerRunSpeed, float ServerWa
 		{
 			Mov->Velocity = Mov->Velocity.GetClampedToMaxSize2D(NewCap);
 		}
-		else if (NewCap < OldCap && Mov->IsSwimming())
+		else if (NewCap < OldCap && (Mov->IsSwimming() || IsPlayerFlying()))
 		{
 			Mov->Velocity = Mov->Velocity.GetClampedToMaxSize(NewCap);
 		}

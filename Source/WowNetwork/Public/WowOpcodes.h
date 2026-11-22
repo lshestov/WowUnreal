@@ -23,6 +23,8 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_AUTH_SESSION            = 0x01ED;
     inline constexpr uint16 CMSG_SET_ACTIVE_MOVER       = 0x026A;
     inline constexpr uint16 CMSG_MOVE_TIME_SKIPPED      = 0x02CE;
+    inline constexpr uint16 CMSG_MOVE_SET_CAN_FLY_ACK   = 0x0345;
+    inline constexpr uint16 CMSG_MOVE_SET_FLY           = 0x0346;
     inline constexpr uint16 CMSG_TIME_SYNC_RESP          = 0x0391;
     inline constexpr uint16 CMSG_KEEP_ALIVE             = 0x0407;
     inline constexpr uint16 CMSG_WORLD_STATE_UI_TIMER_UPDATE = 0x04F6;
@@ -70,6 +72,8 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_UPDATE_OBJECT           = 0x00A9;
     inline constexpr uint16 SMSG_DESTROY_OBJECT          = 0x00AA;
     inline constexpr uint16 SMSG_MONSTER_MOVE            = 0x00DD;
+    inline constexpr uint16 SMSG_MOVE_SET_CAN_FLY         = 0x0343;
+    inline constexpr uint16 SMSG_MOVE_UNSET_CAN_FLY       = 0x0344;
     inline constexpr uint16 SMSG_EMOTE                   = 0x0103;
     inline constexpr uint16 SMSG_TEXT_EMOTE              = 0x0105;
     inline constexpr uint16 SMSG_TUTORIAL_FLAGS          = 0x00FD;

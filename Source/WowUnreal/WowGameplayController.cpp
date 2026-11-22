@@ -6,6 +6,7 @@
 #include "WowUpdateFields.h"
 #include "WowVisibleEquipment.h"
 #include "WowOpcodes.h"
+#include "WowLocalMovementTransitions.h"
 #include "WowPlayerCharacter.h"
 #include "WowUIManager.h"
 #include "WowFrameManager.h"
@@ -340,6 +341,8 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnTeleportRequest);
 	ConnectionManager->PacketHandler.OnLocalMonsterMove.AddUObject(
 		this, &AWowGameplayController::OnLocalMonsterMove);
+	ConnectionManager->PacketHandler.OnLocalFlightPermissionChanged.AddUObject(
+		this, &AWowGameplayController::OnLocalFlightPermissionChanged);
 
 	// Listen for map transfers
 	ConnectionManager->PacketHandler.OnMapTransfer.AddUObject(
@@ -1039,7 +1042,8 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 		if (AWowPlayerCharacter* PlayerChar = Cast<AWowPlayerCharacter>(GetPawn()))
 		{
 			const FWowMovementInfo& Speed = Entity.Movement;
-			PlayerChar->ApplyServerSpeeds(Speed.RunSpeed, Speed.WalkSpeed, Speed.RunBackSpeed, Speed.SwimSpeed, Speed.SwimBackSpeed);
+			PlayerChar->ApplyServerSpeeds(Speed.RunSpeed, Speed.WalkSpeed, Speed.RunBackSpeed,
+				Speed.SwimSpeed, Speed.SwimBackSpeed, Speed.FlightSpeed, Speed.FlightBackSpeed);
 		}
 
 		// Check if this is the first time we're receiving entity data for the local player
@@ -1224,7 +1228,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 	// Update entity spline movement
 	UpdateEntitySplineMovement(DeltaTime);
 
-	// Movement heartbeat — send position to server while moving
+	// Sample movement transitions each tick and throttle position heartbeats.
 	MovementSyncTimer += DeltaTime;
 	AreaTriggerTimer += DeltaTime;
 	const bool bSendRegularMovement = MovementSyncTimer >= MovementSyncInterval;
@@ -1233,8 +1237,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 		MovementSyncTimer = 0.0f;
 	if (bCheckAreaTriggers)
 		AreaTriggerTimer = 0.0f;
-	if (bSendRegularMovement || bCheckAreaTriggers)
-		SendMovementUpdate(bSendRegularMovement, bCheckAreaTriggers);
+	SendMovementUpdate(bSendRegularMovement, bCheckAreaTriggers);
 
 	// Keep-alive
 	KeepAliveTimer += DeltaTime;
@@ -1303,6 +1306,7 @@ void AWowGameplayController::PrepareCharacterSelect()
     if (auto* PawnCharacter = Cast<AWowPlayerCharacter>(GetPawn()))
     {
         PawnCharacter->SetServerSplineMovement(false);
+        PawnCharacter->SetFlightPermission(false);
         if (PawnCharacter->AnimationController) PawnCharacter->AnimationController->StopSpellAnimation(true);
     }
     for(auto& Pair:SpawnedEntityActors) if(IsValid(Pair.Value)) Pair.Value->Destroy();
@@ -1311,6 +1315,7 @@ void AWowGameplayController::PrepareCharacterSelect()
     RenderedCreatureDisplays.Reset();
     NpcGroundOffsets.Reset(); NpcReferenceFeet.Reset(); LocalPlayerAppearance.Reset();
     bHasServerPosition=false;
+    LastSentMovementFlags = 0;
     if(TargetHighlightCircle) TargetHighlightCircle->SetVisibility(false);
     if(GameUI) { GameUI->HideLootWindow(); GameUI->HideVendorWindow(); GameUI->HideQuestDialog(); GameUI->HideTradeWindow(); }
     if(UIManager) UIManager->HideBankWindow();
@@ -1344,10 +1349,10 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	if (Movement)
 	{
 		const bool bSwimming = Movement->IsSwimming();
-		const FVector Direction = bSwimming ? Movement->GetLastInputVector().GetSafeNormal2D() :
-			(Movement->Velocity.SizeSquared2D() > 100.0 ? Movement->Velocity.GetSafeNormal2D() : FVector::ZeroVector);
-
-		if (!Direction.IsNearlyZero())
+		MoveFlags = LocalCharacter ? LocalCharacter->GetHorizontalMovementInputFlags() : 0;
+		// Movement supplied directly to the pawn has no bound action value.
+		const FVector Direction = (LocalCharacter ? Char->GetPendingMovementInputVector() : Movement->Velocity).GetSafeNormal2D();
+		if (!(MoveFlags & WowLocalMovement::HorizontalMask) && !Direction.IsNearlyZero())
 		{
 			// Determine forward/backward based on velocity vs facing direction
 			const double Dot = FVector::DotProduct(Char->GetActorForwardVector(), Direction);
@@ -1370,20 +1375,38 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 			if (LocalCharacter)
 			{
 				SwimPitch = LocalCharacter->GetOutdoorSwimPitch();
-				if (LocalCharacter->HasOutdoorSwimAscendInput()) MoveFlags |= WowMovementFlags::ASCENDING;
+				if (LocalCharacter->HasAscendInput()) MoveFlags |= WowMovementFlags::ASCENDING;
+			}
+		}
+
+		if (LocalCharacter && LocalCharacter->HasFlightPermission())
+		{
+			MoveFlags |= WowMovementFlags::CAN_FLY;
+			if (LocalCharacter->IsPlayerFlying())
+			{
+				MoveFlags |= WowMovementFlags::FLYING;
+				if (LocalCharacter->HasAscendInput()) MoveFlags |= WowMovementFlags::ASCENDING;
 			}
 		}
 
 		if (Movement->IsFalling())
-			MoveFlags |= WowMovementFlags::FALLING; // Both ascending and descending jumps.
+		{
+			const uint32 AirborneDirection = LastSentMovementFlags & WowLocalMovement::HorizontalMask;
+			if (AirborneDirection && (LastSentMovementFlags & WowMovementFlags::FALLING))
+				MoveFlags = (MoveFlags & ~WowLocalMovement::HorizontalMask) | AirborneDirection;
+			MoveFlags |= WowMovementFlags::FALLING;
+		}
 
 		if (LocalCharacter && LocalCharacter->bIsWalking)
 			MoveFlags |= WowMovementFlags::WALK_MODE;
 	}
 
 	const bool bSwimming = (MoveFlags & WowMovementFlags::SWIMMING) != 0;
-	const bool bSwimChanged = ((MoveFlags ^ LastSentMovementFlags) & WowMovementFlags::SWIMMING) != 0;
-	if (!bSendRegularMovement && EnteredAreaTrigger == 0 && !bSwimChanged) return;
+	const uint32 ChangedFlags = MoveFlags ^ LastSentMovementFlags;
+	const bool bSwimChanged = (ChangedFlags & WowMovementFlags::SWIMMING) != 0;
+	const bool bStartingFlight = (ChangedFlags & MoveFlags & WowMovementFlags::FLYING) != 0;
+	const bool bMovementEvent = (ChangedFlags & (WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING)) != 0;
+	if (!bSendRegularMovement && EnteredAreaTrigger == 0 && !bSwimChanged && !bStartingFlight && !bMovementEvent) return;
 
 	const double Now=FPlatformTime::Seconds();
 	const bool Falling=(MoveFlags&WowMovementFlags::FALLING)!=0, WasFalling=(LastSentMovementFlags&WowMovementFlags::FALLING)!=0;
@@ -1413,15 +1436,20 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 
 	if (EnteredAreaTrigger != 0 || bPositionChanged || bFlagsChanged || bTurned || Now-LastMovementPacketTime>=1)
 	{
-		int32 Opcode = WowOpcode::MSG_MOVE_HEARTBEAT;
-		if (bSwimChanged) Opcode = bSwimming ? WowOpcode::MSG_MOVE_START_SWIM : WowOpcode::MSG_MOVE_STOP_SWIM;
+		uint16 Opcode = WowOpcode::MSG_MOVE_HEARTBEAT;
+		if (bStartingFlight) Opcode = WowOpcode::CMSG_MOVE_SET_FLY;
+		else if (bSwimChanged) Opcode = bSwimming ? WowOpcode::MSG_MOVE_START_SWIM : WowOpcode::MSG_MOVE_STOP_SWIM;
 		else if (Falling && !WasFalling && MovementJumpZSpeed>0) Opcode = WowOpcode::MSG_MOVE_JUMP;
 		else if (!Falling && WasFalling) Opcode = WowOpcode::MSG_MOVE_FALL_LAND;
+		for (const FWowLocalMovementEvent& Event : WowLocalMovement::BuildEvents(LastSentMovementFlags, MoveFlags, Opcode))
+		{
+			Info.MoveFlags = Event.MoveFlags;
+			ConnectionManager->SendMovementInfo(Event.Opcode, Info);
+		}
 		LastSentPosition = Pos;
 		LastSentMovementFlags=MoveFlags;
 		LastSentOrientation=WowOrientation;
 		LastMovementPacketTime=Now;
-		ConnectionManager->SendMovementInfo(Opcode,Info);
 		UE_CLOG(bSwimChanged, LogWowGameplay, Log, TEXT("Sent %s flags=0x%08X pitch=%.3f position=(%.2f, %.2f, %.2f)"),
 			bSwimming ? TEXT("MSG_MOVE_START_SWIM") : TEXT("MSG_MOVE_STOP_SWIM"), MoveFlags, Info.Pitch, WowPos.X, WowPos.Y, WowPos.Z);
 	}
@@ -1623,6 +1651,7 @@ void AWowGameplayController::FlushPressedKeys()
 {
     HeldBindingKeys.Reset(); HeldBindingCommands.Reset(); PressedBindingKeys.Reset(); PulsedBindingKeys.Reset();
     Super::FlushPressedKeys();
+    if (auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn())) LocalCharacter->ClearHorizontalMovementInput();
 }
 
 void AWowGameplayController::ProcessPlayerInput(float DeltaTime,bool bGamePaused)
@@ -2339,6 +2368,46 @@ void AWowGameplayController::OnLocalMonsterMove(const FWowMovementInfo& Movement
 	if (!Movement.bHasActiveSpline) LocalCharacter->SetServerSplineMovement(false);
 }
 
+void AWowGameplayController::OnLocalFlightPermissionChanged(bool bCanFly, FWowMovementInfo& Report)
+{
+	auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn());
+	if (!LocalCharacter) return;
+
+	const bool bWasFlying = LocalCharacter->IsPlayerFlying();
+	LocalCharacter->SetFlightPermission(bCanFly);
+	if (!bHasServerPosition || bDeferSpawnTeleport || bHasDeferredSpawn || !LocalCharacter->GetActorEnableCollision()) return;
+
+	const FVector Feet = LocalCharacter->GetActorLocation() -
+		FVector(0, 0, LocalCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	Report.Position = FWowCoordinate::UEToWow(Feet);
+	Report.Orientation = -FMath::DegreesToRadians(LocalCharacter->GetActorRotation().Yaw);
+
+	if (LocalCharacter->IsPlayerFlying())
+	{
+		Report.MoveFlags |= WowMovementFlags::FLYING;
+	}
+	if (bWasFlying && !bCanFly)
+	{
+		Report.MoveFlags &= ~(WowMovementFlags::FLYING | WowMovementFlags::ASCENDING | WowMovementFlags::DESCENDING |
+			WowMovementFlags::PITCH_UP | WowMovementFlags::PITCH_DOWN);
+		Report.MoveFlags |= WowMovementFlags::FALLING;
+		Report.Pitch = 0.0f;
+		Report.FallTime = 0;
+		Report.JumpZSpeed = 0.0f;
+		const FVector Velocity = LocalCharacter->GetVelocity();
+		Report.JumpXYSpeed = Velocity.Size2D() / FWowCoordinate::SCALE;
+		const FVector Direction = Velocity.GetSafeNormal2D();
+		Report.JumpSinAngle = -Direction.Y;
+		Report.JumpCosAngle = Direction.IsNearlyZero() ? 1.0f : Direction.X;
+		MovementFallStarted = FPlatformTime::Seconds();
+		MovementJumpZSpeed = 0.0f;
+	}
+
+	constexpr uint32 FlightAndFall = WowMovementFlags::CAN_FLY | WowMovementFlags::FLYING |
+		WowMovementFlags::ASCENDING | WowMovementFlags::DESCENDING | WowMovementFlags::FALLING;
+	LastSentMovementFlags = (LastSentMovementFlags & ~FlightAndFall) | (Report.MoveFlags & FlightAndFall);
+}
+
 void AWowGameplayController::UpdateLocalSplineMovement(float DeltaTime)
 {
 	auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn());
@@ -2456,6 +2525,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation)
 {
 	ActiveAreaTriggerId = 0;
+	LastSentMovementFlags = 0;
 	if (auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn())) LocalCharacter->SetServerSplineMovement(false);
 	UE_LOG(LogWowGameplay, Log, TEXT("Map transfer to: map=%u pos=(%.1f,%.1f,%.1f) orient=%.2f"),
 		MapId, X, Y, Z, Orientation);

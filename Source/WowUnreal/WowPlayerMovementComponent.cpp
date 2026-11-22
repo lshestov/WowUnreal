@@ -170,7 +170,7 @@ void UWowPlayerMovementComponent::PhysSwimming(float DeltaSeconds, int32 Iterati
             const float Pitch = Player->GetOutdoorSwimPitch();
             const FVector Pitched = Forward * FMath::Cos(Pitch) + FVector::UpVector * FMath::Sin(Pitch);
             FVector SwimInput = Acceleration + (Pitched - Forward) * FVector::DotProduct(Acceleration, Forward);
-            if (Player->HasOutdoorSwimAscendInput()) SwimInput.Z += GetMaxAcceleration();
+            if (Player->HasAscendInput()) SwimInput.Z += GetMaxAcceleration();
             const TGuardValue<FVector> SwimAcceleration(Acceleration, SwimInput.GetClampedToMaxSize(GetMaxAcceleration()));
             const TGuardValue<float> SwimInputModifier(AnalogInputModifier, ComputeAnalogInputModifier());
             CalcVelocity(StepTime, 2.0f, true, BrakingDecelerationSwimming);

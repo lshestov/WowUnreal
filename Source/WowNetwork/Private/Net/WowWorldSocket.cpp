@@ -152,7 +152,8 @@ uint32 FWowWorldSocket::Run()
                     bRunning = false;
                     return 1;
                 }
-                WowPacketAudit::World(WowPacketAudit::EDirection::Tx, Queued.Opcode, Queued.Frame.Num() - 6);
+                WowPacketAudit::World(WowPacketAudit::EDirection::Tx, Queued.Opcode, Queued.Frame.Num() - 6,
+                    Queued.Frame.GetData() + 6);
             }
         }
 
@@ -269,7 +270,7 @@ uint32 FWowWorldSocket::Run()
             }
 
             // Dispatch
-            WowPacketAudit::World(WowPacketAudit::EDirection::Rx, Opcode, Payload.Num());
+            WowPacketAudit::World(WowPacketAudit::EDirection::Rx, Opcode, Payload.Num(), Payload.GetData());
             switch (Opcode)
             {
             case SMSG_AUTH_RESPONSE:

@@ -46,6 +46,10 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_ADDON_INFO:               return TEXT("SMSG_ADDON_INFO");
     case SMSG_WARDEN_DATA:              return TEXT("SMSG_WARDEN_DATA");
     case SMSG_MONSTER_MOVE:             return TEXT("SMSG_MONSTER_MOVE");
+    case SMSG_MOVE_SET_CAN_FLY:          return TEXT("SMSG_MOVE_SET_CAN_FLY");
+    case SMSG_MOVE_UNSET_CAN_FLY:        return TEXT("SMSG_MOVE_UNSET_CAN_FLY");
+    case CMSG_MOVE_SET_CAN_FLY_ACK:      return TEXT("CMSG_MOVE_SET_CAN_FLY_ACK");
+    case CMSG_MOVE_SET_FLY:              return TEXT("CMSG_MOVE_SET_FLY");
     case SMSG_SPELL_START:              return TEXT("SMSG_SPELL_START");
     case SMSG_SPELL_GO:                 return TEXT("SMSG_SPELL_GO");
     case SMSG_CAST_FAILED:              return TEXT("SMSG_CAST_FAILED");

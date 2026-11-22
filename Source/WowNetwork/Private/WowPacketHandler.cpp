@@ -238,6 +238,11 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
         return;
     }
 
+    if (Opcode == WowOpcode::SMSG_MOVE_SET_CAN_FLY || Opcode == WowOpcode::SMSG_MOVE_UNSET_CAN_FLY)
+    {
+        HandleLocalFlightPermission(Opcode == WowOpcode::SMSG_MOVE_SET_CAN_FLY, Data);
+        return;
+    }
     if (HandleForcedSpeed(Opcode, Data)) return;
 
     bool bHandledInline = true;

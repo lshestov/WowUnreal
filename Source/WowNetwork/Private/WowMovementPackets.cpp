@@ -62,6 +62,58 @@ void FWowPacketHandler::RememberLocalMovement(uint64 Guid, const FWowMovementInf
     LastLocalMovement = Movement;
 }
 
+void FWowPacketHandler::HandleLocalFlightPermission(bool bCanFly, const TArray<uint8>& Data)
+{
+    if (Data.IsEmpty()) return;
+    int32 GuidBytes = 0;
+    for (uint8 Mask = Data[0]; Mask; Mask >>= 1) GuidBytes += Mask & 1;
+    if (Data.Num() != 1 + GuidBytes + int32(sizeof(uint32))) return;
+
+    FPacketReader Reader(Data);
+    const uint64 Guid = Reader.ReadPackedGuid();
+    auto* Player = EntityManager.GetLocalPlayer();
+    if (!Player || Guid != Player->Guid) return;
+
+    const uint32 Counter = Reader.ReadU32();
+    FWowMovementInfo Report = LastLocalMovementGuid == Guid ? LastLocalMovement : Player->Movement;
+    if (bCanFly)
+    {
+        Report.MoveFlags |= WowMovementFlags::CAN_FLY;
+    }
+    else
+    {
+        Report.MoveFlags &= ~WowMovementFlags::CAN_FLY;
+        if (Report.MoveFlags & WowMovementFlags::FLYING)
+        {
+            Report.MoveFlags &= ~(WowMovementFlags::FLYING | WowMovementFlags::ASCENDING |
+                WowMovementFlags::DESCENDING | WowMovementFlags::PITCH_UP | WowMovementFlags::PITCH_DOWN);
+            Report.MoveFlags |= WowMovementFlags::FALLING;
+            Report.Pitch = 0.0f;
+            Report.FallTime = 0;
+            Report.JumpZSpeed = 0.0f;
+            Report.JumpSinAngle = 0.0f;
+            Report.JumpCosAngle = 1.0f;
+            Report.JumpXYSpeed = 0.0f;
+        }
+    }
+
+    // The local mover can sample its current pose and apply the physics transition before the ACK.
+    OnLocalFlightPermissionChanged.Broadcast(bCanFly, Report);
+    RememberLocalMovement(Guid, Report);
+    Player->Movement.MoveFlags = Report.MoveFlags;
+
+    if (OnSendPacket.IsBound())
+    {
+        const uint32 Time = uint32(uint64(FPlatformTime::Seconds() * 1000.0));
+        TArray<uint8> Ack = UWowConnectionManager::BuildMovementPacket(Guid, Report, Time, Counter);
+        const float Apply = bCanFly ? 1.0f : 0.0f;
+        AppendMove(Ack, Apply);
+        OnSendPacket.Execute(WowOpcode::CMSG_MOVE_SET_CAN_FLY_ACK, Ack);
+        UE_LOG(LogWowMovement, Verbose, TEXT("Flight permission enabled=%d guid=%llu ACK counter=%u flags=0x%08X z=%.2f apply=%.1f"),
+            bCanFly, Guid, Counter, Report.MoveFlags, Report.Position.Z, Apply);
+    }
+}
+
 bool FWowPacketHandler::HandleForcedSpeed(uint16 Opcode, const TArray<uint8>& Data)
 {
     struct FSpeedOrder
