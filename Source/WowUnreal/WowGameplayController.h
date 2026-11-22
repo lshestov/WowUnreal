@@ -362,12 +362,16 @@ private:
         FVector SeatOffset = FVector::ZeroVector;
         FVector MountedRiderScale = FVector::OneVector;
         double CapsuleHalfHeight = 0.0;
+        double VisualFlightPitch = 0.0;
         double FlightOrientationStarted = 0.0;
+        double CombinedFlightStarted = 0.0;
         int32 FlightOrientationDirection = 0;
+        uint32 CombinedFlightInput = 0;
         bool bPoseReported = false;
         bool bFlightReported = false;
         bool bGroundOrientationReported = false;
         bool bFlightOrientationReported = false;
+        bool bCombinedFlightReported = false;
     };
     TMap<uint64, FMountedActor> MountedActors;
     struct FWorldHandEquipment

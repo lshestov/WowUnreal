@@ -15,6 +15,9 @@ namespace
 {
 constexpr auto RiderSeat = FWowEquipmentManager::EAttachmentPoint::ShieldInHand; // M2 attachment 0 on a mount.
 constexpr auto RiderPose = static_cast<EWowAnimId>(91); // Original client ANIM_MOUNT.
+constexpr uint32 LongitudinalFlight = WowMovementFlags::FORWARD | WowMovementFlags::BACKWARD;
+constexpr uint32 LateralFlight = WowMovementFlags::STRAFE_LEFT | WowMovementFlags::STRAFE_RIGHT;
+constexpr uint32 VerticalFlight = WowMovementFlags::ASCENDING | WowMovementFlags::DESCENDING;
 
 bool IsMountAuditEnabled()
 {
@@ -33,6 +36,30 @@ FTransform CurrentGroundedTransform(const FTransform& Grounded, double InitialHa
     FTransform Result = Grounded;
     Result.AddToTranslation(FVector(0.0, 0.0, InitialHalfHeight - CapsuleHalfHeight(Rider)));
     return Result;
+}
+
+double TargetMountPitch(uint32 Flags, double MovePitch, bool bLocal)
+{
+    if (!(Flags & LongitudinalFlight)) return 0.0;
+    if (bLocal)
+    {
+        if (Flags & LateralFlight) return 0.0;
+        if (Flags & VerticalFlight)
+        {
+            // Original active-mover animation pitches 45 degrees during a diagonal climb or dive.
+            const double ClimbPitch = Flags & WowMovementFlags::ASCENDING ? UE_PI / 4.0 : -UE_PI / 4.0;
+            return Flags & WowMovementFlags::BACKWARD ? -ClimbPitch : ClimbPitch;
+        }
+    }
+    return FMath::IsFinite(MovePitch) ? FMath::UnwindRadians(FMath::Fmod(MovePitch, 2.0 * UE_PI)) : 0.0;
+}
+
+double SmoothMountPitch(double Current, double Target, double DeltaTime)
+{
+    const double Difference = FMath::UnwindRadians(Target - Current);
+    if (FMath::Abs(Difference) < .01) return Target;
+    const double Step = FMath::Clamp(DeltaTime, 1.0 / 90.0, 1.0 / 20.0);
+    return FMath::UnwindRadians(Current + Difference * (4.0 * UE_PI) * Step);
 }
 }
 
@@ -111,8 +138,6 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
 
         Mount->SetActorEnableCollision(false);
         Mount->AttachToComponent(Parent, FAttachmentTransformRules::KeepRelativeTransform, Mounted->RiderSocket);
-        Mount->GetRootComponent()->SetRelativeLocationAndRotation(Mounted->GroundedRiderTransform.GetLocation(),
-            Mounted->GroundedRiderTransform.GetRotation());
         Mounted->SeatOffset = FWowEquipmentManager::GetAttachmentOffset(*Model, RiderSeat);
         // The original rider scale is independent of the mount's display scale.
         const FVector InverseMountScale = FTransform::GetSafeScaleReciprocal(MountMesh->GetRelativeScale3D());
@@ -130,34 +155,68 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
     auto* MountMesh = Mounted->MountMesh.Get();
     if (!Mount || !MountMesh || RiderMesh->GetAttachParent() != MountMesh) return false;
     const FTransform Grounded = CurrentGroundedTransform(Mounted->GroundedRiderTransform, Mounted->CapsuleHalfHeight, &Rider);
-    Mount->GetRootComponent()->SetRelativeLocationAndRotation(Grounded.GetLocation(), Grounded.GetRotation());
+    uint32 Flags = LocalCharacter ? LocalCharacter->GetHorizontalMovementInputFlags() : Entity.Movement.MoveFlags;
+    const bool bFlying = LocalCharacter ? LocalCharacter->IsPlayerFlying() : (Flags & WowMovementFlags::FLYING) != 0;
+    if (bFlying && LocalCharacter)
+    {
+        if (LocalCharacter->HasAscendInput()) Flags |= WowMovementFlags::ASCENDING;
+        if (LocalCharacter->HasDescendInput()) Flags |= WowMovementFlags::DESCENDING;
+    }
+    const double MovePitch = LocalCharacter ? LocalCharacter->GetOutdoorSwimPitch() : Entity.Movement.Pitch;
+    const double TargetPitch = bFlying ? TargetMountPitch(Flags, MovePitch, LocalCharacter != nullptr) : 0.0;
+    Mounted->VisualFlightPitch = bFlying && LocalCharacter
+        ? SmoothMountPitch(Mounted->VisualFlightPitch, TargetPitch, GetWorld()->GetDeltaSeconds()) : TargetPitch;
+    // M2 forward is +Y after basis conversion. Align the actual skinned mesh to
+    // the rider's original model basis, then tilt that +Y around the model's X.
+    const FQuat MeshTilt(FVector::ForwardVector, Mounted->VisualFlightPitch);
+    const FQuat RootRotation = Grounded.GetRotation() * MeshTilt * MountMesh->GetRelativeRotation().Quaternion().Inverse();
+    Mount->GetRootComponent()->SetRelativeLocationAndRotation(Grounded.GetLocation(), RootRotation);
     // The capsule-height order may also adjust the attached character mesh in this frame.
     RiderMesh->SetRelativeTransform(FTransform(FQuat::Identity, Mounted->SeatOffset, Mounted->MountedRiderScale));
 
     if (auto* Animation = FWowCharacterBuilder::GetAnimationController(Mount))
     {
-        const auto Flags = LocalCharacter ? LocalCharacter->GetHorizontalMovementInputFlags() : Entity.Movement.MoveFlags;
-        const bool bFlying = LocalCharacter ? LocalCharacter->IsPlayerFlying() : (Flags & WowMovementFlags::FLYING) != 0;
         if (LocalCharacter && IsMountAuditEnabled())
         {
-            const int32 Vertical = bFlying && !Flags ? int32(LocalCharacter->HasAscendInput()) - int32(LocalCharacter->HasDescendInput()) : 0;
+            const int32 Vertical = int32((Flags & WowMovementFlags::ASCENDING) != 0) - int32((Flags & WowMovementFlags::DESCENDING) != 0);
+            const int32 PureVertical = bFlying && !(Flags & (LongitudinalFlight | LateralFlight)) ? Vertical : 0;
             const double Now = GetWorld()->GetTimeSeconds();
-            if (Vertical != Mounted->FlightOrientationDirection)
+            if (PureVertical != Mounted->FlightOrientationDirection)
             {
-                Mounted->FlightOrientationDirection = Vertical;
+                Mounted->FlightOrientationDirection = PureVertical;
                 Mounted->FlightOrientationStarted = Now;
                 Mounted->bFlightOrientationReported = false;
             }
-            const double Elapsed = Vertical ? Now - Mounted->FlightOrientationStarted : 0.0;
+            const double Elapsed = PureVertical ? Now - Mounted->FlightOrientationStarted : 0.0;
             const bool bGroundSample = !bFlying && !Mounted->bGroundOrientationReported;
-            if (bGroundSample || (Vertical && !Mounted->bFlightOrientationReported && Elapsed >= 0.75))
+            if (bGroundSample || (PureVertical && !Mounted->bFlightOrientationReported && Elapsed >= .75))
             {
                 Mounted->bGroundOrientationReported |= bGroundSample;
                 Mounted->bFlightOrientationReported |= !bGroundSample;
                 const FTransform SeatWorld = MountMesh->GetSocketTransform(RiderMesh->GetAttachSocketName(), RTS_World);
                 UE_LOG(LogWowMountPresentation, Log, TEXT("mount-flight-orientation local=1 vertical=%s elapsed=%.3f pawn-up-z=%.4f mount-up-z=%.4f seat-up-z=%.4f rider-up-z=%.4f"),
-                    bGroundSample ? TEXT("ground") : Vertical > 0 ? TEXT("ascending") : TEXT("descending"),
+                    bGroundSample ? TEXT("ground") : PureVertical > 0 ? TEXT("ascending") : TEXT("descending"),
                     Elapsed, Rider.GetActorUpVector().Z, MountMesh->GetUpVector().Z, SeatWorld.GetUnitAxis(EAxis::Z).Z, RiderMesh->GetUpVector().Z);
+            }
+            const uint32 CombinedInput = bFlying && Vertical && (Flags & (LongitudinalFlight | LateralFlight))
+                ? Flags & (LongitudinalFlight | LateralFlight | VerticalFlight) : 0;
+            if (CombinedInput != Mounted->CombinedFlightInput)
+            {
+                Mounted->CombinedFlightInput = CombinedInput;
+                Mounted->CombinedFlightStarted = Now;
+                Mounted->bCombinedFlightReported = false;
+            }
+            const double CombinedElapsed = Now - Mounted->CombinedFlightStarted;
+            if (CombinedInput && !Mounted->bCombinedFlightReported && CombinedElapsed >= .60)
+            {
+                Mounted->bCombinedFlightReported = true;
+                const TCHAR* Direction = Flags & LateralFlight ? TEXT("strafe")
+                    : Flags & WowMovementFlags::BACKWARD ? TEXT("backward") : TEXT("forward");
+                const FVector ModelForward = MountMesh->GetRightVector();
+                const double HeadingDot = FVector::DotProduct(ModelForward.GetSafeNormal2D(), Rider.GetActorForwardVector().GetSafeNormal2D());
+                UE_LOG(LogWowMountPresentation, Log, TEXT("mount-flight-pitch local=1 movement=%s vertical=%s elapsed=%.3f forward-z=%.4f pawn-up-z=%.4f heading-dot=%.4f"),
+                    Direction, Vertical > 0 ? TEXT("ascending") : TEXT("descending"), CombinedElapsed,
+                    ModelForward.Z, Rider.GetActorUpVector().Z, HeadingDot);
             }
         }
         bool bFlightClip = false;
@@ -208,6 +267,17 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowMountedActors, "WowUnreal.Animation.Ori
 
 bool FIdleWowMountedActors::RunTest(const FString&)
 {
+    using namespace WowMovementFlags;
+    const auto PitchMatches = [](uint32 Input, double ExpectedDegrees)
+    {
+        return FMath::IsNearlyEqual(FMath::RadiansToDegrees(TargetMountPitch(Input, .2, true)), ExpectedDegrees, .01);
+    };
+    TestTrue(TEXT("Original pure vertical and lateral flight leave the mount level"),
+        PitchMatches(ASCENDING, 0.0) && PitchMatches(STRAFE_LEFT | ASCENDING, 0.0) && PitchMatches(FORWARD | STRAFE_LEFT | ASCENDING, 0.0));
+    TestTrue(TEXT("Original combined flight gives 45-degree signed pitch and reverses it when backpedaling"),
+        PitchMatches(FORWARD | ASCENDING, 45.0) && PitchMatches(BACKWARD | ASCENDING, -45.0)
+        && PitchMatches(FORWARD | DESCENDING, -45.0) && PitchMatches(BACKWARD | DESCENDING, 45.0));
+
     FString DataPath;
     FMpqManager Mpq;
     if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) || !Mpq.Initialize(DataPath))
@@ -238,6 +308,7 @@ bool FIdleWowMountedActors::RunTest(const FString&)
     const auto VerifyRider = [&](AActor* Rider, UWowAnimationController* Animation, uint64 Guid)
     {
         if (!TestTrue(TEXT("Original rider has an animation controller"), Rider && Animation && Animation->GetModelMesh())) return;
+        Rider->SetActorRotation(FRotator(0.0, Guid == 1 ? 37.0 : -62.0, 0.0));
         auto* RiderMesh = Animation->GetModelMesh();
         auto* GroundedParent = RiderMesh->GetAttachParent();
         const FTransform GroundedTransform = RiderMesh->GetRelativeTransform();
@@ -250,6 +321,8 @@ bool FIdleWowMountedActors::RunTest(const FString&)
         auto* MountMesh = Mounted ? Mounted->MountMesh.Get() : nullptr;
         auto* MountAnimation = FWowCharacterBuilder::GetAnimationController(MountActor);
         if (!TestTrue(TEXT("A new independent, skinned mount owns the seat"), MountMesh && MountAnimation)) return;
+        TestTrue(TEXT("The mounted model inherits heading exactly once for local and remote riders"),
+            FVector::DotProduct(MountMesh->GetRightVector(), Rider->GetActorForwardVector()) > .999);
 
         const auto Model = MountAnimation->GetRuntimeModel();
         const auto* Seat = Model ? Model->Attachments.FindByPredicate([](const FM2Attachment& A) { return A.Id == 0; }) : nullptr;
@@ -307,10 +380,20 @@ bool FIdleWowMountedActors::RunTest(const FString&)
                 VerifyMountPose(41, true);
             }
             Entity.Movement.MoveFlags = WowMovementFlags::FLYING | WowMovementFlags::FORWARD;
+            Entity.Movement.Pitch = .35f;
             Controller->UpdateMountedActor(Entity, *Rider, *Animation);
             TestTrue(TEXT("Flying observer plays original wing movement in the mount while the rider stays seated"),
                 MountAnimation->GetRuntimeInstance() && MountAnimation->GetRuntimeInstance()->GetM2AnimationId() == 42
                 && Animation->GetRuntimeInstance() && Animation->GetRuntimeInstance()->GetM2AnimationId() == 91);
+            const FVector ObservedForward = MountMesh->GetRightVector();
+            TestTrue(TEXT("Observer uses received pitch on the skinned model, keeping the rider actor upright"),
+                FMath::IsNearlyEqual(ObservedForward.Z, FMath::Sin(.35), .001)
+                && FVector::DotProduct(ObservedForward.GetSafeNormal2D(), Rider->GetActorForwardVector()) > .999
+                && Rider->GetActorUpVector().Z > .999);
+            Entity.Movement.MoveFlags = WowMovementFlags::FLYING | WowMovementFlags::ASCENDING;
+            Controller->UpdateMountedActor(Entity, *Rider, *Animation);
+            TestTrue(TEXT("An observer sees pure vertical flight level regardless of retained movement pitch"),
+                FMath::IsNearlyZero(MountMesh->GetRightVector().Z, .001));
         }
         const FVector RiderBefore = RiderMesh->GetComponentLocation();
         Rider->AddActorWorldOffset(FVector(100, 50, 30));

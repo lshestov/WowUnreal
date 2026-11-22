@@ -1,5 +1,5 @@
 {
-  "description": "Use the stock queue and popup to run an isolated 2v2 with owned QA players, then check the named teammate notices and opponent destruction event as peers leave.",
+  "description": "Enter a real 2v2 through the stock queue, request the active arena scoreboard, then verify teammate notices and opponent destruction as owned peers leave.",
   "qaClass": 8,
   "qaLevel": 80,
   "qaGm": true,
@@ -13,6 +13,8 @@
   "qaPacketFrames": [
     {"name":"realArenaQueue","direction":"tx","opcode":"0358","minBytes":11,"maxBytes":11},
     {"name":"realInstanceOwnership","direction":"rx","opcode":"032B","minBytes":4,"maxBytes":4,"minCount":2},
+    {"name":"emptyActiveArenaScoreRequest","direction":"tx","opcode":"02E0","phase":"arena-score-active","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1},
+    {"name":"activeArenaDoesNotReplyToScoreRequest","direction":"rx","opcode":"02E0","phase":"arena-score-active","minCount":0,"maxCount":0},
     {"name":"teammateJoined","direction":"rx","opcode":"02EC","minBytes":8,"maxBytes":8},
     {"name":"teammateLeft","direction":"rx","opcode":"02ED","minBytes":8,"maxBytes":8},
     {"name":"arenaUnitDestroyed","direction":"rx","opcode":"04C7","minBytes":8,"maxBytes":8}
@@ -48,6 +50,9 @@
     {"op":"wait","seconds":70,"timeout":85},
     {"op":"lua_wait","condition":"GetNumArenaOpponents()==2 and ArenaEnemyFrame1:IsVisible() and ArenaEnemyFrame2:IsVisible()","timeout":35},
     {"op":"lua","code":"local known={}; for _,name in ipairs(QAUiPeerNames) do known[name]=true end; assert(known[UnitName('arena1')] and known[UnitName('arena2')] and not QAJoined[UnitName('arena1')] and not QAJoined[UnitName('arena2')]); QADestroyed={}"},
+    {"op":"lua","code":"local state,_,_,_,_,size=GetBattlefieldStatus(1); assert(state=='active' and size==2 and IsActiveBattlefieldArena() and GetNumArenaOpponents()==2 and GetBattlefieldWinner()==nil and GetNumBattlefieldScores()==0); print('QA_MOVE arena-score-active'); RequestBattlefieldScoreData()"},
+    {"op":"wait","seconds":2.0},
+    {"op":"lua","code":"assert(GetBattlefieldStatus(1)=='active' and IsActiveBattlefieldArena() and GetNumArenaOpponents()==2 and GetBattlefieldWinner()==nil and GetNumBattlefieldScores()==0); print('QA_MOVE arena-score-exit')"},
     {"op":"arena_leave_owned","timeout":15},
     {"op":"lua_wait","condition":"QADestroyed[1]=='arena1' or QADestroyed[1]=='arena2'","timeout":15},
     {"op":"lua_wait","condition":"(function() for name in pairs(QALeft) do if QAJoined[name] then return true end end return false end)()","timeout":15},

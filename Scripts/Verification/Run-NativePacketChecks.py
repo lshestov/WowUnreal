@@ -45,6 +45,10 @@ MOUNT_FLIGHT_ORIENTATION = re.compile(
     r'LogWowMountPresentation: mount-flight-orientation local=([01]) vertical=(ground|ascending|descending) '
     r'elapsed=(\d+\.\d+) pawn-up-z=(-?\d+\.\d+) mount-up-z=(-?\d+\.\d+) '
     r'seat-up-z=(-?\d+\.\d+) rider-up-z=(-?\d+\.\d+)\s*$')
+MOUNT_FLIGHT_PITCH = re.compile(
+    r'LogWowMountPresentation: mount-flight-pitch local=1 movement=(forward|backward|strafe) '
+    r'vertical=(ascending|descending) elapsed=(\d+\.\d+) forward-z=(-?\d+\.\d+) '
+    r'pawn-up-z=(-?\d+\.\d+) heading-dot=(-?\d+\.\d+)\s*$')
 GAMEOBJECT_DESPAWN = re.compile(r'LogWowGameObjectVisuals: gameobject-despawn entry=(\d+) animation=(\d+) duration-ms=(\d+)\s*$')
 KNOCKBACK = re.compile(r'LogWowMovement: knockback mover=([0-9A-F]{16}) counter=(\d+) cos=(-?\d+\.\d+) sin=(-?\d+\.\d+) '
                        r'xy=(-?\d+\.\d+) z=(-?\d+\.\d+) flags=([0-9A-F]{8})\s*$')
@@ -405,6 +409,25 @@ def check_mount_orientation(log_file, expected):
                   'sampledUprightMountAndRiderDuringAscent': upright(ascending)}
 
 
+def check_directional_flight_pitch(log_file, expected):
+    rows = []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if match := MOUNT_FLIGHT_PITCH.search(line):
+                movement, vertical, elapsed, forward, up, heading = match.groups()
+                rows.append(dict(movement=movement, vertical=vertical, elapsedSeconds=float(elapsed),
+                                 forwardZ=float(forward), pawnUpZ=float(up), headingDot=float(heading)))
+    checks = {}
+    for case in expected['cases']:
+        matching = [row for row in rows if row['movement'] == case['movement'] and row['vertical'] == case['vertical']
+                    and row['elapsedSeconds'] >= expected['minimumSeconds']]
+        low, high = case['forwardZ']
+        checks[case['name']] = bool(matching) and all(
+            low <= row['forwardZ'] <= high and row['pawnUpZ'] >= expected['minimumPawnUpZ']
+            and row['headingDot'] >= expected['minimumHeadingDot'] for row in matching)
+    return rows, checks
+
+
 def check_gameobject_despawn(log_file, expected):
     rows = []
     with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
@@ -753,6 +776,10 @@ def main():
             fields, field_checks = check_mount_orientation(log_file, orientation)
             checks.update(field_checks)
             peer.write_json(run / 'mount-flight-orientation.json', fields)
+        if directional_pitch := scenario.get('qaVerifyDirectionalFlightPitch'):
+            fields, field_checks = check_directional_flight_pitch(log_file, directional_pitch)
+            checks.update(field_checks)
+            peer.write_json(run / 'directional-flight-pitch.json', fields)
         if scenario.get('qaVerifyKnockback'):
             fields, field_checks = check_knockback(log_file, fixture['guid'])
             checks.update(field_checks)
