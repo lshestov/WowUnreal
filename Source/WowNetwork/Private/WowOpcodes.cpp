@@ -122,6 +122,7 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case MSG_MOVE_START_ASCEND:         return TEXT("MSG_MOVE_START_ASCEND");
     case MSG_MOVE_STOP_ASCEND:          return TEXT("MSG_MOVE_STOP_ASCEND");
     case MSG_MOVE_START_DESCEND:        return TEXT("MSG_MOVE_START_DESCEND");
+    case MSG_MOVE_UPDATE_CAN_FLY:       return TEXT("MSG_MOVE_UPDATE_CAN_FLY");
     case MSG_MOVE_SET_RUN_MODE:         return TEXT("MSG_MOVE_SET_RUN_MODE");
     case MSG_MOVE_SET_WALK_MODE:        return TEXT("MSG_MOVE_SET_WALK_MODE");
     case MSG_MOVE_SET_FACING:           return TEXT("MSG_MOVE_SET_FACING");

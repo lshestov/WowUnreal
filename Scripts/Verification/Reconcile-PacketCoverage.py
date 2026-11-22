@@ -118,6 +118,9 @@ GAMEPLAY_CHECKS = {
                                          "verticalDescentStarts", "observerReceivesDescent", "verticalDescentStops", "observerReceivesDescentStop"},
 }
 FIELD_CHECKS = {
+    "observerAppliedFlightPermission": ("rx MSG_MOVE_UPDATE_CAN_FLY",),
+    "observerAppliedTakeoffRelay": ("rx CMSG_MOVE_SET_FLY",),
+    "observerAppliedAirborneRevoke": ("rx MSG_MOVE_UPDATE_CAN_FLY",),
     "relayedWalkFlag": ("tx MSG_MOVE_SET_WALK_MODE", "rx MSG_MOVE_SET_WALK_MODE"),
     "relayedRunFlag": ("tx MSG_MOVE_SET_RUN_MODE", "rx MSG_MOVE_SET_RUN_MODE"),
     "relayedChangedHeading": ("tx MSG_MOVE_SET_FACING", "rx MSG_MOVE_SET_FACING"),
@@ -197,6 +200,9 @@ def server_applicability(row, reference, original):
         return "paired_auth_exchange"
     if family(row) == "protection_envelope":
         return "envelope_only"
+    # AzerothCore relays takeoff to nearby clients under the original client-to-server opcode.
+    if reference and row["direction"] == "rx" and row["opcode"] == 0x0346 and row["current"]:
+        return "paired_rx_live"
     if not reference or row["reference"] == "opposite_direction":
         return "direction_conflict_or_unmapped"
     if not original and row["name"].startswith("TC9_"):
@@ -324,6 +330,9 @@ def native_oracles(root, matrix, source_manifest):
                 gameplay["splineSwimFlagMatchesState"] = FIELD_CHECKS["decodedSplineSwimStartAndStop"]
             if receipt["checks"].get("reattachedRiderAfterServerDismount") is True:
                 gameplay["reattachedRiderAfterServerDismount"] = ("rx SMSG_DISMOUNT",)
+            for check in ("observerAppliedFlightPermission", "observerAppliedTakeoffRelay", "observerAppliedAirborneRevoke"):
+                if receipt["checks"].get(check) is True:
+                    gameplay[check] = FIELD_CHECKS[check]
             if receipt["checks"].get("playedOriginalGameObjectDespawnAnimation") is True:
                 gameplay["playedOriginalGameObjectDespawnAnimation"] = FIELD_CHECKS["playedOriginalGameObjectDespawnAnimation"]
             for kind, checks in (("behavior", gameplay), ("fields", FIELD_CHECKS), ("frames", frames)):

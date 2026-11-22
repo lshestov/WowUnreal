@@ -4851,6 +4851,26 @@
       "automation": "WowUnreal.Gameplay.TransportMovementWireLayout"
     },
     {
+      "name": "MSG_MOVE_UPDATE_CAN_FLY",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "The realm sends observers the packed mover GUID and regular MovementInfo after processing the permission acknowledgement. The client applies the snapshot to the remote unit. The grant sets CAN_FLY without FLYING. The airborne revoke clears permission and flight and preserves the reported fall. There is no observer acknowledgement or trailing order counter. Transport and alternate movers have separate paths.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:280",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:1549",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:12445",
+      "automation": "WowUnreal.Network.ObserverFlightMovement"
+    },
+    {
+      "name": "CMSG_MOVE_SET_FLY",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "AzerothCore broadcasts takeoff under the client-labelled opcode. Its packed mover GUID and MovementInfo include flags, time, XYZO, signed flying pitch and fall time. The observer stores the tracked remote unit's snapshot. The original client sends this opcode on takeoff. Handling the paired server's reverse direction is a compatibility behavior. Transport and alternate movers are outside this route.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:280",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:411",
+      "original": "src/wowdecomp/WoW/Source/Object/Movement.cpp:5075",
+      "automation": "WowUnreal.Network.ObserverFlightMovement"
+    },
+    {
       "name": "MSG_MOVE_SET_PITCH",
       "direction": "tx",
       "status": "partial",

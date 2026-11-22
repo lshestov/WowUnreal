@@ -184,3 +184,16 @@ primary client requested the score. During the active match it sent one empty
 The route then returned the primary character to its outdoor map.
 [Score request and reply](../../../logs/wowunreal-packet-audit/phase4/p4-arena-score7/initial/timeline.tsv)
 · [Native checks](../../../logs/wowunreal-packet-audit/phase4/p4-arena-score7/initial/result.json)
+
+## Final movement packet checks
+
+Windows build `9B16C8039E87` reproduces the two-client S key, walk/run,
+heading and flight mouse-look tests. Each pitch change on a stationary flying
+character reached the observer. The subsequent forward and stop packets
+retained the same signed value. The native swim route measured −3.01 yd/s
+with X and +2.87 yd/s with Space, observed the shared stop for both keys
+and returned to shore. The full Editor selection passed all 157 tests,
+including seven with warnings. [Ground](../../../logs/wowunreal-packet-audit/phase4/p4-ground-release9/initial/result.json) ·
+[Flight](../../../logs/wowunreal-packet-audit/phase4/p4-flightlook-release9/initial/result.json) ·
+[Swimming](../../../logs/wowunreal-packet-audit/phase4/p4-swimkeys-release9/initial/result.json) ·
+[Editor](../../../logs/wowunreal-packet-audit/phase4/editor-phase4release9-result.json)

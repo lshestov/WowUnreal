@@ -271,13 +271,45 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
     const bool bSplineRoot = Opcode == SMSG_SPLINE_MOVE_ROOT || Opcode == SMSG_SPLINE_MOVE_UNROOT;
     const bool bGravity = Opcode == SMSG_SPLINE_MOVE_GRAVITY_ENABLE || Opcode == SMSG_SPLINE_MOVE_GRAVITY_DISABLE;
     const bool bSplineFlight = Opcode == SMSG_SPLINE_MOVE_SET_FLYING || Opcode == SMSG_SPLINE_MOVE_UNSET_FLYING;
-    if (!ObserverOrder && !SplineOrder && !bRootOrder && !bLocalHeightOrder && !bObserverHeight && !bSwimMode && !bWalkMode && !bSplineRoot && !bGravity && !bSplineFlight) return false;
+    const bool bObserverFlight = Opcode == MSG_MOVE_UPDATE_CAN_FLY || Opcode == CMSG_MOVE_SET_FLY;
+    if (!ObserverOrder && !SplineOrder && !bRootOrder && !bLocalHeightOrder && !bObserverHeight && !bSwimMode && !bWalkMode && !bSplineRoot && !bGravity && !bSplineFlight && !bObserverFlight) return false;
 
     FPacketReader Reader(Data);
     uint64 Guid;
     if (!ReadMovementGuid(Reader, Guid)) return true;
     FWowEntity* Entity = EntityManager.Find(Guid);
     if (!Entity || !Entity->IsUnit()) return true;
+
+    if (bObserverFlight)
+    {
+        // The paired realm forwards the original takeoff opcode to observers.
+        // Both observer forms exclude the originating session and never require an ACK.
+        if (Guid == EntityManager.LocalPlayerGuid || Guid == GetActiveMover()) return true;
+        using namespace WowMovementFlags;
+        const FWowMovementInfo& Previous = Entity->Movement;
+        FWowMovementInfo Movement = Previous;
+        uint32 Time = 0;
+        if (!ParseMovementPayload(Reader, Movement, Time)) return true;
+        if (Opcode == MSG_MOVE_UPDATE_CAN_FLY && !(Movement.MoveFlags & CAN_FLY) && ((Previous.MoveFlags | Movement.MoveFlags) & FLYING))
+        {
+            // Stock OnUpdateCanFly stops flight on revocation. Keep the server's authoritative fall status.
+            Movement.MoveFlags &= ~(FLYING | ASCENDING | DESCENDING | PITCH_UP | PITCH_DOWN);
+            Movement.Pitch = 0.0f;
+        }
+        constexpr uint32 SplineEnabled = 0x08000000;
+        if ((Movement.MoveFlags & SplineEnabled) && Previous.bHasActiveSpline)
+        {
+            Movement.bHasActiveSpline = true;
+            Movement.SplineWaypoints = Previous.SplineWaypoints;
+            Movement.CreateSpline = Previous.CreateSpline;
+        }
+        if (WowPacketAudit::Enabled())
+            UE_LOG(LogWowMovement, Log, TEXT("observer-flight opcode=0x%04X guid=%016llX before=%08X flags=%08X pitch=%.5f z=%.3f"),
+                Opcode, Guid, Previous.MoveFlags, Movement.MoveFlags, Movement.Pitch, Movement.Position.Z);
+        Entity->Movement = MoveTemp(Movement);
+        EntityManager.OnEntityUpdated.Broadcast(*Entity);
+        return true;
+    }
 
     if (bSplineFlight)
     {

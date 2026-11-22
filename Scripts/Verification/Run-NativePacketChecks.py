@@ -55,6 +55,9 @@ FLIGHT_MOUSE_PITCH = re.compile(
 MOTION_EDGE = re.compile(
     r'LogWowPacketAuditMovement: motion-edge direction=(tx|rx) opcode=(0x[0-9A-F]{4}) guid=(\d+) '
     r'flags=(0x[0-9A-F]{8}) facing=(-?\d+\.\d+)\s*$')
+OBSERVER_FLIGHT = re.compile(
+    r'LogWowMovement: observer-flight opcode=(0x[0-9A-F]{4}) guid=([0-9A-F]{16}) '
+    r'before=([0-9A-F]{8}) flags=([0-9A-F]{8}) pitch=(-?\d+\.\d+) z=(-?\d+\.\d+)\s*$')
 GAMEOBJECT_DESPAWN = re.compile(r'LogWowGameObjectVisuals: gameobject-despawn entry=(\d+) animation=(\d+) duration-ms=(\d+)\s*$')
 KNOCKBACK = re.compile(r'LogWowMovement: knockback mover=([0-9A-F]{16}) counter=(\d+) cos=(-?\d+\.\d+) sin=(-?\d+\.\d+) '
                        r'xy=(-?\d+\.\d+) z=(-?\d+\.\d+) flags=([0-9A-F]{8})\s*$')
@@ -465,6 +468,29 @@ def check_relayed_movement_edges(log_file, own_guid, cases):
     return samples, checks
 
 
+def check_observer_flight(log_file, primary_guid):
+    records = []
+    phase = ''
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if marker := PHASES.search(line):
+                phase = marker[2]
+            if (event := OBSERVER_FLIGHT.search(line)) and int(event[2], 16) == primary_guid:
+                records.append(dict(phase=phase, opcode=event[1], before=event[3], after=event[4],
+                                    pitchRadians=float(event[5]), zYards=float(event[6])))
+    grant = [i for i,r in enumerate(records) if r['phase'] == 'mount-grant' and r['opcode'] == '0x03AD'
+             and int(r['after'], 16) & 0x03000000 == 0x01000000]
+    takeoff = [i for i,r in enumerate(records) if r['phase'] == 'mount-takeoff' and r['opcode'] == '0x0346'
+               and int(r['before'], 16) & 0x03000000 == 0x01000000
+               and int(r['after'], 16) & 0x03000000 == 0x03000000]
+    revoke = [i for i,r in enumerate(records) if r['phase'] == 'revoke' and r['opcode'] == '0x03AD'
+              and int(r['before'], 16) & 0x03000000 and int(r['after'], 16) & 0x03001000 == 0x00001000
+              and r['pitchRadians'] == 0.0]
+    return records, dict(observerAppliedFlightPermission=bool(grant),
+                         observerAppliedTakeoffRelay=bool(takeoff),
+                         observerAppliedAirborneRevoke=bool(grant and takeoff and revoke and grant[0] < takeoff[0] < revoke[-1]))
+
+
 def check_flight_mouse_look(log_file, own_guid):
     samples = []
     phase = None
@@ -847,6 +873,10 @@ def main():
             fields, field_checks = check_relayed_movement_edges(log_file, fixture['guid'], edge_cases)
             checks.update(field_checks)
             peer.write_json(run / 'movement-edge-fields.json', fields)
+        if scenario.get('qaVerifyObserverFlight'):
+            fields, field_checks = check_observer_flight(log_file, fixture['guid'])
+            checks.update(field_checks)
+            peer.write_json(run / 'observer-flight-state.json', fields)
         if scenario.get('qaVerifyKnockback'):
             fields, field_checks = check_knockback(log_file, fixture['guid'])
             checks.update(field_checks)

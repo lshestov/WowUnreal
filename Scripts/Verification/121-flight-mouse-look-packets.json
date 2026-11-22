@@ -2,7 +2,7 @@
   "description": "Set flight pitch with the mouse while hovering, then release the mouse and fly forward in each direction while a second client observes the same pitch and altitude.",
   "qaClass":8, "qaLevel":80, "qaGm":true, "qaPeer":true,
   "qaPosition":{"map":530,"x":-1838.16,"y":5301.79,"z":-12.428,"facing":5.9517},
-  "width":1280, "height":900, "qaVerifyFlightMouseLook":true,
+  "width":1280, "height":900, "qaVerifyFlightMouseLook":true, "qaVerifyObserverFlight":true,
   "qaRelayedMovementEdges":[
     {"name":"relayedAscendingFlag","phase":"rise","opcode":"0x0359","mask":"02C00000","value":"02400000"},
     {"name":"relayedAscentRelease","phase":"rise","opcode":"0x035A","mask":"02C00000","value":"02000000"},
@@ -10,6 +10,9 @@
     {"name":"relayedDescentRelease","phase":"lower","opcode":"0x035A","mask":"02C00000","value":"02000000"}
   ],
   "qaPacketFrames":[
+    {"name":"observerGrantFrame","phase":"mount-grant","direction":"rx","opcode":"03AD"},
+    {"name":"observerTakeoffFrame","phase":"mount-takeoff","direction":"rx","opcode":"0346"},
+    {"name":"observerRevokeFrame","phase":"revoke","direction":"rx","opcode":"03AD"},
     {"name":"verticalAscentStarts","phase":"rise","direction":"tx","opcode":"0359"},
     {"name":"observerReceivesAscent","phase":"rise","direction":"rx","opcode":"0359"},
     {"name":"verticalAscentStops","phase":"rise","direction":"tx","opcode":"035A"},
@@ -29,8 +32,10 @@
     {"op":"wait_floor","timeout":60},
     {"op":"peer_start","timeout":90},
     {"op":"peer_wait_for_primary","timeout":15},
-    {"op":"lua","code":"SendChatMessage('.aura 32235','SAY')"},
+    {"op":"lua","code":"print('QA_MOVE mount-grant'); SendChatMessage('.aura 32235','SAY')"},
     {"op":"lua_wait","condition":"IsMounted()","timeout":12},
+    {"op":"wait","seconds":0.45},
+    {"op":"lua","code":"print('QA_MOVE mount-takeoff')"},
     {"op":"input_key","name":"SpaceBar","event":"press"},
     {"op":"wait","seconds":0.5},
     {"op":"input_key","name":"SpaceBar","event":"release"},
@@ -70,7 +75,7 @@
     {"op":"wait","seconds":0.45},
     {"op":"input_key","name":"X","event":"release"},
     {"op":"wait","seconds":0.65},
-    {"op":"lua","code":"print('QA_MOVE end'); CancelUnitBuff('player',(GetSpellInfo(32235)))"},
+    {"op":"lua","code":"print('QA_MOVE revoke'); CancelUnitBuff('player',(GetSpellInfo(32235)))"},
     {"op":"lua_wait","condition":"not IsMounted() and not IsFlying()","timeout":10},
     {"op":"wait_floor","timeout":25},
     {"op":"peer_cleanup","timeout":90}

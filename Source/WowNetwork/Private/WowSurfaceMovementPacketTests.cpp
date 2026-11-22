@@ -1,4 +1,5 @@
 #include "WowConnectionManager.h"
+#include "WowOpcodes.h"
 #include "WowPacketHandler.h"
 #include "Misc/AutomationTest.h"
 
@@ -144,6 +145,71 @@ bool FWowSurfaceMovementPacketTest::RunTest(const FString&)
         Remote.Movement.Position.Z = 0.0;
     }
     TestEqual(TEXT("Observer and spline forms never echo a local ACK"), Sent, 7);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowObserverFlightMovementTest, "WowUnreal.Network.ObserverFlightMovement",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowObserverFlightMovementTest::RunTest(const FString&)
+{
+    using namespace WowMovementFlags;
+    constexpr uint64 LocalGuid = 0x8801;
+    constexpr uint64 RemoteGuid = 0x8802;
+    constexpr uint32 ForwardMovement = 0x00000001;
+    constexpr uint32 SplineEnabled = 0x08000000;
+    constexpr uint32 Types = WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER;
+    FWowPacketHandler Handler;
+    Handler.EntityManager.LocalPlayerGuid = LocalGuid;
+    const auto& Local = Handler.EntityManager.PromoteToTyped(LocalGuid, Types);
+    auto& Remote = Handler.EntityManager.PromoteToTyped(RemoteGuid, Types);
+    Remote.Movement.RunSpeed = 7.5f;
+    Remote.Movement.bHasActiveSpline = true;
+    Remote.Movement.SplineWaypoints = {FVector(1.0, 2.0, 3.0), FVector(3.0, 4.0, 5.0)};
+    int32 RemoteUpdates = 0;
+    int32 Replies = 0;
+    Handler.EntityManager.OnEntityUpdated.AddLambda([&](const FWowEntity& Entity)
+    {
+        if (Entity.Guid == RemoteGuid) ++RemoteUpdates;
+    });
+    Handler.OnSendPacket.BindLambda([&](uint32, const TArray<uint8>&) { ++Replies; });
+
+    FWowMovementInfo Pose;
+    Pose.Position = FVector(4.0, 5.0, 6.0);
+    Pose.Orientation = -.4f;
+    Pose.MoveFlags = CAN_FLY | SplineEnabled;
+    Handler.HandlePacket(WowOpcode::MSG_MOVE_UPDATE_CAN_FLY, UWowConnectionManager::BuildMovementPacket(RemoteGuid, Pose, 1));
+    TestTrue(TEXT("A stock grant changes permission, keeps the active route and does not take off"),
+        Remote.Movement.MoveFlags == Pose.MoveFlags && Remote.Movement.Position == Pose.Position
+        && Remote.Movement.bHasActiveSpline && Remote.Movement.SplineWaypoints.Num() == 2 && Remote.Movement.RunSpeed == 7.5f);
+
+    Pose.MoveFlags = CAN_FLY | FLYING | ForwardMovement;
+    Pose.MoveFlags2 = WowMovementFlag2::AlwaysAllowPitching;
+    Pose.Position.Z = 16.0;
+    Pose.Pitch = .45f;
+    Handler.HandlePacket(WowOpcode::CMSG_MOVE_SET_FLY, UWowConnectionManager::BuildMovementPacket(RemoteGuid, Pose, 2));
+    TestTrue(TEXT("AzerothCore forwards its 0346 takeoff to observers with position, orientation, second flags and pitch"),
+        Remote.Movement.MoveFlags == Pose.MoveFlags && Remote.Movement.MoveFlags2 == Pose.MoveFlags2
+        && Remote.Movement.Position == Pose.Position && Remote.Movement.Orientation == Pose.Orientation
+        && Remote.Movement.Pitch == Pose.Pitch && !Remote.Movement.bHasActiveSpline);
+
+    Pose.MoveFlags = FALLING | ForwardMovement;
+    Pose.FallTime = 42;
+    Pose.JumpXYSpeed = 6.0f;
+    const auto Revoke = UWowConnectionManager::BuildMovementPacket(RemoteGuid, Pose, 3);
+    Handler.HandlePacket(WowOpcode::MSG_MOVE_UPDATE_CAN_FLY, Revoke);
+    TestTrue(TEXT("A stock revoke clears permission and pitch and preserves the realm's fall data"),
+        Remote.Movement.MoveFlags == Pose.MoveFlags && Remote.Movement.Pitch == 0.0f
+        && Remote.Movement.FallTime == 42 && Remote.Movement.JumpXYSpeed == 6.0f && RemoteUpdates == 3);
+
+    auto Truncated = Revoke;
+    Truncated.Pop();
+    Handler.HandlePacket(WowOpcode::MSG_MOVE_UPDATE_CAN_FLY, Truncated);
+    Handler.HandlePacket(WowOpcode::CMSG_MOVE_SET_FLY, UWowConnectionManager::BuildMovementPacket(LocalGuid, Pose, 4));
+    Handler.ActiveMoverOverride = RemoteGuid;
+    Handler.HandlePacket(WowOpcode::MSG_MOVE_UPDATE_CAN_FLY, Revoke);
+    TestTrue(TEXT("Incomplete forms and this session's movers are ignored without an observer ACK"),
+        RemoteUpdates == 3 && Local.Movement.MoveFlags == 0 && Replies == 0);
     return true;
 }
 

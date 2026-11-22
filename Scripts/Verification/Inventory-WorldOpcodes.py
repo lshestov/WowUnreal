@@ -463,12 +463,17 @@ def review_movement_event_send(inventory, source, expression, offset, transition
     if not start < offset < end:
         return False
     if expression == "Event.Opcode":
-        loop = re.compile(r"\bEvent\s*:\s*WowLocalMovement::BuildEvents\s*\([^()]*\bOpcode\s*\)\s*\)\s*\{")
-        if not transitions or not loop.search(source.code, start, offset):
+        loop = re.compile(r"\bEvent\s*:\s*WowLocalMovement::BuildEvents\s*\(").search(source.code, start, offset)
+        loop_args = arguments(source.code, loop.end()) if loop else []
+        if not transitions or len(loop_args) < 3 or loop_args[2][0] != "Opcode":
             return False
         first, last = body(transitions, r"\bBuildEvents\s*\([^)]*\)")
         scan_opcode_assignments(inventory, transitions, first, last, "movement_event_assignment",
                                 "WowLocalMovement::BuildEvents -> SendMovementInfo")
+        direct = re.compile(rf"\bEvents\.Add\s*\(\s*\{{\s*({OPCODE})\s*,")
+        for match in direct.finditer(transitions.code, first, last):
+            inventory.out(transitions, match.start(1), match[1], "movement_event_literal",
+                          "WowLocalMovement::BuildEvents -> SendMovementInfo")
     scan_opcode_assignments(inventory, source, start, offset, "opcode_assignment", "SendMovementInfo")
     return True
 
