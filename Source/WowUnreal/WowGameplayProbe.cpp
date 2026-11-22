@@ -141,6 +141,11 @@ struct FWowGameplayProbe
     TOptional<FVector> SavedProbePawnPosition;
     TOptional<FVector> SavedProbeServerPosition;
     FRotator SavedOfflinePlayerRotation=FRotator::ZeroRotator;
+    FVector OfflineSplineStart=FVector::ZeroVector;
+    FVector OfflineSplineStop=FVector::ZeroVector;
+    double OfflineSplinePitch=0, OfflineSplineZoom=0, OfflineSplineOrbit=0;
+    uint32 OfflineSplineId=0;
+    TOptional<FVector> LiveLocalMovementSample;
     TSet<int32> SwingVariations;
     TArray<TSharedPtr<FJsonValue>> SwingSamples;
     int32 SwingCount=0;
@@ -1262,6 +1267,139 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("queuedCounter"),Handler.LocalQueuedMeleeCounter);
             Inspections->SetObjectField(FString::Printf(TEXT("heroicPacket:%s:%d"),*Phase,Counter),Row);
             Done=true;
+        }
+        else if(Op==TEXT("offline_local_spline"))
+        {
+            auto* Player=Cast<AWowPlayerCharacter>(C.GetPawn());
+            const auto* Entity=Handler.EntityManager.GetLocalPlayer();
+            if(!Player || !Entity || !Player->CameraBoom)
+            {
+                Failure=TEXT("Local spline replay requires a loaded offline player pawn and camera");
+                Finish(C,false); return;
+            }
+            const FString Phase=Step->GetStringField(TEXT("phase"));
+            const FVector Feet=Player->GetActorLocation()-FVector(0,0,Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+            const auto SendPacket=[&](const FVector& Position, bool bStop)
+            {
+                TArray<uint8> Bytes;
+                const auto Write=[&](auto Value){Bytes.Append(reinterpret_cast<const uint8*>(&Value),sizeof(Value));};
+                const auto WritePoint=[&](const FVector& Point){Write(float(Point.X)); Write(float(Point.Y)); Write(float(Point.Z));};
+                uint8 Mask=0;
+                for(int32 Byte=0;Byte<8;++Byte) if(uint8(Entity->Guid>>(Byte*8))) Mask|=1u<<Byte;
+                Bytes.Add(Mask);
+                for(int32 Byte=0;Byte<8;++Byte) if(Mask&(1u<<Byte)) Bytes.Add(uint8(Entity->Guid>>(Byte*8)));
+                Bytes.Add(0);
+                WritePoint(Position);
+                Write(++OfflineSplineId);
+                Bytes.Add(bStop ? 1 : 0);
+                if(!bStop)
+                {
+                    Write(uint32(0)); // Linear ground path, compressed intermediate point.
+                    Write(uint32(5000));
+                    Write(uint32(2));
+                    WritePoint(Position+FVector(10,10,0));
+                    // midpoint minus elbow (5,5,0)-(10,0,0) in quarter yards.
+                    Write((uint32(-20)&0x7ff)|(20u<<11));
+                }
+                Handler.HandlePacket(WowOpcode::SMSG_MONSTER_MOVE,Bytes);
+            };
+            if(Phase==TEXT("start"))
+            {
+                OfflineSplineStart=FWowCoordinate::UEToWow(Feet);
+                // The disconnected viewer owns a grounded pawn but has no login spawn packet.
+                C.bHasServerPosition=true;
+                C.LastServerPosition=Feet;
+                OfflineSplinePitch=C.GetControlRotation().Pitch;
+                OfflineSplineZoom=Player->CameraBoom->TargetArmLength;
+                OfflineSplineOrbit=FMath::FindDeltaAngleDegrees(Player->GetActorRotation().Yaw,C.GetControlRotation().Yaw);
+                SendPacket(OfflineSplineStart,false);
+                Done=Entity->Movement.bHasActiveSpline && Entity->Movement.SplineWaypoints.Num()==2;
+            }
+            else if(Phase==TEXT("stop"))
+            {
+                // The stop packet carries its own feet coordinate, just ahead of the most recent sample.
+                OfflineSplineStop=Entity->Movement.Position+FVector(0,0.4,0);
+                SendPacket(OfflineSplineStop,true);
+                Done=!Entity->Movement.bHasActiveSpline;
+            }
+            else
+            {
+                const auto& Move=Entity->Movement;
+                const FVector Offset=Move.Position-OfflineSplineStart;
+                const bool bStraight=Phase==TEXT("straight"), bTurn=Phase==TEXT("turn");
+                const bool bComplete=Phase==TEXT("complete"), bStopped=Phase==TEXT("stopped");
+                const bool bMoving=bStraight || bTurn;
+                if(!bMoving && !bComplete && !bStopped)
+                {
+                    Failure=TEXT("Unknown local spline replay phase");
+                    Finish(C,false); return;
+                }
+                const bool bReady=(bStraight && Move.bHasActiveSpline && Offset.X>=3 && Offset.X<9.5) ||
+                    (bTurn && Move.bHasActiveSpline && Offset.Y>=2) || (!bMoving && !Move.bHasActiveSpline);
+                if(bReady)
+                {
+                    const double FeetError=FVector::Dist(Feet,FWowCoordinate::WowToUE(Move.Position));
+                    const double ExpectedYaw=bStraight ? 0.0 : -90.0;
+                    const double YawError=FMath::Abs(FMath::FindDeltaAngleDegrees(Player->GetActorRotation().Yaw,ExpectedYaw));
+                    const double PitchError=FMath::Abs(FMath::FindDeltaAngleDegrees(C.GetControlRotation().Pitch,OfflineSplinePitch));
+                    const double ZoomError=FMath::Abs(Player->CameraBoom->TargetArmLength-OfflineSplineZoom);
+                    const double Orbit=FMath::FindDeltaAngleDegrees(Player->GetActorRotation().Yaw,C.GetControlRotation().Yaw);
+                    const double OrbitError=FMath::Abs(FMath::FindDeltaAngleDegrees(Orbit,OfflineSplineOrbit));
+                    const double SentError=FVector::Dist(C.LastSentPosition,Player->GetActorLocation());
+                    const auto Row=MakeShared<FJsonObject>();
+                    Row->SetNumberField(TEXT("xYards"),Offset.X);
+                    Row->SetNumberField(TEXT("yYards"),Offset.Y);
+                    Row->SetNumberField(TEXT("feetErrorCm"),FeetError);
+                    Row->SetNumberField(TEXT("yawErrorDeg"),YawError);
+                    Row->SetNumberField(TEXT("pitchErrorDeg"),PitchError);
+                    Row->SetNumberField(TEXT("zoomErrorCm"),ZoomError);
+                    Row->SetNumberField(TEXT("orbitErrorDeg"),OrbitError);
+                    Row->SetNumberField(TEXT("sentBaselineErrorCm"),SentError);
+                    Inspections->SetObjectField(FString::Printf(TEXT("localSpline:%d:%s"),Index,*Phase),Row);
+                    const bool bExpectedPoint=bMoving ? (bStraight ? FMath::Abs(Offset.Y)<.05 : FMath::Abs(Offset.X-10)<.05) :
+                        Move.Position.Equals(bComplete ? OfflineSplineStart+FVector(10,10,0) : OfflineSplineStop,.02);
+                    if(!bExpectedPoint || FeetError>5 || YawError>1 || PitchError>1 || ZoomError>1 || OrbitError>1 || (!bMoving && SentError>5))
+                    {
+                        Failure=FString::Printf(TEXT("Local spline %s: path=%d feet=%.2f yaw=%.2f pitch=%.2f zoom=%.2f orbit=%.2f sent=%.2f"),
+                            *Phase,bExpectedPoint,FeetError,YawError,PitchError,ZoomError,OrbitError,SentError);
+                        Finish(C,false); return;
+                    }
+                    Done=true;
+                }
+            }
+        }
+        else if(Op==TEXT("observe_local_movement"))
+        {
+            const auto* Player=Cast<AWowPlayerCharacter>(C.GetPawn());
+            const auto* Entity=Handler.EntityManager.GetLocalPlayer();
+            if(!Player || !Entity || Connection->GetState()!=EWowSessionState::WorldInGame ||
+                !Connection->GetCharacterName().StartsWith(TEXT("Uiq")))
+            {
+                Failure=TEXT("Live movement observation requires an in-world disposable QA character");
+                Finish(C,false); return;
+            }
+            const bool bAutomatic=Step->GetBoolField(TEXT("automatic"));
+            const FVector Center=Player->GetActorLocation();
+            const FVector Feet=Center-FVector(0,0,Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+            if(!bInvoked && !LiveLocalMovementSample.IsSet()) LiveLocalMovementSample=Feet;
+            bInvoked=true;
+            const double Distance=FVector::Dist2D(Feet,LiveLocalMovementSample.GetValue());
+            const double FeetError=FVector::Dist(Feet,FWowCoordinate::WowToUE(Entity->Movement.Position));
+            const double SentError=FVector::Dist(C.LastSentPosition,Center);
+            if(Player->IsServerSplineMovement()==bAutomatic && Distance>=Step->GetNumberField(TEXT("minimumCm")) &&
+                FeetError<=(bAutomatic?5:65) && (bAutomatic || SentError<=65))
+            {
+                const auto Row=MakeShared<FJsonObject>();
+                Row->SetNumberField(TEXT("distanceCm"),Distance);
+                Row->SetNumberField(TEXT("feetErrorCm"),FeetError);
+                Row->SetNumberField(TEXT("lastManualPacketPositionErrorCm"),SentError);
+                Row->SetNumberField(TEXT("yaw"),Player->GetActorRotation().Yaw);
+                Row->SetNumberField(TEXT("serverSplineId"),Entity->Movement.SplineId);
+                Row->SetBoolField(TEXT("automatic"),bAutomatic);
+                Inspections->SetObjectField(FString::Printf(TEXT("liveMovement:%d"),Index),Row);
+                LiveLocalMovementSample=Feet;
+                Done=true;
+            }
         }
         else if(Op==TEXT("offline_npc_facing"))
         {

@@ -153,7 +153,7 @@ void AWowPlayerCharacter::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 
 	// Auto-run: inject forward movement each tick
-	if (bIsAutoRunning)
+	if (bIsAutoRunning && !bServerSplineMovement)
 	{
 		const FRotator ControlRot = GetControlRotation();
 		const FVector Forward = FRotationMatrix(FRotator(0, ControlRot.Yaw, 0)).GetUnitAxis(EAxis::X);
@@ -231,7 +231,7 @@ void AWowPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 
 void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
 {
-    if (bAwaitingSpiritRelease) return;
+    if (bAwaitingSpiritRelease || bServerSplineMovement) return;
 	const FVector2D Input = Value.Get<FVector2D>();
 	bIsBackpedaling = Input.Y < 0.f;
 	const bool bSwimStrafe = GetCharacterMovement()->IsSwimming() && Input.X != 0.0;
@@ -318,7 +318,7 @@ void AWowPlayerCharacter::OnToggleWalk()
 
 void AWowPlayerCharacter::OnToggleAutoRun()
 {
-    if (bAwaitingSpiritRelease) return;
+    if (bAwaitingSpiritRelease || bServerSplineMovement) return;
 	bIsAutoRunning = !bIsAutoRunning;
 	if (bIsAutoRunning)
 	{
@@ -342,9 +342,35 @@ void AWowPlayerCharacter::SetAwaitingSpiritRelease(bool bAwaiting)
         Movement->StopMovementImmediately();
         Movement->DisableMovement();
     }
-    else if (Movement->MovementMode == MOVE_None)
+    else if (!bServerSplineMovement && Movement->MovementMode == MOVE_None)
     {
         Movement->SetMovementMode(MOVE_Walking);
+    }
+}
+
+void AWowPlayerCharacter::SetServerSplineMovement(bool bActive)
+{
+    if (bServerSplineMovement == bActive) return;
+    bServerSplineMovement = bActive;
+    auto* Movement = GetCharacterMovement();
+    ConsumeMovementInputVector();
+    Movement->StopMovementImmediately();
+    if (bActive)
+    {
+        MovementModeBeforeSpline = Movement->IsSwimming() ? MOVE_Falling : Movement->MovementMode.GetValue();
+        CustomModeBeforeSpline = Movement->CustomMovementMode;
+        bIsAutoRunning = false;
+        bIsBackpedaling = false;
+        bIsFalling = false;
+        StopJumping();
+        SetBase(nullptr);
+        Movement->bOrientRotationToMovement = true;
+        RefreshGroundSpeed();
+        Movement->DisableMovement();
+    }
+    else if (!bAwaitingSpiritRelease && Movement->MovementMode == MOVE_None)
+    {
+        Movement->SetMovementMode(MovementModeBeforeSpline, CustomModeBeforeSpline);
     }
 }
 

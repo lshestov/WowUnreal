@@ -1,0 +1,32 @@
+{
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "networkTrace": true,
+  "steps": [
+    {"op":"wait_world","timeout":180},
+    {"op":"wait_floor","timeout":60},
+    {"op":"time","minutes":630},
+    {"op":"capture","name":"01-live-manual-idle"},
+    {"op":"lua","code":"QAName=UnitName('player'); assert(QAName:match('^Uiq')); QABot={}; QABotFrame=CreateFrame('Frame'); QABotFrame:RegisterEvent('CHAT_MSG_WHISPER'); QABotFrame:SetScript('OnEvent',function(_,_,msg,sender) if sender~=QAName then return end; local id,enabled=msg:match('^IDLEBOT\\t2|state|671523|(%d+)|%d+|([01])|'); if id then QABot[tonumber(id)]=tonumber(enabled) end end); function QABotRequest(id,operation) assert(UnitName('player')==QAName); SendChatMessage('IDLEBOT\\t2|request|671523|'..id..'|'..operation,'WHISPER',-1,QAName) end; QABotRequest(1,'status')"},
+    {"op":"lua_wait","condition":"QABot[1]==0","timeout":10},
+    {"op":"wait","seconds":0.4},
+    {"op":"lua","code":"QABotRequest(2,'start')"},
+    {"op":"lua_wait","condition":"QABot[2]==1","timeout":10},
+    {"op":"observe_local_movement","automatic":true,"minimumCm":250,"timeout":70},
+    {"op":"capture","name":"02-live-first-server-movement"},
+    {"op":"observe_local_movement","automatic":true,"minimumCm":250,"timeout":60},
+    {"op":"capture","name":"03-live-second-server-movement"},
+    {"op":"lua","code":"QABotRequest(3,'stop')"},
+    {"op":"lua_wait","condition":"QABot[3]==0","timeout":10},
+    {"op":"wait_unit_animation","unit":"player","id":0,"timeout":10},
+    {"op":"capture","name":"04-live-selfbot-stopped"},
+    {"op":"observe_local_movement","automatic":false,"minimumCm":0,"timeout":10},
+    {"op":"input_key","name":"A","event":"press"},
+    {"op":"observe_local_movement","automatic":false,"minimumCm":200,"timeout":10},
+    {"op":"capture","name":"05-live-manual-movement-resumed"},
+    {"op":"input_key","name":"A","event":"release"}
+  ]
+}

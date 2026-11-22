@@ -11,6 +11,7 @@
 #include "WowGameplayController.generated.h"
 
 class UWowConnectionManager;
+class AWowPlayerCharacter;
 class UWowUIManager;
 class UWowGameUI;
 class AWowWorldManager;
@@ -22,6 +23,7 @@ class FWowAssetCache;
 class SWowCombatLog;
 class SWowChatWindow;
 struct FWowEntity;
+struct FWowMovementInfo;
 struct FWowGameObjectEntity;
 struct FWowSpellLaunch;
 struct FWowPetActionBarState;
@@ -100,6 +102,7 @@ private:
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
     friend class FIdleWowNpcFacingTest;
+    friend class FIdleWowSelfBotMovementTest;
     friend class FIdleWowNpcFamilyScaleTest;
     friend class FQueuedMeleeFeedbackTest;
     TSharedPtr<struct FWowGameplayProbe> GameplayProbe;
@@ -234,6 +237,9 @@ private:
     void OnLoginVerifyWorld(uint32 MapId, float X, float Y, float Z, float Orientation);
     void OnRealmClockChanged();
     void OnEntityUpdated(const FWowEntity& Entity);
+    void OnLocalMonsterMove(const FWowMovementInfo& Movement);
+    void UpdateLocalSplineMovement(float DeltaTime);
+    void ApplyLocalSplinePose(AWowPlayerCharacter& LocalCharacter, const FWowMovementInfo& Movement);
 
     // Teleport handling
     void OnTeleportRequest(uint64 Guid, uint32 Flags, uint32 Time, FVector Position, float Orientation);

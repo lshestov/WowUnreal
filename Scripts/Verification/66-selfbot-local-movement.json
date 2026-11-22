@@ -1,0 +1,29 @@
+{
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"wait_floor","timeout":60},
+    {"op":"wait_unit_animation","unit":"player","id":0,"timeout":20},
+    {"op":"capture","name":"01-manual-idle"},
+    {"op":"offline_local_spline","phase":"start","timeout":3},
+    {"op":"offline_local_spline","phase":"straight","timeout":3},
+    {"op":"wait_unit_animation","unit":"player","id":5,"progress":0.1,"timeout":2},
+    {"op":"capture","name":"02-server-run"},
+    {"op":"offline_local_spline","phase":"turn","timeout":4},
+    {"op":"capture","name":"03-server-turn"},
+    {"op":"offline_local_spline","phase":"stop","timeout":2},
+    {"op":"offline_local_spline","phase":"stopped","timeout":2},
+    {"op":"wait_unit_animation","unit":"player","id":0,"timeout":2},
+    {"op":"capture","name":"04-server-stop"},
+    {"op":"offline_local_spline","phase":"start","timeout":3},
+    {"op":"offline_local_spline","phase":"straight","timeout":3},
+    {"op":"offline_local_spline","phase":"turn","timeout":4},
+    {"op":"offline_local_spline","phase":"complete","timeout":4},
+    {"op":"wait_unit_animation","unit":"player","id":0,"timeout":2},
+    {"op":"input_key","name":"A","event":"press"},
+    {"op":"wait_unit_animation","unit":"player","id":5,"progress":0.15,"timeout":3},
+    {"op":"capture","name":"05-manual-run-after-automatic-movement"},
+    {"op":"input_key","name":"A","event":"release"},
+    {"op":"wait_unit_animation","unit":"player","id":0,"timeout":4}
+  ]
+}

@@ -338,6 +338,8 @@ void AWowGameplayController::BindEntityEvents()
 	// Listen for teleport requests from server
 	ConnectionManager->PacketHandler.OnTeleportRequest.AddUObject(
 		this, &AWowGameplayController::OnTeleportRequest);
+	ConnectionManager->PacketHandler.OnLocalMonsterMove.AddUObject(
+		this, &AWowGameplayController::OnLocalMonsterMove);
 
 	// Listen for map transfers
 	ConnectionManager->PacketHandler.OnMapTransfer.AddUObject(
@@ -1138,6 +1140,7 @@ void AWowGameplayController::Tick(float DeltaTime)
         LocalCharacter->SetAwaitingSpiritRelease(bUnreleased);
     }
 	Super::Tick(DeltaTime);
+	UpdateLocalSplineMovement(DeltaTime);
 	TickGameplayProbe();
     FVector2D WorldPointer;
     if(GetWorldPointer(WorldPointer))
@@ -1210,7 +1213,11 @@ void AWowGameplayController::Tick(float DeltaTime)
 	RefreshDuelUi();
 	LastUiMilliseconds=FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64()-UiStarted);
 
-	if (!ConnectionManager || ConnectionManager->GetState()!=EWowSessionState::WorldInGame) return;
+	if (!ConnectionManager || ConnectionManager->GetState()!=EWowSessionState::WorldInGame)
+	{
+		if (bOfflineUiPreview) UpdatePlayerAnimations();
+		return;
+	}
 
 	RefreshUnitOverheads();
 
@@ -1293,7 +1300,11 @@ void AWowGameplayController::PrepareCharacterSelect()
     TArray<uint64> EquippedGuids;
     WorldHandEquipment.GetKeys(EquippedGuids);
     for (uint64 Guid : EquippedGuids) ClearWorldHandEquipment(Guid);
-    if(auto* PawnCharacter=Cast<AWowPlayerCharacter>(GetPawn())) if(PawnCharacter->AnimationController) PawnCharacter->AnimationController->StopSpellAnimation(true);
+    if (auto* PawnCharacter = Cast<AWowPlayerCharacter>(GetPawn()))
+    {
+        PawnCharacter->SetServerSplineMovement(false);
+        if (PawnCharacter->AnimationController) PawnCharacter->AnimationController->StopSpellAnimation(true);
+    }
     for(auto& Pair:SpawnedEntityActors) if(IsValid(Pair.Value)) Pair.Value->Destroy();
     RemoveUnitNameLayer();
     SpawnedEntityActors.Reset(); UnitOverheads.Reset(); NextOverheadUpdate = 0; DeadEntityGuids.Reset();
@@ -2288,7 +2299,7 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
 		if (!EntityPtr) continue;
 		FWowEntity& Entity = *EntityPtr;
 
-		// Skip local player
+		// Local routes drive the possessed character through UpdateLocalSplineMovement.
 		if (Entity.Guid == EntityManager.LocalPlayerGuid) continue;
 
 		// Skip dead entities — corpses don't move
@@ -2317,6 +2328,83 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
 	}
 }
 
+void AWowGameplayController::OnLocalMonsterMove(const FWowMovementInfo& Movement)
+{
+	auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn());
+	if (!LocalCharacter || LocalCharacter->IsAwaitingSpiritRelease() || !bHasServerPosition ||
+		bDeferSpawnTeleport || bHasDeferredSpawn || !LocalCharacter->GetActorEnableCollision()) return;
+
+	if (Movement.bHasActiveSpline) LocalCharacter->SetServerSplineMovement(true);
+	ApplyLocalSplinePose(*LocalCharacter, Movement);
+	if (!Movement.bHasActiveSpline) LocalCharacter->SetServerSplineMovement(false);
+}
+
+void AWowGameplayController::UpdateLocalSplineMovement(float DeltaTime)
+{
+	auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn());
+	if (!LocalCharacter) return;
+
+	const bool bInWorld = ConnectionManager &&
+		(ConnectionManager->GetState() == EWowSessionState::WorldInGame || bOfflineUiPreview);
+	auto* LocalPlayerEntity = bInWorld ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
+	if (LocalPlayerEntity && LocalCharacter->IsAwaitingSpiritRelease() && LocalPlayerEntity->Movement.bHasActiveSpline)
+	{
+		LocalPlayerEntity->Movement.bHasActiveSpline = false;
+		LocalPlayerEntity->Movement.SplineWaypoints.Reset();
+		LocalPlayerEntity->Movement.MoveFlags &= ~(0xFu | 0x08000000u); // Horizontal movement and spline enabled.
+	}
+	if (!LocalPlayerEntity || !bHasServerPosition ||
+		bDeferSpawnTeleport || bHasDeferredSpawn || !LocalCharacter->GetActorEnableCollision() ||
+		!LocalPlayerEntity->Movement.bHasActiveSpline)
+	{
+		LocalCharacter->SetServerSplineMovement(false);
+		return;
+	}
+
+	LocalCharacter->SetServerSplineMovement(true);
+	FWowMovementInfo& Movement = LocalPlayerEntity->Movement;
+	const auto& Entities = ConnectionManager->PacketHandler.EntityManager;
+	const auto* FacingTarget = Entities.Find(Movement.SplineFacingTarget);
+	Movement.AdvanceSpline(DeltaTime, FacingTarget ? &FacingTarget->Movement.Position : nullptr);
+	ApplyLocalSplinePose(*LocalCharacter, Movement);
+	if (!Movement.bHasActiveSpline) LocalCharacter->SetServerSplineMovement(false);
+}
+
+void AWowGameplayController::ApplyLocalSplinePose(AWowPlayerCharacter& LocalCharacter, const FWowMovementInfo& Movement)
+{
+	const FVector Feet = FWowCoordinate::WowToUE(Movement.Position);
+	const FVector Center = Feet + FVector(0, 0, LocalCharacter.GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	const double Yaw = -FMath::RadiansToDegrees(Movement.Orientation);
+	if (Center.ContainsNaN() || !FMath::IsFinite(Yaw)) return;
+
+	// Preserve the player's camera orbit around the pawn as the path turns.
+	FRotator CameraRotation = GetControlRotation();
+	CameraRotation.Yaw += FMath::FindDeltaAngleDegrees(LocalCharacter.GetActorRotation().Yaw, Yaw);
+	LocalCharacter.SetActorLocationAndRotation(Center, FRotator(0, Yaw, 0), false, nullptr, ETeleportType::TeleportPhysics);
+	SetControlRotation(CameraRotation);
+
+	LastServerPosition = Feet;
+	// Monster move carries a route rather than MovementInfo. Discard the previous
+	// client jump before the cached pose can be used in a forced-speed ACK.
+	FWowMovementInfo Report = Movement;
+	Report.MoveFlags &= ~(WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR);
+	Report.FallTime = 0;
+	Report.JumpZSpeed = Report.JumpSinAngle = Report.JumpXYSpeed = 0.0f;
+	Report.JumpCosAngle = 1.0f;
+	Report.SplineWaypoints.Reset();
+	ConnectionManager->PacketHandler.RememberLocalMovement(
+		ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid, Report);
+
+	if (!Movement.bHasActiveSpline)
+	{
+		// Resume manual packets from the server pose without replaying a pre-spline jump or position.
+		LastSentPosition = Center;
+		LastSentOrientation = Movement.Orientation;
+		LastSentMovementFlags = LocalCharacter.bIsWalking ? WowMovementFlags::WALK_MODE : 0;
+		LastMovementPacketTime = FPlatformTime::Seconds();
+	}
+}
+
 void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter, uint32 Time, FVector Position, float Orientation)
 {
 	if (!ConnectionManager) return;
@@ -2337,6 +2425,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 	APawn* LocalPawn = GetPawn();
 	if (LocalPawn)
 	{
+		if (auto* LocalCharacter = Cast<AWowPlayerCharacter>(LocalPawn)) LocalCharacter->SetServerSplineMovement(false);
 		FVector Center=UEPosition;
 		if(auto* PlayerPawn=Cast<ACharacter>(LocalPawn))
 		{
@@ -2367,6 +2456,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation)
 {
 	ActiveAreaTriggerId = 0;
+	if (auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn())) LocalCharacter->SetServerSplineMovement(false);
 	UE_LOG(LogWowGameplay, Log, TEXT("Map transfer to: map=%u pos=(%.1f,%.1f,%.1f) orient=%.2f"),
 		MapId, X, Y, Z, Orientation);
 
@@ -2995,7 +3085,24 @@ void AWowGameplayController::UpdatePlayerAnimations()
                 return;
             }
             AnimController->RestoreLivingPose();
-			AnimController->UpdateLocalPlayerState(PlayerChar, PlayerChar->bIsWalking, Self && (Self->GetField(UnitField::FLAGS) & 0x00080000));
+			const bool bInCombat = Self && (Self->GetField(UnitField::FLAGS) & 0x00080000);
+			if (Self && PlayerChar->IsServerSplineMovement())
+			{
+				FWowMovementInfo AnimationMovement = Self->Movement;
+				AnimationMovement.MoveFlags &= WowMovementFlags::SWIMMING;
+				const float Speed = AnimationMovement.GetSplineSpeed();
+				if (Speed > 0.1f)
+				{
+					AnimationMovement.MoveFlags |= WowMovementFlags::FORWARD;
+					if (Speed <= FMath::Max(0.1f, AnimationMovement.WalkSpeed) * 1.1f)
+						AnimationMovement.MoveFlags |= WowMovementFlags::WALK_MODE;
+				}
+				AnimController->UpdateAnimationState(AnimationMovement, bInCombat);
+			}
+			else
+			{
+				AnimController->UpdateLocalPlayerState(PlayerChar, PlayerChar->bIsWalking, bInCombat);
+			}
 		}
 	}
 }

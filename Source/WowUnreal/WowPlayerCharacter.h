@@ -87,6 +87,8 @@ public:
 
     void SetAwaitingSpiritRelease(bool bAwaiting);
     bool IsAwaitingSpiritRelease() const { return bAwaitingSpiritRelease; }
+    void SetServerSplineMovement(bool bActive);
+    bool IsServerSplineMovement() const { return bServerSplineMovement; }
     float GetOutdoorSwimPitch() const;
     bool HasOutdoorSwimAscendInput() const;
 
@@ -113,9 +115,13 @@ private:
     TOptional<float> ServerSwimCap;
     TOptional<float> ServerSwimBackCap;
     friend class FIdleWowRuntimeAnimations;
+    friend class FIdleWowSelfBotMovementTest;
     friend class FIdleWowOutdoorSwimmingTest;
     void RefreshGroundSpeed();
     bool bAwaitingSpiritRelease = false;
+    bool bServerSplineMovement = false;
+    EMovementMode MovementModeBeforeSpline = MOVE_Walking;
+    uint8 CustomModeBeforeSpline = 0;
     bool bIsBackpedaling = false;
     bool bSwimAscendHeld = false;
     void OnMove(const FInputActionValue& Value);

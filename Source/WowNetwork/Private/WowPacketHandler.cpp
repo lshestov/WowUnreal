@@ -1267,6 +1267,7 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
     const uint8 Type = R.ReadU8();
     FWowEntity* Entity = EntityManager.Find(Guid);
     if (!Entity || Type > 4) return;
+    if (!FMath::IsFinite(X) || !FMath::IsFinite(Y) || !FMath::IsFinite(Z)) return;
     // Parse into a copy so a truncated update cannot destroy a valid route.
     FWowMovementInfo Move = Entity->Movement;
     Move.Position = Move.SplineStartPosition = FVector(X, Y, Z);
@@ -1282,6 +1283,7 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
         {
             if (!R.CanRead(12)) return;
             const float FX = R.ReadFloat(), FY = R.ReadFloat(), FZ = R.ReadFloat();
+            if (!FMath::IsFinite(FX) || !FMath::IsFinite(FY) || !FMath::IsFinite(FZ)) return;
             Move.SplineFacingPoint = FVector(FX, FY, FZ);
         }
         else if (Type == 3)
@@ -1293,6 +1295,7 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
         {
             if (!R.CanRead(4)) return;
             Move.SplineFacingAngle = R.ReadFloat();
+            if (!FMath::IsFinite(Move.SplineFacingAngle)) return;
         }
         if (!R.CanRead(4)) return;
         Move.SplineFlags = R.ReadU32();
@@ -1305,8 +1308,8 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
         Move.SplineDuration = R.ReadU32();
         if (Move.SplineFlags & 0x00000800) // parabolic parameters after duration
         {
-            if (!R.CanRead(8)) return;
-            R.ReadFloat(); R.ReadU32();
+            if (!R.CanRead(8) || !FMath::IsFinite(R.ReadFloat())) return;
+            R.ReadU32();
         }
         if (!R.CanRead(4)) return;
         const uint32 Count = R.ReadU32();
@@ -1317,6 +1320,7 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
             for (uint32 I = 0; I < Count; ++I)
             {
                 const float PX = R.ReadFloat(), PY = R.ReadFloat(), PZ = R.ReadFloat();
+                if (!FMath::IsFinite(PX) || !FMath::IsFinite(PY) || !FMath::IsFinite(PZ)) return;
                 Move.SplineWaypoints.Add(FWowSplineWaypoint(FVector(PX, PY, PZ)));
             }
             if ((Move.SplineFlags & 0x00080000) && Move.SplineWaypoints.Last().Position.IsNearlyZero())
@@ -1326,6 +1330,7 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
         {
             if (!R.CanRead(12 + (Count - 1) * 4)) return;
             const float DX = R.ReadFloat(), DY = R.ReadFloat(), DZ = R.ReadFloat();
+            if (!FMath::IsFinite(DX) || !FMath::IsFinite(DY) || !FMath::IsFinite(DZ)) return;
             const FVector Destination(DX, DY, DZ);
             const FVector Midpoint = (Move.SplineStartPosition + Destination) * 0.5;
             for (uint32 I = 1; I < Count; ++I)
@@ -1346,10 +1351,12 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
         Move.bHasActiveSpline = !Move.SplineWaypoints.IsEmpty();
     }
     if (Type == 1) Move.MoveFlags &= ~(0xF | 0x08000000);
+    const bool bLocalMover = Guid != 0 && Guid == EntityManager.LocalPlayerGuid;
     Entity->Movement = Move;
     UE_LOG(LogWowPacket, Verbose, TEXT("MONSTER_MOVE guid=%llu type=%u flags=0x%X duration=%u points=%d speed=%.2f"),
         Guid, Type, Move.SplineFlags, Move.SplineDuration, Move.SplineWaypoints.Num(), Move.GetSplineSpeed());
     EntityManager.OnEntityUpdated.Broadcast(*Entity);
+    if (bLocalMover) OnLocalMonsterMove.Broadcast(Move);
 }
 // ── SMSG_INVENTORY_CHANGE_FAILURE ─────────────────────────────────────────
 // uint8 error code
