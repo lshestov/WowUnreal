@@ -589,6 +589,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         WowLuaApi::UpdateDeathState(LuaVM->GetState());
         WowLuaApi::UpdateLootState(LuaVM->GetState());
         WowLuaApi::UpdateGuildState(LuaVM->GetState());
+        WowLuaApi::UpdateSocialState(LuaVM->GetState());
         WowLuaApi::UpdateInspectState(LuaVM->GetState());
         WowLuaApi::UpdateTabardState(LuaVM->GetState());
         WowLuaApi::UpdatePvpState(LuaVM->GetState());

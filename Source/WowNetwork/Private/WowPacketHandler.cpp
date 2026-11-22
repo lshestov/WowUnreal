@@ -1485,69 +1485,6 @@ void FWowPacketHandler::HandleListInventory(FPacketReader& R)
 // ── Social / Guild / Friends System Handlers ────────────────────────────────
 // ── ──────────────────────────────────────────────────────────────────────────
 
-// ── SMSG_FRIEND_LIST ─────────────────────────────────────────────────────────
-// uint8 count, for each friend: uint64 guid, uint8 status, if online: uint32 areaId, uint8 level, uint8 class
-
-void FWowPacketHandler::HandleFriendList(FPacketReader& R)
-{
-    if (!R.CanRead(1)) return;
-
-    uint8 Count = R.ReadU8();
-    FriendsList.Empty(Count);
-
-    UE_LOG(LogWowPacket, Log, TEXT("FRIEND_LIST: %d friends"), Count);
-
-    for (int32 i = 0; i < Count; ++i)
-    {
-        if (!R.CanRead(9)) break; // minimum: guid + status
-
-        FWowFriendInfo Friend;
-        Friend.Guid = R.ReadU64();
-        Friend.Status = R.ReadU8();
-
-        // If friend is online, read additional data
-        if (Friend.Status > 0) // online, AFK, DND
-        {
-            if (R.CanRead(6)) // areaId + level + class
-            {
-                Friend.AreaId = R.ReadU32();
-                Friend.Level = R.ReadU8();
-                Friend.Class = R.ReadU8();
-            }
-        }
-
-        FriendsList.Add(Friend);
-
-        UE_LOG(LogWowPacket, Verbose, TEXT("  Friend GUID=%llu status=%d level=%d"),
-               Friend.Guid, Friend.Status, Friend.Level);
-    }
-
-    OnFriendListUpdated.Broadcast();
-}
-
-// ── SMSG_FRIEND_STATUS ──────────────────────────────────────────────────────
-// uint8 resultType, uint64 guid, FString name (null-terminated)
-
-void FWowPacketHandler::HandleFriendStatus(FPacketReader& R)
-{
-    if (!R.CanRead(9)) return; // result type + guid
-
-    uint8 ResultType = R.ReadU8();
-    uint64 Guid = R.ReadU64();
-    FString Name = R.ReadCString();
-
-    const TCHAR* StatusMsg = TEXT("Unknown");
-    switch (ResultType)
-    {
-    case 0: StatusMsg = TEXT("offline"); break;
-    case 1: StatusMsg = TEXT("online"); break;
-    case 2: StatusMsg = TEXT("AFK"); break;
-    case 3: StatusMsg = TEXT("DND"); break;
-    }
-
-    UE_LOG(LogWowPacket, Log, TEXT("FRIEND_STATUS: %s is now %s"), *Name, StatusMsg);
-}
-
 // ── SMSG_GUILD_ROSTER ───────────────────────────────────────────────────────
 // uint32 memberCount, FString motd, FString guildInfo, uint32 rankCount,
 // for each rank: uint32 rights + uint32 goldLimit
@@ -2208,6 +2145,7 @@ void FWowPacketHandler::HandleNameQueryResponse(FPacketReader& R)
         UE_LOG(LogWowPacket, Log, TEXT("NAME_QUERY_RESPONSE: GUID=%llu, Name=%s, Realm=%s"),
             Guid, *Name, *RealmName);
 
+        UpdateContactName(Guid, Name);
         OnPlayerNameReceived.Broadcast(Guid, Name);
     }
     else

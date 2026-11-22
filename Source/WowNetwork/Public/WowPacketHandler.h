@@ -366,6 +366,12 @@ public:
     /** ── Social System ──────────────────────────────────────────────────── */
     /** Friends list */
     TArray<FWowFriendInfo> FriendsList;
+    TArray<FWowFriendInfo> IgnoreList;
+    uint32 FriendRevision = 0;
+    uint32 IgnoreRevision = 0;
+    void ResetContacts();
+    void UpdateContactName(uint64 Guid, const FString& Name);
+    void RefreshContacts(uint32 Mask);
     TArray<FWowChannel> Channels;
     TMap<FString,FWowChannelJoin> ChannelJoins;
     TArray<FWowChannelNotice> ChannelNotices;

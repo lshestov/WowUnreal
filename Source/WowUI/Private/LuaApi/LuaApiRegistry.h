@@ -69,6 +69,8 @@ struct FWowLuaContext
     TFunction<bool(const FKey&)> KeyDown;
     TFunction<void()> ReloadUI;
     TFunction<void(int64,const FWowGuildEmblem&,uint32)> TabardPreview;
+    uint32 FriendRevision = 0, IgnoreRevision = 0;
+    uint64 SelectedFriend = 0, SelectedIgnore = 0;
     TMap<FName,int32> SelectedRows;
     TMap<FString,uint64> UnitReactionState;
     uint64 CharacterStatGuid=0;
@@ -135,6 +137,8 @@ namespace WowLuaApi
     bool IsAutoLooting(lua_State* L);
     void UpdateLootState(lua_State* L);
     void RegisterGuildApi(lua_State* L);
+    void RegisterSocialApi(lua_State* L);
+    void UpdateSocialState(lua_State* L);
     void UpdateGuildState(lua_State* L);
     void RegisterInspectApi(lua_State* L);
     void UpdateInspectState(lua_State* L);

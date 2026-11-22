@@ -1218,10 +1218,11 @@ struct FWowFriendInfo
 {
     uint64 Guid = 0;
     FString Name;
-    uint8 Status = 0;    // 0=offline, 1=online, 2=AFK, 3=DND
+    uint8 Status = 0;    // Wrath friend status flags: online, AFK, DND and recruit-a-friend.
+    bool bConnected = false;
     uint32 AreaId = 0;
-    uint8 Level = 0;
-    uint8 Class = 0;
+    uint32 Level = 0;
+    uint32 Class = 0;
     FString Note;
 };
 

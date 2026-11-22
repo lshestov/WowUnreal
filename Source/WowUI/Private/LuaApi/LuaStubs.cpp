@@ -3114,83 +3114,6 @@ static int L_StopAttack(lua_State* L)
 }
 
 // ─── Social ─────────────────────────────────────────────────────────────────────
-static int L_GetNumFriends(lua_State* L)
-{
-    // WoW 3.3.5: GetNumFriends() → numTotal, numOnline
-    FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    if (Ctx && Ctx->ConnectionManager)
-    {
-        const TArray<FWowFriendInfo>& FriendsList = Ctx->ConnectionManager->PacketHandler.FriendsList;
-        int32 Total = FriendsList.Num();
-        int32 Online = 0;
-        for (const FWowFriendInfo& F : FriendsList)
-        {
-            if (F.Status > 0) Online++;
-        }
-        lua_pushnumber(L, Total);
-        lua_pushnumber(L, Online);
-        return 2;
-    }
-
-    lua_pushnumber(L, 0);
-    lua_pushnumber(L, 0);
-    return 2;
-}
-
-static int L_GetFriendInfo(lua_State* L)
-{
-    // GetFriendInfo(index) → name, level, class, area, online, status, note
-    FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    int32 Index = static_cast<int32>(luaL_checknumber(L, 1)) - 1; // Convert 1-based to 0-based
-
-    if (Ctx && Ctx->ConnectionManager && Index >= 0)
-    {
-        const TArray<FWowFriendInfo>& FriendsList = Ctx->ConnectionManager->PacketHandler.FriendsList;
-        if (Index < FriendsList.Num())
-        {
-            const FWowFriendInfo& Friend = FriendsList[Index];
-
-            lua_pushstring(L, TCHAR_TO_UTF8(*Friend.Name)); // name
-            lua_pushnumber(L, Friend.Level); // level
-
-            // Convert class ID to class name
-            const char* ClassName = "Unknown";
-            if (Friend.Class >= 1 && Friend.Class <= 11)
-            {
-                ClassName = WowClassNames[Friend.Class];
-            }
-            lua_pushstring(L, ClassName); // class
-
-            // TODO: Look up area name from AreaTable DBC
-            lua_pushstring(L, "Unknown Area"); // area
-
-            lua_pushboolean(L, Friend.Status > 0 ? 1 : 0); // online
-
-            // Convert status to string
-            const char* StatusStr = "Offline";
-            switch (Friend.Status)
-            {
-            case 1: StatusStr = "Online"; break;
-            case 2: StatusStr = "Away"; break;
-            case 3: StatusStr = "Do Not Disturb"; break;
-            }
-            lua_pushstring(L, StatusStr); // status
-
-            lua_pushstring(L, TCHAR_TO_UTF8(*Friend.Note)); // note
-            return 7;
-        }
-    }
-
-    lua_pushstring(L, ""); // name
-    lua_pushnumber(L, 0); // level
-    lua_pushstring(L, ""); // class
-    lua_pushstring(L, ""); // area
-    lua_pushboolean(L, 0); // online
-    lua_pushstring(L, ""); // status
-    lua_pushstring(L, ""); // note
-    return 7;
-}
-
 static int L_GetNumGuildMembers(lua_State* L)
 {
     FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
@@ -4835,8 +4758,6 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "StopAttack", L_StopAttack);
 
     // Social
-    lua_register(L, "GetNumFriends", L_GetNumFriends);
-    lua_register(L, "GetFriendInfo", L_GetFriendInfo);
     lua_register(L, "GetNumGuildMembers", L_GetNumGuildMembers);
     lua_register(L, "GetGuildRosterInfo", L_GetGuildRosterInfo);
     lua_register(L, "GetGuildInfo", L_GetGuildInfo);
@@ -5457,6 +5378,9 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 2;
     });
     lua_register(L, "BNFeaturesEnabled", [](lua_State* L2) -> int { lua_pushboolean(L2, 0); return 1; });
+    // The stock ignore panel asks for both Battle.net block counts even while disconnected.
+    lua_register(L, "BNGetNumBlocked", [](lua_State* L2) -> int { lua_pushinteger(L2, 0); return 1; });
+    lua_register(L, "BNGetNumBlockedToons", [](lua_State* L2) -> int { lua_pushinteger(L2, 0); return 1; });
     lua_register(L, "BNConnected", [](lua_State* L2) -> int { lua_pushboolean(L2, 0); return 1; });
     lua_register(L, "BNFeaturesEnabledAndConnected", [](lua_State* L2) -> int { lua_pushboolean(L2, 0); return 1; });
 

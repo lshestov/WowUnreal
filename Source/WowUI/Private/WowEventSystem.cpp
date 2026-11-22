@@ -1867,7 +1867,7 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
     case 0x03FE: return TEXT("GUILDBANK_UPDATE_WITHDRAWMONEY");
 
 	// Friend list
-	case 0x0067: return TEXT("FRIENDLIST_UPDATE");               // SMSG_FRIEND_LIST (correct opcode)
+	// Contact events follow validated snapshots, status changes and resolved names.
 
 	// Battleground / PvP
 	// Battleground status/list events are emitted after typed packet validation.
