@@ -4,6 +4,78 @@
   "scope": "Each conclusion covers only the fields and variants described. Items marked envelope_only cover ID and direction. Runtime observations are recorded independently.",
   "reviews": [
     {
+      "name": "CMSG_READ_ITEM",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "A bag byte and a slot byte select a readable item carried by this character.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowItemTextPackets.cpp:54",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:65",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:1910"
+    },
+    {
+      "name": "SMSG_READ_ITEM_OK",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "A full item GUID authorizes the matching item read and its page chain.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowItemTextPackets.cpp:69",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:559",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:13967"
+    },
+    {
+      "name": "SMSG_READ_ITEM_FAILED",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "The paired realm emits the full item GUID on denial. Its separate inventory error carries the reason.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowItemTextPackets.cpp:82",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:569",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:13967"
+    },
+    {
+      "name": "CMSG_PAGE_TEXT_QUERY",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "A u32 page ID precedes the full source object GUID.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowItemTextPackets.cpp:185",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:361",
+      "original": "src/wowdecomp/WoW/Source/Ui/ItemTextFrame.cpp:91"
+    },
+    {
+      "name": "SMSG_PAGE_TEXT_QUERY_RESPONSE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "A u32 page ID, null-terminated UTF-8 body and u32 next page ID. Zero marks the last page.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowItemTextPackets.cpp:188",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:371",
+      "original": "src/wowdecomp/WoW/Source/DB/DBClient/DBCacheInstances.cpp:149"
+    },
+    {
+      "name": "SMSG_GAMEOBJECT_PAGETEXT",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "The full GUID identifies the readable game object. Its cached template supplies the first page ID.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowItemTextPackets.cpp:89",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/GameObject/GameObject.cpp:1759",
+      "original": "src/wowdecomp/WoW/Source/Ui/ItemTextFrame.cpp:144"
+    },
+    {
+      "name": "CMSG_ITEM_TEXT_QUERY",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "The body is the full item-instance GUID, including the high part. Two saved letters of the same item entry have separate bodies.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowLetterText.cpp:19",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:1468",
+      "original": "src/wowdecomp/WoW/Source/Ui/ItemTextFrame.cpp:74"
+    },
+    {
+      "name": "SMSG_ITEM_TEXT_QUERY_RESPONSE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Success is a zero byte, the full item-instance GUID and a null-terminated UTF-8 body. The failure form is a single byte with value 1 and no GUID.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowLetterText.cpp:22",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:1475",
+      "original": "src/wowdecomp/WoW/Source/DB/DBClient/DBCacheInstances.cpp:354"
+    },
+    {
       "name": "CMSG_PET_SET_ACTION",
       "direction": "tx",
       "status": "reviewed_match",

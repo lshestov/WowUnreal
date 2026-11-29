@@ -2229,6 +2229,61 @@ static int LF_SetPushedTexture(lua_State* L) { return SetButtonTexture(L,TEXT("P
 static int LF_SetHighlightTexture(lua_State* L) { return SetButtonTexture(L,TEXT("Highlight")); }
 static int LF_SetDisabledTexture(lua_State* L) { return SetButtonTexture(L,TEXT("Disabled")); }
 
+static FString SimpleHtmlDisplayText(const FString& Source)
+{
+	const FString Html = Source.TrimStart();
+	if (!Html.StartsWith(TEXT("<html>"), ESearchCase::IgnoreCase)) return Source;
+
+	FString Display;
+	Display.Reserve(Html.Len());
+	bool bSpace = false;
+	for (int32 Index = 0; Index < Html.Len(); ++Index)
+	{
+		const TCHAR Character = Html[Index];
+		if (Character == TEXT('<'))
+		{
+			const int32 End = Html.Find(TEXT(">"), ESearchCase::CaseSensitive, ESearchDir::FromStart, Index + 1);
+			if (End != INDEX_NONE)
+			{
+				FString Tag = Html.Mid(Index + 1, End - Index - 1).TrimStartAndEnd();
+				const bool bClosing = Tag.RemoveFromStart(TEXT("/"));
+				int32 NameLength = 0;
+				while (NameLength < Tag.Len() && FChar::IsAlnum(Tag[NameLength])) ++NameLength;
+				Tag.LeftInline(NameLength);
+				Tag.ToLowerInline();
+				if (!bClosing && Tag == TEXT("br"))
+				{
+					Display.AppendChar(TEXT('\n'));
+					bSpace = false;
+				}
+				else if (bClosing && (Tag == TEXT("p") || Tag == TEXT("h1") || Tag == TEXT("h2") || Tag == TEXT("h3")))
+				{
+					Display.Append(TEXT("\n\n"));
+					bSpace = false;
+				}
+				Index = End;
+				continue;
+			}
+		}
+		if (FChar::IsWhitespace(Character))
+		{
+			bSpace = !Display.IsEmpty() && Display[Display.Len() - 1] != TEXT('\n');
+			continue;
+		}
+		if (bSpace) Display.AppendChar(TEXT(' '));
+		bSpace = false;
+		Display.AppendChar(Character);
+	}
+	Display.TrimEndInline();
+	Display.ReplaceInline(TEXT("&nbsp;"), TEXT(" "), ESearchCase::CaseSensitive);
+	Display.ReplaceInline(TEXT("&lt;"), TEXT("<"), ESearchCase::CaseSensitive);
+	Display.ReplaceInline(TEXT("&gt;"), TEXT(">"), ESearchCase::CaseSensitive);
+	Display.ReplaceInline(TEXT("&quot;"), TEXT("\""), ESearchCase::CaseSensitive);
+	Display.ReplaceInline(TEXT("&apos;"), TEXT("'"), ESearchCase::CaseSensitive);
+	Display.ReplaceInline(TEXT("&amp;"), TEXT("&"), ESearchCase::CaseSensitive);
+	return Display;
+}
+
 static int LF_SetText(lua_State* L)
 {
 	luaL_checktype(L, 1, LUA_TTABLE);
@@ -2242,10 +2297,11 @@ static int LF_SetText(lua_State* L)
 
 	// Check if this is a tooltip frame
 	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+	const int64 Handle = GetOptionalFrameHandle(L, 1);
+	const auto* FrameDef = Ctx && Ctx->FrameManager ? Ctx->FrameManager->GetFrameDef(Handle) : nullptr;
+	const bool bSimpleHtml = FrameDef && FrameDef->Type == EWowFrameType::SimpleHTML;
 	if (Ctx && Ctx->FrameManager)
 	{
-		int64 Handle = GetFrameHandle(L, 1);
-		const FWowFrameDef* FrameDef = Ctx->FrameManager->GetFrameDef(Handle);
 		if (FrameDef && FrameDef->Type == EWowFrameType::GameTooltip)
 		{
 			// This is a tooltip - use tooltip SetText
@@ -2266,11 +2322,20 @@ static int LF_SetText(lua_State* L)
     }
 	if (UTextBlock* TextBlock = GetTextBlockWidgetForTable(L, 1))
 	{
-		FText TextContent = FText::FromString(UTF8_TO_TCHAR(Text));
+		const FString Content = UTF8_TO_TCHAR(Text);
+		const FText TextContent = FText::FromString(bSimpleHtml ? SimpleHtmlDisplayText(Content) : Content);
 		if(!TextBlock->GetText().EqualTo(TextContent))
 		{
 			TextBlock->SetText(TextContent);
 			if(Ctx && Ctx->FrameManager) Ctx->FrameManager->InvalidateTextLayout();
+		}
+		if (bSimpleHtml && FrameDef->Width > 0.f)
+		{
+			auto& Frames = *Ctx->FrameManager;
+			const float Scale = FMath::Max(Frames.GetUIScale(), UE_SMALL_NUMBER);
+			TextBlock->SetWrapTextAt(FrameDef->Width * Scale);
+			const float Measured = CastChecked<UWowTextBlock>(TextBlock)->MeasureRenderedText(Frames.GetScreenScale() / Scale).Y;
+			Frames.SetFrameSize(Handle, FrameDef->Width, FMath::Max(1.f, FMath::CeilToFloat(Measured / Scale)));
 		}
 	}
 	else if (UEditableTextBox* EditBox = GetEditBoxWidgetForTable(L, 1))
@@ -2300,8 +2365,10 @@ static int ButtonFontObject(lua_State* L,const FString& State,bool Get)
 static int LF_GetText(lua_State* L)
 {
 	if(auto* Edit=GetMultiLineEditor(L)) { const FString Text=Edit->LuaText(); lua_pushstring(L,TCHAR_TO_UTF8(*Text)); return 1; }
+	const auto* Context = WowLuaApi::GetContext(L);
+	const auto* Def = Context && Context->FrameManager ? Context->FrameManager->GetFrameDef(GetOptionalFrameHandle(L, 1)) : nullptr;
 	// Lua reads the original markup; the native text widget paints plain glyphs.
-	if(TableRepresentsRegion(L,1))
+	if ((Def && Def->Type == EWowFrameType::SimpleHTML) || TableRepresentsRegion(L, 1))
 	{
 		lua_getfield(L,1,"__text");
 		if(lua_isstring(L,-1)) return 1;

@@ -661,6 +661,31 @@ def enchant_owned_mail_fixture(peer, fixture):
         raise RuntimeError('Expected to prepare one enchantment on the owned offline attachment')
 
 
+def prepare_owned_saved_letters(peer, fixture):
+    guid, account = int(fixture['guid']), int(fixture['accountId'])
+    if peer.owned_account(fixture) != account:
+        raise RuntimeError('Saved-letter fixture requires a verified disposable account')
+    messages = (
+        ('QA Saved Letter Amber', 'Amber feathers are tucked into the small wooden chest.'),
+        ('QA Saved Letter Blue', 'Blue lantern stands beside the window.'),
+    )
+    exact_messages = ' OR '.join(f"(BINARY m.subject='{subject}' AND BINARY m.body='{body}')" for subject, body in messages)
+    owned = (
+        f'WHERE c.guid={guid} AND c.account={account} AND c.online=0 AND m.sender={guid} '
+        f'AND m.messageType=0 AND m.stationery=61 AND m.mailTemplateId=0 AND m.has_items=0 '
+        f'AND m.money=0 AND m.cod=0 AND (m.checked & 4)=0 AND ({exact_messages})'
+    )
+    tables = 'idlewow_characters.mail m JOIN idlewow_characters.characters c ON c.guid=m.receiver'
+    rows = peer.sql(f'SELECT m.id,m.subject,m.body FROM {tables} {owned} ORDER BY m.subject;')
+    if [tuple(row[1:]) for row in rows] != list(messages):
+        raise RuntimeError('Expected exactly two matching unsaved letters on the owned offline account')
+    ids = ','.join(str(int(row[0])) for row in rows)
+    # GM commands send support stationery. The stock mailbox saves letters only from normal mail.
+    updated = peer.sql(f'UPDATE {tables} SET m.stationery=41 {owned} AND m.id IN ({ids}); SELECT ROW_COUNT();')
+    if updated != [['2']]:
+        raise RuntimeError('Expected to prepare normal stationery on both owned, offline letters')
+
+
 def check_flight_fields(log_file, own_guid, landing_z, require_phases):
     phase = 'login'
     audit_rows = []
@@ -764,6 +789,8 @@ def main():
             seed_equipment_baseline(peer, fixture)
         if sessions and scenario.get('qaMailEnchantFixture'):
             enchant_owned_mail_fixture(peer, fixture)
+        if sessions and scenario.get('qaSavedLettersFixture'):
+            prepare_owned_saved_letters(peer, fixture)
         selection = bool(sessions and scenario.get('qaRelogCharacterSelectionPet'))
         if not selection:
             scenario = {**scenario, 'steps': [*scenario['steps'], *LOGOUT_STEPS]}

@@ -74,9 +74,24 @@ bool FWowSpiritHealerPackets::RunTest(const FString&)
         ++Sent;
         TestTrue(TEXT("Accept uses the original full, unpacked GUID"), Opcode == 0x021C && Body == Offer);
     });
+    int32 Closed = 0;
+    Handler.OnGossipClosed.AddLambda([&] { ++Closed; });
+    Handler.GossipMenu.Guid = Guid;
+    Handler.CloseGossip();
+    Handler.CloseGossip();
+    Handler.AcceptSpiritHealer();
+    TestTrue(TEXT("Cancel closes the menu once and discards the offer without sending"), !Handler.GossipMenu.Guid && Closed == 1 && Sent == 0);
+    Handler.HandlePacket(WowOpcode::SMSG_SPIRIT_HEALER_CONFIRM, Offer);
     Handler.AcceptSpiritHealer();
     Handler.AcceptSpiritHealer();
     TestEqual(TEXT("Double click sends one activation"), Sent, 1);
+    Handler.GossipMenu.Guid = Guid;
+    constexpr uint64 OtherGuid = Guid + 1;
+    Handler.EntityManager.PromoteToTyped(OtherGuid, WowTypeMask::UNIT);
+    Handler.EntityManager.Remove(OtherGuid);
+    TestTrue(TEXT("An unrelated despawn keeps the conversation open"), Handler.GossipMenu.Guid == Guid && Closed == 1);
+    Handler.EntityManager.Remove(Guid);
+    TestTrue(TEXT("Losing visibility of the speaker closes its conversation"), !Handler.GossipMenu.Guid && Closed == 2);
     return true;
 }
 #endif

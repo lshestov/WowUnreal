@@ -1757,10 +1757,12 @@ struct FWowGameplayProbe
             { C.SetTarget(Corpse->Guid); Done=true; }
         }
         else if (Op==TEXT("click_world_unit") || Op==TEXT("click_world_unit_slate") || Op==TEXT("hover_world_unit") ||
-            Op==TEXT("click_world_mailbox") || Op==TEXT("hover_world_mailbox"))
+            Op==TEXT("click_world_mailbox") || Op==TEXT("hover_world_mailbox") || Op==TEXT("click_world_readable"))
         {
             const bool Mailbox=Op==TEXT("click_world_mailbox") || Op==TEXT("hover_world_mailbox");
-            const bool ThroughSlate=Mailbox || Op==TEXT("click_world_unit_slate");
+            const bool Readable = Op == TEXT("click_world_readable");
+            const bool RightButton = Mailbox || Readable;
+            const bool ThroughSlate=RightButton || Op==TEXT("click_world_unit_slate");
             if (PendingWorldClick)
             {
                 if (!bWorldClickReleased)
@@ -1769,7 +1771,7 @@ struct FWowGameplayProbe
                     {
                         float X=0,Y=0;
                         const bool SamePixel=C.GetMousePosition(X,Y) && FVector2D::Distance(FVector2D(X,Y),SlateClickPoint)<=2;
-                        const bool Released=RouteViewportClick(C,false,Mailbox);
+                        const bool Released=RouteViewportClick(C,false,RightButton);
                         if (!SamePixel || !Released)
                         {
                             Failure=FString::Printf(TEXT("Slate click did not reach the expected viewport pixel (wanted %.0f,%.0f actual %.0f,%.0f released=%d)"),
@@ -1786,8 +1788,9 @@ struct FWowGameplayProbe
                     bWorldClickReleased=true;
                     return;
                 }
-                Done=Mailbox ? Handler.CurrentMailboxGuid==PendingWorldClick :
+                Done=Mailbox ? Handler.CurrentMailboxGuid==PendingWorldClick : Readable ? Handler.ItemText.Guid==PendingWorldClick :
                     C.TargetGuid==PendingWorldClick && uint64(Connection->GetTargetGuid())==PendingWorldClick;
+                if (!Done && Readable) return;
                 if (!Done)
                 {
                     Failure=Mailbox ? FString::Printf(TEXT("Released right mouse input did not open the world mailbox (expected=%llu actual=%llu)"),
@@ -1814,8 +1817,9 @@ struct FWowGameplayProbe
                     const auto* Entity=Handler.EntityManager.Find(Unit.Key);
                     if (!Entity || Entity->Entry!=Entry || !IsValid(Unit.Value)) continue;
                     if (Mailbox && (!Entity->IsGameObject() || Entity->GetFieldByte(GameObjectField::BYTES_1,1)!=WowGameObjectType::MAILBOX)) continue;
-                    if (!Mailbox && !IncludeDead && Entity->GetHealth()<=0) continue;
-                    const auto* Body=FindObjectFast<UBoxComponent>(Unit.Value.Get(),Mailbox?TEXT("GameObjectSelection"):TEXT("UnitSelection"));
+                    if (Readable && !Entity->IsGameObject()) continue;
+                    if (!RightButton && !IncludeDead && Entity->GetHealth()<=0) continue;
+                    const auto* Body=FindObjectFast<UBoxComponent>(Unit.Value.Get(),RightButton?TEXT("GameObjectSelection"):TEXT("UnitSelection"));
                     if (!Body) continue;
                     const double Distance=FVector::DistSquared(Body->GetComponentLocation(),C.GetPawn()->GetActorLocation());
                     FVector2D Point;
@@ -1831,9 +1835,9 @@ struct FWowGameplayProbe
                     if (Op==TEXT("hover_world_unit") || Op==TEXT("hover_world_mailbox")) Done=true;
                     else
                     {
-                        if (Mailbox ? Handler.CurrentMailboxGuid!=0 : C.TargetGuid==Guid)
+                        if (Mailbox ? Handler.CurrentMailboxGuid!=0 : Readable ? Handler.ItemText.Guid != 0 : C.TargetGuid==Guid)
                         {
-                            Failure=Mailbox?TEXT("Close the inbox before verifying a world mailbox click"):
+                            Failure=Mailbox?TEXT("Close the inbox before verifying a world mailbox click"):Readable?TEXT("Close the current page before clicking the world object"):
                                 TEXT("Clear or change the target before verifying a world click");
                             Finish(C,false); return;
                         }
@@ -1843,7 +1847,7 @@ struct FWowGameplayProbe
                             // Slate event. The target setter must read that pixel.
                             C.GameplayProbePointer.Reset();
                             SlateClickPoint=Pointer;
-                            if (!RouteViewportClick(C,true,Mailbox)) { Failure=TEXT("Slate could not route the click to the game window"); Finish(C,false); return; }
+                            if (!RouteViewportClick(C,true,RightButton)) { Failure=TEXT("Slate could not route the click to the game window"); Finish(C,false); return; }
                         }
                         else
                         {
@@ -2705,6 +2709,15 @@ struct FWowGameplayProbe
                 Row->SetNumberField(TEXT("opacity"),Text->GetRenderOpacity()); Row->SetNumberField(TEXT("visibility"),int32(Text->GetVisibility()));
                 Row->SetStringField(TEXT("desired"),Text->GetDesiredSize().ToString()); Row->SetStringField(TEXT("color"),Text->GetColorAndOpacity().GetSpecifiedColor().ToString());
                 if(const auto* Slot=Cast<UCanvasPanelSlot>(Text->Slot)) { Row->SetStringField(TEXT("slotSize"),Slot->GetSize().ToString()); Row->SetStringField(TEXT("slotPosition"),Slot->GetPosition().ToString()); }
+            }
+            FString ExpectedText;
+            if (Step->TryGetStringField(TEXT("expectedText"), ExpectedText) && (!Text || !Text->IsVisible() ||
+                !Frames->IsFrameDrawn(Handle) || Text->GetDesiredSize().X <= 0 || Text->GetDesiredSize().Y <= 0 ||
+                !Text->GetText().ToString().Contains(ExpectedText, ESearchCase::CaseSensitive)))
+            {
+                Failure = FString::Printf(TEXT("Expected painted text '%s' in '%s'"), *ExpectedText, *Name);
+                Finish(C, false);
+                return;
             }
             if(const auto* Image=Frames->GetNamedTexture(Name))
             {

@@ -15,8 +15,14 @@ FWowPacketHandler::FWowPacketHandler()
     RegisterAchievementHandlers();
     RegisterThreatHandlers();
     RegisterTotemHandlers();
+    EntityManager.OnEntityDestroyed.AddLambda([this](uint64 Guid)
+    {
+        if (Guid && Guid == GossipMenu.Guid) CloseGossip();
+    });
+    RegisterItemTextHandlers();
     Handlers.Add(WowOpcode::MSG_RANDOM_ROLL, &FWowPacketHandler::HandleRandomRoll);
     Handlers.Add(WowOpcode::SMSG_SPIRIT_HEALER_CONFIRM, &FWowPacketHandler::HandleSpiritHealerConfirm);
+    Handlers.Add(WowOpcode::SMSG_ITEM_TEXT_QUERY_RESPONSE, &FWowPacketHandler::HandleLetterText);
     // Register handlers
     Handlers.Add(0x02A5,&FWowPacketHandler::HandleForcedReactions);
     Handlers.Add(WowOpcode::SMSG_GOSSIP_MESSAGE, &FWowPacketHandler::HandleGossipMessage);
@@ -1637,6 +1643,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
     RememberResettableInstance(CurrentMapId, MapId);
     CurrentMapId=MapId;
     ResetTotems();
+    CloseItemText();
     ResetMirrorTimers();
     ResetThreatState();
     InstanceDifficulty = DynamicDifficulty = 0;

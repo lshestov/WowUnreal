@@ -187,6 +187,14 @@ void FWowPacketHandler::HandleNpcTextUpdate(FPacketReader& R)
 void FWowPacketHandler::HandleGossipComplete(FPacketReader& R)
 {if(R.Remaining()) return; GossipMenu=FWowGossipMenu(); OnGossipClosed.Broadcast();}
 
+void FWowPacketHandler::CloseGossip()
+{
+    SpiritHealerGuid = 0;
+    if (!GossipMenu.Guid) return;
+    GossipMenu = FWowGossipMenu();
+    OnGossipClosed.Broadcast();
+}
+
 void FWowPacketHandler::HandleBinderConfirm(FPacketReader& R)
 {
     if(R.Remaining()!=sizeof(uint64)) return;
@@ -485,7 +493,9 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     }
     Item.Bonding = R.ReadU32();
     if (!ReadString(&Item.Description) || R.Remaining() != AfterDescription) return;
-    R.Skip(12); // Page text, language, page material.
+    Item.PageText = R.ReadU32();
+    Item.PageLanguage = R.ReadU32();
+    Item.PageMaterial = R.ReadU32();
     Item.StartQuest = R.ReadU32();
     R.Skip(24); // Lock ID through block.
     Item.ItemSet = R.ReadU32();

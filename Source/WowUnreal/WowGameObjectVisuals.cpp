@@ -15,6 +15,7 @@
 #include "WowAssetCache.h"
 #include "WowDoodadManager.h"
 #include "WowCharacterBuilder.h"
+#include "WowConnectionManager.h"
 #include "WowEntity.h"
 #include "WowM2LightSubsystem.h"
 #include "WowM2AnimInstance.h"
@@ -26,6 +27,11 @@ namespace
 {
 const FName VisualTag(TEXT("WowGameObjectVisual"));
 constexpr uint32 DespawnSequence = 157; // Original CGGameObject_C_TypeAnimated ANIMSTATE_DESPAWN.
+
+bool MayHavePageText(uint8 Type)
+{
+    return Type == WowGameObjectType::TEXT_OBJECT || Type == WowGameObjectType::GOOBER;
+}
 
 USkeletalMesh* GameObjectAnimatedMesh(const FString& Path, const FM2Data& Model, FMpqManager* Mpq, FWowAssetCache* Cache)
 {
@@ -43,14 +49,24 @@ USkeletalMesh* GameObjectAnimatedMesh(const FString& Path, const FM2Data& Model,
 
 void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
 {
-    if(Entity.GetFieldByte(GameObjectField::BYTES_1,1)!=WowGameObjectType::MAILBOX) return;
-    const auto* Mailbox=SpawnedEntityActors.FindRef(Entity.Guid).Get();
-    const auto* PlayerPawn=GetPawn().Get();
-    constexpr double InteractionRange=5.0*FWowCoordinate::SCALE;
-    if(!IsValid(Mailbox) || !PlayerPawn || FVector::DistSquared(PlayerPawn->GetActorLocation(),Mailbox->GetActorLocation())>FMath::Square(InteractionRange))
+    const uint8 Type = Entity.GetFieldByte(GameObjectField::BYTES_1, 1);
+    const bool bMailbox = Type == WowGameObjectType::MAILBOX;
+    if (!ConnectionManager || (!bMailbox && !MayHavePageText(Type))) return;
+    const auto* Actor = SpawnedEntityActors.FindRef(Entity.Guid).Get();
+    const auto* PlayerPawn = GetPawn().Get();
+    const double InteractionRange = (Type == WowGameObjectType::TEXT_OBJECT ? 5.5555553 : 5.) * FWowCoordinate::SCALE;
+    if (!IsValid(Actor) || !PlayerPawn || FVector::DistSquared(PlayerPawn->GetActorLocation(), Actor->GetActorLocation()) > FMath::Square(InteractionRange)) return;
+    if (bMailbox)
+    {
+        UE_LOG(LogWowGameObjectVisuals, Log, TEXT("Opening mailbox guid=%llu entry=%u"), Entity.Guid, Entity.Entry);
+        ShowMailbox(static_cast<int64>(Entity.Guid));
         return;
-    UE_LOG(LogWowGameObjectVisuals,Log,TEXT("Opening mailbox guid=%llu entry=%u"),Entity.Guid,Entity.Entry);
-    ShowMailbox(static_cast<int64>(Entity.Guid));
+    }
+    auto& Packets = ConnectionManager->PacketHandler;
+    const auto* Template = Packets.GameObjectTemplates.Find(Entity.Entry);
+    if (!Template || !Template->PageText()) return;
+    if (Type == WowGameObjectType::TEXT_OBJECT) Packets.ReadWorldItemText(Entity.Guid);
+    else ConnectionManager->SendGameObjectUse(static_cast<int64>(Entity.Guid));
 }
 
 void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& Entity)
@@ -62,7 +78,13 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     const uint8 Type=Entity.GetGameObjectType();
     const bool IsMailbox=Type==WowGameObjectType::MAILBOX;
     const bool IsDuelArbiter=Type==DuelArbiterType;
-    const bool HasVisual=DisplayId!=0 && (IsMailbox || Type==SpellFocusType || IsDuelArbiter);
+    const auto* Template = ConnectionManager && MayHavePageText(Type)
+        ? ConnectionManager->PacketHandler.GameObjectTemplates.Find(Entity.Entry) : nullptr;
+    if (ConnectionManager && MayHavePageText(Type) && !Template)
+        ConnectionManager->RequestGameObjectTemplate(Entity.Entry, Entity.Guid);
+    const bool IsReadable = Template && Template->PageText();
+    const bool IsSelectable = IsMailbox || IsReadable;
+    const bool HasVisual=DisplayId!=0 && (IsSelectable || Type==SpellFocusType || IsDuelArbiter);
     const FName DisplayTag=HasVisual ? FName(*FString::Printf(TEXT("WowGameObjectDisplay_%u_%u"),uint32(Type),DisplayId)) : NAME_None;
     const FVector Position=FWowCoordinate::WowToUE(Entity.Movement.Position);
     const float Scale=FMath::IsFinite(Entity.Scale) && Entity.Scale>0 ? Entity.Scale : 1.f;
@@ -119,7 +141,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     });
     auto* SkeletalMesh=bHasDespawn ? GameObjectAnimatedMesh(*Path,*Model,CachedMpq,CachedAssetCache) : nullptr;
     auto* StaticMesh=SkeletalMesh ? nullptr : FWowDoodadManager::GetOrCreateStaticMesh(*Path,CachedMpq,CachedAssetCache);
-    if((IsMailbox || IsDuelArbiter) && !SkeletalMesh && !StaticMesh) return;
+    if((IsSelectable || IsDuelArbiter) && !SkeletalMesh && !StaticMesh) return;
     auto* Lights=World->GetSubsystem<UWowM2LightSubsystem>();
     if(Type==SpellFocusType && !Lights) return;
     auto* Actor=World->SpawnActor<AActor>();
@@ -140,7 +162,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     }
     Actor->AddInstanceComponent(Mesh);
     Actor->SetRootComponent(Mesh);
-    Actor->SetActorEnableCollision(IsMailbox);
+    Actor->SetActorEnableCollision(IsSelectable);
     Mesh->SetMobility(EComponentMobility::Movable);
     Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Mesh->SetCanEverAffectNavigation(false);
@@ -156,14 +178,15 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         Animation->RegisterComponent();
         Animation->InitializeRuntime(AnimatedMesh,Model);
     }
-    if(IsMailbox)
+    if(IsSelectable)
     {
         const FBox Bounds=SkeletalMesh ? SkeletalMesh->GetBounds().GetBox() : StaticMesh->GetBoundingBox();
         auto* Selection=NewObject<UBoxComponent>(Actor,TEXT("GameObjectSelection"));
         Actor->AddInstanceComponent(Selection);
         Selection->SetupAttachment(Mesh);
         Selection->SetRelativeLocation(Bounds.GetCenter());
-        Selection->SetBoxExtent(Bounds.GetExtent());
+        const FVector Extent = Bounds.GetExtent();
+        Selection->SetBoxExtent(IsReadable ? FVector(FMath::Max(Extent.X, 12.), FMath::Max(Extent.Y, 12.), FMath::Max(Extent.Z, 12.)) : Extent);
         Selection->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
         Selection->SetCollisionObjectType(ECC_Pawn);
         Selection->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -175,7 +198,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     SpawnedEntityActors.Add(Entity.Guid,Actor);
     StartGameObjectDespawn(Entity,*Actor);
     UE_LOG(LogWowGameObjectVisuals,Log,TEXT("%s visual guid=%llu entry=%u display=%u model=%s"),
-        IsMailbox?TEXT("Mailbox"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),Entity.Guid,Entity.Entry,DisplayId,**Path);
+        IsMailbox?TEXT("Mailbox"):IsReadable?TEXT("Readable object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),Entity.Guid,Entity.Entry,DisplayId,**Path);
 }
 
 void AWowGameplayController::StartGameObjectDespawn(const FWowGameObjectEntity& Entity, AActor& Actor)

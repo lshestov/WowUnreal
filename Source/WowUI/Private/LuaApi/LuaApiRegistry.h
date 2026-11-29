@@ -145,6 +145,7 @@ namespace WowLuaApi
     int SetBuybackItemTooltip(lua_State* L);
     void RegisterSpellApi(lua_State* L);
     void RegisterTotemApi(lua_State* L);
+    void RegisterItemTextApi(lua_State* L);
     void NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Kind,bool HasRequest=true,uint8 Counter=0);
     void RegisterClassApi(lua_State* L);
     void RegisterGlyphApi(lua_State* L);

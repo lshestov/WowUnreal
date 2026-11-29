@@ -13,6 +13,7 @@ struct FWowLootUiView
     int32 ConfirmSlot=0;
     uint64 AutoGuid=0;
     bool AutoCoinSent=false,CloseSent=false;
+    bool WaitingForItemNames=false;
     TSet<int32> AutoSlots;
 };
 
@@ -173,7 +174,7 @@ void WowLuaApi::RefreshLootAfterInventoryFailure(lua_State* L, uint64 Item)
     if (!Packets || !Packets->Loot.Open) return;
     if (Item && Packets->Loot.Guid == Item)
         Close(Context);
-    else if (Context->LootUi && Context->LootUi->AutoGuid == Packets->Loot.Guid && Context->EventSystem)
+    else if (Context->LootUi && !Context->LootUi->WaitingForItemNames && Context->LootUi->AutoGuid == Packets->Loot.Guid && Context->EventSystem)
         Context->EventSystem->FireEventNumbers(TEXT("LOOT_OPENED"), {1.});
 }
 
@@ -186,24 +187,32 @@ void WowLuaApi::UpdateLootState(lua_State* L)
     if(Opened)
     {
         V.AutoGuid=IsAutoLooting(L)?Loot.Guid:0; V.AutoCoinSent=false; V.AutoSlots.Reset(); V.CloseSent=false; V.ConfirmSlot=0;
-        E->FireEventNumbers(TEXT("LOOT_OPENED"),{V.AutoGuid?1.:0.});
+        V.WaitingForItemNames = true;
     }
     if(Loot.Open)
     {
-        if(!Opened && V.Loot.Gold && !Loot.Gold && Loot.HasMoneySlot) E->FireEventNumbers(TEXT("LOOT_SLOT_CLEARED"),{1});
+        const bool UpdateVisibleSlots = !V.WaitingForItemNames;
+        bool AllNamesReady = true;
+        if(UpdateVisibleSlots && V.Loot.Gold && !Loot.Gold && Loot.HasMoneySlot) E->FireEventNumbers(TEXT("LOOT_SLOT_CLEARED"),{1});
         TMap<int32,uint64> Signatures;
         for(int32 Row=0;Row<Loot.Items.Num();++Row)
         {
             const auto& I=Loot.Items[Row]; const int32 Index=Row+1+int32(Loot.HasMoneySlot);
             const auto* T=QueryItemTemplate(C,I.ItemId); const uint64 Signature=(uint64(T?GetTypeHash(T->Name):0)<<32)|uint64(I.SlotType)|(uint64(I.bLooted)<<8);
+            if (!I.bLooted && I.ItemId && !T) AllNamesReady = false;
             Signatures.Add(Index,Signature); const auto* Old=V.SlotSignatures.Find(Index);
-            if(!Opened && Old && *Old!=Signature) E->FireEventNumbers(I.bLooted?TEXT("LOOT_SLOT_CLEARED"):TEXT("LOOT_SLOT_CHANGED"),{double(Index)});
+            if(UpdateVisibleSlots && Old && *Old!=Signature) E->FireEventNumbers(I.bLooted?TEXT("LOOT_SLOT_CLEARED"):TEXT("LOOT_SLOT_CHANGED"),{double(Index)});
         }
         V.SlotSignatures=MoveTemp(Signatures);
+        if (V.WaitingForItemNames && AllNamesReady)
+        {
+            V.WaitingForItemNames = false;
+            E->FireEventNumbers(TEXT("LOOT_OPENED"), {V.AutoGuid ? 1. : 0.});
+        }
     }
-    else V.SlotSignatures.Reset();
+    else { V.SlotSignatures.Reset(); V.WaitingForItemNames = false; }
     V.Loot=Loot;
-    if(Loot.Open)
+    if(Loot.Open && !V.WaitingForItemNames)
     {
         bool Done=!Loot.Gold;
         if(V.AutoGuid==Loot.Guid && Loot.Gold && !V.AutoCoinSent) {C->ConnectionManager->SendLootMoney(); V.AutoCoinSent=true;}

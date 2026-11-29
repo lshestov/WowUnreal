@@ -1112,6 +1112,10 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
         {
             Def.EditFont=UTF8_TO_TCHAR(Child.attribute("inherits").as_string());
         }
+        else if (Tag == TEXT("FontString") && Def.Type == EWowFrameType::SimpleHTML)
+        {
+            Def.SimpleHtmlFont = UTF8_TO_TCHAR(Child.attribute("inherits").as_string());
+        }
         else if(Tag==TEXT("FontString") && (Def.Type==EWowFrameType::MessageFrame || Def.Type==EWowFrameType::ScrollingMessageFrame))
         {
             Def.MessageFont=UTF8_TO_TCHAR(Child.attribute("inherits").as_string());
@@ -1281,6 +1285,10 @@ static FWowFrameDef ParseFrameNode(const FXmlNode* Node)
 		else if(Tag==TEXT("FontString") && Def.Type==EWowFrameType::EditBox)
         {
             Def.EditFont=Child->GetAttribute(TEXT("inherits"));
+        }
+        else if (Tag == TEXT("FontString") && Def.Type == EWowFrameType::SimpleHTML)
+        {
+            Def.SimpleHtmlFont = Child->GetAttribute(TEXT("inherits"));
         }
         else if(Tag==TEXT("FontString") && (Def.Type==EWowFrameType::MessageFrame || Def.Type==EWowFrameType::ScrollingMessageFrame))
         {

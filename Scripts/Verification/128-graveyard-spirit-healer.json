@@ -36,6 +36,7 @@
     {"op":"lua_wait","condition":"QAHealerPopup('XP_LOSS_NO_SICKNESS_NO_DURABILITY',1)","timeout":10},
     {"op":"click_frame","nameFromGlobal":"QAHealerButton","timeout":10},
     {"op":"lua_wait","condition":"not UnitIsDeadOrGhost('player') and UnitHealth('player')>1 and not CheckSpiritHealerDist()","timeout":20},
+    {"op":"wait_dialog_closed","timeout":5},
     {"op":"capture","name":"02-resurrected-by-spirit-healer"}
   ]
 }

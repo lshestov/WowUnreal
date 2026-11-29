@@ -655,3 +655,8 @@ build, automation, native autologin and rendered screenshot verification):
 - [x] Equip, overwrite and delete a saved set through the stock equipment manager.
   A second login verified the persisted equipment and set list.
   [Native equipment run](../../logs/wowunreal-packet-audit/phase4/p4-equipment-final/result.json)
+
+### Player-facing Wrath packet coverage, November 29
+
+- [x] Implement party rolls and loot preferences, voluntary PvP, pet action-bar editing, totem replacement and dismissal, quest history and failure messages, opening inventory items, spirit-healer resurrection, books, world inscriptions and saved letters. The installed Windows client exercised 24 new packet directions against the paired realm, including two letters with the same item entry and different text. [Scenario results and packet directions](../../logs/wowunreal-packet-audit/20261129-native-final/release-coverage.md)
+- [x] Close the conversation when its NPC leaves view. At the Goldshire graveyard the dialog closed in the same frame as the healer disappeared after resurrection. [Timing and in-game capture](../../logs/wowunreal-packet-audit/20261129-native-final/spirit-healer-release-final/initial/resurrection-dialog-observation.json)

@@ -841,6 +841,18 @@ bool FHudLootState::RunTest(const FString&)
     H.Loot.Open=true; H.Loot.Guid=99; H.Loot.Items={A,B}; H.Loot.OpenSerial=1; WowLuaApi::UpdateLootState(F.Lua.GetState());
     H.Loot.OpenSerial=2; WowLuaApi::UpdateLootState(F.Lua.GetState());
     TestTrue(TEXT("A fresh response for the same GUID reopens/rebuilds stock slots even without an intervening UI tick"),F.Lua.ExecuteString(TEXT("assert(LootEvents[#LootEvents][1]=='LOOT_OPENED' and LootEvents[#LootEvents-1][1]=='LOOT_OPENED' and GetNumLootItems()==2)")));
+    H.Loot.OpenSerial++;
+    H.Loot.Items[1].ItemId = 4602;
+    TestTrue(TEXT("Remember the loot event count before opening a cold item"), F.Lua.ExecuteString(TEXT("BeforeCold=#LootEvents")));
+    WowLuaApi::UpdateLootState(F.Lua.GetState());
+    TestTrue(TEXT("The open event waits for every item template"), F.Lua.ExecuteString(TEXT("assert(#LootEvents==BeforeCold)")));
+    FWowItemTemplate Pumpkin;
+    Pumpkin.Id = 4602;
+    Pumpkin.Name = TEXT("Moon Harvest Pumpkin");
+    H.ItemTemplates.Add(Pumpkin.Id, Pumpkin);
+    WowLuaApi::UpdateLootState(F.Lua.GetState());
+    WowLuaApi::UpdateLootState(F.Lua.GetState());
+    TestTrue(TEXT("A single open event exposes the resolved names"), F.Lua.ExecuteString(TEXT("assert(#LootEvents==BeforeCold+1 and LootEvents[#LootEvents][1]=='LOOT_OPENED' and select(2,GetLootSlotInfo(2))=='Moon Harvest Pumpkin')")));
     return true;
 }
 
@@ -1397,6 +1409,12 @@ bool FHudDeathState::RunTest(const FString&)
     WowLuaApi::UpdateDeathState(F.Lua.GetState());
     TestTrue(TEXT("Ghost flag distinguishes released spirit from a living player"),
         F.Lua.ExecuteString(TEXT("assert(#DeathEvents==3 and DeathEvents[2]=='PLAYER_ALIVE' and DeathEvents[3]=='CORPSE_IN_RANGE' and UnitIsGhost('player') and UnitIsDeadOrGhost('player'))")));
+    auto& Healer = Handler.EntityManager.PromoteToTyped(3, WowTypeMask::UNIT);
+    Healer.SetField(UnitField::NPC_FLAGS, WowNpcFlags::SPIRIT_HEALER);
+    Handler.GossipMenu.Guid = Healer.Guid;
+    Handler.OfferSpiritHealer(Healer.Guid);
+    TestTrue(TEXT("The stock cancel callback clears both the conversation and resurrection offer"),
+        F.Lua.ExecuteString(TEXT("assert(CheckSpiritHealerDist()); CloseGossip(); assert(not CheckSpiritHealerDist())")) && !Handler.GossipMenu.Guid);
     Player.SetField(PlayerField::FLAGS, 0);
     Player.SetField(UnitField::HEALTH, 50);
     WowLuaApi::UpdateDeathState(F.Lua.GetState());

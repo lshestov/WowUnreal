@@ -47,6 +47,10 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
     ReadNames(TEXT("SpellFocusObject.dbc"), SpellFocusNames);
     ReadNames(TEXT("SpellMechanic.dbc"), MechanicNames);
     ReadNames(TEXT("ItemBagFamily.dbc"), BagFamilyNames);
+    PageMaterials.Reset();
+    if (Read(TEXT("PageTextMaterial.dbc"), 2))
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+            PageMaterials.Add(Parser.GetUInt(Row, 0), Parser.GetString(Row, 1));
     TotemCategories.Reset();
     if (Read(TEXT("TotemCategory.dbc"),20))
         for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)

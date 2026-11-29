@@ -833,6 +833,19 @@ void AWowGameplayController::BindEntityEvents()
     {
         FireUIEvent(TEXT("QUEST_QUERY_COMPLETE"));
     });
+    ConnectionManager->PacketHandler.OnItemTextBegin.AddWeakLambda(this, [this]() { FireUIEvent(TEXT("ITEM_TEXT_BEGIN")); });
+    ConnectionManager->PacketHandler.OnItemTextReady.AddWeakLambda(this, [this]() { FireUIEvent(TEXT("ITEM_TEXT_READY")); });
+    ConnectionManager->PacketHandler.OnItemTextClosed.AddWeakLambda(this, [this]() { FireUIEvent(TEXT("ITEM_TEXT_CLOSED")); });
+    ConnectionManager->PacketHandler.OnGameObjectTemplate.AddWeakLambda(this, [this](uint32 Entry)
+    {
+        if (!ConnectionManager) return;
+        const auto& Packets = ConnectionManager->PacketHandler;
+        const auto* Template = Packets.GameObjectTemplates.Find(Entry);
+        if (!Template || !Template->PageText()) return;
+        for (const auto& Pair : Packets.EntityManager.GetAll())
+            if (Pair.Value->IsGameObject() && Pair.Value->Entry == Entry)
+                SyncGameObjectVisual(static_cast<const FWowGameObjectEntity&>(*Pair.Value));
+    });
     ConnectionManager->PacketHandler.OnTotemUpdated.AddWeakLambda(this, [this](uint8 Slot)
     {
         if (UIManager && UIManager->GetEventSystem())

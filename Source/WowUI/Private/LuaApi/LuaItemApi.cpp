@@ -174,7 +174,8 @@ int BagInfo(lua_State* L)
     const auto* Held=C->ConnectionManager?C->ConnectionManager->GetCursorItem():nullptr;
     lua_pushstring(L,TCHAR_TO_UTF8(*Icon(T))); lua_pushinteger(L,FMath::Max(Item->GetStackCount(),1)); lua_pushboolean(L,(Held && Held->Guid==Item->Guid) || (C->ConnectionManager && (C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))));
     if(T) lua_pushinteger(L,T->Quality); else lua_pushnil(L);
-    lua_pushboolean(L,0); lua_pushboolean(L,T && (T->Flags & FWowItemTemplate::HasLootFlag)); lua_pushstring(L,TCHAR_TO_UTF8(*Link(T,Item->Entry))); return 7;
+    lua_pushboolean(L,!Item->IsWrapped() && (Item->HasLetterText() || (T && T->PageText)));
+    lua_pushboolean(L,T && (T->Flags & FWowItemTemplate::HasLootFlag)); lua_pushstring(L,TCHAR_TO_UTF8(*Link(T,Item->Entry))); return 7;
 }
 int BagLink(lua_State* L)
 {
@@ -396,11 +397,19 @@ int Use(lua_State* L)
     }
     const bool bGift = Item && Item->IsWrapped();
     if (!bGift && T && T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item->Guid, T->StartQuest);
+    else if (!bGift && T && (T->PageText || Item->HasLetterText())) C->ConnectionManager->SendReadItem(B, S, Item->Guid);
     else if (!bGift && T && T->InventoryType) C->ConnectionManager->SendAutoEquipItem(B, S);
     else if (bGift || (T && (T->Flags & FWowItemTemplate::HasLootFlag)))
     {
         uint64 Target;
-        if (ItemTarget(L, 3, Target)) C->ConnectionManager->SendOpenItem(B, S, Item->Guid);
+        if (!ItemTarget(L, 3, Target)) return 0;
+        if (!bGift && !WowLuaApi::CanUseItem(C, *T))
+        {
+            if (auto* Events = C->EventSystem)
+                Events->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Events->ResolveText(TEXT("ERR_CANT_USE_ITEM"))});
+            return 0;
+        }
+        C->ConnectionManager->SendOpenItem(B, S, Item->Guid);
     }
     else if(T && T->UseSpellId) {uint64 Target; if(ItemTarget(L,3,Target)) C->ConnectionManager->SendUseItem(B,S,Item->Guid,T->UseSpellId,Target);}
     return 0;
@@ -1034,6 +1043,7 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
         const auto* T=Item?Template(C,Item->Entry):nullptr; uint64 Target;
         if(C && C->ConnectionManager && T && ItemTarget(S,2,Target)) {
             if(T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item->Guid,T->StartQuest);
+            else if (T->PageText || Item->HasLetterText()) C->ConnectionManager->SendReadItem(255, Slot-1, Item->Guid);
             else if(T->UseSpellId) C->ConnectionManager->SendUseItem(255,Slot-1,Item->Guid,T->UseSpellId,Target);
         }
         return 0;

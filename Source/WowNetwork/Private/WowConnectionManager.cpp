@@ -156,6 +156,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
             PacketHandler.ResetEquipmentSets();
             PacketHandler.CompletedQuests.Reset();
             PacketHandler.ResetTotems();
+            PacketHandler.ResetItemText();
             RepairCursor=false; PacketHandler.GuildCanRepair=false; PacketHandler.GuildRepairRequested=false; PacketHandler.GuildRepairId=0; PacketHandler.GuildWithdrawMoney=0; PacketHandler.ResetGuildState(); PacketHandler.ResetInspectState(); PacketHandler.ArenaIdentities.Reset(); PacketHandler.ResetPvpState(); PacketHandler.ResetLfgState(); PacketHandler.ResetAchievementState(); PacketHandler.ItemRefunds.Empty(); PacketHandler.RequestedItemRefunds.Empty(); PacketHandler.TotalPlayedTime=0; PacketHandler.PlayedTimeReceived=0; PacketHandler.PlayedTimeRequested=false;
             PacketHandler.WeaponProficiency=PacketHandler.ArmorProficiency=0; PacketHandler.HasWeaponProficiency=PacketHandler.HasArmorProficiency=false;
             RequestCharacterList(); return;
@@ -256,6 +257,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
     PacketHandler.CompletedQuests.Reset();
     PacketHandler.QuestLog.Reset();
     PacketHandler.ResetTotems();
+    PacketHandler.ResetItemText();
     PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetRealmClock();
     PacketHandler.ResetServerMotd();
@@ -957,6 +959,7 @@ bool UWowConnectionManager::UseActionSlot(int32 SlotIndex)
             const auto* Item=PacketHandler.EntityManager.FindItem(Guid);
             if(!Item || Item->Entry!=Invocation.ActionId) return false;
             if(T->StartQuest) { SendItemQuestQuery(Guid,T->StartQuest); return true; }
+            if (T->PageText || Item->HasLetterText()) { SendReadItem(Bag, Slot, Guid); return true; }
             if(T->UseSpellId) { SendUseItem(Bag,Slot,Guid,T->UseSpellId,Invocation.TargetGuid); return true; }
             if(T->InventoryType) { SendAutoEquipItem(Bag,Slot); return true; }
             return false;
@@ -1647,6 +1650,7 @@ void UWowConnectionManager::Disconnect()
     PacketHandler.ResetChannels();
     PacketHandler.ResetMapState();
     PacketHandler.ResetGossipState();
+    PacketHandler.ResetItemText();
     if (WorldSocket.IsValid())
     {
         WorldSocket->Disconnect();

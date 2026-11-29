@@ -302,6 +302,26 @@ public:
 
     /** Quest log entries */
     TArray<FWowQuestLogEntry> QuestLog;
+
+    struct FItemTextDocument
+    {
+        uint64 Guid = 0;
+        uint64 Creator = 0;
+        uint32 Material = 0;
+        FString Name;
+        TArray<uint32> Pages;
+        int32 Page = 0;
+        bool bLetter = false;
+    };
+    FItemTextDocument ItemText;
+    void ReadInventoryItem(uint8 Bag, uint8 Slot, uint64 ItemGuid);
+    void ReadWorldItemText(uint64 Guid);
+    void RefreshLetterRead(uint64 Guid);
+    const FString* GetItemTextBody() const;
+    bool HasNextItemTextPage() const;
+    void MoveItemTextPage(int32 Delta);
+    void CloseItemText();
+    void ResetItemText();
     TSet<uint32> CompletedQuests;
     void QueryCompletedQuests();
 
@@ -436,8 +456,20 @@ public:
     uint32 WorldStateRevision=0,QuestPoiRevision=0,MapPoiRevision=0;
     TMap<uint64,uint8> QuestGiverStatuses;
     uint32 QuestGiverStatusRevision=0;
-    struct FGameObjectTemplate {uint32 Entry=0,Type=0,Display=0,Data[24]={}; FString Name; float Scale=1;};
+    struct FGameObjectTemplate
+    {
+        uint32 Entry=0,Type=0,Display=0,Data[24]={}; FString Name; float Scale=1;
+        uint32 PageText() const
+        {
+            return Type == WowGameObjectType::TEXT_OBJECT ? Data[0] : Type == WowGameObjectType::GOOBER ? Data[7] : 0u;
+        }
+        uint32 PageMaterial() const
+        {
+            return Type == WowGameObjectType::TEXT_OBJECT ? Data[2] : Type == WowGameObjectType::GOOBER ? Data[9] : 0u;
+        }
+    };
     TMap<uint32,FGameObjectTemplate> GameObjectTemplates;
+    void RequestGameObjectTemplate(uint32 Entry, uint64 Guid);
     TMap<uint32,double> GameObjectQueries;
     TSet<uint32> MissingGameObjects;
     struct FMinimapPing {uint64 Guid=0; uint32 Map=0; FVector Position=FVector::ZeroVector; double At=0;} MinimapPing;
@@ -459,6 +491,12 @@ public:
     uint32 SpiritHealerRevision = 0;
     void OfferSpiritHealer(uint64 Guid);
     void AcceptSpiritHealer();
+    void CloseGossip();
+
+    void RequestLetterText(uint64 Guid);
+    const FString* FindLetterText(uint64 Guid) const { return LetterTexts.Find(Guid); }
+    bool HasLetterTextFailed(uint64 Guid) const { return FailedLetterGuid == Guid && Guid != 0; }
+    void ResetLetterTexts();
     void RespondToResurrection(bool Accept);
     bool CorpseKnown=false,CorpseRequested=false;
     double CorpseDeadline=0;
@@ -710,6 +748,9 @@ public:
     FOnQuestComplete OnQuestComplete;
     FOnQuestRewarded OnQuestRewarded;
     FSimpleMulticastDelegate OnQuestQueryComplete;
+    FSimpleMulticastDelegate OnItemTextBegin, OnItemTextReady, OnItemTextClosed;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnGameObjectTemplate, uint32);
+    FOnGameObjectTemplate OnGameObjectTemplate;
     DECLARE_MULTICAST_DELEGATE_OneParam(FOnTotemUpdated, uint8);
     FOnTotemUpdated OnTotemUpdated;
     FSimpleMulticastDelegate OnQuestLogFull;
@@ -1060,6 +1101,23 @@ private:
     void HandleQuestgiverOfferReward(FPacketReader& R);
     void HandleQuestgiverQuestComplete(FPacketReader& R);
     void RegisterQuestProgressHandlers();
+    void RegisterItemTextHandlers();
+    void HandleReadItemOK(FPacketReader& R);
+    void HandleReadItemFailed(FPacketReader& R);
+    void HandleGameObjectPageText(FPacketReader& R);
+    void HandlePageText(FPacketReader& R);
+    void OnReadingGameObjectTemplate(uint32 Entry);
+    void OnItemTextCreatorName(uint64 Guid, const FString& Name);
+    void OpenItemText(FItemTextDocument Document);
+    void OpenInventoryItemText(const FWowItemEntity& Item, const FWowItemTemplate& Template, bool bLetter);
+    void DeliverItemTextPage();
+    struct FItemTextPage { FString Text; uint32 Next = 0; };
+    TMap<uint32, FItemTextPage> ItemTextPages;
+    TMap<uint32, double> ExpectedItemTextPages;
+    TSet<uint64> ApprovedItemTextGuids;
+    uint64 PendingItemReadGuid = 0;
+    uint64 PendingWorldItemText = 0;
+    double PendingItemReadUntil = 0;
     void RegisterTotemHandlers();
     void HandleTotemCreated(FPacketReader& R);
     void ForgetRemovedTotem(uint64 Guid);
@@ -1141,6 +1199,11 @@ private:
     void HandleCorpseReclaimDelay(FPacketReader& R);
     void HandleResurrectRequest(FPacketReader& R);
     void HandleSpiritHealerConfirm(FPacketReader& R);
+    void HandleLetterText(FPacketReader& R);
+    void SendNextLetterQuery();
+    TMap<uint64, FString> LetterTexts;
+    TArray<uint64> PendingLetterTexts;
+    uint64 FailedLetterGuid = 0;
 
     // ── Player progression handlers ─────────────────────────────────────────
     void HandleLevelUpInfo(FPacketReader& R);

@@ -27,6 +27,7 @@ public:
     const FString* SpellFocusName(uint32 Id) const { return SpellFocusNames.Find(Id); }
     const FString* MechanicName(uint32 Id) const { return MechanicNames.Find(Id); }
     const FString* BagFamilyName(uint32 Id) const { return BagFamilyNames.Find(Id); }
+    const FString* PageMaterialName(uint32 Id) const { return PageMaterials.Find(Id); }
     struct FTotemCategory { FString Name; uint32 Type = 0; uint32 Mask = 0; };
     const FTotemCategory* TotemCategory(uint32 Id) const { return TotemCategories.Find(Id); }
     const FString* TotemCategoryName(uint32 Id) const
@@ -63,6 +64,7 @@ private:
     TMap<uint32,FString> SpellFocusNames, MechanicNames;
     TMap<uint32,FTotemCategory> TotemCategories;
     TMap<uint32,FString> BagFamilyNames;
+    TMap<uint32,FString> PageMaterials;
     TMap<uint64,FString> SubclassMaskNames;
     TMap<uint32,FItemLimit> ItemLimits;
     TMap<uint32,FItemSet> ItemSets;

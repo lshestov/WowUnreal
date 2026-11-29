@@ -1,0 +1,32 @@
+{
+  "description": "Reject a level-restricted bag item with the original error, then verify the eligible box opens with item names resolved even on a cold cache.",
+  "qaClass": 8,
+  "qaLevel": 12,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"underlevelDidNotOpenItem","phase":"loot-requirement","direction":"tx","opcode":"00AC","minCount":0,"maxCount":0},
+    {"name":"underlevelDidNotCastItem","phase":"loot-requirement","direction":"tx","opcode":"00AB","minCount":0,"maxCount":0},
+    {"name":"openEligibleBox","phase":"loot-labels","direction":"tx","opcode":"00AC","minBytes":2,"maxBytes":2,"minCount":1,"maxCount":1},
+    {"name":"twoOrMoreRationRows","phase":"loot-labels","direction":"rx","opcode":"0160","minBytes":58,"minCount":1,"maxCount":1},
+    {"name":"queryLootItemTemplates","phase":"loot-labels","direction":"tx","opcode":"0056","minBytes":4,"maxBytes":4,"minCount":2},
+    {"name":"receiveLootItemTemplates","phase":"loot-labels","direction":"rx","opcode":"0058","minBytes":418,"minCount":2}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==12); SetCVar('autoLootDefault','0'); SendChatMessage('.additem 6647','SAY'); SendChatMessage('.additem 9539','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(6647)==1 and GetItemInfo(6647)=='Bloated Catfish' and select(5,GetItemInfo(6647))==15 and GetItemCount(9539)==1 and GetItemInfo(9539)=='Box of Rations'","timeout":18},
+    {"op":"lua","code":"QALootAtOpen={}; QALootOpened=0; QALootError=0; local watch=CreateFrame('Frame'); watch:RegisterEvent('LOOT_OPENED'); watch:RegisterEvent('UI_ERROR_MESSAGE'); watch:SetScript('OnEvent',function(_,event,value) if event=='LOOT_OPENED' then QALootOpened=QALootOpened+1; for i=1,GetNumLootItems() do local icon,name,count,quality,locked=GetLootSlotInfo(i); QALootAtOpen[i]=icon and name and name~=RETRIEVING_ITEM_INFO and count>=1 and type(quality)=='number' and name or false end; print('QA_MOVE loot-named') elseif value==ERR_CANT_USE_ITEM then QALootError=QALootError+1 end end); if not IsBagOpen(0) then OpenBackpack() end; function QAFindBagButton(id) local bagSlot; for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==id then bagSlot=slot end end; assert(bagSlot); for i=1,NUM_CONTAINER_FRAMES do local frame=_G['ContainerFrame'..i]; if frame and frame:IsVisible() and frame:GetID()==0 then return frame:GetName()..'Item'..(frame.size+1-bagSlot) end end end; QAOpenButton=assert(QAFindBagButton(6647)); print('QA_MOVE loot-requirement')"},
+    {"op":"click_frame","nameFromGlobal":"QAOpenButton","button":"RightButton"},
+    {"op":"lua_wait","condition":"QALootError==1 and not LootFrame:IsVisible() and GetItemCount(6647)==1 and GetNumLootItems()==0","timeout":10},
+    {"op":"capture","name":"01-level-12-cannot-open-level-15-catfish"},
+    {"op":"lua","code":"QAOpenButton=assert(QAFindBagButton(9539)); print('QA_MOVE loot-labels')"},
+    {"op":"click_frame","nameFromGlobal":"QAOpenButton","button":"RightButton"},
+    {"op":"lua_wait","condition":"(function() if QALootOpened~=1 or not LootFrame:IsVisible() or LootFrame.page~=1 then return false end; for i=1,GetNumLootItems() do if not QALootAtOpen[i] then return false end end; local names={}; for button=1,4 do local row=_G['LootButton'..button]; local text=_G['LootButton'..button..'Text']; if row and row:IsVisible() and row.slot then local icon,name,count,quality,locked=GetLootSlotInfo(row.slot); if name and QALootAtOpen[row.slot]==name and text:GetText()==name and icon and count>=1 and count<=3 and quality==1 and not locked then names[name]=true end end end; return names['Moonberry Juice'] and names['Moon Harvest Pumpkin'] end)()","timeout":14},
+    {"op":"capture","name":"02-real-labels-after-item-template-replies"},
+    {"op":"lua","code":"CloseLoot()"},
+    {"op":"lua_wait","condition":"not LootFrame:IsVisible() and GetItemCount(9539)==1 and GetItemCount(6647)==1","timeout":10}
+  ]
+}

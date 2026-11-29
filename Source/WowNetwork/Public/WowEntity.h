@@ -449,6 +449,7 @@ struct FWowItemTemplate
     uint32 Id=0, Class=0, Subclass=0, DisplayId=0, Quality=0, InventoryType=0, RequiredLevel=0;
     uint32 Flags=0, SellPrice=0, ItemLevel=0, MaxStack=1, ContainerSlots=0, Armor=0, Delay=0, MaxDurability=0, BagFamily=0;
     uint32 TotemCategory = 0;
+    uint32 PageText = 0, PageLanguage = 0, PageMaterial = 0;
     uint32 Flags2=0,BuyPrice=0,AllowableClass=MAX_uint32,AllowableRace=MAX_uint32;
     uint32 RequiredSkill=0,RequiredSkillRank=0,RequiredSpell=0,RequiredReputationFaction=0,RequiredReputationRank=0,Bonding=0;
     float DamageMin=0, DamageMax=0;
@@ -493,6 +494,8 @@ namespace WowNpcFlags
 
 namespace WowGameObjectType
 {
+    inline constexpr uint8 TEXT_OBJECT = 9;
+    inline constexpr uint8 GOOBER = 10;
     inline constexpr uint8 MAILBOX = 19;
 }
 
@@ -1049,6 +1052,7 @@ struct WOWNETWORK_API FWowItemEntity : public FWowEntity
     int32 GetDuration() const { return static_cast<int32>(GetField(ItemField::DURATION)); }
     uint32 GetItemFlags() const { return GetField(ItemField::FLAGS); }
     bool IsWrapped() const { return (GetItemFlags() & 0x00000008u) != 0; }
+    bool HasLetterText() const { return (GetItemFlags() & 0x200u) != 0; }
     int32 GetDurability() const { return static_cast<int32>(GetField(ItemField::DURABILITY)); }
     int32 GetMaxDurability() const { return static_cast<int32>(GetField(ItemField::MAX_DURABILITY)); }
 

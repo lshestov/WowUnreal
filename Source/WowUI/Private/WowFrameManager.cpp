@@ -787,6 +787,7 @@ void FWowFrameManager::MergeTemplate(FWowFrameDef& Target, const FWowFrameDef& T
 	if (Target.ButtonText.IsEmpty()) Target.ButtonText = Template.ButtonText;
     if(Target.NormalFont.IsEmpty()) Target.NormalFont=Template.NormalFont;
     if(Target.EditFont.IsEmpty()) Target.EditFont=Template.EditFont;
+    if (Target.SimpleHtmlFont.IsEmpty()) Target.SimpleHtmlFont = Template.SimpleHtmlFont;
     if(Target.HighlightFont.IsEmpty()) Target.HighlightFont=Template.HighlightFont;
     if(Target.DisabledFont.IsEmpty()) Target.DisabledFont=Template.DisabledFont;
 	Target.bMultiLine|=Template.bMultiLine;
@@ -1427,6 +1428,15 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 				}
 			}
 		}
+		else if (Def.Type == EWowFrameType::SimpleHTML)
+		{
+			auto* Text = CastChecked<UWowTextBlock>(CreateTextBlock(ContainerWidget));
+			Text->SetJustification(ETextJustify::Left);
+			Text->SetVerticalJustification(TEXT("TOP"));
+			Text->SetAutoWrapText(true);
+			AddFillChild(Text, 50, ESlateVisibility::HitTestInvisible);
+			PrimaryTextWidgets.Add(Handle, Text);
+		}
 		else if (Def.Type == EWowFrameType::EditBox && (Def.bMultiLine || (Def.Name.Contains(TEXT("ChatFrame")) && Def.Name.EndsWith(TEXT("EditBox")))))
 		{
 			auto* Edit=NewObject<UWowMultiLineEditBox>(ContainerWidget);
@@ -1792,6 +1802,8 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 	{
 		EventSystem->CreateFrameObject(Handle, Resolved.Name, Resolved.FrameID);
         if(Resolved.Type==EWowFrameType::EditBox && !Resolved.EditFont.IsEmpty()) EventSystem->ApplyRegionFont(Resolved.Name,Resolved.EditFont);
+        if (Resolved.Type == EWowFrameType::SimpleHTML && !Resolved.SimpleHtmlFont.IsEmpty())
+            EventSystem->ApplyRegionFont(Resolved.Name, Resolved.SimpleHtmlFont);
         if(!Resolved.MessageFont.IsEmpty()) EventSystem->ApplyRegionFont(Resolved.Name,Resolved.MessageFont);
 
 		if (Entry.ParentHandle != -1)

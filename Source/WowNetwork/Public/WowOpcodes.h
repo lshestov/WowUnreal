@@ -336,6 +336,12 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_QUEST_UPDATE_ADD_KILL   = 0x0199;
     inline constexpr uint16 CMSG_QUEST_QUERY             = 0x005C;
     inline constexpr uint16 SMSG_QUEST_QUERY_RESPONSE    = 0x005D;
+    inline constexpr uint16 CMSG_PAGE_TEXT_QUERY         = 0x005A;
+    inline constexpr uint16 SMSG_PAGE_TEXT_QUERY_RESPONSE = 0x005B;
+    inline constexpr uint16 CMSG_READ_ITEM               = 0x00AD;
+    inline constexpr uint16 SMSG_READ_ITEM_OK            = 0x00AE;
+    inline constexpr uint16 SMSG_READ_ITEM_FAILED        = 0x00AF;
+    inline constexpr uint16 SMSG_GAMEOBJECT_PAGETEXT      = 0x01DF;
     inline constexpr uint16 CMSG_QUERY_QUESTS_COMPLETED  = 0x0500;
     inline constexpr uint16 SMSG_QUERY_QUESTS_COMPLETED_RESPONSE = 0x0501;
 
@@ -368,6 +374,8 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_TOGGLE_PVP              = 0x0253;
     inline constexpr uint16 CMSG_SPIRIT_HEALER_ACTIVATE  = 0x021C;
     inline constexpr uint16 SMSG_SPIRIT_HEALER_CONFIRM   = 0x0222;
+    inline constexpr uint16 CMSG_ITEM_TEXT_QUERY         = 0x0243;
+    inline constexpr uint16 SMSG_ITEM_TEXT_QUERY_RESPONSE = 0x0244;
     inline constexpr uint16 CMSG_OPT_OUT_OF_LOOT         = 0x0409;
     inline constexpr uint16 CMSG_WHO                     = 0x0062;
     inline constexpr uint16 SMSG_GROUP_LIST              = 0x007D;

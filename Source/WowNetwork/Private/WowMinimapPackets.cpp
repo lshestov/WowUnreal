@@ -16,9 +16,17 @@ void FWowPacketHandler::HandleQuestgiverStatuses(FPacketReader& R)
 }
 void UWowConnectionManager::RequestGameObjectTemplate(uint32 Entry,uint64 Guid)
 {
-    auto& H=PacketHandler; const double Now=FPlatformTime::Seconds();
-    if(!Entry || GetState()!=EWowSessionState::WorldInGame || H.GameObjectTemplates.Contains(Entry) || H.MissingGameObjects.Contains(Entry) || H.GameObjectQueries.FindRef(Entry)>Now) return;
-    H.GameObjectQueries.Add(Entry,Now+15); TArray<uint8> Data; Data.Append(reinterpret_cast<const uint8*>(&Entry),4); Data.Append(reinterpret_cast<const uint8*>(&Guid),8); SendRawPacket(0x05E,Data);
+    if (GetState() == EWowSessionState::WorldInGame) PacketHandler.RequestGameObjectTemplate(Entry, Guid);
+}
+void FWowPacketHandler::RequestGameObjectTemplate(uint32 Entry, uint64 Guid)
+{
+    const double Now = FPlatformTime::Seconds();
+    if (!Entry || !OnSendPacket.IsBound() || GameObjectTemplates.Contains(Entry) || MissingGameObjects.Contains(Entry) || GameObjectQueries.FindRef(Entry) > Now) return;
+    GameObjectQueries.Add(Entry, Now + 15);
+    TArray<uint8> Data;
+    Data.Append(reinterpret_cast<const uint8*>(&Entry), sizeof(Entry));
+    Data.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+    OnSendPacket.Execute(0x05E, Data);
 }
 void FWowPacketHandler::HandleGameObjectQueryResponse(FPacketReader& R)
 {
@@ -31,4 +39,5 @@ void FWowPacketHandler::HandleGameObjectQueryResponse(FPacketReader& R)
     if(R.Remaining()!=24*4+4+6*4) return; for(uint32& Value:T.Data) Value=R.ReadU32(); T.Scale=R.ReadFloat();
     if(!FMath::IsFinite(T.Scale) || T.Scale<=0 || T.Scale>1000) return; R.Skip(6*4);
     GameObjectTemplates.Add(Entry,MoveTemp(T)); GameObjectQueries.Remove(Entry);
+    OnGameObjectTemplate.Broadcast(Entry);
 }

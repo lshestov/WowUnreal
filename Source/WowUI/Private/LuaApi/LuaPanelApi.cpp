@@ -135,6 +135,11 @@ void WowLuaApi::SetUiPreference(lua_State* L,const FString& Key,int32 Value)
 }
 void WowLuaApi::RegisterPanelApi(lua_State* L)
 {
+    RegisterPanel(L, "CloseGossip", [](lua_State* S) {
+        if (auto* Context = GetContext(S); Context && Context->ConnectionManager)
+            Context->ConnectionManager->PacketHandler.CloseGossip();
+        return 0;
+    });
     RegisterPanel(L,"GetAutoCompleteResults",[](lua_State* S)->int {
         auto* C=GetContext(S); const FString Prefix=UTF8_TO_TCHAR(luaL_optstring(S,1,"")); const int32 Max=FMath::Clamp(int32(luaL_optinteger(S,4,10)),1,100); TArray<FString> Names;
         if(C && C->ConnectionManager)

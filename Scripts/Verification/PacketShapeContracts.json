@@ -1,6 +1,74 @@
 {
   "contracts": [
     {
+      "name": "CMSG_READ_ITEM",
+      "direction": "tx",
+      "sizes": [
+        2
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:65",
+      "layout": "A bag byte and a slot byte select a readable item carried by this character."
+    },
+    {
+      "name": "SMSG_READ_ITEM_OK",
+      "direction": "rx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:559",
+      "layout": "A full item GUID authorizes the matching item read and its page chain."
+    },
+    {
+      "name": "SMSG_READ_ITEM_FAILED",
+      "direction": "rx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:569",
+      "layout": "The paired realm emits the full item GUID on denial. Its separate inventory error carries the reason."
+    },
+    {
+      "name": "CMSG_PAGE_TEXT_QUERY",
+      "direction": "tx",
+      "sizes": [
+        12
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:361",
+      "layout": "A u32 page ID precedes the full source object GUID."
+    },
+    {
+      "name": "SMSG_PAGE_TEXT_QUERY_RESPONSE",
+      "direction": "rx",
+      "min": 9,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QueryHandler.cpp:371",
+      "layout": "A u32 page ID, null-terminated UTF-8 body and u32 next page ID. Zero marks the last page."
+    },
+    {
+      "name": "SMSG_GAMEOBJECT_PAGETEXT",
+      "direction": "rx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/GameObject/GameObject.cpp:1759",
+      "layout": "The full GUID identifies the readable game object. Its cached template supplies the first page ID."
+    },
+    {
+      "name": "CMSG_ITEM_TEXT_QUERY",
+      "direction": "tx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:1468",
+      "layout": "The body is the full item-instance GUID, including the high part. Two saved letters of the same item entry have separate bodies."
+    },
+    {
+      "name": "SMSG_ITEM_TEXT_QUERY_RESPONSE",
+      "direction": "rx",
+      "min": 1,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:1475",
+      "layout": "Success is a zero byte, the full item-instance GUID and a null-terminated UTF-8 body. The failure form is a single byte with value 1 and no GUID."
+    },
+    {
       "name": "CMSG_PET_SET_ACTION",
       "direction": "tx",
       "sizes": [

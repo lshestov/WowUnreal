@@ -205,6 +205,7 @@ struct WOWUI_API FWowFrameDef
 	FString ButtonText;
 	FString NormalFont,HighlightFont,DisabledFont;
 	FString EditFont;
+	FString SimpleHtmlFont;
 	bool bMultiLine=false;
 	int32 EditBoxLetters=0;
 	TMap<FString, FWowTextureElement> ButtonTextureRegions;

@@ -308,6 +308,7 @@ public:
 
     /** Use an interactable gameobject such as a mailbox */
     UFUNCTION(BlueprintCallable) void SendGameObjectUse(int64 GameObjectGuid);
+    void SendReadItem(uint8 Bag, uint8 Slot, uint64 ItemGuid);
 
     /** Send banker activate to open the bank window */
     UFUNCTION(BlueprintCallable) void SendBankerActivate(int64 BankerGuid);
