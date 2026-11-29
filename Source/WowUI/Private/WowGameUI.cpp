@@ -6,6 +6,7 @@
 #include "Widgets/SWowVendorWindow.h"
 #include "Widgets/SWowQuestDialog.h"
 #include "WowUIManager.h"
+#include "WowEventSystem.h"
 #include "WowLuaVM.h"
 #include "LuaApi/LuaApiRegistry.h"
 #include "Engine/GameInstance.h"
@@ -56,7 +57,12 @@ bool UWowGameUI::CloseActiveWindow()
     if(TradeWindow.IsValid() && TradeWindow->GetVisibility().IsVisible()) { OnCancelTrade(); return true; }
     if(VendorWindow.IsValid() && VendorWindow->GetVisibility().IsVisible()) { OnCloseVendor(); return true; }
     if(LootWindow.IsValid() && LootWindow->GetVisibility().IsVisible()) { OnCloseLoot(); return true; }
-    if(QuestDialog.IsValid() && QuestDialog->GetVisibility().IsVisible()) { HideQuestDialog(); return true; }
+    if (QuestDialog.IsValid() && QuestDialog->GetVisibility().IsVisible())
+    {
+        OnQuestDecline();
+        HideQuestDialog();
+        return true;
+    }
     return false;
 }
 
@@ -135,16 +141,21 @@ void UWowGameUI::PrepareQuestDialog(uint64 Guid, const FWowQuestDetails* Details
     auto* GameInstance = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
     auto* UI = GameInstance ? GameInstance->GetSubsystem<UWowUIManager>() : nullptr;
     if (!UI || !UI->GetFrameManager() || !QuestDialog) return;
-    const auto* Entity = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.Find(Guid) : nullptr;
+    const auto* Packets = ConnectionManager ? &ConnectionManager->PacketHandler : nullptr;
+    const auto* Entity = Packets ? Packets->EntityManager.Find(Guid) : nullptr;
     FString Name;
-    if (Entity)
+    if (Packets)
     {
-        const auto& Packets = ConnectionManager->PacketHandler;
-        if (Packets.EntityManager.FindItem(Guid))
+        if (const auto* Member = Packets->GroupInfo.FindMember(Guid)) Name = Member->Name;
+        if (Name.IsEmpty()) Name = Packets->PlayerNameCache.FindRef(Guid);
+        if (Name.IsEmpty() && Entity)
         {
-            if (const auto* Item = Packets.ItemTemplates.Find(Entity->Entry)) Name = Item->Name;
+            if (Entity->IsItem())
+            {
+                if (const auto* Item = Packets->ItemTemplates.Find(Entity->Entry)) Name = Item->Name;
+            }
+            else Name = Packets->CreatureNameCache.FindRef(Entity->Entry);
         }
-        else Name = Packets.CreatureNameCache.FindRef(Entity->Entry);
     }
     QuestDialog->SetPresentation(*UI->GetFrameManager(),Name,Entity && Entity->IsUnit() ? Guid : 0);
     if (Details) QuestDialog->PrepareItems(*UI, ConnectionManager, *Details);
@@ -152,7 +163,9 @@ void UWowGameUI::PrepareQuestDialog(uint64 Guid, const FWowQuestDetails* Details
 
 void UWowGameUI::ShowQuestDialog(const FWowQuestDetails& QuestDetails)
 {
-    PrepareQuestDialog(QuestDetails.QuestGiverGuid, &QuestDetails);
+    const uint64 Sharer = ConnectionManager
+        ? QuestDetails.GetSharingPlayer(ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid) : 0;
+    PrepareQuestDialog(Sharer ? Sharer : QuestDetails.QuestGiverGuid, &QuestDetails);
     if (QuestDialog.IsValid())
     {
         QuestDialog->ShowQuestDetails(FormatQuest(QuestDetails,ConnectionManager));
@@ -407,8 +420,14 @@ void UWowGameUI::OnQuestAccept(uint64 QuestGiverGuid, uint32 QuestId)
 {
     if (ConnectionManager)
     {
-        if (!ConnectionManager->PacketHandler.QuestLog.ContainsByPredicate([QuestId](const auto& Q){return Q.QuestId==QuestId;}))
+        const auto& Packets = ConnectionManager->PacketHandler;
+        if (!Packets.QuestLog.ContainsByPredicate([QuestId](const auto& Q){return Q.QuestId==QuestId;}))
+        {
             ConnectionManager->SendQuestAccept(QuestGiverGuid, QuestId);
+            if (Packets.QuestDetails.GetSharingPlayer(Packets.EntityManager.LocalPlayerGuid) &&
+                Packets.QuestDetails.QuestId == QuestId && Packets.QuestDetails.bShareResponseSent)
+                NotifySharedQuestClosed();
+        }
         UE_LOG(LogWowGameUI, Log, TEXT("Accepting quest %u from questgiver %llu"), QuestId, QuestGiverGuid);
     }
 }
@@ -425,6 +444,14 @@ void UWowGameUI::OnQuestComplete(uint64 QuestGiverGuid, uint32 QuestId, int32 Re
 
 void UWowGameUI::OnQuestDecline()
 {
+    if (ConnectionManager && ConnectionManager->SendSharedQuestDecline(GetShownQuestId()))
+        NotifySharedQuestClosed();
     UE_LOG(LogWowGameUI, Log, TEXT("Quest declined by user"));
-    // No packet needs to be sent for quest decline - just close the dialog
+}
+
+void UWowGameUI::NotifySharedQuestClosed()
+{
+    auto* GameInstance = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
+    auto* UI = GameInstance ? GameInstance->GetSubsystem<UWowUIManager>() : nullptr;
+    if (auto* Events = UI ? UI->GetEventSystem() : nullptr) Events->FireEvent(TEXT("QUEST_FINISHED"));
 }

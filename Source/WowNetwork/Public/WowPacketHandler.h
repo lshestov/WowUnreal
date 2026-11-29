@@ -529,6 +529,11 @@ public:
     const FWowEquipmentSet* FindEquipmentSet(uint32 Index) const;
     const FWowEquipmentSet* FindEquipmentSet(const FString& Name) const;
     TOptional<FWowEquipmentSetItemLocation> FindEquipmentSetItem(uint64 Guid) const;
+    bool RequestSocketGems(uint64 ItemGuid, const uint64 (&Gems)[3]);
+    bool IsSocketRequestPending(uint64 ItemGuid) const;
+    void ResetSocketGems();
+    uint32 GetSocketResultRevision() const { return SocketResultRevision; }
+    uint64 GetSocketResultItem() const { return SocketResultItem; }
     uint32 GetEquipmentSetRevision() const { return EquipmentSetRevision; }
     uint32 GetEquipmentSetSession() const { return EquipmentSetSession; }
     uint32 GetEquipmentSetSwapRevision() const { return EquipmentSetSwapRevision; }
@@ -664,6 +669,11 @@ public:
 
     /** Current pet action bar state */
     FWowPetActionBarState PetActionBar;
+    bool HasControlledVehicleActionBar() const;
+    const FWowPetActionSlot* GetControlledVehicleActionSlot(int32 Index) const;
+    bool RequestControlledVehicleCast(int32 Slot, uint8 Counter, uint64 TargetGuid, const FVector* Ground = nullptr,
+        const struct FWowVehicleSpellTrajectory* Trajectory = nullptr);
+    bool IsControlledVehicleCastPending(uint8 Counter, uint32 Spell) const;
 
     // Events
     FOnLoginVerifyWorld OnLoginVerifyWorld;
@@ -743,6 +753,8 @@ public:
     DECLARE_MULTICAST_DELEGATE_OneParam(FBankSlotResult,uint32);
     FBankSlotResult OnBankSlotResult;
     FOnQuestDialog OnQuestDialog;
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnQuestShareResult, uint8, const FString&);
+    FOnQuestShareResult OnQuestShareResult;
     FOnQuestRewardDialog OnQuestRewardDialog;
     FOnQuestAccepted OnQuestAccepted;
     FOnQuestComplete OnQuestComplete;
@@ -773,6 +785,8 @@ public:
     FOnRaidTargetsUpdated OnRaidTargetsUpdated;
     FOnReadyCheckUpdated OnReadyCheckUpdated;
     FOnGroupInviteReceived OnGroupInviteReceived;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnGroupInviteDeclined, const FString&);
+    FOnGroupInviteDeclined OnGroupInviteDeclined;
     FSimpleMulticastDelegate OnGroupUninvited;
     FOnArenaUnitDestroyed OnArenaUnitDestroyed;
     FOnPartyCommandResult OnPartyCommandResult;
@@ -790,6 +804,15 @@ public:
     TOptional<uint64> ActiveMoverOverride;
     uint64 GetActiveMover() const { return ActiveMoverOverride.IsSet() ? ActiveMoverOverride.GetValue() : EntityManager.LocalPlayerGuid; }
     void ReconcileClientControl();
+    const FWowEntity* GetRiddenVehicle(const FWowEntity* Rider) const;
+    bool RequestSpellClick(uint64 Guid);
+    bool RequestVehicleExit();
+    bool RequestVehicleSeatStep(bool bNext);
+    bool RequestVehicleSeatSwitch(int32 VirtualSeat);
+    void ExpireVehicleSeatChange(double Now);
+    const FWowEntity* FindVehicleSeatOccupant(uint64 VehicleGuid, int8 Seat) const;
+    const FWowEntity* ResolveVehicleVirtualSeat(const FWowEntity* Unit, int32 VirtualSeat, int8& OutSeat,
+        const FWowEntity** OutRoot = nullptr) const;
     FOnEntityDeath OnClearMissilesForTarget;
     FSimpleMulticastDelegate OnDurabilityDeath;
     FOnLocalCollisionHeightChanged OnLocalCollisionHeightChanged;
@@ -1015,6 +1038,21 @@ private:
     void HandleLocalFlightPermission(bool bCanFly, const TArray<uint8>& Data);
     uint64 LastLocalMovementGuid = 0;
     FWowMovementInfo LastLocalMovement;
+    struct FSeatRootOrder
+    {
+        uint16 AckOpcode;
+        uint32 Counter;
+    };
+    struct FVehicleSeatChange
+    {
+        uint64 Rider = 0;
+        double Deadline = 0;
+        TArray<FSeatRootOrder> RootOrders;
+    };
+    FVehicleSeatChange PendingSeatChange;
+    void BeginVehicleSeatChange(uint64 Rider);
+    void FinishVehicleSeatChange();
+    friend class FWowVehicleSeatRootAckTest;
     void HandleMessageChat(FPacketReader& R);
     void HandleTutorialFlags(FPacketReader& R);
     void ResetTutorialFlags();
@@ -1071,6 +1109,9 @@ private:
     void HandleAuraRecords(FPacketReader& R,uint64 TargetGuid,bool All=false);
     void HandlePowerUpdate(FPacketReader& R);
     void HandleMonsterMove(FPacketReader& R);
+    void HandleMonsterMoveTransport(FPacketReader& R);
+    void ReadMonsterMove(FPacketReader& R, bool bTransport);
+    void HandlePlayerVehicleData(FPacketReader& R);
     void HandleInventoryChangeFailure(FPacketReader& R);
     void HandleAddonInfo(FPacketReader& R);
     void HandleEquipmentSetList(FPacketReader& R);
@@ -1097,11 +1138,17 @@ private:
     void HandleMinimapPing(FPacketReader& R);
     void HandleQuestQueryResponse(FPacketReader& R);
     void HandleQuestgiverQuestDetails(FPacketReader& R);
+    void HandleQuestShareResult(FPacketReader& R);
     void HandleQuestgiverRequestItems(FPacketReader& R);
     void HandleQuestgiverOfferReward(FPacketReader& R);
     void HandleQuestgiverQuestComplete(FPacketReader& R);
     void RegisterQuestProgressHandlers();
     void RegisterItemTextHandlers();
+    void HandleSocketGemsResult(FPacketReader& R);
+    uint64 PendingSocketItem = 0;
+    double PendingSocketUntil = 0.;
+    uint32 SocketResultRevision = 0;
+    uint64 SocketResultItem = 0;
     void HandleReadItemOK(FPacketReader& R);
     void HandleReadItemFailed(FPacketReader& R);
     void HandleGameObjectPageText(FPacketReader& R);
@@ -1169,6 +1216,7 @@ private:
     void HandleRaidReadyCheckFinished(FPacketReader& R);
     void HandlePartyCommandResult(FPacketReader& R);
     void HandleGroupInvite(FPacketReader& R);
+    void HandleGroupInviteDeclined(FPacketReader& R);
     void HandleWho(FPacketReader& R);
 
     // ── Taxi / Flight Path handlers ─────────────────────────────────────────
@@ -1274,6 +1322,8 @@ private:
 
     // ── Pet system handlers ─────────────────────────────────────────────────
     void HandlePetSpells(FPacketReader& R);
+    struct FVehicleCastRequest { uint64 Caster = 0; uint32 Spell = 0; double Expires = 0.; };
+    TMap<uint8, FVehicleCastRequest> VehicleCastRequests;
     void HandlePetLearnedSpell(FPacketReader& R);
     void HandlePetUnlearnedSpell(FPacketReader& R);
     void HandlePetSpellNotice(FPacketReader& R, bool bLearned);

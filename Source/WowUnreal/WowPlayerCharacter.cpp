@@ -2,6 +2,7 @@
 #include "WowGameplayController.h"
 #include "WowPlayerMovementComponent.h"
 #include "Coord/WowCoordinate.h"
+#include "Formats/Dbc/DbcStore.h"
 #include "Components/CapsuleComponent.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -507,7 +508,42 @@ void AWowPlayerCharacter::OnZoom(const FInputActionValue& Value)
 {
 	float Delta = Value.Get<float>();
 	float Current = CameraBoom->TargetArmLength;
-	CameraBoom->TargetArmLength = FMath::Clamp(Current - Delta * 50.0f, MinCameraDistance, MaxCameraDistance);
+    const float Minimum=CameraVehicleId ? SeatMinDistance : MinCameraDistance;
+    const float Maximum=CameraVehicleId ? SeatMaxDistance : MaxCameraDistance;
+	CameraBoom->TargetArmLength = FMath::Clamp(Current - Delta * 50.0f, Minimum, Maximum);
+}
+
+void AWowPlayerCharacter::SetVehicleCamera(uint32 VehicleId, int8 SeatIndex)
+{
+    if (VehicleId==CameraVehicleId && SeatIndex==CameraVehicleSeat) return;
+    if (!CameraVehicleId) FootCameraDistance=CameraBoom->TargetArmLength;
+    if (bUsingVehicleZoom) VehicleZoomDistance=CameraBoom->TargetArmLength;
+    CameraVehicleId=VehicleId;
+    CameraVehicleSeat=SeatIndex;
+    const auto* Seat=FDbcStore::Get().MapUi().Seat(VehicleId,SeatIndex);
+    bUsingVehicleZoom=Seat && (Seat->Flags & 0x01000000);
+    SeatMinDistance=MinCameraDistance;
+    SeatMaxDistance=MaxCameraDistance;
+    float Desired=FootCameraDistance;
+    if (bUsingVehicleZoom)
+    {
+        // The original stores a separate zoom for these seats, initially 50 yards.
+        SeatMaxDistance=50.f*FWowCoordinate::SCALE;
+        Desired=VehicleZoomDistance;
+    }
+    else if (Seat && (Seat->FlagsB & 0x400))
+    {
+        if (Seat->FlagsB & 0x4000) SeatMinDistance=Seat->CameraMin*FWowCoordinate::SCALE;
+        if (Seat->FlagsB & 0x8000) SeatMaxDistance=Seat->CameraMax*FWowCoordinate::SCALE;
+        const float Preferred=Seat->CameraDistance*FWowCoordinate::SCALE;
+        if (Seat->FlagsB & 0x800)
+        {
+            if ((Preferred>Desired && !(Seat->FlagsB&0x1000)) || (Preferred<Desired && !(Seat->FlagsB&0x2000)))
+                Desired=Preferred;
+        }
+    }
+    SeatMaxDistance=FMath::Max(SeatMinDistance,SeatMaxDistance);
+    CameraBoom->TargetArmLength=VehicleId ? FMath::Clamp(Desired,SeatMinDistance,SeatMaxDistance) : FootCameraDistance;
 }
 
 void AWowPlayerCharacter::OnToggleWalk()

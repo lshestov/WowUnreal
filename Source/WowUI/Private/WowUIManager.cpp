@@ -592,6 +592,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
     }
     if(bUILoaded && LuaVM) WowLuaApi::UpdateMapArt(LuaVM->GetState());
     if(bUILoaded && LuaVM) WowLuaApi::UpdateThreatEvents(LuaVM->GetState());
+    if(bUILoaded && LuaVM) WowLuaApi::UpdateVehicleAim(LuaVM->GetState());
     if(bUILoaded && CursorRenderer && LuaVM) CursorRenderer->Tick(LuaVM->GetState());
     if(ModelRenderer) ModelRenderer->Tick(World);
     if(bUILoaded && LuaVM) FWowCombatTextUi::Tick(LuaVM->GetState(),World);
@@ -610,6 +611,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
     {
         NextItemComparisonUpdate=Now+.2; LuaVM->BeginCallback();
         WowLuaApi::UpdateGroupState(LuaVM->GetState());
+        WowLuaApi::UpdateVehicleState(LuaVM->GetState());
         WowLuaApi::UpdateDeathState(LuaVM->GetState());
         WowLuaApi::UpdateLootState(LuaVM->GetState());
         WowLuaApi::UpdateGuildState(LuaVM->GetState());
@@ -617,6 +619,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         WowLuaApi::UpdateWhoState(LuaVM->GetState());
         FWowCombatLogUi::UpdatePendingCastErrors(LuaVM->GetState());
         WowLuaApi::UpdateEquipmentSets(LuaVM->GetState());
+        WowLuaApi::UpdateSocketing(LuaVM->GetState());
         WowLuaApi::UpdateInspectState(LuaVM->GetState());
         WowLuaApi::UpdateTabardState(LuaVM->GetState());
         WowLuaApi::UpdatePvpState(LuaVM->GetState());

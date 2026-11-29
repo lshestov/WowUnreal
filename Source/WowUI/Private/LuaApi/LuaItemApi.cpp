@@ -172,7 +172,7 @@ int BagInfo(lua_State* L)
     if(!Item) { lua_pushnil(L); return 1; }
     const auto* T=Template(C,Item->Entry);
     const auto* Held=C->ConnectionManager?C->ConnectionManager->GetCursorItem():nullptr;
-    lua_pushstring(L,TCHAR_TO_UTF8(*Icon(T))); lua_pushinteger(L,FMath::Max(Item->GetStackCount(),1)); lua_pushboolean(L,(Held && Held->Guid==Item->Guid) || (C->ConnectionManager && (C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))));
+    lua_pushstring(L,TCHAR_TO_UTF8(*Icon(T))); lua_pushinteger(L,FMath::Max(Item->GetStackCount(),1)); lua_pushboolean(L,(Held && Held->Guid==Item->Guid) || WowLuaApi::IsSocketingItemLocked(C, Item->Guid) || (C->ConnectionManager && (C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))));
     if(T) lua_pushinteger(L,T->Quality); else lua_pushnil(L);
     lua_pushboolean(L,!Item->IsWrapped() && (Item->HasLetterText() || (T && T->PageText)));
     lua_pushboolean(L,T && (T->Flags & FWowItemTemplate::HasLootFlag)); lua_pushstring(L,TCHAR_TO_UTF8(*Link(T,Item->Entry))); return 7;
@@ -345,6 +345,7 @@ int Pickup(lua_State* L)
     const int32 Bag=luaL_checkinteger(L,1),Slot=luaL_checkinteger(L,2); uint8 B,S;
     if(!Position(C,Bag,Slot,B,S)) return 0;
     auto* Connection=C->ConnectionManager;
+    if (const auto* Item=BagItem(C,Bag,Slot); Item && WowLuaApi::IsSocketingItemLocked(C,Item->Guid)) return 0;
     if(Connection->HasPendingItemSpell()) {if(const auto* Item=BagItem(C,Bag,Slot)) Connection->TargetItemSpell(Item->Guid); return 0;}
     if(Connection->IsRepairMode()) { if(auto* Item=BagItem(C,Bag,Slot)) Connection->SendRepairItems(Item->Guid); return 0; }
     if(Connection->HasCursorItemPayload() || Connection->HasCursorMerchantPayload()) Connection->PlaceCursorIntoContainerSlot(B,S);
@@ -356,6 +357,7 @@ int PickupEquipment(lua_State* L)
     auto* C=WowLuaApi::GetContext(L); const int32 Slot=luaL_checkinteger(L,1);
     if(!C || !C->ConnectionManager || Slot<1 || Slot>23) return 0;
     auto* Connection=C->ConnectionManager;
+    if (const auto* Item=Equipped(C,Slot); Item && WowLuaApi::IsSocketingItemLocked(C,Item->Guid)) return 0;
     if(Connection->HasPendingItemSpell()) {if(const auto* Item=Equipped(C,Slot)) Connection->TargetItemSpell(Item->Guid); return 0;}
     if(Connection->IsRepairMode()) { if(auto* Item=Equipped(C,Slot)) Connection->SendRepairItems(Item->Guid); return 0; }
     if(Connection->HasCursorItemPayload() || Connection->HasCursorMerchantPayload()) Connection->PlaceCursorIntoContainerSlot(255,Slot-1);
@@ -369,7 +371,7 @@ int Use(lua_State* L)
     if(!Position(C,Bag,Slot,B,S)) return 0;
     auto* Item=BagItem(C,Bag,Slot); const auto* T=Item?Template(C,Item->Entry):nullptr;
     if((Bag==-1 || (Bag>=5 && Bag<=11)) && !C->ConnectionManager->PacketHandler.CurrentBankerGuid) return 0;
-    if(Item && (C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))) return 0;
+    if(Item && (WowLuaApi::IsSocketingItemLocked(C, Item->Guid) || C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))) return 0;
     if (Item && C->ConnectionManager->HasPendingItemSpell())
     {
         C->ConnectionManager->TargetItemSpell(Item->Guid);
@@ -469,7 +471,7 @@ int PushStats(lua_State* L,const TMap<FString,float>& Values,int32 OptionalTable
     for(const auto& Stat:Values) if(!FMath::IsNearlyZero(Stat.Value)) { lua_pushnumber(L,Stat.Value); lua_setfield(L,-2,TCHAR_TO_UTF8(*Stat.Key)); }
     return 1;
 }
-enum class EItemTooltipView { Standard, Comparison, QuestPreview };
+enum class EItemTooltipView { Standard, Comparison, QuestPreview, SocketPreview };
 
 FString ItemBinding(lua_State* L, const FWowItemTemplate& Data, const FWowItemEntity* Instance)
 {
@@ -581,7 +583,7 @@ void AddItemSpellEffects(lua_State* L, FWowLuaContext& Context, int64 Handle, co
 }
 
 void AddItemSockets(lua_State* L, FWowLuaContext& Context, int64 Handle, const FWowItemTemplate& Data,
-    const FWowItemEntity* Item)
+    const FWowItemEntity* Item, bool bShowEmpty)
 {
     auto& Frames = *Context.FrameManager;
     const auto& ItemDbc = FDbcStore::Get().ItemUi();
@@ -605,6 +607,7 @@ void AddItemSockets(lua_State* L, FWowLuaContext& Context, int64 Handle, const F
             Frames.TooltipAddLine(Handle, Text, 1, 1, 1, false);
             continue;
         }
+        if (!bShowEmpty) continue;
         const bool bAnyColor = bUsePrismatic || !(Color & 15u) || (Color & 15u) == 14u;
         const TCHAR* Name = bAnyColor ? TEXT("No_Color") : Colors[FMath::CountTrailingZeros(Color & 15u)];
         const FString ColorName(Name);
@@ -755,7 +758,7 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
         if(T->RequiredLevel>1) F->TooltipAddLine(H,FString::Printf(TEXT("Requires Level %u"),T->RequiredLevel),1,1,1,false);
         if(T->StartQuest) F->TooltipAddLine(H,Localized(L,TEXT("ITEM_STARTS_QUEST"),TEXT("This Item Begins a Quest")),1,.82f,0,false);
         if(!T->Description.IsEmpty()) F->TooltipAddLine(H,T->Description,1,.82f,0,true);
-        AddItemSockets(L, *C, H, *T, Item);
+        AddItemSockets(L, *C, H, *T, Item, View != EItemTooltipView::SocketPreview);
         AddItemSpellEffects(L, *C, H, *T);
         if (T->ItemSet) AddItemSet(L, *C, H, *T);
         const uint32 Maximum = Item ? Item->GetField(ItemField::MAX_DURABILITY) : View == EItemTooltipView::QuestPreview ? T->MaxDurability : 0;
@@ -774,6 +777,22 @@ void WowLuaApi::ShowQuestItemTooltip(lua_State* L, int64 H, uint32 Id)
     auto* C = GetContext(L);
     if (C && C->FrameManager && Id && C->FrameManager->GetTooltipState(H))
         ItemTooltip(L,C,H,Template(C,Id),Id,nullptr,EItemTooltipView::QuestPreview);
+}
+void WowLuaApi::ShowSocketingTooltip(lua_State* L, uint32 Id, const FWowItemEntity* Item, bool bDestroyed)
+{
+    auto* C = GetContext(L);
+    const int64 H = Handle(L);
+    if (!C || !C->FrameManager || !C->FrameManager->GetTooltipState(H)) return;
+    if (!Id)
+    {
+        C->FrameManager->TooltipClearLines(H);
+        C->FrameManager->SetFrameVisible(H, false);
+        return;
+    }
+    ItemTooltip(L, C, H, Template(C, Id), Id, Item, Item ? EItemTooltipView::SocketPreview : EItemTooltipView::Standard);
+    if (bDestroyed)
+        C->FrameManager->TooltipAddLine(H, Localized(L, TEXT("DESTROY_GEM"),
+            TEXT("Gem to be destroyed")), 1, .2f, .2f, true);
 }
 FString WowLuaApi::ItemLinkForUi(FWowLuaContext* C,uint32 Id) { return Link(Template(C,Id),Id); }
 FString WowLuaApi::ItemLinkForUi(FWowLuaContext* C,const FWowMailAttachment& A)
@@ -981,8 +1000,9 @@ int WowLuaApi::TryOnItem(lua_State* L)
 }
 int WowLuaApi::SetActionTooltip(lua_State* L)
 {
-    auto* C=GetContext(L); const int32 Slot=luaL_checkinteger(L,2)-1; if(!C || !C->ConnectionManager || !C->FrameManager || !C->ConnectionManager->PacketHandler.ActionButtons.IsValidIndex(Slot)) return 0;
-    const uint32 Packed=C->ConnectionManager->PacketHandler.ActionButtons[Slot],Id=Packed&0xffffff;
+    auto* C=GetContext(L); const int32 Slot=luaL_checkinteger(L,2)-1; if(!C || !C->ConnectionManager || !C->FrameManager || Slot < 0 || Slot >= 144) return 0;
+    auto& Handler = C->ConnectionManager->PacketHandler;
+    const uint32 Packed=C->ConnectionManager->GetActionSlotData(Slot),Id=Packed&0xffffff;
     if ((Packed >> 24) == FWowEquipmentSet::ActionType)
     {
         const auto* Set = C->ConnectionManager->PacketHandler.FindEquipmentSet(Id);
@@ -995,11 +1015,27 @@ int WowLuaApi::SetActionTooltip(lua_State* L)
     }
     if((Packed>>24)==64) { lua_pushboolean(L,FWowMacros::SetActionTooltip(L,Handle(L),Id)); return 1; }
     if((Packed>>24)==128) ItemTooltip(L,C,Handle(L),Template(C,Id),Id);
-    else { const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; C->FrameManager->TooltipSetSpell(Handle(L),Id,P?P->GetLevel():1); }
+    else
+    {
+        const bool bVehicle = Slot >= UWowConnectionManager::VehicleActionStart &&
+            Handler.HasControlledVehicleActionBar() && Slot < UWowConnectionManager::VehicleActionStart + UWowConnectionManager::VehicleActionCount;
+        const auto* Unit = bVehicle ? Handler.EntityManager.FindUnit(Handler.PetActionBar.PetGuid)
+            : Handler.EntityManager.GetLocalPlayer();
+        C->FrameManager->TooltipSetSpell(Handle(L), Id, Unit ? Unit->GetLevel() : 1);
+    }
     lua_pushboolean(L,Id!=0); return 1;
 }
 void WowLuaApi::RegisterItemApi(lua_State* L)
 {
+    RegisterItem(L,"SocketContainerItem",[](lua_State* S)->int {
+        const int32 Bag=luaL_checkinteger(S,1), Slot=luaL_checkinteger(S,2);
+        if (const auto* Item=BagItem(GetContext(S),Bag,Slot)) OpenSocketItem(S,Item->Guid);
+        return 0;
+    });
+    RegisterItem(L,"SocketInventoryItem",[](lua_State* S)->int {
+        if (const auto* Item=Equipped(GetContext(S),luaL_checkinteger(S,1))) OpenSocketItem(S,Item->Guid);
+        return 0;
+    });
     RegisterItem(L,"PickupBagFromSlot",[](lua_State* S)->int {
         auto* C=GetContext(S); const int32 Slot=luaL_checkinteger(S,1);
         if(C && C->ConnectionManager && ((Slot>=20 && Slot<=23) || (Slot>=68 && Slot<=74))) if(auto* Item=Equipped(C,Slot)) C->ConnectionManager->PickupBagItemCursor(255,uint8(Slot-1),Item->Entry,ItemLinkForUi(C,Item->Entry)); return 0;
@@ -1031,11 +1067,11 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
     RegisterItem(L,"IsDressableItem",[](lua_State* S)->int { const auto* T=Template(GetContext(S),ItemId(S,1)); if(T && T->InventoryType) lua_pushboolean(S,1); else lua_pushnil(S); return 1; });
     RegisterItem(L,"GetItemStats",[](lua_State* S)->int { const auto* T=Template(GetContext(S),ItemId(S,1)); return T?PushStats(S,ItemStats(T),2):0; });
     RegisterItem(L,"GetItemStatDelta",[](lua_State* S)->int { auto* C=GetContext(S); const auto* A=Template(C,ItemId(S,1)); const auto* B=Template(C,ItemId(S,2)); return A && B?PushStats(S,ItemDelta(A,B),3):0; });
-    RegisterItem(L,"IsItemAction",[](lua_State* S)->int { auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; const auto* Actions=C && C->ConnectionManager?&C->ConnectionManager->PacketHandler.ActionButtons:nullptr; lua_pushboolean(S,Actions && Actions->IsValidIndex(I) && ((*Actions)[I]>>24)==128); return 1; });
+    RegisterItem(L,"IsItemAction",[](lua_State* S)->int { auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; lua_pushboolean(S,C && C->ConnectionManager && (C->ConnectionManager->GetActionSlotData(I)>>24)==128); return 1; });
     RegisterItem(L,"GetActionCount",[](lua_State* S)->int {
         auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; int32 Count=0;
-        if(C && C->ConnectionManager && C->EntityManager && C->ConnectionManager->PacketHandler.ActionButtons.IsValidIndex(I))
-        { const uint32 Action=C->ConnectionManager->PacketHandler.ActionButtons[I]; if((Action>>24)==128) for(const auto* Item:C->EntityManager->GetInventoryItems()) if(Item->Entry==(Action&0xffffff)) Count+=FMath::Max(Item->GetStackCount(),1); }
+        if(C && C->ConnectionManager && C->EntityManager)
+        { const uint32 Action=C->ConnectionManager->GetActionSlotData(I); if((Action>>24)==128) for(const auto* Item:C->EntityManager->GetInventoryItems()) if(Item->Entry==(Action&0xffffff)) Count+=FMath::Max(Item->GetStackCount(),1); }
         lua_pushinteger(S,Count); return 1;
     });
     RegisterItem(L,"UseInventoryItem",[](lua_State* S)->int {
@@ -1060,8 +1096,8 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
     RegisterItem(L,"GetInventoryItemCooldown",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Item=Equipped(C,luaL_checkinteger(S,2)); return PushItemCooldown(S,C,Item?Item->Entry:0); });
     RegisterItem(L,"GetActionTexture",[](lua_State* S)->int {
         auto* C=GetContext(S); const int32 Slot=luaL_checkinteger(S,1)-1;
-        if(!C || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.ActionButtons.IsValidIndex(Slot)) { lua_pushnil(S); return 1; }
-        const uint32 Packed=C->ConnectionManager->PacketHandler.ActionButtons[Slot],Id=Packed&0xffffff;
+        if(!C || !C->ConnectionManager) { lua_pushnil(S); return 1; }
+        const uint32 Packed=C->ConnectionManager->GetActionSlotData(Slot),Id=Packed&0xffffff;
         if ((Packed >> 24) == FWowEquipmentSet::ActionType)
         {
             const auto* Set = C->ConnectionManager->PacketHandler.FindEquipmentSet(Id);
@@ -1078,9 +1114,28 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
         auto* C=GetContext(S); const int32 Slot=luaL_checkinteger(S,1)-1;
         uint32 Id=0;
         bool bSpellAction = false;
-        if(C && C->ConnectionManager && C->ConnectionManager->PacketHandler.ActionButtons.IsValidIndex(Slot))
+        if(C && C->ConnectionManager)
         {
-            const uint32 Packed=C->ConnectionManager->PacketHandler.ActionButtons[Slot]; Id=Packed&0xffffff;
+            const auto& Handler = C->ConnectionManager->PacketHandler;
+            if (Slot >= UWowConnectionManager::VehicleActionStart &&
+                Slot < UWowConnectionManager::VehicleActionStart + UWowConnectionManager::VehicleActionCount &&
+                Handler.HasControlledVehicleActionBar())
+            {
+                const int32 BarIndex = Slot - UWowConnectionManager::VehicleActionStart;
+                const auto* Action = Handler.GetControlledVehicleActionSlot(BarIndex);
+                const auto* Spell = Action ? FDbcStore::Get().Spells().GetById(Action->ActionId) : nullptr;
+                const bool bHeld = Action && Handler.PetActionBar.HeldSpellCooldowns.Contains(Action->ActionId);
+                const double Duration = Spell ? FMath::Max(Spell->RecoveryTime, Spell->CategoryRecoveryTime) / 1000. : 0.;
+                const double Now = FPlatformTime::Seconds();
+                const double* Expiry = Action ? Handler.PetActionBar.SpellCooldownExpirySeconds.Find(Action->ActionId) : nullptr;
+                const double Remaining = Expiry ? FMath::Max(0., *Expiry - Now) : 0.;
+                const double DisplayDuration = Remaining > 0. ? FMath::Max(Duration, Remaining) : 0.;
+                lua_pushnumber(S, bHeld ? Now : DisplayDuration > 0. ? Now + Remaining - DisplayDuration : 0.);
+                lua_pushnumber(S, bHeld ? Duration : DisplayDuration);
+                lua_pushinteger(S, bHeld ? 0 : 1);
+                return 3;
+            }
+            const uint32 Packed=C->ConnectionManager->GetActionSlotData(Slot); Id=Packed&0xffffff;
             bSpellAction = (Packed >> 24) == 0;
             if ((Packed >> 24) == FWowEquipmentSet::ActionType) Id = 0;
             if((Packed>>24)==128) return PushItemCooldown(S,C,Id);
@@ -1102,7 +1157,7 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
     });
     RegisterItem(L,"SetCurrencyUnused",[](lua_State* S)->int { auto* C=GetContext(S); const auto Rows=CurrencyRows(C); const int32 I=luaL_checkinteger(S,1)-1; if(Rows.IsValidIndex(I)) { SetUiPreference(S,FString::Printf(TEXT("currencyUnused%u"),Rows[I]),lua_toboolean(S,2) && (!lua_isnumber(S,2) || lua_tonumber(S,2)!=0)); if(C && C->EventSystem) C->EventSystem->FireEvent(TEXT("CURRENCY_DISPLAY_UPDATE")); } return 0; });
     RegisterItem(L,"PickupContainerItem",Pickup); RegisterItem(L,"PickupInventoryItem",PickupEquipment); RegisterItem(L,"UseContainerItem",Use); RegisterItem(L,"SplitContainerItem",Split);
-    RegisterItem(L,"IsInventoryItemLocked",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Item=Equipped(C,luaL_checkinteger(S,1)); const auto* Held=C && C->ConnectionManager?C->ConnectionManager->GetCursorItem():nullptr; lua_pushboolean(S,Item && ((Held && Item->Guid==Held->Guid) || (C->ConnectionManager && (C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))))); return 1; });
+    RegisterItem(L,"IsInventoryItemLocked",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Item=Equipped(C,luaL_checkinteger(S,1)); const auto* Held=C && C->ConnectionManager?C->ConnectionManager->GetCursorItem():nullptr; lua_pushboolean(S,Item && ((Held && Item->Guid==Held->Guid) || IsSocketingItemLocked(C, Item->Guid) || (C->ConnectionManager && (C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))))); return 1; });
     RegisterItem(L,"PutItemInBackpack",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushboolean(S,C && C->ConnectionManager && C->ConnectionManager->PlaceCursorIntoFirstFreeContainerSlot(255)); return 1; });
     RegisterItem(L,"PutItemInBag",[](lua_State* S)->int { auto* C=GetContext(S); const int32 Slot=luaL_checkinteger(S,1); lua_pushboolean(S,C && C->ConnectionManager && Slot>=20 && Slot<=23 && C->ConnectionManager->PlaceCursorIntoFirstFreeContainerSlot(Slot-1)); return 1; });
     RegisterItem(L,"GetContainerItemID",[](lua_State* S)->int { auto* Item=BagItem(GetContext(S),luaL_checkinteger(S,1),luaL_checkinteger(S,2)); if(Item) lua_pushinteger(S,Item->Entry); else lua_pushnil(S); return 1; });
@@ -1137,6 +1192,7 @@ int WowLuaApi::SetBagItemTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetInventoryItemTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetHyperlinkTooltip(lua_State*) { return 0; }
 void WowLuaApi::ShowQuestItemTooltip(lua_State*,int64,uint32) {}
+void WowLuaApi::ShowSocketingTooltip(lua_State*,uint32,const FWowItemEntity*,bool) {}
 int WowLuaApi::SetHyperlinkCompareItem(lua_State*) { return 0; }
 void WowLuaApi::UpdateItemComparisons(lua_State*) {}
 int WowLuaApi::TryOnItem(lua_State*) { return 0; }

@@ -86,6 +86,7 @@ void FWowPacketHandler::ResetGossipState()
     CloseTrainer();
     UnlearnedTrainerSpells.Reset();
     GossipMenu = FWowGossipMenu();
+    QuestDetails = {};
     PendingBinderGuid=0;
     BindAreaId=0;
     bShowBinderConfirmation=false;
@@ -185,7 +186,12 @@ void FWowPacketHandler::HandleNpcTextUpdate(FPacketReader& R)
 }
 
 void FWowPacketHandler::HandleGossipComplete(FPacketReader& R)
-{if(R.Remaining()) return; GossipMenu=FWowGossipMenu(); OnGossipClosed.Broadcast();}
+{
+    if (R.Remaining()) return;
+    GossipMenu = {};
+    if (QuestDetails.GetSharingPlayer(EntityManager.LocalPlayerGuid)) QuestDetails = {};
+    OnGossipClosed.Broadcast();
+}
 
 void FWowPacketHandler::CloseGossip()
 {
@@ -240,6 +246,21 @@ void FWowPacketHandler::HandleQuestgiverQuestDetails(FPacketReader& R)
     QuestDetails=MoveTemp(Quest);
     UE_LOG(LogWowInteraction,Log,TEXT("QuestDetails: id=%u title=%s choices=%d"),QuestDetails.QuestId,*QuestDetails.Title,QuestDetails.ChoiceRewards.Num());
     OnQuestDialog.Broadcast(QuestDetails);
+}
+
+void FWowPacketHandler::HandleQuestShareResult(FPacketReader& R)
+{
+    if (R.Remaining() != sizeof(uint64) + sizeof(uint8)) return;
+    const uint64 Guid = R.ReadU64();
+    const uint8 Result = R.ReadU8();
+    if (Result > 11) return;
+
+    // Results 8–10 are localized standalone messages with no player name.
+    FString Name = PlayerNameCache.FindRef(Guid);
+    if (Name.IsEmpty())
+        if (const auto* Member = GroupInfo.FindMember(Guid)) Name = Member->Name;
+    if ((Result < 8 || Result == 11) && Name.IsEmpty()) return;
+    OnQuestShareResult.Broadcast(Result, Name);
 }
 
 void FWowPacketHandler::HandleQuestgiverRequestItems(FPacketReader& R)

@@ -42,6 +42,7 @@
 #include "Components/TextBlock.h"
 #include "Components/ProgressBar.h"
 #include "Components/Image.h"
+#include "Components/PanelWidget.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Components/CanvasPanelSlot.h"
@@ -140,6 +141,8 @@ struct FWowGameplayProbe
     FVector SavedOfflinePlayerPosition=FVector::ZeroVector;
     TOptional<FVector> SavedProbePawnPosition;
     TOptional<FVector> SavedProbeServerPosition;
+    TOptional<double> SavedProbeCameraArmYards;
+    uint64 SavedProbeMoverGuid = 0;
     FRotator SavedOfflinePlayerRotation=FRotator::ZeroRotator;
     FVector OfflineSplineStart=FVector::ZeroVector;
     FVector OfflineSplineStop=FVector::ZeroVector;
@@ -1086,19 +1089,22 @@ struct FWowGameplayProbe
                 Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Sample);
             }
         }
-        else if (Op == TEXT("peer_wait_for_primary_displacement"))
+        else if (Op == TEXT("peer_wait_for_primary_displacement") || Op == TEXT("peer_wait_for_mover_displacement"))
         {
             const auto* Observer = Peer && Peer->Ready() ? Peer->Get() : nullptr;
-            const auto* ObservedPlayer = Observer ? Observer->PacketHandler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid) : nullptr;
+            const uint64 ObservedGuid = Op == TEXT("peer_wait_for_mover_displacement") ? SavedProbeMoverGuid : Handler.EntityManager.LocalPlayerGuid;
+            const auto* ObservedMover = Observer ? Observer->PacketHandler.EntityManager.Find(ObservedGuid) : nullptr;
             const auto* Pawn = C.GetPawn().Get();
-            if (ObservedPlayer && Pawn && SavedProbePawnPosition.IsSet() && SavedProbeServerPosition.IsSet())
+            if (ObservedMover && Pawn && SavedProbePawnPosition.IsSet() && SavedProbeServerPosition.IsSet())
             {
-                const double ObservedDistance = FVector::Dist2D(ObservedPlayer->Movement.Position, SavedProbeServerPosition.GetValue());
+                const double ObservedDistance = FVector::Dist2D(ObservedMover->Movement.Position, SavedProbeServerPosition.GetValue());
                 const double LocalDistance = FVector::Dist2D(Pawn->GetActorLocation(), SavedProbePawnPosition.GetValue()) / FWowCoordinate::SCALE;
                 const double Minimum = Step->GetNumberField(TEXT("minimumYards"));
                 if (ObservedDistance >= Minimum && LocalDistance >= Minimum)
                 {
                     const auto Row = MakeShared<FJsonObject>();
+                    if (Op == TEXT("peer_wait_for_mover_displacement"))
+                        Row->SetStringField(TEXT("moverGuid"), FString::Printf(TEXT("%llu"), ObservedGuid));
                     Row->SetNumberField(TEXT("observerDisplacementYards"), ObservedDistance);
                     Row->SetNumberField(TEXT("localDisplacementYards"), LocalDistance);
                     Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
@@ -1128,6 +1134,15 @@ struct FWowGameplayProbe
             else if(Field==TEXT("accepted")) Value=N->PacketHandler.CurrentTrade.bLocalAccepted?1:0;
             else if(Field==TEXT("item_count")) {Value=0; const uint32 Entry=Step->GetIntegerField(TEXT("entry")); for(const auto* Item:N->PacketHandler.EntityManager.GetInventoryItems()) if(Item->Entry==Entry) Value+=Item->GetStackCount();}
             if(Value!=int64(Step->GetNumberField(TEXT("value")))) {Failure=TEXT("QA peer assertion differs from server state"); Finish(C,false); return;} Done=true;
+        }
+        else if (Op == TEXT("peer_wait_quest"))
+        {
+            const uint32 QuestId = Step->GetIntegerField(TEXT("quest"));
+            if (Peer && Peer->Ready() && QuestId)
+            {
+                const auto& QuestLog = Peer->Get()->PacketHandler.QuestLog;
+                Done = QuestLog.ContainsByPredicate([QuestId](const FWowQuestLogEntry& Quest) { return Quest.QuestId == QuestId; });
+            }
         }
         else if(Op==TEXT("lfg_boot_owned") || Op==TEXT("lfg_finish_owned"))
         {
@@ -1881,23 +1896,82 @@ struct FWowGameplayProbe
             double Range=3; Step->TryGetNumberField(TEXT("range"),Range);
             if (Actor && IsValid(*Actor)) Done=Walk(C,(*Actor)->GetActorLocation(),Range);
         }
-        else if (Op==TEXT("remember_position") || Op==TEXT("assert_position_unchanged"))
+        else if (Op==TEXT("remember_position") || Op==TEXT("assert_position_unchanged") || Op==TEXT("wait_position_changed"))
         {
             const auto* Pawn = C.GetPawn().Get();
-            const auto* Player = Handler.EntityManager.GetLocalPlayer();
-            if (!Pawn || !Player) { Failure=TEXT("No player to inspect"); Finish(C,false); return; }
             if (Op==TEXT("remember_position"))
             {
-                SavedProbePawnPosition = Pawn->GetActorLocation();
-                SavedProbeServerPosition = Player->Movement.Position;
+                double Entry = 0;
+                Step->TryGetNumberField(TEXT("entry"), Entry);
+                const uint64 Guid = Entry > 0 ? FindEntry(C, uint32(Entry)) : Handler.EntityManager.LocalPlayerGuid;
+                const auto* Mover = Handler.EntityManager.Find(Guid);
+                if (Pawn && Mover)
+                {
+                    SavedProbeMoverGuid = Guid;
+                    SavedProbePawnPosition = Pawn->GetActorLocation();
+                    SavedProbeServerPosition = Mover->Movement.Position;
+                    Done = true;
+                }
             }
-            else if (!SavedProbePawnPosition.IsSet() || !SavedProbeServerPosition.IsSet() ||
-                !Pawn->GetActorLocation().Equals(SavedProbePawnPosition.GetValue(), 5.0) ||
-                !Player->Movement.Position.Equals(SavedProbeServerPosition.GetValue(), 0.05))
+            else if (Op==TEXT("wait_position_changed"))
             {
-                Failure=TEXT("Player position changed after attempted movement"); Finish(C,false); return;
+                const auto* Mover = Handler.EntityManager.Find(SavedProbeMoverGuid);
+                if (Pawn && Mover && SavedProbePawnPosition.IsSet() && SavedProbeServerPosition.IsSet())
+                {
+                    const double LocalDistance = FVector::Dist2D(Pawn->GetActorLocation(), SavedProbePawnPosition.GetValue()) / FWowCoordinate::SCALE;
+                    const double WorldDistance = FVector::Dist2D(Mover->Movement.Position, SavedProbeServerPosition.GetValue());
+                    const double Minimum = Step->GetNumberField(TEXT("minimumYards"));
+                    if (LocalDistance >= Minimum && WorldDistance >= Minimum)
+                    {
+                        const auto Row = MakeShared<FJsonObject>();
+                        Row->SetNumberField(TEXT("localDisplacementYards"), LocalDistance);
+                        Row->SetNumberField(TEXT("worldDisplacementYards"), WorldDistance);
+                        Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+                        Done = true;
+                    }
+                }
             }
-            Done=true;
+            else
+            {
+                const auto* Player = Handler.EntityManager.GetLocalPlayer();
+                if (!Pawn || !Player || !SavedProbePawnPosition.IsSet() || !SavedProbeServerPosition.IsSet() ||
+                    !Pawn->GetActorLocation().Equals(SavedProbePawnPosition.GetValue(), 5.0) ||
+                    !Player->Movement.Position.Equals(SavedProbeServerPosition.GetValue(), 0.05))
+                {
+                    Failure=TEXT("Player position changed after attempted movement"); Finish(C,false); return;
+                }
+                Done = true;
+            }
+        }
+        else if (Op==TEXT("wait_camera_distance"))
+        {
+            const auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
+            if (Pawn && Pawn->FollowCamera && Pawn->CameraBoom)
+            {
+                const double Distance = FVector::Dist(Pawn->GetActorLocation(), Pawn->FollowCamera->GetComponentLocation())
+                    / FWowCoordinate::SCALE;
+                const double Arm = Pawn->CameraBoom->TargetArmLength / FWowCoordinate::SCALE;
+                bool bRestore = false;
+                bool bRemember = false;
+                Step->TryGetBoolField(TEXT("checkSavedArm"), bRestore);
+                Step->TryGetBoolField(TEXT("rememberArm"), bRemember);
+                Done = Distance >= Step->GetNumberField(TEXT("minimumYards"))
+                    && Distance <= Step->GetNumberField(TEXT("maximumYards"))
+                    && Arm >= Step->GetNumberField(TEXT("minimumArmYards"))
+                    && Arm <= Step->GetNumberField(TEXT("maximumArmYards"))
+                    && (!bRestore || (SavedProbeCameraArmYards.IsSet() && FMath::IsNearlyEqual(Arm, SavedProbeCameraArmYards.GetValue(), 0.01)));
+                if (Done && bRemember) SavedProbeCameraArmYards = Arm;
+                if (Done || !bInvoked)
+                {
+                    bInvoked = true;
+                    const auto Row = MakeShared<FJsonObject>();
+                    Row->SetNumberField(TEXT("distanceYards"), Distance);
+                    Row->SetNumberField(TEXT("armYards"), Arm);
+                    if (SavedProbeCameraArmYards.IsSet())
+                        Row->SetNumberField(TEXT("savedFootArmYards"), SavedProbeCameraArmYards.GetValue());
+                    Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+                }
+            }
         }
         else if (Op==TEXT("assert_position"))
         {
@@ -2606,7 +2680,11 @@ struct FWowGameplayProbe
             const auto BeforeRect=Frames->GetLayoutRect(Handle);
             Frames->RefreshLayout();
             const auto Rect=Frames->GetLayoutRect(Handle); const float Scale=Frames->GetScreenScale();
-            const float X=(Rect.X+Rect.Z*.5f)*Scale,Y=(Rect.Y+Rect.W*.5f)*Scale;
+            double XFraction = 0.5, YFraction = 0.5;
+            Step->TryGetNumberField(TEXT("xFraction"), XFraction);
+            Step->TryGetNumberField(TEXT("yFraction"), YFraction);
+            const float X = (Rect.X + Rect.Z * static_cast<float>(FMath::Clamp(XFraction, 0.0, 1.0))) * Scale;
+            const float Y = (Rect.Y + Rect.W * static_cast<float>(FMath::Clamp(YFraction, 0.0, 1.0))) * Scale;
             bool ForWheel=Op==TEXT("wheel_frame"); Step->TryGetBoolField(TEXT("forWheel"),ForWheel);
             const int64 Hit=Frames->HitTestFrames(X,Y,ForWheel); bool Allowed=Hit==Handle;
             if(ForWheel) for(int64 Parent=Hit,Depth=0;Parent>=0 && Depth<64;++Depth,Parent=Frames->GetParentHandle(Parent)) Allowed|=Parent==Handle;
@@ -2696,8 +2774,14 @@ struct FWowGameplayProbe
         {
             const FString Name=Step->GetStringField(TEXT("name")); auto* Frames=C.UIManager->GetFrameManager(); const int64 Handle=Frames->FindFrame(Name);
             const auto Rect=Handle>=0?Frames->GetLayoutRect(Handle):Frames->GetRegionRect(Name);
+            const float Scale = Frames->GetScreenScale();
+            int32 ViewWidth = 0, ViewHeight = 0;
+            C.GetViewportSize(ViewWidth, ViewHeight);
+            const bool bInViewport = Rect.Z > 0 && Rect.W > 0 && Rect.X * Scale >= 0 && Rect.Y * Scale >= 0
+                && (Rect.X + Rect.Z) * Scale <= ViewWidth && (Rect.Y + Rect.W) * Scale <= ViewHeight;
+            const FString Hit = Frames->GetFrameName(Frames->HitTestFrames((Rect.X+Rect.Z*.5f)*Scale,(Rect.Y+Rect.W*.5f)*Scale));
             auto Row=MakeShared<FJsonObject>(); Row->SetNumberField(TEXT("x"),Rect.X); Row->SetNumberField(TEXT("y"),Rect.Y); Row->SetNumberField(TEXT("width"),Rect.Z); Row->SetNumberField(TEXT("height"),Rect.W);
-            Row->SetStringField(TEXT("hit"),Frames->GetFrameName(Frames->HitTestFrames((Rect.X+Rect.Z*.5f)*Frames->GetScreenScale(),(Rect.Y+Rect.W*.5f)*Frames->GetScreenScale())));
+            Row->SetStringField(TEXT("hit"),Hit); Row->SetBoolField(TEXT("inViewport"),bInViewport);
             Row->SetBoolField(TEXT("wheelEnabled"),Frames->IsFrameMouseWheelEnabled(Handle));
             Row->SetBoolField(TEXT("mouseEnabled"),Frames->IsFrameMouseEnabled(Handle));
             Row->SetStringField(TEXT("wheelHit"),Frames->GetFrameName(Frames->HitTestFrames((Rect.X+Rect.Z*.5f)*Frames->GetScreenScale(),(Rect.Y+Rect.W*.5f)*Frames->GetScreenScale(),true)));
@@ -2719,6 +2803,7 @@ struct FWowGameplayProbe
                 Finish(C, false);
                 return;
             }
+            bool bPaintedTexture = false;
             if(const auto* Image=Frames->GetNamedTexture(Name))
             {
                 const auto& Brush=Image->GetBrush(); auto* Resource=Brush.GetResourceObject();
@@ -2733,7 +2818,28 @@ struct FWowGameplayProbe
                     Resource=Material->K2_GetTextureParameterValue(TEXT("Image")); Row->SetStringField(TEXT("imageTexture"),GetNameSafe(Resource));
                     for(const auto Parameter:{TEXT("Desaturation"),TEXT("OpaqueImage"),TEXT("Circle")}) { float Value=0; Material->GetScalarParameterValue(FMaterialParameterInfo(Parameter),Value); Row->SetNumberField(Parameter,Value); }
                 }
-                if(const auto* Texture=Cast<UTexture2D>(Resource)) { Row->SetNumberField(TEXT("textureWidth"),Texture->GetSizeX()); Row->SetNumberField(TEXT("textureHeight"),Texture->GetSizeY()); Row->SetBoolField(TEXT("textureResource"),Texture->GetResource()!=nullptr); }
+                if(const auto* Texture=Cast<UTexture2D>(Resource))
+                {
+                    Row->SetNumberField(TEXT("textureWidth"),Texture->GetSizeX()); Row->SetNumberField(TEXT("textureHeight"),Texture->GetSizeY()); Row->SetBoolField(TEXT("textureResource"),Texture->GetResource()!=nullptr);
+                    const FVector2D Geometry = Image->GetCachedGeometry().GetLocalSize();
+                    bPaintedTexture = bInViewport && Texture->GetResource() && Geometry.X > 0 && Geometry.Y > 0
+                        && Brush.DrawAs != ESlateBrushDrawType::NoDrawType && Image->GetColorAndOpacity().A > 0.05f;
+                    for (const UWidget* Parent = Image; bPaintedTexture && Parent; Parent = Parent->GetParent())
+                        bPaintedTexture = Parent->IsVisible() && Parent->GetRenderOpacity() > 0.05f;
+                }
+            }
+            bool bRequirePaintedTexture = false;
+            FString ExpectedHit;
+            Step->TryGetBoolField(TEXT("requirePaintedTexture"), bRequirePaintedTexture);
+            Row->SetBoolField(TEXT("paintedTexture"), bPaintedTexture);
+            const bool bExpectedHit = Step->TryGetStringField(TEXT("expectedHit"), ExpectedHit);
+            if ((bRequirePaintedTexture && !bPaintedTexture) ||
+                (bExpectedHit && (!bInViewport || !Frames->IsFrameDrawn(Handle) || Hit != ExpectedHit)))
+            {
+                Inspections->SetObjectField(Name, Row);
+                Failure = FString::Printf(TEXT("Expected an on-screen painted texture or clickable frame '%s'"), *Name);
+                Finish(C, false);
+                return;
             }
             if (const auto* Bar = Frames->GetStatusBarWidget(Handle))
                 Row->SetNumberField(TEXT("percent"), Bar->GetPercent());

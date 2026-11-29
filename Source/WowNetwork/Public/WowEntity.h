@@ -107,6 +107,11 @@ struct WOWNETWORK_API FWowMovementInfo
     uint32 TransportTime = 0;
     uint32 TransportTime2 = 0;
     int8 TransportSeat = -1;
+    void FollowTransport(const FWowMovementInfo& Base)
+    {
+        Position = Base.Position + TransportOffset.RotateAngleAxis(FMath::RadiansToDegrees(Base.Orientation), FVector::UpVector);
+        Orientation = Base.Orientation + TransportOrientation;
+    }
     float SplineElevation = 0;
     double KnockbackReceivedAt = 0;
     double SplineFlightFallStartedAt = 0;
@@ -365,6 +370,13 @@ struct FWowQuestDetails
     int32 RewardFactionValues[5]{}, RewardFactionOverrides[5]{};
     uint8 Activate=0, Finished=0;
     TArray<FWowDialogEmote> Emotes;
+
+    // AzerothCore uses the recipient as the quest giver and sends the sharer separately.
+    bool bShareResponseSent = false;
+    uint64 GetSharingPlayer(uint64 Recipient) const
+    {
+        return QuestId && Recipient && QuestGiverGuid == Recipient ? DividerGuid : 0;
+    }
 };
 
 struct FWowGossipOption
@@ -484,12 +496,14 @@ namespace WowNpcFlags
     inline constexpr uint32 PETITIONER      = 0x00040000;
     inline constexpr uint32 AUCTIONEER      = 0x00200000;
     inline constexpr uint32 STABLEMASTER    = 0x00400000;
+    inline constexpr uint32 SPELLCLICK      = 0x01000000;
+    inline constexpr uint32 PLAYER_VEHICLE  = 0x02000000;
     inline constexpr uint32 MAILBOX         = 0x04000000;
 
     // Combined mask: any flag that means "talk to me" instead of "attack me"
     inline constexpr uint32 INTERACTABLE = GOSSIP | QUESTGIVER | VENDOR | REPAIR
         | FLIGHTMASTER | TRAINER | TRAINER_CLASS | TRAINER_PROF
-        | INNKEEPER | BANKER | PETITIONER | AUCTIONEER | STABLEMASTER;
+        | INNKEEPER | BANKER | PETITIONER | AUCTIONEER | STABLEMASTER | SPELLCLICK | PLAYER_VEHICLE;
 }
 
 namespace WowGameObjectType
@@ -1285,6 +1299,7 @@ struct FWowQuestLogEntry
 
 struct FWowQuestTemplate
 {
+    static constexpr uint32 ShareableFlag = 0x8;
     uint32 Id=0,MinLevel=0,Type=0,Group=0,Flags=0,SourceItemId=0;
     int32 Level=0,Zone=0,Money=0;
     uint32 XPDifficulty=0,MaxLevelMoney=0,RewardSpell=0,RewardSpellCast=0,Honor=0,TitleId=0,Talents=0,ArenaPoints=0;

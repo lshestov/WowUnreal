@@ -9,10 +9,13 @@ LOG_RECORD = re.compile(r'^(?:\[[^\]\r\n]*\]\s*){0,2}(Log\w+):\s*(.*)$')
 ENSURE_HEADER = re.compile(r'=== (?:Handled )?ensure: ===', re.IGNORECASE)
 ENSURE_SOURCE = re.compile(r'\[File:(?:[^\]\r\n]*[\\/])?([\w.-]+)\]\s*\[Line:\s*(\d+)\]')
 EVENT_HEADER = re.compile(r'OnEvent error \[frame (-?\d+)\] ([A-Z][A-Z0-9_]{0,127}):')
+UPDATE_HEADER = re.compile(r'OnUpdate error \[frame (-?\d+)\]')
+LUA_SOURCE = re.compile(r'\[string "[^"\r\n]*[\\/]([\w.-]+\.lua)"\]:(\d+)')
+LUA_MISSING_GLOBAL = re.compile(r"attempt to call global '([A-Za-z_]\w*)' \(a nil value\)")
 
 
 def inspect_client_log(path: Path) -> dict:
-    result = {'status': 'unknown', 'ensures': [], 'onEventErrors': [], 'otherErrors': []}
+    result = {'status': 'unknown', 'ensures': [], 'onEventErrors': [], 'onUpdateErrors': [], 'otherErrors': []}
     event_groups = {}
     error_groups = {}
     saw_record = False
@@ -62,6 +65,15 @@ def inspect_client_log(path: Path) -> dict:
                 # This warning removes the frame's OnUpdate handler after a Lua failure.
                 disabled_update = (category == 'LogWowEvent' and severity == 'Warning'
                                    and message.startswith('OnUpdate error [frame '))
+                if disabled_update:
+                    update = {'logLine': line_number, 'handlerDisabled': 'disabling OnUpdate for this frame' in message}
+                    if header := UPDATE_HEADER.match(message):
+                        update['frame'] = int(header[1])
+                    if source := LUA_SOURCE.search(message):
+                        update.update(sourceFile=source[1], sourceLine=int(source[2]))
+                    if missing := LUA_MISSING_GLOBAL.search(message):
+                        update['missingGlobal'] = missing[1]
+                    result['onUpdateErrors'].append(update)
                 critical_error = (category in ('LogWindows', 'LogOutputDevice') and severity == 'Error'
                                   and message == '=== Critical error: ===')
                 if severity == 'Fatal' or project_error or disabled_update or critical_error:

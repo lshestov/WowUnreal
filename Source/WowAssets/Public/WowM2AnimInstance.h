@@ -14,6 +14,8 @@ class WOWASSETS_API UWowM2AnimInstance : public UAnimInstance
 public:
     void InitializeModel(TSharedPtr<const FM2Data> InModel);
     bool PlayM2Animation(int32 AnimationId, bool bLooping);
+    bool SetM2KeyBoneLoop(uint64 Owner, int32 KeyBoneId, int32 AnimationId);
+    void ClearM2KeyBoneLoop(uint64 Owner);
     int32 GetM2AnimationId() const;
     int32 GetM2VariationId() const;
     /** Original frequency/variationNext selection; the roll is in [0,32767]. */
@@ -60,7 +62,16 @@ private:
     bool bSpellLoop = false, bSpellNextLoop = false, bSpellIntro = false, bSpellFadingOut = false;
     TArray<bool> SpellTorsoMask;
     TArray<FTransform> SpellBlendFromPose;
+    struct FKeyBoneLoop
+    {
+        uint64 Owner = 0;
+        int32 KeyBoneId = INDEX_NONE, Clip = INDEX_NONE;
+        float Time = 0.f;
+        TArray<bool> Bones;
+    };
+    TArray<FKeyBoneLoop> KeyBoneLoops;
     int32 FindClip(int32 AnimationId) const;
+    TArray<bool> GetBoneSubtreeMask(int32 RootBone) const;
     void SampleClip(int32 Clip, float Time, TArray<FTransform>& OutPose, bool UseGlobalClock=true) const;
     void UpdateSpellAnimation(float DeltaSeconds);
     static constexpr float BlendDuration = 0.12f;

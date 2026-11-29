@@ -4,6 +4,204 @@
   "scope": "Each conclusion covers only the fields and variants described. Items marked envelope_only cover ID and direction. Runtime observations are recorded independently.",
   "reviews": [
     {
+      "name": "MSG_MOVE_START_PITCH_UP",
+      "direction": "tx",
+      "status": "reviewed_partial",
+      "fields": "The held stock vehicle aim control sends the packed active vehicle GUID, MovementInfo with increasing pitch set, and the pitch when enabled by movement flags. This review covers the adjustable vehicle action.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaVehicleAim.cpp:80",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
+      "original": "src/wowdecomp/WoW/Source/Object/Movement.cpp:4881"
+    },
+    {
+      "name": "MSG_MOVE_START_PITCH_DOWN",
+      "direction": "tx",
+      "status": "reviewed_partial",
+      "fields": "The held stock vehicle aim control sends the packed active vehicle GUID, MovementInfo with decreasing pitch set, and the pitch when enabled by movement flags. This review covers the adjustable vehicle action.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaVehicleAim.cpp:80",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
+      "original": "src/wowdecomp/WoW/Source/Object/Movement.cpp:4886"
+    },
+    {
+      "name": "MSG_MOVE_STOP_PITCH",
+      "direction": "tx",
+      "status": "reviewed_partial",
+      "fields": "Releasing the stock vehicle aim control or reaching the requested vehicle pitch sends packed mover GUID and MovementInfo with both pitch direction flags clear. This review covers the adjustable vehicle action.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaVehicleAim.cpp:39",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
+      "original": "src/wowdecomp/WoW/Source/Object/Movement.cpp:4892"
+    },
+    {
+      "name": "CMSG_PET_CAST_SPELL",
+      "direction": "tx",
+      "status": "reviewed_partial",
+      "fields": "Stock action buttons in a controlled vehicle send the full vehicle GUID, cast counter, spell ID and conditional spell targets. The trajectory variant adds source and destination, pitch, speed and optional embedded MSG_MOVE_STOP for the active vehicle. Review covers the ordinary Ram and aimed Hurl Boulder layouts. Full stock parity for target variants, missile sequence flags, and trajectory updates for moving targets is unverified.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehicleSpells.cpp:114",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/PetHandler.cpp:1011",
+      "original": "src/wowdecomp/WoW/Source/Magic/MagicClient/Spell_C.cpp:7795"
+    },
+    {
+      "name": "SMSG_PET_CAST_FAILED",
+      "direction": "rx",
+      "status": "reviewed_partial",
+      "fields": "The packet supplies cast counter, spell and result, with up to two conditional u32 arguments. The client matches an outstanding controlled-vehicle cast and delivers the localized private failure for that vehicle. Coverage here is limited to the controlled-vehicle path.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:499",
+      "server": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:4881",
+      "original": "src/wowdecomp/WoW/Source/Magic/MagicClient/Spell_C.cpp:1498"
+    },
+    {
+      "name": "CMSG_REQUEST_VEHICLE_PREV_SEAT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "An empty body asks the realm to find the previous free seat while the rider is a passenger.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehicleSeatCommands.cpp:84",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:83",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/UnitVehicle_C.cpp:752"
+    },
+    {
+      "name": "CMSG_REQUEST_VEHICLE_NEXT_SEAT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "An empty body asks the realm to find the next free seat while the rider is a passenger.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehicleSeatCommands.cpp:84",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:86",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/UnitVehicle_C.cpp:773"
+    },
+    {
+      "name": "CMSG_REQUEST_VEHICLE_SWITCH_SEAT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "The passenger sends a packed target vehicle GUID and one physical seat byte. The stock UI's one-based virtual position is resolved through the DBC seat order, including vehicle accessories.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehicleSeatCommands.cpp:101",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:122",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/UnitVehicle_C.cpp:794"
+    },
+    {
+      "name": "CMSG_CHANGE_SEATS_ON_CONTROLLED_VEHICLE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Packed active vehicle GUID, flag-dependent MovementInfo, packed target vehicle GUID and a signed seat byte. A zero target selects relative previous (-1) or next (+1). An explicit target selects the actual DBC seat index.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehicleSeatCommands.cpp:23",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:89",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:11048"
+    },
+    {
+      "name": "CMSG_PUSHQUESTTOPARTY",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "A little-endian u32 quest ID from the selected shareable journal entry in a party or raid.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionCommands.cpp:59",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:123",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:1857"
+    },
+    {
+      "name": "MSG_QUEST_PUSH_RESULT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full sharer GUID, u32 quest ID and u8 reason. The ordinary Decline and close paths send reason 3 for the matching offer.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionCommands.cpp:72",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:98",
+      "original": "src/wowdecomp/WoW/Source/Ui/QuestFrame.cpp:157"
+    },
+    {
+      "name": "MSG_QUEST_PUSH_RESULT",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Full GUID of the other player and one result byte. The client maps supported results to stock localized system chat, resolving names from the player cache or group roster.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowInteractionPackets.cpp:251",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:70",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:9493"
+    },
+    {
+      "name": "SMSG_GROUP_DECLINE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "One nonempty null-terminated player name. The inviter receives the localized system line and the stock decline sound is looked up in SoundEntries.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowGroupPackets.cpp:55",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:348",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:3269"
+    },
+    {
+      "name": "CMSG_SOCKET_GEMS",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full item GUID followed by exactly three full gem-instance GUIDs in socket order. A zero gem GUID leaves that socket unchanged.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocketGems.cpp:27",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:143",
+      "original": "src/wowdecomp/WoW/Source/Ui/ItemSocketInfo.cpp:208"
+    },
+    {
+      "name": "SMSG_SOCKET_GEMS_RESULT",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Full target item GUID, three u32 socket enchant IDs in order and a u32 socket bonus enchant ID.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocketGems.cpp:60",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Item/Item.cpp:1074",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:4317"
+    },
+    {
+      "name": "CMSG_SPELLCLICK",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full GUID of the spell-click NPC. The vehicle route selects this request only for an eligible visible NPC with the corresponding flag.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehiclePackets.cpp:13",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/SpellHandler.cpp:731",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:1585"
+    },
+    {
+      "name": "SMSG_PLAYER_VEHICLE_DATA",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Packed nonzero player GUID followed by a u32 vehicle kit ID. Zero removes the kit.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehiclePackets.cpp:46",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:10321",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:23438"
+    },
+    {
+      "name": "CMSG_PLAYER_VEHICLE_ENTER",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Full GUID of the group member supplying the boardable player vehicle.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehiclePackets.cpp:13",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:143",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:1595"
+    },
+    {
+      "name": "SMSG_MONSTER_MOVE_TRANSPORT",
+      "direction": "rx",
+      "status": "partial",
+      "fields": "Packed mover and transport GUIDs, signed seat, boolean, three starting coordinates, u32 spline ID and movement type. The client consumes the conditional animation-tier byte and transition time and applies passenger entry and exit, seat and transport-relative movement. The original applies the boolean to voluntary vehicle exit and can defer a spline for animations. Those effects are outside this review.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPacketHandler.cpp:860",
+      "server": "src/azerothcore-wotlk/src/server/game/Movement/Spline/MoveSplineInit.cpp:118",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:12913"
+    },
+    {
+      "name": "CMSG_DISMISS_CONTROLLED_VEHICLE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Packed nonzero active vehicle GUID followed by MovementInfo with flag-dependent fields. The normal driver exit does not append a movement order or spline counter.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehiclePackets.cpp:30",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:26",
+      "original": "src/wowdecomp/WoW/Source/Object/MovementShared.cpp:1975"
+    },
+    {
+      "name": "CMSG_REQUEST_VEHICLE_EXIT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "The normal exit request from a passenger seat has an empty body. AzerothCore finds the passenger and the seat through the current session.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehiclePackets.cpp:30",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:230",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/UnitVehicle_C.cpp:745"
+    },
+    {
+      "name": "CMSG_MOVE_SPLINE_DONE",
+      "direction": "tx",
+      "status": "partial",
+      "fields": "Packed nonzero local mover GUID, MovementInfo with flag-dependent fields and a trailing u32 server spline ID. The client acknowledges completion of local TransportEnter and TransportExit splines. Other sender triggers including ordinary taxi flight are outside this review.",
+      "client": "src/WowUnreal/Source/WowUnreal/WowGameplayController.cpp:2873",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/TaxiHandler.cpp:204",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:2349"
+    },
+    {
       "name": "CMSG_READ_ITEM",
       "direction": "tx",
       "status": "reviewed_match",

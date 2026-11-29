@@ -32,6 +32,14 @@ namespace
 void Register(lua_State* L,const char* Name,lua_CFunction Fn) { lua_pushcfunction(L,Fn); lua_setglobal(L,Name); }
 bool Boolean(lua_State* L,int I) {return lua_toboolean(L,I) && (!lua_isnumber(L,I) || lua_tonumber(L,I)!=0);}
 FWowCombatHistory* History(lua_State* L) { auto* C=WowLuaApi::GetContext(L); return C && C->ConnectionManager?&C->ConnectionManager->PacketHandler.CombatHistory:nullptr; }
+bool IsLocalCastSource(const FWowLuaContext& Context, uint64 Source)
+{
+    if (!Source) return false;
+    if (Context.EntityManager && Context.EntityManager->LocalPlayerGuid == Source) return true;
+    if (!Context.ConnectionManager) return false;
+    const auto& Handler = Context.ConnectionManager->PacketHandler;
+    return Source == Handler.PetActionBar.PetGuid && Handler.HasControlledVehicleActionBar();
+}
 FWowCombatLogView* View(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C) return nullptr;
@@ -288,7 +296,7 @@ void FWowCombatLogUi::Dispatch(lua_State* L,const FWowCombatEntry& Entry)
     auto* C=WowLuaApi::GetContext(L); auto* V=View(L); if(!C || !C->EventSystem || !V) return;
     const auto Previous=V->Active;
     const bool bCastFailure = Entry.Event == TEXT("SPELL_CAST_FAILED") && !Entry.Values.IsEmpty();
-    const bool bLocalFailure = bCastFailure && C->EntityManager && Entry.Source == C->EntityManager->LocalPlayerGuid;
+    const bool bLocalFailure = bCastFailure && IsLocalCastSource(*C, Entry.Source);
     FCastErrorText Error;
     TOptional<FWowCombatEntry> Published;
     if (bCastFailure)
@@ -320,11 +328,10 @@ void FWowCombatLogUi::UpdatePendingCastErrors(lua_State* L)
     auto* V = C ? C->CombatLog.Get() : nullptr;
     if (!V || !C->EventSystem || !C->EntityManager || V->PendingCastErrors.IsEmpty()) return;
     const double Now = FPlatformTime::Seconds();
-    const uint64 LocalGuid = C->EntityManager->LocalPlayerGuid;
     auto Pending = MoveTemp(V->PendingCastErrors);
     for (auto& Error : Pending)
     {
-        if (Error.Entry.Source != LocalGuid) continue;
+        if (!IsLocalCastSource(*C, Error.Entry.Source)) continue;
         const auto Text = ResolveCastError(L, Error.Entry, Now < Error.ExpiresAt);
         if (Text.MissingItem) V->PendingCastErrors.Add(MoveTemp(Error));
         else if (!Text.bSilent && !Text.Text.IsEmpty()) C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Text.Text});

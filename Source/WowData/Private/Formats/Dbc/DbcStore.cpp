@@ -334,6 +334,7 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
     {SummonSlots.Reset(); for(uint32 I=0;I<Parser.GetRecordCount();++I) SummonSlots.Add(Parser.GetUInt(I,0),Parser.GetUInt(I,4));}
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SpellDescriptionVariables.dbc"),Parser)) SpellDbc.LoadDescriptionVariables(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellRange.dbc"), Parser)) SpellDbc.LoadRanges(Parser);
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellMissile.dbc"), Parser)) SpellDbc.LoadMissiles(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellRadius.dbc"), Parser)) SpellDbc.LoadRadii(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellCategory.dbc"), Parser)) SpellDbc.LoadCategoryFlags(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SpellRuneCost.dbc"), Parser)) SpellDbc.LoadRuneCosts(Parser);
@@ -622,10 +623,14 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\GlyphSlot.dbc"),Parser) && Parser.GetFieldCount()>=3)
     { GlyphSlots.Reset(); for(uint32 I=0;I<Parser.GetRecordCount();++I) GlyphSlots.Add(Parser.GetUInt(I,0),{Parser.GetUInt(I,1),Parser.GetUInt(I,2)}); }
     for(const TCHAR* Name:{TEXT("gtChanceToMeleeCrit"),TEXT("gtChanceToSpellCrit"),TEXT("gtOCTRegenHP"),TEXT("gtRegenHPPerSpt"),TEXT("gtRegenMPPerSpt"),TEXT("gtCombatRatings"),TEXT("gtOCTClassCombatRatingScalar")})
-        if(LoadSingleDbc(Mpq,*(FString(TEXT("DBFilesClient\\"))+Name+TEXT(".dbc")),Parser) && Parser.GetFieldCount()>=2)
+        if(LoadSingleDbc(Mpq,*(FString(TEXT("DBFilesClient\\"))+Name+TEXT(".dbc")),Parser) && Parser.GetFieldCount()>0)
         {
-            auto& Values=StatRatios.FindOrAdd(FName(Name));
-            for(uint32 I=0; I<Parser.GetRecordCount(); ++I) Values.Add(Parser.GetUInt(I,0),Parser.GetFloat(I,1));
+            // The one-float client game tables use their row number as an implicit ID.
+            const bool bGeneratedId = Parser.GetFieldCount() == 1;
+            auto& Values = StatRatios.FindOrAdd(FName(Name));
+            Values.Reset();
+            for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+                Values.Add(bGeneratedId ? Row : Parser.GetUInt(Row, 0), Parser.GetFloat(Row, bGeneratedId ? 0 : 1));
         }
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\CharTitles.dbc"),Parser) && Parser.GetFieldCount()>=37)
         for(uint32 I=0; I<Parser.GetRecordCount(); ++I)

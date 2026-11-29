@@ -7,6 +7,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAudit, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditFlight, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditMovement, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditSpell, Log, All);
 
 namespace WowPacketAudit
 {
@@ -16,14 +17,14 @@ namespace WowPacketAudit
         return bEnabled;
     }
 
-    static bool ReadAuditGuid(FPacketReader& Reader, uint64& Guid)
+    static bool ReadAuditGuid(FPacketReader& Reader, uint64& Guid, bool bAllowZero = false)
     {
         if (!Reader.CanRead(1)) return false;
         int32 GuidBytes = 0;
         for (uint8 Mask = Reader.Data[Reader.Pos]; Mask; Mask >>= 1) GuidBytes += Mask & 1;
         if (!Reader.CanRead(1 + GuidBytes)) return false;
         Guid = Reader.ReadPackedGuid();
-        return Guid != 0;
+        return Guid != 0 || bAllowZero;
     }
 
     static void MovementOrder(EDirection Direction, uint32 Opcode, FPacketReader Reader)
@@ -67,6 +68,15 @@ namespace WowPacketAudit
         }
         const int32 MinimumMovementBytes = bKnockback ? 46 : bCollision || bSurfaceEffect ? 34 : 30;
         if (!Reader.CanRead(MinimumMovementBytes)) return;
+        if (bRoot)
+        {
+            FPacketReader PoseReader = Reader;
+            FWowMovementInfo Pose;
+            uint32 MoveTime;
+            if (FWowPacketHandler::ParseMovementPayload(PoseReader, Pose, MoveTime))
+                UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement-ack-transport opcode=0x%04X guid=%llu counter=%u transport=%llu seat=%d"),
+                    Opcode, Guid, Counter, Pose.TransportGuid, int32(Pose.TransportSeat));
+        }
         const uint32 Flags = Reader.ReadU32();
         Reader.Skip(14); // Extra flags, movement clock, X and Y.
         const float Z = Reader.ReadFloat();
@@ -119,11 +129,88 @@ namespace WowPacketAudit
         UE_LOG(LogWowPacketAudit, Log, TEXT("channel=world direction=%s opcode=0x%04X bytes=%d"),
             DirectionName, Opcode, PayloadBytes);
         if (!Payload || PayloadBytes < 1) return;
+        if (Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_PET_CAST_SPELL && PayloadBytes >= 18)
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            const uint64 Guid = Reader.ReadU64();
+            const uint32 Counter = Reader.ReadU8();
+            const uint32 Spell = Reader.ReadU32();
+            const uint32 Flags = Reader.ReadU8();
+            const uint32 TargetMask = Reader.ReadU32();
+            UE_LOG(LogWowPacketAuditSpell, Log, TEXT("controlled-spell-request guid=%llu counter=%u spell=%u flags=0x%02X targets=0x%08X"),
+                Guid, Counter, Spell, Flags, TargetMask);
+            if (Flags == 2 && TargetMask == 0x60 && Reader.CanRead(35))
+            {
+                const uint32 SourceTransport = Reader.ReadU8();
+                const FVector Source{Reader.ReadFloat(), Reader.ReadFloat(), Reader.ReadFloat()};
+                const uint32 DestinationTransport = Reader.ReadU8();
+                const FVector Destination{Reader.ReadFloat(), Reader.ReadFloat(), Reader.ReadFloat()};
+                const float Pitch = Reader.ReadFloat();
+                const float Speed = Reader.ReadFloat();
+                const uint32 EmbeddedMove = Reader.ReadU8();
+                bool bValidTail = EmbeddedMove == 0 && !Reader.Remaining();
+                if (EmbeddedMove == 1 && Reader.CanRead(4))
+                {
+                    const uint32 MovementOpcode = Reader.ReadU32();
+                    uint64 Mover;
+                    uint32 MoveTime;
+                    FWowMovementInfo Pose;
+                    if (MovementOpcode == WowOpcode::MSG_MOVE_STOP && ReadAuditGuid(Reader, Mover)
+                        && FWowPacketHandler::ParseMovementPayload(Reader, Pose, MoveTime))
+                    {
+                        bValidTail = true;
+                        UE_LOG(LogWowPacketAuditSpell, Log, TEXT("controlled-trajectory-movement guid=%llu counter=%u spell=%u opcode=0x%04X mover=%llu time=%u flags=0x%08X flags2=0x%04X position=(%.5f,%.5f,%.5f) orientation=%.5f pitch=%.5f"),
+                            Guid, Counter, Spell, MovementOpcode, Mover, MoveTime, Pose.MoveFlags, uint32(Pose.MoveFlags2),
+                            Pose.Position.X, Pose.Position.Y, Pose.Position.Z, Pose.Orientation, Pose.Pitch);
+                    }
+                }
+                if (bValidTail && SourceTransport == 0 && DestinationTransport == 0
+                    && !Source.ContainsNaN() && !Destination.ContainsNaN() && FMath::IsFinite(Pitch) && FMath::IsFinite(Speed))
+                    UE_LOG(LogWowPacketAuditSpell, Log, TEXT("controlled-trajectory guid=%llu counter=%u spell=%u source=(%.5f,%.5f,%.5f) destination=(%.5f,%.5f,%.5f) pitch=%.5f speed=%.5f"),
+                        Guid, Counter, Spell, Source.X, Source.Y, Source.Z, Destination.X, Destination.Y, Destination.Z, Pitch, Speed);
+            }
+        }
+        if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_PET_CAST_FAILED
+            && (PayloadBytes == 6 || PayloadBytes == 10 || PayloadBytes == 14))
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            const uint32 Counter = Reader.ReadU8();
+            const uint32 Spell = Reader.ReadU32();
+            const uint32 Result = Reader.ReadU8();
+            UE_LOG(LogWowPacketAuditSpell, Log, TEXT("controlled-spell-failure counter=%u spell=%u result=%u"),
+                Counter, Spell, Result);
+        }
+        if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_SPELL_GO)
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            uint64 Object, Caster;
+            if (ReadAuditGuid(Reader, Object, true) && ReadAuditGuid(Reader, Caster) && Reader.CanRead(15))
+            {
+                const uint32 Counter = Reader.ReadU8();
+                const uint32 Spell = Reader.ReadU32();
+                UE_LOG(LogWowPacketAuditSpell, Log, TEXT("spell-go guid=%llu counter=%u spell=%u"), Caster, Counter, Spell);
+            }
+        }
+        if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_MONSTER_MOVE_TRANSPORT)
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            uint64 Guid;
+            uint64 Transport;
+            if (ReadAuditGuid(Reader, Guid) && ReadAuditGuid(Reader, Transport) && Reader.CanRead(19))
+            {
+                const int32 Seat = int8(Reader.ReadU8());
+                UE_LOG(LogWowPacketAuditMovement, Log, TEXT("movement-transport-spline guid=%llu transport=%llu seat=%d"),
+                    Guid, Transport, Seat);
+            }
+        }
         const bool bMovementEdge = Opcode == WowOpcode::MSG_MOVE_SET_FACING || Opcode == WowOpcode::MSG_MOVE_SET_WALK_MODE
             || Opcode == WowOpcode::MSG_MOVE_SET_RUN_MODE || Opcode == WowOpcode::MSG_MOVE_START_ASCEND
             || Opcode == WowOpcode::MSG_MOVE_STOP_ASCEND || Opcode == WowOpcode::MSG_MOVE_START_DESCEND;
-        if (bMovementEdge || Opcode == WowOpcode::MSG_MOVE_SET_PITCH || Opcode == WowOpcode::MSG_MOVE_START_FORWARD
-            || Opcode == WowOpcode::MSG_MOVE_HEARTBEAT || Opcode == WowOpcode::MSG_MOVE_STOP)
+        const bool bForwardEdge = Opcode == WowOpcode::MSG_MOVE_START_FORWARD || Opcode == WowOpcode::MSG_MOVE_STOP;
+        const bool bAbsolutePitch = Opcode == WowOpcode::MSG_MOVE_SET_PITCH;
+        const bool bPitchInput = bAbsolutePitch || (Opcode >= WowOpcode::MSG_MOVE_START_PITCH_UP && Opcode <= WowOpcode::MSG_MOVE_STOP_PITCH);
+        const bool bFlightPitchSample = bAbsolutePitch || bForwardEdge || Opcode == WowOpcode::MSG_MOVE_HEARTBEAT;
+        if (bMovementEdge || bPitchInput || bFlightPitchSample)
         {
             FPacketReader Fields(Payload, PayloadBytes);
             uint64 Mover;
@@ -131,9 +218,11 @@ namespace WowPacketAudit
             FWowMovementInfo Move;
             if (ReadAuditGuid(Fields, Mover) && FWowPacketHandler::ParseMovementPayload(Fields, Move, Time))
             {
-                UE_CLOG(bMovementEdge, LogWowPacketAuditMovement, Log, TEXT("motion-edge direction=%s opcode=0x%04X guid=%llu flags=0x%08X facing=%.5f"),
+                UE_CLOG(bMovementEdge || bForwardEdge, LogWowPacketAuditMovement, Log, TEXT("motion-edge direction=%s opcode=0x%04X guid=%llu flags=0x%08X facing=%.5f"),
                     DirectionName, Opcode, Mover, Move.MoveFlags, Move.Orientation);
-                UE_CLOG(!bMovementEdge && (Move.MoveFlags & WowMovementFlags::FLYING), LogWowPacketAuditFlight, Log, TEXT("flight-pitch direction=%s opcode=0x%04X guid=%llu flags=0x%08X pitch=%.5f z=%.3f"),
+                UE_CLOG(bPitchInput, LogWowPacketAuditMovement, Log, TEXT("mover-pitch direction=%s opcode=0x%04X guid=%llu pitch=%.5f"),
+                    DirectionName, Opcode, Mover, Move.Pitch);
+                UE_CLOG(bFlightPitchSample && (Move.MoveFlags & WowMovementFlags::FLYING), LogWowPacketAuditFlight, Log, TEXT("flight-pitch direction=%s opcode=0x%04X guid=%llu flags=0x%08X pitch=%.5f z=%.3f"),
                     DirectionName, Opcode, Mover, Move.MoveFlags, Move.Pitch, Move.Position.Z);
             }
         }

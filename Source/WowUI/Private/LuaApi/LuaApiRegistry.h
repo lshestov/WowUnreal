@@ -55,6 +55,15 @@ struct FWowLuaContext
     TSharedPtr<FWowMapUiView> Map;
     TSharedPtr<FWowMinimapUiView> Minimap;
     TSharedPtr<FWowGroupUiView> GroupUi;
+    uint64 DisplayedVehicle = 0;
+    int8 DisplayedVehicleSeat = -1;
+    bool bDisplayedVehicleEntered = false;
+    bool bDisplayedVehicleActionBar = false;
+    uint64 DisplayedVehicleOccupants[8] = {};
+    uint32 DisplayedPlayerVehicleKit = 0;
+    uint64 AimingVehicle = 0;
+    float VehicleAimTarget = 0;
+    double VehicleAimTime = 0;
     TSharedPtr<FWowLootUiView> LootUi;
     TSharedPtr<FWowGuildUiView> GuildUi;
     TSharedPtr<FWowInspectUiView> InspectUi;
@@ -66,6 +75,7 @@ struct FWowLuaContext
     TSharedPtr<FWowTrainerUiView> TrainerUi;
     TSharedPtr<FWowWhoUiView> WhoUi;
     TSharedPtr<FWowPendingEquipConfirmation> PendingEquip;
+    TSharedPtr<struct FWowSocketingView> Socketing;
     TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
     bool bQuestRewardDialogActive = false;
@@ -100,6 +110,13 @@ namespace WowLuaApi
     void RegisterGlobals(lua_State* L);
     void RegisterStubs(lua_State* L);
     void RegisterItemApi(lua_State* L);
+    void RegisterSocketingApi(lua_State* L);
+    void UpdateSocketing(lua_State* L);
+    void OpenSocketItem(lua_State* L, uint64 Guid);
+    bool IsSocketingItemLocked(const FWowLuaContext* Context, uint64 Guid);
+    int SetSocketedItemTooltip(lua_State* L);
+    int SetSocketGemTooltip(lua_State* L);
+    int SetExistingSocketGemTooltip(lua_State* L);
     void RegisterInventoryFailureApi(lua_State* L);
     void DispatchInventoryFailure(lua_State* L, const FWowInventoryFailure& Failure);
     void RegisterTrainerApi(lua_State* L);
@@ -156,6 +173,10 @@ namespace WowLuaApi
     void UpdateDeathState(lua_State* L);
     void UpdateCharacterStats(lua_State* L);
     void RegisterGroupApi(lua_State* L);
+    void RegisterVehicleApi(lua_State* L);
+    void RegisterVehicleAim(lua_State* L);
+    void UpdateVehicleAim(lua_State* L);
+    void UpdateVehicleState(lua_State* L);
     void UpdateGroupState(lua_State* L);
     void RegisterLootApi(lua_State* L);
     void RefreshLootAfterInventoryFailure(lua_State* L, uint64 Item);
@@ -212,6 +233,7 @@ namespace WowLuaApi
     int SetInventoryItemTooltip(lua_State* L);
     int SetHyperlinkTooltip(lua_State* L);
     void ShowQuestItemTooltip(lua_State* L, int64 Handle, uint32 ItemId);
+    void ShowSocketingTooltip(lua_State* L, uint32 ItemId, const FWowItemEntity* Item = nullptr, bool bDestroyed = false);
     int SetHyperlinkCompareItem(lua_State* L);
     void UpdateItemComparisons(lua_State* L);
     int TryOnItem(lua_State* L);

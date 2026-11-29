@@ -209,6 +209,9 @@ void FWowMovementInfo::AdvanceSpline(float DeltaSeconds, const FVector* FacingTa
         AdvanceCreateSpline(*this, DeltaSeconds, FacingTargetPosition, Transport);
         return;
     }
+    const double BaseYaw = Transport ? Transport->Orientation : Orientation - TransportOrientation;
+    const FVector BaseOrigin = Transport ? Transport->Position : Position - RotateSplineOffset(TransportOffset, BaseYaw);
+    if (TransportGuid) Orientation = TransportOrientation;
     const double Length = GetSplineSpeed() * SplineDuration * 0.001;
     SplineElapsed += FMath::Max(0.0f, DeltaSeconds) * 1000;
     const bool bCyclic = (SplineFlags & 0x00080000) != 0;
@@ -243,5 +246,12 @@ void FWowMovementInfo::AdvanceSpline(float DeltaSeconds, const FVector* FacingTa
         bHasActiveSpline = false;
         MoveFlags &= ~(0xF | 0x08000000); // finished spline no longer moves the unit
         SplineWaypoints.Reset();
+    }
+    if (TransportGuid)
+    {
+        TransportOffset = Position;
+        TransportOrientation = Orientation;
+        Position = BaseOrigin + RotateSplineOffset(TransportOffset, BaseYaw);
+        Orientation = BaseYaw + TransportOrientation;
     }
 }

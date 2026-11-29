@@ -154,6 +154,22 @@ void FWowUiTestPeer::Tick()
 bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
 {
     if(!Ready()) return false;
+    if (Action == TEXT("quest_share") || Action == TEXT("quest_decline") || Action == TEXT("quest_accept"))
+    {
+        const auto& Packets = Client->PacketHandler;
+        if (!Value || !Packets.GroupInfo.FindMember(MasterGuid)) return false;
+        if (Action == TEXT("quest_share"))
+        {
+            Client->RequestQuestTemplate(Value);
+            return Client->SendQuestShare(Value);
+        }
+        const auto& Offer = Packets.QuestDetails;
+        if (Offer.QuestId != Value || Offer.GetSharingPlayer(CharacterGuid) != MasterGuid || Offer.bShareResponseSent)
+            return false;
+        if (Action == TEXT("quest_decline")) return Client->SendSharedQuestDecline(Value);
+        Client->SendQuestAccept(int64(Offer.QuestGiverGuid), int32(Value));
+        return Offer.bShareResponseSent;
+    }
     if(Action==TEXT("equip_carried_item"))
     {
         for(const auto* Item:Client->PacketHandler.EntityManager.GetInventoryItems())
@@ -274,10 +290,13 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
             FTCHARToUTF8 Name(*MasterName); TArray<uint8> Bytes; Bytes.Append(reinterpret_cast<const uint8*>(Name.Get()),Name.Length()); Bytes.Add(0); Bytes.AddZeroed(4);
             Client->SendRawPacket(0x006E,Bytes); return true;
         }
-        if(Action==TEXT("group_accept"))
+        if (Action == TEXT("group_accept") || Action == TEXT("group_decline"))
         {
-            if(MasterName.IsEmpty() || H.PendingGroupInviter!=MasterName) return false;
-            TArray<uint8> Bytes; Bytes.AddZeroed(4); Client->SendRawPacket(0x0072,Bytes); H.PendingGroupInviter.Empty(); return true;
+            if (MasterName.IsEmpty() || H.PendingGroupInviter != MasterName) return false;
+            if (Action == TEXT("group_decline")) Client->SendRawPacket(WowOpcode::CMSG_GROUP_DECLINE);
+            else Client->SendRawPacket(WowOpcode::CMSG_GROUP_ACCEPT, {0, 0, 0, 0});
+            H.PendingGroupInviter.Empty();
+            return true;
         }
         if(!G.FindMember(MasterGuid)) return false;
         if(Action==TEXT("group_promote"))

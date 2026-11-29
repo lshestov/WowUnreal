@@ -61,6 +61,7 @@ void UWowM2AnimInstance::InitializeModel(TSharedPtr<const FM2Data> InModel)
     PortraitStandPose.Reset();
     ModelBoneIndices.Reset();
     BlendFromPose.Reset();
+    KeyBoneLoops.Reset();
     StopM2SpellAnimation(true);
     SpellTorsoMask.Reset();
     const auto* Mesh = GetSkelMeshComponent() ? GetSkelMeshComponent()->GetSkeletalMeshAsset() : nullptr;
@@ -76,21 +77,33 @@ void UWowM2AnimInstance::InitializeModel(TSharedPtr<const FM2Data> InModel)
     // The original unit renderer selects torso keybone 4, then head keybone 6.
     int32 Torso=Model->Bones.IndexOfByPredicate([](const auto& B){return B.KeyBoneId==4;});
     if(Torso==INDEX_NONE) Torso=Model->Bones.IndexOfByPredicate([](const auto& B){return B.KeyBoneId==6;});
-    SpellTorsoMask.Init(false,ReferencePose.Num());
-    if(Torso!=INDEX_NONE) for(int32 Bone=0;Bone<ModelBoneIndices.Num();++Bone)
-    {
-        int32 Parent=ModelBoneIndices[Bone];
-        for(int32 Depth=0;Depth<Model->Bones.Num() && Model->Bones.IsValidIndex(Parent);++Depth)
-        {
-            if(Parent==Torso) {SpellTorsoMask[Bone]=true; break;}
-            Parent=Model->Bones[Parent].ParentBone;
-        }
-    }
+    SpellTorsoMask = GetBoneSubtreeMask(Torso);
     if (!PlayM2Animation(0, true))
     {
         for (const auto& Clip : Model->AnimationTracks)
             if (Clip.bIsLooping && PlayM2Animation(Clip.AnimationId, true)) break;
     }
+}
+
+TArray<bool> UWowM2AnimInstance::GetBoneSubtreeMask(int32 RootBone) const
+{
+    TArray<bool> Mask;
+    Mask.Init(false, ModelBoneIndices.Num());
+    if (!Model || !Model->Bones.IsValidIndex(RootBone)) return Mask;
+    for (int32 Bone = 0; Bone < ModelBoneIndices.Num(); ++Bone)
+    {
+        int32 Parent = ModelBoneIndices[Bone];
+        for (int32 Depth = 0; Depth < Model->Bones.Num() && Model->Bones.IsValidIndex(Parent); ++Depth)
+        {
+            if (Parent == RootBone)
+            {
+                Mask[Bone] = true;
+                break;
+            }
+            Parent = Model->Bones[Parent].ParentBone;
+        }
+    }
+    return Mask;
 }
 
 int32 UWowM2AnimInstance::FindClip(int32 AnimationId) const
@@ -119,6 +132,32 @@ bool UWowM2AnimInstance::PlayM2Animation(int32 AnimationId, bool bLooping)
     PlaybackRate = 1;
     bLoop = bLooping;
     return true;
+}
+
+bool UWowM2AnimInstance::SetM2KeyBoneLoop(uint64 Owner, int32 KeyBoneId, int32 AnimationId)
+{
+    const int32 Clip = FindClip(AnimationId);
+    if (!Owner || Clip == INDEX_NONE) return false;
+    // The original maps slot 26 and out-of-range slots to a whole-model override.
+    const bool bWholeModel = KeyBoneId < 0 || KeyBoneId == 26 || KeyBoneId >= 35;
+    if (const auto* Existing = KeyBoneLoops.FindByPredicate([Owner](const FKeyBoneLoop& Loop) { return Loop.Owner == Owner; });
+        Existing && Existing->KeyBoneId == KeyBoneId && Existing->Clip == Clip) return true;
+
+    FKeyBoneLoop Loop;
+    Loop.Owner = Owner;
+    Loop.KeyBoneId = KeyBoneId;
+    Loop.Clip = Clip;
+    if (bWholeModel) Loop.Bones.Init(true, ModelBoneIndices.Num());
+    else Loop.Bones = GetBoneSubtreeMask(Model->Bones.IndexOfByPredicate([KeyBoneId](const FM2Bone& Bone) { return Bone.KeyBoneId == KeyBoneId; }));
+    if (!Loop.Bones.Contains(true)) return false;
+    ClearM2KeyBoneLoop(Owner);
+    KeyBoneLoops.Add(MoveTemp(Loop));
+    return true;
+}
+
+void UWowM2AnimInstance::ClearM2KeyBoneLoop(uint64 Owner)
+{
+    KeyBoneLoops.RemoveAll([Owner](const FKeyBoneLoop& Loop) { return Loop.Owner == Owner; });
 }
 
 int32 UWowM2AnimInstance::SelectM2Variation(const FM2Data& Data,int32 AnimationId,uint32 Roll)
@@ -187,6 +226,11 @@ void UWowM2AnimInstance::NativeUpdateAnimation(float DeltaSeconds)
     }
     BlendElapsed += FMath::Max(0.0f, DeltaSeconds);
     if (BlendElapsed >= BlendDuration) BlendFromPose.Reset();
+    for (auto& Loop : KeyBoneLoops)
+    {
+        const float LoopDuration = Model->AnimationTracks[Loop.Clip].Duration * .001f;
+        Loop.Time = FMath::Fmod(Loop.Time + FMath::Max(0.f, DeltaSeconds), LoopDuration);
+    }
     UpdateSpellAnimation(FMath::Max(0.f,DeltaSeconds));
 }
 
@@ -320,6 +364,13 @@ void UWowM2AnimInstance::SampleLocalPose(TArray<FTransform>& OutPose) const
     {
         const FTransform Target=OutPose[Bone];
         OutPose[Bone].Blend(BlendFromPose[Bone],Target,FMath::Clamp(BlendElapsed/BlendDuration,0.f,1.f));
+    }
+    for (const auto& Loop : KeyBoneLoops)
+    {
+        TArray<FTransform> Layer;
+        SampleClip(Loop.Clip, Loop.Time, Layer);
+        for (int32 Bone = 0; Bone < OutPose.Num(); ++Bone)
+            if (Loop.Bones[Bone]) OutPose[Bone] = Layer[Bone];
     }
     if(SpellTrackIndex==INDEX_NONE) return;
     TArray<FTransform> SpellPose; SampleClip(SpellTrackIndex,SpellTime,SpellPose);

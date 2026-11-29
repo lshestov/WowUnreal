@@ -6,6 +6,7 @@ import csv
 import hashlib
 import importlib.util
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -31,6 +32,16 @@ MOVEMENT_ORDER = re.compile(r'LogWowPacketAuditMovement: movement direction=(rx|
 COLLISION_HEIGHT = re.compile(r'LogWowPlayerChar: Server collision height (\d+\.\d+) '
                               r'capsule height cm (\d+\.\d+) center delta cm (-?\d+\.\d+)\s*$')
 COMPOUND_CHILD = re.compile(r'LogWowPacketAuditMovement: movement direction=rx opcode=0x051E child=(0x[0-9A-F]{4})\s*$')
+TRANSPORT_ROOT_ACK = re.compile(r'LogWowPacketAuditMovement: movement-ack-transport opcode=(0x[0-9A-F]{4}) '
+                                r'guid=(\d+) counter=(\d+) transport=(\d+) seat=(-?\d+)\s*$')
+TRANSPORT_SPLINE = re.compile(r'LogWowPacketAuditMovement: movement-transport-spline guid=(\d+) '
+                             r'transport=(\d+) seat=(-?\d+)\s*$')
+CONTROLLED_SPELL_REQUEST = re.compile(r'LogWowPacketAuditSpell: controlled-spell-request guid=(\d+) counter=(\d+) '
+                                      r'spell=(\d+) flags=(0x[0-9A-F]{2}) targets=(0x[0-9A-F]{8})\s*$')
+SPELL_GO_IDENTITY = re.compile(r'LogWowPacketAuditSpell: spell-go guid=(\d+) counter=(\d+) spell=(\d+)\s*$')
+CONTROLLED_SPELL_FAILURE = re.compile(r'LogWowPacketAuditSpell: controlled-spell-failure counter=(\d+) spell=(\d+) result=(\d+)\s*$')
+MOVER_PITCH = re.compile(r'LogWowPacketAuditMovement: mover-pitch direction=(tx|rx) opcode=(0x[0-9A-F]{4}) '
+                        r'guid=(\d+) pitch=(-?\d+\.\d+)\s*$')
 WORLD_STATE_AUDIT = re.compile(r'LogWowPacketAuditWorldState: ([a-z-]+) (.+)$')
 SPLINE_FLAG = re.compile(r'LogWowMovement: spline-(swim|gravity) guid=([0-9A-F]{16}) enabled=([01]) flags=([0-9A-F]{8})\s*$')
 SPLINE_FLIGHT = re.compile(r'LogWowMovement: spline-flight guid=([0-9A-F]{16}) enabled=([01]) '
@@ -41,6 +52,22 @@ DIRECT_SPELL_KIT = re.compile(r'LogTemp: Direct spell kit=(\d+) phase=([a-z-]+) 
 MOUNT_ATTACHED = re.compile(r'LogWowMountPresentation: mount-attached display=(\d+) local=([01]) attachment=(\d+) pose=(\d+) seat-z=(-?\d+\.\d+)\s*$')
 MOUNT_REMOVED = re.compile(r'LogWowMountPresentation: mount-removed display=(\d+) rider-restored=([01])\s*$')
 MOUNT_FLIGHT = re.compile(r'LogWowMountPresentation: mount-flight display=(\d+) animation=(\d+)\s*$')
+VEHICLE_SEAT_VISUAL = re.compile(r'LogWowVehicleRider: vehicle-seat-visual kit=(\d+) seat=(-?\d+) '
+                                 r'attachment=(\d+) ride=(-?\d+) local=([01])\s*$')
+SEAT_POINT = r'\((-?\d+\.\d+),(-?\d+\.\d+),(-?\d+\.\d+)\)'
+CONTROLLED_TRAJECTORY = re.compile(r'LogWowPacketAuditSpell: controlled-trajectory guid=(\d+) counter=(\d+) spell=(\d+) '
+                                   r'source=' + SEAT_POINT + r' destination=' + SEAT_POINT
+                                   + r' pitch=(-?\d+\.\d+) speed=(\d+\.\d+)\s*$')
+TRAJECTORY_MOVEMENT = re.compile(r'LogWowPacketAuditSpell: controlled-trajectory-movement guid=(\d+) counter=(\d+) spell=(\d+) '
+                                 r'opcode=(0x[0-9A-F]{4}) mover=(\d+) time=(\d+) flags=(0x[0-9A-F]{8}) flags2=(0x[0-9A-F]{4}) position='
+                                 + SEAT_POINT + r' orientation=(-?\d+\.\d+) pitch=(-?\d+\.\d+)\s*$')
+RENDERED_TRAJECTORY = re.compile(r'LogTemp: aimed-ground-missile guid=(\d+) counter=(\d+) spell=(\d+) '
+                                  r'source=' + SEAT_POINT + r' start=' + SEAT_POINT + r'\s*$')
+VEHICLE_AIM_STATE = re.compile(r'QA_VEHICLE_AIM norm=(\d+\.\d+) radians=(\d+\.\d+) marker=(-?\d+\.\d+) updates=(\d+)\s*$')
+RAM_RECOVERY = re.compile(r'QA_VEHICLE_RAM_RECOVERY start=(\d+\.\d+) duration=(\d+\.\d+) ready=(\d+)\s*$')
+VEHICLE_SEAT_WORLD = re.compile(r'LogWowVehicleRider: vehicle-seat-world kit=(\d+) seat=(-?\d+) attachment=(\d+) '
+                                r'base-loop=(-?\d+) rider=' + SEAT_POINT + r' driver=' + SEAT_POINT
+                                + r' model=' + SEAT_POINT + r' up-z=(-?\d+\.\d+)\s*$')
 MOUNT_FLIGHT_ORIENTATION = re.compile(
     r'LogWowMountPresentation: mount-flight-orientation local=([01]) vertical=(ground|ascending|descending) '
     r'elapsed=(\d+\.\d+) pawn-up-z=(-?\d+\.\d+) mount-up-z=(-?\d+\.\d+) '
@@ -444,6 +471,152 @@ def check_gameobject_despawn(log_file, expected):
             if record := GAMEOBJECT_DESPAWN.search(line):
                 rows.append(dict(zip(('entry', 'animation', 'durationMs'), map(int, record.groups()))))
     return rows, {'playedOriginalGameObjectDespawnAnimation': expected in rows}
+
+
+def check_vehicle_seat_visual(log_file, expected):
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        rows = [dict(zip(('kit', 'seat', 'attachment', 'ride', 'local'), map(int, visual.groups())))
+                for line in stream if (visual := VEHICLE_SEAT_VISUAL.search(line))]
+    return rows, {'renderedSeatUsesDbcAttachmentAndRideClip': expected in rows}
+
+
+def check_vehicle_reboard_ack(log_file, rider_guid, expected):
+    orders, placements, acks = [], [], []
+    phase = ''
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line_number, line in enumerate(stream, 1):
+            if marker := PHASES.search(line):
+                phase = marker[2]
+            if phase != expected['phase']:
+                continue
+            if ((order := MOVEMENT_ORDER.search(line)) and order[1] == 'rx'
+                    and order[2] == '0x00E8' and int(order[3]) == rider_guid):
+                orders.append({'line': line_number, 'counter': int(order[4])})
+            if (spline := TRANSPORT_SPLINE.search(line)) and int(spline[1]) == rider_guid:
+                placements.append({'line': line_number, 'transport': int(spline[2]), 'seat': int(spline[3])})
+            if ((ack := TRANSPORT_ROOT_ACK.search(line)) and ack[1] == '0x00E9' and int(ack[2]) == rider_guid):
+                acks.append({'line': line_number, 'counter': int(ack[3]), 'transport': int(ack[4]), 'seat': int(ack[5])})
+    valid = [ack for ack in acks if ack['transport'] and ack['seat'] == expected['seat']
+             and any(order['counter'] == ack['counter'] and order['line'] < ack['line'] for order in orders)
+             and any(spline['line'] < ack['line'] and spline['transport'] == ack['transport'] and spline['seat'] == ack['seat']
+                     for spline in placements)]
+    checks = {'rootAcknowledgementUsedConfirmedVehicleAndSeat': bool(orders and acks) and valid == acks
+              and {ack['counter'] for ack in acks} == {order['counter'] for order in orders}}
+    return {'riderGuid': rider_guid, 'orders': orders, 'placements': placements, 'acknowledgements': acks}, checks
+
+
+def check_vehicle_driver_actions(log_file, vehicle_guid, expected):
+    spell_by_phase = {expected['ramPhase']: expected['ramSpell'], expected['hurlPhase']: expected['hurlSpell'],
+                      expected['refusalPhase']: expected['ramSpell']}
+    requests = {phase: [] for phase in spell_by_phase}
+    launches = {phase: [] for phase in spell_by_phase}
+    angles, trajectories, movement_tails, rendered, failures = [], [], [], [], []
+    aim = None
+    recovery = None
+    phase = ''
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line_number, line in enumerate(stream, 1):
+            if marker := PHASES.search(line):
+                phase = marker[2]
+            spell = spell_by_phase.get(phase)
+            if spell is not None:
+                if (request := CONTROLLED_SPELL_REQUEST.search(line)) and int(request[3]) == spell:
+                    requests[phase].append(dict(line=line_number, guid=int(request[1]), counter=int(request[2]),
+                                                spell=int(request[3]), flags=int(request[4], 16), targets=int(request[5], 16)))
+                if (cast := SPELL_GO_IDENTITY.search(line)) and int(cast[3]) == spell:
+                    launches[phase].append(dict(line=line_number, guid=int(cast[1]), counter=int(cast[2]), spell=int(cast[3])))
+            if phase == expected['hurlPhase'] and (trajectory := CONTROLLED_TRAJECTORY.search(line)):
+                trajectories.append(dict(guid=int(trajectory[1]), counter=int(trajectory[2]), spell=int(trajectory[3]),
+                                         source=tuple(map(float, trajectory.groups()[3:6])),
+                                         destination=tuple(map(float, trajectory.groups()[6:9])),
+                                         radians=float(trajectory[10]), speed=float(trajectory[11])))
+            if phase == expected['hurlPhase'] and (movement := TRAJECTORY_MOVEMENT.search(line)):
+                movement_tails.append(dict(guid=int(movement[1]), counter=int(movement[2]), spell=int(movement[3]), opcode=movement[4],
+                                           mover=int(movement[5]), timestamp=int(movement[6]), flags=int(movement[7], 16),
+                                           flags2=int(movement[8], 16), position=tuple(map(float, movement.groups()[8:11])),
+                                           orientation=float(movement[12]), radians=float(movement[13])))
+            if phase == expected['hurlPhase'] and (missile := RENDERED_TRAJECTORY.search(line)):
+                rendered.append(dict(line=line_number, guid=int(missile[1]), counter=int(missile[2]), spell=int(missile[3]),
+                                     realmSource=tuple(map(float, missile.groups()[3:6])),
+                                     renderedStart=tuple(map(float, missile.groups()[6:9]))))
+            if phase == expected['refusalPhase'] and (failure := CONTROLLED_SPELL_FAILURE.search(line)):
+                failures.append(dict(line=line_number, counter=int(failure[1]), spell=int(failure[2]), reason=int(failure[3])))
+            if phase == expected['refusalPhase'] and (cooldown := RAM_RECOVERY.search(line)):
+                recovery = dict(line=line_number, start=float(cooldown[1]), duration=float(cooldown[2]),
+                                ready=bool(int(cooldown[3])))
+            if phase == expected['anglePhase'] and (state := VEHICLE_AIM_STATE.search(line)):
+                aim = dict(normalized=float(state[1]), radians=float(state[2]), markerY=float(state[3]), updates=int(state[4]))
+            if phase == expected['anglePhase'] and (sample := MOVER_PITCH.search(line)):
+                angles.append(dict(line=line_number, direction=sample[1], opcode=sample[2], guid=int(sample[3]),
+                                   radians=float(sample[4])))
+    ram = requests[expected['ramPhase']]
+    hurl = requests[expected['hurlPhase']]
+    repeat = requests[expected['refusalPhase']]
+    valid_ram = bool(vehicle_guid and len(ram) == 1 and ram[0]['guid'] == vehicle_guid
+                     and ram[0]['flags'] == 0 and ram[0]['targets'] == 0)
+    valid_hurl = bool(vehicle_guid and len(hurl) == 1 and hurl[0]['guid'] == vehicle_guid
+                      and hurl[0]['flags'] == 2 and hurl[0]['targets'] == 0x60)
+    sent_angles = [row for row in angles if row['direction'] == 'tx']
+    pitch_opcodes = {row['opcode'] for row in sent_angles}
+    pitch_range = [row['radians'] for row in sent_angles]
+    checks = {'ramUsesVehicleGuidWithoutExplicitTarget': valid_ram,
+              'realmConfirmedRamFromTheVehicle': valid_ram and any(
+                  row['guid'] == vehicle_guid and row['line'] > ram[0]['line'] for row in launches[expected['ramPhase']]),
+              'hurlUsesVehicleAndAimedTrajectory': valid_hurl and aim is not None and any(
+                  row['guid'] == vehicle_guid and row['spell'] == expected['hurlSpell'] and row['counter'] == hurl[0]['counter']
+                  and math.isclose(row['speed'], expected['missileSpeed'], abs_tol=0.01) and math.dist(row['source'], row['destination']) > 1
+                  and math.isclose(row['radians'], aim['radians'], abs_tol=0.05) for row in trajectories),
+              'realmConfirmedHurlFromTheVehicle': valid_hurl and any(
+                  row['guid'] == vehicle_guid and row['line'] > hurl[0]['line'] for row in launches[expected['hurlPhase']]),
+              'realmRefusedOnlyTheRepeatedRam': bool(vehicle_guid and len(repeat) == 1 and repeat[0]['guid'] == vehicle_guid
+                  and repeat[0]['flags'] == 0 and repeat[0]['targets'] == 0 and not launches[expected['refusalPhase']] and any(
+                      row['counter'] == repeat[0]['counter'] and row['spell'] == expected['ramSpell']
+                      and row['reason'] == expected['refusalReason'] and row['line'] > repeat[0]['line'] for row in failures)),
+              'ramCooldownRecoversAfterPrivateFailure': bool(recovery and recovery['ready'] and recovery['start'] > 0
+                  and math.isclose(recovery['duration'], 4.0, abs_tol=0.03)
+                  and any(row['reason'] == expected['refusalReason'] and row['line'] < recovery['line'] for row in failures)),
+              'aimControlsSendWithTheVehicleGuid': bool(vehicle_guid and {'0x00BF', '0x00C0', '0x00C1'} <= pitch_opcodes
+                                                       and all(row['guid'] == vehicle_guid for row in sent_angles)),
+              'vehicleAimChangesTheWireAngle': bool(pitch_range and max(pitch_range) - min(pitch_range) >= expected['minimumPitchSpanRadians'])}
+    if expected.get('requireEmbeddedStop'):
+        checks['hurlCarriesCompleteVehicleStop'] = bool(valid_hurl and any(
+            row['guid'] == vehicle_guid == row['mover'] and row['counter'] == hurl[0]['counter']
+            and row['spell'] == expected['hurlSpell'] and row['opcode'] == '0x00B7' and row['timestamp'] > 0 and not (row['flags'] & 0xF)
+            and any(sample['counter'] == row['counter'] and math.dist(sample['source'][:2], row['position'][:2]) <= 6
+                    and 0.3 < sample['source'][2] - row['position'][2] < 4.0
+                    and math.isclose(sample['radians'], row['radians'], abs_tol=0.025) for sample in trajectories)
+            for row in movement_tails))
+    if expected.get('requireAimedRender'):
+        checks['hurlMissileStartsAtRealmConfirmedSource'] = bool(valid_hurl and any(
+            row['guid'] == vehicle_guid and row['counter'] == hurl[0]['counter'] and row['spell'] == expected['hurlSpell']
+            and math.dist(row['realmSource'], row['renderedStart']) < 0.015
+            and any(cast['guid'] == row['guid'] and cast['counter'] == row['counter'] and cast['line'] < row['line']
+                    for cast in launches[expected['hurlPhase']]) for row in rendered))
+    return {'vehicleGuid': vehicle_guid, 'requests': requests, 'launches': launches, 'refusals': failures,
+            'ramRecovery': recovery, 'aim': aim, 'trajectories': trajectories, 'trajectoryMovement': movement_tails,
+            'renderedTrajectory': rendered, 'pitchFrames': angles}, checks
+
+
+def check_vehicle_seat_world_pose(log_file, expected):
+    rows = []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if not (sample := VEHICLE_SEAT_WORLD.search(line)):
+                continue
+            kit, seat, attachment, base_loop = map(int, sample.groups()[:4])
+            if (kit, seat, attachment, base_loop) != tuple(expected[key] for key in ('kit', 'seat', 'attachment', 'baseLoop')):
+                continue
+            rider = tuple(map(float, sample.groups()[4:7]))
+            driver = tuple(map(float, sample.groups()[7:10]))
+            model = tuple(map(float, sample.groups()[10:13]))
+            rows.append(dict(kit=kit, seat=seat, attachment=attachment, baseLoop=base_loop,
+                             riderWorldYards=rider, driverWorldYards=driver, riderModelYards=model,
+                             driverGapYards=math.dist(rider[:2], driver[:2]), heightDifferenceYards=rider[2] - driver[2],
+                             riderUpZ=float(sample[14])))
+    return rows, {'occupiedSidecarUnfoldedAndRiderSeparated': any(
+        row['driverGapYards'] >= expected['minimumDriverGapYards']
+        and row['heightDifferenceYards'] >= expected['minimumHeightDifferenceYards']
+        and row['riderUpZ'] >= expected['minimumUpZ'] for row in rows)}
 
 
 def check_relayed_movement_edges(log_file, own_guid, cases):
@@ -900,6 +1073,39 @@ def main():
             fields, field_checks = check_relayed_movement_edges(log_file, fixture['guid'], edge_cases)
             checks.update(field_checks)
             peer.write_json(run / 'movement-edge-fields.json', fields)
+        if mover_cases := scenario.get('qaVerifyVehicleMoverEdges'):
+            samples = (report or {}).get('ui', {})
+            vehicle_guid = int(samples.get(mover_cases['vehicleSample'], {}).get('moverGuid', '0'))
+            player_guid = fixture['guid']
+            checks['controlledVehicleDistinctFromRider'] = bool(vehicle_guid and vehicle_guid != player_guid)
+            evidence = {'vehicleGuid': vehicle_guid, 'playerGuid': player_guid}
+            for role, guid, other_guid in (('vehicle', vehicle_guid, player_guid), ('player', player_guid, vehicle_guid)):
+                cases = mover_cases[role]
+                fields, field_checks = check_relayed_movement_edges(log_file, guid, cases)
+                wrong_mover, _ = check_relayed_movement_edges(log_file, other_guid, cases)
+                relevant_edges = {(case['phase'], case['opcode']) for case in cases}
+                checks.update(field_checks)
+                checks[f'{role}UsesExpectedMoverOnly'] = not any(
+                    row['direction'] == 'tx' and (row['phase'], row['opcode']) in relevant_edges for row in wrong_mover)
+                evidence[role] = fields
+            peer.write_json(run / 'vehicle-mover-fields.json', evidence)
+        if seat_visual := scenario.get('qaVerifyVehicleSeatVisual'):
+            fields, field_checks = check_vehicle_seat_visual(log_file, seat_visual)
+            checks.update(field_checks)
+            peer.write_json(run / 'vehicle-seat-visuals.json', fields)
+        if vehicle_reboard_ack := scenario.get('qaVerifyVehicleReboardAck'):
+            fields, field_checks = check_vehicle_reboard_ack(log_file, fixture['guid'], vehicle_reboard_ack)
+            checks.update(field_checks)
+            peer.write_json(run / 'vehicle-reboard-ack.json', fields)
+        if driver_actions := scenario.get('qaVerifyVehicleDriverActions'):
+            sample = (report or {}).get('ui', {}).get(driver_actions['vehicleSample'], {})
+            fields, field_checks = check_vehicle_driver_actions(log_file, int(sample.get('moverGuid', '0')), driver_actions)
+            checks.update(field_checks)
+            peer.write_json(run / 'vehicle-driver-actions.json', fields)
+        if seat_world := scenario.get('qaVerifyVehicleSeatWorldPose'):
+            fields, field_checks = check_vehicle_seat_world_pose(log_file, seat_world)
+            checks.update(field_checks)
+            peer.write_json(run / 'vehicle-seat-world-pose.json', fields)
         if scenario.get('qaVerifyObserverFlight'):
             fields, field_checks = check_observer_flight(log_file, fixture['guid'])
             checks.update(field_checks)
@@ -950,10 +1156,16 @@ def main():
             inspections = report.get('ui', {})
             measured = {step['label']: inspections[step['label']] for step in scenario['steps']
                         if step['op'] in ('inspect_vertical_motion', 'inspect_waterline', 'peer_wait_for_primary_run_speed',
-                                          'peer_wait_for_primary_displacement', 'observe_create_spline')
+                                          'peer_wait_for_primary_displacement', 'peer_wait_for_mover_displacement',
+                                          'wait_position_changed', 'wait_camera_distance', 'observe_create_spline')
                         and step['label'] in inspections}
             if measured:
                 summary['movementMeasurements'] = measured
+            painted_frames = {step['name']: inspections[step['name']] for step in scenario['steps']
+                              if step['op'] == 'inspect_frame' and (step.get('requirePaintedTexture') or step.get('expectedHit'))
+                              and step['name'] in inspections}
+            if painted_frames:
+                summary['paintedFrameMeasurements'] = painted_frames
         if report and not passed:
             step = len(report['steps'])
             summary['failedStep'] = scenario['steps'][step]['op'] if step < len(scenario['steps']) else 'shutdown'

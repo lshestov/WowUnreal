@@ -1,0 +1,41 @@
+{
+  "description": "Watch an owned player decline a real party invitation, then use both buttons on the stock invitation popup and verify successful retry.",
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 10,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"reasonWithName","direction":"rx","opcode":"0074","phase":"invite-primary","minBytes":11,"maxBytes":11,"minCount":1,"maxCount":1},
+    {"name":"singleDeclineFromPopup","direction":"tx","opcode":"0073","phase":"invite-peer","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1},
+    {"name":"retryAcceptedFromPopup","direction":"tx","opcode":"0072","minBytes":4,"maxBytes":4,"minCount":1,"maxCount":1},
+    {"name":"twoIncomingInvitations","direction":"rx","opcode":"006F","phase":"invite-peer","minBytes":12,"maxBytes":74,"minCount":2,"maxCount":2}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"peer_start","timeout":65},
+    {"op":"peer_wait_for_primary","timeout":15},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and QAUiPeerName:match('^Uiq') and GetNumPartyMembers()==0); print('QA_MOVE invite-primary'); QAPartyDeclines=0; QAPartyDeclineText=format(ERR_DECLINE_GROUP_S,QAUiPeerName); local f=CreateFrame('Frame'); f:RegisterEvent('CHAT_MSG_SYSTEM'); f:SetScript('OnEvent',function(_,_,text) if text==QAPartyDeclineText then QAPartyDeclines=QAPartyDeclines+1 end end); QAPartyPopup=function() return StaticPopup_FindVisible('PARTY_INVITE') end; function QAPartyFindButton(index) local p=QAPartyPopup(); if not p then return false end; local b=p['button'..index]; if not b or not b:IsVisible() or b:IsEnabled()~=1 then return false end; QAPartyButton=b:GetName(); return QAPartyButton~=nil end; InviteUnit(QAUiPeerName)"},
+    {"op":"peer_command","action":"group_decline","timeout":12},
+    {"op":"lua_wait","condition":"QAPartyDeclines==1 and GetNumPartyMembers()==0","timeout":12},
+    {"op":"lua","code":"local found=false; for i=1,ChatFrame1:GetNumMessages() do if ChatFrame1:GetMessageInfo(i)==QAPartyDeclineText then found=true; break end end; assert(found,QAPartyDeclineText)"},
+    {"op":"capture","name":"01-peer-decline-system-feedback"},
+    {"op":"lua","code":"print('QA_MOVE invite-peer')"},
+    {"op":"peer_command","action":"group_invite","timeout":12},
+    {"op":"lua_wait","condition":"QAPartyFindButton(2)","timeout":12},
+    {"op":"capture","name":"02-stock-invitation-decline-button"},
+    {"op":"click_frame","nameFromGlobal":"QAPartyButton","timeout":10},
+    {"op":"lua_wait","condition":"not QAPartyPopup() and GetNumPartyMembers()==0 and QAPartyDeclines==1","timeout":12},
+    {"op":"wait","seconds":0.5},
+    {"op":"peer_command","action":"group_invite","timeout":12},
+    {"op":"lua_wait","condition":"QAPartyFindButton(1)","timeout":12},
+    {"op":"click_frame","nameFromGlobal":"QAPartyButton","timeout":10},
+    {"op":"lua_wait","condition":"not QAPartyPopup() and GetNumPartyMembers()==1 and UnitName('party1')==QAUiPeerName and QAPartyDeclines==1","timeout":12},
+    {"op":"capture","name":"03-party-formed-after-decline"},
+    {"op":"peer_cleanup","timeout":75}
+  ]
+}

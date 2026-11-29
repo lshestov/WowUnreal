@@ -192,6 +192,11 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
         return Ctx->EntityManager->FindUnit(Ctx->WorldMouseoverGuid) ? Ctx->WorldMouseoverGuid : 0;
     }
 
+    if (UnitToken.Equals(TEXT("vehicle"), ESearchCase::IgnoreCase) && Ctx->ConnectionManager)
+    {
+        const auto* Vehicle = Ctx->ConnectionManager->PacketHandler.GetRiddenVehicle(Ctx->EntityManager->GetLocalPlayer());
+        return Vehicle ? Vehicle->Guid : 0;
+    }
     if (UnitToken.Equals(TEXT("pet"), ESearchCase::IgnoreCase))
     {
         if (FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer())
@@ -1496,6 +1501,14 @@ static int32 SafeActionSlot(lua_State* L)
     return static_cast<int32>(lua_tonumber(L, 1)) - 1; // Convert 1-based to 0-based
 }
 
+static const FWowPetActionSlot* VehicleActionAt(const UWowConnectionManager* Connection, int32 Slot)
+{
+    return Connection && Slot >= UWowConnectionManager::VehicleActionStart &&
+        Slot < UWowConnectionManager::VehicleActionStart + UWowConnectionManager::VehicleActionCount
+        ? Connection->PacketHandler.GetControlledVehicleActionSlot(Slot - UWowConnectionManager::VehicleActionStart)
+        : nullptr;
+}
+
 static int32 SafePetActionSlot(lua_State* L)
 {
     if (lua_isnil(L, 1) || lua_isnone(L, 1)) return -1;
@@ -1736,20 +1749,8 @@ static int L_IsModifiedClick(lua_State* L)
 
 static int L_HasAction(lua_State* L)
 {
-    FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    int32 Slot = SafeActionSlot(L);
-
-    if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144)
-    {
-        const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-        if (Slot < ActionButtons.Num() && ActionButtons[Slot] != 0)
-        {
-            lua_pushboolean(L, 1);
-            return 1;
-        }
-    }
-
-    lua_pushboolean(L, 0);
+    const auto* Ctx = WowLuaApi::GetContext(L);
+    lua_pushboolean(L, Ctx && Ctx->ConnectionManager && Ctx->ConnectionManager->GetActionSlotData(SafeActionSlot(L)) != 0);
     return 1;
 }
 
@@ -1760,10 +1761,16 @@ static int L_GetActionInfo(lua_State* L)
 
     if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144)
     {
-        const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-        if (Slot < ActionButtons.Num() && ActionButtons[Slot] != 0)
+        if (const auto* Vehicle = VehicleActionAt(Ctx->ConnectionManager, Slot))
         {
-            uint32 ActionData = ActionButtons[Slot];
+            lua_pushliteral(L, "spell");
+            lua_pushinteger(L, Ctx->ConnectionManager->PacketHandler.PetActionBar.KnownSpells.Find(Vehicle->ActionId) + 1);
+            lua_pushliteral(L, "pet");
+            lua_pushinteger(L, Vehicle->ActionId);
+            return 4;
+        }
+        if (const uint32 ActionData = Ctx->ConnectionManager->GetActionSlotData(Slot))
+        {
             uint8 ActionType = (ActionData >> 24) & 0xFF;
             uint32 ActionId = ActionData & 0x00FFFFFF;
 
@@ -1809,10 +1816,8 @@ static int L_GetActionTexture(lua_State* L)
 
     if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144)
     {
-        const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-        if (Slot < ActionButtons.Num() && ActionButtons[Slot] != 0)
+        if (const uint32 ActionData = Ctx->ConnectionManager->GetActionSlotData(Slot))
         {
-            uint32 ActionData = ActionButtons[Slot];
             uint8 ActionType = (ActionData >> 24) & 0xFF;
             uint32 ActionId = ActionData & 0x00FFFFFF;
 
@@ -1855,10 +1860,8 @@ static int L_GetActionCount(lua_State* L)
 
     if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144)
     {
-        const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-        if (Slot < ActionButtons.Num() && ActionButtons[Slot] != 0)
+        if (const uint32 ActionData = Ctx->ConnectionManager->GetActionSlotData(Slot))
         {
-            uint32 ActionData = ActionButtons[Slot];
             uint8 ActionType = (ActionData >> 24) & 0xFF;
             uint32 ActionId = ActionData & 0x00FFFFFF;
 
@@ -1903,20 +1906,18 @@ static int L_GetActionCooldown(lua_State* L)
     uint32 SpellId = 0;
     if (Ctx && Ctx->ConnectionManager && Slot < 144)
     {
-        const auto& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-        if (ActionButtons.IsValidIndex(Slot))
-        {
-            const uint32 Action = ActionButtons[Slot];
-            if ((Action >> 24) == 0) SpellId = Action & 0x00FFFFFF;
-        }
+        const uint32 Action = Ctx->ConnectionManager->GetActionSlotData(Slot);
+        if ((Action >> 24) == 0) SpellId = Action & 0x00FFFFFF;
     }
     return WowLuaApi::PushSpellCooldown(L, SpellId, true);
 }
 
 static int L_PetHasActionBar(lua_State* L)
 {
+    const auto* Ctx = WowLuaApi::GetContext(L);
     const FWowPetActionBarState* PetActionBar = GetPetActionBarState(L);
-    lua_pushboolean(L, PetActionBar && PetActionBar->HasActionBar());
+    lua_pushboolean(L, PetActionBar && PetActionBar->HasActionBar() &&
+        !Ctx->ConnectionManager->PacketHandler.HasControlledVehicleActionBar());
     return 1;
 }
 
@@ -2050,9 +2051,9 @@ static int L_PickupPetAction(lua_State* L)
 
 static FWowActionInvocation ActionAtSlot(lua_State* L, const FWowPacketHandler* Handler)
 {
-    const int32 Slot = SafeActionSlot(L);
-    return Handler && Handler->ActionButtons.IsValidIndex(Slot)
-        ? UWowConnectionManager::ResolveActionInvocation(Handler->ActionButtons[Slot], 0)
+    const auto* Ctx = WowLuaApi::GetContext(L);
+    return Handler && Ctx && Ctx->ConnectionManager
+        ? UWowConnectionManager::ResolveActionInvocation(Ctx->ConnectionManager->GetActionSlotData(SafeActionSlot(L)), 0)
         : FWowActionInvocation{};
 }
 
@@ -2087,10 +2088,17 @@ static int L_IsUsableAction(lua_State* L)
 
     if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144)
     {
-        const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-        if (Slot < ActionButtons.Num() && ActionButtons[Slot] != 0)
+        if (const auto* Action = VehicleActionAt(Ctx->ConnectionManager, Slot))
         {
-            uint32 ActionData = ActionButtons[Slot];
+            auto& Handler = Ctx->ConnectionManager->PacketHandler;
+            const auto* Caster = Handler.EntityManager.FindUnit(Handler.PetActionBar.PetGuid);
+            const bool bNoPower = Caster && !Handler.HasSpellPower(*Caster, Action->ActionId);
+            lua_pushboolean(L, Caster && !bNoPower);
+            lua_pushboolean(L, bNoPower);
+            return 2;
+        }
+        if (const uint32 ActionData = Ctx->ConnectionManager->GetActionSlotData(Slot))
+        {
             uint8 ActionType = (ActionData >> 24) & 0xFF;
             uint32 ActionId = ActionData & 0x00FFFFFF;
 
@@ -2318,10 +2326,10 @@ static int L_GetSpellTabInfo(lua_State* L)
     return 4;
 }
 
-static int PushSpellRange(lua_State* L,uint32 SpellId,const FWowEntity* Target)
+static int PushSpellRange(lua_State* L,uint32 SpellId,const FWowEntity* Target,const FWowEntity* Caster=nullptr)
 {
     const auto* Ctx=WowLuaApi::GetContext(L);
-    const auto* Player=Ctx && Ctx->EntityManager?Ctx->EntityManager->GetLocalPlayer():nullptr;
+    const auto* Player=Caster?Caster:Ctx && Ctx->EntityManager?Ctx->EntityManager->GetLocalPlayer():nullptr;
     const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId);
     const auto* Range=Spell?FDbcStore::Get().Spells().GetRange(Spell->RangeIndex):nullptr;
     if (!Player || !Target || !Target->IsUnit() || !Range) { lua_pushnil(L); return 1; }
@@ -2354,8 +2362,11 @@ static int L_IsActionInRange(lua_State* L)
 {
     auto* Ctx=WowLuaApi::GetContext(L);
     const int32 Slot=SafeActionSlot(L);
-    if (!Ctx || !Ctx->ConnectionManager || !Ctx->ConnectionManager->PacketHandler.ActionButtons.IsValidIndex(Slot)) { lua_pushnil(L); return 1; }
-    const uint32 Action=Ctx->ConnectionManager->PacketHandler.ActionButtons[Slot];
+    if (!Ctx || !Ctx->ConnectionManager) { lua_pushnil(L); return 1; }
+    auto& Handler = Ctx->ConnectionManager->PacketHandler;
+    if (const auto* Vehicle = VehicleActionAt(Ctx->ConnectionManager, Slot))
+        return PushSpellRange(L, Vehicle->ActionId, ResolveRangeTarget(L, 2), Handler.EntityManager.FindUnit(Handler.PetActionBar.PetGuid));
+    const uint32 Action=Ctx->ConnectionManager->GetActionSlotData(Slot);
     if (!Action || (Action>>24)!=0) { lua_pushnil(L); return 1; }
     return PushSpellRange(L,Action&0x00ffffff,ResolveRangeTarget(L,2));
 }
@@ -5513,71 +5524,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "GetCritChance", L_GetCritChance);
     lua_register(L, "GetRangedCritChance", L_GetRangedCritChance);
     lua_register(L, "GetSpellCritChance", L_GetSpellCritChance);
-    lua_register(L, "GetCombatRating", [](lua_State* L2) -> int {
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        int32 RatingIndex = static_cast<int32>(luaL_checknumber(L2, 1));
-
-        if (Ctx && Ctx->EntityManager)
-        {
-            FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer();
-            if (Player)
-            {
-                int32 Rating = Player->GetCombatRating(RatingIndex);
-                lua_pushnumber(L2, Rating);
-                return 1;
-            }
-        }
-        lua_pushnumber(L2, 0);
-        return 1;
-    });
-    lua_register(L, "GetCombatRatingBonus", [](lua_State* L2) -> int {
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        int32 RatingIndex = static_cast<int32>(luaL_checknumber(L2, 1));
-
-        if (Ctx && Ctx->EntityManager)
-        {
-            FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer();
-            if (Player)
-            {
-                int32 Rating = Player->GetCombatRating(RatingIndex);
-                // Convert rating to percentage bonus using level 80 conversion rates
-                float BonusPercent = 0.0f;
-                switch (RatingIndex)
-                {
-                case WowCombatRating::CRIT_MELEE:
-                case WowCombatRating::CRIT_RANGED:
-                case WowCombatRating::CRIT_SPELL:
-                    BonusPercent = Rating / 45.91f;
-                    break;
-                case WowCombatRating::HASTE:
-                case WowCombatRating::HASTE_MELEE:
-                case WowCombatRating::HASTE_RANGED:
-                case WowCombatRating::HASTE_SPELL:
-                    BonusPercent = Rating / 32.78f;
-                    break;
-                case WowCombatRating::HIT_MELEE:
-                case WowCombatRating::HIT_RANGED:
-                case WowCombatRating::HIT_SPELL:
-                    BonusPercent = Rating / 32.78f;
-                    break;
-                case WowCombatRating::DODGE:
-                case WowCombatRating::PARRY:
-                    BonusPercent = Rating / 45.25f;
-                    break;
-                case WowCombatRating::EXPERTISE:
-                    BonusPercent = Rating / 8.2f;
-                    break;
-                default:
-                    BonusPercent = Rating / 32.78f; // Default conversion
-                    break;
-                }
-                lua_pushnumber(L2, BonusPercent);
-                return 1;
-            }
-        }
-        lua_pushnumber(L2, 0);
-        return 1;
-    });
     lua_register(L, "GetManaRegen", L_GetManaRegen);
     lua_register(L, "GetExpertise", L_GetExpertise);
     lua_register(L, "GetSpellBonusDamage", L_GetSpellBonusDamage);
@@ -5696,15 +5642,9 @@ lua_pushboolean(L2, PLATFORM_MAC);
         int32 Slot = static_cast<int32>(luaL_checknumber(L2, 1)) - 1; // Convert to 0-based
         FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
         if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144) {
-            const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-            if (Slot < ActionButtons.Num()) {
-                uint32 Data = ActionButtons[Slot];
-                uint8 Type = (Data >> 24) & 0xFF;
-                // Type 1 = Item, would need to check item data for consumable flag
-                lua_pushboolean(L2, Type == 1);
-            } else {
-                lua_pushboolean(L2, false);
-            }
+            const uint32 Data = Ctx->ConnectionManager->GetActionSlotData(Slot);
+            // Type 1 = Item, would need to check item data for consumable flag
+            lua_pushboolean(L2, (Data >> 24) == 1);
         } else {
             lua_pushboolean(L2, false);
         }
@@ -5715,15 +5655,9 @@ lua_pushboolean(L2, PLATFORM_MAC);
         int32 Slot = static_cast<int32>(luaL_checknumber(L2, 1)) - 1; // Convert to 0-based
         FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
         if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144) {
-            const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-            if (Slot < ActionButtons.Num()) {
-                uint32 Data = ActionButtons[Slot];
-                uint8 Type = (Data >> 24) & 0xFF;
-                // Items can be stackable, would need to check item data
-                lua_pushboolean(L2, Type == 1);
-            } else {
-                lua_pushboolean(L2, false);
-            }
+            const uint32 Data = Ctx->ConnectionManager->GetActionSlotData(Slot);
+            // Items can be stackable, would need to check item data
+            lua_pushboolean(L2, (Data >> 24) == 1);
         } else {
             lua_pushboolean(L2, false);
         }
@@ -5734,14 +5668,8 @@ lua_pushboolean(L2, PLATFORM_MAC);
         int32 Slot = static_cast<int32>(luaL_checknumber(L2, 1)) - 1; // Convert to 0-based
         FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
         if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144) {
-            const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-            if (Slot < ActionButtons.Num()) {
-                uint32 Data = ActionButtons[Slot];
-                uint8 Type = (Data >> 24) & 0xFF;
-                lua_pushboolean(L2, Type == 1); // Type 1 = Item
-            } else {
-                lua_pushboolean(L2, false);
-            }
+            const uint32 Data = Ctx->ConnectionManager->GetActionSlotData(Slot);
+            lua_pushboolean(L2, (Data >> 24) == 1); // Type 1 = Item
         } else {
             lua_pushboolean(L2, false);
         }
@@ -5786,10 +5714,8 @@ lua_pushboolean(L2, PLATFORM_MAC);
 
         if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144)
         {
-            const TArray<uint32>& ActionButtons = Ctx->ConnectionManager->PacketHandler.ActionButtons;
-            if (Slot < ActionButtons.Num() && ActionButtons[Slot] != 0)
+            if (const uint32 ActionData = Ctx->ConnectionManager->GetActionSlotData(Slot))
             {
-                uint32 ActionData = ActionButtons[Slot];
                 uint8 ActionType = (ActionData >> 24) & 0xFF;
                 uint32 ActionId = ActionData & 0x00FFFFFF;
 

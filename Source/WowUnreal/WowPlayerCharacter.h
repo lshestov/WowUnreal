@@ -96,6 +96,7 @@ public:
     void SetAwaitingSpiritRelease(bool bAwaiting);
     bool IsAwaitingSpiritRelease() const { return bAwaitingSpiritRelease; }
     void SetServerSplineMovement(bool bActive);
+    void SetVehicleCamera(uint32 VehicleId, int8 Seat);
     bool IsServerSplineMovement() const { return bServerSplineMovement; }
     void SetFlightPermission(bool bAllowed);
     bool HasFlightPermission() const { return bCanFly; }
@@ -134,6 +135,12 @@ public:
     void SetupAnimationController(class UWowAnimationController* AnimController);
 
 private:
+    uint32 CameraVehicleId=0;
+    int8 CameraVehicleSeat=-1;
+    bool bUsingVehicleZoom=false;
+    float FootCameraDistance=400.f;
+    float VehicleZoomDistance=5000.f;
+    float SeatMinDistance=0.f,SeatMaxDistance=0.f;
     TOptional<float> ServerWalkCap;
     TOptional<float> ServerRunBackCap;
     TOptional<float> ServerSwimCap;

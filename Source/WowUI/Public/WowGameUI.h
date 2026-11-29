@@ -93,6 +93,7 @@ private:
     void OnQuestAccept(uint64 QuestGiverGuid, uint32 QuestId);
     void OnQuestComplete(uint64 QuestGiverGuid, uint32 QuestId, int32 RewardChoice);
     void OnQuestDecline();
+    void NotifySharedQuestClosed();
     void OnAcceptTrade(bool bBeginTrade);
     void OnCancelTrade();
 

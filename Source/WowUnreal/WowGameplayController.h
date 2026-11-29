@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "WowSpellLaunch.h"
+#include "WowVehicleSpell.h"
 #include "WowEntity.h"
 #include "GameFramework/PlayerController.h"
 #include "Fonts/SlateFontInfo.h"
@@ -243,6 +244,9 @@ private:
     void OnRealmClockChanged();
     void OnEntityUpdated(const FWowEntity& Entity);
     void OnLocalMonsterMove(const FWowMovementInfo& Movement);
+    TOptional<FWowVehicleSpellTrajectory> BuildVehicleSpellTrajectory(const FWowEntity& Base, const struct FSpellDbcEntry& Spell) const;
+    uint64 DrivenVehicleGuid = 0;
+    bool bVehicleHidRider = false;
     void OnLocalFlightPermissionChanged(bool bCanFly, FWowMovementInfo& Report);
     void OnLocalRootChanged(bool bRooted, FWowMovementInfo& Report);
     void OnLocalCollisionHeightChanged(float Height, FWowMovementInfo& Report);
@@ -349,6 +353,8 @@ private:
     void UpdateWorldHandEquipment(const FWowEntity& Entity, AActor* Actor, bool bLocalPlayer = false);
     void ClearWorldHandEquipment(uint64 Guid);
     bool UpdateMountedActor(const FWowEntity& Entity, AActor& Rider, UWowAnimationController& RiderAnimation);
+    bool UpdateVehicleRiderPresentation(const FWowEntity& Rider, const FWowEntity& Vehicle, AActor& Actor, UWowAnimationController& Animation);
+    void ClearVehicleRiderPresentation(uint64 Guid);
     void ClearMountedActor(uint64 Guid);
     void ClearMountedActors();
     struct FMountedActor
@@ -375,6 +381,17 @@ private:
         bool bCombinedFlightReported = false;
     };
     TMap<uint64, FMountedActor> MountedActors;
+    struct FVehicleRiderPresentation
+    {
+        TWeakObjectPtr<USkeletalMeshComponent> RiderMesh, SeatMesh;
+        TWeakObjectPtr<class UWowM2AnimInstance> SeatAnimation;
+        TWeakObjectPtr<USceneComponent> GroundParent;
+        FName GroundSocket;
+        FTransform GroundTransform;
+        double CapsuleHalfHeight = 0.;
+        double ReportPoseAt = 0.;
+    };
+    TMap<uint64, FVehicleRiderPresentation> VehicleRiderPresentations;
     struct FWorldHandEquipment
     {
         TWeakObjectPtr<USkeletalMeshComponent> Mesh;

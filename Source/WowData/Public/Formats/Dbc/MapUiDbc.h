@@ -37,7 +37,24 @@ public:
     struct FLandmark {uint32 Id=0,Importance=0,Icons[9]={},Faction=0,MapId=0,Flags=0,AreaId=0,WorldState=0,Link=0; FVector Position=FVector::ZeroVector; FString Name,Description;};
     struct FFloorChunk {uint32 MapId=0,GroupId=0,Floor=0; float MinZ=0;};
     struct FWmoArea {uint32 Root=0,NameSet=0,Group=0,Flags=0,AreaId=0; FString Name;};
-    struct FVehicle {uint32 Flags=0,Locomotion=0;};
+    struct FVehicle
+    {
+        uint32 Flags=0,Locomotion=0,Seats[8]={},Indicator=0;
+        float PitchRate=0, MinPitch=-HALF_PI, MaxPitch=HALF_PI;
+    };
+    struct FVehicleSeat
+    {
+        uint32 Flags = 0, Skin = 0, FlagsB = 0, EnterUiSound = 0;
+        uint32 AbilityDisplay = 0;
+        int32 Attachment = INDEX_NONE, RideLoop = INDEX_NONE;
+        int32 VehicleRideLoop = INDEX_NONE, VehicleAnimationBone = INDEX_NONE;
+        FVector AttachmentOffset = FVector::ZeroVector;
+        float PassengerYaw = 0.f, PassengerPitch = 0.f, PassengerRoll = 0.f;
+        float CameraDistance=0, CameraMin=0, CameraMax=0;
+    };
+    struct FIndicatorSeat {uint32 VirtualIndex=0; FVector2D Position=FVector2D::ZeroVector;};
+    struct FVehicleIndicator {FString Texture; TArray<FIndicatorSeat> Seats;};
+    const FVehicleIndicator* Indicator(uint32 Id) const {return Indicators.Find(Id);}
 
     bool Load(FMpqManager& Mpq);
     const TArray<FArea>& Areas() const {return AreaRows;}
@@ -47,6 +64,11 @@ public:
     const TArray<FLandmark>& Landmarks() const {return LandmarkRows;}
     const TArray<FWmoArea>& WmoAreas() const {return WmoAreaRows;}
     const FVehicle* Vehicle(uint32 Id) const {return Vehicles.Find(Id);}
+    const FVehicleSeat* Seat(uint32 VehicleId, int8 Index) const
+    {
+        const auto* Base = Vehicle(VehicleId);
+        return Base && Index >= 0 && Index < 8 ? VehicleSeats.Find(Base->Seats[Index]) : nullptr;
+    }
     uint32 ResourceLockMask(uint32 Id) const {return ResourceLocks.FindRef(Id);}
     const FArea* Area(uint32 Id) const;
     const FFloor* Floor(uint32 Id) const;
@@ -65,5 +87,7 @@ private:
     TArray<FWmoArea> WmoAreaRows;
     TMap<uint32,TArray<uint32>> ZoneMasks;
     TMap<uint32,FVehicle> Vehicles;
+    TMap<uint32,FVehicleSeat> VehicleSeats;
+    TMap<uint32,FVehicleIndicator> Indicators;
     TMap<uint32,uint32> ResourceLocks;
 };

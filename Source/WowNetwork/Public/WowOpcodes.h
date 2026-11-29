@@ -102,6 +102,17 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_DESTROY_OBJECT          = 0x00AA;
     inline constexpr uint16 SMSG_GAMEOBJECT_DESPAWN_ANIM = 0x0215;
     inline constexpr uint16 SMSG_MONSTER_MOVE            = 0x00DD;
+    inline constexpr uint16 SMSG_MONSTER_MOVE_TRANSPORT  = 0x02AE;
+    inline constexpr uint16 CMSG_SPELLCLICK              = 0x03F8;
+    inline constexpr uint16 CMSG_REQUEST_VEHICLE_EXIT    = 0x0476;
+    inline constexpr uint16 CMSG_REQUEST_VEHICLE_PREV_SEAT = 0x0477;
+    inline constexpr uint16 CMSG_REQUEST_VEHICLE_NEXT_SEAT = 0x0478;
+    inline constexpr uint16 CMSG_REQUEST_VEHICLE_SWITCH_SEAT = 0x0479;
+    inline constexpr uint16 CMSG_CHANGE_SEATS_ON_CONTROLLED_VEHICLE = 0x049B;
+    inline constexpr uint16 CMSG_DISMISS_CONTROLLED_VEHICLE = 0x046D;
+    inline constexpr uint16 CMSG_MOVE_SPLINE_DONE        = 0x02C9;
+    inline constexpr uint16 SMSG_PLAYER_VEHICLE_DATA     = 0x04A7;
+    inline constexpr uint16 CMSG_PLAYER_VEHICLE_ENTER    = 0x04A8;
     inline constexpr uint16 SMSG_MOVE_WATER_WALK         = 0x00DE;
     inline constexpr uint16 SMSG_MOVE_LAND_WALK          = 0x00DF;
     inline constexpr uint16 SMSG_MOVE_FEATHER_FALL       = 0x00F2;
@@ -194,6 +205,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_ATTACKERSTATEUPDATE     = 0x014A;
     inline constexpr uint16 SMSG_SPELL_FAILURE           = 0x0133;
     inline constexpr uint16 SMSG_CAST_FAILED             = 0x0130;
+    inline constexpr uint16 SMSG_PET_CAST_FAILED         = 0x0138;
     inline constexpr uint16 SMSG_SPELL_COOLDOWN          = 0x0134;
     inline constexpr uint16 SMSG_COOLDOWN_EVENT          = 0x0135;
     inline constexpr uint16 SMSG_SET_FLAT_SPELL_MODIFIER = 0x0266;
@@ -334,6 +346,8 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_QUESTUPDATE_FAILEDTIMER = 0x0197;
     inline constexpr uint16 SMSG_QUEST_UPDATE_COMPLETE   = 0x0198;
     inline constexpr uint16 SMSG_QUEST_UPDATE_ADD_KILL   = 0x0199;
+    inline constexpr uint16 CMSG_PUSHQUESTTOPARTY        = 0x019D;
+    inline constexpr uint16 MSG_QUEST_PUSH_RESULT        = 0x0276;
     inline constexpr uint16 CMSG_QUEST_QUERY             = 0x005C;
     inline constexpr uint16 SMSG_QUEST_QUERY_RESPONSE    = 0x005D;
     inline constexpr uint16 CMSG_PAGE_TEXT_QUERY         = 0x005A;
@@ -341,6 +355,8 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_READ_ITEM               = 0x00AD;
     inline constexpr uint16 SMSG_READ_ITEM_OK            = 0x00AE;
     inline constexpr uint16 SMSG_READ_ITEM_FAILED        = 0x00AF;
+    inline constexpr uint16 CMSG_SOCKET_GEMS             = 0x0347;
+    inline constexpr uint16 SMSG_SOCKET_GEMS_RESULT       = 0x050B;
     inline constexpr uint16 SMSG_GAMEOBJECT_PAGETEXT      = 0x01DF;
     inline constexpr uint16 CMSG_QUERY_QUESTS_COMPLETED  = 0x0500;
     inline constexpr uint16 SMSG_QUERY_QUESTS_COMPLETED_RESPONSE = 0x0501;
@@ -386,6 +402,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_GROUP_INVITE            = 0x006F;
     inline constexpr uint16 CMSG_GROUP_ACCEPT            = 0x0072;
     inline constexpr uint16 CMSG_GROUP_DECLINE           = 0x0073;
+    inline constexpr uint16 SMSG_GROUP_DECLINE           = 0x0074;
     inline constexpr uint16 CMSG_GROUP_UNINVITE          = 0x0075;
     inline constexpr uint16 SMSG_GROUP_UNINVITE          = 0x0077;
     inline constexpr uint16 CMSG_GROUP_DISBAND           = 0x007B;

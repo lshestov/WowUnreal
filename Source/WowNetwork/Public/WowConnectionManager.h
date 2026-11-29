@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "WowSessionState.h"
 #include "WowPacketHandler.h"
+#include "WowVehicleSpell.h"
 #include "WowConnectionManager.generated.h"
 
 class FWowAuthSocket;
@@ -67,7 +68,7 @@ public:
 
     /** Send a movement packet to the server */
     UFUNCTION(BlueprintCallable) void SendMovement(int32 Opcode, const FVector& Position, float Orientation, int32 MoveFlags);
-    void SendMovementInfo(int32 Opcode,const FWowMovementInfo& Movement);
+    void SendMovementInfo(int32 Opcode,const FWowMovementInfo& Movement,uint64 ControlledGuid=0);
     static TArray<uint8> BuildMovementPacket(uint64 Guid,const FWowMovementInfo& Movement,uint32 TimeMilliseconds,
         TOptional<uint32> OrderCounter = {});
     void SendTeleportAck(uint64 Guid,uint32 OrderCounter,uint32 TimeMilliseconds);
@@ -93,9 +94,11 @@ public:
     /** Cast a spell on the current target (or self if no target) */
     UFUNCTION(BlueprintCallable) void SendCastSpell(int32 SpellId, int64 TargetGuid = 0);
     bool HasPendingGroundSpell() const {return PendingGroundSpell!=0;}
-    void CancelGroundSpell() {if(PendingGroundSpell) {PendingGroundSpell=0; OnCursorChanged.Broadcast();}}
+    void CancelGroundSpell() {if(PendingGroundSpell) {PendingGroundSpell=0; PendingVehicleGroundSlot=INDEX_NONE; PendingVehicleGroundCaster=0; OnCursorChanged.Broadcast();}}
     bool PlaceGroundSpell(const FVector& WowPosition);
     uint32 PendingGroundSpell=0;
+    int32 PendingVehicleGroundSlot = INDEX_NONE;
+    uint64 PendingVehicleGroundCaster = 0;
     bool JoinChannel(const FString& Name,const FString& Password=FString(),uint32 Id=0,int32 Number=0,int32 Window=1);
     bool LeaveChannel(const FString& Name);
     bool RequestChannelRoster(const FString& Name,bool Refresh=false);
@@ -202,6 +205,7 @@ public:
     void SendSwapItem(uint8 SourceBag,uint8 SourceSlot,uint8 DestinationBag,uint8 DestinationSlot);
     void SendUseItem(uint8 Bag,uint8 Slot,uint64 ItemGuid,uint32 SpellId,uint64 ExplicitTargetGuid=0,int32 GlyphSocket=-1);
     void SendOpenItem(uint8 Bag, uint8 Slot, uint64 ItemGuid);
+    bool SubmitSocketGems(uint64 ItemGuid, const uint64 (&Gems)[3]);
     struct FPendingGlyph { uint64 ItemGuid=0; uint32 Spell=0,Property=0; uint8 Bag=255,Slot=0,Group=0; };
     FPendingGlyph PendingGlyph;
     FOnWowCursorChanged OnGlyphTargetingChanged;
@@ -266,6 +270,11 @@ public:
 
     /** Trigger the pet action currently assigned to a pet action bar slot */
     void SendPetActionBarSlot(int32 SlotIndex, int64 TargetGuid = 0);
+    bool SendVehicleActionBarSlot(int32 SlotIndex, int64 TargetGuid = 0);
+    DECLARE_DELEGATE_RetVal_TwoParams(TOptional<FWowVehicleSpellTrajectory>, FOnBuildVehicleSpellTrajectory,
+        const FWowEntity&, const struct FSpellDbcEntry&);
+    FOnBuildVehicleSpellTrajectory OnBuildVehicleSpellTrajectory;
+    float VehicleAimPower = 0.f;
 
     void PickupPetActionCursor(int32 SlotIndex);
     void PickupPetSpellCursor(uint32 SpellId);
@@ -304,6 +313,9 @@ public:
     void RequestItemTemplate(uint32 ItemId);
     void RequestQuestTemplate(uint32 QuestId);
     int32 GetBonusActionOffset() const;
+    static constexpr int32 VehicleActionStart = 120;
+    static constexpr int32 VehicleActionCount = 12;
+    uint32 GetActionSlotData(int32 SlotIndex) const;
     int32 GetVisibleActionSlot(int32 ButtonIndex) const;
 
     /** Use an interactable gameobject such as a mailbox */
@@ -319,6 +331,8 @@ public:
     /** Send quest accept command */
     UFUNCTION(BlueprintCallable) void SendQuestAccept(int64 QuestGiverGuid, int32 QuestId);
     static TArray<uint8> BuildQuestAcceptPacket(uint64 Guid,uint32 QuestId,const FWowQuestDetails* Offer=nullptr);
+    bool SendQuestShare(uint32 QuestId);
+    bool SendSharedQuestDecline(uint32 QuestId);
 
     /** Send quest complete/choose reward command */
     UFUNCTION(BlueprintCallable) void SendQuestChooseReward(int64 QuestGiverGuid, int32 QuestId, int32 RewardChoice = 0);

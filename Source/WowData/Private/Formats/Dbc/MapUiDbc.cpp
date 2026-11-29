@@ -58,7 +58,47 @@ bool FMapUiDbc::Load(FMpqManager& Mpq)
     ResourceLocks.Reset();
     if(Read(TEXT("Lock.dbc"),33)) for(uint32 I=0;I<P.GetRecordCount();++I)
     {uint32 Mask=0; for(uint32 J=0;J<8;++J) if(P.GetUInt(I,1+J)==2) {const uint32 Index=P.GetUInt(I,9+J); if(Index>0 && Index<=32) Mask|=1u<<(Index-1);} if(Mask) ResourceLocks.Add(P.GetUInt(I,0),Mask);}
-    if(Read(TEXT("Vehicle.dbc"),40)) for(uint32 I=0;I<P.GetRecordCount();++I) Vehicles.Add(P.GetUInt(I,0),{P.GetUInt(I,1),P.GetUInt(I,34)});
+    if (Read(TEXT("Vehicle.dbc"),40)) for (uint32 I=0; I<P.GetRecordCount(); ++I)
+    {
+        auto& Vehicle = Vehicles.Add(P.GetUInt(I,0));
+        Vehicle.Flags = P.GetUInt(I,1);
+        Vehicle.PitchRate = P.GetFloat(I,3);
+        if (Vehicle.Flags & 0x40)
+        {
+            Vehicle.MinPitch = P.GetFloat(I,4);
+            Vehicle.MaxPitch = P.GetFloat(I,5);
+        }
+        Vehicle.Locomotion = P.GetUInt(I,34);
+        Vehicle.Indicator = P.GetUInt(I,36);
+        for (uint32 Slot=0; Slot<8; ++Slot) Vehicle.Seats[Slot] = P.GetUInt(I,6+Slot);
+    }
+    VehicleSeats.Reset();
+    if (Read(TEXT("VehicleSeat.dbc"),58)) for (uint32 I=0; I<P.GetRecordCount(); ++I)
+    {
+        auto& Seat = VehicleSeats.Add(P.GetUInt(I, 0));
+        Seat.Flags = P.GetUInt(I, 1);
+        Seat.Skin = P.GetUInt(I, 44);
+        Seat.FlagsB = P.GetUInt(I, 45);
+        Seat.EnterUiSound = P.GetUInt(I, 42);
+        Seat.AbilityDisplay = P.GetUInt(I, 41);
+        Seat.Attachment = int32(P.GetUInt(I, 2));
+        Seat.AttachmentOffset = FVector(P.GetFloat(I, 3), P.GetFloat(I, 4), P.GetFloat(I, 5));
+        Seat.RideLoop = int32(P.GetUInt(I, 16));
+        Seat.VehicleRideLoop = int32(P.GetUInt(I, 35));
+        Seat.VehicleAnimationBone = int32(P.GetUInt(I, 38));
+        Seat.PassengerYaw = P.GetFloat(I, 29);
+        Seat.PassengerPitch = P.GetFloat(I, 30);
+        Seat.PassengerRoll = P.GetFloat(I, 31);
+        Seat.CameraDistance=P.GetFloat(I,55);
+        Seat.CameraMin=P.GetFloat(I,56);
+        Seat.CameraMax=P.GetFloat(I,57);
+    }
+    Indicators.Reset();
+    if (Read(TEXT("VehicleUIIndicator.dbc"),2)) for (uint32 I=0; I<P.GetRecordCount(); ++I)
+        Indicators.Add(P.GetUInt(I,0)).Texture = P.GetString(I,1);
+    if (Read(TEXT("VehicleUIIndSeat.dbc"),5)) for (uint32 I=0; I<P.GetRecordCount(); ++I)
+        if (auto* Row = Indicators.Find(P.GetUInt(I,1)))
+            Row->Seats.Add({P.GetUInt(I,2), FVector2D(P.GetFloat(I,3),P.GetFloat(I,4))});
     for(const auto& A:AreaRows) if(!A.AreaId)
     {
         TArray<uint8> Bytes;

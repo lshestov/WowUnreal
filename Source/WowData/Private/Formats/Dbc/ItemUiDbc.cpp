@@ -147,6 +147,12 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
     {
         Enchants.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I) { FEnchant Row; Row.Name=Localized(I,14); Row.Gem=Parser.GetUInt(I,33); Row.Flags=Parser.GetUInt(I,32); Enchants.Add(Parser.GetUInt(I,0),MoveTemp(Row)); }
     }
+    if (Read(TEXT("GemProperties.dbc"), 5))
+    {
+        Gems.Empty();
+        for (uint32 Row=0; Row<Parser.GetRecordCount(); ++Row)
+            Gems.Add(Parser.GetUInt(Row, 0), FGem{Parser.GetUInt(Row, 1), Parser.GetUInt(Row, 4)});
+    }
     if(Read(TEXT("ChatChannels.dbc"),37))
     {
         ChannelDefinitions.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I)

@@ -15,6 +15,12 @@ namespace
 void RegisterUnit(lua_State* L,const char* Name,lua_CFunction Function) { lua_pushcfunction(L,Function); lua_setglobal(L,Name); }
 int32 Field(lua_State* L,uint16 Offset) { const auto* E=WowLuaApi::ResolveUnitToken(L); return E?int32(E->GetField(Offset)):0; }
 float Float(lua_State* L,uint16 Offset) { const auto* E=WowLuaApi::ResolveUnitToken(L); return E?E->GetFieldFloat(Offset):0; }
+int32 CombatRatingIndex(lua_State* L)
+{
+    const double Index = luaL_checknumber(L, 1);
+    if (!(Index >= 1 && Index < 26)) return luaL_error(L, "ratingIndex is in the range 1 .. 25");
+    return int32(Index) - 1;
+}
 float Ratio(lua_State* L,const TCHAR* Table)
 {
     const auto* E=WowLuaApi::ResolveUnitToken(L); if(!E || !E->IsUnit()) return 0;
@@ -141,17 +147,27 @@ void WowLuaApi::RegisterUnitApi(lua_State* L)
         C->FocusGuid=E->Guid; if(C->EventSystem) C->EventSystem->FireEvent(TEXT("PLAYER_FOCUS_CHANGED")); return 0;
     });
     RegisterUnit(L,"ClearFocus",[](lua_State* S)->int {auto* C=GetContext(S); if(C && C->FocusGuid) {C->FocusGuid=0; if(C->EventSystem) C->EventSystem->FireEvent(TEXT("PLAYER_FOCUS_CHANGED"));} return 0;});
+    RegisterUnit(L,"GetCombatRating",[](lua_State* S)->int {
+        const int32 Rating = CombatRatingIndex(S);
+        const auto* C = GetContext(S);
+        const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+        lua_pushinteger(S, Player ? Player->GetCombatRating(Rating) : 0);
+        return 1;
+    });
     RegisterUnit(L,"GetCombatRatingBonus",[](lua_State* S)->int {
-        const int32 Rating=luaL_checkinteger(S,1)-1; lua_settop(S,0); lua_pushstring(S,"player"); const auto* E=ResolveUnitToken(S);
-        double Bonus=0;
-        if(E && E->IsPlayer() && Rating>=0 && Rating<25)
+        const int32 Rating = CombatRatingIndex(S);
+        const auto* C = GetContext(S);
+        const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+        double Bonus = 0;
+        if (Player)
         {
-            const auto* P=static_cast<const FWowPlayerEntity*>(E); const auto& Dbc=FDbcStore::Get();
-            const float Ratio=Dbc.StatRatio(TEXT("gtCombatRatings"),Rating*100+FMath::Clamp(P->GetLevel(),1,100)-1);
-            const float Scalar=Dbc.StatRatio(TEXT("gtOCTClassCombatRatingScalar"),(FMath::Max(int32(P->GetClassId()),1)-1)*32+Rating+1);
-            if(Ratio>0) Bonus=E->GetField(PlayerField::BASE+0x043B+Rating)*Scalar/Ratio;
+            const auto& Dbc = FDbcStore::Get();
+            const float Ratio = Dbc.StatRatio(TEXT("gtCombatRatings"), Rating * 100 + FMath::Clamp(Player->GetLevel(), 1, 100) - 1);
+            const float Scalar = Dbc.StatRatio(TEXT("gtOCTClassCombatRatingScalar"), (FMath::Max(int32(Player->GetClassId()), 1) - 1) * 32 + Rating + 1);
+            if (Ratio > 0) Bonus = Player->GetCombatRating(Rating) * Scalar / Ratio;
         }
-        lua_pushnumber(S,Bonus); return 1;
+        lua_pushnumber(S, Bonus);
+        return 1;
     });
     RegisterUnit(L,"GetArmorPenetration",[](lua_State* S)->int { lua_settop(S,0); lua_pushstring(S,"player"); lua_pushnumber(S,Float(S,PlayerField::BASE+0x037C)); return 1; });
     RegisterUnit(L,"GetHonorCurrency",[](lua_State* S)->int { lua_settop(S,0); lua_pushstring(S,"player"); lua_pushinteger(S,Field(S,PlayerField::BASE+0x0469)); return 1; });

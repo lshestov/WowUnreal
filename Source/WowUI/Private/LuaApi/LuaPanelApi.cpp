@@ -78,17 +78,21 @@ FString QuestText(FWowLuaContext* C,const FString& Text)
     const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const auto* Race=P?FDbcStore::Get().ChrRaces().GetById(P->GetRaceId()):nullptr;
     return WowQuestText(Text,C && C->ConnectionManager?C->ConnectionManager->GetCharacterName():FString(),P?P->GetClassId():0,Race?Race->Name:FString(),P && P->GetGenderId()==1);
 }
-uint16 QuestField(FWowLuaContext* C,uint32 Id)
+uint16 QuestField(const FWowEntity* Player, uint32 Id)
 {
-    const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr;
-    if(P) for(int32 I=0; I<25; ++I) { const uint16 Field=PlayerField::BASE+0x000A+I*5; if(P->GetField(Field)==Id) return Field; }
+    if (!Player || !Id) return 0;
+    for (int32 Slot = 0; Slot < 25; ++Slot)
+    {
+        const uint16 Field = PlayerField::BASE + 0x000A + Slot * 5;
+        if (Player->GetField(Field) == Id) return Field;
+    }
     return 0;
 }
 TOptional<int64> QuestTimeLeft(FWowLuaContext* C, const FWowQuestLogEntry* Quest, int64 Now)
 {
     if (!Quest || (Quest->State & 2)) return {};
     const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
-    const uint16 Field = Player ? QuestField(C, Quest->QuestId) : 0;
+    const uint16 Field = QuestField(Player, Quest->QuestId);
     const uint32 Expiry = Field ? Player->GetField(Field + 4) : 0;
     if (!Expiry) return {};
     return FMath::Max(int64(Expiry) - Now - 1, int64(0));
@@ -209,7 +213,44 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetDailyQuestsCompleted",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; int32 Count=0; if(P) for(int32 I=0;I<25;++I) Count+=P->GetField(PlayerField::BASE+0x046C+I)!=0; lua_pushinteger(S,Count); return 1; });
     RegisterPanel(L,"GetMaxDailyQuests",[](lua_State* S)->int { lua_pushinteger(S,25); return 1; });
     RegisterPanel(L,"GetAbandonQuestName",[](lua_State* S)->int { auto* C=GetContext(S); const auto* T=QuestData(C,SelectedQuest(C)); if(T) lua_pushstring(S,TCHAR_TO_UTF8(*T->Title)); else lua_pushnil(S); return 1; });
-    RegisterPanel(L,"GetQuestLogPushable",[](lua_State* S)->int { auto* C=GetContext(S); const auto* T=QuestData(C,SelectedQuest(C)); lua_pushboolean(S,T && (T->Flags&8)); return 1; });
+    RegisterPanel(L, "GetQuestLogPushable", [](lua_State* S)->int
+    {
+        auto* C = GetContext(S);
+        const auto* Quest = QuestData(C, SelectedQuest(C, int32(lua_tointeger(S, 1))));
+        if (!Quest || !(Quest->Flags & FWowQuestTemplate::ShareableFlag)) return 0;
+        lua_pushinteger(S, 1);
+        return 1;
+    });
+    RegisterPanel(L, "QuestLogPushQuest", [](lua_State* S)->int
+    {
+        auto* C = GetContext(S);
+        const auto* Quest = SelectedQuest(C, int32(lua_tointeger(S, 1)));
+        if (Quest) C->ConnectionManager->SendQuestShare(Quest->QuestId);
+        return 0;
+    });
+    RegisterPanel(L, "IsUnitOnQuest", [](lua_State* S)->int
+    {
+        const int32 Index = int32(luaL_checkinteger(S, 1));
+        luaL_checkstring(S, 2);
+        auto* C = GetContext(S);
+        const auto* Quest = Index > 0 ? SelectedQuest(C, Index) : nullptr;
+        const auto* Unit = Quest ? ResolveUnitToken(S, 2) : nullptr;
+        const auto* Player = Unit && C->EntityManager ? C->EntityManager->Find(Unit->Guid) : nullptr;
+        if (Player && Player->IsPlayer())
+        {
+            const auto& Group = C->ConnectionManager->PacketHandler.GroupInfo;
+            const auto* Member = Group.FindMember(Player->Guid);
+            const bool bPartyMember = Player->Guid == C->EntityManager->LocalPlayerGuid
+                || (Member && (!Group.IsRaidGroup() || Member->Group == Group.SelfSubgroup));
+            if (bPartyMember && QuestField(Player, Quest->QuestId))
+            {
+                lua_pushinteger(S, 1);
+                return 1;
+            }
+        }
+        lua_pushnil(S);
+        return 1;
+    });
     RegisterPanel(L,"GetTrackedAchievements",[](lua_State* S)->int {
         TArray<int32> Tracked; lua_getglobal(S,"IdleWowUIState");
         if(lua_istable(S,-1)) { lua_pushnil(S); while(lua_next(S,-2)) { if(lua_type(S,-2)==LUA_TSTRING && lua_tonumber(S,-1)!=0) { const FString Key=UTF8_TO_TCHAR(lua_tostring(S,-2)); if(Key.StartsWith(TEXT("achievementWatch"))) { const int32 Id=FCString::Atoi(*Key.Mid(16)); if(Id>0) Tracked.AddUnique(Id); } } lua_pop(S,1); } } lua_pop(S,1);
@@ -305,7 +346,7 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
             return 3;
         }
         FString Text,Type; uint32 Current=0,Required=0;
-        const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const uint16 Field=QuestField(C,Q->QuestId); const uint64 Counters=P && Field?P->GetField64(Field+2):0;
+        const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const uint16 Field=QuestField(P,Q->QuestId); const uint64 Counters=Field?P->GetField64(Field+2):0;
         for(int32 I=0; I<4; ++I) if(T->CreatureId[I] && ++Row==Wanted)
         {
             Current=(Counters>>(I*16))&0xffff; Required=T->CreatureCount[I]; Type=(T->CreatureId[I]&0x80000000)?TEXT("object"):TEXT("monster"); Text=T->ObjectiveText[I];

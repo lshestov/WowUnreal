@@ -3373,7 +3373,24 @@ void FWowFrameManager::TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 L
 			const FString Cost=Spell->ManaCostPercentage?FString::Printf(TEXT("%u%% of base mana"),Spell->ManaCostPercentage):FString::Printf(TEXT("%g %s"),Spell->ManaCost/(Spell->PowerType==1 || Spell->PowerType==6?10.f:1.f),Spell->PowerType<UE_ARRAY_COUNT(Power)?Power[Spell->PowerType]:TEXT(""));
 			TooltipAddLine(TooltipHandle,Cost,1,1,1,false);
 		}
-		if(const auto* Range=Spells.GetRange(Spell->RangeIndex); Range && Range->Max[0]>0) TooltipAddLine(TooltipHandle,FString::Printf(TEXT("%g yd range"),Range->Max[0]),1,1,1,false);
+		const auto* Range = Spells.GetRange(Spell->RangeIndex);
+		if (Range && Range->Max[0] > 0.f && !(Spell->Attributes & 0x404u) && !(Spell->AttributesEx3 & 0x40000000u))
+		{
+			const bool bUnlimited = Range->Max[0] >= 50000.f;
+			const FString Key = bUnlimited ? TEXT("SPELL_RANGE_UNLIMITED") : TEXT("SPELL_RANGE");
+			FString Text = EventSystem ? EventSystem->ResolveText(Key) : Key;
+			if (Text == Key) Text = bUnlimited ? TEXT("Unlimited range") : TEXT("%s yd range");
+			if (!bUnlimited)
+			{
+				const int32 MaxYards = FMath::RoundToInt(Range->Max[0]);
+				const FString Yards = Range->Min[0] > 0.f
+					? FString::Printf(TEXT("%d-%d"), FMath::RoundToInt(Range->Min[0]), MaxYards)
+					: FString::FromInt(MaxYards);
+				Text.ReplaceInline(TEXT("%1$s"), *Yards, ESearchCase::CaseSensitive);
+				Text.ReplaceInline(TEXT("%s"), *Yards, ESearchCase::CaseSensitive);
+			}
+			TooltipAddLine(TooltipHandle, Text, 1, 1, 1, false);
+		}
 		const float Cast=Spells.CastTime(Spell->CastingTimeIndex);
 		TooltipAddLine(TooltipHandle,Cast>0?FString::Printf(TEXT("%g sec cast"),Cast):TEXT("Instant"),1,1,1,false);
 		if(Spell->RecoveryTime) TooltipAddLine(TooltipHandle,FString::Printf(TEXT("%g sec cooldown"),Spell->RecoveryTime/1000.f),1,1,1,false);

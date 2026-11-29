@@ -52,6 +52,13 @@ void FWowPacketHandler::ResetGroupState()
     OnGroupUpdated.Broadcast(); if(Icons) OnRaidTargetsUpdated.Broadcast(RaidTargets); if(Ready) OnReadyCheckUpdated.Broadcast(ReadyCheck);
 }
 void FWowPacketHandler::HandleGroupDestroyed(FPacketReader& R) {if(!R.Remaining()) ResetGroupState();}
+void FWowPacketHandler::HandleGroupInviteDeclined(FPacketReader& R)
+{
+    FString Name;
+    if (!Text(R, Name, 47) || Name.IsEmpty() || R.Remaining()) return;
+    OnGroupInviteDeclined.Broadcast(Name);
+}
+
 void FWowPacketHandler::HandleGroupUninvite(FPacketReader& R)
 {
     if (R.Remaining()) return;

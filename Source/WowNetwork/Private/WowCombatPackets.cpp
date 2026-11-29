@@ -312,6 +312,16 @@ void FWowPacketHandler::HandleSpellGo(FPacketReader& R)
     if(RecentSpellLaunches.Num()>=256) for(auto It=RecentSpellLaunches.CreateIterator();It;++It) if(Launch.ReceivedAt-It.Value().ReceivedAt>5) It.RemoveCurrent();
     if(RecentSpellLaunches.Num()<256 || RecentSpellLaunches.Contains(Caster)) RecentSpellLaunches.Add(Caster,Launch);
     StartLocalCastCooldown(Launch, Definition);
+    if (Definition && Caster == PetActionBar.PetGuid && !(Flags & 1u) && IsControlledVehicleCastPending(Counter, Spell))
+    {
+        VehicleCastRequests.Remove(Counter);
+        const uint32 CooldownMs = FMath::Max(Definition->RecoveryTime, Definition->CategoryRecoveryTime);
+        if (CooldownMs)
+        {
+            PetActionBar.SpellCooldownExpirySeconds.Add(Spell, Launch.ReceivedAt + CooldownMs / 1000.0);
+            NotifySpellCooldownChanged(Spell);
+        }
+    }
     const auto& Spells=FDbcStore::Get().Spells(); const bool HasCastTime=Definition && Spells.CastTime(Definition->CastingTimeIndex)>0;
     bool OpenLock=false; if(Definition) for(uint32 Effect:Definition->Effect) OpenLock|=Effect==33;
     if(!HasCastTime && !OpenLock) {FWowCombatEntry E; E.Source=Caster; E.Destination=Target; E.Spell=Spell; E.Event=TEXT("SPELL_CAST_SUCCESS"); RecordSpellCombat(MoveTemp(E));}
@@ -373,7 +383,9 @@ void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Count
     }
     // A cast can produce a private result and two public failure messages.
     // A fresh start/request or a repeated source begins a new attempt.
-    const bool PrivateDetails = Caster == EntityManager.LocalPlayerGuid && CastFailureWordRange(Reason).Y != 0;
+    const bool bControlledCaster = Caster == EntityManager.LocalPlayerGuid ||
+        (Caster == PetActionBar.PetGuid && HasControlledVehicleActionBar());
+    const bool PrivateDetails = bControlledCaster && CastFailureWordRange(Reason).Y != 0;
     const uint8 SourceBit=static_cast<uint8>(Source);
     if(auto* Previous=CastFailures.Find(Caster); Previous && Previous->Spell==Spell &&
         Previous->Counter==Counter && !(Previous->Received & SourceBit))
@@ -484,7 +496,7 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
         if(Damage>0) {Base.Values={V::N(Damage),V::N(0),V::N(School),V::Nil(),V::Nil(),V::Nil(),V::B(false),V::B(false),V::B(false)}; Push(TEXT("SPELL_BUILDING_DAMAGE"));}
         else {Base.Values={V::N(-int64(Damage)),V::N(0),V::N(0),V::B(false)}; Push(TEXT("SPELL_BUILDING_HEAL"));}
     }
-    else if(Opcode==WowOpcode::SMSG_CAST_FAILED)
+    else if(Opcode==WowOpcode::SMSG_CAST_FAILED || Opcode==WowOpcode::SMSG_PET_CAST_FAILED)
     {
         if(!R.CanRead(6)) return; const uint8 Counter=R.ReadU8(); const uint32 Spell=R.ReadU32(); const uint8 Reason=R.ReadU8();
         const FIntPoint Range = CastFailureWordRange(Reason);
@@ -493,7 +505,14 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
         Args.Count = R.Remaining() / 4;
         if (Args.Count > 0) Args.First = R.ReadU32();
         if (Args.Count > 1) Args.Second = R.ReadU32();
-        HandleCastFailure(EntityManager.LocalPlayerGuid,Spell,Counter,Reason,ECastFailurePacket::Private,Args);
+        uint64 Caster = EntityManager.LocalPlayerGuid;
+        if (Opcode == WowOpcode::SMSG_PET_CAST_FAILED)
+        {
+            if (!IsControlledVehicleCastPending(Counter, Spell)) return;
+            VehicleCastRequests.Remove(Counter);
+            Caster = PetActionBar.PetGuid;
+        }
+        HandleCastFailure(Caster,Spell,Counter,Reason,ECastFailurePacket::Private,Args);
         return;
     }
     else if(Opcode==0x024E) // periodic aura log; every effect is validated before publishing any

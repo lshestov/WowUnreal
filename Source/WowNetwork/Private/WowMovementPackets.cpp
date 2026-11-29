@@ -28,6 +28,20 @@ bool ReadMovementGuid(FPacketReader& Reader, uint64& Guid)
     return Guid != 0;
 }
 
+void ApplyRootOrder(FWowMovementInfo& Move, bool bRooted)
+{
+    using namespace WowMovementFlags;
+    Move.MoveFlags &= ~(ROOT | PENDING_ROOT);
+    if (!bRooted) return;
+    if (Move.MoveFlags & FALLING)
+        Move.MoveFlags |= PENDING_ROOT;
+    else
+    {
+        Move.MoveFlags &= ~(0x3Fu | PITCH_UP | PITCH_DOWN | ASCENDING | DESCENDING);
+        Move.MoveFlags |= ROOT;
+    }
+}
+
 void ApplySplineFlight(FWowMovementInfo& Move, bool Enable)
 {
     using namespace WowMovementFlags;
@@ -91,12 +105,13 @@ TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowM
     return Data;
 }
 
-void UWowConnectionManager::SendMovementInfo(int32 Opcode,const FWowMovementInfo& Movement)
+void UWowConnectionManager::SendMovementInfo(int32 Opcode,const FWowMovementInfo& Movement,uint64 ControlledGuid)
 {
     if (!WorldSocket.IsValid() || State!=EWowSessionState::WorldInGame) return;
-    if (PacketHandler.GetActiveMover()!=PacketHandler.EntityManager.LocalPlayerGuid) return;
-    PacketHandler.RememberLocalMovement(PacketHandler.EntityManager.LocalPlayerGuid, Movement);
-    if (auto* Local=PacketHandler.EntityManager.GetLocalPlayer())
+    const uint64 Guid=ControlledGuid ? ControlledGuid : PacketHandler.EntityManager.LocalPlayerGuid;
+    if (!Guid || PacketHandler.GetActiveMover()!=Guid) return;
+    PacketHandler.RememberLocalMovement(Guid, Movement);
+    if (auto* Local=PacketHandler.EntityManager.FindUnit(Guid))
     {
         auto& Current=Local->Movement;
         Current.Position=Movement.Position; Current.Orientation=Movement.Orientation; Current.MoveFlags=Movement.MoveFlags;
@@ -108,7 +123,7 @@ void UWowConnectionManager::SendMovementInfo(int32 Opcode,const FWowMovementInfo
     }
     // The protocol clock is milliseconds, independent of the CPU cycle counter.
     const uint32 Time=uint32(uint64(FPlatformTime::Seconds()*1000.0));
-    WorldSocket->SendPacket(uint32(Opcode),BuildMovementPacket(PacketHandler.EntityManager.LocalPlayerGuid,Movement,Time));
+    WorldSocket->SendPacket(uint32(Opcode),BuildMovementPacket(Guid,Movement,Time));
 }
 
 void FWowPacketHandler::RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement)
@@ -125,6 +140,49 @@ void FWowPacketHandler::SendMovementOrderAck(uint16 Opcode, uint64 Guid, uint32 
     TArray<uint8> Ack = UWowConnectionManager::BuildMovementPacket(Guid, Movement, Time, Counter);
     if (Value.IsSet()) AppendMove(Ack, Value.GetValue());
     OnSendPacket.Execute(Opcode, Ack);
+}
+
+void FWowPacketHandler::BeginVehicleSeatChange(uint64 Rider)
+{
+    // A full or unavailable seat can leave a request without a server reply.
+    ExpireVehicleSeatChange(FPlatformTime::Seconds());
+    if (PendingSeatChange.Rider == 0)
+    {
+        PendingSeatChange.Rider = Rider;
+        PendingSeatChange.Deadline = FPlatformTime::Seconds() + 2.0;
+    }
+}
+
+void FWowPacketHandler::ExpireVehicleSeatChange(double Now)
+{
+    if (PendingSeatChange.Rider && Now >= PendingSeatChange.Deadline)
+        FinishVehicleSeatChange();
+}
+
+void FWowPacketHandler::FinishVehicleSeatChange()
+{
+    const uint64 Guid = PendingSeatChange.Rider;
+    auto Orders = MoveTemp(PendingSeatChange.RootOrders);
+    PendingSeatChange = {};
+    const auto* Rider = EntityManager.GetLocalPlayer();
+    if (!Rider || Rider->Guid != Guid || Orders.IsEmpty()) return;
+
+    // Server reboarding can issue unroot, a dismount spline and root before the
+    // actual seat arrives. The realm applies the transport in *each* movement ACK.
+    using namespace WowMovementFlags;
+    for (const FSeatRootOrder& Order : Orders)
+    {
+        FWowMovementInfo Pose = Rider->Movement;
+        if (Pose.TransportGuid)
+        {
+            Pose.MoveFlags |= ON_TRANSPORT;
+            Pose.MoveFlags &= ~(FALLING | FALLING_FAR);
+        }
+        else
+            Pose.MoveFlags &= ~ON_TRANSPORT;
+        ApplyRootOrder(Pose, Order.AckOpcode == WowOpcode::CMSG_FORCE_MOVE_ROOT_ACK);
+        SendMovementOrderAck(Order.AckOpcode, Guid, Order.Counter, Pose);
+    }
 }
 
 void FWowPacketHandler::HandleLocalKnockBack(FPacketReader& Reader)
@@ -406,7 +464,9 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
         return true;
     }
 
-    if (Guid != EntityManager.LocalPlayerGuid || Reader.Remaining() != (bRootOrder ? 4 : 8)) return true;
+    const bool bRiddenMover = bRootOrder && Guid==GetActiveMover()
+        && GetRiddenVehicle(EntityManager.GetLocalPlayer())==Entity;
+    if ((Guid != EntityManager.LocalPlayerGuid && !bRiddenMover) || Reader.Remaining() != (bRootOrder ? 4 : 8)) return true;
     const uint32 Counter = Reader.ReadU32();
     FWowMovementInfo Report = LastLocalMovementGuid == Guid ? LastLocalMovement : Entity->Movement;
     if (bRootOrder)
@@ -422,21 +482,15 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
             Entity->Movement.SplineWaypoints.Reset();
         }
 
-        OnLocalRootChanged.Broadcast(bRooted, Report);
-        Report.MoveFlags &= ~(ROOT | PENDING_ROOT);
-        if (bRooted)
-        {
-            if (Report.MoveFlags & FALLING)
-                Report.MoveFlags |= PENDING_ROOT;
-            else
-            {
-                Report.MoveFlags &= ~(0x3Fu | PITCH_UP | PITCH_DOWN | ASCENDING | DESCENDING);
-                Report.MoveFlags |= ROOT;
-            }
-        }
+        if (!bRiddenMover) OnLocalRootChanged.Broadcast(bRooted, Report);
+        ApplyRootOrder(Report, bRooted);
         Entity->Movement.MoveFlags = Report.MoveFlags;
         RememberLocalMovement(Guid, Report);
-        SendMovementOrderAck(bRooted ? CMSG_FORCE_MOVE_ROOT_ACK : CMSG_FORCE_MOVE_UNROOT_ACK, Guid, Counter, Report);
+        const uint16 AckOpcode = bRooted ? CMSG_FORCE_MOVE_ROOT_ACK : CMSG_FORCE_MOVE_UNROOT_ACK;
+        if (PendingSeatChange.Rider == Guid)
+            PendingSeatChange.RootOrders.Add(FSeatRootOrder{AckOpcode, Counter});
+        else
+            SendMovementOrderAck(AckOpcode, Guid, Counter, Report);
     }
     else
     {

@@ -2,6 +2,25 @@
 #include "Internationalization/Regex.h"
 #include "Math/BasicMathExpressionEvaluator.h"
 
+void FSpellDbc::LoadMissiles(const FDbcParser& Parser)
+{
+    if (Parser.GetFieldCount() < 15) return;
+    Missiles.Reset();
+    for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+    {
+        FMissile Missile;
+        Missile.Flags = Parser.GetUInt(Row, 1);
+        Missile.MinPitch = Parser.GetFloat(Row, 2);
+        Missile.MaxPitch = Parser.GetFloat(Row, 3);
+        Missile.MinSpeed = Parser.GetFloat(Row, 4);
+        Missile.MaxSpeed = Parser.GetFloat(Row, 5);
+        Missile.Gravity = Parser.GetFloat(Row, 12);
+        Missile.MaxDuration = Parser.GetFloat(Row, 13);
+        Missile.CollisionRadius = Parser.GetFloat(Row, 14);
+        Missiles.Add(Parser.GetUInt(Row, 0), Missile);
+    }
+}
+
 bool FSpellDbc::LoadTimes(const FDbcParser& Parser,bool Cast)
 {
     if(!Parser.IsValid() || Parser.GetFieldCount()<4) return false;
@@ -398,6 +417,7 @@ bool FSpellDbc::Load(const FDbcParser& Parser)
         E.DmgClass = Parser.GetUInt(i, 213);
         E.SchoolMask = Parser.GetUInt(i, 225);
         if (Parser.GetFieldCount() > 226) E.RuneCostId = Parser.GetUInt(i, 226);
+        if (Parser.GetFieldCount() > 227) E.MissileId = Parser.GetUInt(i, 227);
 
         IdIndex.Add(E.ID, Entries.Num());
         Entries.Add(MoveTemp(E));

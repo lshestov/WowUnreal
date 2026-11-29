@@ -15,6 +15,8 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 void AWowGameplayController::ClearMissilesForTarget(uint64 Guid)
 {
@@ -189,12 +191,16 @@ void AWowGameplayController::SpawnSpellMissile(const FWowSpellLaunch& Launch)
     const auto& Entities=ConnectionManager->PacketHandler.EntityManager;
     const auto* CE=Entities.Find(Launch.CasterGuid);
     const float Reach=CE?FMath::Max(0.f,CE->GetFieldFloat(UnitField::COMBATREACH)):0;
-    const FVector Start=SpellAttachment(Caster,FSpellVisualDbcEntry::EffectAttachment(V->MissileAttachment,(V->Flags&0x200)!=0),FVector(V->MissileCastOffsetX,V->MissileCastOffsetY,V->MissileCastOffsetZ));
+    const FVector AttachmentStart=SpellAttachment(Caster,FSpellVisualDbcEntry::EffectAttachment(V->MissileAttachment,(V->Flags&0x200)!=0),FVector(V->MissileCastOffsetX,V->MissileCastOffsetY,V->MissileCastOffsetZ));
     const FVector ImpactOffset(V->MissileImpactOffsetX,V->MissileImpactOffsetY,V->MissileImpactOffsetZ);
+    const auto* Aim=FDbcStore::Get().Spells().GetMissile(S->MissileId);
+    const bool bHasAimedWorldSource=Aim && (Aim->Flags&1u) && Launch.TrajectoryDelayMs.IsSet() && Launch.HasSource && !Launch.SourceTransport;
+    static const bool bPacketAudit=FParse::Param(FCommandLine::Get(),TEXT("WowPacketAudit"));
     const TWeakObjectPtr<AWowGameplayController> Self(this);
     const auto Flight=[&](uint64 Target,bool Hit,uint8 Miss,uint8 Reflect,bool Ground,const FVector& GroundPosition)
     {
         AActor* TargetActor=Ground?nullptr:SpellActor(Target); if(!Ground && !TargetActor) return;
+        const FVector Start=Ground && bHasAimedWorldSource ? FWowCoordinate::WowToUE(Launch.Source) : AttachmentStart;
         const FVector End=Ground?GroundPosition:SpellAttachment(TargetActor,FSpellVisualDbcEntry::EffectAttachment(V->MissileDestinationAttachment,(V->Flags&0x200)!=0),ImpactOffset);
         const auto* TE=Entities.Find(Target);
         const float Distance=CE && (TE || Ground)?FVector::Distance(CE->Movement.Position,Ground?FWowCoordinate::UEToWow(End):TE->Movement.Position):FVector::Distance(Start,End)/FWowCoordinate::SCALE;
@@ -207,6 +213,13 @@ void AWowGameplayController::SpawnSpellMissile(const FWowSpellLaunch& Launch)
         auto* Missile=GetWorld()->SpawnActor<AWowSpellMissile>(); if(!Missile) return;
         Missile->Initialize(Start,End,FlightMs/1000.f,Elapsed,
             Launch.TrajectoryDelayMs.IsSet() ? TOptional<float>(Launch.TrajectoryElevation) : TOptional<float>());
+        if (bPacketAudit && Ground && bHasAimedWorldSource)
+        {
+            const FVector RenderedSource=FWowCoordinate::UEToWow(Missile->GetActorLocation());
+            UE_LOG(LogTemp,Log,TEXT("aimed-ground-missile guid=%llu counter=%u spell=%u source=(%.5f,%.5f,%.5f) start=(%.5f,%.5f,%.5f)"),
+                Launch.CasterGuid,uint32(Launch.Counter),Launch.SpellId,Launch.Source.X,Launch.Source.Y,Launch.Source.Z,
+                RenderedSource.X,RenderedSource.Y,RenderedSource.Z);
+        }
         Missile->BindTarget(Launch.SpellId,Launch.CasterGuid,Target,TargetActor,TargetActor?End-TargetActor->GetActorLocation():FVector::ZeroVector);
         if(V->HasMissile && V->MissileModel>0) if(auto* E=SpawnSpellModel(Missile,V->MissileModel,19,FlightMs/1000.f))
         {E->ComponentTags.Add(*FString::Printf(TEXT("spell:%u"),Launch.SpellId)); E->ComponentTags.Add(TEXT("phase:missile"));}

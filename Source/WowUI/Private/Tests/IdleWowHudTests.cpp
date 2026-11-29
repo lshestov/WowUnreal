@@ -3434,6 +3434,14 @@ bool FHudAuthoritativeSpellStats::RunTest(const FString&)
     FloatField(UnitField::BASE+0x0022,3.25f); FloatField(UnitField::BASE+0x0029,.75f);
     F.Context.ConnectionManager=Connection.Get(); F.Context.EntityManager=&E;
     P.SetField(PlayerField::NEXT_LEVEL_XP,400);
+    P.SetField(PlayerField::COMBAT_RATING_1, 11);
+    P.SetField(PlayerField::COMBAT_RATING_1 + 2, 31);
+    P.SetField(PlayerField::COMBAT_RATING_1 + 3, 41);
+    P.SetField(PlayerField::COMBAT_RATING_1 + 24, 251);
+    TestTrue(TEXT("The original one-based indices distinguish dodge and parry and include both bounds"), F.Lua.ExecuteString(TEXT(
+        "assert(GetCombatRating(1)==11 and GetCombatRating(2)==0 and GetCombatRating(3)==31 and GetCombatRating(4)==41 and GetCombatRating(25)==251)")));
+    TestTrue(TEXT("Both rating functions reject indices outside the original one-based range"), F.Lua.ExecuteString(TEXT(
+        "for _,query in ipairs({GetCombatRating,GetCombatRatingBonus}) do for _,index in ipairs({0,26,math.huge}) do assert(not pcall(query,index)) end end")));
     TestTrue(TEXT("Register actual character-panel event contracts"),F.Lua.ExecuteString(TEXT("StatEvents={}; StatWatcher=CreateFrame('Frame'); for _,event in ipairs({'UNIT_STATS','PLAYER_DAMAGE_DONE_MODS','UNIT_RESISTANCES','COMBAT_RATING_UPDATE','UNIT_ATTACK_SPEED','UNIT_DAMAGE','UNIT_RANGED_ATTACK_POWER','UNIT_RANGEDDAMAGE','UNIT_LEVEL','PLAYER_XP_UPDATE'}) do StatWatcher:RegisterEvent(event) end; StatWatcher:SetScript('OnEvent',function(self,event,unit) assert(event=='COMBAT_RATING_UPDATE' and unit==nil or unit=='player'); StatEvents[event]=(StatEvents[event] or 0)+1 end)")));
     WowLuaApi::UpdateCharacterStats(F.Lua.GetState()); WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
     TestTrue(TEXT("Initial changes publish once and unchanged polling is silent"),F.Lua.ExecuteString(TEXT("assert(StatEvents.UNIT_STATS==1 and StatEvents.PLAYER_DAMAGE_DONE_MODS==1 and StatEvents.UNIT_RESISTANCES==1 and StatEvents.COMBAT_RATING_UPDATE==1)")));
@@ -3455,10 +3463,33 @@ bool FHudAuthoritativeSpellStats::RunTest(const FString&)
     P.SetField(UnitField::BYTES_0,1|(1u<<8)|(1u<<24));
     WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
     TestTrue(TEXT("Non-mana resources do not display a mana-regeneration formula"),F.Lua.ExecuteString(TEXT("local a,b=GetManaRegen(); assert(a==0 and b==0)")));
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsDeferredLoaded())
+    {
+        FString Path;
+        FMpqManager Mpq;
+        if (!TestTrue(TEXT("Load the original combat rating game tables"),
+            FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+        if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+        Dbc.LoadDeferred(Mpq);
+    }
+    const FName Ratings(TEXT("gtCombatRatings"));
+    const FName ClassScalars(TEXT("gtOCTClassCombatRatingScalar"));
+    TestTrue(TEXT("Generated IDs are zero-based and explicit IDs preserve their table keys"),
+        FMath::IsNearlyEqual(Dbc.StatRatio(Ratings, 0), 0.096154f, 0.000001f) && Dbc.StatRatio(Ratings, 3200) == 0.f
+        && Dbc.StatRatio(ClassScalars, 0) == 0.f && Dbc.StatRatio(ClassScalars, 3) == 1.f);
+    TestTrue(TEXT("Dodge at level 70 uses original row 269 of the one-float game table"),
+        FMath::IsNearlyEqual(Dbc.StatRatio(Ratings, 269), 21.761539f, 0.0001f));
+    P.SetField(UnitField::LEVEL, 70);
+    P.SetField(PlayerField::COMBAT_RATING_1 + 2, 4);
+    TestTrue(TEXT("Four dodge rating converts using the authentic level and class tables"), F.Lua.ExecuteString(TEXT(
+        "assert(GetCombatRating(3)==4 and math.abs(GetCombatRatingBonus(3)-0.1838105)<0.00001)")));
     E.LocalPlayerGuid=0;
     WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
     TestTrue(TEXT("Changing identity clears the previous character snapshot"),F.Context.CharacterStatGuid==0 && F.Context.CharacterStatFields.IsEmpty());
     TestTrue(TEXT("No active player has a complete zero-valued API contract"),F.Lua.ExecuteString(TEXT("assert(GetSpellBonusDamage(3)==0 and GetSpellBonusHealing()==0); local a,b=GetManaRegen(); assert(a==0 and b==0)")));
+    TestTrue(TEXT("Without a local player valid combat rating queries return zero"), F.Lua.ExecuteString(TEXT(
+        "assert(GetCombatRating(1)==0 and GetCombatRating(25)==0 and GetCombatRatingBonus(1)==0 and GetCombatRatingBonus(25)==0)")));
     return true;
 }
 

@@ -738,6 +738,11 @@ FReply SWowQuestDialog::OnAcceptClicked()
     {
         OnQuestAccept.Execute(CurrentQuest.QuestGiverGuid, CurrentQuest.QuestId);
     }
+    else if (CurrentQuest.bAutoAccepted && CurrentQuest.DividerGuid)
+    {
+        // Stock HideUIPanel closes an already accepted offer and releases its divider.
+        OnQuestDecline.ExecuteIfBound();
+    }
     CloseDialog();
     return FReply::Handled();
 }

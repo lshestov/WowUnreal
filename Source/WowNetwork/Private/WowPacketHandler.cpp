@@ -20,6 +20,7 @@ FWowPacketHandler::FWowPacketHandler()
         if (Guid && Guid == GossipMenu.Guid) CloseGossip();
     });
     RegisterItemTextHandlers();
+    Handlers.Add(WowOpcode::SMSG_SOCKET_GEMS_RESULT, &FWowPacketHandler::HandleSocketGemsResult);
     Handlers.Add(WowOpcode::MSG_RANDOM_ROLL, &FWowPacketHandler::HandleRandomRoll);
     Handlers.Add(WowOpcode::SMSG_SPIRIT_HEALER_CONFIRM, &FWowPacketHandler::HandleSpiritHealerConfirm);
     Handlers.Add(WowOpcode::SMSG_ITEM_TEXT_QUERY_RESPONSE, &FWowPacketHandler::HandleLetterText);
@@ -94,6 +95,8 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_POWER_UPDATE,             &FWowPacketHandler::HandlePowerUpdate);
     Handlers.Add(WowOpcode::SMSG_UPDATE_COMBO_POINTS,      &FWowPacketHandler::HandleComboPointsUpdate);
     Handlers.Add(WowOpcode::SMSG_MONSTER_MOVE,             &FWowPacketHandler::HandleMonsterMove);
+    Handlers.Add(WowOpcode::SMSG_MONSTER_MOVE_TRANSPORT,   &FWowPacketHandler::HandleMonsterMoveTransport);
+    Handlers.Add(WowOpcode::SMSG_PLAYER_VEHICLE_DATA,      &FWowPacketHandler::HandlePlayerVehicleData);
     Handlers.Add(WowOpcode::SMSG_MULTIPLE_MOVES,           &FWowPacketHandler::HandleMultipleMoves);
 
     // Inventory system handlers
@@ -122,6 +125,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_STATUS,        &FWowPacketHandler::HandleQuestgiverStatus);
     Handlers.Add(WowOpcode::SMSG_QUEST_QUERY_RESPONSE,      &FWowPacketHandler::HandleQuestQueryResponse);
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_QUEST_DETAILS, &FWowPacketHandler::HandleQuestgiverQuestDetails);
+    Handlers.Add(WowOpcode::MSG_QUEST_PUSH_RESULT,        &FWowPacketHandler::HandleQuestShareResult);
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_REQUEST_ITEMS, &FWowPacketHandler::HandleQuestgiverRequestItems);
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_OFFER_REWARD,  &FWowPacketHandler::HandleQuestgiverOfferReward);
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_QUEST_COMPLETE, &FWowPacketHandler::HandleQuestgiverQuestComplete);
@@ -168,6 +172,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::MSG_RAID_READY_CHECK_FINISHED, &FWowPacketHandler::HandleRaidReadyCheckFinished);
     Handlers.Add(WowOpcode::SMSG_PARTY_COMMAND_RESULT,     &FWowPacketHandler::HandlePartyCommandResult);
     Handlers.Add(WowOpcode::SMSG_GROUP_INVITE,             &FWowPacketHandler::HandleGroupInvite);
+    Handlers.Add(WowOpcode::SMSG_GROUP_DECLINE,            &FWowPacketHandler::HandleGroupInviteDeclined);
     Handlers.Add(WowOpcode::SMSG_WHO,                      &FWowPacketHandler::HandleWho);
 
     // ── Taxi / Flight Path handlers ─────────────────────────────────────────
@@ -326,7 +331,7 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
     {
         bHandledInline = false;
     }
-    if(Opcode==0x0032 || Opcode==WowOpcode::SMSG_CAST_FAILED || Opcode==0x0139 || Opcode==0x013A || Opcode==0x014F || Opcode==0x0151 || Opcode==0x01D7 || Opcode==0x01E2 || Opcode==0x01F5 || Opcode==0x024B || Opcode==0x024C || Opcode==0x024E || Opcode==0x024F || Opcode==0x0260 || Opcode==0x0262 || Opcode==0x0263 || Opcode==0x027B || Opcode==0x032F || Opcode==0x0333)
+    if(Opcode==0x0032 || Opcode==WowOpcode::SMSG_CAST_FAILED || Opcode==WowOpcode::SMSG_PET_CAST_FAILED || Opcode==0x0139 || Opcode==0x013A || Opcode==0x014F || Opcode==0x0151 || Opcode==0x01D7 || Opcode==0x01E2 || Opcode==0x01F5 || Opcode==0x024B || Opcode==0x024C || Opcode==0x024E || Opcode==0x024F || Opcode==0x0260 || Opcode==0x0262 || Opcode==0x0263 || Opcode==0x027B || Opcode==0x032F || Opcode==0x0333)
     {FPacketReader Combat(Data); HandleCombatPacket(Opcode,Combat); return;}
     HandlerFunc* Found = Handlers.Find(Opcode);
     if(Opcode==0x01BA && Data.Num()>=4) { FPacketReader BankResult(Data); OnBankSlotResult.Broadcast(BankResult.ReadU32()); bHandledInline = true; }
@@ -404,6 +409,7 @@ void FWowPacketHandler::HandleLoginVerifyWorld(FPacketReader& R)
 
     CurrentMapId=MapId;
     LastLocalMovementGuid = 0;
+    PendingSeatChange = {};
     OnLoginVerifyWorld.Broadcast(MapId, X, Y, Z, O);
 }
 
@@ -713,6 +719,20 @@ void FWowPacketHandler::HandleSpellCooldown(FPacketReader& R)
 
     const uint64 CasterGuid = R.ReadU64();
     const uint8 Flags = R.ReadU8();
+    if (CasterGuid == PetActionBar.PetGuid && HasControlledVehicleActionBar())
+    {
+        const double Now = FPlatformTime::Seconds();
+        while (R.CanRead(EntryBytes))
+        {
+            const uint32 Spell = R.ReadU32();
+            const uint32 Duration = R.ReadU32();
+            if (!Spell) continue;
+            if (Duration) PetActionBar.SpellCooldownExpirySeconds.Add(Spell, Now + Duration / 1000.0);
+            else PetActionBar.SpellCooldownExpirySeconds.Remove(Spell);
+            NotifySpellCooldownChanged(Spell);
+        }
+        return;
+    }
     if (!CasterGuid || CasterGuid != EntityManager.LocalPlayerGuid) return;
 
     const double Now = FPlatformTime::Seconds();
@@ -758,6 +778,13 @@ void FWowPacketHandler::HandleClearSpellCooldown(FPacketReader& R)
     if (R.Remaining() != 12) return;
     const uint32 SpellId = R.ReadU32();
     const uint64 CasterGuid = R.ReadU64();
+    if (SpellId && CasterGuid == PetActionBar.PetGuid && HasControlledVehicleActionBar())
+    {
+        PetActionBar.HeldSpellCooldowns.Remove(SpellId);
+        PetActionBar.SpellCooldownExpirySeconds.Remove(SpellId);
+        NotifySpellCooldownChanged(SpellId);
+        return;
+    }
     if (!SpellId || !CasterGuid || CasterGuid != EntityManager.LocalPlayerGuid) return;
 
     const auto* Previous = SpellCooldowns.Find(SpellId);
@@ -844,8 +871,27 @@ void FWowPacketHandler::HandlePowerUpdate(FPacketReader& R)
 
 void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
 {
+    ReadMonsterMove(R, false);
+}
+
+void FWowPacketHandler::HandleMonsterMoveTransport(FPacketReader& R)
+{
+    ReadMonsterMove(R, true);
+}
+
+void FWowPacketHandler::ReadMonsterMove(FPacketReader& R, bool bTransport)
+{
     if (!R.CanRead(1)) return;
     const uint64 Guid = R.ReadPackedGuid();
+    uint64 TransportGuid = 0;
+    int8 Seat = -1;
+    if (bTransport)
+    {
+        if (!R.CanRead(1)) return;
+        TransportGuid = R.ReadPackedGuid();
+        if (!TransportGuid || !R.CanRead(1)) return;
+        Seat = static_cast<int8>(R.ReadU8());
+    }
     if (!R.CanRead(18)) return;
     R.ReadU8(); // movement flag extension, not a spline flag
     const float X = R.ReadFloat(), Y = R.ReadFloat(), Z = R.ReadFloat();
@@ -939,8 +985,35 @@ void FWowPacketHandler::HandleMonsterMove(FPacketReader& R)
         Move.bHasActiveSpline = !Move.SplineWaypoints.IsEmpty();
     }
     if (Type == 1) Move.MoveFlags &= ~(0xF | 0x08000000);
+    if (R.Remaining()) return;
+    if (bTransport)
+    {
+        Move.TransportGuid = TransportGuid;
+        Move.TransportSeat = Seat;
+        Move.TransportOffset = Move.SplineStartPosition;
+        Move.MoveFlags |= WowMovementFlags::ON_TRANSPORT;
+        const auto* Base = EntityManager.Find(TransportGuid);
+        Move.Position = Base ? Base->Movement.Position + Move.TransportOffset.RotateAngleAxis(
+            FMath::RadiansToDegrees(Base->Movement.Orientation), FVector::UpVector) : Entity->Movement.Position;
+    }
+    else if (Type != 1 && (Move.SplineFlags & 0x01000000)) // TransportExit carries world coordinates.
+    {
+        Move.TransportGuid = 0;
+        Move.TransportSeat = -1;
+        Move.TransportOffset = FVector::ZeroVector;
+        Move.TransportOrientation = 0;
+        Move.MoveFlags &= ~WowMovementFlags::ON_TRANSPORT;
+    }
     const bool bLocalMover = Guid != 0 && Guid == EntityManager.LocalPlayerGuid;
     Entity->Movement = Move;
+    const bool bSeatEntry = bTransport && Type != 1 && (Move.SplineFlags & 0x00800000);
+    const bool bSeatExit = !bTransport && Type != 1 && (Move.SplineFlags & 0x01000000);
+    // Movement orders can arrive before the gameplay pawn (or its next tick).
+    // Never reuse an old vehicle or ground pose after an authoritative seat change.
+    if (bLocalMover && (bSeatEntry || bSeatExit))
+        RememberLocalMovement(Guid, Move);
+    if (bSeatEntry && PendingSeatChange.Rider == Guid)
+        FinishVehicleSeatChange();
     UE_LOG(LogWowPacket, Verbose, TEXT("MONSTER_MOVE guid=%llu type=%u flags=0x%X duration=%u points=%d speed=%.2f"),
         Guid, Type, Move.SplineFlags, Move.SplineDuration, Move.SplineWaypoints.Num(), Move.GetSplineSpeed());
     EntityManager.OnEntityUpdated.Broadcast(*Entity);
@@ -1595,6 +1668,7 @@ void FWowPacketHandler::HandleMoveTeleport(FPacketReader& R)
     if(!ParseMovementPayload(R,Move,Time)) return;
     Entity->Movement=Move;
     LastLocalMovementGuid = 0;
+    PendingSeatChange = {};
     OnTeleportRequest.Broadcast(Guid,OrderCounter,Time,Move.Position,Move.Orientation);
     EntityManager.OnEntityUpdated.Broadcast(*Entity);
     OnPlayerTeleport.Broadcast(CurrentMapId,Move.Position.X,Move.Position.Y,Move.Position.Z);
@@ -1648,6 +1722,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
     ResetThreatState();
     InstanceDifficulty = DynamicDifficulty = 0;
     LastLocalMovementGuid = 0;
+    PendingSeatChange = {};
     ServerAreaMapId=MapId; ServerZoneId=ServerAreaId=0; WorldStates.Reset(); ++WorldStateRevision;
     // A far teleport replaces visible world objects, while the player,
     // inventory, quest log and remote group roster retain their identities.
@@ -1770,6 +1845,7 @@ const ANSICHAR* FWowPacketHandler::GetCreatureClassification(const FWowEntity* U
 
 void FWowPacketHandler::ResetSpellCooldowns()
 {
+    VehicleCastRequests.Reset();
     PendingLocalSpellCooldowns.Reset();
     SpellCooldowns.Reset();
     CategoryCooldowns.Reset();
@@ -2328,6 +2404,7 @@ void FWowPacketHandler::HandlePetSpells(FPacketReader& R)
     if(R.CanRead(1)) return;
     if(Incoming.PetGuid!=PetActionBar.PetGuid)
     {
+        VehicleCastRequests.Reset();
         PetTalents.Reset(); PetFreeTalentPoints=0; HasPetTalentInfo=false; ++PetTalentRevision; ++TalentRevision;
     }
     else

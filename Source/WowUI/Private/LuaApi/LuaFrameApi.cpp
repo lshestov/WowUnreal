@@ -2306,6 +2306,7 @@ static int LF_SetText(lua_State* L)
 		{
 			// This is a tooltip - use tooltip SetText
 			Ctx->FrameManager->TooltipSetText(Handle, UTF8_TO_TCHAR(Text));
+			Ctx->FrameManager->SetFrameVisible(Handle, true);
 			return 0;
 		}
 	}
@@ -3863,6 +3864,9 @@ static const luaL_Reg FrameMethods[] =
 	{"SetTotem", WowLuaApi::SetTotemTooltip},
 	{"SetInventoryItem", WowLuaApi::SetInventoryItemTooltip},
 	{"SetBagItem", WowLuaApi::SetBagItemTooltip},
+	{"SetSocketedItem", WowLuaApi::SetSocketedItemTooltip},
+	{"SetSocketGem", WowLuaApi::SetSocketGemTooltip},
+	{"SetExistingSocketGem", WowLuaApi::SetExistingSocketGemTooltip},
     {"SetLootItem",WowLuaApi::SetLootItemTooltip},
     {"SetLootRollItem",WowLuaApi::SetLootRollItemTooltip},
     {"SetMerchantItem",WowLuaApi::SetMerchantItemTooltip},

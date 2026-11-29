@@ -1,6 +1,187 @@
 {
   "contracts": [
     {
+      "name": "MSG_MOVE_START_PITCH_UP",
+      "direction": "tx",
+      "min": 32,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
+      "layout": "Packed active mover GUID and flag-dependent MovementInfo. The adjustable vehicle's pitch-up control sets the increasing-pitch flag."
+    },
+    {
+      "name": "MSG_MOVE_START_PITCH_DOWN",
+      "direction": "tx",
+      "min": 32,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
+      "layout": "Packed active mover GUID and flag-dependent MovementInfo. The adjustable vehicle's pitch-down control sets the decreasing-pitch flag."
+    },
+    {
+      "name": "MSG_MOVE_STOP_PITCH",
+      "direction": "tx",
+      "min": 32,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
+      "layout": "Packed active mover GUID and flag-dependent MovementInfo with both pitch direction flags cleared."
+    },
+    {
+      "name": "CMSG_PET_CAST_SPELL",
+      "direction": "tx",
+      "min": 18,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/PetHandler.cpp:1011",
+      "layout": "Full controlled-caster GUID, u8 cast counter, u32 spell ID, u8 cast flags and u32 spell target flags. The flags select a packed unit target and/or source and destination coordinates. Trajectory cast flag 0x02 adds pitch, speed and the embedded movement presence byte. If set, the latter is followed by a u32 movement opcode, packed mover GUID and flag-dependent MovementInfo."
+    },
+    {
+      "name": "SMSG_PET_CAST_FAILED",
+      "direction": "rx",
+      "sizes": [
+        6,
+        10,
+        14
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:4881",
+      "layout": "u8 cast counter, u32 spell ID and u8 cast failure result, followed by zero to two u32 arguments selected by the result. The body does not contain a caster GUID."
+    },
+    {
+      "name": "CMSG_REQUEST_VEHICLE_PREV_SEAT",
+      "direction": "tx",
+      "sizes": [
+        0
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:83",
+      "layout": "An empty body asks the realm to find the previous free seat while the rider is a passenger."
+    },
+    {
+      "name": "CMSG_REQUEST_VEHICLE_NEXT_SEAT",
+      "direction": "tx",
+      "sizes": [
+        0
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:86",
+      "layout": "An empty body asks the realm to find the next free seat while the rider is a passenger."
+    },
+    {
+      "name": "CMSG_REQUEST_VEHICLE_SWITCH_SEAT",
+      "direction": "tx",
+      "min": 3,
+      "max": 10,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:122",
+      "layout": "The passenger sends a packed target vehicle GUID and one physical seat byte. The stock UI's one-based virtual position is resolved through the DBC seat order, including vehicle accessories."
+    },
+    {
+      "name": "CMSG_CHANGE_SEATS_ON_CONTROLLED_VEHICLE",
+      "direction": "tx",
+      "min": 34,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:89",
+      "layout": "Packed active vehicle GUID, flag-dependent MovementInfo, packed target vehicle GUID and a signed seat byte. A zero target selects relative previous (-1) or next (+1). An explicit target selects the actual DBC seat index."
+    },
+    {
+      "name": "CMSG_PUSHQUESTTOPARTY",
+      "direction": "tx",
+      "sizes": [
+        4
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:123",
+      "layout": "A little-endian u32 quest ID from the selected shareable journal entry in a party or raid."
+    },
+    {
+      "name": "MSG_QUEST_PUSH_RESULT",
+      "direction": "tx",
+      "sizes": [
+        13
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:98",
+      "layout": "Full sharer GUID, u32 quest ID and u8 reason. The ordinary Decline and close paths send reason 3 for the matching offer."
+    },
+    {
+      "name": "MSG_QUEST_PUSH_RESULT",
+      "direction": "rx",
+      "sizes": [
+        9
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:70",
+      "layout": "Full GUID of the other player and one result byte. The client maps supported results to stock localized system chat, resolving names from the player cache or group roster."
+    },
+    {
+      "name": "SMSG_GROUP_DECLINE",
+      "direction": "rx",
+      "min": 2,
+      "max": 48,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:348",
+      "layout": "One nonempty null-terminated player name. The inviter receives the localized system line and the stock decline sound is looked up in SoundEntries."
+    },
+    {
+      "name": "CMSG_SOCKET_GEMS",
+      "direction": "tx",
+      "sizes": [
+        32
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:143",
+      "layout": "Full item GUID followed by exactly three full gem-instance GUIDs in socket order. A zero gem GUID leaves that socket unchanged."
+    },
+    {
+      "name": "SMSG_SOCKET_GEMS_RESULT",
+      "direction": "rx",
+      "sizes": [
+        24
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Item/Item.cpp:1074",
+      "layout": "Full target item GUID, three u32 socket enchant IDs in order and a u32 socket bonus enchant ID."
+    },
+    {
+      "name": "CMSG_SPELLCLICK",
+      "direction": "tx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/SpellHandler.cpp:731",
+      "layout": "Full GUID of the spell-click NPC. The vehicle route selects this request only for an eligible visible NPC with the corresponding flag."
+    },
+    {
+      "name": "SMSG_PLAYER_VEHICLE_DATA",
+      "direction": "rx",
+      "min": 6,
+      "max": 13,
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:10321",
+      "layout": "Packed nonzero player GUID followed by a u32 vehicle kit ID. Zero removes the kit."
+    },
+    {
+      "name": "CMSG_PLAYER_VEHICLE_ENTER",
+      "direction": "tx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:143",
+      "layout": "Full GUID of the group member supplying the boardable player vehicle."
+    },
+    {
+      "name": "SMSG_MONSTER_MOVE_TRANSPORT",
+      "direction": "rx",
+      "min": 23,
+      "reference": "src/azerothcore-wotlk/src/server/game/Movement/Spline/MoveSplineInit.cpp:118",
+      "layout": "Packed mover GUID, packed transport GUID and signed seat byte, then one boolean byte, three starting coordinates, a u32 spline ID and movement type. A running spline adds optional facing, flags, a conditional animation-tier byte and u32 transition time, duration, optional parabolic timing and path data."
+    },
+    {
+      "name": "CMSG_DISMISS_CONTROLLED_VEHICLE",
+      "direction": "tx",
+      "min": 32,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:26",
+      "layout": "Packed nonzero active vehicle GUID followed by MovementInfo with flag-dependent fields. The normal driver exit does not append a movement order or spline counter."
+    },
+    {
+      "name": "CMSG_REQUEST_VEHICLE_EXIT",
+      "direction": "tx",
+      "sizes": [
+        0
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/VehicleHandler.cpp:230",
+      "layout": "The normal exit request from a passenger seat has an empty body. AzerothCore finds the passenger and the seat through the current session."
+    },
+    {
+      "name": "CMSG_MOVE_SPLINE_DONE",
+      "direction": "tx",
+      "min": 36,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/TaxiHandler.cpp:204",
+      "layout": "Packed nonzero local mover GUID, MovementInfo with flag-dependent fields and a trailing u32 server spline ID. The current client sends this at completion of a local spline flagged TransportEnter or TransportExit."
+    },
+    {
       "name": "CMSG_READ_ITEM",
       "direction": "tx",
       "sizes": [

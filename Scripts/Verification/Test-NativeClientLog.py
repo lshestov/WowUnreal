@@ -71,11 +71,18 @@ class NativeClientLogTests(unittest.TestCase):
         self.assertNotIn('raw-private', json.dumps(result))
 
     def test_on_update_failure_that_disables_handler_is_blocking(self):
-        result = self.inspect('LogWowEvent: Warning: OnUpdate error [frame 1] Frame: raw-private-token')
+        result = self.inspect(
+            'LogWowEvent: Warning: OnUpdate error [frame 1] Frame: [string "Interface\\FrameXML\\PlayerFrame.lua"]:291: '
+            "attempt to call global 'UnitVehicleSkin' (a nil value) — disabling OnUpdate for this frame raw-private-token"
+        )
         self.assertEqual(result['status'], 'errors')
         self.assertEqual(result['otherErrors'], [
             {'category': 'LogWowEvent', 'severity': 'Warning', 'count': 1, 'firstLogLine': 1},
         ])
+        self.assertEqual(result['onUpdateErrors'], [{
+            'logLine': 1, 'handlerDisabled': True, 'frame': 1, 'sourceFile': 'PlayerFrame.lua',
+            'sourceLine': 291, 'missingGlobal': 'UnitVehicleSkin',
+        }])
         self.assertNotIn('raw-private', json.dumps(result))
 
     def test_other_channels_and_callstack_text_do_not_count(self):
@@ -86,7 +93,7 @@ class NativeClientLogTests(unittest.TestCase):
             'LogWowEvent: Warning: OnUpdate memory pressure [frame 1] Frame: retrying',
             'LogTemp: Error: Recoverable engine problem',
         )
-        self.assertEqual(result, {'status': 'clean', 'ensures': [], 'onEventErrors': [], 'otherErrors': []})
+        self.assertEqual(result, {'status': 'clean', 'ensures': [], 'onEventErrors': [], 'onUpdateErrors': [], 'otherErrors': []})
 
     def test_missing_empty_and_unreadable_logs_are_unknown(self):
         self.assertEqual(inspect_client_log(self.path)['reason'], 'missing')

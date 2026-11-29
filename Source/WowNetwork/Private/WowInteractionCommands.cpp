@@ -56,6 +56,35 @@ TArray<uint8> UWowConnectionManager::BuildQuestAcceptPacket(uint64 Guid,uint32 Q
     return Data;
 }
 
+bool UWowConnectionManager::SendQuestShare(uint32 QuestId)
+{
+    if (GetState() != EWowSessionState::WorldInGame || !WorldSocket.IsValid() || PacketHandler.GroupInfo.Members.IsEmpty()) return false;
+    const auto* Quest = PacketHandler.QuestTemplates.Find(QuestId);
+    if (!Quest || !(Quest->Flags & FWowQuestTemplate::ShareableFlag) || !PacketHandler.QuestLog.ContainsByPredicate(
+        [QuestId](const FWowQuestLogEntry& Entry) { return Entry.QuestId == QuestId; })) return false;
+
+    TArray<uint8> Data;
+    Append(Data, QuestId);
+    SendRawPacket(WowOpcode::CMSG_PUSHQUESTTOPARTY, Data);
+    return true;
+}
+
+bool UWowConnectionManager::SendSharedQuestDecline(uint32 QuestId)
+{
+    auto& Offer = PacketHandler.QuestDetails;
+    const uint64 Sharer = Offer.GetSharingPlayer(PacketHandler.EntityManager.LocalPlayerGuid);
+    if (GetState() != EWowSessionState::WorldInGame || !WorldSocket.IsValid() || !Sharer
+        || Offer.QuestId != QuestId || Offer.bShareResponseSent) return false;
+
+    TArray<uint8> Data;
+    Append(Data, Sharer);
+    Append(Data, QuestId);
+    Data.Add(3); // QUEST_PARTY_MSG_DECLINE_QUEST.
+    Offer.bShareResponseSent = true;
+    SendRawPacket(WowOpcode::MSG_QUEST_PUSH_RESULT, Data);
+    return true;
+}
+
 void UWowConnectionManager::SendQuestComplete(uint64 Guid, uint32 Quest)
 {
     if (GetState()!=EWowSessionState::WorldInGame) return;
@@ -100,6 +129,7 @@ void UWowConnectionManager::RequestItemTemplate(uint32 Id)
 
 int32 UWowConnectionManager::GetBonusActionOffset() const
 {
+    if (PacketHandler.HasControlledVehicleActionBar()) return 5;
     const auto* Player=PacketHandler.EntityManager.GetLocalPlayer();
     const uint8 Form=Player?Player->GetFieldByte(UnitField::BYTES_2,3):0;
     switch (Form)
@@ -110,6 +140,17 @@ int32 UWowConnectionManager::GetBonusActionOffset() const
     case 31: return 4;
     default: return 0;
     }
+}
+
+uint32 UWowConnectionManager::GetActionSlotData(int32 SlotIndex) const
+{
+    if (SlotIndex >= VehicleActionStart && SlotIndex < VehicleActionStart + VehicleActionCount &&
+        PacketHandler.HasControlledVehicleActionBar())
+    {
+        const auto* Action = PacketHandler.GetControlledVehicleActionSlot(SlotIndex - VehicleActionStart);
+        return Action ? Action->ActionId : 0;
+    }
+    return PacketHandler.ActionButtons.IsValidIndex(SlotIndex) ? PacketHandler.ActionButtons[SlotIndex] : 0;
 }
 
 int32 UWowConnectionManager::GetVisibleActionSlot(int32 ButtonIndex) const

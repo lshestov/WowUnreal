@@ -32,6 +32,7 @@ void FWowPacketHandler::HandleInventoryChangeFailure(FPacketReader& R)
     {
         if (PendingLootGuid && (PendingLootGuid == Failure.Item || PendingLootGuid == Failure.OtherItem)
             && EntityManager.FindItem(PendingLootGuid)) PendingLootGuid = 0;
+        if (PendingSocketItem == Failure.Item || PendingSocketItem == Failure.OtherItem) PendingSocketItem = 0;
         OnInventoryFailure.Broadcast(Failure);
     }
 }

@@ -61,19 +61,50 @@ bool FHudTooltipReuse::RunTest(const FString&)
     FWowLuaContext Context;
     TStrongObjectPtr<UCanvasPanel> Canvas(NewObject<UCanvasPanel>());
     TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
-    if(!Lua.Initialize()) return false;
+    TArray<uint8> GlobalStrings;
+    if (!TestTrue(TEXT("Load stock tooltip strings"), Mpq.ReadFile(TEXT("Interface\\FrameXML\\GlobalStrings.lua"), GlobalStrings) &&
+        Lua.Initialize() && Lua.ExecuteBuffer(GlobalStrings, TEXT("GlobalStrings.lua")))) return false;
     Context.FrameManager=&Frames; Context.EventSystem=&Events; Context.ConnectionManager=Connection.Get();
     Context.EntityManager=&Connection->PacketHandler.EntityManager;
     WowLuaApi::SetContext(Lua.GetState(),&Context);
     Events.SetLuaVM(&Lua); Events.SetFrameManager(&Frames);
     Frames.SetEventSystem(&Events); Frames.Initialize(Canvas.Get()); Frames.SetSpellSource(Connection.Get());
     Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")),TEXT("UIParent"));
+    TestTrue(TEXT("Stock GameTooltip SetText shows a hidden tooltip"), Lua.ExecuteString(TEXT(R"LUA(
+        local tip = CreateFrame('GameTooltip', 'GameTooltip', UIParent)
+        tip:Hide()
+        tip:SetOwner(UIParent, 'ANCHOR_RIGHT')
+        assert(not tip:IsVisible(), 'Fixture starts hidden')
+        assert(tip:IsOwned(UIParent), 'SetOwner records the UI parent')
+        tip:SetText('Occupied vehicle seat')
+        assert(tip:IsVisible(), 'SetText shows the tooltip')
+        assert(tip:IsOwned(UIParent), 'SetText preserves the owner')
+        assert(GameTooltipTextLeft1:GetText() == 'Occupied vehicle seat', 'SetText draws the first line')
+    )LUA")));
     auto& Entities=*Context.EntityManager;
     Entities.LocalPlayerGuid=1;
     auto& Player=Entities.PromoteToTyped(1,WowTypeMask::PLAYER|WowTypeMask::UNIT);
     Player.SetField(UnitField::LEVEL,4);
     Player.SetField(UnitField::HEALTH,200);
     auto& Packets = Connection->PacketHandler;
+    Packets.ActionButtons = {68068, 67442, 78, 781};
+    TestTrue(TEXT("Stock action tooltip localizes unlimited range and respects range visibility attributes"), Lua.ExecuteString(TEXT(R"LUA(
+        local function hasLine(text)
+            for i = 1, GameTooltip:NumLines() do
+                local row = _G['GameTooltipTextLeft'..i]
+                if row:IsShown() and row:GetText() == text then return true end
+            end
+            return false
+        end
+        assert(GameTooltip:SetAction(1) and hasLine(SPELL_RANGE_UNLIMITED), 'Hurl Boulder uses the localized unlimited line')
+        assert(GameTooltip:SetAction(2) and hasLine(format(SPELL_RANGE, '7')), 'Ram keeps its exact finite distance')
+        assert(GameTooltip:SetAction(3) and not hasLine(MELEE_RANGE) and not hasLine(format(SPELL_RANGE, '5')), 'Heroic Strike hides the basic range line')
+        assert(GameTooltip:SetAction(4) and not hasLine(SPELL_RANGE_UNLIMITED), 'Disengage hides the same unlimited DBC range')
+        local stockUnlimited = SPELL_RANGE_UNLIMITED
+        SPELL_RANGE_UNLIMITED = 'Test localized unlimited range'
+        assert(GameTooltip:SetAction(1) and hasLine(SPELL_RANGE_UNLIMITED), 'The active Lua locale overrides the fallback string')
+        SPELL_RANGE_UNLIMITED = stockUnlimited
+    )LUA")));
     Packets.Trainer.Guid = 42;
     Packets.Trainer.Offers.AddDefaulted_GetRef().Spell = 116;
     ++Packets.TrainerRevision;

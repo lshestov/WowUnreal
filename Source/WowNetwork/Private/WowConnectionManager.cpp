@@ -157,6 +157,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
             PacketHandler.CompletedQuests.Reset();
             PacketHandler.ResetTotems();
             PacketHandler.ResetItemText();
+            PacketHandler.ResetSocketGems();
             RepairCursor=false; PacketHandler.GuildCanRepair=false; PacketHandler.GuildRepairRequested=false; PacketHandler.GuildRepairId=0; PacketHandler.GuildWithdrawMoney=0; PacketHandler.ResetGuildState(); PacketHandler.ResetInspectState(); PacketHandler.ArenaIdentities.Reset(); PacketHandler.ResetPvpState(); PacketHandler.ResetLfgState(); PacketHandler.ResetAchievementState(); PacketHandler.ItemRefunds.Empty(); PacketHandler.RequestedItemRefunds.Empty(); PacketHandler.TotalPlayedTime=0; PacketHandler.PlayedTimeReceived=0; PacketHandler.PlayedTimeRequested=false;
             PacketHandler.WeaponProficiency=PacketHandler.ArmorProficiency=0; PacketHandler.HasWeaponProficiency=PacketHandler.HasArmorProficiency=false;
             RequestCharacterList(); return;
@@ -258,6 +259,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
     PacketHandler.QuestLog.Reset();
     PacketHandler.ResetTotems();
     PacketHandler.ResetItemText();
+    PacketHandler.ResetSocketGems();
     PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetRealmClock();
     PacketHandler.ResetServerMotd();
@@ -371,7 +373,7 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
 
     // Most UI callers pass 0 to mean "use the current selection".
     if(const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId); Spell && (Spell->Targets&0x40))
-    {PendingGroundSpell=SpellId; OnCursorChanged.Broadcast(); return;}
+    {PendingGroundSpell=SpellId; PendingVehicleGroundSlot=INDEX_NONE; PendingVehicleGroundCaster=0; OnCursorChanged.Broadcast(); return;}
     if(BeginItemSpell(uint32(SpellId))) return;
     const int64 ResolvedTargetGuid = (InTargetGuid != 0) ? InTargetGuid : TargetGuid;
 
@@ -442,6 +444,19 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
 bool UWowConnectionManager::PlaceGroundSpell(const FVector& Position)
 {
     if(!PendingGroundSpell || !WorldSocket.IsValid() || State!=EWowSessionState::WorldInGame || Position.ContainsNaN() || Position.GetAbsMax()>32000) return false;
+    if (PendingVehicleGroundSlot != INDEX_NONE)
+    {
+        const int32 Index = PendingVehicleGroundSlot;
+        const auto* Action = PacketHandler.GetControlledVehicleActionSlot(Index);
+        if (!Action || Action->ActionId != PendingGroundSpell || PendingVehicleGroundCaster != PacketHandler.PetActionBar.PetGuid)
+        {
+            CancelGroundSpell();
+            return false;
+        }
+        const bool bSent = PacketHandler.RequestControlledVehicleCast(Index, NextSpellCastCount++, uint64(GetTargetGuid()), &Position);
+        if (bSent) CancelGroundSpell();
+        return bSent;
+    }
     const auto* Player=PacketHandler.EntityManager.GetLocalPlayer(); if(!Player || FVector::DistSquared(Player->Movement.Position,Position)>10000) return false;
     const uint32 Spell=PendingGroundSpell; const uint8 Counter=NextSpellCastCount++; TArray<uint8> Data; Data.Add(Counter);
     const auto Append=[&](auto V){Data.Append(reinterpret_cast<const uint8*>(&V),sizeof(V));};
@@ -920,6 +935,11 @@ FWowActionInvocation UWowConnectionManager::ResolveActionInvocation(uint32 Packe
 
 bool UWowConnectionManager::UseActionSlot(int32 SlotIndex)
 {
+    if (SlotIndex >= VehicleActionStart && SlotIndex < VehicleActionStart + VehicleActionCount && PacketHandler.HasControlledVehicleActionBar())
+    {
+        const int64 ResolvedTarget = OnResolveActionTarget.IsBound() ? OnResolveActionTarget.Execute(GetTargetGuid()) : GetTargetGuid();
+        return SendVehicleActionBarSlot(SlotIndex - VehicleActionStart, ResolvedTarget);
+    }
     if (SlotIndex < 0 || SlotIndex >= 144 || !PacketHandler.ActionButtons.IsValidIndex(SlotIndex))
     {
         return false;
@@ -1511,7 +1531,12 @@ void UWowConnectionManager::SendQuestAccept(int64 QuestGiverGuid, int32 QuestId)
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
 
-    const auto Data=BuildQuestAcceptPacket(static_cast<uint64>(QuestGiverGuid),static_cast<uint32>(QuestId),&PacketHandler.QuestDetails);
+    auto& Offer = PacketHandler.QuestDetails;
+    const bool bShared = Offer.GetSharingPlayer(PacketHandler.EntityManager.LocalPlayerGuid) &&
+        Offer.QuestGiverGuid == uint64(QuestGiverGuid) && Offer.QuestId == uint32(QuestId);
+    if (bShared && Offer.bShareResponseSent) return;
+    const auto Data = BuildQuestAcceptPacket(uint64(QuestGiverGuid), uint32(QuestId), &Offer);
+    if (bShared) Offer.bShareResponseSent = true;
 
     WorldSocket->SendPacket(WowOpcode::CMSG_QUESTGIVER_ACCEPT_QUEST, Data);
     UE_LOG(LogWowNet, Log, TEXT("Accept quest %d from questgiver %lld"), QuestId, QuestGiverGuid);
@@ -1651,6 +1676,7 @@ void UWowConnectionManager::Disconnect()
     PacketHandler.ResetMapState();
     PacketHandler.ResetGossipState();
     PacketHandler.ResetItemText();
+    PacketHandler.ResetSocketGems();
     if (WorldSocket.IsValid())
     {
         WorldSocket->Disconnect();

@@ -502,6 +502,27 @@ def review_forwarding(inventory, source, filename, sender, expression, offset, t
         return True
     if filename == "WowGameplayController.cpp" and sender == "SendMovementInfo" and expression in ("Opcode", "Event.Opcode"):
         return review_movement_event_send(inventory, source, expression, offset, transitions)
+    if filename == "WowMovementPackets.cpp" and sender == "SendMovementOrderAck":
+        if expression == "AckOpcode":
+            anchor = r"\bFWowPacketHandler::HandleMovementOrder\s*\([^)]*\)"
+            if not re.search(anchor, source.code):
+                return False
+            start, end = body(source, anchor)
+            if start < offset < end:
+                root_ack = re.compile(r"\bconst\s+uint16\s+AckOpcode\s*=\s*bRooted\s*\?\s*"
+                                      r"(CMSG_FORCE_MOVE_ROOT_ACK)\s*:\s*(CMSG_FORCE_MOVE_UNROOT_ACK)\s*;")
+                match = root_ack.search(source.code, start, offset)
+                if match:
+                    for group in (1, 2):
+                        inventory.out(source, match.start(group), match[group], "opcode_assignment", sender)
+                    return True
+        if expression == "Order.AckOpcode":
+            anchor = r"\bFWowPacketHandler::FinishVehicleSeatChange\s*\(\s*\)"
+            if not re.search(anchor, source.code):
+                return False
+            start, end = body(source, anchor)
+            if start < offset < end:
+                return True  # The queue repeats the same reviewed root/unroot acknowledgements.
     if filename == "LuaPvpApi.cpp" and sender == "Send" and expression == "Op":
         pushed = list(re.finditer(r"\blua_pushinteger\(L,(\w+)\[I\]\)", source.code[:offset]))
         if pushed:

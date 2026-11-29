@@ -20,6 +20,7 @@ public:
     struct FStationery { uint32 Id=0,Item=0,Flags=0; FString Texture; };
     struct FPackage { uint32 Id=0,Cost=0; FString Icon,Name; };
     struct FEnchant { FString Name; uint32 Gem=0,Flags=0; };
+    struct FGem { uint32 Enchant=0, Color=0; };
     struct FChatChannel { uint32 Id=0,Flags=0; FString Pattern,Name; };
     struct FReactionTemplate {uint32 Faction=0,Flags=0,Group=0,FriendGroup=0,EnemyGroup=0,Enemies[4]={},Friends[4]={};};
     bool Load(FMpqManager& Mpq);
@@ -54,6 +55,7 @@ public:
     int32 DefaultReaction(uint32 From,uint32 To) const;
     uint32 BankBagPrice(uint32 Slot) const { return BankBagPrices.FindRef(Slot); }
     const FEnchant* Enchant(uint32 Id) const { return Enchants.Find(Id); }
+    const FGem* Gem(uint32 Id) const { return Gems.Find(Id); }
     const TArray<FChatChannel>& ChatChannels() const { return ChannelDefinitions; }
     const TArray<FStationery>& Stationeries() const { return MailStationeries; }
     const TArray<FPackage>& Packages() const { return MailPackages; }
@@ -82,5 +84,6 @@ private:
     TArray<FPackage> MailPackages;
     TMap<uint32,FString> MailBodies,MailSubjects;
     TMap<uint32,FEnchant> Enchants;
+    TMap<uint32,FGem> Gems;
     TArray<FChatChannel> ChannelDefinitions;
 };

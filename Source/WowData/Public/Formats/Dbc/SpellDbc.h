@@ -82,6 +82,7 @@ struct FSpellDbcEntry
     uint32 DmgClass;
     uint32 SchoolMask;
     uint32 RuneCostId = 0;
+    uint32 MissileId = 0;
 };
 
 struct FSpellTextStats
@@ -104,6 +105,14 @@ public:
     struct FCastTiming { int32 BaseMs; int32 PerLevelMs; int32 MinimumMs; };
     struct FDurationTiming { int32 BaseMs; int32 PerLevelMs; int32 MaximumMs; };
     struct FRuneCost { uint32 Blood = 0, Unholy = 0, Frost = 0; };
+    struct FMissile
+    {
+        uint32 Flags = 0;
+        float MinPitch = 0.f, MaxPitch = 0.f, MinSpeed = 0.f, MaxSpeed = 0.f;
+        float Gravity = 0.f, MaxDuration = 0.f, CollisionRadius = 0.f;
+    };
+    void LoadMissiles(const FDbcParser& Parser);
+    const FMissile* GetMissile(uint32 Id) const { return Missiles.Find(Id); }
     bool LoadRanges(const FDbcParser& Parser);
     bool LoadRadii(const FDbcParser& Parser);
     void LoadCategoryFlags(const FDbcParser& Parser);
@@ -131,5 +140,6 @@ private:
     TMap<uint32,float> CastTimes;
     TMap<uint32,FCastTiming> CastTimings;
     TMap<uint32, FRuneCost> RuneCosts;
+    TMap<uint32, FMissile> Missiles;
     TMap<uint32,TMap<FString,FString>> DescriptionVariables;
 };

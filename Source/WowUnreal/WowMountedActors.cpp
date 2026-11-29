@@ -2,6 +2,7 @@
 #include "WowPlayerCharacter.h"
 #include "WowAnimationController.h"
 #include "WowCharacterBuilder.h"
+#include "WowConnectionManager.h"
 #include "WowEntity.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -65,6 +66,7 @@ double SmoothMountPitch(double Current, double Target, double DeltaTime)
 
 void AWowGameplayController::ClearMountedActor(uint64 Guid)
 {
+    ClearVehicleRiderPresentation(Guid);
     FMountedActor Mounted;
     if (!MountedActors.RemoveAndCopyValue(Guid, Mounted)) return;
     auto* Mount = Mounted.Actor.Get();
@@ -88,6 +90,9 @@ void AWowGameplayController::ClearMountedActor(uint64 Guid)
 void AWowGameplayController::ClearMountedActors()
 {
     TArray<uint64> Riders;
+    VehicleRiderPresentations.GetKeys(Riders);
+    for (const uint64 Guid : Riders) ClearVehicleRiderPresentation(Guid);
+    Riders.Reset();
     MountedActors.GetKeys(Riders);
     for (const uint64 Guid : Riders) ClearMountedActor(Guid);
 }
@@ -96,6 +101,15 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
 {
     const bool bAlive = Entity.IsPlayer() && Entity.GetFieldByte(UnitField::BYTES_1, 0) != WowStandState::DEAD
         && (!Entity.GetMaxHealth() || Entity.GetHealth() > 0);
+    if (bAlive && ConnectionManager && !Entity.Movement.bHasActiveSpline)
+    {
+        if (const auto* Vehicle = ConnectionManager->PacketHandler.GetRiddenVehicle(&Entity); Vehicle && Vehicle->Guid != Entity.Guid)
+        {
+            if (MountedActors.Contains(Entity.Guid)) ClearMountedActor(Entity.Guid);
+            return UpdateVehicleRiderPresentation(Entity, *Vehicle, Rider, RiderAnimation);
+        }
+    }
+    ClearVehicleRiderPresentation(Entity.Guid);
     const uint32 DisplayId = bAlive ? Entity.GetField(UnitField::MOUNTDISPLAYID) : 0;
     auto* RiderMesh = RiderAnimation.GetModelMesh();
     auto* Mounted = MountedActors.Find(Entity.Guid);
