@@ -14,6 +14,9 @@ struct FWowPvpUiView
     TMap<uint64,double> NameQueries;
     uint32 ArenaResult=0,Level=0;
     bool InArena=false;
+    uint64 FlagPlayer = 0;
+    uint32 PlayerPvpFlags = 0;
+    double FlagExpiresAt = 0;
     TSet<uint64> VisibleOpponents;
     TMap<uint64, int32> ArenaPets;
     TSet<uint64> DestroyedOpponents;
@@ -45,6 +48,29 @@ bool Bool(lua_State* L,int32 I) {return lua_toboolean(L,I)!=0 && (!lua_isnumber(
 struct FWire {TArray<uint8> B; template<typename T> FWire& Add(T V) {B.Append(reinterpret_cast<const uint8*>(&V),sizeof(V)); return *this;} FWire& Text(const FString& S) {FTCHARToUTF8 V(*S); B.Append(reinterpret_cast<const uint8*>(V.Get()),V.Length()+1); return *this;}};
 bool Send(FWowLuaContext* C,uint32 Op,const FWire& W=FWire()) {if(!C || !C->ConnectionManager || C->ConnectionManager->GetState()!=EWowSessionState::WorldInGame) return false; C->ConnectionManager->SendRawPacket(Op,W.B); return true;}
 uint32 Field(FWowLuaContext* C,uint32 Offset) {const auto* P=Player(C); return P?P->GetField(UnitField::END+Offset):0;}
+constexpr uint32 PvpDesired = 0x200;
+constexpr uint32 PvpTimer = 0x40000;
+
+uint32 PlayerPvpFlags(FWowLuaContext* Context)
+{
+    const auto* Local = Player(Context);
+    return Local ? Local->GetField(PlayerField::FLAGS) & (PvpDesired | PvpTimer) : 0;
+}
+
+bool UpdateFlagTimer(FWowPvpUiView& State, const FWowPlayerEntity* Local, uint32 Flags)
+{
+    const uint64 Guid = Local ? Local->Guid : 0;
+    if (State.FlagPlayer == Guid && State.PlayerPvpFlags == Flags) return false;
+    if ((Flags & PvpTimer) && !(Flags & PvpDesired))
+    {
+        if (State.FlagPlayer != Guid || !(State.PlayerPvpFlags & PvpTimer) || !State.FlagExpiresAt)
+            State.FlagExpiresAt = FPlatformTime::Seconds() + 300.0;
+    }
+    else State.FlagExpiresAt = 0;
+    State.FlagPlayer = Guid;
+    State.PlayerPvpFlags = Flags;
+    return true;
+}
 bool Alliance(uint8 Race) {return Race==1 || Race==3 || Race==4 || Race==7 || Race==11;}
 const TCHAR* ClassFile(uint8 Class) {static const TCHAR* Files[]={TEXT(""),TEXT("WARRIOR"),TEXT("PALADIN"),TEXT("HUNTER"),TEXT("ROGUE"),TEXT("PRIEST"),TEXT("DEATHKNIGHT"),TEXT("SHAMAN"),TEXT("MAGE"),TEXT("WARLOCK"),TEXT(""),TEXT("DRUID")}; return Class<UE_ARRAY_COUNT(Files)?Files[Class]:TEXT("");}
 FString LocalizedClass(lua_State* L,uint8 Class)
@@ -141,6 +167,38 @@ int Port(lua_State* L)
 }
 void WowLuaApi::RegisterPvpApi(lua_State* L)
 {
+    Reg(L, "TogglePVP", [](lua_State* S) {
+        Send(GetContext(S), WowOpcode::CMSG_TOGGLE_PVP);
+        return 0;
+    });
+    Reg(L, "SetPVP", [](lua_State* S) {
+        const uint8 Enabled = lua_isnumber(S, 1) ? uint8(lua_tointeger(S, 1)) : 0;
+        Send(GetContext(S), WowOpcode::CMSG_TOGGLE_PVP, FWire().Add(Enabled));
+        return 0;
+    });
+    Reg(L, "GetPVPDesired", [](lua_State* S) {
+        lua_pushinteger(S, (PlayerPvpFlags(GetContext(S)) & PvpDesired) ? 1 : 0);
+        return 1;
+    });
+    Reg(L, "IsPVPTimerRunning", [](lua_State* S) {
+        Flag(S, (PlayerPvpFlags(GetContext(S)) & PvpTimer) != 0);
+        return 1;
+    });
+    Reg(L, "GetPVPTimer", [](lua_State* S) {
+        auto* Context = GetContext(S);
+        const auto* Local = Player(Context);
+        double Remaining = 0;
+        if (Local)
+        {
+            const auto& State = View(Context);
+            const double Now = FPlatformTime::Seconds();
+            Remaining = 301000;
+            if (PlayerPvpFlags(Context) & PvpTimer && State.FlagPlayer == Local->Guid && (State.PlayerPvpFlags & PvpTimer))
+                Remaining = State.FlagExpiresAt > Now ? 1000 + (State.FlagExpiresAt - Now) * 1000 : 999;
+        }
+        lua_pushnumber(S, Remaining);
+        return 1;
+    });
     const char* HonorNames[]={"GetPVPSessionStats","GetPVPYesterdayStats","GetPVPLifetimeStats","GetLifetimeHonorableKills","GetHonorCurrency","GetArenaCurrency"};
     for(int32 I=0;I<UE_ARRAY_COUNT(HonorNames);++I) {lua_pushinteger(L,I); lua_pushcclosure(L,Honor,1); lua_setglobal(L,HonorNames[I]);}
     Reg(L,"GetPVPRankProgress",[](lua_State* S)->int {lua_pushnumber(S,0); return 1;}); // Ranked honor progression was removed before 12340.
@@ -244,6 +302,7 @@ void WowLuaApi::UpdatePvpState(lua_State* L)
     DeliverBattlegroundNotices(*C, *H);
     const auto Event=[&](const TCHAR* Name) {C->EventSystem->FireEvent(Name);};
     const auto* LocalPlayer=Player(C); const uint32 Level=LocalPlayer?uint32(LocalPlayer->GetLevel()):0;
+    if (UpdateFlagTimer(V, LocalPlayer, PlayerPvpFlags(C))) Event(TEXT("PLAYER_FLAGS_CHANGED"));
     if(Level!=V.Level) {V.Level=Level; Event(TEXT("PVPQUEUE_ANYWHERE_UPDATE_AVAILABLE"));}
     if(V.Revision!=P.Revision)
     {

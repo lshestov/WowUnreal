@@ -398,10 +398,13 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         return PushSpellCooldown(S, Resolve(S), !bPetBook);
     });
     RegisterSpell(L,"GetSpellAutocast",[](lua_State* S)->int {
-        auto* C=GetContext(S); const uint32 Id=Resolve(S); bool Allowed=false,Enabled=false;
-        if(C && C->ConnectionManager) for(const auto& Slot:C->ConnectionManager->PacketHandler.PetActionBar.ActionSlots)
-            if(Slot.IsSpell() && Slot.ActionId==Id && Id) { Allowed=Slot.IsAutocastCapable(); Enabled=Slot.IsAutocastEnabled(); break; }
-        lua_pushboolean(S,Allowed); lua_pushboolean(S,Enabled); return 2;
+        const auto* C = GetContext(S);
+        const uint32 Id = Resolve(S);
+        const auto* Bar = C && C->ConnectionManager ? &C->ConnectionManager->PacketHandler.PetActionBar : nullptr;
+        const FWowPetActionSlot* Action = Bar && UsesPetSpellbook(S, 1) ? Bar->KnownSpellActions.Find(Id) : nullptr;
+        lua_pushboolean(S, Action && Action->IsAutocastCapable());
+        lua_pushboolean(S, Action && Action->IsAutocastEnabled());
+        return 2;
     });
     RegisterSpell(L,"IsSelectedSpell",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Id=Resolve(S); FString Type,Detail; int32 Selected=0; const bool Has=C && C->ConnectionManager && C->ConnectionManager->GetCursorInfo(Type,Selected,Detail); lua_pushboolean(S,Has && Type==TEXT("spell") && Selected==int32(Id)); return 1; });
     RegisterSpell(L,"GetKnownSlotFromHighestRankSlot",[](lua_State* S)->int {
@@ -426,7 +429,21 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
     });
     RegisterSpell(L,"GetSpellBookItemInfo",[](lua_State* S)->int { const uint32 Id=Resolve(S); if(!Id) { lua_pushnil(S); return 1; } lua_pushstring(S,"SPELL"); lua_pushinteger(S,Id); return 2; });
     RegisterSpell(L,"IsPassiveSpell",[](lua_State* S)->int { const auto* Spell=FDbcStore::Get().Spells().GetById(Resolve(S)); lua_pushboolean(S,Spell && (Spell->Attributes&0x40)); return 1; });
-    RegisterSpell(L,"PickupSpell",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Id=Resolve(S); if(C && C->ConnectionManager && Id) C->ConnectionManager->PickupSpellCursor(Id); return 0; });
+    RegisterSpell(L, "PickupSpell", [](lua_State* S) -> int {
+        const auto* C = GetContext(S);
+        const uint32 Id = Resolve(S);
+        if (C && C->ConnectionManager && Id)
+        {
+            if (UsesPetSpellbook(S, 1)) C->ConnectionManager->PickupPetSpellCursor(Id);
+            else C->ConnectionManager->PickupSpellCursor(Id);
+        }
+        return 0;
+    });
+    RegisterSpell(L, "ToggleSpellAutocast", [](lua_State* S) -> int {
+        const auto* C = GetContext(S);
+        if (C && C->ConnectionManager && UsesPetSpellbook(S, 1)) C->ConnectionManager->SetPetSpellAutocast(Resolve(S));
+        return 0;
+    });
     RegisterSpell(L,"CastSpell",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Id=Resolve(S); if(C && C->ConnectionManager && Id) C->ConnectionManager->SendCastSpell(Id,WowModifiedClicks::ActionTarget(S,C->ConnectionManager->GetTargetGuid())); return 0; });
     RegisterSpell(L,"GetNumShapeshiftForms",[](lua_State* S)->int { lua_pushinteger(S,Forms(GetContext(S)).Num()); return 1; });
     RegisterSpell(L,"GetShapeshiftFormInfo",[](lua_State* S)->int {

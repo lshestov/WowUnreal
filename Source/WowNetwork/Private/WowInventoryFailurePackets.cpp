@@ -28,5 +28,10 @@ void FWowPacketHandler::HandleInventoryChangeFailure(FPacketReader& R)
         Failure.DestinationContainer = R.ReadU64();
         break;
     }
-    if (R.Remaining() == 0) OnInventoryFailure.Broadcast(Failure);
+    if (R.Remaining() == 0)
+    {
+        if (PendingLootGuid && (PendingLootGuid == Failure.Item || PendingLootGuid == Failure.OtherItem)
+            && EntityManager.FindItem(PendingLootGuid)) PendingLootGuid = 0;
+        OnInventoryFailure.Broadcast(Failure);
+    }
 }

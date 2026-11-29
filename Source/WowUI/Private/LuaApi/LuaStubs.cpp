@@ -3,6 +3,7 @@
 #include "WowEntity.h"
 #include "WowConnectionManager.h"
 #include "WowPacketHandler.h"
+#include "WowPetActionUi.h"
 #include "WowUpdateFields.h"
 #include "WowAnimationController.h"
 #include "WowEventSystem.h"
@@ -1521,7 +1522,7 @@ static FString GetSpellIconTexturePath(uint32 SpellId)
         : TEXT("Interface\\Icons\\INV_Misc_QuestionMark");
 }
 
-static FString GetPetActionTexturePath(const FWowPetActionSlot& Slot)
+FString WowPetActionUi::TexturePath(const FWowPetActionSlot& Slot)
 {
     if (Slot.IsSpell() && Slot.ActionId != 0)
     {
@@ -1938,7 +1939,7 @@ static int L_GetPetActionInfo(lua_State* L)
     }
 
     const FString Name = Slot->GetDisplayName();
-    const FString TexturePath = GetPetActionTexturePath(*Slot);
+    const FString TexturePath = WowPetActionUi::TexturePath(*Slot);
     lua_pushstring(L, TCHAR_TO_UTF8(*Name));
     lua_pushstring(L, "");
     lua_pushstring(L, TCHAR_TO_UTF8(*TexturePath));
@@ -1960,7 +1961,7 @@ static int L_GetPetActionTexture(lua_State* L)
         return 1;
     }
 
-    const FString TexturePath = GetPetActionTexturePath(*Slot);
+    const FString TexturePath = WowPetActionUi::TexturePath(*Slot);
     lua_pushstring(L, TCHAR_TO_UTF8(*TexturePath));
     return 1;
 }
@@ -2021,7 +2022,9 @@ static int L_CastPetAction(lua_State* L)
     const int32 SlotIndex = SafePetActionSlot(L);
     if (Ctx && Ctx->ConnectionManager && SlotIndex >= 0)
     {
-        Ctx->ConnectionManager->SendPetActionBarSlot(SlotIndex);
+        auto* Connection = Ctx->ConnectionManager;
+        if (Connection->HasCursorPetActionPayload()) Connection->PlacePetActionCursor(SlotIndex);
+        else Connection->SendPetActionBarSlot(SlotIndex);
     }
     return 0;
 }
@@ -2029,13 +2032,19 @@ static int L_CastPetAction(lua_State* L)
 static int L_TogglePetAutocast(lua_State* L)
 {
     FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    const FWowPetActionBarState* PetActionBar = GetPetActionBarState(L);
     const int32 SlotIndex = SafePetActionSlot(L);
-    const FWowPetActionSlot* Slot = (PetActionBar && SlotIndex >= 0) ? PetActionBar->GetSlot(SlotIndex) : nullptr;
-    if (Ctx && Ctx->ConnectionManager && Slot && Slot->IsAutocastCapable())
+    if (Ctx && Ctx->ConnectionManager && SlotIndex >= 0)
     {
-        Ctx->ConnectionManager->SendPetSpellAutocast(SlotIndex, !Slot->IsAutocastEnabled());
+        Ctx->ConnectionManager->SetPetActionAutocast(SlotIndex);
     }
+    return 0;
+}
+
+static int L_PickupPetAction(lua_State* L)
+{
+    const auto* Ctx = WowLuaApi::GetContext(L);
+    const int32 SlotIndex = SafePetActionSlot(L);
+    if (Ctx && Ctx->ConnectionManager && SlotIndex >= 0) Ctx->ConnectionManager->PickupPetActionCursor(SlotIndex);
     return 0;
 }
 
@@ -4524,7 +4533,6 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L,"GetRepairAllCost",[](lua_State* State)->int { lua_pushnumber(State,0); lua_pushboolean(State,false); return 2; });
     lua_register(L, "PartialPlayTime", [](lua_State* State) -> int { lua_pushboolean(State, false); return 1; });
     lua_register(L, "NoPlayTime", [](lua_State* State) -> int { lua_pushboolean(State, false); return 1; });
-    lua_register(L, "IsPVPTimerRunning", [](lua_State* State) -> int { lua_pushboolean(State, false); return 1; });
     lua_register(L, "UnitIsVisible", [](lua_State* State) -> int {const auto* C=WowLuaApi::GetContext(State); lua_pushboolean(State,C && C->EntityManager && C->EntityManager->Find(ResolveUnitGuid(State))); return 1;});
     lua_register(L, "UnitGroupRolesAssigned", [](lua_State* State) -> int {
         lua_pushboolean(State, false); lua_pushboolean(State, false); lua_pushboolean(State, false); return 3;
@@ -4675,6 +4683,7 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "IsPetAttackAction", L_IsPetAttackAction);
     lua_register(L, "CastPetAction", L_CastPetAction);
     lua_register(L, "TogglePetAutocast", L_TogglePetAutocast);
+    lua_register(L, "PickupPetAction", L_PickupPetAction);
 
     // Spell
     lua_register(L, "PickupSpell", L_PickupSpell);
@@ -5069,19 +5078,19 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 1;
     });
     lua_register(L, "UnitIsPVP", [](lua_State* L2) -> int {
-        // UnitIsPVP(unit) → boolean (true if flagged for PVP)
-        FWowEntity* Entity = ResolveUnit(L2, 1);
-        if (Entity && Entity->IsUnit()) {
-            FWowUnitEntity* Unit = static_cast<FWowUnitEntity*>(Entity);
-            uint32 UnitFlags = Unit->GetUnitFlags();
-            // UNIT_FLAG_PVP = 0x1000
-            lua_pushboolean(L2, (UnitFlags & 0x1000) != 0);
-        } else {
-            lua_pushboolean(L2, false);
-        }
+        const auto* Entity = ResolveUnit(L2, 1);
+        const bool Active = Entity && ((Entity->IsUnit() && (Entity->GetFieldByte(UnitField::BYTES_2,1) & 1))
+            || (Entity->IsCorpse() && (Entity->GetField(CorpseField::FLAGS) & 4)));
+        if (Active) lua_pushinteger(L2, 1);
+        else lua_pushnil(L2);
         return 1;
     });
-    lua_register(L, "UnitIsPVPFreeForAll", [](lua_State* L2) -> int { lua_pushboolean(L2, 0); return 1; });
+    lua_register(L, "UnitIsPVPFreeForAll", [](lua_State* L2) -> int {
+        const auto* Unit = ResolveUnit(L2, 1);
+        if (Unit && Unit->IsUnit() && (Unit->GetFieldByte(UnitField::BYTES_2,1) & 4)) lua_pushinteger(L2, 1);
+        else lua_pushnil(L2);
+        return 1;
+    });
     lua_register(L, "UnitPlayerControlled", [](lua_State* L2) -> int {
         FWowEntity* Entity = ResolveUnit(L2, 1);
         if (!Entity)
@@ -5960,11 +5969,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         UE_LOG(LogWowLuaStub, Verbose, TEXT("SpellStopTargeting: stopping targeting mode"));
         return 0;
     });
-    lua_register(L, "GetTotemInfo", [](lua_State* L2) -> int {
-        lua_pushboolean(L2, false); lua_pushstring(L2, ""); lua_pushnumber(L2, 0);
-        lua_pushnumber(L2, 0); lua_pushnil(L2);
-        return 5;
-    });
     lua_register(L, "GetRuneCooldown", [](lua_State* L2) -> int {
         const int32 Slot = luaL_checkint(L2, 1) - 1;
         if (Slot < 0 || Slot >= 8) return luaL_error(L2, "Invalid slot");
@@ -6191,10 +6195,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 1;
     });
     lua_register(L, "IsReferAFriendLinked", [](lua_State* L2) -> int {
-        lua_pushboolean(L2, false);
-        return 1;
-    });
-    lua_register(L, "GetOptOutOfLoot", [](lua_State* L2) -> int {
         lua_pushboolean(L2, false);
         return 1;
     });

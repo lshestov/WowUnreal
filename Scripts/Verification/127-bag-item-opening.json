@@ -1,0 +1,41 @@
+{
+  "description": "Open a Box of Rations by right-clicking the backpack button, collect the realm's guaranteed contents, and distinguish a locked container from a healing potion.",
+  "qaClass": 8,
+  "qaLevel": 12,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"openRations","phase":"rations","direction":"tx","opcode":"00AC","minBytes":2,"maxBytes":2,"minCount":1,"maxCount":1},
+    {"name":"realmReturnsRations","phase":"rations","direction":"rx","opcode":"0160","minBytes":58,"minCount":1,"maxCount":1},
+    {"name":"collectRations","phase":"rations","direction":"tx","opcode":"0108","minBytes":1,"maxBytes":1,"minCount":2},
+    {"name":"closeRations","phase":"rations","direction":"rx","opcode":"0161","minBytes":9,"maxBytes":9,"minCount":1,"maxCount":1},
+    {"name":"sendBothLockboxAttempts","phase":"locked-box","direction":"tx","opcode":"00AC","minBytes":2,"maxBytes":2,"minCount":2,"maxCount":2},
+    {"name":"realmRejectsBothLockboxAttempts","phase":"locked-box","direction":"rx","opcode":"0112","minBytes":18,"maxBytes":18,"minCount":2,"maxCount":2},
+    {"name":"locksProduceNoLoot","phase":"locked-box","direction":"rx","opcode":"0160","minCount":0,"maxCount":0},
+    {"name":"usePotionAsSpell","phase":"normal-use","direction":"tx","opcode":"00AB","minBytes":16,"minCount":1,"maxCount":1},
+    {"name":"potionDoesNotSendOpenItem","phase":"normal-use","direction":"tx","opcode":"00AC","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SetCVar('autoLootDefault','0'); SendChatMessage('.additem 9539','SAY'); SendChatMessage('.additem 4632','SAY'); SendChatMessage('.additem 118','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(9539)==1 and GetItemCount(4632)==1 and GetItemCount(118)>0 and GetItemInfo(9539)=='Box of Rations' and GetItemInfo(4632)=='Ornate Bronze Lockbox' and GetItemInfo(118)=='Minor Healing Potion'","timeout":20},
+    {"op":"lua","code":"function QASlotOf(id) for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==id then return slot end end end; function QABagButton(id) for i=1,NUM_CONTAINER_FRAMES do local frame=_G['ContainerFrame'..i]; if frame and frame:IsVisible() and frame:GetID()==0 then return frame:GetName()..'Item'..(frame.size+1-assert(QASlotOf(id))) end end end; function QALootAmount(id) for slot=1,GetNumLootItems() do local link=GetLootSlotLink(slot); if link and link:find('item:'..id..':',1,true) then return select(3,GetLootSlotInfo(slot)) end end end; QAOpeningErrors=0; local monitor=CreateFrame('Frame'); monitor:RegisterEvent('UI_ERROR_MESSAGE'); monitor:SetScript('OnEvent',function(_,_,message) if message==ERR_ITEM_LOCKED then QAOpeningErrors=QAOpeningErrors+1 end end); if not IsBagOpen(0) then OpenBackpack() end; QAJuiceBefore=GetItemCount(1645); QAPumpkinsBefore=GetItemCount(4602); assert(select(6,GetContainerItemInfo(0,QASlotOf(9539)))); assert(not select(6,GetContainerItemInfo(0,QASlotOf(118)))); QAOpenButton=assert(QABagButton(9539)); print('QA_MOVE rations')"},
+    {"op":"click_frame","nameFromGlobal":"QAOpenButton","button":"RightButton"},
+    {"op":"lua_wait","condition":"LootFrame:IsVisible() and QALootAmount(1645) and QALootAmount(4602)","timeout":15},
+    {"op":"capture","name":"01-box-of-rations-loot-window"},
+    {"op":"lua","code":"QAJuiceLoot=assert(QALootAmount(1645)); QAPumpkinsLoot=assert(QALootAmount(4602)); for slot=1,GetNumLootItems() do LootSlot(slot) end"},
+    {"op":"lua_wait","condition":"GetItemCount(9539)==0 and GetItemCount(1645)==QAJuiceBefore+QAJuiceLoot and GetItemCount(4602)==QAPumpkinsBefore+QAPumpkinsLoot and not LootFrame:IsVisible()","timeout":15},
+    {"op":"lua","code":"QAOpenButton=assert(QABagButton(4632)); print('QA_MOVE locked-box')"},
+    {"op":"click_frame","nameFromGlobal":"QAOpenButton","button":"RightButton"},
+    {"op":"lua_wait","condition":"QAOpeningErrors==1 and GetItemCount(4632)==1 and not LootFrame:IsVisible()","timeout":12},
+    {"op":"click_frame","nameFromGlobal":"QAOpenButton","button":"RightButton"},
+    {"op":"lua_wait","condition":"QAOpeningErrors==2 and GetItemCount(4632)==1 and not LootFrame:IsVisible()","timeout":12},
+    {"op":"capture","name":"02-locked-container-denied"},
+    {"op":"lua","code":"TargetUnit('player'); SendChatMessage('.damage 40 pct','SAY'); QAPotionBefore=GetItemCount(118); QAOpenButton=assert(QABagButton(118)); print('QA_MOVE normal-use')"},
+    {"op":"lua_wait","condition":"UnitHealth('player')<UnitHealthMax('player')","timeout":8},
+    {"op":"click_frame","nameFromGlobal":"QAOpenButton","button":"RightButton"},
+    {"op":"lua_wait","condition":"GetItemCount(118)==QAPotionBefore-1 and not LootFrame:IsVisible()","timeout":12}
+  ]
+}

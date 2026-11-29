@@ -475,6 +475,10 @@ private:
     void OnServerAttackStop(uint64 AttackerGuid, uint64 VictimGuid);
     void OnChatMessage(uint8 Type, uint32 Language, uint64 SenderGuid, const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement, uint32 SenderContext = 0);
     void OnQuestRewarded(uint32 QuestId, uint32 Experience);
+    void OnQuestInvalid(uint32 Reason);
+    void OnQuestFailed(uint32 QuestId, uint32 Reason);
+    void ShowQuestFailure(uint32 QuestId, const TCHAR* MessageKey);
+    void FinishRejectedQuestDialog(uint32 QuestId);
     void OnEmote(uint64 EntityGuid, uint32 EmoteId);
     void OnInitialSpells(const TArray<uint32>& SpellIds);
     void OnActionButtonsUpdated();
@@ -632,6 +636,7 @@ private:
     int64 PressedLeftMouseFrameHandle = -1;
     FVector2D UiDragOrigin=FVector2D::ZeroVector;
     bool bDraggingUi=false;
+    bool bPetActionCursorGridShown = false;
     int64 PressedRightMouseFrameHandle = -1;
 
     struct FWorldMousePress

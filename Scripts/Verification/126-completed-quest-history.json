@@ -1,0 +1,41 @@
+{
+  "description": "Read a new character's empty quest history, turn in The Fargodeep Mine at its questgiver, then read the server's rewarded quest ID through the Wrath Lua API.",
+  "qaClass": 1,
+  "qaLevel": 5,
+  "qaGm": true,
+  "qaSpawnEntry": 240,
+  "qaSpawnOffset": 4,
+  "qaVerifyQuestReward": 62,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"completedQuestRequests","direction":"tx","opcode":"0500","minBytes":0,"maxBytes":0,"minCount":2,"maxCount":2},
+    {"name":"emptyQuestHistory","direction":"rx","opcode":"0501","minBytes":4,"maxBytes":4,"minCount":1,"maxCount":1},
+    {"name":"rewardedQuestHistory","direction":"rx","opcode":"0501","minBytes":8,"maxBytes":8,"minCount":1,"maxCount":1},
+    {"name":"questRewardReceipt","direction":"rx","opcode":"0191","minBytes":24,"maxBytes":24,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); QAQuestHistory={}; local observer=CreateFrame('Frame'); observer:RegisterEvent('QUEST_QUERY_COMPLETE'); observer:SetScript('OnEvent',function(_, _, ...) assert(select('#', ...)==0); table.insert(QAQuestHistory, GetQuestsCompleted()) end); local owned={sentinel=true}; assert(GetQuestsCompleted(owned)==owned and owned.sentinel); assert(select('#', QueryQuestsCompleted())==0)"},
+    {"op":"lua_wait","condition":"#QAQuestHistory==1 and next(QAQuestHistory[1])==nil","timeout":8},
+    {"op":"lua","code":"SendChatMessage('.quest add 62','SAY')"},
+    {"op":"wait_quest","id":62,"timeout":12},
+    {"op":"lua","code":"SendChatMessage('.quest complete 62','SAY')"},
+    {"op":"wait","seconds":0.7},
+    {"op":"select_entry","entry":240,"timeout":15},
+    {"op":"approach","range":3.25,"timeout":16},
+    {"op":"interact"},
+    {"op":"wait_menu","timeout":15},
+    {"op":"dialog_button","text":"The Fargodeep Mine","click":true,"timeout":12},
+    {"op":"wait_dialog","id":62,"timeout":15},
+    {"op":"wait_dialog_text","text":"Experience:","timeout":12},
+    {"op":"capture","name":"01-native-quest-reward"},
+    {"op":"dialog_button","text":"Complete Quest","click":true,"timeout":12},
+    {"op":"wait_quest_removed","id":62,"timeout":15},
+    {"op":"lua","code":"assert(#QAQuestHistory==1 and not GetQuestsCompleted()[62]); QueryQuestsCompleted()"},
+    {"op":"lua_wait","condition":"#QAQuestHistory==2 and QAQuestHistory[2][62]==true","timeout":8},
+    {"op":"lua","code":"local history=GetQuestsCompleted(); assert(next(history)==62 and next(history,62)==nil); local owned={sentinel=true}; assert(GetQuestsCompleted(owned)==owned and owned[62]==true and owned.sentinel)"},
+    {"op":"capture","name":"02-after-rewarded-quest-query"}
+  ]
+}

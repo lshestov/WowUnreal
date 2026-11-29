@@ -115,6 +115,27 @@ FString Link(FWowLuaContext* C,const FAch& A)
 }
 void WowLuaApi::RegisterAchievementApi(lua_State* L)
 {
+    Reg(L, "QueryQuestsCompleted", [](lua_State* S) -> int {
+        auto* Context = GetContext(S);
+        auto* H = Handler(Context);
+        if (H && Context->ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+            H->QueryCompletedQuests();
+        return 0;
+    });
+    Reg(L, "GetQuestsCompleted", [](lua_State* S) -> int {
+        lua_settop(S, 1);
+        if (!lua_istable(S, 1)) lua_newtable(S);
+        if (const auto* H = Handler(GetContext(S)))
+        {
+            for (uint32 QuestId : H->CompletedQuests)
+            {
+                lua_pushnumber(S, QuestId);
+                lua_pushboolean(S, true);
+                lua_settable(S, -3);
+            }
+        }
+        return 1;
+    });
     Reg(L,"CanShowAchievementUI",[](lua_State* S)->int {Flag(S,!Data().Achievements().IsEmpty()); return 1;});
     Reg(L,"HasCompletedAnyAchievement",[](lua_State* S)->int {Flag(S,!Own(GetContext(S)).Completed.IsEmpty()); return 1;});
     Reg(L,"GetAchievementInfo",[](lua_State* S)->int {auto* C=GetContext(S); const FAch* A=nullptr; if(lua_isnumber(S,2)) {const auto List=Rows(C,luaL_checkinteger(S,1)); const int I=luaL_checkinteger(S,2)-1; if(List.IsValidIndex(I)) A=List[I];} else A=Data().Achievement(luaL_checkinteger(S,1)); return Info(S,C,A);});

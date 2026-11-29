@@ -230,6 +230,7 @@ namespace WowOpcode
 
     // Inventory system opcodes
     inline constexpr uint16 CMSG_USE_ITEM               = 0x00AB;
+    inline constexpr uint16 CMSG_OPEN_ITEM              = 0x00AC;
     inline constexpr uint16 CMSG_SET_TITLE              = 0x0374;
     inline constexpr uint16 CMSG_AUTOEQUIP_ITEM          = 0x010A;
     inline constexpr uint16 CMSG_AUTOSTORE_BAG_ITEM      = 0x010B;
@@ -326,12 +327,20 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_QUESTGIVER_REQUEST_REWARD = 0x018C;
     inline constexpr uint16 SMSG_QUESTGIVER_OFFER_REWARD = 0x018D;
     inline constexpr uint16 CMSG_QUESTGIVER_CHOOSE_REWARD = 0x018E;
+    inline constexpr uint16 SMSG_QUESTGIVER_QUEST_INVALID = 0x018F;
     inline constexpr uint16 SMSG_QUESTGIVER_QUEST_COMPLETE = 0x0191;
+    inline constexpr uint16 SMSG_QUESTGIVER_QUEST_FAILED = 0x0192;
     inline constexpr uint16 SMSG_QUESTLOG_FULL           = 0x0195;
+    inline constexpr uint16 SMSG_QUESTUPDATE_FAILEDTIMER = 0x0197;
     inline constexpr uint16 SMSG_QUEST_UPDATE_COMPLETE   = 0x0198;
     inline constexpr uint16 SMSG_QUEST_UPDATE_ADD_KILL   = 0x0199;
     inline constexpr uint16 CMSG_QUEST_QUERY             = 0x005C;
     inline constexpr uint16 SMSG_QUEST_QUERY_RESPONSE    = 0x005D;
+    inline constexpr uint16 CMSG_QUERY_QUESTS_COMPLETED  = 0x0500;
+    inline constexpr uint16 SMSG_QUERY_QUESTS_COMPLETED_RESPONSE = 0x0501;
+
+    inline constexpr uint16 SMSG_TOTEM_CREATED          = 0x0413;
+    inline constexpr uint16 CMSG_TOTEM_DESTROYED         = 0x0414;
 
     // Talent system opcodes
     inline constexpr uint16 SMSG_LEARNED_SPELL           = 0x012B;
@@ -355,6 +364,11 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_GUILD_ROSTER            = 0x0089;
     inline constexpr uint16 SMSG_CHANNEL_NOTIFY          = 0x0099;
     inline constexpr uint16 SMSG_WHO                     = 0x0063;
+    inline constexpr uint16 MSG_RANDOM_ROLL              = 0x01FB;
+    inline constexpr uint16 CMSG_TOGGLE_PVP              = 0x0253;
+    inline constexpr uint16 CMSG_SPIRIT_HEALER_ACTIVATE  = 0x021C;
+    inline constexpr uint16 SMSG_SPIRIT_HEALER_CONFIRM   = 0x0222;
+    inline constexpr uint16 CMSG_OPT_OUT_OF_LOOT         = 0x0409;
     inline constexpr uint16 CMSG_WHO                     = 0x0062;
     inline constexpr uint16 SMSG_GROUP_LIST              = 0x007D;
     inline constexpr uint16 SMSG_PARTY_COMMAND_RESULT    = 0x007F;

@@ -144,6 +144,7 @@ namespace WowLuaApi
     int SetMerchantItemTooltip(lua_State* L);
     int SetBuybackItemTooltip(lua_State* L);
     void RegisterSpellApi(lua_State* L);
+    void RegisterTotemApi(lua_State* L);
     void NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Kind,bool HasRequest=true,uint8 Counter=0);
     void RegisterClassApi(lua_State* L);
     void RegisterGlyphApi(lua_State* L);
@@ -217,6 +218,7 @@ namespace WowLuaApi
     int SetActionTooltip(lua_State* L);
     const FAuraInfo* FindUnitAura(lua_State* L,int32 UnitIndex,const char* DefaultFilter);
     int SetAuraTooltip(lua_State* L,const char* DefaultFilter);
+    int SetTotemTooltip(lua_State* L);
 
     /** Store game context pointer in Lua registry for API functions to use */
     WOWUI_API void SetContext(lua_State* L, FWowLuaContext* Ctx);

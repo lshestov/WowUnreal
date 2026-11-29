@@ -4,6 +4,134 @@
   "scope": "Each conclusion covers only the fields and variants described. Items marked envelope_only cover ID and direction. Runtime observations are recorded independently.",
   "reviews": [
     {
+      "name": "CMSG_PET_SET_ACTION",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "One full u64 pet GUID and one or two pairs of u32 action-bar position and packed action. Exchanging protected commands uses a single two-pair request.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowPetActionCommands.cpp:93",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/PetHandler.cpp:696"
+    },
+    {
+      "name": "MSG_RANDOM_ROLL",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Two u32 fields carry the requested minimum and maximum.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocialPackets.cpp:64",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:85"
+    },
+    {
+      "name": "MSG_RANDOM_ROLL",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Three u32 fields carry minimum, maximum and authoritative roll, followed by the full u64 roller GUID.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocialPackets.cpp:73",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:91"
+    },
+    {
+      "name": "CMSG_OPT_OUT_OF_LOOT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "A u32 flag carries 1 to pass automatically or 0 to take part in group loot.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSocialPackets.cpp:85",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:1143"
+    },
+    {
+      "name": "CMSG_TOGGLE_PVP",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "The slash command has no body. The explicit portrait-menu setting carries one u8.",
+      "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaPvpApi.cpp:171",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:500"
+    },
+    {
+      "name": "SMSG_TOTEM_CREATED",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "A zero-based u8 slot, full u64 totem GUID, u32 duration in milliseconds and u32 spell ID populate one slot.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowTotemPackets.cpp:17",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/TotemPackets.cpp:25"
+    },
+    {
+      "name": "CMSG_TOTEM_DESTROYED",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "A single u8 identifies the occupied zero-based slot selected for dismissal.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowTotemPackets.cpp:32",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/TotemPackets.cpp:20"
+    },
+    {
+      "name": "CMSG_QUERY_QUESTS_COMPLETED",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "A zero-byte request asks the realm for the current character's rewarded-quest snapshot.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowQuestProgressPackets.cpp:13",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:625"
+    },
+    {
+      "name": "SMSG_QUERY_QUESTS_COMPLETED_RESPONSE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "A u32 count precedes exactly that many u32 quest IDs. A complete empty snapshot clears prior results.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowQuestProgressPackets.cpp:18",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:629"
+    },
+    {
+      "name": "SMSG_QUESTGIVER_QUEST_INVALID",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "A u32 quest failure reason selects the client error message.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowQuestProgressPackets.cpp:38",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:54"
+    },
+    {
+      "name": "SMSG_QUESTGIVER_QUEST_FAILED",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "The u32 quest ID precedes the u32 inventory failure reason.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowQuestProgressPackets.cpp:43",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:39"
+    },
+    {
+      "name": "SMSG_QUESTLOG_FULL",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "The empty packet signals that the player's quest log is full.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowQuestProgressPackets.cpp:51",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Player/PlayerQuest.cpp:1034"
+    },
+    {
+      "name": "SMSG_QUESTUPDATE_FAILEDTIMER",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "A u32 quest ID marks the timed quest as failed and removes its timer.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowQuestProgressPackets.cpp:56",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:47"
+    },
+    {
+      "name": "CMSG_OPEN_ITEM",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "Two u8 fields specify the container and inventory slot of the item to open.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowItemCursor.cpp:57",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/SpellHandler.cpp:204"
+    },
+    {
+      "name": "SMSG_SPIRIT_HEALER_CONFIRM",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "A full u64 identifies the spirit healer offering resurrection to the ghost.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSpiritHealerPackets.cpp:4",
+      "server": "src/azerothcore-wotlk/src/server/scripts/Spells/spell_generic.cpp:2794"
+    },
+    {
+      "name": "CMSG_SPIRIT_HEALER_ACTIVATE",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "The full u64 spirit healer GUID identifies the NPC whose resurrection the ghost accepted.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowSpiritHealerPackets.cpp:19",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/NPCHandler.cpp:238"
+    },
+    {
       "name": "MSG_MOVE_START_FORWARD",
       "direction": "tx",
       "status": "partial",

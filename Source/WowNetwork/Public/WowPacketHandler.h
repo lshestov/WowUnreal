@@ -302,6 +302,21 @@ public:
 
     /** Quest log entries */
     TArray<FWowQuestLogEntry> QuestLog;
+    TSet<uint32> CompletedQuests;
+    void QueryCompletedQuests();
+
+    struct FTotemSlot
+    {
+        uint64 Guid = 0;
+        uint32 SpellId = 0;
+        uint32 DurationMs = 0;
+        double Started = 0.;
+        double TimeLeft(double Now) const { return FMath::Max(Started + DurationMs / 1000. - Now, 0.); }
+    };
+    static constexpr int32 TotemSlotCount = 4;
+    const FTotemSlot* GetActiveTotem(uint8 Slot) const;
+    void DestroyTotem(uint8 Slot);
+    void ResetTotems();
     FWowGossipMenu GossipMenu;
     uint64 PendingBinderGuid=0;
     uint32 BindAreaId=0;
@@ -440,6 +455,10 @@ public:
         bool Sickness=false, UseTimer=false, Announced=false;
     } ResurrectionOffer;
     void AnnounceResurrectionOffer();
+    uint64 SpiritHealerGuid = 0;
+    uint32 SpiritHealerRevision = 0;
+    void OfferSpiritHealer(uint64 Guid);
+    void AcceptSpiritHealer();
     void RespondToResurrection(bool Accept);
     bool CorpseKnown=false,CorpseRequested=false;
     double CorpseDeadline=0;
@@ -493,6 +512,15 @@ public:
     TArray<FWowFriendInfo> IgnoreList;
     struct FContactNotice { uint8 Result; uint64 NameGuid; };
     TArray<FContactNotice> ContactNotices;
+    struct FRandomRollResult
+    {
+        uint32 Minimum, Maximum, Result;
+        uint64 Roller;
+    };
+    TArray<FRandomRollResult> PendingRandomRolls;
+    bool bPassOnGroupLoot = false;
+    void RequestRandomRoll(uint32 Minimum, uint32 Maximum);
+    void SetPassOnGroupLoot(bool bPass);
     TSet<uint64> PendingContactNames, MissingContactNames;
     void RequestPlayerName(uint64 Guid);
     uint32 LootAssignmentRevision = 0;
@@ -681,6 +709,16 @@ public:
     FOnQuestAccepted OnQuestAccepted;
     FOnQuestComplete OnQuestComplete;
     FOnQuestRewarded OnQuestRewarded;
+    FSimpleMulticastDelegate OnQuestQueryComplete;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnTotemUpdated, uint8);
+    FOnTotemUpdated OnTotemUpdated;
+    FSimpleMulticastDelegate OnQuestLogFull;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnQuestInvalid, uint32);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnQuestFailed, uint32, uint32);
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnQuestTimerFailed, uint32);
+    FOnQuestInvalid OnQuestInvalid;
+    FOnQuestFailed OnQuestFailed;
+    FOnQuestTimerFailed OnQuestTimerFailed;
     struct FQuestRewardReceipt
     {
         uint32 QuestId=0, Experience=0;
@@ -774,7 +812,7 @@ public:
     const FCooldownInfo* GetActiveSpellCooldown(uint32 SpellId, bool bIncludeShared = true) const;
     const FCooldownInfo* GetActiveItemCooldown(uint32 ItemId) const;
     void ResetSpellCooldowns();
-    enum class ESpellModifierOp : uint8 { Range = 5, CastTime = 10, Cooldown = 11, Cost = 14 };
+    enum class ESpellModifierOp : uint8 { Duration = 1, Range = 5, CastTime = 10, Cooldown = 11, Cost = 14 };
     double ApplySpellModifier(const FSpellDbcEntry& Spell, ESpellModifierOp Operation, double Value, bool bApplyFlat = true) const;
     void ResetSpellModifiers();
     void TrackLocalSpellCooldownRequest(uint8 Counter, uint32 SpellId, uint64 ItemGuid = 0, uint32 ItemId = 0);
@@ -903,6 +941,7 @@ private:
     void HandleLootRemoved(FPacketReader& R);
     void HandleLootClearMoney(FPacketReader& R);
     void HandleLootStartRoll(FPacketReader& R);
+    void HandleRandomRoll(FPacketReader& Reader);
     void HandleLootRoll(FPacketReader& R);
     void HandleLootRollWon(FPacketReader& R);
     void HandleLootAllPassed(FPacketReader& R);
@@ -1020,6 +1059,19 @@ private:
     void HandleQuestgiverRequestItems(FPacketReader& R);
     void HandleQuestgiverOfferReward(FPacketReader& R);
     void HandleQuestgiverQuestComplete(FPacketReader& R);
+    void RegisterQuestProgressHandlers();
+    void RegisterTotemHandlers();
+    void HandleTotemCreated(FPacketReader& R);
+    void ForgetRemovedTotem(uint64 Guid);
+    void OnTotemUnitCreated(const FWowEntity& Entity);
+    void OnTotemUnitName(uint32 Entry, const FString& Name, const FString& Title);
+    void ClearTotemSlot(uint8 Slot);
+    FTotemSlot Totems[TotemSlotCount];
+    void HandleCompletedQuests(FPacketReader& R);
+    void HandleQuestInvalid(FPacketReader& R);
+    void HandleQuestFailed(FPacketReader& R);
+    void HandleQuestLogFull(FPacketReader& R);
+    void HandleQuestTimerFailed(FPacketReader& R);
     void HandleQuestUpdateAddKill(FPacketReader& R);
     void HandleQuestUpdateComplete(FPacketReader& R);
 
@@ -1088,6 +1140,7 @@ private:
     // ── Death / Corpse / Resurrection handlers ──────────────────────────────
     void HandleCorpseReclaimDelay(FPacketReader& R);
     void HandleResurrectRequest(FPacketReader& R);
+    void HandleSpiritHealerConfirm(FPacketReader& R);
 
     // ── Player progression handlers ─────────────────────────────────────────
     void HandleLevelUpInfo(FPacketReader& R);

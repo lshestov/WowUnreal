@@ -31,6 +31,7 @@ FWowLootRoll* FWowPacketHandler::FindLootRoll(uint64 Guid,uint32 Slot)
 }
 void FWowPacketHandler::ResetLootState()
 {
+    bPassOnGroupLoot = false;
     PendingLootOwnerNames.Reset();
     ++LootAssignmentRevision;
     const uint32 Revision=Loot.Revision+1; Loot=FWowLootState(); Loot.Revision=Revision;

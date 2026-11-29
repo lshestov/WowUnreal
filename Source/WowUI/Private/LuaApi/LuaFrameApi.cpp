@@ -3793,6 +3793,7 @@ static const luaL_Reg FrameMethods[] =
 	{"SetUnitBuff", [](lua_State* L) -> int { return WowLuaApi::SetAuraTooltip(L,"HELPFUL"); }},
 	{"SetUnitDebuff", [](lua_State* L) -> int { return WowLuaApi::SetAuraTooltip(L,"HARMFUL"); }},
 	{"SetUnitAura", [](lua_State* L) -> int { return WowLuaApi::SetAuraTooltip(L,"HELPFUL"); }},
+	{"SetTotem", WowLuaApi::SetTotemTooltip},
 	{"SetInventoryItem", WowLuaApi::SetInventoryItemTooltip},
 	{"SetBagItem", WowLuaApi::SetBagItemTooltip},
     {"SetLootItem",WowLuaApi::SetLootItemTooltip},

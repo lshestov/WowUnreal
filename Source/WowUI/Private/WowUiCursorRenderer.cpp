@@ -1,4 +1,5 @@
 #include "WowUiCursorRenderer.h"
+#include "WowPetActionUi.h"
 #include "WowFrameManager.h"
 #include "WowConnectionManager.h"
 #include "LuaApi/LuaApiRegistry.h"
@@ -68,7 +69,13 @@ void WowLuaApi::RegisterCursorApi(lua_State* L)
 void FWowUiCursorRenderer::Tick(lua_State* L)
 {
     auto* Connection=Context.ConnectionManager; FString Path,Type,Detail; int32 Id=0; uint32 Count=0; bool Held=false;
-    if(Connection && Connection->GetCursorInfo(Type,Id,Detail))
+    const TOptional<FWowPetActionSlot> PetAction = Connection ? Connection->GetCursorPetAction() : TOptional<FWowPetActionSlot>();
+    if (PetAction)
+    {
+        Held = true;
+        Path = WowPetActionUi::TexturePath(*PetAction);
+    }
+    else if(Connection && Connection->GetCursorInfo(Type,Id,Detail))
     {
         Held=true;
         if(Type==TEXT("item")) { Path=WowLuaApi::ItemIconForUi(&Context,Id); Count=Connection->GetCursorItemCount(); }

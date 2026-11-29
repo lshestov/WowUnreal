@@ -61,6 +61,34 @@ void FWowPacketHandler::RequestPlayerName(uint64 Guid)
     OnSendPacket.Execute(WowOpcode::CMSG_NAME_QUERY, Request);
 }
 
+void FWowPacketHandler::RequestRandomRoll(uint32 Minimum, uint32 Maximum)
+{
+    if (!Maximum || Minimum > Maximum || Maximum > 1000000 || !OnSendPacket.IsBound()) return;
+    const uint32 Bounds[] = {Minimum, Maximum};
+    TArray<uint8> Body;
+    Body.Append(reinterpret_cast<const uint8*>(Bounds), sizeof(Bounds));
+    OnSendPacket.Execute(WowOpcode::MSG_RANDOM_ROLL, Body);
+}
+
+void FWowPacketHandler::HandleRandomRoll(FPacketReader& Reader)
+{
+    if (Reader.Remaining() != 20) return;
+    const FRandomRollResult Roll{Reader.ReadU32(), Reader.ReadU32(), Reader.ReadU32(), Reader.ReadU64()};
+    if (!Roll.Roller || Roll.Result < Roll.Minimum || Roll.Result > Roll.Maximum) return;
+    if (IgnoreList.ContainsByPredicate([&](const FWowFriendInfo& Entry) { return Entry.Guid == Roll.Roller; })) return;
+    // An uncached name arrives asynchronously. Bound the number of announcements retained until then.
+    if (PendingRandomRolls.Num() >= 256) PendingRandomRolls.RemoveAt(0);
+    PendingRandomRolls.Add(Roll);
+    if (Roll.Roller != EntityManager.LocalPlayerGuid) RequestPlayerName(Roll.Roller);
+}
+
+void FWowPacketHandler::SetPassOnGroupLoot(bool bPass)
+{
+    if (!OnSendPacket.IsBound()) return;
+    bPassOnGroupLoot = bPass;
+    OnSendPacket.Execute(WowOpcode::CMSG_OPT_OUT_OF_LOOT, {uint8(bPass), 0, 0, 0});
+}
+
 void FWowPacketHandler::SendWhoQuery(const FWhoQuery& Query)
 {
     if (!OnSendPacket.IsBound() || Query.Zones.Num()>10 || Query.Words.Num()>4) return;
@@ -101,6 +129,7 @@ void FWowPacketHandler::UpdateContactName(uint64 Guid, const FString& Name)
 void FWowPacketHandler::ResetContacts()
 {
     ContactNotices.Reset();
+    PendingRandomRolls.Reset();
     PendingContactNames.Reset();
     MissingContactNames.Reset();
     WhoResults.Reset();

@@ -1,0 +1,133 @@
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/ScopeExit.h"
+#include "Mpq/MpqManager.h"
+#include "UObject/StrongObjectPtr.h"
+#include "WowConnectionManager.h"
+#include "WowLuaVM.h"
+#include "../LuaApi/LuaApiRegistry.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowPetActionBarEditingTest, "WowUnreal.Hud.PetActionBarEditing",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowPetActionBarEditingTest::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    TArray<uint8> PetBarLua, BookLua;
+    if (!TestTrue(TEXT("Read the original pet bar and spellbook handlers"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath) &&
+        Mpq.ReadFile(TEXT("Interface\\FrameXML\\PetActionBarFrame.lua"), PetBarLua) &&
+        Mpq.ReadFile(TEXT("Interface\\FrameXML\\SpellBookFrame.lua"), BookLua))) return false;
+
+    FWowLuaVM Lua;
+    if (!Lua.Initialize() || !Lua.ExecuteBuffer(PetBarLua, TEXT("PetActionBarFrame.lua")) ||
+        !Lua.ExecuteBuffer(BookLua, TEXT("SpellBookFrame.lua"))) return false;
+
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    Connection->State = EWowSessionState::WorldInGame;
+    auto& Packets = Connection->PacketHandler;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Packets.EntityManager;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); };
+
+    TArray<TPair<uint32, TArray<uint8>>> Sent;
+    Packets.OnSendPacket.BindLambda([&Sent](uint32 Opcode, const TArray<uint8>& Payload) { Sent.Emplace(Opcode, Payload); });
+    Packets.OnPetBarUpdated.AddLambda([&Connection](const FWowPetActionBarState&) { Connection->RefreshPetActionCursor(); });
+    const TArray<uint8> Guid = {0xAB, 0x89, 0x67, 0x45, 0x23, 0x01, 0x40, 0xF1};
+    constexpr uint64 PetGuid = 0xF1400123456789ABULL;
+    auto& Pet = Packets.EntityManager.PromoteToTyped(PetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    TArray<uint8> PetSpells = Guid;
+    PetSpells.Append({1,0, 0,0,0,0, 1,1, 0,0,
+        2,0,0,7, 1,0,0,7, 0x65,0x43,0,0xC1, 0,0,0,1, 1,0,0,6,
+        0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,1,
+        2, 0x65,0x43,0,0xC1, 0x59,0x0A,0,0x81, 0});
+    Packets.HandlePacket(WowOpcode::SMSG_PET_SPELLS, PetSpells);
+    if (!TestTrue(TEXT("The paired server's bar and spellbook data are available to Lua"), Lua.ExecuteString(TEXT(R"LUA(
+        assert(PetHasActionBar() and select(7, GetPetActionInfo(3)))
+        assert(select(1, GetSpellAutocast(2, BOOKTYPE_PET)))
+        -- Only widget painting is replaced. Original handlers below process each action.
+        PetActionBar_Update = function() end
+        function TestButton(id)
+            return {GetID=function() return id end, SetChecked=function() end, GetName=function() return 'TestSpell' end}
+        end
+        SpellBookFrame = {bookType=BOOKTYPE_PET}
+        SPELLBOOK_PAGENUMBERS[BOOKTYPE_PET] = 1
+        TestSpellIconTexture = {IsShown=function() return true end}
+    )LUA")))) return false;
+
+    const auto Expect = [this, &Sent, &Guid](const TCHAR* Name, const TCHAR* Script, FWowLuaVM& Vm,
+        uint32 Opcode = 0, std::initializer_list<uint8> Body = {})
+    {
+        Sent.Reset();
+        TestTrue(Name, Vm.ExecuteString(Script));
+        if (!TestEqual(TEXT("Number of outgoing requests"), Sent.Num(), Opcode ? 1 : 0) || !Opcode) return;
+        TArray<uint8> Expected = Guid;
+        Expected.Append(Body);
+        TestEqual(TEXT("Outgoing opcode"), Sent[0].Key, Opcode);
+        TestEqual(TEXT("Full GUID and exact little-endian payload"), Sent[0].Value, Expected);
+    };
+
+    Expect(TEXT("Pickup immediately clears only the spell ID in its old slot"), TEXT(R"LUA(
+        PetActionButton_OnDragStart(TestButton(3))
+        assert(not GetPetActionInfo(3) and not GetCursorInfo() and not CursorHasSpell())
+        PlaceAction(1)
+    )LUA"), Lua, 0x174, {2,0,0,0, 0,0,0,0xC1});
+    TestTrue(TEXT("The pet cursor retains the original spell and autocast state"),
+        Connection->GetCursorPetAction().IsSet() && Connection->GetCursorPetAction()->PackedData == 0xC1004365u);
+    TestTrue(TEXT("The player's action bar cannot consume a pet action"), Packets.ActionButtons.IsEmpty());
+
+    Expect(TEXT("The real drop handler moves the spell to the fourth slot"), TEXT(R"LUA(
+        PetActionButton_OnReceiveDrag(TestButton(4))
+        assert(not GetPetActionInfo(3) and select(7, GetPetActionInfo(4)))
+    )LUA"), Lua, 0x174, {3,0,0,0, 0x65,0x43,0,0xC1});
+    TestFalse(TEXT("Dropping into an empty slot consumes the cursor"), Connection->HasCursorPayload());
+
+    Expect(TEXT("Picking up a command leaves it in place"), TEXT("PetActionButton_OnDragStart(TestButton(1)); assert(IsPetAttackAction(1))"), Lua);
+    Expect(TEXT("Moving a command onto a reaction sends one two-slot swap"), TEXT(R"LUA(
+        PetActionButton_OnReceiveDrag(TestButton(5))
+        assert(not IsPetAttackAction(1) and IsPetAttackAction(5))
+    )LUA"), Lua, 0x174, {0,0,0,0, 1,0,0,6, 4,0,0,0, 2,0,0,7});
+    Expect(TEXT("Dropping a command onto its original slot is a no-op"), TEXT(R"LUA(
+        PetActionButton_OnDragStart(TestButton(5)); PetActionButton_OnReceiveDrag(TestButton(5))
+        assert(IsPetAttackAction(5))
+    )LUA"), Lua);
+
+    Expect(TEXT("Right-click on the bar disables autocast with CMSG_PET_SET_ACTION"), TEXT(R"LUA(
+        PetActionButton_OnClick(TestButton(4), 'RightButton')
+        local _,_,_,_,_,allowed,enabled = GetPetActionInfo(4)
+        assert(allowed and not enabled and not select(2, GetSpellAutocast(1, BOOKTYPE_PET)))
+    )LUA"), Lua, 0x174, {3,0,0,0, 0x65,0x43,0,0x81});
+
+    Expect(TEXT("The original book toggle keeps its spell-ID wire format"),
+        TEXT("SpellButton_OnClick(TestButton(2), 'RightButton'); assert(select(2, GetSpellAutocast(2, BOOKTYPE_PET)))"),
+        Lua, 0x2F3, {0x59,0x0A,0,0, 1});
+    Expect(TEXT("Picking up an unassigned pet spell from the book prepares its saved autocast state"),
+        TEXT("SpellButton_OnDrag(TestButton(2)); assert(not CursorHasSpell())"), Lua);
+    Expect(TEXT("Left click places the book spell and relocates the displaced Follow command"), TEXT(R"LUA(
+        PetActionButton_OnClick(TestButton(2), 'LeftButton')
+        assert(GetPetActionInfo(3) == 'Follow' and select(7, GetPetActionInfo(2)))
+    )LUA"), Lua, 0x174, {2,0,0,0, 1,0,0,7, 1,0,0,0, 0x59,0x0A,0,0xC1});
+
+    Expect(TEXT("The original lock prevents accidental dragging"), TEXT(R"LUA(
+        LOCK_ACTIONBAR='1'; PetActionButton_OnDragStart(TestButton(2)); LOCK_ACTIONBAR=nil
+        assert(GetPetActionInfo(2))
+    )LUA"), Lua);
+    Pet.SetField(UnitField::FLAGS, 0x01000000u);
+    Expect(TEXT("A directly controlled unit's action bar cannot be edited"),
+        TEXT("PetActionButton_OnDragStart(TestButton(2)); assert(GetPetActionInfo(2))"), Lua);
+    Pet.SetField(UnitField::FLAGS, 0);
+    Expect(TEXT("A pending command drag is cleared when its bar disappears"), TEXT("PetActionButton_OnDragStart(TestButton(5))"), Lua);
+    TestTrue(TEXT("A command is held before despawn"), Connection->HasCursorPetActionPayload());
+    Packets.HandlePacket(WowOpcode::SMSG_PET_SPELLS, {0,0,0,0,0,0,0,0});
+    TestFalse(TEXT("The dismissed unit leaves no cursor payload"), Connection->HasCursorPayload());
+    Packets.HandlePacket(WowOpcode::SMSG_PET_SPELLS, PetSpells);
+    TestFalse(TEXT("Resummoning the same pet cannot revive the old drag"), Connection->HasCursorPayload());
+    return true;
+}
+#endif

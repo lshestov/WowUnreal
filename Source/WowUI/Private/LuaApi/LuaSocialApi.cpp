@@ -85,6 +85,54 @@ int ShowFriends(lua_State* L)
     return 0;
 }
 
+int RandomRoll(lua_State* L)
+{
+    const int64 Minimum = FCString::Atoi64(UTF8_TO_TCHAR(luaL_checkstring(L, 1)));
+    const int64 Maximum = FCString::Atoi64(UTF8_TO_TCHAR(luaL_checkstring(L, 2)));
+    if (auto* Net = Connection(L); Net && Minimum >= 0 && Minimum <= Maximum && Maximum <= 1000000)
+        Net->PacketHandler.RequestRandomRoll(uint32(Minimum), uint32(Maximum));
+    return 0;
+}
+
+int SetOptOutOfLoot(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->ConnectionManager) return 0;
+    const bool bPass = lua_toboolean(L, 1) != 0;
+    Context->ConnectionManager->PacketHandler.SetPassOnGroupLoot(bPass);
+    lua_getglobal(L, bPass ? "OPT_OUT_LOOT_TOGGLE_ON" : "OPT_OUT_LOOT_TOGGLE_OFF");
+    if (Context->EventSystem && lua_isstring(L, -1))
+        Context->EventSystem->FireChatMessage(0, 0, 0, {}, UTF8_TO_TCHAR(lua_tostring(L, -1)), {});
+    lua_pop(L, 1);
+    return 0;
+}
+
+void ReportRandomRolls(lua_State* L, FWowLuaContext& Context)
+{
+    auto& Net = *Context.ConnectionManager;
+    auto& Handler = Net.PacketHandler;
+    auto Rolls = MoveTemp(Handler.PendingRandomRolls);
+    for (const auto& Roll : Rolls)
+    {
+        FString Name = Handler.PlayerNameCache.FindRef(Roll.Roller);
+        if (Name.IsEmpty() && Roll.Roller == Handler.EntityManager.LocalPlayerGuid) Name = Net.GetCharacterName();
+        if (Name.IsEmpty())
+        {
+            if (!Handler.MissingContactNames.Contains(Roll.Roller)) Handler.PendingRandomRolls.Add(Roll);
+            continue;
+        }
+        lua_getglobal(L, "format");
+        lua_getglobal(L, "RANDOM_ROLL_RESULT");
+        lua_pushstring(L, TCHAR_TO_UTF8(*Name));
+        lua_pushnumber(L, Roll.Result);
+        lua_pushnumber(L, Roll.Minimum);
+        lua_pushnumber(L, Roll.Maximum);
+        if (lua_pcall(L, 5, 1, 0) == 0 && lua_isstring(L, -1))
+            Context.EventSystem->FireChatMessage(0, 0, 0, {}, UTF8_TO_TCHAR(lua_tostring(L, -1)), {});
+        lua_pop(L, 1);
+    }
+}
+
 void AppendText(TArray<uint8>& Body, const char* Text)
 {
     Body.Append(reinterpret_cast<const uint8*>(Text), FCStringAnsi::Strlen(Text) + 1);
@@ -176,6 +224,14 @@ void WowLuaApi::RegisterSocialApi(lua_State* L)
 {
 #if __has_include("lua.h")
     lua_register(L, "ShowFriends", ShowFriends);
+    lua_register(L, "RandomRoll", RandomRoll);
+    lua_register(L, "SetOptOutOfLoot", SetOptOutOfLoot);
+    lua_register(L, "GetOptOutOfLoot", [](lua_State* S) {
+        const auto* Net = Connection(S);
+        if (Net && Net->PacketHandler.bPassOnGroupLoot) lua_pushnumber(S, 1);
+        else lua_pushnil(S);
+        return 1;
+    });
     lua_register(L, "GetNumFriends", [](lua_State* S) -> int {
         const auto& List = Rows(S, false);
         int32 Online = 0;
@@ -211,6 +267,7 @@ void WowLuaApi::UpdateSocialState(lua_State* L)
     auto* Context = GetContext(L);
     if (!Context || !Context->ConnectionManager || !Context->EventSystem) return;
     auto& Handler = Context->ConnectionManager->PacketHandler;
+    ReportRandomRolls(L, *Context);
     if (Context->FriendRevision != Handler.FriendRevision)
     {
         Context->FriendRevision = Handler.FriendRevision;

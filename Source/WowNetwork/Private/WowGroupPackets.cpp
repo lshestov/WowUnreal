@@ -109,6 +109,7 @@ void FWowPacketHandler::HandleGroupList(FPacketReader& R)
         if(Incoming.LootMethod>4 || Incoming.LootThreshold>7 || Incoming.DungeonDifficulty>3 || Incoming.RaidDifficulty>3 || Incoming.RaidHeroic>1) return;
     }
     if(R.Remaining() || (Incoming.LeaderGuid && Incoming.LeaderGuid!=EntityManager.LocalPlayerGuid && !Guids.Contains(Incoming.LeaderGuid))) return;
+    if (!Count && bPassOnGroupLoot) SetPassOnGroupLoot(false);
     if(!Incoming.LeaderGuid && !Count) {ResetGroupState(); return;}
     if(!Incoming.GroupGuid) return;
     Incoming.MemberCount=uint8(Count+1);

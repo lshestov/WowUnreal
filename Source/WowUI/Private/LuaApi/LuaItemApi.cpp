@@ -174,7 +174,7 @@ int BagInfo(lua_State* L)
     const auto* Held=C->ConnectionManager?C->ConnectionManager->GetCursorItem():nullptr;
     lua_pushstring(L,TCHAR_TO_UTF8(*Icon(T))); lua_pushinteger(L,FMath::Max(Item->GetStackCount(),1)); lua_pushboolean(L,(Held && Held->Guid==Item->Guid) || (C->ConnectionManager && (C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))));
     if(T) lua_pushinteger(L,T->Quality); else lua_pushnil(L);
-    lua_pushboolean(L,0); lua_pushboolean(L,0); lua_pushstring(L,TCHAR_TO_UTF8(*Link(T,Item->Entry))); return 7;
+    lua_pushboolean(L,0); lua_pushboolean(L,T && (T->Flags & FWowItemTemplate::HasLootFlag)); lua_pushstring(L,TCHAR_TO_UTF8(*Link(T,Item->Entry))); return 7;
 }
 int BagLink(lua_State* L)
 {
@@ -369,6 +369,11 @@ int Use(lua_State* L)
     auto* Item=BagItem(C,Bag,Slot); const auto* T=Item?Template(C,Item->Entry):nullptr;
     if((Bag==-1 || (Bag>=5 && Bag<=11)) && !C->ConnectionManager->PacketHandler.CurrentBankerGuid) return 0;
     if(Item && (C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))) return 0;
+    if (Item && C->ConnectionManager->HasPendingItemSpell())
+    {
+        C->ConnectionManager->TargetItemSpell(Item->Guid);
+        return 0;
+    }
     if(Item && C->ConnectionManager->PacketHandler.CurrentTrade.bTradeOpen)
     {
         const auto& Trade=C->ConnectionManager->PacketHandler.CurrentTrade; if(Trade.PendingKind) return 0;
@@ -389,8 +394,14 @@ int Use(lua_State* L)
         if(Item->GetField(ItemField::FLAGS)&0x1000) { C->ConnectionManager->RequestItemRefundInfo(Item->Guid); if(!H.ItemRefunds.Contains(Item->Guid) || H.PlayedTimeReceived<=0) return 0; }
         C->ConnectionManager->SendSellItem(H.Merchant.Guid,Item->Guid,0); return 0;
     }
-    if(T && T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item->Guid,T->StartQuest);
-    else if(T && T->InventoryType) C->ConnectionManager->SendAutoEquipItem(B,S);
+    const bool bGift = Item && Item->IsWrapped();
+    if (!bGift && T && T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item->Guid, T->StartQuest);
+    else if (!bGift && T && T->InventoryType) C->ConnectionManager->SendAutoEquipItem(B, S);
+    else if (bGift || (T && (T->Flags & FWowItemTemplate::HasLootFlag)))
+    {
+        uint64 Target;
+        if (ItemTarget(L, 3, Target)) C->ConnectionManager->SendOpenItem(B, S, Item->Guid);
+    }
     else if(T && T->UseSpellId) {uint64 Target; if(ItemTarget(L,3,Target)) C->ConnectionManager->SendUseItem(B,S,Item->Guid,T->UseSpellId,Target);}
     return 0;
 }

@@ -5,16 +5,30 @@
 bool FSpellDbc::LoadTimes(const FDbcParser& Parser,bool Cast)
 {
     if(!Parser.IsValid() || Parser.GetFieldCount()<4) return false;
-    auto& Values=Cast?CastTimes:Durations; Values.Reset();
-    if (Cast) CastTimings.Reset();
+    if (Cast) { CastTimes.Reset(); CastTimings.Reset(); }
+    else Durations.Reset();
     for (uint32 I = 0; I < Parser.GetRecordCount(); ++I)
     {
         const uint32 Id = Parser.GetUInt(I, 0);
         const int32 Base = int32(Parser.GetUInt(I, 1));
-        Values.Add(Id, Base / 1000.f);
-        if (Cast) CastTimings.Add(Id, {Base, int32(Parser.GetUInt(I, 2)), int32(Parser.GetUInt(I, 3))});
+        const int32 Delta = int32(Parser.GetUInt(I, 2));
+        const int32 Limit = int32(Parser.GetUInt(I, 3));
+        if (Cast)
+        {
+            CastTimes.Add(Id, Base / 1000.f);
+            CastTimings.Add(Id, {Base, Delta, Limit});
+        }
+        else Durations.Add(Id, {Base, Delta, Limit});
     }
     return true;
+}
+
+int32 FSpellDbc::DurationAtLevelMs(uint32 Id, int32 Level) const
+{
+    const auto* Timing = Durations.Find(Id);
+    if (!Timing) return 0;
+    const int64 DurationMs = int64(Timing->BaseMs) + int64(Level) * Timing->PerLevelMs;
+    return int32(FMath::Clamp<int64>(DurationMs, MIN_int32, Timing->MaximumMs));
 }
 
 bool FSpellDbc::LoadRuneCosts(const FDbcParser& Parser)

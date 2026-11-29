@@ -10,7 +10,7 @@ class WOWNETWORK_API FWowEntityManager
 {
 public:
     /** Actual player slots and bag contents; cached buyback/mail items are excluded. */
-    TArray<const FWowItemEntity*> GetInventoryItems(bool IncludeBank=false) const;
+    TArray<const FWowItemEntity*> GetInventoryItems(bool IncludeBank=false, bool IncludeSpecialSlots=true) const;
     /** Get or create an entity by GUID */
     FWowEntity& GetOrCreate(uint64 Guid);
 

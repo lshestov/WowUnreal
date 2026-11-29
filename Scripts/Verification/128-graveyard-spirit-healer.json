@@ -1,0 +1,41 @@
+{
+  "description": "Release at the Goldshire graveyard, decline the spirit healer, then accept the same offer and resurrect.",
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": true,
+  "qaSpawnEntry": 30,
+  "qaSpawnGuid": 80314,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"releaseSpirit","direction":"tx","opcode":"015A","minBytes":1,"maxBytes":1},
+    {"name":"graveyardOffers","direction":"rx","opcode":"0222","minBytes":8,"maxBytes":8,"minCount":2,"maxCount":2},
+    {"name":"acceptExactlyOnce","direction":"tx","opcode":"021C","minBytes":8,"maxBytes":8,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); QAHealerPopup=function(kind,b) local f=StaticPopup_FindVisible(kind); if not f then return false end; local btn=f['button'..b]; if not btn or not btn:IsVisible() or btn:IsEnabled()~=1 then return false end; QAHealerButton=btn:GetName(); return true end; SendChatMessage('.gm off','SAY')"},
+    {"op":"lua_wait","condition":"UnitIsDead('player') and QAHealerPopup('DEATH',1)","timeout":80},
+    {"op":"click_frame","nameFromGlobal":"QAHealerButton","timeout":10},
+    {"op":"lua_wait","condition":"UnitIsGhost('player')","timeout":25},
+    {"op":"assert_position","position":[-9339.46,171.41,61.56],"tolerance":6,"timeout":20},
+    {"op":"select_entry","entry":6491,"timeout":20},
+    {"op":"approach","range":3,"timeout":22},
+    {"op":"interact"},
+    {"op":"wait_menu","timeout":12},
+    {"op":"dialog_button","text":"Return me to life.","label":"spirit-healer-offer","click":true,"timeout":12},
+    {"op":"lua_wait","condition":"CheckSpiritHealerDist() and QAHealerPopup('XP_LOSS_NO_SICKNESS_NO_DURABILITY',2)","timeout":10},
+    {"op":"capture","name":"01-graveyard-resurrection-warning"},
+    {"op":"click_frame","nameFromGlobal":"QAHealerButton","timeout":10},
+    {"op":"lua_wait","condition":"not StaticPopup_Visible('XP_LOSS_NO_SICKNESS_NO_DURABILITY') and UnitIsGhost('player')","timeout":8},
+    {"op":"interact"},
+    {"op":"wait_menu","timeout":12},
+    {"op":"dialog_button","text":"Return me to life.","label":"confirm-spirit-healer","click":true,"timeout":12},
+    {"op":"lua_wait","condition":"QAHealerPopup('XP_LOSS_NO_SICKNESS_NO_DURABILITY',1)","timeout":10},
+    {"op":"click_frame","nameFromGlobal":"QAHealerButton","timeout":10},
+    {"op":"lua_wait","condition":"not UnitIsDeadOrGhost('player') and UnitHealth('player')>1 and not CheckSpiritHealerDist()","timeout":20},
+    {"op":"capture","name":"02-resurrected-by-spirit-healer"}
+  ]
+}

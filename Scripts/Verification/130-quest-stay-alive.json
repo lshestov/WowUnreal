@@ -1,0 +1,24 @@
+{
+  "description": "Die to the verified Elwynn wolf with an active untimed Stay Alive quest and observe the realm's ordinary quest failure.",
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": true,
+  "qaSpawnEntry": 30,
+  "qaSpawnGuid": 80314,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"untimedQuestFailure","phase":"quest-death","direction":"rx","opcode":"0192","minBytes":8,"maxBytes":8,"minCount":1,"maxCount":1},
+    {"name":"deathDidNotSendTimerFailure","phase":"quest-death","direction":"rx","opcode":"0197","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":65},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==1 and not UnitIsDead('player')); QADeathQuestErrors={CHAT_MSG_SYSTEM={},UI_ERROR_MESSAGE={}}; local observer=CreateFrame('Frame'); observer:RegisterEvent('CHAT_MSG_SYSTEM'); observer:RegisterEvent('UI_ERROR_MESSAGE'); observer:SetScript('OnEvent',function(_,event,message) if type(message)=='string' then local bucket=QADeathQuestErrors[event]; bucket[message]=(bucket[message] or 0)+1 end end); function QADeathQuestRow() for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==1090 then return i end end end; SendChatMessage('.quest add 1090 '..UnitName('player'),'SAY')"},
+    {"op":"lua_wait","condition":"(function() local row=QADeathQuestRow(); return row and GetQuestLogTitle(row)==\"Gerenzo's Orders\" and not GetQuestLogTimeLeft(row) and not select(7,GetQuestLogTitle(row)) end)()","timeout":12},
+    {"op":"lua","code":"print('QA_MOVE quest-death'); SendChatMessage('.gm off','SAY')"},
+    {"op":"lua_wait","condition":"(function() local row=QADeathQuestRow(); local message=format(ERR_QUEST_FAILED_S,\"Gerenzo's Orders\"); return UnitIsDead('player') and row and select(7,GetQuestLogTitle(row))==-1 and QADeathQuestErrors.CHAT_MSG_SYSTEM[message]==1 and not QADeathQuestErrors.UI_ERROR_MESSAGE[message] end)()","timeout":80},
+    {"op":"capture","name":"01-wolf-death-fails-untimed-quest"}
+  ]
+}

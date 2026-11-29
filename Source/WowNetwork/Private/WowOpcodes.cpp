@@ -34,6 +34,7 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_SHOW_MAILBOX:             return TEXT("SMSG_SHOW_MAILBOX");
     case SMSG_SHOW_BANK:                return TEXT("SMSG_SHOW_BANK");
     case SMSG_INVENTORY_CHANGE_FAILURE: return TEXT("SMSG_INVENTORY_CHANGE_FAILURE");
+    case CMSG_OPEN_ITEM:                return TEXT("CMSG_OPEN_ITEM");
     case SMSG_TRADE_STATUS:             return TEXT("SMSG_TRADE_STATUS");
     case SMSG_TRADE_STATUS_EXTENDED:    return TEXT("SMSG_TRADE_STATUS_EXTENDED");
     case SMSG_DUEL_REQUESTED:           return TEXT("SMSG_DUEL_REQUESTED");
@@ -49,6 +50,14 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_PET_UNLEARNED_SPELL:      return TEXT("SMSG_PET_UNLEARNED_SPELL");
     case SMSG_TIME_SYNC_REQ:            return TEXT("SMSG_TIME_SYNC_REQ");
     case SMSG_TUTORIAL_FLAGS:           return TEXT("SMSG_TUTORIAL_FLAGS");
+    case SMSG_QUESTGIVER_QUEST_INVALID: return TEXT("SMSG_QUESTGIVER_QUEST_INVALID");
+    case SMSG_QUESTGIVER_QUEST_FAILED:  return TEXT("SMSG_QUESTGIVER_QUEST_FAILED");
+    case SMSG_QUESTLOG_FULL:            return TEXT("SMSG_QUESTLOG_FULL");
+    case SMSG_QUESTUPDATE_FAILEDTIMER:  return TEXT("SMSG_QUESTUPDATE_FAILEDTIMER");
+    case CMSG_QUERY_QUESTS_COMPLETED:   return TEXT("CMSG_QUERY_QUESTS_COMPLETED");
+    case SMSG_QUERY_QUESTS_COMPLETED_RESPONSE: return TEXT("SMSG_QUERY_QUESTS_COMPLETED_RESPONSE");
+    case SMSG_TOTEM_CREATED:            return TEXT("SMSG_TOTEM_CREATED");
+    case CMSG_TOTEM_DESTROYED:          return TEXT("CMSG_TOTEM_DESTROYED");
     case CMSG_TUTORIAL_FLAG:            return TEXT("CMSG_TUTORIAL_FLAG");
     case CMSG_TUTORIAL_CLEAR:           return TEXT("CMSG_TUTORIAL_CLEAR");
     case CMSG_TUTORIAL_RESET:           return TEXT("CMSG_TUTORIAL_RESET");
@@ -194,6 +203,11 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case CMSG_DEL_IGNORE:               return TEXT("CMSG_DEL_IGNORE");
     case CMSG_SET_CONTACT_NOTES:        return TEXT("CMSG_SET_CONTACT_NOTES");
     case CMSG_GUILD_ROSTER:             return TEXT("CMSG_GUILD_ROSTER");
+    case MSG_RANDOM_ROLL:               return TEXT("MSG_RANDOM_ROLL");
+    case CMSG_TOGGLE_PVP:               return TEXT("CMSG_TOGGLE_PVP");
+    case CMSG_SPIRIT_HEALER_ACTIVATE:   return TEXT("CMSG_SPIRIT_HEALER_ACTIVATE");
+    case SMSG_SPIRIT_HEALER_CONFIRM:    return TEXT("SMSG_SPIRIT_HEALER_CONFIRM");
+    case CMSG_OPT_OUT_OF_LOOT:          return TEXT("CMSG_OPT_OUT_OF_LOOT");
     case CMSG_WHO:                      return TEXT("CMSG_WHO");
     case CMSG_GROUP_INVITE:             return TEXT("CMSG_GROUP_INVITE");
     case CMSG_GROUP_ACCEPT:             return TEXT("CMSG_GROUP_ACCEPT");

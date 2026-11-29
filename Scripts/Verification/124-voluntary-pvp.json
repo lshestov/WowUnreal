@@ -1,0 +1,87 @@
+{
+  "description": "Toggle voluntary PvP through the stock slash command and switch it explicitly while the realm is still flagging the character.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "slashToggleHasNoPayload",
+      "direction": "tx",
+      "opcode": "0253",
+      "minBytes": 0,
+      "maxBytes": 0,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "explicitDisableAndEnable",
+      "direction": "tx",
+      "opcode": "0253",
+      "minBytes": 1,
+      "maxBytes": 1,
+      "minCount": 2,
+      "maxCount": 2
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetPVPDesired()==0); SlashCmdList.PVP('')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetPVPDesired()==1 and UnitIsPVP('player')==1",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-pvp-enabled"
+    },
+    {
+      "op": "lua",
+      "code": "SetPVP(nil)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetPVPDesired()==0 and UnitIsPVP('player')==1",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsPVPTimerRunning()==1 and GetPVPTimer()>280000 and PlayerPVPTimerText:IsVisible()",
+      "timeout": 22
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpTimerStart=GetPVPTimer(); assert(QAPvpTimerStart<=301000 and not UnitIsPVPFreeForAll('player'))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetPVPTimer()<QAPvpTimerStart-1200 and GetPVPDesired()==0",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02-pvp-cooldown"
+    },
+    {
+      "op": "lua",
+      "code": "SetPVP(1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetPVPDesired()==1 and UnitIsPVP('player')==1 and not IsPVPTimerRunning() and not PlayerPVPTimerText:IsVisible()",
+      "timeout": 12
+    }
+  ]
+}

@@ -27,7 +27,13 @@ public:
     const FString* SpellFocusName(uint32 Id) const { return SpellFocusNames.Find(Id); }
     const FString* MechanicName(uint32 Id) const { return MechanicNames.Find(Id); }
     const FString* BagFamilyName(uint32 Id) const { return BagFamilyNames.Find(Id); }
-    const FString* TotemCategoryName(uint32 Id) const { return TotemCategoryNames.Find(Id); }
+    struct FTotemCategory { FString Name; uint32 Type = 0; uint32 Mask = 0; };
+    const FTotemCategory* TotemCategory(uint32 Id) const { return TotemCategories.Find(Id); }
+    const FString* TotemCategoryName(uint32 Id) const
+    {
+        const auto* Category = TotemCategory(Id);
+        return Category ? &Category->Name : nullptr;
+    }
     const FString* SubclassMaskName(uint32 Class, uint32 Mask) const { return SubclassMaskNames.Find((uint64(Class)<<32)|Mask); }
     struct FItemLimit { FString Name; uint32 Quantity; };
     const FItemLimit* ItemLimit(uint32 Id) const { return ItemLimits.Find(Id); }
@@ -54,7 +60,8 @@ public:
     const FString* MailSubject(uint32 Id) const { return MailSubjects.Find(Id); }
     uint32 RepairCost(uint32 Level,uint32 Quality,uint32 Class,uint32 Subclass,uint32 Lost,float Discount=1) const;
 private:
-    TMap<uint32,FString> SpellFocusNames, MechanicNames, TotemCategoryNames;
+    TMap<uint32,FString> SpellFocusNames, MechanicNames;
+    TMap<uint32,FTotemCategory> TotemCategories;
     TMap<uint32,FString> BagFamilyNames;
     TMap<uint64,FString> SubclassMaskNames;
     TMap<uint32,FItemLimit> ItemLimits;

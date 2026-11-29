@@ -50,6 +50,7 @@ private:
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
     friend class FIdleWowPartyInvitePacketTest;
+    friend class FWowBagItemOpeningTest;
 #endif
     void DispatchToGameThread(TFunction<void(FWowWorldSocket&)> Callback);
     TWeakPtr<FWowWorldSocket, ESPMode::ThreadSafe> CallbackOwner;

@@ -14,6 +14,9 @@ FWowPacketHandler::FWowPacketHandler()
     RegisterLfgHandlers();
     RegisterAchievementHandlers();
     RegisterThreatHandlers();
+    RegisterTotemHandlers();
+    Handlers.Add(WowOpcode::MSG_RANDOM_ROLL, &FWowPacketHandler::HandleRandomRoll);
+    Handlers.Add(WowOpcode::SMSG_SPIRIT_HEALER_CONFIRM, &FWowPacketHandler::HandleSpiritHealerConfirm);
     // Register handlers
     Handlers.Add(0x02A5,&FWowPacketHandler::HandleForcedReactions);
     Handlers.Add(WowOpcode::SMSG_GOSSIP_MESSAGE, &FWowPacketHandler::HandleGossipMessage);
@@ -116,6 +119,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_REQUEST_ITEMS, &FWowPacketHandler::HandleQuestgiverRequestItems);
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_OFFER_REWARD,  &FWowPacketHandler::HandleQuestgiverOfferReward);
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_QUEST_COMPLETE, &FWowPacketHandler::HandleQuestgiverQuestComplete);
+    RegisterQuestProgressHandlers();
     Handlers.Add(WowOpcode::SMSG_QUEST_UPDATE_ADD_KILL,    &FWowPacketHandler::HandleQuestUpdateAddKill);
     Handlers.Add(WowOpcode::SMSG_QUEST_UPDATE_COMPLETE,    &FWowPacketHandler::HandleQuestUpdateComplete);
 
@@ -1329,7 +1333,8 @@ void FWowPacketHandler::HandleQuestUpdateComplete(FPacketReader& R)
     {
         if (Quest.QuestId == QuestId)
         {
-            Quest.State = 1; // Complete
+            if (Quest.State & 2) return;
+            Quest.State = 1;
             break;
         }
     }
@@ -1631,6 +1636,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
 
     RememberResettableInstance(CurrentMapId, MapId);
     CurrentMapId=MapId;
+    ResetTotems();
     ResetMirrorTimers();
     ResetThreatState();
     InstanceDifficulty = DynamicDifficulty = 0;
@@ -2296,7 +2302,14 @@ void FWowPacketHandler::HandlePetSpells(FPacketReader& R)
         Incoming.Family=R.ReadU16(); Incoming.DurationMs=R.ReadU32(); Incoming.ReactState=R.ReadU8(); Incoming.CommandState=R.ReadU8(); Incoming.Flags=R.ReadU16();
         for(int32 I=0;I<WOW_PET_ACTION_SLOT_COUNT;++I) Incoming.ActionSlots[I].SetPackedData(R.ReadU32());
         const uint8 SpellCount=R.ReadU8(); if(!R.CanRead(int32(SpellCount)*4+1)) return;
-        for(uint32 I=0;I<SpellCount;++I) { const uint32 Id=R.ReadU32()&0x00ffffff; if(Id) Incoming.KnownSpells.Add(Id); }
+        for (uint32 Index = 0; Index < SpellCount; ++Index)
+        {
+            FWowPetActionSlot Spell;
+            Spell.SetPackedData(R.ReadU32());
+            if (!Spell.ActionId) continue;
+            Incoming.KnownSpells.Add(Spell.ActionId);
+            Incoming.KnownSpellActions.Add(Spell.ActionId, Spell);
+        }
         const uint8 Count=R.ReadU8(); if(!R.CanRead(int32(Count)*14)) return;
         for(uint32 I=0;I<Count;++I)
         {

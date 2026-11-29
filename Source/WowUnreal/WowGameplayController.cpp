@@ -313,7 +313,13 @@ void AWowGameplayController::BindEntityEvents()
     ConnectionManager->OnCursorChanged.AddWeakLambda(this,[this]()
 	{
 		FireUIEvent(TEXT("CURSOR_UPDATE"));
-		FireUIEvent(ConnectionManager->HasCursorPayload()?TEXT("ACTIONBAR_SHOWGRID"):TEXT("ACTIONBAR_HIDEGRID"));
+		const bool bShowPetGrid = ConnectionManager->HasCursorPetActionPayload();
+		if (bShowPetGrid != bPetActionCursorGridShown)
+		{
+			bPetActionCursorGridShown = bShowPetGrid;
+			FireUIEvent(bShowPetGrid ? TEXT("PET_BAR_SHOWGRID") : TEXT("PET_BAR_HIDEGRID"));
+		}
+		FireUIEvent(ConnectionManager->HasCursorPayload() && !bShowPetGrid ? TEXT("ACTIONBAR_SHOWGRID") : TEXT("ACTIONBAR_HIDEGRID"));
         if(UIManager && UIManager->GetEventSystem()) for(int32 Bag=-1;Bag<=11;++Bag)
             UIManager->GetEventSystem()->FireEventNumbers(TEXT("BAG_UPDATE"),{double(Bag)});
 	});
@@ -823,6 +829,26 @@ void AWowGameplayController::BindEntityEvents()
 		});
 
 	ConnectionManager->PacketHandler.OnQuestRewarded.AddUObject(this, &AWowGameplayController::OnQuestRewarded);
+    ConnectionManager->PacketHandler.OnQuestQueryComplete.AddWeakLambda(this, [this]()
+    {
+        FireUIEvent(TEXT("QUEST_QUERY_COMPLETE"));
+    });
+    ConnectionManager->PacketHandler.OnTotemUpdated.AddWeakLambda(this, [this](uint8 Slot)
+    {
+        if (UIManager && UIManager->GetEventSystem())
+            UIManager->GetEventSystem()->FireEventNumbers(TEXT("PLAYER_TOTEM_UPDATE"), {double(Slot)});
+    });
+    ConnectionManager->PacketHandler.OnQuestLogFull.AddWeakLambda(this, [this]()
+    {
+        if (const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr)
+            FireUIEvent(TEXT("UI_ERROR_MESSAGE"), {Events->ResolveText(TEXT("ERR_QUEST_LOG_FULL"))});
+    });
+    ConnectionManager->PacketHandler.OnQuestInvalid.AddUObject(this, &AWowGameplayController::OnQuestInvalid);
+    ConnectionManager->PacketHandler.OnQuestFailed.AddUObject(this, &AWowGameplayController::OnQuestFailed);
+    ConnectionManager->PacketHandler.OnQuestTimerFailed.AddWeakLambda(this, [this](uint32 QuestId)
+    {
+        ShowQuestFailure(QuestId, TEXT("ERR_QUEST_FAILED_S"));
+    });
 	ConnectionManager->PacketHandler.OnQuestRewardDialog.AddLambda(
 		[this](const FWowQuestDetails& QuestDetails)
 		{
@@ -2959,6 +2985,11 @@ void AWowGameplayController::OnRightClick()
 	{
 		return; // Don't interact through UI
 	}
+    if (ConnectionManager && ConnectionManager->HasCursorPetActionPayload())
+    {
+        ConnectionManager->ClearCursorPayload();
+        return;
+    }
     BeginWorldMousePress(true);
 }
 
@@ -3043,6 +3074,10 @@ void AWowGameplayController::InteractWithTarget()
 		UE_LOG(LogWowGameplay, Log, TEXT("  -> Sending banker activate"));
 		ConnectionManager->SendBankerActivate(static_cast<int64>(TargetGuid));
 	}
+    else if ((NpcFlags & WowNpcFlags::SPIRIT_HEALER) && !(NpcFlags & (WowNpcFlags::GOSSIP | WowNpcFlags::QUESTGIVER)))
+    {
+        ConnectionManager->PacketHandler.OfferSpiritHealer(TargetGuid);
+    }
     else if ((NpcFlags & WowNpcFlags::TRAINER) && !(NpcFlags & (WowNpcFlags::GOSSIP | WowNpcFlags::QUESTGIVER)))
     {
         ConnectionManager->PacketHandler.RequestTrainerList(TargetGuid);
@@ -4965,6 +5000,85 @@ void AWowGameplayController::OnQuestRewarded(uint32 QuestId, uint32 Experience)
     Award(Reward.ArenaPoints, 0x32, TEXT("COMBATLOG_ARENAPOINTSAWARD"));
 }
 
+void AWowGameplayController::OnQuestInvalid(uint32 Reason)
+{
+    const TCHAR* MessageKey = TEXT("ERR_QUEST_NEED_PREREQS");
+    switch (Reason)
+    {
+        case 1: MessageKey = TEXT("ERR_QUEST_FAILED_LOW_LEVEL"); break;
+        case 6: MessageKey = TEXT("ERR_QUEST_FAILED_WRONG_RACE"); break;
+        case 7: MessageKey = TEXT("ERR_QUEST_ALREADY_DONE"); break;
+        case 12: MessageKey = TEXT("ERR_QUEST_ONLY_ONE_TIMED"); break;
+        case 13:
+        case 18: MessageKey = TEXT("ERR_QUEST_ALREADY_ON"); break;
+        case 16: MessageKey = TEXT("ERR_QUEST_FAILED_EXPANSION"); break;
+        case 21: MessageKey = TEXT("ERR_QUEST_FAILED_MISSING_ITEMS"); break;
+        case 23: MessageKey = TEXT("ERR_QUEST_FAILED_NOT_ENOUGH_MONEY"); break;
+        case 26: MessageKey = TEXT("ERR_QUEST_FAILED_TOO_MANY_DAILY_QUESTS_I"); break;
+        case 27: MessageKey = TEXT("ERR_QUEST_FAILED_CAIS"); break;
+        case 29: MessageKey = TEXT("ERR_QUEST_ALREADY_DONE_DAILY"); break;
+    }
+    ShowQuestFailure(0, MessageKey);
+    FinishRejectedQuestDialog(0);
+}
+
+void AWowGameplayController::OnQuestFailed(uint32 QuestId, uint32 Reason)
+{
+    switch (Reason)
+    {
+        case 4:
+        case 16:
+        case 50:
+            ShowQuestFailure(QuestId, TEXT("ERR_QUEST_FAILED_BAG_FULL_S"));
+            if (const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr)
+                FireUIEvent(TEXT("UI_ERROR_MESSAGE"), {Events->ResolveText(TEXT("ERR_INV_FULL"))});
+            break;
+        case 17:
+            ShowQuestFailure(QuestId, TEXT("ERR_QUEST_FAILED_MAX_COUNT_S"));
+            break;
+        case 74:
+            ShowQuestFailure(QuestId, TEXT("ERR_QUEST_FAILED_TOO_MANY_DAILY_QUESTS_I"));
+            break;
+        default:
+            if (ConnectionManager)
+            {
+                const auto* Entry = ConnectionManager->PacketHandler.QuestLog.FindByPredicate(
+                    [QuestId](const auto& Quest) { return Quest.QuestId == QuestId; });
+                if (!Entry || !Entry->bTimerExpired) ShowQuestFailure(QuestId, TEXT("ERR_QUEST_FAILED_S"));
+            }
+            break;
+    }
+    FinishRejectedQuestDialog(QuestId);
+}
+
+void AWowGameplayController::ShowQuestFailure(uint32 QuestId, const TCHAR* MessageKey)
+{
+    const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+    if (!Events || !ConnectionManager) return;
+    FString Message = Events->ResolveText(MessageKey);
+    if (QuestId && Message.Contains(TEXT("%s")))
+    {
+        const auto& Packets = ConnectionManager->PacketHandler;
+        const auto* Quest = Packets.QuestTemplates.Find(QuestId);
+        FString Title = Quest ? Quest->Title : FString();
+        if (Title.IsEmpty() && Packets.QuestDetails.QuestId == QuestId) Title = Packets.QuestDetails.Title;
+        if (Title.IsEmpty()) Title = Events->ResolveText(TEXT("UNKNOWN"));
+        Message.ReplaceInline(TEXT("%s"), *Title);
+    }
+    Message.ReplaceInline(TEXT("%d"), TEXT("25"));
+    OnChatMessage(0, 0, 0, {}, Message, {}, 0);
+}
+
+void AWowGameplayController::FinishRejectedQuestDialog(uint32 QuestId)
+{
+    if (!ConnectionManager) return;
+    auto& Details = ConnectionManager->PacketHandler.QuestDetails;
+    if (!Details.QuestGiverGuid || (QuestId && Details.QuestId != QuestId)) return;
+    if (GameUI && GameUI->GetShownQuestId() == Details.QuestId) GameUI->HideQuestDialog();
+    Details = {};
+    FireUIEvent(TEXT("QUEST_FINISHED"));
+}
+
 void AWowGameplayController::OnEmote(uint64 EntityGuid, uint32 EmoteId)
 {
 	if (!ConnectionManager) return;
@@ -5568,6 +5682,7 @@ void AWowGameplayController::OnPetBarUpdated(const FWowPetActionBarState& PetAct
 {
 	UE_LOG(LogWowGameplay, Log, TEXT("Pet bar updated: pet=%llu hasBar=%d"),
 		PetActionBar.PetGuid, PetActionBar.HasActionBar() ? 1 : 0);
+	if (ConnectionManager) ConnectionManager->RefreshPetActionCursor();
 
 	FireUIEvent(TEXT("UNIT_PET"), {TEXT("player")});
 	FireUIEvent(TEXT("PET_UI_UPDATE"));
@@ -5578,15 +5693,6 @@ void AWowGameplayController::OnPetBarUpdated(const FWowPetActionBarState& PetAct
 	FireUIEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN"));
 	FireUIEvent(TEXT("ACTIONBAR_UPDATE_STATE"));
 	FireUIEvent(TEXT("SPELL_UPDATE_USABLE"));
-
-	if (PetActionBar.HasActionBar())
-	{
-		FireUIEvent(TEXT("PET_BAR_SHOWGRID"));
-	}
-	else
-	{
-		FireUIEvent(TEXT("PET_BAR_HIDEGRID"));
-	}
 }
 
 FLinearColor AWowGameplayController::GetSpellSchoolColor(uint32 SchoolMask) const

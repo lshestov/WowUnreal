@@ -2216,6 +2216,11 @@ bool FLuaTogglePetAutocastQueuesAutocastPacket::RunTest(const FString& Parameter
     Connection->PacketHandler.PetActionBar.PetGuid = PetGuid;
     Connection->PacketHandler.PetActionBar.ActionSlots[0].SetPackedData(
         SpellId | (static_cast<uint32>(WowPetActionType::DISABLED) << 24));
+    Connection->PacketHandler.EntityManager.PromoteToTyped(PetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Connection->PacketHandler.OnSendPacket.BindLambda([WorldSocket](uint32 Opcode, const TArray<uint8>& Payload)
+    {
+        WorldSocket->SendPacket(Opcode, Payload);
+    });
 
     FWowLuaVM LuaVM;
     TestTrue(TEXT("Lua VM initializes"), LuaVM.Initialize());
@@ -2237,25 +2242,22 @@ bool FLuaTogglePetAutocastQueuesAutocastPacket::RunTest(const FString& Parameter
     TestTrue(TEXT("TogglePetAutocast queues a client packet"), bDequeued);
     if (bDequeued)
     {
-        TestEqual(TEXT("TogglePetAutocast queues CMSG_PET_SPELL_AUTOCAST"), Opcode, static_cast<uint32>(WowOpcode::CMSG_PET_SPELL_AUTOCAST));
-        TestEqual(TEXT("CMSG_PET_SPELL_AUTOCAST payload has pet guid, spell id, and enabled flag"), Payload.Num(), 13);
-        if (Payload.Num() == 13)
+        TestEqual(TEXT("TogglePetAutocast queues CMSG_PET_SET_ACTION"), Opcode, static_cast<uint32>(WowOpcode::CMSG_PET_SET_ACTION));
+        TestEqual(TEXT("CMSG_PET_SET_ACTION payload has pet GUID, slot, and packed action"), Payload.Num(), 16);
+        if (Payload.Num() == 16)
         {
-            uint64 SentPetGuid = 0;
-            uint32 SentSpellId = 0;
-            uint8 bEnabled = 0;
-            FMemory::Memcpy(&SentPetGuid, Payload.GetData(), sizeof(SentPetGuid));
-            FMemory::Memcpy(&SentSpellId, Payload.GetData() + 8, sizeof(SentSpellId));
-            FMemory::Memcpy(&bEnabled, Payload.GetData() + 12, sizeof(bEnabled));
-            TestEqual(TEXT("TogglePetAutocast preserves the pet guid"), SentPetGuid, PetGuid);
-            TestEqual(TEXT("TogglePetAutocast preserves the spell id"), SentSpellId, SpellId);
-            TestEqual(TEXT("TogglePetAutocast enables autocast when it was disabled"), bEnabled, static_cast<uint8>(1));
+            FPacketReader Reader(Payload);
+            TestEqual(TEXT("TogglePetAutocast preserves the full pet GUID"), Reader.ReadU64(), PetGuid);
+            TestEqual(TEXT("The first pet action has wire slot zero"), Reader.ReadU32(), uint32(0));
+            TestEqual(TEXT("The packed action keeps the spell ID and enables autocast"), Reader.ReadU32(),
+                SpellId | (uint32(WowPetActionType::ENABLED) << 24));
         }
     }
 
     const FWowPetActionSlot* UpdatedSlot = Connection->PacketHandler.PetActionBar.GetSlot(0);
     TestTrue(TEXT("TogglePetAutocast updates local pet action state"), UpdatedSlot && UpdatedSlot->IsAutocastEnabled());
 
+    Connection->PacketHandler.OnSendPacket.Unbind();
     WowTestUtils::ClearLuaContext(LuaVM);
     LuaVM.Shutdown();
     return true;

@@ -1,0 +1,39 @@
+{
+  "description": "Cast two Earth totems through the action bar, inspect the stock timer tooltip, and dismiss the replacement with the stock totem button's right-click action.",
+  "qaClass": 7,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpells": [8071, 2484],
+  "qaSpawnEntry": 240,
+  "qaSpawnOffset": 8,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"serverCreatesBothTotems","direction":"rx","opcode":"0413","minBytes":17,"maxBytes":17,"minCount":2,"maxCount":2},
+    {"name":"clientDismissesActiveSlotOnly","direction":"tx","opcode":"0414","minBytes":1,"maxBytes":1,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":60},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='SHAMAN' and UnitRace('player')=='Draenei'); assert(IsSpellKnown(8071) and IsSpellKnown(2484)); assert(GetItemCount(5175)==0 and not GetTotemInfo(2) and GetTotemTimeLeft(2)==0); DestroyTotem(2); SendChatMessage('.additem 5175','SAY'); QATotems={}; local observer=CreateFrame('Frame'); observer:RegisterEvent('PLAYER_TOTEM_UPDATE'); observer:SetScript('OnEvent', function(_,_,slot) assert(type(slot)=='number' and slot==2); local _,name,start,duration,icon=GetTotemInfo(slot); table.insert(QATotems,{name,start,duration,icon}) end); for slot,id in ipairs({8071,2484}) do PickupSpell(id); PlaceAction(slot); ClearCursor(); assert(select(2,GetActionInfo(slot))==id) end"},
+    {"op":"lua_wait","condition":"GetItemCount(5175)==1 and GetTotemInfo(2)","timeout":15},
+    {"op":"lua","code":"local found,name,start,duration,icon=GetTotemInfo(2); assert(found and name=='' and start==0 and duration==0 and icon==''); assert(not GetTotemInfo(1) and not GetTotemInfo(3) and not GetTotemInfo(4))"},
+    {"op":"click_frame","name":"ActionButton1"},
+    {"op":"lua_wait","condition":"#QATotems>=1 and GetTotemTimeLeft(2)>30 and select(2,GetTotemInfo(2)):find('Stoneskin Totem',1,true)~=nil","timeout":12},
+    {"op":"lua","code":"local found,name,start,duration,icon=GetTotemInfo(2); assert(found and start>0 and start<=GetTime() and duration>30 and #icon>0); QAFirstStart=start; assert(GetTotemTimeLeft(2)<=duration)"},
+    {"op":"capture","name":"01-stoneskin-totem"},
+    {"op":"lua_wait","condition":"select(2,GetSpellCooldown(2484))==0","timeout":10},
+    {"op":"click_frame","name":"ActionButton2"},
+    {"op":"lua_wait","condition":"#QATotems>=2 and GetTotemTimeLeft(2)>25 and select(2,GetTotemInfo(2)):find('Earthbind Totem',1,true)~=nil and select(3,GetTotemInfo(2))>QAFirstStart","timeout":12},
+    {"op":"wait","seconds":1.0},
+    {"op":"lua","code":"local found,name,start,duration,icon=GetTotemInfo(2); assert(found and name:find('Earthbind Totem',1,true) and start>QAFirstStart and duration==45 and #icon>0 and GetTotemTimeLeft(2)<duration); assert(GetTotemTimeLeft(1)==0 and TotemFrame:IsVisible() and TotemFrameTotem1:IsVisible() and TotemFrameTotem1.slot==2)"},
+    {"op":"hover_frame","name":"TotemFrameTotem1"},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:IsOwned(TotemFrameTotem1) and GameTooltipTextLeft1:GetText():find('Earthbind Totem',1,true) and GameTooltipTextLeft2:GetText():find('remaining',1,true)","timeout":6},
+    {"op":"capture","name":"02-earthbind-replaces-stoneskin"},
+    {"op":"lua","code":"QABeforeDismiss=#QATotems"},
+    {"op":"click_frame","name":"TotemFrameTotem1","button":"RightButton"},
+    {"op":"lua_wait","condition":"#QATotems==QABeforeDismiss+1 and GetTotemInfo(2) and select(2,GetTotemInfo(2))=='' and GetTotemTimeLeft(2)==0 and not TotemFrame:IsVisible()","timeout":8},
+    {"op":"lua","code":"DestroyTotem(2); assert(#QATotems==QABeforeDismiss+1)"},
+    {"op":"capture","name":"03-after-dismissing-earthbind"}
+  ]
+}

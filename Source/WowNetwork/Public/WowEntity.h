@@ -436,6 +436,8 @@ struct FWowLootNotification
 
 struct FWowItemTemplate
 {
+    static constexpr uint32 HasLootFlag = 0x00000004u;
+
     struct FSpell
     {
         uint32 Id = 0, Trigger = 0;
@@ -446,6 +448,7 @@ struct FWowItemTemplate
     struct FSocket { uint32 Color = 0, Content = 0; };
     uint32 Id=0, Class=0, Subclass=0, DisplayId=0, Quality=0, InventoryType=0, RequiredLevel=0;
     uint32 Flags=0, SellPrice=0, ItemLevel=0, MaxStack=1, ContainerSlots=0, Armor=0, Delay=0, MaxDurability=0, BagFamily=0;
+    uint32 TotemCategory = 0;
     uint32 Flags2=0,BuyPrice=0,AllowableClass=MAX_uint32,AllowableRace=MAX_uint32;
     uint32 RequiredSkill=0,RequiredSkillRank=0,RequiredSpell=0,RequiredReputationFaction=0,RequiredReputationRank=0,Bonding=0;
     float DamageMin=0, DamageMax=0;
@@ -476,6 +479,7 @@ namespace WowNpcFlags
     inline constexpr uint32 TRAINER_PROF    = 0x00000040;
     inline constexpr uint32 INNKEEPER       = 0x00010000;
     inline constexpr uint32 BANKER          = 0x00020000;
+    inline constexpr uint32 SPIRIT_HEALER   = 0x00004000;
     inline constexpr uint32 PETITIONER      = 0x00040000;
     inline constexpr uint32 AUCTIONEER      = 0x00200000;
     inline constexpr uint32 STABLEMASTER    = 0x00400000;
@@ -808,6 +812,7 @@ struct FWowPetActionBarState
     uint16 Flags = 0;
     TArray<FWowPetActionSlot> ActionSlots;
     TArray<uint32> KnownSpells;
+    TMap<uint32, FWowPetActionSlot> KnownSpellActions;
     TMap<uint32, double> SpellCooldownExpirySeconds;
     TSet<uint32> HeldSpellCooldowns;
 
@@ -828,6 +833,7 @@ struct FWowPetActionBarState
         Flags = 0;
         ActionSlots.Init(FWowPetActionSlot{}, WOW_PET_ACTION_SLOT_COUNT);
         KnownSpells.Empty();
+        KnownSpellActions.Empty();
         SpellCooldownExpirySeconds.Empty();
         HeldSpellCooldowns.Empty();
     }
@@ -1042,6 +1048,7 @@ struct WOWNETWORK_API FWowItemEntity : public FWowEntity
     int32 GetStackCount() const { return static_cast<int32>(GetField(ItemField::STACK_COUNT)); }
     int32 GetDuration() const { return static_cast<int32>(GetField(ItemField::DURATION)); }
     uint32 GetItemFlags() const { return GetField(ItemField::FLAGS); }
+    bool IsWrapped() const { return (GetItemFlags() & 0x00000008u) != 0; }
     int32 GetDurability() const { return static_cast<int32>(GetField(ItemField::DURABILITY)); }
     int32 GetMaxDurability() const { return static_cast<int32>(GetField(ItemField::MAX_DURABILITY)); }
 
@@ -1269,6 +1276,7 @@ struct FWowQuestLogEntry
     uint32 QuestId = 0;
     uint32 State = 0; // 0=not complete, 1=complete, 2=failed
     TArray<FWowQuestObjective> Objectives;
+    bool bTimerExpired = false;
 };
 
 struct FWowQuestTemplate

@@ -1,0 +1,24 @@
+{
+  "description": "Roll through the original slash handler and switch the group loot preference in both directions.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"rollRequests","direction":"tx","opcode":"01FB","minBytes":8,"maxBytes":8,"minCount":2,"maxCount":2},
+    {"name":"serverRolls","direction":"rx","opcode":"01FB","minBytes":20,"maxBytes":20,"minCount":2,"maxCount":2},
+    {"name":"lootOptionEnabledAndDisabled","phase":"loot-option","direction":"tx","opcode":"0409","minBytes":4,"maxBytes":4,"minCount":2,"maxCount":2}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"QARollMessages={}; local f=CreateFrame('Frame'); f:RegisterEvent('CHAT_MSG_SYSTEM'); f:SetScript('OnEvent',function(_,_,text) QARollMessages[text]=true end); assert(type(RandomRoll)=='function' and type(SetOptOutOfLoot)=='function'); SlashCmdList.RANDOM('9-3'); SlashCmdList.RANDOM('37-37')"},
+    {"op":"lua_wait","condition":"QARollMessages[format(RANDOM_ROLL_RESULT,UnitName('player'),37,37,37)]","timeout":12},
+    {"op":"lua","code":"SlashCmdList.RANDOM('')"},
+    {"op":"lua_wait","condition":"(function() for value=1,100 do if QARollMessages[format(RANDOM_ROLL_RESULT,UnitName('player'),value,1,100)] then return true end end end)()","timeout":12},
+    {"op":"lua","code":"print('QA_MOVE loot-option'); assert(GetOptOutOfLoot()==nil); SetOptOutOfLoot(1); assert(GetOptOutOfLoot()==1); SetOptOutOfLoot(nil); assert(GetOptOutOfLoot()==nil)"},
+    {"op":"lua_wait","condition":"QARollMessages[OPT_OUT_LOOT_TOGGLE_ON] and QARollMessages[OPT_OUT_LOOT_TOGGLE_OFF]","timeout":6},
+    {"op":"capture","name":"01-server-rolls-and-loot-option"}
+  ]
+}

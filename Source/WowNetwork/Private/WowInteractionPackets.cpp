@@ -332,7 +332,7 @@ void FWowPacketHandler::HandleLootResponse(FPacketReader& R)
         State.Items.Add(Item);
     }
     State.Open=true; State.HasMoneySlot=State.Gold>0; State.Revision=Loot.Revision+1; State.OpenSerial=++LootOpenSerial;
-    PendingLootGuid=0;
+    if (PendingLootGuid == State.Guid) PendingLootGuid = 0;
     Loot=MoveTemp(State);
     UE_LOG(LogWowInteraction,Log,TEXT("LootOpened: guid=%llu gold=%u items=%d"),Loot.Guid,Loot.Gold,Loot.Items.Num());
     OnLootOpened.Broadcast(Loot.Guid,Loot.Type,Loot.Gold,Loot.Items);
@@ -364,7 +364,8 @@ void FWowPacketHandler::HandleLootReleaseResponse(FPacketReader& R)
     {
         const bool Completed=Loot.Open && !Loot.Gold &&
             !Loot.Items.ContainsByPredicate([](const FWowLootItem& Item){return !Item.bLooted;});
-        const uint32 Revision=Loot.Revision+1; Loot=FWowLootState(); Loot.Revision=Revision; PendingLootGuid=0;
+        const uint32 Revision=Loot.Revision+1; Loot=FWowLootState(); Loot.Revision=Revision;
+        if (PendingLootGuid == Guid) PendingLootGuid = 0;
         MasterLootGuid=0; MasterLootCandidates.Reset(); ++MasterLootRevision;
         // Preserve the acknowledged corpse identity after resetting the loot window.
         // A cancelled/denied/stale release must not deselect a different unit.
@@ -399,6 +400,7 @@ void FWowPacketHandler::RefreshQuestLog()
         FWowQuestLogEntry Quest;
         if (const auto* Old=QuestLog.FindByPredicate([Id](const auto& Q){return Q.QuestId==Id;})) Quest=*Old;
         Quest.QuestId=Id; Quest.State=Player->GetField(Field+1);
+        if (Quest.bTimerExpired) Quest.State |= 2;
         Updated.Add(Quest);
     }
     Changed=Updated.Num()!=QuestLog.Num();
@@ -490,7 +492,7 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     Item.MaxDurability = R.ReadU32();
     R.Skip(8);
     Item.BagFamily = R.ReadU32();
-    R.Skip(4); // Totem category.
+    Item.TotemCategory = R.ReadU32();
     for (auto& Socket : Item.Sockets)
     {
         Socket.Color = R.ReadU32();

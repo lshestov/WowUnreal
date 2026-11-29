@@ -201,6 +201,7 @@ public:
     void SendAutoEquipItem(uint8 SourceBag, uint8 SourceSlot);
     void SendSwapItem(uint8 SourceBag,uint8 SourceSlot,uint8 DestinationBag,uint8 DestinationSlot);
     void SendUseItem(uint8 Bag,uint8 Slot,uint64 ItemGuid,uint32 SpellId,uint64 ExplicitTargetGuid=0,int32 GlyphSocket=-1);
+    void SendOpenItem(uint8 Bag, uint8 Slot, uint64 ItemGuid);
     struct FPendingGlyph { uint64 ItemGuid=0; uint32 Spell=0,Property=0; uint8 Bag=255,Slot=0,Group=0; };
     FPendingGlyph PendingGlyph;
     FOnWowCursorChanged OnGlyphTargetingChanged;
@@ -266,8 +267,14 @@ public:
     /** Trigger the pet action currently assigned to a pet action bar slot */
     void SendPetActionBarSlot(int32 SlotIndex, int64 TargetGuid = 0);
 
-    /** Toggle pet spell autocast for the action currently assigned to a slot */
-    void SendPetSpellAutocast(int32 SlotIndex, bool bEnabled);
+    void PickupPetActionCursor(int32 SlotIndex);
+    void PickupPetSpellCursor(uint32 SpellId);
+    void PlacePetActionCursor(int32 SlotIndex);
+    TOptional<FWowPetActionSlot> GetCursorPetAction() const;
+    void RefreshPetActionCursor();
+    bool HasCursorPetActionPayload() const;
+    void SetPetActionAutocast(int32 SlotIndex);
+    void SetPetSpellAutocast(uint32 SpellId);
 
     /** Request the current raid target icon assignments */
     void SendRequestRaidTargetIcons();
@@ -369,6 +376,8 @@ private:
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
     friend class FIdleWowPartyInvitePacketTest;
+    friend class FWowPetActionBarEditingTest;
+    friend class FWowBagItemOpeningTest;
 #endif
     bool bCharacterCreatePending=false;
     uint32 CharacterCreateSendCount=0;
@@ -382,6 +391,7 @@ private:
         Action,
         Item,
         Merchant,
+        PetAction,
     };
 
     struct FCursorPayloadState
@@ -399,6 +409,7 @@ private:
         uint64 SourceItemGuid=0;
         uint64 SourceVendorGuid=0;
         uint32 SourceVendorSlot=0;
+        uint64 SourcePetGuid = 0;
     };
 
     friend class FWowServerMotdTest;
@@ -406,6 +417,9 @@ private:
     void SetState(EWowSessionState S);
     void BroadcastActionButtonsChanged();
     void EnsureActionButtonCapacity(int32 SlotIndex);
+    bool CanEditPetActionBar() const;
+    void HoldPetAction(const FWowPetActionSlot& Action);
+    void SetPetActionSlots(int32 SlotIndex, uint32 PackedAction, int32 SwapSlot = INDEX_NONE, uint32 SwapAction = 0);
 
     void OnAuthResultReceived(bool bSuccess);
     void OnRealmListReceived(const TArray<FWowRealmInfo>& Realms);

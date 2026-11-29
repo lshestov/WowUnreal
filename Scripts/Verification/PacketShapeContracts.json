@@ -1,6 +1,150 @@
 {
   "contracts": [
     {
+      "name": "CMSG_PET_SET_ACTION",
+      "direction": "tx",
+      "sizes": [
+        16,
+        24
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/PetHandler.cpp:696",
+      "layout": "One full u64 pet GUID and one or two pairs of u32 action-bar position and packed action. Exchanging protected commands uses a single two-pair request."
+    },
+    {
+      "name": "MSG_RANDOM_ROLL",
+      "direction": "tx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:85",
+      "layout": "Two u32 fields carry the requested minimum and maximum."
+    },
+    {
+      "name": "MSG_RANDOM_ROLL",
+      "direction": "rx",
+      "sizes": [
+        20
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/MiscPackets.cpp:91",
+      "layout": "Three u32 fields carry minimum, maximum and authoritative roll, followed by the full u64 roller GUID."
+    },
+    {
+      "name": "CMSG_OPT_OUT_OF_LOOT",
+      "direction": "tx",
+      "sizes": [
+        4
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/GroupHandler.cpp:1143",
+      "layout": "A u32 flag carries 1 to pass automatically or 0 to take part in group loot."
+    },
+    {
+      "name": "CMSG_TOGGLE_PVP",
+      "direction": "tx",
+      "sizes": [
+        0,
+        1
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/MiscHandler.cpp:500",
+      "layout": "The slash command has no body. The explicit portrait-menu setting carries one u8."
+    },
+    {
+      "name": "SMSG_TOTEM_CREATED",
+      "direction": "rx",
+      "sizes": [
+        17
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/TotemPackets.cpp:25",
+      "layout": "A zero-based u8 slot, full u64 totem GUID, u32 duration in milliseconds and u32 spell ID populate one slot."
+    },
+    {
+      "name": "CMSG_TOTEM_DESTROYED",
+      "direction": "tx",
+      "sizes": [
+        1
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/TotemPackets.cpp:20",
+      "layout": "A single u8 identifies the occupied zero-based slot selected for dismissal."
+    },
+    {
+      "name": "CMSG_QUERY_QUESTS_COMPLETED",
+      "direction": "tx",
+      "sizes": [
+        0
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:625",
+      "layout": "A zero-byte request asks the realm for the current character's rewarded-quest snapshot."
+    },
+    {
+      "name": "SMSG_QUERY_QUESTS_COMPLETED_RESPONSE",
+      "direction": "rx",
+      "min": 4,
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/QuestHandler.cpp:629",
+      "layout": "A u32 count precedes exactly that many u32 quest IDs. A complete empty snapshot clears prior results."
+    },
+    {
+      "name": "SMSG_QUESTGIVER_QUEST_INVALID",
+      "direction": "rx",
+      "sizes": [
+        4
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:54",
+      "layout": "A u32 quest failure reason selects the client error message."
+    },
+    {
+      "name": "SMSG_QUESTGIVER_QUEST_FAILED",
+      "direction": "rx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:39",
+      "layout": "The u32 quest ID precedes the u32 inventory failure reason."
+    },
+    {
+      "name": "SMSG_QUESTLOG_FULL",
+      "direction": "rx",
+      "sizes": [
+        0
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Player/PlayerQuest.cpp:1034",
+      "layout": "The empty packet signals that the player's quest log is full."
+    },
+    {
+      "name": "SMSG_QUESTUPDATE_FAILEDTIMER",
+      "direction": "rx",
+      "sizes": [
+        4
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Server/Packets/QuestPackets.cpp:47",
+      "layout": "A u32 quest ID marks the timed quest as failed and removes its timer."
+    },
+    {
+      "name": "CMSG_OPEN_ITEM",
+      "direction": "tx",
+      "sizes": [
+        2
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/SpellHandler.cpp:204",
+      "layout": "Two u8 fields specify the container and inventory slot of the item to open."
+    },
+    {
+      "name": "SMSG_SPIRIT_HEALER_CONFIRM",
+      "direction": "rx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/scripts/Spells/spell_generic.cpp:2794",
+      "layout": "A full u64 identifies the spirit healer offering resurrection to the ghost."
+    },
+    {
+      "name": "CMSG_SPIRIT_HEALER_ACTIVATE",
+      "direction": "tx",
+      "sizes": [
+        8
+      ],
+      "reference": "src/azerothcore-wotlk/src/server/game/Handlers/NPCHandler.cpp:238",
+      "layout": "The full u64 spirit healer GUID identifies the NPC whose resurrection the ghost accepted."
+    },
+    {
       "name": "CMSG_TEXT_EMOTE",
       "direction": "tx",
       "sizes": [

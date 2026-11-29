@@ -84,6 +84,15 @@ uint16 QuestField(FWowLuaContext* C,uint32 Id)
     if(P) for(int32 I=0; I<25; ++I) { const uint16 Field=PlayerField::BASE+0x000A+I*5; if(P->GetField(Field)==Id) return Field; }
     return 0;
 }
+TOptional<int64> QuestTimeLeft(FWowLuaContext* C, const FWowQuestLogEntry* Quest, int64 Now)
+{
+    if (!Quest || (Quest->State & 2)) return {};
+    const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    const uint16 Field = Player ? QuestField(C, Quest->QuestId) : 0;
+    const uint32 Expiry = Field ? Player->GetField(Field + 4) : 0;
+    if (!Expiry) return {};
+    return FMath::Max(int64(Expiry) - Now - 1, int64(0));
+}
 int32 CountItem(FWowLuaContext* C,uint32 Id)
 {
     int32 Count=0; if(!C || !C->EntityManager) return Count;
@@ -309,8 +318,30 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
         else Text+=FString::Printf(TEXT(": %u/%u"),Current,Required);
         lua_pushstring(S,TCHAR_TO_UTF8(*Text)); lua_pushstring(S,TCHAR_TO_UTF8(*Type)); lua_pushboolean(S,Current>=Required); return 3;
     });
-    RegisterPanel(L,"GetQuestLogTimeLeft",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=SelectedQuest(C,luaL_optinteger(S,1,0)); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const uint16 F=Q?QuestField(C,Q->QuestId):0; const uint32 Expiry=P && F?P->GetField(F+4):0; if(Expiry) lua_pushnumber(S,FMath::Max(double(Expiry-FDateTime::UtcNow().ToUnixTimestamp()),0.0)); else lua_pushnil(S); return 1; });
-    RegisterPanel(L,"GetQuestTimers",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; int32 Count=0; if(C && C->ConnectionManager && P) { const auto& Log=C->ConnectionManager->PacketHandler.QuestLog; for(int32 I=0; I<Log.Num(); ++I) { const uint16 F=QuestField(C,Log[I].QuestId); if(F && P->GetField(F+4)) { lua_pushinteger(S,I+1); ++Count; } } } return Count; });
+    RegisterPanel(L, "GetQuestLogTimeLeft", [](lua_State* S) -> int {
+        auto* Context = GetContext(S);
+        const auto* Quest = SelectedQuest(Context, luaL_optinteger(S, 1, 0));
+        const auto Remaining = QuestTimeLeft(Context, Quest, FDateTime::UtcNow().ToUnixTimestamp());
+        if (Remaining.IsSet()) lua_pushnumber(S, double(Remaining.GetValue()));
+        else lua_pushnil(S);
+        return 1;
+    });
+    RegisterPanel(L, "GetQuestTimers", [](lua_State* S) -> int {
+        auto* Context = GetContext(S);
+        if (!Context || !Context->ConnectionManager) return 0;
+        const auto& Log = Context->ConnectionManager->PacketHandler.QuestLog;
+        if (!lua_checkstack(S, Log.Num())) return 0;
+        const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+        int32 Count = 0;
+        for (const auto& Quest : Log)
+        {
+            const auto Remaining = QuestTimeLeft(Context, &Quest, Now);
+            if (!Remaining.IsSet()) continue;
+            lua_pushnumber(S, double(Remaining.GetValue()));
+            ++Count;
+        }
+        return Count;
+    });
     RegisterPanel(L,"GetNumSkillLines",[](lua_State* S)->int { lua_pushinteger(S,Skills(GetContext(S)).Num()); return 1; });
     RegisterPanel(L,"GetSkillLineInfo",[](lua_State* S)->int {
         const auto Rows=Skills(GetContext(S)); const int32 I=luaL_checkinteger(S,1)-1;

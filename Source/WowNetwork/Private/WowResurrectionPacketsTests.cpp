@@ -49,4 +49,34 @@ bool FWowResurrectionPackets::RunTest(const FString&)
     TestTrue(TEXT("Revival clears offer without another transaction"),Sends==3 && !Handler.ResurrectionOffer.Guid);
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowSpiritHealerPackets, "WowUnreal.Network.SpiritHealer",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowSpiritHealerPackets::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    auto& Player = Handler.EntityManager.PromoteToTyped(1, WowTypeMask::PLAYER);
+    Handler.EntityManager.LocalPlayerGuid = 1;
+    constexpr uint64 Guid = 0xF13000195B012345ull;
+    auto& Healer = Handler.EntityManager.PromoteToTyped(Guid, WowTypeMask::UNIT);
+    Healer.SetField(UnitField::NPC_FLAGS, WowNpcFlags::SPIRIT_HEALER | WowNpcFlags::GOSSIP);
+    const TArray<uint8> Offer{0x45,0x23,0x01,0x5B,0x19,0x00,0x30,0xF1};
+    Handler.HandlePacket(WowOpcode::SMSG_SPIRIT_HEALER_CONFIRM, Offer);
+    TestEqual(TEXT("Living players cannot start a spirit healer resurrection"), Handler.SpiritHealerGuid, uint64(0));
+    Player.SetField(PlayerField::FLAGS, 0x10);
+    for (int32 Size=0; Size<8; ++Size)
+        Handler.HandlePacket(WowOpcode::SMSG_SPIRIT_HEALER_CONFIRM, TArray<uint8>(Offer.GetData(), Size));
+    TestEqual(TEXT("All partial GUID lengths leave the pending offer empty"), Handler.SpiritHealerGuid, uint64(0));
+    Handler.HandlePacket(WowOpcode::SMSG_SPIRIT_HEALER_CONFIRM, Offer);
+    TestEqual(TEXT("Ghost remembers the full NPC GUID"), Handler.SpiritHealerGuid, Guid);
+    int32 Sent = 0;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode,const TArray<uint8>& Body) {
+        ++Sent;
+        TestTrue(TEXT("Accept uses the original full, unpacked GUID"), Opcode == 0x021C && Body == Offer);
+    });
+    Handler.AcceptSpiritHealer();
+    Handler.AcceptSpiritHealer();
+    TestEqual(TEXT("Double click sends one activation"), Sent, 1);
+    return true;
+}
 #endif

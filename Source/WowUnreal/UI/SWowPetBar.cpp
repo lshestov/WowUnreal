@@ -202,7 +202,7 @@ FReply SWowPetBar::OnPetActionSlotClicked(int32 SlotIndex, bool bRightClick)
 
     if (bRightClick && Slot->IsAutocastCapable())
     {
-        ConnectionManager->SendPetSpellAutocast(SlotIndex, !Slot->IsAutocastEnabled());
+        ConnectionManager->SetPetActionAutocast(SlotIndex);
     }
     else
     {

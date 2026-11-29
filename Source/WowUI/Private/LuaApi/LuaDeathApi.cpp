@@ -78,6 +78,43 @@ bool InWorld(const FWowLuaContext* Context)
         Context->ConnectionManager->GetState() == EWowSessionState::WorldInGame;
 }
 
+bool SpiritHealerInRange(const FWowLuaContext* Context)
+{
+    const auto* Local = Player(Context);
+    if (!IsGhost(Local) || !Context->ConnectionManager) return false;
+    const auto& Handler = Context->ConnectionManager->PacketHandler;
+    const auto* Healer = Handler.EntityManager.Find(Handler.SpiritHealerGuid);
+    if (!Healer || !Healer->IsUnit() || !(Healer->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::SPIRIT_HEALER)) return false;
+    FVector Position = Local->Movement.Position;
+    if (Context->ResolveActor)
+        if (const AActor* Actor = Context->ResolveActor(Local->Guid))
+            Position = FWowCoordinate::UEToWow(Actor->GetActorLocation());
+    const double Range = 4.0 + Healer->GetFieldFloat(UnitField::COMBATREACH);
+    return FVector::DistSquared(Position, Healer->Movement.Position) <= FMath::Square(Range);
+}
+
+int ResurrectionSicknessDuration(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Local = Player(Context);
+    if (!Local) { lua_pushnil(L); return 1; }
+    const auto& Data = FDbcStore::Get();
+    const auto* Race = Data.ChrRaces().GetById(Local->GetFieldByte(UnitField::BYTES_0,0));
+    const auto* Spell = Data.Spells().GetById(Race ? Race->ResSicknessSpellID : 15007);
+    double Milliseconds = Spell ? Data.Spells().DurationAtLevelMs(Spell->DurationIndex, Local->GetLevel()) : 0;
+    if (Spell && Context->ConnectionManager)
+        Milliseconds = Context->ConnectionManager->PacketHandler.ApplySpellModifier(*Spell,
+            FWowPacketHandler::ESpellModifierOp::Duration, Milliseconds);
+    if (Milliseconds < 1000) { lua_pushnil(L); return 1; }
+    lua_getglobal(L, "SecondsToTime");
+    lua_pushnumber(L, Milliseconds / 1000);
+    lua_pushboolean(L, 0);
+    lua_pushboolean(L, 1);
+    lua_pushinteger(L, 1);
+    if (lua_pcall(L, 4, 1, 0) != 0) { lua_pop(L,1); lua_pushnil(L); }
+    return 1;
+}
+
 double CorpseDelay(const FWowLuaContext* Context)
 {
     return Context && Context->ConnectionManager
@@ -95,6 +132,7 @@ void Register(lua_State* L, const char* Name, lua_CFunction Function)
 struct FWowDeathUiView
 {
     uint64 Guid = 0;
+    uint32 SpiritHealerRevision = 0;
     EDeathState State = EDeathState::Alive;
     double ReleaseDeadline = 0;
     uint64 NearbyCorpse = 0;
@@ -102,6 +140,18 @@ struct FWowDeathUiView
 
 void WowLuaApi::RegisterDeathApi(lua_State* L)
 {
+    Register(L, "GetResSicknessDuration", ResurrectionSicknessDuration);
+    Register(L, "CheckSpiritHealerDist", [](lua_State* S) {
+        if (SpiritHealerInRange(GetContext(S))) lua_pushinteger(S,1);
+        else lua_pushnil(S);
+        return 1;
+    });
+    Register(L, "AcceptXPLoss", [](lua_State* S) {
+        auto* Context = GetContext(S);
+        if (InWorld(Context) && SpiritHealerInRange(Context))
+            Context->ConnectionManager->PacketHandler.AcceptSpiritHealer();
+        return 0;
+    });
     Register(L,"ResurrectHasSickness",[](lua_State* S)->int {
         const auto* C=GetContext(S);
         if (C && C->ConnectionManager && C->ConnectionManager->PacketHandler.ResurrectionOffer.Sickness) lua_pushinteger(S,1);
@@ -225,6 +275,17 @@ void WowLuaApi::UpdateDeathState(lua_State* L)
         Context->DeathUi->Guid = P->Guid;
     }
     auto& View = *Context->DeathUi;
+    if (Context->ConnectionManager)
+    {
+        auto& Handler = Context->ConnectionManager->PacketHandler;
+        if (Handler.SpiritHealerGuid && !SpiritHealerInRange(Context)) Handler.SpiritHealerGuid = 0;
+        if (View.SpiritHealerRevision != Handler.SpiritHealerRevision)
+        {
+            View.SpiritHealerRevision = Handler.SpiritHealerRevision;
+            if (Handler.SpiritHealerGuid)
+                Context->EventSystem->FireEventNumbers(TEXT("CONFIRM_XP_LOSS"), {double(P->GetNextLevelXp() / 20)});
+        }
+    }
     const EDeathState NewState = IsGhost(P) ? EDeathState::Ghost
         : IsDead(P) ? EDeathState::Dead : EDeathState::Alive;
     const EDeathState PreviousState = View.State;

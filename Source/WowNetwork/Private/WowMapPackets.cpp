@@ -9,6 +9,7 @@ void FWowPacketHandler::ResetMapState()
     LastResettableInstanceAt = 0.0;
     InstanceDifficulty = DynamicDifficulty = 0;
     ResurrectionOffer = {};
+    SpiritHealerGuid = 0;
     ServerAreaMapId=MAX_uint32; ServerZoneId=ServerAreaId=0;
     QuestPois.Reset(); QuestPoiRequests.Reset(); GossipPoi=FGossipPoi(); WorldStates.Reset();
     CorpseMarker=FDeathMarker(); ReleaseMarker=FDeathMarker(); CorpseKnown=CorpseRequested=false; CorpseDeadline=0;

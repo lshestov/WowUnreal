@@ -1,0 +1,82 @@
+#include "WowPacketHandler.h"
+#include "WowOpcodes.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowQuestProgressPackets, "WowUnreal.Network.QuestProgressPackets",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowQuestProgressPackets::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    int32 Requests = 0;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>& Body)
+    {
+        ++Requests;
+        TestEqual(TEXT("Query uses opcode 0x0500"), Opcode, 0x0500u);
+        TestTrue(TEXT("Query has no fields"), Body.IsEmpty());
+    });
+    Handler.QueryCompletedQuests();
+    TestEqual(TEXT("One query sent"), Requests, 1);
+
+    int32 Updates = 0;
+    Handler.OnQuestQueryComplete.AddLambda([&] { ++Updates; });
+    Handler.HandlePacket(0x0501, {2,0,0,0, 62,0,0,0, 0xfc,0x30,0,0});
+    TestEqual(TEXT("Two 32-bit completed IDs"), Handler.CompletedQuests.Num(), 2);
+    TestTrue(TEXT("Both quest IDs are retained"), Handler.CompletedQuests.Contains(62) && Handler.CompletedQuests.Contains(12540));
+    Handler.HandlePacket(0x0501, {2,0,0,0, 62,0,0,0});
+    Handler.HandlePacket(0x0501, {0xff,0xff,0xff,0xff});
+    Handler.HandlePacket(0x0501, {0,0,0,0, 1});
+    Handler.HandlePacket(0x0501, {1,0,0,0, 0,0,0,0});
+    TestEqual(TEXT("Malformed responses preserve the complete snapshot"), Handler.CompletedQuests.Num(), 2);
+    TestEqual(TEXT("Malformed responses do not fire a completion event"), Updates, 1);
+    Handler.HandlePacket(0x0501, {0,0,0,0});
+    TestEqual(TEXT("An empty reply replaces stale results"), Handler.CompletedQuests.Num(), 0);
+    TestEqual(TEXT("An empty reply still fires a completion event"), Updates, 2);
+
+    int32 FullLog = 0;
+    int32 Invalid = 0;
+    int32 Failed = 0;
+    Handler.OnQuestLogFull.AddLambda([&] { ++FullLog; });
+    Handler.OnQuestInvalid.AddLambda([&](uint32 Reason)
+    {
+        ++Invalid;
+        TestEqual(TEXT("Reason is a complete uint32"), Reason, 29u);
+    });
+    Handler.OnQuestFailed.AddLambda([&](uint32 Quest, uint32 Reason)
+    {
+        ++Failed;
+        TestEqual(TEXT("Failed quest ID"), Quest, 62u);
+        TestEqual(TEXT("Failure reason follows quest ID"), Reason, 50u);
+    });
+    Handler.HandlePacket(0x0195, {0});
+    Handler.HandlePacket(0x0195, {});
+    Handler.HandlePacket(0x018f, {29,0,0});
+    Handler.HandlePacket(0x018f, {29,0,0,0});
+    Handler.HandlePacket(0x0192, {62,0,0,0, 50,0,0});
+    Handler.HandlePacket(0x0192, {62,0,0,0, 50,0,0,0});
+    TestEqual(TEXT("One empty full log notice"), FullLog, 1);
+    TestEqual(TEXT("One full invalid notice"), Invalid, 1);
+    TestEqual(TEXT("One full failure notice"), Failed, 1);
+
+    Handler.QuestLog.AddDefaulted_GetRef().QuestId = 62;
+    Handler.QuestLog.AddDefaulted_GetRef().QuestId = 100;
+    int32 Timers = 0;
+    int32 LogChanges = 0;
+    Handler.OnQuestTimerFailed.AddLambda([&](uint32 Quest)
+    {
+        ++Timers;
+        TestEqual(TEXT("Only the matching quest's timer expired"), Quest, 62u);
+    });
+    Handler.OnQuestLogChanged.AddLambda([&] { ++LogChanges; });
+    Handler.HandlePacket(0x0197, {100,0,0});
+    Handler.HandlePacket(0x0197, {62,0,0,0});
+    Handler.HandlePacket(0x0197, {62,0,0,0});
+    Handler.HandlePacket(0x0198, {62,0,0,0});
+    TestTrue(TEXT("The selected quest stays failed"), Handler.QuestLog[0].bTimerExpired && Handler.QuestLog[0].State == 2u);
+    TestEqual(TEXT("A different quest remains active"), Handler.QuestLog[1].State, 0u);
+    TestEqual(TEXT("The repeated expiry is ignored"), Timers, 1);
+    TestEqual(TEXT("Only the expiry changes the journal"), LogChanges, 1);
+    return true;
+}
+#endif

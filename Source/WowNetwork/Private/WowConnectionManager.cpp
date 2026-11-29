@@ -154,6 +154,8 @@ void UWowConnectionManager::SelectRealm(int32 I)
             PacketHandler.ResetLootState();
             PacketHandler.ResetContacts();
             PacketHandler.ResetEquipmentSets();
+            PacketHandler.CompletedQuests.Reset();
+            PacketHandler.ResetTotems();
             RepairCursor=false; PacketHandler.GuildCanRepair=false; PacketHandler.GuildRepairRequested=false; PacketHandler.GuildRepairId=0; PacketHandler.GuildWithdrawMoney=0; PacketHandler.ResetGuildState(); PacketHandler.ResetInspectState(); PacketHandler.ArenaIdentities.Reset(); PacketHandler.ResetPvpState(); PacketHandler.ResetLfgState(); PacketHandler.ResetAchievementState(); PacketHandler.ItemRefunds.Empty(); PacketHandler.RequestedItemRefunds.Empty(); PacketHandler.TotalPlayedTime=0; PacketHandler.PlayedTimeReceived=0; PacketHandler.PlayedTimeRequested=false;
             PacketHandler.WeaponProficiency=PacketHandler.ArmorProficiency=0; PacketHandler.HasWeaponProficiency=PacketHandler.HasArmorProficiency=false;
             RequestCharacterList(); return;
@@ -251,6 +253,9 @@ void UWowConnectionManager::EnterWorld(int64 G)
 
     PacketHandler.EntityManager.LocalPlayerGuid = static_cast<uint64>(G);
     PacketHandler.ResetLocalStandState();
+    PacketHandler.CompletedQuests.Reset();
+    PacketHandler.QuestLog.Reset();
+    PacketHandler.ResetTotems();
     PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetRealmClock();
     PacketHandler.ResetServerMotd();
@@ -597,6 +602,11 @@ void UWowConnectionManager::ClearCursorPayload()
 
 bool UWowConnectionManager::DropActionCursor()
 {
+    if (HasCursorPetActionPayload())
+    {
+        ClearCursorPayload();
+        return true;
+    }
     if(CursorPayload.Type!=ECursorPayloadType::Action) return false;
     const int32 Slot=CursorPayload.SourceActionSlot;
     if(PacketHandler.ActionButtons.IsValidIndex(Slot)) { SendClearActionButton(Slot); PacketHandler.ActionButtons[Slot]=0; }
@@ -605,6 +615,7 @@ bool UWowConnectionManager::DropActionCursor()
 
 bool UWowConnectionManager::HasCursorPayload() const
 {
+    if (CursorPayload.Type == ECursorPayloadType::PetAction) return HasCursorPetActionPayload();
     return CursorPayload.Type==ECursorPayloadType::Item?HasCursorItemPayload():CursorPayload.Type==ECursorPayloadType::Merchant?HasCursorMerchantPayload():CursorPayload.Type!=ECursorPayloadType::None;
 }
 
@@ -670,6 +681,7 @@ bool UWowConnectionManager::PlaceCursorIntoActionSlot(int32 SlotIndex)
 {
     // Vendor selections are not owned inventory and cannot replace an action.
     if(CursorPayload.Type==ECursorPayloadType::Merchant || CursorPayload.Type==ECursorPayloadType::Money) return false;
+    if (CursorPayload.Type == ECursorPayloadType::PetAction) return false;
     if(CursorPayload.Type==ECursorPayloadType::Item && !HasCursorItemPayload()) { RefreshItemCursor(); return false; }
     if (SlotIndex < 0 || SlotIndex >= 144 || CursorPayload.Type == ECursorPayloadType::None)
     {
@@ -1370,37 +1382,6 @@ void UWowConnectionManager::SendPetActionBarSlot(int32 SlotIndex, int64 InTarget
 
     UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_PET_ACTION slot=%d pet=%llu packed=0x%08X target=%llu"),
         SlotIndex, PetGuid, PackedData, Target);
-}
-
-void UWowConnectionManager::SendPetSpellAutocast(int32 SlotIndex, bool bEnabled)
-{
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
-
-    const FWowPetActionSlot* Slot = PacketHandler.PetActionBar.GetSlot(SlotIndex);
-    if (!Slot || !Slot->IsAutocastCapable() || PacketHandler.PetActionBar.PetGuid == 0 || Slot->ActionId == 0)
-    {
-        return;
-    }
-
-    TArray<uint8> Data;
-    Data.Reserve(sizeof(uint64) + sizeof(uint32) + sizeof(uint8));
-
-    const uint64 PetGuid = PacketHandler.PetActionBar.PetGuid;
-    Data.Append(reinterpret_cast<const uint8*>(&PetGuid), sizeof(PetGuid));
-    Data.Append(reinterpret_cast<const uint8*>(&Slot->ActionId), sizeof(Slot->ActionId));
-    Data.Add(bEnabled ? 1u : 0u);
-
-    WorldSocket->SendPacket(WowOpcode::CMSG_PET_SPELL_AUTOCAST, Data);
-
-    if (FWowPetActionSlot* MutableSlot = PacketHandler.PetActionBar.GetMutableSlot(SlotIndex))
-    {
-        MutableSlot->ActionType = bEnabled ? WowPetActionType::ENABLED : WowPetActionType::DISABLED;
-        MutableSlot->PackedData = (MutableSlot->PackedData & 0x00FFFFFF) | (static_cast<uint32>(MutableSlot->ActionType) << 24);
-        PacketHandler.OnPetBarUpdated.Broadcast(PacketHandler.PetActionBar);
-    }
-
-    UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_PET_SPELL_AUTOCAST slot=%d spell=%u enabled=%d"),
-        SlotIndex, Slot->ActionId, bEnabled ? 1 : 0);
 }
 
 void UWowConnectionManager::SendRequestRaidTargetIcons()

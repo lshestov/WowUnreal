@@ -1,4 +1,5 @@
 #include "WowConnectionManager.h"
+#include "Net/WowWorldSocket.h"
 
 uint32 UWowConnectionManager::GetCursorItemCount() const
 {
@@ -32,4 +33,29 @@ void UWowConnectionManager::RefreshItemCursor()
 {
     if(CursorPayload.Type==ECursorPayloadType::Item && !GetCursorItem()) ClearCursorPayload();
     if(CursorPayload.Type==ECursorPayloadType::Merchant && !HasCursorMerchantPayload()) ClearCursorPayload();
+}
+
+void UWowConnectionManager::SendOpenItem(uint8 Bag, uint8 Slot, uint64 ItemGuid)
+{
+    const auto* Item = ResolveCursorSource(Bag, Slot);
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !Item || Item->Guid != ItemGuid ||
+        Item->IsContainer() || Item->GetStackCount() <= 0 || IsItemInOutgoingMail(ItemGuid) || IsItemInTrade(ItemGuid) ||
+        PacketHandler.GetActiveMover() != PacketHandler.EntityManager.LocalPlayerGuid) return;
+
+    const bool bGift = Item->IsWrapped();
+    const auto* Template = PacketHandler.ItemTemplates.Find(Item->Entry);
+    if (!bGift)
+    {
+        if (!Template || !(Template->Flags & FWowItemTemplate::HasLootFlag) || PacketHandler.PendingLootGuid == ItemGuid) return;
+        const uint64 Previous = PacketHandler.PendingLootGuid ? PacketHandler.PendingLootGuid :
+            PacketHandler.Loot.Open ? PacketHandler.Loot.Guid : 0;
+        if (Previous) SendLootRelease(Previous);
+        PacketHandler.PendingLootGuid = ItemGuid;
+        PacketHandler.MasterLootGuid = 0;
+        PacketHandler.MasterLootCandidates.Reset();
+        ++PacketHandler.MasterLootRevision;
+    }
+
+    if (HasCursorPayload()) ClearCursorPayload();
+    WorldSocket->SendPacket(WowOpcode::CMSG_OPEN_ITEM, {Bag, Slot});
 }

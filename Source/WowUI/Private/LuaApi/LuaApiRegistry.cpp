@@ -39,6 +39,7 @@ void WowLuaApi::RegisterAll(lua_State* L)
     RegisterChannelApi(L);
     RegisterCursorApi(L);
     RegisterSpellApi(L);
+    RegisterTotemApi(L);
     RegisterClassApi(L);
     RegisterGlyphApi(L);
     RegisterUnitApi(L);
