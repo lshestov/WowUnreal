@@ -875,7 +875,7 @@ void AWowGameplayController::BindEntityEvents()
         if (!ConnectionManager) return;
         const auto& Packets = ConnectionManager->PacketHandler;
         const auto* Template = Packets.GameObjectTemplates.Find(Entry);
-        if (!Template || !Template->PageText()) return;
+        if (!Template || (!Template->PageText() && Template->Type != WowGameObjectType::TRANSPORT && Template->Type != WowGameObjectType::MO_TRANSPORT)) return;
         for (const auto& Pair : Packets.EntityManager.GetAll())
             if (Pair.Value->IsGameObject() && Pair.Value->Entry == Entry)
                 SyncGameObjectVisual(static_cast<const FWowGameObjectEntity&>(*Pair.Value));
@@ -1044,16 +1044,19 @@ void AWowGameplayController::ApplyDeferredSpawn()
 
 void AWowGameplayController::ApplyDeferredSpawn_Internal(const FVector& SpawnPos, float Orientation)
 {
+	FVector CurrentSpawn = SpawnPos;
+	ResolveLocalTransportSpawn(CurrentSpawn, Orientation);
 	APawn* P = GetPawn();
 	if (P)
 	{
 		if (AWowPlayerCharacter* PlayerCharacter = Cast<AWowPlayerCharacter>(P))
 		{
-			PlayerCharacter->ApplyLoginSpawn(SpawnPos, Orientation);
+			PlayerCharacter->SetBase(nullptr);
+			PlayerCharacter->ApplyLoginSpawn(CurrentSpawn, Orientation);
 		}
 		else
 		{
-			P->SetActorLocation(SpawnPos);
+			P->SetActorLocation(CurrentSpawn);
 			float Pitch = 0.0f;
 			P->SetActorRotation(FRotator(Pitch, FMath::RadiansToDegrees(Orientation), 0.0f));
 			if (APlayerController* PC = Cast<APlayerController>(P->GetController()))
@@ -1063,11 +1066,11 @@ void AWowGameplayController::ApplyDeferredSpawn_Internal(const FVector& SpawnPos
 		}
 
 		UE_LOG(LogWowGameplay, Log, TEXT("Teleported to spawn: ue=(%.0f,%.0f,%.0f)"),
-			SpawnPos.X, SpawnPos.Y, SpawnPos.Z);
+			CurrentSpawn.X, CurrentSpawn.Y, CurrentSpawn.Z);
 	}
 
 	bHasServerPosition = true;
-	LastServerPosition = SpawnPos;
+	LastServerPosition = CurrentSpawn;
 
 	// Lua FrameXML is the primary UI — no Slate fallbacks.
 }
@@ -1431,6 +1434,9 @@ void AWowGameplayController::Tick(float DeltaTime)
 	if (bCheckAreaTriggers)
 		AreaTriggerTimer = 0.0f;
 	SendMovementUpdate(bSendRegularMovement, bCheckAreaTriggers);
+	// Send the pawn pose against the same base transform used by its last movement tick.
+	// Advance the surface before CharacterMovement carries the pawn for this frame.
+	TickTransportVisuals();
 
 	// Keep-alive
 	KeepAliveTimer += DeltaTime;
@@ -1509,6 +1515,9 @@ void AWowGameplayController::PrepareCharacterSelect()
     for(auto& Pair:SpawnedEntityActors) if(IsValid(Pair.Value)) Pair.Value->Destroy();
     RemoveUnitNameLayer();
     SpawnedEntityActors.Reset(); UnitOverheads.Reset(); NextOverheadUpdate = 0; DeadEntityGuids.Reset();
+    TransportSurfaceGuids.Reset();
+    TransportPlayback.Reset();
+    bAwaitingTransportWorldSpawn = false;
     RenderedCreatureDisplays.Reset();
     NpcGroundOffsets.Reset(); NpcReferenceFeet.Reset(); LocalPlayerAppearance.Reset();
     bHasServerPosition=false;
@@ -1545,6 +1554,34 @@ void AWowGameplayController::SetSitOrDescendInput(bool bPressed)
 	Packets.RequestLocalStandState(WowStandState::SIT);
 }
 
+void AWowGameplayController::RegisterTransportSurface(uint64 Guid, AActor& Actor)
+{
+    TransportSurfaceGuids.Add(TWeakObjectPtr<AActor>(&Actor), Guid);
+}
+
+uint64 AWowGameplayController::GetTransportSurfaceGuid(AActor* Actor) const
+{
+    return IsValid(Actor) ? TransportSurfaceGuids.FindRef(TWeakObjectPtr<AActor>(Actor)) : 0;
+}
+
+uint64 AWowGameplayController::ResolveLocalTransportSpawn(FVector& Feet, float& Orientation) const
+{
+    if (!ConnectionManager) return 0;
+    auto& Entities = ConnectionManager->PacketHandler.EntityManager;
+    const auto* LocalPlayerEntity = Entities.GetLocalPlayer();
+    const auto* Surface = LocalPlayerEntity && LocalPlayerEntity->Movement.TransportSeat < 0
+        ? Entities.FindGameObject(LocalPlayerEntity->Movement.TransportGuid) : nullptr;
+    if (!Surface || !Surface->IsTransportSurface()) return 0;
+    if (IsValid(SpawnedEntityActors.FindRef(Surface->Guid).Get()))
+    {
+        FWowMovementInfo Pose = LocalPlayerEntity->Movement;
+        Pose.FollowTransport(Surface->Movement);
+        Feet = FWowCoordinate::WowToUE(Pose.Position);
+        Orientation = Pose.Orientation;
+    }
+    return Surface->Guid;
+}
+
 void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool bCheckAreaTriggers)
 {
     if (!ConnectionManager) return;
@@ -1559,6 +1596,13 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	if (LocalCharacter && LocalCharacter->IsAwaitingSpiritRelease()) return;
 	if (const auto* Movement = Char->GetCharacterMovement(); Movement && Movement->MovementMode == MOVE_None) return;
 	if (bDeferSpawnTeleport || bHasDeferredSpawn || !Char->GetActorEnableCollision()) return;
+	const UPrimitiveComponent* Base = !Vehicle ? Char->GetMovementBase() : nullptr;
+	AActor* SurfaceActor = Base ? Base->GetOwner() : nullptr;
+	const uint64 SurfaceGuid = GetTransportSurfaceGuid(SurfaceActor);
+	const auto* Surface = Packets.EntityManager.FindGameObject(SurfaceGuid);
+	const uint64 TransportGuid = Surface && Surface->IsTransportSurface() ? SurfaceGuid : 0;
+	const uint64 PreviousTransportGuid = !Vehicle && Rider->Movement.TransportSeat < 0 ? Rider->Movement.TransportGuid : 0;
+	const bool bTransportChanged = TransportGuid != PreviousTransportGuid;
 
 	FVector Pos = Char->GetActorLocation();
 	// WoW positions refer to the feet; UE's Character actor is at capsule center.
@@ -1654,7 +1698,9 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
             MoveFlags=(MoveFlags & ~uint32(0xFu|WowMovementFlags::FALLING)) | (Vehicle->Movement.MoveFlags & WowMovementFlags::ROOT);
         }
     }
-    if (NetworkPlayer) MoveFlags |= NetworkPlayer->Movement.MoveFlags & (0x00000200u | 0x04000000u);
+    if (NetworkPlayer) MoveFlags |= NetworkPlayer->Movement.MoveFlags & WowMovementFlags::SPLINE_ELEVATION;
+    if (TransportGuid || (Vehicle && (NetworkPlayer->Movement.MoveFlags & WowMovementFlags::ON_TRANSPORT)))
+        MoveFlags |= WowMovementFlags::ON_TRANSPORT;
     if (LocalCharacter && LocalCharacter->IsRealmKnockback()) MoveFlags |= 0x4001u;
 	const bool bSwimming = (MoveFlags & WowMovementFlags::SWIMMING) != 0;
 	constexpr uint32 StandOnMove = WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING
@@ -1670,7 +1716,7 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	constexpr uint32 MovementEvents = WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING |
 		WowLocalMovement::VerticalMask | WowMovementFlags::WALK_MODE | WowMovementFlags::ROOT | WowMovementFlags::PENDING_ROOT;
 	const bool bMovementEvent = (ChangedFlags & MovementEvents) != 0;
-	if (!bSendRegularMovement && EnteredAreaTrigger == 0 && !bSwimChanged && !bStartingFlight && !bMovementEvent && !bFacingChanged && !bFlightPitchChanged) return;
+	if (!bSendRegularMovement && !bTransportChanged && EnteredAreaTrigger == 0 && !bSwimChanged && !bStartingFlight && !bMovementEvent && !bFacingChanged && !bFlightPitchChanged) return;
 
 	const double Now=FPlatformTime::Seconds();
 	const bool Falling=(MoveFlags&WowMovementFlags::FALLING)!=0, WasFalling=(LastSentMovementFlags&WowMovementFlags::FALLING)!=0;
@@ -1685,7 +1731,17 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
         const auto& Previous=NetworkPlayer->Movement;
         Info.MoveFlags2=Previous.MoveFlags2;
         Info.SplineElevation=Previous.SplineElevation;
-        if (MoveFlags & 0x200u)
+        if (!Vehicle) Info.MoveFlags2 &= ~WowMovementFlag2::InterpolatedMovement;
+        if (TransportGuid)
+        {
+            const float SurfaceYaw = -FMath::DegreesToRadians(SurfaceActor->GetActorRotation().Yaw);
+            Info.TransportGuid = TransportGuid;
+            Info.TransportTime = Surface->Movement.TransportTime;
+            Info.TransportOffset = (WowPos - FWowCoordinate::UEToWow(SurfaceActor->GetActorLocation()))
+                .RotateAngleAxis(-FMath::RadiansToDegrees(SurfaceYaw), FVector::UpVector);
+            Info.TransportOrientation = FMath::UnwindRadians(WowOrientation - SurfaceYaw);
+        }
+        else if (Vehicle && (MoveFlags & WowMovementFlags::ON_TRANSPORT))
         {
             Info.TransportGuid=Previous.TransportGuid;
             Info.TransportSeat=Previous.TransportSeat;
@@ -1717,16 +1773,20 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	bool bFlagsChanged = MoveFlags != LastSentMovementFlags;
 	const bool bTurned=FMath::Abs(FMath::FindDeltaAngleRadians(LastSentOrientation,WowOrientation))>.01f;
 
-	if (EnteredAreaTrigger != 0 || bPositionChanged || bFlagsChanged || bTurned || bFlightPitchChanged || Now-LastMovementPacketTime>=1)
+	if (bTransportChanged || EnteredAreaTrigger != 0 || bPositionChanged || bFlagsChanged || bTurned || bFlightPitchChanged || Now-LastMovementPacketTime>=1)
 	{
 		uint16 Opcode = WowOpcode::MSG_MOVE_HEARTBEAT;
 		if (bStartingFlight) Opcode = WowOpcode::CMSG_MOVE_SET_FLY;
 		else if (bSwimChanged) Opcode = bSwimming ? WowOpcode::MSG_MOVE_START_SWIM : WowOpcode::MSG_MOVE_STOP_SWIM;
 		else if (Falling && !WasFalling && MovementJumpZSpeed>0) Opcode = WowOpcode::MSG_MOVE_JUMP;
 		else if (!Falling && WasFalling) Opcode = WowOpcode::MSG_MOVE_FALL_LAND;
+		if (bTransportChanged)
+			ConnectionManager->SendMovementInfo(WowOpcode::CMSG_MOVE_CHNG_TRANSPORT, Info, Mover);
 		for (const FWowLocalMovementEvent& Event : WowLocalMovement::BuildEvents(LastSentMovementFlags, MoveFlags, Opcode,
 			bFacingChanged, bFlightPitchChanged))
 		{
+			if (bTransportChanged && TransportGuid && Event.Opcode == WowOpcode::MSG_MOVE_HEARTBEAT && !EnteredAreaTrigger)
+				continue;
 			Info.MoveFlags = Event.MoveFlags;
 			ConnectionManager->SendMovementInfo(Event.Opcode, Info, Mover);
 		}
@@ -1896,13 +1956,16 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 		if(!PrimaryMouse || (!IsPointerOverNativeWindow() && GetUiFrameUnderCursor()<0))
 		{
 			const FString Action = FWowKeyBindings::Action(Lua, ChordFor(Params.Key), true);
-			if (Action == TEXT("VEHICLEPREVSEAT") || Action == TEXT("VEHICLENEXTSEAT"))
+			if (Action == TEXT("TOGGLESHEATH") || Action == TEXT("VEHICLEPREVSEAT") || Action == TEXT("VEHICLENEXTSEAT"))
 			{
 				if (Params.Event == IE_Pressed && !HeldBindingCommands.Contains(Params.Key))
 				{
 					if (!Wheel) HeldBindingCommands.Add(Params.Key);
 					if (ConnectionManager)
-						ConnectionManager->PacketHandler.RequestVehicleSeatStep(Action == TEXT("VEHICLENEXTSEAT"));
+					{
+						if (Action == TEXT("TOGGLESHEATH")) ConnectionManager->PacketHandler.RequestToggleSheath();
+						else ConnectionManager->PacketHandler.RequestVehicleSeatStep(Action == TEXT("VEHICLENEXTSEAT"));
+					}
 				}
 				return true;
 			}
@@ -2255,6 +2318,13 @@ void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 	// Handle local player differently - apply character model to existing pawn
 	if (Entity.Guid == ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid)
 	{
+		if (bAwaitingTransportWorldSpawn)
+		{
+			bAwaitingTransportWorldSpawn = false;
+			bHasDeferredSpawn = true;
+			DeferredSpawnPos = FWowCoordinate::WowToUE(Entity.Movement.Position);
+			DeferredSpawnOrientation = Entity.Movement.Orientation;
+		}
 		SetupLocalPlayerCharacterModel(Entity);
 		return;
 	}
@@ -2371,11 +2441,13 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 	TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Guid);
 	if (ActorPtr && *ActorPtr)
 	{
+		TransportSurfaceGuids.Remove(TWeakObjectPtr<AActor>(ActorPtr->Get()));
 		ClearSpellImpacts(ActorPtr->Get());
 		if (!RetireGameObjectVisual(*ActorPtr->Get())) (*ActorPtr)->Destroy();
 		UE_LOG(LogWowGameplay, Log, TEXT("Destroyed entity model for GUID %llu"), Guid);
 	}
 	SpawnedEntityActors.Remove(Guid);
+	TransportPlayback.Remove(Guid);
 
 	// Discard the overhead state along with its actor.
 	UnitOverheads.Remove(Guid);
@@ -2531,6 +2603,7 @@ void AWowGameplayController::ClearWorldHandEquipment(uint64 Guid)
 {
     FWorldHandEquipment Equipment;
     if (!WorldHandEquipment.RemoveAndCopyValue(Guid, Equipment)) return;
+    for (auto& Visual : Equipment.Visuals) Visual.Reset();
     for (const auto& Slot : Equipment.Slots)
         if (USceneComponent* Component = Slot.Component.Get()) Component->DestroyComponent();
 }
@@ -2578,6 +2651,9 @@ void AWowGameplayController::UpdateWorldHandEquipment(const FWowEntity& Entity, 
             Slot, InventoryType, DbcItem ? DbcItem->Sheath : 0, SheathState);
         FWowEquipmentManager::UpdateWorldHandSlot(CachedMpq, CachedAssetCache, Mesh, *Model,
             Equipment.Slots[Slot], DisplayId, Attachment);
+        const uint32 Enchantments = Entity.IsPlayer()
+            ? Entity.GetField(PlayerField::VISIBLE_ITEM_BASE + 2 * (PlayerField::EQUIPMENT_SLOT_MAINHAND + Slot) + 1) : 0;
+        UpdateHandItemVisual(Equipment.Visuals[Slot], Equipment.Slots[Slot], Enchantments);
     }
 }
 
@@ -2637,7 +2713,10 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
 
 		const bool WasOnSpline=Entity.Movement.bHasActiveSpline && !Entity.Movement.SplineWaypoints.IsEmpty();
         if (!WasOnSpline && !Entity.IsUnit()) continue;
-        const auto* Ridden=ConnectionManager->PacketHandler.GetRiddenVehicle(&Entity);
+        const auto* Ridden = ConnectionManager->PacketHandler.GetRiddenVehicle(&Entity);
+        const auto* Surface = !Ridden && Entity.Movement.TransportSeat < 0
+            ? EntityManager.FindGameObject(Entity.Movement.TransportGuid) : nullptr;
+        const FWowEntity* Base = Surface && Surface->IsTransportSurface() ? Surface : Ridden;
         if (WasOnSpline)
         {
             const FWowEntity* FacingTarget = EntityManager.Find(Entity.Movement.SplineFacingTarget);
@@ -2645,12 +2724,12 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
             Entity.Movement.AdvanceSpline(DeltaTime, FacingTarget ? &FacingTarget->Movement.Position : nullptr,
                 Transport ? &Transport->Movement : nullptr);
         }
-        else if (Ridden) Entity.Movement.FollowTransport(Ridden->Movement);
+        else if (Base) Entity.Movement.FollowTransport(Base->Movement);
 		// Update the visual actor position
 		TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Entity.Guid);
 		if (ActorPtr && *ActorPtr)
 		{
-            if (WasOnSpline || Ridden || Entity.Movement.KnockbackReceivedAt>0)
+            if (WasOnSpline || Base || Entity.Movement.KnockbackReceivedAt>0)
             {
                 const auto& Move=Entity.Movement;
                 FVector Position=Move.Position;
@@ -2666,7 +2745,7 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
                 if (UEPos.ContainsNaN()) continue; // Skip invalid positions
                 (*ActorPtr)->SetActorLocation(UEPos);
             }
-            if (Ridden) (*ActorPtr)->SetActorRotation(FRotator(0,-FMath::RadiansToDegrees(Entity.Movement.Orientation),0));
+            if (Base) (*ActorPtr)->SetActorRotation(FRotator(0,-FMath::RadiansToDegrees(Entity.Movement.Orientation),0));
             else UpdateEntityFacing(Entity, ActorPtr->Get());
 		}
 	}
@@ -2968,7 +3047,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 	ConnectionManager->SendTeleportAck(Guid,OrderCounter,Time);
 }
 
-void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation)
+void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation, uint32 TransportEntry)
 {
 	ActiveAreaTriggerId = 0;
 	LastSentMovementFlags = 0;
@@ -2978,12 +3057,13 @@ void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float
 		MapId, X, Y, Z, Orientation);
 
     auto* Lifecycle=Cast<AWowLoginController>(UGameplayStatics::GetActorOfClass(this,AWowLoginController::StaticClass()));
-    if(!Lifecycle || !Lifecycle->BeginMapTransfer(MapId,FVector(X,Y,Z),Orientation))
+    if(!Lifecycle || !Lifecycle->BeginMapTransfer(MapId,FVector(X,Y,Z),Orientation,TransportEntry != 0))
     {
         UE_LOG(LogWowGameplay,Error,TEXT("Cannot load server map transfer %u"),MapId);
         if(ConnectionManager) ConnectionManager->Disconnect();
         return;
     }
+    bAwaitingTransportWorldSpawn = TransportEntry != 0;
     SendWorldportAck();
 }
 

@@ -18,13 +18,24 @@ uint32 Outcode(const FVector& P,const FBox& B)
     return (P.X<B.Min.X?1:0)|(P.X>B.Max.X?2:0)|(P.Y<B.Min.Y?4:0)|(P.Y>B.Max.Y?8:0)|(P.Z<B.Min.Z?16:0)|(P.Z>B.Max.Z?32:0);
 }
 }
+const FName UWowWmoAreaComponent::TransportGeometryTag(TEXT("WowTransportWmo"));
+
+static FTransform ModelTransform(const AActor& Owner)
+{
+    if (Owner.ActorHasTag(UWowWmoAreaComponent::TransportGeometryTag))
+        return FTransform(FRotator(0,-90,0)) * Owner.GetActorTransform();
+    return Owner.GetActorTransform();
+}
+
 FVector UWowWmoAreaComponent::ToLocal(const FVector& Position) const
 {
-    const auto P=GetOwner()->GetActorTransform().InverseTransformPosition(Position)/FWowCoordinate::SCALE; return FVector(P.Y,P.X,P.Z);
+    const auto Transform = ModelTransform(*GetOwner());
+    const auto P=Transform.InverseTransformPosition(Position)/FWowCoordinate::SCALE; return FVector(P.Y,P.X,P.Z);
 }
 FVector UWowWmoAreaComponent::ToWorld(const FVector& Position) const
 {
-    return GetOwner()->GetActorTransform().TransformPosition(FVector(Position.Y,Position.X,Position.Z)*FWowCoordinate::SCALE);
+    const auto Transform = ModelTransform(*GetOwner());
+    return Transform.TransformPosition(FVector(Position.Y,Position.X,Position.Z)*FWowCoordinate::SCALE);
 }
 FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Position,uint32 MapId)
 {

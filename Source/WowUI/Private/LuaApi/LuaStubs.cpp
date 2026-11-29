@@ -3350,6 +3350,7 @@ static FString GetDefaultCVarValue(const FString& Name)
         { TEXT("questpoi"), TEXT("1") },
         { TEXT("unitnamenpc"), TEXT("0") },
         { TEXT("buffdurations"), TEXT("1") },
+        { TEXT("ubertooltips"), TEXT("1") },
         { TEXT("showarenaenemyframes"), TEXT("1") },
         { TEXT("showarenaenemycastbar"), TEXT("1") },
         { TEXT("minimaptrackedinfo"), TEXT("") },
@@ -5788,11 +5789,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         lua_pushnil(L2);
         return 1;
     });
-    lua_register(L, "GetWeaponEnchantInfo", [](lua_State* L2) -> int {
-        lua_pushboolean(L2, false); lua_pushnil(L2); lua_pushnil(L2);
-        lua_pushboolean(L2, false); lua_pushnil(L2); lua_pushnil(L2);
-        return 6;
-    });
     lua_register(L, "GetInventoryItemCount", [](lua_State* L2) -> int {
         FWowEntity* Entity = ResolveUnit(L2, 1);
         int32 SlotIndex = static_cast<int32>(luaL_optinteger(L2, 2, 0));
@@ -6750,17 +6746,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 1;
     });
 
-    // Buff frame needs GetWeaponEnchantInfo for timeLeft
-    lua_register(L, "GetWeaponEnchantInfo", [](lua_State* L2) -> int {
-        // Returns: hasMainHandEnchant, mainHandExpiration, mainHandCharges, hasOffHandEnchant, offHandExpiration, offHandCharges
-        lua_pushboolean(L2, false);
-        lua_pushnumber(L2, 0);
-        lua_pushnumber(L2, 0);
-        lua_pushboolean(L2, false);
-        lua_pushnumber(L2, 0);
-        lua_pushnumber(L2, 0);
-        return 6;
-    });
 
     UE_LOG(LogWowLuaStub, Log, TEXT("Registered WoW Lua API (~400+ functions, entity-backed unit API, FrameXML-ready)"));
 }

@@ -29,6 +29,7 @@ public:
     TArray<uint8> Classes(uint8 Race) const;
     FString ClassName(uint8 Class) const { const auto* Name=Names.Find(Class); return Name?*Name:FString(); }
     FString ClassToken(uint8 Class) const { const auto* Token=Tokens.Find(Class); return Token?*Token:FString(); }
+    bool AllowsRangedWeaponDraw(uint8 Class) const;
     bool Allows(uint8 Race, uint8 Class) const;
     static bool CreationFlags(uint32 Flags, uint8 Class);
     static TArray<uint8> Options(EWowAppearanceOption Option, const FWowCharacterAppearance& Appearance,
@@ -39,4 +40,5 @@ private:
     TMap<uint8,TArray<uint8>> Combinations;
     TMap<uint8,FString> Names;
     TMap<uint8,FString> Tokens;
+    TMap<uint8,uint32> ClassFlags;
 };

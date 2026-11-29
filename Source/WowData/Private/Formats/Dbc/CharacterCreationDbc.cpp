@@ -17,11 +17,22 @@ bool FCharacterCreationDbc::LoadBase(const FDbcParser& Parser)
 
 bool FCharacterCreationDbc::LoadClasses(const FDbcParser& Parser)
 {
-    Names.Reset(); Tokens.Reset();
+    Names.Reset(); Tokens.Reset(); ClassFlags.Reset();
     if (!Parser.IsValid() || Parser.GetFieldCount()!=60) return false;
     for (uint32 I=0; I<Parser.GetRecordCount(); ++I)
-    {Names.Add(Parser.GetUInt(I,0),Parser.GetString(I,4));Tokens.Add(Parser.GetUInt(I,0),Parser.GetString(I,55));}
+    {
+        const uint8 Class = static_cast<uint8>(Parser.GetUInt(I, 0));
+        Names.Add(Class, Parser.GetString(I, 4));
+        Tokens.Add(Class, Parser.GetString(I, 55));
+        ClassFlags.Add(Class, Parser.GetUInt(I, 57));
+    }
     return Names.Num()>0;
+}
+
+bool FCharacterCreationDbc::AllowsRangedWeaponDraw(uint8 Class) const
+{
+    const uint32* Flags = ClassFlags.Find(Class);
+    return Flags && !(*Flags & 0x8);
 }
 
 TArray<uint8> FCharacterCreationDbc::Races() const

@@ -1,0 +1,57 @@
+{
+  "description": "Read an expiring brew's stock backpack tooltip while the cursor stays still, wait for the realm to remove the brew, and check that a longer-lived quest item keeps its remaining time through login.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"permanentItemHasNoLifetimePacket","phase":"duration-permanent","direction":"rx","opcode":"01EA","minCount":0,"maxCount":0},
+    {"name":"questItemLifetime","phase":"duration-long","direction":"rx","opcode":"01EA","minBytes":12,"maxBytes":12,"minCount":1,"maxCount":1},
+    {"name":"brewLifetime","phase":"duration-brew","direction":"rx","opcode":"01EA","minBytes":12,"maxBytes":12,"minCount":1,"maxCount":1},
+    {"name":"itemLifetimesAreIndependentOfEnchants","direction":"rx","opcode":"01EB","minCount":0,"maxCount":0}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"realmRestoresQuestItemLifetime","direction":"rx","opcode":"01EA","minBytes":12,"maxBytes":12,"minCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); function QABagButton(id) for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==id then for i=1,NUM_CONTAINER_FRAMES do local bag=_G['ContainerFrame'..i]; if bag and bag:IsVisible() and bag:GetID()==0 then return bag:GetName()..'Item'..(bag.size+1-slot) end end end end end; function QADurationLine() if not GameTooltip:IsVisible() then return end; for i=1,GameTooltip:NumLines() do local row=_G['GameTooltipTextLeft'..i]; local text=row and row:GetText(); if text and text:find('Duration:',1,true)==1 then return text end end end; OpenBackpack(); print('QA_MOVE duration-permanent'); SendChatMessage('.additem 159','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(159)>0 and GetItemInfo(159) and QABagButton(159)","timeout":15},
+    {"op":"lua","code":"QADurationButton=assert(QABagButton(159))"},
+    {"op":"hover_frame","nameFromGlobal":"QADurationButton","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsOwned(_G[QADurationButton]) and GameTooltip:IsVisible() and GameTooltipTextLeft1:GetText()==GetItemInfo(159) and not QADurationLine()","timeout":8},
+    {"op":"lua","code":"print('QA_MOVE duration-long'); SendChatMessage('.additem 1164','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(1164)==1 and GetItemInfo(1164) and QABagButton(1164)","timeout":12},
+    {"op":"lua","code":"QADurationButton=assert(QABagButton(1164)); QATomeReceived=GetTime()"},
+    {"op":"hover_frame","nameFromGlobal":"QADurationButton","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsOwned(_G[QADurationButton]) and GameTooltipTextLeft1:GetText()==GetItemInfo(1164) and QADurationLine()==format(ITEM_DURATION_MIN,5)","timeout":8},
+    {"op":"lua","code":"print('QA_ITEM_DURATION tome-initial',QADurationLine()); print('QA_MOVE duration-brew'); SendChatMessage('.additem 36748','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(36748)==1 and GetItemInfo(36748) and QABagButton(36748)","timeout":10},
+    {"op":"lua","code":"QABrewButton=assert(QABagButton(36748)); function QABrewRemaining() if not GameTooltip:IsOwned(_G[QABrewButton]) or GameTooltipTextLeft1:GetText()~=GetItemInfo(36748) then return end; local text=QADurationLine(); return text and tonumber(text:match('^Duration: (%d+) sec$')) end"},
+    {"op":"hover_frame","nameFromGlobal":"QABrewButton","timeout":8},
+    {"op":"lua_wait","condition":"(function() local t=QABrewRemaining(); return t and t>=10 and t<=20 end)()","timeout":7},
+    {"op":"lua","code":"QABrewInitial=assert(QABrewRemaining()); print('QA_ITEM_DURATION brew-initial',QABrewInitial)"},
+    {"op":"capture","name":"01-brew-duration-in-stock-tooltip"},
+    {"op":"lua_wait","condition":"(function() local t=QABrewRemaining(); return t and t>0 and t<=QABrewInitial-4 and GetItemCount(36748)==1 end)()","timeout":12},
+    {"op":"lua","code":"print('QA_ITEM_DURATION brew-while-hovering',QABrewRemaining())"},
+    {"op":"capture","name":"02-brew-countdown-without-moving-pointer"},
+    {"op":"lua_wait","condition":"GetItemCount(36748)==0 and not QABrewRemaining() and GetItemCount(1164)==1 and GetItemCount(159)>0","timeout":25},
+    {"op":"capture","name":"03-brew-removed-by-realm"},
+    {"op":"lua_wait","condition":"GetTime()-QATomeReceived>=63","timeout":55},
+    {"op":"hover_frame","nameFromGlobal":"QADurationButton","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsOwned(_G[QADurationButton]) and GameTooltipTextLeft1:GetText()==GetItemInfo(1164) and QADurationLine()==format(ITEM_DURATION_MIN,4)","timeout":8},
+    {"op":"lua","code":"print('QA_ITEM_DURATION before-relog',QADurationLine())"}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua_wait","condition":"GetItemCount(1164)==1 and GetItemInfo(1164) and GetItemCount(36748)==0 and GetItemCount(159)>0","timeout":12},
+    {"op":"lua","code":"OpenBackpack(); for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==1164 then for i=1,NUM_CONTAINER_FRAMES do local bag=_G['ContainerFrame'..i]; if bag and bag:IsVisible() and bag:GetID()==0 then QADurationButton=bag:GetName()..'Item'..(bag.size+1-slot) end end end end; assert(QADurationButton); function QARelogDuration() if not GameTooltip:IsVisible() or not GameTooltip:IsOwned(_G[QADurationButton]) or GameTooltipTextLeft1:GetText()~=GetItemInfo(1164) then return end; for i=1,GameTooltip:NumLines() do local row=_G['GameTooltipTextLeft'..i]; local text=row and row:GetText(); if text and text:find('Duration:',1,true)==1 then return text end end end"},
+    {"op":"hover_frame","nameFromGlobal":"QADurationButton","timeout":8},
+    {"op":"lua_wait","condition":"QARelogDuration()==format(ITEM_DURATION_MIN,4) or QARelogDuration()==format(ITEM_DURATION_MIN,3)","timeout":10},
+    {"op":"lua","code":"print('QA_ITEM_DURATION after-relog',QARelogDuration())"},
+    {"op":"capture","name":"04-remaining-quest-item-duration-after-login"}
+  ]
+}

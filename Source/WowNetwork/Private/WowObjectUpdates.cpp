@@ -224,7 +224,7 @@ bool FWowPacketHandler::ReadUpdateMovement(FPacketReader& R, FObjectUpdate& Upda
     if (Flags & UpdateFlag::TRANSPORT)
     {
         if (!R.CanRead(4)) return false;
-        R.Skip(4);
+        Update.TransportProgress = R.ReadU32();
     }
     if (Flags & UpdateFlag::VEHICLE)
     {
@@ -315,6 +315,11 @@ void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
 
     FWowEntity& BaseEntity = EntityManager.GetOrCreate(Guid);
     ApplyObjectMovement(BaseEntity, Update.MovementFlags, Update.Movement);
+    if (Update.TransportProgress.IsSet())
+    {
+        BaseEntity.GameObjectTransportProgress = Update.TransportProgress;
+        BaseEntity.GameObjectTransportReceivedAt = FPlatformTime::Seconds();
+    }
     if (Update.MovementFlags & UpdateFlag::VEHICLE) BaseEntity.VehicleId = Update.VehicleId;
     if (Update.Type == UpdateType::MOVEMENT)
     {
@@ -354,6 +359,13 @@ void FWowPacketHandler::ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& F
     {
         const uint16 Index = Field.Key;
         Entity.SetField(Index, Field.Value);
+        if (Entity.IsItem() && !Field.Value && Index >= ItemField::ENCHANTMENT_1_1
+            && Index <= ItemField::ENCHANTMENT_12_3 && (Index - ItemField::ENCHANTMENT_1_1) % 3 == 0)
+        {
+            EntityManager.UpdateItemEnchantTime(Entity.Guid, (Index - ItemField::ENCHANTMENT_1_1) / 3, 0);
+        }
+        if (Index == GameObjectField::DYNAMIC && (Entity.ObjectTypeId == 5 || Entity.IsGameObject()))
+            Entity.GameObjectTransportDynamicReceivedAt = FPlatformTime::Seconds();
         bInventoryUpdated |= Entity.IsPlayer()
             && ((Index >= PlayerField::INV_SLOT_HEAD && Index <= PlayerField::INV_SLOT_LAST + 1)
                 || (Index >= PlayerField::PACK_SLOT_START && Index <= PlayerField::PACK_SLOT_END)

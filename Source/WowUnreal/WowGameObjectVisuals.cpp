@@ -76,6 +76,11 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     auto* ExistingActor=SpawnedEntityActors.FindRef(Entity.Guid).Get();
     const uint32 DisplayId=Entity.GetGameObjectDisplayId();
     const uint8 Type=Entity.GetGameObjectType();
+    if (Entity.IsTransportSurface())
+    {
+        SyncTransportRoute(Entity);
+        return;
+    }
     const bool IsMailbox=Type==WowGameObjectType::MAILBOX;
     const bool IsDuelArbiter=Type==DuelArbiterType;
     const auto* Template = ConnectionManager && MayHavePageText(Type)
@@ -110,28 +115,9 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     CacheWorldResources();
     auto* World=GetWorld();
     if(!World || !CachedMpq || !CachedAssetCache) return;
-    if(!bReadGameObjectDisplayModels)
-    {
-        TArray<uint8> Bytes;
-        FDbcParser DisplayTable;
-        if(CachedMpq->ReadFile(TEXT("DBFilesClient\\GameObjectDisplayInfo.dbc"),Bytes) &&
-            DisplayTable.Parse(Bytes) && DisplayTable.GetFieldCount()>=2)
-        {
-            bReadGameObjectDisplayModels=true;
-            for(uint32 Row=0;Row<DisplayTable.GetRecordCount();++Row)
-            {
-                FString Path=DisplayTable.GetString(Row,1);
-                if(Path.EndsWith(TEXT(".mdx")) || Path.EndsWith(TEXT(".mdl")))
-                {
-                    Path.LeftChopInline(4);
-                    Path+=TEXT(".m2");
-                }
-                if(Path.EndsWith(TEXT(".m2"))) GameObjectDisplayModels.Add(DisplayTable.GetUInt(Row,0),MoveTemp(Path));
-            }
-        }
-    }
+    ReadGameObjectDisplayModels();
     const FString* Path=GameObjectDisplayModels.Find(DisplayId);
-    if(!Path) return;
+    if(!Path || !Path->EndsWith(TEXT(".m2"))) return;
 
     const auto Model=FWowDoodadManager::GetOrParseM2(*Path,CachedMpq);
     if(!Model || (Type==SpellFocusType && Model->ParticleEmitters.IsEmpty())) return;
@@ -199,6 +185,28 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     StartGameObjectDespawn(Entity,*Actor);
     UE_LOG(LogWowGameObjectVisuals,Log,TEXT("%s visual guid=%llu entry=%u display=%u model=%s"),
         IsMailbox?TEXT("Mailbox"):IsReadable?TEXT("Readable object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),Entity.Guid,Entity.Entry,DisplayId,**Path);
+}
+
+void AWowGameplayController::ReadGameObjectDisplayModels()
+{
+    if (bReadGameObjectDisplayModels || !CachedMpq) return;
+    TArray<uint8> Bytes;
+    FDbcParser DisplayTable;
+    if(CachedMpq->ReadFile(TEXT("DBFilesClient\\GameObjectDisplayInfo.dbc"),Bytes) &&
+        DisplayTable.Parse(Bytes) && DisplayTable.GetFieldCount()>=2)
+    {
+        bReadGameObjectDisplayModels=true;
+        for(uint32 Row=0;Row<DisplayTable.GetRecordCount();++Row)
+        {
+            FString Path=DisplayTable.GetString(Row,1);
+            if(Path.EndsWith(TEXT(".mdx")) || Path.EndsWith(TEXT(".mdl")))
+            {
+                Path.LeftChopInline(4);
+                Path+=TEXT(".m2");
+            }
+            if(Path.EndsWith(TEXT(".m2")) || Path.EndsWith(TEXT(".wmo"))) GameObjectDisplayModels.Add(DisplayTable.GetUInt(Row,0),MoveTemp(Path));
+        }
+    }
 }
 
 void AWowGameplayController::StartGameObjectDespawn(const FWowGameObjectEntity& Entity, AActor& Actor)

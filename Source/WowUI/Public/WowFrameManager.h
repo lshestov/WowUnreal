@@ -39,6 +39,13 @@ struct FTooltipDoubleLine
 	FLinearColor RightColor = FLinearColor::White;
 };
 
+enum class ETooltipSpellStyle : uint8
+{
+    Default,
+    Shapeshift,
+    ShapeshiftBrief
+};
+
 struct FTooltipState
 {
 	TArray<FTooltipLine> Lines;
@@ -50,6 +57,9 @@ struct FTooltipState
 	FString ItemLink;
     FString ItemName;
     uint32 ItemId=0;
+    uint64 TimedItemGuid = 0;
+    int32 ItemDurationLine = INDEX_NONE;
+    uint32 ItemDurationDisplaySeconds = 0;
     FVector2D AnchorOffset=FVector2D::ZeroVector;
 	int32 SpellId = 0;
 	FString UnitToken;
@@ -63,6 +73,9 @@ struct FTooltipState
         LineOrder.Empty();
 		ItemLink.Empty();
         ItemName.Empty(); ItemId=0;
+        TimedItemGuid = 0;
+        ItemDurationLine = INDEX_NONE;
+        ItemDurationDisplaySeconds = 0;
 		SpellId = 0;
 		UnitToken.Empty();
         UnitGuid=0;
@@ -501,13 +514,15 @@ public:
 	void TooltipSetText(int64 TooltipHandle, const FString& Text);
 	void TooltipAppendText(int64 TooltipHandle, const FString& Text);
 	void TooltipSetItem(int64 TooltipHandle, const FString& ItemLink);
-	void TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 Level=1,bool Aura=false,const FAuraInfo* Applied=nullptr);
+	void TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 Level=1,bool Aura=false,const FAuraInfo* Applied=nullptr,
+        ETooltipSpellStyle Style=ETooltipSpellStyle::Default,const FString& CooldownText=FString());
     void SetSpellSource(UWowConnectionManager* Source);
     FString DescribeSpell(int32 SpellId,int32 Level,bool Aura=false,const FAuraInfo* Applied=nullptr) const;
 	void TooltipSetUnit(int64 TooltipHandle, const FString& UnitToken);
 	void TooltipUpdateDisplay(int64 TooltipHandle);
 	FTooltipState* GetTooltipState(int64 TooltipHandle);
 	const FTooltipState* GetTooltipState(int64 TooltipHandle) const;
+    TArray<int64, TInlineAllocator<4>> GetVisibleTimedItemTooltips() const;
 
 private:
 

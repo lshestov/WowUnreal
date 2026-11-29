@@ -1,0 +1,31 @@
+{
+  "description": "Hover over the original warrior stance buttons to inspect their spell tooltips and check the unused slot and compact tooltip preference.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpells": [2457, 71, 2458],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"hoverDoesNotCastAStance","direction":"tx","opcode":"012E","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua_wait","condition":"GetNumShapeshiftForms()==3 and ShapeshiftButton1 and ShapeshiftButton1:IsVisible() and ShapeshiftButton2:IsVisible() and ShapeshiftButton3:IsVisible()","timeout":12},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARRIOR'); SetCVar('UberTooltips','1'); assert(select(5,GetShapeshiftFormInfo(1))==2457 and select(5,GetShapeshiftFormInfo(2))==71 and select(5,GetShapeshiftFormInfo(3))==2458 and GetShapeshiftFormInfo(4)==nil); function QAStanceTip(button,id,title,description) if not GameTooltip:IsVisible() or not GameTooltip:IsOwned(button) then return false end; local name,rank,spell=GameTooltip:GetSpell(); if name~=title or rank~='' or spell~=id or GameTooltipTextLeft1:GetText()~=title then return false end; if not description then return GameTooltip:NumLines()==1 end; for i=2,GameTooltip:NumLines() do local row=_G['GameTooltipTextLeft'..i]; local text=row and row:GetText(); if text and text:find(description,1,true) and not text:find('$',1,true) then return true end end end"},
+    {"op":"hover_frame","name":"ShapeshiftButton1","timeout":10},
+    {"op":"lua_wait","condition":"QAStanceTip(ShapeshiftButton1,2457,'Battle Stance','A balanced combat stance that increases the armor penetration')","timeout":8},
+    {"op":"capture","name":"01-battle-stance-stock-tooltip"},
+    {"op":"hover_frame","name":"ShapeshiftButton2","timeout":10},
+    {"op":"lua_wait","condition":"QAStanceTip(ShapeshiftButton2,71,'Defensive Stance','Increases threat generated.')","timeout":8},
+    {"op":"capture","name":"02-defensive-stance-stock-tooltip"},
+    {"op":"hover_frame","name":"ShapeshiftButton3","timeout":10},
+    {"op":"lua_wait","condition":"QAStanceTip(ShapeshiftButton3,2458,'Berserker Stance','An aggressive stance.')","timeout":8},
+    {"op":"lua","code":"assert(not ShapeshiftButton4:IsVisible() and GameTooltip:SetShapeshift(4)==nil and GameTooltip:SetShapeshift(0)==nil and not pcall(GameTooltip.SetShapeshift,GameTooltip,'invalid') and QAStanceTip(ShapeshiftButton3,2458,'Berserker Stance','An aggressive stance.')); SetCVar('UberTooltips','0')"},
+    {"op":"hover_frame","name":"ShapeshiftButton1","timeout":10},
+    {"op":"lua_wait","condition":"QAStanceTip(ShapeshiftButton1,2457,'Battle Stance')","timeout":8},
+    {"op":"capture","name":"03-battle-stance-compact-tooltip"},
+    {"op":"lua","code":"SetCVar('UberTooltips','1')"}
+  ]
+}

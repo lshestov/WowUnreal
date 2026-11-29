@@ -216,6 +216,13 @@ public:
 private:
     // Movement sync
     void SendMovementUpdate(bool bSendRegularMovement, bool bCheckAreaTriggers);
+    void RegisterTransportSurface(uint64 Guid, AActor& Actor);
+    uint64 GetTransportSurfaceGuid(AActor* Actor) const;
+    uint64 ResolveLocalTransportSpawn(FVector& Feet, float& Orientation) const;
+    friend class AWowLoginController;
+    friend class UWowPlayerMovementComponent;
+    TMap<TWeakObjectPtr<AActor>, uint64> TransportSurfaceGuids;
+    bool bAwaitingTransportWorldSpawn = false;
     uint32 UpdateAreaTriggers(const FVector& WowPosition);
     FAreaTriggerDbc AreaTriggers;
     bool bLoadedAreaTriggers = false;
@@ -257,7 +264,7 @@ private:
 
     // Teleport handling
     void OnTeleportRequest(uint64 Guid, uint32 Flags, uint32 Time, FVector Position, float Orientation);
-    void OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation);
+    void OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation, uint32 TransportEntry);
     void SendWorldportAck();
     bool bHasServerPosition = false;
 
@@ -339,6 +346,20 @@ private:
     // Entity model spawning
     void OnEntityCreated(const FWowEntity& Entity);
     void SyncGameObjectVisual(const FWowGameObjectEntity& Entity);
+    void TickTransportVisuals();
+    void SyncTransportRoute(const FWowGameObjectEntity& Entity);
+    AActor* SpawnTransportVisual(const FString& Path, const FTransform& Transform);
+    void ReadGameObjectDisplayModels();
+    struct FTransportPlayback
+    {
+        TSharedPtr<struct FWowTransportRoute> Route;
+        FVector Origin = FVector::ZeroVector;
+        double Facing = 0, SampleReceivedAt = 0;
+        FString Model;
+        bool FailedVisual = false;
+    };
+    TMap<uint64,FTransportPlayback> TransportPlayback;
+    TMap<uint32,TSharedPtr<struct FWowTransportRoute>> TransportRoutes;
     void StartGameObjectDespawn(const FWowGameObjectEntity& Entity, AActor& Actor);
     bool RetireGameObjectVisual(AActor& Actor);
     void ClearRetiringGameObjectVisuals();
@@ -392,10 +413,19 @@ private:
         double ReportPoseAt = 0.;
     };
     TMap<uint64, FVehicleRiderPresentation> VehicleRiderPresentations;
+    struct FHandItemVisual
+    {
+        TWeakObjectPtr<USceneComponent> Weapon;
+        uint32 Id = 0;
+        TArray<TWeakObjectPtr<UWowM2EmitterComponent>> Effects;
+        void Reset();
+    };
+    void UpdateHandItemVisual(FHandItemVisual& Visual, const FWowEquipmentManager::FWorldHandSlot& Slot, uint32 Enchantments);
     struct FWorldHandEquipment
     {
         TWeakObjectPtr<USkeletalMeshComponent> Mesh;
         FWowEquipmentManager::FWorldHandSlot Slots[3];
+        FHandItemVisual Visuals[3];
     };
     TMap<uint64, FWorldHandEquipment> WorldHandEquipment;
     FTimerHandle LocalPlayerModelRetry;

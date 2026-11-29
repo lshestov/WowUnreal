@@ -210,7 +210,8 @@ namespace WowPacketAudit
         const bool bAbsolutePitch = Opcode == WowOpcode::MSG_MOVE_SET_PITCH;
         const bool bPitchInput = bAbsolutePitch || (Opcode >= WowOpcode::MSG_MOVE_START_PITCH_UP && Opcode <= WowOpcode::MSG_MOVE_STOP_PITCH);
         const bool bFlightPitchSample = bAbsolutePitch || bForwardEdge || Opcode == WowOpcode::MSG_MOVE_HEARTBEAT;
-        if (bMovementEdge || bPitchInput || bFlightPitchSample)
+        const bool bTransportChange = Opcode == WowOpcode::CMSG_MOVE_CHNG_TRANSPORT;
+        if (bMovementEdge || bPitchInput || bFlightPitchSample || bTransportChange)
         {
             FPacketReader Fields(Payload, PayloadBytes);
             uint64 Mover;
@@ -218,6 +219,10 @@ namespace WowPacketAudit
             FWowMovementInfo Move;
             if (ReadAuditGuid(Fields, Mover) && FWowPacketHandler::ParseMovementPayload(Fields, Move, Time))
             {
+                UE_CLOG(bTransportChange || (Move.TransportGuid && Move.TransportSeat < 0), LogWowPacketAuditMovement, Log,
+                    TEXT("transport-motion direction=%s opcode=0x%04X guid=%llu transport=%llu seat=%d time=%u flags=0x%08X pos=(%.3f,%.3f,%.3f) offset=(%.3f,%.3f,%.3f)"),
+                    DirectionName, Opcode, Mover, Move.TransportGuid, int32(Move.TransportSeat), Move.TransportTime, Move.MoveFlags,
+                    Move.Position.X, Move.Position.Y, Move.Position.Z, Move.TransportOffset.X, Move.TransportOffset.Y, Move.TransportOffset.Z);
                 UE_CLOG(bMovementEdge || bForwardEdge, LogWowPacketAuditMovement, Log, TEXT("motion-edge direction=%s opcode=0x%04X guid=%llu flags=0x%08X facing=%.5f"),
                     DirectionName, Opcode, Mover, Move.MoveFlags, Move.Orientation);
                 UE_CLOG(bPitchInput, LogWowPacketAuditMovement, Log, TEXT("mover-pitch direction=%s opcode=0x%04X guid=%llu pitch=%.5f"),

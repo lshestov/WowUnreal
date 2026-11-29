@@ -34,6 +34,10 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_SHOW_MAILBOX:             return TEXT("SMSG_SHOW_MAILBOX");
     case SMSG_SHOW_BANK:                return TEXT("SMSG_SHOW_BANK");
     case SMSG_INVENTORY_CHANGE_FAILURE: return TEXT("SMSG_INVENTORY_CHANGE_FAILURE");
+    case SMSG_ITEM_TIME_UPDATE:        return TEXT("SMSG_ITEM_TIME_UPDATE");
+    case SMSG_ITEM_ENCHANT_TIME_UPDATE: return TEXT("SMSG_ITEM_ENCHANT_TIME_UPDATE");
+    case CMSG_CANCEL_TEMP_ENCHANTMENT:  return TEXT("CMSG_CANCEL_TEMP_ENCHANTMENT");
+    case CMSG_SET_SHEATHED:             return TEXT("CMSG_SET_SHEATHED");
     case CMSG_OPEN_ITEM:                return TEXT("CMSG_OPEN_ITEM");
     case SMSG_TRADE_STATUS:             return TEXT("SMSG_TRADE_STATUS");
     case SMSG_TRADE_STATUS_EXTENDED:    return TEXT("SMSG_TRADE_STATUS_EXTENDED");
@@ -138,6 +142,7 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_MOVE_UNSET_CAN_FLY:        return TEXT("SMSG_MOVE_UNSET_CAN_FLY");
     case CMSG_MOVE_SET_CAN_FLY_ACK:      return TEXT("CMSG_MOVE_SET_CAN_FLY_ACK");
     case CMSG_MOVE_SET_FLY:              return TEXT("CMSG_MOVE_SET_FLY");
+    case CMSG_MOVE_CHNG_TRANSPORT:       return TEXT("CMSG_MOVE_CHNG_TRANSPORT");
     case SMSG_SPELL_START:              return TEXT("SMSG_SPELL_START");
     case SMSG_SPELL_GO:                 return TEXT("SMSG_SPELL_GO");
     case SMSG_CAST_FAILED:              return TEXT("SMSG_CAST_FAILED");

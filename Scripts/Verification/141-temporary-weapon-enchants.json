@@ -1,0 +1,62 @@
+{
+  "description": "Sharpen two equipped daggers on a disposable rogue, check the original enchant buttons and independent timers before and after re-login, and remove each effect with its original right-click action.",
+  "qaClass": 4,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpells": [674],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"mainHandTimer","phase":"weapon-enchant-main","direction":"rx","opcode":"01EB","minBytes":24,"maxBytes":24,"minCount":1,"maxCount":1},
+    {"name":"offHandTimer","phase":"weapon-enchant-off","direction":"rx","opcode":"01EB","minBytes":24,"maxBytes":24,"minCount":1,"maxCount":1},
+    {"name":"noCancellationWithoutEnchants","phase":"weapon-enchant-empty","direction":"tx","opcode":"0379","minCount":0,"maxCount":0}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"realmRestoresBothTimers","direction":"rx","opcode":"01EB","minBytes":24,"maxBytes":24,"minCount":2},
+    {"name":"noReapplicationOnLogin","direction":"tx","opcode":"00AB","minCount":0,"maxCount":0},
+    {"name":"leftClickLeavesBothEnchants","phase":"weapon-enchant-left-click","direction":"tx","opcode":"0379","minCount":0,"maxCount":0},
+    {"name":"mainHandCancellation","phase":"weapon-enchant-cancel-main","direction":"tx","opcode":"0379","minBytes":4,"maxBytes":4,"minCount":1,"maxCount":1},
+    {"name":"offHandCancellation","phase":"weapon-enchant-cancel-off","direction":"tx","opcode":"0379","minBytes":4,"maxBytes":4,"minCount":1,"maxCount":1},
+    {"name":"noDuplicateCancellation","phase":"weapon-enchant-cleared","direction":"tx","opcode":"0379","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==80); for _,id in ipairs({2092,4565}) do if GetItemCount(id)==0 then SendChatMessage('.additem '..id,'SAY') end end; SendChatMessage('.additem 12404 2','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(2092)==1 and GetItemCount(4565)==1 and GetItemCount(12404)==2 and GetItemInfo(2092) and GetItemInfo(4565) and GetItemInfo(12404)","timeout":20},
+    {"op":"lua","code":"if GetInventoryItemID('player',16)~=2092 then EquipItemByName(2092,16) end; if GetInventoryItemID('player',17)~=4565 then EquipItemByName(4565,17) end; SetCVar('buffDurations','1')"},
+    {"op":"lua_wait","condition":"GetInventoryItemID('player',16)==2092 and GetInventoryItemID('player',17)==4565 and select(3,UnitDamage('player'))>0","timeout":20},
+    {"op":"lua","code":"print('QA_MOVE weapon-enchant-empty'); assert(select('#',GetWeaponEnchantInfo())==6 and not GetWeaponEnchantInfo() and not select(4,GetWeaponEnchantInfo()) and not TempEnchant1:IsVisible() and not TempEnchant2:IsVisible()); assert(not pcall(CancelItemTempEnchantment,0) and not pcall(CancelItemTempEnchantment,3)); CancelItemTempEnchantment(1); CancelItemTempEnchantment(2); QADamageBefore={UnitDamage('player')}; print('QA_WEAPON_ENCHANT_DAMAGE before',unpack(QADamageBefore,1,4)); function QAStoneSlot() for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==12404 then return slot end end end"},
+    {"op":"lua","code":"print('QA_MOVE weapon-enchant-main'); UseContainerItem(0,assert(QAStoneSlot())); assert(SpellIsTargeting()); PickupInventoryItem(16)"},
+    {"op":"lua_wait","condition":"(function() local has,time,charges,other=GetWeaponEnchantInfo(); return has==1 and time>3580000 and time<=3600000 and charges==0 and other==nil and GetItemCount(12404)==1 and math.abs(UnitDamage('player')-QADamageBefore[1]-8)<0.05 and select(3,UnitDamage('player'))==QADamageBefore[3] and TempEnchant1:IsVisible() and TempEnchant1:GetID()==16 and not TempEnchant2:IsVisible() end)()","timeout":20},
+    {"op":"wait","seconds":2.5},
+    {"op":"lua","code":"print('QA_MOVE weapon-enchant-off'); UseContainerItem(0,assert(QAStoneSlot())); assert(SpellIsTargeting()); PickupInventoryItem(17)"},
+    {"op":"lua_wait","condition":"(function() local main,mainTime,mainCharges,off,offTime,offCharges=GetWeaponEnchantInfo(); return main==1 and off==1 and mainCharges==0 and offCharges==0 and mainTime>3500000 and offTime<=3600000 and offTime-mainTime>2000 and GetItemCount(12404)==0 and select(3,UnitDamage('player'))>QADamageBefore[3] and TempEnchant1:IsVisible() and TempEnchant1:GetID()==17 and TempEnchant1Duration:IsVisible() and TempEnchant2:IsVisible() and TempEnchant2:GetID()==16 and TempEnchant2Duration:IsVisible() end)()","timeout":20},
+    {"op":"lua","code":"QAInitialMainTime=select(2,GetWeaponEnchantInfo()); QAInitialOffTime=select(5,GetWeaponEnchantInfo()); print('QA_WEAPON_ENCHANT_DAMAGE both',unpack({UnitDamage('player')},1,4)); function QASharpenedTooltip(name,frame) if not GameTooltip:IsVisible() or not GameTooltip:IsOwned(frame) or GameTooltipTextLeft1:GetText()~=name then return false end; for i=1,GameTooltip:NumLines() do local row=_G['GameTooltipTextLeft'..i]; local text=row and row:GetText(); if text and text:find('Sharpened (+8 Damage) (',1,true) then return true end end end"},
+    {"op":"hover_frame","name":"TempEnchant2","timeout":10},
+    {"op":"lua_wait","condition":"QASharpenedTooltip('Worn Dagger',TempEnchant2)","timeout":10},
+    {"op":"capture","name":"01-both-weapon-enchants-main-hand-tooltip"},
+    {"op":"hover_frame","name":"TempEnchant1","timeout":10},
+    {"op":"lua_wait","condition":"QASharpenedTooltip('Simple Dagger',TempEnchant1)","timeout":10},
+    {"op":"wait","seconds":4},
+    {"op":"lua","code":"local _,mainTime,_,_,offTime=GetWeaponEnchantInfo(); assert(QAInitialMainTime-mainTime>3000 and QAInitialOffTime-offTime>3000 and offTime-mainTime>2000); print('QA_WEAPON_ENCHANT_TIMERS before-relog',mainTime,offTime)"},
+    {"op":"capture","name":"02-both-weapon-enchants-off-hand-tooltip"}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua_wait","condition":"(function() local main,mainTime,mainCharges,off,offTime,offCharges=GetWeaponEnchantInfo(); return main==1 and off==1 and mainCharges==0 and offCharges==0 and mainTime>3000000 and offTime<3596500 and offTime-mainTime>1500 and GetInventoryItemID('player',16)==2092 and GetInventoryItemID('player',17)==4565 and GetItemCount(12404)==0 and TempEnchant1:IsVisible() and TempEnchant1:GetID()==17 and TempEnchant2:IsVisible() and TempEnchant2:GetID()==16 end)()","timeout":20},
+    {"op":"lua","code":"QARelogDamage={UnitDamage('player')}; print('QA_WEAPON_ENCHANT_TIMERS after-relog',select(2,GetWeaponEnchantInfo()),select(5,GetWeaponEnchantInfo())); print('QA_WEAPON_ENCHANT_DAMAGE relog',unpack(QARelogDamage,1,4)); print('QA_MOVE weapon-enchant-left-click')"},
+    {"op":"capture","name":"03-weapon-enchants-restored-at-login"},
+    {"op":"click_frame","name":"TempEnchant2","button":"LeftButton","timeout":10},
+    {"op":"lua","code":"assert(GetWeaponEnchantInfo()==1 and select(4,GetWeaponEnchantInfo())==1); print('QA_MOVE weapon-enchant-cancel-main')"},
+    {"op":"click_frame","name":"TempEnchant2","button":"RightButton","timeout":10},
+    {"op":"lua_wait","condition":"(function() local main,mainTime,mainCharges,off,offTime=GetWeaponEnchantInfo(); return main==nil and mainTime==nil and mainCharges==nil and off==1 and offTime>3000000 and math.abs(QARelogDamage[1]-UnitDamage('player')-8)<0.05 and select(3,UnitDamage('player'))==QARelogDamage[3] and TempEnchant1:IsVisible() and TempEnchant1:GetID()==17 and not TempEnchant2:IsVisible() end)()","timeout":15},
+    {"op":"capture","name":"04-main-hand-cancelled-off-hand-still-active"},
+    {"op":"lua","code":"print('QA_WEAPON_ENCHANT_DAMAGE only-off',unpack({UnitDamage('player')},1,4)); print('QA_MOVE weapon-enchant-cancel-off')"},
+    {"op":"click_frame","name":"TempEnchant1","button":"RightButton","timeout":10},
+    {"op":"lua_wait","condition":"not GetWeaponEnchantInfo() and not select(4,GetWeaponEnchantInfo()) and not TempEnchant1:IsVisible() and not TempEnchant2:IsVisible() and select(3,UnitDamage('player'))<QARelogDamage[3] and math.abs(QARelogDamage[1]-UnitDamage('player')-8)<0.05 and GetInventoryItemID('player',16)==2092 and GetInventoryItemID('player',17)==4565","timeout":15},
+    {"op":"lua","code":"print('QA_MOVE weapon-enchant-cleared'); CancelItemTempEnchantment(1); CancelItemTempEnchantment(2); print('QA_WEAPON_ENCHANT_DAMAGE cleared',unpack({UnitDamage('player')},1,4))"},
+    {"op":"capture","name":"05-both-temporary-weapon-enchants-removed"}
+  ]
+}

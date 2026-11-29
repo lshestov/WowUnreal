@@ -28,7 +28,8 @@ public:
     /** Spawn a WMO instance at the given placement. Returns the parent actor. */
     static AActor* SpawnWmo(UWorld* World, const FString& WmoPath, const FAdtWmoPlacement& Placement,
                             FMpqManager* Mpq, FWowAssetCache* Cache,AActor* Existing=nullptr,
-                            const FWmoRootData* ParsedRoot=nullptr,int32 FirstGroup=0,int32 GroupLimit=MAX_int32,TSharedPtr<FWowPreparedWmoGroup> PreparedGroup=nullptr);
+                            const FWmoRootData* ParsedRoot=nullptr,int32 FirstGroup=0,int32 GroupLimit=MAX_int32,TSharedPtr<FWowPreparedWmoGroup> PreparedGroup=nullptr,
+                            const FTransform* TransportTransform=nullptr);
     static TSharedPtr<FWowPreparedWmoGroup> PrepareGroup(FMpqManager* Mpq,const FString& Path,const FWmoRootData& Root,int32 Index);
 
     /** Query the number of groups in a WMO root file without spawning anything. Returns 0 on failure. */

@@ -141,6 +141,13 @@ struct FWowGameplayProbe
     FVector SavedOfflinePlayerPosition=FVector::ZeroVector;
     TOptional<FVector> SavedProbePawnPosition;
     TOptional<FVector> SavedProbeServerPosition;
+    struct FTransportProbePose
+    {
+        uint64 Guid;
+        FVector Position;
+        FVector Offset;
+    };
+    TOptional<FTransportProbePose> SavedTransportPose;
     TOptional<double> SavedProbeCameraArmYards;
     uint64 SavedProbeMoverGuid = 0;
     FRotator SavedOfflinePlayerRotation=FRotator::ZeroRotator;
@@ -1943,6 +1950,77 @@ struct FWowGameplayProbe
                 Done = true;
             }
         }
+        else if (Op == TEXT("wait_transport_dock"))
+        {
+            const auto Position = Step->GetArrayField(TEXT("position"));
+            const uint32 Entry = Step->GetIntegerField(TEXT("entry"));
+            if (Position.Num() == 3)
+            {
+                const FVector Expected(Position[0]->AsNumber(), Position[1]->AsNumber(), Position[2]->AsNumber());
+                double Tolerance = .4;
+                Step->TryGetNumberField(TEXT("tolerance"), Tolerance);
+                double LatestPhase = MAX_uint32;
+                Step->TryGetNumberField(TEXT("latestPhase"), LatestPhase);
+                for (const auto& Pair : C.TransportSurfaceGuids)
+                {
+                    const auto* Actor = Pair.Key.Get();
+                    const auto* Surface = Handler.EntityManager.FindGameObject(Pair.Value);
+                    if (Actor && Surface && Surface->Entry == Entry && Surface->Movement.TransportTime <= LatestPhase
+                        && FWowCoordinate::UEToWow(Actor->GetActorLocation()).Equals(Expected, Tolerance))
+                    {
+                        Done = true;
+                        break;
+                    }
+                }
+            }
+        }
+        else if (Op == TEXT("transport_pose"))
+        {
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            const auto* Character = Cast<ACharacter>(C.GetPawn());
+            const auto* Base = Character ? Character->GetMovementBase() : nullptr;
+            if (!Player || !Character) return;
+            const auto& Movement = Player->Movement;
+            const uint32 Entry = Step->GetIntegerField(TEXT("entry"));
+            const auto* Object = Handler.EntityManager.FindGameObject(Movement.TransportGuid);
+            const bool bAttached = Object && Object->Entry == Entry && Object->IsTransportSurface()
+                && Base && C.SpawnedEntityActors.FindRef(Object->Guid).Get() == Base->GetOwner()
+                && Movement.TransportSeat == -1 && (Movement.MoveFlags & WowMovementFlags::ON_TRANSPORT);
+            const bool bAboard = Step->GetBoolField(TEXT("aboard"));
+            Done = bAboard ? bAttached : !Movement.TransportGuid && !(Movement.MoveFlags & WowMovementFlags::ON_TRANSPORT)
+                && Character->GetCharacterMovement()->IsMovingOnGround();
+            bool bAirborne = false;
+            if (Step->TryGetBoolField(TEXT("airborne"), bAirborne))
+                Done = Done && Character->GetCharacterMovement()->IsFalling() == bAirborne;
+            if (Done && bAboard)
+            {
+                double MinimumTravel = 0, MinimumWalk = 0, MaximumDrift = -1;
+                Step->TryGetNumberField(TEXT("minimumTravel"), MinimumTravel);
+                Step->TryGetNumberField(TEXT("minimumWalk"), MinimumWalk);
+                Step->TryGetNumberField(TEXT("maximumDrift"), MaximumDrift);
+                const bool bHasSample = SavedTransportPose.IsSet() && SavedTransportPose->Guid == Movement.TransportGuid;
+                const double Travel = bHasSample ? FVector::Dist(Movement.Position, SavedTransportPose->Position) : 0;
+                const double Walked = bHasSample ? FVector::Dist(Movement.TransportOffset, SavedTransportPose->Offset) : 0;
+                Done = Travel >= MinimumTravel && Walked >= MinimumWalk &&
+                    (MaximumDrift < 0 || (bHasSample && Walked <= MaximumDrift));
+                if (Done)
+                {
+                    bool bRemember = false;
+                    Step->TryGetBoolField(TEXT("remember"), bRemember);
+                    if (bRemember)
+                        SavedTransportPose = FTransportProbePose{Movement.TransportGuid, Movement.Position, Movement.TransportOffset};
+                    const auto State = MakeShared<FJsonObject>();
+                    State->SetStringField(TEXT("guid"), FString::Printf(TEXT("%016llX"), Movement.TransportGuid));
+                    State->SetNumberField(TEXT("entry"), Entry);
+                    State->SetNumberField(TEXT("travel"), Travel);
+                    State->SetNumberField(TEXT("walked"), Walked);
+                    State->SetNumberField(TEXT("time"), Movement.TransportTime);
+                    State->SetNumberField(TEXT("playerZ"), Movement.Position.Z);
+                    State->SetNumberField(TEXT("localZ"), Movement.TransportOffset.Z);
+                    Inspections->SetObjectField(Step->GetStringField(TEXT("label")), State);
+                }
+            }
+        }
         else if (Op==TEXT("wait_camera_distance"))
         {
             const auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
@@ -2038,6 +2116,84 @@ struct FWowGameplayProbe
                 Finish(C,false); return;
             }
             Done=true;
+        }
+        else if (Op == TEXT("wait_sheath_mode"))
+        {
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            Done = Player && Player->GetSheathState() == Step->GetIntegerField(TEXT("mode"));
+        }
+        else if (Op == TEXT("observe_weapon_enchant"))
+        {
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            APawn* Pawn = C.GetPawn();
+            const auto* Equipment = Player ? C.WorldHandEquipment.Find(Player->Guid) : nullptr;
+            if (!Pawn || !Equipment || Player->GetSheathState() != 1) return;
+            const auto& Slot = Equipment->Slots[0];
+            const auto& Visual = Equipment->Visuals[0];
+            const auto* Weapon = Slot.Component.Get();
+            if (!Weapon || !Weapon->IsVisible() || Slot.Attachment != FWowEquipmentManager::EAttachmentPoint::RightHand) return;
+
+            const uint32 ExpectedVisual = Step->GetIntegerField(TEXT("visual"));
+            const FName ModelPath(*Step->GetStringField(TEXT("model")));
+            int32 Attached = 0;
+            int32 Particles = 0;
+            int32 Geometry = 0;
+            for (const USceneComponent* Child : Weapon->GetAttachChildren())
+            {
+                const auto* Effect = Cast<UWowM2EmitterComponent>(Child);
+                if (!Effect || !Effect->ComponentHasTag(ModelPath)) continue;
+                ++Attached;
+                Particles += Effect->GetParticleCount();
+                Geometry += Effect->GetGeometryCount();
+            }
+            if (Visual.Id != ExpectedVisual) return;
+            if (ExpectedVisual)
+            {
+                if (Visual.Weapon.Get() != Weapon || Visual.Effects.Num() != Attached || !Attached || Particles + Geometry == 0) return;
+            }
+            else if (!Visual.Effects.IsEmpty() || Attached)
+                return;
+
+            bool bFrame = false;
+            Step->TryGetBoolField(TEXT("frame"), bFrame);
+            if (bFrame)
+            {
+                if (!SideCamera.IsValid()) SideCamera = C.GetWorld()->SpawnActor<ACameraActor>();
+                if (!SideCamera.IsValid()) return;
+                SideTarget.Reset();
+                const FVector Focus = Weapon->Bounds.Origin + FVector(0, 0, 28);
+                const FVector Offset = Pawn->GetActorRightVector() * 180
+                    + Pawn->GetActorForwardVector() * 85 + FVector(0, 0, 36);
+                SideCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
+                SideCamera->GetCameraComponent()->SetFieldOfView(66);
+                SideCamera->SetActorLocationAndRotation(Focus + Offset, (-Offset).Rotation());
+                C.SetViewTarget(SideCamera.Get());
+            }
+            if (!SideCamera.IsValid() || C.GetViewTarget() != SideCamera.Get()) return;
+            FString PreviousLabel;
+            if (Step->TryGetStringField(TEXT("sameWeaponAndCameraAs"), PreviousLabel))
+            {
+                const auto Previous = Inspections->GetObjectField(PreviousLabel);
+                if (!Previous || Previous->GetNumberField(TEXT("weaponComponent")) != Weapon->GetUniqueID()
+                    || Previous->GetStringField(TEXT("cameraPosition")) != SideCamera->GetActorLocation().ToString()
+                    || Previous->GetStringField(TEXT("cameraRotation")) != SideCamera->GetActorRotation().ToString())
+                {
+                    Failure = TEXT("The weapon or camera changed between enchant captures");
+                    Finish(C, false);
+                    return;
+                }
+            }
+            const auto State = MakeShared<FJsonObject>();
+            State->SetNumberField(TEXT("weaponComponent"), Weapon->GetUniqueID());
+            State->SetNumberField(TEXT("attachment"), static_cast<uint32>(Slot.Attachment));
+            State->SetNumberField(TEXT("visual"), Visual.Id);
+            State->SetNumberField(TEXT("attached"), Attached);
+            State->SetNumberField(TEXT("particles"), Particles);
+            State->SetNumberField(TEXT("geometry"), Geometry);
+            State->SetStringField(TEXT("cameraPosition"), SideCamera->GetActorLocation().ToString());
+            State->SetStringField(TEXT("cameraRotation"), SideCamera->GetActorRotation().ToString());
+            Inspections->SetObjectField(Step->GetStringField(TEXT("label")), State);
+            Done = true;
         }
         else if (Op==TEXT("walk"))
         {

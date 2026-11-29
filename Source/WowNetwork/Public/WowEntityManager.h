@@ -38,6 +38,11 @@ public:
     FWowDynamicObjectEntity* FindDynamicObject(uint64 Guid);
     FWowCorpseEntity* FindCorpse(uint64 Guid);
 
+    void UpdateItemEnchantTime(uint64 Guid, int32 Slot, uint32 Seconds);
+    int64 GetItemEnchantMillisecondsLeft(uint64 Guid, int32 Slot) const;
+    void UpdateItemLifetime(uint64 Guid, uint32 Seconds);
+    uint32 GetItemLifetimeSecondsLeft(uint64 Guid) const;
+
     /** Remove an entity */
     void Remove(uint64 Guid);
 
@@ -69,4 +74,7 @@ public:
 
 private:
     TMap<uint64, TSharedPtr<FWowEntity>> Entities;
+    // A login can deliver timers before it creates the item objects.
+    TMap<uint64, TMap<int32, double>> ItemEnchantDeadlines;
+    TMap<uint64, double> ItemLifetimeDeadlines;
 };

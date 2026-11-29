@@ -95,6 +95,15 @@ bool FIdleWowEquipmentModels::RunTest(const FString& Parameters)
     FMpqManager Mpq;
     if (!TestTrue(TEXT("Existing MPQs open"), Mpq.Initialize(DataPath))) return false;
     auto& Dbc = FDbcStore::Get(); Dbc.LoadAll(Mpq); Dbc.LoadDeferred(Mpq);
+    const auto& ItemData = Dbc.ItemUi();
+    const uint32 Scourgebane = 3093u << 16;
+    TestEqual(TEXT("Scourgebane visible on a weapon with a nonvisual permanent enchant"), ItemData.ResolveWeaponVisual(0,Scourgebane|250u),104u);
+    TestEqual(TEXT("Crusader occupies the visual before a temporary enchant"), ItemData.ResolveWeaponVisual(0,Scourgebane|1900u),103u);
+    TestEqual(TEXT("The display's intrinsic visual takes precedence"), ItemData.ResolveWeaponVisual(2,Scourgebane|1900u),2u);
+    TestEqual(TEXT("Dense sharpening has no authored glow"), ItemData.ResolveWeaponVisual(0,1643u << 16),0u);
+    const auto* Glow = ItemData.WeaponVisual(104);
+    if (!TestTrue(TEXT("All five Scourgebane attachments resolve the MPQ's white glow"),
+        Glow && Glow->Num()==5 && !Glow->ContainsByPredicate([](const FString& Path) { return !Path.EndsWith(TEXT("WhiteGlow_High.m2")); }))) return false;
     FWowAssetCache Cache;
     UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
     GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);

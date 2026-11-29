@@ -105,15 +105,40 @@ TArray<uint8> UWowConnectionManager::BuildMovementPacket(uint64 Guid,const FWowM
     return Data;
 }
 
+TArray<uint8> UWowConnectionManager::BuildTransportChangeMovementPacket(uint64 Guid, const FWowMovementInfo& Movement,
+    uint32 TimeMilliseconds, uint32 PreviousTransportTime)
+{
+    FWowMovementInfo Report = Movement;
+    // Wrath includes the transport block on both edges. On disembark its zero GUID
+    // is accompanied by the mover's world pose and the preceding transport time.
+    Report.MoveFlags |= WowMovementFlags::ON_TRANSPORT;
+    Report.MoveFlags2 &= ~WowMovementFlag2::InterpolatedMovement;
+    Report.TransportSeat = -1;
+    if (!Report.TransportGuid)
+    {
+        Report.TransportOffset = Report.Position;
+        Report.TransportOrientation = Report.Orientation;
+        Report.TransportTime = PreviousTransportTime;
+    }
+    else if (PreviousTransportTime != Report.TransportTime)
+    {
+        Report.MoveFlags2 |= WowMovementFlag2::InterpolatedMovement;
+        Report.TransportTime2 = PreviousTransportTime;
+    }
+    return BuildMovementPacket(Guid, Report, TimeMilliseconds);
+}
+
 void UWowConnectionManager::SendMovementInfo(int32 Opcode,const FWowMovementInfo& Movement,uint64 ControlledGuid)
 {
     if (!WorldSocket.IsValid() || State!=EWowSessionState::WorldInGame) return;
     const uint64 Guid=ControlledGuid ? ControlledGuid : PacketHandler.EntityManager.LocalPlayerGuid;
     if (!Guid || PacketHandler.GetActiveMover()!=Guid) return;
     PacketHandler.RememberLocalMovement(Guid, Movement);
+    uint32 PreviousTransportTime = 0;
     if (auto* Local=PacketHandler.EntityManager.FindUnit(Guid))
     {
         auto& Current=Local->Movement;
+        PreviousTransportTime = Current.TransportTime;
         Current.Position=Movement.Position; Current.Orientation=Movement.Orientation; Current.MoveFlags=Movement.MoveFlags;
         Current.MoveFlags2=Movement.MoveFlags2;
         Current.TransportGuid=Movement.TransportGuid; Current.TransportOffset=Movement.TransportOffset;
@@ -123,7 +148,10 @@ void UWowConnectionManager::SendMovementInfo(int32 Opcode,const FWowMovementInfo
     }
     // The protocol clock is milliseconds, independent of the CPU cycle counter.
     const uint32 Time=uint32(uint64(FPlatformTime::Seconds()*1000.0));
-    WorldSocket->SendPacket(uint32(Opcode),BuildMovementPacket(Guid,Movement,Time));
+    auto Body = Opcode == WowOpcode::CMSG_MOVE_CHNG_TRANSPORT
+        ? BuildTransportChangeMovementPacket(Guid, Movement, Time, PreviousTransportTime)
+        : BuildMovementPacket(Guid, Movement, Time);
+    WorldSocket->SendPacket(uint32(Opcode), Body);
 }
 
 void FWowPacketHandler::RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement)

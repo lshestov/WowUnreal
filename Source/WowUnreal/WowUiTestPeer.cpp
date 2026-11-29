@@ -31,7 +31,7 @@ bool FWowUiTestPeer::Start(const FString& Fixture,uint64 MainGuid,bool CleanupOn
         if(auto* P=Client->PacketHandler.EntityManager.GetLocalPlayer()) {P->Movement.Position=Position; P->Movement.Orientation=Orientation;}
         Client->SendTeleportAck(Guid,Order,Time);
     });
-    Client->PacketHandler.OnMapTransfer.AddLambda([this](uint32,float,float,float,float)
+    Client->PacketHandler.OnMapTransfer.AddLambda([this](uint32,float,float,float,float,uint32)
     {
         // NEW_WORLD has already updated the peer's authoritative map/position.
         if(Client.IsValid()) Client->SendRawPacket(WowOpcode::MSG_MOVE_WORLDPORT_ACK,{});

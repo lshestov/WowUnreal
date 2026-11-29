@@ -532,7 +532,9 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     Item.SocketBonus = R.ReadU32();
     Item.GemProperties = R.ReadU32();
     Item.RequiredDisenchantSkill = R.ReadU32();
-    R.Skip(16); // Armor damage modifier, duration, item limit category, holiday.
+    R.Skip(4); // Armor damage modifier.
+    Item.DurationSeconds = R.ReadU32();
+    R.Skip(8); // Item limit category, holiday.
 
     const auto& Stored=ItemTemplates.Add(Item.Id,MoveTemp(Item));
     bool LootChanged=false;

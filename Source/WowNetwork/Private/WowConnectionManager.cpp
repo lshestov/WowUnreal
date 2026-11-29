@@ -140,6 +140,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
             OnLogoutComplete.Broadcast();
             TArray<uint64> Guids; PacketHandler.EntityManager.GetAll().GetKeys(Guids);
             for(uint64 Guid:Guids) PacketHandler.EntityManager.Remove(Guid);
+            PacketHandler.EntityManager.Clear();
             PacketHandler.EntityManager.LocalPlayerGuid=0; TargetGuid=0; CursorPayload=FCursorPayloadState();
             PacketHandler.LocalAutoRepeatSpell=0; PacketHandler.LocalMeleeAttacking=false;
             PacketHandler.ResetLocalCombatResources();
@@ -158,6 +159,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
             PacketHandler.ResetTotems();
             PacketHandler.ResetItemText();
             PacketHandler.ResetSocketGems();
+            PacketHandler.ResetLocalSheathRequest();
             RepairCursor=false; PacketHandler.GuildCanRepair=false; PacketHandler.GuildRepairRequested=false; PacketHandler.GuildRepairId=0; PacketHandler.GuildWithdrawMoney=0; PacketHandler.ResetGuildState(); PacketHandler.ResetInspectState(); PacketHandler.ArenaIdentities.Reset(); PacketHandler.ResetPvpState(); PacketHandler.ResetLfgState(); PacketHandler.ResetAchievementState(); PacketHandler.ItemRefunds.Empty(); PacketHandler.RequestedItemRefunds.Empty(); PacketHandler.TotalPlayedTime=0; PacketHandler.PlayedTimeReceived=0; PacketHandler.PlayedTimeRequested=false;
             PacketHandler.WeaponProficiency=PacketHandler.ArmorProficiency=0; PacketHandler.HasWeaponProficiency=PacketHandler.HasArmorProficiency=false;
             RequestCharacterList(); return;
@@ -254,6 +256,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
     }
 
     PacketHandler.EntityManager.LocalPlayerGuid = static_cast<uint64>(G);
+    PacketHandler.ResetLocalSheathRequest();
     PacketHandler.ResetLocalStandState();
     PacketHandler.CompletedQuests.Reset();
     PacketHandler.QuestLog.Reset();
@@ -1660,6 +1663,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 
 void UWowConnectionManager::Disconnect()
 {
+    PacketHandler.ResetLocalSheathRequest();
     PacketHandler.AccountDataTimes = {};
     PacketHandler.ResetLocalCombatResources();
     PacketHandler.RealmAddonRules.Reset();

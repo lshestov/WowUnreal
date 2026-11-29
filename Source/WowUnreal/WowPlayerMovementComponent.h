@@ -17,6 +17,7 @@ public:
     uint32 GetSurfaceEffects() const { return SurfaceEffects; }
     virtual bool IsMovingOnGround() const override;
     virtual float GetMaxSpeed() const override;
+    virtual void SetBase(UPrimitiveComponent* NewBase, FName BoneName = NAME_None, bool bNotifyActor = true) override;
 
 protected:
     virtual FRotator ComputeOrientToMovementRotation(const FRotator& CurrentRotation, float DeltaTime,

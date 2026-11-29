@@ -30,7 +30,7 @@ public:
 
     void StartLoginFlow();
     /** Reuse loading/collision gating for a server-confirmed far teleport. */
-    bool BeginMapTransfer(uint32 MapId,const FVector& Position,float Orientation);
+    bool BeginMapTransfer(uint32 MapId,const FVector& Position,float Orientation, bool bAwaitTransportSpawn);
 
     UPROPERTY()
     TObjectPtr<UWowConnectionManager> ConnectionManager;

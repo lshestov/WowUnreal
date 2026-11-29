@@ -41,6 +41,7 @@ public:
         FLinearColor FallbackLight=FLinearColor::Black;
     };
     FString Path;
+    static const FName TransportGeometryTag;
     uint32 RootId=0,NameSet=0;
     FBox Bounds=FBox(ForceInit);
     TArray<FGroup> Groups;

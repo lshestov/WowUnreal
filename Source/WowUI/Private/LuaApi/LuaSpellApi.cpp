@@ -41,9 +41,11 @@ TArray<uint32> Forms(FWowLuaContext* C)
     Result.Sort([](uint32 A,uint32 B) { return FDbcStore::Get().Spells().GetById(A)->EffectMiscValue[0]<FDbcStore::Get().Spells().GetById(B)->EffectMiscValue[0]; });
     return Result;
 }
-uint32 Form(lua_State* L)
+uint32 Form(lua_State* L, int32 Argument = 1)
 {
-    const auto List=Forms(WowLuaApi::GetContext(L)); const int32 I=luaL_checkinteger(L,1)-1; return List.IsValidIndex(I)?List[I]:0;
+    const double Slot = luaL_checknumber(L, Argument);
+    const auto List = Forms(WowLuaApi::GetContext(L));
+    return Slot >= 1 && Slot < List.Num() + 1.0 ? List[static_cast<int32>(Slot) - 1] : 0;
 }
 TArray<uint32> Companions(lua_State* L)
 {
@@ -307,6 +309,31 @@ int WowLuaApi::SetSpellTooltip(lua_State* L)
     const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr;
     C->FrameManager->TooltipSetSpell(H,Id,P?P->GetLevel():1); return 0;
 }
+int WowLuaApi::SetShapeshiftTooltip(lua_State* L)
+{
+    const uint32 SpellId = Form(L, 2);
+    auto* Context = GetContext(L);
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    if (!SpellId || !Player || !Context->FrameManager)
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    lua_getfield(L, 1, "__handle");
+    const int64 Handle = lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    const auto* Cooldown = Context->ConnectionManager->PacketHandler.GetActiveSpellCooldown(SpellId);
+    const double Remaining = Cooldown && !Cooldown->bOnHold ? Cooldown->End() - FPlatformTime::Seconds() : 0.0;
+    const uint32 Seconds = Remaining >= 60 ? FMath::CeilToInt(Remaining) : FMath::Max(0, FMath::FloorToInt(Remaining));
+    const FString CooldownText = Remaining > 0 ? FormatTooltipDuration(L, TEXT("ITEM_COOLDOWN_TIME"), Seconds) : FString();
+    const ETooltipSpellStyle Style = GetUiPreference(L, TEXT("cvar_ubertooltips"), 1)
+        ? ETooltipSpellStyle::Shapeshift : ETooltipSpellStyle::ShapeshiftBrief;
+    Context->FrameManager->TooltipSetSpell(Handle, SpellId, Player->GetLevel(), false, nullptr, Style, CooldownText);
+    if (Remaining > 0) lua_pushnumber(L, 1);
+    else lua_pushnil(L);
+    return 1;
+}
 int WowLuaApi::SetAuraTooltip(lua_State* L,const char* DefaultFilter)
 {
     auto* C=GetContext(L); if(!C || !C->FrameManager) return 0;
@@ -459,6 +486,11 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
     });
     RegisterSpell(L,"GetShapeshiftFormCooldown",[](lua_State* S)->int { return PushSpellCooldown(S,Form(S),true); });
     RegisterSpell(L,"CastShapeshiftForm",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Id=Form(S); if(C && C->ConnectionManager && Id) C->ConnectionManager->SendCastSpell(Id,C->EntityManager->LocalPlayerGuid); return 0; });
+    RegisterSpell(L, "ToggleSheath", [](lua_State* S) -> int {
+        const auto* Context = GetContext(S);
+        if (Context && Context->ConnectionManager) Context->ConnectionManager->PacketHandler.RequestToggleSheath();
+        return 0;
+    });
 }
 void WowLuaApi::NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Kind,bool HasRequest,uint8 Counter)
 {
@@ -476,6 +508,7 @@ void WowLuaApi::NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Ki
 #else
 void WowLuaApi::RegisterSpellApi(lua_State*) {}
 int WowLuaApi::SetSpellTooltip(lua_State*) { return 0; }
+int WowLuaApi::SetShapeshiftTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetAuraTooltip(lua_State*,const char*) { return 0; }
 int WowLuaApi::PushSpellCooldown(lua_State*, uint32, bool) { return 0; }
 void WowLuaApi::NotifyCastState(lua_State*,uint64,uint32,uint8,bool,uint8) {}

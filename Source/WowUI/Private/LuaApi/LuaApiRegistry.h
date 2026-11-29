@@ -236,8 +236,11 @@ namespace WowLuaApi
     void ShowSocketingTooltip(lua_State* L, uint32 ItemId, const FWowItemEntity* Item = nullptr, bool bDestroyed = false);
     int SetHyperlinkCompareItem(lua_State* L);
     void UpdateItemComparisons(lua_State* L);
+    void UpdateItemTooltipDurations(lua_State* L);
+    FString FormatTooltipDuration(lua_State* L, const TCHAR* Stem, uint32 Seconds, const FString& Prefix = FString());
     int TryOnItem(lua_State* L);
     int SetSpellTooltip(lua_State* L);
+    int SetShapeshiftTooltip(lua_State* L);
     int SetActionTooltip(lua_State* L);
     const FAuraInfo* FindUnitAura(lua_State* L,int32 UnitIndex,const char* DefaultFilter);
     int SetAuraTooltip(lua_State* L,const char* DefaultFilter);

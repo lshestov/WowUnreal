@@ -45,6 +45,8 @@ namespace ObjectField
 // Item fields (offset from OBJECT_END)
 namespace ItemField
 {
+    inline constexpr int32 TEMP_ENCHANTMENT_SLOT = 1;
+    inline constexpr int32 ENCHANTMENT_SLOT_COUNT = 12;
     inline constexpr uint16 BASE = ObjectField::END;
 
     inline constexpr uint16 OWNER                = BASE + 0x0000; // 2

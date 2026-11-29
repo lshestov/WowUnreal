@@ -145,6 +145,43 @@ FWowItemEntity* Equipped(FWowLuaContext* C,int32 Slot)
 {
     return C && C->EntityManager?C->EntityManager->FindItem(InventoryGuid(C,Slot)):nullptr;
 }
+
+int GetWeaponEnchantInfo(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    constexpr int32 EnchantSlot = ItemField::TEMP_ENCHANTMENT_SLOT;
+    for (const uint8 WeaponSlot : {PlayerField::EQUIPMENT_SLOT_MAINHAND, PlayerField::EQUIPMENT_SLOT_OFFHAND})
+    {
+        const auto* Item = Equipped(Context, WeaponSlot + 1);
+        if (!Item || !Item->GetEnchantmentId(EnchantSlot))
+        {
+            lua_pushnil(L);
+            lua_pushnil(L);
+            lua_pushnil(L);
+            continue;
+        }
+
+        lua_pushnumber(L, 1);
+        if (Item->GetEnchantmentDuration(EnchantSlot))
+            lua_pushnumber(L, Context->EntityManager->GetItemEnchantMillisecondsLeft(Item->Guid, EnchantSlot));
+        else
+            lua_pushnil(L);
+        lua_pushnumber(L, Item->GetEnchantmentCharges(EnchantSlot));
+    }
+    return 6;
+}
+
+int CancelItemTempEnchantment(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->EntityManager || !Context->EntityManager->GetLocalPlayer()) return 0;
+    const double Hand = lua_tonumber(L, 1);
+    if (!(Hand >= 1 && Hand < 3)) return luaL_error(L, "Usage: CancelItemTempEnchantment(slot)");
+    const uint32 WeaponSlot = static_cast<uint32>(Hand) - 1 + PlayerField::EQUIPMENT_SLOT_MAINHAND;
+    if (Context->ConnectionManager) Context->ConnectionManager->PacketHandler.CancelTempEnchantment(WeaponSlot);
+    return 0;
+}
+
 FWowItemEntity* UnitEquipped(lua_State* L,int32 UnitIndex,int32 Slot)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C || !C->EntityManager) return nullptr;
@@ -524,6 +561,42 @@ FString ItemTooltipText(lua_State* L, const TCHAR* Key, const TCHAR* Fallback, s
     return Text;
 }
 
+}
+
+FString WowLuaApi::FormatTooltipDuration(lua_State* L, const TCHAR* Stem, uint32 Seconds, const FString& Prefix)
+{
+    constexpr uint32 Minute = 60;
+    constexpr uint32 Hour = 60 * Minute;
+    constexpr uint32 Day = 24 * Hour;
+    struct FDurationUnit
+    {
+        uint32 SecondsPerUnit;
+        uint32 MinimumSeconds;
+        const TCHAR* Suffix;
+        const TCHAR* ItemFormat;
+        const TCHAR* EnchantFormat;
+        const TCHAR* CooldownFormat;
+    };
+    static constexpr FDurationUnit Units[] = {
+        {Day, Day - Hour + 1, TEXT("_DAYS"), TEXT("Duration: %d |4day:days;"), TEXT("%s (%d |4day:days;)"), TEXT("Cooldown remaining: %d |4day:days;")},
+        {Hour, Hour - Minute + 1, TEXT("_HOURS"), TEXT("Duration: %d |4hour:hrs;"), TEXT("%s (%d |4hour:hours;)"), TEXT("Cooldown remaining: %d |4hour:hours;")},
+        {Minute, Minute, TEXT("_MIN"), TEXT("Duration: %d min"), TEXT("%s (%d min)"), TEXT("Cooldown remaining: %d min")},
+        {1, 0, TEXT("_SEC"), TEXT("Duration: %d sec"), TEXT("%s (%d sec)"), TEXT("Cooldown remaining: %d sec")},
+    };
+    for (const auto& Unit : Units)
+    {
+        if (Seconds < Unit.MinimumSeconds) continue;
+        const auto Count = LexToString(Seconds / Unit.SecondsPerUnit + (Seconds % Unit.SecondsPerUnit != 0));
+        const FString Key = FString(Stem) + Unit.Suffix;
+        const TCHAR* Format = FCString::Strcmp(Stem, TEXT("ITEM_COOLDOWN_TIME")) == 0 ? Unit.CooldownFormat : Unit.ItemFormat;
+        return Prefix.IsEmpty() ? ItemTooltipText(L, *Key, Format, {Count})
+            : ItemTooltipText(L, *Key, Unit.EnchantFormat, {Prefix, Count});
+    }
+    return {};
+}
+
+namespace
+{
 void AddItemResistances(lua_State* L, FWowFrameManager& Frames, int64 Handle, const FWowItemTemplate& Data)
 {
     bool bEqual = true;
@@ -754,6 +827,16 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
             const uint32 EnchantId = Item->GetField(ItemField::ENCHANTMENT_1_1);
             const auto* Enchant = FDbcStore::Get().ItemUi().Enchant(EnchantId);
             if (Enchant && !Enchant->Name.IsEmpty()) F->TooltipAddLine(H,Enchant->Name,0,1,0,false);
+            constexpr int32 TempSlot = ItemField::TEMP_ENCHANTMENT_SLOT;
+            if (const auto* Temporary = FDbcStore::Get().ItemUi().Enchant(Item->GetEnchantmentId(TempSlot));
+                Temporary && !Temporary->Name.IsEmpty())
+            {
+                const int64 Remaining = C->EntityManager ? C->EntityManager->GetItemEnchantMillisecondsLeft(Item->Guid, TempSlot) : 0;
+                const uint32 Seconds = static_cast<uint32>((Remaining + (Remaining >= 60000 ? 999 : 0)) / 1000);
+                const FString Line = Remaining ? WowLuaApi::FormatTooltipDuration(L, TEXT("ITEM_ENCHANT_TIME_LEFT"), Seconds, Temporary->Name)
+                    : Temporary->Name;
+                F->TooltipAddLine(H, Line, 0, 1, 0, false);
+            }
         }
         if(T->RequiredLevel>1) F->TooltipAddLine(H,FString::Printf(TEXT("Requires Level %u"),T->RequiredLevel),1,1,1,false);
         if(T->StartQuest) F->TooltipAddLine(H,Localized(L,TEXT("ITEM_STARTS_QUEST"),TEXT("This Item Begins a Quest")),1,.82f,0,false);
@@ -766,6 +849,18 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
         {
             const uint32 Current = Item ? Item->GetField(ItemField::DURABILITY) : Maximum;
             F->TooltipAddLine(H,ItemTooltipNumbers(L,TEXT("DURABILITY_TEMPLATE"),TEXT("Durability %d / %d"),{Current,Maximum}),1,1,1,false);
+        }
+        if (T->DurationSeconds && View != EItemTooltipView::SocketPreview)
+        {
+            uint32 Seconds = T->DurationSeconds;
+            if (Item && Item->Guid && C->EntityManager && C->EntityManager->FindItem(Item->Guid) == Item)
+            {
+                Seconds = C->EntityManager->GetItemLifetimeSecondsLeft(Item->Guid);
+                State->TimedItemGuid = Item->Guid;
+                State->ItemDurationLine = State->Lines.Num();
+                State->ItemDurationDisplaySeconds = Seconds;
+            }
+            F->TooltipAddLine(H, WowLuaApi::FormatTooltipDuration(L, TEXT("ITEM_DURATION"), Seconds), 1, 1, 1, false);
         }
     }
     F->SetFrameVisible(H,true);
@@ -943,6 +1038,34 @@ void WowLuaApi::UpdateItemComparisons(lua_State* L)
     }
     lua_pushboolean(L,Compare); lua_setfield(L,Tip,"comparing"); lua_settop(L,Top);
 }
+
+void WowLuaApi::UpdateItemTooltipDurations(lua_State* L)
+{
+    auto* Context = GetContext(L);
+    if (!Context || !Context->FrameManager || !Context->EntityManager) return;
+    auto& Frames = *Context->FrameManager;
+    const auto& Entities = *Context->EntityManager;
+    for (const int64 Handle : Frames.GetVisibleTimedItemTooltips())
+    {
+        auto* State = Frames.GetTooltipState(Handle);
+        if (!State->TimedItemGuid || !State->Lines.IsValidIndex(State->ItemDurationLine)) continue;
+        if (!Entities.FindItem(State->TimedItemGuid))
+        {
+            Frames.TooltipClearLines(Handle);
+            Frames.SetFrameVisible(Handle, false);
+            continue;
+        }
+
+        const uint32 Seconds = Entities.GetItemLifetimeSecondsLeft(State->TimedItemGuid);
+        if (Seconds == State->ItemDurationDisplaySeconds) continue;
+        State->ItemDurationDisplaySeconds = Seconds;
+        FString Text = FormatTooltipDuration(L, TEXT("ITEM_DURATION"), Seconds);
+        auto& Line = State->Lines[State->ItemDurationLine];
+        if (Line.Text == Text) continue;
+        Line.Text = MoveTemp(Text);
+        Frames.TooltipUpdateDisplay(Handle);
+    }
+}
 int WowLuaApi::SetHyperlinkCompareItem(lua_State* L)
 {
     auto* C=GetContext(L); const uint32 Id=ItemId(L,2); const int32 Index=luaL_optinteger(L,3,1)-1;
@@ -1027,6 +1150,8 @@ int WowLuaApi::SetActionTooltip(lua_State* L)
 }
 void WowLuaApi::RegisterItemApi(lua_State* L)
 {
+    RegisterItem(L, "GetWeaponEnchantInfo", GetWeaponEnchantInfo);
+    RegisterItem(L, "CancelItemTempEnchantment", CancelItemTempEnchantment);
     RegisterItem(L,"SocketContainerItem",[](lua_State* S)->int {
         const int32 Bag=luaL_checkinteger(S,1), Slot=luaL_checkinteger(S,2);
         if (const auto* Item=BagItem(GetContext(S),Bag,Slot)) OpenSocketItem(S,Item->Guid);
@@ -1195,6 +1320,8 @@ void WowLuaApi::ShowQuestItemTooltip(lua_State*,int64,uint32) {}
 void WowLuaApi::ShowSocketingTooltip(lua_State*,uint32,const FWowItemEntity*,bool) {}
 int WowLuaApi::SetHyperlinkCompareItem(lua_State*) { return 0; }
 void WowLuaApi::UpdateItemComparisons(lua_State*) {}
+void WowLuaApi::UpdateItemTooltipDurations(lua_State*) {}
+FString WowLuaApi::FormatTooltipDuration(lua_State*, const TCHAR*, uint32, const FString&) { return {}; }
 int WowLuaApi::TryOnItem(lua_State*) { return 0; }
 const FWowItemTemplate* WowLuaApi::QueryItemTemplate(FWowLuaContext*,uint32) { return nullptr; }
 FString WowLuaApi::ItemLinkForUi(FWowLuaContext*,uint32) { return {}; }

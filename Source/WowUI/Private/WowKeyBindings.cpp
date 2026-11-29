@@ -16,7 +16,7 @@ const TArray<FBinding>& Defaults()
 {
     static const TArray<FBinding> Values={
         {"HEADER_MOVEMENT","",{}},{"MOVEFORWARD","W",EKeys::W},{"MOVEBACKWARD","S",EKeys::S},{"STRAFELEFT","A",EKeys::A},{"STRAFERIGHT","D",EKeys::D},
-        {"JUMP","SPACE",EKeys::SpaceBar},{"SITORSTAND","X",EKeys::X},{"TOGGLEAUTORUN","NUMLOCK",EKeys::NumLock},{"TOGGLERUN","/",EKeys::Slash},
+        {"JUMP","SPACE",EKeys::SpaceBar},{"SITORSTAND","X",EKeys::X},{"TOGGLESHEATH","Z",EKeys::Z},{"TOGGLEAUTORUN","NUMLOCK",EKeys::NumLock},{"TOGGLERUN","/",EKeys::Slash},
         {"HEADER_ACTIONBAR","",{}},{"ACTIONBUTTON1","1",EKeys::One},{"ACTIONBUTTON2","2",EKeys::Two},{"ACTIONBUTTON3","3",EKeys::Three},
         {"ACTIONBUTTON4","4",EKeys::Four},{"ACTIONBUTTON5","5",EKeys::Five},{"ACTIONBUTTON6","6",EKeys::Six},{"ACTIONBUTTON7","7",EKeys::Seven},
         {"ACTIONBUTTON8","8",EKeys::Eight},{"ACTIONBUTTON9","9",EKeys::Nine},{"ACTIONBUTTON10","0",EKeys::Zero},{"ACTIONBUTTON11","-",EKeys::Hyphen},{"ACTIONBUTTON12","=",EKeys::Equals},

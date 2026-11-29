@@ -111,7 +111,7 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalFlightPermissionChanged, bool /*bCa
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalRootChanged, bool /*bRooted*/, FWowMovementInfo& /*Movement*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalCollisionHeightChanged, float /*Height*/, FWowMovementInfo& /*Movement*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLocalSurfaceEffectsChanged, uint32 /*Flags*/, FWowMovementInfo& /*Movement*/);
-DECLARE_MULTICAST_DELEGATE_FiveParams(FOnMapTransfer, uint32 /*MapId*/, float /*X*/, float /*Y*/, float /*Z*/, float /*Orientation*/);
+DECLARE_MULTICAST_DELEGATE_SixParams(FOnMapTransfer, uint32 /*MapId*/, float /*X*/, float /*Y*/, float /*Z*/, float /*Orientation*/, uint32 /*TransportEntry*/);
 DECLARE_MULTICAST_DELEGATE(FOnPlayerDeath);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnEntityDeath, uint64 /*Guid*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnArenaUnitDestroyed, uint64 /*Guid*/);
@@ -530,6 +530,9 @@ public:
     const FWowEquipmentSet* FindEquipmentSet(const FString& Name) const;
     TOptional<FWowEquipmentSetItemLocation> FindEquipmentSetItem(uint64 Guid) const;
     bool RequestSocketGems(uint64 ItemGuid, const uint64 (&Gems)[3]);
+    bool CancelTempEnchantment(uint32 EquipmentSlot);
+    bool RequestToggleSheath();
+    void ResetLocalSheathRequest();
     bool IsSocketRequestPending(uint64 ItemGuid) const;
     void ResetSocketGems();
     uint32 GetSocketResultRevision() const { return SocketResultRevision; }
@@ -886,6 +889,8 @@ public:
     FOnOpcodeReceived OnOpcodeReceived;
 
 private:
+    TOptional<uint8> PendingSheathMode;
+    double PendingSheathUntil = 0.0;
     struct FLocalSpellCooldownRequest
     {
         uint32 SpellId;
@@ -1113,6 +1118,8 @@ private:
     void ReadMonsterMove(FPacketReader& R, bool bTransport);
     void HandlePlayerVehicleData(FPacketReader& R);
     void HandleInventoryChangeFailure(FPacketReader& R);
+    void HandleItemTimeUpdate(FPacketReader& R);
+    void HandleItemEnchantTimeUpdate(FPacketReader& R);
     void HandleAddonInfo(FPacketReader& R);
     void HandleEquipmentSetList(FPacketReader& R);
     void HandleEquipmentSetSaved(FPacketReader& R);
@@ -1351,6 +1358,7 @@ private:
         uint16 MovementFlags = 0;
         uint64 Guid = 0;
         uint32 VehicleId = 0;
+        TOptional<uint32> TransportProgress;
         FWowMovementInfo Movement;
         TArray<TPair<uint16, uint32>> Fields;
         TArray<uint64> Removed;
@@ -1362,6 +1370,8 @@ private:
     static bool ReadUpdateFields(FPacketReader& R, TArray<TPair<uint16, uint32>>& Fields);
     void ApplyUpdateBlock(const FObjectUpdate& Update);
     void ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& Fields, FWowEntity& Entity);
+
+    TOptional<TPair<uint32, uint32>> PendingTransportMapTransfer;
 
     // Internal Warden response sender (bound to WardenHandler)
     void SendWardenResponse(uint32 Opcode, const TArray<uint8>& Data);

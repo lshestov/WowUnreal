@@ -100,6 +100,8 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_MULTIPLE_MOVES,           &FWowPacketHandler::HandleMultipleMoves);
 
     // Inventory system handlers
+    Handlers.Add(WowOpcode::SMSG_ITEM_TIME_UPDATE,        &FWowPacketHandler::HandleItemTimeUpdate);
+    Handlers.Add(WowOpcode::SMSG_ITEM_ENCHANT_TIME_UPDATE, &FWowPacketHandler::HandleItemEnchantTimeUpdate);
     Handlers.Add(WowOpcode::SMSG_INVENTORY_CHANGE_FAILURE, &FWowPacketHandler::HandleInventoryChangeFailure);
     Handlers.Add(WowOpcode::SMSG_EQUIPMENT_SET_LIST,       &FWowPacketHandler::HandleEquipmentSetList);
     Handlers.Add(WowOpcode::SMSG_EQUIPMENT_SET_SAVED,      &FWowPacketHandler::HandleEquipmentSetSaved);
@@ -410,6 +412,7 @@ void FWowPacketHandler::HandleLoginVerifyWorld(FPacketReader& R)
     CurrentMapId=MapId;
     LastLocalMovementGuid = 0;
     PendingSeatChange = {};
+    PendingTransportMapTransfer.Reset();
     OnLoginVerifyWorld.Broadcast(MapId, X, Y, Z, O);
 }
 
@@ -1677,18 +1680,13 @@ void FWowPacketHandler::HandleMoveTeleport(FPacketReader& R)
 
 void FWowPacketHandler::HandleTransferPending(FPacketReader& R)
 {
-    // SMSG_TRANSFER_PENDING
-    // uint32 mapId, optional transport info
-
-    uint32 MapId = R.ReadU32();
-
-    // Note: In some versions there may be transport GUID data here,
-    // but for basic implementation we'll just handle the map change
-
-    UE_LOG(LogWowPacket, Log, TEXT("TRANSFER_PENDING: mapId=%u"), MapId);
-
-    // This indicates a map transfer is about to happen
-    // The client should expect SMSG_NEW_WORLD next
+    PendingTransportMapTransfer.Reset();
+    if (R.Remaining() != 4 && R.Remaining() != 12) return;
+    const uint32 MapId = R.ReadU32();
+    const uint32 TransportEntry = R.Remaining() ? R.ReadU32() : 0;
+    if (TransportEntry && R.ReadU32() == CurrentMapId)
+        PendingTransportMapTransfer.Emplace(MapId, TransportEntry);
+    UE_LOG(LogWowPacket, Log, TEXT("TRANSFER_PENDING: mapId=%u transport-entry=%u"), MapId, TransportEntry);
 }
 
 void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
@@ -1711,8 +1709,11 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
     if(!FMath::IsFinite(X) || !FMath::IsFinite(Y) || !FMath::IsFinite(Z) || !FMath::IsFinite(Orientation)
         || FMath::Abs(X)>100000 || FMath::Abs(Y)>100000 || FMath::Abs(Z)>100000) return;
 
-    UE_LOG(LogWowPacket, Log, TEXT("NEW_WORLD: map=%u pos=(%.1f,%.1f,%.1f) orient=%.2f"),
-           MapId, X, Y, Z, Orientation);
+    const uint32 TransportEntry = PendingTransportMapTransfer.IsSet() && PendingTransportMapTransfer->Key == MapId
+        ? PendingTransportMapTransfer->Value : 0;
+    PendingTransportMapTransfer.Reset();
+    UE_LOG(LogWowPacket, Log, TEXT("NEW_WORLD: map=%u pos=(%.1f,%.1f,%.1f) orient=%.2f transport-entry=%u"),
+           MapId, X, Y, Z, Orientation, TransportEntry);
 
     RememberResettableInstance(CurrentMapId, MapId);
     CurrentMapId=MapId;
@@ -1731,10 +1732,19 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
     for(const auto Guid:Remove) EntityManager.Remove(Guid);
     if(auto* Player=EntityManager.GetLocalPlayer())
     {
-        auto& Move=Player->Movement; Move.Position=FVector(X,Y,Z); Move.Orientation=Orientation;
+        auto& Move=Player->Movement;
+        if (!TransportEntry)
+        {
+            Move.Position = FVector(X, Y, Z);
+            Move.Orientation = Orientation;
+        }
         Move.MoveFlags=0; Move.MoveFlags2=0; Move.FallTime=0; Move.TransportGuid=0; Move.bHasActiveSpline=false; Move.SplineWaypoints.Reset();
+        Move.TransportOffset = FVector::ZeroVector;
+        Move.TransportOrientation = 0.f;
+        Move.TransportSeat = -1;
+        Move.TransportTime = Move.TransportTime2 = 0;
     }
-    OnMapTransfer.Broadcast(MapId, X, Y, Z, Orientation);
+    OnMapTransfer.Broadcast(MapId, X, Y, Z, Orientation, TransportEntry);
 }
 
 // ── SMSG_NAME_QUERY_RESPONSE ─────────────────────────────────────────────────

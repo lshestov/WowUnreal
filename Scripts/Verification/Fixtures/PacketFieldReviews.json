@@ -4,6 +4,55 @@
   "scope": "Each conclusion covers only the fields and variants described. Items marked envelope_only cover ID and direction. Runtime observations are recorded independently.",
   "reviews": [
     {
+      "name": "CMSG_SET_SHEATHED",
+      "direction": "tx",
+      "status": "reviewed_partial",
+      "fields": "One u32 desired weapon mode. With melee and ranged weapons available, the stock sheathe binding cycles 0 sheathed, 1 melee, 2 ranged and back to 0. Missing weapons and the class ranged-mode flag change the cycle. The realm confirms the mode in the unit sheath byte. Review covers an equipped active player and the ordinary binding.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowWeaponSheath.cpp:12",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CombatPackets.cpp:20",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Unit_C.cpp:13730"
+    },
+    {
+      "name": "SMSG_ITEM_TIME_UPDATE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Full u64 item GUID and u32 remaining lifetime in seconds. The instance countdown feeds the stock item tooltip for an item template with a positive duration. Two instances can have different lifetimes. The realm owns item removal, including when the countdown reaches zero.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowItemDurationPackets.cpp:3",
+      "server": "src/azerothcore-wotlk/src/server/game/Entities/Item/Item.cpp:1087",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:4286",
+      "automation": "WowUnreal.Network.ItemDuration"
+    },
+    {
+      "name": "SMSG_ITEM_ENCHANT_TIME_UPDATE",
+      "direction": "rx",
+      "status": "reviewed_match",
+      "fields": "Full u64 item GUID, u32 enchantment slot, u32 remaining seconds and full u64 owner GUID. The local item and slot retain their own countdown, including an update before item creation. Stock weapon enchant info reads temporary enchant slot 1 and returns the remaining time in milliseconds for the equipped item in each hand. Item update fields provide the enchant ID, reported duration and charges.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowWeaponEnchantPackets.cpp:4",
+      "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/ItemPackets.cpp:125",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:4296",
+      "automation": "WowUnreal.Network.WeaponEnchants"
+    },
+    {
+      "name": "CMSG_CANCEL_TEMP_ENCHANTMENT",
+      "direction": "tx",
+      "status": "reviewed_match",
+      "fields": "One u32 zero-based equipment slot. The stock right-click for main hand sends 15 and the off hand sends 16 when the corresponding item has an enchant in temporary slot 1. The realm removes that item's effect and clears its enchant fields.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowWeaponEnchantPackets.cpp:17",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/ItemHandler.cpp:1411",
+      "original": "src/wowdecomp/WoW/Source/Object/ObjectClient/Player_C.cpp:2050",
+      "automation": "WowUnreal.Network.WeaponEnchants"
+    },
+    {
+      "name": "CMSG_MOVE_CHNG_TRANSPORT",
+      "direction": "tx",
+      "status": "reviewed_partial",
+      "fields": "Packed active mover GUID followed by flag-dependent MovementInfo. On boarding and leaving an ordinary boat or lift the report includes the transport block, with relative pose, clock and seat -1 while boarding. The exit uses a zero packed transport GUID, world pose and the preceding clock. A change in the boarding clock sets the flag for the optional second clock. Vehicle seats and spline-driven vehicle entry or exit have their own protocol paths. This review covers game-object transport crossing.",
+      "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:108",
+      "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
+      "original": "src/wowdecomp/WoW/Source/Object/MovementShared.cpp:1661",
+      "automation": "WowUnreal.Network.TransportChangePackets"
+    },
+    {
       "name": "MSG_MOVE_START_PITCH_UP",
       "direction": "tx",
       "status": "reviewed_partial",

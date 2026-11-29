@@ -65,6 +65,15 @@ float UWowPlayerMovementComponent::GetMaxSpeed() const
     return IsSurfaceMovement() ? MaxWalkSpeed : Super::GetMaxSpeed();
 }
 
+void UWowPlayerMovementComponent::SetBase(UPrimitiveComponent* NewBase, FName BoneName, bool bNotifyActor)
+{
+    const auto* Controller = CharacterOwner ? Cast<AWowGameplayController>(CharacterOwner->GetController()) : nullptr;
+    // Wrath keeps the transport reference during a jump within the ship's collision volume.
+    // Follow UE's moving base in the air while its surface remains below the capsule.
+    bStayBasedInAir = NewBase && Controller && Controller->GetTransportSurfaceGuid(NewBase->GetOwner());
+    Super::SetBase(NewBase, BoneName, bNotifyActor);
+}
+
 FRotator UWowPlayerMovementComponent::ComputeOrientToMovementRotation(const FRotator& CurrentRotation,
     float DeltaTime, FRotator& DeltaRotation) const
 {

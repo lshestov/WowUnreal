@@ -189,13 +189,51 @@ FWowCorpseEntity* FWowEntityManager::FindCorpse(uint64 Guid)
         : nullptr;
 }
 
+void FWowEntityManager::UpdateItemEnchantTime(uint64 Guid, int32 Slot, uint32 Seconds)
+{
+    if (Seconds)
+    {
+        ItemEnchantDeadlines.FindOrAdd(Guid).Add(Slot, FPlatformTime::Seconds() + Seconds);
+    }
+    else if (auto* Slots = ItemEnchantDeadlines.Find(Guid))
+    {
+        Slots->Remove(Slot);
+        if (Slots->IsEmpty()) ItemEnchantDeadlines.Remove(Guid);
+    }
+}
+
+int64 FWowEntityManager::GetItemEnchantMillisecondsLeft(uint64 Guid, int32 Slot) const
+{
+    const auto* Slots = ItemEnchantDeadlines.Find(Guid);
+    const double* Deadline = Slots ? Slots->Find(Slot) : nullptr;
+    return Deadline ? FMath::Max<int64>(0, FMath::FloorToInt64((*Deadline - FPlatformTime::Seconds()) * 1000.0)) : 0;
+}
+
+void FWowEntityManager::UpdateItemLifetime(uint64 Guid, uint32 Seconds)
+{
+    if (Seconds) ItemLifetimeDeadlines.Add(Guid, FPlatformTime::Seconds() + Seconds);
+    else ItemLifetimeDeadlines.Remove(Guid);
+}
+
+uint32 FWowEntityManager::GetItemLifetimeSecondsLeft(uint64 Guid) const
+{
+    const double* Deadline = ItemLifetimeDeadlines.Find(Guid);
+    if (!Deadline) return 0;
+    const double Remaining = *Deadline - FPlatformTime::Seconds();
+    return Remaining > 0.0 ? static_cast<uint32>(FMath::CeilToInt64(Remaining)) : 0;
+}
+
 void FWowEntityManager::Remove(uint64 Guid)
 {
+    ItemEnchantDeadlines.Remove(Guid);
+    ItemLifetimeDeadlines.Remove(Guid);
     Entities.Remove(Guid);
     OnEntityDestroyed.Broadcast(Guid);
 }
 
 void FWowEntityManager::Clear()
 {
+    ItemEnchantDeadlines.Reset();
+    ItemLifetimeDeadlines.Reset();
     Entities.Empty();
 }

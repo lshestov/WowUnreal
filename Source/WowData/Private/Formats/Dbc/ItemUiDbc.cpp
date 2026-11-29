@@ -2,6 +2,16 @@
 #include "Formats/DbcParser.h"
 #include "Mpq/MpqManager.h"
 
+uint32 FItemUiDbc::ResolveWeaponVisual(uint32 DisplayVisual, uint32 VisibleEnchantments) const
+{
+    // VisibleItem_C first preserves an intrinsic display, followed by the two public enchant slots.
+    if (DisplayVisual && WeaponVisual(DisplayVisual)) return DisplayVisual;
+    const auto* Permanent = Enchant(VisibleEnchantments & 0xffffu);
+    if (Permanent && Permanent->Visual) return Permanent->Visual;
+    const auto* Temporary = Enchant(VisibleEnchantments >> 16);
+    return Temporary ? Temporary->Visual : 0;
+}
+
 FItemUiDbc::FWeaponSequences FItemUiDbc::MeleeSequences(uint32 Entry) const
 {
     const uint8* Subclass = WeaponSubclasses.Find(Entry);
@@ -145,7 +155,27 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
     }
     if(Read(TEXT("SpellItemEnchantment.dbc"),38))
     {
-        Enchants.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I) { FEnchant Row; Row.Name=Localized(I,14); Row.Gem=Parser.GetUInt(I,33); Row.Flags=Parser.GetUInt(I,32); Enchants.Add(Parser.GetUInt(I,0),MoveTemp(Row)); }
+        Enchants.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I) { FEnchant Row; Row.Name=Localized(I,14); Row.Visual=Parser.GetUInt(I,31); Row.Gem=Parser.GetUInt(I,33); Row.Flags=Parser.GetUInt(I,32); Enchants.Add(Parser.GetUInt(I,0),MoveTemp(Row)); }
+    }
+    TMap<uint32,FString> EffectModels;
+    if (Read(TEXT("ItemVisualEffects.dbc"), 2))
+    {
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            FString Model = Parser.GetString(Row, 1);
+            if (Model.EndsWith(TEXT(".mdx"))) Model = Model.LeftChop(4) + TEXT(".m2");
+            EffectModels.Add(Parser.GetUInt(Row, 0), MoveTemp(Model));
+        }
+    }
+    if (Read(TEXT("ItemVisuals.dbc"), 6))
+    {
+        WeaponVisuals.Reset();
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            auto& Models = WeaponVisuals.Add(Parser.GetUInt(Row, 0));
+            for (uint32 Slot = 0; Slot < 5; ++Slot)
+                Models.Add(EffectModels.FindRef(Parser.GetUInt(Row, Slot + 1)));
+        }
     }
     if (Read(TEXT("GemProperties.dbc"), 5))
     {

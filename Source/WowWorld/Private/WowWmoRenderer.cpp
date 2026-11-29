@@ -159,7 +159,8 @@ TSharedPtr<FWowPreparedWmoGroup> FWowWmoRenderer::PrepareGroup(FMpqManager* Mpq,
 }
 
 AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const FAdtWmoPlacement& Placement,
-    FMpqManager* Mpq, FWowAssetCache* Cache,AActor* Existing,const FWmoRootData* ParsedRoot,int32 FirstGroup,int32 GroupLimit,TSharedPtr<FWowPreparedWmoGroup> PreparedGroup)
+    FMpqManager* Mpq, FWowAssetCache* Cache,AActor* Existing,const FWmoRootData* ParsedRoot,int32 FirstGroup,int32 GroupLimit,TSharedPtr<FWowPreparedWmoGroup> PreparedGroup,
+    const FTransform* TransportTransform)
 {
     FWowStreamingProfile Profile(TEXT("wmoSpawn"));
     if (!World || !Mpq || WmoPath.IsEmpty())
@@ -211,7 +212,19 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
     // Scale (WMOs can have scale too)
     float ScaleVal = (Placement.Scale == 0) ? 1.0f : Placement.Scale / 1024.0f;
     WmoActor->SetActorScale3D(FVector(ScaleVal));
-    RootComp->SetMobility(EComponentMobility::Static);
+    if (TransportTransform)
+    {
+        WmoActor->SetActorTransform(*TransportTransform);
+        // Keep the actor in passenger coordinates and adapt the swapped model axes on its children.
+        auto* Geometry = NewObject<USceneComponent>(WmoActor,TEXT("TransportGeometry"));
+        WmoActor->AddInstanceComponent(Geometry);
+        Geometry->SetupAttachment(RootComp);
+        Geometry->SetRelativeRotation(FRotator(0,-90,0));
+        Geometry->RegisterComponent();
+        RootComp = Geometry;
+        WmoActor->Tags.Add(UWowWmoAreaComponent::TransportGeometryTag);
+    }
+    else RootComp->SetMobility(EComponentMobility::Static);
 
     auto* Area=NewObject<UWowWmoAreaComponent>(WmoActor);
     WmoActor->AddInstanceComponent(Area); Area->RegisterComponent();

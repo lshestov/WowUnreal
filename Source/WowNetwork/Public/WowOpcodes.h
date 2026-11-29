@@ -43,6 +43,7 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_MOVE_SET_COLLISION_HGT_ACK = 0x0517;
     inline constexpr uint16 CMSG_MOVE_SET_CAN_FLY_ACK   = 0x0345;
     inline constexpr uint16 CMSG_MOVE_SET_FLY           = 0x0346;
+    inline constexpr uint16 CMSG_MOVE_CHNG_TRANSPORT    = 0x038D;
     inline constexpr uint16 CMSG_TIME_SYNC_RESP          = 0x0391;
     inline constexpr uint16 CMSG_KEEP_ALIVE             = 0x0407;
     inline constexpr uint16 CMSG_WORLD_STATE_UI_TIMER_UPDATE = 0x04F6;
@@ -252,6 +253,10 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_AUTOSTORE_LOOT_ITEM     = 0x0108;
     inline constexpr uint16 CMSG_DESTROYITEM             = 0x0111;
     inline constexpr uint16 SMSG_INVENTORY_CHANGE_FAILURE = 0x0112;
+    inline constexpr uint16 SMSG_ITEM_TIME_UPDATE       = 0x01EA;
+    inline constexpr uint16 SMSG_ITEM_ENCHANT_TIME_UPDATE = 0x01EB;
+    inline constexpr uint16 CMSG_CANCEL_TEMP_ENCHANTMENT = 0x0379;
+    inline constexpr uint16 CMSG_SET_SHEATHED            = 0x01E0;
     inline constexpr uint16 SMSG_EQUIPMENT_SET_SAVED     = 0x0137;
     inline constexpr uint16 CMSG_DELETEEQUIPMENT_SET     = 0x013E;
     inline constexpr uint16 SMSG_EQUIPMENT_SET_LIST      = 0x04BC;

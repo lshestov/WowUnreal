@@ -502,7 +502,7 @@ void AWowLoginController::InitializeWorldSystems()
     // The WoW FrameXML handles chat windows, combat log, etc.
 }
 
-bool AWowLoginController::BeginMapTransfer(uint32 MapId,const FVector& Position,float Orientation)
+bool AWowLoginController::BeginMapTransfer(uint32 MapId,const FVector& Position,float Orientation, bool bAwaitTransportSpawn)
 {
     auto* Gameplay=Cast<AWowGameplayController>(UGameplayStatics::GetPlayerController(this,0));
     if(!Gameplay || Gameplay->ConnectionManager!=ConnectionManager || !WorldManager || !WorldManager->SelectMap(MapId)) return false;
@@ -510,8 +510,12 @@ bool AWowLoginController::BeginMapTransfer(uint32 MapId,const FVector& Position,
     if(auto* UI=GetGameInstance()->GetSubsystem<UWowUIManager>()) UI->GetEventSystem()->FireEvent(TEXT("PLAYER_LEAVING_WORLD"));
     bWorldEntryComplete=false; bHasPendingSpawn=false; bPendingGroundSnap=false;
     Gameplay->bDeferSpawnTeleport=true;
-    Gameplay->DeferredSpawnPos=FWowCoordinate::WowToUE(Position);
-    Gameplay->DeferredSpawnOrientation=Orientation; Gameplay->bHasDeferredSpawn=true;
+    Gameplay->bHasDeferredSpawn = !bAwaitTransportSpawn;
+    if (!bAwaitTransportSpawn)
+    {
+        Gameplay->DeferredSpawnPos = FWowCoordinate::WowToUE(Position);
+        Gameplay->DeferredSpawnOrientation = Orientation;
+    }
     if(APawn* Pawn=Gameplay->GetPawn()) {Pawn->SetActorHiddenInGame(true); SuspendPawnUntilGroundReady(Pawn);}
     WorldManager->EnableTerrainStreaming();
     ShowLoadingScreen(MapId);
@@ -924,11 +928,6 @@ void AWowLoginController::FinalizeWorldEntry()
                 UE_LOG(LogWowLogin, Warning, TEXT("Ground trace pending at (%.0f, %.0f) — holding server spawn Z=%.0f until collision is ready"),
                     PawnPos.X, PawnPos.Y, PawnPos.Z);
             }
-            else
-            {
-                RestorePawnGameplayMovement(Pawn);
-            }
-
             UE_LOG(LogWowLogin, Log, TEXT("Player revealed at (%.0f, %.0f, %.0f)"),
                 Pawn->GetActorLocation().X, Pawn->GetActorLocation().Y, Pawn->GetActorLocation().Z);
         }
@@ -958,13 +957,18 @@ bool AWowLoginController::TrySnapPawnToGround(APawn* Pawn, bool bLogFailure)
     }
 
     const FVector PawnPos = Pawn->GetActorLocation();
-    const ACharacter* Character = Cast<ACharacter>(Pawn);
+    auto* Character = Cast<ACharacter>(Pawn);
     const float HalfHeight = Character ? Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.0f;
     const float Radius = Character ? Character->GetCapsuleComponent()->GetScaledCapsuleRadius() : 35.0f;
+    const auto* Gameplay = Cast<AWowGameplayController>(Pawn->GetController());
+    FVector Feet = PawnPos - FVector(0, 0, HalfHeight);
+    float Orientation = 0.0f;
+    const uint64 Transport = Gameplay ? Gameplay->ResolveLocalTransportSpawn(Feet, Orientation) : 0;
 
     FHitResult Hit;
     UWorld* World = GetWorld();
-    if (!FWowWorldCollision::FindFloor(World, PawnPos - FVector(0, 0, HalfHeight), Pawn, Hit, 200, 10000, Radius, HalfHeight))
+    if (!FWowWorldCollision::FindFloor(World, Feet, Pawn, Hit, 200, 10000, Radius, HalfHeight)
+        || (Transport && Gameplay->GetTransportSurfaceGuid(Hit.GetActor()) != Transport))
     {
         if (bLogFailure)
         {
@@ -973,14 +977,22 @@ bool AWowLoginController::TrySnapPawnToGround(APawn* Pawn, bool bLogFailure)
         return false;
     }
 
-    float CapsuleHalfHeight = 88.0f;
-    if (ACharacter* Char = Cast<ACharacter>(Pawn))
-    {
-        CapsuleHalfHeight = Char->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-    }
-
-    const FVector GroundPos = Hit.ImpactPoint + FVector(0, 0, CapsuleHalfHeight + 2.0f);
+    const FVector GroundPos = Hit.ImpactPoint + FVector(0, 0, HalfHeight + 2.0f);
     Pawn->SetActorLocation(GroundPos, false, nullptr, ETeleportType::TeleportPhysics);
+    if (Transport)
+    {
+        const double Yaw = -FMath::RadiansToDegrees(Orientation);
+        const double Turn = FMath::FindDeltaAngleDegrees(Pawn->GetActorRotation().Yaw, Yaw);
+        Pawn->SetActorRotation(FRotator(0., Yaw, 0.), ETeleportType::TeleportPhysics);
+        auto* Controller = Pawn->GetController();
+        FRotator View = Controller->GetControlRotation();
+        View.Yaw += Turn;
+        Controller->SetControlRotation(View);
+    }
+    RestorePawnGameplayMovement(Pawn);
+    // A worldport already placed the player on this transport. Initialize the
+    // movement base before the first physics tick and its first movement packet.
+    if (Transport && Character) Character->GetCharacterMovement()->SetBase(Hit.GetComponent(), Hit.BoneName);
     UE_LOG(LogWowLogin, Log, TEXT("Snapped to ground: server Z=%.0f → ground Z=%.0f (hit actor: %s)"),
         PawnPos.Z, GroundPos.Z, Hit.GetActor() ? *Hit.GetActor()->GetName() : TEXT("<none>"));
     return true;
@@ -1043,7 +1055,6 @@ void AWowLoginController::TryFinalizeGroundSnap()
         return;
     }
 
-    RestorePawnGameplayMovement(Pawn);
     bPendingGroundSnap = false;
     UE_LOG(LogWowLogin, Log, TEXT("Completed deferred ground snap after terrain collision became available"));
 }

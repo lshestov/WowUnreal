@@ -3351,7 +3351,8 @@ FString FWowFrameManager::DescribeSpell(int32 SpellId,int32 Level,bool Aura,cons
     return FDbcStore::Get().Spells().Description(SpellId,Level,Aura,Stats);
 }
 
-void FWowFrameManager::TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 Level,bool Aura,const FAuraInfo* Applied)
+void FWowFrameManager::TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 Level,bool Aura,const FAuraInfo* Applied,
+    ETooltipSpellStyle Style,const FString& CooldownText)
 {
 	FTooltipState* State = GetTooltipState(TooltipHandle);
 	if (!State) return;
@@ -3363,9 +3364,15 @@ void FWowFrameManager::TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 L
 
 	const auto& Spells=FDbcStore::Get().Spells(); const auto* Spell=Spells.GetById(SpellId);
 	if(!Spell) { SetFrameVisible(TooltipHandle,false); return; }
-	TooltipAddLine(TooltipHandle,Spell->SpellName,1,1,1,false);
-	if(!Spell->Rank.IsEmpty()) TooltipAddLine(TooltipHandle,Spell->Rank,.7f,.7f,.7f,false);
-	if(!Aura)
+    const bool bBrief = Style == ETooltipSpellStyle::ShapeshiftBrief;
+    if (Style != ETooltipSpellStyle::Default && !Spell->Rank.IsEmpty())
+        TooltipAddDoubleLine(TooltipHandle, Spell->SpellName, Spell->Rank, 1, 1, 1, .7f, .7f, .7f);
+    else
+    {
+	    TooltipAddLine(TooltipHandle,Spell->SpellName,1,1,1,false);
+	    if(!Spell->Rank.IsEmpty()) TooltipAddLine(TooltipHandle,Spell->Rank,.7f,.7f,.7f,false);
+    }
+	if(!Aura && !bBrief)
 	{
 		if(Spell->ManaCost || Spell->ManaCostPercentage)
 		{
@@ -3395,8 +3402,12 @@ void FWowFrameManager::TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 L
 		TooltipAddLine(TooltipHandle,Cast>0?FString::Printf(TEXT("%g sec cast"),Cast):TEXT("Instant"),1,1,1,false);
 		if(Spell->RecoveryTime) TooltipAddLine(TooltipHandle,FString::Printf(TEXT("%g sec cooldown"),Spell->RecoveryTime/1000.f),1,1,1,false);
 	}
-	const FString Description=DescribeSpell(SpellId,Level,Aura,Applied);
-	if(!Description.IsEmpty()) TooltipAddLine(TooltipHandle,Description,1,.82f,0,true);
+    if (!CooldownText.IsEmpty()) TooltipAddLine(TooltipHandle, CooldownText, 1, 1, 1, false);
+    if (!bBrief)
+    {
+	    const FString Description=DescribeSpell(SpellId,Level,Aura,Applied);
+	    if(!Description.IsEmpty()) TooltipAddLine(TooltipHandle,Description,1,.82f,0,true);
+    }
 	SetFrameVisible(TooltipHandle,true);
 }
 
@@ -3426,4 +3437,13 @@ FTooltipState* FWowFrameManager::GetTooltipState(int64 TooltipHandle)
 const FTooltipState* FWowFrameManager::GetTooltipState(int64 TooltipHandle) const
 {
 	return TooltipStates.Find(TooltipHandle);
+}
+
+TArray<int64, TInlineAllocator<4>> FWowFrameManager::GetVisibleTimedItemTooltips() const
+{
+    TArray<int64, TInlineAllocator<4>> Handles;
+    for (const auto& Entry : TooltipStates)
+        if (Entry.Value.TimedItemGuid && IsFrameVisible(Entry.Key))
+            Handles.Add(Entry.Key);
+    return Handles;
 }

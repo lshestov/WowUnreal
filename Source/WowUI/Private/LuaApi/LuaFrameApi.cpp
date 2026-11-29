@@ -3879,6 +3879,7 @@ static const luaL_Reg FrameMethods[] =
 	{"SetAction", WowLuaApi::SetActionTooltip},
 	{"SetSpell", WowLuaApi::SetSpellTooltip},
 	{"SetSpellByID", WowLuaApi::SetSpellTooltip},
+	{"SetShapeshift", WowLuaApi::SetShapeshiftTooltip},
 	{"SetHyperlink", WowLuaApi::SetHyperlinkTooltip},
 	{"SetHyperlinkCompareItem", WowLuaApi::SetHyperlinkCompareItem},
 	{"AddLine", LF_TooltipAddLine},
