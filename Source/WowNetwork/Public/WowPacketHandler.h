@@ -1364,6 +1364,7 @@ private:
         uint64 Guid = 0;
         uint32 VehicleId = 0;
         TOptional<uint32> TransportProgress;
+        TOptional<FQuat> WorldRotation;
         FWowMovementInfo Movement;
         TArray<TPair<uint16, uint32>> Fields;
         TArray<uint64> Removed;

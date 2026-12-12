@@ -251,7 +251,20 @@ bool FWowPacketHandler::ReadUpdateMovement(FPacketReader& R, FObjectUpdate& Upda
     if (Flags & UpdateFlag::ROTATION)
     {
         if (!R.CanRead(8)) return false;
-        R.Skip(8);
+        // Inverse of GameObject::UpdatePackedRotation. The sign of W is folded
+        // into the three signed, fixed-point components before transmission.
+        const uint64 Packed = R.ReadU64();
+        const auto Unpack = [](uint64 Bits, uint32 Sign)
+        {
+            const uint32 Raw = uint32(Bits) & (2 * Sign - 1);
+            return (int32(Raw ^ Sign) - int32(Sign)) / double(Sign);
+        };
+        const double X = Unpack(Packed >> 42, 1u << 21);
+        const double Y = Unpack(Packed >> 21, 1u << 20);
+        const double Z = Unpack(Packed, 1u << 20);
+        const double W2 = 1.0 - X*X - Y*Y - Z*Z;
+        if (W2 >= -1.e-6)
+            Update.WorldRotation = FQuat(X, Y, Z, FMath::Sqrt(FMath::Max(0.0, W2))).GetNormalized();
     }
     return true;
 }
@@ -339,6 +352,8 @@ void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
     if (Update.MovementFlags & UpdateFlag::VEHICLE) BaseEntity.VehicleId = Update.VehicleId;
     if (Update.Type == UpdateType::MOVEMENT)
     {
+        if (auto* Object = EntityManager.FindGameObject(Guid); Object && (Update.MovementFlags & UpdateFlag::ROTATION))
+            Object->WorldRotation = Update.WorldRotation;
         EntityManager.OnEntityUpdated.Broadcast(BaseEntity);
         return;
     }
@@ -347,6 +362,7 @@ void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
     ApplyUpdateFields(Update.Fields, BaseEntity);
     BaseEntity.TypeMask = BaseEntity.GetField(ObjectField::TYPE);
     FWowEntity& Entity = EntityManager.PromoteToTyped(Guid, BaseEntity.TypeMask);
+    if (auto* Object = EntityManager.FindGameObject(Guid)) Object->WorldRotation = Update.WorldRotation;
     Entity.ObjectTypeId = Update.ObjectType;
     Entity.Entry = Entity.GetField(ObjectField::ENTRY);
     Entity.Scale = Entity.GetFieldFloat(ObjectField::SCALE_X);

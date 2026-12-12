@@ -27,6 +27,7 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "EngineUtils.h"
+#include "Engine/SkeletalMesh.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "RenderTimer.h"
@@ -141,6 +142,7 @@ struct FWowGameplayProbe
     float SavedOfflineNpcOrientation=0, OfflineNpcRawOrientation=0;
     FVector SavedOfflinePlayerPosition=FVector::ZeroVector;
     TOptional<FVector> SavedProbePawnPosition;
+    FVector ObstacleWalkStart = FVector::ZeroVector;
     TOptional<FVector> SavedProbeServerPosition;
     struct FTransportProbePose
     {
@@ -1924,6 +1926,45 @@ struct FWowGameplayProbe
                 const auto& Object=static_cast<const FWowGameObjectEntity&>(*Pair.Value);
                 if (!C.SpawnedEntityActors.Contains(Object.Guid) || Object.GetGameObjectState() != State) continue;
                 if (bCheckActivation && (Object.GetField(GameObjectField::DYNAMIC) & 1) != uint32(DynamicFlags)) continue;
+                double ExpectedLift = 0;
+                if (Step->TryGetNumberField(TEXT("rootLift"), ExpectedLift))
+                {
+                    auto* Actor = C.SpawnedEntityActors.FindRef(Object.Guid).Get();
+                    auto* Mesh = Actor ? Actor->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+                    auto* Runtime = Mesh ? Cast<UWowM2AnimInstance>(Mesh->GetAnimInstance()) : nullptr;
+                    const auto* Animation = Actor ? FWowCharacterBuilder::GetAnimationController(Actor) : nullptr;
+                    if (!Mesh || !Mesh->GetSkeletalMeshAsset() || Mesh->GetComponentSpaceTransforms().IsEmpty()) continue;
+                    const FVector Root = Mesh->GetComponentSpaceTransforms()[0].GetTranslation();
+                    const FVector Rest = Mesh->GetSkeletalMeshAsset()->GetRefSkeleton().GetRefBonePose()[0].GetTranslation();
+                    const double Lift = (Root.Z - Rest.Z) / FWowCoordinate::SCALE;
+                    const int32 Clip = Runtime ? Runtime->GetM2AnimationId() : INDEX_NONE;
+                    const bool bLive = Runtime && Animation && Animation->GetRuntimeInstance() == Runtime;
+                    const double PlacementError = FVector::Distance(Mesh->GetComponentLocation(),
+                        FWowCoordinate::WowToUE(Object.Movement.Position)) / FWowCoordinate::SCALE;
+                    const bool bPose = bLive && FMath::Abs(Lift - ExpectedLift) < 0.05 && PlacementError < 0.03;
+                    if (!bInvoked || bPose)
+                        UE_LOG(LogTemp, Log, TEXT("GameplayProbe: door=%u pose=%d live=%d lift=%.4f position=%s"),
+                            Entry, Clip, bLive, Lift, *FWowCoordinate::UEToWow(Mesh->GetComponentLocation()).ToString());
+                    bInvoked = true;
+                    const auto Row = MakeShared<FJsonObject>();
+                    Row->SetNumberField(TEXT("entry"), Entry);
+                    Row->SetNumberField(TEXT("clip"), Clip);
+                    Row->SetNumberField(TEXT("placementErrorYards"), PlacementError);
+                    Row->SetNumberField(TEXT("yards"), Lift);
+                    Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+                    if (!bPose) continue;
+                }
+                bool bExpectedEscape = false;
+                if (Step->TryGetBoolField(TEXT("escaping"), bExpectedEscape))
+                {
+                    auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
+                    const auto* Actor = C.SpawnedEntityActors.FindRef(Object.Guid).Get();
+                    if (!Pawn || !Actor) continue;
+                    const bool bEscaping = Pawn->GetCapsuleComponent()->GetMoveIgnoreComponents().ContainsByPredicate(
+                        [Actor](const UPrimitiveComponent* Body) { return IsValid(Body) && Body->GetOwner() == Actor; });
+                    if (bEscaping != bExpectedEscape) continue;
+                    UE_LOG(LogTemp, Log, TEXT("GameplayProbe: entry=%u escaping=%d"), Entry, bEscaping);
+                }
                 UE_LOG(LogTemp, Log, TEXT("GameplayProbe: entry=%u guid=%llu state=%u dynamic=0x%x"), Entry, Object.Guid, State, Object.GetField(GameObjectField::DYNAMIC));
                 Done=true;
                 break;
@@ -2066,6 +2107,87 @@ struct FWowGameplayProbe
                     Inspections->SetObjectField(Step->GetStringField(TEXT("label")), State);
                 }
             }
+        }
+        else if (Op==TEXT("check_camera_obstacle") || Op==TEXT("walk_against_object"))
+        {
+            auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
+            if (!Pawn || !Pawn->CameraBoom || !Pawn->FollowCamera)
+            {
+                Failure=TEXT("Object collision needs the live player and camera"); Finish(C,false); return;
+            }
+            const auto* Capsule = Pawn->GetCapsuleComponent();
+            const auto* Arm = Pawn->CameraBoom.Get();
+            const bool Camera = Op == TEXT("check_camera_obstacle");
+            const uint32 Expected = Step->GetIntegerField(TEXT("entry"));
+            const double Scale = FWowCoordinate::SCALE;
+            const FVector Center = Pawn->GetActorLocation();
+            const FVector Feet = FWowCoordinate::UEToWow(Center - FVector::UpVector * Capsule->GetScaledCapsuleHalfHeight());
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(ProbeGameObjectContact),false,Pawn);
+            FHitResult Hit;
+            if (!bInvoked)
+            {
+                ObstacleWalkStart = Center;
+                if (Camera)
+                {
+                    C.SetControlRotation(FRotator(Step->GetNumberField(TEXT("pitch")), -Step->GetNumberField(TEXT("yaw")), 0));
+                    Pawn->CameraBoom->TargetArmLength = Scale * Step->GetNumberField(TEXT("arm"));
+                }
+                bInvoked = true;
+            }
+            double Measured = 0;
+            if (Camera)
+            {
+                if (Now - StepStarted < .18) return;
+                const FVector Pivot = Arm->GetComponentLocation() + Arm->TargetOffset;
+                const FVector Desired = Arm->GetUnfixedCameraPosition();
+                const FVector Actual = Pawn->FollowCamera->GetComponentLocation();
+                C.GetWorld()->SweepSingleByChannel(Hit, Pivot, Desired, FQuat::Identity, Arm->ProbeChannel,
+                    FCollisionShape::MakeSphere(Arm->ProbeSize), Query);
+                Measured = FVector::Distance(Pivot, Actual) / Scale;
+                Done = Arm->IsCollisionFixApplied() == (Expected != 0) && !Hit.bStartPenetrating &&
+                    FVector::Distance(Actual, Expected ? Hit.Location : Desired) < 3.0 &&
+                    Measured >= Step->GetNumberField(TEXT("minimum")) && Measured <= Step->GetNumberField(TEXT("maximum"));
+            }
+            else
+            {
+                const auto Values = Step->GetArrayField(TEXT("position"));
+                if (Values.Num() != 3) { Failure=TEXT("Expected a walk destination"); Finish(C,false); return; }
+                const FVector Goal = FWowCoordinate::WowToUE(Values[0]->AsNumber(),Values[1]->AsNumber(),Values[2]->AsNumber());
+                if (Now - StepStarted < Step->GetNumberField(TEXT("seconds")))
+                {
+                    if (Walk(C,Goal,.2f,false)) { Failure=TEXT("Crossed the expected obstacle"); Finish(C,false); }
+                    return;
+                }
+                const FVector Direction = (Goal - Center).GetSafeNormal2D();
+                const float Radius = Capsule->GetScaledCapsuleRadius();
+                const float Height = Capsule->GetScaledCapsuleHalfHeight();
+                C.GetWorld()->SweepSingleByChannel(Hit, Center, Center + Direction * 25, FQuat::Identity,
+                    ECC_Pawn, FCollisionShape::MakeCapsule(Radius, Height - 3), Query);
+                Measured = FVector::Dist2D(Center,ObstacleWalkStart) / Scale;
+                Done = Hit.bBlockingHit && !Hit.bStartPenetrating &&
+                    Measured >= Step->GetNumberField(TEXT("minimum")) && Measured <= Step->GetNumberField(TEXT("maximum"));
+            }
+            uint32 ActualEntry = 0;
+            if (Hit.GetActor())
+                for (const auto& Pair : C.SpawnedEntityActors)
+                    if (Pair.Value.Get() == Hit.GetActor())
+                    {
+                        if (const auto* Object = Handler.EntityManager.FindGameObject(Pair.Key)) ActualEntry = Object->Entry;
+                        break;
+                    }
+            Done &= Expected ? (ActualEntry == Expected) : !Hit.bBlockingHit;
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("feet"), Feet.ToString());
+            Row->SetStringField(TEXT("component"), GetNameSafe(Hit.GetComponent()));
+            Row->SetNumberField(TEXT("entry"), ActualEntry);
+            Row->SetNumberField(TEXT("yards"), Measured);
+            Row->SetNumberField(TEXT("armYards"), Arm->TargetArmLength / Scale);
+            Row->SetBoolField(TEXT("penetrating"), Hit.bStartPenetrating);
+            Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+            if (Done || !Camera)
+                UE_LOG(LogTemp,Log,TEXT("GameplayProbe: contact %s entry=%u travel=%.3f feet=%s hit=%s"),
+                    *Step->GetStringField(TEXT("label")),ActualEntry,Measured,*Feet.ToString(),*GetNameSafe(Hit.GetComponent()));
+            if (!Camera && !Done) { Failure=TEXT("Player did not stop against the expected object"); Finish(C,false); return; }
         }
         else if (Op==TEXT("wait_camera_distance"))
         {

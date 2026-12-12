@@ -20,12 +20,13 @@ class WOWASSETS_API UWowM2EmitterComponent : public USceneComponent
 public:
     UWowM2EmitterComponent();
     bool Initialize(TSharedPtr<const FM2Data> InModel,FMpqManager* Mpq,FWowAssetCache* Cache,float EmitSeconds,bool DepthGeometry=false,
-        bool IncludeModelGeometry=true);
+        bool IncludeModelGeometry=true, TConstArrayView<int32> PersistentRenderPasses = {});
     void StopEmitting();
     void ExtendEmission(double Deadline) {if(Emitting) EmitUntil=FMath::Max(EmitUntil,Deadline);}
     static float OneShotSeconds(const FM2Data& Data);
     bool IsEmitting() const {return Emitting || ModelVisible;}
     int32 GetGeometryCount() const {return GeometryPasses.Num();}
+    bool RendersGeometryPass(int32 PassIndex) const {return GeometryPasses.Contains(PassIndex);}
     int32 GetParticleCount() const {return Particles.Num();}
     int32 GetEmitterCount() const {return ActiveEmitters.Num();}
     double GetRenderMilliseconds() const {return RenderMilliseconds;}
@@ -57,6 +58,7 @@ private:
     bool Emitting=true;
     bool LoopAnimation=false;
     bool bGlueScene=false;
+    bool bPersistentGeometry=false;
     FLinearColor GlueAmbient=FLinearColor::White,GlueDiffuse=FLinearColor::Black;
     FVector GlueDirection=FVector::DownVector;
     int32 PerEmitterCapacity=0;

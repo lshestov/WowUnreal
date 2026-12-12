@@ -88,6 +88,50 @@ TArray<uint8> CompressObjectUpdate(const TArray<uint8>& Body)
 }
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowGameObjectRotationTest, "WowUnreal.Network.GameObjectRotation",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowGameObjectRotationTest::RunTest(const FString&)
+{
+    FObjectUpdateTestWriter Create;
+    Create.Write(uint32(1));
+    Create.Write(uint8(UpdateType::CREATE_OBJECT));
+    Create.Guid(7);
+    Create.Write(uint8(5));
+    Create.Write(uint16(UpdateFlag::STATIONARY_POSITION | UpdateFlag::ROTATION));
+    Create.Vector(FVector(1,2,3));
+    Create.Write(1.5f);
+    // Signed X/Y/Z = -1/2, 1/4, -1/4 in AzerothCore's 22/21/21 bit fields.
+    Create.Write(uint64(0xc0000080001c0000ULL));
+    Create.Write(uint8(1));
+    Create.Write(uint32((1u << ObjectField::TYPE) | (1u << ObjectField::ENTRY)));
+    Create.Write(uint32(WowTypeMask::OBJECT | WowTypeMask::GAMEOBJECT));
+    Create.Write(uint32(150137));
+    FWowPacketHandler Handler;
+    Handler.HandlePacket(WowOpcode::SMSG_COMPRESSED_UPDATE_OBJECT, CompressObjectUpdate(Create.Data));
+    const auto* Object = Handler.EntityManager.FindGameObject(7);
+    const FQuat Expected(-.5, .25, -.25, FMath::Sqrt(.625));
+    if (!TestTrue(TEXT("Packed axes, positive W and fields following the rotation survive creation"),
+        Object && Object->Entry == 150137 && Object->WorldRotation.IsSet() &&
+        Object->WorldRotation.GetValue().Equals(Expected, 1.e-6))) return false;
+
+    FObjectUpdateTestWriter Move;
+    Move.Write(uint32(1));
+    Move.Write(uint8(UpdateType::MOVEMENT));
+    Move.Guid(7);
+    Move.Write(uint16(UpdateFlag::ROTATION));
+    Move.Write(uint64(0));
+    auto Truncated = Move.Data;
+    Truncated.Pop();
+    Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Truncated);
+    TestTrue(TEXT("Truncated rotation leaves the entity untouched"),
+        Object->WorldRotation.IsSet() && Object->WorldRotation.GetValue().Equals(Expected, 1.e-6));
+    Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Move.Data);
+    TestTrue(TEXT("A supplied zero rotation is identity, independent of the yaw fallback"),
+        Object->WorldRotation.IsSet() && Object->WorldRotation.GetValue().IsIdentity() && Object->Movement.Orientation == 1.5f);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCreateSplineTest, "WowUnreal.Network.CreateSplineObjectUpdates",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 

@@ -722,6 +722,7 @@ void AWowPlayerCharacter::SetCharacterModel(UWorld* World, FMpqManager* Mpq, FWo
 	UE_LOG(LogWowPlayerChar, Log, TEXT("Setting character model: Race=%d Gender=%d Skin=%d Face=%d Hair=%d/%d FacialHair=%d"),
 		Race, Gender, SkinColor, Face, HairStyle, HairColor, FacialHair);
 
+	ApplyCameraFade(255);
 	FWowEquipmentManager::ClearEquipment(GetMesh());
 	// Remove any existing skeletal mesh components (except the default one)
 	TArray<USkeletalMeshComponent*> ExistingMeshes;
@@ -988,6 +989,7 @@ void AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqMana
 		Race, Gender, Params.BodyEquipment.ChestDisplayId, Params.BodyEquipment.PantsDisplayId);
     if(GuildEmblem && GuildEmblem->Valid()) {Params.BodyEquipment.UseGuildEmblem=true; Params.BodyEquipment.GuildEmblem=*GuildEmblem;}
 
+	ApplyCameraFade(255);
 	FWowEquipmentManager::ClearEquipment(GetMesh());
 	// Remove any existing skeletal mesh components (except the default one)
 	TArray<USkeletalMeshComponent*> ExistingMeshes;

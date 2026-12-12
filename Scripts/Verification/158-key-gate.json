@@ -1,0 +1,42 @@
+{
+  "description": "A warrior tries the locked Stonewrought gate without the item and then uses the matching Key to Searing Gorge. Check the original gate and the movement through it.",
+  "qaClass": 1, "qaLevel": 80, "qaGm": true,
+  "qaPosition": {"map":0,"x":-6352.72735,"y":-2082.98204,"z":243.57,"facing":2.234024},
+  "width": 1280, "height": 900,
+  "qaPacketFrames": [
+    {"name":"noKeyItem","phase":"locked","direction":"tx","opcode":"00AB","minCount":0,"maxCount":0},
+    {"name":"noBypass","phase":"locked","direction":"tx","opcode":"00B1","minCount":0,"maxCount":0},
+    {"name":"noPicklock","phase":"locked","direction":"tx","opcode":"012E","minCount":0,"maxCount":0},
+    {"name":"useKeyOnce","phase":"key","direction":"tx","opcode":"00AB","minCount":1,"maxCount":1},
+    {"name":"noDirectUse","phase":"key","direction":"tx","opcode":"00B1","minCount":0,"maxCount":0},
+    {"name":"useItemNotCast","phase":"key","direction":"tx","opcode":"012E","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":0},
+    {"op":"wait_floor","timeout":10},
+    {"op":"time","minutes":720},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm on','SAY')"},
+    {"op":"wait_world_object_state","entry":150137,"state":1,"timeout":10},
+    {"op":"wait","seconds":0.7},
+    {"op":"lua","code":"assert(not IsSpellKnown(1804) and GetItemCount(5396)==0); local f=CreateFrame('Frame'); f:RegisterEvent('UI_ERROR_MESSAGE'); f:SetScript('OnEvent',function(_,_,text) if type(text)=='string' then QAKeyError=text end end); print('QA_MOVE locked')"},
+    {"op":"hover_world_object","entry":150137,"timeout":7},
+    {"op":"click_world_object","entry":150137,"timeout":7},
+    {"op":"lua_wait","condition":"QAKeyError==ERR_DOOR_LOCKED","timeout":4},
+    {"op":"wait_world_object_state","entry":150137,"state":1,"timeout":10},
+    {"op":"capture","name":"01-locked"},
+    {"op":"lua","code":"print('QA_MOVE supply'); SendChatMessage('.additem 5396 1','SAY')"},
+    {"op":"lua_wait","condition":"GetItemCount(5396)==1 and GetItemInfo(5396)~=nil","timeout":8},
+    {"op":"lua","code":"print('QA_KEY',GetItemInfo(5396),GetItemCount(5396)); print('QA_MOVE key')"},
+    {"op":"click_world_object","entry":150137,"timeout":7},
+    {"op":"wait_world_object_state","entry":150137,"state":0,"timeout":9},
+    {"op":"wait","seconds":0.8},
+    {"op":"walk","position":[-6356.48289,-2078.17518,243.56829],"range":0.36,"direct":true,"timeout":4},
+    {"op":"wait_floor","timeout":10},
+    {"op":"assert_position","position":[-6356.48289,-2078.17518,243.56829],"tolerance":0.72,"timeout":6},
+    {"op":"wait_world_object_state","entry":150137,"state":0,"timeout":1},
+    {"op":"capture","name":"02-open-with-key"},
+    {"op":"wait_world_object_state","entry":150137,"state":1,"timeout":7},
+    {"op":"lua","code":"assert(GetItemCount(5396)==1)"}
+  ]
+}

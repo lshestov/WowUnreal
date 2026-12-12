@@ -226,6 +226,13 @@ bool FIdleWowNpcFacingTest::RunTest(const FString&)
     Player.SetField(UnitField::TARGET,uint32(NpcGuid));Player.Movement.Orientation=.4f;
     Controller->UpdateEntityFacing(Player,Pawn);
     TestEqual(TEXT("Other players retain their authoritative facing even with a target"),Pawn->GetActorRotation().Yaw,double(-FMath::RadiansToDegrees(.4f)),.001);
+    FWowGameObjectEntity Gate;
+    Gate.Movement.Orientation = 3.80482f;
+    const FQuat GateOrientation = FRotator(.45, -308, -.55).Quaternion();
+    Model->SetActorRotation(GateOrientation);
+    Controller->UpdateEntityFacing(Gate, Model);
+    TestTrue(TEXT("Unit facing updates leave the rotated gate and its collision aligned"),
+        Model->GetActorQuat().Equals(GateOrientation, .0001));
     Controller->Destroy();World->DestroyWorld(false);GEngine->DestroyWorldContext(World);
     return true;
 }

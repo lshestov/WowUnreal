@@ -8,8 +8,30 @@ class UCameraComponent;
 class UInputMappingContext;
 class UInputAction;
 class UWowAnimationController;
+class UMeshComponent;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
 struct FInputActionValue;
 class FWowCharacterBuilder;
+
+USTRUCT()
+struct FWowCameraFadeMaterial
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    TWeakObjectPtr<UMeshComponent> Component;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInterface> OriginalOverride;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInstanceDynamic> Faded;
+
+    int32 Slot = INDEX_NONE;
+    float OriginalOpacity = 1.f;
+    uint8 Fade = 255;
+};
 
 UCLASS()
 class WOWUNREAL_API AWowPlayerCharacter : public ACharacter
@@ -20,6 +42,8 @@ public:
 
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaTime) override;
+    virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+    virtual void EndViewTarget(APlayerController* PlayerController) override;
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
     virtual void Jump() override;
     virtual void StopJumping() override;
@@ -135,6 +159,10 @@ public:
     void SetupAnimationController(class UWowAnimationController* AnimController);
 
 private:
+    void ApplyCameraFade(uint8 Fade);
+    UPROPERTY(Transient)
+    TArray<FWowCameraFadeMaterial> CameraFadeMaterials;
+
     uint32 CameraVehicleId=0;
     int8 CameraVehicleSeat=-1;
     bool bUsingVehicleZoom=false;

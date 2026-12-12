@@ -1,4 +1,5 @@
 #include "WowM2EmitterComponent.h"
+#include "WowM2AnimInstance.h"
 #include "WowRenderSettings.h"
 #include "WowRenderPolicy.h"
 #include "Formats/M2Types.h"
@@ -13,6 +14,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 #include "Engine/Texture2D.h"
+#include "Components/SkeletalMeshComponent.h"
 
 namespace
 {
@@ -33,11 +35,13 @@ UWowM2EmitterComponent::UWowM2EmitterComponent()
     PrimaryComponentTick.bCanEverTick=true; PrimaryComponentTick.TickGroup=TG_PostUpdateWork;
 }
 bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqManager* Mpq,FWowAssetCache* Cache,float EmitSeconds,
-    bool DepthGeometry,bool IncludeModelGeometry)
+    bool DepthGeometry,bool IncludeModelGeometry,TConstArrayView<int32> PersistentRenderPasses)
 {
     if(!InModel || !Mpq || !Cache || !GetOwner() || !GetWorld()) return false;
     Model=MoveTemp(InModel); Random.Initialize(GetUniqueID());
-    for(int32 I=0;I<FMath::Min(Model->ParticleEmitters.Num(),64);++I)
+    bPersistentGeometry = !PersistentRenderPasses.IsEmpty();
+    bGlueScene |= bPersistentGeometry;
+    for(int32 I=0;!bPersistentGeometry && I<FMath::Min(Model->ParticleEmitters.Num(),64);++I)
     {
         const auto& E=Model->ParticleEmitters[I];
         if((E.EmitterType!=1 && E.EmitterType!=2) || !(E.Flags&0x60000) || E.BlendMode<2 || E.BlendMode>4 || !Model->TexturePaths.IsValidIndex(E.Texture)) continue;
@@ -50,6 +54,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     }
     for(int32 I=0;IncludeModelGeometry && I<Model->RenderPasses.Num();++I)
     {
+        if (bPersistentGeometry && !PersistentRenderPasses.Contains(I)) continue;
         const auto& Pass=Model->RenderPasses[I]; if(!Model->TexturePaths.IsValidIndex(Pass.TextureIndex) || !Model->Submeshes.IsValidIndex(Pass.SubmeshIndex)) continue;
         auto* Texture=ParticleTexture(Model->TexturePaths[Pass.TextureIndex],Mpq,Cache,bGlueScene && Model->TextureFlags.IsValidIndex(Pass.TextureIndex)?Model->TextureFlags[Pass.TextureIndex]:-1,bGlueScene); if(!Texture) continue;
         const TCHAR* MaterialPath=bGlueScene?(Pass.BlendMode==0?TEXT("/Game/Materials/M_WowGlueOpaque"):Pass.BlendMode==1?TEXT("/Game/Materials/M_WowGlueMasked"):Pass.BlendMode==3 || Pass.BlendMode==4?TEXT("/Game/Materials/M_WowGlueAdd"):TEXT("/Game/Materials/M_WowGlueAlpha")):
@@ -62,9 +67,16 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
         if(bGlueScene)
         {
             Material->SetScalarParameterValue(TEXT("Combiner"),Pass.Combiner);Material->SetScalarParameterValue(TEXT("SecondCombiner"),Pass.SecondaryCombiner);
+            UTexture2D* Second = nullptr;
             if(Pass.TextureCount==2 && Model->TexturePaths.IsValidIndex(Pass.SecondaryTextureIndex))
-                if(auto* Second=ParticleTexture(Model->TexturePaths[Pass.SecondaryTextureIndex],Mpq,Cache,Model->TextureFlags.IsValidIndex(Pass.SecondaryTextureIndex)?Model->TextureFlags[Pass.SecondaryTextureIndex]:3,true))
-                {Material->SetTextureParameterValue(TEXT("SecondTexture"),Second);Material->SetScalarParameterValue(TEXT("UseSecond"),1);Textures.Add(Second);}
+                Second=ParticleTexture(Model->TexturePaths[Pass.SecondaryTextureIndex],Mpq,Cache,Model->TextureFlags.IsValidIndex(Pass.SecondaryTextureIndex)?Model->TextureFlags[Pass.SecondaryTextureIndex]:3,true);
+            if (bPersistentGeometry && !Second) continue;
+            if (Second)
+            {
+                Material->SetTextureParameterValue(TEXT("SecondTexture"),Second);
+                Material->SetScalarParameterValue(TEXT("UseSecond"),1);
+                Textures.Add(Second);
+            }
         }
         GeometryPasses.Add(I); Textures.Add(Texture); Materials.Add(Material);
         // Skin section vertex ranges address the skin lookup, while the parser
@@ -89,7 +101,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
             }
         }
     }
-    for(int32 I=0;I<Model->Ribbons.Num();++I)
+    for(int32 I=0;!bPersistentGeometry && I<Model->Ribbons.Num();++I)
     {
         const auto& Ribbon=Model->Ribbons[I]; if(!Model->TexturePaths.IsValidIndex(Ribbon.Texture)) continue;
         auto* Texture=ParticleTexture(Model->TexturePaths[Ribbon.Texture],Mpq,Cache); if(!Texture) continue;
@@ -99,7 +111,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     }
     RibbonNodes.SetNum(ActiveRibbons.Num()); RibbonLastSpawn.Init(-1,ActiveRibbons.Num());
     if(ActiveEmitters.IsEmpty() && GeometryPasses.IsEmpty() && ActiveRibbons.IsEmpty()) return false;
-    PerEmitterCapacity=bGlueScene?FMath::Min(512,8192/FMath::Max(1,ActiveEmitters.Num())):FMath::Min(128,512/FMath::Max(1,ActiveEmitters.Num())); Accumulators.Init(0,ActiveEmitters.Num()); Particles.Reserve(bGlueScene?8192:512);
+    PerEmitterCapacity=bGlueScene?FMath::Min(512,8192/FMath::Max(1,ActiveEmitters.Num())):FMath::Min(128,512/FMath::Max(1,ActiveEmitters.Num())); Accumulators.Init(0,ActiveEmitters.Num()); if(!bPersistentGeometry) Particles.Reserve(bGlueScene?8192:512);
     Mesh=NewObject<UProceduralMeshComponent>(GetOwner()); GetOwner()->AddInstanceComponent(Mesh); Mesh->SetupAttachment(this);
     Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision); Mesh->SetCastShadow(false); Mesh->SetCanEverAffectNavigation(false); Mesh->RegisterComponent();
     Mesh->SetVisibleInRayTracing(false); Mesh->bAffectDistanceFieldLighting=false; Mesh->bAffectDynamicIndirectLighting=false;
@@ -171,6 +183,25 @@ void UWowM2EmitterComponent::AnimateBones(float TimeMs)
         const int32 Hold=Sequences.IndexOfByPredicate([](const auto& A){return A.AnimationId==158;});
         if(Hold>=0) {TimeMs-=Sequences[0].Length; AnimationIndex=Hold;}
         if(Sequences[AnimationIndex].Length) TimeMs=FMath::Fmod(TimeMs,float(Sequences[AnimationIndex].Length));
+    }
+    if (bPersistentGeometry)
+    {
+        const auto* SkeletalMesh = Cast<USkeletalMeshComponent>(GetAttachParent());
+        const auto* Anim = SkeletalMesh ? Cast<UWowM2AnimInstance>(SkeletalMesh->GetAnimInstance()) : nullptr;
+        if (Anim)
+        {
+            const int32 Id = Anim->GetM2AnimationId();
+            const int32 Variation = Anim->GetM2VariationId();
+            const int32 Index = Sequences.IndexOfByPredicate([Id, Variation](const auto& Sequence)
+            {
+                return Sequence.AnimationId == Id && Sequence.SubAnimationId == Variation;
+            });
+            if (Index != INDEX_NONE)
+            {
+                AnimationIndex = Index;
+                TimeMs = Anim->GetM2Time() * 1000.f;
+            }
+        }
     }
     AnimationTimeMs=TimeMs; BoneTransforms.SetNum(Model->Bones.Num());
     const auto* Animation=Sequences.IsValidIndex(AnimationIndex)?Model->AnimationTracks.FindByPredicate([&](const auto& A){return A.AnimationId==Sequences[AnimationIndex].AnimationId && A.SubAnimationId==Sequences[AnimationIndex].SubAnimationId;}):nullptr;
@@ -341,7 +372,7 @@ void UWowM2EmitterComponent::TickComponent(float Delta,ELevelTick Type,FActorCom
 {
     Super::TickComponent(Delta,Type,Function); if(!Model || !Mesh) return;
     const double Now=FPlatformTime::Seconds(); const float Elapsed=FMath::Max(0.f,float(Now-LastAt)),TimeMs=float((Now-StartedAt)*1000); LastAt=Now;
-    if(Emitting && Now>=EmitUntil) StopEmitting();
+    if(!bPersistentGeometry && Emitting && Now>=EmitUntil) StopEmitting();
     AnimateBones(TimeMs);
     AdvanceParticles(Elapsed,TimeMs);
     UpdateRibbons(Elapsed,AnimationTimeMs);

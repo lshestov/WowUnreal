@@ -1,13 +1,48 @@
 #include "WowWmoArea.h"
 #include "Coord/WowCoordinate.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "ProceduralMeshComponent.h"
 
 namespace
 {
+constexpr double OutdoorSupportDistance = 1.25 * FWowCoordinate::SCALE;
+const FName GameObjectCollisionTag(TEXT("WowGameObjectCollision"));
+
+struct FObjectSupport
+{
+    double Distance;
+    double MaxStep;
+};
+
+TOptional<FObjectSupport> GetObjectSupport(UWorld& World, const FVector& Position)
+{
+    const auto* Controller = World.GetFirstPlayerController();
+    const auto* Player = Controller && Controller->IsLocalController() ? Cast<ACharacter>(Controller->GetPawn()) : nullptr;
+    if (!Player || !Position.Equals(Player->GetActorLocation())) return {};
+
+    const auto* Movement = Player->GetCharacterMovement();
+    if (!Movement || Movement->MovementMode != MOVE_Walking || !Movement->CurrentFloor.IsWalkableFloor()) return {};
+
+    const auto& Floor = Movement->CurrentFloor.HitResult;
+    const auto* Support = Floor.GetComponent();
+    if (!Support || !Support->IsQueryCollisionEnabled() || !Support->ComponentHasTag(GameObjectCollisionTag) ||
+        Support->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block)
+        return {};
+
+    const double Distance = Position.Z - Floor.ImpactPoint.Z;
+    if (Distance < 0 || Distance > OutdoorSupportDistance) return {};
+    const double Radius = Player->GetCapsuleComponent()->GetScaledCapsuleRadius();
+    if (FVector::DistSquaredXY(Position, Floor.ImpactPoint) > FMath::Square(Radius)) return {};
+    return FObjectSupport{Distance, FMath::Min<double>(Movement->MaxStepHeight, FWowCoordinate::SCALE)};
+}
+
 const FMapUiDbc::FWmoArea* Area(uint32 Root,uint32 NameSet,uint32 Group)
 {
     for(const auto& A:FDbcStore::Get().MapUi().WmoAreas()) if(A.Root==Root && A.NameSet==NameSet && A.Group==Group) return &A;
@@ -43,7 +78,6 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
     TArray<FHitResult> Hits; const FCollisionObjectQueryParams Objects(ECC_WorldStatic); FCollisionQueryParams Query(SCENE_QUERY_STAT(WowWmoArea),true);
     Query.bReturnFaceIndex=true;
     World->LineTraceMultiByObjectType(Hits,Position+FVector(0,0,10),Position-FVector(0,0,1200),Objects,Query);
-    constexpr double OutdoorSupportDistance = 1.25 * FWowCoordinate::SCALE;
     double Best=MAX_dbl,Terrain=MAX_dbl,ClosestGroupFloor=MAX_dbl;
     bool bUsesOutdoorSupport = false;
     for(const auto& Hit:Hits)
@@ -61,9 +95,19 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
             const bool bOutsideBounds = !Bounds.IsInsideOrOn(Meta->ToLocal(Position));
             // An exterior plaza can be thinner than the height of the pawn's
             // query point. Its nearby floor still identifies the area.
-            if (bOutsideBounds && (!(Room.Flags & 8) || Distance < 0 || Distance > OutdoorSupportDistance ||
+            if (bOutsideBounds && (!(Room.Flags & 8) || Distance < 0 ||
                 !Bounds.IsInsideOrOn(Meta->ToLocal(Hit.ImpactPoint)))) break;
-            Result=Meta->Location(I,Position,MapId); Best=Distance;
+            const bool bNeedsRaisedSupport = bOutsideBounds && Distance > OutdoorSupportDistance;
+            if (bNeedsRaisedSupport)
+            {
+                if (Distance > OutdoorSupportDistance + FWowCoordinate::SCALE) break;
+                const auto ObjectSupport = GetObjectSupport(*World, Position);
+                if (!ObjectSupport || Distance <= ObjectSupport->Distance ||
+                    Distance - ObjectSupport->Distance > ObjectSupport->MaxStep) break;
+            }
+            auto Location = Meta->Location(I,Position,MapId);
+            if (bNeedsRaisedSupport && Location.Indoors) break;
+            Result=MoveTemp(Location); Best=Distance;
             bUsesOutdoorSupport = bOutsideBounds;
             Result.Lighting=Room.FallbackLight;
             Result.OutdoorLight=Result.Indoors?0.f:1.f;

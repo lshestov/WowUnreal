@@ -1,0 +1,43 @@
+{
+  "description": "Test recovery after the server puts a character inside the active physical shell of the monument, before any use or animation can open it.",
+  "qaClass": 1, "qaLevel": 80, "qaGm": true,
+  "qaPosition": {"map":571,"x":5796,"y":638.55,"z":647.49,"facing":0},
+  "width": 1280, "height": 900,
+  "qaPacketFrames": [
+    {"name":"transferAck","phase":"inside","direction":"tx","opcode":"00C7","minCount":1,"maxCount":1},
+    {"name":"rimAck","phase":"rim","direction":"tx","opcode":"00C7","minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":571},
+    {"op":"wait_floor","timeout":10},
+    {"op":"time","minutes":720},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm on','SAY')"},
+    {"op":"wait_world_object_state","entry":202616,"state":1,"timeout":15},
+    {"op":"wait_world_object_state","entry":202443,"state":1,"timeout":15},
+    {"op":"wait","seconds":1},
+    {"op":"lua","code":"print('QA_MOVE inside'); SendChatMessage('.go xyz 5800.4 638.55 647.8 571 0','SAY')"},
+    {"op":"assert_position","position":[5800.4,638.55,647.8],"tolerance":0.85,"timeout":9},
+    {"op":"wait_floor","timeout":10},
+    {"op":"wait","seconds":0.7},
+    {"op":"wait_world_object_state","entry":202443,"state":1,"escaping":true,"timeout":3},
+    {"op":"capture","name":"01-arrival-inside"},
+    {"op":"walk","position":[5796,638.55,647.49],"range":0.35,"direct":true,"timeout":4},
+    {"op":"wait_floor","timeout":10},
+    {"op":"assert_position","position":[5796,638.55,647.49],"tolerance":0.65,"timeout":6},
+    {"op":"wait_world_object_state","entry":202443,"state":1,"escaping":false,"timeout":3},
+    {"op":"check_camera_obstacle","entry":202443,"yaw":180,"pitch":-20,"arm":8,"minimum":2.4,"maximum":4.7,"label":"outsideAgain","timeout":3},
+    {"op":"capture","name":"02-outside"},
+    {"op":"walk_against_object","entry":202443,"position":[5803.5,638.55,647.6],"minimum":2.15,"maximum":3.95,"seconds":1.15,"label":"reentryBlocked","timeout":3},
+    {"op":"wait_floor","timeout":6},
+    {"op":"capture","name":"02b-blocked-outside"},
+    {"op":"lua","code":"print('QA_MOVE rim'); SendChatMessage('.go xyz 5799.22 637.65 648.43 571 0','SAY')"},
+    {"op":"assert_position","position":[5799.22,637.65,648.43],"tolerance":0.18,"timeout":6},
+    {"op":"wait_floor","timeout":6},
+    {"op":"wait","seconds":0.55},
+    {"op":"assert_position","position":[5799.22,637.65,648.396],"tolerance":0.14,"timeout":3},
+    {"op":"wait_world_object_state","entry":202443,"state":1,"escaping":false,"timeout":3},
+    {"op":"lua_wait","condition":"GetZoneText()=='Dalaran' and GetSubZoneText()=='Runeweaver Square' and GetMinimapZoneText()=='Runeweaver Square'","timeout":4},
+    {"op":"capture","name":"03-rim-zone"}
+  ]
+}

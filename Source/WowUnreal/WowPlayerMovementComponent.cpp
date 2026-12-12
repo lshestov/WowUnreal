@@ -15,6 +15,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "ProceduralMeshComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowWmoStep, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowSurfaceMovement, Log, All);
@@ -146,9 +147,74 @@ void UWowPlayerMovementComponent::UpdateCharacterStateBeforeMovement(float Delta
     if (!IsSwimming() && !IsSurfaceMovement()) UpdateOutdoorSwimming(FDbcStore::Get());
 }
 
+namespace
+{
+// Some monuments are open underneath. Require an odd number of crossings
+// in all four horizontal directions, not just a point inside a bounding box.
+bool InsideObjectShell(UProceduralMeshComponent& Body, const FVector& Center)
+{
+    if (!Body.Bounds.GetBox().IsInside(Center)) return false;
+    const auto* Section = Body.GetProcMeshSection(0);
+    if (!Section) return false;
+    const auto& Transform = Body.GetComponentTransform();
+    const auto& Indices = Section->ProcIndexBuffer;
+    const auto& Vertices = Section->ProcVertexBuffer;
+    const FVector Start = Transform.InverseTransformPosition(Center);
+    for (const FVector& Axis : {FVector::ForwardVector, -FVector::ForwardVector, FVector::RightVector, -FVector::RightVector})
+    {
+        const FVector End = Transform.InverseTransformPosition(Center + Axis * (2 * Body.Bounds.SphereRadius + 1));
+        TArray<double, TInlineAllocator<8>> Crossings;
+        for (int32 I = 0; I + 2 < Indices.Num(); I += 3)
+        {
+            FVector Point, Normal;
+            if (!FMath::SegmentTriangleIntersection(Start, End, Vertices[Indices[I]].Position,
+                Vertices[Indices[I+1]].Position, Vertices[Indices[I+2]].Position, Point, Normal)) continue;
+            const double Distance = FVector::Distance(Point, Start);
+            // Count a shared edge once.
+            if (!Crossings.ContainsByPredicate([Distance](double D) { return FMath::Abs(D-Distance) < 0.01; }))
+                Crossings.Add(Distance);
+        }
+        if (Crossings.Num() % 2 == 0) return false;
+    }
+    return true;
+}
+}
+
+void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities)
+{
+    auto* Capsule = CharacterOwner->GetCapsuleComponent();
+    if (TeleportEnclosure.IsValid()) Capsule->IgnoreComponentWhenMoving(TeleportEnclosure.Get(), false);
+    TeleportEnclosure.Reset();
+    for (const auto& Pair : Entities)
+    {
+        AActor* Object = Pair.Value.Get();
+        if (!IsValid(Object) || !Object->ActorHasTag(TEXT("WowReadableObject"))) continue;
+        auto* Shell = FindObjectFast<UProceduralMeshComponent>(Object, TEXT("WowGameObjectCollision"));
+        // A recently used readable object can become solid again before
+        // the player has left it. Check the geometry even during activation.
+        if (!IsValid(Shell) || !InsideObjectShell(*Shell, Capsule->GetComponentLocation())) continue;
+        // Only a server placement can grant an exit. Locked doors, other
+        // bodies, camera and the position acknowledged to the server stay intact.
+        Capsule->IgnoreComponentWhenMoving(Shell, true);
+        TeleportEnclosure = Shell;
+        break;
+    }
+}
+
 void UWowPlayerMovementComponent::UpdateCharacterStateAfterMovement(float DeltaSeconds)
 {
     Super::UpdateCharacterStateAfterMovement(DeltaSeconds);
+    if (auto* Shell = TeleportEnclosure.Get())
+    {
+        auto* Capsule = CharacterOwner->GetCapsuleComponent();
+        const FVector Center = Capsule->GetComponentLocation();
+        if (!Shell->OverlapComponent(Center, Capsule->GetComponentQuat(), Capsule->GetCollisionShape()) &&
+            !InsideObjectShell(*Shell, Center))
+        {
+            Capsule->IgnoreComponentWhenMoving(Shell, false);
+            TeleportEnclosure.Reset();
+        }
+    }
     // The packet must describe the physics already applied to the reported pose.
     if (GroundJumpTime.IsSet()) GroundJumpTime.GetValue() += DeltaSeconds;
     UpdateSurfaceMovement(FeetBeforeMovementZ, DeltaSeconds);
@@ -423,7 +489,8 @@ void UWowPlayerMovementComponent::PhysSwimming(float DeltaSeconds, int32 Iterati
 bool UWowPlayerMovementComponent::StepUp(const FVector& Gravity, const FVector& Delta, const FHitResult& Hit,
     FStepDownResult* OutStepDownResult)
 {
-    const bool bLogStair = FParse::Param(FCommandLine::Get(), TEXT("WowStairDiagnostics"));
+    const bool bLogStair = FParse::Param(FCommandLine::Get(), TEXT("WowStairDiagnostics")) ||
+        (TeleportEnclosure.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("WowPacketAudit")));
     const bool bRegularStep = Super::StepUp(Gravity, Delta, Hit, OutStepDownResult);
     if (bRegularStep)
         return true;
@@ -436,7 +503,10 @@ bool UWowPlayerMovementComponent::StepUp(const FVector& Gravity, const FVector& 
         *UpdatedComponent->GetComponentLocation().ToString(), *Delta.ToString(), *Gravity.ToString(), *Hit.ImpactPoint.ToString(),
         *Hit.ImpactNormal.ToString(), *GetNameSafe(Surface), Surface && Surface->ComponentHasTag(TEXT("WowWmoCollision")),
         IsMovingOnGround(), CanStepUp(Hit), CurrentFloor.IsWalkableFloor(), IsWalkable(Hit));
-    if (!Surface || !Surface->ComponentHasTag(TEXT("WowWmoCollision")) || !IsMovingOnGround()
+    // A separate low rim can surround the shell. It still needs a real
+    // walkable landing and clear capsule sweeps in all three directions.
+    const bool bObjectRim = TeleportEnclosure.IsValid() && Surface && Surface->ComponentHasTag(TEXT("WowGameObjectCollision"));
+    if (!Surface || (!Surface->ComponentHasTag(TEXT("WowWmoCollision")) && !bObjectRim) || !IsMovingOnGround()
         || !CanStepUp(Hit) || !CurrentFloor.IsWalkableFloor() || Forward.IsNearlyZero()
         || FVector::DotProduct(Hit.ImpactNormal, Up) <= KINDA_SMALL_NUMBER || IsWalkable(Hit))
         return false;
@@ -450,6 +520,7 @@ bool UWowPlayerMovementComponent::StepUp(const FVector& Gravity, const FVector& 
     const double FloorOffset = FMath::Min(0.0, FVector::DotProduct(CurrentFloor.HitResult.ImpactPoint - Feet, Up));
     const FVector Base = Ahead + Up * FloorOffset;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(WowWmoStairLanding), true, CharacterOwner);
+    if (TeleportEnclosure.IsValid()) Query.AddIgnoredComponent(TeleportEnclosure.Get());
     FHitResult Landing;
     const bool bLandingHit = GetWorld()->LineTraceSingleByChannel(Landing, Base + Up * MaxStepHeight, Base,
         UpdatedPrimitive->GetCollisionObjectType(), Query);

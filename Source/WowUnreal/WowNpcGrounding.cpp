@@ -19,7 +19,9 @@ void AWowGameplayController::UpdateEntityGrounding()
         const uint64 Guid = Guids[NpcGroundCursor++];
         auto* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Guid);
         AActor* Actor = SpawnedEntityActors.FindRef(Guid);
-        if (!Entity || Entity->IsPlayer() || !IsValid(Actor) || DeadEntityGuids.Contains(Guid)) continue;
+        // Animated doors and scenery have skeletal meshes too. Their origins
+        // are authored placements, not feet to project onto a walkable floor.
+        if (!Entity || !Entity->IsUnit() || Entity->IsPlayer() || !IsValid(Actor) || DeadEntityGuids.Contains(Guid)) continue;
         // Liquid support, hover, swimming and airborne routes retain their server altitude.
         constexpr uint32 PreservedAltitude = WowMovementFlags::DISABLE_GRAVITY | WowMovementFlags::HOVER | WowMovementFlags::WATER_WALK |
             WowMovementFlags::FLYING | WowMovementFlags::SWIMMING | WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR;

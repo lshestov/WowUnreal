@@ -3,6 +3,9 @@
 #include "Net/WowWorldSocket.h"
 #include "WowOpcodes.h"
 #include "Formats/Dbc/DbcStore.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowNet, Log, All);
 
@@ -1153,13 +1156,24 @@ void UWowConnectionManager::SendSwapItem(uint8 SourceBag,uint8 SourceSlot,uint8 
     WorldSocket->SendPacket(WowOpcode::CMSG_SWAP_ITEM,{DestinationBag,DestinationSlot,SourceBag,SourceSlot});
 }
 
-TArray<uint8> UWowConnectionManager::BuildUseItemPacket(uint8 Bag,uint8 Slot,uint64 ItemGuid,uint32 SpellId,uint64 ExplicitTargetGuid,uint32 GlyphSocket,uint8 CastCount)
+namespace
+{
+constexpr uint32 ItemUseGameObjectTarget = 0x0800;
+
+uint32 ItemUseTargetMask(uint64 Guid, const FWowEntity* Entity)
+{
+    if (!Guid) return 0;
+    return Entity && Entity->IsGameObject() ? ItemUseGameObjectTarget : 2;
+}
+
+TArray<uint8> BuildTargetedUseItemPacket(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
+    uint64 ExplicitTargetGuid, uint32 TargetMask, uint32 GlyphSocket, uint8 CastCount)
 {
     if(GlyphSocket>=6) return {};
     TArray<uint8> Data={Bag,Slot,CastCount};
     Data.Append(reinterpret_cast<const uint8*>(&SpellId),4);
     Data.Append(reinterpret_cast<const uint8*>(&ItemGuid),8);
-    const uint32 Glyph=GlyphSocket,TargetMask=ExplicitTargetGuid?2:0; // no inferred hostile target for consumables
+    const uint32 Glyph=GlyphSocket;
     Data.Append(reinterpret_cast<const uint8*>(&Glyph),4); Data.Add(0);
     Data.Append(reinterpret_cast<const uint8*>(&TargetMask),4);
     if(ExplicitTargetGuid)
@@ -1170,6 +1184,14 @@ TArray<uint8> UWowConnectionManager::BuildUseItemPacket(uint8 Bag,uint8 Slot,uin
     }
     return Data;
 }
+}
+
+TArray<uint8> UWowConnectionManager::BuildUseItemPacket(uint8 Bag,uint8 Slot,uint64 ItemGuid,uint32 SpellId,uint64 ExplicitTargetGuid,uint32 GlyphSocket,uint8 CastCount)
+{
+    // Consumables without an explicit target should not infer a hostile unit.
+    return BuildTargetedUseItemPacket(Bag, Slot, ItemGuid, SpellId, ExplicitTargetGuid,
+        ItemUseTargetMask(ExplicitTargetGuid, nullptr), GlyphSocket, CastCount);
+}
 
 void UWowConnectionManager::SendUseItem(uint8 Bag,uint8 Slot,uint64 ItemGuid,uint32 SpellId,uint64 ExplicitTargetGuid,int32 GlyphSocket)
 {
@@ -1179,14 +1201,42 @@ void UWowConnectionManager::SendUseItem(uint8 Bag,uint8 Slot,uint64 ItemGuid,uin
         PacketHandler.OnItemUseNotReady.Broadcast();
         return;
     }
-    if(GlyphSocket<0 && BeginItemSpell(SpellId,ItemGuid,Bag,Slot)) return;
+    const auto* Target = ExplicitTargetGuid ? PacketHandler.EntityManager.Find(ExplicitTargetGuid) : nullptr;
+    const uint32 TargetMask = ItemUseTargetMask(ExplicitTargetGuid, Target);
+    if(TargetMask != ItemUseGameObjectTarget && GlyphSocket<0 && BeginItemSpell(SpellId,ItemGuid,Bag,Slot)) return;
     if(GlyphSocket<0) if(const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId)) for(const uint32 Effect:Spell->Effect) if(Effect==74) { BeginGlyphUse(Bag,Slot,ItemGuid,SpellId); return; }
     if(GlyphSocket>=6) return;
     const uint8 Count=NextSpellCastCount++; PacketHandler.CastFailures.Remove(PacketHandler.EntityManager.LocalPlayerGuid); PacketHandler.LocalCastRequests.Add(Count,SpellId); OnLocalCastSent.ExecuteIfBound(SpellId,Count);
     if (const auto* Item = PacketHandler.EntityManager.FindItem(ItemGuid))
         PacketHandler.TrackLocalSpellCooldownRequest(Count, SpellId, ItemGuid, Item->Entry);
-    WorldSocket->SendPacket(WowOpcode::CMSG_USE_ITEM,BuildUseItemPacket(Bag,Slot,ItemGuid,SpellId,ExplicitTargetGuid,GlyphSocket<0?0:GlyphSocket,Count));
+    WorldSocket->SendPacket(WowOpcode::CMSG_USE_ITEM, BuildTargetedUseItemPacket(Bag, Slot, ItemGuid, SpellId,
+        ExplicitTargetGuid, TargetMask, GlyphSocket < 0 ? 0 : GlyphSocket, Count));
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowGameObjectKeyUsePacket, "WowUnreal.Network.GameObjectKeyUsePacket",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowGameObjectKeyUsePacket::RunTest(const FString&)
+{
+    const FWowGameObjectEntity Door;
+    constexpr uint64 DoorGuid = 0xF110000000001202ull, KeyGuid = 0x4000000000002301ull;
+    const auto Wire = BuildTargetedUseItemPacket(255, 86, KeyGuid, 6249, DoorGuid, ItemUseTargetMask(DoorGuid, &Door), 0, 7);
+    FPacketReader Reader(Wire);
+    TestEqual(TEXT("Backpack bag index"), uint32(Reader.ReadU8()), 255u);
+    TestEqual(TEXT("Absolute keyring slot"), uint32(Reader.ReadU8()), 86u);
+    TestEqual(TEXT("Cast counter"), uint32(Reader.ReadU8()), 7u);
+    TestEqual(TEXT("Key's Opening spell"), Reader.ReadU32(), 6249u);
+    TestEqual(TEXT("Source item GUID"), Reader.ReadU64(), KeyGuid);
+    TestEqual(TEXT("No glyph slot"), Reader.ReadU32(), 0u);
+    TestEqual(TEXT("No cast flags"), uint32(Reader.ReadU8()), 0u);
+    TestEqual(TEXT("GameObject target mask"), Reader.ReadU32(), 0x0800u);
+    TestEqual(TEXT("Packed GUID of the clicked door"), Reader.ReadPackedGuid(), DoorGuid);
+    TestEqual(TEXT("No trailing bytes"), Reader.Remaining(), 0);
+    TestEqual(TEXT("Unit targets still use the unit mask"), ItemUseTargetMask(42, nullptr), 2u);
+    return true;
+}
+#endif
 
 void UWowConnectionManager::SendSetTitle(int32 TitleIndex)
 {

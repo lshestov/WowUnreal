@@ -2694,7 +2694,9 @@ void AWowGameplayController::UpdateWorldHandEquipment(const FWowEntity& Entity, 
 
 void AWowGameplayController::UpdateEntityFacing(const FWowEntity& Entity, AActor* Actor) const
 {
-    if (!IsValid(Actor) || !ConnectionManager) return;
+    // A GameObject owns its full model transform. A later values update must
+    // not replace it with a unit's yaw and turn the collision mesh sideways.
+    if (!Entity.IsUnit() || !IsValid(Actor) || !ConnectionManager) return;
     const auto& Movement=Entity.Movement;
     float Yaw=-FMath::RadiansToDegrees(FMath::IsFinite(Movement.Orientation)?Movement.Orientation:0.f);
     // CGUnit_C::UpdateSmoothFacing follows UNIT_FIELD_TARGET for a standing,
@@ -3075,6 +3077,8 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 			PlayerPawn->SetBase(nullptr); PlayerPawn->GetCharacterMovement()->StopMovementImmediately();
 		}
 		LocalPawn->SetActorLocation(Center, false, nullptr, ETeleportType::TeleportPhysics);
+        if (auto* Movement = Cast<UWowPlayerMovementComponent>(LocalPawn->GetMovementComponent()))
+            Movement->CheckTeleportEnclosure(SpawnedEntityActors);
 		const float Yaw=-FMath::RadiansToDegrees(Orientation);
 		LocalPawn->SetActorRotation(FRotator(0.0f, Yaw, 0.0f));
 

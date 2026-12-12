@@ -1247,6 +1247,8 @@ struct WOWNETWORK_API FWowPlayerEntity : public FWowUnitEntity
 struct WOWNETWORK_API FWowGameObjectEntity : public FWowEntity
 {
     uint32 DespawnAnimationRevision = 0;
+    // UPDATEFLAG_ROTATION, in WoW world axes. PARENT_ROTATION is a separate field.
+    TOptional<FQuat> WorldRotation;
 
     FWowGameObjectEntity() = default;
     explicit FWowGameObjectEntity(const FWowEntity& Other) : FWowEntity(Other) {}
