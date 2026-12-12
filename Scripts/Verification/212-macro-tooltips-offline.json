@@ -34,6 +34,16 @@
     {"op":"capture","name":"06-release-modifier-selects-target-spell"},
     {"op":"lua","code":"ClearTarget()"},
     {"op":"lua_wait","condition":"not UnitExists('target') and ActionButton12Icon:GetTexture()==GetMacroIconInfo(1) and GameTooltip:IsVisible() and GameTooltip:IsOwned(QAMacroButton) and GameTooltipTextLeft1:GetText()=='QAMacroTip' and not GameTooltip:GetItem() and not GameTooltip:GetSpell()","timeout":5},
+    {"op":"lua","code":"EditMacro(QAMacroTip,nil,1,'#showtooltip [mod:lshift] 0 1; [mod:rshift] '..QAMacroSpell)"},
+    {"op":"input_key","name":"LeftShift","event":"press"},
+    {"op":"lua_wait","condition":"GameTooltip:IsOwned(QAMacroButton) and GameTooltip:GetItem()==QAMacroItem","timeout":5},
+    {"op":"input_key","name":"RightShift","event":"press"},
+    {"op":"lua","code":"assert(IsModifiedClick('LSHIFT') and IsModifiedClick('RSHIFT') and GameTooltip:GetItem()==QAMacroItem)"},
+    {"op":"input_key","name":"LeftShift","event":"release"},
+    {"op":"lua_wait","condition":"IsShiftKeyDown() and not IsModifiedClick('LSHIFT') and ActionButton12Icon:GetTexture()==QAMacroSpellIcon and GameTooltip:IsOwned(QAMacroButton) and select(3,GameTooltip:GetSpell())==78","timeout":5},
+    {"op":"capture","name":"07-right-shift-still-held"},
+    {"op":"input_key","name":"RightShift","event":"release"},
+    {"op":"lua_wait","condition":"not IsShiftKeyDown() and ActionButton12Icon:GetTexture()==GetMacroIconInfo(1) and GameTooltipTextLeft1:GetText()=='QAMacroTip'","timeout":5},
     {"op":"lua","code":"DeleteMacro(QAMacroTip); assert(not GetActionInfo(QAMacroSlot) and GetMacroIndexByName('QAMacroTip')==0)"}
   ]
 }

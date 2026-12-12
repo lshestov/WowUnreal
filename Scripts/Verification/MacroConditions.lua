@@ -10,11 +10,14 @@ UnitIsDeadOrGhost=function(unit) return units[unit] and units[unit].dead end
 UnitIsUnit=function(a,b) return a==b and units[a]~=nil end
 UnitInParty=function(unit) return unit=='player' or units[unit] and units[unit].party end
 UnitInRaid=function(unit) return units[unit] and units[unit].raid end
-UnitAffectingCombat=function() return state.combat end
-IsShiftKeyDown=function() return state.shift end
-IsControlKeyDown=function() return state.ctrl end
-IsAltKeyDown=function() return state.alt end
-IsModifiedClick=function(action) return state[action] end
+UnitAffectingCombat=function(unit)
+    if unit=='player' then return state.combat end
+    if unit=='pet' then return units.pet and units.pet.combat end
+end
+IsModifiedClick=function(action)
+    if not action then return state.SHIFT or state.CTRL or state.ALT end
+    return state[action:upper()]
+end
 GetShapeshiftForm=function() return state.form end
 UnitName=function(unit) return units[unit] and units[unit].name end
 UnitCreatureFamily=function(unit) return units[unit] and units[unit].family end
@@ -74,17 +77,22 @@ expect('[group:party] Party; [group:raid] Raid', 'Raid')
 expect('[group:party/raid] Group', 'Group')
 state.party=0; state.raid=0
 expect('[nogroup:party/raid] Solo', 'Solo')
-state.shift=true
+state.SHIFT=true
 expect('[mod:SHIFT/CTRL] Modified', 'Modified')
 expect('[nomod:ctrl/alt] Allowed', 'Allowed')
 expect('[mod:shift,mod:ctrl] Both', nil)
-state.ctrl=true
+state.CTRL=true
 expect('[mod:shift,mod:ctrl] Both', 'Both')
 expect('[nomod:shift/ctrl] Hidden', nil)
 state.SELFCAST=true
 expect('[mod:SELFCAST] Self', 'Self')
 expect('[nomod:SELFCAST] Hidden', nil)
-state.shift=false; state.ctrl=false
+state.FOCUSCAST=true
+expect('[modifier:ALT / FOCUSCAST] Focus', 'Focus')
+expect('[nomod:FOCUSCAST] Hidden', nil)
+state.FOCUSCAST=false
+expect('[mod:FOCUSCAST] Hidden', nil)
+state.SHIFT=false; state.CTRL=false
 expect('[nomod] Plain', 'Plain')
 state.form=3
 expect('[stance:1/3,noform:2] Feral', 'Feral')
@@ -96,6 +104,11 @@ units.pet={name='Snuffles',family='Wolf'}
 expect('[pet:Cat/Wolf] Pet', 'Pet')
 expect('[pet:snuffles] Pet', 'Pet')
 expect('[nopet:Cat/Wolf] Hidden', nil)
+units.pet.combat=true
+expect('[combat] PetCombat', 'PetCombat')
+expect('[nocombat] Hidden', nil)
+units.pet.combat=false
+expect('[nocombat] Idle', 'Idle')
 state.button='RightButton'
 expect('[button:1/2] Click', 'Click')
 expect('[nobtn:2] Hidden', nil)

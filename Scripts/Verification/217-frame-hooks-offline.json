@@ -1,0 +1,34 @@
+{
+  "description": "Attach two addon callbacks to a stock action button without replacing its FrameXML tooltip, and check nil arguments and replacement on a local frame.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "ActionButton1 and ActionButton1:IsVisible() and GameTooltip and ActionButton1:GetScript('OnEnter')",
+      "timeout": 28
+    },
+    {
+      "op": "lua",
+      "code": "local b=ActionButton1\nQAHookOrder=''\nQAHookOriginal=b:GetScript('OnEnter')\nb:HookScript('OnEnter',function(self) assert(self==b); QAHookOrder=QAHookOrder..'A' end)\nb:HookScript('OnEnter',function(self) assert(self==b); QAHookOrder=QAHookOrder..'B' end)\nlocal f=CreateFrame('Frame',nil,UIParent)\nlocal calls=''\nlocal function verify(self,...) assert(self==f and select('#',...)==4); local e,t,n,x=...; assert(e=='EXAMPLE' and t==false and n==nil and x==27) end\nf:SetScript('OnEvent',function(...) verify(...); calls=calls..'S' end)\nf:HookScript('OnEvent',function(...) verify(...); calls=calls..'H' end)\nf:HookScript('OnEvent',function(...) verify(...); calls=calls..'I' end)\nf:GetScript('OnEvent')(f,'EXAMPLE',false,nil,27)\nassert(calls=='SHI','HookScript lost the primary handler or registration order')\nf:SetScript('OnEvent',nil); assert(f:GetScript('OnEvent')==nil)\nf:HookScript('OnEvent',function(self) assert(self==f); calls=calls..'F' end)\nf:GetScript('OnEvent')(f)\nassert(calls=='SHIF')\nf:SetScript('OnEvent',nil)"
+    },
+    {
+      "op": "hover_frame",
+      "name": "ActionButton1",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHookOrder=='AB' and GameTooltip:IsVisible() and GameTooltip:IsOwned(ActionButton1) and GameTooltipTextLeft1:GetText() and GameTooltipTextLeft1:GetText()~=''",
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "01-original-tooltip-with-two-hooks"
+    },
+    {
+      "op": "lua",
+      "code": "ActionButton1:SetScript('OnEnter',QAHookOriginal); assert(ActionButton1:GetScript('OnEnter')==QAHookOriginal)"
+    }
+  ]
+}

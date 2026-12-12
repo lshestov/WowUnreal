@@ -2141,10 +2141,49 @@ static int LF_GetAttribute(lua_State* L)
     lua_pushnil(L); return 1;
 }
 
+// The first entry is the original script. Call hooks in registration order
+// with exactly the original arguments, including nil holes. Keep only the
+// original return values. Replay a flat list to avoid one C frame per addon.
+static int LF_InvokeHookedScript(lua_State* L)
+{
+	const int Args = lua_gettop(L);
+	const int Count = static_cast<int>(lua_objlen(L, lua_upvalueindex(1)));
+	for (int Handler = 1; Handler <= Count; ++Handler)
+	{
+		luaL_checkstack(L, Args + 1, "frame hook arguments");
+		lua_rawgeti(L, lua_upvalueindex(1), Handler);
+		for (int Index = 1; Index <= Args; ++Index) lua_pushvalue(L, Index);
+		lua_call(L, Args, Handler == 1 ? LUA_MULTRET : 0);
+	}
+	return lua_gettop(L) - Args;
+}
+
 // frame:HookScript(scriptType, handler)
 static int LF_HookScript(lua_State* L)
 {
-	// For now, just behave like SetScript
+	luaL_checktype(L, 3, LUA_TFUNCTION);
+	lua_settop(L, 3);
+	LF_GetScript(L);
+	if (lua_isfunction(L, 4))
+	{
+		// Copy the list so a previously obtained GetScript callback keeps
+		// its behavior, even when a hook adds another hook during dispatch.
+		const bool HasChain = lua_tocfunction(L, 4) == LF_InvokeHookedScript;
+		if (HasChain) lua_getupvalue(L, 4, 1);
+		const int Count = HasChain ? static_cast<int>(lua_objlen(L, 5)) : 1;
+		lua_createtable(L, Count + 1, 0);
+		for (int Index = 1; Index <= Count; ++Index)
+		{
+			if (HasChain) lua_rawgeti(L, 5, Index);
+			else lua_pushvalue(L, 4);
+			lua_rawseti(L, -2, Index);
+		}
+		lua_pushvalue(L, 3);
+		lua_rawseti(L, -2, Count + 1);
+		lua_pushcclosure(L, LF_InvokeHookedScript, 1);
+		lua_replace(L, 3);
+	}
+	lua_settop(L, 3);
 	return LF_SetScript(L);
 }
 

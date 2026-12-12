@@ -77,6 +77,52 @@ struct FHudFixture
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudFrameHooks, "WowUnreal.Hud.FrameHooks",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudFrameHooks::RunTest(const FString&)
+{
+    FHudFixture F;
+    if (!TestTrue(TEXT("Install hooks on the same frame"), F.Lua.ExecuteString(TEXT(R"LUA(
+        HookTarget=CreateFrame('Frame','HookTarget',UIParent)
+        HookCalls=''
+        HookTarget:SetScript('OnEvent',function(self,event,...)
+            assert(self==HookTarget and event=='QA_EVENT' and select('#',...)==3)
+            HookCalls=HookCalls..'original'
+            return 7,nil,42
+        end)
+        HookTarget:HookScript('OnEvent',function(self,event,a,b,c)
+            assert(self==HookTarget and event=='QA_EVENT' and a==false and b==nil and c==123)
+            HookCalls=HookCalls..'1'
+        end)
+        HookTarget:HookScript('OnEvent',function() HookCalls=HookCalls..'2' end)
+        local a,b,c=HookTarget:GetScript('OnEvent')(HookTarget,'QA_EVENT',false,nil,123)
+        assert(a==7 and b==nil and c==42 and HookCalls=='original12')
+        local snapshot=HookTarget:GetScript('OnEvent')
+        local seen=0
+        local function count() seen=seen+1 end
+        for i=1,240 do HookTarget:HookScript('OnEvent',count) end
+        snapshot(HookTarget,'QA_EVENT',false,nil,123)
+        assert(seen==0)
+        HookTarget:GetScript('OnEvent')(HookTarget,'QA_EVENT',false,nil,123)
+        assert(seen==240)
+        assert(HookCalls=='original12original12original12')
+    )LUA")))) return false;
+    const int64 Handle = F.Frames.FindFrame(TEXT("HookTarget"));
+    F.Events.SetFrameScript(Handle, TEXT("OnShow"), TEXT("HookCalls=HookCalls..'xml'"));
+    TestTrue(TEXT("Attach to a compiled script"), F.Lua.ExecuteString(TEXT(
+        "HookTarget:HookScript('OnShow',function(self) assert(self==HookTarget); HookCalls=HookCalls..'hook' end)")));
+    TestTrue(TEXT("Dispatch through the frame registry"), F.Events.RunFrameScript(Handle, TEXT("OnShow")));
+    TestTrue(TEXT("Clearing the script drops the chain and the next hook can stand alone"), F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(HookCalls=='original12original12original12xmlhook')
+        HookTarget:SetScript('OnShow',nil)
+        assert(HookTarget:GetScript('OnShow')==nil)
+        HookTarget:HookScript('OnShow',function(self) HookCalls='new' end)
+        HookTarget:GetScript('OnShow')(HookTarget)
+        assert(HookCalls=='new')
+    )LUA")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudWorldUiFeedback, "WowUnreal.Hud.WorldUiFeedback",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FHudWorldUiFeedback::RunTest(const FString&)
@@ -3415,20 +3461,26 @@ bool FHudMacroFlow::RunTest(const FString&)
         EditMacro(CharacterMacro,nil,1,'#show 13\n/cast '..shout)
         assert(GetActionTexture(84)==itemIcon)
 
-        local shift=IsShiftKeyDown
-        IsShiftKeyDown=function() return false end
+        MacroBodyBeforeShift=originalBody
+        assert(not IsModifiedClick('SHIFT'))
         EditMacro(CharacterMacro,nil,1,'#showtooltip [mod:shift] 13; '..shout..'\n/cast '..shout)
         assert(tip:SetAction(84) and select(3,tip:GetSpell())==6673 and not tip:GetItem())
-        IsShiftKeyDown=function() return 1 end
+    )LUA")));
+    ShiftDown=true;
+    TestTrue(TEXT("The input provider selects the same modified branch for the slot and tooltip"),F.Lua.ExecuteString(TEXT(R"LUA(
+        local tip=MacroPresentationTip
+        local itemName=GetItemInfo(18854)
+        assert(IsModifiedClick('SHIFT') and IsShiftKeyDown())
         assert(tip:SetAction(84) and tip:GetItem()==itemName and not tip:GetSpell())
-        IsShiftKeyDown=shift
 
         local kind,id=GetActionInfo(84)
         assert(kind=='macro' and id==CharacterMacro and GetActionText(84)=='Character')
         local adjacentKind,adjacentId=GetActionInfo(1)
         assert(adjacentKind=='spell' and adjacentId==78)
-        EditMacro(CharacterMacro,nil,1,originalBody)
+        EditMacro(CharacterMacro,nil,1,MacroBodyBeforeShift)
+        MacroBodyBeforeShift=nil
     )LUA")));
+    ShiftDown=false;
     TestTrue(TEXT("A conditional macro can begin with only its name while the tooltip is open"),F.Lua.ExecuteString(TEXT(R"LUA(
         MacroOriginalBody=GetMacroBody(CharacterMacro)
         local shout=GetSpellInfo(6673)
@@ -3482,7 +3534,7 @@ bool FHudMacroFlow::RunTest(const FString&)
         UnitCanAssist=function(a,b) return b=='player' end
         UnitCanAttack=function() return false end
         UnitIsDeadOrGhost=function() return false end
-        IsShiftKeyDown=function() return false end
+        assert(not IsModifiedClick('SHIFT') and not IsShiftKeyDown())
         local action,target=SecureCmdOptionParse('[mod:shift][@player,help,nodead] Heal; Fallback')
         assert(action=='Heal' and target=='player')
         action,target=SecureCmdOptionParse('[harm] Strike; [@player,help] Heal')

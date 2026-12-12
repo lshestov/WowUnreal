@@ -1363,9 +1363,10 @@ struct FWowGameplayProbe
             const FString Phase = Step->GetStringField(TEXT("phase"));
             const bool Clear = Phase == TEXT("clear");
             const bool Cooldown = Phase == TEXT("cooldown");
+            const bool Combat = Phase == TEXT("combat");
             constexpr uint64 PetGuid = 0xF1400123456789ABULL;
             constexpr uint32 Firebolt = 3110;
-            if ((!Clear && !Cooldown && Phase != TEXT("open")) || !FDbcStore::Get().Spells().GetById(Firebolt))
+            if ((!Clear && !Cooldown && !Combat && Phase != TEXT("open")) || !FDbcStore::Get().Spells().GetById(Firebolt))
             { Failure = TEXT("Invalid pet tooltip fixture or missing Firebolt"); Finish(C, false); return; }
             const uint64 Summon = Clear ? 0 : PetGuid;
             Player->SetField(UnitField::SUMMON, uint32(Summon));
@@ -1381,6 +1382,8 @@ struct FWowGameplayProbe
                 Pet.SetField(UnitField::LEVEL, 12);
                 Pet.SetField(UnitField::MAXHEALTH, 150);
                 Pet.SetField(UnitField::HEALTH, 150);
+                constexpr uint32 InCombat = 0x00080000u; // UNIT_FLAG_IN_COMBAT in build 12340
+                Pet.SetField(UnitField::FLAGS, Combat ? InCombat : 0u);
                 // Wrath SMSG_PET_SPELLS. Use the same command, spell and reaction slots as the stock bar.
                 Bytes.Append({0,0, 0,0,0,0, 1,1, 0,0});
                 Append(0x07000002u);

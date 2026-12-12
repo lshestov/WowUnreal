@@ -132,6 +132,8 @@ uint64 WowModifiedClicks::ActionTarget(lua_State* L,uint64 Selected)
 }
 void WowModifiedClicks::RegisterApi(lua_State* L)
 {
+    // Keep both sides of each modifier in the change detector for macro icons.
+    lua_register(L,"_IdleWowModifierMask",[](lua_State* S)->int {lua_pushinteger(S,Pressed(S)); return 1;});
     lua_register(L,"IsModifierKeyDown",[](lua_State* S)->int { lua_pushboolean(S,Pressed(S)!=0); return 1; });
     lua_register(L,"IsShiftKeyDown",[](lua_State* S)->int { lua_pushboolean(S,(Pressed(S)&3)!=0); return 1; });
     lua_register(L,"IsControlKeyDown",[](lua_State* S)->int { lua_pushboolean(S,(Pressed(S)&12)!=0); return 1; });

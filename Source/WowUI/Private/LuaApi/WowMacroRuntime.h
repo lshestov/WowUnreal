@@ -189,13 +189,16 @@ local function condition(text,target)
     elseif key=='dead' then result=UnitIsDeadOrGhost(target)
     elseif key=='party' then result=not truth(UnitIsUnit('player',target)) and UnitInParty(target)
     elseif key=='raid' then result=UnitInRaid(target)
-    elseif key=='combat' then result=UnitAffectingCombat('player')
+    elseif key=='combat' then result=truth(UnitAffectingCombat('player')) or UnitAffectingCombat('pet')
     elseif key=='mod' or key=='modifier' then
-        if arg=='' then result=truth(IsShiftKeyDown()) or truth(IsControlKeyDown()) or truth(IsAltKeyDown())
-        else for value in arg:lower():gmatch('[^/]+') do
-            if value=='shift' and truth(IsShiftKeyDown()) or value=='ctrl' and truth(IsControlKeyDown()) or value=='alt' and truth(IsAltKeyDown()) then result=true
-            elseif value=='selfcast' and truth(IsModifiedClick('SELFCAST')) then result=true end
-        end end
+        if arg=='' then
+            result=IsModifiedClick()
+        else
+            for value in arg:gmatch('[^/]+') do
+                local action=value:match('^%s*(.-)%s*$')
+                if action~='' and truth(IsModifiedClick(action)) then result=true; break end
+            end
+        end
     elseif key=='stance' or key=='form' then
         local form=GetShapeshiftForm()
         if arg=='' then result=form>0 else for value in arg:gmatch('[^/]+') do if tonumber(value)==form then result=true end end end
@@ -298,11 +301,7 @@ end
 
 local conditionalSlots={}
 local conditionListener,lastModifiers
-local function modifierMask()
-    return (truth(IsShiftKeyDown()) and 1 or 0)
-        +(truth(IsControlKeyDown()) and 2 or 0)
-        +(truth(IsAltKeyDown()) and 4 or 0)
-end
+local function modifierMask() return _IdleWowModifierMask() end
 local function refreshConditionalSlots()
     local changed={}
     for slot,previous in pairs(conditionalSlots) do

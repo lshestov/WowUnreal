@@ -1,0 +1,24 @@
+{
+  "description": "Use the stock pet macro handler with configurable modified clicks and pet-only combat.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and PetActionButton1 and RunMacroText","timeout":30},
+    {"op":"offline_pet_tooltip_fixture","phase":"open"},
+    {"op":"lua_wait","condition":"UnitExists('pet') and PetActionButton1:IsVisible()","timeout":10},
+    {"op":"lua","code":"QAPetFollows=0; QAOriginalPetFollow=PetFollow; PetFollow=function() QAPetFollows=QAPetFollows+1 end; QAOriginalFocusCast=GetModifiedClick('FOCUSCAST'); SetModifiedClick('FOCUSCAST','CTRL'); assert(not IsModifiedClick('FOCUSCAST')); RunMacroText('/petfollow [mod:FOCUSCAST]'); assert(QAPetFollows==0,'inactive focus binding must suppress pet command')"},
+    {"op":"input_key","name":"LeftAlt","event":"press"},
+    {"op":"lua","code":"assert(IsAltKeyDown() and not IsModifiedClick('FOCUSCAST')); RunMacroText('/petfollow [mod:FOCUSCAST]'); assert(QAPetFollows==0,'unrelated modifiers must not activate FOCUSCAST')"},
+    {"op":"input_key","name":"LeftAlt","event":"release"},
+    {"op":"input_key","name":"LeftControl","event":"press"},
+    {"op":"lua","code":"assert(IsModifiedClick('FOCUSCAST')); RunMacroText('/petfollow [modifier:SHIFT / FOCUSCAST]'); assert(QAPetFollows==1, 'positive focus modifier missed'); RunMacroText('/petfollow [nomod:FOCUSCAST]'); assert(QAPetFollows==1,'the configured focus modifier must dispatch the stock pet command once'); assert(SecureCmdOptionParse('[mod:LCTRL] Left; Other')=='Left'); assert(SecureCmdOptionParse('[mod:RCTRL] Right; Other')=='Other')"},
+    {"op":"input_key","name":"LeftControl","event":"release"},
+    {"op":"lua","code":"SetModifiedClick('FOCUSCAST',QAOriginalFocusCast); assert(not UnitAffectingCombat('player') and not UnitAffectingCombat('pet')); RunMacroText('/petfollow [combat]'); assert(QAPetFollows==1,'idle player and pet must not dispatch the combat branch');"},
+    {"op":"offline_pet_tooltip_fixture","phase":"combat"},
+    {"op":"lua","code":"assert(not UnitAffectingCombat('player') and UnitAffectingCombat('pet')); RunMacroText('/petfollow [combat]'); assert(QAPetFollows==2, 'combat branch mismatch'); RunMacroText('/petfollow [nocombat]'); assert(QAPetFollows==2,'pet-only combat must dispatch the stock pet command once')"},
+    {"op":"capture","name":"01-stock-pet-bar-after-macro-checks"},
+    {"op":"offline_pet_tooltip_fixture","phase":"clear"},
+    {"op":"lua_wait","condition":"not UnitExists('pet') and not PetActionButton1:IsVisible()","timeout":10},
+    {"op":"lua","code":"RunMacroText('/petfollow [combat]'); assert(QAPetFollows==2, 'combat branch mismatch'); RunMacroText('/petfollow [nocombat]'); assert(QAPetFollows==3,'removed pet must stop satisfying combat'); PetFollow=QAOriginalPetFollow"}
+  ]
+}
