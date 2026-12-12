@@ -1,0 +1,38 @@
+{
+  "description": "Compare a single-line unit label, a fixed-height paragraph and its free-height counterpart using the same full Lua text.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and GameFontNormalSmall and GameFontHighlight",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local panel=CreateFrame('Frame','QABoundsPanel',UIParent)\npanel:SetSize(328,280)\npanel:SetPoint('CENTER')\npanel:SetFrameStrata('DIALOG')\nlocal background=panel:CreateTexture(nil,'BACKGROUND')\nbackground:SetAllPoints(panel)\nbackground:SetTexture(0.035,0.04,0.06,0.97)\nlocal function row(id,font,text,y,width,height)\n  local label=panel:CreateFontString(id,'OVERLAY',font)\n  label:SetPoint('TOPLEFT',panel,20,-y)\n  label:SetJustifyH('LEFT')\n  label:SetJustifyV('TOP')\n  label:SetWidth(width)\n  if height then label:SetHeight(height) end\n  label:SetText(text)\n  return label\nend\nQAUnitSource='Diseased Timber Wolf'\nQADescription='A long options description should wrap inside its explicitly sized text region instead of running beyond the window.'\nrow('QAShortCaption','GameFontNormal','Target name',16,280,18)\nrow('QAUnitLabel','GameFontNormalSmall',QAUnitSource,40,100,10)\nrow('QAFixedCaption','GameFontNormal','Fixed height',72,280,18)\nrow('QAFixedText','GameFontHighlight',QADescription,96,200,32)\nrow('QAFreeCaption','GameFontNormal','Automatic height',146,280,18)\nrow('QAFreeText','GameFontHighlight',QADescription,170,200)\npanel:Show()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAUnitLabel:GetText()==QAUnitSource and QAFixedText:GetText()==QADescription and QAFreeText:GetText()==QADescription and QAUnitLabel:GetHeight()<20 and math.abs(QAFixedText:GetHeight()-32)<.1 and QAFreeText:GetHeight()>32",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-name-and-bounded-description"
+    },
+    {
+      "op": "lua",
+      "code": "QAUnitLabel:SetText('Wolf'); QAFixedText:SetHeight(0); QAFixedCaption:SetText('Height constraint removed'); QAFreeCaption:Hide(); QAFreeText:Hide()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAUnitLabel:GetText()=='Wolf' and QAFixedText:GetText()==QADescription and QAFixedText:GetHeight()>32",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02-name-and-expanded-description"
+    }
+  ]
+}

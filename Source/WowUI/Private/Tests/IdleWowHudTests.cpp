@@ -1468,6 +1468,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudOptionAnchors,"WowUnreal.Hud.StockOptionsAn
 bool FHudOptionAnchors::RunTest(const FString&)
 {
     FHudFixture F;
+    F.Frames.SetUIScale(1.f);
     TestTrue(TEXT("Original options-list SetPoint overloads"),F.Lua.ExecuteString(TEXT(R"LUA(
         OptionPanel=CreateFrame('Frame','OptionPanel',UIParent); OptionPanel:SetSize(300,400); OptionPanel:SetPoint('TOPLEFT',UIParent,'TOPLEFT',100,-70)
         OptionRow=CreateFrame('Button','OptionRow',OptionPanel); OptionRow:SetSize(175,18); OptionRow:SetPoint('TOPLEFT',OptionPanel,0,-8)
@@ -1475,7 +1476,7 @@ bool FHudOptionAnchors::RunTest(const FString&)
         OptionRowToggle=CreateFrame('Button','OptionRowToggle',OptionRow); OptionRowToggle:SetSize(14,14); OptionRowToggle:SetPoint('TOPRIGHT',OptionRow,'TOPRIGHT',-6,-1)
         OptionRowText:SetPoint('RIGHT','$parentToggle','LEFT',-2,0)
         OptionNext=CreateFrame('Button','OptionNext',OptionPanel); OptionNext:SetSize(175,18); OptionNext:SetPoint('TOPLEFT','OptionRow',0,-18)
-        OptionLabel=OptionPanel:CreateFontString('OptionLabel'); OptionLabel:SetSize(160,20); OptionLabel:SetPoint('TOPLEFT',OptionPanel,12,-60)
+        OptionLabel=OptionPanel:CreateFontString('OptionLabel'); OptionLabel:SetSize(160,32); OptionLabel:SetPoint('TOPLEFT',OptionPanel,12,-60)
         OptionLabel:SetText('A long options description should wrap inside its explicitly sized text region instead of running beyond the window.')
     )LUA")));
     F.Frames.RefreshLayout();
@@ -1487,7 +1488,13 @@ bool FHudOptionAnchors::RunTest(const FString&)
     TestTrue(TEXT("Caption stays within its moving owner"),FMath::IsNearlyEqual(Caption.X,Row.X+8,0.1) && Caption.Y>=Row.Y-20 && Caption.Y<Row.Y+18);
     TestTrue(TEXT("Runtime $parent anchors resolve to the region's owner"),Caption.Z>100 && Caption.Z<175);
     const auto* Label=F.Frames.GetNamedFontString(TEXT("OptionLabel"));
-    TestTrue(TEXT("Descriptions wrap even with an explicit height"),Label && Label->GetWrapTextAt()>0 && F.Frames.GetRegionRect(TEXT("OptionLabel")).W>20);
+    TestTrue(TEXT("The options description wraps at its declared width"),
+        Label && FMath::IsNearlyEqual(Label->GetWrapTextAt(),160.f));
+    TestTrue(TEXT("Wrapped text respects the description's fixed height"),
+        FMath::IsNearlyEqual(F.Frames.GetRegionRect(TEXT("OptionLabel")).W,32.));
+    TestTrue(TEXT("Clearing the fixed height reveals the full wrapped description"),
+        F.Lua.ExecuteString(TEXT("OptionLabel:SetHeight(0)")) &&
+        F.Frames.GetRegionRect(TEXT("OptionLabel")).W>32.);
     FWowFrameDef Title; Title.Name=TEXT("DecoratedTitleFrame"); Title.Parent=TEXT("UIParent"); Title.Width=200; Title.Height=40;
     Title.Anchors.Add({EWowAnchorPoint::CENTER,TEXT("UIParent"),EWowAnchorPoint::CENTER,0,0});
     FWowLayer Layer; FWowFontStringElement Text; Text.Name=TEXT("DecoratedTitle"); Text.Text=TEXT("Objectives|TInterface/OptionsFrame/Icon:0:0|t"); Layer.FontStrings.Add(Text); Title.Layers.Add(Layer);

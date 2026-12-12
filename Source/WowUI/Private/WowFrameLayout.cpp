@@ -497,7 +497,9 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
         const bool SingleLine=Width>0 && Height>0 && Height*UIScale < Text->GetFont().Size*2.f;
         Text->SetWrapTextAt(Width>0 && !SingleLine && (!Label || Label->CanWordWrap())?Width*UIScale:0);
         const bool bBoundedHeight = Height > 0;
-        Text->SetTextOverflowPolicy(bBoundedHeight ? ETextOverflowPolicy::MultilineEllipsis : ETextOverflowPolicy::Clip);
+        const ETextOverflowPolicy Overflow = SingleLine ? ETextOverflowPolicy::Ellipsis
+            : (bBoundedHeight ? ETextOverflowPolicy::MultilineEllipsis : ETextOverflowPolicy::Clip);
+        Text->SetTextOverflowPolicy(Overflow);
         Text->SetClipping(bBoundedHeight ? EWidgetClipping::OnDemand : EWidgetClipping::Inherit);
         if (Label) Label->RefreshRichStyle(UIScale);
         Text->TakeWidget()->Invalidate(EInvalidateWidgetReason::Prepass);
