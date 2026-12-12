@@ -3803,7 +3803,7 @@ void AWowGameplayController::OnTabTarget()
 	// Find closest NPC/hostile entity (skip current target to cycle)
 	for (const auto& Pair : SpawnedEntityActors)
 	{
-		if (!Pair.Value || !IsValid(Pair.Value)) continue;
+		if (!IsValid(Pair.Value) || !Pair.Value->GetActorEnableCollision()) continue;
 		if (Pair.Key == TargetGuid) continue; // Skip current target to cycle
 
 		// Only target units (not players for tab target)

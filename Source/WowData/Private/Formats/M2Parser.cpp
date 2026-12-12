@@ -1110,6 +1110,9 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
     if (SkinData.Num() >= static_cast<int32>(sizeof(FM2SkinHeader)))
     {
         const FM2SkinHeader* SkinHeader = reinterpret_cast<const FM2SkinHeader*>(SkinData.GetData());
+        Result.bHasAuthoredEmptySkin = Header.Version == 264 && Header.nViews == 1 && Header.nVertices == 0 &&
+            SkinHeader->Magic == 0x4E494B53 && SkinHeader->nIndices == 0 && SkinHeader->nTriangles == 0 &&
+            SkinHeader->nProperties == 0 && SkinHeader->nSubmeshes == 0 && SkinHeader->nTextureUnits == 0;
         const FM2SkinSubmesh* RawSubmeshes = nullptr;
         if (SkinHeader->nSubmeshes > 0 && SafeRead(SkinData.GetData(), SkinData.Num(), SkinHeader->ofsSubmeshes, SkinHeader->nSubmeshes, RawSubmeshes))
         {

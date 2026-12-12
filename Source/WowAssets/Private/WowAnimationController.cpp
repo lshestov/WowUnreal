@@ -109,19 +109,6 @@ void UWowAnimationController::Initialize(USkeletalMeshComponent* InMeshComponent
     SetAnimationState(EWowAnimState::Idle);
 }
 
-void UWowAnimationController::UpdateAnimationState(const FWowMovementInfo& MovementInfo, bool bIsInCombat, bool bIsCasting)
-{
-    if (!IsInitialized())
-    {
-        return;
-    }
-
-    const EWowAnimState NewState = DetermineAnimationState(MovementInfo, bIsInCombat, bIsCasting);
-    UpdateLocomotion(NewState);
-    if (RuntimeInstance && (NewState == EWowAnimState::Walking || NewState == EWowAnimState::Running || NewState == EWowAnimState::WalkingBackwards))
-        RuntimeInstance->SetM2MovementSpeed(MovementInfo.GetSplineSpeed(), MeshComponent->GetComponentScale().GetAbsMax());
-}
-
 namespace
 {
     bool IsMovingSwimAnimation(EWowAnimState State)
@@ -136,6 +123,20 @@ namespace
         if (bRight) return EWowAnimState::SwimmingRight;
         return bBackward ? EWowAnimState::SwimmingBackwards : EWowAnimState::Swimming;
     }
+}
+
+void UWowAnimationController::UpdateAnimationState(const FWowMovementInfo& MovementInfo, bool bIsInCombat, bool bIsCasting)
+{
+    if (!IsInitialized())
+    {
+        return;
+    }
+
+    const EWowAnimState NewState = DetermineAnimationState(MovementInfo, bIsInCombat, bIsCasting);
+    UpdateLocomotion(NewState);
+    if (RuntimeInstance && (IsMovingSwimAnimation(NewState) || NewState == EWowAnimState::Walking ||
+        NewState == EWowAnimState::Running || NewState == EWowAnimState::WalkingBackwards))
+        RuntimeInstance->SetM2MovementSpeed(MovementInfo.GetSplineSpeed(), MeshComponent->GetComponentScale().GetAbsMax());
 }
 
 void UWowAnimationController::UpdateLocomotion(EWowAnimState NewState, bool bDescending)
@@ -369,11 +370,31 @@ void UWowAnimationController::SetAnimationState(EWowAnimState NewState, bool bFo
             break;
     }
 
+    int32 PlayedId = int32(AnimId);
     bool bPlayed = PlayAnimationById(AnimId, bShouldLoop);
-    if (!bPlayed && IsMovingSwimAnimation(NewState) && AnimId != EWowAnimId::Swim)
+    if (!bPlayed && RuntimeInstance && (IsMovingSwimAnimation(NewState) || NewState == EWowAnimState::SwimmingIdle))
     {
-        AnimId = EWowAnimId::Swim;
-        bPlayed = PlayAnimationById(AnimId, bShouldLoop);
+        // CGUnit_C::ResolveAnimForModel checks the model before following each AnimationData fallback.
+        const auto& AnimationData = FDbcStore::Get().AnimationData();
+        TSet<uint32> Tried{uint32(AnimId)};
+        const auto* Row = AnimationData.GetById(uint32(AnimId));
+        while (Row && Row->Fallback <= uint32(MAX_int32) && !Tried.Contains(Row->Fallback))
+        {
+            const uint32 Next = Row->Fallback;
+            if (RuntimeInstance->PlayM2Animation(int32(Next), bShouldLoop))
+            {
+                bPlayed = true;
+                PlayedId = int32(Next);
+                break;
+            }
+            Tried.Add(Next);
+            Row = AnimationData.GetById(Next);
+        }
+    }
+    else if (!bPlayed && IsMovingSwimAnimation(NewState) && AnimId != EWowAnimId::Swim)
+    {
+        PlayedId = int32(EWowAnimId::Swim);
+        bPlayed = PlayAnimationById(EWowAnimId::Swim, bShouldLoop);
     }
     if (bPlayed)
     {
@@ -381,7 +402,7 @@ void UWowAnimationController::SetAnimationState(EWowAnimState NewState, bool bFo
         // yield to airborne/fall/landing even if the source clip is longer.
         if (NewState == EWowAnimState::Jumping) bPlayingOneShot = false;
         UE_LOG(LogWowAnim, Verbose, TEXT("Animation state changed to %s (AnimID %d)"),
-            *UEnum::GetValueAsString(CurrentState), static_cast<int32>(AnimId));
+            *UEnum::GetValueAsString(CurrentState), PlayedId);
     }
     else
     {

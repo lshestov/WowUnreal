@@ -294,6 +294,7 @@ struct WOWDATA_API FM2Data
     TArray<FM2Submesh> Submeshes;          // geoset info from skin file
     TArray<int16> AttachmentLookup;        // attachment ID → index in Attachments
     uint32 NumBones = 0;
+    bool bHasAuthoredEmptySkin = false;
     bool bIsValid = false;
 
     bool HasBones() const { return Bones.Num() > 0; }

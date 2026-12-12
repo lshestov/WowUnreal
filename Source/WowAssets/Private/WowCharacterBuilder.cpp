@@ -853,7 +853,10 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
         CharM2Cache.Add(NormPath, M2Data);
     }
 
-    if (M2Data->Vertices.Num() == 0 || M2Data->Indices.Num() == 0)
+    const bool bHasGeometry = !M2Data->Vertices.IsEmpty() && !M2Data->Indices.IsEmpty();
+    // The trigger model in CreatureModelData 1731 ships with an empty primary skin.
+    if (!bHasGeometry && !(M2Data->bHasAuthoredEmptySkin &&
+                           NormPath == TEXT("creature\\invisiblestalker\\invisiblestalker.m2")))
     {
         UE_LOG(LogWowCharacter, Warning, TEXT("M2 has no geometry: %s"), *ModelPath);
         return nullptr;
@@ -862,11 +865,8 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
     AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform(Rotation, Location));
     if (!Actor) return nullptr;
 
-    // Retain the unit, bounds and animation for displays that draw no geometry.
-    if (DisplayOpacity <= 0.0f)
+    if (!bHasGeometry || DisplayOpacity <= 0.0f)
         Actor->SetActorHiddenInGame(true);
-    UMaterialInterface* AlphaMaterial = DisplayOpacity > 0.0f && DisplayOpacity < 1.0f
-        ? FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial() : nullptr;
 
     USceneComponent* Root = NewObject<USceneComponent>(Actor, TEXT("Root"));
     Actor->SetRootComponent(Root);
@@ -874,6 +874,15 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
     // AActor had no root at SpawnActor time, so its requested transform could
     // not be retained. Apply it after registering the actual root.
     Actor->SetActorLocationAndRotation(Location, Rotation);
+
+    if (!bHasGeometry)
+    {
+        Actor->SetActorEnableCollision(false);
+        return Actor;
+    }
+
+    UMaterialInterface* AlphaMaterial = DisplayOpacity > 0.0f && DisplayOpacity < 1.0f
+        ? FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial() : nullptr;
 
     if (M2Data->HasBones())
     {

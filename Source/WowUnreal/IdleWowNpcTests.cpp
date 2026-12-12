@@ -8,8 +8,10 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/ScopeExit.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Formats/Dbc/CreatureDisplayInfoExtraDbc.h"
+#include "Formats/M2Parser.h"
 #include "Mpq/MpqManager.h"
 #include "WowAssetCache.h"
 #include "WowCharacterBuilder.h"
@@ -323,6 +325,85 @@ bool FIdleWowCreatureDisplayOpacity::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowInvisibleCreatureModelTest, "WowUnreal.Npc.InvisibleCreatureModel",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowInvisibleCreatureModelTest::RunTest(const FString&)
+{
+    FString DataPath;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath))
+    {
+        AddError(TEXT("Supply -wowdata=<existing client Data>"));
+        return false;
+    }
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Existing client MPQs open"), Mpq.Initialize(DataPath))) return false;
+    TArray<uint8> Model, Skin;
+    if (!TestTrue(TEXT("The original trigger model and skin are present"),
+        Mpq.ReadFile(TEXT("Creature\\InvisibleStalker\\InvisibleStalker.m2"), Model) &&
+        Mpq.ReadFile(TEXT("Creature\\InvisibleStalker\\InvisibleStalker00.skin"), Skin) && !Skin.IsEmpty())) return false;
+    const auto Parsed = FM2Parser::Parse(Model, Skin);
+    TestTrue(TEXT("Original model declares a skin with no render geometry"),
+        Parsed.bIsValid && Parsed.bHasAuthoredEmptySkin && Parsed.Vertices.IsEmpty() && Parsed.Indices.IsEmpty());
+    TestFalse(TEXT("A missing skin is not an authored empty skin"), FM2Parser::Parse(Model, {}).bHasAuthoredEmptySkin);
+    Skin[0] = 0;
+    TestFalse(TEXT("A corrupt skin is not an authored empty skin"), FM2Parser::Parse(Model, Skin).bHasAuthoredEmptySkin);
+
+    auto& Dbc = FDbcStore::Get();
+    Dbc.LoadAll(Mpq);
+    Dbc.LoadDeferred(Mpq);
+    FWowAssetCache Cache;
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    ON_SCOPE_EXIT
+    {
+        World->DestroyWorld(false);
+        GEngine->DestroyWorldContext(World);
+    };
+    auto* Controller = World->SpawnActor<AWowGameplayController>();
+    Controller->Possess(World->SpawnActor<APawn>());
+    Controller->ConnectionManager = NewObject<UWowConnectionManager>(Controller);
+    Controller->CachedMpq = &Mpq;
+    Controller->CachedAssetCache = &Cache;
+
+    constexpr uint64 Guid = 17379391421131276267ull;
+    constexpr uint32 VisibleDisplay = 31048;
+    constexpr uint32 HiddenDisplay = 11686;
+    auto& Entity = Controller->ConnectionManager->PacketHandler.EntityManager.PromoteToTyped(Guid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Entity.Entry = 27365;
+    Entity.SetField(UnitField::DISPLAYID, VisibleDisplay);
+    Entity.Movement.Orientation = FMath::DegreesToRadians(-35.0f);
+    Controller->OnEntityUpdated(Entity);
+    auto* Visible = Controller->SpawnedEntityActors.FindRef(Guid).Get();
+    if (!TestNotNull(TEXT("The ordinary visible display spawns"), Visible)) return false;
+    const FVector Location(100, 200, 300);
+    Visible->SetActorLocation(Location);
+
+    Entity.SetField(UnitField::DISPLAYID, HiddenDisplay);
+    Controller->OnEntityUpdated(Entity);
+    auto* Hidden = Controller->SpawnedEntityActors.FindRef(Guid).Get();
+    if (!TestNotNull(TEXT("The meshless display keeps a unit actor"), Hidden)) return false;
+    TestTrue(TEXT("The previous rendered model is retired"), Hidden != Visible && Visible->IsActorBeingDestroyed());
+    TestTrue(TEXT("The hidden root retains world position and facing"), Hidden->GetRootComponent() &&
+        Hidden->GetActorLocation().Equals(Location, 0.01) && Hidden->GetActorRotation().Equals(FRotator(0, 35, 0), 0.01));
+    TestTrue(TEXT("The placeholder is hidden and has no collision or body"), Hidden->IsHidden() &&
+        !Hidden->GetActorEnableCollision() && !Hidden->FindComponentByClass<UMeshComponent>());
+    TestEqual(TEXT("The normal update path records the hidden display"), Controller->RenderedCreatureDisplays.FindRef(Guid), HiddenDisplay);
+    Controller->OnEntityUpdated(Entity);
+    TestTrue(TEXT("Repeated movement or values updates reuse the same hidden actor"), Controller->SpawnedEntityActors.FindRef(Guid).Get() == Hidden);
+    Controller->OnTabTarget();
+    TestEqual(TEXT("Tab does not target the hidden placeholder"), Controller->TargetGuid, uint64(0));
+
+    Entity.SetField(UnitField::DISPLAYID, VisibleDisplay);
+    Controller->OnEntityUpdated(Entity);
+    auto* Restored = Controller->SpawnedEntityActors.FindRef(Guid).Get();
+    if (!TestNotNull(TEXT("A later visible display restores the body"), Restored)) return false;
+    TestTrue(TEXT("The restored unit renders at the same position"), Hidden->IsActorBeingDestroyed() && !Restored->IsHidden() &&
+        Restored->GetActorLocation().Equals(Location, 0.01) && Restored->FindComponentByClass<USkeletalMeshComponent>());
+    Controller->OnTabTarget();
+    TestEqual(TEXT("Tab still targets the ordinary unit"), Controller->TargetGuid, Guid);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowNpcModels, "WowUnreal.Npc.MpqModels",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FIdleWowNpcModels::RunTest(const FString& Parameters)
@@ -423,6 +504,78 @@ bool FIdleWowNpcModels::RunTest(const FString& Parameters)
         }
     }
     World->DestroyWorld(false); GEngine->DestroyWorldContext(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowNpcSwimAnimationFallback, "WowUnreal.Npc.SwimAnimationFallback",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowNpcSwimAnimationFallback::RunTest(const FString&)
+{
+    FString DataPath;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath))
+    {
+        AddError(TEXT("Supply -wowdata=<existing client Data> for original animation data"));
+        return false;
+    }
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open original MPQ"), Mpq.Initialize(DataPath))) return false;
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+
+    using namespace WowMovementFlags;
+    struct FSwimTestCase
+    {
+        const TCHAR* Label;
+        uint32 Direction;
+        int32 RatAnimation;
+        int32 HumanAnimation;
+    };
+    constexpr FSwimTestCase Cases[] = {
+        {TEXT("forward"), FORWARD, 4, 42},
+        {TEXT("backward"), BACKWARD, 4, 45},
+        {TEXT("left"), STRAFE_LEFT, 0, 43},
+        {TEXT("right"), STRAFE_RIGHT, 0, 44},
+        {TEXT("idle"), 0, 0, 41}
+    };
+    FWowAssetCache Cache;
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    for (uint32 Display : {1141u, 49u})
+    {
+        const bool bRat = Display == 1141;
+        auto* Actor = FWowCharacterBuilder::SpawnCreatureByDisplayId(
+            World, &Mpq, &Cache, Display, FVector::ZeroVector, FRotator::ZeroRotator);
+        auto* Controller = FWowCharacterBuilder::GetAnimationController(Actor);
+        if (!TestNotNull(TEXT("Original display creates an animation controller"), Controller)) continue;
+        auto* Runtime = Controller->GetRuntimeInstance();
+        if (!TestNotNull(TEXT("Original M2 supports native animation"), Runtime)) continue;
+
+        FWowMovementInfo Movement;
+        Movement.SplineDuration = 1000;
+        Movement.SplineWaypoints = {FWowSplineWaypoint(FVector(5, 0, 0))};
+        for (const auto& Case : Cases)
+        {
+            Movement.MoveFlags = SWIMMING | Case.Direction;
+            Movement.bHasActiveSpline = Case.Direction != 0;
+            Controller->UpdateAnimationState(Movement);
+            TestEqual(FString::Printf(TEXT("Display %u uses the original %s swim selection"), Display, Case.Label),
+                Runtime->GetM2AnimationId(), bRat ? Case.RatAnimation : Case.HumanAnimation);
+            if (bRat && Case.Direction == FORWARD)
+            {
+                Runtime->NativeUpdateAnimation(0.1f);
+                TestTrue(TEXT("Walk fallback follows the 5 yd/s NPC spline at twice the authored speed"),
+                    FMath::IsNearlyEqual(Runtime->GetM2Time(), 0.2f, 0.001f));
+            }
+        }
+        Movement.MoveFlags = FORWARD;
+        Movement.bHasActiveSpline = true;
+        Controller->UpdateAnimationState(Movement);
+        TestEqual(TEXT("Leaving the water restores the model's Run clip"), Runtime->GetM2AnimationId(), 5);
+    }
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
     return true;
 }
 #endif

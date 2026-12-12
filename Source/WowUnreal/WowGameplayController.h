@@ -116,6 +116,7 @@ private:
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
     friend class FIdleWowNpcFacingTest;
+    friend class FIdleWowInvisibleCreatureModelTest;
     friend class FIdleWowSelfBotMovementTest;
     friend class FIdleWowNpcFamilyScaleTest;
     friend class FIdleWowMountedActors;
