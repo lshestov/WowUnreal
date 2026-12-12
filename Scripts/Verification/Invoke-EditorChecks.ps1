@@ -6,7 +6,9 @@ param(
     [ValidatePattern('^WowUnreal(?:\.[a-zA-Z0-9_]+)*$')][string[]]$Tests = @(
         'WowUnreal.Hud.ServerSpellCooldown', 'WowUnreal.Hud.Tutorials',
         'WowUnreal.Input.NativeKeyBindings', 'WowUnreal.Network.ContactList',
-        'WowUnreal.World.ExhaustedCorpseDoesNotRequestLoot'
+        'WowUnreal.World.ExhaustedCorpseDoesNotRequestLoot',
+        'WowUnreal.Hud.CorpseLootAssignments', 'WowUnreal.Hud.RealmAddonLoading',
+        'WowUnreal.Parser.BLP.DxtTexture', 'WowUnreal.Parser.M2.TreeModel'
     ),
     [ValidatePattern('^[a-zA-Z-]+$')][string]$Locale = 'en-US'
 )
@@ -23,11 +25,21 @@ if ((Test-Path -LiteralPath $run) -or (Test-Path -LiteralPath $user)) { throw 'C
 New-Item -ItemType Directory -Path $run,$user | Out-Null
 $selected = @($Tests | Sort-Object -Unique)
 if (!$selected.Count) { throw 'Select at least one test or test group.' }
-# The editor performance toolbar requires the interactive Compile menu. NullRHI has no toolbar.
+# BlpDistinctResources verifies real GPU allocations. Select the renderer for
+# the leaf and its parent groups, including the complete project run.
+$textureTest = 'WowUnreal.Assets.BlpDistinctResources'
+$needsGraphics = $selected | Where-Object { $textureTest -eq $_ -or $textureTest -like "$_.*" }
+$renderer = if ($needsGraphics) { '-d3d12', '-RenderOffscreen' } else { '-NullRHI' }
+# The editor performance toolbar requires the interactive Compile menu.
+# The Home panel polls an external connectivity URL while automation is running.
+# Omit its widget and the unused curve editor, leaving project HTTP diagnostics intact.
 # en-US is scoped to the test process for UE 5.7's locale-dependent structured logging self-test.
 $arguments = @(
-    ('"{0}"' -f $project), '-NullRHI', '-NoSound', '-Unattended', '-NoSplash', '-NoP4',
-    '-DisablePlugins=EditorPerformance', "-Locale=$Locale", ('-UserDir="{0}"' -f $user),
+    ('"{0}"' -f $project)
+    $renderer
+    '-NoSound', '-Unattended', '-NoSplash', '-NoP4',
+    '-DisablePlugins=EditorPerformance,EaseCurveTool', '-ini:Engine:[ConsoleVariables]:HomeScreen.EnableHomeScreen=0',
+    "-Locale=$Locale", ('-UserDir="{0}"' -f $user),
     ('-abslog="{0}/editor.log"' -f $run), ('-ReportExportPath="{0}/report"' -f $run),
     ('-wowdata="{0}"' -f $data), ('-ExecCmds="Automation RunTests {0}"' -f ($selected -join '+')),
     '-TestExit="Automation Test Queue Empty"'
@@ -35,16 +47,19 @@ $arguments = @(
 $process = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hidden -PassThru
 try {
     if (!$process.WaitForExit(900000)) { throw "Editor timeout. See $run" }
-    if ($process.ExitCode) { throw "Editor exited with $($process.ExitCode). See $run" }
+    $exitCode = $process.ExitCode
 } finally {
     if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
     $process.Dispose()
 }
-$report = Get-Content -Raw -LiteralPath (Join-Path $run 'report/index.json') | ConvertFrom-Json
+$index = Join-Path $run 'report/index.json'
+if (!(Test-Path -LiteralPath $index)) { throw "Editor exited with $exitCode without a test report. See $run" }
+$report = Get-Content -Raw -LiteralPath $index | ConvertFrom-Json
 $missing = foreach ($test in $selected) {
     if ($report.tests.fullTestPath -notcontains $test -and !($report.tests.fullTestPath -like "$test.*")) { $test }
 }
 Write-Output "$($report.succeeded) passed, $($report.succeededWithWarnings) with warnings, $($report.failed) failed. $run"
-if ($missing -or !$report.succeeded -or $report.succeededWithWarnings -or $report.failed -or $report.notRun -or $report.inProcess) {
-    throw "Editor checks require a clean pass. Missing tests or groups [$($missing -join ', ')]. See $run"
+if ($exitCode -or $missing -or !$report.succeeded -or $report.succeededWithWarnings -or $report.failed -or $report.notRun -or $report.inProcess) {
+    $issues = $report.tests | Where-Object { $_.state -ne 'Success' -or $_.warnings -or $_.errors }
+    throw "Editor exit $exitCode. Missing [$($missing -join ', ')]. Inspect [$($issues.fullTestPath -join ', ')]. See $run"
 }
