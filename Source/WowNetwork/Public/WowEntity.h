@@ -1324,6 +1324,7 @@ struct FWowQuestLogEntry
     uint32 State = 0; // 0=not complete, 1=complete, 2=failed
     TArray<FWowQuestObjective> Objectives;
     bool bTimerExpired = false;
+    uint64 ObjectiveCounts = 0; // Four uint16 objective counts from the player's quest slot.
 };
 
 struct FWowQuestTemplate

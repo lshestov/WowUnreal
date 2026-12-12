@@ -438,12 +438,14 @@ void FWowPacketHandler::RefreshQuestLog()
         FWowQuestLogEntry Quest;
         if (const auto* Old=QuestLog.FindByPredicate([Id](const auto& Q){return Q.QuestId==Id;})) Quest=*Old;
         Quest.QuestId=Id; Quest.State=Player->GetField(Field+1);
+        Quest.ObjectiveCounts=Player->GetField64(Field+2);
         if (Quest.bTimerExpired) Quest.State |= 2;
         Updated.Add(Quest);
     }
     Changed=Updated.Num()!=QuestLog.Num();
     for (int32 I=0; !Changed && I<Updated.Num(); ++I)
-        Changed=Updated[I].QuestId!=QuestLog[I].QuestId || Updated[I].State!=QuestLog[I].State;
+        Changed=Updated[I].QuestId!=QuestLog[I].QuestId || Updated[I].State!=QuestLog[I].State ||
+            Updated[I].ObjectiveCounts!=QuestLog[I].ObjectiveCounts;
     if (Changed) { QuestLog=MoveTemp(Updated); OnQuestLogChanged.Broadcast(); }
 }
 

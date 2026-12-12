@@ -121,4 +121,46 @@ bool FWowQuestProgressPackets::RunTest(const FString&)
     TestEqual(TEXT("Losing the source item removes the button even without an item objective"), LogChanges, 6);
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowQuestObjectiveFieldRefresh, "WowUnreal.Network.QuestObjectiveFieldRefresh",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowQuestObjectiveFieldRefresh::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    constexpr uint8 Guid = 77;
+    constexpr uint16 QuestSlot = PlayerField::BASE + 0x000A;
+    Handler.EntityManager.LocalPlayerGuid = Guid;
+    auto& Player = Handler.EntityManager.PromoteToTyped(Guid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(QuestSlot, 905);
+    Handler.RefreshQuestLog();
+    TArray<uint64> NotifiedCounts;
+    Handler.OnQuestLogChanged.AddLambda([&]
+    {
+        NotifiedCounts.Add(Handler.EntityManager.GetLocalPlayer()->GetField64(QuestSlot + 2));
+    });
+
+    const auto ApplyField = [&Handler, Guid](uint16 Index, uint32 Value)
+    {
+        TArray<uint8> Packet{1,0,0,0, 0,1,Guid}; // one VALUES block with a packed GUID
+        const uint8 Words = uint8(Index / 32 + 1);
+        Packet.Add(Words);
+        const int32 MaskOffset = Packet.AddZeroed(Words * 4);
+        Packet[MaskOffset + Index / 8] = uint8(1u << (Index % 8));
+        for (int32 Byte = 0; Byte < 4; ++Byte) Packet.Add(uint8(Value >> (Byte * 8)));
+        Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Packet);
+    };
+
+    Handler.HandlePacket(WowOpcode::SMSG_QUEST_UPDATE_ADD_KILL,
+        {0x89,0x03,0,0, 0xfa,0x1a,0,0x80, 1,0,0,0, 1,0,0,0, 0,0,0,0,0,0,0,0});
+    TestTrue(TEXT("The objective notice precedes the authoritative player field"), NotifiedCounts == TArray<uint64>{0});
+    ApplyField(QuestSlot + 2, 1);
+    TestTrue(TEXT("Updated objective counts notify the tracker after the fields are applied"), NotifiedCounts == TArray<uint64>{0,1});
+    ApplyField(QuestSlot + 2, 1);
+    ApplyField(UnitField::LEVEL, 33);
+    TestTrue(TEXT("Identical counters and unrelated player updates do not notify again"), NotifiedCounts == TArray<uint64>{0,1});
+    ApplyField(QuestSlot + 3, 1);
+    TestTrue(TEXT("An objective in the upper counter word also refreshes the tracker"), NotifiedCounts == TArray<uint64>{0,1,0x100000001ull});
+    return true;
+}
 #endif
