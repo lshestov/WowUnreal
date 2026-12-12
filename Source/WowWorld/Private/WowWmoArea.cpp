@@ -211,13 +211,15 @@ FWowWmoLocation UWowWmoAreaComponent::Location(int32 Index,const FVector& Positi
     L.AreaId=Room && Room->AreaId?Room->AreaId:Root?Root->AreaId:0;
     if(const auto* A=FDbcStore::Get().AreaTable().GetById(L.AreaId); !A || A->MapID!=MapId) L.AreaId=0;
     if(Root) L.ZoneName=Root->Name; if(Room) L.SubzoneName=Room->Name;
-    L.Indoors=!(G.Flags&8); const uint32 Flags=Room?Room->Flags:Root?Root->Flags:0;
+    const bool bInteriorGroup = !(G.Flags & 8);
+    L.Indoors=bInteriorGroup; const uint32 Flags=Room?Room->Flags:Root?Root->Flags:0;
     if(Flags&2) L.Indoors=true; if(Flags&4) L.Indoors=false;
     const bool bRootHasWholeAtlas = Root && (Root->Flags & 0x18);
     L.WholeMap = bRootHasWholeAtlas && (G.Flags & 0x48);
     // A room outside the root's map-wide atlas groups keeps the geographic map.
-    // Standalone indoor WMOs still draw their portal-connected room tiles.
-    L.Minimap = !(Flags & 0x60) && (bRootHasWholeAtlas ? L.WholeMap : L.Indoors || (Root && (Root->Flags & 1)));
+    // MinimapFrame queries the physical interior independently of the area's
+    // gameplay override. An exterior deck may count as indoors but lack room art.
+    L.Minimap = !(Flags & 0x60) && (bRootHasWholeAtlas ? L.WholeMap : bInteriorGroup || (Root && (Root->Flags & 1)));
     L.FloorId=FDbcStore::Get().MapUi().FloorAt(MapId,G.Id,FWowCoordinate::UEToWow(Position).Z);
     return L;
 }
@@ -241,11 +243,12 @@ TArray<FWowWmoMapQuad> UWowWmoAreaComponent::MapQuads(const FWowWmoLocation& L,f
     const FBox Query(L.LocalPosition-FVector(R,R,Radius*1.5),FVector(L.LocalPosition.X+R,L.LocalPosition.Y+R,Current.Bounds.Max.Z));
     const auto Add=[&](const FBox& B,int32 Index){for(auto& Q:GroupQuads(B,Index)) if(Q.Bounds.Max.X>=Query.Min.X && Q.Bounds.Min.X<=Query.Max.X && Q.Bounds.Max.Y>=Query.Min.Y && Q.Bounds.Min.Y<=Query.Max.Y && Out.Num()<256) Out.Add(MoveTemp(Q));};
     if(L.WholeMap) {Add(Bounds,Groups.Num()); return Out;}
-    struct FVisit {int32 Index,Depth;}; TArray<FVisit> Pending={{L.Group,0}}; TSet<int32> Seen; const uint32 Mask=L.Indoors?(Current.Flags&0x40):8;
+    const bool bInteriorGroup = !(Current.Flags & 8);
+    struct FVisit {int32 Index,Depth;}; TArray<FVisit> Pending={{L.Group,0}}; TSet<int32> Seen; const uint32 Mask=bInteriorGroup?(Current.Flags&0x40):8;
     while(Pending.Num() && Out.Num()<256)
     {
         const auto Visit=Pending.Pop(EAllowShrinking::No); if(!Groups.IsValidIndex(Visit.Index) || Seen.Contains(Visit.Index)) continue; Seen.Add(Visit.Index);
-        const auto& G=Groups[Visit.Index]; if((G.Flags&(L.Indoors?0x48:8))!=Mask || G.Bounds.Max.X<Query.Min.X || G.Bounds.Min.X>Query.Max.X || G.Bounds.Max.Y<Query.Min.Y || G.Bounds.Min.Y>Query.Max.Y) continue;
+        const auto& G=Groups[Visit.Index]; if((G.Flags&(bInteriorGroup?0x48:8))!=Mask || G.Bounds.Max.X<Query.Min.X || G.Bounds.Min.X>Query.Max.X || G.Bounds.Max.Y<Query.Min.Y || G.Bounds.Min.Y>Query.Max.Y) continue;
         Add(G.Bounds,Visit.Index); if(G.Id==23015 || G.Id==23016 || Visit.Depth>=FMath::Clamp(MaxDepth,0,99)) continue;
         for(int32 I=G.PortalStart;I<int32(G.PortalStart)+G.PortalCount;++I)
         {

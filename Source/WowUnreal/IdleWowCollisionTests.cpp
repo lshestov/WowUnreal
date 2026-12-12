@@ -323,6 +323,10 @@ bool FIdleWowWmoAreas::RunTest(const FString&)
         Atlas->Groups[0].Flags = RoomData.Flags;
         return Atlas->Location(0, Position, 0);
     };
+    const auto TramDeck = SelectAtlas(
+        TEXT("World\\WMO\\Transports\\WMO_Elevators\\UlduarRaid_GnomeWing_Transport_WMO"), 0, 0);
+    TestTrue(TEXT("The Ulduar tram counts as indoors but its exterior deck keeps the geographic minimap"),
+        Atlas->RootId == 5572 && (Atlas->Groups[0].Flags & 8) && TramDeck.Indoors && !TramDeck.Minimap);
     const TCHAR* City = TEXT("World\\WMO\\Azeroth\\Buildings\\Stormwind\\Stormwind");
     const auto BankRoom = SelectAtlas(City, 0, 81);
     TestTrue(TEXT("A city room keeps the geographic minimap and indoor identity"),
