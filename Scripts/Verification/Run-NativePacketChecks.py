@@ -588,7 +588,8 @@ def check_world_item_quest(log_file, expected, peer, fixture, passed):
     quest_credit = re.compile(r'LogWowPacketAuditQuest: gameobject-quest-credit guid=(\d+) entry=(\d+) '
                               r'quest=(\d+) count=(\d+)/(\d+)\s*$')
     camera = re.compile(r'GameplayProbe: frame_camera_target entry=(\d+) guid=(\d+) yards=([\d.]+) origin=' + SEAT_POINT + r'\s*$')
-    clicks, uses, credits, distances = [], [], [], []
+    object_state = re.compile(r'GameplayProbe: entry=(\d+) guid=(\d+) state=(\d+) dynamic=0x([\da-fA-F]+)\s*$')
+    clicks, uses, credits, distances, states = [], [], [], [], []
     phase = ''
     with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
         for number, line in enumerate(stream, 1):
@@ -605,6 +606,8 @@ def check_world_item_quest(log_file, expected, peer, fixture, passed):
             if position := camera.search(line):
                 distances.append(dict(phase=phase, entry=int(position[1]), guid=int(position[2]), yards=float(position[3]),
                                       origin=list(map(float, position.groups()[3:]))))
+            if expected.get('inactiveControl') and (state := object_state.search(line)) and int(state[1]) == expected['entry']:
+                states.append(dict(phase=phase, guid=int(state[2]), state=int(state[3]), activation=int(state[4], 16) & 1))
     clicks_in_cast = [click for click in clicks if click['phase'] == 'cast']
     guid = clicks_in_cast[0]['guid'] if len(clicks_in_cast) == 1 else 0
     matched_click = bool(guid and guid >> 48 == 0xF110 and (guid >> 24) & 0xFFFFFF == expected['entry']
@@ -616,33 +619,53 @@ def check_world_item_quest(log_file, expected, peer, fixture, passed):
         credits[0]['line'] > uses[0]['line'] and credits[0]['guid'] == guid and credits[0]['entry'] == expected['entry']
         and credits[0]['count'] == credits[0]['required'] == 1)
 
+    expected_counts = list(map(str, expected['counts']))
+    columns = ','.join(f'q.mobcount{index}' for index in range(1, len(expected_counts) + 1))
+    expected_item_count = expected.get('remainingItems')
+    item_columns = 'i.guid,i.count' if expected_item_count is not None else 'i.guid'
     counts, owned_items, placements = [], [], []
     if passed:
         account, player = int(fixture['accountId']), int(fixture['guid'])
         if peer.owned_account(fixture) == account:
             peer.wait_offline(player, account)
             quest, item_entry = int(expected['quest']), int(expected['item'])
-            counts = peer.sql('SELECT q.mobcount1,q.mobcount2,q.mobcount3 FROM idlewow_characters.character_queststatus q '
+            counts = peer.sql(f'SELECT {columns} FROM idlewow_characters.character_queststatus q '
                               'JOIN idlewow_characters.characters c ON c.guid=q.guid '
                               f'WHERE c.guid={player} AND c.account={account} AND q.quest={quest} AND c.online=0;')
-            owned_items = peer.sql('SELECT i.guid FROM idlewow_characters.item_instance i '
+            owned_items = peer.sql(f'SELECT {item_columns} FROM idlewow_characters.item_instance i '
                                    'JOIN idlewow_characters.characters c ON c.guid=i.owner_guid '
                                    f'WHERE c.guid={player} AND c.account={account} AND i.itemEntry={item_entry} AND c.online=0;')
-            spawn, entry = int(expected['spawn']), int(expected['entry'])
+            spawn, entry, map_id = int(expected['spawn']), int(expected['entry']), int(expected.get('map', 0))
             placements = peer.sql('SELECT position_x,position_y,position_z FROM idlewow_world.gameobject '
-                                  f'WHERE guid={spawn} AND id={entry} AND map=0;')
-    matched_rod = matched_use and len(owned_items) == 1 and uses[0]['item'] == ((0x4000 << 48) | int(owned_items[0][0]))
+                                  f'WHERE guid={spawn} AND id={entry} AND map={map_id};')
+    matched_item = matched_use and len(owned_items) == 1 and uses[0]['item'] == ((0x4000 << 48) | int(owned_items[0][0]))
     matched_placement = len(placements) == 1 and any(
         row['guid'] == guid and row['phase'] == 'cast' and math.dist(row['origin'], list(map(float, placements[0]))) <= 0.1
         for row in distances)
-    return {'viewportClicks': clicks, 'decodedUses': uses, 'decodedCredits': credits, 'distances': distances,
-            'realmObjectiveCounts': counts, 'ownedItemInstances': owned_items}, {
-        'targetingPickedThePermanentFlame': matched_click and matched_placement,
+    fields = {'viewportClicks': clicks, 'decodedUses': uses, 'decodedCredits': credits, 'distances': distances,
+              'realmObjectiveCounts': counts, 'ownedItemInstances': owned_items}
+    checks = {
         'oneClickSentOneGameObjectItemCast': matched_use,
-        'realmCreditedTheSameFlame': matched_credit,
-        'realmPersistedOnlyTheSelectedObjective': counts == [list(map(str, expected['counts']))],
-        'castUsedTheFixtureOwnedQuestRod': matched_rod,
+        'realmPersistedOnlyTheSelectedObjective': counts == [expected_counts],
     }
+    if expected.get('inactiveControl'):
+        fields['objectStates'] = states
+        checks.update(
+            targetingPickedThePermanentQuestObject=matched_click and matched_placement,
+            realmCreditedTheSameQuestObject=matched_credit,
+            castUsedTheFixtureOwnedQuestItem=matched_item,
+            sameVisibleObjectChangedFromInactiveToActive=any(
+                row['phase'] == 'inactive' and row['guid'] == guid and row['state'] == 1 and row['activation'] == 0
+                for row in states) and any(
+                row['phase'] == 'cast' and row['guid'] == guid and row['state'] == 1 and row['activation'] == 1
+                for row in states),
+        )
+    else:
+        checks.update(targetingPickedThePermanentFlame=matched_click and matched_placement,
+                      realmCreditedTheSameFlame=matched_credit, castUsedTheFixtureOwnedQuestRod=matched_item)
+    if expected_item_count is not None:
+        checks['realmPersistedTheExpectedRemainingItemCount'] = sum(int(row[1]) for row in owned_items) == expected_item_count
+    return fields, checks
 
 
 def check_taxi_splines(log_file, guid, expected):

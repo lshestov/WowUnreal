@@ -56,6 +56,7 @@ void UWowM2AnimInstance::InitializeModel(TSharedPtr<const FM2Data> InModel)
     Model = MoveTemp(InModel);
     VariationRandom.GenerateNewSeed();
     TrackIndex = INDEX_NONE;
+    ReferenceSequenceIndex = INDEX_NONE;
     GlobalTimeMs = 0;
     ReferencePose.Reset();
     PortraitStandPose.Reset();
@@ -123,15 +124,42 @@ bool UWowM2AnimInstance::PlayM2Animation(int32 AnimationId, bool bLooping, float
     const int32 Next=bLooping?FindClip(AnimationId):
         (Model?SelectM2Variation(*Model,AnimationId,VariationRandom.RandRange(0,32767)):INDEX_NONE);
     if (Next == INDEX_NONE) return false;
+    SetPrimaryClip(Next, INDEX_NONE, bLooping, StartProgress);
+    return true;
+}
+
+int32 UWowM2AnimInstance::FindReferencePoseSequence(int32 AnimationId) const
+{
+    return Model ? Model->Animations.IndexOfByPredicate([AnimationId](const FM2AnimSequence& Sequence)
+        { return Sequence.AnimationId == AnimationId && Sequence.bUsesReferencePose; }) : INDEX_NONE;
+}
+
+bool UWowM2AnimInstance::HasM2GameObjectReferencePose(int32 AnimationId) const
+{
+    return FindReferencePoseSequence(AnimationId) != INDEX_NONE && FindClip(AnimationId) == INDEX_NONE;
+}
+
+bool UWowM2AnimInstance::PlayM2GameObjectState(int32 AnimationId, bool bInitial)
+{
+    if (PlayM2Animation(AnimationId, true)) return true;
+    const int32 Next = FindReferencePoseSequence(AnimationId);
+    if (Next == INDEX_NONE) return false;
+    if (ReferenceSequenceIndex != Next || bInitial)
+        SetPrimaryClip(INDEX_NONE, Next, true, 0.f, !bInitial);
+    return true;
+}
+
+void UWowM2AnimInstance::SetPrimaryClip(int32 Clip, int32 ReferenceSequence, bool bLooping, float StartProgress, bool bBlend)
+{
     TArray<FTransform> Previous;
-    if (TrackIndex != INDEX_NONE) SampleLocalPose(Previous);
+    if (bBlend && (TrackIndex != INDEX_NONE || ReferenceSequenceIndex != INDEX_NONE)) SampleLocalPose(Previous);
     BlendFromPose = MoveTemp(Previous);
     BlendElapsed = 0;
-    TrackIndex = Next;
+    TrackIndex = Clip;
+    ReferenceSequenceIndex = ReferenceSequence;
     PlaybackTime = FMath::Clamp(StartProgress, 0.f, 1.f) * GetM2Duration();
     PlaybackRate = 1;
     bLoop = bLooping;
-    return true;
 }
 
 bool UWowM2AnimInstance::SetM2KeyBoneLoop(uint64 Owner, int32 KeyBoneId, int32 AnimationId)
@@ -201,16 +229,22 @@ int32 UWowM2AnimInstance::SelectM2Variation(const FM2Data& Data,int32 AnimationI
 
 int32 UWowM2AnimInstance::GetM2AnimationId() const
 {
+    if (Model && Model->Animations.IsValidIndex(ReferenceSequenceIndex))
+        return Model->Animations[ReferenceSequenceIndex].AnimationId;
     return Model && Model->AnimationTracks.IsValidIndex(TrackIndex) ? Model->AnimationTracks[TrackIndex].AnimationId : INDEX_NONE;
 }
 
 int32 UWowM2AnimInstance::GetM2VariationId() const
 {
+    if (Model && Model->Animations.IsValidIndex(ReferenceSequenceIndex))
+        return Model->Animations[ReferenceSequenceIndex].SubAnimationId;
     return Model && Model->AnimationTracks.IsValidIndex(TrackIndex) ? Model->AnimationTracks[TrackIndex].SubAnimationId : INDEX_NONE;
 }
 
 float UWowM2AnimInstance::GetM2Duration() const
 {
+    if (Model && Model->Animations.IsValidIndex(ReferenceSequenceIndex))
+        return Model->Animations[ReferenceSequenceIndex].Length * 0.001f;
     return Model && Model->AnimationTracks.IsValidIndex(TrackIndex) ? Model->AnimationTracks[TrackIndex].Duration * 0.001f : 0;
 }
 

@@ -2610,6 +2610,14 @@ struct FWowGameplayProbe
                     UE_LOG(LogTemp, Log, TEXT("GameplayProbe: entry=%u WMO display=%u"), Entry, Object.GetGameObjectDisplayId());
                 }
                 if (bCheckActivation && (Object.GetField(GameObjectField::DYNAMIC) & 1) != uint32(DynamicFlags)) continue;
+                bool bExpectedSelectable = false;
+                if (Step->TryGetBoolField(TEXT("selectable"), bExpectedSelectable))
+                {
+                    auto* Actor = C.SpawnedEntityActors.FindRef(Object.Guid).Get();
+                    if (!IsValid(Actor) || Actor->IsHidden()) continue;
+                    const auto* Selection = FindObjectFast<UBoxComponent>(Actor, TEXT("GameObjectSelection"));
+                    if (!Selection || (Selection->GetCollisionEnabled() == ECollisionEnabled::QueryOnly) != bExpectedSelectable) continue;
+                }
                 bool bExpectedHighlight = false;
                 if (Step->TryGetBoolField(TEXT("highlighted"), bExpectedHighlight))
                 {

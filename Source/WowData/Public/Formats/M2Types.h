@@ -22,6 +22,7 @@ struct WOWDATA_API FM2RenderPass
     int16 SecondaryTransformIndex=-1;
     uint8 Combiner=1,SecondaryCombiner=1;
     int8 PriorityPlane=0;
+    bool bGeometryHitTestPass = true;
 
     bool SupportsPortraitLighting() const { return !(Flags & 1) && BlendMode <= 1 && TextureCount == 1; }
 };
@@ -44,6 +45,7 @@ struct WOWDATA_API FM2AnimSequence
 	uint32 Frequency = 0; // authored variation weight in the original 15-bit random range
 	int16 NextAnimation = -1;
 	uint16 AliasNext = 0;
+	bool bUsesReferencePose = false; // Valid embedded sequence with no authored bone keys.
 	bool IsLooping() const { return (Flags & 0x20) != 0; }
 };
 

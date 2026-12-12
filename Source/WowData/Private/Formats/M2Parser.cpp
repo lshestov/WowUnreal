@@ -145,7 +145,7 @@ struct FM2SkinTextureUnit
     uint16 GeosetIndex;
     int16  ColorIndex;
     uint16 RenderFlagsIndex;
-    uint16 TexUnitNumber;
+    uint16 MaterialLayer;
     uint16 OpCount;
     uint16 TextureComboIndex;
     uint16 TexCoordComboIndex;
@@ -562,6 +562,20 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
         constexpr uint32 EmbeddedSequence = 0x20;
         constexpr uint32 AliasedSequence = 0x40;
         constexpr uint32 PlayOnce = 0x01;
+        const auto IsKeyless = [&](const uint8* Data, uint32 Sequence)
+        {
+            const auto& Block = *reinterpret_cast<const FAnimBlock*>(Data);
+            const uint32 Index = int16(Block.GlobalSequence) >= 0 ? 0u : Sequence;
+            const bool bHasTimes = Index < Block.nTimestampArrays;
+            const bool bHasValues = Index < Block.nValueArrays;
+            if (!bHasTimes && !bHasValues) return true;
+            const FSubArrayHeader* Times = nullptr;
+            const FSubArrayHeader* Values = nullptr;
+            return bHasTimes && bHasValues &&
+                SafeRead(M2Base, M2Size, Block.ofsTimestampArrays, Block.nTimestampArrays, Times) &&
+                SafeRead(M2Base, M2Size, Block.ofsValueArrays, Block.nValueArrays, Values) &&
+                !Times[Index].nEntries && !Values[Index].nEntries;
+        };
         const FString AnimationBase = FPaths::GetBaseFilename(ModelPath, false);
         TArray<uint8> ExternalKeys;
         Result.AnimationTracks.Reserve(Header.nAnimations);
@@ -746,6 +760,17 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
             {
                 Result.AnimationTracks.Add(MoveTemp(AnimData));
             }
+            else if (bEmbedded && !(AnimSeq.Flags & AliasedSequence) && AnimSeq.Length)
+            {
+                // Preserve genuine static states without presenting them as keyed clips to other models or callers.
+                bool bKeyless = true;
+                for (uint32 Bone = 0; Bone < Header.nBones && bKeyless; ++Bone)
+                {
+                    bKeyless = IsKeyless(RawBones[Bone].TransBlock, animIdx) &&
+                        IsKeyless(RawBones[Bone].RotBlock, animIdx) && IsKeyless(RawBones[Bone].ScaleBlock, animIdx);
+                }
+                Result.Animations[animIdx].bUsesReferencePose = bKeyless;
+            }
         }
 
         UE_LOG(LogM2, Verbose, TEXT("  Parsed %d animation tracks with keyframe data"), Result.AnimationTracks.Num());
@@ -883,6 +908,8 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
 
         Pass.SubmeshIndex = TU.SkinSectionIndex; Pass.ColorIndex=TU.ColorIndex;
         Pass.PriorityPlane=TU.PriorityPlane;
+        // CM2Scene::HitTestGeometry skips material layers and batches with bit 3 set.
+        Pass.bGeometryHitTestPass = TU.MaterialLayer == 0 && !(TU.Flags & 8);
         Pass.TextureCount=FMath::Clamp<uint16>(TU.OpCount,1,2);
         const int16* Lookup=nullptr;
         if(SafeRead(M2Base,M2Size,Header.ofsTransLookup,Header.nTransLookup,Lookup) && TU.TransparencyComboIndex<Header.nTransLookup) Pass.AlphaIndex=Lookup[TU.TransparencyComboIndex];

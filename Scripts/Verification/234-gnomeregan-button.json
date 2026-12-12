@@ -1,0 +1,38 @@
+{
+  "description": "Use the Gnomeregan button with animated geometry but no authored collision. Confirm the realm's ready, pressed and restored states.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {"map":0,"x":-9463.28,"y":64.49,"z":56.5,"facing":0},
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"noUseOnButtonHover","phase":"ready","direction":"tx","opcode":"00B1","minCount":0,"maxCount":0},
+    {"name":"oneButtonUse","phase":"press","direction":"tx","opcode":"00B1","minCount":1,"maxCount":1,"minBytes":8,"maxBytes":8}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"wait_floor","timeout":20},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm on','SAY')"},
+    {"op":"lua","code":"SendChatMessage('.go xyz -553.9 708.3 -325.1 90 5.53','SAY')"},
+    {"op":"assert_position","position":[-553.9,708.3,-325.1],"tolerance":3.0,"timeout":30},
+    {"op":"wait_world","timeout":90},
+    {"op":"assert_map","id":90},
+    {"op":"wait_floor","timeout":25},
+    {"op":"lua","code":"print('QA_MOVE ready')"},
+    {"op":"wait_world_object_state","entry":142214,"state":1,"timeout":15},
+    {"op":"frame_camera_target","gameObjectEntry":142214,"minYards":2,"maxYards":4.9,"distance":245,"label":"buttonYards","timeout":12},
+    {"op":"wait","seconds":4},
+    {"op":"hover_world_object","entry":142214,"timeout":9},
+    {"op":"wait_world_object_state","entry":142214,"state":1,"highlighted":true,"timeout":6},
+    {"op":"capture","name":"01-hover-ready-button"},
+    {"op":"lua","code":"print('QA_MOVE press')"},
+    {"op":"click_world_object","entry":142214,"nativeMouse":true,"timeout":7},
+    {"op":"wait_world_object_state","entry":142214,"state":0,"timeout":6},
+    {"op":"wait","seconds":1.1},
+    {"op":"capture","name":"02-pressed-button"},
+    {"op":"wait_world_object_state","entry":142214,"state":1,"timeout":12},
+    {"op":"wait","seconds":1.5},
+    {"op":"capture","name":"03-restored-button"}
+  ]
+}

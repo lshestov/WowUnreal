@@ -759,6 +759,7 @@ void AWowGameplayController::BindEntityEvents()
 	ConnectionManager->PacketHandler.OnQuestLogChanged.AddLambda([this]()
 	{
 		if(ConnectionManager) for(const auto& Quest:ConnectionManager->PacketHandler.QuestLog) ConnectionManager->RequestQuestTemplate(Quest.QuestId);
+        RefreshQuestObjectSelection();
 		FireUIEvent(TEXT("QUEST_LOG_UPDATE")); UpdateQuestTracker();
 	});
 	ConnectionManager->PacketHandler.OnLootOpened.AddLambda(
@@ -1741,6 +1742,7 @@ void AWowGameplayController::PrepareCharacterSelect()
     for(auto& Pair:SpawnedEntityActors) if(IsValid(Pair.Value)) Pair.Value->Destroy();
     RemoveUnitNameLayer();
     SpawnedEntityActors.Reset(); UnitOverheads.Reset(); NextOverheadUpdate = 0; DeadEntityGuids.Reset();
+    PosedGameObjectSelections.Reset();
     TransportSurfaceGuids.Reset();
     TransportPlayback.Reset();
     bAwaitingTransportWorldSpawn = false;
@@ -2650,8 +2652,9 @@ uint64 AWowGameplayController::TraceWorldUnit(const FVector& Start, const FVecto
 	// selection shapes and the nearest occluding wall or terrain in one query.
 	FHitResult Hit;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(WowPickUnit), false, GetPawn());
-	if (GetWorld() && GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Query)
-		&& Hit.GetComponent() && (Hit.GetComponent()->GetCollisionObjectType() == ECC_Pawn
+    if (!GetWorld()) return 0;
+    if (const uint64 PosedGuid = TracePosedGameObjects(Start, End, Query, Hit)) return PosedGuid;
+	if (Hit.bBlockingHit && Hit.GetComponent() && (Hit.GetComponent()->GetCollisionObjectType() == ECC_Pawn
             || Hit.GetComponent()->ComponentHasTag(TEXT("WowGameObjectWmoSelection"))))
 	{
         // A large interactive prop can enclose the selection box of a smaller
@@ -2845,6 +2848,7 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 		UE_LOG(LogWowGameplay, Log, TEXT("Destroyed entity model for GUID %llu"), Guid);
 	}
 	SpawnedEntityActors.Remove(Guid);
+    PosedGameObjectSelections.Remove(Guid);
 	TransportPlayback.Remove(Guid);
 
 	// Discard the overhead state along with its actor.

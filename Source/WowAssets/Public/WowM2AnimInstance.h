@@ -14,6 +14,8 @@ class WOWASSETS_API UWowM2AnimInstance : public UAnimInstance
 public:
     void InitializeModel(TSharedPtr<const FM2Data> InModel);
     bool PlayM2Animation(int32 AnimationId, bool bLooping, float StartProgress = 0.f);
+    bool PlayM2GameObjectState(int32 AnimationId, bool bInitial);
+    bool HasM2GameObjectReferencePose(int32 AnimationId) const;
     bool SetM2KeyBoneLoop(uint64 Owner, int32 KeyBoneId, int32 AnimationId);
     void ClearM2KeyBoneLoop(uint64 Owner);
     int32 GetM2AnimationId() const;
@@ -51,6 +53,7 @@ private:
     TArray<int32> ModelBoneIndices;
     TArray<FTransform> BlendFromPose;
     int32 TrackIndex = INDEX_NONE;
+    int32 ReferenceSequenceIndex = INDEX_NONE;
     float PlaybackTime = 0;
     double GlobalTimeMs = 0;
     float PlaybackRate = 1;
@@ -71,6 +74,8 @@ private:
     };
     TArray<FKeyBoneLoop> KeyBoneLoops;
     int32 FindClip(int32 AnimationId) const;
+    int32 FindReferencePoseSequence(int32 AnimationId) const;
+    void SetPrimaryClip(int32 Clip, int32 ReferenceSequence, bool bLooping, float StartProgress, bool bBlend = true);
     TArray<bool> GetBoneSubtreeMask(int32 RootBone) const;
     void SampleClip(int32 Clip, float Time, TArray<FTransform>& OutPose, bool UseGlobalClock=true) const;
     void UpdateSpellAnimation(float DeltaSeconds);

@@ -27,6 +27,8 @@ class SWowChatWindow;
 struct FWowEntity;
 struct FWowMovementInfo;
 struct FWowGameObjectEntity;
+struct FWowPosedGameObjectSelection;
+struct FCollisionQueryParams;
 struct FWowSpellLaunch;
 struct FWowPetActionBarState;
 class SWowActionBar;
@@ -119,6 +121,7 @@ private:
     friend class FIdleWowMountedActors;
     friend class FIdleWowGameObjectDespawnVisual;
     friend class FIdleWowGameObjectQuestgiver;
+    friend class FIdleWowGameObjectPosedSelection;
     friend class FQueuedMeleeFeedbackTest;
     TSharedPtr<struct FWowGameplayProbe> GameplayProbe;
     bool bGameplayProbeChecked=false;
@@ -353,6 +356,7 @@ private:
     void OnLeftClickReleased();
     void TryTargetUnderCursor();
     uint64 TraceWorldUnit(const FVector& Start, const FVector& End) const;
+    uint64 TracePosedGameObjects(const FVector& Start, const FVector& End, FCollisionQueryParams& Query, FHitResult& Hit) const;
     void TryTargetAtScreen(float MouseX,float MouseY);
     int64 GetUiFrameUnderCursor() const;
     bool IsPointerOverNativeWindow(FVector2D* OutViewportPixel = nullptr, bool bUseLiveSlateCursor = false) const;
@@ -363,6 +367,7 @@ private:
     // Entity model spawning
     void OnEntityCreated(const FWowEntity& Entity);
     void SyncGameObjectVisual(const FWowGameObjectEntity& Entity);
+    void RefreshQuestObjectSelection();
     void UpdateTransportGameObject(FWowGameObjectEntity& Entity, const FWowGameObjectEntity& Surface);
     void TickTransportVisuals();
     void SyncTransportRoute(const FWowGameObjectEntity& Entity);
@@ -489,6 +494,7 @@ private:
 
     UPROPERTY()
     TMap<uint64, TObjectPtr<AActor>> SpawnedEntityActors;
+    TMap<uint64, TSharedPtr<FWowPosedGameObjectSelection>> PosedGameObjectSelections;
     TMap<uint64, uint32> RenderedCreatureDisplays;
 
     struct FUnitOverhead

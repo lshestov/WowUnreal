@@ -1,4 +1,5 @@
 #include "WowGameplayController.h"
+#include "CollisionQueryParams.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -49,6 +50,25 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowGameObjectVisuals,Log,All);
 
+struct FWowPosedGameObjectSelection
+{
+    TWeakObjectPtr<UBoxComponent> Proxy;
+    TWeakObjectPtr<USkeletalMeshComponent> Mesh;
+    TSharedPtr<const FM2Data> Model;
+    TArray<int32> MeshBones;
+    TArray<FBox> BoneBounds;
+    TArray<FTransform> PosedBones;
+    TArray<FMatrix> SkinMatrices;
+    TArray<FVector> PosedVertices;
+    FBox PoseBounds = FBox(ForceInit);
+    bool bHaveVertices = false;
+    int32 FirstIndex = 0;
+    int32 EndIndex = 0;
+
+    bool HasSelectionPose() const;
+    bool Trace(const FVector& Start, const FVector& End, double& ClosestTime);
+};
+
 namespace
 {
 const FName VisualTag(TEXT("WowGameObjectVisual"));
@@ -87,6 +107,128 @@ bool MayHavePageText(uint8 Type)
 bool IsWorldContainerOrSwitch(uint8 Type)
 {
     return Type == WowGameObjectType::CHEST || Type == WowGameObjectType::DOOR || Type == WowGameObjectType::BUTTON;
+}
+
+TSharedPtr<FWowPosedGameObjectSelection> MakePosedGameObjectSelection(
+    UBoxComponent& Proxy, USkeletalMeshComponent& Mesh, TSharedPtr<const FM2Data> Model)
+{
+    // Keep CPU picking bounded. Mixed render passes need their own hit-test
+    // eligibility and alpha handling, and authored collision keeps its existing path.
+    constexpr int32 MaxBones = 16;
+    constexpr int32 MaxVertices = 256;
+    constexpr int32 MaxIndices = 256 * 3;
+    if (!Model->CollisionIndices.IsEmpty() || Model->RenderPasses.Num() != 1
+        || Model->Bones.IsEmpty() || Model->Bones.Num() > MaxBones || Model->Vertices.Num() > MaxVertices
+        || !Model->AnimationTracks.ContainsByPredicate([](const FM2AnimationData& Clip)
+        {
+            return Clip.AnimationId >= DoorClosingSequence && Clip.AnimationId <= DoorOpenSequence
+                && Clip.BoneTracks.ContainsByPredicate([](const FM2BoneTrack& Track) { return !Track.IsEmpty(); });
+        })) return nullptr;
+
+    const auto& Pass = Model->RenderPasses[0];
+    const auto HasNonOpaqueAlpha = [](const FM2ParticleFloatTrack& Track)
+    {
+        return Track.Sequences.ContainsByPredicate([](const auto& Curve)
+        {
+            return Curve.Values.ContainsByPredicate([](float Alpha) { return Alpha != 1.f; });
+        });
+    };
+    if (Pass.BlendMode != 0 || !Pass.bGeometryHitTestPass
+        || (Model->Colors.IsValidIndex(Pass.ColorIndex) && HasNonOpaqueAlpha(Model->Colors[Pass.ColorIndex].Alpha))
+        || (Model->TextureWeights.IsValidIndex(Pass.AlphaIndex) && HasNonOpaqueAlpha(Model->TextureWeights[Pass.AlphaIndex]))
+        || !Model->Submeshes.IsValidIndex(Pass.SubmeshIndex)) return nullptr;
+    const auto& Section = Model->Submeshes[Pass.SubmeshIndex];
+    const int32 FirstIndex = Section.StartTriangle;
+    const int32 Count = Section.NumTriangles;
+    if (!Count || Count > MaxIndices || FirstIndex % 3 || Count % 3
+        || FirstIndex + Count > Model->Indices.Num()) return nullptr;
+    for (int32 Index = FirstIndex; Index < FirstIndex + Count; ++Index)
+        if (!Model->Vertices.IsValidIndex(Model->Indices[Index])) return nullptr;
+
+    auto Data = MakeShared<FWowPosedGameObjectSelection>();
+    Data->Proxy = &Proxy;
+    Data->Mesh = &Mesh;
+    Data->Model = MoveTemp(Model);
+    Data->FirstIndex = FirstIndex;
+    Data->EndIndex = FirstIndex + Count;
+    const auto* SkeletalMesh = Mesh.GetSkeletalMeshAsset();
+    const auto& Skeleton = SkeletalMesh->GetRefSkeleton();
+    for (int32 Bone = 0; Bone < Data->Model->Bones.Num(); ++Bone)
+    {
+        const int32 MeshBone = Skeleton.FindBoneIndex(FWowSkeletalMeshBuilder::GetBoneName(Bone));
+        if (!SkeletalMesh->GetRefBasesInvMatrix().IsValidIndex(MeshBone)) return nullptr;
+        Data->MeshBones.Add(MeshBone);
+    }
+
+    Data->BoneBounds.Init(FBox(ForceInit), Data->MeshBones.Num());
+    for (const auto& Vertex : Data->Model->Vertices)
+    {
+        const FVector Position = FWowCoordinate::ModelToUE(Vertex.Position);
+        if (Position.ContainsNaN()) return nullptr;
+        int32 TotalWeight = 0;
+        for (int32 Influence = 0; Influence < 4; ++Influence)
+        {
+            const uint8 Weight = Vertex.BoneWeights[Influence];
+            if (!Weight) continue;
+            const int32 Bone = Vertex.BoneIndices[Influence];
+            if (!Data->BoneBounds.IsValidIndex(Bone)) return nullptr;
+            Data->BoneBounds[Bone] += Position;
+            TotalWeight += Weight;
+        }
+        if (TotalWeight != 255) return nullptr;
+    }
+    return Data;
+}
+
+bool IsPageLessQuestGoober(const FWowPacketHandler::FGameObjectTemplate& Template)
+{
+    // Restrict ordinary use to objective interactions. Event, spell, linked trap
+    // and gossip goobers have their own server-side use paths.
+    return Template.Type == WowGameObjectType::GOOBER && !Template.PageText() &&
+        int32(Template.Data[1]) > 0 && !Template.Data[2] && !Template.Data[10] &&
+        !Template.Data[12] && !Template.Data[19];
+}
+
+const FWowQuestLogEntry* FindActiveGooberQuest(const FWowGameObjectEntity& Object, const FWowPacketHandler::FGameObjectTemplate& Template,
+    const FWowPacketHandler& Packets)
+{
+    if (!(Object.GetField(GameObjectField::DYNAMIC) & QuestActivation) ||
+        (Object.GetGameObjectFlags() & (NotSelectable | InUse)) || Object.GetGameObjectState() != ReadyState)
+        return nullptr;
+    const uint32 QuestId = Template.Data[1];
+    return Packets.QuestLog.FindByPredicate([QuestId](const FWowQuestLogEntry& Entry)
+    {
+        return Entry.QuestId == QuestId && !(Entry.State & 3) && !Entry.bTimerExpired;
+    });
+}
+
+bool CanUseQuestGoober(const FWowGameObjectEntity& Object, const FWowPacketHandler::FGameObjectTemplate& Template,
+    const FWowPacketHandler& Packets)
+{
+    const auto* ActiveQuest = FindActiveGooberQuest(Object, Template, Packets);
+    const auto* Quest = Packets.QuestTemplates.Find(Template.Data[1]);
+    const auto* Player = Packets.EntityManager.GetLocalPlayer();
+    if (!ActiveQuest || !Quest || !Player) return false;
+    const uint32 ObjectiveId = Object.Entry | 0x80000000u;
+    for (int32 Slot = 0; Slot < 25; ++Slot)
+    {
+        const uint16 Field = PlayerField::BASE + 0x000A + Slot * 5;
+        if (Player->GetField(Field) != Quest->Id) continue;
+        // The player update carries four 16-bit counters, including progress restored on login.
+        const uint64 Counters = Player->GetField64(Field + 2);
+        for (int32 Objective = 0; Objective < UE_ARRAY_COUNT(Quest->CreatureId); ++Objective)
+        {
+            if (Quest->CreatureId[Objective] != ObjectiveId) continue;
+            const uint32 Required = Quest->CreatureCount[Objective];
+            const uint32 Replicated = uint32((Counters >> (Objective * 16)) & 0xffffu);
+            // ADD_KILL can arrive before the player field update. The active quest entry is cleared on abandon.
+            const auto* Credit = ActiveQuest->Objectives.FindByPredicate([ObjectiveId, Required](const auto& Row)
+                { return Row.CreatureOrGOId == ObjectiveId && Row.Required == Required; });
+            if (FMath::Max(Replicated, Credit ? Credit->Count : 0u) < Required) return true;
+        }
+        return false;
+    }
+    return false;
 }
 
 uint32 GameObjectLockId(const FWowPacketHandler::FGameObjectTemplate& Template)
@@ -195,7 +337,7 @@ bool PlayObjectTransition(UWowM2AnimInstance& Runtime, bool bOpen, bool bReverse
     return Runtime.PlayM2Animation(Transition, false, StartProgress);
 }
 
-void CompleteDoorTransition(AWowGameplayController& Controller, AActor& Actor, UWowM2AnimInstance& Runtime, bool bOpen)
+void CompleteGameObjectTransition(AWowGameplayController& Controller, AActor& Actor, UWowM2AnimInstance& Runtime, bool bOpen)
 {
     if (!Actor.GetActorEnableCollision() || Actor.ActorHasTag(OpenTag) != bOpen) return;
     const int32 Transition = bOpen ? DoorOpeningSequence : DoorClosingSequence;
@@ -208,11 +350,11 @@ void CompleteDoorTransition(AWowGameplayController& Controller, AActor& Actor, U
             [Owner = TWeakObjectPtr<AWowGameplayController>(&Controller), MeshAnimation = TWeakObjectPtr<UWowM2AnimInstance>(&Runtime), &Actor, bOpen]
             {
                 if (Owner.IsValid() && MeshAnimation.IsValid())
-                    CompleteDoorTransition(*Owner.Get(), Actor, *MeshAnimation.Get(), bOpen);
+                    CompleteGameObjectTransition(*Owner.Get(), Actor, *MeshAnimation.Get(), bOpen);
             }), Remaining, false);
         return;
     }
-    Runtime.PlayM2Animation(bOpen ? DoorOpenSequence : DoorClosedSequence, true);
+    Runtime.PlayM2GameObjectState(bOpen ? DoorOpenSequence : DoorClosedSequence, false);
     if (!bOpen && Actor.Tags.Remove(ClosingDoorTag)) SyncGameObjectBody(Actor, true, &Controller, true);
 }
 
@@ -609,6 +751,7 @@ bool CanHighlightObject(const FWowGameObjectEntity& Object, const FWowPacketHand
     if (Type != WowGameObjectType::CHEST && Type != WowGameObjectType::GOOBER) return true;
     const auto* Template = Packets.GameObjectTemplates.Find(Object.Entry);
     if (!Template) return false;
+    if (IsPageLessQuestGoober(*Template)) return FindActiveGooberQuest(Object, *Template, Packets) != nullptr;
     const int32 Quest = int32(Template->Data[Type == WowGameObjectType::CHEST ? 8 : 1]);
     return Quest <= 0 || Packets.QuestLog.ContainsByPredicate([Quest](const FWowQuestLogEntry& Entry)
     {
@@ -798,14 +941,16 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
         Packets.RequestGameObjectTemplate(Entity.Entry, Entity.Guid);
         return;
     }
-    if (MayHavePageText(Type) && !Template->PageText()) return;
+    const bool bQuestGoober = Template && IsPageLessQuestGoober(*Template);
+    if (MayHavePageText(Type) && !Template->PageText() && !bQuestGoober) return;
+    if (bQuestGoober && !CanUseQuestGoober(Object, *Template, Packets)) return;
     auto* Actor = SpawnedEntityActors.FindRef(Entity.Guid).Get();
     const auto* PlayerPawn = GetPawn().Get();
     if (!IsValid(Actor) || Actor->IsHidden() || !PlayerPawn) return;
     if (bFishingNode && (!OwnsActiveFishingNode(Object, Packets.EntityManager.GetLocalPlayer()) || UsedFishingNode.Get() == Actor)) return;
     const double InteractionRange = bFishingNode ? FishingInteractionRange :
         bQuestgiver || Type == WowGameObjectType::TEXT_OBJECT ? ShopInteractionRange : 5. * FWowCoordinate::SCALE;
-    const bool bUseDisplayBounds = bQuestgiver || bFishingNode;
+    const bool bUseDisplayBounds = bQuestgiver || bFishingNode || bQuestGoober;
     FVector PlayerPosition = PlayerPawn->GetActorLocation();
     if (bUseDisplayBounds)
         if (const auto* LocalCharacter = Cast<ACharacter>(PlayerPawn))
@@ -898,6 +1043,122 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     ConnectionManager->ReportGameObjectUse(Entity.Guid);
 }
 
+bool FWowPosedGameObjectSelection::HasSelectionPose() const
+{
+    const auto* Selection = Proxy.Get();
+    const auto* Component = Mesh.Get();
+    const auto* SkeletalMesh = Component ? Component->GetSkeletalMeshAsset() : nullptr;
+    const auto* Actor = Selection ? Selection->GetOwner() : nullptr;
+    return Actor && Actor->GetActorEnableCollision() && !Actor->IsHidden()
+        && Selection->GetCollisionEnabled() == ECollisionEnabled::QueryOnly && SkeletalMesh
+        && Component->GetComponentSpaceTransforms().Num() == SkeletalMesh->GetRefSkeleton().GetNum();
+}
+
+bool FWowPosedGameObjectSelection::Trace(const FVector& Start, const FVector& End, double& ClosestTime)
+{
+    if (ClosestTime <= 0.) return false;
+    const auto& Component = *Mesh.Get();
+    const auto& Pose = Component.GetComponentSpaceTransforms();
+    bool bPoseChanged = PosedBones.IsEmpty();
+    for (int32 Bone = 0; Bone < PosedBones.Num() && !bPoseChanged; ++Bone)
+        bPoseChanged = !PosedBones[Bone].Equals(Pose[MeshBones[Bone]]);
+    if (bPoseChanged)
+    {
+        const auto& InverseBind = Component.GetSkeletalMeshAsset()->GetRefBasesInvMatrix();
+        PoseBounds = FBox(ForceInit);
+        PosedBones.SetNum(MeshBones.Num());
+        SkinMatrices.SetNum(MeshBones.Num());
+        for (int32 Bone = 0; Bone < MeshBones.Num(); ++Bone)
+        {
+            const int32 MeshBone = MeshBones[Bone];
+            PosedBones[Bone] = Pose[MeshBone];
+            SkinMatrices[Bone] = FMatrix(InverseBind[MeshBone]) * PosedBones[Bone].ToMatrixWithScale();
+            if (BoneBounds[Bone].IsValid) PoseBounds += BoneBounds[Bone].TransformBy(SkinMatrices[Bone]);
+        }
+        // A weighted vertex is a convex combination of the transformed
+        // influences. This union encloses its pose even between authored keys.
+        bHaveVertices = false;
+    }
+
+    const FTransform& Transform = Component.GetComponentTransform();
+    const FVector LocalStart = Transform.InverseTransformPosition(Start);
+    const FVector LocalEnd = Transform.InverseTransformPosition(End);
+    const FVector Direction = LocalEnd - LocalStart;
+    const double LengthSquared = Direction.SizeSquared();
+    const FVector TraceEnd = LocalStart + Direction * ClosestTime;
+    if (LengthSquared <= UE_SMALL_NUMBER || !PoseBounds.IsValid
+        || !FMath::LineBoxIntersection(PoseBounds, LocalStart, TraceEnd, TraceEnd - LocalStart)) return false;
+
+    if (!bHaveVertices)
+    {
+        PosedVertices.SetNumUninitialized(Model->Vertices.Num());
+        for (int32 Index = 0; Index < Model->Vertices.Num(); ++Index)
+        {
+            const auto& Vertex = Model->Vertices[Index];
+            const FVector Reference = FWowCoordinate::ModelToUE(Vertex.Position);
+            FVector Position = FVector::ZeroVector;
+            for (int32 Influence = 0; Influence < 4; ++Influence)
+            {
+                if (const uint8 Weight = Vertex.BoneWeights[Influence])
+                    Position += FVector(SkinMatrices[Vertex.BoneIndices[Influence]].TransformPosition(Reference)) * (Weight / 255.);
+            }
+            PosedVertices[Index] = Position;
+        }
+        bHaveVertices = true;
+    }
+
+    bool bHit = false;
+    for (int32 Index = FirstIndex; Index < EndIndex; Index += 3)
+    {
+        FVector Point, Normal;
+        if (!FMath::SegmentTriangleIntersection(LocalStart, TraceEnd, PosedVertices[Model->Indices[Index]],
+            PosedVertices[Model->Indices[Index + 1]], PosedVertices[Model->Indices[Index + 2]], Point, Normal)) continue;
+        const double Time = FVector::DotProduct(Point - LocalStart, Direction) / LengthSquared;
+        if (Time >= 0. && Time < ClosestTime)
+        {
+            ClosestTime = Time;
+            bHit = true;
+        }
+    }
+    return bHit;
+}
+
+uint64 AWowGameplayController::TracePosedGameObjects(const FVector& Start, const FVector& End,
+    FCollisionQueryParams& Query, FHitResult& Hit) const
+{
+    TArray<uint64, TInlineAllocator<8>> Active;
+    for (const auto& Pair : PosedGameObjectSelections)
+    {
+        if (!Pair.Value->HasSelectionPose()) continue;
+        Query.AddIgnoredComponent(Pair.Value->Proxy.Get());
+        Active.Add(Pair.Key);
+    }
+
+    GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Query);
+    double ClosestTime = Hit.bBlockingHit ? Hit.Time : 1.;
+    uint64 Guid = 0;
+    for (const uint64 Candidate : Active)
+        if (PosedGameObjectSelections.FindChecked(Candidate)->Trace(Start, End, ClosestTime))
+            Guid = Candidate;
+    return Guid;
+}
+
+void AWowGameplayController::RefreshQuestObjectSelection()
+{
+    if (!ConnectionManager) return;
+    // The realm may mark a nest active before the player's quest fields arrive.
+    // Replay the eligibility check when the other input changes, including abandon.
+    auto& Packets = ConnectionManager->PacketHandler;
+    for (const auto& Pair : Packets.EntityManager.GetAll())
+    {
+        if (!Pair.Value->IsGameObject()) continue;
+        const auto& Object = static_cast<const FWowGameObjectEntity&>(*Pair.Value);
+        if (Object.GetGameObjectType() != WowGameObjectType::GOOBER || !SpawnedEntityActors.Contains(Object.Guid)) continue;
+        const auto* Template = Packets.GameObjectTemplates.Find(Object.Entry);
+        if (Template && IsPageLessQuestGoober(*Template)) SyncGameObjectVisual(Object);
+    }
+}
+
 void AWowGameplayController::SyncActiveFishingNode(uint64 Guid)
 {
     if (Guid == ActiveFishingNodeGuid) return;
@@ -979,9 +1240,11 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     {
         return Requirement.X == 1 && Requirement.Y != 0;
     });
-    const bool bHasSelection = IsMailbox || bQuestgiver || bFishingNode || IsReadable || IsContainerOrSwitch || bHasItemLock;
+    const bool bQuestGoober = Template && IsPageLessQuestGoober(*Template);
+    const bool bExistingSelection = IsMailbox || bQuestgiver || bFishingNode || IsReadable || IsContainerOrSwitch || bHasItemLock;
+    const bool bHasSelection = bExistingSelection || bQuestGoober;
     const bool IsSelectable = bHasSelection && !(Entity.GetGameObjectFlags() & NotSelectable) &&
-        (!bFishingNode || (ConnectionManager && CanHighlightObject(Entity, ConnectionManager->PacketHandler)));
+        (!(bFishingNode || bQuestGoober) || (ConnectionManager && CanHighlightObject(Entity, ConnectionManager->PacketHandler)));
     const bool HasVisual=DisplayId!=0 && (bHasSelection || Type==SpellFocusType || IsDuelArbiter || bDestructible);
     // ResetAnimState uses the replicated display state. startOpen affects
     // the lock's CheckPropState, not the pose of an already spawned door.
@@ -990,12 +1253,13 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     const bool bSolid = !bFishingNode && Entity.GetGameObjectState() == ReadyState;
     const bool bHighlight = bDestructible && DestructibleModel && !DestructibleModel->W && bSolid;
     const bool bPick = (IsSelectable || bHighlight) && !(Entity.GetGameObjectFlags() & NotSelectable);
-    const auto SyncWmoState = [bDestructible, bHighlight, bPick, bSolid](AActor& Actor)
+    const bool bWmoSolid = bSolid && (!bQuestGoober || bExistingSelection);
+    const auto SyncWmoState = [bDestructible, bHighlight, bPick, bWmoSolid](AActor& Actor)
     {
         if (bDestructible && !bHighlight) Actor.Tags.AddUnique(SuppressHighlightTag);
         else Actor.Tags.Remove(SuppressHighlightTag);
         // Destructible WMOs swap the entire active geometry, including the collision mesh.
-        FWowWmoRenderer::SetGameObjectCollision(Actor, bPick, bDestructible || bSolid);
+        FWowWmoRenderer::SetGameObjectCollision(Actor, bPick, bDestructible || bWmoSolid);
     };
     const FName DisplayTag=HasVisual ? FName(*FString::Printf(TEXT("WowGameObjectDisplay_%u_%u"),uint32(Type),DisplayId)) : NAME_None;
     const auto* Surface = ConnectionManager && Entity.Movement.TransportGuid
@@ -1043,6 +1307,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         if (!IsValid(ExistingActor)) return;
         ExistingActor->Destroy();
         SpawnedEntityActors.Remove(Entity.Guid);
+        PosedGameObjectSelections.Remove(Entity.Guid);
         AppliedGameObjectDespawnRevisions.Remove(Entity.Guid);
         AppliedFishingAnimationRevisions.Remove(Entity.Guid);
     };
@@ -1194,7 +1459,15 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         Selection->SetGenerateOverlapEvents(false);
         Selection->SetCanEverAffectNavigation(false);
         Selection->RegisterComponent();
-        if (!bFishingNode) AddGameObjectCollision(*Mesh, *Model);
+        if (auto* AnimatedMesh = IsContainerOrSwitch ? Cast<USkeletalMeshComponent>(Mesh) : nullptr)
+        {
+            if (auto PosedSelection = MakePosedGameObjectSelection(*Selection, *AnimatedMesh, Model))
+            {
+                AnimatedMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+                PosedGameObjectSelections.Add(Entity.Guid, MoveTemp(PosedSelection));
+            }
+        }
+        if (bExistingSelection && !bFishingNode) AddGameObjectCollision(*Mesh, *Model);
         if (IsReadable) Actor->Tags.Add(TEXT("WowReadableObject"));
     }
     SyncGameObjectCollision(*Actor, IsSelectable, bSolid, this);
@@ -1227,14 +1500,12 @@ void AWowGameplayController::SyncGameObjectAnimation(const FWowGameObjectEntity&
         const bool bDoor = Entity.GetGameObjectType() == WowGameObjectType::DOOR;
         if (!bInitial && PlayObjectTransition(*Runtime, bOpen, bDoor))
         {
-            if (bDoor)
-            {
-                // Wrath's CGGameObject_C_Type_Door enables bounds in ANIMSTATE_CLOSED.
-                if (!bOpen) Actor.Tags.AddUnique(ClosingDoorTag);
-                CompleteDoorTransition(*this, Actor, *Runtime, bOpen);
-            }
+            // Wrath's doors enable their bounds in ANIMSTATE_CLOSED.
+            if (bDoor && !bOpen) Actor.Tags.AddUnique(ClosingDoorTag);
+            if (bDoor || Runtime->HasM2GameObjectReferencePose(Stable))
+                CompleteGameObjectTransition(*this, Actor, *Runtime, bOpen);
         }
-        else if (!Runtime->PlayM2Animation(Stable, true))
+        else if (!Runtime->PlayM2GameObjectState(Stable, bInitial))
             Runtime->PlayM2Animation(Transition, false, bInitial && bDoor ? 1.f : 0.f);
     }
     UE_LOG(LogWowGameObjectVisuals, Log, TEXT("gameobject-state guid=%llu entry=%u state=%u open=%d"),
@@ -1384,6 +1655,78 @@ bool FIdleWowGameObjectKeyLocation::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowQuestGooberUse, "WowUnreal.GameObject.QuestGooberEligibility",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowQuestGooberUse::RunTest(const FString&)
+{
+    FWowPacketHandler Packets;
+    FWowGameObjectEntity Nest;
+    Nest.Entry = 6906;
+    Nest.SetField(GameObjectField::BYTES_1, 1u | (uint32(WowGameObjectType::GOOBER) << 8));
+    Nest.SetField(GameObjectField::FLAGS, InteractCondition);
+    auto& Template = Packets.GameObjectTemplates.Add(Nest.Entry);
+    Template.Type = WowGameObjectType::GOOBER;
+    Template.Data[0] = 75;
+    Template.Data[1] = 905;
+    TestTrue(TEXT("A page-less, locked quest nest is an ordinary use candidate"), IsPageLessQuestGoober(Template));
+    Template.Data[7] = 1;
+    TestFalse(TEXT("Leave readable goobers on the existing readable path"), IsPageLessQuestGoober(Template));
+    Template.Data[7] = 0;
+    Template.Data[1] = MAX_uint32;
+    TestFalse(TEXT("Keep the separately targeted B2 flame outside ordinary quest-objective use"), IsPageLessQuestGoober(Template));
+    Template.Data[1] = 905;
+    Template.Data[2] = 4;
+    TestFalse(TEXT("Leave scripted event goobers out of the quest-only use path"), IsPageLessQuestGoober(Template));
+    Template.Data[2] = 0;
+    Template.Data[10] = 1;
+    TestFalse(TEXT("Leave spell-casting goobers out of the quest-only use path"), IsPageLessQuestGoober(Template));
+    Template.Data[10] = 0;
+
+    Nest.SetField(GameObjectField::DYNAMIC, QuestActivation);
+    TestFalse(TEXT("Replicated activation without the local quest is insufficient"), FindActiveGooberQuest(Nest, Template, Packets) != nullptr);
+    auto& Log = Packets.QuestLog.AddDefaulted_GetRef();
+    Log.QuestId = 905;
+    TestTrue(TEXT("An active, selectable nest for the local quest can be highlighted"), FindActiveGooberQuest(Nest, Template, Packets) != nullptr);
+    TestFalse(TEXT("Do not send use without the matching objective metadata and player"), CanUseQuestGoober(Nest, Template, Packets));
+
+    auto& Quest = Packets.QuestTemplates.Add(905);
+    Quest.Id = 905;
+    Quest.CreatureId[1] = 0x80000000u | 6907u;
+    Quest.CreatureCount[1] = 1;
+    Quest.CreatureId[3] = 0x80000000u | Nest.Entry;
+    Quest.CreatureCount[3] = 1;
+    Packets.EntityManager.LocalPlayerGuid = 1;
+    auto& Player = Packets.EntityManager.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    constexpr uint16 QuestField = PlayerField::BASE + 0x000A;
+    Player.SetField(QuestField, 905);
+    TestTrue(TEXT("The uncredited red nest has a pending objective"), CanUseQuestGoober(Nest, Template, Packets));
+    const TArray<uint8> BlueCredit{0x89, 0x03, 0, 0, 0xfb, 0x1a, 0, 0x80,
+        1, 0, 0, 0, 1, 0, 0, 0, 0x01, 0, 0, 0xfb, 0x1a, 0, 0x10, 0xf1};
+    Packets.HandlePacket(WowOpcode::SMSG_QUEST_UPDATE_ADD_KILL, BlueCredit);
+    TestTrue(TEXT("Credit for another nest does not consume the red objective"), CanUseQuestGoober(Nest, Template, Packets));
+    auto RedCredit = BlueCredit;
+    RedCredit[4] = RedCredit[19] = 0xfa;
+    Packets.HandlePacket(WowOpcode::SMSG_QUEST_UPDATE_ADD_KILL, RedCredit);
+    TestFalse(TEXT("Red credit prevents another use before the replicated counter arrives"), CanUseQuestGoober(Nest, Template, Packets));
+    Player.SetField(QuestField, 0);
+    TestFalse(TEXT("Cached credit cannot authorize use after the replicated quest slot is cleared"), CanUseQuestGoober(Nest, Template, Packets));
+    Packets.RefreshQuestLog();
+    Player.SetField(QuestField, 905);
+    Packets.RefreshQuestLog();
+    if (!TestTrue(TEXT("Reaccepting the same quest starts with no cached credit"),
+        Packets.QuestLog.Num() == 1 && CanUseQuestGoober(Nest, Template, Packets))) return false;
+    Player.SetField(QuestField + 3, 1u << 16);
+    TestFalse(TEXT("A relog with the red objective already credited cannot use it again"), CanUseQuestGoober(Nest, Template, Packets));
+    Player.SetField(QuestField + 3, 0);
+    Packets.QuestLog[0].State = 2;
+    TestFalse(TEXT("A failed quest cannot use the nest"), CanUseQuestGoober(Nest, Template, Packets));
+    Packets.QuestLog[0].State = 0;
+    Nest.SetField(GameObjectField::DYNAMIC, 0);
+    TestFalse(TEXT("No use while the realm deactivates the nest"), CanUseQuestGoober(Nest, Template, Packets));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGameObjectItemTarget, "WowUnreal.GameObject.ItemTarget",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
@@ -1493,6 +1836,180 @@ bool FIdleWowGameObjectQuestgiver::RunTest(const FString&)
         TestFalse(TEXT("A generic object cannot gain a visual or selection from this display ID"),
             Controller->SpawnedEntityActors.Contains(Entity.Guid));
     }
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGameObjectPosedSelection, "WowUnreal.GameObject.PosedSelection",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowGameObjectPosedSelection::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) || !Mpq.Initialize(DataPath))
+    {
+        AddError(TEXT("Supply -wowdata=<original Data directory>"));
+        return false;
+    }
+
+    FWowAssetCache Cache;
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Controller = World->SpawnActor<AWowGameplayController>();
+    Controller->CachedMpq = &Mpq;
+    Controller->CachedAssetCache = &Cache;
+
+    FWowGameObjectEntity Button;
+    Button.Guid = 6582;
+    Button.Entry = 142214;
+    Button.Scale = 2.f;
+    Button.Movement.Position = FVector(-551.574, 706.112, -325.738);
+    Button.Movement.Orientation = .662801f;
+    Button.WorldRotation = FQuat(.037235, -.102301, .323633, .939899).GetNormalized();
+    Button.SetField(GameObjectField::DISPLAY_ID, 339);
+    Button.SetField(GameObjectField::BYTES_1, ReadyState | (WowGameObjectType::BUTTON << 8));
+    Controller->SyncGameObjectVisual(Button);
+    auto* Actor = Controller->SpawnedEntityActors.FindRef(Button.Guid).Get();
+    auto* Mesh = Actor ? Cast<USkeletalMeshComponent>(Actor->GetRootComponent()) : nullptr;
+    auto* Animation = Actor ? FWowCharacterBuilder::GetAnimationController(Actor) : nullptr;
+    auto* Runtime = Animation ? Animation->GetRuntimeInstance() : nullptr;
+    if (TestNotNull(TEXT("142214 loads its original skeletal mesh"), Mesh)
+        && TestNotNull(TEXT("142214 has a runtime M2 animation"), Runtime)
+        && TestTrue(TEXT("142214 uses posed picking"), Controller->PosedGameObjectSelections.Contains(Button.Guid)))
+    {
+        // Model-space yards including the realm's scale. The full source
+        // transform still rotates and places the ray in the world.
+        const auto Point = [Actor, &Button](FVector2D XY, double Z)
+        {
+            return Actor->GetActorTransform().TransformPosition(
+                FWowCoordinate::ModelToUE(FVector(XY.X, XY.Y, Z) / Button.Scale));
+        };
+        const auto Trace = [Controller, &Point](FVector2D XY)
+        {
+            return Controller->TraceWorldUnit(Point(XY, 20.), Point(XY, -20.));
+        };
+        const auto TraceOldBox = [World, &Point, Actor](FVector2D XY)
+        {
+            FHitResult Hit;
+            return World->LineTraceSingleByChannel(Hit, Point(XY, 20.), Point(XY, -20.), ECC_Visibility)
+                && Hit.GetActor() == Actor && Hit.GetComponent()->GetFName() == SelectionName;
+        };
+        const FVector2D Center(.1, 0.);
+        const FVector2D OpenHole(.6158073416445404, .42758988924324504);
+        const FVector2D OpenEdge(-.02020789193920791, -.5472387377172708);
+        TestFalse(TEXT("Keyless Stand remains absent from generic clip playback"), Runtime->PlayM2Animation(0, true));
+        TestTrue(TEXT("The original Closed sequence has a reference pose"), Runtime->HasM2GameObjectReferencePose(DoorClosedSequence));
+        Controller->SyncGameObjectAnimation(Button, *Actor, false, true);
+        TestEqual(TEXT("An initially closed object selects 147"), Runtime->GetM2AnimationId(), DoorClosedSequence);
+        TestTrue(TEXT("Closed 147 keeps the original 200 ms clock and variation"),
+            FMath::IsNearlyEqual(Runtime->GetM2Duration(), .2f, .0001f) && Runtime->GetM2VariationId() == 0);
+        const struct FPoseCase
+        {
+            int32 Sequence;
+            float Fraction;
+            FVector2D Hole;
+            TOptional<FVector2D> Edge;
+        } Cases[] = {
+            {147, 0.f, FVector2D(.5685692854443913, .6056020732969045), {}},
+            {148, .5f, FVector2D(.6220258333594504, -.46247103102505205), FVector2D(-.019005008053755112, .0037513557821511334)},
+            {149, 0.f, OpenHole, OpenEdge},
+        };
+        for (const auto& Case : Cases)
+        {
+            const FString Label = FString::Printf(TEXT("M2 sequence %d"), Case.Sequence);
+            const bool bStarted = Case.Sequence == DoorClosedSequence ? Runtime->GetM2AnimationId() == DoorClosedSequence
+                : Runtime->PlayM2Animation(Case.Sequence, true, Case.Fraction);
+            if (!TestTrue(Label + TEXT(" starts"), bStarted)) continue;
+            // Advance one loop to settle the crossfade at the same sample time.
+            const float Duration = Runtime->GetM2Duration();
+            Runtime->NativeUpdateAnimation(Duration);
+            Mesh->TickAnimation(0.f, false);
+            Mesh->RefreshBoneTransforms();
+            TestTrue(Label + TEXT(" holds the reference sample time"),
+                FMath::IsNearlyEqual(Runtime->GetM2Time(), Duration * Case.Fraction, 0.0001f));
+            TestEqual(Label + TEXT(" center selects 142214"), Trace(Center), Button.Guid);
+            TestTrue(Label + TEXT(" empty ray crossed the old box"), TraceOldBox(Case.Hole));
+            TestEqual(Label + TEXT(" empty ray crosses no visible triangles"), Trace(Case.Hole), uint64(0));
+            if (Case.Edge)
+            {
+                TestFalse(Label + TEXT(" visible edge was outside the old box"), TraceOldBox(*Case.Edge));
+                TestEqual(Label + TEXT(" visible edge selects 142214"), Trace(*Case.Edge), Button.Guid);
+            }
+        }
+
+        Controller->SyncGameObjectAnimation(Button, *Actor, true, true);
+        Controller->SyncGameObjectAnimation(Button, *Actor, false, false);
+        if (TestEqual(TEXT("Closing from Open plays the original transition"), Runtime->GetM2AnimationId(), DoorClosingSequence))
+        {
+            Runtime->NativeUpdateAnimation(Runtime->GetM2Duration());
+            CompleteGameObjectTransition(*Controller, *Actor, *Runtime, false);
+            Runtime->NativeUpdateAnimation(Runtime->GetM2Duration());
+            Mesh->TickAnimation(0.f, false);
+            Mesh->RefreshBoneTransforms();
+            TestEqual(TEXT("A completed close returns to 147"), Runtime->GetM2AnimationId(), DoorClosedSequence);
+            TestEqual(TEXT("The old open edge no longer selects the closed button"), Trace(OpenEdge), uint64(0));
+            TestEqual(TEXT("The closed button still selects at its center"), Trace(Center), Button.Guid);
+        }
+
+        auto* Wall = World->SpawnActor<AActor>();
+        auto* Body = NewObject<UBoxComponent>(Wall);
+        Wall->SetRootComponent(Body);
+        Body->SetBoxExtent(FVector(15.));
+        Body->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Body->SetCollisionResponseToAllChannels(ECR_Ignore);
+        Body->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+        Body->RegisterComponent();
+        Wall->SetActorLocation(Point(Center, 5.));
+        TestEqual(TEXT("A nearer world surface occludes 142214"), Trace(Center), uint64(0));
+        Wall->Destroy();
+
+        Button.SetField(GameObjectField::FLAGS, NotSelectable);
+        Controller->SyncGameObjectVisual(Button);
+        TestEqual(TEXT("Server flags still disable posed selection"), Trace(Center), uint64(0));
+        Button.SetField(GameObjectField::FLAGS, 0);
+        Controller->SyncGameObjectVisual(Button);
+        TestEqual(TEXT("Restoring server flags enables the posed selection"), Trace(Center), Button.Guid);
+
+        FWowGameObjectEntity Tram;
+        Tram.Guid = 268559;
+        Tram.Entry = 194437;
+        Tram.Scale = 1.f;
+        Tram.Movement.Position = FVector(2306.87, 274.237, 424.288);
+        Tram.Movement.Orientation = 1.52255f;
+        Tram.WorldRotation = FQuat(0., 0., .689845, .723957).GetNormalized();
+        Tram.SetField(GameObjectField::DISPLAY_ID, 8504);
+        Tram.SetField(GameObjectField::BYTES_1, ReadyState | (WowGameObjectType::BUTTON << 8));
+        Controller->SyncGameObjectVisual(Tram);
+        auto* TramActor = Controller->SpawnedEntityActors.FindRef(Tram.Guid).Get();
+        const auto* TramProxy = TramActor ? FindObjectFast<UBoxComponent>(TramActor, SelectionName) : nullptr;
+        if (TestNotNull(TEXT("Route 204's 194437 has its usual selection box"), TramProxy))
+        {
+            TestNotNull(TEXT("Route 204's 194437 has its authored collision body"),
+                FindObjectFast<UProceduralMeshComponent>(TramActor, CollisionTag));
+            TestFalse(TEXT("Route 204's 194437 retains the existing selection path"),
+                Controller->PosedGameObjectSelections.Contains(Tram.Guid));
+            const FVector Z(0., 0., TramProxy->Bounds.SphereRadius + 10.);
+            TestEqual(TEXT("The tram control resolves at its realm transform"),
+                Controller->TraceWorldUnit(TramProxy->Bounds.Origin + Z, TramProxy->Bounds.Origin - Z), Tram.Guid);
+
+            // Put a real rear target behind the empty section of the open
+            // Gnomeregan button's old box to prove it cannot steal the hit.
+            const FVector Reposition = Point(OpenHole, -8.) - TramProxy->Bounds.Origin;
+            TramActor->AddActorWorldOffset(Reposition);
+            TestEqual(TEXT("The closed button covers the rear control"), Trace(OpenHole), Button.Guid);
+            Controller->SyncGameObjectAnimation(Button, *Actor, true, true);
+            Runtime->NativeUpdateAnimation(Runtime->GetM2Duration());
+            Mesh->TickAnimation(0.f, false);
+            Mesh->RefreshBoneTransforms();
+            TestEqual(TEXT("The foreground button reopened"), Runtime->GetM2AnimationId(), DoorOpenSequence);
+            TestEqual(TEXT("The empty foreground section preserves picking the tram control"), Trace(OpenHole), Tram.Guid);
+        }
+
+    }
+
     World->DestroyWorld(false);
     GEngine->DestroyWorldContext(World);
     return true;
