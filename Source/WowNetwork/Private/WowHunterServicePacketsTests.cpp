@@ -131,6 +131,18 @@ bool FWowHunterServiceWireTest::RunTest(const FString&)
     Handler.RespondToSummon(true);
     TestEqual(TEXT("Removal from the group cancels the offer"), Cancellations, 3);
     TestEqual(TEXT("Realm-driven cancellation sends no summon response"), Sent.Num(), 8);
+
+    // StablePet and BuyStableSlot read just the NPC. UnstablePet also
+    // consumes the pet number, like the swap request above.
+    for (const uint16 Action : TArray<uint16>{0x0270, 0x0271, 0x0272})
+    {
+        Handler.Stable.Guid = NpcGuid;
+        const int32 Before = Sent.Num();
+        Handler.RequestStableAction(Action, Action == 0x0271 ? 0x41 : 0);
+        TestTrue(TEXT("Stable request matches the realm field layout"),
+            Sent.Num() == Before + 1 && Sent.Last() == Action && Bodies.Last() == (Action == 0x0271 ? Swap : Npc));
+        Handler.CloseStable();
+    }
     return true;
 }
 

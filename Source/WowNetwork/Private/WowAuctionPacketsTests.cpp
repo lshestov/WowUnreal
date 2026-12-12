@@ -110,6 +110,11 @@ bool FWowAuctionPacketsTest::RunTest(const FString&)
     TestTrue(TEXT("Buyout reply schedules a fresh page"), Results.bRefresh);
     Results.NextQuery = 0;
     H.TickAuctionHouse();
+    TestFalse(TEXT("The buyout also requested a bidder refresh"), H.CanQueryAuctions(EWowAuctionList::Bidder));
+    H.HandlePacket(WowOpcode::SMSG_AUCTION_BIDDER_LIST_RESULT, Page(1, 0, 0));
+    // Let the next explicit bidder query run after its own list throttle.
+    H.Auction.List(EWowAuctionList::Bidder).NextQuery = 0;
+    TestTrue(TEXT("The bidder response released that list"), H.CanQueryAuctions(EWowAuctionList::Bidder));
     H.HandlePacket(WowOpcode::SMSG_AUCTION_LIST_RESULT, Page(1, 0, 50));
     TestTrue(TEXT("A now-empty second page retains the updated total"), Results.Rows.IsEmpty() && Results.Total == 50);
     Results.NextQuery = 0;
@@ -150,6 +155,23 @@ bool FWowAuctionPacketsTest::RunTest(const FString&)
         Sent.Last().Value[8] == 2 && Sent.Last().Value[20] == 1 && Sent.Last().Value[32] == 1);
     H.HandlePacket(WowOpcode::SMSG_AUCTION_COMMAND_RESULT, {54,0,0,0, 0,0,0,0, 0,0,0,0});
     TestTrue(TEXT("All lots advance the stock multisell dialog"), Published == TArray<uint32>({0, 1, 2}) && !H.Auction.PendingAction);
+
+    // HandleAuctionListOwnerItems and HandleAuctionListBidderItems both consume
+    // GUID + offset even though the realm ignores the offset in these lists.
+    FWowAuctionQuery PageQuery;
+    PageQuery.Offset = 50;
+    const TArray<uint8> Prefix = {0x33,0x23,0x22,0x11,1,0,0x30,0xF1,50,0,0,0};
+    const int32 BeforeOwner = Sent.Num();
+    H.QueryAuctions(EWowAuctionList::Owner, PageQuery);
+    TestTrue(TEXT("Owner query and separate pending-sales request"),
+        Sent.Num() == BeforeOwner + 2 && Sent[BeforeOwner].Key == 0x0259 && Sent[BeforeOwner].Value == Prefix &&
+        Sent.Last().Key == WowOpcode::CMSG_AUCTION_LIST_PENDING_SALES && Sent.Last().Value == Sent[0].Value);
+    H.Auction.Outbid = {0x01234567u, 42u};
+    auto BidderBody = Prefix;
+    BidderBody.Append({2,0,0,0, 0x67,0x45,0x23,0x01, 42,0,0,0});
+    H.QueryAuctions(EWowAuctionList::Bidder, PageQuery);
+    TestTrue(TEXT("Bidder query appends the number and IDs of outbid auctions"),
+        Sent.Last().Key == 0x0264 && Sent.Last().Value == BidderBody);
 
     H.CloseAuctionHouse();
     H.HandlePacket(WowOpcode::SMSG_AUCTION_LIST_RESULT, Page(1, 1, 1));
