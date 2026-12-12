@@ -5032,8 +5032,43 @@ lua_pushboolean(L2, PLATFORM_MAC);
 
     // Unit functions
     lua_register(L, "UnitFactionGroup", [](lua_State* L2) -> int {
-        lua_pushstring(L2, "Alliance");
-        lua_pushstring(L2, "Alliance");
+        const char* Token=luaL_checkstring(L2,1);
+        const uint64 Guid=ResolveUnitGuid(L2);
+        const auto* Ctx=WowLuaApi::GetContext(L2);
+        const auto* Handler=Ctx && Ctx->ConnectionManager ? &Ctx->ConnectionManager->PacketHandler : nullptr;
+        const auto* Unit=Ctx && Ctx->EntityManager ? Ctx->EntityManager->Find(Guid) : nullptr;
+        const auto& Dbc=FDbcStore::Get();
+        uint32 TemplateId=0;
+        if(FCStringAnsi::Stricmp(Token,"player")==0 || !Unit)
+        {
+            const auto* Identity=Handler ? Handler->PlayerIdentities.Find(Guid) : nullptr;
+            const auto* Remote=Handler ? Handler->RemoteGroupMembers.Find(Guid) : nullptr;
+            const uint8 RaceId=Unit && Unit->IsPlayer() ? Unit->GetFieldByte(UnitField::BYTES_0,0)
+                : Identity ? Identity->Race : Remote ? Remote->Player.GetRaceId() : 0;
+            if(const auto* Race=Dbc.ChrRaces().GetById(RaceId)) TemplateId=Race->FactionID;
+        }
+        else if(Unit->IsUnit())
+        {
+            TemplateId=Unit->GetField(UnitField::FACTIONTEMPLATE);
+        }
+        const auto* Template=Dbc.ItemUi().ReactionTemplate(TemplateId);
+        constexpr uint32 AllianceMask=2;
+        constexpr uint32 HordeMask=4;
+        const char* Key=Template && (Template->Group & AllianceMask) ? "Alliance"
+            : Template && (Template->Group & HordeMask) ? "Horde" : nullptr;
+        if(!Key)
+        {
+            lua_pushnil(L2);
+            lua_pushnil(L2);
+            return 2;
+        }
+        lua_pushstring(L2,Key);
+        lua_getglobal(L2,Key[0]=='A' ? "FACTION_ALLIANCE" : "FACTION_HORDE");
+        if(!lua_isstring(L2,-1))
+        {
+            lua_pop(L2,1);
+            lua_pushstring(L2,Key);
+        }
         return 2;
     });
     lua_register(L, "UnitIsConnected", [](lua_State* L2) -> int {
@@ -5263,10 +5298,8 @@ lua_pushboolean(L2, PLATFORM_MAC);
         // UnitOnTaxi(unit) → boolean (true if on taxi/flight)
         FWowEntity* Entity = ResolveUnit(L2, 1);
         if (Entity && Entity->IsUnit()) {
-            FWowUnitEntity* Unit = static_cast<FWowUnitEntity*>(Entity);
-            uint32 UnitFlags = Unit->GetUnitFlags();
-            // UNIT_FLAG_TAXI_FLIGHT = 0x100000
-            lua_pushboolean(L2, (UnitFlags & 0x100000) != 0);
+            const auto* Unit = static_cast<FWowUnitEntity*>(Entity);
+            lua_pushboolean(L2, Unit->IsOnTaxi());
         } else {
             lua_pushboolean(L2, false);
         }
@@ -6145,7 +6178,28 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "GrantLevel", [](lua_State* L2) -> int { return 0; });
 
     // Missing functions from error logs
-    lua_register(L, "UnitInBattleground", [](lua_State* L2) -> int { lua_pushnil(L2); return 1; });
+    lua_register(L, "UnitInBattleground", [](lua_State* L2) -> int {
+        const auto* Ctx=WowLuaApi::GetContext(L2);
+        const auto* Handler=Ctx && Ctx->ConnectionManager ? &Ctx->ConnectionManager->PacketHandler : nullptr;
+        const auto* Map=Handler ? FDbcStore::Get().Maps().GetById(Handler->CurrentMapId) : nullptr;
+        const uint64 Guid=lua_isstring(L2,1) && Map && (Map->MapType==3 || Map->MapType==4) ? ResolveUnitGuid(L2) : 0;
+        if(Guid && Handler->GroupInfo.IsRaidGroup() && !Handler->GroupInfo.IsEmpty())
+        {
+            if(Guid==Ctx->EntityManager->LocalPlayerGuid)
+            {
+                lua_pushinteger(L2,0);
+                return 1;
+            }
+            const int32 Index=Handler->GroupInfo.Members.IndexOfByPredicate([Guid](const FWowGroupMember& Member) {return Member.Guid==Guid;});
+            if(Index!=INDEX_NONE)
+            {
+                lua_pushinteger(L2,Index+1);
+                return 1;
+            }
+        }
+        lua_pushnil(L2);
+        return 1;
+    });
     lua_register(L, "Sound_ChatSystem_GetNumInputDrivers", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
     lua_register(L, "Sound_ChatSystem_GetInputDriverNameByIndex", [](lua_State* L2) -> int { lua_pushstring(L2, "Default"); return 1; });
     lua_register(L, "GetRefreshRates", [](lua_State* L2) -> int {
@@ -6638,10 +6692,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     });
 
     // PVP battlefield
-    lua_register(L, "PlayerIsPVPInactive", [](lua_State* L2) -> int {
-        lua_pushboolean(L2, false);
-        return 1;
-    });
     lua_register(L, "GetNumBattlefieldPositions", [](lua_State* L2) -> int {
         lua_pushnumber(L2, 0);
         return 1;

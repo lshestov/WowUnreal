@@ -73,6 +73,13 @@ void WowLuaApi::RegisterMapApi(lua_State* L)
     Register(L,"GetRealZoneText",ZoneText);
     Register(L,"GetZoneText",[](lua_State* S)->int {const auto N=Names(S); lua_pushstring(S,TCHAR_TO_UTF8(*N.Key)); return 1;});
     Register(L,"GetSubZoneText",[](lua_State* S)->int {const auto N=Names(S); lua_pushstring(S,TCHAR_TO_UTF8(*N.Value)); return 1;});
+    Register(L,"IsSubZonePVPPOI",[](lua_State* S)->int {
+        constexpr uint32 OutdoorPvpPoiFlag=0x8000;
+        const auto* Subzone=Area(S);
+        if(Subzone && (Subzone->Flags & OutdoorPvpPoiFlag)) lua_pushinteger(S,1);
+        else lua_pushnil(S);
+        return 1;
+    });
     Register(L,"GetMinimapZoneText",[](lua_State* S)->int {const auto N=Names(S); lua_pushstring(S,TCHAR_TO_UTF8(*(N.Value.IsEmpty()?N.Key:N.Value))); return 1;});
     Register(L,"GetBindLocation",[](lua_State* S)->int {
         const auto* C=GetContext(S);

@@ -1,0 +1,29 @@
+{
+  "description": "Use the stock world PvP objective display to check both beacons at Serpent Lake (3653), Twin Spire Ruins (3720), and back at the lake.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {"map":530,"x":506.25,"y":6643.75,"z":23.31,"facing":1.570796},
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":530},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm off','SAY')"},
+    {"op":"wait_floor","timeout":50},
+    {"op":"lua_wait","condition":"GetSubZoneText()=='Serpent Lake' and GetNumWorldStateUI()>0","timeout":12},
+    {"op":"lua","code":"function QABeaconCount() local n=0; for i=1,NUM_ALWAYS_UP_UI_FRAMES do local f=_G['AlwaysUpFrame'..i]; local text=_G['AlwaysUpFrame'..i..'Text']:GetText(); if f:IsVisible() and (text=='West Beacon' or text=='East Beacon') then assert(f.tooltip and f.tooltip:match('Controlled Beacon')); n=n+1 end end; return n end; SetCVar('displayWorldPvPObjectives',2); WORLD_PVP_OBJECTIVES_DISPLAY=GetCVar('displayWorldPvPObjectives'); WorldStateAlwaysUpFrame_Update(); assert(WORLD_PVP_OBJECTIVES_DISPLAY=='2' and IsSubZonePVPPOI()==nil and QABeaconCount()==0)"},
+    {"op":"capture","name":"01-serpent-lake-objectives-hidden"},
+    {"op":"lua","code":"SendChatMessage('.go xyz 303.243 6841.36 40.55 530 0','SAY')"},
+    {"op":"assert_position","position":[303.243,6841.36,40.55],"tolerance":2,"timeout":35},
+    {"op":"wait_floor","timeout":35},
+    {"op":"lua_wait","condition":"GetSubZoneText()=='Twin Spire Ruins' and IsSubZonePVPPOI()==1 and QABeaconCount()==2","timeout":15},
+    {"op":"capture","name":"02-twin-spire-ruins-objectives-visible"},
+    {"op":"lua","code":"WORLD_PVP_OBJECTIVES_DISPLAY='0'; WorldStateAlwaysUpFrame_Update(); assert(QABeaconCount()==0); WORLD_PVP_OBJECTIVES_DISPLAY='2'; WorldStateAlwaysUpFrame_Update(); assert(QABeaconCount()==2); SendChatMessage('.go xyz 506.25 6643.75 23.31 530 1.570796','SAY')"},
+    {"op":"assert_position","position":[506.25,6643.75,23.31],"tolerance":2,"timeout":35},
+    {"op":"wait_floor","timeout":30},
+    {"op":"lua_wait","condition":"GetSubZoneText()=='Serpent Lake' and IsSubZonePVPPOI()==nil and QABeaconCount()==0","timeout":12},
+    {"op":"capture","name":"03-serpent-lake-objectives-hidden-again"},
+    {"op":"lua","code":"WORLD_PVP_OBJECTIVES_DISPLAY='1'; WorldStateAlwaysUpFrame_Update(); assert(QABeaconCount()==2); print('QA_PVP_OBJECTIVES: 3653 hidden, 3720 visible, 3653 hidden again; explicit always and never modes agree'); WORLD_PVP_OBJECTIVES_DISPLAY='2'; WorldStateAlwaysUpFrame_Update()"}
+  ]
+}

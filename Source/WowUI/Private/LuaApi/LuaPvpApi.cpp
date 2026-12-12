@@ -287,7 +287,17 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
     Reg(L,"DeclineArenaTeam",[](lua_State* S)->int {auto* C=GetContext(S); auto* H=Handler(C); if(H && !H->Pvp.Invitation.IsEmpty()) {Send(C,0x352); H->Pvp.Invitation.Empty();} return 0;});
     Reg(L,"CloseArenaTeamRoster",[](lua_State*)->int {return 0;});
     Reg(L,"ReportPlayerIsPVPAFK",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const FString Name=UTF8_TO_TCHAR(luaL_checkstring(S,1)); if(H && Active(C)) for(const auto& Pair:H->PlayerNameCache) if(Pair.Value.Equals(Name,ESearchCase::IgnoreCase)) {Send(C,0x3E4,FWire().Add(Pair.Key)); break;} return 0;});
-    Reg(L,"PlayerIsPVPInactive",[](lua_State* S)->int {const auto* P=Player(GetContext(S)); bool Inactive=false; if(P) for(const auto& A:P->Auras) Inactive|=A.bActive && (A.SpellId==43680 || A.SpellId==43681); Flag(S,Inactive); return 1;});
+    Reg(L,"PlayerIsPVPInactive",[](lua_State* S)->int {
+        luaL_checkstring(S,1);
+        const auto* Unit=ResolveUnitToken(S);
+        const auto* H=Handler(GetContext(S));
+        const auto* Remote=Unit && H && !H->EntityManager.Find(Unit->Guid) ? H->RemoteGroupMembers.Find(Unit->Guid) : nullptr;
+        constexpr uint32 InactiveSpellId=43681;
+        const bool Inactive=Unit && (!Remote || (Remote->Status & 1)) && Unit->Auras.ContainsByPredicate(
+            [](const auto& Aura) {return Aura.bActive && Aura.SpellId==InactiveSpellId;});
+        lua_pushboolean(S,Inactive);
+        return 1;
+    });
     Reg(L,"CanHearthAndResurrectFromArea",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const auto* P=Player(C); Flag(S,H && P && H->ServerZoneId==4197 && P->GetHealth()==0); return 1;});
     Reg(L,"HearthAndResurrectFromArea",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const auto* P=Player(C); if(H && P && H->ServerZoneId==4197 && !P->GetHealth()) Send(C,0x49C); return 0;});
     Reg(L,"GetWorldPVPQueueStatus",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); const int32 Index=luaL_checkinteger(S,1)-1; TArray<uint32> Ids; if(H) H->Pvp.WorldQueues.GetKeys(Ids); Ids.Sort(); if(!Ids.IsValidIndex(Index)) {lua_pushstring(S,"none"); return 1;} const auto& Q=H->Pvp.WorldQueues[Ids[Index]]; lua_pushstring(S,Q.Status==2?"confirm":"queued"); const auto* A=FDbcStore::Get().AreaTable().GetById(Q.Zone); String(S,A?A->Name:FString()); lua_pushinteger(S,Q.Id); return 3;});

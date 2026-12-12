@@ -764,6 +764,143 @@ bool FHudPvpState::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPvpObjectivesAndMenus,"WowUnreal.Hud.PvpObjectivesAndMenus",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudPvpObjectivesAndMenus::RunTest(const FString&)
+{
+    FString Path;
+    FMpqManager Mpq;
+    if(!FParse::Value(FCommandLine::Get(),TEXT("wowdata="),Path) || !Mpq.Initialize(Path)) return false;
+    auto& Dbc=FDbcStore::Get();
+    if(!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if(!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& H=Connection->PacketHandler;
+    auto& E=H.EntityManager;
+    F.Context.ConnectionManager=Connection.Get();
+    F.Context.EntityManager=&E;
+    E.LocalPlayerGuid=1;
+    auto& Player=E.PromoteToTyped(1,WowTypeMask::OBJECT|WowTypeMask::UNIT|WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0,1);
+    Player.SetField(UnitField::FACTIONTEMPLATE,2);
+    H.CurrentMapId=530;
+    H.ServerZoneId=3521;
+    uint32 Subzone=3653;
+    F.Context.ResolveArea=[&Subzone]{return Subzone;};
+    H.WorldStates={{2555,1},{2559,1},{2533,1},{2534,80},{2535,20}};
+
+    const auto LoadScript=[&](const TCHAR* Name)
+    {
+        TArray<uint8> Bytes;
+        if(!TestTrue(Name,Mpq.ReadFile(Name,Bytes))) return false;
+        Bytes.Add(0);
+        return TestTrue(Name,F.Lua.ExecuteString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()))));
+    };
+    if(!LoadScript(TEXT("Interface\\FrameXML\\GlobalStrings.lua")) ||
+       !LoadScript(TEXT("Interface\\FrameXML\\WorldStateFrame.lua")) ||
+       !LoadScript(TEXT("Interface\\FrameXML\\UnitPopup.lua"))) return false;
+    if(!F.Lua.ExecuteString(TEXT("UIFrameFlashStop=function(frame) frame:Hide() end; WORLD_PVP_OBJECTIVES_DISPLAY='2'"))) return false;
+
+    const FString XmlPath=TEXT("Interface\\FrameXML\\WorldStateFrame.xml");
+    TArray<uint8> Xml;
+    if(!TestTrue(TEXT("Read stock world objective frame templates"),Mpq.ReadFile(XmlPath,Xml))) return false;
+    for(const auto& Directive:FWowFrameXmlParser::ParseXml(Xml,XmlPath))
+    {
+        const auto& Def=Directive.FrameDef;
+        if(Def.Name==TEXT("WorldStateAlwaysUpTemplate") || Def.Name==TEXT("WorldStateCaptureBarTemplate") ||
+           Def.Name==TEXT("WorldStateAlwaysUpFrame"))
+        {
+            F.Frames.CreateFrame(Def);
+        }
+    }
+
+    TestTrue(TEXT("Stock subzone mode hides both beacons and their capture bar at Serpent Lake"),F.Lua.ExecuteString(TEXT(R"LUA(
+        function QAPvpVisible(name)
+            return _G[name] and _G[name]:IsShown()
+        end
+        assert(GetNumWorldStateUI()==3 and IsSubZonePVPPOI()==nil)
+        assert(not QAPvpVisible('AlwaysUpFrame1') and not QAPvpVisible('WorldStateCaptureBar1'))
+    )LUA")));
+    Subzone=3720;
+    F.Events.FireEvent(TEXT("ZONE_CHANGED"));
+    TestTrue(TEXT("Stock zone event shows opposite beacon owners and an Alliance capture advantage"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(IsSubZonePVPPOI()==1 and WorldStateAlwaysUpFrame:IsShown())
+        assert(AlwaysUpFrame1:IsShown() and AlwaysUpFrame1Text:GetText()=='West Beacon')
+        assert(AlwaysUpFrame2:IsShown() and AlwaysUpFrame2Text:GetText()=='East Beacon')
+        assert(AlwaysUpFrame1.tooltip=='Alliance Controlled Beacon' and AlwaysUpFrame2.tooltip=='Horde Controlled Beacon')
+        assert(WorldStateCaptureBar1:IsShown() and WorldStateCaptureBar1LeftIconHighlight:IsShown())
+    )LUA")));
+    H.WorldStates[2534]=20;
+    F.Events.FireEvent(TEXT("UPDATE_WORLD_STATES"));
+    TestTrue(TEXT("Capture bar reacts to the opposing side's progress"),F.Lua.ExecuteString(TEXT(
+        "assert(WorldStateCaptureBar1RightIconHighlight:IsShown() and not WorldStateCaptureBar1LeftIconHighlight:IsShown())")));
+    Subzone=3653;
+    F.Events.FireEvent(TEXT("ZONE_CHANGED"));
+    TestTrue(TEXT("Beacon and capture frames hide again on exit and honor both explicit display modes"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(not AlwaysUpFrame1:IsShown() and not AlwaysUpFrame2:IsShown() and not WorldStateCaptureBar1:IsShown())
+        WORLD_PVP_OBJECTIVES_DISPLAY='1'; WorldStateAlwaysUpFrame_Update(); assert(AlwaysUpFrame1:IsShown() and AlwaysUpFrame2:IsShown())
+        WORLD_PVP_OBJECTIVES_DISPLAY='0'; WorldStateAlwaysUpFrame_Update(); assert(not AlwaysUpFrame1:IsShown() and not AlwaysUpFrame2:IsShown())
+    )LUA")));
+
+    H.CurrentMapId=489;
+    H.GroupInfo.GroupType=1;
+    H.GroupInfo.MemberCount=3;
+    FWowGroupMember ActiveMember,InactiveMember;
+    ActiveMember.Guid=2; ActiveMember.Name=TEXT("Active"); ActiveMember.Status=1;
+    InactiveMember.Guid=3; InactiveMember.Name=TEXT("Inactive"); InactiveMember.Status=1;
+    H.GroupInfo.Members={ActiveMember,InactiveMember};
+    auto& Active=E.PromoteToTyped(2,WowTypeMask::OBJECT|WowTypeMask::UNIT|WowTypeMask::PLAYER);
+    Active.SetField(UnitField::BYTES_0,2);
+    Active.SetField(UnitField::FACTIONTEMPLATE,1);
+    FAuraInfo IdleAura;
+    IdleAura.SpellId=43680; IdleAura.bActive=true;
+    Active.Auras.Add(IdleAura);
+    auto& Remote=H.RemoteGroupMembers.FindOrAdd(3);
+    Remote.Player.Guid=3; Remote.Status=1;
+    Remote.Player.SetField(UnitField::BYTES_0,2);
+    FAuraInfo InactiveAura;
+    InactiveAura.SpellId=43681; InactiveAura.bActive=true;
+    Remote.Player.Auras.Add(InactiveAura);
+    TestTrue(TEXT("Faction labels follow local race, streamed template and unstreamed race"),F.Lua.ExecuteString(TEXT(R"LUA(
+        FACTION_ALLIANCE='Localized Alliance'; FACTION_HORDE='Localized Horde'
+        local key,label=UnitFactionGroup('player'); assert(key=='Alliance' and label==FACTION_ALLIANCE)
+        key,label=UnitFactionGroup('raid2'); assert(key=='Alliance' and label==FACTION_ALLIANCE)
+        key,label=UnitFactionGroup('raid3'); assert(key=='Horde' and label==FACTION_HORDE)
+        assert(UnitFactionGroup('missing')==nil and select(2,UnitFactionGroup('missing'))==nil)
+    )LUA")));
+    Player.SetField(UnitField::BYTES_0,2);
+    Player.SetField(UnitField::FACTIONTEMPLATE,1);
+    TestTrue(TEXT("An Orc uses Horde art despite an Alliance battleground template"),F.Lua.ExecuteString(TEXT(
+        "local key,label=UnitFactionGroup('player'); assert(key=='Horde' and label==FACTION_HORDE)")));
+    TestTrue(TEXT("Stock report menu uses the selected member and only the inactive aura"),F.Lua.ExecuteString(TEXT(R"LUA(
+        SetCVar('enablePVPNotifyAFK',1)
+        assert(UnitInBattleground('player')==0 and UnitInBattleground('raid2')==1 and UnitInBattleground('Inactive')==2)
+        assert(UnitInBattleground('missing')==nil and PlayerIsPVPInactive('missing')==false)
+        assert(PlayerIsPVPInactive('raid2')==false and PlayerIsPVPInactive('raid3')==true)
+        PvpReportMenu=CreateFrame('Frame','PvpReportMenu',UIParent)
+        PvpReportMenu.which='QA_REPORT'
+        UIDROPDOWNMENU_MENU_LEVEL=1; UIDROPDOWNMENU_INIT_MENU=PvpReportMenu
+        UnitPopupMenus.QA_REPORT={'PVP_REPORT_AFK'}; UnitPopupShown[1]={}
+        function QACanReport(unit)
+            PvpReportMenu.unit=unit; UnitPopup_HideButtons()
+            return UnitPopupShown[1][1]==1
+        end
+        assert(QACanReport('raid2') and not QACanReport('raid3') and not QACanReport('player'))
+    )LUA")));
+    Remote.Status=0;
+    TestTrue(TEXT("Offline party snapshots do not contribute stale inactivity"),F.Lua.ExecuteString(TEXT(
+        "assert(PlayerIsPVPInactive('raid3')==false)")));
+    H.CurrentMapId=559;
+    TestTrue(TEXT("Arena members retain the zero-based battleground roster indices"),F.Lua.ExecuteString(TEXT(
+        "assert(UnitInBattleground('player')==0 and UnitInBattleground('raid3')==2)")));
+    H.CurrentMapId=530;
+    TestTrue(TEXT("The same raid has no battleground membership or report option outdoors"),F.Lua.ExecuteString(TEXT(
+        "assert(UnitInBattleground('player')==nil and UnitInBattleground('raid2')==nil and not QACanReport('raid2'))")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudGuildState,"WowUnreal.Hud.GuildState",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudGuildState::RunTest(const FString&)
 {
