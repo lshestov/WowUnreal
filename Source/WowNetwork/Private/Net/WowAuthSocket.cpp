@@ -1,11 +1,12 @@
 #include "Net/WowAuthSocket.h"
 #include "Net/WowPacketAudit.h"
 #include "Crypto/WowSRP6.h"
+#include "WowSocketAddress.h"
 #include "WowSessionState.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
-#include "IPAddress.h"
 #include "HAL/RunnableThread.h"
+#include "Async/Async.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowAuth, Log, All);
 
@@ -24,6 +25,30 @@ FWowAuthSocket::FWowAuthSocket()
 FWowAuthSocket::~FWowAuthSocket()
 {
     Disconnect();
+}
+
+void FWowAuthSocket::BeginCallbackAttempt()
+{
+    CallbackOwner = AsWeak();
+    ActiveCallbackAttempt.Store(++CallbackAttemptSequence);
+}
+
+void FWowAuthSocket::DispatchToGameThread(TFunction<void(FWowAuthSocket&)> Callback)
+{
+    const uint64 Attempt = ActiveCallbackAttempt.Load();
+    if (Attempt == 0) return;
+
+    const TWeakPtr<FWowAuthSocket> WeakSocket = CallbackOwner;
+    AsyncTask(ENamedThreads::GameThread, [WeakSocket, Attempt, Callback = MoveTemp(Callback)]()
+    {
+        const auto Auth = WeakSocket.Pin();
+        if (Auth && Auth->ActiveCallbackAttempt.Load() == Attempt) Callback(*Auth);
+    });
+}
+
+void FWowAuthSocket::DispatchAuthResult(bool bSuccess)
+{
+    DispatchToGameThread([bSuccess](FWowAuthSocket& Auth) { Auth.OnAuthResult.ExecuteIfBound(bSuccess); });
 }
 
 bool FWowAuthSocket::Connect(const FString& InHost, int32 InPort, const FString& InUsername, const FString& InPassword)
@@ -45,19 +70,14 @@ bool FWowAuthSocket::Connect(const FString& InHost, int32 InPort, const FString&
         return false;
     }
 
-    TSharedRef<FInternetAddr> Addr = SocketSub->CreateInternetAddr();
-
-    // Resolve hostname
-    ESocketErrors ResolveError = SocketSub->GetHostByName(TCHAR_TO_ANSI(*InHost), *Addr);
-    if (ResolveError != SE_NO_ERROR)
+    const TSharedPtr<FInternetAddr> Addr = WowSocketAddress::Resolve(*SocketSub, InHost, InPort);
+    if (!Addr)
     {
         UE_LOG(LogWowAuth, Error, TEXT("Failed to resolve host: %s"), *InHost);
         SocketSub->DestroySocket(Socket);
         Socket = nullptr;
         return false;
     }
-
-    Addr->SetPort(InPort);
 
     if (!Socket->Connect(*Addr))
     {
@@ -69,6 +89,7 @@ bool FWowAuthSocket::Connect(const FString& InHost, int32 InPort, const FString&
 
     UE_LOG(LogWowAuth, Log, TEXT("Connected to auth server %s:%d"), *InHost, InPort);
 
+    BeginCallbackAttempt();
     bRunning = true;
     bAuthComplete = false;
     bRealmListRequested = false;
@@ -79,7 +100,7 @@ bool FWowAuthSocket::Connect(const FString& InHost, int32 InPort, const FString&
 
 void FWowAuthSocket::Disconnect()
 {
-    bRunning = false;
+    Stop();
 
     {
         FScopeLock Lock(&SocketLock);
@@ -129,10 +150,8 @@ uint32 FWowAuthSocket::Run()
     // Step 4: If realm list is requested, handle that in a loop
     while (bRunning && bAuthComplete)
     {
-        if (bRealmListRequested)
+        if (bRealmListRequested.Exchange(false))
         {
-            bRealmListRequested = false;
-
             // Send CMD_REALM_LIST
             TArray<uint8> Packet;
             Packet.Add(CMD_REALM_LIST);
@@ -151,6 +170,7 @@ uint32 FWowAuthSocket::Run()
 
 void FWowAuthSocket::Stop()
 {
+    ActiveCallbackAttempt.Store(0);
     bRunning = false;
 }
 
@@ -224,9 +244,10 @@ void FWowAuthSocket::HandleLogonChallenge()
     TArray<uint8> Header;
     if (!RecvBytes(Header, 3))
     {
+        if (!bRunning) return;
         UE_LOG(LogWowAuth, Error, TEXT("Failed to receive challenge response header"));
         bRunning = false;
-        AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+        DispatchAuthResult(false);
         return;
     }
 
@@ -240,7 +261,7 @@ void FWowAuthSocket::HandleLogonChallenge()
             WowPacketAudit::Auth(WowPacketAudit::EDirection::Rx, Cmd);
         UE_LOG(LogWowAuth, Error, TEXT("Logon challenge failed: cmd=%d error=%d"), Cmd, Error);
         bRunning = false;
-        AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+        DispatchAuthResult(false);
         return;
     }
 
@@ -338,7 +359,7 @@ void FWowAuthSocket::HandleLogonChallenge()
     {
         UE_LOG(LogWowAuth, Error, TEXT("SRP6 credential computation failed"));
         bRunning = false;
-        AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+        DispatchAuthResult(false);
         return;
     }
 
@@ -375,9 +396,10 @@ void FWowAuthSocket::HandleLogonProof()
     TArray<uint8> Header;
     if (!RecvBytes(Header, 2))
     {
+        if (!bRunning) return;
         UE_LOG(LogWowAuth, Error, TEXT("Failed to receive proof response"));
         bRunning = false;
-        AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+        DispatchAuthResult(false);
         return;
     }
 
@@ -388,7 +410,7 @@ void FWowAuthSocket::HandleLogonProof()
     {
         UE_LOG(LogWowAuth, Error, TEXT("Unexpected response cmd=%d"), Cmd);
         bRunning = false;
-        AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+        DispatchAuthResult(false);
         return;
     }
 
@@ -400,7 +422,7 @@ void FWowAuthSocket::HandleLogonProof()
         if (RecvBytes(ExtraData, 2))
             WowPacketAudit::Auth(WowPacketAudit::EDirection::Rx, Cmd);
         bRunning = false;
-        AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+        DispatchAuthResult(false);
         return;
     }
 
@@ -408,9 +430,10 @@ void FWowAuthSocket::HandleLogonProof()
     TArray<uint8> SuccessData;
     if (!RecvBytes(SuccessData, 20 + 4 + 4 + 2))
     {
+        if (!bRunning) return;
         UE_LOG(LogWowAuth, Error, TEXT("Failed to receive proof success data"));
         bRunning = false;
-        AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+        DispatchAuthResult(false);
         return;
     }
 
@@ -425,7 +448,7 @@ void FWowAuthSocket::HandleLogonProof()
     {
         UE_LOG(LogWowAuth, Error, TEXT("Server proof M2 verification failed!"));
         bRunning = false;
-        AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+        DispatchAuthResult(false);
         return;
     }
 
@@ -433,7 +456,7 @@ void FWowAuthSocket::HandleLogonProof()
     bAuthComplete = true;
 
     UE_LOG(LogWowAuth, Log, TEXT("Authentication successful! Session key acquired (%d bytes)"), SessionKey.Num());
-    AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(true); });
+    DispatchAuthResult(true);
 }
 
 void FWowAuthSocket::HandleRealmList()
@@ -442,7 +465,7 @@ void FWowAuthSocket::HandleRealmList()
     TArray<uint8> Header;
     if (!RecvBytes(Header, 3))
     {
-        UE_LOG(LogWowAuth, Error, TEXT("Failed to receive realm list header"));
+        if (bRunning) UE_LOG(LogWowAuth, Error, TEXT("Failed to receive realm list header"));
         return;
     }
 
@@ -452,7 +475,7 @@ void FWowAuthSocket::HandleRealmList()
     TArray<uint8> Body;
     if (!RecvBytes(Body, BodySize))
     {
-        UE_LOG(LogWowAuth, Error, TEXT("Failed to receive realm list body"));
+        if (bRunning) UE_LOG(LogWowAuth, Error, TEXT("Failed to receive realm list body"));
         return;
     }
 
@@ -550,9 +573,9 @@ void FWowAuthSocket::HandleRealmList()
                *Realm.Name, Realm.RealmId, *Realm.Address, Realm.Port, Realm.CharacterCount);
     }
 
-    AsyncTask(ENamedThreads::GameThread, [this, Realms]()
+    DispatchToGameThread([Realms = MoveTemp(Realms)](FWowAuthSocket& Auth)
     {
-        OnRealmList.ExecuteIfBound(Realms);
+        Auth.OnRealmList.ExecuteIfBound(Realms);
     });
 }
 
@@ -566,7 +589,7 @@ bool FWowAuthSocket::SendBytes(const TArray<uint8>& Data)
         if (!Socket || !Socket->Send(Data.GetData() + TotalSent, Data.Num() - TotalSent, Sent) || Sent <= 0)
         {
             bRunning = false;
-            AsyncTask(ENamedThreads::GameThread, [this]() { OnAuthResult.ExecuteIfBound(false); });
+            DispatchAuthResult(false);
             return false;
         }
         TotalSent += Sent;
@@ -592,9 +615,12 @@ bool FWowAuthSocket::RecvBytes(TArray<uint8>& OutData, int32 NumBytes)
             {
                 return false;
             }
-            if (!Socket->Recv(OutData.GetData() + TotalRead, NumBytes - TotalRead, BytesRead))
+            // Disconnect also takes SocketLock, so a silent peer must not hold it indefinitely.
+            const bool bReadable = Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::FromMilliseconds(10));
+            if (!bRunning) return false;
+            if (bReadable && !Socket->Recv(OutData.GetData() + TotalRead, NumBytes - TotalRead, BytesRead))
             {
-                UE_LOG(LogWowAuth, Error, TEXT("Socket recv failed"));
+                if (bRunning) UE_LOG(LogWowAuth, Error, TEXT("Socket recv failed"));
                 return false;
             }
         }

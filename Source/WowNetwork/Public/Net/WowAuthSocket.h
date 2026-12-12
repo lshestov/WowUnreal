@@ -8,7 +8,7 @@ struct FWowRealmInfo;
 DECLARE_DELEGATE_OneParam(FOnAuthResult, bool /* Success */);
 DECLARE_DELEGATE_OneParam(FOnRealmListReceived, const TArray<FWowRealmInfo>&);
 
-class WOWNETWORK_API FWowAuthSocket : public FRunnable
+class WOWNETWORK_API FWowAuthSocket : public FRunnable, public TSharedFromThis<FWowAuthSocket>
 {
 public:
     FWowAuthSocket();
@@ -35,6 +35,11 @@ public:
     FOnRealmListReceived OnRealmList;
 
 private:
+    friend class FWowAuthSocketCallbackCancellationTest;
+
+    void BeginCallbackAttempt();
+    void DispatchToGameThread(TFunction<void(FWowAuthSocket&)> Callback);
+    void DispatchAuthResult(bool bSuccess);
     void SendLogonChallenge();
     void HandleLogonChallenge();
     void HandleLogonProof();
@@ -49,9 +54,13 @@ private:
     FString Password;
     TArray<uint8> SessionKey;
 
-    bool bRunning = false;
+    TAtomic<bool> bRunning{false};
     bool bAuthComplete = false;
-    bool bRealmListRequested = false;
+    TAtomic<bool> bRealmListRequested{false};
+
+    TWeakPtr<FWowAuthSocket> CallbackOwner;
+    uint64 CallbackAttemptSequence = 0;
+    TAtomic<uint64> ActiveCallbackAttempt{0};
 
     // SRP6 state
     TSharedPtr<class FWowSRP6> SRP6;

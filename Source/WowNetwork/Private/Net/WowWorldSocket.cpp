@@ -1,10 +1,10 @@
 #include "Net/WowWorldSocket.h"
 #include "Net/WowPacketAudit.h"
+#include "WowSocketAddress.h"
 #include "WowSessionState.h"
 #include "WowPacketHandler.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
-#include "IPAddress.h"
 #include "HAL/RunnableThread.h"
 #include "Async/Async.h"
 
@@ -78,17 +78,14 @@ bool FWowWorldSocket::Connect(const FString& Host, int32 Port, const FString& In
         return false;
     }
 
-    TSharedRef<FInternetAddr> Addr = SocketSub->CreateInternetAddr();
-    ESocketErrors ResolveError = SocketSub->GetHostByName(TCHAR_TO_ANSI(*Host), *Addr);
-    if (ResolveError != SE_NO_ERROR)
+    const TSharedPtr<FInternetAddr> Addr = WowSocketAddress::Resolve(*SocketSub, Host, Port);
+    if (!Addr)
     {
         UE_LOG(LogWowWorld, Error, TEXT("Failed to resolve host: %s"), *Host);
         SocketSub->DestroySocket(Socket);
         Socket = nullptr;
         return false;
     }
-
-    Addr->SetPort(Port);
 
     if (!Socket->Connect(*Addr))
     {
