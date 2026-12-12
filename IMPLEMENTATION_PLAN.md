@@ -3,9 +3,20 @@
 ## Overview
 Build a performant WoW 3.3.5a client in UE 5.7 that reads original MPQ data files, renders zones, supports the full native WoW UI (Lua + XML + addons), and connects to AzerothCore servers.
 
-## December 12, 2026 verification queue
+## Active queue after the December 12 audit
 
-See the [Windows results and scope](Docs/DecemberQueue.md) for the most recent pass and the [workspace queue](../../WOWUNREAL-TRIAGE.md) for local receipts. Earlier runs retain their own build identifiers. The [packet matrix](../../logs/wowunreal-packet-audit/20261212-review/matrix/packets.html) uses nine accepted routes on `FC616577A3B7`.
+The [work and test plan](Docs/NextPass.md) gives the source, owner, first failing input and acceptance checks for each item. Start A1–A3 in parallel. Keep the [last Windows verification](Docs/WorldEntry.md) separate from the new source findings.
+
+- [ ] **A1 · Session recovery.** Detect idle and mid-packet world disconnects, retire the old HUD and regain control after logging in again in one process. Include pet bar and portrait lifetime.
+- [ ] **A2 · Quest objects.** Restore visible, selectable questgivers and verify server acceptance of quest 176 from Wanted Poster 68. Check the full type and flag matrix before widening use.
+- [ ] **A3 · Dynamic macros.** Check the displayed icon and stationary tooltip through pet-only combat transitions. Fix stale presentation if reproduced.
+- [ ] **B · Interaction and input.** Check distant fishing bobbers, quest item targeting, forwarded bindings and vehicle gauge focus. Keep separate outcomes for each.
+- [ ] **C · Control and protocol.** Check possessed movement, quest objects without page text, seven indirect send paths and calendar reads.
+- [ ] **D · Rendering and compatibility.** Measure view distance, animated picking, portal visibility and streaming. Continue login resume, stock UI callers and combat events.
+
+## Earlier December 12 Windows results
+
+See the [first Windows results](Docs/DecemberQueue.md), [follow-up](Docs/DecemberFollowup.md), [world entry checks](Docs/WorldEntry.md) and [workspace queue](../../WOWUNREAL-TRIAGE.md) for local receipts. Earlier runs retain their own build identifiers. The [historical packet matrix](../../logs/wowunreal-packet-audit/20261212-review/matrix/packets.html) uses nine accepted routes on `FC616577A3B7`.
 
 - [x] **Clean Windows release.** Rebuild the published branch from a clean checkout, compare staging, package and installed files, then repeat Editor and native checks. See the [installation receipt](../../logs/wowunreal-packet-audit/20261212-queue/installation-verified-release.json). The earlier Editor failures and the locale-dependent startup check are recorded in [the verification notes](Docs/DecemberQueue.md).
 - [x] **First batch.** [Windows checks 148–152](../../logs/wowunreal-packet-audit/20261212-interactions/verification.json) cover equip cooldowns, ground jumps with a receiving peer, durability alerts, quest loot and tracker updates, chests, a lever, a gate, mail and a readable monument. Each receipt records its own executable. The last build was `F367B6020694`. Ammo thresholds and non-jump fall controls were checked in Editor. The receiving peer did not render another view.
