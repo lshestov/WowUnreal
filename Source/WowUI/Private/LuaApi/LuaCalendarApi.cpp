@@ -16,6 +16,13 @@ FWowPacketHandler* CalendarPackets(lua_State* L)
     return Context && Context->ConnectionManager ? &Context->ConnectionManager->PacketHandler : nullptr;
 }
 
+int RejectCalendarMutation(lua_State* L)
+{
+    if (const auto* Context = WowLuaApi::GetContext(L); Context && Context->EventSystem)
+        Context->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {TEXT("Calendar changes are unavailable.")});
+    return 0;
+}
+
 int CalendarWeekday(FDateTime Day)
 {
     // Lua starts with Sunday at one. UE starts with Monday at zero.
@@ -227,6 +234,11 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "CalendarContextGetEventIndex", [](lua_State*) -> int { return 0; });
     lua_register(L, "CalendarEventCanEdit", [](lua_State* S) -> int { lua_pushnil(S); return 1; });
     lua_register(L, "CalendarCanAddEvent", [](lua_State* S) -> int { lua_pushnil(S); return 1; });
+    lua_register(L, "CalendarEventAvailable", RejectCalendarMutation);
+    lua_register(L, "CalendarEventTentative", RejectCalendarMutation);
+    lua_register(L, "CalendarEventDecline", RejectCalendarMutation);
+    lua_register(L, "CalendarEventSignUp", RejectCalendarMutation);
+    lua_register(L, "CalendarRemoveEvent", RejectCalendarMutation);
     // The mass-invite panel checks availability while the addon loads.
     // No calendar write path is enabled for this read-only client.
     lua_register(L, "CalendarCanSendInvite", [](lua_State* S) -> int { lua_pushboolean(S, 0); return 1; });

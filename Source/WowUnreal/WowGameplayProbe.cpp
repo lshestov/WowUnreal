@@ -277,13 +277,17 @@ struct FWowGameplayProbe
             OfflineCalendarRequests = MakeShared<TArray<TPair<uint32, TArray<uint8>>>>();
             Handler.OnSendPacket.BindLambda([Requests = OfflineCalendarRequests](uint32 Op, const TArray<uint8>& Body)
             {
-                if (Op == WowOpcode::CMSG_CALENDAR_GET_CALENDAR || Op == WowOpcode::CMSG_CALENDAR_GET_EVENT ||
-                    Op == WowOpcode::CMSG_NAME_QUERY)
+                // Wrath calendar client opcodes, including RSVP, complaints, notes and sign-up.
+                const bool bCalendar = (Op >= 0x0429 && Op <= 0x0435) || Op == 0x0446 ||
+                    Op == WowOpcode::CMSG_CALENDAR_GET_NUM_PENDING || Op == 0x045f || Op == 0x04ba;
+                if (bCalendar || Op == WowOpcode::CMSG_NAME_QUERY)
                     Requests->Emplace(Op, Body);
             });
             return {};
         }
         if (!OfflineCalendarRequests) return TEXT("Calendar fixture was not initialized");
+        if (Action == TEXT("expect_none"))
+            return OfflineCalendarRequests->IsEmpty() ? FString() : TEXT("Read-only calendar action sent a request");
 
         FString Hex;
         if (!Step.TryGetStringField(TEXT("payload"), Hex) || Hex.Len() > 4096)
