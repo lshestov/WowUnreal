@@ -203,7 +203,7 @@ namespace WowLuaApi
     void UpdateRaidBrowserState(lua_State* L);
     void RegisterAchievementApi(lua_State* L);
     void UpdateAchievementState(lua_State* L);
-    int SetAchievementTooltip(lua_State* L,uint32 Id);
+    bool SetAchievementTooltip(lua_State* L, uint32 Id);
     int SetLfgRewardTooltip(lua_State* L);
     int SetLfgCompletionRewardTooltip(lua_State* L);
     void UpdatePvpState(lua_State* L);

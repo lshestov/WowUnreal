@@ -178,13 +178,22 @@ void WowLuaApi::RegisterAchievementApi(lua_State* L)
     Reg(L,"AddTrackedAchievement",[](lua_State* S)->int {auto* C=GetContext(S); const uint32 Id=luaL_checkinteger(S,1); const auto* A=Data().Achievement(Id); if(C && A && !(A->Flags&3) && !Own(C).Completed.Contains(Id) && !View(C).Tracked.Contains(Id) && View(C).Tracked.Num()<10) {View(C).Tracked.Add(Id); SaveTracking(S,C); TrackingEvent(C);} return 0;});
     Reg(L,"RemoveTrackedAchievement",[](lua_State* S)->int {auto* C=GetContext(S); if(C && View(C).Tracked.Remove(luaL_checkinteger(S,1))) {SaveTracking(S,C); TrackingEvent(C);} return 0;});
 }
-int WowLuaApi::SetAchievementTooltip(lua_State* L,uint32 Id)
+bool WowLuaApi::SetAchievementTooltip(lua_State* L, uint32 Id)
 {
-    auto* C=GetContext(L); const auto* A=Data().Achievement(Id); if(!C || !C->FrameManager || !A) return 0;
-    lua_getfield(L,1,"__handle"); const int64 Handle=lua_tointeger(L,-1); lua_pop(L,1); auto* F=C->FrameManager; F->TooltipClearLines(Handle);
-    F->TooltipAddLine(Handle,A->Name,1,.82f,0,false); F->TooltipAddLine(Handle,A->Description,1,1,1,true);
-    if(!A->Reward.IsEmpty()) F->TooltipAddLine(Handle,A->Reward,0,1,0,true);
-    F->SetFrameVisible(Handle,true); return 0;
+    auto* C = GetContext(L);
+    const auto* A = Data().Achievement(Id);
+    if (!C || !C->FrameManager || !A) return false;
+
+    lua_getfield(L, 1, "__handle");
+    const int64 Handle = lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    auto* Frames = C->FrameManager;
+    Frames->TooltipClearLines(Handle);
+    Frames->TooltipAddLine(Handle, A->Name, 1, .82f, 0, false);
+    Frames->TooltipAddLine(Handle, A->Description, 1, 1, 1, true);
+    if (!A->Reward.IsEmpty()) Frames->TooltipAddLine(Handle, A->Reward, 0, 1, 0, true);
+    Frames->SetFrameVisible(Handle, true);
+    return true;
 }
 void WowLuaApi::UpdateAchievementState(lua_State* L)
 {
@@ -210,5 +219,5 @@ void WowLuaApi::UpdateAchievementState(lua_State* L)
 #else
 void WowLuaApi::RegisterAchievementApi(lua_State*) {}
 void WowLuaApi::UpdateAchievementState(lua_State*) {}
-int WowLuaApi::SetAchievementTooltip(lua_State*,uint32) {return 0;}
+bool WowLuaApi::SetAchievementTooltip(lua_State*, uint32) { return false; }
 #endif

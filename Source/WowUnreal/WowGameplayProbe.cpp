@@ -3090,8 +3090,15 @@ struct FWowGameplayProbe
         else if(Op==TEXT("request_delete_cursor")) { Done=C.RequestCursorItemDeletion(); if(!Done) { Failure=TEXT("No valid item is held by the cursor"); Finish(C,false); return; } }
         else if(Op==TEXT("click_link") || Op==TEXT("hover_link"))
         {
-            auto* Frames=C.UIManager->GetFrameManager(); const int64 Handle=Frames->FindFrame(Step->GetStringField(TEXT("name"))); FVector2D Point;
-            if(Frames->MessageHyperlinkPoint(Handle,Step->GetStringField(TEXT("data")),Point))
+            auto* Frames = C.UIManager->GetFrameManager();
+            const int64 Handle = Frames->FindFrame(Step->GetStringField(TEXT("name")));
+            FString Data, Global;
+            if (Step->TryGetStringField(TEXT("dataFromGlobal"), Global))
+                Data = C.UIManager->GetLuaVM()->GetGlobalString(Global);
+            else
+                Data = Step->GetStringField(TEXT("data"));
+            FVector2D Point;
+            if (!Data.IsEmpty() && Frames->MessageHyperlinkPoint(Handle, Data, Point))
             {
                 Frames->UpdateMouseHover(Point.X,Point.Y); C.GameplayProbePointer=Point;
                 if(Op==TEXT("click_link")) {FString Button=TEXT("LeftButton"); Step->TryGetStringField(TEXT("button"),Button); Frames->DispatchMouseDown(Handle,Button); Frames->DispatchMouseUp(Handle,Button);}

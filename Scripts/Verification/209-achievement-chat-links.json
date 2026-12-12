@@ -1,0 +1,34 @@
+{
+  "description": "Click two real achievement announcements in stock chat, verify their exact ItemRef tooltips, and ensure an unknown target clears the open tooltip.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"goingDownAnnouncement","direction":"rx","opcode":"0096","phase":"going-down"},
+    {"name":"goingDownEarned","direction":"rx","opcode":"0468","minBytes":14,"maxBytes":21,"phase":"going-down"},
+    {"name":"questsAchievementAnnouncement","direction":"rx","opcode":"0096","phase":"quests-completed"},
+    {"name":"questsAchievementEarned","direction":"rx","opcode":"0468","minBytes":14,"maxBytes":21,"phase":"quests-completed"}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and ChatFrame1:GetHyperlinksEnabled())\nassert(GetAchievementInfo(964)==964 and not select(4,GetAchievementInfo(964)))\nassert(GetAchievementInfo(503)==503 and not select(4,GetAchievementInfo(503)))\nQAChatAchievementLinks = {}\nlocal listener = CreateFrame('Frame')\nlistener:RegisterEvent('CHAT_MSG_ACHIEVEMENT')\nlistener:SetScript('OnEvent',function(_,_,message,sender)\n  local link,id,guid = message:match('|H(achievement:(%d+):(%x+):[^|]+)|h')\n  if link and sender==UnitName('player') then\n    assert(('0x'..guid):lower()==UnitGUID('player'):lower())\n    QAChatAchievementLinks[tonumber(id)] = link\n  end\nend)\nQAChatClicks = {}\nlocal stockClick = assert(ChatFrame1:GetScript('OnHyperlinkClick'))\nQAStockChatClick = stockClick\nChatFrame1:SetScript('OnHyperlinkClick',function(self,link,text,button)\n  QAChatClicks[#QAChatClicks+1] = {link,text,button}\n  return stockClick(self,link,text,button)\nend)\nfunction QAChatHasAchievement(id)\n  local link=QAChatAchievementLinks[id]\n  if not link or not select(4,GetAchievementInfo(id)) then return false end\n  for i=1,ChatFrame1:GetNumMessages() do\n    local message=ChatFrame1:GetMessageInfo(i)\n    if message:find('|H'..link..'|h',1,true) then QAChatLinkToClick=link; return true end\n  end\n  return false\nend\nfunction QACheckChatAchievement(i,id,title,description)\n  local click=assert(QAChatClicks[i])\n  assert(#QAChatClicks==i and click[1]==QAChatAchievementLinks[id] and click[3]=='LeftButton')\n  assert(click[2]:find('['..title..']',1,true))\n  assert(ItemRefTooltip:IsVisible() and ItemRefTooltip:NumLines()==2)\n  assert(ItemRefTooltipTextLeft1:GetText()==title and ItemRefTooltipTextLeft2:GetText()==description)\n  assert(not ItemRefTooltip:GetItem() and not ItemRefTooltip:GetSpell())\n  print('QA_ACHIEVEMENT_LINK',id,title,description)\nend\nSendChatMessage('.gm off','SAY')"},
+    {"op":"wait","seconds":1},
+    {"op":"lua","code":"assert(not ItemRefTooltip:IsVisible()); TargetUnit('player'); print('QA_MOVE going-down'); SendChatMessage('.achievement add 964','SAY')"},
+    {"op":"lua_wait","condition":"QAChatHasAchievement(964)","timeout":35},
+    {"op":"click_link","name":"ChatFrame1","dataFromGlobal":"QAChatLinkToClick","timeout":10},
+    {"op":"lua","code":"QACheckChatAchievement(1,964,'Going Down?','Fall 65 yards without dying.')"},
+    {"op":"capture","name":"01-chat-going-down-tooltip"},
+    {"op":"lua","code":"print('QA_MOVE quests-completed'); SendChatMessage('.achievement add 503','SAY')"},
+    {"op":"lua_wait","condition":"QAChatHasAchievement(503)","timeout":35},
+    {"op":"click_link","name":"ChatFrame1","dataFromGlobal":"QAChatLinkToClick","timeout":10},
+    {"op":"lua","code":"QACheckChatAchievement(2,503,'50 Quests Completed','Complete 50 quests.')"},
+    {"op":"capture","name":"02-chat-quests-completed-tooltip"},
+    {"op":"lua","code":"assert(not GetAchievementInfo(999999)); print('QA_MOVE unknown-achievement'); ChatFrame1:AddMessage('|cffffff00|Hachievement:999999:0000000000000000:0:0:0:0:0:0:0:0|h[Unknown test achievement]|h|r')"},
+    {"op":"click_link","name":"ChatFrame1","data":"achievement:999999:0000000000000000:0:0:0:0:0:0:0:0","timeout":10},
+    {"op":"lua","code":"assert(#QAChatClicks==3 and QAChatClicks[3][1]:match('^achievement:999999:') and QAChatClicks[3][3]=='LeftButton'); assert(not ItemRefTooltip:IsVisible() and ItemRefTooltip:NumLines()==0); ChatFrame1:SetScript('OnHyperlinkClick',QAStockChatClick)"},
+    {"op":"capture","name":"03-unknown-achievement-cleared"}
+  ]
+}
