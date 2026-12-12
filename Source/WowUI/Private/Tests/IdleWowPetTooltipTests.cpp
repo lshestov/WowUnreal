@@ -13,6 +13,7 @@
 #include "WowFrameManager.h"
 #include "WowLuaVM.h"
 #include "../LuaApi/LuaApiRegistry.h"
+#include "../WowPetActionUi.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowPetTooltipsTest, "WowUnreal.Hud.PetTooltips",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -114,6 +115,95 @@ bool FWowPetTooltipsTest::RunTest(const FString&)
         SetCVar('UberTooltips','0'); PetActionButton_OnEnter(FireboltButton)
         assert(GameTooltip:IsOwned(FireboltButton) and GameTooltipTextLeft1:GetText():find('Firebolt',1,true)==1 and not GameTooltip:GetSpell())
     )lua"), TEXT("=PetTooltipCompact")));
+
+    if (!TestTrue(TEXT("Mount pet buttons with the original update and hover handlers"),
+        WowPetActionUi::InstallTooltipRefresh(Lua) && Lua.ExecuteString(TEXT(R"lua(
+        GameTooltip:Hide()
+        PetActionBarFrame = CreateFrame('Frame', 'PetActionBarFrame', UIParent)
+        PetActionBarFrame:SetSize(410, 50)
+        PetActionBarFrame:SetPoint('TOPLEFT', UIParent, 'TOPLEFT', 80, -100)
+        PetActionBarFrame.showgrid = 1
+        PetActionBarFrame:RegisterEvent('PET_BAR_UPDATE')
+        PetActionBarFrame:SetScript('OnEvent', PetActionBar_OnEvent)
+        function CooldownFrame_SetTimer() end
+        function AutoCastShine_AutoCastStart() end
+        function AutoCastShine_AutoCastStop() end
+
+        for slot=1,NUM_PET_ACTION_SLOTS do
+            local name = 'PetActionButton'..slot
+            local button = CreateFrame('CheckButton', name, PetActionBarFrame)
+            button:SetID(slot)
+            button:SetSize(30, 30)
+            button:SetPoint('TOPLEFT', PetActionBarFrame, 'TOPLEFT', slot*40-30, -10)
+            button:EnableMouse(true)
+            button:SetCheckedTexture('Interface\\Buttons\\CheckButtonHilight')
+            button:CreateTexture(name..'Icon')
+            button:CreateTexture(name..'AutoCastable')
+            button:CreateTexture(name..'Flash')
+            button:SetScript('OnEnter', PetActionButton_OnEnter)
+            button:SetScript('OnLeave', PetActionButton_OnLeave)
+        end
+        PetActionBar_Update()
+    )lua"), TEXT("=PetTooltipRefreshFixture")))) return false;
+
+    Frames.RefreshLayout();
+    const int64 HoveredButton = Frames.FindFrame(TEXT("PetActionButton3"));
+    const auto Rect = Frames.GetLayoutRect(HoveredButton);
+    const float Scale = Frames.GetScreenScale();
+    const FVector2D Pointer = FVector2D(Rect.X + Rect.Z / 2, Rect.Y + Rect.W / 2) * Scale;
+    if (!TestEqual(TEXT("The cursor hits the visible third pet button"), Frames.HitTestFrames(Pointer.X, Pointer.Y), HoveredButton)) return false;
+    Frames.UpdateMouseHover(Pointer.X, Pointer.Y);
+    if (!TestTrue(TEXT("Physical hover shows the reaction at slot 3"), Lua.ExecuteString(TEXT(R"lua(
+        assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(PetActionButton3))
+        assert(GameTooltipTextLeft1:GetText():find(PET_MODE_DEFENSIVE,1,true)==1)
+    )lua"), TEXT("=PetTooltipRefreshHover")))) return false;
+
+    auto& Slots = Packets.PetActionBar.ActionSlots;
+    Swap(Slots[0], Slots[2]);
+    Events.FireEvent(TEXT("PET_BAR_UPDATE"));
+    TestTrue(TEXT("The stationary tooltip reads the replacement command and retains its slot binding"), Lua.ExecuteString(TEXT(R"lua(
+        local title = GameTooltipTextLeft1:GetText()
+        local binding = GetBindingKey('BONUSACTIONBUTTON3')
+        assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(PetActionButton3))
+        assert(title:find(PET_ACTION_ATTACK,1,true)==1 and not GameTooltip:GetSpell())
+        assert(binding and title:find('('..GetBindingText(binding, 'KEY_')..')',1,true))
+        SetCVar('UberTooltips','1')
+    )lua"), TEXT("=PetTooltipRefreshCommand")));
+
+    Swap(Slots[1], Slots[2]);
+    Events.FireEvent(TEXT("PET_BAR_UPDATE"));
+    TestTrue(TEXT("A spell replacing the hovered command shows rank, description and cooldown"), Lua.ExecuteString(TEXT(R"lua(
+        assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(PetActionButton3))
+        assert(select(3,GameTooltip:GetSpell())==3110 and GameTooltipTextRight1:GetText()=='Rank 1')
+        assert(HasPetTooltipLine('Fire damage') and HasPetTooltipLine('Cooldown remaining:'))
+    )lua"), TEXT("=PetTooltipRefreshSpell")));
+
+    Swap(Slots[2], Slots[3]);
+    TestTrue(TEXT("An empty slot closes its old tooltip even when the grid keeps it visible"), Lua.ExecuteString(TEXT(R"lua(
+        PetActionBar_Update()
+        assert(PetActionButton3:IsVisible() and not GameTooltip:IsVisible() and not GameTooltip:IsOwned(PetActionButton3))
+    )lua"), TEXT("=PetTooltipRefreshEmpty")));
+
+    Swap(Slots[2], Slots[3]);
+    Events.FireEvent(TEXT("PET_BAR_UPDATE"));
+    TestTrue(TEXT("Refilling the grid slot leaves a hidden tooltip closed"), Lua.ExecuteString(TEXT(
+        "assert(not GameTooltip:IsVisible())"), TEXT("=PetTooltipRefreshNoOwner")));
+    Frames.UpdateMouseHover(0, 0);
+    Frames.UpdateMouseHover(Pointer.X, Pointer.Y);
+    TestTrue(TEXT("Re-entering the refilled slot shows a fresh spell tooltip"), Lua.ExecuteString(TEXT(
+        "assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(PetActionButton3) and select(3,GameTooltip:GetSpell())==3110)"),
+        TEXT("=PetTooltipRefreshReenter")));
+    Frames.UpdateMouseHover(0, 0);
+    TestTrue(TEXT("An update after leaving cannot revive the tooltip or change a different owner's text"), Lua.ExecuteString(TEXT(R"lua(
+        PetActionBar_Update()
+        assert(not GameTooltip:IsVisible())
+        GameTooltip:SetOwner(FireboltButton, 'ANCHOR_RIGHT')
+        GameTooltip:SetText('Other tooltip')
+        GameTooltip:Show()
+        PetActionBar_Update()
+        assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(FireboltButton) and GameTooltipTextLeft1:GetText()=='Other tooltip')
+    )lua"), TEXT("=PetTooltipRefreshOtherOwner")));
+
     if (!TestTrue(TEXT("Register a possession event listener before applying the aura"), Lua.ExecuteString(TEXT(R"lua(
         PossessionEvents=0
         local monitor=CreateFrame('Frame',nil,UIParent); monitor:RegisterEvent('UPDATE_BONUS_ACTIONBAR')

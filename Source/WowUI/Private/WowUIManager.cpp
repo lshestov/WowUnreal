@@ -29,6 +29,7 @@
 #include "WowCombatLogUi.h"
 #include "WowCombatTextUi.h"
 #include "WowMirrorTimerUi.h"
+#include "WowPetActionUi.h"
 #include "Misc/Paths.h"
 
 #if __has_include("lua.h")
@@ -355,6 +356,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 		EventSystem->EndOnLoadBatch();
 	}
 	WowMirrorTimerUi::FixFrameHandlers(*LuaVM);
+	WowPetActionUi::InstallTooltipRefresh(*LuaVM);
 
     // The stock name is centred over a slightly wider painted strip. Use its
     // available width so Slate's glyph advances don't cut off the two ends.

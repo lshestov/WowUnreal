@@ -27,6 +27,7 @@
     {"op":"capture","name":"01-imp-attack-follow-before-drag"},
     {"op":"drag_frame","name":"PetActionButton1","destination":"PetActionButton2"},
     {"op":"capture","name":"02-imp-bar-after-drag"},
+    {"op":"lua","code":"local title=GameTooltipTextLeft1:GetText() or ''; assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(PetActionButton2) and title:find(PET_ACTION_ATTACK,1,true)==1 and title:find('CTRL-2',1,true), 'The drop target still shows the previous pet action')"},
     {"op":"lua_wait","condition":"GetPetActionInfo(1)=='PET_ACTION_FOLLOW' and GetPetActionInfo(2)=='PET_ACTION_ATTACK' and not GetCursorInfo()","timeout":10},
     {"op":"lua","code":"print('QA_MOVE pet-same-slot')"},
     {"op":"drag_frame","name":"PetActionButton1","destination":"PetActionButton1"},
