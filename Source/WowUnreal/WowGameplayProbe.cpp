@@ -1950,7 +1950,26 @@ struct FWowGameplayProbe
                         return false;
                     };
                     if (Body)
-                        TryPickBounds(FVector::ZeroVector, Body->GetUnscaledBoxExtent(), Body->GetComponentTransform());
+                    {
+                        const bool Picked = TryPickBounds(FVector::ZeroVector, Body->GetUnscaledBoxExtent(), Body->GetComponentTransform());
+                        if (!Picked && WorldObject && !bInvoked && Now - StepStarted > 1.)
+                        {
+                            bInvoked = true;
+                            FVector2D Pixel(-1., -1.);
+                            FVector Origin, Ray;
+                            FHitResult Hit;
+                            if (C.ProjectWorldLocationToScreen(Position, Pixel) &&
+                                C.DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Origin, Ray))
+                                C.GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Ray * 1000000., ECC_Visibility,
+                                    FCollisionQueryParams(SCENE_QUERY_STAT(ProbeInteractionOcclusion), false, C.GetPawn()));
+                            const auto* Blocker = C.SpawnedEntityActors.FindKey(Hit.GetActor());
+                            UE_LOG(LogTemp, Log, TEXT("GameplayProbe: obscured entry=%u flags=%x collision=%d center=%s pixel=%s ui=%lld hit=%s/%s guid=%llu"),
+                                Entry, Entity->GetField(GameObjectField::FLAGS), int32(Body->GetCollisionEnabled()),
+                                *FWowCoordinate::UEToWow(Position).ToString(), *Pixel.ToString(),
+                                int64(C.UIManager->GetFrameManager()->HitTestFrames(Pixel.X, Pixel.Y)),
+                                *GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), Blocker ? *Blocker : uint64(0));
+                        }
+                    }
                     else
                     {
                         // A tall building may cover the viewport with all seven
@@ -2214,7 +2233,11 @@ struct FWowGameplayProbe
                 const bool bHasSample = SavedTransportPose.IsSet() && SavedTransportPose->Guid == Movement.TransportGuid;
                 const double Travel = bHasSample ? FVector::Dist(Movement.Position, SavedTransportPose->Position) : 0;
                 const double Walked = bHasSample ? FVector::Dist(Movement.TransportOffset, SavedTransportPose->Offset) : 0;
+                double Earliest = 0, Latest = MAX_uint32;
+                Step->TryGetNumberField(TEXT("earliestPhase"), Earliest);
+                Step->TryGetNumberField(TEXT("latestPhase"), Latest);
                 Done = Travel >= MinimumTravel && Walked >= MinimumWalk &&
+                    Object->Movement.TransportTime >= Earliest && Object->Movement.TransportTime <= Latest &&
                     (MaximumDrift < 0 || (bHasSample && Walked <= MaximumDrift));
                 if (Done)
                 {
@@ -2228,6 +2251,35 @@ struct FWowGameplayProbe
                     State->SetNumberField(TEXT("travel"), Travel);
                     State->SetNumberField(TEXT("walked"), Walked);
                     State->SetNumberField(TEXT("time"), Movement.TransportTime);
+                    State->SetNumberField(TEXT("posePhase"), Object->Movement.TransportTime);
+                    State->SetNumberField(TEXT("heading"), Object->Movement.Orientation);
+                    double ButtonEntry = 0;
+                    if (Step->TryGetNumberField(TEXT("buttonEntry"), ButtonEntry))
+                    {
+                        for (const auto& Pair : Handler.EntityManager.GetAll())
+                        {
+                            const auto* Child = Pair.Value.Get();
+                            if (!Child || Child->Entry != uint32(ButtonEntry) || !Child->IsGameObject() ||
+                                Child->Movement.TransportGuid != Object->Guid)
+                                continue;
+                            const AActor* Button = C.SpawnedEntityActors.FindRef(Child->Guid).Get();
+                            if (!IsValid(Button)) continue;
+                            const FVector Offset = (FWowCoordinate::UEToWow(Button->GetActorLocation()) - Object->Movement.Position)
+                                .RotateAngleAxis(-FMath::RadiansToDegrees(Object->Movement.Orientation), FVector::UpVector);
+                            State->SetStringField(TEXT("buttonGuid"), FString::Printf(TEXT("%016llX"), Child->Guid));
+                            State->SetNumberField(TEXT("buttonEntry"), Child->Entry);
+                            State->SetNumberField(TEXT("buttonFlags"), Child->GetField(GameObjectField::FLAGS));
+                            State->SetNumberField(TEXT("buttonX"), Offset.X);
+                            State->SetNumberField(TEXT("buttonY"), Offset.Y);
+                            State->SetNumberField(TEXT("buttonZ"), Offset.Z);
+                            break;
+                        }
+                        if (!State->HasField(TEXT("buttonGuid"))) return;
+                    }
+                    State->SetNumberField(TEXT("playerX"), Movement.Position.X);
+                    State->SetNumberField(TEXT("playerY"), Movement.Position.Y);
+                    State->SetNumberField(TEXT("localX"), Movement.TransportOffset.X);
+                    State->SetNumberField(TEXT("localY"), Movement.TransportOffset.Y);
                     State->SetNumberField(TEXT("playerZ"), Movement.Position.Z);
                     State->SetNumberField(TEXT("localZ"), Movement.TransportOffset.Z);
                     Inspections->SetObjectField(Step->GetStringField(TEXT("label")), State);

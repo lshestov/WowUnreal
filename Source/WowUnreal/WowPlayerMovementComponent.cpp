@@ -203,7 +203,9 @@ void UWowPlayerMovementComponent::PerformMovement(float DeltaTime)
             FHitResult Floor;
             const bool bSupported = GetWorld()->LineTraceSingleByChannel(Floor, Feet + Step, Feet - Step, ECC_Pawn,
                 FCollisionQueryParams(SCENE_QUERY_STAT(WowArrivalFloor), false, CharacterOwner)) && IsWalkable(Floor);
-            if (!bSupported && WorldManager->IsGroundSupportStreamingAt(Feet, MaxStepHeight)) return;
+            const auto* Gameplay = Cast<AWowGameplayController>(CharacterOwner->GetController());
+            if (!bSupported && (WorldManager->IsGroundSupportStreamingAt(Feet, MaxStepHeight) ||
+                (Gameplay && Gameplay->IsTransportFloorPending(Feet, MaxStepHeight)))) return;
             UE_LOG(LogWowWmoStep, Log, TEXT("Ground transfer support=%s"), *GetNameSafe(Floor.GetComponent()));
         }
         ArrivalDeadline = 0;
@@ -226,7 +228,9 @@ void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObj
     {
         CacheOutdoorLiquidManager();
         const FVector Feet = Capsule->GetComponentLocation() - FVector::UpVector * Capsule->GetScaledCapsuleHalfHeight();
-        if (WorldManager.IsValid() && WorldManager->IsGroundSupportStreamingAt(Feet, MaxStepHeight))
+        const auto* Gameplay = Cast<AWowGameplayController>(CharacterOwner->GetController());
+        if (WorldManager.IsValid() && (WorldManager->IsGroundSupportStreamingAt(Feet, MaxStepHeight) ||
+            (Gameplay && Gameplay->IsTransportFloorPending(Feet, MaxStepHeight))))
         {
             ArrivalCenter = Capsule->GetComponentLocation();
             ArrivalDeadline = FPlatformTime::Seconds() + 5.;

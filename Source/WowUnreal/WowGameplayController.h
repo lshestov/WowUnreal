@@ -219,6 +219,7 @@ private:
     void SendMovementUpdate(bool bSendRegularMovement, bool bCheckAreaTriggers);
     void RegisterTransportSurface(uint64 Guid, AActor& Actor);
     uint64 GetTransportSurfaceGuid(AActor* Actor) const;
+    bool IsTransportFloorPending(const FVector& Feet, float MaxRise) const;
     uint64 ResolveLocalTransportSpawn(FVector& Feet, float& Orientation) const;
     friend class AWowLoginController;
     friend class UWowPlayerMovementComponent;
@@ -347,6 +348,7 @@ private:
     // Entity model spawning
     void OnEntityCreated(const FWowEntity& Entity);
     void SyncGameObjectVisual(const FWowGameObjectEntity& Entity);
+    void UpdateTransportGameObject(FWowGameObjectEntity& Entity, const FWowGameObjectEntity& Surface);
     void TickTransportVisuals();
     void SyncTransportRoute(const FWowGameObjectEntity& Entity);
     AActor* SpawnTransportVisual(const FString& Path, const FTransform& Transform);

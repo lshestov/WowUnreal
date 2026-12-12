@@ -987,6 +987,7 @@ bool AWowLoginController::TrySnapPawnToGround(APawn* Pawn, bool bLogFailure)
     FVector Feet = PawnPos - FVector(0, 0, HalfHeight);
     float Orientation = 0.0f;
     const uint64 Transport = Gameplay ? Gameplay->ResolveLocalTransportSpawn(Feet, Orientation) : 0;
+    if (Gameplay && Gameplay->IsTransportFloorPending(Feet, 200.f)) return false;
 
     FHitResult Hit;
     UWorld* World = GetWorld();
@@ -1066,7 +1067,7 @@ void AWowLoginController::TryFinalizeGroundSnap()
         return;
     }
 
-    if (WorldManager && WorldManager->GetLoadedTileCount() <= 0)
+    if (WorldManager && WorldManager->GetLoadedTileCount() <= 0 && !WorldManager->IsInitialLoadComplete())
     {
         return;
     }

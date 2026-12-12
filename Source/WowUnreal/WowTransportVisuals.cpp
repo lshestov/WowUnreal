@@ -12,6 +12,22 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowTransportVisuals,Log,All);
 
+bool AWowGameplayController::IsTransportFloorPending(const FVector& Feet, float MaxRise) const
+{
+    // At an unbased arrival the nearest deck can still be cooking, even
+    // though the static floor many yards below it already passes a trace.
+    for (const auto& Entry : TransportSurfaceGuids)
+    {
+        const AActor* Surface = Entry.Key.Get();
+        if (!Surface || !Surface->GetActorEnableCollision() || Surface->IsHidden()) continue;
+        const FBox Bounds = Surface->GetComponentsBoundingBox(true);
+        if (Bounds.IsValid && Bounds.ExpandBy(FVector(1., 1., MaxRise)).IsInsideOrOn(Feet) &&
+            !FWowWorldCollision::IsReady(Surface))
+            return true;
+    }
+    return false;
+}
+
 void AWowGameplayController::SyncTransportRoute(const FWowGameObjectEntity& Entity)
 {
     if (!ConnectionManager || !Entity.GameObjectTransportProgress.IsSet()) return;

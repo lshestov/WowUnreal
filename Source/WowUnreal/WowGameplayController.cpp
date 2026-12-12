@@ -1185,6 +1185,9 @@ void AWowGameplayController::ApplyDeferredSpawn_Internal(const FVector& SpawnPos
 		{
 			PlayerCharacter->SetBase(nullptr);
 			PlayerCharacter->ApplyLoginSpawn(CurrentSpawn, Orientation);
+			// Distance-based transport loading was using the old pawn location.
+			// Place a nearby deck before the first movement tick after a transfer.
+			TickTransportVisuals();
 			CastChecked<UWowPlayerMovementComponent>(PlayerCharacter->GetCharacterMovement())
 				->CheckTeleportEnclosure(SpawnedEntityActors, false);
 		}
@@ -1582,9 +1585,6 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 	RefreshUnitOverheads();
 
-	// Update entity spline movement
-	UpdateEntitySplineMovement(DeltaTime);
-
 	// Sample movement transitions each tick and throttle position heartbeats.
 	MovementSyncTimer += DeltaTime;
 	AreaTriggerTimer += DeltaTime;
@@ -1598,6 +1598,8 @@ void AWowGameplayController::Tick(float DeltaTime)
 	// Send the pawn pose against the same base transform used by its last movement tick.
 	// Advance the surface before CharacterMovement carries the pawn for this frame.
 	TickTransportVisuals();
+	// Passengers, including usable game objects, follow this frame's deck pose.
+	UpdateEntitySplineMovement(DeltaTime);
 
 	// Keep-alive
 	KeepAliveTimer += DeltaTime;
@@ -2921,6 +2923,14 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
 		// Skip dead entities — corpses don't move
 		if (DeadEntityGuids.Contains(Entity.Guid)) continue;
 
+        if (Entity.IsGameObject() && Entity.Movement.TransportGuid)
+        {
+            const auto* Surface = EntityManager.FindGameObject(Entity.Movement.TransportGuid);
+            if (Surface && Surface->IsTransportSurface())
+                UpdateTransportGameObject(static_cast<FWowGameObjectEntity&>(Entity), *Surface);
+            continue;
+        }
+
 		const bool WasOnSpline=Entity.Movement.bHasActiveSpline && !Entity.Movement.SplineWaypoints.IsEmpty();
         if (!WasOnSpline && !Entity.IsUnit()) continue;
         const auto* Ridden = ConnectionManager->PacketHandler.GetRiddenVehicle(&Entity);
@@ -3257,6 +3267,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 			PlayerPawn->SetBase(nullptr); PlayerPawn->GetCharacterMovement()->StopMovementImmediately();
 		}
 		LocalPawn->SetActorLocation(Center, false, nullptr, ETeleportType::TeleportPhysics);
+        TickTransportVisuals();
         if (auto* Movement = Cast<UWowPlayerMovementComponent>(LocalPawn->GetMovementComponent()))
             Movement->CheckTeleportEnclosure(SpawnedEntityActors, bGroundArrival);
 		const float Yaw=-FMath::RadiansToDegrees(Orientation);

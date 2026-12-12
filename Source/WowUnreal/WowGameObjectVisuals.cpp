@@ -96,6 +96,16 @@ FQuat GameObjectRotation(const FWowGameObjectEntity& Entity)
     return FQuat(FVector::UpVector, -Entity.Movement.Orientation) * ModelAxes;
 }
 
+FTransform PassengerPose(const FWowGameObjectEntity& Entity, const FWowGameObjectEntity& Surface)
+{
+    // UPDATEFLAG_POSITION carries the passenger offset but not its angle.
+    // The packed rotation is relative to the deck, including on values updates.
+    const double Heading = Surface.Movement.Orientation;
+    const FVector Position = Surface.Movement.Position + Entity.Movement.TransportOffset.RotateAngleAxis(
+        FMath::RadiansToDegrees(Heading), FVector::UpVector);
+    return FTransform(FQuat(FVector::UpVector, -Heading) * GameObjectRotation(Entity), Position);
+}
+
 void AddGameObjectCollision(UMeshComponent& Mesh, const FM2Data& Model)
 {
     if (Model.CollisionIndices.IsEmpty()) return;
@@ -184,15 +194,30 @@ void CompleteDoorTransition(AWowGameplayController& Controller, AActor& Actor, U
     if (!bOpen && Actor.Tags.Remove(ClosingDoorTag)) SyncGameObjectBody(Actor, true, &Controller, true);
 }
 
+FBox GameObjectSelectionBounds(const FM2Data& Model, const FBox& RenderBounds)
+{
+    // The animation envelope can include particle travel and empty space above
+    // a mechanism. With no authored collision surface, use the bind geometry
+    // for the selection proxy and leave the larger bounds for rendering.
+    if (!Model.CollisionIndices.IsEmpty()) return RenderBounds;
+    FBox Geometry(ForceInit);
+    for (const FM2Vertex& Vertex : Model.Vertices)
+        if (!Vertex.Position.ContainsNaN()) Geometry += FWowCoordinate::ModelToUE(Vertex.Position);
+    return Geometry.IsValid ? Geometry : RenderBounds;
+}
+
 FBox GameObjectInteractionBounds(const AActor& Actor)
 {
-    // Keep the click range tied to the visual and selection components. Some
-    // small selectable fixtures share collision geometry with a larger prop.
+    // Measure against the same box used for picking. World models without
+    // a selection box still use their visible components.
     FBox Bounds(ForceInit);
     const TInlineComponentArray<UPrimitiveComponent*> Components(&Actor);
     for (const auto* Component : Components)
-        if (Component->IsRegistered() && !Component->ComponentHasTag(CollisionTag))
-            Bounds += Component->Bounds.GetBox();
+    {
+        if (!Component->IsRegistered() || Component->ComponentHasTag(CollisionTag)) continue;
+        if (Component->GetFName() == SelectionName) return Component->Bounds.GetBox();
+        Bounds += Component->Bounds.GetBox();
+    }
     return Bounds;
 }
 
@@ -740,6 +765,15 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     ConnectionManager->ReportGameObjectUse(Entity.Guid);
 }
 
+void AWowGameplayController::UpdateTransportGameObject(FWowGameObjectEntity& Entity, const FWowGameObjectEntity& Surface)
+{
+    const FTransform Pose = PassengerPose(Entity, Surface);
+    Entity.Movement.Position = Pose.GetLocation();
+    auto* Actor = SpawnedEntityActors.FindRef(Entity.Guid).Get();
+    if (!IsValid(Actor)) return;
+    Actor->SetActorLocationAndRotation(FWowCoordinate::WowToUE(Entity.Movement.Position), Pose.GetRotation());
+}
+
 void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& Entity)
 {
     constexpr uint8 SpellFocusType=8;
@@ -811,10 +845,14 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         FWowWmoRenderer::SetGameObjectCollision(Actor, bPick, bDestructible || bSolid);
     };
     const FName DisplayTag=HasVisual ? FName(*FString::Printf(TEXT("WowGameObjectDisplay_%u_%u"),uint32(Type),DisplayId)) : NAME_None;
-    const FVector Position=FWowCoordinate::WowToUE(Entity.Movement.Position);
+    const auto* Surface = ConnectionManager && Entity.Movement.TransportGuid
+        ? ConnectionManager->PacketHandler.EntityManager.FindGameObject(Entity.Movement.TransportGuid) : nullptr;
+    const FTransform Pose = Surface && Surface->IsTransportSurface() ? PassengerPose(Entity, *Surface)
+        : FTransform(GameObjectRotation(Entity), Entity.Movement.Position);
+    const FVector Position=FWowCoordinate::WowToUE(Pose.GetLocation());
     const float Scale=FMath::IsFinite(Entity.Scale) && Entity.Scale>0 ? Entity.Scale : 1.f;
     const bool HasTransform=!Position.ContainsNaN() && FMath::IsFinite(Entity.Movement.Orientation);
-    const FTransform Transform(HasTransform ? GameObjectRotation(Entity) : FQuat::Identity,
+    const FTransform Transform(HasTransform ? Pose.GetRotation() : FQuat::Identity,
         HasTransform ? Position : FVector::ZeroVector,FVector(Scale));
     const bool bExistingWmo = IsValid(ExistingActor) && ExistingActor->ActorHasTag(TEXT("WowGameObjectWmo"));
     const auto FindWmoManager = [&]() -> AWowWorldManager*
@@ -976,7 +1014,8 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     }
     if (bHasSelection)
     {
-        const FBox Bounds=SkeletalMesh ? SkeletalMesh->GetBounds().GetBox() : StaticMesh->GetBoundingBox();
+        const FBox Bounds = SkeletalMesh ? GameObjectSelectionBounds(*Model, SkeletalMesh->GetBounds().GetBox())
+            : StaticMesh->GetBoundingBox();
         auto* Selection=NewObject<UBoxComponent>(Actor,SelectionName);
         Actor->AddInstanceComponent(Selection);
         Selection->SetupAttachment(Mesh);
@@ -1175,8 +1214,23 @@ bool FIdleWowGameObjectCollisionChannels::RunTest(const FString&)
     Selection->RegisterComponent();
 
     FM2Data Model;
+    // A rotating platform's mechanism stops below its deck. Its animation
+    // envelope extends through the controls and must not intercept clicks.
+    const FBox Envelope(FVector(-1200, -1800, -1018), FVector(1200, 1800, 6296));
+    TestTrue(TEXT("A model without geometry keeps the render bounds"),
+        GameObjectSelectionBounds(Model, Envelope).Equals(Envelope));
+    Model.Vertices.SetNum(2);
+    Model.Vertices[0].Position = FVector(-12, -9, -10.175);
+    Model.Vertices[1].Position = FVector(12, 9, 50.987);
+    const FBox Mechanism = GameObjectSelectionBounds(Model, Envelope);
+    TestTrue(TEXT("A control 52 yards up is outside the visible mechanism"),
+        Envelope.IsInside(FVector(0, 0, 5200)) && !Mechanism.IsInside(FVector(0, 0, 5200)));
+    TestTrue(TEXT("Selectable vertices follow the mesh axes"),
+        Mechanism.Max.Equals(FVector(900, 1200, 5098.7), .01));
     Model.CollisionVertices = {{-1,0,0}, {1,0,0}, {1,0,2}, {-1,0,2}};
     Model.CollisionIndices = {0,1,2,0,2,3};
+    TestTrue(TEXT("An authored solid retains its normal selection bounds"),
+        GameObjectSelectionBounds(Model, Envelope).Equals(Envelope));
     AddGameObjectCollision(*Mesh, Model);
     SyncGameObjectCollision(*Actor, true, true);
 
