@@ -421,6 +421,42 @@ def one(sources, name):
     return next(source for source in sources if source.path.endswith("/" + name))
 
 
+def review_service_send(inventory, sources, source, filename, expression, offset):
+    """Follow a reviewed selector or parameter only inside its actual sender."""
+    def inside(method):
+        anchor = rf"\bFWowPacketHandler::{method}\s*\([^)]*\)\s*(?=\{{)"
+        if not re.search(anchor, source.code):
+            return False
+        start, end = body(source, anchor)
+        return start < offset < end
+
+    if filename == "WowAuctionPackets.cpp" and expression == "ListOpcode(List)" and inside("QueryAuctions"):
+        selector = r"\buint(?:16|32)\s+ListOpcode\s*\(\s*EWowAuctionList\s+List\s*\)\s*(?=\{)"
+        if not re.search(selector, source.code):
+            return False
+        start, end = body(source, selector)
+        returns = list(re.compile(r"\breturn\s+([^;]+);").finditer(source.code, start, end))
+        if not returns or not all(values_in_expression(m[1]) for m in returns):
+            return False  # Leave a new or unknown selector in the unresolved report.
+        for result in returns:
+            inventory.out(source, result.start(1), result[1], "opcode_selector", "ListOpcode")
+        return True
+
+    if filename == "WowHunterServicePackets.cpp" and expression == "Opcode" and inside("RequestStableAction"):
+        forwarded = False
+        for caller in sources:
+            if not caller.path.endswith("/LuaPetStableApi.cpp"):
+                continue
+            for call in re.finditer(r"->\s*RequestStableAction\s*\(", caller.code):
+                args = arguments(caller.code, call.end())
+                if args:
+                    value, position = args[0]
+                    inventory.out(caller, position, value, "forwarded_send", "RequestStableAction")
+                    forwarded = True
+        return forwarded
+    return False
+
+
 def scan_send_calls(inventory, sources):
     transitions = next((source for source in sources if source.path.endswith("/WowLocalMovementTransitions.h")), None)
     for source in sources:
@@ -447,6 +483,9 @@ def scan_send_calls(inventory, sources):
             kind = "qa_send" if filename in QA_FILES else "send"
             if filename == "WowGameplayProbe.cpp" and match[1] == "SendPacket" and expression.startswith("OfflineSpline"):
                 continue  # The probe lambda calls FWowPacketHandler directly, with no world socket.
+            if match[1] == "OnSendPacket.Execute" and review_service_send(
+                    inventory, sources, source, filename, expression, offset):
+                continue
             if review_forwarding(inventory, source, filename, match[1], expression, offset, transitions):
                 continue
             inventory.out(source, offset, expression, kind, match[1])
