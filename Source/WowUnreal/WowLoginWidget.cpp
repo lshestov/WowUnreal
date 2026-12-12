@@ -4,6 +4,7 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Brushes/SlateColorBrush.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Images/SImage.h"
 
@@ -328,13 +329,20 @@ void SWowLoginWidget::Construct(const FArguments& InArgs)
     UsernameBox = MakeInput(false);
     PasswordBox = MakeInput(true);
 
+    // The login scene only fills ScreenBody. Keep the footer opaque even
+    // while its controls are disabled and the last map is still resident.
+    static const FSlateColorBrush FooterBackground(FLinearColor(.012f,.018f,.023f));
     ChildSlot[SNew(SDPIScaler).DPIScale_Lambda([this]
     {
         const float Height = GetCachedGeometry().GetLocalSize().Y;
         return Height > 0 ? Height / 768.f : 1.f;
     })[SNew(SVerticalBox)
         + SVerticalBox::Slot().FillHeight(1)[SAssignNew(ScreenBody,SBox)]
-        + SVerticalBox::Slot().AutoHeight()[SAssignNew(ExpansionFooter,SBox)[BuildExpansionTabs()]]]];
+        + SVerticalBox::Slot().AutoHeight()
+        [
+            SNew(SBorder).BorderImage(&FooterBackground).Padding(0).HAlign(HAlign_Center)
+            [SAssignNew(ExpansionFooter,SBox)[BuildExpansionTabs()]]
+        ]]];
 }
 
 TSharedRef<SWidget> SWowLoginWidget::BuildExpansionTabs()
@@ -373,8 +381,7 @@ TSharedRef<SWidget> SWowLoginWidget::BuildExpansionTabs()
     AddTab(EWowExpansion::Classic,TEXT("Classic"));
     AddTab(EWowExpansion::BurningCrusade,TEXT("The Burning Crusade"));
     AddTab(EWowExpansion::WrathOfTheLichKing,TEXT("Wrath of the Lich King"));
-    return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
-        .BorderBackgroundColor(FLinearColor(.012f,.018f,.023f)).Padding(0).HAlign(HAlign_Center)[Tabs];
+    return Tabs;
 }
 
 void SWowLoginWidget::SetExpansion(EWowExpansion Expansion)
