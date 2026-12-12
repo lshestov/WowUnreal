@@ -19,6 +19,8 @@
 
 namespace
 {
+constexpr double TerrainTileWidth=1600./3;
+
 UImage* ImageFor(FWowFrameManager& Frames,int64 Handle,int32 Layer)
 {
     auto* Canvas=Cast<UCanvasPanel>(Frames.GetWidgetForHandle(Handle)); if(!Canvas) return nullptr;
@@ -41,15 +43,6 @@ void Arrow(UCanvas* Canvas,FVector2D Point,float Angle,float Size)
 }
 FWowUiMapRenderer::FWowUiMapRenderer(FWowFrameManager& InFrames,FWowLuaContext& InContext):Frames(InFrames),Context(InContext) {}
 
-FVector FWowUiMapRenderer::Position() const
-{
-    if(Context.EntityManager)
-    {
-        if(Context.ResolveActor) if(auto* Actor=Context.ResolveActor(Context.EntityManager->LocalPlayerGuid)) return FWowCoordinate::UEToWow(Actor->GetActorLocation());
-        if(const auto* Player=Context.EntityManager->GetLocalPlayer()) return Player->Movement.Position;
-    }
-    return FVector::ZeroVector;
-}
 UTexture2D* FWowUiMapRenderer::Texture(const FString& Path)
 {
     if(auto* Found=Tiles.Find(Path)) return Found->Get();
@@ -66,11 +59,22 @@ UTexture2D* FWowUiMapRenderer::LoadTexture(const FString& Path)
 }
 void FWowUiMapRenderer::Tick(UWorld* World)
 {
-    if(!World || !Context.ConnectionManager || !Context.EntityManager || !Context.EntityManager->GetLocalPlayer()) return;
-    if(!bLoadedIndex)
+    if(!World) return;
+    const auto* Player=Context.EntityManager ? Context.EntityManager->GetLocalPlayer() : nullptr;
+    if(!Context.ConnectionManager || !Player)
+    {
+        if(DrawnMap.IsSet())
+        {
+            if(MiniTarget.IsValid()) UKismetRenderingLibrary::ClearRenderTarget2D(World,MiniTarget.Get(),FLinearColor::Black);
+            DrawnMap.Reset();
+            Pending.Reset();
+        }
+        return;
+    }
+    if(auto* Mpq=Frames.GetMpqManager(); Mpq && !bLoadedIndex)
     {
         bLoadedIndex=true; TArray<uint8> Bytes;
-        if(auto* Mpq=Frames.GetMpqManager(); Mpq && Mpq->ReadFile(TEXT("Textures\\Minimap\\md5translate.trs"),Bytes))
+        if(Mpq->ReadFile(TEXT("Textures\\Minimap\\md5translate.trs"),Bytes))
         {
             Bytes.Add(0); TArray<FString> Lines; FString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()))).ParseIntoArrayLines(Lines);
             for(const auto& Line:Lines) { FString Key,Value; if(Line.Split(TEXT("\t"),&Key,&Value)) TileNames.Add(Key.ToLower(),Value.TrimStartAndEnd()); }
@@ -88,26 +92,40 @@ void FWowUiMapRenderer::Tick(UWorld* World)
     auto& Mini=WowMinimapUi::View(&Context);
     const auto Handle=Frames.FindFrame(TEXT("Minimap"));
     const bool bMinimapVisible=MiniImage.IsValid() && MiniTarget.IsValid() && Frames.IsFrameDrawn(Handle);
-    const bool bIndoor=Mini.Location.Minimap && Mini.Location.Component.IsValid();
-    const uint32 IndoorRoom=bIndoor?Mini.WmoHash:0;
-    const bool bRoomChanged=bMinimapVisible && DrawnIndoorRoom!=IndoorRoom;
-    const bool bPrimeCurrentRoom=bRoomChanged && bIndoor;
-    if(bRoomChanged) NextDraw=0;
-    // Reserve this tick's upload for the current room when entering a new one.
-    if(Pending.Num() && !bPrimeCurrentRoom)
+    const uint32 MapId=Context.ConnectionManager->PacketHandler.CurrentMapId;
+    const auto* Map=FDbcStore::Get().Maps().GetById(MapId);
+    const FVector Pos=WowMinimapUi::Position(&Context,Player->Guid);
+    const FVector2D Center(32-Pos.Y/TerrainTileWidth,32-Pos.X/TerrainTileWidth);
+    const bool bIndoor=Mini.LocationMap==MapId && Mini.Location.Minimap && Mini.Location.Component.IsValid();
+    const uint32 IndoorRoom=bIndoor ? Mini.WmoHash : 0;
+    TOptional<FIntPoint> OutdoorTile;
+    if(!bIndoor && Map) OutdoorTile.Emplace(FMath::FloorToInt(Center.X),FMath::FloorToInt(Center.Y));
+    const bool bWorldChanged=DrawnMap!=MapId || DrawnPlayer!=Player->Guid;
+    if(!bMinimapVisible || !Map) bMinimapDrawn=false;
+    const bool bPrimeCurrentView=bMinimapVisible && Map && (bWorldChanged || !bMinimapDrawn ||
+        DrawnIndoorRoom!=IndoorRoom || DrawnOutdoorTile!=OutdoorTile);
+    if(bWorldChanged || bPrimeCurrentView)
+    {
+        Pending.Reset();
+        NextDraw=0;
+        if(bWorldChanged && MiniTarget.IsValid() && (!bMinimapVisible || !Map))
+            UKismetRenderingLibrary::ClearRenderTarget2D(World,MiniTarget.Get(),FLinearColor::Black);
+    }
+    // Reserve this tick's upload for the view we are about to draw.
+    if(Pending.Num() && !bPrimeCurrentView)
     {
         const FString Path=Pending[0];
         LoadTexture(Path);
     }
     const double Now=FPlatformTime::Seconds(); if(Now<NextDraw) return; NextDraw=Now+.1;
-    const FVector Pos=Position(); const uint32 MapId=Context.ConnectionManager->PacketHandler.CurrentMapId;
-    const auto* Map=FDbcStore::Get().Maps().GetById(MapId);
+    DrawnMap=MapId;
+    DrawnPlayer=Player->Guid;
     if(Mini.bSampleResources)
     {
         Mini.ResourceSampleMap.Reset();
         Mini.DrawnResources.Reset();
     }
-    const auto* Player=Context.EntityManager->GetLocalPlayer(); const float Facing=Player->Movement.Orientation;
+    const float Facing=Player->Movement.Orientation;
     if(Mini.OwnsTooltip && !bMinimapVisible)
     {const int64 T=Frames.FindFrame(TEXT("GameTooltip")); const auto* S=Frames.GetTooltipState(T); if(S && S->OwnerHandle==Handle) Frames.SetFrameVisible(T,false); Mini.OwnsTooltip=false;}
     if(bMinimapVisible && Map)
@@ -117,19 +135,13 @@ void FWowUiMapRenderer::Tick(UWorld* World)
         UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(World,MiniTarget.Get(),Canvas,Size,Draw);
         if(Canvas)
         {
-            const float X=32-Pos.Y/(1600.f/3),Y=32-Pos.X/(1600.f/3);
-            const float Radius=WowMinimapUi::Radius(&Context);
-            const float TileSize=256.f*(1600.f/3)/(2*Radius);
+            bMinimapDrawn=true;
+            const float Radius=WowMinimapUi::Radius(&Context,bIndoor);
             const float Angle=Mini.Rotates?Facing:0;
-            const auto Rotate=[&](FVector2D P){P-=FVector2D(128); return FVector2D(128)+FVector2D(P.X*FMath::Cos(Angle)-P.Y*FMath::Sin(Angle),P.X*FMath::Sin(Angle)+P.Y*FMath::Cos(Angle));};
             DrawnIndoorRoom=IndoorRoom;
-            if(bIndoor) DrawIndoor(Canvas,Pos,Radius,Facing,bPrimeCurrentRoom);
-            else for(int32 DY=-1; DY<=1; ++DY) for(int32 DX=-1; DX<=1; ++DX)
-            {
-                const int32 TX=FMath::FloorToInt(X)+DX,TY=FMath::FloorToInt(Y)+DY;
-                const FString Key=FString::Printf(TEXT("%s\\map%d_%d.blp"),*Map->InternalName,TX,TY).ToLower();
-                if(const auto* Hash=TileNames.Find(Key)) if(auto* Tile=Texture(TEXT("Textures\\Minimap\\")+*Hash)) Canvas->K2_DrawTexture(Tile,Rotate(FVector2D(128+(TX-X)*TileSize,128+(TY-Y)*TileSize)),FVector2D(TileSize),FVector2D::ZeroVector,FVector2D::UnitVector,FLinearColor::White,BLEND_Opaque,FMath::RadiansToDegrees(Angle),FVector2D::ZeroVector);
-            }
+            DrawnOutdoorTile=OutdoorTile;
+            if(bIndoor) DrawIndoor(Canvas,Pos,Radius,Facing,bPrimeCurrentView);
+            else DrawOutdoor(Canvas,Map->InternalName,Center,Radius,Angle,bPrimeCurrentView);
             const auto Rect=Frames.GetLayoutRect(Handle); const auto Blips=WowMinimapUi::Blips(&Context);
             const uint32 MarkerHash=HashCombineFast(Context.ConnectionManager->PacketHandler.QuestGiverStatusRevision,Mini.TrackingHash);
             if(MarkerHash!=Mini.MarkerLogHash)
@@ -163,6 +175,38 @@ void FWowUiMapRenderer::Tick(UWorld* World)
         UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(World,Draw);
     }
     DrawQuestBlobs(World);
+}
+void FWowUiMapRenderer::DrawOutdoor(UCanvas* Canvas,const FString& MapName,const FVector2D& Center,float Radius,float Angle,bool bPrimeCurrentTile)
+{
+    const double TileSize=256*TerrainTileWidth/(2*Radius);
+    const double RadiusInTiles=Radius/TerrainTileWidth;
+    const FIntPoint Middle(FMath::FloorToInt(Center.X),FMath::FloorToInt(Center.Y));
+    const double Cos=FMath::Cos(Angle),Sin=FMath::Sin(Angle);
+    const auto DrawTile=[&](const FIntPoint& Cell)
+    {
+        const FString Key=FString::Printf(TEXT("%s\\map%d_%d.blp"),*MapName,Cell.X,Cell.Y).ToLower();
+        const auto* Hash=TileNames.Find(Key);
+        if(!Hash) return;
+        const FString Path=TEXT("Textures\\Minimap\\")+*Hash;
+        UTexture2D* Art=nullptr;
+        if(bPrimeCurrentTile && !Tiles.Contains(Path))
+        {
+            Art=LoadTexture(Path);
+            bPrimeCurrentTile=false;
+        }
+        else Art=Texture(Path);
+        if(!Art) return;
+        const FVector2D P=(FVector2D(Cell.X,Cell.Y)-Center)*TileSize;
+        const FVector2D TopLeft=FVector2D(128)+FVector2D(P.X*Cos-P.Y*Sin,P.X*Sin+P.Y*Cos);
+        Canvas->K2_DrawTexture(Art,TopLeft,FVector2D(TileSize),FVector2D::ZeroVector,FVector2D::UnitVector,FLinearColor::White,BLEND_Opaque,FMath::RadiansToDegrees(Angle),FVector2D::ZeroVector);
+    };
+    DrawTile(Middle);
+    for(int32 Y=Middle.Y-1;Y<=Middle.Y+1;++Y) for(int32 X=Middle.X-1;X<=Middle.X+1;++X)
+    {
+        if(X==Middle.X && Y==Middle.Y) continue;
+        const FVector2D Nearest(FMath::Clamp(Center.X,double(X),X+1.),FMath::Clamp(Center.Y,double(Y),Y+1.));
+        if(FVector2D::DistSquared(Center,Nearest)<=FMath::Square(RadiusInTiles)) DrawTile(FIntPoint(X,Y));
+    }
 }
 void FWowUiMapRenderer::DrawIndoor(UCanvas* Canvas,const FVector& Pos,float Radius,float Facing,bool bPrimeCurrentRoom)
 {

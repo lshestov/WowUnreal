@@ -25,10 +25,10 @@ if ((Test-Path -LiteralPath $run) -or (Test-Path -LiteralPath $user)) { throw 'C
 New-Item -ItemType Directory -Path $run,$user | Out-Null
 $selected = @($Tests | Sort-Object -Unique)
 if (!$selected.Count) { throw 'Select at least one test or test group.' }
-# BlpDistinctResources verifies real GPU allocations. Select the renderer for
-# the leaf and its parent groups, including the complete project run.
-$textureTest = 'WowUnreal.Assets.BlpDistinctResources'
-$needsGraphics = $selected | Where-Object { $textureTest -eq $_ -or $textureTest -like "$_.*" }
+# Both the BLP resource check and the minimap entry test need a graphics device.
+# Match the leaves and their parent groups, including the complete project run.
+$graphicsTests = 'WowUnreal.Assets.BlpDistinctResources', 'WowUnreal.Hud.MinimapWorldEntry'
+$needsGraphics = $selected | Where-Object { $graphicsTests -contains $_ -or ($graphicsTests -like "$_.*") }
 $renderer = if ($needsGraphics) { '-d3d12', '-RenderOffscreen' } else { '-NullRHI' }
 # The editor performance toolbar requires the interactive Compile menu.
 # The Home panel polls an external connectivity URL while automation is running.

@@ -17,6 +17,7 @@ public:
     FWowUiMapRenderer(FWowFrameManager& Frames,FWowLuaContext& Context);
     void Tick(UWorld* World);
 private:
+    friend class FHudMinimapWorldEntry;
     FWowFrameManager& Frames;
     FWowLuaContext& Context;
     TMap<FString,FString> TileNames;
@@ -29,10 +30,14 @@ private:
     TWeakObjectPtr<UImage> MiniImage;
     double NextDraw=0;
     uint32 DrawnIndoorRoom=0;
+    TOptional<FIntPoint> DrawnOutdoorTile;
+    TOptional<uint32> DrawnMap;
+    uint64 DrawnPlayer=0;
+    bool bMinimapDrawn=false;
     bool bLoadedIndex=false;
     UTexture2D* Texture(const FString& Path);
     UTexture2D* LoadTexture(const FString& Path);
     void DrawQuestBlobs(UWorld* World);
     void DrawIndoor(UCanvas* Canvas,const FVector& Position,float Radius,float Facing,bool bPrimeCurrentRoom);
-    FVector Position() const;
+    void DrawOutdoor(UCanvas* Canvas,const FString& MapName,const FVector2D& Center,float Radius,float Angle,bool bPrimeCurrentTile);
 };

@@ -29,6 +29,12 @@ const FTracking Common[]={
 };
 bool IsTracking(const FSpellDbcEntry* S) {if(S) for(uint32 Aura:S->EffectApplyAuraName) if(Aura==44 || Aura==45 || Aura==151) return true; return false;}
 int32 QuestIcon(uint8 Status,bool Trivial) {return Status==10?10:Status==8 || (Trivial && Status==2)?9:Status==7 || (Trivial && Status==4)?11:-1;}
+bool IsWaitingForSpawn(const AActor& Actor)
+{
+    // Login and worldport hide the pawn and disable its collision before placing
+    // it at the server's spawn. A hidden vehicle rider still has a live pose.
+    return Actor.IsHidden() && !Actor.GetActorEnableCollision();
+}
 }
 uint8 WowMinimapUi::QuestStatus(const FWowLuaContext* C, const FWowEntity& Entity)
 {
@@ -68,7 +74,13 @@ int32 WowMinimapUi::CommonTracking(FWowLuaContext* C)
 }
 FVector WowMinimapUi::Position(FWowLuaContext* C,uint64 Guid)
 {
-    if(C && C->ResolveActor) if(auto* A=C->ResolveActor(Guid)) {FVector P=A->GetActorLocation(); if(const auto* Pawn=Cast<ACharacter>(A)) P.Z-=Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(); return FWowCoordinate::UEToWow(P);}
+    const bool bLocalPlayer=C && C->EntityManager && Guid==C->EntityManager->LocalPlayerGuid;
+    if(C && C->ResolveActor) if(auto* A=C->ResolveActor(Guid); A && (!bLocalPlayer || !IsWaitingForSpawn(*A)))
+    {
+        FVector P=A->GetActorLocation();
+        if(const auto* Pawn=Cast<ACharacter>(A)) P.Z-=Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+        return FWowCoordinate::UEToWow(P);
+    }
     const auto* E=C && C->ConnectionManager?C->ConnectionManager->PacketHandler.FindUiUnit(Guid):C && C->EntityManager?C->EntityManager->Find(Guid):nullptr; return E?E->Movement.Position:FVector::ZeroVector;
 }
 FWowWmoLocation WowMinimapUi::Location(FWowLuaContext* C)
@@ -76,7 +88,14 @@ FWowWmoLocation WowMinimapUi::Location(FWowLuaContext* C)
     if(C && C->ResolveActor && C->EntityManager && C->ConnectionManager) if(auto* A=C->ResolveActor(C->EntityManager->LocalPlayerGuid))
     {
         const uint32 MapId = C->ConnectionManager->PacketHandler.CurrentMapId;
-        const FVector Position = A->GetActorLocation();
+        FVector Position = A->GetActorLocation();
+        if (IsWaitingForSpawn(*A))
+        {
+            const auto* Player = C->EntityManager->GetLocalPlayer();
+            if (!Player) return {};
+            Position = FWowCoordinate::WowToUE(Player->Movement.Position);
+            if (const auto* Pawn=Cast<ACharacter>(A)) Position.Z+=Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+        }
         const auto Floor = UWowWmoAreaComponent::Locate(A->GetWorld(), Position, MapId);
         const auto* Meta = Floor.Component.Get();
         // MapEntity skips the exterior of a moving WMO when walking its parent

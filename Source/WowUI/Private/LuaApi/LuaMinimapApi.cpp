@@ -142,7 +142,7 @@ void WowLuaApi::UpdateMinimapState(lua_State* L)
     const bool InsideChanged=Where.Indoors!=V.Location.Indoors,FloorChanged=Where.FloorId!=V.Location.FloorId;
     const uint32 WmoHash=Where.Component.IsValid()?HashCombineFast(GetTypeHash(Where.Component.Get()),Where.Group+1):0;
     if(WmoHash!=V.WmoHash) {const auto* Meta=Where.Component.Get(); UE_LOG(LogWowLuaFrame,Log,TEXT("WMO location: root=%u nameset=%u group=%d area=%u floor=%u indoors=%d minimap=%d"),Meta?Meta->RootId:0,Meta?Meta->NameSet:0,Where.Group,Where.AreaId,Where.FloorId,Where.Indoors,Where.Minimap);}
-    V.Location=Where; V.WmoHash=WmoHash;
+    V.Location=Where; V.WmoHash=WmoHash; V.LocationMap=H.CurrentMapId;
     V.PortalDepth=FMath::Clamp(FCString::Atoi(*Cvar(L,"minimapPortalMax")),0,99);
     if(InsideChanged) C->EventSystem->FireEvent(Where.Indoors?TEXT("ZONE_CHANGED_INDOORS"):TEXT("ZONE_CHANGED_OUTDOORS"));
     if(FloorChanged) C->EventSystem->FireEvent(TEXT("WORLD_MAP_UPDATE"));

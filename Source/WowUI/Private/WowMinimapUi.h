@@ -12,6 +12,7 @@ struct FWowMinimapUiView
     uint32 PingRevision=MAX_uint32;
     uint32 MarkerLogHash=MAX_uint32;
     uint32 WmoHash=0;
+    TOptional<uint32> LocationMap;
     FWowWmoLocation Location;
     int32 PortalDepth=99;
     double NextQuestgiverQuery=0,PingAt=0;
