@@ -5,5 +5,6 @@ class UTexture2D;
 class WOWASSETS_API FWowTextureFactory
 {
 public:
-    static UTexture2D* CreateTexture(const FBlpTexture& BlpData, const FString& Name = TEXT("WowTex"), bool bUseAuthoredMips = false);
+    static UTexture2D* CreateTexture(const FBlpTexture& BlpData, const FString& Name = TEXT("WowTex"),
+        bool bUseAuthoredMips = false, bool bSRGB = true, int32 Wrap = -1);
 };

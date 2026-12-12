@@ -6,7 +6,7 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowTexture, Log, All);
 
-UTexture2D* FWowTextureFactory::CreateTexture(const FBlpTexture& BlpData, const FString& Name, bool bUseAuthoredMips)
+UTexture2D* FWowTextureFactory::CreateTexture(const FBlpTexture& BlpData, const FString& Name, bool bUseAuthoredMips, bool bSRGB, int32 Wrap)
 {
     if (!BlpData.bIsValid || BlpData.MipLevels.Num() == 0) return nullptr;
 
@@ -46,7 +46,12 @@ UTexture2D* FWowTextureFactory::CreateTexture(const FBlpTexture& BlpData, const 
         return nullptr;
     }
 
-    Tex->SRGB = true;
+    Tex->SRGB = bSRGB;
+    if (Wrap >= 0)
+    {
+        Tex->AddressX = (Wrap & 1) ? TA_Wrap : TA_Clamp;
+        Tex->AddressY = (Wrap & 2) ? TA_Wrap : TA_Clamp;
+    }
     Tex->NeverStream = true;
     auto& Mips = Tex->GetPlatformData()->Mips;
     auto& BaseBulk = Mips[0].BulkData;

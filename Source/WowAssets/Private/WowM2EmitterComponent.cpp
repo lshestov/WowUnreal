@@ -25,8 +25,11 @@ UTexture2D* ParticleTexture(const FString& Path,FMpqManager* Mpq,FWowAssetCache*
     if(auto* Existing=Cache->FindTexture(Key)) return Existing;
     TArray<uint8> Raw; if(!Mpq->ReadFile(Path,Raw)) return nullptr;
     const auto Blp=FBlpParser::Parse(Raw); if(!Blp.bIsValid) return nullptr;
-    auto* Texture=FWowTextureFactory::CreateTexture(Blp,MakeUniqueObjectName(GetTransientPackage(),UTexture2D::StaticClass(),TEXT("M2ParticleTexture")).ToString());
-    if(Texture){Texture->SRGB=!LegacyColor;if(Wrap>=0){Texture->AddressX=(Wrap&1)?TA_Wrap:TA_Clamp;Texture->AddressY=(Wrap&2)?TA_Wrap:TA_Clamp;}if(LegacyColor || Wrap>=0) Texture->UpdateResource();Cache->CacheTexture(Key,Texture);} return Texture;
+    auto* Texture = FWowTextureFactory::CreateTexture(Blp,
+        MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), TEXT("M2ParticleTexture")).ToString(),
+        false, !LegacyColor, Wrap);
+    if (Texture) Cache->CacheTexture(Key, Texture);
+    return Texture;
 }
 }
 
