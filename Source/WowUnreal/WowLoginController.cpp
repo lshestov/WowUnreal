@@ -1361,7 +1361,7 @@ void AWowLoginController::ShowLoadingScreen(uint32 MapId)
             {
                 UE_LOG(LogWowLogin, Warning, TEXT("DBC loading screen failed, trying fallback paths"));
                 TArray<FString> FallbackPaths = {
-                    TEXT("Interface\\Glues\\LoadingScreens\\LoadScreenEasternKingdoms.blp"),
+                    TEXT("Interface\\Glues\\LoadingScreens\\LoadScreenEasternKingdom.blp"),
                     TEXT("Interface\\Glues\\LoadingScreens\\LoadScreenKalimdor.blp"),
                     TEXT("Interface\\Glues\\LoadingScreens\\LoadingScreen.blp"),
                     TEXT("Interface\\Glues\\LoadingScreens\\LoadScreen_Barrens.blp"),

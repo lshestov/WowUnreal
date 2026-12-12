@@ -43,7 +43,9 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
     TArray<FHitResult> Hits; const FCollisionObjectQueryParams Objects(ECC_WorldStatic); FCollisionQueryParams Query(SCENE_QUERY_STAT(WowWmoArea),true);
     Query.bReturnFaceIndex=true;
     World->LineTraceMultiByObjectType(Hits,Position+FVector(0,0,10),Position-FVector(0,0,1200),Objects,Query);
-    double Best=MAX_dbl,Terrain=MAX_dbl;
+    constexpr double OutdoorSupportDistance = 1.25 * FWowCoordinate::SCALE;
+    double Best=MAX_dbl,Terrain=MAX_dbl,ClosestGroupFloor=MAX_dbl;
+    bool bUsesOutdoorSupport = false;
     for(const auto& Hit:Hits)
     {
         if(Hit.ImpactNormal.Z<.5 || !Hit.Component.IsValid()) continue;
@@ -53,9 +55,16 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
         auto* Meta=Actor->FindComponentByClass<UWowWmoAreaComponent>(); if(!Meta || Distance>=Best) continue;
         for(int32 I=0;I<Meta->Groups.Num();++I) if(Meta->Groups[I].Collision.Get()==Component)
         {
-            if(!Meta->Groups[I].Bounds.ExpandBy(.25).IsInsideOrOn(Meta->ToLocal(Position))) break;
-            Result=Meta->Location(I,Position,MapId); Best=Distance;
             const auto& Room=Meta->Groups[I];
+            ClosestGroupFloor=FMath::Min(ClosestGroupFloor,Distance);
+            const FBox Bounds=Room.Bounds.ExpandBy(.25);
+            const bool bOutsideBounds = !Bounds.IsInsideOrOn(Meta->ToLocal(Position));
+            // An exterior plaza can be thinner than the height of the pawn's
+            // query point. Its nearby floor still identifies the area.
+            if (bOutsideBounds && (!(Room.Flags & 8) || Distance < 0 || Distance > OutdoorSupportDistance ||
+                !Bounds.IsInsideOrOn(Meta->ToLocal(Hit.ImpactPoint)))) break;
+            Result=Meta->Location(I,Position,MapId); Best=Distance;
+            bUsesOutdoorSupport = bOutsideBounds;
             Result.Lighting=Room.FallbackLight;
             Result.OutdoorLight=Result.Indoors?0.f:1.f;
             const auto* Proc=Cast<UProceduralMeshComponent>(Component);
@@ -78,7 +87,7 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
             break;
         }
     }
-    return Terrain+2<Best?FWowWmoLocation():Result;
+    return Terrain+2<Best || (bUsesOutdoorSupport && ClosestGroupFloor+2<Best) ? FWowWmoLocation() : Result;
 }
 FWowWmoLocation UWowWmoAreaComponent::Location(int32 Index,const FVector& Position,uint32 MapId) const
 {

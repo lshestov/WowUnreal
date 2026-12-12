@@ -15,6 +15,7 @@
 #include "TimerManager.h"
 #include "WowWmoRenderer.h"
 #include "WowTerrainTile.h"
+#include "Formats/AdtTypes.h"
 #include "Formats/WmoParser.h"
 #include "Formats/WdtParser.h"
 #include "WowTerrainMaterial.h"
@@ -57,6 +58,47 @@ bool FIdleWowGlobalWmo::RunTest(const FString&)
     TestTrue(TEXT("Map transfer destroys the previous global building and pending work"),Manager->SelectMap(0) && !Manager->GlobalWmo && Manager->PendingWmoLoads.IsEmpty() && Building->IsActorBeingDestroyed());
     Manager->Destroy(); World->DestroyWorld(false); GEngine->DestroyWorldContext(World); return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowWmoPlacement, "WowUnreal.World.WmoPlacement",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowWmoPlacement::RunTest(const FString&)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+
+    FMpqManager Mpq;
+    FWmoRootData Root;
+    Root.bIsValid = true;
+    Root.NumGroups = 1;
+
+    const auto CheckVertex = [&](const TCHAR* Name, const FVector& Position, const FVector& Rotation,
+        const FVector& ModelVertex, const FVector& ExpectedWorldVertex)
+    {
+        FAdtWmoPlacement Placement;
+        Placement.Position = Position;
+        Placement.Rotation = Rotation;
+        Placement.Scale = 0;
+        AActor* Wmo = FWowWmoRenderer::SpawnWmo(World, Name, Placement, &Mpq, nullptr, nullptr, &Root, 0, 0);
+        if (!TestNotNull(Name, Wmo)) return;
+        const FVector Vertex = Wmo->GetActorTransform().TransformPosition(FWowCoordinate::ModelToUE(ModelVertex));
+        TestTrue(Name, FWowCoordinate::UEToWow(Vertex).Equals(ExpectedWorldVertex, 0.02));
+    };
+
+    // Original MODF #163164 and LargeTunnel group 15 floor vertex, transformed by CMap::CreateMapObjDef.
+    CheckVertex(TEXT("LargeTunnel pitch and roll put its floor at the original position"),
+        FVector(19559.88671875, 311.99761963, 23098.220703125), FVector(0.5, 218, 0.5),
+        FVector(-3.32722235, 520.63458252, -73.02845764), FVector(-6355.5622, -2084.8848, 243.5469));
+    // Original MODF #170633 and Az_Deadmines_B group 41 with yaw only.
+    CheckVertex(TEXT("Deadmines retains its original yaw and floor position"),
+        FVector(17718.26171875, 29.84957504, 17223.072265625), FVector(0, -91, 0),
+        FVector(143.39985657, 124.60004425, 19.82274818), FVector(-278.4846, -506.0431, 49.6723));
+
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowLargeWmo,"WowUnreal.World.LargeWmoStreaming",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FIdleWowLargeWmo::RunTest(const FString&)
 {

@@ -20,4 +20,6 @@ public:
     static bool FindFloor(UWorld* World, const FVector& Feet, const AActor* Ignore,
         FHitResult& OutHit, float MaxRise = 75, float MaxDrop = 1000,
         float CapsuleRadius = 0, float CapsuleHalfHeight = 0);
+    static FVector ResolveGroundTeleport(UWorld* World, const FVector& Feet, const AActor* Ignore,
+        float Radius, float HalfHeight);
 };

@@ -3060,7 +3060,18 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 		FVector Center=UEPosition;
 		if(auto* PlayerPawn=Cast<ACharacter>(LocalPawn))
 		{
-			Center.Z+=PlayerPawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+			float Radius, HalfHeight;
+			PlayerPawn->GetCapsuleComponent()->GetScaledCapsuleSize(Radius, HalfHeight);
+			const auto* MovingEntity = ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
+			if (MovingEntity && PlayerPawn->GetCharacterMovement()->IsMovingOnGround() &&
+				!MovingEntity->Movement.TransportGuid && !(MovingEntity->Movement.MoveFlags &
+					(WowMovementFlags::ON_TRANSPORT | WowMovementFlags::FLYING | WowMovementFlags::SWIMMING)))
+			{
+				Center = FWowWorldCollision::ResolveGroundTeleport(GetWorld(), UEPosition, PlayerPawn, Radius, HalfHeight);
+				if (Center.Z > UEPosition.Z)
+					UE_LOG(LogWowGameplay, Log, TEXT("Ground teleport cleared intersecting surface by lifting %.1f cm"), Center.Z - UEPosition.Z);
+			}
+			Center.Z += HalfHeight;
 			PlayerPawn->SetBase(nullptr); PlayerPawn->GetCharacterMovement()->StopMovementImmediately();
 		}
 		LocalPawn->SetActorLocation(Center, false, nullptr, ETeleportType::TeleportPhysics);

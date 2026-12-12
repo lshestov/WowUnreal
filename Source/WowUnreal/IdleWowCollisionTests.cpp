@@ -48,6 +48,12 @@ bool FIdleWowCollisionSurfaces::RunTest(const FString& Parameters)
     UWorld* World = CollisionWorld();
     auto* Root = CollisionRoot(World);
     Floor(Root, 0, TEXT("Terrain")); Floor(Root, 130, TEXT("IndoorFloor"));
+    FWowWorldCollision::Create(Root, TEXT("SteepSlope"), {FVector(800,-300,-400), FVector(1200,-300,400),
+        FVector(1200,300,400), FVector(800,300,-400)}, {0,1,2,0,2,3});
+    // A second face starts 8 cm from the axis, within the rim of a player's capsule.
+    FWowWorldCollision::Create(Root, TEXT("Crease"), {FVector(1800,-300,-400), FVector(2008,-300,16),
+        FVector(2008,300,16), FVector(1800,300,-400), FVector(2070,-300,388), FVector(2070,300,388)},
+        {0,1,2,0,2,3,1,4,5,1,5,2});
     FWowWorldCollision::Create(Root, TEXT("Wall"), {FVector(200,800,0), FVector(200,1200,0), FVector(200,1200,300), FVector(200,800,300)}, {0,1,2,0,2,3});
     const double Started = FPlatformTime::Seconds();
     TestFalse(TEXT("Queued triangle cooks keep collision readiness closed"),FWowWorldCollision::IsReady(Root->GetOwner()));
@@ -61,6 +67,16 @@ bool FIdleWowCollisionSurfaces::RunTest(const FString& Parameters)
         if (Ready) TestTrue(TEXT("NPC resolves nearby floor below its server height"), FMath::IsNearlyEqual(Hit.ImpactPoint.Z,130.0,0.1));
         TestTrue(TEXT("Capsule placement finds room floor instead of terrain underneath it"),
             FWowWorldCollision::FindFloor(World, FVector::ZeroVector, nullptr, Hit, 200, 1000, 35, 88) && FMath::IsNearlyEqual(Hit.ImpactPoint.Z,130.0,0.1));
+        const auto Destination = [World](double X, double Z) {
+            return FWowWorldCollision::ResolveGroundTeleport(World, FVector(X,0,Z), nullptr, 35, 88).Z;
+        };
+        const double Lifted = Destination(1000, -115);
+        TestEqual(TEXT("Near teleport clears a 2:1 incline with the whole capsule"), Lifted, 45.26, 0.5);
+        const double AtCrease = Destination(2000, -115);
+        TestTrue(TEXT("A steeper adjacent face also clears the player's radius"), AtCrease > 146 && AtCrease <= 176);
+        TestEqual(TEXT("A low ceiling cannot pull a supported teleport upstairs"), Destination(35, 0), 0.0);
+        TestEqual(TEXT("A surface above capsule height cannot attract the player"), Destination(1000, -190), -190.0);
+        TestEqual(TEXT("A destination in free air is preserved"), Destination(35, 220), 220.0);
         const FCollisionObjectQueryParams Objects(ECC_WorldStatic);
         TestTrue(TEXT("Wall blocks a player-sized capsule sweep"), World->SweepSingleByObjectType(Hit,
             FVector(0,1000,100), FVector(400,1000,100), FQuat::Identity, Objects, FCollisionShape::MakeCapsule(35,88)));

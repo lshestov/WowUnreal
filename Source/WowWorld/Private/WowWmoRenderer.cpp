@@ -205,9 +205,7 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
     FVector UEPos = FWowCoordinate::AdtToUE(Placement.Position.X, Placement.Position.Y, Placement.Position.Z);
     WmoActor->SetActorLocation(UEPos);
 
-    // Full 3-axis rotation: WoW MODF rotation (Rx, Ry, Rz) → UE FRotator
-    WmoActor->SetActorRotation(FWowCoordinate::WowRotationToUE(
-        Placement.Rotation.X, Placement.Rotation.Y, Placement.Rotation.Z));
+    WmoActor->SetActorRotation(FWowCoordinate::WmoRotationToUEQuat(Placement.Rotation));
 
     // Scale (WMOs can have scale too)
     float ScaleVal = (Placement.Scale == 0) ? 1.0f : Placement.Scale / 1024.0f;

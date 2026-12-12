@@ -4,6 +4,8 @@
 #include "WowGameplayController.h"
 #include "WowGameViewportClient.h"
 #include "Mpq/MpqManager.h"
+#include "Formats/Dbc/MapDbc.h"
+#include "Formats/Dbc/LoadingScreensDbc.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -82,6 +84,24 @@ bool FIdleWowFrontendPresentationTest::RunTest(const FString&)
     if(!FParse::Value(FCommandLine::Get(),TEXT("wowdata="),Path)) return false;
     FMpqManager Mpq;
     if(!TestTrue(TEXT("User's original client archives are mounted"),Mpq.Initialize(Path))) return false;
+    TArray<uint8> Table;
+    FDbcParser MapParser, ScreenParser;
+    FMapDbc Maps;
+    FLoadingScreensDbc Screens;
+    if (!TestTrue(TEXT("Read map and loading screen tables from the client archives"),
+        Mpq.ReadFile(TEXT("DBFilesClient\\Map.dbc"), Table) && MapParser.Parse(Table) && Maps.Load(MapParser) &&
+        Mpq.ReadFile(TEXT("DBFilesClient\\LoadingScreens.dbc"), Table) && ScreenParser.Parse(Table) && Screens.Load(ScreenParser)))
+        return false;
+    struct FScreenCase { uint32 MapId; uint32 ScreenId; };
+    const FScreenCase Cases[] = {{0, 4}, {1, 3}, {36, 142}, {530, 198}, {571, 216}};
+    for (const auto& Expected : Cases)
+    {
+        const auto* Map = Maps.GetById(Expected.MapId);
+        const auto* Screen = Map ? Screens.GetById(Map->LoadingScreenID) : nullptr;
+        TArray<uint8> Art;
+        TestTrue(FString::Printf(TEXT("Map %u resolves its own loading artwork"), Expected.MapId),
+            Screen && Screen->ID == Expected.ScreenId && Mpq.ReadFile(Screen->FileName, Art) && !Art.IsEmpty());
+    }
     auto Loading=SNew(SWowLoadingScreen).Mpq(&Mpq);
     TestTrue(TEXT("Both original loading-bar textures are usable"),Loading->HasProgressArtwork());
     Loading->SetProgress(-1,TEXT("negative"));TestEqual(TEXT("Loading starts empty"),Loading->GetProgress(),0.f);

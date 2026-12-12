@@ -4,7 +4,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogMapDbc, Log, All);
 
 bool FMapDbc::Load(const FDbcParser& Parser)
 {
-    if (!Parser.IsValid()) return false;
+    if (!Parser.IsValid() || Parser.GetFieldCount() != 66) return false;
 
     Entries.Reserve(Parser.GetRecordCount());
     for (uint32 i = 0; i < Parser.GetRecordCount(); ++i)
@@ -15,7 +15,7 @@ bool FMapDbc::Load(const FDbcParser& Parser)
         E.MapType      = Parser.GetUInt(i, 2);
         E.Flags        = Parser.GetUInt(i, 3);
         E.Name         = Parser.GetString(i, 5);
-        E.LoadingScreenID = Parser.GetUInt(i, 21);
+        E.LoadingScreenID = Parser.GetUInt(i, 57);
         E.LinkedZone   = Parser.GetUInt(i, 22);
         E.ExpansionID  = Parser.GetUInt(i, 63);
         E.MaxPlayers   = Parser.GetUInt(i, 65);

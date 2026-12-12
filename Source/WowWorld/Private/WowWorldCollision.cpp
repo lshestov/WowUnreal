@@ -81,6 +81,49 @@ void FWowWorldCollision::AppendM2(const FM2Data& Model, const FTransform& Transf
     }
 }
 
+FVector FWowWorldCollision::ResolveGroundTeleport(UWorld* World, const FVector& Feet,
+    const AActor* Ignore, float Radius, float HalfHeight)
+{
+    if (!World || Radius <= 0 || HalfHeight < Radius) return Feet;
+    const FVector Up = FVector::UpVector;
+    const FCollisionObjectQueryParams Objects(ECC_WorldStatic);
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(WowGroundTeleport), true, Ignore);
+    // Keep supported destinations on their own level, including under bridges or low ceilings.
+    constexpr float Clearance = 2.f;
+    const FVector Sole = Feet + Up * Clearance;
+    FHitResult Support;
+    if (World->LineTraceSingleByObjectType(Support, Sole, Feet - Up * 500, Objects, Query)) return Feet;
+
+    // A server point just below a thin floor can put the capsule on its underside.
+    // A steep face can support a slide even when it is too steep for FindFloor.
+    FHitResult Surface;
+    const float Height = 2 * HalfHeight;
+    if (!World->LineTraceSingleByObjectType(Surface, Feet + Up * Height, Sole, Objects, Query) ||
+        !Surface.GetComponent() || !Surface.GetComponent()->ComponentHasTag(TEXT("WowGroundSurface")) ||
+        Surface.ImpactNormal.Z <= UE_SMALL_NUMBER)
+        return Feet;
+
+    // Keep the bottom sphere one radius from the plane along its normal. A vertical
+    // radius alone would leave the capsule embedded on an incline.
+    const double Rise = Surface.ImpactPoint.Z - Feet.Z + Radius * (1.0 / Surface.ImpactNormal.Z - 1.0);
+    if (Rise <= 0 || Rise > Height) return Feet;
+    const auto Capsule = FCollisionShape::MakeCapsule(Radius, HalfHeight);
+    // At a crease the capsule rim can still cut into an adjacent, steeper face.
+    // Limit the search to one more capsule height above this contact. Never cross
+    // another floor or ceiling on the way out.
+    const FVector Contact = Surface.ImpactPoint + Up * Clearance;
+    for (int32 Step = 0; Step <= 4; ++Step)
+    {
+        const FVector Candidate = Feet + Up * (Rise + Clearance + Step * Radius);
+        if (Candidate.Z - Contact.Z > Height) break;
+        if (World->OverlapAnyTestByObjectType(Candidate + Up * HalfHeight, FQuat::Identity, Objects, Capsule, Query))
+            continue;
+        if (World->LineTraceSingleByObjectType(Support, Contact, Candidate + Up * Height, Objects, Query)) break;
+        return Candidate;
+    }
+    return Feet;
+}
+
 bool FWowWorldCollision::FindFloor(UWorld* World, const FVector& Feet, const AActor* Ignore,
     FHitResult& OutHit, float MaxRise, float MaxDrop, float CapsuleRadius, float CapsuleHalfHeight)
 {

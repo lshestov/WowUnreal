@@ -1,0 +1,42 @@
+{
+  "description": "Check the high and low paving of Runeweaver Square after changing continents, then read the stock dedication from outside the fountain.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {"map":0,"x":-9463.28,"y":64.49,"z":56.5,"facing":0},
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"arriveInNorthrend","phase":"arrival","direction":"rx","opcode":"003E","minCount":1},
+    {"name":"moveToApproach","phase":"approach","direction":"tx","opcode":"00C7","minCount":1,"maxCount":1},
+    {"name":"readMonument","phase":"world-text","direction":"tx","opcode":"00B1","minBytes":8,"maxBytes":8,"minCount":1,"maxCount":1},
+    {"name":"serverOpensMonument","phase":"world-text","direction":"rx","opcode":"01DF","minBytes":8,"maxBytes":8,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":0},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm on','SAY'); print('QA_MOVE arrival'); SendChatMessage('.go xyz 5800.4 638.55 647.8 571 0','SAY')"},
+    {"op":"wait","seconds":0.35},
+    {"op":"capture","name":"00-arrival"},
+    {"op":"assert_position","position":[5800.4,638.55,647.8],"tolerance":2,"timeout":35},
+    {"op":"wait_world","timeout":45},
+    {"op":"assert_map","id":571},
+    {"op":"wait_floor","timeout":14},
+    {"op":"time","minutes":720},
+    {"op":"wait","seconds":1.5},
+    {"op":"lua","code":"print('QA_REGION high', GetZoneText(), GetSubZoneText(), GetMinimapZoneText())"},
+    {"op":"capture","name":"01-high-paving"},
+    {"op":"lua_wait","condition":"GetZoneText()=='Dalaran' and GetSubZoneText()=='Runeweaver Square' and GetMinimapZoneText()=='Runeweaver Square'","timeout":3},
+    {"op":"lua","code":"print('QA_MOVE approach'); SendChatMessage('.go xyz 5797.7 638.55 647.6 571 0','SAY')"},
+    {"op":"assert_position","position":[5797.7,638.55,647.6],"tolerance":0.45,"timeout":8},
+    {"op":"wait_floor","timeout":8},
+    {"op":"wait","seconds":1.0},
+    {"op":"lua","code":"print('QA_REGION approach', GetZoneText(), GetSubZoneText(), GetMinimapZoneText())"},
+    {"op":"lua_wait","condition":"GetZoneText()=='Dalaran' and GetSubZoneText()=='Runeweaver Square' and GetMinimapZoneText()=='Runeweaver Square'","timeout":3},
+    {"op":"capture","name":"02-west-approach"},
+    {"op":"lua","code":"print('QA_MOVE world-text')"},
+    {"op":"click_world_readable","entry":202443,"timeout":8},
+    {"op":"lua_wait","condition":"ItemTextFrame:IsVisible() and ItemTextGetItem()=='Dedication of Honor' and ItemTextGetText():find('Dedicated to those that fell to the Scourge',1,true)","timeout":8},
+    {"op":"capture","name":"03-read-dedication"}
+  ]
+}

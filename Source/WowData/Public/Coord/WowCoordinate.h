@@ -87,7 +87,7 @@ struct WOWDATA_API FWowCoordinate
     }
 
     /**
-     * Convert WoW MODF/MDDF Euler rotation to UE quaternion.
+     * Convert WoW MDDF Euler rotation to UE quaternion.
      *
      * Pipeline: build rotation in ADT space using noggit3's from_model_rotation
      * (-RZ, RY-90, RX) applied in YZX order, then convert from ADT to UE axes.
@@ -122,5 +122,16 @@ struct WOWDATA_API FWowCoordinate
     static FRotator WowRotationToUE(float RX, float RY, float RZ)
     {
         return WowRotationToUEQuat(RX, RY, RZ).Rotator();
+    }
+
+    /** Convert the original CMap::CreateMapObjDef rotation from model to world axes. */
+    static FQuat WmoRotationToUEQuat(const FVector& Rotation)
+    {
+        // The client uses Z(RY + 180) * Y(RX) * X(RZ) in WoW space.
+        // Swapping the model axes and reflecting world Y gives the UE rotation below.
+        const FQuat Yaw(FVector::UpVector, FMath::DegreesToRadians(90.0 - Rotation.Y));
+        const FQuat TiltX(FVector::ForwardVector, FMath::DegreesToRadians(-Rotation.X));
+        const FQuat TiltY(FVector::RightVector, FMath::DegreesToRadians(-Rotation.Z));
+        return Yaw * TiltX * TiltY;
     }
 };
