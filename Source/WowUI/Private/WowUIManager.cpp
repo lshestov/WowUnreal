@@ -145,6 +145,8 @@ void UWowUIManager::InitializeCore()
     FrameManager->OnModelPosition=[this](int64 Handle,const FVector& Value){ ModelRenderer->Position(Handle,Value); };
     FrameManager->OnModelTryOn=[this](int64 Handle,uint32 Id,uint32 Type){ ModelRenderer->TryOn(Handle,Id,Type); };
     FrameManager->OnModelDress=[this](int64 Handle,bool Dressed){ ModelRenderer->Dress(Handle,Dressed); };
+    FrameManager->OnModelIcon=[this](int64 Handle,const FString& Icon){ ModelRenderer->SetItemModelIcon(Handle,Icon); };
+    FrameManager->OnModelSequence=[this](int64 Handle,uint32 Sequence,int32 Time){ ModelRenderer->PlayItemModelSequence(Handle,Sequence,Time); };
     UIContext->TabardPreview=[this](int64 Handle,const FWowGuildEmblem& Value,uint32 Display){ModelRenderer->Tabard(Handle,Value,Display);};
 
 	UE_LOG(LogWowUIManager, Log, TEXT("WoW UI Manager initialized (Lua VM + FrameManager + EventSystem)"));

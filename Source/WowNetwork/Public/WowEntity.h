@@ -443,6 +443,8 @@ struct FWowLootNotification
     uint32 Sequence=0,Item=0,Count=0,RandomSuffix=0;
     int32 RandomProperty=0;
     uint64 Player=0;
+    int32 ItemPushBag=0;
+    bool bShowInChat=true;
     bool Money=false,Received=false,Created=false,Sole=false;
 };
 

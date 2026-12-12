@@ -188,6 +188,7 @@ struct WOWUI_API FWowFrameDef
 
 	float Scale = 1.f;
     float ModelScale=1.f;
+    FString ModelFile;
 	EWowFrameStrata Strata = EWowFrameStrata::MEDIUM;
 	int32 FrameLevel = 0;
 	int32 FrameID = 0; // WoW XML "id" attribute

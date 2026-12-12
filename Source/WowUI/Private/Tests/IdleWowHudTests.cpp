@@ -856,6 +856,65 @@ bool FHudLootState::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudItemPush,"WowUnreal.Hud.ItemPush",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudItemPush::RunTest(const FString&)
+{
+    FHudFixture F;
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Packets=Connection->PacketHandler;
+    Packets.EntityManager.LocalPlayerGuid=1;
+    F.Context.ConnectionManager=Connection.Get();
+    F.Context.EntityManager=&Packets.EntityManager;
+    Packets.PlayerNameCache.Add(2,TEXT("Companion"));
+    TestTrue(TEXT("Register for the two independent stock events"),F.Lua.ExecuteString(TEXT(R"LUA(
+        LOOT_ITEM='%s receives loot: %s'
+        Pushes={}; Received={}
+        local watcher=CreateFrame('Frame')
+        watcher:RegisterEvent('ITEM_PUSH'); watcher:RegisterEvent('CHAT_MSG_LOOT')
+        watcher:SetScript('OnEvent',function(_,event,...)
+            if event=='ITEM_PUSH' then
+                assert(select('#',...)==2)
+                local bag,icon=...
+                assert(type(bag)=='number' and type(icon)=='string')
+                Pushes[#Pushes+1]={bag,icon}
+            else
+                Received[#Received+1]=(...)
+            end
+        end)
+    )LUA")));
+    const auto PushPacket=[](uint8 Player,uint8 Bag,uint32 Slot,uint8 Show)
+    {
+        return TArray<uint8>{
+            Player,0,0,0,0,0,0,0, 0,0,0,0, 0,0,0,0, Show,0,0,0, Bag,
+            uint8(Slot),uint8(Slot>>8),uint8(Slot>>16),uint8(Slot>>24), 0xB6,4,0,0,
+            0,0,0,0, 0,0,0,0, 1,0,0,0, 2,0,0,0};
+    };
+    Packets.HandlePacket(WowOpcode::SMSG_ITEM_PUSH_RESULT,PushPacket(1,255,23,0));
+    WowLuaApi::UpdateLootState(F.Lua.GetState());
+    TestTrue(TEXT("An uncached silent push waits for the real item icon"),F.Lua.ExecuteString(TEXT("assert(#Pushes==0 and #Received==0)")));
+    FWowItemTemplate Item;
+    Item.Id=1206;
+    Item.Name=TEXT("Moss Agate");
+    Packets.ItemTemplates.Add(Item.Id,Item);
+    auto Truncated=PushPacket(1,255,23,0);
+    Truncated.Pop();
+    Packets.HandlePacket(WowOpcode::SMSG_ITEM_PUSH_RESULT,Truncated);
+    Packets.HandlePacket(WowOpcode::SMSG_ITEM_PUSH_RESULT,PushPacket(1,255,MAX_uint32,0));
+    Packets.HandlePacket(WowOpcode::SMSG_ITEM_PUSH_RESULT,PushPacket(1,19,0,0));
+    Packets.HandlePacket(WowOpcode::SMSG_ITEM_PUSH_RESULT,PushPacket(1,255,86,0));
+    Packets.HandlePacket(WowOpcode::SMSG_ITEM_PUSH_RESULT,PushPacket(1,255,117,0));
+    Packets.HandlePacket(WowOpcode::SMSG_ITEM_PUSH_RESULT,PushPacket(1,255,118,0));
+    Packets.HandlePacket(WowOpcode::SMSG_ITEM_PUSH_RESULT,PushPacket(2,255,23,1));
+    WowLuaApi::UpdateLootState(F.Lua.GetState());
+    WowLuaApi::UpdateLootState(F.Lua.GetState());
+    TestTrue(TEXT("Only local pickups animate with stock frame IDs and current art, regardless of chat flags"),F.Lua.ExecuteString(TEXT(R"LUA(
+        local bags={0,0,20,-2,-2,0}
+        assert(#Pushes==#bags and #Received==1 and Received[1]:find('Moss Agate',1,true))
+        for i,bag in ipairs(bags) do assert(Pushes[i][1]==bag and Pushes[i][2]==GetItemIcon(1206)) end
+    )LUA")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudLootCursor,"WowUnreal.Hud.LootCursor",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudLootCursor::RunTest(const FString&)
 {

@@ -299,6 +299,8 @@ public:
     TFunction<void(int64,const FVector&)> OnModelPosition;
     TFunction<void(int64,uint32,uint32)> OnModelTryOn;
     TFunction<void(int64,bool)> OnModelDress;
+    TFunction<void(int64,const FString&)> OnModelIcon;
+    TFunction<void(int64,uint32,int32)> OnModelSequence;
 	bool DispatchDragStart(int64 Handle,const FString& Button);
 	void DispatchDragStop(int64 Handle,const FString& Button);
 

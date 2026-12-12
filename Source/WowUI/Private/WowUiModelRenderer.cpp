@@ -5,6 +5,9 @@
 #include "WowEntityManager.h"
 #include "WowConnectionManager.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Formats/M2Types.h"
+#include "WowDoodadManager.h"
+#include "WowEventSystem.h"
 #include "WowFrameManager.h"
 #include "LuaApi/LuaApiRegistry.h"
 #include "Components/CanvasPanel.h"
@@ -31,6 +34,22 @@
 namespace
 {
 constexpr int32 PortraitTextureSize=64; // Wrath's unit portrait render target and mask.
+constexpr double FrameXmlHeight=768.0;
+constexpr double ScreenModelProjection=5.0/3.0;
+
+FVector SampleItemModelKeys(const TArray<uint32>& Times,const TArray<FVector>& Values,double Time,const FVector& Default)
+{
+    const int32 Count=FMath::Min(Times.Num(),Values.Num());
+    if (!Count) return Default;
+    for (int32 Key=1;Key<Count;++Key)
+    {
+        if (Time>=Times[Key]) continue;
+        const double Span=FMath::Max(1.0,double(Times[Key])-Times[Key-1]);
+        const double Alpha=FMath::Clamp((Time-Times[Key-1])/Span,0.0,1.0);
+        return FMath::Lerp(Values[Key-1],Values[Key],Alpha);
+    }
+    return Values[Count-1];
+}
 
 bool WaitingForPortraitMesh(const UMeshComponent* Mesh)
 {
@@ -102,6 +121,17 @@ struct FWowUiModelRenderer::FSlot
     FVector Position=FVector::ZeroVector;
     TWeakObjectPtr<USkeletalMesh> FramedMesh;
     FBox ReferenceBounds=FBox(ForceInit);
+};
+
+struct FWowUiModelRenderer::FItemModel
+{
+    TSharedPtr<const FM2Data> Model;
+    TWeakObjectPtr<UImage> Image;
+    FBox Quad=FBox(ForceInit);
+    FVector2D NaturalSize=FVector2D::ZeroVector;
+    double StartedAt=0.0;
+    int32 Sequence=INDEX_NONE;
+    int32 AlphaTrack=INDEX_NONE;
 };
 
 FWowUiModelRenderer::FWowUiModelRenderer(FWowFrameManager& InFrames,FWowLuaContext& InContext):Frames(InFrames),Context(InContext) {}
@@ -255,6 +285,112 @@ void FWowUiModelRenderer::Dress(int64 Handle,bool Dressed)
     }
 }
 
+FWowUiModelRenderer::FItemModel* FWowUiModelRenderer::GetItemModel(int64 Handle)
+{
+    if (const auto* Existing=ItemModels.Find(Handle)) return Existing->Get();
+    const auto* Def=Frames.GetFrameDef(Handle);
+    auto* Canvas=Cast<UCanvasPanel>(Frames.GetWidgetForHandle(Handle));
+    if (!Def || !Canvas || Def->Type!=EWowFrameType::Model || Def->ModelFile.IsEmpty()) return nullptr;
+
+    FString Path=Def->ModelFile;
+    if (Path.RemoveFromEnd(TEXT(".mdx"),ESearchCase::IgnoreCase)) Path+=TEXT(".m2");
+    const auto Model=FWowDoodadManager::GetOrParseM2(Path,Mpq);
+    if (!Model || !Model->Cameras.IsEmpty() || Model->Vertices.Num()!=4 || Model->Bones.Num()!=1
+        || Model->RenderPasses.Num()!=1 || Model->AnimationTracks.IsEmpty()) return nullptr;
+    const auto& Pass=Model->RenderPasses[0];
+    // ReplaceIconTexture targets M2 texture type 14. The bag effect uses an
+    // axis-aligned quad, so Slate can draw it directly with ordinary alpha blending.
+    if (!Model->TextureTypes.IsValidIndex(Pass.TextureIndex) || Model->TextureTypes[Pass.TextureIndex]!=14) return nullptr;
+
+    auto Item=MakeUnique<FItemModel>();
+    Item->Model=Model;
+    Item->AlphaTrack=Pass.AlphaIndex;
+    for (const auto& Vertex : Model->Vertices) Item->Quad+=Vertex.Position;
+    UImage* Image=NewObject<UImage>(Canvas);
+    Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+    Item->Image=Image;
+    auto* Slot=Canvas->AddChildToCanvas(Image);
+    Slot->SetAnchors(FAnchors(0,1));
+    Slot->SetAlignment(FVector2D(0,1));
+    Canvas->SetClipping(EWidgetClipping::ClipToBounds);
+    return ItemModels.Add(Handle,MoveTemp(Item)).Get();
+}
+
+void FWowUiModelRenderer::SetItemModelIcon(int64 Handle,const FString& Icon)
+{
+    if (auto* Item=GetItemModel(Handle))
+        if (auto* Image=Item->Image.Get()) Image->SetBrushFromTexture(Frames.LoadUITexture(Icon));
+}
+
+void FWowUiModelRenderer::PlayItemModelSequence(int64 Handle,uint32 Sequence,int32 Time)
+{
+    auto* Item=GetItemModel(Handle);
+    if (!Item || !Item->Image.IsValid()) return;
+    const auto& Tracks=Item->Model->AnimationTracks;
+    const int32 Index=Tracks.IndexOfByPredicate([Sequence](const FM2AnimationData& Track)
+    {
+        return Track.AnimationId==Sequence && Track.Duration>0 && Track.BoneTracks.Num()==1;
+    });
+    if (Index==INDEX_NONE) return;
+    Item->Sequence=Index;
+    Item->StartedAt=FPlatformTime::Seconds()-FMath::Max(0,Time)/1000.0;
+    Item->Image->SetRenderOpacity(0);
+}
+
+void FWowUiModelRenderer::TickItemModels(double Now)
+{
+    if (ItemModels.IsEmpty()) return;
+    const FVector4 Root=Frames.GetLayoutRect(Frames.FindFrame(TEXT("UIParent")));
+    const double Aspect=Root.W>0 ? Root.Z/Root.W : 4.0/3.0;
+    const double DdcToFrameXml=FrameXmlHeight*FMath::Sqrt(1.0+Aspect*Aspect);
+    TArray<int64,TInlineAllocator<5>> Finished;
+    for (auto It=ItemModels.CreateIterator();It;++It)
+    {
+        auto& Item=*It.Value();
+        auto* Image=Item.Image.Get();
+        if (!Image || !Image->GetParent()) { It.RemoveCurrent(); continue; }
+        if (Item.Sequence==INDEX_NONE) continue;
+
+        const auto& Model=*Item.Model;
+        const auto& Track=Model.AnimationTracks[Item.Sequence];
+        const double Time=FMath::Max(0.0,(Now-Item.StartedAt)*1000.0);
+        if (Time>=Track.Duration)
+        {
+            Image->SetRenderOpacity(0);
+            Item.Sequence=INDEX_NONE;
+            Finished.Add(It.Key());
+            continue;
+        }
+        const auto* Def=Frames.GetFrameDef(It.Key());
+        const FVector BoundsSize=Model.BoundingBox.GetSize();
+        const FVector2D Size=FVector2D(BoundsSize.X,BoundsSize.Y)*DdcToFrameXml;
+        if (Size!=Item.NaturalSize)
+        {
+            if (Def && ((Def->Width==0 && Def->Height==0)
+                || FVector2D(Def->Width,Def->Height).Equals(Item.NaturalSize,KINDA_SMALL_NUMBER)))
+                Frames.SetFrameSize(It.Key(),Size.X,Size.Y);
+            Item.NaturalSize=Size;
+        }
+        const auto& Bone=Track.BoneTracks[0];
+        const FVector Pivot=Model.Bones[0].PivotPoint;
+        const FVector Translation=SampleItemModelKeys(Bone.TransTimestamps,Bone.TransValues,Time,FVector::ZeroVector);
+        const FVector Scale=SampleItemModelKeys(Bone.ScaleTimestamps,Bone.ScaleValues,Time,FVector::OneVector);
+        const FVector Position=(Item.Quad.Min-Pivot)*Scale+Pivot+Translation;
+        const FVector Extent=Item.Quad.GetSize()*Scale;
+        const auto* View=Views.Find(It.Key());
+        const double ModelScale=View && View->Scale>0 ? View->Scale : Def ? Def->ModelScale : 1.0;
+        const double Units=FrameXmlHeight*ScreenModelProjection*ModelScale*Frames.GetUIScale();
+        auto* Slot=CastChecked<UCanvasPanelSlot>(Image->Slot);
+        Slot->SetPosition(FVector2D(Position.X,-Position.Y)*Units);
+        Slot->SetSize(FVector2D(Extent.X,Extent.Y)*Units);
+        Image->SetRenderOpacity(Model.TextureWeights.IsValidIndex(Item.AlphaTrack)
+            ? Model.TextureWeights[Item.AlphaTrack].Sample(Item.Sequence,Time,Model.GlobalSequenceDurations,1.f)
+            : 1.f);
+    }
+    if (Context.EventSystem)
+        for (const auto Handle : Finished) Context.EventSystem->RunFrameScript(Handle,TEXT("OnAnimFinished"));
+}
+
 bool FWowUiModelRenderer::TrackPortraitHead(const FReferenceSkeleton& Skeleton,FName Bone,const FTransform& AnimatedHead,FVector& Position,FVector& Target,
     TConstArrayView<FTransform> StandPose)
 {
@@ -270,8 +406,9 @@ bool FWowUiModelRenderer::TrackPortraitHead(const FReferenceSkeleton& Skeleton,F
 
 void FWowUiModelRenderer::Tick(UWorld* World)
 {
-    if(!World || !Context.ResolveActor) return;
     const double Now=FPlatformTime::Seconds();
+    TickItemModels(Now);
+    if(!World || !Context.ResolveActor) return;
     for(auto& Pair:Slots)
     {
         auto& S=*Pair.Value;

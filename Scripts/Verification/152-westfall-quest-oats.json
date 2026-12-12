@@ -1,5 +1,5 @@
 {
-  "description": "Use the Westfall Sack of Oats with and without quest 151. Allow 300 seconds for natural respawn between successful runs.",
+  "description": "Use the Westfall Sack of Oats with and without quest 151. Keep its journal and tracker open across a pickup, stack increase, partial removal and final removal. Allow 300 seconds for natural respawn between successful runs.",
   "qaClass": 1,
   "qaLevel": 80,
   "qaGm": true,
@@ -13,7 +13,10 @@
     {"name":"oatsOpenLockCast","phase":"oats-active","direction":"tx","opcode":"012E","minCount":1,"maxCount":1},
     {"name":"oatsOpenLockReportsUse","phase":"oats-active","direction":"tx","opcode":"0481","minBytes":8,"maxBytes":8,"minCount":1,"maxCount":1},
     {"name":"oatsOpenLockDoesNotUseDirectly","phase":"oats-active","direction":"tx","opcode":"00B1","minCount":0,"maxCount":0},
-    {"name":"oatsLootResponse","phase":"oats-active","direction":"rx","opcode":"0160","minCount":1,"maxCount":1}
+    {"name":"oatsLootResponse","phase":"oats-active","direction":"rx","opcode":"0160","minCount":1,"maxCount":1},
+    {"name":"oatsBackpackPush","phase":"oats-pickup","direction":"rx","opcode":"0166","minBytes":45,"maxBytes":45,"minCount":1,"maxCount":1},
+    {"name":"oatsStackPush","phase":"oats-stack","direction":"rx","opcode":"0166","minBytes":45,"maxBytes":45,"minCount":1,"maxCount":1},
+    {"name":"removalDoesNotPushItems","phase":"oats-remove","direction":"rx","opcode":"0166","minCount":0,"maxCount":0}
   ],
   "steps": [
     {"op":"wait_world","timeout":140},
@@ -31,14 +34,23 @@
     {"op":"lua_wait","condition":"QAGoQuest() and GetItemCount(1528)==0","timeout":12},
     {"op":"wait_world_object_state","entry":2724,"state":1,"activation":1,"timeout":15},
     {"op":"lua_wait","condition":"WatchFrameLines:IsVisible() and WATCHFRAME_QUESTLINES[2] and WATCHFRAME_QUESTLINES[2].text:GetText()=='0/8 Handful of Oats'","timeout":6},
+    {"op":"lua","code":"QuestLog_OpenToQuest(assert(QAGoQuest()),true); QAQuestCounts={}; QAOatsPush={}; local observer=CreateFrame('Frame'); observer:RegisterEvent('QUEST_LOG_UPDATE'); observer:RegisterEvent('ITEM_PUSH'); observer:SetScript('OnEvent',function(_,event,bag,icon) if event=='QUEST_LOG_UPDATE' then local row=QAGoQuest(); local text=row and GetQuestLogLeaderBoard(1,row); local count=text and tonumber(text:match('(%d+)%s*/%s*8')); if count then QAQuestCounts[count]=true end else QAOatsPush[#QAOatsPush+1]={bag,icon} end end); function QAOatsVisible(count) local quest=QuestInfoObjective1; local tracker=WATCHFRAME_QUESTLINES[2]; local ratio=count..'/8'; return QuestLogDetailScrollFrame:IsVisible() and quest and quest:IsVisible() and (quest:GetText() or ''):find(ratio,1,true) and WatchFrameLines:IsVisible() and tracker and tracker.text:GetText()==ratio..' Handful of Oats' end"},
+    {"op":"lua_wait","condition":"QAOatsVisible(0)","timeout":8},
     {"op":"lua","code":"print('QA_MOVE oats-active')"},
     {"op":"click_world_object","entry":2724,"timeout":15},
     {"op":"lua_wait","condition":"LootFrame:IsVisible() and QAOatsSlot()","timeout":15},
     {"op":"capture","name":"03-westfall-oats-loot"},
-    {"op":"lua","code":"LootSlot(assert(QAOatsSlot()))"},
+    {"op":"lua","code":"print('QA_MOVE oats-pickup'); LootSlot(assert(QAOatsSlot()))"},
     {"op":"lua_wait","condition":"(function() local i=QAGoQuest(); if not i or GetItemCount(1528)~=1 then return false end; local text,kind,done=GetQuestLogLeaderBoard(1,i); return text and text:match('1%s*/%s*8') and kind=='item' and not done end)()","timeout":12},
-    {"op":"lua_wait","condition":"WatchFrameLines:IsVisible() and WATCHFRAME_QUESTLINES[2] and WATCHFRAME_QUESTLINES[2].text:GetText()=='1/8 Handful of Oats'","timeout":6},
-    {"op":"lua","code":"CloseLoot(); local text=GetQuestLogLeaderBoard(1,QAGoQuest()); print('QA_WORLD_OBJECT_OATS',text,GetItemCount(1528),WATCHFRAME_QUESTLINES[2].text:GetText()); if not QuestLogFrame:IsVisible() then ToggleQuestLog() end; QuestLog_SetSelection(QAGoQuest()); QuestLog_Update()"},
-    {"op":"capture","name":"04-westfall-quest-progress-one-of-eight"}
+    {"op":"lua_wait","condition":"QAQuestCounts[1] and QAOatsVisible(1) and #QAOatsPush==1 and QAOatsPush[1][1]==0 and QAOatsPush[1][2]==GetItemIcon(1528)","timeout":8},
+    {"op":"capture","name":"04-westfall-quest-progress-one-of-eight"},
+    {"op":"lua","code":"QAQuestCounts={}; print('QA_MOVE oats-stack'); SendChatMessage('.additem 1528 1','SAY')"},
+    {"op":"lua_wait","condition":"QAQuestCounts[2] and QAOatsVisible(2) and GetItemCount(1528)==2 and #QAOatsPush==2 and QAOatsPush[2][1]==0 and QAOatsPush[2][2]==GetItemIcon(1528)","timeout":12},
+    {"op":"capture","name":"05-westfall-quest-progress-two-of-eight"},
+    {"op":"lua","code":"QAQuestCounts={}; print('QA_MOVE oats-remove'); SendChatMessage('.additem 1528 -1','SAY')"},
+    {"op":"lua_wait","condition":"QAQuestCounts[1] and QAOatsVisible(1) and GetItemCount(1528)==1 and #QAOatsPush==2","timeout":12},
+    {"op":"lua","code":"QAQuestCounts={}; SendChatMessage('.additem 1528 -1','SAY')"},
+    {"op":"lua_wait","condition":"QAQuestCounts[0] and QAOatsVisible(0) and GetItemCount(1528)==0 and #QAOatsPush==2","timeout":12},
+    {"op":"capture","name":"06-westfall-quest-progress-after-removal"}
   ]
 }

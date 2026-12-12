@@ -20,6 +20,8 @@ public:
     void Position(int64 Handle,const FVector& Value);
     void TryOn(int64 Handle,uint32 ItemId,uint32 Type);
     void Dress(int64 Handle,bool Dressed);
+    void SetItemModelIcon(int64 Handle,const FString& Icon);
+    void PlayItemModelSequence(int64 Handle,uint32 Sequence,int32 Time);
     void Tabard(int64 Handle,const FWowGuildEmblem& Value,uint32 Display);
     void SetAssets(class FMpqManager* InMpq,class FWowAssetCache* InCache) { Mpq=InMpq; Cache=InCache; }
     void Tick(UWorld* World);
@@ -28,11 +30,15 @@ public:
         TConstArrayView<FTransform> StandPose={});
 private:
     struct FSlot;
+    struct FItemModel;
+    FItemModel* GetItemModel(int64 Handle);
+    void TickItemModels(double Now);
     bool SetPortraitArt(FSlot& Slot,const FString& Art);
     void ShowTemporaryPortrait(FSlot& Slot);
     FWowFrameManager& Frames;
     FWowLuaContext& Context;
     TMap<FString,TUniquePtr<FSlot>> Slots;
+    TMap<int64,TUniquePtr<FItemModel>> ItemModels;
     struct FView { float Facing=0,Scale=0; FVector Position=FVector::ZeroVector; };
     TMap<int64,FView> Views;
     class FMpqManager* Mpq=nullptr;

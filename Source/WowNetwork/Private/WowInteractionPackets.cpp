@@ -411,7 +411,14 @@ void FWowPacketHandler::HandleItemPushResult(FPacketReader& R)
     Notice.Count=R.ReadU32(); const uint32 Total=R.ReadU32();
     if(!Notice.Player || !Notice.Item || !Notice.Count || Received>1 || Created>1 || Show>1) return;
     Notice.Received=Received!=0; Notice.Created=Created!=0;
-    if(Show) RecordLootNotification(Notice);
+    Notice.bShowInChat=Show!=0;
+    // The base inventory's keyring slots use FrameXML's negative container ID.
+    // UINT32_MAX means the item went into an existing stack.
+    constexpr uint32 FirstKeyringSlot=86, KeyringSlots=32;
+    Notice.ItemPushBag=Bag==255
+        ? (Slot-FirstKeyringSlot<KeyringSlots ? -2 : 0)
+        : int32(Bag)+1;
+    if(Show || Notice.Player==EntityManager.LocalPlayerGuid) RecordLootNotification(Notice);
     UE_LOG(LogWowInteraction,Log,TEXT("ItemReceived: player=%llu item=%u count=%u total=%u bag=%u slot=%u"),Notice.Player,Notice.Item,Notice.Count,Total,Bag,Slot);
 }
 

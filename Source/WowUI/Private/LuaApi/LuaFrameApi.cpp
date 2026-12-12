@@ -120,6 +120,25 @@ static int LF_ModelUnit(lua_State* L)
     return 0;
 }
 
+static int LF_ModelSequence(lua_State* L, bool bExplicitTime)
+{
+    const uint32 Sequence=luaL_checkinteger(L,2);
+    const int32 Time=bExplicitTime ? luaL_checkinteger(L,3) : 0;
+    auto* C=WowLuaApi::GetContext(L);
+    if (C && C->FrameManager && C->FrameManager->OnModelSequence)
+        C->FrameManager->OnModelSequence(GetFrameHandle(L),Sequence,Time);
+    return 0;
+}
+
+static int LF_ReplaceIconTexture(lua_State* L)
+{
+    const FString Icon=UTF8_TO_TCHAR(luaL_checkstring(L,2));
+    auto* C=WowLuaApi::GetContext(L);
+    if (C && C->FrameManager && C->FrameManager->OnModelIcon)
+        C->FrameManager->OnModelIcon(GetFrameHandle(L),Icon);
+    return 0;
+}
+
 static int64 GetMouseQueryHandle(lua_State* L, int ArgIdx = 1)
 {
 	luaL_checktype(L, ArgIdx, LUA_TTABLE);
@@ -3701,7 +3720,9 @@ static const luaL_Reg FrameMethods[] =
 
 	// Texture methods on frames
 	{"SetRotation", [](lua_State* L) -> int { return LF_ModelScalar(L,false,false); }},
-	{"SetSequence", [](lua_State* L) -> int { return 0; }},
+	{"SetSequence", [](lua_State* L) -> int { return LF_ModelSequence(L,false); }},
+    {"SetSequenceTime", [](lua_State* L) -> int { return LF_ModelSequence(L,true); }},
+    {"ReplaceIconTexture", LF_ReplaceIconTexture},
 	{"SetDesaturated", LF_TextureDesaturated},
 	{"IsDesaturated", [](lua_State* L) -> int { lua_getfield(L,1,"__desaturated"); lua_pushboolean(L,lua_toboolean(L,-1)); return 1; }},
 	{"SetBlendMode", LF_TextureBlendMode},

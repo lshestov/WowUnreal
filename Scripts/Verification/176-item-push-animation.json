@@ -1,0 +1,24 @@
+{
+  "description": "Play the stock bag item model with two different icons, check the selected bag, and capture the change in position and the completed state.",
+  "character": "",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and MainMenuBarBackpackButtonItemAnim and CharacterBag0SlotItemAnim","timeout":30},
+    {"op":"move_pointer","x":0.84,"y":0.43},
+    {"op":"lua","code":"QABagAnim=MainMenuBarBackpackButtonItemAnim; QAPack=MainMenuBarBackpackButton:GetID(); QAFinishes=0; local finish=assert(ItemAnim_OnAnimFinished); ItemAnim_OnAnimFinished=function(self,...) if self==QABagAnim then QAFinishes=QAFinishes+1 end; return finish(self,...) end; assert(QAPack==0 and not QABagAnim:IsShown()); ItemAnim_OnEvent(QABagAnim,'ITEM_PUSH',CharacterBag0Slot:GetID(),'Interface/Icons/INV_Fabric_Linen_01'); assert(not QABagAnim:IsShown())"},
+    {"op":"capture","name":"01-backpack-before-pickup"},
+    {"op":"lua","code":"ItemAnim_OnEvent(QABagAnim,'ITEM_PUSH',QAPack,'Interface/Icons/INV_Misc_Food_18'); assert(QABagAnim:IsShown())"},
+    {"op":"wait","seconds":0.16},
+    {"op":"lua","code":"assert(QABagAnim:IsVisible() and QABagAnim:GetWidth()>0 and QABagAnim:GetHeight()>0 and QAFinishes==0); print('QA_BAG_ANIMATION',QABagAnim:GetLeft(),QABagAnim:GetBottom(),QABagAnim:GetWidth(),QABagAnim:GetHeight())"},
+    {"op":"capture","name":"02-meat-item-animation-early"},
+    {"op":"lua_wait","condition":"QAFinishes==1 and not QABagAnim:IsShown()","timeout":4},
+    {"op":"lua","code":"ItemAnim_OnEvent(QABagAnim,'ITEM_PUSH',QAPack,'Interface/Icons/INV_Misc_Food_18'); assert(QABagAnim:IsShown()); QABagAnim:SetSequenceTime(0,480)"},
+    {"op":"wait","seconds":0.06},
+    {"op":"capture","name":"03-meat-item-animation-late"},
+    {"op":"lua_wait","condition":"QAFinishes==2 and not QABagAnim:IsShown()","timeout":4},
+    {"op":"lua","code":"ItemAnim_OnEvent(QABagAnim,'ITEM_PUSH',QAPack,'Interface/Icons/INV_Fabric_Linen_01'); assert(QABagAnim:IsShown())"},
+    {"op":"wait","seconds":0.16},
+    {"op":"capture","name":"04-replaced-linen-item-icon"},
+    {"op":"lua_wait","condition":"QAFinishes==3 and not QABagAnim:IsShown()","timeout":4},
+    {"op":"capture","name":"05-backpack-animation-finished"}
+  ]
+}

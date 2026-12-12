@@ -6,6 +6,7 @@ struct FWowLootUiView
 {
     FWowLootState Loot;
     uint32 MasterRevision=MAX_uint32,ErrorRevision=0,EventSequence=0,NoticeSequence=0;
+    uint32 ItemPushSequence=0;
     TMap<int32,uint64> SlotSignatures;
     TSet<uint32> Started,Cancelled;
     TMap<uint32,int32> ConfirmRoll;
@@ -268,9 +269,26 @@ void WowLuaApi::UpdateLootState(lua_State* L)
         }
         Chat(C,TEXT("CHAT_MSG_LOOT"),Text,Event.Player); V.EventSequence=Event.Sequence;
     }
+    for (const auto& Notice : H->LootNotifications)
+    {
+        if (Notice.Sequence<=V.ItemPushSequence) continue;
+        if (!Notice.Money && Notice.Player==Local(C))
+        {
+            if (!QueryItemTemplate(C,Notice.Item)) break;
+            const FString Icon=ItemIconForUi(C,Notice.Item);
+            E->FireEventTyped(TEXT("ITEM_PUSH"),[&](lua_State* S)
+            {
+                lua_pushinteger(S,Notice.ItemPushBag);
+                lua_pushstring(S,TCHAR_TO_UTF8(*Icon));
+                return 2;
+            });
+        }
+        V.ItemPushSequence=Notice.Sequence;
+    }
     for(const auto& Notice:H->LootNotifications)
     {
         if(Notice.Sequence<=V.NoticeSequence) continue;
+        if(!Notice.bShowInChat) { V.NoticeSequence=Notice.Sequence; continue; }
         const bool Self=Notice.Player==Local(C); FString Text;
         if(Notice.Money) Text=Format(L,Global(L,Notice.Sole?"YOU_LOOT_MONEY":"LOOT_MONEY_SPLIT"),{MoneyText(L,Notice.Count)});
         else
