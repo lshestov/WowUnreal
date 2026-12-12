@@ -51,14 +51,28 @@ bool FWowHudTutorials::RunTest(const FString&)
 
     TArray<uint8> Bytes;
     for (const FString& Path : {FString(TEXT("Interface\\FrameXML\\GlobalStrings.lua")),
+        FString(TEXT("Interface\\FrameXML\\UIPanelTemplates.lua")),
         FString(TEXT("Interface\\FrameXML\\TutorialFrame.lua")),
         FString(TEXT("Interface\\FrameXML\\MainMenuBarBagButtons.lua"))})
     {
         if (!TestTrue(Path, Mpq.ReadFile(Path, Bytes) && Lua.ExecuteBuffer(Bytes, Path))) return false;
     }
+
+    const FString PanelTemplatesPath = TEXT("Interface\\FrameXML\\UIPanelTemplates.xml");
+    if (!TestTrue(TEXT("Load the Wrath panel templates"), Mpq.ReadFile(PanelTemplatesPath, Bytes))) return false;
+    const TSet<FString> TutorialTemplates = {TEXT("UIPanelCloseButton"), TEXT("UIPanelScrollUpButtonTemplate"),
+        TEXT("UIPanelScrollDownButtonTemplate"), TEXT("UIPanelScrollBarTemplate"), TEXT("UIPanelScrollFrameTemplate")};
+    for (const auto& Definition : FWowFrameXmlParser::ParseXml(Bytes, PanelTemplatesPath))
+    {
+        if (Definition.Type == FWowXmlDirective::EType::Texture && Definition.TextureDef.Name == TEXT("UIPanelScrollBarButton"))
+            Frames.LoadTextureDefinition(Definition.TextureDef, Definition.TextureParent);
+        if (Definition.Type == FWowXmlDirective::EType::Frame && Definition.FrameDef.bVirtual
+            && TutorialTemplates.Contains(Definition.FrameDef.Name))
+            Frames.CreateFrame(Definition.FrameDef);
+    }
+
     if (!TestTrue(TEXT("Supply the UIParent and player dependencies of the isolated panel"),
         Lua.ExecuteString(TEXT(R"lua(
-        function ScrollFrame_OnLoad() end
         function UIParent_ManageFramePositions() end
         function UnitLevel() return 1 end
         function HideUIPanel(frame) frame:Hide() end
@@ -92,6 +106,27 @@ bool FWowHudTutorials::RunTest(const FString&)
 
     TestTrue(TEXT("The unmodified FrameXML resolves the pulser through an anonymous animation group"),
         Lua.ExecuteString(TEXT("assert(TutorialFrameCallOutPulser:GetRegionParent()==TutorialFrameCallOut and not TutorialFrame:IsShown())")));
+    TestTrue(TEXT("The tutorial inherits and initializes the stock scrollbar and its buttons"),
+        Lua.ExecuteString(TEXT(R"lua(
+        local scroll = TutorialFrameTextScrollFrame
+        local bar = TutorialFrameTextScrollFrameScrollBar
+        assert(bar:GetParent()==scroll and scroll:GetScrollChild()==TutorialFrameTextScrollChildFrame)
+        assert(scroll.offset==0 and not bar:IsShown())
+        assert(TutorialFrameTextScrollFrameScrollBarScrollUpButton:IsEnabled()==0)
+        assert(TutorialFrameTextScrollFrameScrollBarScrollDownButton:IsEnabled()==0)
+    )lua")));
+    const TArray<int64> TutorialChildren = Frames.GetChildHandles(Tutorial);
+    const int64* HeaderClose = TutorialChildren.FindByPredicate([&Frames](int64 Handle)
+    {
+        const auto* Definition = Frames.GetFrameDef(Handle);
+        return Definition && Definition->bAnonymous && Definition->Type == EWowFrameType::Button;
+    });
+    if (!TestNotNull(TEXT("Find the anonymous title-bar close button"), HeaderClose)) return false;
+    const auto* HeaderCloseDef = Frames.GetFrameDef(*HeaderClose);
+    const auto* HeaderCloseTexture = Frames.GetNamedTexture(Frames.EnsureButtonTexture(*HeaderClose, TEXT("Normal")));
+    TestTrue(TEXT("The title-bar close button inherits the stock size and texture"), HeaderCloseDef->Width == 32.f
+        && HeaderCloseDef->Height == 32.f && HeaderCloseTexture && HeaderCloseTexture->GetBrush().GetResourceObject());
+
     TestTrue(TEXT("No tutorial is dispatched before the authenticated account flags arrive"),
         Lua.ExecuteString(TEXT("assert(GetTutorialsEnabled() and GetCVarDefault('showTutorials')=='1'); TriggerTutorial(34); assert(#Seen==0 and not CanResetTutorials())")));
 
@@ -124,8 +159,9 @@ bool FWowHudTutorials::RunTest(const FString&)
         Frames.IsPointerOverFrameAboveNativeWindows(CloseScreen.X, CloseScreen.Y));
     TestFalse(TEXT("The raised panel does not block native controls outside its rectangle"),
         Frames.IsPointerOverFrameAboveNativeWindows(0, 0));
-    TestTrue(TEXT("The original close script hides the tutorial"),
-        Lua.ExecuteString(TEXT("TutorialFrame_Hide(); assert(not TutorialFrame:IsShown())")));
+    Frames.DispatchClick(*HeaderClose, TEXT("LeftButton"), false);
+    TestTrue(TEXT("The title-bar close button runs the original tutorial close script"),
+        Lua.ExecuteString(TEXT("assert(not TutorialFrame:IsShown())")));
     TestFalse(TEXT("Closing the tutorial restores native input beneath its former buttons"),
         Frames.IsPointerOverFrameAboveNativeWindows(CloseScreen.X, CloseScreen.Y));
 

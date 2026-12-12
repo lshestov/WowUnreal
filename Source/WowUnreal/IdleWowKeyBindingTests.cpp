@@ -123,7 +123,14 @@ bool FIdleWowNativeBindingsTest::RunTest(const FString&)
     Player.SetField(UnitField::HEALTH,70); Player.SetField(UnitField::POWER2,200);
     Handler.ActionButtons.SetNumZeroed(144); Handler.ActionButtons[73]=78;
     uint32 SentSpell=0; Connection.OnLocalCastSent.BindLambda([&](uint32 Spell,uint8){SentSpell=Spell;});
+    Check(TEXT("Subscribe to action-bar state updates"),TEXT(R"LUA(
+        ActionStateUpdates=0
+        local listener=CreateFrame('Frame',nil,UIParent)
+        listener:SetScript('OnEvent',function() ActionStateUpdates=ActionStateUpdates+1 end)
+        listener:RegisterEvent('ACTIONBAR_UPDATE_STATE')
+    )LUA"));
     Tap(EKeys::Two);
+    Check(TEXT("Native action 2 refreshes action-bar state once"),TEXT("assert(ActionStateUpdates==1)"));
     FWowWorldSocket::FQueuedPacket Queued;
     if(TestTrue(TEXT("Native action 2 submits the Heroic Strike request"),Connection.WorldSocket->SendQueue.Dequeue(Queued) && Queued.Frame.Num()>=16))
     {

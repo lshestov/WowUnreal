@@ -115,6 +115,7 @@ bool FWowServerSpellCooldownTest::RunTest(const FString&)
     Other = Fireball;
     Other[13] = Other[14] = 0; // Fireball has no authored individual/category recovery.
     Handler.HandlePacket(0x0134, Other);
+    AddExpectedMessagePlain(TEXT("Spell 133 failed with reason 51"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Exact, 1);
     Handler.HandlePacket(0x0130, {7, 133, 0, 0, 0, 51}); // counter, spell ID, SPELL_FAILED_MOVING
     CheckLua(TEXT("Foreign packets, incomplete lists and cast rejections leave both timers alone"), TEXT(R"lua(
         assert(GetSpellCooldown(133) == fireballStart and GetActionCooldown(1) == fireballStart)

@@ -71,6 +71,7 @@ bool FWowContactPacketsTest::RunTest(const FString&)
     Handler.HandlePacket(WowOpcode::SMSG_FRIEND_STATUS, {8,99,0,0,0,0,0,0,0});
     TestEqual(TEXT("Several messages about an unknown friend share one name query"), Lookups, 1);
     TestEqual(TEXT("The UI retains each actual result until its name arrives"), Handler.ContactNotices.Num(), 3);
+    AddExpectedMessagePlain(TEXT("NAME_QUERY_RESPONSE: GUID=99 not found"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Exact, 1);
     Handler.HandlePacket(WowOpcode::SMSG_NAME_QUERY_RESPONSE,{1,99,1});
     TestTrue(TEXT("Failed name lookup releases waiting messages"), Handler.MissingContactNames.Contains(99));
     Handler.ResetContacts();

@@ -413,6 +413,7 @@ bool FIdleWowCorpseLootInteractionTest::RunTest(const FString&)
     GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
     auto* Controller=World->SpawnActor<AWowGameplayController>();
     Controller->ConnectionManager=NewObject<UWowConnectionManager>(Controller);
+    Controller->BindEntityEvents();
     auto& Connection=*Controller->ConnectionManager;
     // No Connect(), socket handle or worker thread: inspect the ordinary
     // outgoing packet queue without opening any network connection.
@@ -423,24 +424,25 @@ bool FIdleWowCorpseLootInteractionTest::RunTest(const FString&)
     constexpr uint64 Guid=0xF130000045000123ULL;
     auto& Corpse=Handler.EntityManager.PromoteToTyped(Guid,WowTypeMask::OBJECT|WowTypeMask::UNIT);
     Corpse.SetField(UnitField::HEALTH,0); Corpse.SetField(UnitField::MAXHEALTH,50);
-    Controller->TargetGuid=Guid;
-    const auto ExpectPacket=[&](const TCHAR* Label,uint32 ExpectedOpcode)
+    const auto ExpectPacket=[&](const TCHAR* Label,uint32 ExpectedOpcode,uint64 ExpectedTarget)
     {
         FWowWorldSocket::FQueuedPacket Queued;
         if(!TestTrue(Label,Socket.SendQueue.Dequeue(Queued) && Queued.Frame.Num()==14)) return;
         const TArray<uint8>& Packet=Queued.Frame;
         uint32 Opcode=0; uint64 Target=0;
         FMemory::Memcpy(&Opcode,Packet.GetData()+2,4); FMemory::Memcpy(&Target,Packet.GetData()+6,8);
-        TestEqual(TEXT("Interaction uses the intended opcode"),Opcode,ExpectedOpcode);
-        TestEqual(TEXT("Interaction retains the exact corpse GUID"),Target,Guid);
-        TestTrue(TEXT("One click sends only one request"),Socket.SendQueue.IsEmpty());
+        TestEqual(TEXT("Request uses the expected opcode"),Opcode,ExpectedOpcode);
+        TestEqual(TEXT("Request contains the expected target GUID"),Target,ExpectedTarget);
+        TestTrue(TEXT("The action sends only one request"),Socket.SendQueue.IsEmpty());
     };
+    Controller->SetTarget(Guid);
+    ExpectPacket(TEXT("Selecting the corpse sends CMSG_SET_SELECTION"),WowOpcode::CMSG_SET_SELECTION,Guid);
     for(const bool HasDeathMarker:{false,true})
     {
         if(HasDeathMarker) Controller->DeadEntityGuids.Add(Guid); else Controller->DeadEntityGuids.Remove(Guid);
         Corpse.SetField(UnitField::DYNAMIC_FLAGS,WowDynFlags::LOOTABLE);
         Controller->InteractWithTarget();
-        ExpectPacket(TEXT("A lootable corpse still sends CMSG_LOOT"),WowOpcode::CMSG_LOOT);
+        ExpectPacket(TEXT("A lootable corpse still sends CMSG_LOOT"),WowOpcode::CMSG_LOOT,Guid);
         TestEqual(TEXT("A valid request is tracked until the server responds"),Handler.PendingLootGuid,Guid);
 
         // Eligibility does not bypass authoritative ownership/permission errors.
@@ -459,10 +461,24 @@ bool FIdleWowCorpseLootInteractionTest::RunTest(const FString&)
     }
     Corpse.SetField(UnitField::HEALTH,50); Corpse.SetField(UnitField::NPC_FLAGS,WowNpcFlags::GOSSIP);
     Controller->InteractWithTarget();
-    ExpectPacket(TEXT("A resurrected unit uses its live interaction despite a stale death marker"),WowOpcode::CMSG_GOSSIP_HELLO);
+    ExpectPacket(TEXT("A resurrected unit uses its live interaction despite a stale death marker"),WowOpcode::CMSG_GOSSIP_HELLO,Guid);
+
+    Corpse.SetField(UnitField::HEALTH,0);
+    Corpse.SetField(UnitField::DYNAMIC_FLAGS,WowDynFlags::LOOTABLE);
+    Controller->GameplayProbePointer=FVector2D(100,100);
+    Controller->OnRightClick();
+    TestTrue(TEXT("The right-button press begins in the world"),Controller->RightWorldPress.Active);
+    // Supply the picked unit because the fixture has no viewport for hit testing.
+    Controller->RightWorldPress.Guid=Guid;
     Handler.EntityManager.Remove(Guid);
-    Controller->InteractWithTarget();
-    TestTrue(TEXT("A removed unit with a stale death marker cannot request loot"),Socket.SendQueue.IsEmpty() && Handler.PendingLootGuid==0);
+    ExpectPacket(TEXT("Removing the selected corpse clears the server selection"),WowOpcode::CMSG_SET_SELECTION,0);
+    TestFalse(TEXT("Entity removal clears its death marker"),Controller->DeadEntityGuids.Contains(Guid));
+    const uint32 ErrorRevision=Handler.LootErrorRevision;
+    Controller->OnRightClickReleased();
+    TestTrue(TEXT("Releasing over a removed corpse cannot reselect it or send a request"),
+        Controller->TargetGuid==0 && Connection.GetTargetGuid()==0 && Socket.SendQueue.IsEmpty());
+    TestTrue(TEXT("Releasing over a removed corpse leaves loot state unchanged"),
+        Handler.PendingLootGuid==0 && Handler.LootErrorRevision==ErrorRevision);
     Connection.State=EWowSessionState::Disconnected;
     Controller->Destroy(); World->DestroyWorld(false); GEngine->DestroyWorldContext(World);
     return true;
