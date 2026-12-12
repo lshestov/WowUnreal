@@ -9,14 +9,86 @@ void AppendHunterServiceValue(TArray<uint8>& Data, const ValueType& Value)
 {
     Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
 }
+
+bool ReadPetNameText(FPacketReader& Reader, FString& Value, int32 Capacity)
+{
+    int32 Length = 0;
+    while (Length < Reader.Remaining() && Length < Capacity && Reader.Data[Reader.Pos + Length]) ++Length;
+    if (Length == Capacity || !Reader.CanRead(Length + 1)) return false;
+    Value = Reader.ReadCString();
+    return true;
+}
 }
 
 void FWowPacketHandler::RegisterHunterServiceHandlers()
 {
     Handlers.Add(WowOpcode::MSG_LIST_STABLED_PETS, &FWowPacketHandler::HandleStableList);
     Handlers.Add(WowOpcode::SMSG_STABLE_RESULT, &FWowPacketHandler::HandleStableResult);
+    Handlers.Add(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, &FWowPacketHandler::HandlePetNameResponse);
     Handlers.Add(WowOpcode::MSG_TALENT_WIPE_CONFIRM, &FWowPacketHandler::HandleTalentWipeOffer);
     Handlers.Add(WowOpcode::SMSG_SUMMON_REQUEST, &FWowPacketHandler::HandleSummonOffer);
+}
+
+FWowPacketHandler::FPetNameTarget FWowPacketHandler::LocalPetNameTarget() const
+{
+    const auto* Player = EntityManager.GetLocalPlayer();
+    const uint64 Guid = Player ? Player->GetField64(UnitField::SUMMON) : 0;
+    const auto* Pet = Guid ? EntityManager.Find(Guid) : nullptr;
+    if (!Pet || !Pet->IsUnit() || Pet->IsPlayer()) return {};
+    return {Guid, Pet->GetField(UnitField::PETNUMBER), Pet->GetField(UnitField::PET_NAME_TIMESTAMP)};
+}
+
+const FString* FWowPacketHandler::FindLocalPetName(uint64 Guid) const
+{
+    if (NamedLocalPet.Guid != Guid || LocalPetName.IsEmpty()) return nullptr;
+    return NamedLocalPet == LocalPetNameTarget() ? &LocalPetName : nullptr;
+}
+
+void FWowPacketHandler::RefreshLocalPetName()
+{
+    const FPetNameTarget Pet = LocalPetNameTarget();
+    if (!Pet.Number || NamedLocalPet == Pet || PendingPetNames.Contains(Pet.Number) || !OnSendPacket.IsBound()) return;
+
+    TArray<uint8> Query;
+    AppendHunterServiceValue(Query, Pet.Number);
+    AppendHunterServiceValue(Query, Pet.Guid);
+    // Replies carry a pet number only. Keep the requested GUID and timestamp until its reply arrives.
+    PendingPetNames.Add(Pet.Number, Pet);
+    OnSendPacket.Execute(WowOpcode::CMSG_PET_NAME_QUERY, Query);
+}
+
+void FWowPacketHandler::HandlePetNameResponse(FPacketReader& Reader)
+{
+    if (!Reader.CanRead(10)) return;
+    const uint32 Number = Reader.ReadU32();
+    if (!PendingPetNames.Contains(Number)) return;
+
+    FString Name;
+    if (!ReadPetNameText(Reader, Name, 80) || !Reader.CanRead(5)) return;
+    const uint32 Timestamp = Reader.ReadU32();
+    const uint8 HasDeclinedNames = Reader.ReadU8();
+    if (HasDeclinedNames > 1 || (Name.IsEmpty() && (Timestamp || HasDeclinedNames))) return;
+    if (HasDeclinedNames)
+    {
+        FString DeclinedName;
+        for (int32 Case = 0; Case < 5; ++Case)
+            if (!ReadPetNameText(Reader, DeclinedName, 96)) return;
+    }
+    if (Reader.Remaining()) return;
+
+    FPetNameTarget Requested;
+    PendingPetNames.RemoveAndCopyValue(Number, Requested);
+    const FPetNameTarget Current = LocalPetNameTarget();
+    if (!(Requested == Current))
+    {
+        RefreshLocalPetName();
+        return;
+    }
+    if (!Name.IsEmpty() && Timestamp != Current.Timestamp) return;
+
+    NamedLocalPet = Current;
+    LocalPetName = MoveTemp(Name);
+    if (!LocalPetName.IsEmpty()) OnLocalPetName.Broadcast(Current.Guid);
 }
 
 void FWowPacketHandler::SetAmmo(uint32 ItemId)
@@ -191,6 +263,9 @@ void FWowPacketHandler::ResetHunterServices()
 {
     CloseStable();
     ClosedStableListGuid = 0;
+    NamedLocalPet = {};
+    LocalPetName.Reset();
+    PendingPetNames.Reset();
     TalentWipeTrainerGuid = 0;
     ClearSummonOffer();
 }

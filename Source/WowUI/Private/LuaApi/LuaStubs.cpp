@@ -813,6 +813,11 @@ static int L_UnitName(lua_State* L)
             return 1;
         }
 
+        if (const auto* Name = Ctx->ConnectionManager->PacketHandler.FindLocalPetName(Guid))
+        {
+            lua_pushstring(L, TCHAR_TO_UTF8(**Name));
+            return 1;
+        }
         for(const auto& Pair:Ctx->ConnectionManager->PacketHandler.RemoteGroupMembers)
             if(Pair.Value.Pet.Guid==Guid && !Pair.Value.PetName.IsEmpty()) {lua_pushstring(L,TCHAR_TO_UTF8(*Pair.Value.PetName)); return 1;}
         // For NPCs, look up by entry ID in creature name cache

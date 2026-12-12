@@ -147,6 +147,7 @@ namespace UnitField
     inline constexpr uint16 MOUNTDISPLAYID       = BASE + 0x003F;
     inline constexpr uint16 BYTES_1              = BASE + 0x0044; // byte0=StandState, byte1=PetTalents, byte2=StandFlags, byte3=AnimTier
     inline constexpr uint16 PETNUMBER            = BASE + 0x0045;
+    inline constexpr uint16 PET_NAME_TIMESTAMP   = BASE + 0x0046;
     inline constexpr uint16 PET_EXPERIENCE       = BASE + 0x0047;
     inline constexpr uint16 PET_NEXT_LEVEL_XP    = BASE + 0x0048;
     inline constexpr uint16 DYNAMIC_FLAGS        = BASE + 0x0049;

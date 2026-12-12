@@ -640,6 +640,11 @@ void AWowGameplayController::BindEntityEvents()
         }
         FireUIEvent(TEXT("PET_STABLE_UPDATE"));
     });
+    ConnectionManager->PacketHandler.OnLocalPetName.AddWeakLambda(this, [this](uint64 Guid)
+    {
+        FireUIEvent(TEXT("UNIT_NAME_UPDATE"), {TEXT("pet")});
+        if (TargetGuid == Guid) FireUIEvent(TEXT("UNIT_NAME_UPDATE"), {TEXT("target")});
+    });
     ConnectionManager->PacketHandler.OnTalentWipeOffer.AddWeakLambda(this, [this](uint32 Copper)
     {
         if (UIManager && UIManager->GetEventSystem())

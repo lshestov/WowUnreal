@@ -408,6 +408,8 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_GROUP_LIST              = 0x007D;
     inline constexpr uint16 SMSG_PARTY_COMMAND_RESULT    = 0x007F;
     inline constexpr uint16 SMSG_NAME_QUERY_RESPONSE     = 0x0051;
+    inline constexpr uint16 CMSG_PET_NAME_QUERY          = 0x0052;
+    inline constexpr uint16 SMSG_PET_NAME_QUERY_RESPONSE = 0x0053;
     inline constexpr uint16 SMSG_CREATURE_QUERY_RESPONSE = 0x0061;
     inline constexpr uint16 CMSG_GROUP_INVITE            = 0x006E;
     inline constexpr uint16 SMSG_GROUP_INVITE            = 0x006F;

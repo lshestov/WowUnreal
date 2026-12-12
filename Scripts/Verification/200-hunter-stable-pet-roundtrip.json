@@ -1,5 +1,5 @@
 {
-  "description": "Deposit and retrieve a hunter pet with the stock stable buttons and pet cursor. Inspect family, diet and display while the pet is in the stable.",
+  "description": "Deposit and retrieve a hunter pet with the stock stable buttons and pet cursor. Check family, diet, model, and the server's renamed pet across the HUD and stable slots.",
   "width": 1280,
   "height": 900,
   "qaClass": 3,
@@ -8,6 +8,10 @@
   "qaSpawnGuid": 80361,
   "qaSpawnOffset": 12,
   "qaPacketFrames": [
+    {"name": "rename-queries-the-current-pet", "direction": "tx", "opcode": "0052", "minBytes": 12, "maxBytes": 12, "minCount": 1, "phase": "pet-rename"},
+    {"name": "realm-returns-the-renamed-pet", "direction": "rx", "opcode": "0053", "minBytes": 17, "minCount": 1, "phase": "pet-rename"},
+    {"name": "retrieve-queries-the-summoned-pet", "direction": "tx", "opcode": "0052", "minBytes": 12, "maxBytes": 12, "minCount": 1, "phase": "stable-retrieve"},
+    {"name": "realm-returns-the-retrieved-pet-name", "direction": "rx", "opcode": "0053", "minBytes": 17, "minCount": 1, "phase": "stable-retrieve"},
     {"name": "deposit-request", "direction": "tx", "opcode": "0270", "minBytes": 8, "maxBytes": 8, "minCount": 1, "phase": "stable-deposit", "maxCount": 1},
     {"name": "retrieve-request", "direction": "tx", "opcode": "0271", "minBytes": 12, "maxBytes": 12, "minCount": 1, "phase": "stable-retrieve", "maxCount": 1}
   ],
@@ -18,7 +22,11 @@
     {"op": "select_entry", "entry": 113, "timeout": 25},
     {"op": "approach", "range": 12, "timeout": 20},
     {"op": "lua", "code": "assert(UnitName('target')=='Stonetusk Boar'); SendChatMessage('.pet create','SAY')"},
-    {"op": "lua_wait", "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Boar'", "timeout": 16},
+    {"op": "lua_wait", "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Boar' and UnitName('pet')=='Boar' and PetName:GetText()=='Boar'", "timeout": 16},
+    {"op": "lua", "code": "local f=CreateFrame('Frame'); f:RegisterEvent('CHAT_MSG_SYSTEM'); f:SetScript('OnEvent',function(_,_,msg) if type(msg)=='string' and msg:find('Name: Boar',1,true) then QAPetNumber=tonumber(msg:match('PetNumber: (%d+)')) end end); SendChatMessage('.pet list '..UnitName('player'),'SAY')"},
+    {"op": "lua_wait", "condition": "QAPetNumber and QAPetNumber>0", "timeout": 12},
+    {"op": "lua", "code": "assert(UnitName('player'):match('^Uiq') and UnitName('pet')=='Boar'); QAPetName='Bramble'; print('QA_MOVE pet-rename'); SendChatMessage('.pet rename '..UnitName('player')..' '..QAPetNumber..' '..QAPetName,'SAY')"},
+    {"op": "lua_wait", "condition": "UnitName('pet')==QAPetName and PetName:GetText()==QAPetName", "timeout": 16},
     {"op": "lua", "code": "SendChatMessage('.go creature 80340','SAY')"},
     {"op": "assert_position", "position": [-9465.95, 48.1419, 56.9676], "tolerance": 4, "timeout": 25},
     {"op": "wait_floor", "timeout": 30},
@@ -32,16 +40,16 @@
     {"op": "click_frame", "name": "PetStablePurchaseButton", "timeout": 10},
     {"op": "lua_wait", "condition": "QAPopup('CONFIRM_BUY_STABLE_SLOT',1)", "timeout": 16},
     {"op": "click_frame", "nameFromGlobal": "QAButton", "timeout": 10},
-    {"op": "lua_wait", "condition": "GetNumStableSlots()==1 and GetStablePetInfo(0) and GetMoney()==29500 and tonumber(PetStableMoneyFrameSilverButtonText:GetText())==95", "timeout": 16},
+    {"op": "lua_wait", "condition": "GetNumStableSlots()==1 and select(2,GetStablePetInfo(0))==QAPetName and UnitName('pet')==QAPetName and GetMoney()==29500 and tonumber(PetStableMoneyFrameSilverButtonText:GetText())==95", "timeout": 16},
     {"op": "lua", "code": "print('QA_MOVE stable-deposit')"},
     {"op": "drag_frame", "name": "PetStableCurrentPet", "destination": "PetStableStabledPet1", "timeout": 10},
-    {"op": "lua_wait", "condition": "not UnitExists('pet') and GetNumStablePets()==1 and select(4,GetStablePetInfo(1))=='Boar'", "timeout": 16},
+    {"op": "lua_wait", "condition": "not UnitExists('pet') and GetNumStablePets()==1 and select(4,GetStablePetInfo(1))=='Boar' and select(2,GetStablePetInfo(1))==QAPetName", "timeout": 16},
     {"op": "click_frame", "name": "PetStableStabledPet1", "timeout": 10},
-    {"op": "lua", "code": "assert(GetSelectedStablePet()==1 and PetStableModel:IsVisible() and select('#',GetStablePetFoodTypes(1))>0)"},
+    {"op": "lua", "code": "assert(GetSelectedStablePet()==1 and PetStableModel:IsVisible() and PetStableLevelText:GetText():find(QAPetName,1,true) and select('#',GetStablePetFoodTypes(1))>0)"},
     {"op": "capture", "name": "01-boar-in-stable"},
     {"op": "lua", "code": "print('QA_MOVE stable-retrieve')"},
     {"op": "drag_frame", "name": "PetStableStabledPet1", "destination": "PetStableCurrentPet", "timeout": 10},
-    {"op": "lua_wait", "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Boar' and GetNumStablePets()==0 and GetStablePetInfo(0)", "timeout": 16},
+    {"op": "lua_wait", "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Boar' and GetNumStablePets()==0 and select(2,GetStablePetInfo(0))==QAPetName and UnitName('pet')==QAPetName and PetName:GetText()==QAPetName and PetStableLevelText:GetText():find(QAPetName,1,true)", "timeout": 16},
     {"op": "capture", "name": "02-boar-active-after-retrieval"}
   ]
 }

@@ -396,6 +396,9 @@ public:
     void RequestStableList(uint64 Guid);
     void RequestStableAction(uint16 Opcode, uint32 PetNumber = 0);
     void CloseStable();
+    const FString* FindLocalPetName(uint64 Guid) const;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnLocalPetName, uint64);
+    FOnLocalPetName OnLocalPetName;
 
     uint64 TalentWipeTrainerGuid = 0;
     DECLARE_MULTICAST_DELEGATE_OneParam(FOnTalentWipeOffer, uint32);
@@ -1403,6 +1406,23 @@ private:
     void HandleAiReaction(FPacketReader& R);
     void HandleAccountDataTimes(FPacketReader& R);
     void HandleStandStateUpdate(FPacketReader& R);
+    struct FPetNameTarget
+    {
+        uint64 Guid = 0;
+        uint32 Number = 0;
+        uint32 Timestamp = 0;
+        bool operator==(const FPetNameTarget& Other) const
+        {
+            return Guid == Other.Guid && Number == Other.Number && Timestamp == Other.Timestamp;
+        }
+    };
+    FPetNameTarget NamedLocalPet;
+    FString LocalPetName;
+    TMap<uint32, FPetNameTarget> PendingPetNames;
+    FPetNameTarget LocalPetNameTarget() const;
+    void RefreshLocalPetName();
+    void HandlePetNameResponse(FPacketReader& Reader);
+
     void RegisterHunterServiceHandlers();
     void HandleStableList(FPacketReader& Reader);
     void HandleStableResult(FPacketReader& Reader);

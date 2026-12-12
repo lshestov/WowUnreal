@@ -134,6 +134,101 @@ bool FWowHunterServiceWireTest::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowLocalPetNamePacketsTest, "WowUnreal.Network.LocalPetName",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FWowLocalPetNamePacketsTest::RunTest(const FString&)
+{
+    constexpr uint64 First = 0xF14000000B000001ULL, Second = 0xF140000016000002ULL, Replacement = 0xF140000016000003ULL;
+    FWowPacketHandler Handler;
+    Handler.EntityManager.LocalPlayerGuid = 1;
+    Handler.EntityManager.PromoteToTyped(1, WowTypeMask::PLAYER);
+    const auto AddPet = [&Handler](uint64 Guid, uint32 Number, uint32 Stamp) -> FWowEntity&
+    {
+        auto& Pet = Handler.EntityManager.PromoteToTyped(Guid, WowTypeMask::UNIT);
+        Pet.SetField(UnitField::PETNUMBER, Number);
+        Pet.SetField(UnitField::PET_NAME_TIMESTAMP, Stamp);
+        return Pet;
+    };
+    AddPet(First, 11, 77);
+    auto& SecondPet = AddPet(Second, 22, 78);
+    AddPet(Replacement, 22, 79);
+
+    TArray<TArray<uint8>> Queries;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>& Body)
+    {
+        TestEqual(TEXT("Pet name query uses the stock opcode"), Opcode, uint32(WowOpcode::CMSG_PET_NAME_QUERY));
+        Queries.Add(Body);
+    });
+    TArray<uint64> Named;
+    Handler.OnLocalPetName.AddLambda([&](uint64 Guid) { Named.Add(Guid); });
+    const auto Activate = [&Handler](uint64 Guid)
+    {
+        constexpr uint32 Mask = 3u << UnitField::SUMMON;
+        TArray<uint8> Update{1, 0, 0, 0, 0, 1, 1, 1};
+        Update.Append(reinterpret_cast<const uint8*>(&Mask), sizeof(Mask));
+        Update.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+        Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Update);
+    };
+
+    Activate(First);
+    Activate(First);
+    TestTrue(TEXT("The request carries the pet number and full GUID exactly once"),
+        Queries.Num() == 1 && Queries[0] == TArray<uint8>({11, 0, 0, 0, 1, 0, 0, 11, 0, 0, 0x40, 0xF1}));
+    Activate(Second);
+    const TArray<uint8> OldName{11, 0, 0, 0, 'O', 'l', 'd', 0, 77, 0, 0, 0, 0};
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, OldName);
+    TestTrue(TEXT("A reply for the previous pet cannot name the active one"), Queries.Num() == 2 && Named.IsEmpty() &&
+        !Handler.FindLocalPetName(First) && !Handler.FindLocalPetName(Second));
+
+    const TArray<uint8> NameWithCases{22, 0, 0, 0, 'B', 'o', 'a', 'r', 0, 78, 0, 0, 0, 1,
+        'a', 0, 'b', 0, 'c', 0, 'd', 0, 'e', 0};
+    const TArray<uint8> TruncatedCases(NameWithCases.GetData(), NameWithCases.Num() - 1);
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, TruncatedCases);
+    TArray<uint8> TrailingByte = NameWithCases;
+    TrailingByte.Add(0);
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, TrailingByte);
+    const TArray<uint8> UnterminatedName{22, 0, 0, 0, 'N', 'o', ' ', 'e', 'n', 'd'};
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, UnterminatedName);
+    TestTrue(TEXT("Malformed names leave the valid request pending"), Named.IsEmpty() && !Handler.FindLocalPetName(Second));
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, NameWithCases);
+    const auto* Current = Handler.FindLocalPetName(Second);
+    TestTrue(TEXT("Exactly five grammatical forms may follow the base name"),
+        Current && *Current == TEXT("Boar") && Named == TArray<uint64>{Second});
+
+    SecondPet.SetField(UnitField::PET_NAME_TIMESTAMP, 79);
+    Activate(Second);
+    TestTrue(TEXT("The name timestamp invalidates the displayed name and triggers a new request"),
+        Queries.Num() == 3 && !Handler.FindLocalPetName(Second));
+    Activate(Replacement);
+    TestEqual(TEXT("Do not overlap requests when the persistent number is reused"), Queries.Num(), 3);
+    const TArray<uint8> OldGuidName{22, 0, 0, 0, 'O', 'l', 'd', 0, 79, 0, 0, 0, 0};
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, OldGuidName);
+    TestTrue(TEXT("The same number and timestamp still require a matching GUID"),
+        Named.Num() == 1 && !Handler.FindLocalPetName(Replacement) && Queries.Num() == 4 &&
+        Queries.Last() == TArray<uint8>({22, 0, 0, 0, 3, 0, 0, 22, 0, 0, 0x40, 0xF1}));
+
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, NameWithCases);
+    TestTrue(TEXT("An older name timestamp cannot replace the display"), Named.Num() == 1 && !Handler.FindLocalPetName(Replacement));
+    Activate(Replacement);
+    const TArray<uint8> Renamed{22, 0, 0, 0, 'B', 'r', 'a', 'm', 'b', 'l', 'e', 0, 79, 0, 0, 0, 0};
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, Renamed);
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, OldGuidName);
+    Current = Handler.FindLocalPetName(Replacement);
+    TestTrue(TEXT("The fresh name is retained and broadcast only for the current pet"),
+        Current && *Current == TEXT("Bramble") && Queries.Num() == 5 && Named == TArray<uint64>({Second, Replacement}));
+
+    Activate(0);
+    TestTrue(TEXT("A dismissed pet has no active name"), !Handler.FindLocalPetName(Replacement));
+    Activate(First);
+    const TArray<uint8> Missing{11, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    Handler.HandlePacket(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, Missing);
+    Activate(First);
+    TestTrue(TEXT("The stock not-found reply leaves no name or repeated requests"),
+        !Handler.FindLocalPetName(First) && Queries.Num() == 6 && Named.Num() == 2);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCoinageUpdateTest, "WowUnreal.Network.CoinageUpdate",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
