@@ -1,5 +1,5 @@
 {
-  "description": "Open the stock calendar on a new temporary character, wait for the real event list and check the realm month and navigation.",
+  "description": "Compare the stock calendar against an empty realm calendar after the list reply, including every day and the next month.",
   "qaClass": 1,
   "qaLevel": 12,
   "qaGm": false,
@@ -8,20 +8,84 @@
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
-    {"name":"pendingQuery","direction":"tx","opcode":"0447","maxBytes":0,"maxCount":1},
-    {"name":"pendingCount","direction":"rx","opcode":"0448","minBytes":4,"maxBytes":4},
-    {"name":"openCalendar","direction":"tx","opcode":"0429","maxBytes":0,"maxCount":1},
-    {"name":"calendarList","direction":"rx","opcode":"0436","minBytes":32}
+    {
+      "name": "pendingQuery",
+      "direction": "tx",
+      "opcode": "0447",
+      "maxBytes": 0,
+      "maxCount": 1
+    },
+    {
+      "name": "pendingCount",
+      "direction": "rx",
+      "opcode": "0448",
+      "minBytes": 4,
+      "maxBytes": 4,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "openCalendar",
+      "direction": "tx",
+      "opcode": "0429",
+      "maxBytes": 0,
+      "maxCount": 1
+    },
+    {
+      "name": "calendarList",
+      "direction": "rx",
+      "opcode": "0436",
+      "minBytes": 32,
+      "minCount": 1,
+      "maxCount": 1
+    }
   ],
   "steps": [
-    {"op":"wait_world","timeout":140},
-    {"op":"wait_floor","timeout":50},
-    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and CalendarGetNumPendingInvites()==0); QACalendar=CreateFrame('Frame'); QACalendar:RegisterEvent('CALENDAR_UPDATE_EVENT_LIST'); QACalendar:SetScript('OnEvent',function() QACalendarReceived=true end); ToggleCalendar()"},
-    {"op":"lua_wait","condition":"QACalendarReceived and CalendarFrame and CalendarFrame:IsVisible() and CalendarMonthName:GetText() and CalendarMonthName:GetText()~=''","timeout":12},
-    {"op":"lua","code":"local w,m,d,y=CalendarGetDate(); local shown,year,days,first=CalendarGetMonth(); assert(shown==m and y==year and days>=28 and days<=31 and w==(first+d-2)%7+1); assert(CalendarFrame.viewedMonth==m and CalendarFrame.viewedYear==y and CalendarGetNumDayEvents(0,d)>=0)"},
-    {"op":"capture","name":"01-calendar-realm-month"},
-    {"op":"lua","code":"local m,y=CalendarGetMonth(1); CalendarSetMonth(1); CalendarFrame_Update(); assert(CalendarFrame.viewedMonth==m and CalendarFrame.viewedYear==y)"},
-    {"op":"capture","name":"02-calendar-next-month"},
-    {"op":"lua","code":"ToggleCalendar(); assert(not CalendarFrame:IsVisible())"}
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')); QACalendar=CreateFrame('Frame'); QACalendar:RegisterEvent('CALENDAR_UPDATE_EVENT_LIST'); QACalendar:SetScript('OnEvent',function() QACalendarReceived=true end); ToggleCalendar()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACalendarReceived and CalendarFrame and CalendarFrame:IsVisible() and CalendarMonthName:GetText() and CalendarMonthName:GetText()~=''",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local w,m,d,y=CalendarGetDate(); local shown,year,days,first=CalendarGetMonth(); local pending=CalendarGetNumPendingInvites(); assert(shown==m and y==year and days>=28 and days<=31 and w==(first+d-2)%7+1 and pending==0); print(format('QA_CALENDAR_PENDING %d', pending)); QACalNextMonth,QACalNextYear=CalendarGetMonth(1)"
+    },
+    {
+      "op": "lua",
+      "code": "function QACalendarReadMonth()\n  local month,year,days=CalendarGetMonth()\n  assert(CalendarFrame:IsVisible() and CalendarFrame.viewedMonth==month and CalendarFrame.viewedYear==year and CalendarMonthName:GetText()==_G['MONTH_'..({'JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'})[month]] and tonumber(CalendarYearName:GetText())==year and CalendarGetNumPendingInvites()==0)\n  local cells={}\n  for index=1,42 do\n    local button=assert(_G[\"CalendarDayButton\"..index])\n    if button.monthOffset==0 then\n      assert(button:IsVisible() and tonumber(_G[button:GetName()..'DateFrameDate']:GetText())==button.day and not cells[button.day])\n      cells[button.day]=button\n    end\n  end\n  local total=0\n  for day=1,days do\n    local button=assert(cells[day]); local count=CalendarGetNumDayEvents(0,day); local first=button.firstEventButton\n    assert(CalendarGetFirstPendingInvite(0,day)==0 and not _G[button:GetName()..'PendingInviteTexture']:IsVisible())\n    assert(count==0 and button.numViewableEvents==0 and not first)\n    total=total+count\n  end\n  print(format('QA_CALENDAR_MONTH %04d%02d %d %d',year,month,days,total))\nend; QACalendarReadMonth()"
+    },
+    {
+      "op": "capture",
+      "name": "01-calendar-realm-month"
+    },
+    {
+      "op": "click_frame",
+      "name": "CalendarNextMonthButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(CalendarFrame.viewedMonth==QACalNextMonth and CalendarFrame.viewedYear==QACalNextYear); QACalendarReadMonth()"
+    },
+    {
+      "op": "capture",
+      "name": "02-calendar-next-month"
+    },
+    {
+      "op": "lua",
+      "code": "ToggleCalendar(); assert(not CalendarFrame:IsVisible())"
+    }
   ]
 }
