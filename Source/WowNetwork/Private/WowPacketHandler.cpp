@@ -99,6 +99,8 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_UPDATE_COMBO_POINTS,      &FWowPacketHandler::HandleComboPointsUpdate);
     Handlers.Add(WowOpcode::SMSG_MONSTER_MOVE,             &FWowPacketHandler::HandleMonsterMove);
     Handlers.Add(WowOpcode::SMSG_MONSTER_MOVE_TRANSPORT,   &FWowPacketHandler::HandleMonsterMoveTransport);
+    Handlers.Add(WowOpcode::SMSG_BREAK_TARGET,              &FWowPacketHandler::HandleBreakTarget);
+    Handlers.Add(WowOpcode::SMSG_ON_CANCEL_EXPECTED_RIDE_VEHICLE_AURA, &FWowPacketHandler::HandleCancelExpectedRide);
     Handlers.Add(WowOpcode::SMSG_PLAYER_VEHICLE_DATA,      &FWowPacketHandler::HandlePlayerVehicleData);
     Handlers.Add(WowOpcode::SMSG_MULTIPLE_MOVES,           &FWowPacketHandler::HandleMultipleMoves);
 
@@ -221,6 +223,10 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(0x05F,&FWowPacketHandler::HandleGameObjectQueryResponse);
     Handlers.Add(0x1D5,&FWowPacketHandler::HandleMinimapPing);
     Handlers.Add(WowOpcode::SMSG_TRANSFER_PENDING,  &FWowPacketHandler::HandleTransferPending);
+    Handlers.Add(WowOpcode::SMSG_TRANSFER_ABORTED,  &FWowPacketHandler::HandleTransferAborted);
+    Handlers.Add(WowOpcode::SMSG_CHARACTER_LOGIN_FAILED, &FWowPacketHandler::HandleCharacterLoginFailed);
+    Handlers.Add(WowOpcode::SMSG_AREA_TRIGGER_MESSAGE, &FWowPacketHandler::HandleAreaTriggerMessage);
+    Handlers.Add(WowOpcode::SMSG_RAID_GROUP_ONLY, &FWowPacketHandler::HandleRaidGroupOnly);
     Handlers.Add(WowOpcode::SMSG_NEW_WORLD,         &FWowPacketHandler::HandleNewWorld);
 
     // ── Player progression handlers ─────────────────────────────────────────
@@ -426,12 +432,14 @@ void FWowPacketHandler::HandleLoginSetTimeSpeed(FPacketReader& R)
 
 void FWowPacketHandler::HandleLoginVerifyWorld(FPacketReader& R)
 {
+    if (R.Remaining() != 20) return;
     uint32 MapId = R.ReadU32();
     float X = R.ReadFloat();
     float Y = R.ReadFloat();
     float Z = R.ReadFloat();
     float O = R.ReadFloat();
 
+    if (!FMath::IsFinite(X) || !FMath::IsFinite(Y) || !FMath::IsFinite(Z) || !FMath::IsFinite(O)) return;
     UE_LOG(LogWowPacket, Log, TEXT("LOGIN_VERIFY_WORLD: map=%d pos=(%.1f, %.1f, %.1f) orient=%.2f"),
         MapId, X, Y, Z, O);
 
@@ -443,6 +451,7 @@ void FWowPacketHandler::HandleLoginVerifyWorld(FPacketReader& R)
     CurrentMapId=MapId;
     LastLocalMovementGuid = 0;
     PendingSeatChange = {};
+    PendingRideGuid = 0;
     PendingTransportMapTransfer.Reset();
     OnLoginVerifyWorld.Broadcast(MapId, X, Y, Z, O);
 }
@@ -945,6 +954,7 @@ void FWowPacketHandler::ReadMonsterMove(FPacketReader& R, bool bTransport)
     Move.SplineMoveType = Type;
     Move.SplineElapsed = 0;
     Move.bHasActiveSpline = false;
+    Move.bTaxiSpline = false;
     Move.SplineWaypoints.Reset();
     Move.CreateSpline.Reset();
     Move.SplineFacingTarget = 0;
@@ -1042,6 +1052,8 @@ void FWowPacketHandler::ReadMonsterMove(FPacketReader& R, bool bTransport)
         Move.MoveFlags &= ~WowMovementFlags::ON_TRANSPORT;
     }
     const bool bLocalMover = Guid != 0 && Guid == EntityManager.LocalPlayerGuid;
+    if (bLocalMover && Move.bHasActiveSpline && (Move.SplineFlags & WowSplineFlags::Flying))
+        if (const auto* Player = EntityManager.GetLocalPlayer()) Move.bTaxiSpline = Player->IsOnTaxi();
     Entity->Movement = Move;
     const bool bSeatEntry = bTransport && Type != 1 && (Move.SplineFlags & 0x00800000);
     const bool bSeatExit = !bTransport && Type != 1 && (Move.SplineFlags & 0x01000000);
@@ -1049,6 +1061,7 @@ void FWowPacketHandler::ReadMonsterMove(FPacketReader& R, bool bTransport)
     // Never reuse an old vehicle or ground pose after an authoritative seat change.
     if (bLocalMover && (bSeatEntry || bSeatExit))
         RememberLocalMovement(Guid, Move);
+    if (bLocalMover && bSeatEntry && PendingRideGuid == TransportGuid) PendingRideGuid = 0;
     if (bSeatEntry && PendingSeatChange.Rider == Guid)
         FinishVehicleSeatChange();
     UE_LOG(LogWowPacket, Verbose, TEXT("MONSTER_MOVE guid=%llu type=%u flags=0x%X duration=%u points=%d speed=%.2f"),
@@ -1706,6 +1719,7 @@ void FWowPacketHandler::HandleMoveTeleport(FPacketReader& R)
     Entity->Movement=Move;
     LastLocalMovementGuid = 0;
     PendingSeatChange = {};
+    PendingRideGuid = 0;
     OnTeleportRequest.Broadcast(Guid,OrderCounter,Time,Move.Position,Move.Orientation);
     EntityManager.OnEntityUpdated.Broadcast(*Entity);
     OnPlayerTeleport.Broadcast(CurrentMapId,Move.Position.X,Move.Position.Y,Move.Position.Z);
@@ -1750,6 +1764,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
            MapId, X, Y, Z, Orientation, TransportEntry);
 
     RememberResettableInstance(CurrentMapId, MapId);
+    ClearInstanceBoot();
     CurrentMapId=MapId;
     ResetTotems();
     CloseItemText();
@@ -1758,6 +1773,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
     InstanceDifficulty = DynamicDifficulty = 0;
     LastLocalMovementGuid = 0;
     PendingSeatChange = {};
+    PendingRideGuid = 0;
     ServerAreaMapId=MapId; ServerZoneId=ServerAreaId=0; WorldStates.Reset(); ++WorldStateRevision;
     // A far teleport replaces visible world objects, while the player,
     // inventory, quest log and remote group roster retain their identities.
@@ -1772,7 +1788,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
             Move.Position = FVector(X, Y, Z);
             Move.Orientation = Orientation;
         }
-        Move.MoveFlags=0; Move.MoveFlags2=0; Move.FallTime=0; Move.TransportGuid=0; Move.bHasActiveSpline=false; Move.SplineWaypoints.Reset();
+        Move.MoveFlags=0; Move.MoveFlags2=0; Move.FallTime=0; Move.TransportGuid=0; Move.bHasActiveSpline=false; Move.bTaxiSpline=false; Move.SplineWaypoints.Reset();
         Move.TransportOffset = FVector::ZeroVector;
         Move.TransportOrientation = 0.f;
         Move.TransportSeat = -1;

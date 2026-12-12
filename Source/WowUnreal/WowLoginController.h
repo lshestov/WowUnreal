@@ -48,6 +48,7 @@ private:
     uint8 LastCreationResult=0xff;
     void StopAutoLogin(const FString& Message);
     void LeaveLoadingScreenAfterError();
+    void ResetFailedWorldEntry();
     void UpdateWorldCapture();
     void OnWorldScreenshotProcessed();
     void UpdatePetPreviewCapture();

@@ -178,6 +178,12 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
             C->ConnectionManager->PacketHandler.SendResetInstances();
         return 0;
     });
+    RegisterPanel(L,"GetInstanceBootTimeRemaining",[](lua_State* S)->int {
+        const auto* C = GetContext(S);
+        lua_pushinteger(S, C && C->ConnectionManager
+            ? C->ConnectionManager->PacketHandler.InstanceBootSeconds(FPlatformTime::Seconds()) : 0);
+        return 1;
+    });
     RegisterPanel(L,"GetNumSavedInstances",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushinteger(S,C && C->ConnectionManager?C->ConnectionManager->PacketHandler.SavedInstances.Num():0); return 1; });
     RegisterPanel(L,"GetSavedInstanceInfo",[](lua_State* S)->int {
         auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; if(!C || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.SavedInstances.IsValidIndex(I)) { lua_pushnil(S); return 1; }

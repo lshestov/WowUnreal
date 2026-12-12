@@ -1,7 +1,83 @@
 #include "WowConnectionManager.h"
 
+void FWowPacketHandler::HandleCharacterLoginFailed(FPacketReader& R)
+{
+    if (R.Remaining() == 1) OnLoginRejected.Broadcast(R.ReadU8());
+}
+
+void FWowPacketHandler::HandleTransferAborted(FPacketReader& R)
+{
+    if (R.Remaining() < 5) return;
+    const uint32 MapId = R.ReadU32();
+    const uint8 Reason = R.ReadU8();
+    const bool bHasArgument = Reason == 7 || Reason == 8 || Reason == 9;
+    if (R.Remaining() != (bHasArgument ? 1 : 0)) return;
+    const int32 Argument = bHasArgument ? R.ReadU8() : 0;
+    if (PendingTransportMapTransfer.IsSet() && PendingTransportMapTransfer->Key == MapId)
+        PendingTransportMapTransfer.Reset();
+
+    FString Key;
+    switch (Reason)
+    {
+        case 2: Key = TEXT("TRANSFER_ABORT_MAX_PLAYERS"); break;
+        case 3: case 12: case 13: case 14: Key = TEXT("TRANSFER_ABORT_NOT_FOUND"); break;
+        case 4: Key = TEXT("TRANSFER_ABORT_TOO_MANY_INSTANCES"); break;
+        case 6: Key = TEXT("TRANSFER_ABORT_ZONE_IN_COMBAT"); break;
+        case 7: Key = FString::Printf(TEXT("TRANSFER_ABORT_INSUF_EXPAN_LVL%d"), Argument); break;
+        case 8: Key = FString::Printf(TEXT("TRANSFER_ABORT_DIFFICULTY%d"), Argument + 1); break;
+        case 9: Key = FString::Printf(TEXT("TRANSFER_ABORT_UNIQUE_MESSAGE%d"), Argument); break;
+        case 10: Key = TEXT("TRANSFER_ABORT_TOO_MANY_REALM_INSTANCES"); break;
+        case 11: Key = TEXT("TRANSFER_ABORT_NEED_GROUP"); break;
+        case 15: Key = TEXT("TRANSFER_ABORT_REALM_ONLY"); break;
+        case 16: Key = TEXT("TRANSFER_ABORT_MAP_NOT_ALLOWED"); break;
+        default: Key = TEXT("TRANSFER_ABORT_ERROR"); break;
+    }
+    OnInstanceError.Broadcast(MapId, Key);
+}
+
+void FWowPacketHandler::HandleAreaTriggerMessage(FPacketReader& R)
+{
+    if (R.Remaining() < 6) return;
+    const uint32 Length = R.ReadU32();
+    // The byte count includes the UTF-8 terminator. Never read beyond it.
+    if (Length < 2 || Length > uint32(R.Remaining()) || R.Data[R.Pos + Length - 1] != 0) return;
+    FPacketReader Text(R.Data + R.Pos, int32(Length));
+    const FString Message = Text.ReadCString();
+    if (!Text.Remaining() && !Message.IsEmpty()) OnAreaMessage.Broadcast(Message);
+}
+
+int32 FWowPacketHandler::InstanceBootSeconds(double Now) const
+{
+    return int32(FMath::Max(0.0, InstanceBootDeadline - Now));
+}
+
+void FWowPacketHandler::ClearInstanceBoot()
+{
+    if (InstanceBootDeadline == 0.0) return;
+    InstanceBootDeadline = 0.0;
+    OnInstanceBoot.Broadcast(false);
+}
+
+void FWowPacketHandler::HandleRaidGroupOnly(FPacketReader& R)
+{
+    if (R.Remaining() != 8) return;
+    const uint32 Milliseconds = R.ReadU32();
+    const uint32 Reason = R.ReadU32();
+    if (Milliseconds == 0)
+    {
+        static const TCHAR* Errors[] = { TEXT("ERR_RAID_GROUP_LOWLEVEL"), TEXT("ERR_RAID_GROUP_ONLY"),
+            TEXT("ERR_RAID_GROUP_FULL"), TEXT("ERR_RAID_GROUP_REQUIREMENTS_UNMATCH") };
+        if (Reason >= 1 && Reason <= UE_ARRAY_COUNT(Errors)) OnInstanceError.Broadcast(CurrentMapId, Errors[Reason - 1]);
+    }
+    InstanceBootDeadline = int32(Milliseconds) > 0 ? FPlatformTime::Seconds() + Milliseconds / 1000.0 : 0.0;
+    OnInstanceBoot.Broadcast(InstanceBootDeadline != 0.0);
+}
+
 void FWowPacketHandler::ResetMapState()
 {
+    PendingTransportMapTransfer.Reset();
+    PendingRideGuid = 0;
+    ClearInstanceBoot();
     SavedInstances.Reset();
     InstanceResetNotices.Reset();
     bOwnsInstance = false;

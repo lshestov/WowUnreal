@@ -1899,7 +1899,7 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
 	case 0x007D: case 0x007C: case 0x0079: return FString(); // Typed group-state bridge.
 	case 0x0321: return TEXT("RAID_TARGET_UPDATE");              // MSG_RAID_TARGET_UPDATE
 	case 0x0322: case 0x03AE: case 0x03C6: return FString(); // Typed ready-check bridge.
-	case 0x0286: return TEXT("RAID_GROUP_ONLY");                 // SMSG_RAID_GROUP_ONLY
+	case 0x0286: return FString(); // Instance boot and restriction events are dispatched after decoding.
 
 	// Combat
 	case 0x04D2: return TEXT("COMBAT_LOG_EVENT_UNFILTERED");     // SMSG_COMBAT_LOG_MULTIPLE

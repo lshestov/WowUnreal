@@ -124,4 +124,44 @@ bool FWowLocalMonsterMoveTest::RunTest(const FString&)
     TestEqual(TEXT("The ACK uses the server's stop position"), Reader.ReadFloat(), 110.f);
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowTaxiSplineDoneTest, "WowUnreal.Network.TaxiSplineDone",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FWowTaxiSplineDoneTest::RunTest(const FString&)
+{
+    constexpr uint8 LocalGuid = 0x37;
+    FWowPacketHandler Handler;
+    auto& Entities = Handler.EntityManager;
+    Entities.LocalPlayerGuid = LocalGuid;
+    auto& Player = Entities.PromoteToTyped(LocalGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    TArray<TArray<uint8>> Replies;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>& Bytes)
+    {
+        TestEqual(TEXT("Use the Wrath spline completion opcode"), Opcode, 0x02C9u);
+        Replies.Add(Bytes);
+    });
+    const auto Flight = MonsterMoveRoute(LocalGuid, 100.f, 120.f, 0x00002000u);
+    Handler.HandlePacket(0x00DD, Flight);
+    Player.Movement.AdvanceSpline(2.f);
+    Handler.AcknowledgeLocalSplineDone(Player.Movement, 65);
+    TestTrue(TEXT("A local flying spline without the taxi flag requires no acknowledgement"), Replies.IsEmpty());
+
+    Player.SetField(UnitField::FLAGS, 0x00100000u);
+    Handler.HandlePacket(0x00DD, Flight);
+    Handler.AcknowledgeLocalSplineDone(Player.Movement, 66);
+    TestTrue(TEXT("An active taxi spline has not ended"), Replies.IsEmpty());
+    Player.SetField(UnitField::FLAGS, 0u);
+    Player.Movement.AdvanceSpline(2.f);
+    Handler.AcknowledgeLocalSplineDone(Player.Movement, 67);
+    if (!TestEqual(TEXT("The remembered taxi spline is acknowledged at its endpoint"), Replies.Num(), 1)) return false;
+
+    const TArray<uint8> Expected = {
+        0x01, LocalGuid,                         // Packed GUID
+        0, 0, 0, 0, 0, 0, 67, 0, 0, 0,          // Flags, extra flags, time
+        0, 0, 0xf0, 0x42, 0, 0, 0x48, 0x43,      // x=120, y=200
+        0, 0, 0x20, 0x41, 0, 0, 0, 0,            // z=10, orientation=0
+        0, 0, 0, 0, 7, 0, 0, 0                   // fall time and server spline ID
+    };
+    TestTrue(TEXT("The wire body matches packed GUID, MovementInfo and trailing ID"), Replies[0] == Expected);
+    return true;
+}
 #endif

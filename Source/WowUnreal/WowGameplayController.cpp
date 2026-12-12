@@ -524,6 +524,10 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnPartyCommandResult);
 
 	// Bind taxi events
+    ConnectionManager->PacketHandler.OnBreakTarget.AddWeakLambda(this, [this](uint64 Guid)
+    {
+        if (ConnectionManager && uint64(ConnectionManager->GetTargetGuid()) == Guid) SetTarget(0);
+    });
 	ConnectionManager->PacketHandler.OnTaxiNodesShown.AddUObject(
 		this, &AWowGameplayController::OnTaxiNodesShown);
 	ConnectionManager->PacketHandler.OnTaxiActivateReply.AddUObject(
@@ -763,6 +767,27 @@ void AWowGameplayController::BindEntityEvents()
             Message.ReplaceInline(TEXT("%s"),*GetPlayerDisplayName(LastPartner?LastPartner:uint64(ConnectionManager->GetTargetGuid())));
             FireUIEvent(Trade.Status==8?TEXT("UI_INFO_MESSAGE"):TEXT("UI_ERROR_MESSAGE"),{Message});
         }
+    });
+    ConnectionManager->PacketHandler.OnInstanceError.AddWeakLambda(this, [this](uint32 MapId, const FString& Key)
+    {
+        const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+        FString Message = Events ? Events->ResolveText(Key) : FString();
+        if (Message.IsEmpty() || Message == Key)
+            Message = TEXT("You cannot enter this instance right now.");
+        if (Message.Contains(TEXT("%s")))
+        {
+            const auto* Map = FDbcStore::Get().Maps().GetById(MapId);
+            Message.ReplaceInline(TEXT("%s"), Map ? *Map->Name : TEXT("this instance"));
+        }
+        FireUIEvent(TEXT("UI_ERROR_MESSAGE"), {Message});
+    });
+    ConnectionManager->PacketHandler.OnAreaMessage.AddWeakLambda(this, [this](const FString& Message)
+    {
+        FireUIEvent(TEXT("UI_INFO_MESSAGE"), {Message});
+    });
+    ConnectionManager->PacketHandler.OnInstanceBoot.AddWeakLambda(this, [this](bool bActive)
+    {
+        FireUIEvent(bActive ? TEXT("INSTANCE_BOOT_START") : TEXT("INSTANCE_BOOT_STOP"));
     });
     ConnectionManager->PacketHandler.OnTradeClientError.AddLambda([this](const FString& Key)
     {
@@ -1563,7 +1588,7 @@ void AWowGameplayController::SetSitOrDescendInput(bool bPressed)
 	const auto* StancePlayer = Packets.EntityManager.GetLocalPlayer();
 	if (!Movement || !StancePlayer || StancePlayer->IsDead() || StancePlayer->GetMountDisplayId() || StancePawn->IsServerSplineMovement()
 		|| StancePawn->IsMoveInputIgnored() || !Movement->IsMovingOnGround()
-		|| (StancePlayer->GetField(UnitField::FLAGS) & 0x00100000u) || (StancePlayer->GetField(UnitField::FLAGS_2) & 1u)) return;
+		|| StancePlayer->IsOnTaxi() || (StancePlayer->GetField(UnitField::FLAGS_2) & 1u)) return;
 
 	if (Packets.GetLocalStandState() != WowStandState::STAND)
 	{
@@ -1612,7 +1637,7 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
     const auto* Rider=Packets.EntityManager.GetLocalPlayer();
     const auto* Vehicle=Packets.GetRiddenVehicle(Rider);
     const uint64 Mover=Packets.GetActiveMover();
-    if (!Rider || !Mover || (Vehicle ? (Mover!=Vehicle->Guid || DrivenVehicleGuid!=Mover) : Mover!=Rider->Guid)) return;
+    if (!Rider || Rider->IsOnTaxi() || !Mover || (Vehicle ? (Mover!=Vehicle->Guid || DrivenVehicleGuid!=Mover) : Mover!=Rider->Guid)) return;
 	ACharacter* Char = Cast<ACharacter>(GetPawn());
 	if (!Char || !bHasServerPosition) return;
 	const auto* LocalCharacter = Cast<AWowPlayerCharacter>(Char);
@@ -2982,16 +3007,24 @@ void AWowGameplayController::UpdateLocalSplineMovement(float DeltaTime)
 		LocalPlayerEntity->Movement.SplineWaypoints.Reset();
 		LocalPlayerEntity->Movement.MoveFlags &= ~(0xFu | 0x08000000u); // Horizontal movement and spline enabled.
 	}
+    const bool bOnTaxi = LocalPlayerEntity && LocalPlayerEntity->IsOnTaxi();
+    if (bOnTaxi && LocalPlayerEntity->Movement.bHasActiveSpline &&
+        (LocalPlayerEntity->Movement.SplineFlags & WowSplineFlags::Flying))
+    {
+        // The unit flags and monster move can arrive in either order. Keep the
+        // taxi identity of this spline even if the realm dismounts us first.
+        LocalPlayerEntity->Movement.bTaxiSpline = true;
+    }
 	if (!LocalPlayerEntity || !bHasServerPosition ||
-		bDeferSpawnTeleport || bHasDeferredSpawn || !LocalCharacter->GetActorEnableCollision() ||
-		!LocalPlayerEntity->Movement.bHasActiveSpline)
+		bDeferSpawnTeleport || bHasDeferredSpawn || !LocalCharacter->GetActorEnableCollision())
 	{
 		LocalCharacter->SetServerSplineMovement(false);
 		return;
 	}
 
-	LocalCharacter->SetServerSplineMovement(true);
 	FWowMovementInfo& Movement = LocalPlayerEntity->Movement;
+    LocalCharacter->SetServerSplineMovement(bOnTaxi || Movement.bHasActiveSpline);
+    if (!Movement.bHasActiveSpline) return;
 	const auto& Entities = ConnectionManager->PacketHandler.EntityManager;
 	const auto* FacingTarget = Entities.Find(Movement.SplineFacingTarget);
 	const auto* Transport = Entities.Find(Movement.TransportGuid);
@@ -3000,14 +3033,9 @@ void AWowGameplayController::UpdateLocalSplineMovement(float DeltaTime)
 	ApplyLocalSplinePose(*LocalCharacter, Movement);
 	if (!Movement.bHasActiveSpline)
 	{
-		LocalCharacter->SetServerSplineMovement(false);
-        if (Movement.SplineFlags & (0x00800000|0x01000000))
-        {
-            const uint32 Time=uint32(uint64(FPlatformTime::Seconds()*1000.));
-            auto Body=UWowConnectionManager::BuildMovementPacket(LocalPlayerEntity->Guid,Movement,Time);
-            Body.Append(reinterpret_cast<const uint8*>(&Movement.SplineId),sizeof(Movement.SplineId));
-            ConnectionManager->SendRawPacket(WowOpcode::CMSG_MOVE_SPLINE_DONE,Body);
-        }
+        LocalCharacter->SetServerSplineMovement(bOnTaxi);
+        const uint32 Time = uint32(uint64(FPlatformTime::Seconds() * 1000.0));
+        Handler->AcknowledgeLocalSplineDone(Movement, Time);
 	}
 }
 

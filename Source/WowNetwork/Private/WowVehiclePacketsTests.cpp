@@ -198,4 +198,39 @@ bool FWowVehicleSeatRootAckTest::RunTest(const FString&)
     TestEqual(TEXT("The timed-out acknowledgement retains the physical seat"), int32(Poses.Last().TransportSeat), 2);
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowVehicleRideMessagesTest, "WowUnreal.Network.VehicleRideMessages",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FWowVehicleRideMessagesTest::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    Handler.EntityManager.LocalPlayerGuid = RiderGuid;
+    auto& Player = Handler.EntityManager.PromoteToTyped(RiderGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    auto& Vehicle = Handler.EntityManager.PromoteToTyped(VehicleGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Player.SetField(UnitField::HEALTH, 100);
+    Vehicle.SetField(UnitField::HEALTH, 100);
+    Vehicle.SetField(UnitField::NPC_FLAGS, WowNpcFlags::SPELLCLICK);
+    Vehicle.VehicleId = 318;
+    int32 Requests = 0;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>&)
+    {
+        TestEqual(TEXT("Use the ordinary creature spell-click opcode"), Opcode, 0x03F8u);
+        ++Requests;
+    });
+    TestTrue(TEXT("Request the first boarding"), Handler.RequestSpellClick(VehicleGuid));
+    Handler.HandlePacket(0x049D, {0});
+    TestFalse(TEXT("A malformed cancel body cannot clear the pending ride"), Handler.RequestSpellClick(VehicleGuid));
+    Handler.HandlePacket(0x049D, {});
+    TestTrue(TEXT("An empty realm cancellation allows the rider to try again immediately"), Handler.RequestSpellClick(VehicleGuid));
+    TestEqual(TEXT("Only the two allowed requests reach the wire"), Requests, 2);
+
+    TArray<uint64> BrokenTargets;
+    Handler.OnBreakTarget.AddLambda([&](uint64 Guid) { BrokenTargets.Add(Guid); });
+    Handler.HandlePacket(0x0152, {0x05, 0x34});
+    Handler.HandlePacket(0x0152, {0x05, 0x34, 0x12, 0x01});
+    Handler.HandlePacket(0x0152, {0x00});
+    TestTrue(TEXT("Malformed or zero packed GUIDs never notify selection"), BrokenTargets.IsEmpty());
+    Handler.HandlePacket(0x0152, {0x05, 0x34, 0x12});
+    TestTrue(TEXT("The packed GUID identifies the unit whose targeting must break"), BrokenTargets == TArray<uint64>{RiderGuid});
+    return true;
+}
 #endif

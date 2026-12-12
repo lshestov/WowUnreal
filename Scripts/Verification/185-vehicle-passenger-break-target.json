@@ -1,0 +1,62 @@
+{
+  "description": "Board an owned party member into the primary Chopper twice. Preserve an unrelated selection, then clear the same passenger selection when the server sends 0152.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaSpells": [
+    33388,
+    33391,
+    60424
+  ],
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 80,
+  "peerSpells": [
+    33388,
+    33391,
+    60424
+  ],
+  "peerOffset": 3,
+  "qaSpawnEntry": 240,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name": "breakForPassengerWithDifferentTarget", "direction": "rx", "opcode": "0152", "minCount": 1, "maxCount": 1, "phase": "different-target"},
+    {"name": "noClearSelectionForDifferentTarget", "direction": "tx", "opcode": "013D", "minCount": 0, "maxCount": 0, "phase": "different-target"},
+    {"name": "breakForPassengerWhileTargeted", "direction": "rx", "opcode": "0152", "minCount": 1, "maxCount": 1, "phase": "matching-target"},
+    {"name": "clearTheMatchingTargetOnce", "direction": "tx", "opcode": "013D", "minCount": 1, "maxCount": 1, "phase": "matching-target", "minBytes": 8, "maxBytes": 8}
+  ],
+  "steps": [
+    {"op": "wait_world", "timeout": 150},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "peer_start", "peer": 0, "timeout": 65},
+    {"op": "peer_wait_for_primary", "peer": 0, "timeout": 15},
+    {"op": "lua", "code": "assert(UnitName('player'):match('^Uiq')); InviteUnit(QAUiPeerNames[1])"},
+    {"op": "peer_command", "peer": 0, "action": "group_accept", "timeout": 12},
+    {"op": "lua_wait", "condition": "GetNumPartyMembers()==1", "timeout": 14},
+    {"op": "lua", "code": "CastSpellByID(60424)"},
+    {"op": "lua_wait", "condition": "IsMounted() and UnitBuff('player',(GetSpellInfo(60424)))", "timeout": 14},
+    {"op": "wait", "seconds": 0.5},
+    {"op": "lua", "code": "TargetUnit('player'); assert(UnitIsUnit('target','player'))"},
+    {"op": "wait", "seconds": 0.3},
+    {"op": "lua", "code": "print('QA_MOVE different-target')"},
+    {"op": "peer_command", "peer": 0, "action": "ride_primary", "timeout": 12},
+    {"op": "lua_wait", "condition": "UnitInVehicle('party1') and UnitIsUnit('target','player')", "timeout": 16},
+    {"op": "capture", "name": "01-unrelated-selection-kept"},
+    {"op": "lua", "code": "print('QA_MOVE peer-exit')"},
+    {"op": "peer_command", "peer": 0, "action": "leave_primary_vehicle", "timeout": 12},
+    {"op": "lua_wait", "condition": "not UnitInVehicle('party1')", "timeout": 15},
+    {"op": "wait", "seconds": 0.65},
+    {"op": "peer_target", "peer": 0, "timeout": 12},
+    {"op": "lua", "code": "assert(UnitIsUnit('target','party1')); print('QA_MOVE matching-target')"},
+    {"op": "peer_command", "peer": 0, "action": "ride_primary", "timeout": 12},
+    {"op": "lua_wait", "condition": "UnitInVehicle('party1') and not UnitExists('target')", "timeout": 15},
+    {"op": "capture", "name": "02-passenger-selection-cleared"},
+    {"op": "lua", "code": "print('QA_MOVE peer-final-exit')"},
+    {"op": "peer_command", "peer": 0, "action": "leave_primary_vehicle", "timeout": 12},
+    {"op": "lua_wait", "condition": "not UnitInVehicle('party1')", "timeout": 15},
+    {"op": "lua", "code": "CancelUnitBuff('player',(GetSpellInfo(60424)))"},
+    {"op": "peer_cleanup", "peer": 0, "timeout": 75}
+  ]
+}

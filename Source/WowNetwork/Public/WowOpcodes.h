@@ -104,6 +104,8 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_GAMEOBJECT_DESPAWN_ANIM = 0x0215;
     inline constexpr uint16 SMSG_MONSTER_MOVE            = 0x00DD;
     inline constexpr uint16 SMSG_MONSTER_MOVE_TRANSPORT  = 0x02AE;
+    inline constexpr uint16 SMSG_BREAK_TARGET           = 0x0152;
+    inline constexpr uint16 SMSG_ON_CANCEL_EXPECTED_RIDE_VEHICLE_AURA = 0x049D;
     inline constexpr uint16 CMSG_SPELLCLICK              = 0x03F8;
     inline constexpr uint16 CMSG_REQUEST_VEHICLE_EXIT    = 0x0476;
     inline constexpr uint16 CMSG_REQUEST_VEHICLE_PREV_SEAT = 0x0477;
@@ -217,6 +219,9 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_CHAR_ENUM               = 0x003B;
     inline constexpr uint16 SMSG_CHAR_DELETE              = 0x003C;
     inline constexpr uint16 SMSG_TRANSFER_PENDING        = 0x003F;
+    inline constexpr uint16 SMSG_TRANSFER_ABORTED        = 0x0040;
+    inline constexpr uint16 SMSG_CHARACTER_LOGIN_FAILED  = 0x0041;
+    inline constexpr uint16 SMSG_AREA_TRIGGER_MESSAGE    = 0x02B8;
     inline constexpr uint16 SMSG_NEW_WORLD               = 0x003E;
 
     // Player progression opcodes

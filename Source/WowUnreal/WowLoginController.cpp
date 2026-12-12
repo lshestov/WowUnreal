@@ -171,6 +171,21 @@ void AWowLoginController::OnStateChanged(EWowSessionState NewState)
         ConnectionManager->RequestCharacterList();
         break;
     case EWowSessionState::WorldHaveCharList:
+        if (ConnectionManager->GetLoginRejection().IsSet())
+        {
+            static const TCHAR* Reasons[] = {
+                TEXT("Login failed. Please try again."), TEXT("The world server is unavailable."),
+                TEXT("A character with that name is already in the world."), TEXT("No instance servers are available."),
+                TEXT("Login is disabled for this character."), TEXT("Character not found."),
+                TEXT("Character transfer is still in progress."), TEXT("This character has a billing lock."),
+                TEXT("Close your remote session before entering the world.")
+            };
+            const uint8 Reason = ConnectionManager->GetLoginRejection().GetValue();
+            ResetFailedWorldEntry();
+            ShowCharacterSelectScreen(ConnectionManager->GetCachedCharacters());
+            SetStatusText(Reasons[Reason < UE_ARRAY_COUNT(Reasons) ? Reason : 0]);
+            break;
+        }
         // If -createchar flag AND no characters exist, auto-create a Human Mage
         if (FParse::Param(FCommandLine::Get(), TEXT("createchar")) && !bCharCreateSent
             && ConnectionManager->GetCachedCharacters().Num() == 0)
@@ -696,8 +711,18 @@ void AWowLoginController::StopAutoLogin(const FString& Message)
 void AWowLoginController::LeaveLoadingScreenAfterError()
 {
     if (!LoadingScreenWidget && !LoadingWidget) return;
-    // The loading bar has no diagnostic label. Return failed world entry to
-    // the login form so its existing status area can display the error.
+    ResetFailedWorldEntry();
+    if (ConnectionManager && ConnectionManager->GetState() != EWowSessionState::Disconnected) ConnectionManager->Disconnect();
+    ShowLoginScreen();
+}
+
+void AWowLoginController::ResetFailedWorldEntry()
+{
+    if (ConnectionManager && LoginVerifyWorldHandle.IsValid())
+    {
+        ConnectionManager->PacketHandler.OnLoginVerifyWorld.Remove(LoginVerifyWorldHandle);
+        LoginVerifyWorldHandle.Reset();
+    }
     bAutoLoginActive = bAutoLoginSubmitted = false;
     bWorldEntryComplete = bHasPendingSpawn = bPendingGroundSnap = false;
     if (WorldManager) WorldManager->SuspendStreaming();
@@ -708,8 +733,6 @@ void AWowLoginController::LeaveLoadingScreenAfterError()
         if (APawn* Pawn = Gameplay->GetPawn()) { Pawn->SetActorHiddenInGame(true); SuspendPawnUntilGroundReady(Pawn); }
     }
     if (auto* UI = GetGameInstance()->GetSubsystem<UWowUIManager>()) UI->SetWorldUiVisible(false);
-    if (ConnectionManager && ConnectionManager->GetState() != EWowSessionState::Disconnected) ConnectionManager->Disconnect();
-    ShowLoginScreen();
 }
 
 void AWowLoginController::UpdateWorldCapture()

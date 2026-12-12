@@ -1,0 +1,73 @@
+{
+  "description": "Fly from Sentinel Hill to Stormwind, acknowledge the local spline and resume walking after arrival.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpawnEntry": 523,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 3,
+  "width": 1280,
+  "height": 900,
+  "qaVerifyTaxiSplines": {
+    "from": 4,
+    "to": 2,
+    "ends": [
+      [
+        -8833.164,
+        479.763,
+        112.096
+      ]
+    ]
+  },
+  "qaPacketFrames": [
+    {"name": "boughtTheDirectFlight", "direction": "tx", "opcode": "01AD", "minCount": 1, "maxCount": 1, "phase": "taxi-departure", "minBytes": 16, "maxBytes": 16},
+    {"name": "realmAcceptedTheFlight", "direction": "rx", "opcode": "01AE", "minCount": 1, "maxCount": 1, "phase": "taxi-departure", "minBytes": 4, "maxBytes": 4},
+    {"name": "flightSplineCompletions", "direction": "tx", "opcode": "02C9", "minBytes": 36, "minCount": 1, "maxCount": 1},
+    {"name": "serverMapTransfer", "direction": "rx", "opcode": "003E", "minCount": 0, "maxCount": 0, "minBytes": 20, "maxBytes": 20},
+    {"name": "acknowledgedWorldport", "direction": "tx", "opcode": "00DC", "minCount": 0, "maxCount": 0, "minBytes": 0, "maxBytes": 0},
+    {"name": "noManualMoveDuringTaxi", "direction": "tx", "opcode": "00B5", "minCount": 0, "maxCount": 0, "phase": "taxi-passenger"},
+    {"name": "ordinaryWalkAfterLanding", "direction": "tx", "opcode": "00B5", "minCount": 1, "maxCount": 1, "phase": "taxi-walk"},
+    {"name": "ordinaryStopAfterLanding", "direction": "tx", "opcode": "00B7", "minCount": 1, "maxCount": 1, "phase": "taxi-walk"}
+  ],
+  "steps": [
+    {"op": "wait_world", "timeout": 150},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "assert_map", "id": 0},
+    {"op": "lua", "code": "assert(UnitName('player'):match('^Uiq') and not UnitOnTaxi('player')); ClearTarget(); SendChatMessage('.cheat taxi on','SAY'); SendChatMessage('.modify money 5000','SAY')"},
+    {"op": "lua_wait", "condition": "GetMoney()>=5000", "timeout": 12},
+    {"op": "select_entry", "entry": 523, "timeout": 25},
+    {"op": "approach", "range": 3.25, "timeout": 20},
+    {"op": "interact"},
+    {"op": "wait", "seconds": 0.5},
+    {"op": "interact"},
+    {"op": "wait_menu", "timeout": 12},
+    {"op": "dialog_button", "text": "I need a ride.", "label": "flight-master", "click": true, "timeout": 12},
+    {"op": "lua_wait", "condition": "TaxiFrame:IsVisible() and TaxiMerchant:GetText()=='Thor' and NumTaxiNodes()>1", "timeout": 15},
+    {"op": "lua", "code": "for i=1,NumTaxiNodes() do if TaxiNodeName(i)=='Stormwind, Elwynn' and TaxiNodeGetType(i)=='REACHABLE' then QATaxiButton='TaxiButton'..i end end; assert(QATaxiButton and _G[QATaxiButton]:IsVisible() and TaxiNodeCost(_G[QATaxiButton]:GetID())>0)"},
+    {"op": "capture", "name": "01-stock-taxi-map"},
+    {"op": "lua", "code": "print('QA_MOVE taxi-departure')"},
+    {"op": "click_frame", "nameFromGlobal": "QATaxiButton", "timeout": 12},
+    {"op": "lua_wait", "condition": "UnitOnTaxi('player') and IsMounted() and not TaxiFrame:IsVisible()", "timeout": 20},
+    {"op": "remember_position"},
+    {"op": "lua", "code": "print('QA_MOVE taxi-passenger')"},
+    {"op": "input_key", "name": "W", "event": "press"},
+    {"op": "wait", "seconds": 0.75},
+    {"op": "input_key", "name": "W", "event": "release"},
+    {"op": "wait_position_changed", "minimumYards": 50, "timeout": 20, "label": "first-flight-displacement"},
+    {"op": "capture", "name": "02-on-taxi"},
+    {"op": "lua_wait", "condition": "not UnitOnTaxi('player') and not IsMounted()", "timeout": 175},
+    {"op": "wait_floor", "timeout": 18},
+    {"op": "assert_map", "id": 0},
+    {"op": "assert_position", "position": [-8833.164, 479.763, 112.096], "tolerance": 8, "timeout": 15},
+    {"op": "select_entry", "entry": 352, "timeout": 18},
+    {"op": "lua", "code": "assert(UnitName('target')=='Dungar Longdrink'); ClearTarget()"},
+    {"op": "capture", "name": "04-landed"},
+    {"op": "remember_position"},
+    {"op": "lua", "code": "print('QA_MOVE taxi-walk')"},
+    {"op": "input_key", "name": "W", "event": "press"},
+    {"op": "wait", "seconds": 0.85},
+    {"op": "input_key", "name": "W", "event": "release"},
+    {"op": "wait_position_changed", "minimumYards": 1.5, "timeout": 8, "label": "walking-at-destination"},
+    {"op": "capture", "name": "05-movement-restored"}
+  ]
+}

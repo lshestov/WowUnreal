@@ -473,6 +473,40 @@ def check_gameobject_despawn(log_file, expected):
     return rows, {'playedOriginalGameObjectDespawnAnimation': expected in rows}
 
 
+def check_taxi_splines(log_file, guid, expected):
+    orders, acks, requests, transfers = [], [], [], []
+    for number, line in enumerate(log_file.read_text(encoding='utf-8-sig', errors='replace').splitlines(), 1):
+        if match := re.search(r'LogWowPacketAuditMovement: taxi-request npc=(\d+) from=(\d+) to=(\d+)', line):
+            npc, origin, destination = map(int, match.groups())
+            requests.append({'line': number, 'npc': npc, 'from': origin, 'to': destination})
+        if match := re.search(r'LogWowPacketAuditMovement: flying-spline guid=(\d+) id=(\d+) duration=(\d+) points=(\d+)', line):
+            mover, identifier, duration, points = map(int, match.groups())
+            if mover == guid:
+                orders.append({'line': number, 'id': identifier, 'duration': duration, 'points': points})
+        if match := re.search(r'LogWowPacketAuditMovement: spline-ack guid=(\d+) id=(\d+) pos=\(([-.\d]+),([-.\d]+),([-.\d]+)\)', line):
+            mover, identifier, x, y, z = match.groups()
+            if int(mover) == guid:
+                acks.append({'line': number, 'id': int(identifier), 'position': list(map(float, (x, y, z)))})
+        if match := re.search(r'LogWowPacket: NEW_WORLD: map=(\d+) pos=\(([-.\d]+),([-.\d]+),([-.\d]+)\)', line):
+            world, x, y, z = match.groups()
+            transfers.append({'line': number, 'map': int(world), 'position': list(map(float, (x, y, z)))})
+    checkpoints = expected['ends']
+    paired = len(orders) == len(acks) == len(checkpoints) and all(
+        order['line'] < ack['line'] and order['id'] == ack['id'] and order['duration'] > 0 and order['points'] > 0
+        for order, ack in zip(orders, acks))
+    valid_world = (len(checkpoints) == 1 and not transfers) or (paired and len(checkpoints) == 2 and len(transfers) == 1
+        and transfers[0]['map'] == expected.get('transferMap')
+        and math.dist(transfers[0]['position'], expected['transferPosition']) <= 1
+        and acks[0]['line'] < transfers[0]['line'] < acks[1]['line'])
+    return {'request': requests, 'splines': orders, 'acknowledgements': acks, 'transfers': transfers}, {
+        'theStockTaxiButtonSentTheDirectRoute': len(requests) == 1 and requests[0]['npc'] > 0
+            and (requests[0]['from'], requests[0]['to']) == (expected['from'], expected['to']),
+        'eachLocalSplineEchoedItsServerIdOnce': paired and len({row['id'] for row in acks}) == len(acks),
+        'splineAcksAreAtTheDbcEndpoints': paired and all(math.dist(a['position'], p) <= 1 for a, p in zip(acks, checkpoints)),
+        'correctWorldHandoffAtSplineEnd': valid_world,
+    }
+
+
 def check_vehicle_seat_visual(log_file, expected):
     with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
         rows = [dict(zip(('kit', 'seat', 'attachment', 'ride', 'local'), map(int, visual.groups())))
@@ -1029,6 +1063,14 @@ def main():
             fields, field_checks = check_world_state(log_file, fixture['guid'], expected)
             checks.update(field_checks)
             peer.write_json(run / 'world-state-fields.json', fields)
+        if taxi := scenario.get('qaVerifyTaxiSplines'):
+            fields, field_checks = check_taxi_splines(log_file, fixture['guid'], taxi)
+            checks.update(field_checks)
+            peer.write_json(run / 'taxi-spline-wire.json', fields)
+        if scenario.get('qaVerifyExpectedRideCancellation'):
+            rows = re.findall(r'LogWowVehiclePackets: Cancelled expected vehicle ride: guid=(\d+)',
+                log_file.read_text(encoding='utf-8-sig', errors='replace'))
+            checks['realmClearedThePendingRideOnEachAttempt'] = len(rows) == 2 and rows[0] == rows[1] and int(rows[0]) > 0
         if scenario.get('qaVerifySplineSwim'):
             fields, transitioned, flags_valid = check_spline_flag(log_file, 'swim', 0x00200000, True)
             checks.update(decodedSplineSwimStartAndStop=transitioned, splineSwimFlagMatchesState=flags_valid)

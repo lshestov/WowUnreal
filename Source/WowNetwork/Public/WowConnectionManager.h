@@ -65,6 +65,7 @@ public:
     static TArray<uint8> BuildChatComplaintPacket(uint64 SenderGuid, uint32 SenderContext, uint32 Type,
         uint32 ChannelId, uint32 AgeSeconds, const FString& Description);
     UFUNCTION(BlueprintCallable) EWowSessionState GetState() const { return State; }
+    const TOptional<uint8>& GetLoginRejection() const { return LoginRejection; }
 
     /** Send a movement packet to the server */
     UFUNCTION(BlueprintCallable) void SendMovement(int32 Opcode, const FVector& Position, float Orientation, int32 MoveFlags);
@@ -398,6 +399,7 @@ private:
     friend class FIdleWowPartyInvitePacketTest;
     friend class FWowPetActionBarEditingTest;
     friend class FWowBagItemOpeningTest;
+    friend class FWowWorldEntryRecoveryTest;
 #endif
     bool bCharacterCreatePending=false;
     uint32 CharacterCreateSendCount=0;
@@ -458,4 +460,7 @@ private:
     bool RepairCursor=false;
     const FWowItemEntity* ResolveCursorSource(uint8 Bag,uint8 Slot) const;
     FDelegateHandle EnterWorldHandle;
+    FDelegateHandle LoginRejectedHandle;
+    TOptional<uint8> LoginRejection;
+    void AwaitWorldEntry();
 };

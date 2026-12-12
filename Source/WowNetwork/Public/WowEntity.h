@@ -25,6 +25,8 @@ namespace WowSplineFlags
     inline constexpr uint32 Cyclic = 0x00080000;
     inline constexpr uint32 Animation = 0x00200000;
     inline constexpr uint32 Frozen = 0x00400000;
+    inline constexpr uint32 TransportEnter = 0x00800000;
+    inline constexpr uint32 TransportExit = 0x01000000;
     inline constexpr uint32 Backward = 0x08000000;
 }
 
@@ -119,6 +121,7 @@ struct WOWNETWORK_API FWowMovementInfo
 
     // Spline movement data from SMSG_MONSTER_MOVE
     bool bHasActiveSpline = false;
+    bool bTaxiSpline = false;
     uint32 SplineId = 0;
     uint32 SplineFlags = 0;
     uint32 SplineDuration = 0;  // Movement duration in milliseconds
@@ -1142,6 +1145,7 @@ struct WOWNETWORK_API FWowUnitEntity : public FWowEntity
 
     uint32 GetFactionTemplate() const { return GetField(UnitField::FACTIONTEMPLATE); }
     uint32 GetUnitFlags() const { return GetField(UnitField::FLAGS); }
+    bool IsOnTaxi() const { return (GetUnitFlags() & 0x00100000u) != 0; }
     uint32 GetUnitFlags2() const { return GetField(UnitField::FLAGS_2); }
     uint32 GetNpcFlags() const { return GetField(UnitField::NPC_FLAGS); }
     uint32 GetMountDisplayId() const { return GetField(UnitField::MOUNTDISPLAYID); }

@@ -228,6 +228,7 @@ void UWowConnectionManager::OnWorldCharacterList(const TArray<FWowCharacterInfo>
 {
     UE_LOG(LogWowNet, Log, TEXT("Received %d characters from world server"), Characters.Num());
     CachedCharacters = Characters;
+    LoginRejection.Reset();
     SetState(EWowSessionState::WorldHaveCharList);
     OnCharacterList.Broadcast(Characters);
 }
@@ -274,16 +275,35 @@ void UWowConnectionManager::EnterWorld(int64 G)
     PacketHandler.ResetSpellModifiers();
     for(const auto& Character:CachedCharacters) if(Character.Guid==G) PacketHandler.PlayerNameCache.Add(uint64(G),Character.Name);
 
-    // Listen for LOGIN_VERIFY_WORLD to transition to InGame state
-    if(EnterWorldHandle.IsValid()) PacketHandler.OnLoginVerifyWorld.Remove(EnterWorldHandle);
-    EnterWorldHandle=PacketHandler.OnLoginVerifyWorld.AddLambda([this](uint32 MapId, float X, float Y, float Z, float Orientation)
+    AwaitWorldEntry();
+    WorldSocket->SendPlayerLogin(G);
+}
+
+void UWowConnectionManager::AwaitWorldEntry()
+{
+    LoginRejection.Reset();
+    if (LoginRejectedHandle.IsValid()) PacketHandler.OnLoginRejected.Remove(LoginRejectedHandle);
+    LoginRejectedHandle = PacketHandler.OnLoginRejected.AddWeakLambda(this, [this](uint8 Reason)
     {
+        if (State != EWowSessionState::WorldEnteringWorld) return;
+        // A character rejection leaves the authenticated world socket and roster valid.
+        LoginRejection = Reason;
+        PacketHandler.EntityManager.LocalPlayerGuid = 0;
+        PacketHandler.OnLoginVerifyWorld.Remove(EnterWorldHandle);
+        EnterWorldHandle.Reset();
+        SetState(EWowSessionState::WorldHaveCharList);
+    });
+    if(EnterWorldHandle.IsValid()) PacketHandler.OnLoginVerifyWorld.Remove(EnterWorldHandle);
+    EnterWorldHandle=PacketHandler.OnLoginVerifyWorld.AddWeakLambda(this, [this](uint32 MapId, float X, float Y, float Z, float Orientation)
+    {
+        if (State != EWowSessionState::WorldEnteringWorld) return;
+        PacketHandler.OnLoginRejected.Remove(LoginRejectedHandle);
+        LoginRejectedHandle.Reset();
         UE_LOG(LogWowNet, Log, TEXT("Entered world: map=%d pos=(%.1f, %.1f, %.1f) orient=%.2f"), MapId, X, Y, Z, Orientation);
         SetState(EWowSessionState::WorldInGame);
     });
 
     SetState(EWowSessionState::WorldEnteringWorld);
-    WorldSocket->SendPlayerLogin(G);
 }
 
 void UWowConnectionManager::CreateCharacter(const FString& Name, uint8 Race, uint8 Class, uint8 Gender,
@@ -1774,6 +1794,8 @@ void UWowConnectionManager::Disconnect()
     PacketHandler.CombatHistory.Reset(); PacketHandler.Casts.Reset(); PacketHandler.RecentSpellLaunches.Reset(); PendingGroundSpell=0; PacketHandler.CastFailures.Reset(); PacketHandler.LocalCastRequests.Reset(); PacketHandler.HasPendingAttackCast=false;
     PacketHandler.LearnedDanceMoves = 0;
     PacketHandler.OnLoginVerifyWorld.Clear();
+    PacketHandler.OnLoginRejected.Clear();
+    LoginRejection.Reset();
     PacketHandler.OnSendPacket.Unbind();
 
     SessionKey.Empty();

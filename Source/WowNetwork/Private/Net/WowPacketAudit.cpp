@@ -191,6 +191,43 @@ namespace WowPacketAudit
                 UE_LOG(LogWowPacketAuditSpell, Log, TEXT("spell-go guid=%llu counter=%u spell=%u"), Caster, Counter, Spell);
             }
         }
+        if (Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_ACTIVATETAXI && PayloadBytes == 16)
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            const uint64 Npc = Reader.ReadU64();
+            const uint32 From = Reader.ReadU32();
+            const uint32 To = Reader.ReadU32();
+            UE_LOG(LogWowPacketAuditMovement, Log, TEXT("taxi-request npc=%llu from=%u to=%u"), Npc, From, To);
+        }
+        if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_MONSTER_MOVE)
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            uint64 Guid;
+            if (ReadAuditGuid(Reader, Guid) && Reader.CanRead(30))
+            {
+                Reader.Skip(13); // movement extension and spline origin
+                const uint32 Id = Reader.ReadU32();
+                const uint8 Type = Reader.ReadU8();
+                const uint32 Flags = Reader.ReadU32();
+                if (Type == 0 && (Flags & WowSplineFlags::Flying))
+                {
+                    const uint32 Duration = Reader.ReadU32();
+                    const uint32 Points = Reader.ReadU32();
+                    UE_LOG(LogWowPacketAuditMovement, Log, TEXT("flying-spline guid=%llu id=%u duration=%u points=%u"),
+                        Guid, Id, Duration, Points);
+                }
+            }
+        }
+        if (Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_MOVE_SPLINE_DONE)
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            uint64 Guid;
+            uint32 Time;
+            FWowMovementInfo Move;
+            if (ReadAuditGuid(Reader, Guid) && FWowPacketHandler::ParseMovementPayload(Reader, Move, Time, false) && Reader.Remaining() == 4)
+                UE_LOG(LogWowPacketAuditMovement, Log, TEXT("spline-ack guid=%llu id=%u pos=(%.3f,%.3f,%.3f)"),
+                    Guid, Reader.ReadU32(), Move.Position.X, Move.Position.Y, Move.Position.Z);
+        }
         if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_MONSTER_MOVE_TRANSPORT)
         {
             FPacketReader Reader(Payload, PayloadBytes);

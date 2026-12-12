@@ -1704,8 +1704,11 @@ struct FWowGameplayProbe
         else if(Op==TEXT("wait_world"))
         {
             const auto* Manager=Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(&C,AWowWorldManager::StaticClass()));
+            double ExpectedMap = Handler.CurrentMapId;
+            Step->TryGetNumberField(TEXT("map"), ExpectedMap);
             Done=Connection->GetState()==EWowSessionState::WorldInGame && Handler.EntityManager.GetLocalPlayer()
-                && Manager && Manager->IsInitialLoadComplete() && !C.bDeferSpawnTeleport && !C.bHasDeferredSpawn;
+                && Handler.CurrentMapId == ExpectedMap && Manager && Manager->IsInitialLoadComplete()
+                && !C.bDeferSpawnTeleport && !C.bHasDeferredSpawn;
         }
         else if (Op==TEXT("time"))
         {

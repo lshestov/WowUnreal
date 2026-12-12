@@ -83,6 +83,8 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_WARDEN_DATA:              return TEXT("SMSG_WARDEN_DATA");
     case SMSG_MONSTER_MOVE:             return TEXT("SMSG_MONSTER_MOVE");
     case SMSG_MONSTER_MOVE_TRANSPORT:   return TEXT("SMSG_MONSTER_MOVE_TRANSPORT");
+    case SMSG_BREAK_TARGET:             return TEXT("SMSG_BREAK_TARGET");
+    case SMSG_ON_CANCEL_EXPECTED_RIDE_VEHICLE_AURA: return TEXT("SMSG_ON_CANCEL_EXPECTED_RIDE_VEHICLE_AURA");
     case CMSG_SPELLCLICK:               return TEXT("CMSG_SPELLCLICK");
     case CMSG_REQUEST_VEHICLE_EXIT:     return TEXT("CMSG_REQUEST_VEHICLE_EXIT");
     case CMSG_REQUEST_VEHICLE_PREV_SEAT: return TEXT("CMSG_REQUEST_VEHICLE_PREV_SEAT");
@@ -244,6 +246,9 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     // Warden and teleport opcodes
     case CMSG_WARDEN_DATA:              return TEXT("CMSG_WARDEN_DATA");
     case SMSG_TRANSFER_PENDING:         return TEXT("SMSG_TRANSFER_PENDING");
+    case SMSG_TRANSFER_ABORTED:         return TEXT("SMSG_TRANSFER_ABORTED");
+    case SMSG_CHARACTER_LOGIN_FAILED:   return TEXT("SMSG_CHARACTER_LOGIN_FAILED");
+    case SMSG_AREA_TRIGGER_MESSAGE:     return TEXT("SMSG_AREA_TRIGGER_MESSAGE");
     case SMSG_NEW_WORLD:                return TEXT("SMSG_NEW_WORLD");
     case MSG_MOVE_TELEPORT:             return TEXT("MSG_MOVE_TELEPORT");
     case MSG_MOVE_WORLDPORT_ACK:        return TEXT("MSG_MOVE_WORLDPORT_ACK");

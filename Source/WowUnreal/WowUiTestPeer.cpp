@@ -181,6 +181,13 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
         }
         return false;
     }
+    if (Action == TEXT("ride_primary")) return Client->PacketHandler.RequestSpellClick(MasterGuid);
+    if (Action == TEXT("leave_primary_vehicle"))
+    {
+        const auto& Packets = Client->PacketHandler;
+        const auto* Vehicle = Packets.GetRiddenVehicle(Packets.EntityManager.GetLocalPlayer());
+        return Vehicle && Vehicle->Guid == MasterGuid && Client->PacketHandler.RequestVehicleExit();
+    }
     if(Action==TEXT("cast_owned"))
     {
         if(Slot<0 || Slot>1 || !Client->PacketHandler.KnownSpells.Contains(Value)) return false;

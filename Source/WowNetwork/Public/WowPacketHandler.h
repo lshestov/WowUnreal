@@ -22,6 +22,10 @@ DECLARE_DELEGATE_FourParams(FOnWowCastState,uint64,uint32,uint8,uint8);
 DECLARE_DELEGATE(FOnWowActionStateChanged);
 
 DECLARE_MULTICAST_DELEGATE_FiveParams(FOnLoginVerifyWorld, uint32 /*MapId*/, float /*X*/, float /*Y*/, float /*Z*/, float /*Orientation*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnWowLoginRejected, uint8 /*Reason*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnWowInstanceError, uint32 /*MapId*/, const FString& /*TextKey*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnWowAreaMessage, const FString& /*Message*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnWowBootTimer, bool /*Active*/);
 DECLARE_MULTICAST_DELEGATE(FOnRealmClockChanged);
 
 enum class EWowMirrorTimerEvent : uint8
@@ -505,6 +509,7 @@ public:
     bool CorpseKnown=false,CorpseRequested=false;
     double CorpseDeadline=0;
     void ResetMapState();
+    int32 InstanceBootSeconds(double Now) const;
     uint32 DungeonDifficulty=0,RaidDifficulty=0;
     uint32 InstanceDifficulty=0, DynamicDifficulty=0;
     struct FAccountDataTimes
@@ -801,6 +806,7 @@ public:
     FOnTaxiActivateReply OnTaxiActivateReply;
     FOnTeleportRequest OnTeleportRequest;
     FOnLocalMonsterMove OnLocalMonsterMove;
+    TMulticastDelegate<void(uint64)> OnBreakTarget;
     FOnLocalFlightPermissionChanged OnLocalFlightPermissionChanged;
     FOnLocalRootChanged OnLocalRootChanged;
     DECLARE_MULTICAST_DELEGATE_OneParam(FKnockBack, FWowMovementInfo&);
@@ -813,6 +819,7 @@ public:
     void ReconcileClientControl();
     const FWowEntity* GetRiddenVehicle(const FWowEntity* Rider) const;
     bool RequestSpellClick(uint64 Guid);
+    void AcknowledgeLocalSplineDone(const FWowMovementInfo& Movement, uint32 Time);
     bool RequestVehicleExit();
     bool RequestVehicleSeatStep(bool bNext);
     bool RequestVehicleSeatSwitch(int32 VirtualSeat);
@@ -827,6 +834,10 @@ public:
     void RememberLocalMovement(uint64 Guid, const FWowMovementInfo& Movement);
     static bool ParseMovementPayload(FPacketReader& R, FWowMovementInfo& Out, uint32& Time, bool bRequireEnd = true);
     FOnMapTransfer OnMapTransfer;
+    FOnWowLoginRejected OnLoginRejected;
+    FOnWowInstanceError OnInstanceError;
+    FOnWowAreaMessage OnAreaMessage;
+    FOnWowBootTimer OnInstanceBoot;
     FOnPlayerDeath OnPlayerDeath;
     FOnEntityDeath OnEntityDeath;
     FOnCorpseReclaimDelay OnCorpseReclaimDelay;
@@ -1064,6 +1075,10 @@ private:
         TArray<FSeatRootOrder> RootOrders;
     };
     FVehicleSeatChange PendingSeatChange;
+    uint64 PendingRideGuid = 0;
+    double PendingRideDeadline = 0.0;
+    void HandleCancelExpectedRide(FPacketReader& R);
+    void HandleBreakTarget(FPacketReader& R);
     void BeginVehicleSeatChange(uint64 Rider);
     void FinishVehicleSeatChange();
     friend class FWowVehicleSeatRootAckTest;
@@ -1257,6 +1272,12 @@ private:
     void HandleDeathRelease(FPacketReader& R);
     void HandleGossipPoi(FPacketReader& R);
     void HandleTransferPending(FPacketReader& R);
+    void HandleTransferAborted(FPacketReader& R);
+    void HandleCharacterLoginFailed(FPacketReader& R);
+    void HandleAreaTriggerMessage(FPacketReader& R);
+    void HandleRaidGroupOnly(FPacketReader& R);
+    void ClearInstanceBoot();
+    double InstanceBootDeadline = 0.0;
     void HandleNewWorld(FPacketReader& R);
 
     // ── Death / Corpse / Resurrection handlers ──────────────────────────────

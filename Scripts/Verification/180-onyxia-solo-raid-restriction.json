@@ -1,0 +1,28 @@
+{
+  "description": "Cross the Onyxia portal as a solo level-80 character. Check the realm's area message, its FrameXML event and the unchanged map.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {"map":1,"x":-4747.17,"y":-3753.27,"z":49.8122,"facing":3.087},
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"onyxiaPortalRequest","phase":"onyxia-solo","direction":"tx","opcode":"00B4","minBytes":4,"maxBytes":4,"minCount":1,"maxCount":1},
+    {"name":"soloRaidAreaMessage","phase":"onyxia-solo","direction":"rx","opcode":"02B8","minBytes":56,"maxBytes":56,"minCount":1,"maxCount":1},
+    {"name":"soloRaidDoesNotStartTransfer","phase":"onyxia-solo","direction":"rx","opcode":"003F","minCount":0,"maxCount":0},
+    {"name":"soloRaidDoesNotEnterAnotherMap","phase":"onyxia-solo","direction":"rx","opcode":"003E","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":1},
+    {"op":"wait_floor","timeout":30},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==80 and GetNumPartyMembers()==0 and GetNumRaidMembers()==0); QARaidMessage='You must be in a raid group to enter this instance.'; QARaidNotices=0; QARaidBoots=0; local observer=CreateFrame('Frame'); observer:RegisterEvent('UI_INFO_MESSAGE'); observer:RegisterEvent('INSTANCE_BOOT_START'); observer:SetScript('OnEvent',function(_,event,message) if event=='INSTANCE_BOOT_START' then QARaidBoots=QARaidBoots+1 elseif message==QARaidMessage then QARaidNotices=QARaidNotices+1 end end); SendChatMessage('.gm off','SAY')"},
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"print('QA_MOVE onyxia-solo')"},
+    {"op":"walk","position":[-4757.0,-3752.75,51.9],"range":2.4,"direct":true,"timeout":15},
+    {"op":"lua_wait","condition":"QARaidNotices==1 and QARaidBoots==0","timeout":6},
+    {"op":"assert_map","id":1},
+    {"op":"capture","name":"01-onyxia-solo-raid-restriction"},
+    {"op":"lua","code":"assert(QARaidNotices==1 and QARaidBoots==0); SendChatMessage('.gm on','SAY')"}
+  ]
+}
