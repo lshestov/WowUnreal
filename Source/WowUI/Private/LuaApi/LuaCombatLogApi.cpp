@@ -40,6 +40,49 @@ bool IsLocalCastSource(const FWowLuaContext& Context, uint64 Source)
     const auto& Handler = Context.ConnectionManager->PacketHandler;
     return Source == Handler.PetActionBar.PetGuid && Handler.HasControlledVehicleActionBar();
 }
+
+void DispatchUnitCombat(lua_State* L, const FWowLuaContext& Context, const FWowCombatEntry& Entry)
+{
+    if (!Entry.UnitCombat || !Entry.Destination || !Context.EntityManager) return;
+    const char* Unit = nullptr;
+    if (Entry.Destination == Context.EntityManager->LocalPlayerGuid) Unit = "player";
+    else
+    {
+        lua_pushliteral(L, "pet");
+        const auto* Pet = WowLuaApi::ResolveUnitToken(L, lua_gettop(L));
+        lua_pop(L, 1);
+        if (Pet && Pet->Guid == Entry.Destination) Unit = "pet";
+    }
+    if (!Unit) return;
+
+    static const char* Actions[] = {"MISS", "WOUND", "DODGE", "PARRY", "INTERRUPT",
+        "BLOCK", "EVADE", "IMMUNE", "DEFLECT", "HEAL"};
+    const FWowUnitCombat& Feedback = *Entry.UnitCombat;
+    const char* Modifier = "";
+    if (Feedback.Amount <= 0)
+    {
+        if (Feedback.HitInfo & 0x20) Modifier = "ABSORB";
+        else if (Feedback.HitInfo & 0x2000) Modifier = "BLOCK";
+        else if (Feedback.HitInfo & 0x80) Modifier = "RESIST";
+    }
+    else
+    {
+        if (Feedback.HitInfo & 0x200) Modifier = "CRITICAL";
+        else if (Feedback.HitInfo & 0x10000) Modifier = "GLANCING";
+        else if (Feedback.HitInfo & 0x20000) Modifier = "CRUSHING";
+    }
+
+    Context.EventSystem->FireEventTyped(TEXT("UNIT_COMBAT"), [&](lua_State* S)
+    {
+        lua_pushstring(S, Unit);
+        lua_pushstring(S, Actions[uint8(Feedback.Action)]);
+        lua_pushstring(S, Modifier);
+        lua_pushinteger(S, Feedback.Amount);
+        lua_pushinteger(S, Feedback.SchoolMask);
+        return 5;
+    });
+}
+
 FWowCombatLogView* View(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C) return nullptr;
@@ -321,6 +364,7 @@ void FWowCombatLogUi::Dispatch(lua_State* L,const FWowCombatEntry& Entry)
     }
     V->Active=Previous;
     FWowCombatTextUi::Dispatch(L,Entry);
+    DispatchUnitCombat(L,*C,Entry);
 }
 
 void FWowCombatLogUi::UpdatePendingCastErrors(lua_State* L)

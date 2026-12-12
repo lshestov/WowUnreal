@@ -443,8 +443,14 @@ void FWowPacketHandler::HandleAttackerStateUpdate(FPacketReader& R)
     if(!Guid(R,E.Source) || !Guid(R,E.Destination) || !R.CanRead(9)) return;
     const uint32 Damage=R.ReadU32(),Overkill=R.ReadU32(); const uint8 Count=R.ReadU8();
     if(!Count || Count>2 || !R.CanRead(Count*12)) return;
-    uint32 School=0,Absorb=0,Resist=0,Blocked=0;
-    for(uint8 I=0;I<Count;++I) { School|=R.ReadU32(); R.ReadFloat(); R.ReadU32(); }
+    uint32 School=0,FirstSchool=0,Absorb=0,Resist=0,Blocked=0;
+    for(uint8 I=0;I<Count;++I)
+    {
+        const uint32 Mask=R.ReadU32();
+        if (!I) FirstSchool=Mask;
+        School|=Mask;
+        R.ReadFloat(); R.ReadU32();
+    }
     if(Hit&0x60) { if(!R.CanRead(Count*4)) return; for(uint8 I=0;I<Count;++I) Absorb+=R.ReadU32(); }
     if(Hit&0x180) { if(!R.CanRead(Count*4)) return; for(uint8 I=0;I<Count;++I) Resist+=R.ReadU32(); }
     if(!R.CanRead(9)) return;
@@ -453,6 +459,10 @@ void FWowPacketHandler::HandleAttackerStateUpdate(FPacketReader& R)
     if(Hit&0x800000) { if(!R.CanRead(4)) return; R.ReadU32(); }
     if(Hit&1) { if(!R.CanRead(48)) return; R.Pos+=48; }
     if(R.Remaining()) return;
+    if (State <= uint8(FWowUnitCombat::EAction::Deflect) && Damage <= uint32(MAX_int32))
+    {
+        E.UnitCombat = FWowUnitCombat{FWowUnitCombat::EAction(State), int32(Damage), FirstSchool, Hit};
+    }
     FString Miss;
     if(Hit&0x10) Miss=TEXT("MISS");
     else if(State==2) Miss=TEXT("DODGE"); else if(State==3) Miss=TEXT("PARRY");
@@ -474,6 +484,13 @@ void FWowPacketHandler::HandleSpellDamageLog(FPacketReader& R)
     if(R.Remaining()) return;
     if((Hit&0x10) && !(Hit&8)) E.Source=E.Destination;
     SpellDamage(E,Damage,Overkill,E.School,Absorb,Resist,Blocked,(Hit&2)!=0,Periodic,(Hit&8)!=0);
+    const auto* Spell = FDbcStore::Get().Spells().GetById(E.Spell);
+    if (Spell && !(Spell->Attributes & 0x100) && Damage <= uint32(MAX_int32))
+    {
+        const uint32 Flags = ((Hit & 2) ? 0x200u : 0u) | (Absorb ? 0x20u : 0u) |
+            (Blocked ? 0x2000u : 0u) | (Resist ? 0x80u : 0u);
+        E.UnitCombat = FWowUnitCombat{FWowUnitCombat::EAction::Wound, int32(Damage), E.School, Flags};
+    }
     if(!E.Event.IsEmpty()) RecordSpellCombat(MoveTemp(E));
 }
 void FWowPacketHandler::HandleSpellHealLog(FPacketReader& R)
@@ -483,6 +500,10 @@ void FWowPacketHandler::HandleSpellHealLog(FPacketReader& R)
     E.Spell=R.ReadU32(); const uint32 Amount=R.ReadU32(),Overheal=R.ReadU32(),Absorb=R.ReadU32(); const bool Critical=R.ReadU8()!=0; R.ReadU8();
     const auto* Spell=FDbcStore::Get().Spells().GetById(E.Spell);
     E.Event=Spell && (Spell->AttributesEx3&0x2000000)?TEXT("SPELL_PERIODIC_HEAL"):TEXT("SPELL_HEAL"); E.Values={V::N(Amount),V::N(Overheal),V::N(Absorb),V::B(Critical)};
+    if (Spell && !(Spell->Attributes & 0x100) && Amount > 0 && Amount <= uint32(MAX_int32))
+    {
+        E.UnitCombat = FWowUnitCombat{FWowUnitCombat::EAction::Heal, int32(Amount), 1, Critical ? 0x200u : 0u};
+    }
     if(!R.Remaining() && (Amount || Overheal || Absorb)) RecordSpellCombat(MoveTemp(E));
 }
 

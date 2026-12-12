@@ -20,6 +20,17 @@ struct FWowCombatValue
     static FWowCombatValue S(const FString& V) { FWowCombatValue R; R.Kind=EKind::String; R.String=V; return R; }
     static FWowCombatValue L(const FString& V) { auto R=S(V); R.Kind=EKind::Localized; return R; }
 };
+
+struct FWowUnitCombat
+{
+    // The first nine values are the build-12340 attack-round victim states.
+    enum class EAction : uint8 { Miss, Wound, Dodge, Parry, Interrupt, Block, Evade, Immune, Deflect, Heal };
+    EAction Action;
+    int32 Amount;
+    uint32 SchoolMask;
+    uint32 HitInfo;
+};
+
 struct FWowCombatEntry
 {
     uint64 Serial=0,Source=0,Destination=0;
@@ -30,6 +41,7 @@ struct FWowCombatEntry
     bool FlagsCaptured=false;
     FWowCastFailureArgs CastFailureArgs;
     TArray<FWowCombatValue> Values;
+    TOptional<FWowUnitCombat> UnitCombat;
 };
 
 /** Receipt-time protocol events. A fixed ring retains history across Lua reloads. */

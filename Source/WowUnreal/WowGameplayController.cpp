@@ -5494,10 +5494,17 @@ void AWowGameplayController::OnSpellFailure(uint64 CasterGuid, uint32 SpellId, u
 		CastStartTime = 0.0f;
 		CastDuration = 0.0f;
 
+		// AzerothCore reports these ordinary gameplay outcomes through the same
+		// callback as unexpected failures. Preserve the client-facing error.
+		constexpr uint8 SpellFailedBadTargets = 12;
 		constexpr uint8 SpellFailedInterrupted = 40;
 		if (FailureReason == SpellFailedInterrupted)
 		{
 			UE_LOG(LogWowGameplay, Log, TEXT("Spell %u interrupted"), SpellId);
+		}
+		else if (FailureReason == SpellFailedBadTargets)
+		{
+			UE_LOG(LogWowGameplay, Log, TEXT("Spell %u rejected for invalid targets"), SpellId);
 		}
 		else
 		{

@@ -4471,4 +4471,112 @@ bool FHudEditFocus::RunTest(const FString&)
     TestTrue(TEXT("Unknown controls cannot invent a focus event"),F.Lua.ExecuteString(TEXT("assert(#FocusEvents==4)")));
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudUnitCombatFeedback, "WowUnreal.Hud.UnitCombatFeedback",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudUnitCombatFeedback::RunTest(const FString&)
+{
+    FString Path;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path)) return false;
+    FMpqManager Mpq;
+    if (!Mpq.Initialize(Path)) return false;
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    TArray<uint8> Feedback;
+    if (!TestTrue(TEXT("Load original CombatFeedback from MPQ"),
+        Mpq.ReadFile(TEXT("Interface\\FrameXML\\CombatFeedback.lua"), Feedback))) return false;
+    Feedback.Add(0);
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Handler = Connection->PacketHandler;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Handler.EntityManager;
+    Handler.EntityManager.LocalPlayerGuid = 1;
+    auto& Player = Handler.EntityManager.PromoteToTyped(1, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Player.SetField(UnitField::SUMMON, 3);
+    Handler.EntityManager.PromoteToTyped(3, WowTypeMask::UNIT);
+    Handler.OnCombatLog.BindLambda([&F](const FWowCombatEntry& Entry) { FWowCombatLogUi::Dispatch(F.Lua.GetState(), Entry); });
+    if (!F.Lua.ExecuteString(TEXT("MISS='Miss'; SCHOOL_MASK_PHYSICAL=1"))) return false;
+    if (!F.Lua.ExecuteString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(Feedback.GetData())))) return false;
+    if (!TestTrue(TEXT("Original portrait feedback with a real font string and a typed event listener"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        PortraitRows={}
+        Portrait=CreateFrame('Frame','QAPortrait',UIParent)
+        PortraitInk=Portrait:CreateFontString('QAPortraitInk','OVERLAY')
+        CombatFeedback_Initialize(Portrait,PortraitInk,30)
+        Portrait:RegisterEvent('UNIT_COMBAT')
+        Portrait:SetScript('OnEvent',function(self,event,...)
+            assert(select('#',...)==5)
+            local unit,action,modifier,amount,school=...
+            assert(type(unit)=='string' and type(action)=='string' and type(modifier)=='string' and
+                type(amount)=='number' and type(school)=='number')
+            table.insert(PortraitRows,{unit,action,modifier,amount,school})
+            if unit=='player' then CombatFeedback_OnCombatEvent(self,action,modifier,amount,school) end
+        end)
+        CombatLogResetFilter()
+        CombatLogAddFilter('SPELL_AURA_APPLIED')
+    )LUA")))) return false;
+
+    const auto U32 = [](TArray<uint8>& Data, uint32 Value)
+    {
+        for (int32 Byte = 0; Byte < 4; ++Byte) Data.Add(uint8(Value >> (Byte * 8)));
+    };
+    const auto Swing = [&U32](uint8 Victim, uint8 State, uint32 Amount, uint32 Flags)
+    {
+        TArray<uint8> Packet;
+        U32(Packet, Flags);
+        Packet.Append({1, 2, 1, Victim});
+        U32(Packet, Amount); U32(Packet, 0); Packet.Add(2);
+        U32(Packet, 1); U32(Packet, 0); U32(Packet, Amount); // Primary physical school.
+        U32(Packet, 4); U32(Packet, 0); U32(Packet, 0); // Secondary fire school.
+        Packet.Add(State); U32(Packet, 0); U32(Packet, 0);
+        return Packet;
+    };
+    const auto Wound = Swing(1, 1, 17, 0);
+    auto Truncated = Wound;
+    Truncated.Pop();
+    Handler.HandlePacket(0x014A, Truncated);
+    Handler.HandlePacket(0x014A, Wound);
+    Handler.HandlePacket(0x014A, Wound);
+    TestTrue(TEXT("Each complete melee hit gives one wound using its first school"), F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(#PortraitRows==2 and #PortraitRows[1]==5)
+        local r=PortraitRows[1]
+        assert(r[1]=='player' and r[2]=='WOUND' and r[3]=='' and r[4]==17 and r[5]==1)
+        assert(tonumber(PortraitInk:GetText())==17)
+        local r,g,b=PortraitInk:GetTextColor(); assert(r==1 and g==1 and b==1)
+    )LUA")));
+    Handler.HandlePacket(0x014A, Swing(4, 1, 10, 0));
+    Handler.HandlePacket(0x014A, Swing(3, 1, 9, 0));
+    Handler.HandlePacket(0x014A, Swing(1, 0, 0, 0x10));
+    TestTrue(TEXT("Only player and pet portraits receive their valid hits and the native miss state"), F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(#PortraitRows==4 and PortraitRows[3][1]=='pet' and PortraitRows[3][4]==9)
+        local r=PortraitRows[4]
+        assert(r[1]=='player' and r[2]=='MISS' and r[3]=='' and r[4]==0 and r[5]==1)
+        assert(PortraitInk:GetText()=='Miss')
+    )LUA")));
+
+    TArray<uint8> Heal{1,1,1,1};
+    U32(Heal,2050); U32(Heal,21); U32(Heal,2); U32(Heal,0); Heal.Append({1,0});
+    Handler.HandlePacket(0x0150, Heal);
+    TestTrue(TEXT("A heal uses the packet amount, critical flag and physical mask"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local r=PortraitRows[5]
+        assert(#PortraitRows==5 and r[1]=='player' and r[2]=='HEAL' and r[3]=='CRITICAL' and r[4]==21 and r[5]==1)
+        assert(tonumber(PortraitInk:GetText())==21)
+        local r,g,b=PortraitInk:GetTextColor(); assert(r==0 and g==1 and b==0)
+    )LUA")));
+
+    TArray<uint8> Spell{1,1,1,2};
+    U32(Spell,133); U32(Spell,29); U32(Spell,0); Spell.Add(4);
+    U32(Spell,0); U32(Spell,0); Spell.Append({0,0}); U32(Spell,0); U32(Spell,0); Spell.Add(0);
+    Handler.HandlePacket(0x0250, Spell);
+    TestTrue(TEXT("A spell wound retains its damage school, and the history cursor does not replay feedback"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local r=PortraitRows[6]
+        assert(#PortraitRows==6 and r[1]=='player' and r[2]=='WOUND' and r[3]=='' and r[4]==29 and r[5]==4)
+        local r,g,b=PortraitInk:GetTextColor(); assert(r==1 and g==1 and b==0)
+        assert(CombatLogSetCurrentEntry(0,true) and CombatLogGetCurrentEntry() and #PortraitRows==6)
+    )LUA")));
+    return true;
+}
 #endif
