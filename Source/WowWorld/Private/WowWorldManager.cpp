@@ -1472,18 +1472,19 @@ void AWowWorldManager::SpawnLod1Tile(int32 TX,int32 TY,const FAdtData& AdtData,T
 {
     FWowStreamingProfile Profile(TEXT("lod1"));
     if(!Prepared || Lod1Tiles.Contains(TileKey(TX,TY))) return;
-    FVector TileCenter = FWowCoordinate::TileToWorld(TX, TY);
 
     FActorSpawnParameters SpawnParams;
     SpawnParams.Name = *FString::Printf(TEXT("Lod1Tile_%d_%d"), TX, TY);
     SpawnParams.NameMode = FActorSpawnParameters::ESpawnActorNameMode::Requested;
-    AActor* Lod1Actor = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), TileCenter, FRotator::ZeroRotator, SpawnParams);
+    AActor* Lod1Actor = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
     if (!Lod1Actor) return;
 
     USceneComponent* Root = NewObject<USceneComponent>(Lod1Actor, TEXT("Root"));
-    Root->RegisterComponent();
     Lod1Actor->SetRootComponent(Root);
-
+    Root->RegisterComponent();
+    // The base actor has no root at spawn time. The prepared mesh uses
+    // tile-local X/Y, so place the new root before registering that mesh.
+    Lod1Actor->SetActorLocation(FWowCoordinate::TileToWorld(TX, TY));
 
     TArray<UMaterialInterface*> SectionMaterials;
     UMaterial* BaseMat=FWowTerrainMaterial::GetBaseMaterial();

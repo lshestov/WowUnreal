@@ -1,12 +1,60 @@
 #include "Misc/AutomationTest.h"
+#include "Components/StaticMeshComponent.h"
+#include "Coord/WowCoordinate.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
 #include "WowTerrainGeometry.h"
 #include "WowTerrainMeshBuilder.h"
+#include "WowWorldManager.h"
 #include "Formats/AdtTypes.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshResources.h"
 #include "Async/Async.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowLod1Placement, "WowUnreal.World.Lod1Placement",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowLod1Placement::RunTest(const FString&)
+{
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Manager = World->SpawnActor<AWowWorldManager>();
+    auto Data = MakeUnique<FAdtData>();
+    Data->bIsValid = true;
+    for (auto& Chunk : Data->Chunks) Chunk.Holes = 0xffff;
+    auto& Chunk = Data->Chunks[0];
+    Chunk.Holes = 0;
+    Chunk.IndexX = Chunk.IndexY = 8;
+    Chunk.WorldZ = 75.f;
+    for (FVector& Normal : Chunk.Normals) Normal = FVector::UpVector;
+
+    for (const FIntPoint Tile : {FIntPoint(29, 33), FIntPoint(34, 29)})
+    {
+        Manager->SpawnLod1Tile(Tile.X, Tile.Y, *Data, MakeShared<FWowTerrainGeometry>(*Data, Tile.X, Tile.Y, true));
+        auto* Actor = Manager->Lod1Tiles.FindRef(Manager->TileKey(Tile.X, Tile.Y)).Get();
+        auto* Mesh = Actor ? Actor->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+        if (TestNotNull(TEXT("The real LOD1 spawn path registers its mesh"), Mesh))
+        {
+            const FVector Expected = FWowCoordinate::TileToWorld(Tile.X, Tile.Y);
+            TestTrue(TEXT("A distant LOD1 actor is registered at its tile center"),
+                Actor->GetActorLocation().Equals(Expected, 0.1));
+            TestTrue(TEXT("The rendered mesh uses the same tile-local frame"),
+                Mesh->GetComponentLocation().Equals(Expected, 0.1));
+            const FVector Bounds = Mesh->Bounds.Origin - Expected;
+            TestTrue(TEXT("The sample chunk is at its proper position and elevation"),
+                FMath::Abs(Bounds.X) < 3400. && FMath::Abs(Bounds.Y) < 3400. && FMath::IsNearlyEqual(Bounds.Z, 7500., .1));
+            TestEqual(TEXT("Visual LOD1 does not obstruct movement or selection"),
+                Mesh->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+        }
+    }
+
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowWorkerTerrain,"WowUnreal.World.WorkerTerrainGeometry",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FIdleWowWorkerTerrain::RunTest(const FString&)
 {

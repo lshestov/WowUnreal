@@ -58,6 +58,7 @@ class WOWWORLD_API AWowWorldManager : public AActor
     friend class FIdleWowServerMapSelection;
     friend class FIdleWowGlobalWmo;
     friend class FIdleWowWdlWorker;
+    friend class FIdleWowLod1Placement;
     friend class FIdleWowOutdoorSwimmingTest;
     friend class FIdleWowSurfaceEffectPhysicsTest;
     friend class FIdleWowRapidWmoReplacement;
