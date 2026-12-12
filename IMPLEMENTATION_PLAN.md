@@ -671,6 +671,9 @@ The two earlier tabs are previews. Only the Wrath client protocol is implemented
 
 ## Test Infrastructure
 
+- [x] Verify pet slot changes under a stationary pointer, minimap terrain on the first frame, login event ordering and persistent gameplay subscriptions. See [world entry checks](Docs/WorldEntry.md) for the offline and local realm boundaries.
+- [x] Chain frame scripts through HookScript and evaluate named modifier bindings, left and right modifier transitions and pet combat in macro commands.
+
 - [x] Run Windows checks with `Scripts/Verification/Invoke-EditorChecks.ps1`. The fast default covers all nine tests with previous warnings. Use `-Tests WowUnreal` for the full suite with offscreen D3D12 texture validation. Warnings, failures, skipped tests and missing requested groups fail the run.
 - [x] Validate [macro presentation](Docs/Macros.md), pet and possession tooltips, delayed XML parents and quest tracker items. See [the December follow-up](Docs/DecemberFollowup.md) for the exact scenarios and remaining limits.
 - `./run_game.sh` — Login screen (credentials prefilled)

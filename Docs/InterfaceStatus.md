@@ -78,6 +78,9 @@ compatibility work.
   control auras and puppet summons from SummonProperties.dbc. The ten
   Ctrl+number keys follow DefaultBindings.wtf. Each press highlights the
   button and release runs the action, even when Ctrl is released first.
+  The visible tooltip follows the current action under a stationary cursor.
+  See [world entry and UI callbacks](WorldEntry.md) for the minimap,
+  pet lifetime, script hooks and macro replays.
 - Quest tracker item links, tooltips, range, cooldown and use resolve one
   carried instance by quest log row. The verification checks a missing bag
   entry even when its entity is cached. Recall descriptions use the current

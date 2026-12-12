@@ -25,13 +25,16 @@ These directives leave the command sent on click unchanged.
 
 The icon, tooltip, count and cooldown use the same presentation lookup.
 Conditional slots update on target changes and on a change of modifier
-state, including when the pointer stays over the same button. A held key
+state, including when the pointer stays over the same button. Left and right
+keys are tracked separately for side-specific conditions. A held key
 does not repeatedly fire a slot refresh. Other condition changes are
 evaluated when the button is queried or refreshed.
 
 `212-macro-tooltips-offline.json` drives a stock action button in the
 isolated dwarf fixture. It checks a spell, an item in the first backpack
 slot, the player's current home, a fixed icon and modifier precedence.
+The [world entry scenarios](WorldEntry.md) also use the original pet command
+handler to check a configured FOCUSCAST key and combat limited to the pet.
 
 ## Execution
 
