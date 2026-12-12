@@ -5,6 +5,7 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "Components/CapsuleComponent.h"
 #include "Camera/CameraComponent.h"
+#include "WowCameraBoomComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "EnhancedInputComponent.h"
@@ -68,7 +69,7 @@ AWowPlayerCharacter::AWowPlayerCharacter(const FObjectInitializer& ObjectInitial
 	Mov->MaxSwimSpeed = RunSpeed * SwimSpeedFactor;
 
 	// Spring arm — follows controller rotation (standard UE5 3rd person)
-	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+	CameraBoom = CreateDefaultSubobject<UWowCameraBoomComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
 	CameraBoom->TargetArmLength = 400.0f;
 	CameraBoom->SocketOffset = FVector(0.0f, 0.0f, 50.0f);
@@ -514,8 +515,9 @@ void AWowPlayerCharacter::OnZoom(const FInputActionValue& Value)
 	CameraBoom->TargetArmLength = FMath::Clamp(Current - Delta * 50.0f, Minimum, Maximum);
 }
 
-void AWowPlayerCharacter::SetVehicleCamera(uint32 VehicleId, int8 SeatIndex)
+void AWowPlayerCharacter::SetVehicleCamera(uint32 VehicleId, int8 SeatIndex, AActor* VehicleActor)
 {
+    CastChecked<UWowCameraBoomComponent>(CameraBoom)->SetVehicle(VehicleActor);
     if (VehicleId==CameraVehicleId && SeatIndex==CameraVehicleSeat) return;
     if (!CameraVehicleId) FootCameraDistance=CameraBoom->TargetArmLength;
     if (bUsingVehicleZoom) VehicleZoomDistance=CameraBoom->TargetArmLength;

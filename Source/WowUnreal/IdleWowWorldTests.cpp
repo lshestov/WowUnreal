@@ -11,15 +11,20 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "Components/SceneComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Coord/WowCoordinate.h"
 #include "TimerManager.h"
 #include "WowWmoRenderer.h"
+#include "WowPlayerCharacter.h"
+#include "WowPlayerMovementComponent.h"
 #include "WowTerrainTile.h"
 #include "Formats/AdtTypes.h"
 #include "Formats/WmoParser.h"
 #include "Formats/WdtParser.h"
 #include "WowTerrainMaterial.h"
 #include "WowWaterMaterial.h"
+#include "WowWorldCollision.h"
 #include "Materials/Material.h"
 #include "UObject/GarbageCollection.h"
 
@@ -115,6 +120,167 @@ bool FIdleWowLargeWmo::RunTest(const FString&)
     PendingActor->Destroy(); Manager->UpdatePendingWmoLoads(); TestTrue(TEXT("Destroyed jobs are cancelled without loading or retaining stale geometry"),Manager->PendingWmoLoads.IsEmpty() && Manager->IsInitialLoadComplete());
     Manager->Destroy(); World->DestroyWorld(false); GEngine->DestroyWorldContext(World); return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowRapidWmoReplacement, "WowUnreal.World.RapidWmoReplacement",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowRapidWmoReplacement::RunTest(const FString&)
+{
+    FString Path;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path)) return false;
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Manager = World->SpawnActor<AWowWorldManager>();
+    Manager->MpqManager = MakeUnique<FMpqManager>();
+    Manager->AssetCache = MakeUnique<FWowAssetCache>();
+    const auto Cleanup = [World, Manager]()
+    {
+        for (auto& Job : Manager->PendingWmoLoads) if (Job.Future.IsValid()) Job.Future.Wait();
+        for (auto& Read : Manager->RetiredWmoReads) if (Read.IsValid()) Read.Wait();
+        World->DestroyWorld(false);
+        GEngine->DestroyWorldContext(World);
+    };
+    if (!TestTrue(TEXT("Original archives initialized"), Manager->MpqManager->Initialize(Path)))
+    {
+        Cleanup();
+        return false;
+    }
+
+    const FString Forge = TEXT("World\\Wmo\\Azeroth\\Buildings\\GoldshireBlacksmith\\GoldshireBlacksmith.wmo");
+    const FString Farm = TEXT("World\\Wmo\\Azeroth\\Buildings\\Human_Farm\\Farm.wmo");
+    auto* Initial = World->SpawnActor<AActor>();
+    auto* Partial = Manager->StreamGameObjectWmo(Forge, FTransform::Identity, Initial, FName(TEXT("Forge")),
+        [this](AActor&) { AddError(TEXT("Superseded forge activated")); return false; });
+    if (!TestTrue(TEXT("The original forge starts a multigroup replacement"), Partial && Manager->GetPendingWmoGroupCount() == 2))
+    {
+        Cleanup();
+        return false;
+    }
+    struct FReplacementRun
+    {
+        AActor* Final = nullptr;
+        int32 Activations = 0;
+    };
+    const auto Run = MakeShared<FReplacementRun>();
+    const FTransform LatestPose(FVector(1200, 0, 0));
+    const double Deadline = FPlatformTime::Seconds() + 10.;
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Manager, Initial, Partial, Farm, LatestPose, Run, Deadline, Cleanup]()
+    {
+        Manager->StartPendingWmoReads();
+        Manager->UpdatePendingWmoLoads();
+        if (!Run->Final && Manager->GetPendingWmoGroupCount() == 1)
+        {
+            const TInlineComponentArray<UStaticMeshComponent*> Loaded(Partial);
+            TestEqual(TEXT("One old group reached rendering before the update"), Loaded.Num(), 1);
+            TestTrue(TEXT("Partial geometry is hidden with collision disabled"),
+                Partial->IsHidden() && !Partial->GetActorEnableCollision() && Initial->GetActorEnableCollision());
+            Manager->CancelGameObjectWmoReplacement(Initial);
+            auto* Obsolete = Manager->StreamGameObjectWmo(Farm, FTransform::Identity, Initial, FName(TEXT("Obsolete")),
+                [this](AActor&) { AddError(TEXT("Superseded farm activated")); return false; });
+            const auto Activate = [Initial, WeakRun = TWeakPtr<FReplacementRun>(Run)](AActor& Actor)
+            {
+                if (auto State = WeakRun.Pin()) ++State->Activations;
+                Initial->Destroy();
+                Actor.SetActorHiddenInGame(false);
+                Actor.SetActorEnableCollision(true);
+                FWowWmoRenderer::SetGameObjectCollision(Actor, true, true);
+                return true;
+            };
+            const auto* Final = Run->Final = Manager->StreamGameObjectWmo(Farm, FTransform::Identity, Initial, FName(TEXT("Farm")), Activate);
+            TestTrue(TEXT("Rapid changes retire both stale replacements"),
+                Obsolete && Obsolete->IsActorBeingDestroyed() && Partial->IsActorBeingDestroyed());
+            TestTrue(TEXT("A position update reuses the pending final display"),
+                Final && Manager->StreamGameObjectWmo(Farm, LatestPose, Initial, FName(TEXT("Farm")), Activate) == Final);
+        }
+        if (!Run->Activations && FPlatformTime::Seconds() < Deadline) return false;
+        const auto* Final = Run->Final;
+        TestTrue(TEXT("Only the complete most recent display activates"),
+            Run->Activations == 1 && IsValid(Final) && Initial->IsActorBeingDestroyed() &&
+            !Final->IsHidden() && Final->GetActorEnableCollision() && Final->GetActorTransform().Equals(LatestPose));
+        if (IsValid(Final))
+        {
+            const TInlineComponentArray<UStaticMeshComponent*> Loaded(Final);
+            TestEqual(TEXT("Both latest WMO groups reached rendering"), Loaded.Num(), 2);
+            TestTrue(TEXT("Latest WMO collision is usable on activation"), FWowWorldCollision::IsReady(Final));
+        }
+        Cleanup();
+        return true;
+    }));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGroundArrivalBridge, "WowUnreal.Collision.GroundArrivalBridge",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowGroundArrivalBridge::RunTest(const FString&)
+{
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Manager = World->SpawnActor<AWowWorldManager>();
+    auto* Tile = World->SpawnActor<AWowTerrainTile>();
+    auto* Player = World->SpawnActor<AWowPlayerCharacter>();
+    World->SpawnActor<APlayerController>()->Possess(Player);
+    auto* Movement = CastChecked<UWowPlayerMovementComponent>(Player->GetCharacterMovement());
+    const FVector Feet(0, 0, 200);
+    const FVector Center = Feet + FVector::UpVector * Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    Manager->bStreamingEnabled = true;
+    Manager->LoadedTiles.Add(Manager->TileKey(32, 32), Tile);
+    const auto AddSurface = [](AActor* Actor, double Height)
+    {
+        auto* Surface = NewObject<UBoxComponent>(Actor);
+        Actor->SetRootComponent(Surface);
+        Surface->InitBoxExtent(FVector(500, 500, 10));
+        Surface->SetCollisionObjectType(ECC_WorldStatic);
+        Surface->SetCollisionResponseToAllChannels(ECR_Block);
+        Surface->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Surface->RegisterComponent();
+        Actor->SetActorLocation(FVector(0, 0, Height - 10));
+        return Surface;
+    };
+    AddSurface(Tile, 0);
+    const auto PlacedBounds = [](double East)
+    {
+        return FBox(FVector(FWowCoordinate::ADT_CENTER_X + East - 5, 1.8, FWowCoordinate::ADT_CENTER_Z - 5),
+            FVector(FWowCoordinate::ADT_CENTER_X + East + 5, 2.2, FWowCoordinate::ADT_CENTER_Z + 5));
+    };
+    auto& Distant = Tile->WmoPlacements.AddDefaulted_GetRef();
+    Distant.UniqueId = 1;
+    Distant.BoundingBox = PlacedBounds(100);
+    TestFalse(TEXT("Unrelated object loading in the same tile cannot hold the pawn"),
+        Manager->IsGroundSupportStreamingAt(Feet, Movement->MaxStepHeight));
+    auto& Near = Tile->WmoPlacements.AddDefaulted_GetRef();
+    Near.UniqueId = 2;
+    Near.BoundingBox = PlacedBounds(0);
+
+    const auto PlacePlayer = [&]()
+    {
+        Player->SetBase(nullptr);
+        Player->SetActorLocation(Center, false, nullptr, ETeleportType::TeleportPhysics);
+        Movement->StopMovementImmediately();
+        Movement->SetMovementMode(MOVE_Walking);
+        Movement->CheckTeleportEnclosure({}, true);
+    };
+    PlacePlayer();
+    Movement->PerformMovement(.2f);
+    TestTrue(TEXT("Terrain exists below the player while the arriving pawn waits at deck height"),
+        !Manager->NeedsTerrainAt(Feet) && Movement->ArrivalDeadline > 0 &&
+        Player->GetActorLocation().Equals(Center, 1.));
+    Movement->ArrivalDeadline = FPlatformTime::Seconds() - 1.;
+    Movement->PerformMovement(.2f);
+    TestEqual(TEXT("A missing deck cannot hold movement past the deadline"), Movement->ArrivalDeadline, 0.0);
+
+    PlacePlayer();
+    auto* Bridge = World->SpawnActor<AActor>();
+    auto* Deck = AddSurface(Bridge, Feet.Z);
+    Tile->SpawnedWmos.Add(2, Bridge);
+    Movement->PerformMovement(.05f);
+    TestTrue(TEXT("Deck collision releases the hold and becomes the pawn's floor"),
+        Movement->ArrivalDeadline == 0.0 && Movement->CurrentFloor.IsWalkableFloor() &&
+        Movement->CurrentFloor.HitResult.GetComponent() == Deck && FMath::Abs(Player->GetActorLocation().Z - Center.Z) < 5.);
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowServerMapSelection,"WowUnreal.World.ServerMapSelection",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FIdleWowServerMapSelection::RunTest(const FString&)
 {

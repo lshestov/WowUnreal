@@ -17,6 +17,7 @@ bool FMapDbc::Load(const FDbcParser& Parser)
         E.Name         = Parser.GetString(i, 5);
         E.LoadingScreenID = Parser.GetUInt(i, 57);
         E.LinkedZone   = Parser.GetUInt(i, 22);
+        E.TimeOfDayOverride = static_cast<int32>(Parser.GetUInt(i, 62));
         E.ExpansionID  = Parser.GetUInt(i, 63);
         E.MaxPlayers   = Parser.GetUInt(i, 65);
         IdIndex.Add(E.ID, Entries.Num());

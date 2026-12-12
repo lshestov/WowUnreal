@@ -1,0 +1,28 @@
+{
+  "description": "Load terrain beside Wetlands footbridge placement 51869, then transfer to its deck and walk along it. At the arrival point ADT ground is 26.53 yards and the bridge surface is 34.62 yards in the local server geometry.",
+  "qaClass": 1, "qaLevel": 80, "qaGm": true,
+  "qaPosition": {"map":0,"x":-9385.36,"y":52.5792,"z":59.95,"facing":0},
+  "width": 1280, "height": 900,
+  "qaPacketFrames": [
+    {"name":"terrainTransferAck","phase":"bridge-bank","direction":"tx","opcode":"00C7","minCount":1,"maxCount":1},
+    {"name":"deckTransferAck","phase":"bridge-deck","direction":"tx","opcode":"00C7","minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":0},
+    {"op":"wait_floor","timeout":15},
+    {"op":"time","minutes":720},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm on','SAY')"},
+    {"op":"lua","code":"print('QA_MOVE bridge-bank'); SendChatMessage('.go xyz -480 -900 36.22 0 4.54','SAY')"},
+    {"op":"assert_position","position":[-480,-900,36.22],"tolerance":0.55,"timeout":9},
+    {"op":"wait_floor","timeout":10},
+    {"op":"lua","code":"print('QA_MOVE bridge-deck'); SendChatMessage('.go xyz -488 -945 34.65 0 0','SAY')"},
+    {"op":"assert_position","position":[-488,-945,34.65],"tolerance":0.45,"timeout":9},
+    {"op":"wait_floor","timeout":10},
+    {"op":"wait","seconds":0.6},
+    {"op":"assert_position","position":[-488,-945,34.65],"tolerance":0.45,"timeout":3},
+    {"op":"walk","position":[-486,-945,34.64],"range":0.35,"direct":true,"timeout":3},
+    {"op":"assert_position","position":[-486,-945,34.64],"tolerance":0.5,"timeout":3},
+    {"op":"capture","name":"01-walking-on-the-footbridge"}
+  ]
+}

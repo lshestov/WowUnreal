@@ -54,6 +54,7 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void Tick(float DeltaTime) override;
     virtual void SetupInputComponent() override;
+    virtual void UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents) override;
 
     /** Override to catch all input regardless of input mode */
     virtual bool InputKey(const FInputKeyEventArgs& Params) override;

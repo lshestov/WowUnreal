@@ -1094,6 +1094,8 @@ void AWowGameplayController::ApplyDeferredSpawn_Internal(const FVector& SpawnPos
 		{
 			PlayerCharacter->SetBase(nullptr);
 			PlayerCharacter->ApplyLoginSpawn(CurrentSpawn, Orientation);
+			CastChecked<UWowPlayerMovementComponent>(PlayerCharacter->GetCharacterMovement())
+				->CheckTeleportEnclosure(SpawnedEntityActors, false);
 		}
 		else
 		{
@@ -2961,7 +2963,8 @@ void AWowGameplayController::UpdateLocalSplineMovement(float DeltaTime)
     const auto* Base=Handler ? Handler->GetRiddenVehicle(LocalPlayerEntity) : nullptr;
     const auto* Seat=Base ? FDbcStore::Get().MapUi().Seat(Base->VehicleId,LocalPlayerEntity->Movement.TransportSeat) : nullptr;
     const bool HideRider=Seat && (Seat->Flags & 0x200);
-    LocalCharacter->SetVehicleCamera(Base ? Base->VehicleId : 0, Base ? LocalPlayerEntity->Movement.TransportSeat : -1);
+    LocalCharacter->SetVehicleCamera(Base ? Base->VehicleId : 0, Base ? LocalPlayerEntity->Movement.TransportSeat : -1,
+        Base ? SpawnedEntityActors.FindRef(Base->Guid).Get() : nullptr);
     if (HideRider!=bVehicleHidRider)
     {
         bVehicleHidRider=HideRider;

@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "WowSkyManager.generated.h"
 
+class AWowWorldManager;
 class UDirectionalLightComponent;
 class USkyAtmosphereComponent;
 class USkyLightComponent;
@@ -30,7 +31,7 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
-	/** Current time in minutes (0-1440, where 720 = noon) */
+	/** Realm time in minutes (0-1440, where 720 = noon) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "WoW|Sky")
 	double TimeOfDay = 600.0; // 10:00 AM; preserve sub-frame realtime increments.
 
@@ -50,7 +51,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "WoW|Sky")
 	int32 CurrentMapId = 0;
 
-	double GetTimeOfDay() const { return TimeOfDay; }
+	double GetTimeOfDay() const { return MapTimeOverride.Get(TimeOfDay); }
 	FLinearColor GetObjectHighlightTint() const
 	{
 		// Global ambient in LightIntBand is encoded RGB. Emissive inputs in UE are linear.
@@ -62,11 +63,22 @@ public:
 	static FRotator SunRotationForTime(double Minutes);
 	static float HorizonWeight(float Altitude);
 
+    struct FFogState
+    {
+        uint32 CameraLiquidType = 0;
+        float StartYards = 0.f;
+        float EndYards = 0.f;
+        float Density = 0.f;
+        FLinearColor Color = FLinearColor::Black;
+    };
+    const FFogState& GetFogState() const { return FogState; }
+
 	/** Load light zones from Light.dbc for the given map */
 	void LoadLightZones(int32 MapId);
 
 private:
 	int32 RealmDay = 0;
+	TOptional<double> MapTimeOverride;
 	bool bDiscTexturesLoaded = false;
 	void LoadDiscTextures();
 	TOptional<double> LastRealmClockTick;
@@ -177,7 +189,7 @@ private:
 	enum ELightFloatProperty : uint8
 	{
 		FP_FogDistance = 0,
-		FP_FogMultiplier = 1,
+		FP_FogStartMultiplier = 1,
 		FP_CelestialGlowThrough = 2,
 		FP_CloudDensity = 3,
 		FP_MAX = 6
@@ -190,10 +202,10 @@ private:
 	float InterpolateDbcFloat(uint32 ParamID, ELightFloatProperty Property) const;
 
 	/** Blend colors from all nearby light zones weighted by distance */
-	FLinearColor BlendZoneColor(ELightProperty Property, const FVector& PlayerPos) const;
+	FLinearColor BlendZoneColor(ELightProperty Property, const FVector& PlayerPos, int32 LightBand = 0) const;
 
 	/** Blend float params from all nearby light zones */
-	float BlendZoneFloat(ELightFloatProperty Property, const FVector& PlayerPos) const;
+	float BlendZoneFloat(ELightFloatProperty Property, const FVector& PlayerPos, int32 LightBand = 0) const;
 
 	/** Update sun/moon position based on time */
 	void UpdateSunPosition();
@@ -204,6 +216,15 @@ private:
 
 	/** Update fog based on time */
 	void UpdateFog();
+    TWeakObjectPtr<AWowWorldManager> LiquidWorld;
+    FFogState FogState;
+	struct FOutdoorFog
+	{
+		float Start;
+		float End;
+		float Rate;
+	};
+	static FOutdoorFog ResolveOutdoorFog(float DbcEnd, float StartMultiplier, float FarClip, bool bExponential);
 
 	/** Update skydome gradient colors */
 	void UpdateSkydome();
@@ -221,7 +242,9 @@ private:
 	void CreateCelestialDiscs();
 
 	/** Update sun/moon disc positions and visibility */
-	void UpdateCelestialDiscs();
+	void UpdateCelestialDiscs(const FVector& CameraPosition);
+	/** Keep every sky layer centered on the current view. */
+	void UpdateSkyGeometry();
 
 	/** Fallback interpolation (used when DBC data not available) */
 	FLinearColor GetSkyColorFallback() const;

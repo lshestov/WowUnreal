@@ -49,6 +49,7 @@ struct FWowOutdoorWaterInstance
     uint32 PeriodMs = 0;
     int32 CurrentFrame = INDEX_NONE;
     bool bOcean = false;
+    bool bDiffuseSequence = false;
     bool bCloudFallback = false;
 };
 

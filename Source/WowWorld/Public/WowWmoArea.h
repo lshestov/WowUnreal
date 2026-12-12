@@ -1,7 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
-#include "Formats/WmoTypes.h"
+#include "WowLiquidSurface.h"
 #include "WowWmoArea.generated.h"
 
 class UPrimitiveComponent;
@@ -46,7 +46,15 @@ public:
     static const FName TransportGeometryTag;
     uint32 RootId=0,NameSet=0;
     FBox Bounds=FBox(ForceInit);
+    struct FGroupLiquid
+    {
+        FWmoLiquidData Data;
+        uint32 Type = 0;
+    };
     TArray<FGroup> Groups;
+    TMap<int32, FGroupLiquid> Liquids;
+    TOptional<FWmoFog> DefaultLiquidFog;
+    TOptional<FWowLiquidSurface> FindLiquidSurface(const FVector& Position, bool bSubmerged) const;
     TMap<int32, TSharedPtr<FWowWmoPropLight>> DoodadLighting;
     TArray<FVector> PortalVertices;
     TArray<FWmoRootData::FPortal> Portals;
@@ -57,4 +65,6 @@ public:
     FVector ToWorld(const FVector& Position) const;
     TArray<FWowWmoMapQuad> MapQuads(const FWowWmoLocation& Location,float Radius,int32 PortalDepth=99) const;
     static TArray<FWowWmoMapQuad> GroupQuads(const FBox& Bounds,int32 Group);
+private:
+    float InteriorFogWeight(int32 Group, const FVector& Position) const;
 };

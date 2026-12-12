@@ -18,6 +18,7 @@ namespace
 {
     constexpr int32 WrathWaveFrameCount = 30;
     const FName WaveFrameParameter(TEXT("WaveFrame"));
+    const FName DiffuseFrameParameter(TEXT("ParticleTexture"));
     const FName WaveStrengthParameter(TEXT("WaveStrength"));
     const FName ShallowParameter(TEXT("ShallowWater"));
     const FName DeepParameter(TEXT("DeepWater"));
@@ -36,7 +37,14 @@ UMaterialInterface* UWowOutdoorWaterSubsystem::GetMaterial(uint16 LiquidId, cons
 {
     if (const auto* Existing = Instances.Find(LiquidId)) return Existing->Material;
 
-    auto* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_WowOutdoorWater"));
+    // Magma and slime use diffuse frames, not the normal maps of oceans and rivers.
+    // The existing opaque combiner samples UV0 and modulates it by vertex color.
+    const bool bDiffuse = Type && (Type->Type == 2 || Type->Type == 3);
+    if (bDiffuse && (Type->MaterialID != 2 || !Type->WaveTexture.EndsWith(TEXT(".blp"))))
+        return FWowWaterMaterial::GetMaterialForCategory(Type->Type);
+    auto* Base = LoadObject<UMaterialInterface>(nullptr, bDiffuse ?
+        TEXT("/Game/Materials/M_WowGlueOpaqueTwoSided") : TEXT("/Game/Materials/M_WowOutdoorWater"));
+    if (bDiffuse && !Base) return FWowWaterMaterial::GetMaterialForCategory(Type->Type);
     const bool bCloudFallback = !Base;
     if (bCloudFallback)
     {
@@ -48,11 +56,14 @@ UMaterialInterface* UWowOutdoorWaterSubsystem::GetMaterial(uint16 LiquidId, cons
     auto& Instance = Instances.Add(LiquidId);
     Instance.Material = UMaterialInstanceDynamic::Create(Base, this);
     Instance.bOcean = Type && Type->Type == 1;
+    Instance.bDiffuseSequence = bDiffuse;
     Instance.bCloudFallback = bCloudFallback;
-    if (!bCloudFallback && Type && Type->MaterialID == 1 && Type->WaveTexture.EndsWith(TEXT(".blp")))
+    if (!bCloudFallback && Type && (Type->MaterialID == 1 || bDiffuse) && Type->WaveTexture.EndsWith(TEXT(".blp")))
     {
         Instance.FramePattern = Type->WaveTexture;
-        Instance.PeriodMs = Type->WavePeriodMs;
+        // The diffuse records have no wave period. Play their 30-frame sequence
+        // at the same 24 fps as the standard water until a separate rate is supplied.
+        Instance.PeriodMs = bDiffuse && !Type->WavePeriodMs ? 1250u : Type->WavePeriodMs;
         auto& Sequence = Sequences.FindOrAdd(Instance.FramePattern);
         if (Sequence.FrameCount == 0)
         {
@@ -136,8 +147,10 @@ void UWowOutdoorWaterSubsystem::RefreshFrames()
         const int32 Index = Sequence->LoadedFrames == Sequence->FrameCount ?
             SelectFrame(Elapsed, Instance.PeriodMs, Sequence->FrameCount) : Sequence->FirstAvailableFrame;
         if (Index == Instance.CurrentFrame) continue;
-        Instance.Material->SetTextureParameterValue(WaveFrameParameter, Sequence->Frames[Index]);
-        if (Instance.CurrentFrame == INDEX_NONE) Instance.Material->SetScalarParameterValue(WaveStrengthParameter, 1.f);
+        Instance.Material->SetTextureParameterValue(Instance.bDiffuseSequence ? DiffuseFrameParameter : WaveFrameParameter,
+            Sequence->Frames[Index]);
+        if (!Instance.bDiffuseSequence && Instance.CurrentFrame == INDEX_NONE)
+            Instance.Material->SetScalarParameterValue(WaveStrengthParameter, 1.f);
         Instance.CurrentFrame = Index;
     }
 }
@@ -157,7 +170,7 @@ int32 UWowOutdoorWaterSubsystem::GetFrameNumber(uint16 LiquidType) const
 
 void UWowOutdoorWaterSubsystem::ApplyLighting(FWowOutdoorWaterInstance& Instance) const
 {
-    if (!Instance.Material) return;
+    if (!Instance.Material || Instance.bDiffuseSequence) return;
     const auto& Shallow = Instance.bOcean ? Lighting.OceanShallow : Lighting.RiverShallow;
     const auto& Deep = Instance.bOcean ? Lighting.OceanDeep : Lighting.RiverDeep;
     if (Instance.bCloudFallback)

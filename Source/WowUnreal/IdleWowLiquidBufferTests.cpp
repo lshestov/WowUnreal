@@ -13,10 +13,93 @@
 #include "WowTerrainTile.h"
 #include "WowWaterRenderer.h"
 #include "Formats/AdtParser.h"
+#include "Formats/WmoParser.h"
 #include "Mpq/MpqManager.h"
 #include "StaticMeshResources.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowWmoLiquidCells, "WowUnreal.World.WmoLiquidCells",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowWmoLiquidCells::RunTest(const FString&)
+{
+    constexpr int32 Mliq = 8 + 68 + 8;
+    constexpr int32 PayloadSize = 30 + 6 * 8 + 2;
+    TArray<uint8> Bytes;
+    Bytes.SetNumZeroed(Mliq + PayloadSize);
+    const auto Write = [&Bytes](int32 At, const auto& Value)
+    {
+        FMemory::Memcpy(Bytes.GetData() + At, &Value, sizeof(Value));
+    };
+    FMemory::Memcpy(Bytes.GetData(), "PGOM", 4);
+    Write(4, uint32(Bytes.Num() - 8));
+    Write(8 + 52, uint32(15));
+    FMemory::Memcpy(Bytes.GetData() + Mliq - 8, "QILM", 4);
+    Write(Mliq - 4, uint32(PayloadSize));
+    Write(Mliq, uint32(3));
+    Write(Mliq + 4, uint32(2));
+    Write(Mliq + 8, uint32(2));
+    Write(Mliq + 12, uint32(1));
+    Write(Mliq + 16, -100.f);
+    Write(Mliq + 20, 200.f);
+    Write(Mliq + 24, 777.f);
+    Write(Mliq + 28, uint16(189));
+    const float Heights[] = {10.f, 12.f, 30.f, 14.f, 30.f, 40.f};
+    for (int32 I = 0; I < UE_ARRAY_COUNT(Heights); ++I) Write(Mliq + 34 + I * 8, Heights[I]);
+    Write(Mliq + PayloadSize - 2, uint8(0x88));
+    Write(Mliq + PayloadSize - 1, uint8(0x4F));
+
+    const auto Group = FWmoParser::ParseGroup(Bytes);
+    TestTrue(TEXT("The declared two-tile grid was read"), Group.Liquid.HasLiquid());
+    TestEqual(TEXT("Legacy fallback reads the first wet low nibble, including bit 3"), Group.ResolveLiquidType(0), 13u);
+    const auto& Liquid = Group.Liquid;
+    const double Unit = Liquid.TileSize;
+    const auto Surface = Liquid.SampleHeight(-100.0 + .25 * Unit, 200.0 + .25 * Unit);
+    TestTrue(TEXT("The survey uses absolute four-corner height without the corner Z"), Surface && FMath::IsNearlyEqual(*Surface, 12.375));
+    TestFalse(TEXT("Low nibble 15 masks its own cell despite flag 0x40"), Liquid.SampleHeight(-100.0 + 1.5 * Unit, 200.0 + .5 * Unit).IsSet());
+    TestFalse(TEXT("A query just outside the WMO grid stays dry"), Liquid.SampleHeight(-100.01, 200.0).IsSet());
+
+    Write(8 + 52, uint32(42));
+    TestEqual(TEXT("A direct nonlegacy DBC ID bypasses the mask-derived fallback"), FWmoParser::ParseGroup(Bytes).ResolveLiquidType(4), 42u);
+    Write(Mliq - 4, uint32(PayloadSize - 1));
+    TestFalse(TEXT("A missing mask byte stays missing even when bytes follow the declared MLIQ extent"),
+        FWmoParser::ParseGroup(Bytes).Liquid.HasLiquid());
+    Write(Mliq - 4, uint32(PayloadSize));
+    Write(Mliq, MAX_uint32);
+    TestFalse(TEXT("Unrepresentable vertex counts are rejected before allocation"), FWmoParser::ParseGroup(Bytes).Liquid.HasLiquid());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowWmoLiquidArchives, "WowUnreal.World.WmoLiquidArchives",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowWmoLiquidArchives::RunTest(const FString&)
+{
+    struct FSample { const TCHAR* Root; int32 Group; uint32 Type; int32 Cells; };
+    const FSample Samples[] = {
+        {TEXT("World\\Wmo\\Azeroth\\Buildings\\Stormwind\\Stormwind"), 281, 13, 707},
+        {TEXT("World\\Wmo\\Azeroth\\Buildings\\Stormwind\\Stormwind"), 282, 13, 567},
+        {TEXT("World\\Wmo\\Dungeon\\KL_Wailing\\WailingCaverns_Instance"), 1, 13, 311},
+        {TEXT("World\\Wmo\\Dungeon\\Az_Blackrock\\Blackrock"), 38, 19, 3232}
+    };
+    FString Path;
+    FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path);
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open the original client archives"), Mpq.Initialize(Path))) return false;
+    TArray<uint8> Bytes;
+    for (const auto& Sample : Samples)
+    {
+        const FString GroupPath = FString::Printf(TEXT("%s_%03d.wmo"), Sample.Root, Sample.Group);
+        if (!TestTrue(TEXT("Read WMO root"), Mpq.ReadFile(FString(Sample.Root) + TEXT(".wmo"), Bytes))) return false;
+        const auto Root = FWmoParser::ParseRoot(Bytes);
+        if (!TestTrue(TEXT("Read group and default MFOG"), Root.Fogs.Num() > 1 && Mpq.ReadFile(GroupPath, Bytes))) return false;
+        const auto Group = FWmoParser::ParseGroup(Bytes);
+        TestEqual(GroupPath + TEXT(" resolves to the stock DBC record"), Group.ResolveLiquidType(Root.Flags), Sample.Type);
+        int32 Wet = 0;
+        for (const uint8 Flag : Group.Liquid.TileFlags) Wet += FWmoLiquidData::IsWet(Flag);
+        TestEqual(GroupPath + TEXT(" retains the original wet cells"), Wet, Sample.Cells);
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowLiquidSurface, "WowUnreal.World.OutdoorLiquidSurface",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FIdleWowLiquidSurface::RunTest(const FString&)

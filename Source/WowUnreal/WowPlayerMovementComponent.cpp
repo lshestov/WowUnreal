@@ -203,8 +203,7 @@ void UWowPlayerMovementComponent::PerformMovement(float DeltaTime)
             FHitResult Floor;
             const bool bSupported = GetWorld()->LineTraceSingleByChannel(Floor, Feet + Step, Feet - Step, ECC_Pawn,
                 FCollisionQueryParams(SCENE_QUERY_STAT(WowArrivalFloor), false, CharacterOwner)) && IsWalkable(Floor);
-            if (!bSupported && (WorldManager->NeedsTerrainAt(Feet) || WorldManager->GetPendingTileCount() ||
-                WorldManager->GetPendingWmoGroupCount() || !WorldManager->IsInitialLoadComplete())) return;
+            if (!bSupported && WorldManager->IsGroundSupportStreamingAt(Feet, MaxStepHeight)) return;
             UE_LOG(LogWowWmoStep, Log, TEXT("Ground transfer support=%s"), *GetNameSafe(Floor.GetComponent()));
         }
         ArrivalDeadline = 0;
@@ -216,66 +215,109 @@ void UWowPlayerMovementComponent::PerformMovement(float DeltaTime)
 void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival)
 {
     auto* Capsule = CharacterOwner->GetCapsuleComponent();
-    for (const auto& Enclosure : ClosingDoorEnclosures)
-        if (auto* Door = Enclosure.Get()) Capsule->IgnoreComponentWhenMoving(Door, false);
-    ClosingDoorEnclosures.Reset();
+    for (const auto& Exit : ObjectExits)
+        if (auto* Body = Exit.Get()) Capsule->IgnoreComponentWhenMoving(Body, false);
+    ObjectExits.Reset();
+    // The object's update and collision geometry can arrive after world entry.
+    // Only the server placement can arm an escape for a newly loaded body.
+    EnclosureArrivalCenter = Capsule->GetComponentLocation();
     ArrivalDeadline = 0;
     if (bGroundArrival)
     {
         CacheOutdoorLiquidManager();
-        if (WorldManager.IsValid() && WorldManager->NeedsTerrainAt(Capsule->GetComponentLocation()))
+        const FVector Feet = Capsule->GetComponentLocation() - FVector::UpVector * Capsule->GetScaledCapsuleHalfHeight();
+        if (WorldManager.IsValid() && WorldManager->IsGroundSupportStreamingAt(Feet, MaxStepHeight))
         {
             ArrivalCenter = Capsule->GetComponentLocation();
             ArrivalDeadline = FPlatformTime::Seconds() + 5.;
             CurrentFloor.Clear();
         }
     }
-    if (TeleportEnclosure.IsValid()) Capsule->IgnoreComponentWhenMoving(TeleportEnclosure.Get(), false);
-    TeleportEnclosure.Reset();
     for (const auto& Pair : Entities)
     {
         AActor* Object = Pair.Value.Get();
-        if (!IsValid(Object) || !Object->ActorHasTag(TEXT("WowReadableObject"))) continue;
-        auto* Shell = FindObjectFast<UProceduralMeshComponent>(Object, TEXT("WowGameObjectCollision"));
-        // A recently used readable object can become solid again before
-        // the player has left it. Check the geometry even during activation.
-        if (!IsValid(Shell) || !InsideObjectShell(*Shell, Capsule->GetComponentLocation())) continue;
-        // Only a server placement can grant an exit. Locked doors, other
-        // bodies, camera and the position acknowledged to the server stay intact.
-        Capsule->IgnoreComponentWhenMoving(Shell, true);
-        TeleportEnclosure = Shell;
-        break;
+        if (!IsValid(Object)) continue;
+        if (auto* Shell = FindObjectFast<UProceduralMeshComponent>(Object, TEXT("WowGameObjectCollision")))
+            CheckArrivingGameObject(*Shell);
     }
+}
+
+bool UWowPlayerMovementComponent::IsAtEnclosureArrival() const
+{
+    if (!EnclosureArrivalCenter || !HasValidData()) return false;
+    const FVector Center = CharacterOwner->GetCapsuleComponent()->GetComponentLocation();
+    return FVector::DistSquared2D(Center, EnclosureArrivalCenter.GetValue()) <= 1.0 &&
+        FMath::Abs(Center.Z - EnclosureArrivalCenter->Z) <= MaxStepHeight;
+}
+
+void UWowPlayerMovementComponent::CheckArrivingGameObject(UProceduralMeshComponent& Body)
+{
+    if (IsAtEnclosureArrival() &&
+        InsideObjectShell(Body, EnclosureArrivalCenter.GetValue()) &&
+        OccupiesObjectShell(Body, *CharacterOwner->GetCapsuleComponent()))
+        AddObjectExit(Body);
 }
 
 void UWowPlayerMovementComponent::AllowExitFromClosingDoor(UProceduralMeshComponent& Door)
 {
-    if (!HasValidData()) return;
-    auto* Capsule = CharacterOwner->GetCapsuleComponent();
-    if (!OccupiesObjectShell(Door, *Capsule)) return;
-    Capsule->IgnoreComponentWhenMoving(&Door, true);
-    ClosingDoorEnclosures.AddUnique(&Door);
+    if (HasValidData() && OccupiesObjectShell(Door, *CharacterOwner->GetCapsuleComponent()))
+        AddObjectExit(Door);
+}
+
+void UWowPlayerMovementComponent::AddObjectExit(UProceduralMeshComponent& Body)
+{
+    CharacterOwner->GetCapsuleComponent()->IgnoreComponentWhenMoving(&Body, true);
+    ObjectExits.AddUnique(&Body);
     bForceNextFloorCheck = true;
+}
+
+void AWowGameplayController::UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents)
+{
+    Super::UpdateHiddenComponents(ViewLocation, HiddenComponents);
+    const APawn* ViewPawn = GetPawn();
+    if (!ViewPawn || GetViewTarget() != ViewPawn) return;
+    if (const auto* Movement = Cast<UWowPlayerMovementComponent>(ViewPawn->GetMovementComponent()))
+        Movement->HideOccupiedObjects(HiddenComponents);
+}
+
+void UWowPlayerMovementComponent::HideOccupiedObjects(TSet<FPrimitiveComponentId>& HiddenComponents) const
+{
+    // Let the owner see their way out while embedded. The collision body and
+    // all other views stay intact. Unreal rebuilds this set for each view.
+    for (const auto& Exit : ObjectExits)
+    {
+        const auto* Body = Exit.Get();
+        if (!Body || Body->GetCollisionEnabled() == ECollisionEnabled::NoCollision) continue;
+        const auto* Object = Body->GetOwner();
+        const auto* Display = Object ? Cast<UPrimitiveComponent>(Object->GetRootComponent()) : nullptr;
+        if (Display && Display != Body) HiddenComponents.Add(Display->GetPrimitiveSceneId());
+    }
+}
+
+bool UWowPlayerMovementComponent::AddCameraEnclosureExclusions(FCollisionQueryParams& Query) const
+{
+    bool bExcluded = false;
+    for (const auto& Exit : ObjectExits)
+    {
+        const auto* Body = Exit.Get();
+        if (!Body || Body->GetCollisionEnabled() == ECollisionEnabled::NoCollision) continue;
+        Query.AddIgnoredComponent(Body);
+        bExcluded = true;
+    }
+    return bExcluded;
 }
 
 void UWowPlayerMovementComponent::UpdateCharacterStateAfterMovement(float DeltaSeconds)
 {
     Super::UpdateCharacterStateAfterMovement(DeltaSeconds);
     auto* Capsule = CharacterOwner->GetCapsuleComponent();
-    if (auto* Shell = TeleportEnclosure.Get())
+    if (!IsAtEnclosureArrival()) EnclosureArrivalCenter.Reset();
+    for (int32 Index = ObjectExits.Num() - 1; Index >= 0; --Index)
     {
-        if (!OccupiesObjectShell(*Shell, *Capsule))
-        {
-            Capsule->IgnoreComponentWhenMoving(Shell, false);
-            TeleportEnclosure.Reset();
-        }
-    }
-    for (int32 Index = ClosingDoorEnclosures.Num() - 1; Index >= 0; --Index)
-    {
-        auto* Door = ClosingDoorEnclosures[Index].Get();
-        if (Door && Door->GetCollisionEnabled() != ECollisionEnabled::NoCollision && OccupiesObjectShell(*Door, *Capsule)) continue;
-        if (Door) Capsule->IgnoreComponentWhenMoving(Door, false);
-        ClosingDoorEnclosures.RemoveAtSwap(Index);
+        auto* Body = ObjectExits[Index].Get();
+        if (Body && OccupiesObjectShell(*Body, *Capsule)) continue;
+        if (Body) Capsule->IgnoreComponentWhenMoving(Body, false);
+        ObjectExits.RemoveAtSwap(Index);
     }
     // The packet must describe the physics already applied to the reported pose.
     if (GroundJumpTime.IsSet()) GroundJumpTime.GetValue() += DeltaSeconds;
@@ -294,7 +336,7 @@ TOptional<double> UWowPlayerMovementComponent::FindSurfaceSupport(const FVector&
     const bool bHover = (SurfaceEffects & WowMovementFlags::HOVER) && HoverHeightCm > 0.0f;
     if ((SurfaceEffects & WowMovementFlags::WATER_WALK) && WorldManager.IsValid())
     {
-        if (const auto LiquidZ = WorldManager->GetOutdoorLiquidSurfaceZ(Feet))
+        if (const auto LiquidZ = WorldManager->GetLiquidSurfaceZ(Feet))
         {
             const double Target = *LiquidZ + (bHover ? HoverHeightCm : 0.0f);
             const double Approach = bHover ? HoverHeightCm : 0.0;
@@ -450,7 +492,7 @@ TOptional<double> UWowPlayerMovementComponent::UpdateOutdoorSwimming(const FDbcS
         {
             const auto* Capsule = CharacterOwner->GetCapsuleComponent();
             const FVector Feet = UpdatedComponent->GetComponentLocation() - FVector(0, 0, Capsule->GetScaledCapsuleHalfHeight());
-            const auto SurfaceZ = WorldManager->GetOutdoorLiquidSurfaceZ(Feet);
+            const auto SurfaceZ = WorldManager->GetLiquidSurfaceZ(Feet);
             if (SurfaceZ)
             {
                 const double EntryDepth = GetSwimEntryDepth(Dbc);
@@ -552,7 +594,7 @@ bool UWowPlayerMovementComponent::StepUp(const FVector& Gravity, const FVector& 
     FStepDownResult* OutStepDownResult)
 {
     const bool bLogStair = FParse::Param(FCommandLine::Get(), TEXT("WowStairDiagnostics")) ||
-        (TeleportEnclosure.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("WowPacketAudit")));
+        (!ObjectExits.IsEmpty() && FParse::Param(FCommandLine::Get(), TEXT("WowPacketAudit")));
     const bool bRegularStep = Super::StepUp(Gravity, Delta, Hit, OutStepDownResult);
     if (bRegularStep)
         return true;
@@ -567,7 +609,7 @@ bool UWowPlayerMovementComponent::StepUp(const FVector& Gravity, const FVector& 
         IsMovingOnGround(), CanStepUp(Hit), CurrentFloor.IsWalkableFloor(), IsWalkable(Hit));
     // A separate low rim can surround the shell. It still needs a real
     // walkable landing and clear capsule sweeps in all three directions.
-    const bool bObjectRim = TeleportEnclosure.IsValid() && Surface && Surface->ComponentHasTag(TEXT("WowGameObjectCollision"));
+    const bool bObjectRim = !ObjectExits.IsEmpty() && Surface && Surface->ComponentHasTag(TEXT("WowGameObjectCollision"));
     if (!Surface || (!Surface->ComponentHasTag(TEXT("WowWmoCollision")) && !bObjectRim) || !IsMovingOnGround()
         || !CanStepUp(Hit) || !CurrentFloor.IsWalkableFloor() || Forward.IsNearlyZero()
         || FVector::DotProduct(Hit.ImpactNormal, Up) <= KINDA_SMALL_NUMBER || IsWalkable(Hit))
@@ -582,7 +624,7 @@ bool UWowPlayerMovementComponent::StepUp(const FVector& Gravity, const FVector& 
     const double FloorOffset = FMath::Min(0.0, FVector::DotProduct(CurrentFloor.HitResult.ImpactPoint - Feet, Up));
     const FVector Base = Ahead + Up * FloorOffset;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(WowWmoStairLanding), true, CharacterOwner);
-    if (TeleportEnclosure.IsValid()) Query.AddIgnoredComponent(TeleportEnclosure.Get());
+    AddCameraEnclosureExclusions(Query);
     FHitResult Landing;
     const bool bLandingHit = GetWorld()->LineTraceSingleByChannel(Landing, Base + Up * MaxStepHeight, Base,
         UpdatedPrimitive->GetCollisionObjectType(), Query);

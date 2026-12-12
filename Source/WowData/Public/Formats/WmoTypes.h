@@ -16,8 +16,8 @@ struct WOWDATA_API FWmoMaterial
 struct WOWDATA_API FWmoLiquidVertex
 {
     float Height = 0.0f;
-    uint8 Flow1 = 0;    // depth/flow for water; UV.x for magma (as int16 overlaid)
-    uint8 Flow2 = 0;    // depth/flow for water; UV.y for magma (as int16 overlaid)
+    uint8 Flow1 = 0;    // Water depth, or low byte of magma S
+    uint8 Flow2 = 0;    // Water flow, or high byte of magma S
     uint8 FlowPct = 0;
     uint8 Filler = 0;
 };
@@ -25,22 +25,33 @@ struct WOWDATA_API FWmoLiquidVertex
 /** Parsed MLIQ liquid data from a WMO group */
 struct WOWDATA_API FWmoLiquidData
 {
+    static constexpr double TileSize = 25.0 / 6.0;
+
     uint32 XVerts = 0;     // vertex grid width
     uint32 YVerts = 0;     // vertex grid height
     FVector Position = FVector::ZeroVector;  // base position offset
-    uint16 MaterialId = 0; // liquid type/material
-    TArray<FWmoLiquidVertex> Vertices; // XVerts * YVerts
-    TArray<uint8> TileFlags;           // (XVerts-1) * (YVerts-1)
-    bool HasLiquid() const { return XVerts > 1 && YVerts > 1 && Vertices.Num() > 0; }
+    uint32 XTiles = 0;
+    uint32 YTiles = 0;
+    uint16 MaterialId = 0; // Index into the WMO root's MOMT table
+    TArray<FWmoLiquidVertex> Vertices;
+    TArray<uint8> TileFlags;
 
-    /** Get liquid category: 0=water, 1=ocean, 2=magma, 3=slime */
-    int32 GetLiquidCategory() const
-    {
-        if (MaterialId <= 3) return 0;
-        if (MaterialId <= 7) return 1;
-        if (MaterialId <= 11) return 2;
-        return 3;
-    }
+    static bool IsWet(uint8 Flags) { return (Flags & 0x0F) != 0x0F; }
+    bool HasLiquid() const { return XTiles > 0 && YTiles > 0 && !TileFlags.IsEmpty(); }
+    TOptional<double> SampleHeight(double ModelX, double ModelY) const;
+};
+
+struct FWmoFogBand
+{
+    float End = 0.0f;
+    float StartMultiplier = 0.0f;
+    FColor Color = FColor::Black;
+};
+
+struct FWmoFog
+{
+    uint32 Flags = 0;
+    FWmoFogBand Underwater;
 };
 
 struct WOWDATA_API FWmoGroupData
@@ -63,16 +74,19 @@ struct WOWDATA_API FWmoGroupData
     FBox BoundingBox = FBox(ForceInit);
     uint32 Flags = 0;
     uint32 GroupId = 0;
+    uint32 GroupLiquid = 0;
     uint16 PortalStart = 0, PortalCount = 0;
     uint16 TransitionBatchCount = 0, InteriorBatchCount = 0, ExteriorBatchCount = 0;
     TArray<uint16> DoodadRefs;
     FWmoLiquidData Liquid;
+    uint32 ResolveLiquidType(uint32 RootFlags) const;
     bool bIsValid = false;
 };
 
 struct WOWDATA_API FWmoRootData
 {
     TArray<FWmoMaterial> Materials;
+    TArray<FWmoFog> Fogs;
     uint32 NumGroups = 0;
     TArray<FBox> GroupBounds;
     TArray<uint32> GroupFlags;

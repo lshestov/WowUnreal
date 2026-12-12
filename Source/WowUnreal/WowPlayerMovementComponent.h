@@ -5,6 +5,7 @@
 
 class AWowWorldManager;
 class FDbcStore;
+struct FCollisionQueryParams;
 class UProceduralMeshComponent;
 struct FWowEntity;
 
@@ -22,7 +23,10 @@ public:
     TOptional<double> GetGroundJumpTime() const { return GroundJumpTime; }
     void ClearGroundJump() { GroundJumpTime.Reset(); }
     void CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival);
+    void CheckArrivingGameObject(UProceduralMeshComponent& Body);
     void AllowExitFromClosingDoor(UProceduralMeshComponent& Door);
+    bool AddCameraEnclosureExclusions(FCollisionQueryParams& Query) const;
+    void HideOccupiedObjects(TSet<FPrimitiveComponentId>& HiddenComponents) const;
     virtual void PerformMovement(float DeltaTime) override;
     virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
     virtual float GetGravityZ() const override;
@@ -45,14 +49,17 @@ protected:
         FStepDownResult* OutStepDownResult) override;
 
 private:
-    TWeakObjectPtr<UProceduralMeshComponent> TeleportEnclosure;
-    TArray<TWeakObjectPtr<UProceduralMeshComponent>, TInlineAllocator<2>> ClosingDoorEnclosures;
+    TArray<TWeakObjectPtr<UProceduralMeshComponent>, TInlineAllocator<2>> ObjectExits;
+    TOptional<FVector> EnclosureArrivalCenter;
     FVector ArrivalCenter = FVector::ZeroVector;
     double ArrivalDeadline = 0;
+    bool IsAtEnclosureArrival() const;
+    void AddObjectExit(UProceduralMeshComponent& Body);
     friend class FIdleWowFlyingBodyOrientationTest;
     friend class FIdleWowFlightMouseLookTest;
     friend class FIdleWowOutdoorSwimmingTest;
     friend class FIdleWowSurfaceEffectPhysicsTest;
+    friend class FIdleWowGroundArrivalBridge;
 
     bool IsSurfaceMovement() const;
     void UpdateSurfaceMovement(double PreviousFeetZ, float DeltaSeconds);

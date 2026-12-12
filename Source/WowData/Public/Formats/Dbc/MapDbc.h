@@ -11,6 +11,7 @@ struct FMapDbcEntry
     FString Name;         // 5 (localized, enUS)
     uint32 LoadingScreenID; // 57 - references LoadingScreens.dbc
     uint32 LinkedZone;    // 22
+    int32 TimeOfDayOverride = -1; // 62, minutes; -1 uses the realm clock
     uint32 ExpansionID;   // 63
     uint32 MaxPlayers;    // 65
 };

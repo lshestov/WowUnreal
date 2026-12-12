@@ -977,6 +977,42 @@ bool AWowWorldManager::NeedsTerrainAt(const FVector& Position) const
         WdtData->TileExists[Tile.X][Tile.Y] && !IsTileLoaded(Tile.X, Tile.Y);
 }
 
+bool AWowWorldManager::IsGroundSupportStreamingAt(const FVector& Feet, double Tolerance) const
+{
+    if (!bStreamingEnabled || bStreamingSuspended) return false;
+    if (NeedsTerrainAt(Feet)) return true;
+
+    const auto Location = FWowCoordinate::WorldToTile(Feet);
+    if (Location.X < 0 || Location.X >= 64 || Location.Y < 0 || Location.Y >= 64) return false;
+    const auto* Tile = LoadedTiles.FindRef(TileKey(Location.X, Location.Y)).Get();
+    if (!IsValid(Tile)) return false;
+    if (!FWowWorldCollision::IsReady(Tile)) return true;
+    for (const auto& Placement : Tile->WmoPlacements)
+    {
+        if ((Placement.Flags & 1) || !Placement.BoundingBox.IsValid) continue;
+        const auto& Min = Placement.BoundingBox.Min;
+        const auto& Max = Placement.BoundingBox.Max;
+        const FBox Bounds(FWowCoordinate::AdtToUE(Min.X, Min.Y, Max.Z), FWowCoordinate::AdtToUE(Max.X, Max.Y, Min.Z));
+        if (!Bounds.ExpandBy(Tolerance).IsInsideOrOn(Feet)) continue;
+
+        const AActor* Wmo = Tile->SpawnedWmos.FindRef(Placement.UniqueId).Get();
+        if (!Wmo && SpawnedWmoIds.Contains(Placement.UniqueId))
+        {
+            // A placement can be owned by a different ADT when it spans a tile boundary.
+            for (const auto& Other : LoadedTiles)
+            {
+                if (!IsValid(Other.Value)) continue;
+                Wmo = Other.Value->SpawnedWmos.FindRef(Placement.UniqueId).Get();
+                if (Wmo) break;
+            }
+        }
+        if (!IsValid(Wmo) || !FWowWorldCollision::IsReady(Wmo) ||
+            PendingWmoLoads.ContainsByPredicate([Wmo](const auto& Job) { return Job.Actor.Get() == Wmo; }))
+            return true;
+    }
+    return false;
+}
+
 bool AWowWorldManager::IsInitialLoadComplete() const
 {
     if(WdtData && (WdtData->Flags&1)) return WdtData->bIsValid && IsValid(GlobalWmo) && PendingWmoLoads.IsEmpty() && IsCollisionReady();
@@ -1500,6 +1536,46 @@ TOptional<double> AWowWorldManager::GetOutdoorLiquidSurfaceZ(const FVector& Posi
     return Found && IsValid(*Found) ? (*Found)->GetOutdoorLiquidSurfaceZ(Position) : TOptional<double>();
 }
 
+void AWowWorldManager::TrackWmoLiquid(UWowWmoAreaComponent& Area)
+{
+    LiquidWmos.RemoveAllSwap([](const auto& Entry) { return !Entry.IsValid(); });
+    LiquidWmos.AddUnique(&Area);
+}
+
+TOptional<FWowLiquidSurface> AWowWorldManager::FindLiquidSurface(const FVector& Position, bool bSubmerged) const
+{
+    const auto ClearColumn = [&](double SurfaceZ)
+    {
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(WowCameraLiquid), true);
+        Query.AddIgnoredActor(UGameplayStatics::GetPlayerPawn(this, 0));
+        return !bSubmerged || !GetWorld()->LineTraceTestByChannel(Position,
+            FVector(Position.X, Position.Y, SurfaceZ), ECC_Camera, Query);
+    };
+
+    TOptional<FWowLiquidSurface> NearestWmo;
+    for (const auto& Entry : LiquidWmos)
+    {
+        const auto* Area = Entry.Get();
+        if (!Area || !Area->IsRegistered() || Area->GetOwner()->IsHidden()) continue;
+        const auto Surface = Area->FindLiquidSurface(Position, bSubmerged);
+        if (Surface && (!NearestWmo || FMath::Abs(Surface->Z - Position.Z) < FMath::Abs(NearestWmo->Z - Position.Z)) &&
+            ClearColumn(Surface->Z)) NearestWmo = Surface;
+    }
+    if (NearestWmo) return NearestWmo;
+
+    const auto Tile = FWowCoordinate::WorldToTile(Position);
+    const auto* Found = LoadedTiles.Find(TileKey(Tile.X, Tile.Y));
+    if (!Found || !IsValid(*Found)) return {};
+    const auto Surface = (*Found)->FindLiquidSurface(Position, bSubmerged);
+    return Surface && ClearColumn(Surface->Z) ? Surface : TOptional<FWowLiquidSurface>();
+}
+
+TOptional<double> AWowWorldManager::GetLiquidSurfaceZ(const FVector& Position) const
+{
+    const auto Surface = FindLiquidSurface(Position);
+    return Surface ? TOptional<double>(Surface->Z) : TOptional<double>();
+}
+
 uint32 AWowWorldManager::GetAreaAt(const FVector& Position) const
 {
     for(const auto& Map:FDbcStore::Get().Maps().GetAll()) if(Map.InternalName.Equals(MapName,ESearchCase::IgnoreCase))
@@ -1913,6 +1989,8 @@ void AWowWorldManager::SetupRuntimeVirtualTexture()
     RVTVolumeComponent = NewObject<URuntimeVirtualTextureComponent>(this, TEXT("RVTVolume"));
     if (RVTVolumeComponent)
     {
+        // The coverage volume follows the camera tile, including on world transfers.
+        RVTVolumeComponent->SetMobility(EComponentMobility::Movable);
         RVTVolumeComponent->SetupAttachment(GetRootComponent());
         RVTVolumeComponent->RegisterComponent();
         RVTVolumeComponent->SetVirtualTexture(TerrainRVT);

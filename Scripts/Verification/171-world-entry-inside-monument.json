@@ -1,0 +1,21 @@
+{
+  "description": "Log in inside the Dalaran monument. Confirm that a late-arriving collision body allows a local escape and still blocks the camera and pawn after leaving.",
+  "qaClass": 1, "qaLevel": 80, "qaGm": true,
+  "qaPosition": {"map":571,"x":5800.4,"y":638.55,"z":647.8,"facing":0},
+  "width": 1280, "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":571},
+    {"op":"time","minutes":720},
+    {"op":"assert_position","position":[5800.4,638.55,647.8],"tolerance":0.85,"timeout":9},
+    {"op":"wait_floor","timeout":12},
+    {"op":"wait_world_object_state","entry":202443,"state":1,"escaping":true,"timeout":15},
+    {"op":"capture","name":"01-login-inside"},
+    {"op":"walk","position":[5796,638.55,647.49],"range":0.35,"direct":true,"timeout":4},
+    {"op":"assert_position","position":[5796,638.55,647.49],"tolerance":0.65,"timeout":6},
+    {"op":"wait_world_object_state","entry":202443,"state":1,"escaping":false,"timeout":3},
+    {"op":"check_camera_obstacle","entry":202443,"yaw":180,"pitch":-20,"arm":8,"minimum":2.4,"maximum":4.7,"label":"cameraRetractsAfterLeaving","timeout":3},
+    {"op":"walk_against_object","entry":202443,"position":[5803.5,638.55,647.6],"minimum":2.15,"maximum":3.95,"seconds":1.15,"label":"reentryBlocked","timeout":3},
+    {"op":"capture","name":"02-monument-blocks-reentry"}
+  ]
+}

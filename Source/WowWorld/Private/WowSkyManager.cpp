@@ -12,6 +12,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/MeshComponent.h"
 #include "EngineUtils.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -51,6 +52,17 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowSky, Log, All);
 static FLinearColor DecodeLightingBand(const FLinearColor& Band)
 {
     return FLinearColor::FromSRGBColor(Band.ToFColor(false));
+}
+
+static void SetShadowStrength(UDirectionalLightComponent& Light, float Amount)
+{
+	Light.SetShadowAmount(Amount);
+	// UE applies contact shadows independently of the directional shadow map.
+	if (!FMath::IsNearlyEqual(Light.ContactShadowCastingIntensity, Amount))
+	{
+		Light.ContactShadowCastingIntensity = Amount;
+		Light.MarkRenderStateDirty();
+	}
 }
 
 void AWowSkyManager::EndPlay(const EEndPlayReason::Type Reason)
@@ -153,6 +165,7 @@ AWowSkyManager::AWowSkyManager()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.TickInterval = 0; // Celestial shadow direction follows every frame.
+	PrimaryActorTick.TickGroup = TG_PostUpdateWork; // Use the current frame's view after the camera update.
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("SkyRoot")));
 	// World textures were authored for an SDR display. A filmic toe crushes
 	// dark grass even with the correct lights; its shoulder desaturates snow.
@@ -239,8 +252,11 @@ void AWowSkyManager::BeginPlay()
 		HeightFog->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
 		HeightFog->SetFogDensity(FogDensity);
 		HeightFog->SetFogMaxOpacity(0.85f);
-		HeightFog->SetFogHeightFalloff(0.001f);
+		HeightFog->SetFogHeightFalloff(0.0f);
 		HeightFog->SetStartDistance(50000.0f);
+		// The sky already carries the fog band. Do not apply world fog to the
+		// background geometry, whose nearest point is beyond this cutoff.
+		HeightFog->SetFogCutoffDistance(810000.f);
 	}
 
 	// Create skydome for gradient band rendering
@@ -265,11 +281,11 @@ void AWowSkyManager::BeginPlay()
 
 	// Initial update
 	UpdateSunPosition();
+	UpdateSkyGeometry();
 	UpdateLightColors();
 	UpdateFog();
 	UpdateSkydome();
 	UpdateClouds();
-	UpdateCelestialDiscs();
 
 	UE_LOG(LogWowSky, Log, TEXT("Sky manager initialized: time=%.0f, speed=%.1f, dbcLights=%d, floatParams=%s"),
 		TimeOfDay, TimeSpeed, MapLights.Num(), bHasFloatParams ? TEXT("yes") : TEXT("no"));
@@ -341,31 +357,28 @@ static UStaticMesh* BuildDomeMesh(
 	return SM;
 }
 
-void AWowSkyManager::CreateSkydomeMesh()
+static UStaticMesh* BuildSkyHemisphere(UObject* Outer, float Radius, bool bCloud)
 {
-	const int32 NumRings = 16;
-	const int32 NumSegments = 32;
-	const float Radius = 900000.0f; // 9km
+	constexpr int32 NumRings = 15; // Six degrees between rings, followed by the zenith.
+	constexpr int32 NumSegments = 64;
 
 	TArray<FVector> Verts;
 	TArray<FVector4f> Colors;
 	TArray<int32> Indices;
 
-	// Generate vertices: rings from horizon (ring 0) to zenith (ring NumRings-1)
 	for (int32 Ring = 0; Ring < NumRings; ++Ring)
 	{
-		float HeightFrac = static_cast<float>(Ring) / (NumRings - 1); // 0=horizon, 1=zenith
-		float Phi = (PI / 2.0f) * HeightFrac;
-		float Y = FMath::Sin(Phi) * Radius;
-		float RingRadius = FMath::Cos(Phi) * Radius;
+		const float HeightFrac = static_cast<float>(Ring) / NumRings;
+		const float Phi = (UE_PI / 2.0f) * HeightFrac;
+		const float Z = FMath::Sin(Phi) * Radius;
+		const float RingRadius = FMath::Cos(Phi) * Radius;
+		const float CloudEdgeFade = FMath::SmoothStep(0.f, 12.f, HeightFrac * 90.f);
 
 		for (int32 Seg = 0; Seg < NumSegments; ++Seg)
 		{
-			float Theta = 2.0f * PI * Seg / NumSegments;
-			float X = FMath::Cos(Theta) * RingRadius;
-			float Z = FMath::Sin(Theta) * RingRadius;
-			Verts.Add(FVector(X, Z, Y));
-			Colors.Add(FVector4f(HeightFrac, HeightFrac, HeightFrac, 1.0f));
+			const float Theta = 2.0f * UE_PI * Seg / NumSegments;
+			Verts.Emplace(FMath::Cos(Theta) * RingRadius, FMath::Sin(Theta) * RingRadius, Z);
+			Colors.Emplace(HeightFrac, HeightFrac, HeightFrac, bCloud ? CloudEdgeFade : 1.f);
 		}
 	}
 
@@ -410,7 +423,35 @@ void AWowSkyManager::CreateSkydomeMesh()
 		Indices.Add(GetIdx(LastRing, Seg + 1));
 	}
 
-	UStaticMesh* Mesh = BuildDomeMesh(this, Verts, Indices, Colors);
+	if (!bCloud)
+	{
+		// The stock sky's bottom pole and horizon both use the fog band.
+		// Give the lower hemisphere a ring so its faces stay behind the fog cutoff.
+		const int32 LowerRing = Verts.Num();
+		const float LowerRadius = Radius * FMath::Cos(UE_PI / 4.f);
+		for (int32 Seg = 0; Seg < NumSegments; ++Seg)
+		{
+			const float Theta = 2.0f * UE_PI * Seg / NumSegments;
+			Verts.Emplace(FMath::Cos(Theta) * LowerRadius, FMath::Sin(Theta) * LowerRadius, -LowerRadius);
+			Colors.Emplace(0, 0, 0, 1);
+		}
+		const int32 Bottom = Verts.Add(FVector(0, 0, -Radius));
+		Colors.Emplace(0, 0, 0, 1);
+		for (int32 Seg = 0; Seg < NumSegments; ++Seg)
+		{
+			const int32 Here = GetIdx(0, Seg);
+			const int32 Next = GetIdx(0, Seg + 1);
+			const int32 LowerHere = LowerRing + Here;
+			const int32 LowerNext = LowerRing + Next;
+			Indices.Append({Here, Next, LowerHere, Next, LowerNext, LowerHere, LowerHere, LowerNext, Bottom});
+		}
+	}
+	return BuildDomeMesh(Outer, Verts, Indices, Colors);
+}
+
+void AWowSkyManager::CreateSkydomeMesh()
+{
+	UStaticMesh* Mesh = BuildSkyHemisphere(this, 900000.f, false);
 
 	// Create skydome material: unlit, two-sided, vertex color R = height blend
     if (UMaterial* CookedSky = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowSky")))
@@ -508,54 +549,13 @@ void AWowSkyManager::CreateSkydomeMesh()
 	SkydomeMesh->RegisterComponent();
 	SkydomeMesh->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
 
-	UE_LOG(LogWowSky, Log, TEXT("Skydome mesh created: %d rings x %d segments"), NumRings, NumSegments);
+	UE_LOG(LogWowSky, Log, TEXT("Skydome mesh created"));
 }
 
 void AWowSkyManager::CreateCloudMesh()
 {
-	const float CloudSize = 800000.0f;
-	const float CloudHeight = 500000.0f;
-	const int32 GridSize = 4;
-
-	TArray<FVector> Verts;
-	TArray<FVector4f> Colors;
-	TArray<int32> Indices;
-
-	for (int32 Y = 0; Y <= GridSize; ++Y)
-	{
-		for (int32 X = 0; X <= GridSize; ++X)
-		{
-			float FX = (static_cast<float>(X) / GridSize - 0.5f) * 2.0f * CloudSize;
-			float FY = (static_cast<float>(Y) / GridSize - 0.5f) * 2.0f * CloudSize;
-			Verts.Add(FVector(FX, FY, CloudHeight));
-
-			float U = static_cast<float>(X) / GridSize;
-			float V = static_cast<float>(Y) / GridSize;
-			Colors.Add(FVector4f(U, V, 0.0f, 1.0f));
-		}
-	}
-
-	for (int32 Y = 0; Y < GridSize; ++Y)
-	{
-		for (int32 X = 0; X < GridSize; ++X)
-		{
-			int32 I00 = Y * (GridSize + 1) + X;
-			int32 I10 = I00 + 1;
-			int32 I01 = I00 + (GridSize + 1);
-			int32 I11 = I01 + 1;
-
-			// Inverted winding (viewed from below)
-			Indices.Add(I00);
-			Indices.Add(I01);
-			Indices.Add(I10);
-
-			Indices.Add(I10);
-			Indices.Add(I01);
-			Indices.Add(I11);
-		}
-	}
-
-	UStaticMesh* Mesh = BuildDomeMesh(this, Verts, Indices, Colors);
+	// This shell sits between the celestial sprites and the sky background.
+	UStaticMesh* Mesh = BuildSkyHemisphere(this, 875000.f, true);
 
 	// Cloud material: translucent, unlit, scrolling procedural noise
     if (UMaterial* CookedCloud = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowCloud")))
@@ -624,6 +624,7 @@ void AWowSkyManager::CreateCloudMesh()
 	CloudMesh->SetMaterial(0, CloudMaterial);
 	CloudMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	CloudMesh->SetCastShadow(false);
+	CloudMesh->SetTranslucentSortPriority(-1);
 	CloudMesh->bAffectDistanceFieldLighting = false;
 	CloudMesh->RegisterComponent();
 	CloudMesh->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
@@ -636,6 +637,7 @@ namespace
 constexpr float DiscDistance = 850000.f;
 // DayNight places a one-unit billboard twelve units from the eye.
 constexpr float DiscUnit = DiscDistance / 12.f;
+constexpr float DiscHorizonFadeHeight = .4f * DiscUnit;
 
 struct FBodyKey
 {
@@ -692,6 +694,7 @@ void AWowSkyManager::CreateCelestialDiscs()
         {
             auto* MID = UMaterialInstanceDynamic::Create(CookedDisc, this, MatName);
             MID->SetVectorParameterValue(TEXT("DiscColor"), DefaultColor);
+            MID->SetScalarParameterValue(TEXT("HorizonFadeHeight"), DiscHorizonFadeHeight);
             return MID;
         }
 #if WITH_EDITOR
@@ -775,7 +778,7 @@ void AWowSkyManager::LoadDiscTextures()
 	Bind(SecondMoonDiscMesh, SecondMoonDiscMaterial, TEXT("moon02"));
 }
 
-void AWowSkyManager::UpdateCelestialDiscs()
+void AWowSkyManager::UpdateCelestialDiscs(const FVector& CameraPosition)
 {
 	// DayNight::SetPlanets uses separate paths for the sky sprites and the
 	// directional light. Angles here are elevation above the horizon in degrees.
@@ -785,26 +788,42 @@ void AWowSkyManager::UpdateCelestialDiscs()
 	static constexpr FBodyKey MoonScale[] = {{60,1}, {240,1.5}, {1320,1.5}, {1439,1}};
 	static constexpr FBodyKey SecondAzimuth[] = {{0,135}, {240,150}, {1320,165}};
 	const auto* Pawn = UGameplayStatics::GetPlayerPawn(this, 0);
-	const FVector Origin = Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector;
-	const FLinearColor Tint = bHasDbcLights ? BlendZoneColor(LP_SunColor, Origin) : GetSunColorFallback();
+	const FVector LightPosition = Pawn ? Pawn->GetActorLocation() : CameraPosition;
+	const FLinearColor Tint = bHasDbcLights ? BlendZoneColor(LP_SunColor, LightPosition) : GetSunColorFallback();
+	const double Minutes = GetTimeOfDay();
 	auto Place = [&](UStaticMeshComponent* Mesh, UMaterialInstanceDynamic* Material,
 		double Altitude, double Azimuth, double Size, const FLinearColor& Color)
 	{
 		if (!Mesh) return;
-		Mesh->SetVisibility(Altitude > 0.);
-		if (Altitude <= 0.) return;
 		const FRotator Rotation(Altitude, -Azimuth, 0.);
-		Mesh->SetWorldLocationAndRotation(Origin + Rotation.Vector() * DiscDistance, Rotation);
+		const FVector Center = Rotation.Vector() * DiscDistance;
+		const double UpperEdge = Center.Z + Rotation.RotateVector(FVector(0, 0, Size * DiscUnit * .5)).Z;
+		// Keep the billboard until its last fragment is below the horizon. The
+		// material clips and fades each fragment against the camera's XY plane.
+		Mesh->SetVisibility(UpperEdge > 0.);
+		if (UpperEdge <= 0.) return;
+		Mesh->SetWorldLocationAndRotation(CameraPosition + Center, Rotation);
 		Mesh->SetWorldScale3D(FVector(Size));
 		if (Material) Material->SetVectorParameterValue(TEXT("DiscColor"), Color);
 	};
-	Place(SunDiscMesh, SunDiscMaterial, BodyCurve(TimeOfDay, SunAltitude), 45., BodyCurve(TimeOfDay, SunScale), Tint);
-	Place(MoonDiscMesh, MoonDiscMaterial, BodyCurve(TimeOfDay, MoonAltitude), 45., 1.75 * BodyCurve(TimeOfDay, MoonScale), Tint);
+	Place(SunDiscMesh, SunDiscMaterial, BodyCurve(Minutes, SunAltitude), 45., BodyCurve(Minutes, SunScale), Tint);
+	Place(MoonDiscMesh, MoonDiscMaterial, BodyCurve(Minutes, MoonAltitude), 45., 1.75 * BodyCurve(Minutes, MoonScale), Tint);
 	// The second moon repeats every 1.7 days. Reduce the date before computing
 	// the phase so a long-running realm retains sub-minute precision.
-	const double Cycle = FMath::Fmod((RealmDay % 17) * 1440. + TimeOfDay, 2448.) / 1.7;
+	const int32 RenderDay = MapTimeOverride.IsSet() ? 0 : RealmDay;
+	const double Cycle = FMath::Fmod((RenderDay % 17) * 1440. + Minutes, 2448.) / 1.7;
 	Place(SecondMoonDiscMesh, SecondMoonDiscMaterial, BodyCurve(Cycle, MoonAltitude),
 		BodyCurve(Cycle, SecondAzimuth), BodyCurve(Cycle, MoonScale), FLinearColor::White);
+}
+
+void AWowSkyManager::UpdateSkyGeometry()
+{
+	const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	const auto* Pawn = UGameplayStatics::GetPlayerPawn(this, 0);
+	const FVector Position = Camera ? Camera->GetCameraLocation() : Pawn ? Pawn->GetActorLocation() : GetActorLocation();
+	if (SkydomeMesh) SkydomeMesh->SetWorldLocation(Position);
+	if (CloudMesh) CloudMesh->SetWorldLocation(Position);
+	UpdateCelestialDiscs(Position);
 }
 
 void AWowSkyManager::LoadLightZones(int32 MapId)
@@ -813,6 +832,13 @@ void AWowSkyManager::LoadLightZones(int32 MapId)
 	MapLights.Empty();
 
 	const FDbcStore& Dbc = FDbcStore::Get();
+	MapTimeOverride.Reset();
+	if (const auto* Map = Dbc.Maps().GetById(static_cast<uint32>(MapId)))
+	{
+		const int32 Minute = Map->TimeOfDayOverride;
+		if (Minute != -1) MapTimeOverride = Minute >= 0 && Minute <= 1440 ? Minute : 720.;
+	}
+	EnvironmentElapsed = .1f; // Apply the new map's bands on the next frame.
 	bLightTablesReady = Dbc.Lights().Num() > 0 && Dbc.LightIntParams().Num() > 0;
 	bHasFloatParams = Dbc.LightFloatParams().Num() > 0;
 	if (!bLightTablesReady)
@@ -824,7 +850,6 @@ void AWowSkyManager::LoadLightZones(int32 MapId)
 
 	MapLights = Dbc.Lights().GetByMap(static_cast<uint32>(MapId));
 	bHasDbcLights = MapLights.Num() > 0;
-	EnvironmentElapsed = .1f; // Apply the new map's bands on the next frame.
 
 	UE_LOG(LogWowSky, Log, TEXT("Loaded %d light zones for map %d"), MapLights.Num(), MapId);
 }
@@ -880,24 +905,9 @@ void AWowSkyManager::Tick(float DeltaTime)
 		TimeOfDay = Unwrapped - ElapsedDays * 1440.;
 	}
 
-	// Keep skydome and clouds centered on camera
-	if (APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
-	{
-		FVector CamPos = Pawn->GetActorLocation();
-		if (SkydomeMesh)
-		{
-			SkydomeMesh->SetWorldLocation(CamPos);
-		}
-		if (CloudMesh)
-		{
-			CloudMesh->SetWorldLocation(FVector(CamPos.X, CamPos.Y, 0.0f));
-		}
-	}
-
-	UpdateSunPosition();
-	UpdateCelestialDiscs();
 	EnvironmentElapsed+=DeltaTime;
-	if(EnvironmentElapsed>=.1f)
+	const bool bRefreshEnvironment = EnvironmentElapsed >= .1f;
+	if (bRefreshEnvironment)
 	{
 		// Login creates the sky before WorldManager loads the DBCs. Do not
 		// retain the generic white sunlight/ambient/fog for the entire session.
@@ -907,6 +917,11 @@ void AWowSkyManager::Tick(float DeltaTime)
 		if(!bLightTablesReady && Dbc.Lights().Num()>0 && Dbc.LightIntParams().Num()>0)
 			LoadLightZones(CurrentMapId);
 		if (!bDiscTexturesLoaded) LoadDiscTextures();
+	}
+	UpdateSunPosition();
+	UpdateSkyGeometry();
+	if (bRefreshEnvironment)
+	{
 		// DBC/room work stays bounded at 10 Hz; it must not quantize shadows.
 		UpdateInteriorUnits(EnvironmentElapsed); EnvironmentElapsed=0;
 		UpdateLightColors(); UpdateOutdoorWaterLighting(); UpdateFog(); UpdateSkydome(); UpdateClouds();
@@ -934,7 +949,7 @@ void AWowSkyManager::UpdateSunPosition()
 		// Their 225-degree world azimuth becomes 135 degrees in UE (Y is east).
 		// The visible discs follow a separate path. At night the DBC changes
 		// the colour of the same directional light.
-		const double HalfDay = FMath::Fmod(TimeOfDay, 720.);
+		const double HalfDay = FMath::Fmod(GetTimeOfDay(), 720.);
 		const double Elevation = FMath::Lerp(20., 37., FMath::Abs(HalfDay - 360.) / 360.);
 		SunLight->SetWorldRotation(FRotator(-Elevation, 135., 0.));
 		SunLight->SetVisibility(true);
@@ -942,7 +957,7 @@ void AWowSkyManager::UpdateSunPosition()
 		return;
 	}
 
-	const auto Rotation=SunRotationForTime(TimeOfDay);
+	const auto Rotation=SunRotationForTime(GetTimeOfDay());
 	SunLight->SetWorldRotation(Rotation);
 
 	// Fade energy before hiding a light. The previous -5-degree switch
@@ -995,7 +1010,7 @@ void AWowSkyManager::UpdateLightColors()
 		const float ShadedLuma = DecodeLightingBand(GroundBand * ShadowTransmission).GetLuminance();
 		const float DirectLuma = (GroundLight - AmbientColor).GetLuminance();
 		const float ShadowAmount = DirectLuma > SMALL_NUMBER ? (GroundLight.GetLuminance() - ShadedLuma) / DirectLuma : 0.f;
-		SunLight->SetShadowAmount(FMath::Clamp(ShadowAmount, 0.f, 1.f));
+		SetShadowStrength(*SunLight, FMath::Clamp(ShadowAmount, 0.f, 1.f));
 
 		if (SkyLight)
 		{
@@ -1007,7 +1022,7 @@ void AWowSkyManager::UpdateLightColors()
 	{
 		SunLight->SetLightColor(GetSunColorFallback());
 		SunLight->SetAtmosphereSunLight(true);
-		SunLight->SetShadowAmount(1.f);
+		SetShadowStrength(*SunLight, 1.f);
 
 		if (SkyLight)
 		{
@@ -1025,34 +1040,75 @@ void AWowSkyManager::UpdateLightColors()
 	}
 }
 
+AWowSkyManager::FOutdoorFog AWowSkyManager::ResolveOutdoorFog(float DbcEnd, float StartMultiplier, float FarClip, bool bExponential)
+{
+	// DayNight::CalcColors establishes the falloff before DayNight::UpdateFog
+	// clips it to the view distance. The DBC values are in yards by this point.
+	const float AuthoredEnd = FMath::Max(DbcEnd, 10.f);
+	float End = FMath::Min(AuthoredEnd, FarClip);
+	float Multiplier = FMath::Clamp(StartMultiplier, -1.f, 1.f);
+	float Rate = 1.f;
+	if (bExponential)
+	{
+		if (AuthoredEnd >= 1000.f / 36.f)
+		{
+			const float ReferenceRange = FMath::Max(FMath::Min(FarClip, 700.f) - 200.f, 1.f);
+			const float AuthoredWidth = AuthoredEnd * (1.f - Multiplier);
+			Rate = FMath::Lerp(7.f, 1.5f, FMath::Clamp(AuthoredWidth / ReferenceRange, 0.f, 1.f));
+			End = FarClip;
+		}
+		Multiplier = FMath::Max(0.f, Multiplier);
+	}
+	return {End * Multiplier, End, Rate};
+}
+
 void AWowSkyManager::UpdateFog()
 {
 	if (!HeightFog) return;
 
-	FLinearColor FogColor;
-	float FogStartDist = 50000.0f;
+    const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+    if (!LiquidWorld.IsValid())
+        LiquidWorld = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(this, AWowWorldManager::StaticClass()));
+    const FVector CameraPosition = Camera ? Camera->GetCameraLocation() : FVector::ZeroVector;
+    const auto Liquid = Camera && LiquidWorld.IsValid() ? LiquidWorld->FindLiquidSurface(CameraPosition, true) : TOptional<FWowLiquidSurface>();
+    const auto* Type = Liquid ? FDbcStore::Get().LiquidTypes().GetById(Liquid->Type) : nullptr;
+    const int32 LightBand = Liquid ? 1 : 0;
+    const uint32 LiquidLight = Type ? Type->LightID : 0;
+    constexpr float FarClip = 350.f;
+    const bool bExponential = CurrentMapId >= 530;
 
-	if (bHasDbcLights)
-	{
-		FVector PlayerPos = FVector::ZeroVector;
-		if (APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
-		{
-			PlayerPos = Pawn->GetActorLocation();
-		}
-		FogColor = BlendZoneColor(LP_SkyFogColor, PlayerPos);
+	FLinearColor FogColor;
+    float FogEnd = FarClip;
+	float FogStartDist = 50000.0f;
+	float Density = FogDensity;
+	float MaxOpacity = .85f;
+
+    if (bHasDbcLights || LiquidLight)
+    {
+        const auto* Pawn = UGameplayStatics::GetPlayerPawn(this, 0);
+        const FVector Position = Liquid ? CameraPosition : Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector;
+        FogColor = LiquidLight ? DecodeLightingBand(InterpolateDbcColor(LiquidLight, LP_SkyFogColor)) :
+            BlendZoneColor(LP_SkyFogColor, Position, LightBand);
 
 		if (bHasFloatParams)
 		{
-			float DbcFogDist = BlendZoneFloat(FP_FogDistance, PlayerPos);
-			if (DbcFogDist > 0.0f)
+            const float AuthoredEnd = LiquidLight ? InterpolateDbcFloat(LiquidLight, FP_FogDistance) :
+                BlendZoneFloat(FP_FogDistance, Position, LightBand);
+			if (AuthoredEnd > 0.f)
 			{
-				FogStartDist = DbcFogDist * 100.0f; // yards → UE units
-			}
-
-			float FogMult = BlendZoneFloat(FP_FogMultiplier, PlayerPos);
-			if (FogMult > 0.0f)
-			{
-				HeightFog->SetFogDensity(FogDensity * FogMult);
+				// WorldParam's default farclip is 350 yards. UE has no finite camera
+				// far plane, so this is the reference distance for outdoor fog.
+                const float StartMultiplier = LiquidLight ? InterpolateDbcFloat(LiquidLight, FP_FogStartMultiplier) :
+                    BlendZoneFloat(FP_FogStartMultiplier, Position, LightBand);
+                const FOutdoorFog Fog = ResolveOutdoorFog(AuthoredEnd, StartMultiplier, FarClip, bExponential);
+                FogEnd = Fog.End;
+                FogStartDist = FMath::Max(0.f, Fog.Start) * FWowCoordinate::SCALE;
+				// Approximate the legacy linear mode with 95% fog by its authored
+				// end. UE's component density is scaled by 1000 before exp2.
+				const float OpticalDepth = bExponential ? Fog.Rate : 4.321928f;
+				const float Width = FMath::Max(1.f, Fog.End - FMath::Max(Fog.Start, 0.f));
+				Density = 1000.f * OpticalDepth / (Width * FWowCoordinate::SCALE);
+				MaxOpacity = 1.f;
 			}
 		}
 	}
@@ -1061,7 +1117,42 @@ void AWowSkyManager::UpdateFog()
 		FogColor = GetFogColorFallback();
 	}
 
+    if (Liquid && Liquid->WmoFog && Type)
+    {
+        const FWmoFog& Fog = *Liquid->WmoFog;
+        const FWmoFogBand& Band = Fog.Underwater;
+        const float Weight = (Type->Flags & 0x40) ? 1.f : Liquid->WmoFogWeight;
+        const bool bFogEnabledForType = (!(Type->Flags & 0x20) || (Fog.Flags & 0x100)) &&
+            (!(Type->Flags & 0x100) || (Fog.Flags & 0x10));
+        if (Weight > 0.f && bFogEnabledForType && FMath::IsFinite(Band.End) && Band.End > 0.f && FMath::IsFinite(Band.StartMultiplier))
+        {
+            // DayNight::ApplyFogSettings clamps the WMO end after computing its start.
+            const float AuthoredEnd = FMath::Min(FarClip, Band.End);
+            const float Start = FMath::Max(0.f, AuthoredEnd * Band.StartMultiplier);
+            const float WmoEnd = FMath::Max(30.f, AuthoredEnd);
+            const float End = bExponential ? FarClip : WmoEnd;
+            const float OpticalDepth = bExponential ?
+                FMath::Lerp(7.f, 1.5f, FMath::Clamp((WmoEnd - Start) / (FarClip - 200.f), 0.f, 1.f)) : 4.321928f;
+            FogEnd = FMath::Lerp(FogEnd, End, Weight);
+            FogStartDist = FMath::Lerp(FogStartDist, Start * FWowCoordinate::SCALE, Weight);
+            const float WmoDensity = 1000.f * OpticalDepth / (FMath::Max(1.f, End - Start) * FWowCoordinate::SCALE);
+            Density = FMath::Lerp(Density, WmoDensity, Weight);
+            MaxOpacity = FMath::Lerp(MaxOpacity, 1.f, Weight);
+            FogColor = FMath::Lerp(FogColor, FLinearColor::FromSRGBColor(Band.Color), Weight);
+        }
+    }
+    if (Liquid && bExponential) Density *= 2.f;
+    if (Liquid && Type && Type->MaxDarkenDepth > 0.f)
+    {
+        const double Depth = (Liquid->Z - CameraPosition.Z) / FWowCoordinate::SCALE;
+        const float Shade = 1.f - Type->FogDarkenIntensity * FMath::Clamp(float(Depth / Type->MaxDarkenDepth), 0.f, 1.f);
+        FogColor *= FMath::Clamp(Shade, 0.f, 1.f);
+    }
+    FogState = {Liquid ? Liquid->Type : 0, FogStartDist / FWowCoordinate::SCALE, FogEnd, Density, FogColor};
+
 	HeightFog->SetFogInscatteringColor(FogColor);
+	HeightFog->SetFogDensity(Density);
+	HeightFog->SetFogMaxOpacity(MaxOpacity);
 	HeightFog->SetStartDistance(FogStartDist);
 }
 
@@ -1164,7 +1255,7 @@ FLinearColor AWowSkyManager::InterpolateDbcColor(uint32 ParamID, ELightProperty 
 		return FLinearColor::White;
 	}
 
-	uint32 DbcTime = static_cast<uint32>(TimeOfDay * 2.0f);
+	uint32 DbcTime = static_cast<uint32>(GetTimeOfDay() * 2.0);
 	uint32 Count = FMath::Min(Entry->EntryCount, static_cast<uint32>(FLightIntParamsDbcEntry::MaxEntries));
 
 	// Find bracketing entries
@@ -1230,7 +1321,7 @@ float AWowSkyManager::InterpolateDbcFloat(uint32 ParamID, ELightFloatProperty Pr
 		return 0.0f;
 	}
 
-	uint32 DbcTime = static_cast<uint32>(TimeOfDay * 2.0f);
+	uint32 DbcTime = static_cast<uint32>(GetTimeOfDay() * 2.0);
 	uint32 Count = FMath::Min(Entry->EntryCount, static_cast<uint32>(FLightFloatParamsDbcEntry::MaxEntries));
 
 	uint32 LowIdx = Count - 1;
@@ -1296,7 +1387,7 @@ void AWowSkyManager::UpdateOutdoorWaterLighting()
 	Water->SetLighting(Lighting);
 }
 
-FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVector& PlayerPos) const
+FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVector& PlayerPos, int32 LightBand) const
 {
 	if (MapLights.Num() == 0)
 	{
@@ -1351,7 +1442,7 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 			Weight = 1.0f - (Dist - Light->FalloffStart) / (Light->FalloffEnd - Light->FalloffStart);
 		}
 
-		uint32 ParamID = Light->ParamIDs[0];
+		uint32 ParamID = Light->ParamIDs[LightBand];
 		if (ParamID == 0) continue;
 
 		Result += Sample(ParamID) * Weight;
@@ -1360,7 +1451,7 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 
 	if (TotalWeight < 1.0f && DefaultLight)
 	{
-		uint32 DefaultParamID = DefaultLight->ParamIDs[0];
+		uint32 DefaultParamID = DefaultLight->ParamIDs[LightBand];
 		if (DefaultParamID != 0)
 		{
 			float DefaultWeight = 1.0f - TotalWeight;
@@ -1383,10 +1474,11 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 		}
 	}
 
-	return Result;
+	// The fog component and the skydome horizon both consume linear RGB.
+	return Property == LP_SkyFogColor ? DecodeLightingBand(Result) : Result;
 }
 
-float AWowSkyManager::BlendZoneFloat(ELightFloatProperty Property, const FVector& PlayerPos) const
+float AWowSkyManager::BlendZoneFloat(ELightFloatProperty Property, const FVector& PlayerPos, int32 LightBand) const
 {
 	if (MapLights.Num() == 0 || !bHasFloatParams) return 0.0f;
 
@@ -1413,7 +1505,7 @@ float AWowSkyManager::BlendZoneFloat(ELightFloatProperty Property, const FVector
 			Weight = 1.0f - (Dist - Light->FalloffStart) / (Light->FalloffEnd - Light->FalloffStart);
 		}
 
-		uint32 ParamID = Light->ParamIDs[0];
+		uint32 ParamID = Light->ParamIDs[LightBand];
 		if (ParamID == 0) continue;
 
 		Result += InterpolateDbcFloat(ParamID, Property) * Weight;
@@ -1422,7 +1514,7 @@ float AWowSkyManager::BlendZoneFloat(ELightFloatProperty Property, const FVector
 
 	if (TotalWeight < 1.0f && DefaultLight)
 	{
-		uint32 DefaultParamID = DefaultLight->ParamIDs[0];
+		uint32 DefaultParamID = DefaultLight->ParamIDs[LightBand];
 		if (DefaultParamID != 0)
 		{
 			float DefaultWeight = 1.0f - TotalWeight;
@@ -1438,7 +1530,7 @@ float AWowSkyManager::BlendZoneFloat(ELightFloatProperty Property, const FVector
 
 FLinearColor AWowSkyManager::GetSunColorFallback() const
 {
-	float T = TimeOfDay;
+	const float T = GetTimeOfDay();
 	if (T >= 300.0f && T < 420.0f)
 	{
 		float A = (T - 300.0f) / 120.0f;
@@ -1458,7 +1550,7 @@ FLinearColor AWowSkyManager::GetSunColorFallback() const
 
 float AWowSkyManager::GetSunIntensityForTime() const
 {
-	float T = TimeOfDay;
+	const float T = GetTimeOfDay();
 	if (T >= 300.0f && T < 420.0f)
 	{
 		return FMath::Lerp(0.1f, 3.14f, (T - 300.0f) / 120.0f);
@@ -1476,7 +1568,7 @@ float AWowSkyManager::GetSunIntensityForTime() const
 
 FLinearColor AWowSkyManager::GetFogColorFallback() const
 {
-	float T = TimeOfDay;
+	const float T = GetTimeOfDay();
 	if (T >= 300.0f && T < 420.0f)
 	{
 		float A = (T - 300.0f) / 120.0f;
@@ -1496,7 +1588,7 @@ FLinearColor AWowSkyManager::GetFogColorFallback() const
 
 FLinearColor AWowSkyManager::GetSkyColorFallback() const
 {
-	float T = TimeOfDay;
+	const float T = GetTimeOfDay();
 	if (T >= 420.0f && T < 1020.0f)
 	{
 		return FLinearColor(0.4f, 0.6f, 1.0f);

@@ -10,6 +10,9 @@ struct FLiquidTypeDbcEntry
     uint32 Type = 0;        // 3
     uint32 SoundID = 0;     // 4
     uint32 SpellID = 0;     // 5
+    float MaxDarkenDepth = 0.f; // 6, yards
+    float FogDarkenIntensity = 0.f; // 7
+    uint32 LightID = 0;     // 10
     uint32 MaterialID = 0;  // 14
     FString WaveTexture;    // 15
     float WaveUVScale = 1.f; // 23

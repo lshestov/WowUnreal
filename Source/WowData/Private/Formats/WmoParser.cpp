@@ -9,6 +9,7 @@ static constexpr uint32 WMO_MOHD = MakeFourCC('D','H','O','M');
 static constexpr uint32 WMO_MOTX = MakeFourCC('X','T','O','M');
 static constexpr uint32 WMO_MOMT = MakeFourCC('T','M','O','M');
 static constexpr uint32 WMO_MOGN = MakeFourCC('N','G','O','M');
+static constexpr uint32 WMO_MFOG = MakeFourCC('G','O','F','M');
 static constexpr uint32 WMO_MOGI = MakeFourCC('I','G','O','M');
 static constexpr uint32 WMO_MODS = MakeFourCC('S','D','O','M');
 static constexpr uint32 WMO_MODN = MakeFourCC('N','D','O','M');
@@ -70,6 +71,44 @@ namespace
     FORCEINLINE int16 ReadI16(const uint8* Base, uint32& Offset, uint32 DataSize)
     {
         return ReadVal<int16>(Base, Offset, DataSize);
+    }
+
+    FWmoLiquidData ReadLiquid(const uint8* Base, uint32 Start, uint32 End)
+    {
+        constexpr uint32 HeaderSize = 30;
+        if (End - Start < HeaderSize) return {};
+
+        FWmoLiquidData Liquid;
+        uint32 Off = Start;
+        Liquid.XVerts = ReadU32(Base, Off, End);
+        Liquid.YVerts = ReadU32(Base, Off, End);
+        Liquid.XTiles = ReadU32(Base, Off, End);
+        Liquid.YTiles = ReadU32(Base, Off, End);
+        Liquid.Position.X = ReadFloat(Base, Off, End);
+        Liquid.Position.Y = ReadFloat(Base, Off, End);
+        Liquid.Position.Z = ReadFloat(Base, Off, End);
+        Liquid.MaterialId = ReadU16(Base, Off, End);
+
+        const uint64 VertexCount = uint64(Liquid.XVerts) * Liquid.YVerts;
+        const uint64 TileCount = uint64(Liquid.XTiles) * Liquid.YTiles;
+        const uint32 Bytes = End - Off;
+        if (!Liquid.XTiles || !Liquid.YTiles || Liquid.XVerts <= Liquid.XTiles ||
+            Liquid.YVerts <= Liquid.YTiles || Liquid.Position.ContainsNaN() ||
+            VertexCount > Bytes / 8 || TileCount > Bytes - VertexCount * 8)
+            return {};
+
+        Liquid.Vertices.SetNumUninitialized(int32(VertexCount));
+        for (auto& V : Liquid.Vertices)
+        {
+            V.Flow1 = ReadU8(Base, Off, End);
+            V.Flow2 = ReadU8(Base, Off, End);
+            V.FlowPct = ReadU8(Base, Off, End);
+            V.Filler = ReadU8(Base, Off, End);
+            V.Height = ReadFloat(Base, Off, End);
+            if (!FMath::IsFinite(V.Height)) return {};
+        }
+        Liquid.TileFlags.Append(Base + Off, int32(TileCount));
+        return Liquid;
     }
 
     // Read a null-terminated string from a string table at a given offset
@@ -195,6 +234,21 @@ FWmoRootData FWmoParser::ParseRoot(const TArray<uint8>& Data)
             Result.Flags = Flags;
 
             (void)nMaterials; // materials count comes from MOMT chunk size
+        }
+        else if (ChunkMagic == WMO_MFOG)
+        {
+            constexpr uint32 RecordSize = 48;
+            const uint32 End = ChunkStart + ChunkSize;
+            for (uint32 Off = ChunkStart; End - Off >= RecordSize; )
+            {
+                auto& Fog = Result.Fogs.AddDefaulted_GetRef();
+                Fog.Flags = ReadU32(Base, Off, End);
+                Off += 32; // Position, radii, and the air band
+                Fog.Underwater.End = ReadFloat(Base, Off, End);
+                Fog.Underwater.StartMultiplier = ReadFloat(Base, Off, End);
+                const uint32 BGRA = ReadU32(Base, Off, End);
+                Fog.Underwater.Color = FColor((BGRA >> 16) & 255, (BGRA >> 8) & 255, BGRA & 255, BGRA >> 24);
+            }
         }
         else if (ChunkMagic == WMO_MOGI)
         {
@@ -343,6 +397,46 @@ FWmoRootData FWmoParser::ParseRoot(const TArray<uint8>& Data)
 // ============================================================================
 // ParseGroup
 // ============================================================================
+uint32 FWmoGroupData::ResolveLiquidType(uint32 RootFlags) const
+{
+    // Wrath's older header uses a zero-based code and reserves 15 for the tile fallback.
+    uint32 Type = GroupLiquid;
+    if (!(RootFlags & 0x4)) Type = GroupLiquid == 15 ? 0 : GroupLiquid + 1;
+    if (Type == 0)
+    {
+        for (const uint8 CellFlags : Liquid.TileFlags)
+        {
+            if (!FWmoLiquidData::IsWet(CellFlags)) continue;
+            Type = (CellFlags & 0x0F) + 1;
+            break;
+        }
+    }
+    if (Type == 0 || Type >= 21) return Type;
+    switch ((Type - 1) & 3)
+    {
+        case 0: return (Flags & 0x80000) ? 14 : 13;
+        case 1: return 14;
+        case 2: return 19;
+        default: return 20;
+    }
+}
+
+TOptional<double> FWmoLiquidData::SampleHeight(double ModelX, double ModelY) const
+{
+    const double X = (ModelX - Position.X) / TileSize;
+    const double Y = (ModelY - Position.Y) / TileSize;
+    if (!(X >= 0.0 && X < XTiles && Y >= 0.0 && Y < YTiles)) return {};
+    const int32 Col = FMath::FloorToInt(X), Row = FMath::FloorToInt(Y);
+    const int32 Tile = Row * XTiles + Col;
+    if (!TileFlags.IsValidIndex(Tile) || !IsWet(TileFlags[Tile])) return {};
+
+    const int32 Top = Row * XVerts + Col, Bottom = Top + XVerts;
+    const double U = X - Col, V = Y - Row;
+    return FMath::Lerp(
+        FMath::Lerp(double(Vertices[Top].Height), double(Vertices[Top + 1].Height), U),
+        FMath::Lerp(double(Vertices[Bottom].Height), double(Vertices[Bottom + 1].Height), U), V);
+}
+
 FWmoGroupData FWmoParser::ParseGroup(const TArray<uint8>& Data)
 {
     FWmoGroupData Result;
@@ -405,7 +499,7 @@ FWmoGroupData FWmoParser::ParseGroup(const TArray<uint8>& Data)
             /*padding*/           ReadU16(Base, Off, DataSize);
             // fogs[4]
             Off += 4;
-            /*groupLiquid*/       ReadU32(Base, Off, DataSize);
+            Result.GroupLiquid = ReadU32(Base, Off, DataSize);
             Result.GroupId      = ReadU32(Base, Off, DataSize);
             /*unk1*/              ReadU32(Base, Off, DataSize);
             /*unk2*/              ReadU32(Base, Off, DataSize);
@@ -433,7 +527,7 @@ FWmoGroupData FWmoParser::ParseGroup(const TArray<uint8>& Data)
         const uint32 ChunkSize = ReadU32(Base, Offset, DataSize);
         const uint32 ChunkStart = Offset;
 
-        if (ChunkStart + ChunkSize > MogpDataEnd)
+        if (ChunkSize > MogpDataEnd - ChunkStart)
         {
             UE_LOG(LogWmo, Warning, TEXT("WMO group sub-chunk 0x%08X at %u overflows MOGP (size=%u)"),
                 ChunkMagic, ChunkStart - 8, ChunkSize);
@@ -552,46 +646,7 @@ FWmoGroupData FWmoParser::ParseGroup(const TArray<uint8>& Data)
 
         else if (ChunkMagic == WMO_MLIQ)
         {
-            // MLIQ: liquid data — 30-byte header + vertex map + tile flags
-            if (ChunkSize >= 30)
-            {
-                uint32 Off = ChunkStart;
-                Result.Liquid.XVerts = ReadU32(Base, Off, DataSize);
-                Result.Liquid.YVerts = ReadU32(Base, Off, DataSize);
-                uint32 XTiles = ReadU32(Base, Off, DataSize); (void)XTiles;
-                uint32 YTiles = ReadU32(Base, Off, DataSize); (void)YTiles;
-                float PosX = ReadFloat(Base, Off, DataSize);
-                float PosY = ReadFloat(Base, Off, DataSize);
-                float PosZ = ReadFloat(Base, Off, DataSize);
-                Result.Liquid.Position = FVector(PosX, PosY, PosZ);
-                Result.Liquid.MaterialId = ReadU16(Base, Off, DataSize);
-
-                // Read vertex data: XVerts * YVerts vertices, 8 bytes each
-                uint32 NumVerts = Result.Liquid.XVerts * Result.Liquid.YVerts;
-                Result.Liquid.Vertices.SetNumUninitialized(NumVerts);
-                for (uint32 i = 0; i < NumVerts; i++)
-                {
-                    FWmoLiquidVertex& V = Result.Liquid.Vertices[i];
-                    V.Flow1   = ReadU8(Base, Off, DataSize);
-                    V.Flow2   = ReadU8(Base, Off, DataSize);
-                    V.FlowPct = ReadU8(Base, Off, DataSize);
-                    V.Filler  = ReadU8(Base, Off, DataSize);
-                    V.Height  = ReadFloat(Base, Off, DataSize);
-                }
-
-                // Read tile flags: (XVerts-1) * (YVerts-1) bytes
-                uint32 NumTiles = (Result.Liquid.XVerts > 0 ? Result.Liquid.XVerts - 1 : 0)
-                                * (Result.Liquid.YVerts > 0 ? Result.Liquid.YVerts - 1 : 0);
-                Result.Liquid.TileFlags.SetNumUninitialized(NumTiles);
-                for (uint32 i = 0; i < NumTiles; i++)
-                {
-                    Result.Liquid.TileFlags[i] = ReadU8(Base, Off, DataSize);
-                }
-
-                UE_LOG(LogWmo, Log, TEXT("  MLIQ: %ux%u verts, %u tiles, mat=%u, pos=(%.1f,%.1f,%.1f)"),
-                    Result.Liquid.XVerts, Result.Liquid.YVerts, NumTiles,
-                    Result.Liquid.MaterialId, PosX, PosY, PosZ);
-            }
+            Result.Liquid = ReadLiquid(Base, ChunkStart, ChunkStart + ChunkSize);
         }
 
         // Advance to next sub-chunk

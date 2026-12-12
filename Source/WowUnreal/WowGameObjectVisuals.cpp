@@ -126,7 +126,7 @@ void AddGameObjectCollision(UMeshComponent& Mesh, const FM2Data& Model)
         TArray<FColor>(), TArray<FProcMeshTangent>(), true);
 }
 
-void SyncGameObjectBody(AActor& Actor, bool bSolid, const AWowGameplayController* DoorController = nullptr)
+void SyncGameObjectBody(AActor& Actor, bool bSolid, const AWowGameplayController* Controller = nullptr, bool bClosingDoor = false)
 {
     auto* Collision = FindObjectFast<UProceduralMeshComponent>(&Actor, CollisionTag);
     if (!Collision) return;
@@ -134,40 +134,54 @@ void SyncGameObjectBody(AActor& Actor, bool bSolid, const AWowGameplayController
     const auto Mode = bEnable ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision;
     if (Collision->GetCollisionEnabled() == Mode) return;
     Collision->SetCollisionEnabled(Mode);
-    if (bEnable && DoorController)
-        if (const auto* Character = Cast<ACharacter>(DoorController->GetPawn()))
+    if (bEnable && Controller)
+        if (const auto* Character = Cast<ACharacter>(Controller->GetPawn()))
             if (auto* Movement = Cast<UWowPlayerMovementComponent>(Character->GetCharacterMovement()))
-                Movement->AllowExitFromClosingDoor(*Collision);
+            {
+                if (bClosingDoor) Movement->AllowExitFromClosingDoor(*Collision);
+                else Movement->CheckArrivingGameObject(*Collision);
+            }
 }
 
-void SyncGameObjectCollision(AActor& Actor, bool bSelectable, bool bSolid, const AWowGameplayController* DoorController = nullptr)
+void SyncGameObjectCollision(AActor& Actor, bool bSelectable, bool bSolid, const AWowGameplayController* Controller = nullptr,
+    bool bClosingDoor = false)
 {
     if (auto* Selection = FindObjectFast<UBoxComponent>(&Actor, SelectionName))
         Selection->SetCollisionEnabled(bSelectable && !Actor.IsHidden() ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
-    SyncGameObjectBody(Actor, bSolid, DoorController);
+    SyncGameObjectBody(Actor, bSolid, Controller, bClosingDoor);
+}
+
+bool PlayObjectTransition(UWowM2AnimInstance& Runtime, bool bOpen, bool bReverseDoor)
+{
+    const int32 Transition = bOpen ? DoorOpeningSequence : DoorClosingSequence;
+    const int32 Opposite = bOpen ? DoorClosingSequence : DoorOpeningSequence;
+    const float Duration = Runtime.GetM2Duration();
+    float StartProgress = 0.f;
+    // Wrath starts the opposite sequence at one minus the old sequence's progress.
+    if (bReverseDoor && Runtime.GetM2AnimationId() == Opposite && Duration > Runtime.GetM2Time())
+        StartProgress = 1.f - Runtime.GetM2Time() / Duration;
+    return Runtime.PlayM2Animation(Transition, false, StartProgress);
 }
 
 void CompleteDoorTransition(AWowGameplayController& Controller, AActor& Actor, UWowM2AnimInstance& Runtime, bool bOpen)
 {
     if (!Actor.GetActorEnableCollision() || Actor.ActorHasTag(OpenTag) != bOpen) return;
     const int32 Transition = bOpen ? DoorOpeningSequence : DoorClosingSequence;
-    if (Runtime.GetM2AnimationId() == Transition)
+    if (Runtime.GetM2AnimationId() != Transition) return;
+    const float Remaining = Runtime.GetM2Duration() - Runtime.GetM2Time();
+    if (Remaining > UE_KINDA_SMALL_NUMBER)
     {
-        const float Remaining = Runtime.GetM2Duration() - Runtime.GetM2Time();
-        if (Remaining > UE_KINDA_SMALL_NUMBER)
-        {
-            FTimerHandle Handle;
-            Actor.GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(&Actor,
-                [Owner = TWeakObjectPtr<AWowGameplayController>(&Controller), MeshAnimation = TWeakObjectPtr<UWowM2AnimInstance>(&Runtime), &Actor, bOpen]
-                {
-                    if (Owner.IsValid() && MeshAnimation.IsValid())
-                        CompleteDoorTransition(*Owner.Get(), Actor, *MeshAnimation.Get(), bOpen);
-                }), Remaining, false);
-            return;
-        }
-        Runtime.PlayM2Animation(bOpen ? DoorOpenSequence : DoorClosedSequence, true);
+        FTimerHandle Handle;
+        Actor.GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(&Actor,
+            [Owner = TWeakObjectPtr<AWowGameplayController>(&Controller), MeshAnimation = TWeakObjectPtr<UWowM2AnimInstance>(&Runtime), &Actor, bOpen]
+            {
+                if (Owner.IsValid() && MeshAnimation.IsValid())
+                    CompleteDoorTransition(*Owner.Get(), Actor, *MeshAnimation.Get(), bOpen);
+            }), Remaining, false);
+        return;
     }
-    if (!bOpen && Actor.Tags.Remove(ClosingDoorTag)) SyncGameObjectBody(Actor, true, &Controller);
+    Runtime.PlayM2Animation(bOpen ? DoorOpenSequence : DoorClosedSequence, true);
+    if (!bOpen && Actor.Tags.Remove(ClosingDoorTag)) SyncGameObjectBody(Actor, true, &Controller, true);
 }
 
 FBox GameObjectInteractionBounds(const AActor& Actor)
@@ -827,7 +841,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
             const bool bDoorClosedWithoutTransition = bDoor && bSolid && ExistingActor->ActorHasTag(OpenTag);
             if (IsContainerOrSwitch && (Template || bDoor || Type == WowGameObjectType::CHEST))
                 SyncGameObjectAnimation(Entity, *ExistingActor, bOpen, false);
-            SyncGameObjectCollision(*ExistingActor, IsSelectable, bSolid, bDoorClosedWithoutTransition ? this : nullptr);
+            SyncGameObjectCollision(*ExistingActor, IsSelectable, bSolid, this, bDoorClosedWithoutTransition);
             StartGameObjectDespawn(Entity, *ExistingActor);
             return;
         }
@@ -979,7 +993,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         AddGameObjectCollision(*Mesh, *Model);
         if (IsReadable) Actor->Tags.Add(TEXT("WowReadableObject"));
     }
-    SyncGameObjectCollision(*Actor, IsSelectable, bSolid);
+    SyncGameObjectCollision(*Actor, IsSelectable, bSolid, this);
     SpawnedEntityActors.Add(Entity.Guid,Actor);
     if (IsContainerOrSwitch && (Template || bDoor || Type == WowGameObjectType::CHEST))
         SyncGameObjectAnimation(Entity, *Actor, bOpen, true);
@@ -1005,9 +1019,10 @@ void AWowGameplayController::SyncGameObjectAnimation(const FWowGameObjectEntity&
     {
         const int32 Stable = bOpen ? DoorOpenSequence : DoorClosedSequence;
         const int32 Transition = bOpen ? DoorOpeningSequence : DoorClosingSequence;
-        if (!bInitial && Runtime->PlayM2Animation(Transition, false))
+        const bool bDoor = Entity.GetGameObjectType() == WowGameObjectType::DOOR;
+        if (!bInitial && PlayObjectTransition(*Runtime, bOpen, bDoor))
         {
-            if (Entity.GetGameObjectType() == WowGameObjectType::DOOR)
+            if (bDoor)
             {
                 // Wrath's CGGameObject_C_Type_Door enables bounds in ANIMSTATE_CLOSED.
                 if (!bOpen) Actor.Tags.AddUnique(ClosingDoorTag);
@@ -1015,7 +1030,7 @@ void AWowGameplayController::SyncGameObjectAnimation(const FWowGameObjectEntity&
             }
         }
         else if (!Runtime->PlayM2Animation(Stable, true))
-            Runtime->PlayM2Animation(Transition, false);
+            Runtime->PlayM2Animation(Transition, false, bInitial && bDoor ? 1.f : 0.f);
     }
     UE_LOG(LogWowGameObjectVisuals, Log, TEXT("gameobject-state guid=%llu entry=%u state=%u open=%d"),
         Entity.Guid, Entity.Entry, Entity.GetGameObjectState(), bOpen);
@@ -1202,6 +1217,101 @@ bool FIdleWowGameObjectCollisionChannels::RunTest(const FString&)
         GEngine->DestroyWorldContext(World);
         return true;
     }));
+    return true;
+}
+
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "WowPlayerCharacter.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGameObjectArrivalCamera, "WowUnreal.Collision.GameObjectArrivalCamera",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowGameObjectArrivalCamera::RunTest(const FString&)
+{
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Player = World->SpawnActor<AWowPlayerCharacter>();
+    auto* Controller = World->SpawnActor<AWowGameplayController>();
+    auto* Movement = CastChecked<UWowPlayerMovementComponent>(Player->GetCharacterMovement());
+    Controller->Possess(Player);
+    Controller->SetControlRotation(FRotator::ZeroRotator);
+    Movement->CheckTeleportEnclosure({}, false);
+
+    auto* Object = World->SpawnActor<AActor>();
+    auto* Visual = NewObject<UStaticMeshComponent>(Object);
+    Object->SetRootComponent(Visual);
+    Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Visual->RegisterComponent();
+    FM2Data Model;
+    Model.CollisionVertices = {{-1,-1,-1}, {1,-1,-1}, {1,1,-1}, {-1,1,-1},
+        {-1,-1,1}, {1,-1,1}, {1,1,1}, {-1,1,1}};
+    Model.CollisionIndices = {0,1,5,0,5,4, 1,2,6,1,6,5, 2,3,7,2,7,6, 3,0,4,3,4,7};
+    AddGameObjectCollision(*Visual, Model);
+    SyncGameObjectBody(*Object, true, Controller);
+    auto* Body = FindObjectFast<UProceduralMeshComponent>(Object, CollisionTag);
+    const double Started = FPlatformTime::Seconds();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, World, Player, Movement, Object, Body, Started]()
+    {
+        const bool bReady = FWowWorldCollision::IsReady(Object);
+        if (!bReady && FPlatformTime::Seconds() - Started < 5.) return false;
+        TestTrue(TEXT("The shell is ready and remains solid"), bReady && Body->GetCollisionEnabled() == ECollisionEnabled::QueryOnly);
+        auto* Capsule = Player->GetCapsuleComponent();
+        TestTrue(TEXT("A shell that loads after login lets the placed pawn leave"),
+            Capsule->GetMoveIgnoreComponents().Contains(Body));
+        auto* Arm = Player->CameraBoom.Get();
+        Arm->TickComponent(.016f, LEVELTICK_All, &Arm->PrimaryComponentTick);
+        TestFalse(TEXT("The escape shell no longer retracts the camera"), Arm->IsCollisionFixApplied());
+        TSet<FPrimitiveComponentId> Hidden;
+        const auto DisplayId = CastChecked<UPrimitiveComponent>(Object->GetRootComponent())->GetPrimitiveSceneId();
+        Movement->HideOccupiedObjects(Hidden);
+        TestTrue(TEXT("The local view clears only the occupied visual"), Hidden.Num() == 1 && Hidden.Contains(DisplayId));
+        Player->SetActorLocation(FVector(250, 0, 0), false);
+        Movement->CheckTeleportEnclosure({}, false);
+        Movement->CheckArrivingGameObject(*Body);
+        Hidden.Reset();
+        Movement->HideOccupiedObjects(Hidden);
+        TestTrue(TEXT("The next view after leaving shows the visual again"), Hidden.IsEmpty());
+        Arm->TickComponent(.016f, LEVELTICK_All, &Arm->PrimaryComponentTick);
+        TestTrue(TEXT("From outside, the same shell blocks the camera and pawn"),
+            Arm->IsCollisionFixApplied() && !Capsule->GetMoveIgnoreComponents().Contains(Body));
+        World->DestroyWorld(false);
+        GEngine->DestroyWorldContext(World);
+        return true;
+    }));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowDoorAnimationReversal, "WowUnreal.Animation.DoorReversal",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowDoorAnimationReversal::RunTest(const FString&)
+{
+    auto Data = MakeShared<FM2Data>();
+    Data->Bones.SetNum(1);
+    Data->Bones[0].ParentBone = -1;
+    for (const int32 Sequence : {DoorOpeningSequence, DoorClosingSequence})
+    {
+        auto& Clip = Data->AnimationTracks.AddDefaulted_GetRef();
+        Clip.AnimationId = Sequence;
+        Clip.Duration = Sequence == DoorOpeningSequence ? 2000 : 1000;
+        Clip.BoneTracks.SetNum(1);
+    }
+    auto* Runtime = NewObject<UWowM2AnimInstance>(NewObject<USkeletalMeshComponent>());
+    Runtime->InitializeModel(Data);
+    TestTrue(TEXT("A normal transition starts at the beginning"), PlayObjectTransition(*Runtime, true, true));
+    TestEqual(TEXT("Initial opening time"), Runtime->GetM2Time(), 0.f);
+    Runtime->NativeUpdateAnimation(.5f);
+    TestTrue(TEXT("A running opening animation can be reversed"), PlayObjectTransition(*Runtime, false, true));
+    TestEqual(TEXT("Quarter open means starting three quarters closed"), Runtime->GetM2Time(), .75f);
+    Runtime->NativeUpdateAnimation(.125f);
+    TestTrue(TEXT("The door can reverse again"), PlayObjectTransition(*Runtime, true, true));
+    TestEqual(TEXT("A second reversal uses the new clip's normalized progress"), Runtime->GetM2Time(), .25f);
+    Runtime->NativeUpdateAnimation(2.f);
+    TestTrue(TEXT("Closing a fully open door starts a full transition"), PlayObjectTransition(*Runtime, false, true));
+    TestEqual(TEXT("Full closing time starts at zero"), Runtime->GetM2Time(), 0.f);
     return true;
 }
 

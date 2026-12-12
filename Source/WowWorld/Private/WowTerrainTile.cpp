@@ -158,7 +158,7 @@ void AWowTerrainTile::BuildFromAdtData(const FAdtData& Data, int32 TX, int32 TY,
         TX, TY, InstancedDoodads.Num(), WmoPlacements.Num());
 }
 
-TOptional<double> AWowTerrainTile::GetOutdoorLiquidSurfaceZ(const FVector& Position) const
+TOptional<FWowLiquidSurface> AWowTerrainTile::FindLiquidSurface(const FVector& Position, bool bSubmerged) const
 {
     const FIntPoint Chunk = FWowCoordinate::WorldToChunk(Position);
     const auto* Water = LiquidChunks.Find(Chunk.Y * 16 + Chunk.X);
@@ -168,16 +168,23 @@ TOptional<double> AWowTerrainTile::GetOutdoorLiquidSurfaceZ(const FVector& Posit
         TileCoord.X * FWowCoordinate::TILE_SIZE - Chunk.X * FWowCoordinate::CHUNK_SIZE) / Unit;
     const double Y = (-Position.X / FWowCoordinate::SCALE + FWowCoordinate::ADT_CENTER_Z -
         TileCoord.Y * FWowCoordinate::TILE_SIZE - Chunk.Y * FWowCoordinate::CHUNK_SIZE) / Unit;
-    TOptional<double> Nearest;
+    TOptional<FWowLiquidSurface> Nearest;
     for (const FMH2OInstance& Layer : Water->Layers)
     {
         const auto Height = FWowWaterRenderer::SampleLayer(Layer, X, Y);
         if (!Height) continue;
         const double Z = *Height * FWowCoordinate::SCALE;
-        if (FMath::IsFinite(Z) && (!Nearest || FMath::Abs(Z - Position.Z) < FMath::Abs(*Nearest - Position.Z)))
-            Nearest = Z;
+        if (FMath::IsFinite(Z) && (!bSubmerged || Z > Position.Z) &&
+            (!Nearest || FMath::Abs(Z - Position.Z) < FMath::Abs(Nearest->Z - Position.Z)))
+            Nearest = FWowLiquidSurface{Z, Layer.LiquidType};
     }
     return Nearest;
+}
+
+TOptional<double> AWowTerrainTile::GetOutdoorLiquidSurfaceZ(const FVector& Position) const
+{
+    const auto Surface = FindLiquidSurface(Position);
+    return Surface ? TOptional<double>(Surface->Z) : TOptional<double>();
 }
 
 void AWowTerrainTile::ApplyRuntimeVirtualTexture(URuntimeVirtualTexture* RVT)

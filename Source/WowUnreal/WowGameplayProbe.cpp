@@ -1715,6 +1715,14 @@ struct FWowGameplayProbe
             if (auto* Sky=Cast<AWowSkyManager>(UGameplayStatics::GetActorOfClass(C.GetWorld(),AWowSkyManager::StaticClass())))
             { Sky->FreezeTime(Step->GetNumberField(TEXT("minutes"))); Done=true; }
         }
+        else if (Op == TEXT("inspect_sky_time"))
+        {
+            const auto* Sky = Cast<AWowSkyManager>(UGameplayStatics::GetActorOfClass(C.GetWorld(), AWowSkyManager::StaticClass()));
+            if (!Sky) return;
+            const double Effective = Sky->GetTimeOfDay();
+            Done = FMath::IsNearlyEqual(Effective, Step->GetNumberField(TEXT("minutes")), .01);
+            if (Done) Inspections->SetNumberField(Step->GetStringField(TEXT("label")), Effective);
+        }
         else if (Op==TEXT("water_phase"))
         {
             auto* Water = C.GetWorld()->GetSubsystem<UWowOutdoorWaterSubsystem>();
@@ -2806,7 +2814,7 @@ struct FWowGameplayProbe
             const auto* Movement = Player->GetCharacterMovement();
             const FVector Feet = Movement->GetActorFeetLocation();
             const FVector WowFeet = FWowCoordinate::UEToWow(Feet);
-            const TOptional<double> Surface = Manager->GetOutdoorLiquidSurfaceZ(Feet);
+            const TOptional<double> Surface = Manager->GetLiquidSurfaceZ(Feet);
             const bool ExpectSwim = Step->GetBoolField(TEXT("swimming"));
             const bool SentSwim = (C.LastSentMovementFlags & 0x00200000) != 0;
             Done = (ExpectSwim ? Movement->IsSwimming() : Movement->IsMovingOnGround()) && SentSwim == ExpectSwim &&
@@ -2823,6 +2831,71 @@ struct FWowGameplayProbe
                 Row->SetNumberField(TEXT("maxSpeedYardsPerSecond"), Movement->GetMaxSpeed() / FWowCoordinate::SCALE);
                 if (Surface) Row->SetNumberField(TEXT("surfaceWowZ"), *Surface / FWowCoordinate::SCALE);
                 Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+            }
+        }
+        else if (Op == TEXT("inspect_liquid"))
+        {
+            const auto* Pawn = Cast<ACharacter>(C.GetPawn());
+            const auto* Manager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(&C, AWowWorldManager::StaticClass()));
+            const auto* Sky = Cast<AWowSkyManager>(UGameplayStatics::GetActorOfClass(&C, AWowSkyManager::StaticClass()));
+            if (!Pawn || !Manager || !Sky) return;
+            const FVector Feet = Pawn->GetCharacterMovement()->GetActorFeetLocation();
+            FVector At = Feet;
+            const TArray<TSharedPtr<FJsonValue>>* Coordinates = nullptr;
+            if (Step->TryGetArrayField(TEXT("position"), Coordinates) && Coordinates->Num() == 3)
+                At = FWowCoordinate::WowToUE((*Coordinates)[0]->AsNumber(), (*Coordinates)[1]->AsNumber(), (*Coordinates)[2]->AsNumber());
+
+            const auto Liquid = Manager->FindLiquidSurface(At);
+            const auto& Fog = Sky->GetFogState();
+            const auto* Breath = Handler.GetMirrorTimer(1);
+            Done = (Liquid ? Liquid->Type : 0) == uint32(Step->GetIntegerField(TEXT("type")));
+            bool bExpected = false;
+            if (Step->TryGetBoolField(TEXT("wmo"), bExpected)) Done = Done && Liquid && Liquid->bWmo == bExpected;
+            if (Step->TryGetBoolField(TEXT("breathDraining"), bExpected)) Done = Done && (Breath && Breath->Scale < 0) == bExpected;
+            double Value = 0;
+            if (Step->TryGetNumberField(TEXT("surfaceZ"), Value))
+                Done = Done && Liquid && FMath::Abs(Liquid->Z / FWowCoordinate::SCALE - Value) <= .04;
+            if (Step->TryGetNumberField(TEXT("cameraType"), Value)) Done = Done && Fog.CameraLiquidType == uint32(Value);
+            if (Step->TryGetNumberField(TEXT("maxFogEnd"), Value)) Done = Done && Fog.EndYards <= Value;
+
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("wowPosition"), FWowCoordinate::UEToWow(At).ToString());
+            Row->SetBoolField(TEXT("wmo"), Liquid && Liquid->bWmo);
+            Row->SetNumberField(TEXT("type"), Liquid ? Liquid->Type : 0);
+            if (Liquid) Row->SetNumberField(TEXT("surfaceWowZ"), Liquid->Z / FWowCoordinate::SCALE);
+            Row->SetNumberField(TEXT("cameraType"), Fog.CameraLiquidType);
+            Row->SetNumberField(TEXT("fogStartYards"), Fog.StartYards);
+            Row->SetNumberField(TEXT("fogEndYards"), Fog.EndYards);
+            Row->SetNumberField(TEXT("fogDensity"), Fog.Density);
+            Row->SetStringField(TEXT("fogColor"), Fog.Color.ToString());
+            Row->SetNumberField(TEXT("breathScale"), Breath ? Breath->Scale : 0);
+            Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+        }
+        else if (Op == TEXT("liquid_camera"))
+        {
+            bool bReset = false;
+            if (Step->TryGetBoolField(TEXT("reset"), bReset) && bReset)
+            {
+                C.SetViewTarget(C.GetPawn());
+                Done = true;
+            }
+            else
+            {
+                const auto Location = Step->GetArrayField(TEXT("position"));
+                if (Location.Num() != 3) { Failure = TEXT("Liquid camera requires a WoW position"); Finish(C, false); return; }
+                if (!SideCamera.IsValid()) SideCamera = C.GetWorld()->SpawnActor<ACameraActor>();
+                if (!SideCamera.IsValid()) return;
+                if (!bInvoked)
+                {
+                    SideTarget.Reset();
+                    SideCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
+                    SideCamera->GetCameraComponent()->SetFieldOfView(66);
+                    SideCamera->SetActorLocationAndRotation(FWowCoordinate::WowToUE(Location[0]->AsNumber(), Location[1]->AsNumber(), Location[2]->AsNumber()),
+                        FRotator(Step->GetNumberField(TEXT("pitch")), -Step->GetNumberField(TEXT("yaw")), 0));
+                    C.SetViewTarget(SideCamera.Get());
+                    bInvoked = true;
+                }
+                Done = C.GetViewTarget() == SideCamera.Get() && Now - StepStarted > .25;
             }
         }
         else if (Op == TEXT("inspect_vertical_motion"))

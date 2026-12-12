@@ -1,0 +1,21 @@
+{
+  "description": "At the Shimmering Flats moon viewpoint, use wheel input to reach first person. Capture the clear upward view, then check body and equipment return in third person.",
+  "qaClass": 1, "qaLevel": 80, "qaGm": true,
+  "qaPosition": {"map":1,"x":-5588.82,"y":-3752.19,"z":-58.7494,"facing":0},
+  "width": 1280, "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":1},
+    {"op":"wait_floor","timeout":16},
+    {"op":"move_pointer","x":0.04,"y":0.55},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and GetInventoryItemID('player',16))"},
+    {"op":"time","minutes":0},
+    {"op":"check_camera_obstacle","entry":0,"yaw":135,"pitch":55,"arm":1,"minimum":1.10,"maximum":1.14,"label":"nearModelBeforeFirstPerson","timeout":4},
+    {"op":"mouse_wheel","delta":1,"expectedZoom":true,"timeout":3},
+    {"op":"mouse_wheel","delta":1,"expectedZoom":true,"timeout":3},
+    {"op":"wait_camera_distance","minimumYards":0.45,"maximumYards":0.55,"minimumArmYards":0,"maximumArmYards":0.001,"label":"wheelReachedFirstPerson","timeout":4},
+    {"op":"capture","name":"01-first-person-looking-up"},
+    {"op":"check_camera_obstacle","entry":0,"yaw":135,"pitch":-15,"arm":4,"minimum":4,"maximum":4.4,"label":"thirdPersonRestored","timeout":4},
+    {"op":"capture","name":"02-third-person-body-and-equipment"}
+  ]
+}

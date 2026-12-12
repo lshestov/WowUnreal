@@ -6,12 +6,13 @@
 #include "Formats/WdtTypes.h"
 #include "Formats/WdlTypes.h"
 #include "Formats/AdtTypes.h"
-#include "Formats/WmoTypes.h"
+#include "WowLiquidSurface.h"
 #include "Async/Future.h"
 #include "Containers/Ticker.h"
 #include "WowWorldManager.generated.h"
 
 class AWowTerrainTile;
+class UWowWmoAreaComponent;
 class URuntimeVirtualTexture;
 class URuntimeVirtualTextureComponent;
 struct FWowTerrainGeometry;
@@ -59,6 +60,8 @@ class WOWWORLD_API AWowWorldManager : public AActor
     friend class FIdleWowWdlWorker;
     friend class FIdleWowOutdoorSwimmingTest;
     friend class FIdleWowSurfaceEffectPhysicsTest;
+    friend class FIdleWowRapidWmoReplacement;
+    friend class FIdleWowGroundArrivalBridge;
     GENERATED_BODY()
 public:
     AWowWorldManager();
@@ -92,6 +95,7 @@ public:
     /** Whether all initially-queued tiles have finished loading */
     bool IsInitialLoadComplete() const;
     bool NeedsTerrainAt(const FVector& Position) const;
+    bool IsGroundSupportStreamingAt(const FVector& Feet, double Tolerance) const;
     /** Verification: full/mid/far source tiles missing from the rendered rings; -1 for non-terrain maps. */
     int32 GetMissingTerrainCoverage() const;
     bool IsStreamingWorkIdle() const;
@@ -114,6 +118,9 @@ public:
     const FString& GetMapName() const { return MapName; }
     uint32 GetAreaAt(const FVector& Position) const;
     TOptional<double> GetOutdoorLiquidSurfaceZ(const FVector& Position) const;
+    TOptional<double> GetLiquidSurfaceZ(const FVector& Position) const;
+    TOptional<FWowLiquidSurface> FindLiquidSurface(const FVector& Position, bool bSubmerged = false) const;
+    void TrackWmoLiquid(UWowWmoAreaComponent& Area);
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "WoW")
     FString MapName = TEXT("Azeroth");
@@ -205,6 +212,7 @@ private:
     TArray<FPendingWmoLoad> PendingWmoLoads;
     TArray<TFuture<TSharedPtr<FWowPreparedWmoGroup>>> RetiredWmoReads;
     UPROPERTY() TObjectPtr<AActor> GlobalWmo;
+    TArray<TWeakObjectPtr<UWowWmoAreaComponent>> LiquidWmos;
     FTSTicker::FDelegateHandle WmoTicker;
     TMap<FString,uint32> WmoGroupCounts;
     int32 PendingObjectGroups=0;

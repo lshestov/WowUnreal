@@ -1,9 +1,12 @@
 #include "WowPlayerCharacter.h"
 #include "Camera/CameraComponent.h"
+#include "CollisionQueryParams.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Coord/WowCoordinate.h"
-#include "GameFramework/SpringArmComponent.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "WowCameraBoomComponent.h"
+#include "WowPlayerMovementComponent.h"
 #include "WowRuntimeMeshMaterials.h"
 
 namespace
@@ -11,6 +14,12 @@ namespace
 constexpr float NearClipYards = 0.2f;
 constexpr float FadeStartYards = 1.8315002f;
 constexpr float FadeEndYards = 0.0027777778f;
+
+bool IsPlayerDisplayMesh(const UMeshComponent& Component, const USkeletalMeshComponent* Body)
+{
+    return &Component == Body || (Component.IsAttachedTo(Body) &&
+        (Component.IsA<USkeletalMeshComponent>() || Component.ComponentHasTag(TEXT("WowEquipment"))));
+}
 
 UMaterialInstanceDynamic* CreateCameraFadeMaterial(UMeshComponent& Mesh, UMaterialInterface& Source,
     float& OriginalOpacity)
@@ -44,15 +53,139 @@ UMaterialInstanceDynamic* CreateCameraFadeMaterial(UMeshComponent& Mesh, UMateri
 }
 }
 
+FVector UWowCameraBoomComponent::BlendLocations(const FVector& Desired, const FVector& HitLocation, bool bHit, float DeltaTime)
+{
+    if (!bHit) return Desired;
+
+    const auto* Player = Cast<AWowPlayerCharacter>(GetOwner());
+    if (!Player) return HitLocation;
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(SpringArm), false, Player);
+    const auto* Movement = CastChecked<UWowPlayerMovementComponent>(Player->GetCharacterMovement());
+    const bool bHasEnclosure = Movement->AddCameraEnclosureExclusions(Query);
+    const auto* RiddenVehicle = Vehicle.Get();
+    if (!bHasEnclosure && !RiddenVehicle) return HitLocation;
+    if (RiddenVehicle) Query.AddIgnoredActor(RiddenVehicle);
+
+    // Drop only permitted escape shells and the current vehicle. Repeat the
+    // same sweep so the next wall still limits the spring arm.
+    FHitResult Hit;
+    GetWorld()->SweepSingleByChannel(Hit, GetComponentLocation() + TargetOffset, Desired,
+        FQuat::Identity, ProbeChannel, FCollisionShape::MakeSphere(ProbeSize), Query);
+    return Hit.bBlockingHit ? Hit.Location : Desired;
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "GameFramework/PlayerState.h"
+#include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Engine.h"
+#include "GameFramework/PlayerController.h"
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowCameraVehicleObstruction, "WowUnreal.Player.CameraVehicleObstruction",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowCameraVehicleObstruction::RunTest(const FString&)
+{
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Player = World->SpawnActor<AWowPlayerCharacter>();
+    auto* Controller = World->SpawnActor<APlayerController>();
+    Controller->Possess(Player);
+    Controller->SetControlRotation(FRotator::ZeroRotator);
+    const auto AddObstacle = [World](const FVector& Center)
+    {
+        auto* Actor = World->SpawnActor<AActor>();
+        auto* Body = NewObject<UBoxComponent>(Actor);
+        Actor->SetRootComponent(Body);
+        Body->InitBoxExtent(FVector(15, 100, 100));
+        Body->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Body->SetCollisionResponseToAllChannels(ECR_Ignore);
+        Body->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
+        Body->RegisterComponent();
+        Actor->SetActorLocation(Center);
+        return Actor;
+    };
+    auto* Vehicle = AddObstacle(FVector(-80, 0, 0));
+    AddObstacle(FVector(-240, 0, 0));
+    const auto ArmX = [Player]()
+    {
+        auto* Arm = Player->CameraBoom.Get();
+        Arm->TickComponent(.016f, LEVELTICK_All, &Arm->PrimaryComponentTick);
+        return Player->FollowCamera->GetComponentLocation().X;
+    };
+    TestTrue(TEXT("A vehicle can obstruct the camera when it is not ridden"), ArmX() > -100.0);
+    Player->SetVehicleCamera(99999, 0, Vehicle);
+    const double WallX = ArmX();
+    TestTrue(TEXT("An unrelated wall still retracts the arm after boarding"), WallX < -150.0 && WallX > -240.0);
+    TestEqual(TEXT("Collision does not change player-selected zoom"), Player->CameraBoom->TargetArmLength, 400.f);
+    Player->SetVehicleCamera(0, -1, nullptr);
+    TestTrue(TEXT("Dismount restores obstruction by the former vehicle"), ArmX() > -100.0);
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowMinimumCameraVisibility, "WowUnreal.Player.MinimumCameraVisibility",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowMinimumCameraVisibility::RunTest(const FString&)
+{
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Player = World->SpawnActor<AWowPlayerCharacter>();
+    auto* Controller = World->SpawnActor<APlayerController>();
+    Controller->SetAsLocalPlayerController();
+    // This isolated world has no game mode to initialize the controller's player state.
+    Controller->SetPlayerState(World->SpawnActor<APlayerState>());
+    Controller->Possess(Player);
+    Player->FollowCamera->Activate();
+    TestTrue(TEXT("Pawn has a player controller"), Player->IsPlayerControlled());
+    TestTrue(TEXT("Pawn is locally controlled"), Player->IsLocallyControlled());
+    TestTrue(TEXT("Follow camera is active"), Player->FollowCamera->IsActive());
+    auto* Equipment = NewObject<UStaticMeshComponent>(Player);
+    Equipment->SetupAttachment(Player->GetMesh());
+    Equipment->ComponentTags.Add(TEXT("WowEquipment"));
+    Player->AddInstanceComponent(Equipment);
+    Equipment->RegisterComponent();
+    auto* Arm = Player->CameraBoom.Get();
+    Controller->SetControlRotation(FRotator(55, 0, 0));
+    FMinimalViewInfo View;
+    Arm->TargetArmLength = Player->MinCameraDistance;
+    Arm->TickComponent(.016f, LEVELTICK_All, &Arm->PrimaryComponentTick);
+    Player->CalcCamera(.016f, View);
+    TestEqual(TEXT("Scroll zoom can reach first person"), Player->MinCameraDistance, 0.f);
+    TestTrue(TEXT("The complete local model is hidden from the camera at minimum zoom"),
+        Player->GetMesh()->bOwnerNoSee && Equipment->bOwnerNoSee);
+    Arm->TargetArmLength = 400.f;
+    Arm->TickComponent(.016f, LEVELTICK_All, &Arm->PrimaryComponentTick);
+    Player->CalcCamera(.016f, View);
+    TestFalse(TEXT("Zooming out restores both body and equipment"), Player->GetMesh()->bOwnerNoSee || Equipment->bOwnerNoSee);
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+#endif
+
 void AWowPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
     Super::CalcCamera(DeltaTime, OutResult);
     uint8 Fade = 255;
-    if (IsPlayerControlled() && IsLocallyControlled() && !CameraVehicleId && !IsPlayerFlying() &&
+    if (IsPlayerControlled() && IsLocallyControlled() &&
         CameraBoom && FollowCamera && FollowCamera->IsActive())
     {
-        const FVector Origin = CameraBoom->GetComponentLocation() + CameraBoom->TargetOffset;
-        const double NearDistance = FVector::Distance(Origin, OutResult.Location) / FWowCoordinate::SCALE - NearClipYards;
+        double ArmFraction = 1.0;
+        if (CameraBoom->IsCollisionFixApplied())
+        {
+            const FVector Pivot = CameraBoom->GetComponentLocation() + CameraBoom->TargetOffset;
+            const double Wanted = FVector::Distance(Pivot, CameraBoom->GetUnfixedCameraPosition());
+            if (Wanted > UE_KINDA_SMALL_NUMBER)
+                ArmFraction = FMath::Clamp(FVector::Distance(Pivot, OutResult.Location) / Wanted, 0.0, 1.0);
+        }
+        // The socket height does not add to the zoom distance used by Wrath.
+        const double NearDistance = CameraBoom->TargetArmLength * ArmFraction / FWowCoordinate::SCALE - NearClipYards;
         const double T = FMath::Clamp((NearDistance - FadeEndYards) / (FadeStartYards - FadeEndYards), 0.0, 1.0);
         // Wrath's OrganicSmooth, evaluated after the camera has collided with the world.
         Fade = static_cast<uint8>(FMath::FloorToInt32(255.0 * (1.0 - FMath::Cos(UE_DOUBLE_PI * T)) * 0.5));
@@ -68,13 +201,20 @@ void AWowPlayerCharacter::EndViewTarget(APlayerController* PlayerController)
 
 void AWowPlayerCharacter::ApplyCameraFade(uint8 Fade)
 {
-    if (Fade == 255)
+    if (Fade > 0)
+    {
+        for (const auto& Hidden : CameraHiddenMeshes)
+            if (auto* HiddenMesh = Hidden.Get()) HiddenMesh->SetOwnerNoSee(false);
+        CameraHiddenMeshes.Reset();
+    }
+
+    if (Fade == 255 || Fade == 0)
     {
         for (const auto& Entry : CameraFadeMaterials)
             if (auto* Component = Entry.Component.Get(); Component && Component->GetMaterial(Entry.Slot) == Entry.Faded.Get())
                 Component->SetMaterial(Entry.Slot, Entry.OriginalOverride.Get());
         CameraFadeMaterials.Reset();
-        return;
+        if (Fade == 255) return;
     }
 
     CameraFadeMaterials.RemoveAllSwap([](const auto& Entry)
@@ -86,10 +226,19 @@ void AWowPlayerCharacter::ApplyCameraFade(uint8 Fade)
     TInlineComponentArray<UMeshComponent*> Components(this);
     for (auto* Component : Components)
     {
-        // Additional character parts and equipment are attached to the main mesh.
-        if (Component != GetMesh() && (Component->GetAttachParent() != GetMesh() ||
-            (!Component->IsA<USkeletalMeshComponent>() && !Component->ComponentHasTag(TEXT("WowEquipment")))))
+        if (!IsPlayerDisplayMesh(*Component, GetMesh())) continue;
+
+        if (Fade == 0)
+        {
+            // At first-person distance the complete render model disappears,
+            // including equipment with materials that cannot be faded.
+            if (!Component->bOwnerNoSee)
+            {
+                Component->SetOwnerNoSee(true);
+                CameraHiddenMeshes.AddUnique(Component);
+            }
             continue;
+        }
 
         for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
         {

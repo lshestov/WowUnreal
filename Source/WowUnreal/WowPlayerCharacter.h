@@ -59,7 +59,7 @@ public:
     TObjectPtr<UCameraComponent> FollowCamera;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera")
-    float MinCameraDistance = 200.0f;  // ~2 yards
+    float MinCameraDistance = 0.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera")
     float MaxCameraDistance = 3000.0f; // ~30 yards
@@ -120,7 +120,7 @@ public:
     void SetAwaitingSpiritRelease(bool bAwaiting);
     bool IsAwaitingSpiritRelease() const { return bAwaitingSpiritRelease; }
     void SetServerSplineMovement(bool bActive);
-    void SetVehicleCamera(uint32 VehicleId, int8 Seat);
+    void SetVehicleCamera(uint32 VehicleId, int8 Seat, AActor* VehicleActor);
     bool IsServerSplineMovement() const { return bServerSplineMovement; }
     void SetFlightPermission(bool bAllowed);
     bool HasFlightPermission() const { return bCanFly; }
@@ -162,6 +162,7 @@ private:
     void ApplyCameraFade(uint8 Fade);
     UPROPERTY(Transient)
     TArray<FWowCameraFadeMaterial> CameraFadeMaterials;
+    TArray<TWeakObjectPtr<UMeshComponent>> CameraHiddenMeshes;
 
     uint32 CameraVehicleId=0;
     int8 CameraVehicleSeat=-1;

@@ -1,0 +1,24 @@
+{
+  "description": "Compare the near bank and distant pump supports in build 12340's Serpent Lake scene at 09:14 and midnight, with the same camera pose in both Unreal samples.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPosition": {"map":530,"x":506.25,"y":6643.75,"z":23.31,"facing":1.570796},
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"assert_map","id":530},
+    {"op":"wait_floor","timeout":50},
+    {"op":"assert_position","position":[506.25,6643.75,23.2104],"tolerance":0.8,"timeout":15},
+    {"op":"lua","code":"assert(type(IsSubZonePVPPOI)=='function' and IsSubZonePVPPOI()==nil)"},
+    {"op":"move_pointer","x":0.04,"y":0.55},
+    {"op":"check_camera_obstacle","entry":0,"yaw":90,"pitch":-12,"arm":4,"minimum":3.95,"maximum":4.1,"label":"serpentLakeBank","timeout":6},
+    {"op":"time","minutes":554},
+    {"op":"wait","seconds":1.5},
+    {"op":"capture","name":"01-bank-0914"},
+    {"op":"time","minutes":0},
+    {"op":"wait","seconds":1.5},
+    {"op":"capture","name":"02-bank-midnight"}
+  ]
+}

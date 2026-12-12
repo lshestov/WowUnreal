@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Formats/AdtTypes.h"
+#include "WowLiquidSurface.h"
 #include "WowTerrainTile.generated.h"
 
 struct FAdtData;
@@ -24,6 +25,7 @@ public:
     bool StreamNextDoodad();
     void ApplyRuntimeVirtualTexture(URuntimeVirtualTexture* RVT);
     FIntPoint GetTileCoord() const { return TileCoord; }
+    TOptional<FWowLiquidSurface> FindLiquidSurface(const FVector& Position, bool bSubmerged = false) const;
     TOptional<double> GetOutdoorLiquidSurfaceZ(const FVector& Position) const;
 
     // ---- Distance-based streaming data ----

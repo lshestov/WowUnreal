@@ -13,7 +13,7 @@ class WOWASSETS_API UWowM2AnimInstance : public UAnimInstance
     GENERATED_BODY()
 public:
     void InitializeModel(TSharedPtr<const FM2Data> InModel);
-    bool PlayM2Animation(int32 AnimationId, bool bLooping);
+    bool PlayM2Animation(int32 AnimationId, bool bLooping, float StartProgress = 0.f);
     bool SetM2KeyBoneLoop(uint64 Owner, int32 KeyBoneId, int32 AnimationId);
     void ClearM2KeyBoneLoop(uint64 Owner);
     int32 GetM2AnimationId() const;

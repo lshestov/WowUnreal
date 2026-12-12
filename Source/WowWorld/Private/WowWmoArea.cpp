@@ -72,6 +72,72 @@ FVector UWowWmoAreaComponent::ToWorld(const FVector& Position) const
     const auto Transform = ModelTransform(*GetOwner());
     return Transform.TransformPosition(FVector(Position.Y,Position.X,Position.Z)*FWowCoordinate::SCALE);
 }
+float UWowWmoAreaComponent::InteriorFogWeight(int32 Group, const FVector& Position) const
+{
+    if (Groups[Group].Flags & 0x48) return 0.f;
+    struct FRoomVisit { int32 Index; int32 Depth; };
+    TArray<FRoomVisit, TInlineAllocator<16>> Queue;
+    Queue.Add({Group, 0});
+    TSet<int32> Visited;
+    Visited.Add(Group);
+    constexpr double BlendDistance = 25.0;
+    double ClosestSq = FMath::Square(BlendDistance);
+    for (int32 I = 0; I < Queue.Num(); ++I)
+    {
+        const auto Visit = Queue[I];
+        const auto& Room = Groups[Visit.Index];
+        for (int32 R = Room.PortalStart; R < Room.PortalStart + Room.PortalCount && PortalRefs.IsValidIndex(R); ++R)
+        {
+            const auto& Ref = PortalRefs[R];
+            if (!Groups.IsValidIndex(Ref.Group)) continue;
+            if (!(Groups[Ref.Group].Flags & 0x48))
+            {
+                if (Visit.Depth == 3 || Visited.Contains(Ref.Group)) continue;
+                Visited.Add(Ref.Group);
+                Queue.Add({Ref.Group, Visit.Depth + 1});
+                continue;
+            }
+            if (!Portals.IsValidIndex(Ref.Portal)) continue;
+            const auto& Portal = Portals[Ref.Portal];
+            const int32 End = Portal.Start + Portal.Count;
+            if (Portal.Count < 3 || !PortalVertices.IsValidIndex(End - 1)) continue;
+            const FVector& Corner = PortalVertices[Portal.Start];
+            for (int32 V = Portal.Start + 1; V + 1 < End; ++V)
+            {
+                const FVector Closest = FMath::ClosestPointOnTriangleToPoint(Position, Corner, PortalVertices[V], PortalVertices[V + 1]);
+                ClosestSq = FMath::Min(ClosestSq, FVector::DistSquared(Closest, Position));
+            }
+        }
+    }
+    return float(FMath::Sqrt(ClosestSq) / BlendDistance);
+}
+TOptional<FWowLiquidSurface> UWowWmoAreaComponent::FindLiquidSurface(const FVector& Position, bool bSubmerged) const
+{
+    const FVector Local = ToLocal(Position);
+    TOptional<FWowLiquidSurface> Nearest;
+    int32 NearestGroup = INDEX_NONE;
+    for (const auto& Pair : Liquids)
+    {
+        const FGroup& Group = Groups[Pair.Key];
+        // A roof, balcony, or tunnel in the same XY column belongs to a different room.
+        if (Local.Z < Group.Bounds.Min.Z - .25) continue;
+        const auto& Liquid = Pair.Value;
+        const auto Height = Liquid.Data.SampleHeight(Local.X, Local.Y);
+        if (!Height || (bSubmerged && Local.Z >= *Height)) continue;
+        const double Z = ToWorld(FVector(Local.X, Local.Y, *Height)).Z;
+        if (!Nearest || FMath::Abs(Z - Position.Z) < FMath::Abs(Nearest->Z - Position.Z))
+        {
+            Nearest = FWowLiquidSurface{Z, Liquid.Type, true};
+            NearestGroup = Pair.Key;
+        }
+    }
+    if (Nearest && bSubmerged && DefaultLiquidFog)
+    {
+        Nearest->WmoFog = DefaultLiquidFog;
+        Nearest->WmoFogWeight = InteriorFogWeight(NearestGroup, Local);
+    }
+    return Nearest;
+}
 FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Position,uint32 MapId)
 {
     FWowWmoLocation Result; if(!World) return Result;

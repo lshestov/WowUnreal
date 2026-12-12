@@ -10,6 +10,10 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "WowRuntimeMeshMaterials.h"
 #include "WowWaterMaterial.h"
+#include "WowOutdoorWaterSubsystem.h"
+#include "WowWorldManager.h"
+#include "Formats/Dbc/DbcStore.h"
+#include "Kismet/GameplayStatics.h"
 #include "Mpq/MpqManager.h"
 #include "WowAssetCache.h"
 #include "Formats/WmoParser.h"
@@ -270,6 +274,7 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
     Area->Path=WmoPath; Area->RootId=RootData.RootId; Area->NameSet=Placement.NameSet; Area->Bounds=RootData.BoundingBox;
     Area->PortalVertices=RootData.PortalVertices; Area->Portals=RootData.Portals; Area->PortalRefs=RootData.PortalRefs;
     Area->Groups.SetNum(RootData.NumGroups);
+    if (RootData.Fogs.Num() > 1) Area->DefaultLiquidFog = RootData.Fogs[0];
     }
     auto* Area=WmoActor->FindComponentByClass<UWowWmoAreaComponent>();
     const FVector UEPos=WmoActor->GetActorLocation();
@@ -348,166 +353,88 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
         MeshComp->RegisterComponent();
         ++GroupsLoaded;
 
-        // Create liquid mesh for this group if MLIQ data exists
-        if (GroupData.Liquid.HasLiquid())
+        const uint32 LiquidType = GroupData.ResolveLiquidType(RootData.Flags);
+        const auto& Liquid = GroupData.Liquid;
+        if (LiquidType == 0 || !Liquid.HasLiquid()) continue;
+
+        TArray<int32> Indices;
+        for (uint32 Y = 0; Y < Liquid.YTiles; ++Y)
         {
-            const FWmoLiquidData& Liq = GroupData.Liquid;
-            uint32 XTiles = Liq.XVerts - 1;
-            uint32 YTiles = Liq.YVerts - 1;
-
-            TArray<FVector3f> LiqVerts;
-            TArray<FVector2f> LiqUVs;
-            TArray<FVector4f> LiqColors;
-            TArray<int32> LiqIndices;
-            LiqVerts.Reserve(Liq.XVerts * Liq.YVerts);
-            LiqUVs.Reserve(Liq.XVerts * Liq.YVerts);
-            LiqColors.Reserve(Liq.XVerts * Liq.YVerts);
-
-            int32 Category = Liq.GetLiquidCategory();
-
-            for (uint32 y = 0; y < Liq.YVerts; y++)
+            for (uint32 X = 0; X < Liquid.XTiles; ++X)
             {
-                for (uint32 x = 0; x < Liq.XVerts; x++)
-                {
-                    uint32 Idx = y * Liq.XVerts + x;
-                    float Height = (Idx < (uint32)Liq.Vertices.Num()) ? Liq.Vertices[Idx].Height : 0.0f;
-
-                    // MLIQ grid in WMO model space (X=east, Y=north, Z=up)
-                    constexpr float LIQUID_UNIT = 4.1667f;
-                    float ModelX = Liq.Position.X + LIQUID_UNIT * x;
-                    float ModelY = Liq.Position.Y + LIQUID_UNIT * y;
-                    float ModelZ = Height;
-
-                    // WMO model → UE local: (Y, X, Z) * SCALE (same as group mesh)
-                    LiqVerts.Add(FVector3f(ModelY * FWowCoordinate::SCALE,
-                                           ModelX * FWowCoordinate::SCALE,
-                                           ModelZ * FWowCoordinate::SCALE));
-
-                    float U = (float)x / FMath::Max(1u, Liq.XVerts - 1);
-                    float V = (float)y / FMath::Max(1u, Liq.YVerts - 1);
-                    LiqUVs.Add(FVector2f(U, V));
-
-                    // Depth opacity from flow data
-                    float DepthAlpha = 0.7f;
-                    if (Idx < (uint32)Liq.Vertices.Num())
-                    {
-                        DepthAlpha = FMath::Lerp(0.3f, 0.9f, Liq.Vertices[Idx].Flow1 / 255.0f);
-                    }
-                    if (Category == 2 || Category == 3) DepthAlpha = 1.0f;
-
-                    FVector4f VC;
-                    switch (Category)
-                    {
-                    case 0: case 1: VC = FVector4f(0.1f, 0.3f, 0.6f, DepthAlpha); break;
-                    case 2: VC = FVector4f(1.0f, 0.4f, 0.1f, 1.0f); break;
-                    case 3: VC = FVector4f(0.2f, 0.7f, 0.1f, 1.0f); break;
-                    default: VC = FVector4f(0.1f, 0.3f, 0.6f, DepthAlpha); break;
-                    }
-                    LiqColors.Add(VC);
-                }
-            }
-
-            // Build triangles, respecting tile visibility flags
-            for (uint32 y = 0; y < YTiles; y++)
-            {
-                for (uint32 x = 0; x < XTiles; x++)
-                {
-                    uint32 TileIdx = y * XTiles + x;
-                    if (TileIdx < (uint32)Liq.TileFlags.Num())
-                    {
-                        // Bit 3 (0x08) means tile is invisible
-                        if (Liq.TileFlags[TileIdx] & 0x08) continue;
-                    }
-
-                    int32 TL = y * Liq.XVerts + x;
-                    int32 TR = TL + 1;
-                    int32 BL = TL + Liq.XVerts;
-                    int32 BR = BL + 1;
-
-                    LiqIndices.Add(TL); LiqIndices.Add(BL); LiqIndices.Add(TR);
-                    LiqIndices.Add(TR); LiqIndices.Add(BL); LiqIndices.Add(BR);
-                }
-            }
-
-            if (LiqIndices.Num() > 0)
-            {
-                // Build liquid static mesh via FMeshDescription
-                FMeshDescription LiqMeshDesc;
-                FStaticMeshAttributes LiqAttrs(LiqMeshDesc);
-                LiqAttrs.Register();
-
-                auto LiqVertPos = LiqAttrs.GetVertexPositions();
-                auto LiqInstNormals = LiqAttrs.GetVertexInstanceNormals();
-                auto LiqInstTangents = LiqAttrs.GetVertexInstanceTangents();
-                auto LiqInstBinSigns = LiqAttrs.GetVertexInstanceBinormalSigns();
-                auto LiqInstUVs = LiqAttrs.GetVertexInstanceUVs();
-                auto LiqInstColors = LiqAttrs.GetVertexInstanceColors();
-
-                FPolygonGroupID LiqPolyGroup = LiqMeshDesc.CreatePolygonGroup();
-                LiqMeshDesc.ReserveNewVertices(LiqVerts.Num());
-                LiqMeshDesc.ReserveNewVertexInstances(LiqVerts.Num());
-                LiqMeshDesc.ReserveNewPolygons(LiqIndices.Num() / 3);
-
-                TArray<FVertexInstanceID> LiqInstIDs;
-                LiqInstIDs.SetNum(LiqVerts.Num());
-
-                for (int32 v = 0; v < LiqVerts.Num(); v++)
-                {
-                    FVertexID VID = LiqMeshDesc.CreateVertex();
-                    LiqVertPos[VID] = LiqVerts[v];
-                    FVertexInstanceID IID = LiqMeshDesc.CreateVertexInstance(VID);
-                    LiqInstIDs[v] = IID;
-                    LiqInstNormals[IID] = FVector3f(0, 0, 1);
-                    LiqInstTangents[IID] = FVector3f(1, 0, 0);
-                    LiqInstBinSigns[IID] = 1.0f;
-                    LiqInstUVs.Set(IID, 0, (v < LiqUVs.Num()) ? LiqUVs[v] : FVector2f(0, 0));
-                    LiqInstColors[IID] = (v < LiqColors.Num()) ? LiqColors[v] : FVector4f(1, 1, 1, 0.7f);
-                }
-
-                for (int32 t = 0; t < LiqIndices.Num(); t += 3)
-                {
-                    TArray<FVertexInstanceID> Tri;
-                    Tri.Add(LiqInstIDs[LiqIndices[t]]);
-                    Tri.Add(LiqInstIDs[LiqIndices[t + 1]]);
-                    Tri.Add(LiqInstIDs[LiqIndices[t + 2]]);
-                    LiqMeshDesc.CreatePolygon(LiqPolyGroup, Tri);
-                }
-
-                UStaticMesh* LiqSM = NewObject<UStaticMesh>();
-                UMaterial* LiqMat = FWowWaterMaterial::GetMaterialForCategory(Category);
-                FWowRuntimeMeshMaterials::AssignSingle(LiqSM, LiqMeshDesc, LiqMat);
-                TArray<const FMeshDescription*> LiqDescs;
-                LiqDescs.Add(&LiqMeshDesc);
-                UStaticMesh::FBuildMeshDescriptionsParams LiqBuild;
-                LiqBuild.bBuildSimpleCollision = false;
-                LiqBuild.bFastBuild = true;
-                LiqSM->BuildFromMeshDescriptions(LiqDescs, LiqBuild);
-                LiqSM->NeverStream = true;
-                LiqSM->InitResources();
-                for (FStaticMaterial& Mat : LiqSM->GetStaticMaterials()) { Mat.UVChannelData.bInitialized = true; }
-
-                if (LiqMat)
-                {
-                    if (LiqSM->GetStaticMaterials().Num() <= 0)
-                    {
-                        LiqSM->GetStaticMaterials().SetNum(1);
-                    }
-                    LiqSM->GetStaticMaterials()[0].MaterialInterface = LiqMat;
-                    LiqSM->GetStaticMaterials()[0].UVChannelData.bInitialized = true;
-                }
-
-                FName LiqCompName = *FString::Printf(TEXT("WmoLiquid_%d"), GroupIdx);
-                UStaticMeshComponent* LiqComp = NewObject<UStaticMeshComponent>(WmoActor, LiqCompName);
-                LiqComp->SetupAttachment(RootComp);
-                LiqComp->SetStaticMesh(LiqSM);
-                LiqComp->SetCastShadow(false);
-                LiqComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-                LiqComp->RegisterComponent();
-
-                UE_LOG(LogWowWmo, Log, TEXT("  Created WMO liquid mesh for group %d (%d tris, cat=%d)"),
-                    GroupIdx, LiqIndices.Num() / 3, Category);
+                if (!FWmoLiquidData::IsWet(Liquid.TileFlags[Y * Liquid.XTiles + X])) continue;
+                const int32 TL = Y * Liquid.XVerts + X, BL = TL + Liquid.XVerts;
+                Indices.Append({TL, BL, TL + 1, TL + 1, BL, BL + 1});
             }
         }
+        if (Indices.IsEmpty()) continue;
+
+        const auto* Type = FDbcStore::Get().LiquidTypes().GetById(LiquidType);
+        const uint32 Category = Type && Type->Type <= 3 ? Type->Type : LiquidType == 14 ? 1 : LiquidType == 19 ? 2 : LiquidType == 20 ? 3 : 0;
+        const bool bWater = Category <= 1;
+        auto* Water = World->GetSubsystem<UWowOutdoorWaterSubsystem>();
+        UMaterialInterface* Material = (bWater || Type) && Water && LiquidType <= MAX_uint16 ?
+            Water->GetMaterial(uint16(LiquidType), Type) : FWowWaterMaterial::GetMaterialForCategory(Category);
+        const bool bTranslucent = bWater && Material && Material->GetBlendMode() == BLEND_Translucent;
+        const float WaveScale = Type && FMath::IsFinite(Type->WaveUVScale) ? Type->WaveUVScale : 1.f;
+        const float WaveAngle = Type && FMath::IsFinite(Type->WaveUVAngle) ? Type->WaveUVAngle : 0.f;
+        const float WaveCos = FMath::Cos(WaveAngle), WaveSin = FMath::Sin(WaveAngle);
+        FLinearColor Tint = Category == 2 ? FLinearColor(1.f, .4f, .1f) :
+            Category == 3 ? FLinearColor(.2f, .7f, .1f) : FLinearColor(.1f, .3f, .6f);
+        if (!bWater && Type && Type->MaterialID == 2 && Water && LiquidType <= MAX_uint16)
+        {
+            const FColor Diffuse = RootData.Materials.IsValidIndex(Liquid.MaterialId)
+                ? RootData.Materials[Liquid.MaterialId].DiffuseColor : FColor::White;
+            Tint = Diffuse.ReinterpretAsLinear();
+        }
+        TArray<FVector> Vertices, Normals;
+        TArray<FVector2D> UVs;
+        TArray<FVector4f> Colors;
+        Vertices.Reserve(Liquid.Vertices.Num());
+        Normals.Init(FVector::UpVector, Liquid.Vertices.Num());
+        UVs.Reserve(Liquid.Vertices.Num());
+        Colors.Reserve(Liquid.Vertices.Num());
+        for (uint32 Y = 0; Y < Liquid.YVerts; ++Y)
+        {
+            for (uint32 X = 0; X < Liquid.XVerts; ++X)
+            {
+                const auto& Vertex = Liquid.Vertices[Y * Liquid.XVerts + X];
+                const double LocalX = FWmoLiquidData::TileSize * X, LocalY = FWmoLiquidData::TileSize * Y;
+                Vertices.Add(FWowCoordinate::ModelToUE(FVector(Liquid.Position.X + LocalX, Liquid.Position.Y + LocalY, Vertex.Height)));
+                if (bWater)
+                {
+                    UVs.Add(FVector2D(LocalX * WaveCos - LocalY * WaveSin, LocalX * WaveSin + LocalY * WaveCos) * (.06 * WaveScale));
+                }
+                else
+                {
+                    const int16 S = int16(uint16(Vertex.Flow1) | (uint16(Vertex.Flow2) << 8));
+                    const int16 T = int16(uint16(Vertex.FlowPct) | (uint16(Vertex.Filler) << 8));
+                    UVs.Emplace(S / 256.f, T / 256.f);
+                }
+                if (bTranslucent)
+                    Colors.Emplace(1.f, 1.f, 1.f, UWowOutdoorWaterSubsystem::DepthCoordinate(Vertex.Flow1, Type ? Type->DepthTable : 0));
+                else Colors.Emplace(Tint.R, Tint.G, Tint.B, 1.f);
+            }
+        }
+
+        auto* Mesh = NewObject<UStaticMesh>();
+        FWowRuntimeStaticMesh::Initialize(Mesh, FWowRuntimeStaticMesh::PrepareSurface(Vertices, Normals, UVs, Indices, &Colors), {Material});
+        const FName Name = *FString::Printf(TEXT("WmoLiquid_%d"), GroupIdx);
+        auto* Component = NewObject<UStaticMeshComponent>(WmoActor, Name);
+        Component->SetupAttachment(RootComp);
+        Component->SetStaticMesh(Mesh);
+        Component->SetCastShadow(false);
+        Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Component->RegisterComponent();
+
+        if (Area->Liquids.IsEmpty())
+        {
+            if (auto* Manager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(World, AWowWorldManager::StaticClass())))
+                Manager->TrackWmoLiquid(*Area);
+        }
+        Area->Liquids.Add(GroupIdx, UWowWmoAreaComponent::FGroupLiquid{Liquid, LiquidType});
+        UE_LOG(LogWowWmo, Log, TEXT("WMO liquid %s group=%u type=%u category=%u wetTiles=%d"),
+            *WmoPath, GroupIdx, LiquidType, Category, Indices.Num() / 6);
     }
 
     if (GroupsLoaded == 0 && !Existing && GroupLimit!=0)

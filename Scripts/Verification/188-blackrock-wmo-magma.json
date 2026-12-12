@@ -1,0 +1,20 @@
+{
+  "description": "Sample the original MLIQ magma on the Molten Span in Blackrock and render it from a fixed camera over the selected wet cell.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {"map":0,"x":-7583.3712,"y":-915.7797,"z":169.2,"facing":0.122173},
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"assert_map","id":0},
+    {"op":"time","minutes":630},
+    {"op":"liquid_camera","position":[-7583.3712,-915.7797,172.6],"yaw":7,"pitch":-13},
+    {"op":"inspect_liquid","label":"blackrockMagmaSurface","type":19,"wmo":true,"position":[-7583.3712,-915.7797,168.4484],"surfaceZ":168.4484,"cameraType":0,"timeout":10},
+    {"op":"water_phase","seconds":0,"liquidType":19,"label":"magmaStart","expectedFrame":1,"timeout":9},
+    {"op":"capture","name":"01-molten-span-magma"},
+    {"op":"water_phase","seconds":0.645,"liquidType":19,"label":"magmaHalf","expectedFrame":16,"differentFrom":"magmaStart","timeout":9},
+    {"op":"capture","name":"02-molten-span-half-cycle"}
+  ]
+}

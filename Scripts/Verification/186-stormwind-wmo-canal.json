@@ -1,0 +1,32 @@
+{
+  "description": "Stormwind canal C from the original MODF and MLIQ, including a dry mask cell, swim entry, and camera and player breath on opposite sides of the surface.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPosition": {"map":0,"x":-8839.55,"y":774.925,"z":96.15,"facing":3.81318},
+  "width": 1280,
+  "height": 900,
+  "networkTrace": true,
+  "qaPacketFrames": [{"name":"canalSwimEnter","direction":"tx","opcode":"00CA","minBytes":32}],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":40},
+    {"op":"time","minutes":630},
+    {"op":"inspect_liquid","label":"dryCanalMask","type":0,"position":[-8839.5498,774.9251,95.8445],"timeout":8},
+    {"op":"liquid_camera","position":[-8852.5933,764.5499,97.3],"yaw":218.5,"pitch":-8},
+    {"op":"inspect_liquid","label":"canalAirCamera","type":13,"wmo":true,"position":[-8852.5933,764.5499,95.4741],"surfaceZ":95.4741,"cameraType":0,"breathDraining":false,"timeout":8},
+    {"op":"capture","name":"01-canal-camera-in-air"},
+    {"op":"liquid_camera","position":[-8852.5933,764.5499,93.8],"yaw":218.5,"pitch":-8},
+    {"op":"inspect_liquid","label":"canalWetCameraDryPlayer","type":13,"wmo":true,"position":[-8852.5933,764.5499,95.4741],"surfaceZ":95.4741,"cameraType":13,"breathDraining":false,"timeout":8},
+    {"op":"capture","name":"02-canal-camera-underwater"},
+    {"op":"liquid_camera","reset":true},
+    {"op":"walk","position":[-8842.8107,772.3313,95.8445],"range":0.55,"direct":true,"timeout":14},
+    {"op":"walk","position":[-8849.9995,761.289,94],"range":0.65,"direct":true,"timeout":22},
+    {"op":"inspect_waterline","label":"canalSwimEntry","swimming":true,"minFeetZ":85.8,"maxFeetZ":94.6,"surfaceZ":95.4741,"timeout":10},
+    {"op":"liquid_camera","position":[-8852.5933,764.5499,97.3],"yaw":218.5,"pitch":-8},
+    {"op":"input_key","name":"X","event":"press"},
+    {"op":"inspect_liquid","label":"canalDryCameraWetPlayer","type":13,"wmo":true,"surfaceZ":95.4741,"cameraType":0,"breathDraining":true,"timeout":6},
+    {"op":"input_key","name":"X","event":"release"},
+    {"op":"capture","name":"03-canal-breath-with-camera-in-air"}
+  ]
+}

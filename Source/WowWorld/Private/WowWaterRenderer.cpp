@@ -93,7 +93,7 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 			const auto* LiquidType = LiquidTypes.GetById(Layer.LiquidType);
 			const uint32 Category = LiquidType && LiquidType->Type <= 3 ? LiquidType->Type : 0;
 			const bool bIsWater = Category <= 1;
-			UMaterialInterface* LiquidMat = bIsWater && OutdoorWater ? OutdoorWater->GetMaterial(Layer.LiquidType, LiquidType) :
+			UMaterialInterface* LiquidMat = OutdoorWater ? OutdoorWater->GetMaterial(Layer.LiquidType, LiquidType) :
 				FWowWaterMaterial::GetMaterialForCategory(Category);
 			const bool bTranslucentWater = bIsWater && LiquidMat && LiquidMat->GetBlendMode() == BLEND_Translucent;
 			const float WaveScale = LiquidType && FMath::IsFinite(LiquidType->WaveUVScale) ? LiquidType->WaveUVScale : 1.f;
@@ -135,6 +135,7 @@ TArray<UStaticMeshComponent*> FWowWaterRenderer::CreateWaterMeshes(
 						Colors.Emplace(1.f, 1.f, 1.f, UWowOutdoorWaterSubsystem::DepthCoordinate(Depth, DepthTable));
 					}
 					else if (bIsWater) Colors.Emplace(.1f, .3f, .6f, 1.f);
+					else if (OutdoorWater && LiquidType && LiquidType->MaterialID == 2) Colors.Emplace(1.f, 1.f, 1.f, 1.f);
 					else if (Category == 2) Colors.Emplace(1.f, .4f, .1f, 1.f);
 					else Colors.Emplace(.2f, .7f, .1f, 1.f);
 				}

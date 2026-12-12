@@ -114,7 +114,7 @@ int32 UWowM2AnimInstance::FindClip(int32 AnimationId) const
     }):INDEX_NONE;
 }
 
-bool UWowM2AnimInstance::PlayM2Animation(int32 AnimationId, bool bLooping)
+bool UWowM2AnimInstance::PlayM2Animation(int32 AnimationId, bool bLooping, float StartProgress)
 {
     // State polling must preserve the chosen looping variant and its clock.
     if (TrackIndex!=INDEX_NONE && GetM2AnimationId()==AnimationId && bLoop && bLooping) return true;
@@ -128,7 +128,7 @@ bool UWowM2AnimInstance::PlayM2Animation(int32 AnimationId, bool bLooping)
     BlendFromPose = MoveTemp(Previous);
     BlendElapsed = 0;
     TrackIndex = Next;
-    PlaybackTime = 0;
+    PlaybackTime = FMath::Clamp(StartProgress, 0.f, 1.f) * GetM2Duration();
     PlaybackRate = 1;
     bLoop = bLooping;
     return true;

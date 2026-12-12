@@ -7,14 +7,19 @@
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/TextureCube.h"
+#include "Engine/StaticMesh.h"
+#include "GameFramework/Character.h"
+#include "Kismet/GameplayStatics.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "WowWmoRenderer.h"
 #include "WowWmoLighting.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Mpq/MpqManager.h"
 #include "Formats/WmoParser.h"
 #include "Formats/Dbc/LightDbc.h"
@@ -128,6 +133,8 @@ bool FLightingDataLifecycle::RunTest(const FString&)
         const float ShadowLuma = FMath::Lerp(RenderedGround.GetLuminance(), Sky->SkyLight->GetLightColor().GetLuminance(), Sky->SunLight->ShadowAmount);
         TestTrue(TEXT("Cast shadow strength reproduces the stock attenuation above the ambient floor"),
             FMath::IsNearlyEqual(ShadowLuma, FMath::Max(FLinearColor::FromSRGBColor(StockShadow).GetLuminance(), Sky->SkyLight->GetLightColor().GetLuminance()), .015f));
+        TestEqual(TEXT("Contact shadows use the same authored strength as the projected shadow"),
+            Sky->SunLight->ContactShadowCastingIntensity, Sky->SunLight->ShadowAmount);
         TestTrue(TEXT("The world light stays low and uses a fixed azimuth"),
             Aim.Pitch >= -37.01 && Aim.Pitch <= -19.99 && FMath::IsNearlyEqual(Aim.Yaw, 135., .01));
     }
@@ -145,6 +152,71 @@ bool FLightingDataLifecycle::RunTest(const FString&)
     TestTrue(TEXT("Same-map login restores authored lighting"),Sky->bHasDbcLights && Sky->CurrentMapId==1);
     TestTrue(TEXT("Returning to Eastern Kingdoms succeeds"),Manager->SelectMap(0));
     TestEqual(TEXT("Return transfer restores the original map"),Sky->CurrentMapId,0);
+
+    const auto* Azeroth = Dbc.Maps().GetById(0);
+    const auto* Ulduar = Dbc.Maps().GetById(603);
+    const auto* RingOfValor = Dbc.Maps().GetById(618);
+    TestTrue(TEXT("Azeroth keeps the realm time"), Azeroth && Azeroth->TimeOfDayOverride == -1);
+    TestTrue(TEXT("Ulduar fixes the sky to midnight"), Ulduar && Ulduar->TimeOfDayOverride == 0);
+    TestTrue(TEXT("Ring of Valor fixes the sky to noon"), RingOfValor && RingOfValor->TimeOfDayOverride == 720);
+    Sky->ApplyRealmTime(617., 0.f, 1);
+    Sky->LoadLightZones(603);
+    Sky->Tick(.11f);
+    TestEqual(TEXT("Ulduar uses its authored midnight even at a different realm time"), Sky->GetTimeOfDay(), 0.);
+    TestTrue(TEXT("Ulduar uses date zero for both moons"), Sky->MoonDiscMesh->IsVisible() && Sky->SecondMoonDiscMesh->IsVisible());
+    Sky->ApplyRealmTime(642., 0.f, 1);
+    TestEqual(TEXT("A clock packet inside the instance preserves the map lighting time"), Sky->GetTimeOfDay(), 0.);
+    Sky->LoadLightZones(618);
+    Sky->Tick(.11f);
+    TestTrue(TEXT("Ring of Valor displays its fixed noon sun"), Sky->GetTimeOfDay() == 720. && Sky->SunDiscMesh->IsVisible());
+    Sky->LoadLightZones(1);
+    TestEqual(TEXT("Leaving the fixed-time maps resumes the latest realm time"), Sky->GetTimeOfDay(), 642.);
+
+    const auto LegacyFog = AWowSkyManager::ResolveOutdoorFog(500.f, .25f, 350.f, false);
+    TestEqual(TEXT("Legacy fog starts at a fraction of the clipped end"), LegacyFog.Start, 87.5f);
+    TestEqual(TEXT("Legacy fog ends at the shorter of the authored distance and far clip"), LegacyFog.End, 350.f);
+    const auto AuthoredLegacyFog = AWowSkyManager::ResolveOutdoorFog(200.f, -.25f, 350.f, false);
+    TestEqual(TEXT("Legacy fog retains a negative authored start"), AuthoredLegacyFog.Start, -50.f);
+    TestEqual(TEXT("Legacy fog can end before the far clip"), AuthoredLegacyFog.End, 200.f);
+    const auto OutlandFog = AWowSkyManager::ResolveOutdoorFog(200.f, .5f, 350.f, true);
+    TestEqual(TEXT("Exponential fog uses the extended end for the start scalar"), OutlandFog.Start, 175.f);
+    TestEqual(TEXT("Exponential fog extends to the far clip"), OutlandFog.End, 350.f);
+    TestTrue(TEXT("Exponential fog still derives its rate from the authored width"), FMath::IsNearlyEqual(OutlandFog.Rate, 10.f / 3.f, .0001f));
+    const auto ShortFog = AWowSkyManager::ResolveOutdoorFog(20.f, -.5f, 350.f, true);
+    TestTrue(TEXT("Short fog retains its end and clamps its start in shader mode"), ShortFog.End == 20.f && ShortFog.Start == 0.f && ShortFog.Rate == 1.f);
+    Sky->FreezeTime(0.);
+    Sky->Tick(.11f);
+    const float KalimdorEnd = Sky->BlendZoneFloat(AWowSkyManager::FP_FogDistance, FVector::ZeroVector);
+    const float KalimdorMultiplier = Sky->BlendZoneFloat(AWowSkyManager::FP_FogStartMultiplier, FVector::ZeroVector);
+    const float KalimdorStart = FMath::Max(0.f, FMath::Min(350.f, KalimdorEnd) * KalimdorMultiplier);
+    TestEqual(TEXT("Kalimdor applies the authored start to the running fog component"), Sky->HeightFog->StartDistance, KalimdorStart * FWowCoordinate::SCALE);
+
+    auto* Controller = World->SpawnActor<APlayerController>();
+    // This isolated world hasn't initialized actors for play. Make player zero
+    // available to the same lookup as the live sky and fog code.
+    if (World->GetFirstPlayerController() != Controller) World->AddController(Controller);
+    Controller->SetAsLocalPlayerController();
+    const FVector Bank = FWowCoordinate::WowToUE(506.25, 6643.75, 23.31);
+    auto* Observer = World->SpawnActor<ACharacter>(Bank, FRotator::ZeroRotator);
+    Controller->Possess(Observer);
+    TestTrue(TEXT("Fog samples player zero on the Serpent Lake bank"),
+        Observer && UGameplayStatics::GetPlayerPawn(World, 0) == Observer && Observer->GetActorLocation().Equals(Bank, 1.));
+    Sky->LoadLightZones(530);
+    // Stock LightIntBand 7766 stays RGB (35, 72, 133) across both time keys.
+    const FColor SerpentLakeFog(35, 72, 133);
+    for (const double Minutes : {554., 0.})
+    {
+        Sky->FreezeTime(Minutes);
+        Sky->Tick(.11f);
+        const FLinearColor Fog = Sky->HeightFog->FogInscatteringLuminance;
+        const FColor Actual = Fog.ToFColorSRGB();
+        TestTrue(FString::Printf(TEXT("Serpent Lake fog at minute %.0f, expected %s, got %s"), Minutes,
+            *SerpentLakeFog.ToString(), *Actual.ToString()), Actual == SerpentLakeFog);
+        FLinearColor Horizon;
+        TestTrue(FString::Printf(TEXT("Serpent Lake horizon matches the fog at minute %.0f"), Minutes),
+            Sky->SkydomeMaterial && Sky->SkydomeMaterial->GetVectorParameterValue(FMaterialParameterInfo(TEXT("SkyHorizonColor")), Horizon) &&
+            Horizon.Equals(Fog));
+    }
     World->DestroyWorld(false); GEngine->DestroyWorldContext(World);
     return true;
 }
@@ -185,6 +257,26 @@ bool FLightingSunCycle::RunTest(const FString&)
         TestTrue(TEXT("Noon uses the visible body's distinct path"), Sun->IsVisible() && !Moon->IsVisible() && Sun->GetComponentRotation().Equals(FRotator(85,-45,0),.01));
         Sky->FreezeTime(240); Sky->Tick(.1f);
         TestTrue(TEXT("Moonset precedes sunrise"),!Moon->IsVisible() && !Sun->IsVisible());
+        Sky->FreezeTime(210); Sky->Tick(.1f);
+        TestTrue(TEXT("Moon remains partially visible once its center is below the horizon"),
+            Moon->IsVisible() && Moon->GetComponentRotation().Pitch < 0.);
+        Sky->FreezeTime(350); Sky->Tick(.1f);
+        TestFalse(TEXT("Sun remains hidden while its upper limb is below the horizon"), Sun->IsVisible());
+        Sky->FreezeTime(367); Sky->Tick(.1f);
+        TestTrue(TEXT("Sunrise shows the upper limb before the center clears the horizon"),
+            Sun->IsVisible() && Sun->GetComponentRotation().Pitch < 0.);
+        const auto* Dome = FindObjectFast<UStaticMeshComponent>(Sky, TEXT("SkydomeComp"));
+        const auto* Cloud = FindObjectFast<UStaticMeshComponent>(Sky, TEXT("CloudComp"));
+        if (TestNotNull(TEXT("Sky background"), Dome) && TestNotNull(TEXT("Cloud shell"), Cloud))
+        {
+            Sky->SetActorLocation(FVector(50, 60, 200)); Sky->Tick(.1f);
+            TestTrue(TEXT("Sky background covers views below the horizon"), Dome->GetStaticMesh()->GetBoundingBox().Min.Z < -800000.);
+            TestTrue(TEXT("Clouds share the same origin and extend down to the horizon"),
+                Cloud->GetComponentLocation().Equals(Dome->GetComponentLocation()) &&
+                FMath::IsNearlyZero(Cloud->GetStaticMesh()->GetBoundingBox().Min.Z));
+            TestTrue(TEXT("The sun's azimuth and elevation remain fixed relative to the sky origin"),
+                (Sun->GetComponentLocation() - Dome->GetComponentLocation()).GetSafeNormal().Equals(Sun->GetForwardVector(), .0001));
+        }
         Sky->FreezeTime(0); Sky->Tick(.1f);
     }
     for (auto* Light:Lights) if (Light->GetName()==TEXT("SunLight")) TestFalse(TEXT("Sun does not illuminate the world at midnight"),Light->IsVisible());

@@ -1,0 +1,31 @@
+{
+  "description": "Use Dreamer's Rock group 004 in the Wailing Caverns. Check the original dry and wet cells, walk into the pool, then capture its underwater fog.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "networkTrace": true,
+  "qaPacketFrames": [
+    {"name":"cavernsSwimEnter","direction":"tx","opcode":"00CA","minBytes":32}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"lua","code":"SendChatMessage('.go xyz 143.75 231.25 -99.95 43 0','SAY')"},
+    {"op":"assert_position","position":[143.75,231.25,-100.4237],"tolerance":2,"timeout":95},
+    {"op":"wait_floor","timeout":40},
+    {"op":"assert_map","id":43},
+    {"op":"time","minutes":630},
+    {"op":"inspect_liquid","label":"cavernDryMask","type":0,"position":[143.75,231.25,-100.4237],"timeout":8},
+    {"op":"walk","position":[147.9167,231.25,-101.434],"range":0.55,"direct":true,"timeout":12},
+    {"op":"inspect_waterline","label":"cavernShore","swimming":false,"minFeetZ":-102.4,"maxFeetZ":-100.3,"surfaceZ":-101.4087,"timeout":8},
+    {"op":"walk","position":[160.4167,231.25,-103.2],"range":0.65,"direct":true,"timeout":22},
+    {"op":"inspect_waterline","label":"cavernDeepWater","swimming":true,"minFeetZ":-106,"maxFeetZ":-102.35,"surfaceZ":-101.4087,"timeout":10},
+    {"op":"liquid_camera","position":[160.4167,231.25,-99.7],"yaw":0,"pitch":-5},
+    {"op":"inspect_liquid","label":"cavernAboveSurface","type":13,"wmo":true,"surfaceZ":-101.4087,"cameraType":0,"timeout":8},
+    {"op":"capture","name":"01-cavern-water"},
+    {"op":"liquid_camera","position":[160.4167,231.25,-103.05],"yaw":0,"pitch":-5},
+    {"op":"inspect_liquid","label":"cavernBelowSurface","type":13,"wmo":true,"surfaceZ":-101.4087,"cameraType":13,"timeout":8},
+    {"op":"capture","name":"02-cavern-underwater"}
+  ]
+}
