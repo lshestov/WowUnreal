@@ -1,6 +1,7 @@
 #include "LuaApiRegistry.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
+#include "WowFrameManager.h"
 
 #if __has_include("lua.h")
 extern "C" {
@@ -19,7 +20,13 @@ FWowPacketHandler* CalendarPackets(lua_State* L)
 int RejectCalendarMutation(lua_State* L)
 {
     if (const auto* Context = WowLuaApi::GetContext(L); Context && Context->EventSystem)
-        Context->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {TEXT("Calendar changes are unavailable.")});
+    {
+        // The stock calendar handles this event with its dialog above the calendar window.
+        const auto* Frames = Context->FrameManager;
+        const bool bCalendarShown = Frames && Frames->IsFrameDrawn(Frames->FindFrame(TEXT("CalendarFrame")));
+        Context->EventSystem->FireEvent(bCalendarShown ? TEXT("CALENDAR_UPDATE_ERROR") : TEXT("UI_ERROR_MESSAGE"),
+            {TEXT("Calendar changes are unavailable.")});
+    }
     return 0;
 }
 
