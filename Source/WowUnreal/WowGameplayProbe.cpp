@@ -27,6 +27,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "EngineUtils.h"
 #include "Engine/SkeletalMesh.h"
 #include "Kismet/GameplayStatics.h"
@@ -2256,6 +2257,9 @@ struct FWowGameplayProbe
                 {
                     C.SetControlRotation(FRotator(Step->GetNumberField(TEXT("pitch")), -Step->GetNumberField(TEXT("yaw")), 0));
                     Pawn->CameraBoom->TargetArmLength = Scale * Step->GetNumberField(TEXT("arm"));
+                    double Fov = 0;
+                    if (Step->TryGetNumberField(TEXT("horizontalFov"), Fov) && Fov >= 5 && Fov <= 160)
+                        Pawn->FollowCamera->SetFieldOfView(Fov);
                 }
                 bInvoked = true;
             }
@@ -2894,7 +2898,7 @@ struct FWowGameplayProbe
                 Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
             }
         }
-        else if (Op == TEXT("inspect_liquid"))
+        else if (Op == TEXT("inspect_liquid") || Op == TEXT("inspect_fog"))
         {
             const auto* Pawn = Cast<ACharacter>(C.GetPawn());
             const auto* Manager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(&C, AWowWorldManager::StaticClass()));
@@ -2909,7 +2913,7 @@ struct FWowGameplayProbe
             const auto Liquid = Manager->FindLiquidSurface(At);
             const auto& Fog = Sky->GetFogState();
             const auto* Breath = Handler.GetMirrorTimer(1);
-            Done = (Liquid ? Liquid->Type : 0) == uint32(Step->GetIntegerField(TEXT("type")));
+            Done = Op == TEXT("inspect_fog") || (Liquid ? Liquid->Type : 0) == uint32(Step->GetIntegerField(TEXT("type")));
             bool bExpected = false;
             if (Step->TryGetBoolField(TEXT("wmo"), bExpected)) Done = Done && Liquid && Liquid->bWmo == bExpected;
             if (Step->TryGetBoolField(TEXT("breathDraining"), bExpected)) Done = Done && (Breath && Breath->Scale < 0) == bExpected;
@@ -2918,8 +2922,14 @@ struct FWowGameplayProbe
                 Done = Done && Liquid && FMath::Abs(Liquid->Z / FWowCoordinate::SCALE - Value) <= .04;
             if (Step->TryGetNumberField(TEXT("cameraType"), Value)) Done = Done && Fog.CameraLiquidType == uint32(Value);
             if (Step->TryGetNumberField(TEXT("maxFogEnd"), Value)) Done = Done && Fog.EndYards <= Value;
+            if (Step->TryGetNumberField(TEXT("fogStart"), Value)) Done = Done && FMath::Abs(Fog.StartYards - Value) <= .05;
+            if (Step->TryGetNumberField(TEXT("fogEnd"), Value)) Done = Done && FMath::Abs(Fog.EndYards - Value) <= .05;
+            if (Step->TryGetNumberField(TEXT("density"), Value)) Done = Done && FMath::Abs(Fog.Density - Value) <= .0001;
+            const float Fov = C.PlayerCameraManager ? C.PlayerCameraManager->GetFOVAngle() : 0.f;
+            if (Step->TryGetNumberField(TEXT("horizontalFov"), Value)) Done = Done && FMath::Abs(Fov - Value) <= .02;
 
             const auto Row = MakeShared<FJsonObject>();
+            Row->SetNumberField(TEXT("horizontalFov"), Fov);
             Row->SetStringField(TEXT("wowPosition"), FWowCoordinate::UEToWow(At).ToString());
             Row->SetBoolField(TEXT("wmo"), Liquid && Liquid->bWmo);
             Row->SetNumberField(TEXT("type"), Liquid ? Liquid->Type : 0);
