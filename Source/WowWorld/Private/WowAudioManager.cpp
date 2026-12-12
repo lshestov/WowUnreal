@@ -19,6 +19,15 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowAudio, Log, All);
 
+namespace
+{
+FString SoundEntryFilePath(const FSoundEntriesDbcEntry& Entry, const FString& FileName)
+{
+    const TCHAR* Directory = Entry.DirectoryBase.IsEmpty() ? TEXT("Sound") : *Entry.DirectoryBase;
+    return FString::Printf(TEXT("%s\\%s"), Directory, *FileName);
+}
+}
+
 AWowAudioManager::AWowAudioManager()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -169,20 +178,46 @@ void AWowAudioManager::UpdateMusic()
     uint32 SoundId = bIsDaytime ? ZoneMusic->SoundDayID : ZoneMusic->SoundNightID;
     if (SoundId == 0) SoundId = ZoneMusic->SoundDayID; // Fallback to day
 
-    FString FilePath = GetSoundFilePath(SoundId);
-    if (FilePath.IsEmpty())
+    const auto* Entry = FDbcStore::Get().SoundEntries().GetById(SoundId);
+    TArray<FString, TInlineAllocator<10>> Available;
+    int32 Declared = 0;
+    if (Entry)
     {
-        UE_LOG(LogWowAudio, Warning, TEXT("No music file for ZoneMusic %d (SoundEntry %d)"),
+        for (const FString& FileName : Entry->FileDataID)
+        {
+            if (FileName.IsEmpty()) continue;
+            ++Declared;
+            FString Path = SoundEntryFilePath(*Entry, FileName);
+            if (Mpq->FileExists(Path)) Available.Add(MoveTemp(Path));
+        }
+    }
+    if (Available.Num() < Declared)
+    {
+        UE_LOG(LogWowAudio, Display, TEXT("ZoneMusic %u (SoundEntry %u): %d of %d files unavailable in MPQs"),
+            PendingZoneMusicId, SoundId, Declared - Available.Num(), Declared);
+    }
+    if (Available.IsEmpty())
+    {
+        UE_LOG(LogWowAudio, Warning, TEXT("No available music file for ZoneMusic %u (SoundEntry %u)"),
             PendingZoneMusicId, SoundId);
         return;
     }
 
-    USoundWave* Sound = LoadSoundFromMpq(FilePath,true);
-    if (!Sound)
+    FString FilePath;
+    USoundWave* Sound = nullptr;
+    while (!Available.IsEmpty() && !Sound)
     {
-        UE_LOG(LogWowAudio, Warning, TEXT("Failed to load music: %s"), *FilePath);
-        return;
+        const int32 Index = FMath::RandRange(0, Available.Num() - 1);
+        FilePath = MoveTemp(Available[Index]);
+        Available.RemoveAtSwap(Index);
+        Sound = LoadSoundFromMpq(FilePath, true);
+        if (!Sound)
+        {
+            UE_LOG(LogWowAudio, Warning, TEXT("Failed to load music: %s (ZoneMusic %u, SoundEntry %u)"),
+                *FilePath, PendingZoneMusicId, SoundId);
+        }
     }
+    if (!Sound) return;
 
     // Start crossfade — switch active component
     bMusicAActive = !bMusicAActive;
@@ -242,15 +277,7 @@ FString AWowAudioManager::GetSoundFilePath(uint32 SoundEntryId)
 
     if (ValidFiles.Num() == 0) return FString();
 
-    FString FileName = ValidFiles[FMath::RandRange(0, ValidFiles.Num() - 1)];
-    FString DirBase = SoundEntry->DirectoryBase;
-
-    // Build full path
-    if (DirBase.IsEmpty())
-    {
-        return FString::Printf(TEXT("Sound\\%s"), *FileName);
-    }
-    return FString::Printf(TEXT("%s\\%s"), *DirBase, *FileName);
+    return SoundEntryFilePath(*SoundEntry, ValidFiles[FMath::RandRange(0, ValidFiles.Num() - 1)]);
 }
 
 void AWowAudioManager::PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location, uint64 ReactionSource, bool bFromPacket)
