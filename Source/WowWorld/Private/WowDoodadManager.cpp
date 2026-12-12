@@ -1,4 +1,5 @@
 #include "WowDoodadManager.h"
+#include "WowDoodadMaterials.h"
 #include "WowRuntimeStaticMesh.h"
 #include "StaticMeshResources.h"
 #include "WowStreamingProfile.h"
@@ -29,6 +30,7 @@
 #include "Animation/Skeleton.h"
 #include "MeshDescription.h"
 #include "StaticMeshAttributes.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "WowM2ParticleComponent.h"
 
@@ -308,6 +310,70 @@ UTexture2D* FWowDoodadManager::LoadBlpTexture(const FString& Path, FMpqManager* 
     return Tex;
 }
 
+namespace
+{
+struct FMaterialBatch
+{
+    int32 StartIndex;
+    int32 NumIndices;
+    int32 TextureIndex;
+    uint16 BlendMode;
+};
+
+TArray<FMaterialBatch> GetMaterialBatches(const FM2Data& Data)
+{
+    TArray<FMaterialBatch> Batches;
+    for (const FM2RenderPass& Pass : Data.RenderPasses)
+    {
+        if (!Data.Submeshes.IsValidIndex(Pass.SubmeshIndex)) continue;
+
+        const FM2Submesh& Sub = Data.Submeshes[Pass.SubmeshIndex];
+        // The skin's triangle range is measured in indices.
+        const int32 Start = Sub.StartTriangle;
+        const int32 Count = Sub.NumTriangles;
+        if (Count < 3 || Start + Count > Data.Indices.Num()) continue;
+
+        Batches.Add({Start, Count, Pass.TextureIndex, Pass.BlendMode});
+    }
+
+    if (Batches.IsEmpty()) Batches.Add({0, Data.Indices.Num(), 0, 0});
+    return Batches;
+}
+}
+
+void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, const FM2Data& Model)
+{
+    UMaterial* Masked = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowWmoProp.M_WowWmoProp"));
+    if (!Masked) return;
+
+    const TArray<FMaterialBatch> Batches = GetMaterialBatches(Model);
+    const FMaterialParameterInfo TextureParameter(TEXT("Layer0Texture"));
+    constexpr uint16 M2BlendAdd = 4; // Source-alpha additive.
+    UMaterial* Additive = nullptr;
+    for (int32 Slot = 0; Slot < FMath::Min(Component.GetNumMaterials(), Batches.Num()); ++Slot)
+    {
+        UTexture* Texture = nullptr;
+        const UMaterialInterface* Existing = Component.GetMaterial(Slot);
+        if (!Existing || !Existing->GetTextureParameterValue(TextureParameter, Texture) || !Texture) continue;
+
+        UMaterial* Parent = Masked;
+        if (Batches[Slot].BlendMode == M2BlendAdd)
+        {
+            if (!Additive)
+            {
+                Additive = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowWmoPropAdd.M_WowWmoPropAdd"));
+            }
+            if (ensureMsgf(Additive, TEXT("Generate and cook M_WowWmoPropAdd with CreateWmoPropMaterial.py")))
+            {
+                Parent = Additive;
+            }
+        }
+        auto* Material = UMaterialInstanceDynamic::Create(Parent, &Component);
+        Material->SetTextureParameterValue(TextureParameter.Name, Texture);
+        Component.SetMaterial(Slot, Material);
+    }
+}
+
 UStaticMesh* FWowDoodadManager::CreateStaticMeshFromM2(const FM2Data& Data, const FString& M2Path,
                                                          FMpqManager* Mpq, FWowAssetCache* Cache)
 {
@@ -326,51 +392,7 @@ UStaticMesh* FWowDoodadManager::CreateStaticMeshFromM2(const FM2Data& Data, cons
     Attributes.Register();
 
     const int32 NumVerts = Data.Vertices.Num();
-
-    // Determine polygon groups from render passes + submeshes
-    // Each render pass maps to a submesh (triangle range) and a texture
-    // Group by unique (submesh, texture) pairs to create material slots
-    struct FMaterialBatch
-    {
-        int32 StartIndex;   // Index into Data.Indices
-        int32 NumIndices;   // Number of indices (NumTriangles * 3... well, nTriangles from skin is actually index count)
-        int32 TextureIndex; // Index into Data.TexturePaths
-    };
-
-    TArray<FMaterialBatch> Batches;
-    bool bHasValidBatches = Data.RenderPasses.Num() > 0 && Data.Submeshes.Num() > 0;
-
-    if (bHasValidBatches)
-    {
-        for (const FM2RenderPass& Pass : Data.RenderPasses)
-        {
-            if (Pass.SubmeshIndex >= Data.Submeshes.Num()) continue;
-
-            const FM2Submesh& Sub = Data.Submeshes[Pass.SubmeshIndex];
-            // StartTriangle and NumTriangles in M2 skin format are index counts, not triangle counts
-            int32 Start = static_cast<int32>(Sub.StartTriangle);
-            int32 Count = static_cast<int32>(Sub.NumTriangles);
-
-            if (Start + Count > Data.Indices.Num()) continue;
-            if (Count < 3) continue;
-
-            FMaterialBatch Batch;
-            Batch.StartIndex = Start;
-            Batch.NumIndices = Count;
-            Batch.TextureIndex = Pass.TextureIndex;
-            Batches.Add(Batch);
-        }
-    }
-
-    // Fallback: single batch with all triangles if no valid render passes
-    if (Batches.Num() == 0)
-    {
-        FMaterialBatch Batch;
-        Batch.StartIndex = 0;
-        Batch.NumIndices = Data.Indices.Num();
-        Batch.TextureIndex = 0;
-        Batches.Add(Batch);
-    }
+    const TArray<FMaterialBatch> Batches = GetMaterialBatches(Data);
 
     // Create polygon groups (one per batch)
     TArray<FPolygonGroupID> PolyGroups;

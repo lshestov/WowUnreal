@@ -1,85 +1,93 @@
-"""Build the material for the WMO's authored per-placement M2 lighting."""
+"""Build the WMO M2 prop materials with authored per-placement lighting."""
 import unreal
 
 
 edit = unreal.MaterialEditingLibrary
-name = "M_WowWmoProp"
-asset = unreal.load_asset("/Game/Materials/" + name)
-if asset is None:
-    asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
-        name, "/Game/Materials", unreal.Material, unreal.MaterialFactoryNew())
-edit.delete_all_material_expressions(asset)
-asset.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
-asset.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
-asset.set_editor_property("two_sided", True)
-asset.set_editor_property("used_with_instanced_static_meshes", True)
 
 
-def node(kind):
-    return edit.create_material_expression(asset, kind)
+def build(name, additive=False):
+    path = "/Game/Materials/" + name
+    asset = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None
+    if asset is None:
+        asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            name, "/Game/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    edit.delete_all_material_expressions(asset)
+    asset.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    blend = unreal.BlendMode.BLEND_ADDITIVE if additive else unreal.BlendMode.BLEND_MASKED
+    asset.set_editor_property("blend_mode", blend)
+    asset.set_editor_property("two_sided", True)
+    asset.set_editor_property("used_with_instanced_static_meshes", True)
+    if additive:
+        asset.set_editor_property(
+            "translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+
+    def node(kind):
+        return edit.create_material_expression(asset, kind)
 
 
-def connect(source, pin, target, target_pin):
-    if not edit.connect_material_expressions(source, pin, target, target_pin):
-        raise RuntimeError("Could not connect " + target.get_class().get_name() + "." + target_pin)
+    def connect(source, pin, target, target_pin):
+        if not edit.connect_material_expressions(source, pin, target, target_pin):
+            raise RuntimeError("Could not connect " + target.get_class().get_name() + "." + target_pin)
 
 
-def output(source, pin, prop):
-    if not edit.connect_material_property(source, pin, prop):
-        raise RuntimeError("Could not connect material output " + str(prop))
+    def output(source, pin, prop):
+        if not edit.connect_material_property(source, pin, prop):
+            raise RuntimeError("Could not connect material output " + str(prop))
 
 
-texture = node(unreal.MaterialExpressionTextureSampleParameter2D)
-texture.set_editor_property("parameter_name", "Layer0Texture")
-texture.set_editor_property("texture", unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"))
-primitive = node(unreal.MaterialExpressionVectorParameter)
-primitive.set_editor_property("parameter_name", "WmoPlacementLight")
-primitive.set_editor_property("default_value", unreal.LinearColor(0, 0, 0, 0))
-primitive.set_editor_property("use_custom_primitive_data", True)
-primitive.set_editor_property("primitive_data_index", 0)
+    texture = node(unreal.MaterialExpressionTextureSampleParameter2D)
+    texture.set_editor_property("parameter_name", "Layer0Texture")
+    texture.set_editor_property("texture", unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"))
+    primitive = node(unreal.MaterialExpressionVectorParameter)
+    primitive.set_editor_property("parameter_name", "WmoPlacementLight")
+    primitive.set_editor_property("default_value", unreal.LinearColor(0, 0, 0, 0))
+    primitive.set_editor_property("use_custom_primitive_data", True)
+    primitive.set_editor_property("primitive_data_index", 0)
 
-# Per-instance data feeds ISM props. Individual meshes use the same four floats
-# from the primitive. Interpolation keeps the instance lookup at vertex rate.
-tint = node(unreal.MaterialExpressionPerInstanceCustomData3Vector)
-connect(primitive, "RGB", tint, "DefaultValue")
-inside = node(unreal.MaterialExpressionPerInstanceCustomData)
-inside.set_editor_property("data_index", 3)
-connect(primitive, "A", inside, "DefaultValue")
-packed = node(unreal.MaterialExpressionAppendVector)
-connect(tint, "", packed, "A")
-connect(inside, "", packed, "B")
-light = node(unreal.MaterialExpressionVertexInterpolator)
-connect(packed, "", light, "")
-interior = node(unreal.MaterialExpressionComponentMask)
-interior.set_editor_property("r", False)
-interior.set_editor_property("g", False)
-interior.set_editor_property("b", False)
-interior.set_editor_property("a", True)
-connect(light, "", interior, "")
-exterior = node(unreal.MaterialExpressionOneMinus)
-connect(interior, "", exterior, "")
-base = node(unreal.MaterialExpressionMultiply)
-connect(texture, "RGB", base, "A")
-connect(exterior, "", base, "B")
-output(base, "", unreal.MaterialProperty.MP_BASE_COLOR)
-output(texture, "A", unreal.MaterialProperty.MP_OPACITY_MASK)
-specular = node(unreal.MaterialExpressionMultiply)
-specular.set_editor_property("const_b", 0.5)
-connect(exterior, "", specular, "A")
-output(specular, "", unreal.MaterialProperty.MP_SPECULAR)
+    # Per-instance data feeds ISM props. Individual meshes use the same four floats
+    # from the primitive. Interpolation keeps the instance lookup at vertex rate.
+    tint = node(unreal.MaterialExpressionPerInstanceCustomData3Vector)
+    connect(primitive, "RGB", tint, "DefaultValue")
+    inside = node(unreal.MaterialExpressionPerInstanceCustomData)
+    inside.set_editor_property("data_index", 3)
+    connect(primitive, "A", inside, "DefaultValue")
+    packed = node(unreal.MaterialExpressionAppendVector)
+    connect(tint, "", packed, "A")
+    connect(inside, "", packed, "B")
+    light = node(unreal.MaterialExpressionVertexInterpolator)
+    connect(packed, "", light, "")
+    interior = node(unreal.MaterialExpressionComponentMask)
+    interior.set_editor_property("r", False)
+    interior.set_editor_property("g", False)
+    interior.set_editor_property("b", False)
+    interior.set_editor_property("a", True)
+    connect(light, "", interior, "")
+    exterior = node(unreal.MaterialExpressionOneMinus)
+    connect(interior, "", exterior, "")
+    base = node(unreal.MaterialExpressionMultiply)
+    connect(texture, "RGB", base, "A")
+    connect(exterior, "", base, "B")
+    output(base, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    # UE multiplies additive source RGB by Opacity before adding it to the scene.
+    alpha_output = unreal.MaterialProperty.MP_OPACITY if additive else unreal.MaterialProperty.MP_OPACITY_MASK
+    output(texture, "A", alpha_output)
+    specular = node(unreal.MaterialExpressionMultiply)
+    specular.set_editor_property("const_b", 0.5)
+    connect(exterior, "", specular, "A")
+    output(specular, "", unreal.MaterialProperty.MP_SPECULAR)
 
-# CMapStaticEntity::AdjustLightmap limits directional and ambient brightness
-# while preserving hue. CMapDoodadDef::SelectLights uses a fixed room direction.
-room = node(unreal.MaterialExpressionCustom)
-room.set_editor_property("description", "WMO interior prop light")
-room.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-inputs = []
-for key in ("Placement", "NormalWS", "Albedo"):
-    input_pin = unreal.CustomInput()
-    input_pin.set_editor_property("input_name", key)
-    inputs.append(input_pin)
-room.set_editor_property("inputs", inputs)
-room.set_editor_property("code", """
+    # CMapStaticEntity::AdjustLightmap limits directional and ambient brightness
+    # while preserving hue. CMapDoodadDef::SelectLights uses a fixed room direction.
+    room = node(unreal.MaterialExpressionCustom)
+    room.set_editor_property("description", "WMO interior prop light")
+    room.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    inputs = []
+    for key in ("Placement", "NormalWS", "Albedo"):
+        input_pin = unreal.CustomInput()
+        input_pin.set_editor_property("input_name", key)
+        inputs.append(input_pin)
+    room.set_editor_property("inputs", inputs)
+    room.set_editor_property("code", """
 float3 tint = Placement.rgb;
 float brightest = max(1.0/255.0, max(tint.r, max(tint.g, tint.b)));
 float3 ambient = tint * min(1.0, (96.0/255.0)/brightest);
@@ -92,15 +100,20 @@ float3 displayColor = lerp(linearColor * 12.92, 1.055 * pow(linearColor, 1.0/2.4
                            step(0.0031308, linearColor));
 float3 lit = saturate(displayColor * saturate(ambient + diffuse * cosine));
 return lerp(lit / 12.92, pow((lit + 0.055) / 1.055, 2.4), step(0.04045, lit)) * Placement.a;
-""")
-connect(light, "", room, "Placement")
-connect(node(unreal.MaterialExpressionPixelNormalWS), "", room, "NormalWS")
-connect(texture, "RGB", room, "Albedo")
-output(room, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-roughness = node(unreal.MaterialExpressionConstant)
-roughness.set_editor_property("r", 0.85)
-output(roughness, "", unreal.MaterialProperty.MP_ROUGHNESS)
-edit.layout_material_expressions(asset)
-edit.recompile_material(asset)
-if not unreal.EditorAssetLibrary.save_loaded_asset(asset):
-    raise RuntimeError("Could not save " + name)
+    """)
+    connect(light, "", room, "Placement")
+    connect(node(unreal.MaterialExpressionPixelNormalWS), "", room, "NormalWS")
+    connect(texture, "RGB", room, "Albedo")
+    output(room, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    roughness = node(unreal.MaterialExpressionConstant)
+    roughness.set_editor_property("r", 0.85)
+    output(roughness, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    edit.layout_material_expressions(asset)
+    edit.recompile_material(asset)
+    if not unreal.EditorAssetLibrary.save_loaded_asset(asset):
+        raise RuntimeError("Could not save " + name)
+
+
+if '-WowWmoPropAddOnly' not in unreal.SystemLibrary.get_command_line().split():
+    build("M_WowWmoProp")
+build("M_WowWmoPropAdd", additive=True)

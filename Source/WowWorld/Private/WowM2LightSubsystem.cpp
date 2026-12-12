@@ -2,6 +2,7 @@
 #include "WowM2Lighting.h"
 #include "WowWmoLighting.h"
 #include "WowDoodadManager.h"
+#include "WowDoodadMaterials.h"
 #include "WowM2EmitterComponent.h"
 #include "Coord/WowCoordinate.h"
 #include "WowWorldCollision.h"
@@ -15,9 +16,10 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
-#include "Engine/Texture.h"
 #include "Mpq/MpqManager.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogM2Lights,Log,All);
 namespace
@@ -60,20 +62,10 @@ void UWowM2LightSubsystem::RemoveModel(uint32 Id)
         {if(It.Value().Light.IsValid()) It.Value().Light->DestroyComponent(); It.RemoveCurrent();}
 }
 
-static void ApplyWmoPropMaterial(UStaticMeshComponent& Component)
+static void TagWmoPropForTramProbe(UStaticMeshComponent& Component, const FString& ModelPath)
 {
-    auto* Base = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowWmoProp.M_WowWmoProp"));
-    if (!Base) return;
-    const FMaterialParameterInfo TextureParameter(TEXT("Layer0Texture"));
-    for (int32 Slot = 0; Slot < Component.GetNumMaterials(); ++Slot)
-    {
-        UTexture* Texture = nullptr;
-        const auto* Existing = Component.GetMaterial(Slot);
-        if (!Existing || !Existing->GetTextureParameterValue(TextureParameter, Texture) || !Texture) continue;
-        auto* Material = UMaterialInstanceDynamic::Create(Base, &Component);
-        Material->SetTextureParameterValue(TextureParameter.Name, Texture);
-        Component.SetMaterial(Slot, Material);
-    }
+    static const bool bCaptureSource = FParse::Param(FCommandLine::Get(), TEXT("wowtramminimapprobe"));
+    if (bCaptureSource) Component.ComponentTags.Add(FName(*FString::Printf(TEXT("WowM2Source:%s"), *ModelPath)));
 }
 
 void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
@@ -112,7 +104,8 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
         {
             auto* Visual=NewObject<UStaticMeshComponent>(Owner); Owner->AddInstanceComponent(Visual); Visual->SetupAttachment(Anchor); Visual->SetRelativeTransform(Local);
             Visual->SetMobility(EComponentMobility::Movable); Visual->SetStaticMesh(Mesh); Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-            ApplyWmoPropMaterial(*Visual);
+            WowDoodadMaterials::ApplyWmoPropMaterial(*Visual, *Model);
+            TagWmoPropForTramProbe(*Visual, P.Path);
             P.PropLight->Bind(Visual);
             Visual->SetCastShadow(true); Visual->RegisterComponent(); Anchor=Visual; Local=FTransform::Identity;
             TArray<FVector> Vertices; TArray<int32> Indices;
@@ -134,7 +127,8 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
                 Instanced->SetMobility(Anchor->Mobility);
                 Instanced->SetStaticMesh(Mesh);
                 Instanced->SetNumCustomDataFloats(4);
-                ApplyWmoPropMaterial(*Instanced);
+                WowDoodadMaterials::ApplyWmoPropMaterial(*Instanced, *Model);
+                TagWmoPropForTramProbe(*Instanced, P.Path);
                 Instanced->SetCollisionEnabled(ECollisionEnabled::NoCollision);
                 Instanced->SetCullDistances(0,DrawDistance);
                 Instanced->SetCastShadow(true);
