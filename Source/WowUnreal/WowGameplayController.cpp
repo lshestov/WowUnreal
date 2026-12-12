@@ -37,6 +37,7 @@
 #include "WowDeathManager.h"
 #include "WowSpellMissile.h"
 #include "WowM2EmitterComponent.h"
+#include "WowItemMotionTrailComponent.h"
 #include "WowDoodadManager.h"
 #include "WowEquipmentManager.h"
 #include "Formats/M2Types.h"
@@ -2694,6 +2695,7 @@ void AWowGameplayController::ClearWorldHandEquipment(uint64 Guid)
     FWorldHandEquipment Equipment;
     if (!WorldHandEquipment.RemoveAndCopyValue(Guid, Equipment)) return;
     for (auto& Visual : Equipment.Visuals) Visual.Reset();
+    for (auto& Trail : Equipment.Trails) if (auto* Component = Trail.Get()) Component->DestroyComponent();
     for (const auto& Slot : Equipment.Slots)
         if (USceneComponent* Component = Slot.Component.Get()) Component->DestroyComponent();
 }

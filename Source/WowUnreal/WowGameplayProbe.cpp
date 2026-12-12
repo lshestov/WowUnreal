@@ -18,6 +18,7 @@
 #include "WowCharacterBuilder.h"
 #include "WowM2AnimInstance.h"
 #include "WowM2EmitterComponent.h"
+#include "WowItemMotionTrailComponent.h"
 #include "WowGraphicsSnapshot.h"
 #include "WowLoginScene.h"
 #include "WowCharacterPreview.h"
@@ -1347,6 +1348,56 @@ struct FWowGameplayProbe
                 const auto Row=MakeShared<FJsonObject>();
                 Row->SetNumberField(TEXT("distanceBefore"),BeforeWheelDistance); Row->SetNumberField(TEXT("distanceAfter"),After);
                 Inspections->SetObjectField(FString::Printf(TEXT("mouseWheel:%d"),Index),Row); Done=true;
+            }
+        }
+        else if (Op == TEXT("offline_item_trail_equipment"))
+        {
+            auto* Player = Handler.EntityManager.GetLocalPlayer();
+            if (!Player) return;
+            const uint32 Main = Step->GetIntegerField(TEXT("main"));
+            const uint32 Off = Step->GetIntegerField(TEXT("off"));
+            const auto& Items = FDbcStore::Get().ItemUi();
+            if (!Items.ItemModel(Main) || !Items.ItemModel(Off))
+            { Failure = TEXT("Item trail fixture requires two entries from Item.dbc"); Finish(C, false); return; }
+            const bool Drawn = Step->GetBoolField(TEXT("drawn"));
+            Player->SetField(PlayerField::VISIBLE_ITEM_BASE + 2 * PlayerField::EQUIPMENT_SLOT_MAINHAND, Main);
+            Player->SetField(PlayerField::VISIBLE_ITEM_BASE + 2 * PlayerField::EQUIPMENT_SLOT_OFFHAND, Off);
+            Player->SetField(UnitField::BYTES_2, (Player->GetField(UnitField::BYTES_2) & ~0xffu) | uint32(Drawn));
+            C.UpdateWorldHandEquipment(*Player, C.GetPawn(), true);
+            const auto* Equipment = C.WorldHandEquipment.Find(Player->Guid);
+            if (!Equipment || !Equipment->Slots[0].Component.IsValid() || !Equipment->Slots[1].Component.IsValid()) return;
+            using Attachment = FWowEquipmentManager::EAttachmentPoint;
+            const bool BothDrawn = Equipment->Slots[0].Attachment == Attachment::RightHand &&
+                Equipment->Slots[1].Attachment == Attachment::LeftHand;
+            Done = BothDrawn == Drawn;
+        }
+        else if (Op == TEXT("offline_observe_item_trails"))
+        {
+            const auto* Equipment = C.WorldHandEquipment.Find(Handler.EntityManager.LocalPlayerGuid);
+            if (!Equipment) return;
+            int32 Active = 0, Visible = 0;
+            for (const auto& Ref : Equipment->Trails)
+            {
+                auto* Trail = Ref.Get();
+                if (!Trail) continue;
+                ++Active;
+                const auto* Section = Trail->GetProcMeshSection(0);
+                if (Section && Section->bSectionVisible && Section->ProcVertexBuffer.ContainsByPredicate(
+                    [](const FProcMeshVertex& Vertex) { return Vertex.Color.A > 0; })) ++Visible;
+            }
+            const int32 Expected = Step->GetIntegerField(TEXT("hands"));
+            Done = Expected == 0 ? Active == 0 : Visible == Expected;
+            if (Done && Expected > 0)
+            {
+                const FString Path = Output / (Step->GetStringField(TEXT("capture")) + TEXT(".png"));
+                FScreenshotRequest::RequestScreenshot(Path, true, false);
+            }
+            if (Done)
+            {
+                const auto Row = MakeShared<FJsonObject>();
+                Row->SetNumberField(TEXT("active"), Active);
+                Row->SetNumberField(TEXT("visible"), Visible);
+                Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
             }
         }
         else if(Op==TEXT("offline_heroic_packet"))

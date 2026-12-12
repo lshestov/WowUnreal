@@ -1,0 +1,24 @@
+{
+  "description": "Replay an original Heroic Strike visual with drawn and stowed equipment and inspect the two drawn trails and their cleanup in the offline HUD.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and IsSpellKnown(78)","timeout":30},
+    {"op":"wait_floor","timeout":8},
+    {"op":"select_entry","entry":69,"timeout":5},
+    {"op":"frame_camera_target","distance":385,"sideView":true},
+    {"op":"offline_item_trail_equipment","main":25,"off":2092,"drawn":false,"timeout":5},
+    {"op":"offline_heroic_packet","phase":"start","counter":31},
+    {"op":"offline_heroic_packet","phase":"go","counter":31},
+    {"op":"wait","seconds":0.25},
+    {"op":"offline_observe_item_trails","hands":0,"label":"stowed","timeout":2},
+    {"op":"wait","seconds":0.7},
+    {"op":"offline_item_trail_equipment","main":25,"off":2092,"drawn":true,"timeout":5},
+    {"op":"capture","name":"01-drawn-equipment-before-cast"},
+    {"op":"offline_heroic_packet","phase":"start","counter":32},
+    {"op":"offline_heroic_packet","phase":"go","counter":32},
+    {"op":"offline_observe_item_trails","hands":2,"label":"active","capture":"02-heroic-strike-both-item-trails","timeout":2},
+    {"op":"offline_observe_item_trails","hands":0,"label":"drained","timeout":3},
+    {"op":"capture","name":"03-item-trails-drained"}
+  ]
+}

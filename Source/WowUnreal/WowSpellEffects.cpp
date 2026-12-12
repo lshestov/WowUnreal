@@ -119,6 +119,7 @@ TArray<TWeakObjectPtr<UWowM2EmitterComponent>> AWowGameplayController::SpawnSpel
 {
     TArray<TWeakObjectPtr<UWowM2EmitterComponent>> Result;
     const auto* Kit=FDbcStore::Get().SpellVisualKits().GetById(KitId); if(!Kit || !IsValid(Actor)) return Result;
+    if (!WorldSpace) StartHandItemTrails(*Actor, Caster, *Kit);
     struct FSlot {uint32 Attachment,Effect;};
     const FSlot Slots[]={{20,Kit->HeadEffectID},{34,Kit->ChestEffectID},{19,Kit->BaseEffectID},{21,Kit->LeftHandEffectID},{22,Kit->RightHandEffectID},{17,Kit->BreathEffectID},{15,Kit->LeftWeaponEffectID},{16,Kit->RightWeaponEffectID},{23,Kit->SpecialEffectIDs[0]},{24,Kit->SpecialEffectIDs[1]},{25,Kit->SpecialEffectIDs[2]}};
     for(const auto& Slot:Slots) if(auto* Effect=SpawnSpellModel(Actor,Slot.Effect,Slot.Attachment,Duration,WorldSpace,Position,FString(),bPreserveImpact)) Result.Add(Effect);

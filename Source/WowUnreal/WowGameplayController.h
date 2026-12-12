@@ -441,11 +441,13 @@ private:
         void Reset();
     };
     void UpdateHandItemVisual(FHandItemVisual& Visual, const FWowEquipmentManager::FWorldHandSlot& Slot, uint32 Enchantments);
+    void StartHandItemTrails(AActor& Actor, uint64 CasterGuid, const struct FSpellVisualKitDbcEntry& Kit);
     struct FWorldHandEquipment
     {
         TWeakObjectPtr<USkeletalMeshComponent> Mesh;
         FWowEquipmentManager::FWorldHandSlot Slots[3];
         FHandItemVisual Visuals[3];
+        TWeakObjectPtr<class UWowItemMotionTrailComponent> Trails[2];
     };
     TMap<uint64, FWorldHandEquipment> WorldHandEquipment;
     FTimerHandle LocalPlayerModelRetry;
