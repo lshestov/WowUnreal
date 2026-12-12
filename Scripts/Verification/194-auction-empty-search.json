@@ -1,0 +1,30 @@
+{
+  "description": "Open Jaxon's stock auction window with an ordinary interaction and search for an item that has no auction listings.",
+  "qaClass": 1,
+  "qaLevel": 12,
+  "qaGm": false,
+  "qaSpawnEntry": 15659,
+  "qaSpawnOffset": 1.5,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"auctioneerInteraction","direction":"tx","opcode":"0255","minBytes":8,"maxBytes":8},
+    {"name":"auctionHouseEnabled","direction":"rx","opcode":"0255","minBytes":13,"maxBytes":13},
+    {"name":"queryFromStockSearchButton","direction":"tx","opcode":"0258","minBytes":40},
+    {"name":"zeroMatchesWithTrailer","direction":"rx","opcode":"025C","minBytes":12,"maxBytes":12}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"select_entry","entry":15659,"timeout":15},
+    {"op":"approach","range":3,"timeout":18},
+    {"op":"interact"},
+    {"op":"lua_wait","condition":"AuctionFrame and AuctionFrame:IsVisible() and AuctionFrameBrowse:IsVisible() and GetAuctionHouseDepositRate()==5","timeout":16},
+    {"op":"lua","code":"assert(select('#',GetAuctionItemClasses())==12 and select('#',GetAuctionItemSubClasses(2))>0); QAAuctionUpdates=0; local f=CreateFrame('Frame'); f:RegisterEvent('AUCTION_ITEM_LIST_UPDATE'); f:SetScript('OnEvent',function() QAAuctionUpdates=QAAuctionUpdates+1 end); BrowseName:SetText('qaemptyjwg')"},
+    {"op":"click_frame","name":"BrowseSearchButton","timeout":10},
+    {"op":"lua_wait","condition":"QAAuctionUpdates==1 and select(2,GetNumAuctionItems('list'))==0 and not AuctionFrameBrowse.isSearching and BrowseNoResultsText:IsVisible() and BrowseNoResultsText:GetText()==BROWSE_NO_RESULTS and BrowseNextPageButton:IsEnabled()~=1 and BrowsePrevPageButton:IsEnabled()~=1","timeout":15},
+    {"op":"capture","name":"01-open-stock-auction-no-results"},
+    {"op":"click_frame","name":"BrowseCloseButton","timeout":10},
+    {"op":"lua_wait","condition":"not AuctionFrame:IsVisible() and not CanSendAuctionQuery('list')","timeout":8}
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "description": "Craft one bandage and then the available batch with the profession window. Each cast must produce one server-confirmed bandage and consume exactly one cloth.",
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"openingIsLocal","phase":"profession-book","direction":"tx","opcode":"012E","minCount":0,"maxCount":0},
+    {"name":"oneSingleCast","phase":"profession-one","direction":"tx","opcode":"012E","minCount":1,"maxCount":1,"minBytes":10},
+    {"name":"oneSingleProduct","phase":"profession-one","direction":"rx","opcode":"0166","minCount":1,"maxCount":1,"minBytes":45},
+    {"name":"oneRequestPerBatchProduct","phase":"profession-batch","direction":"tx","opcode":"012E","minCount":3,"maxCount":3,"minBytes":10},
+    {"name":"eachBatchProductConfirmed","phase":"profession-batch","direction":"rx","opcode":"0166","minCount":3,"maxCount":3,"minBytes":45}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); function QAFirstAidRank() for i=1,GetNumSkillLines() do local name,_,_,rank,_,_,maximum=GetSkillLineInfo(i); if name==GetSpellInfo(3273) then return rank,maximum end end end; function QARecipe(id) local expected=GetSpellInfo(id); for i=1,GetNumTradeSkills() do if GetTradeSkillInfo(i)==expected then return i end end end; SendChatMessage('.learn 3273','SAY'); SendChatMessage('.additem 2589 4','SAY')"},
+    {"op":"lua_wait","condition":"IsSpellKnown(3273) and IsSpellKnown(3275) and QAFirstAidRank()==1 and GetItemCount(2589)==4 and GetItemCount(1251)==0","timeout":12},
+    {"op":"lua","code":"print('QA_MOVE profession-book'); CastSpell(assert(FindSpellBookSlotByID(3273)),'spell')"},
+    {"op":"lua_wait","condition":"TradeSkillFrame and TradeSkillFrame:IsVisible() and QARecipe(3275) and select(3,GetTradeSkillInfo(QARecipe(3275)))==4 and (TradeSkillCreateButton:IsEnabled()==1 or TradeSkillCreateButton:IsEnabled()==true)","timeout":12},
+    {"op":"lua_wait","condition":"GetTradeSkillIcon(QARecipe(3275)):lower():find('inv_misc_bandage_15',1,true) and GetTradeSkillItemLink(QARecipe(3275))","timeout":8},
+    {"op":"capture","name":"01-cloth-for-four-bandages"},
+    {"op":"lua","code":"print('QA_MOVE profession-one')"},
+    {"op":"click_frame","name":"TradeSkillCreateButton"},
+    {"op":"lua_wait","condition":"GetItemCount(1251)==1 and GetItemCount(2589)==3 and select(3,GetTradeSkillInfo(QARecipe(3275)))==3 and (TradeSkillCreateAllButton:IsEnabled()==1 or TradeSkillCreateAllButton:IsEnabled()==true)","timeout":22},
+    {"op":"capture","name":"02-single-bandage-made"},
+    {"op":"lua","code":"print('QA_MOVE profession-batch')"},
+    {"op":"click_frame","name":"TradeSkillCreateAllButton"},
+    {"op":"lua_wait","condition":"GetItemCount(1251)==4 and GetItemCount(2589)==0 and QAFirstAidRank()==5 and select(3,GetTradeSkillInfo(QARecipe(3275)))==0 and not (TradeSkillCreateButton:IsEnabled()==1 or TradeSkillCreateButton:IsEnabled()==true)","timeout":34},
+    {"op":"lua","code":"assert(GetTradeskillRepeatCount()==1 and not QARecipe(3276))"},
+    {"op":"capture","name":"03-batch-uses-the-last-cloth"}
+  ]
+}

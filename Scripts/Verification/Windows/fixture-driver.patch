@@ -1,0 +1,92 @@
+--- a/scripts/test-wowunreal-ui-primary.py
++++ b/scripts/test-wowunreal-ui-primary.py
+@@ -41,3 +41,4 @@
+     reply = peer.read_json(status)
+-    expected = {"prepare": "prepared", "delete": "deleted", "disband": "disbanded", "disband_arena": "arena_disbanded"}[mode]
++    expected = {"prepare": "prepared", "delete": "deleted", "disband": "disbanded", "disband_arena": "arena_disbanded",
++                "cancel_auctions": "auctions_cancelled"}[mode]
+     if result.returncode or not reply or reply.get("token") != fixture["token"] or reply.get("state") != expected:
+@@ -124,2 +125,31 @@
+
++def cancel_owned_auctions(fixture: dict, primary: dict, name: str) -> None:
++    account, guid = int(fixture["accountId"]), int(fixture["guid"])
++    if peer.owned_account(fixture) != account:
++        raise RuntimeError("Registration proof changed before owned auction cancellation")
++    if peer.sql(f"SELECT account,name,online FROM idlewow_characters.characters WHERE guid={guid};") != [[str(account), fixture["character"], "0"]]:
++        raise RuntimeError("Auction cancellation requires the exact offline QA seller")
++    rows = peer.sql(
++        "SELECT a.id,a.houseid,a.buyguid,a.lastbid,i.owner_guid,i.itemEntry,a.buyoutprice "
++        "FROM idlewow_characters.auctionhouse a LEFT JOIN idlewow_characters.item_instance i ON i.guid=a.itemguid "
++        f"WHERE a.itemowner={guid} ORDER BY a.id;")
++    entry, prices, maximum = ((17057, {11000}, 51) if primary.get("qaAuctionPageFixture") else (2589, {3100, 4000}, 1))
++    if len(rows) > maximum or any(row[1:4] != ["2", "0", "0"] or row[4] not in {"0", str(guid)} or
++                                  row[5] != str(entry) or row[6] not in {str(price) for price in prices} for row in rows):
++        raise RuntimeError("Owned auctions differ from the fixture, or another participant placed a bid")
++    # Check the live owner list even when the database had zero rows. An
++    # accepted sale reaches the world server before the database commit.
++    # The character can have moved to the mailbox before a failure. Return only
++    # the matched, offline fixture to the same static auctioneer for cancellation.
++    peer.sql(
++        "UPDATE idlewow_characters.characters c JOIN idlewow_world.creature n ON n.guid=79707 AND n.id=15659 "
++        "SET c.map=n.map,c.position_x=n.position_x+1.5,c.position_y=n.position_y,c.position_z=n.position_z,c.orientation=n.orientation "
++        f"WHERE c.guid={guid} AND c.account={account} AND c.online=0;")
++    fixture["qaAuctionCleanupIds"] = [int(row[0]) for row in rows]
++    temporary_tool(fixture, primary, "cancel_auctions", name)
++    peer.wait_offline(guid, account)
++    if peer.sql(f"SELECT id FROM idlewow_characters.auctionhouse WHERE itemowner={guid};"):
++        raise RuntimeError("Server still reports an owned active auction. Keeping its registration for recovery.")
++
++
+ def remove_registered_account(fixture: dict, primary: dict, name: str) -> None:
+@@ -142,2 +172,7 @@
+         if fixture.get("guid"):
++            if primary.get("qaAuctionFixture"):
++                if rows:
++                    cancel_owned_auctions(fixture, primary, name)
++                elif peer.sql(f"SELECT id FROM idlewow_characters.auctionhouse WHERE itemowner={int(fixture['guid'])};"):
++                    raise RuntimeError("An active owned auction has no character for protocol recovery")
+             temporary_tool(fixture, primary, "delete", name)
+@@ -291,2 +326,11 @@
+         raise RuntimeError("An independent fixture slot supports a single disposable account")
++    auction_fixture = scenario.get("qaAuctionFixture") is True
++    page_fixture = scenario.get("qaAuctionPageFixture") is True
++    if auction_fixture and (scenario.get("qaSpawnEntry") != 15659 or scenario.get("qaExtraPeers") or
++                            scenario.get("qaGuild") or scenario.get("qaArena")):
++        raise RuntimeError("Owned auction fixtures require Jaxon's local auction house")
++    if page_fixture and (not auction_fixture or scenario.get("qaPeer") or peer.sql(
++        "SELECT a.id FROM idlewow_characters.auctionhouse a JOIN idlewow_characters.item_instance i "
++        "ON i.guid=a.itemguid WHERE i.itemEntry=17057 LIMIT 1;")):
++        raise RuntimeError("Pagination fixture requires zero pre-existing Shiny Fish Scales auctions")
+     reward_id = scenario.get("qaVerifyQuestReward", 0)
+@@ -310,3 +354,3 @@
+     character_class = int(scenario.get("qaClass", 8))
+-    if character_class not in (1, 2, 4, 5, 6, 7, 8, 9):
++    if character_class not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
+         raise RuntimeError("Invalid disposable primary class")
+@@ -314,3 +358,3 @@
+     initial_account_flags = 0x20000000 if character_class == 6 else 0
+-    default_race = 11 if character_class == 7 else 1
++    default_race = 3 if character_class == 3 else 11 if character_class == 7 else 1
+     character_race = scenario.get("qaRace", default_race)
+@@ -329,2 +373,4 @@
+                "userDir": str(ROOT / "runtime/private" / ("wowunreal-ui-primary-" + token))}
++    if auction_fixture:
++        fixture.update(qaAuctionFixture=True, qaAuctionPageFixture=page_fixture)
+     peer.write_json(FIXTURE, fixture)
+@@ -443,2 +489,8 @@
+             scenario["extraPeerFixtures"] = [str(prepare_secondary(fixture, int(scenario.get("peerLevel", level)), args.name, peer_classes[index], index)) for index in range(1, extra_count + 1)]
++            if auction_fixture:
++                secondary = fixture["secondary"]
++                if peer.owned_account(secondary) != secondary["accountId"]:
++                    raise RuntimeError("Registration proof changed before auction QA peer provisioning")
++                peer.sql("UPDATE idlewow_characters.characters SET money=10000 "
++                         f"WHERE guid={int(secondary['guid'])} AND account={int(secondary['accountId'])} AND online=0 AND money=0;")
+         directory = Path(fixture["userDir"]) / "Saved"
+@@ -496,3 +548,6 @@
+     finally:
+-        cleanup(fixture, args.name)
++        if fixture.get("qaAuctionSettlementHold"):
++            peer.write_json(FIXTURE, fixture)
++        else:
++            cleanup(fixture, args.name)
+     return 0 if success else 1

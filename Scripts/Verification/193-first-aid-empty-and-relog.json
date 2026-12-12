@@ -1,0 +1,42 @@
+{
+  "description": "Spend exactly two cloth on a learned recipe, verify the empty-material refusal, and reopen the same profession on a fresh process with its skill, item and recipe restored from the server.",
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"preparationOpensLocally","phase":"profession-book","direction":"tx","opcode":"012E","minCount":0,"maxCount":0},
+    {"name":"oneHeavyBandageCast","phase":"profession-heavy","direction":"tx","opcode":"012E","minCount":1,"maxCount":1,"minBytes":10},
+    {"name":"serverCreatesHeavyBandage","phase":"profession-heavy","direction":"rx","opcode":"0166","minCount":1,"maxCount":1,"minBytes":45},
+    {"name":"emptyCraftSendsNothing","phase":"profession-empty","direction":"tx","opcode":"012E","minCount":0,"maxCount":0}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"recipeBookReopensWithoutCast","phase":"profession-reopened","direction":"tx","opcode":"012E","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); function QAFirstAidRank() for i=1,GetNumSkillLines() do local name,_,_,rank,_,_,maximum=GetSkillLineInfo(i); if name==GetSpellInfo(3273) then return rank,maximum end end end; function QARecipe(id) local expected=GetSpellInfo(id); for i=1,GetNumTradeSkills() do if GetTradeSkillInfo(i)==expected then return i end end end; SendChatMessage('.learn 3273','SAY')"},
+    {"op":"lua_wait","condition":"IsSpellKnown(3273) and IsSpellKnown(3275) and QAFirstAidRank()==1","timeout":12},
+    {"op":"lua","code":"ClearTarget(); SendChatMessage('.setskill 129 40 75','SAY'); SendChatMessage('.learn 3276','SAY'); SendChatMessage('.additem 2589 2','SAY')"},
+    {"op":"lua_wait","condition":"IsSpellKnown(3276) and QAFirstAidRank()==40 and GetItemCount(2589)==2 and GetItemCount(2581)==0","timeout":12},
+    {"op":"lua","code":"print('QA_MOVE profession-book'); CastSpell(assert(FindSpellBookSlotByID(3273)),'spell')"},
+    {"op":"lua_wait","condition":"TradeSkillFrame and TradeSkillFrame:IsVisible() and QARecipe(3276)","timeout":12},
+    {"op":"lua","code":"TradeSkillFrame_SetSelection(assert(QARecipe(3276))); print('QA_MOVE profession-heavy')"},
+    {"op":"click_frame","name":"TradeSkillCreateButton"},
+    {"op":"lua_wait","condition":"GetItemCount(2581)==1 and GetItemCount(2589)==0 and QAFirstAidRank()==41 and select(3,GetTradeSkillInfo(QARecipe(3276)))==0 and GetTradeSkillReagentItemLink(QARecipe(3276),1)","timeout":22},
+    {"op":"lua","code":"print('QA_MOVE profession-empty'); assert(not (TradeSkillCreateButton:IsEnabled()==1 or TradeSkillCreateButton:IsEnabled()==true) and not (TradeSkillCreateAllButton:IsEnabled()==1 or TradeSkillCreateAllButton:IsEnabled()==true)); QAFirstAidErrors={}; local expected=string.format(SPELL_FAILED_REAGENTS,assert(GetItemInfo(2589))); local watch=CreateFrame('Frame'); watch:RegisterEvent('UI_ERROR_MESSAGE'); watch:SetScript('OnEvent',function(_,_,text) QAFirstAidErrors[#QAFirstAidErrors+1]=text end); DoTradeSkill(assert(QARecipe(3276)),2); assert(#QAFirstAidErrors==1 and QAFirstAidErrors[1]==expected and GetTradeskillRepeatCount()==1)"},
+    {"op":"wait","seconds":1},
+    {"op":"lua","code":"assert(GetItemCount(2581)==1 and GetItemCount(2589)==0 and QAFirstAidRank()==41)"},
+    {"op":"capture","name":"01-empty-reagent-refusal"}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); function QAFirstAidRank() for i=1,GetNumSkillLines() do local name,_,_,rank,_,_,maximum=GetSkillLineInfo(i); if name==GetSpellInfo(3273) then return rank,maximum end end end; function QARecipe(id) local expected=GetSpellInfo(id); for i=1,GetNumTradeSkills() do if GetTradeSkillInfo(i)==expected then return i end end end; assert(IsSpellKnown(3273) and IsSpellKnown(3276) and QAFirstAidRank()==41 and GetItemCount(2581)==1 and GetItemCount(2589)==0); print('QA_MOVE profession-reopened'); CastSpell(assert(FindSpellBookSlotByID(3273)),'spell')"},
+    {"op":"lua_wait","condition":"TradeSkillFrame and TradeSkillFrame:IsVisible() and QARecipe(3276) and GetTradeSkillItemLink(QARecipe(3276))","timeout":12},
+    {"op":"lua","code":"TradeSkillFrame_SetSelection(assert(QARecipe(3276))); local name,skill,maximum=GetTradeSkillLine(); assert(name==GetSpellInfo(3273) and skill==41 and maximum==75); local _,_,needed,owned=GetTradeSkillReagentInfo(QARecipe(3276),1); assert(needed==2 and owned==0 and not (TradeSkillCreateButton:IsEnabled()==1 or TradeSkillCreateButton:IsEnabled()==true)); assert(GetTradeSkillItemLink(QARecipe(3276)):find('item:2581:',1,true))"},
+    {"op":"capture","name":"02-reopened-learned-profession"}
+  ]
+}

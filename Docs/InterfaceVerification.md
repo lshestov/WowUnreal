@@ -6,6 +6,24 @@ user's real progress after the fact. The project coordinator provisions a fresh
 local QA account, records its salt/verifier registration hash, and checks that
 it owns the exact character before changing or removing anything.
 
+The Windows auction and Dwarf Hunter routes use the external workspace
+coordinator `scripts/test-wowunreal-ui-primary.py`. The [coordinator
+patch](../Scripts/Verification/Windows/fixture-driver.patch) applies from
+the workspace root to the Windows file with SHA-256
+`50661f011a5a114989373ad1b8709d25e36a123fdfc3aa9a9dea862be83cc434`.
+With CRLF line endings the patched driver has SHA-256
+`819ea3cd2ed747d313e9477c7bcacd01569a07ce3e355b1ad61f18404ec0c47f`.
+Keep the existing peer helper and the single isolated local realm.
+Use `git apply --check` on a matching checkout before applying the patch.
+
+Route 196 checks the buyer, seller, balances, two matching auction letters
+and the server's one-hour delay. It advances delivery only for the exact
+offline fixture's payout letter. The second session collects the payment
+through the mailbox. Route 197 uses 51 listings and checks both result
+pages. The `cancel_auctions` commandlet verifies the expected owner,
+auction IDs and absence of bidders before requesting cancellations via
+the server. Investigate any held settlement before retrying cleanup.
+
 `WowQaCharacter` is a headless commandlet for this lifecycle:
 
 ```

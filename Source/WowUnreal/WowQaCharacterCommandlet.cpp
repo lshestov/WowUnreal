@@ -16,7 +16,7 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
     FString Path,Mode,Text,Account,Password,Name,Token;
     TSharedPtr<FJsonObject> Config;
     if(!FParse::Value(*Params,TEXT("fixture="),Path) || !FParse::Value(*Params,TEXT("mode="),Mode)
-        || FPaths::GetCleanFilename(Path)!=TEXT("wowunreal-ui-primary-fixture.json") || (Mode!=TEXT("prepare") && Mode!=TEXT("delete") && Mode!=TEXT("disband") && Mode!=TEXT("disband_arena"))
+        || FPaths::GetCleanFilename(Path)!=TEXT("wowunreal-ui-primary-fixture.json") || (Mode!=TEXT("prepare") && Mode!=TEXT("delete") && Mode!=TEXT("disband") && Mode!=TEXT("disband_arena") && Mode!=TEXT("cancel_auctions"))
         || !FFileHelper::LoadFileToString(Text,*Path) || Text.Len()>16384
         || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Config) || !Config) return 1;
     if(!Config->TryGetStringField(TEXT("account"),Account) || !Config->TryGetStringField(TEXT("password"),Password)
@@ -33,15 +33,29 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
     Config->TryGetNumberField(TEXT("class"),ClassNumber);Config->TryGetNumberField(TEXT("race"),RaceNumber);Config->TryGetNumberField(TEXT("gender"),GenderNumber);
     const TSet<double> Classes={1,2,3,4,5,6,7,8,9,11},Races={1,2,3,4,5,6,7,8,10,11};
     if(!Classes.Contains(ClassNumber) || !Races.Contains(RaceNumber) || (GenderNumber!=0 && GenderNumber!=1)) return 1;
-    // Disposable gameplay fixtures use human classes, a draenei shaman, or an undead warrior.
+    // Keep the non-human pairs in sync with the disposable character driver.
     // Deletion also accepts a UI-created participant, requiring an exact
     // race/class/gender match in addition to the registration/name/GUID guards.
     const bool HumanFixture = RaceNumber == 1 && (ClassNumber == 1 || ClassNumber == 2 || ClassNumber == 4 || ClassNumber == 5 || ClassNumber == 6 || ClassNumber == 8 || ClassNumber == 9);
     const bool ShamanFixture = RaceNumber == 11 && ClassNumber == 7;
     const bool UndeadFixture = RaceNumber == 5 && ClassNumber == 1;
-    if (Mode != TEXT("delete") && (GenderNumber != 0 || !(HumanFixture || ShamanFixture || UndeadFixture))) return 1;
+    const bool HunterFixture = RaceNumber == 3 && ClassNumber == 3;
+    if (Mode != TEXT("delete") && (GenderNumber != 0 || !(HumanFixture || ShamanFixture || UndeadFixture || HunterFixture))) return 1;
     FString GuildName; double GuildNumber=0; TSet<uint64> Owned;
     const bool ArenaDisband=Mode==TEXT("disband_arena");
+    const bool CancelAuctions = Mode == TEXT("cancel_auctions");
+    TSet<uint32> AuctionIds;
+    if (CancelAuctions)
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Ids = nullptr;
+        if (!Config->TryGetArrayField(TEXT("qaAuctionCleanupIds"), Ids) || Ids->Num() > 160) return 1;
+        for (const auto& Entry : *Ids)
+        {
+            double Id = 0;
+            if (!Entry->TryGetNumber(Id) || Id < 1 || Id > MAX_uint32 || FMath::FloorToDouble(Id) != Id) return 1;
+            AuctionIds.Add(uint32(Id));
+        }
+    }
     if(Mode==TEXT("disband") || ArenaDisband)
     {
         if(!Config->TryGetStringField(ArenaDisband?TEXT("qaArenaName"):TEXT("qaGuildName"),GuildName) || !Config->TryGetNumberField(ArenaDisband?TEXT("qaArenaId"):TEXT("qaGuildId"),GuildNumber)
@@ -53,7 +67,12 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
     TStrongObjectPtr<UWowConnectionManager> Client(NewObject<UWowConnectionManager>());
     Client->Login(Account,Password,TEXT("127.0.0.1"),3724);
     const double End=FPlatformTime::Seconds()+90;
-    bool Creating=false,Deleting=false,Entering=false,Queried=false,Disbanding=false; uint64 Guid=0; FString Result;
+    bool Creating=false,Deleting=false,Entering=false,Queried=false,Disbanding=false,LoggingOut=false; uint64 Guid=0; FString Result;
+    uint32 AuctionError = 0;
+    if (CancelAuctions) Client->PacketHandler.OnAuctionResult.AddLambda([&](EWowAuctionAction Action, uint32 Error)
+    {
+        if (Action == EWowAuctionAction::Cancel) AuctionError = Error;
+    });
     while(FPlatformTime::Seconds()<End)
     {
         FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
@@ -76,11 +95,51 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
                 Guid=uint64(Characters[0].Guid); if(Expected && Guid!=Expected) break;
                 if(Characters[0].Class!=uint8(ClassNumber) || Characters[0].Race!=uint8(RaceNumber) || Characters[0].Gender!=uint8(GenderNumber)) break;
                 if(Mode==TEXT("prepare")) {Result=TEXT("prepared"); break;}
-                if(Mode==TEXT("disband") || ArenaDisband) {if(!Entering) {Entering=true; Client->EnterWorld(int64(Guid));}}
+                if (CancelAuctions && LoggingOut) {Result=TEXT("auctions_cancelled"); break;}
+                if(Mode==TEXT("disband") || ArenaDisband || CancelAuctions) {if(!Entering) {Entering=true; Client->EnterWorld(int64(Guid));}}
                 else if(!Deleting) {Deleting=true; Client->DeleteCharacter(int64(Guid));}
             }
             else if(Mode==TEXT("delete")) {Result=TEXT("deleted"); break;}
-            else if(!Creating) {Creating=true; Client->CreateCharacter(Name,uint8(RaceNumber),uint8(ClassNumber),uint8(GenderNumber));}
+            else if(Mode==TEXT("prepare") && !Creating) {Creating=true; Client->CreateCharacter(Name,uint8(RaceNumber),uint8(ClassNumber),uint8(GenderNumber));}
+        }
+        else if (State == EWowSessionState::WorldInGame && CancelAuctions && !LoggingOut)
+        {
+            auto& H = Client->PacketHandler;
+            const auto* Player = H.EntityManager.GetLocalPlayer();
+            if (AuctionError) break;
+            if (Player && Player->Guid == Expected)
+            {
+                if (!H.Auction.Guid && !H.Auction.RequestedGuid)
+                {
+                    for (const auto& Pair : H.EntityManager.GetAll())
+                    {
+                        constexpr uint32 AuctioneerJaxon = 15659;
+                        const auto* Npc = Pair.Value.Get();
+                        if (!Npc || !Npc->IsUnit() || Npc->Entry != AuctioneerJaxon ||
+                            !(Npc->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::AUCTIONEER) ||
+                            FVector::DistSquared(Npc->Movement.Position, Player->Movement.Position) > 25) continue;
+                        H.RequestAuctionHouse(Npc->Guid);
+                        break;
+                    }
+                }
+                if (H.Auction.Guid)
+                {
+                    constexpr auto Owner = EWowAuctionList::Owner;
+                    auto& List = H.Auction.List(Owner);
+                    if (!Queried) {Queried = true; H.QueryAuctions(Owner, {});}
+                    H.TickAuctionHouse();
+                    if (List.NextQuery && !List.ReplyDeadline && !List.bRefresh && !H.Auction.PendingAction)
+                    {
+                        const auto* Active = List.Rows.FindByPredicate([](const auto& Row) { return !Row.bSold; });
+                        if (Active)
+                        {
+                            if (Active->Owner != Expected || Active->Bidder || !AuctionIds.Contains(Active->Id)) break;
+                            H.CancelAuction(Active->Id);
+                        }
+                        else { LoggingOut = true; Client->RequestLogout(); }
+                    }
+                }
+            }
         }
         else if(State==EWowSessionState::WorldInGame && ArenaDisband)
         {

@@ -1,0 +1,36 @@
+{
+  "description": "Receive an actual local-realm summons from an owned peer, accept the stock popup, and verify movement.",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 5,
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerSpells": [48955],
+  "peerOffset": 16,
+  "qaPacketFrames": [
+    {"name": "realm-summon-offer", "direction": "rx", "opcode": "02AB", "minBytes": 16, "maxBytes": 16, "minCount": 1, "phase": "summon-request", "maxCount": 1},
+    {"name": "single-summon-response", "direction": "tx", "opcode": "02AC", "minBytes": 9, "maxBytes": 9, "minCount": 1, "phase": "summon-accept", "maxCount": 1}
+  ],
+  "steps": [
+    {"op": "wait_world", "timeout": 140},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "lua", "code": "assert(UnitName('player'):match('^Uiq')); function QAPopup(kind,button) for i=1,4 do local name='StaticPopup'..i; local frame=_G[name]; if frame and frame:IsVisible() and frame.which==kind then QADialog=frame; QAButton=name..'Button'..button; return true end end end; assert(GetSummonConfirmTimeLeft()==0); QASummonEvents=0; local f=CreateFrame('Frame'); f:RegisterEvent('CONFIRM_SUMMON'); f:SetScript('OnEvent',function() QASummonEvents=QASummonEvents+1 end)"},
+    {"op": "peer_start", "timeout": 45},
+    {"op": "peer_target", "timeout": 15},
+    {"op": "lua", "code": "QASummoner=assert(UnitName('target')); assert(QASummoner:match('^Uiq'))"},
+    {"op": "remember_position"},
+    {"op": "lua", "code": "print('QA_MOVE summon-request')"},
+    {"op": "peer_command", "action": "summon_primary", "timeout": 10},
+    {"op": "lua_wait", "condition": "QASummonEvents==1 and QAPopup('CONFIRM_SUMMON',1) and GetSummonConfirmSummoner()==QASummoner and GetSummonConfirmAreaName()=='Elwynn Forest' and GetSummonConfirmTimeLeft()>0", "timeout": 16},
+    {"op": "capture", "name": "01-summon-before-accept"},
+    {"op": "lua", "code": "print('QA_MOVE summon-accept')"},
+    {"op": "click_frame", "nameFromGlobal": "QAButton", "timeout": 10},
+    {"op": "lua_wait", "condition": "not QAPopup('CONFIRM_SUMMON',1) and GetSummonConfirmTimeLeft()==0", "timeout": 16},
+    {"op": "wait_position_changed", "minimumYards": 8, "label": "after-summon-arrival", "timeout": 25},
+    {"op": "capture", "name": "02-after-summon-accept"},
+    {"op": "peer_cleanup", "timeout": 25}
+  ]
+}

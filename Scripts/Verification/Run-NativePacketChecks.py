@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 
 SPECS = Path(__file__).resolve().parent
@@ -103,6 +104,7 @@ STATE_QUERIES = (
     'SELECT * FROM idlewow_characters.character_queststatus_rewarded ORDER BY guid,quest;',
     'SELECT * FROM idlewow_characters.mail ORDER BY id;',
     'SELECT * FROM idlewow_characters.mail_items ORDER BY mail_id,item_guid;',
+    'SELECT * FROM idlewow_characters.auctionhouse ORDER BY id;',
     'SELECT accountId,type,time,SHA2(data,256) FROM idlewow_characters.account_data ORDER BY accountId,type;',
 )
 LOGOUT_STEPS = (
@@ -893,6 +895,55 @@ def prepare_owned_saved_letters(peer, fixture):
         raise RuntimeError('Expected to prepare normal stationery on both owned, offline letters')
 
 
+def deliver_owned_auction_payout(peer, fixture):
+    seller = int(fixture['guid'])
+    secondary = fixture['secondary']
+    buyer, buyer_account = int(secondary['guid']), int(secondary['accountId'])
+    account = int(fixture['accountId'])
+    if not fixture.get('qaAuctionFixture') or peer.owned_account(fixture) != account or peer.owned_account(secondary) != buyer_account:
+        raise RuntimeError('Auction payout requires the recorded seller and buyer registrations')
+    peer.wait_offline(seller, account)
+    peer.wait_offline(buyer, buyer_account)
+    if peer.sql(f'SELECT account,name,money FROM idlewow_characters.characters WHERE guid={seller} AND online=0;') != [
+        [str(account), fixture['character'], '7900']
+    ]:
+        raise RuntimeError('Auction payout requires the exact offline seller with the deposit charged')
+    if peer.sql(f'SELECT account,name,money FROM idlewow_characters.characters WHERE guid={buyer} AND online=0;') != [
+        [str(buyer_account), secondary['character'], '6000']
+    ]:
+        raise RuntimeError('Auction payout requires the exact offline buyer with the buyout charged')
+    rows = peer.sql(
+        'SELECT id,subject,body,money,deliver_time,UNIX_TIMESTAMP() FROM idlewow_characters.mail '
+        f'WHERE receiver={seller} AND messageType=2 AND has_items=0 ORDER BY id;')
+    letters = {}
+    for row in rows:
+        subject, body = row[1].split(':'), row[2].split(':')
+        if (len(subject) != 5 or subject[:2] != ['2589', '0'] or subject[2] not in {'2', '6'} or
+            subject[4] != '1' or len(body) != 7 or int(body[0], 16) != buyer or
+            body[1:5] != ['4000', '4000', '100', '200'] or subject[2] in letters):
+            raise RuntimeError('Unexpected letter in the owned auction settlement')
+        letters[subject[2]] = (subject, body, row)
+    if set(letters) != {'2', '6'}:
+        raise RuntimeError('Expected exactly one pending receipt and one delayed auction payout')
+    paid, paid_body, payout = letters['2']
+    pending, pending_body, notice = letters['6']
+    if (paid[3] != pending[3] or payout[3] != '3900' or notice[3] != '0' or pending_body[5] != '3600' or
+        int(payout[4]) - int(notice[4]) != 3600 or int(payout[4]) <= int(payout[5]) or paid_body[5:] != ['0', '0']):
+        raise RuntimeError('Deposit, commission, payout or configured delivery delay differs from AzerothCore')
+    mail_id, due, auction_id = int(payout[0]), int(payout[4]), int(paid[3])
+    body_hash = hashlib.sha256(payout[2].encode('utf-8')).hexdigest()
+    updated = peer.sql(
+        'UPDATE idlewow_characters.mail m JOIN idlewow_characters.characters c ON c.guid=m.receiver '
+        'SET m.deliver_time=UNIX_TIMESTAMP()-1 '
+        f'WHERE m.id={mail_id} AND m.receiver={seller} AND m.messageType=2 AND m.subject=\'2589:0:2:{auction_id}:1\' '
+        f'AND m.has_items=0 AND m.cod=0 AND SHA2(m.body,256)=\'{body_hash}\' '
+        f'AND m.money=3900 AND m.deliver_time={due} AND c.money=7900 AND c.account={account} AND c.online=0; SELECT ROW_COUNT();')
+    if updated != [['1']]:
+        raise RuntimeError('The exact owned payout mail did not advance to its delivery time')
+    return {'priceCopper': 4000, 'depositCopper': 100, 'commissionCopper': 200, 'payoutCopper': 3900,
+            'serverDeliveryDelaySeconds': 3600, 'ownedPayoutDeliveryAdvanced': True}
+
+
 def check_flight_fields(log_file, own_guid, landing_z, require_phases):
     phase = 'login'
     audit_rows = []
@@ -977,9 +1028,12 @@ def main():
     peer.LOGS = private
 
     def state_fingerprint():
-        return {query.split()[query.split().index('FROM') + 1]:
-                hashlib.sha256(json.dumps(peer.sql(query), ensure_ascii=False).encode()).hexdigest()
-                for query in STATE_QUERIES}
+        tables = {}
+        for query in STATE_QUERIES:
+            table = query.split()[query.split().index('FROM') + 1]
+            rows = peer.sql(query)
+            tables[table] = (len(rows), hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest())
+        return tables
 
     baseline = state_fingerprint()
     spec_bytes = source.read_bytes()
@@ -991,6 +1045,10 @@ def main():
               'spec': source.name, 'specSha256': hashlib.sha256(spec_bytes).hexdigest(),
               'fixtureDriverSha256': driver_hash, 'baseline': args.baseline, 'sessions': sessions}
 
+    def hold_auction_settlement(fixture):
+        fixture['qaAuctionSettlementHold'] = True
+        result['ownedAuctionSettlementHeld'] = True
+
     def run_native_probe(fixture, run_name, scenario):
         if args.seed_equipment_baseline and not sessions:
             seed_equipment_baseline(peer, fixture)
@@ -998,6 +1056,12 @@ def main():
             enchant_owned_mail_fixture(peer, fixture)
         if sessions and scenario.get('qaSavedLettersFixture'):
             prepare_owned_saved_letters(peer, fixture)
+        if sessions and scenario.get('qaAuctionSellerPayout'):
+            try:
+                result['auctionSettlement'] = deliver_owned_auction_payout(peer, fixture)
+            except Exception:
+                hold_auction_settlement(fixture)
+                raise
         selection = bool(sessions and scenario.get('qaRelogCharacterSelectionPet'))
         if not selection:
             scenario = {**scenario, 'qaLogoutOnFailure': True, 'steps': [*scenario['steps'], *LOGOUT_STEPS]}
@@ -1212,6 +1276,12 @@ def main():
             step = len(report['steps'])
             summary['failedStep'] = scenario['steps'][step]['op'] if step < len(scenario['steps']) else 'shutdown'
         sessions.append(summary)
+        if not passed and scenario.get('qaAuctionSellerPayout') and fixture.get('qaAuctionFixture'):
+            account, seller = int(fixture['accountId']), int(fixture['guid'])
+            if peer.owned_account(fixture) == account and peer.sql(
+                'SELECT 1 FROM idlewow_characters.mail m JOIN idlewow_characters.characters c ON c.guid=m.receiver '
+                f'WHERE m.receiver={seller} AND m.messageType=2 AND c.account={account} LIMIT 1;'):
+                hold_auction_settlement(fixture)
         return owned, passed
 
     primary.run_native_probe = run_native_probe
@@ -1230,6 +1300,17 @@ def main():
         result['credentialsRemoved'] = bool(fixture and not fixture.get('password') and
                                             not (Path(fixture['userDir']) / 'Saved/WowCredentials.json').exists())
         final_state = state_fingerprint()
+        # A realm may still be completing an asynchronous deletion. Preserve the
+        # initial discrepancy and require two exact reads of the original state.
+        if final_state != baseline and result['ownedFixtureClosed'] and result['credentialsRemoved']:
+            result['initialStateDifferences'] = {
+                table: {'beforeRows': before[0], 'observedRows': final_state[table][0]}
+                for table, before in baseline.items() if final_state[table] != before}
+            time.sleep(1)
+            settled = state_fingerprint()
+            if settled == baseline:
+                final_state = state_fingerprint()
+                result['stateRecheckMatchedTwice'] = final_state == baseline
         result['changedStateTables'] = sorted(table for table, before in baseline.items() if final_state[table] != before)
         result['preexistingStateMatched'] = not result['changedStateTables']
         result['runtimeUnchanged'] = runtime_hash == digest(EXE)

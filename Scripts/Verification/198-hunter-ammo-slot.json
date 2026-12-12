@@ -1,0 +1,40 @@
+{
+  "description": "Choose arrows with the backpack context and paper doll, cross the 20-arrow warning, remove and re-equip the ammo, then relog.",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 3,
+  "qaLevel": 20,
+  "qaPacketFrames": [
+    {"name": "bag-selects-ammo", "direction": "tx", "opcode": "0268", "minBytes": 4, "maxBytes": 4, "minCount": 1, "phase": "bag-ammo", "maxCount": 1},
+    {"name": "slot-clears-ammo", "direction": "tx", "opcode": "0268", "minBytes": 4, "maxBytes": 4, "minCount": 1, "phase": "remove-ammo", "maxCount": 1},
+    {"name": "drag-selects-ammo", "direction": "tx", "opcode": "0268", "minBytes": 4, "maxBytes": 4, "minCount": 1, "phase": "drag-ammo", "maxCount": 1}
+  ],
+  "qaRelogSteps": [
+    {"op": "wait_world", "timeout": 140},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "lua_wait", "condition": "GetInventoryItemID('player',0)==2512 and GetInventoryItemCount('player',0)==GetItemCount(2512) and GetItemCount(2515)==20", "timeout": 16}
+  ],
+  "qaRelogPacketFrames": [
+    {"name": "no-reselection-on-login", "direction": "tx", "opcode": "0268", "minBytes": 4, "maxBytes": 4, "minCount": 0, "maxCount": 0}
+  ],
+  "steps": [
+    {"op": "wait_world", "timeout": 140},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "lua", "code": "assert(UnitName('player'):match('^Uiq')); assert(select(2,UnitClass('player'))=='HUNTER'); QASlot=GetInventorySlotInfo('AmmoSlot'); assert(QASlot==0); SendChatMessage('.additem 2512 31','SAY'); SendChatMessage('.additem 2515 21','SAY'); SetCVar('playerStatRightDropdown','PLAYERSTAT_RANGED_COMBAT'); ShowUIPanel(CharacterFrame); if not IsBagOpen(0) then OpenBackpack() end; function QABagButton(id) for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==id then for i=1,NUM_CONTAINER_FRAMES do local f=_G['ContainerFrame'..i]; if f and f:IsVisible() and f:GetID()==0 then return f:GetName()..'Item'..(f.size+1-slot),slot end end end end end"},
+    {"op": "lua_wait", "condition": "GetItemCount(2512)>=31 and GetItemCount(2515)==21 and GetItemInfo(2512) and GetItemInfo(2515) and CharacterAmmoSlot:IsVisible()", "timeout": 16},
+    {"op": "lua", "code": "QAArrowButton=assert(QABagButton(2515)); print('QA_MOVE bag-ammo')"},
+    {"op": "click_frame", "nameFromGlobal": "QAArrowButton", "button": "RightButton", "timeout": 10},
+    {"op": "lua_wait", "condition": "GetInventoryItemID('player',0)==2515 and GetInventoryItemCount('player',0)==21 and GetInventoryAlertStatus(12)==0 and HasWandEquipped()==nil and type(PlayerStatFrameRight1.damage)=='string'", "timeout": 16},
+    {"op": "capture", "name": "01-paper-doll-arrows-at-21"},
+    {"op": "lua", "code": "SendChatMessage('.additem 2515 -1','SAY')"},
+    {"op": "lua_wait", "condition": "GetInventoryItemCount('player',0)==20 and GetInventoryAlertStatus(12)==1", "timeout": 16},
+    {"op": "capture", "name": "02-low-arrows-at-20"},
+    {"op": "lua", "code": "print('QA_MOVE remove-ammo')"},
+    {"op": "click_frame", "name": "CharacterAmmoSlot", "timeout": 10},
+    {"op": "lua_wait", "condition": "not GetInventoryItemID('player',0) and select(2,GetCursorInfo())==2515 and CursorCanGoInSlot(QASlot) and not CursorCanGoInSlot(18) and GetItemCount(2515)==20", "timeout": 16},
+    {"op": "lua", "code": "ClearCursor(); local slot; QAArrowButton,slot=QABagButton(2512); assert(QAArrowButton and slot); PickupContainerItem(0,slot); assert(CursorCanGoInSlot(QASlot) and not CursorCanGoInSlot(18)); ClearCursor(); print('QA_MOVE drag-ammo')"},
+    {"op": "drag_frame", "nameFromGlobal": "QAArrowButton", "destination": "CharacterAmmoSlot", "timeout": 10},
+    {"op": "lua_wait", "condition": "GetInventoryItemID('player',0)==2512 and GetInventoryItemCount('player',0)==GetItemCount(2512) and GetInventoryAlertStatus(12)==0 and not GetCursorInfo()", "timeout": 16},
+    {"op": "capture", "name": "03-different-ammo-equipped"}
+  ]
+}

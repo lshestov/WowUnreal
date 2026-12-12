@@ -149,11 +149,66 @@ void FWowUiTestPeer::Tick()
         if(T.TraderGuid && T.TraderGuid!=MasterGuid) {Client->SendCancelTrade(); return;}
         if(T.Status==WowTradeStatus::BEGIN_TRADE) Client->SendBeginTrade();
         Client->TickTradeState();
+        Client->PacketHandler.TickAuctionHouse();
     }
 }
 bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
 {
     if(!Ready()) return false;
+    if (Action == TEXT("auction_open"))
+    {
+        auto& H = Client->PacketHandler;
+        if (H.Auction.Guid) return true;
+        if (H.Auction.RequestedGuid) return false;
+        for (const auto& Pair : H.EntityManager.GetAll())
+        {
+            const auto* Npc = Pair.Value.Get();
+            if (!Npc || !Npc->IsUnit() || Npc->Entry != Value || !(Npc->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::AUCTIONEER)) continue;
+            H.RequestAuctionHouse(Npc->Guid);
+            break;
+        }
+        return false;
+    }
+    if (Action == TEXT("auction_sell"))
+    {
+        auto& H = Client->PacketHandler;
+        if (!H.Auction.Guid || H.Auction.PendingAction || Slot < 1) return false;
+        for (const auto* Item : H.EntityManager.GetInventoryItems())
+        {
+            uint8 Bag = 0, Position = 0;
+            if (Item->Entry != Value || Item->GetStackCount() < 1 || !Client->FindCarriedItemPosition(Item->Guid, Bag, Position)) continue;
+            H.SetAuctionSellItem(Item->Guid);
+            FWowAuctionSale Sale;
+            Sale.Sources = {{Item->Guid, 1}};
+            Sale.StartBid = Sale.Buyout = uint32(Slot);
+            Sale.Duration = 720;
+            Sale.StackSize = Sale.Total = 1;
+            H.StartAuctionSale(MoveTemp(Sale));
+            // The owned-account runner cancels any still-active lots before deleting the seller.
+            if (H.Auction.PendingAction) KeepCharacterOnLogout = true;
+            return H.Auction.PendingAction.IsSet();
+        }
+        return false;
+    }
+    if (Action == TEXT("auction_buy_primary"))
+    {
+        auto& H = Client->PacketHandler;
+        if (!H.Auction.Guid || H.Auction.PendingAction || Slot < 1 || !Value) return false;
+        const auto Browse = EWowAuctionList::Browse;
+        const auto* Row = H.Auction.List(Browse).Rows.FindByPredicate([&](const auto& Lot)
+            { return Lot.Owner == MasterGuid && Lot.Item.ItemEntry == uint32(Slot) && Lot.Buyout == Value; });
+        if (Row)
+        {
+            H.BidOnAuction(Browse, Row->Id, Value);
+            return H.Auction.PendingAction.IsSet();
+        }
+        const auto* Item = H.ItemTemplates.Find(uint32(Slot));
+        if (!Item) { Client->RequestItemTemplate(uint32(Slot)); return false; }
+        FWowAuctionQuery Query;
+        Query.Name = Item->Name;
+        H.QueryAuctions(Browse, Query);
+        return false;
+    }
     if (Action == TEXT("quest_share") || Action == TEXT("quest_decline") || Action == TEXT("quest_accept"))
     {
         const auto& Packets = Client->PacketHandler;
@@ -180,6 +235,16 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
             return true;
         }
         return false;
+    }
+    if (Action == TEXT("summon_primary"))
+    {
+        constexpr uint32 SummonSpell = 48955;
+        const auto& Packets = Client->PacketHandler;
+        const auto* Target = Packets.EntityManager.Find(MasterGuid);
+        if (!Target || !Target->IsPlayer() || !Packets.KnownSpells.Contains(SummonSpell)) return false;
+        Client->SendSetSelection(int64(MasterGuid));
+        Client->SendCastSpell(SummonSpell, MasterGuid);
+        return true;
     }
     if (Action == TEXT("ride_primary")) return Client->PacketHandler.RequestSpellClick(MasterGuid);
     if (Action == TEXT("leave_primary_vehicle"))
