@@ -36,6 +36,8 @@ void AWowLoginTestGameMode::SetupTestScene(UWorld* World,AWowWorldManager* Manag
     FParse::Value(FCommandLine::Get(),TEXT("loginsteps="),Spec);FParse::Value(FCommandLine::Get(),TEXT("loginoutput="),Output);
     if(Output.IsEmpty() || !FFileHelper::LoadFileToString(Text,*Spec) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root) || !Root->TryGetArrayField(TEXT("steps"),Rows))
     {Finish(false,TEXT("Missing login specification"));return;}Steps=*Rows;
+    if (FParse::Param(FCommandLine::Get(), TEXT("autologin")))
+    {Finish(false,TEXT("Login replay requires an offline frontend"));return;}
     Controller=World->SpawnActorDeferred<AWowLoginController>(AWowLoginController::StaticClass(),FTransform::Identity);Controller->WorldManager=Manager;
     Controller->FinishSpawning(FTransform::Identity);
     for(const auto* Name:{TEXT("sound_enableall"),TEXT("sound_enablemusic"),TEXT("sound_enableambience"),TEXT("sound_enablesfx")}) Controller->MenuAudio->SetUiOption(Name,TEXT("1"));
@@ -103,7 +105,86 @@ void AWowLoginTestGameMode::Tick(float Delta)
     }
     const auto S=Steps[Index]->AsObject();if(Now-Started<S->GetNumberField(TEXT("at"))) return;
     const FString Action=S->GetStringField(TEXT("action"));auto* Audio=Controller->MenuAudio.Get();
+    FString ReplayMessage;
+    uint32 ReplayOpcode = 0;
+#if WITH_DEV_AUTOMATION_TESTS
+    constexpr int64 ReplayGuid = 65;
+    const auto BeginReplayEntry = [&]()
+    {
+        auto* Client = Controller->ConnectionManager.Get();
+        const auto Selection = Controller->CharSelectWidget;
+        if (!Client || Client->AuthSocket.IsValid() || Client->WorldSocket.IsValid() || !Selection ||
+            Client->GetState() != EWowSessionState::WorldHaveCharList) return false;
+        int64 ChosenGuid = 0;
+        // Spy on the real button's submission at the boundary where a disconnected test cannot send.
+        const auto Original = Selection->OnCharacterSelected;
+        Selection->OnCharacterSelected.BindLambda([&](int64 Guid) { ChosenGuid = Guid; });
+        const bool bPressed = Selection->PressStockControl(TEXT("EnterWorld"));
+        Selection->OnCharacterSelected = Original;
+        if (!bPressed || ChosenGuid != ReplayGuid) return false;
+        Controller->ShowLoadingScreen(0);
+        Client->PacketHandler.EntityManager.LocalPlayerGuid = ChosenGuid;
+        Client->AwaitWorldEntry();
+        return Controller->LoadingScreenWidget.IsValid() && Client->GetState() == EWowSessionState::WorldEnteringWorld;
+    };
+#endif
     if(Action==TEXT("capture")){}
+#if WITH_DEV_AUTOMATION_TESTS
+    else if (Action == TEXT("beginCharacterLoginReplay"))
+    {
+        auto* Client = Controller->ConnectionManager.Get();
+        if (!Client || Client->GetState() != EWowSessionState::Disconnected || Client->AuthSocket.IsValid() || Client->WorldSocket.IsValid())
+        {Finish(false,TEXT("Entry replay requires a disconnected frontend"));return;}
+        FWowCharacterInfo Character;
+        Character.Guid = ReplayGuid;
+        Character.Name = TEXT("Replay");
+        Character.Race = 1;
+        Character.Class = 1;
+        Character.Level = 10;
+        Character.ZoneId = 12;
+        Client->OnWorldCharacterList({Character});
+        if (!BeginReplayEntry()) {Finish(false,TEXT("The first Enter World did not submit the replay character"));return;}
+    }
+    else if (Action == TEXT("characterLoginRefusal"))
+    {
+        auto* Client = Controller->ConnectionManager.Get();
+        if (!Client || Client->AuthSocket.IsValid() || Client->WorldSocket.IsValid() || Client->GetState() != EWowSessionState::WorldEnteringWorld)
+        {Finish(false,TEXT("Refusal requires an outstanding offline world entry"));return;}
+        ReplayOpcode = WowOpcode::SMSG_CHARACTER_LOGIN_FAILED;
+        Client->PacketHandler.HandlePacket(ReplayOpcode, {});
+        if (!Controller->LoadingScreenWidget || Client->GetState() != EWowSessionState::WorldEnteringWorld)
+        {Finish(false,TEXT("A truncated refusal changed the loading screen"));return;}
+        Client->PacketHandler.HandlePacket(ReplayOpcode, {1}); // AzerothCore LoginFailureReason::NoWorld.
+        const auto Selection = Controller->CharSelectWidget;
+        if (!Selection || Controller->LoadingScreenWidget || Controller->LoadingWidget ||
+            Client->GetState() != EWowSessionState::WorldHaveCharList || Client->GetCachedCharacters().Num() != 1 ||
+            Client->PacketHandler.EntityManager.LocalPlayerGuid || Selection->GetSelectedGuid() != ReplayGuid ||
+            Selection->IsSubmitting() || Selection->GetStatusText() != TEXT("The world server is unavailable."))
+        {Finish(false,TEXT("The refusal did not restore the roster and show the reason"));return;}
+        ReplayMessage = Selection->GetStatusText();
+    }
+    else if (Action == TEXT("retryCharacterLoginReplay"))
+    {
+        const auto Selection = Controller->CharSelectWidget;
+        if (!Selection || !Selection->PressStockControl(TEXT("Dismiss")) || !Selection->GetStatusText().IsEmpty() || !BeginReplayEntry())
+        {Finish(false,TEXT("Dismissing the refusal did not re-enable Enter World for the same character"));return;}
+    }
+    else if (Action == TEXT("completeCharacterLoginReplay"))
+    {
+        auto* Client = Controller->ConnectionManager.Get();
+        if (!Client || Client->AuthSocket.IsValid() || Client->WorldSocket.IsValid() || Client->GetState() != EWowSessionState::WorldEnteringWorld)
+        {Finish(false,TEXT("Success replay requires a disconnected retry"));return;}
+        ReplayOpcode = WowOpcode::SMSG_LOGIN_VERIFY_WORLD;
+        const auto SavedManager = Controller->WorldManager;
+        Controller->WorldManager = nullptr;
+        Client->PacketHandler.HandlePacket(ReplayOpcode, {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0});
+        Controller->WorldManager = SavedManager;
+        Client->PacketHandler.HandlePacket(WowOpcode::SMSG_CHARACTER_LOGIN_FAILED, {1});
+        if (Client->GetState() != EWowSessionState::WorldInGame || Client->GetLoginRejection().IsSet() ||
+            Client->PacketHandler.EntityManager.LocalPlayerGuid != ReplayGuid || Controller->CharSelectWidget)
+        {Finish(false,TEXT("The retry did not accept world verification or fell back on a later stale refusal"));return;}
+    }
+#endif
     else if(Action==TEXT("remember"))
     {
         auto Widget=Controller->LoginWidget;
@@ -247,6 +328,14 @@ void AWowLoginTestGameMode::Tick(float Delta)
     }
     if(Action==TEXT("remember")) Row->SetBoolField(TEXT("rememberAccount"),S->GetBoolField(TEXT("expectedRemember")));
     if(Action==TEXT("control")) Row->SetStringField(TEXT("control"),S->GetStringField(TEXT("name")));
+    if (Action.Contains(TEXT("CharacterLoginReplay")) || ReplayOpcode)
+    {
+        Row->SetStringField(TEXT("source"), TEXT("offline-packet-replay"));
+        Row->SetNumberField(TEXT("sessionState"), int32(Controller->ConnectionManager->GetState()));
+        Row->SetNumberField(TEXT("replayCharacter"), ReplayGuid);
+        if (ReplayOpcode) Row->SetStringField(TEXT("opcode"), FString::Printf(TEXT("%04X"), ReplayOpcode));
+        if (!ReplayMessage.IsEmpty()) Row->SetStringField(TEXT("message"), ReplayMessage);
+    }
     Row->SetBoolField(TEXT("playing"),Audio->IsGlueMusicPlaying());Row->SetNumberField(TEXT("pcmBytes"),Audio->GetGlueGeneratedBytes());Row->SetNumberField(TEXT("gain"),Audio->GetMusicGain());Row->SetNumberField(TEXT("effects"),Audio->GetGlueEffectCount());
     int32 Scenes=0,Previews=0,Audios=0;for(TActorIterator<AWowLoginScene> It(GetWorld());It;++It) ++Scenes;for(TActorIterator<AWowCharacterPreview> It(GetWorld());It;++It) ++Previews;for(TActorIterator<AWowAudioManager> It(GetWorld());It;++It) ++Audios;
     Row->SetNumberField(TEXT("scenes"),Scenes);Row->SetNumberField(TEXT("previews"),Previews);
@@ -260,7 +349,7 @@ void AWowLoginTestGameMode::Tick(float Delta)
     Results.Add(MakeShared<FJsonValueObject>(Row));FString CaptureName;
     if(S->TryGetStringField(TEXT("capture"),CaptureName))
     {
-        if(S->HasField(TEXT("cursor")) || Action==TEXT("loadingBar") || Action==TEXT("progress") || Action==TEXT("realm") || Action==TEXT("select") || Action==TEXT("create") || Action==TEXT("login") || Action==TEXT("expansion")){PendingCapture=CaptureName;Changed=Now;Phase=3;}
+        if(S->HasField(TEXT("cursor")) || Action==TEXT("loadingBar") || Action==TEXT("progress") || Action==TEXT("realm") || Action==TEXT("select") || Action==TEXT("create") || Action==TEXT("login") || Action==TEXT("expansion") || Action.Contains(TEXT("CharacterLoginReplay")) || ReplayOpcode){PendingCapture=CaptureName;Changed=Now;Phase=3;}
         else {FScreenshotRequest::RequestScreenshot(Output/(CaptureName+TEXT(".png")),true,false);Phase=1;}
     }
     else ++Index;

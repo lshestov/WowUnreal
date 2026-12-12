@@ -400,6 +400,7 @@ private:
     friend class FWowPetActionBarEditingTest;
     friend class FWowBagItemOpeningTest;
     friend class FWowWorldEntryRecoveryTest;
+    friend class AWowLoginTestGameMode;
 #endif
     bool bCharacterCreatePending=false;
     uint32 CharacterCreateSendCount=0;

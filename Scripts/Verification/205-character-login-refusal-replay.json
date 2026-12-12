@@ -1,0 +1,10 @@
+{
+  "description": "Offline replay of AzerothCore's one-byte world-unavailable refusal through the real receive handler. A retained roster supports a second Enter World, followed by a replayed successful world verification packet.",
+  "steps": [
+    {"at":1, "action":"capture", "capture":"01-replay-login"},
+    {"at":5, "action":"beginCharacterLoginReplay", "capture":"02-first-entry-loading"},
+    {"at":6, "action":"characterLoginRefusal", "capture":"03-world-unavailable-refusal"},
+    {"at":7, "action":"retryCharacterLoginReplay", "capture":"04-retry-entry-loading"},
+    {"at":8, "action":"completeCharacterLoginReplay"}
+  ]
+}

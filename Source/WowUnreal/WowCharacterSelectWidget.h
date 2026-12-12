@@ -38,6 +38,7 @@ public:
     int64 GetSelectedGuid() const {return SelectedGuid;}
     bool IsDeleteDialogOpen() const {return DeleteGuid!=0;}
     bool IsSubmitting() const {return bBusy;}
+    const FString& GetStatusText() const { return Status; }
     void SetDeleteConfirmationText(const FString& Text);
     void SetStatusText(const FString& Text);
     void CompleteDeletion(bool Success,const FString& Message);
