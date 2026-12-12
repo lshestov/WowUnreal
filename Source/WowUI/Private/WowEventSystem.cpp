@@ -1650,19 +1650,12 @@ void FWowEventSystem::CompileFrameScripts(int64 Handle, const FWowFrameDef& Def)
 			ScriptCode = BuildFunctionHandlerWrapper(Script.File);
 		}
 
-		if (!ScriptCode.IsEmpty())
+		if (!FinalScripts.Contains(Script.Event))
 		{
-			FString* ExistingCode = FinalScripts.Find(Script.Event);
-			if (!ExistingCode)
-			{
-				ScriptEventOrder.Add(Script.Event);
-				FinalScripts.Add(Script.Event, ScriptCode);
-			}
-			else
-			{
-				*ExistingCode = ScriptCode;
-			}
+			ScriptEventOrder.Add(Script.Event);
 		}
+		// SetFrameScript clears the handler when the last declaration is empty.
+		FinalScripts.Add(Script.Event, MoveTemp(ScriptCode));
 	}
 
 	for (const FString& ScriptEvent : ScriptEventOrder)

@@ -354,6 +354,41 @@ bool FHudMixedXmlScriptContent::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudEmptyXmlScriptOverrides, "WowUnreal.Hud.EmptyXmlScriptOverrides",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudEmptyXmlScriptOverrides::RunTest(const FString&)
+{
+    FHudFixture F;
+    const char* Xml = "<Ui><StatusBar name='StatusBarTemplate' virtual='true'><Scripts>"
+        "<OnUpdate>InheritedUpdateRan = true</OnUpdate><OnShow>InheritedShowRan = true</OnShow>"
+        "<OnEvent>InheritedEventRan = true</OnEvent></Scripts></StatusBar>"
+        "<StatusBar name='OrdinaryBar' inherits='StatusBarTemplate'/>"
+        "<StatusBar name='ChainedBar' inherits='StatusBarTemplate'><Scripts>"
+        "<OnUpdate inherit='prepend'/><OnShow inherit='append'/></Scripts></StatusBar>"
+        "<StatusBar name='ProgressBar' inherits='StatusBarTemplate'><Scripts>"
+        "<OnLoad>ProgressBarLoaded = true</OnLoad><OnUpdate></OnUpdate><OnShow/><OnEvent/>"
+        "</Scripts></StatusBar></Ui>";
+    TArray<uint8> Bytes;
+    Bytes.Append(reinterpret_cast<const uint8*>(Xml), FCStringAnsi::Strlen(Xml));
+    const auto Parsed = FWowFrameXmlParser::ParseXml(Bytes, TEXT("StatusBarScriptFixture"));
+    if (!TestEqual(TEXT("Template and all three bars parse"), Parsed.Num(), 4)) return false;
+    for (const auto& Entry : Parsed) F.Frames.CreateFrame(Entry.FrameDef);
+
+    const int64 ProgressBar = F.Frames.FindFrame(TEXT("ProgressBar"));
+    TestTrue(TEXT("The progress bar's own initialization runs"), F.Lua.ExecuteString(TEXT("assert(ProgressBarLoaded)")));
+    TestFalse(TEXT("An empty OnUpdate clears the inherited handler"), F.Events.RunFrameScript(ProgressBar, TEXT("OnUpdate"), {TEXT("0.1")}));
+    TestFalse(TEXT("A self-closing OnShow clears the inherited handler"), F.Events.RunFrameScript(ProgressBar, TEXT("OnShow")));
+    TestFalse(TEXT("A self-closing OnEvent clears the inherited handler"), F.Events.RunFrameScript(ProgressBar, TEXT("OnEvent")));
+    TestTrue(TEXT("A sibling without an override still runs its inherited handler"),
+        F.Events.RunFrameScript(F.Frames.FindFrame(TEXT("OrdinaryBar")), TEXT("OnUpdate"), {TEXT("0.1")}) &&
+        F.Lua.ExecuteString(TEXT("assert(InheritedUpdateRan)")));
+    const int64 ChainedBar = F.Frames.FindFrame(TEXT("ChainedBar"));
+    TestTrue(TEXT("An empty prepend preserves the inherited handler"),
+        F.Events.RunFrameScript(ChainedBar, TEXT("OnUpdate"), {TEXT("0.1")}));
+    TestTrue(TEXT("An empty append preserves the inherited handler"), F.Events.RunFrameScript(ChainedBar, TEXT("OnShow")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudUnitBarArt,"WowUnreal.Hud.StockUnitBarArt",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudUnitBarArt::RunTest(const FString&)
 {

@@ -20,6 +20,13 @@ static FLinearColor ParseColor(const FXmlNode* Node);
 
 namespace
 {
+bool IsEmptyScriptChain(const FWowScriptHandler& Handler, const TCHAR* Inherit)
+{
+    return Handler.File.IsEmpty() &&
+        (FCString::Stricmp(Inherit, TEXT("prepend")) == 0 || FCString::Stricmp(Inherit, TEXT("append")) == 0) &&
+        Handler.Code.TrimStartAndEnd().IsEmpty();
+}
+
 FString FontFlagsFromXml(FString Flags, const FString& Outline, bool Monochrome)
 {
     if (Outline.Equals(TEXT("NORMAL"), ESearchCase::IgnoreCase)) Flags += TEXT(" OUTLINE");
@@ -694,7 +701,10 @@ static TArray<FWowScriptHandler> ParseScripts(const FXmlNode* ScriptsNode)
 		{
 			Handler.File = FileAttr;
 		}
-		Result.Add(MoveTemp(Handler));
+		if (!IsEmptyScriptChain(Handler, *Child->GetAttribute(TEXT("inherit"))))
+		{
+			Result.Add(MoveTemp(Handler));
+		}
 	}
 	return Result;
 }
@@ -1027,9 +1037,10 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 				{
 					SH.File = UTF8_TO_TCHAR(Script.attribute("file").as_string());
 				}
-				if (!SH.Code.IsEmpty() || !SH.File.IsEmpty())
+				// An explicit empty handler clears the same script inherited from a template.
+				if (!IsEmptyScriptChain(SH, UTF8_TO_TCHAR(Script.attribute("inherit").as_string())))
 				{
-					Def.Scripts.Add(SH);
+					Def.Scripts.Add(MoveTemp(SH));
 				}
 			}
 		}
