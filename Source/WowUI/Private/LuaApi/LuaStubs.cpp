@@ -822,20 +822,20 @@ static int L_UnitName(lua_State* L)
             if(Pair.Value.Pet.Guid==Guid && !Pair.Value.PetName.IsEmpty()) {lua_pushstring(L,TCHAR_TO_UTF8(*Pair.Value.PetName)); return 1;}
         // For NPCs, look up by entry ID in creature name cache
         FWowEntity* Entity = Ctx->EntityManager->Find(Guid);
+        if (Entity && !Entity->IsUnit())
+        {
+            lua_pushnil(L);
+            return 1;
+        }
         if (Entity && !Entity->IsPlayer())
         {
-            UE_LOG(LogWowLuaStub, Log, TEXT("UnitName: Looking up creature Entry=%u, GUID=%llu"), Entity->Entry, Entity->Guid);
-
             if (const FString* CreatureName = Ctx->ConnectionManager->PacketHandler.CreatureNameCache.Find(Entity->Entry))
             {
-                UE_LOG(LogWowLuaStub, Log, TEXT("UnitName: Found cached name '%s' for Entry=%u"), **CreatureName, Entity->Entry);
                 lua_pushstring(L, TCHAR_TO_UTF8(**CreatureName));
                 return 1;
             }
             else
             {
-                // Name not cached yet - send query request
-                UE_LOG(LogWowLuaStub, Warning, TEXT("UnitName: No cached name for Entry=%u, sending creature query"), Entity->Entry);
                 Ctx->ConnectionManager->SendCreatureQuery(Entity->Entry, Entity->Guid);
 
                 // Return a temporary name until the query response arrives

@@ -2580,9 +2580,9 @@ void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 			ConnectionManager->SendNameQuery(Entity.Guid);
 		}
 	}
-	else if (Entity.Entry > 0) // Creature or GameObject
+	else if (Entity.IsUnit() && Entity.Entry > 0)
 	{
-		// Check if we already have the creature name
+		// Items and game objects have their own template namespaces.
 		if (!ConnectionManager->PacketHandler.CreatureNameCache.Contains(Entity.Entry))
 		{
 			ConnectionManager->SendCreatureQuery(Entity.Entry, Entity.Guid);

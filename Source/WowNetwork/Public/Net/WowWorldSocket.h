@@ -4,6 +4,7 @@
 #include "Crypto/WowAuthCrypt.h"
 
 struct FWowCharacterInfo;
+class FWowPacketHandler;
 
 DECLARE_DELEGATE_OneParam(FOnWorldAuthResult, bool);
 DECLARE_DELEGATE_OneParam(FOnCharacterListReceived, const TArray<FWowCharacterInfo>&);
@@ -34,6 +35,11 @@ public:
 
     /** Send a raw packet */
     void SendPacket(uint32 Opcode, const TArray<uint8>& Data = {});
+
+    // Creature template requests are tracked on the game thread for this realm connection.
+    bool BeginCreatureQuery(uint32 Entry, double Now);
+    void ObserveCreatureQueryResponse(const TArray<uint8>& Data, const FWowPacketHandler& Handler);
+    void ResetCreatureQueries();
 
     // FRunnable
     virtual bool Init() override;
@@ -80,5 +86,7 @@ private:
     };
     TQueue<FQueuedPacket> SendQueue;
 
+    TMap<uint32, double> PendingCreatureQueries;
+    TSet<uint32> MissingCreatureTemplates;
     FCriticalSection SocketLock;
 };

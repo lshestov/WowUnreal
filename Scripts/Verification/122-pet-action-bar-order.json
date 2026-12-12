@@ -15,13 +15,14 @@
   ],
   "qaRelogPacketFrames": [
     {"name":"restoredRealmPetActionBar","direction":"rx","opcode":"0179","minBytes":58},
-    {"name":"noClientReapplication","direction":"tx","opcode":"0174","minCount":0,"maxCount":0}
+    {"name":"noClientReapplication","direction":"tx","opcode":"0174","minCount":0,"maxCount":0},
+    {"name":"oneFollowFromRestoredButton","phase":"pet-hotkey","direction":"tx","opcode":"0175","minBytes":20,"maxBytes":20,"minCount":1,"maxCount":1}
   ],
   "steps": [
     {"op":"wait_world","timeout":140},
     {"op":"wait_floor","timeout":80},
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARLOCK' and IsSpellKnown(688)); CastSpellByID(688)"},
-    {"op":"lua_wait","condition":"UnitExists('pet') and UnitName('pet')=='Imp' and PetActionButton1:IsVisible() and PetActionButton2:IsVisible() and GetPetActionInfo(1)=='PET_ACTION_ATTACK' and GetPetActionInfo(2)=='PET_ACTION_FOLLOW'","timeout":20},
+    {"op":"lua_wait","condition":"UnitExists('pet') and UnitCreatureFamily('pet')=='Imp' and UnitName('pet') and UnitName('pet')~='Unknown' and PetActionButton1:IsVisible() and PetActionButton2:IsVisible() and GetPetActionInfo(1)=='PET_ACTION_ATTACK' and GetPetActionInfo(2)=='PET_ACTION_FOLLOW'","timeout":20},
     {"op":"lua","code":"SetCVar('lockActionBars','0'); LOCK_ACTIONBAR='0'; print('QA_MOVE pet-swap')"},
     {"op":"capture","name":"01-imp-attack-follow-before-drag"},
     {"op":"drag_frame","name":"PetActionButton1","destination":"PetActionButton2"},
@@ -34,7 +35,18 @@
   "qaRelogSteps": [
     {"op":"wait_world","timeout":140},
     {"op":"wait_floor","timeout":80},
-    {"op":"lua_wait","condition":"UnitExists('pet') and UnitName('pet')=='Imp' and PetActionButton1:IsVisible() and PetActionButton2:IsVisible() and GetPetActionInfo(1)=='PET_ACTION_FOLLOW' and GetPetActionInfo(2)=='PET_ACTION_ATTACK'","timeout":20},
-    {"op":"capture","name":"03-imp-follow-attack-after-relog"}
+    {"op":"lua_wait","condition":"UnitExists('pet') and UnitCreatureFamily('pet')=='Imp' and UnitName('pet') and UnitName('pet')~='Unknown' and PetActionButton1:IsVisible() and PetActionButton2:IsVisible() and GetPetActionInfo(1)=='PET_ACTION_FOLLOW' and GetPetActionInfo(2)=='PET_ACTION_ATTACK'","timeout":20},
+    {"op":"capture","name":"03-imp-follow-attack-after-relog"},
+    {"op":"lua","code":"assert(GetBindingAction('CTRL-1')=='BONUSACTIONBUTTON1'); print('QA_MOVE pet-hotkey')"},
+    {"op":"input_key","name":"LeftControl","event":"press"},
+    {"op":"input_key","name":"One","event":"press"},
+    {"op":"lua","code":"assert(PetActionButton1:GetButtonState()=='PUSHED')"},
+    {"op":"input_key","name":"LeftControl","event":"release"},
+    {"op":"input_key","name":"One","event":"release"},
+    {"op":"lua","code":"assert(PetActionButton1:GetButtonState()=='NORMAL' and GetPetActionInfo(1)=='PET_ACTION_FOLLOW')"},
+    {"op":"hover_frame","name":"PetActionButton1","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:IsOwned(PetActionButton1) and GameTooltipTextLeft1:GetText():find(PET_ACTION_FOLLOW,1,true)==1 and GameTooltipTextLeft1:GetText():find('CTRL-1',1,true)","timeout":5},
+    {"op":"wait","seconds":2},
+    {"op":"capture","name":"04-restored-command-and-hotkey"}
   ]
 }

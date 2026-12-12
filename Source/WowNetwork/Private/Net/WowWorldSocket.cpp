@@ -30,6 +30,7 @@ static constexpr uint16 SMSG_WARDEN_DATA         = 0x02E6;
 
 // Auth result codes
 static constexpr uint8 AUTH_OK = 0x0C;
+static constexpr uint32 CreatureQueryMissingMask = 0x80000000u;
 
 // ── Construction / Destruction ─────────────────────────────────────────────────
 
@@ -569,6 +570,45 @@ void FWowWorldSocket::SendPlayerLogin(uint64 Guid)
 
     UE_LOG(LogWowWorld, Log, TEXT("Sending CMSG_PLAYER_LOGIN for GUID %llu"), Guid);
     SendPacket(CMSG_PLAYER_LOGIN, Data);
+}
+
+bool FWowWorldSocket::BeginCreatureQuery(uint32 Entry, double Now)
+{
+    if (!Entry || (Entry & CreatureQueryMissingMask) || MissingCreatureTemplates.Contains(Entry)) return false;
+    if (const double* Deadline = PendingCreatureQueries.Find(Entry))
+    {
+        if (Now < *Deadline) return false;
+        UE_LOG(LogWowWorld, Warning, TEXT("Creature query timed out for Entry=%u. Retrying."), Entry);
+    }
+    PendingCreatureQueries.Add(Entry, Now + 15.0);
+    return true;
+}
+
+void FWowWorldSocket::ObserveCreatureQueryResponse(const TArray<uint8>& Data, const FWowPacketHandler& Handler)
+{
+    FPacketReader Reader(Data);
+    if (!Reader.CanRead(4)) return;
+    const uint32 WireEntry = Reader.ReadU32();
+    if (WireEntry & CreatureQueryMissingMask)
+    {
+        const uint32 Entry = WireEntry & ~CreatureQueryMissingMask;
+        if (!Reader.Remaining() && PendingCreatureQueries.Remove(Entry))
+        {
+            MissingCreatureTemplates.Add(Entry);
+            UE_LOG(LogWowWorld, Warning, TEXT("CREATURE_QUERY_RESPONSE: Entry=%u not found"), Entry);
+        }
+    }
+    else if (Handler.CreatureQueryDetails.Contains(WireEntry))
+    {
+        PendingCreatureQueries.Remove(WireEntry);
+        MissingCreatureTemplates.Remove(WireEntry);
+    }
+}
+
+void FWowWorldSocket::ResetCreatureQueries()
+{
+    PendingCreatureQueries.Reset();
+    MissingCreatureTemplates.Reset();
 }
 
 void FWowWorldSocket::SendPacket(uint32 Opcode, const TArray<uint8>& Data)

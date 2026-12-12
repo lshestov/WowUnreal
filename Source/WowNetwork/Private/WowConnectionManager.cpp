@@ -181,7 +181,18 @@ void UWowConnectionManager::SelectRealm(int32 I)
             }
             return;
         }
+        if (Opcode == WowOpcode::SMSG_CLIENTCACHE_VERSION)
+        {
+            const auto PreviousVersion = PacketHandler.ClientCacheVersion;
+            PacketHandler.HandlePacket(Opcode, Data);
+            if (WorldSocket && PreviousVersion.IsSet() && PreviousVersion != PacketHandler.ClientCacheVersion)
+                WorldSocket->ResetCreatureQueries();
+            return;
+        }
+
         PacketHandler.HandlePacket(Opcode, Data);
+        if (Opcode == WowOpcode::SMSG_CREATURE_QUERY_RESPONSE && WorldSocket)
+            WorldSocket->ObserveCreatureQueryResponse(Data, PacketHandler);
     });
 
     // Allow packet handler to send responses back to the server (e.g. TIME_SYNC_RESP)
@@ -1703,13 +1714,15 @@ void UWowConnectionManager::SendNameQuery(int64 Guid)
 void UWowConnectionManager::SendCreatureQuery(int32 Entry, int64 Guid)
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
+    const uint32 CreatureEntry = static_cast<uint32>(Entry);
+    if (PacketHandler.CreatureQueryDetails.Contains(CreatureEntry) ||
+        !WorldSocket->BeginCreatureQuery(CreatureEntry, FPlatformTime::Seconds())) return;
 
     TArray<uint8> Data;
     Data.Reserve(12);
 
     // Entry (uint32)
-    uint32 E = static_cast<uint32>(Entry);
-    Data.Append(reinterpret_cast<const uint8*>(&E), 4);
+    Data.Append(reinterpret_cast<const uint8*>(&CreatureEntry), 4);
 
     // GUID (uint64)
     uint64 G = static_cast<uint64>(Guid);

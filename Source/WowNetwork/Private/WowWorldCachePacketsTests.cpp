@@ -1,6 +1,7 @@
 #include "WowPacketHandler.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Mpq/MpqManager.h"
+#include "Net/WowWorldSocket.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 
@@ -45,6 +46,45 @@ bool FWowWorldQueryCacheTest::RunTest(const FString&)
     Vehicle.SetField(UnitField::MOUNTDISPLAYID, 777);
     Handler.HandlePacket(WowOpcode::SMSG_DISMOUNT, {1,42,0});
     TestEqual(TEXT("Malformed dismount does not change mount"), Vehicle.GetField(UnitField::MOUNTDISPLAYID), 777u);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCreatureQueryRetryTest, "WowUnreal.Network.CreatureQueryRetry",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowCreatureQueryRetryTest::RunTest(const FString&)
+{
+    FWowWorldSocket Socket;
+    FWowPacketHandler Handler;
+    constexpr uint32 Imp = 416;
+    constexpr uint32 Missing = 999;
+    TestTrue(TEXT("The first request for a creature entry is allowed"), Socket.BeginCreatureQuery(Imp, 100.0));
+    TestFalse(TEXT("Repeated lookups for the same entry share the pending request"), Socket.BeginCreatureQuery(Imp, 101.0));
+    TestTrue(TEXT("Another entry can be queried while the first is pending"), Socket.BeginCreatureQuery(Missing, 101.0));
+
+    AddExpectedMessagePlain(TEXT("Creature query timed out for Entry=416. Retrying."), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Exact, 1);
+    TestTrue(TEXT("An unanswered request can be retried after its deadline"), Socket.BeginCreatureQuery(Imp, 115.0));
+    TestFalse(TEXT("A retry also reserves one request for that entry"), Socket.BeginCreatureQuery(Imp, 115.0));
+
+    TArray<uint8> Reply = {0xA0, 0x01, 0, 0, 'I', 'm', 'p', 0, 0, 0, 0, 0, 0};
+    Socket.ObserveCreatureQueryResponse(Reply, Handler);
+    TestFalse(TEXT("A truncated positive response leaves the request pending"), Socket.BeginCreatureQuery(Imp, 116.0));
+    Reply.AddZeroed(77);
+    Handler.HandlePacket(WowOpcode::SMSG_CREATURE_QUERY_RESPONSE, Reply);
+    Socket.ObserveCreatureQueryResponse(Reply, Handler);
+    TestEqual(TEXT("The validated reply caches the creature name"), Handler.CreatureNameCache.FindRef(Imp), FString(TEXT("Imp")));
+    TestTrue(TEXT("The validated reply releases the socket's pending request"), Socket.BeginCreatureQuery(Imp, 116.0));
+
+    Socket.ObserveCreatureQueryResponse({0xE7, 0x03, 0, 0x80, 0}, Handler);
+    AddExpectedMessagePlain(TEXT("Creature query timed out for Entry=999. Retrying."), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Exact, 1);
+    TestTrue(TEXT("A malformed rejection does not prevent retry"), Socket.BeginCreatureQuery(Missing, 116.0));
+    AddExpectedMessagePlain(TEXT("CREATURE_QUERY_RESPONSE: Entry=999 not found"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Exact, 1);
+    Socket.ObserveCreatureQueryResponse({0xE7, 0x03, 0, 0x80}, Handler);
+    Socket.ObserveCreatureQueryResponse({0xE7, 0x03, 0, 0x80}, Handler);
+    TestFalse(TEXT("The server's exact negative response suppresses requests beyond the retry interval"), Socket.BeginCreatureQuery(Missing, 140.0));
+
+    Socket.ResetCreatureQueries();
+    TestTrue(TEXT("A new cache version allows a fresh query for a previously missing entry"), Socket.BeginCreatureQuery(Missing, 140.0));
     return true;
 }
 

@@ -56,6 +56,11 @@ bool FIdleWowLootAssignments::RunTest(const FString&)
     TestFalse(TEXT("Solo loot clears both previous assignments"),State->Lines.ContainsByPredicate([](const auto& Line) {
         return Line.Text.Contains(TEXT("Leader")) || Line.Text.Contains(TEXT("Scout"));
     }));
+    auto& Object = Handler.EntityManager.PromoteToTyped(2, WowTypeMask::OBJECT | WowTypeMask::GAMEOBJECT);
+    Object.Entry = Corpse.Entry;
+    Context.WorldMouseoverGuid = Object.Guid;
+    TestTrue(TEXT("A game object sharing a template number cannot inherit the creature name"),
+        Lua.ExecuteString(TEXT("assert(UnitName('mouseover') == nil)"), TEXT("=NonUnitMouseover")));
     return true;
 }
 #endif
