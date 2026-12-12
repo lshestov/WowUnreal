@@ -603,11 +603,12 @@ void AWowLoginController::UpdateLoginScene()
 {
     if (!LoginWidget) return;
     auto* Mpq = WorldManager ? WorldManager->GetMpqManager() : nullptr;
-    if (LoginWidget->GetCurrentExpansion() == EWowExpansion::WrathOfTheLichKing && Mpq && Mpq->IsInitialized())
+    if (Mpq && Mpq->IsInitialized())
     {
-        EnsureMenuAudio();
+        const auto Theme = FWowLoginTheme::For(LoginWidget->GetCurrentExpansion());
+        EnsureMenuAudio(Theme.MusicOverride);
         LoginScene = GetWorld()->SpawnActor<AWowLoginScene>();
-        if (LoginScene && !LoginScene->Setup(WorldManager, MenuAudio))
+        if (LoginScene && !LoginScene->Setup(WorldManager, MenuAudio, Theme.ModelOverride))
         {
             LoginScene->Destroy();
             LoginScene = nullptr;
@@ -616,11 +617,11 @@ void AWowLoginController::UpdateLoginScene()
     LoginWidget->SetScene(LoginScene, Mpq, MenuAudio);
 }
 
-void AWowLoginController::EnsureMenuAudio()
+void AWowLoginController::EnsureMenuAudio(const FString& MusicOverride)
 {
     if(!MenuAudio) MenuAudio=Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(GetWorld(),AWowAudioManager::StaticClass()));
     if(!MenuAudio) MenuAudio=GetWorld()->SpawnActor<AWowAudioManager>();
-    if(MenuAudio && WorldManager){MenuAudio->SetMpqManager(WorldManager->GetMpqManager());MenuAudio->SetGlueMode(true);}
+    if(MenuAudio && WorldManager){MenuAudio->SetMpqManager(WorldManager->GetMpqManager());MenuAudio->SetGlueMode(true, MusicOverride);}
 }
 
 void AWowLoginController::Tick(float DeltaTime)
@@ -1092,9 +1093,11 @@ void AWowLoginController::HandleExpansionChanged(uint8 ExpansionIndex)
     }
     if (ExpansionIndex != uint8(EWowExpansion::WrathOfTheLichKing))
     {
-        if (MenuAudio) MenuAudio->SetGlueMode(false);
         if (ConnectionManager->GetState() != EWowSessionState::Disconnected)
+        {
             ConnectionManager->Disconnect();
+            SetStatusText(FString());
+        }
     }
     UpdateLoginScene();
 }

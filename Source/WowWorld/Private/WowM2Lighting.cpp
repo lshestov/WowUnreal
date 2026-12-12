@@ -24,7 +24,7 @@ FWowM2LightSample FWowM2Lighting::Sample(const FM2Data& Model,int32 Index,float 
     Out.Diffuse=Color(L.DiffuseColor,L.DiffuseIntensity); Out.Ambient=Color(L.AmbientColor,L.AmbientIntensity);
     Out.Start=FMath::Max(0.f,Scalar(L.AttenuationStart,0)); Out.End=Scalar(L.AttenuationEnd,0);
     Out.Radius=Out.End>Out.Start && Out.End>0?Out.End:(FMath::Sqrt(.7f*.7f+4*.03f*100)-.7f)/(2*.03f);
-    Out.Visible=Scalar(L.Visibility,1)>0 && !Out.Diffuse.IsAlmostBlack();
+    const bool bActive = Scalar(L.Visibility,1) > 0;
     TArray<int32,TInlineAllocator<32>> Chain;
     for(int32 Bone=L.Bone;Model.Bones.IsValidIndex(Bone);Bone=Model.Bones[Bone].ParentBone)
     {
@@ -50,6 +50,43 @@ FWowM2LightSample FWowM2Lighting::Sample(const FM2Data& Model,int32 Index,float 
     }
     Out.Position=Matrix.TransformPosition(FWowCoordinate::ModelToUE(L.Position));
     Out.Direction=Matrix.TransformVectorNoScale(FVector::DownVector).GetSafeNormal();
-    if(Out.Position.ContainsNaN() || !FMath::IsFinite(Out.Radius+Out.Start+Out.End+Out.Diffuse.R+Out.Diffuse.G+Out.Diffuse.B)) Out.Visible=false;
+    const auto Finite = [](FLinearColor C) { return FMath::IsFinite(C.R) && FMath::IsFinite(C.G) && FMath::IsFinite(C.B); };
+    Out.bEnabled = bActive && !Out.Position.ContainsNaN() && !Out.Direction.ContainsNaN()
+        && Finite(Out.Ambient) && Finite(Out.Diffuse) && FMath::IsFinite(Out.Radius + Out.Start + Out.End);
+    Out.Visible = Out.bEnabled && !Out.Diffuse.IsAlmostBlack();
     return Out;
+}
+
+FWowGlueLighting FWowM2Lighting::SampleGlue(const FM2Data& Model, float AgeMs)
+{
+    FWowGlueLighting Result;
+    if (Model.Lights.IsEmpty()) Result.Ambient = FLinearColor::White;
+    FVector Sun = FVector::ZeroVector;
+    TArray<FWowM2LightSample, TInlineAllocator<2>> Directionals;
+    for (int32 Index = 0; Index < Model.Lights.Num(); ++Index)
+    {
+        const auto Light = Sample(Model, Index, AgeMs, AgeMs);
+        if (!Light.bEnabled) continue;
+        if (Model.Lights[Index].Type == 1)
+        {
+            if (Light.Visible && Result.Points.Num() < 4) Result.Points.Add({Light.Position, Light.Diffuse});
+            continue;
+        }
+        Result.Ambient += Light.Ambient;
+        if (!Light.Visible) continue;
+        const auto& Color = Light.Diffuse;
+        Sun += Light.Direction * (0.212671f * Color.R + 0.71516f * Color.G + 0.072169f * Color.B);
+        Directionals.Add(Light);
+    }
+
+    // CM2Lighting projects the directional sources onto one luminance-weighted sun.
+    // A quarter of the unaligned intensity becomes ambient light.
+    if (Sun.Normalize(0.00001)) Result.Direction = Sun;
+    for (const auto& Light : Directionals)
+    {
+        const float Projection = FVector::DotProduct(Light.Direction, Result.Direction);
+        Result.Diffuse += Light.Diffuse * (1.25f * Projection - 0.25f);
+        Result.Ambient += Light.Diffuse * (0.25f * (1.f - Projection));
+    }
+    return Result;
 }

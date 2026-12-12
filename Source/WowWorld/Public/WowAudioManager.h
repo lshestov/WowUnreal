@@ -21,10 +21,11 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaTime) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
-    void SetGlueMode(bool Enabled);
+    void SetGlueMode(bool Enabled, const FString& MusicOverride = FString());
     void PlayGlueEffect(uint32 SoundEntryId);
     void StopGlueEffects();
     bool IsGlueMusicPlaying() const;
+    const FString& GetGlueMusicPath() const { return GlueMusicPath; }
     uint64 GetGlueGeneratedBytes() const;
     float GetMusicGain() const;
     int32 GetGlueEffectCount() const {return GlueEffects.Num();}
@@ -109,8 +110,10 @@ private:
     };
     TMap<FString,FDecodedSound> SoundCache;
     static FDecodedSound DecodeSound(const TArray<uint8>& Raw);
-    TFuture<FDecodedSound> GlueDecode;
-    FString GlueMusicName,GlueMusicPath;
+    TMap<FString, TFuture<FDecodedSound>> GlueDecodes;
+    TSet<FString> GlueMusicPaths;
+    FString GlueMusicOverride;
+    FString GlueMusicPath;
     bool bGlueMode=false,bGlueRequested=false;
     float GlueMusicGain=1,GlueAmbienceGain=1;
     UPROPERTY() TArray<TObjectPtr<UAudioComponent>> GlueEffects;

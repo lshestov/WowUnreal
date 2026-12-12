@@ -41,7 +41,10 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     Model=MoveTemp(InModel); Random.Initialize(GetUniqueID());
     bPersistentGeometry = !PersistentRenderPasses.IsEmpty();
     const bool bUseModelMaterials = bGlueScene || bPersistentGeometry;
-    for(int32 I=0;!bPersistentGeometry && I<FMath::Min(Model->ParticleEmitters.Num(),64);++I)
+    // The full-screen portal has 87 emitters. It shares the existing 8192-particle
+    // login budget, while in-world effects keep their smaller per-model limit.
+    const int32 EmitterLimit = bGlueScene ? 128 : 64;
+    for(int32 I=0;!bPersistentGeometry && I<FMath::Min(Model->ParticleEmitters.Num(),EmitterLimit);++I)
     {
         const auto& E=Model->ParticleEmitters[I];
         if((E.EmitterType!=1 && E.EmitterType!=2) || !(E.Flags&0x60000) || E.BlendMode<2 || E.BlendMode>4 || !Model->TexturePaths.IsValidIndex(E.Texture)) continue;
@@ -309,7 +312,10 @@ void UWowM2EmitterComponent::RenderGeometry()
             FLinearColor C=Color;
             if(bGlueScene && !(Pass.Flags&1))
             {
-                const auto Lit=(GlueAmbient+GlueDiffuse*FMath::Max(0.f,FVector::DotProduct(N,-GlueDirection))).GetClamped();C.R*=Lit.R;C.G*=Lit.G;C.B*=Lit.B;
+                const auto Lit = GlueLighting.Shade(P, N);
+                C.R *= Lit.R;
+                C.G *= Lit.G;
+                C.B *= Lit.B;
             }
             Colors.Add(C);
         }
@@ -397,7 +403,8 @@ void UWowM2EmitterComponent::TickComponent(float Delta,ELevelTick Type,FActorCom
 {
     Super::TickComponent(Delta,Type,Function); if(!Model || !Mesh) return;
     const double Now=FPlatformTime::Seconds(); const float Elapsed=FMath::Max(0.f,float(Now-LastAt)),TimeMs=float((Now-StartedAt)*1000); LastAt=Now;
-    if(!bPersistentGeometry && Emitting && Now>=EmitUntil) StopEmitting();
+    // Login scenes own their renderer until EndPlay, even after a long pause between frames.
+    if(!bGlueScene && !bPersistentGeometry && Emitting && Now>=EmitUntil) StopEmitting();
     AnimateBones(TimeMs);
     AdvanceParticles(Elapsed,TimeMs);
     UpdateRibbons(Elapsed,AnimationTimeMs);

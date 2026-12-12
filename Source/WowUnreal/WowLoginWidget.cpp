@@ -51,8 +51,7 @@ void SWowLoginWidget::SetScene(AWowLoginScene* InScene,FMpqManager* Mpq,AWowAudi
     StockControls.Remove(TEXT("Login"));
     StockControls.Remove(TEXT("Options"));
     StockControls.Remove(TEXT("Quit"));
-    const FString Notice = CurrentExpansion == EWowExpansion::WrathOfTheLichKing
-        ? TEXT("Unable to load the Wrath login scene.") : TEXT("Login is not available for this expansion yet.");
+    const FString Notice = TEXT("Unable to load this login scene.");
     ScreenBody->SetContent(SNew(SBorder)
         .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox")).BorderBackgroundColor(GetBackgroundColor())
         .HAlign(HAlign_Center).VAlign(VAlign_Center)
@@ -133,7 +132,17 @@ void SWowLoginWidget::BuildStockLayout()
     auto Backdrop=[&](FWowBackdrop D)
     {auto* B=NewObject<UWowBackdropWidget>();Backdrops.Add(TStrongObjectPtr<UWowBackdropWidget>(B));B->Configure(D,Cast<UTexture2D>(Art->Brush(D.BgFile)->GetResourceObject()),Cast<UTexture2D>(Art->Brush(D.EdgeFile)->GetResourceObject()),1);return B->TakeWidget();};
     Canvas->AddSlot().Anchors(FAnchors(0,0,1,1)).Offset(FMargin(0))[SNew(SLoginViewport).Scene(Scene.Get())];
-    Put(SNew(SImage).Image(Art->Brush(TEXT("Interface\\Glues\\Common\\Glues-WoW-WotLKLogo"))),3,7,256,128);
+    Put(SNew(SImage).Image(Art->Brush(FWowLoginTheme::For(CurrentExpansion).Logo)),3,7,256,128);
+    if (CurrentExpansion != EWowExpansion::WrathOfTheLichKing)
+    {
+        // Keep the draft in the detached edit boxes. Preview tabs must never submit it.
+        StatusLabel.Reset();
+        bOptions = false;
+        ExpansionFooter->SetEnabled(true);
+        Put(Label(TEXT("Preview only. Select Wrath of the Lich King to log in."),14),-300,-44,600,26,.5f,1);
+        ScreenBody->SetContent(Canvas);
+        return;
+    }
     Put(SNew(SImage).Image(Art->Brush(TEXT("Interface\\Glues\\Mainmenu\\Glues-BlizzardLogo"))),-50,-108,100,100,.5f,1);
     Put(Label(Art->String(TEXT("BLIZZ_DISCLAIMER")),12),-360,-24,720,18,.5f,1);
     auto Version=Label(TEXT("Version 3.3.5 (12340)"),12);Version->SetJustification(ETextJustify::Left);

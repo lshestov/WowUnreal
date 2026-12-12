@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Components/SceneComponent.h"
+#include "WowGlueLighting.h"
 #include "WowM2EmitterComponent.generated.h"
 
 class FMpqManager;
@@ -36,7 +37,7 @@ public:
     // budget for the full-screen login model. Spell/character callers retain
     // their existing material path and particle budgets.
     void ConfigureGlueScene() {bGlueScene=true;}
-    void SetGlueLighting(FLinearColor Ambient,FLinearColor Diffuse,FVector Direction) {GlueAmbient=Ambient;GlueDiffuse=Diffuse;GlueDirection=Direction;}
+    void SetGlueLighting(const FWowGlueLighting& Lighting) { GlueLighting = Lighting; }
     virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Function) override;
     virtual void OnComponentDestroyed(bool Hierarchy) override;
 private:
@@ -59,8 +60,7 @@ private:
     bool LoopAnimation=false;
     bool bGlueScene=false;
     bool bPersistentGeometry=false;
-    FLinearColor GlueAmbient=FLinearColor::White,GlueDiffuse=FLinearColor::Black;
-    FVector GlueDirection=FVector::DownVector;
+    FWowGlueLighting GlueLighting;
     int32 PerEmitterCapacity=0;
     TArray<FTransform> BoneTransforms;
     TOptional<FTransform> CaptureView;

@@ -27,14 +27,20 @@ AWowLoginScene::AWowLoginScene()
     auto& P=Capture->PostProcessSettings;P.bOverride_AutoExposureMethod=true;P.AutoExposureMethod=AEM_Manual;
     P.bOverride_AutoExposureBias=true;P.AutoExposureBias=0;P.bOverride_AutoExposureApplyPhysicalCameraExposure=true;P.AutoExposureApplyPhysicalCameraExposure=false;
 }
-bool AWowLoginScene::Setup(AWowWorldManager* Manager,AWowAudioManager* Audio)
+bool AWowLoginScene::Setup(AWowWorldManager* Manager,AWowAudioManager* Audio,const FString& ModelOverride)
 {
     if(!Manager || !Manager->GetMpqManager()) return false;
-    TArray<uint8> Bytes;if(!Manager->GetMpqManager()->ReadFile(TEXT("Interface\\GlueXML\\AccountLogin.lua"),Bytes)) return false;
-    FUTF8ToTCHAR Text(reinterpret_cast<const ANSICHAR*>(Bytes.GetData()),Bytes.Num());
-    // Use the non-streaming-trial branch of the user's original Glue script.
-    FRegexMatcher Match(FRegexPattern(TEXT("else[\\s\\S]*?AccountLogin:SetModel\\(\"([^\"]+)\"\\)")),FString(Text.Length(),Text.Get()));
-    if(!Match.FindNext()) return false;const FString Path=Match.GetCaptureGroup(1).Replace(TEXT("\\\\"),TEXT("\\"));
+    FString Path = ModelOverride;
+    if (Path.IsEmpty())
+    {
+        TArray<uint8> Bytes;
+        if (!Manager->GetMpqManager()->ReadFile(TEXT("Interface\\GlueXML\\AccountLogin.lua"),Bytes)) return false;
+        FUTF8ToTCHAR Text(reinterpret_cast<const ANSICHAR*>(Bytes.GetData()),Bytes.Num());
+        // Use the non-streaming-trial branch of the user's original Glue script.
+        FRegexMatcher Match(FRegexPattern(TEXT("else[\\s\\S]*?AccountLogin:SetModel\\(\"([^\"]+)\"\\)")),FString(Text.Length(),Text.Get()));
+        if (!Match.FindNext()) return false;
+        Path = Match.GetCaptureGroup(1).Replace(TEXT("\\\\"),TEXT("\\"));
+    }
     Model=FWowDoodadManager::GetOrParseM2(Path,Manager->GetMpqManager());
     if(!Model || Model->Cameras.IsEmpty()) return false;
     SetActorLocation(FVector(0,0,-1000000));AudioManager=Audio;
@@ -90,14 +96,13 @@ void AWowLoginScene::UpdateCamera()
         Renderer->SetCaptureView(Capture->GetComponentLocation(),Capture->GetComponentRotation());
         // AccountLogin retains the M2 directional light; unlike character
         // creation GlueParent does not replace it with RaceLights.
-        for(int32 I=0;I<Model->Lights.Num();++I) if(Model->Lights[I].Type==0)
-        {const auto Light=FWowM2Lighting::Sample(*Model,I,Age,Age);Renderer->SetGlueLighting(Light.Ambient,Light.Diffuse,Light.Direction);break;}
+        Renderer->SetGlueLighting(FWowM2Lighting::SampleGlue(*Model, Age));
     }
 }
 void AWowLoginScene::Tick(float Delta)
 {
     Super::Tick(Delta);if(!Renderer || !Model) return;
-    Renderer->ExtendEmission(FPlatformTime::Seconds()+60);UpdateCamera();
+    UpdateCamera();
     const float Age=GetAgeMs(),Length=Model->Animations.Num()?Model->Animations[0].Length:0;
     if(AudioManager.IsValid() && Length>0)
         for(const auto& E:Model->Events) if(E.Token==TEXT("$DSO") && E.Times.Num())

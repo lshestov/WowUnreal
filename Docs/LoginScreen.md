@@ -1,4 +1,4 @@
-# Wrath AccountLogin scene
+# Login scenes and the Wrath sign-in form
 
 The Wrath login background uses the user's build-12340 MPQs at runtime. No
 Blizzard model, texture, font, shader bytecode or sound is embedded in this repo.
@@ -21,7 +21,10 @@ textures; `Scripts/CreateLoginSceneMaterials.py` regenerates them.
 * Glue UI BLPs, FRIZQT captions, ARIALN edit text and localized strings supply the Wrath login controls.
   The Wrath form exposes the login server (host and optional port), account
   and password. The bottom tabs keep these entries when switching versions.
-  Classic and The Burning Crusade currently show unavailable-login screens.
+  Classic and The Burning Crusade are local previews. Neither exposes the
+  sign-in form or starts another client protocol. Leaving a pending Wrath
+  attempt cancels its callbacks and clears the connection status. Returning
+  to Wrath reuses the draft in the same edit boxes.
   All three version tabs use the Glue blue-button artwork, with selected and hover states.
   The layout keeps the source 768-unit height coordinate system; compare captures
   at the same viewport resolution before judging logo/control sizes.
@@ -34,12 +37,31 @@ textures; `Scripts/CreateLoginSceneMaterials.py` regenerates them.
   The sound dialog uses original frame/check/slider artwork, blocks the form
   underneath, and closes through Done or Escape.
 
+## Expansion previews
+
+The three themes use M2 models, camera zero and sequence zero from the
+installed build-12340 archives. The portals use static camera keys. Wrath
+retains its camera motion and timed model sounds.
+
+| Tab | Model | Sequence length | SoundEntries | Emitters |
+| --- | --- | ---: | --- | ---: |
+| Classic | UI_MainMenu | 40,000 ms | 10924 GS_Retail | 28 |
+| The Burning Crusade | UI_MainMenu_BurningCrusade | 666,667 ms | 10925 GS_BurningCrusade | 87 |
+| Wrath | UI_MainMenu_Northrend | 66,667 ms | 12765 GS_LichKing | 40 |
+
+Model lighting combines directional sources and ambient-only contributions
+before applying local lights. The two Classic lights and three Outland lights
+use model-space distance and the original vertex shader's reciprocal
+attenuation. Light contributions are clamped after summation. The total
+login particle budget stays at 8,192 even for the longer Outland emitter list.
+World lights and spell emitters keep their existing budgets.
+
 ## Rendering and lifetime
 
 `AWowLoginScene` owns an isolated SceneCapture2D, the M2 renderer, one display
 render target, two quarter targets and dynamic FFX materials. The source camera
 splines, roll and diagonal FOV drive framing. The scene has its own capture list
-and source M2 directional lighting; it does not add lights to the game world.
+and source M2 lighting, isolated from the game world.
 
 Glue rendering opts into source two-texture combiners, secondary/environment UVs,
 texture addressing, display-space blending and original priority planes. Separate
@@ -50,8 +72,10 @@ Unreal bloom.
 
 Clearing the login screen destroys its scene, geometry, emitters, capture and
 render targets. The controller shares one `AWowAudioManager` between lobby and
-world. Menu transitions keep the title track; entering the world stops it and
-removes its decoded cache entry. Returning to the lobby restarts the original
+world. Switching tabs stops the old sources. Each background decode belongs
+to its MPQ path, and only the active path can start playback. Returning to a
+tab can reuse its decoded samples. Entering the world releases the cached
+menu tracks. Returning to the lobby restarts the original
 track. Finite model sounds have explicit deadlines and are stopped on scene exit.
 EndPlay stops owned components. No background timers or external decoder process
 are needed for music. UE's bundled static MP3 decoder runs asynchronously;
@@ -59,6 +83,14 @@ compressed bytes and immutable PCM are bounded and safe if its owner is destroye
 Audio options use the existing UI API and persist in `Saved/Config/WowAudio.ini`.
 
 ## Verification
+
+`33-login-expansion-tabs.json` switches rapidly between all three tabs,
+checks the actual track name and audio sample cursor, checks the model
+duration, camera keys and emitter count, and returns to a preserved Wrath
+draft. It simulates an outstanding login before cancellation. Separate editor
+tests cover a pending receive on a silent loopback connection and delivery
+of callbacks from current, cancelled and destroyed connections. Initial
+host resolution and TCP connection establishment remain synchronous.
 
 `34-login-presentation.json` exercises the actual remember checkbox and sound
 controls, dialog closure and expansion switching with a preserved login draft.

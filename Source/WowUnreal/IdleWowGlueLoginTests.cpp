@@ -2,9 +2,60 @@
 #include "Formats/M2Parser.h"
 #include "Formats/Dbc/SoundEntriesDbc.h"
 #include "WowAudioManager.h"
+#include "WowExpansionTypes.h"
+#include "WowM2Lighting.h"
+#include "Coord/WowCoordinate.h"
 #include "Mpq/MpqManager.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowPortalModels,"WowUnreal.Login.PortalModels",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FIdleWowPortalModels::RunTest(const FString&)
+{
+    FString Path;
+    if (!FParse::Value(FCommandLine::Get(),TEXT("wowdata="),Path)) return false;
+    FMpqManager Mpq;
+    if (!Mpq.Initialize(Path)) return false;
+
+    FWowGlueLighting Local;
+    Local.Points.Add({FVector::UpVector * FWowCoordinate::SCALE, FLinearColor(0.5f,0,0)});
+    const auto Facing = Local.Shade(FVector::ZeroVector, FVector::UpVector);
+    TestTrue(TEXT("Reciprocal point attenuation precedes saturation"), FMath::IsNearlyEqual(Facing.R, 0.5f / 0.73f, 0.0001f));
+    TestTrue(TEXT("No local light through the back of a face"), Local.Shade(FVector::ZeroVector, FVector::DownVector).IsAlmostBlack());
+
+    // Both portal cameras have a single authored key, unlike the moving Wrath camera.
+    for (const auto Expansion : {EWowExpansion::Classic, EWowExpansion::BurningCrusade})
+    {
+        const auto Theme = FWowLoginTheme::For(Expansion);
+        const bool Classic = Expansion == EWowExpansion::Classic;
+        const FString File = Theme.ModelOverride;
+        TArray<uint8> M2, Skin, Logo;
+        if (!TestTrue(TEXT("Portal scene and skin exist"), Mpq.ReadFile(File,M2)
+            && Mpq.ReadFile(File.LeftChop(3) + TEXT("00.skin"), Skin))) return false;
+        TestTrue(TEXT("The preview has its own logo"), Mpq.ReadFile(FString(Theme.Logo) + TEXT(".blp"), Logo) && !Logo.IsEmpty());
+        const auto Model = FM2Parser::Parse(M2,Skin);
+        if (!TestFalse(TEXT("Sequence zero available"), Model.Animations.IsEmpty())
+            || !TestEqual(TEXT("One portal camera"), Model.Cameras.Num(), 1)) return false;
+        TestEqual(TEXT("Source loop duration"), Model.Animations[0].Length, Classic ? 40000u : 666667u);
+        TestEqual(TEXT("Source emitters"), Model.ParticleEmitters.Num(), Classic ? 28 : 87);
+        TestFalse(TEXT("Portal has renderable geometry"), Model.RenderPasses.IsEmpty());
+        const auto& Positions = Model.Cameras[0].PositionTrack.Sequences;
+        TestTrue(TEXT("Original static camera key"), !Positions.IsEmpty() && Positions[0].Keys.Num() == 1);
+        const auto Lighting = FWowM2Lighting::SampleGlue(Model, 0);
+        TestEqual(TEXT("All portal point sources participate"), Lighting.Points.Num(), Classic ? 2 : 3);
+        if (Classic)
+        {
+            TestTrue(TEXT("The ambient-only second sun fills the shadowed stone"),
+                FMath::IsNearlyEqual(Lighting.Ambient.R, 0.11922f, 0.001f) && FMath::IsNearlyEqual(Lighting.Ambient.G, 0.08f, 0.001f));
+            TestTrue(TEXT("The blue directional light still contributes"), FMath::IsNearlyEqual(Lighting.Diffuse.B, 0.78882f, 0.001f));
+        }
+        else
+        {
+            TestTrue(TEXT("An all-local scene does not receive a white ambient override"), Lighting.Ambient.IsAlmostBlack());
+        }
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGlueModel,"WowUnreal.Login.WrathSourceModel",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FIdleWowGlueModel::RunTest(const FString&)
 {
@@ -17,6 +68,9 @@ bool FIdleWowGlueModel::RunTest(const FString&)
     TestEqual(TEXT("All scene render passes"),Model.RenderPasses.Num(),64);
     TestEqual(TEXT("All original particle emitters"),Model.ParticleEmitters.Num(),40);
     TestEqual(TEXT("Original source camera"),Model.Cameras.Num(),1);
+    const auto Light = FWowM2Lighting::SampleGlue(Model, 0);
+    TestTrue(TEXT("Wrath keeps its ambient-only illumination"), Light.Points.IsEmpty()
+        && FMath::IsNearlyEqual(Light.Ambient.R, 0.93295f, 0.001f) && Light.Diffuse.IsAlmostBlack());
     if(Model.Cameras.IsEmpty()) return false;const auto& C=Model.Cameras[0];
     TestEqual(TEXT("Camera shake keys retained"),C.PositionTrack.Sequences[0].Keys.Num(),93);
     bool Animated=false;for(const auto& K:C.PositionTrack.Sequences[0].Keys) Animated|=!K.Value.Equals(C.PositionTrack.Sequences[0].Keys[0].Value,.000001);
@@ -40,7 +94,7 @@ bool FIdleWowGlueAudio::RunTest(const FString&)
     FString Path;if(!FParse::Value(FCommandLine::Get(),TEXT("wowdata="),Path)) return false;
     FMpqManager Mpq;if(!Mpq.Initialize(Path)) return false;TArray<uint8> Raw;if(!Mpq.ReadFile(TEXT("DBFilesClient\\SoundEntries.dbc"),Raw)) return false;
     FDbcParser Parser;if(!Parser.Parse(Raw)) return false;FSoundEntriesDbc Entries;if(!Entries.Load(Parser)) return false;
-    for(uint32 Id:{12765u,14143u,14144u,14145u,14146u})
+    for(uint32 Id:{10924u,10925u,12765u,14143u,14144u,14145u,14146u})
     {
         const auto* E=Entries.GetById(Id);if(!TestNotNull(TEXT("Glue sound resolved through original DBC"),E)) return false;
         if(!TestTrue(TEXT("Source sound bytes read from MPQ"),Mpq.ReadFile(E->DirectoryBase+TEXT("\\")+E->FileDataID[0],Raw))) return false;

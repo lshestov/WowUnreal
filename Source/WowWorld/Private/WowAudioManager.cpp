@@ -370,48 +370,101 @@ USoundWave* AWowAudioManager::LoadSoundFromMpq(const FString& FilePath,bool bLoo
     Wave->VirtualizationMode=EVirtualizationMode::PlayWhenSilent;
     Wave->SoundGroup=ESoundGroup::SOUNDGROUP_UI;return Wave;
 }
-void AWowAudioManager::SetGlueMode(bool Enabled)
+void AWowAudioManager::SetGlueMode(bool Enabled, const FString& MusicOverride)
 {
-    if(bGlueMode==Enabled) return;bGlueMode=Enabled;bGlueRequested=false;
-    MusicComponentA->Stop();MusicComponentA->SetSound(nullptr);MusicComponentB->Stop();MusicComponentB->SetSound(nullptr);
-    AmbienceComponent->Stop();AmbienceComponent->SetSound(nullptr);StopGlueEffects();CrossfadeProgress=1;bMusicAActive=true;
-    CurrentZoneId=CurrentAreaId=PendingZoneMusicId=PendingAmbienceId=0;
-    if(!Enabled){SoundCache.Remove(GlueMusicPath);return;}
-    TArray<uint8> Raw;if(!Mpq || !Mpq->ReadFile(TEXT("Interface\\GlueXML\\GlueParent.lua"),Raw)) return;
-    const FUTF8ToTCHAR Text(reinterpret_cast<const ANSICHAR*>(Raw.GetData()),Raw.Num());
-    FRegexMatcher Match(FRegexPattern(TEXT("CurrentGlueMusic\\s*=\\s*\"([^\"]+)\"")),FString(Text.Length(),Text.Get()));
-    GlueMusicName=Match.FindNext()?Match.GetCaptureGroup(1):FString();
+    if (bGlueMode == Enabled && (!Enabled || GlueMusicOverride == MusicOverride)) return;
+
+    bGlueMode = Enabled;
+    bGlueRequested = false;
+    GlueMusicOverride = Enabled ? MusicOverride : FString();
+    GlueMusicPath.Reset();
+    GlueMusicGain = GlueAmbienceGain = 1.0f;
+    for (auto* Component : {MusicComponentA.Get(), MusicComponentB.Get(), AmbienceComponent.Get()})
+    {
+        if (!Component) continue;
+        Component->Stop();
+        Component->SetSound(nullptr);
+    }
+    StopGlueEffects();
+    CrossfadeProgress = 1.0f;
+    bMusicAActive = true;
+    CurrentZoneId = CurrentAreaId = PendingZoneMusicId = PendingAmbienceId = 0;
+
+    if (!Enabled)
+    {
+        // Workers own their compressed bytes. Dropping their futures does not wait for them.
+        GlueDecodes.Reset();
+        for (const FString& Path : GlueMusicPaths) SoundCache.Remove(Path);
+        GlueMusicPaths.Reset();
+    }
 }
+
 void AWowAudioManager::UpdateGlue()
 {
-    if(GlueDecode.IsValid() && GlueDecode.IsReady())
+    const auto& Dbc = FDbcStore::Get();
+    if (!bGlueMode || !Mpq || !MusicComponentA || !AmbienceComponent || !Dbc.IsDeferredLoaded() || MusicComponentA->Sound) return;
+
+    if (!bGlueRequested)
     {
-        auto Decoded=GlueDecode.Get();GlueDecode=TFuture<FDecodedSound>();
-        if(Decoded.Pcm && bGlueMode)
+        bGlueRequested = true;
+        FString MusicName = GlueMusicOverride;
+        if (MusicName.IsEmpty())
         {
-            UE_LOG(LogWowAudio,Log,TEXT("GLUE_MP3_DECODED: %s bytes=%d rate=%u channels=%u duration=%.3f"),*GlueMusicPath,Decoded.Pcm->Num(),Decoded.Rate,Decoded.Channels,float(Decoded.Pcm->Num())/(Decoded.Rate*Decoded.Channels*2));
-            SoundCache.Add(GlueMusicPath,MoveTemp(Decoded));
+            TArray<uint8> Raw;
+            if (!Mpq->ReadFile(TEXT("Interface\\GlueXML\\GlueParent.lua"), Raw)) return;
+            const FUTF8ToTCHAR Text(reinterpret_cast<const ANSICHAR*>(Raw.GetData()), Raw.Num());
+            const FString GlueScript(Text.Length(), Text.Get());
+            FRegexMatcher Match(FRegexPattern(TEXT("CurrentGlueMusic\\s*=\\s*\"([^\"]+)\"")), GlueScript);
+            if (!Match.FindNext()) return;
+            MusicName = Match.GetCaptureGroup(1);
         }
-        else if(bGlueMode) UE_LOG(LogWowAudio,Error,TEXT("Glue music decode failed: %s"),*GlueMusicPath);
-    }
-    if(!bGlueMode || !FDbcStore::Get().IsDeferredLoaded() || GlueMusicName.IsEmpty()) return;
-    if(!bGlueRequested && !GlueDecode.IsValid())
-    {
-        const auto* Entry=FDbcStore::Get().SoundEntries().GetAll().FindByPredicate([this](const auto& E){return E.Name==GlueMusicName;});
-        if(!Entry) return;GlueMusicPath=GetSoundFilePath(Entry->ID);GlueMusicGain=Entry->VolumeFloat;bGlueRequested=true;
-        if(!SoundCache.Contains(GlueMusicPath))
+
+        const auto* Entry = Dbc.SoundEntries().GetAll().FindByPredicate([&MusicName](const auto& Sound) { return Sound.Name == MusicName; });
+        if (!Entry) return;
+        GlueMusicPath = GetSoundFilePath(Entry->ID);
+        if (GlueMusicPath.IsEmpty()) return;
+        GlueMusicGain = Entry->VolumeFloat;
+        GlueMusicPaths.Add(GlueMusicPath);
+
+        if (!SoundCache.Contains(GlueMusicPath) && !GlueDecodes.Contains(GlueMusicPath))
         {
-            TArray<uint8> Raw;if(!Mpq->ReadFile(GlueMusicPath,Raw)) return;
-            GlueDecode=Async(EAsyncExecution::ThreadPool,[Data=MoveTemp(Raw)](){return DecodeSound(Data);});
+            TArray<uint8> Raw;
+            if (!Mpq->ReadFile(GlueMusicPath, Raw)) return;
+            GlueDecodes.Add(GlueMusicPath, Async(EAsyncExecution::ThreadPool, [Data = MoveTemp(Raw)]() { return DecodeSound(Data); }));
         }
     }
-    if(bGlueRequested && SoundCache.Contains(GlueMusicPath) && !MusicComponentA->Sound)
+
+    // A previous tab can finish decoding after the switch. Only use the selected path.
+    if (auto* Decode = GlueDecodes.Find(GlueMusicPath))
     {
-        MusicComponentA->SetSound(LoadSoundFromMpq(GlueMusicPath,true));ApplyVolumes();MusicComponentA->Play();
-        const auto* Intro=FDbcStore::Get().SoundEntries().GetAll().FindByPredicate([](const auto& E){return E.Name==TEXT("GlueScreenIntro");});
-        if(Intro){GlueAmbienceGain=Intro->VolumeFloat;AmbienceComponent->SetSound(LoadSoundFromMpq(GetSoundFilePath(Intro->ID),true));ApplyVolumes();AmbienceComponent->Play();}
-        UE_LOG(LogWowAudio,Log,TEXT("GLUE_MUSIC_PLAY: %s device=%s"),*GlueMusicPath,GetWorld()->GetAudioDevice().IsValid()?TEXT("active"):TEXT("missing"));
+        if (!Decode->IsReady()) return;
+        auto Decoded = Decode->Consume();
+        GlueDecodes.Remove(GlueMusicPath);
+        if (!Decoded.Pcm)
+        {
+            UE_LOG(LogWowAudio, Error, TEXT("Glue music decode failed: %s"), *GlueMusicPath);
+            return;
+        }
+        UE_LOG(LogWowAudio, Log, TEXT("GLUE_MP3_DECODED: %s bytes=%d rate=%u channels=%u duration=%.3f"),
+            *GlueMusicPath, Decoded.Pcm->Num(), Decoded.Rate, Decoded.Channels, float(Decoded.Pcm->Num()) / (Decoded.Rate * Decoded.Channels * 2));
+        SoundCache.Add(GlueMusicPath, MoveTemp(Decoded));
     }
+    if (!SoundCache.Contains(GlueMusicPath)) return;
+
+    MusicComponentA->SetSound(LoadSoundFromMpq(GlueMusicPath, true));
+    if (GlueMusicOverride.IsEmpty())
+    {
+        const auto* Intro = Dbc.SoundEntries().GetAll().FindByPredicate([](const auto& Sound) { return Sound.Name == TEXT("GlueScreenIntro"); });
+        if (Intro)
+        {
+            GlueAmbienceGain = Intro->VolumeFloat;
+            AmbienceComponent->SetSound(LoadSoundFromMpq(GetSoundFilePath(Intro->ID), true));
+        }
+    }
+    ApplyVolumes();
+    MusicComponentA->Play();
+    if (AmbienceComponent->Sound) AmbienceComponent->Play();
+    UE_LOG(LogWowAudio, Log, TEXT("GLUE_MUSIC_PLAY: %s device=%s"), *GlueMusicPath, GetWorld()->GetAudioDevice().IsValid() ? TEXT("active") : TEXT("missing"));
 }
 void AWowAudioManager::PlayGlueEffect(uint32 Id)
 {
@@ -431,6 +484,17 @@ uint64 AWowAudioManager::GetGlueGeneratedBytes() const {const auto* W=MusicCompo
 float AWowAudioManager::GetMusicGain() const {return MusicComponentA?MusicComponentA->VolumeMultiplier:0;}
 void AWowAudioManager::EndPlay(const EEndPlayReason::Type Reason)
 {
-    StopGlueEffects();for(auto* C:{MusicComponentA.Get(),MusicComponentB.Get(),AmbienceComponent.Get()}) if(C){C->Stop();C->SetSound(nullptr);}
-    SoundCache.Reset();Super::EndPlay(Reason);
+    if (bGlueMode) SetGlueMode(false);
+    else
+    {
+        StopGlueEffects();
+        for (auto* Component : {MusicComponentA.Get(), MusicComponentB.Get(), AmbienceComponent.Get()})
+        {
+            if (!Component) continue;
+            Component->Stop();
+            Component->SetSound(nullptr);
+        }
+    }
+    SoundCache.Reset();
+    Super::EndPlay(Reason);
 }

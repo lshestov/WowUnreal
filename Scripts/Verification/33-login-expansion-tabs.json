@@ -1,7 +1,13 @@
 {"steps":[
-  {"at":3,"action":"capture","capture":"01-wrath"},
-  {"at":6,"action":"expansion","version":0,"server":"localhost:3730","capture":"02-classic"},
-  {"at":9,"action":"expansion","version":1,"capture":"03-burning-crusade"},
-  {"at":12,"action":"expansion","version":2,"expectedPort":3730,"capture":"04-wrath-return"},
-  {"at":15,"action":"options","capture":"05-options"}
+  {"at":4,"action":"capture","sequenceMs":66667,"expectedTrack":"WotLK_main_title.mp3","capture":"01-wrath"},
+  {"at":5,"action":"expansion","version":0,"server":"localhost:3730","cancelPendingLogin":true},
+  {"at":5.1,"action":"expansion","version":1},
+  {"at":5.2,"action":"expansion","version":0},
+  {"at":9,"action":"capture","sequenceMs":40000,"expectedTrack":"wow_main_theme.mp3","capture":"02-classic"},
+  {"at":10,"action":"expansion","version":1},
+  {"at":14,"action":"capture","sequenceMs":666667,"expectedTrack":"BC_main_theme.mp3","capture":"03-burning-crusade"},
+  {"at":15,"action":"expansion","version":2,"expectedPort":3730},
+  {"at":16,"action":"gc"},
+  {"at":18,"action":"capture","sequenceMs":66667,"expectedTrack":"WotLK_main_title.mp3","capture":"04-wrath-return"},
+  {"at":19,"action":"options","capture":"05-options"}
 ]}

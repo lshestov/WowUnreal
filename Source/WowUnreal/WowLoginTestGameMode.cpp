@@ -228,17 +228,33 @@ void AWowLoginTestGameMode::Tick(float Delta)
         {Finish(false,TEXT("Invalid expansion step"));return;}
         if (S->HasField(TEXT("server")))
             Widget->SetCredentials(S->GetStringField(TEXT("server")),TEXT("offline"),TEXT("draft"));
+        const bool Switching = Version != int32(Widget->GetCurrentExpansion());
+        if (Switching) Retired.Add(Controller->LoginScene);
+#if WITH_DEV_AUTOMATION_TESTS
+        if (S->HasField(TEXT("cancelPendingLogin")))
+        {
+            auto* Client = Controller->ConnectionManager.Get();
+            if (!Client || Client->GetState() != EWowSessionState::Disconnected || Client->AuthSocket || Client->WorldSocket)
+            {Finish(false,TEXT("Cancellation replay requires a disconnected frontend"));return;}
+            Client->SetState(EWowSessionState::AuthChallengeSent);
+            Controller->SetStatusText(TEXT("Connecting..."));
+        }
+#endif
         if (!Widget->PressStockControl(FName(*FString::Printf(TEXT("Expansion_%d"),Version))) ||
             int32(Widget->GetCurrentExpansion())!=Version)
         {Finish(false,TEXT("Footer did not select the requested expansion"));return;}
         const bool Wrath=Version==int32(EWowExpansion::WrathOfTheLichKing);
-        if (IsValid(Controller->LoginScene)!=Wrath || (!Wrath && Audio->IsGlueMusicPlaying()))
+        if (!IsValid(Controller->LoginScene) || (Switching && Audio->IsGlueMusicPlaying()))
         {Finish(false,TEXT("Expansion scene or audio lifetime mismatch"));return;}
         if (!Wrath)
         {
+            if (Controller->ConnectionManager->GetState() != EWowSessionState::Disconnected ||
+                (S->HasField(TEXT("cancelPendingLogin")) && !Widget->GetStatusText().IsEmpty()))
+            {Finish(false,TEXT("Preview retained pending login state"));return;}
             const int32 Previous=Submits;
             Widget->AutoSubmit();
-            if(Submits!=Previous){Finish(false,TEXT("Unavailable expansion dispatched login"));return;}
+            if(Widget->PressStockControl(TEXT("Login")) || Submits!=Previous)
+            {Finish(false,TEXT("Preview exposed or dispatched login"));return;}
         }
         else if(S->HasField(TEXT("expectedPort")))
         {
@@ -337,6 +353,14 @@ void AWowLoginTestGameMode::Tick(float Delta)
         if (!ReplayMessage.IsEmpty()) Row->SetStringField(TEXT("message"), ReplayMessage);
     }
     Row->SetBoolField(TEXT("playing"),Audio->IsGlueMusicPlaying());Row->SetNumberField(TEXT("pcmBytes"),Audio->GetGlueGeneratedBytes());Row->SetNumberField(TEXT("gain"),Audio->GetMusicGain());Row->SetNumberField(TEXT("effects"),Audio->GetGlueEffectCount());
+    FString ExpectedTrack;
+    if (S->TryGetStringField(TEXT("expectedTrack"), ExpectedTrack))
+    {
+        const FString Track = FPaths::GetCleanFilename(Audio->GetGlueMusicPath());
+        Row->SetStringField(TEXT("track"), Track);
+        if (!Controller->LoginScene || !Audio->IsGlueMusicPlaying() || !Audio->GetGlueGeneratedBytes() || Track != ExpectedTrack)
+        {Finish(false, TEXT("Wrong or silent login theme: ") + Track);return;}
+    }
     int32 Scenes=0,Previews=0,Audios=0;for(TActorIterator<AWowLoginScene> It(GetWorld());It;++It) ++Scenes;for(TActorIterator<AWowCharacterPreview> It(GetWorld());It;++It) ++Previews;for(TActorIterator<AWowAudioManager> It(GetWorld());It;++It) ++Audios;
     Row->SetNumberField(TEXT("scenes"),Scenes);Row->SetNumberField(TEXT("previews"),Previews);
     if(Scenes>1 || Previews>1 || Audios!=1 || (Scenes && Previews)){Finish(false,TEXT("Duplicate menu resource owner"));return;}
@@ -344,7 +368,18 @@ void AWowLoginTestGameMode::Tick(float Delta)
     {
         auto* Scene=Controller->LoginScene.Get();const auto* Renderer=Scene->GetRenderer();Row->SetNumberField(TEXT("ageMs"),Scene->GetAgeMs());Row->SetNumberField(TEXT("particles"),Renderer->GetParticleCount());
         Row->SetStringField(TEXT("camera"),Scene->GetCameraPosition().ToString());
-        if(Scene->GetModel()->Cameras[0].PositionTrack.Sequences[0].Keys.Num()<2){Finish(false,TEXT("Camera animation missing"));return;}
+        const auto& Model = *Scene->GetModel();
+        const auto& Positions = Model.Cameras[0].PositionTrack.Sequences;
+        const int32 Keys = Positions.IsEmpty() ? 0 : Positions[0].Keys.Num();
+        const bool Wrath = Controller->LoginWidget->GetCurrentExpansion() == EWowExpansion::WrathOfTheLichKing;
+        Row->SetNumberField(TEXT("cameraKeys"), Keys);
+        Row->SetNumberField(TEXT("emitters"), Renderer->GetEmitterCount());
+        if (Keys < (Wrath ? 2 : 1)) {Finish(false,TEXT("Login camera keys missing"));return;}
+        if (S->HasField(TEXT("sequenceMs")) && (Model.Animations.IsEmpty() ||
+            Model.Animations[0].Length != uint32(S->GetIntegerField(TEXT("sequenceMs"))) || !Renderer->GetGeometryCount()))
+        {Finish(false,TEXT("Login model sequence or geometry mismatch"));return;}
+        if (S->HasField(TEXT("sequenceMs")) && Renderer->GetEmitterCount() != Model.ParticleEmitters.Num())
+        {Finish(false,TEXT("Incomplete login particle emitter set"));return;}
     }
     Results.Add(MakeShared<FJsonValueObject>(Row));FString CaptureName;
     if(S->TryGetStringField(TEXT("capture"),CaptureName))

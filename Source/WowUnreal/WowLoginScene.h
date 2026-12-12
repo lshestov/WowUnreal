@@ -17,7 +17,7 @@ class WOWUNREAL_API AWowLoginScene : public AActor
     GENERATED_BODY()
 public:
     AWowLoginScene();
-    bool Setup(AWowWorldManager* Manager,AWowAudioManager* Audio);
+    bool Setup(AWowWorldManager* Manager,AWowAudioManager* Audio,const FString& ModelOverride);
     void SetViewAspect(float Aspect);
     UTextureRenderTarget2D* GetRenderTarget() const {return Target;}
     UMaterialInstanceDynamic* GetDisplayMaterial() const {return Composite;}

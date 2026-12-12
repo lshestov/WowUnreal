@@ -112,7 +112,7 @@ private:
 
     UPROPERTY() TObjectPtr<AWowLoginScene> LoginScene;
     UPROPERTY() TObjectPtr<AWowAudioManager> MenuAudio;
-    void EnsureMenuAudio();
+    void EnsureMenuAudio(const FString& MusicOverride = FString());
 
     /** Character preview for 3D model display in character select */
     UPROPERTY()
