@@ -58,7 +58,7 @@ static bool BuildRuntimeRenderData(USkeletalMesh* Mesh, FMeshDescription& Descri
         Section.MaxBoneInfluences = 4;
         for (int32 Bone = 0; Bone < Mesh->GetRefSkeleton().GetNum(); ++Bone) Section.BoneMap.Add(Bone);
         TMap<FVertexInstanceID, uint32> SectionVertices;
-        for (const FPolygonID Polygon : Description.GetPolygonGroupPolygons(Group))
+        for (const FPolygonID Polygon : Description.GetPolygonGroupPolygonIDs(Group))
         {
             for (const FTriangleID Triangle : Description.GetPolygonTriangles(Polygon))
             {
