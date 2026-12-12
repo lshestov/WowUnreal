@@ -2344,7 +2344,17 @@ struct FWowGameplayProbe
         {
             bool IncludeDead=false; Step->TryGetBoolField(TEXT("includeDead"),IncludeDead);
             const uint64 Guid=FindEntry(C,Step->GetIntegerField(TEXT("entry")),IncludeDead);
-            if (Guid) { C.SetTarget(Guid); Done=true; }
+            if (Guid)
+            {
+                double MaxYards = 0;
+                const auto* TargetActor = C.SpawnedEntityActors.FindRef(Guid).Get();
+                if (!Step->TryGetNumberField(TEXT("maxYards"), MaxYards) ||
+                    FVector::Dist(C.GetPawn()->GetActorLocation(), TargetActor->GetActorLocation()) <= MaxYards * FWowCoordinate::SCALE)
+                {
+                    C.SetTarget(Guid);
+                    Done=true;
+                }
+            }
         }
         else if (Op==TEXT("select_last_corpse"))
         {

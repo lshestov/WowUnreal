@@ -1,0 +1,35 @@
+{
+  "description": "Use real wolf attacks and an actual self-heal to verify stock player-portrait combat feedback.",
+  "qaClass": 5,
+  "qaLevel": 5,
+  "qaSpells": [2050, 585],
+  "qaGm": false,
+  "qaSpawnEntry": 69,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 2.5,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"realmAttackRound","direction":"rx","opcode":"014A","minCount":1},
+    {"name":"realmSpellHeal","direction":"rx","opcode":"0150","minCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":180},
+    {"op":"wait_floor","timeout":90},
+    {"op":"time","minutes":630},
+    {"op":"select_entry","entry":69,"maxYards":4,"timeout":30},
+    {"op":"approach","range":2.6,"timeout":40},
+    {"op":"move_pointer","x":0.83,"y":0.45},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and PlayerFrame:IsVisible() and PlayerHitIndicator and type(CombatFeedback_OnCombatEvent)=='function'); QAPortraitWatch=CreateFrame('Frame'); QAPortraitWatch:RegisterEvent('UNIT_COMBAT'); QAPortraitWatch:SetScript('OnEvent',function(_,event,...) assert(select('#',...)==5); local unit,action,modifier,amount,school=...; assert(type(unit)=='string' and type(action)=='string' and type(modifier)=='string' and type(amount)=='number' and type(school)=='number'); if unit=='player' then QAPortraitLast={action=action,modifier=modifier,amount=amount,school=school} end end); function QAPortraitVisible(action,r,g,b) local f=QAPortraitLast; if not f or f.action~=action or f.amount<=0 or f.school~=SCHOOL_MASK_PHYSICAL or not PlayerHitIndicator:IsVisible() or PlayerHitIndicator:GetAlpha()<0.9 or tonumber(PlayerHitIndicator:GetText())~=f.amount then return false end; local cr,cg,cb=PlayerHitIndicator:GetTextColor(); return math.abs(cr-r)<0.001 and math.abs(cg-g)<0.001 and math.abs(cb-b)<0.001 end"},
+    {"op":"start_melee"},
+    {"op":"lua_wait","condition":"QAPortraitLast and QAPortraitLast.action=='WOUND' and QAPortraitLast.amount>0 and UnitHealth('player')<UnitHealthMax('player')","timeout":25},
+    {"op":"lua","code":"StopAttack(); CastSpellByName(GetSpellInfo(2050),'player')"},
+    {"op":"lua_wait","condition":"QAPortraitVisible('WOUND',1,1,1) and UnitHealth('player')<UnitHealthMax('player')","timeout":25},
+    {"op":"capture","name":"01-player-portrait-melee-wound"},
+    {"op":"lua_wait","condition":"QAPortraitVisible('HEAL',0,1,0)","timeout":25},
+    {"op":"capture","name":"02-player-portrait-self-heal"},
+    {"op":"lua","code":"QAPortraitWatch:UnregisterAllEvents(); QAPortraitWolf=UnitGUID('target'); QAPortraitLastCast=-10; assert(QAPortraitWolf)"},
+    {"op":"lua_wait","condition":"(function() if not UnitAffectingCombat('player') then return true end; if UnitGUID('target')==QAPortraitWolf and UnitCanAttack('player','target') and not UnitIsDead('target') and not UnitCastingInfo('player') and GetTime()-QAPortraitLastCast>2 then CastSpellByID(585,'target'); QAPortraitLastCast=GetTime() end; return false end)()","timeout":40},
+    {"op":"lua","code":"StopAttack(); SpellStopCasting(); assert(not UnitAffectingCombat('player'))"}
+  ]
+}
