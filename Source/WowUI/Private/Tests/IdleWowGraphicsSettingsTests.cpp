@@ -72,6 +72,30 @@ bool FGraphicsNativeSettings::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGraphicsViewDistance,"WowUnreal.Graphics.ViewDistance",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FGraphicsViewDistance::RunTest(const FString&)
+{
+    FGraphicsFixture F;
+    const auto* Settings = F.World->GetSubsystem<UWowRenderSettings>();
+    if (!TestNotNull(TEXT("View distance belongs to the world renderer"), Settings)) return false;
+    TestTrue(TEXT("The stock slider and effective renderer ranges are distinct"), F.Lua.ExecuteString(TEXT(
+        "assert(GetCVarMin('farclip')==177 and GetCVarMax('farclip')==1277 and tonumber(GetCVarDefault('farclip'))==350); SetCVar('FaRcLiP',177)")));
+    TestEqual(TEXT("The request preserves the value displayed by the minimum slider"), Settings->GetRequestedViewDistance(), 177.f);
+    TestEqual(TEXT("The renderer uses the original 550/3 lower limit"), Settings->GetEffectiveViewDistance(530), 550.f / 3.f);
+    TestTrue(TEXT("Saved numeric strings are normalized and replayed"), F.Lua.ExecuteString(TEXT("IdleWowUIState={cvar_farclip='1277.000000'}")));
+    WowLuaApi::ApplySavedUiSettings(F.Lua.GetState(), F.World);
+    TestEqual(TEXT("Maximum requested value survives preference load"), Settings->GetRequestedViewDistance(), 1277.f);
+    TestEqual(TEXT("Azeroth applies the legacy cap"), Settings->GetEffectiveViewDistance(0), 2375.f / 3.f);
+    TestEqual(TEXT("Hellfire Ramparts keeps the legacy cap"), WowRenderPolicy::EffectiveViewDistance(1277.f, 543, false), 2375.f / 3.f);
+    TestEqual(TEXT("Utgarde Pinnacle keeps the legacy cap"), WowRenderPolicy::EffectiveViewDistance(1277.f, 575, false), 2375.f / 3.f);
+    TestEqual(TEXT("Outland can use the requested maximum"), WowRenderPolicy::EffectiveViewDistance(1277.f, 530, false), 1277.f);
+    TestEqual(TEXT("Original low-memory path still caps Outland"), WowRenderPolicy::EffectiveViewDistance(1277.f, 530, true), 2375.f / 3.f);
+    TestTrue(TEXT("The character profile may have no prior view-distance setting"), F.Lua.ExecuteString(TEXT("IdleWowUIState={}")));
+    WowLuaApi::ApplySavedUiSettings(F.Lua.GetState(), F.World);
+    TestEqual(TEXT("An empty profile clears the previous character's distance"), Settings->GetRequestedViewDistance(), 350.f);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGraphicsParticleDensity,"WowUnreal.Graphics.ParticleDensity",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FGraphicsParticleDensity::RunTest(const FString&)
 {

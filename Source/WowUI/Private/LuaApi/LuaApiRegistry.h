@@ -11,6 +11,7 @@ class FWowEventSystem;
 class FWowFrameManager;
 class FMpqManager;
 class AActor;
+class UWorld;
 struct FWowEntity;
 struct FAuraInfo;
 struct FWowSpellBookView;
@@ -250,7 +251,7 @@ namespace WowLuaApi
     void RegisterSettingsApi(lua_State* L);
     void RegisterTutorialApi(lua_State* L);
     void TriggerTutorial(lua_State* L, int32 TutorialId);
-    void ApplySavedUiSettings(lua_State* L);
+    void ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld = nullptr);
     int32 GetUiPreference(lua_State* L,const FString& Key,int32 Default=0);
     void SetUiPreference(lua_State* L,const FString& Key,int32 Value);
     int PushSpellCooldown(lua_State* L, uint32 SpellId, bool bIncludeShared = false);

@@ -41,7 +41,7 @@ AWowAudioManager* ResolveAudioManager(lua_State* L) { auto* W=World(L); return W
 bool Preference(lua_State* L,const FString& Name,FString& Value);
 struct FEffectOption { const TCHAR* Name; const TCHAR* Default; float Minimum,Maximum; };
 const FEffectOption EffectOptions[]={
-    {TEXT("farclip"),TEXT("350"),177,1277}, {TEXT("terrainmip"),TEXT("0"),0,1},
+    {TEXT("farclip"),TEXT("350"),WowRenderPolicy::ViewDistanceSliderMin,WowRenderPolicy::ViewDistanceSliderMax}, {TEXT("terrainmip"),TEXT("0"),0,1},
     {TEXT("particledensity"),TEXT("1"),.1f,1}, {TEXT("environmentdetail"),TEXT("1"),.5f,1.5f},
     {TEXT("groundeffectdensity"),TEXT("16"),16,64}, {TEXT("groundeffectdist"),TEXT("70"),70,140},
     {TEXT("basemip"),TEXT("0"),0,1}, {TEXT("extshadowquality"),TEXT("3"),0,4},
@@ -75,7 +75,8 @@ int CvarLimit(lua_State* L,bool Maximum)
 {
     const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(L,1))).ToLower();
     float Low=0,High=1;
-    if(Name==TEXT("extshadowquality")) High=4;
+    if(Name==TEXT("farclip")) { Low=WowRenderPolicy::ViewDistanceSliderMin; High=WowRenderPolicy::ViewDistanceSliderMax; }
+    else if(Name==TEXT("extshadowquality")) High=4;
     else if(Name==TEXT("maxfps")) High=360;
     else if(Name==TEXT("gamma")) { Low=.5f; High=1.5f; }
     else if(Name!=TEXT("terrainmip") && Name!=TEXT("ffxglow"))
@@ -97,6 +98,7 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
     auto* W=World(L); if(!W) return false;
     if(auto* Render=W->GetSubsystem<UWowRenderSettings>())
     {
+        if(Name==TEXT("farclip")) {Value=FString::SanitizeFloat(Render->GetRequestedViewDistance()); return true;}
         if(Name==TEXT("particledensity")) {Value=FString::SanitizeFloat(Render->GetParticleDensity()); return true;}
         if(Name==TEXT("environmentdetail")) {Value=FString::SanitizeFloat(Render->GetEnvironmentDetail()); return true;}
     }
@@ -119,8 +121,15 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
     else return false;
     return true;
 }
-void ApplyNative(lua_State* L,const FString& Name,const FString& Value)
+void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* SettingsWorld=nullptr)
 {
+    if (Name == TEXT("farclip"))
+    {
+        auto* W = SettingsWorld ? SettingsWorld : World(L);
+        if (auto* Render = W ? W->GetSubsystem<UWowRenderSettings>() : nullptr)
+            Render->SetViewDistance(FCString::Atof(*Value));
+        return;
+    }
     if (Name == TEXT("equipmentmanager"))
     {
         WowLuaApi::ApplyEquipmentSetOption(L, Value.ToBool() || FCString::Atof(*Value) != 0);
@@ -209,10 +218,14 @@ TArray<FIntPoint> Resolutions()
     Values.RemoveAll([](const auto& S){return S.X<640 || S.Y<360;}); Values.Sort([](const auto& A,const auto& B){return A.X==B.X?A.Y<B.Y:A.X<B.X;}); return Values;
 }
 }
-void WowLuaApi::ApplySavedUiSettings(lua_State* L)
+void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
 {
+    // The world subsystem can outlive a character's FrameXML VM and preferences.
+    FString FarClip = EffectOption(TEXT("farclip"))->Default;
+    Preference(L, TEXT("farclip"), FarClip);
+    ApplyNative(L, TEXT("farclip"), SettingValue(TEXT("farclip"), FarClip), SettingsWorld);
     lua_getglobal(L,"IdleWowUIState");
-    if(lua_istable(L,-1)) { lua_pushnil(L); while(lua_next(L,-2)) { if(lua_type(L,-2)==LUA_TSTRING && lua_isstring(L,-1)) { const FString Key=UTF8_TO_TCHAR(lua_tostring(L,-2)); if(Key.StartsWith(TEXT("cvar_"))) ApplyNative(L,Key.Mid(5),SettingValue(Key.Mid(5),UTF8_TO_TCHAR(lua_tostring(L,-1)))); } lua_pop(L,1); } } lua_pop(L,1);
+    if(lua_istable(L,-1)) { lua_pushnil(L); while(lua_next(L,-2)) { if(lua_type(L,-2)==LUA_TSTRING && lua_isstring(L,-1)) { const FString Key=UTF8_TO_TCHAR(lua_tostring(L,-2)); if(Key.StartsWith(TEXT("cvar_")) && Key!=TEXT("cvar_farclip")) ApplyNative(L,Key.Mid(5),SettingValue(Key.Mid(5),UTF8_TO_TCHAR(lua_tostring(L,-1)))); } lua_pop(L,1); } } lua_pop(L,1);
 }
 void WowLuaApi::RegisterSettingsApi(lua_State* L)
 {
@@ -263,5 +276,5 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
 }
 #else
 void WowLuaApi::RegisterSettingsApi(lua_State*) {}
-void WowLuaApi::ApplySavedUiSettings(lua_State*) {}
+void WowLuaApi::ApplySavedUiSettings(lua_State*, UWorld*) {}
 #endif

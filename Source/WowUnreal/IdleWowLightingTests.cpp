@@ -1,5 +1,6 @@
 #include "Misc/AutomationTest.h"
 #include "WowSkyManager.h"
+#include "WowRenderSettings.h"
 #include "WowWorldManager.h"
 #include "WowGameplayController.h"
 #include "WowConnectionManager.h"
@@ -178,6 +179,8 @@ bool FLightingDataLifecycle::RunTest(const FString&)
     const auto AuthoredLegacyFog = AWowSkyManager::ResolveOutdoorFog(200.f, -.25f, 350.f, false);
     TestEqual(TEXT("Legacy fog retains a negative authored start"), AuthoredLegacyFog.Start, -50.f);
     TestEqual(TEXT("Legacy fog can end before the far clip"), AuthoredLegacyFog.End, 200.f);
+    const auto CloseFog = AWowSkyManager::ResolveOutdoorFog(200.f, .5f, 550.f/3.f, true);
+    TestEqual(TEXT("Exponential fog stays finite below the authored 200-yard rate reference"), CloseFog.Rate, 1.5f);
     const auto OutlandFog = AWowSkyManager::ResolveOutdoorFog(200.f, .5f, 350.f, true);
     TestEqual(TEXT("Exponential fog uses the extended end for the start scalar"), OutlandFog.Start, 175.f);
     TestEqual(TEXT("Exponential fog extends to the far clip"), OutlandFog.End, 350.f);
@@ -203,6 +206,16 @@ bool FLightingDataLifecycle::RunTest(const FString&)
         Observer && UGameplayStatics::GetPlayerPawn(World, 0) == Observer && Observer->GetActorLocation().Equals(Bank, 1.));
     Sky->LoadLightZones(530);
     // Stock LightIntBand 7766 stays RGB (35, 72, 133) across both time keys.
+    auto* ViewSettings = World->GetSubsystem<UWowRenderSettings>();
+    if (!TestNotNull(TEXT("Fog sees the native view-distance preference"), ViewSettings)) return false;
+    ViewSettings->SetViewDistance(177.f);
+    Sky->FreezeTime(554.);
+    Sky->Tick(.11f);
+    TestTrue(TEXT("The running Serpent Lake fog follows the effective minimum"), FMath::IsNearlyEqual(Sky->GetFogState().EndYards, 550.f/3.f));
+    ViewSettings->SetViewDistance(677.f);
+    Sky->Tick(.11f);
+    TestTrue(TEXT("The same view follows a farther outdoor limit"), FMath::IsNearlyEqual(Sky->GetFogState().EndYards, 677.f));
+    ViewSettings->SetViewDistance(350.f);
     const FColor SerpentLakeFog(35, 72, 133);
     for (const double Minutes : {554., 0.})
     {

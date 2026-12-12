@@ -72,6 +72,7 @@ public:
         FLinearColor Color = FLinearColor::Black;
     };
     const FFogState& GetFogState() const { return FogState; }
+    float GetEffectiveFarClipYards() const;
 
 	/** Load light zones from Light.dbc for the given map */
 	void LoadLightZones(int32 MapId);

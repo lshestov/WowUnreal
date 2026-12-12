@@ -3,6 +3,9 @@
 #include "WowM2EmitterComponent.h"
 #include "WowM2LightSubsystem.h"
 #include "WowWorldManager.h"
+#include "WowSkyManager.h"
+#include "Coord/WowCoordinate.h"
+#include "Kismet/GameplayStatics.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/LocalPlayer.h"
@@ -22,19 +25,35 @@ TSharedRef<FJsonObject> WowGraphicsSnapshot(UWorld* World,APlayerController* Con
     };
     Row->SetArrayField(TEXT("cameraUE"),VectorJson(Camera));
     Row->SetArrayField(TEXT("cameraRotation"),VectorJson(FVector(Rotation.Pitch,Rotation.Yaw,Rotation.Roll)));
-    FConvexVolume Frustum; bool HasFrustum=false;
+    const auto* Sky = Cast<AWowSkyManager>(UGameplayStatics::GetActorOfClass(World, AWowSkyManager::StaticClass()));
+    FConvexVolume Frustum, CandidateFrustum;
+    bool HasFrustum=false;
     if(const auto* Player=Controller->GetLocalPlayer();Player && Player->ViewportClient && Player->ViewportClient->Viewport)
     {
         FSceneViewProjectionData Projection;
         HasFrustum=Player->GetProjectionData(Player->ViewportClient->Viewport,Projection);
-        if(HasFrustum) GetViewFrustumBounds(Frustum,Projection.ComputeViewProjectionMatrix(),true);
+        if (HasFrustum)
+        {
+            const auto Matrix = Projection.ComputeViewProjectionMatrix();
+            GetViewFrustumBounds(Frustum, Matrix, true);
+            if (Sky)
+            {
+                const FVector Forward = Rotation.Vector();
+                const double ClipCm = Sky->GetEffectiveFarClipYards() * FWowCoordinate::SCALE;
+                const FPlane FarPlane(Camera + Forward * ClipCm, Forward);
+                GetViewFrustumBounds(CandidateFrustum, Matrix, FarPlane, true, true);
+            }
+        }
     }
     if(const auto* Settings=World->GetSubsystem<UWowRenderSettings>())
     {
         Row->SetNumberField(TEXT("particleDensity"),Settings->GetParticleDensity());
         Row->SetNumberField(TEXT("environmentDetail"),Settings->GetEnvironmentDetail());
+        Row->SetNumberField(TEXT("requestedFarClipYards"),Settings->GetRequestedViewDistance());
     }
-    int32 Resident=0,DistanceEligible=0,FrustumEligible=0,Batches=0,Particles=0,Emitters=0,CollisionBodies=0,CollisionTriangles=0,WmoGroups=0;
+    if (Sky) Row->SetNumberField(TEXT("effectiveFarClipYards"), Sky->GetEffectiveFarClipYards());
+    int32 Resident=0,DistanceEligible=0,FrustumEligible=0,CandidateFrustumEligible=0;
+    int32 Batches=0,Particles=0,Emitters=0,CollisionBodies=0,CollisionTriangles=0,WmoGroups=0;
     for(TActorIterator<AActor> It(World);It;++It)
     {
         if(It->IsActorBeingDestroyed()) continue;
@@ -60,12 +79,16 @@ TSharedRef<FJsonObject> WowGraphicsSnapshot(UWorld* World,APlayerController* Con
                 const float Limit=Instances->InstanceEndCullDistance;
                 if(Limit>0 && FVector::DistSquared(Camera,Bounds.Origin)>FMath::Square(double(Limit))) continue;
                 ++DistanceEligible;
-                if(HasFrustum && Frustum.IntersectBox(Bounds.Origin,Bounds.BoxExtent)) ++FrustumEligible;
+                if (HasFrustum && Frustum.IntersectBox(Bounds.Origin, Bounds.BoxExtent)) ++FrustumEligible;
+                if (HasFrustum && Sky && CandidateFrustum.IntersectBox(Bounds.Origin, Bounds.BoxExtent)) ++CandidateFrustumEligible;
             }
         }
         if(const auto* Manager=Cast<AWowWorldManager>(*It))
         {
             Row->SetNumberField(TEXT("loadedTiles"),Manager->GetLoadedTileCount());
+            Row->SetNumberField(TEXT("loadedLod1Tiles"),Manager->GetLod1TileCount());
+            Row->SetNumberField(TEXT("loadedWdlTiles"),Manager->GetWdlTileCount());
+            Row->SetNumberField(TEXT("pendingTileLoads"),Manager->GetPendingTileCount());
             Row->SetNumberField(TEXT("missingTerrainCoverage"),Manager->GetMissingTerrainCoverage());
             Row->SetBoolField(TEXT("streamingIdle"),Manager->IsStreamingWorkIdle());
         }
@@ -73,6 +96,7 @@ TSharedRef<FJsonObject> WowGraphicsSnapshot(UWorld* World,APlayerController* Con
     Row->SetNumberField(TEXT("residentDoodadInstances"),Resident); Row->SetNumberField(TEXT("doodadBatches"),Batches);
     Row->SetNumberField(TEXT("distanceEligibleDoodadInstances"),DistanceEligible);
     Row->SetBoolField(TEXT("hasFrustum"),HasFrustum); Row->SetNumberField(TEXT("frustumEligibleDoodadInstances"),FrustumEligible);
+    if (HasFrustum && Sky) Row->SetNumberField(TEXT("candidateFarPlaneEligibleDoodadInstances"), CandidateFrustumEligible);
     Row->SetStringField(TEXT("visibilityCountMethod"),TEXT("instance bounds inside native distance and camera frustum, before GPU occlusion; not a pixel-visible count"));
     Row->SetNumberField(TEXT("liveParticles"),Particles); Row->SetNumberField(TEXT("particleEmitters"),Emitters);
     Row->SetNumberField(TEXT("collisionBodies"),CollisionBodies); Row->SetNumberField(TEXT("collisionTriangles"),CollisionTriangles);

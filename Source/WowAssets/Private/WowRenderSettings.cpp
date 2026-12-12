@@ -1,7 +1,14 @@
 #include "WowRenderSettings.h"
-#include "WowRenderPolicy.h"
+#include "HAL/PlatformMemory.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+
+float UWowRenderSettings::GetEffectiveViewDistance(int32 MapId) const
+{
+    constexpr uint64 OneGiB = 1024ull * 1024 * 1024;
+    const uint64 Memory = FPlatformMemory::GetConstants().TotalPhysical;
+    return WowRenderPolicy::EffectiveViewDistance(ViewDistance, MapId, Memory > 0 && Memory <= OneGiB);
+}
 
 void UWowRenderSettings::SetParticleDensity(float Value)
 {Density=WowRenderPolicy::ParticleDensity(Value);}

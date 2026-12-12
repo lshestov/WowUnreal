@@ -1,4 +1,5 @@
 #include "WowSkyManager.h"
+#include "WowRenderSettings.h"
 #include "WowTextureFactory.h"
 #include "Engine/Texture2D.h"
 #include "Formats/BlpParser.h"
@@ -1041,6 +1042,22 @@ void AWowSkyManager::UpdateLightColors()
 	}
 }
 
+namespace
+{
+float ExponentialFogRate(float AuthoredWidth, float FarClip)
+{
+    const float Range = FMath::Min(FarClip, 700.f) - 200.f;
+    return Range > 0.f ? FMath::Lerp(7.f, 1.5f, FMath::Clamp(AuthoredWidth / Range, 0.f, 1.f)) : 1.5f;
+}
+}
+
+float AWowSkyManager::GetEffectiveFarClipYards() const
+{
+    const auto* World = GetWorld();
+    const auto* Settings = World ? World->GetSubsystem<UWowRenderSettings>() : nullptr;
+    return Settings ? Settings->GetEffectiveViewDistance(CurrentMapId) : WowRenderPolicy::ViewDistanceDefault;
+}
+
 AWowSkyManager::FOutdoorFog AWowSkyManager::ResolveOutdoorFog(float DbcEnd, float StartMultiplier, float FarClip, bool bExponential)
 {
 	// DayNight::CalcColors establishes the falloff before DayNight::UpdateFog
@@ -1053,9 +1070,8 @@ AWowSkyManager::FOutdoorFog AWowSkyManager::ResolveOutdoorFog(float DbcEnd, floa
 	{
 		if (AuthoredEnd >= 1000.f / 36.f)
 		{
-			const float ReferenceRange = FMath::Max(FMath::Min(FarClip, 700.f) - 200.f, 1.f);
 			const float AuthoredWidth = AuthoredEnd * (1.f - Multiplier);
-			Rate = FMath::Lerp(7.f, 1.5f, FMath::Clamp(AuthoredWidth / ReferenceRange, 0.f, 1.f));
+			Rate = ExponentialFogRate(AuthoredWidth, FarClip);
 			End = FarClip;
 		}
 		Multiplier = FMath::Max(0.f, Multiplier);
@@ -1075,7 +1091,7 @@ void AWowSkyManager::UpdateFog()
     const auto* Type = Liquid ? FDbcStore::Get().LiquidTypes().GetById(Liquid->Type) : nullptr;
     const int32 LightBand = Liquid ? 1 : 0;
     const uint32 LiquidLight = Type ? Type->LightID : 0;
-    constexpr float FarClip = 350.f;
+    const float FarClip = GetEffectiveFarClipYards();
     const bool bExponential = CurrentMapId >= 530;
 
 	FLinearColor FogColor;
@@ -1097,8 +1113,6 @@ void AWowSkyManager::UpdateFog()
                 BlendZoneFloat(FP_FogDistance, Position, LightBand);
 			if (AuthoredEnd > 0.f)
 			{
-				// WorldParam's default farclip is 350 yards. UE has no finite camera
-				// far plane, so this is the reference distance for outdoor fog.
                 const float StartMultiplier = LiquidLight ? InterpolateDbcFloat(LiquidLight, FP_FogStartMultiplier) :
                     BlendZoneFloat(FP_FogStartMultiplier, Position, LightBand);
                 const FOutdoorFog Fog = ResolveOutdoorFog(AuthoredEnd, StartMultiplier, FarClip, bExponential);
@@ -1133,7 +1147,7 @@ void AWowSkyManager::UpdateFog()
             const float WmoEnd = FMath::Max(30.f, AuthoredEnd);
             const float End = bExponential ? FarClip : WmoEnd;
             const float OpticalDepth = bExponential ?
-                FMath::Lerp(7.f, 1.5f, FMath::Clamp((WmoEnd - Start) / (FarClip - 200.f), 0.f, 1.f)) : 4.321928f;
+                ExponentialFogRate(WmoEnd - Start, FarClip) : 4.321928f;
             FogEnd = FMath::Lerp(FogEnd, End, Weight);
             FogStartDist = FMath::Lerp(FogStartDist, Start * FWowCoordinate::SCALE, Weight);
             const float WmoDensity = 1000.f * OpticalDepth / (FMath::Max(1.f, End - Start) * FWowCoordinate::SCALE);

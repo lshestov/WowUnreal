@@ -248,7 +248,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	FWowTocData Preferences; Preferences.SavedVariablesPerCharacter.Add(TEXT("IdleWowUIState"));
 	FWowSavedVariables::RegisterAddon(TEXT("IdleWowUI"),Preferences);
 	FWowSavedVariables::LoadForAddon(LuaVM->GetState(),TEXT("IdleWowUI"),Preferences);
-	WowLuaApi::ApplySavedUiSettings(LuaVM->GetState());
+	WowLuaApi::ApplySavedUiSettings(LuaVM->GetState(), GetGameInstance()->GetWorld());
 	FWowMacros::LoadSavedVariables(LuaVM->GetState());
 	if(ConnectionManager) ConnectionManager->PacketHandler.OnResolveCombatFlags.BindWeakLambda(this,[this](uint64 Guid)->uint32
 	{ return LuaVM?WowLuaApi::CombatLogFlags(WowLuaApi::GetContext(LuaVM->GetState()),Guid):0x80000000u; });

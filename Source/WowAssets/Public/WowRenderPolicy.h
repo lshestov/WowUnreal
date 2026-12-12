@@ -5,6 +5,23 @@
 /** Wrath 12340 world effects policy, independent of streaming and physics. */
 namespace WowRenderPolicy
 {
+inline constexpr float ViewDistanceDefault = 350.f;
+inline constexpr float ViewDistanceSliderMin = 177.f;
+inline constexpr float ViewDistanceSliderMax = 1277.f;
+
+inline float RequestedViewDistance(float Value)
+{
+    return std::isfinite(Value) ? std::clamp(Value, ViewDistanceSliderMin, ViewDistanceSliderMax) : ViewDistanceDefault;
+}
+
+inline float EffectiveViewDistance(float Requested, int MapId, bool bLowMemory)
+{
+    // Wrath World::ValidateFarClip, for the default farClipOverride=0 profile.
+    const bool bLegacyMap = MapId < 530 || MapId == 543 || MapId == 575;
+    const float Ceiling = bLegacyMap || bLowMemory ? 2375.f / 3.f : 4750.f / 3.f;
+    return std::clamp(RequestedViewDistance(Requested), 550.f / 3.f, Ceiling);
+}
+
 inline float ParticleDensity(float Value)
 {return std::isfinite(Value)?std::clamp(Value,.1f,1.f):1.f;}
 inline float EnvironmentDetail(float Value)
