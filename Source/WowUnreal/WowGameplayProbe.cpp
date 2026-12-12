@@ -21,6 +21,8 @@
 #include "WowItemMotionTrailComponent.h"
 #include "WowGraphicsSnapshot.h"
 #include "WowLoginScene.h"
+#include "WowLoginController.h"
+#include "WowLoginWidget.h"
 #include "WowCharacterPreview.h"
 #include "WowAudioManager.h"
 #include "ProceduralMeshComponent.h"
@@ -120,6 +122,10 @@ struct FWowGameplayProbe
     double Started=FPlatformTime::Seconds(), StepStarted=0;
     bool bInvoked=false, bFinished=false;
     bool bVerifiedCharacter=false;
+#if !UE_BUILD_SHIPPING
+    bool bInterruptedOwnWorld = false;
+    uint32 RecoveryProcessId = 0;
+#endif
     bool bJumpRequested=false,bJumpObserved=false;
     double FailureExitAt=0;
     bool bSentFailureLogout=false;
@@ -1256,6 +1262,60 @@ struct FWowGameplayProbe
             else for(auto* Opponent:Opponents) {C.SetTarget(Opponent->Guid()); Connection->SendChatMessage(TEXT(".die"));}
             Done=true;
         }
+#if !UE_BUILD_SHIPPING
+        else if (Op == TEXT("interrupt_own_world") || Op == TEXT("wait_disconnect_notice") ||
+                 Op == TEXT("reenter_own_world") || Op == TEXT("check_reentry"))
+        {
+            auto* Login = Cast<AWowLoginController>(UGameplayStatics::GetActorOfClass(&C, AWowLoginController::StaticClass()));
+            if (!Login || Login->ConnectionManager != Connection || !Login->AutoLoginOptions.bEnabled ||
+                !Login->AutoLoginOptions.CharacterName.StartsWith(TEXT("Uiq")) ||
+                Login->AutoLoginOptions.CharacterName != Spec->GetStringField(TEXT("character")))
+            {
+                Failure = TEXT("Recovery requires a disposable autologin character");
+                Finish(C, false); return;
+            }
+            if (Op == TEXT("interrupt_own_world"))
+            {
+                if (!Login->bWorldEntryComplete || RecoveryProcessId || !Connection->InterruptLocalWorldForProbe())
+                {
+                    Failure = TEXT("Cannot interrupt the owned loopback world socket");
+                    Finish(C, false); return;
+                }
+                RecoveryProcessId = FPlatformProcess::GetCurrentProcessId();
+                bInterruptedOwnWorld = true;
+                Done = true;
+            }
+            else if (Op == TEXT("check_reentry"))
+            {
+                Done = RecoveryProcessId == FPlatformProcess::GetCurrentProcessId() && !bInterruptedOwnWorld &&
+                    Login->bWorldEntryComplete && !Login->LoginWidget && !Login->LoginScene &&
+                    Connection->GetState()==EWowSessionState::WorldInGame && Connection->GetCharacterName()==Login->AutoLoginOptions.CharacterName &&
+                    !C.GetPawn()->IsHidden() && C.GetPawn()->GetActorEnableCollision() && Handler.EntityManager.GetLocalPlayer();
+                if (Done) Inspections->SetNumberField(TEXT("reentryPid"), RecoveryProcessId);
+            }
+            else if (bInterruptedOwnWorld && Connection->GetState()==EWowSessionState::Disconnected &&
+                     Login->LoginWidget && Login->LoginWidget->HasDisconnectNotice() && !Login->bWorldEntryComplete &&
+                     C.GetPawn()->IsHidden() && !C.GetPawn()->GetActorEnableCollision() &&
+                     !Handler.EntityManager.GetLocalPlayer() && C.SpawnedEntityActors.IsEmpty())
+            {
+                if (Op == TEXT("wait_disconnect_notice"))
+                {
+                    Inspections->SetNumberField(TEXT("interruptedPid"), RecoveryProcessId);
+                    Done = true;
+                }
+                else if (Login->LoginWidget->PressStockControl(TEXT("DisconnectOkay")) && !Login->LoginWidget->HasDisconnectNotice())
+                {
+                    // Retry through the login form only for this owned probe. Real players
+                    // remain at the login screen until they choose to sign in again.
+                    bInterruptedOwnWorld = false;
+                    Login->bAutoLoginActive = true;
+                    Login->AutoLoginStartedAt = Now;
+                    Login->ShowLoginScreen();
+                    Done = true;
+                }
+            }
+        }
+#endif
         else if (Op==TEXT("wait")) Done=Now-StepStarted>=Step->GetNumberField(TEXT("seconds"));
         else if(Op==TEXT("collect_garbage")) {CollectGarbage(RF_NoFlags); Done=true;}
         else if(Op==TEXT("move_pointer"))

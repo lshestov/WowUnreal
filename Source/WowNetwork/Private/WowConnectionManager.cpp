@@ -88,7 +88,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
         return;
     }
 
-    const FWowRealmInfo& Realm = CachedRealms[I];
+    const FWowRealmInfo Realm = CachedRealms[I];
     CurrentRealmName=Realm.Name;
     UE_LOG(LogWowNet, Log, TEXT("Selected realm: %s id=%u (%s:%d)"), *Realm.Name, Realm.RealmId, *Realm.Address, Realm.Port);
 
@@ -119,13 +119,16 @@ void UWowConnectionManager::SelectRealm(int32 I)
         WorldQueryCacheRealm = CacheRealm;
     }
     // Create and connect world socket
+    if (WorldSocket) WorldSocket->Disconnect();
     WorldSocket = MakeShared<FWowWorldSocket, ESPMode::ThreadSafe>();
     WorldSocket->OnAuthResult.BindUObject(this, &UWowConnectionManager::OnWorldAuthResult);
     WorldSocket->OnCharacterList.BindUObject(this, &UWowConnectionManager::OnWorldCharacterList);
+    WorldSocket->OnConnectionLost.BindUObject(this, &UWowConnectionManager::HandleWorldConnectionLost);
 
     // Route unhandled server packets through the packet handler (fires on game thread)
-    WorldSocket->OnPacket.BindWeakLambda(this, [this](uint16 Opcode, const TArray<uint8>& Data)
+    WorldSocket->OnPacket.BindWeakLambda(this, [this, Source = WorldSocket.Get()](uint16 Opcode, const TArray<uint8>& Data)
     {
+        if (WorldSocket.Get() != Source) return;
         // Intercept char create/delete results
         if(Opcode==0x004C && Data.Num()>=5)
         {
@@ -141,31 +144,10 @@ void UWowConnectionManager::SelectRealm(int32 I)
             PacketHandler.ResetRealmClock();
             PacketHandler.ResetMirrorTimers();
             OnLogoutComplete.Broadcast();
+            if (WorldSocket.Get() != Source) return;
             TArray<uint64> Guids; PacketHandler.EntityManager.GetAll().GetKeys(Guids);
             for(uint64 Guid:Guids) PacketHandler.EntityManager.Remove(Guid);
-            PacketHandler.EntityManager.Clear();
-            PacketHandler.EntityManager.LocalPlayerGuid=0; TargetGuid=0; CursorPayload=FCursorPayloadState();
-            PacketHandler.LocalAutoRepeatSpell=0; PacketHandler.LocalMeleeAttacking=false;
-            PacketHandler.ResetLocalCombatResources();
-            PacketHandler.SetLocalQueuedMeleeSpell(0);
-            PacketHandler.KnownSpells.Reset(); PacketHandler.ActionButtons.Reset(); PacketHandler.QuestLog.Reset(); PacketHandler.ResetTalentState(); PacketHandler.Reputations.Reset(); PacketHandler.ForcedReactions.Reset();
-            PacketHandler.ResetSpellCooldowns(); PacketHandler.CombatHistory.Reset(); PacketHandler.Casts.Reset(); PacketHandler.RecentSpellLaunches.Reset(); PendingGroundSpell=0; PacketHandler.CastFailures.Reset(); PacketHandler.LocalCastRequests.Reset(); PacketHandler.HasPendingAttackCast=false;
-            PacketHandler.ResetServerMotd();
-            PacketHandler.ResetGroupState(); PacketHandler.PetActionBar=FWowPetActionBarState(); PacketHandler.ResetChannels();
-            PacketHandler.ResetMapState();
-            PacketHandler.ResetGossipState();
-            PacketHandler.Merchant.Clear(); PacketHandler.CurrentBankerGuid=0; ResetMailState(); ResetTradeState();
-            PacketHandler.CloseAuctionHouse();
-            PacketHandler.ResetLootState();
-            PacketHandler.ResetContacts();
-            PacketHandler.ResetEquipmentSets();
-            PacketHandler.CompletedQuests.Reset();
-            PacketHandler.ResetTotems();
-            PacketHandler.ResetItemText();
-            PacketHandler.ResetSocketGems();
-            PacketHandler.ResetLocalSheathRequest();
-            RepairCursor=false; PacketHandler.GuildCanRepair=false; PacketHandler.GuildRepairRequested=false; PacketHandler.GuildRepairId=0; PacketHandler.GuildWithdrawMoney=0; PacketHandler.ResetGuildState(); PacketHandler.ResetInspectState(); PacketHandler.ArenaIdentities.Reset(); PacketHandler.ResetPvpState(); PacketHandler.ResetLfgState(); PacketHandler.ResetAchievementState(); PacketHandler.ItemRefunds.Empty(); PacketHandler.RequestedItemRefunds.Empty(); PacketHandler.TotalPlayedTime=0; PacketHandler.PlayedTimeReceived=0; PacketHandler.PlayedTimeRequested=false;
-            PacketHandler.WeaponProficiency=PacketHandler.ArmorProficiency=0; PacketHandler.HasWeaponProficiency=PacketHandler.HasArmorProficiency=false;
+            ResetCharacterState();
             RequestCharacterList(); return;
         }
         if (Opcode == WowOpcode::SMSG_CHAR_CREATE || Opcode == WowOpcode::SMSG_CHAR_DELETE)
@@ -185,13 +167,13 @@ void UWowConnectionManager::SelectRealm(int32 I)
         {
             const auto PreviousVersion = PacketHandler.ClientCacheVersion;
             PacketHandler.HandlePacket(Opcode, Data);
-            if (WorldSocket && PreviousVersion.IsSet() && PreviousVersion != PacketHandler.ClientCacheVersion)
+            if (WorldSocket.Get() == Source && PreviousVersion.IsSet() && PreviousVersion != PacketHandler.ClientCacheVersion)
                 WorldSocket->ResetCreatureQueries();
             return;
         }
 
         PacketHandler.HandlePacket(Opcode, Data);
-        if (Opcode == WowOpcode::SMSG_CREATURE_QUERY_RESPONSE && WorldSocket)
+        if (Opcode == WowOpcode::SMSG_CREATURE_QUERY_RESPONSE && WorldSocket.Get() == Source)
             WorldSocket->ObserveCreatureQueryResponse(Data, PacketHandler);
     });
 
@@ -210,9 +192,9 @@ void UWowConnectionManager::SelectRealm(int32 I)
     if (!WorldSocket->Connect(Realm.Address, Realm.Port, CachedAccountName, SessionKey, Realm.RealmId))
     {
         UE_LOG(LogWowNet, Error, TEXT("Failed to connect to world server %s:%d"), *Realm.Address, Realm.Port);
+        WorldSocket.Reset();
         SetState(EWowSessionState::Error);
         OnError.Broadcast(TEXT("Failed to connect to world server"));
-        WorldSocket.Reset();
         return;
     }
 
@@ -230,11 +212,38 @@ void UWowConnectionManager::OnWorldAuthResult(bool bSuccess)
     else
     {
         UE_LOG(LogWowNet, Error, TEXT("World server authentication failed"));
+        WorldSocket->Disconnect();
+        WorldSocket.Reset();
         SetState(EWowSessionState::Error);
         OnError.Broadcast(TEXT("World server authentication failed"));
-        WorldSocket.Reset();
     }
 }
+
+void UWowConnectionManager::HandleWorldConnectionLost(FWowWorldSocket& Source)
+{
+    check(IsInGameThread());
+    if (WorldSocket.Get() != &Source) return;
+
+    Disconnect();
+    if (State == EWowSessionState::Disconnected && !WorldSocket && !AuthSocket)
+        OnWorldConnectionLost.Broadcast();
+}
+
+#if !UE_BUILD_SHIPPING
+bool UWowConnectionManager::InterruptLocalWorldForProbe()
+{
+    if (!WorldSocket || State != EWowSessionState::WorldInGame ||
+        !CachedAccountName.StartsWith(TEXT("QA_UI_"), ESearchCase::IgnoreCase)) return false;
+
+    const uint64 Guid = PacketHandler.EntityManager.LocalPlayerGuid;
+    const FWowCharacterInfo* Character = CachedCharacters.FindByPredicate([Guid](const FWowCharacterInfo& Entry)
+    {
+        return Entry.Guid == Guid;
+    });
+    return Character && Character->Name.StartsWith(TEXT("Uiq"), ESearchCase::IgnoreCase) &&
+        WorldSocket->InterruptLocalWorldForProbe();
+}
+#endif
 
 void UWowConnectionManager::OnWorldCharacterList(const TArray<FWowCharacterInfo>& Characters)
 {
@@ -1786,51 +1795,90 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
     const auto Data=BuildPreviewTalentsPacket(Talents,Guid); if(!Data.IsEmpty()) SendRawPacket(Pet?0x4C2:0x4C1,Data);
 }
 
-void UWowConnectionManager::Disconnect()
+void UWowConnectionManager::ResetCharacterState()
 {
     PacketHandler.ResetLocalSheathRequest();
-    PacketHandler.AccountDataTimes = {};
+    PacketHandler.PetActionBar = FWowPetActionBarState();
+    PacketHandler.EntityManager.Clear();
+    PacketHandler.EntityManager.LocalPlayerGuid = 0;
+    TargetGuid = 0;
+    CursorPayload = FCursorPayloadState();
+    PacketHandler.LocalAutoRepeatSpell = 0;
+    PacketHandler.LocalMeleeAttacking = false;
     PacketHandler.ResetLocalCombatResources();
-    PacketHandler.RealmAddonRules.Reset();
-    PacketHandler.ResetTutorialFlags();
-    PacketHandler.ResetChatComplaintState();
+    PacketHandler.SetLocalQueuedMeleeSpell(0);
+    PacketHandler.KnownSpells.Reset();
+    PacketHandler.ActionButtons.Reset();
+    PacketHandler.QuestLog.Reset();
+    PacketHandler.ResetTalentState();
+    PacketHandler.Reputations.Reset();
+    PacketHandler.ForcedReactions.Reset();
     PacketHandler.ResetSpellCooldowns();
+    PacketHandler.CombatHistory.Reset();
+    PacketHandler.Casts.Reset();
+    PacketHandler.RecentSpellLaunches.Reset();
+    PendingGroundSpell = 0;
+    PendingVehicleGroundSlot = INDEX_NONE;
+    PendingVehicleGroundCaster = 0;
+    PacketHandler.CastFailures.Reset();
+    PacketHandler.LocalCastRequests.Reset();
+    PacketHandler.HasPendingAttackCast = false;
     PacketHandler.ResetSpellModifiers();
     PacketHandler.ResetServerMotd();
-    PacketHandler.ResetMirrorTimers();
-    bCharacterCreatePending=false;
-    PacketHandler.ResetRealmClock();
     CancelGlyphUse();
+    PacketHandler.ResetGroupState();
     PacketHandler.ResetChannels();
     PacketHandler.ResetMapState();
     PacketHandler.ResetGossipState();
-    PacketHandler.ResetItemText();
-    PacketHandler.ResetSocketGems();
-    if (WorldSocket.IsValid())
-    {
-        WorldSocket->Disconnect();
-        WorldSocket.Reset();
-    }
-
-    if (AuthSocket.IsValid())
-    {
-        AuthSocket->Disconnect();
-        AuthSocket.Reset();
-    }
-
-    PacketHandler.EntityManager.Clear();
-    PacketHandler.ResetThreatState();
-    PacketHandler.ResetLocalStandState();
-            PacketHandler.Merchant.Clear(); PacketHandler.CurrentBankerGuid=0; ResetMailState(); ResetTradeState();
-            PacketHandler.CloseAuctionHouse();
+    PacketHandler.Merchant.Clear();
+    PacketHandler.CurrentBankerGuid = 0;
+    ResetMailState();
+    ResetTradeState();
+    PacketHandler.CloseAuctionHouse();
+    PacketHandler.ResetLootState();
     PacketHandler.ResetContacts();
     PacketHandler.ResetEquipmentSets();
-    RepairCursor=false; PacketHandler.GuildCanRepair=false; PacketHandler.GuildRepairRequested=false; PacketHandler.GuildRepairId=0; PacketHandler.GuildWithdrawMoney=0; PacketHandler.ResetGuildState(); PacketHandler.ResetInspectState(); PacketHandler.ArenaIdentities.Reset(); PacketHandler.ResetPvpState(); PacketHandler.ResetLfgState(); PacketHandler.ResetAchievementState(); PacketHandler.ItemRefunds.Empty(); PacketHandler.RequestedItemRefunds.Empty(); PacketHandler.TotalPlayedTime=0; PacketHandler.PlayedTimeReceived=0; PacketHandler.PlayedTimeRequested=false;
-    PacketHandler.WeaponProficiency=PacketHandler.ArmorProficiency=0; PacketHandler.HasWeaponProficiency=PacketHandler.HasArmorProficiency=false;
-    PacketHandler.LocalAutoRepeatSpell=0; PacketHandler.LocalMeleeAttacking=false;
-    PacketHandler.SetLocalQueuedMeleeSpell(0);
-    PacketHandler.CombatHistory.Reset(); PacketHandler.Casts.Reset(); PacketHandler.RecentSpellLaunches.Reset(); PendingGroundSpell=0; PacketHandler.CastFailures.Reset(); PacketHandler.LocalCastRequests.Reset(); PacketHandler.HasPendingAttackCast=false;
+    PacketHandler.CompletedQuests.Reset();
+    PacketHandler.ResetTotems();
+    PacketHandler.ResetItemText();
+    PacketHandler.ResetSocketGems();
+    PacketHandler.ResetThreatState();
+    PacketHandler.ResetLocalStandState();
+    RepairCursor = false;
+    PacketHandler.GuildCanRepair = false;
+    PacketHandler.GuildRepairRequested = false;
+    PacketHandler.GuildRepairId = 0;
+    PacketHandler.GuildWithdrawMoney = 0;
+    PacketHandler.ResetGuildState();
+    PacketHandler.ResetInspectState();
+    PacketHandler.ArenaIdentities.Reset();
+    PacketHandler.ResetPvpState();
+    PacketHandler.ResetLfgState();
+    PacketHandler.ResetAchievementState();
+    PacketHandler.ItemRefunds.Empty();
+    PacketHandler.RequestedItemRefunds.Empty();
+    PacketHandler.TotalPlayedTime = 0;
+    PacketHandler.PlayedTimeReceived = 0;
+    PacketHandler.PlayedTimeRequested = false;
+    PacketHandler.WeaponProficiency = PacketHandler.ArmorProficiency = 0;
+    PacketHandler.HasWeaponProficiency = PacketHandler.HasArmorProficiency = false;
+}
+
+void UWowConnectionManager::Disconnect()
+{
+    if (const auto ClosingWorld = MoveTemp(WorldSocket)) ClosingWorld->Disconnect();
+    if (const auto ClosingAuth = MoveTemp(AuthSocket)) ClosingAuth->Disconnect();
+    PacketHandler.OnSendPacket.Unbind();
+
+    PacketHandler.AccountDataTimes = {};
+    PacketHandler.RealmAddonRules.Reset();
+    PacketHandler.ResetTutorialFlags();
+    PacketHandler.ResetChatComplaintState();
+    PacketHandler.ResetMirrorTimers();
+    bCharacterCreatePending = false;
+    PacketHandler.ResetRealmClock();
     PacketHandler.LearnedDanceMoves = 0;
+    ResetCharacterState();
     // The gameplay controller stays bound across realm connections. Remove
     // only the two listeners installed by this manager for the pending login.
     if (EnterWorldHandle.IsValid()) PacketHandler.OnLoginVerifyWorld.Remove(EnterWorldHandle);
@@ -1838,12 +1886,11 @@ void UWowConnectionManager::Disconnect()
     EnterWorldHandle.Reset();
     LoginRejectedHandle.Reset();
     LoginRejection.Reset();
-    PacketHandler.OnSendPacket.Unbind();
-
     SessionKey.Empty();
     CachedRealms.Empty();
     CachedCharacters.Empty();
     CachedAccountName.Empty();
+    CurrentRealmName.Empty();
 
     SetState(EWowSessionState::Disconnected);
 }

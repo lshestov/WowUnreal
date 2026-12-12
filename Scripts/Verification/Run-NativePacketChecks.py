@@ -1295,6 +1295,16 @@ def main():
                    'checks': checks}
         if report:
             inspections = report.get('ui', {})
+            if scenario.get('qaVerifyWorldReentry'):
+                log = log_file.read_text(encoding='utf-8-sig', errors='replace')
+                notice = 'World connection lost. Returned to login.'
+                before, _, after = log.partition(notice)
+                entry = 'World entry complete'
+                checks.update(
+                    oneDisconnectNotice=log.count(notice) == 1,
+                    oneEntryOnEachSideOfDisconnect=before.count(entry) == after.count(entry) == 1,
+                    sameProcessReentered=inspections.get('interruptedPid') == process.pid == inspections.get('reentryPid'))
+                summary['reentry'] = {key: inspections.get(key) for key in ('interruptedPid', 'reentryPid')}
             measured = {step['label']: inspections[step['label']] for step in scenario['steps']
                         if step['op'] in ('inspect_vertical_motion', 'inspect_waterline', 'peer_wait_for_primary_run_speed',
                                           'peer_wait_for_primary_displacement', 'peer_wait_for_mover_displacement',

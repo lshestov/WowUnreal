@@ -1668,6 +1668,18 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 void AWowGameplayController::PrepareCharacterSelect()
 {
+    // A disconnected session will never receive a matching mouse-up or
+    // final pet/combat update. Map transfers still retain the same player.
+    if (ConnectionManager && ConnectionManager->GetState() == EWowSessionState::Disconnected)
+    {
+        FlushPressedKeys();
+        LeftWorldPress = RightWorldPress = FWorldMousePress();
+        PressedLeftMouseFrameHandle = PressedRightMouseFrameHandle = -1;
+        bDraggingUi = bPetActionCursorGridShown = false;
+        bLeftMouseWasDown = bRightMouseWasDown = false;
+        LastKnownLocalPetGuid = 0;
+        bWasInCombat = bPlayerHealthInitialized = false;
+    }
     PendingKeyUse.Reset();
     UpdateGameObjectHover(0);
     DialogEmoteQueues.Reset();

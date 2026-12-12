@@ -32,6 +32,8 @@ public:
     bool PressStockControl(FName Name);
     virtual FReply OnPreviewKeyDown(const FGeometry&,const FKeyEvent&) override;
     void SetStatusText(const FString& Text);
+    void ShowDisconnectNotice();
+    bool HasDisconnectNotice() const { return bDisconnected; }
     const FString& GetStatusText() const { return StatusText; }
 
     /** Prefill the login fields */
@@ -61,6 +63,7 @@ private:
     FEditableTextBoxStyle StockEditStyle;
     TMap<FName,TWeakPtr<SButton>> StockControls;
     bool bOptions=false;
+    bool bDisconnected=false;
     bool bRememberAccount=true;
     bool bPersistPreferences=true;
     FString StatusText;

@@ -42,6 +42,7 @@ public:
 private:
     friend class AWowLoginTestGameMode;
     friend struct FWowCharacterCreationProbe;
+    friend struct FWowGameplayProbe;
     TSharedPtr<struct FWowCharacterCreationProbe> CreationProbe;
     void TickCreationProbe();
     uint32 CreationResultSerial=0;
@@ -49,6 +50,7 @@ private:
     void StopAutoLogin(const FString& Message);
     void LeaveLoadingScreenAfterError();
     void ResetFailedWorldEntry();
+    void OnWorldConnectionLost();
     void ClearLoadingScreenWorldObserver();
     void UpdateWorldCapture();
     void OnWorldScreenshotProcessed();

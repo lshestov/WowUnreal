@@ -123,6 +123,7 @@ void AWowLoginController::StartLoginFlow()
     ConnectionManager->OnRealmList.AddDynamic(this, &AWowLoginController::OnRealmList);
     ConnectionManager->OnCharacterList.AddDynamic(this, &AWowLoginController::OnCharacterList);
     ConnectionManager->OnError.AddDynamic(this, &AWowLoginController::OnError);
+    ConnectionManager->OnWorldConnectionLost.AddUObject(this, &AWowLoginController::OnWorldConnectionLost);
     ConnectionManager->OnCharCreateResult.AddDynamic(this, &AWowLoginController::OnCharCreateResult);
     ConnectionManager->OnLogoutResponse.AddWeakLambda(this,[this](uint32 Reason,bool Instant)
     {
@@ -342,6 +343,29 @@ void AWowLoginController::OnCharacterList(const TArray<FWowCharacterInfo>& Chara
     {
         ShowCharacterSelectScreen(Characters);
     }
+}
+
+void AWowLoginController::OnWorldConnectionLost()
+{
+    // At this point the failed socket has already been retired. A lost
+    // connection must not replay a pending create/delete request or autologin.
+    bCreationPending = bCharacterDeletePending = bAutoEnterAfterCreate = false;
+    HighlightedCharacterGuid = 0;
+    if (bWorldEntryComplete)
+    {
+        if (auto* UI = GetGameInstance()->GetSubsystem<UWowUIManager>(); UI && UI->IsUILoaded())
+            UI->GetEventSystem()->FireEvent(TEXT("PLAYER_LEAVING_WORLD"));
+    }
+    ResetFailedWorldEntry();
+    WorldReadyAt = -1.0;
+    ShowLoginScreen();
+    if (auto* PC = UGameplayStatics::GetPlayerController(this, 0))
+    {
+        PC->bShowMouseCursor = true;
+        ApplyWowLoginUiInputMode(PC, CurrentWidget);
+    }
+    LoginWidget->ShowDisconnectNotice();
+    UE_LOG(LogWowLogin, Log, TEXT("World connection lost. Returned to login."));
 }
 
 void AWowLoginController::OnError(const FString& Msg)

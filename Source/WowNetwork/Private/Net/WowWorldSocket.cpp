@@ -31,6 +31,8 @@ static constexpr uint16 SMSG_WARDEN_DATA         = 0x02E6;
 // Auth result codes
 static constexpr uint8 AUTH_OK = 0x0C;
 static constexpr uint32 CreatureQueryMissingMask = 0x80000000u;
+static const FTimespan SocketPollInterval = FTimespan::FromMilliseconds(10);
+static constexpr double SocketProgressTimeout = 30.0;
 
 // ── Construction / Destruction ─────────────────────────────────────────────────
 
@@ -46,11 +48,14 @@ FWowWorldSocket::~FWowWorldSocket()
 void FWowWorldSocket::DispatchToGameThread(TFunction<void(FWowWorldSocket&)> Callback)
 {
     const TWeakPtr<FWowWorldSocket, ESPMode::ThreadSafe> WeakSocket = CallbackOwner;
-    AsyncTask(ENamedThreads::GameThread, [WeakSocket, Callback = MoveTemp(Callback)]()
+    const uint64 Generation = CallbackGeneration.Load();
+    AsyncTask(ENamedThreads::GameThread, [WeakSocket, Generation, Callback = MoveTemp(Callback)]()
     {
         // Renderer shutdown can pump queued tasks after the connection is gone.
         // A queued packet must never dereference a destroyed socket or manager.
-        if (const auto PinnedSocket = WeakSocket.Pin()) Callback(*PinnedSocket);
+        const auto PinnedSocket = WeakSocket.Pin();
+        if (PinnedSocket && PinnedSocket->CallbackGeneration.Load() == Generation)
+            Callback(*PinnedSocket);
     });
 }
 
@@ -58,6 +63,7 @@ void FWowWorldSocket::DispatchToGameThread(TFunction<void(FWowWorldSocket&)> Cal
 
 bool FWowWorldSocket::Connect(const FString& Host, int32 Port, const FString& InAccountName, const TArray<uint8>& InSessionKey, uint32 InRealmId)
 {
+    Disconnect();
     // Cache before starting the worker: obtaining AsShared during destruction
     // could itself fail while a final received packet is being queued.
     CallbackOwner = AsShared();
@@ -88,7 +94,7 @@ bool FWowWorldSocket::Connect(const FString& Host, int32 Port, const FString& In
         return false;
     }
 
-    if (!Socket->Connect(*Addr))
+    if (!Socket->Connect(*Addr) || !Socket->SetNonBlocking(true))
     {
         UE_LOG(LogWowWorld, Error, TEXT("Failed to connect to %s:%d"), *Host, Port);
         SocketSub->DestroySocket(Socket);
@@ -96,36 +102,53 @@ bool FWowWorldSocket::Connect(const FString& Host, int32 Port, const FString& In
         return false;
     }
 
-    UE_LOG(LogWowWorld, Log, TEXT("Connected to world server %s:%d"), *Host, Port);
-
+    Crypt = FWowAuthCrypt();
     bRunning   = true;
     bEncrypted = false;
     Thread = FRunnableThread::Create(this, TEXT("WowWorldSocket"), 0, TPri_Normal);
+    if (!Thread)
+    {
+        Disconnect();
+        return false;
+    }
 
+    UE_LOG(LogWowWorld, Log, TEXT("Connected to world server %s:%d"), *Host, Port);
     return true;
 }
 
 void FWowWorldSocket::Disconnect()
 {
-    bRunning = false;
-
-    {
-        FScopeLock Lock(&SocketLock);
-        if (Socket)
-        {
-            Socket->Close();
-            ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(Socket);
-            Socket = nullptr;
-        }
-    }
-
+    Stop();
+    // The worker is the sole reader/writer. Nonblocking I/O and bounded waits
+    // let it observe Stop before the game thread frees the underlying socket.
     if (Thread)
     {
         Thread->WaitForCompletion();
         delete Thread;
         Thread = nullptr;
     }
+    ++CallbackGeneration;
+    if (Socket)
+    {
+        Socket->Close();
+        ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(Socket);
+        Socket = nullptr;
+    }
+    SendQueue.Empty();
+    ResetCreatureQueries();
 }
+
+#if !UE_BUILD_SHIPPING
+bool FWowWorldSocket::InterruptLocalWorldForProbe()
+{
+    if (!Socket || !bRunning) return false;
+    const auto Peer = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->CreateInternetAddr();
+    if (!Socket->GetPeerAddress(*Peer)) return false;
+    uint32 Ip = 0;
+    Peer->GetIp(Ip);
+    return Ip == 0x7f000001u && Peer->GetPort() == 8085 && Socket->Shutdown(ESocketShutdownMode::Write);
+}
+#endif
 
 // ── FRunnable ──────────────────────────────────────────────────────────────────
 
@@ -141,36 +164,18 @@ uint32 FWowWorldSocket::Run()
         // ── Flush outgoing send queue ──────────────────────────────────────
         {
             FQueuedPacket Queued;
-            while (SendQueue.Dequeue(Queued))
+            while (bRunning && SendQueue.Dequeue(Queued))
             {
-                FScopeLock Lock(&SocketLock);
+                if (bEncrypted) Crypt.EncryptSend(Queued.Frame.GetData(), 6);
                 if (!SendRawBytes(Queued.Frame.GetData(), Queued.Frame.Num()))
-                {
-                    UE_LOG(LogWowWorld, Error, TEXT("Send failed, disconnecting"));
-                    bRunning = false;
-                    return 1;
-                }
+                    return FailTransport(TEXT("send failed"));
                 WowPacketAudit::World(WowPacketAudit::EDirection::Tx, Queued.Opcode, Queued.Frame.Num() - 6,
                     Queued.Frame.GetData() + 6);
             }
         }
 
-        // ── Check if data available ────────────────────────────────────────
-        {
-            FScopeLock Lock(&SocketLock);
-            if (!Socket)
-            {
-                bRunning = false;
-                return 1;
-            }
-
-            uint32 PendingData = 0;
-            if (!Socket->HasPendingData(PendingData) || PendingData == 0)
-            {
-                FPlatformProcess::Sleep(0.01f);
-                continue;
-            }
-        }
+        // A TCP FIN is readable even when the receive buffer is empty.
+        if (!bRunning || !Socket->Wait(ESocketWaitConditions::WaitForRead, SocketPollInterval)) continue;
 
         // ── Read packet header ─────────────────────────────────────────────
         if (!bEncrypted)
@@ -180,11 +185,7 @@ uint32 FWowWorldSocket::Run()
             //   2 bytes size (big-endian) + 2 bytes opcode (little-endian)
             uint8 Header[4];
             if (!RecvExact(Header, 4))
-            {
-                UE_LOG(LogWowWorld, Error, TEXT("Failed to read unencrypted header"));
-                bRunning = false;
-                return 1;
-            }
+                return FailTransport(TEXT("could not read unencrypted header"));
 
             uint16 Size   = (uint16(Header[0]) << 8) | Header[1];
             uint16 Opcode = Header[2] | (uint16(Header[3]) << 8);
@@ -196,11 +197,7 @@ uint32 FWowWorldSocket::Run()
             {
                 Payload.SetNumUninitialized(PayloadLen);
                 if (!RecvExact(Payload.GetData(), PayloadLen))
-                {
-                    UE_LOG(LogWowWorld, Error, TEXT("Failed to read unencrypted payload"));
-                    bRunning = false;
-                    return 1;
-                }
+                    return FailTransport(TEXT("could not read unencrypted payload"));
             }
 
             WowPacketAudit::World(WowPacketAudit::EDirection::Rx, Opcode, Payload.Num());
@@ -222,11 +219,7 @@ uint32 FWowWorldSocket::Run()
             // Large:  5 bytes (3 size + 2 opcode) if high bit of first byte set
             uint8 Header[5];
             if (!RecvExact(Header, 4))
-            {
-                UE_LOG(LogWowWorld, Error, TEXT("Failed to read encrypted header"));
-                bRunning = false;
-                return 1;
-            }
+                return FailTransport(TEXT("could not read encrypted header"));
 
             Crypt.DecryptRecv(Header, 4);
 
@@ -237,11 +230,7 @@ uint32 FWowWorldSocket::Run()
             {
                 // Large packet -- need one more header byte
                 if (!RecvExact(Header + 4, 1))
-                {
-                    UE_LOG(LogWowWorld, Error, TEXT("Failed to read large header byte"));
-                    bRunning = false;
-                    return 1;
-                }
+                    return FailTransport(TEXT("could not read large header byte"));
                 Crypt.DecryptRecv(Header + 4, 1);
 
                 // 3-byte big-endian size (mask out high bit)
@@ -260,11 +249,7 @@ uint32 FWowWorldSocket::Run()
             {
                 Payload.SetNumUninitialized(PayloadLen);
                 if (!RecvExact(Payload.GetData(), PayloadLen))
-                {
-                    UE_LOG(LogWowWorld, Error, TEXT("Failed to read encrypted payload (opcode=0x%04X, payloadLen=%d)"), Opcode, PayloadLen);
-                    bRunning = false;
-                    return 1;
-                }
+                    return FailTransport(TEXT("could not read encrypted payload"));
             }
 
             // Dispatch
@@ -308,6 +293,14 @@ uint32 FWowWorldSocket::Run()
 void FWowWorldSocket::Stop()
 {
     bRunning = false;
+}
+
+uint32 FWowWorldSocket::FailTransport(const TCHAR* Reason)
+{
+    if (!bRunning.Exchange(false)) return 0;
+    UE_LOG(LogWowWorld, Log, TEXT("World connection lost: %s"), Reason);
+    DispatchToGameThread([](FWowWorldSocket& Self) { Self.OnConnectionLost.ExecuteIfBound(Self); });
+    return 1;
 }
 
 // ── Auth Challenge Handler ─────────────────────────────────────────────────────
@@ -422,15 +415,10 @@ void FWowWorldSocket::HandleAuthChallenge(const TArray<uint8>& Data)
     // Payload
     Packet.Append(Payload);
 
+    if (!SendRawBytes(Packet.GetData(), Packet.Num()))
     {
-        FScopeLock Lock(&SocketLock);
-        if (!SendRawBytes(Packet.GetData(), Packet.Num()))
-        {
-            UE_LOG(LogWowWorld, Error, TEXT("Failed to send CMSG_AUTH_SESSION"));
-            DispatchToGameThread([](FWowWorldSocket& Self) { Self.OnAuthResult.ExecuteIfBound(false); });
-            bRunning = false;
-            return;
-        }
+        FailTransport(TEXT("could not send CMSG_AUTH_SESSION"));
+        return;
     }
 
     WowPacketAudit::World(WowPacketAudit::EDirection::Tx, CMSG_AUTH_SESSION, Payload.Num());
@@ -465,6 +453,7 @@ void FWowWorldSocket::HandleAuthResponse(const TArray<uint8>& Data)
     else
     {
         UE_LOG(LogWowWorld, Error, TEXT("World authentication failed: result=0x%02X"), Result);
+        bRunning = false;
         DispatchToGameThread([](FWowWorldSocket& Self) { Self.OnAuthResult.ExecuteIfBound(false); });
     }
 }
@@ -633,12 +622,6 @@ void FWowWorldSocket::SendPacket(uint32 Opcode, const TArray<uint8>& Data)
         FMemory::Memcpy(Packet.GetData() + 6, Data.GetData(), Data.Num());
     }
 
-    // Encrypt the header (first 6 bytes: 2 size + 4 opcode)
-    if (bEncrypted)
-    {
-        Crypt.EncryptSend(Packet.GetData(), 6);
-    }
-
     SendQueue.Enqueue(FQueuedPacket{Opcode, MoveTemp(Packet)});
 }
 
@@ -646,51 +629,42 @@ void FWowWorldSocket::SendPacket(uint32 Opcode, const TArray<uint8>& Data)
 
 bool FWowWorldSocket::SendRawBytes(const uint8* Data, int32 Len)
 {
-    if (!Socket) return false;
-
     int32 TotalSent = 0;
-    while (TotalSent < Len)
+    double LastProgress = FPlatformTime::Seconds();
+    ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+    while (TotalSent < Len && bRunning)
     {
         int32 Sent = 0;
         if (!Socket->Send(Data + TotalSent, Len - TotalSent, Sent))
         {
-            return false;
+            if (Sockets->GetLastErrorCode() != SE_EWOULDBLOCK ||
+                FPlatformTime::Seconds() - LastProgress >= SocketProgressTimeout) return false;
+            Socket->Wait(ESocketWaitConditions::WaitForWrite, SocketPollInterval);
+            continue;
         }
         if (Sent <= 0) return false;
         TotalSent += Sent;
+        LastProgress = FPlatformTime::Seconds();
     }
-    return true;
+    return TotalSent == Len;
 }
 
 bool FWowWorldSocket::RecvExact(uint8* Buffer, int32 Len)
 {
     int32 TotalRead = 0;
-    constexpr double TimeoutSeconds = 30.0;
-    double IdleStart = FPlatformTime::Seconds();
+    double LastProgress = FPlatformTime::Seconds();
 
     while (TotalRead < Len && bRunning)
     {
-        int32 BytesRead = 0;
+        if (!Socket->Wait(ESocketWaitConditions::WaitForRead, SocketPollInterval))
         {
-            FScopeLock Lock(&SocketLock);
-            if (!Socket) return false;
-            if (!Socket->Recv(Buffer + TotalRead, Len - TotalRead, BytesRead))
-            {
-                return false;
-            }
-        }
-        if (BytesRead == 0)
-        {
-            if (FPlatformTime::Seconds() - IdleStart > TimeoutSeconds)
-            {
-                UE_LOG(LogWowWorld, Error, TEXT("Socket recv timed out after %.0fs"), TimeoutSeconds);
-                return false;
-            }
-            FPlatformProcess::Sleep(0.01f);
+            if (FPlatformTime::Seconds() - LastProgress >= SocketProgressTimeout) return false;
             continue;
         }
+        int32 BytesRead = 0;
+        if (!Socket->Recv(Buffer + TotalRead, Len - TotalRead, BytesRead) || BytesRead <= 0) return false;
         TotalRead += BytesRead;
-        IdleStart = FPlatformTime::Seconds();
+        LastProgress = FPlatformTime::Seconds();
     }
     return TotalRead == Len;
 }

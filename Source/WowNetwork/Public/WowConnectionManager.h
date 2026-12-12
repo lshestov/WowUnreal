@@ -15,6 +15,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWowError, const FString&, Msg);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCharCreateResult, uint8, ResultCode);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLogoutResponse, uint32, bool);
 DECLARE_MULTICAST_DELEGATE(FOnLogoutComplete);
+DECLARE_MULTICAST_DELEGATE(FOnWorldConnectionLost);
 DECLARE_MULTICAST_DELEGATE(FOnWowCursorChanged);
 DECLARE_DELEGATE_RetVal_OneParam(bool,FOnWowMacroUse,uint32);
 DECLARE_DELEGATE_RetVal_OneParam(bool,FOnWowEquipmentSetAction,const FString&);
@@ -62,6 +63,11 @@ public:
     void CancelLogout();
     FOnLogoutResponse OnLogoutResponse;
     FOnLogoutComplete OnLogoutComplete;
+    // Fires on the game thread after an unexpected loss has cleared the session.
+    FOnWorldConnectionLost OnWorldConnectionLost;
+#if !UE_BUILD_SHIPPING
+    bool InterruptLocalWorldForProbe();
+#endif
     static TArray<uint8> BuildChatPacket(const FString& Message,int32 Type,const FString& Target,int32 Language);
     static TArray<uint8> BuildChatComplaintPacket(uint64 SenderGuid, uint32 SenderContext, uint32 Type,
         uint32 ChannelId, uint32 AgeSeconds, const FString& Description);
@@ -408,6 +414,7 @@ private:
     friend class FWowPetActionBarEditingTest;
     friend class FWowBagItemOpeningTest;
     friend class FWowWorldEntryRecoveryTest;
+    friend class FWowWorldSocketRecoveryTest;
     friend class AWowLoginTestGameMode;
 #endif
     bool bCharacterCreatePending=false;
@@ -458,6 +465,8 @@ private:
     void OnRealmListReceived(const TArray<FWowRealmInfo>& Realms);
     void OnWorldAuthResult(bool bSuccess);
     void OnWorldCharacterList(const TArray<FWowCharacterInfo>& Characters);
+    void HandleWorldConnectionLost(FWowWorldSocket& Source);
+    void ResetCharacterState();
 
     TSharedPtr<FWowAuthSocket> AuthSocket;
     TSharedPtr<FWowWorldSocket, ESPMode::ThreadSafe> WorldSocket;

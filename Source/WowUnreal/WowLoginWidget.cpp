@@ -120,6 +120,14 @@ void SWowLoginWidget::SavePreferences()
     Preferences.AccountName=UsernameBox->GetText().ToString().TrimStartAndEnd();
     Preferences.Save();
 }
+void SWowLoginWidget::ShowDisconnectNotice()
+{
+    if (!Scene.IsValid() || !Art || bDisconnected) return;
+    bOptions = false;
+    bDisconnected = true;
+    BuildStockLayout();
+}
+
 void SWowLoginWidget::BuildStockLayout()
 {
     ScreenBody->SetContent(SNullWidget::NullWidget);
@@ -186,7 +194,7 @@ void SWowLoginWidget::BuildStockLayout()
     Put(MakeButton(TEXT("Options"),Art->String(TEXT("OPTIONS")),FOnClicked::CreateLambda([this]{bOptions=!bOptions;BuildStockLayout();return FReply::Handled();}),12),-155,-293,150,38,1,1);
     Put(MakeButton(TEXT("Quit"),Art->String(TEXT("QUIT")),FOnClicked::CreateLambda([]{FPlatformMisc::RequestExit(false);return FReply::Handled();}),12),-155,-67,150,38,1,1);
     auto Content=SNew(SOverlay)+SOverlay::Slot()[Canvas];
-    if(bOptions)
+    if(bOptions || bDisconnected)
     {
         Canvas->SetEnabled(false);
         Canvas=SNew(SConstraintCanvas);
@@ -197,9 +205,26 @@ void SWowLoginWidget::BuildStockLayout()
         FWowBackdrop Dialog;Dialog.BgFile=TEXT("Interface\\DialogFrame\\UI-DialogBox-Background");
         Dialog.EdgeFile=TEXT("Interface\\DialogFrame\\UI-DialogBox-Border");Dialog.Tile=true;Dialog.TileSize=32;Dialog.EdgeSize=32;
         Dialog.InsetLeft=Dialog.InsetRight=Dialog.InsetTop=Dialog.InsetBottom=11;
+        const float Height = bDisconnected ? 124.f : 300.f;
         Put(SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
-            .BorderBackgroundColor(FLinearColor(.005f,.008f,.012f,1)), -200,-150,400,300,.5f,.5f);
-        Put(Backdrop(Dialog),-210,-160,420,320,.5f,.5f);
+            .BorderBackgroundColor(FLinearColor(.005f,.008f,.012f,1)), -200,-Height/2,400,Height,.5f,.5f);
+        Put(Backdrop(Dialog),-210,-Height/2-10,420,Height+20,.5f,.5f);
+        if (bDisconnected)
+        {
+            auto Message = Label(Art->String(TEXT("DISCONNECTED")), 15);
+            Message->SetAutoWrapText(true);
+            Put(SNew(SBox).VAlign(VAlign_Center)[Message], -184,-51,368,52,.5f,.5f);
+            Put(MakeButton(TEXT("DisconnectOkay"),Art->String(TEXT("OKAY")),FOnClicked::CreateLambda([this]
+            {
+                bDisconnected = false;
+                BuildStockLayout();
+                return FReply::Handled();
+            }), 13),-75,9,150,38,.5f,.5f);
+            ExpansionFooter->SetEnabled(false);
+            ScreenBody->SetContent(Content);
+            FSlateApplication::Get().SetKeyboardFocus(StockControls.FindChecked(TEXT("DisconnectOkay")).Pin(),EFocusCause::SetDirectly);
+            return;
+        }
         Put(Label(Art->String(TEXT("OPTIONS")),18),-180,-128,360,28,.5f,.5f);
         auto Check=[&](const TCHAR* Name,const FString& Text)
         {
@@ -231,6 +256,12 @@ bool SWowLoginWidget::PressStockControl(FName Name)
 }
 FReply SWowLoginWidget::OnPreviewKeyDown(const FGeometry&,const FKeyEvent& E)
 {
+    if (bDisconnected && (E.GetKey()==EKeys::Escape || E.GetKey()==EKeys::Enter))
+    {
+        bDisconnected = false;
+        BuildStockLayout();
+        return FReply::Handled();
+    }
     if(E.GetKey()==EKeys::Escape && bOptions){bOptions=false;BuildStockLayout();return FReply::Handled();}
     return FReply::Unhandled();
 }
@@ -357,7 +388,7 @@ void SWowLoginWidget::SetExpansion(EWowExpansion Expansion)
 
 FReply SWowLoginWidget::OnLoginClicked()
 {
-    if (CurrentExpansion != EWowExpansion::WrathOfTheLichKing || bOptions) return FReply::Handled();
+    if (CurrentExpansion != EWowExpansion::WrathOfTheLichKing || bOptions || bDisconnected) return FReply::Handled();
     FString ServerStr = ServerBox.IsValid() ? ServerBox->GetText().ToString().TrimStartAndEnd() : TEXT("127.0.0.1:3724");
     if (ServerStr.IsEmpty()) ServerStr = TEXT("127.0.0.1:3724");
     FString User = UsernameBox.IsValid() ? UsernameBox->GetText().ToString().TrimStartAndEnd() : TEXT("");

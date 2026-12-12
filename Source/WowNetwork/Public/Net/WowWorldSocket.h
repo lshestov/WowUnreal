@@ -5,10 +5,12 @@
 
 struct FWowCharacterInfo;
 class FWowPacketHandler;
+class FWowWorldSocket;
 
 DECLARE_DELEGATE_OneParam(FOnWorldAuthResult, bool);
 DECLARE_DELEGATE_OneParam(FOnCharacterListReceived, const TArray<FWowCharacterInfo>&);
 DECLARE_DELEGATE_TwoParams(FOnWorldPacket, uint16 /*Opcode*/, const TArray<uint8>& /*Data*/);
+DECLARE_DELEGATE_OneParam(FOnWorldSocketLost, FWowWorldSocket&);
 
 class WOWNETWORK_API FWowWorldSocket : public FRunnable, public TSharedFromThis<FWowWorldSocket, ESPMode::ThreadSafe>
 {
@@ -49,9 +51,12 @@ public:
     FOnWorldAuthResult OnAuthResult;
     FOnCharacterListReceived OnCharacterList;
     FOnWorldPacket OnPacket;
+    FOnWorldSocketLost OnConnectionLost;
 
 private:
+    friend class UWowConnectionManager;
 #if WITH_DEV_AUTOMATION_TESTS
+    friend class FWowWorldSocketRecoveryTest;
     friend class FIdleWowWorldSocketLifetimeTest;
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
@@ -60,12 +65,17 @@ private:
 #endif
     void DispatchToGameThread(TFunction<void(FWowWorldSocket&)> Callback);
     TWeakPtr<FWowWorldSocket, ESPMode::ThreadSafe> CallbackOwner;
+    TAtomic<uint64> CallbackGeneration{0};
+    uint32 FailTransport(const TCHAR* Reason);
     void HandleAuthChallenge(const TArray<uint8>& Data);
     void HandleAuthResponse(const TArray<uint8>& Data);
     void HandleCharEnum(const TArray<uint8>& Data);
 
     bool SendRawBytes(const uint8* Data, int32 Len);
     bool RecvExact(uint8* Buffer, int32 Len);
+#if !UE_BUILD_SHIPPING
+    bool InterruptLocalWorldForProbe();
+#endif
 
     class FSocket* Socket = nullptr;
     FRunnableThread* Thread = nullptr;
@@ -75,7 +85,7 @@ private:
     TArray<uint8> SessionKey;
     uint32 RealmId = 1;
 
-    bool bRunning = false;
+    TAtomic<bool> bRunning{false};
     bool bEncrypted = false;
 
     // Thread-safe send queue
@@ -88,5 +98,4 @@ private:
 
     TMap<uint32, double> PendingCreatureQueries;
     TSet<uint32> MissingCreatureTemplates;
-    FCriticalSection SocketLock;
 };
