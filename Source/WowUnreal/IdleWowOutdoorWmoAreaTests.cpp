@@ -110,6 +110,19 @@ bool FIdleWowOutdoorWmoArea::RunTest(const FString&)
         Stand(FVector(100,0,182), UpperSupport);
         TestEqual(TEXT("A closer upper interior floor still occludes the outdoor plaza"), LocatePlayer().Group, INDEX_NONE);
 
+        auto* Deck = World->SpawnActor<AActor>();
+        Deck->Tags.Add(UWowWmoAreaComponent::TransportGeometryTag);
+        auto* Station = Actor->FindComponentByClass<UWowWmoAreaComponent>();
+        const FVector Rider(100,0,4350);
+        TestFalse(TEXT("A floor far below the deck is not enough to claim the room"),
+            UWowWmoAreaComponent::Locate(World, Rider, 571, Deck).Component.IsValid());
+        Station->Groups[1].Bounds.Max.Z = 50;
+        TestFalse(TEXT("The normal floor query stays local"), Locate(100,4350).Component.IsValid());
+        TestEqual(TEXT("The deck parent query finds a containing room across a deep shaft"),
+            UWowWmoAreaComponent::Locate(World, Rider, 571, Deck).Group, 1);
+        TestFalse(TEXT("Outside the station footprint the deck has no parent room"),
+            UWowWmoAreaComponent::Locate(World, FVector(-100,0,4350), 571, Deck).Component.IsValid());
+
         World->DestroyWorld(false);
         GEngine->DestroyWorldContext(World);
         return true;

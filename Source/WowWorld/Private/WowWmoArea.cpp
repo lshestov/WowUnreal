@@ -138,12 +138,17 @@ TOptional<FWowLiquidSurface> UWowWmoAreaComponent::FindLiquidSurface(const FVect
     }
     return Nearest;
 }
-FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Position,uint32 MapId)
+FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Position,uint32 MapId,
+    const AActor* ExteriorDeck)
 {
     FWowWmoLocation Result; if(!World) return Result;
     TArray<FHitResult> Hits; const FCollisionObjectQueryParams Objects(ECC_WorldStatic); FCollisionQueryParams Query(SCENE_QUERY_STAT(WowWmoArea),true);
     Query.bReturnFaceIndex=true;
-    World->LineTraceMultiByObjectType(Hits,Position+FVector(0,0,10),Position-FVector(0,0,1200),Objects,Query);
+    // Only the minimap's parent-room query can look down a shaft past a deck.
+    // The usual floor search, lighting and movement keep their short range.
+    if (ExteriorDeck) Query.AddIgnoredActor(ExteriorDeck);
+    const double Depth = (ExteriorDeck ? 128. : 12.) * FWowCoordinate::SCALE;
+    World->LineTraceMultiByObjectType(Hits,Position+FVector(0,0,10),Position-FVector(0,0,Depth),Objects,Query);
     double Best=MAX_dbl,Terrain=MAX_dbl,ClosestGroupFloor=MAX_dbl;
     bool bUsesOutdoorSupport = false;
     for(const auto& Hit:Hits)
@@ -159,6 +164,7 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
             ClosestGroupFloor=FMath::Min(ClosestGroupFloor,Distance);
             const FBox Bounds=Room.Bounds.ExpandBy(.25);
             const bool bOutsideBounds = !Bounds.IsInsideOrOn(Meta->ToLocal(Position));
+            if (ExteriorDeck && (bOutsideBounds || Actor->ActorHasTag(TransportGeometryTag))) break;
             // An exterior plaza can be thinner than the height of the pawn's
             // query point. Its nearby floor still identifies the area.
             if (bOutsideBounds && (!(Room.Flags & 8) || Distance < 0 ||

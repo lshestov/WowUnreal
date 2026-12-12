@@ -74,7 +74,22 @@ FVector WowMinimapUi::Position(FWowLuaContext* C,uint64 Guid)
 FWowWmoLocation WowMinimapUi::Location(FWowLuaContext* C)
 {
     if(C && C->ResolveActor && C->EntityManager && C->ConnectionManager) if(auto* A=C->ResolveActor(C->EntityManager->LocalPlayerGuid))
-        return UWowWmoAreaComponent::Locate(A->GetWorld(),A->GetActorLocation(),C->ConnectionManager->PacketHandler.CurrentMapId);
+    {
+        const uint32 MapId = C->ConnectionManager->PacketHandler.CurrentMapId;
+        const FVector Position = A->GetActorLocation();
+        const auto Floor = UWowWmoAreaComponent::Locate(A->GetWorld(), Position, MapId);
+        const auto* Meta = Floor.Component.Get();
+        // MapEntity skips the exterior of a moving WMO when walking its parent
+        // links. A tram can have a station or tunnel around it. Indoor cabins
+        // still own their atlas and an open crossing keeps the geographic map.
+        if (Meta && Meta->Groups.IsValidIndex(Floor.Group) && (Meta->Groups[Floor.Group].Flags & 8) &&
+            Meta->GetOwner()->ActorHasTag(UWowWmoAreaComponent::TransportGeometryTag))
+        {
+            const auto Parent = UWowWmoAreaComponent::Locate(A->GetWorld(), Position, MapId, Meta->GetOwner());
+            if (Parent.Component.IsValid()) return Parent;
+        }
+        return Floor;
+    }
     return FWowWmoLocation();
 }
 float WowMinimapUi::Radius(FWowLuaContext* C) {return Radius(C,C && View(C).Location.Minimap);}
