@@ -5,12 +5,12 @@ Build a performant WoW 3.3.5a client in UE 5.7 that reads original MPQ data file
 
 ## Active queue after the December 12 audit
 
-The [work and test plan](Docs/NextPass.md) gives the source, owner, first failing input and acceptance checks for each item. Start A1–A3 in parallel. Keep the [last Windows verification](Docs/WorldEntry.md) separate from the new source findings.
+Use the [work and test plan](Docs/NextPass.md) for acceptance criteria and [Windows results](Docs/InteractionChecks.md) for evidence and outstanding cases.
 
-- [ ] **A1 · Session recovery.** Detect idle and mid-packet world disconnects, retire the old HUD and regain control after logging in again in one process. Include pet bar and portrait lifetime.
-- [ ] **A2 · Quest objects.** Restore visible, selectable questgivers and verify server acceptance of quest 176 from Wanted Poster 68. Check the full type and flag matrix before widening use.
-- [ ] **A3 · Dynamic macros.** Check the displayed icon and stationary tooltip through pet-only combat transitions. Fix stale presentation if reproduced.
-- [ ] **B · Interaction and input.** Check distant fishing bobbers, quest item targeting, forwarded bindings and vehicle gauge focus. Keep separate outcomes for each.
+- [x] **A1 · Session recovery.** Same-process reentry, normal logout and separate pet bar and portrait lifetime verified in 220 and 213. Silent packet loss remains separate.
+- [x] **A2 · Quest objects.** Restored questgivers and verified server acceptance of quest 176 from Wanted Poster 68. Rechecked 150 and 164.
+- [x] **A3 · Dynamic macros.** Reproduced and fixed a stale icon when only pet combat changed. Verified stationary tooltip, slot notifications and pet removal in 212 and 218.
+- [x] **B · Interaction and input.** Verified fishing loot, each of three flame credits, forwarded bindings and vehicle gauge focus. Investigate the obstructed view at two flames under D.
 - [ ] **C · Control and protocol.** Check possessed movement, quest objects without page text, seven indirect send paths and calendar reads.
 - [ ] **D · Rendering and compatibility.** Measure view distance, animated picking, portal visibility and streaming. Continue login resume, stock UI callers and combat events.
 

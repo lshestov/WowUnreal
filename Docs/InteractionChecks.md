@@ -15,3 +15,16 @@ Build `46218EFD8E7314988A412EF8218E313305E8F08A4975DE8DE003018852171FAB` through
 Native suffix `reca2` and HUD runs `recovery-mac-a2`, `recovery-pet-a2`, `recovery-cond-a2`. For 219 inspect captures 02 and 04. For 220 compare 02 and 03. For 212 compare 08–11 and for 213 compare 06–07.
 
 The next candidate `8E70E2CEBDEC` kept the footer opaque under all three tabs in capture 02 of `220-recb3`. Reentry and logout passed again.
+
+## B · Interactions and input
+
+Changes in `49f004d`. The two installed joint candidates were `8E70E2CEBDEC` (suffixes `recb3`, `replayb3`, `caveb3`) and `C602DABD1C04` (`recc3`, `regc3`). The latter includes additional control, packet and rendering changes. Individual routes refer to the binary they actually ran. All listed successful realm checks verified fixture ownership, cleanup, removal of credentials and preservation of pre-existing state.
+
+| Work | Evidence | Limits |
+| --- | --- | --- |
+| B1 · World and network | In 221-recb3 an early click got the expected rejection. The second bobber received the bite but did not show particles. Its emitter sampled Stand. In 221-regc3 one emitter followed the animated model. A splash appeared next to the lily pads with the cursor moved away, 20.29 yd out. Raw Brilliant Smallfish was visible in the loot window in 221-recc3. Both passed 15 packet and state checks, including one use per owned bobber, loot release and removal. | Foreign ownership is an editor case. The live clicks covered owned casts. |
+| B2 · Gameplay | In 222-caveb3 selecting an empty point, Escape and a flame at 23 yd sent no use. At 7.06 yd one `CMSG_USE_ITEM` named spell 1538, the owned rod and the Flame of Azel with mask `0x0800`. In 222/229/230-recc3 each fresh character got a different single persisted count in quest 553. All three returned the clicked GUID in quest progress. 215 (`recovery-tracker-c3`) retained tracker removal. | These are independent objectives. They do not prove quest turn-in. The Uzel image clearly shows the flame and cast. At Azel and Veraz foreground geometry obscures the view even when picking succeeds. |
+| B3 · Interface | 223-replayb3 passed all 48 steps and 7 checks. The split frame owned W, arrows still edited quantity, hiding while held produced one stop, late physical release produced none, M closed the map. | The original test frame lost its layout after hide. The corrected test explicitly verifies the visible keyboard owner. |
+| B4 · Interface | 140-caveb3 and 140-regc3 each passed 99 steps and 15 checks. After the bar finished sliding, images 05 and 06 showed Health 40/100 and Mana 30/100 on their respective bars at rest. Dismissal and the seat tooltip still worked. 139-regc3 passed 93 steps and 32 checks. | The driver and seats use the realm. The changed gauge fields enter the real packet handler through a fixture. |
+
+The editor selection `recovery-c3` passed the B behavior tests including trade, keys, focus and both item paths. Its new bidder test failed because a previous buyout still had an outstanding bidder refresh. That test is tracked with C3.

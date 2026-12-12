@@ -2,7 +2,7 @@
 
 December 12, 2026 · Windows client `8283148` · AzerothCore `4c60fb82dcf3` · enUS 12340
 
-Start with **A1** and **A2** in parallel. A disconnect can strand any player in the old scene. A world-object filter excludes an entire way to start quests. The interface owner can work on **A3** independently. These are findings from source, game data and prior runs. No new gameplay run was made for this assessment. [World entry](WorldEntry.md) is the latest Windows result.
+**A1–A3 are verified in Windows.** See [current checks and remaining cases](InteractionChecks.md) and the [implementation queue](../IMPLEMENTATION_PLAN.md). The findings and baseline below describe the December 12 assessment before these changes. [World entry](WorldEntry.md) covers the earlier build.
 
 ## First delivery
 
