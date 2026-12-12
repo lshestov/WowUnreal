@@ -3,11 +3,11 @@
 ## Overview
 Build a performant WoW 3.3.5a client in UE 5.7 that reads original MPQ data files, renders zones, supports the full native WoW UI (Lua + XML + addons), and connects to AzerothCore servers.
 
-## Active work after the December 12, 2026 review
+## December 12, 2026 verification queue
 
-The [prioritized verification queue](../../WOWUNREAL-TRIAGE.md) defines the next Windows runs. Checked entries below record the scope demonstrated on their original builds. The [packet matrix](../../logs/wowunreal-packet-audit/20261212-review/matrix/packets.html) uses nine accepted routes on `FC616577A3B7`. The [three-build comparison](../../logs/wowunreal-packet-audit/20261212-review/three-releases.json) keeps the source revisions and runs separate. This review reused existing evidence.
+See the [Windows results and scope](Docs/DecemberQueue.md) for the most recent pass and the [workspace queue](../../WOWUNREAL-TRIAGE.md) for local receipts. Earlier runs retain their own build identifiers. The [packet matrix](../../logs/wowunreal-packet-audit/20261212-review/matrix/packets.html) uses nine accepted routes on `FC616577A3B7`.
 
-- [ ] During release preparation, check a clean build against the recorded gameplay sources while preserving local work. Keep previous Editor and startup warnings visible.
+- [x] **Clean Windows release.** Rebuild the published branch from a clean checkout, compare staging, package and installed files, then repeat Editor and native checks. See the [installation receipt](../../logs/wowunreal-packet-audit/20261212-queue/installation-verified-release.json). The earlier Editor failures and the locale-dependent startup check are recorded in [the verification notes](Docs/DecemberQueue.md).
 - [x] **First batch.** [Windows checks 148–152](../../logs/wowunreal-packet-audit/20261212-interactions/verification.json) cover equip cooldowns, ground jumps with a receiving peer, durability alerts, quest loot and tracker updates, chests, a lever, a gate, mail and a readable monument. Each receipt records its own executable. The last build was `F367B6020694`. Ammo thresholds and non-jump fall controls were checked in Editor. The receiving peer did not render another view.
 - [x] **WMO placement, ground teleports and map transitions.** [Windows checks 153–155](../../logs/wowunreal-packet-audit/20261212-geometry/verification.json) on `BDB965FC5B54` passed 99 steps. The Stonewrought Pass floor agrees with the original inclined MODF geometry. The Deadmines near teleport to (-279.5, -508.6, 50) now clears a crease and lands near the Z=53 control. The neighboring X=-281 strip was walked. Both stock levers 17157 and 101832 opened their doors. Two points above the Dalaran plaza now report Runeweaver Square. Loading artwork was checked on maps 0, 36 and 571 in game and on two more maps in Editor.
 - [x] **Interactive M2 collision.** Windows `023E1137F545` passed [156–161](../../logs/wowunreal-packet-audit/20261212-collision/verification.json). Checked rotation, placement independent of NPC grounding, closed and open doors 150137 and 16400, return after closure, and the lift and base height of 190352. The open gate is an original spawn. The closed copy and locked chest used temporary spawns in a private instance. Verified reusable and consumed keys, camera retraction and recovery, local on-foot fading, foam, text selection and recovery after a same-map teleport inside the Dalaran monument. [Screenshots](../../logs/wowunreal-packet-audit/20261212-collision/comparison.html)
@@ -15,11 +15,11 @@ The [prioritized verification queue](../../WOWUNREAL-TRIAGE.md) defines the next
 - [x] **Water, minimap and delayed key data.** [Windows comparisons](../../logs/wowunreal-packet-audit/20261212-interactive/comparison.html) show the Dalaran basin at two times and two angles, camera retraction and recovery, the first room map at Valiance Keep and the transition across the gate. Verified one delayed use of a consumable key, consumption and actual loot in a bag. The sun has a circular outline at noon. Nighttime rendering remains open.
 - [x] **Occupied doors and bounded text.** [Windows `AC59EF2F8372`](../../logs/wowunreal-packet-audit/20261212-frames/verification.json) verified camera distance during closure, walking out of a gate that closed over the player and blocked re-entry. Rechecked 16400 and 190352. The stock loot buttons with fixed item names now respect the 93 × 38 bounds at two window sizes. Checked full GetText output, tooltip text, automatic height and reuse after a short replacement in the offline HUD.
 - [x] **Indoor light, sky and discovery notices.** [Frame comparisons](../../logs/wowunreal-packet-audit/20261212-frames/comparison.html) cover the Valiance Keep threshold, sun and primary moon in Goldshire, and both moving moons over the Shimmering Flats at controlled game times. The packed game date drives the secondary orbit. A Goldshire discovery notice expired in Ulduar within the expected five seconds plus three seconds of fading. No change to its lifetime.
-- [ ] **Object coverage and visibility.** Resolve the obscured view when a gate closes over the player and the faint silhouette at minimum camera distance. Check door reversals mid-animation, spawning inside objects, vehicle cameras, several WMO groups changing together and ground arrival when terrain loads ahead of a bridge. Check partial horizon clipping of celestial discs, sky seams, zone time overrides, night shadows and lighting at additional portals.
-- [ ] **Loot and quest updates.** Keep partial item objectives synchronized via quest log updates. Verify the separate ITEM_PUSH event and backpack model methods before enabling the stock item animation.
-- [ ] **Travel and recovery.** Finish same-map and cross-map taxi flights. Recover from rejected login, denied transfer and raid restriction. Verify seat cancellation and target changes. Exercise a controlled stop and a rotating platform with a passenger.
-- [ ] **World and interface.** Decode original WMO liquids for rendering and swimming. Verify the camera transition, fog distances and subzone PvP indicators. Resolve faction and battleground unit queries.
-- [ ] **Complete systems.** Take First Aid through crafting, then auction search and transactions. Follow with hunter ammunition, stable management, summons and talent reset. Classify open calendar and economy requests by real server effect before scheduling them.
+- [x] **Camera and world streaming.** Verified closing over the player, leaving and blocked re-entry, arrival inside a monument, minimum zoom, a vehicle camera and a bridge loaded after terrain (139, 170–172, 179). Editor covered door reversal and multiple WMO changes. Checked partial sunrise, the sky boundary, shadows, map time and the inn portals (173–175, 177, 207).
+- [x] **Loot and quest updates.** Partial quest counts follow gains and losses (152). The stock backpack animation replaces its icon on a new ITEM_PUSH and clears it on completion (176, offline).
+- [x] **Travel and recovery.** Checked taxi arrivals, transfer retry, raid restriction, seat cancellation, selective target clearing, raid countdown and the rotating Ulduar tram in both directions (180–185, 204, 206). Replayed a login rejection and retry offline (205).
+- [x] **World and interface.** Checked original WMO liquids and swimming, camera submersion, fog distances and subzone PvP markers (174–175, 186–190). Editor tests cover the related faction and battleground queries. Separated the physical WMO minimap from gameplay indoor overrides (162, 204, 207).
+- [x] **Professions and services.** Exercised First Aid, auction search and settlement, hunter ammunition, stable management, summons and talent resets (191–203). [Classified 71 calendar and economy directions](Docs/PacketEffects.md) by server effect.
 
 Use the smallest check that distinguishes the fix from the known failure. Reuse earlier traces where they cover the input. Batch compatible changes for Windows verification and run the affected checks. Use a native route when the outcome depends on live state or an action sequence, or when requested. Reserve long waits for the behavior they measure and broad regression runs for shared changes or release candidates. See the [verification policy and next batch](../../WOWUNREAL-TRIAGE.md).
 
@@ -238,7 +238,7 @@ Goal: Walk around, fight mobs, cast spells, see other players doing the same.
 ### P3: Core Gameplay Systems
 - [x] Packaged basic gameplay cycle: selectable NPC quest menus, WotLK quest/loot packets, authoritative quest log and loot acknowledgements, visible action clicks/keys and real spell ranges. Verified 19 Gameplay/Hud/Player/Collision/Equipment tests and a 60-step rendered run: world-ray NPC selection, quest acceptance, two fights using mouse/keyboard actions, two acknowledged loots, and boots removed/re-equipped with live model updates. Native inventory windows still use prototype slot visuals; broader quests and spells remain separate work.
 - [x] Taxi node discovery and route map (scenarios 58 and 112).
-- [ ] Check the end of a flight spline, world transfer, arrival and restored control on same-map and cross-map taxi routes.
+- [x] Windows checks 182 and 183 completed same-map and cross-map taxi flights, including the final spline acknowledgement, the handoff on the second route and control after landing.
 - [x] Loot window (SMSG_LOOT_RESPONSE → show loot UI → CMSG_AUTOSTORE_LOOT_ITEM)
 - [x] Vendor/merchant window (SMSG_LIST_INVENTORY)
 - [x] Quest dialog (SMSG_QUESTGIVER_QUEST_DETAILS, accept/decline/complete)
@@ -257,7 +257,7 @@ Goal: Walk around, fight mobs, cast spells, see other players doing the same.
 - [x] Equip/unequip items (CMSG_AUTOEQUIP_ITEM)
 - [x] Item quality colors (poor/common/uncommon/rare/epic/legendary)
 - [x] Stack splitting and cancellation through the stock container API (scenario 34).
-- [ ] Verify the existing DeleteCursorItem path with cancel, confirmation, partial stack and relog on disposable items.
+- [x] Verified partial DeleteCursorItem cancellation and confirmation with five items, then three after relog (208).
 
 ### P5: Chat System
 - [x] Chat input box with channel switching (/s /p /g /w /y /1 /2)
@@ -265,7 +265,7 @@ Goal: Walk around, fight mobs, cast spells, see other players doing the same.
 - [x] Whisper support (CMSG_MESSAGECHAT type WHISPER)
 - [x] Channel join/leave (CMSG_JOIN_CHANNEL, CMSG_LEAVE_CHANNEL)
 - [x] Click item, spell, whisper and wrapped links in the stock chat. See [chat links](Docs/ChatLinks.md).
-- [ ] Click an achievement link from chat and verify the correct target and tooltip in the installed client.
+- [x] Two chat achievement links opened distinct tooltips and an invalid link cleared the old tooltip (209).
 
 ### P6: Minimap
 - [x] Circular minimap rendering from terrain height data
@@ -274,10 +274,10 @@ Goal: Walk around, fight mobs, cast spells, see other players doing the same.
 - [x] Zone name display
 - [x] Minimap zoom
 - [x] Match resource markers to PLAYER_TRACK_RESOURCES and Lock.dbc skill requirements.
-- [ ] Verify herb and ore tracking through gathering, node disappearance and respawn alongside the game object work.
+- [x] Gathered herbs and ore, then checked disappearance and forced respawn by GUID in a private instance (210).
 
 ### P7: Effects & Polish
-- [ ] Verify weapon trails separately from the spell ribbon emitters covered below.
+- [x] Verified both item motion trails and their fade with a spell event replay in the offline Windows client (211).
 - [x] Authored world M2 light emitters: colour/intensity/range/visibility and bone/global tracks, selected WMO doodad sets and streamed ADT instances, bounded nearest-light rendering and owner cleanup. Seven lighting tests and eight inspected local-light captures repeated on clean published 78ce1f3 pass. Existing spell visuals remain separate. See Docs/WorldLighting.md.
 - [x] WMO interior lighting: original MOHD/MOCV colours, batch/portal transitions, floor-sampled unit ambient/diffuse and corrected outdoor Light.dbc bands/coordinates. Verified 172 regressions, two sets of 21 inspected day/night/moving-camera captures and clean published source/stage/package/runtime identity; see Docs/WorldLighting.md.
 - [x] Spell visuals (SpellVisual → SpellVisualKit → effect attachment chain)
@@ -573,7 +573,7 @@ build, automation, native autologin and rendered screenshot verification):
     Disposable accounts/guilds removed, existing characters unchanged.
     See Docs/GuildInspectTabard.md.
   - [x] PvP/battleground panels and tested queue, status and scoreboard messages.
-    - [ ] Fix subzone PvP visibility, faction lookup and inactive status for the selected battleground unit.
+    - [x] Verified subzone marker entry and exit on the realm (190) and faction lookup, battleground and inactivity checks on the selected units in Editor.
     - [x] Original browser/honor tabs, NPC arena queue, team roster controls,
       typed queue/score/world-PvP packets and live arena unit events. Verified
       Windows build, focused protocol/UI checks, 40-step BG queue and 47-step
