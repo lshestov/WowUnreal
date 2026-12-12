@@ -61,7 +61,8 @@ def inspect_client_log(path: Path) -> dict:
                         group['frames'].add(int(event_header[1]))
                     continue
 
-                project_error = category.startswith('LogWow') and severity == 'Error'
+                project_error = severity == 'Error' and (
+                    category.startswith('LogWow') or category in ('LogMaterial', 'LogShaderCompilers'))
                 # This warning removes the frame's OnUpdate handler after a Lua failure.
                 disabled_update = (category == 'LogWowEvent' and severity == 'Warning'
                                    and message.startswith('OnUpdate error [frame '))

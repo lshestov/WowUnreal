@@ -85,6 +85,16 @@ class NativeClientLogTests(unittest.TestCase):
         }])
         self.assertNotIn('raw-private', json.dumps(result))
 
+    def test_invalid_cooked_shaders_invalidate_an_otherwise_passing_route(self):
+        result = self.inspect(
+            'LogMaterial: Error: Loading a material resource None with an invalid ShaderMap!',
+            'LogMaterial: Error: Tried to access an uncooked shader map ID in a cooked application',
+            'LogShaderCompilers: Error: Compilation failed',
+            'LogTemp: Display: GameplayProbe: PASS')
+        self.assertEqual(result['status'], 'errors')
+        self.assertEqual([(group['category'], group['count']) for group in result['otherErrors']],
+                         [('LogMaterial', 2), ('LogShaderCompilers', 1)])
+
     def test_other_channels_and_callstack_text_do_not_count(self):
         result = self.inspect(
             'LogOutputDevice: Error: [Callstack] FakeEnsure',
