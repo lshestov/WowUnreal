@@ -294,6 +294,7 @@ public:
 	bool DispatchReceiveDrag(int64 Handle);
 	TFunction<void(const FString&,UImage*,uint64)> OnPortrait;
 	TFunction<void(int64,uint64)> OnUnitModel;
+	TFunction<void(int64,uint32)> OnCreatureModel;
 	TFunction<void(int64,float)> OnModelFacing;
     TFunction<void(int64,float)> OnModelScale;
     TFunction<void(int64,const FVector&)> OnModelPosition;

@@ -10,6 +10,7 @@ struct FWowSkillLine
 struct FWowSkillAbility
 {
     uint32 Skill=0,Spell=0,ClassMask=0,RaceMask=0;
+    uint32 TrivialRankHigh = 0, TrivialRankLow = 0;
 };
 class WOWDATA_API FSpellBookDbc
 {

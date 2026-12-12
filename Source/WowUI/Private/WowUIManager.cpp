@@ -140,6 +140,7 @@ void UWowUIManager::InitializeCore()
 	FrameManager->OnMapCommand=[this](int32 Command){ MapCommand(Command); };
 	FrameManager->OnPortrait=[this](const FString& Name,UImage* Image,uint64 Guid){ ModelRenderer->Portrait(Name,Image,Guid); };
 	FrameManager->OnUnitModel=[this](int64 Handle,uint64 Guid){ ModelRenderer->Model(Handle,Guid); };
+	FrameManager->OnCreatureModel=[this](int64 Handle,uint32 Display){ ModelRenderer->CreatureModel(Handle,Display); };
 	FrameManager->OnModelFacing=[this](int64 Handle,float Yaw){ ModelRenderer->Facing(Handle,Yaw); };
     FrameManager->OnModelScale=[this](int64 Handle,float Value){ ModelRenderer->Scale(Handle,Value); };
     FrameManager->OnModelPosition=[this](int64 Handle,const FVector& Value){ ModelRenderer->Position(Handle,Value); };
@@ -272,12 +273,24 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 		LuaVM->BeginCallback();
 		return WowLuaApi::UseEquipmentSetAction(LuaVM->GetState(), Name);
 	});
+    if (ConnectionManager) ConnectionManager->OnOpenTradeSkill.BindWeakLambda(this, [this](uint32 Spell)
+    {
+        if (!LuaVM || !bUILoaded) return false;
+        LuaVM->BeginCallback();
+        return WowLuaApi::TryOpenTradeSkill(LuaVM->GetState(), Spell);
+    });
 	if(ConnectionManager) ConnectionManager->OnLocalCastSent.BindWeakLambda(this,[this](uint32 Spell,uint8 Counter)
 	{if(LuaVM) FWowMacros::CastSent(LuaVM->GetState(),Spell,Counter);});
     if(ConnectionManager) ConnectionManager->OnResolveActionTarget.BindWeakLambda(this,[this](uint64 Selected)->uint64
     {return LuaVM?WowModifiedClicks::ActionTarget(LuaVM->GetState(),Selected):Selected;});
 	if(ConnectionManager) ConnectionManager->PacketHandler.OnCastResult.BindWeakLambda(this,[this](uint64 Caster,uint32 Spell,uint8 Counter,bool Success,uint8 Reason)
-	{if(LuaVM && ConnectionManager && Caster==ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid) {LuaVM->BeginCallback(); FWowMacros::CastResult(LuaVM->GetState(),Spell,Counter,Success,Reason);}});
+    {
+        if (!LuaVM || !ConnectionManager || Caster != ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid) return;
+        LuaVM->BeginCallback();
+        auto* L = LuaVM->GetState();
+        WowLuaApi::NotifyTradeSkillCast(L, Spell, Counter, Success);
+        FWowMacros::CastResult(L, Spell, Counter, Success, Reason);
+    });
 	if(ConnectionManager) ConnectionManager->PacketHandler.OnCastState.BindWeakLambda(this,[this](uint64 Caster,uint32 Spell,uint8 Kind,uint8 Counter)
 	{if(LuaVM && ConnectionManager && (Caster!=ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid || (Kind!=1 && Kind!=2 && Kind!=7))) {LuaVM->BeginCallback(); WowLuaApi::NotifyCastState(LuaVM->GetState(),Caster,Spell,Kind,true,Counter);}});
 
@@ -641,9 +654,11 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         WowLuaApi::UpdateItemComparisons(LuaVM->GetState());
         WowLuaApi::UpdateItemTooltipDurations(LuaVM->GetState());
         WowLuaApi::UpdateMerchant(LuaVM->GetState());
+        WowLuaApi::UpdateTradeSkill(LuaVM->GetState());
         WowLuaApi::UpdateBank(LuaVM->GetState());
         WowLuaApi::UpdateTaxi(LuaVM->GetState());
         WowLuaApi::UpdateMail(LuaVM->GetState());
+        WowLuaApi::UpdateAuction(LuaVM->GetState());
         WowLuaApi::UpdateTrade(LuaVM->GetState());
         WowLuaApi::UpdateChannels(LuaVM->GetState());
     }

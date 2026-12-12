@@ -59,6 +59,7 @@ bool FIdleWowTrainerUiTest::RunTest(const FString&)
     TestTrue(TEXT("Default filters group visible offers and auto-select the first learnable skill"), Lua.ExecuteString(TEXT(R"LUA(
         assert(GetTrainerGreetingText() == 'Which skill would you like to learn?')
         assert(GetNumTrainerServices() == 3 and select(3, GetTrainerServiceInfo(1)) == 'header')
+        assert(select(2, GetTrainerServiceInfo(1)) == '')
         assert(GetTrainerSelectionIndex() == 2 and select(3, GetTrainerServiceInfo(2)) == 'available')
         assert(select(3, GetTrainerServiceInfo(3)) == 'unavailable' and GetTrainerServiceLevelReq(3) == 10)
         local money,talent,profession = GetTrainerServiceCost(2)

@@ -73,6 +73,15 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_TRAINER_BUY_SUCCEEDED,    &FWowPacketHandler::HandleTrainerBuySucceeded);
     Handlers.Add(WowOpcode::SMSG_TRAINER_BUY_FAILED,       &FWowPacketHandler::HandleTrainerBuyFailed);
     Handlers.Add(WowOpcode::SMSG_SEND_UNLEARN_SPELLS,      &FWowPacketHandler::HandleUnlearnedTrainerSpells);
+    Handlers.Add(WowOpcode::MSG_AUCTION_HELLO,                   &FWowPacketHandler::HandleAuctionHello);
+    Handlers.Add(WowOpcode::SMSG_AUCTION_LIST_RESULT,            &FWowPacketHandler::HandleAuctionBrowseList);
+    Handlers.Add(WowOpcode::SMSG_AUCTION_OWNER_LIST_RESULT,      &FWowPacketHandler::HandleAuctionOwnerList);
+    Handlers.Add(WowOpcode::SMSG_AUCTION_BIDDER_LIST_RESULT,     &FWowPacketHandler::HandleAuctionBidderList);
+    Handlers.Add(WowOpcode::SMSG_AUCTION_LIST_PENDING_SALES,     &FWowPacketHandler::HandleAuctionPendingSales);
+    Handlers.Add(WowOpcode::SMSG_AUCTION_COMMAND_RESULT,         &FWowPacketHandler::HandleAuctionResult);
+    Handlers.Add(WowOpcode::SMSG_AUCTION_BIDDER_NOTIFICATION,    &FWowPacketHandler::HandleAuctionBidderNotification);
+    Handlers.Add(WowOpcode::SMSG_AUCTION_OWNER_NOTIFICATION,     &FWowPacketHandler::HandleAuctionOwnerNotification);
+    Handlers.Add(WowOpcode::SMSG_AUCTION_REMOVED_NOTIFICATION,  &FWowPacketHandler::HandleAuctionRemovedNotification);
     Handlers.Add(WowOpcode::SMSG_SPELL_COOLDOWN,           &FWowPacketHandler::HandleSpellCooldown);
     Handlers.Add(WowOpcode::SMSG_COOLDOWN_EVENT,           &FWowPacketHandler::HandleCooldownEvent);
     Handlers.Add(WowOpcode::SMSG_ITEM_COOLDOWN,            &FWowPacketHandler::HandleItemCooldown);
@@ -139,6 +148,8 @@ FWowPacketHandler::FWowPacketHandler()
     RegisterQuestProgressHandlers();
     Handlers.Add(WowOpcode::SMSG_QUEST_UPDATE_ADD_KILL,    &FWowPacketHandler::HandleQuestUpdateAddKill);
     Handlers.Add(WowOpcode::SMSG_QUEST_UPDATE_COMPLETE,    &FWowPacketHandler::HandleQuestUpdateComplete);
+
+    RegisterHunterServiceHandlers();
 
     // Talent system handlers
     Handlers.Add(WowOpcode::SMSG_TALENTS_INFO,             &FWowPacketHandler::HandleTalentsInfo);
@@ -1223,6 +1234,8 @@ void FWowPacketHandler::HandlePartyCommandResult(FPacketReader& R)
     UE_LOG(LogWowPacket, Log, TEXT("PARTY_COMMAND_RESULT: command=%d member='%s' result=%d"),
            Command, *Member, Result);
 
+    constexpr uint32 PartyOperationLeave = 2;
+    if (Command == PartyOperationLeave && Result == 0) ClearSummonOffer();
     OnPartyCommandResult.Broadcast(static_cast<uint8>(Command), Member, static_cast<uint8>(Result));
 }
 
@@ -1847,6 +1860,7 @@ void FWowPacketHandler::HandleNameQueryResponse(FPacketReader& R)
             AnnounceResurrectionOffer();
         }
         OnPlayerNameReceived.Broadcast(Guid, Name);
+        RefreshAuctionLists(0, Guid);
     }
     else if (Found == 1 && !R.Remaining())
     {

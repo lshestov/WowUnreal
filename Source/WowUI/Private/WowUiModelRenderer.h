@@ -15,6 +15,7 @@ public:
     ~FWowUiModelRenderer();
     void Portrait(const FString& Name,class UImage* Image,uint64 Guid);
     void Model(int64 Handle,uint64 Guid);
+    void CreatureModel(int64 Handle, uint32 Display);
     void Facing(int64 Handle,float Radians);
     void Scale(int64 Handle,float Value);
     void Position(int64 Handle,const FVector& Value);

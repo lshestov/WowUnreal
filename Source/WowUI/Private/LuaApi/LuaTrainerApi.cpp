@@ -353,7 +353,7 @@ void WowLuaApi::RegisterTrainerApi(lua_State* L)
         if (Row->Offer == INDEX_NONE)
         {
             PushText(S, GroupName(S, *H, Row->Group));
-            lua_pushnil(S);
+            lua_pushliteral(S, "");
             lua_pushliteral(S, "header");
             PushFlag(S, !ViewFor(S)->CollapsedGroups.Contains(Row->Group));
             return 4;
@@ -361,7 +361,10 @@ void WowLuaApi::RegisterTrainerApi(lua_State* L)
         const auto& Offer = H->Trainer.Offers[Row->Offer];
         const auto* Entry = Spell(Offer.Spell);
         PushText(S, Entry ? Entry->SpellName : FString::Printf(TEXT("Spell %u"), Offer.Spell));
-        PushText(S, Entry ? Entry->Rank : FString());
+        // ClassTrainer_SetSelection formats the subtext unconditionally.
+        // A valid spell can have an empty rank in Spell.dbc.
+        if (Entry) lua_pushstring(S, TCHAR_TO_UTF8(*Entry->Rank));
+        else lua_pushnil(S);
         lua_pushstring(S, ServiceTypes[ServiceState(*H, Offer)]);
         lua_pushinteger(S, 1);
         return 4;

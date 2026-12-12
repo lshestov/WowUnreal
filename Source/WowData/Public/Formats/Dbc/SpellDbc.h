@@ -44,6 +44,8 @@ struct FSpellDbcEntry
     uint32 RangeIndex;
     float Speed;
     uint32 StackAmount;
+    int32 Reagent[8] = {};
+    uint32 ReagentCount[8] = {};
     uint32 ProcChance, ProcCharges, MaxAffectedTargets;
     uint32 Effect[3];
     int32 EffectBasePoints[3];

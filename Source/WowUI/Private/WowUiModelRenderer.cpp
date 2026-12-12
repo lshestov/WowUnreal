@@ -103,6 +103,7 @@ void LightPortrait(TConstArrayView<UMeshComponent*> Meshes,const FTransform& Bod
 
 struct FWowUiModelRenderer::FSlot
 {
+    uint32 CreatureDisplay = 0;
     TWeakObjectPtr<UImage> Image;
     TWeakObjectPtr<ASceneCapture2D> Camera;
     TStrongObjectPtr<UTextureRenderTarget2D> Target;
@@ -231,7 +232,7 @@ void FWowUiModelRenderer::Model(int64 Handle,uint64 Guid)
     const FString Key=FString::Printf(TEXT("Model_%lld"),Handle);
     if(Slots.Contains(Key))
     {
-        auto& S=*Slots[Key]; Configure(Key,S.Image.Get(),Guid,Handle,false);
+        auto& S=*Slots[Key]; S.CreatureDisplay=0; Configure(Key,S.Image.Get(),Guid,Handle,false);
         // FrameXML creates some model frames before the network player exists.
         const auto* Def=Frames.GetFrameDef(Handle);
         const bool OwnPreview=(Def && Def->Type==EWowFrameType::DressUpModel) || (Context.EntityManager && Context.EntityManager->FindPlayer(Guid));
@@ -246,6 +247,22 @@ void FWowUiModelRenderer::Model(int64 Handle,uint64 Guid)
         if(auto* Slot=Canvas->AddChildToCanvas(Image)) { Slot->SetAnchors(FAnchors(0,0,1,1)); Slot->SetOffsets(FMargin(0)); Slot->SetZOrder(100); }
         Configure(Key,Image,Guid,Handle,false);
         if(auto* S=Slots.Find(Key); S && (*S)->Preview) (*S)->Preview->SetUnit(Guid);
+    }
+}
+
+void FWowUiModelRenderer::CreatureModel(int64 Handle, uint32 Display)
+{
+    const FString Key = FString::Printf(TEXT("Model_%lld"), Handle);
+    if (const auto* Existing = Slots.Find(Key); Existing && (*Existing)->CreatureDisplay == Display) return;
+    Model(Handle, 0);
+    if (auto* Slot = Slots.Find(Key))
+    {
+        auto& View = **Slot;
+        View.CreatureDisplay = Display;
+        View.Preview = MakeUnique<FWowUiDressUpPreview>();
+        View.Preview->SetCreatureDisplay(Display);
+        View.NextCapture = 0;
+        if (View.Image.IsValid()) View.Image->SetVisibility(ESlateVisibility::HitTestInvisible);
     }
 }
 
@@ -419,7 +436,7 @@ void FWowUiModelRenderer::Tick(UWorld* World)
         }
         if(S.bPortrait && !Frames.IsRegionOwnerDrawn(Pair.Key)) continue;
         if(S.Handle>=0 && !Frames.IsFrameDrawn(S.Handle)) { if(S.Preview && S.Preview->GetActor()) S.Preview->ReleaseActor(); continue; }
-        if(!S.Image.IsValid() || !S.Guid || Now<S.NextCapture) continue;
+        if(!S.Image.IsValid() || (!S.Guid && !S.CreatureDisplay) || Now<S.NextCapture) continue;
         if(S.Image->GetVisibility()==ESlateVisibility::Collapsed) continue;
         const auto* Unit=S.bPortrait && Context.ConnectionManager ? Context.ConnectionManager->PacketHandler.FindUiUnit(S.Guid) : nullptr;
         const auto* Display=Unit ? FDbcStore::Get().CreatureDisplayInfo().GetById(Unit->GetDisplayId()) : nullptr;

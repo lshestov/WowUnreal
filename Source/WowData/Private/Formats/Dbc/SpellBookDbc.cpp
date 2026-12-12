@@ -19,6 +19,8 @@ bool FSpellBookDbc::LoadAbilities(const FDbcParser& P)
     for(uint32 I=0; I<P.GetRecordCount(); ++I)
     {
         FWowSkillAbility A; A.Skill=P.GetUInt(I,1); A.Spell=P.GetUInt(I,2); A.RaceMask=P.GetUInt(I,3); A.ClassMask=P.GetUInt(I,4);
+        A.TrivialRankHigh = P.GetUInt(I, 10);
+        A.TrivialRankLow = P.GetUInt(I, 11);
         BySpell.FindOrAdd(A.Spell).Add(A);
     }
     return true;

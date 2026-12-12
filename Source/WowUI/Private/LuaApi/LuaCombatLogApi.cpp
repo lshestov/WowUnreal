@@ -121,10 +121,9 @@ FString LocalizedCombatText(lua_State* L,const FString& Key,uint32 SpellId)
 }
 FString FormatCastError(lua_State* L, const FString& Format, TConstArrayView<FWowCombatValue> Args)
 {
-    if (Format.IsEmpty()) return CastFailureFallback(L);
     if (!Format.Contains(TEXT("%"))) return Format;
     lua_getglobal(L, "format");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return CastFailureFallback(L); }
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return {}; }
     lua_pushstring(L, TCHAR_TO_UTF8(*Format));
     for (const auto& Arg : Args)
     {
@@ -134,7 +133,7 @@ FString FormatCastError(lua_State* L, const FString& Format, TConstArrayView<FWo
     const int32 Status = lua_pcall(L, int32(Args.Num()) + 1, 1, 0);
     const FString Value = !Status && lua_isstring(L, -1) ? UTF8_TO_TCHAR(lua_tostring(L, -1)) : TEXT("");
     lua_pop(L, 1);
-    return Value.IsEmpty() ? CastFailureFallback(L) : Value;
+    return Value;
 }
 
 const FString* CastSubclassName(const FItemUiDbc& Items, uint32 Class, uint32 Mask)
@@ -224,7 +223,9 @@ FCastErrorText ResolveCastError(lua_State* L, const FWowCombatEntry& Entry, bool
         else if (Key == TEXT("SPELL_FAILED_FISHING_TOO_LOW")) Values.Add(V::N(Args.First));
     }
 
-    return {FormatCastError(L, Format, Values)};
+    FString Text = FormatCastError(L, Format, Values);
+    if (Text.IsEmpty()) Text = CastFailureFallback(L);
+    return {MoveTemp(Text)};
 }
 int Push(lua_State* L,const FWowCombatEntry* E)
 {
@@ -337,7 +338,23 @@ void FWowCombatLogUi::UpdatePendingCastErrors(lua_State* L)
         else if (!Text.bSilent && !Text.Text.IsEmpty()) C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Text.Text});
     }
 }
+void FWowCombatLogUi::ShowMissingReagentError(lua_State* L, const FString& Name)
+{
+    const auto* C = WowLuaApi::GetContext(L);
+    if (!C || !C->EventSystem) return;
+
+    FString Error;
+    if (!Name.IsEmpty())
+    {
+        const FWowCombatValue Argument[] = {FWowCombatValue::S(Name)};
+        Error = FormatCastError(L, CombatGlobalText(L, TEXT("SPELL_FAILED_REAGENTS")), Argument);
+    }
+    if (Error.IsEmpty()) Error = CombatGlobalText(L, TEXT("ERR_SPELL_FAILED_REAGENTS_GENERIC"));
+    if (Error.IsEmpty()) Error = TEXT("Missing reagent");
+    C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Error});
+}
 #else
+void FWowCombatLogUi::ShowMissingReagentError(lua_State*, const FString&) {}
 void FWowCombatLogUi::RegisterApi(lua_State*) {}
 void FWowCombatLogUi::Dispatch(lua_State*,const FWowCombatEntry&) {}
 void FWowCombatLogUi::UpdatePendingCastErrors(lua_State*) {}

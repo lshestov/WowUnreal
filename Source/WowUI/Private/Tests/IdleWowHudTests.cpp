@@ -2342,6 +2342,70 @@ bool FHudMerchantApi::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudAmmoCursorSlots, "WowUnreal.Hud.AmmoCursorSlots",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudAmmoCursorSlots::RunTest(const FString&)
+{
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Packets = Connection->PacketHandler;
+    auto& Entities = Packets.EntityManager;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Entities;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+
+    FWowItemTemplate Arrows;
+    Arrows.Id = 2512;
+    Arrows.Class = 6;
+    Packets.ItemTemplates.Add(Arrows.Id, Arrows);
+    FWowItemTemplate Cloth;
+    Cloth.Id = 2589;
+    Cloth.Class = 7;
+    Packets.ItemTemplates.Add(Cloth.Id, Cloth);
+
+    auto& ArrowStack = Entities.PromoteToTyped(101, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    ArrowStack.Entry = Arrows.Id;
+    ArrowStack.SetField(ItemField::STACK_COUNT, 25);
+    auto& ClothStack = Entities.PromoteToTyped(102, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    ClothStack.Entry = Cloth.Id;
+    ClothStack.SetField(ItemField::STACK_COUNT, 1);
+    Player.SetField(PlayerField::PACK_SLOT_START, 101);
+    Player.SetField(PlayerField::PACK_SLOT_START + 2, 102);
+
+    TestTrue(TEXT("The stock highlight accepts held arrows only in the ammunition slot"), F.Lua.ExecuteString(TEXT(
+        "assert(not CursorCanGoInSlot(0)); PickupContainerItem(0,1); "
+        "assert(CursorCanGoInSlot(0) and not CursorCanGoInSlot(18)); ClearCursor(); "
+        "PickupContainerItem(0,2); assert(not CursorCanGoInSlot(0)); ClearCursor()")));
+
+    Connection->PickupAmmoCursor(Arrows.Id, {});
+    TestTrue(TEXT("Ammunition lifted from the paper doll can highlight its own slot"), F.Lua.ExecuteString(TEXT(
+        "assert(CursorCanGoInSlot(0) and not CursorCanGoInSlot(18)); ClearCursor(); assert(not CursorCanGoInSlot(0))")));
+
+    FWowItemTemplate Bow;
+    Bow.Id = 2506;
+    Bow.Class = 2;
+    Bow.Subclass = 2;
+    Packets.ItemTemplates.Add(Bow.Id, Bow);
+    FWowItemTemplate Wand;
+    Wand.Id = 11287;
+    Wand.Class = 2;
+    Wand.Subclass = 19;
+    Packets.ItemTemplates.Add(Wand.Id, Wand);
+    auto& RangedItem = Entities.PromoteToTyped(103, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    RangedItem.Entry = Wand.Id;
+    Player.SetField(PlayerField::PACK_SLOT_START + 4, 103);
+    TestTrue(TEXT("A wand in a bag does not count as equipped"), F.Lua.ExecuteString(TEXT("assert(HasWandEquipped()==nil)")));
+
+    Player.SetField(PlayerField::PACK_SLOT_START + 4, 0);
+    Player.SetField(PlayerField::INV_SLOT_HEAD + 17 * 2, 103);
+    TestTrue(TEXT("The stock Lua API recognizes a wand in the ranged slot"), F.Lua.ExecuteString(TEXT("assert(HasWandEquipped()==1)")));
+    RangedItem.Entry = Bow.Id;
+    TestTrue(TEXT("A bow uses the ordinary ranged damage display"), F.Lua.ExecuteString(TEXT("assert(HasWandEquipped()==nil)")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudQuestItemTooltip,"WowUnreal.Hud.QuestItemTooltip",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudQuestItemTooltip::RunTest(const FString&)
 {

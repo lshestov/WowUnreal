@@ -2330,6 +2330,7 @@ bool FWowFrameManager::MessageHyperlinkPoint(int64 Handle,const FString& Data,FV
 
 void FWowFrameManager::DebugDumpLayout() const
 {
+	if (!UE_LOG_ACTIVE(LogWowFrame, Verbose)) return;
 	// Dump key WoW UI frames with expected vs actual sizes
 	static const TCHAR* KeyFrames[] = {
 		TEXT("UIParent"), TEXT("PlayerFrame"), TEXT("TargetFrame"),
@@ -2338,15 +2339,15 @@ void FWowFrameManager::DebugDumpLayout() const
 		TEXT("ChatFrame1"), TEXT("BuffFrame"), TEXT("CastingBarFrame"),
 	};
 
-	UE_LOG(LogWowFrame, Warning, TEXT("═══════════ LAYOUT DEBUG DUMP ═══════════"));
-	UE_LOG(LogWowFrame, Warning, TEXT("UIScale=%.3f  RootCanvas=%p  TotalFrames=%d"),
+	UE_LOG(LogWowFrame, Verbose, TEXT("═══════════ LAYOUT DEBUG DUMP ═══════════"));
+	UE_LOG(LogWowFrame, Verbose, TEXT("UIScale=%.3f  RootCanvas=%p  TotalFrames=%d"),
 		UIScale, RootCanvas.Get(), Frames.Num());
 
 	for (const TCHAR* FrameName : KeyFrames)
 	{
 		const int64* HandlePtr = NameToHandle.Find(FrameName);
 		if (!HandlePtr) {
-			UE_LOG(LogWowFrame, Warning, TEXT("  %-25s  NOT FOUND"), FrameName);
+			UE_LOG(LogWowFrame, Verbose, TEXT("  %-25s  NOT FOUND"), FrameName);
 			continue;
 		}
 
@@ -2382,7 +2383,7 @@ void FWowFrameManager::DebugDumpLayout() const
 			}
 		}
 
-		UE_LOG(LogWowFrame, Warning, TEXT("  %-25s  rect=(%.0f,%.0f,%.0f,%.0f) hidden=%d setAll=%d parent='%s' %s"),
+		UE_LOG(LogWowFrame, Verbose, TEXT("  %-25s  rect=(%.0f,%.0f,%.0f,%.0f) hidden=%d setAll=%d parent='%s' %s"),
 			FrameName, RX, RY, RW, RH, Def.bHidden, Def.bSetAllPoints, *Def.Parent, *SlotInfo);
 	}
 
@@ -2405,7 +2406,7 @@ void FWowFrameManager::DebugDumpLayout() const
 					*Pair.Key, *RegionOwners.FindRef(Pair.Key), P.X, P.Y, End.X-P.X, End.Y-P.Y);
 		}
 	}
-	UE_LOG(LogWowFrame, Warning, TEXT("═══════════ END LAYOUT DUMP ═══════════"));
+	UE_LOG(LogWowFrame, Verbose, TEXT("═══════════ END LAYOUT DUMP ═══════════"));
 }
 
 // ── Mouse Hit-Testing & Click Dispatch ───────────────────────────────────────

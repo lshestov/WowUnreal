@@ -384,12 +384,14 @@ void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
 void FWowPacketHandler::ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& Fields, FWowEntity& Entity)
 {
     if (Fields.IsEmpty()) return;
+    const bool bLocalPlayer = Entity.IsPlayer() && Entity.Guid == EntityManager.LocalPlayerGuid;
     bool bInventoryUpdated = false;
     bool bHealthUpdated = false;
     bool bPowerUpdated = false;
     for (const auto& Field : Fields)
     {
         const uint16 Index = Field.Key;
+        bInventoryUpdated |= bLocalPlayer && Index == PlayerField::COINAGE && Entity.GetField(Index) != Field.Value;
         Entity.SetField(Index, Field.Value);
         if (Entity.IsItem() && !Field.Value && Index >= ItemField::ENCHANTMENT_1_1
             && Index <= ItemField::ENCHANTMENT_12_3 && (Index - ItemField::ENCHANTMENT_1_1) % 3 == 0)

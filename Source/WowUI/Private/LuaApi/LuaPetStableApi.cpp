@@ -2,6 +2,7 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "WowConnectionManager.h"
 #include "WowFrameManager.h"
+#include "WowOpcodes.h"
 
 #if __has_include("lua.h")
 extern "C" {
@@ -40,6 +41,40 @@ uint32 HunterPetFamily(const FWowLuaContext* Context)
     return Family ? Family : Packets.PetActionBar.PetGuid == Pet->Guid ? Packets.PetActionBar.Family : 0;
 }
 
+FWowPacketHandler* StablePackets(FWowLuaContext* Context)
+{
+    return Context && Context->ConnectionManager ? &Context->ConnectionManager->PacketHandler : nullptr;
+}
+
+const FCreatureFamilyDbcEntry* StableFamily(const FWowPacketHandler* Packets, const FWowPacketHandler::FStablePet* Pet)
+{
+    return Pet ? FDbcStore::Get().CreatureFamilies().GetById(Packets->CreatureFamilies.FindRef(Pet->Entry)) : nullptr;
+}
+
+const FString* StableFamilyTalent(uint32 FamilyId)
+{
+    const auto& Tabs = FDbcStore::Get().TalentTabs();
+    const auto* Family = Tabs.PetFamily(FamilyId);
+    if (Family && Family->TalentType >= 0 && Family->TalentType < 32)
+        for (const auto& Tab : Tabs.GetAll())
+            if (Tab.PetTalentMask & (1u << Family->TalentType)) return &Tab.Name;
+    return nullptr;
+}
+
+int PushStableFoodTypes(lua_State* State, const FCreatureFamilyDbcEntry* Family)
+{
+    if (!Family) return 0;
+    int32 Num = 0;
+    for (uint32 Food = 1; Food <= 32; ++Food)
+        if (Family->FoodMask & (1u << (Food - 1)))
+            if (const auto* Name = FDbcStore::Get().PetFoodName(Food))
+            {
+                lua_pushstring(State, TCHAR_TO_UTF8(**Name));
+                ++Num;
+            }
+    return Num;
+}
+
 bool ActivePetSelected(FWowLuaContext* Context)
 {
     if (!Context || !Context->StableSelectedPetGuid) return false;
@@ -69,28 +104,90 @@ int PushPetPermission(lua_State* L, uint8 Flag)
 
 void WowLuaApi::RegisterPetStableApi(lua_State* L)
 {
-    // FrameXML updates PetStable even while its panel is closed. A closed
-    // panel has no realm-provided stable slot snapshot, and slot zero may
-    // still show the local player's currently summoned hunter pet.
-    Register(L, "GetNumStableSlots", [](lua_State* State)->int { lua_pushinteger(State, 0); return 1; });
-    Register(L, "GetNumStablePets", [](lua_State* State)->int { lua_pushinteger(State, 0); return 1; });
-    Register(L, "IsAtStableMaster", [](lua_State* State)->int { lua_pushboolean(State, false); return 1; });
-    Register(L, "GetNextStableSlotCost", [](lua_State* State)->int { lua_pushinteger(State, FDbcStore::Get().StableSlotPrice(1)); return 1; });
+    Register(L, "GetNumStableSlots", [](lua_State* State)->int {
+        const auto* Packets = StablePackets(GetContext(State));
+        lua_pushinteger(State, Packets ? Packets->Stable.Slots : 0);
+        return 1;
+    });
+    Register(L, "GetNumStablePets", [](lua_State* State)->int {
+        const auto* Packets = StablePackets(GetContext(State));
+        lua_pushinteger(State, Packets ? Packets->Stable.Stored.Num() : 0);
+        return 1;
+    });
+    Register(L, "IsAtStableMaster", [](lua_State* State)->int {
+        const auto* Packets = StablePackets(GetContext(State));
+        lua_pushboolean(State, Packets && Packets->Stable.Guid && Packets->Stable.Guid != Packets->EntityManager.LocalPlayerGuid);
+        return 1;
+    });
+    Register(L, "GetNextStableSlotCost", [](lua_State* State)->int {
+        const auto* Packets = StablePackets(GetContext(State));
+        const int32 Slots = Packets ? Packets->Stable.Slots : 0;
+        lua_pushinteger(State, Slots < 4 ? FDbcStore::Get().StableSlotPrice(Slots + 1) : 0);
+        return 1;
+    });
     Register(L, "GetStablePetInfo", [](lua_State* State)->int {
-        luaL_checknumber(State, 1);
+        const int32 Index = luaL_checkinteger(State, 1);
+        const auto* Packets = StablePackets(GetContext(State));
+        const auto* Pet = Packets ? Packets->Stable.GetPet(Index) : nullptr;
+        if (const auto* Family = StableFamily(Packets, Pet))
+        {
+            lua_pushstring(State, TCHAR_TO_UTF8(*Family->Icon));
+            lua_pushstring(State, TCHAR_TO_UTF8(*Pet->Name));
+            lua_pushinteger(State, Pet->Level);
+            lua_pushstring(State, TCHAR_TO_UTF8(*Family->Name));
+            const auto* Talent = StableFamilyTalent(Family->ID);
+            lua_pushstring(State, Talent ? TCHAR_TO_UTF8(**Talent) : "");
+            return 5;
+        }
         lua_pushnil(State);
         lua_pushnil(State);
         lua_pushinteger(State, 0);
         return 3;
     });
-    Register(L, "GetStablePetFoodTypes", [](lua_State* State)->int { luaL_checknumber(State, 1); return 0; });
+    Register(L, "GetStablePetFoodTypes", [](lua_State* State)->int {
+        const int32 Index = luaL_checkinteger(State, 1);
+        const auto* Packets = StablePackets(GetContext(State));
+        return PushStableFoodTypes(State, StableFamily(Packets, Packets ? Packets->Stable.GetPet(Index) : nullptr));
+    });
     Register(L, "GetSelectedStablePet", [](lua_State* State)->int {
-        lua_pushinteger(State, ActivePetSelected(GetContext(State)) ? 0 : -1);
+        auto* Context = GetContext(State);
+        const auto* Packets = StablePackets(Context);
+        lua_pushinteger(State, Packets && Packets->Stable.Guid ? Packets->Stable.GetSelectedIndex() : ActivePetSelected(Context) ? 0 : -1);
         return 1;
     });
+    Register(L, "PickupStablePet", [](lua_State* State)->int {
+        const int32 Index = luaL_checkinteger(State, 1);
+        auto* Context = GetContext(State);
+        auto* Packets = StablePackets(Context);
+        if (Packets && !Context->ConnectionManager->HasCursorPayload())
+            if (const auto* Pet = Packets->Stable.GetPet(Index))
+                if (const auto* Family = StableFamily(Packets, Pet)) Context->ConnectionManager->PickupStablePetCursor(Pet->Number, Family->Icon);
+        return 0;
+    });
     Register(L, "ClickStablePet", [](lua_State* State)->int {
-        const double Index = luaL_checknumber(State, 1);
-        if (auto* Context = GetContext(State))
+        const int32 Index = luaL_checkinteger(State, 1);
+        auto* Context = GetContext(State);
+        if (auto* Packets = StablePackets(Context); Packets && Packets->Stable.Guid)
+        {
+            auto& Stable = Packets->Stable;
+            const auto* Target = Stable.GetPet(Index);
+            if (const uint32 Held = Context->ConnectionManager->GetCursorStablePet())
+            {
+                const int32 From = Stable.FindPetIndex(Held);
+                Context->ConnectionManager->ClearCursorPayload();
+                if (From > 0 && Index == 0)
+                    Packets->RequestStableAction(HunterPet(Context) ? WowOpcode::CMSG_STABLE_SWAP_PET : WowOpcode::CMSG_UNSTABLE_PET, Held);
+                else if (From == 0 && Index > 0 && Index <= Stable.Slots)
+                {
+                    if (Target) Packets->RequestStableAction(WowOpcode::CMSG_STABLE_SWAP_PET, Target->Number);
+                    else Packets->RequestStableAction(WowOpcode::CMSG_STABLE_PET);
+                }
+                lua_pushnil(State);
+                return 1;
+            }
+            Stable.SelectedNumber = Target ? Target->Number : 0;
+        }
+        else if (Context)
         {
             const auto* Pet = Index == 0 ? HunterPet(Context) : nullptr;
             Context->StableSelectedPetGuid = Pet ? Pet->Guid : 0;
@@ -107,11 +204,54 @@ void WowLuaApi::RegisterPetStableApi(lua_State* L)
         lua_pop(State, 1);
         const auto* Definition = Context->FrameManager->GetFrameDef(Handle);
         if (!Definition || Definition->Type != EWowFrameType::PlayerModel || !Context->FrameManager->OnUnitModel) return 0;
-        const auto* Pet = ActivePetSelected(Context) ? HunterPet(Context) : nullptr;
-        Context->FrameManager->OnUnitModel(Handle, Pet ? Pet->Guid : 0);
+        if (const auto* Packets = StablePackets(Context); Packets && Packets->Stable.Guid)
+        {
+            const int32 Index = Packets->Stable.GetSelectedIndex();
+            if (const auto* Pet = Index == 0 ? HunterPet(Context) : nullptr)
+            {
+                Context->FrameManager->OnUnitModel(Handle, Pet->Guid);
+                return 0;
+            }
+            if (const auto* Pet = Packets->Stable.GetPet(Index); Pet && Context->FrameManager->OnCreatureModel)
+                if (const auto* Details = Packets->CreatureQueryDetails.Find(Pet->Entry))
+                    for (const uint32 Display : Details->DisplayIds)
+                        if (Display)
+                        {
+                            Context->FrameManager->OnCreatureModel(Handle, Display);
+                            return 0;
+                        }
+            Context->FrameManager->OnUnitModel(Handle, 0);
+        }
+        else
+        {
+            const auto* Pet = ActivePetSelected(Context) ? HunterPet(Context) : nullptr;
+            Context->FrameManager->OnUnitModel(Handle, Pet ? Pet->Guid : 0);
+        }
         return 0;
     });
-    Register(L, "ClosePetStables", [](lua_State*)->int { return 0; });
+    Register(L, "ClosePetStables", [](lua_State* State)->int {
+        if (auto* Packets = StablePackets(GetContext(State))) Packets->CloseStable();
+        return 0;
+    });
+    Register(L, "BuyStableSlot", [](lua_State* State)->int {
+        auto* Packets = StablePackets(GetContext(State));
+        if (Packets && Packets->Stable.Slots < 4 && Packets->Stable.Guid != Packets->EntityManager.LocalPlayerGuid)
+            Packets->RequestStableAction(WowOpcode::CMSG_BUY_STABLE_SLOT);
+        return 0;
+    });
+    Register(L, "StablePet", [](lua_State* State)->int {
+        auto* Packets = StablePackets(GetContext(State));
+        if (Packets && Packets->Stable.Active.IsSet() && Packets->Stable.Stored.Num() < Packets->Stable.Slots)
+            Packets->RequestStableAction(WowOpcode::CMSG_STABLE_PET);
+        return 0;
+    });
+    Register(L, "UnstablePet", [](lua_State* State)->int {
+        const int32 Index = luaL_checkinteger(State, 1);
+        auto* Context = GetContext(State);
+        if (auto* Packets = StablePackets(Context); Packets && Index > 0 && !CurrentPet(Context, LocalPlayer(Context)))
+            if (const auto* Pet = Packets->Stable.GetPet(Index)) Packets->RequestStableAction(WowOpcode::CMSG_UNSTABLE_PET, Pet->Number);
+        return 0;
+    });
     Register(L, "GetPetExperience", [](lua_State* State)->int {
         const auto* Pet = HunterPet(GetContext(State));
         lua_pushinteger(State, Pet ? Pet->GetField(UnitField::PET_EXPERIENCE) : 0);
@@ -148,31 +288,13 @@ void WowLuaApi::RegisterPetStableApi(lua_State* L)
         return 1;
     });
     Register(L, "GetPetTalentTree", [](lua_State* State)->int {
-        const auto& Tabs = FDbcStore::Get().TalentTabs();
-        const auto* Family = Tabs.PetFamily(HunterPetFamily(GetContext(State)));
-        if (Family && Family->TalentType >= 0 && Family->TalentType < 32)
-            for (const auto& Tab : Tabs.GetAll())
-                if (Tab.PetTalentMask & (1u << Family->TalentType))
-                {
-                    lua_pushstring(State, TCHAR_TO_UTF8(*Tab.Name));
-                    return 1;
-                }
-        lua_pushnil(State);
+        const auto* Talent = StableFamilyTalent(HunterPetFamily(GetContext(State)));
+        if (Talent) lua_pushstring(State, TCHAR_TO_UTF8(**Talent));
+        else lua_pushnil(State);
         return 1;
     });
     Register(L, "GetPetFoodTypes", [](lua_State* State)->int {
-        const auto& Dbc = FDbcStore::Get();
-        const auto* Family = Dbc.CreatureFamilies().GetById(HunterPetFamily(GetContext(State)));
-        if (!Family) return 0;
-        int32 Num = 0;
-        for (uint32 Food = 1; Food <= 32; ++Food)
-            if (Family->FoodMask & (1u << (Food - 1)))
-                if (const auto* Name = Dbc.PetFoodName(Food))
-                {
-                    lua_pushstring(State, TCHAR_TO_UTF8(**Name));
-                    ++Num;
-                }
-        return Num;
+        return PushStableFoodTypes(State, FDbcStore::Get().CreatureFamilies().GetById(HunterPetFamily(GetContext(State))));
     });
 }
 

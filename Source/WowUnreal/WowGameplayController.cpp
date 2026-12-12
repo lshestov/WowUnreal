@@ -513,7 +513,6 @@ void AWowGameplayController::BindEntityEvents()
     });
     ConnectionManager->PacketHandler.OnGroupUninvited.AddWeakLambda(this, [this]
     {
-        FireUIEvent(TEXT("CANCEL_SUMMON"));
         if (UIManager && UIManager->GetEventSystem())
         {
             const FString Text = UIManager->GetEventSystem()->ResolveText(TEXT("ERR_UNINVITE_YOU"));
@@ -608,9 +607,100 @@ void AWowGameplayController::BindEntityEvents()
             [](const auto& Entry){ return Entry.Name.Equals(TEXT("HARDCODED Achievement Base"),ESearchCase::IgnoreCase); });
         if (Effect) SpawnSpellModel(Actor,Effect->ID,19,0);
     });
+    ConnectionManager->PacketHandler.OnStableList.AddWeakLambda(this, [this](bool bOpening)
+    {
+        const auto& Packets = ConnectionManager->PacketHandler;
+        TSet<uint32> MissingEntries;
+        if (Packets.Stable.Active.IsSet()) MissingEntries.Add(Packets.Stable.Active->Entry);
+        for (const auto& Pet : Packets.Stable.Stored) MissingEntries.Add(Pet.Entry);
+        for (const uint32 Entry : MissingEntries)
+            if (!Packets.CreatureQueryDetails.Contains(Entry)) ConnectionManager->SendCreatureQuery(Entry, 0);
+        if (bOpening && GameUI) GameUI->HideQuestDialog();
+        FireUIEvent(bOpening ? TEXT("PET_STABLE_SHOW") : TEXT("PET_STABLE_UPDATE"));
+    });
+    ConnectionManager->PacketHandler.OnStableClosed.AddWeakLambda(this, [this]()
+    {
+        if (ConnectionManager->GetCursorStablePet()) ConnectionManager->ClearCursorPayload();
+        FireUIEvent(TEXT("PET_STABLE_CLOSED"));
+    });
+    ConnectionManager->PacketHandler.OnStableResult.AddWeakLambda(this, [this](uint8 Result)
+    {
+        const TCHAR* Key = nullptr;
+        switch (Result)
+        {
+            case 1: Key = TEXT("ERR_NOT_ENOUGH_MONEY"); break;
+            case 6: Key = TEXT("PETTAME_UNKNOWNERROR"); break;
+            case 12: Key = TEXT("PETTAME_CANTCONTROLEXOTIC"); break;
+            default: break;
+        }
+        if (Key)
+        {
+            const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+            FireUIEvent(TEXT("UI_ERROR_MESSAGE"), {Events ? Events->ResolveText(Key) : Key});
+        }
+        FireUIEvent(TEXT("PET_STABLE_UPDATE"));
+    });
+    ConnectionManager->PacketHandler.OnTalentWipeOffer.AddWeakLambda(this, [this](uint32 Copper)
+    {
+        if (UIManager && UIManager->GetEventSystem())
+            UIManager->GetEventSystem()->FireEventNumbers(TEXT("CONFIRM_TALENT_WIPE"), {double(Copper)});
+    });
+    ConnectionManager->PacketHandler.OnTalentWipeRejected.AddWeakLambda(this, [this]()
+    {
+        const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+        if (Events) FireUIEvent(TEXT("UI_ERROR_MESSAGE"), {Events->ResolveText(TEXT("ERR_TALENT_WIPE_ERROR"))});
+    });
+    ConnectionManager->PacketHandler.OnSummonOffer.AddWeakLambda(this, [this]()
+    {
+        FireUIEvent(TEXT("CONFIRM_SUMMON"));
+    });
+    ConnectionManager->PacketHandler.OnSummonCancelled.AddWeakLambda(this, [this]()
+    {
+        FireUIEvent(TEXT("CANCEL_SUMMON"));
+    });
     ConnectionManager->PacketHandler.OnTrainerShow.AddWeakLambda(this, [this](){ FireUIEvent(TEXT("TRAINER_SHOW")); });
     ConnectionManager->PacketHandler.OnTrainerUpdate.AddWeakLambda(this, [this](){ FireUIEvent(TEXT("TRAINER_UPDATE")); });
     ConnectionManager->PacketHandler.OnTrainerClosed.AddWeakLambda(this, [this](){ FireUIEvent(TEXT("TRAINER_CLOSED")); });
+    ConnectionManager->PacketHandler.OnAuctionEvent.AddWeakLambda(this, [this](const TCHAR* Event){ FireUIEvent(Event); });
+    ConnectionManager->PacketHandler.OnAuctionListChanged.AddWeakLambda(this, [this](EWowAuctionList List)
+    {
+        auto& Auction = ConnectionManager->PacketHandler.Auction;
+        for (const auto& Row : Auction.List(List).Rows)
+        {
+            if (Auction.RequestedItems.Contains(Row.Item.ItemEntry)) continue;
+            Auction.RequestedItems.Add(Row.Item.ItemEntry);
+            ConnectionManager->RequestItemTemplate(Row.Item.ItemEntry);
+        }
+        static const TCHAR* Events[] = {TEXT("AUCTION_ITEM_LIST_UPDATE"), TEXT("AUCTION_BIDDER_LIST_UPDATE"), TEXT("AUCTION_OWNED_LIST_UPDATE")};
+        FireUIEvent(Events[uint8(List)]);
+    });
+    ConnectionManager->PacketHandler.OnAuctionResult.AddWeakLambda(this, [this](EWowAuctionAction Action, uint32 Error)
+    {
+        const TCHAR* Key = TEXT("ERR_AUCTION_DATABASE_ERROR");
+        switch (Error)
+        {
+        case 0:
+            Key = Action == EWowAuctionAction::Sell ? TEXT("ERR_AUCTION_STARTED") :
+                (Action == EWowAuctionAction::Bid ? TEXT("ERR_AUCTION_BID_PLACED") : TEXT("ERR_AUCTION_REMOVED"));
+            break;
+        case 3: Key = TEXT("ERR_NOT_ENOUGH_MONEY"); break;
+        case 4: Key = TEXT("ERR_AUCTION_ITEM_NOT_FOUND"); break;
+        case 5: Key = TEXT("ERR_AUCTION_HIGHER_BID"); break;
+        case 7: Key = TEXT("ERR_AUCTION_BID_INCREMENT"); break;
+        case 10: Key = TEXT("ERR_AUCTION_BID_OWN"); break;
+        case 13: Key = TEXT("ERR_RESTRICTED_ACCOUNT"); break;
+        default: break;
+        }
+        const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+        FireUIEvent(Error ? TEXT("UI_ERROR_MESSAGE") : TEXT("UI_INFO_MESSAGE"), {Events ? Events->ResolveText(Key) : Key});
+    });
+    ConnectionManager->PacketHandler.OnAuctionMultisell.AddWeakLambda(this, [this](uint32 Completed, uint32 Total)
+    {
+        auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+        if (!Events) return;
+        if (Completed) Events->FireEventNumbers(TEXT("AUCTION_MULTISELL_UPDATE"), {double(Completed), double(Total)});
+        else Events->FireEventNumbers(TEXT("AUCTION_MULTISELL_START"), {double(Total)});
+    });
     ConnectionManager->PacketHandler.OnTrainerFailure.AddWeakLambda(this, [](uint32 Reason)
     {
         UE_LOG(LogWowGameplay, Log, TEXT("Trainer purchase failed: reason=%u"), Reason);
@@ -1403,6 +1493,28 @@ void AWowGameplayController::Tick(float DeltaTime)
 		UpdateGameplayCursor(*this, EMouseCursor::Default);
 		return;
 	}
+    if (ConnectionManager)
+    {
+        auto& Packets = ConnectionManager->PacketHandler;
+        if (Packets.Auction.Guid && GetPawn())
+        {
+            const auto* Auctioneer = Packets.EntityManager.FindUnit(Packets.Auction.Guid);
+            const auto* LocalUnit = Packets.EntityManager.GetLocalPlayer();
+            if (Auctioneer && LocalUnit)
+            {
+                const float Range = 5.5f + Auctioneer->GetFieldFloat(UnitField::COMBATREACH) + LocalUnit->GetFieldFloat(UnitField::COMBATREACH);
+                if (!LocalUnit->GetHealth() || FVector::DistSquared(FWowCoordinate::UEToWow(GetPawn()->GetActorLocation()), Auctioneer->Movement.Position) >= FMath::Square(Range))
+                    Packets.CloseAuctionHouse();
+            }
+        }
+        const auto* Master = Packets.EntityManager.Find(Packets.Stable.Guid);
+        if (Master && !Master->IsPlayer() && GetPawn())
+        {
+            const float Range = 4.f + Master->GetFieldFloat(UnitField::COMBATREACH);
+            if (FVector::DistSquared(FWowCoordinate::UEToWow(GetPawn()->GetActorLocation()), Master->Movement.Position) > FMath::Square(Range))
+                Packets.CloseStable();
+        }
+    }
     if(ConnectionManager) ConnectionManager->RefreshItemCursor();
 	const uint64 UiStarted=FPlatformTime::Cycles64();
 
@@ -2519,8 +2631,12 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
     DialogEmoteQueues.Remove(Guid);
     ClearMountedActor(Guid);
     AppliedGameObjectDespawnRevisions.Remove(Guid);
+    if (ConnectionManager && ConnectionManager->PacketHandler.Stable.Guid == Guid)
+        ConnectionManager->PacketHandler.CloseStable();
     if (ConnectionManager && ConnectionManager->PacketHandler.Trainer.Guid==Guid)
         ConnectionManager->PacketHandler.CloseTrainer();
+    if (ConnectionManager && (ConnectionManager->PacketHandler.Auction.Guid == Guid ||
+        ConnectionManager->PacketHandler.Auction.RequestedGuid == Guid)) ConnectionManager->PacketHandler.CloseAuctionHouse();
 	RenderedCreatureDisplays.Remove(Guid);
 	ClearWorldHandEquipment(Guid);
     StopAuthoredCastEffects(Guid,0,0); LastVisualLaunches.Remove(Guid);
@@ -3399,8 +3515,14 @@ void AWowGameplayController::InteractWithTarget()
 	uint32 NpcFlags = TargetEntity->GetField(UnitField::NPC_FLAGS);
 	UE_LOG(LogWowGameplay, Log, TEXT("Right-click NPC %llu: NpcFlags=0x%08X"), TargetGuid, NpcFlags);
     if(ConnectionManager->PacketHandler.Merchant.Open && ConnectionManager->PacketHandler.Merchant.Guid!=TargetGuid) { ConnectionManager->CloseMerchant(); FireUIEvent(TEXT("MERCHANT_CLOSED")); }
+    if (ConnectionManager->PacketHandler.Stable.Guid && ConnectionManager->PacketHandler.Stable.Guid != TargetGuid)
+        ConnectionManager->PacketHandler.CloseStable();
+    if (ConnectionManager->PacketHandler.TalentWipeTrainerGuid != TargetGuid)
+        ConnectionManager->PacketHandler.TalentWipeTrainerGuid = 0;
     if (ConnectionManager->PacketHandler.Trainer.Guid && ConnectionManager->PacketHandler.Trainer.Guid!=TargetGuid)
         ConnectionManager->PacketHandler.CloseTrainer();
+    if (ConnectionManager->PacketHandler.Auction.Guid != TargetGuid)
+        ConnectionManager->PacketHandler.CloseAuctionHouse();
 
 	if (NpcFlags & WowNpcFlags::MAILBOX)
 	{
@@ -3412,9 +3534,18 @@ void AWowGameplayController::InteractWithTarget()
 		UE_LOG(LogWowGameplay, Log, TEXT("  -> Sending banker activate"));
 		ConnectionManager->SendBankerActivate(static_cast<int64>(TargetGuid));
 	}
+    else if ((NpcFlags & WowNpcFlags::AUCTIONEER) && !(NpcFlags & (WowNpcFlags::GOSSIP | WowNpcFlags::QUESTGIVER)))
+    {
+        ConnectionManager->PacketHandler.RequestAuctionHouse(TargetGuid);
+    }
     else if ((NpcFlags & WowNpcFlags::SPIRIT_HEALER) && !(NpcFlags & (WowNpcFlags::GOSSIP | WowNpcFlags::QUESTGIVER)))
     {
         ConnectionManager->PacketHandler.OfferSpiritHealer(TargetGuid);
+    }
+    else if ((NpcFlags & WowNpcFlags::STABLEMASTER) && !(NpcFlags & (WowNpcFlags::GOSSIP | WowNpcFlags::QUESTGIVER)))
+    {
+        const auto* LocalUnit = ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
+        if (LocalUnit && LocalUnit->GetClassId() == 3) ConnectionManager->PacketHandler.RequestStableList(TargetGuid);
     }
     else if ((NpcFlags & WowNpcFlags::TRAINER) && !(NpcFlags & (WowNpcFlags::GOSSIP | WowNpcFlags::QUESTGIVER)))
     {
@@ -5096,6 +5227,8 @@ void AWowGameplayController::OnPlayerNameReceived(uint64 Guid, const FString& Na
 
 void AWowGameplayController::OnCreatureNameReceived(uint32 Entry, const FString& Name, const FString& Title)
 {
+    if (ConnectionManager && ConnectionManager->PacketHandler.Stable.HasEntry(Entry))
+        FireUIEvent(TEXT("PET_STABLE_UPDATE"));
     if(ConnectionManager && ConnectionManager->PacketHandler.CurrentMailboxGuid) FireUIEvent(TEXT("MAIL_INBOX_UPDATE"));
 	if (ConnectionManager)
 	{
@@ -6560,6 +6693,7 @@ void AWowGameplayController::OnGuildRosterUpdated()
 void AWowGameplayController::ShowMailbox(int64 MailboxGuid)
 {
     if(!ConnectionManager || !MailboxGuid) return;
+    ConnectionManager->PacketHandler.CloseAuctionHouse();
     ConnectionManager->OpenMail(uint64(MailboxGuid));
     if(UIManager && UIManager->IsUILoaded())
     {

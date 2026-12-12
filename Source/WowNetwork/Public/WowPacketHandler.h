@@ -12,6 +12,7 @@
 #include "WowEquipmentSet.h"
 #include "WowInventoryFailure.h"
 #include "WowRealmAddonRules.h"
+#include "WowAuctionHouse.h"
 
 struct FSpellDbcEntry;
 
@@ -350,6 +351,71 @@ public:
     uint32 BindAreaId=0;
     bool bShowBinderConfirmation=false;
     void ResetGossipState();
+
+    struct FStablePet
+    {
+        uint32 Number = 0;
+        uint32 Entry = 0;
+        uint32 Level = 0;
+        FString Name;
+    };
+    struct FStableSnapshot
+    {
+        uint64 Guid = 0;
+        uint8 Slots = 0;
+        uint32 SelectedNumber = 0;
+        bool bActionPending = false;
+        TOptional<FStablePet> Active;
+        TArray<FStablePet> Stored;
+
+        const FStablePet* GetPet(int32 Index) const
+        {
+            if (Index == 0) return Active.IsSet() ? &Active.GetValue() : nullptr;
+            return Index > 0 && Stored.IsValidIndex(Index - 1) ? &Stored[Index - 1] : nullptr;
+        }
+        int32 FindPetIndex(uint32 Number) const
+        {
+            if (!Number) return INDEX_NONE;
+            if (Active.IsSet() && Active->Number == Number) return 0;
+            const int32 Index = Stored.IndexOfByPredicate([Number](const FStablePet& Pet) { return Pet.Number == Number; });
+            return Index == INDEX_NONE ? INDEX_NONE : Index + 1;
+        }
+        int32 GetSelectedIndex() const { return FindPetIndex(SelectedNumber); }
+        bool HasEntry(uint32 Entry) const
+        {
+            return (Active.IsSet() && Active->Entry == Entry) || Stored.ContainsByPredicate([Entry](const FStablePet& Pet) { return Pet.Entry == Entry; });
+        }
+    };
+    FStableSnapshot Stable;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnStableList, bool);
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnStableResult, uint8);
+    FOnStableList OnStableList;
+    FOnStableResult OnStableResult;
+    FSimpleMulticastDelegate OnStableClosed;
+    void SetAmmo(uint32 ItemId);
+    void RequestStableList(uint64 Guid);
+    void RequestStableAction(uint16 Opcode, uint32 PetNumber = 0);
+    void CloseStable();
+
+    uint64 TalentWipeTrainerGuid = 0;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnTalentWipeOffer, uint32);
+    FOnTalentWipeOffer OnTalentWipeOffer;
+    FSimpleMulticastDelegate OnTalentWipeRejected;
+    void ConfirmTalentWipe();
+
+    struct FSummonOffer
+    {
+        uint64 Guid = 0;
+        uint32 Area = 0;
+        double ExpiresAt = 0;
+    } SummonOffer;
+    FSimpleMulticastDelegate OnSummonOffer;
+    FSimpleMulticastDelegate OnSummonCancelled;
+    double SummonTimeLeft() const;
+    bool CanAcceptSummon() const;
+    void RespondToSummon(bool bAccept);
+    void ClearSummonOffer();
+    void ResetHunterServices();
     void RequestTaxiNodeStatus(uint64 Guid);
     bool IsUndiscoveredTaxiNode(uint64 Guid) const;
     FWowQuestDetails QuestDetails;
@@ -745,6 +811,27 @@ public:
     void RequestTrainerList(uint64 Guid);
     void BuyTrainerSpell(uint32 Spell);
     void CloseTrainer();
+
+    FWowAuctionHouse Auction;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnAuctionEvent, const TCHAR*);
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnAuctionList, EWowAuctionList);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnAuctionResult, EWowAuctionAction, uint32);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnAuctionMultisell, uint32, uint32);
+    FOnAuctionEvent OnAuctionEvent;
+    FOnAuctionList OnAuctionListChanged;
+    FOnAuctionResult OnAuctionResult;
+    FOnAuctionMultisell OnAuctionMultisell;
+    void RequestAuctionHouse(uint64 Guid);
+    void CloseAuctionHouse();
+    bool CanQueryAuctions(EWowAuctionList List, bool bGetAll = false) const;
+    void QueryAuctions(EWowAuctionList List, const FWowAuctionQuery& Query);
+    void NotifyAuctionList(EWowAuctionList List);
+    void RefreshAuctionLists(uint32 ItemId, uint64 NameGuid = 0);
+    void TickAuctionHouse();
+    void SetAuctionSellItem(uint64 Guid);
+    void StartAuctionSale(FWowAuctionSale Sale);
+    void BidOnAuction(EWowAuctionList List, uint32 Id, uint32 Amount);
+    void CancelAuction(uint32 Id);
     FOnVendorUpdated OnVendorUpdated;
     FOnVendorError OnVendorError;
     DECLARE_MULTICAST_DELEGATE_OneParam(FRefundResult,uint32);
@@ -1316,10 +1403,29 @@ private:
     void HandleAiReaction(FPacketReader& R);
     void HandleAccountDataTimes(FPacketReader& R);
     void HandleStandStateUpdate(FPacketReader& R);
+    void RegisterHunterServiceHandlers();
+    void HandleStableList(FPacketReader& Reader);
+    void HandleStableResult(FPacketReader& Reader);
+    void HandleTalentWipeOffer(FPacketReader& Reader);
+    void HandleSummonOffer(FPacketReader& Reader);
+    uint64 PendingStableListGuid = 0;
+    uint64 ClosedStableListGuid = 0;
     void HandleTrainerList(FPacketReader& R);
     void HandleTrainerBuySucceeded(FPacketReader& R);
     void HandleTrainerBuyFailed(FPacketReader& R);
     void HandleUnlearnedTrainerSpells(FPacketReader& R);
+    void HandleAuctionHello(FPacketReader& R);
+    void HandleAuctionBrowseList(FPacketReader& R);
+    void HandleAuctionOwnerList(FPacketReader& R);
+    void HandleAuctionBidderList(FPacketReader& R);
+    void HandleAuctionPendingSales(FPacketReader& R);
+    void HandleAuctionResult(FPacketReader& R);
+    void HandleAuctionBidderNotification(FPacketReader& R);
+    void HandleAuctionOwnerNotification(FPacketReader& R);
+    void HandleAuctionRemovedNotification(FPacketReader& R);
+    void ReadAuctionList(FPacketReader& R, EWowAuctionList List);
+    void SortAuctionList(EWowAuctionList List);
+    void SendNextAuctionStack();
     TOptional<uint8> PendingLocalStandState;
     void HandleCancelCombat(FPacketReader& R);
     void HandleInstanceDifficulty(FPacketReader& R);

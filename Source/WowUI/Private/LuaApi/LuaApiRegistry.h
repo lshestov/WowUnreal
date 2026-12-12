@@ -30,6 +30,7 @@ struct FWowLfgUiView;
 struct FWowLfrUiView;
 struct FWowAchievementUiView;
 struct FWowTrainerUiView;
+struct FWowTradeSkillUiView;
 struct FWowWhoUiView;
 struct FWowPendingEquipConfirmation;
 struct FWowInventoryFailure;
@@ -37,6 +38,7 @@ struct FWowDeathUiView;
 struct FWowItemTemplate;
 struct FWowItemEntity;
 struct FWowMailAttachment;
+struct FWowAuctionRow;
 struct FWowGuildEmblem;
 
 /** Context passed to Lua API functions so they can access game state */
@@ -73,6 +75,7 @@ struct FWowLuaContext
     TSharedPtr<FWowLfrUiView> LfrUi;
     TSharedPtr<FWowAchievementUiView> AchievementUi;
     TSharedPtr<FWowTrainerUiView> TrainerUi;
+    TSharedPtr<FWowTradeSkillUiView> TradeSkillUi;
     TSharedPtr<FWowWhoUiView> WhoUi;
     TSharedPtr<FWowPendingEquipConfirmation> PendingEquip;
     TSharedPtr<struct FWowSocketingView> Socketing;
@@ -122,6 +125,10 @@ namespace WowLuaApi
     void RegisterInventoryFailureApi(lua_State* L);
     void DispatchInventoryFailure(lua_State* L, const FWowInventoryFailure& Failure);
     void RegisterTrainerApi(lua_State* L);
+    void RegisterTradeSkillApi(lua_State* L);
+    bool TryOpenTradeSkill(lua_State* L, uint32 Spell);
+    void UpdateTradeSkill(lua_State* L);
+    void NotifyTradeSkillCast(lua_State* L, uint32 Spell, uint8 Counter, bool bSuccess);
     void RegisterEquipmentSetApi(lua_State* L);
     void UpdateEquipmentSets(lua_State* L);
     void ApplyEquipmentSetOption(lua_State* L, bool bEnabled);
@@ -136,6 +143,10 @@ namespace WowLuaApi
     void UpdateTaxi(lua_State* L);
     void RegisterMailApi(lua_State* L);
     void UpdateMail(lua_State* L);
+    void RegisterAuctionApi(lua_State* L);
+    void UpdateAuction(lua_State* L);
+    const FWowAuctionRow* AuctionRowForUi(lua_State* L, int32 TypeArg, int32 IndexArg);
+    const FWowItemEntity* AuctionSellItemForUi(lua_State* L);
     void RegisterTradeApi(lua_State* L);
     void RegisterChannelApi(lua_State* L);
     void RegisterMapApi(lua_State* L);
@@ -151,6 +162,8 @@ namespace WowLuaApi
     int SetTradePlayerItemTooltip(lua_State* L);
     int SetTradeTargetItemTooltip(lua_State* L);
     int SetInboxItemTooltip(lua_State* L);
+    int SetAuctionItemTooltip(lua_State* L);
+    int SetAuctionSellItemTooltip(lua_State* L);
     int SetSendMailItemTooltip(lua_State* L);
     const FWowItemTemplate* QueryItemTemplate(FWowLuaContext* Context,uint32 Id);
     FString ItemLinkForUi(FWowLuaContext* Context,uint32 Id);
@@ -219,6 +232,7 @@ namespace WowLuaApi
     void UpdateUnitReactions(lua_State* L);
     void RegisterPanelApi(lua_State* L);
     void RegisterPetStableApi(lua_State* L);
+    void RegisterHunterServiceApi(lua_State* L);
     FString SpellIconForUi(FWowLuaContext* Context, uint32 SpellId);
     void RegisterReputationApi(lua_State* L);
     void RegisterSettingsApi(lua_State* L);

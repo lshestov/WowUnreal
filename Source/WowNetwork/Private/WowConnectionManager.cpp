@@ -155,6 +155,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
             PacketHandler.ResetMapState();
             PacketHandler.ResetGossipState();
             PacketHandler.Merchant.Clear(); PacketHandler.CurrentBankerGuid=0; ResetMailState(); ResetTradeState();
+            PacketHandler.CloseAuctionHouse();
             PacketHandler.ResetLootState();
             PacketHandler.ResetContacts();
             PacketHandler.ResetEquipmentSets();
@@ -397,6 +398,8 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
 
+    if (OnOpenTradeSkill.IsBound() && OnOpenTradeSkill.Execute(uint32(SpellId))) return;
+
     // Most UI callers pass 0 to mean "use the current selection".
     if(const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId); Spell && (Spell->Targets&0x40))
     {PendingGroundSpell=SpellId; PendingVehicleGroundSlot=INDEX_NONE; PendingVehicleGroundCaster=0; OnCursorChanged.Broadcast(); return;}
@@ -429,7 +432,14 @@ void UWowConnectionManager::SendGameObjectOpenLock(uint32 SpellId, uint64 GameOb
     SendSpellCastWithTarget(SpellId, GameObjectTarget, GameObjectGuid);
 }
 
-void UWowConnectionManager::SendSpellCastWithTarget(uint32 Spell, uint32 TargetMask, uint64 TGuid)
+TOptional<uint8> UWowConnectionManager::SendTradeSkillCast(uint32 SpellId)
+{
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame
+        || !PacketHandler.KnownSpells.Contains(SpellId)) return {};
+    return SendSpellCastWithTarget(SpellId, 0, 0);
+}
+
+uint8 UWowConnectionManager::SendSpellCastWithTarget(uint32 Spell, uint32 TargetMask, uint64 TGuid)
 {
     TArray<uint8> Data;
     Data.Reserve(32);
@@ -470,6 +480,7 @@ void UWowConnectionManager::SendSpellCastWithTarget(uint32 Spell, uint32 TargetM
     WorldSocket->SendPacket(WowOpcode::CMSG_CAST_SPELL, Data);
     PacketHandler.TrackLocalSpellCooldownRequest(CastCounter, Spell);
     UE_LOG(LogWowNet, Log, TEXT("Cast spell %u on target %llu mask=0x%04x castCount=%u"), Spell, TGuid, TargetMask, CastCounter);
+    return CastCounter;
 }
 
 bool UWowConnectionManager::PlaceGroundSpell(const FVector& Position)
@@ -679,6 +690,13 @@ bool UWowConnectionManager::HasCursorItemPayload() const
 
 bool UWowConnectionManager::GetCursorInfo(FString& OutType, int32& OutId, FString& OutDetail) const
 {
+    if (GetCursorAmmo() || GetCursorStablePet())
+    {
+        OutType = GetCursorAmmo() ? TEXT("item") : TEXT("pet");
+        OutId = CursorPayload.PrimaryId;
+        OutDetail = CursorPayload.Detail;
+        return true;
+    }
     if(CursorPayload.Type==ECursorPayloadType::Money) { OutType=TEXT("money"); OutId=CursorPayload.PrimaryId; OutDetail.Empty(); return OutId>0; }
     if(HasCursorMerchantPayload()) { OutType=TEXT("merchant"); OutId=CursorPayload.SourceActionSlot+1; OutDetail.Empty(); return true; }
     if (CursorPayload.Type == ECursorPayloadType::Spell)
@@ -727,6 +745,7 @@ bool UWowConnectionManager::GetCursorInfo(FString& OutType, int32& OutId, FStrin
 
 bool UWowConnectionManager::PlaceCursorIntoActionSlot(int32 SlotIndex)
 {
+    if (GetCursorAmmo() || GetCursorStablePet()) return false;
     // Vendor selections are not owned inventory and cannot replace an action.
     if(CursorPayload.Type==ECursorPayloadType::Merchant || CursorPayload.Type==ECursorPayloadType::Money) return false;
     if (CursorPayload.Type == ECursorPayloadType::PetAction) return false;
@@ -1790,6 +1809,7 @@ void UWowConnectionManager::Disconnect()
     PacketHandler.ResetThreatState();
     PacketHandler.ResetLocalStandState();
             PacketHandler.Merchant.Clear(); PacketHandler.CurrentBankerGuid=0; ResetMailState(); ResetTradeState();
+            PacketHandler.CloseAuctionHouse();
     PacketHandler.ResetContacts();
     PacketHandler.ResetEquipmentSets();
     RepairCursor=false; PacketHandler.GuildCanRepair=false; PacketHandler.GuildRepairRequested=false; PacketHandler.GuildRepairId=0; PacketHandler.GuildWithdrawMoney=0; PacketHandler.ResetGuildState(); PacketHandler.ResetInspectState(); PacketHandler.ArenaIdentities.Reset(); PacketHandler.ResetPvpState(); PacketHandler.ResetLfgState(); PacketHandler.ResetAchievementState(); PacketHandler.ItemRefunds.Empty(); PacketHandler.RequestedItemRefunds.Empty(); PacketHandler.TotalPlayedTime=0; PacketHandler.PlayedTimeReceived=0; PacketHandler.PlayedTimeRequested=false;

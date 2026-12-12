@@ -14,6 +14,7 @@ class FWowUiDressUpPreview
 public:
     ~FWowUiDressUpPreview();
     void SetUnit(uint64 UnitGuid);
+    void SetCreatureDisplay(uint32 Display);
     void TryOn(uint32 ItemId,uint32 InventoryType);
     void Dress(bool Dressed);
     void Tabard(const FWowGuildEmblem& Value,uint32 Display) {Emblem=Value; TabardDisplay=Display; HasTabardPreview=true; Dirty=true;}
@@ -28,6 +29,7 @@ private:
     TMap<int32,uint32> Overrides;
     TWeakObjectPtr<AActor> Actor;
     uint32 SourceHash=0;
+    uint32 CreatureDisplay=0;
     bool HasTabardPreview=false;
     FWowGuildEmblem Emblem;
     uint32 TabardDisplay=0;

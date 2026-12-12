@@ -81,6 +81,7 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
 
 void FWowPacketHandler::ResetGossipState()
 {
+    ResetHunterServices();
     TaxiNodeKnown.Reset();
     PendingTaxiNodeStatus.Reset();
     CloseTrainer();
@@ -544,6 +545,7 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     R.Skip(8); // Item limit category, holiday.
 
     const auto& Stored=ItemTemplates.Add(Item.Id,MoveTemp(Item));
+    RefreshAuctionLists(Stored.Id);
     bool LootChanged=false;
     for (auto& LootItem : Loot.Items) if (LootItem.ItemId==Stored.Id) { LootItem.Name=Stored.Name; LootItem.Quality=Stored.Quality; LootChanged=true; }
     if (LootChanged) {++Loot.Revision; OnLootOpened.Broadcast(Loot.Guid,Loot.Type,Loot.Gold,Loot.Items);}

@@ -3893,6 +3893,8 @@ static const luaL_Reg FrameMethods[] =
     {"SetMerchantItem",WowLuaApi::SetMerchantItemTooltip},
     {"SetBuybackItem",WowLuaApi::SetBuybackItemTooltip},
     {"SetInboxItem",WowLuaApi::SetInboxItemTooltip},
+    {"SetAuctionItem",WowLuaApi::SetAuctionItemTooltip},
+    {"SetAuctionSellItem",WowLuaApi::SetAuctionSellItemTooltip},
     {"SetSendMailItem",WowLuaApi::SetSendMailItemTooltip},
     {"SetTradePlayerItem",WowLuaApi::SetTradePlayerItemTooltip},
     {"SetTradeTargetItem",WowLuaApi::SetTradeTargetItemTooltip},

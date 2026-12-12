@@ -5,6 +5,25 @@
 namespace
 {
 using V=FWowCombatValue;
+
+bool HasOpenStableAura(const TArray<FAuraInfo>& Auras)
+{
+    constexpr uint32 OpenStableAura = 292;
+    const auto& Spells = FDbcStore::Get().Spells();
+    return Auras.ContainsByPredicate([&Spells](const FAuraInfo& Aura)
+    {
+        if (!Aura.bActive) return false;
+        const auto* Spell = Spells.GetById(Aura.SpellId);
+        if (!Spell) return false;
+        for (int32 Effect = 0; Effect < UE_ARRAY_COUNT(Spell->EffectApplyAuraName); ++Effect)
+        {
+            if ((Aura.Flags & (1u << Effect)) && Spell->EffectApplyAuraName[Effect] == OpenStableAura)
+                return true;
+        }
+        return false;
+    });
+}
+
 uint32 PowerMod(uint32 Power) {return Power==1 || Power==6?10:Power==4?1000:1;}
 bool Guid(FPacketReader& R,uint64& Out)
 {
@@ -649,7 +668,14 @@ void FWowPacketHandler::HandleAuraRecords(FPacketReader& R,uint64 TargetGuid,boo
         }
         Next[Slot]=Aura;
     }
-    Entity->Auras=MoveTemp(Next); RecordAuraChanges(TargetGuid,Previous,All); OnUnitAuraUpdate.Broadcast(TargetGuid);
+    Entity->Auras = MoveTemp(Next);
+    if (Stable.Guid == TargetGuid && TargetGuid == EntityManager.LocalPlayerGuid
+        && HasOpenStableAura(Previous) && !HasOpenStableAura(Entity->Auras))
+    {
+        CloseStable();
+    }
+    RecordAuraChanges(TargetGuid, Previous, All);
+    OnUnitAuraUpdate.Broadcast(TargetGuid);
 }
 void FWowPacketHandler::RecordAuraChanges(uint64 Target,const TArray<FAuraInfo>& Previous,bool Initial)
 {

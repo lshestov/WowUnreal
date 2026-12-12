@@ -9,7 +9,13 @@
 
 FWowUiDressUpPreview::~FWowUiDressUpPreview() { ReleaseActor(); }
 void FWowUiDressUpPreview::ReleaseActor() { if(Actor.IsValid()) Actor->Destroy(); Actor.Reset(); Dirty=true; }
-void FWowUiDressUpPreview::SetUnit(uint64 UnitGuid) { Guid=UnitGuid; Undressed=false; Overrides.Empty(); Dirty=true; if(!Guid) ReleaseActor(); }
+void FWowUiDressUpPreview::SetUnit(uint64 UnitGuid) { Guid=UnitGuid; CreatureDisplay=0; Undressed=false; Overrides.Empty(); Dirty=true; if(!Guid) ReleaseActor(); }
+void FWowUiDressUpPreview::SetCreatureDisplay(uint32 Display)
+{
+    Guid = 0;
+    CreatureDisplay = Display;
+    Dirty = true;
+}
 int32 FWowUiDressUpPreview::SlotForType(uint32 Type)
 {
     // Zero-based equipment slots. Nonvisual accessories are accepted by IsDressableItem
@@ -29,9 +35,9 @@ bool FWowUiDressUpPreview::Rebuild(UWorld* World,FWowLuaContext& Context,FMpqMan
     if(!World || !Mpq || !Cache || !Context.EntityManager || !Context.ConnectionManager) return false;
     const auto* Unit=Context.EntityManager->FindUnit(Guid);
     const auto* Player=Context.EntityManager->FindPlayer(Guid);
-    if(Portrait && Unit && (!Player || (Unit->GetNativeDisplayId() && Unit->GetNativeDisplayId()!=Unit->GetDisplayId())))
+    if(CreatureDisplay || (Portrait && Unit && (!Player || (Unit->GetNativeDisplayId() && Unit->GetNativeDisplayId()!=Unit->GetDisplayId()))))
     {
-        const uint32 Display=Unit->GetDisplayId();
+        const uint32 Display=CreatureDisplay ? CreatureDisplay : Unit->GetDisplayId();
         if(!Dirty && Actor.IsValid() && SourceHash==Display) return true;
         if(!Display) return false;
         auto* Model=FWowCharacterBuilder::SpawnCreatureByDisplayId(World,Mpq,Cache,Display,FVector(0,0,-100000));

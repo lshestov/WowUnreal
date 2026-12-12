@@ -51,7 +51,12 @@ void FWowPacketHandler::ResetGroupState()
     if(!MasterLootCandidates.IsEmpty()) {MasterLootCandidates.Reset(); MasterLootGuid=0; ++MasterLootRevision;}
     OnGroupUpdated.Broadcast(); if(Icons) OnRaidTargetsUpdated.Broadcast(RaidTargets); if(Ready) OnReadyCheckUpdated.Broadcast(ReadyCheck);
 }
-void FWowPacketHandler::HandleGroupDestroyed(FPacketReader& R) {if(!R.Remaining()) ResetGroupState();}
+void FWowPacketHandler::HandleGroupDestroyed(FPacketReader& R)
+{
+    if (R.Remaining()) return;
+    ResetGroupState();
+    ClearSummonOffer();
+}
 void FWowPacketHandler::HandleGroupInviteDeclined(FPacketReader& R)
 {
     FString Name;
@@ -75,6 +80,7 @@ void FWowPacketHandler::HandleGroupUninvite(FPacketReader& R)
         Lfg.Proposal = {};
         ++Lfg.ProposalRevision;
     }
+    ClearSummonOffer();
     OnGroupUninvited.Broadcast();
 }
 void FWowPacketHandler::HandleGroupLeader(FPacketReader& R)

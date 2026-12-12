@@ -12,6 +12,8 @@ public:
         uint32 DisplayId = 0;
         uint32 InventoryType = 0;
         uint32 Sheath = 0;
+        uint32 Class = 0;
+        uint32 Subclass = 0;
     };
     const FItemModel* ItemModel(uint32 Entry) const { return ItemModels.Find(Entry); }
     FWeaponSequences MeleeSequences(uint32 Entry) const;
@@ -50,6 +52,9 @@ public:
     const FItemSet* ItemSet(uint32 Id) const { return ItemSets.Find(Id); }
     const FString* ClassName(uint32 Class) const { return Classes.Find(Class); }
     const FString* SubclassName(uint32 Class,uint32 Subclass) const { return Subclasses.Find((uint64(Class)<<32)|Subclass); }
+    struct FAuctionSubclass { uint32 Id = 0, Flags = 0; FString Name; };
+    const TArray<FAuctionSubclass>* AuctionSubclasses(uint32 Class) const { return AuctionSubclassRows.Find(Class); }
+    uint32 AuctionDepositRate(uint32 House) const { return AuctionDepositRates.FindRef(House); }
     uint32 FactionForTemplate(uint32 Id) const { return FactionTemplates.FindRef(Id); }
     const FReactionTemplate* ReactionTemplate(uint32 Id) const {return ReactionTemplates.Find(Id);}
     int32 DefaultReaction(uint32 From,uint32 To) const;
@@ -78,6 +83,8 @@ private:
     TMap<uint32,FExtendedCost> ExtendedCosts;
     TMap<uint32,FString> Classes;
     TMap<uint64,FString> Subclasses;
+    TMap<uint32,TArray<FAuctionSubclass>> AuctionSubclassRows;
+    TMap<uint32,uint32> AuctionDepositRates;
     TMap<uint32,TArray<uint32>> DurabilityCosts;
     TMap<uint32,float> DurabilityQuality;
     TMap<uint32,uint32> FactionTemplates,BankBagPrices;

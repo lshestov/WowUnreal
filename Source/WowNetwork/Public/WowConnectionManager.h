@@ -18,6 +18,7 @@ DECLARE_MULTICAST_DELEGATE(FOnLogoutComplete);
 DECLARE_MULTICAST_DELEGATE(FOnWowCursorChanged);
 DECLARE_DELEGATE_RetVal_OneParam(bool,FOnWowMacroUse,uint32);
 DECLARE_DELEGATE_RetVal_OneParam(bool,FOnWowEquipmentSetAction,const FString&);
+DECLARE_DELEGATE_RetVal_OneParam(bool, FOnWowOpenTradeSkill, uint32);
 DECLARE_DELEGATE_OneParam(FOnWowStanceInput,bool);
 DECLARE_DELEGATE_TwoParams(FOnWowLocalCastSent,uint32,uint8);
 DECLARE_DELEGATE_RetVal_OneParam(uint64,FOnWowActionTarget,uint64);
@@ -96,6 +97,7 @@ public:
 
     /** Cast a spell on the current target (or self if no target) */
     UFUNCTION(BlueprintCallable) void SendCastSpell(int32 SpellId, int64 TargetGuid = 0);
+    TOptional<uint8> SendTradeSkillCast(uint32 SpellId);
     bool HasPendingGroundSpell() const {return PendingGroundSpell!=0;}
     void CancelGroundSpell() {if(PendingGroundSpell) {PendingGroundSpell=0; PendingVehicleGroundSlot=INDEX_NONE; PendingVehicleGroundCaster=0; OnCursorChanged.Broadcast();}}
     bool PlaceGroundSpell(const FVector& WowPosition);
@@ -118,12 +120,17 @@ public:
     void RemoveEquipmentSetActions(uint32 Index);
     FOnWowMacroUse OnMacroUse;
     FOnWowEquipmentSetAction OnEquipmentSetAction;
+    FOnWowOpenTradeSkill OnOpenTradeSkill;
     FOnWowStanceInput OnStanceInput;
     FOnWowLocalCastSent OnLocalCastSent;
     FOnWowActionTarget OnResolveActionTarget;
     void PickupActionCursor(int32 SlotIndex);
     void PickupBagItemCursor(uint8 SourceBag, uint8 SourceSlot, int32 ItemId, const FString& ItemLink = TEXT(""), uint32 SplitCount = 0);
     void PickupInventoryItemCursor(uint8 InventorySlot, int32 ItemId, const FString& ItemLink = TEXT(""));
+    void PickupAmmoCursor(uint32 ItemId, const FString& Link);
+    uint32 GetCursorAmmo() const;
+    void PickupStablePetCursor(uint32 PetNumber, const FString& Icon);
+    uint32 GetCursorStablePet() const;
     void ClearCursorPayload();
     FOnWowCursorChanged OnCursorChanged;
     bool HasCursorPayload() const;
@@ -393,7 +400,7 @@ public:
     UPROPERTY(BlueprintAssignable) FOnWowError OnError;
     UPROPERTY(BlueprintAssignable) FOnCharCreateResult OnCharCreateResult;
 private:
-    void SendSpellCastWithTarget(uint32 SpellId, uint32 TargetMask, uint64 Guid);
+    uint8 SendSpellCastWithTarget(uint32 SpellId, uint32 TargetMask, uint64 Guid);
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
@@ -416,6 +423,8 @@ private:
         Item,
         Merchant,
         PetAction,
+        Ammo,
+        StablePet,
     };
 
     struct FCursorPayloadState

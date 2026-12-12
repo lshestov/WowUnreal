@@ -8,4 +8,5 @@ public:
     static void RegisterApi(lua_State* L);
     static void Dispatch(lua_State* L,const FWowCombatEntry& Entry);
     static void UpdatePendingCastErrors(lua_State* L);
+    static void ShowMissingReagentError(lua_State* L, const FString& Name);
 };

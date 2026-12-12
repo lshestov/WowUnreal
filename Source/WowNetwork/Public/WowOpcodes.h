@@ -448,6 +448,16 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_RECLAIM_CORPSE         = 0x01D2;
     inline constexpr uint16 CMSG_SELF_RES               = 0x02B3;
     inline constexpr uint16 SMSG_CORPSE_RECLAIM_DELAY   = 0x0269;
+    inline constexpr uint16 CMSG_SET_AMMO = 0x0268;
+    inline constexpr uint16 MSG_LIST_STABLED_PETS = 0x026F;
+    inline constexpr uint16 CMSG_STABLE_PET = 0x0270;
+    inline constexpr uint16 CMSG_UNSTABLE_PET = 0x0271;
+    inline constexpr uint16 CMSG_BUY_STABLE_SLOT = 0x0272;
+    inline constexpr uint16 SMSG_STABLE_RESULT = 0x0273;
+    inline constexpr uint16 CMSG_STABLE_SWAP_PET = 0x0275;
+    inline constexpr uint16 MSG_TALENT_WIPE_CONFIRM = 0x02AA;
+    inline constexpr uint16 SMSG_SUMMON_REQUEST = 0x02AB;
+    inline constexpr uint16 CMSG_SUMMON_RESPONSE = 0x02AC;
     inline constexpr uint16 SMSG_RESURRECT_REQUEST      = 0x015B;
     inline constexpr uint16 CMSG_RESURRECT_RESPONSE     = 0x015C;
 
@@ -456,6 +466,23 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_GET_MAIL_LIST         = 0x023A;
     inline constexpr uint16 SMSG_MAIL_LIST_RESULT      = 0x023B;
     inline constexpr uint16 SMSG_SHOW_MAILBOX          = 0x0297;
+
+    inline constexpr uint16 MSG_AUCTION_HELLO                  = 0x0255;
+    inline constexpr uint16 CMSG_AUCTION_SELL_ITEM             = 0x0256;
+    inline constexpr uint16 CMSG_AUCTION_REMOVE_ITEM           = 0x0257;
+    inline constexpr uint16 CMSG_AUCTION_LIST_ITEMS            = 0x0258;
+    inline constexpr uint16 CMSG_AUCTION_LIST_OWNER_ITEMS      = 0x0259;
+    inline constexpr uint16 CMSG_AUCTION_PLACE_BID             = 0x025A;
+    inline constexpr uint16 SMSG_AUCTION_COMMAND_RESULT       = 0x025B;
+    inline constexpr uint16 SMSG_AUCTION_LIST_RESULT          = 0x025C;
+    inline constexpr uint16 SMSG_AUCTION_OWNER_LIST_RESULT    = 0x025D;
+    inline constexpr uint16 SMSG_AUCTION_BIDDER_NOTIFICATION  = 0x025E;
+    inline constexpr uint16 SMSG_AUCTION_OWNER_NOTIFICATION   = 0x025F;
+    inline constexpr uint16 CMSG_AUCTION_LIST_BIDDER_ITEMS     = 0x0264;
+    inline constexpr uint16 SMSG_AUCTION_BIDDER_LIST_RESULT   = 0x0265;
+    inline constexpr uint16 SMSG_AUCTION_REMOVED_NOTIFICATION = 0x028D;
+    inline constexpr uint16 CMSG_AUCTION_LIST_PENDING_SALES    = 0x048F;
+    inline constexpr uint16 SMSG_AUCTION_LIST_PENDING_SALES   = 0x0490;
 
     // ── GameObject Interaction ─────────────────────────────────────────────
     inline constexpr uint16 CMSG_GAMEOBJ_USE           = 0x00B1;

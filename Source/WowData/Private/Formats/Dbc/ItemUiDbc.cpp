@@ -115,18 +115,27 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
         for (uint32 I=0; I<Parser.GetRecordCount(); ++I)
         {
             const uint32 Entry = Parser.GetUInt(I,0);
-            ItemModels.Add(Entry, {Parser.GetUInt(I,5), Parser.GetUInt(I,6), Parser.GetUInt(I,7)});
-            if (Parser.GetUInt(I,1)==2) WeaponSubclasses.Add(Entry,Parser.GetUInt(I,2));
+            const uint32 Class = Parser.GetUInt(I,1);
+            const uint32 Subclass = Parser.GetUInt(I,2);
+            ItemModels.Add(Entry, {Parser.GetUInt(I,5), Parser.GetUInt(I,6), Parser.GetUInt(I,7), Class, Subclass});
+            if (Class==2) WeaponSubclasses.Add(Entry,Subclass);
         }
     }
     if (Read(TEXT("ItemSubClass.dbc"),44))
     {
         Subclasses.Reset();
+        AuctionSubclassRows.Reset();
         WeaponSequences.Reset();
         for (uint32 I=0; I<Parser.GetRecordCount(); ++I)
         {
             const uint32 Class=Parser.GetUInt(I,0), Subclass=Parser.GetUInt(I,1);
             Subclasses.Add((uint64(Class)<<32)|Subclass,Parser.GetString(I,10));
+            if (!(Parser.GetUInt(I,5) & 2))
+            {
+                FString Name = Localized(I,27);
+                if (Name.IsEmpty()) Name = Localized(I,10);
+                AuctionSubclassRows.FindOrAdd(Class).Add({Subclass, Parser.GetUInt(I,4), MoveTemp(Name)});
+            }
             if (Class!=2) continue;
             // ItemSubClass ready/attack selectors are indices, not AnimationData IDs.
             // Ranged weapon selectors have no melee swing; use the unarmed sequence.
@@ -138,6 +147,12 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
             if (Attack<UE_ARRAY_COUNT(AttackIds)) Sequences.Attack=AttackIds[Attack];
             WeaponSequences.Add(Subclass,Sequences);
         }
+    }
+    if (Read(TEXT("AuctionHouse.dbc"),21))
+    {
+        AuctionDepositRates.Reset();
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+            AuctionDepositRates.Add(Parser.GetUInt(Row,0), Parser.GetUInt(Row,2));
     }
     if(Read(TEXT("DurabilityCosts.dbc"),30))
     {

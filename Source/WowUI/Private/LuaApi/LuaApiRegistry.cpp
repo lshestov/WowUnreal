@@ -32,11 +32,13 @@ void WowLuaApi::RegisterAll(lua_State* L)
     RegisterItemTextApi(L);
     RegisterInventoryFailureApi(L);
     RegisterTrainerApi(L);
+    RegisterTradeSkillApi(L);
     RegisterEquipmentSetApi(L);
     RegisterMerchantApi(L);
     RegisterBankApi(L);
     RegisterTaxiApi(L);
     RegisterMailApi(L);
+    RegisterAuctionApi(L);
     RegisterTradeApi(L);
     RegisterChannelApi(L);
     RegisterCursorApi(L);
@@ -51,6 +53,7 @@ void WowLuaApi::RegisterAll(lua_State* L)
     RegisterLootApi(L);
     RegisterPanelApi(L);
     RegisterPetStableApi(L);
+    RegisterHunterServiceApi(L);
     RegisterGuildApi(L);
     RegisterSocialApi(L);
     RegisterWhoApi(L);

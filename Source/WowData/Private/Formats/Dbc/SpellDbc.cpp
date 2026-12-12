@@ -370,6 +370,11 @@ bool FSpellDbc::Load(const FDbcParser& Parser)
         E.RangeIndex = Parser.GetUInt(i, 46);
         E.Speed = Parser.GetFloat(i, 47);
         E.StackAmount = Parser.GetUInt(i, 49);
+        for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(E.Reagent); ++Slot)
+        {
+            E.Reagent[Slot] = int32(Parser.GetUInt(i, 52 + Slot));
+            E.ReagentCount[Slot] = Parser.GetUInt(i, 60 + Slot);
+        }
 
         const uint32 RequiredVision = Parser.GetUInt(i, 221);
         E.RequiredAuraVisionMask = RequiredVision >= 1 && RequiredVision <= 32 ? 1u << (RequiredVision - 1) : 0;

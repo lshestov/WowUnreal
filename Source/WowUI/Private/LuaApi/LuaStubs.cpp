@@ -170,6 +170,7 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
     {
         const auto& Handler=Ctx->ConnectionManager->PacketHandler;
         if (Handler.TaxiData.bTaxiWindowOpen) return Handler.TaxiData.NpcGuid;
+        if (Handler.Auction.Guid) return Handler.Auction.Guid;
         return Handler.Tabard.Open?Handler.Tabard.Vendor:Handler.CurrentTrade.bTradeOpen?Handler.CurrentTrade.TraderGuid:Handler.Merchant.Open?Handler.Merchant.Guid:Handler.CurrentBankerGuid?Handler.CurrentBankerGuid:Handler.GossipMenu.Guid;
     }
 
@@ -844,7 +845,9 @@ static int L_UnitName(lua_State* L)
     }
     else
     {
-        UE_LOG(LogWowLuaStub, Warning, TEXT("UnitName: Invalid context or GUID=0"));
+        // FrameXML queries empty target and party slots while building the HUD.
+        if (!Ctx) { UE_LOG(LogWowLuaStub, Warning, TEXT("UnitName: missing Lua context")); }
+        else { UE_LOG(LogWowLuaStub, Verbose, TEXT("UnitName: no active unit for %hs"), unit); }
         lua_pushnil(L);
     }
     return 1;
@@ -920,7 +923,7 @@ static int L_UnitHealthMax(lua_State* L)
         const FString DbgUnit = UTF8_TO_TCHAR(luaL_optstring(L, 1, "player"));
         uint64 DbgGuid = DbgCtx && DbgCtx->EntityManager ? DbgCtx->EntityManager->LocalPlayerGuid : 0;
         int32 DbgCnt = DbgCtx && DbgCtx->EntityManager ? DbgCtx->EntityManager->Num() : -1;
-        UE_LOG(LogWowLuaStub, Warning, TEXT("UnitHealthMax: No entity (unit='%s' lpGuid=%llu entities=%d)"),
+        UE_LOG(LogWowLuaStub, Verbose, TEXT("UnitHealthMax: No entity (unit='%s' lpGuid=%llu entities=%d)"),
             *DbgUnit, DbgGuid, DbgCnt);
         lua_pushnumber(L, 0);
     }
@@ -964,7 +967,7 @@ static int L_UnitPowerMax(lua_State* L)
     }
     else
     {
-        UE_LOG(LogWowLuaStub, Warning, TEXT("UnitPowerMax: No entity found or not a unit, PowerType=%d"), PowerType);
+        UE_LOG(LogWowLuaStub, Verbose, TEXT("UnitPowerMax: No entity found or not a unit, PowerType=%d"), PowerType);
         lua_pushnumber(L, 0);
     }
     return 1;
@@ -2939,7 +2942,12 @@ static int L_DeleteCursorItem(lua_State* L)
     FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
     if (Ctx && Ctx->ConnectionManager)
     {
-        Ctx->ConnectionManager->DeleteCursorItem();
+        if (!Ctx->ConnectionManager->DeleteCursorItem() &&
+            Ctx->ConnectionManager->IsCursorItemDestroyProtected() && Ctx->EventSystem)
+        {
+            const FString Text = Ctx->EventSystem->ResolveText(TEXT("ERR_ITEM_CANT_BE_DESTROYED"));
+            Ctx->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Text});
+        }
     }
     return 0;
 }
@@ -5795,8 +5803,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         lua_pushnil(L2);
         return 1;
     });
-    lua_register(L, "GetTradeSkillLine", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
-    lua_register(L, "GetAuctionItemInfo", [](lua_State* L2) -> int { lua_pushnil(L2); return 1; });
     lua_register(L, "CanInspect", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
     lua_register(L, "InspectUnit", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "CheckInteractDistance", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
