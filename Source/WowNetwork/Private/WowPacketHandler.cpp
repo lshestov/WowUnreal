@@ -50,6 +50,10 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_ADDON_INFO,                &FWowPacketHandler::HandleAddonInfo);
     Handlers.Add(WowOpcode::SMSG_COMPLAIN_RESULT,          &FWowPacketHandler::HandleChatComplaintResult);
     Handlers.Add(WowOpcode::SMSG_MOTD,                     &FWowPacketHandler::HandleServerMotd);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_SEND_NUM_PENDING, &FWowPacketHandler::HandleCalendarPending);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_SEND_CALENDAR,    &FWowPacketHandler::HandleCalendarList);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_SEND_EVENT,       &FWowPacketHandler::HandleCalendarEvent);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_EVENT_UPDATED_ALERT, &FWowPacketHandler::HandleCalendarEventUpdated);
     Handlers.Add(WowOpcode::SMSG_START_MIRROR_TIMER,       &FWowPacketHandler::HandleStartMirrorTimer);
     Handlers.Add(WowOpcode::SMSG_PAUSE_MIRROR_TIMER,       &FWowPacketHandler::HandlePauseMirrorTimer);
     Handlers.Add(WowOpcode::SMSG_STOP_MIRROR_TIMER,        &FWowPacketHandler::HandleStopMirrorTimer);
@@ -2307,6 +2311,7 @@ void FWowPacketHandler::HandleAccountDataTimes(FPacketReader& R)
     if ((Mask & ~0xffu) || R.Remaining() != Count * 4) return;
 
     AccountDataTimes.ServerTime = ServerTime;
+    AccountDataTimes.ReceivedAt = FPlatformTime::Seconds();
     AccountDataTimes.KnownMask |= Mask;
     for (uint32 Index=0; Index<UE_ARRAY_COUNT(AccountDataTimes.Timestamps); ++Index)
     {

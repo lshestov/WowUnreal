@@ -13,6 +13,7 @@
 #include "WowInventoryFailure.h"
 #include "WowRealmAddonRules.h"
 #include "WowAuctionHouse.h"
+#include "WowCalendar.h"
 
 struct FSpellDbcEntry;
 
@@ -586,6 +587,12 @@ public:
         uint32 ServerTime=0;
         uint32 KnownMask=0;
         uint32 Timestamps[8]{};
+        double ReceivedAt=0.0;
+
+        int64 UnixTimeAt(double Now) const
+        {
+            return int64(ServerTime) + FMath::Max<int64>(0, FMath::FloorToInt64(Now - ReceivedAt));
+        }
     } AccountDataTimes;
     void ClearCharacterAccountTimes();
     DECLARE_MULTICAST_DELEGATE_TwoParams(FOnObjectSound,uint32,uint64);
@@ -759,6 +766,12 @@ public:
     // Events
     FOnLoginVerifyWorld OnLoginVerifyWorld;
     FOnRealmClockChanged OnRealmClockChanged;
+    FWowCalendar Calendar;
+    FSimpleMulticastDelegate OnCalendarList, OnCalendarPending, OnCalendarEvent, OnCalendarEventUpdated;
+    void QueryCalendarPending();
+    void QueryCalendar();
+    void QueryCalendarEvent(uint64 Event);
+    FDateTime CalendarToday() const;
     TOptional<FWowRealmClock> RealmClock;
     void ResetRealmClock();
     FOnChatMessage OnChatMessage;
@@ -1193,6 +1206,11 @@ private:
     TArray<uint64> ComplainedChatSenders;
     void RememberChatComplaint(uint64 SenderGuid);
     void HandleServerMotd(FPacketReader& R);
+    void HandleCalendarPending(FPacketReader& R);
+    void HandleCalendarList(FPacketReader& R);
+    void HandleCalendarEvent(FPacketReader& R);
+    void HandleCalendarEventUpdated(FPacketReader& R);
+    void QueryCalendarName(uint64 Guid, bool bNeedsClass);
     void HandleGmMessageChat(FPacketReader& R);
     void ParseMessageChat(FPacketReader& R,bool Gm);
     void HandleInitialSpells(FPacketReader& R);

@@ -271,7 +271,14 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"ToggleQuestLog",[](lua_State* S)->int { lua_getglobal(S,"ToggleFrame"); lua_getglobal(S,"QuestLogFrame"); lua_call(S,1,0); return 0; });
     RegisterPanel(L,"IsCurrentQuestFailed",[](lua_State* S)->int { const auto* Q=SelectedQuest(GetContext(S)); lua_pushboolean(S,Q && (Q->State&2)); return 1; });
     RegisterPanel(L,"GetQuestLogGroupNum",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); lua_pushinteger(S,Q?Q->Group:0); return 1; });
-    RegisterPanel(L,"GetQuestGreenRange",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const int32 Level=P?P->GetLevel():1; const int32 Gray=Level<=5?0:Level<=39?Level-5-Level/10:Level<=59?Level-1-Level/5:Level-9; lua_pushinteger(S,Level-Gray-1); return 1; });
+    RegisterPanel(L,"GetQuestGreenRange",[](lua_State* S)->int {
+        constexpr int32 GreenRange[] = {4,4,5,5,6,6,7,7,8,8,8,8,8,8,8,8,8,8,8,8};
+        const auto* C = GetContext(S);
+        const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+        const int32 Band = Player ? FMath::Clamp(Player->GetLevel() / 5, 0, int32(UE_ARRAY_COUNT(GreenRange)) - 1) : 0;
+        lua_pushinteger(S, Player ? GreenRange[Band] : 0);
+        return 1;
+    });
     RegisterPanel(L,"GetQuestLogTitle",[](lua_State* S)->int {
         auto* C=GetContext(S); const auto* Q=SelectedQuest(C,luaL_checkinteger(S,1)); const auto* T=QuestData(C,Q); if(!Q) { lua_pushnil(S); return 1; }
         lua_pushstring(S,TCHAR_TO_UTF8(*(T?T->Title:TEXT("Retrieving quest information...")))); const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr;

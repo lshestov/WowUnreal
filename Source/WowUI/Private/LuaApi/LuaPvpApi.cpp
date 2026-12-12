@@ -300,7 +300,30 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
     });
     Reg(L,"CanHearthAndResurrectFromArea",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const auto* P=Player(C); Flag(S,H && P && H->ServerZoneId==4197 && P->GetHealth()==0); return 1;});
     Reg(L,"HearthAndResurrectFromArea",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const auto* P=Player(C); if(H && P && H->ServerZoneId==4197 && !P->GetHealth()) Send(C,0x49C); return 0;});
-    Reg(L,"GetWorldPVPQueueStatus",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); const int32 Index=luaL_checkinteger(S,1)-1; TArray<uint32> Ids; if(H) H->Pvp.WorldQueues.GetKeys(Ids); Ids.Sort(); if(!Ids.IsValidIndex(Index)) {lua_pushstring(S,"none"); return 1;} const auto& Q=H->Pvp.WorldQueues[Ids[Index]]; lua_pushstring(S,Q.Status==2?"confirm":"queued"); const auto* A=FDbcStore::Get().AreaTable().GetById(Q.Zone); String(S,A?A->Name:FString()); lua_pushinteger(S,Q.Id); return 3;});
+    Reg(L,"GetWorldPVPQueueStatus",[](lua_State* S)->int {
+        const auto* H = Handler(GetContext(S));
+        const int32 Index = luaL_checkinteger(S, 1) - 1;
+        TArray<uint32> Ids;
+        if (H) H->Pvp.WorldQueues.GetKeys(Ids);
+        Ids.Sort();
+        if (Index != 0 && !Ids.IsValidIndex(Index)) return 0;
+        const auto* Queue = Ids.IsValidIndex(Index) ? H->Pvp.WorldQueues.Find(Ids[Index]) : nullptr;
+        const auto* Area = Queue ? FDbcStore::Get().AreaTable().GetById(Queue->Zone) : nullptr;
+        const bool Confirm = Queue && Queue->Status == 2;
+        lua_pushstring(S, Confirm ? "confirm" : Queue ? "queued" : "none");
+        if (Area) String(S, Area->Name);
+        else lua_pushnil(S);
+        lua_pushinteger(S, Queue ? Queue->Id : 0);
+        int64 Seconds = 0;
+        if (Confirm)
+        {
+            const auto& Clock = H->AccountDataTimes;
+            const int64 Now = Clock.ServerTime ? Clock.UnixTimeAt(FPlatformTime::Seconds()) : FDateTime::UtcNow().ToUnixTimestamp();
+            Seconds = int64(Queue->Expires) - Now;
+        }
+        lua_pushnumber(S, Seconds);
+        return 4;
+    });
     const char* WorldControls[]={"BattlefieldMgrEntryInviteResponse","BattlefieldMgrQueueInviteResponse","BattlefieldMgrExitRequest","BattlefieldMgrQueueRequest"}; const uint32 WorldOps[]={0x4DF,0x4E2,0x4E7,0x4E3};
     for(int32 I=0;I<4;++I) {lua_pushinteger(L,WorldOps[I]); lua_pushcclosure(L,[](lua_State* S)->int {auto* C=GetContext(S); const uint32 Id=luaL_checkinteger(S,1),Op=lua_tointeger(S,lua_upvalueindex(1)); if(!Id) return 0; FWire W; W.Add(Id); if(Op==0x4DF || Op==0x4E2) W.Add(uint8(Bool(S,2))); Send(C,Op,W); return 0;},1); lua_setglobal(L,WorldControls[I]);}
     Reg(L,"GetWintergraspWaitTime",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); const uint32 Time=H?H->WorldStates.FindRef(3781):0; if(!Time) return 0; lua_pushnumber(S,FMath::Max(0.,double(Time)-FDateTime::UtcNow().ToUnixTimestamp())); return 1;});

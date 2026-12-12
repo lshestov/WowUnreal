@@ -5,6 +5,14 @@
 // Reference: azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.h
 namespace WowOpcode
 {
+    inline constexpr uint16 CMSG_CALENDAR_GET_CALENDAR    = 0x0429;
+    inline constexpr uint16 CMSG_CALENDAR_GET_EVENT       = 0x042A;
+    inline constexpr uint16 SMSG_CALENDAR_SEND_CALENDAR   = 0x0436;
+    inline constexpr uint16 SMSG_CALENDAR_SEND_EVENT      = 0x0437;
+    inline constexpr uint16 SMSG_CALENDAR_EVENT_UPDATED_ALERT = 0x0444;
+    inline constexpr uint16 CMSG_CALENDAR_GET_NUM_PENDING = 0x0447;
+    inline constexpr uint16 SMSG_CALENDAR_SEND_NUM_PENDING= 0x0448;
+
     // ── Client → Server ──────────────────────────────────────────────────────
     inline constexpr uint16 CMSG_CHAR_CREATE            = 0x0036;
     inline constexpr uint16 CMSG_CHAR_ENUM              = 0x0037;

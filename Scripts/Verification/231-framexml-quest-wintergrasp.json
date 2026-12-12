@@ -1,0 +1,32 @@
+{
+  "description": "Check the unselected original quest title colors and the packet-driven Wintergrasp invitation countdown.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and QuestLogMicroButton and QuestLogFrame and QuestLogScrollFrame and QuestLogScrollFrame.buttons and QuestLogScrollFrame.buttons[1] and BattlefieldFrame and StaticPopupDialogs and StaticPopupDialogs.BFMGR_INVITED_TO_ENTER","timeout":30},
+    {"op":"offline_framexml_quest_colors"},
+    {"op":"click_frame","name":"QuestLogMicroButton","timeout":8},
+    {"op":"lua","code":"function QAQuestRow(title) for _, row in ipairs(QuestLogScrollFrame.buttons) do if row:IsVisible() and row:GetText() and row:GetText():find(title,1,true) then return row end end end; function QAQuestTextColor(row,r,g,b) if not row or not row.normalText or not row.normalText:IsVisible() then return false end; local x,y,z=row.normalText:GetTextColor(); return math.abs(x-r)<0.001 and math.abs(y-g)<0.001 and math.abs(z-b)<0.001 end"},
+    {"op":"lua_wait","condition":"(function() local gray,green=QAQuestRow('Up to Snuff'),QAQuestRow('Skullsplitter Tusks'); return QuestLogFrame:IsVisible() and UnitLevel('player')==50 and gray and green and gray:GetNormalFontObject()==QuestDifficulty_Trivial and green:GetNormalFontObject()==QuestDifficulty_Standard and QuestLogHighlightFrame:GetParent()==gray and QAQuestTextColor(green,0.25,0.75,0.25) end)()","timeout":8},
+    {"op":"lua","code":"QAQuestGreenRow=assert(QAQuestRow('Skullsplitter Tusks')):GetName()"},
+    {"op":"click_frame","nameFromGlobal":"QAQuestGreenRow","timeout":8},
+    {"op":"move_pointer","x":0.83,"y":0.50},
+    {"op":"lua","code":"HideCursor()"},
+    {"op":"lua_wait","condition":"(function() local gray,green=QAQuestRow('Up to Snuff'),QAQuestRow('Skullsplitter Tusks'); return QuestLogFrame:IsVisible() and green and QuestLogFrame.selectedIndex==green:GetID() and QuestLogHighlightFrame:GetParent()==green and QAQuestTextColor(gray,0.5,0.5,0.5) and not GameTooltip:IsVisible() and (not IdleWowCursor or not IdleWowCursor:IsVisible()) end)()","timeout":8},
+    {"op":"capture","name":"01-stock-quest-log-difficulty"},
+    {"op":"lua","code":"ShowCursor()"},
+    {"op":"click_frame","name":"QuestLogMicroButton","timeout":8},
+    {"op":"lua","code":"assert(not QuestLogFrame:IsVisible()); function QAInvite() for i=1,STATICPOPUP_NUMDIALOGS do local p=_G['StaticPopup'..i]; if p and p:IsVisible() and p.which=='BFMGR_INVITED_TO_ENTER' then return p end end end; function QAInviteSeconds() local p=QAInvite(); if p then local text=_G[p:GetName()..'Text']:GetText() or ''; if text:find('Wintergrasp',1,true) then return tonumber(text:match('Time remaining: (%d+)')) end end end"},
+    {"op":"offline_framexml_wintergrasp","phase":"queued"},
+    {"op":"lua","code":"local status, area, id, left=GetWorldPVPQueueStatus(1); assert(status=='queued' and area=='Wintergrasp' and id==1 and left==0 and not QAInvite())"},
+    {"op":"offline_framexml_wintergrasp","phase":"invite"},
+    {"op":"lua_wait","condition":"(QAInviteSeconds() or 0)>=21 and (QAInviteSeconds() or 26)<=25","timeout":4},
+    {"op":"lua","code":"QAFirstInviteSeconds=assert(QAInviteSeconds()); local status,area,id,left=GetWorldPVPQueueStatus(1); assert(status=='confirm' and area=='Wintergrasp' and id==1 and left>=21 and left<=25)"},
+    {"op":"capture","name":"02-stock-wintergrasp-invite"},
+    {"op":"lua_wait","condition":"(QAInviteSeconds() or 0)>0 and QAInviteSeconds()<=QAFirstInviteSeconds-2","timeout":8},
+    {"op":"capture","name":"03-stock-wintergrasp-countdown"},
+    {"op":"offline_framexml_wintergrasp","phase":"entered"},
+    {"op":"lua_wait","condition":"not QAInvite() and GetWorldPVPQueueStatus(1)=='none' and select(4,GetWorldPVPQueueStatus(1))==0","timeout":6},
+    {"op":"capture","name":"04-wintergrasp-invite-closed"}
+  ]
+}

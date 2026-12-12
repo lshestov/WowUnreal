@@ -128,6 +128,7 @@ struct FWowGameplayProbe
     uint64 VehicleVitalsGuid = 0;
     uint32 SavedVehicleVitals[4] = {};
     uint8 VehicleVitalsPowerType = 0;
+    TSharedPtr<TArray<TPair<uint32, TArray<uint8>>>> OfflineCalendarRequests;
 #endif
     bool bJumpRequested=false,bJumpObserved=false;
     double FailureExitAt=0;
@@ -265,10 +266,69 @@ struct FWowGameplayProbe
         return Slate.ProcessMouseButtonUpEvent(Release);
     }
 
+#if !UE_BUILD_SHIPPING
+    FString RunOfflineCalendarStep(FWowPacketHandler& Handler, const FJsonObject& Step)
+    {
+        const FString Action = Step.GetStringField(TEXT("action"));
+        if (Action == TEXT("setup"))
+        {
+            if (OfflineCalendarRequests || Handler.OnSendPacket.IsBound())
+                return TEXT("Calendar fixture requires a fresh offline packet handler");
+            OfflineCalendarRequests = MakeShared<TArray<TPair<uint32, TArray<uint8>>>>();
+            Handler.OnSendPacket.BindLambda([Requests = OfflineCalendarRequests](uint32 Op, const TArray<uint8>& Body)
+            {
+                if (Op == WowOpcode::CMSG_CALENDAR_GET_CALENDAR || Op == WowOpcode::CMSG_CALENDAR_GET_EVENT ||
+                    Op == WowOpcode::CMSG_NAME_QUERY)
+                    Requests->Emplace(Op, Body);
+            });
+            return {};
+        }
+        if (!OfflineCalendarRequests) return TEXT("Calendar fixture was not initialized");
+
+        FString Hex;
+        if (!Step.TryGetStringField(TEXT("payload"), Hex) || Hex.Len() > 4096)
+            return TEXT("Missing or oversized calendar fixture payload");
+        Hex.ReplaceInline(TEXT(" "), TEXT(""));
+        if (Hex.Len() % 2) return TEXT("Incomplete hex byte in calendar fixture payload");
+        for (const TCHAR Digit : Hex)
+            if (!FChar::IsHexDigit(Digit)) return TEXT("Invalid hex in calendar fixture payload");
+        TArray<uint8> Body;
+        Body.Reserve(Hex.Len() / 2);
+        for (int32 I = 0; I < Hex.Len(); I += 2)
+            Body.Add(uint8(FCString::Strtoi(*Hex.Mid(I, 2), nullptr, 16)));
+
+        if (Action == TEXT("expect_list") || Action == TEXT("expect_event") || Action == TEXT("expect_name"))
+        {
+            const uint32 Opcode = Action == TEXT("expect_list") ? WowOpcode::CMSG_CALENDAR_GET_CALENDAR :
+                Action == TEXT("expect_name") ? WowOpcode::CMSG_NAME_QUERY : WowOpcode::CMSG_CALENDAR_GET_EVENT;
+            const auto& Requests = *OfflineCalendarRequests;
+            if (Requests.Num() != 1 || Requests[0].Key != Opcode || Requests[0].Value != Body)
+                return TEXT("Calendar UI sent an unexpected number, opcode or body of read requests");
+            OfflineCalendarRequests->Reset();
+            return {};
+        }
+
+        uint32 Opcode = 0;
+        if (Action == TEXT("clock")) Opcode = WowOpcode::SMSG_LOGIN_SETTIMESPEED;
+        else if (Action == TEXT("name")) Opcode = WowOpcode::SMSG_NAME_QUERY_RESPONSE;
+        else if (Action == TEXT("pending")) Opcode = WowOpcode::SMSG_CALENDAR_SEND_NUM_PENDING;
+        else if (Action == TEXT("list")) Opcode = WowOpcode::SMSG_CALENDAR_SEND_CALENDAR;
+        else if (Action == TEXT("detail")) Opcode = WowOpcode::SMSG_CALENDAR_SEND_EVENT;
+        else if (Action == TEXT("alert")) Opcode = WowOpcode::SMSG_CALENDAR_EVENT_UPDATED_ALERT;
+        else return TEXT("Unknown offline calendar operation");
+        Handler.HandlePacket(Opcode, Body);
+        return {};
+    }
+#endif
+
     void Finish(AWowGameplayController& Controller,bool Passed)
     {
         if (bFinished) return;
         bFinished=true;
+#if !UE_BUILD_SHIPPING
+        if (OfflineCalendarRequests && Controller.ConnectionManager)
+            Controller.ConnectionManager->PacketHandler.OnSendPacket.Unbind();
+#endif
         ReleaseNativeDialogButton();
         RestoreSlateCursor();
         if (auto* Character=Cast<ACharacter>(Controller.GetPawn())) Character->GetCharacterMovement()->StopMovementImmediately();
@@ -316,6 +376,10 @@ struct FWowGameplayProbe
             FailureExitAt=FPlatformTime::Seconds()+2;
         }
     }
+
+    TSet<uint64> PreviousUnitGuids;
+    uint32 TrackedUnitEntry = 0;
+    uint64 SpawnedUnitGuid = 0;
 
     uint64 FindEntry(AWowGameplayController& C,uint32 Entry,bool IncludeDead=false)
     {
@@ -1078,6 +1142,7 @@ struct FWowGameplayProbe
         if (const auto* Selected=Handler.EntityManager.FindUnit(C.TargetGuid); Selected && Selected->GetHealth()>0)
             LastLivingTargetGuid=C.TargetGuid;
         bool Done=false;
+        bool bHandled=true;
         // These fixtures never alter a connected session or server state.
         if(Op.StartsWith(TEXT("offline_")) && (!C.bOfflineUiPreview || Connection->GetState()!=EWowSessionState::Disconnected))
         {Failure=TEXT("Offline fixture operations require the disconnected UI preview"); Finish(C,false); return;}
@@ -1490,6 +1555,14 @@ struct FWowGameplayProbe
             Done = true;
         }
 #endif
+#if !UE_BUILD_SHIPPING
+        else if (Op == TEXT("offline_calendar"))
+        {
+            Failure = RunOfflineCalendarStep(Handler, *Step);
+            if (!Failure.IsEmpty()) { Finish(C, false); return; }
+            Done = true;
+        }
+#endif
         else if (Op == TEXT("offline_pet_tooltip_fixture"))
         {
             auto* Player = Handler.EntityManager.GetLocalPlayer();
@@ -1568,6 +1641,82 @@ struct FWowGameplayProbe
                 Handler.HandlePacket(WowOpcode::SMSG_PET_SPELLS, Bytes);
                 if (Clear && Handler.EntityManager.FindUnit(PetGuid)) Handler.EntityManager.Remove(PetGuid);
             }
+            Done = true;
+        }
+        else if (Op == TEXT("offline_framexml_quest_colors"))
+        {
+            auto* Player = Handler.EntityManager.GetLocalPlayer();
+            if (!Player) return;
+            if (!Handler.QuestLog.IsEmpty())
+            {Failure=TEXT("Quest difficulty fixture needs an empty offline log");Finish(C,false);return;}
+
+            Player->SetField(UnitField::LEVEL, 50);
+            // Original 12340 AzerothCore quest_template IDs, levels and titles.
+            auto& Low = Handler.QuestTemplates.FindOrAdd(587);
+            Low.Id = 587;
+            Low.Level = 41;
+            Low.Title = TEXT("Up to Snuff");
+            Handler.QuestLog.AddDefaulted_GetRef().QuestId = Low.Id;
+            auto& Adjacent = Handler.QuestTemplates.FindOrAdd(209);
+            Adjacent.Id = 209;
+            Adjacent.Level = 42;
+            Adjacent.Title = TEXT("Skullsplitter Tusks");
+            Handler.QuestLog.AddDefaulted_GetRef().QuestId = Adjacent.Id;
+            Done = true;
+        }
+        else if (Op == TEXT("offline_framexml_wintergrasp"))
+        {
+            constexpr uint32 BattleId = 1, ZoneId = 4197;
+            const FString Phase = Step->GetStringField(TEXT("phase"));
+            TArray<uint8> Data;
+            const auto Add = [&Data](uint32 Value) {
+                Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+            };
+            uint32 Opcode = 0;
+            if (Phase == TEXT("queued"))
+            {
+                Opcode = 0x04E4; // SMSG_BATTLEFIELD_MGR_QUEUE_REQUEST_RESPONSE
+                Add(BattleId);
+                Add(ZoneId);
+                Data.Append({1,1,1}); // Accepted, logging in, warmup
+            }
+            else if (Phase == TEXT("invite"))
+            {
+                const uint32 ServerTime = uint32(FDateTime::UtcNow().ToUnixTimestamp() + 120);
+                Add(ServerTime);
+                Data.Add(1);
+                Add(0);
+                Handler.HandlePacket(WowOpcode::SMSG_ACCOUNT_DATA_TIMES, Data);
+                Data.Reset();
+                Opcode = 0x04DE; // SMSG_BATTLEFIELD_MGR_ENTRY_INVITE
+                Add(BattleId);
+                Add(ZoneId);
+                Add(ServerTime + 25);
+            }
+            else if (Phase == TEXT("entered"))
+            {
+                Opcode = 0x04E0; // SMSG_BATTLEFIELD_MGR_ENTERED
+                Add(BattleId);
+                Data.Append({1,1,0}); // Original flags, no AFK change
+            }
+            else {Failure=TEXT("Unknown Wintergrasp fixture phase");Finish(C,false);return;}
+            Handler.HandlePacket(Opcode, Data);
+
+            const auto* Queue = Handler.Pvp.WorldQueues.Find(BattleId);
+            const auto ServerTime = Handler.AccountDataTimes.ServerTime;
+            if (Phase == TEXT("invite") && (!Queue || !ServerTime || Queue->Expires != ServerTime + 25 ||
+                Queue->Zone != ZoneId || Queue->Status != 2 || Handler.Pvp.WorldEvents.IsEmpty() ||
+                Handler.Pvp.WorldEvents.Last().Kind != 0 || Handler.Pvp.WorldEvents.Last().Id != BattleId))
+            {Failure=TEXT("Wintergrasp parser did not publish the server deadline");Finish(C,false);return;}
+
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("opcode"), FString::Printf(TEXT("0x%04X"), Opcode));
+            Row->SetNumberField(TEXT("serverTime"), ServerTime);
+            Row->SetNumberField(TEXT("expires"), Queue ? Queue->Expires : 0);
+            Row->SetNumberField(TEXT("zoneId"), Queue ? Queue->Zone : 0);
+            Row->SetNumberField(TEXT("queueId"), Queue ? Queue->Id : 0);
+            Row->SetNumberField(TEXT("status"), Queue ? Queue->Status : 0);
+            Inspections->SetObjectField(TEXT("wintergrasp:") + Phase, Row);
             Done = true;
         }
         else if (Op == TEXT("offline_quest_tracker_item"))
@@ -2141,6 +2290,51 @@ struct FWowGameplayProbe
                 bool Direct=false; Step->TryGetBoolField(TEXT("direct"),Direct);
                 Done=Walk(C,FWowCoordinate::WowToUE((*Destination)[0]->AsNumber(),(*Destination)[1]->AsNumber(),(*Destination)[2]->AsNumber()),1.5f,!Direct);
             }
+        }
+        else bHandled=false;
+
+        // Split the dispatch chain at MSVC's nesting limit. A pending operation
+        // is already handled even when it needs another tick to set Done.
+        if (bHandled) { /* continue to the shared completion check below */ }
+        else if (Op==TEXT("remember_units"))
+        {
+            TrackedUnitEntry = Step->GetIntegerField(TEXT("entry"));
+            PreviousUnitGuids.Reset();
+            SpawnedUnitGuid = 0;
+            for (const auto& Pair : Handler.EntityManager.GetAll())
+                if (Pair.Value->IsUnit() && Pair.Value->Entry == TrackedUnitEntry) PreviousUnitGuids.Add(Pair.Key);
+            Done = true;
+        }
+        else if (Op==TEXT("select_new_unit"))
+        {
+            if (!TrackedUnitEntry || TrackedUnitEntry != uint32(Step->GetIntegerField(TEXT("entry"))))
+            { Failure=TEXT("Missing unit baseline"); Finish(C,false); return; }
+            if (!SpawnedUnitGuid)
+            {
+                for (const auto& Pair : Handler.EntityManager.GetAll())
+                {
+                    if (!Pair.Value->IsUnit() || Pair.Value->Entry != TrackedUnitEntry ||
+                        PreviousUnitGuids.Contains(Pair.Key) || !Pair.Value->GetHealth()) continue;
+                    if (SpawnedUnitGuid)
+                    { Failure=TEXT("Ambiguous unit added after baseline"); Finish(C,false); return; }
+                    SpawnedUnitGuid = Pair.Key;
+                }
+                if (SpawnedUnitGuid)
+                {
+                    UE_LOG(LogTemp, Log, TEXT("GameplayProbe: new unit entry=%u guid=%llu previous=%d"),
+                        TrackedUnitEntry, SpawnedUnitGuid, PreviousUnitGuids.Num());
+                }
+            }
+            if (SpawnedUnitGuid && IsValid(C.SpawnedEntityActors.FindRef(SpawnedUnitGuid).Get()))
+            {
+                C.SetTarget(SpawnedUnitGuid);
+                Done = true;
+            }
+        }
+        else if (Op==TEXT("wait_new_unit_removed"))
+        {
+            Done = SpawnedUnitGuid && !Handler.EntityManager.Find(SpawnedUnitGuid) &&
+                !C.SpawnedEntityActors.Contains(SpawnedUnitGuid);
         }
         else if (Op==TEXT("select_entry"))
         {

@@ -39,6 +39,7 @@ void WowLuaApi::RegisterAll(lua_State* L)
     RegisterTaxiApi(L);
     RegisterMailApi(L);
     RegisterAuctionApi(L);
+    RegisterCalendarApi(L);
     RegisterTradeApi(L);
     RegisterChannelApi(L);
     RegisterCursorApi(L);

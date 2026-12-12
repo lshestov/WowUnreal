@@ -1,5 +1,6 @@
 #include "Misc/AutomationTest.h"
 #include "WowPacketHandler.h"
+#include "WowOpcodes.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Mpq/MpqManager.h"
 #include "Misc/Paths.h"
@@ -29,7 +30,31 @@ bool FPvpPackets::RunTest(const FString&)
     FWire Member; Member.Add(uint8(3)).Add(uint8(2)).Text("Member").Text("Arena"); H.HandlePacket(0x357,Member.B);
     TestTrue(TEXT("Actual member events refresh identity and roster for the player's team"),Requests.Num()==2 && Requests[0]==0x34B && Requests[1]==0x34D);
     Requests.Reset(); auto Invalid=Member.B; Invalid.Add(0); H.HandlePacket(0x357,Invalid); TestTrue(TEXT("Malformed events cannot trigger roster requests"),Requests.IsEmpty());
-    FWire Invite; Invite.Add(uint32(1)).Add(uint32(4197)).Add(uint32(1900000000)); H.HandlePacket(0x4DE,Invite.B); TestTrue(TEXT("Wintergrasp entry invitation is authoritative and carries its zone/deadline"),H.Pvp.WorldQueues.Contains(1) && H.Pvp.WorldQueues[1].Status==2 && H.Pvp.WorldEvents.Num()==1);
+
+    constexpr uint32 ServerTime = 1900000000;
+    constexpr uint32 Expires = ServerTime + 25;
+    FWire AccountTimes;
+    AccountTimes.Add(ServerTime).Add(uint8(1)).Add(uint32(0));
+    H.HandlePacket(WowOpcode::SMSG_ACCOUNT_DATA_TIMES, AccountTimes.B);
+    TestEqual(TEXT("Server Unix seconds exist before the Lua state"), H.AccountDataTimes.ServerTime, ServerTime);
+    FWire Invite;
+    Invite.Add(uint32(1)).Add(uint32(4197)).Add(Expires);
+    for (int32 Size = 0; Size < Invite.B.Num(); ++Size)
+    {
+        TArray<uint8> Truncated = Invite.B;
+        Truncated.SetNum(Size);
+        H.HandlePacket(0x04DE, Truncated);
+    }
+    TestTrue(TEXT("Truncated invites publish neither deadline nor event"), H.Pvp.WorldQueues.IsEmpty() && H.Pvp.WorldEvents.IsEmpty());
+    H.HandlePacket(0x04DE, Invite.B);
+    if (const auto* Queue = H.Pvp.WorldQueues.Find(1))
+    {
+        TestEqual(TEXT("Absolute invite expiry exists before the Lua state"), Queue->Expires, Expires);
+        TestEqual(TEXT("Zone from the invite"), Queue->Zone, 4197u);
+        TestEqual(TEXT("Invitation status"), Queue->Status, 2u);
+    }
+    else AddError(TEXT("No Wintergrasp invitation in native state"));
+    TestEqual(TEXT("One authoritative invitation event"), H.Pvp.WorldEvents.Num(), 1);
     const auto Sequence=H.Pvp.NextWorldEvent; H.ResetPvpState(); TestTrue(TEXT("Session reset clears all queues, scoreboard, arena and world-PvP state without reusing event IDs"),H.Pvp.WorldQueues.IsEmpty() && H.Pvp.Scores.IsEmpty() && H.Pvp.ArenaTeams.IsEmpty() && !H.Pvp.Queues[1].Status && H.Pvp.NextWorldEvent==Sequence);
     return true;
 }

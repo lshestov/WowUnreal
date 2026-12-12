@@ -322,6 +322,7 @@ void UWowConnectionManager::AwaitWorldEntry()
         LoginRejectedHandle.Reset();
         UE_LOG(LogWowNet, Log, TEXT("Entered world: map=%d pos=(%.1f, %.1f, %.1f) orient=%.2f"), MapId, X, Y, Z, Orientation);
         SetState(EWowSessionState::WorldInGame);
+        if (State == EWowSessionState::WorldInGame) PacketHandler.QueryCalendarPending();
     });
 
     SetState(EWowSessionState::WorldEnteringWorld);
@@ -1797,6 +1798,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 
 void UWowConnectionManager::ResetCharacterState()
 {
+    PacketHandler.Calendar = {};
     PacketHandler.ResetLocalSheathRequest();
     PacketHandler.PetActionBar = FWowPetActionBarState();
     PacketHandler.EntityManager.Clear();

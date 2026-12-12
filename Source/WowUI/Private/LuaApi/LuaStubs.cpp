@@ -990,6 +990,14 @@ static const char* WowClassTokens[] = {
     "UNKNOWN", "DRUID"
 };
 
+bool WowLuaApi::PushClassInfo(lua_State* L, uint8 ClassId)
+{
+    if (ClassId == 0 || ClassId == 10 || ClassId >= UE_ARRAY_COUNT(WowClassNames)) return false;
+    lua_pushstring(L, WowClassNames[ClassId]);
+    lua_pushstring(L, WowClassTokens[ClassId]);
+    return true;
+}
+
 static int L_UnitClass(lua_State* L)
 {
     FWowEntity* Entity = ResolveUnit(L);
@@ -997,7 +1005,7 @@ static int L_UnitClass(lua_State* L)
     const auto* C=WowLuaApi::GetContext(L);
     if(!ClassId && C && C->ConnectionManager && FCStringAnsi::Stricmp(luaL_optstring(L,1,""),"player")==0)
         for(const auto& Character:C->ConnectionManager->GetCachedCharacters()) if(uint64(Character.Guid)==C->ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid) {ClassId=Character.Class; break;}
-    if(ClassId>0 && ClassId!=10 && ClassId<UE_ARRAY_COUNT(WowClassNames)) {lua_pushstring(L,WowClassNames[ClassId]); lua_pushstring(L,WowClassTokens[ClassId]); return 2;}
+    if (WowLuaApi::PushClassInfo(L, ClassId)) return 2;
     lua_pushnil(L);
     lua_pushnil(L);
     return 2;
@@ -6351,8 +6359,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "BNSetCustomMessage", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "BNGetFriendInviteInfo", [](lua_State* L2) -> int { lua_pushnil(L2); return 1; });
 
-    // Calendar
-    lua_register(L, "GetNumPendingCalendarInvites", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
 
     // Missing functions that cause OnLoad errors
     lua_register(L, "GetModifiedClick", L_GetModifiedClick);
@@ -6758,21 +6764,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 1;
     });
     lua_register(L, "VoiceChat_GetCurrentMicrophoneSignalLevel", [](lua_State* L2) -> int {
-        lua_pushnumber(L2, 0);
-        return 1;
-    });
-
-    // Calendar
-    lua_register(L, "CalendarGetDate", [](lua_State* L2) -> int {
-        // Returns: weekday, month, day, year
-        FDateTime Now = FDateTime::Now();
-        lua_pushnumber(L2, static_cast<int>(Now.GetDayOfWeek()) + 1);
-        lua_pushnumber(L2, Now.GetMonth());
-        lua_pushnumber(L2, Now.GetDay());
-        lua_pushnumber(L2, Now.GetYear());
-        return 4;
-    });
-    lua_register(L, "CalendarGetNumPendingInvites", [](lua_State* L2) -> int {
         lua_pushnumber(L2, 0);
         return 1;
     });

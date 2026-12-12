@@ -356,6 +356,28 @@ void AWowGameplayController::BindEntityEvents()
 	ConnectionManager->PacketHandler.OnLoginVerifyWorld.AddUObject(
 		this, &AWowGameplayController::OnLoginVerifyWorld);
 	ConnectionManager->PacketHandler.OnRealmClockChanged.RemoveAll(this);
+    auto& CalendarPackets = ConnectionManager->PacketHandler;
+    CalendarPackets.OnCalendarPending.RemoveAll(this);
+    CalendarPackets.OnCalendarList.RemoveAll(this);
+    CalendarPackets.OnCalendarEvent.RemoveAll(this);
+    CalendarPackets.OnCalendarEventUpdated.RemoveAll(this);
+    CalendarPackets.OnCalendarPending.AddWeakLambda(this, [this]
+    {
+        FireUIEvent(TEXT("CALENDAR_UPDATE_PENDING_INVITES"));
+    });
+    CalendarPackets.OnCalendarList.AddWeakLambda(this, [this]
+    {
+        FireUIEvent(TEXT("CALENDAR_UPDATE_EVENT_LIST"));
+    });
+    CalendarPackets.OnCalendarEvent.AddWeakLambda(this, [this]
+    {
+        if (const auto& Details = ConnectionManager->PacketHandler.Calendar.Details; Details)
+            FireUIEvent(TEXT("CALENDAR_OPEN_EVENT"), {Details->CalendarType()});
+    });
+    CalendarPackets.OnCalendarEventUpdated.AddWeakLambda(this, [this]
+    {
+        FireUIEvent(TEXT("CALENDAR_UPDATE_EVENT"));
+    });
 	ConnectionManager->PacketHandler.OnRealmClockChanged.AddUObject(this, &AWowGameplayController::OnRealmClockChanged);
 	OnRealmClockChanged(); // Login packets may have arrived before the gameplay controller.
 
@@ -5396,6 +5418,19 @@ void AWowGameplayController::ExecuteActionSlot(int32 SlotIndex)
 
 void AWowGameplayController::OnPlayerNameReceived(uint64 Guid, const FString& Name)
 {
+    if (ConnectionManager)
+    {
+        auto& Calendar = ConnectionManager->PacketHandler.Calendar;
+        if (Calendar.NameQueryAfter.Remove(Guid))
+        {
+            if (Calendar.Events.ContainsByPredicate([Guid](const auto& Event) { return Event.Creator == Guid; }))
+                FireUIEvent(TEXT("CALENDAR_UPDATE_EVENT_LIST"));
+            if (Calendar.Details && Calendar.Details->Creator == Guid)
+                FireUIEvent(TEXT("CALENDAR_UPDATE_EVENT"));
+            else if (Calendar.Details && Calendar.Details->Guests.ContainsByPredicate([Guid](const auto& Guest) { return Guest.Guid == Guid; }))
+                FireUIEvent(TEXT("CALENDAR_UPDATE_INVITE_LIST"));
+        }
+    }
     if(ConnectionManager && ConnectionManager->PacketHandler.CurrentTrade.bTradeOpen && ConnectionManager->PacketHandler.CurrentTrade.TraderGuid==Guid)
     {
         FireUIEvent(TEXT("TRADE_UPDATE"));

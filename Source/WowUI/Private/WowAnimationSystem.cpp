@@ -50,6 +50,8 @@ function anim:IsPlaying() return self.parent:IsPlaying() and self.started==true 
 function anim:IsStopped() return self.parent:IsStopped() end
 function anim:IsPaused() return self.parent:IsPaused() end
 function anim:GetProgress() return self.progress or 0 end
+function anim:GetSmoothProgress() return self.smoothProgress or 0 end
+function anim:SetSmoothProgress(v) self.smoothProgress=assert(tonumber(v),'Expected animation progress') end
 local group=setmetatable({}, {__index=common}); group.__index=group
 local function named(o,parent,name,key)
     o.parent=parent
@@ -118,7 +120,7 @@ function group:Play()
     for i=1,p:GetNumPoints() do self.points[i]={p:GetPoint(i)} end
     local offset; self.duration,offset=schedule(self)
     for _,a in ipairs(self.children) do
-        a.progress=0; a.started=false; a.finished=false
+        a.progress=0; a.smoothProgress=0; a.started=false; a.finished=false
     end
     for _,a in ipairs(self.children) do a.offset=offset[a.order]+a.startDelay end
     self.elapsed=0; self.reverse=false; self.playing=true; active[self]=true; callback(self,'OnPlay')
@@ -133,16 +135,20 @@ local function update(g,delta)
     for _,a in ipairs(g.children) do
         local t=time-a.offset
         local v=t<0 and 0 or (a.duration==0 and 1 or math.min(1,t/a.duration))
-        if a.smoothing=='IN' then v=v*v elseif a.smoothing=='OUT' then v=1-(1-v)^2
-        elseif a.smoothing=='IN_OUT' then v=v*v*(3-2*v) end
-        a.progress=v
-        if a.kind=='Alpha' then alpha=alpha+a.change*v; hasAlpha=true
-        elseif a.kind=='Translation' then x=x+a.x*v; y=y+a.y*v; hasTranslation=true end
+        -- CSimpleAnim keeps the elapsed fraction separate from the directed S-curve.
+        a.progress=g.reverse and 1-v or v
+        if a.smoothing=='IN' then v=1-math.cos(v*math.pi*.5)
+        elseif a.smoothing=='OUT' then v=math.sin(v*math.pi*.5)
+        elseif a.smoothing=='IN_OUT' then v=.5-.5*math.cos(v*math.pi) end
+        a.smoothProgress=v
         if t>=0 and not a.started then a.started=true; callback(a,'OnPlay') end
         if interrupted() then return end
         if t>=0 and not a.finished then callback(a,'OnUpdate',delta) end
         if interrupted() then return end
-        if v>=1 and not a.finished then a.finished=true; callback(a,'OnFinished') end
+        v=a.smoothProgress
+        if a.kind=='Alpha' then alpha=alpha+a.change*v; hasAlpha=true
+        elseif a.kind=='Translation' then x=x+a.x*v; y=y+a.y*v; hasTranslation=true end
+        if a.progress>=1 and not a.finished then a.finished=true; callback(a,'OnFinished') end
         if interrupted() then return end
     end
     if hasAlpha then g.parent:SetAlpha(math.max(0,math.min(1,g.baseAlpha+alpha))) end

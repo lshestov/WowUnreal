@@ -123,6 +123,7 @@ namespace WowLuaApi
     WOWUI_API void RegisterAll(lua_State* L);
     void RegisterGlobals(lua_State* L);
     void RegisterStubs(lua_State* L);
+    bool PushClassInfo(lua_State* L, uint8 ClassId);
     void RegisterItemApi(lua_State* L);
     void UpdateInventoryAlerts(lua_State* L);
     void RegisterSocketingApi(lua_State* L);
@@ -154,6 +155,7 @@ namespace WowLuaApi
     void RegisterMailApi(lua_State* L);
     void UpdateMail(lua_State* L);
     void RegisterAuctionApi(lua_State* L);
+    void RegisterCalendarApi(lua_State* L);
     void UpdateAuction(lua_State* L);
     const FWowAuctionRow* AuctionRowForUi(lua_State* L, int32 TypeArg, int32 IndexArg);
     const FWowItemEntity* AuctionSellItemForUi(lua_State* L);

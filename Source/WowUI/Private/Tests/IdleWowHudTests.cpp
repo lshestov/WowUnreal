@@ -816,6 +816,75 @@ bool FHudGroupState::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudQuestGreenRange,"WowUnreal.Hud.QuestGreenRange",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudQuestGreenRange::RunTest(const FString&)
+{
+    FHudFixture F;
+    FWowEntityManager Entities;
+    F.Context.EntityManager = &Entities;
+    TestTrue(TEXT("No local player has a zero range"), F.Lua.ExecuteString(TEXT("assert(GetQuestGreenRange()==0)")));
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    const struct {int32 Level, Range;} Cases[] = {{4,4}, {9,4}, {10,5}, {39,7}, {40,8}, {50,8}, {59,8}, {80,8}, {100,8}};
+    for (const auto& Case : Cases)
+    {
+        Player.SetField(UnitField::LEVEL, Case.Level);
+        TestTrue(FString::Printf(TEXT("Original green range at level %d"), Case.Level),
+            F.Lua.ExecuteString(FString::Printf(TEXT("assert(GetQuestGreenRange()==%d)"), Case.Range)));
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudWintergraspInviteDeadline,"WowUnreal.Hud.WintergraspInviteDeadline",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudWintergraspInviteDeadline::RunTest(const FString&)
+{
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    F.Context.ConnectionManager = Connection.Get();
+    auto& Handler = Connection->PacketHandler;
+    TestTrue(TEXT("Empty slot still has a numeric fourth result"), F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(select('#', GetWorldPVPQueueStatus(1)) == 4)
+        local status, name, id, left = GetWorldPVPQueueStatus(1)
+        assert(status == 'none' and name == nil and id == 0 and left == 0)
+        assert(select('#', GetWorldPVPQueueStatus(2)) == 0)
+    )LUA")));
+
+    Handler.HandlePacket(0x04E4,{1,0,0,0, 101,16,0,0, 1,1,1});
+    TestTrue(TEXT("Queued slot has no countdown"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local status, _, id, left = GetWorldPVPQueueStatus(1)
+        assert(status == 'queued' and id == 1 and left == 0)
+    )LUA")));
+
+    Handler.HandlePacket(0x0209,{0,179,63,113, 1, 0,0,0,0}); // Server Unix time 1900000000
+    Handler.HandlePacket(0x04DE,{1,0,0,0, 101,16,0,0, 25,179,63,113}); // Expiry 1900000025
+    const double Received = Handler.AccountDataTimes.ReceivedAt;
+    TestEqual(TEXT("Server clock advances from the packet's receipt"), Handler.AccountDataTimes.UnixTimeAt(Received + 3.5), int64(1900000003));
+    Handler.HandlePacket(0x0209,{1,179,63,113, 1, 1,0,0,0}); // Invalid, timestamp for mask bit 0 missing
+    TestEqual(TEXT("Truncated account data cannot replace the clock sample"), Handler.AccountDataTimes.ReceivedAt, Received);
+    TestEqual(TEXT("Truncated account data preserves server seconds"), Handler.AccountDataTimes.ServerTime, 1900000000u);
+    TestTrue(TEXT("Entry timer uses absolute expiry and synchronized server seconds"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local status, _, id, left = GetWorldPVPQueueStatus(1)
+        assert(status == 'confirm' and id == 1 and left >= 24 and left <= 25, tostring(left))
+    )LUA")));
+
+    Handler.AccountDataTimes.ReceivedAt -= 3;
+    TestTrue(TEXT("Timer decreases without another network packet"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local left = select(4, GetWorldPVPQueueStatus(1))
+        assert(left >= 20 and left <= 22, tostring(left))
+    )LUA")));
+    Handler.AccountDataTimes.ReceivedAt -= 25;
+    TestTrue(TEXT("Expired invitation returns a signed countdown"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local left = select(4, GetWorldPVPQueueStatus(1))
+        assert(left <= -3, tostring(left))
+    )LUA")));
+    Handler.HandlePacket(0x04E0,{1,0,0,0, 1,1,0});
+    TestTrue(TEXT("Entry clears the pending countdown"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local status, _, id, left = GetWorldPVPQueueStatus(1)
+        assert(status == 'none' and id == 0 and left == 0)
+    )LUA")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPvpState,"WowUnreal.Hud.PvpState",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudPvpState::RunTest(const FString&)
 {
@@ -4156,6 +4225,26 @@ bool FHudAnimationTimers::RunTest(const FString&)
     TestTrue(TEXT("Callbacks can stop or restart without stale updates completing the new play"),F.Lua.ExecuteString(TEXT("assert(Stopped:IsStopped() and Reentrant:IsPlaying() and Reentrant:GetAnimations().calls==1)")));
     F.Events.TickOnUpdate(.125f);
     TestTrue(TEXT("Restarted timers finish on their own timeline"),F.Lua.ExecuteString(TEXT("assert(Reentrant:IsStopped() and Reentrant:GetAnimations().calls==2 and TimerOwner.countdown.finishes==1)")));
+    TestTrue(TEXT("Start calendar-style animation callbacks"), F.Lua.ExecuteString(TEXT(R"LUA(
+        EaseGroup=TimerOwner:CreateAnimationGroup()
+        for _,mode in ipairs({'IN','OUT','IN_OUT','NONE'}) do
+            local a=EaseGroup:CreateAnimation()
+            a:SetSmoothing(mode)
+            a:SetDuration(1)
+            a:SetScript('OnUpdate',function(self) self.sample=self:GetSmoothProgress() end)
+        end
+        EaseGroup:Play()
+    )LUA")));
+    F.Events.TickOnUpdate(.25f);
+    TestTrue(TEXT("Raw time stays linear while the stock UI reads the S-curve"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local a,b,c,d=EaseGroup:GetAnimations()
+        assert(a:GetProgress()==.25 and b:GetProgress()==.25 and c:GetProgress()==.25)
+        assert(math.abs(a.sample-.07612047)<.00001 and math.abs(b.sample-.38268343)<.00001)
+        assert(math.abs(c.sample-.14644661)<.00001 and d.sample==.25)
+        a:SetSmoothProgress(.75)
+        assert(a:GetSmoothProgress()==.75 and a:GetProgress()==.25)
+        EaseGroup:Stop()
+    )LUA")));
     return true;
 }
 
