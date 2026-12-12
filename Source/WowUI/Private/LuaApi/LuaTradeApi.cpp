@@ -69,6 +69,13 @@ void WowLuaApi::RegisterTradeApi(lua_State* L)
     Register(L,"ClickTargetTradeButton",[](lua_State* S)->int{return TargetTrade(S,false);});
     Register(L,"ReplaceTradeEnchant",[](lua_State* S)->int{return TargetTrade(S,true);});
     Register(L,"GetCursorMoney",[](lua_State* S)->int{const auto* C=Connection(S); lua_pushinteger(S,C?C->GetCursorMoney():0); return 1;});
+    Register(L, "DropCursorMoney", [](lua_State* S)->int
+    {
+        // Stock money inputs also call this when the cursor holds an item.
+        if (auto* C = Connection(S); C && C->GetCursorMoney() && C->PacketHandler.GetActiveMover())
+            C->ClearCursorPayload();
+        return 0;
+    });
     Register(L,"PickupPlayerMoney",[](lua_State* S)->int{const double Value=luaL_checknumber(S,1); if(FMath::IsFinite(Value) && Value>0 && Value<=MAX_int32) if(auto* C=Connection(S)) C->PickupCursorMoney(int32(Value)); return 0;});
     Register(L,"PickupTradeMoney",[](lua_State* S)->int{const double Value=luaL_checknumber(S,1); if(FMath::IsFinite(Value) && Value>0 && Value<=MAX_int32) if(auto* C=Connection(S)) C->PickupCursorMoney(int32(Value),true); return 0;});
     Register(L,"AddTradeMoney",[](lua_State* S)->int{if(auto* C=Connection(S)) C->AddCursorTradeMoney(); return 0;});

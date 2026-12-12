@@ -479,6 +479,16 @@ static FWowAnimationDef ParseAnimationNode(const FXmlNode* Node)
     return D;
 }
 #if HAS_PUGIXML
+static FString ReadLuaBody(const pugi::xml_node& Node)
+{
+    FString Code;
+    // XML comments can split an inline Lua body into separate text nodes.
+    for (const auto& Part : Node.children())
+        if (Part.type() == pugi::node_pcdata || Part.type() == pugi::node_cdata)
+            Code += UTF8_TO_TCHAR(Part.value());
+    return Code;
+}
+
 static FWowAnimationDef ParseAnimationNode(const pugi::xml_node& Node)
 {
     FWowAnimationDef D; D.Type=UTF8_TO_TCHAR(Node.name()); D.Name=UTF8_TO_TCHAR(Node.attribute("name").as_string()); D.ParentKey=UTF8_TO_TCHAR(Node.attribute("parentKey").as_string());
@@ -488,7 +498,7 @@ static FWowAnimationDef ParseAnimationNode(const pugi::xml_node& Node)
     for(auto C:Node.children())
     {
         if(C.type()!=pugi::node_element) continue;
-        if(FCStringAnsi::Strcmp(C.name(),"Scripts")==0) { for(auto H:C.children()) if(H.type()==pugi::node_element) D.Scripts.Add(UTF8_TO_TCHAR(H.name()),UTF8_TO_TCHAR(H.child_value())); }
+        if(FCStringAnsi::Strcmp(C.name(),"Scripts")==0) { for(auto H:C.children()) if(H.type()==pugi::node_element) D.Scripts.Add(UTF8_TO_TCHAR(H.name()),ReadLuaBody(H)); }
         else D.Children.Add(ParseAnimationNode(C));
     }
     return D;
@@ -1011,7 +1021,7 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 				if (Script.type() != pugi::node_element) continue;
 				FWowScriptHandler SH;
 				SH.Event = UTF8_TO_TCHAR(Script.name());
-				SH.Code = UTF8_TO_TCHAR(Script.child_value());
+				SH.Code = ReadLuaBody(Script);
 				SH.File = UTF8_TO_TCHAR(Script.attribute("function").as_string());
 				if (SH.File.IsEmpty())
 				{
@@ -1446,7 +1456,7 @@ TArray<FWowXmlDirective> FWowFrameXmlParser::ParseXml(const TArray<uint8>& Data,
 		if (TagName == TEXT("Script"))
 		{
 			FString File = UTF8_TO_TCHAR(Child.attribute("file").as_string());
-			const FString Code=UTF8_TO_TCHAR(Child.child_value());
+			const FString Code = ReadLuaBody(Child);
 			if (!File.IsEmpty() || !Code.IsEmpty())
 			{
 				FWowXmlDirective Dir;

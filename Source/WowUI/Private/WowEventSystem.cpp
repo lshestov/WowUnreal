@@ -523,8 +523,8 @@ void FWowEventSystem::SetFrameScript(int64 Handle, const FString& ScriptName, co
 	// Detect by checking for the exact pattern our wrapper generates.
 	bool bIsFunctionHandler = Code.StartsWith(TEXT("local fn = _G[\""));
 	FString Wrapped = bIsFunctionHandler
-		? FString::Printf(TEXT("return function(...) %s end"), *Code)
-		: FString::Printf(TEXT("return function(%s) %s end"), *Params, *Code);
+		? FString::Printf(TEXT("return function(...)\n%s\nend"), *Code)
+		: FString::Printf(TEXT("return function(%s)\n%s\nend"), *Params, *Code);
 	FTCHARToUTF8 UTF8Code(*Wrapped);
 	FString ChunkName = FString::Printf(TEXT("=[%lld]:%s"), Handle, *ScriptName);
 	FTCHARToUTF8 UTF8Chunk(*ChunkName);
@@ -1366,17 +1366,18 @@ void FWowEventSystem::CompileFrameScripts(int64 Handle, const FWowFrameDef& Def)
 				}
 			};
 
-			bool bDebugThisFrame = Def.Name.Contains(TEXT("OptionsFrameTemplateCategoryFrameButton1")) ||
+			const bool bDebugThisFrame = UE_LOG_ACTIVE(LogWowEvent, Verbose) &&
+			                       (Def.Name.Contains(TEXT("OptionsFrameTemplateCategoryFrameButton1")) ||
 			                        Def.Name.Contains(TEXT("TargetFrame")) ||
-			                        Def.Name.Contains(TEXT("PartyMemberFrame1"));
+			                        Def.Name.Contains(TEXT("PartyMemberFrame1")));
 			if (bDebugThisFrame)
 			{
-				UE_LOG(LogWowEvent, Warning, TEXT("CHILDMAP: %s has %d layers, %d children"), *Def.Name, Def.Layers.Num(), Def.Children.Num());
+				UE_LOG(LogWowEvent, Verbose, TEXT("CHILDMAP: %s has %d layers, %d children"), *Def.Name, Def.Layers.Num(), Def.Children.Num());
 				for (const FWowLayer& DL : Def.Layers) {
-					for (const FWowTextureElement& DT : DL.Textures) UE_LOG(LogWowEvent, Warning, TEXT("  TEX: '%s' parentKey='%s'"), *DT.Name, *DT.ParentKey);
-					for (const FWowFontStringElement& DFS : DL.FontStrings) UE_LOG(LogWowEvent, Warning, TEXT("  FS: '%s' parentKey='%s'"), *DFS.Name, *DFS.ParentKey);
+					for (const FWowTextureElement& DT : DL.Textures) UE_LOG(LogWowEvent, Verbose, TEXT("  TEX: '%s' parentKey='%s'"), *DT.Name, *DT.ParentKey);
+					for (const FWowFontStringElement& DFS : DL.FontStrings) UE_LOG(LogWowEvent, Verbose, TEXT("  FS: '%s' parentKey='%s'"), *DFS.Name, *DFS.ParentKey);
 				}
-				for (const FWowFrameDef& DC : Def.Children) UE_LOG(LogWowEvent, Warning, TEXT("  CHILD: '%s' parentKey='%s'"), *DC.Name, *DC.ParentKey);
+				for (const FWowFrameDef& DC : Def.Children) UE_LOG(LogWowEvent, Verbose, TEXT("  CHILD: '%s' parentKey='%s'"), *DC.Name, *DC.ParentKey);
 			}
 				for (const FWowLayer& Layer : Def.Layers)
 				{

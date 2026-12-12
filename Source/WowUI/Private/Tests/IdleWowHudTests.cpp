@@ -331,6 +331,29 @@ bool FHudInlineXmlScript::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMixedXmlScriptContent, "WowUnreal.Hud.MixedXmlScriptContent",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudMixedXmlScriptContent::RunTest(const FString&)
+{
+    FHudFixture F;
+    const char* Xml = "<Ui><Frame name='MixedScriptFrame'><Scripts><OnLeave>"
+        "if motion then <!-- Retain highlight during the motion. --> "
+        "else MixedScriptLeft = true end -- End of inline script</OnLeave></Scripts></Frame>"
+        "<Script>MixedScriptValue = 2 <!-- Continue the expression. --> <![CDATA[+ 3]]> + 4</Script></Ui>";
+    TArray<uint8> Bytes;
+    Bytes.Append(reinterpret_cast<const uint8*>(Xml), FCStringAnsi::Strlen(Xml));
+    const auto Parsed = FWowFrameXmlParser::ParseXml(Bytes, TEXT("MixedScriptFixture"));
+    if (!TestEqual(TEXT("Frame and inline script parse"), Parsed.Num(), 2)) return false;
+    const auto Frame = F.Frames.CreateFrame(Parsed[0].FrameDef);
+    TestTrue(TEXT("A frame handler preserves the branch after an XML comment"),
+        F.Events.RunFrameScript(Frame, TEXT("OnLeave"), {TEXT("1")}) && F.Lua.ExecuteString(TEXT("assert(not MixedScriptLeft)")));
+    TestTrue(TEXT("A trailing Lua line comment leaves the generated function terminator intact"),
+        F.Events.RunFrameScript(Frame, TEXT("OnLeave"), {TEXT("0")}) && F.Lua.ExecuteString(TEXT("assert(MixedScriptLeft)")));
+    TestTrue(TEXT("A top-level Lua script combines text and CDATA in document order"),
+        F.Lua.ExecuteString(Parsed[1].ScriptCode) && F.Lua.ExecuteString(TEXT("assert(MixedScriptValue == 9)")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudUnitBarArt,"WowUnreal.Hud.StockUnitBarArt",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudUnitBarArt::RunTest(const FString&)
 {
@@ -2124,6 +2147,7 @@ bool FHudTradeApi::RunTest(const FString&)
         assert(select(3,GetContainerItemInfo(0,1)))
         PickupContainerItem(0,1); assert(not CursorHasItem())
         PickupPlayerMoney(50); assert(GetCursorMoney()==50 and select(1,GetCursorInfo())=='money'); ClearCursor(); assert(GetCursorMoney()==0)
+        PickupPlayerMoney(50); DropCursorMoney(); DropCursorMoney(); assert(GetCursorMoney()==0 and not GetCursorInfo())
         TradeBindFixture=CreateFrame('Frame'); TradeBindFixture:RegisterEvent('TRADE_POTENTIAL_BIND_ENCHANT')
         TradeBindFixture:SetScript('OnEvent',function(self,event,bound) assert(type(bound)=='boolean'); self.bound=bound end)
     )LUA")));
