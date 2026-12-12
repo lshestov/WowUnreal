@@ -2714,6 +2714,14 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 		}
         if(!ConnectionManager || !ConnectionManager->PacketHandler.FindUiUnit(Guid)) SetTarget(0);
 	}
+
+    if (const auto* LocalPlayerUnit = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr)
+    {
+        const uint64 Charm = LocalPlayerUnit->GetField64(UnitField::CHARM);
+        const uint64 Pet = Charm ? Charm : LocalPlayerUnit->GetField64(UnitField::SUMMON);
+        // The entity is already gone, even if the owner update has not arrived.
+        if (Pet && Pet == Guid) FireUIEvent(TEXT("UNIT_PET"), {TEXT("player")});
+    }
 }
 
 void AWowGameplayController::SpawnEntityModel(const FWowEntity& Entity)

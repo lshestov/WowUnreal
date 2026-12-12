@@ -1,5 +1,5 @@
 {
-  "description": "Replay a pet bar into the disconnected HUD and inspect the original spell, command, reaction and cooldown tooltips.",
+  "description": "Inspect pet action tooltips and keep the pet portrait visible until the pet entity is removed after its bar is cleared.",
   "character": "",
   "offlineFixture": "dwarf-warrior",
   "steps": [
@@ -38,7 +38,13 @@
     {"op":"input_key","name":"Two","event":"release"},
     {"op":"lua","code":"CastPetAction=QAOriginalCast; assert(PetActionButton2:GetButtonState()=='NORMAL' and #QAPetCalls==1 and QAPetCalls[1]==2)"},
     {"op":"hover_frame","name":"ActionButton2","timeout":8},
-    {"op":"offline_pet_tooltip_fixture","phase":"clear"},
-    {"op":"lua_wait","condition":"not PetHasActionBar() and not PetActionButton2:IsVisible() and GetPetActionInfo(2)==nil and GameTooltip:SetPetAction(2)==nil","timeout":8}
+    {"op":"lua","code":"QAPetLifecycleGuid=UnitGUID('pet'); assert(QAPetLifecycleGuid and UnitName('pet')=='Imp' and PetFrame:IsVisible() and PetPortrait:IsVisible())"},
+    {"op":"offline_pet_tooltip_fixture","phase":"bar_clear"},
+    {"op":"lua_wait","condition":"not PetHasActionBar() and not PetActionBarFrame:IsVisible() and not PetActionButton2:IsVisible() and GetPetActionInfo(2)==nil and UnitIsVisible('pet') and UnitGUID('pet')==QAPetLifecycleGuid and PetFrame:IsVisible() and PetPortrait:IsVisible()","timeout":8},
+    {"op":"lua","code":"assert(GameTooltip:SetPetAction(2)==nil)"},
+    {"op":"capture","name":"06-pet-portrait-remains-after-bar-clear"},
+    {"op":"offline_pet_tooltip_fixture","phase":"destroy"},
+    {"op":"lua_wait","condition":"not UnitExists('pet') and not UnitIsVisible('pet') and UnitGUID('pet')==nil and not PetFrame:IsVisible() and not PetPortrait:IsVisible() and not PetActionBarFrame:IsVisible()","timeout":8},
+    {"op":"capture","name":"07-pet-portrait-hidden-after-destroy-object"}
   ]
 }

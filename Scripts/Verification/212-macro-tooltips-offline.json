@@ -1,5 +1,5 @@
 {
-  "description": "Place a character macro on the original action bar and inspect its title, item, spell, and fixed-icon cases in the disconnected HUD.",
+  "description": "Inspect a character macro on the original action bar, including automatic icon and tooltip changes during pet-only combat under a stationary pointer.",
   "character": "",
   "offlineFixture": "dwarf-warrior",
   "steps": [
@@ -44,6 +44,31 @@
     {"op":"capture","name":"07-right-shift-still-held"},
     {"op":"input_key","name":"RightShift","event":"release"},
     {"op":"lua_wait","condition":"not IsShiftKeyDown() and ActionButton12Icon:GetTexture()==GetMacroIconInfo(1) and GameTooltipTextLeft1:GetText()=='QAMacroTip'","timeout":5},
+    {"op":"offline_pet_tooltip_fixture","phase":"open"},
+    {"op":"lua_wait","condition":"UnitExists('pet') and PetActionButton1:IsVisible() and not UnitAffectingCombat('pet')","timeout":10},
+    {"op":"lua","code":"EditMacro(QAMacroTip,nil,GetMacroIconInfo(1),'#showtooltip [combat] 0 1; [nocombat] '..QAMacroSpell); QAMacroCombatView=function(inCombat) if UnitAffectingCombat('player') or UnitAffectingCombat('pet')~=inCombat or UnitExists('target') or _IdleWowModifierMask()~=0 or not QAMacroButton:IsVisible() or not ActionButton12Icon:IsVisible() or not GameTooltip:IsVisible() or not GameTooltip:IsOwned(QAMacroButton) then return false end; if inCombat then return ActionButton12Icon:GetTexture()==QAMacroItemIcon and GameTooltipTextLeft1:GetText()==QAMacroItem and GameTooltip:GetItem()==QAMacroItem and not GameTooltip:GetSpell() end; return ActionButton12Icon:GetTexture()==QAMacroSpellIcon and GameTooltipTextLeft1:GetText()==QAMacroSpell and select(3,GameTooltip:GetSpell())==78 and not GameTooltip:GetItem() end"},
+    {"op":"lua_wait","condition":"QAMacroCombatView(false)","timeout":5},
+    {"op":"lua","code":"QAMacroSlotEvents=0; QAMacroPetBarEvents=0; QAMacroEvents=CreateFrame('Frame'); QAMacroEvents:RegisterEvent('ACTIONBAR_SLOT_CHANGED'); QAMacroEvents:RegisterEvent('PET_BAR_UPDATE'); QAMacroEvents:SetScript('OnEvent',function(_,event,slot) if event=='PET_BAR_UPDATE' then QAMacroPetBarEvents=QAMacroPetBarEvents+1 elseif tonumber(slot)==QAMacroSlot or tonumber(slot)==0 then QAMacroSlotEvents=QAMacroSlotEvents+1 end end)"},
+    {"op":"capture","name":"08-macro-with-idle-pet"},
+    {"op":"offline_pet_tooltip_fixture","phase":"combat"},
+    {"op":"lua_wait","condition":"QAMacroCombatView(true)","timeout":5},
+    {"op":"capture","name":"09-pet-only-combat-updates-macro"},
+    {"op":"offline_pet_tooltip_fixture","phase":"combat"},
+    {"op":"wait","seconds":0.25},
+    {"op":"lua","code":"assert(QAMacroCombatView(true) and QAMacroSlotEvents==1 and QAMacroPetBarEvents==0,'entering pet combat and replaying its flag must produce one slot update and no pet-bar update')"},
+    {"op":"offline_pet_tooltip_fixture","phase":"idle"},
+    {"op":"lua_wait","condition":"UnitExists('pet') and QAMacroCombatView(false)","timeout":5},
+    {"op":"lua","code":"assert(QAMacroSlotEvents==2 and QAMacroPetBarEvents==0,'leaving pet combat must produce one slot update and no pet-bar update')"},
+    {"op":"capture","name":"10-pet-combat-cleared"},
+    {"op":"offline_pet_tooltip_fixture","phase":"combat"},
+    {"op":"lua_wait","condition":"QAMacroCombatView(true)","timeout":5},
+    {"op":"lua","code":"assert(QAMacroSlotEvents==3 and QAMacroPetBarEvents==0)"},
+    {"op":"offline_pet_tooltip_fixture","phase":"remove"},
+    {"op":"lua_wait","condition":"not UnitExists('pet') and QAMacroCombatView(false)","timeout":5},
+    {"op":"lua","code":"assert(QAMacroSlotEvents==4 and QAMacroPetBarEvents==0,'removing a fighting pet must produce one slot update before the pet bar is cleared'); QAMacroEvents:UnregisterAllEvents()"},
+    {"op":"capture","name":"11-combat-pet-removed"},
+    {"op":"offline_pet_tooltip_fixture","phase":"clear"},
+    {"op":"lua_wait","condition":"not PetHasActionBar() and not PetActionButton1:IsVisible()","timeout":10},
     {"op":"lua","code":"DeleteMacro(QAMacroTip); assert(not GetActionInfo(QAMacroSlot) and GetMacroIndexByName('QAMacroTip')==0)"}
   ]
 }

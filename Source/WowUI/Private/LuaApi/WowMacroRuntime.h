@@ -177,6 +177,9 @@ function SaveMacros() _IdleWowSaveMacros() end
 function GetMacroIconIndex(id) local value=row(id); if value then for i=1,GetNumMacroIcons() do if GetMacroIconInfo(i)==value.icon then return i end end end end
 
 local function truth(value) return value~=nil and value~=false and value~=0 end
+local function macroInCombat()
+    return truth(UnitAffectingCombat('player')) or truth(UnitAffectingCombat('pet'))
+end
 local function condition(text,target)
     local key,arg=text:match('^([^:]+):?(.*)$'); if not key then return false end; key=key:lower()
     if key:sub(1,1)=='@' then return true end
@@ -189,7 +192,7 @@ local function condition(text,target)
     elseif key=='dead' then result=UnitIsDeadOrGhost(target)
     elseif key=='party' then result=not truth(UnitIsUnit('player',target)) and UnitInParty(target)
     elseif key=='raid' then result=UnitInRaid(target)
-    elseif key=='combat' then result=truth(UnitAffectingCombat('player')) or UnitAffectingCombat('pet')
+    elseif key=='combat' then result=macroInCombat()
     elseif key=='mod' or key=='modifier' then
         if arg=='' then
             result=IsModifiedClick()
@@ -300,8 +303,8 @@ local function actionMacro(slot)
 end
 
 local conditionalSlots={}
-local conditionListener,lastModifiers
-local function modifierMask() return _IdleWowModifierMask() end
+local conditionListener,lastModifiers,lastCombat
+local function conditionState() return _IdleWowModifierMask(),macroInCombat() end
 local function refreshConditionalSlots()
     local changed={}
     for slot,previous in pairs(conditionalSlots) do
@@ -339,7 +342,7 @@ local function watchConditionalSlot(slot,value,spell,item,conditional)
     if not conditionListener and type(CreateFrame)=='function' then
         conditionListener=CreateFrame('Frame',nil,UIParent)
         if not conditionListener then return end
-        lastModifiers=modifierMask()
+        lastModifiers,lastCombat=conditionState()
         local elapsed=0
         conditionListener:RegisterEvent('PLAYER_TARGET_CHANGED')
         conditionListener:SetScript('OnEvent',refreshConditionalSlots)
@@ -347,13 +350,14 @@ local function watchConditionalSlot(slot,value,spell,item,conditional)
             elapsed=elapsed+dt
             if elapsed<0.05 then return end
             elapsed=0
-            local modifiers=modifierMask()
-            if modifiers==lastModifiers then return end
-            lastModifiers=modifiers
+            -- The pet's combat flag can change without a player combat or pet-bar event.
+            local modifiers,combat=conditionState()
+            if modifiers==lastModifiers and combat==lastCombat then return end
+            lastModifiers,lastCombat=modifiers,combat
             refreshConditionalSlots()
         end)
     elseif conditionListener and not conditionListener:IsShown() then
-        lastModifiers=modifierMask()
+        lastModifiers,lastCombat=conditionState()
         conditionListener:Show()
     end
 end

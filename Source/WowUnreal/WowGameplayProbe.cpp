@@ -1364,39 +1364,76 @@ struct FWowGameplayProbe
             const bool Clear = Phase == TEXT("clear");
             const bool Cooldown = Phase == TEXT("cooldown");
             const bool Combat = Phase == TEXT("combat");
+            const bool Idle = Phase == TEXT("idle");
+            const bool RemoveUnit = Phase == TEXT("remove");
+            const bool ClearBar = Phase == TEXT("bar_clear");
+            const bool Destroy = Phase == TEXT("destroy");
             constexpr uint64 PetGuid = 0xF1400123456789ABULL;
             constexpr uint32 Firebolt = 3110;
-            if ((!Clear && !Cooldown && !Combat && Phase != TEXT("open")) || !FDbcStore::Get().Spells().GetById(Firebolt))
-            { Failure = TEXT("Invalid pet tooltip fixture or missing Firebolt"); Finish(C, false); return; }
-            const uint64 Summon = Clear ? 0 : PetGuid;
-            Player->SetField(UnitField::SUMMON, uint32(Summon));
-            Player->SetField(UnitField::SUMMON + 1, uint32(Summon >> 32));
-            TArray<uint8> Bytes;
-            const auto Append = [&Bytes](auto Value) { Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
-            Append(Summon);
-            if (!Clear)
+            constexpr uint32 ImpDisplay = 4449;
+            constexpr uint32 InCombat = 0x00080000u; // UNIT_FLAG_IN_COMBAT in build 12340
+            if (Combat || Idle || RemoveUnit || ClearBar || Destroy)
             {
-                auto& Pet = Handler.EntityManager.PromoteToTyped(PetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
-                Pet.Entry = 416;
-                Handler.CreatureNameCache.Add(Pet.Entry, TEXT("Imp"));
-                Pet.SetField(UnitField::LEVEL, 12);
-                Pet.SetField(UnitField::MAXHEALTH, 150);
-                Pet.SetField(UnitField::HEALTH, 150);
-                constexpr uint32 InCombat = 0x00080000u; // UNIT_FLAG_IN_COMBAT in build 12340
-                Pet.SetField(UnitField::FLAGS, Combat ? InCombat : 0u);
-                // Wrath SMSG_PET_SPELLS. Use the same command, spell and reaction slots as the stock bar.
-                Bytes.Append({0,0, 0,0,0,0, 1,1, 0,0});
-                Append(0x07000002u);
-                Append(0xC1000000u | Firebolt);
-                Append(0x06000001u);
-                for (int32 Slot = 3; Slot < WOW_PET_ACTION_SLOT_COUNT; ++Slot) Append(0x01000000u);
-                Bytes.Add(1);
-                Append(0xC1000000u | Firebolt);
-                Bytes.Add(Cooldown ? 1 : 0);
-                if (Cooldown) { Append(Firebolt); Append(uint16(0)); Append(30000u); Append(0u); }
+                auto* Pet = Handler.EntityManager.FindUnit(PetGuid);
+                if (!Pet || Player->GetField64(UnitField::SUMMON) != PetGuid)
+                { Failure = TEXT("Pet unit transition requires the open pet fixture"); Finish(C, false); return; }
+                if (ClearBar)
+                {
+                    Handler.HandlePacket(WowOpcode::SMSG_PET_SPELLS, {0,0,0,0,0,0,0,0});
+                }
+                else if (Destroy)
+                {
+                    if (Handler.PetActionBar.HasActionBar())
+                    { Failure = TEXT("Pet destroy phase requires the preceding bar clear"); Finish(C, false); return; }
+                    TArray<uint8> Bytes;
+                    Bytes.Append(reinterpret_cast<const uint8*>(&PetGuid), sizeof(PetGuid));
+                    Bytes.Add(0); // OnDeath
+                    Handler.HandlePacket(WowOpcode::SMSG_DESTROY_OBJECT, Bytes);
+                    if (Player->GetField64(UnitField::SUMMON) != PetGuid)
+                    { Failure = TEXT("Pet destroy fixture lost its pending owner field"); Finish(C, false); return; }
+                }
+                // Combat and unit removal in the macro scenario are independent of a pet-bar packet.
+                else if (RemoveUnit) Handler.EntityManager.Remove(PetGuid);
+                else
+                {
+                    const uint32 Flags = Pet->GetUnitFlags();
+                    Pet->SetField(UnitField::FLAGS, Combat ? Flags | InCombat : Flags & ~InCombat);
+                }
             }
-            Handler.HandlePacket(WowOpcode::SMSG_PET_SPELLS, Bytes);
-            if (Clear) Handler.EntityManager.Remove(PetGuid);
+            else
+            {
+                if ((!Clear && !Cooldown && Phase != TEXT("open")) || !FDbcStore::Get().Spells().GetById(Firebolt))
+                { Failure = TEXT("Invalid pet tooltip fixture or missing Firebolt"); Finish(C, false); return; }
+                const uint64 Summon = Clear ? 0 : PetGuid;
+                Player->SetField(UnitField::SUMMON, uint32(Summon));
+                Player->SetField(UnitField::SUMMON + 1, uint32(Summon >> 32));
+                TArray<uint8> Bytes;
+                const auto Append = [&Bytes](auto Value) { Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+                Append(Summon);
+                if (!Clear)
+                {
+                    auto& Pet = Handler.EntityManager.PromoteToTyped(PetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+                    Pet.Entry = 416;
+                    Handler.CreatureNameCache.Add(Pet.Entry, TEXT("Imp"));
+                    Pet.SetField(UnitField::LEVEL, 12);
+                    Pet.SetField(UnitField::MAXHEALTH, 150);
+                    Pet.SetField(UnitField::HEALTH, 150);
+                    Pet.SetField(UnitField::FLAGS, 0);
+                    Pet.SetField(UnitField::DISPLAYID, ImpDisplay);
+                    // Wrath SMSG_PET_SPELLS. Use the same command, spell and reaction slots as the stock bar.
+                    Bytes.Append({0,0, 0,0,0,0, 1,1, 0,0});
+                    Append(0x07000002u);
+                    Append(0xC1000000u | Firebolt);
+                    Append(0x06000001u);
+                    for (int32 Slot = 3; Slot < WOW_PET_ACTION_SLOT_COUNT; ++Slot) Append(0x01000000u);
+                    Bytes.Add(1);
+                    Append(0xC1000000u | Firebolt);
+                    Bytes.Add(Cooldown ? 1 : 0);
+                    if (Cooldown) { Append(Firebolt); Append(uint16(0)); Append(30000u); Append(0u); }
+                }
+                Handler.HandlePacket(WowOpcode::SMSG_PET_SPELLS, Bytes);
+                if (Clear && Handler.EntityManager.FindUnit(PetGuid)) Handler.EntityManager.Remove(PetGuid);
+            }
             Done = true;
         }
         else if (Op == TEXT("offline_quest_tracker_item"))
