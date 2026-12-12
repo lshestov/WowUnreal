@@ -178,6 +178,13 @@ bool InsideObjectShell(UProceduralMeshComponent& Body, const FVector& Center)
     }
     return true;
 }
+
+bool OccupiesObjectShell(UProceduralMeshComponent& Body, const UCapsuleComponent& Capsule)
+{
+    const FVector Center = Capsule.GetComponentLocation();
+    return Body.Bounds.GetBox().Intersect(Capsule.Bounds.GetBox()) &&
+        (InsideObjectShell(Body, Center) || Body.OverlapComponent(Center, Capsule.GetComponentQuat(), Capsule.GetCollisionShape()));
+}
 }
 
 void UWowPlayerMovementComponent::PerformMovement(float DeltaTime)
@@ -209,6 +216,9 @@ void UWowPlayerMovementComponent::PerformMovement(float DeltaTime)
 void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival)
 {
     auto* Capsule = CharacterOwner->GetCapsuleComponent();
+    for (const auto& Enclosure : ClosingDoorEnclosures)
+        if (auto* Door = Enclosure.Get()) Capsule->IgnoreComponentWhenMoving(Door, false);
+    ClosingDoorEnclosures.Reset();
     ArrivalDeadline = 0;
     if (bGroundArrival)
     {
@@ -238,19 +248,34 @@ void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObj
     }
 }
 
+void UWowPlayerMovementComponent::AllowExitFromClosingDoor(UProceduralMeshComponent& Door)
+{
+    if (!HasValidData()) return;
+    auto* Capsule = CharacterOwner->GetCapsuleComponent();
+    if (!OccupiesObjectShell(Door, *Capsule)) return;
+    Capsule->IgnoreComponentWhenMoving(&Door, true);
+    ClosingDoorEnclosures.AddUnique(&Door);
+    bForceNextFloorCheck = true;
+}
+
 void UWowPlayerMovementComponent::UpdateCharacterStateAfterMovement(float DeltaSeconds)
 {
     Super::UpdateCharacterStateAfterMovement(DeltaSeconds);
+    auto* Capsule = CharacterOwner->GetCapsuleComponent();
     if (auto* Shell = TeleportEnclosure.Get())
     {
-        auto* Capsule = CharacterOwner->GetCapsuleComponent();
-        const FVector Center = Capsule->GetComponentLocation();
-        if (!Shell->OverlapComponent(Center, Capsule->GetComponentQuat(), Capsule->GetCollisionShape()) &&
-            !InsideObjectShell(*Shell, Center))
+        if (!OccupiesObjectShell(*Shell, *Capsule))
         {
             Capsule->IgnoreComponentWhenMoving(Shell, false);
             TeleportEnclosure.Reset();
         }
+    }
+    for (int32 Index = ClosingDoorEnclosures.Num() - 1; Index >= 0; --Index)
+    {
+        auto* Door = ClosingDoorEnclosures[Index].Get();
+        if (Door && Door->GetCollisionEnabled() != ECollisionEnabled::NoCollision && OccupiesObjectShell(*Door, *Capsule)) continue;
+        if (Door) Capsule->IgnoreComponentWhenMoving(Door, false);
+        ClosingDoorEnclosures.RemoveAtSwap(Index);
     }
     // The packet must describe the physics already applied to the reported pose.
     if (GroundJumpTime.IsSet()) GroundJumpTime.GetValue() += DeltaSeconds;

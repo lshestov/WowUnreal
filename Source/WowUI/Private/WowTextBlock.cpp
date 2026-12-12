@@ -1,6 +1,8 @@
 #include "WowTextBlock.h"
 #include "WowFrameManager.h"
+#include "Application/SlateApplicationBase.h"
 #include "Engine/Texture2D.h"
+#include "Fonts/FontMeasure.h"
 #include "Framework/Text/ITextDecorator.h"
 #include "Framework/Text/SlateImageRun.h"
 #include "Framework/Text/SlateTextRun.h"
@@ -8,15 +10,13 @@
 #include "Framework/Text/SlateWidgetRun.h"
 #include "Framework/Text/TextLayout.h"
 #include "Framework/Text/ILayoutBlock.h"
+#include "Rendering/SlateRenderer.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Text/SRichTextBlock.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Application/SlateApplicationBase.h"
-#include "Fonts/FontMeasure.h"
 #include "Misc/AutomationTest.h"
-#include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
 #endif
 
@@ -391,6 +391,13 @@ FVector2D UWowTextBlock::MeasureRenderedText(float LayoutScale)
     ContentWidget->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Prepass);
     ContentWidget->SlatePrepass(LayoutScale);
     return ContentWidget->GetDesiredSize();
+}
+float UWowTextBlock::GetMinimumLineHeight() const
+{
+    const auto* Renderer = FSlateApplicationBase::IsInitialized() ? FSlateApplicationBase::Get().GetRenderer() : nullptr;
+    if (!Renderer) return 0;
+    const auto Measure = Renderer->GetFontMeasureService();
+    return Measure->GetMaxCharacterHeight(GetFont()) + FMath::Abs(GetShadowOffset().Y);
 }
 void UWowTextBlock::SetVerticalJustification(const FString& Value)
 {

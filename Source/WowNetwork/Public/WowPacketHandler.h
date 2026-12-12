@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Misc/DateTime.h"
 #include "WowOpcodes.h"
 #include "WowEntityManager.h"
 #include "WowWardenHandler.h"
@@ -54,11 +55,14 @@ struct FWowRealmClock
     int32 MinuteOfDay;
     float MinutesPerSecond;
     double ReceivedAt;
+    TOptional<FDateTime> CalendarDate;
 
     double MinutesAt(double RealSeconds) const
     {
         return FMath::Fmod(MinuteOfDay + FMath::Max(0., RealSeconds - ReceivedAt) * MinutesPerSecond, 1440.);
     }
+
+    WOWNETWORK_API int32 DayAt(double RealSeconds) const;
 };
 DECLARE_MULTICAST_DELEGATE_EightParams(FOnChatMessage, uint8 /*Type*/, uint32 /*Language*/, uint64 /*SenderGuid*/, const FString& /*SenderName*/, const FString& /*Message*/, const FString& /*Channel*/, uint32 /*Achievement*/, uint32 /*SenderContext*/);
 DECLARE_MULTICAST_DELEGATE_FourParams(FOnSpellStart, uint64 /*CasterGuid*/, uint32 /*SpellId*/, uint32 /*CastFlags*/, int32 /*CastTime*/);

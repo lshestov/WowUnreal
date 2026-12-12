@@ -940,7 +940,11 @@ void AWowGameplayController::OnRealmClockChanged()
 	auto* Sky = Cast<AWowSkyManager>(UGameplayStatics::GetActorOfClass(this, AWowSkyManager::StaticClass()));
 	if (!Sky) return;
 	const auto& Clock = ConnectionManager->PacketHandler.RealmClock;
-	if (Clock.IsSet()) Sky->ApplyRealmTime(Clock->MinutesAt(FPlatformTime::Seconds()), Clock->MinutesPerSecond);
+	if (Clock.IsSet())
+	{
+		const double Now = FPlatformTime::Seconds();
+		Sky->ApplyRealmTime(Clock->MinutesAt(Now), Clock->MinutesPerSecond, Clock->DayAt(Now));
+	}
 	else Sky->ResetRealmTime();
 }
 

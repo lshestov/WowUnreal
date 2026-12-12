@@ -1,0 +1,30 @@
+{
+  "description": "Check the sky from the same outdoor position at noon, midnight, 01:00, and noon again. Follow the day and night angles using the player camera.",
+  "qaClass":1, "qaLevel":80, "qaGm":true,
+  "qaPosition":{"map":0,"x":-9463.28,"y":64.49,"z":56.5,"facing":0},
+  "width":1280, "height":900,
+  "steps":[
+    {"op":"wait_world","timeout":120},
+    {"op":"wait_floor","timeout":12},
+    {"op":"move_pointer","x":0.04,"y":0.55},
+    {"op":"time","minutes":720},
+    {"op":"check_camera_obstacle","entry":0,"yaw":45,"pitch":68,"arm":0.1,"minimum":0.01,"maximum":0.9,"label":"01-noon","timeout":4},
+    {"op":"wait","seconds":0.6},
+    {"op":"capture","name":"01-noon"},
+    {"op":"time","minutes":0},
+    {"op":"check_camera_obstacle","entry":0,"yaw":45,"pitch":56,"arm":0.1,"minimum":0.01,"maximum":0.9,"label":"02-midnight","timeout":4},
+    {"op":"wait","seconds":0.6},
+    {"op":"capture","name":"02-midnight"},
+    {"op":"check_camera_obstacle","entry":0,"yaw":135,"pitch":55,"arm":0.1,"minimum":0.01,"maximum":0.9,"label":"02b-second-moon","timeout":4},
+    {"op":"wait","seconds":0.35},
+    {"op":"capture","name":"02b-second-moon"},
+    {"op":"time","minutes":60},
+    {"op":"check_camera_obstacle","entry":0,"yaw":45,"pitch":47,"arm":0.1,"minimum":0.01,"maximum":0.9,"label":"03-one-am","timeout":4},
+    {"op":"wait","seconds":0.6},
+    {"op":"capture","name":"03-one-am"},
+    {"op":"time","minutes":720},
+    {"op":"check_camera_obstacle","entry":0,"yaw":45,"pitch":68,"arm":0.1,"minimum":0.01,"maximum":0.9,"label":"04-noon-return","timeout":4},
+    {"op":"wait","seconds":0.6},
+    {"op":"capture","name":"04-noon-return"}
+  ]
+}

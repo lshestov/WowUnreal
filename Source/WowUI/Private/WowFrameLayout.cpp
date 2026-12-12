@@ -447,6 +447,13 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
     if (bAllPoints)
     {
         Slot->SetAnchors(FAnchors(0,0,1,1)); Slot->SetOffsets(FMargin(0));
+        if (auto* Label = Cast<UWowTextBlock>(Widget))
+        {
+            Label->SetWrapTextAt(Label->CanWordWrap() ? ParentWidth * UIScale : 0.f);
+            Label->SetTextOverflowPolicy(ETextOverflowPolicy::MultilineEllipsis);
+            Label->SetClipping(EWidgetClipping::OnDemand);
+            Label->RefreshRichStyle(UIScale);
+        }
         return;
     }
     Slot->SetAnchors(FAnchors(0,0));
@@ -484,13 +491,15 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
     {
         // A horizontal text constraint still needs its natural wrapped height.
         // Treating an unspecified height as zero erased quest descriptions.
-        const auto* Label=Cast<UWowTextBlock>(Text);
+        auto* Label=Cast<UWowTextBlock>(Text);
         // A bounded nameplate-sized FontString fits one line. Slate otherwise
         // expands a wrapped target name past its XML height into the HP bar.
         const bool SingleLine=Width>0 && Height>0 && Height*UIScale < Text->GetFont().Size*2.f;
         Text->SetWrapTextAt(Width>0 && !SingleLine && (!Label || Label->CanWordWrap())?Width*UIScale:0);
-        Text->SetTextOverflowPolicy(SingleLine?ETextOverflowPolicy::Ellipsis:ETextOverflowPolicy::Clip);
-        if(auto* Rich=Cast<UWowTextBlock>(Text)) Rich->RefreshRichStyle(UIScale);
+        const bool bBoundedHeight = Height > 0;
+        Text->SetTextOverflowPolicy(bBoundedHeight ? ETextOverflowPolicy::MultilineEllipsis : ETextOverflowPolicy::Clip);
+        Text->SetClipping(bBoundedHeight ? EWidgetClipping::OnDemand : EWidgetClipping::Inherit);
+        if (Label) Label->RefreshRichStyle(UIScale);
         Text->TakeWidget()->Invalidate(EInvalidateWidgetReason::Prepass);
         Text->ForceLayoutPrepass(); const auto Desired=Text->GetDesiredSize()/UIScale;
         if(Width<=0)
@@ -502,9 +511,15 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
             // region. There is no glyph or shadow to reserve space for.
             Width=Label && !Label->HasDisplayContent() ? 1.f : FMath::CeilToFloat(Desired.X/Pixel)*Pixel+Pixel;
         }
-        // WoW permits glyphs to extend beyond a FontString's nominal height.
-        // Give Slate its full line box so short XML labels keep their baseline.
-        Height=FMath::Max(Height,float(Desired.Y));
+        if (!bBoundedHeight)
+            Height = Desired.Y;
+        else if (Desired.Y > Height && Label)
+        {
+            // Wrath grants even a short FontString enough space for one line.
+            // A wrapped paragraph must still fit inside its declared height.
+            const float OneLineHeight = Label->GetMinimumLineHeight() / UIScale;
+            Height = FMath::Max(Height, FMath::Min(OneLineHeight, float(Desired.Y)));
+        }
         bAutoSize=false;
     }
     if (bAutoSize)

@@ -299,7 +299,8 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
 
         auto& Room=Area->Groups[GroupIdx]; Room.Id=GroupData.GroupId; Room.Flags=GroupData.Flags; Room.Bounds=GroupData.BoundingBox;
         Room.PortalStart=GroupData.PortalStart; Room.PortalCount=GroupData.PortalCount;
-        Room.Collision=[&](){FWowStreamingProfile P(TEXT("wmoCollision")); return FWowWorldCollision::AddWmo(RootComp, *FString::Printf(TEXT("WmoCollision_%u"), GroupIdx), GroupData);}();
+        Room.Collision=[&](){FWowStreamingProfile P(TEXT("wmoCollision")); return FWowWorldCollision::AddWmo(RootComp,
+            *FString::Printf(TEXT("WmoCollision_%u"), GroupIdx), GroupData, &Room.OutdoorLightFaces);}();
         if (bGameObject)
         {
             if (auto* Body = Room.Collision.Get())

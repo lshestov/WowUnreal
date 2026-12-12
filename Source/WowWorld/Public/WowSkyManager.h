@@ -56,9 +56,9 @@ public:
 		// Global ambient in LightIntBand is encoded RGB. Emissive inputs in UE are linear.
 		return bHasDbcLights ? FLinearColor::FromSRGBColor(OutdoorAmbientBand.ToFColor(false)) : GetSkyColorFallback();
 	}
-	void ApplyRealmTime(double Minutes, float MinutesPerSecond);
+	void ApplyRealmTime(double Minutes, float MinutesPerSecond, int32 Day = 0);
 	void ResetRealmTime();
-	void FreezeTime(double Minutes);
+	void FreezeTime(double Minutes, int32 Day = 0);
 	static FRotator SunRotationForTime(double Minutes);
 	static float HorizonWeight(float Altitude);
 
@@ -66,6 +66,9 @@ public:
 	void LoadLightZones(int32 MapId);
 
 private:
+	int32 RealmDay = 0;
+	bool bDiscTexturesLoaded = false;
+	void LoadDiscTextures();
 	TOptional<double> LastRealmClockTick;
 	bool bTimeOverride = false;
 	float EnvironmentElapsed=.1f;
@@ -130,6 +133,12 @@ private:
 	/** Dynamic material for moon disc */
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> MoonDiscMaterial;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> SecondMoonDiscMesh;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> SecondMoonDiscMaterial;
 
 	/** Cached light zone entries for the current map */
 	TArray<const FLightDbcEntry*> MapLights;

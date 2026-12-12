@@ -58,9 +58,21 @@ opacity.set_editor_property('default_value', 0.3)
 editing.connect_material_property(color, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 editing.connect_material_property(opacity, '', unreal.MaterialProperty.MP_OPACITY)
 
-disc = material('M_WowCelestialDisc', unreal.BlendMode.BLEND_ADDITIVE)
-color = vector(disc, 'DiscColor', (1.0, 1.0, 1.0, 1.0))
-editing.connect_material_property(color, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+def create_celestial_disc():
+    disc = material('M_WowCelestialDisc', unreal.BlendMode.BLEND_ADDITIVE)
+    color = vector(disc, 'DiscColor', (1.0, 1.0, 1.0, 1.0))
+    texture = editing.create_material_expression(disc, unreal.MaterialExpressionTextureSampleParameter2D)
+    texture.set_editor_property('parameter_name', 'DiscTexture')
+    texture.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
+    tinted = editing.create_material_expression(disc, unreal.MaterialExpressionMultiply)
+    editing.connect_material_expressions(texture, 'RGB', tinted, 'A')
+    editing.connect_material_expressions(color, '', tinted, 'B')
+    editing.connect_material_property(tinted, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    editing.connect_material_property(texture, 'A', unreal.MaterialProperty.MP_OPACITY)
+    return disc
+
+
+disc = create_celestial_disc()
 
 distant = material('M_WowDistantTerrain', unreal.BlendMode.BLEND_OPAQUE)
 distant.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)

@@ -18,6 +18,13 @@ private:
     void Update() const;
 };
 
+struct FWowWmoUnitLighting
+{
+    FLinearColor Ambient;
+    FLinearColor Diffuse;
+    float DiffuseScale;
+};
+
 /** WotLK vertex-light preparation. RGB is linear light; A is outdoor weight. */
 struct WOWWORLD_API FWowWmoLighting
 {
@@ -25,4 +32,7 @@ struct WOWWORLD_API FWowWmoLighting
     static float PortalWeight(const FWmoRootData& Root,const FWmoGroupData& Group,const FVector& Position);
     static FLinearColor UnitAmbient(const FLinearColor& Floor);
     static FLinearColor UnitDiffuse(const FLinearColor& Floor);
+    // Both band colours and the result use the original display-space RGB.
+    static FWowWmoUnitLighting ResolveUnit(const FLinearColor& Floor, const FLinearColor& OutdoorAmbient,
+        const FLinearColor& OutdoorDiffuse, float OutdoorWeight, float AreaScale);
 };

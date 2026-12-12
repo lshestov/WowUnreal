@@ -17,6 +17,7 @@ struct WOWWORLD_API FWowWmoLocation
     FString ZoneName,SubzoneName;
     FLinearColor Lighting=FLinearColor::Black;
     float OutdoorLight=1;
+    bool bUsesWmoLighting=false;
 };
 struct WOWWORLD_API FWowWmoMapQuad
 {
@@ -38,6 +39,7 @@ public:
         FBox Bounds=FBox(ForceInit);
         TWeakObjectPtr<UPrimitiveComponent> Collision;
         TArray<FLinearColor> Lighting;
+        TBitArray<> OutdoorLightFaces;
         FLinearColor FallbackLight=FLinearColor::Black;
     };
     FString Path;

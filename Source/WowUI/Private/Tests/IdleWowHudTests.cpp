@@ -2271,6 +2271,45 @@ bool FUiWindowMovement::RunTest(const FString&)
     TestTrue(TEXT("Clamp insets persist and disabling clamp restores unrestricted placement"),F.Lua.ExecuteString(TEXT("Move:SetClampRectInsets(5,6,7,8); local l,r,t,b=Move:GetClampRectInsets(); assert(l==5 and r==6 and t==7 and b==8); Move:SetClampedToScreen(false); Move:ClearAllPoints(); Move:SetPoint('TOPLEFT',UIParent,'TOPLEFT',-500,500); assert(Move:GetLeft()<0)")));
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowBoundedFontString, "WowUnreal.Hud.BoundedFontString",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowBoundedFontString::RunTest(const FString&)
+{
+    FHudFixture F;
+    TestTrue(TEXT("A fixed region and a free-height region keep the same complete text"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local owner=CreateFrame('Frame','FontBoundsOwner',UIParent)
+        owner:SetSize(93,38); owner:SetPoint('CENTER')
+        local text='Formula: Enchant Weapon - Minor Beastslayer\nRequires Enchanting (90)\nUse: Teaches you the enchantment.'
+        BoundedLabel=owner:CreateFontString('BoundedLabel'); BoundedLabel:SetPoint('TOPLEFT')
+        BoundedLabel:SetSize(93,38); BoundedLabel:SetText(text)
+        FullHeightLabel=owner:CreateFontString('FullHeightLabel'); FullHeightLabel:SetPoint('TOPLEFT')
+        FullHeightLabel:SetWidth(93); FullHeightLabel:SetText(text)
+        RichBoundedLabel=owner:CreateFontString('RichBoundedLabel')
+        RichBoundedLabel:SetPoint('TOPLEFT'); RichBoundedLabel:SetPoint('BOTTOMRIGHT')
+        RichBoundedLabel:SetText('|cffffffff'..text..'|r')
+        assert(BoundedLabel:GetText()==text and FullHeightLabel:GetText()==text)
+        assert(RichBoundedLabel:GetText()=='|cffffffff'..text..'|r')
+        assert(math.abs(BoundedLabel:GetHeight()-38)<.1 and FullHeightLabel:GetHeight()>38)
+        assert(math.abs(RichBoundedLabel:GetHeight()-38)<.1)
+    )LUA")));
+    const auto* Bounded = F.Frames.GetNamedFontString(TEXT("BoundedLabel"));
+    const auto* FreeHeight = F.Frames.GetNamedFontString(TEXT("FullHeightLabel"));
+    const auto* Rich = F.Frames.GetNamedFontString(TEXT("RichBoundedLabel"));
+    TestTrue(TEXT("Constrained plain and styled paragraphs use Slate's last-visible-line ellipsis"),
+        Bounded && Rich && Bounded->GetTextOverflowPolicy() == ETextOverflowPolicy::MultilineEllipsis &&
+        Rich->GetTextOverflowPolicy() == ETextOverflowPolicy::MultilineEllipsis);
+    TestTrue(TEXT("Unconstrained height leaves text available to paint on every line"),
+        FreeHeight && FreeHeight->GetTextOverflowPolicy() == ETextOverflowPolicy::Clip &&
+        FreeHeight->GetClipping() == EWidgetClipping::Inherit);
+    TestTrue(TEXT("Clearing the fixed height restores wrapping and natural height"), F.Lua.ExecuteString(TEXT(
+        "BoundedLabel:SetHeight(0); assert(BoundedLabel:GetHeight()==FullHeightLabel:GetHeight())")));
+    TestTrue(TEXT("A short nominal height leaves room for one line and preserves a short name"), F.Lua.ExecuteString(TEXT(
+        "BoundedLabel:SetHeight(1); BoundedLabel:SetText('Boots'); "
+        "assert(BoundedLabel:GetHeight()>1 and BoundedLabel:GetText()=='Boots')")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUiRegionControls,"WowUnreal.Hud.RegionControls",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FUiRegionControls::RunTest(const FString&)
 {

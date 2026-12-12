@@ -50,8 +50,10 @@ void FWowWorldCollision::DestroyChildren(USceneComponent* Parent)
         if (Child && Child->ComponentHasTag(TEXT("WowGroundSurface"))) Child->DestroyComponent();
 }
 
-UProceduralMeshComponent* FWowWorldCollision::AddWmo(USceneComponent* Parent, FName Name, const FWmoGroupData& Group)
+UProceduralMeshComponent* FWowWorldCollision::AddWmo(USceneComponent* Parent, FName Name, const FWmoGroupData& Group,
+    TBitArray<>* OutdoorLightFaces)
 {
+    if (OutdoorLightFaces) OutdoorLightFaces->Reset();
     TArray<FVector> Vertices;
     for (const FVector& V : Group.Vertices) Vertices.Add(FVector(V.Y, V.X, V.Z) * FWowCoordinate::SCALE);
     TArray<int32> Indices;
@@ -62,6 +64,11 @@ UProceduralMeshComponent* FWowWorldCollision::AddWmo(USceneComponent* Parent, FN
         // Keep the same clockwise order as the rendered mesh. The axis swap
         // already converts the handedness; reversing again inverts sweep normals.
         Indices.Append({Group.Indices[I], Group.Indices[I + 1], Group.Indices[I + 2]});
+        if (OutdoorLightFaces)
+        {
+            const auto* Face = Group.TriangleMaterials.IsValidIndex(I / 3) ? &Group.TriangleMaterials[I / 3] : nullptr;
+            OutdoorLightFaces->Add(Face && (Face->Flags & 1));
+        }
     }
     UProceduralMeshComponent* Component = Create(Parent, Name, Vertices, Indices);
     if (Component) Component->ComponentTags.Add(TEXT("WowWmoCollision"));

@@ -25,6 +25,7 @@
 #include "ProceduralMeshComponent.h"
 #include "Serialization/BulkDataScopedLock.h"
 #include "TextureResource.h"
+#include "TimerManager.h"
 #include "WowAssetCache.h"
 #include "WowDoodadManager.h"
 #include "WowCharacterBuilder.h"
@@ -34,6 +35,7 @@
 #include "WowM2LightSubsystem.h"
 #include "WowM2AnimInstance.h"
 #include "WowM2EmitterComponent.h"
+#include "WowPlayerMovementComponent.h"
 #include "WowRuntimeMeshMaterials.h"
 #include "WowSkeletalMeshBuilder.h"
 #include "WowSkyManager.h"
@@ -57,7 +59,12 @@ constexpr uint32 NotSelectable = 0x10;
 constexpr uint32 QuestActivation = 0x01;
 constexpr uint32 SpellEffectOpenLock = 33;
 constexpr uint8 ReadyState = 1;
+constexpr int32 DoorClosingSequence = 146;
+constexpr int32 DoorClosedSequence = 147;
+constexpr int32 DoorOpeningSequence = 148;
+constexpr int32 DoorOpenSequence = 149;
 const FName OpenTag(TEXT("WowGameObjectOpen"));
+const FName ClosingDoorTag(TEXT("WowGameObjectClosingDoor"));
 const FName SelectionName(TEXT("GameObjectSelection"));
 const FName CollisionTag(TEXT("WowGameObjectCollision"));
 const FName SuppressHighlightTag(TEXT("WowGameObjectSuppressHighlight"));
@@ -119,12 +126,48 @@ void AddGameObjectCollision(UMeshComponent& Mesh, const FM2Data& Model)
         TArray<FColor>(), TArray<FProcMeshTangent>(), true);
 }
 
-void SyncGameObjectCollision(AActor& Actor, bool bSelectable, bool bSolid)
+void SyncGameObjectBody(AActor& Actor, bool bSolid, const AWowGameplayController* DoorController = nullptr)
+{
+    auto* Collision = FindObjectFast<UProceduralMeshComponent>(&Actor, CollisionTag);
+    if (!Collision) return;
+    const bool bEnable = bSolid && !Actor.IsHidden() && !Actor.ActorHasTag(ClosingDoorTag);
+    const auto Mode = bEnable ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision;
+    if (Collision->GetCollisionEnabled() == Mode) return;
+    Collision->SetCollisionEnabled(Mode);
+    if (bEnable && DoorController)
+        if (const auto* Character = Cast<ACharacter>(DoorController->GetPawn()))
+            if (auto* Movement = Cast<UWowPlayerMovementComponent>(Character->GetCharacterMovement()))
+                Movement->AllowExitFromClosingDoor(*Collision);
+}
+
+void SyncGameObjectCollision(AActor& Actor, bool bSelectable, bool bSolid, const AWowGameplayController* DoorController = nullptr)
 {
     if (auto* Selection = FindObjectFast<UBoxComponent>(&Actor, SelectionName))
         Selection->SetCollisionEnabled(bSelectable && !Actor.IsHidden() ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
-    if (auto* Collision = FindObjectFast<UProceduralMeshComponent>(&Actor, CollisionTag))
-        Collision->SetCollisionEnabled(bSolid && !Actor.IsHidden() ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+    SyncGameObjectBody(Actor, bSolid, DoorController);
+}
+
+void CompleteDoorTransition(AWowGameplayController& Controller, AActor& Actor, UWowM2AnimInstance& Runtime, bool bOpen)
+{
+    if (!Actor.GetActorEnableCollision() || Actor.ActorHasTag(OpenTag) != bOpen) return;
+    const int32 Transition = bOpen ? DoorOpeningSequence : DoorClosingSequence;
+    if (Runtime.GetM2AnimationId() == Transition)
+    {
+        const float Remaining = Runtime.GetM2Duration() - Runtime.GetM2Time();
+        if (Remaining > UE_KINDA_SMALL_NUMBER)
+        {
+            FTimerHandle Handle;
+            Actor.GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(&Actor,
+                [Owner = TWeakObjectPtr<AWowGameplayController>(&Controller), MeshAnimation = TWeakObjectPtr<UWowM2AnimInstance>(&Runtime), &Actor, bOpen]
+                {
+                    if (Owner.IsValid() && MeshAnimation.IsValid())
+                        CompleteDoorTransition(*Owner.Get(), Actor, *MeshAnimation.Get(), bOpen);
+                }), Remaining, false);
+            return;
+        }
+        Runtime.PlayM2Animation(bOpen ? DoorOpenSequence : DoorClosedSequence, true);
+    }
+    if (!bOpen && Actor.Tags.Remove(ClosingDoorTag)) SyncGameObjectBody(Actor, true, &Controller);
 }
 
 FBox GameObjectInteractionBounds(const AActor& Actor)
@@ -697,6 +740,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     }
     const bool IsMailbox=Type==WowGameObjectType::MAILBOX;
     const bool IsDuelArbiter=Type==DuelArbiterType;
+    const bool bDoor = Type == WowGameObjectType::DOOR;
     const bool IsContainerOrSwitch = IsWorldContainerOrSwitch(Type);
     const bool bDestructible = Type == DestructibleBuildingType;
     const bool NeedsTemplate = MayHavePageText(Type) || IsContainerOrSwitch || bDestructible;
@@ -741,9 +785,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     // ResetAnimState uses the replicated display state. startOpen affects
     // the lock's CheckPropState, not the pose of an already spawned door.
     const bool bOpen = Entity.GetGameObjectState() != ReadyState;
-    // AzerothCore can send a despawn animation immediately after resetting a
-    // door. The object stays in the world. Only retirement, visibility and
-    // the current state control its physics, never the animation counter.
+    // Doors enable their M2 shell when the closing sequence reaches Closed.
     const bool bSolid = Entity.GetGameObjectState() == ReadyState;
     const bool bHighlight = bDestructible && DestructibleModel && !DestructibleModel->W && bSolid;
     const bool bPick = (IsSelectable || bHighlight) && !(Entity.GetGameObjectFlags() & NotSelectable);
@@ -782,9 +824,10 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
                 SyncWmoState(*ExistingActor);
                 return;
             }
-            SyncGameObjectCollision(*ExistingActor, IsSelectable, bSolid);
-            if (IsContainerOrSwitch && (Template || Type == WowGameObjectType::CHEST))
+            const bool bDoorClosedWithoutTransition = bDoor && bSolid && ExistingActor->ActorHasTag(OpenTag);
+            if (IsContainerOrSwitch && (Template || bDoor || Type == WowGameObjectType::CHEST))
                 SyncGameObjectAnimation(Entity, *ExistingActor, bOpen, false);
+            SyncGameObjectCollision(*ExistingActor, IsSelectable, bSolid, bDoorClosedWithoutTransition ? this : nullptr);
             StartGameObjectDespawn(Entity, *ExistingActor);
             return;
         }
@@ -890,6 +933,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     {
         auto* AnimatedMesh=NewObject<USkeletalMeshComponent>(Actor);
         AnimatedMesh->SetSkeletalMesh(SkeletalMesh);
+        if (bDoor) AnimatedMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
         Mesh=AnimatedMesh;
     }
     else
@@ -937,7 +981,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     }
     SyncGameObjectCollision(*Actor, IsSelectable, bSolid);
     SpawnedEntityActors.Add(Entity.Guid,Actor);
-    if (IsContainerOrSwitch && (Template || Type == WowGameObjectType::CHEST))
+    if (IsContainerOrSwitch && (Template || bDoor || Type == WowGameObjectType::CHEST))
         SyncGameObjectAnimation(Entity, *Actor, bOpen, true);
     StartGameObjectDespawn(Entity,*Actor);
     UE_LOG(LogWowGameObjectVisuals,Log,TEXT("%s visual guid=%llu entry=%u display=%u model=%s"),
@@ -953,14 +997,24 @@ void AWowGameplayController::SyncGameObjectAnimation(const FWowGameObjectEntity&
     Actor.Tags.AddUnique(InitializedTag);
     if (bOpen) Actor.Tags.AddUnique(OpenTag);
     else Actor.Tags.Remove(OpenTag);
+    Actor.Tags.Remove(ClosingDoorTag);
 
     auto* Animation = FWowCharacterBuilder::GetAnimationController(&Actor);
     auto* Runtime = Animation ? Animation->GetRuntimeInstance() : nullptr;
     if (Runtime && Runtime->GetM2AnimationId() != int32(DespawnSequence))
     {
-        const int32 Stable = bOpen ? 149 : 147;
-        const int32 Transition = bOpen ? 148 : 146;
-        if ((bInitial || !Runtime->PlayM2Animation(Transition, false)) && !Runtime->PlayM2Animation(Stable, true))
+        const int32 Stable = bOpen ? DoorOpenSequence : DoorClosedSequence;
+        const int32 Transition = bOpen ? DoorOpeningSequence : DoorClosingSequence;
+        if (!bInitial && Runtime->PlayM2Animation(Transition, false))
+        {
+            if (Entity.GetGameObjectType() == WowGameObjectType::DOOR)
+            {
+                // Wrath's CGGameObject_C_Type_Door enables bounds in ANIMSTATE_CLOSED.
+                if (!bOpen) Actor.Tags.AddUnique(ClosingDoorTag);
+                CompleteDoorTransition(*this, Actor, *Runtime, bOpen);
+            }
+        }
+        else if (!Runtime->PlayM2Animation(Stable, true))
             Runtime->PlayM2Animation(Transition, false);
     }
     UE_LOG(LogWowGameObjectVisuals, Log, TEXT("gameobject-state guid=%llu entry=%u state=%u open=%d"),

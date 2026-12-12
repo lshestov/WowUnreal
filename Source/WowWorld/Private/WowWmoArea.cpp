@@ -110,7 +110,9 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
             Result=MoveTemp(Location); Best=Distance;
             bUsesOutdoorSupport = bOutsideBounds;
             Result.Lighting=Room.FallbackLight;
-            Result.OutdoorLight=Result.Indoors?0.f:1.f;
+            // WMOAreaTable overrides area identity, while the group itself chooses unit lighting.
+            Result.bUsesWmoLighting=!(Room.Flags&0x48);
+            Result.OutdoorLight=Result.bUsesWmoLighting?0.f:1.f;
             const auto* Proc=Cast<UProceduralMeshComponent>(Component);
             const auto* Section=Proc?const_cast<UProceduralMeshComponent*>(Proc)->GetProcMeshSection(0):nullptr;
             if(Section && Hit.FaceIndex>=0 && Section->ProcIndexBuffer.IsValidIndex(Hit.FaceIndex*3+2))
@@ -124,7 +126,9 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
                     {
                         W=W.ComponentMax(FVector::ZeroVector); W/=FMath::Max(SMALL_NUMBER,W.X+W.Y+W.Z);
                         Result.Lighting=Room.Lighting[A]*W.X+Room.Lighting[B]*W.Y+Room.Lighting[C]*W.Z;
-                        Result.OutdoorLight=FMath::Clamp(Result.Lighting.A,0.f,1.f);
+                        if (Result.bUsesWmoLighting && Room.OutdoorLightFaces.IsValidIndex(Hit.FaceIndex) &&
+                            Room.OutdoorLightFaces[Hit.FaceIndex])
+                            Result.OutdoorLight=FMath::Clamp(Result.Lighting.A,0.f,1.f);
                     }
                 }
             }

@@ -34,6 +34,7 @@ public:
     virtual void SetText(FText InText) override;
     void RefreshRichStyle(float Scale=0);
     FVector2D MeasureRenderedText(float LayoutScale);
+    float GetMinimumLineHeight() const;
     void SetVerticalJustification(const FString& Value);
     const FString& GetVerticalJustification() const { return VerticalJustification; }
     ETextJustify::Type GetHorizontalJustification() const { return Justification; }

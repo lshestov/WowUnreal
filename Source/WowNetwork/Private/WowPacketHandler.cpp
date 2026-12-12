@@ -5,6 +5,7 @@
 #include "WowWardenHandler.h"
 #include "Misc/ScopeExit.h"
 #include "Formats/Dbc/DbcStore.h"
+#include <ctime>
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacket, Log, All);
 
@@ -367,6 +368,25 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
     OnOpcodeReceived.Broadcast(Opcode);
 }
 
+int32 FWowRealmClock::DayAt(double RealSeconds) const
+{
+    if (!CalendarDate) return 0;
+    const double Minutes = MinuteOfDay + FMath::Max(0., RealSeconds - ReceivedAt) * MinutesPerSecond;
+    const double Days = FMath::FloorToDouble(Minutes / 1440.);
+    const double LastDay = (FDateTime::MaxValue().GetDate() - CalendarDate.GetValue()).GetTotalDays();
+    if (!FMath::IsFinite(Days) || Days < 0. || Days > LastDay) return 0;
+
+    const FDateTime Date = CalendarDate.GetValue() + FTimespan(static_cast<int32>(Days), 0, 0, 0);
+    // Wrath indexes the moon by the Unix day containing the client's local midnight.
+    std::tm Midnight{};
+    Midnight.tm_year = Date.GetYear() - 1900;
+    Midnight.tm_mon = Date.GetMonth() - 1;
+    Midnight.tm_mday = Date.GetDay();
+    Midnight.tm_isdst = -1;
+    const std::time_t Timestamp = std::mktime(&Midnight);
+    return Timestamp == static_cast<std::time_t>(-1) ? 0 : static_cast<int32>(Timestamp / 86400);
+}
+
 void FWowPacketHandler::ResetRealmClock()
 {
     if (RealmClock.IsSet())
@@ -386,7 +406,16 @@ void FWowPacketHandler::HandleLoginSetTimeSpeed(FPacketReader& R)
     const int32 Minute = PackedTime & 63;
     if (Hour >= 24 || Minute >= 60 || !FMath::IsFinite(Speed)) return;
 
-    RealmClock = FWowRealmClock{Hour * 60 + Minute, FMath::Clamp(Speed, 1.f / 60.f, 60.f), FPlatformTime::Seconds()};
+    const int32 WeekDay = (PackedTime >> 11) & 7;
+    const int32 Day = ((PackedTime >> 14) & 63) + 1;
+    const int32 Month = ((PackedTime >> 20) & 15) + 1;
+    const int32 YearOffset = (PackedTime >> 24) & 31;
+    const int32 Year = 2000 + YearOffset;
+    TOptional<FDateTime> CalendarDate;
+    if (YearOffset != 31 && WeekDay < 7 && FDateTime::Validate(Year, Month, Day, Hour, Minute, 0, 0))
+        CalendarDate.Emplace(Year, Month, Day);
+
+    RealmClock = FWowRealmClock{Hour * 60 + Minute, FMath::Clamp(Speed, 1.f / 60.f, 60.f), FPlatformTime::Seconds(), CalendarDate};
     UE_LOG(LogWowPacket, Log, TEXT("Realm clock received: %02d:%02d (%.7f game minutes per second)"),
         Hour, Minute, RealmClock->MinutesPerSecond);
     OnRealmClockChanged.Broadcast();

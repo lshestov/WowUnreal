@@ -41,6 +41,16 @@ FLinearColor FWowWmoLighting::UnitDiffuse(const FLinearColor& Floor)
     Result.A=1; return Result;
 }
 
+FWowWmoUnitLighting FWowWmoLighting::ResolveUnit(const FLinearColor& Floor, const FLinearColor& OutdoorAmbient,
+    const FLinearColor& OutdoorDiffuse, float OutdoorWeight, float AreaScale)
+{
+    // QueryInteriorLighting blends the bands before CMapEntity::Light scales ambient.
+    const FLinearColor Ambient = (FMath::Lerp(UnitAmbient(Floor), OutdoorAmbient, OutdoorWeight) * AreaScale).GetClamped();
+    const FLinearColor Diffuse = FMath::Lerp(UnitDiffuse(Floor), OutdoorDiffuse, OutdoorWeight);
+    // CMap::UpdateEntity increases directional light towards the exterior of a portal.
+    return {Ambient, Diffuse, FMath::Lerp(1.f, 2.5f, OutdoorWeight)};
+}
+
 float FWowWmoLighting::PortalWeight(const FWmoRootData& Root,const FWmoGroupData& Group,const FVector& Position)
 {
     float Weight=0;

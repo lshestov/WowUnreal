@@ -21,6 +21,8 @@
     {"op":"walk","position":[2125.47536,5290.55537,24.70],"range":0.36,"direct":true,"timeout":4},
     {"op":"assert_position","position":[2125.47536,5290.55537,24.70],"tolerance":0.65,"timeout":5},
     {"op":"capture","name":"04-minimap-on-return"},
+    {"op":"wait","seconds":0.85},
+    {"op":"capture","name":"05-stationary-after-return"},
     {"op":"lua","code":"assert(GetCVarDefault('minimapInsideZoom')=='3' and Minimap:GetZoom()==3, 'Expected Wrath indoor minimap zoom at the gate')"}
   ]
 }

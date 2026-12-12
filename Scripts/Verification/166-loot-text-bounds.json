@@ -1,0 +1,22 @@
+{
+  "description": "Reproduce the two adjacent long loot names from run 159 with stock FrameXML controls. Check bounded text, auto height, source strings and slot reuse without random drops.",
+  "character":"",
+  "steps":[
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and LootButton4Text and UnitLevel('player')==42","timeout":30},
+    {"op":"move_pointer","x":0.85,"y":0.45},
+    {"op":"lua","code":"QANames={'Haunch of Meat','Inscribed Leather Boots','Formula: Enchant Weapon - Minor Beastslayer','Linen Cloth'}; local icons={'INV_Misc_Food_18','INV_Boots_05','INV_Scroll_03','INV_Fabric_Linen_01'}; LootFrame.page=1; LootFrame.numLootItems=4; LootFrame:Show(); LootFrame.numLootItems=4; for i=1,4 do local key='LootButton'..i; local button=_G[key]; button.slot=i; _G[key..'IconTexture']:SetTexture('Interface/Icons/'..icons[i]); _G[key..'Text']:SetText(QANames[i]); _G[key..'Count']:Hide(); button:Show(); end; LootButton2Text:SetTextColor(0,1,0); LootButton3Text:SetTextColor(0,1,0); LootFrameUpButton:Hide(); LootFrameDownButton:Hide(); LootFramePrev:Hide(); LootFrameNext:Hide()"},
+    {"op":"wait","seconds":0.45},
+    {"op":"lua","code":"for i=1,4 do local label=_G['LootButton'..i..'Text']; assert(label:IsVisible() and label:GetText()==QANames[i]); print('QA_LABEL',i,label:GetWidth(),label:GetHeight()) end"},
+    {"op":"capture","name":"01-loot-names"},
+    {"op":"lua","code":"local label=UIParent:CreateFontString('QAFullLabel','OVERLAY','GameFontNormal'); label:SetPoint('TOPLEFT',LootFrame,'TOPRIGHT',24,-40); label:SetJustifyH('LEFT'); label:SetWidth(93); label:SetHeight(0); label:SetText(LootButton3Text:GetText()); label:Show(); LootButton1:Hide(); GameTooltip:SetOwner(UIParent,'ANCHOR_NONE'); GameTooltip:SetPoint('TOPLEFT',LootFrame,'BOTTOMLEFT',20,-12); GameTooltip:SetText(LootButton3Text:GetText()); GameTooltip:Show()"},
+    {"op":"wait","seconds":0.45},
+    {"op":"lua","code":"assert(LootButton3Text:GetText()==QANames[3] and QAFullLabel:GetText()==QANames[3] and GameTooltipTextLeft1:GetText()==QANames[3])"},
+    {"op":"capture","name":"02-auto-and-tooltip"},
+    {"op":"lua","code":"GameTooltip:Hide(); QAFullLabel:Hide(); LootButton3Text:SetText('Runecloth'); assert(LootButton3Text:GetText()=='Runecloth'); LootButton1:Show()"},
+    {"op":"wait","seconds":0.45},
+    {"op":"capture","name":"03-short-replacement"},
+    {"op":"lua","code":"assert(LootButton3Text:GetHeight()<=38.1); LootButton3Text:SetText(QANames[3]); QAFullLabel:Show()"},
+    {"op":"wait","seconds":0.35},
+    {"op":"lua","code":"assert(LootButton3Text:GetText()==QANames[3] and LootButton3Text:GetHeight()<=38.1 and QAFullLabel:GetHeight()>38.1, 'Expected a bounded loot label and an expanding unconstrained label')"}
+  ]
+}

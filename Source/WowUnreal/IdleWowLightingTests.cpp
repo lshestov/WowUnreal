@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/TextureCube.h"
 #include "Components/PointLightComponent.h"
@@ -37,11 +38,19 @@ bool FLightingRealmClock::RunTest(const FString&)
         const auto Clock = Handler.RealmClock.GetValue();
         TestEqual(TEXT("Use realm-local hours and minutes"), Clock.MinuteOfDay, 1439);
         TestEqual(TEXT("Use server speed and wrap around midnight"), Clock.MinutesAt(Clock.ReceivedAt + 3.), 5.);
+        TestEqual(TEXT("Invalid month does not supply a lunar epoch"),Clock.DayAt(Clock.ReceivedAt),0);
+        auto Dated = Data;
+        Dated[2] = 0xb2; // December 12, 2024, 23:59
+        Handler.HandlePacket(WowOpcode::SMSG_LOGIN_SETTIMESPEED, Dated);
+        const auto BeforeMidnight = Handler.RealmClock.GetValue();
+        const auto Day = BeforeMidnight.DayAt(BeforeMidnight.ReceivedAt);
+        TestTrue(TEXT("Packed civil date reaches the sky clock"),Day>20000);
+        TestEqual(TEXT("Lunar clock advances on the same frame as the minutes wrap"),BeforeMidnight.DayAt(BeforeMidnight.ReceivedAt+.5),Day+1);
         Handler.HandlePacket(WowOpcode::SMSG_LOGIN_SETTIMESPEED, {0, 0, 0, 0});
-        TestEqual(TEXT("A truncated update preserves the previous clock"), Handler.RealmClock->ReceivedAt, Clock.ReceivedAt);
-        const double BeforeBind = Clock.MinutesAt(FPlatformTime::Seconds());
+        TestEqual(TEXT("A truncated update preserves the previous clock"), Handler.RealmClock->ReceivedAt, BeforeMidnight.ReceivedAt);
+        const double BeforeBind = BeforeMidnight.MinutesAt(FPlatformTime::Seconds());
         Controller->BindEntityEvents();
-        const double AfterBind = Clock.MinutesAt(FPlatformTime::Seconds());
+        const double AfterBind = BeforeMidnight.MinutesAt(FPlatformTime::Seconds());
         const double ReplayOffset = FMath::Fmod(Sky->TimeOfDay - BeforeBind + 1440., 1440.);
         const double BindDuration = FMath::Fmod(AfterBind - BeforeBind + 1440., 1440.);
         TestTrue(TEXT("Late binding replays the cached time into the sky"),
@@ -162,6 +171,22 @@ bool FLightingSunCycle::RunTest(const FString&)
         TestTrue(TEXT("Cascades stay local to the player"),Light->DynamicShadowDistanceMovableLight<=15000 && Light->DynamicShadowCascades<=3);
     }
     Sky->TimeOfDay=0; Sky->TimeSpeed=0; Sky->Tick(.1f);
+    auto* Sun = FindObjectFast<UStaticMeshComponent>(Sky, TEXT("SunDiscComp"));
+    auto* Moon = FindObjectFast<UStaticMeshComponent>(Sky, TEXT("MoonDiscComp"));
+    auto* Second = FindObjectFast<UStaticMeshComponent>(Sky, TEXT("SecondMoonDiscComp"));
+    if (TestNotNull(TEXT("Solar disc"),Sun) && TestNotNull(TEXT("Primary moon"),Moon) && TestNotNull(TEXT("Blue moon"),Second))
+    {
+        TestTrue(TEXT("Both moons are visible at the start of the 17-day cycle"),!Sun->IsVisible() && Moon->IsVisible() && Second->IsVisible());
+        TestTrue(TEXT("Moon at 55 degrees with mirrored azimuth"), Moon->GetComponentRotation().Equals(FRotator(55,-45,0),.01));
+        TestTrue(TEXT("Second moon has its own bearing"), Second->GetComponentRotation().Equals(FRotator(55,-135,0),.01));
+        Sky->FreezeTime(0,1); Sky->Tick(.1f);
+        TestTrue(TEXT("The 1.7 day cycle is independent of the primary moon"), Moon->IsVisible() && !Second->IsVisible());
+        Sky->FreezeTime(720); Sky->Tick(.1f);
+        TestTrue(TEXT("Noon uses the visible body's distinct path"), Sun->IsVisible() && !Moon->IsVisible() && Sun->GetComponentRotation().Equals(FRotator(85,-45,0),.01));
+        Sky->FreezeTime(240); Sky->Tick(.1f);
+        TestTrue(TEXT("Moonset precedes sunrise"),!Moon->IsVisible() && !Sun->IsVisible());
+        Sky->FreezeTime(0); Sky->Tick(.1f);
+    }
     for (auto* Light:Lights) if (Light->GetName()==TEXT("SunLight")) TestFalse(TEXT("Sun does not illuminate the world at midnight"),Light->IsVisible());
     Sky->TimeOfDay=1200; Sky->TimeSpeed=1.f/60.f;
     const double Before=Sky->TimeOfDay;
@@ -247,6 +272,19 @@ bool FLightingWmoPortal::RunTest(const FString&)
     TestTrue(TEXT("Baked hue survives away from the door"),Colors[1].R>Colors[1].G && Colors[1].G>Colors[1].B);
     const auto Fill=FWowWmoLighting::UnitDiffuse(FLinearColor(.1f,.2f,.3f))+FWowWmoLighting::UnitAmbient(FLinearColor(.1f,.2f,.3f));
     TestTrue(TEXT("Original diffuse minimum and ambient cap retain the floor hue"),FMath::IsNearlyEqual(Fill.B,168.f/255.f+.3f,1.e-5f) && FMath::IsNearlyEqual(Fill.R/Fill.B,1.f/3.f,1.e-5f));
+    // Valiance Keep gate floor and the Northrend day bands, rounded to bytes.
+    const FLinearColor Floor(116.f/255.f,88.f/255.f,57.f/255.f);
+    const FLinearColor MapAmbient(31.f/255.f,82.f/255.f,125.f/255.f);
+    const FLinearColor MapDiffuse(199.f/255.f,168.f/255.f,134.f/255.f);
+    const auto Gate=FWowWmoLighting::ResolveUnit(Floor,MapAmbient,MapDiffuse,2.f/3.f,2.2f);
+    TestTrue(TEXT("The gate applies the character multiplier to mixed ambient bytes"),
+        FMath::IsNearlyEqual(Gate.Ambient.R,116.f/255.f,.001f) &&
+        FMath::IsNearlyEqual(Gate.Ambient.B,218.f/255.f,.001f));
+    TestTrue(TEXT("The gate mixes warm directional light and keeps the original portal gain"),
+        FMath::IsNearlyEqual(Gate.Diffuse.R,(168.f+2.f*199.f)/765.f,1.e-5f) && FMath::IsNearlyEqual(Gate.DiffuseScale,2.f));
+    const auto Exterior=FWowWmoLighting::ResolveUnit(Floor,MapAmbient,MapDiffuse,1.f,2.2f);
+    TestTrue(TEXT("Full outdoor weight uses the authored map bands"),
+        Exterior.Diffuse.Equals(MapDiffuse,1.e-5f) && Exterior.Ambient.Equals((MapAmbient*2.2f).GetClamped(),1.e-5f));
     Group.VertexColors.Pop(); TestTrue(TEXT("Incomplete MOCV falls back without indexing missing vertices"),FWowWmoLighting::Prepare(Root,Group).IsEmpty());
     return true;
 }

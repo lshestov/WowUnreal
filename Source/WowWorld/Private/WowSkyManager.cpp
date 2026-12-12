@@ -1,4 +1,8 @@
 #include "WowSkyManager.h"
+#include "WowTextureFactory.h"
+#include "Engine/Texture2D.h"
+#include "Formats/BlpParser.h"
+#include "Mpq/MpqManager.h"
 #include "WowOutdoorWaterSubsystem.h"
 #include "WowWorldManager.h"
 #include "WowWmoArea.h"
@@ -58,8 +62,10 @@ void AWowSkyManager::EndPlay(const EEndPlayReason::Type Reason)
 void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
 {
     SubjectRefresh-=DeltaTime;
-    const APawn* Pawn=UGameplayStatics::GetPlayerPawn(this,0);
+    APawn* Pawn=UGameplayStatics::GetPlayerPawn(this,0);
     if(!Pawn) {WorldColor->bEnabled=false; return;}
+    const auto* PawnMesh=Pawn->FindComponentByClass<USkeletalMeshComponent>();
+    const bool bLightPlayer=PawnMesh && PawnMesh->LightingChannels.bChannel1;
     const FVector Focus=Pawn->GetActorLocation();
     if(SubjectRefresh<=0)
     {
@@ -70,34 +76,57 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
         SubjectRefresh=1; LightingSubjects.Reset(); LightingCursor=0;
         for(TActorIterator<AActor> It(GetWorld());It;++It)
         {
-            if(FVector::DistSquared(It->GetActorLocation(),Focus)>FMath::Square(10000.)) continue;
+            if(*It==Pawn || FVector::DistSquared(It->GetActorLocation(),Focus)>FMath::Square(10000.)) continue;
             auto* Mesh=It->FindComponentByClass<USkeletalMeshComponent>();
             if(Mesh && Mesh->LightingChannels.bChannel1) LightingSubjects.Add(*It);
         }
         LightingSubjects.Sort([&](const auto& A,const auto& B){return FVector::DistSquared(A->GetActorLocation(),Focus)<FVector::DistSquared(B->GetActorLocation(),Focus);});
-        if(LightingSubjects.Num()>64) LightingSubjects.SetNum(64);
-        for(auto It=UnitLights.CreateIterator();It;++It) if(!It.Key().IsValid() || !LightingSubjects.Contains(It.Key()))
-            {if(It.Value().IsValid()) It.Value()->DestroyComponent(); It.RemoveCurrent();}
+        const int32 NearbyLimit=bLightPlayer ? 63 : 64;
+        if(LightingSubjects.Num()>NearbyLimit) LightingSubjects.SetNum(NearbyLimit);
+        for(auto It=UnitLights.CreateIterator();It;++It)
+        {
+            if ((bLightPlayer && It.Key().Get()==Pawn) || LightingSubjects.Contains(It.Key())) continue;
+            if (It.Value().IsValid()) It.Value()->DestroyComponent();
+            It.RemoveCurrent();
+        }
     }
     CharacterAmbientScale = FMath::Lerp(CharacterAmbientScale, TargetCharacterAmbientScale, FMath::Min(DeltaTime, 1.f));
+    const FLinearColor SkyAmbient = DecodeLightingBand(OutdoorAmbientBand);
     const FLinearColor AreaFill = bHasDbcLights
-        ? DecodeLightingBand(OutdoorAmbientBand * CharacterAmbientScale) - DecodeLightingBand(OutdoorAmbientBand)
+        ? DecodeLightingBand(OutdoorAmbientBand * CharacterAmbientScale) - SkyAmbient
         : FLinearColor::Black;
-    for(int32 N=0;N<FMath::Min(16,LightingSubjects.Num());++N)
+    const FLinearColor OutdoorDiffuse = bHasDbcLights ? BlendZoneColor(LP_GlobalDiffuse, Focus) : FLinearColor::Black;
+    // Sample the player every lighting tick; the nearby NPC cursor can take
+    // several ticks to wrap, long enough to show stale light at a doorway.
+    const int32 FirstNpc=bLightPlayer ? 1 : 0;
+    const int32 Updates=FirstNpc+FMath::Min(16-FirstNpc,LightingSubjects.Num());
+    for(int32 N=0;N<Updates;++N)
     {
-        if(LightingCursor>=LightingSubjects.Num()) LightingCursor=0;
-        auto Subject=LightingSubjects[LightingCursor++]; if(!Subject.IsValid()) continue;
+        TWeakObjectPtr<AActor> Subject(Pawn);
+        if (N>=FirstNpc)
+        {
+            if(LightingCursor>=LightingSubjects.Num()) LightingCursor=0;
+            Subject=LightingSubjects[LightingCursor++];
+        }
+        if(!Subject.IsValid()) continue;
         const auto Room=UWowWmoAreaComponent::Locate(GetWorld(),Subject->GetActorLocation()+FVector(0,0,20),CurrentMapId);
-        const float Blend=Room.Indoors?1.f-Room.OutdoorLight:0.f;
-        // The skylight already supplies outdoor ambient. Add only the area's
-        // character-specific increase to the material, including at portals.
-        const FLinearColor RoomAmbient = (FWowWmoLighting::UnitAmbient(Room.Lighting) * CharacterAmbientScale).GetClamped();
-        const FLinearColor Ambient = FMath::Lerp(AreaFill, RoomAmbient, Blend);
+        const float OutdoorWeight=Room.OutdoorLight;
+        const float InteriorWeight=1.f-OutdoorWeight;
+        const auto UnitLight=FWowWmoLighting::ResolveUnit(Room.Lighting, OutdoorAmbientBand, OutdoorDiffuse,
+            bHasDbcLights ? OutdoorWeight : 0.f, CharacterAmbientScale);
+        // The global skylight already supplies part of the target ambient.
+        // A lit material can add the remaining channels to its emissive term.
+        FLinearColor Ambient=AreaFill;
+        if (Room.bUsesWmoLighting)
+        {
+            Ambient=bHasDbcLights ? (DecodeLightingBand(UnitLight.Ambient)-SkyAmbient).GetClamped()
+                : FMath::Lerp(AreaFill, UnitLight.Ambient, InteriorWeight);
+        }
         TInlineComponentArray<UMeshComponent*> Meshes(Subject.Get());
         for(auto* Mesh:Meshes) for(int32 I=0;I<Mesh->GetNumMaterials();++I)
             if(auto* Material=Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(I))) Material->SetVectorParameterValue(TEXT("WowInteriorAmbient"),Ambient);
         auto* Light=UnitLights.FindRef(Subject).Get();
-        if(Blend<=.001f || Room.Lighting.IsAlmostBlack()) {if(Light) Light->SetVisibility(false); continue;}
+        if(InteriorWeight<=.001f || UnitLight.Diffuse.IsAlmostBlack()) {if(Light) Light->SetVisibility(false); continue;}
         if(!Light)
         {
             Light=NewObject<UPointLightComponent>(Subject.Get(),TEXT("WowUnitInteriorLight")); Subject->AddInstanceComponent(Light);
@@ -107,12 +136,16 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
             Light->MaxDrawDistance=8000; Light->MaxDistanceFadeRange=1000; Light->ComponentTags.Add(TEXT("WowUnitInteriorLight")); Light->RegisterComponent();
             UnitLights.Add(Subject,Light);
         }
-        FLinearColor Color=FWowWmoLighting::UnitDiffuse(Room.Lighting); const float Bright=FMath::Max3(Color.R,Color.G,Color.B);
-        Color/=FMath::Max(1.f,Bright); Color.A=1;
         // Original fixed interior direction (-.30822,-.30822,-.9), converted
-        // from movement coordinates to UE; independent of the unit's facing.
-        Light->SetWorldLocation(Subject->GetActorLocation()+FVector(.30822,-.30822,.9)*250);
-        Light->SetLightColor(Color); Light->SetIntensity(4.f*FMath::Max(1.f,Bright)*Blend); Light->SetVisibility(true);
+        // from movement coordinates to UE, blends into the map light at portals.
+        const FVector InteriorDirection(.30822,-.30822,.9);
+        const FVector Direction=bHasDbcLights && SunLight
+            ? FMath::Lerp(InteriorDirection, -SunLight->GetForwardVector(), OutdoorWeight).GetSafeNormal()
+            : InteriorDirection;
+        Light->SetWorldLocation(Subject->GetActorLocation()+Direction*250);
+        Light->SetLightColor(UnitLight.Diffuse);
+        // Fade the additional point out where the global directional light takes over.
+        Light->SetIntensity(4.f*UnitLight.DiffuseScale*InteriorWeight); Light->SetVisibility(true);
     }
 }
 
@@ -248,7 +281,7 @@ static UStaticMesh* BuildDomeMesh(
 	UObject* Outer,
 	const TArray<FVector>& Vertices,
 	const TArray<int32>& Indices,
-	const TArray<FVector4f>& Colors)
+	const TArray<FVector4f>& Colors, bool bDiscUV = false)
 {
 	FMeshDescription MeshDesc;
 	FStaticMeshAttributes Attrs(MeshDesc);
@@ -280,7 +313,7 @@ static UStaticMesh* BuildDomeMesh(
 		Normals[IID] = FVector3f(0, 0, -1);
 		Tangents[IID] = FVector3f(1, 0, 0);
 		BinormalSigns[IID] = 1.0f;
-		UVs.Set(IID, 0, FVector2f(Colors[v].X, 0.0f)); // Store height in U
+		UVs.Set(IID, 0, FVector2f(Colors[v].X, bDiscUV ? Colors[v].Y : 0.0f));
 		VColors[IID] = Colors[v];
 	}
 
@@ -598,13 +631,36 @@ void AWowSkyManager::CreateCloudMesh()
 	UE_LOG(LogWowSky, Log, TEXT("Cloud mesh created"));
 }
 
+namespace
+{
+constexpr float DiscDistance = 850000.f;
+// DayNight places a one-unit billboard twelve units from the eye.
+constexpr float DiscUnit = DiscDistance / 12.f;
+
+struct FBodyKey
+{
+	double Minute;
+	double Value;
+};
+
+// The last key also interpolates to the first across midnight.
+template <int32 N>
+double BodyCurve(double Minute, const FBodyKey (&Keys)[N])
+{
+	int32 Upper = 0;
+	while (Upper < N && Keys[Upper].Minute < Minute) ++Upper;
+	const auto& A = Keys[(Upper + N - 1) % N];
+	const auto& B = Keys[Upper % N];
+	const double Start = A.Minute - (Upper == 0 ? 1440. : 0.);
+	const double End = B.Minute + (Upper == N ? 1440. : 0.);
+	return FMath::Lerp(A.Value, B.Value, (Minute - Start) / (End - Start));
+}
+}
+
 void AWowSkyManager::CreateCelestialDiscs()
 {
-	const float SunSize = 30000.0f;
-	const float MoonSize = 20000.0f;
 
-	// Both disc materials are two-sided and emit a uniform color. Give the
-	// billboard a circular silhouette without drawing coincident back faces.
+	// Until archives are ready the white default texture needs a round silhouette.
 	auto MakeDiscMesh = [this](float Size) -> UStaticMesh*
 	{
 		TArray<FVector> Verts;
@@ -667,91 +723,88 @@ void AWowSkyManager::CreateCelestialDiscs()
 #endif
 	};
 
-	// Sun disc
-	UStaticMesh* SunMesh = MakeDiscMesh(SunSize);
-	SunDiscMaterial = MakeDiscMaterial(TEXT("SunDiscMat"), FLinearColor(3.0f, 2.5f, 1.5f)); // Bright warm
+	UStaticMesh* Fallback = MakeDiscMesh(DiscUnit);
+	auto CreateBody = [&](const TCHAR* Name, UMaterialInstanceDynamic* Material)
+	{
+		auto* Mesh = NewObject<UStaticMeshComponent>(this, FName(Name));
+		Mesh->SetStaticMesh(Fallback);
+		Mesh->SetMaterial(0, Material);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetCastShadow(false);
+		Mesh->bAffectDistanceFieldLighting = false;
+		Mesh->SetupAttachment(GetRootComponent());
+		Mesh->RegisterComponent();
+		return Mesh;
+	};
 
-	SunDiscMesh = NewObject<UStaticMeshComponent>(this, TEXT("SunDiscComp"));
-	SunDiscMesh->SetStaticMesh(SunMesh);
-	SunDiscMesh->SetMaterial(0, SunDiscMaterial);
-	SunDiscMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	SunDiscMesh->SetCastShadow(false);
-	SunDiscMesh->bAffectDistanceFieldLighting = false;
-	SunDiscMesh->RegisterComponent();
-	SunDiscMesh->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
+	SunDiscMaterial = MakeDiscMaterial(TEXT("SunDiscMat"), FLinearColor::White);
+	MoonDiscMaterial = MakeDiscMaterial(TEXT("MoonDiscMat"), FLinearColor::White);
+	SecondMoonDiscMaterial = MakeDiscMaterial(TEXT("SecondMoonDiscMat"), FLinearColor::White);
+	SunDiscMesh = CreateBody(TEXT("SunDiscComp"), SunDiscMaterial);
+	MoonDiscMesh = CreateBody(TEXT("MoonDiscComp"), MoonDiscMaterial);
+	SecondMoonDiscMesh = CreateBody(TEXT("SecondMoonDiscComp"), SecondMoonDiscMaterial);
+	LoadDiscTextures();
+}
 
-	// Moon disc
-	UStaticMesh* MoonMeshAsset = MakeDiscMesh(MoonSize);
-	MoonDiscMaterial = MakeDiscMaterial(TEXT("MoonDiscMat"), FLinearColor(0.6f, 0.65f, 0.9f)); // Cool blue-white
+void AWowSkyManager::LoadDiscTextures()
+{
+	const auto* WorldManager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(this, AWowWorldManager::StaticClass()));
+	const auto* Mpq = WorldManager ? WorldManager->GetMpqManager() : nullptr;
+	if (!Mpq || !Mpq->IsInitialized()) return;
+	bDiscTexturesLoaded = true;
 
-	MoonDiscMesh = NewObject<UStaticMeshComponent>(this, TEXT("MoonDiscComp"));
-	MoonDiscMesh->SetStaticMesh(MoonMeshAsset);
-	MoonDiscMesh->SetMaterial(0, MoonDiscMaterial);
-	MoonDiscMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	MoonDiscMesh->SetCastShadow(false);
-	MoonDiscMesh->bAffectDistanceFieldLighting = false;
-	MoonDiscMesh->RegisterComponent();
-	MoonDiscMesh->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
-
-	UE_LOG(LogWowSky, Log, TEXT("Celestial discs created (sun=%.0f, moon=%.0f)"), SunSize, MoonSize);
+	// Use a single shared quad. Alpha in the original BLP defines the outline.
+	const float H = DiscUnit * .5f;
+	auto* Quad = BuildDomeMesh(this,
+		{FVector(0,-H,H), FVector(0,H,H), FVector(0,-H,-H), FVector(0,H,-H)},
+		{0,2,1,1,2,3},
+		{FVector4f(0,0,1,1), FVector4f(1,0,1,1), FVector4f(0,1,1,1), FVector4f(1,1,1,1)}, true);
+	auto Bind = [&](UStaticMeshComponent* Mesh, UMaterialInstanceDynamic* Material, const TCHAR* Name)
+	{
+		TArray<uint8> Bytes;
+		const FString Path = FString::Printf(TEXT("Textures\\%s.blp"), Name);
+		if (!Mesh || !Material || !Quad || !Mpq->ReadFile(Path, Bytes)) return;
+		auto* Texture = FWowTextureFactory::CreateTexture(FBlpParser::Parse(Bytes), Name, true);
+		if (!Texture) return;
+		Material->SetTextureParameterValue(TEXT("DiscTexture"), Texture);
+		Mesh->SetStaticMesh(Quad);
+		UE_LOG(LogWowSky, Log, TEXT("Loaded celestial disc %s %dx%d"), Name, Texture->GetSizeX(), Texture->GetSizeY());
+	};
+	Bind(SunDiscMesh, SunDiscMaterial, TEXT("sunCenter"));
+	Bind(MoonDiscMesh, MoonDiscMaterial, TEXT("moon"));
+	Bind(SecondMoonDiscMesh, SecondMoonDiscMaterial, TEXT("moon02"));
 }
 
 void AWowSkyManager::UpdateCelestialDiscs()
 {
-	const float DiscDistance = 850000.0f;
-
-	FVector CameraPos = FVector::ZeroVector;
-	if (APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
+	// DayNight::SetPlanets uses separate paths for the sky sprites and the
+	// directional light. Angles here are elevation above the horizon in degrees.
+	static constexpr FBodyKey SunAltitude[] = {{330,-10}, {715,85}, {725,85}, {1290,-10}};
+	static constexpr FBodyKey MoonAltitude[] = {{0,55}, {5,55}, {240,-10}, {1320,-10}, {1435,55}};
+	static constexpr FBodyKey SunScale[] = {{360,2}, {405,1}, {1215,1}, {1260,2}};
+	static constexpr FBodyKey MoonScale[] = {{60,1}, {240,1.5}, {1320,1.5}, {1439,1}};
+	static constexpr FBodyKey SecondAzimuth[] = {{0,135}, {240,150}, {1320,165}};
+	const auto* Pawn = UGameplayStatics::GetPlayerPawn(this, 0);
+	const FVector Origin = Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector;
+	const FLinearColor Tint = bHasDbcLights ? BlendZoneColor(LP_SunColor, Origin) : GetSunColorFallback();
+	auto Place = [&](UStaticMeshComponent* Mesh, UMaterialInstanceDynamic* Material,
+		double Altitude, double Azimuth, double Size, const FLinearColor& Color)
 	{
-		CameraPos = Pawn->GetActorLocation();
-	}
-
-	float NormalizedTime = TimeOfDay / 1440.0f;
-	float SunPitch = -90.0f * FMath::Sin(NormalizedTime * PI);
-	float SunYaw = (NormalizedTime * 360.0f) + 180.0f;
-	bool bSunAboveHorizon = SunPitch < -5.0f;
-
-	if (SunDiscMesh)
-	{
-		// Position sun disc along the sun's direction vector from camera
-		FRotator SunRot(SunPitch, SunYaw, 0.0f);
-		FVector SunDir = SunRot.Vector();
-		FVector SunPos = CameraPos - SunDir * DiscDistance; // Light points toward origin
-
-		SunDiscMesh->SetWorldLocation(SunPos);
-		// Billboard: face the camera
-		FRotator FaceCamera = (CameraPos - SunPos).Rotation();
-		SunDiscMesh->SetWorldRotation(FaceCamera);
-		SunDiscMesh->SetVisibility(bSunAboveHorizon);
-
-		// Tint sun disc color based on time (warm at sunrise/sunset)
-		if (SunDiscMaterial)
-		{
-			FLinearColor SunColor;
-			if (bHasDbcLights)
-			{
-				SunColor = BlendZoneColor(LP_SunColor, CameraPos) * 3.0f;
-			}
-			else
-			{
-				SunColor = GetSunColorFallback() * 3.0f;
-			}
-			SunDiscMaterial->SetVectorParameterValue(TEXT("DiscColor"), SunColor);
-		}
-	}
-
-	if (MoonDiscMesh)
-	{
-		// Moon is opposite the sun
-		FRotator MoonRot(SunPitch + 180.0f, SunYaw + 180.0f, 0.0f);
-		FVector MoonDir = MoonRot.Vector();
-		FVector MoonPos = CameraPos - MoonDir * DiscDistance;
-
-		MoonDiscMesh->SetWorldLocation(MoonPos);
-		FRotator FaceCamera = (CameraPos - MoonPos).Rotation();
-		MoonDiscMesh->SetWorldRotation(FaceCamera);
-		MoonDiscMesh->SetVisibility(!bSunAboveHorizon);
-	}
+		if (!Mesh) return;
+		Mesh->SetVisibility(Altitude > 0.);
+		if (Altitude <= 0.) return;
+		const FRotator Rotation(Altitude, -Azimuth, 0.);
+		Mesh->SetWorldLocationAndRotation(Origin + Rotation.Vector() * DiscDistance, Rotation);
+		Mesh->SetWorldScale3D(FVector(Size));
+		if (Material) Material->SetVectorParameterValue(TEXT("DiscColor"), Color);
+	};
+	Place(SunDiscMesh, SunDiscMaterial, BodyCurve(TimeOfDay, SunAltitude), 45., BodyCurve(TimeOfDay, SunScale), Tint);
+	Place(MoonDiscMesh, MoonDiscMaterial, BodyCurve(TimeOfDay, MoonAltitude), 45., 1.75 * BodyCurve(TimeOfDay, MoonScale), Tint);
+	// The second moon repeats every 1.7 days. Reduce the date before computing
+	// the phase so a long-running realm retains sub-minute precision.
+	const double Cycle = FMath::Fmod((RealmDay % 17) * 1440. + TimeOfDay, 2448.) / 1.7;
+	Place(SecondMoonDiscMesh, SecondMoonDiscMaterial, BodyCurve(Cycle, MoonAltitude),
+		BodyCurve(Cycle, SecondAzimuth), BodyCurve(Cycle, MoonScale), FLinearColor::White);
 }
 
 void AWowSkyManager::LoadLightZones(int32 MapId)
@@ -776,9 +829,10 @@ void AWowSkyManager::LoadLightZones(int32 MapId)
 	UE_LOG(LogWowSky, Log, TEXT("Loaded %d light zones for map %d"), MapLights.Num(), MapId);
 }
 
-void AWowSkyManager::ApplyRealmTime(double Minutes, float MinutesPerSecond)
+void AWowSkyManager::ApplyRealmTime(double Minutes, float MinutesPerSecond, int32 Day)
 {
 	if (bTimeOverride) return;
+	RealmDay = Day;
 	TimeOfDay = Minutes;
 	TimeSpeed = MinutesPerSecond;
 	LastRealmClockTick = FPlatformTime::Seconds();
@@ -790,14 +844,16 @@ void AWowSkyManager::ResetRealmTime()
 {
 	if (!LastRealmClockTick.IsSet()) return;
 	LastRealmClockTick.Reset();
+	RealmDay = 0;
 	TimeOfDay = GetDefault<AWowSkyManager>()->TimeOfDay;
 	TimeSpeed = GetDefault<AWowSkyManager>()->TimeSpeed;
 	EnvironmentElapsed = .1f;
 }
 
-void AWowSkyManager::FreezeTime(double Minutes)
+void AWowSkyManager::FreezeTime(double Minutes, int32 Day)
 {
 	bTimeOverride = true;
+	RealmDay = Day;
 	LastRealmClockTick.Reset();
 	TimeOfDay = FMath::Clamp(Minutes, 0., 1439.9);
 	TimeSpeed = 0;
@@ -818,8 +874,10 @@ void AWowSkyManager::Tick(float DeltaTime)
 	}
 	if (TimeSpeed != 0.0f)
 	{
-		TimeOfDay = FMath::Fmod(TimeOfDay + TimeSpeed * ElapsedSeconds, 1440.);
-		if (TimeOfDay < 0.) TimeOfDay += 1440.;
+		const double Unwrapped = TimeOfDay + TimeSpeed * ElapsedSeconds;
+		const int32 ElapsedDays = FMath::FloorToInt(Unwrapped / 1440.);
+		RealmDay += ElapsedDays;
+		TimeOfDay = Unwrapped - ElapsedDays * 1440.;
 	}
 
 	// Keep skydome and clouds centered on camera
@@ -848,6 +906,7 @@ void AWowSkyManager::Tick(float DeltaTime)
 		const auto& Dbc=FDbcStore::Get();
 		if(!bLightTablesReady && Dbc.Lights().Num()>0 && Dbc.LightIntParams().Num()>0)
 			LoadLightZones(CurrentMapId);
+		if (!bDiscTexturesLoaded) LoadDiscTextures();
 		// DBC/room work stays bounded at 10 Hz; it must not quantize shadows.
 		UpdateInteriorUnits(EnvironmentElapsed); EnvironmentElapsed=0;
 		UpdateLightColors(); UpdateOutdoorWaterLighting(); UpdateFog(); UpdateSkydome(); UpdateClouds();
