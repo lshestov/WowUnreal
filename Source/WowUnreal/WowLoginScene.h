@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "WowLoginSoundTimeline.h"
 #include "WowLoginScene.generated.h"
 class AWowWorldManager;
 class AWowAudioManager;
@@ -23,7 +24,7 @@ public:
     UMaterialInstanceDynamic* GetDisplayMaterial() const {return Composite;}
     const TSharedPtr<const FM2Data>& GetModel() const {return Model;}
     UWowM2EmitterComponent* GetRenderer() const {return Renderer;}
-    float GetAgeMs() const;
+    double GetAgeMs() const;
     FVector GetCameraPosition() const;
     virtual void Tick(float Delta) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
@@ -41,7 +42,9 @@ private:
     UPROPERTY() TObjectPtr<UWowM2EmitterComponent> Renderer;
     TWeakObjectPtr<AWowAudioManager> AudioManager;
     TSharedPtr<const FM2Data> Model;
+    TArray<FWowLoginSoundCue> SoundCues;
+    uint32 SoundLoopMs=0;
     double Started=0;
-    float LastEventMs=-1;
+    double LastEventMs=-1;
     float SourceGlow=0;
 };

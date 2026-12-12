@@ -2,8 +2,10 @@
 #include "Formats/M2Parser.h"
 #include "Formats/Dbc/SoundEntriesDbc.h"
 #include "WowAudioManager.h"
+#include "WowPcmSoundWave.h"
 #include "WowExpansionTypes.h"
 #include "WowM2Lighting.h"
+#include "WowLoginSoundTimeline.h"
 #include "Coord/WowCoordinate.h"
 #include "Mpq/MpqManager.h"
 
@@ -94,6 +96,7 @@ bool FIdleWowGlueAudio::RunTest(const FString&)
     FString Path;if(!FParse::Value(FCommandLine::Get(),TEXT("wowdata="),Path)) return false;
     FMpqManager Mpq;if(!Mpq.Initialize(Path)) return false;TArray<uint8> Raw;if(!Mpq.ReadFile(TEXT("DBFilesClient\\SoundEntries.dbc"),Raw)) return false;
     FDbcParser Parser;if(!Parser.Parse(Raw)) return false;FSoundEntriesDbc Entries;if(!Entries.Load(Parser)) return false;
+    TMap<uint32, AWowAudioManager::FDecodedSound> ModelSounds;
     for(uint32 Id:{10924u,10925u,12765u,14143u,14144u,14145u,14146u})
     {
         const auto* E=Entries.GetById(Id);if(!TestNotNull(TEXT("Glue sound resolved through original DBC"),E)) return false;
@@ -101,9 +104,90 @@ bool FIdleWowGlueAudio::RunTest(const FString&)
         const auto D=AWowAudioManager::DecodeSound(Raw);if(!TestTrue(TEXT("Source format decodes to PCM"),D.Pcm.IsValid())) return false;
         bool Nonzero=false;for(const uint8 B:*D.Pcm) if(B){Nonzero=true;break;}TestTrue(TEXT("Decoded audio has nonzero samples"),Nonzero);
         TestTrue(TEXT("Valid PCM channel/frame alignment"),D.Channels>0 && D.Pcm->Num()%(D.Channels*2)==0);
+        if (Id >= 14143 && Id <= 14146) ModelSounds.Add(Id, D);
         if(Id==12765){TestEqual(TEXT("Original MP3 rate"),D.Rate,48000u);TestEqual(TEXT("Original MP3 stereo"),D.Channels,uint16(2));TestTrue(TEXT("Full title track decoded, not only its first frame"),float(D.Pcm->Num())/(D.Rate*D.Channels*2)>540);}
     }
+    const TArray<FWowLoginSoundCue> WrathCues = {
+        {7000, 14143}, {10533, 14144}, {15067, 14145}, {26233, 14146}
+    };
+    constexpr double ResumeMs = 155667.0;
+    int32 ResumeVoices = 0;
+    VisitWowLoginSoundCues(WrathCues, 66667, 74850, ResumeMs, [&](uint32 Id, double AtMs)
+    {
+        const auto& Decoded = ModelSounds.FindChecked(Id);
+        auto* Wave = NewObject<UWowPcmSoundWave>();
+        Wave->Pcm = Decoded.Pcm;
+        Wave->NumChannels = Decoded.Channels;
+        const double AgeSeconds = (ResumeMs - AtMs) * .001;
+        const auto Frame = Wave->SetInitialPlaybackAge(AgeSeconds, Decoded.Rate);
+        if (!Frame) return;
+        ++ResumeVoices;
+        TestEqual(TEXT("Only the final 14145 still has audio after the 81-second pause"), Id, 14145u);
+        TestEqual(TEXT("Active sound's scene occurrence"), AtMs, 148401.0);
+        TestTrue(TEXT("Starting frame matches 7.266 seconds to one frame"),
+            FMath::Abs(double(*Frame) / Decoded.Rate - 7.266) <= 1.0 / Decoded.Rate + 1.e-9);
+        const int32 FrameBytes = Decoded.Channels * int32(sizeof(int16));
+        TArray<uint8> Samples;
+        Samples.SetNumUninitialized(FrameBytes);
+        TestEqual(TEXT("Decode one aligned PCM frame"), Wave->GeneratePCMData(Samples.GetData(), Decoded.Channels), FrameBytes);
+        TestTrue(TEXT("First output is the source frame at the resumed position"),
+            FMemory::Memcmp(Samples.GetData(), Decoded.Pcm->GetData() + *Frame * FrameBytes, FrameBytes) == 0);
+        TestTrue(TEXT("Voice duration follows the remaining PCM"),
+            FMath::IsNearlyEqual(Wave->Duration, 3.545f, 0.002f));
+        const double EndSeconds = double(Decoded.Pcm->Num() / FrameBytes) / Decoded.Rate;
+        TestFalse(TEXT("A sound at its end has expired"), Wave->SetInitialPlaybackAge(EndSeconds, Decoded.Rate).IsSet());
+    });
+    TestEqual(TEXT("Only one actual voice survives resume"), ResumeVoices, 1);
     TestFalse(TEXT("Truncated sound rejected"),AWowAudioManager::DecodeSound({0,1,2,3}).Pcm.IsValid());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGlueSoundTimeline,"WowUnreal.Login.ModelSoundTimeline",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FIdleWowGlueSoundTimeline::RunTest(const FString&)
+{
+    constexpr uint32 WrathLoopMs = 66667;
+    const TArray<FWowLoginSoundCue> WrathCues = {
+        {7000, 14143}, {10533, 14144}, {15067, 14145}, {26233, 14146},
+    };
+    const auto Check = [this](const TCHAR* Description, TConstArrayView<FWowLoginSoundCue> Cues,
+        uint32 LoopMs, double PreviousMs, double CurrentMs, const TArray<uint32>& Expected)
+    {
+        TArray<uint32> Heard;
+        VisitWowLoginSoundCues(Cues, LoopMs, PreviousMs, CurrentMs, [&Heard](uint32 Id, double) { Heard.Add(Id); });
+        TestEqual(FString(Description) + TEXT(" count"), Heard.Num(), Expected.Num());
+        for (int32 Index = 0; Index < FMath::Min(Heard.Num(), Expected.Num()); ++Index)
+        {
+            TestEqual(FString::Printf(TEXT("%s cue %d"), Description, Index), Heard[Index], Expected[Index]);
+        }
+    };
+
+    Check(TEXT("Cue at the right boundary"), WrathCues, WrathLoopMs, 6999.9, 7000, {14143});
+    Check(TEXT("No cue repeated at the left boundary"), WrathCues, WrathLoopMs, 7000, 7000.1, {});
+    Check(TEXT("Sound order across the loop boundary"), WrathCues, WrathLoopMs, 26000, 73667, {14146, 14143});
+    Check(TEXT("All occurrences after an 81-second gap"), WrathCues, WrathLoopMs, 74850, 155667,
+        {14144, 14145, 14146, 14143, 14144, 14145});
+    Check(TEXT("Next cue after the long gap"), WrathCues, WrathLoopMs, 155667, 159567, {14146});
+
+    TArray<double> ResumeTimes;
+    VisitWowLoginSoundCues(WrathCues, WrathLoopMs, 74850, 155667,
+        [&ResumeTimes](uint32, double AtMs) { ResumeTimes.Add(AtMs); });
+    const TArray<double> ExpectedTimes = {77200, 81734, 92900, 140334, 143867, 148401};
+    TestTrue(TEXT("All six cue times remain ordered before audio expiry"), ResumeTimes == ExpectedTimes);
+    constexpr double AfterDayMs = 24 * 60 * 60 * 1000.0;
+    int32 AfterDayCount = 0;
+    VisitWowLoginSoundCues(WrathCues, WrathLoopMs, 0, AfterDayMs,
+        [this, &AfterDayCount](uint32, double AtMs)
+        {
+            ++AfterDayCount;
+            TestTrue(TEXT("A day of elapsed time only examines the latest two loops"),
+                AtMs > AfterDayMs - 2.0 * WrathLoopMs && AtMs <= AfterDayMs);
+        });
+    TestEqual(TEXT("Two loop intervals contain eight Wrath cues"), AfterDayCount, 8);
+
+    const TArray<FWowLoginSoundCue> LoopEdges = {{0, 1}, {100, 2}};
+    Check(TEXT("Cue at initial scene time"), LoopEdges, 100, -1, 0, {1});
+    Check(TEXT("A loop's final cue precedes the next loop's first cue"), LoopEdges, 100, 99, 100, {2, 1});
+    Check(TEXT("Zero duration has no playback"), LoopEdges, 0, -1, 1, {});
     return true;
 }
 #endif

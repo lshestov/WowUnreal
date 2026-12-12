@@ -1,0 +1,10 @@
+{"steps":[
+  {"at":0,"sceneAgeMs":4000,"action":"capture","expectedTrack":"WotLK_main_title.mp3","sequenceMs":66667,"capture":"01-wrath"},
+  {"at":0,"sceneAgeMs":74850,"action":"pauseScene","expectedTrack":"WotLK_main_title.mp3","capture":"02-before-pause"},
+  {"at":0,"sceneAgeMs":114500,"action":"inspectScene","expectedTrack":"WotLK_main_title.mp3"},
+  {"at":0,"sceneAgeMs":155667,"action":"resumeScene","expectedTrack":"WotLK_main_title.mp3"},
+  {"at":0,"sceneAgeMs":156200,"action":"inspectScene","expectedTrack":"WotLK_main_title.mp3","capture":"03-resumed"},
+  {"at":0,"sceneAgeMs":160000,"action":"inspectScene","expectedTrack":"WotLK_main_title.mp3"},
+  {"at":0,"sceneAgeMs":161000,"action":"options","expectedTrack":"WotLK_main_title.mp3","capture":"04-options"},
+  {"at":0,"sceneAgeMs":162000,"action":"control","name":"OptionsDone","expectedTrack":"WotLK_main_title.mp3"}
+]}

@@ -493,14 +493,33 @@ void AWowAudioManager::UpdateGlue()
     if (AmbienceComponent->Sound) AmbienceComponent->Play();
     UE_LOG(LogWowAudio, Log, TEXT("GLUE_MUSIC_PLAY: %s device=%s"), *GlueMusicPath, GetWorld()->GetAudioDevice().IsValid() ? TEXT("active") : TEXT("missing"));
 }
-void AWowAudioManager::PlayGlueEffect(uint32 Id)
+void AWowAudioManager::PlayGlueEffect(uint32 Id, double ElapsedSeconds)
 {
-    if(!bGlueMode || !bSoundEnabled || !bEffectsEnabled) return;
-    const auto* Entry=FDbcStore::Get().SoundEntries().GetById(Id);if(!Entry) return;
-    auto* Sound=LoadSoundFromMpq(GetSoundFilePath(Id));if(!Sound) return;
-    auto* C=NewObject<UAudioComponent>(this);AddInstanceComponent(C);C->bAutoActivate=false;C->bIsUISound=true;C->bAllowSpatialization=false;C->SetSound(Sound);C->RegisterComponent();
-    GlueEffects.Add(C);GlueEffectDeadlines.Add(FPlatformTime::Seconds()+Sound->Duration+.05f);GlueEffectGains.Add(Entry->VolumeFloat);ApplyVolumes();C->Play();
-    UE_LOG(LogWowAudio,Log,TEXT("GLUE_MODEL_SOUND: id=%u duration=%.3f"),Id,Sound->Duration);
+    if (!bGlueMode || !bSoundEnabled || !bEffectsEnabled) return;
+    const auto* Entry = FDbcStore::Get().SoundEntries().GetById(Id);
+    if (!Entry) return;
+    const FString Path = GetSoundFilePath(Id);
+    auto* Sound = Cast<UWowPcmSoundWave>(LoadSoundFromMpq(Path));
+    if (!Sound) return;
+    const float OriginalDuration = Sound->Duration;
+    const uint32 Rate = SoundCache.FindChecked(Path).Rate;
+    const TOptional<int32> StartFrame = Sound->SetInitialPlaybackAge(ElapsedSeconds, Rate);
+    if (!StartFrame) return;
+
+    auto* Component = NewObject<UAudioComponent>(this);
+    AddInstanceComponent(Component);
+    Component->bAutoActivate = false;
+    Component->bIsUISound = true;
+    Component->bAllowSpatialization = false;
+    Component->SetSound(Sound);
+    Component->RegisterComponent();
+    GlueEffects.Add(Component);
+    GlueEffectDeadlines.Add(FPlatformTime::Seconds() + Sound->Duration + .05);
+    GlueEffectGains.Add(Entry->VolumeFloat);
+    ApplyVolumes();
+    Component->Play();
+    UE_LOG(LogWowAudio, Log, TEXT("GLUE_MODEL_SOUND: id=%u duration=%.3f startFrame=%d rate=%u remaining=%.3f"),
+        Id, OriginalDuration, *StartFrame, Rate, Sound->Duration);
 }
 void AWowAudioManager::StopGlueEffects()
 {

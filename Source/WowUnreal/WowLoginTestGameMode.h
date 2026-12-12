@@ -4,6 +4,7 @@
 #include "Dom/JsonObject.h"
 #include "WowLoginTestGameMode.generated.h"
 class AWowLoginController;
+class AWowLoginScene;
 
 /** Opt-in offline replay of the real menu controller, with account-action spies. */
 UCLASS()
@@ -19,6 +20,7 @@ protected:
 private:
     void Finish(bool Passed,const FString& Failure=FString());
     UPROPERTY() TObjectPtr<AWowLoginController> Controller;
+    TWeakObjectPtr<AWowLoginScene> SuspendedScene;
     FString Output;
     FString PendingCapture;
     TArray<TSharedPtr<FJsonValue>> Steps,Results;

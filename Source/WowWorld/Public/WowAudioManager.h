@@ -22,7 +22,7 @@ public:
     virtual void Tick(float DeltaTime) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     void SetGlueMode(bool Enabled, const FString& MusicOverride = FString());
-    void PlayGlueEffect(uint32 SoundEntryId);
+    void PlayGlueEffect(uint32 SoundEntryId, double ElapsedSeconds = 0.0);
     void StopGlueEffects();
     bool IsGlueMusicPlaying() const;
     const FString& GetGlueMusicPath() const { return GlueMusicPath; }

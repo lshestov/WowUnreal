@@ -108,6 +108,14 @@ void AWowLoginTestGameMode::Tick(float Delta)
     FString ReplayMessage;
     uint32 ReplayOpcode = 0;
 #if WITH_DEV_AUTOMATION_TESTS
+    double SceneAgeMs = 0;
+    if (S->TryGetNumberField(TEXT("sceneAgeMs"), SceneAgeMs))
+    {
+        const auto* Scene = Controller->LoginScene.Get();
+        if (!Scene) {Finish(false, TEXT("Scene age step requires the login scene"));return;}
+        if (Scene->GetAgeMs() < SceneAgeMs) return;
+    }
+
     constexpr int64 ReplayGuid = 65;
     const auto BeginReplayEntry = [&]()
     {
@@ -130,6 +138,40 @@ void AWowLoginTestGameMode::Tick(float Delta)
 #endif
     if(Action==TEXT("capture")){}
 #if WITH_DEV_AUTOMATION_TESTS
+    else if (Action == TEXT("pauseScene") || Action == TEXT("resumeScene") || Action == TEXT("inspectScene"))
+    {
+        const auto* Client = Controller->ConnectionManager.Get();
+        auto* Scene = Controller->LoginScene.Get();
+        auto* Renderer = Scene ? Scene->GetRenderer() : nullptr;
+        if (!Client || Client->GetState() != EWowSessionState::Disconnected ||
+            Client->AuthSocket.IsValid() || Client->WorldSocket.IsValid() || Submits ||
+            !Controller->LoginWidget || !Renderer)
+        {Finish(false, TEXT("Scene timing replay requires an offline login form"));return;}
+
+        UE_LOG(LogTemp, Log, TEXT("LOGIN_REPLAY_SCENE: %s ageMs=%.1f"), *Action, Scene->GetAgeMs());
+        if (Action == TEXT("pauseScene"))
+        {
+            if (SuspendedScene.IsValid() || !Scene->IsActorTickEnabled() || !Renderer->IsComponentTickEnabled())
+            {Finish(false, TEXT("The login scene was not ticking before the replay pause"));return;}
+            SuspendedScene = Scene;
+            // Exercise the first real model update after a wall-clock gap while
+            // keeping Slate, the controller and the actual audio mixer running.
+            Scene->SetActorTickEnabled(false);
+            Renderer->SetComponentTickEnabled(false);
+        }
+        else if (Action == TEXT("resumeScene"))
+        {
+            if (SuspendedScene.Get() != Scene || Scene->IsActorTickEnabled() || Renderer->IsComponentTickEnabled())
+            {Finish(false, TEXT("The suspended login scene was replaced or kept ticking"));return;}
+            Renderer->SetComponentTickEnabled(true);
+            Scene->SetActorTickEnabled(true);
+        }
+        else if (SuspendedScene.Get() != Scene)
+        {
+            Finish(false, TEXT("The login scene was replaced during the timing replay"));
+            return;
+        }
+    }
     else if (Action == TEXT("beginCharacterLoginReplay"))
     {
         auto* Client = Controller->ConnectionManager.Get();
@@ -367,6 +409,13 @@ void AWowLoginTestGameMode::Tick(float Delta)
     if(Controller->LoginScene)
     {
         auto* Scene=Controller->LoginScene.Get();const auto* Renderer=Scene->GetRenderer();Row->SetNumberField(TEXT("ageMs"),Scene->GetAgeMs());Row->SetNumberField(TEXT("particles"),Renderer->GetParticleCount());
+#if WITH_DEV_AUTOMATION_TESTS
+        if (S->HasField(TEXT("sceneAgeMs")))
+        {
+            Row->SetBoolField(TEXT("sceneTicking"), Scene->IsActorTickEnabled());
+            Row->SetBoolField(TEXT("rendererTicking"), Renderer->IsComponentTickEnabled());
+        }
+#endif
         Row->SetStringField(TEXT("camera"),Scene->GetCameraPosition().ToString());
         const auto& Model = *Scene->GetModel();
         const auto& Positions = Model.Cameras[0].PositionTrack.Sequences;

@@ -43,6 +43,20 @@ bool AWowLoginScene::Setup(AWowWorldManager* Manager,AWowAudioManager* Audio,con
     }
     Model=FWowDoodadManager::GetOrParseM2(Path,Manager->GetMpqManager());
     if(!Model || Model->Cameras.IsEmpty()) return false;
+
+    SoundLoopMs = Model->Animations.IsEmpty() ? 0 : Model->Animations[0].Length;
+    SoundCues.Reset();
+    LastEventMs = -1;
+    for (const auto& Event : Model->Events)
+    {
+        if (Event.Token != TEXT("$DSO") || Event.Times.IsEmpty()) continue;
+        for (const uint32 StampMs : Event.Times[0])
+        {
+            if (StampMs <= SoundLoopMs) SoundCues.Add({StampMs, Event.Data});
+        }
+    }
+    SoundCues.StableSort([](const auto& A, const auto& B) { return A.StampMs < B.StampMs; });
+
     SetActorLocation(FVector(0,0,-1000000));AudioManager=Audio;
     Target=NewObject<UTextureRenderTarget2D>(this);Target->ClearColor=FLinearColor::Black;Target->TargetGamma=1;
     // Original FFX uses a clamped 8-bit display-space render target. This is
@@ -71,7 +85,7 @@ bool AWowLoginScene::Setup(AWowWorldManager* Manager,AWowAudioManager* Audio,con
         Model->Animations.IsEmpty()?0:Model->Animations[0].Length,Model->Bones.Num(),Renderer->GetGeometryCount(),Renderer->GetEmitterCount(),Model->Events.Num());
     return true;
 }
-float AWowLoginScene::GetAgeMs() const {return Started>0?float((FPlatformTime::Seconds()-Started)*1000):0;}
+double AWowLoginScene::GetAgeMs() const {return Started>0?(FPlatformTime::Seconds()-Started)*1000.0:0;}
 FVector AWowLoginScene::GetCameraPosition() const {return Capture->GetRelativeLocation();}
 void AWowLoginScene::SetViewAspect(float Aspect)
 {
@@ -103,15 +117,16 @@ void AWowLoginScene::Tick(float Delta)
 {
     Super::Tick(Delta);if(!Renderer || !Model) return;
     UpdateCamera();
-    const float Age=GetAgeMs(),Length=Model->Animations.Num()?Model->Animations[0].Length:0;
-    if(AudioManager.IsValid() && Length>0)
-        for(const auto& E:Model->Events) if(E.Token==TEXT("$DSO") && E.Times.Num())
-            for(const uint32 Stamp:E.Times[0])
-            {
-                const int32 First=FMath::Max(0,FMath::FloorToInt((LastEventMs-Stamp)/Length)+1);
-                const float At=First*Length+Stamp;
-                if(At>LastEventMs && At<=Age) AudioManager->PlayGlueEffect(E.Data);
-            }
+    const double Age = GetAgeMs();
+    if (auto* Audio = AudioManager.Get())
+    {
+        VisitWowLoginSoundCues(SoundCues, SoundLoopMs, LastEventMs, Age, [Audio, Age](uint32 SoundId, double AtMs)
+        {
+            const double ElapsedMs = Age - AtMs;
+            UE_LOG(LogTemp, Log, TEXT("GLUE_MODEL_CUE: id=%u atMs=%.3f ageMs=%.3f"), SoundId, AtMs, ElapsedMs);
+            Audio->PlayGlueEffect(SoundId, ElapsedMs * .001);
+        });
+    }
     LastEventMs=Age;Capture->CaptureScene();ApplyGlow();
 }
 void AWowLoginScene::ApplyGlow()
