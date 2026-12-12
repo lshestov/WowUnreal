@@ -361,10 +361,13 @@ private:
     TMap<uint64,FTransportPlayback> TransportPlayback;
     TMap<uint32,TSharedPtr<struct FWowTransportRoute>> TransportRoutes;
     void StartGameObjectDespawn(const FWowGameObjectEntity& Entity, AActor& Actor);
+    void SyncGameObjectAnimation(const FWowGameObjectEntity& Entity, AActor& Actor, bool bOpen, bool bInitial);
     bool RetireGameObjectVisual(AActor& Actor);
     void ClearRetiringGameObjectVisuals();
     void InteractWithGameObject(const FWowEntity& Entity);
     TMap<uint32, FString> GameObjectDisplayModels;
+    TMap<uint32, TArray<FIntVector4>> GameObjectLocks;
+    bool bReadGameObjectLocks = false;
     TMap<uint64, uint32> AppliedGameObjectDespawnRevisions;
     TArray<TWeakObjectPtr<AActor>> RetiringGameObjectVisuals;
     bool bReadGameObjectDisplayModels = false;

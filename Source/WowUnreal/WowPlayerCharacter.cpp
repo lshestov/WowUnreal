@@ -56,7 +56,7 @@ AWowPlayerCharacter::AWowPlayerCharacter(const FObjectInitializer& ObjectInitial
 	Mov->RotationRate = FRotator(0.0f, 540.0f, 0.0f);
 	Mov->MaxWalkSpeed = RunSpeed;
 	Mov->MaxWalkSpeedCrouched = RunSpeed * WalkSpeedFactor;
-	Mov->JumpZVelocity = 600.0f;
+	Mov->JumpZVelocity = -UWowPlayerMovementComponent::GroundJumpFallSpeed * FWowCoordinate::SCALE;
 	Mov->AirControl = 0.2f;
 	Mov->GravityScale = 1.5f;
 	Mov->BrakingDecelerationWalking = 2000.0f;
@@ -409,7 +409,8 @@ void AWowPlayerCharacter::ApplyRealmKnockback(const FVector& Velocity)
     ClearHorizontalMovementInput();
     ConsumeMovementInputVector();
     StopJumping();
-    auto* Movement=GetCharacterMovement();
+    auto* Movement=CastChecked<UWowPlayerMovementComponent>(GetCharacterMovement());
+    Movement->ClearGroundJump();
     Movement->SetMovementMode(MOVE_Falling);
     Movement->Velocity=Velocity;
     bRealmKnockback=true;

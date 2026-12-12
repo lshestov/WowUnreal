@@ -966,7 +966,7 @@ def main():
             prepare_owned_saved_letters(peer, fixture)
         selection = bool(sessions and scenario.get('qaRelogCharacterSelectionPet'))
         if not selection:
-            scenario = {**scenario, 'steps': [*scenario['steps'], *LOGOUT_STEPS]}
+            scenario = {**scenario, 'qaLogoutOnFailure': True, 'steps': [*scenario['steps'], *LOGOUT_STEPS]}
         launch = private / run_name
         launch.mkdir()
         manifest = launch / 'process.json'

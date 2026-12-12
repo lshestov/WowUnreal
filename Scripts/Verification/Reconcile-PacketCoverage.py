@@ -93,14 +93,14 @@ GAMEPLAY_CHECKS = {
                                          "attemptShirtIntoOffHand", "wrongEquipmentSlotFromServer"},
     "99-threat-and-reaction-packets.json": {"highestThreat", "threatRemoved"},
     "100-item-tooltip-metadata.json": {"receivedFullItemTemplates", "equippedTwoSetPieces"},
-    "101-death-knight-rune-packets.json": {"castIcyTouch", "castIcyTouchTwice", "serverSpellGo"},
+    "101-death-knight-rune-packets.json": {"castIcyTouchTwice", "serverSpellGo"},
     "102-melee-range-feedback.json": {"ordinaryAttackStart", "meleeOutOfRange"},
     "104-home-bind-and-direct-sound.json": {"changedAuthoritativeBindPoint", "oneBindNotice", "serverDirectSound", "usedRealHearthstone"},
     "105-corpse-loot-assignments.json": {"soloLootWithoutAssignedPlayer", "groupLootWithAssignedPlayer"},
     "106-companion-spline-gravity-packets.json": {"splineFlightSet", "splineFlightUnsetAfterDismount", "splineGravityDisabled", "splineGravityRestored"},
     "107-item-starting-quest.json": {"queriedQuestOnItem", "realQuestDetailsOpened", "acceptedQuestFromSameItem"},
     "108-duel-knockback-packets.json": {"knockbackOrder", "knockbackAcknowledgement", "observerKnockbackRelay", "ordinaryLandingAfterKnockback"},
-    "109-fear-control-packets.json": {"relinquishAndRestoreControl", "acknowledgeInactiveMover", "restoreActiveMover", "movementResumesAfterFear"},
+    "109-fear-control-packets.json": {"relinquishAndRestoreControl", "restoreActiveMover", "movementResumesAfterFear"},
     "110-kill-experience-packets.json": {"ordinaryKillExperience"},
     "111-party-removal-feedback.json": {"realGroupLists", "kickedByPartyLeader"},
     "112-flight-master-discovery-marker.json": {"askedThorTaxiStatusOnce", "firstUnknownThenKnown", "newFlightPathNotification", "knownNodeAnsweredOnNewSession"},
@@ -116,8 +116,68 @@ GAMEPLAY_CHECKS = {
     "121-flight-mouse-look-packets.json": {"pitchUpAtRest", "observerReceivedPitchUp", "pitchDownAtRest", "observerReceivedPitchDown",
                                          "verticalAscentStarts", "observerReceivesAscent", "verticalAscentStops", "observerReceivesAscentStop",
                                          "verticalDescentStarts", "observerReceivesDescent", "verticalDescentStops", "observerReceivesDescentStop"},
+    # Positive packet checks paired with a tested game action or an asserted state in the scenario.
+    # Incidental object updates and zero-count checks do not establish that the client applied a packet.
+    "122-pet-action-bar-order.json": {"initialRealmPetActionBar", "oneTwoSlotPetActionChange", "restoredRealmPetActionBar"},
+    "123-random-roll-and-loot-option.json": {"rollRequests", "serverRolls", "lootOptionEnabledAndDisabled"},
+    "124-voluntary-pvp.json": {"slashToggleHasNoPayload", "explicitDisableAndEnable"},
+    "125-shaman-totem-packets.json": {"serverCreatesBothTotems", "clientDismissesActiveSlotOnly"},
+    "126-completed-quest-history.json": {"completedQuestRequests", "emptyQuestHistory", "rewardedQuestHistory"},
+    "127-bag-item-opening.json": {"openRations", "realmReturnsRations", "collectRations", "closeRations",
+                                  "sendBothLockboxAttempts", "realmRejectsBothLockboxAttempts", "usePotionAsSpell"},
+    "128-graveyard-spirit-healer.json": {"releaseSpirit", "graveyardOffers", "acceptExactlyOnce"},
+    "129-quest-failures.json": {"acceptWithFullJournal", "realmJournalFull", "acceptWithLostPrerequisite",
+                                "realmQuestInvalid", "realmQuestTimerFailed"},
+    "130-quest-stay-alive.json": {"untimedQuestFailure"},
+    "131-loot-item-requirements-and-labels.json": {"openEligibleBox", "twoOrMoreRationRows"},
+    "132-book-and-world-pages.json": {"readBagSlots", "approveTheJournal", "denyTheLibram", "pageQueriesForBookAndMonument",
+                                      "journalPairAndMonumentPage", "useMonument", "serverChoosesTheWorldObject"},
+    "133-saved-mail-item-text.json": {"twoLettersInInbox", "savedBothMailBodies", "realmAcceptedBothSaves",
+                                      "queryBlueLetterInstance", "receiveBlueLetterBody", "queryAmberLetterInstance",
+                                      "receiveAmberLetterBody"},
+    "134-party-quest-sharing.json": {"journalShareRequests", "primaryDeclineAndClose", "bothPlayersPartyResultMessages",
+                                     "threeActualOffersFromPeer", "primaryAcceptedPeerQuest"},
+    "135-item-socketing.json": {"installedThreeWithMismatchedColor", "realmConfirmedInactiveBonus",
+                                "replacedOneGemInEquipment", "realmConfirmedActiveBonus"},
+    "136-vehicle-gun-boarding.json": {"ordinaryClickBoardsTheGun", "realmGrantsControl", "realmAttachesRiderToGun",
+                                     "realmProvidesGunActionBar", "riderAcknowledgesRealmSpline", "controllerDismissesThroughStockButton",
+                                     "realmClearsGunActionBar", "playerStartsWalkingAfterExit", "playerStopsWalkingAfterExit"},
+    "137-party-invite-decline.json": {"reasonWithName", "singleDeclineFromPopup", "retryAcceptedFromPopup", "twoIncomingInvitations"},
+    "138-party-chopper-passenger.json": {"realmGivesLocalPlayerKit", "realmClearsLocalPlayerKit", "realmBroadcastsPeerKit",
+                                        "normalRightClickRequestsPassengerSeat", "realmPlacesRiderInChopperSeat",
+                                        "riderAcknowledgesRealmSpline", "stockLeaveButtonUsesPassengerExit",
+                                        "playerStartsWalkingAfterExit", "playerStopsWalkingAfterExit"},
+    "139-moving-controlled-vehicle.json": {"boardExactTemporaryVehicle", "realmSeatsDriver", "driverRespondsToSeatSpline",
+                                          "stockPitchUpBegins", "stockPitchDownBegins", "stockPitchReleasesStop",
+                                          "boulderThroughOriginalVehicleAction", "ramThroughOriginalVehicleAction",
+                                          "repeatRamIsAnOrdinaryVehicleRequest", "realmReturnsPrivateVehicleCooldownFailure",
+                                          "ordinaryControlledVehicleLeave"},
+    "140-vehicle-seat-switch.json": {"controlledNext", "passengerPrevious", "controlledExplicit", "passengerNext",
+                                     "controlledPrevious", "passengerExplicit", "nextStillWorksAfterExplicitReseat",
+                                     "passengerExitsNormallyAfterReseating"},
+    "141-temporary-weapon-enchants.json": {"mainHandTimer", "offHandTimer", "realmRestoresBothTimers",
+                                           "mainHandCancellation", "offHandCancellation"},
+    "142-feathermoon-ferry.json": {"ordinaryShipBoarding", "deckWalkingStarts", "deckWalkingStops",
+                                   "ordinaryShipDisembark", "footMovementAfterFerry"},
+    "143-thunder-bluff-mesa-elevator.json": {"ordinaryLiftBoarding", "platformWalkingStarts", "platformWalkingStops",
+                                             "ordinaryLiftDisembark", "footMovementAfterLift"},
+    "144-item-duration.json": {"questItemLifetime", "brewLifetime", "realmRestoresQuestItemLifetime"},
+    "145-weapon-enchant-expiry.json": {"permanentEnchantAppliedFromItem", "drawDaggerThroughDefaultBinding",
+                                       "scourgebaneAppliedFromInventory", "realmStartsFiveMinuteEnchant",
+                                       "bindingCyclesToRanged", "bindingCyclesToSheathed"},
+    "146-menethil-theramore-ship-transfer.json": {"boardTheLadyMehley", "transferNamesTheTransport",
+                                                 "newWorldCarriesRelativePose", "clientAcknowledgesTheWorldport",
+                                                 "deckWalkingStillWorksAfterTransfer", "disembarkInKalimdor",
+                                                 "unattachedWalkingAtTheramore"},
+}
+# Archived scenario versions used a single cast and a different fear acknowledgement.
+# Match these only when the archived recipe itself contains a positive check for it.
+ARCHIVED_GAMEPLAY_CHECKS = {
+    "101-death-knight-rune-packets.json": {"castIcyTouch"},
+    "109-fear-control-packets.json": {"acknowledgeInactiveMover"},
 }
 FIELD_CHECKS = {
+    "rootAcknowledgementUsedConfirmedVehicleAndSeat": ("rx SMSG_FORCE_MOVE_ROOT", "tx CMSG_FORCE_MOVE_ROOT_ACK"),
     "observerAppliedFlightPermission": ("rx MSG_MOVE_UPDATE_CAN_FLY",),
     "observerAppliedTakeoffRelay": ("rx CMSG_MOVE_SET_FLY",),
     "observerAppliedAirborneRevoke": ("rx MSG_MOVE_UPDATE_CAN_FLY",),
@@ -200,10 +260,13 @@ def server_applicability(row, reference, original):
         return "paired_auth_exchange"
     if family(row) == "protection_envelope":
         return "envelope_only"
-    # AzerothCore relays takeoff to nearby clients under the original client-to-server opcode.
-    if reference and row["direction"] == "rx" and row["opcode"] == 0x0346 and row["current"]:
-        return "paired_rx_live"
-    if not reference or row["reference"] == "opposite_direction":
+    # MovementHandler.cpp relays takeoff with the original CMSG opcode. Its applicability
+    # does not depend on whether the selected routes included a second player taking off.
+    takeoff_relay = (reference and row["direction"] == "rx" and row["opcode"] == 0x0346
+                     and reference["name"] == "CMSG_MOVE_SET_FLY"
+                     and any(site.get("target") == "HandleMovementOpcodes" and site.get("status") in RECEIVER_STATES
+                             for site in reference["server"]["registrations"]))
+    if not reference or (row["reference"] == "opposite_direction" and not takeoff_relay):
         return "direction_conflict_or_unmapped"
     if not original and row["name"].startswith("TC9_"):
         return "extension_outside_original_namespace"
@@ -220,7 +283,7 @@ def server_applicability(row, reference, original):
         return "paired_rx_live"
     if row["historical"]:
         return "paired_rx_historically_observed"
-    if row["server_sites"]:
+    if row["server_sites"] or takeoff_relay:
         return "paired_rx_static_writer_candidate"
     if OBSOLETE.search(row["name"] + " " + (original or {}).get("name", "")):
         return "obsolete_marked_no_paired_writer"
@@ -309,7 +372,7 @@ def native_oracles(root, matrix, source_manifest):
         route_checks = ROUTE_CHECKS.get(route["route_type"], {})
         scenario_path = root / route["scenario"]
         scenario = load(scenario_path)
-        gameplay_checks = GAMEPLAY_CHECKS.get(scenario_path.name, set())
+        gameplay_checks = GAMEPLAY_CHECKS.get(scenario_path.name, set()) | ARCHIVED_GAMEPLAY_CHECKS.get(scenario_path.name, set())
         for index, session in enumerate(route["sessions"]):
             receipt = load(root / session["receipt"])
             if (receipt["nativeRoutePassed"] is not True or receipt["nativeClientLog"]["status"] != "clean"
@@ -359,6 +422,8 @@ def reconcile(matrix, world, stock, stock_rx, stock_tx, oracles):
         scope = implementation_scope(row, server_row, original, applicability)
         review = row.get("field_review") or {}
         field = review.get("status", "unreviewed")
+        if field == "reviewed_partial":  # Archived matrices predating the common ledger format.
+            field = "partial"
         group = family(row)
         disp = disposition(row, applicability, field)
         stock_sites = stock_rx.get(opcode, []) if direction == "rx" and channel == "world" else []

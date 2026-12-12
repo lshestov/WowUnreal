@@ -1,4 +1,5 @@
 #include "WowPacketHandler.h"
+#include "WowQuestItemProgress.h"
 #include "Misc/Compression.h"
 #include "Net/WowPacketAudit.h"
 
@@ -158,7 +159,22 @@ bool FWowPacketHandler::ApplyObjectUpdatePacket(FPacketReader& R, uint32& BlockC
         if (!ReadUpdateBlock(R, Updates.AddDefaulted_GetRef())) return false;
     }
     if (R.Remaining()) return false;
-    for (const FObjectUpdate& Update : Updates) ApplyUpdateBlock(Update);
+    bool bQuestItemsChanged = false;
+    for (const FObjectUpdate& Update : Updates)
+    {
+        if (bQuestItemsChanged || QuestLog.IsEmpty() || Update.Type == UpdateType::MOVEMENT)
+        {
+            ApplyUpdateBlock(Update);
+            continue;
+        }
+        for (const uint64 Removed : Update.Removed)
+            if (WowQuestItemProgress::Contribution(*this, Removed).Key) { bQuestItemsChanged = true; break; }
+        const auto Before = WowQuestItemProgress::Contribution(*this, Update.Guid);
+        ApplyUpdateBlock(Update);
+        bQuestItemsChanged |= Before != WowQuestItemProgress::Contribution(*this, Update.Guid);
+    }
+    // Let FrameXML see the final inventory even when several stacks changed together.
+    if (bQuestItemsChanged) OnQuestLogChanged.Broadcast();
     ReconcileClientControl();
     return true;
 }
@@ -371,7 +387,7 @@ void FWowPacketHandler::ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& F
                 || (Index >= PlayerField::PACK_SLOT_START && Index <= PlayerField::PACK_SLOT_END)
                 || (Index >= PlayerField::BANK_SLOT_START && Index <= PlayerField::BANK_SLOT_END)
                 || (Index >= PlayerField::BANKBAG_SLOT_1 && Index <= PlayerField::BANKBAG_SLOT_END)
-                || Index == PlayerField::BYTES_2);
+                || Index == PlayerField::AMMO_ID || Index == PlayerField::BYTES_2);
         bHealthUpdated |= Entity.IsUnit() && (Index == UnitField::HEALTH || Index == UnitField::MAXHEALTH);
         bPowerUpdated |= Entity.IsUnit() && ((Index >= UnitField::POWER1 && Index <= UnitField::POWER7)
             || (Index >= UnitField::MAXPOWER1 && Index <= UnitField::MAXPOWER7));

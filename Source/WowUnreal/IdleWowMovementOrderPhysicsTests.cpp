@@ -8,6 +8,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/ScopeExit.h"
 #include "WowPlayerCharacter.h"
+#include "WowPlayerMovementComponent.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowMovementOrderPhysicsTest, "WowUnreal.Player.MovementOrderPhysics",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -25,7 +26,7 @@ bool FIdleWowMovementOrderPhysicsTest::RunTest(const FString&)
 
     auto* Pawn = World->SpawnActor<AWowPlayerCharacter>();
     if (!TestNotNull(TEXT("Local character pawn"), Pawn)) return false;
-    auto* Mover = Pawn->GetCharacterMovement();
+    auto* Mover = CastChecked<UWowPlayerMovementComponent>(Pawn->GetCharacterMovement());
     auto* Capsule = Pawn->GetCapsuleComponent();
     Mover->SetMovementMode(MOVE_Walking);
     Mover->Velocity = FVector(250.0, 0.0, 0.0);
@@ -58,6 +59,21 @@ bool FIdleWowMovementOrderPhysicsTest::RunTest(const FString&)
     TestEqual(TEXT("Leaving the character restores ordinary collision height"), Capsule->GetScaledCapsuleHalfHeight() * 2.0f, 176.0f);
     TestEqual(TEXT("Leaving the character clears root state"), Pawn->GetServerRootFlags(), 0u);
     TestTrue(TEXT("Restoring height leaves feet in place"), FMath::IsNearlyEqual(FeetZ(), InitialFeetZ));
+
+    const float FreeFallGravity = Mover->GetGravityZ();
+    TestTrue(TEXT("A jump from walking takes off"), Mover->DoJump(false, 0.0f));
+    TestTrue(TEXT("A successful ground jump records its start"), Mover->GetGroundJumpTime().IsSet());
+    TestTrue(TEXT("Takeoff rises at 7.95555 yards per second"), FMath::IsNearlyEqual(Mover->Velocity.Z, 795.55473, 0.01));
+    TestTrue(TEXT("The jumping character reaches an apex 1.64 yards above takeoff"),
+        FMath::IsNearlyEqual(FMath::Square(Mover->Velocity.Z) / (-200.0 * Mover->GetGravityZ()), 1.64, 0.01));
+
+    Pawn->ApplyRealmKnockback(FVector(520.0, 0.0, 650.0));
+    TestFalse(TEXT("Knockback replaces the ground jump"), Mover->GetGroundJumpTime().IsSet());
+    TestEqual(TEXT("Knockback uses its supplied velocity"), Mover->Velocity, FVector(520.0, 0.0, 650.0));
+    TestEqual(TEXT("Knockback retains its existing gravity"), Mover->GetGravityZ(), FreeFallGravity);
+    Mover->SetMovementMode(MOVE_Walking);
+    Mover->SetMovementMode(MOVE_Falling);
+    TestFalse(TEXT("Walking off support has no jump start"), Mover->GetGroundJumpTime().IsSet());
 
     Pawn->ApplyServerSpeeds(7.0f, 2.5f, 4.5f, 4.0f, 2.25f, 6.0f, 3.0f, 1.2f, 0.5f);
     TestEqual(TEXT("Run speed reaches physics in cm/s"), Mover->MaxWalkSpeed, 700.0f);

@@ -396,6 +396,18 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
         return;
     }
 
+    SendSpellCastWithTarget(static_cast<uint32>(SpellId), ResolvedTargetGuid ? 0x0002 : 0, static_cast<uint64>(ResolvedTargetGuid));
+}
+
+void UWowConnectionManager::SendGameObjectOpenLock(uint32 SpellId, uint64 GameObjectGuid)
+{
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !SpellId || !GameObjectGuid) return;
+    constexpr uint32 GameObjectTarget = 0x0800;
+    SendSpellCastWithTarget(SpellId, GameObjectTarget, GameObjectGuid);
+}
+
+void UWowConnectionManager::SendSpellCastWithTarget(uint32 Spell, uint32 TargetMask, uint64 TGuid)
+{
     TArray<uint8> Data;
     Data.Reserve(32);
 
@@ -403,23 +415,16 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
     const uint8 CastCounter=NextSpellCastCount++;
     Data.Add(CastCounter);
 
-    UE_LOG(LogWowNet, Log, TEXT("SendCastSpell: spell=%d target=%lld requestedTarget=%lld castCount=%d"),
-        SpellId, ResolvedTargetGuid, InTargetGuid, CastCounter);
-
     // spellId (uint32)
-    uint32 Spell = static_cast<uint32>(SpellId);
     Data.Append(reinterpret_cast<const uint8*>(&Spell), 4);
 
     // castFlags (uint8) — 0 for normal cast
     uint8 CastFlags = 0;
     Data.Add(CastFlags);
 
-    // targetMask (uint32) — TARGET_FLAG_UNIT (0x02) if we have a target, else TARGET_FLAG_NONE (0x00)
-    uint64 TGuid = static_cast<uint64>(ResolvedTargetGuid);
-    uint32 TargetMask = (TGuid != 0) ? 0x0002 : 0x0000;
     Data.Append(reinterpret_cast<const uint8*>(&TargetMask), 4);
 
-    // If targeting a unit, write packed GUID
+    // Both unit and game object spell targets use a packed GUID.
     if (TGuid != 0)
     {
         uint8 GuidMask = 0;
@@ -441,7 +446,7 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
     PacketHandler.CastFailures.Remove(PacketHandler.EntityManager.LocalPlayerGuid); PacketHandler.LocalCastRequests.Add(CastCounter,Spell); OnLocalCastSent.ExecuteIfBound(Spell,CastCounter);
     WorldSocket->SendPacket(WowOpcode::CMSG_CAST_SPELL, Data);
     PacketHandler.TrackLocalSpellCooldownRequest(CastCounter, Spell);
-    UE_LOG(LogWowNet, Log, TEXT("Cast spell %d on target %lld"), SpellId, ResolvedTargetGuid);
+    UE_LOG(LogWowNet, Log, TEXT("Cast spell %u on target %llu mask=0x%04x castCount=%u"), Spell, TGuid, TargetMask, CastCounter);
 }
 
 bool UWowConnectionManager::PlaceGroundSpell(const FVector& Position)
@@ -1169,6 +1174,11 @@ TArray<uint8> UWowConnectionManager::BuildUseItemPacket(uint8 Bag,uint8 Slot,uin
 void UWowConnectionManager::SendUseItem(uint8 Bag,uint8 Slot,uint64 ItemGuid,uint32 SpellId,uint64 ExplicitTargetGuid,int32 GlyphSocket)
 {
     if(!WorldSocket.IsValid() || State!=EWowSessionState::WorldInGame || !ItemGuid || !SpellId || IsItemInOutgoingMail(ItemGuid) || IsItemInTrade(ItemGuid)) return;
+    if (const auto* Item = PacketHandler.EntityManager.FindItem(ItemGuid); Item && PacketHandler.GetActiveItemEquipCooldown(Item->Entry, SpellId))
+    {
+        PacketHandler.OnItemUseNotReady.Broadcast();
+        return;
+    }
     if(GlyphSocket<0 && BeginItemSpell(SpellId,ItemGuid,Bag,Slot)) return;
     if(GlyphSocket<0) if(const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId)) for(const uint32 Effect:Spell->Effect) if(Effect==74) { BeginGlyphUse(Bag,Slot,ItemGuid,SpellId); return; }
     if(GlyphSocket>=6) return;
@@ -1500,6 +1510,14 @@ void UWowConnectionManager::SendGameObjectUse(int64 GameObjectGuid)
 
     WorldSocket->SendPacket(WowOpcode::CMSG_GAMEOBJ_USE, Data);
     UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_GAMEOBJ_USE for gameobject %llu"), Guid);
+}
+
+void UWowConnectionManager::ReportGameObjectUse(uint64 GameObjectGuid)
+{
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !GameObjectGuid) return;
+    TArray<uint8> Data;
+    Data.Append(reinterpret_cast<const uint8*>(&GameObjectGuid), sizeof(GameObjectGuid));
+    WorldSocket->SendPacket(WowOpcode::CMSG_GAMEOBJ_REPORT_USE, Data);
 }
 
 void UWowConnectionManager::SendBankerActivate(int64 BankerGuid)

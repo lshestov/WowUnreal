@@ -590,6 +590,13 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
             if(Changed) EventSystem->FireEvent(TEXT("UPDATE_MOUSEOVER_UNIT"));
         }
     }
+    // Coalesce slot and item changes from the same world update before notifying FrameXML.
+    if (bInventoryAlertsDirty && bUILoaded && LuaVM && UIContext && UIContext->EntityManager &&
+        UIContext->EntityManager->GetLocalPlayer())
+    {
+        bInventoryAlertsDirty = false;
+        WowLuaApi::UpdateInventoryAlerts(LuaVM->GetState());
+    }
     if(bUILoaded && LuaVM) WowLuaApi::UpdateMapArt(LuaVM->GetState());
     if(bUILoaded && LuaVM) WowLuaApi::UpdateThreatEvents(LuaVM->GetState());
     if(bUILoaded && LuaVM) WowLuaApi::UpdateVehicleAim(LuaVM->GetState());
@@ -764,6 +771,7 @@ bool UWowUIManager::IsPointerOverWindow(FVector2D DesktopPosition) const
 
 void UWowUIManager::UpdateInventory()
 {
+    InvalidateInventoryAlerts();
 	if (!InventoryManager.IsValid() || !ConnectionManager)
 		return;
 

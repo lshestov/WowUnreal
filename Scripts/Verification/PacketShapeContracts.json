@@ -1,6 +1,20 @@
 {
   "contracts": [
     {
+      "name": "SMSG_ITEM_COOLDOWN",
+      "direction": "rx",
+      "sizes": [12],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Player/Player.cpp:12082",
+      "layout": "Full item GUID and u32 spell ID. The 30 second duration is implicit."
+    },
+    {
+      "name": "SMSG_ON_CANCEL_EXPECTED_RIDE_VEHICLE_AURA",
+      "direction": "rx",
+      "sizes": [0],
+      "reference": "src/azerothcore-wotlk/src/server/game/Entities/Unit/Unit.cpp:15356",
+      "layout": "Empty notification cancelling the expected ride vehicle aura."
+    },
+    {
       "name": "MSG_MOVE_START_PITCH_UP",
       "direction": "tx",
       "min": 32,

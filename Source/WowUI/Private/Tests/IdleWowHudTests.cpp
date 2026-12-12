@@ -1794,6 +1794,37 @@ bool FHudInventoryItems::RunTest(const FString&)
     )LUA")));
     const auto* Tooltip=F.Frames.GetTooltipState(F.Frames.FindFrame(TEXT("InvTooltip")));
     TestTrue(TEXT("Bag tooltip contains the real item name and durability"),Tooltip && Tooltip->Lines.Num()>=2 && Tooltip->Lines[0].Text==T.Name && Tooltip->Lines.Last().Text==TEXT("Durability 18 / 40"));
+    TestTrue(TEXT("Listen for stock durability warnings"), F.Lua.ExecuteString(TEXT(R"LUA(
+        QAAlerts=0
+        QAAlertFrame=CreateFrame('Frame')
+        QAAlertFrame:RegisterEvent('UPDATE_INVENTORY_ALERTS')
+        QAAlertFrame:SetScript('OnEvent',function() QAAlerts=QAAlerts+1 end)
+        assert(GetInventoryAlertStatus(0)==0 and GetInventoryAlertStatus(13)==0)
+    )LUA")));
+    const auto CheckAlerts = [&](int32 Boots, int32 Ammo, int32 Events)
+    {
+        WowLuaApi::UpdateInventoryAlerts(F.Lua.GetState());
+        const FString Check = FString::Printf(TEXT("assert(GetInventoryAlertStatus(6)==%d and GetInventoryAlertStatus(12)==%d and QAAlerts==%d)"), Boots, Ammo, Events);
+        TestTrue(Check, F.Lua.ExecuteString(Check));
+    };
+    Item.SetField(ItemField::DURABILITY, 6); CheckAlerts(0,0,0);
+    Item.SetField(ItemField::DURABILITY, 5); CheckAlerts(1,0,1);
+    Item.SetField(ItemField::DURABILITY, 1); CheckAlerts(1,0,1);
+    Item.SetField(ItemField::DURABILITY, 0); CheckAlerts(2,0,2);
+    Item.SetField(ItemField::DURABILITY, 40); CheckAlerts(0,0,3);
+    Item.SetField(ItemField::FLAGS, 0x10); CheckAlerts(2,0,4);
+    Item.SetField(ItemField::FLAGS, 8); Item.SetField(ItemField::DURABILITY, 0); CheckAlerts(0,0,5);
+    Item.SetField(ItemField::FLAGS, 0); Item.SetField(ItemField::MAX_DURABILITY, 0); CheckAlerts(0,0,5);
+    const uint64 AmmoGuid = ItemGuid + 1;
+    auto& AmmoItem = Entities.PromoteToTyped(AmmoGuid, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    AmmoItem.Entry = 2512;
+    Player.SetField(PlayerField::PACK_SLOT_START + 2, uint32(AmmoGuid & 0xFFFFFFFFULL));
+    Player.SetField(PlayerField::PACK_SLOT_START + 3, uint32(AmmoGuid >> 32));
+    Player.SetField(PlayerField::AMMO_ID, AmmoItem.Entry);
+    AmmoItem.SetField(ItemField::STACK_COUNT, 21); CheckAlerts(0,0,5);
+    AmmoItem.SetField(ItemField::STACK_COUNT, 20); CheckAlerts(0,1,6);
+    AmmoItem.SetField(ItemField::STACK_COUNT, 25); CheckAlerts(0,0,7);
+    Player.SetField(PlayerField::AMMO_ID, 0); CheckAlerts(0,0,7);
     const auto* Display=FDbcStore::Get().ItemDisplayInfo().GetById(14454);
     TestTrue(TEXT("Server display resolves an existing MPQ icon"),Display && F.Frames.LoadUITexture(TEXT("Interface\\Icons\\")+Display->Icon1));
     return true;

@@ -1148,8 +1148,61 @@ int WowLuaApi::SetActionTooltip(lua_State* L)
     }
     lua_pushboolean(L,Id!=0); return 1;
 }
+void WowLuaApi::UpdateInventoryAlerts(lua_State* L)
+{
+    auto* C = GetContext(L);
+    const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    if (!Player) return;
+
+    // PaperDollInfoFrame uses a compact list, skipping neck, shirt, rings, trinkets and back.
+    constexpr int32 Slots[] = {1, 3, 5, 6, 7, 8, 9, 10, 16, 17, 18};
+    static_assert(UE_ARRAY_COUNT(Slots) + 1 == UE_ARRAY_COUNT(C->InventoryAlerts));
+    bool Changed = false, Low = false, Broken = false;
+    for (int32 Index = 0; Index < int32(UE_ARRAY_COUNT(Slots)); ++Index)
+    {
+        uint8 Status = 0;
+        if (const auto* Item = Equipped(C, Slots[Index]))
+        {
+            const uint32 Flags = Item->GetField(ItemField::FLAGS);
+            if (Flags & 0x10) Status = 2;
+            else if (!(Flags & 0x08) && Item->GetField(ItemField::MAX_DURABILITY))
+            {
+                const uint32 Remaining = Item->GetField(ItemField::DURABILITY);
+                Status = Remaining == 0 ? 2 : Remaining <= 5 ? 1 : 0;
+                Low |= Status == 1;
+                Broken |= Status == 2;
+            }
+        }
+        Changed |= C->InventoryAlerts[Index] != Status;
+        C->InventoryAlerts[Index] = Status;
+    }
+
+    const uint32 Ammo = Player->GetField(PlayerField::AMMO_ID);
+    uint64 Count = 0;
+    if (Ammo)
+        for (const auto* Item : C->EntityManager->GetInventoryItems(false))
+            if (Item->Entry == Ammo) Count += Item->GetField(ItemField::STACK_COUNT);
+    const uint8 AmmoStatus = Ammo && Count <= 20 ? 1 : 0;
+    Changed |= C->InventoryAlerts[11] != AmmoStatus;
+    C->InventoryAlerts[11] = AmmoStatus;
+    // The stock C++ tutorial indices 35/36 are exposed to FrameXML as 36/37.
+    if (Low) TriggerTutorial(L, 36);
+    if (Broken) TriggerTutorial(L, 37);
+    if (C->EventSystem)
+    {
+        if (Changed) C->EventSystem->FireEvent(TEXT("UPDATE_INVENTORY_ALERTS"));
+        C->EventSystem->FireEvent(TEXT("UPDATE_INVENTORY_DURABILITY"));
+    }
+}
+
 void WowLuaApi::RegisterItemApi(lua_State* L)
 {
+    RegisterItem(L, "GetInventoryAlertStatus", [](lua_State* S) -> int {
+        const auto* C = GetContext(S);
+        const int32 Index = luaL_checkinteger(S, 1);
+        lua_pushinteger(S, C && Index >= 1 && Index <= int32(UE_ARRAY_COUNT(C->InventoryAlerts)) ? C->InventoryAlerts[Index - 1] : 0);
+        return 1;
+    });
     RegisterItem(L, "GetWeaponEnchantInfo", GetWeaponEnchantInfo);
     RegisterItem(L, "CancelItemTempEnchantment", CancelItemTempEnchantment);
     RegisterItem(L,"SocketContainerItem",[](lua_State* S)->int {
@@ -1320,6 +1373,7 @@ void WowLuaApi::ShowQuestItemTooltip(lua_State*,int64,uint32) {}
 void WowLuaApi::ShowSocketingTooltip(lua_State*,uint32,const FWowItemEntity*,bool) {}
 int WowLuaApi::SetHyperlinkCompareItem(lua_State*) { return 0; }
 void WowLuaApi::UpdateItemComparisons(lua_State*) {}
+void WowLuaApi::UpdateInventoryAlerts(lua_State*) {}
 void WowLuaApi::UpdateItemTooltipDurations(lua_State*) {}
 FString WowLuaApi::FormatTooltipDuration(lua_State*, const TCHAR*, uint32, const FString&) { return {}; }
 int WowLuaApi::TryOnItem(lua_State*) { return 0; }

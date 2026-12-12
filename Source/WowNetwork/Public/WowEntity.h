@@ -509,6 +509,9 @@ namespace WowNpcFlags
 
 namespace WowGameObjectType
 {
+    inline constexpr uint8 DOOR = 0;
+    inline constexpr uint8 BUTTON = 1;
+    inline constexpr uint8 CHEST = 3;
     inline constexpr uint8 TEXT_OBJECT = 9;
     inline constexpr uint8 GOOBER = 10;
     inline constexpr uint8 TRANSPORT = 11;
@@ -1257,6 +1260,7 @@ struct WOWNETWORK_API FWowGameObjectEntity : public FWowEntity
     uint32 GetFaction() const { return GetField(GameObjectField::FACTION); }
     int32 GetGameObjectLevel() const { return static_cast<int32>(GetField(GameObjectField::LEVEL)); }
     uint8 GetGameObjectType() const { return GetFieldByte(GameObjectField::BYTES_1, 1); }
+    uint8 GetGameObjectState() const { return GetFieldByte(GameObjectField::BYTES_1, 0); }
     bool IsTransportSurface() const
     {
         return GetGameObjectType() == WowGameObjectType::TRANSPORT || GetGameObjectType() == WowGameObjectType::MO_TRANSPORT;

@@ -878,12 +878,15 @@ public:
     /** The active spell timer in the same clock as Lua GetTime(). */
     const FCooldownInfo* GetActiveSpellCooldown(uint32 SpellId, bool bIncludeShared = true) const;
     const FCooldownInfo* GetActiveItemCooldown(uint32 ItemId) const;
+    const FCooldownInfo* GetActiveItemEquipCooldown(uint32 ItemId, uint32 SpellId) const;
     void ResetSpellCooldowns();
     enum class ESpellModifierOp : uint8 { Duration = 1, Range = 5, CastTime = 10, Cooldown = 11, Cost = 14 };
     double ApplySpellModifier(const FSpellDbcEntry& Spell, ESpellModifierOp Operation, double Value, bool bApplyFlat = true) const;
     void ResetSpellModifiers();
     void TrackLocalSpellCooldownRequest(uint8 Counter, uint32 SpellId, uint64 ItemGuid = 0, uint32 ItemId = 0);
     FSimpleMulticastDelegate OnPetCooldownEvent;
+    FSimpleMulticastDelegate OnItemCooldownChanged;
+    FSimpleMulticastDelegate OnItemUseNotReady;
 
     /** Fired for every processed SMSG opcode — wire to EventSystem for UI events */
     FOnOpcodeReceived OnOpcodeReceived;
@@ -908,6 +911,7 @@ private:
     TMap<uint8, FLocalSpellCooldownRequest> PendingLocalSpellCooldowns;
     TMap<uint32, FCooldownInfo> SpellCooldowns;
     TMap<uint32, TMap<uint32, FCooldownInfo>> CategoryCooldowns;
+    TMap<uint32, TMap<uint32, FCooldownInfo>> ItemEquipCooldowns;
     TOptional<FGlobalSpellCooldown> GlobalSpellCooldown;
     TMap<uint16, int32> FlatSpellModifiers;
     TMap<uint16, int32> PercentSpellModifiers;
@@ -916,6 +920,7 @@ private:
     void ReadSpellModifier(FPacketReader& R, TMap<uint16, int32>& Values);
     void HandlePetComboPoints(FPacketReader& R);
     void HandleCooldownEvent(FPacketReader& R);
+    void HandleItemCooldown(FPacketReader& R);
     bool StoreEventCooldown(uint32 SpellId, uint32 ItemId, double Start, bool bHold, bool bAuthoritative);
     bool StartGlobalSpellCooldown(const FSpellDbcEntry& Spell, double Start, TOptional<uint8> RequestCounter);
     void NotifySpellCooldownChanged(uint32 SpellId);

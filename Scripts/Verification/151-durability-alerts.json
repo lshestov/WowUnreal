@@ -1,0 +1,34 @@
+{
+  "description": "On an owned rogue change the equipped dagger's actual durability, check both HUD warning thresholds and use the realm repair command.",
+  "qaClass": 4,
+  "qaLevel": 80,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"realmUpdatesDurability","direction":"rx","opcode":"00A9","phase":"durability-cycle","minCount":4}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"wait_floor","timeout":60},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); TargetUnit('player'); if GetItemCount(2092)==0 then SendChatMessage('.additem 2092','SAY') end"},
+    {"op":"lua_wait","condition":"GetItemCount(2092)>0 and GetItemInfo(2092)","timeout":10},
+    {"op":"lua","code":"if GetInventoryItemID('player',16)~=2092 then EquipItemByName(2092,16) end"},
+    {"op":"lua_wait","condition":"GetInventoryItemID('player',16)==2092 and (GetInventoryItemDurability(16) or 0)>6","timeout":8},
+    {"op":"lua","code":"QAF=CreateFrame('Frame'); QAF:RegisterEvent('CHAT_MSG_SYSTEM'); QAF:SetScript('OnEvent',function(_,_,msg) if type(msg)=='string' then local id=msg:match('bag: 255 slot: 15 GUID Full: 0x%x+ Type: Item Low: (%d+) owner: GUID Full: 0x%x+ Type: Player Low: %d+'); if id then QAItem=id end end end); for _,k in ipairs({'new','changed','unchanged'}) do SendChatMessage('.debug getitemstate '..k,'SAY') end"},
+    {"op":"lua_wait","condition":"QAItem and DurabilityFrame","timeout":6},
+    {"op":"lua","code":"print('QA_MOVE durability-cycle'); QAEvents=0; QAE=CreateFrame('Frame'); QAE:RegisterEvent('UPDATE_INVENTORY_ALERTS'); QAE:SetScript('OnEvent',function() QAEvents=QAEvents+1; print('QA_DURABILITY',QAEvents,GetInventoryAlertStatus(9),GetInventoryItemDurability(16)) end); function QASet(v) assert(GetInventoryItemID('player',16)==2092); SendChatMessage('.debug setitemvalue '..QAItem..' 60 '..v,'SAY') end; QASet(6)"},
+    {"op":"lua_wait","condition":"GetInventoryItemDurability(16)==6 and GetInventoryAlertStatus(9)==0 and QAEvents==0 and not DurabilityFrame:IsVisible()","timeout":5},
+    {"op":"lua","code":"QATip=CreateFrame('Frame'); QATip:RegisterEvent('TUTORIAL_TRIGGER'); QATip:SetScript('OnEvent',function(_,_,id) QALastTip=id end); QASet(5)"},
+    {"op":"lua_wait","condition":"GetInventoryItemDurability(16)==5 and GetInventoryAlertStatus(9)==1 and GetInventoryAlertStatus(10)==0 and QAEvents==1 and DurabilityFrame:IsVisible()","timeout":5},
+    {"op":"lua","code":"assert(QALastTip==36 and TUTORIAL_TITLE36=='Damaged Items')"},
+    {"op":"capture","name":"01-five-points"},
+    {"op":"lua","code":"QASet(0)"},
+    {"op":"lua_wait","condition":"GetInventoryItemDurability(16)==0 and GetInventoryAlertStatus(9)==2 and QAEvents==2 and DurabilityFrame:IsVisible()","timeout":5},
+    {"op":"lua","code":"assert(QALastTip==37 and TUTORIAL_TITLE37=='Broken Items')"},
+    {"op":"capture","name":"02-broken"},
+    {"op":"lua","code":"TargetUnit('player'); SendChatMessage('.gear repair','SAY')"},
+    {"op":"lua_wait","condition":"GetInventoryItemDurability(16)==select(2,GetInventoryItemDurability(16)) and GetInventoryAlertStatus(9)==0 and QAEvents==3 and not DurabilityFrame:IsVisible()","timeout":5},
+    {"op":"capture","name":"03-repaired"}
+  ]
+}

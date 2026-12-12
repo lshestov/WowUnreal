@@ -60,6 +60,27 @@ bool UWowPlayerMovementComponent::IsMovingOnGround() const
     return IsSurfaceMovement() || Super::IsMovingOnGround();
 }
 
+bool UWowPlayerMovementComponent::DoJump(bool bReplayingMoves, float DeltaTime)
+{
+    const bool bFromGround = IsMovingOnGround();
+    if (!Super::DoJump(bReplayingMoves, DeltaTime)) return false;
+    if (bFromGround) GroundJumpTime = 0.0;
+    return true;
+}
+
+float UWowPlayerMovementComponent::GetGravityZ() const
+{
+    if (GroundJumpTime.IsSet() && GravityScale > 0.0f)
+        return -GroundJumpGravity * FWowCoordinate::SCALE;
+    return Super::GetGravityZ();
+}
+
+void UWowPlayerMovementComponent::OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
+{
+    if (!IsFalling()) ClearGroundJump();
+    Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
+}
+
 float UWowPlayerMovementComponent::GetMaxSpeed() const
 {
     return IsSurfaceMovement() ? MaxWalkSpeed : Super::GetMaxSpeed();
@@ -128,6 +149,8 @@ void UWowPlayerMovementComponent::UpdateCharacterStateBeforeMovement(float Delta
 void UWowPlayerMovementComponent::UpdateCharacterStateAfterMovement(float DeltaSeconds)
 {
     Super::UpdateCharacterStateAfterMovement(DeltaSeconds);
+    // The packet must describe the physics already applied to the reported pose.
+    if (GroundJumpTime.IsSet()) GroundJumpTime.GetValue() += DeltaSeconds;
     UpdateSurfaceMovement(FeetBeforeMovementZ, DeltaSeconds);
     if (!IsSwimming() && !IsSurfaceMovement()) UpdateOutdoorSwimming(FDbcStore::Get());
 }

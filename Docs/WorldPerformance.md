@@ -1,6 +1,114 @@
 # World streaming performance
 
-## Follow-up: startup and p99, first verified cycle (2 November)
+## Accepted clean follow-up, 2 November 2026
+
+Warning fixes `7da20bd` and streaming fixes
+`104ae595867e97c64dd15b1973f459acddff1e7c` are published and installed.
+The clean `33-published-*` repeat passes all **183 tests without warnings,
+failures or skips**, the 19-step native UI/server route, and 57 individually
+inspected, nonempty engine captures: 10 existing-directory, 10 isolated-directory,
+13 memory, 21 lighting and three native PNGs. Verification matches 926 source
+files, 1,509 runtime input files, all 47 package files and all three EXEs:
+`BD9DE2560392C65B19376DC7A782F70A064555F385CED3DD327F5A19FCEB493F`.
+Acceptance documentation and the plan remain local at the user's request,
+without a commit or push. The installed published revision is `104ae59`;
+the only checkout changes are documentation. The install verifier checked
+that runtime inputs and the measured executable remain identical.
+
+The following results supersede the 1 November acceptance below. Same machine:
+Ryzen 7 9800X3D, RTX 5080, approximately 32 GiB RAM, UE 5.7.4 Development,
+1280x900 window, no VSync. Each route starts a fresh process. Isolated mode uses
+a new project user directory; OS file and driver caches are uncontrolled and
+potentially warm. This is not a cold-disk or universal FPS claim.
+
+### Frame latency and loading
+
+Whole-route ordinary frames exclude marked capture/snapshot/collection frames
+and their four-frame tails. Raw CSVs and separate diagnostic distributions are
+preserved. Thread/GPU counters are pipelined, not exact per-operation attribution.
+
+| Ordinary frame measurement | Original existing | Earlier published existing | Fixed existing | Fixed isolated |
+|---|---:|---:|---:|---:|
+| Samples | 42,663 | 41,098 | 46,489 | 46,171 |
+| Median / p95, ms | 2.187 / 2.767 | 2.086 / 2.976 | 1.963 / 2.499 | 1.993 / 2.526 |
+| p99, ms | 4.385 | 9.910 | 4.157 | 3.951 |
+| Maximum, ms | 569.73 | 257.97 | 224.01 | 243.82 |
+| Frames above 50 / 100 ms | 142 / 128 | 130 / 28 | 2 / 2 | 1 / 1 |
+
+| Loading / streaming measurement | Original existing | Fixed existing | Original isolated | Fixed isolated |
+|---|---:|---:|---:|---:|
+| Launch to first settled capture, s | 21.08 | 14.40 | 24.19 | 14.51 |
+| Initial phase settled, s | 13.50 | 8.27 | 16.76 | 8.50 |
+| Initial p95 / p99 / max, ms | 11.04 / 270.26 / 569.73 | 3.42 / 7.71 / 224.01 | 32.25 / 363.92 / 692.04 | 3.42 / 8.29 / 243.82 |
+| Elwynn crossing maximum, ms | 275.49 | 13.90 | 377.40 | 14.23 |
+| Abbey return maxima, ms | 548.29 / 542.76 / 543.92 | 13.42 / 12.39 / 16.02 | 707.25 / 818.80 / 1050.54 | 12.57 / 13.12 / 13.74 |
+| Westfall settled, first / later, s | 20.18 / 16.42 / 16.42 | 8.00 / 8.00 / 8.00 | 20.20 / 16.46 / 16.65 | 8.00 / 8.00 / 8.00 |
+
+Eight seconds is the unchanged route minimum, not eight seconds of required
+loading. The cooperative 1 ms scheduler cannot preempt indivisible engine
+operations: terrain finalization still reaches 31.24 ms and initial loading
+still has a roughly 0.24 s frame. These remaining hitches are retained in the
+measurements; a strict 16.7 ms worst-case frame budget is not claimed.
+
+All three performance runs verify four shared tile/WMO active-or-ready slots,
+at most eight streaming jobs and one combined terrain/LOD/WDL upload per frame.
+Every settled snapshot has zero missing source-tile coverage. No WMO read/parse
+scope executes on the game thread. Existing-mode WMO spawn p95/max is
+1.27/11.86 ms; terrain collision p95/max is 4.73/6.10 ms. Readiness waits for
+actual collision bodies as well as completion of the original loading queues.
+
+### Native route, memory and visual preservation
+
+Native `run-20261102-021926-641` passes all 19 steps, including the capsule's
+door/interior/return path. `wait_world` is **10.90 s**, versus 21.19 s in the
+regressed run and 13.01 s originally. The first 12-second profile has median,
+p95 and p99 7.154/9.740/11.377 ms; original values are 7.122/9.539/10.555 ms.
+The ten native profile p95 values span 9.19–10.46 ms, with moving NPC/network
+activity. Faster world readiness and offline streaming are confirmed; a general
+native FPS improvement is not inferred from these mixed frame statistics.
+Owned accounts are removed, both fixture guards are closed/restored, protected
+character fingerprints match, credentials are removed, and the realm/client
+online counts are zero.
+
+The six stress returns after diagnostic collection retain
+4,258.61 / 4,240.25 / 4,019.33 / 4,254.88 / 4,268.25 / 4,261.42 MiB private
+memory (late range 248.92 MiB). Every return has exactly 54,548 UObjects,
+2,764 unique static meshes, 21,624 placements, 1,254 terrain sections and 744
+WMO shadow casters, with empty streaming queues. Stress parsed-model retention
+is 677 entries / 11.96 MiB; the longer crossing route retains 723 / 12.75 MiB.
+Both have zero evictions. Entry count stays bounded at 2,048 and payload budgets
+remain 128/64 MiB. Seven forced collections belong only to the diagnostic
+scenario; ordinary gameplay has no added forced GC. Pre-collection allocator
+memory is not presented as the retained baseline.
+
+Initial coverage preserves 25 full tiles, 96 LOD1 tiles, 750 terrain sections,
+923 source textures, 13,471 placements and all 590 WMO shadow casters. The 275
+WDL tiles omit requests already covered by LOD1; full/mid/far coverage is
+checked independently and has no missing source tiles. Geometry radii, authored
+texture layers, collision, portal/MOCV colours and section shadow flags remain.
+Object buffer tests compare vertex colours/UVs/positions against the previous
+engine mesh builder; liquid tests check depth alpha, UVs, tangents and indices.
+The 21 day/night/interior/near/far/sunset captures are individually inspected;
+sampled mean RGB differences against the previous lighting run are 0.10–0.56
+on a 0–255 scale. The ten performance views differ by 0.99–2.10 from the original
+run. Captures contain temporal animation differences and are not byte-identical.
+
+### The four warning-bearing checks
+
+| Test | Cause and correction |
+|---|---|
+| `Collision.WmoRoomsAndMinimap` | Absent optional `CharComponentTextureLayouts.dbc` and `CharComponentTextureSections.dbc` now select the existing WotLK atlas layout without a warning. Present corrupt tables still report failure. |
+| `Equipment.MpqModelsAndTransfer` | Same two optional-table messages; the test also verifies the actual 512x512 equipment composite using the fallback layout. |
+| `Hud.ScrollContent` | A zero-size transient `Source` frame is legal before Lua sizing/reparenting. The premature diagnostic is Verbose; final measured text, anchors and scroll range remain asserted. |
+| `World.AdtAreaIds` | The MPQ helper now honors `-wowdata=`. The real ADT assertions execute, and unavailable data fails the test instead of reporting a successful skip. |
+
+Evidence under the workspace root: `logs/wowunreal-performance/33-published-*`,
+`before-after-followup.json`, `before-after-followup.txt`,
+`install-verification.json`, `logs/wowunreal-lighting/33-published-lighting`, and
+`logs/wowunreal-ui-completion/33-published-regression/index.json`.
+The native proof is `33-published-native-native.json`.
+
+## First follow-up verification cycle (historical, 2 November)
 
 `31-wmo-future-existing` improves ordinary whole-route p99 from the regressed
 9.910 ms to 3.932 ms (original: 4.385 ms), p95 2.977→2.467 ms and frames above
@@ -42,10 +150,10 @@ source-tile coverage, 750 terrain sections, 13,471 instanced placements and all
 590 WMO shadow casters. Distant radii remain unchanged. Pending WDL requests
 covered by loaded LOD1 are discarded, so retained WDL object counts may differ
 from the earlier overlapping load order; coverage is checked independently.
-Full clean publication, regression, both cache modes and memory repeat remain
-pending before final acceptance.
+The subsequent clean publication, full regression, both cache modes and memory
+repeat are accepted above.
 
-## Follow-up: warning fixes
+## Warning-fix verification cycle (historical)
 
 `24-warning-tests-final` executes all four formerly warning-bearing tests with
 four clean successes, zero warnings/failures. The shared parser-test MPQ helper
@@ -57,10 +165,10 @@ also checks the actual 512x512 composite in the no-extension case. Region
 creation can legally precede Lua sizing/reparenting, so its transient zero-size
 diagnostic is Verbose; the scroll test continues to assert final measured text,
 anchors and scroll range after layout. `24-warning-smoke-final` supplies two
-individually inspected, nonempty exterior/interior engine captures. Full clean
-regression and the performance follow-up remain pending.
+individually inspected, nonempty exterior/interior engine captures. The clean
+183-test regression and performance follow-up are accepted above.
 
-## Clean published verification, 1 November 2026
+## Earlier clean published verification, 1 November 2026 (historical)
 
 Implementation `8d996a241f61a830bd9f6c03a188d07ed32bcb7a` is published and
 installed without local patches. The clean repeat passes 179 regression checks

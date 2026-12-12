@@ -20,6 +20,19 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def load_reviews(paths):
+    reviews = []
+    for path in paths:
+        for review in load(path)["reviews"]:
+            # Early vehicle and transport ledgers used a second spelling.
+            if review["status"] == "reviewed_partial":
+                review["status"] = "partial"
+            if review["status"] not in {"reviewed_match", "partial", "discrepancy", "envelope_only"}:
+                raise ValueError(f"{path}: unknown field status for {review['name']}: {review['status']}")
+            reviews.append(review)
+    return reviews
+
+
 def index_runs(report):
     result = {}
     for item in report["observations"]:
@@ -130,12 +143,15 @@ def href(site, root, out, prefix):
         link = quote(Path(os.path.relpath(path, out)).as_posix(), safe="/.")
     except ValueError:
         link = path.as_uri()
-    return f'<a href="{link}">{escape(path.name)}:{site.get("line", "")}</a>'
+    suffix = f':{site["line"]}' if site.get("line") else ""
+    return f'<a href="{link}">{escape(path.name + suffix)}</a>'
 
 
 def summarize(rows, current, historical):
     summary = {"current_runs": len(current["runs"]), "historical_runs": len(historical["runs"]),
                "current_full_login_sequences": sum(bool(r.get("full_login_order_observed")) for r in current["runs"])}
+    summary["current_field_review_pending"] = [r["direction"] + " " + r["name"] for r in rows
+                                               if r["current"] and not r["field_review"]]
     for channel in ("auth", "world"):
         for direction in ("tx", "rx"):
             part = [r for r in rows if r["channel"] == channel and r["direction"] == direction]
@@ -156,7 +172,7 @@ def summarize(rows, current, historical):
     return summary
 
 
-def write_html(rows, summary, out, root):
+def write_html(rows, summary, out, root, *, evidence=None, manifest=None):
     page = ['''<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Аудит пакетов WowUnreal</title><style>
 body{max-width:1600px;margin:2rem auto;padding:0 1.3rem;font:15px/1.45 "Segoe UI",sans-serif;color:#202733}
@@ -164,25 +180,51 @@ h1{font-size:2rem;margin-bottom:.2rem}p{max-width:96ch}form{display:flex;gap:1re
 table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #d8dfe5;padding:.45rem;text-align:left;vertical-align:top}
 th{background:#eaf0f5;position:sticky;top:0}tr[data-gap="1"] td:first-child{border-left:3px solid #bd6024}
 a{color:#15568b}code{font-family:Consolas,monospace}small{color:#4d5963}details{min-width:8rem}summary{cursor:pointer}
-</style><h1>Пакеты WowUnreal</h1>''']
+tr:target{background:#fff0c7;scroll-margin-top:3rem}
+</style>''']
+    matched = {}
+    if evidence is not None:
+        paths = evidence["ordinary_client_paths"]
+        fields = evidence["ordinary_implemented_fields"]
+        matched = {(r["channel"], r["direction"], r["opcode"]): r for r in evidence["rows"]
+                   if r["implementation_scope"] == "ordinary_active_or_source_candidate"}
+        page.append(f'<h1>Пакеты WowUnreal · {escape(str(manifest["phase"]))}</h1>'
+                    f'<p>Установка {escape(manifest["installation_timestamp"])}. '
+                    '<a href="sources.json">Источники</a> · <a href="reconciliation.json">Сверка с сервером и оригиналом</a></p>'
+                    f'<p>Из <a href="?s=ordinary">{len(matched)} игровых направлений</a> '
+                    f'у {paths.get("normal_direct", 0)} есть прямой путь, у {paths.get("generic_range", 0)} общий обработчик. '
+                    f'<a href="?s=unimplemented">Без штатного пути осталось {paths.get("no_regular_path", 0)}</a>. '
+                    f'<a href="?s=ordinary_partial">Частичная сверка полей у {fields.get("partial", 0)} направлений с обработкой</a>.</p>')
+        links = [f'<a href="?q={r["hex"]}&amp;d={r["direction"]}">{r["direction"]} {escape(r["name"])}</a>'
+                 for r in matched.values() if r["client_path"] == "no_regular_path" and r["live_frames"]]
+        if links:
+            page.append('<p>В выбранных сеансах встретились без штатного пути<br>' + ' · '.join(links) + '</p>')
+    else:
+        page.append('<h1>Пакеты WowUnreal</h1>')
     tx, rx = summary["world_tx"], summary["world_rx"]
-    page.append(f'<p>Wrath 3.3.5a, build 12340. В {summary["current_runs"]} свежих запусках зарегистрировано '
-                f'{tx["observed_frames"]} исходящих игровых пакетов ({tx["observed_opcodes"]} типов) и '
-                f'{rx["observed_frames"]} входящих ({rx["observed_opcodes"]} типов). Авторизация вынесена в отдельные строки. '
-                f'Архив содержит {summary["historical_runs"]} успешных запусков более ранних сборок.</p>')
+    page.append(f'<p>Wrath 3.3.5a, сборка 12340. Сеансов в выборке — {summary["current_runs"]}. '
+                f'Клиент отправил {tx["observed_frames"]} и получил {rx["observed_frames"]} игровых сообщений. '
+                f'Разных кодов при отправке — {tx["observed_opcodes"]}, при получении — {rx["observed_opcodes"]}. '
+                f'Авторизация вынесена в отдельные строки. Сеансов в архиве ранних сборок — {summary["historical_runs"]}.</p>')
     if summary.get("builds_observed"):
         builds = ', '.join(f'{escape(key[:12])} ({count})' for key, count in summary["builds_observed"].items())
-        page.append(f'<p>Проверенные сборки и число запусков: {builds}. '
-                    f'Последовательность от авторизации до входа в мир подтверждена в {summary["current_full_login_sequences"]} запусках. '
-                    f'В запусках с несколькими соединениями суммируются сообщения участников. Такие запуски: '
-                    f'{escape(", ".join(summary["multi_login_runs"]) or "нет")}.</p>')
+        page.append(f'<p>Проверенные сборки и число запусков — {builds}. '
+                    f'Полных последовательностей от авторизации до входа в мир — {summary["current_full_login_sequences"]}.</p>')
+        if summary["multi_login_runs"]:
+            page.append(f'<p>Сообщения участников суммируются в сеансах с несколькими соединениями '
+                        f'({escape(", ".join(summary["multi_login_runs"]))}).</p>')
     page.append('''<p><a href="summary.json">Сводка</a> · <a href="matrix.json">Матрица с источниками</a></p>
-<p>Строка соответствует коду и направлению. «Сейчас» и «Архив» показывают число сообщений. Ноль означает отсутствие наблюдения в выборке.
+<p>Строка соответствует коду и направлению. «Выборка» и «Архив» показывают число сообщений. Ноль означает отсутствие наблюдения в выборке.
 В архиве учтены входящие сообщения с явной записью сокета. Проверка размера относится к телу игрового пакета. Ссылка на тест указывает на конкретное упражнение в коде. Полнота расшифровки полей требует самостоятельной сверки.</p>
 <form><label>Поиск <input id="q" type="search" placeholder="SMSG_TUTORIAL_FLAGS, 0x00FD"></label>
 <label>Направление <select id="d"><option value="">Оба</option><option value="tx">Отправка</option><option value="rx">Приём</option></select></label>
-<label>Выборка <select id="s"><option value="">Все строки</option><option value="live">Есть в свежем запуске</option><option value="gap">Встречались, обработка требует проверки</option><option value="field">Поля сверены вручную</option><option value="partial">Поля расходятся или используются частично</option><option value="no_review">Поля ещё не сверены вручную</option><option value="old">Только в архиве</option><option value="missing">Без наблюдения</option><option value="size">Расхождение размера</option></select></label><output id="n"></output></form>
-<table><thead><tr><th>Код</th><th>Имя</th><th>Канал / направление</th><th>Путь в клиенте</th><th>Сейчас</th><th>Архив</th><th>Размер</th><th>Сверка полей</th><th>Свидетельства</th></tr></thead><tbody>''')
+<label>Фильтр <select id="s"><option value="">Все строки</option>''')
+    if evidence is not None:
+        page.append('<option value="ordinary">Игровые направления</option>'
+                    '<option value="unimplemented">Игровые без штатного пути</option>'
+                    '<option value="ordinary_partial">Игровые с обработкой и частичной сверкой</option>')
+    page.append('''<option value="live">Есть в выборке</option><option value="pending">Есть в выборке без сверки полей</option><option value="gap">Встречались, обработка требует проверки</option><option value="field">Поля сверены вручную</option><option value="partial">Поля расходятся или используются частично</option><option value="no_review">Поля ещё не сверены вручную</option><option value="old">Только в архиве</option><option value="missing">Без наблюдения</option><option value="size">Расхождение размера</option></select></label><output id="n"></output></form>
+<table><thead><tr><th>Код</th><th>Имя</th><th>Канал / направление</th><th>Путь в клиенте</th><th>Выборка</th><th>Архив</th><th>Размер</th><th>Сверка полей</th><th>Свидетельства</th></tr></thead><tbody>''')
     for row in rows:
         live, old = row["current"], row["historical"]
         size = row["shape_current"]
@@ -190,11 +232,22 @@ a{color:#15568b}code{font-family:Consolas,monospace}small{color:#4d5963}details{
         discrepancy = bool(size and size["different_sizes"])
         review = row.get("field_review")
         field_state = review["status"] if review else ""
+        ordinary = matched.get((row["channel"], row["direction"], row["opcode"]))
+        no_path = ordinary and ordinary["client_path"] == "no_regular_path"
         flags = " ".join(k for k, v in (("live", live), ("old", old and not live), ("missing", not live and not old),
+                                         ("ordinary", ordinary), ("unimplemented", no_path),
+                                         ("ordinary_partial", ordinary and not no_path and field_state == "partial"),
                                          ("gap", need), ("size", discrepancy), ("field", review and field_state != "envelope_only"),
+                                         ("pending", live and not review),
                                          ("no_review", not review or field_state == "envelope_only"),
                                          ("partial", field_state in ("partial", "discrepancy"))) if v)
         links = []
+        if ordinary:
+            for kind, title in (("ordinary_behavior_oracles", "Действие"), ("native_field_oracles", "Поля в сеансе")):
+                for check in ordinary[kind]:
+                    link = href({"path": check["receipt"]}, root, out, "")
+                    if link:
+                        links.append(f'{title} · {escape(check["check"])} · {link}')
         if row.get("definition"):
             links.append("Код в протоколе " + href(row["definition"], root, out, "src/azerothcore-wotlk"))
         if live and live["first"]["path"].endswith(".tsv"):
@@ -244,18 +297,17 @@ def main():
     parser.add_argument("--editor", action="append", type=Path, default=[])
     parser.add_argument("--field-review", type=Path, action="append", default=[])
     parser.add_argument("--install", type=Path, help="Installed game and package hash receipt")
+    parser.add_argument("--json-only", action="store_true", help="Defer HTML until server reconciliation is ready")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[4])
     args = parser.parse_args()
     world, checks, fresh, old, shapes = [load(getattr(args, name)) for name in ("world", "checks", "current", "historical", "shapes")]
     editor = {test["fullTestPath"]: test["state"] for index in args.editor for test in load(index)["tests"]}
-    reviews = [r for path in args.field_review for r in load(path)["reviews"]]
+    reviews = load_reviews(args.field_review)
     rows = merge(world, checks, index_runs(fresh), index_runs(old), editor, shapes, reviews)
     stats = summarize(rows, fresh, old)
     stats["world_ids"] = world["summary"]["reference_opcode_count"]
     stats["field_reviews"] = dict(Counter(r["status"] for r in reviews))
     stats["current_assessments"] = dict(Counter(r["assessment"] for r in rows if r["current"]))
-    stats["current_field_review_pending"] = [r["direction"] + " " + r["name"] for r in rows if r["current"] and
-        r["assessment"] in ("size_only", "fixture_only", "source_or_envelope_only")]
     stats["world_by_client_state"] = dict(Counter(row["direction"] + ":" + row["client_state"] for row in rows if row["channel"] == "world"))
     stats["auth_direction_rows"] = len(checks["auth"]["packets"])
     stats["shape_contracts"] = len(shapes["contracts"])
@@ -268,7 +320,8 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     for name, data in (("summary", stats), ("matrix", rows)):
         (args.out / (name + ".json")).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    write_html(rows, stats, args.out.resolve(), args.root.resolve())
+    if not args.json_only:
+        write_html(rows, stats, args.out.resolve(), args.root.resolve())
     print(f"{stats['world_ids']} world IDs, {stats['auth_direction_rows']} auth directions, {len(rows)} total direction rows")
 
 

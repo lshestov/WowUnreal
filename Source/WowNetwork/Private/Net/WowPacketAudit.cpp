@@ -211,7 +211,10 @@ namespace WowPacketAudit
         const bool bPitchInput = bAbsolutePitch || (Opcode >= WowOpcode::MSG_MOVE_START_PITCH_UP && Opcode <= WowOpcode::MSG_MOVE_STOP_PITCH);
         const bool bFlightPitchSample = bAbsolutePitch || bForwardEdge || Opcode == WowOpcode::MSG_MOVE_HEARTBEAT;
         const bool bTransportChange = Opcode == WowOpcode::CMSG_MOVE_CHNG_TRANSPORT;
-        if (bMovementEdge || bPitchInput || bFlightPitchSample || bTransportChange)
+        const bool bFallBoundary = Opcode == WowOpcode::MSG_MOVE_JUMP || Opcode == WowOpcode::MSG_MOVE_FALL_LAND;
+        const bool bOtherDirectionEdge = Opcode == WowOpcode::MSG_MOVE_START_BACKWARD
+            || (Opcode >= WowOpcode::MSG_MOVE_START_STRAFE_LEFT && Opcode <= WowOpcode::MSG_MOVE_STOP_STRAFE);
+        if (bMovementEdge || bPitchInput || bFlightPitchSample || bTransportChange || bFallBoundary || bOtherDirectionEdge)
         {
             FPacketReader Fields(Payload, PayloadBytes);
             uint64 Mover;
@@ -229,6 +232,10 @@ namespace WowPacketAudit
                     DirectionName, Opcode, Mover, Move.Pitch);
                 UE_CLOG(bFlightPitchSample && (Move.MoveFlags & WowMovementFlags::FLYING), LogWowPacketAuditFlight, Log, TEXT("flight-pitch direction=%s opcode=0x%04X guid=%llu flags=0x%08X pitch=%.5f z=%.3f"),
                     DirectionName, Opcode, Mover, Move.MoveFlags, Move.Pitch, Move.Position.Z);
+                UE_CLOG(bFallBoundary || (Move.MoveFlags & WowMovementFlags::FALLING), LogWowPacketAuditMovement, Log,
+                    TEXT("fall-motion direction=%s opcode=0x%04X guid=%llu time=%u flags=0x%08X fallTime=%u zSpeed=%.6f xySpeed=%.5f pos=(%.5f,%.5f,%.5f) transport=%llu"),
+                    DirectionName, Opcode, Mover, Time, Move.MoveFlags, Move.FallTime, Move.JumpZSpeed, Move.JumpXYSpeed,
+                    Move.Position.X, Move.Position.Y, Move.Position.Z, Move.TransportGuid);
             }
         }
         if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_MULTIPLE_MOVES)

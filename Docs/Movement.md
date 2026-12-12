@@ -49,6 +49,22 @@ movement flags. `WowUnreal.Npc.StationaryTargetFacing` covers target field updat
 spline stops, target removal and the restrictions; the disconnected rendered
 route `44-keybinds-facing-offline.json` also checks target tracking and removal.
 
+Local server-driven movement (including SelfBot) consumes the same world-space
+`SMSG_MONSTER_MOVE` route as remote units. The local pawn follows its feet
+coordinates and facing, keeps the camera's relative orbit, pitch and zoom, and
+uses spline speed for locomotion animation. Character movement simulation,
+manual movement input and position heartbeats are suspended while a route is
+active. Each rendered position also refreshes the position used by speed-order
+acknowledgements. Explicit stop packets apply their position immediately; natural
+arrival applies the endpoint and final facing. Both restore manual movement with
+the outgoing position baseline set to the server pose.
+
+`WowUnreal.Network.LocalMonsterMove` and `WowUnreal.Player.SelfBotMovement`
+cover packet validation, start/stop ordering, speed acknowledgements, the pawn,
+camera and the return to manual control. Rendered verification routes
+`66-selfbot-local-movement.json` and `67-selfbot-live-movement.json` cover packet
+replay and a real SelfBot session on a disposable QA character, respectively.
+
 ## Directional movement packets
 
 Forward and backward each send their own start opcode, and releasing the

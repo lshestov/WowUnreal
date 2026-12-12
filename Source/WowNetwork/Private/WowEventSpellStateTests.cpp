@@ -78,4 +78,61 @@ bool FWowEventSpellStateTest::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowItemEquipCooldownTest, "WowUnreal.Network.ItemEquipCooldown",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowItemEquipCooldownTest::RunTest(const FString&)
+{
+    constexpr uint64 ItemGuid = 0x4000000000002211ull;
+    constexpr uint32 SpellId = 37360;
+    const TArray<uint8> EquipPacket{0x11, 0x22, 0, 0, 0, 0, 0, 0x40, 0xf0, 0x91, 0, 0};
+    FWowPacketHandler Handler;
+    Handler.EntityManager.LocalPlayerGuid = 1;
+    FWowItemTemplate Item;
+    Item.Id = 30696;
+    Item.UseSpellId = SpellId;
+    Item.Spells[0].Id = SpellId;
+    Item.Spells[0].Cooldown = 1800000;
+    Handler.ItemTemplates.Add(Item.Id, Item);
+    auto Neighbor = Item;
+    Neighbor.Id += 1;
+    Handler.ItemTemplates.Add(Neighbor.Id, Neighbor);
+    int32 Updates = 0;
+    Handler.OnItemCooldownChanged.AddLambda([&Updates]() { ++Updates; });
+
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_COOLDOWN, EquipPacket);
+    auto& Entity = Handler.EntityManager.PromoteToTyped(ItemGuid, WowTypeMask::ITEM);
+    Entity.Entry = Item.Id;
+    Entity.SetField(ItemField::OWNER, 2);
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_COOLDOWN, EquipPacket);
+    Entity.SetField(ItemField::OWNER, 1);
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_COOLDOWN, TArray<uint8>(EquipPacket.GetData(), 11));
+    auto Extended = EquipPacket;
+    Extended.Add(0);
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_COOLDOWN, Extended);
+    TestTrue(TEXT("Malformed packets and unknown or foreign items leave cooldowns unset"),
+        Updates == 0 && !Handler.GetActiveItemCooldown(Item.Id));
+
+    const double Before = FPlatformTime::Seconds();
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_COOLDOWN, EquipPacket);
+    const auto* Equip = Handler.GetActiveItemCooldown(Item.Id);
+    TestTrue(TEXT("The item timer starts at receipt and publishes one refresh"),
+        Equip && Equip->Start >= Before && Equip->Duration == 30.0 && Equip->bServerAuthoritative && Updates == 1);
+    TestTrue(TEXT("An equip timer is private to the item entry even when an adjacent item uses the same spell"),
+        !Handler.GetActiveItemCooldown(Neighbor.Id) && !Handler.GetActiveSpellCooldown(SpellId));
+
+    const TArray<uint8> LongCooldown{1, 0, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0x91, 0, 0, 0x60, 0xea, 0, 0};
+    Handler.HandlePacket(WowOpcode::SMSG_SPELL_COOLDOWN, LongCooldown);
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_COOLDOWN, EquipPacket);
+    const auto* Long = Handler.GetActiveItemCooldown(Item.Id);
+    TestTrue(TEXT("Re-equipping preserves a longer timer"), Long && Long->Duration == 60.0);
+    Handler.HandlePacket(WowOpcode::SMSG_CLEAR_COOLDOWN, {0xf0, 0x91, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0});
+    TestNull(TEXT("The server can clear the equip timer with the spell"), Handler.GetActiveItemCooldown(Item.Id));
+
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_COOLDOWN, EquipPacket);
+    Handler.ResetSpellCooldowns();
+    TestNull(TEXT("A new character session clears the equip timer"), Handler.GetActiveItemCooldown(Item.Id));
+    return true;
+}
+
 #endif

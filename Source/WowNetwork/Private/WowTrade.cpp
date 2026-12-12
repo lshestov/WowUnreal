@@ -24,6 +24,13 @@ bool UWowConnectionManager::TargetItemSpell(uint64 ItemGuid,bool Trade)
     const auto& T=PacketHandler.CurrentTrade;
     if(Trade ? (!T.bTradeOpen || !T.TargetItems.IsValidIndex(6) || !T.TargetItems[6].ItemId || T.PendingKind) : (!PacketHandler.EntityManager.FindItem(ItemGuid) || IsItemInTrade(ItemGuid) || IsItemInOutgoingMail(ItemGuid))) return false;
     const auto Use=PendingItemSpell; const uint32 Mask=Trade?0x1000:0x10; const uint64 Target=Trade?6:ItemGuid;
+    if (const auto* Item = Use.Source ? PacketHandler.EntityManager.FindItem(Use.Source) : nullptr;
+        Item && PacketHandler.GetActiveItemEquipCooldown(Item->Entry, Use.Spell))
+    {
+        CancelItemSpell();
+        PacketHandler.OnItemUseNotReady.Broadcast();
+        return false;
+    }
     TArray<uint8> Data;
     if(Use.Source) {Data=BuildUseItemPacket(Use.Bag,Use.Slot,Use.Source,Use.Spell); Data.SetNum(20);}
     else {Data.Add(0); Data.Append(reinterpret_cast<const uint8*>(&Use.Spell),4); Data.Add(0);}

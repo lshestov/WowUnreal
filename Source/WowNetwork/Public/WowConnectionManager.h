@@ -322,6 +322,8 @@ public:
 
     /** Use an interactable gameobject such as a mailbox */
     UFUNCTION(BlueprintCallable) void SendGameObjectUse(int64 GameObjectGuid);
+    void SendGameObjectOpenLock(uint32 SpellId, uint64 GameObjectGuid);
+    void ReportGameObjectUse(uint64 GameObjectGuid);
     void SendReadItem(uint8 Bag, uint8 Slot, uint64 ItemGuid);
 
     /** Send banker activate to open the bank window */
@@ -389,6 +391,7 @@ public:
     UPROPERTY(BlueprintAssignable) FOnWowError OnError;
     UPROPERTY(BlueprintAssignable) FOnCharCreateResult OnCharCreateResult;
 private:
+    void SendSpellCastWithTarget(uint32 SpellId, uint32 TargetMask, uint64 Guid);
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;

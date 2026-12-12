@@ -368,7 +368,7 @@ void AWowGameplayController::BindEntityEvents()
         CaptureMovementOrderPose(*Character,Move);
         const FVector Impulse(Move.JumpCosAngle*Move.JumpXYSpeed,-Move.JumpSinAngle*Move.JumpXYSpeed,-Move.JumpZSpeed);
         Character->ApplyRealmKnockback(Impulse*FWowCoordinate::SCALE);
-        MovementFallStarted=FPlatformTime::Seconds();
+        MovementFallStarted=GetWorld()->GetTimeSeconds();
         MovementJumpZSpeed=Move.JumpZSpeed;
         LastSentMovementFlags=Move.MoveFlags;
     });
@@ -564,6 +564,18 @@ void AWowGameplayController::BindEntityEvents()
 			ActionBarWidget->UpdateCooldown(SpellId, Duration);
 		}
 	});
+    ConnectionManager->PacketHandler.OnItemCooldownChanged.AddWeakLambda(this, [this]()
+    {
+        FireUIEvent(TEXT("SPELL_UPDATE_COOLDOWN"));
+        FireUIEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN"));
+        FireUIEvent(TEXT("BAG_UPDATE_COOLDOWN"));
+    });
+    ConnectionManager->PacketHandler.OnItemUseNotReady.AddWeakLambda(this, [this]()
+    {
+        const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+        const FString Key(TEXT("SPELL_FAILED_ITEM_NOT_READY"));
+        FireUIEvent(TEXT("UI_ERROR_MESSAGE"), {Events ? Events->ResolveText(Key) : Key});
+    });
     ConnectionManager->PacketHandler.OnPetCooldownEvent.AddWeakLambda(this, [this]()
     {
         FireUIEvent(TEXT("PET_BAR_UPDATE_COOLDOWN"));
@@ -875,7 +887,7 @@ void AWowGameplayController::BindEntityEvents()
         if (!ConnectionManager) return;
         const auto& Packets = ConnectionManager->PacketHandler;
         const auto* Template = Packets.GameObjectTemplates.Find(Entry);
-        if (!Template || (!Template->PageText() && Template->Type != WowGameObjectType::TRANSPORT && Template->Type != WowGameObjectType::MO_TRANSPORT)) return;
+        if (!Template) return;
         for (const auto& Pair : Packets.EntityManager.GetAll())
             if (Pair.Value->IsGameObject() && Pair.Value->Entry == Entry)
                 SyncGameObjectVisual(static_cast<const FWowGameObjectEntity&>(*Pair.Value));
@@ -1078,6 +1090,7 @@ void AWowGameplayController::ApplyDeferredSpawn_Internal(const FVector& SpawnPos
 void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 {
 	if (!ConnectionManager) return;
+    if (UIManager && Entity.IsItem()) UIManager->InvalidateInventoryAlerts();
 
 	if (Entity.IsGameObject()) SyncGameObjectVisual(static_cast<const FWowGameObjectEntity&>(Entity));
 
@@ -1719,11 +1732,16 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	if (!bSendRegularMovement && !bTransportChanged && EnteredAreaTrigger == 0 && !bSwimChanged && !bStartingFlight && !bMovementEvent && !bFacingChanged && !bFlightPitchChanged) return;
 
 	const double Now=FPlatformTime::Seconds();
+	const double MovementTime=GetWorld()->GetTimeSeconds();
 	const bool Falling=(MoveFlags&WowMovementFlags::FALLING)!=0, WasFalling=(LastSentMovementFlags&WowMovementFlags::FALLING)!=0;
+	const auto* WowMovement = Cast<UWowPlayerMovementComponent>(Movement);
+	const TOptional<double> GroundJumpTime = WowMovement ? WowMovement->GetGroundJumpTime() : TOptional<double>{};
+	bool bStartedGroundJump = false;
 	if (Falling && !WasFalling)
 	{
-		MovementFallStarted=Now;
-		MovementJumpZSpeed=FMath::Max(0.f,float(Movement->Velocity.Z/100));
+		bStartedGroundJump = GroundJumpTime.IsSet();
+		MovementFallStarted = MovementTime - GroundJumpTime.Get(0.0);
+		MovementJumpZSpeed = bStartedGroundJump ? UWowPlayerMovementComponent::GroundJumpFallSpeed : 0.0f;
 	}
 	FWowMovementInfo Info;
     if (NetworkPlayer)
@@ -1759,7 +1777,8 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	Info.Pitch = (bSwimming || (MoveFlags & WowMovementFlags::FLYING) || !NetworkPlayer) ? MovementPitch : NetworkPlayer->Movement.Pitch;
 	if (!bSwimming && (Falling || WasFalling))
 	{
-		Info.FallTime=uint32(FMath::Max(0.0,Now-MovementFallStarted)*1000);
+		const double FallTime = GroundJumpTime.Get(MovementTime - MovementFallStarted);
+		Info.FallTime=uint32(FMath::Max(0.0,FallTime)*1000);
 		Info.JumpZSpeed=MovementJumpZSpeed;
 		Info.JumpXYSpeed=Movement?Movement->Velocity.Size2D()/100:0;
 		if (Info.JumpXYSpeed>.001f)
@@ -1778,7 +1797,7 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 		uint16 Opcode = WowOpcode::MSG_MOVE_HEARTBEAT;
 		if (bStartingFlight) Opcode = WowOpcode::CMSG_MOVE_SET_FLY;
 		else if (bSwimChanged) Opcode = bSwimming ? WowOpcode::MSG_MOVE_START_SWIM : WowOpcode::MSG_MOVE_STOP_SWIM;
-		else if (Falling && !WasFalling && MovementJumpZSpeed>0) Opcode = WowOpcode::MSG_MOVE_JUMP;
+		else if (bStartedGroundJump) Opcode = WowOpcode::MSG_MOVE_JUMP;
 		else if (!Falling && WasFalling) Opcode = WowOpcode::MSG_MOVE_FALL_LAND;
 		if (bTransportChanged)
 			ConnectionManager->SendMovementInfo(WowOpcode::CMSG_MOVE_CHNG_TRANSPORT, Info, Mover);
@@ -2280,7 +2299,23 @@ uint64 AWowGameplayController::TraceWorldUnit(const FVector& Start, const FVecto
 	if (GetWorld() && GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Query)
 		&& Hit.GetComponent() && Hit.GetComponent()->GetCollisionObjectType() == ECC_Pawn)
 	{
-		if (const auto* Guid = SpawnedEntityActors.FindKey(Hit.GetActor())) return *Guid;
+        // A large interactive prop can enclose the selection box of a smaller
+        // control (a plaque on a monument, a lever on a door). Resolve one
+        // nested hit, preserving occlusion by walls, terrain and other units.
+        static const FName Selection(TEXT("GameObjectSelection"));
+        if (Hit.GetComponent()->GetFName() == Selection)
+        {
+            Query.AddIgnoredActor(Hit.GetActor());
+            FHitResult Inner;
+            if (GetWorld()->LineTraceSingleByChannel(Inner, Start, End, ECC_Visibility, Query)
+                && Inner.GetComponent() && Inner.GetComponent()->GetFName() == Selection
+                && Hit.GetComponent()->Bounds.GetBox().IsInsideOrOn(Inner.ImpactPoint)
+                && Inner.GetComponent()->Bounds.SphereRadius < Hit.GetComponent()->Bounds.SphereRadius)
+            {
+                if (const auto* Guid = SpawnedEntityActors.FindKey(Inner.GetActor())) return *Guid;
+            }
+        }
+        if (const auto* Guid = SpawnedEntityActors.FindKey(Hit.GetActor())) return *Guid;
 	}
 	return 0;
 }
@@ -2788,7 +2823,7 @@ void AWowGameplayController::OnLocalFlightPermissionChanged(bool bCanFly, FWowMo
 		const FVector Direction = Velocity.GetSafeNormal2D();
 		Report.JumpSinAngle = -Direction.Y;
 		Report.JumpCosAngle = Direction.IsNearlyZero() ? 1.0f : Direction.X;
-		MovementFallStarted = FPlatformTime::Seconds();
+		MovementFallStarted = GetWorld()->GetTimeSeconds();
 		MovementJumpZSpeed = 0.0f;
 	}
 
@@ -2843,7 +2878,8 @@ void AWowGameplayController::OnLocalSurfaceEffectsChanged(uint32 Flags, FWowMove
 		Report.MoveFlags |= FALLING;
 		if (!bWasFalling || bChangedFallSpeed)
 		{
-			MovementFallStarted = FPlatformTime::Seconds();
+			Mover->ClearGroundJump();
+			MovementFallStarted = GetWorld()->GetTimeSeconds();
 			MovementJumpZSpeed = 0.0f;
 			if (!bWasFalling)
 			{
@@ -3019,6 +3055,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 		{
 			LocalCharacter->SetServerSplineMovement(false);
 			LocalCharacter->ResetPlayerFlightPitch();
+			CastChecked<UWowPlayerMovementComponent>(LocalCharacter->GetCharacterMovement())->ClearGroundJump();
 		}
 		FVector Center=UEPosition;
 		if(auto* PlayerPawn=Cast<ACharacter>(LocalPawn))
@@ -5795,7 +5832,6 @@ void AWowGameplayController::OnPlayerInventoryUpdated()
         UIManager->GetEventSystem()->FireEventNumbers(TEXT("BAG_UPDATE"),{double(Bag)});
 	FireUIEvent(TEXT("PLAYER_MONEY"));
 	FireUIEvent(TEXT("UNIT_INVENTORY_CHANGED"),{TEXT("player")});
-	FireUIEvent(TEXT("UPDATE_INVENTORY_DURABILITY"));
     if(ConnectionManager && ConnectionManager->PacketHandler.Merchant.Open) FireUIEvent(TEXT("MERCHANT_UPDATE"));
     if(ConnectionManager && ConnectionManager->PacketHandler.CurrentTrade.bTradeOpen && UIManager && UIManager->GetEventSystem()) for(int32 I=1;I<=7;++I)
     {

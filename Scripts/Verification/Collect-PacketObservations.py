@@ -126,7 +126,8 @@ def collect(folders, current, root):
         login_count = counts.get(("auth", "tx", 0x00), {}).get("count", 0)
         if current:
             run_info["full_login_order_observed"] = len(entry_lines) == len(WORLD_ENTRY)
-            run_info["login_order_log_lines"] = entry_lines
+            # Lines refer to the selected source. Native receipts use the exported TSV.
+            run_info["login_order_tsv_lines" if build else "login_order_log_lines"] = entry_lines
             run_info["source"] = path
             run_info["build_sha256"] = build
             run_info["auth_logon_requests"] = login_count

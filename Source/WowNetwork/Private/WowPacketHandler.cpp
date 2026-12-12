@@ -1,4 +1,5 @@
 #include "WowPacketHandler.h"
+#include "WowQuestItemProgress.h"
 #include "WowOpcodes.h"
 #include "WowUpdateFields.h"
 #include "WowWardenHandler.h"
@@ -73,6 +74,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_SEND_UNLEARN_SPELLS,      &FWowPacketHandler::HandleUnlearnedTrainerSpells);
     Handlers.Add(WowOpcode::SMSG_SPELL_COOLDOWN,           &FWowPacketHandler::HandleSpellCooldown);
     Handlers.Add(WowOpcode::SMSG_COOLDOWN_EVENT,           &FWowPacketHandler::HandleCooldownEvent);
+    Handlers.Add(WowOpcode::SMSG_ITEM_COOLDOWN,            &FWowPacketHandler::HandleItemCooldown);
     Handlers.Add(WowOpcode::SMSG_SET_FLAT_SPELL_MODIFIER,  &FWowPacketHandler::HandleFlatSpellModifier);
     Handlers.Add(WowOpcode::SMSG_SET_PCT_SPELL_MODIFIER,   &FWowPacketHandler::HandlePercentSpellModifier);
     Handlers.Add(WowOpcode::SMSG_PET_UPDATE_COMBO_POINTS,  &FWowPacketHandler::HandlePetComboPoints);
@@ -452,8 +454,10 @@ void FWowPacketHandler::HandleDestroyObject(FPacketReader& R)
     // Death animation is triggered by health→0 in OnEntityUpdated.
     // Always remove from entity manager — the gameplay controller's OnEntityDestroyed
     // will clean up the actor.
+    const bool bQuestItem = WowQuestItemProgress::Contribution(*this, Guid).Key != 0;
     CacheGroupUnit(Guid); Casts.Remove(Guid); EntityManager.Remove(Guid);
     EntitiesDestroyed++;
+    if (bQuestItem) OnQuestLogChanged.Broadcast();
 }
 
 // ── Movement packets ─────────────────────────────────────────────────────────
@@ -792,6 +796,7 @@ void FWowPacketHandler::HandleClearSpellCooldown(FPacketReader& R)
 
     const auto* Previous = SpellCooldowns.Find(SpellId);
     bool bHadTimer = Previous && Previous->Duration > 0.0;
+    bHadTimer |= ItemEquipCooldowns.Remove(SpellId) != 0;
     // Preserve the server's clear for a local cast still awaiting its launch packet.
     SpellCooldowns.Add(SpellId, {FPlatformTime::Seconds(), 0.0, true});
     for (auto It = CategoryCooldowns.CreateIterator(); It; ++It)
@@ -1859,6 +1864,7 @@ void FWowPacketHandler::ResetSpellCooldowns()
     PendingLocalSpellCooldowns.Reset();
     SpellCooldowns.Reset();
     CategoryCooldowns.Reset();
+    ItemEquipCooldowns.Reset();
     GlobalSpellCooldown.Reset();
 }
 

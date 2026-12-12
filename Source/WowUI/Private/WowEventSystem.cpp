@@ -1881,6 +1881,7 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
 	case 0x012B: case 0x012C: case 0x0203: return TEXT("SPELLS_CHANGED");
 	case WowOpcode::SMSG_CAST_FAILED:
 	case WowOpcode::SMSG_SPELL_COOLDOWN:
+	case WowOpcode::SMSG_ITEM_COOLDOWN:
 	case WowOpcode::SMSG_CLEAR_COOLDOWN: return FString(); // Typed spell and cooldown callbacks own UI updates.
 	case 0x0129: return TEXT("ACTIONBAR_SLOT_CHANGED");          // SMSG_ACTION_BUTTONS (correct opcode)
 

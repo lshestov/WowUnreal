@@ -33,6 +33,7 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_MAIL_LIST_RESULT:         return TEXT("SMSG_MAIL_LIST_RESULT");
     case SMSG_SHOW_MAILBOX:             return TEXT("SMSG_SHOW_MAILBOX");
     case SMSG_SHOW_BANK:                return TEXT("SMSG_SHOW_BANK");
+    case SMSG_ITEM_COOLDOWN:           return TEXT("SMSG_ITEM_COOLDOWN");
     case SMSG_INVENTORY_CHANGE_FAILURE: return TEXT("SMSG_INVENTORY_CHANGE_FAILURE");
     case SMSG_ITEM_TIME_UPDATE:        return TEXT("SMSG_ITEM_TIME_UPDATE");
     case SMSG_ITEM_ENCHANT_TIME_UPDATE: return TEXT("SMSG_ITEM_ENCHANT_TIME_UPDATE");
@@ -165,6 +166,7 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case CMSG_CHAR_ENUM:                return TEXT("CMSG_CHAR_ENUM");
     case CMSG_KEEP_ALIVE:               return TEXT("CMSG_KEEP_ALIVE");
     case CMSG_GAMEOBJ_USE:              return TEXT("CMSG_GAMEOBJ_USE");
+    case CMSG_GAMEOBJ_REPORT_USE:       return TEXT("CMSG_GAMEOBJ_REPORT_USE");
     case CMSG_AREATRIGGER:              return TEXT("CMSG_AREATRIGGER");
     case CMSG_GET_MAIL_LIST:            return TEXT("CMSG_GET_MAIL_LIST");
     case CMSG_BANKER_ACTIVATE:          return TEXT("CMSG_BANKER_ACTIVATE");

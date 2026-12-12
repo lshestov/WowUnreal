@@ -3,9 +3,11 @@
 import argparse
 from collections import Counter
 import hashlib
-from html import escape
 import json
+import os
 from pathlib import Path
+import re
+from runpy import run_path
 import shutil
 import subprocess
 import sys
@@ -40,6 +42,40 @@ def require(condition, message):
 
 def run(script, *args):
     subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], cwd=ROOT, check=True)
+
+
+def verify_stage(stage, install, sources_root):
+    require(stage["sourceRevision"] == install["sourceRevision"] and stage["releaseReady"] is True,
+            "The staging receipt must be ready and belong to this installation")
+    if "normalizedStagedManifestSha256" in stage:
+        manifest = stage["normalizedStagedManifestSha256"]
+        require(not stage["unexpectedSourceDifferences"] and stage["normalizedSourceManifestSha256"] == manifest,
+                "Staging receipt does not confirm the runtime source manifest")
+        for entry in stage["stagedChanges"]:
+            if entry["path"].startswith(("Source/", "Content/", "Config/")):
+                require(digest(sources_root / entry["path"]) == entry["source"].lower(),
+                        f"Staged runtime source changed since the build: {entry['path']}")
+        return manifest
+
+    # Dated Windows receipts hash the entire staged tree, including the original QA recipes.
+    # A recipe revised after packaging is checked against its native receipt in route_manifest.
+    manifest = stage["stagedManifestSha256"]
+    require(stage["differences"] == [] and stage["sourceManifestSha256"] == manifest == install["sourceManifestSha256"],
+            "The installed and staged manifests differ")
+    generated = {".git", ".claude", "Binaries", "Build", "Intermediate", "Saved", "DerivedDataCache", "__pycache__"}
+    files = {}
+    for folder, directories, names in os.walk(sources_root):
+        directories[:] = [name for name in directories if name not in generated]
+        for name in names:
+            path = Path(folder) / name
+            files[path.relative_to(sources_root).as_posix()] = digest(path).upper()
+    for path, expected in stage["stagingLibraries"].items():
+        if path in files:
+            require(files.pop(path) == expected, f"Staging library changed: {path}")
+    actual = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest().upper()
+    require(len(files) == stage["runtimeSourceCount"] and actual == manifest,
+            "Source snapshot differs from the installation. Pass its frozen tree with --client-root.")
+    return manifest
 
 
 def route_manifest(folder, install, source_scripts, scenario_archive):
@@ -95,15 +131,15 @@ def main():
     parser.add_argument("--editor-index", type=Path, required=True)
     parser.add_argument("--ledger", type=Path, default=SCRIPTS / "Fixtures/PacketFieldReviews.json")
     parser.add_argument("--shapes", type=Path, default=SCRIPTS / "PacketShapeContracts.json")
-    parser.add_argument("--out", type=Path, default=Path("matrix"), help="Directory within the numbered phase")
+    parser.add_argument("--out", type=Path, default=Path("matrix"), help="Directory within the audit slice")
     parser.add_argument("--route", action="append", type=Path, required=True,
                         help="Accepted route directory. Repeat for each route in this installed slice.")
     args = parser.parse_args()
     phase = (ROOT / args.phase).resolve()
-    require(phase.name.startswith("phase") and phase.name.removeprefix("phase").isdigit(),
-            "Use a numbered phase directory")
+    require(phase.is_relative_to(ROOT) and re.fullmatch(r"phase[0-9]+|[0-9]{8}-[a-z0-9-]+", phase.name),
+            "Use a numbered phase or dated audit directory")
     out = (phase / args.out).resolve()
-    require(out.is_relative_to(phase) and out != phase, "Output must be a child of the numbered phase")
+    require(out.is_relative_to(phase) and out != phase, "Output must be a child of the audit directory")
     sources_root = args.client_root.resolve()
     source_scripts = sources_root / "Scripts/Verification"
     install_path, stage_path = phase / args.install, phase / args.stage
@@ -114,21 +150,13 @@ def main():
     binary_root = Path(install["package"]) if args.archived_executable else ROOT / "runtime/client-wowunreal"
     exe = (binary_root / exe_rel).resolve()
     require(exe.is_relative_to(ROOT) and digest(exe) == sha, "Executable does not match the installation receipt")
-    require(stage["sourceRevision"] == install["sourceRevision"] and stage["releaseReady"] is True
-            and not stage["unexpectedSourceDifferences"]
-            and stage["normalizedSourceManifestSha256"] == stage["normalizedStagedManifestSha256"],
-            "Staging receipt does not confirm the runtime source manifest")
+    stage_digest = verify_stage(stage, install, sources_root)
     if args.frozen_stage:
         freeze_path = phase / args.frozen_stage
         freeze = read(freeze_path)
         require(freeze["frozenManifestSha256"] == freeze["currentStagedManifestSha256"]
-                == stage["normalizedStagedManifestSha256"] and freeze["stagedInputsMatchFrozen"] is True
+                == stage_digest and freeze["stagedInputsMatchFrozen"] is True
                 and freeze["libraryHashesMatch"] is True, "Independent frozen snapshot does not match the stage")
-    for entry in stage["stagedChanges"]:
-        if not entry["path"].startswith(("Source/", "Content/", "Config/")):
-            continue
-        require(digest(sources_root / entry["path"]) == entry["source"].lower(),
-                f"Staged runtime source changed since the build: {entry['path']}")
     editor_states = Counter(test["state"] for test in index["tests"])
     require(editor["editorNetworkSha256"].lower() == install["editorNetworkSha256"].lower()
             and editor["exitCode"] == 0 and editor["inProcess"] == 0
@@ -167,8 +195,9 @@ def main():
     observations["scope"] = f"Phase {label} installation {date}. Accepted native sessions on this build only."
     write(current, observations)
     run("Report-ClientPackets.py", "--world", world, "--checks", checks, "--current", current, "--historical", history,
-        "--shapes", shapes, "--field-review", ledger, "--install", install_path, "--editor", index_path, "--out", out)
-    manifest = {"phase": int(label), "slice": out.name, "installation_timestamp": date, "installed_runtime_sha256": sha,
+        "--shapes", shapes, "--field-review", ledger, "--install", install_path, "--editor", index_path, "--out", out,
+        "--json-only")
+    manifest = {"phase": int(label) if label.isdigit() else label, "slice": out.name, "installation_timestamp": date, "installed_runtime_sha256": sha,
                 "install_receipt": relative(install_path), "staging_receipt": relative(stage_path),
                 "editor_receipt": relative(editor_path), "editor_index": relative(index_path),
                 "editor_summary": {key: editor[key] for key in ("succeeded", "succeededWithWarnings", "failed", "notRun")},
@@ -180,13 +209,10 @@ def main():
     if args.frozen_stage:
         manifest["frozen_stage_receipt"] = relative(freeze_path)
     write(out / "sources.json", manifest)
-    page = out / "packets.html"
-    html = page.read_text(encoding="utf-8")
-    marker = "<h1>Пакеты WowUnreal</h1>"
-    require(html.count(marker) == 1, "Generated report has an unexpected heading")
-    heading = f'<h1>Пакеты WowUnreal · этап {label}</h1><p>Установка {escape(date)}. <a href="sources.json">Источники</a>.</p>'
-    page.write_text(html.replace(marker, heading), encoding="utf-8")
     run("Reconcile-PacketCoverage.py", "--matrix-dir", out, "--output", out / "reconciliation.json")
+    report = run_path(str(SCRIPTS / "Report-ClientPackets.py"))
+    report["write_html"](read(out / "matrix.json"), read(out / "summary.json"), out, ROOT,
+                         evidence=read(out / "reconciliation.json"), manifest=manifest)
 
 
 if __name__ == "__main__":

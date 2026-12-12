@@ -6,7 +6,7 @@
     {
       "name": "CMSG_SET_SHEATHED",
       "direction": "tx",
-      "status": "reviewed_partial",
+      "status": "partial",
       "fields": "One u32 desired weapon mode. With melee and ranged weapons available, the stock sheathe binding cycles 0 sheathed, 1 melee, 2 ranged and back to 0. Missing weapons and the class ranged-mode flag change the cycle. The realm confirms the mode in the unit sheath byte. Review covers an equipped active player and the ordinary binding.",
       "client": "src/WowUnreal/Source/WowNetwork/Private/WowWeaponSheath.cpp:12",
       "server": "src/azerothcore-wotlk/src/server/game/Server/Packets/CombatPackets.cpp:20",
@@ -45,7 +45,7 @@
     {
       "name": "CMSG_MOVE_CHNG_TRANSPORT",
       "direction": "tx",
-      "status": "reviewed_partial",
+      "status": "partial",
       "fields": "Packed active mover GUID followed by flag-dependent MovementInfo. On boarding and leaving an ordinary boat or lift the report includes the transport block, with relative pose, clock and seat -1 while boarding. The exit uses a zero packed transport GUID, world pose and the preceding clock. A change in the boarding clock sets the flag for the optional second clock. Vehicle seats and spline-driven vehicle entry or exit have their own protocol paths. This review covers game-object transport crossing.",
       "client": "src/WowUnreal/Source/WowNetwork/Private/WowMovementPackets.cpp:108",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
@@ -55,7 +55,7 @@
     {
       "name": "MSG_MOVE_START_PITCH_UP",
       "direction": "tx",
-      "status": "reviewed_partial",
+      "status": "partial",
       "fields": "The held stock vehicle aim control sends the packed active vehicle GUID, MovementInfo with increasing pitch set, and the pitch when enabled by movement flags. This review covers the adjustable vehicle action.",
       "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaVehicleAim.cpp:80",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
@@ -64,7 +64,7 @@
     {
       "name": "MSG_MOVE_START_PITCH_DOWN",
       "direction": "tx",
-      "status": "reviewed_partial",
+      "status": "partial",
       "fields": "The held stock vehicle aim control sends the packed active vehicle GUID, MovementInfo with decreasing pitch set, and the pitch when enabled by movement flags. This review covers the adjustable vehicle action.",
       "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaVehicleAim.cpp:80",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
@@ -73,7 +73,7 @@
     {
       "name": "MSG_MOVE_STOP_PITCH",
       "direction": "tx",
-      "status": "reviewed_partial",
+      "status": "partial",
       "fields": "Releasing the stock vehicle aim control or reaching the requested vehicle pitch sends packed mover GUID and MovementInfo with both pitch direction flags clear. This review covers the adjustable vehicle action.",
       "client": "src/WowUnreal/Source/WowUI/Private/LuaApi/LuaVehicleAim.cpp:39",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/MovementHandler.cpp:362",
@@ -82,7 +82,7 @@
     {
       "name": "CMSG_PET_CAST_SPELL",
       "direction": "tx",
-      "status": "reviewed_partial",
+      "status": "partial",
       "fields": "Stock action buttons in a controlled vehicle send the full vehicle GUID, cast counter, spell ID and conditional spell targets. The trajectory variant adds source and destination, pitch, speed and optional embedded MSG_MOVE_STOP for the active vehicle. Review covers the ordinary Ram and aimed Hurl Boulder layouts. Full stock parity for target variants, missile sequence flags, and trajectory updates for moving targets is unverified.",
       "client": "src/WowUnreal/Source/WowNetwork/Private/WowVehicleSpells.cpp:114",
       "server": "src/azerothcore-wotlk/src/server/game/Handlers/PetHandler.cpp:1011",
@@ -91,7 +91,7 @@
     {
       "name": "SMSG_PET_CAST_FAILED",
       "direction": "rx",
-      "status": "reviewed_partial",
+      "status": "partial",
       "fields": "The packet supplies cast counter, spell and result, with up to two conditional u32 arguments. The client matches an outstanding controlled-vehicle cast and delivers the localized private failure for that vehicle. Coverage here is limited to the controlled-vehicle path.",
       "client": "src/WowUnreal/Source/WowNetwork/Private/WowCombatPackets.cpp:499",
       "server": "src/azerothcore-wotlk/src/server/game/Spells/Spell.cpp:4881",

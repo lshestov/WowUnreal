@@ -5316,7 +5316,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "BNFeaturesEnabledAndConnected", [](lua_State* L2) -> int { lua_pushboolean(L2, 0); return 1; });
 
     // Inventory/Equipment
-    lua_register(L, "GetInventoryAlertStatus", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
     lua_register(L, "GetInventoryItemDurability", [](lua_State* L2) -> int {
         lua_pushnumber(L2, 100);
         lua_pushnumber(L2, 100);

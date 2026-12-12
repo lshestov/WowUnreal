@@ -244,6 +244,7 @@ namespace WowOpcode
     // Inventory system opcodes
     inline constexpr uint16 CMSG_USE_ITEM               = 0x00AB;
     inline constexpr uint16 CMSG_OPEN_ITEM              = 0x00AC;
+    inline constexpr uint16 SMSG_ITEM_COOLDOWN          = 0x00B0;
     inline constexpr uint16 CMSG_SET_TITLE              = 0x0374;
     inline constexpr uint16 CMSG_AUTOEQUIP_ITEM          = 0x010A;
     inline constexpr uint16 CMSG_AUTOSTORE_BAG_ITEM      = 0x010B;
@@ -453,6 +454,7 @@ namespace WowOpcode
 
     // ── GameObject Interaction ─────────────────────────────────────────────
     inline constexpr uint16 CMSG_GAMEOBJ_USE           = 0x00B1;
+    inline constexpr uint16 CMSG_GAMEOBJ_REPORT_USE    = 0x0481;
     inline constexpr uint16 CMSG_AREATRIGGER           = 0x00B4;
 
     // ── Bank System ────────────────────────────────────────────────────────

@@ -1,0 +1,36 @@
+{
+  "description": "Equip Scourgebane on a disposable rogue. Verify the 30-second cooldown in the equipment slot and action bar, refuse early use, and apply Consecrated Weapon after expiration.",
+  "qaClass": 4,
+  "qaLevel": 80,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"realmStartsEquipCooldown","phase":"item-cooldown-equip","direction":"rx","opcode":"00B0","minBytes":12,"maxBytes":12,"minCount":1,"maxCount":1},
+    {"name":"earlyUseIsBlockedLocally","phase":"item-cooldown-early","direction":"tx","opcode":"00AB","minCount":0,"maxCount":0},
+    {"name":"readyItemUsedOnce","phase":"item-cooldown-ready","direction":"tx","opcode":"00AB","minCount":1,"maxCount":1},
+    {"name":"realmStartsFiveMinuteEnchant","phase":"item-cooldown-ready","direction":"rx","opcode":"01EB","minBytes":24,"maxBytes":24,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SetCVar('buffDurations','1'); for _,id in ipairs({2092,30696,11122}) do if GetItemCount(id)==0 then SendChatMessage('.additem '..id,'SAY') end end"},
+    {"op":"lua_wait","condition":"GetItemCount(2092)==1 and GetItemCount(30696)==1 and GetItemCount(11122)==1 and GetItemInfo(2092) and GetItemInfo(30696)=='Scourgebane' and GetItemInfo(11122)","timeout":20},
+    {"op":"lua","code":"if GetInventoryItemID('player',16)~=2092 then EquipItemByName(2092,16) end; EquipItemByName(11122,14); function QAScourgebaneBagSlot() for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==30696 then return slot end end end"},
+    {"op":"lua_wait","condition":"GetInventoryItemID('player',16)==2092 and GetInventoryItemID('player',14)==11122 and QAScourgebaneBagSlot() and not GetWeaponEnchantInfo()","timeout":20},
+    {"op":"lua","code":"PickupContainerItem(0,assert(QAScourgebaneBagSlot())); PlaceAction(1); ClearCursor(); local kind,id=GetActionInfo(1); assert(kind=='item' and id==30696); ToggleCharacter('PaperDollFrame'); assert(PaperDollFrame:IsVisible() and ActionButton1.action==1); assert(select(2,GetActionCooldown(1))==0 and select(2,GetItemCooldown(30696))==0); QACooldownEvents={}; QAEarlyErrors=0; local watch=CreateFrame('Frame'); for _,event in ipairs({'BAG_UPDATE_COOLDOWN','ACTIONBAR_UPDATE_COOLDOWN','UI_ERROR_MESSAGE'}) do watch:RegisterEvent(event) end; watch:SetScript('OnEvent',function(_,event,message) QACooldownEvents[event]=(QACooldownEvents[event] or 0)+1; if event=='UI_ERROR_MESSAGE' and message==SPELL_FAILED_ITEM_NOT_READY then QAEarlyErrors=QAEarlyErrors+1 end end)"},
+    {"op":"capture","name":"01-before-equipping-scourgebane"},
+    {"op":"lua","code":"print('QA_MOVE item-cooldown-equip'); QAEquipRequested=GetTime(); EquipItemByName(30696,13)"},
+    {"op":"lua_wait","condition":"(function() local s,d,e=GetInventoryItemCooldown('player',13); local a,b,c=GetActionCooldown(1); local i,j,k=GetItemCooldown(30696); return GetInventoryItemID('player',13)==30696 and s>=QAEquipRequested and d==30 and e==1 and s==a and d==b and e==c and s==i and d==j and e==k and s+d-GetTime()>25 and CharacterTrinket0SlotCooldown:IsVisible() and ActionButton1Cooldown:IsVisible() end)()","timeout":6},
+    {"op":"lua","code":"local s,d=GetInventoryItemCooldown('player',13); QAEquipExpires=s+d; assert(select(2,GetInventoryItemCooldown('player',14))==0 and not CharacterTrinket1SlotCooldown:IsVisible()); assert(QACooldownEvents.BAG_UPDATE_COOLDOWN>=1 and QACooldownEvents.ACTIONBAR_UPDATE_COOLDOWN>=1); print('QA_ITEM_EQUIP_COOLDOWN active',s,d,QAEquipExpires-GetTime()); assert(not GetWeaponEnchantInfo())"},
+    {"op":"capture","name":"02-scourgebane-countdown-in-slot-and-bar"},
+    {"op":"lua","code":"print('QA_MOVE item-cooldown-early'); assert(GetTime()<QAEquipExpires-1); UseInventoryItem(13); assert(not SpellIsTargeting()); UseAction(1); assert(not SpellIsTargeting() and QAEarlyErrors==2 and not GetWeaponEnchantInfo()); print('QA_ITEM_EQUIP_COOLDOWN refused',QAEarlyErrors,QAEquipExpires-GetTime())"},
+    {"op":"lua_wait","condition":"QAEquipExpires-GetTime()>=0.2 and QAEquipExpires-GetTime()<=3.0 and select(2,GetInventoryItemCooldown('player',13))==30 and select(2,GetActionCooldown(1))==30","timeout":32},
+    {"op":"lua_wait","condition":"GetTime()>=QAEquipExpires+0.15 and select(2,GetInventoryItemCooldown('player',13))==0 and select(2,GetActionCooldown(1))==0 and select(2,GetItemCooldown(30696))==0","timeout":5},
+    {"op":"capture","name":"03-scourgebane-ready-in-slot-and-bar"},
+    {"op":"lua","code":"print('QA_MOVE item-cooldown-ready'); UseAction(1); assert(SpellIsTargeting()); PickupInventoryItem(16); assert(not SpellIsTargeting())"},
+    {"op":"lua_wait","condition":"(function() local has,ms,charges=GetWeaponEnchantInfo(); return has==1 and ms>=290000 and ms<=300000 and charges==0 and TempEnchant1:IsVisible() and TempEnchant1:GetID()==16 and not TempEnchant2:IsVisible() end)()","timeout":12},
+    {"op":"lua","code":"local _,ms=GetWeaponEnchantInfo(); print('QA_ITEM_EQUIP_COOLDOWN enchant',ms); assert(GetInventoryItemID('player',13)==30696 and GetInventoryItemID('player',14)==11122 and select(2,GetInventoryItemCooldown('player',14))==0)"},
+    {"op":"capture","name":"04-ready-scourgebane-applies-five-minute-enchant"}
+  ]
+}

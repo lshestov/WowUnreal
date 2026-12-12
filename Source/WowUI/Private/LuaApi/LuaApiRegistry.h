@@ -82,6 +82,7 @@ struct FWowLuaContext
     uint64 StableSelectedPetGuid = 0;
     TOptional<bool> LastThreatWarningEnabled;
     uint64 TutorialsShown = 0;
+    uint8 InventoryAlerts[12] = {};
     TFunction<uint32()> ResolveDungeonFloor;
     TFunction<uint32()> ResolveArea;
     uint32 LastAreaId=0,LastZoneId=0;
@@ -110,6 +111,7 @@ namespace WowLuaApi
     void RegisterGlobals(lua_State* L);
     void RegisterStubs(lua_State* L);
     void RegisterItemApi(lua_State* L);
+    void UpdateInventoryAlerts(lua_State* L);
     void RegisterSocketingApi(lua_State* L);
     void UpdateSocketing(lua_State* L);
     void OpenSocketItem(lua_State* L, uint64 Guid);

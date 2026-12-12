@@ -86,6 +86,27 @@ void FWowPacketHandler::HandleCooldownEvent(FPacketReader& R)
     NotifySpellCooldownChanged(SpellId);
 }
 
+void FWowPacketHandler::HandleItemCooldown(FPacketReader& R)
+{
+    if (R.Remaining() != 12 || !EntityManager.LocalPlayerGuid) return;
+    const uint64 ItemGuid = R.ReadU64();
+    const uint32 SpellId = R.ReadU32();
+    const auto* Item = ItemGuid ? EntityManager.FindItem(ItemGuid) : nullptr;
+    if (!SpellId || !Item || !Item->Entry || Item->GetOwnerGuid() != EntityManager.LocalPlayerGuid) return;
+
+    // The client spell history keys this timer by the item's entry and spell, without a shared category.
+    constexpr double EquipCooldownSeconds = 30.0;
+    ItemEquipCooldowns.FindOrAdd(SpellId).Add(Item->Entry, {FPlatformTime::Seconds(), EquipCooldownSeconds, true});
+    OnItemCooldownChanged.Broadcast();
+}
+
+const FWowPacketHandler::FCooldownInfo* FWowPacketHandler::GetActiveItemEquipCooldown(uint32 ItemId, uint32 SpellId) const
+{
+    const auto* Items = ItemEquipCooldowns.Find(SpellId);
+    const auto* Timer = Items ? Items->Find(ItemId) : nullptr;
+    return Timer && Timer->End() > FPlatformTime::Seconds() ? Timer : nullptr;
+}
+
 const FWowPacketHandler::FCooldownInfo* FWowPacketHandler::GetActiveItemCooldown(uint32 ItemId) const
 {
     const auto* Item = ItemTemplates.Find(ItemId);
@@ -107,5 +128,7 @@ const FWowPacketHandler::FCooldownInfo* FWowPacketHandler::GetActiveItemCooldown
             }
         }
     }
+    if (const auto* Equip = GetActiveItemEquipCooldown(ItemId, Item->UseSpellId); Equip && (!Active || Equip->End() > Active->End()))
+        Active = Equip;
     return Active;
 }

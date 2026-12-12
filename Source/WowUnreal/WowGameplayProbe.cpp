@@ -119,6 +119,7 @@ struct FWowGameplayProbe
     bool bVerifiedCharacter=false;
     bool bJumpRequested=false,bJumpObserved=false;
     double FailureExitAt=0;
+    bool bSentFailureLogout=false;
     uint32 LastEquippedItem=0;
     uint64 LastLivingTargetGuid=0;
     uint64 PendingWorldClick=0;
@@ -1003,6 +1004,21 @@ struct FWowGameplayProbe
         for(const auto& TestPeer:Peers) if(TestPeer) TestPeer->Tick();
         if (bFinished)
         {
+            // A failed owned probe skips its normal Logout() step. Keep the original
+            // failure and screenshot, then allow the realm to start a normal logout.
+            if (FailureExitAt > 0 && FPlatformTime::Seconds() >= FailureExitAt &&
+                !bSentFailureLogout && bVerifiedCharacter && C.ConnectionManager &&
+                C.ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+            {
+                bool LogoutOnFailure = false;
+                if (Spec.IsValid() && Spec->TryGetBoolField(TEXT("qaLogoutOnFailure"), LogoutOnFailure) && LogoutOnFailure)
+                {
+                    bSentFailureLogout = true;
+                    C.ConnectionManager->RequestLogout();
+                    FailureExitAt = FPlatformTime::Seconds() + 0.5;
+                    return;
+                }
+            }
             if(PeerExitCode>=0)
             {
                 if(FPlatformTime::Seconds()<FailureExitAt) return;
@@ -1779,11 +1795,13 @@ struct FWowGameplayProbe
             { C.SetTarget(Corpse->Guid); Done=true; }
         }
         else if (Op==TEXT("click_world_unit") || Op==TEXT("click_world_unit_slate") || Op==TEXT("hover_world_unit") ||
-            Op==TEXT("click_world_mailbox") || Op==TEXT("hover_world_mailbox") || Op==TEXT("click_world_readable"))
+            Op==TEXT("click_world_mailbox") || Op==TEXT("hover_world_mailbox") || Op==TEXT("click_world_readable") ||
+            Op==TEXT("click_world_object") || Op==TEXT("hover_world_object"))
         {
             const bool Mailbox=Op==TEXT("click_world_mailbox") || Op==TEXT("hover_world_mailbox");
             const bool Readable = Op == TEXT("click_world_readable");
-            const bool RightButton = Mailbox || Readable;
+            const bool WorldObject = Op == TEXT("click_world_object") || Op == TEXT("hover_world_object");
+            const bool RightButton = Mailbox || Readable || WorldObject;
             const bool ThroughSlate=RightButton || Op==TEXT("click_world_unit_slate");
             if (PendingWorldClick)
             {
@@ -1810,8 +1828,8 @@ struct FWowGameplayProbe
                     bWorldClickReleased=true;
                     return;
                 }
-                Done=Mailbox ? Handler.CurrentMailboxGuid==PendingWorldClick : Readable ? Handler.ItemText.Guid==PendingWorldClick :
-                    C.TargetGuid==PendingWorldClick && uint64(Connection->GetTargetGuid())==PendingWorldClick;
+                Done=WorldObject || (Mailbox ? Handler.CurrentMailboxGuid==PendingWorldClick : Readable ? Handler.ItemText.Guid==PendingWorldClick :
+                    C.TargetGuid==PendingWorldClick && uint64(Connection->GetTargetGuid())==PendingWorldClick);
                 if (!Done && Readable) return;
                 if (!Done)
                 {
@@ -1839,25 +1857,36 @@ struct FWowGameplayProbe
                     const auto* Entity=Handler.EntityManager.Find(Unit.Key);
                     if (!Entity || Entity->Entry!=Entry || !IsValid(Unit.Value)) continue;
                     if (Mailbox && (!Entity->IsGameObject() || Entity->GetFieldByte(GameObjectField::BYTES_1,1)!=WowGameObjectType::MAILBOX)) continue;
-                    if (Readable && !Entity->IsGameObject()) continue;
+                    if ((Readable || WorldObject) && !Entity->IsGameObject()) continue;
                     if (!RightButton && !IncludeDead && Entity->GetHealth()<=0) continue;
                     const auto* Body=FindObjectFast<UBoxComponent>(Unit.Value.Get(),RightButton?TEXT("GameObjectSelection"):TEXT("UnitSelection"));
                     if (!Body) continue;
                     const double Distance=FVector::DistSquared(Body->GetComponentLocation(),C.GetPawn()->GetActorLocation());
-                    FVector2D Point;
-                    if (Distance>=Nearest || !C.ProjectWorldLocationToScreen(Body->GetComponentLocation(),Point)
-                        || Point.X<0 || Point.X>=Width || Point.Y<0 || Point.Y>=Height) continue;
-                    if (C.UIManager->GetFrameManager()->HitTestFrames(Point.X,Point.Y)>=0 || C.GetWorldUnitAtScreen(Point.X,Point.Y)!=Unit.Key) continue;
-                    Guid=Unit.Key; Pointer=Point; Nearest=Distance;
+                    if (Distance>=Nearest) continue;
+                    // A plaque or lever may be partly covered by its surroundings.
+                    // Every candidate must still pass the player's real viewport hit test.
+                    const FVector Size=Body->GetUnscaledBoxExtent()*0.65;
+                    const FVector Samples[]={FVector::ZeroVector, FVector(0,0,Size.Z), FVector(0,0,-Size.Z),
+                        FVector(Size.X,0,0), FVector(-Size.X,0,0), FVector(0,Size.Y,0), FVector(0,-Size.Y,0)};
+                    const int32 Count=RightButton ? UE_ARRAY_COUNT(Samples) : 1;
+                    for (int32 Sample=0; Sample<Count; ++Sample)
+                    {
+                        FVector2D Point;
+                        if (!C.ProjectWorldLocationToScreen(Body->GetComponentTransform().TransformPosition(Samples[Sample]),Point)
+                            || Point.X<0 || Point.X>=Width || Point.Y<0 || Point.Y>=Height) continue;
+                        if (C.UIManager->GetFrameManager()->HitTestFrames(Point.X,Point.Y)>=0 || C.GetWorldUnitAtScreen(Point.X,Point.Y)!=Unit.Key) continue;
+                        Guid=Unit.Key; Pointer=Point; Nearest=Distance;
+                        break;
+                    }
                 }
                 if (Guid)
                 {
                     C.GameplayProbePointer=Pointer;
                     C.UIManager->GetFrameManager()->UpdateMouseHover(Pointer.X,Pointer.Y);
-                    if (Op==TEXT("hover_world_unit") || Op==TEXT("hover_world_mailbox")) Done=true;
+                    if (Op==TEXT("hover_world_unit") || Op==TEXT("hover_world_mailbox") || Op==TEXT("hover_world_object")) Done=true;
                     else
                     {
-                        if (Mailbox ? Handler.CurrentMailboxGuid!=0 : Readable ? Handler.ItemText.Guid != 0 : C.TargetGuid==Guid)
+                        if (!WorldObject && (Mailbox ? Handler.CurrentMailboxGuid!=0 : Readable ? Handler.ItemText.Guid != 0 : C.TargetGuid==Guid))
                         {
                             Failure=Mailbox?TEXT("Close the inbox before verifying a world mailbox click"):Readable?TEXT("Close the current page before clicking the world object"):
                                 TEXT("Clear or change the target before verifying a world click");
@@ -1881,6 +1910,23 @@ struct FWowGameplayProbe
                     }
                     UE_LOG(LogTemp,Log,TEXT("GameplayProbe: %s entry=%u guid=%llu viewport=(%.0f,%.0f)"),*Op,Entry,Guid,Pointer.X,Pointer.Y);
                 }
+            }
+        }
+        else if (Op==TEXT("wait_world_object_state"))
+        {
+            const uint32 Entry=Step->GetIntegerField(TEXT("entry"));
+            const uint8 State=Step->GetIntegerField(TEXT("state"));
+            double DynamicFlags=0;
+            const bool bCheckActivation=Step->TryGetNumberField(TEXT("activation"), DynamicFlags);
+            for (const auto& Pair : Handler.EntityManager.GetAll())
+            {
+                if (!Pair.Value->IsGameObject() || Pair.Value->Entry != Entry) continue;
+                const auto& Object=static_cast<const FWowGameObjectEntity&>(*Pair.Value);
+                if (!C.SpawnedEntityActors.Contains(Object.Guid) || Object.GetGameObjectState() != State) continue;
+                if (bCheckActivation && (Object.GetField(GameObjectField::DYNAMIC) & 1) != uint32(DynamicFlags)) continue;
+                UE_LOG(LogTemp, Log, TEXT("GameplayProbe: entry=%u guid=%llu state=%u dynamic=0x%x"), Entry, Object.Guid, State, Object.GetField(GameObjectField::DYNAMIC));
+                Done=true;
+                break;
             }
         }
         else if (Op==TEXT("pick_target"))

@@ -13,13 +13,21 @@ class UWowPlayerMovementComponent : public UCharacterMovementComponent
     GENERATED_BODY()
 
 public:
+    static constexpr float GroundJumpFallSpeed = -7.9555473f; // yards/s, positive down on the wire
+    static constexpr float GroundJumpGravity = 19.291105f; // yards/s²
+
     void SetServerSurfaceEffects(uint32 Flags, float HoverHeight);
     uint32 GetSurfaceEffects() const { return SurfaceEffects; }
+    TOptional<double> GetGroundJumpTime() const { return GroundJumpTime; }
+    void ClearGroundJump() { GroundJumpTime.Reset(); }
+    virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
+    virtual float GetGravityZ() const override;
     virtual bool IsMovingOnGround() const override;
     virtual float GetMaxSpeed() const override;
     virtual void SetBase(UPrimitiveComponent* NewBase, FName BoneName = NAME_None, bool bNotifyActor = true) override;
 
 protected:
+    virtual void OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode) override;
     virtual FRotator ComputeOrientToMovementRotation(const FRotator& CurrentRotation, float DeltaTime,
         FRotator& DeltaRotation) const override;
     virtual bool ShouldRemainVertical() const override;
@@ -50,6 +58,7 @@ private:
     void LeaveOutdoorSwimming();
 
     TWeakObjectPtr<AWowWorldManager> WorldManager;
+    TOptional<double> GroundJumpTime;
     uint32 SurfaceEffects = 0;
     float HoverHeightCm = 100.0f;
     double FeetBeforeMovementZ = 0.0;

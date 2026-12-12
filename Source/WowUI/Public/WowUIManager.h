@@ -67,6 +67,7 @@ public:
 
 	/** Update inventory from player entity */
 	void UpdateInventory();
+    void InvalidateInventoryAlerts() { bInventoryAlertsDirty = true; }
 	void SetActorResolver(TFunction<AActor*(uint64)> Resolver);
     void SetKeyResolver(TFunction<bool(const FKey&)> Resolver);
     void SetAreaResolver(TFunction<uint32()> Resolver);
@@ -108,6 +109,7 @@ private:
 	TObjectPtr<UWowConnectionManager> ConnectionManager;
 
 	FWowLuaContext* UIContext = nullptr;
+    bool bInventoryAlertsDirty = true;
 	bool bUILoaded = false;
     bool bWorldEntryPending = false;
     double NextItemComparisonUpdate=0;

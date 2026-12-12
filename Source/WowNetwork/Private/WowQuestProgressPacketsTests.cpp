@@ -77,6 +77,21 @@ bool FWowQuestProgressPackets::RunTest(const FString&)
     TestEqual(TEXT("A different quest remains active"), Handler.QuestLog[1].State, 0u);
     TestEqual(TEXT("The repeated expiry is ignored"), Timers, 1);
     TestEqual(TEXT("Only the expiry changes the journal"), LogChanges, 1);
+
+    // The realm does not change player quest fields on every partial item pickup.
+    Handler.EntityManager.LocalPlayerGuid = 77;
+    Handler.QuestTemplates.FindOrAdd(100).ItemId[0] = 1528;
+    auto& Stack = Handler.EntityManager.PromoteToTyped(17, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    Stack.Entry = 1528;
+    Stack.SetField(ItemField::OWNER, 77);
+    Stack.SetField(ItemField::STACK_COUNT, 1);
+    const TArray<uint8> TwoItems = {1,0,0,0, 0,1,17, 1,0,0x40,0,0, 2,0,0,0};
+    Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, TwoItems);
+    TestEqual(TEXT("An owned objective stack refreshes the tracker"), LogChanges, 2);
+    Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, TwoItems);
+    TestEqual(TEXT("An unchanged stack does not fire twice"), LogChanges, 2);
+    Handler.HandlePacket(WowOpcode::SMSG_DESTROY_OBJECT, {17,0,0,0,0,0,0,0,0});
+    TestEqual(TEXT("Removing the last stack refreshes the tracker"), LogChanges, 3);
     return true;
 }
 #endif
