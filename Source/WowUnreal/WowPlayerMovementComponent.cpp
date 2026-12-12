@@ -180,9 +180,46 @@ bool InsideObjectShell(UProceduralMeshComponent& Body, const FVector& Center)
 }
 }
 
-void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities)
+void UWowPlayerMovementComponent::PerformMovement(float DeltaTime)
+{
+    if (ArrivalDeadline > 0)
+    {
+        // A same-map transfer can reach an unloaded tile. The first ADT
+        // collision may be the ground underneath a tunnel or bridge. Allow
+        // physics to resume as soon as the requested level has support.
+        if (HasValidData() && WorldManager.IsValid() && IsMovingOnGround() &&
+            UpdatedComponent->GetComponentLocation().Equals(ArrivalCenter, 1.) &&
+            FPlatformTime::Seconds() < ArrivalDeadline)
+        {
+            const FVector Feet = ArrivalCenter - FVector::UpVector * CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+            const FVector Step = FVector::UpVector * MaxStepHeight;
+            FHitResult Floor;
+            const bool bSupported = GetWorld()->LineTraceSingleByChannel(Floor, Feet + Step, Feet - Step, ECC_Pawn,
+                FCollisionQueryParams(SCENE_QUERY_STAT(WowArrivalFloor), false, CharacterOwner)) && IsWalkable(Floor);
+            if (!bSupported && (WorldManager->NeedsTerrainAt(Feet) || WorldManager->GetPendingTileCount() ||
+                WorldManager->GetPendingWmoGroupCount() || !WorldManager->IsInitialLoadComplete())) return;
+            UE_LOG(LogWowWmoStep, Log, TEXT("Ground transfer support=%s"), *GetNameSafe(Floor.GetComponent()));
+        }
+        ArrivalDeadline = 0;
+        bForceNextFloorCheck = true;
+    }
+    Super::PerformMovement(DeltaTime);
+}
+
+void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival)
 {
     auto* Capsule = CharacterOwner->GetCapsuleComponent();
+    ArrivalDeadline = 0;
+    if (bGroundArrival)
+    {
+        CacheOutdoorLiquidManager();
+        if (WorldManager.IsValid() && WorldManager->NeedsTerrainAt(Capsule->GetComponentLocation()))
+        {
+            ArrivalCenter = Capsule->GetComponentLocation();
+            ArrivalDeadline = FPlatformTime::Seconds() + 5.;
+            CurrentFloor.Clear();
+        }
+    }
     if (TeleportEnclosure.IsValid()) Capsule->IgnoreComponentWhenMoving(TeleportEnclosure.Get(), false);
     TeleportEnclosure.Reset();
     for (const auto& Pair : Entities)

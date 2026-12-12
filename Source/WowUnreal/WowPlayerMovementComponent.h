@@ -20,7 +20,8 @@ public:
     uint32 GetSurfaceEffects() const { return SurfaceEffects; }
     TOptional<double> GetGroundJumpTime() const { return GroundJumpTime; }
     void ClearGroundJump() { GroundJumpTime.Reset(); }
-    void CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities);
+    void CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival);
+    virtual void PerformMovement(float DeltaTime) override;
     virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
     virtual float GetGravityZ() const override;
     virtual bool IsMovingOnGround() const override;
@@ -43,6 +44,8 @@ protected:
 
 private:
     TWeakObjectPtr<class UProceduralMeshComponent> TeleportEnclosure;
+    FVector ArrivalCenter = FVector::ZeroVector;
+    double ArrivalDeadline = 0;
     friend class FIdleWowFlyingBodyOrientationTest;
     friend class FIdleWowFlightMouseLookTest;
     friend class FIdleWowOutdoorSwimmingTest;

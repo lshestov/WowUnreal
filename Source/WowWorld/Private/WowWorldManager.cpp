@@ -21,6 +21,8 @@
 #include "Coord/WowCoordinate.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "ProceduralMeshComponent.h"
 #include "MeshDescription.h"
 #include "StaticMeshAttributes.h"
 #include "Kismet/GameplayStatics.h"
@@ -585,7 +587,12 @@ bool AWowWorldManager::SelectMap(uint32 MapId)
     bStreamingSuspended=true; bStreamingEnabled=false; CollisionReadyCached=false; ++MapGeneration;
     // Old MPQ reads can finish in the background; their generation prevents
     // them from being finalized into this map without blocking the game thread.
-    PendingTileKeys.Reset(); PendingLod1Keys.Reset(); PendingWdlKeys.Reset(); PendingWdlTiles.Reset(); InitialTileKeys.Reset(); InitialTilesQueued=InitialTilesLoaded=InitialObjectTiles=0; for(auto& J:PendingWmoLoads) if(J.Future.IsValid()) RetiredWmoReads.Add(MoveTemp(J.Future)); PendingWmoLoads.Reset(); WmoGroupCounts.Reset(); PendingObjectGroups=0;
+    for (auto& Job : PendingWmoLoads)
+    {
+        if (Job.ActivateReplacement && Job.Actor.IsValid()) Job.Actor->Destroy();
+        if (Job.Future.IsValid()) RetiredWmoReads.Add(MoveTemp(Job.Future));
+    }
+    PendingTileKeys.Reset(); PendingLod1Keys.Reset(); PendingWdlKeys.Reset(); PendingWdlTiles.Reset(); InitialTileKeys.Reset(); InitialTilesQueued=InitialTilesLoaded=InitialObjectTiles=0; PendingWmoLoads.Reset(); WmoGroupCounts.Reset(); PendingObjectGroups=0;
     if(IsValid(GlobalWmo)) GlobalWmo->Destroy(); GlobalWmo=nullptr;
     for(auto& Pair:LoadedTiles) if(IsValid(Pair.Value))
     {
@@ -641,7 +648,13 @@ void AWowWorldManager::EnableTerrainStreaming()
 void AWowWorldManager::EndPlay(const EEndPlayReason::Type R)
 {
     if(IsValid(GlobalWmo)) GlobalWmo->Destroy(); GlobalWmo=nullptr;
-    FTSTicker::RemoveTicker(WmoTicker); WmoTicker.Reset(); for(auto& J:PendingWmoLoads) if(J.Future.IsValid()) J.Future.Wait(); for(auto& F:RetiredWmoReads) if(F.IsValid()) F.Wait(); PendingWmoLoads.Reset(); RetiredWmoReads.Reset();
+    FTSTicker::RemoveTicker(WmoTicker); WmoTicker.Reset();
+    for (auto& Job : PendingWmoLoads)
+    {
+        if (Job.ActivateReplacement && Job.Actor.IsValid()) Job.Actor->Destroy();
+        if (Job.Future.IsValid()) Job.Future.Wait();
+    }
+    for(auto& F:RetiredWmoReads) if(F.IsValid()) F.Wait(); PendingWmoLoads.Reset(); RetiredWmoReads.Reset();
     // Wait for any pending async loads to complete before cleanup
     for (FPendingTileLoad& Pending : PendingLoads)
     {
@@ -956,6 +969,14 @@ int32 AWowWorldManager::GetPendingDoodadJobs() const
 }
 int32 AWowWorldManager::GetPreparedTileCount() const
 {int32 Count=0; for(const auto& P:PendingLoads) if(P.Future.IsValid()) ++Count; for(const auto& J:PendingWmoLoads) if(J.Future.IsValid()) ++Count; for(const auto& F:RetiredWmoReads) if(F.IsValid()) ++Count; return Count;}
+bool AWowWorldManager::NeedsTerrainAt(const FVector& Position) const
+{
+    if (!bStreamingEnabled || !WdtData || (WdtData->Flags & 1)) return false;
+    const auto Tile = FWowCoordinate::WorldToTile(Position);
+    return Tile.X >= 0 && Tile.X < 64 && Tile.Y >= 0 && Tile.Y < 64 &&
+        WdtData->TileExists[Tile.X][Tile.Y] && !IsTileLoaded(Tile.X, Tile.Y);
+}
+
 bool AWowWorldManager::IsInitialLoadComplete() const
 {
     if(WdtData && (WdtData->Flags&1)) return WdtData->bIsValid && IsValid(GlobalWmo) && PendingWmoLoads.IsEmpty() && IsCollisionReady();
@@ -1657,6 +1678,12 @@ bool AWowWorldManager::UpdateObjectStreaming()
         {
             if (ActiveWmoGroupCount >= MaxActiveWmoGroups) break;
 
+            // MODF bit 0 is a destructible proxy (CMapChunk::CreateRefs).
+            // The game object owns the active display, including collision.
+            // Streaming the intact building here as well would occlude the
+            // server object and leave a solid copy behind after destruction.
+            if (Placement.Flags & 0x1) continue;
+
             // Already spawned globally
             if (SpawnedWmoIds.Contains(Placement.UniqueId)) continue;
 
@@ -1717,6 +1744,59 @@ bool AWowWorldManager::UpdateObjectStreaming()
     return WmosStarted>0 || DoodadsStarted>0;
 }
 
+void AWowWorldManager::CancelGameObjectWmoReplacement(const AActor* Previous)
+{
+    for (auto& Job : PendingWmoLoads)
+    {
+        if (Job.Replaces.Get() != Previous || !Job.ActivateReplacement) continue;
+        if (auto* Actor = Job.Actor.Get()) Actor->Destroy();
+        Job.Actor.Reset();
+    }
+}
+
+AActor* AWowWorldManager::StreamGameObjectWmo(const FString& Path, const FTransform& Transform,
+    AActor* Replaces, FName ReplacementDisplay, TFunction<bool(AActor&)> ActivateReplacement)
+{
+    if (Replaces)
+    {
+        for (auto& Job : PendingWmoLoads)
+        {
+            if (Job.Replaces.Get() != Replaces || Job.ReplacementDisplay != ReplacementDisplay || !Job.Actor.IsValid()) continue;
+            Job.Actor->SetActorTransform(Transform);
+            Job.ActivateReplacement = MoveTemp(ActivateReplacement);
+            return Job.Actor.Get();
+        }
+        CancelGameObjectWmoReplacement(Replaces);
+    }
+    TArray<uint8> Bytes;
+    if (!MpqManager || !AssetCache || !MpqManager->ReadFile(Path, Bytes)) return nullptr;
+    TSharedPtr<FWmoRootData> Root = MakeShared<FWmoRootData, ESPMode::ThreadSafe>(FWmoParser::ParseRoot(Bytes));
+    if (!Root->bIsValid || !Root->NumGroups || Root->NumGroups > 4096) return nullptr;
+
+    auto* Actor = FWowWmoRenderer::SpawnWmo(GetWorld(), Path, FAdtWmoPlacement{}, MpqManager.Get(),
+        AssetCache.Get(), nullptr, Root.Get(), 0, 0, nullptr, &Transform, true);
+    if (!Actor) return nullptr;
+    if (Replaces)
+    {
+        Actor->SetActorHiddenInGame(true);
+        Actor->SetActorEnableCollision(false);
+    }
+
+    const FVector Local = Transform.InverseTransformPosition(GetStreamingFocus()) / FWowCoordinate::SCALE;
+    FPendingWmoLoad Job;
+    Job.Actor = Actor;
+    Job.Replaces = Replaces;
+    Job.ReplacementDisplay = ReplacementDisplay;
+    Job.ActivateReplacement = MoveTemp(ActivateReplacement);
+    Job.Path = Path;
+    Job.Root = MoveTemp(Root);
+    Job.Mpq = MpqManager.Get();
+    Job.Cache = AssetCache.Get();
+    Job.Order = FWowWmoRenderer::GroupLoadOrder(*Job.Root, FVector(Local.Y, Local.X, Local.Z));
+    PendingWmoLoads.Add(MoveTemp(Job));
+    return Actor;
+}
+
 bool AWowWorldManager::LoadGlobalWmo(const FVector& Position)
 {
     if(IsValid(GlobalWmo)) return true;
@@ -1750,8 +1830,41 @@ void AWowWorldManager::StartPendingWmoReads()
 bool AWowWorldManager::UpdatePendingWmoLoads()
 {
     FWowStreamingProfile Profile(TEXT("wmoJob"));
-    for(auto& J:PendingWmoLoads) if((!J.Actor.IsValid() || J.Actor->IsActorBeingDestroyed() || J.Next>=J.Order.Num()) && J.Future.IsValid()) RetiredWmoReads.Add(MoveTemp(J.Future));
-    PendingWmoLoads.RemoveAll([](const auto& Job){return !Job.Actor.IsValid() || Job.Actor->IsActorBeingDestroyed() || Job.Next>=Job.Order.Num();});
+    for (auto& Job : PendingWmoLoads)
+    {
+        if (Job.ActivateReplacement && (!Job.Replaces.IsValid() || Job.Replaces->IsActorBeingDestroyed()))
+        {
+            if (auto* Actor = Job.Actor.Get()) Actor->Destroy();
+            Job.Actor.Reset();
+        }
+        if ((!Job.Actor.IsValid() || Job.Actor->IsActorBeingDestroyed() || Job.Next >= Job.Order.Num()) && Job.Future.IsValid())
+            RetiredWmoReads.Add(MoveTemp(Job.Future));
+    }
+    PendingWmoLoads.RemoveAll([](const auto& Job)
+    {
+        return !Job.Actor.IsValid() || Job.Actor->IsActorBeingDestroyed()
+            || (!Job.ActivateReplacement && Job.Next >= Job.Order.Num());
+    });
+    for (int32 Index = 0; Index < PendingWmoLoads.Num(); ++Index)
+    {
+        auto& Job = PendingWmoLoads[Index];
+        if (!Job.ActivateReplacement || Job.Next < Job.Order.Num()) continue;
+        auto* Actor = Job.Actor.Get();
+        const auto* Area = Actor->FindComponentByClass<UWowWmoAreaComponent>();
+        const bool bPhysicsReady = Area && !Area->Groups.ContainsByPredicate([](const auto& Group)
+        {
+            auto* Collision = Cast<UProceduralMeshComponent>(Group.Collision.Get());
+            if (!Collision) return false;
+            const auto* Body = Collision->GetBodySetup();
+            return !Body || Body->TriMeshGeometries.IsEmpty();
+        });
+        if (!bPhysicsReady && FPlatformTime::Seconds() < Job.ReplacementCollisionDeadline) continue;
+        if (!bPhysicsReady)
+            UE_LOG(LogWowWorld, Warning, TEXT("Game object WMO replacement %s did not finish cooking collision"), *Job.Path);
+        if (!bPhysicsReady || !Job.ActivateReplacement(*Actor)) Actor->Destroy();
+        PendingWmoLoads.RemoveAt(Index);
+        return true;
+    }
     if(PendingWmoLoads.IsEmpty()) return false;
     const FVector Focus=GetStreamingFocus(); int32 Best=INDEX_NONE; double Distance=MAX_dbl;
     for(int32 I=0;I<PendingWmoLoads.Num();++I)
@@ -1766,7 +1879,22 @@ bool AWowWorldManager::UpdatePendingWmoLoads()
     // Release that state so the next group schedules its own worker preparation.
     Job.Future=TFuture<TSharedPtr<FWowPreparedWmoGroup>>();
     FWowWmoRenderer::SpawnWmo(GetWorld(),Job.Path,Job.Placement,Job.Mpq,Job.Cache,Job.Actor.Get(),Job.Root.Get(),Group,1,MoveTemp(Prepared));
-    if(Job.Next>=Job.Order.Num()) {UE_LOG(LogWowWorld,Log,TEXT("Large WMO streaming complete: %s"),*Job.Path); PendingWmoLoads.RemoveAt(Best);}
+    if (Job.ActivateReplacement)
+    {
+        auto* Actor = Job.Actor.Get();
+        const FName ComponentName(*FString::Printf(TEXT("WmoGroup_%d"), Group));
+        const auto* Mesh = FindObjectFast<UStaticMeshComponent>(Actor, ComponentName);
+        if (!Mesh || !Mesh->IsRegistered() || !Mesh->GetStaticMesh())
+        {
+            UE_LOG(LogWowWorld, Warning, TEXT("Game object WMO replacement %s failed loading group %d"), *Job.Path, Group);
+            Actor->Destroy();
+            PendingWmoLoads.RemoveAt(Best);
+            return true;
+        }
+        // The procedural bodies are cooked asynchronously after their components register.
+        if (Job.Next >= Job.Order.Num()) Job.ReplacementCollisionDeadline = FPlatformTime::Seconds() + 10.0;
+    }
+    else if(Job.Next>=Job.Order.Num()) {UE_LOG(LogWowWorld,Log,TEXT("Large WMO streaming complete: %s"),*Job.Path); PendingWmoLoads.RemoveAt(Best);}
     return true;
 }
 void AWowWorldManager::SetupRuntimeVirtualTexture()

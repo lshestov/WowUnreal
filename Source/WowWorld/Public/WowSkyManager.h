@@ -51,6 +51,11 @@ public:
 	int32 CurrentMapId = 0;
 
 	double GetTimeOfDay() const { return TimeOfDay; }
+	FLinearColor GetObjectHighlightTint() const
+	{
+		// Global ambient in LightIntBand is encoded RGB. Emissive inputs in UE are linear.
+		return bHasDbcLights ? FLinearColor::FromSRGBColor(OutdoorAmbientBand.ToFColor(false)) : GetSkyColorFallback();
+	}
 	void ApplyRealmTime(double Minutes, float MinutesPerSecond);
 	void ResetRealmTime();
 	void FreezeTime(double Minutes);

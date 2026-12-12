@@ -29,8 +29,9 @@ public:
     static AActor* SpawnWmo(UWorld* World, const FString& WmoPath, const FAdtWmoPlacement& Placement,
                             FMpqManager* Mpq, FWowAssetCache* Cache,AActor* Existing=nullptr,
                             const FWmoRootData* ParsedRoot=nullptr,int32 FirstGroup=0,int32 GroupLimit=MAX_int32,TSharedPtr<FWowPreparedWmoGroup> PreparedGroup=nullptr,
-                            const FTransform* TransportTransform=nullptr);
+                            const FTransform* WorldTransform=nullptr, bool bGameObject=false);
     static TSharedPtr<FWowPreparedWmoGroup> PrepareGroup(FMpqManager* Mpq,const FString& Path,const FWmoRootData& Root,int32 Index);
+    static void SetGameObjectCollision(AActor& Actor, bool bSelectable, bool bSolid);
 
     /** Query the number of groups in a WMO root file without spawning anything. Returns 0 on failure. */
     static uint32 GetWmoGroupCount(const FString& WmoPath, FMpqManager* Mpq);

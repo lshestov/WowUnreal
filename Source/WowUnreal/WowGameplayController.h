@@ -365,12 +365,28 @@ private:
     bool RetireGameObjectVisual(AActor& Actor);
     void ClearRetiringGameObjectVisuals();
     void InteractWithGameObject(const FWowEntity& Entity);
+    struct FPendingKeyUse
+    {
+        uint64 Player, Object, Key;
+        uint32 Entry;
+        uint8 State;
+        double Expires;
+        TWeakObjectPtr<AActor> Actor;
+    };
+    TOptional<FPendingKeyUse> PendingKeyUse;
+    void ResumePendingKeyUse();
+    void UpdateGameObjectHover(uint64 Guid);
+    TWeakObjectPtr<AActor> HoveredGameObject;
+    int32 HoveredComponentCount = 0;
+    TArray<TWeakObjectPtr<class UMeshComponent>> HighlightedObjectMeshes;
     TMap<uint32, FString> GameObjectDisplayModels;
     TMap<uint32, TArray<FIntVector4>> GameObjectLocks;
     bool bReadGameObjectLocks = false;
     TMap<uint64, uint32> AppliedGameObjectDespawnRevisions;
     TArray<TWeakObjectPtr<AActor>> RetiringGameObjectVisuals;
     bool bReadGameObjectDisplayModels = false;
+    bool bReadGameObjectDestructibleModels = false;
+    TMap<uint32, FIntVector4> GameObjectDestructibleModels;
     void OnEntityDestroyed(uint64 Guid);
     void SpawnEntityModel(const FWowEntity& Entity);
     void SetupLocalPlayerCharacterModel(const FWowEntity& Entity);

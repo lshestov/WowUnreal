@@ -28,9 +28,11 @@ private:
     TStrongObjectPtr<UMaterialInstanceDynamic> MiniMaterial;
     TWeakObjectPtr<UImage> MiniImage;
     double NextDraw=0;
+    uint32 DrawnIndoorRoom=0;
     bool bLoadedIndex=false;
     UTexture2D* Texture(const FString& Path);
+    UTexture2D* LoadTexture(const FString& Path);
     void DrawQuestBlobs(UWorld* World);
-    void DrawIndoor(UCanvas* Canvas,const FVector& Position,float Radius,float Facing);
+    void DrawIndoor(UCanvas* Canvas,const FVector& Position,float Radius,float Facing,bool bPrimeCurrentRoom);
     FVector Position() const;
 };

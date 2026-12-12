@@ -1,5 +1,5 @@
 {
-  "description": "Use a temporary Kolkar chest in a private instance. Reject a different key, require the matching consumable key, check loot and verify that the unrelated key remains.",
+  "description": "Click as soon as the matching key is in the inventory. Take an actual loot slot, verify the bag count, then close and check both keys.",
   "qaClass": 1, "qaLevel": 80, "qaGm": true,
   "qaPosition": {"map":0,"x":-9463.28,"y":64.49,"z":56.5,"facing":0},
   "width": 1280, "height": 900,
@@ -10,6 +10,8 @@
     {"name":"useCorrectKey","phase":"correct","direction":"tx","opcode":"00AB","minCount":1,"maxCount":1},
     {"name":"lootResponse","phase":"correct","direction":"rx","opcode":"0160","minCount":1,"maxCount":1},
     {"name":"noDirectUse","phase":"correct","direction":"tx","opcode":"00B1","minCount":0,"maxCount":0},
+    {"name":"oneAutostore","phase":"take","direction":"tx","opcode":"0108","minCount":1,"maxCount":1},
+    {"name":"oneSlotRemoved","phase":"take","direction":"rx","opcode":"0162","minCount":1,"maxCount":1},
     {"name":"noSeparateCast","phase":"correct","direction":"tx","opcode":"012E","minCount":0,"maxCount":0}
   ],
   "steps": [
@@ -35,11 +37,18 @@
     {"op":"lua_wait","condition":"QAKeyError==ERR_USE_CANT_OPEN and not LootFrame:IsVisible()","timeout":5},
     {"op":"capture","name":"01-wrong-key"},
     {"op":"lua","code":"print('QA_MOVE supply'); SendChatMessage('.additem 5020 1','SAY')"},
-    {"op":"lua_wait","condition":"GetItemCount(5020)==1 and GetItemInfo(5020)~=nil","timeout":9},
+    {"op":"lua_wait","condition":"GetItemCount(5020)==1","timeout":9},
     {"op":"lua","code":"print('QA_MOVE correct')"},
     {"op":"click_world_object","entry":3642,"timeout":7},
     {"op":"lua_wait","condition":"QAChestSlots and QAChestSlots>0 and LootFrame:IsVisible() and GetNumLootItems()==QAChestSlots","timeout":12},
     {"op":"capture","name":"02-open-chest"},
+    {"op":"lua","code":"function QAChestItem() for i=1,GetNumLootItems() do local l=GetLootSlotLink(i); local id=l and tonumber(l:match('item:(%d+)')); local _,_,n=GetLootSlotInfo(i); if id and n and n>0 then return i,id,n end end end"},
+    {"op":"lua_wait","condition":"QAChestItem()~=nil","timeout":6},
+    {"op":"lua","code":"local slot; slot,QAItem,QACount=QAChestItem(); QABefore=GetItemCount(QAItem); print('QA_MOVE take'); LootSlot(slot)"},
+    {"op":"lua_wait","condition":"GetItemCount(QAItem)==QABefore+QACount","timeout":8},
+    {"op":"lua","code":"print('QA_BAG_RECEIVED',QAItem,QABefore,QACount,GetItemCount(QAItem)); OpenBackpack()"},
+    {"op":"wait","seconds":0.45},
+    {"op":"capture","name":"03-bag"},
     {"op":"lua","code":"CloseLoot(); print('QA_KEYS_AFTER',GetItemCount(5020),GetItemCount(5396))"},
     {"op":"lua_wait","condition":"GetItemCount(5396)==1 and GetItemCount(5020)==0","timeout":6}
   ]

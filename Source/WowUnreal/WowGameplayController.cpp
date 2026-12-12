@@ -1367,6 +1367,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 	if(UIManager) UIManager->ProcessPendingReload();
 	if(ConnectionManager && ConnectionManager->GetState()!=EWowSessionState::WorldInGame && !bOfflineUiPreview)
 	{
+		UpdateGameObjectHover(0);
 		UpdateGameplayCursor(*this, EMouseCursor::Default);
 		return;
 	}
@@ -1407,7 +1408,10 @@ void AWowGameplayController::Tick(float DeltaTime)
 		const auto* Frames = UIManager->GetFrameManager();
 		const bool OverWorld = Pointer.X >= 0 && Pointer.Y >= 0 && !Frames->IsPointerOverFrame()
 			&& !OverNativeWindow;
-		UIManager->TickWorldImages(GetWorld(), OverWorld ? GetWorldUnitAtScreen(Pointer.X, Pointer.Y) : 0);
+		const uint64 Mouseover = OverWorld && !LeftWorldPress.Dragged && !RightWorldPress.Dragged
+			? GetWorldUnitAtScreen(Pointer.X, Pointer.Y) : 0;
+		UpdateGameObjectHover(Mouseover);
+		UIManager->TickWorldImages(GetWorld(), Mouseover);
         UpdateGameplayCursor(*this, UIManager->HasSoftwareCursor() ? EMouseCursor::None : EMouseCursor::Default);
 		LastWidgetMilliseconds=FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64()-PartStarted);
 
@@ -1509,6 +1513,8 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 void AWowGameplayController::PrepareCharacterSelect()
 {
+    PendingKeyUse.Reset();
+    UpdateGameObjectHover(0);
     DialogEmoteQueues.Reset();
     ClearMountedActors();
     ClearRetiringGameObjectVisuals();
@@ -2237,6 +2243,7 @@ void AWowGameplayController::FinishWorldMousePress(bool RightButton)
 
 void AWowGameplayController::ApplyWorldClick(uint64 Picked,bool RightButton,bool DeselectOnEmpty)
 {
+    PendingKeyUse.Reset();
     if(!ConnectionManager) return;
     if(!Picked)
     {
@@ -2297,7 +2304,8 @@ uint64 AWowGameplayController::TraceWorldUnit(const FVector& Start, const FVecto
 	FHitResult Hit;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(WowPickUnit), false, GetPawn());
 	if (GetWorld() && GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Query)
-		&& Hit.GetComponent() && Hit.GetComponent()->GetCollisionObjectType() == ECC_Pawn)
+		&& Hit.GetComponent() && (Hit.GetComponent()->GetCollisionObjectType() == ECC_Pawn
+            || Hit.GetComponent()->ComponentHasTag(TEXT("WowGameObjectWmoSelection"))))
 	{
         // A large interactive prop can enclose the selection box of a smaller
         // control (a plaque on a monument, a lever on a door). Resolve one
@@ -2461,6 +2469,7 @@ void AWowGameplayController::OnEntityDeath(uint64 Guid)
 
 void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 {
+    if (PendingKeyUse && (PendingKeyUse->Object == Guid || PendingKeyUse->Key == Guid)) PendingKeyUse.Reset();
     DialogEmoteQueues.Remove(Guid);
     ClearMountedActor(Guid);
     AppliedGameObjectDespawnRevisions.Remove(Guid);
@@ -2476,6 +2485,7 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 	TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Guid);
 	if (ActorPtr && *ActorPtr)
 	{
+		if (ActorPtr->Get() == HoveredGameObject.Get()) UpdateGameObjectHover(0);
 		TransportSurfaceGuids.Remove(TWeakObjectPtr<AActor>(ActorPtr->Get()));
 		ClearSpellImpacts(ActorPtr->Get());
 		if (!RetireGameObjectVisual(*ActorPtr->Get())) (*ActorPtr)->Destroy();
@@ -3047,6 +3057,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 	}
 
 	// Convert from WoW coordinates to UE coordinates
+	PendingKeyUse.Reset();
 	FVector UEPosition = FWowCoordinate::WowToUE(Position);
 
 	// Teleport the local pawn
@@ -3060,6 +3071,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 			CastChecked<UWowPlayerMovementComponent>(LocalCharacter->GetCharacterMovement())->ClearGroundJump();
 		}
 		FVector Center=UEPosition;
+		bool bGroundArrival = false;
 		if(auto* PlayerPawn=Cast<ACharacter>(LocalPawn))
 		{
 			float Radius, HalfHeight;
@@ -3069,6 +3081,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 				!MovingEntity->Movement.TransportGuid && !(MovingEntity->Movement.MoveFlags &
 					(WowMovementFlags::ON_TRANSPORT | WowMovementFlags::FLYING | WowMovementFlags::SWIMMING)))
 			{
+				bGroundArrival = true;
 				Center = FWowWorldCollision::ResolveGroundTeleport(GetWorld(), UEPosition, PlayerPawn, Radius, HalfHeight);
 				if (Center.Z > UEPosition.Z)
 					UE_LOG(LogWowGameplay, Log, TEXT("Ground teleport cleared intersecting surface by lifting %.1f cm"), Center.Z - UEPosition.Z);
@@ -3078,7 +3091,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 		}
 		LocalPawn->SetActorLocation(Center, false, nullptr, ETeleportType::TeleportPhysics);
         if (auto* Movement = Cast<UWowPlayerMovementComponent>(LocalPawn->GetMovementComponent()))
-            Movement->CheckTeleportEnclosure(SpawnedEntityActors);
+            Movement->CheckTeleportEnclosure(SpawnedEntityActors, bGroundArrival);
 		const float Yaw=-FMath::RadiansToDegrees(Orientation);
 		LocalPawn->SetActorRotation(FRotator(0.0f, Yaw, 0.0f));
 
@@ -5835,6 +5848,7 @@ void AWowGameplayController::OnPlayerInventoryUpdated()
 {
     const auto* LocalEntity = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
     if (!LocalEntity) return;
+    if (PendingKeyUse) ResumePendingKeyUse();
 
 	if (UIManager)
 	{

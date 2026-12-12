@@ -5,10 +5,16 @@
 #include "Coord/WowCoordinate.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/SkeletalMesh.h"
+#include "EngineUtils.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/Material.h"
+#include "Formats/BlpParser.h"
 #include "Formats/DbcParser.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Formats/AdtTypes.h"
 #include "Formats/M2Types.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
@@ -17,6 +23,8 @@
 #include "Mpq/MpqManager.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "ProceduralMeshComponent.h"
+#include "Serialization/BulkDataScopedLock.h"
+#include "TextureResource.h"
 #include "WowAssetCache.h"
 #include "WowDoodadManager.h"
 #include "WowCharacterBuilder.h"
@@ -28,9 +36,13 @@
 #include "WowM2EmitterComponent.h"
 #include "WowRuntimeMeshMaterials.h"
 #include "WowSkeletalMeshBuilder.h"
+#include "WowSkyManager.h"
 #include "WowTerrainMaterial.h"
+#include "WowTextureFactory.h"
 #include "WowUIManager.h"
+#include "WowWmoRenderer.h"
 #include "WowWorldCollision.h"
+#include "WowWorldManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowGameObjectVisuals,Log,All);
 
@@ -48,6 +60,11 @@ constexpr uint8 ReadyState = 1;
 const FName OpenTag(TEXT("WowGameObjectOpen"));
 const FName SelectionName(TEXT("GameObjectSelection"));
 const FName CollisionTag(TEXT("WowGameObjectCollision"));
+const FName SuppressHighlightTag(TEXT("WowGameObjectSuppressHighlight"));
+constexpr uint8 DestructibleBuildingType = 33;
+constexpr uint32 DestructibleDamaged = 0x200;
+constexpr uint32 DestructibleDestroyed = 0x400;
+constexpr int32 DestructibleModelProperty = 18;
 
 bool MayHavePageText(uint8 Type)
 {
@@ -61,7 +78,7 @@ bool IsWorldContainerOrSwitch(uint8 Type)
 
 FQuat GameObjectRotation(const FWowGameObjectEntity& Entity)
 {
-    // Both M2 builders swap model X/Y. WoW world space instead reflects Y,
+    // Both geometry formats swap model X/Y. WoW world space instead reflects Y,
     // so the actor needs a -90-degree local correction after the world rotation.
     const FQuat ModelAxes(FVector::UpVector, -HALF_PI);
     if (Entity.WorldRotation.IsSet())
@@ -227,17 +244,25 @@ uint32 FindGameObjectOpenKeySpell(const FWowItemTemplate& Item)
     return 0;
 }
 
+bool SupportsGameObjectEffect(const FM2Data& Model, const FM2RenderPass& Pass)
+{
+    const bool bUnlit = (Pass.Flags & 1) != 0;
+    const bool bDepthTestOnly = (Pass.Flags & 0x18) == 0x10;
+    // The existing model materials support standard and alpha-weighted additive blending.
+    return bUnlit && bDepthTestOnly && (Pass.BlendMode == 2 || Pass.BlendMode == 4) &&
+        Model.Submeshes.IsValidIndex(Pass.SubmeshIndex) && Pass.TexCoord <= 1 &&
+        Model.TexturePaths.IsValidIndex(Pass.TextureIndex) && !Model.TexturePaths[Pass.TextureIndex].IsEmpty() &&
+        (Pass.TextureCount == 1 || (Pass.TextureCount == 2 && Pass.SecondaryTexCoord <= 1 &&
+            Model.TexturePaths.IsValidIndex(Pass.SecondaryTextureIndex) && !Model.TexturePaths[Pass.SecondaryTextureIndex].IsEmpty()));
+}
+
 void AddLayeredGameObjectEffects(USkeletalMeshComponent& Mesh, const TSharedPtr<const FM2Data>& Model,
     FMpqManager* Mpq, FWowAssetCache* Cache)
 {
     TArray<int32> LayeredPasses;
     for (int32 Index = 0; Index < Model->RenderPasses.Num(); ++Index)
     {
-        const auto& Pass = Model->RenderPasses[Index];
-        // The procedural material supports independent UV streams, texture animation and vertex opacity.
-        if (Pass.BlendMode == 4 && (Pass.Flags & 1) && !(Pass.Flags & 8) &&
-            Pass.TextureCount == 2 && Pass.TexCoord <= 1 && Pass.SecondaryTexCoord <= 1 &&
-            Model->Submeshes.IsValidIndex(Pass.SubmeshIndex))
+        if (SupportsGameObjectEffect(*Model, Model->RenderPasses[Index]))
             LayeredPasses.Add(Index);
     }
     if (LayeredPasses.IsEmpty()) return;
@@ -263,7 +288,71 @@ void AddLayeredGameObjectEffects(USkeletalMeshComponent& Mesh, const TSharedPtr<
     }
 }
 
-USkeletalMesh* GameObjectAnimatedMesh(const FString& Path, const FM2Data& Model, FMpqManager* Mpq, FWowAssetCache* Cache)
+bool HasOpaqueBC1Texture(const UTexture2D* Texture)
+{
+    if (!Texture || Texture->GetPixelFormat() != PF_DXT1) return false;
+    const auto* PlatformData = Texture->GetPlatformData();
+    if (!PlatformData || PlatformData->Mips.Num() == 0) return false;
+    for (const auto& Mip : PlatformData->Mips)
+    {
+        if (!Mip.BulkData.IsBulkDataLoaded() || Mip.BulkData.IsLocked()) return false;
+        const TBulkDataScopedReadLock<uint8> Blocks(Mip.BulkData);
+        const uint8* Data = Blocks.GetData();
+        if (!Data || Blocks.Num() == 0 || Blocks.Num() % 8) return false;
+        for (int64 Block = 0; Block < Blocks.Num(); Block += 8)
+        {
+            uint16 Colors[2];
+            uint32 Selectors;
+            FMemory::Memcpy(Colors, Data + Block, sizeof(Colors));
+            FMemory::Memcpy(&Selectors, Data + Block + sizeof(Colors), sizeof(Selectors));
+            // In the three-color BC1 mode, only selector 3 supplies zero alpha.
+            if (Colors[0] <= Colors[1] && (Selectors & (Selectors >> 1) & 0x55555555u)) return false;
+        }
+    }
+    return true;
+}
+
+UTexture2D* LoadOpaqueGameObjectTexture(const FString& Path, FMpqManager& Mpq, FWowAssetCache& Cache)
+{
+    const FString Key=TEXT("GameObject/Opaque/") + Path.ToLower().Replace(TEXT("/"),TEXT("\\"));
+    if (auto* Existing=Cache.FindTexture(Key)) return Existing;
+
+    TArray<uint8> Raw;
+    if (!Mpq.ReadFile(Path, Raw)) return nullptr;
+    auto Blp=FBlpParser::Parse(Raw);
+    if (!Blp.bIsValid) return nullptr;
+    const auto Format=Blp.PixelFormat;
+    if (Format != EBlpPixelFormat::DXT3 && Format != EBlpPixelFormat::DXT5 && Format != EBlpPixelFormat::RGBA8)
+        return nullptr;
+
+    // Opaque M2 passes can use the same BLP as a blended pass. Keep the shared texture's alpha
+    // and change only the compressed alpha block (or the unpacked alpha byte) in this copy.
+    for (auto& Mip : Blp.MipLevels)
+    {
+        const int32 Stride=Format==EBlpPixelFormat::RGBA8 ? 4 : 16;
+        if (Mip.Data.Num() % Stride != 0) return nullptr;
+        for (int32 Start=0; Start<Mip.Data.Num(); Start+=Stride)
+        {
+            uint8* Data=Mip.Data.GetData()+Start;
+            if (Format==EBlpPixelFormat::DXT3)
+                FMemory::Memset(Data, 255, 8);
+            else if (Format==EBlpPixelFormat::DXT5)
+            {
+                FMemory::Memzero(Data, 8);
+                Data[0]=255; // All sixteen selectors use endpoint zero.
+            }
+            else
+                Data[3]=255;
+        }
+    }
+
+    auto* Texture=FWowTextureFactory::CreateTexture(Blp, FPaths::GetBaseFilename(Path)+TEXT("_Opaque"));
+    if (Texture) Cache.CacheTexture(Key, Texture);
+    return Texture;
+}
+
+USkeletalMesh* GameObjectAnimatedMesh(const FString& Path, const FM2Data& Model, FMpqManager* Mpq,
+    FWowAssetCache* Cache, bool bHasLayeredEffects)
 {
     FString Key=TEXT("GameObject/") + Path.ToLower();
     Key.ReplaceInline(TEXT("/"),TEXT("\\"));
@@ -283,12 +372,16 @@ USkeletalMesh* GameObjectAnimatedMesh(const FString& Path, const FM2Data& Model,
             const auto* Pass = Model.RenderPasses.IsValidIndex(Section.RenderPassIndex)
                 ? &Model.RenderPasses[Section.RenderPassIndex] : nullptr;
             UTexture2D* Texture = nullptr;
+            FString TexturePath;
             if (Model.TexturePaths.IsValidIndex(Section.TextureIndex))
             {
-                const FString& TexturePath = Model.TexturePaths[Section.TextureIndex];
+                TexturePath = Model.TexturePaths[Section.TextureIndex];
                 Texture = FWowTerrainMaterial::LoadBlpTexture(TexturePath, Mpq, Cache);
                 if (!Texture && !TexturePath.IsEmpty())
-                    Texture = FWowTerrainMaterial::LoadBlpTexture(FPaths::GetPath(Path) / FPaths::GetCleanFilename(TexturePath), Mpq, Cache);
+                {
+                    TexturePath = FPaths::GetPath(Path) / FPaths::GetCleanFilename(TexturePath);
+                    Texture = FWowTerrainMaterial::LoadBlpTexture(TexturePath, Mpq, Cache);
+                }
             }
 
             const bool bAdditive = Pass && (Pass->BlendMode == 3 || Pass->BlendMode == 4);
@@ -311,9 +404,20 @@ USkeletalMesh* GameObjectAnimatedMesh(const FString& Path, const FM2Data& Model,
                 }
             }
 
-            // Opaque M2 passes can store unrelated data in the BLP alpha channel.
-            // Only alpha-tested passes should use the fixed cutout material.
-            const bool bUseCoverage = AlphaMaterial && Pass && Pass->BlendMode != 1;
+            // The depth-writing material uses its texture alpha as a mask. Ensure that
+            // authored opaque passes keep a full mask and can occlude the effects.
+            bool bWritesDepth = Pass && Pass->BlendMode == 1;
+            if (Pass && Pass->BlendMode == 0 && bHasLayeredEffects && Texture)
+            {
+                bWritesDepth = HasOpaqueBC1Texture(Texture);
+                if (!bWritesDepth && Texture->GetPixelFormat() != PF_DXT1)
+                    if (auto* Opaque=LoadOpaqueGameObjectTexture(TexturePath, *Mpq, *Cache))
+                    {
+                        Texture=Opaque;
+                        bWritesDepth=true;
+                    }
+            }
+            const bool bUseCoverage = AlphaMaterial && Pass && !bWritesDepth;
             auto* Material = UMaterialInstanceDynamic::Create(bUseCoverage ? AlphaMaterial : BaseMaterial, Mesh);
             if (bUseCoverage)
             {
@@ -330,8 +434,136 @@ USkeletalMesh* GameObjectAnimatedMesh(const FString& Path, const FM2Data& Model,
 }
 }
 
+namespace
+{
+bool CanHighlightObject(const FWowGameObjectEntity& Object, const FWowPacketHandler& Packets)
+{
+    if (Object.GetGameObjectFlags() & NotSelectable) return false;
+    // CGGameObject_C::CanHighlight looks up property 20, distinct from
+    // the dynamic flag for quest sparkles and from permission to use a lock.
+    const uint8 Type = Object.GetGameObjectType();
+    if (Type != WowGameObjectType::CHEST && Type != WowGameObjectType::GOOBER) return true;
+    const auto* Template = Packets.GameObjectTemplates.Find(Object.Entry);
+    if (!Template) return false;
+    const int32 Quest = int32(Template->Data[Type == WowGameObjectType::CHEST ? 8 : 1]);
+    return Quest <= 0 || Packets.QuestLog.ContainsByPredicate([Quest](const FWowQuestLogEntry& Entry)
+    {
+        return Entry.QuestId == uint32(Quest);
+    });
+}
+
+bool HighlightM2(UMeshComponent& Mesh, const FLinearColor& Tint)
+{
+    // Mesh assets and their MIDs are shared by all spawns of the display.
+    // Only override the hit component. Leave additive passes and water alone.
+    if (Mesh.HasOverrideMaterials()) return false;
+    bool bApplied = false;
+    for (int32 Slot = 0; Slot < Mesh.GetNumMaterials(); ++Slot)
+    {
+        auto* Source = Cast<UMaterialInstanceDynamic>(Mesh.GetMaterial(Slot));
+        if (!Source) continue;
+        UMaterialInterface* Parent = Source->GetMaterial();
+        UTexture* Texture = nullptr;
+        const bool bSimple = Source->GetTextureParameterValue(FMaterialParameterInfo(TEXT("Layer0Texture")), Texture);
+        if (bSimple)
+        {
+            Parent = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_WowCharacter"));
+            if (!Parent || !Texture) continue;
+        }
+        else if (!Source->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseTexture")), Texture)) continue;
+        auto* Instance = UMaterialInstanceDynamic::Create(Parent, &Mesh);
+        if (bSimple)
+        {
+            Instance->SetTextureParameterValue(TEXT("BaseTexture"), Texture);
+            Instance->SetScalarParameterValue(TEXT("Roughness"), .8f);
+            Instance->SetScalarParameterValue(TEXT("Specular"), .5f);
+        }
+        else Instance->CopyParameterOverrides(Source);
+        Instance->SetVectorParameterValue(TEXT("WowInteriorAmbient"), Tint);
+        Mesh.SetMaterial(Slot, Instance);
+        bApplied = true;
+    }
+    return bApplied;
+}
+
+bool HighlightWmoGroup(UMeshComponent& Mesh, const FLinearColor& Tint)
+{
+    if (Mesh.HasOverrideMaterials()) return false;
+    bool bApplied = false;
+    for (int32 Slot = 0; Slot < Mesh.GetNumMaterials(); ++Slot)
+    {
+        auto* Source = Cast<UMaterialInstanceDynamic>(Mesh.GetMaterial(Slot));
+        FLinearColor Previous;
+        if (!Source || !Source->GetVectorParameterValue(FMaterialParameterInfo(TEXT("ObjectHighlight")), Previous)) continue;
+        auto* Instance = UMaterialInstanceDynamic::Create(Source->GetMaterial(), &Mesh);
+        Instance->CopyParameterOverrides(Source);
+        Instance->SetVectorParameterValue(TEXT("ObjectHighlight"), Tint);
+        Mesh.SetMaterial(Slot, Instance);
+        bApplied = true;
+    }
+    return bApplied;
+}
+}
+
+void AWowGameplayController::UpdateGameObjectHover(uint64 Guid)
+{
+    const auto* Object = Guid && ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.FindGameObject(Guid) : nullptr;
+    auto* Actor = Object && CanHighlightObject(*Object, ConnectionManager->PacketHandler)
+        ? SpawnedEntityActors.FindRef(Guid).Get() : nullptr;
+    if (Actor && (!IsValid(Actor) || Actor->IsHidden() || Actor->ActorHasTag(SuppressHighlightTag)
+        || (GetPawn() && GetPawn()->GetMovementBase() && GetPawn()->GetMovementBase()->GetOwner() == Actor)))
+        Actor = nullptr;
+    // Streaming may add render groups under a stationary cursor.
+    const int32 ComponentCount = Actor ? Actor->GetComponents().Num() : 0;
+    if (HoveredGameObject.Get() == Actor && ComponentCount == HoveredComponentCount) return;
+    for (const auto& WeakMesh : HighlightedObjectMeshes)
+    {
+        auto* Mesh = WeakMesh.Get();
+        if (!Mesh) continue;
+        Mesh->EmptyOverrideMaterials();
+    }
+    HighlightedObjectMeshes.Reset();
+    HoveredGameObject = Actor;
+    HoveredComponentCount = ComponentCount;
+    if (!Actor) return;
+    const auto* Sky = Cast<AWowSkyManager>(UGameplayStatics::GetActorOfClass(this, AWowSkyManager::StaticClass()));
+    if (!Sky) return;
+    const FLinearColor Tint = Sky->GetObjectHighlightTint();
+    for (auto* Mesh : TInlineComponentArray<UMeshComponent*>(Actor))
+    {
+        const bool bWmo = Mesh->ComponentHasTag(TEXT("WowGameObjectWmoMesh"));
+        if (!bWmo && Mesh != Actor->GetRootComponent()) continue;
+        if (bWmo ? HighlightWmoGroup(*Mesh, Tint) : HighlightM2(*Mesh, Tint))
+            HighlightedObjectMeshes.Add(Mesh);
+    }
+}
+
+void AWowGameplayController::ResumePendingKeyUse()
+{
+    // Item metadata and bag changes both publish OnPlayerInventoryUpdate.
+    // Consume this click only once and revalidate it against the current bag,
+    // player and spawn before running the normal range and lock checks.
+    auto& Packets = ConnectionManager->PacketHandler;
+    if (FPlatformTime::Seconds() > PendingKeyUse->Expires ||
+        PendingKeyUse->Player != Packets.EntityManager.LocalPlayerGuid ||
+        ConnectionManager->GetState() != EWowSessionState::WorldInGame)
+    {
+        PendingKeyUse.Reset();
+        return;
+    }
+    if (!Packets.ItemTemplates.Contains(PendingKeyUse->Entry)) return;
+    const auto Request = PendingKeyUse.GetValue();
+    PendingKeyUse.Reset();
+    const auto* Object = Packets.EntityManager.FindGameObject(Request.Object);
+    const auto Key = FindGameObjectOpenKey(Packets.EntityManager, Request.Entry);
+    if (!Object || !Key || Key->Guid != Request.Key || Object->GetGameObjectState() != Request.State ||
+        !Request.Actor.IsValid() || Request.Actor.Get() != SpawnedEntityActors.FindRef(Request.Object).Get()) return;
+    InteractWithGameObject(*Object);
+}
+
 void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
 {
+    PendingKeyUse.Reset();
     if (!ConnectionManager || !Entity.IsGameObject()) return;
     const auto& Object = static_cast<const FWowGameObjectEntity&>(Entity);
     const uint8 Type = Object.GetGameObjectType();
@@ -351,7 +583,7 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
         return;
     }
     if (MayHavePageText(Type) && !Template->PageText()) return;
-    const auto* Actor = SpawnedEntityActors.FindRef(Entity.Guid).Get();
+    auto* Actor = SpawnedEntityActors.FindRef(Entity.Guid).Get();
     const auto* PlayerPawn = GetPawn().Get();
     const double InteractionRange = (Type == WowGameObjectType::TEXT_OBJECT ? 5.5555553 : 5.) * FWowCoordinate::SCALE;
     if (!IsValid(Actor) || !PlayerPawn) return;
@@ -418,6 +650,8 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
                         const auto* Item = Packets.ItemTemplates.Find(Requirement.Y);
                         if (!Item)
                         {
+                            PendingKeyUse = FPendingKeyUse{Packets.EntityManager.LocalPlayerGuid, Entity.Guid,
+                                Key->Guid, uint32(Requirement.Y), Object.GetGameObjectState(), FPlatformTime::Seconds() + 2.0, Actor};
                             ConnectionManager->RequestItemTemplate(Requirement.Y);
                             return;
                         }
@@ -454,7 +688,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     constexpr uint8 SpellFocusType=8;
     constexpr uint8 DuelArbiterType=16;
     auto* ExistingActor=SpawnedEntityActors.FindRef(Entity.Guid).Get();
-    const uint32 DisplayId=Entity.GetGameObjectDisplayId();
+    uint32 DisplayId=Entity.GetGameObjectDisplayId();
     const uint8 Type=Entity.GetGameObjectType();
     if (Entity.IsTransportSurface())
     {
@@ -464,15 +698,46 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     const bool IsMailbox=Type==WowGameObjectType::MAILBOX;
     const bool IsDuelArbiter=Type==DuelArbiterType;
     const bool IsContainerOrSwitch = IsWorldContainerOrSwitch(Type);
-    const bool NeedsTemplate = MayHavePageText(Type) || IsContainerOrSwitch;
+    const bool bDestructible = Type == DestructibleBuildingType;
+    const bool NeedsTemplate = MayHavePageText(Type) || IsContainerOrSwitch || bDestructible;
     const auto* Template = ConnectionManager && NeedsTemplate
         ? ConnectionManager->PacketHandler.GameObjectTemplates.Find(Entity.Entry) : nullptr;
     if (ConnectionManager && NeedsTemplate && !Template)
         ConnectionManager->RequestGameObjectTemplate(Entity.Entry, Entity.Guid);
+    const FIntVector4* DestructibleModel = nullptr;
+    if (bDestructible && Template)
+    {
+        CacheWorldResources();
+        if (CachedMpq && !bReadGameObjectDestructibleModels)
+        {
+            TArray<uint8> Bytes;
+            FDbcParser Table;
+            if (CachedMpq->ReadFile(TEXT("DBFilesClient\\DestructibleModelData.dbc"), Bytes) &&
+                Table.Parse(Bytes) && Table.GetFieldCount() >= 17)
+            {
+                for (uint32 Row = 0; Row < Table.GetRecordCount(); ++Row)
+                    GameObjectDestructibleModels.Emplace(Table.GetUInt(Row, 0), FIntVector4(
+                        Table.GetUInt(Row, 3), Table.GetUInt(Row, 7), Table.GetUInt(Row, 11), Table.GetUInt(Row, 16)));
+            }
+            bReadGameObjectDestructibleModels = true;
+        }
+        DestructibleModel = GameObjectDestructibleModels.Find(Template->Data[DestructibleModelProperty]);
+        if (!DisplayId)
+        {
+            // A missing state display inherits the preceding WMO in the 3.3.5 client.
+            const uint32 Flags = Entity.GetGameObjectFlags();
+            DisplayId = Template->Display;
+            if (DestructibleModel && (Flags & (DestructibleDamaged | DestructibleDestroyed)))
+            {
+                if (DestructibleModel->X) DisplayId = DestructibleModel->X;
+                if ((Flags & DestructibleDestroyed) && DestructibleModel->Y) DisplayId = DestructibleModel->Y;
+            }
+        }
+    }
     const bool IsReadable = Template && Template->PageText();
     const bool bHasSelection = IsMailbox || IsReadable || IsContainerOrSwitch;
     const bool IsSelectable = bHasSelection && !(Entity.GetGameObjectFlags() & NotSelectable);
-    const bool HasVisual=DisplayId!=0 && (bHasSelection || Type==SpellFocusType || IsDuelArbiter);
+    const bool HasVisual=DisplayId!=0 && (bHasSelection || Type==SpellFocusType || IsDuelArbiter || bDestructible);
     // ResetAnimState uses the replicated display state. startOpen affects
     // the lock's CheckPropState, not the pose of an already spawned door.
     const bool bOpen = Entity.GetGameObjectState() != ReadyState;
@@ -480,12 +745,30 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     // door. The object stays in the world. Only retirement, visibility and
     // the current state control its physics, never the animation counter.
     const bool bSolid = Entity.GetGameObjectState() == ReadyState;
+    const bool bHighlight = bDestructible && DestructibleModel && !DestructibleModel->W && bSolid;
+    const bool bPick = (IsSelectable || bHighlight) && !(Entity.GetGameObjectFlags() & NotSelectable);
+    const auto SyncWmoState = [bDestructible, bHighlight, bPick, bSolid](AActor& Actor)
+    {
+        if (bDestructible && !bHighlight) Actor.Tags.AddUnique(SuppressHighlightTag);
+        else Actor.Tags.Remove(SuppressHighlightTag);
+        // Destructible WMOs swap the entire active geometry, including the collision mesh.
+        FWowWmoRenderer::SetGameObjectCollision(Actor, bPick, bDestructible || bSolid);
+    };
     const FName DisplayTag=HasVisual ? FName(*FString::Printf(TEXT("WowGameObjectDisplay_%u_%u"),uint32(Type),DisplayId)) : NAME_None;
     const FVector Position=FWowCoordinate::WowToUE(Entity.Movement.Position);
     const float Scale=FMath::IsFinite(Entity.Scale) && Entity.Scale>0 ? Entity.Scale : 1.f;
     const bool HasTransform=!Position.ContainsNaN() && FMath::IsFinite(Entity.Movement.Orientation);
     const FTransform Transform(HasTransform ? GameObjectRotation(Entity) : FQuat::Identity,
         HasTransform ? Position : FVector::ZeroVector,FVector(Scale));
+    const bool bExistingWmo = IsValid(ExistingActor) && ExistingActor->ActorHasTag(TEXT("WowGameObjectWmo"));
+    const auto FindWmoManager = [&]() -> AWowWorldManager*
+    {
+        auto* World = GetWorld();
+        if (!World || !CachedMpq || !CachedAssetCache) return nullptr;
+        for (TActorIterator<AWowWorldManager> It(World); It; ++It)
+            if (It->GetMpqManager() == CachedMpq && It->GetAssetCache() == CachedAssetCache) return *It;
+        return nullptr;
+    };
     if(IsValid(ExistingActor))
     {
         if(!ExistingActor->ActorHasTag(VisualTag)) return;
@@ -493,23 +776,95 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         {
             if(HasTransform && !ExistingActor->GetActorTransform().Equals(Transform))
                 ExistingActor->SetActorTransform(Transform);
+            if (bExistingWmo)
+            {
+                if (auto* Manager = FindWmoManager()) Manager->CancelGameObjectWmoReplacement(ExistingActor);
+                SyncWmoState(*ExistingActor);
+                return;
+            }
             SyncGameObjectCollision(*ExistingActor, IsSelectable, bSolid);
             if (IsContainerOrSwitch && (Template || Type == WowGameObjectType::CHEST))
                 SyncGameObjectAnimation(Entity, *ExistingActor, bOpen, false);
             StartGameObjectDespawn(Entity, *ExistingActor);
             return;
         }
+    }
+    const auto RetireExisting = [&]()
+    {
+        if (!IsValid(ExistingActor)) return;
         ExistingActor->Destroy();
         SpawnedEntityActors.Remove(Entity.Guid);
         AppliedGameObjectDespawnRevisions.Remove(Entity.Guid);
+    };
+    if (!HasVisual || !HasTransform)
+    {
+        if (HasVisual && bExistingWmo)
+        {
+            if (auto* Manager = FindWmoManager()) Manager->CancelGameObjectWmoReplacement(ExistingActor);
+            return;
+        }
+        RetireExisting();
+        return;
     }
-    if(!HasVisual || !HasTransform) return;
 
     CacheWorldResources();
     auto* World=GetWorld();
     if(!World || !CachedMpq || !CachedAssetCache) return;
     ReadGameObjectDisplayModels();
     const FString* Path=GameObjectDisplayModels.Find(DisplayId);
+    if (Path && Path->EndsWith(TEXT(".wmo")))
+    {
+        auto* Manager = FindWmoManager();
+        if (!Manager) return;
+        const auto ActivateVisual = [DisplayTag, IsReadable, SyncWmoState](AActor& Actor)
+        {
+            Actor.Tags.Add(VisualTag);
+            Actor.Tags.Add(DisplayTag);
+            if (IsReadable) Actor.Tags.Add(TEXT("WowReadableObject"));
+            SyncWmoState(Actor);
+        };
+        if (bExistingWmo)
+        {
+            if (!ExistingActor->GetActorTransform().Equals(Transform)) ExistingActor->SetActorTransform(Transform);
+            const TWeakObjectPtr<AWowGameplayController> Controller(this);
+            const TWeakObjectPtr<AActor> Previous(ExistingActor);
+            Manager->StreamGameObjectWmo(*Path, Transform, ExistingActor, DisplayTag,
+                [Controller, Previous, ActivateVisual, Guid = Entity.Guid, Entry = Entity.Entry, DisplayId, Model = *Path](AActor& Actor)
+                {
+                    auto* Owner = Controller.Get();
+                    auto* Old = Previous.Get();
+                    if (!Owner || !Old || Old->IsActorBeingDestroyed() || Owner->SpawnedEntityActors.FindRef(Guid).Get() != Old)
+                        return false;
+                    if (Owner->HoveredGameObject.Get() == Old) Owner->UpdateGameObjectHover(0);
+                    Old->SetActorHiddenInGame(true);
+                    Old->SetActorEnableCollision(false);
+                    Actor.SetActorHiddenInGame(false);
+                    Actor.SetActorEnableCollision(true);
+                    ActivateVisual(Actor);
+                    Owner->SpawnedEntityActors.Add(Guid, &Actor);
+                    Old->Destroy();
+                    UE_LOG(LogWowGameObjectVisuals, Log, TEXT("World object WMO guid=%llu entry=%u display=%u model=%s"),
+                        Guid, Entry, DisplayId, *Model);
+                    return true;
+                });
+            return;
+        }
+        RetireExisting();
+        auto* Actor = Manager->StreamGameObjectWmo(*Path, Transform);
+        if (!Actor) return;
+        ActivateVisual(*Actor);
+        SpawnedEntityActors.Add(Entity.Guid, Actor);
+        UE_LOG(LogWowGameObjectVisuals, Log, TEXT("World object WMO guid=%llu entry=%u display=%u model=%s"),
+            Entity.Guid, Entity.Entry, DisplayId, **Path);
+        return;
+    }
+    if (bExistingWmo && bDestructible)
+    {
+        if (auto* Manager = FindWmoManager()) Manager->CancelGameObjectWmoReplacement(ExistingActor);
+        return;
+    }
+    RetireExisting();
+    if (bDestructible) return;
     if(!Path || !Path->EndsWith(TEXT(".m2"))) return;
 
     const auto Model=FWowDoodadManager::GetOrParseM2(*Path,CachedMpq);
@@ -519,7 +874,10 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         return (Clip.AnimationId == DespawnSequence ||
             (IsContainerOrSwitch && Clip.AnimationId >= 146 && Clip.AnimationId <= 149)) && !Clip.BoneTracks.IsEmpty();
     });
-    auto* SkeletalMesh=bHasAnimation ? GameObjectAnimatedMesh(*Path,*Model,CachedMpq,CachedAssetCache) : nullptr;
+    const bool bHasLayeredEffects = Model->RenderPasses.ContainsByPredicate(
+        [&Model](const FM2RenderPass& Pass){return SupportsGameObjectEffect(*Model, Pass);});
+    auto* SkeletalMesh=bHasAnimation || bHasLayeredEffects
+        ? GameObjectAnimatedMesh(*Path,*Model,CachedMpq,CachedAssetCache,bHasLayeredEffects) : nullptr;
     auto* StaticMesh=SkeletalMesh ? nullptr : FWowDoodadManager::GetOrCreateStaticMesh(*Path,CachedMpq,CachedAssetCache);
     if(Type!=SpellFocusType && !SkeletalMesh && !StaticMesh) return;
     auto* Lights=World->GetSubsystem<UWowM2LightSubsystem>();

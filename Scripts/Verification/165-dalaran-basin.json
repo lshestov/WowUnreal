@@ -1,0 +1,29 @@
+{
+  "description": "Compare the fountain basin from a fixed angle at two times, look down from the rim and return to the same camera distance.",
+  "qaClass": 1, "qaLevel": 80, "qaGm": true,
+  "qaPosition": {"map":571,"x":5796,"y":638.55,"z":647.49,"facing":0},
+  "width": 1280, "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":571},
+    {"op":"wait_floor","timeout":15},
+    {"op":"time","minutes":720},
+    {"op":"wait_world_object_state","entry":202616,"state":1,"timeout":15},
+    {"op":"wait_world_object_state","entry":202443,"state":1,"timeout":15},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm on','SAY'); SendChatMessage('.go xyz 5799.22 637.65 648.43 571 0','SAY')"},
+    {"op":"assert_position","position":[5799.22,637.65,648.43],"tolerance":0.18,"timeout":7},
+    {"op":"wait_floor","timeout":6},
+    {"op":"wait","seconds":0.55},
+    {"op":"assert_position","position":[5799.22,637.65,648.396],"tolerance":0.16,"timeout":5},
+    {"op":"move_pointer","x":0.06,"y":0.06},
+    {"op":"check_camera_obstacle","entry":0,"yaw":0,"pitch":-35,"arm":5,"minimum":4.95,"maximum":5.1,"label":"basin","timeout":4},
+    {"op":"wait","seconds":1.1},
+    {"op":"capture","name":"01-basin"},
+    {"op":"wait","seconds":1.35},
+    {"op":"capture","name":"02-basin-later"},
+    {"op":"check_camera_obstacle","entry":0,"yaw":0,"pitch":-84,"arm":9,"minimum":8.95,"maximum":9.1,"label":"overhead","timeout":4},
+    {"op":"capture","name":"03-overhead"},
+    {"op":"check_camera_obstacle","entry":0,"yaw":0,"pitch":-35,"arm":5,"minimum":4.95,"maximum":5.1,"label":"restored","timeout":4},
+    {"op":"capture","name":"04-restored"}
+  ]
+}

@@ -40,7 +40,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     if(!InModel || !Mpq || !Cache || !GetOwner() || !GetWorld()) return false;
     Model=MoveTemp(InModel); Random.Initialize(GetUniqueID());
     bPersistentGeometry = !PersistentRenderPasses.IsEmpty();
-    bGlueScene |= bPersistentGeometry;
+    const bool bUseModelMaterials = bGlueScene || bPersistentGeometry;
     for(int32 I=0;!bPersistentGeometry && I<FMath::Min(Model->ParticleEmitters.Num(),64);++I)
     {
         const auto& E=Model->ParticleEmitters[I];
@@ -56,21 +56,21 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     {
         if (bPersistentGeometry && !PersistentRenderPasses.Contains(I)) continue;
         const auto& Pass=Model->RenderPasses[I]; if(!Model->TexturePaths.IsValidIndex(Pass.TextureIndex) || !Model->Submeshes.IsValidIndex(Pass.SubmeshIndex)) continue;
-        auto* Texture=ParticleTexture(Model->TexturePaths[Pass.TextureIndex],Mpq,Cache,bGlueScene && Model->TextureFlags.IsValidIndex(Pass.TextureIndex)?Model->TextureFlags[Pass.TextureIndex]:-1,bGlueScene); if(!Texture) continue;
-        const TCHAR* MaterialPath=bGlueScene?(Pass.BlendMode==0?TEXT("/Game/Materials/M_WowGlueOpaque"):Pass.BlendMode==1?TEXT("/Game/Materials/M_WowGlueMasked"):Pass.BlendMode==3 || Pass.BlendMode==4?TEXT("/Game/Materials/M_WowGlueAdd"):TEXT("/Game/Materials/M_WowGlueAlpha")):
+        auto* Texture=ParticleTexture(Model->TexturePaths[Pass.TextureIndex],Mpq,Cache,bUseModelMaterials && Model->TextureFlags.IsValidIndex(Pass.TextureIndex)?Model->TextureFlags[Pass.TextureIndex]:-1,bGlueScene); if(!Texture) continue;
+        const TCHAR* MaterialPath=bUseModelMaterials?(Pass.BlendMode==0?TEXT("/Game/Materials/M_WowGlueOpaque"):Pass.BlendMode==1?TEXT("/Game/Materials/M_WowGlueMasked"):Pass.BlendMode==3 || Pass.BlendMode==4?TEXT("/Game/Materials/M_WowGlueAdd"):TEXT("/Game/Materials/M_WowGlueAlpha")):
             DepthGeometry && Pass.BlendMode==0?TEXT("/Game/Materials/M_WowM2Opaque"):
             DepthGeometry && Pass.BlendMode==1?TEXT("/Game/Materials/M_WowM2Masked"):
             Pass.BlendMode==3 || Pass.BlendMode==4?TEXT("/Game/Materials/M_WowParticleAdd"):TEXT("/Game/Materials/M_WowParticleAlpha");
-        const FString GluePath=bGlueScene?FString(MaterialPath)+((Pass.Flags&4)?TEXT("TwoSided"):TEXT(""))+((Pass.Flags&8)?TEXT("NoDepth"):TEXT("")):FString();
-        auto* Parent=LoadObject<UMaterial>(nullptr,bGlueScene?*GluePath:MaterialPath); if(!Parent) continue;
+        const FString ModelMaterialPath=bUseModelMaterials?FString(MaterialPath)+((Pass.Flags&4)?TEXT("TwoSided"):TEXT(""))+((Pass.Flags&8)?TEXT("NoDepth"):TEXT("")):FString();
+        auto* Parent=LoadObject<UMaterial>(nullptr,bUseModelMaterials?*ModelMaterialPath:MaterialPath); if(!Parent) continue;
         auto* Material=UMaterialInstanceDynamic::Create(Parent,this); Material->SetTextureParameterValue(TEXT("ParticleTexture"),Texture); Material->SetScalarParameterValue(TEXT("IgnoreAlpha"),Pass.BlendMode==0 || Pass.BlendMode==3?1:0);
-        if(bGlueScene)
+        if(bUseModelMaterials)
         {
             Material->SetScalarParameterValue(TEXT("Combiner"),Pass.Combiner);Material->SetScalarParameterValue(TEXT("SecondCombiner"),Pass.SecondaryCombiner);
             UTexture2D* Second = nullptr;
             if(Pass.TextureCount==2 && Model->TexturePaths.IsValidIndex(Pass.SecondaryTextureIndex))
-                Second=ParticleTexture(Model->TexturePaths[Pass.SecondaryTextureIndex],Mpq,Cache,Model->TextureFlags.IsValidIndex(Pass.SecondaryTextureIndex)?Model->TextureFlags[Pass.SecondaryTextureIndex]:3,true);
-            if (bPersistentGeometry && !Second) continue;
+                Second=ParticleTexture(Model->TexturePaths[Pass.SecondaryTextureIndex],Mpq,Cache,Model->TextureFlags.IsValidIndex(Pass.SecondaryTextureIndex)?Model->TextureFlags[Pass.SecondaryTextureIndex]:3,bGlueScene);
+            if (bPersistentGeometry && Pass.TextureCount == 2 && !Second) continue;
             if (Second)
             {
                 Material->SetTextureParameterValue(TEXT("SecondTexture"),Second);
@@ -78,13 +78,12 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
                 Textures.Add(Second);
             }
         }
-        GeometryPasses.Add(I); Textures.Add(Texture); Materials.Add(Material);
         // Skin section vertex ranges address the skin lookup, while the parser
         // resolves triangle indices to the M2 vertex array. Build a compact
         // section from those resolved indices, including nonidentity lookups.
         const auto& Section=Model->Submeshes[Pass.SubmeshIndex];
-        auto& Vertices=GeometryVertices.AddDefaulted_GetRef();
-        auto& Triangles=GeometryTriangles.AddDefaulted_GetRef();
+        TArray<int32> Vertices;
+        TArray<int32> Triangles;
         TMap<int32,int32> Remap;
         for(int32 Triangle=Section.StartTriangle;Triangle<int32(Section.StartTriangle)+Section.NumTriangles && Triangle+2<Model->Indices.Num();Triangle+=3)
         {
@@ -92,7 +91,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
             if(!Model->Vertices.IsValidIndex(A) || !Model->Vertices.IsValidIndex(B) || !Model->Vertices.IsValidIndex(C)) continue;
             // Original Glue batches cull clockwise source faces. The model
             // coordinate reflection already changes their winding for UE.
-            const int32 Corners[]={A,bGlueScene?B:C,bGlueScene?C:B};
+            const int32 Corners[]={A,bUseModelMaterials?B:C,bUseModelMaterials?C:B};
             for(const int32 Index:Corners)
             {
                 auto* Local=Remap.Find(Index);
@@ -100,6 +99,9 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
                 Triangles.Add(*Local);
             }
         }
+        if (Triangles.IsEmpty()) continue;
+        GeometryPasses.Add(I); Textures.Add(Texture); Materials.Add(Material);
+        GeometryVertices.Add(MoveTemp(Vertices)); GeometryTriangles.Add(MoveTemp(Triangles));
     }
     for(int32 I=0;!bPersistentGeometry && I<Model->Ribbons.Num();++I)
     {
@@ -115,11 +117,11 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     Mesh=NewObject<UProceduralMeshComponent>(GetOwner()); GetOwner()->AddInstanceComponent(Mesh); Mesh->SetupAttachment(this);
     Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision); Mesh->SetCastShadow(false); Mesh->SetCanEverAffectNavigation(false); Mesh->RegisterComponent();
     Mesh->SetVisibleInRayTracing(false); Mesh->bAffectDistanceFieldLighting=false; Mesh->bAffectDynamicIndirectLighting=false;
-    if(bGlueScene)
+    if(bUseModelMaterials)
     {
         // CM2Scene orders translucent geometry AND emitters by the authored
         // priority plane, then by depth. A single UE primitive sorts all its
-        // sections together and incorrectly paints the sky over fog/dragon.
+        // sections together and loses the model's blend order.
         TMap<int32,UProceduralMeshComponent*> Planes;Planes.Add(0,Mesh);
         const int32 Count=ActiveEmitters.Num()+GeometryPasses.Num()+ActiveRibbons.Num();
         for(int32 S=0;S<Count;++S)
@@ -186,6 +188,8 @@ void UWowM2EmitterComponent::AnimateBones(float TimeMs)
     }
     if (bPersistentGeometry)
     {
+        if (Sequences.Num() && Sequences[0].IsLooping() && Sequences[0].Length)
+            TimeMs = FMath::Fmod(TimeMs, float(Sequences[0].Length));
         const auto* SkeletalMesh = Cast<USkeletalMeshComponent>(GetAttachParent());
         const auto* Anim = SkeletalMesh ? Cast<UWowM2AnimInstance>(SkeletalMesh->GetAnimInstance()) : nullptr;
         if (Anim)
@@ -211,7 +215,7 @@ void UWowM2EmitterComponent::AnimateBones(float TimeMs)
         if(Animation && Animation->BoneTracks.IsValidIndex(I))
         {
             const auto& Track=Animation->BoneTracks[I]; const auto Lerp=[](const FVector& A,const FVector& B,float T){return FMath::Lerp(A,B,T);};
-            const auto TrackTime=[&](int16 G){return bGlueScene && Model->GlobalSequenceDurations.IsValidIndex(G) && Model->GlobalSequenceDurations[G]?FMath::Fmod(ModelAgeMs,float(Model->GlobalSequenceDurations[G])):TimeMs;};
+            const auto TrackTime=[&](int16 G){return (bGlueScene || bPersistentGeometry) && Model->GlobalSequenceDurations.IsValidIndex(G) && Model->GlobalSequenceDurations[G]?FMath::Fmod(ModelAgeMs,float(Model->GlobalSequenceDurations[G])):TimeMs;};
             const FVector Translation=SampleBone(Track.TransTimestamps,Track.TransValues,TrackTime(Track.TranslationGlobal),FVector::ZeroVector,Lerp);
             const FVector Scale=SampleBone(Track.ScaleTimestamps,Track.ScaleValues,TrackTime(Track.ScaleGlobal),FVector::OneVector,Lerp);
             const FQuat R=SampleBone(Track.RotTimestamps,Track.RotValues,TrackTime(Track.RotationGlobal),FQuat::Identity,[](const FQuat& A,const FQuat& B,float T){return FQuat::Slerp(A,B,T).GetNormalized();});
@@ -240,18 +244,40 @@ void UWowM2EmitterComponent::AnimateBones(float TimeMs)
 }
 void UWowM2EmitterComponent::RenderGeometry()
 {
+    const bool bUseModelMaterials = bGlueScene || bPersistentGeometry;
+    const auto& Durations=Model->GlobalSequenceDurations;
+    const auto SampleTime=[this](int16 GlobalSequence){return GlobalSequence>=0?ModelAgeMs:AnimationTimeMs;};
+    const auto TextureMatrix=[&](int16 Index)
+    {
+        if (!Model->TextureTransforms.IsValidIndex(Index)) return FTransform::Identity;
+        const auto& Track=Model->TextureTransforms[Index];
+        const FVector Translation(Track.Translation.Sample(SampleTime(Track.Translation.GlobalSequence),Durations,FVector3f::ZeroVector,AnimationIndex));
+        const FVector Scale(Track.Scale.Sample(SampleTime(Track.Scale.GlobalSequence),Durations,FVector3f(1),AnimationIndex));
+        const FQuat Rotation(Track.Rotation.Sample(SampleTime(Track.Rotation.GlobalSequence),Durations,FQuat4f::Identity,AnimationIndex).GetNormalized());
+        const FVector Center(.5,.5,0);
+        const FVector Offset=Center-Rotation.RotateVector(Center*Scale)+Translation;
+        return FTransform(Rotation,Offset,Scale);
+    };
     for(int32 S=0;S<GeometryPasses.Num();++S)
     {
         const int32 Section=ActiveEmitters.Num()+S;auto* Draw=SectionMeshes.IsValidIndex(Section)?SectionMeshes[Section].Get():Mesh.Get();
         if(!ModelVisible){Draw->SetMeshSectionVisible(Section,false);continue;}
         const auto& Pass=Model->RenderPasses[GeometryPasses[S]];
-        const auto& Durations=Model->GlobalSequenceDurations;FLinearColor Color=FLinearColor::White;
+        FLinearColor Color=FLinearColor::White;
         if(Model->Colors.IsValidIndex(Pass.ColorIndex))
         {
             const auto& C=Model->Colors[Pass.ColorIndex];const auto RGB=C.Color.Sample(C.Color.GlobalSequence>=0?ModelAgeMs:AnimationTimeMs,Durations,FVector3f(1),AnimationIndex);
             Color=FLinearColor(RGB.X,RGB.Y,RGB.Z,SampleTrack(C.Alpha,1));
         }
         if(Model->TextureWeights.IsValidIndex(Pass.AlphaIndex)) Color.A*=SampleTrack(Model->TextureWeights[Pass.AlphaIndex],1);
+        if (bPersistentGeometry && Color.A < .0001f)
+        {
+            if (Draw->IsMeshSectionVisible(Section)) Draw->SetMeshSectionVisible(Section,false);
+            continue;
+        }
+        const FTransform PrimaryUV=TextureMatrix(Pass.TransformIndex);
+        const FTransform SecondaryUV=bUseModelMaterials && Pass.TextureCount==2
+            ?TextureMatrix(Pass.SecondaryTransformIndex):FTransform::Identity;
         TArray<FVector> Positions,Normals;TArray<FVector2D> UV,UV1,EmptyUV;TArray<FLinearColor> Colors;TArray<FProcMeshTangent> Tangents;
         for(const int32 I:GeometryVertices[S])
         {
@@ -263,8 +289,8 @@ void UWowM2EmitterComponent::RenderGeometry()
                 Skinned+=Bone.TransformPosition(Position)*W;SkinnedNormal+=Bone.TransformVectorNoScale(Normal)*W;Weight+=W;
             }
             const FVector P=Weight>0?Skinned/Weight:Position,N=Weight>0?SkinnedNormal.GetSafeNormal():Normal;
-            Positions.Add(P);Normals.Add(bGlueScene?N:Normal);
-            auto TexCoord=[&](uint16 Coord,int16 Index)
+            Positions.Add(P);Normals.Add(bUseModelMaterials?N:Normal);
+            auto TexCoord=[&](uint16 Coord,const FTransform& Matrix)
             {
                 FVector2D Tex=Coord==1?Vertex.TexCoord2:Vertex.TexCoord;
                 if(bGlueScene && Coord>2 && CaptureView.IsSet())
@@ -275,17 +301,11 @@ void UWowM2EmitterComponent::RenderGeometry()
                     const float X=FVector::DotProduct(R,Right),Y=FVector::DotProduct(R,Up),Z=FVector::DotProduct(R,Forward);
                     const float D=2*FMath::Sqrt(X*X+Y*Y+(Z+1)*(Z+1));Tex=FVector2D(.5f+X/FMath::Max(.001f,D),.5f-Y/FMath::Max(.001f,D));
                 }
-                if(Model->TextureTransforms.IsValidIndex(Index))
-                {
-                    const auto& T=Model->TextureTransforms[Index];
-                    const auto Translate=T.Translation.Sample(T.Translation.GlobalSequence>=0?ModelAgeMs:AnimationTimeMs,Durations,FVector3f::ZeroVector,AnimationIndex),Scale=T.Scale.Sample(T.Scale.GlobalSequence>=0?ModelAgeMs:AnimationTimeMs,Durations,FVector3f(1),AnimationIndex);
-                    const auto Q=T.Rotation.Sample(T.Rotation.GlobalSequence>=0?ModelAgeMs:AnimationTimeMs,Durations,FQuat4f::Identity,AnimationIndex).GetNormalized();
-                    const auto Value=Q.RotateVector(FVector3f((Tex.X-.5f)*Scale.X,(Tex.Y-.5f)*Scale.Y,0))+Translate;Tex=FVector2D(Value.X+.5f,Value.Y+.5f);
-                }
-                return Tex;
+                const FVector Value=Matrix.TransformPosition(FVector(Tex.X,Tex.Y,0));
+                return FVector2D(Value.X,Value.Y);
             };
-            UV.Add(TexCoord(bGlueScene?Pass.TexCoord:0,Pass.TransformIndex));
-            if(bGlueScene) UV1.Add(TexCoord(Pass.SecondaryTexCoord,Pass.SecondaryTransformIndex));
+            UV.Add(TexCoord(bUseModelMaterials?Pass.TexCoord:0,PrimaryUV));
+            if(bUseModelMaterials && Pass.TextureCount==2) UV1.Add(TexCoord(Pass.SecondaryTexCoord,SecondaryUV));
             FLinearColor C=Color;
             if(bGlueScene && !(Pass.Flags&1))
             {
@@ -293,7 +313,12 @@ void UWowM2EmitterComponent::RenderGeometry()
             }
             Colors.Add(C);
         }
-        if(Draw->GetProcMeshSection(Section)) Draw->UpdateMeshSection_LinearColor(Section,Positions,Normals,UV,UV1,EmptyUV,EmptyUV,Colors,Tangents,false);
+        const auto* ExistingSection=Draw->GetProcMeshSection(Section);
+        if(ExistingSection && !ExistingSection->ProcIndexBuffer.IsEmpty())
+        {
+            Draw->UpdateMeshSection_LinearColor(Section,Positions,Normals,UV,UV1,EmptyUV,EmptyUV,Colors,Tangents,false);
+            if (!Draw->IsMeshSectionVisible(Section)) Draw->SetMeshSectionVisible(Section,true);
+        }
         else
         {
             Draw->CreateMeshSection_LinearColor(Section,Positions,GeometryTriangles[S],Normals,UV,UV1,EmptyUV,EmptyUV,Colors,Tangents,false,false);Draw->SetMaterial(Section,Materials[Section]);

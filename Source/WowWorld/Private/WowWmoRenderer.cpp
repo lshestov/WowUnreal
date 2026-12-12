@@ -29,6 +29,40 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowWmo, Log, All);
 
+namespace
+{
+const FName GameObjectWmoTag(TEXT("WowGameObjectWmo"));
+const FName GameObjectCollisionTag(TEXT("WowGameObjectCollision"));
+const FName GameObjectSelectionTag(TEXT("WowGameObjectWmoSelection"));
+const FName GameObjectWmoMeshTag(TEXT("WowGameObjectWmoMesh"));
+const FName SelectableWmoTag(TEXT("WowGameObjectWmoSelectable"));
+const FName SolidWmoTag(TEXT("WowGameObjectWmoSolid"));
+
+void SyncGameObjectWmoBody(UPrimitiveComponent& Body, const AActor& Actor)
+{
+    const bool bSelectable = !Actor.IsHidden() && Actor.ActorHasTag(SelectableWmoTag);
+    const bool bSolid = !Actor.IsHidden() && Actor.ActorHasTag(SolidWmoTag);
+    if (bSelectable) Body.ComponentTags.AddUnique(GameObjectSelectionTag);
+    else Body.ComponentTags.Remove(GameObjectSelectionTag);
+    Body.SetCollisionResponseToChannel(ECC_Pawn, bSolid ? ECR_Block : ECR_Ignore);
+    Body.SetCollisionResponseToChannel(ECC_Camera, bSolid ? ECR_Block : ECR_Ignore);
+    Body.SetCollisionResponseToChannel(ECC_Visibility, bSolid || bSelectable ? ECR_Block : ECR_Ignore);
+    Body.SetCollisionEnabled(bSolid || bSelectable ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+}
+}
+
+void FWowWmoRenderer::SetGameObjectCollision(AActor& Actor, bool bSelectable, bool bSolid)
+{
+    if (bSelectable) Actor.Tags.AddUnique(SelectableWmoTag);
+    else Actor.Tags.Remove(SelectableWmoTag);
+    if (bSolid) Actor.Tags.AddUnique(SolidWmoTag);
+    else Actor.Tags.Remove(SolidWmoTag);
+
+    const TInlineComponentArray<UProceduralMeshComponent*> Bodies(&Actor);
+    for (auto* Body : Bodies)
+        if (Body->ComponentHasTag(GameObjectCollisionTag)) SyncGameObjectWmoBody(*Body, Actor);
+}
+
 FString FWowWmoRenderer::GetGroupPath(const FString& RootPath, int32 GroupIndex)
 {
     // Replace ".wmo" with "_XXX.wmo" where XXX is zero-padded group index
@@ -160,7 +194,7 @@ TSharedPtr<FWowPreparedWmoGroup> FWowWmoRenderer::PrepareGroup(FMpqManager* Mpq,
 
 AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const FAdtWmoPlacement& Placement,
     FMpqManager* Mpq, FWowAssetCache* Cache,AActor* Existing,const FWmoRootData* ParsedRoot,int32 FirstGroup,int32 GroupLimit,TSharedPtr<FWowPreparedWmoGroup> PreparedGroup,
-    const FTransform* TransportTransform)
+    const FTransform* WorldTransform, bool bGameObject)
 {
     FWowStreamingProfile Profile(TEXT("wmoSpawn"));
     if (!World || !Mpq || WmoPath.IsEmpty())
@@ -210,9 +244,16 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
     // Scale (WMOs can have scale too)
     float ScaleVal = (Placement.Scale == 0) ? 1.0f : Placement.Scale / 1024.0f;
     WmoActor->SetActorScale3D(FVector(ScaleVal));
-    if (TransportTransform)
+    if (WorldTransform)
     {
-        WmoActor->SetActorTransform(*TransportTransform);
+        WmoActor->SetActorTransform(*WorldTransform);
+    }
+    if (bGameObject)
+    {
+        WmoActor->Tags.Add(GameObjectWmoTag);
+    }
+    else if (WorldTransform)
+    {
         // Keep the actor in passenger coordinates and adapt the swapped model axes on its children.
         auto* Geometry = NewObject<USceneComponent>(WmoActor,TEXT("TransportGeometry"));
         WmoActor->AddInstanceComponent(Geometry);
@@ -232,6 +273,7 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
     }
     auto* Area=WmoActor->FindComponentByClass<UWowWmoAreaComponent>();
     const FVector UEPos=WmoActor->GetActorLocation();
+    bGameObject = WmoActor->ActorHasTag(GameObjectWmoTag);
 
     int32 GroupsLoaded = 0;
 
@@ -258,6 +300,18 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
         auto& Room=Area->Groups[GroupIdx]; Room.Id=GroupData.GroupId; Room.Flags=GroupData.Flags; Room.Bounds=GroupData.BoundingBox;
         Room.PortalStart=GroupData.PortalStart; Room.PortalCount=GroupData.PortalCount;
         Room.Collision=[&](){FWowStreamingProfile P(TEXT("wmoCollision")); return FWowWorldCollision::AddWmo(RootComp, *FString::Printf(TEXT("WmoCollision_%u"), GroupIdx), GroupData);}();
+        if (bGameObject)
+        {
+            if (auto* Body = Room.Collision.Get())
+            {
+                Body->SetCollisionObjectType(ECC_WorldDynamic);
+                Body->SetCollisionResponseToAllChannels(ECR_Ignore);
+                Body->SetCanEverAffectNavigation(false);
+                Body->ComponentTags.Remove(TEXT("WowGroundSurface"));
+                Body->ComponentTags.Add(GameObjectCollisionTag);
+                SyncGameObjectWmoBody(*Body, *WmoActor);
+            }
+        }
         Room.Lighting=Prepared?PreparedGroup->Lighting:FWowWmoLighting::Prepare(RootData,GroupData);
         Room.FallbackLight=FLinearColor(RootData.AmbientColor.R/255.f,RootData.AmbientColor.G/255.f,RootData.AmbientColor.B/255.f);
         if(auto* Lights=World->GetSubsystem<UWowM2LightSubsystem>()) for(uint16 Ref:GroupData.DoodadRefs)
@@ -287,6 +341,7 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
         MeshComp->SetupAttachment(RootComp);
         MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         MeshComp->SetStaticMesh(GroupMesh);
+        if (bGameObject) MeshComp->ComponentTags.Add(GameObjectWmoMeshTag);
         MeshComp->SetCastShadow(true);
         MeshComp->bCastShadowAsTwoSided=true;
         MeshComp->RegisterComponent();
@@ -490,6 +545,10 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
 
     const auto Lighting=Prepared?TArray<FLinearColor>():FWowWmoLighting::Prepare(RootData,GroupData);
     const int32 LightingCount=Prepared?Prepared->Lighting.Num():Lighting.Num();
+    // UnifiedRender selects daylight for every non-transition batch of an exterior group.
+    const bool bUnifiedExterior = (RootData.Flags & 0x2) && (GroupData.Flags & 0x48) &&
+        GroupData.TransitionBatchCount == 0 &&
+        GroupData.InteriorBatchCount + GroupData.ExteriorBatchCount == GroupData.Batches.Num();
     // Build materials BEFORE mesh so sections are initialized correctly
     UMaterial* BaseMat = LoadObject<UMaterial>(nullptr,TEXT("/Game/Materials/M_WowWmo"));
     if (!BaseMat) BaseMat=FWowTerrainMaterial::GetSimpleObjectMaterial();
@@ -518,10 +577,15 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
                     MID->SetTextureParameterValue(FName(TEXT("Layer0Texture")), Tex);
                     MID->SetScalarParameterValue(TEXT("UseTextureAlpha"), WmoMat.BlendMode != 0 ? 1.f : 0.f);
                     MID->SetScalarParameterValue(TEXT("ShowBackfaces"), (WmoMat.Flags & 0x4) ? 1.f : 0.f);
-                    const bool Baked=LightingCount==GroupData.Vertices.Num();
-                    MID->SetScalarParameterValue(TEXT("BakedLightStrength"),Baked?1.f:0.f);
+                    const bool bUnlit = (WmoMat.Flags & 0x1) != 0;
+                    // The unified exterior pass adds vertex lighting instead of tinting the base texture.
+                    const bool bAddLight = bUnifiedExterior && !bUnlit && !GroupData.VertexColors.IsEmpty() &&
+                        LightingCount == GroupData.Vertices.Num();
+                    const bool bUseBaked = LightingCount == GroupData.Vertices.Num() && !bAddLight;
+                    MID->SetScalarParameterValue(TEXT("UnifiedExterior"), bAddLight ? 1.f : 0.f);
+                    MID->SetScalarParameterValue(TEXT("BakedLightStrength"), bUseBaked ? 1.f : 0.f);
                     MID->SetVectorParameterValue(TEXT("WmoAmbient"),(RootData.Flags&2) || GroupData.VertexColors.IsEmpty()?FLinearColor::Black:FLinearColor(RootData.AmbientColor.R/255.f,RootData.AmbientColor.G/255.f,RootData.AmbientColor.B/255.f));
-                    MID->SetScalarParameterValue(TEXT("Unlit"),(WmoMat.Flags&1)?1.f:0.f);
+                    MID->SetScalarParameterValue(TEXT("Unlit"), bUnlit ? 1.f : 0.f);
                     Mat = MID;
                 }
             }

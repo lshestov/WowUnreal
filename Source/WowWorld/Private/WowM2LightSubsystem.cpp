@@ -131,7 +131,7 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
                 auto* Instanced=NewObject<UInstancedStaticMeshComponent>(Owner);
                 Owner->AddInstanceComponent(Instanced);
                 Instanced->SetupAttachment(Anchor);
-                Instanced->SetMobility(EComponentMobility::Static);
+                Instanced->SetMobility(Anchor->Mobility);
                 Instanced->SetStaticMesh(Mesh);
                 Instanced->SetNumCustomDataFloats(4);
                 ApplyWmoPropMaterial(*Instanced);

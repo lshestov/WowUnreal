@@ -603,7 +603,6 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
     if(bUILoaded && CursorRenderer && LuaVM) CursorRenderer->Tick(LuaVM->GetState());
     if(ModelRenderer) ModelRenderer->Tick(World);
     if(bUILoaded && LuaVM) FWowCombatTextUi::Tick(LuaVM->GetState(),World);
-    if(MapRenderer) MapRenderer->Tick(World);
     const double Now=FPlatformTime::Seconds();
     if (ConnectionManager && bUILoaded && EventSystem)
     {
@@ -646,6 +645,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         WowLuaApi::UpdateTrade(LuaVM->GetState());
         WowLuaApi::UpdateChannels(LuaVM->GetState());
     }
+    if(MapRenderer) MapRenderer->Tick(World);
 }
 
 void UWowUIManager::GetNpcOverheadSettings(bool& ShowNames, bool& TrackTrivial) const

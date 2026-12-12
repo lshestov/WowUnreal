@@ -3355,7 +3355,7 @@ static FString GetDefaultCVarValue(const FString& Name)
         { TEXT("showarenaenemycastbar"), TEXT("1") },
         { TEXT("minimaptrackedinfo"), TEXT("") },
         { TEXT("minimapzoom"), TEXT("0") },
-        { TEXT("minimapinsidezoom"), TEXT("0") },
+        { TEXT("minimapinsidezoom"), TEXT("3") },
         { TEXT("rotateminimap"), TEXT("0") },
         { TEXT("minimapportalmax"), TEXT("99") },
         { TEXT("miniworldmap"), TEXT("0") },

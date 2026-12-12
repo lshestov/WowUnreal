@@ -36,6 +36,10 @@ struct FPendingTileLoad
 struct FPendingWmoLoad
 {
     TWeakObjectPtr<AActor> Actor;
+    TWeakObjectPtr<AActor> Replaces;
+    FName ReplacementDisplay;
+    TFunction<bool(AActor&)> ActivateReplacement;
+    double ReplacementCollisionDeadline = 0;
     FString Path;
     FAdtWmoPlacement Placement;
     TSharedPtr<FWmoRootData,ESPMode::ThreadSafe> Root;
@@ -64,6 +68,9 @@ public:
 
     FMpqManager* GetMpqManager() const { return MpqManager.Get(); }
     FWowAssetCache* GetAssetCache() const { return AssetCache.Get(); }
+    AActor* StreamGameObjectWmo(const FString& Path, const FTransform& Transform, AActor* Replaces = nullptr,
+        FName ReplacementDisplay = NAME_None, TFunction<bool(AActor&)> ActivateReplacement = {});
+    void CancelGameObjectWmoReplacement(const AActor* Previous);
 
     /** Load WDT/WDL and enable terrain streaming. Call after deferred startup (e.g. login scene). */
     void EnableTerrainStreaming();
@@ -84,6 +91,7 @@ public:
 
     /** Whether all initially-queued tiles have finished loading */
     bool IsInitialLoadComplete() const;
+    bool NeedsTerrainAt(const FVector& Position) const;
     /** Verification: full/mid/far source tiles missing from the rendered rings; -1 for non-terrain maps. */
     int32 GetMissingTerrainCoverage() const;
     bool IsStreamingWorkIdle() const;

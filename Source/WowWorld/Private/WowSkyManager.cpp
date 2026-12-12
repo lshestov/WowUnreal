@@ -600,33 +600,31 @@ void AWowSkyManager::CreateCloudMesh()
 
 void AWowSkyManager::CreateCelestialDiscs()
 {
-	const float DiscDistance = 850000.0f; // Slightly inside skydome radius
 	const float SunSize = 30000.0f;
 	const float MoonSize = 20000.0f;
 
-	// Helper: create a simple quad mesh for a celestial disc
-	auto MakeDiscMesh = [this](float Size, const FName& Name) -> UStaticMesh*
+	// Both disc materials are two-sided and emit a uniform color. Give the
+	// billboard a circular silhouette without drawing coincident back faces.
+	auto MakeDiscMesh = [this](float Size) -> UStaticMesh*
 	{
 		TArray<FVector> Verts;
 		TArray<FVector4f> Colors;
 		TArray<int32> Indices;
 
-		float H = Size * 0.5f;
-		Verts.Add(FVector(0, -H, -H));
-		Verts.Add(FVector(0,  H, -H));
-		Verts.Add(FVector(0,  H,  H));
-		Verts.Add(FVector(0, -H,  H));
-
-		Colors.Add(FVector4f(0, 0, 1, 1));
-		Colors.Add(FVector4f(1, 0, 1, 1));
-		Colors.Add(FVector4f(1, 1, 1, 1));
-		Colors.Add(FVector4f(0, 1, 1, 1));
-
-		Indices.Add(0); Indices.Add(1); Indices.Add(2);
-		Indices.Add(0); Indices.Add(2); Indices.Add(3);
-		// Back face
-		Indices.Add(0); Indices.Add(2); Indices.Add(1);
-		Indices.Add(0); Indices.Add(3); Indices.Add(2);
+		constexpr int32 Segments = 48;
+		const float Radius = Size * 0.5f;
+		Verts.Add(FVector::ZeroVector);
+		Colors.Add(FVector4f(0.5f, 0.5f, 1, 1));
+		for (int32 Index = 0; Index < Segments; ++Index)
+		{
+			float SinAngle, CosAngle;
+			FMath::SinCos(&SinAngle, &CosAngle, 2.0f * UE_PI * Index / Segments);
+			Verts.Add(FVector(0, Radius * CosAngle, Radius * SinAngle));
+			Colors.Add(FVector4f(0.5f + 0.5f * CosAngle, 0.5f + 0.5f * SinAngle, 1, 1));
+			Indices.Add(0);
+			Indices.Add(1 + Index);
+			Indices.Add(1 + (Index + 1) % Segments);
+		}
 
 		return BuildDomeMesh(this, Verts, Indices, Colors);
 	};
@@ -670,7 +668,7 @@ void AWowSkyManager::CreateCelestialDiscs()
 	};
 
 	// Sun disc
-	UStaticMesh* SunMesh = MakeDiscMesh(SunSize, TEXT("SunDiscQuad"));
+	UStaticMesh* SunMesh = MakeDiscMesh(SunSize);
 	SunDiscMaterial = MakeDiscMaterial(TEXT("SunDiscMat"), FLinearColor(3.0f, 2.5f, 1.5f)); // Bright warm
 
 	SunDiscMesh = NewObject<UStaticMeshComponent>(this, TEXT("SunDiscComp"));
@@ -683,7 +681,7 @@ void AWowSkyManager::CreateCelestialDiscs()
 	SunDiscMesh->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
 
 	// Moon disc
-	UStaticMesh* MoonMeshAsset = MakeDiscMesh(MoonSize, TEXT("MoonDiscQuad"));
+	UStaticMesh* MoonMeshAsset = MakeDiscMesh(MoonSize);
 	MoonDiscMaterial = MakeDiscMaterial(TEXT("MoonDiscMat"), FLinearColor(0.6f, 0.65f, 0.9f)); // Cool blue-white
 
 	MoonDiscMesh = NewObject<UStaticMeshComponent>(this, TEXT("MoonDiscComp"));

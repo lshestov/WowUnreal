@@ -1,0 +1,26 @@
+{
+  "description": "Check the Valiance Keep minimap at the entrance, after standing still, across the threshold, and back at the original position.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {"map":571,"x":2125.47536,"y":5290.55537,"z":24.70,"facing":5.9603013},
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":571},
+    {"op":"wait_floor","timeout":10},
+    {"op":"assert_position","position":[2125.47536,5290.55537,24.70],"tolerance":0.65,"timeout":5},
+    {"op":"capture","name":"01-minimap-on-arrival"},
+    {"op":"wait","seconds":1.5},
+    {"op":"capture","name":"02-minimap-stationary"},
+    {"op":"walk","position":[2131.54464,5288.52463,24.68148],"range":0.36,"direct":true,"timeout":4},
+    {"op":"assert_position","position":[2131.54464,5288.52463,24.68148],"tolerance":0.65,"timeout":5},
+    {"op":"capture","name":"03-minimap-across-threshold"},
+    {"op":"lua","code":"assert(Minimap:GetZoom()==tonumber(GetCVar('minimapZoom')), 'Expected outdoor minimap zoom on the porch')"},
+    {"op":"walk","position":[2125.47536,5290.55537,24.70],"range":0.36,"direct":true,"timeout":4},
+    {"op":"assert_position","position":[2125.47536,5290.55537,24.70],"tolerance":0.65,"timeout":5},
+    {"op":"capture","name":"04-minimap-on-return"},
+    {"op":"lua","code":"assert(GetCVarDefault('minimapInsideZoom')=='3' and Minimap:GetZoom()==3, 'Expected Wrath indoor minimap zoom at the gate')"}
+  ]
+}

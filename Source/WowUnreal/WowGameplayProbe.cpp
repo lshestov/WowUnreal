@@ -1862,23 +1862,50 @@ struct FWowGameplayProbe
                     if ((Readable || WorldObject) && !Entity->IsGameObject()) continue;
                     if (!RightButton && !IncludeDead && Entity->GetHealth()<=0) continue;
                     const auto* Body=FindObjectFast<UBoxComponent>(Unit.Value.Get(),RightButton?TEXT("GameObjectSelection"):TEXT("UnitSelection"));
-                    if (!Body) continue;
-                    const double Distance=FVector::DistSquared(Body->GetComponentLocation(),C.GetPawn()->GetActorLocation());
+                    const bool bWmo = WorldObject && Unit.Value->ActorHasTag(TEXT("WowGameObjectWmo"));
+                    if (!Body && !bWmo) continue;
+                    const FVector Position = Body ? Body->GetComponentLocation() : Unit.Value->GetActorLocation();
+                    const double Distance=FVector::DistSquared(Position,C.GetPawn()->GetActorLocation());
                     if (Distance>=Nearest) continue;
                     // A plaque or lever may be partly covered by its surroundings.
                     // Every candidate must still pass the player's real viewport hit test.
-                    const FVector Size=Body->GetUnscaledBoxExtent()*0.65;
-                    const FVector Samples[]={FVector::ZeroVector, FVector(0,0,Size.Z), FVector(0,0,-Size.Z),
-                        FVector(Size.X,0,0), FVector(-Size.X,0,0), FVector(0,Size.Y,0), FVector(0,-Size.Y,0)};
-                    const int32 Count=RightButton ? UE_ARRAY_COUNT(Samples) : 1;
-                    for (int32 Sample=0; Sample<Count; ++Sample)
+                    const auto TryPickBounds = [&](const FVector& Center, const FVector& Extent, const FTransform& Pose)
                     {
-                        FVector2D Point;
-                        if (!C.ProjectWorldLocationToScreen(Body->GetComponentTransform().TransformPosition(Samples[Sample]),Point)
-                            || Point.X<0 || Point.X>=Width || Point.Y<0 || Point.Y>=Height) continue;
-                        if (C.UIManager->GetFrameManager()->HitTestFrames(Point.X,Point.Y)>=0 || C.GetWorldUnitAtScreen(Point.X,Point.Y)!=Unit.Key) continue;
-                        Guid=Unit.Key; Pointer=Point; Nearest=Distance;
-                        break;
+                        const FVector Size = Extent * 0.65;
+                        const FVector Samples[]={FVector::ZeroVector, FVector(0,0,Size.Z), FVector(0,0,-Size.Z),
+                            FVector(Size.X,0,0), FVector(-Size.X,0,0), FVector(0,Size.Y,0), FVector(0,-Size.Y,0)};
+                        const int32 Count=RightButton ? UE_ARRAY_COUNT(Samples) : 1;
+                        for (int32 Sample=0; Sample<Count; ++Sample)
+                        {
+                            FVector2D Point;
+                            if (!C.ProjectWorldLocationToScreen(Pose.TransformPosition(Center + Samples[Sample]),Point)
+                                || Point.X<0 || Point.X>=Width || Point.Y<0 || Point.Y>=Height) continue;
+                            if (C.UIManager->GetFrameManager()->HitTestFrames(Point.X,Point.Y)>=0 || C.GetWorldUnitAtScreen(Point.X,Point.Y)!=Unit.Key) continue;
+                            Guid=Unit.Key; Pointer=Point; Nearest=Distance;
+                            return true;
+                        }
+                        return false;
+                    };
+                    if (Body)
+                        TryPickBounds(FVector::ZeroVector, Body->GetUnscaledBoxExtent(), Body->GetComponentTransform());
+                    else
+                    {
+                        // A tall building may cover the viewport with all seven
+                        // bounds samples off screen. Test visible geometry at
+                        // the crosshair first, using the normal occlusion ray.
+                        const FVector2D Aim(Width * .5, Height * .5);
+                        if (C.UIManager->GetFrameManager()->HitTestFrames(Aim.X, Aim.Y) < 0 &&
+                            C.GetWorldUnitAtScreen(Aim.X, Aim.Y) == Unit.Key)
+                        {
+                            Guid = Unit.Key;
+                            Pointer = Aim;
+                            Nearest = Distance;
+                            continue;
+                        }
+                        const TInlineComponentArray<UPrimitiveComponent*> Components(Unit.Value.Get());
+                        for (const auto* Component : Components)
+                            if (Component->ComponentHasTag(TEXT("WowGameObjectWmoSelection")) &&
+                                TryPickBounds(Component->Bounds.Origin, Component->Bounds.BoxExtent, FTransform::Identity)) break;
                     }
                 }
                 if (Guid)
@@ -1918,6 +1945,8 @@ struct FWowGameplayProbe
         {
             const uint32 Entry=Step->GetIntegerField(TEXT("entry"));
             const uint8 State=Step->GetIntegerField(TEXT("state"));
+            double ExpectedDisplay = 0;
+            const bool bCheckDisplay = Step->TryGetNumberField(TEXT("display"), ExpectedDisplay);
             double DynamicFlags=0;
             const bool bCheckActivation=Step->TryGetNumberField(TEXT("activation"), DynamicFlags);
             for (const auto& Pair : Handler.EntityManager.GetAll())
@@ -1925,7 +1954,41 @@ struct FWowGameplayProbe
                 if (!Pair.Value->IsGameObject() || Pair.Value->Entry != Entry) continue;
                 const auto& Object=static_cast<const FWowGameObjectEntity&>(*Pair.Value);
                 if (!C.SpawnedEntityActors.Contains(Object.Guid) || Object.GetGameObjectState() != State) continue;
+                if (bCheckDisplay)
+                {
+                    if (Object.GetGameObjectDisplayId() != uint32(ExpectedDisplay)) continue;
+                    const auto* Actor = C.SpawnedEntityActors.FindRef(Object.Guid).Get();
+                    const FName DisplayTag(*FString::Printf(TEXT("WowGameObjectDisplay_%u_%u"),
+                        uint32(Object.GetGameObjectType()), uint32(ExpectedDisplay)));
+                    if (!Actor || Actor->IsHidden() || !Actor->ActorHasTag(DisplayTag)) continue;
+                    const TInlineComponentArray<UPrimitiveComponent*> Components(Actor);
+                    if (!Components.ContainsByPredicate([](const UPrimitiveComponent* Component)
+                        { return Component->IsRegistered() && Component->ComponentHasTag(TEXT("WowGameObjectWmoMesh")); })) continue;
+                    double Height = 0;
+                    if (Step->TryGetNumberField(TEXT("rayHeight"), Height))
+                    {
+                        // WMO X maps to local UE Y. Trace in the actual scene so
+                        // a stale static copy or the outgoing display also blocks.
+                        const auto RayPoint = [&](double X)
+                        {
+                            return Actor->GetActorTransform().TransformPosition(FVector(0, X, Height) * FWowCoordinate::SCALE);
+                        };
+                        FHitResult Hit;
+                        const bool bBlocked = C.GetWorld()->LineTraceSingleByChannel(Hit, RayPoint(-15.), RayPoint(15.), ECC_Camera);
+                        if (Step->GetBoolField(TEXT("rayBlocked")) ? Hit.GetActor() != Actor : bBlocked) continue;
+                        UE_LOG(LogTemp, Log, TEXT("GameplayProbe: WMO ray entry=%u height=%.1f blocked=%d hit=%s"),
+                            Entry, Height, bBlocked, *GetNameSafe(Hit.GetComponent()));
+                    }
+                    UE_LOG(LogTemp, Log, TEXT("GameplayProbe: entry=%u WMO display=%u"), Entry, Object.GetGameObjectDisplayId());
+                }
                 if (bCheckActivation && (Object.GetField(GameObjectField::DYNAMIC) & 1) != uint32(DynamicFlags)) continue;
+                bool bExpectedHighlight = false;
+                if (Step->TryGetBoolField(TEXT("highlighted"), bExpectedHighlight))
+                {
+                    const auto* Actor = C.SpawnedEntityActors.FindRef(Object.Guid).Get();
+                    const bool bHighlighted = Actor && C.HoveredGameObject.Get() == Actor && !C.HighlightedObjectMeshes.IsEmpty();
+                    if (bHighlighted != bExpectedHighlight) continue;
+                }
                 double ExpectedLift = 0;
                 if (Step->TryGetNumberField(TEXT("rootLift"), ExpectedLift))
                 {

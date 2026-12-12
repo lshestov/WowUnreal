@@ -1,0 +1,42 @@
+{
+  "description": "Verify the original Ulduar Storm Beacon as a destructible WMO. Hover the intact mesh, then complete Flame Leviathan in a private instance to load the ruined model and test its collision.",
+  "qaClass": 1, "qaLevel": 80, "qaGm": true,
+  "qaPosition": {"map":0,"x":-9463.28,"y":64.49,"z":56.5,"facing":0},
+  "width": 1280, "height": 900,
+  "qaPacketFrames": [
+    {"name":"noOrdinaryUseForBeacon","phase":"beacon-click","direction":"tx","opcode":"00B1","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":120},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm on','SAY')"},
+    {"op":"lua","code":"SendChatMessage('.go xyz 235 380 411.97 603 4.74091','SAY')"},
+    {"op":"assert_position","position":[235,380,411.97],"tolerance":2,"timeout":45},
+    {"op":"wait_world","timeout":120},
+    {"op":"assert_map","id":603},
+    {"op":"wait_floor","timeout":10},
+    {"op":"time","minutes":720},
+    {"op":"wait_world_object_state","entry":194398,"state":1,"display":8593,"rayHeight":35,"rayBlocked":true,"timeout":12},
+    {"op":"move_pointer","x":0.06,"y":0.06},
+    {"op":"check_camera_obstacle","entry":0,"yaw":271.64,"pitch":4,"arm":6,"minimum":5.9,"maximum":6.1,"label":"intactView","timeout":6},
+    {"op":"capture","name":"00-intact"},
+    {"op":"hover_world_object","entry":194398,"timeout":10},
+    {"op":"wait_world_object_state","entry":194398,"state":1,"display":8593,"highlighted":true,"timeout":5},
+    {"op":"wait","seconds":0.35},
+    {"op":"capture","name":"01-intact-and-highlighted"},
+    {"op":"lua","code":"print('QA_MOVE beacon-click')"},
+    {"op":"click_world_object","entry":194398,"timeout":10},
+    {"op":"move_pointer","x":0.06,"y":0.06},
+    {"op":"wait_world_object_state","entry":194398,"state":1,"display":8593,"highlighted":false,"timeout":3},
+    {"op":"capture","name":"01b-intact-leave"},
+    {"op":"check_camera_obstacle","entry":0,"yaw":271.64,"pitch":64,"arm":0.8,"minimum":0.76,"maximum":1.02,"label":"intactTop","timeout":6},
+    {"op":"capture","name":"01c-intact-top"},
+    {"op":"check_camera_obstacle","entry":194398,"yaw":91.64,"pitch":0,"arm":6,"minimum":3.0,"maximum":4.6,"label":"intactCameraCollision","timeout":6},
+    {"op":"lua","code":"print('QA_MOVE destruction'); SendChatMessage('.instance setbossstate 0 3','SAY')"},
+    {"op":"wait_world_object_state","entry":194398,"state":1,"display":8591,"rayHeight":35,"rayBlocked":false,"highlighted":false,"timeout":20},
+    {"op":"check_camera_obstacle","entry":194398,"yaw":91.64,"pitch":0,"arm":6,"minimum":3.0,"maximum":4.6,"label":"ruinCameraCollision","timeout":6},
+    {"op":"check_camera_obstacle","entry":0,"yaw":271.64,"pitch":4,"arm":6,"minimum":5.9,"maximum":6.1,"label":"ruinView","timeout":6},
+    {"op":"capture","name":"02-ruin"},
+    {"op":"check_camera_obstacle","entry":0,"yaw":271.64,"pitch":64,"arm":0.8,"minimum":0.76,"maximum":1.02,"label":"ruinTop","timeout":6},
+    {"op":"capture","name":"03-ruin-top"}
+  ]
+}
