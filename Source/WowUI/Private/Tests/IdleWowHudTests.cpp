@@ -775,7 +775,10 @@ bool FHudPvpObjectivesAndMenus::RunTest(const FString&)
     if(!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
     if(!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
 
+    FWowAssetCache Cache;
     FHudFixture F;
+    F.Frames.SetMpqManager(&Mpq);
+    F.Frames.SetAssetCache(&Cache);
     TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
     auto& H=Connection->PacketHandler;
     auto& E=H.EntityManager;
@@ -832,6 +835,9 @@ bool FHudPvpObjectivesAndMenus::RunTest(const FString&)
         assert(AlwaysUpFrame1.tooltip=='Alliance Controlled Beacon' and AlwaysUpFrame2.tooltip=='Horde Controlled Beacon')
         assert(WorldStateCaptureBar1:IsShown() and WorldStateCaptureBar1LeftIconHighlight:IsShown())
     )LUA")));
+    const auto* CaptureHighlight=F.Frames.GetNamedTexture(TEXT("WorldStateCaptureBar1LeftIconHighlight"));
+    TestTrue(TEXT("Capture bars bind the world-state atlas to the visible highlight"),
+        CaptureHighlight && CaptureHighlight->GetBrush().GetResourceObject());
     H.WorldStates[2534]=20;
     F.Events.FireEvent(TEXT("UPDATE_WORLD_STATES"));
     TestTrue(TEXT("Capture bar reacts to the opposing side's progress"),F.Lua.ExecuteString(TEXT(
