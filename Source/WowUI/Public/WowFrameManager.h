@@ -42,8 +42,8 @@ struct FTooltipDoubleLine
 enum class ETooltipSpellStyle : uint8
 {
     Default,
-    Shapeshift,
-    ShapeshiftBrief
+    RankOnTitle,
+    RankOnTitleBrief
 };
 
 struct FTooltipState

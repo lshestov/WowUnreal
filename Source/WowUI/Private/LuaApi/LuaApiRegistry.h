@@ -50,6 +50,7 @@ struct FWowLuaContext
     FWowEventSystem* EventSystem = nullptr;
     FWowFrameManager* FrameManager = nullptr;
     TSharedPtr<FWowSpellBookView> SpellBook;
+    uint32 DisplayedPossessionSpellId = 0;
     TSharedPtr<FWowCombatLogView> CombatLog;
     TSharedPtr<FWowCombatTextView> CombatText;
     TSharedPtr<FWowClassUiView> ClassUi;
@@ -247,6 +248,8 @@ namespace WowLuaApi
     void RegisterFrameApi(lua_State* L);
     int SetBagItemTooltip(lua_State* L);
     int SetInventoryItemTooltip(lua_State* L);
+    int SetQuestLogSpecialItemTooltip(lua_State* L);
+    int PushItemUseRange(lua_State* L, uint32 SpellId, int32 TargetArgument);
     int SetHyperlinkTooltip(lua_State* L);
     void ShowQuestItemTooltip(lua_State* L, int64 Handle, uint32 ItemId);
     void ShowSocketingTooltip(lua_State* L, uint32 ItemId, const FWowItemEntity* Item = nullptr, bool bDestroyed = false);
@@ -257,6 +260,9 @@ namespace WowLuaApi
     int TryOnItem(lua_State* L);
     int SetSpellTooltip(lua_State* L);
     int SetShapeshiftTooltip(lua_State* L);
+    int SetPetActionTooltip(lua_State* L);
+    int SetPossessionTooltip(lua_State* L);
+    void UpdatePossessionState(lua_State* L);
     int SetActionTooltip(lua_State* L);
     const FAuraInfo* FindUnitAura(lua_State* L,int32 UnitIndex,const char* DefaultFilter);
     int SetAuraTooltip(lua_State* L,const char* DefaultFilter);

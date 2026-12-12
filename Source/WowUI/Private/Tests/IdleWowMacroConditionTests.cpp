@@ -61,6 +61,7 @@ bool FHudMacroConditionState::RunTest(const FString&)
     if(!TestTrue(TEXT("Open local client DBCs"),OpenClientData(Mpq))) return false;
     auto& Dbc=FDbcStore::Get();
     if(!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if(!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
     FMacroConditionFixture F;
     auto& Entities=F.Connection->PacketHandler.EntityManager;
     Entities.LocalPlayerGuid=1;

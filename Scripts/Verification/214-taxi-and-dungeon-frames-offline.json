@@ -1,0 +1,100 @@
+{
+  "description": "Verify that the stock taxi template resolves its parent on instantiation and that the Dungeon Finder ready dialog follows the positioned and resized popup in the offline HUD.",
+  "character": "",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and TaxiFrame and TaxiRouteMap and LFDDungeonReadyPopup and LFDDungeonReadyDialog",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "assert(TaxiButtonTemplate==nil and not TaxiFrame:IsVisible())\nQATaxiInheritedButton=CreateFrame('Button','QATaxiInheritedButton',nil,'TaxiButtonTemplate')\nassert(QATaxiInheritedButton:GetParent()==TaxiFrame and QATaxiInheritedButton:GetFrameLevel()==TaxiFrame:GetFrameLevel()+1)\nassert(QATaxiInheritedButton:GetWidth()==16 and QATaxiInheritedButton:GetHeight()==16 and not QATaxiInheritedButton:IsShown())\nlocal nodes={\n  {name='Sentinel Hill, Westfall',x=.39,y=.20,kind='CURRENT'},\n  {name='Stormwind, Elwynn',x=.41,y=.27,kind='REACHABLE'}\n}\nlocal realUnitName=UnitName\nlocal fixture={\n  UnitName=function(unit,...) if unit=='npc' then return 'Thor' end return realUnitName(unit,...) end,\n  SetTaxiMap=function(texture) texture:SetTexture('Interface\\\\TaxiFrame\\\\TAXIMAP0') end,\n  NumTaxiNodes=function() return #nodes end,\n  TaxiNodeName=function(index) return nodes[index].name end,\n  TaxiNodeGetType=function(index) return nodes[index].kind end,\n  TaxiNodePosition=function(index) return nodes[index].x,nodes[index].y end,\n  TaxiNodeCost=function(index) return index==2 and 110 or 0 end,\n  GetNumRoutes=function(index) return index==2 and 1 or 0 end,\n  TaxiGetSrcX=function() return nodes[1].x end,\n  TaxiGetSrcY=function() return nodes[1].y end,\n  TaxiGetDestX=function() return nodes[2].x end,\n  TaxiGetDestY=function() return nodes[2].y end,\n  TakeTaxiNode=function(index) QATaxiPicked=index end\n}\nQATaxiOriginal={}\nfor name,callback in pairs(fixture) do QATaxiOriginal[name]=_G[name]; _G[name]=callback end\nTaxiFrame_OnEvent(TaxiFrame,'TAXIMAP_OPENED')\nfor index=1,#nodes do\n  local button=_G['TaxiButton'..index]\n  assert(button and button:GetParent()==TaxiRouteMap and button:GetFrameLevel()==TaxiRouteMap:GetFrameLevel()+1)\n  assert(button:GetID()==index and button:GetWidth()==16 and button:GetHeight()==16)\n  assert(type(button:GetScript('OnEnter'))=='function' and type(button:GetScript('OnClick'))=='function' and button:GetHighlightTexture())\nend"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TaxiFrame:IsVisible() and TaxiRouteMap:IsVisible() and TaxiMerchant:GetText()=='Thor' and TaxiButton1:IsVisible() and TaxiButton2:IsVisible() and TaxiRoute1 and TaxiRoute1:IsVisible() and not QATaxiInheritedButton:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "inspect_frame",
+      "name": "TaxiButton2",
+      "expectedHit": "TaxiButton2"
+    },
+    {
+      "op": "capture",
+      "name": "01-taxi-sentinel-hill-and-stormwind"
+    },
+    {
+      "op": "click_frame",
+      "name": "TaxiButton2",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QATaxiPicked==2, 'stock TaxiButton click did not choose Stormwind')\nTaxiFrame_OnEvent(TaxiFrame,'TAXIMAP_CLOSED')\nfor name,callback in pairs(QATaxiOriginal) do _G[name]=callback end\nassert(not TaxiFrame:IsVisible() and not TaxiButton2:IsVisible() and NumTaxiNodes()==0)"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not LFDDungeonReadyPopup:IsVisible() and not LFDDungeonReadyDialog:IsVisible() and LFDDungeonReadyDialog:GetParent()==LFDDungeonReadyPopup); local _,_,width,height=LFDDungeonReadyDialog:GetRect(); assert(width==0 and height==0, 'unpositioned dialog must have no rectangle'); QALfdProposal=GetLFGProposal; QALfdCompleted=0; GetLFGProposal=function() return true,TYPEID_RANDOM_DUNGEON,6,'Deadmines','Deadmines','DAMAGER',false,3,QALfdCompleted,1,false end; function QALfdGeometry(height) local x,y,w,h=LFDDungeonReadyPopup:GetRect(); local dx,dy,dw,dh=LFDDungeonReadyDialog:GetRect(); local function near(a,b) return math.abs(a-b)<0.05 end; return LFDDungeonReadyPopup:IsVisible() and LFDDungeonReadyDialog:IsVisible() and near(w,306) and near(h,height) and near(dx,x) and near(dy,y) and near(dw,w) and near(dh,h) end; StaticPopupSpecial_Show(LFDDungeonReadyPopup)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALfdGeometry(193) and LFDDungeonReadyDialogLabel:GetText()==RANDOM_DUNGEON_IS_READY and not LFDDungeonReadyDialog.randomInProgress:IsVisible() and LFDDungeonReadyDialogEnterDungeonButton:IsVisible() and LFDDungeonReadyDialogLeaveQueueButton:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "inspect_frame",
+      "name": "LFDDungeonReadyDialogBackground",
+      "label": "ready-193-background",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "LFDDungeonReadyDialogEnterDungeonButton",
+      "expectedHit": "LFDDungeonReadyDialogEnterDungeonButton",
+      "label": "ready-193-enter"
+    },
+    {
+      "op": "capture",
+      "name": "02-lfg-ready-dialog-193"
+    },
+    {
+      "op": "lua",
+      "code": "QALfdCompleted=1; LFDDungeonReadyPopup_Update()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALfdGeometry(223) and LFDDungeonReadyDialog.randomInProgress:IsVisible() and LFDDungeonReadyDialogEnterDungeonButton:IsVisible() and LFDDungeonReadyDialogLeaveQueueButton:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "inspect_frame",
+      "name": "LFDDungeonReadyDialogBackground",
+      "label": "ready-223-background",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "LFDDungeonReadyDialogEnterDungeonButton",
+      "expectedHit": "LFDDungeonReadyDialogEnterDungeonButton",
+      "label": "ready-223-enter"
+    },
+    {
+      "op": "capture",
+      "name": "03-lfg-ready-dialog-223-in-progress"
+    },
+    {
+      "op": "lua",
+      "code": "StaticPopupSpecial_Hide(LFDDungeonReadyPopup); GetLFGProposal=QALfdProposal; assert(not LFDDungeonReadyPopup:IsVisible() and not LFDDungeonReadyDialog:IsVisible() and not LFDDungeonReadyDialogEnterDungeonButton:IsVisible())"
+    }
+  ]
+}

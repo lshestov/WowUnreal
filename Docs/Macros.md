@@ -15,6 +15,26 @@ QueryCastSequence returns index, item and spell in that order. Numeric action
 tokens follow the original inventory-slot parser, while spell names and ranks
 use the loaded locale's DBC data.
 
+## Button presentation
+
+An automatic question-mark icon follows the selected action. A manually
+chosen icon stays fixed. `#show` can select an item or spell for display
+while retaining the macro's name as the tooltip. `#showtooltip` opts into
+details and can name the source explicitly or defer to the next command.
+These directives leave the command sent on click unchanged.
+
+The icon, tooltip, count and cooldown use the same presentation lookup.
+Conditional slots update on target changes and on a change of modifier
+state, including when the pointer stays over the same button. A held key
+does not repeatedly fire a slot refresh. Other condition changes are
+evaluated when the button is queried or refreshed.
+
+`212-macro-tooltips-offline.json` drives a stock action button in the
+isolated dwarf fixture. It checks a spell, an item in the first backpack
+slot, the player's current home, a fixed icon and modifier precedence.
+
+## Execution
+
 Spell, item and auto-attack requests share a per-connection eight-bit cast
 counter. Pending requests retain their spell identity. Only a matching local
 server result carries a spell name to the sequence manager; foreign or

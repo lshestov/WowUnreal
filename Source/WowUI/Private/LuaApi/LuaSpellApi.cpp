@@ -4,7 +4,9 @@
 #include "WowEntityManager.h"
 #include "WowFrameManager.h"
 #include "WowEventSystem.h"
+#include "Formats/DbcParser.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Mpq/MpqManager.h"
 
 struct FWowSpellBookView
 {
@@ -271,6 +273,98 @@ int SpellTexture(lua_State* L)
     const auto* S=FDbcStore::Get().Spells().GetById(Resolve(L)); const auto* Icon=S?FDbcStore::Get().SpellIcons().GetById(S->SpellIconID):nullptr;
     if(Icon) lua_pushstring(L,TCHAR_TO_UTF8(*Icon->TexturePath)); else lua_pushnil(L); return 1;
 }
+
+constexpr uint32 PossessAura = 2;
+constexpr uint32 CharmAura = 6;
+constexpr uint32 PossessPetAura = 128;
+constexpr uint32 ControlVehicleAura = 236;
+constexpr uint32 SummonEffect = 28;
+constexpr uint32 PuppetSummonControl = 3;
+
+bool IsPuppetSummon(lua_State* L, const FWowLuaContext& Context, uint32 PropertiesId)
+{
+    constexpr char CacheKey[] = "IdleWow.PuppetSummonProperties";
+    lua_getfield(L, LUA_REGISTRYINDEX, CacheKey);
+    if (lua_isnil(L, -1))
+    {
+        lua_pop(L, 1);
+        const auto* Mpq = Context.FrameManager ? Context.FrameManager->GetMpqManager() : nullptr;
+        if (!Mpq || !Mpq->IsInitialized()) return false;
+
+        lua_newtable(L);
+        TArray<uint8> Data;
+        FDbcParser Properties;
+        if (Mpq->ReadFile(TEXT("DBFilesClient\\SummonProperties.dbc"), Data) && Properties.Parse(Data) && Properties.GetFieldCount() >= 2)
+        {
+            for (uint32 Row = 0; Row < Properties.GetRecordCount(); ++Row)
+            {
+                if (Properties.GetUInt(Row, 1) != PuppetSummonControl) continue;
+                lua_pushboolean(L, true);
+                lua_rawseti(L, -2, Properties.GetUInt(Row, 0));
+            }
+        }
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, CacheKey);
+    }
+
+    lua_rawgeti(L, -1, PropertiesId);
+    const bool bPuppet = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 2);
+    return bPuppet;
+}
+
+const FSpellDbcEntry* FindPossessionSpell(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    const auto& Dbc = FDbcStore::Get();
+    if (!Player || !Dbc.IsDeferredLoaded()) return nullptr;
+
+    const uint64 Charm = Player->GetField64(UnitField::CHARM);
+    const uint64 ControlledUnit = Charm ? Charm : Player->GetField64(UnitField::SUMMON);
+    for (const FAuraInfo& Aura : Player->Auras)
+    {
+        if (!Aura.bActive || (Aura.Flags & 0x80)) continue; // Negative auras do not grant possession.
+        const auto* Spell = Dbc.Spells().GetById(Aura.SpellId);
+        if (!Spell) continue;
+        for (int32 Index = 0; Index < UE_ARRAY_COUNT(Spell->Effect); ++Index)
+        {
+            const uint32 AuraType = Spell->EffectApplyAuraName[Index];
+            if (AuraType == PossessAura || AuraType == CharmAura || AuraType == PossessPetAura ||
+                (AuraType == ControlVehicleAura && ControlledUnit && Player->Movement.TransportGuid == ControlledUnit)) return Spell;
+            if (Spell->Effect[Index] == SummonEffect && IsPuppetSummon(L, *Context, Spell->EffectMiscValueB[Index])) return Spell;
+        }
+    }
+    return nullptr;
+}
+
+bool ShowsPossessionBar(const FSpellDbcEntry* Spell)
+{
+    if (!Spell) return false;
+    for (const uint32 Effect : Spell->EffectApplyAuraName)
+        if (Effect == ControlVehicleAura) return false;
+    return true;
+}
+
+double SpellRemainingCooldown(const FWowLuaContext* Context, uint32 SpellId)
+{
+    const auto* Cooldown = Context->ConnectionManager ? Context->ConnectionManager->PacketHandler.GetActiveSpellCooldown(SpellId) : nullptr;
+    return Cooldown && !Cooldown->bOnHold ? Cooldown->End() - FPlatformTime::Seconds() : 0.0;
+}
+
+int SetRankedTooltip(lua_State* L, FWowFrameManager& Frames, uint32 SpellId, int32 Level, double Remaining, bool bBrief)
+{
+    lua_getfield(L, 1, "__handle");
+    const int64 Handle = lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    const uint32 Seconds = Remaining >= 60 ? FMath::CeilToInt(Remaining) : FMath::Max(0, FMath::FloorToInt(Remaining));
+    const FString CooldownText = Remaining > 0 ? WowLuaApi::FormatTooltipDuration(L, TEXT("ITEM_COOLDOWN_TIME"), Seconds) : FString();
+    Frames.TooltipSetSpell(Handle, SpellId, Level, false, nullptr,
+        bBrief ? ETooltipSpellStyle::RankOnTitleBrief : ETooltipSpellStyle::RankOnTitle, CooldownText);
+    if (Remaining > 0) lua_pushnumber(L, 1);
+    else lua_pushnil(L);
+    return 1;
+}
 }
 FString WowLuaApi::SpellIconForUi(FWowLuaContext* Context, uint32 SpellId)
 {
@@ -320,19 +414,54 @@ int WowLuaApi::SetShapeshiftTooltip(lua_State* L)
         return 1;
     }
 
-    lua_getfield(L, 1, "__handle");
-    const int64 Handle = lua_tointeger(L, -1);
-    lua_pop(L, 1);
-    const auto* Cooldown = Context->ConnectionManager->PacketHandler.GetActiveSpellCooldown(SpellId);
-    const double Remaining = Cooldown && !Cooldown->bOnHold ? Cooldown->End() - FPlatformTime::Seconds() : 0.0;
-    const uint32 Seconds = Remaining >= 60 ? FMath::CeilToInt(Remaining) : FMath::Max(0, FMath::FloorToInt(Remaining));
-    const FString CooldownText = Remaining > 0 ? FormatTooltipDuration(L, TEXT("ITEM_COOLDOWN_TIME"), Seconds) : FString();
-    const ETooltipSpellStyle Style = GetUiPreference(L, TEXT("cvar_ubertooltips"), 1)
-        ? ETooltipSpellStyle::Shapeshift : ETooltipSpellStyle::ShapeshiftBrief;
-    Context->FrameManager->TooltipSetSpell(Handle, SpellId, Player->GetLevel(), false, nullptr, Style, CooldownText);
-    if (Remaining > 0) lua_pushnumber(L, 1);
-    else lua_pushnil(L);
+    return SetRankedTooltip(L, *Context->FrameManager, SpellId, Player->GetLevel(), SpellRemainingCooldown(Context, SpellId),
+        GetUiPreference(L, TEXT("cvar_ubertooltips"), 1) == 0);
+}
+int WowLuaApi::SetPetActionTooltip(lua_State* L)
+{
+    const double Slot = luaL_checknumber(L, 2);
+    const auto* Context = GetContext(L);
+    const auto* Bar = Context && Context->ConnectionManager ? &Context->ConnectionManager->PacketHandler.PetActionBar : nullptr;
+    if (Context && Context->EntityManager && Context->FrameManager && Bar && Bar->HasActionBar() && Slot >= 1 && Slot < WOW_PET_ACTION_SLOT_COUNT + 1)
+    {
+        const int32 Index = static_cast<int32>(Slot) - 1;
+        const auto* Action = Bar->GetSlot(Index);
+        const auto* Pet = Context->EntityManager->FindUnit(Bar->PetGuid);
+        if (Action && Action->IsSpell() && Action->ActionId && Pet && Context->EntityManager->GetLocalPlayer())
+        {
+            const auto* Spell = FDbcStore::Get().Spells().GetById(Action->ActionId);
+            return SetRankedTooltip(L, *Context->FrameManager, Spell ? Spell->ID : 0, Pet->GetLevel(),
+                Spell ? Bar->GetCooldownRemaining(Index) : 0, false);
+        }
+    }
+    lua_pushnil(L);
     return 1;
+}
+int WowLuaApi::SetPossessionTooltip(lua_State* L)
+{
+    const double Slot = luaL_checknumber(L, 2);
+    const auto* Context = GetContext(L);
+    if (Slot >= 1 && Slot < 2 && Context && Context->FrameManager)
+    {
+        if (const auto* Spell = FindPossessionSpell(L))
+        {
+            const auto* Player = Context->EntityManager->GetLocalPlayer();
+            return SetRankedTooltip(L, *Context->FrameManager, Spell->ID, Player->GetLevel(), SpellRemainingCooldown(Context, Spell->ID),
+                GetUiPreference(L, TEXT("cvar_ubertooltips"), 1) == 0);
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+void WowLuaApi::UpdatePossessionState(lua_State* L)
+{
+    auto* Context = GetContext(L);
+    if (!Context || !Context->EventSystem) return;
+    const auto* Spell = FindPossessionSpell(L);
+    const uint32 VisibleSpellId = ShowsPossessionBar(Spell) ? Spell->ID : 0;
+    if (VisibleSpellId == Context->DisplayedPossessionSpellId) return;
+    Context->DisplayedPossessionSpellId = VisibleSpellId;
+    Context->EventSystem->FireEvent(TEXT("UPDATE_BONUS_ACTIONBAR"));
 }
 int WowLuaApi::SetAuraTooltip(lua_State* L,const char* DefaultFilter)
 {
@@ -367,6 +496,33 @@ int WowLuaApi::SetAuraTooltip(lua_State* L,const char* DefaultFilter)
 void WowLuaApi::RegisterSpellApi(lua_State* L)
 {
     RegisterSpell(L, "GetSpellInfo", SpellInfo);
+    RegisterSpell(L, "IsPossessBarVisible", [](lua_State* S) -> int
+    {
+        lua_pushboolean(S, ShowsPossessionBar(FindPossessionSpell(S)));
+        return 1;
+    });
+    RegisterSpell(L, "GetPossessInfo", [](lua_State* S) -> int
+    {
+        const double Slot = luaL_checknumber(S, 1);
+        if (Slot == 0) return luaL_argerror(S, 1, "nonzero slot expected");
+        const auto* Spell = Slot >= 1 && Slot < 3 ? FindPossessionSpell(S) : nullptr;
+        if (!Spell)
+        {
+            lua_pushnil(S);
+            lua_pushnil(S);
+            lua_pushnil(S);
+            return 3;
+        }
+
+        const bool bCancel = Slot >= 2;
+        const uint32 IconId = bCancel ? 693 : Spell->ActiveIconID ? Spell->ActiveIconID : Spell->SpellIconID;
+        const auto* Icon = FDbcStore::Get().SpellIcons().GetById(IconId);
+        if (Icon) lua_pushstring(S, TCHAR_TO_UTF8(*Icon->TexturePath));
+        else lua_pushnil(S);
+        lua_pushstring(S, TCHAR_TO_UTF8(*Spell->SpellName));
+        lua_pushboolean(S, !bCancel || !(Spell->Attributes & 0x80000000u));
+        return 3;
+    });
     RegisterSpell(L,"GetNumCompanions",[](lua_State* S)->int { lua_pushinteger(S,Companions(S).Num()); return 1; });
     RegisterSpell(L,"GetCompanionInfo",[](lua_State* S)->int {
         const auto List=Companions(S); const int32 I=luaL_checkinteger(S,2)-1; if(!List.IsValidIndex(I)) { lua_pushnil(S); return 1; }
@@ -509,6 +665,9 @@ void WowLuaApi::NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Ki
 void WowLuaApi::RegisterSpellApi(lua_State*) {}
 int WowLuaApi::SetSpellTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetShapeshiftTooltip(lua_State*) { return 0; }
+int WowLuaApi::SetPetActionTooltip(lua_State*) { return 0; }
+int WowLuaApi::SetPossessionTooltip(lua_State*) { return 0; }
+void WowLuaApi::UpdatePossessionState(lua_State*) {}
 int WowLuaApi::SetAuraTooltip(lua_State*,const char*) { return 0; }
 int WowLuaApi::PushSpellCooldown(lua_State*, uint32, bool) { return 0; }
 void WowLuaApi::NotifyCastState(lua_State*,uint64,uint32,uint8,bool,uint8) {}

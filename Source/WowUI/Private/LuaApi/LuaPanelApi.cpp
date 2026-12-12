@@ -199,13 +199,6 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"ReloadUI",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ReloadUI) C->ReloadUI(); return 0; });
     RegisterPanel(L,"Logout",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) { FWowSavedVariables::SaveAll(S); C->ConnectionManager->RequestLogout(); } return 0; });
     RegisterPanel(L,"CancelLogout",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->CancelLogout(); return 0; });
-    RegisterPanel(L,"GetPossessInfo",[](lua_State* S)->int {
-        auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const int32 Index=luaL_checkinteger(S,1)-1;
-        const auto* Bar=C && C->ConnectionManager?&C->ConnectionManager->PacketHandler.PetActionBar:nullptr;
-        const bool Used=P && P->GetField64(UnitField::CHARM) && Bar && Bar->ActionSlots.IsValidIndex(Index) && Bar->ActionSlots[Index].ActionId;
-        if(Used) { const auto* Spell=FDbcStore::Get().Spells().GetById(Bar->ActionSlots[Index].ActionId); const auto* Icon=Spell?FDbcStore::Get().SpellIcons().GetById(Spell->SpellIconID):nullptr; lua_pushstring(S,Icon?TCHAR_TO_UTF8(*Icon->TexturePath):""); lua_pushstring(S,Spell?TCHAR_TO_UTF8(*Spell->SpellName):""); } else { lua_pushnil(S); lua_pushnil(S); }
-        lua_pushboolean(S,Used); lua_pushboolean(S,0); return 4;
-    });
     RegisterPanel(L,"GetGuildRosterMOTD",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushstring(S,C && C->ConnectionManager?TCHAR_TO_UTF8(*C->ConnectionManager->PacketHandler.GuildMotd):""); return 1; });
     RegisterPanel(L, "KBSystem_GetMOTD", [](lua_State* S) -> int
     {
@@ -320,13 +313,6 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetQuestLogRewardFactionInfo",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); const int32 Wanted=luaL_checkinteger(S,1); int32 Row=0; if(Q) for(int32 I=0;I<5;++I) if(Q->RewardFactionId[I] && ++Row==Wanted) { lua_pushinteger(S,Q->RewardFactionId[I]); lua_pushinteger(S,Q->RewardFactionOverride[I]?Q->RewardFactionOverride[I]:100*FDbcStore::Get().QuestReputation(Q->RewardFactionValue[I])); return 2; } lua_pushnil(S); return 1; });
     RegisterPanel(L,"GetQuestLogRequiredMoney",[](lua_State* S)->int { auto* C=GetContext(S); const auto* T=QuestData(C,SelectedQuest(C,luaL_optinteger(S,1,0))); lua_pushinteger(S,T?FMath::Max(-T->Money,0):0); return 1; });
     RegisterPanel(L,"GetQuestLogCompletionText",[](lua_State* S)->int { auto* C=GetContext(S); const auto* T=QuestData(C,SelectedQuest(C,luaL_optinteger(S,1,0))); lua_pushstring(S,TCHAR_TO_UTF8(*QuestText(C,T?((T->Flags&0x40000) || T->CompletedText.IsEmpty()?T->Objectives:T->CompletedText):FString()))); return 1; });
-    RegisterPanel(L,"GetQuestLogSpecialItemInfo",[](lua_State* S)->int {
-        auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C,luaL_checkinteger(S,1))); if(!Q || !Q->SourceItemId || !CountItem(C,Q->SourceItemId)) { lua_pushnil(S); return 1; }
-        C->ConnectionManager->RequestItemTemplate(Q->SourceItemId); const auto* Item=C->ConnectionManager->PacketHandler.ItemTemplates.Find(Q->SourceItemId); if(!Item || !Item->UseSpellId) { lua_pushnil(S); return 1; }
-        const auto* Display=FDbcStore::Get().ItemDisplayInfo().GetById(Item->DisplayId); const FString Link=FString::Printf(TEXT("|Hitem:%u:0:0:0:0:0:0:0|h[%s]|h"),Item->Id,*Item->Name);
-        lua_pushstring(S,TCHAR_TO_UTF8(*Link)); lua_pushstring(S,Display?TCHAR_TO_UTF8(*(TEXT("Interface\\Icons\\")+Display->Icon1)):""); lua_pushinteger(S,CountItem(C,Item->Id)); return 3;
-    });
-    RegisterPanel(L,"GetQuestLogSpecialItemCooldown",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C,luaL_checkinteger(S,1))); const auto* Item=Q?C->ConnectionManager->PacketHandler.ItemTemplates.Find(Q->SourceItemId):nullptr; return PushSpellCooldown(S,Item?Item->UseSpellId:0); });
     RegisterPanel(L,"GetNumQuestLeaderBoards",[](lua_State* S)->int {
         auto* C=GetContext(S);
         const auto* T=QuestData(C,SelectedQuest(C,luaL_optinteger(S,1,0)));
@@ -409,7 +395,6 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetGuildRosterSelection",[](lua_State* S)->int { return Selection(S,TEXT("guild"),false); });
     RegisterPanel(L,"GetAccountExpansionLevel",[](lua_State* S)->int { lua_pushinteger(S,2); return 1; });
     RegisterPanel(L,"HasKey",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; bool Found=false; if(P) for(int32 I=0; I<32; ++I) Found|=P->GetField64(PlayerField::BASE+0x015C+I*2)!=0; lua_pushboolean(S,Found); return 1; });
-    RegisterPanel(L,"IsPossessBarVisible",[](lua_State* S)->int { const auto* E=ResolveUnitToken(S); lua_pushboolean(S,E && E->IsUnit() && E->GetField64(UnitField::CHARM)!=0); return 1; });
     RegisterPanel(L,"SetAbandonQuest",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->SelectedRows.FindOrAdd(TEXT("abandonQuest"))=C->SelectedRows.FindRef(TEXT("quest")); return 0; });
     RegisterPanel(L,"AbandonQuest",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) { const auto& Q=C->ConnectionManager->PacketHandler.QuestLog; const int32 I=C->SelectedRows.FindRef(TEXT("abandonQuest"))-1; if(Q.IsValidIndex(I)) C->ConnectionManager->SendQuestAbandon(Q[I].QuestId); } return 0; });
     RegisterPanel(L,"SetActionBarToggles",[](lua_State* S)->int { for(int32 I=1;I<=4;++I) SetUiPreference(S,FString::Printf(TEXT("actionbar%d"),I),!lua_isnil(S,I) && lua_toboolean(S,I) && (!lua_isnumber(S,I) || lua_tonumber(S,I)!=0)); return 0; });

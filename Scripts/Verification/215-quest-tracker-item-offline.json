@@ -1,0 +1,17 @@
+{
+  "description": "Hover and click an original WatchFrame item button, then detach its item without evicting the cached entity.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and GameTooltip and WatchFrameItem_OnEnter","timeout":30},
+    {"op":"offline_quest_tracker_item","phase":"open"},
+    {"op":"lua","code":"local link,texture,charges=GetQuestLogSpecialItemInfo(1); assert(link:find('item:35127:',1,true) and charges==0 and texture~=''); assert(not GetQuestLogSpecialItemInfo(11865) and IsQuestLogSpecialItemInRange(1,'player')==nil); QAQuestButton=CreateFrame('Button','QAQuestItemButton',UIParent,'WatchFrameItemButtonTemplate'); QAQuestButton:SetID(1); QAQuestButton:SetPoint('CENTER',UIParent,'CENTER',-150,80); QAQuestButton.charges=charges; QAQuestButton.rangeTimer=-1; SetItemButtonTexture(QAQuestButton,texture); WatchFrameItem_UpdateCooldown(QAQuestButton); QAQuestButton:Show()"},
+    {"op":"hover_frame","name":"QAQuestItemButton","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:IsOwned(QAQuestButton) and GameTooltip:GetItem()=='Pile of Fake Furs' and GameTooltipTextLeft2:GetText()==ITEM_SOULBOUND and GameTooltipTextLeft3:GetText():find('fake fur',1,true)","timeout":5},
+    {"op":"capture","name":"01-tracker-item-tooltip"},
+    {"op":"click_frame","name":"QAQuestItemButton","timeout":8},
+    {"op":"hover_frame","name":"ActionButton2","timeout":8},
+    {"op":"offline_quest_tracker_item","phase":"remove"},
+    {"op":"lua","code":"assert(not GetQuestLogSpecialItemInfo(1) and not GetQuestLogSpecialItemCooldown(1) and IsQuestLogSpecialItemInRange(1)==nil); WatchFrameItem_OnEnter(QAQuestButton); assert(not GameTooltip:GetItem() and GameTooltip:NumLines()==0); QAQuestButton:Hide()"}
+  ]
+}

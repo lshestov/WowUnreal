@@ -92,6 +92,33 @@ bool FWowQuestProgressPackets::RunTest(const FString&)
     TestEqual(TEXT("An unchanged stack does not fire twice"), LogChanges, 2);
     Handler.HandlePacket(WowOpcode::SMSG_DESTROY_OBJECT, {17,0,0,0,0,0,0,0,0});
     TestEqual(TEXT("Removing the last stack refreshes the tracker"), LogChanges, 3);
+
+    // A cold query for the use spell can be the last missing piece of a tracker button.
+    auto& Quest = Handler.QuestTemplates.FindChecked(100);
+    Quest.ObjectiveSourceItemId[1] = 35127;
+    TArray<uint8> Query{0x37,0x89,0,0};
+    Query.AddZeroed(12);
+    const ANSICHAR Name[] = "Pile of Fake Furs";
+    Query.Append(reinterpret_cast<const uint8*>(Name), UE_ARRAY_COUNT(Name));
+    Query.AddZeroed(3 + 88 + 72); // alternate names, zero stats, damage through ranged modifier
+    Query.Append({0x05,0xb4,0,0}); // spell 46085, trigger 0
+    Query.AddZeroed(5 * 24 - 4 + 4 + 1 + 116);
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE, Query);
+    TestEqual(TEXT("An unflagged objective source does not refresh the tracker"), LogChanges, 3);
+    Quest.Flags |= FWowQuestTemplate::DisplayItemInTrackerFlag;
+    Handler.ItemTemplates.Remove(35127);
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE, Query);
+    TestEqual(TEXT("A late response for a displayed objective source refreshes the tracker"), LogChanges, 4);
+    Quest.Flags = 0;
+    Quest.SourceItemId = 35127;
+    Handler.ItemTemplates.Remove(35127);
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE, Query);
+    TestEqual(TEXT("A primary quest source works without the display flag"), LogChanges, 5);
+    auto& Source = Handler.EntityManager.PromoteToTyped(17, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    Source.Entry = 35127;
+    Source.SetField(ItemField::OWNER, 77);
+    Handler.HandlePacket(WowOpcode::SMSG_DESTROY_OBJECT, {17,0,0,0,0,0,0,0,0});
+    TestEqual(TEXT("Losing the source item removes the button even without an item objective"), LogChanges, 6);
     return true;
 }
 #endif

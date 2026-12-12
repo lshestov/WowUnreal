@@ -132,6 +132,10 @@ uint64 WowModifiedClicks::ActionTarget(lua_State* L,uint64 Selected)
 }
 void WowModifiedClicks::RegisterApi(lua_State* L)
 {
+    lua_register(L,"IsModifierKeyDown",[](lua_State* S)->int { lua_pushboolean(S,Pressed(S)!=0); return 1; });
+    lua_register(L,"IsShiftKeyDown",[](lua_State* S)->int { lua_pushboolean(S,(Pressed(S)&3)!=0); return 1; });
+    lua_register(L,"IsControlKeyDown",[](lua_State* S)->int { lua_pushboolean(S,(Pressed(S)&12)!=0); return 1; });
+    lua_register(L,"IsAltKeyDown",[](lua_State* S)->int { lua_pushboolean(S,(Pressed(S)&48)!=0); return 1; });
     lua_register(L,"GetNumModifiedClickActions",[](lua_State* S)->int {lua_pushinteger(S,UE_ARRAY_COUNT(Actions)); return 1;});
     lua_register(L,"GetModifiedClickAction",[](lua_State* S)->int {const int32 Index=luaL_checkinteger(S,1)-1; lua_pushstring(S,Index>=0 && Index<UE_ARRAY_COUNT(Actions)?Actions[Index].Name:nullptr); return 1;});
     lua_register(L,"GetModifiedClick",[](lua_State* S)->int {const auto* A=Action(UTF8_TO_TCHAR(luaL_checkstring(S,1))); if(!A) lua_pushnil(S); else {const auto B=Binding(S,*A); lua_pushstring(S,TCHAR_TO_UTF8(*B.Text));} return 1;});

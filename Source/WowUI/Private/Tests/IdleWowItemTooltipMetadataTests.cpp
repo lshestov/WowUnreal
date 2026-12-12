@@ -5,6 +5,7 @@
 #include "Components/CanvasPanel.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WowConnectionManager.h"
+#include "WowOpcodes.h"
 #include "WowEventSystem.h"
 #include "WowFrameManager.h"
 #include "WowLuaVM.h"
@@ -107,6 +108,18 @@ bool FIdleWowItemMetadataTooltipTest::RunTest(const FString&)
             assert(ItemText('Equip: Protects the wearer from being fully engulfed by Shadow Flame.')==1)
             assert(GetItemStats('item:15138').RESISTANCE2_NAME==16)
         )LUA")));
+    AddBagItem(14, 6948, 3);
+    auto& Stone = Packets.ItemTemplates.FindOrAdd(6948);
+    Stone.Id = 6948;
+    Stone.Name = TEXT("Hearthstone");
+    Stone.UseSpellId = 8690;
+    TestTrue(TEXT("Unbound recall uses the client's localized inn name"), Lua.ExecuteString(TEXT(
+        "ItemDataTip:SetBagItem(0,4); assert(ItemText(HOME_INN)==1 and ItemText('$z')==0)")));
+    Packets.HandlePacket(WowOpcode::SMSG_BINDPOINTUPDATE, {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 87,0,0,0});
+    TestTrue(TEXT("The item uses the server bind area on the next hover"), Lua.ExecuteString(TEXT(
+        "ItemDataTip:SetBagItem(0,4); assert(GetBindLocation()=='Goldshire' and ItemText('Goldshire')==1 and ItemText('$z')==0)")));
+    TestTrue(TEXT("Astral Recall uses the same home as the item"), Frames.DescribeSpell(556,70).Contains(TEXT("Goldshire")));
+
     TestTrue(TEXT("The socket art and set rows are distinct, with the correct values from the original DBC"),
         Lua.ExecuteString(TEXT(R"LUA(
             ItemDataTip:SetBagItem(0,2)

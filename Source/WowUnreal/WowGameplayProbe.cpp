@@ -1069,107 +1069,112 @@ struct FWowGameplayProbe
         // These fixtures never alter a connected session or server state.
         if(Op.StartsWith(TEXT("offline_")) && (!C.bOfflineUiPreview || Connection->GetState()!=EWowSessionState::Disconnected))
         {Failure=TEXT("Offline fixture operations require the disconnected UI preview"); Finish(C,false); return;}
-        if(Op==TEXT("peer_start") || Op==TEXT("peer_cleanup"))
+        // Keep peer dispatch separate: a single else-if chain exhausts MSVC's block nesting limit.
+        if (Op.StartsWith(TEXT("peer_")))
         {
-            if(!Peer)
+            if(Op==TEXT("peer_start") || Op==TEXT("peer_cleanup"))
             {
-                FString Fixture;
-                if(PeerIndex==0) Spec->TryGetStringField(TEXT("peerFixture"),Fixture);
-                else {const TArray<TSharedPtr<FJsonValue>>* Extra=nullptr; if(Spec->TryGetArrayField(TEXT("extraPeerFixtures"),Extra) && Extra->IsValidIndex(int32(PeerIndex)-1)) Fixture=(*Extra)[int32(PeerIndex)-1]->AsString();}
-                Peers[int32(PeerIndex)]=MakeUnique<FWowUiTestPeer>(); Peer=Peers[int32(PeerIndex)].Get();
-                if(!Peer->Start(Fixture,Handler.EntityManager.LocalPlayerGuid,Op==TEXT("peer_cleanup"))) {Failure=TEXT("Invalid coordinator-owned QA peer fixture"); Finish(C,false); return;}
-            }
-            if(Op==TEXT("peer_cleanup")) Peer->Stop();
-            Done=Op==TEXT("peer_cleanup")?Peer->Complete():Peer->Ready();
-            if(Done && Op==TEXT("peer_start"))
-            {
-                Connection->SendNameQuery(int64(Peer->Guid()));
-                C.UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("QAUiPeerGuid=%llu; QAUiPeerName='%s'; QAUiPeerGuids=QAUiPeerGuids or {}; QAUiPeerNames=QAUiPeerNames or {}; QAUiPeerGuids[%d]=QAUiPeerGuid; QAUiPeerNames[%d]=QAUiPeerName"),Peer->Guid(),*Peer->Get()->GetCharacterName(),int32(PeerIndex)+1,int32(PeerIndex)+1));
-            }
-        }
-        else if (Op == TEXT("peer_disconnect"))
-        {
-            const TArray<TSharedPtr<FJsonValue>>* RelogSteps = nullptr;
-            if (!Spec->TryGetArrayField(TEXT("qaRelogSteps"), RelogSteps) || RelogSteps->IsEmpty() ||
-                !Peer || !Peer->LogoutKeepingCharacter())
-            {
-                Failure = TEXT("Preserving an owned QA peer requires a relog scenario and an active peer login");
-                Finish(C, false);
-                return;
-            }
-            Done = Peer->Complete();
-        }
-        else if (Op == TEXT("peer_wait_for_primary"))
-        {
-            Done = Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid()) &&
-                Peer->Get()->PacketHandler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid);
-        }
-        else if (Op == TEXT("peer_wait_for_primary_run_speed"))
-        {
-            const auto* Observer = Peer && Peer->Ready() ? Peer->Get() : nullptr;
-            const auto* ObservedPlayer = Observer ? Observer->PacketHandler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid) : nullptr;
-            Done = ObservedPlayer && FMath::IsNearlyEqual(double(ObservedPlayer->Movement.RunSpeed), Step->GetNumberField(TEXT("yardsPerSecond")), 0.05);
-            if (Done)
-            {
-                const auto Sample = MakeShared<FJsonObject>();
-                Sample->SetNumberField(TEXT("observedRunSpeedYardsPerSecond"), ObservedPlayer->Movement.RunSpeed);
-                Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Sample);
-            }
-        }
-        else if (Op == TEXT("peer_wait_for_primary_displacement") || Op == TEXT("peer_wait_for_mover_displacement"))
-        {
-            const auto* Observer = Peer && Peer->Ready() ? Peer->Get() : nullptr;
-            const uint64 ObservedGuid = Op == TEXT("peer_wait_for_mover_displacement") ? SavedProbeMoverGuid : Handler.EntityManager.LocalPlayerGuid;
-            const auto* ObservedMover = Observer ? Observer->PacketHandler.EntityManager.Find(ObservedGuid) : nullptr;
-            const auto* Pawn = C.GetPawn().Get();
-            if (ObservedMover && Pawn && SavedProbePawnPosition.IsSet() && SavedProbeServerPosition.IsSet())
-            {
-                const double ObservedDistance = FVector::Dist2D(ObservedMover->Movement.Position, SavedProbeServerPosition.GetValue());
-                const double LocalDistance = FVector::Dist2D(Pawn->GetActorLocation(), SavedProbePawnPosition.GetValue()) / FWowCoordinate::SCALE;
-                const double Minimum = Step->GetNumberField(TEXT("minimumYards"));
-                if (ObservedDistance >= Minimum && LocalDistance >= Minimum)
+                if(!Peer)
                 {
-                    const auto Row = MakeShared<FJsonObject>();
-                    if (Op == TEXT("peer_wait_for_mover_displacement"))
-                        Row->SetStringField(TEXT("moverGuid"), FString::Printf(TEXT("%llu"), ObservedGuid));
-                    Row->SetNumberField(TEXT("observerDisplacementYards"), ObservedDistance);
-                    Row->SetNumberField(TEXT("localDisplacementYards"), LocalDistance);
-                    Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+                    FString Fixture;
+                    if(PeerIndex==0) Spec->TryGetStringField(TEXT("peerFixture"),Fixture);
+                    else {const TArray<TSharedPtr<FJsonValue>>* Extra=nullptr; if(Spec->TryGetArrayField(TEXT("extraPeerFixtures"),Extra) && Extra->IsValidIndex(int32(PeerIndex)-1)) Fixture=(*Extra)[int32(PeerIndex)-1]->AsString();}
+                    Peers[int32(PeerIndex)]=MakeUnique<FWowUiTestPeer>(); Peer=Peers[int32(PeerIndex)].Get();
+                    if(!Peer->Start(Fixture,Handler.EntityManager.LocalPlayerGuid,Op==TEXT("peer_cleanup"))) {Failure=TEXT("Invalid coordinator-owned QA peer fixture"); Finish(C,false); return;}
+                }
+                if(Op==TEXT("peer_cleanup")) Peer->Stop();
+                Done=Op==TEXT("peer_cleanup")?Peer->Complete():Peer->Ready();
+                if(Done && Op==TEXT("peer_start"))
+                {
+                    Connection->SendNameQuery(int64(Peer->Guid()));
+                    C.UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("QAUiPeerGuid=%llu; QAUiPeerName='%s'; QAUiPeerGuids=QAUiPeerGuids or {}; QAUiPeerNames=QAUiPeerNames or {}; QAUiPeerGuids[%d]=QAUiPeerGuid; QAUiPeerNames[%d]=QAUiPeerName"),Peer->Guid(),*Peer->Get()->GetCharacterName(),int32(PeerIndex)+1,int32(PeerIndex)+1));
+                }
+            }
+            else if (Op == TEXT("peer_disconnect"))
+            {
+                const TArray<TSharedPtr<FJsonValue>>* RelogSteps = nullptr;
+                if (!Spec->TryGetArrayField(TEXT("qaRelogSteps"), RelogSteps) || RelogSteps->IsEmpty() ||
+                    !Peer || !Peer->LogoutKeepingCharacter())
+                {
+                    Failure = TEXT("Preserving an owned QA peer requires a relog scenario and an active peer login");
+                    Finish(C, false);
+                    return;
+                }
+                Done = Peer->Complete();
+            }
+            else if (Op == TEXT("peer_wait_for_primary"))
+            {
+                Done = Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid()) &&
+                    Peer->Get()->PacketHandler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid);
+            }
+            else if (Op == TEXT("peer_wait_for_primary_run_speed"))
+            {
+                const auto* Observer = Peer && Peer->Ready() ? Peer->Get() : nullptr;
+                const auto* ObservedPlayer = Observer ? Observer->PacketHandler.EntityManager.Find(Handler.EntityManager.LocalPlayerGuid) : nullptr;
+                Done = ObservedPlayer && FMath::IsNearlyEqual(double(ObservedPlayer->Movement.RunSpeed), Step->GetNumberField(TEXT("yardsPerSecond")), 0.05);
+                if (Done)
+                {
+                    const auto Sample = MakeShared<FJsonObject>();
+                    Sample->SetNumberField(TEXT("observedRunSpeedYardsPerSecond"), ObservedPlayer->Movement.RunSpeed);
+                    Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Sample);
+                }
+            }
+            else if (Op == TEXT("peer_wait_for_primary_displacement") || Op == TEXT("peer_wait_for_mover_displacement"))
+            {
+                const auto* Observer = Peer && Peer->Ready() ? Peer->Get() : nullptr;
+                const uint64 ObservedGuid = Op == TEXT("peer_wait_for_mover_displacement") ? SavedProbeMoverGuid : Handler.EntityManager.LocalPlayerGuid;
+                const auto* ObservedMover = Observer ? Observer->PacketHandler.EntityManager.Find(ObservedGuid) : nullptr;
+                const auto* Pawn = C.GetPawn().Get();
+                if (ObservedMover && Pawn && SavedProbePawnPosition.IsSet() && SavedProbeServerPosition.IsSet())
+                {
+                    const double ObservedDistance = FVector::Dist2D(ObservedMover->Movement.Position, SavedProbeServerPosition.GetValue());
+                    const double LocalDistance = FVector::Dist2D(Pawn->GetActorLocation(), SavedProbePawnPosition.GetValue()) / FWowCoordinate::SCALE;
+                    const double Minimum = Step->GetNumberField(TEXT("minimumYards"));
+                    if (ObservedDistance >= Minimum && LocalDistance >= Minimum)
+                    {
+                        const auto Row = MakeShared<FJsonObject>();
+                        if (Op == TEXT("peer_wait_for_mover_displacement"))
+                            Row->SetStringField(TEXT("moverGuid"), FString::Printf(TEXT("%llu"), ObservedGuid));
+                        Row->SetNumberField(TEXT("observerDisplacementYards"), ObservedDistance);
+                        Row->SetNumberField(TEXT("localDisplacementYards"), LocalDistance);
+                        Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+                        Done = true;
+                    }
+                }
+            }
+            else if(Op==TEXT("peer_target")) {if(Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid())) {C.SetTarget(Peer->Guid()); Done=true;}}
+            else if (Op == TEXT("peer_whisper"))
+            {
+                if (Peer && Peer->Ready())
+                {
+                    Peer->Get()->SendChatMessage(Step->GetStringField(TEXT("text")), 7 /* WHISPER */, Connection->GetCharacterName());
                     Done = true;
                 }
             }
-        }
-        else if(Op==TEXT("peer_target")) {if(Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid())) {C.SetTarget(Peer->Guid()); Done=true;}}
-        else if (Op == TEXT("peer_whisper"))
-        {
-            if (Peer && Peer->Ready())
+            else if(Op==TEXT("peer_trade") || Op==TEXT("peer_command"))
             {
-                Peer->Get()->SendChatMessage(Step->GetStringField(TEXT("text")), 7 /* WHISPER */, Connection->GetCharacterName());
-                Done = true;
+                if(Peer) {double Slot=0,Value=0; Step->TryGetNumberField(TEXT("slot"),Slot); Step->TryGetNumberField(TEXT("value"),Value); Done=Peer->Command(Step->GetStringField(TEXT("action")),int32(Slot),uint32(Value));}
             }
-        }
-        else if(Op==TEXT("peer_trade") || Op==TEXT("peer_command"))
-        {
-            if(Peer) {double Slot=0,Value=0; Step->TryGetNumberField(TEXT("slot"),Slot); Step->TryGetNumberField(TEXT("value"),Value); Done=Peer->Command(Step->GetStringField(TEXT("action")),int32(Slot),uint32(Value));}
-        }
-        else if(Op==TEXT("peer_assert"))
-        {
-            if(!Peer || !Peer->Ready()) {Failure=TEXT("QA peer is not ready"); Finish(C,false); return;}
-            const auto* N=Peer->Get(); const FString Field=Step->GetStringField(TEXT("field")); int64 Value=-1;
-            if(Field==TEXT("money")) {if(const auto* P=N->PacketHandler.EntityManager.GetLocalPlayer()) Value=P->GetCoinage();}
-            else if(Field==TEXT("trade_open")) Value=N->PacketHandler.CurrentTrade.bTradeOpen?1:0;
-            else if(Field==TEXT("accepted")) Value=N->PacketHandler.CurrentTrade.bLocalAccepted?1:0;
-            else if(Field==TEXT("item_count")) {Value=0; const uint32 Entry=Step->GetIntegerField(TEXT("entry")); for(const auto* Item:N->PacketHandler.EntityManager.GetInventoryItems()) if(Item->Entry==Entry) Value+=Item->GetStackCount();}
-            if(Value!=int64(Step->GetNumberField(TEXT("value")))) {Failure=TEXT("QA peer assertion differs from server state"); Finish(C,false); return;} Done=true;
-        }
-        else if (Op == TEXT("peer_wait_quest"))
-        {
-            const uint32 QuestId = Step->GetIntegerField(TEXT("quest"));
-            if (Peer && Peer->Ready() && QuestId)
+            else if(Op==TEXT("peer_assert"))
             {
-                const auto& QuestLog = Peer->Get()->PacketHandler.QuestLog;
-                Done = QuestLog.ContainsByPredicate([QuestId](const FWowQuestLogEntry& Quest) { return Quest.QuestId == QuestId; });
+                if(!Peer || !Peer->Ready()) {Failure=TEXT("QA peer is not ready"); Finish(C,false); return;}
+                const auto* N=Peer->Get(); const FString Field=Step->GetStringField(TEXT("field")); int64 Value=-1;
+                if(Field==TEXT("money")) {if(const auto* P=N->PacketHandler.EntityManager.GetLocalPlayer()) Value=P->GetCoinage();}
+                else if(Field==TEXT("trade_open")) Value=N->PacketHandler.CurrentTrade.bTradeOpen?1:0;
+                else if(Field==TEXT("accepted")) Value=N->PacketHandler.CurrentTrade.bLocalAccepted?1:0;
+                else if(Field==TEXT("item_count")) {Value=0; const uint32 Entry=Step->GetIntegerField(TEXT("entry")); for(const auto* Item:N->PacketHandler.EntityManager.GetInventoryItems()) if(Item->Entry==Entry) Value+=Item->GetStackCount();}
+                if(Value!=int64(Step->GetNumberField(TEXT("value")))) {Failure=TEXT("QA peer assertion differs from server state"); Finish(C,false); return;} Done=true;
             }
+            else if (Op == TEXT("peer_wait_quest"))
+            {
+                const uint32 QuestId = Step->GetIntegerField(TEXT("quest"));
+                if (Peer && Peer->Ready() && QuestId)
+                {
+                    const auto& QuestLog = Peer->Get()->PacketHandler.QuestLog;
+                    Done = QuestLog.ContainsByPredicate([QuestId](const FWowQuestLogEntry& Quest) { return Quest.QuestId == QuestId; });
+                }
+            }
+            else { Failure=TEXT("Unknown probe operation: ")+Op; Finish(C,false); return; }
         }
         else if(Op==TEXT("lfg_boot_owned") || Op==TEXT("lfg_finish_owned"))
         {
@@ -1350,6 +1355,122 @@ struct FWowGameplayProbe
                 Row->SetNumberField(TEXT("distanceBefore"),BeforeWheelDistance); Row->SetNumberField(TEXT("distanceAfter"),After);
                 Inspections->SetObjectField(FString::Printf(TEXT("mouseWheel:%d"),Index),Row); Done=true;
             }
+        }
+        else if (Op == TEXT("offline_pet_tooltip_fixture"))
+        {
+            auto* Player = Handler.EntityManager.GetLocalPlayer();
+            if (!Player) return;
+            const FString Phase = Step->GetStringField(TEXT("phase"));
+            const bool Clear = Phase == TEXT("clear");
+            const bool Cooldown = Phase == TEXT("cooldown");
+            constexpr uint64 PetGuid = 0xF1400123456789ABULL;
+            constexpr uint32 Firebolt = 3110;
+            if ((!Clear && !Cooldown && Phase != TEXT("open")) || !FDbcStore::Get().Spells().GetById(Firebolt))
+            { Failure = TEXT("Invalid pet tooltip fixture or missing Firebolt"); Finish(C, false); return; }
+            const uint64 Summon = Clear ? 0 : PetGuid;
+            Player->SetField(UnitField::SUMMON, uint32(Summon));
+            Player->SetField(UnitField::SUMMON + 1, uint32(Summon >> 32));
+            TArray<uint8> Bytes;
+            const auto Append = [&Bytes](auto Value) { Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+            Append(Summon);
+            if (!Clear)
+            {
+                auto& Pet = Handler.EntityManager.PromoteToTyped(PetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+                Pet.Entry = 416;
+                Handler.CreatureNameCache.Add(Pet.Entry, TEXT("Imp"));
+                Pet.SetField(UnitField::LEVEL, 12);
+                Pet.SetField(UnitField::MAXHEALTH, 150);
+                Pet.SetField(UnitField::HEALTH, 150);
+                // Wrath SMSG_PET_SPELLS. Use the same command, spell and reaction slots as the stock bar.
+                Bytes.Append({0,0, 0,0,0,0, 1,1, 0,0});
+                Append(0x07000002u);
+                Append(0xC1000000u | Firebolt);
+                Append(0x06000001u);
+                for (int32 Slot = 3; Slot < WOW_PET_ACTION_SLOT_COUNT; ++Slot) Append(0x01000000u);
+                Bytes.Add(1);
+                Append(0xC1000000u | Firebolt);
+                Bytes.Add(Cooldown ? 1 : 0);
+                if (Cooldown) { Append(Firebolt); Append(uint16(0)); Append(30000u); Append(0u); }
+            }
+            Handler.HandlePacket(WowOpcode::SMSG_PET_SPELLS, Bytes);
+            if (Clear) Handler.EntityManager.Remove(PetGuid);
+            Done = true;
+        }
+        else if (Op == TEXT("offline_quest_tracker_item"))
+        {
+            auto* Player = Handler.EntityManager.GetLocalPlayer();
+            if (!Player) return;
+            const FString Phase = Step->GetStringField(TEXT("phase"));
+            constexpr uint32 QuestId = 11865, ItemId = 35127, SpellId = 46085;
+            constexpr uint64 ItemGuid = 0x4000000000008937ULL;
+            if (Phase == TEXT("open"))
+            {
+                const auto& Dbc = FDbcStore::Get();
+                const auto* Model = Dbc.ItemUi().ItemModel(ItemId);
+                if (!Model || !Dbc.Spells().GetById(SpellId) || Player->GetBackpackItemGuid(0) || !Handler.QuestLog.IsEmpty())
+                { Failure = TEXT("Tracker fixture requires client records, an empty log and a free backpack slot"); Finish(C, false); return; }
+                auto& Quest = Handler.QuestTemplates.FindOrAdd(QuestId);
+                Quest.Id = QuestId;
+                Quest.Title = TEXT("Unfit for Death");
+                Quest.SourceItemId = ItemId;
+                Handler.QuestLog.AddDefaulted_GetRef().QuestId = QuestId;
+                auto& Data = Handler.ItemTemplates.FindOrAdd(ItemId);
+                Data.Id = ItemId;
+                Data.Name = TEXT("Pile of Fake Furs");
+                Data.Class = Model->Class;
+                Data.DisplayId = Model->DisplayId;
+                Data.Quality = 1;
+                Data.MaxStack = 1;
+                Data.UseSpellId = SpellId;
+                Data.Spells[0].Id = SpellId;
+                auto& Item = Handler.EntityManager.PromoteToTyped(ItemGuid, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+                Item.Entry = ItemId;
+                Item.SetField(ItemField::OWNER, uint32(Player->Guid));
+                Item.SetField(ItemField::OWNER + 1, uint32(Player->Guid >> 32));
+                Item.SetField(ItemField::FLAGS, 1);
+                Item.SetField(ItemField::STACK_COUNT, 1);
+                Player->SetField(PlayerField::PACK_SLOT_START, uint32(ItemGuid & 0xffffffffu));
+                Player->SetField(PlayerField::PACK_SLOT_START + 1, uint32(ItemGuid >> 32));
+            }
+            else if (Phase == TEXT("remove") && Player->GetBackpackItemGuid(0) == ItemGuid)
+            {
+                // Retain the cached entity to catch lookup by template instead of inventory location.
+                Player->SetField(PlayerField::PACK_SLOT_START, 0);
+                Player->SetField(PlayerField::PACK_SLOT_START + 1, 0);
+            }
+            else { Failure = TEXT("Unexpected tracker fixture phase"); Finish(C, false); return; }
+            Done = true;
+        }
+        else if (Op == TEXT("offline_macro_item"))
+        {
+            auto* Player = Handler.EntityManager.GetLocalPlayer();
+            if (!Player) return;
+            constexpr uint32 ItemId = 6948, SpellId = 8690;
+            constexpr uint64 ItemGuid = 0x4000000000006948ULL;
+            const auto& Dbc = FDbcStore::Get();
+            const auto* Model = Dbc.ItemUi().ItemModel(ItemId);
+            const auto* Hearthstone = Dbc.Spells().GetById(SpellId);
+            if (!Model || !Model->DisplayId || !Hearthstone || Player->GetBackpackItemGuid(0))
+            { Failure = TEXT("The offline Hearthstone fixture needs original data and an empty first backpack slot"); Finish(C, false); return; }
+            auto& Template = Handler.ItemTemplates.FindOrAdd(ItemId);
+            Template.Id = ItemId;
+            Template.Name = Hearthstone->SpellName;
+            Template.DisplayId = Model->DisplayId;
+            Template.Class = Model->Class;
+            Template.Subclass = Model->Subclass;
+            Template.Quality = 1;
+            Template.MaxStack = 1;
+            Template.UseSpellId = SpellId;
+            auto& Item = Handler.EntityManager.PromoteToTyped(ItemGuid, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+            Item.Entry = ItemId;
+            Item.SetField(ItemField::OWNER, uint32(Player->Guid));
+            Item.SetField(ItemField::OWNER + 1, uint32(Player->Guid >> 32));
+            Item.SetField(ItemField::STACK_COUNT, 1);
+            Player->SetField(PlayerField::PACK_SLOT_START, uint32(ItemGuid & 0xffffffffu));
+            Player->SetField(PlayerField::PACK_SLOT_START + 1, uint32(ItemGuid >> 32));
+            // The local fixture's home is Goldshire (AreaTable 87), independent of the test map.
+            Handler.HandlePacket(WowOpcode::SMSG_BINDPOINTUPDATE, {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 87,0,0,0});
+            Done = true;
         }
         else if (Op == TEXT("offline_item_trail_equipment"))
         {

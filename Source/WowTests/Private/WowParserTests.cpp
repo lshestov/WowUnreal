@@ -2105,23 +2105,19 @@ bool FLuaPetActionInfoReflectsPetBarState::RunTest(const FString& Parameters)
     lua_State* L = LuaVM.GetState();
     bool bHasBarIsBoolean = false;
     bool bActionsUsableIsBoolean = false;
-    bool bActionActiveIsBoolean = false;
-    bool bActionTokenIsBoolean = false;
     bool bAttackSlotUsableIsBoolean = false;
     bool bAttackActionIsBoolean = false;
     const bool bHasBar = WowTestUtils::GetLuaBooleanGlobal(L, "PET_HAS_BAR", bHasBarIsBoolean);
     const bool bActionsUsable = WowTestUtils::GetLuaBooleanGlobal(L, "PET_ACTIONS_USABLE", bActionsUsableIsBoolean);
-    const bool bActionActive = WowTestUtils::GetLuaBooleanGlobal(L, "PET_ACTION_ACTIVE", bActionActiveIsBoolean);
-    const bool bActionToken = WowTestUtils::GetLuaBooleanGlobal(L, "PET_ACTION_TOKEN", bActionTokenIsBoolean);
     const bool bAttackSlotUsable = WowTestUtils::GetLuaBooleanGlobal(L, "PET_ATTACK_SLOT_USABLE", bAttackSlotUsableIsBoolean);
     const bool bAttackAction = WowTestUtils::GetLuaBooleanGlobal(L, "PET_ATTACK_IS_ATTACK", bAttackActionIsBoolean);
 
     TestTrue(TEXT("PetHasActionBar returns true for populated pet state"), bHasBar && bHasBarIsBoolean);
     TestTrue(TEXT("GetPetActionsUsable returns true for populated pet state"), bActionsUsable && bActionsUsableIsBoolean);
-    TestEqual(TEXT("GetPetActionInfo returns the reaction display name"), WowTestUtils::GetLuaStringGlobal(L, "PET_ACTION_NAME"), FString(TEXT("Defensive")));
-    TestTrue(TEXT("GetPetActionInfo marks the active reaction"), bActionActive && bActionActiveIsBoolean);
-    TestFalse(TEXT("GetPetActionInfo returns a file path, not a token"), bActionToken);
-    TestTrue(TEXT("GetPetActionTexture returns a non-empty icon path"), !WowTestUtils::GetLuaStringGlobal(L, "PET_ACTION_TEXTURE").IsEmpty());
+    TestEqual(TEXT("GetPetActionInfo returns the stock reaction token"), WowTestUtils::GetLuaStringGlobal(L, "PET_ACTION_NAME"), FString(TEXT("PET_MODE_DEFENSIVE")));
+    TestEqual(TEXT("GetPetActionInfo marks the active reaction"), WowTestUtils::GetLuaNumberGlobal(L, "PET_ACTION_ACTIVE"), 1.0);
+    TestEqual(TEXT("GetPetActionInfo signals the stock token pair"), WowTestUtils::GetLuaNumberGlobal(L, "PET_ACTION_TOKEN"), 1.0);
+    TestEqual(TEXT("The reaction uses the stock texture token"), WowTestUtils::GetLuaStringGlobal(L, "PET_ACTION_TEXTURE"), FString(TEXT("PET_DEFENSIVE_TEXTURE")));
     TestTrue(TEXT("GetPetActionTexture works for command slots too"), !WowTestUtils::GetLuaStringGlobal(L, "PET_ATTACK_TEXTURE").IsEmpty());
     TestTrue(TEXT("GetPetActionSlotUsable returns true for usable pet commands"), bAttackSlotUsable && bAttackSlotUsableIsBoolean);
     TestTrue(TEXT("IsPetAttackAction recognizes the attack button"), bAttackAction && bAttackActionIsBoolean);

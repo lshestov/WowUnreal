@@ -132,7 +132,12 @@ void FWowMacros::RegisterApi(lua_State* L)
     Register(L,"StartAttack",[](lua_State* S)->int {auto* C=WowLuaApi::GetContext(S); if(!C || !C->ConnectionManager) return 0; const auto* Unit=lua_isnoneornil(S,1) || (lua_isstring(S,1) && !*lua_tostring(S,1))?C->ConnectionManager->PacketHandler.EntityManager.Find(C->ConnectionManager->GetTargetGuid()):WowLuaApi::ResolveUnitToken(S); if(Unit && Unit->IsUnit() && Unit->GetHealth()>0 && !(WowLuaApi::CombatLogFlags(C,Unit->Guid)&0x10)) C->ConnectionManager->SendAttackSwing(Unit->Guid); return 0;});
     Register(L,"IsEquippedItemType",[](lua_State* S)->int {const FString Name=UTF8_TO_TCHAR(luaL_checkstring(S,1)); auto* C=WowLuaApi::GetContext(S); auto* N=C?C->ConnectionManager:nullptr; const auto* P=N?N->PacketHandler.EntityManager.GetLocalPlayer():nullptr; bool Found=false; if(P) for(uint8 I=0;I<19;++I) if(const auto* Item=N->PacketHandler.EntityManager.FindItem(P->GetEquipmentItemGuid(I))) {N->RequestItemTemplate(Item->Entry); if(const auto* T=N->PacketHandler.ItemTemplates.Find(Item->Entry)) {const auto* Class=FDbcStore::Get().ItemUi().ClassName(T->Class); const auto* Sub=FDbcStore::Get().ItemUi().SubclassName(T->Class,T->Subclass); Found|=(Class && Class->Equals(Name,ESearchCase::IgnoreCase)) || (Sub && Sub->Equals(Name,ESearchCase::IgnoreCase)); if(Name.Equals(TEXT("Shields"),ESearchCase::IgnoreCase)) Found|=T->InventoryType==14;}} lua_pushboolean(S,Found); return 1;});
     Register(L,"IsFlyableArea",[](lua_State* S)->int {auto* C=WowLuaApi::GetContext(S); const uint32 Map=C && C->ConnectionManager?C->ConnectionManager->PacketHandler.CurrentMapId:0; const auto* Area=FDbcStore::Get().AreaTable().GetById(WowLuaApi::ResolveAreaId(C)); lua_pushboolean(S,(Map==530 || Map==571) && Area && !(Area->Flags&0x20000000u)); return 1;});
-    Register(L,"_IdleWowMacroVisualChanged",[](lua_State* S)->int {if(auto* C=WowLuaApi::GetContext(S); C && C->EventSystem) {C->EventSystem->FireEvent(TEXT("ACTIONBAR_SLOT_CHANGED"),{TEXT("0")}); C->EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_STATE")); C->EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN"));} return 0;});
+    Register(L,"_IdleWowMacroVisualChanged",[](lua_State* S)->int {if(auto* C=WowLuaApi::GetContext(S); C && C->EventSystem) {C->EventSystem->FireEventNumbers(TEXT("ACTIONBAR_SLOT_CHANGED"),{0.}); C->EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_STATE")); C->EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN"));} return 0;});
+    Register(L,"_IdleWowMacroSlotChanged",[](lua_State* S)->int {
+        if(auto* C=WowLuaApi::GetContext(S); C && C->EventSystem)
+            C->EventSystem->FireEventNumbers(TEXT("ACTIONBAR_SLOT_CHANGED"),{luaL_checknumber(S,1)});
+        return 0;
+    });
     Register(L,"_IdleWowMacroButton",[](lua_State* S)->int {const auto* C=WowLuaApi::GetContext(S); lua_pushstring(S,C && C->FrameManager?TCHAR_TO_UTF8(*C->FrameManager->CurrentMouseButton):"LeftButton"); return 1;});
     const lua_CFunction CastSpell=[](lua_State* S)->int {
         auto* C=WowLuaApi::GetContext(S); const uint32 Id=ResolveSpell(S); if(!C || !C->ConnectionManager || (Id!=6603 && !C->ConnectionManager->PacketHandler.KnownSpells.Contains(Id))) return 0;
@@ -161,7 +166,7 @@ void FWowMacros::RegisterApi(lua_State* L)
             Handler.OnActionButtonsUpdated.Broadcast();
         }
         SaveMacros(S);
-        if(C->EventSystem) { C->EventSystem->FireEvent(TEXT("UPDATE_MACROS")); C->EventSystem->FireEvent(TEXT("ACTIONBAR_SLOT_CHANGED"),{TEXT("0")}); C->EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN")); }
+        if(C->EventSystem) { C->EventSystem->FireEvent(TEXT("UPDATE_MACROS")); C->EventSystem->FireEventNumbers(TEXT("ACTIONBAR_SLOT_CHANGED"),{0.}); C->EventSystem->FireEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN")); }
         return 0;
     });
     if(luaL_dostring(L,WowMacroRuntime::Source)!=0) { UE_LOG(LogTemp,Error,TEXT("Macro runtime: %hs"),lua_tostring(L,-1)); lua_pop(L,1); }
@@ -184,16 +189,28 @@ bool FWowMacros::RunWireMacro(lua_State* L,uint32 Id)
 bool FWowMacros::SetActionTooltip(lua_State* L,int64 Handle,uint32 Id)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C || !C->FrameManager) return false;
-    const int32 Top=lua_gettop(L); lua_getglobal(L,"_IdleWowMacroByWire"); lua_pushinteger(L,Id);
-    if(lua_pcall(L,1,2,0)!=0 || !lua_istable(L,-2)) { lua_settop(L,Top); return false; }
-    lua_getfield(L,-2,"name"); const FString Name=UTF8_TO_TCHAR(lua_tostring(L,-1)); lua_pop(L,1);
-    const int32 Index=lua_tointeger(L,-1);
-    lua_getglobal(L,"GetMacroSpell"); lua_pushinteger(L,Index);
-    uint32 Spell=0; if(lua_pcall(L,1,3,0)==0) Spell=lua_tointeger(L,-1);
+    const int32 Top=lua_gettop(L);
+    lua_getglobal(L,"_IdleWowMacroTooltip"); lua_pushinteger(L,Id);
+    if(lua_pcall(L,1,3,0)!=0 || !lua_isstring(L,-3)) { lua_settop(L,Top); return false; }
+    const FString Name=UTF8_TO_TCHAR(lua_tostring(L,-3));
+    const uint32 Spell=lua_tointeger(L,-2),Item=lua_tointeger(L,-1);
     lua_settop(L,Top);
-    if(Spell) C->FrameManager->TooltipSetSpell(Handle,Spell);
-    else C->FrameManager->TooltipSetText(Handle,Name);
-    return true;
+    if(Item)
+    {
+        lua_pushfstring(L,"item:%d",static_cast<int>(Item));
+        lua_replace(L,2);
+        WowLuaApi::SetHyperlinkTooltip(L);
+        return true;
+    }
+    if(Spell)
+    {
+        const auto* Player = C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+        C->FrameManager->TooltipSetSpell(Handle,Spell,Player ? Player->GetLevel() : 1);
+        return true;
+    }
+    C->FrameManager->TooltipSetText(Handle,Name);
+    C->FrameManager->SetFrameVisible(Handle,true);
+    return false;
 }
 void FWowMacros::CastSent(lua_State* L,uint32 Spell,uint8 Counter)
 {

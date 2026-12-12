@@ -2070,6 +2070,19 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 		return Super::InputKey(Routed);
 	}
 	if(Params.Event==IE_Released) for(const auto& Held:HeldBindingKeys) if(Held.Value==Params.Key) return true;
+	// Release the original pet button even if Ctrl was released first. The
+	// stock FrameXML executes CastPetAction on key-up, once per pressed button.
+	if (const int32* Held = HeldBonusButtons.Find(Params.Key))
+	{
+		if (Params.Event == IE_Released)
+		{
+			const int32 Slot = *Held;
+			HeldBonusButtons.Remove(Params.Key);
+			if (!HeldBonusButtons.FindKey(Slot) && UIManager && UIManager->GetLuaVM())
+				UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("BonusActionButtonUp(%d)"), Slot), TEXT("=bonus_key_up"));
+		}
+		return true;
+	}
 	if(Params.Event==IE_Released && HeldBindingCommands.Remove(Params.Key)) return true;
 	// An unmatched primary release belongs to the original world/UI press.
 	// Crossing out of a frame must not resolve a new binding and swallow its up.
@@ -2132,6 +2145,22 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 		if(!PrimaryMouse || (!IsPointerOverNativeWindow() && GetUiFrameUnderCursor()<0))
 		{
 			const FString Action = FWowKeyBindings::Action(Lua, ChordFor(Params.Key), true);
+			static constexpr TCHAR BonusPrefix[] = TEXT("BONUSACTIONBUTTON");
+			if (Action.StartsWith(BonusPrefix))
+			{
+				const int32 Slot = FCString::Atoi(*Action + (UE_ARRAY_COUNT(BonusPrefix) - 1));
+				if (Params.Event == IE_Pressed && Slot >= 1 && Slot <= 10)
+				{
+					const bool bFirst = !HeldBonusButtons.FindKey(Slot);
+					if (!Wheel) HeldBonusButtons.Add(Params.Key, Slot);
+					if (bFirst)
+					{
+						UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("BonusActionButtonDown(%d)"), Slot), TEXT("=bonus_key_down"));
+						if (Wheel) UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("BonusActionButtonUp(%d)"), Slot), TEXT("=bonus_wheel_up"));
+					}
+				}
+				return true;
+			}
 			if (Action == TEXT("TOGGLESHEATH") || Action == TEXT("VEHICLEPREVSEAT") || Action == TEXT("VEHICLENEXTSEAT"))
 			{
 				if (Params.Event == IE_Pressed && !HeldBindingCommands.Contains(Params.Key))
@@ -2184,6 +2213,11 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 
 void AWowGameplayController::FlushPressedKeys()
 {
+    // Losing focus cancels the visual press without issuing a pet command.
+    if (UIManager && UIManager->GetLuaVM() && UIManager->GetLuaVM()->IsInitialized())
+        for (const auto& Held : HeldBonusButtons)
+            UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("PetActionButton%d:SetButtonState('NORMAL')"), Held.Value), TEXT("=bonus_key_cancel"));
+    HeldBonusButtons.Reset();
     HeldBindingKeys.Reset(); HeldBindingCommands.Reset(); PressedBindingKeys.Reset(); PulsedBindingKeys.Reset();
     Super::FlushPressedKeys();
     if (auto* LocalCharacter = Cast<AWowPlayerCharacter>(GetPawn())) LocalCharacter->ClearHorizontalMovementInput();

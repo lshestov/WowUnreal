@@ -633,6 +633,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
         NextItemComparisonUpdate=Now+.2; LuaVM->BeginCallback();
         WowLuaApi::UpdateGroupState(LuaVM->GetState());
         WowLuaApi::UpdateVehicleState(LuaVM->GetState());
+        WowLuaApi::UpdatePossessionState(LuaVM->GetState());
         WowLuaApi::UpdateDeathState(LuaVM->GetState());
         WowLuaApi::UpdateLootState(LuaVM->GetState());
         WowLuaApi::UpdateGuildState(LuaVM->GetState());

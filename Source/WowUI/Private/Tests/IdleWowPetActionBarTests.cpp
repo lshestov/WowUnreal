@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
+#include "Formats/Dbc/DbcStore.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
@@ -22,6 +23,9 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
         FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath) &&
         Mpq.ReadFile(TEXT("Interface\\FrameXML\\PetActionBarFrame.lua"), PetBarLua) &&
         Mpq.ReadFile(TEXT("Interface\\FrameXML\\SpellBookFrame.lua"), BookLua))) return false;
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
 
     FWowLuaVM Lua;
     if (!Lua.Initialize() || !Lua.ExecuteBuffer(PetBarLua, TEXT("PetActionBarFrame.lua")) ||
@@ -111,7 +115,7 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
         TEXT("SpellButton_OnDrag(TestButton(2)); assert(not CursorHasSpell())"), Lua);
     Expect(TEXT("Left click places the book spell and relocates the displaced Follow command"), TEXT(R"LUA(
         PetActionButton_OnClick(TestButton(2), 'LeftButton')
-        assert(GetPetActionInfo(3) == 'Follow' and select(7, GetPetActionInfo(2)))
+        assert(GetPetActionInfo(3) == 'PET_ACTION_FOLLOW' and select(7, GetPetActionInfo(2)))
     )LUA"), Lua, 0x174, {2,0,0,0, 1,0,0,7, 1,0,0,0, 0x59,0x0A,0,0xC1});
 
     Expect(TEXT("The original lock prevents accidental dragging"), TEXT(R"LUA(

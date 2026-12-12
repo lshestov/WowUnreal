@@ -1533,7 +1533,8 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 	ApplyAnchors(Widget, Def);
 
 	// Ensure frame has minimum size if not auto-sizing
-	if (Slot && Def.Width > 0.f && Def.Height > 0.f && (Def.bSetAllPoints || !Def.Anchors.IsEmpty()))
+	// A setAllPoints child follows its parent's rect, including zero before a popup is placed.
+	if (Slot && Def.Width > 0.f && Def.Height > 0.f && !Def.bSetAllPoints && !Def.Anchors.IsEmpty())
 	{
 		// Double-check that size was set (in case ApplyAnchors didn't handle it)
 		FVector2D CurrentSize = Slot->GetSize();
@@ -1742,8 +1743,9 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 		Resolved.Type == EWowFrameType::EditBox;
 	Entry.bMouseWheelEnabled = Resolved.Scripts.ContainsByPredicate([](const FWowScriptHandler& Script){return Script.Event==TEXT("OnMouseWheel");});
 
-	// Resolve parent handle
-	if (!Resolved.Parent.IsEmpty())
+	// A virtual definition can refer to a parent declared later in the same XML.
+	// Keep the name for inheritance and resolve it only when the widget is instantiated.
+	if (!Resolved.bVirtual && !Resolved.Parent.IsEmpty())
 	{
 		Entry.ParentHandle = FindFrame(Resolved.Parent);
 		if (Entry.ParentHandle == -1)
@@ -1752,7 +1754,7 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 		}
 	}
 
-	// Handle virtual frames (like templates and UIParent)
+	// Only concrete children should inherit a live parent's strata and level.
 	if (const auto* Parent = Frames.Find(Entry.ParentHandle))
 	{
 		if (Resolved.FrameLevel == 0) Resolved.FrameLevel = Parent->Def.FrameLevel + 1;
@@ -1764,7 +1766,6 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 		// Virtual frames don't get widgets but are stored for reference/inheritance
 		Entry.Widget = nullptr;
 		Frames.Add(Handle, MoveTemp(Entry));
-        if(auto* Parent=Frames.Find(Frames[Handle].ParentHandle)) Parent->Children.Add(Handle);
 
 		if (!Resolved.Name.IsEmpty())
 		{
@@ -3350,7 +3351,17 @@ FString FWowFrameManager::DescribeSpell(int32 SpellId,int32 Level,bool Aura,cons
             if(const auto* Template=Source->PacketHandler.ItemTemplates.Find(Item->Entry))
                 Stats.WeaponHands=Template->InventoryType==17?2:1;
     }
-    return FDbcStore::Get().Spells().Description(SpellId,Level,Aura,Stats);
+    FString Description = FDbcStore::Get().Spells().Description(SpellId,Level,Aura,Stats);
+    if (Description.Contains(TEXT("$z"), ESearchCase::CaseSensitive))
+    {
+        // Hearthstones, recall spells and scrolls all refer to the current bind point.
+        const auto* Area = Source ? FDbcStore::Get().AreaTable().GetById(Source->PacketHandler.BindAreaId) : nullptr;
+        FString Home = Area ? Area->Name : FString();
+        if (Home.IsEmpty() && EventSystem) Home = EventSystem->ResolveText(TEXT("HOME_INN"));
+        if (Home.IsEmpty() || Home == TEXT("HOME_INN")) Home = TEXT("your inn");
+        Description.ReplaceInline(TEXT("$z"), *Home, ESearchCase::CaseSensitive);
+    }
+    return Description;
 }
 
 void FWowFrameManager::TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 Level,bool Aura,const FAuraInfo* Applied,
@@ -3366,7 +3377,7 @@ void FWowFrameManager::TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 L
 
 	const auto& Spells=FDbcStore::Get().Spells(); const auto* Spell=Spells.GetById(SpellId);
 	if(!Spell) { SetFrameVisible(TooltipHandle,false); return; }
-    const bool bBrief = Style == ETooltipSpellStyle::ShapeshiftBrief;
+    const bool bBrief = Style == ETooltipSpellStyle::RankOnTitleBrief;
     if (Style != ETooltipSpellStyle::Default && !Spell->Rank.IsEmpty())
         TooltipAddDoubleLine(TooltipHandle, Spell->SpellName, Spell->Rank, 1, 1, 1, .7f, .7f, .7f);
     else

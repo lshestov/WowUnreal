@@ -21,20 +21,20 @@
     {"op":"wait_world","timeout":140},
     {"op":"wait_floor","timeout":80},
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARLOCK' and IsSpellKnown(688)); CastSpellByID(688)"},
-    {"op":"lua_wait","condition":"UnitExists('pet') and UnitName('pet')=='Imp' and PetActionButton1:IsVisible() and PetActionButton2:IsVisible() and GetPetActionInfo(1)=='Attack' and GetPetActionInfo(2)=='Follow'","timeout":20},
+    {"op":"lua_wait","condition":"UnitExists('pet') and UnitName('pet')=='Imp' and PetActionButton1:IsVisible() and PetActionButton2:IsVisible() and GetPetActionInfo(1)=='PET_ACTION_ATTACK' and GetPetActionInfo(2)=='PET_ACTION_FOLLOW'","timeout":20},
     {"op":"lua","code":"SetCVar('lockActionBars','0'); LOCK_ACTIONBAR='0'; print('QA_MOVE pet-swap')"},
     {"op":"capture","name":"01-imp-attack-follow-before-drag"},
     {"op":"drag_frame","name":"PetActionButton1","destination":"PetActionButton2"},
     {"op":"capture","name":"02-imp-bar-after-drag"},
-    {"op":"lua_wait","condition":"GetPetActionInfo(1)=='Follow' and GetPetActionInfo(2)=='Attack' and not GetCursorInfo()","timeout":10},
+    {"op":"lua_wait","condition":"GetPetActionInfo(1)=='PET_ACTION_FOLLOW' and GetPetActionInfo(2)=='PET_ACTION_ATTACK' and not GetCursorInfo()","timeout":10},
     {"op":"lua","code":"print('QA_MOVE pet-same-slot')"},
     {"op":"drag_frame","name":"PetActionButton1","destination":"PetActionButton1"},
-    {"op":"lua","code":"assert(GetPetActionInfo(1)=='Follow' and GetPetActionInfo(2)=='Attack' and not GetCursorInfo())"}
+    {"op":"lua","code":"assert(GetPetActionInfo(1)=='PET_ACTION_FOLLOW' and GetPetActionInfo(2)=='PET_ACTION_ATTACK' and not GetCursorInfo())"}
   ],
   "qaRelogSteps": [
     {"op":"wait_world","timeout":140},
     {"op":"wait_floor","timeout":80},
-    {"op":"lua_wait","condition":"UnitExists('pet') and UnitName('pet')=='Imp' and PetActionButton1:IsVisible() and PetActionButton2:IsVisible() and GetPetActionInfo(1)=='Follow' and GetPetActionInfo(2)=='Attack'","timeout":20},
+    {"op":"lua_wait","condition":"UnitExists('pet') and UnitName('pet')=='Imp' and PetActionButton1:IsVisible() and PetActionButton2:IsVisible() and GetPetActionInfo(1)=='PET_ACTION_FOLLOW' and GetPetActionInfo(2)=='PET_ACTION_ATTACK'","timeout":20},
     {"op":"capture","name":"03-imp-follow-attack-after-relog"}
   ]
 }

@@ -70,40 +70,105 @@ function DeleteMacro(id)
     _IdleWowMacrosChanged(value.uid)
 end
 function GetMacroBody(id) local value=row(id); return value and value.body end
-function GetMacroSpell(id)
-    local value=row(id); if not value then return end
-    if value.spell then local name,rank=GetSpellInfo(value.spell); return name,rank,value.spell end
-    for line in value.body:gmatch('[^\r\n]+') do
-        local sequence=line:match('^%s*/castsequence%s+(.+)')
-        local random=line:match('^%s*/castrandom%s+(.+)')
-        local action=line:match('^%s*/cast%s+(.+)') or line:match('^%s*#showtooltip%s+(.+)') or sequence or random
-        if action then
-            action=SecureCmdOptionParse(action)
-            if sequence and action then action=type(QueryCastSequence)=='function' and select(3,QueryCastSequence(action)) or action:gsub('^reset=[^%s]+%s*',''):match('^%s*([^,]+)') elseif random and action then action=action:match('^%s*([^,]+)') end
-            local spell=action and _IdleWowResolveMacroSpell(action)
-            if spell then local name,rank=GetSpellInfo(spell); return name,rank,spell end
+
+local displayCommands={
+    ['/cast']='action', ['/spell']='action', ['/use']='action',
+    ['/castsequence']='sequence', ['/castrandom']='random', ['/userandom']='random',
+    ['/equip']='equip', ['/eq']='equip', ['/equipslot']='equipslot',
+    ['#show']='show', ['#showtooltip']='show',
+}
+
+local function displayItem(action)
+    local link=action:match('item:(%d+)')
+    if link then return tonumber(link) end
+    local bag,slot=action:match('^(%d+)%s+(%d+)$')
+    if bag then return GetContainerItemID(tonumber(bag),tonumber(slot)) end
+    local inventorySlot=action:match('^(%d+)$')
+    if inventorySlot then return GetInventoryItemID('player',tonumber(inventorySlot)) end
+    return _IdleWowResolveMacroItem(action)
+end
+
+local function displayAction(body)
+    local action,command,detailed,dynamic,conditional
+    for line in body:gmatch('[^\r\n]+') do
+        local token,args=line:match('^%s*(%S+)%s*(.-)%s*$')
+        token=token and token:lower()
+        local kind=displayCommands[token]
+        if token=='#showtooltip' then detailed=true end
+        if kind and args~='' then
+            if args=='none' then break end
+            if not action then
+                local option=SecureCmdOptionParse(args)
+                if option and option~='' then action,command=option,kind end
+            end
+            conditional=conditional or args:sub(1,1)=='['
+            dynamic=dynamic or conditional or args:match('^%d') or kind=='sequence'
+            if kind=='show' or not dynamic then break end
         end
     end
+    return action,command,detailed,conditional
+end
+
+local function resolveDisplayAction(value,action,command)
+    if value.spell then return value.spell end
+    if value.item then
+        local item=_IdleWowResolveMacroItem(tostring(value.item))
+        if item then return nil,item end
+    end
+    if not action then return end
+
+    if command=='sequence' and type(QueryCastSequence)=='function' then
+        local _,item,spell=QueryCastSequence(action)
+        if item then return nil,displayItem(item) end
+        if spell then return _IdleWowResolveMacroSpell(spell) end
+        return
+    end
+    if command=='sequence' then action=action:gsub('^reset=[^%s]+%s*','') end
+    if command=='sequence' or command=='random' then action=action:match('^%s*([^,]-)%s*,') or action end
+    if command=='equipslot' then action=action:match('^%d+%s+(.+)$') end
+    if not action or action=='' then return end
+    local item=displayItem(action)
+    if item or action:match('^%d') or command=='equip' or command=='equipslot' then return nil,item end
+    return _IdleWowResolveMacroSpell(action)
+end
+
+local function presentation(value)
+    local action,command,detailed,conditional=displayAction(value.body)
+    local spell,item=resolveDisplayAction(value,action,command)
+    return spell,item,detailed,conditional
+end
+
+function _IdleWowMacroTooltip(wire)
+    local value=_IdleWowMacroByWire(wire)
+    if not value then return end
+    local spell,item,detailed=presentation(value)
+    if detailed then return value.name,spell,item end
+    return value.name
+end
+
+function GetMacroSpell(id)
+    local value=row(id); if not value then return end
+    local spell=presentation(value)
+    if spell then local name,rank=GetSpellInfo(spell); return name,rank,spell end
 end
 function GetMacroItem(id)
     local value=row(id); if not value then return end
-    local item=value.item
-    if not item then for line in value.body:gmatch('[^\r\n]+') do
-        local sequence=line:match('^%s*/castsequence%s+(.+)')
-        local action=line:match('^%s*/use%s+(.+)') or sequence
-        if action then item=SecureCmdOptionParse(action); if sequence and item then item=type(QueryCastSequence)=='function' and select(2,QueryCastSequence(item)) or nil end; if item then break end end
-    end end
-    if item then local id=_IdleWowResolveMacroItem(tostring(item)); if id then local name,link=GetItemInfo(id); return name,link end end
+    local _,item=presentation(value)
+    if item then local name,link=GetItemInfo(item); return name,link end
 end
 function SetMacroSpell(id,spell) local value=row(id); if value then value.spell=spell and _IdleWowResolveMacroSpell(tostring(spell)); _IdleWowMacrosChanged() end end
 function SetMacroItem(id,item) local value=row(id); if value then value.item=item; _IdleWowMacrosChanged() end end
+local function displayIcon(value,spell,item)
+    if spell then return select(3,GetSpellInfo(spell)) or value.icon end
+    if item then return select(10,GetItemInfo(item)) or value.icon end
+    return value.icon
+end
 function GetMacroInfo(id)
     local value=row(id); if not value then return end
     local texture=value.icon
     if texture==GetMacroIconInfo(1) then
-        local _,_,spell=GetMacroSpell(id)
-        if spell then texture=select(3,GetSpellInfo(spell)) or texture
-        else local item=GetMacroItem(id); if item then texture=select(10,GetItemInfo(item)) or texture end end
+        local spell,item=presentation(value)
+        texture=displayIcon(value,spell,item)
     end
     return value.name,texture,value.body
 end
@@ -230,20 +295,108 @@ local function actionMacro(slot)
     local kind,uid=oldInfo(slot)
     if kind=='macro' then local value,index=_IdleWowMacroByWire(uid); return value,index,true end
 end
+
+local conditionalSlots={}
+local conditionListener,lastModifiers
+local function modifierMask()
+    return (truth(IsShiftKeyDown()) and 1 or 0)
+        +(truth(IsControlKeyDown()) and 2 or 0)
+        +(truth(IsAltKeyDown()) and 4 or 0)
+end
+local function refreshConditionalSlots()
+    local changed={}
+    for slot,previous in pairs(conditionalSlots) do
+        local value=actionMacro(slot)
+        if not value or value.uid~=previous.uid then
+            conditionalSlots[slot]=nil
+        else
+            local spell,item,_,conditional=presentation(value)
+            if not conditional then
+                conditionalSlots[slot]=nil
+            elseif spell~=previous.spell or item~=previous.item then
+                previous.spell,previous.item=spell,item
+                changed[#changed+1]=slot
+            end
+        end
+    end
+    if not next(conditionalSlots) then conditionListener:Hide() end
+    -- FrameXML reads the texture again inside the slot notification.
+    for _,slot in ipairs(changed) do _IdleWowMacroSlotChanged(slot) end
+end
+local function watchConditionalSlot(slot,value,spell,item,conditional)
+    slot=tonumber(slot)
+    if not slot then return end
+    if not conditional then
+        if conditionalSlots[slot] then
+            conditionalSlots[slot]=nil
+            if conditionListener and not next(conditionalSlots) then conditionListener:Hide() end
+        end
+        return
+    end
+    local state=conditionalSlots[slot]
+    if not state or state.uid~=value.uid or state.body~=value.body then
+        conditionalSlots[slot]={uid=value.uid,body=value.body,spell=spell,item=item}
+    end
+    if not conditionListener and type(CreateFrame)=='function' then
+        conditionListener=CreateFrame('Frame',nil,UIParent)
+        if not conditionListener then return end
+        lastModifiers=modifierMask()
+        local elapsed=0
+        conditionListener:RegisterEvent('PLAYER_TARGET_CHANGED')
+        conditionListener:SetScript('OnEvent',refreshConditionalSlots)
+        conditionListener:SetScript('OnUpdate',function(_,dt)
+            elapsed=elapsed+dt
+            if elapsed<0.05 then return end
+            elapsed=0
+            local modifiers=modifierMask()
+            if modifiers==lastModifiers then return end
+            lastModifiers=modifiers
+            refreshConditionalSlots()
+        end)
+    elseif conditionListener and not conditionListener:IsShown() then
+        lastModifiers=modifierMask()
+        conditionListener:Show()
+    end
+end
+
 function GetActionInfo(slot)
     local value,index,macro=actionMacro(slot)
     if macro then if value then return 'macro',index end; return end
     return oldInfo(slot)
 end
 function HasAction(slot) local value,_,macro=actionMacro(slot); if macro then return value~=nil end; return oldHas(slot) end
-function GetActionTexture(slot) local value,index,macro=actionMacro(slot); if macro then return value and select(2,GetMacroInfo(index)) end; return oldTexture(slot) end
+function GetActionTexture(slot)
+    local value,_,macro=actionMacro(slot)
+    local automatic=value and value.icon==GetMacroIconInfo(1)
+    if value and (automatic or value.body:find('[',1,true)) then
+        local spell,item,_,conditional=presentation(value)
+        watchConditionalSlot(slot,value,spell,item,conditional)
+        return automatic and displayIcon(value,spell,item) or value.icon
+    end
+    watchConditionalSlot(slot)
+    if value then return value.icon end
+    if not macro then return oldTexture(slot) end
+end
 function GetActionText(slot) local value,_,macro=actionMacro(slot); if macro then return value and value.name or '' end; return oldText(slot) end
 function GetActionCooldown(slot)
-    local value,index,macro=actionMacro(slot)
-    if macro then local _,_,spell=GetMacroSpell(index); if spell then return GetSpellCooldown(spell) end; return 0,0,1 end
+    local value,_,macro=actionMacro(slot)
+    if macro then
+        if value then
+            local spell,item=presentation(value)
+            if spell then return GetSpellCooldown(spell) end
+            if item then return GetItemCooldown(item) end
+        end
+        return 0,0,1
+    end
     return oldCooldown(slot)
 end
-function GetActionCount(slot) local value,index,macro=actionMacro(slot); if macro then local item=GetMacroItem(index); return item and GetItemCount(item) or 0 end; return oldCount(slot) end
+function GetActionCount(slot)
+    local value,_,macro=actionMacro(slot)
+    if not macro then return oldCount(slot) end
+    if not value then return 0 end
+    local _,item=presentation(value)
+    return item and GetItemCount(item) or 0
+end
 function IsUsableAction(slot) local value,index,macro=actionMacro(slot); if macro then local _,_,spell=GetMacroSpell(index); if spell then return IsUsableSpell(spell) end; return value~=nil,false end; return oldUsable(slot) end
 function GetCursorInfo() local kind,id,detail=oldCursor(); if kind=='macro' then local _,index=_IdleWowMacroByWire(id); return kind,index end; return kind,id,detail end
 )LUA";

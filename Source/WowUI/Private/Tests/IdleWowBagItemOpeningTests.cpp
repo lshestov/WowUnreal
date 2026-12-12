@@ -94,6 +94,22 @@ bool FWowBagItemOpeningTest::RunTest(const FString&)
     if (TestTrue(TEXT("A consumable queues its normal use packet"), Socket.SendQueue.Dequeue(Use)))
         TestEqual(TEXT("Consumable uses CMSG_USE_ITEM"), Use.Opcode, uint32(0xAB));
     TestTrue(TEXT("The consumable sends no second packet"), Socket.SendQueue.IsEmpty());
+    Packets.QuestLog.AddDefaulted_GetRef().QuestId = 783;
+    Packets.QuestTemplates.Add(783).SourceItemId = 118;
+    Packets.Merchant.Open = true;
+    TestTrue(TEXT("A tracker row uses its inventory instance even with a vendor open"),
+        Lua.ExecuteString(TEXT("UseQuestLogSpecialItem(1)")));
+    FWowWorldSocket::FQueuedPacket Tracked;
+    if (TestTrue(TEXT("One tracker click produces a request"), Socket.SendQueue.Dequeue(Tracked)))
+    {
+        TestEqual(TEXT("Tracker use cannot sell the item"), Tracked.Opcode, uint32(0xAB));
+        TestTrue(TEXT("Backpack slot 25, spell 439, GUID 4, no explicit target"), Tracked.Frame.Num() == 30 &&
+            Tracked.Frame[6] == 255 && Tracked.Frame[7] == 25 && Tracked.Frame[9] == 0xb7 && Tracked.Frame[10] == 1 &&
+            Tracked.Frame[13] == 4 && Tracked.Frame[26] == 0);
+    }
+    Player.SetField(PlayerField::PACK_SLOT_START + 4, 0);
+    TestTrue(TEXT("A cached item outside the bag and a quest ID used as a row cannot dispatch"),
+        Lua.ExecuteString(TEXT("UseQuestLogSpecialItem(1); UseQuestLogSpecialItem(783)")) && Socket.SendQueue.IsEmpty());
     return true;
 }
 #endif

@@ -128,6 +128,106 @@ FWowItemEntity* BagItem(FWowLuaContext* C,int32 Bag,int32 Slot)
     return C->EntityManager->FindItem(Guid);
 }
 FWowItemEntity* Equipped(FWowLuaContext* C,int32 Slot);
+
+bool Position(FWowLuaContext* C,int32 Bag,int32 Slot,uint8& WireBag,uint8& WireSlot);
+
+struct FQuestSpecialItem
+{
+    const FWowItemEntity* Instance = nullptr;
+    const FWowItemTemplate* Data = nullptr;
+    uint8 Bag = 255;
+    uint8 Slot = 0;
+};
+
+FQuestSpecialItem FindQuestSpecialItem(FWowLuaContext* Context, double QuestIndex)
+{
+    if (!Context || !Context->ConnectionManager || !Context->EntityManager) return {};
+    const auto* Player = Context->EntityManager->GetLocalPlayer();
+    const auto& Packets = Context->ConnectionManager->PacketHandler;
+    if (!Player || !(QuestIndex >= 1 && QuestIndex < Packets.QuestLog.Num() + 1.0)) return {};
+
+    const uint32 QuestId = Packets.QuestLog[static_cast<int32>(QuestIndex) - 1].QuestId;
+    Context->ConnectionManager->RequestQuestTemplate(QuestId);
+    const auto* Quest = Packets.QuestTemplates.Find(QuestId);
+    if (!Quest) return {};
+
+    const auto FindCarriedItem = [&](uint32 ItemId) -> FQuestSpecialItem
+    {
+        if (!ItemId) return {};
+        const auto Matches = [Player, ItemId](const FWowItemEntity* Item)
+        {
+            return Item && Item->Entry == ItemId && Item->GetOwnerGuid() == Player->Guid &&
+                (!Item->GetMaxDurability() || Item->GetDurability());
+        };
+        const auto Resolve = [Context, ItemId](const FWowItemEntity* Item, int32 Bag, int32 Slot) -> FQuestSpecialItem
+        {
+            const auto* Data = Template(Context, ItemId);
+            if (!Data || !Data->UseSpellId) return {};
+            FQuestSpecialItem Result{Item, Data, 255, uint8(Slot - 1)};
+            if (Bag != 255 && !Position(Context, Bag, Slot, Result.Bag, Result.Slot)) return {};
+            return Result;
+        };
+        for (int32 Bag = 0; Bag <= 4; ++Bag)
+        {
+            const int32 Count = Slots(Context, Bag);
+            for (int32 Slot = 1; Slot <= Count; ++Slot)
+                if (const auto* Item = BagItem(Context, Bag, Slot); Matches(Item)) return Resolve(Item, Bag, Slot);
+        }
+        for (int32 Slot = 1; Slot <= 19; ++Slot)
+            if (const auto* Item = Equipped(Context, Slot); Matches(Item)) return Resolve(Item, 255, Slot);
+        return {};
+    };
+
+    if (const auto Item = FindCarriedItem(Quest->SourceItemId); Item.Instance) return Item;
+    if (Quest->Flags & FWowQuestTemplate::DisplayItemInTrackerFlag)
+        for (const uint32 ItemId : Quest->ObjectiveSourceItemId)
+            if (const auto Item = FindCarriedItem(ItemId); Item.Instance) return Item;
+    return {};
+}
+
+int QuestSpecialItemInfo(lua_State* L)
+{
+    const auto Item = FindQuestSpecialItem(WowLuaApi::GetContext(L), luaL_checknumber(L, 1));
+    if (!Item.Instance) return 0;
+    lua_pushstring(L, TCHAR_TO_UTF8(*Link(Item.Data, Item.Instance->Entry)));
+    lua_pushstring(L, TCHAR_TO_UTF8(*Icon(Item.Data)));
+    int32 Charges = 0;
+    for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(Item.Data->Spells); ++Slot)
+    {
+        const auto& Spell = Item.Data->Spells[Slot];
+        if (Spell.Id && Spell.Trigger == 0)
+        {
+            Charges = static_cast<int32>(Item.Instance->GetSpellCharges(Slot));
+            break;
+        }
+    }
+    lua_pushinteger(L, Charges);
+    return 3;
+}
+
+int QuestSpecialItemCooldown(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto Item = FindQuestSpecialItem(Context, luaL_checknumber(L, 1));
+    return Item.Instance ? PushItemCooldown(L, Context, Item.Instance->Entry) : 0;
+}
+
+int QuestSpecialItemRange(lua_State* L)
+{
+    const auto Item = FindQuestSpecialItem(WowLuaApi::GetContext(L), luaL_checknumber(L, 1));
+    if (!Item.Instance) { lua_pushnil(L); return 1; }
+    return WowLuaApi::PushItemUseRange(L, Item.Data->UseSpellId, 2);
+}
+
+int UseQuestSpecialItem(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto Item = FindQuestSpecialItem(Context, luaL_checknumber(L, 1));
+    // A tracker click uses the carried instance directly, even with a merchant open.
+    if (Item.Instance) Context->ConnectionManager->SendUseItem(Item.Bag, Item.Slot, Item.Instance->Guid, Item.Data->UseSpellId);
+    return 0;
+}
+
 FWowItemEntity* PurchaseItem(lua_State* L,FWowLuaContext* C,int32 EquippedArgument)
 {
     const int32 Bag=luaL_checkinteger(L,1),Slot=luaL_checkinteger(L,2);
@@ -1029,6 +1129,14 @@ int WowLuaApi::SetBagItemTooltip(lua_State* L)
     if(Item) ItemTooltip(L,C,H,Template(C,Item->Entry),Item->Entry,Item); else C->FrameManager->SetFrameVisible(H,false);
     lua_pushboolean(L,0); lua_pushinteger(L,Item?ItemRepairCost(C,*Item):0); return 2;
 }
+int WowLuaApi::SetQuestLogSpecialItemTooltip(lua_State* L)
+{
+    auto* Context = GetContext(L);
+    const auto Item = FindQuestSpecialItem(Context, luaL_checknumber(L, 2));
+    if (Item.Instance && Context->FrameManager)
+        ItemTooltip(L, Context, Handle(L), Item.Data, Item.Instance->Entry, Item.Instance);
+    return 0;
+}
 int WowLuaApi::SetInventoryItemTooltip(lua_State* L)
 {
     auto* C=GetContext(L); if(!C || !C->FrameManager) return 0;
@@ -1351,6 +1459,10 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
     RegisterItem(L,"IsEquippableItem",[](lua_State* S)->int {const auto* T=Template(GetContext(S),ItemId(S,1)); lua_pushboolean(S,T && T->InventoryType!=0); return 1;});
     RegisterItem(L,"IsEquippedItem",[](lua_State* S)->int {auto* C=GetContext(S); const uint32 Id=ItemId(S,1); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; bool Found=false; if(P) for(uint8 I=0;I<19;++I) if(const auto* Item=C->EntityManager->FindItem(P->GetEquipmentItemGuid(I))) Found|=Item->Entry==Id; lua_pushboolean(S,Found); return 1;});
     RegisterItem(L,"GetItemInfo",Info); RegisterItem(L,"GetContainerItemInfo",BagInfo); RegisterItem(L,"GetContainerItemLink",BagLink);
+    RegisterItem(L, "GetQuestLogSpecialItemInfo", QuestSpecialItemInfo);
+    RegisterItem(L, "GetQuestLogSpecialItemCooldown", QuestSpecialItemCooldown);
+    RegisterItem(L, "IsQuestLogSpecialItemInRange", QuestSpecialItemRange);
+    RegisterItem(L, "UseQuestLogSpecialItem", UseQuestSpecialItem);
     RegisterItem(L,"GetInventoryItemTexture",InventoryTexture); RegisterItem(L,"GetInventoryItemLink",InventoryLink);
     RegisterItem(L,"GetContainerNumFreeSlots",CountFreeSlots);
     RegisterItem(L,"GetContainerFreeSlots",ListFreeSlots);
@@ -1465,6 +1577,7 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
 void WowLuaApi::RegisterItemApi(lua_State*) {}
 int WowLuaApi::SetBagItemTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetInventoryItemTooltip(lua_State*) { return 0; }
+int WowLuaApi::SetQuestLogSpecialItemTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetHyperlinkTooltip(lua_State*) { return 0; }
 void WowLuaApi::ShowQuestItemTooltip(lua_State*,int64,uint32) {}
 void WowLuaApi::ShowSocketingTooltip(lua_State*,uint32,const FWowItemEntity*,bool) {}

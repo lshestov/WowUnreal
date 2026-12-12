@@ -20,6 +20,11 @@ const TArray<FBinding>& Defaults()
         {"HEADER_ACTIONBAR","",{}},{"ACTIONBUTTON1","1",EKeys::One},{"ACTIONBUTTON2","2",EKeys::Two},{"ACTIONBUTTON3","3",EKeys::Three},
         {"ACTIONBUTTON4","4",EKeys::Four},{"ACTIONBUTTON5","5",EKeys::Five},{"ACTIONBUTTON6","6",EKeys::Six},{"ACTIONBUTTON7","7",EKeys::Seven},
         {"ACTIONBUTTON8","8",EKeys::Eight},{"ACTIONBUTTON9","9",EKeys::Nine},{"ACTIONBUTTON10","0",EKeys::Zero},{"ACTIONBUTTON11","-",EKeys::Hyphen},{"ACTIONBUTTON12","=",EKeys::Equals},
+        // WTF/DefaultBindings.wtf. FrameXML dispatches these on both press and release.
+        {"BONUSACTIONBUTTON1","CTRL-1",{}},{"BONUSACTIONBUTTON2","CTRL-2",{}},{"BONUSACTIONBUTTON3","CTRL-3",{}},
+        {"BONUSACTIONBUTTON4","CTRL-4",{}},{"BONUSACTIONBUTTON5","CTRL-5",{}},{"BONUSACTIONBUTTON6","CTRL-6",{}},
+        {"BONUSACTIONBUTTON7","CTRL-7",{}},{"BONUSACTIONBUTTON8","CTRL-8",{}},{"BONUSACTIONBUTTON9","CTRL-9",{}},
+        {"BONUSACTIONBUTTON10","CTRL-0",{}},
         {"HEADER_INTERFACE","",{}},{"TOGGLEBACKPACK","B",EKeys::B},{"TOGGLECHARACTER0","C",EKeys::C},{"TOGGLEQUESTLOG","L",EKeys::L},
         {"TOGGLESPELLBOOK","P",EKeys::P},{"TOGGLETALENTS","N",EKeys::N},{"TOGGLEWORLDMAP","M",EKeys::M},{"TOGGLEGUILDTAB","J",EKeys::J},
         {"OPENCHAT","ENTER",EKeys::Enter},{"TOGGLEGAMEMENU","ESCAPE",EKeys::Escape},{"TARGETNEARESTENEMY","TAB",EKeys::Tab},

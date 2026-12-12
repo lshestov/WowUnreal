@@ -484,7 +484,13 @@ void FWowPacketHandler::HandleQuestQueryResponse(FPacketReader& R)
     R.Skip(16);
     Q.Title=R.ReadCString(); Q.Objectives=R.ReadCString(); Q.Details=R.ReadCString(); Q.AreaDescription=R.ReadCString(); Q.CompletedText=R.ReadCString();
     if(!R.CanRead(64+48+4)) return;
-    for(int32 I=0; I<4; ++I) { Q.CreatureId[I]=R.ReadU32(); Q.CreatureCount[I]=R.ReadU32(); R.Skip(8); }
+    for (int32 I = 0; I < 4; ++I)
+    {
+        Q.CreatureId[I] = R.ReadU32();
+        Q.CreatureCount[I] = R.ReadU32();
+        Q.ObjectiveSourceItemId[I] = R.ReadU32();
+        R.Skip(4); // Source-item count is unused by the tracker.
+    }
     for(int32 I=0; I<6; ++I) { Q.ItemId[I]=R.ReadU32(); Q.ItemCount[I]=R.ReadU32(); }
     for(int32 I=0; I<4; ++I) Q.ObjectiveText[I]=R.ReadCString();
     QuestTemplates.Add(Q.Id,MoveTemp(Q)); OnQuestLogChanged.Broadcast();

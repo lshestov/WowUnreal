@@ -62,6 +62,7 @@ public:
     virtual void ProcessPlayerInput(float DeltaTime,bool bGamePaused) override;
     TMap<FKey,FKey> HeldBindingKeys;
     TSet<FKey> PressedBindingKeys, HeldBindingCommands, PulsedBindingKeys;
+    TMap<FKey, int32> HeldBonusButtons;
     bool bProbeSyntheticKeyboard=false;
     bool CanAcceptNativeCharacter() const { return !GameplayProbe || bProbeSyntheticKeyboard; }
 

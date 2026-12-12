@@ -1,4 +1,5 @@
 #include "WowPacketHandler.h"
+#include "WowQuestItemProgress.h"
 #include "WowUpdateFields.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowInteraction, Log, All);
@@ -545,9 +546,17 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     R.Skip(8); // Item limit category, holiday.
 
     const auto& Stored=ItemTemplates.Add(Item.Id,MoveTemp(Item));
+    // WatchFrame decides whether to allocate an item button on QUEST_LOG_UPDATE.
+    // The item query can finish after the owned stack and quest have arrived.
+    const bool bRefreshTracker = Stored.UseSpellId && QuestLog.ContainsByPredicate([&](const auto& Row)
+    {
+        const auto* Quest = QuestTemplates.Find(Row.QuestId);
+        return Quest && WowQuestItemProgress::IsTrackerSource(*Quest, Stored.Id);
+    });
     RefreshAuctionLists(Stored.Id);
     bool LootChanged=false;
     for (auto& LootItem : Loot.Items) if (LootItem.ItemId==Stored.Id) { LootItem.Name=Stored.Name; LootItem.Quality=Stored.Quality; LootChanged=true; }
     if (LootChanged) {++Loot.Revision; OnLootOpened.Broadcast(Loot.Guid,Loot.Type,Loot.Gold,Loot.Items);}
     OnPlayerInventoryUpdate.Broadcast();
+    if (bRefreshTracker) OnQuestLogChanged.Broadcast();
 }

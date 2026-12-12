@@ -3345,11 +3345,26 @@ bool FHudMacroFlow::RunTest(const FString&)
     if(!FDbcStore::Get().IsLoaded()) FDbcStore::Get().LoadAll(Mpq);
     if(!FDbcStore::Get().IsDeferredLoaded()) FDbcStore::Get().LoadDeferred(Mpq);
     FHudFixture F;
+    bool ShiftDown=false;
+    F.Context.KeyDown=[&](const FKey& Key) { return ShiftDown && Key==EKeys::LeftShift; };
     TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
     F.Context.ConnectionManager=Connection.Get(); F.Context.EntityManager=&Connection->PacketHandler.EntityManager;
-    auto& H=Connection->PacketHandler; H.KnownSpells.Add(78); H.ActionButtons.SetNumZeroed(144);
+    auto& H=Connection->PacketHandler; H.KnownSpells.Append({78,6673}); H.ActionButtons.SetNumZeroed(144);
+    H.ActionButtons[0]=78;
     H.EntityManager.LocalPlayerGuid = 1;
-    H.EntityManager.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    auto& Player=H.EntityManager.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    constexpr uint32 TrinketId=18854;
+    constexpr uint64 TrinketGuid=0x4000000000000001ULL;
+    const auto* TrinketModel=FDbcStore::Get().ItemUi().ItemModel(TrinketId);
+    if(!TestNotNull(TEXT("Original item record for Insignia of the Alliance"),TrinketModel)) return false;
+    FWowItemTemplate Trinket;
+    Trinket.Id=TrinketId; Trinket.Name=TEXT("Insignia of the Alliance"); Trinket.Quality=3;
+    Trinket.DisplayId=TrinketModel->DisplayId; Trinket.InventoryType=TrinketModel->InventoryType;
+    H.ItemTemplates.Add(TrinketId,Trinket);
+    auto& Item=H.EntityManager.PromoteToTyped(TrinketGuid,WowTypeMask::OBJECT|WowTypeMask::ITEM);
+    Item.Entry=TrinketId; Item.SetField(ItemField::OWNER,1); Item.SetField(ItemField::STACK_COUNT,1);
+    const uint16 TrinketField=PlayerField::INV_SLOT_HEAD+2*PlayerField::EQUIPMENT_SLOT_TRINKET1;
+    Player.SetField(TrinketField,uint32(TrinketGuid & 0xffffffffu)); Player.SetField(TrinketField+1,uint32(TrinketGuid>>32));
     Connection->OnMacroUse.BindLambda([&F](uint32 Id) { return FWowMacros::RunWireMacro(F.Lua.GetState(),Id); });
     TestTrue(TEXT("Account and character macros support editing, display indices and action pickup"),F.Lua.ExecuteString(TEXT(R"LUA(
         assert(GetNumMacros()==0 and select(2,GetNumMacros())==0)
@@ -3374,6 +3389,87 @@ bool FHudMacroFlow::RunTest(const FString&)
     )LUA")));
     const uint32 Wire=H.ActionButtons[83]&0xffffff;
     TestTrue(TEXT("Network invocation resolves an opaque macro identity"),Wire>=4096 && Connection->UseActionSlot(83));
+    TestTrue(TEXT("Macro icon, item and spell queries, and tooltips reflect the same display command"),F.Lua.ExecuteString(TEXT(R"LUA(
+        local _,_,originalBody=GetMacroInfo(CharacterMacro)
+        local shout,_,shoutIcon=GetSpellInfo(6673)
+        local itemName,itemLink=GetItemInfo(18854)
+        local itemIcon=select(10,GetItemInfo(18854))
+        assert(shoutIcon and itemIcon and shoutIcon~=itemIcon and itemName=='Insignia of the Alliance')
+        local tip=CreateFrame('GameTooltip','MacroPresentationTip',UIParent)
+        tip:SetOwner(UIParent,'ANCHOR_RIGHT')
+
+        assert(EditMacro(CharacterMacro,nil,1,'/cast '..shout)==CharacterMacro)
+        assert(GetActionTexture(84)==shoutIcon and select(3,GetMacroSpell(CharacterMacro))==6673)
+        assert(not tip:SetAction(84) and tip:IsVisible() and tip:NumLines()==1)
+        assert(MacroPresentationTipTextLeft1:GetText()=='Character' and not tip:GetSpell() and not tip:GetItem())
+
+        EditMacro(CharacterMacro,nil,1,'#showtooltip 13\n/use 13')
+        local displayedItem,link=GetMacroItem(CharacterMacro)
+        assert(displayedItem==itemName and link==itemLink and not GetMacroSpell(CharacterMacro))
+        assert(GetActionTexture(84)==itemIcon and GetActionCount(84)==1)
+        assert(tip:SetAction(84) and not tip:GetSpell() and tip:GetItem()==itemName)
+
+        EditMacro(CharacterMacro,nil,2,'#show 13\n/cast '..shout)
+        assert(GetActionTexture(84)==GetMacroIconInfo(2) and GetMacroItem(CharacterMacro)==itemName)
+        assert(not tip:SetAction(84) and tip:NumLines()==1 and not tip:GetSpell() and not tip:GetItem())
+        EditMacro(CharacterMacro,nil,1,'#show 13\n/cast '..shout)
+        assert(GetActionTexture(84)==itemIcon)
+
+        local shift=IsShiftKeyDown
+        IsShiftKeyDown=function() return false end
+        EditMacro(CharacterMacro,nil,1,'#showtooltip [mod:shift] 13; '..shout..'\n/cast '..shout)
+        assert(tip:SetAction(84) and select(3,tip:GetSpell())==6673 and not tip:GetItem())
+        IsShiftKeyDown=function() return 1 end
+        assert(tip:SetAction(84) and tip:GetItem()==itemName and not tip:GetSpell())
+        IsShiftKeyDown=shift
+
+        local kind,id=GetActionInfo(84)
+        assert(kind=='macro' and id==CharacterMacro and GetActionText(84)=='Character')
+        local adjacentKind,adjacentId=GetActionInfo(1)
+        assert(adjacentKind=='spell' and adjacentId==78)
+        EditMacro(CharacterMacro,nil,1,originalBody)
+    )LUA")));
+    TestTrue(TEXT("A conditional macro can begin with only its name while the tooltip is open"),F.Lua.ExecuteString(TEXT(R"LUA(
+        MacroOriginalBody=GetMacroBody(CharacterMacro)
+        local shout=GetSpellInfo(6673)
+        EditMacro(CharacterMacro,nil,1,'#showtooltip [mod:shift] 13; [@target,exists] '..shout)
+        MacroConditionalIcon=GetActionTexture(84)
+        MacroConditionalTip=CreateFrame('GameTooltip','MacroConditionalTip',UIParent)
+        MacroConditionalTip:SetOwner(UIParent,'ANCHOR_RIGHT')
+        assert(MacroConditionalIcon==GetMacroIconInfo(1) and not MacroConditionalTip:SetAction(84))
+        assert(MacroConditionalTip:NumLines()==1 and MacroConditionalTipTextLeft1:GetText()=='Character')
+        MacroConditionalChanges=0
+        local listener=CreateFrame('Frame')
+        listener:RegisterEvent('ACTIONBAR_SLOT_CHANGED')
+        listener:SetScript('OnEvent',function(_,event,slot)
+            if slot==84 then
+                MacroConditionalChanges=MacroConditionalChanges+1
+                MacroConditionalIcon=GetActionTexture(slot)
+                MacroConditionalTip:SetAction(slot)
+            end
+        end)
+    )LUA")));
+    ShiftDown=true;
+    F.Events.TickOnUpdate(.06f);
+    F.Events.TickOnUpdate(.06f);
+    TestTrue(TEXT("A held modifier refreshes the icon and the open tooltip exactly once"),F.Lua.ExecuteString(TEXT(
+        "assert(MacroConditionalChanges==1 and MacroConditionalIcon==select(10,GetItemInfo(18854)) and MacroConditionalTip:GetItem()==GetItemInfo(18854))")));
+    Connection->SendSetSelection(1);
+    F.Events.FireEvent(TEXT("PLAYER_TARGET_CHANGED"));
+    TestTrue(TEXT("A target change retains the higher-priority modifier branch"),F.Lua.ExecuteString(TEXT(
+        "assert(MacroConditionalChanges==1 and MacroConditionalTip:GetItem()==GetItemInfo(18854))")));
+    ShiftDown=false;
+    F.Events.TickOnUpdate(.06f);
+    TestTrue(TEXT("Releasing the modifier falls back to the selected target without moving the mouse"),F.Lua.ExecuteString(TEXT(
+        "assert(MacroConditionalChanges==2 and MacroConditionalIcon==select(3,GetSpellInfo(6673)) and select(3,MacroConditionalTip:GetSpell())==6673 and not MacroConditionalTip:GetItem())")));
+    Connection->SendSetSelection(0);
+    F.Events.FireEvent(TEXT("PLAYER_TARGET_CHANGED"));
+    TestTrue(TEXT("Clearing the target restores the question mark and name without stale tooltip data"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(MacroConditionalChanges==3 and MacroConditionalIcon==GetMacroIconInfo(1))
+        assert(not MacroConditionalTip:GetItem() and not MacroConditionalTip:GetSpell() and MacroConditionalTip:NumLines()==1)
+        assert(MacroConditionalTipTextLeft1:GetText()=='Character')
+        EditMacro(CharacterMacro,nil,1,MacroOriginalBody)
+    )LUA")));
     TestTrue(TEXT("Deleting another macro cannot retarget an existing action"),F.Lua.ExecuteString(TEXT(R"LUA(
         assert(MacroTrace==10 and #MacroLines==1)
         DeleteMacro(AccountMacro); assert(GetMacroInfo(1)=='Second' and select(2,GetActionInfo(84))==37)

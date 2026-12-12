@@ -1557,7 +1557,7 @@ FString WowPetActionUi::TexturePath(const FWowPetActionSlot& Slot)
         case WowPetCommand::ATTACK: return TEXT("Interface\\Icons\\Ability_GhoulFrenzy");
         case WowPetCommand::FOLLOW: return TEXT("Interface\\Icons\\Ability_Tracking");
         case WowPetCommand::STAY: return TEXT("Interface\\Icons\\Spell_Nature_TimeStop");
-        case WowPetCommand::ABANDON: return TEXT("Interface\\Icons\\Spell_Shadow_AnimateDead");
+        case WowPetCommand::ABANDON: return TEXT("Interface\\Icons\\Spell_Shadow_Teleport");
         default: break;
         }
     }
@@ -1938,24 +1938,67 @@ static int L_GetPetActionsUsable(lua_State* L)
 
 static int L_GetPetActionInfo(lua_State* L)
 {
+    const double Index = luaL_checknumber(L, 1);
     const FWowPetActionBarState* PetActionBar = GetPetActionBarState(L);
-    const int32 SlotIndex = SafePetActionSlot(L);
-    const FWowPetActionSlot* Slot = (PetActionBar && SlotIndex >= 0) ? PetActionBar->GetSlot(SlotIndex) : nullptr;
+    const FWowPetActionSlot* Slot = PetActionBar && PetActionBar->HasActionBar() && Index >= 1 && Index < WOW_PET_ACTION_SLOT_COUNT + 1
+        ? PetActionBar->GetSlot(static_cast<int32>(Index) - 1) : nullptr;
     if (!Slot || !Slot->IsUsable())
     {
-        lua_pushnil(L);
-        return 1;
+        for (int32 Value = 0; Value < 7; ++Value) lua_pushnil(L);
+        return 7;
     }
 
-    const FString Name = Slot->GetDisplayName();
-    const FString TexturePath = WowPetActionUi::TexturePath(*Slot);
-    lua_pushstring(L, TCHAR_TO_UTF8(*Name));
-    lua_pushstring(L, "");
-    lua_pushstring(L, TCHAR_TO_UTF8(*TexturePath));
-    lua_pushboolean(L, 0); // isToken
-    lua_pushboolean(L, IsPetActionActive(*PetActionBar, *Slot));
-    lua_pushboolean(L, Slot->IsAutocastCapable());
-    lua_pushboolean(L, Slot->IsAutocastEnabled());
+    const auto PushFlag = [L](bool bValue)
+    {
+        if (bValue) lua_pushnumber(L, 1);
+        else lua_pushnil(L);
+    };
+    if (Slot->IsCommand() || Slot->IsReaction())
+    {
+        static constexpr const char* Orders[] = {"WAIT", "FOLLOW", "ATTACK", "DISMISS"};
+        static constexpr const char* Modes[] = {"PASSIVE", "DEFENSIVE", "AGGRESSIVE"};
+        const bool bOrder = Slot->IsCommand();
+        if (Slot->ActionId >= (bOrder ? UE_ARRAY_COUNT(Orders) : UE_ARRAY_COUNT(Modes)))
+        {
+            for (int32 Value = 0; Value < 7; ++Value) lua_pushnil(L);
+            return 7;
+        }
+        const char* Token = bOrder ? Orders[Slot->ActionId] : Modes[Slot->ActionId];
+        lua_pushfstring(L, bOrder ? "PET_ACTION_%s" : "PET_MODE_%s", Token);
+        lua_pushnil(L);
+        lua_pushfstring(L, "PET_%s_TEXTURE", Token);
+        lua_pushnumber(L, 1);
+        PushFlag(IsPetActionActive(*PetActionBar, *Slot));
+        lua_pushnil(L);
+        lua_pushnil(L);
+        return 7;
+    }
+
+    const auto& Dbc = FDbcStore::Get();
+    const auto* Spell = Dbc.Spells().GetById(Slot->ActionId);
+    auto* Entities = WowLuaApi::GetContext(L)->EntityManager;
+    const auto* Caster = Entities ? Entities->FindUnit(PetActionBar->PetGuid) : nullptr;
+    const bool bActive = Caster && Caster->Auras.ContainsByPredicate([Slot](const FAuraInfo& Aura)
+    {
+        return Aura.bActive && Aura.SpellId == Slot->ActionId;
+    });
+    const auto* Icon = Spell ? Dbc.SpellIcons().GetById(bActive && Spell->ActiveIconID ? Spell->ActiveIconID : Spell->SpellIconID) : nullptr;
+    if (Spell)
+    {
+        lua_pushstring(L, TCHAR_TO_UTF8(*Spell->SpellName));
+        lua_pushstring(L, TCHAR_TO_UTF8(*Spell->Rank));
+    }
+    else
+    {
+        lua_pushnil(L);
+        lua_pushnil(L);
+    }
+    if (Icon) lua_pushstring(L, TCHAR_TO_UTF8(*Icon->TexturePath));
+    else lua_pushnil(L);
+    lua_pushnil(L); // isToken
+    lua_pushnil(L); // isActive is reported for commands and reactions.
+    PushFlag(Spell && Slot->IsAutocastCapable());
+    PushFlag(Spell && Slot->IsAutocastEnabled());
     return 7;
 }
 
@@ -2334,24 +2377,31 @@ static int L_GetSpellTabInfo(lua_State* L)
     return 4;
 }
 
-static int PushSpellRange(lua_State* L,uint32 SpellId,const FWowEntity* Target,const FWowEntity* Caster=nullptr)
+static int PushSpellRange(lua_State* L,uint32 SpellId,const FWowEntity* Target,const FWowEntity* Caster=nullptr,
+    bool AllowGameObject=false)
 {
     const auto* Ctx=WowLuaApi::GetContext(L);
     const auto* Player=Caster?Caster:Ctx && Ctx->EntityManager?Ctx->EntityManager->GetLocalPlayer():nullptr;
     const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId);
     const auto* Range=Spell?FDbcStore::Get().Spells().GetRange(Spell->RangeIndex):nullptr;
-    if (!Player || !Target || !Target->IsUnit() || !Range) { lua_pushnil(L); return 1; }
+    if (!Player || !Target || (!Target->IsUnit() && !(AllowGameObject && Target->IsGameObject())) || !Range)
+    {
+        lua_pushnil(L);
+        return 1;
+    }
     const bool Friendly=GetUnitRelationship(Ctx,Player,Target)==EWowUnitRelationship::Friendly;
     const float Distance=FVector::Distance(Player->Movement.Position,Target->Movement.Position);
-    const float Reach=FMath::Max(0.f,Player->GetFieldFloat(UnitField::COMBATREACH))+FMath::Max(0.f,Target->GetFieldFloat(UnitField::COMBATREACH));
+    const float CasterReach=FMath::Max(0.f,Player->GetFieldFloat(UnitField::COMBATREACH));
+    const float Reach=CasterReach+(Target->IsUnit()?FMath::Max(0.f,Target->GetFieldFloat(UnitField::COMBATREACH)):CasterReach);
     const float Melee=FMath::Max(5.f,Reach+4.f/3.f);
+    const float RangeReach=Target->IsUnit()?Reach:0.f;
     float Minimum=Range->Min[Friendly?1:0], Maximum=Range->Max[Friendly?1:0];
     if (SpellId==6603 || Range->Flags==1) Maximum=Melee;
     else
     {
-        Maximum+=Reach;
+        Maximum+=RangeReach;
         if (Range->Flags==2) Minimum+=Melee;
-        else if (Minimum>0) Minimum+=Reach;
+        else if (Minimum>0) Minimum+=RangeReach;
     }
     const bool InRange=Target==Player || (Distance>=Minimum && Distance<=Maximum);
     lua_pushnumber(L,InRange?1:0);
@@ -2364,6 +2414,99 @@ static FWowEntity* ResolveRangeTarget(lua_State* L,int32 Index)
     const auto* Context=WowLuaApi::GetContext(L);
     return Context && Context->EntityManager && Context->ConnectionManager
         ? Context->EntityManager->Find(Context->ConnectionManager->GetTargetGuid()) : nullptr;
+}
+
+static const FWowEntity* FindItemRangeTarget(lua_State* L, int32 TargetArgument, const FSpellDbcEntry& Spell,
+    const FWowLuaContext& Context, const FWowEntity& Player)
+{
+    enum : uint32
+    {
+        Unit = 0x2,
+        Party = 0x4,
+        Raid = 0x8,
+        Enemy = 0x80,
+        Ally = 0x100,
+        EnemyCorpse = 0x200,
+        Dead = 0x400,
+        GameObject = 0x800,
+        GameObjectOrItem = 0x4000,
+        AllyCorpse = 0x8000,
+    };
+
+    const char* Token = lua_tostring(L, TargetArgument);
+    const uint64 TargetGuid = Token && *Token ? ResolveUnitGuidToken(&Context, UTF8_TO_TCHAR(Token))
+        : Context.ConnectionManager ? Context.ConnectionManager->GetTargetGuid() : 0;
+    const auto* Target = Context.EntityManager->Find(TargetGuid);
+    if (!Target) return nullptr;
+
+    // Explicit masks and selected-target effects determine whether a range check applies.
+    uint32 Mask = Spell.Targets & 0xffff;
+    bool TargetsPet = false;
+    for (const uint32 ImplicitTarget : Spell.EffectImplicitTargetA)
+    {
+        switch (ImplicitTarget)
+        {
+        case 1: Mask &= ~Dead; break;
+        case 5: Mask &= ~AllyCorpse; TargetsPet = true; break;
+        case 6: case 53: Mask |= Enemy; break;
+        case 21: case 45: Mask |= Ally; break;
+        case 23: Mask |= GameObject; break;
+        case 25: case 63: case 64: case 65: case 66: case 67: case 68: case 69: case 70: case 71: case 74: case 75:
+            Mask |= Unit;
+            break;
+        case 26: Mask |= GameObjectOrItem; break;
+        case 35: Mask |= Raid; break;
+        case 57: case 61: Mask |= Party; break;
+        }
+    }
+    if (TargetsPet && !(Mask & Unit))
+    {
+        Target = Context.EntityManager->Find(ResolveUnitGuidToken(&Context, TEXT("pet")));
+        Mask |= Unit;
+    }
+    if (!Target) return nullptr;
+    if (Target->IsGameObject()) return Mask & (GameObject | GameObjectOrItem) ? Target : nullptr;
+    if (!Target->IsUnit()) return nullptr;
+
+    const uint32 Flags = Target->GetField(UnitField::FLAGS);
+    const bool Alive = Target->GetField(UnitField::HEALTH) > 0;
+    const bool Feigned = (Target->GetField(UnitField::DYNAMIC_FLAGS) & 0x20) != 0;
+    const uint32 CreatureType = Target->IsPlayer() ? 7 : Context.ConnectionManager
+        ? Context.ConnectionManager->PacketHandler.CreatureTypes.FindRef(Target->Entry) : 0;
+    const bool CreatureAllowed = !Spell.TargetCreatureType || (CreatureType >= 1 && CreatureType <= 32
+        && (Spell.TargetCreatureType & (1u << (CreatureType - 1))));
+    const bool LifeStateAllowed = Alive ? !(Mask & Dead)
+        : Feigned || (Mask & (Dead | EnemyCorpse | AllyCorpse)) || (Spell.AttributesEx2 & 1);
+    if (!CreatureAllowed || !LifeStateAllowed || ((Flags & 0x10000) && !(Spell.AttributesEx6 & 0x1000000)))
+        return nullptr;
+
+    if ((Mask & Unit) && !(Flags & 0x100)) return Target;
+    if ((Mask & Enemy) && WowLuaApi::CanUnitAttack(&Context, &Player, Target)) return Target;
+    const bool Friendly = GetUnitRelationship(&Context, &Player, Target) == EWowUnitRelationship::Friendly;
+    if (Friendly && (Mask & Ally)) return Target;
+    if (Friendly && (Mask & (Party | Raid)))
+    {
+        const uint64 OwnerGuid = ResolveControllingGuid(Target);
+        if (OwnerGuid == Player.Guid) return Target;
+        if (Context.ConnectionManager)
+        {
+            const auto& Group = Context.ConnectionManager->PacketHandler.GroupInfo;
+            const auto* Member = Group.FindMember(OwnerGuid);
+            if (Member && ((Mask & Raid) || Member->Group == Group.SelfSubgroup)) return Target;
+        }
+    }
+    if (!Alive && (Mask & AllyCorpse) && Friendly && (Target->IsPlayer() || Target->GetField(UnitField::PETNUMBER))) return Target;
+    if (!Alive && (Mask & EnemyCorpse) && !Friendly && Target->IsPlayer()) return Target;
+    return nullptr;
+}
+
+int WowLuaApi::PushItemUseRange(lua_State* L, uint32 SpellId, int32 TargetArgument)
+{
+    const auto* Context = GetContext(L);
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId);
+    const auto* Target = Player && Spell ? FindItemRangeTarget(L, TargetArgument, *Spell, *Context, *Player) : nullptr;
+    return PushSpellRange(L, SpellId, Target, Player, true);
 }
 
 static int L_IsActionInRange(lua_State* L)
@@ -4845,52 +4988,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "MessageFrameScrollButton_OnUpdate", [](lua_State* L2) -> int { return 0; });
 
     // Input state
-    lua_register(L, "IsModifierKeyDown", [](lua_State* L2) -> int {
-        if (FSlateApplication::IsInitialized())
-        {
-            FModifierKeysState ModKeys = FSlateApplication::Get().GetModifierKeys();
-            bool AnyModDown = ModKeys.IsShiftDown() || ModKeys.IsControlDown() || ModKeys.IsAltDown();
-            lua_pushboolean(L2, AnyModDown);
-        }
-        else
-        {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
-    lua_register(L, "IsShiftKeyDown", [](lua_State* L2) -> int {
-        if (FSlateApplication::IsInitialized())
-        {
-            lua_pushboolean(L2, FSlateApplication::Get().GetModifierKeys().IsShiftDown());
-        }
-        else
-        {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
-    lua_register(L, "IsControlKeyDown", [](lua_State* L2) -> int {
-        if (FSlateApplication::IsInitialized())
-        {
-            lua_pushboolean(L2, FSlateApplication::Get().GetModifierKeys().IsControlDown());
-        }
-        else
-        {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
-    lua_register(L, "IsAltKeyDown", [](lua_State* L2) -> int {
-        if (FSlateApplication::IsInitialized())
-        {
-            lua_pushboolean(L2, FSlateApplication::Get().GetModifierKeys().IsAltDown());
-        }
-        else
-        {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
     lua_register(L, "IsMouseButtonDown", [](lua_State* L2) -> int {
         if (FSlateApplication::IsInitialized())
         {

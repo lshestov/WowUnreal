@@ -1325,6 +1325,7 @@ struct FWowQuestLogEntry
 struct FWowQuestTemplate
 {
     static constexpr uint32 ShareableFlag = 0x8;
+    static constexpr uint32 DisplayItemInTrackerFlag = 0x20000;
     uint32 Id=0,MinLevel=0,Type=0,Group=0,Flags=0,SourceItemId=0;
     int32 Level=0,Zone=0,Money=0;
     uint32 XPDifficulty=0,MaxLevelMoney=0,RewardSpell=0,RewardSpellCast=0,Honor=0,TitleId=0,Talents=0,ArenaPoints=0;
@@ -1334,6 +1335,7 @@ struct FWowQuestTemplate
     int32 RewardFactionValue[5]={},RewardFactionOverride[5]={};
     FString Title,Objectives,Details,AreaDescription,CompletedText;
     uint32 CreatureId[4]={},CreatureCount[4]={},ItemId[6]={},ItemCount[6]={};
+    uint32 ObjectiveSourceItemId[4] = {};
     FString ObjectiveText[4];
 };
 
