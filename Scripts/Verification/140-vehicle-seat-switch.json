@@ -29,8 +29,9 @@
     {"op":"input_key","name":"F8","event":"release"},
     {"op":"input_key","name":"F9","event":"press"},
     {"op":"input_key","name":"F9","event":"release"},
+    {"op":"remember_units","entry":35415},
     {"op":"lua","code":"UnitSwitchToVehicleSeat('player',2); SendChatMessage('.npc add temp 35415','SAY')"},
-    {"op":"select_entry","entry":35415,"timeout":20},
+    {"op":"select_new_unit","entry":35415,"timeout":20},
     {"op":"lua","code":"assert(UnitName('target')=='Demolisher (1)'); QATemporaryVehicle=assert(UnitGUID('target'))"},
     {"op":"lua","code":"print('QA_MOVE seats-board')"},
     {"op":"interact"},
@@ -115,8 +116,8 @@
     {"op":"lua_wait","condition":"CanExitVehicle() and MainMenuBarVehicleLeaveButton:IsVisible() and MainMenuBarVehicleLeaveButton:IsEnabled()==1","timeout":12},
     {"op":"click_frame","name":"MainMenuBarVehicleLeaveButton","timeout":10},
     {"op":"lua_wait","condition":"not UnitInVehicle('player') and not UnitExists('vehicle') and not CanSwitchVehicleSeat()","timeout":15},
-    {"op":"select_entry","entry":35415,"timeout":12},
+    {"op":"select_new_unit","entry":35415,"timeout":12},
     {"op":"lua","code":"assert(UnitGUID('target')==QATemporaryVehicle and UnitName('target')=='Demolisher (1)'); SendChatMessage('.die','SAY'); SetBinding('F8'); SetBinding('F9')"},
-    {"op":"lua_wait","condition":"not UnitInVehicle('player') and not UnitExists('vehicle') and not CanSwitchVehicleSeat() and (not UnitExists('target') or UnitIsDead('target'))","timeout":15}
+    {"op":"wait_new_unit_removed","timeout":15}
   ]
 }

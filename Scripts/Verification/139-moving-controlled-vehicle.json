@@ -40,8 +40,9 @@
     {"op":"lua","code":"QAOriginalActions={QAReadFootAction(1),QAReadFootAction(2)}"},
     {"op":"peer_start","timeout":65},
     {"op":"peer_wait_for_primary","timeout":15},
+    {"op":"remember_units","entry":35415},
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and QAUiPeerName:match('^Uiq') and not UnitInVehicle('player') and IsVehicleAimAngleAdjustable()==nil); QASeatEntrySounds={}; local observer=CreateFrame('Frame'); observer:RegisterEvent('UNIT_ENTERING_VEHICLE'); observer:RegisterEvent('UNIT_ENTERED_VEHICLE'); observer:SetScript('OnEvent',function(_,event,unit,_,_,sound) if unit=='player' then QASeatEntrySounds[event]=sound end end); function QAFindVehicleExit() return VehicleMenuBar:IsVisible() and VehicleMenuBarLeaveButton:IsVisible() and VehicleMenuBarLeaveButton:IsEnabled()==1 end; SendChatMessage('.npc add temp 35415','SAY')"},
-    {"op":"select_entry","entry":35415,"timeout":18},
+    {"op":"select_new_unit","entry":35415,"timeout":18},
     {"op":"lua","code":"assert(UnitName('target')=='Demolisher (1)'); QATemporaryVehicle=assert(UnitGUID('target')); print('QA_MOVE moving-vehicle-board')"},
     {"op":"interact"},
     {"op":"lua_wait","condition":"UnitInVehicle('player') and UnitControllingVehicle('player') and UnitGUID('vehicle')==QATemporaryVehicle and CanExitVehicle() and IsVehicleAimAngleAdjustable()==1 and QAFindVehicleExit() and QASeatEntrySounds.UNIT_ENTERING_VEHICLE=='' and QASeatEntrySounds.UNIT_ENTERED_VEHICLE==''","timeout":15},
@@ -119,9 +120,9 @@
     {"op":"peer_wait_for_mover_displacement","label":"realm-observed-player-walking","minimumYards":1.5,"timeout":9},
     {"op":"capture","name":"02-on-foot-after-driving"},
     {"op":"lua","code":"print('QA_MOVE moving-vehicle-cleanup')"},
-    {"op":"select_entry","entry":35415,"timeout":12},
+    {"op":"select_new_unit","entry":35415,"timeout":12},
     {"op":"lua","code":"assert(UnitGUID('target')==QATemporaryVehicle and UnitName('target')=='Demolisher (1)'); SendChatMessage('.die','SAY')"},
-    {"op":"lua_wait","condition":"not UnitExists('target') or UnitIsDead('target')","timeout":12},
+    {"op":"wait_new_unit_removed","timeout":15},
     {"op":"peer_cleanup","timeout":75}
   ]
 }
