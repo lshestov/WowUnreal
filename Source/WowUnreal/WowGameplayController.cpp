@@ -2300,10 +2300,24 @@ bool AWowGameplayController::RequestCursorItemDeletion()
 {
     if(ConnectionManager && ConnectionManager->HasCursorMerchantPayload()) { ConnectionManager->ClearCursorPayload(); return true; }
     const auto* Item=ConnectionManager?ConnectionManager->GetCursorItem():nullptr;
-    if(!Item || !UIManager || !UIManager->GetEventSystem()) return false;
-    const auto* Template=ConnectionManager->PacketHandler.ItemTemplates.Find(Item->Entry);
-    const FString Name=Template?Template->Name:FString::Printf(TEXT("Item %u"),Item->Entry);
-    UIManager->GetEventSystem()->FireEventStringNumber(TEXT("DELETE_ITEM_CONFIRM"),Name,Template?Template->Quality:4);
+    auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+    if (!Item || !Events) return false;
+
+    const auto* Template = ConnectionManager->PacketHandler.ItemTemplates.Find(Item->Entry);
+    if (!Template)
+    {
+        ConnectionManager->RequestItemTemplate(Item->Entry);
+        return true;
+    }
+
+    if (ConnectionManager->IsCursorItemDestroyProtected())
+    {
+        const FString Text = Events->ResolveText(TEXT("ERR_ITEM_CANT_BE_DESTROYED"));
+        Events->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Text});
+        return true;
+    }
+
+    Events->FireEventStringNumber(TEXT("DELETE_ITEM_CONFIRM"), Template->Name, Template->Quality);
     return true;
 }
 

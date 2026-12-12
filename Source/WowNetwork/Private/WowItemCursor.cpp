@@ -29,6 +29,13 @@ const FWowItemEntity* UWowConnectionManager::GetCursorItem() const
         && Item->GetStackCount()>0 && (!CursorPayload.SplitCount || CursorPayload.SplitCount<uint32(Item->GetStackCount()))?Item:nullptr;
 }
 
+bool UWowConnectionManager::IsCursorItemDestroyProtected() const
+{
+    const auto* Item = GetCursorItem();
+    const auto* Template = Item ? PacketHandler.ItemTemplates.Find(Item->Entry) : nullptr;
+    return Template && (Template->Flags & FWowItemTemplate::NoUserDestroyFlag);
+}
+
 void UWowConnectionManager::RefreshItemCursor()
 {
     if(CursorPayload.Type==ECursorPayloadType::Item && !GetCursorItem()) ClearCursorPayload();

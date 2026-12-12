@@ -138,6 +138,7 @@ public:
     bool IsRepairMode() const { return RepairCursor && PacketHandler.Merchant.Open; }
     const FWowItemEntity* GetCursorItem() const;
     uint32 GetCursorItemCount() const;
+    bool IsCursorItemDestroyProtected() const;
     void RequestItemRefundInfo(uint64 Guid);
     bool SendBankItem(uint8 Bag,uint8 Slot,bool Deposit);
     bool SendBuyBankSlot();

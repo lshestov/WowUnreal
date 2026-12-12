@@ -1525,6 +1525,12 @@ bool FLuaDeleteCursorItemQueuesDestroyItem::RunTest(const FString& Parameters)
     TestTrue(TEXT("PickupContainerItem places an item payload on the cursor before deletion"), bCursorBeforeDelete && bIsBoolean);
     TestFalse(TEXT("DeleteCursorItem clears the cursor payload"), Connection->HasCursorItemPayload());
 
+    Connection->PacketHandler.ItemTemplates.FindChecked(5976).Flags |= FWowItemTemplate::NoUserDestroyFlag;
+    TestTrue(TEXT("Protected item delete flow executes successfully"), LuaVM.ExecuteString(
+        TEXT("PickupContainerItem(0, 1)\nDeleteCursorItem()\n"), TEXT("LuaDeleteProtectedCursorItem")));
+    TestTrue(TEXT("Protected item stays on the cursor"), Connection->HasCursorItemPayload());
+    TestFalse(TEXT("Protected item deletion sends no packet"), WowTestUtils::DequeueClientPacket(*WorldSocket, Opcode, Payload));
+
     WowTestUtils::ClearLuaContext(LuaVM);
     LuaVM.Shutdown();
     return true;

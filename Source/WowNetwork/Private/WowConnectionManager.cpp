@@ -912,6 +912,11 @@ bool UWowConnectionManager::DeleteCursorItem()
         return false;
     }
 
+    if (IsCursorItemDestroyProtected())
+    {
+        return false;
+    }
+
     const uint8 SourceBag = CursorPayload.bFromInventorySlot ? 255 : CursorPayload.SourceBag;
     const uint8 SourceSlot = CursorPayload.bFromInventorySlot ? CursorPayload.SourceInventorySlot : CursorPayload.SourceSlot;
     // DestroyItem has a byte-sized count. Split stacks can be larger on a

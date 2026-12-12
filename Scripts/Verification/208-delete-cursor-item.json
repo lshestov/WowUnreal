@@ -1,0 +1,59 @@
+{
+  "description": "Cancel and confirm deleting two units of the same disposable backpack stack, then verify the server restores the three remaining units on a fresh login.",
+  "qaClass": 8,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name": "cancelDoesNotSendDestroy", "direction": "tx", "opcode": "0111", "minCount": 0, "maxCount": 0, "phase": "destroy-cancel"},
+    {"name": "confirmationSendsSixByteDestroy", "direction": "tx", "opcode": "0111", "minCount": 1, "maxCount": 1, "phase": "destroy-confirm", "minBytes": 6, "maxBytes": 6},
+    {"name": "exactlyOneDestroyForTheRoute", "direction": "tx", "opcode": "0111", "minCount": 1, "maxCount": 1},
+    {"name": "cursorSelectionDoesNotMoveItems", "direction": "tx", "opcode": "010E", "minCount": 0, "maxCount": 0},
+    {"name": "noServerInventoryRejection", "direction": "rx", "opcode": "0112", "minCount": 0, "maxCount": 0}
+  ],
+  "qaRelogPacketFrames": [
+    {"name": "relogDoesNotSendDestroy", "direction": "tx", "opcode": "0111", "minCount": 0, "maxCount": 0},
+    {"name": "relogDoesNotMoveItems", "direction": "tx", "opcode": "010E", "minCount": 0, "maxCount": 0}
+  ],
+  "steps": [
+    {"op": "wait_world", "timeout": 140},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "lua", "code": "assert(UnitName('player'):match('^Uiq'), 'disposable QA character required'); assert(GetItemCount(7073)==0 and not CursorHasItem(), 'disposable stack required'); TargetUnit('player'); assert(UnitIsUnit('target','player')); SendChatMessage('.additem 7073 5','SAY')"},
+    {"op": "lua_wait", "condition": "GetItemCount(7073)==5 and GetItemInfo(7073)", "timeout": 12},
+    {"op": "lua", "code": "function QAFindDestroySource(expected) local found; for slot=1,16 do if GetContainerItemID(0,slot)==7073 then assert(not found and select(2,GetContainerItemInfo(0,slot))==expected,'unexpected physical stack'); found=slot end end; return assert(found,'missing backpack stack') end; function QADestroySourceButton() for i=1,NUM_CONTAINER_FRAMES do local frame=_G['ContainerFrame'..i]; if frame:IsVisible() and frame:GetID()==0 then return frame:GetName()..'Item'..(frame.size+1-QADestroySlot) end end end; QADestroySlot=QAFindDestroySource(5); if not QADestroySourceButton() then ToggleBackpack() end; QADestroySlotButton=assert(QADestroySourceButton(), 'original backpack button'); QADestroyItemName=assert(GetItemInfo(7073)); assert(select(3,GetItemInfo(7073))<3); function QADestroyPopup(index) local dialog=StaticPopup_Visible('DELETE_ITEM'); if not dialog then return false end; assert(_G[dialog..'Text']:GetText():find(QADestroyItemName,1,true), 'confirmation names the selected item'); QADestroyPopupButton=dialog..'Button'..index; return _G[QADestroyPopupButton]:IsVisible() end; print('QA_MOVE destroy-cancel')"},
+    {"op": "input_key", "name": "LeftShift", "event": "press"},
+    {"op": "click_frame", "nameFromGlobal": "QADestroySlotButton"},
+    {"op": "input_key", "name": "LeftShift", "event": "release"},
+    {"op": "lua", "code": "assert(StackSplitFrame:IsVisible() and not IsModifiedClick(), 'split dialog and released modifier')"},
+    {"op": "input_text", "text": "2"},
+    {"op": "click_frame", "name": "StackSplitOkayButton"},
+    {"op": "lua", "code": "local kind,id=GetCursorInfo(); assert(kind=='item' and id==7073 and GetItemCount(7073)==5 and GetContainerItemID(0,QADestroySlot)==7073 and select(2,GetContainerItemInfo(0,QADestroySlot))==5 and select(3,GetContainerItemInfo(0,QADestroySlot)),'cursor holds a local selection of the original stack')"},
+    {"op": "request_delete_cursor"},
+    {"op": "lua_wait", "condition": "QADestroyPopup(2) and CursorHasItem() and GetItemCount(7073)==5 and GetContainerItemID(0,QADestroySlot)==7073 and select(2,GetContainerItemInfo(0,QADestroySlot))==5 and select(3,GetContainerItemInfo(0,QADestroySlot))", "timeout": 12},
+    {"op": "capture", "name": "01-delete-confirmation-open"},
+    {"op": "click_frame", "nameFromGlobal": "QADestroyPopupButton"},
+    {"op": "lua_wait", "condition": "not StaticPopup_Visible('DELETE_ITEM') and not CursorHasItem() and GetItemCount(7073)==5 and GetContainerItemID(0,QADestroySlot)==7073 and select(2,GetContainerItemInfo(0,QADestroySlot))==5 and not select(3,GetContainerItemInfo(0,QADestroySlot)) and _G[QADestroySlotButton..'Count']:GetText()=='5'", "timeout": 12},
+    {"op": "capture", "name": "02-delete-cancelled"},
+    {"op": "lua", "code": "print('QA_MOVE destroy-confirm')"},
+    {"op": "input_key", "name": "LeftShift", "event": "press"},
+    {"op": "click_frame", "nameFromGlobal": "QADestroySlotButton"},
+    {"op": "input_key", "name": "LeftShift", "event": "release"},
+    {"op": "lua", "code": "assert(StackSplitFrame:IsVisible() and not IsModifiedClick(), 'split dialog and released modifier')"},
+    {"op": "input_text", "text": "2"},
+    {"op": "click_frame", "name": "StackSplitOkayButton"},
+    {"op": "lua", "code": "local kind,id=GetCursorInfo(); assert(kind=='item' and id==7073 and GetItemCount(7073)==5 and GetContainerItemID(0,QADestroySlot)==7073 and select(2,GetContainerItemInfo(0,QADestroySlot))==5 and select(3,GetContainerItemInfo(0,QADestroySlot)),'cursor holds a local selection of the original stack')"},
+    {"op": "request_delete_cursor"},
+    {"op": "lua_wait", "condition": "QADestroyPopup(1) and CursorHasItem() and GetItemCount(7073)==5 and GetContainerItemID(0,QADestroySlot)==7073 and select(2,GetContainerItemInfo(0,QADestroySlot))==5 and select(3,GetContainerItemInfo(0,QADestroySlot))", "timeout": 12},
+    {"op": "click_frame", "nameFromGlobal": "QADestroyPopupButton"},
+    {"op": "lua_wait", "condition": "not StaticPopup_Visible('DELETE_ITEM') and not CursorHasItem() and GetItemCount(7073)==3 and GetContainerItemID(0,QADestroySlot)==7073 and select(2,GetContainerItemInfo(0,QADestroySlot))==3 and not select(3,GetContainerItemInfo(0,QADestroySlot)) and _G[QADestroySlotButton..'Count']:GetText()=='3'", "timeout": 12},
+    {"op": "capture", "name": "03-remainder-after-confirm"}
+  ],
+  "qaRelogSteps": [
+    {"op": "wait_world", "timeout": 140},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "lua_wait", "condition": "GetItemCount(7073)==3", "timeout": 12},
+    {"op": "lua", "code": "assert(UnitName('player'):match('^Uiq'), 'disposable QA character required'); function QAFindDestroySource(expected) local found; for slot=1,16 do if GetContainerItemID(0,slot)==7073 then assert(not found and select(2,GetContainerItemInfo(0,slot))==expected,'unexpected physical stack'); found=slot end end; return assert(found,'missing backpack stack') end; function QADestroySourceButton() for i=1,NUM_CONTAINER_FRAMES do local frame=_G['ContainerFrame'..i]; if frame:IsVisible() and frame:GetID()==0 then return frame:GetName()..'Item'..(frame.size+1-QADestroySlot) end end end; QADestroySlot=QAFindDestroySource(3); if not QADestroySourceButton() then ToggleBackpack() end; QADestroySlotButton=assert(QADestroySourceButton(), 'original backpack button')"},
+    {"op": "lua_wait", "condition": "not StaticPopup_Visible('DELETE_ITEM') and not CursorHasItem() and GetItemCount(7073)==3 and GetContainerItemID(0,QADestroySlot)==7073 and select(2,GetContainerItemInfo(0,QADestroySlot))==3 and not select(3,GetContainerItemInfo(0,QADestroySlot)) and _G[QADestroySlotButton..'Count']:GetText()=='3'", "timeout": 12},
+    {"op": "capture", "name": "04-remainder-after-relog"}
+  ]
+}

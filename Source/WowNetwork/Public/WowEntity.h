@@ -454,6 +454,7 @@ struct FWowLootNotification
 struct FWowItemTemplate
 {
     static constexpr uint32 HasLootFlag = 0x00000004u;
+    static constexpr uint32 NoUserDestroyFlag = 0x00000020u;
 
     struct FSpell
     {
