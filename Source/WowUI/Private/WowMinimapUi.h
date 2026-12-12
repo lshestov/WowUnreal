@@ -17,6 +17,17 @@ struct FWowMinimapUiView
     double NextQuestgiverQuery=0,PingAt=0;
     bool Rotates=false,OwnsTooltip=false;
     FString CommonKey;
+
+    // Populated only when a gameplay probe requests a renderer observation.
+    struct FDrawnResource
+    {
+        uint64 Guid;
+        uint32 Entry;
+        FVector Position;
+    };
+    bool bSampleResources=false;
+    TOptional<uint32> ResourceSampleMap;
+    TArray<FDrawnResource> DrawnResources;
 };
 namespace WowMinimapUi
 {

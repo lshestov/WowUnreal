@@ -4,6 +4,8 @@
 #include "WowFrameManager.h"
 #include "WowEventSystem.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 #if __has_include("lua.h")
 extern "C" {
@@ -77,6 +79,34 @@ void WowLuaApi::RegisterMinimapApi(lua_State* L)
     });
     Reg("GetTrackingTexture",[](lua_State* S)->int {auto* C=GetContext(S); const uint32 Active=C && View(C).CommonKey.IsEmpty()?TrackingSpell(C):0; for(const auto& T:Tracking(C)) if(C && ((!T.Spell && T.Key==View(C).CommonKey) || (T.Spell && T.Spell==Active))) {String(S,Icon(C,T)); return 1;} lua_pushstring(S,"Interface\\Minimap\\Tracking\\None"); return 1;});
     Reg("SetTracking",SetTracking);
+    FString ProbePath;
+    if(FParse::Value(FCommandLine::Get(),TEXT("gameplayprobe="),ProbePath) && !ProbePath.IsEmpty())
+    {
+        Reg("QAGetMinimapNode",[](lua_State* S)->int {
+            auto* C=GetContext(S);
+            if(!C || !C->EntityManager || !C->ConnectionManager) return 0;
+            const uint32 Entry=luaL_checkinteger(S,1);
+            const FVector At(luaL_checknumber(S,2),luaL_checknumber(S,3),0);
+            auto& V=View(C);
+            V.bSampleResources=true;
+            const auto Matches=[&](uint32 OtherEntry,const FVector& Position) {
+                return OtherEntry==Entry && FVector::DistSquared2D(At,Position)<1.0;
+            };
+            const FWowEntity* Live=nullptr;
+            for(const auto& Pair:C->EntityManager->GetAll())
+                if(Pair.Value->IsGameObject() && Matches(Pair.Value->Entry,Pair.Value->Movement.Position))
+                {Live=Pair.Value.Get(); break;}
+            const bool Sampled=V.ResourceSampleMap.IsSet() &&
+                V.ResourceSampleMap.GetValue()==C->ConnectionManager->PacketHandler.CurrentMapId;
+            const auto* Drawn=Sampled?V.DrawnResources.FindByPredicate([&](const auto& Node) {
+                return Matches(Node.Entry,Node.Position);
+            }):nullptr;
+            if(Live) String(S,FString::Printf(TEXT("%016llX"),Live->Guid)); else lua_pushnil(S);
+            if(Drawn) String(S,FString::Printf(TEXT("%016llX"),Drawn->Guid)); else lua_pushnil(S);
+            lua_pushboolean(S,Sampled);
+            return 3;
+        });
+    }
     Reg("IsIndoors",[](lua_State* S)->int {auto* C=GetContext(S); lua_pushboolean(S,C && View(C).Location.Indoors); return 1;});
     Reg("IsOutdoors",[](lua_State* S)->int {auto* C=GetContext(S); lua_pushboolean(S,!C || !View(C).Location.Indoors); return 1;});
     luaL_getmetatable(L,FRAME_METATABLE);

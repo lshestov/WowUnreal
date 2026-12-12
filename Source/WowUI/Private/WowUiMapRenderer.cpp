@@ -102,6 +102,11 @@ void FWowUiMapRenderer::Tick(UWorld* World)
     const double Now=FPlatformTime::Seconds(); if(Now<NextDraw) return; NextDraw=Now+.1;
     const FVector Pos=Position(); const uint32 MapId=Context.ConnectionManager->PacketHandler.CurrentMapId;
     const auto* Map=FDbcStore::Get().Maps().GetById(MapId);
+    if(Mini.bSampleResources)
+    {
+        Mini.ResourceSampleMap.Reset();
+        Mini.DrawnResources.Reset();
+    }
     const auto* Player=Context.EntityManager->GetLocalPlayer(); const float Facing=Player->Movement.Orientation;
     if(Mini.OwnsTooltip && !bMinimapVisible)
     {const int64 T=Frames.FindFrame(TEXT("GameTooltip")); const auto* S=Frames.GetTooltipState(T); if(S && S->OwnerHandle==Handle) Frames.SetFrameVisible(T,false); Mini.OwnsTooltip=false;}
@@ -133,12 +138,17 @@ void FWowUiMapRenderer::Tick(UWorld* World)
                 UE_LOG(LogWowLuaFrame,Log,TEXT("Minimap: tracking=%s nearby=%d questgivers=%d radius=%.2f"),*Mini.CommonKey,Blips.Num(),Context.ConnectionManager->PacketHandler.QuestGiverStatuses.Num(),Radius);
             }
             const FString* Hover=nullptr; const FVector2D Pointer=Frames.GetPointerPosition()/FMath::Max(.001f,Frames.GetScreenScale());
-            if(auto* Icons=Texture(Mini.BlipTexture)) for(const auto& B:Blips)
+            auto* Icons=Texture(Mini.BlipTexture);
+            if(Mini.bSampleResources && Icons) Mini.ResourceSampleMap=MapId;
+            if(Icons) for(const auto& B:Blips)
             {
                 const auto P=WowMinimapUi::Offset(&Context,Pos,B.Position,Radius,Facing);
                 // ObjectIcons uses the 8x2 object/class UV table; the separate
                 // 8x4 table in build 12340 belongs to the vehicle atlas.
                 Canvas->K2_DrawTexture(Icons,FVector2D(128)+P*256-FVector2D(8),FVector2D(16),FVector2D((B.Icon&7)/8.,(B.Icon>>3)/2.),FVector2D(1./8,1./2),FLinearColor::White);
+                if(Mini.bSampleResources && B.Icon==8)
+                    if(const auto* Entity=Context.EntityManager->Find(B.Guid); Entity && Entity->IsGameObject())
+                        Mini.DrawnResources.Add({B.Guid,Entity->Entry,B.Position});
                 const FVector2D Screen(Rect.X+Rect.Z*(.5+P.X),Rect.Y+Rect.W*(.5+P.Y));
                 if(Frames.HitTestFrames(Pointer.X*Frames.GetScreenScale(),Pointer.Y*Frames.GetScreenScale())==Handle && FVector2D::DistSquared(Screen,Pointer)<=FMath::Square(Rect.Z/256*10)) Hover=&B.Name;
             }
