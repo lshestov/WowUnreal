@@ -80,6 +80,7 @@ private:
     friend class FIdleWowNativeBindingsTest;
     friend class FWowServerMotdTest;
     friend class FWowMirrorTimerTest;
+    friend class FWowUnitPowerLifecycleTest;
 	void InitializeCore();
     void DispatchWorldEntryEvents();
     void DispatchPendingServerMotd();

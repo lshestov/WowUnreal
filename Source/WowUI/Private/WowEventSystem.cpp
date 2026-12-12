@@ -1862,7 +1862,7 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
 	case 0x0078: return TEXT("");
 
 	// Unit updates
-	case 0x0480: return TEXT("UNIT_MANA");                       // SMSG_POWER_UPDATE (correct opcode)
+	case WowOpcode::SMSG_POWER_UPDATE: return FString(); // The entity update supplies the unit token.
 	case 0x0495: case 0x0496: return FString(); // The aura delegate supplies the actual unit token.
 	case 0x0051: return TEXT("UNIT_NAME_UPDATE");                // SMSG_NAME_QUERY_RESPONSE (correct opcode)
 

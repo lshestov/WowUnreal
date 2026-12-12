@@ -1225,6 +1225,7 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 	if (Entity.IsGameObject()) SyncGameObjectVisual(static_cast<const FWowGameObjectEntity&>(Entity));
 
 	const uint64 LocalGuid = ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid;
+	const bool bUnitFramesReady = UIManager && UIManager->IsUILoaded();
 
 	// Track health changes for combat log and death detection
 	static TMap<uint64, int32> LastKnownHealth;
@@ -1271,11 +1272,14 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 		// fields may not be present in the first update.
 		if (!bPlayerHealthInitialized)
 		{
-			FireUIEvent(TEXT("UNIT_HEALTH"), {TEXT("player")});
-			FireUIEvent(TEXT("UNIT_MAXHEALTH"), {TEXT("player")});
-			FireUIEvent(TEXT("UNIT_MANA"), {TEXT("player")});
-			FireUIEvent(TEXT("UNIT_MAXMANA"), {TEXT("player")});
-			FireUIEvent(TEXT("UNIT_POWER"), {TEXT("player")});
+			if (bUnitFramesReady)
+			{
+				FireUIEvent(TEXT("UNIT_HEALTH"), {TEXT("player")});
+				FireUIEvent(TEXT("UNIT_MAXHEALTH"), {TEXT("player")});
+				FireUIEvent(TEXT("UNIT_MANA"), {TEXT("player")});
+				FireUIEvent(TEXT("UNIT_MAXMANA"), {TEXT("player")});
+				FireUIEvent(TEXT("UNIT_POWER"), {TEXT("player")});
+			}
 			if (Entity.GetMaxHealth() > 0)
 			{
 				bPlayerHealthInitialized = true;
@@ -1286,12 +1290,12 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 			}
 		}
 
-		if (HealthChanged)
+		if (bUnitFramesReady && HealthChanged)
 		{
 			FireUIEvent(TEXT("UNIT_HEALTH"), {TEXT("player")});
 			FireUIEvent(TEXT("UNIT_MAXHEALTH"), {TEXT("player")});
 		}
-		if (ManaChanged)
+		if (bUnitFramesReady && ManaChanged)
 		{
 			FireUIEvent(TEXT("UNIT_MANA"), {TEXT("player")});
 			FireUIEvent(TEXT("UNIT_MAXMANA"), {TEXT("player")});
@@ -1345,7 +1349,7 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 			LastPlayerFlags = UnitFlags;
 		}
 	}
-	else if (Entity.Guid == TargetGuid)
+	else if (bUnitFramesReady && Entity.Guid == TargetGuid)
 	{
 		if (HealthChanged)
 		{
@@ -6114,7 +6118,7 @@ void AWowGameplayController::OnPlayerInventoryUpdated()
 
 void AWowGameplayController::OnUnitHealthUpdate(uint64 EntityGuid)
 {
-	if (!UIManager) return;
+	if (!UIManager || !UIManager->IsUILoaded()) return;
 
 	FWowEventSystem* EventSystem = UIManager->GetEventSystem();
 	if (!EventSystem) return;
@@ -6144,7 +6148,7 @@ void AWowGameplayController::OnUnitHealthUpdate(uint64 EntityGuid)
 
 void AWowGameplayController::OnUnitPowerUpdate(uint64 EntityGuid)
 {
-	if (!UIManager) return;
+	if (!UIManager || !UIManager->IsUILoaded()) return;
 
 	FWowEventSystem* EventSystem = UIManager->GetEventSystem();
 	if (!EventSystem) return;

@@ -198,17 +198,6 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
         const auto* Vehicle = Ctx->ConnectionManager->PacketHandler.GetRiddenVehicle(Ctx->EntityManager->GetLocalPlayer());
         return Vehicle ? Vehicle->Guid : 0;
     }
-    if (UnitToken.Equals(TEXT("pet"), ESearchCase::IgnoreCase))
-    {
-        if (FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer())
-        {
-            if (const uint64 Charmed = Player->GetField64(UnitField::CHARM)) return Charmed;
-            return Player->GetField64(UnitField::SUMMON);
-        }
-
-        return 0;
-    }
-
     if (UnitToken.StartsWith(TEXT("partypet"), ESearchCase::IgnoreCase))
     {
         if (!Ctx->ConnectionManager)
@@ -321,6 +310,17 @@ static uint64 ResolveUnitGuidToken(const FWowLuaContext* Ctx, const FString& Uni
     if (!Ctx || UnitToken.IsEmpty())
     {
         return 0;
+    }
+
+    if (UnitToken.Equals(TEXT("pet"), ESearchCase::IgnoreCase))
+    {
+        const auto* Player = Ctx->EntityManager ? Ctx->EntityManager->GetLocalPlayer() : nullptr;
+        if (!Player) return 0;
+
+        const uint64 CharmedGuid = Player->GetField64(UnitField::CHARM);
+        const uint64 Guid = CharmedGuid ? CharmedGuid : Player->GetField64(UnitField::SUMMON);
+        // The entity can disappear before the server clears the owner's GUID.
+        return Ctx->EntityManager->FindUnit(Guid) ? Guid : 0;
     }
 
     if (const uint64 DirectGuid = ResolveDirectUnitGuid(Ctx, UnitToken))
