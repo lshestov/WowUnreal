@@ -20,6 +20,8 @@
 #include "WowM2EmitterComponent.h"
 #include "WowItemMotionTrailComponent.h"
 #include "WowGraphicsSnapshot.h"
+#include "WowViewDepthSnapshot.h"
+#include "WowWmoPortalSnapshot.h"
 #include "WowLoginScene.h"
 #include "WowLoginController.h"
 #include "WowLoginWidget.h"
@@ -3282,6 +3284,30 @@ struct FWowGameplayProbe
             }
             if(Done) C.LogNpcCapture();
         }
+        else if (Op == TEXT("view_depth_snapshot"))
+        {
+            int32 Width = 0, Height = 0;
+            C.GetViewportSize(Width, Height);
+            const FVector2D Center(Width * .5, Height * .5);
+            bool bCenter = false;
+            Step->TryGetBoolField(TEXT("center"), bCenter);
+            FVector2D Pointer = bCenter ? Center : C.GameplayProbePointer.Get(Center);
+            double X, Y;
+            if (Step->TryGetNumberField(TEXT("x"), X) && Step->TryGetNumberField(TEXT("y"), Y))
+                Pointer = FVector2D(FMath::Clamp(X, 0., 1.) * Width, FMath::Clamp(Y, 0., 1.) * Height);
+            bool bCompareLighting = false;
+            Step->TryGetBoolField(TEXT("compareLighting"), bCompareLighting);
+            TMap<const AActor*, FString> Entities;
+            for (const auto& Pair : C.SpawnedEntityActors)
+                if (const auto* Entity = Handler.EntityManager.Find(Pair.Key); Entity && IsValid(Pair.Value))
+                    Entities.Add(Pair.Value.Get(), FString::Printf(TEXT("guid=%llu entry=%u"), Pair.Key, Entity->Entry));
+            if (const auto Report = FWowViewDepthSnapshot::Capture(C, Pointer, Entities, bCompareLighting))
+            {
+                FString Text;
+                FJsonSerializer::Serialize(Report.ToSharedRef(), TJsonWriterFactory<>::Create(&Text));
+                Done = FFileHelper::SaveStringToFile(Text, *(Output / (Step->GetStringField(TEXT("name")) + TEXT(".json"))));
+            }
+        }
         else if(Op==TEXT("frame_camera_target"))
         {
             auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
@@ -3780,7 +3806,29 @@ struct FWowGameplayProbe
             Inspections->SetObjectField(TEXT("talent-state"),Row); Done=true;
         }
         else if (Op==TEXT("bags")) { C.UIManager->ToggleBagWindow(); C.UIManager->ToggleCharacterPanel(); Done=true; }
-        else if(Op==TEXT("inspect_render_settings")) {Inspections->SetObjectField(TEXT("graphics:")+Step->GetStringField(TEXT("label")),WowGraphicsSnapshot(C.GetWorld(),&C)); Done=true;}
+        else if (Op == TEXT("inspect_wmo_portals"))
+        {
+            if (const auto Sample = WowWmoPortalSnapshot(C, Handler.CurrentMapId, *Step))
+            {
+                Inspections->SetObjectField(TEXT("wmo:") + Step->GetStringField(TEXT("label")), Sample);
+                Done = true;
+            }
+        }
+        else if (Op==TEXT("inspect_render_settings"))
+        {
+            bool RequireStreamingIdle = false;
+            Step->TryGetBoolField(TEXT("requireStreamingIdle"), RequireStreamingIdle);
+            if (RequireStreamingIdle)
+            {
+                const auto* Manager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(&C, AWowWorldManager::StaticClass()));
+                if (!Manager || !Manager->IsStreamingWorkIdle()) return;
+            }
+            const auto Snapshot = WowGraphicsSnapshot(C.GetWorld(), &C);
+            Inspections->SetObjectField(TEXT("graphics:") + Step->GetStringField(TEXT("label")), Snapshot);
+            double Expected = 0, Actual = 0;
+            Done = !Step->TryGetNumberField(TEXT("effectiveFarClipYards"), Expected) ||
+                (Snapshot->TryGetNumberField(TEXT("effectiveFarClipYards"), Actual) && FMath::Abs(Expected - Actual) < .05);
+        }
         else if (Op==TEXT("lua")) { Done=C.UIManager->GetLuaVM()->ExecuteString(Step->GetStringField(TEXT("code")),TEXT("=GameplayProbe")); if (!Done) { Failure=TEXT("Lua assertion failed"); Finish(C,false); return; } }
         else if(Op==TEXT("lua_wait"))
         {
@@ -4206,6 +4254,8 @@ struct FWowGameplayProbe
             const auto Result=MakeShared<FJsonObject>(); Result->SetStringField(TEXT("op"),Op);
             if (Op==TEXT("profile"))
             {
+                FString ProfileLabel;
+                if (Step->TryGetStringField(TEXT("label"), ProfileLabel)) Result->SetStringField(TEXT("label"), ProfileLabel);
                 const auto Metrics=MakeShared<FJsonObject>();
                 for (auto& Column:Profile)
                 {

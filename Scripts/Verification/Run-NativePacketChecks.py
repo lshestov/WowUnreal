@@ -1280,6 +1280,10 @@ def main():
                        f'-abslog={log_file}', f'-character={fixture["character"]}', probe_argument,
                        '-autologin', '-autologintimeout=120', '-windowed', '-nosplash', '-WowPacketAudit',
                        f'-resx={scenario.get("width", 1280)}', f'-resy={scenario.get("height", 720)}']
+        if scenario.get('qaStreamProfile'):
+            launch_args.append('-wowstreamprofile')
+        if scenario.get('qaTramMinimapTrace'):
+            launch_args.append('-wowtramminimapprobe')
         with subprocess.Popen(launch_args, cwd=EXE.parents[3], startupinfo=startup,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
