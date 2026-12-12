@@ -81,9 +81,22 @@ FString ResolveWowPath(const FString& BaseDirectory, const FString& RelativePath
 	return NormalizeWowPath(BaseDirectory + Candidate);
 }
 
-bool TryReadWowFile(FMpqManager* Mpq, const FString& InPath, TArray<uint8>& OutData)
+struct FAddonFiles
 {
-	if (!Mpq)
+	FMpqManager* Mpq;
+	FString LooseRoot;
+
+	bool IsValid() const { return Mpq || !LooseRoot.IsEmpty(); }
+};
+
+FAddonFiles AddonFilesFromMpq(FMpqManager* Mpq)
+{
+	return {Mpq, Mpq ? Mpq->GetDataPath() : FString()};
+}
+
+bool TryReadWowFile(const FAddonFiles& Files, const FString& InPath, TArray<uint8>& OutData)
+{
+	if (!Files.IsValid())
 	{
 		return false;
 	}
@@ -97,7 +110,7 @@ bool TryReadWowFile(FMpqManager* Mpq, const FString& InPath, TArray<uint8>& OutD
 
 	for (const FString& Candidate : Candidates)
 	{
-		if (Mpq->ReadFile(Candidate, OutData))
+		if (Files.Mpq && Files.Mpq->ReadFile(Candidate, OutData))
 		{
 			return true;
 		}
@@ -105,8 +118,8 @@ bool TryReadWowFile(FMpqManager* Mpq, const FString& InPath, TArray<uint8>& OutD
 
 	for (const FString& Candidate : Candidates)
 	{
-		const FString FileSystemPath = FPaths::Combine(Mpq->GetDataPath(), Candidate.Replace(TEXT("\\"), TEXT("/")));
-		if (FFileHelper::LoadFileToArray(OutData, *FileSystemPath))
+		const FString FileSystemPath = FPaths::Combine(Files.LooseRoot, Candidate.Replace(TEXT("\\"), TEXT("/")));
+		if (FPaths::FileExists(FileSystemPath) && FFileHelper::LoadFileToArray(OutData, *FileSystemPath))
 		{
 			return true;
 		}
@@ -128,7 +141,7 @@ void MarkAddonLoadedInternal(const FString& AddonName)
 
 bool ProcessXmlDirectivesRecursive(
 	const FString& XmlPath,
-	FMpqManager* Mpq,
+	const FAddonFiles& Files,
 	FWowLuaVM* LuaVM,
 	FWowFrameManager* FrameManager,
 	TSet<FString>& VisitedXmlFiles)
@@ -138,10 +151,10 @@ bool ProcessXmlDirectivesRecursive(
     // inspect window's PVPFrameTemplates.xml). Resolve that shared search root
     // only after checking the addon-local file, preserving local overrides.
     TArray<FString> Parts; NormalizedXmlPath.ParseIntoArray(Parts,TEXT("\\"),true);
-    if(Mpq && Parts.Num()==4 && Parts[0].Equals(TEXT("Interface"),ESearchCase::IgnoreCase) && Parts[1].Equals(TEXT("AddOns"),ESearchCase::IgnoreCase)
-        && !Mpq->FileExists(NormalizedXmlPath) && !IFileManager::Get().FileExists(*FPaths::Combine(Mpq->GetDataPath(),NormalizedXmlPath.Replace(TEXT("\\"),TEXT("/")))))
+    if(Files.Mpq && Parts.Num()==4 && Parts[0].Equals(TEXT("Interface"),ESearchCase::IgnoreCase) && Parts[1].Equals(TEXT("AddOns"),ESearchCase::IgnoreCase)
+        && !Files.Mpq->FileExists(NormalizedXmlPath) && !IFileManager::Get().FileExists(*FPaths::Combine(Files.LooseRoot,NormalizedXmlPath.Replace(TEXT("\\"),TEXT("/")))))
     {
-        const FString Common=TEXT("Interface\\FrameXML\\")+Parts[3]; if(Mpq->FileExists(Common)) NormalizedXmlPath=Common;
+        const FString Common=TEXT("Interface\\FrameXML\\")+Parts[3]; if(Files.Mpq->FileExists(Common)) NormalizedXmlPath=Common;
     }
 	const FString VisitKey = NormalizedXmlPath.ToLower();
 	if (VisitedXmlFiles.Contains(VisitKey))
@@ -153,7 +166,7 @@ bool ProcessXmlDirectivesRecursive(
 	VisitedXmlFiles.Add(VisitKey);
 
 	TArray<uint8> FileData;
-	if (!TryReadWowFile(Mpq, NormalizedXmlPath, FileData))
+	if (!TryReadWowFile(Files, NormalizedXmlPath, FileData))
 	{
 		UE_LOG(LogWowAddon, Warning, TEXT("  Could not load: %s"), *NormalizedXmlPath);
 		return false;
@@ -171,7 +184,7 @@ bool ProcessXmlDirectivesRecursive(
 			{
 				const FString ScriptPath = ResolveWowPath(BaseDirectory, Dir.FilePath);
 				TArray<uint8> ScriptData;
-				if (TryReadWowFile(Mpq, ScriptPath, ScriptData))
+				if (TryReadWowFile(Files, ScriptPath, ScriptData))
 				{
 					LuaVM->ExecuteBuffer(ScriptData, ScriptPath);
 				}
@@ -186,7 +199,7 @@ bool ProcessXmlDirectivesRecursive(
 		case FWowXmlDirective::EType::Include:
 			if (!Dir.FilePath.IsEmpty())
 			{
-				ProcessXmlDirectivesRecursive(ResolveWowPath(BaseDirectory, Dir.FilePath), Mpq, LuaVM, FrameManager, VisitedXmlFiles);
+				ProcessXmlDirectivesRecursive(ResolveWowPath(BaseDirectory, Dir.FilePath), Files, LuaVM, FrameManager, VisitedXmlFiles);
 			}
 			break;
 
@@ -214,7 +227,7 @@ bool ProcessXmlDirectivesRecursive(
 
 bool LoadAddonInternal(
 	const FString& AddonName,
-	FMpqManager* Mpq,
+	const FAddonFiles& Files,
 	FWowLuaVM* LuaVM,
 	FWowFrameManager* FrameManager,
 	FWowEventSystem* EventSystem,
@@ -366,17 +379,19 @@ FWowTocData FWowAddonLoader::ParseToc(const TArray<uint8>& Data)
 	return Toc;
 }
 
-TArray<FString> FWowAddonLoader::DiscoverAddons(FMpqManager* Mpq)
+namespace
+{
+TArray<FString> DiscoverAddonsInternal(const FAddonFiles& Files)
 {
 	TArray<FString> AddonNames;
 
-	if (!Mpq)
+	if (!Files.IsValid())
 	{
 		return AddonNames;
 	}
 
 	// Check filesystem for addon directories
-	FString AddOnsPath = FPaths::Combine(Mpq->GetDataPath(), TEXT("Interface"), TEXT("AddOns"));
+	FString AddOnsPath = FPaths::Combine(Files.LooseRoot, TEXT("Interface"), TEXT("AddOns"));
 	IFileManager& FM = IFileManager::Get();
 
 	TArray<FString> Directories;
@@ -388,7 +403,7 @@ TArray<FString> FWowAddonLoader::DiscoverAddons(FMpqManager* Mpq)
 		// Verify a .toc file exists
 		FString TocPath = FString::Printf(TEXT("Interface\\AddOns\\%s\\%s.toc"), *AddonName, *AddonName);
 		TArray<uint8> IgnoredData;
-		if (TryReadWowFile(Mpq, TocPath, IgnoredData) || FM.FileExists(*FPaths::Combine(AddOnsPath, AddonName, AddonName + TEXT(".toc"))))
+		if (TryReadWowFile(Files, TocPath, IgnoredData) || FM.FileExists(*FPaths::Combine(AddOnsPath, AddonName, AddonName + TEXT(".toc"))))
 		{
 			AddonNames.AddUnique(AddonName);
 		}
@@ -402,7 +417,7 @@ TArray<FString> FWowAddonLoader::DiscoverAddons(FMpqManager* Mpq)
 
 		FString TocPath = FString::Printf(TEXT("Interface\\AddOns\\%s\\%s.toc"), *Name, *Name);
 		TArray<uint8> IgnoredData;
-		if (TryReadWowFile(Mpq, TocPath, IgnoredData))
+		if (TryReadWowFile(Files, TocPath, IgnoredData))
 		{
 			AddonNames.AddUnique(Name);
 		}
@@ -411,10 +426,17 @@ TArray<FString> FWowAddonLoader::DiscoverAddons(FMpqManager* Mpq)
 	UE_LOG(LogWowAddon, Log, TEXT("Discovered %d addons"), AddonNames.Num());
 	return AddonNames;
 }
+}
+
+TArray<FString> FWowAddonLoader::DiscoverAddons(FMpqManager* Mpq)
+{
+	return DiscoverAddonsInternal(AddonFilesFromMpq(Mpq));
+}
 
 TArray<FString> FWowAddonLoader::ResolveLoadOrder(FMpqManager* Mpq, const TArray<FString>& AddonNames)
 {
 	if (!Mpq) return AddonNames;
+	const FAddonFiles Files = AddonFilesFromMpq(Mpq);
 
 	// Parse all TOC files to build dependency graph
 	TMap<FString, FWowTocData> TocMap;
@@ -423,7 +445,7 @@ TArray<FString> FWowAddonLoader::ResolveLoadOrder(FMpqManager* Mpq, const TArray
 		FString TocPath = FString::Printf(TEXT("Interface\\AddOns\\%s\\%s.toc"), *Name, *Name);
 		TArray<uint8> TocData;
 
-		if (TryReadWowFile(Mpq, TocPath, TocData))
+		if (TryReadWowFile(Files, TocPath, TocData))
 		{
 			TocMap.Add(Name, ParseToc(TocData));
 		}
@@ -526,22 +548,22 @@ bool FWowAddonLoader::LoadAddon(const FString& AddonName, FMpqManager* Mpq, FWow
 	FWowFrameManager* FrameManager, FWowEventSystem* EventSystem)
 {
 	TSet<FString> LoadingStack;
-	return LoadAddonInternal(AddonName, Mpq, LuaVM, FrameManager, EventSystem, LoadingStack);
+	return LoadAddonInternal(AddonName, AddonFilesFromMpq(Mpq), LuaVM, FrameManager, EventSystem, LoadingStack);
 }
 
 namespace
 {
 bool LoadAddonInternal(
 	const FString& AddonName,
-	FMpqManager* Mpq,
+	const FAddonFiles& Files,
 	FWowLuaVM* LuaVM,
 	FWowFrameManager* FrameManager,
 	FWowEventSystem* EventSystem,
 	TSet<FString>& LoadingStack)
 {
-	if (!Mpq || !LuaVM)
+	if (!Files.IsValid() || !LuaVM)
 	{
-		UE_LOG(LogWowAddon, Error, TEXT("LoadAddon %s: null MPQ or Lua VM"), *AddonName);
+		UE_LOG(LogWowAddon, Error, TEXT("LoadAddon %s: missing addon files or Lua VM"), *AddonName);
 		return false;
 	}
 
@@ -570,7 +592,7 @@ bool LoadAddonInternal(
 	FString TocPath = FString::Printf(TEXT("Interface\\AddOns\\%s\\%s.toc"), *AddonName, *AddonName);
 	TArray<uint8> TocData;
 
-	if (!TryReadWowFile(Mpq, TocPath, TocData))
+	if (!TryReadWowFile(Files, TocPath, TocData))
 	{
 		UE_LOG(LogWowAddon, Warning, TEXT("Could not find TOC for addon: %s"), *AddonName);
 		LoadingStack.Remove(LoadingKey);
@@ -587,7 +609,7 @@ bool LoadAddonInternal(
             return false;
         }
         // File lookup is case-insensitive. Compare the installed module spelling as well.
-        for (const FString& Installed : FWowAddonLoader::DiscoverAddons(Mpq))
+        for (const FString& Installed : DiscoverAddonsInternal(Files))
         {
             if (Installed.Equals(AddonName, ESearchCase::IgnoreCase) && !Installed.Equals(AddonName, ESearchCase::CaseSensitive)
                 && RealmRules->IsBanned(Installed, Toc.Version))
@@ -612,7 +634,7 @@ bool LoadAddonInternal(
 			continue;
 		}
 
-		if (!LoadAddonInternal(Dep, Mpq, LuaVM, FrameManager, EventSystem, LoadingStack))
+		if (!LoadAddonInternal(Dep, Files, LuaVM, FrameManager, EventSystem, LoadingStack))
 		{
 			UE_LOG(LogWowAddon, Warning, TEXT("Required dependency %s for addon %s failed to load"), *Dep, *AddonName);
 			LoadingStack.Remove(LoadingKey);
@@ -627,7 +649,7 @@ bool LoadAddonInternal(
 			continue;
 		}
 
-		LoadAddonInternal(Dep, Mpq, LuaVM, FrameManager, EventSystem, LoadingStack);
+		LoadAddonInternal(Dep, Files, LuaVM, FrameManager, EventSystem, LoadingStack);
 	}
 
 	UE_LOG(LogWowAddon, Log, TEXT("Loading addon: %s (%s) - %d files"), *AddonName, *Toc.Title, Toc.Files.Num());
@@ -647,7 +669,7 @@ bool LoadAddonInternal(
 	{
 		const FString FullPath = ResolveWowPath(BasePath, File);
 		TArray<uint8> FileData;
-		const bool bLoaded = TryReadWowFile(Mpq, FullPath, FileData);
+		const bool bLoaded = TryReadWowFile(Files, FullPath, FileData);
 
 		if (!bLoaded)
 		{
@@ -661,7 +683,7 @@ bool LoadAddonInternal(
 		}
 		else if (File.EndsWith(TEXT(".xml"), ESearchCase::IgnoreCase))
 		{
-			ProcessXmlDirectivesRecursive(FullPath, Mpq, LuaVM, FrameManager, VisitedXmlFiles);
+			ProcessXmlDirectivesRecursive(FullPath, Files, LuaVM, FrameManager, VisitedXmlFiles);
 		}
 	}
 
@@ -683,6 +705,14 @@ bool LoadAddonInternal(
 	return true;
 }
 } // namespace
+
+#if WITH_DEV_AUTOMATION_TESTS
+bool LoadLooseAddonForAutomation(const FString& AddonName, const FString& Root, FWowLuaVM& Lua)
+{
+	TSet<FString> LoadingStack;
+	return LoadAddonInternal(AddonName, {nullptr, Root}, &Lua, nullptr, nullptr, LoadingStack);
+}
+#endif
 
 void FWowAddonLoader::LoadAllAddons(FMpqManager* Mpq, FWowLuaVM* LuaVM,
 	FWowFrameManager* FrameManager, FWowEventSystem* EventSystem)

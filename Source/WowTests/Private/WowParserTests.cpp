@@ -3527,32 +3527,20 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBlpParserDxt, "WowUnreal.Parser.BLP.DxtTexture
 bool FBlpParserDxt::RunTest(const FString& Parameters)
 {
     FMpqManager& Mpq = WowTestUtils::GetMpq();
-    if (!Mpq.IsInitialized())
-    {
-        AddWarning(TEXT("MPQ not available — skipping"));
-        return true;
-    }
-
     TArray<uint8> Data;
-    // Try common terrain textures (case-insensitive, backslash paths)
-    bool bFound = Mpq.ReadFile(TEXT("Tileset\\Elwynn\\ElwynnGrassBase01.blp"), Data)
-               || Mpq.ReadFile(TEXT("TILESET\\ELWYNN\\ELWYNNGRASSBASE01.BLP"), Data)
-               || Mpq.ReadFile(TEXT("Tileset\\Generic\\GenericRock01.blp"), Data)
-               || Mpq.ReadFile(TEXT("TILESET\\GENERIC\\GENERICROCK01.BLP"), Data);
-    if (!bFound)
-    {
-        AddWarning(TEXT("Could not find a BLP texture in MPQ — skipping"));
-        return true;
-    }
+    if (!TestTrue(TEXT("Read the stock 3.3.5a Elwynn grass texture"),
+        Mpq.ReadFile(TEXT("Tileset\\Elwynn\\ElwynnGrassBase.blp"), Data))) return false;
 
-    FBlpTexture Tex = FBlpParser::Parse(Data);
-    TestTrue(TEXT("BLP is valid"), Tex.bIsValid);
-    TestTrue(TEXT("Has width"), Tex.Width > 0);
-    TestTrue(TEXT("Has height"), Tex.Height > 0);
-    TestTrue(TEXT("Has mip levels"), Tex.MipLevels.Num() > 0);
-    TestTrue(TEXT("Is DXT format"), Tex.PixelFormat == EBlpPixelFormat::DXT1 ||
-             Tex.PixelFormat == EBlpPixelFormat::DXT3 || Tex.PixelFormat == EBlpPixelFormat::DXT5);
-    TestTrue(TEXT("Mip 0 has data"), Tex.MipLevels[0].Data.Num() > 0);
+    const FBlpTexture Tex = FBlpParser::Parse(Data);
+    if (!TestTrue(TEXT("BLP is valid"), Tex.bIsValid)) return false;
+    TestTrue(TEXT("Elwynn grass uses DXT1"), Tex.PixelFormat == EBlpPixelFormat::DXT1);
+    TestEqual(TEXT("Texture width"), Tex.Width, 256u);
+    TestEqual(TEXT("Texture height"), Tex.Height, 256u);
+    if (!TestEqual(TEXT("The full mip chain is present"), Tex.MipLevels.Num(), 9)) return false;
+    TestEqual(TEXT("Mip 0 contains the full payload"), Tex.MipLevels[0].Data.Num(), 32768);
+    TestEqual(TEXT("The smallest mip is one pixel wide"), Tex.MipLevels.Last().Width, 1u);
+    TestEqual(TEXT("The smallest mip is one pixel high"), Tex.MipLevels.Last().Height, 1u);
+    TestEqual(TEXT("The smallest mip contains one DXT1 block"), Tex.MipLevels.Last().Data.Num(), 8);
 
     return true;
 }
@@ -3754,33 +3742,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FM2ParserBasic, "WowUnreal.Parser.M2.TreeModel"
 bool FM2ParserBasic::RunTest(const FString& Parameters)
 {
     FMpqManager& Mpq = WowTestUtils::GetMpq();
-    if (!Mpq.IsInitialized())
-    {
-        AddWarning(TEXT("MPQ not available — skipping"));
-        return true;
-    }
-
-    // Read a common doodad (tree)
+    const FString TreePath = TEXT("World\\Azeroth\\Elwynn\\PassiveDoodads\\Trees\\ElwynnTree01\\ElwynnPine01");
     TArray<uint8> M2Data;
-    if (!Mpq.ReadFile(TEXT("World\\Azeroth\\Elwynn\\PassiveDoodads\\Trees\\ElwynnTree01.m2"), M2Data))
-    {
-        // Try alternate path
-        if (!Mpq.ReadFile(TEXT("World\\Azeroth\\Elwynn\\PassiveDoodads\\Trees\\ElwynnTree01.M2"), M2Data))
-        {
-            AddWarning(TEXT("Could not find tree M2 — skipping"));
-            return true;
-        }
-    }
-
-    // Read skin file
     TArray<uint8> SkinData;
-    FString SkinPath = TEXT("World\\Azeroth\\Elwynn\\PassiveDoodads\\Trees\\ElwynnTree0100.skin");
-    Mpq.ReadFile(SkinPath, SkinData);
+    if (!TestTrue(TEXT("Read the stock Elwynn pine M2"), Mpq.ReadFile(TreePath + TEXT(".m2"), M2Data))
+        || !TestTrue(TEXT("Read the stock Elwynn pine skin"), Mpq.ReadFile(TreePath + TEXT("00.skin"), SkinData))) return false;
 
-    FM2Data Model = FM2Parser::Parse(M2Data, SkinData);
-    TestTrue(TEXT("M2 is valid"), Model.bIsValid);
-    TestTrue(TEXT("Has vertices"), Model.Vertices.Num() > 0);
-
+    const FM2Data Model = FM2Parser::Parse(M2Data, SkinData);
+    if (!TestTrue(TEXT("M2 is valid"), Model.bIsValid)) return false;
+    TestEqual(TEXT("The M2 provides the pine vertices"), Model.Vertices.Num(), 47);
+    TestEqual(TEXT("The skin provides the triangle indices"), Model.Indices.Num(), 204);
+    TestEqual(TEXT("The skin provides the pine submesh"), Model.Submeshes.Num(), 1);
+    TestEqual(TEXT("The skin provides the pine render pass"), Model.RenderPasses.Num(), 1);
     return true;
 }
 
