@@ -192,6 +192,11 @@ namespace WowPacketAudit
         UE_LOG(LogWowPacketAudit, Log, TEXT("channel=world direction=%s opcode=0x%04X bytes=%d"),
             DirectionName, Opcode, PayloadBytes);
         if (!Payload || PayloadBytes < 1) return;
+        if (Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_SET_ACTIVE_MOVER && PayloadBytes == 8)
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            UE_LOG(LogWowPacketAuditMovement, Log, TEXT("set-active-mover guid=%llu"), Reader.ReadU64());
+        }
         QuestInteraction(Direction, Opcode, FPacketReader(Payload, PayloadBytes));
         FishingInteraction(Direction, Opcode, FPacketReader(Payload, PayloadBytes));
         if (Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_PET_CAST_SPELL && PayloadBytes >= 18)

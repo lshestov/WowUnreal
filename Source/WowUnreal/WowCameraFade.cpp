@@ -173,7 +173,7 @@ void AWowPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResul
 {
     Super::CalcCamera(DeltaTime, OutResult);
     uint8 Fade = 255;
-    if (IsPlayerControlled() && IsLocallyControlled() &&
+    if (!ControlledUnitMovement.IsValid() && IsPlayerControlled() && IsLocallyControlled() &&
         CameraBoom && FollowCamera && FollowCamera->IsActive())
     {
         double ArmFraction = 1.0;

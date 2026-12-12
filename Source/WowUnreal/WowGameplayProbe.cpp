@@ -2722,6 +2722,43 @@ struct FWowGameplayProbe
                     *Step->GetStringField(TEXT("label")),ActualEntry,Measured,*Feet.ToString(),*GetNameSafe(Hit.GetComponent()));
             if (!Camera && !Done) { Failure=TEXT("Player did not stop against the expected object"); Finish(C,false); return; }
         }
+        else if (Op == TEXT("inspect_pet_control"))
+        {
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            const auto* Hunter = Cast<AWowPlayerCharacter>(C.GetPawn());
+            const uint64 PetGuid = Player ? Player->GetField64(UnitField::SUMMON) : 0;
+            const auto* Pet = Handler.EntityManager.FindUnit(PetGuid);
+            const auto* PetActor = C.SpawnedEntityActors.FindRef(PetGuid).Get();
+            if (!Player || !Hunter || !Hunter->CameraBoom || !Pet || !IsValid(PetActor)) return;
+            const auto* Controlled = C.ControlledUnitMover.Get();
+            const auto* Movement = Controlled ? Controlled->GetCharacterMovement() : nullptr;
+            const bool bPossessed = Step->GetBoolField(TEXT("possessed"));
+            const uint64 Farsight = Player->GetField64(PlayerField::FARSIGHT);
+            const uint64 RequestedMover = bPossessed ? PetGuid : Player->Guid;
+            const FVector Pivot = Hunter->CameraBoom->GetComponentLocation() + Hunter->CameraBoom->TargetOffset;
+            const FVector ExpectedPivot = bPossessed && Controlled ? Controlled->GetActorLocation() : Hunter->GetActorLocation();
+            const double PivotError = FVector::Distance(Pivot, ExpectedPivot) / FWowCoordinate::SCALE;
+            const double PetDistance = FVector::Dist2D(PetActor->GetActorLocation(), Hunter->GetActorLocation()) / FWowCoordinate::SCALE;
+            double MinimumDistance = 0;
+            Step->TryGetNumberField(TEXT("minPetDistance"), MinimumDistance);
+            Done = Handler.GetActiveMover() == RequestedMover && Farsight == (bPossessed ? PetGuid : 0) &&
+                (bPossessed ? Movement && Movement->MovementMode != MOVE_None && C.ControlledUnitGuid == PetGuid
+                    : !Controlled && !C.ControlledUnitGuid) &&
+                PivotError < .25 && PetDistance >= MinimumDistance;
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("hunterGuid"), FString::Printf(TEXT("%llu"), Player->Guid));
+            Row->SetStringField(TEXT("petGuid"), FString::Printf(TEXT("%llu"), PetGuid));
+            Row->SetStringField(TEXT("moverGuid"), FString::Printf(TEXT("%llu"), Handler.GetActiveMover()));
+            Row->SetStringField(TEXT("farsightGuid"), FString::Printf(TEXT("%llu"), Farsight));
+            Row->SetNumberField(TEXT("cameraPivotErrorYards"), PivotError);
+            Row->SetNumberField(TEXT("hunterToPetYards"), PetDistance);
+            Row->SetNumberField(TEXT("petRealmMoveFlags"), Pet->Movement.MoveFlags);
+            Row->SetBoolField(TEXT("petRealmSpline"), Pet->Movement.bHasActiveSpline);
+            Row->SetBoolField(TEXT("localMoverExists"), Controlled != nullptr);
+            Row->SetBoolField(TEXT("localMoveInputIgnored"), Controlled && Controlled->IsMoveInputIgnored());
+            Row->SetNumberField(TEXT("localMovementMode"), Movement ? int32(Movement->MovementMode.GetValue()) : -1);
+            Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
+        }
         else if (Op==TEXT("wait_camera_distance"))
         {
             const auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());

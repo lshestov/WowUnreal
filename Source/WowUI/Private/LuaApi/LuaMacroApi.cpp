@@ -122,10 +122,19 @@ void FWowMacros::RegisterApi(lua_State* L)
     Register(L,"UnitCastingInfo",[](lua_State* S)->int{return CastInfo(S,false);}); Register(L,"UnitChannelInfo",[](lua_State* S)->int{return CastInfo(S,true);});
     Register(L,"SpellStopCasting",[](lua_State* S)->int {
         auto* C=WowLuaApi::GetContext(S); if(!C || !C->ConnectionManager) return 0;
-        auto* N=C->ConnectionManager; const auto* Cast=N->PacketHandler.Casts.Find(N->PacketHandler.EntityManager.LocalPlayerGuid);
+        auto* N=C->ConnectionManager;
+        auto& Packets=N->PacketHandler;
+        const auto* Cast=Packets.Casts.Find(Packets.EntityManager.LocalPlayerGuid);
         const uint32 Spell=Cast?Cast->Spell:0; const bool Channel=Cast && Cast->Channel;
         TArray<uint8> Data; if(!Channel) Data.Add(Cast?Cast->Counter:uint8(0));
-        Data.Append(reinterpret_cast<const uint8*>(&Spell),4); N->SendRawPacket(Channel?0x013B:0x012F,Data); return 0;
+        Data.Append(reinterpret_cast<const uint8*>(&Spell),4);
+        // The channel belongs to the player. AzerothCore routes CANCEL_CHANNELLING to the current mover.
+        const uint64 Mover = Packets.GetActiveMover();
+        if (Channel && Mover && Mover != Packets.EntityManager.LocalPlayerGuid)
+            N->SendRawPacket(0x0136, Data);
+        else
+            N->SendRawPacket(Channel ? 0x013B : 0x012F, Data);
+        return 0;
     });
     Register(L,"CancelUnitBuff",[](lua_State* S)->int{CancelAura(S,false); return 0;}); Register(L,"CancelShapeshiftForm",[](lua_State* S)->int{CancelAura(S,true); return 0;});
     Register(L,"EquipItemByName",[](lua_State* S)->int {auto* C=WowLuaApi::GetContext(S); if(!C || !C->ConnectionManager) return 0; auto* N=C->ConnectionManager; const auto Item=ResolveItem(S); const auto* T=N->PacketHandler.ItemTemplates.Find(Item.Id); if(!Item.Guid || !T || !T->InventoryType || N->IsItemInTrade(Item.Guid) || N->IsItemInOutgoingMail(Item.Guid)) return 0; if(lua_isnoneornil(S,2)) N->SendAutoEquipItem(Item.Bag,Item.Slot); else {const int32 Slot=luaL_checkinteger(S,2)-1; if(Slot>=0 && Slot<19) {TArray<uint8> Data; Data.Append(reinterpret_cast<const uint8*>(&Item.Guid),8); Data.Add(uint8(Slot)); N->SendRawPacket(0x010F,Data);}} return 0;});

@@ -161,7 +161,7 @@ void AWowPlayerCharacter::Tick(float DeltaTime)
 	// Auto-run: inject forward movement each tick
 	if (bIsAutoRunning && !bServerSplineMovement && bRealmInputAllowed && !bRealmKnockback)
 	{
-		const FRotator ControlRot = GetControlRotation();
+		const FRotator ControlRot = GetMovementHeading();
 		const FVector Forward = FRotationMatrix(FRotator(0, ControlRot.Yaw, 0)).GetUnitAxis(EAxis::X);
 		AddMovementInput(ApplyFlightPitch(Forward), 1.0f);
 	}
@@ -256,8 +256,28 @@ void AWowPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 
 void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
 {
+    if (auto* Mover = ControlledUnitMovement.Get())
+    {
+        const auto* PC = GetController();
+        Mover->ApplyHorizontalInput(PC && !PC->IsMoveInputIgnored() ? Value.Get<FVector2D>() : FVector2D::ZeroVector,
+            GetControlRotation());
+        return;
+    }
+    ApplyHorizontalInput(Value.Get<FVector2D>(), GetControlRotation());
+}
+
+FRotator AWowPlayerCharacter::GetMovementHeading() const
+{
+    if (const auto* OwnerCharacter = Cast<AWowPlayerCharacter>(GetOwner()); OwnerCharacter &&
+        OwnerCharacter->ControlledUnitMovement.Get() == this)
+        return OwnerCharacter->GetControlRotation();
+    return GetControlRotation();
+}
+
+void AWowPlayerCharacter::ApplyHorizontalInput(FVector2D Input, const FRotator& Heading)
+{
     if (bAwaitingSpiritRelease || bServerSplineMovement) return;
-	const FVector2D Input = IsMoveInputIgnored() ? FVector2D::ZeroVector : Value.Get<FVector2D>();
+	if (IsMoveInputIgnored()) Input = FVector2D::ZeroVector;
 	HorizontalMovementInput = Input.IsNearlyZero() ? FVector2D::ZeroVector : Input;
 	bIsBackpedaling = Input.Y < 0.f;
 	const bool bStrafing = Input.X != 0.0;
@@ -271,7 +291,7 @@ void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
 	}
 
 	// Backpedaling and strafing are relative to the character's facing.
-	const FRotator ControlRot = bIsBackpedaling || bStrafing ? GetActorRotation() : GetControlRotation();
+	const FRotator ControlRot = bIsBackpedaling || bStrafing ? GetActorRotation() : Heading;
 	const FRotator YawRot(0.0f, ControlRot.Yaw, 0.0f);
 	const FVector Forward = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
 	const FVector Right = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
@@ -295,8 +315,30 @@ uint32 AWowPlayerCharacter::GetHorizontalMovementInputFlags() const
 
 void AWowPlayerCharacter::ClearHorizontalMovementInput()
 {
-	OnMove(FInputActionValue(FVector2D::ZeroVector));
+	if (auto* Mover = ControlledUnitMovement.Get()) Mover->ClearHorizontalMovementInput();
+	ApplyHorizontalInput(FVector2D::ZeroVector, GetControlRotation());
 	ConsumeMovementInputVector();
+}
+
+void AWowPlayerCharacter::SetControlledUnitMovement(AWowPlayerCharacter* Mover)
+{
+    if (Mover)
+    {
+        OwnCameraTargetOffset = CameraBoom->TargetOffset;
+        ControlledUnitMovement = Mover;
+        UpdateControlledUnitCamera();
+    }
+    else
+    {
+        ControlledUnitMovement.Reset();
+        CameraBoom->TargetOffset = OwnCameraTargetOffset;
+    }
+}
+
+void AWowPlayerCharacter::UpdateControlledUnitCamera()
+{
+    if (const auto* Mover = ControlledUnitMovement.Get())
+        CameraBoom->TargetOffset = OwnCameraTargetOffset + Mover->GetActorLocation() - GetActorLocation();
 }
 
 void AWowPlayerCharacter::OnLook(const FInputActionValue& Value)
@@ -341,12 +383,14 @@ FVector AWowPlayerCharacter::ApplyFlightPitch(const FVector& PlanarForward) cons
 
 void AWowPlayerCharacter::OnJumpPressed()
 {
-	Jump();
+	if (auto* Mover = ControlledUnitMovement.Get()) Mover->Jump();
+	else Jump();
 }
 
 void AWowPlayerCharacter::OnJumpReleased()
 {
-	StopJumping();
+	if (auto* Mover = ControlledUnitMovement.Get()) Mover->StopJumping();
+	else StopJumping();
 }
 
 void AWowPlayerCharacter::OnSitOrDescendPressed()
@@ -356,7 +400,8 @@ void AWowPlayerCharacter::OnSitOrDescendPressed()
 
 void AWowPlayerCharacter::OnSitOrDescendReleased()
 {
-	SetDescendInput(false);
+	if (auto* Mover = ControlledUnitMovement.Get()) Mover->SetDescendInput(false);
+	else SetDescendInput(false);
 }
 
 void AWowPlayerCharacter::Jump()
@@ -395,7 +440,7 @@ void AWowPlayerCharacter::SetRealmInputAllowed(bool Allowed)
     bRealmInputAllowed=Allowed;
     if (Allowed) return;
     bIsAutoRunning=false;
-    ClearHorizontalMovementInput();
+    ApplyHorizontalInput(FVector2D::ZeroVector, GetControlRotation());
     ConsumeMovementInputVector();
     StopJumping();
     SetDescendInput(false);
@@ -551,6 +596,7 @@ void AWowPlayerCharacter::SetVehicleCamera(uint32 VehicleId, int8 SeatIndex, AAc
 
 void AWowPlayerCharacter::OnToggleWalk()
 {
+    if (auto* Mover = ControlledUnitMovement.Get()) { Mover->OnToggleWalk(); return; }
 	bIsWalking = !bIsWalking;
 
 	RefreshGroundSpeed();
@@ -563,6 +609,7 @@ void AWowPlayerCharacter::OnToggleWalk()
 
 void AWowPlayerCharacter::OnToggleAutoRun()
 {
+    if (auto* Mover = ControlledUnitMovement.Get()) { Mover->OnToggleAutoRun(); return; }
     if (bAwaitingSpiritRelease || bServerSplineMovement || IsMoveInputIgnored()) return;
 	bIsAutoRunning = !bIsAutoRunning;
 	if (bIsAutoRunning)

@@ -276,9 +276,13 @@ void FWowPacketHandler::ReconcileClientControl()
     const auto* Player=EntityManager.GetLocalPlayer();
     if (!Player || ClientControlOrders.IsEmpty()) return;
     const uint64 Camera=Player->GetField64(PlayerField::FARSIGHT);
-    const uint64 View=Camera && EntityManager.FindUnit(Camera) ? Camera : Player->Guid;
+    const auto* CameraUnit = Camera ? EntityManager.FindUnit(Camera) : nullptr;
+    // Keep an explicitly ordered viewpoint pending while it is missing. A late
+    // removal or create must not hand input to the hunter before FARSIGHT clears.
+    const bool bOrderedCamera = Camera && ClientControlOrders.Contains(Camera);
+    const uint64 View = CameraUnit || bOrderedCamera ? Camera : Player->Guid;
     const bool* Order=ClientControlOrders.Find(View);
-    const uint64 Next=Order ? (*Order ? View : 0) : (View==Player->Guid ? View : 0);
+    const uint64 Next = View == Player->Guid ? (!Order || *Order ? View : 0) : (CameraUnit && Order && *Order ? View : 0);
     const uint64 Previous=GetActiveMover();
     if (Next==Previous) return;
     ActiveMoverOverride=Next;
@@ -492,9 +496,8 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
         return true;
     }
 
-    const bool bRiddenMover = bRootOrder && Guid==GetActiveMover()
-        && GetRiddenVehicle(EntityManager.GetLocalPlayer())==Entity;
-    if ((Guid != EntityManager.LocalPlayerGuid && !bRiddenMover) || Reader.Remaining() != (bRootOrder ? 4 : 8)) return true;
+    const bool bControlledRemoteRoot = bRootOrder && Guid != EntityManager.LocalPlayerGuid && Guid == GetActiveMover();
+    if ((Guid != EntityManager.LocalPlayerGuid && !bControlledRemoteRoot) || Reader.Remaining() != (bRootOrder ? 4 : 8)) return true;
     const uint32 Counter = Reader.ReadU32();
     FWowMovementInfo Report = LastLocalMovementGuid == Guid ? LastLocalMovement : Entity->Movement;
     if (bRootOrder)
@@ -510,7 +513,7 @@ bool FWowPacketHandler::HandleMovementOrder(uint16 Opcode, const TArray<uint8>& 
             Entity->Movement.SplineWaypoints.Reset();
         }
 
-        if (!bRiddenMover) OnLocalRootChanged.Broadcast(bRooted, Report);
+        if (!bControlledRemoteRoot) OnLocalRootChanged.Broadcast(bRooted, Report);
         ApplyRootOrder(Report, bRooted);
         Entity->Movement.MoveFlags = Report.MoveFlags;
         RememberLocalMovement(Guid, Report);

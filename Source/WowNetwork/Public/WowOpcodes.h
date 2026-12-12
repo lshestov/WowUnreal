@@ -27,6 +27,7 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_SET_ACTION_BUTTON      = 0x0128;
     inline constexpr uint16 CMSG_AUTH_SESSION            = 0x01ED;
     inline constexpr uint16 CMSG_SET_ACTIVE_MOVER       = 0x026A;
+    inline constexpr uint16 CMSG_FAR_SIGHT              = 0x027A;
     inline constexpr uint16 CMSG_MOVE_NOT_ACTIVE_MOVER  = 0x02D1;
     inline constexpr uint16 SMSG_CLIENT_CONTROL_UPDATE = 0x0159;
     inline constexpr uint16 SMSG_MOVE_KNOCK_BACK        = 0x00EF;

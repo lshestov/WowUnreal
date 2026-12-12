@@ -96,6 +96,8 @@ KNOCKBACK = re.compile(r'LogWowMovement: knockback mover=([0-9A-F]{16}) counter=
                        r'xy=(-?\d+\.\d+) z=(-?\d+\.\d+) flags=([0-9A-F]{8})\s*$')
 OBSERVER_KNOCKBACK = re.compile(r'LogWowMovement: knockback-observer mover=([0-9A-F]{16}) xy=(-?\d+\.\d+) z=(-?\d+\.\d+)\s*$')
 CLIENT_CONTROL = re.compile(r'LogWowMovement: client-control guid=([0-9A-F]{16}) allowed=([01]) active=([0-9A-F]{16})\s*$')
+ACTIVE_MOVER = re.compile(r'LogWowPacketAuditMovement: set-active-mover guid=(\d+)\s*$')
+REALM_CONTROL_POSE = re.compile(r'QA_REALM_CONTROL_POSE ([a-z-]+) (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)\s*$')
 PRE_RESURRECT = re.compile(r'LogWowDirectFeedback: pre-resurrect target=([0-9A-F]{16})\s*$')
 KILL_XP = re.compile(r'LogWowPacket: xp-gain victim=([0-9A-F]{16}) amount=(\d+) kind=(\d+) base=(\d+) group=(\d+\.\d+) raf=([01])\s*$')
 MOTION_IDS = {0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xBB, 0xC9, 0xEE, 0x343, 0x344, 0x345, 0x346, 0x359, 0x35A}
@@ -470,6 +472,49 @@ def check_directional_flight_pitch(log_file, expected):
             low <= row['forwardZ'] <= high and row['pawnUpZ'] >= expected['minimumPawnUpZ']
             and row['headingDot'] >= expected['minimumHeadingDot'] for row in matching)
     return rows, checks
+
+
+def check_pet_control(log_file, report):
+    ui = (report or {}).get('ui', {})
+    labels = ('pet-controlled', 'pet-away', 'pet-after-reload', 'hunter-again')
+    camera = {label: ui.get(label, {}) for label in labels}
+    first = camera[labels[0]]
+    hunter, pet = int(first.get('hunterGuid', 0)), int(first.get('petGuid', 0))
+    phase = 'login'
+    active, edges, control, poses = [], [], [], {}
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if marker := PHASES.search(line):
+                phase = marker[2]
+            if frame := ACTIVE_MOVER.search(line):
+                active.append(dict(phase=phase, guid=int(frame[1])))
+            if (frame := MOTION_EDGE.search(line)) and frame[1] == 'tx' and int(frame[2], 16) in (0xB5, 0xB7):
+                edges.append(dict(phase=phase, opcode=int(frame[2], 16), guid=int(frame[3])))
+            if frame := CLIENT_CONTROL.search(line):
+                control.append(dict(phase=phase, guid=int(frame[1], 16), allowed=int(frame[2])))
+            if pose := REALM_CONTROL_POSE.search(line):
+                poses[pose[1]] = float(pose[2]), float(pose[3])
+
+    def travelled(before, after):
+        return math.dist(poses[before], poses[after]) if before in poses and after in poses else None
+
+    pet_travel = travelled('pet-before', 'pet-after')
+    hunter_drift = travelled('hunter-before', 'hunter-held')
+    return {'activeMoverFrames': active, 'movementEdges': edges, 'controlOrders': control, 'realmPoses': poses,
+            'petTravelYards': pet_travel, 'hunterDriftYards': hunter_drift, 'camera': camera}, {
+        'realmGrantedThenRevokedPetControl': bool(hunter and pet and hunter != pet)
+            and [(row['guid'], row['allowed']) for row in control if row['guid'] == pet] == [(pet, 1), (pet, 0)]
+            and any(row['guid'] == hunter and row['allowed'] and row['phase'] == 'release' for row in control),
+        'activeMoverNamesThePetThenTheHunter': [row['guid'] for row in active if row['phase'] in ('possess', 'release')] == [pet, hunter],
+        'onlyTheCorrectMoverSendsForwardAndStop': all(
+            [(row['opcode'], row['guid']) for row in edges if row['phase'] == step] == [(0xB5, guid), (0xB7, guid)]
+            for step, guid in [('pet-move', pet), ('hunter-move', hunter)]),
+        'realmObservedThePetMovingAndTheHunterStayingPut': pet_travel is not None and pet_travel >= 3
+            and hunter_drift is not None and hunter_drift < .15,
+        'cameraFollowedPetAcrossReloadAndReturnedToHunter': all(
+            camera[label].get('moverGuid') == str(guid) and camera[label].get('cameraPivotErrorYards', 1000) < .25
+            for label, guid in zip(labels, (pet, pet, pet, hunter))),
+    }
 
 
 def check_gameobject_despawn(log_file, expected):
@@ -1361,6 +1406,10 @@ def main():
             fields, field_checks = check_fishing_bobber(log_file, report)
             checks.update(field_checks)
             peer.write_json(run / 'fishing-bobber-fields.json', fields)
+        if scenario.get('qaVerifyPetControl'):
+            fields, field_checks = check_pet_control(log_file, report)
+            checks.update(field_checks)
+            peer.write_json(run / 'pet-control-fields.json', fields)
         if scenario.get('qaVerifyClientControl'):
             fields, field_checks = check_client_control(log_file, fixture['guid'])
             checks.update(field_checks)

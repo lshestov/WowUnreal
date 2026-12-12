@@ -259,4 +259,61 @@ bool FWowKnockbackControlTest::RunTest(const FString&)
     TestTrue(TEXT("Missile cleanup and death repair chat each fire for the correctly shaped packet only"),Clears==1 && Durability==1);
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowPetControlTransferTest, "WowUnreal.Network.PetControlTransfer",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowPetControlTransferTest::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    constexpr uint64 Hunter = 1, Pet = 2, AnotherPet = 3;
+    Handler.EntityManager.LocalPlayerGuid = Hunter;
+    auto& Player = Handler.EntityManager.PromoteToTyped(Hunter, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Handler.EntityManager.PromoteToTyped(Pet, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    TArray<uint64> ActiveRequests;
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data)
+    {
+        if (Op != WowOpcode::CMSG_SET_ACTIVE_MOVER || Data.Num() != 8) return;
+        FPacketReader Reader(Data);
+        ActiveRequests.Add(Reader.ReadU64());
+    });
+    const auto SetControl = [&](uint8 Guid, bool bAllowed)
+    {
+        Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE, {1, Guid, uint8(bAllowed)});
+    };
+    const auto SetCamera = [&](uint32 Guid)
+    {
+        Player.SetField(PlayerField::FARSIGHT, Guid);
+        Handler.ReconcileClientControl();
+    };
+    SetControl(Pet, true);
+    TestTrue(TEXT("A grant that precedes farsight waits for the matching viewpoint"),
+        Handler.GetActiveMover() == Hunter && ActiveRequests.IsEmpty());
+    SetCamera(Pet);
+    TestTrue(TEXT("Farsight activates the granted pet exactly once"), Handler.GetActiveMover() == Pet && ActiveRequests == TArray<uint64>{Pet});
+    SetControl(Pet, true);
+    TestEqual(TEXT("A duplicate grant sends no new mover request"), ActiveRequests.Num(), 1);
+    SetControl(Pet, false);
+    SetControl(Hunter, true);
+    TestEqual(TEXT("While the revoked pet still owns the viewpoint, movement waits"), Handler.GetActiveMover(), 0ull);
+    SetCamera(0);
+    SetControl(Pet, true);
+    TestTrue(TEXT("With no pet viewpoint, a late pet grant cannot replace the restored hunter"),
+        Handler.GetActiveMover() == Hunter && ActiveRequests == TArray<uint64>{Pet, Hunter});
+
+    SetControl(AnotherPet, true);
+    SetCamera(AnotherPet);
+    TestEqual(TEXT("A granted replacement may arrive after its viewpoint"), Handler.GetActiveMover(), 0ull);
+    Handler.EntityManager.PromoteToTyped(AnotherPet, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Handler.ReconcileClientControl();
+    SetControl(Pet, false);
+    TestTrue(TEXT("Creation activates the replacement, independent of the old pet's revocation"),
+        Handler.GetActiveMover() == AnotherPet && ActiveRequests == TArray<uint64>{Pet, Hunter, AnotherPet});
+    Handler.HandlePacket(WowOpcode::SMSG_DESTROY_OBJECT, {AnotherPet,0,0,0,0,0,0,0,0});
+    TestEqual(TEXT("Removal of the active pet immediately blocks pending movement"), Handler.GetActiveMover(), 0ull);
+    SetCamera(0);
+    TestTrue(TEXT("Clearing the remaining viewpoint makes the hunter active again"),
+        Handler.GetActiveMover() == Hunter && ActiveRequests == TArray<uint64>{Pet, Hunter, AnotherPet, Hunter});
+    return true;
+}
 #endif

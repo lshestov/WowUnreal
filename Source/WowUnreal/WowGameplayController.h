@@ -264,6 +264,12 @@ private:
     void OnLocalMonsterMove(const FWowMovementInfo& Movement);
     TOptional<FWowVehicleSpellTrajectory> BuildVehicleSpellTrajectory(const FWowEntity& Base, const struct FSpellDbcEntry& Spell) const;
     uint64 DrivenVehicleGuid = 0;
+    uint64 ControlledUnitGuid = 0;
+    TWeakObjectPtr<AWowPlayerCharacter> ControlledUnitMover;
+    FRotator PlayerCameraRotationBeforeControl = FRotator::ZeroRotator;
+    bool bControlledUnitInputAllowed = false;
+    void UpdateControlledUnitMovement();
+    void ClearControlledUnitMovement(bool bNotifyRealm);
     bool bVehicleHidRider = false;
     void OnLocalFlightPermissionChanged(bool bCanFly, FWowMovementInfo& Report);
     void OnLocalRootChanged(bool bRooted, FWowMovementInfo& Report);

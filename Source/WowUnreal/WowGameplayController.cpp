@@ -1504,6 +1504,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
     UpdateDialogEmotes();
 	UpdateLocalSplineMovement(DeltaTime);
+    UpdateControlledUnitMovement();
 	TickGameplayProbe();
     FVector2D WorldPointer;
     if(GetWorldPointer(WorldPointer))
@@ -1684,6 +1685,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 void AWowGameplayController::PrepareCharacterSelect()
 {
+    ClearControlledUnitMovement(false);
     // A disconnected session will never receive a matching mouse-up or
     // final pet/combat update. Map transfers still retain the same player.
     if (ConnectionManager && ConnectionManager->GetState() == EWowSessionState::Disconnected)
@@ -1732,6 +1734,7 @@ void AWowGameplayController::PrepareCharacterSelect()
 
 void AWowGameplayController::SetSitOrDescendInput(bool bPressed)
 {
+	if (auto* Mover = ControlledUnitMover.Get()) { Mover->SetDescendInput(bPressed); return; }
 	auto* StancePawn = Cast<AWowPlayerCharacter>(GetPawn());
 	if (!StancePawn) return;
 	StancePawn->SetDescendInput(bPressed);
@@ -1791,8 +1794,12 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
     const auto* Rider=Packets.EntityManager.GetLocalPlayer();
     const auto* Vehicle=Packets.GetRiddenVehicle(Rider);
     const uint64 Mover=Packets.GetActiveMover();
-    if (!Rider || Rider->IsOnTaxi() || !Mover || (Vehicle ? (Mover!=Vehicle->Guid || DrivenVehicleGuid!=Mover) : Mover!=Rider->Guid)) return;
-	ACharacter* Char = Cast<ACharacter>(GetPawn());
+    if (!Rider || Rider->IsOnTaxi() || !Mover) return;
+    const auto* Controlled = !Vehicle && Mover == ControlledUnitGuid ? Packets.EntityManager.FindUnit(Mover) : nullptr;
+    if (Vehicle ? Mover != Vehicle->Guid || DrivenVehicleGuid != Mover : !Controlled && Mover != Rider->Guid) return;
+    if (Controlled && Controlled->Movement.bHasActiveSpline) return;
+    const FWowEntity* NetworkPlayer = Vehicle ? Vehicle : Controlled ? Controlled : Rider;
+	ACharacter* Char = Controlled ? ControlledUnitMover.Get() : Cast<ACharacter>(GetPawn());
 	if (!Char || !bHasServerPosition) return;
 	const auto* LocalCharacter = Cast<AWowPlayerCharacter>(Char);
 	if (LocalCharacter && LocalCharacter->IsAwaitingSpiritRelease()) return;
@@ -1803,14 +1810,14 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	const uint64 SurfaceGuid = GetTransportSurfaceGuid(SurfaceActor);
 	const auto* Surface = Packets.EntityManager.FindGameObject(SurfaceGuid);
 	const uint64 TransportGuid = Surface && Surface->IsTransportSurface() ? SurfaceGuid : 0;
-	const uint64 PreviousTransportGuid = !Vehicle && Rider->Movement.TransportSeat < 0 ? Rider->Movement.TransportGuid : 0;
+	const uint64 PreviousTransportGuid = !Vehicle && NetworkPlayer->Movement.TransportSeat < 0 ? NetworkPlayer->Movement.TransportGuid : 0;
 	const bool bTransportChanged = TransportGuid != PreviousTransportGuid;
 
 	FVector Pos = Char->GetActorLocation();
 	// WoW positions refer to the feet; UE's Character actor is at capsule center.
 	const FVector FeetPos = Pos - FVector(0, 0, Char->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	FVector WowPos = FWowCoordinate::UEToWow(FeetPos);
-	const uint32 EnteredAreaTrigger = bCheckAreaTriggers && !Vehicle ? UpdateAreaTriggers(WowPos) : 0;
+	const uint32 EnteredAreaTrigger = bCheckAreaTriggers && !Vehicle && !Controlled ? UpdateAreaTriggers(WowPos) : 0;
 
 	// Convert UE yaw to WoW orientation
 	// UE yaw and WoW orientation relationship: WoW_ori = -(UE_yaw_rad)
@@ -1886,7 +1893,6 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 			MoveFlags |= WowMovement->GetSurfaceEffects();
 	}
 
-    const FWowEntity* NetworkPlayer=Vehicle ? Vehicle : static_cast<const FWowEntity*>(Rider);
     if (Vehicle)
     {
         // The pawn drives collision at the rider's feet. The server expects the vehicle origin.
@@ -1907,7 +1913,7 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	const bool bSwimming = (MoveFlags & WowMovementFlags::SWIMMING) != 0;
 	constexpr uint32 StandOnMove = WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING
 		| WowMovementFlags::SWIMMING | WowMovementFlags::FLYING;
-	if (!Vehicle && (MoveFlags & StandOnMove))
+	if (!Vehicle && !Controlled && (MoveFlags & StandOnMove))
 		ConnectionManager->PacketHandler.RequestLocalStandState(WowStandState::STAND);
 	const uint32 ChangedFlags = MoveFlags ^ LastSentMovementFlags;
 	const bool bSwimChanged = (ChangedFlags & WowMovementFlags::SWIMMING) != 0;
@@ -2788,6 +2794,7 @@ void AWowGameplayController::OnEntityDeath(uint64 Guid)
 
 void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 {
+    if (Guid && Guid == ControlledUnitGuid) ClearControlledUnitMovement(false);
     if (PendingKeyUse && (PendingKeyUse->Object == Guid || PendingKeyUse->Key == Guid)) PendingKeyUse.Reset();
     DialogEmoteQueues.Remove(Guid);
     ClearMountedActor(Guid);
@@ -3460,6 +3467,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 
 void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation, uint32 TransportEntry)
 {
+    ClearControlledUnitMovement(false);
 	ActiveAreaTriggerId = 0;
 	LastSentMovementFlags = 0;
 	LastSentPitch = 0.0f;
@@ -5447,7 +5455,15 @@ void AWowGameplayController::OnSpellFailure(uint64 CasterGuid, uint32 SpellId, u
 		CastStartTime = 0.0f;
 		CastDuration = 0.0f;
 
-		UE_LOG(LogWowGameplay, Warning, TEXT("Spell %u failed with reason %u"), SpellId, FailureReason);
+		constexpr uint8 SpellFailedInterrupted = 40;
+		if (FailureReason == SpellFailedInterrupted)
+		{
+			UE_LOG(LogWowGameplay, Log, TEXT("Spell %u interrupted"), SpellId);
+		}
+		else
+		{
+			UE_LOG(LogWowGameplay, Warning, TEXT("Spell %u failed with reason %u"), SpellId, FailureReason);
+		}
 
 		// Hide cast bar widget
 		if (CastBarWidget.IsValid())

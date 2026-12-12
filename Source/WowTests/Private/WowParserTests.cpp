@@ -1146,6 +1146,16 @@ bool FMacroCastPackets::RunTest(const FString&)
     FWowLuaVM Lua; Lua.Initialize(); FWowLuaContext Context; Context.ConnectionManager=C.Get(); Context.EntityManager=&H.EntityManager;
     lua_pushlightuserdata(Lua.GetState(),&Context); lua_setfield(Lua.GetState(),LUA_REGISTRYINDEX,"WowLuaContext");
     TestTrue(TEXT("Cancel channel uses its separate four-byte native request"),Lua.ExecuteString(TEXT("SpellStopCasting()")) && WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload) && Opcode==0x13B && Payload.Num()==4 && Payload[0]==(740&0xff) && Payload[1]==(740>>8));
+    H.ActiveMoverOverride = 2;
+    for (const uint32 Spell : {1002u,126u})
+    {
+        P.Reset(); Guid(1); U32(Spell); U32(45000); H.HandlePacket(0x139,P);
+        const TArray<uint8> OwnerSpell{uint8(Spell),uint8(Spell >> 8),0,0};
+        TestTrue(TEXT("A channel owned by the player is cancelled on the player while controlling a pet or puppet"),
+            Lua.ExecuteString(TEXT("SpellStopCasting()")) && WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload) &&
+            Opcode==0x136 && Payload==OwnerSpell);
+    }
+    H.ActiveMoverOverride.Reset();
     P.Reset(); Guid(1); U32(0); H.HandlePacket(0x13A,P); TestFalse(TEXT("Server channel stop clears active state"),H.Casts.Contains(1));
     H.Casts.Add(1,{78,7,0,5,false});
     TestTrue(TEXT("Cancel cast keeps its request counter and spell identity"),Lua.ExecuteString(TEXT("SpellStopCasting()")) && WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload) && Opcode==0x12F && Payload.Num()==5 && Payload[0]==7 && Payload[1]==78);

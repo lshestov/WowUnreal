@@ -514,6 +514,7 @@ void FWowPacketHandler::HandleDestroyObject(FPacketReader& R)
     // will clean up the actor.
     const bool bQuestItem = WowQuestItemProgress::Contribution(*this, Guid).Key != 0;
     CacheGroupUnit(Guid); Casts.Remove(Guid); EntityManager.Remove(Guid);
+    ReconcileClientControl();
     EntitiesDestroyed++;
     if (bQuestItem) OnQuestLogChanged.Broadcast();
 }

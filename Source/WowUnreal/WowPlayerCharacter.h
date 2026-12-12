@@ -127,6 +127,8 @@ public:
     bool IsPlayerFlying() const;
     void SetServerMovementRooted(bool bRooted);
     void SetRealmInputAllowed(bool Allowed);
+    void SetControlledUnitMovement(AWowPlayerCharacter* Mover);
+    void UpdateControlledUnitCamera();
     void ApplyRealmKnockback(const FVector& Velocity);
     bool IsRealmKnockback() const { return bRealmKnockback; }
     uint32 GetServerRootFlags() const;
@@ -182,6 +184,10 @@ private:
     friend class FIdleWowOutdoorSwimmingTest;
     friend class FIdleWowFlightMouseLookTest;
     void RefreshGroundSpeed();
+    void ApplyHorizontalInput(FVector2D Input, const FRotator& Heading);
+    FRotator GetMovementHeading() const;
+    TWeakObjectPtr<AWowPlayerCharacter> ControlledUnitMovement;
+    FVector OwnCameraTargetOffset = FVector::ZeroVector;
     void SampleFlightLookPitch();
     FVector ApplyFlightPitch(const FVector& PlanarForward) const;
     bool bAwaitingSpiritRelease = false;
