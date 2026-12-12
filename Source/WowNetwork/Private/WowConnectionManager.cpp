@@ -204,6 +204,9 @@ void UWowConnectionManager::SelectRealm(int32 I)
         }
     });
 
+    // The realm may offer a module before SMSG_AUTH_RESPONSE. Prepare the
+    // authenticated session's streams before this socket can dispatch packets.
+    PacketHandler.InitializeWarden(SessionKey);
     if (!WorldSocket->Connect(Realm.Address, Realm.Port, CachedAccountName, SessionKey, Realm.RealmId))
     {
         UE_LOG(LogWowNet, Error, TEXT("Failed to connect to world server %s:%d"), *Realm.Address, Realm.Port);
@@ -223,9 +226,6 @@ void UWowConnectionManager::OnWorldAuthResult(bool bSuccess)
         UE_LOG(LogWowNet, Log, TEXT("World server authenticated"));
         WorldSocket->SendPacket(WowOpcode::CMSG_READY_FOR_ACCOUNT_DATA_TIMES, {});
         SetState(EWowSessionState::WorldAuthenticated);
-
-        // Initialize Warden anti-cheat system with session key
-        PacketHandler.InitializeWarden(SessionKey);
     }
     else
     {
@@ -1831,8 +1831,12 @@ void UWowConnectionManager::Disconnect()
     PacketHandler.SetLocalQueuedMeleeSpell(0);
     PacketHandler.CombatHistory.Reset(); PacketHandler.Casts.Reset(); PacketHandler.RecentSpellLaunches.Reset(); PendingGroundSpell=0; PacketHandler.CastFailures.Reset(); PacketHandler.LocalCastRequests.Reset(); PacketHandler.HasPendingAttackCast=false;
     PacketHandler.LearnedDanceMoves = 0;
-    PacketHandler.OnLoginVerifyWorld.Clear();
-    PacketHandler.OnLoginRejected.Clear();
+    // The gameplay controller stays bound across realm connections. Remove
+    // only the two listeners installed by this manager for the pending login.
+    if (EnterWorldHandle.IsValid()) PacketHandler.OnLoginVerifyWorld.Remove(EnterWorldHandle);
+    if (LoginRejectedHandle.IsValid()) PacketHandler.OnLoginRejected.Remove(LoginRejectedHandle);
+    EnterWorldHandle.Reset();
+    LoginRejectedHandle.Reset();
     LoginRejection.Reset();
     PacketHandler.OnSendPacket.Unbind();
 

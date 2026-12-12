@@ -197,7 +197,7 @@ Unit test suite for data parsers and asset conversion. Validates format correctn
 - Spell queuing and cast result handling
 - Damage notifications and combat log
 - Zone transitions and world changes
-- Warden anti-cheat handler (graceful acceptance)
+- Warden module negotiation reports that the native module cannot be loaded. Realms requiring it may refuse access.
 - Loading screen progression
 
 ### Audio & Localization

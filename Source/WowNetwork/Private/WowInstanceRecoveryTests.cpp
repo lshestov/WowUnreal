@@ -29,6 +29,21 @@ bool FWowWorldEntryRecoveryTest::RunTest(const FString&)
     TestTrue(TEXT("A later successful login is not undone by a stale refusal"),
         Client->GetState() == EWowSessionState::WorldInGame && !Client->GetLoginRejection().IsSet()
         && Handler.EntityManager.LocalPlayerGuid == 65 && Handler.CurrentMapId == 1);
+    int32 Entries = 0, Refusals = 0;
+    const auto Entry = Handler.OnLoginVerifyWorld.AddLambda([&Entries](uint32,float,float,float,float) { ++Entries; });
+    const auto Refusal = Handler.OnLoginRejected.AddLambda([&Refusals](uint8) { ++Refusals; });
+    Client->AwaitWorldEntry();
+    Client->Disconnect();
+    TestTrue(TEXT("Disconnect releases both pending login callbacks"),
+        !Client->EnterWorldHandle.IsValid() && !Client->LoginRejectedHandle.IsValid());
+    Client->AwaitWorldEntry();
+    Handler.HandlePacket(0x0041, {6});
+    Client->AwaitWorldEntry();
+    Handler.HandlePacket(0x0236, {1,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0});
+    Handler.OnLoginVerifyWorld.Remove(Entry);
+    Handler.OnLoginRejected.Remove(Refusal);
+    TestTrue(TEXT("Independent listeners survive cancellation, rejection and retry"),
+        Entries == 1 && Refusals == 1 && Client->GetState() == EWowSessionState::WorldInGame);
     return true;
 }
 

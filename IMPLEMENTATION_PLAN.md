@@ -167,7 +167,7 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 ## Recently Merged (from parallel agents, 2026-03-15)
 
 - [x] **Lua API expansion**: ~50 → 150+ functions (string, table, math, unit, spell, action bar, chat, inventory, quest, social, CVar)
-- [x] **Warden anti-cheat**: responds to all 6 packet types (module, hash, memory, page, MPQ, timing checks)
+- [x] Report unsupported Warden modules to the realm at connection time. The native module and its checks cannot run in this client. Realms that require it may refuse access.
 - [x] **Teleport handling**: MSG_MOVE_TELEPORT_ACK, SMSG_TRANSFER_PENDING, SMSG_NEW_WORLD with worldport ACK
 - [x] **NPC waypoint movement**: SMSG_MONSTER_MOVE spline parsing + linear interpolation in tick
 - [x] **Nameplates**: floating name + health bar above entities (UWidgetComponent, color-coded)

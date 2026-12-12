@@ -163,6 +163,9 @@ void AWowLoginController::OnStateChanged(EWowSessionState NewState)
 
     switch (NewState)
     {
+    case EWowSessionState::Disconnected:
+        ClearLoadingScreenWorldObserver();
+        break;
     case EWowSessionState::AuthHaveRealmList:
         ShowRealmSelectScreen(ConnectionManager->GetCachedRealms());
         break;
@@ -559,12 +562,9 @@ void AWowLoginController::HandleCharacterSelected(int64 Guid)
     // Show loading screen (we don't know the map yet, so use 0)
     ShowLoadingScreen(0);
 
-    // Bind to OnLoginVerifyWorld to get the actual map ID for the loading screen
-    if (ConnectionManager)
-    {
-        LoginVerifyWorldHandle = ConnectionManager->PacketHandler.OnLoginVerifyWorld.AddUObject(this, &AWowLoginController::OnLoginVerifyWorld);
-    }
-
+    // Bind to OnLoginVerifyWorld to get the actual map ID for the loading screen.
+    ClearLoadingScreenWorldObserver();
+    LoginVerifyWorldHandle = ConnectionManager->PacketHandler.OnLoginVerifyWorld.AddUObject(this, &AWowLoginController::OnLoginVerifyWorld);
     ConnectionManager->EnterWorld(Guid);
 }
 
@@ -719,11 +719,7 @@ void AWowLoginController::LeaveLoadingScreenAfterError()
 
 void AWowLoginController::ResetFailedWorldEntry()
 {
-    if (ConnectionManager && LoginVerifyWorldHandle.IsValid())
-    {
-        ConnectionManager->PacketHandler.OnLoginVerifyWorld.Remove(LoginVerifyWorldHandle);
-        LoginVerifyWorldHandle.Reset();
-    }
+    ClearLoadingScreenWorldObserver();
     bAutoLoginActive = bAutoLoginSubmitted = false;
     bWorldEntryComplete = bHasPendingSpawn = bPendingGroundSnap = false;
     if (WorldManager) WorldManager->SuspendStreaming();
@@ -1464,7 +1460,11 @@ void AWowLoginController::OnLoginVerifyWorld(uint32 MapId, float X, float Y, flo
         UE_LOG(LogWowLogin, Log, TEXT("LoginVerifyWorld: map=%u, could update loading screen image"), MapId);
     }
 
-    // Unbind the event since we only need it once
+    ClearLoadingScreenWorldObserver();
+}
+
+void AWowLoginController::ClearLoadingScreenWorldObserver()
+{
     if (ConnectionManager && LoginVerifyWorldHandle.IsValid())
     {
         ConnectionManager->PacketHandler.OnLoginVerifyWorld.Remove(LoginVerifyWorldHandle);

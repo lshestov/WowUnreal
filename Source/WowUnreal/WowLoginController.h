@@ -49,6 +49,7 @@ private:
     void StopAutoLogin(const FString& Message);
     void LeaveLoadingScreenAfterError();
     void ResetFailedWorldEntry();
+    void ClearLoadingScreenWorldObserver();
     void UpdateWorldCapture();
     void OnWorldScreenshotProcessed();
     void UpdatePetPreviewCapture();
