@@ -60,7 +60,7 @@ public:
     TArray<FWmoRootData::FPortal> Portals;
     TArray<FWmoRootData::FPortalRef> PortalRefs;
     static FWowWmoLocation Locate(UWorld* World,const FVector& Position,uint32 MapId,
-        const AActor* ExteriorDeck = nullptr);
+        const AActor* ExteriorDeck = nullptr, FString* ParentProbe = nullptr);
     FWowWmoLocation Location(int32 Group,const FVector& Position,uint32 MapId) const;
     FVector ToLocal(const FVector& Position) const;
     FVector ToWorld(const FVector& Position) const;

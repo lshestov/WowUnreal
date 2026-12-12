@@ -127,6 +127,7 @@ private:
     float PendingSpawnOrientation = 0.0f;
     bool bHasPendingSpawn = false;
     bool bPendingGroundSnap = false;
+    double PendingGroundWarnAt = 0.0;
 
     /** Character creation state */
     bool bCharCreateSent = false;

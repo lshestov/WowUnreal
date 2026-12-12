@@ -267,6 +267,61 @@ bool FIdleWowArchitectureCollision::RunTest(const FString& Parameters)
     }));
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowTramParentSlope, "WowUnreal.Collision.TramParentSlope",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowTramParentSlope::RunTest(const FString&)
+{
+    auto* World = CollisionWorld();
+    auto* Station = CollisionRoot(World);
+    auto* Deck = CollisionRoot(World);
+    Deck->GetOwner()->Tags.Add(UWowWmoAreaComponent::TransportGeometryTag);
+    const auto AddRoom = [](USceneComponent& Root, uint32 RootId, uint32 Flags)
+    {
+        auto* Owner = Root.GetOwner();
+        auto* Meta = NewObject<UWowWmoAreaComponent>(Owner);
+        Owner->AddInstanceComponent(Meta);
+        Meta->RegisterComponent();
+        Meta->RootId = RootId;
+        auto& Group = Meta->Groups.AddDefaulted_GetRef();
+        Group.Bounds = FBox(FVector(-5., -5., -20.), FVector(5., 5., 20.));
+        Group.Flags = Flags;
+        return Meta;
+    };
+    auto* StaticRoom = AddRoom(*Station, 5202, 0);
+    auto* MovingDeck = AddRoom(*Deck, 5572, 8);
+    // The acquired Ulduar face had a vertical normal component of 0.472.
+    auto* Slope = FWowWorldCollision::Create(Station, TEXT("WmoStationSlope"),
+        {{-500, -500, -934}, {500, -500, 934}, {500, 500, 934}, {-500, 500, -934}}, {0, 1, 2, 0, 2, 3});
+    auto* Surface = FWowWorldCollision::Create(Deck, TEXT("WmoTramFloor"),
+        {{-500, -500, 100}, {500, -500, 100}, {500, 500, 100}, {-500, 500, 100}}, {0, 1, 2, 0, 2, 3});
+    StaticRoom->Groups[0].Collision = Slope;
+    MovingDeck->Groups[0].Collision = Surface;
+    const FVector Position(10., 50., 188.);
+    const double Started = FPlatformTime::Seconds();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, World, Station, Deck, StaticRoom, MovingDeck, Surface, Position, Started]()
+    {
+        const bool bReady = FWowWorldCollision::IsReady(Station->GetOwner()) && FWowWorldCollision::IsReady(Deck->GetOwner());
+        if (!bReady && FPlatformTime::Seconds() - Started < 8.) return false;
+        if (TestTrue(TEXT("Station and tram collision are ready"), bReady))
+        {
+            TestEqual(TEXT("The tram is still the physical floor"),
+                UWowWmoAreaComponent::Locate(World, Position, 603).Component.Get(), MovingDeck);
+            TestEqual(TEXT("The station slope identifies the minimap parent"),
+                UWowWmoAreaComponent::Locate(World, Position, 603, Deck->GetOwner()).Component.Get(), StaticRoom);
+            Surface->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            TestFalse(TEXT("The station slope cannot replace the physical floor"),
+                UWowWmoAreaComponent::Locate(World, Position, 603).Component.IsValid());
+            StaticRoom->Groups[0].Bounds.Max.Z = 0.5;
+            TestFalse(TEXT("A slope outside the containing room cannot supply a parent"),
+                UWowWmoAreaComponent::Locate(World, Position, 603, Deck->GetOwner()).Component.IsValid());
+        }
+        DestroyCollisionWorld(World);
+        return true;
+    }));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowWmoAreas,"WowUnreal.Collision.WmoRoomsAndMinimap",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FIdleWowWmoAreas::RunTest(const FString&)
 {

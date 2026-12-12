@@ -6,6 +6,8 @@
 #include "Coord/WowCoordinate.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 namespace
 {
@@ -98,6 +100,7 @@ FWowWmoLocation WowMinimapUi::Location(FWowLuaContext* C)
         }
         const auto Floor = UWowWmoAreaComponent::Locate(A->GetWorld(), Position, MapId);
         const auto* Meta = Floor.Component.Get();
+        static const bool bTraceTram = FParse::Param(FCommandLine::Get(), TEXT("wowtramminimapprobe"));
         // MapEntity skips the exterior of a moving WMO when walking its parent
         // links. A tram can have a station or tunnel around it. Indoor cabins
         // still own their atlas and an open crossing keeps the geographic map.
@@ -105,6 +108,23 @@ FWowWmoLocation WowMinimapUi::Location(FWowLuaContext* C)
             Meta->GetOwner()->ActorHasTag(UWowWmoAreaComponent::TransportGeometryTag))
         {
             const auto Parent = UWowWmoAreaComponent::Locate(A->GetWorld(), Position, MapId, Meta->GetOwner());
+            if (bTraceTram && MapId == 603)
+            {
+                const auto* ParentMeta = Parent.Component.Get();
+                static TOptional<FIntVector4> LastSelection;
+                const FIntVector4 Selection(Meta->RootId, Floor.Group, ParentMeta ? ParentMeta->RootId : 0, Parent.Group);
+                if (!LastSelection || *LastSelection != Selection)
+                {
+                    LastSelection = Selection;
+                    FString Trace;
+                    // Reuse the same query, in the same game-thread callback,
+                    // only when the observed parent changes.
+                    UWowWmoAreaComponent::Locate(A->GetWorld(), Position, MapId, Meta->GetOwner(), &Trace);
+                    UE_LOG(LogTemp, Display, TEXT("TramMapProbe frame=%llu position=%s floor=%u/%d parent=%u/%d %s"),
+                        GFrameCounter, *FWowCoordinate::UEToWow(Position).ToString(), Meta->RootId, Floor.Group,
+                        ParentMeta ? ParentMeta->RootId : 0, Parent.Group, *Trace);
+                }
+            }
             if (Parent.Component.IsValid()) return Parent;
         }
         return Floor;

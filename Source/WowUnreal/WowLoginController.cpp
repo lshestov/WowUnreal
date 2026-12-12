@@ -969,7 +969,9 @@ void AWowLoginController::FinalizeWorldEntry()
                 const FVector PawnPos = Pawn->GetActorLocation();
                 SuspendPawnUntilGroundReady(Pawn);
                 bPendingGroundSnap = true;
-                UE_LOG(LogWowLogin, Warning, TEXT("Ground trace pending at (%.0f, %.0f) — holding server spawn Z=%.0f until collision is ready"),
+                // A transport floor can be announced one update before its collision is registered.
+                PendingGroundWarnAt = FPlatformTime::Seconds() + 1.0;
+                UE_LOG(LogWowLogin, Log, TEXT("Ground trace pending at (%.0f, %.0f) — holding server spawn Z=%.0f until collision is ready"),
                     PawnPos.X, PawnPos.Y, PawnPos.Z);
             }
             UE_LOG(LogWowLogin, Log, TEXT("Player revealed at (%.0f, %.0f, %.0f)"),
@@ -1088,15 +1090,17 @@ void AWowLoginController::TryFinalizeGroundSnap()
         return;
     }
 
-    if (WorldManager && WorldManager->GetLoadedTileCount() <= 0 && !WorldManager->IsInitialLoadComplete())
-    {
-        return;
-    }
-
+    const bool bCanTrace = !WorldManager || WorldManager->GetLoadedTileCount() > 0 || WorldManager->IsInitialLoadComplete();
     AWowGameplayController* GPC = Cast<AWowGameplayController>(UGameplayStatics::GetPlayerController(this, 0));
     APawn* Pawn = GPC ? GPC->GetPawn() : nullptr;
-    if (!Pawn || !TrySnapPawnToGround(Pawn, false))
+    if (!bCanTrace || !Pawn || !TrySnapPawnToGround(Pawn, false))
     {
+        if (PendingGroundWarnAt > 0.0 && FPlatformTime::Seconds() >= PendingGroundWarnAt)
+        {
+            UE_LOG(LogWowLogin, Warning, TEXT("Spawn still waiting for collision after 1s at %s (trace ready=%d)"),
+                Pawn ? *Pawn->GetActorLocation().ToString() : TEXT("<missing pawn>"), bCanTrace ? 1 : 0);
+            PendingGroundWarnAt = 0.0;
+        }
         return;
     }
 

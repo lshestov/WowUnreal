@@ -139,7 +139,7 @@ TOptional<FWowLiquidSurface> UWowWmoAreaComponent::FindLiquidSurface(const FVect
     return Nearest;
 }
 FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Position,uint32 MapId,
-    const AActor* ExteriorDeck)
+    const AActor* ExteriorDeck, FString* ParentProbe)
 {
     FWowWmoLocation Result; if(!World) return Result;
     TArray<FHitResult> Hits; const FCollisionObjectQueryParams Objects(ECC_WorldStatic); FCollisionQueryParams Query(SCENE_QUERY_STAT(WowWmoArea),true);
@@ -149,22 +149,39 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
     if (ExteriorDeck) Query.AddIgnoredActor(ExteriorDeck);
     const double Depth = (ExteriorDeck ? 128. : 12.) * FWowCoordinate::SCALE;
     World->LineTraceMultiByObjectType(Hits,Position+FVector(0,0,10),Position-FVector(0,0,Depth),Objects,Query);
+    if (ParentProbe) *ParentProbe = FString::Printf(TEXT("hits=%d"), Hits.Num());
     double Best=MAX_dbl,Terrain=MAX_dbl,ClosestGroupFloor=MAX_dbl;
     bool bUsesOutdoorSupport = false;
     for(const auto& Hit:Hits)
     {
-        if(Hit.ImpactNormal.Z<.5 || !Hit.Component.IsValid()) continue;
+        if (ParentProbe)
+            *ParentProbe += FString::Printf(TEXT(" [component=%s impactZ=%.2f normalZ=%.3f face=%d]"),
+                *GetNameSafe(Hit.GetComponent()), Hit.ImpactPoint.Z, Hit.ImpactNormal.Z, Hit.FaceIndex);
+        const bool bFloorFacing = Hit.ImpactNormal.Z >= .5;
+        // A parent-room query identifies the enclosure around a moving deck.
+        // Upward-facing slopes may identify that WMO even when they are not floors.
+        const bool bParentFacing = ExteriorDeck && Hit.ImpactNormal.Z > UE_KINDA_SMALL_NUMBER;
+        if(!Hit.Component.IsValid() || !(bFloorFacing || bParentFacing)) continue;
         const auto* Component=Hit.Component.Get(); const auto* Actor=Component->GetOwner(); if(!Actor) continue;
         const double Distance=Position.Z-Hit.ImpactPoint.Z;
-        if(Component->GetName().StartsWith(TEXT("TerrainCollision"))) Terrain=FMath::Min(Terrain,Distance);
+        if(bFloorFacing && Component->GetName().StartsWith(TEXT("TerrainCollision"))) Terrain=FMath::Min(Terrain,Distance);
         auto* Meta=Actor->FindComponentByClass<UWowWmoAreaComponent>(); if(!Meta || Distance>=Best) continue;
         for(int32 I=0;I<Meta->Groups.Num();++I) if(Meta->Groups[I].Collision.Get()==Component)
         {
             const auto& Room=Meta->Groups[I];
             ClosestGroupFloor=FMath::Min(ClosestGroupFloor,Distance);
             const FBox Bounds=Room.Bounds.ExpandBy(.25);
-            const bool bOutsideBounds = !Bounds.IsInsideOrOn(Meta->ToLocal(Position));
-            if (ExteriorDeck && (bOutsideBounds || Actor->ActorHasTag(TransportGeometryTag))) break;
+            const FVector LocalPosition = Meta->ToLocal(Position);
+            const bool bOutsideBounds = !Bounds.IsInsideOrOn(LocalPosition);
+            if (ExteriorDeck)
+            {
+                const bool bMoving = Actor->ActorHasTag(TransportGeometryTag);
+                if (ParentProbe)
+                    *ParentProbe += FString::Printf(TEXT(" [root=%u group=%d floorDistanceCm=%.2f rejected=%s local=%s min=%s max=%s]"),
+                        Meta->RootId, I, Distance, bOutsideBounds ? TEXT("bounds") : bMoving ? TEXT("moving") : TEXT("no"),
+                        *LocalPosition.ToString(), *Bounds.Min.ToString(), *Bounds.Max.ToString());
+                if (bOutsideBounds || bMoving) break;
+            }
             // An exterior plaza can be thinner than the height of the pawn's
             // query point. Its nearby floor still identifies the area.
             if (bOutsideBounds && (!(Room.Flags & 8) || Distance < 0 ||
@@ -207,7 +224,10 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
             break;
         }
     }
-    return Terrain+2<Best || (bUsesOutdoorSupport && ClosestGroupFloor+2<Best) ? FWowWmoLocation() : Result;
+    const bool bRejectedBySupport = Terrain+2<Best || (bUsesOutdoorSupport && ClosestGroupFloor+2<Best);
+    if (ParentProbe && bRejectedBySupport)
+        *ParentProbe += FString::Printf(TEXT(" rejectedBySupport terrainCm=%.2f chosenCm=%.2f"), Terrain, Best);
+    return bRejectedBySupport ? FWowWmoLocation() : Result;
 }
 FWowWmoLocation UWowWmoAreaComponent::Location(int32 Index,const FVector& Position,uint32 MapId) const
 {
