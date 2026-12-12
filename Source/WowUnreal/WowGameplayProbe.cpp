@@ -2443,8 +2443,18 @@ struct FWowGameplayProbe
             bool Direct=false; Step->TryGetBoolField(TEXT("direct"),Direct);
             double Range=1.5;
             Step->TryGetNumberField(TEXT("range"),Range);
-            Done=Walk(C,FWowCoordinate::WowToUE(Values[0]->AsNumber(),Values[1]->AsNumber(),Values[2]->AsNumber()),
-                FMath::Clamp(static_cast<float>(Range),.2f,5.f),!Direct);
+            // A portal can transfer the player before the approach point is reached.
+            // Stop driving toward coordinates on the old map as soon as the server transfers us.
+            uint32 Destination = 0;
+            const bool bEnterMap = Step->TryGetNumberField(TEXT("enterMap"), Destination);
+            if (bEnterMap && Handler.CurrentMapId == Destination)
+            {
+                if (auto* Player = Cast<ACharacter>(C.GetPawn()))
+                    Player->GetCharacterMovement()->StopMovementImmediately();
+                Done = true;
+            }
+            else Done=Walk(C,FWowCoordinate::WowToUE(Values[0]->AsNumber(),Values[1]->AsNumber(),Values[2]->AsNumber()),
+                FMath::Clamp(static_cast<float>(Range),.2f,5.f),!Direct) && !bEnterMap;
         }
         else if (Op==TEXT("survey"))
         {
