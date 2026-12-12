@@ -3,6 +3,7 @@ param(
     [string]$Root='D:\Games\idle_wow',
     [string]$Source,
     [string]$Spec,
+    [switch]$NoScreenshots,
     [ValidateSet('fresh-process-existing-project-cache','fresh-process-isolated-project-cache')]
     [string]$CacheMode='fresh-process-existing-project-cache'
 )
@@ -22,6 +23,7 @@ $arguments=@('/Game/Maps/WowWorld?game=/Script/WowUnreal.WowPerformanceTestGameM
     "-wowdata=$Root\runtime\client-enUS-3.3.5a\Data","-perfsteps=$Spec","-perfoutput=$output",'-wowstreamprofile',
     '-windowed','-ResX=1280','-ResY=900','-NoSound','-nosplash','-unattended','-novsync',
     "-UserDir=$userDir","-abslog=$output\client.log")
+if($NoScreenshots){$arguments += '-wowperfnoimages'}
 $start=[DateTimeOffset]::UtcNow
 $process=Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -PassThru
 try {
@@ -35,12 +37,18 @@ $report=Get-Content "$output\runtime.json" -Raw|ConvertFrom-Json
 if(-not $report.passed){throw "Route failed: $($report.failure)"}
 if(Select-String "$output\client.log" -Pattern 'Authenticating with|Connecting to auth|Entering world as|Fatal error:|Assertion failed:|Failed to compile Material|invalid ShaderMap|Invalid shader map|will use default material'){throw 'Network/fatal/shader failure invalidates run'}
 $expected=Get-Content $Spec -Raw|ConvertFrom-Json
-if(@(Get-ChildItem -LiteralPath $output -Filter '*.png').Count -ne $expected.steps.Count){throw 'Incomplete captures'}
-& "$Root\logs\wowunreal-ui-completion\Test-Captures.ps1" -RunPath $output -ReportPath "$output\captures.json"
+if($report.steps.Count -ne $expected.steps.Count){throw 'Incomplete profile'}
+$captures=@(Get-ChildItem -LiteralPath $output -Filter '*.png').Count
+if($NoScreenshots){
+    if($captures){throw 'Unexpected screenshot during profile'}
+} else {
+    if($captures -ne $expected.steps.Count){throw 'Incomplete captures'}
+    & "$Root\logs\wowunreal-ui-completion\Test-Captures.ps1" -RunPath $output -ReportPath "$output\captures.json"
+}
 [ordered]@{timestamp=$start.ToString('o');commit=$provenance.commit;source=$Source;
     workingTreeModified=$provenance.workingTreeModified;runtimeInputsModified=$provenance.runtimeInputsModified;sha256=(Get-FileHash -LiteralPath $exe).Hash;
     spec=$Spec;specSha256=(Get-FileHash -LiteralPath $Spec).Hash;cacheMode=$CacheMode;
     process='new';systemFileCache='uncontrolled; not cleared; potentially warm';projectUserDir=$userDir;
-    networkLogin=$false;databaseAccess=$false;serverOperations=$false;wallSeconds=$elapsed;steps=$report.steps;directory=$output}|
+    networkLogin=$false;databaseAccess=$false;serverOperations=$false;screenshots=$captures;wallSeconds=$elapsed;steps=$report.steps;directory=$output}|
     ConvertTo-Json -Depth 12|Set-Content "$output\verification.json"
-Write-Host "PASS $Name : $($report.steps.Count) steps, real rendered captures; client closed"
+Write-Host "PASS $Name ($($report.steps.Count) steps, $captures captures)"

@@ -604,7 +604,18 @@ void FWowFrameManager::SetFrameKeyboardEnabled(int64 Handle, bool bEnabled)
 
 bool FWowFrameManager::DispatchKeyboard(const FString& Key,bool bDown)
 {
-    if(!EventSystem) return false;
+    const int64 Best = FindKeyboardReceiver(bDown);
+    return Best>=0 && EventSystem->RunFrameScript(Best,bDown?TEXT("OnKeyDown"):TEXT("OnKeyUp"),{Key});
+}
+
+bool FWowFrameManager::HasKeyDownReceiver() const
+{
+    return FindKeyboardReceiver(true) >= 0;
+}
+
+int64 FWowFrameManager::FindKeyboardReceiver(bool bDown) const
+{
+    if(!EventSystem) return -1;
     int64 Best=-1; int32 BestZ=MIN_int32;
     for(const auto& Pair:Frames)
     {
@@ -613,7 +624,7 @@ bool FWowFrameManager::DispatchKeyboard(const FString& Key,bool bDown)
         const int32 Z=int32(E.Def.Strata)*1000+E.Def.FrameLevel;
         if(Z>BestZ || (Z==BestZ && Pair.Key>Best)) { Best=Pair.Key; BestZ=Z; }
     }
-    return Best>=0 && EventSystem->RunFrameScript(Best,bDown?TEXT("OnKeyDown"):TEXT("OnKeyUp"),{Key});
+    return Best;
 }
 
 void FWowFrameManager::SetFrameMouseWheelEnabled(int64 Handle, bool bEnabled)

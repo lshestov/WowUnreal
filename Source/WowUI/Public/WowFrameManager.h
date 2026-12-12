@@ -283,6 +283,7 @@ public:
 	 *  Returns frame handle or -1 if no interactive frame found. */
 	int64 HitTestFrames(float ScreenX, float ScreenY,bool ForWheel=false) const;
 	bool DispatchKeyboard(const FString& Key,bool bDown);
+	bool HasKeyDownReceiver() const;
     int64 GetCharacterCaptureFrame() const;
     bool DispatchCharacter(TCHAR Character);
 	bool IsMouseOverFrame(int64 Handle, float TopOffset = 0.f, float BottomOffset = 0.f, float LeftOffset = 0.f, float RightOffset = 0.f) const;
@@ -389,6 +390,7 @@ public:
 	void SetUIScale(float InScale) { UIScale = InScale; }
 
 private:
+    int64 FindKeyboardReceiver(bool bDown) const;
 	struct FFrameEntry
 	{
 		FWowFrameDef Def;

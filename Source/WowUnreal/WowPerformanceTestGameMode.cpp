@@ -185,7 +185,8 @@ void AWowPerformanceTestGameMode::Tick(float DT)
         }
         auto Row=Snapshot(); Row->SetStringField(TEXT("name"),Name); Row->SetNumberField(TEXT("secondsToSettled"),Elapsed); Row->SetObjectField(TEXT("ordinary"),Profile(Ordinary));
         Results.Add(MakeShared<FJsonValueObject>(Row));
-        FScreenshotRequest::RequestScreenshot(FPaths::Combine(Output,Name+TEXT(".png")),false,false);
+        if (!FParse::Param(FCommandLine::Get(), TEXT("wowperfnoimages")))
+            FScreenshotRequest::RequestScreenshot(FPaths::Combine(Output,Name+TEXT(".png")),false,false);
         DiagnosticFrames=4; ShotRequested=true; ShotAt=Now;
         UE_LOG(LogWorldPerformance,Display,TEXT("WorldPerformance settled=%s seconds=%.3f tiles=%d"),*Name,Elapsed,CachedWorldManager->GetLoadedTileCount());
     }

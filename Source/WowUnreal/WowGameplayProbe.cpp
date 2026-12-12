@@ -3,6 +3,7 @@
 #include "WowUiTestPeer.h"
 #include "WowGameUI.h"
 #include "WowUIManager.h"
+#include "WowKeyBindings.h"
 #include "WowCombatTextUi.h"
 #include "WowInventoryManager.h"
 #include "WowLuaVM.h"
@@ -40,6 +41,11 @@
 #include "RHIStats.h"
 #include "HAL/PlatformMemory.h"
 #include "DynamicRHI.h"
+#include "CoreGlobals.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputAction.h"
+#include "Engine/LocalPlayer.h"
 #include "Coord/WowCoordinate.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -125,6 +131,78 @@ struct FWowGameplayProbe
     bool bInvoked=false, bFinished=false;
     bool bVerifiedCharacter=false;
 #if !UE_BUILD_SHIPPING
+    struct FInputFrame
+    {
+        uint64 EngineFrame = GFrameCounter;
+        double Time = FPlatformTime::Seconds();
+    };
+    bool bMeasureFirstControllable = false;
+    TOptional<FInputFrame> WorldVerifyFrame, WaitWorldFrame, WaitFloorFrame;
+    TOptional<FInputFrame> FirstControllableFrame, FirstGroundedControllableFrame;
+
+    void ObserveInput(AWowGameplayController& C, bool bGamePaused)
+    {
+        if (!bMeasureFirstControllable || !WorldVerifyFrame || FirstGroundedControllableFrame || bFinished || bGamePaused) return;
+        const auto* Character = Cast<AWowPlayerCharacter>(C.GetPawn());
+        const auto* Connection = C.ConnectionManager.Get();
+        if (!Character || !Character->IsLocallyControlled() || !Connection
+            || Connection->GetState() != EWowSessionState::WorldInGame) return;
+        const auto& Packets = Connection->PacketHandler;
+        const auto* Local = Packets.EntityManager.GetLocalPlayer();
+        if (!Local || !Local->Guid || Packets.GetActiveMover() != Local->Guid || C.ControlledUnitMover.IsValid()
+            || Local->IsOnTaxi() || Packets.GetRiddenVehicle(Local)) return;
+        if (C.bDeferSpawnTeleport || C.bHasDeferredSpawn || !C.bHasServerPosition || C.bAwaitingTransportWorldSpawn
+            || !Character->GetActorEnableCollision() || C.IsMoveInputIgnored() || Character->IsMoveInputIgnored()
+            || Character->IsAwaitingSpiritRelease() || Character->IsServerSplineMovement()) return;
+
+        const auto* Movement = Character->GetCharacterMovement();
+        const auto* Lua = C.UIManager ? C.UIManager->GetLuaVM() : nullptr;
+        const auto* Frames = C.UIManager ? C.UIManager->GetFrameManager() : nullptr;
+        if (!Movement || Movement->MovementMode == MOVE_None || !C.GameUI || !Lua || !Lua->IsInitialized()
+            || !Frames || C.IsGameplayKeyboardConsumedByUi() || Frames->HasKeyDownReceiver()) return;
+
+        // The native route's unmodified forward key must resolve to a built mapping
+        // and a triggered movement callback on the possessed pawn.
+        const auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(C.GetLocalPlayer());
+        const auto* Component = Cast<UEnhancedInputComponent>(Character->InputComponent.Get());
+        const auto* Action = Character->MoveAction.Get();
+        if (!Input || !Component || !Action
+            || FWowKeyBindings::GameplayKey(FWowKeyBindings::Action(Lua->GetState(), TEXT("W"), true)) != EKeys::W
+            || !Input->QueryKeysMappedToAction(Action).Contains(EKeys::W)
+            || !Component->GetActionEventBindings().ContainsByPredicate([Action](const auto& Binding)
+            {
+                return Binding->GetAction() == Action && Binding->GetTriggerEvent() == ETriggerEvent::Triggered;
+            })) return;
+
+        const FInputFrame Sample;
+        if (!FirstControllableFrame) FirstControllableFrame = Sample;
+        if (Movement->IsMovingOnGround() && Movement->CurrentFloor.IsWalkableFloor())
+            FirstGroundedControllableFrame = Sample;
+    }
+
+    void ReportFirstControl(FJsonObject& Report) const
+    {
+        if (!bMeasureFirstControllable) return;
+        const auto Timing = MakeShared<FJsonObject>();
+        Timing->SetStringField(TEXT("inputSamplePoint"), TEXT("after ProcessPlayerInput"));
+        const auto Add = [&](const TCHAR* Name, const TOptional<FInputFrame>& Frame)
+        {
+            if (!Frame) return;
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetNumberField(TEXT("engineFrame"), double(Frame->EngineFrame));
+            Row->SetNumberField(TEXT("sinceProcessStartMs"), (Frame->Time - GStartTime) * 1000.);
+            if (WorldVerifyFrame)
+                Row->SetNumberField(TEXT("sinceLoginVerifyWorldMs"), (Frame->Time - WorldVerifyFrame->Time) * 1000.);
+            Timing->SetObjectField(Name, Row);
+        };
+        Add(TEXT("loginVerifyWorld"), WorldVerifyFrame);
+        Add(TEXT("waitWorld"), WaitWorldFrame);
+        Add(TEXT("waitFloor"), WaitFloorFrame);
+        Add(TEXT("firstControllable"), FirstControllableFrame);
+        Add(TEXT("firstGroundedControllable"), FirstGroundedControllableFrame);
+        Report.SetObjectField(TEXT("firstControlTiming"), Timing);
+    }
+
     bool bInterruptedOwnWorld = false;
     uint32 RecoveryProcessId = 0;
     uint64 VehicleVitalsGuid = 0;
@@ -225,6 +303,9 @@ struct FWowGameplayProbe
         const TArray<TSharedPtr<FJsonValue>>* Values=nullptr;
         if (!Spec->TryGetArrayField(TEXT("steps"),Values)) { Failure=TEXT("Missing steps"); return; }
         Steps=*Values; Output=Spec->GetStringField(TEXT("output"));
+#if !UE_BUILD_SHIPPING
+        Spec->TryGetBoolField(TEXT("qaMeasureFirstControllable"), bMeasureFirstControllable);
+#endif
         if (Output.IsEmpty() || !IFileManager::Get().MakeDirectory(*Output,true)) Failure=TEXT("Invalid output directory");
     }
     ~FWowGameplayProbe()
@@ -343,6 +424,9 @@ struct FWowGameplayProbe
         Report->SetBoolField(TEXT("passed"),Passed); Report->SetStringField(TEXT("failure"),Failure);
         Report->SetNumberField(TEXT("completedSteps"),Index); Report->SetArrayField(TEXT("steps"),Results);
         Report->SetObjectField(TEXT("ui"),Inspections);
+#if !UE_BUILD_SHIPPING
+        ReportFirstControl(*Report);
+#endif
         Report->SetBoolField(TEXT("jumpObserved"),bJumpObserved);
         Report->SetStringField(TEXT("character"),Controller.ConnectionManager?Controller.ConnectionManager->GetCharacterName():TEXT(""));
         if (const auto* Character=Cast<ACharacter>(Controller.GetPawn()))
@@ -4251,6 +4335,13 @@ struct FWowGameplayProbe
         else { Failure=TEXT("Unknown probe operation: ")+Op; Finish(C,false); return; }
         if (Done)
         {
+#if !UE_BUILD_SHIPPING
+            if (bMeasureFirstControllable)
+            {
+                if (Op == TEXT("wait_world") && !WaitWorldFrame) WaitWorldFrame.Emplace();
+                if (Op == TEXT("wait_floor") && !WaitFloorFrame) WaitFloorFrame.Emplace();
+            }
+#endif
             const auto Result=MakeShared<FJsonObject>(); Result->SetStringField(TEXT("op"),Op);
             if (Op==TEXT("profile"))
             {
@@ -4282,12 +4373,33 @@ struct FWowGameplayProbe
     }
 };
 
-void AWowGameplayController::TickGameplayProbe()
+void AWowGameplayController::InitializeGameplayProbe()
 {
     if (!bGameplayProbeChecked)
     {
         bGameplayProbeChecked=true; FString Path;
         if (FParse::Value(FCommandLine::Get(),TEXT("gameplayprobe="),Path)) GameplayProbe=MakeShared<FWowGameplayProbe>(Path);
     }
+}
+
+#if !UE_BUILD_SHIPPING
+void AWowGameplayController::MarkGameplayProbeWorldVerify()
+{
+    static const bool bStreamProfile = FParse::Param(FCommandLine::Get(), TEXT("wowstreamprofile"));
+    if (!GameplayProbe && !bStreamProfile) return;
+    InitializeGameplayProbe();
+    if (GameplayProbe && GameplayProbe->bMeasureFirstControllable && !GameplayProbe->WorldVerifyFrame)
+        GameplayProbe->WorldVerifyFrame.Emplace();
+}
+
+void AWowGameplayController::ObserveGameplayProbeInput(bool bGamePaused)
+{
+    GameplayProbe->ObserveInput(*this, bGamePaused);
+}
+#endif
+
+void AWowGameplayController::TickGameplayProbe()
+{
+    InitializeGameplayProbe();
     if (GameplayProbe.IsValid()) GameplayProbe->Tick(*this);
 }

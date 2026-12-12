@@ -127,7 +127,13 @@ private:
     TSharedPtr<struct FWowGameplayProbe> GameplayProbe;
     bool bGameplayProbeChecked=false;
     TOptional<FVector2D> GameplayProbePointer;
+    void InitializeGameplayProbe();
     void TickGameplayProbe();
+#if !UE_BUILD_SHIPPING
+    void MarkGameplayProbeWorldVerify();
+    void ObserveGameplayProbeInput(bool bGamePaused);
+    bool IsGameplayKeyboardConsumedByUi() const;
+#endif
     double LastUiMilliseconds=0;
     double LastOnUpdateMilliseconds=0,LastHoverMilliseconds=0,LastLayoutMilliseconds=0,LastWidgetMilliseconds=0;
     uint32 LastSentMovementFlags=0;

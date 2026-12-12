@@ -17,6 +17,7 @@ class WOWUNREAL_API AWowTestGameMode : public AGameModeBase
 public:
     AWowTestGameMode();
     virtual void BeginPlay() override;
+    virtual void InitializeHUDForPlayer_Implementation(APlayerController* NewPlayer) override;
 
 protected:
     /** Override in subclasses to set up the specific test scene. Called after MPQ + PostProcess init. */

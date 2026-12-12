@@ -1109,6 +1109,9 @@ void AWowGameplayController::OnRealmClockChanged()
 
 void AWowGameplayController::OnLoginVerifyWorld(uint32 MapId, float X, float Y, float Z, float Orientation)
 {
+#if !UE_BUILD_SHIPPING
+    MarkGameplayProbeWorldVerify();
+#endif
 	ActiveAreaTriggerId = 0;
 	FVector SpawnPos = FWowCoordinate::WowToUE(X, Y, Z);
 
@@ -2372,12 +2375,22 @@ void AWowGameplayController::FlushPressedKeys()
 void AWowGameplayController::ProcessPlayerInput(float DeltaTime,bool bGamePaused)
 {
     Super::ProcessPlayerInput(DeltaTime,bGamePaused);
+#if !UE_BUILD_SHIPPING
+    if (GameplayProbe) ObserveGameplayProbeInput(bGamePaused);
+#endif
     // A wheel has no lasting held state. Let Enhanced Input observe its press
     // once, then release it without disturbing another key holding that action.
     for (const FKey& Key : PulsedBindingKeys)
         if (!IsBindingKeyHeld(Key)) Super::InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Released, 0.f));
     PulsedBindingKeys.Reset();
 }
+
+#if !UE_BUILD_SHIPPING
+bool AWowGameplayController::IsGameplayKeyboardConsumedByUi() const
+{
+    return IsWowUiConsumingKeyboardInput();
+}
+#endif
 
 bool AWowGameplayController::IsPointerOverNativeWindow(FVector2D* OutViewportPixel, bool bUseLiveSlateCursor) const
 {

@@ -105,6 +105,12 @@ AWowTestGameMode::AWowTestGameMode()
     HUDClass = AWowDebugHUD::StaticClass();
 }
 
+void AWowTestGameMode::InitializeHUDForPlayer_Implementation(APlayerController* NewPlayer)
+{
+    // Capture scenes opt out of the debug HUD by leaving HUDClass unset.
+    if (HUDClass) Super::InitializeHUDForPlayer_Implementation(NewPlayer);
+}
+
 void AWowTestGameMode::BeginPlay()
 {
     Super::BeginPlay();
