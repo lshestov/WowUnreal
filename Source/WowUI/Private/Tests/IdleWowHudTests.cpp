@@ -4153,7 +4153,12 @@ bool FHudRenderSettings::RunTest(const FString&)
     auto* Actor=World->SpawnActor<AActor>();
     TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
     F.Context.ConnectionManager=Connection.Get(); F.Context.ResolveActor=[Actor](uint64) { return Actor; };
-    TestTrue(TEXT("Native ranges and original XML fallback do not truncate sliders"),F.Lua.ExecuteString(TEXT("assert(tonumber(GetCVarMin('extShadowQuality'))==0 and tonumber(GetCVarMax('extShadowQuality'))==4); assert(GetCVarMin('farclip')==nil and GetCVarMax('farclip')==nil and GetCVarMax('unknownAddonCvar')==nil)")));
+    TestTrue(TEXT("Shadow settings span all five levels"), F.Lua.ExecuteString(TEXT(
+        "assert(tonumber(GetCVarMin('extShadowQuality'))==0 and tonumber(GetCVarMax('extShadowQuality'))==4)")));
+    TestTrue(TEXT("Far clip reports the original view-distance slider range"), F.Lua.ExecuteString(TEXT(
+        "assert(GetCVarMin('farclip')==177 and GetCVarMax('farclip')==1277)")));
+    TestTrue(TEXT("Unknown addon CVars keep their own XML bounds"), F.Lua.ExecuteString(TEXT(
+        "assert(GetCVarMin('unknownAddonCvar')==nil and GetCVarMax('unknownAddonCvar')==nil)")));
     TestTrue(TEXT("Effect defaults and legacy out-of-range preferences stay inside the original XML ranges"),F.Lua.ExecuteString(TEXT("assert(GetCVarDefault('componentTextureLevel')=='9' and tonumber(GetCVar('farclip'))>=177); SetCVar('componentTextureLevel',0); SetCVar('groundEffectDensity',0); assert(GetCVar('componentTextureLevel')=='8' and GetCVar('groundEffectDensity')=='16')")));
     TestTrue(TEXT("Original shadow/glow CVars apply to a live renderer"),F.Lua.ExecuteString(TEXT("SetCVar('extShadowQuality',0); SetCVar('ffxGlow',0); assert(GetCVar('extShadowQuality')=='0' and GetCVar('ffxGlow')=='0')")));
     TestEqual(TEXT("Disabling shadows reaches the engine setting"),Settings->GetShadowQuality(),0);
