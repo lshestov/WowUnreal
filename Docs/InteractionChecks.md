@@ -28,3 +28,8 @@ Changes in `49f004d`. The two installed joint candidates were `8E70E2CEBDEC` (su
 | B4 · Interface | 140-caveb3 and 140-regc3 each passed 99 steps and 15 checks. After the bar finished sliding, images 05 and 06 showed Health 40/100 and Mana 30/100 on their respective bars at rest. Dismissal and the seat tooltip still worked. 139-regc3 passed 93 steps and 32 checks. | The driver and seats use the realm. The changed gauge fields enter the real packet handler through a fixture. |
 
 The editor selection `recovery-c3` passed the B behavior tests including trade, keys, focus and both item paths. Its new bidder test failed because a previous buyout still had an outstanding bidder refresh. That test is tracked with C3.
+
+## Later checks
+
+- The fishing test `221-regc3` showed No fish are hooked at 17.63 yards and the stock loot panel for Raw Brilliant Smallfish at 20.29 yards. AzerothCore at `4c60fb82dcf3` checks the spawned object, phase and 3D range in SpellHandler.cpp. The fishing-node base range for use is 100 yards plus the two object sizes. In GameObject.cpp the type-17 branch requires the owner before allowing loot, skill change or channel completion. The editor checks the foreign-owner rejection and the client range boundary. No foreign use reaches the server through the ordinary picker. The 100-yard limit and the server's rejection of a deliberately foreign use were inspected in source only.
+- The [rendering checks](RenderingChecks.md) cover the repaired sight lines for all three flames. The [packet and control checks](ProtocolReadback.md) cover the corrected bidder test, fresh vehicle GUIDs, possessed movement, objective refresh and calendar reads.

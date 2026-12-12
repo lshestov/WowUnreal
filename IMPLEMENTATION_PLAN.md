@@ -10,9 +10,15 @@ Use the [work and test plan](Docs/NextPass.md) for acceptance criteria and [Wind
 - [x] **A1 · Session recovery.** Same-process reentry, normal logout and separate pet bar and portrait lifetime verified in 220 and 213. Silent packet loss remains separate.
 - [x] **A2 · Quest objects.** Restored questgivers and verified server acceptance of quest 176 from Wanted Poster 68. Rechecked 150 and 164.
 - [x] **A3 · Dynamic macros.** Reproduced and fixed a stale icon when only pet combat changed. Verified stationary tooltip, slot notifications and pet removal in 212 and 218.
-- [x] **B · Interaction and input.** Verified fishing loot, each of three flame credits, forwarded bindings and vehicle gauge focus. Investigate the obstructed view at two flames under D.
-- [ ] **C · Control and protocol.** Check possessed movement, quest objects without page text, seven indirect send paths and calendar reads.
-- [ ] **D · Rendering and compatibility.** Measure view distance, animated picking, portal visibility and streaming. Continue login resume, stock UI callers and combat events.
+- [x] **B · Interaction and input.** Verified fishing loot, each of three flame credits, forwarded bindings and vehicle gauge focus. The two obstructed cave views were repaired in D.
+- [x] **C · Control and protocol.** [Control, quest and packet results](Docs/ProtocolReadback.md) cover possession, summoned movement, red nest credit, seven indirect send paths and calendar reads.
+- [x] **D · Rendering and compatibility.** [Windows checks and measurements](Docs/RenderingChecks.md) cover view distance, exposed surfaces in animated objects, portals, additive fog, tram minimaps, login audio, stock UI events and matched frame timing.
+
+### Follow-up boundaries
+
+- [ ] Trace the slowest frames at startup and the delay before control. Identify their cause before changing the streaming budget.
+- [ ] Check the remaining packet directions against server use. The 177 review entries include QA and event paths. Start calendar editing only with disposable invitations and cleanup.
+- [ ] Keep live foreign bobbers, simultaneous control replacement, silent socket loss and additional addon callbacks separate from the verified cases. Compare portal costs with matched rendering on and off before enabling culling.
 
 ## Earlier December 12 Windows results
 

@@ -2,7 +2,7 @@
 
 December 12, 2026 · Windows client `8283148` · AzerothCore `4c60fb82dcf3` · enUS 12340
 
-**A1–A3 are verified in Windows.** See [current checks and remaining cases](InteractionChecks.md) and the [implementation queue](../IMPLEMENTATION_PLAN.md). The findings and baseline below describe the December 12 assessment before these changes. [World entry](WorldEntry.md) covers the earlier build.
+**A1–D have Windows results.** Read [recovery and interaction](InteractionChecks.md), [control and protocol](ProtocolReadback.md) and [rendering and performance](RenderingChecks.md) for outcomes, versions and limits. [The implementation queue](../IMPLEMENTATION_PLAN.md) lists follow-up work. The baseline and acceptance criteria below preserve the December 12 assessment. The last gameplay checks used `C2A49BF34CA6`. The final timing runs used `3A480D2D3E0F`. Each check is tied to its own build.
 
 ## First delivery
 
