@@ -111,6 +111,7 @@ private:
     friend class FIdleWowNpcFamilyScaleTest;
     friend class FIdleWowMountedActors;
     friend class FIdleWowGameObjectDespawnVisual;
+    friend class FIdleWowGameObjectQuestgiver;
     friend class FQueuedMeleeFeedbackTest;
     TSharedPtr<struct FWowGameplayProbe> GameplayProbe;
     bool bGameplayProbeChecked=false;
@@ -384,6 +385,7 @@ private:
     int32 HoveredComponentCount = 0;
     TArray<TWeakObjectPtr<class UMeshComponent>> HighlightedObjectMeshes;
     TMap<uint32, FString> GameObjectDisplayModels;
+    TMap<uint32, FBox> GameObjectDisplayBounds;
     TMap<uint32, TArray<FIntVector4>> GameObjectLocks;
     bool bReadGameObjectLocks = false;
     TMap<uint64, uint32> AppliedGameObjectDespawnRevisions;

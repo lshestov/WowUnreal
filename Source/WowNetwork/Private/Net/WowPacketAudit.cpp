@@ -8,6 +8,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAudit, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditFlight, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditMovement, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditSpell, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditQuest, Log, All);
 
 namespace WowPacketAudit
 {
@@ -115,6 +116,26 @@ namespace WowPacketAudit
         }
     }
 
+    static void QuestInteraction(EDirection Direction, uint32 Opcode, FPacketReader Reader)
+    {
+        using namespace WowOpcode;
+        if (Direction == EDirection::Tx && Opcode == CMSG_GAMEOBJ_USE && Reader.Remaining() == 8)
+        {
+            UE_LOG(LogWowPacketAuditQuest, Log, TEXT("gameobject-use guid=%llu"), Reader.ReadU64());
+        }
+        else if (Direction == EDirection::Rx && Opcode == SMSG_QUESTGIVER_QUEST_DETAILS && Reader.CanRead(20))
+        {
+            const uint64 Guid = Reader.ReadU64();
+            Reader.Skip(8); // Divider GUID.
+            UE_LOG(LogWowPacketAuditQuest, Log, TEXT("quest-details guid=%llu quest=%u"), Guid, Reader.ReadU32());
+        }
+        else if (Direction == EDirection::Tx && Opcode == CMSG_QUESTGIVER_ACCEPT_QUEST && Reader.Remaining() == 16)
+        {
+            const uint64 Guid = Reader.ReadU64();
+            UE_LOG(LogWowPacketAuditQuest, Log, TEXT("quest-accept guid=%llu quest=%u"), Guid, Reader.ReadU32());
+        }
+    }
+
     void Auth(EDirection Direction, uint8 Command)
     {
         if (Enabled())
@@ -129,6 +150,7 @@ namespace WowPacketAudit
         UE_LOG(LogWowPacketAudit, Log, TEXT("channel=world direction=%s opcode=0x%04X bytes=%d"),
             DirectionName, Opcode, PayloadBytes);
         if (!Payload || PayloadBytes < 1) return;
+        QuestInteraction(Direction, Opcode, FPacketReader(Payload, PayloadBytes));
         if (Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_PET_CAST_SPELL && PayloadBytes >= 18)
         {
             FPacketReader Reader(Payload, PayloadBytes);

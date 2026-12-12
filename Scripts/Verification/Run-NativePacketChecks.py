@@ -87,6 +87,9 @@ OBSERVER_FLIGHT = re.compile(
     r'LogWowMovement: observer-flight opcode=(0x[0-9A-F]{4}) guid=([0-9A-F]{16}) '
     r'before=([0-9A-F]{8}) flags=([0-9A-F]{8}) pitch=(-?\d+\.\d+) z=(-?\d+\.\d+)\s*$')
 GAMEOBJECT_DESPAWN = re.compile(r'LogWowGameObjectVisuals: gameobject-despawn entry=(\d+) animation=(\d+) duration-ms=(\d+)\s*$')
+QUEST_INTERACTION = re.compile(r'LogWowPacketAuditQuest: (gameobject-use|quest-details|quest-accept) guid=(\d+)'
+                               r'(?: quest=(\d+))?\s*$')
+WORLD_OBJECT_CLICK = re.compile(r'GameplayProbe: click_world_object entry=(\d+) guid=(\d+) viewport=')
 KNOCKBACK = re.compile(r'LogWowMovement: knockback mover=([0-9A-F]{16}) counter=(\d+) cos=(-?\d+\.\d+) sin=(-?\d+\.\d+) '
                        r'xy=(-?\d+\.\d+) z=(-?\d+\.\d+) flags=([0-9A-F]{8})\s*$')
 OBSERVER_KNOCKBACK = re.compile(r'LogWowMovement: knockback-observer mover=([0-9A-F]{16}) xy=(-?\d+\.\d+) z=(-?\d+\.\d+)\s*$')
@@ -101,6 +104,7 @@ STATE_QUERIES = (
     'SELECT * FROM idlewow_characters.item_instance ORDER BY guid;',
     'SELECT * FROM idlewow_characters.character_social ORDER BY guid,friend,flags;',
     'SELECT * FROM idlewow_characters.character_equipmentsets ORDER BY guid,setindex,setguid;',
+    'SELECT * FROM idlewow_characters.character_queststatus ORDER BY guid,quest;',
     'SELECT * FROM idlewow_characters.character_queststatus_rewarded ORDER BY guid,quest;',
     'SELECT * FROM idlewow_characters.mail ORDER BY id;',
     'SELECT * FROM idlewow_characters.mail_items ORDER BY mail_id,item_guid;',
@@ -473,6 +477,33 @@ def check_gameobject_despawn(log_file, expected):
             if record := GAMEOBJECT_DESPAWN.search(line):
                 rows.append(dict(zip(('entry', 'animation', 'durationMs'), map(int, record.groups()))))
     return rows, {'playedOriginalGameObjectDespawnAnimation': expected in rows}
+
+
+def check_gameobject_quest(log_file, expected, peer, fixture, passed):
+    frames, clicks = [], []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for number, line in enumerate(stream, 1):
+            if frame := QUEST_INTERACTION.search(line):
+                frames.append(dict(line=number, event=frame[1], guid=int(frame[2]), quest=int(frame[3] or 0)))
+            if (click := WORLD_OBJECT_CLICK.search(line)) and int(click[1]) == expected['entry']:
+                clicks.append(dict(line=number, guid=int(click[2])))
+    guid = clicks[-1]['guid'] if clicks else 0
+    quest = int(expected['quest'])
+    status = []
+    if passed:
+        account, player = int(fixture['accountId']), int(fixture['guid'])
+        if peer.owned_account(fixture) == account:
+            peer.wait_offline(player, account)
+            status = peer.sql('SELECT q.status FROM idlewow_characters.character_queststatus q '
+                              'JOIN idlewow_characters.characters c ON c.guid=q.guid '
+                              f'WHERE c.guid={player} AND c.account={account} AND q.quest={quest} AND c.online=0;')
+    return {'viewportClicks': clicks, 'decodedFrames': frames, 'realmQuestStatus': status}, {
+        'bothClicksPickedTheSameGameObject': len(clicks) == 2 and clicks[0]['guid'] == guid
+            and guid >> 48 == 0xF110 and (guid >> 24) & 0xFFFFFF == expected['entry'],
+        'sameGameObjectOpenedAndAcceptedTheQuest': [(row['event'], row['guid'], row['quest']) for row in frames] == [
+            ('gameobject-use', guid, 0), ('quest-details', guid, quest), ('quest-accept', guid, quest)],
+        'realmPersistedQuestAsIncomplete': status == [['3']],
+    }
 
 
 def check_taxi_splines(log_file, guid, expected):
@@ -1224,6 +1255,10 @@ def main():
             fields, field_checks = check_gameobject_despawn(log_file, expected_despawn)
             checks.update(field_checks)
             peer.write_json(run / 'gameobject-despawn-fields.json', fields)
+        if expected_quest := scenario.get('qaVerifyGameObjectQuest'):
+            fields, field_checks = check_gameobject_quest(log_file, expected_quest, peer, fixture, passed)
+            checks.update(field_checks)
+            peer.write_json(run / 'gameobject-quest-fields.json', fields)
         if scenario.get('qaVerifyClientControl'):
             fields, field_checks = check_client_control(log_file, fixture['guid'])
             checks.update(field_checks)

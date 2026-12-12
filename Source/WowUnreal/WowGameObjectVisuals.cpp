@@ -1,5 +1,6 @@
 #include "WowGameplayController.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Coord/WowCoordinate.h"
@@ -57,8 +58,11 @@ constexpr uint32 Locked = 0x02;
 constexpr uint32 InteractCondition = 0x04;
 constexpr uint32 NotSelectable = 0x10;
 constexpr uint32 QuestActivation = 0x01;
+constexpr uint32 NoInteract = 0x04;
 constexpr uint32 SpellEffectOpenLock = 33;
 constexpr uint8 ReadyState = 1;
+constexpr uint8 AlternateActiveState = 2;
+constexpr double ShopInteractionRange = 5.5555553 * FWowCoordinate::SCALE;
 constexpr int32 DoorClosingSequence = 146;
 constexpr int32 DoorClosedSequence = 147;
 constexpr int32 DoorOpeningSequence = 148;
@@ -221,6 +225,27 @@ FBox GameObjectInteractionBounds(const AActor& Actor)
     return Bounds;
 }
 
+bool IsWithinQuestgiverRange(const AActor& Actor, const FBox* DisplayBounds, const FVector& PlayerFeet)
+{
+    // Wrath expands the scaled display bounds in model space before testing the player's feet.
+    if (DisplayBounds)
+    {
+        const FTransform& Pose = Actor.GetActorTransform();
+        const FBox Bounds(DisplayBounds->Min * Pose.GetScale3D(), DisplayBounds->Max * Pose.GetScale3D());
+        return Bounds.ExpandBy(ShopInteractionRange).IsInside(Pose.InverseTransformPositionNoScale(PlayerFeet));
+    }
+    return GameObjectInteractionBounds(Actor).ComputeSquaredDistanceToPoint(PlayerFeet) <= FMath::Square(ShopInteractionRange);
+}
+
+bool HasGameObjectUseRestriction(const FWowGameObjectEntity& Object)
+{
+    const uint32 Flags = Object.GetGameObjectFlags();
+    const uint32 Dynamic = Object.GetField(GameObjectField::DYNAMIC);
+    return (Flags & NotSelectable) || ((Flags & InteractCondition) && !(Dynamic & QuestActivation)) ||
+        (Object.GetGameObjectType() == WowGameObjectType::QUESTGIVER &&
+            ((Dynamic & NoInteract) || Object.GetGameObjectState() == AlternateActiveState));
+}
+
 uint32 FindOpenLockSpell(const FWowPacketHandler& Packets, const FIntVector4& Requirement)
 {
     const auto& Spells = FDbcStore::Get().Spells();
@@ -269,7 +294,7 @@ uint32 FindOpenLockSpell(const FWowPacketHandler& Packets, const FIntVector4& Re
 bool IsOpenActionAllowed(const FWowGameObjectEntity& Entity, int32 Action)
 {
     const uint8 State = Entity.GetGameObjectState();
-    if (State == 2) return false;
+    if (State == AlternateActiveState) return false;
     if (Action == 4) return true;
     if (Action == 2) return State == 0;
     if (State != ReadyState) return false;
@@ -650,7 +675,8 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     const auto& Object = static_cast<const FWowGameObjectEntity&>(Entity);
     const uint8 Type = Object.GetGameObjectType();
     const bool bMailbox = Type == WowGameObjectType::MAILBOX;
-    if (!bMailbox && !MayHavePageText(Type) && !IsWorldContainerOrSwitch(Type)) return;
+    const bool bQuestgiver = Type == WowGameObjectType::QUESTGIVER;
+    if (!bMailbox && !bQuestgiver && !MayHavePageText(Type) && !IsWorldContainerOrSwitch(Type)) return;
     const auto DisplayError = [this](const TCHAR* Key, const TCHAR* Fallback)
     {
         const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
@@ -667,16 +693,22 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     if (MayHavePageText(Type) && !Template->PageText()) return;
     auto* Actor = SpawnedEntityActors.FindRef(Entity.Guid).Get();
     const auto* PlayerPawn = GetPawn().Get();
-    const double InteractionRange = (Type == WowGameObjectType::TEXT_OBJECT ? 5.5555553 : 5.) * FWowCoordinate::SCALE;
-    if (!IsValid(Actor) || !PlayerPawn) return;
-    if (GameObjectInteractionBounds(*Actor).ComputeSquaredDistanceToPoint(PlayerPawn->GetActorLocation()) > FMath::Square(InteractionRange))
+    if (!IsValid(Actor) || Actor->IsHidden() || !PlayerPawn) return;
+    const double InteractionRange = Type == WowGameObjectType::TEXT_OBJECT ? ShopInteractionRange : 5. * FWowCoordinate::SCALE;
+    FVector PlayerPosition = PlayerPawn->GetActorLocation();
+    if (bQuestgiver)
+        if (const auto* LocalCharacter = Cast<ACharacter>(PlayerPawn))
+            PlayerPosition.Z -= LocalCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const bool bInRange = bQuestgiver
+        ? IsWithinQuestgiverRange(*Actor, GameObjectDisplayBounds.Find(Object.GetGameObjectDisplayId()), PlayerPosition)
+        : GameObjectInteractionBounds(*Actor).ComputeSquaredDistanceToPoint(PlayerPosition) <= FMath::Square(InteractionRange);
+    if (!bInRange)
     {
         DisplayError(TEXT("ERR_USE_TOO_FAR"), TEXT("You are too far away."));
         return;
     }
     const uint32 Flags = Object.GetGameObjectFlags();
-    if ((Flags & NotSelectable) ||
-        ((Flags & InteractCondition) && !(Object.GetField(GameObjectField::DYNAMIC) & QuestActivation)))
+    if (HasGameObjectUseRestriction(Object))
     {
         DisplayError(TEXT("ERR_USE_CANT_OPEN"), TEXT("You can't open that."));
         return;
@@ -787,11 +819,12 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         return;
     }
     const bool IsMailbox=Type==WowGameObjectType::MAILBOX;
+    const bool bQuestgiver = Type == WowGameObjectType::QUESTGIVER;
     const bool IsDuelArbiter=Type==DuelArbiterType;
     const bool bDoor = Type == WowGameObjectType::DOOR;
     const bool IsContainerOrSwitch = IsWorldContainerOrSwitch(Type);
     const bool bDestructible = Type == DestructibleBuildingType;
-    const bool NeedsTemplate = MayHavePageText(Type) || IsContainerOrSwitch || bDestructible;
+    const bool NeedsTemplate = bQuestgiver || MayHavePageText(Type) || IsContainerOrSwitch || bDestructible;
     const auto* Template = ConnectionManager && NeedsTemplate
         ? ConnectionManager->PacketHandler.GameObjectTemplates.Find(Entity.Entry) : nullptr;
     if (ConnectionManager && NeedsTemplate && !Template)
@@ -827,7 +860,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         }
     }
     const bool IsReadable = Template && Template->PageText();
-    const bool bHasSelection = IsMailbox || IsReadable || IsContainerOrSwitch;
+    const bool bHasSelection = IsMailbox || bQuestgiver || IsReadable || IsContainerOrSwitch;
     const bool IsSelectable = bHasSelection && !(Entity.GetGameObjectFlags() & NotSelectable);
     const bool HasVisual=DisplayId!=0 && (bHasSelection || Type==SpellFocusType || IsDuelArbiter || bDestructible);
     // ResetAnimState uses the replicated display state. startOpen affects
@@ -1038,7 +1071,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         SyncGameObjectAnimation(Entity, *Actor, bOpen, true);
     StartGameObjectDespawn(Entity,*Actor);
     UE_LOG(LogWowGameObjectVisuals,Log,TEXT("%s visual guid=%llu entry=%u display=%u model=%s"),
-        IsMailbox?TEXT("Mailbox"):IsReadable?TEXT("Readable object"):IsContainerOrSwitch?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
+        IsMailbox?TEXT("Mailbox"):bQuestgiver?TEXT("Questgiver"):IsReadable?TEXT("Readable object"):IsContainerOrSwitch?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
         Entity.Guid,Entity.Entry,DisplayId,**Path);
 }
 
@@ -1086,13 +1119,24 @@ void AWowGameplayController::ReadGameObjectDisplayModels()
         bReadGameObjectDisplayModels=true;
         for(uint32 Row=0;Row<DisplayTable.GetRecordCount();++Row)
         {
+            const uint32 DisplayId = DisplayTable.GetUInt(Row, 0);
             FString Path=DisplayTable.GetString(Row,1);
             if(Path.EndsWith(TEXT(".mdx")) || Path.EndsWith(TEXT(".mdl")))
             {
                 Path.LeftChopInline(4);
                 Path+=TEXT(".m2");
             }
-            if(Path.EndsWith(TEXT(".m2")) || Path.EndsWith(TEXT(".wmo"))) GameObjectDisplayModels.Add(DisplayTable.GetUInt(Row,0),MoveTemp(Path));
+            if (!Path.EndsWith(TEXT(".m2")) && !Path.EndsWith(TEXT(".wmo"))) continue;
+            GameObjectDisplayModels.Add(DisplayId, MoveTemp(Path));
+            if (DisplayTable.GetFieldCount() >= 18)
+            {
+                const FVector A = FWowCoordinate::ModelToUE(FVector(DisplayTable.GetFloat(Row, 12),
+                    DisplayTable.GetFloat(Row, 13), DisplayTable.GetFloat(Row, 14)));
+                const FVector B = FWowCoordinate::ModelToUE(FVector(DisplayTable.GetFloat(Row, 15),
+                    DisplayTable.GetFloat(Row, 16), DisplayTable.GetFloat(Row, 17)));
+                if (!A.ContainsNaN() && !B.ContainsNaN())
+                    GameObjectDisplayBounds.Add(DisplayId, FBox(A.ComponentMin(B), A.ComponentMax(B)));
+            }
         }
     }
 }
@@ -1177,6 +1221,86 @@ bool FIdleWowGameObjectKeyLocation::RunTest(const FString&)
     Found = FindGameObjectOpenKey(Entities, 5396);
     TestTrue(TEXT("A key in the first equipped bag uses bag 19 and a zero-based slot"),
         Found.IsSet() && Found->Bag == 19 && Found->Slot == 3 && Found->Guid == 2);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGameObjectQuestgiver, "WowUnreal.GameObject.Questgiver",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowGameObjectQuestgiver::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) || !Mpq.Initialize(DataPath))
+    {
+        AddError(TEXT("Supply -wowdata=<original Data directory>"));
+        return false;
+    }
+    FWowAssetCache Cache;
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Controller = World->SpawnActor<AWowGameplayController>();
+    Controller->CachedMpq = &Mpq;
+    Controller->CachedAssetCache = &Cache;
+    const TStrongObjectPtr<UWowConnectionManager> Net(NewObject<UWowConnectionManager>());
+    auto& Packets = Net->PacketHandler;
+    auto& Entity = static_cast<FWowGameObjectEntity&>(Packets.EntityManager.PromoteToTyped(1,
+        WowTypeMask::OBJECT | WowTypeMask::GAMEOBJECT));
+    Entity.Entry = 68;
+    Entity.Scale = 1.79f;
+    Entity.Movement.Position = FVector(-9668.23, 683.391, 36.3331);
+    Entity.Movement.Orientation = 2.53949f;
+    Entity.WorldRotation = FQuat(0.067211, 0.043912, 0.95288, 0.292532).GetNormalized();
+    Entity.SetField(GameObjectField::DISPLAY_ID, 17);
+    Entity.SetField(GameObjectField::BYTES_1, ReadyState | (WowGameObjectType::QUESTGIVER << 8));
+    Entity.SetField(GameObjectField::FLAGS, InteractCondition);
+    Entity.SetField(GameObjectField::DYNAMIC, QuestActivation);
+    Controller->SyncGameObjectVisual(Entity);
+    auto* Actor = Controller->SpawnedEntityActors.FindRef(Entity.Guid).Get();
+    if (TestNotNull(TEXT("Display 17 loads before the questgiver template"), Actor))
+    {
+        const auto* Selection = FindObjectFast<UBoxComponent>(Actor, SelectionName);
+        TestTrue(TEXT("The visible poster has a selectable proxy"), !Actor->IsHidden() && Selection &&
+            Selection->GetCollisionEnabled() == ECollisionEnabled::QueryOnly &&
+            Selection->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Block && CanHighlightObject(Entity, Packets));
+        const auto* Bounds = Controller->GameObjectDisplayBounds.Find(17);
+        if (TestNotNull(TEXT("DBC display bounds are available"), Bounds))
+        {
+            const auto OutsideEdge = [Bounds, Actor, &Entity](double Yards)
+            {
+                const FVector Local(Bounds->Max.X * Entity.Scale + Yards * FWowCoordinate::SCALE, 0, 0);
+                return Actor->GetActorTransform().TransformPositionNoScale(Local);
+            };
+            TestTrue(TEXT("Can open 5.25 yards from the rotated display bounds"), IsWithinQuestgiverRange(*Actor, Bounds, OutsideEdge(5.25)));
+            TestFalse(TEXT("Cannot open 5.75 yards from the rotated display bounds"), IsWithinQuestgiverRange(*Actor, Bounds, OutsideEdge(5.75)));
+            TestFalse(TEXT("Cannot open from well outside the bounds"), IsWithinQuestgiverRange(*Actor, Bounds, OutsideEdge(10.0)));
+        }
+        Entity.SetField(GameObjectField::FLAGS, InteractCondition | NotSelectable);
+        Controller->SyncGameObjectVisual(Entity);
+        TestTrue(TEXT("A not-selectable update leaves the same visible poster without picking or hover"),
+            Controller->SpawnedEntityActors.FindRef(Entity.Guid).Get() == Actor && !Actor->IsHidden() && Selection &&
+            Selection->GetCollisionEnabled() == ECollisionEnabled::NoCollision && !CanHighlightObject(Entity, Packets));
+        TestTrue(TEXT("Not-selectable rejects use even with quest activation"), HasGameObjectUseRestriction(Entity));
+        Entity.SetField(GameObjectField::FLAGS, InteractCondition);
+        Entity.SetField(GameObjectField::DYNAMIC, 0);
+        TestTrue(TEXT("Conditional questgiver with no activation rejects use"), HasGameObjectUseRestriction(Entity));
+        Entity.SetField(GameObjectField::DYNAMIC, QuestActivation);
+        Controller->SyncGameObjectVisual(Entity);
+        TestTrue(TEXT("Clearing not-selectable restores picking"), Selection && Selection->GetCollisionEnabled() == ECollisionEnabled::QueryOnly);
+        TestFalse(TEXT("Quest activation permits ordinary use"), HasGameObjectUseRestriction(Entity));
+        Entity.SetField(GameObjectField::DYNAMIC, QuestActivation | NoInteract);
+        TestTrue(TEXT("No-interact takes priority over quest activation"), HasGameObjectUseRestriction(Entity));
+        Entity.SetField(GameObjectField::DYNAMIC, QuestActivation);
+        Entity.SetField(GameObjectField::BYTES_1, AlternateActiveState | (WowGameObjectType::QUESTGIVER << 8));
+        TestTrue(TEXT("An alternate-active questgiver rejects use"), HasGameObjectUseRestriction(Entity));
+        Entity.SetField(GameObjectField::BYTES_1, ReadyState | (5u << 8)); // Generic.
+        Controller->SyncGameObjectVisual(Entity);
+        TestFalse(TEXT("A generic object cannot gain a visual or selection from this display ID"),
+            Controller->SpawnedEntityActors.Contains(Entity.Guid));
+    }
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
     return true;
 }
 

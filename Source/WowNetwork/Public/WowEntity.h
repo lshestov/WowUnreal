@@ -517,6 +517,7 @@ namespace WowGameObjectType
 {
     inline constexpr uint8 DOOR = 0;
     inline constexpr uint8 BUTTON = 1;
+    inline constexpr uint8 QUESTGIVER = 2;
     inline constexpr uint8 CHEST = 3;
     inline constexpr uint8 TEXT_OBJECT = 9;
     inline constexpr uint8 GOOBER = 10;
