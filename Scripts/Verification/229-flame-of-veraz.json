@@ -1,0 +1,95 @@
+{
+  "description": "Use the tracker rod on the permanent Flame of Veraz, retain the other two objectives untouched and compare the server counters.",
+  "qaClass": 1,
+  "qaRace": 5,
+  "qaLevel": 33,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -172.08,
+    "y": -340.83,
+    "z": 53.42,
+    "facing": 5.93
+  },
+  "qaVerifyWorldItemQuest": {
+    "quest": 553,
+    "item": 3710,
+    "spell": 1538,
+    "entry": 1769,
+    "spawn": 20780,
+    "counts": [
+      0,
+      1,
+      0
+    ]
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "oneItemUseForTheWholeRun",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "noOrdinaryObjectUse",
+      "direction": "tx",
+      "opcode": "00B1",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noOrdinaryObjectUseReport",
+      "direction": "tx",
+      "opcode": "0481",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noPrematureUseWhileArming",
+      "phase": "cancel",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "oneItemUseAfterTargetClick",
+      "phase": "cast",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "oneObjectiveProgressPacket",
+      "phase": "cast",
+      "direction": "rx",
+      "opcode": "0199",
+      "minBytes": 24,
+      "maxBytes": 24,
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":40},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==33 and GetItemCount(3710)==0); function QARodRow() for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==553 then return i end end end; function QARodFlame(name) local row=QARodRow(); for i=1,GetNumQuestLeaderBoards(row) do local text,kind,done=GetQuestLogLeaderBoard(i,row); if kind=='object' and text:find(name,1,true) then return done end end end; assert(not QARodRow()); SendChatMessage('.quest add 553 '..UnitName('player'),'SAY')"},
+    {"op":"lua_wait","condition":"QARodRow() and GetItemCount(3710)==1 and GetQuestLogSpecialItemInfo(QARodRow())","timeout":18},
+    {"op":"lua","code":"assert(QARodFlame('Flame of Azel')==false and QARodFlame('Flame of Veraz')==false and QARodFlame('Flame of Uzel')==false); AddQuestWatch(QARodRow()); print('QA_MOVE cancel')"},
+    {"op":"lua_wait","condition":"WatchFrameItem1 and WatchFrameItem1:IsVisible() and WatchFrameItem1:GetID()==QARodRow() and not SpellIsTargeting()","timeout":12},
+    {"op":"click_frame","name":"WatchFrameItem1"},
+    {"op":"lua_wait","condition":"SpellIsTargeting()","timeout":5},
+    {"op":"lua","code":"assert(SpellIsTargeting()); print('QA_MOVE cast')"},
+    {"op":"frame_camera_target","gameObjectEntry":1769,"minYards":2,"maxYards":16,"distance":510,"label":"nearFlameYards","timeout":15},
+    {"op":"hover_world_object","entry":1769,"timeout":15},
+    {"op":"assert_cursor","texture":"Cast","timeout":8},
+    {"op":"capture","name":"02-rod-targets-flame-of-veraz"},
+    {"op":"click_world_object","entry":1769,"left":true,"nativeMouse":true,"timeout":15},
+    {"op":"lua_wait","condition":"not SpellIsTargeting() and QARodFlame('Flame of Veraz')==true and QARodFlame('Flame of Azel')==false and QARodFlame('Flame of Uzel')==false","timeout":18},
+    {"op":"capture","name":"03-flame-of-veraz-charged"}
+  ]
+}

@@ -40,6 +40,7 @@ void UWowConnectionManager::RefreshItemCursor()
 {
     if(CursorPayload.Type==ECursorPayloadType::Item && !GetCursorItem()) ClearCursorPayload();
     if(CursorPayload.Type==ECursorPayloadType::Merchant && !HasCursorMerchantPayload()) ClearCursorPayload();
+    if (PendingItemSpell.bWorldObject && !HasPendingWorldItemSpell()) CancelItemSpell();
 }
 
 void UWowConnectionManager::SendOpenItem(uint8 Bag, uint8 Slot, uint64 ItemGuid)

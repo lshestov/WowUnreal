@@ -125,6 +125,9 @@ struct FWowGameplayProbe
 #if !UE_BUILD_SHIPPING
     bool bInterruptedOwnWorld = false;
     uint32 RecoveryProcessId = 0;
+    uint64 VehicleVitalsGuid = 0;
+    uint32 SavedVehicleVitals[4] = {};
+    uint8 VehicleVitalsPowerType = 0;
 #endif
     bool bJumpRequested=false,bJumpObserved=false;
     double FailureExitAt=0;
@@ -132,6 +135,9 @@ struct FWowGameplayProbe
     uint32 LastEquippedItem=0;
     uint64 LastLivingTargetGuid=0;
     uint64 PendingWorldClick=0;
+    uint64 ObservedFishingBobber=0;
+    uint64 FishingObservationGuid=0;
+    TOptional<FIntVector4> LastFishingObservation;
     bool bWorldClickReleased=false;
     FVector2D SlateClickPoint=FVector2D::ZeroVector;
     TOptional<FVector2D> SavedSlateCursor;
@@ -1416,6 +1422,74 @@ struct FWowGameplayProbe
                 Inspections->SetObjectField(FString::Printf(TEXT("mouseWheel:%d"),Index),Row); Done=true;
             }
         }
+#if !UE_BUILD_SHIPPING
+        else if (Op == TEXT("vehicle_vitals_fixture"))
+        {
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            const auto* Base = Handler.GetRiddenVehicle(Player);
+            const auto* Vehicle = Base ? Handler.EntityManager.FindUnit(Base->Guid) : nullptr;
+            if (!Player || !Vehicle || Vehicle->Entry != 35415 || Player->GetField64(UnitField::CHARM) != Vehicle->Guid ||
+                !Connection->GetCharacterName().StartsWith(TEXT("Uiq")) || Connection->GetCharacterName() != Spec->GetStringField(TEXT("character")))
+            { Failure = TEXT("Vehicle tooltip replay requires the driver's disposable Demolisher"); Finish(C, false); return; }
+            const FString Phase = Step->GetStringField(TEXT("phase"));
+            const uint8 PowerType = Vehicle->GetPowerTypeId();
+            const bool Open = Phase == TEXT("open"), Restore = Phase == TEXT("restore");
+            if (PowerType >= 7 || (Open ? VehicleVitalsGuid != 0 :
+                VehicleVitalsGuid != Vehicle->Guid || VehicleVitalsPowerType != PowerType))
+            { Failure = TEXT("Unexpected vehicle tooltip replay identity or power type"); Finish(C, false); return; }
+
+            uint8 GuidMask = 0;
+            for (int32 Byte = 0; Byte < 8; ++Byte)
+                if (uint8(Vehicle->Guid >> (Byte * 8))) GuidMask |= 1u << Byte;
+            TArray<uint8> PackedGuid{GuidMask};
+            for (int32 Byte = 0; Byte < 8; ++Byte)
+                if (GuidMask & (1u << Byte)) PackedGuid.Add(uint8(Vehicle->Guid >> (Byte * 8)));
+            TArray<uint8> Packet;
+            const auto Append = [&Packet](uint32 Value) { Packet.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+            const uint32 DisplayScale = (PowerType == 1 || PowerType == 6) ? 10 : 1;
+            const uint16 Fields[] = {UnitField::HEALTH, uint16(UnitField::POWER1 + PowerType),
+                UnitField::MAXHEALTH, uint16(UnitField::MAXPOWER1 + PowerType)};
+
+            if (Phase == TEXT("power"))
+            {
+                Packet.Append(PackedGuid);
+                Packet.Add(PowerType);
+                Append(30 * DisplayScale);
+                Handler.HandlePacket(WowOpcode::SMSG_POWER_UPDATE, Packet);
+            }
+            else if (Open || Restore || Phase == TEXT("health"))
+            {
+                uint32 Values[] = {75, 75 * DisplayScale, 100, 100 * DisplayScale};
+                if (Open)
+                {
+                    VehicleVitalsGuid = Vehicle->Guid;
+                    VehicleVitalsPowerType = PowerType;
+                    for (int32 I = 0; I < UE_ARRAY_COUNT(Fields); ++I) SavedVehicleVitals[I] = Vehicle->GetField(Fields[I]);
+                }
+                else if (Restore)
+                {
+                    for (int32 I = 0; I < UE_ARRAY_COUNT(Fields); ++I) Values[I] = SavedVehicleVitals[I];
+                    VehicleVitalsGuid = 0;
+                }
+                else Values[0] = 40;
+
+                const int32 Count = (Open || Restore) ? UE_ARRAY_COUNT(Fields) : 1;
+                const int32 MaskWords = Fields[Count - 1] / 32 + 1;
+                TArray<uint32> Mask;
+                Mask.AddZeroed(MaskWords);
+                for (int32 I = 0; I < Count; ++I) Mask[Fields[I] / 32] |= 1u << (Fields[I] % 32);
+                Append(1); // One UPDATETYPE_VALUES block.
+                Packet.Add(0);
+                Packet.Append(PackedGuid);
+                Packet.Add(uint8(MaskWords));
+                for (uint32 Word : Mask) Append(Word);
+                for (int32 I = 0; I < Count; ++I) Append(Values[I]);
+                Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Packet);
+            }
+            else { Failure = TEXT("Unknown vehicle tooltip replay phase"); Finish(C, false); return; }
+            Done = true;
+        }
+#endif
         else if (Op == TEXT("offline_pet_tooltip_fixture"))
         {
             auto* Player = Handler.EntityManager.GetLocalPlayer();
@@ -2087,8 +2161,10 @@ struct FWowGameplayProbe
             const bool Mailbox=Op==TEXT("click_world_mailbox") || Op==TEXT("hover_world_mailbox");
             const bool Readable = Op == TEXT("click_world_readable");
             const bool WorldObject = Op == TEXT("click_world_object") || Op == TEXT("hover_world_object");
-            const bool RightButton = Mailbox || Readable || WorldObject;
-            const bool ThroughSlate=RightButton || Op==TEXT("click_world_unit_slate");
+            bool bLeftClick = false;
+            if (WorldObject) Step->TryGetBoolField(TEXT("left"), bLeftClick);
+            const bool RightButton = Mailbox || Readable || (WorldObject && !bLeftClick);
+            const bool ThroughSlate = WorldObject || RightButton || Op==TEXT("click_world_unit_slate");
             if (PendingWorldClick)
             {
                 if (!bWorldClickReleased)
@@ -2144,8 +2220,9 @@ struct FWowGameplayProbe
                     if (!Entity || Entity->Entry!=Entry || !IsValid(Unit.Value)) continue;
                     if (Mailbox && (!Entity->IsGameObject() || Entity->GetFieldByte(GameObjectField::BYTES_1,1)!=WowGameObjectType::MAILBOX)) continue;
                     if ((Readable || WorldObject) && !Entity->IsGameObject()) continue;
-                    if (!RightButton && !IncludeDead && Entity->GetHealth()<=0) continue;
-                    const auto* Body=FindObjectFast<UBoxComponent>(Unit.Value.Get(),RightButton?TEXT("GameObjectSelection"):TEXT("UnitSelection"));
+                    const bool bGameObject = Mailbox || Readable || WorldObject;
+                    if (!bGameObject && !IncludeDead && Entity->GetHealth()<=0) continue;
+                    const auto* Body=FindObjectFast<UBoxComponent>(Unit.Value.Get(),bGameObject?TEXT("GameObjectSelection"):TEXT("UnitSelection"));
                     const bool bWmo = WorldObject && Unit.Value->ActorHasTag(TEXT("WowGameObjectWmo"));
                     if (!Body && !bWmo) continue;
                     const FVector Position = Body ? Body->GetComponentLocation() : Unit.Value->GetActorLocation();
@@ -2158,7 +2235,7 @@ struct FWowGameplayProbe
                         const FVector Size = Extent * 0.65;
                         const FVector Samples[]={FVector::ZeroVector, FVector(0,0,Size.Z), FVector(0,0,-Size.Z),
                             FVector(Size.X,0,0), FVector(-Size.X,0,0), FVector(0,Size.Y,0), FVector(0,-Size.Y,0)};
-                        const int32 Count=RightButton ? UE_ARRAY_COUNT(Samples) : 1;
+                        const int32 Count=bGameObject ? UE_ARRAY_COUNT(Samples) : 1;
                         for (int32 Sample=0; Sample<Count; ++Sample)
                         {
                             FVector2D Point;
@@ -2241,6 +2318,60 @@ struct FWowGameplayProbe
                         bWorldClickReleased=false;
                     }
                     UE_LOG(LogTemp,Log,TEXT("GameplayProbe: %s entry=%u guid=%llu viewport=(%.0f,%.0f)"),*Op,Entry,Guid,Pointer.X,Pointer.Y);
+                }
+            }
+        }
+        else if (Op == TEXT("observe_fishing_bobber"))
+        {
+            bool bRemoved = false;
+            Step->TryGetBoolField(TEXT("removed"), bRemoved);
+            if (bRemoved)
+            {
+                Done = ObservedFishingBobber && !Handler.EntityManager.Find(ObservedFishingBobber) &&
+                    !C.SpawnedEntityActors.Contains(ObservedFishingBobber);
+            }
+            else if (const auto* Player = Handler.EntityManager.GetLocalPlayer())
+            {
+                const uint64 Guid = Player->GetField64(UnitField::CHANNEL_OBJECT);
+                const auto* Object = Handler.EntityManager.FindGameObject(Guid);
+                auto* Actor = C.SpawnedEntityActors.FindRef(Guid).Get();
+                auto* Mesh = Actor ? Cast<USkeletalMeshComponent>(Actor->GetRootComponent()) : nullptr;
+                const auto* Runtime = Mesh ? Cast<UWowM2AnimInstance>(Mesh->GetAnimInstance()) : nullptr;
+                if (!Object || Object->Entry != 35591 || Object->GetGameObjectDisplayId() != 668 ||
+                    Object->GetCreatorGuid() != Player->Guid || !Actor || Actor->IsHidden() || !Runtime) return;
+                const auto* Selection = FindObjectFast<UBoxComponent>(Actor, TEXT("GameObjectSelection"));
+                const bool bSelectable = Selection && Selection->GetCollisionEnabled() == ECollisionEnabled::QueryOnly;
+                const double Distance = FVector::Distance(Player->Movement.Position, Object->Movement.Position);
+                const int32 Animation = Runtime->GetM2AnimationId();
+                int32 Emitters = 0, Particles = 0;
+                for (const auto* Emitter : TInlineComponentArray<UWowM2EmitterComponent*>(Actor))
+                {
+                    Emitters += Emitter->GetEmitterCount();
+                    Particles += Emitter->GetParticleCount();
+                }
+                const uint8 State = Object->GetGameObjectState();
+                const FIntVector4 Observation(State, Animation, int32(Object->FishingAnimationRevision),
+                    int32(Particles > 0) | (int32(bSelectable) << 1));
+                if (FishingObservationGuid != Guid || !LastFishingObservation.IsSet() || LastFishingObservation.GetValue() != Observation)
+                {
+                    FishingObservationGuid = Guid;
+                    LastFishingObservation = Observation;
+                    UE_LOG(LogTemp, Log, TEXT("GameplayProbe: fishing-bobber guid=%llu state=%u revision=%u animation=%d selectable=%d emitters=%d particles=%d distance=%.2f"),
+                        Guid, uint32(State), Object->FishingAnimationRevision, Animation, bSelectable, Emitters, Particles, Distance);
+                }
+                double MinParticles = 0;
+                Step->TryGetNumberField(TEXT("minParticles"), MinParticles);
+                Done = bSelectable && State == Step->GetIntegerField(TEXT("state")) &&
+                    Animation == Step->GetIntegerField(TEXT("animation")) && Particles >= MinParticles && Distance > 5 && Distance < 100;
+                if (Done)
+                {
+                    ObservedFishingBobber = Guid;
+                    const auto Row = MakeShared<FJsonObject>();
+                    Row->SetStringField(TEXT("guid"), FString::Printf(TEXT("%llu"), Guid));
+                    Row->SetNumberField(TEXT("distanceYards"), Distance);
+                    Row->SetNumberField(TEXT("animation"), Animation);
+                    Row->SetNumberField(TEXT("particles"), Particles);
+                    Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
                 }
             }
         }
@@ -2900,9 +3031,46 @@ struct FWowGameplayProbe
         }
         else if(Op==TEXT("frame_camera_target"))
         {
-            auto* Pawn=Cast<AWowPlayerCharacter>(C.GetPawn()); const auto* Actor=C.SpawnedEntityActors.Find(C.TargetGuid);
+            auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
+            double Entry = 0;
+            uint64 Guid = C.TargetGuid;
+            if (Pawn && Step->TryGetNumberField(TEXT("gameObjectEntry"), Entry))
+            {
+                Guid = 0;
+                double Closest = DBL_MAX;
+                for (const auto& Pair : C.SpawnedEntityActors)
+                {
+                    const auto* Object = Handler.EntityManager.FindGameObject(Pair.Key);
+                    if (!Object || Object->Entry != uint32(Entry) || !IsValid(Pair.Value)) continue;
+                    const double Distance = FVector::DistSquared(Pawn->GetActorLocation(), Pair.Value->GetActorLocation());
+                    if (Distance >= Closest) continue;
+                    Guid = Pair.Key;
+                    Closest = Distance;
+                }
+            }
+            const auto* Actor = C.SpawnedEntityActors.Find(Guid);
+            if (Entry && !Actor) return;
             if(!Pawn || !Pawn->CameraBoom || !Actor || !IsValid(*Actor)) {Failure=TEXT("Camera framing requires a rendered target and player"); Finish(C,false); return;}
             const auto Direction=(*Actor)->GetActorLocation()-Pawn->GetActorLocation();
+            if (Entry)
+            {
+                const FVector Feet = Pawn->GetActorLocation() - FVector(0, 0, Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+                const double Yards = FVector::Dist(Feet, (*Actor)->GetActorLocation()) / FWowCoordinate::SCALE;
+                double MinYards = 0, MaxYards = DBL_MAX;
+                Step->TryGetNumberField(TEXT("minYards"), MinYards);
+                Step->TryGetNumberField(TEXT("maxYards"), MaxYards);
+                if (Yards < MinYards || Yards > MaxYards)
+                {
+                    Failure = FString::Printf(TEXT("Camera target is %.2f yd from player, outside %.2f–%.2f yd"), Yards, MinYards, MaxYards);
+                    Finish(C, false);
+                    return;
+                }
+                FString Label;
+                if (Step->TryGetStringField(TEXT("label"), Label)) Inspections->SetNumberField(Label, Yards);
+                const FVector Origin = FWowCoordinate::UEToWow((*Actor)->GetActorLocation());
+                UE_LOG(LogTemp, Log, TEXT("GameplayProbe: frame_camera_target entry=%u guid=%llu yards=%.3f origin=(%.3f,%.3f,%.3f)"),
+                    uint32(Entry), Guid, Yards, Origin.X, Origin.Y, Origin.Z);
+            }
             double Distance=1000; Step->TryGetNumberField(TEXT("distance"),Distance);
             Distance = FMath::Clamp(Distance,200.,2000.);
             bool SideView=false; Step->TryGetBoolField(TEXT("sideView"),SideView);

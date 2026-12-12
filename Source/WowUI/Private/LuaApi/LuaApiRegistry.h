@@ -62,6 +62,12 @@ struct FWowLuaContext
     int8 DisplayedVehicleSeat = -1;
     bool bDisplayedVehicleEntered = false;
     bool bDisplayedVehicleActionBar = false;
+    struct FVehicleVitals
+    {
+        int32 Health, MaxHealth, Power, MaxPower;
+        uint8 PowerType;
+    };
+    TOptional<FVehicleVitals> DisplayedVehicleVitals;
     uint64 DisplayedVehicleOccupants[8] = {};
     uint32 DisplayedPlayerVehicleKit = 0;
     uint64 AimingVehicle = 0;
@@ -93,6 +99,8 @@ struct FWowLuaContext
     uint32 LastWmoHash=0;
     TFunction<AActor*(uint64)> ResolveActor;
     TFunction<bool(const FKey&)> KeyDown;
+    TFunction<void(const FString&, bool)> RunBindingCommand;
+    TFunction<void()> CancelScriptBindings;
     TFunction<void()> ReloadUI;
     TFunction<void(int64,const FWowGuildEmblem&,uint32)> TabardPreview;
     uint32 FriendRevision = 0, IgnoreRevision = 0;
@@ -105,6 +113,7 @@ struct FWowLuaContext
     TMap<uint16,uint32> CharacterStatFields;
     uint64 FocusGuid=0;
     uint64 WorldMouseoverGuid=0;
+    bool bWorldItemTargetUnderPointer = false;
     FString CursorTexture;
     bool CursorHidden=false,SoftwareCursorVisible=false;
 };

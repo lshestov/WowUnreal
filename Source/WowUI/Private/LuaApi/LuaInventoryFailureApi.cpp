@@ -245,7 +245,7 @@ void WowLuaApi::DispatchInventoryFailure(lua_State* L, const FWowInventoryFailur
     if (Key && !Message.IsEmpty()) Context->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Message});
     if (Key && FCStringAnsi::Strcmp(Key, "ERR_BAG_FULL") == 0) TriggerTutorial(L, 57);
 
-    if (Failure.Item && Failure.Item == Connection.PendingItemSpell.Source) Connection.CancelItemSpell();
+    Connection.CancelItemSpellForSource(Failure.Item);
     UnlockInventoryItem(*Context, Failure.Item);
     if (Failure.OtherItem != Failure.Item) UnlockInventoryItem(*Context, Failure.OtherItem);
     RefreshLootAfterInventoryFailure(L, Failure.Item);

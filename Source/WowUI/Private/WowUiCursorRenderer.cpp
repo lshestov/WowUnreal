@@ -91,6 +91,8 @@ void FWowUiCursorRenderer::Tick(lua_State* L)
         }
         if(Path.IsEmpty()) Path=TEXT("Interface\\Icons\\INV_Misc_QuestionMark");
     }
+    else if (Connection && Connection->HasPendingWorldItemSpell())
+        Path = Context.bWorldItemTargetUnderPointer ? TEXT("Interface\\Cursor\\Cast") : TEXT("Interface\\Cursor\\UnableCast");
     else if(Connection && Connection->HasPendingItemSpell()) Path=TEXT("Interface\\Cursor\\Cast");
     else if(Connection && Connection->IsRepairMode()) Path=TEXT("Interface\\Cursor\\Repair");
     else Path=Context.CursorTexture.IsEmpty() ? WorldCursor(L,Context) : Context.CursorTexture;

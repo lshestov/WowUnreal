@@ -41,6 +41,9 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_COMPRESSED_UPDATE_OBJECT, &FWowPacketHandler::HandleCompressedUpdateObject);
     Handlers.Add(WowOpcode::SMSG_DESTROY_OBJECT,           &FWowPacketHandler::HandleDestroyObject);
     Handlers.Add(WowOpcode::SMSG_GAMEOBJECT_DESPAWN_ANIM,  &FWowPacketHandler::HandleGameObjectDespawnAnimation);
+    Handlers.Add(WowOpcode::SMSG_GAMEOBJECT_CUSTOM_ANIM,  &FWowPacketHandler::HandleGameObjectCustomAnimation);
+    Handlers.Add(WowOpcode::SMSG_FISH_NOT_HOOKED,        &FWowPacketHandler::HandleFishNotHooked);
+    Handlers.Add(WowOpcode::SMSG_FISH_ESCAPED,           &FWowPacketHandler::HandleFishEscaped);
     Handlers.Add(WowOpcode::SMSG_MESSAGECHAT,              &FWowPacketHandler::HandleMessageChat);
     Handlers.Add(WowOpcode::SMSG_TUTORIAL_FLAGS,           &FWowPacketHandler::HandleTutorialFlags);
     Handlers.Add(WowOpcode::SMSG_FEATURE_SYSTEM_STATUS,    &FWowPacketHandler::HandleFeatureSystemStatus);

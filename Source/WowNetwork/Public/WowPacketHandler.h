@@ -926,6 +926,8 @@ public:
     FOnMapTransfer OnMapTransfer;
     FOnWowLoginRejected OnLoginRejected;
     FOnWowInstanceError OnInstanceError;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnFishingNotice, bool /*bEscaped*/);
+    FOnFishingNotice OnFishingNotice;
     FOnWowAreaMessage OnAreaMessage;
     FOnWowBootTimer OnInstanceBoot;
     FOnPlayerDeath OnPlayerDeath;
@@ -1138,6 +1140,9 @@ private:
     void HandleCompressedUpdateObject(FPacketReader& R);
     void HandleDestroyObject(FPacketReader& R);
     void HandleGameObjectDespawnAnimation(FPacketReader& R);
+    void HandleGameObjectCustomAnimation(FPacketReader& R);
+    void HandleFishNotHooked(FPacketReader& R);
+    void HandleFishEscaped(FPacketReader& R);
     void HandleMovement(FPacketReader& R);
     void HandleLocalKnockBack(FPacketReader& R);
     void HandleObserverKnockBack(FPacketReader& R);

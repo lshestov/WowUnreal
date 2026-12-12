@@ -203,6 +203,15 @@ void AWowGameplayController::BeginPlay()
                 (Key==EKeys::LeftControl && M.IsLeftControlDown()) || (Key==EKeys::RightControl && M.IsRightControlDown()) ||
                 (Key==EKeys::LeftAlt && M.IsLeftAltDown()) || (Key==EKeys::RightAlt && M.IsRightAltDown());
         });
+        if (UIManager) UIManager->SetBindingCommandDispatcher(
+            [WeakThis = TWeakObjectPtr<AWowGameplayController>(this)](const FString& Command, bool bDown)
+            {
+                if (auto* Controller = WeakThis.Get()) Controller->RunBindingCommand(Command, bDown);
+            },
+            [WeakThis = TWeakObjectPtr<AWowGameplayController>(this)]
+            {
+                if (auto* Controller = WeakThis.Get()) Controller->CancelScriptBindings();
+            });
 		if(UIManager) UIManager->SetActorResolver([WeakThis=TWeakObjectPtr<AWowGameplayController>(this)](uint64 Guid)->AActor*
 		{
 			if(!WeakThis.IsValid() || !WeakThis->ConnectionManager) return nullptr;
@@ -881,6 +890,12 @@ void AWowGameplayController::BindEntityEvents()
     {
         FireUIEvent(TEXT("UI_INFO_MESSAGE"), {Message});
     });
+    ConnectionManager->PacketHandler.OnFishingNotice.AddWeakLambda(this, [this](bool bEscaped)
+    {
+        const TCHAR* Key = bEscaped ? TEXT("ERR_FISH_ESCAPED") : TEXT("ERR_FISH_NOT_HOOKED");
+        const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+        FireUIEvent(TEXT("UI_INFO_MESSAGE"), {Events ? Events->ResolveText(Key) : FString(Key)});
+    });
     ConnectionManager->PacketHandler.OnInstanceBoot.AddWeakLambda(this, [this](bool bActive)
     {
         FireUIEvent(bActive ? TEXT("INSTANCE_BOOT_START") : TEXT("INSTANCE_BOOT_STOP"));
@@ -1251,6 +1266,7 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 	// Fire UI events for health/mana changes
 	if (Entity.Guid == LocalGuid)
 	{
+		SyncActiveFishingNode(Entity.GetField64(UnitField::CHANNEL_OBJECT));
 		if (Entity.IsUnit())
 		{
 			const auto& Unit = static_cast<const FWowUnitEntity&>(Entity);
@@ -1567,7 +1583,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 		const uint64 Mouseover = OverWorld && !LeftWorldPress.Dragged && !RightWorldPress.Dragged
 			? GetWorldUnitAtScreen(Pointer.X, Pointer.Y) : 0;
 		UpdateGameObjectHover(Mouseover);
-		UIManager->TickWorldImages(GetWorld(), Mouseover);
+		UIManager->TickWorldImages(GetWorld(), Mouseover, CanTargetGameObjectWithItem(Mouseover));
         UpdateGameplayCursor(*this, UIManager->HasSoftwareCursor() ? EMouseCursor::None : EMouseCursor::Default);
 		LastWidgetMilliseconds=FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64()-PartStarted);
 
@@ -2071,10 +2087,108 @@ void AWowGameplayController::OnOpcodeReceived(uint16 Opcode)
 	}
 }
 
+bool AWowGameplayController::IsBindingKeyHeld(const FKey& Key) const
+{
+    return ScriptBindingKeys.Contains(Key) || HeldBindingKeys.FindKey(Key) != nullptr;
+}
+
+bool AWowGameplayController::DispatchDiscreteBinding(const FString& Action, const FKey& Virtual, bool bDown)
+{
+    if (Action == TEXT("TOGGLESHEATH") || Action == TEXT("VEHICLEPREVSEAT") || Action == TEXT("VEHICLENEXTSEAT"))
+    {
+        if (bDown && ConnectionManager)
+        {
+            if (Action == TEXT("TOGGLESHEATH")) ConnectionManager->PacketHandler.RequestToggleSheath();
+            else ConnectionManager->PacketHandler.RequestVehicleSeatStep(Action == TEXT("VEHICLENEXTSEAT"));
+        }
+        return true;
+    }
+    // Discrete bindings are already resolved to commands. UE's key chord filters
+    // must not reinterpret a remapped key or one pressed with modifiers.
+    if (Virtual.IsValid() && InputComponent)
+        for (const auto& Binding : InputComponent->KeyBindings)
+            if (Binding.Chord.Key == Virtual && Binding.KeyEvent == IE_Pressed)
+            {
+                if (bDown) Binding.KeyDelegate.Execute(Virtual);
+                return true;
+            }
+    return false;
+}
+
+void AWowGameplayController::DispatchActionButtonBinding(int32 Slot, bool bBonus, bool bDown)
+{
+    if (UIManager && UIManager->GetLuaVM())
+        UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("%sActionButton%s(%d)"),
+            bBonus ? TEXT("Bonus") : TEXT(""), bDown ? TEXT("Down") : TEXT("Up"), Slot), TEXT("=action_button_binding"));
+}
+
+void AWowGameplayController::RunBindingCommand(const FString& Command, bool bDown)
+{
+    if (!UIManager || !UIManager->IsUILoaded()) return;
+    const FString Action = Command.ToUpper();
+    static constexpr TCHAR BonusPrefix[] = TEXT("BONUSACTIONBUTTON");
+    static constexpr TCHAR ActionPrefix[] = TEXT("ACTIONBUTTON");
+    const bool bBonus = Action.StartsWith(BonusPrefix);
+    if (bBonus || Action.StartsWith(ActionPrefix))
+    {
+        const FString Suffix = Action.Mid((bBonus ? UE_ARRAY_COUNT(BonusPrefix) : UE_ARRAY_COUNT(ActionPrefix)) - 1);
+        if (Suffix.IsEmpty() || Suffix.Len() > 2 || !FChar::IsDigit(Suffix[0]) ||
+            (Suffix.Len() == 2 && !FChar::IsDigit(Suffix[1]))) return;
+        const int32 Slot = FCString::Atoi(*Suffix);
+        if (Slot < 1 || Slot > (bBonus ? 10 : 12)) return;
+        auto& Held = bBonus ? ScriptBonusButtons : ScriptActionButtons;
+        if (bDown == Held.Contains(Slot)) return;
+        if (bDown) Held.Add(Slot);
+        else Held.Remove(Slot);
+        if (!bBonus || !HeldBonusButtons.FindKey(Slot)) DispatchActionButtonBinding(Slot, bBonus, bDown);
+        return;
+    }
+    if (Action == TEXT("TOGGLEWORLDMAPSIZE") || Action == TEXT("SCREENSHOT"))
+    {
+        if (bDown && UIManager->GetLuaVM())
+            UIManager->GetLuaVM()->ExecuteString(Action == TEXT("SCREENSHOT") ? TEXT("Screenshot()") :
+                TEXT("if WorldMapFrame and WorldMapFrame:IsShown() then WorldMapFrame_ToggleWindowSize() end"), TEXT("=run_binding"));
+        return;
+    }
+    const FKey Virtual = FWowKeyBindings::GameplayKey(Action);
+    if (DispatchDiscreteBinding(Action, Virtual, bDown) || !Virtual.IsValid()) return;
+
+    // Lua can release a key when its dialog closes, before the hardware key-up.
+    // Hold its Enhanced Input key independently of remapped physical sources.
+    const bool bWasHeld = IsBindingKeyHeld(Virtual) || PulsedBindingKeys.Contains(Virtual);
+    if (bDown) ScriptBindingKeys.Add(Virtual);
+    else ScriptBindingKeys.Remove(Virtual);
+    const bool bHeld = IsBindingKeyHeld(Virtual) || PulsedBindingKeys.Contains(Virtual);
+    if (bWasHeld != bHeld)
+        Super::InputKey(FInputKeyEventArgs::CreateSimulated(Virtual, bHeld ? IE_Pressed : IE_Released, bHeld ? 1.f : 0.f));
+}
+
+void AWowGameplayController::CancelScriptBindings()
+{
+    const auto ReleasedKeys = MoveTemp(ScriptBindingKeys);
+    ScriptBindingKeys.Reset();
+    for (const FKey& Key : ReleasedKeys)
+        if (!IsBindingKeyHeld(Key) && !PulsedBindingKeys.Contains(Key))
+            Super::InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Released, 0.f));
+    if (auto* Lua = UIManager ? UIManager->GetLuaVM() : nullptr; Lua && Lua->IsInitialized())
+    {
+        for (int32 Slot : ScriptBonusButtons)
+            if (!HeldBonusButtons.FindKey(Slot))
+                Lua->ExecuteString(FString::Printf(TEXT("PetActionButton%d:SetButtonState('NORMAL')"), Slot), TEXT("=bonus_key_cancel"));
+        for (int32 Slot : ScriptActionButtons)
+            Lua->ExecuteString(FString::Printf(TEXT("local b=VehicleMenuBar:IsShown() and VehicleMenuBarActionButton%d or "
+                "BonusActionBarFrame:IsShown() and BonusActionButton%d or ActionButton%d; if b then b:SetButtonState('NORMAL') end"), Slot, Slot, Slot),
+                TEXT("=action_key_cancel"));
+    }
+    ScriptActionButtons.Reset();
+    ScriptBonusButtons.Reset();
+}
+
 bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 {
 	if(GameplayProbe && !bProbeSyntheticKeyboard) return true;
 	const bool Wheel=Params.Key==EKeys::MouseScrollUp || Params.Key==EKeys::MouseScrollDown;
+	const bool bReleasedScriptKey = Params.Event == IE_Released && ScriptBindingKeys.Contains(Params.Key);
 	if(Params.Event==IE_Pressed && !Wheel) PressedBindingKeys.Add(Params.Key);
 	else if(Params.Event==IE_Released) PressedBindingKeys.Remove(Params.Key);
 	// Release the key originally routed on key-down even if a text box gained
@@ -2082,10 +2196,9 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 	if(Params.Event==IE_Released) if(const auto* Held=HeldBindingKeys.Find(Params.Key))
 	{
 		auto Routed=Params; Routed.Key=*Held; HeldBindingKeys.Remove(Params.Key);
-		for(const auto& Other:HeldBindingKeys) if(Other.Value==Routed.Key) return true;
+		if (IsBindingKeyHeld(Routed.Key) || PulsedBindingKeys.Contains(Routed.Key)) return true;
 		return Super::InputKey(Routed);
 	}
-	if(Params.Event==IE_Released) for(const auto& Held:HeldBindingKeys) if(Held.Value==Params.Key) return true;
 	// Release the original pet button even if Ctrl was released first. The
 	// stock FrameXML executes CastPetAction on key-up, once per pressed button.
 	if (const int32* Held = HeldBonusButtons.Find(Params.Key))
@@ -2094,8 +2207,8 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 		{
 			const int32 Slot = *Held;
 			HeldBonusButtons.Remove(Params.Key);
-			if (!HeldBonusButtons.FindKey(Slot) && UIManager && UIManager->GetLuaVM())
-				UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("BonusActionButtonUp(%d)"), Slot), TEXT("=bonus_key_up"));
+			if (!HeldBonusButtons.FindKey(Slot) && !ScriptBonusButtons.Contains(Slot))
+				DispatchActionButtonBinding(Slot, true, false);
 		}
 		return true;
 	}
@@ -2148,9 +2261,11 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 		{
 			// A keyboard-enabled popup can consume key-up after key-down reached
 			// PlayerInput. Release that state too, so modified clicks cannot stick.
-			if(Params.Event==IE_Released || Params.Key.IsModifierKey()) Super::InputKey(Params);
+			if ((Params.Event == IE_Released && !bReleasedScriptKey && !IsBindingKeyHeld(Params.Key)) || Params.Key.IsModifierKey())
+				Super::InputKey(Params);
 			return true;
 		}
+		if (Params.Event == IE_Released && (bReleasedScriptKey || IsBindingKeyHeld(Params.Key))) return true;
 		if(IsWowUiConsumingKeyboardInput() && !Params.Key.IsMouseButton() && !Wheel)
 		{
 			if(Params.Event==IE_Released || Params.Key.IsModifierKey()) return Super::InputKey(Params);
@@ -2167,46 +2282,29 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 				const int32 Slot = FCString::Atoi(*Action + (UE_ARRAY_COUNT(BonusPrefix) - 1));
 				if (Params.Event == IE_Pressed && Slot >= 1 && Slot <= 10)
 				{
-					const bool bFirst = !HeldBonusButtons.FindKey(Slot);
+					const bool bFirst = !HeldBonusButtons.FindKey(Slot) && !ScriptBonusButtons.Contains(Slot);
 					if (!Wheel) HeldBonusButtons.Add(Params.Key, Slot);
 					if (bFirst)
 					{
-						UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("BonusActionButtonDown(%d)"), Slot), TEXT("=bonus_key_down"));
-						if (Wheel) UIManager->GetLuaVM()->ExecuteString(FString::Printf(TEXT("BonusActionButtonUp(%d)"), Slot), TEXT("=bonus_wheel_up"));
-					}
-				}
-				return true;
-			}
-			if (Action == TEXT("TOGGLESHEATH") || Action == TEXT("VEHICLEPREVSEAT") || Action == TEXT("VEHICLENEXTSEAT"))
-			{
-				if (Params.Event == IE_Pressed && !HeldBindingCommands.Contains(Params.Key))
-				{
-					if (!Wheel) HeldBindingCommands.Add(Params.Key);
-					if (ConnectionManager)
-					{
-						if (Action == TEXT("TOGGLESHEATH")) ConnectionManager->PacketHandler.RequestToggleSheath();
-						else ConnectionManager->PacketHandler.RequestVehicleSeatStep(Action == TEXT("VEHICLENEXTSEAT"));
+						DispatchActionButtonBinding(Slot, true, true);
+						if (Wheel) DispatchActionButtonBinding(Slot, true, false);
 					}
 				}
 				return true;
 			}
 			const FKey Virtual=FWowKeyBindings::GameplayKey(Action);
+			const bool bPress = Params.Event == IE_Pressed && !HeldBindingCommands.Contains(Params.Key);
+			if (DispatchDiscreteBinding(Action, Virtual, bPress))
+			{
+				if (bPress && !Wheel) HeldBindingCommands.Add(Params.Key);
+				return true;
+			}
 			if(Virtual.IsValid())
 			{
-				// WoW has already resolved the chord. Execute discrete commands once;
-				// routing a virtual P/1/etc through UE's unmodified BindKey filters can
-				// discard Ctrl/Shift bindings and also loses mouse button assignments.
-				if(InputComponent) for(const auto& Binding:InputComponent->KeyBindings)
-					if(Binding.Chord.Key==Virtual && Binding.KeyEvent==IE_Pressed)
-					{
-						if(Params.Event==IE_Pressed && !HeldBindingCommands.Contains(Params.Key))
-						{if(!Wheel) HeldBindingCommands.Add(Params.Key); Binding.KeyDelegate.Execute(Virtual);}
-						return true;
-					}
 				// Enhanced Input still owns movement, jump and walk/autorun state.
 				if(Wheel)
 				{
-					if(Params.Event==IE_Pressed)
+					if (Params.Event == IE_Pressed && !IsBindingKeyHeld(Virtual) && !PulsedBindingKeys.Contains(Virtual))
 					{
 						PulsedBindingKeys.Add(Virtual);
 						auto Routed=Params; Routed.Key=Virtual; return Super::InputKey(Routed);
@@ -2215,9 +2313,10 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 				}
 				if(Params.Event==IE_Pressed)
 				{
-					bool AlreadyHeld=false; for(const auto& Other:HeldBindingKeys) AlreadyHeld|=Other.Value==Virtual;
+					const bool AlreadyHeld = IsBindingKeyHeld(Virtual) || PulsedBindingKeys.Contains(Virtual);
 					HeldBindingKeys.Add(Params.Key,Virtual); if(AlreadyHeld) return true;
 				}
+				if (Params.Event == IE_Released) return true;
 				auto Routed=Params; Routed.Key=Virtual; return Super::InputKey(Routed);
 			}
 			if(FWowKeyBindings::IsDefaultGameplayKey(Params.Key)) return true;
@@ -2229,6 +2328,7 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 
 void AWowGameplayController::FlushPressedKeys()
 {
+    CancelScriptBindings();
     // Losing focus cancels the visual press without issuing a pet command.
     if (UIManager && UIManager->GetLuaVM() && UIManager->GetLuaVM()->IsInitialized())
         for (const auto& Held : HeldBonusButtons)
@@ -2244,11 +2344,8 @@ void AWowGameplayController::ProcessPlayerInput(float DeltaTime,bool bGamePaused
     Super::ProcessPlayerInput(DeltaTime,bGamePaused);
     // A wheel has no lasting held state. Let Enhanced Input observe its press
     // once, then release it without disturbing another key holding that action.
-    for(const FKey& Key:PulsedBindingKeys)
-    {
-        bool Held=false; for(const auto& Binding:HeldBindingKeys) Held|=Binding.Value==Key;
-        if(!Held) Super::InputKey(FInputKeyEventArgs::CreateSimulated(Key,IE_Released,0.f));
-    }
+    for (const FKey& Key : PulsedBindingKeys)
+        if (!IsBindingKeyHeld(Key)) Super::InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Released, 0.f));
     PulsedBindingKeys.Reset();
 }
 
@@ -2439,6 +2536,8 @@ void AWowGameplayController::FinishWorldMousePress(bool RightButton)
     if(HasPointer) UpdateWorldMousePress(Press,Position);
     const auto Released=Press;Press={};
     if(!Released.Active || Released.Dragged || !HasPointer || IsPointerOverNativeWindow() || GetUiFrameUnderCursor()>=0) return;
+    if (ConnectionManager && ConnectionManager->HasPendingWorldItemSpell() &&
+        Released.Guid != GetWorldUnitAtScreen(Position.X, Position.Y)) return;
     ApplyWorldClick(Released.Guid,RightButton,!UIManager || UIManager->ShouldDeselectOnClick());
 }
 
@@ -2446,6 +2545,11 @@ void AWowGameplayController::ApplyWorldClick(uint64 Picked,bool RightButton,bool
 {
     PendingKeyUse.Reset();
     if(!ConnectionManager) return;
+    if (ConnectionManager->HasPendingWorldItemSpell())
+    {
+        if (CanTargetGameObjectWithItem(Picked)) ConnectionManager->TargetWorldItemSpell(Picked);
+        return;
+    }
     if(!Picked)
     {
         // Original terrain clicks only deselect for the left button and when
@@ -2688,6 +2792,7 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
     DialogEmoteQueues.Remove(Guid);
     ClearMountedActor(Guid);
     AppliedGameObjectDespawnRevisions.Remove(Guid);
+    AppliedFishingAnimationRevisions.Remove(Guid);
     if (ConnectionManager && ConnectionManager->PacketHandler.Stable.Guid == Guid)
         ConnectionManager->PacketHandler.CloseStable();
     if (ConnectionManager && ConnectionManager->PacketHandler.Trainer.Guid==Guid)
@@ -6503,7 +6608,8 @@ void AWowGameplayController::OnEscapeKey()
 		return; // Don't process escape when typing in chat
 	}
 
-    if(ConnectionManager && (ConnectionManager->HasPendingGlyph() || ConnectionManager->HasPendingItemSpell()))
+    if(ConnectionManager && (ConnectionManager->HasPendingGlyph() || ConnectionManager->HasPendingItemSpell() ||
+        ConnectionManager->HasPendingWorldItemSpell()))
     {
         ConnectionManager->CancelGlyphUse(); ConnectionManager->CancelItemSpell(); return;
     }

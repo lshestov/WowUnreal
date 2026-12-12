@@ -9,6 +9,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditFlight, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditMovement, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditSpell, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditQuest, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogWowPacketAuditGameObject, Log, All);
 
 namespace WowPacketAudit
 {
@@ -123,6 +124,17 @@ namespace WowPacketAudit
         {
             UE_LOG(LogWowPacketAuditQuest, Log, TEXT("gameobject-use guid=%llu"), Reader.ReadU64());
         }
+        else if (Direction == EDirection::Tx && Opcode == CMSG_USE_ITEM && Reader.CanRead(24))
+        {
+            const uint32 Bag = Reader.ReadU8(), Slot = Reader.ReadU8(), Cast = Reader.ReadU8(), Spell = Reader.ReadU32();
+            const uint64 Item = Reader.ReadU64();
+            Reader.Skip(5); // Glyph slot and cast flags.
+            const uint32 Mask = Reader.ReadU32();
+            uint64 Guid;
+            if (Mask == 0x0800 && ReadAuditGuid(Reader, Guid) && !Reader.Remaining())
+                UE_LOG(LogWowPacketAuditQuest, Log, TEXT("gameobject-item-use guid=%llu mask=0x%04X spell=%u item=%llu bag=%u slot=%u cast=%u"),
+                    Guid, Mask, Spell, Item, Bag, Slot, Cast);
+        }
         else if (Direction == EDirection::Rx && Opcode == SMSG_QUESTGIVER_QUEST_DETAILS && Reader.CanRead(20))
         {
             const uint64 Guid = Reader.ReadU64();
@@ -133,6 +145,36 @@ namespace WowPacketAudit
         {
             const uint64 Guid = Reader.ReadU64();
             UE_LOG(LogWowPacketAuditQuest, Log, TEXT("quest-accept guid=%llu quest=%u"), Guid, Reader.ReadU32());
+        }
+        else if (Direction == EDirection::Rx && Opcode == SMSG_QUEST_UPDATE_ADD_KILL && Reader.Remaining() == 24)
+        {
+            const uint32 Quest = Reader.ReadU32(), Entry = Reader.ReadU32();
+            const uint32 Count = Reader.ReadU32(), Required = Reader.ReadU32();
+            const uint64 Guid = Reader.ReadU64();
+            if (Entry & 0x80000000u)
+                UE_LOG(LogWowPacketAuditQuest, Log, TEXT("gameobject-quest-credit guid=%llu entry=%u quest=%u count=%u/%u"),
+                    Guid, Entry & 0x7fffffffu, Quest, Count, Required);
+        }
+    }
+
+    static void FishingInteraction(EDirection Direction, uint32 Opcode, FPacketReader Reader)
+    {
+        using namespace WowOpcode;
+        if (Direction != EDirection::Rx) return;
+        if (Opcode == SMSG_GAMEOBJECT_CUSTOM_ANIM && Reader.Remaining() == 12)
+        {
+            const uint64 Guid = Reader.ReadU64();
+            if (((Guid >> 24) & 0xFFFFFF) == 35591)
+                UE_LOG(LogWowPacketAuditGameObject, Log, TEXT("fishing-bite guid=%llu animation=%u"), Guid, Reader.ReadU32());
+        }
+        else if (Opcode == SMSG_LOOT_RESPONSE && Reader.CanRead(14))
+        {
+            const uint64 Guid = Reader.ReadU64();
+            if (Reader.ReadU8() != 3) return; // LOOT_FISHING.
+            Reader.Skip(4); // Gold.
+            const uint32 Count = Reader.ReadU8();
+            if (Reader.Remaining() == Count * 22)
+                UE_LOG(LogWowPacketAuditGameObject, Log, TEXT("fishing-loot guid=%llu items=%u"), Guid, Count);
         }
     }
 
@@ -151,6 +193,7 @@ namespace WowPacketAudit
             DirectionName, Opcode, PayloadBytes);
         if (!Payload || PayloadBytes < 1) return;
         QuestInteraction(Direction, Opcode, FPacketReader(Payload, PayloadBytes));
+        FishingInteraction(Direction, Opcode, FPacketReader(Payload, PayloadBytes));
         if (Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_PET_CAST_SPELL && PayloadBytes >= 18)
         {
             FPacketReader Reader(Payload, PayloadBytes);

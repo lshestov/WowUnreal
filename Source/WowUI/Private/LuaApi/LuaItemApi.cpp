@@ -496,6 +496,7 @@ int Pickup(lua_State* L)
     const int32 Bag=luaL_checkinteger(L,1),Slot=luaL_checkinteger(L,2); uint8 B,S;
     if(!Position(C,Bag,Slot,B,S)) return 0;
     auto* Connection=C->ConnectionManager;
+    if (Connection->HasPendingWorldItemSpell()) return 0;
     if (const auto* Item=BagItem(C,Bag,Slot); Item && WowLuaApi::IsSocketingItemLocked(C,Item->Guid)) return 0;
     if(Connection->HasPendingItemSpell()) {if(const auto* Item=BagItem(C,Bag,Slot)) Connection->TargetItemSpell(Item->Guid); return 0;}
     if(Connection->IsRepairMode()) { if(auto* Item=BagItem(C,Bag,Slot)) Connection->SendRepairItems(Item->Guid); return 0; }
@@ -509,6 +510,7 @@ int PickupEquipment(lua_State* L)
     auto* C=WowLuaApi::GetContext(L); const int32 Slot=luaL_checkinteger(L,1);
     if(!C || !C->ConnectionManager || Slot<0 || Slot>23) return 0;
     auto* Connection=C->ConnectionManager;
+    if (Connection->HasPendingWorldItemSpell()) return 0;
     if (Slot == 0)
     {
         if (Connection->HasPendingItemSpell() || Connection->IsRepairMode()) return 0;
@@ -546,6 +548,7 @@ int PickupEquipment(lua_State* L)
 int Use(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C || !C->ConnectionManager) return 0;
+    if (C->ConnectionManager->HasPendingWorldItemSpell()) return 0;
     const int32 Bag=luaL_checkinteger(L,1),Slot=luaL_checkinteger(L,2); uint8 B,S;
     if(!Position(C,Bag,Slot,B,S)) return 0;
     auto* Item=BagItem(C,Bag,Slot); const auto* T=Item?Template(C,Item->Entry):nullptr;
@@ -1446,7 +1449,9 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
         lua_pushinteger(S,Count); return 1;
     });
     RegisterItem(L,"UseInventoryItem",[](lua_State* S)->int {
-        auto* C=GetContext(S); const int32 Slot=luaL_checkinteger(S,1); const auto* Item=Equipped(C,Slot);
+        auto* C=GetContext(S);
+        if (C && C->ConnectionManager && C->ConnectionManager->HasPendingWorldItemSpell()) return 0;
+        const int32 Slot=luaL_checkinteger(S,1); const auto* Item=Equipped(C,Slot);
         const auto* T=Item?Template(C,Item->Entry):nullptr; uint64 Target;
         if(C && C->ConnectionManager && T && ItemTarget(S,2,Target)) {
             if(T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item->Guid,T->StartQuest);

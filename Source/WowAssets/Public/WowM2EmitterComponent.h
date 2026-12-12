@@ -28,6 +28,7 @@ public:
     bool IsEmitting() const {return Emitting || ModelVisible;}
     int32 GetGeometryCount() const {return GeometryPasses.Num();}
     bool RendersGeometryPass(int32 PassIndex) const {return GeometryPasses.Contains(PassIndex);}
+    void FollowParentAnimation() {bFollowParentAnimation=true;}
     int32 GetParticleCount() const {return Particles.Num();}
     int32 GetEmitterCount() const {return ActiveEmitters.Num();}
     double GetRenderMilliseconds() const {return RenderMilliseconds;}
@@ -57,6 +58,7 @@ private:
     double StartedAt=0,LastAt=0,EmitUntil=0;
     double RenderMilliseconds=0;
     bool Emitting=true;
+    bool bFollowParentAnimation=false;
     bool LoopAnimation=false;
     bool bGlueScene=false;
     bool bPersistentGeometry=false;

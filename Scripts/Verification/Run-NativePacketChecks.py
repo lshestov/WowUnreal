@@ -90,6 +90,8 @@ GAMEOBJECT_DESPAWN = re.compile(r'LogWowGameObjectVisuals: gameobject-despawn en
 QUEST_INTERACTION = re.compile(r'LogWowPacketAuditQuest: (gameobject-use|quest-details|quest-accept) guid=(\d+)'
                                r'(?: quest=(\d+))?\s*$')
 WORLD_OBJECT_CLICK = re.compile(r'GameplayProbe: click_world_object entry=(\d+) guid=(\d+) viewport=')
+FISHING_INTERACTION = re.compile(r'LogWowPacketAuditGameObject: (fishing-bite|fishing-loot) guid=(\d+) '
+                                 r'(?:animation|items)=(\d+)\s*$')
 KNOCKBACK = re.compile(r'LogWowMovement: knockback mover=([0-9A-F]{16}) counter=(\d+) cos=(-?\d+\.\d+) sin=(-?\d+\.\d+) '
                        r'xy=(-?\d+\.\d+) z=(-?\d+\.\d+) flags=([0-9A-F]{8})\s*$')
 OBSERVER_KNOCKBACK = re.compile(r'LogWowMovement: knockback-observer mover=([0-9A-F]{16}) xy=(-?\d+\.\d+) z=(-?\d+\.\d+)\s*$')
@@ -503,6 +505,98 @@ def check_gameobject_quest(log_file, expected, peer, fixture, passed):
         'sameGameObjectOpenedAndAcceptedTheQuest': [(row['event'], row['guid'], row['quest']) for row in frames] == [
             ('gameobject-use', guid, 0), ('quest-details', guid, quest), ('quest-accept', guid, quest)],
         'realmPersistedQuestAsIncomplete': status == [['3']],
+    }
+
+
+def check_fishing_bobber(log_file, report):
+    clicks, uses, bites, catches = [], [], [], []
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for number, line in enumerate(stream, 1):
+            if (click := WORLD_OBJECT_CLICK.search(line)) and int(click[1]) == 35591:
+                clicks.append(dict(line=number, guid=int(click[2])))
+            if (use := QUEST_INTERACTION.search(line)) and use[1] == 'gameobject-use':
+                uses.append(dict(line=number, guid=int(use[2])))
+            if frame := FISHING_INTERACTION.search(line):
+                record = dict(line=number, guid=int(frame[2]))
+                if frame[1] == 'fishing-bite':
+                    bites.append({**record, 'customAnimation': int(frame[3])})
+                else:
+                    catches.append({**record, 'items': int(frame[3])})
+    ui = (report or {}).get('ui', {})
+    samples = [ui.get(label, {}) for label in ('earlyBobber', 'waitingBobber', 'bitingBobber')]
+    early, waiting, biting = [int(sample.get('guid', 0)) for sample in samples]
+    return {'viewportClicks': clicks, 'uses': uses, 'bites': bites, 'catches': catches, 'visualSamples': samples}, {
+        'earlyAndReadyClicksUsedDifferentOwnedBobbers': early > 0 and waiting == biting > 0 and early != waiting
+            and [row['guid'] for row in clicks] == [early, biting] and [row['guid'] for row in uses] == [early, biting],
+        'serverBitePrecededOneUseAndLootFromThatBobber': len(bites) == len(catches) == 1 and len(uses) == 2
+            and uses[0]['line'] < bites[0]['line'] < uses[1]['line'] < catches[0]['line']
+            and bites[0]['guid'] == catches[0]['guid'] == biting and bites[0]['customAnimation'] == 0 and catches[0]['items'] > 0,
+        'visibleSplashAndExtendedRange': all(5 < sample.get('distanceYards', 0) < 100 for sample in samples)
+            and samples[0].get('animation') == samples[1].get('animation') == 0
+            and samples[2].get('animation') == 153 and samples[2].get('particles', 0) > 0,
+    }
+
+
+def check_world_item_quest(log_file, expected, peer, fixture, passed):
+    item_use = re.compile(r'LogWowPacketAuditQuest: gameobject-item-use guid=(\d+) mask=0x([0-9A-Fa-f]+) '
+                          r'spell=(\d+) item=(\d+) bag=(\d+) slot=(\d+) cast=(\d+)\s*$')
+    quest_credit = re.compile(r'LogWowPacketAuditQuest: gameobject-quest-credit guid=(\d+) entry=(\d+) '
+                              r'quest=(\d+) count=(\d+)/(\d+)\s*$')
+    camera = re.compile(r'GameplayProbe: frame_camera_target entry=(\d+) guid=(\d+) yards=([\d.]+) origin=' + SEAT_POINT + r'\s*$')
+    clicks, uses, credits, distances = [], [], [], []
+    phase = ''
+    with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
+        for number, line in enumerate(stream, 1):
+            if marker := PHASES.search(line):
+                phase = marker[2]
+            if click := WORLD_OBJECT_CLICK.search(line):
+                clicks.append(dict(line=number, phase=phase, entry=int(click[1]), guid=int(click[2])))
+            if use := item_use.search(line):
+                fields = dict(zip(('spell', 'item', 'bag', 'slot', 'cast'), map(int, use.groups()[2:])))
+                uses.append(dict(line=number, phase=phase, guid=int(use[1]), mask=int(use[2], 16), **fields))
+            if (credit := quest_credit.search(line)) and int(credit[3]) == expected['quest']:
+                fields = dict(zip(('guid', 'entry', 'quest', 'count', 'required'), map(int, credit.groups())))
+                credits.append(dict(line=number, phase=phase, **fields))
+            if position := camera.search(line):
+                distances.append(dict(phase=phase, entry=int(position[1]), guid=int(position[2]), yards=float(position[3]),
+                                      origin=list(map(float, position.groups()[3:]))))
+    clicks_in_cast = [click for click in clicks if click['phase'] == 'cast']
+    guid = clicks_in_cast[0]['guid'] if len(clicks_in_cast) == 1 else 0
+    matched_click = bool(guid and guid >> 48 == 0xF110 and (guid >> 24) & 0xFFFFFF == expected['entry']
+                         and clicks_in_cast[0]['entry'] == expected['entry'])
+    matched_use = len(uses) == 1 and matched_click and (
+        uses[0]['line'] > clicks_in_cast[0]['line'] and uses[0]['phase'] == 'cast' and uses[0]['guid'] == guid
+        and uses[0]['mask'] == 0x0800 and uses[0]['spell'] == expected['spell'])
+    matched_credit = len(credits) == 1 and matched_use and (
+        credits[0]['line'] > uses[0]['line'] and credits[0]['guid'] == guid and credits[0]['entry'] == expected['entry']
+        and credits[0]['count'] == credits[0]['required'] == 1)
+
+    counts, owned_items, placements = [], [], []
+    if passed:
+        account, player = int(fixture['accountId']), int(fixture['guid'])
+        if peer.owned_account(fixture) == account:
+            peer.wait_offline(player, account)
+            quest, item_entry = int(expected['quest']), int(expected['item'])
+            counts = peer.sql('SELECT q.mobcount1,q.mobcount2,q.mobcount3 FROM idlewow_characters.character_queststatus q '
+                              'JOIN idlewow_characters.characters c ON c.guid=q.guid '
+                              f'WHERE c.guid={player} AND c.account={account} AND q.quest={quest} AND c.online=0;')
+            owned_items = peer.sql('SELECT i.guid FROM idlewow_characters.item_instance i '
+                                   'JOIN idlewow_characters.characters c ON c.guid=i.owner_guid '
+                                   f'WHERE c.guid={player} AND c.account={account} AND i.itemEntry={item_entry} AND c.online=0;')
+            spawn, entry = int(expected['spawn']), int(expected['entry'])
+            placements = peer.sql('SELECT position_x,position_y,position_z FROM idlewow_world.gameobject '
+                                  f'WHERE guid={spawn} AND id={entry} AND map=0;')
+    matched_rod = matched_use and len(owned_items) == 1 and uses[0]['item'] == ((0x4000 << 48) | int(owned_items[0][0]))
+    matched_placement = len(placements) == 1 and any(
+        row['guid'] == guid and row['phase'] == 'cast' and math.dist(row['origin'], list(map(float, placements[0]))) <= 0.1
+        for row in distances)
+    return {'viewportClicks': clicks, 'decodedUses': uses, 'decodedCredits': credits, 'distances': distances,
+            'realmObjectiveCounts': counts, 'ownedItemInstances': owned_items}, {
+        'targetingPickedThePermanentFlame': matched_click and matched_placement,
+        'oneClickSentOneGameObjectItemCast': matched_use,
+        'realmCreditedTheSameFlame': matched_credit,
+        'realmPersistedOnlyTheSelectedObjective': counts == [list(map(str, expected['counts']))],
+        'castUsedTheFixtureOwnedQuestRod': matched_rod,
     }
 
 
@@ -1259,6 +1353,14 @@ def main():
             fields, field_checks = check_gameobject_quest(log_file, expected_quest, peer, fixture, passed)
             checks.update(field_checks)
             peer.write_json(run / 'gameobject-quest-fields.json', fields)
+        if expected_item_quest := scenario.get('qaVerifyWorldItemQuest'):
+            fields, field_checks = check_world_item_quest(log_file, expected_item_quest, peer, fixture, passed)
+            checks.update(field_checks)
+            peer.write_json(run / 'world-item-quest-fields.json', fields)
+        if scenario.get('qaVerifyFishingBobber'):
+            fields, field_checks = check_fishing_bobber(log_file, report)
+            checks.update(field_checks)
+            peer.write_json(run / 'fishing-bobber-fields.json', fields)
         if scenario.get('qaVerifyClientControl'):
             fields, field_checks = check_client_control(log_file, fixture['guid'])
             checks.update(field_checks)

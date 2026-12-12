@@ -55,6 +55,42 @@ bool RiderState(lua_State* L,bool bIncludeBoarding)
     const auto* Remote=H.EntityManager.Find(V.Rider->Guid) ? nullptr : H.RemoteGroupMembers.Find(V.Rider->Guid);
     return Remote && (Remote->Status & 0x200);
 }
+
+void RefreshVehicleVitals(FWowLuaContext& Context, const FWowEntity* Base, bool bEntered)
+{
+    if (!Base || !Base->IsUnit() || !bEntered)
+    {
+        Context.DisplayedVehicleVitals.Reset();
+        return;
+    }
+    const auto& Unit = static_cast<const FWowUnitEntity&>(*Base);
+    const uint8 PowerType = Unit.GetPowerTypeId();
+    const FWowLuaContext::FVehicleVitals Current{
+        Unit.GetHealth(), Unit.GetMaxHealth(), Unit.GetPower(PowerType), Unit.GetMaxPower(PowerType), PowerType};
+    const auto Previous = Context.DisplayedVehicleVitals;
+    Context.DisplayedVehicleVitals = Current;
+    // UNIT_ENTERED_VEHICLE initializes the bars for the new unit.
+    if (Base->Guid != Context.DisplayedVehicle || !Previous.IsSet()) return;
+
+    if (Current.MaxHealth != Previous->MaxHealth)
+        Context.EventSystem->FireEvent(TEXT("UNIT_MAXHEALTH"), {TEXT("vehicle")});
+    else if (Current.Health != Previous->Health)
+        Context.EventSystem->FireEvent(TEXT("UNIT_HEALTH"), {TEXT("vehicle")});
+
+    static const TCHAR* const PowerEvents[] = {
+        TEXT("UNIT_MANA"), TEXT("UNIT_RAGE"), TEXT("UNIT_FOCUS"), TEXT("UNIT_ENERGY"),
+        TEXT("UNIT_HAPPINESS"), TEXT("UNIT_MANA"), TEXT("UNIT_RUNIC_POWER")};
+    static const TCHAR* const MaxPowerEvents[] = {
+        TEXT("UNIT_MAXMANA"), TEXT("UNIT_MAXRAGE"), TEXT("UNIT_MAXFOCUS"), TEXT("UNIT_MAXENERGY"),
+        TEXT("UNIT_MAXHAPPINESS"), TEXT("UNIT_MAXMANA"), TEXT("UNIT_MAXRUNIC_POWER")};
+    const uint8 EventIndex = PowerType < UE_ARRAY_COUNT(PowerEvents) ? PowerType : 0;
+    if (PowerType != Previous->PowerType)
+        Context.EventSystem->FireEvent(TEXT("UNIT_DISPLAYPOWER"), {TEXT("vehicle")});
+    else if (Current.MaxPower != Previous->MaxPower)
+        Context.EventSystem->FireEvent(MaxPowerEvents[EventIndex], {TEXT("vehicle")});
+    else if (Current.Power != Previous->Power)
+        Context.EventSystem->FireEvent(PowerEvents[EventIndex], {TEXT("vehicle")});
+}
 }
 void WowLuaApi::RegisterVehicleApi(lua_State* L)
 {
@@ -178,6 +214,7 @@ void WowLuaApi::UpdateVehicleState(lua_State* L)
     }
     const bool bSeatChange=Base!=C->DisplayedVehicle || Seat!=C->DisplayedVehicleSeat;
     const bool bEntered=Base && !(V.Rider->Movement.bHasActiveSpline && (V.Rider->Movement.SplineFlags & 0x00800000));
+    RefreshVehicleVitals(*C, V.Base, bEntered);
     const bool bOccupantsChanged=FMemory::Memcmp(Occupants,C->DisplayedVehicleOccupants,sizeof(Occupants))!=0;
     if (!bSeatChange && bEntered==C->bDisplayedVehicleEntered && !bOccupantsChanged) return;
     const uint64 Previous=C->DisplayedVehicle;

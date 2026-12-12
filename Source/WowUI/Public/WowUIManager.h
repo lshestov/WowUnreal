@@ -70,8 +70,9 @@ public:
     void InvalidateInventoryAlerts() { bInventoryAlertsDirty = true; }
 	void SetActorResolver(TFunction<AActor*(uint64)> Resolver);
     void SetKeyResolver(TFunction<bool(const FKey&)> Resolver);
+    void SetBindingCommandDispatcher(TFunction<void(const FString&, bool)> Dispatch, TFunction<void()> Cancel);
     void SetAreaResolver(TFunction<uint32()> Resolver);
-	void TickWorldImages(UWorld* World, uint64 MouseoverGuid);
+	void TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bWorldItemTargetUnderPointer);
 	void MapCommand(int32 Command);
 	void ProcessPendingReload();
 	void SetWorldUiVisible(bool Visible);

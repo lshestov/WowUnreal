@@ -101,6 +101,13 @@ public:
 
 private:
     friend struct FWowGameplayProbe;
+    bool IsBindingKeyHeld(const FKey& Key) const;
+    bool DispatchDiscreteBinding(const FString& Action, const FKey& Virtual, bool bDown);
+    void DispatchActionButtonBinding(int32 Slot, bool bBonus, bool bDown);
+    void RunBindingCommand(const FString& Command, bool bDown);
+    void CancelScriptBindings();
+    TSet<FKey> ScriptBindingKeys;
+    TSet<int32> ScriptActionButtons, ScriptBonusButtons;
     friend class FIdleWowDeathLifetimeTest;
     friend class FIdleWowWorldPickTest;
     friend class FIdleWowMouseTargetPolicyTest;
@@ -366,6 +373,8 @@ private:
     TMap<uint64,FTransportPlayback> TransportPlayback;
     TMap<uint32,TSharedPtr<struct FWowTransportRoute>> TransportRoutes;
     void StartGameObjectDespawn(const FWowGameObjectEntity& Entity, AActor& Actor);
+    void StartFishingAnimation(const FWowGameObjectEntity& Entity, AActor& Actor);
+    void SyncActiveFishingNode(uint64 Guid);
     void SyncGameObjectAnimation(const FWowGameObjectEntity& Entity, AActor& Actor, bool bOpen, bool bInitial);
     bool RetireGameObjectVisual(AActor& Actor);
     void ClearRetiringGameObjectVisuals();
@@ -381,6 +390,8 @@ private:
     TOptional<FPendingKeyUse> PendingKeyUse;
     void ResumePendingKeyUse();
     void UpdateGameObjectHover(uint64 Guid);
+    bool CanTargetGameObjectWithItem(uint64 Guid);
+    const TArray<FIntVector4>* GetGameObjectLockRequirements(uint32 LockId);
     TWeakObjectPtr<AActor> HoveredGameObject;
     int32 HoveredComponentCount = 0;
     TArray<TWeakObjectPtr<class UMeshComponent>> HighlightedObjectMeshes;
@@ -389,6 +400,9 @@ private:
     TMap<uint32, TArray<FIntVector4>> GameObjectLocks;
     bool bReadGameObjectLocks = false;
     TMap<uint64, uint32> AppliedGameObjectDespawnRevisions;
+    TMap<uint64, uint32> AppliedFishingAnimationRevisions;
+    uint64 ActiveFishingNodeGuid = 0;
+    TWeakObjectPtr<AActor> UsedFishingNode;
     TArray<TWeakObjectPtr<AActor>> RetiringGameObjectVisuals;
     bool bReadGameObjectDisplayModels = false;
     bool bReadGameObjectDestructibleModels = false;

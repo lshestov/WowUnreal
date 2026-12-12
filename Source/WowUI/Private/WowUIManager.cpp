@@ -577,11 +577,19 @@ void UWowUIManager::SetActorResolver(TFunction<AActor*(uint64)> Resolver)
 void UWowUIManager::SetAreaResolver(TFunction<uint32()> Resolver) {if(UIContext) UIContext->ResolveArea=MoveTemp(Resolver);}
 void UWowUIManager::SetKeyResolver(TFunction<bool(const FKey&)> Resolver) {if(UIContext) UIContext->KeyDown=MoveTemp(Resolver);}
 
-void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid)
+void UWowUIManager::SetBindingCommandDispatcher(TFunction<void(const FString&, bool)> Dispatch, TFunction<void()> Cancel)
+{
+    if (!UIContext) return;
+    UIContext->RunBindingCommand = MoveTemp(Dispatch);
+    UIContext->CancelScriptBindings = MoveTemp(Cancel);
+}
+
+void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bWorldItemTargetUnderPointer)
 {
     DispatchWorldEntryEvents();
     if (bUILoaded && UIContext && LuaVM)
     {
+        UIContext->bWorldItemTargetUnderPointer = bWorldItemTargetUnderPointer;
         const bool Changed=UIContext->WorldMouseoverGuid!=MouseoverGuid;
         const auto* Unit=MouseoverGuid && ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.FindUnit(MouseoverGuid) : nullptr;
         const uint32 Type=Unit && !Unit->IsPlayer() ? ConnectionManager->PacketHandler.CreatureTypes.FindRef(Unit->Entry) : 0;
@@ -713,6 +721,9 @@ void UWowUIManager::ProcessPendingReload()
     auto Resolver=UIContext->ResolveActor;
     auto AreaResolver=UIContext->ResolveArea;
     auto KeyResolver=UIContext->KeyDown;
+    if (UIContext->CancelScriptBindings) UIContext->CancelScriptBindings();
+    auto RunBindingCommand=MoveTemp(UIContext->RunBindingCommand);
+    auto CancelScriptBindings=MoveTemp(UIContext->CancelScriptBindings);
     auto FloorResolver=UIContext->ResolveDungeonFloor;
     auto Rows=UIContext->SelectedRows;
     // Focus belongs to the world session, not the Lua VM. The replacement
@@ -734,6 +745,7 @@ void UWowUIManager::ProcessPendingReload()
     UIContext->ResolveActor=MoveTemp(Resolver); UIContext->SelectedRows=MoveTemp(Rows);
     UIContext->ResolveArea=MoveTemp(AreaResolver);
     UIContext->KeyDown=MoveTemp(KeyResolver);
+    SetBindingCommandDispatcher(MoveTemp(RunBindingCommand), MoveTemp(CancelScriptBindings));
     UIContext->ResolveDungeonFloor=MoveTemp(FloorResolver);
     UIContext->FocusGuid=FocusGuid;
     FrameManager->OnSecureActionDispatch=Action; FrameManager->OnSecureSpellDispatch=Spell;

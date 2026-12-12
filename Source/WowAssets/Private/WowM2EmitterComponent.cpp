@@ -189,7 +189,7 @@ void UWowM2EmitterComponent::AnimateBones(float TimeMs)
         if(Hold>=0) {TimeMs-=Sequences[0].Length; AnimationIndex=Hold;}
         if(Sequences[AnimationIndex].Length) TimeMs=FMath::Fmod(TimeMs,float(Sequences[AnimationIndex].Length));
     }
-    if (bPersistentGeometry)
+    if (bPersistentGeometry || bFollowParentAnimation)
     {
         if (Sequences.Num() && Sequences[0].IsLooping() && Sequences[0].Length)
             TimeMs = FMath::Fmod(TimeMs, float(Sequences[0].Length));

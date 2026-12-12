@@ -256,6 +256,7 @@ public:
 	bool IsFrameMouseWheelEnabled(int64 Handle) const;
 	FVector2D GetPointerPosition() const { return LastPointerPosition; }
 	bool IsPointerOverFrame() const { return HoverFrameHandle >= 0; }
+	int64 GetMouseFocusHandle() const { return IsFrameHierarchyShown(HoverFrameHandle) ? HoverFrameHandle : -1; }
     FString CurrentMouseButton=TEXT("LeftButton");
 	bool DispatchMouseWheel(int64 Handle,float Delta);
 	bool IsFrameClickRegistered(int64 Handle, const FString& Button, bool bMouseDown) const;

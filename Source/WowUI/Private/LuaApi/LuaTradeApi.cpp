@@ -46,7 +46,7 @@ int TargetTrade(lua_State* L,bool Confirm)
     if(!Confirm && luaL_checkinteger(L,1)!=7) return 0;
     const auto& T=C->PacketHandler.CurrentTrade;
     if(!C->HasPendingItemSpell() || !T.bTradeOpen || !T.TargetItems.IsValidIndex(6) || !T.TargetItems[6].ItemId) return 0;
-    if(!Confirm) if(const auto* Spell=FDbcStore::Get().Spells().GetById(C->PendingItemSpell.Spell)) for(int32 I=0;I<3;++I) if(Spell->Effect[I]==53)
+    if(!Confirm) if(const auto* Spell=FDbcStore::Get().Spells().GetById(C->GetPendingItemSpellId())) for(int32 I=0;I<3;++I) if(Spell->Effect[I]==53)
     {
         const auto* Old=FDbcStore::Get().ItemUi().Enchant(T.TargetItems[6].PermanentEnchantId);
         const auto* New=FDbcStore::Get().ItemUi().Enchant(Spell->EffectMiscValue[I]);

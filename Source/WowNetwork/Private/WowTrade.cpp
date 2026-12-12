@@ -2,17 +2,79 @@
 #include "Net/WowWorldSocket.h"
 #include "Formats/Dbc/DbcStore.h"
 
+namespace
+{
+bool RequiresWorldObject(const FSpellDbcEntry& Spell)
+{
+    constexpr uint32 OpenLock = 33;
+    constexpr uint32 ExplicitGameObject = 23;
+    for (int32 Effect = 0; Effect < UE_ARRAY_COUNT(Spell.Effect); ++Effect)
+        if (Spell.Effect[Effect] == OpenLock && (Spell.EffectImplicitTargetA[Effect] == ExplicitGameObject ||
+            Spell.EffectImplicitTargetB[Effect] == ExplicitGameObject))
+            return true;
+    return false;
+}
+}
+
 bool UWowConnectionManager::BeginItemSpell(uint32 Spell,uint64 Source,uint8 Bag,uint8 Slot)
 {
-    const auto* Row=FDbcStore::Get().Spells().GetById(Spell);
-    if(!Row || !(Row->Targets&0x4010) || (!Source && !PacketHandler.KnownSpells.Contains(Spell))) return false;
-    CancelGlyphUse(); ClearCursorPayload(); PendingItemSpell={Spell,Source,Bag,Slot}; OnGlyphTargetingChanged.Broadcast(); return true;
+    const auto* Row = FDbcStore::Get().Spells().GetById(Spell);
+    if (!Row) return false;
+    const bool bWorldObject = Source && RequiresWorldObject(*Row);
+    if (!bWorldObject && (!(Row->Targets & 0x4010) || (!Source && !PacketHandler.KnownSpells.Contains(Spell)))) return false;
+    CancelGlyphUse();
+    if (bWorldObject) CancelGroundSpell();
+    ClearCursorPayload();
+    PendingItemSpell = {Spell, Source, Bag, Slot, bWorldObject};
+    OnGlyphTargetingChanged.Broadcast();
+    return true;
 }
+
+const FWowItemEntity* UWowConnectionManager::ResolvePendingItemSpellSource() const
+{
+    const auto* Source = PendingItemSpell.Source ? ResolveCursorSource(PendingItemSpell.Bag, PendingItemSpell.Slot) : nullptr;
+    return Source && Source->Guid == PendingItemSpell.Source && !IsItemInTrade(Source->Guid) &&
+        !IsItemInOutgoingMail(Source->Guid) ? Source : nullptr;
+}
+
 bool UWowConnectionManager::HasPendingItemSpell() const
 {
-    const auto* Source=PendingItemSpell.Source?ResolveCursorSource(PendingItemSpell.Bag,PendingItemSpell.Slot):nullptr;
-    return PendingItemSpell.Spell && (!PendingItemSpell.Source || (Source && Source->Guid==PendingItemSpell.Source && !IsItemInTrade(Source->Guid) && !IsItemInOutgoingMail(Source->Guid)));
+    return PendingItemSpell.Spell && !PendingItemSpell.bWorldObject &&
+        (!PendingItemSpell.Source || ResolvePendingItemSpellSource());
 }
+
+bool UWowConnectionManager::HasPendingWorldItemSpell() const
+{
+    uint32 Spell, Item;
+    return GetPendingWorldItemSpell(Spell, Item);
+}
+
+bool UWowConnectionManager::GetPendingWorldItemSpell(uint32& Spell, uint32& ItemEntry) const
+{
+    if (!PendingItemSpell.bWorldObject || !WorldSocket || State != EWowSessionState::WorldInGame ||
+        PacketHandler.GetActiveMover() != PacketHandler.EntityManager.LocalPlayerGuid) return false;
+    const auto* Source = ResolvePendingItemSpellSource();
+    if (!Source || Source->GetStackCount() <= 0 ||
+        Source->GetOwnerGuid() != PacketHandler.EntityManager.LocalPlayerGuid) return false;
+    Spell = PendingItemSpell.Spell;
+    ItemEntry = Source->Entry;
+    return true;
+}
+
+bool UWowConnectionManager::TargetWorldItemSpell(uint64 ObjectGuid)
+{
+    if (!HasPendingWorldItemSpell() || !PacketHandler.EntityManager.FindGameObject(ObjectGuid)) return false;
+    const auto Use = PendingItemSpell;
+    CancelItemSpell();
+    SendUseItem(Use.Bag, Use.Slot, Use.Source, Use.Spell, ObjectGuid);
+    return true;
+}
+
+void UWowConnectionManager::CancelItemSpellForSource(uint64 ItemGuid)
+{
+    if (ItemGuid && ItemGuid == PendingItemSpell.Source) CancelItemSpell();
+}
+
 void UWowConnectionManager::CancelItemSpell()
 {
     if(!PendingItemSpell.Spell) return;

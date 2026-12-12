@@ -523,6 +523,7 @@ namespace WowGameObjectType
     inline constexpr uint8 GOOBER = 10;
     inline constexpr uint8 TRANSPORT = 11;
     inline constexpr uint8 MO_TRANSPORT = 15;
+    inline constexpr uint8 FISHING_NODE = 17;
     inline constexpr uint8 MAILBOX = 19;
 }
 
@@ -1255,6 +1256,8 @@ struct WOWNETWORK_API FWowPlayerEntity : public FWowUnitEntity
 struct WOWNETWORK_API FWowGameObjectEntity : public FWowEntity
 {
     uint32 DespawnAnimationRevision = 0;
+    uint32 FishingAnimationRevision = 0;
+    uint8 FishingAnimation = 0;
     // UPDATEFLAG_ROTATION, in WoW world axes. PARENT_ROTATION is a separate field.
     TOptional<FQuat> WorldRotation;
 

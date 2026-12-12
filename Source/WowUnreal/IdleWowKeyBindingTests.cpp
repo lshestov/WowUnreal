@@ -98,7 +98,9 @@ bool FIdleWowNativeBindingsTest::RunTest(const FString&)
     Check(TEXT("Bind two physical keys to the same movement action"),TEXT("SetBinding('F6','MOVEFORWARD'); SetBinding('F7','MOVEFORWARD')"));
     Input(EKeys::F6); Input(EKeys::F7); Input(EKeys::F6,IE_Released,0);
     TestTrue(TEXT("Releasing one alias cannot release another held movement key"),Controller->IsInputKeyDown(EKeys::W));
-    Check(TEXT("Open a keyboard capture while a remapped movement key is held"),TEXT("BindingCapture=CreateFrame('Frame','BindingCapture',UIParent); BindingCapture:EnableKeyboard(true); BindingCapture:SetScript('OnKeyDown',function() end); BindingCapture:Show(); SetBinding('F7','MOVEBACKWARD')"));
+    Check(TEXT("Open a positioned keyboard capture while a remapped movement key is held"),TEXT(
+        "BindingCapture=CreateFrame('Frame','BindingCapture',UIParent); BindingCapture:SetSize(160,60); BindingCapture:SetPoint('CENTER'); "
+        "BindingCapture:EnableKeyboard(true); BindingCapture:SetScript('OnKeyDown',function() end); BindingCapture:Show(); SetBinding('F7','MOVEBACKWARD')"));
     Tap(EKeys::W);
     TestTrue(TEXT("Key-up from captured text cannot release another held movement alias"),Controller->IsInputKeyDown(EKeys::W));
     Input(EKeys::F7,IE_Released,0);
@@ -112,6 +114,50 @@ bool FIdleWowNativeBindingsTest::RunTest(const FString&)
     Input(EKeys::MouseScrollDown);
     Controller->ProcessPlayerInput(1.f/60,false);
     TestTrue(TEXT("The wheel's virtual movement key is released after one input frame"),!Controller->IsInputKeyDown(EKeys::W) && Controller->PulsedBindingKeys.IsEmpty());
+
+    UI->bUILoaded = true;
+    UI->SetBindingCommandDispatcher([Controller](const FString& Command, bool bDown) { Controller->RunBindingCommand(Command, bDown); },
+        [Controller] { Controller->CancelScriptBindings(); });
+    Check(TEXT("RunBinding defaults to down, ignores empty commands, and returns no values"),TEXT(R"LUA(
+        assert(select('#',RunBinding(''))==0 and select('#',RunBinding('UNKNOWN'))==0);
+        assert(select('#',RunBinding('TOGGLESPELLBOOK'))==0);
+        RunBinding('TOGGLESPELLBOOK','UP'); assert(BookToggles==7);
+    )LUA"));
+    Input(EKeys::F6);
+    Check(TEXT("Start a Lua hold while a remapped hardware key already owns the same movement"),TEXT("RunBinding('MOVEFORWARD'); RunBinding('MOVEFORWARD')"));
+    Input(EKeys::F6, IE_Released, 0);
+    TestTrue(TEXT("Hardware release preserves independent Lua movement"), Controller->IsInputKeyDown(EKeys::W));
+    Input(EKeys::F6);
+    Check(TEXT("The Lua up flag is case insensitive and repeated release is safe"),TEXT("RunBinding('MOVEFORWARD','uP'); RunBinding('MOVEFORWARD','up')"));
+    Controller->ProcessPlayerInput(1.f/60, false);
+    TestTrue(TEXT("Lua release preserves another held hardware source"), Controller->IsInputKeyDown(EKeys::W));
+    Input(EKeys::F6, IE_Released, 0);
+    TestFalse(TEXT("The last owner releases the virtual movement key"), Controller->IsInputKeyDown(EKeys::W));
+
+    Check(TEXT("Install a keyboard handler that forwards down, up and hide like StackSplitFrame"),TEXT(R"LUA(
+        BindingCapture:SetScript('OnKeyDown',function(self,key) if key=='W' then self.held=true; RunBinding(GetBindingAction(key)) end end);
+        BindingCapture:SetScript('OnKeyUp',function(self,key) if key=='W' then self.held=false; RunBinding(GetBindingAction(key),'up') end end);
+        BindingCapture:SetScript('OnHide',function(self) if self.held then self.held=false; RunBinding('MOVEFORWARD','up') end end);
+        BindingCapture:Show();
+    )LUA"));
+    TestTrue(TEXT("The reopened keyboard capture is drawn"), UI->FrameManager->IsFrameDrawn(UI->FrameManager->FindFrame(TEXT("BindingCapture"))));
+    Input(EKeys::W);
+    TestTrue(TEXT("Captured W is held by RunBinding through FrameXML"), Controller->IsInputKeyDown(EKeys::W) &&
+        Controller->ScriptBindingKeys.Contains(EKeys::W) && !Controller->HeldBindingKeys.Contains(EKeys::W));
+    Input(EKeys::W, IE_Released, 0);
+    TestTrue(TEXT("Captured W up releases movement through RunBinding"), !Controller->IsInputKeyDown(EKeys::W) &&
+        !Controller->ScriptBindingKeys.Contains(EKeys::W));
+    Input(EKeys::W);
+    Check(TEXT("OnHide releases the key while its hardware source is still down"),TEXT(
+        "assert(BindingCapture.held); BindingCapture:Hide(); assert(not BindingCapture.held)"));
+    Controller->ProcessPlayerInput(1.f/60, false);
+    TestTrue(TEXT("The dialog releases Lua movement before hardware key-up"), !Controller->IsInputKeyDown(EKeys::W) &&
+        !Controller->ScriptBindingKeys.Contains(EKeys::W) && Controller->PressedBindingKeys.Contains(EKeys::W));
+    Input(EKeys::W, IE_Released, 0);
+    Check(TEXT("Start a scripted move before focus loss"),TEXT("RunBinding('MOVEFORWARD')"));
+    Controller->FlushPressedKeys();
+    TestTrue(TEXT("Focus-loss flush clears held script movement"), !Controller->IsInputKeyDown(EKeys::W) && Controller->ScriptBindingKeys.IsEmpty());
+    UI->bUILoaded = false;
 
     // Real native key 2 -> stance bar button 2 -> spell 78 -> wire packet.
     // A queue-only socket never calls Connect and has no socket/thread.

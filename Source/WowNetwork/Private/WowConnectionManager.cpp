@@ -1826,6 +1826,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.ResetSpellModifiers();
     PacketHandler.ResetServerMotd();
     CancelGlyphUse();
+    CancelItemSpell();
     PacketHandler.ResetGroupState();
     PacketHandler.ResetChannels();
     PacketHandler.ResetMapState();

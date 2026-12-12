@@ -85,6 +85,13 @@ void FWowKeyBindings::RegisterApi(lua_State* L)
     Register(L,"GetBindingAction",[](lua_State* S)->int { const FString Value=Action(S,UTF8_TO_TCHAR(luaL_checkstring(S,1))); lua_pushstring(S,TCHAR_TO_UTF8(*Value)); return 1; });
     lua_getglobal(L,"GetBindingAction"); lua_setglobal(L,"GetBindingByKey");
     lua_getglobal(L,"GetBindingAction"); lua_setglobal(L,"GetBindingFromClick");
+    Register(L, "RunBinding", [](lua_State* S)->int {
+        const FString Command = UTF8_TO_TCHAR(luaL_checkstring(S, 1));
+        const bool bDown = !lua_isstring(S, 2) || FCStringAnsi::Stricmp(lua_tostring(S, 2), "up") != 0;
+        if (const auto* Context = WowLuaApi::GetContext(S); !Command.IsEmpty() && Context && Context->RunBindingCommand)
+            Context->RunBindingCommand(Command, bDown);
+        return 0;
+    });
     Register(L,"SetBinding",[](lua_State* S)->int {
         const FString Key=FString(UTF8_TO_TCHAR(luaL_checkstring(S,1))).ToUpper(),Command=UTF8_TO_TCHAR(luaL_optstring(S,2,"")); bool Valid=Command.IsEmpty();
         Valid |= Command == TEXT("VEHICLEPREVSEAT") || Command == TEXT("VEHICLENEXTSEAT");

@@ -4022,7 +4022,6 @@ static int L_GetBindingKey(lua_State* L)
     return 1;
 }
 STUB_RETURN_NIL(GetBindingAction)
-STUB_RETURN_FALSE(RunBinding)
 STUB_RETURN_NONE(SetBinding)
 STUB_RETURN_NONE(SaveBindings)
 
@@ -4928,7 +4927,6 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "GetBinding", L_GetBinding);
     lua_register(L, "GetBindingKey", L_GetBindingKey);
     lua_register(L, "GetBindingAction", L_GetBindingAction);
-    lua_register(L, "RunBinding", L_RunBinding);
     lua_register(L, "SetBinding", L_SetBinding);
     lua_register(L, "SaveBindings", L_SaveBindings);
 
@@ -5006,7 +5004,13 @@ lua_pushboolean(L2, PLATFORM_MAC);
         }
         return 1;
     });
-    lua_register(L, "GetMouseFocus", [](lua_State* L2) -> int { lua_pushnil(L2); return 1; });
+    lua_register(L, "GetMouseFocus", [](lua_State* L2) -> int {
+        const auto* Context = WowLuaApi::GetContext(L2);
+        if (Context && Context->FrameManager && Context->EventSystem &&
+            Context->EventSystem->PushFrameObject(Context->FrameManager->GetMouseFocusHandle())) return 1;
+        lua_pushnil(L2);
+        return 1;
+    });
     lua_register(L, "GetMousePosition", L_GetCursorPosition);
 
     // Zone/Map functions — real implementations registered earlier (L_GetRealZoneText etc.)

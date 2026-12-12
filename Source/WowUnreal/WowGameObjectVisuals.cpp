@@ -63,6 +63,8 @@ constexpr uint32 SpellEffectOpenLock = 33;
 constexpr uint8 ReadyState = 1;
 constexpr uint8 AlternateActiveState = 2;
 constexpr double ShopInteractionRange = 5.5555553 * FWowCoordinate::SCALE;
+constexpr double FishingInteractionRange = 100. * FWowCoordinate::SCALE;
+constexpr int32 FirstCustomSequence = 153;
 constexpr int32 DoorClosingSequence = 146;
 constexpr int32 DoorClosedSequence = 147;
 constexpr int32 DoorOpeningSequence = 148;
@@ -85,6 +87,22 @@ bool MayHavePageText(uint8 Type)
 bool IsWorldContainerOrSwitch(uint8 Type)
 {
     return Type == WowGameObjectType::CHEST || Type == WowGameObjectType::DOOR || Type == WowGameObjectType::BUTTON;
+}
+
+uint32 GameObjectLockId(const FWowPacketHandler::FGameObjectTemplate& Template)
+{
+    switch (Template.Type)
+    {
+    case WowGameObjectType::DOOR:
+    case WowGameObjectType::BUTTON:
+        return Template.Data[1];
+    case WowGameObjectType::CHEST:
+    case WowGameObjectType::GOOBER:
+    case WowGameObjectType::QUESTGIVER:
+        return Template.Data[0];
+    default:
+        return 0;
+    }
 }
 
 FQuat GameObjectRotation(const FWowGameObjectEntity& Entity)
@@ -225,16 +243,16 @@ FBox GameObjectInteractionBounds(const AActor& Actor)
     return Bounds;
 }
 
-bool IsWithinQuestgiverRange(const AActor& Actor, const FBox* DisplayBounds, const FVector& PlayerFeet)
+bool IsWithinGameObjectDisplayRange(const AActor& Actor, const FBox* DisplayBounds, const FVector& PlayerFeet, double Range)
 {
     // Wrath expands the scaled display bounds in model space before testing the player's feet.
     if (DisplayBounds)
     {
         const FTransform& Pose = Actor.GetActorTransform();
         const FBox Bounds(DisplayBounds->Min * Pose.GetScale3D(), DisplayBounds->Max * Pose.GetScale3D());
-        return Bounds.ExpandBy(ShopInteractionRange).IsInside(Pose.InverseTransformPositionNoScale(PlayerFeet));
+        return Bounds.ExpandBy(Range).IsInside(Pose.InverseTransformPositionNoScale(PlayerFeet));
     }
-    return GameObjectInteractionBounds(Actor).ComputeSquaredDistanceToPoint(PlayerFeet) <= FMath::Square(ShopInteractionRange);
+    return GameObjectInteractionBounds(Actor).ComputeSquaredDistanceToPoint(PlayerFeet) <= FMath::Square(Range);
 }
 
 bool HasGameObjectUseRestriction(const FWowGameObjectEntity& Object)
@@ -242,8 +260,15 @@ bool HasGameObjectUseRestriction(const FWowGameObjectEntity& Object)
     const uint32 Flags = Object.GetGameObjectFlags();
     const uint32 Dynamic = Object.GetField(GameObjectField::DYNAMIC);
     return (Flags & NotSelectable) || ((Flags & InteractCondition) && !(Dynamic & QuestActivation)) ||
-        (Object.GetGameObjectType() == WowGameObjectType::QUESTGIVER &&
+        ((Object.GetGameObjectType() == WowGameObjectType::QUESTGIVER ||
+            Object.GetGameObjectType() == WowGameObjectType::FISHING_NODE) &&
             ((Dynamic & NoInteract) || Object.GetGameObjectState() == AlternateActiveState));
+}
+
+bool OwnsActiveFishingNode(const FWowGameObjectEntity& Object, const FWowEntity* Player)
+{
+    return Player && Player->Guid == Object.GetCreatorGuid() &&
+        Player->GetField64(UnitField::CHANNEL_OBJECT) == Object.Guid;
 }
 
 uint32 FindOpenLockSpell(const FWowPacketHandler& Packets, const FIntVector4& Requirement)
@@ -300,6 +325,35 @@ bool IsOpenActionAllowed(const FWowGameObjectEntity& Entity, int32 Action)
     if (State != ReadyState) return false;
     const bool bLocked = (Entity.GetGameObjectFlags() & Locked) != 0;
     return Action == 3 || (Action == 1 && bLocked) || (Action == 0 && !bLocked);
+}
+
+bool MatchesItemLock(const FWowGameObjectEntity& Object, const FIntVector4& Requirement, uint32 ItemEntry,
+    const FSpellDbcEntry& Spell)
+{
+    if (!IsOpenActionAllowed(Object, Requirement.W)) return false;
+    if (Requirement.X == 1) return uint32(Requirement.Y) == ItemEntry;
+    if (Requirement.X == 3) return uint32(Requirement.Y) == Spell.ID;
+    if (Requirement.X == 2)
+    {
+        for (int32 Effect = 0; Effect < UE_ARRAY_COUNT(Spell.Effect); ++Effect)
+            if (Spell.Effect[Effect] == SpellEffectOpenLock && Spell.EffectMiscValue[Effect] == Requirement.Y)
+                return true;
+    }
+    return false;
+}
+
+bool IsWorldItemSpellInRange(const FVector& PlayerFeet, const FVector& ObjectOrigin, const FWowUnitEntity& Player,
+    const FWowPacketHandler& Packets, const FSpellDbcEntry& Spell, const FSpellDbc::FRange& Range)
+{
+    constexpr uint32 Melee = 1, Ranged = 2, FriendlyTarget = 0x100;
+    const int32 Slot = (Spell.Targets & FriendlyTarget) ? 1 : 0;
+    const double MeleeReach = FMath::Max(5.0, 2.0 * Player.GetFieldFloat(UnitField::COMBATREACH) + 1.3333334);
+    const double Min = (Range.Flags & Melee) ? 0.0 : Range.Min[Slot] + ((Range.Flags & Ranged) ? MeleeReach : 0.0);
+    const double Bonus = (Range.Flags & Melee) ? MeleeReach : 0.0;
+    const double Max = Packets.ApplySpellModifier(Spell, FWowPacketHandler::ESpellModifierOp::Range, Range.Max[Slot]) + Bonus;
+    const double DistanceSquared = FVector::DistSquared(PlayerFeet, ObjectOrigin);
+    return Max >= Min && DistanceSquared >= FMath::Square(Min * FWowCoordinate::SCALE) &&
+        DistanceSquared <= FMath::Square(Max * FWowCoordinate::SCALE);
 }
 
 struct FGameObjectOpenKey
@@ -549,6 +603,9 @@ bool CanHighlightObject(const FWowGameObjectEntity& Object, const FWowPacketHand
     // CGGameObject_C::CanHighlight looks up property 20, distinct from
     // the dynamic flag for quest sparkles and from permission to use a lock.
     const uint8 Type = Object.GetGameObjectType();
+    if (Type == WowGameObjectType::FISHING_NODE)
+        return OwnsActiveFishingNode(Object, Packets.EntityManager.GetLocalPlayer()) &&
+            !(Object.GetGameObjectFlags() & InUse) && !HasGameObjectUseRestriction(Object);
     if (Type != WowGameObjectType::CHEST && Type != WowGameObjectType::GOOBER) return true;
     const auto* Template = Packets.GameObjectTemplates.Find(Object.Entry);
     if (!Template) return false;
@@ -668,6 +725,56 @@ void AWowGameplayController::ResumePendingKeyUse()
     InteractWithGameObject(*Object);
 }
 
+const TArray<FIntVector4>* AWowGameplayController::GetGameObjectLockRequirements(uint32 LockId)
+{
+    if (!LockId) return nullptr;
+    if (!bReadGameObjectLocks)
+    {
+        CacheWorldResources();
+        TArray<uint8> Bytes;
+        FDbcParser Table;
+        if (CachedMpq && CachedMpq->ReadFile(TEXT("DBFilesClient\\Lock.dbc"), Bytes) &&
+            Table.Parse(Bytes) && Table.GetFieldCount() >= 33)
+        {
+            for (uint32 Row = 0; Row < Table.GetRecordCount(); ++Row)
+            {
+                auto& Requirements = GameObjectLocks.FindOrAdd(Table.GetUInt(Row, 0));
+                for (uint32 Slot = 0; Slot < 8; ++Slot)
+                    if (const uint32 Kind = Table.GetUInt(Row, 1 + Slot))
+                        Requirements.Emplace(Kind, Table.GetUInt(Row, 9 + Slot), Table.GetUInt(Row, 17 + Slot), Table.GetUInt(Row, 25 + Slot));
+            }
+            bReadGameObjectLocks = true;
+        }
+    }
+    return GameObjectLocks.Find(LockId);
+}
+
+bool AWowGameplayController::CanTargetGameObjectWithItem(uint64 Guid)
+{
+    uint32 SpellId, ItemEntry;
+    if (!Guid || !ConnectionManager || !ConnectionManager->GetPendingWorldItemSpell(SpellId, ItemEntry))
+        return false;
+    auto& Packets = ConnectionManager->PacketHandler;
+    const auto* Object = Packets.EntityManager.FindGameObject(Guid);
+    const auto* LocalPlayer = Packets.EntityManager.GetLocalPlayer();
+    const auto* TargetingPawn = Cast<ACharacter>(GetPawn());
+    const auto* Actor = SpawnedEntityActors.FindRef(Guid).Get();
+    if (!Object || !LocalPlayer || !TargetingPawn || !IsValid(Actor) || Actor->IsHidden() ||
+        (Object->GetGameObjectFlags() & (NotSelectable | InUse)) || !CanHighlightObject(*Object, Packets)) return false;
+
+    const auto* Template = Packets.GameObjectTemplates.Find(Object->Entry);
+    const auto* Requirements = Template ? GetGameObjectLockRequirements(GameObjectLockId(*Template)) : nullptr;
+    const auto& Spells = FDbcStore::Get().Spells();
+    const auto* Spell = Spells.GetById(SpellId);
+    const auto* Range = Spell ? Spells.GetRange(Spell->RangeIndex) : nullptr;
+    if (!Requirements || !Range || !Requirements->ContainsByPredicate([&](const FIntVector4& Requirement)
+        { return MatchesItemLock(*Object, Requirement, ItemEntry, *Spell); })) return false;
+
+    // The original targeting cursor compares the player's feet and the object's origin.
+    const FVector Feet = TargetingPawn->GetActorLocation() - FVector(0, 0, TargetingPawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+    return IsWorldItemSpellInRange(Feet, Actor->GetActorLocation(), *LocalPlayer, Packets, *Spell, *Range);
+}
+
 void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
 {
     PendingKeyUse.Reset();
@@ -676,7 +783,8 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     const uint8 Type = Object.GetGameObjectType();
     const bool bMailbox = Type == WowGameObjectType::MAILBOX;
     const bool bQuestgiver = Type == WowGameObjectType::QUESTGIVER;
-    if (!bMailbox && !bQuestgiver && !MayHavePageText(Type) && !IsWorldContainerOrSwitch(Type)) return;
+    const bool bFishingNode = Type == WowGameObjectType::FISHING_NODE;
+    if (!bMailbox && !bQuestgiver && !bFishingNode && !MayHavePageText(Type) && !IsWorldContainerOrSwitch(Type)) return;
     const auto DisplayError = [this](const TCHAR* Key, const TCHAR* Fallback)
     {
         const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
@@ -685,7 +793,7 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     };
     auto& Packets = ConnectionManager->PacketHandler;
     const auto* Template = Packets.GameObjectTemplates.Find(Entity.Entry);
-    if (!bMailbox && !Template)
+    if (!bMailbox && !bFishingNode && !Template)
     {
         Packets.RequestGameObjectTemplate(Entity.Entry, Entity.Guid);
         return;
@@ -694,13 +802,16 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     auto* Actor = SpawnedEntityActors.FindRef(Entity.Guid).Get();
     const auto* PlayerPawn = GetPawn().Get();
     if (!IsValid(Actor) || Actor->IsHidden() || !PlayerPawn) return;
-    const double InteractionRange = Type == WowGameObjectType::TEXT_OBJECT ? ShopInteractionRange : 5. * FWowCoordinate::SCALE;
+    if (bFishingNode && (!OwnsActiveFishingNode(Object, Packets.EntityManager.GetLocalPlayer()) || UsedFishingNode.Get() == Actor)) return;
+    const double InteractionRange = bFishingNode ? FishingInteractionRange :
+        bQuestgiver || Type == WowGameObjectType::TEXT_OBJECT ? ShopInteractionRange : 5. * FWowCoordinate::SCALE;
+    const bool bUseDisplayBounds = bQuestgiver || bFishingNode;
     FVector PlayerPosition = PlayerPawn->GetActorLocation();
-    if (bQuestgiver)
+    if (bUseDisplayBounds)
         if (const auto* LocalCharacter = Cast<ACharacter>(PlayerPawn))
             PlayerPosition.Z -= LocalCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-    const bool bInRange = bQuestgiver
-        ? IsWithinQuestgiverRange(*Actor, GameObjectDisplayBounds.Find(Object.GetGameObjectDisplayId()), PlayerPosition)
+    const bool bInRange = bUseDisplayBounds
+        ? IsWithinGameObjectDisplayRange(*Actor, GameObjectDisplayBounds.Find(Object.GetGameObjectDisplayId()), PlayerPosition, InteractionRange)
         : GameObjectInteractionBounds(*Actor).ComputeSquaredDistanceToPoint(PlayerPosition) <= FMath::Square(InteractionRange);
     if (!bInRange)
     {
@@ -728,31 +839,21 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     {
         Packets.ReadWorldItemText(Entity.Guid);
     }
+    else if (bFishingNode)
+    {
+        // The realm ends the cast for an early click and opens loot after a bite.
+        // Both replies may arrive after a second click on the same actor.
+        UsedFishingNode = Actor;
+        ConnectionManager->SendGameObjectUse(static_cast<int64>(Entity.Guid));
+    }
     else
     {
-        const uint32 LockId = Template->Data[Type == WowGameObjectType::DOOR || Type == WowGameObjectType::BUTTON ? 1 : 0];
+        const uint32 LockId = GameObjectLockId(*Template);
         uint32 OpeningSpell = 0;
         TOptional<FGameObjectOpenKey> OpeningKey;
         if (LockId)
         {
-            CacheWorldResources();
-            if (!bReadGameObjectLocks && CachedMpq)
-            {
-                TArray<uint8> Bytes;
-                FDbcParser Table;
-                if (CachedMpq->ReadFile(TEXT("DBFilesClient\\Lock.dbc"), Bytes) && Table.Parse(Bytes) && Table.GetFieldCount() >= 33)
-                {
-                    for (uint32 Row = 0; Row < Table.GetRecordCount(); ++Row)
-                    {
-                        auto& Requirements = GameObjectLocks.FindOrAdd(Table.GetUInt(Row, 0));
-                        for (uint32 Slot = 0; Slot < 8; ++Slot)
-                            if (const uint32 Kind = Table.GetUInt(Row, 1 + Slot))
-                                Requirements.Emplace(Kind, Table.GetUInt(Row, 9 + Slot), Table.GetUInt(Row, 17 + Slot), Table.GetUInt(Row, 25 + Slot));
-                    }
-                    bReadGameObjectLocks = true;
-                }
-            }
-            if (const auto* Requirements = GameObjectLocks.Find(LockId))
+            if (const auto* Requirements = GetGameObjectLockRequirements(LockId))
             {
                 for (const auto& Requirement : *Requirements)
                 {
@@ -797,6 +898,17 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     ConnectionManager->ReportGameObjectUse(Entity.Guid);
 }
 
+void AWowGameplayController::SyncActiveFishingNode(uint64 Guid)
+{
+    if (Guid == ActiveFishingNodeGuid) return;
+    const uint64 Previous = ActiveFishingNodeGuid;
+    ActiveFishingNodeGuid = Guid;
+    auto& Entities = ConnectionManager->PacketHandler.EntityManager;
+    for (const uint64 Changed : {Previous, Guid})
+        if (const auto* Object = Entities.FindGameObject(Changed); Object && Object->GetGameObjectType() == WowGameObjectType::FISHING_NODE)
+            SyncGameObjectVisual(*Object);
+}
+
 void AWowGameplayController::UpdateTransportGameObject(FWowGameObjectEntity& Entity, const FWowGameObjectEntity& Surface)
 {
     const FTransform Pose = PassengerPose(Entity, Surface);
@@ -820,6 +932,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     }
     const bool IsMailbox=Type==WowGameObjectType::MAILBOX;
     const bool bQuestgiver = Type == WowGameObjectType::QUESTGIVER;
+    const bool bFishingNode = Type == WowGameObjectType::FISHING_NODE;
     const bool IsDuelArbiter=Type==DuelArbiterType;
     const bool bDoor = Type == WowGameObjectType::DOOR;
     const bool IsContainerOrSwitch = IsWorldContainerOrSwitch(Type);
@@ -860,14 +973,21 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         }
     }
     const bool IsReadable = Template && Template->PageText();
-    const bool bHasSelection = IsMailbox || bQuestgiver || IsReadable || IsContainerOrSwitch;
-    const bool IsSelectable = bHasSelection && !(Entity.GetGameObjectFlags() & NotSelectable);
+    const auto* GooberLock = Type == WowGameObjectType::GOOBER && Template
+        ? GetGameObjectLockRequirements(GameObjectLockId(*Template)) : nullptr;
+    const bool bHasItemLock = GooberLock && GooberLock->ContainsByPredicate([](const FIntVector4& Requirement)
+    {
+        return Requirement.X == 1 && Requirement.Y != 0;
+    });
+    const bool bHasSelection = IsMailbox || bQuestgiver || bFishingNode || IsReadable || IsContainerOrSwitch || bHasItemLock;
+    const bool IsSelectable = bHasSelection && !(Entity.GetGameObjectFlags() & NotSelectable) &&
+        (!bFishingNode || (ConnectionManager && CanHighlightObject(Entity, ConnectionManager->PacketHandler)));
     const bool HasVisual=DisplayId!=0 && (bHasSelection || Type==SpellFocusType || IsDuelArbiter || bDestructible);
     // ResetAnimState uses the replicated display state. startOpen affects
     // the lock's CheckPropState, not the pose of an already spawned door.
     const bool bOpen = Entity.GetGameObjectState() != ReadyState;
     // Doors enable their M2 shell when the closing sequence reaches Closed.
-    const bool bSolid = Entity.GetGameObjectState() == ReadyState;
+    const bool bSolid = !bFishingNode && Entity.GetGameObjectState() == ReadyState;
     const bool bHighlight = bDestructible && DestructibleModel && !DestructibleModel->W && bSolid;
     const bool bPick = (IsSelectable || bHighlight) && !(Entity.GetGameObjectFlags() & NotSelectable);
     const auto SyncWmoState = [bDestructible, bHighlight, bPick, bSolid](AActor& Actor)
@@ -913,6 +1033,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
             if (IsContainerOrSwitch && (Template || bDoor || Type == WowGameObjectType::CHEST))
                 SyncGameObjectAnimation(Entity, *ExistingActor, bOpen, false);
             SyncGameObjectCollision(*ExistingActor, IsSelectable, bSolid, this, bDoorClosedWithoutTransition);
+            if (bFishingNode) StartFishingAnimation(Entity, *ExistingActor);
             StartGameObjectDespawn(Entity, *ExistingActor);
             return;
         }
@@ -923,6 +1044,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         ExistingActor->Destroy();
         SpawnedEntityActors.Remove(Entity.Guid);
         AppliedGameObjectDespawnRevisions.Remove(Entity.Guid);
+        AppliedFishingAnimationRevisions.Remove(Entity.Guid);
     };
     if (!HasVisual || !HasTransform)
     {
@@ -1004,7 +1126,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     });
     const bool bHasLayeredEffects = Model->RenderPasses.ContainsByPredicate(
         [&Model](const FM2RenderPass& Pass){return SupportsGameObjectEffect(*Model, Pass);});
-    auto* SkeletalMesh=bHasAnimation || bHasLayeredEffects
+    auto* SkeletalMesh=bHasAnimation || bHasLayeredEffects || bFishingNode
         ? GameObjectAnimatedMesh(*Path,*Model,CachedMpq,CachedAssetCache,bHasLayeredEffects) : nullptr;
     auto* StaticMesh=SkeletalMesh ? nullptr : FWowDoodadManager::GetOrCreateStaticMesh(*Path,CachedMpq,CachedAssetCache);
     if(Type!=SpellFocusType && !SkeletalMesh && !StaticMesh) return;
@@ -1018,7 +1140,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     {
         auto* AnimatedMesh=NewObject<USkeletalMeshComponent>(Actor);
         AnimatedMesh->SetSkeletalMesh(SkeletalMesh);
-        if (bDoor) AnimatedMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
+        if (bDoor || bFishingNode) AnimatedMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
         Mesh=AnimatedMesh;
     }
     else
@@ -1036,7 +1158,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     Actor->SetActorTransform(Transform);
     Actor->Tags.Add(VisualTag);
     Actor->Tags.Add(DisplayTag);
-    if(Lights) Lights->RegisterWorldEmitters(Mesh,Model,*Path,CachedMpq,CachedAssetCache);
+    if (Lights && !bFishingNode) Lights->RegisterWorldEmitters(Mesh, Model, *Path, CachedMpq, CachedAssetCache);
     if (auto* AnimatedMesh=Cast<USkeletalMeshComponent>(Mesh))
     {
         auto* Animation=NewObject<UWowAnimationController>(Actor);
@@ -1044,6 +1166,16 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         Animation->RegisterComponent();
         Animation->InitializeRuntime(AnimatedMesh,Model);
         AddLayeredGameObjectEffects(*AnimatedMesh, Model, CachedMpq, CachedAssetCache);
+        if (bFishingNode && !Model->ParticleEmitters.IsEmpty())
+        {
+            auto* Effects = NewObject<UWowM2EmitterComponent>(Actor);
+            Actor->AddInstanceComponent(Effects);
+            Effects->SetupAttachment(AnimatedMesh);
+            // The authored emitter is invisible in Stand and enabled by Custom0.
+            Effects->FollowParentAnimation();
+            Effects->RegisterComponent();
+            if (!Effects->Initialize(Model, CachedMpq, CachedAssetCache, 0.f, false, false)) Effects->DestroyComponent();
+        }
     }
     if (bHasSelection)
     {
@@ -1062,16 +1194,17 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         Selection->SetGenerateOverlapEvents(false);
         Selection->SetCanEverAffectNavigation(false);
         Selection->RegisterComponent();
-        AddGameObjectCollision(*Mesh, *Model);
+        if (!bFishingNode) AddGameObjectCollision(*Mesh, *Model);
         if (IsReadable) Actor->Tags.Add(TEXT("WowReadableObject"));
     }
     SyncGameObjectCollision(*Actor, IsSelectable, bSolid, this);
     SpawnedEntityActors.Add(Entity.Guid,Actor);
     if (IsContainerOrSwitch && (Template || bDoor || Type == WowGameObjectType::CHEST))
         SyncGameObjectAnimation(Entity, *Actor, bOpen, true);
+    if (bFishingNode) StartFishingAnimation(Entity, *Actor);
     StartGameObjectDespawn(Entity,*Actor);
     UE_LOG(LogWowGameObjectVisuals,Log,TEXT("%s visual guid=%llu entry=%u display=%u model=%s"),
-        IsMailbox?TEXT("Mailbox"):bQuestgiver?TEXT("Questgiver"):IsReadable?TEXT("Readable object"):IsContainerOrSwitch?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
+        IsMailbox?TEXT("Mailbox"):bQuestgiver?TEXT("Questgiver"):bFishingNode?TEXT("Fishing node"):IsReadable?TEXT("Readable object"):IsContainerOrSwitch?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
         Entity.Guid,Entity.Entry,DisplayId,**Path);
 }
 
@@ -1155,6 +1288,30 @@ void AWowGameplayController::StartGameObjectDespawn(const FWowGameObjectEntity& 
             Entity.Entry, DespawnSequence, FMath::RoundToInt(Duration * 1000.0f));
 }
 
+void AWowGameplayController::StartFishingAnimation(const FWowGameObjectEntity& Entity, AActor& Actor)
+{
+    const uint32 Revision = Entity.FishingAnimationRevision;
+    if (!Revision || AppliedFishingAnimationRevisions.FindRef(Entity.Guid) == Revision) return;
+    const auto* Animation = FWowCharacterBuilder::GetAnimationController(&Actor);
+    auto* Runtime = Animation ? Animation->GetRuntimeInstance() : nullptr;
+    if (!Runtime) return;
+    AppliedFishingAnimationRevisions.Add(Entity.Guid, Revision);
+    const int32 Sequence = FirstCustomSequence + Entity.FishingAnimation;
+    const bool bStarted = Runtime->PlayM2Animation(Sequence, false);
+    UE_LOG(LogWowGameObjectVisuals, Log, TEXT("fishing-animation guid=%llu state=%u revision=%u sequence=%d started=%d duration=%.3f"),
+        Entity.Guid, uint32(Entity.GetGameObjectState()), Revision, Sequence, bStarted, bStarted ? Runtime->GetM2Duration() : 0.f);
+    if (!bStarted) return;
+    FTimerHandle Timer;
+    Actor.GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(&Actor,
+        [Controller = TWeakObjectPtr<AWowGameplayController>(this), Anim = TWeakObjectPtr<UWowM2AnimInstance>(Runtime),
+            Guid = Entity.Guid, Revision, Sequence]
+        {
+            if (Controller.IsValid() && Anim.IsValid() && Anim->GetM2AnimationId() == Sequence &&
+                Controller->AppliedFishingAnimationRevisions.FindRef(Guid) == Revision)
+                Anim->PlayM2Animation(0, true);
+        }), Runtime->GetM2Duration(), false);
+}
+
 bool AWowGameplayController::RetireGameObjectVisual(AActor& Actor)
 {
     if (!Actor.ActorHasTag(VisualTag)) return false;
@@ -1178,6 +1335,9 @@ void AWowGameplayController::ClearRetiringGameObjectVisuals()
         if (auto* Actor=Item.Get()) Actor->Destroy();
     RetiringGameObjectVisuals.Reset();
     AppliedGameObjectDespawnRevisions.Reset();
+    AppliedFishingAnimationRevisions.Reset();
+    ActiveFishingNodeGuid = 0;
+    UsedFishingNode.Reset();
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1221,6 +1381,37 @@ bool FIdleWowGameObjectKeyLocation::RunTest(const FString&)
     Found = FindGameObjectOpenKey(Entities, 5396);
     TestTrue(TEXT("A key in the first equipped bag uses bag 19 and a zero-based slot"),
         Found.IsSet() && Found->Bag == 19 && Found->Slot == 3 && Found->Guid == 2);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGameObjectItemTarget, "WowUnreal.GameObject.ItemTarget",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowGameObjectItemTarget::RunTest(const FString&)
+{
+    FWowGameObjectEntity Flame;
+    Flame.SetField(GameObjectField::BYTES_1, 1u | (uint32(WowGameObjectType::GOOBER) << 8));
+    FSpellDbcEntry Spell{};
+    Spell.ID = 1538;
+    Spell.Targets = 0x4000;
+    Spell.Effect[0] = 33;
+    Spell.EffectImplicitTargetA[0] = 23;
+    const FIntVector4 RodLock(1, 3710, 0, 0);
+    TestTrue(TEXT("The rod fits a ready flame's item-key lock"), MatchesItemLock(Flame, RodLock, 3710, Spell));
+    TestFalse(TEXT("Reject a different key and the wrong open action"),
+        MatchesItemLock(Flame, RodLock, 3711, Spell) || MatchesItemLock(Flame, FIntVector4(1, 3710, 0, 1), 3710, Spell));
+    Flame.SetField(GameObjectField::BYTES_1, 2u | (uint32(WowGameObjectType::GOOBER) << 8));
+    TestFalse(TEXT("Reject the flame in alternate active state"), MatchesItemLock(Flame, RodLock, 3710, Spell));
+
+    const FWowUnitEntity Player;
+    const FWowPacketHandler Packets;
+    FSpellDbc::FRange Range;
+    Range.Max[0] = 20;
+    const FVector Origin = FVector::ZeroVector;
+    TestTrue(TEXT("Include the center at the twenty-yard targeting limit"),
+        IsWorldItemSpellInRange(FVector(20.0 * FWowCoordinate::SCALE, 0, 0), Origin, Player, Packets, Spell, Range));
+    TestFalse(TEXT("Exclude a target outside the limit, including vertical distance"),
+        IsWorldItemSpellInRange(FVector(0, 0, 20.25 * FWowCoordinate::SCALE), Origin, Player, Packets, Spell, Range));
     return true;
 }
 
@@ -1272,9 +1463,12 @@ bool FIdleWowGameObjectQuestgiver::RunTest(const FString&)
                 const FVector Local(Bounds->Max.X * Entity.Scale + Yards * FWowCoordinate::SCALE, 0, 0);
                 return Actor->GetActorTransform().TransformPositionNoScale(Local);
             };
-            TestTrue(TEXT("Can open 5.25 yards from the rotated display bounds"), IsWithinQuestgiverRange(*Actor, Bounds, OutsideEdge(5.25)));
-            TestFalse(TEXT("Cannot open 5.75 yards from the rotated display bounds"), IsWithinQuestgiverRange(*Actor, Bounds, OutsideEdge(5.75)));
-            TestFalse(TEXT("Cannot open from well outside the bounds"), IsWithinQuestgiverRange(*Actor, Bounds, OutsideEdge(10.0)));
+            TestTrue(TEXT("Can open 5.25 yards from the rotated display bounds"),
+                IsWithinGameObjectDisplayRange(*Actor, Bounds, OutsideEdge(5.25), ShopInteractionRange));
+            TestFalse(TEXT("Cannot open 5.75 yards from the rotated display bounds"),
+                IsWithinGameObjectDisplayRange(*Actor, Bounds, OutsideEdge(5.75), ShopInteractionRange));
+            TestFalse(TEXT("Cannot open from well outside the bounds"),
+                IsWithinGameObjectDisplayRange(*Actor, Bounds, OutsideEdge(10.0), ShopInteractionRange));
         }
         Entity.SetField(GameObjectField::FLAGS, InteractCondition | NotSelectable);
         Controller->SyncGameObjectVisual(Entity);
@@ -1299,6 +1493,48 @@ bool FIdleWowGameObjectQuestgiver::RunTest(const FString&)
         TestFalse(TEXT("A generic object cannot gain a visual or selection from this display ID"),
             Controller->SpawnedEntityActors.Contains(Entity.Guid));
     }
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowFishingNodeInteraction, "WowUnreal.GameObject.FishingNodeInteraction",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowFishingNodeInteraction::RunTest(const FString&)
+{
+    const TStrongObjectPtr<UWowConnectionManager> Net(NewObject<UWowConnectionManager>());
+    auto& Packets = Net->PacketHandler;
+    auto& Entities = Packets.EntityManager;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    auto& Bobber = static_cast<FWowGameObjectEntity&>(Entities.PromoteToTyped(2, WowTypeMask::OBJECT | WowTypeMask::GAMEOBJECT));
+    Bobber.Entry = 35591;
+    Bobber.SetField(GameObjectField::CREATED_BY, 3);
+    Bobber.SetField(GameObjectField::BYTES_1, ReadyState | (WowGameObjectType::FISHING_NODE << 8));
+    Player.SetField(UnitField::CHANNEL_OBJECT, 2);
+    TestFalse(TEXT("A foreign bobber is not selectable even with matching channel GUID"), CanHighlightObject(Bobber, Packets));
+    Bobber.SetField(GameObjectField::CREATED_BY, 1);
+    Player.SetField(UnitField::CHANNEL_OBJECT, 4);
+    TestFalse(TEXT("An old owned bobber is not selectable during another cast"), CanHighlightObject(Bobber, Packets));
+    Player.SetField(UnitField::CHANNEL_OBJECT, 2);
+    TestTrue(TEXT("An early click is allowed on the active owned cast"), CanHighlightObject(Bobber, Packets));
+    Bobber.SetField(GameObjectField::BYTES_1, WowGameObjectType::FISHING_NODE << 8);
+    TestTrue(TEXT("A bite leaves the bobber selectable"), CanHighlightObject(Bobber, Packets));
+    Bobber.SetField(GameObjectField::FLAGS, NotSelectable);
+    TestFalse(TEXT("Server flags can disable the current owned bobber"), CanHighlightObject(Bobber, Packets));
+
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Actor = World->SpawnActor<AActor>();
+    const FBox ModelBounds(FVector(-64, -20, -22), FVector(18, 40, 57)); // Display 668 in UE model axes.
+    TestTrue(TEXT("An ordinary 20-yard cast is in range"),
+        IsWithinGameObjectDisplayRange(*Actor, &ModelBounds, FVector(2000, 0, 0), FishingInteractionRange));
+    TestTrue(TEXT("100 yards from the model origin can be within its expanded bounds"),
+        IsWithinGameObjectDisplayRange(*Actor, &ModelBounds, FVector(10000, 0, 0), FishingInteractionRange));
+    TestFalse(TEXT("The same active bobber rejects a clearly distant click"),
+        IsWithinGameObjectDisplayRange(*Actor, &ModelBounds, FVector(10100, 0, 0), FishingInteractionRange));
     World->DestroyWorld(false);
     GEngine->DestroyWorldContext(World);
     return true;

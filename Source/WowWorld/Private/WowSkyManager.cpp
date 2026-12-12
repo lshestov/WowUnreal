@@ -141,7 +141,8 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
         if(InteriorWeight<=.001f || UnitLight.Diffuse.IsAlmostBlack()) {if(Light) Light->SetVisibility(false); continue;}
         if(!Light)
         {
-            Light=NewObject<UPointLightComponent>(Subject.Get(),TEXT("WowUnitInteriorLight")); Subject->AddInstanceComponent(Light);
+            // A subject can re-enter while its previous light is still releasing render resources.
+            Light=NewObject<UPointLightComponent>(Subject.Get()); Subject->AddInstanceComponent(Light);
             Light->SetupAttachment(Subject->GetRootComponent()); Light->SetMobility(EComponentMobility::Movable);
             Light->SetRelativeLocation(FVector(0,0,215)); Light->bUseInverseSquaredFalloff=false; Light->LightFalloffExponent=1;
             Light->SetAttenuationRadius(500); Light->SetCastShadows(false); Light->SetLightingChannels(false,true,false);

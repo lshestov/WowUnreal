@@ -2630,19 +2630,19 @@ void FWowFrameManager::UpdateMouseHover(float ScreenX, float ScreenY, bool bNati
 {
 	LastPointerPosition=FVector2D(ScreenX,ScreenY);
 	UpdateFrameMovement(); UpdateSliderPointer();
-	const int64 NewHover = bNativeWindowUnderPointer ? -1 : HitTestFrames(ScreenX, ScreenY);
+	const int64 NewHover = bNativeWindowUnderPointer || ScreenX < 0.f || ScreenY < 0.f
+		? -1 : HitTestFrames(ScreenX, ScreenY);
 
 	if (NewHover != HoverFrameHandle)
 	{
 		const auto MotionAllowed=[&](int64 H) { const auto* B=GetButtonWidget(H); const auto* D=GetFrameDef(H); return !B || B->GetIsEnabled() || (D && D->bMotionScriptsWhileDisabled); };
-		// Dispatch OnLeave for the old frame
-		if (HoverFrameHandle >= 0 && EventSystem && MotionAllowed(HoverFrameHandle))
-		{
-			EventSystem->RunFrameScript(HoverFrameHandle, TEXT("OnLeave"), {TEXT("0")});
-		}
-
 		const int64 OldHover=HoverFrameHandle;
 		HoverFrameHandle = NewHover;
+		// The original installs the new focus before dispatching either callback.
+		if (OldHover >= 0 && EventSystem && MotionAllowed(OldHover))
+		{
+			EventSystem->RunFrameScript(OldHover, TEXT("OnLeave"), {TEXT("0")});
+		}
 		RefreshButtonVisuals(OldHover); RefreshButtonVisuals(NewHover);
 
 		// Dispatch OnEnter for the new frame

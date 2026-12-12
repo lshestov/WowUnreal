@@ -231,12 +231,15 @@ public:
     bool GlyphMatchesSocket(uint32 Socket) const;
     bool PlaceGlyph(uint32 Socket);
     void CancelGlyphUse();
-    struct FPendingItemSpell { uint32 Spell=0; uint64 Source=0; uint8 Bag=255,Slot=0; };
-    FPendingItemSpell PendingItemSpell;
     bool BeginItemSpell(uint32 Spell,uint64 Source=0,uint8 Bag=255,uint8 Slot=0);
     bool HasPendingItemSpell() const;
+    uint32 GetPendingItemSpellId() const { return HasPendingItemSpell() ? PendingItemSpell.Spell : 0; }
+    bool HasPendingWorldItemSpell() const;
+    bool GetPendingWorldItemSpell(uint32& Spell, uint32& ItemEntry) const;
     void CancelItemSpell();
+    void CancelItemSpellForSource(uint64 ItemGuid);
     bool TargetItemSpell(uint64 ItemGuid,bool Trade=false);
+    bool TargetWorldItemSpell(uint64 ObjectGuid);
     void SendRemoveGlyph(uint32 Socket);
     static TArray<uint8> BuildUseItemPacket(uint8 Bag,uint8 Slot,uint64 ItemGuid,uint32 SpellId,uint64 ExplicitTargetGuid=0,uint32 GlyphSocket=0,uint8 CastCount=0);
     void SendSetTitle(int32 TitleIndex);
@@ -413,6 +416,7 @@ private:
     friend class FIdleWowPartyInvitePacketTest;
     friend class FWowPetActionBarEditingTest;
     friend class FWowBagItemOpeningTest;
+    friend class FWowQuestWorldItemTargetTest;
     friend class FWowWorldEntryRecoveryTest;
     friend class FWowWorldSocketRecoveryTest;
     friend class AWowLoginTestGameMode;
@@ -476,6 +480,15 @@ private:
     TArray<FWowRealmInfo> CachedRealms;
     TArray<FWowCharacterInfo> CachedCharacters;
     int64 TargetGuid = 0;
+    struct FPendingItemSpell
+    {
+        uint32 Spell = 0;
+        uint64 Source = 0;
+        uint8 Bag = 255, Slot = 0;
+        bool bWorldObject = false;
+    };
+    FPendingItemSpell PendingItemSpell;
+    const FWowItemEntity* ResolvePendingItemSpellSource() const;
     FCursorPayloadState CursorPayload;
     bool RepairCursor=false;
     const FWowItemEntity* ResolveCursorSource(uint8 Bag,uint8 Slot) const;

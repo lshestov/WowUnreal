@@ -101,6 +101,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_FEATURE_SYSTEM_STATUS   = 0x03C9;
     inline constexpr uint16 SMSG_UPDATE_OBJECT           = 0x00A9;
     inline constexpr uint16 SMSG_DESTROY_OBJECT          = 0x00AA;
+    inline constexpr uint16 SMSG_GAMEOBJECT_CUSTOM_ANIM = 0x00B3;
     inline constexpr uint16 SMSG_GAMEOBJECT_DESPAWN_ANIM = 0x0215;
     inline constexpr uint16 SMSG_MONSTER_MOVE            = 0x00DD;
     inline constexpr uint16 SMSG_MONSTER_MOVE_TRANSPORT  = 0x02AE;
@@ -185,6 +186,8 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_STANDSTATECHANGE        = 0x0101;
     inline constexpr uint16 SMSG_CANCEL_COMBAT           = 0x014E;
     inline constexpr uint16 SMSG_PLAY_OBJECT_SOUND       = 0x0278;
+    inline constexpr uint16 SMSG_FISH_NOT_HOOKED          = 0x01C8;
+    inline constexpr uint16 SMSG_FISH_ESCAPED             = 0x01C9;
     inline constexpr uint16 SMSG_PLAY_SPELL_VISUAL        = 0x01F3;
     inline constexpr uint16 SMSG_PLAY_SPELL_IMPACT        = 0x01F7;
     inline constexpr uint16 SMSG_PLAY_SOUND              = 0x02D2;

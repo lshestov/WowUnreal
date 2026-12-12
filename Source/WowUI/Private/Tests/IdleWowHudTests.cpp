@@ -2734,6 +2734,33 @@ bool FUiRegionControls::RunTest(const FString&)
     TestTrue(TEXT("A frame anchored to the texture follows its new rectangle"),!Before.Equals(After,.1) && FMath::IsNearlyEqual(After.X+After.Z/2,F.Frames.GetRegionRect(TEXT("OwnerTexture")).X+48,.1));
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMouseFocus,"WowUnreal.Hud.MouseFocus",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudMouseFocus::RunTest(const FString&)
+{
+    FHudFixture F;
+    if (!TestTrue(TEXT("Create a named frame and an anonymous frame with real hit regions"), F.Lua.ExecuteString(TEXT(R"LUA(
+        FocusA=CreateFrame('Frame','FocusA',UIParent)
+        FocusA:SetSize(80,40); FocusA:SetPoint('TOPLEFT',UIParent,'TOPLEFT',40,-40); FocusA:EnableMouse(true)
+        FocusB=CreateFrame('Frame',nil,UIParent)
+        FocusB:SetSize(80,40); FocusB:SetPoint('TOPLEFT',UIParent,'TOPLEFT',160,-40); FocusB:EnableMouse(true)
+        FocusA:SetScript('OnEnter',function() FocusOnEnter=GetMouseFocus() end)
+        FocusA:SetScript('OnLeave',function() FocusOnLeave=GetMouseFocus() end)
+        FocusB:SetScript('OnEnter',function() FocusOnEnter=GetMouseFocus() end)
+        assert(GetMouseFocus()==nil)
+    )LUA")))) return false;
+    F.Frames.RefreshLayout();
+    const float Scale = F.Frames.GetScreenScale();
+    F.Frames.UpdateMouseHover(80*Scale,60*Scale);
+    TestTrue(TEXT("Named focus returns the existing object before OnEnter"), F.Lua.ExecuteString(TEXT("assert(GetMouseFocus()==FocusA and FocusOnEnter==FocusA)")));
+    F.Frames.UpdateMouseHover(200*Scale,60*Scale);
+    TestTrue(TEXT("Anonymous focus is identical in Lua and installed before OnLeave"), F.Lua.ExecuteString(TEXT("assert(GetMouseFocus()==FocusB and FocusOnEnter==FocusB and FocusOnLeave==FocusB)")));
+    TestTrue(TEXT("Hiding the focused frame invalidates its focus"), F.Lua.ExecuteString(TEXT("FocusB:Hide(); assert(GetMouseFocus()==nil)")));
+    F.Frames.UpdateMouseHover(80*Scale,60*Scale,true);
+    TestTrue(TEXT("A native Slate window excludes covered FrameXML focus"), F.Lua.ExecuteString(TEXT("assert(GetMouseFocus()==nil)")));
+    F.Frames.UpdateMouseHover(-1,-1);
+    return TestTrue(TEXT("No focus outside the game viewport"), F.Lua.ExecuteString(TEXT("assert(GetMouseFocus()==nil)")));
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUiButtonInputStates,"WowUnreal.Hud.ButtonInputStates",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FUiButtonInputStates::RunTest(const FString&)
 {
