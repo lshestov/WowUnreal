@@ -70,6 +70,20 @@ compatibility work.
   Macro changes save immediately and survive ReloadUI, including UTF-8 text.
   The multiline editor supports caret placement, insertion, wrapping and scroll
   notifications. Engine font fallback renders Cyrillic absent from enUS fonts.
+- Action-bar macro presentation follows the selected spell or carried item.
+  The original button receives slot updates when Shift, Ctrl, Alt or the
+  selected target changes the result. See [macro support](Macros.md).
+- Pet actions provide the original command and stance tokens, spell rank,
+  optional detailed descriptions and remaining cooldown. Possession uses
+  control auras and puppet summons from SummonProperties.dbc. The ten
+  Ctrl+number keys follow DefaultBindings.wtf. Each press highlights the
+  button and release runs the action, even when Ctrl is released first.
+- Quest tracker item links, tooltips, range, cooldown and use resolve one
+  carried instance by quest log row. The verification checks a missing bag
+  entry even when its entity is cached. Recall descriptions use the current
+  server bind area or the localized inn label until that area is known.
+- Title-screen MP3 playback is verified via the Windows master submix.
+  See [login scenes](LoginScreen.md) for tab changes and audio lifetime.
 - Live combat-log entries for melee damage/misses, direct spell damage and
   healing, environmental damage and observed unit deaths. Bounded history,
   event/GUID/object-mask filters and cursor traversal survive ReloadUI.
@@ -122,9 +136,9 @@ transactionally. Active-spec and glyph notifications preserve numeric arguments.
 The Windows Editor and packaged Development client are built from the same
 source tree. `WowUnreal.Hud`, `WowUnreal.UI`, `WowUnreal.Gameplay` and the related
 player, collision, equipment, lighting, rendering, traversal and performance
-suites cover both isolated controls and live protocol state. The interface
-regression set, including runtime animation and world parsers, contains 163 tests. Existing optional character texture-layout
-DBC and test-fixture size warnings remain.
+suites cover both isolated controls and live protocol state. See the
+[December follow-up](DecemberFollowup.md) for the editor test inventory,
+earlier warnings and installed-client scenarios.
 
 Native gameplay probes exercise live server state and rendered UI at 1280x720
 and 1920x1080. Tests restore moved inventory items, temporary action slots and
@@ -153,7 +167,6 @@ Full WoW UI compatibility is **not complete**. In particular:
   [macro support](Macros.md) and [combat-log support](CombatLog.md).
 - Legacy options without an engine-side implementation; persisting a CVar
   does not imply that its associated rendering or gameplay feature exists.
-- MP3 music decoding. WAV playback and finite UI-sound lifetime are supported.
 
 Some unimplemented panels still log missing Lua APIs at bootstrap. They must
 not be advertised as working features or replaced by fabricated game data.

@@ -660,14 +660,19 @@ build, automation, native autologin and rendered screenshot verification):
 - [x] Align the original additive character-selection highlight around all three text lines. Commit 4719946 built, installed and published to main with explicit user approval; 15 final captures individually reviewed at 1280x900, 1280x720 and 1024x768, with 18 cleaned screen cycles. First/middle/last rows, selected-plus-hovered rows and selection beneath the deletion dialog verified using synthetic appearances and real Slate input guards. Paired captures check the original additive colour without changing the scene. No server/database access or full logic regression; whole-screen pixel parity is not claimed.
 
 ### P9: 3D Login Screen Backgrounds
-- [ ] Classic: Dark Portal (WMO + effects)
-- [ ] Burning Crusade: Outland portal
-- [ ] Wrath of the Lich King: Sindragosa/Icecrown
-- [ ] Slow-orbit camera + login music
+- [x] Classic portal preview with the local UI_MainMenu M2, its stonework, two point lights and separate ambient and directional sources.
+- [x] Burning Crusade portal preview with the local Outland model, three point lights, title music and expansion logo.
+- [x] Wrath retains the Icecrown scene, the dragon sequence and the working login form. Switching previews preserves the draft and cancels pending login callbacks.
+- [x] Use the cameras in the installed M2 files. Classic and Burning Crusade have fixed positions, while Wrath supplies 93 position keys. All three tracks use the original SoundEntries records. See [login scenes](Docs/LoginScreen.md).
+
+The two earlier tabs are previews. Only the Wrath client protocol is implemented.
 
 ---
 
 ## Test Infrastructure
+
+- [x] Run Windows checks with `Scripts/Verification/Invoke-EditorChecks.ps1`. The fast default covers all nine tests with previous warnings. Use `-Tests WowUnreal` for the full suite with offscreen D3D12 texture validation. Warnings, failures, skipped tests and missing requested groups fail the run.
+- [x] Validate [macro presentation](Docs/Macros.md), pet and possession tooltips, delayed XML parents and quest tracker items. See [the December follow-up](Docs/DecemberFollowup.md) for the exact scenarios and remaining limits.
 - `./run_game.sh` — Login screen (credentials prefilled)
 - `./run_game.sh --autologin` — Auto-login with first character
 - `./run_game.sh --autologin --createchar` — Create new char + enter world
