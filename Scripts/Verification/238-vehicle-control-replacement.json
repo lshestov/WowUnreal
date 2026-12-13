@@ -1,0 +1,364 @@
+{
+  "description": "Board an isolated temporary Salvaged Siege Engine, transfer control to its stock turret and back with single seat requests, leave normally, and reap the exact summon.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9385.36,
+    "y": 52.5792,
+    "z": 59.7772,
+    "facing": 3.15888
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "board",
+      "phase": "replacement-board",
+      "direction": "tx",
+      "opcode": "03F8",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "boardMover",
+      "phase": "replacement-board",
+      "direction": "tx",
+      "opcode": "026A",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "engineToTurret",
+      "phase": "replacement-child",
+      "direction": "tx",
+      "opcode": "049B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "noTurretReboard",
+      "phase": "replacement-child",
+      "direction": "tx",
+      "opcode": "03F8",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noPassengerSwitchToTurret",
+      "phase": "replacement-child",
+      "direction": "tx",
+      "opcode": "0479",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noControlledExitToTurret",
+      "phase": "replacement-child",
+      "direction": "tx",
+      "opcode": "046D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noPassengerExitToTurret",
+      "phase": "replacement-child",
+      "direction": "tx",
+      "opcode": "0476",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "turretMover",
+      "phase": "replacement-child",
+      "direction": "tx",
+      "opcode": "026A",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "turretToEngine",
+      "phase": "replacement-root",
+      "direction": "tx",
+      "opcode": "049B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "noEngineReboard",
+      "phase": "replacement-root",
+      "direction": "tx",
+      "opcode": "03F8",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noPassengerSwitchToEngine",
+      "phase": "replacement-root",
+      "direction": "tx",
+      "opcode": "0479",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noControlledExitToEngine",
+      "phase": "replacement-root",
+      "direction": "tx",
+      "opcode": "046D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noPassengerExitToEngine",
+      "phase": "replacement-root",
+      "direction": "tx",
+      "opcode": "0476",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "engineMover",
+      "phase": "replacement-root",
+      "direction": "tx",
+      "opcode": "026A",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "leaveFromEngine",
+      "phase": "replacement-exit",
+      "direction": "tx",
+      "opcode": "046D",
+      "minBytes": 31,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "playerMover",
+      "phase": "replacement-exit",
+      "direction": "tx",
+      "opcode": "026A",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitInVehicle('player')); QAReplacementPlayer=assert(UnitGUID('player')); TargetUnit('player'); assert(UnitGUID('target')==QAReplacementPlayer); SendChatMessage('.modify phase 1073741824','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "remember_units",
+      "entry": 33060
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.npc add temp 33060','SAY')"
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 33060,
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')=='Salvaged Siege Engine'",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "QAReplacementEngine=assert(UnitGUID('target')); assert(QAReplacementEngine~=QAReplacementPlayer); FocusUnit('target'); assert(UnitGUID('focus')==QAReplacementEngine); function QAReplacementFindSeat(kind,occupant) for i=1,8 do local seat,name,_,_,canSwitch=UnitVehicleSeatInfo('player',i); if seat==kind and name==occupant and canSwitch then return i end end end; function QAReplacementBar(spell) local b=VehicleMenuBarActionButton1; if not b or not b:IsVisible() or not b.action then return false end; local kind,_,book,id=GetActionInfo(b.action); return kind=='spell' and book=='pet' and id==spell end; print('QA_MOVE replacement-board')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitInVehicle('player') and UnitGUID('vehicle')==QAReplacementEngine and UnitControllingVehicle('player') and CanSwitchVehicleSeat() and QAReplacementFindSeat('Root',UnitName('player')) and QAReplacementFindSeat('Child') and QAReplacementBar(62345)",
+      "timeout": 20
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "lua",
+      "code": "QAVehicleIconFailures = {}\nfunction QAReadVehicleIcons(phase, expected)\n    for i, row in ipairs(expected) do\n        local name = 'VehicleMenuBarActionButton'..i\n        local button, icon = _G[name], _G[name..'Icon']\n        local kind, _, book, id = GetActionInfo(button.action)\n        local texture = GetActionTexture(button.action)\n        local shown = icon:GetTexture()\n        local ok = kind == 'spell' and book == 'pet' and id == row[1] and button:IsVisible() and icon:IsVisible()\n            and type(texture)=='string' and texture:lower():sub(-#row[2]) == row[2] and texture == shown\n        print('QA_BAR', phase, i, id, texture, shown)\n        if not ok then table.insert(QAVehicleIconFailures, phase..'/'..i..' '..tostring(id)..' '..tostring(texture)..' rendered '..tostring(shown)) end\n    end\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QAReadVehicleIcons('01',{{62345, \"ability_vehicle_siegeengineram\"}, {62522, \"inv_misc_enggizmos_12\"}, {62346, \"ability_vehicle_siegeenginecharge\"}})"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "VehicleMenuBarActionButton1Icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "VehicleMenuBarActionButton2Icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "VehicleMenuBarActionButton3Icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "capture",
+      "name": "01-engine-driver"
+    },
+    {
+      "op": "lua",
+      "code": "QAReplacementChildSeat=assert(QAReplacementFindSeat('Child')); print('QA_MOVE replacement-child'); UnitSwitchToVehicleSeat('player',QAReplacementChildSeat)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitInVehicle('player') and UnitControllingVehicle('player') and UnitName('vehicle')=='Salvaged Siege Turret' and UnitGUID('vehicle')~=QAReplacementEngine and QAReplacementFindSeat('Child',UnitName('player'))==QAReplacementChildSeat and QAReplacementFindSeat('Root') and UnitGUID('focus')==QAReplacementEngine and UnitHealth('focus')>0 and QAReplacementBar(62358)",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "QAReplacementTurret=assert(UnitGUID('vehicle')); assert(QAReplacementTurret~=QAReplacementPlayer); print('QA_REPLACEMENT_GUIDS '..QAReplacementPlayer..' '..QAReplacementEngine..' '..QAReplacementTurret)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "lua",
+      "code": "QAReadVehicleIcons('02',{{62358, \"ability_vehicle_siegeenginecannon\"}, {62359, \"inv_misc_missilesmall_red\"}, {64677, \"ability_vehicle_shellshieldgenerator\"}})"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "VehicleMenuBarActionButton1Icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "VehicleMenuBarActionButton2Icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "VehicleMenuBarActionButton3Icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "capture",
+      "name": "02-nested-turret-driver"
+    },
+    {
+      "op": "lua",
+      "code": "local index=assert(QAReplacementFindSeat('Root')); print('QA_MOVE replacement-root'); UnitSwitchToVehicleSeat('player',index)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitInVehicle('player') and UnitGUID('vehicle')==QAReplacementEngine and UnitControllingVehicle('player') and QAReplacementFindSeat('Root',UnitName('player')) and QAReplacementFindSeat('Child')==QAReplacementChildSeat and UnitGUID('Salvaged Siege Turret')==QAReplacementTurret and UnitHealth('Salvaged Siege Turret')>0 and QAReplacementBar(62345)",
+      "timeout": 20
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "lua",
+      "code": "QAReadVehicleIcons('03',{{62345, \"ability_vehicle_siegeengineram\"}, {62522, \"inv_misc_enggizmos_12\"}, {62346, \"ability_vehicle_siegeenginecharge\"}})"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "VehicleMenuBarActionButton1Icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "VehicleMenuBarActionButton2Icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "VehicleMenuBarActionButton3Icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "capture",
+      "name": "03-returned-engine-driver"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CanExitVehicle() and VehicleMenuBarLeaveButton:IsVisible() and VehicleMenuBarLeaveButton:IsEnabled()==1",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE replacement-exit')"
+    },
+    {
+      "op": "click_frame",
+      "name": "VehicleMenuBarLeaveButton",
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitInVehicle('player') and not UnitExists('vehicle') and not UnitControllingVehicle('player')",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE replacement-cleanup')"
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 33060,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAReplacementEngine and UnitName('target')=='Salvaged Siege Engine' and not UnitInVehicle('player')); SendChatMessage('.die','SAY')"
+    },
+    {
+      "op": "wait_new_unit_removed",
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitExists('Salvaged Siege Turret')",
+      "timeout": 40
+    },
+    {
+      "op": "lua",
+      "code": "ClearFocus(); TargetUnit('player'); assert(UnitGUID('target')==QAReplacementPlayer); SendChatMessage('.modify phase 1','SAY'); ClearTarget(); print('QA_REPLACEMENT_CLEANUP')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(#QAVehicleIconFailures==0, table.concat(QAVehicleIconFailures, ' / '))"
+    }
+  ]
+}

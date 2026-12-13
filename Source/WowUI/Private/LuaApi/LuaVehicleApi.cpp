@@ -185,12 +185,18 @@ void WowLuaApi::UpdateVehicleState(lua_State* L)
 {
     auto* C=GetContext(L);
     if (!C || !C->EventSystem || !C->ConnectionManager) return;
-    const bool bVehicleActionBar = C->ConnectionManager->PacketHandler.HasControlledVehicleActionBar();
-    if (bVehicleActionBar != C->bDisplayedVehicleActionBar)
+    const auto& Handler = C->ConnectionManager->PacketHandler;
+    const uint64 ActionBarGuid = Handler.HasControlledVehicleActionBar() ? Handler.PetActionBar.PetGuid : 0;
+    if (ActionBarGuid != C->DisplayedVehicleActionBarGuid)
     {
-        C->bDisplayedVehicleActionBar = bVehicleActionBar;
-        C->EventSystem->FireEvent(TEXT("ACTIONBAR_PAGE_CHANGED"));
-        C->EventSystem->FireEvent(TEXT("UPDATE_BONUS_ACTIONBAR"));
+        const bool bPageChanged = (ActionBarGuid == 0) != (C->DisplayedVehicleActionBarGuid == 0);
+        C->DisplayedVehicleActionBarGuid = ActionBarGuid;
+        if (bPageChanged)
+        {
+            C->EventSystem->FireEvent(TEXT("ACTIONBAR_PAGE_CHANGED"));
+            C->EventSystem->FireEvent(TEXT("UPDATE_BONUS_ACTIONBAR"));
+        }
+        // A new vehicle can make the same numbered slots usable after the pet packet.
         C->EventSystem->FireEventNumbers(TEXT("ACTIONBAR_SLOT_CHANGED"), {0.});
     }
     const auto V=View(L,true);
