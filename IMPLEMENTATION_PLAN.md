@@ -54,6 +54,8 @@ See the [Windows results](Docs/IsolatedInteractions.md#guild-logs-raid-resets-an
 
 The same 893-direction static sample now has 153 directions under review, 89 outgoing and 64 incoming. The two guild log directions, the extension request and the calendar lockout update all had live packet evidence.
 
+- [x] [Remote player movement](Docs/IsolatedInteractions.md#remote-player-movement) after a corrected login position, while jumping, and at the end of a run. Confirmed the observer's actor height against movement relays on two clients.
+
 ### Next work
 
 - [ ] Verify the guild bank when a permission change or a disconnect interrupts a move. Exercise a rejected withdrawal and reconcile confirmed inventory and bank snapshots before enabling regular player writes.

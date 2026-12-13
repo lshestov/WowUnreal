@@ -15,6 +15,7 @@
 #include "WowSkyManager.h"
 #include "WowSpellMissile.h"
 #include "WowPlayerCharacter.h"
+#include "WowLocalMovementTransitions.h"
 #include "WowAnimationController.h"
 #include "WowCharacterBuilder.h"
 #include "WowM2AnimInstance.h"
@@ -226,6 +227,164 @@ struct FWowGameplayProbe
     };
     bool bMeasureFirstControllable = false;
     TOptional<FInputFrame> WorldVerifyFrame, WaitWorldFrame, WaitFloorFrame;
+
+    struct FRemotePlayerPose
+    {
+        TWeakObjectPtr<AActor> Actor;
+        FVector InitialNetwork = FVector::ZeroVector;
+        FVector GroundNetwork = FVector::ZeroVector;
+        double RelayAt = 0.0;
+        double LandingAt = 0.0;
+        double StoppedAt = 0.0;
+        double PeakNetworkRiseCm = 0.0;
+        double PeakVisualRiseCm = 0.0;
+        bool bSawAirborne = false;
+    } RemotePlayerPose;
+
+    bool ObserveRemotePlayerPose(AWowGameplayController& C, const FJsonObject& Step, double Now)
+    {
+        const FString Phase = Step.GetStringField(TEXT("phase"));
+        const FString Label = Step.GetStringField(TEXT("label"));
+        const uint64 Guid = static_cast<uint64>(Step.GetIntegerField(TEXT("guid")));
+        auto& Entities = C.ConnectionManager->PacketHandler.EntityManager;
+        const auto* Player = Entities.FindPlayer(Guid);
+        AActor* Actor = C.SpawnedEntityActors.FindRef(Guid).Get();
+        if (!Player || Guid == Entities.LocalPlayerGuid || !IsValid(Actor) || Player->GetHealth() <= 0)
+            return false;
+
+        const auto& Move = Player->Movement;
+        const bool bAirborne = (Move.MoveFlags & (WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR)) != 0;
+        constexpr uint32 Locomotion = WowLocalMovement::VerticalMask |
+            WowLocalMovement::VerticalModes | WowMovementFlags::ON_TRANSPORT | WowMovementFlags::DISABLE_GRAVITY |
+            WowMovementFlags::HOVER;
+        if (Guid == C.ControlledUnitGuid || Player->VehicleId || Move.bHasActiveSpline || Move.TransportGuid ||
+            Move.KnockbackReceivedAt > 0.0 || (Move.MoveFlags & Locomotion) ||
+            (Phase != TEXT("walk") && (Move.MoveFlags & WowLocalMovement::HorizontalMask)))
+        {
+            Failure = TEXT("Unexpected movement mode during remote player pose check");
+            return false;
+        }
+
+        const FVector Network = FWowCoordinate::WowToUE(Move.Position);
+        const FVector Actual = Actor->GetActorLocation();
+        const double ErrorCm = FVector::Dist(Actual, Network);
+        const auto Record = [&](const FString& Suffix, double At)
+        {
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("guid"), LexToString(Guid));
+            Row->SetNumberField(TEXT("frame"), double(GFrameCounter));
+            Row->SetNumberField(TEXT("elapsedSeconds"), Now - At);
+            Row->SetStringField(TEXT("visualWoW"), FWowCoordinate::UEToWow(Actual).ToString());
+            Row->SetStringField(TEXT("networkWoW"), Move.Position.ToString());
+            Row->SetNumberField(TEXT("visualZCm"), Actual.Z);
+            Row->SetNumberField(TEXT("networkZCm"), Network.Z);
+            Row->SetNumberField(TEXT("errorCm"), ErrorCm);
+            Row->SetNumberField(TEXT("verticalErrorCm"), Actual.Z - Network.Z);
+            Row->SetNumberField(TEXT("peakNetworkRiseCm"), RemotePlayerPose.PeakNetworkRiseCm);
+            Row->SetNumberField(TEXT("peakVisualRiseCm"), RemotePlayerPose.PeakVisualRiseCm);
+            Row->SetBoolField(TEXT("airborne"), bAirborne);
+            Inspections->SetObjectField(Label + Suffix, Row);
+            UE_LOG(LogTemp, Log, TEXT("GameplayProbe: remote pose %s guid=%llu visualZCm=%.2f networkZCm=%.2f errorCm=%.2f"),
+                *(Label + Suffix), Guid, Actual.Z, Network.Z, ErrorCm);
+        };
+        auto& Pose = RemotePlayerPose;
+        constexpr double SettleSeconds = 0.7;
+        constexpr double MaxPositionErrorCm = 5.0;
+
+        if (Phase == TEXT("spawn") && !bInvoked)
+        {
+            bInvoked = true;
+            Pose = {};
+            Pose.Actor = Actor;
+            Pose.InitialNetwork = Network;
+            Record(TEXT("-created"), Now);
+            if (bAirborne || FMath::Abs(Move.Position.Z - Step.GetNumberField(TEXT("initialZ"))) > .02 || ErrorCm > 5.0)
+                Failure = TEXT("Observer missed the remote player's untouched spawn pose");
+            return false;
+        }
+        if (Pose.Actor.Get() != Actor)
+        {
+            Failure = TEXT("Remote player actor changed during the pose check");
+            return false;
+        }
+
+        if (Phase == TEXT("spawn"))
+        {
+            if (bAirborne || FVector::Dist2D(Pose.InitialNetwork, Network) > 5.0)
+            {
+                Failure = TEXT("Remote player moved before the stationary spawn check");
+                return false;
+            }
+            if (Pose.RelayAt == 0.0)
+            {
+                if (Pose.InitialNetwork.Z - Network.Z < 40.0) return false;
+                Pose.RelayAt = Now;
+                Pose.GroundNetwork = Network;
+                Record(TEXT("-relay"), Now);
+                return false;
+            }
+            if (Now - Pose.RelayAt < SettleSeconds) return false;
+            Record(TEXT("-settled"), Pose.RelayAt);
+            if (FVector::Dist(Pose.GroundNetwork, Network) > MaxPositionErrorCm || ErrorCm > MaxPositionErrorCm)
+                Failure = TEXT("Remote player did not visually converge after the first stationary position correction");
+            return Failure.IsEmpty();
+        }
+
+        if (Phase == TEXT("walk"))
+        {
+            if (!Pose.bSawAirborne || Pose.LandingAt == 0.0 || bAirborne)
+            {
+                Failure = TEXT("Remote walk requires a completed jump and a grounded player");
+                return false;
+            }
+            if ((Move.MoveFlags & WowLocalMovement::HorizontalMask) || FVector::Dist2D(Network, Pose.GroundNetwork) < 150.0)
+            {
+                Pose.StoppedAt = 0.0;
+                return false;
+            }
+            if (Pose.StoppedAt == 0.0) Pose.StoppedAt = Now;
+            if (Now - Pose.StoppedAt < SettleSeconds) return false;
+            Record(TEXT("-settled"), Pose.StoppedAt);
+            if (ErrorCm > MaxPositionErrorCm) Failure = TEXT("Remote player did not reach the network stop position");
+            return Failure.IsEmpty();
+        }
+        if ((Phase != TEXT("jump") && Phase != TEXT("rise")) || Pose.RelayAt == 0.0)
+        {
+            Failure = TEXT("Remote jump measurement requires a completed spawn measurement");
+            return false;
+        }
+        if (bAirborne)
+        {
+            if (!Pose.bSawAirborne) Record(TEXT("-airborne"), Now);
+            Pose.bSawAirborne = true;
+            Pose.PeakNetworkRiseCm = FMath::Max(Pose.PeakNetworkRiseCm, Network.Z - Pose.GroundNetwork.Z);
+            Pose.PeakVisualRiseCm = FMath::Max(Pose.PeakVisualRiseCm, Actual.Z - Pose.GroundNetwork.Z);
+            if (Phase == TEXT("rise") && Pose.PeakVisualRiseCm >= 130.0)
+            {
+                Record(TEXT("-visible"), Now);
+                return true;
+            }
+            return false;
+        }
+        if (!Pose.bSawAirborne) return false;
+        if (Phase == TEXT("rise"))
+        {
+            Failure = TEXT("Remote jump ended before the model rose 130 cm");
+            return false;
+        }
+        if (Pose.LandingAt == 0.0)
+        {
+            Pose.LandingAt = Now;
+            Record(TEXT("-landing"), Now);
+            return false;
+        }
+        if (Now - Pose.LandingAt < SettleSeconds) return false;
+        Record(TEXT("-settled"), Pose.LandingAt);
+        if (FVector::Dist(Pose.GroundNetwork, Network) > MaxPositionErrorCm || ErrorCm > MaxPositionErrorCm ||
+            Pose.PeakNetworkRiseCm < 140.0 || FMath::Abs(Pose.PeakVisualRiseCm - Pose.PeakNetworkRiseCm) > 0.15 * Pose.PeakNetworkRiseCm)
+            Failure = TEXT("Remote jump lacked visible lift or did not return to the stationary ground pose");
+        return Failure.IsEmpty();
+    }
     TOptional<FInputFrame> FirstControllableFrame, FirstGroundedControllableFrame;
 
     void ObserveInput(AWowGameplayController& C, bool bGamePaused)
@@ -1488,7 +1647,12 @@ struct FWowGameplayProbe
         if(Op.StartsWith(TEXT("offline_")) && (!C.bOfflineUiPreview || Connection->GetState()!=EWowSessionState::Disconnected))
         {Failure=TEXT("Offline fixture operations require the disconnected UI preview"); Finish(C,false); return;}
 #if !UE_BUILD_SHIPPING
-        if (Op == TEXT("qa_guild_sync"))
+        if (Op == TEXT("observe_remote_player_pose"))
+        {
+            Done = ObserveRemotePlayerPose(C, *Step, Now);
+            if (!Failure.IsEmpty()) { Finish(C, false); return; }
+        }
+        else if (Op == TEXT("qa_guild_sync"))
         {
             bool bFixture = false;
             if (!Spec->TryGetBoolField(TEXT("qaIsolatedGuildWriter"), bFixture) || !bFixture ||

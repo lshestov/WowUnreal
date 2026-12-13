@@ -129,3 +129,9 @@ Use the offline HUD runner with `pet-name-scales-offline.json`. This observation
 Run `make_hunter_routes.py` with a disposable level 40 hunter named Banktester beside Erma (6749) in Goldshire. Use a renameable level 40 wolf named Trailwolf, the active slot and an unlocked stable slot containing Bramble, a different level 40 boar. The realm must reject one-letter pet names. The second route permanently removes the active pet. Keep the fixture separate from any existing account.
 
 Launch `hunter/rename.json`, `hunter/abandon.json` and `hunter/cleanup.json` in order with fresh sessions. After each logout, compare character_pet, pet_spell and the original stored pet number. Expect Ashrunner with the original active number, then an empty active slot twice. Never substitute a GM rename for the portrait and two confirmation dialogs. Erma's service is selected by its English option text.
+
+## Remote player position and jump
+
+Use `make_peer_pose_routes.py --measure` with Banktester (GUID 1) and Bankkeeper (GUID 2) near the Stormwind guild vault. Start the observer at (-8932.72, 619.49, 100.59) and the other player at (-8932.37, 619.68, 100.59). Let the first client reach the floor and log `peers-observer-ready` before connecting the second. Restore both positions between runs. The test deliberately starts above the local floor so the first movement relay carries a measurable correction.
+
+The observer compares the visual actor root with the last position of the same network entity. The test allows a 5 cm error 0.7 seconds after the first correction, after landing and after stopping. The jump needs at least 140 cm of network rise and 130 cm of visual rise, with peaks within 15% of each other. These are regression tolerances for this fixture. Check both ends of the jump, landing and motion packets. Without `--measure`, the generator outputs a visual control compatible with earlier builds.

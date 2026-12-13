@@ -86,6 +86,17 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowGameplay, Log, All);
 
 namespace
 {
+bool UsesRemoteFootMovement(const FWowEntity& Entity, uint64 ControlledUnitGuid)
+{
+    const auto& Move = Entity.Movement;
+    constexpr uint32 OtherModes = WowLocalMovement::VerticalMask | WowLocalMovement::VerticalModes |
+        WowMovementFlags::ON_TRANSPORT | WowMovementFlags::DISABLE_GRAVITY | WowMovementFlags::HOVER;
+    return Entity.IsPlayer() && Entity.Guid != ControlledUnitGuid && Entity.GetHealth() > 0 && !Entity.VehicleId &&
+        !Move.bHasActiveSpline && !Move.TransportGuid && Move.SplineFlightFallStartedAt <= 0.0 &&
+        Move.KnockbackReceivedAt <= 0.0 && !(Move.MoveFlags & OtherModes) &&
+        !(Move.MoveFlags2 & WowMovementFlag2::DisableGravity);
+}
+
 FItemUiDbc::FWeaponSequences GetMeleeSequences(const FWowPacketHandler& Handler, const FWowEntity& Entity, bool Offhand = false)
 {
     const uint16 Slot = Offhand ? 1 : 0;
@@ -1502,7 +1513,7 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 		}
 		// Non-local entity: update actor position if we spawned one
 		// Don't override position when entity is moving via spline (SMSG_MONSTER_MOVE).
-		// Instead, smoothly lerp to the server position to avoid teleporting.
+		// Remote players on foot converge toward this pose in Tick, including between relays.
 		TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Entity.Guid);
 		if (ActorPtr && *ActorPtr) ApplyUnitScale(ActorPtr->Get(), Entity);
 		if (ActorPtr && *ActorPtr) UpdateWorldHandEquipment(Entity, ActorPtr->Get());
@@ -1520,7 +1531,7 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 				{
 					(*ActorPtr)->SetActorLocation(UEPos);
 				}
-				else if (Dist > 5.0f) // Small threshold to avoid jitter
+				else if (Dist > 5.0f && !UsesRemoteFootMovement(Entity, ControlledUnitGuid))
 				{
 					// Lerp toward server position (smooth over ~0.3s at 60fps)
 					FVector Smoothed = FMath::VInterpTo(CurrentPos, UEPos, GetWorld()->GetDeltaSeconds(), 5.0f);
@@ -3229,6 +3240,24 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
                 UEPos.Z += NpcGroundOffsets.FindRef(Entity.Guid);
                 if (UEPos.ContainsNaN()) continue; // Skip invalid positions
                 (*ActorPtr)->SetActorLocation(UEPos);
+            }
+            else if (UsesRemoteFootMovement(Entity, ControlledUnitGuid) && Entity.Movement.Position != FVector::ZeroVector)
+            {
+                AActor& Actor = *ActorPtr->Get();
+                const FVector Goal = FWowCoordinate::WowToUE(Entity.Movement.Position);
+                const FVector Current = Actor.GetActorLocation();
+                if (!Goal.ContainsNaN() && !Current.Equals(Goal))
+                {
+                    // Settle small corrections exactly. Follow short airborne samples fast enough
+                    // to show the apex even when the realm sends only a few updates per jump.
+                    const bool bAirborne = (Entity.Movement.MoveFlags &
+                        (WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR)) != 0;
+                    const double Rate = bAirborne ? 18.0 : 10.0;
+                    constexpr double CloseEnoughCm = 1.0;
+                    const FVector Position = FVector::DistSquared(Current, Goal) <= FMath::Square(CloseEnoughCm)
+                        ? Goal : FMath::Lerp(Current, Goal, 1.0 - FMath::Exp(-Rate * DeltaTime));
+                    Actor.SetActorLocation(Position);
+                }
             }
             if (Base) (*ActorPtr)->SetActorRotation(FRotator(0,-FMath::RadiansToDegrees(Entity.Movement.Orientation),0));
             else UpdateEntityFacing(Entity, ActorPtr->Get());
