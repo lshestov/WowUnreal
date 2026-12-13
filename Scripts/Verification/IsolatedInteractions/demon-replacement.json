@@ -1,0 +1,216 @@
+{
+  "description": "Replace one live Enslave Demon target with another, then dismiss the second through the stock pet frame menu.",
+  "character": "Banktester",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 9,
+  "qaLevel": 40,
+  "qaGm": true,
+  "qaSpells": [
+    1098
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "castFirst",
+      "phase": "enslave-first",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "firstBar",
+      "phase": "enslave-first",
+      "direction": "rx",
+      "opcode": "0179",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "firstFollow",
+      "phase": "enslave-first",
+      "direction": "tx",
+      "opcode": "0175",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "castSecond",
+      "phase": "replace-demon",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "clearFirstThenSecondBar",
+      "phase": "replace-demon",
+      "direction": "rx",
+      "opcode": "0179",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "secondFollow",
+      "phase": "replace-demon",
+      "direction": "tx",
+      "opcode": "0175",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "keepPlayerMover",
+      "phase": "replace-demon",
+      "direction": "tx",
+      "opcode": "026A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "dismissSecond",
+      "phase": "dismiss",
+      "direction": "tx",
+      "opcode": "0175",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "clearOnDismiss",
+      "phase": "dismiss",
+      "direction": "rx",
+      "opcode": "0179",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 145
+    },
+    {
+      "op": "assert_map",
+      "id": 1
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player')=='Banktester' and select(2,UnitClass('player'))=='WARLOCK' and not UnitExists('pet')); assert(IsSpellKnown(1098)); function QAAction(name) for i=1,10 do if GetPetActionInfo(i)==name then return i end end end; function QASendFollow() local slot=assert(QAAction('PET_ACTION_FOLLOW')); PetActionButton_OnClick(_G['PetActionButton'..slot],'LeftButton') end"
+    },
+    {
+      "op": "select_entry",
+      "entry": 3762,
+      "maxYards": 25,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Felmusk Felsworn'); QAFirst=assert(UnitGUID('target')); print('QA_CONTROL first '..QAFirst); print('QA_MOVE enslave-first'); CastSpellByID(1098)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('pet')==QAFirst and PetHasActionBar() and QAAction('PET_ACTION_FOLLOW') and PetActionBarFrame:IsVisible()",
+      "timeout": 14
+    },
+    {
+      "op": "capture",
+      "name": "01-felmusk-felsworn"
+    },
+    {
+      "op": "lua",
+      "code": "QASendFollow()"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "select_entry",
+      "entry": 3763,
+      "maxYards": 25,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Felmusk Shadowstalker' and UnitGUID('pet')==QAFirst); QASecond=assert(UnitGUID('target')); assert(QASecond~=QAFirst); print('QA_CONTROL second '..QASecond); print('QA_MOVE replace-demon'); CastSpellByID(1098)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('pet')==QASecond and PetHasActionBar() and QAAction('PET_ACTION_FOLLOW') and PetActionBarFrame:IsVisible()",
+      "timeout": 14
+    },
+    {
+      "op": "capture",
+      "name": "02-felmusk-shadowstalker"
+    },
+    {
+      "op": "lua",
+      "code": "QASendFollow()"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE dismiss')"
+    },
+    {
+      "op": "click_frame",
+      "name": "PetFrame",
+      "button": "RightButton",
+      "timeout": 6,
+      "xFraction": 0.19
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() for i=1,32 do local b=_G['DropDownList1Button'..i]; if b and b:IsVisible() and b.value=='PET_DISMISS' then QADismissButton=b; return true end end return false end)()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "03-stock-dismiss-menu"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QADismissButton and QADismissButton:IsVisible()); QADismissButton:Click('LeftButton')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitExists('pet') and not PetHasActionBar() and not PetActionBarFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "04-demon-released"
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); print('QA_MOVE cleanup'); SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitAffectingCombat('player') and not UnitExists('pet')",
+      "timeout": 8
+    }
+  ]
+}

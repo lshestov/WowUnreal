@@ -1,0 +1,134 @@
+{
+  "description": "Bankkeeper accepts the NPC offer through the stock Slate button in the background",
+  "character": "Bankkeeper",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "total-npc-accepts",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "one-accept-at-npc",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16,
+      "phase": "quest-npc-accept"
+    },
+    {
+      "name": "no-manual-quest-sharing",
+      "direction": "tx",
+      "opcode": "019D",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Bankkeeper' and UnitLevel('player') == 54)\nassert(GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0 and not UnitIsDead('player'))\nfunction QAQuestRow()\n    for row = 1, GetNumQuestLogEntries() do\n        if select(9, GetQuestLogTitle(row)) == 3702 then return row end\n    end\nend\nfunction QAQuestPairReady()\n    return GetNumPartyMembers() == 1 and UnitName('party1') == 'Banktester' and UnitInRange('party1')\nend\nassert(not QAQuestRow())"
+    },
+    {
+      "op": "lua",
+      "code": "local observer = CreateFrame('Frame')\nobserver:RegisterEvent('PARTY_INVITE_REQUEST')\nobserver:SetScript('OnEvent', function(_, _, inviter) QAQuestInviter = inviter end)\nfunction QAQuestPartyInviteReady()\n    local popup = StaticPopup_FindVisible('PARTY_INVITE')\n    if QAQuestInviter ~= 'Banktester' or not popup or not popup.button1:IsVisible() then return false end\n    QAQuestGroupButton = popup.button1:GetName()\n    return true\nend\nprint('QA_MOVE quest-giver-ready')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestPartyInviteReady()",
+      "timeout": 150
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAQuestGroupButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestPairReady()",
+      "timeout": 20
+    },
+    {
+      "op": "select_entry",
+      "entry": 8879,
+      "maxYards": 6,
+      "timeout": 18
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "quest",
+      "id": 3702,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 3702,
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "capture",
+      "name": "01-npc-quest-offer"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAQuestPairReady() and not QAQuestRow()); print('QA_MOVE quest-npc-accept')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "click": true,
+      "virtualBackgroundClick": true,
+      "label": "background-npc-accept",
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "wait_quest",
+      "id": 3702,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestRow() and IsUnitOnQuest(QAQuestRow(), 'party1') == 1",
+      "timeout": 65
+    },
+    {
+      "op": "capture",
+      "name": "02-npc-accepted-and-member-confirmed"
+    },
+    {
+      "op": "wait",
+      "seconds": 5
+    }
+  ]
+}

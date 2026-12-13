@@ -1,0 +1,313 @@
+{
+  "description": "Drink one Elixir of Dream Vision while the Imp is alive. Drive Dream Vision, then stop the channel and verify the same Imp and its Follow button return.",
+  "character": "Banktester",
+  "qaClass": 9,
+  "qaLevel": 40,
+  "qaGm": true,
+  "qaSpells": [
+    688
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "useOneElixir",
+      "phase": "dream",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "grantDreamControl",
+      "phase": "dream",
+      "direction": "rx",
+      "opcode": "0159",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "dreamBecomesMover",
+      "phase": "dream",
+      "direction": "tx",
+      "opcode": "026A",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "dreamBeginsMoving",
+      "phase": "dream-move",
+      "direction": "tx",
+      "opcode": "00B5",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "dreamStopsMoving",
+      "phase": "dream-move",
+      "direction": "tx",
+      "opcode": "00B7",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "cancelWarlockChannel",
+      "phase": "release",
+      "direction": "tx",
+      "opcode": "0136",
+      "minBytes": 4,
+      "maxBytes": 4,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "revokeDreamAndGrantWarlock",
+      "phase": "release",
+      "direction": "rx",
+      "opcode": "0159",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "warlockReturnsAsMover",
+      "phase": "release",
+      "direction": "tx",
+      "opcode": "026A",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "clearDreamBar",
+      "phase": "release",
+      "direction": "rx",
+      "opcode": "0179",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "refreshSurvivingImp",
+      "phase": "release",
+      "direction": "tx",
+      "opcode": "0279",
+      "minBytes": 0,
+      "maxBytes": 0,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "serverRestoresImpBar",
+      "phase": "release",
+      "direction": "rx",
+      "opcode": "0179",
+      "minBytes": 60,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "useRestoredFollow",
+      "phase": "imp-follow",
+      "direction": "tx",
+      "opcode": "0175",
+      "minBytes": 20,
+      "maxBytes": 20,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "warlockStartsMoving",
+      "phase": "warlock-move",
+      "direction": "tx",
+      "opcode": "00B5",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 145
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player')=='Banktester' and select(2,UnitClass('player'))=='WARLOCK' and IsSpellKnown(688)); function QAAction(name) for i=1,10 do if GetPetActionInfo(i)==name then return i end end end; QAPoses={}; function QARead(label,unit) if unit~='target' then TargetUnit(unit) end; assert(UnitGUID('target') and UnitGUID('target')==UnitGUID(unit)); QAPoseLabel=label; SendChatMessage('.gps','SAY') end; local f=CreateFrame('Frame'); f:RegisterEvent('CHAT_MSG_SYSTEM'); f:SetScript('OnEvent',function(_,_,msg) if not QAPoseLabel or type(msg)~='string' then return end; local x,y=msg:match('X: ([%-%d%.]+) Y: ([%-%d%.]+) Z:'); if x and y then QAPoses[QAPoseLabel]={tonumber(x),tonumber(y)}; print(format('QA_REALM_CONTROL_POSE %s %.4f %.4f',QAPoseLabel,tonumber(x),tonumber(y))); QAPoseLabel=nil end end); function QADistance(a,b) local p,q=QAPoses[a],QAPoses[b]; return math.sqrt((p[1]-q[1])^2+(p[2]-q[2])^2) end; QARead('warlock-before','player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPoses['warlock-before'] and GetItemCount(9197)==1 and GetItemInfo(9197)=='Elixir of Dream Vision'",
+      "timeout": 15
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); print('QA_MOVE summon-imp'); if not UnitExists('pet') then CastSpellByID(688) end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and PetHasActionBar() and QAAction('PET_ACTION_FOLLOW') and QAAction(GetSpellInfo(3110)) and PetActionBarFrame:IsVisible()",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "QAImp=assert(UnitGUID('pet')); print('QA_CONTROL imp '..QAImp)"
+    },
+    {
+      "op": "capture",
+      "name": "01-imp-before-dream"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetItemCount(9197)==1); ClearTarget(); print('QA_MOVE dream'); UseItemByName(9197)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitChannelInfo('player')==GetSpellInfo(11403) and UnitExists('pet') and UnitGUID('pet')~=QAImp and HasPetUI() and not QAAction('PET_ACTION_FOLLOW') and GetItemCount(9197)==0",
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('pet')=='Dream Vision' and PetFrame:IsVisible() and PetName:GetText()==UnitName('pet')",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "QADream=assert(UnitGUID('pet')); print('QA_CONTROL dream '..QADream)"
+    },
+    {
+      "op": "select_entry",
+      "entry": 416,
+      "maxYards": 25,
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAImp and UnitGUID('pet')==QADream and not UnitIsDeadOrGhost('target')); print('QA_CONTROL imp-remains-live '..QAImp)"
+    },
+    {
+      "op": "select_entry",
+      "entry": 7863,
+      "maxYards": 25,
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QADream and UnitName('target')=='Dream Vision'); QARead('dream-before','target')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPoses['dream-before']",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE dream-move')"
+    },
+    {
+      "op": "input_key",
+      "name": "W",
+      "event": "press"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "input_key",
+      "name": "W",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QADream and UnitChannelInfo('player')==GetSpellInfo(11403)); QARead('dream-after','target')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPoses['dream-after']",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QADistance('dream-before','dream-after')>=3); QARead('warlock-held','player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPoses['warlock-held']",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QADistance('warlock-before','warlock-held')<0.15); ClearTarget()"
+    },
+    {
+      "op": "assert_position_unchanged"
+    },
+    {
+      "op": "capture",
+      "name": "02-dream-driven-and-named"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE release'); SpellStopCasting()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitChannelInfo('player') and UnitGUID('pet')==QAImp and PetHasActionBar() and QAAction('PET_ACTION_FOLLOW') and QAAction(GetSpellInfo(3110)) and PetActionBarFrame:IsVisible() and PetName:GetText()==UnitName('pet')",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "03-same-imp-restored"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('pet')==QAImp and GetItemCount(9197)==0); local slot=assert(QAAction('PET_ACTION_FOLLOW')); print('QA_MOVE imp-follow'); PetActionButton_OnClick(_G['PetActionButton'..slot],'LeftButton')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE warlock-move')"
+    },
+    {
+      "op": "input_key",
+      "name": "W",
+      "event": "press"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.9
+    },
+    {
+      "op": "input_key",
+      "name": "W",
+      "event": "release"
+    },
+    {
+      "op": "wait_position_changed",
+      "label": "warlock-walks-after-dream",
+      "minimumYards": 3,
+      "timeout": 7
+    }
+  ]
+}

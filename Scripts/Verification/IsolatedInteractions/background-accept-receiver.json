@@ -1,0 +1,141 @@
+{
+  "description": "Banktester stays in the foreground and selects accept in the stock quest-sharing prompt",
+  "character": "Banktester",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "total-live-confirmations",
+      "direction": "rx",
+      "opcode": "019C",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "one-live-party-confirmation",
+      "direction": "rx",
+      "opcode": "019C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 47,
+      "maxBytes": 47,
+      "phase": "quest-confirm-wait"
+    },
+    {
+      "name": "total-confirm-responses",
+      "direction": "tx",
+      "opcode": "019B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-confirm-before-stock-button",
+      "direction": "tx",
+      "opcode": "019B",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "quest-confirm-wait"
+    },
+    {
+      "name": "stock-button-response",
+      "direction": "tx",
+      "opcode": "019B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4,
+      "phase": "quest-confirm-click"
+    },
+    {
+      "name": "no-ordinary-quest-sharing",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-ordinary-quest-accept",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Banktester' and UnitLevel('player') == 54)\nassert(GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0 and not UnitIsDead('player'))\nfunction QAQuestRow()\n    for row = 1, GetNumQuestLogEntries() do\n        if select(9, GetQuestLogTitle(row)) == 3702 then return row end\n    end\nend\nfunction QAQuestPairReady()\n    return GetNumPartyMembers() == 1 and UnitName('party1') == 'Bankkeeper' and UnitInRange('party1')\nend\nassert(not QAQuestRow())"
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestConfirmations = {}\nlocal observer = CreateFrame('Frame')\nobserver:RegisterEvent('QUEST_ACCEPT_CONFIRM')\nobserver:SetScript('OnEvent', function(_, _, who, title)\n    table.insert(QAQuestConfirmations, {who, title})\nend)\nfunction QAQuestPopupReady()\n    local event = QAQuestConfirmations[1]\n    local popup = StaticPopup_FindVisible('QUEST_ACCEPT')\n    if #QAQuestConfirmations ~= 1 or not event or not popup then return false end\n    if event[1] ~= 'Bankkeeper' or event[2] ~= 'The Smoldering Ruins of Thaurissan' or QAQuestRow() then return false end\n    local label = _G[popup:GetName() .. 'Text']:GetText() or ''\n    if not label:find(event[1], 1, true) or not label:find(event[2], 1, true) then return false end\n    if popup.button1:GetText() ~= YES or popup.button2:GetText() ~= NO then return false end\n    local button = popup.button1\n    if not button:IsVisible() or button:IsEnabled() ~= 1 then return false end\n    QAQuestConfirmButton = button:GetName()\n    return true\nend\nassert(not StaticPopup_FindVisible('QUEST_ACCEPT'))\nprint('QA_MOVE quest-confirm-wait')\nInviteUnit('Bankkeeper')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestPairReady()",
+      "timeout": 35
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestPopupReady()",
+      "timeout": 40
+    },
+    {
+      "op": "capture",
+      "name": "01-stock-group-quest-confirmation"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAQuestPopupReady()); print('QA_MOVE quest-confirm-click')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAQuestConfirmButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('QUEST_ACCEPT')",
+      "timeout": 8
+    },
+    {
+      "op": "wait_quest",
+      "id": 3702,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestRow() and GetQuestLogTitle(QAQuestRow()) == 'The Smoldering Ruins of Thaurissan' and IsUnitOnQuest(QAQuestRow(), 'party1') == 1",
+      "timeout": 12
+    },
+    {
+      "op": "key",
+      "name": "L"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QuestLogFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QuestLog_SetSelection(QAQuestRow()); assert(IsUnitOnQuest(QAQuestRow(), 'player') == 1)"
+    },
+    {
+      "op": "capture",
+      "name": "02-confirmed-quest-in-recipient-journal"
+    }
+  ]
+}
