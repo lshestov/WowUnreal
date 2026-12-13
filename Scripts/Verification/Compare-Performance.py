@@ -15,12 +15,17 @@ from pathlib import Path
 TIMESTAMP = re.compile(r"^\[([\d.\-:]+)\]\[\s*(\d+)\](.*)")
 PHASE = re.compile(r"WorldPerformance step=(\S+) map=(\d+)")
 SETTLED = re.compile(r"WorldPerformance settled=(\S+) seconds=([\d.]+) tiles=(\d+)")
+SAMPLE = re.compile(r"WorldPerformance sample phase=(\S+) engineFrame=(\d+) wallMs=[\d.]+")
 PROBE_STEP = re.compile(r"GameplayProbe: step (\d+) (\w+)")
 SCOPE = re.compile(r"StreamPerf stage=(\w+) ms=([\d.]+)(?: frame=(\d+))?")
 BUDGET = re.compile(r"StreamBudget jobs=(\d+) terrain=(\d+) ms=([\d.]+) frame=(\d+)")
 INITIAL_TILE = re.compile(r"Initial tile (-?\d+),(-?\d+) loaded \((\d+)/(\d+)\)")
 QUEUE = ("pendingTiles", "pendingWmoGroups", "pendingDoodadTiles", "pendingLod1", "preparedSlots")
-OFFLINE_COLUMNS = ("wallFrameMs", "gameThreadMs", "renderThreadMs", "gpuMs", "drawCalls", *QUEUE)
+OFFLINE_COLUMNS = ("wallFrameMs", "gameThreadMs", "renderThreadMs", "gpuMs", "presentMs", "drawCalls", *QUEUE)
+FRAME_TIMESTAMPS = (
+    "intervalStartSinceSetupMs", "intervalEndSinceSetupMs", "gameBeginSinceSetupMs",
+    "lastGameEndSinceSetupMs", "initialSetupEndSinceSetupMs",
+)
 SNAPSHOT = (
     "workingSetMiB", "privateMiB", "peakPrivateMiB", "tiles", "lod1Tiles", "wdlTiles", "missingTerrainCoverage",
     "terrainSections", "terrainMaterialSlots", "wmoGroups", "wmoShadowCasters", "doodadInstances", "uobjects",
@@ -79,7 +84,7 @@ def event(when, modulo, line, first):
 
 def parse_log(path):
     scopes, budget_batches = [], []
-    phases, probe_steps, markers = {}, {}, {}
+    phases, probe_steps, markers, sample_events = {}, {}, {}, {}
     first = phase = None
     if path:
         with path.open(encoding="utf-8-sig", errors="replace") as stream:
@@ -101,6 +106,8 @@ def parse_log(path):
                     phases.setdefault(match[1], {})["settled"] = {
                         **event(when, int(slot), number, first), "secondsInPhase": float(match[2]), "tiles": int(match[3]),
                     }
+                if match := SAMPLE.search(message):
+                    sample_events[match[1], int(match[2])] = event(when, int(slot), number, first)
                 if match := PROBE_STEP.search(message):
                     index = int(match[1])
                     phase = f"{index}:{match[2]}"
@@ -115,6 +122,7 @@ def parse_log(path):
                                            "engineFrame": int(match[4]), "phase": phase, **event(when, int(slot), number, first)})
                 for key, needle in (
                     ("initialTilesQueued", "Initial load: "),
+                    ("engineInitEnd", "Leaving FEngineLoop::Init()"),
                     ("spawnTeleport", "Teleported to spawn:"),
                     ("autoTimersArmed", "Auto timers armed after initial terrain load"),
                 ):
@@ -125,7 +133,7 @@ def parse_log(path):
                         markers["initialTerrainTilesLoaded"] = {
                             **event(when, int(slot), number, first), "reportedTiles": int(match[3]), "expectedTiles": int(match[4]),
                         }
-    return scopes, budget_batches, phases, probe_steps, markers
+    return scopes, budget_batches, phases, probe_steps, markers, sample_events
 
 
 def stream_summary(scopes, batches):
@@ -175,10 +183,15 @@ def load_frames(path):
             if not row["phase"] or row["kind"] not in ("ordinary", "diagnostic"):
                 raise ValueError(f"unrecognized phase or frame kind at {path}:{line}")
             result = {"phase": row["phase"], "kind": row["kind"], "csvLine": line}
-            for column in ("elapsedSeconds", *OFFLINE_COLUMNS):
+            for column in ("elapsedSeconds", *OFFLINE_COLUMNS, *FRAME_TIMESTAMPS):
                 value = finite(row.get(column), column, line)
                 if value is not None:
                     result[column] = value
+            for column in ("engineFrame", "previousSampleFrame"):
+                if value := row.get(column):
+                    if not value.isascii() or not value.isdecimal():
+                        raise ValueError(f"invalid {column} at {path}:{line}")
+                    result[column] = int(value)
             if "wallFrameMs" not in result or "elapsedSeconds" not in result:
                 raise ValueError(f"missing wall frame or elapsed time at {path}:{line}")
             phases[row["phase"]].append(result)
@@ -197,7 +210,51 @@ def frame_summary(rows):
     }
 
 
-def offline(paths, log_phases, markers, scopes, budgets):
+def wall_segments(row):
+    start = row.get("intervalStartSinceSetupMs")
+    end = row.get("intervalEndSinceSetupMs")
+    if start is None or end is None:
+        return None
+    begin = row.get("gameBeginSinceSetupMs")
+    previous_end = row.get("lastGameEndSinceSetupMs")
+    setup_end = row.get("initialSetupEndSinceSetupMs")
+    chunks = {}
+    has_begin = begin is not None and start <= begin <= end
+    if setup_end is not None and start <= setup_end <= (begin if has_begin else end):
+        chunks["setup"] = setup_end - start
+        if has_begin:
+            chunks["setupEndToGameBegin"] = begin - setup_end
+        else:
+            chunks["setupEndToSample"] = end - setup_end
+    elif previous_end is not None and start <= previous_end <= (begin if has_begin else end):
+        chunks["previousSampleToLastGameEnd"] = previous_end - start
+        if has_begin:
+            chunks["lastGameEndToGameBegin"] = begin - previous_end
+        else:
+            chunks["lastGameEndToSample"] = end - previous_end
+    elif has_begin:
+        chunks["intervalStartToGameBegin"] = begin - start
+    if has_begin:
+        chunks["gameBeginToSample"] = end - begin
+    return chunks
+
+
+def frame_detail(row, scopes_by_frame, budgets_by_frame, sample_events):
+    engine_frame = row.get("engineFrame")
+    sample_log = sample_events.get((row["phase"], engine_frame))
+    detail = {"sample": row, "wallSegmentsMs": wall_segments(row), "sampleLog": sample_log}
+    if engine_frame is not None:
+        frames = dict.fromkeys((row.get("previousSampleFrame"), engine_frame))
+        detail["streamingLogByFrame"] = [
+            {"engineFrame": frame,
+             "scopes": [scope for scope in scopes_by_frame[frame] if not sample_log or scope["line"] < sample_log["line"]],
+             "batches": [batch for batch in budgets_by_frame[frame] if not sample_log or batch["line"] < sample_log["line"]]}
+            for frame in frames if frame is not None
+        ]
+    return detail
+
+
+def offline(paths, log_phases, markers, scopes, budgets, sample_events):
     report = load_json(paths["offline"])
     raw = load_frames(paths["frames"]) if paths["frames"] else {}
     snapshots = {row["name"]: row for row in report.get("steps", [])}
@@ -222,11 +279,29 @@ def offline(paths, log_phases, markers, scopes, budgets):
                                                   (row for row in budgets if row["phase"] == name))})
         phases[name] = phase
     initial = next(iter(phases.values()), {})
+    all_rows = [row for rows in raw.values() for row in rows]
+    first = all_rows[0] if all_rows else None
+    scopes_by_frame = defaultdict(list)
+    budgets_by_frame = defaultdict(list)
+    for row in scopes:
+        if row["engineFrame"] is not None:
+            scopes_by_frame[row["engineFrame"]].append(row)
+    for row in budgets:
+        budgets_by_frame[row["engineFrame"]].append(row)
+    slow = sorted((row for row in all_rows[1:] if row["wallFrameMs"] > 50), key=lambda row: row["csvLine"])
+    initial_start = initial.get("log", {}).get("start", {}).get("sinceFirstStampedLogSeconds")
+    engine_init_end = markers.get("engineInitEnd", {}).get("sinceFirstStampedLogSeconds")
+    log_start_to_engine_init_end = None
+    if initial_start is not None and engine_init_end is not None and initial_start <= engine_init_end:
+        log_start_to_engine_init_end = (engine_init_end - initial_start) * 1000
     return {"mode": "offline", "passed": report.get("passed"), "phases": phases,
-            "frames": frame_summary([row for rows in raw.values() for row in rows]) if raw else None,
+            "frames": frame_summary(all_rows) if raw else None,
             "framesThroughSettledSnapshots": frame_summary(through_snapshot) if all_snapshots_identified and through_snapshot else None,
             "firstReady": {"markers": markers, "firstSettledSecondsInPhase": initial.get("secondsToSettled"),
-                           "firstSettledLog": initial.get("log", {}).get("settled"), "controllableFrame": None}}
+                           "firstSettledLog": initial.get("log", {}).get("settled"), "controllableFrame": None},
+            "firstSample": frame_detail(first, scopes_by_frame, budgets_by_frame, sample_events) if first else None,
+            "initialPhaseStartToEngineInitEndLogMs": log_start_to_engine_init_end,
+            "laterSamplesAbove50Ms": [frame_detail(row, scopes_by_frame, budgets_by_frame, sample_events) for row in slow]}
 
 
 def observed_wait(steps, logged, op):
@@ -278,9 +353,9 @@ def native(paths, logged, markers, scopes, budgets):
 
 def run(path):
     paths = files(path)
-    scopes, budgets, phases, probe_steps, markers = parse_log(paths["log"])
+    scopes, budgets, phases, probe_steps, markers, sample_events = parse_log(paths["log"])
     if paths["frames"] or paths["offline"] or phases:
-        output = offline(paths, phases, markers, scopes, budgets)
+        output = offline(paths, phases, markers, scopes, budgets, sample_events)
     elif paths["native"] or probe_steps:
         output = native(paths, probe_steps, markers, scopes, budgets)
     else:
@@ -320,6 +395,11 @@ def differences(a, b):
         compare(metric, "streaming", "budget", metric)
     if a["mode"] == "offline":
         compare("first settled in initial phase (s)", "firstReady", "firstSettledSecondsInPhase")
+        compare("first sampled interval (ms)", "firstSample", "sample", "wallFrameMs")
+        compare("initial phase start to engine init end, log (ms)", "initialPhaseStartToEngineInitEndLogMs")
+        for label, key in (("initial setup", "setup"), ("setup end to game frame begin", "setupEndToGameBegin"),
+                           ("game frame begin to first sample", "gameBeginToSample")):
+            compare(f"{label}, wall (ms)", "firstSample", "wallSegmentsMs", key)
         for stat in ("p99", "max", "above50", "above100"):
             compare(f"ordinary frame {stat}", "frames", "ordinary", "wallFrameMs", stat)
         for stat in ("samples", "p99", "max"):
@@ -374,7 +454,7 @@ def print_summary(a, b, delta):
             worst = value_at(record, "frames", "worstOrdinaryFrame")
             if worst:
                 print(f"\n- {label} worst ordinary frame {worst['wallFrameMs']:.3f} ms in {worst['phase']} at phase time "
-                      f"{worst['elapsedSeconds']:.3f} s, CSV line {worst['csvLine']}.")
+                      f"{worst['elapsedSeconds']:.3f} s, CSV line {worst['csvLine']}, engine frame {fmt(worst.get('engineFrame'))}.")
         else:
             worst = record["worstProfiledFrame"]
             if worst:
@@ -384,6 +464,10 @@ def print_summary(a, b, delta):
         if worst_tile:
             print(f"- {label} worst tile finalization {worst_tile['ms']:.3f} ms, log line {worst_tile['line']}"
                   f", engine frame {fmt(worst_tile['engineFrame'])}, phase {fmt(worst_tile['phase'])}.")
+    if a["mode"] == "offline":
+        print("\nThe first interval starts during test-scene setup. Timing segments are wall-clock markers. "
+              "Game, render, GPU and present counters are observations of the engine pipeline. "
+              "The JSON includes game-thread streaming scopes by frame for the first sample and later intervals above 50 ms.")
     print("\nUse matched builds, scenarios and cache arrangements. See Docs/RenderingChecks.md for sampling limits.")
 
 

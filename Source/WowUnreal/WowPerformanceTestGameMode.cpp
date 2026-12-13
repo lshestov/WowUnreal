@@ -20,7 +20,10 @@
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
 #include "HAL/PlatformMemory.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/FileHelper.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "ProfilingDebugging/MiscTrace.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/UObjectArray.h"
 #include "UObject/GarbageCollection.h"
@@ -57,6 +60,7 @@ AWowPerformanceTestGameMode::AWowPerformanceTestGameMode()
 {PrimaryActorTick.bCanEverTick=true; HUDClass=nullptr;}
 void AWowPerformanceTestGameMode::SetupTestScene(UWorld* World,AWowWorldManager* WM)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(WowPerformanceSetup);
     Started=Previous=FPlatformTime::Seconds(); FString Spec,Text;
     if(!FParse::Value(FCommandLine::Get(),TEXT("perfsteps="),Spec) || !FParse::Value(FCommandLine::Get(),TEXT("perfoutput="),Output) || !FFileHelper::LoadFileToString(Text,*Spec))
     {Finish(false,TEXT("Supply readable perfsteps/perfoutput")); return;}
@@ -65,12 +69,32 @@ void AWowPerformanceTestGameMode::SetupTestScene(UWorld* World,AWowWorldManager*
     {Finish(false,TEXT("Invalid route")); return;}
     Steps=*Entries;
     FCoreUObjectDelegates::GetPostGarbageCollect().AddWeakLambda(this,[this](){++GarbageCollections;});
-    Frames=TEXT("phase,kind,elapsedSeconds,wallFrameMs,gameThreadMs,renderThreadMs,gpuMs,drawCalls,pendingTiles,pendingWmoGroups,pendingDoodadTiles,pendingLod1,preparedSlots\n");
+    FCoreDelegates::OnBeginFrame.AddUObject(this, &AWowPerformanceTestGameMode::MarkGameFrameBegin);
+    FCoreDelegates::OnEndFrame.AddUObject(this, &AWowPerformanceTestGameMode::MarkGameFrameEnd);
+    Frames=TEXT("phase,kind,elapsedSeconds,wallFrameMs,gameThreadMs,renderThreadMs,gpuMs,drawCalls,pendingTiles,pendingWmoGroups,pendingDoodadTiles,pendingLod1,preparedSlots,")
+        TEXT("presentMs,engineFrame,previousSampleFrame,intervalStartSinceSetupMs,intervalEndSinceSetupMs,gameBeginSinceSetupMs,lastGameEndSinceSetupMs,initialSetupEndSinceSetupMs\n");
     Sky=World->SpawnActor<AWowSkyManager>(); Sky->TimeOfDay=540; Sky->TimeSpeed=0;
     StartStep();
+    InitialSetupFinished = FPlatformTime::Seconds();
+}
+void AWowPerformanceTestGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    FCoreDelegates::OnBeginFrame.RemoveAll(this);
+    FCoreDelegates::OnEndFrame.RemoveAll(this);
+    Super::EndPlay(EndPlayReason);
+}
+void AWowPerformanceTestGameMode::MarkGameFrameBegin()
+{
+    GameFrameBegan = FPlatformTime::Seconds();
+    BeganGameFrame = GFrameCounter;
+}
+void AWowPerformanceTestGameMode::MarkGameFrameEnd()
+{
+    LastGameFrameEnded = FPlatformTime::Seconds();
 }
 void AWowPerformanceTestGameMode::StartStep()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(WowPerformanceStepSetup);
     if(++Index>=Steps.Num()){Finish(true); return;}
     const auto Step=Steps[Index]->AsObject(); auto* WM=CachedWorldManager.Get();
     const uint32 Map=uint32(Number(Step,TEXT("map"),0));
@@ -103,6 +127,7 @@ void AWowPerformanceTestGameMode::StartStep()
 }
 TSharedPtr<FJsonObject> AWowPerformanceTestGameMode::Snapshot() const
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(WowPerformanceSnapshot);
     auto O=MakeShared<FJsonObject>(); const auto Mem=FPlatformMemory::GetStats();
     O->SetNumberField(TEXT("workingSetMiB"),Mem.UsedPhysical/1048576.); O->SetNumberField(TEXT("privateMiB"),Mem.UsedVirtual/1048576.);
     O->SetNumberField(TEXT("uobjects"),GUObjectArray.GetObjectArrayNumMinusAvailable());
@@ -158,16 +183,43 @@ TSharedPtr<FJsonObject> AWowPerformanceTestGameMode::Snapshot() const
 void AWowPerformanceTestGameMode::Tick(float DT)
 {
     Super::Tick(DT); if(Finished || Index<0 || Index>=Steps.Num()) return;
-    const double Now=FPlatformTime::Seconds(),WallMs=(Now-Previous)*1000.; Previous=Now;
+    const double Now = FPlatformTime::Seconds();
+    const double IntervalStart = Previous;
+    const double WallMs = (Now-IntervalStart)*1000.;
+    Previous = Now;
     if(IsValid(GraphicsEffect)) GraphicsEffect->ExtendEmission(Now+60);
     if(Now-Started>1200){Finish(false,TEXT("1200 second route timeout")); return;}
     const auto Step=Steps[Index]->AsObject(); const FString Name=Step->GetStringField(TEXT("name"));
     auto& Samples=DiagnosticFrames>0?Capture:Ordinary;
     const double Game=FPlatformTime::ToMilliseconds(GGameThreadTime),Render=FPlatformTime::ToMilliseconds(GRenderThreadTime),Gpu=FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+    const double Present = FPlatformTime::ToMilliseconds(GSwapBufferTime);
+    const uint64 EngineFrame = GFrameCounter;
+    const bool bFirstSample = !PreviousSampleFrame.IsSet();
+    const auto SinceSetupMs = [this](double Timestamp) { return (Timestamp - Started) * 1000.; };
     Samples.FindOrAdd(TEXT("wallFrameMs")).Add(WallMs); Samples.FindOrAdd(TEXT("gameThreadMs")).Add(Game);
     Samples.FindOrAdd(TEXT("renderThreadMs")).Add(Render); Samples.FindOrAdd(TEXT("gpuMs")).Add(Gpu); Samples.FindOrAdd(TEXT("drawCalls")).Add(GNumDrawCallsRHI[0]);
-    Samples.FindOrAdd(TEXT("presentMs")).Add(FPlatformTime::ToMilliseconds(GSwapBufferTime));
-    Frames+=FString::Printf(TEXT("%s,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d,%d,%d,%d,%d\n"),*Name,DiagnosticFrames>0?TEXT("diagnostic"):TEXT("ordinary"),Now-PhaseStarted,WallMs,Game,Render,Gpu,GNumDrawCallsRHI[0],CachedWorldManager->GetPendingTileCount(),CachedWorldManager->GetPendingWmoGroupCount(),CachedWorldManager->GetPendingDoodadJobs(),CachedWorldManager->GetPendingLod1Count(),CachedWorldManager->GetPreparedTileCount());
+    Samples.FindOrAdd(TEXT("presentMs")).Add(Present);
+    Frames.Appendf(TEXT("%s,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d,%d,%d,%d,%d,%.6f,%llu,"),
+        *Name, DiagnosticFrames>0?TEXT("diagnostic"):TEXT("ordinary"), Now-PhaseStarted, WallMs, Game, Render, Gpu, GNumDrawCallsRHI[0],
+        CachedWorldManager->GetPendingTileCount(), CachedWorldManager->GetPendingWmoGroupCount(), CachedWorldManager->GetPendingDoodadJobs(),
+        CachedWorldManager->GetPendingLod1Count(), CachedWorldManager->GetPreparedTileCount(), Present, EngineFrame);
+    if (PreviousSampleFrame.IsSet()) Frames.Appendf(TEXT("%llu"), PreviousSampleFrame.GetValue());
+    Frames.Appendf(TEXT(",%.6f,%.6f,"), SinceSetupMs(IntervalStart), SinceSetupMs(Now));
+    if (GameFrameBegan >= IntervalStart && BeganGameFrame == EngineFrame)
+        Frames.Appendf(TEXT("%.6f"), SinceSetupMs(GameFrameBegan));
+    Frames.AppendChar(TEXT(','));
+    if (LastGameFrameEnded >= IntervalStart)
+        Frames.Appendf(TEXT("%.6f"), SinceSetupMs(LastGameFrameEnded));
+    Frames.AppendChar(TEXT(','));
+    if (bFirstSample) Frames.Appendf(TEXT("%.6f"), SinceSetupMs(InitialSetupFinished));
+    Frames.AppendChar(TEXT('\n'));
+    PreviousSampleFrame = EngineFrame;
+
+    if (bFirstSample || WallMs > 50.)
+    {
+        TRACE_BOOKMARK(TEXT("WowPerformance %s frame=%llu wall=%.3f ms sinceSetup=%.3f ms"), *Name, EngineFrame, WallMs, SinceSetupMs(Now));
+        UE_LOG(LogWorldPerformance, Display, TEXT("WorldPerformance sample phase=%s engineFrame=%llu wallMs=%.6f"), *Name, EngineFrame, WallMs);
+    }
     if(DiagnosticFrames>0) --DiagnosticFrames;
     const double Elapsed=Now-PhaseStarted,Duration=Number(Step,TEXT("duration"),8);
     auto* PC=UGameplayStatics::GetPlayerController(this,0); APawn* Pawn=PC?PC->GetPawn():nullptr;
