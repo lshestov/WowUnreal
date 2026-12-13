@@ -104,6 +104,14 @@ Run `python -B make_extension_routes.py --output <directory>` using the Onyxia f
 
 Use Bankkeeper for `raid-extend.json`, `raid-cancel.json` and `raid-relog.json` in that order. Check the saved instance, calendar date and owner bind after every logout. The extension flag should change from zero to one and back to zero, then remain zero. Verify a single 0292 write and 0471 reply per change and no repeat write on relog.
 
+## Weekly raid reset
+
+Use `make_weekly_routes.py` on the same local time zone as the client. The generator is read-only and writes two routes per phase. On a disposable realm use two permanent ten-player Onyxia saves (map 249, difficulty 0). Give Banktester save 2 with no extension and Bankkeeper save 1 with an extension. Both players start outside the raid. Supply absolute Unix seconds from the test realm's reset schedule.
+
+* Run `live --due <current> --next <following>` with both clients connected before the deadline. The initial extended deadline includes seven extra days. The following deadline is aligned to the server's reset hour. The open event card must update or close without another request. In the rollover phase expect 043F, 0436 and 02CC for the expired save and only 0436 and 02CC for the retained save. Afterward the retained raid should offer extension again.
+* Repeat with the realm stopped at the first deadline. Use `after --next <following>` on restart. At the second rollover use `expired`. Both lists must then be empty.
+* Compare the two saved-instance lists with the server's instance and character_instance rows at each boundary. An unextended retained save expires on the next reset. Neither client should send 0292. Use a disposable realm schedule and leave the machine clock alone.
+
 ## Layered entry and camera
 
 Prepare level 80 characters without GM privileges at the `qaPosition` coordinates in the two login routes. Use Banktester for `2173-deeprun-tram-login.json` and Bankkeeper for `5872-ruby-sanctum-exit-login.json`. These routes start at the destinations. They test placement and walking. The transfer itself needs a separate route. Compare the two nine-point surveys per route against the upper VMAP surface and check the stored position after logout.

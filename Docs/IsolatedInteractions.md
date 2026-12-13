@@ -140,3 +140,11 @@ The pet name fixture measured the original PetFrame callback at local scales 0.7
 The installed 07C5AFBFC079 executable completed the six vault and chat sessions (g1-*, 434 steps) and the equipped camera route (cloak-n7, 35 steps). The equipped route checked item 1376 in the back slot, both close views and first person at the tram. The seven earlier sessions on 62241875FFFA covered the raid, layered entrances and both unequipped camera cycles. The 14 accepted online sessions total 621 steps with ordinary logout and clean client log checks. The offline label probe adds 29 steps. The latest editor run passed 480 tests with zero warnings in the tests. Four missing engine PNG files still produce editor startup warnings.
 
 The fixed sample has 153 directions under review (89 outgoing and 64 incoming). Both directions of 03EE, outgoing 0292 and incoming 0471 now have live evidence. The extra fixture writes do not increase player-facing protocol coverage.
+
+## December 13 follow-up on the disposable realm
+
+The Windows captures, frame checks and server comparisons for this pass are under `logs/wowunreal-packet-audit/20261213-wave/` in the workspace.
+
+### Weekly raid reset
+
+Eight Windows sessions (112 steps, 07C5AFBFC079) covered two permanent ten-player Onyxia saves. On the isolated realm we set the next deadline for this map and difficulty, kept the normal seven-day period and let the world server perform the actual reset. With both calendars open, the ordinary marker and detail card disappeared on 043F, 0436 and 02CC. The extended marker and detail card updated to the aligned reset hour on 0436 and 02CC. The raid panel offered another extension. Neither client sent a calendar or raid query during the rollover. After a second reset both lists were empty. Starting the server with an overdue deadline gave the same results. Both clients agreed with the persisted instances and binds. No client change was required for these cases.
