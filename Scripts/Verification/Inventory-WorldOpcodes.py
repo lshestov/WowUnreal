@@ -442,6 +442,16 @@ def review_service_send(inventory, sources, source, filename, expression, offset
             inventory.out(source, result.start(1), result[1], "opcode_selector", "ListOpcode")
         return True
 
+    if filename == "WowCalendar.cpp" and expression == "Opcode" and inside("SendCalendarAction"):
+        forwarded = False
+        for call in re.finditer(r"\breturn\s+SendCalendarAction\s*\(", source.code):
+            args = arguments(source.code, call.end())
+            if args:
+                value, position = args[0]
+                inventory.out(source, position, value, "forwarded_send", "SendCalendarAction")
+                forwarded = True
+        return forwarded
+
     if filename == "WowHunterServicePackets.cpp" and expression == "Opcode" and inside("RequestStableAction"):
         forwarded = False
         for caller in sources:
@@ -574,7 +584,17 @@ def review_forwarding(inventory, source, filename, sender, expression, offset, t
     return False
 
 
+def scan_idle_probe(inventory, world_socket):
+    start, end = body(world_socket, r"\bFWowWorldSocket::Run\s*\([^)]*\)")
+    for build in re.compile(r"\bFQueuedPacket\s+(\w+)\s*=\s*BuildPacket\s*\(").finditer(world_socket.code, start, end):
+        args = arguments(world_socket.code, build.end())
+        if args and re.search(rf"\bSendFrame\s*\(\s*{build[1]}\s*\)", world_socket.code[build.end():end]):
+            value, position = args[0]
+            inventory.out(world_socket, position, value, "socket_send", "FWowWorldSocket::Run")
+
+
 def scan_tables(inventory, sources, world_socket):
+    scan_idle_probe(inventory, world_socket)
     value = re.search(rf"\bOpcodeLE\s*=\s*({OPCODE})\s*;", world_socket.code)
     if not value:
         raise ValueError("could not find the reviewed unencrypted world-auth send")

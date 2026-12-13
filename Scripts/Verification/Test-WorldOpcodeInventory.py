@@ -59,6 +59,38 @@ Packets->RequestStableAction(WowOpcode::CMSG_BUY_STABLE_SLOT);
         self.assertIn("Unknown", self.scan("", self.stable, "Packets->RequestStableAction(Unknown);"))
 
 
+class CalendarAndIdleInventoryTests(unittest.TestCase):
+    def test_calendar_follows_only_wired_action_arguments(self):
+        sites = []
+        inventory = SimpleNamespace(out=lambda source, offset, expr, kind, sender: sites.append(expr))
+        source = SimpleNamespace(path="Source/WowCalendar.cpp", code="""
+bool FWowPacketHandler::SendCalendarAction(uint32 Opcode, FWowCalendarAction Action, const TArray<uint8>& Data) {
+    OnSendPacket.Execute(Opcode, Data);
+}
+bool Create() { return SendCalendarAction(WowOpcode::CMSG_CALENDAR_ADD_EVENT, Action, Data); }
+bool Other() { return SendCalendarAction(Unknown, Action, Data); }
+""")
+        scanner["scan_send_calls"](inventory, [source])
+        self.assertEqual(sites, ["WowOpcode::CMSG_CALENDAR_ADD_EVENT", "Unknown"])
+        sites.clear()
+        source.code = source.code.replace("::SendCalendarAction", "::Unrelated")
+        scanner["scan_send_calls"](inventory, [source])
+        self.assertEqual(sites, ["Opcode"])
+
+    def test_idle_probe_must_be_sent(self):
+        sites = []
+        inventory = SimpleNamespace(out=lambda source, offset, expr, kind, sender: sites.append(expr))
+        source = SimpleNamespace(code="""
+uint32 FWowWorldSocket::Run() {
+    FQueuedPacket Spare = BuildPacket(CMSG_OTHER, nullptr, 0);
+    FQueuedPacket Probe = BuildPacket(CMSG_PING, Data, sizeof(Body));
+    if (!SendFrame(Probe)) return 0;
+}
+""")
+        scanner["scan_idle_probe"](inventory, source)
+        self.assertEqual(sites, ["CMSG_PING"])
+
+
 class RootAcknowledgementInventoryTests(unittest.TestCase):
     def test_maps_only_root_order_and_keeps_deferred_send_a_forwarder(self):
         code = """
