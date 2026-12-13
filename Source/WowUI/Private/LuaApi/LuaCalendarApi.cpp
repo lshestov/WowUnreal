@@ -179,11 +179,22 @@ int CalendarRsvp(lua_State* L, uint8 Status, bool bContext)
     return P && (!bContext || EventId) && P->RsvpCalendarEvent(Status, EventId) ? 0 : RejectCalendarMutation(L);
 }
 
+bool CanLeaveCalendarInvite(const FWowPacketHandler& P, const FWowCalendarEvent* Event)
+{
+    const uint64 Player = P.EntityManager.LocalPlayerGuid;
+    return Event && P.CanCreateCalendarEvent() && Event->Creator && Event->Creator != Player &&
+        FCString::Strcmp(Event->CalendarType(), TEXT("PLAYER")) == 0 &&
+        !Event->bAmbiguousMembership && Event->Invitation && Event->Invitation->Guid == Player &&
+        Event->Invitation->Id && Event->Invitation->Rank == 0 && Event->Invitation->Type == 0 &&
+        Event->Invitation->Status < 9;
+}
+
 int CalendarRemove(lua_State* L, bool bContext)
 {
     auto* P = LiveCalendarPackets(L);
     const uint64 EventId = bContext ? ContextEventId(L) : 0;
-    return P && (!bContext || EventId) && P->RemoveCalendarEvent(EventId) ? 0 : RejectCalendarMutation(L);
+    return P && (!bContext || EventId) && P->CanManageCalendarEvent(EventId) &&
+        P->RemoveCalendarEvent(EventId) ? 0 : RejectCalendarMutation(L);
 }
 
 int CalendarDetails(lua_State* L)
@@ -432,7 +443,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     for (const char* Name : {"CalendarUpdateEvent", "CalendarEventSignUp", "CalendarNewGuildEvent", "CalendarNewGuildAnnouncement",
         "CalendarNewArenaTeamEvent", "CalendarEventSetModerator", "CalendarEventClearModerator", "CalendarEventSetStatus",
         "CalendarMassInviteGuild", "CalendarMassInviteArenaTeam", "CalendarContextEventPaste", "CalendarContextEventCopy",
-        "CalendarContextEventComplain", "CalendarContextEventSignUp", "CalendarContextInviteRemove"})
+        "CalendarContextEventComplain", "CalendarContextEventSignUp"})
         lua_register(L, Name, RejectCalendarMutation);
     lua_register(L, "CalendarEventAvailable", [](lua_State* S) -> int { return CalendarRsvp(S, 1, false); });
     lua_register(L, "CalendarEventTentative", [](lua_State* S) -> int { return CalendarRsvp(S, 8, false); });
@@ -490,6 +501,22 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "CalendarContextInviteAvailable", [](lua_State* S) -> int { return CalendarRsvp(S, 1, true); });
     lua_register(L, "CalendarContextInviteTentative", [](lua_State* S) -> int { return CalendarRsvp(S, 8, true); });
     lua_register(L, "CalendarContextInviteDecline", [](lua_State* S) -> int { return CalendarRsvp(S, 2, true); });
+    lua_register(L, "CalendarContextInviteRemove", [](lua_State* S) -> int
+    {
+        auto* P = LiveCalendarPackets(S);
+        if (!P) return RejectCalendarMutation(S);
+        const uint64 Id = ContextEventId(S);
+        const auto* Event = lua_gettop(S) == 0
+            ? P->Calendar.Events.FindByPredicate([Id](const auto& Row) { return Row.Id == Id; })
+            : CalendarEventAt(S, *P);
+        return CanLeaveCalendarInvite(*P, Event) && P->RemoveCalendarEvent(Event->Id) ? 0 : RejectCalendarMutation(S);
+    });
+    lua_register(L, "IdleWowCalendarCanLeave", [](lua_State* S) -> int
+    {
+        const auto* P = LiveCalendarPackets(S);
+        lua_pushboolean(S, P && CanLeaveCalendarInvite(*P, CalendarEventAt(S, *P)));
+        return 1;
+    });
     lua_register(L, "IdleWowCalendarCanCreate", [](lua_State* S) -> int
     {
         const auto* P = LiveCalendarPackets(S);
@@ -707,9 +734,11 @@ void WowLuaApi::InstallCalendarMenus(FWowLuaVM& Lua)
             CalendarDayContextMenu_Initialize = function(menu, flags, day, event)
                 local canCreate = IdleWowCalendarCanCreate()
                 local canRsvp = event and IdleWowCalendarCanRsvp(day.monthOffset, day.day, event.eventIndex)
+                local canLeave = event and IdleWowCalendarCanLeave(day.monthOffset, day.day, event.eventIndex)
                 return FilterButtons(menu, dayMenu, function(action)
                     if action == CalendarDayContextMenu_CreateEvent then return canCreate end
                     if action == CalendarDayContextMenu_DeleteEvent then return true end
+                    if action == CalendarDayContextMenu_RemoveInvite then return canLeave end
                     if action == CalendarDayContextMenu_AcceptInvite or action == CalendarDayContextMenu_TentativeInvite
                         or action == CalendarDayContextMenu_DeclineInvite then return canRsvp end
                     return false

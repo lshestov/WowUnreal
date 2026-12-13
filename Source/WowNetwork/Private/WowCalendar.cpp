@@ -88,6 +88,16 @@ void CalendarWriteGuid(TArray<uint8>& Data, uint64 Guid)
     }
 }
 
+TArray<uint8> CalendarInviteRemoval(uint64 Player, uint64 Invite, uint64 ActorInvite, uint64 Event)
+{
+    TArray<uint8> Data;
+    CalendarWriteGuid(Data, Player);
+    CalendarWrite(Data, Invite);
+    CalendarWrite(Data, ActorInvite);
+    CalendarWrite(Data, Event);
+    return Data;
+}
+
 FWowCalendarEvent* FindCalendarEvent(FWowCalendar& Calendar, uint64 Id)
 {
     return Calendar.Events.FindByPredicate([Id](const FWowCalendarEvent& Event) { return Event.Id == Id; });
@@ -327,11 +337,7 @@ bool FWowPacketHandler::RemoveCalendarInvite(uint64 GuestGuid)
     const auto& Event = *Calendar.Details;
     const auto* Guest = Event.Guests.FindByPredicate([GuestGuid](const auto& Row) { return Row.Guid == GuestGuid; });
     if (!Guest || !Guest->Id || Guest->Id == Event.Invitation->Id || Guest->Rank == OwnerRank) return false;
-    TArray<uint8> Data;
-    CalendarWriteGuid(Data, GuestGuid);
-    CalendarWrite(Data, Guest->Id);
-    CalendarWrite(Data, Event.Invitation->Id);
-    CalendarWrite(Data, Event.Id);
+    const auto Data = CalendarInviteRemoval(GuestGuid, Guest->Id, Event.Invitation->Id, Event.Id);
     FWowCalendarAction Action{EWowCalendarAction::RemoveInvite};
     Action.Event = Event.Id;
     Action.Guest = GuestGuid;
@@ -342,15 +348,29 @@ bool FWowPacketHandler::RemoveCalendarInvite(uint64 GuestGuid)
 bool FWowPacketHandler::RemoveCalendarEvent(uint64 EventId)
 {
     TickCalendarAction();
-    if (!CanManageCalendarEvent(EventId)) return false;
-    const auto& Event = *CalendarActionEvent(EventId);
+    const auto* Event = CalendarActionEvent(EventId);
+    if (!Event) return false;
+    const auto& Invite = *Event->Invitation;
+    const uint64 Player = EntityManager.LocalPlayerGuid;
+    if (Event->Creator != Player)
+    {
+        if (!EventId || !Event->Creator || Invite.Rank != MemberRank || Invite.Type != 0) return false;
+        // The stock month-menu action clears the actor-invite field for self-removal.
+        const auto Data = CalendarInviteRemoval(Player, Invite.Id, 0, Event->Id);
+        FWowCalendarAction Action{EWowCalendarAction::RemoveInvite};
+        Action.Event = Event->Id;
+        Action.Guest = Player;
+        Action.Invite = Invite.Id;
+        return SendCalendarAction(WowOpcode::CMSG_CALENDAR_EVENT_REMOVE_INVITE, MoveTemp(Action), Data);
+    }
+    if (Invite.Rank != OwnerRank) return false;
     TArray<uint8> Data;
-    CalendarWrite(Data, Event.Id);
-    CalendarWrite(Data, Event.Invitation->Id);
-    CalendarWrite(Data, Event.Flags);
+    CalendarWrite(Data, Event->Id);
+    CalendarWrite(Data, Invite.Id);
+    CalendarWrite(Data, Event->Flags);
     FWowCalendarAction Action{EWowCalendarAction::RemoveEvent};
-    Action.Event = Event.Id;
-    Action.Start = Event.Start;
+    Action.Event = Event->Id;
+    Action.Start = Event->Start;
     return SendCalendarAction(WowOpcode::CMSG_CALENDAR_REMOVE_EVENT, MoveTemp(Action), Data);
 }
 
@@ -778,6 +798,11 @@ void FWowPacketHandler::HandleCalendarInviteAlert(FPacketReader& R)
 
 void FWowPacketHandler::RemoveCalendarFromSnapshot(uint64 EventId, bool bCompleteAction)
 {
+    const uint64 Player = EntityManager.LocalPlayerGuid;
+    const auto* Event = FindCalendarEvent(Calendar, EventId);
+    const bool bSelfRemoval = Event && Event->Creator != Player && HasSelfInvite(*Event, Player) &&
+        IsCalendarAction(EWowCalendarAction::RemoveInvite, EventId) &&
+        Calendar.Action->Guest == Player && Calendar.Action->Invite == Event->Invitation->Id;
     Calendar.Events.RemoveAll([EventId](const auto& Event) { return Event.Id == EventId; });
     const bool bClosed = Calendar.Selected == EventId;
     if (bClosed)
@@ -785,7 +810,7 @@ void FWowPacketHandler::RemoveCalendarFromSnapshot(uint64 EventId, bool bComplet
         Calendar.Selected = 0;
         Calendar.Details.Reset();
     }
-    if (bCompleteAction) CompleteCalendarAction();
+    if (bCompleteAction || bSelfRemoval) CompleteCalendarAction();
     OnCalendarList.Broadcast();
     if (bClosed) OnCalendarEventClosed.Broadcast();
     QueryCalendar();

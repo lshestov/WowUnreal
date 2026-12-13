@@ -430,7 +430,7 @@ bool FWowCalendarRsvpTest::RunTest(const FString&)
     TArray<TPair<uint32, TArray<uint8>>> Requests;
     Client.OnSendPacket.BindLambda([&Requests](uint32 Op, const TArray<uint8>& Body) { Requests.Emplace(Op, Body); });
     Client.HandlePacket(CalendarList, PersonalCalendar(InviteId, 0, 0).Bytes);
-    TestFalse(TEXT("An invitee cannot delete an owner's event"), Client.RemoveCalendarEvent(EventId));
+    TestFalse(TEXT("An invitee cannot delete a selected event as its owner"), Client.RemoveCalendarEvent());
     TestFalse(TEXT("An unsupported response cannot emit a packet"), Client.RsvpCalendarEvent(6, EventId));
     if (!TestTrue(TEXT("A personal invite belongs to the current character"), Client.CanRsvpCalendarEvent(EventId)))
         return false;
@@ -456,6 +456,52 @@ bool FWowCalendarRsvpTest::RunTest(const FString&)
     Client.EntityManager.LocalPlayerGuid = Creator;
     TestFalse(TEXT("A snapshot from a different character cannot be used to RSVP"),
         Client.RsvpCalendarEvent(1, EventId));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCalendarLeavePersonalEventTest, "WowUnreal.Network.CalendarLeavePersonalEvent",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowCalendarLeavePersonalEventTest::RunTest(const FString&)
+{
+    for (const bool bDirectAlert : {false, true})
+    {
+        FWowPacketHandler Client;
+        auto& Calendar = Client.Calendar;
+        Client.EntityManager.LocalPlayerGuid = Player;
+        Client.PlayerNameCache.Add(Creator, TEXT("Owner"));
+        Client.PlayerNameCache.Add(Player, TEXT("Guest"));
+        TArray<TPair<uint32, TArray<uint8>>> Requests;
+        Client.OnSendPacket.BindLambda([&Requests](uint32 Op, const TArray<uint8>& Body) { Requests.Emplace(Op, Body); });
+        int32 Closed = 0;
+        Client.OnCalendarEventClosed.AddLambda([&Closed] { ++Closed; });
+        Client.HandlePacket(CalendarList, PersonalCalendar(InviteId, 0, 0).Bytes);
+        Client.QueryCalendarEvent(EventId);
+        Client.HandlePacket(CalendarDetail, PersonalDetails(0, Creator, NewYear, true).Bytes);
+        TestFalse(TEXT("A guest cannot remove the creator's invitation"), Client.RemoveCalendarInvite(Creator));
+        TestFalse(TEXT("A guest cannot delete or leave through the owner-only selection path"), Client.RemoveCalendarEvent());
+        TestFalse(TEXT("An unknown event has no invitation to remove"), Client.RemoveCalendarEvent(EventId + 1));
+        if (!TestTrue(TEXT("A guest can leave an explicitly selected personal event"), Client.RemoveCalendarEvent(EventId)))
+            return false;
+        const auto Leave = FCalendarWire().Guid(Player).Add(InviteId).Add<uint64>(0).Add(EventId).Bytes;
+        TestTrue(TEXT("Leaving uses the guest's own invitation and the stock month-menu wire format"),
+            Requests.Last().Key == 0x0433 && Requests.Last().Value == Leave &&
+            Calendar.HasPendingAction() && Calendar.Events.Num() == 1 && Calendar.Details && Closed == 0);
+        TestFalse(TEXT("A pending leave cannot be sent twice"), Client.RemoveCalendarEvent(EventId));
+        Client.HandlePacket(0x0441, FCalendarWire().Add(EventId).Add(NewYearsEve).Add<uint32>(0).Add<uint8>(9).Bytes);
+        Client.HandlePacket(0x043B, FCalendarWire().Guid(Player + 1).Add(EventId).Add<uint32>(0).Add<uint8>(1).Bytes);
+        TestTrue(TEXT("A different occurrence or guest cannot confirm leaving"),
+            Calendar.HasPendingAction() && Calendar.Events.Num() == 1 && Calendar.Details && Closed == 0);
+        const auto Alert = FCalendarWire().Add(EventId).Add(NewYear).Add<uint32>(0).Add<uint8>(9).Bytes;
+        const auto Notice = FCalendarWire().Guid(Player).Add(EventId).Add<uint32>(0).Add<uint8>(1).Bytes;
+        Client.HandlePacket(bDirectAlert ? 0x0441 : 0x043B, bDirectAlert ? Alert : Notice);
+        Client.HandlePacket(bDirectAlert ? 0x043B : 0x0441, bDirectAlert ? Notice : Alert);
+        TestTrue(TEXT("Either matching notification closes the event once and refreshes the month"),
+            !Calendar.HasPendingAction() && Calendar.Events.IsEmpty() && !Calendar.Details &&
+            Calendar.Selected == 0 && Closed == 1 && Requests.Last().Key == 0x0429);
+        Client.HandlePacket(CalendarList, CalendarSnapshot(false).Bytes);
+        TestEqual(TEXT("An authoritative list clears the invitation badge"), Calendar.Pending, 0u);
+    }
     return true;
 }
 
