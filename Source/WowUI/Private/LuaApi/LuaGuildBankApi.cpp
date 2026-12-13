@@ -12,6 +12,11 @@ struct FWowGuildBankUiView
     uint8 Tab = 0;
     bool bClosing = false;
     TSet<uint32> PendingTemplates;
+    TSet<uint32> PendingLogTemplates;
+    TSet<uint64> PendingLogNames;
+    uint32 LogRevision = 0;
+    bool bRefreshingLog = false;
+    TOptional<uint32> LogRequestedAt[FWowPacketHandler::GuildBankMaxTabs + 1];
 };
 
 #if __has_include("lua.h")
@@ -70,6 +75,38 @@ const FWowGuildBankItem* GuildBankItemAt(const FWowPacketHandler* Packets, int32
     return Packets->GuildBankItems[Tab].Find(uint8(Slot));
 }
 
+int32 GuildLogTab(lua_State* L)
+{
+    return GuildBankIndex(L, 1, GuildBankTabCount + 1);
+}
+
+const FWowPacketHandler::FGuildBankTransaction* GuildLogRow(const FWowPacketHandler* Packets, int32 Tab, int32 Index)
+{
+    if (!Packets || Tab == INDEX_NONE || !Packets->CanReadGuildBankLog(uint8(Tab))) return nullptr;
+    const auto& Rows = Packets->GuildBankTransactions[Tab];
+    return Rows.IsValidIndex(Index) ? &Rows[Index] : nullptr;
+}
+
+void PushGuildLogName(lua_State* L, FWowLuaContext& Context, const FWowPacketHandler& Packets, uint64 Guid)
+{
+    if (const auto* Name = Packets.PlayerNameCache.Find(Guid))
+        PushGuildBankString(L, *Name);
+    else
+    {
+        GuildBankView(Context).PendingLogNames.Add(Guid);
+        lua_pushnil(L);
+    }
+}
+
+void PushGuildLogAge(lua_State* L, uint32 Seconds)
+{
+    const uint32 Days = Seconds / 86400;
+    lua_pushinteger(L, Days / 365);
+    lua_pushinteger(L, (Days % 365) / 30);
+    lua_pushinteger(L, (Days % 365) % 30);
+    lua_pushinteger(L, (Seconds / 3600) % 24);
+}
+
 void HideGuildBankPanel(FWowLuaContext& Context)
 {
     auto& View = GuildBankView(Context);
@@ -77,6 +114,9 @@ void HideGuildBankPanel(FWowLuaContext& Context)
     View.ShownGuid = 0;
     View.Tab = 0;
     View.PendingTemplates.Reset();
+    View.PendingLogTemplates.Reset();
+    View.PendingLogNames.Reset();
+    for (auto& Revision : View.LogRequestedAt) Revision.Reset();
     TGuardValue<bool> Closing(View.bClosing, true);
     if (Context.EventSystem) Context.EventSystem->FireEvent(TEXT("GUILDBANKFRAME_CLOSED"));
 }
@@ -169,7 +209,7 @@ void WowLuaApi::RegisterGuildBankApi(lua_State* L)
         auto* Context = GetContext(S);
         const auto* Item = GuildBankItemAt(GuildBankPackets(Context), Tab, Slot);
         if (!Item) return 0;
-        PushGuildBankString(S, ItemLinkForUi(Context, Item->ItemId));
+        PushGuildBankString(S, ItemLinkForUi(Context, *Item));
         return 1;
     });
     RegisterGuildBankFunction(L, "GetGuildBankMoney", [](lua_State* S) -> int {
@@ -204,11 +244,77 @@ void WowLuaApi::RegisterGuildBankApi(lua_State* L)
         return 0;
     });
 
+    RegisterGuildBankFunction(L, "QueryGuildBankLog", [](lua_State* S) -> int {
+        auto* Context = GetContext(S);
+        const int32 Tab = GuildLogTab(S);
+        if (Tab != INDEX_NONE && Context && Context->ConnectionManager
+            && Context->ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+        {
+            auto& View = GuildBankView(*Context);
+            auto& Packets = Context->ConnectionManager->PacketHandler;
+            auto& Requested = View.LogRequestedAt[Tab];
+            const uint32 Revision = Packets.GuildBankLogRefreshRevision[Tab];
+            // Repainting a tab can ask for its journal again without any bank change.
+            if (View.bRefreshingLog && Requested && *Requested == Revision) return 0;
+            if (Packets.RequestGuildBankLog(uint8(Tab))) Requested = Revision;
+        }
+        return 0;
+    });
+    RegisterGuildBankFunction(L, "GetNumGuildBankTransactions", [](lua_State* S) -> int {
+        const auto* Packets = GuildBankPackets(GetContext(S));
+        const int32 Tab = GuildBankIndex(S, 1, GuildBankTabCount);
+        lua_pushinteger(S, Packets && Tab != INDEX_NONE && Packets->CanReadGuildBankLog(uint8(Tab))
+            ? Packets->GuildBankTransactions[Tab].Num() : 0);
+        return 1;
+    });
+    RegisterGuildBankFunction(L, "GetNumGuildBankMoneyTransactions", [](lua_State* S) -> int {
+        const auto* Packets = GuildBankPackets(GetContext(S));
+        constexpr uint8 Tab = FWowPacketHandler::GuildBankMoneyLog;
+        lua_pushinteger(S, Packets && Packets->CanReadGuildBankLog(Tab) ? Packets->GuildBankTransactions[Tab].Num() : 0);
+        return 1;
+    });
+    RegisterGuildBankFunction(L, "GetGuildBankTransaction", [](lua_State* S) -> int {
+        auto* Context = GetContext(S);
+        const auto* Packets = GuildBankPackets(Context);
+        const int32 Tab = GuildBankIndex(S, 1, GuildBankTabCount);
+        const auto* Row = GuildLogRow(Packets, Tab, GuildBankIndex(S, 2, MAX_uint8));
+        if (!Row) return 0;
+        lua_pushstring(S, Row->Type == 1 ? "deposit" : Row->Type == 2 ? "withdraw" : "move");
+        PushGuildLogName(S, *Context, *Packets, Row->Player);
+        if (!Packets->ItemTemplates.Contains(Row->ItemOrMoney))
+            GuildBankView(*Context).PendingLogTemplates.Add(Row->ItemOrMoney);
+        PushGuildBankString(S, ItemLinkForUi(Context, Row->ItemOrMoney));
+        lua_pushinteger(S, Row->Count);
+        lua_pushinteger(S, Tab + 1);
+        lua_pushinteger(S, Row->Destination + 1);
+        PushGuildLogAge(S, Row->Seconds);
+        return 10;
+    });
+    RegisterGuildBankFunction(L, "GetGuildBankMoneyTransaction", [](lua_State* S) -> int {
+        auto* Context = GetContext(S);
+        const auto* Packets = GuildBankPackets(Context);
+        const auto* Row = GuildLogRow(Packets, FWowPacketHandler::GuildBankMoneyLog, GuildBankIndex(S, 1, MAX_uint8));
+        if (!Row) return 0;
+        const char* Type = "repair";
+        switch (Row->Type)
+        {
+        case 4: Type = "deposit"; break;
+        case 5: Type = "withdraw"; break;
+        case 8: Type = "withdrawForTab"; break;
+        case 9: Type = "buyTab"; break;
+        }
+        lua_pushstring(S, Type);
+        PushGuildLogName(S, *Context, *Packets, Row->Player);
+        lua_pushnumber(S, Row->ItemOrMoney);
+        PushGuildLogAge(S, Row->Seconds);
+        return 7;
+    });
+
     // Stock FrameXML and addons call these APIs even in a client without bank write support.
     for (const char* Name : {"CanWithdrawGuildBankMoney", "CanEditGuildTabInfo", "PickupGuildBankItem",
         "AutoStoreGuildBankItem", "SplitGuildBankItem", "PickupGuildBankMoney", "DepositGuildBankMoney",
         "WithdrawGuildBankMoney", "GetGuildBankTabCost", "BuyGuildBankTab", "SetGuildBankTabInfo",
-        "QueryGuildBankLog", "QueryGuildBankText", "GetGuildBankText", "SetGuildBankText"})
+        "QueryGuildBankText", "GetGuildBankText", "SetGuildBankText"})
     {
         RegisterGuildBankFunction(L, Name, [](lua_State*) -> int { return 0; });
     }
@@ -219,10 +325,8 @@ int WowLuaApi::SetGuildBankItemTooltip(lua_State* L)
     const int32 Tab = GuildBankIndex(L, 2, GuildBankTabCount);
     const int32 Slot = GuildBankIndex(L, 3, GuildBankSlotCount);
     auto* Context = GetContext(L);
-    const auto* Item = GuildBankItemAt(GuildBankPackets(Context), Tab, Slot);
-    PushGuildBankString(L, Item ? ItemLinkForUi(Context, Item->ItemId) : FString());
-    lua_replace(L, 2);
-    return SetHyperlinkTooltip(L);
+    ShowGuildBankItemTooltip(L, GuildBankItemAt(GuildBankPackets(Context), Tab, Slot));
+    return 0;
 }
 
 void WowLuaApi::UpdateGuildBank(lua_State* L)
@@ -254,7 +358,11 @@ void WowLuaApi::UpdateGuildBank(lua_State* L)
         }
         // Clear slots while permissions are unknown. Let FrameXML choose a different tab
         // only after the new access and metadata have arrived.
-        if (!Packets->IsGuildBankRefreshing()) Context->EventSystem->FireEvent(TEXT("GUILDBANK_UPDATE_TABS"));
+        if (!Packets->IsGuildBankRefreshing())
+        {
+            TGuardValue<bool> RefreshLog(View.bRefreshingLog, true);
+            Context->EventSystem->FireEvent(TEXT("GUILDBANK_UPDATE_TABS"));
+        }
         if (View.ShownGuid) Context->EventSystem->FireEvent(TEXT("GUILDBANKBAGSLOTS_CHANGED"));
     }
 
@@ -268,6 +376,31 @@ void WowLuaApi::UpdateGuildBank(lua_State* L)
         }
     }
     if (bTemplateArrived) Context->EventSystem->FireEvent(TEXT("GUILDBANKBAGSLOTS_CHANGED"));
+
+    bool bLogChanged = View.LogRevision != Packets->GuildBankLogRevision;
+    if (bLogChanged)
+    {
+        View.LogRevision = Packets->GuildBankLogRevision;
+        View.PendingLogNames.Reset();
+        View.PendingLogTemplates.Reset();
+    }
+    for (auto Pending = View.PendingLogNames.CreateIterator(); Pending; ++Pending)
+    {
+        if (!Packets->PlayerNameCache.Contains(*Pending)) continue;
+        Pending.RemoveCurrent();
+        bLogChanged = true;
+    }
+    for (auto Pending = View.PendingLogTemplates.CreateIterator(); Pending; ++Pending)
+    {
+        if (!Packets->ItemTemplates.Contains(*Pending)) continue;
+        Pending.RemoveCurrent();
+        bLogChanged = true;
+    }
+    if (bLogChanged && View.ShownGuid)
+    {
+        TGuardValue<bool> RefreshLog(View.bRefreshingLog, true);
+        Context->EventSystem->FireEvent(TEXT("GUILDBANKLOG_UPDATE"));
+    }
 }
 
 void WowLuaApi::InstallGuildBankPanel(FWowLuaVM& Lua)
@@ -278,10 +411,14 @@ void WowLuaApi::InstallGuildBankPanel(FWowLuaVM& Lua)
         tinsert(UISpecialFrames, "GuildBankFrame")
         GuildBankFrameDepositButton:Disable()
         GuildBankFrameWithdrawButton:Disable()
-        for id=2,4 do _G["GuildBankFrameTab"..id]:Hide() end
+        GuildBankFrameTab4:Hide()
         local selectMode = GuildBankFrameTab_OnClick
         GuildBankFrameTab_OnClick = function(button, id, ...)
-            if id == 1 then selectMode(button, id, ...) end
+            if id >= 1 and id <= 3 then
+                local owner = GameTooltip:GetOwner()
+                if owner and owner.guildBankSlot then GameTooltip:Hide() end
+                selectMode(button, id, ...)
+            end
         end
 
         local function slotButton(slot)
@@ -317,8 +454,13 @@ void WowLuaApi::InstallGuildBankPanel(FWowLuaVM& Lua)
                 if not select(3, GetGuildBankTabInfo(id)) then _G["GuildBankTab"..id.."Button"].tooltip = nil end
             end
             local currentTab = GetCurrentGuildBankTab()
-            if select(3, GetGuildBankTabInfo(currentTab)) then
-                GuildBankTabTitle:SetText(_G["GuildBankTab"..currentTab.."Button"].tooltip)
+            if GuildBankFrame.mode == "moneylog" then
+                -- FrameXML already set the shared money title, independent of tab access.
+                return
+            elseif select(3, GetGuildBankTabInfo(currentTab)) then
+                local title = _G["GuildBankTab"..currentTab.."Button"].tooltip
+                if GuildBankFrame.mode == "log" then title = format(GUILDBANK_LOG_TITLE_FORMAT, title) end
+                GuildBankTabTitle:SetText(title)
                 GuildBankTabTitleBackground:SetWidth(GuildBankTabTitle:GetWidth() + 20)
             elseif not IsTabViewable(currentTab) and not GuildBankFrame.nextAvailableTab then
                 GuildBankFrame.noViewableTabs = true
@@ -326,12 +468,19 @@ void WowLuaApi::InstallGuildBankPanel(FWowLuaVM& Lua)
         end
 
         GuildBankFrame_UpdateWithdrawMoney = function()
+            MoneyFrame_Update("GuildBankMoneyFrame", GetGuildBankMoney())
             GuildBankMoneyLimitLabel:Hide()
             GuildBankMoneyUnlimitedLabel:Hide()
             GuildBankWithdrawMoneyFrame:Hide()
         end
 
         GuildBankFrame:HookScript("OnEvent", function(self, event)
+            -- A transaction can arrive while a journal request is pending.
+            -- Its reply makes the deferred refresh eligible to send.
+            if event == "GUILDBANK_UPDATE_TABS" or event == "GUILDBANKLOG_UPDATE" then
+                if self.mode == "log" then QueryGuildBankLog(GetCurrentGuildBankTab()) end
+                if self.mode == "moneylog" then QueryGuildBankLog(MAX_GUILDBANK_TABS + 1) end
+            end
             if event ~= "GUILDBANKBAGSLOTS_CHANGED" or not self:IsVisible() or not GameTooltip:IsShown() then return end
             local owner = GameTooltip:GetOwner()
             if owner and owner.guildBankSlot then GuildBankItemButton_OnEnter(owner) end

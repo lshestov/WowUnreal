@@ -172,6 +172,32 @@ bool FItemUiDbc::Load(FMpqManager& Mpq)
     {
         Enchants.Empty(); for(uint32 I=0;I<Parser.GetRecordCount();++I) { FEnchant Row; Row.Name=Localized(I,14); Row.Visual=Parser.GetUInt(I,31); Row.Gem=Parser.GetUInt(I,33); Row.Flags=Parser.GetUInt(I,32); Enchants.Add(Parser.GetUInt(I,0),MoveTemp(Row)); }
     }
+    RandomItemProperties.Reset();
+    if (Read(TEXT("ItemRandomProperties.dbc"), 24))
+    {
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            FRandomItemProperty Entry;
+            Entry.Name = Localized(Row, 7);
+            for (int32 Index = 0; Index < UE_ARRAY_COUNT(Entry.Enchantments); ++Index)
+                Entry.Enchantments[Index] = Parser.GetUInt(Row, 2 + Index);
+            RandomItemProperties.Add(int32(Parser.GetUInt(Row, 0)), MoveTemp(Entry));
+        }
+    }
+    if (Read(TEXT("ItemRandomSuffix.dbc"), 29))
+    {
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            FRandomItemProperty Entry;
+            Entry.Name = Localized(Row, 1);
+            for (int32 Index = 0; Index < UE_ARRAY_COUNT(Entry.Enchantments); ++Index)
+            {
+                Entry.Enchantments[Index] = Parser.GetUInt(Row, 19 + Index);
+                Entry.Allocation[Index] = Parser.GetUInt(Row, 24 + Index);
+            }
+            RandomItemProperties.Add(-int32(Parser.GetUInt(Row, 0)), MoveTemp(Entry));
+        }
+    }
     TMap<uint32,FString> EffectModels;
     if (Read(TEXT("ItemVisualEffects.dbc"), 2))
     {

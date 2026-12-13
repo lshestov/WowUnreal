@@ -190,6 +190,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(0x01F2, &FWowPacketHandler::HandleTabardOpen);
     Handlers.Add(0x01F1, &FWowPacketHandler::HandleTabardResult);
     Handlers.Add(WowOpcode::SMSG_GUILD_BANK_LIST, &FWowPacketHandler::HandleGuildBankList);
+    Handlers.Add(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, &FWowPacketHandler::HandleGuildBankLog);
     Handlers.Add(0x04B2,&FWowPacketHandler::HandleItemRefundInfo);
     Handlers.Add(0x04B5,&FWowPacketHandler::HandleItemRefundResult);
     Handlers.Add(WowOpcode::SMSG_GUILD_EVENT,              &FWowPacketHandler::HandleGuildEvent);

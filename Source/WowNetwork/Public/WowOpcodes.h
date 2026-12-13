@@ -432,6 +432,7 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_GUILD_BANKER_ACTIVATE   = 0x03E6;
     inline constexpr uint16 CMSG_GUILD_BANK_QUERY_TAB    = 0x03E7;
     inline constexpr uint16 SMSG_GUILD_BANK_LIST         = 0x03E8;
+    inline constexpr uint16 MSG_GUILD_BANK_LOG_QUERY    = 0x03EE;
     inline constexpr uint16 MSG_GUILD_PERMISSIONS        = 0x03FD;
     inline constexpr uint16 MSG_GUILD_BANK_MONEY_WITHDRAWN = 0x03FE;
     inline constexpr uint16 SMSG_CHANNEL_NOTIFY          = 0x0099;

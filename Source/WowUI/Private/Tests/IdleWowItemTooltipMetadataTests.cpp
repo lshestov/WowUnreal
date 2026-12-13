@@ -165,6 +165,254 @@ bool FIdleWowItemMetadataTooltipTest::RunTest(const FString&)
         return Line.Text == TEXT("Socket Bonus: +4 Dodge Rating");
     }) : nullptr;
     TestTrue(TEXT("The applied socket bonus is green"), BonusLine && BonusLine->Color == FLinearColor::Green);
+
+    Player.SetField(PlayerField::GUILD_ID, 42);
+    Player.SetField(PlayerField::GUILD_RANK, 3);
+    Packets.OnSendPacket.BindLambda([](uint32, const TArray<uint8>&) {});
+    Packets.ActivateGuildBank(0xF110000101000011);
+    TArray<uint8> BankPermissions;
+    BankPermissions.SetNumZeroed(61);
+    BankPermissions[0] = 3;  // Rank.
+    BankPermissions[12] = 2; // Purchased tabs.
+    BankPermissions[13] = 1; // View tab one.
+    Packets.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, BankPermissions);
+    const TArray<uint8> BankList{
+        0,0,0,0,0,0,0,0, 0, 0,0,0,0, 1, 2, 'A',0, 'a',0, 'B',0, 'b',0, 0
+    };
+    Packets.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, BankList);
+    if (!TestTrue(TEXT("The bank opens with one visible and one private tab"),
+        Packets.GuildBankTabLoaded[0] && Packets.CanViewGuildBankTab(0) && !Packets.CanViewGuildBankTab(1))) return false;
+
+    auto& BankChest = Packets.GuildBankItems[0].FindOrAdd(0);
+    BankChest.ItemId = 29012;
+    BankChest.Count = 1;
+    BankChest.Enchantment = 3832; // +10 All Stats.
+    BankChest.SocketEnchants[0] = 2734;
+    BankChest.SocketEnchants[1] = 2764;
+    BankChest.SocketEnchants[2] = 2725;
+    auto& SuffixItem = Packets.ItemTemplates.FindOrAdd(14948);
+    SuffixItem.Id = 14948;
+    SuffixItem.Name = TEXT("Bloodforged Chestpiece");
+    auto& BankSuffix = Packets.GuildBankItems[0].FindOrAdd(1);
+    BankSuffix.ItemId = SuffixItem.Id;
+    BankSuffix.Count = 1;
+    BankSuffix.RandomPropertyId = -7;
+    BankSuffix.RandomPropertySeed = 81;
+    auto& Healthstone = Packets.ItemTemplates.FindOrAdd(5512);
+    Healthstone.Id = 5512;
+    Healthstone.Name = TEXT("Minor Healthstone");
+    Healthstone.Spells[0].Id = 6262;
+    Healthstone.Spells[0].Charges = -3;
+    auto& BankHealthstone = Packets.GuildBankItems[0].FindOrAdd(2);
+    BankHealthstone.ItemId = Healthstone.Id;
+    BankHealthstone.Count = 1;
+    BankHealthstone.Charges = 2;
+
+    TestTrue(TEXT("Guild bank links and hover preserve permanent enchant, socket order and random suffix"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local link = assert(GetGuildBankItemLink(1,1))
+            assert(link:find('item:29012:3832:2734:2764:2725:0:0:0:70',1,true))
+            ItemDataTip:SetGuildBankItem(1,1)
+            assert(select(2,ItemDataTip:GetItem())==link)
+            assert(ItemText('+10 All Stats')==1 and ItemText('+8 Intellect')==1 and
+                ItemText('+8 Hit Rating')==1 and ItemText('+8 Strength')==1)
+            local suffix = assert(GetGuildBankItemLink(1,2))
+            assert(suffix:find('item:14948:0:0:0:0:0:-7:81:70',1,true))
+            assert(suffix:find('[Bloodforged Chestpiece of the Bear]',1,true))
+            ItemDataTip:SetGuildBankItem(1,2)
+            assert(select(2,ItemDataTip:GetItem())==suffix and ItemText('Bloodforged Chestpiece of the Bear')==1)
+            assert(ItemText('+81 Stamina')==1 and ItemText('+53 Strength')==1 and ItemText('$i')==0)
+            assert(ItemText('No charges')==0)
+        )LUA")));
+    TestTrue(TEXT("Guild bank hover shows the current charges on a charge-bearing item"),
+        Lua.ExecuteString(TEXT("ItemDataTip:SetGuildBankItem(1,3)")));
+    const auto* ChargeTooltip = Frames.GetTooltipState(TooltipHandle);
+    const bool bHasChargeLine = ChargeTooltip && ChargeTooltip->Lines.ContainsByPredicate([](const FTooltipLine& Line)
+    {
+        return Line.Text == TEXT("2 |4Charge:Charges;");
+    });
+    TestTrue(TEXT("Tooltip charge line uses the bank instance count"), bHasChargeLine);
+    BankHealthstone.Charges = 0;
+    TestTrue(TEXT("An exhausted charge-bearing item displays No charges"),
+        Lua.ExecuteString(TEXT("ItemDataTip:SetGuildBankItem(1,3); assert(ItemText('No charges')==1)")));
+
+    Packets.ItemTemplates.FindChecked(29012).MaxDurability = 120;
+    TestTrue(TEXT("Chat and full hyperlinks preserve visible instance properties and the original render level"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local full = assert(GetGuildBankItemLink(1,1))
+            local payload = assert(full:match("|H(item:[^|]+)|h"))
+            ItemDataTip:SetHyperlink(payload)
+            assert(select(2,ItemDataTip:GetItem())==full)
+            assert(ItemText('+10 All Stats')==1 and ItemText('+8 Intellect')==1 and
+                ItemText('+8 Hit Rating')==1 and ItemText('+8 Strength')==1)
+            assert(ItemText('Durability')==0 and ItemText('charges')==0)
+            local suffix = assert(GetGuildBankItemLink(1,2))
+            local olderLevel = suffix:gsub(':81:70|h', ':81:55|h')
+            ItemDataTip:SetHyperlink(olderLevel)
+            assert(select(2,ItemDataTip:GetItem())==olderLevel and ItemText('Bloodforged Chestpiece of the Bear')==1)
+            assert(ItemText('+81 Stamina')==1 and ItemText('+53 Strength')==1 and ItemText('$i')==0)
+            ItemDataTip:SetHyperlink(assert(GetGuildBankItemLink(1,3)))
+            assert(ItemText('No charges')==0 and ItemText('Charge:Charges;')==0)
+        )LUA")));
+
+    const auto* Gem = Dbc.ItemUi().Enchant(2734);
+    const auto* GemModel = Gem ? Dbc.ItemUi().ItemModel(Gem->Gem) : nullptr;
+    const auto* GemDisplay = GemModel ? Dbc.ItemDisplayInfo().GetById(GemModel->DisplayId) : nullptr;
+    TestTrue(TEXT("Gem icon comes from the original client display without a cached item template"),
+        Gem && GemDisplay && !GemDisplay->Icon1.IsEmpty() && !Packets.ItemTemplates.Contains(Gem->Gem) &&
+        Lua.ExecuteString(TEXT("ItemDataTip:SetHyperlink(assert(GetGuildBankItemLink(1,1)))")) &&
+        Frames.GetTooltipState(TooltipHandle)->Lines.ContainsByPredicate([GemDisplay](const FTooltipLine& Line)
+        {
+            return Line.Text.Contains(GemDisplay->Icon1) && Line.Text.Contains(TEXT("+8 Intellect"));
+        }));
+
+    TestTrue(TEXT("Legacy links still show the base item and invalid full links apply no partial properties"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local invalidOrLegacy = {
+                '29012', 'item:29012', 'item:29012:0', 'item:29012:3832:2734:2764',
+                'item:29012:3832:2734:2764:2725:0:garbage:0:70',
+                'item:29012:3832:2734:2764:2725:0:0:0:70:0',
+                'item:29012:4294971128:2734:2764:2725:0:0:0:70',
+                'item:29012:3832:2734:2764:2725:0:-6:0:70',
+            }
+            for _, link in ipairs(invalidOrLegacy) do
+                ItemDataTip:SetHyperlink(link)
+                assert(ItemDataTip:IsVisible() and ItemDataTip:GetItem()=='Warbringer Chestguard', link)
+                assert(ItemText('+10 All Stats')==0 and ItemText('+8 Intellect')==0 and ItemText('Durability')==0, link)
+                assert(ItemText('Yellow Socket')==2 and ItemText('Red Socket')==1, link)
+            end
+        )LUA")));
+
+    Packets.PlayerNameCache.Add(12, TEXT("Treasurer"));
+    Packets.GuildBankTransactions[0].Add({12, 29012, 7, 7200, 3, 1});
+    Packets.GuildBankTransactions[1].Add({12, 29012, 7, 7200, 3, 0});
+    Packets.GuildBankTransactions[FWowPacketHandler::GuildBankMoneyLog].Add({12, 123, 0, 10, 4, 0});
+    TestTrue(TEXT("FrameXML journal APIs expose visible, one-based transactions and protect the private tab"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            assert(GetNumGuildBankTransactions(1)==1 and GetNumGuildBankTransactions(2)==0)
+            assert(GetNumGuildBankMoneyTransactions()==1 and GetGuildBankTransaction(2,1)==nil)
+            local kind, name, link, count, source, destination, year, month, day, hour = GetGuildBankTransaction(1,1)
+            assert(kind=='move' and name=='Treasurer' and link:find('item:29012:',1,true))
+            assert(count==7 and source==1 and destination==2 and year==0 and month==0 and day==0 and hour==2)
+            local action, actor, copper = GetGuildBankMoneyTransaction(1)
+            assert(action=='deposit' and actor=='Treasurer' and copper==123)
+        )LUA")));
+    Packets.CloseGuildBank();
+    TestTrue(TEXT("Closing the bank clears log and item access"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            assert(GetNumGuildBankTransactions(1)==0 and GetNumGuildBankMoneyTransactions()==0)
+            assert(GetGuildBankItemLink(1,1)==nil)
+            ItemDataTip:SetGuildBankItem(1,1)
+            assert(not ItemDataTip:IsShown())
+        )LUA")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGuildBankLogRefreshTest, "WowUnreal.Hud.GuildBankLogRefresh",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowGuildBankLogRefreshTest::RunTest(const FString&)
+{
+    FWowLuaVM Lua;
+    if (!Lua.Initialize()) return false;
+    FWowFrameManager Frames;
+    FWowEventSystem Events;
+    FWowLuaContext Context;
+    const TStrongObjectPtr<UCanvasPanel> Canvas(NewObject<UCanvasPanel>());
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    Connection->State = EWowSessionState::WorldInGame;
+    auto& Packets = Connection->PacketHandler;
+    auto& Entities = Packets.EntityManager;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Entities;
+    Context.FrameManager = &Frames;
+    Context.EventSystem = &Events;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { Packets.OnSendPacket.Unbind(); WowLuaApi::ClearContext(Lua.GetState()); };
+    Events.SetLuaVM(&Lua);
+    Events.SetFrameManager(&Frames);
+    Frames.SetEventSystem(&Events);
+    Frames.Initialize(Canvas.Get());
+    Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+
+    // Install the real bank event hooks without loading the bank's visual assets.
+    if (!TestTrue(TEXT("Create guild bank event fixture"), Lua.ExecuteString(TEXT(R"LUA(
+        GuildBankFrame = CreateFrame('Frame', 'GuildBankFrame', UIParent)
+        GuildBankFrame.mode = 'bank'
+        GuildBankFrame:SetScript('OnEvent', function() end)
+        GuildBankFrame:RegisterEvent('GUILDBANK_UPDATE_TABS')
+        GuildBankFrame:RegisterEvent('GUILDBANKLOG_UPDATE')
+        UISpecialFrames = {}
+        GuildBankFrameDepositButton = { Disable=function() end }
+        GuildBankFrameWithdrawButton = { Disable=function() end }
+        GuildBankFrameTab4 = { Hide=function() end }
+        MAX_GUILDBANK_TABS = 6
+        NUM_SLOTS_PER_GUILDBANK_GROUP = 1
+        MAX_GUILDBANK_SLOTS_PER_TAB = 1
+        GuildBankColumn1Button1 = { SetScript=function() end }
+    )LUA")))) return false;
+    WowLuaApi::InstallGuildBankPanel(Lua);
+
+    TArray<uint8> Requests;
+    Packets.OnSendPacket.BindLambda([&Requests](uint32 Opcode, const TArray<uint8>& Payload)
+    {
+        if (Opcode == WowOpcode::MSG_GUILD_BANK_LOG_QUERY && Payload.Num() == 1) Requests.Add(Payload[0]);
+    });
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Player.SetField(PlayerField::GUILD_ID, 42);
+    Player.SetField(PlayerField::GUILD_RANK, 3);
+    Packets.ActivateGuildBank(0xF110000101000011);
+    TArray<uint8> Permissions;
+    Permissions.SetNumZeroed(61);
+    Permissions[0] = 3;
+    Permissions[12] = 2;
+    Permissions[13] = Permissions[21] = 1;
+    Packets.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, Permissions);
+    Packets.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST,
+        {0,0,0,0,0,0,0,0, 0, 0,0,0,0, 1, 2, 'A',0, 'a',0, 'B',0, 'b',0, 0});
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+
+    TestTrue(TEXT("The visible second tab can request its item snapshot"), Packets.QueryGuildBankTab(1));
+    TestTrue(TEXT("Switch the item log to the second tab"), Lua.ExecuteString(TEXT(
+        "GuildBankFrame.mode='log'; SetCurrentGuildBankTab(2); QueryGuildBankLog(2)")));
+    Packets.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, {0,0,0,0,0,0,0,0, 1, 0,0,0,0, 1, 0});
+    Packets.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, {1, 0});
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+    TestTrue(TEXT("A full tab reply and a journal reply in one UI tick send one log request"),
+        Requests == TArray<uint8>({1}));
+
+    TestTrue(TEXT("An explicit refresh works with a current snapshot"), Lua.ExecuteString(TEXT("QueryGuildBankLog(2)")));
+    const TArray<uint8> ItemDelta {
+        0,0,0,0,0,0,0,0, 1, 0,0,0,0, 0,1, // Unchanged balance and one changed slot in tab two.
+        0, 0x20,0x0A,0,0, 0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0, 0,0
+    };
+    Packets.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, ItemDelta);
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+    TestTrue(TEXT("A slot delta waits for the in-flight log query"), Requests == TArray<uint8>({1,1}));
+    Packets.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, {1, 0});
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+    TestTrue(TEXT("The older reply releases the refresh for the slot delta"), Requests == TArray<uint8>({1,1,1}));
+    Packets.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, {1, 0});
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+    TestEqual(TEXT("An unchanged log response does not trigger a fourth request"), Requests.Num(), 3);
+
+    TestTrue(TEXT("Switch to the money log"), Lua.ExecuteString(TEXT("GuildBankFrame.mode='moneylog'; QueryGuildBankLog(7)")));
+    Packets.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, {17,1,'6','4',0});
+    TestEqual(TEXT("A truncated balance is ignored"), Packets.GuildBankMoney, uint64(0));
+    // Guild::HandleMemberDepositMoney broadcasts all eight bytes, high byte first.
+    constexpr char HexBalance[] = "0000000000000064";
+    TArray<uint8> BalanceEvent{17,1};
+    BalanceEvent.Append(reinterpret_cast<const uint8*>(HexBalance), sizeof(HexBalance));
+    Packets.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, BalanceEvent);
+    TestEqual(TEXT("The valid balance event carries 100 copper"), Packets.GuildBankMoney, uint64(100));
+    Packets.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, {6, 0});
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+    TestTrue(TEXT("A balance change and an older reply in one UI tick refresh the money log once"),
+        Requests == TArray<uint8>({1,1,1,6,6}));
+    Packets.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, {6, 0});
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+    TestEqual(TEXT("The refreshed money log does not query again"), Requests.Num(), 5);
     return true;
 }
 #endif

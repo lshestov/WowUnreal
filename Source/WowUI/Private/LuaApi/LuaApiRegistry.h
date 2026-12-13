@@ -40,6 +40,7 @@ struct FWowDeathUiView;
 struct FWowItemTemplate;
 struct FWowItemEntity;
 struct FWowMailAttachment;
+struct FWowGuildBankItem;
 struct FWowAuctionRow;
 struct FWowGuildEmblem;
 class FWowLuaVM;
@@ -211,6 +212,8 @@ namespace WowLuaApi
     const FWowItemTemplate* QueryItemTemplate(FWowLuaContext* Context,uint32 Id);
     FString ItemLinkForUi(FWowLuaContext* Context,uint32 Id);
     FString ItemLinkForUi(FWowLuaContext* Context,const FWowMailAttachment& Attachment);
+    FString ItemLinkForUi(FWowLuaContext* Context,const FWowGuildBankItem& Item);
+    void ShowGuildBankItemTooltip(lua_State* L,const FWowGuildBankItem* Item);
     FString ItemIconForUi(FWowLuaContext* Context,uint32 Id,uint32 Display=0);
     FString CoinIcon(uint32 Amount);
     bool CanUseItem(FWowLuaContext* Context,const FWowItemTemplate& Item);

@@ -167,6 +167,9 @@ struct FWowGuildBankItem
     uint32 Flags = 0;
     int32 RandomPropertyId = 0;
     uint32 RandomPropertySeed = 0;
+    uint32 Enchantment = 0;
+    uint32 SocketEnchants[3] = {};
+    uint8 Charges = 0;
 };
 
 // Simple byte-stream reader for packet payloads
@@ -744,6 +747,22 @@ public:
     FWowGuildRankAccess GuildBankMemberAccess;
     static constexpr uint8 GuildBankMaxTabs = 6;
     static constexpr uint8 GuildBankMaxSlots = 98;
+    static constexpr uint8 GuildBankMoneyLog = GuildBankMaxTabs;
+
+    struct FGuildBankTransaction
+    {
+        uint64 Player = 0;
+        uint32 ItemOrMoney = 0;
+        uint32 Count = 0;
+        uint32 Seconds = 0;
+        uint8 Type = 0;
+        uint8 Destination = 0;
+    };
+    TArray<FGuildBankTransaction> GuildBankTransactions[GuildBankMaxTabs + 1];
+    uint32 GuildBankLogRevision = 0;
+    uint32 GuildBankLogRefreshRevision[GuildBankMaxTabs + 1] = {};
+    bool CanReadGuildBankLog(uint8 Tab) const;
+    bool RequestGuildBankLog(uint8 Tab);
     uint64 GuildBankGuid = 0;
     uint64 GuildBankMoney = 0;
     bool GuildBankOpen = false;
@@ -1427,6 +1446,8 @@ private:
     void HandleGuildLog(FPacketReader& R);
     void HandleGuildPermissions(FPacketReader& R);
     void HandleGuildBankList(FPacketReader& R);
+    void HandleGuildBankLog(FPacketReader& R);
+    void ClearGuildBankLogs();
     void CheckGuildBankMembership();
     void PrepareGuildBankRefresh();
     void SendGuildBankPermissions();
@@ -1438,6 +1459,7 @@ private:
     bool GuildBankAwaitingActivation = false;
     bool GuildBankTabPending[GuildBankMaxTabs] = {};
     bool GuildBankTabsToReload[GuildBankMaxTabs] = {};
+    bool GuildBankLogsPending[GuildBankMaxTabs + 1] = {};
     void HandleTabardOpen(FPacketReader& R);
     void HandleTabardResult(FPacketReader& R);
     void HandleItemRefundInfo(FPacketReader& R);

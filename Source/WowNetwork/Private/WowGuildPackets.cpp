@@ -140,6 +140,7 @@ void FWowPacketHandler::HandleGuildEvent(FPacketReader& R)
         uint64 Money = 0;
         if (GuildBankOpen && E.Type == 17 && E.Text.Num() == 1 && ParseGuildBankMoney(E.Text[0], Money))
         {
+            if (GuildBankMoney != Money) ++GuildBankLogRefreshRevision[GuildBankMoneyLog];
             GuildBankMoney = Money;
             ++GuildBankRevision;
         }
@@ -225,6 +226,7 @@ void FWowPacketHandler::PrepareGuildBankRefresh()
     if (!GuildBankGuid) return;
     GuildBankAwaitingPermissions = true;
     GuildBankAwaitingActivation = false;
+    ClearGuildBankLogs();
     for (uint8 Tab = 0; Tab < GuildBankMaxTabs; ++Tab)
     {
         GuildBankTabsToReload[Tab] |= GuildBankTabLoaded[Tab] || GuildBankTabPending[Tab];
@@ -283,6 +285,7 @@ void FWowPacketHandler::CloseGuildBank()
     GuildBankOpen = GuildBankAwaitingPermissions = GuildBankAwaitingActivation = false;
     GuildBankMoney = 0;
     GuildBankTabNames.Reset();
+    ClearGuildBankLogs();
     for (uint8 Tab = 0; Tab < GuildBankMaxTabs; ++Tab)
     {
         GuildBankItems[Tab].Reset();
@@ -291,6 +294,78 @@ void FWowPacketHandler::CloseGuildBank()
         ++GuildBankTabRevision[Tab];
     }
     ++GuildBankRevision;
+}
+
+bool FWowPacketHandler::CanReadGuildBankLog(uint8 Tab) const
+{
+    return GuildBankOpen && !IsGuildBankRefreshing()
+        && (Tab == GuildBankMoneyLog || (Tab < GuildBankMaxTabs && CanViewGuildBankTab(Tab)));
+}
+
+bool FWowPacketHandler::RequestGuildBankLog(uint8 Tab)
+{
+    CheckGuildBankMembership();
+    if (!CanReadGuildBankLog(Tab) || GuildBankLogsPending[Tab] || !OnSendPacket.IsBound()) return false;
+    GuildBankLogsPending[Tab] = true;
+    OnSendPacket.Execute(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, {Tab});
+    return true;
+}
+
+void FWowPacketHandler::ClearGuildBankLogs()
+{
+    for (uint8 Tab = 0; Tab <= GuildBankMoneyLog; ++Tab)
+    {
+        GuildBankTransactions[Tab].Reset();
+        GuildBankLogsPending[Tab] = false;
+        ++GuildBankLogRefreshRevision[Tab];
+    }
+    ++GuildBankLogRevision;
+}
+
+void FWowPacketHandler::HandleGuildBankLog(FPacketReader& R)
+{
+    CheckGuildBankMembership();
+    if (!R.CanRead(1)) return;
+    const uint8 Tab = R.ReadU8();
+    if (!CanReadGuildBankLog(Tab) || !GuildBankLogsPending[Tab]) return;
+    GuildBankLogsPending[Tab] = false;
+    if (!R.CanRead(1)) return;
+    const uint8 Count = R.ReadU8();
+
+    TArray<FGuildBankTransaction> Rows;
+    Rows.Reserve(Count);
+    for (uint8 Index = 0; Index < Count; ++Index)
+    {
+        if (!R.CanRead(13)) return;
+        FGuildBankTransaction Row;
+        Row.Type = R.ReadU8();
+        Row.Player = R.ReadU64();
+        Row.ItemOrMoney = R.ReadU32();
+        if (!Row.Player || Row.Type < 1 || Row.Type > 9) return;
+
+        const bool bItem = Row.Type == 1 || Row.Type == 2 || Row.Type == 3 || Row.Type == 7;
+        if (bItem)
+        {
+            if (Tab == GuildBankMoneyLog || !Row.ItemOrMoney || !R.CanRead(4)) return;
+            Row.Count = R.ReadU32();
+            if (!Row.Count || Row.Count > MAX_uint16) return;
+            if (Row.Type == 3 || Row.Type == 7)
+            {
+                if (!R.CanRead(1)) return;
+                Row.Destination = R.ReadU8();
+                if (Row.Destination >= GuildBankTabs) return;
+            }
+        }
+        else if (Row.Type <= 6 && Tab != GuildBankMoneyLog) return;
+
+        if (!R.CanRead(4)) return;
+        Row.Seconds = uint32(FMath::Max(0, int32(R.ReadU32())));
+        if (Row.Type <= 7 || Tab == GuildBankMoneyLog) Rows.Add(Row);
+    }
+    if (R.Remaining()) return;
+    GuildBankTransactions[Tab] = MoveTemp(Rows);
+    ++GuildBankLogRevision;
+    for (const auto& Row : GuildBankTransactions[Tab]) RequestPlayerName(Row.Player);
 }
 
 void FWowPacketHandler::HandleGuildPermissions(FPacketReader& R)
@@ -379,19 +454,27 @@ void FWowPacketHandler::HandleGuildBankList(FPacketReader& R)
             if (!R.CanRead(10)) return;
             Item.Count = R.ReadU32();
             if (Item.Count == 0 || Item.Count > MAX_int32) return;
-            R.Skip(5); // Permanent enchantment and spell charges.
+            Item.Enchantment = R.ReadU32();
+            Item.Charges = R.ReadU8();
             const uint8 NumSockets = R.ReadU8();
-            if (NumSockets > 3 || !R.CanRead(NumSockets * 5)) return;
+            if (NumSockets > UE_ARRAY_COUNT(Item.SocketEnchants) || !R.CanRead(NumSockets * 5)) return;
+            uint8 SeenSockets = 0;
             for (uint8 Socket = 0; Socket < NumSockets; ++Socket)
             {
-                if (R.ReadU8() >= 3) return;
-                R.Skip(4);
+                const uint8 SocketIndex = R.ReadU8();
+                if (SocketIndex >= UE_ARRAY_COUNT(Item.SocketEnchants) || (SeenSockets & (1u << SocketIndex))) return;
+                SeenSockets |= uint8(1u << SocketIndex);
+                Item.SocketEnchants[SocketIndex] = R.ReadU32();
             }
         }
         Changes.Add(Slot, Item);
     }
     if (R.Remaining()) return;
 
+    // The full tab reply and the journal reply can arrive in the same UI tick.
+    // Only actual bank changes invalidate an already requested journal.
+    if (GuildBankMoney != Money) ++GuildBankLogRefreshRevision[GuildBankMoneyLog];
+    if (!Full && !Changes.IsEmpty()) ++GuildBankLogRefreshRevision[Tab];
     GuildBankMoney = Money;
     if (Tab == 0 && Full)
     {

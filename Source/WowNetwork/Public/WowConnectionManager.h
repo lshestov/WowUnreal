@@ -422,6 +422,7 @@ private:
     friend class FIdleWowPartyInvitePacketTest;
     friend class FWowPetActionBarEditingTest;
     friend class FWowBagItemOpeningTest;
+    friend class FIdleWowGuildBankLogRefreshTest;
     friend class FWowQuestWorldItemTargetTest;
     friend class FWowWorldEntryRecoveryTest;
     friend class FWowWorldSocketRecoveryTest;

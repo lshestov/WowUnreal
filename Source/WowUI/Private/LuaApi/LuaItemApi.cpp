@@ -87,10 +87,17 @@ FLinearColor Quality(uint32 Value)
     const FColor C=QualityBytes(Value);
     return FLinearColor(C.R/255.f,C.G/255.f,C.B/255.f,1.f);
 }
-FString Link(const FWowItemTemplate* T,uint32 Id, const FString& Attributes = TEXT("0:0:0:0:0:0:0:0"))
+FString ItemName(const FWowItemTemplate& Item, int32 RandomPropertyId)
+{
+    const auto* Property = FDbcStore::Get().ItemUi().RandomItemProperty(RandomPropertyId);
+    return Property && !Property->Name.IsEmpty() ? Item.Name + TEXT(" ") + Property->Name : Item.Name;
+}
+
+FString Link(const FWowItemTemplate* T,uint32 Id, const FString& Attributes = TEXT("0:0:0:0:0:0:0:0"), int32 RandomPropertyId = 0)
 {
     const FColor Color=QualityBytes(T?T->Quality:1);
-    return FString::Printf(TEXT("|cff%02x%02x%02x|Hitem:%u:%s|h[%s]|h|r"),Color.R,Color.G,Color.B,Id,*Attributes,T?*T->Name:*FString::Printf(TEXT("Item %u"),Id));
+    const FString Name = T ? ItemName(*T, RandomPropertyId) : FString::Printf(TEXT("Item %u"), Id);
+    return FString::Printf(TEXT("|cff%02x%02x%02x|Hitem:%u:%s|h[%s]|h|r"),Color.R,Color.G,Color.B,Id,*Attributes,*Name);
 }
 const TCHAR* EquipType(uint32 Id)
 {
@@ -817,15 +824,19 @@ void AddItemSockets(lua_State* L, FWowLuaContext& Context, int64 Handle, const F
         const uint32 Color = Data.Sockets[Index].Color;
         const bool bUsePrismatic = !Color && bPrismatic;
         if (bUsePrismatic) bPrismatic = false;
-        if (!Color && !bUsePrismatic) continue;
-        if (const auto* Enchant = ItemDbc.Enchant(GetEnchant(Index + 2)); Enchant && !Enchant->Name.IsEmpty())
+        const uint32 EnchantId = GetEnchant(Index + 2);
+        if (!Color && !bUsePrismatic && !EnchantId) continue;
+        if (const auto* Enchant = ItemDbc.Enchant(EnchantId); Enchant && !Enchant->Name.IsEmpty())
         {
-            const FString IconPath = Enchant->Gem ? WowLuaApi::ItemIconForUi(&Context, Enchant->Gem) : FString();
+            const auto* GemModel = ItemDbc.ItemModel(Enchant->Gem);
+            const FString IconPath = Enchant->Gem ?
+                WowLuaApi::ItemIconForUi(&Context, Enchant->Gem, GemModel ? GemModel->DisplayId : 0) : FString();
             const FString Text = IconPath.IsEmpty() ? Enchant->Name :
                 FString::Printf(TEXT("|T%s:13:13|t %s"), *IconPath, *Enchant->Name);
             Frames.TooltipAddLine(Handle, Text, 1, 1, 1, false);
             continue;
         }
+        if (!Color && !bUsePrismatic) continue;
         if (!bShowEmpty) continue;
         const bool bAnyColor = bUsePrismatic || !(Color & 15u) || (Color & 15u) == 14u;
         const TCHAR* Name = bAnyColor ? TEXT("No_Color") : Colors[FMath::CountTrailingZeros(Color & 15u)];
@@ -935,16 +946,45 @@ void AddItemSet(lua_State* L, FWowLuaContext& Context, int64 Handle, const FWowI
     }
 }
 
-void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* T,uint32 Id,const FWowItemEntity* Item=nullptr,EItemTooltipView View=EItemTooltipView::Standard)
+void AddRandomItemBonuses(FWowFrameManager& Frames, int64 Handle, int32 PropertyId, uint32 Seed)
+{
+    const auto& ItemDbc = FDbcStore::Get().ItemUi();
+    const auto* Property = ItemDbc.RandomItemProperty(PropertyId);
+    if (!Property) return;
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Property->Enchantments); ++Index)
+    {
+        const auto* Enchant = ItemDbc.Enchant(Property->Enchantments[Index]);
+        if (!Enchant || Enchant->Name.IsEmpty()) continue;
+        FString Text = Enchant->Name;
+        if (PropertyId < 0 && Text.Contains(TEXT("$i")))
+        {
+            if (!Seed) continue;
+            const uint64 Amount = uint64(Property->Allocation[Index]) * Seed / 10000;
+            Text.ReplaceInline(TEXT("$i"), *LexToString(Amount));
+        }
+        Frames.TooltipAddLine(Handle, Text, 1, 1, 1, false);
+    }
+}
+
+void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* T,uint32 Id,const FWowItemEntity* Item=nullptr,
+    EItemTooltipView View=EItemTooltipView::Standard, const FWowGuildBankItem* BankItem=nullptr,
+    const FString* HyperlinkAttributes=nullptr)
 {
     auto* F=C->FrameManager; F->TooltipClearLines(H);
-    auto* State=F->GetTooltipState(H); State->ItemLink=Link(T,Id); State->ItemId=Id; State->ItemName=T?T->Name:TEXT("Retrieving item information...");
+    auto* State=F->GetTooltipState(H);
+    const int32 RandomPropertyId = BankItem ? BankItem->RandomPropertyId :
+        HyperlinkAttributes && Item ? int32(Item->GetField(ItemField::RANDOM_PROPERTIES_ID)) : 0;
+    if (BankItem) State->ItemLink = WowLuaApi::ItemLinkForUi(C, *BankItem);
+    else if (HyperlinkAttributes) State->ItemLink = Link(T, Id, *HyperlinkAttributes, RandomPropertyId);
+    else State->ItemLink = Link(T, Id);
+    State->ItemId = Id;
+    State->ItemName = T ? ItemName(*T, RandomPropertyId) : TEXT("Retrieving item information...");
     if(View==EItemTooltipView::Comparison) F->TooltipAddLine(H,Localized(L,TEXT("CURRENTLY_EQUIPPED"),TEXT("Currently Equipped")),1,.82f,0,false);
     const FLinearColor Color=Quality(T?T->Quality:1);
-    F->TooltipAddLine(H,T?T->Name:TEXT("Retrieving item information..."),Color.R,Color.G,Color.B,false);
+    F->TooltipAddLine(H,State->ItemName,Color.R,Color.G,Color.B,false);
     if(T)
     {
-        if (Item || View == EItemTooltipView::QuestPreview)
+        if ((Item && !HyperlinkAttributes) || View == EItemTooltipView::QuestPreview)
         {
             const FString Binding = ItemBinding(L,*T,Item);
             if (!Binding.IsEmpty()) F->TooltipAddLine(H,Binding,1,1,1,false);
@@ -967,6 +1007,11 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
         }
         if(T->Armor) F->TooltipAddLine(H,ItemTooltipNumbers(L,TEXT("ARMOR_TEMPLATE"),TEXT("%d Armor"),{T->Armor}),1,1,1,false);
         for(const auto& Stat:T->Stats) if(const auto Key=StatKey(Stat.Key); !Key.IsEmpty()) F->TooltipAddLine(H,FString::Printf(TEXT("%+d %s"),Stat.Value,*StatLabel(L,Key)),1,1,1,false);
+        if (RandomPropertyId)
+        {
+            const uint32 Seed = BankItem ? BankItem->RandomPropertySeed : Item->GetField(ItemField::PROPERTY_SEED);
+            AddRandomItemBonuses(*F, H, RandomPropertyId, Seed);
+        }
         AddItemResistances(L, *F, H, *T);
         if (Item)
         {
@@ -989,9 +1034,17 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
         if(!T->Description.IsEmpty()) F->TooltipAddLine(H,T->Description,1,.82f,0,true);
         AddItemSockets(L, *C, H, *T, Item, View != EItemTooltipView::SocketPreview);
         AddItemSpellEffects(L, *C, H, *T);
+        if (BankItem)
+        {
+            if (BankItem->Charges)
+                F->TooltipAddLine(H, ItemTooltipNumbers(L, TEXT("ITEM_SPELL_CHARGES"), TEXT("%d |4Charge:Charges;"),
+                    {BankItem->Charges}), 1, 1, 1, false);
+            else if (T->Spells[0].Charges && T->Spells[0].Id)
+                F->TooltipAddLine(H, Localized(L, TEXT("ITEM_SPELL_CHARGES_NONE"), TEXT("No charges")), 1, 1, 1, false);
+        }
         if (T->ItemSet) AddItemSet(L, *C, H, *T);
         const uint32 Maximum = Item ? Item->GetField(ItemField::MAX_DURABILITY) : View == EItemTooltipView::QuestPreview ? T->MaxDurability : 0;
-        if (Maximum)
+        if (Maximum && !HyperlinkAttributes)
         {
             const uint32 Current = Item ? Item->GetField(ItemField::DURABILITY) : Maximum;
             F->TooltipAddLine(H,ItemTooltipNumbers(L,TEXT("DURABILITY_TEMPLATE"),TEXT("Durability %d / %d"),{Current,Maximum}),1,1,1,false);
@@ -1043,6 +1096,38 @@ FString WowLuaApi::ItemLinkForUi(FWowLuaContext* C,const FWowMailAttachment& A)
         A.Enchantments[0].Id, A.Enchantments[2].Id, A.Enchantments[3].Id, A.Enchantments[4].Id,
         A.RandomPropertyId, int32(A.SuffixFactor), Player ? Player->GetLevel() : 0);
     return Link(Template(C,A.ItemEntry), A.ItemEntry, Attributes);
+}
+FString WowLuaApi::ItemLinkForUi(FWowLuaContext* C,const FWowGuildBankItem& Item)
+{
+    const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    const FString Attributes = FString::Printf(TEXT("%u:%u:%u:%u:0:%d:%u:%d"),
+        Item.Enchantment, Item.SocketEnchants[0], Item.SocketEnchants[1], Item.SocketEnchants[2],
+        Item.RandomPropertyId, Item.RandomPropertySeed, Player ? Player->GetLevel() : 0);
+    return Link(Template(C, Item.ItemId), Item.ItemId, Attributes, Item.RandomPropertyId);
+}
+void WowLuaApi::ShowGuildBankItemTooltip(lua_State* L,const FWowGuildBankItem* Row)
+{
+    auto* C = GetContext(L);
+    const int64 H = Handle(L);
+    if (!C || !C->FrameManager || !C->FrameManager->GetTooltipState(H)) return;
+    if (!Row)
+    {
+        C->FrameManager->TooltipClearLines(H);
+        C->FrameManager->SetFrameVisible(H, false);
+        return;
+    }
+
+    FWowItemEntity Item;
+    Item.Entry = Row->ItemId;
+    Item.SetField(ItemField::STACK_COUNT, Row->Count);
+    Item.SetField(ItemField::FLAGS, Row->Flags);
+    Item.SetField(ItemField::SPELL_CHARGES, Row->Charges);
+    Item.SetField(ItemField::PROPERTY_SEED, Row->RandomPropertySeed);
+    Item.SetField(ItemField::RANDOM_PROPERTIES_ID, uint32(Row->RandomPropertyId));
+    Item.SetField(ItemField::ENCHANTMENT_1_1, Row->Enchantment);
+    for (int32 Socket = 0; Socket < UE_ARRAY_COUNT(Row->SocketEnchants); ++Socket)
+        Item.SetField(ItemField::ENCHANTMENT_3_1 + Socket * 3, Row->SocketEnchants[Socket]);
+    ItemTooltip(L, C, H, Template(C, Item.Entry), Item.Entry, &Item, EItemTooltipView::Standard, Row);
 }
 FString WowLuaApi::ItemIconForUi(FWowLuaContext* C,uint32 Id,uint32 Display)
 {
@@ -1147,6 +1232,47 @@ int WowLuaApi::SetInventoryItemTooltip(lua_State* L)
     if(Item) ItemTooltip(L,C,H,Template(C,Item->Entry),Item->Entry,Item); else C->FrameManager->SetFrameVisible(H,false);
     lua_pushboolean(L,Item!=nullptr); lua_pushboolean(L,0); lua_pushinteger(L,Item?ItemRepairCost(C,*Item):0); return 3;
 }
+namespace
+{
+bool ReadItemLinkNumber(FStringView Digits, uint32& Value)
+{
+    if (Digits.IsEmpty()) return false;
+    uint64 Number = 0;
+    for (const TCHAR Digit : Digits)
+    {
+        if (Digit < '0' || Digit > '9') return false;
+        Number = Number * 10 + (Digit - '0');
+        if (Number > MAX_uint32) return false;
+    }
+    Value = uint32(Number);
+    return true;
+}
+
+bool ParseItemLinkFields(const TArray<FString>& Parts, uint32 ItemId, FWowItemEntity& Item)
+{
+    if (Parts.Num() != 10) return false;
+    uint32 Entry, Enchant, Gems[3], Unused, Property, Seed, RenderLevel;
+    const bool bSuffix = Parts[7].StartsWith(TEXT("-"));
+    const FStringView PropertyValue = FStringView(Parts[7]).RightChop(bSuffix ? 1 : 0);
+    if (!ReadItemLinkNumber(Parts[1], Entry) || Entry != ItemId ||
+        !ReadItemLinkNumber(Parts[2], Enchant) ||
+        !ReadItemLinkNumber(Parts[3], Gems[0]) || !ReadItemLinkNumber(Parts[4], Gems[1]) ||
+        !ReadItemLinkNumber(Parts[5], Gems[2]) || !ReadItemLinkNumber(Parts[6], Unused) || Unused ||
+        !ReadItemLinkNumber(PropertyValue, Property) || Property > uint32(MAX_int16) + uint32(bSuffix) ||
+        !ReadItemLinkNumber(Parts[8], Seed) || (Seed != 0) != (bSuffix && Property != 0) ||
+        !ReadItemLinkNumber(Parts[9], RenderLevel) || RenderLevel > MAX_uint8)
+        return false;
+
+    Item.Entry = Entry;
+    Item.SetField(ItemField::ENCHANTMENT_1_1, Enchant);
+    for (int32 Socket = 0; Socket < UE_ARRAY_COUNT(Gems); ++Socket)
+        Item.SetField(ItemField::ENCHANTMENT_3_1 + Socket * 3, Gems[Socket]);
+    Item.SetField(ItemField::RANDOM_PROPERTIES_ID, uint32(bSuffix ? -int32(Property) : int32(Property)));
+    Item.SetField(ItemField::PROPERTY_SEED, Seed);
+    return true;
+}
+}
+
 int WowLuaApi::SetHyperlinkTooltip(lua_State* L)
 {
     auto* C=GetContext(L); if(!C || !C->FrameManager) return 0;
@@ -1164,7 +1290,19 @@ int WowLuaApi::SetHyperlinkTooltip(lua_State* L)
         if(Parts[0]==TEXT("talent")) { const auto* Talent=FDbcStore::Get().Talents().GetById(Id); const int32 Rank=Parts.Num()>2?FMath::Clamp(FCString::Atoi(*Parts[2])+1,1,5):1; Spell=Talent?Talent->RankID[Rank-1]:0; }
         if(const auto* Row=FDbcStore::Get().Spells().GetById(Spell)) { const auto* Player=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; C->FrameManager->TooltipSetSpell(Handle(L),Row->ID,Player?Player->GetLevel():1); return 0; }
     }
-    else if(Id && (Parts.Num()==1 || Parts[0]==TEXT("item") || Parts[0]==TEXT("currency"))) {ItemTooltip(L,C,Handle(L),Template(C,Id),Id); return 0;}
+    else if (Id && (Parts.Num() == 1 || Parts[0] == TEXT("item") || Parts[0] == TEXT("currency")))
+    {
+        const auto* ItemTemplate = Template(C, Id);
+        FWowItemEntity LinkedItem;
+        if (Parts[0] == TEXT("item") && ParseItemLinkFields(Parts, Id, LinkedItem))
+        {
+            const FString Attributes = Link.Mid(Parts[1].Len() + 6);
+            ItemTooltip(L, C, Handle(L), ItemTemplate, Id, &LinkedItem, EItemTooltipView::Standard, nullptr, &Attributes);
+        }
+        else
+            ItemTooltip(L, C, Handle(L), ItemTemplate, Id);
+        return 0;
+    }
     C->FrameManager->TooltipClearLines(Handle(L)); C->FrameManager->SetFrameVisible(Handle(L),false);
     return 0;
 }
@@ -1595,6 +1733,8 @@ FString WowLuaApi::FormatTooltipDuration(lua_State*, const TCHAR*, uint32, const
 int WowLuaApi::TryOnItem(lua_State*) { return 0; }
 const FWowItemTemplate* WowLuaApi::QueryItemTemplate(FWowLuaContext*,uint32) { return nullptr; }
 FString WowLuaApi::ItemLinkForUi(FWowLuaContext*,uint32) { return {}; }
+FString WowLuaApi::ItemLinkForUi(FWowLuaContext*,const FWowGuildBankItem&) { return {}; }
+void WowLuaApi::ShowGuildBankItemTooltip(lua_State*,const FWowGuildBankItem*) {}
 FString WowLuaApi::ItemIconForUi(FWowLuaContext*,uint32,uint32) { return {}; }
 int WowLuaApi::SetMerchantItemTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetInboxItemTooltip(lua_State*) { return 0; }

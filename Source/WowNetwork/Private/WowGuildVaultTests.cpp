@@ -63,6 +63,17 @@ void AppendVaultItem(TArray<uint8>& Data, uint8 Slot, uint32 Item, uint32 Count)
     Data.Append({3, 1, 2}); // Spell charges, one socket, socket index.
     AppendGuildBankValue(Data, uint32(4));
 }
+
+void AppendVaultLogRow(TArray<uint8>& Data, uint8 Type, uint64 Player, uint32 ItemOrMoney, uint32 Age,
+    uint32 Count = 0, uint8 Destination = 0)
+{
+    Data.Add(Type);
+    AppendGuildBankValue(Data, Player);
+    AppendGuildBankValue(Data, ItemOrMoney);
+    if (Type == 1 || Type == 2 || Type == 3 || Type == 7) AppendGuildBankValue(Data, Count);
+    if (Type == 3 || Type == 7) Data.Add(Destination);
+    AppendGuildBankValue(Data, Age);
+}
 }
 
 bool FWowGuildVaultTest::RunTest(const FString&)
@@ -108,8 +119,10 @@ bool FWowGuildVaultTest::RunTest(const FString&)
         && Handler.GuildBankTabNames[0].Name == TEXT("Cloth") && Handler.GuildBankTabNames[1].Icon == TEXT("gems"))) return false;
     TestEqual(TEXT("Balance uses all 64 bits"), Handler.GuildBankMoney, uint64(0x100000154));
     const auto* Item = Handler.GuildBankItems[0].Find(97);
-    TestTrue(TEXT("Last slot retains its original stack and conditional property fields"),
-        Item && Item->ItemId == 2592 && Item->Count == 20 && Item->RandomPropertyId == -7 && Item->RandomPropertySeed == 81);
+    TestTrue(TEXT("Last slot retains stack, suffix, permanent enchantment, charges and socket index"),
+        Item && Item->ItemId == 2592 && Item->Count == 20 && Item->RandomPropertyId == -7 && Item->RandomPropertySeed == 81
+        && Item->Enchantment == 6 && Item->Charges == 3 && Item->SocketEnchants[0] == 0
+        && Item->SocketEnchants[1] == 0 && Item->SocketEnchants[2] == 4);
     TestEqual(TEXT("The bank reports the member's finite remaining withdrawals"), Handler.GuildBankRemainingWithdraw[0], 3u);
     const uint32 RevisionBeforeBankEvents = Handler.GuildRevision;
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(17, {"FEDCBA9876543210"}));
@@ -122,6 +135,49 @@ bool FWowGuildVaultTest::RunTest(const FString&)
         Handler.GuildBankTabNames[0].Name == TEXT("Materials") && Handler.GuildBankTabNames[0].Icon == TEXT("new_icon"));
     TestEqual(TEXT("Bank events leave the guild roster revision alone"), Handler.GuildRevision, RevisionBeforeBankEvents);
     TestFalse(TEXT("A hidden tab cannot send a query"), Handler.QueryGuildBankTab(1));
+    TestFalse(TEXT("A hidden tab cannot send a log query"), Handler.RequestGuildBankLog(1));
+    TestTrue(TEXT("The money log uses wire tab six"), Handler.RequestGuildBankLog(6)
+        && Sent.Last().Key == WowOpcode::MSG_GUILD_BANK_LOG_QUERY && Sent.Last().Value == TArray<uint8>({6}));
+    TArray<uint8> CopperLog{6, 3};
+    AppendVaultLogRow(CopperLog, 4, PlayerGuid, 123, 3800);
+    AppendVaultLogRow(CopperLog, 5, PlayerGuid, 0x80000000u, 42);
+    AppendVaultLogRow(CopperLog, 6, PlayerGuid, 31, 10);
+    auto TruncatedLog = CopperLog;
+    TruncatedLog.Pop();
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, TruncatedLog);
+    TestTrue(TEXT("A truncated log does not publish rows"), Handler.GuildBankTransactions[6].IsEmpty());
+    TestTrue(TEXT("A truncated response permits a fresh request"), Handler.RequestGuildBankLog(6));
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, CopperLog);
+    const auto& MoneyRows = Handler.GuildBankTransactions[6];
+    TestTrue(TEXT("Deposit, withdrawal and repair retain copper and wire order"),
+        MoneyRows.Num() == 3 && MoneyRows[0].Type == 4 && MoneyRows[0].ItemOrMoney == 123 && MoneyRows[0].Seconds == 3800
+        && MoneyRows[1].Type == 5 && MoneyRows[1].ItemOrMoney == 0x80000000u && MoneyRows[2].Type == 6);
+
+    TArray<uint8> ItemLog{0, 3};
+    AppendVaultLogRow(ItemLog, 1, PlayerGuid, 2589, 300, 20);
+    AppendVaultLogRow(ItemLog, 2, PlayerGuid, 2589, 200, 8);
+    AppendVaultLogRow(ItemLog, 3, PlayerGuid, 2592, 100, 7, 1);
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, ItemLog);
+    const auto& ItemRows = Handler.GuildBankTransactions[0];
+    TestTrue(TEXT("An unsolicited item log does not cache rows"), ItemRows.IsEmpty());
+    TestTrue(TEXT("A visible tab sends its zero-based log index"), Handler.RequestGuildBankLog(0)
+        && Sent.Last().Key == WowOpcode::MSG_GUILD_BANK_LOG_QUERY && Sent.Last().Value == TArray<uint8>({0}));
+    TestFalse(TEXT("Duplicate item requests wait for the pending reply"), Handler.RequestGuildBankLog(0));
+    auto WrongTabLog = ItemLog;
+    WrongTabLog[0] = 1;
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, WrongTabLog);
+    TestTrue(TEXT("The hidden destination retains no item rows"), Handler.GuildBankTransactions[1].IsEmpty());
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, ItemLog);
+    TestTrue(TEXT("Item log decodes deposit, withdrawal and a transfer out to another tab"),
+        ItemRows.Num() == 3 && ItemRows[0].Type == 1 && ItemRows[0].Count == 20
+        && ItemRows[1].Type == 2 && ItemRows[1].Count == 8
+        && ItemRows[2].Type == 3 && ItemRows[2].ItemOrMoney == 2592 && ItemRows[2].Count == 7 && ItemRows[2].Destination == 1);
+    TestTrue(TEXT("An item log can be refreshed"), Handler.RequestGuildBankLog(0));
+    auto MalformedItemLog = ItemLog;
+    MalformedItemLog.Add(0);
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, MalformedItemLog);
+    TestEqual(TEXT("Trailing data preserves the last complete snapshot"), ItemRows.Num(), 3);
+
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, VaultList(1, true, 0));
     TestFalse(TEXT("A full reply for an unrequested tab has no effect"), Handler.GuildBankTabLoaded[1]);
 
@@ -133,6 +189,17 @@ bool FWowGuildVaultTest::RunTest(const FString&)
         !Handler.GuildBankItems[0].Contains(0) && Handler.GuildBankItems[0].Contains(34)
         && Handler.GuildBankItems[0].Contains(97) && Handler.GuildBankRemainingWithdraw[0] == 2);
 
+    // AzerothCore logs cross-tab moves under the source, with no row for moves within a tab.
+    auto SameTabMove = VaultList(0, false, 2, 2);
+    AppendVaultItem(SameTabMove, 34, 0, 0);
+    AppendVaultItem(SameTabMove, 35, 4306, 8);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, SameTabMove);
+    TestTrue(TEXT("A same-tab move updates item slots"), !Handler.GuildBankItems[0].Contains(34)
+        && Handler.GuildBankItems[0].Contains(35));
+    TestTrue(TEXT("The same-tab move permits another item log refresh"), Handler.RequestGuildBankLog(0));
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, ItemLog);
+    TestEqual(TEXT("The unchanged server log is replaced without duplicate or synthesized rows"), ItemRows.Num(), 3);
+
     TestTrue(TEXT("A viewable tab can request a new snapshot"), Handler.QueryGuildBankTab(0));
     TestTrue(TEXT("Tab query sends the fixed GUID, zero-based tab and full-update byte"),
         Sent.Last().Key == WowOpcode::CMSG_GUILD_BANK_QUERY_TAB
@@ -142,7 +209,10 @@ bool FWowGuildVaultTest::RunTest(const FString&)
     TestTrue(TEXT("An empty full reply replaces the old contents"), Handler.GuildBankTabLoaded[0] && Handler.GuildBankItems[0].IsEmpty());
 
     Handler.QueryGuildBankTab(0);
+    Handler.RequestGuildBankLog(6);
     Handler.CloseGuildBank();
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, CopperLog);
+    TestTrue(TEXT("Closing clears all log rows and rejects a late response"), Handler.GuildBankTransactions[6].IsEmpty());
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(17, {"1111111111111111"}));
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(16, {"0", "Closed", "closed"}));
@@ -161,16 +231,23 @@ bool FWowGuildVaultTest::RunTest(const FString&)
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second);
     TestTrue(TEXT("A member can load the other visible tab"),
         Handler.GuildBankTabLoaded[1] && Handler.GuildBankItems[1].Contains(40));
+    TestTrue(TEXT("The visible second tab can request its own empty log"), Handler.RequestGuildBankLog(1));
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, {1, 0});
+    TestTrue(TEXT("The destination tab can have no matching source event"), Handler.GuildBankTransactions[1].IsEmpty());
 
     const int32 SentBeforeUnrelatedRank = Sent.Num();
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(10, {"2", "Officer", "5"}));
     TestTrue(TEXT("An unrelated rank edit leaves an open member's subscription alone"),
         Sent.Num() == SentBeforeUnrelatedRank && Handler.GuildBankItems[1].Contains(40));
 
+    TestTrue(TEXT("The second tab can request a log before a rank change"), Handler.RequestGuildBankLog(1));
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(10, {"3", "Member", "5"}));
     TestTrue(TEXT("An edit to our rank hides old data and asks for fresh permissions without closing the bank"),
         Handler.GuildBankOpen && Handler.GuildBankItems[1].IsEmpty() && !Handler.CanViewGuildBankTab(1)
         && Sent.Last().Key == WowOpcode::MSG_GUILD_PERMISSIONS);
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, WrongTabLog);
+    TestTrue(TEXT("Refreshing permissions discards a late log reply"),
+        !Handler.CanReadGuildBankLog(1) && Handler.GuildBankTransactions[1].IsEmpty());
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second);
     Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(1, 0));
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second);
