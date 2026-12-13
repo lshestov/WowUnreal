@@ -312,6 +312,7 @@ bool FWowFrameManager::StartFrameMovement(int64 Handle,const FString& Point)
     // Flatten all constraints immediately, retaining the resolved dimensions.
     const float Scale=GetEffectiveFrameScale(Handle);
     SetFrameSize(Handle,MoveRect.Z/Scale,MoveRect.W/Scale);
+    if (MovingFrame != Handle) return true;
     SetFrameAnchors(Handle,{{EWowAnchorPoint::TOPLEFT,TEXT("UIParent"),EWowAnchorPoint::TOPLEFT,float(MoveRect.X/Scale),float(-MoveRect.Y/Scale)}});
     return true;
 }
@@ -320,6 +321,7 @@ void FWowFrameManager::StopFrameMovement(int64 Handle)
 {
     if(MovingFrame!=Handle) return;
     UpdateFrameMovement();
+    if (MovingFrame != Handle) return;
     SetFrameAnchors(Handle,{GetNearestScreenAnchor(Handle)});
     MovingFrame=-1; SizingPoint.Reset();
 }
@@ -346,7 +348,9 @@ void FWowFrameManager::UpdateFrameMovement()
         H=FMath::Clamp(H+(Bottom?Delta.Y:Top?-Delta.Y:0),Def->MinResize.Y*Scale,Def->MaxResize.Y*Scale);
         if(Left) X=MoveRect.X+MoveRect.Z-W;
         if(Top) Y=MoveRect.Y+MoveRect.W-H;
-        SetFrameSize(MovingFrame,W/Scale,H/Scale);
+        const int64 ResizedFrame = MovingFrame;
+        SetFrameSize(ResizedFrame,W/Scale,H/Scale);
+        if (MovingFrame != ResizedFrame) return;
     }
     FWowAnchor Anchor; Anchor.Point=Anchor.RelativePoint=EWowAnchorPoint::TOPLEFT;
     Anchor.RelativeTo=TEXT("UIParent"); Anchor.OffsetX=X/Scale; Anchor.OffsetY=-Y/Scale;

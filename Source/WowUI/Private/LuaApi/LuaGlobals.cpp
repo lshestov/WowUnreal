@@ -471,10 +471,63 @@ static int L_securecall(lua_State* L)
     return lua_gettop(L);
 }
 
-// hooksecurefunc — hook a secure function
+static int L_InvokeSecureHooks(lua_State* L)
+{
+    const int ArgCount = lua_gettop(L);
+    const int Count = static_cast<int>(lua_objlen(L, lua_upvalueindex(1)));
+    luaL_checkstack(L, ArgCount + 2, "hooksecurefunc arguments");
+    lua_rawgeti(L, lua_upvalueindex(1), 1);
+    for (int Index = 1; Index <= ArgCount; ++Index) lua_pushvalue(L, Index);
+    lua_call(L, ArgCount, LUA_MULTRET);
+    const int ResultTop = lua_gettop(L);
+
+    for (int Hook = 2; Hook <= Count; ++Hook)
+    {
+        luaL_checkstack(L, ArgCount + 2, "hooksecurefunc arguments");
+        L_geterrorhandler(L);
+        const int ErrorHandler = lua_gettop(L);
+        lua_rawgeti(L, lua_upvalueindex(1), Hook);
+        for (int Index = 1; Index <= ArgCount; ++Index) lua_pushvalue(L, Index);
+        // Run the normal error handler before Lua unwinds the hook's stack.
+        lua_pcall(L, ArgCount, 0, ErrorHandler);
+        lua_settop(L, ResultTop);
+    }
+    return ResultTop - ArgCount;
+}
+
+// hooksecurefunc("name", post) or hooksecurefunc(table, "method", post).
 static int L_hooksecurefunc(lua_State* L)
 {
-    // For now, just store the hook but don't actually implement secure call hooking
+    if (!lua_istable(L, 1))
+    {
+        lua_pushvalue(L, LUA_GLOBALSINDEX);
+        lua_insert(L, 1);
+    }
+    const char* Name = luaL_checkstring(L, 2);
+    luaL_checktype(L, 3, LUA_TFUNCTION);
+    lua_settop(L, 3);
+    lua_pushvalue(L, 2);
+    lua_gettable(L, 1);
+    if (!lua_isfunction(L, 4)) return luaL_error(L, "hooksecurefunc(): %s is not a function", Name);
+
+    // Each registration replaces the callable without changing any saved
+    // references to the previous chain or the chain currently being called.
+    const bool HasChain = lua_tocfunction(L, 4) == L_InvokeSecureHooks;
+    if (HasChain) lua_getupvalue(L, 4, 1);
+    const int Count = HasChain ? static_cast<int>(lua_objlen(L, 5)) : 1;
+    lua_createtable(L, Count + 1, 0);
+    for (int Index = 1; Index <= Count; ++Index)
+    {
+        if (HasChain) lua_rawgeti(L, 5, Index);
+        else lua_pushvalue(L, 4);
+        lua_rawseti(L, -2, Index);
+    }
+    lua_pushvalue(L, 3);
+    lua_rawseti(L, -2, Count + 1);
+    lua_pushcclosure(L, L_InvokeSecureHooks, 1);
+    lua_pushvalue(L, 2);
+    lua_insert(L, -2);
+    lua_rawset(L, 1);
     return 0;
 }
 

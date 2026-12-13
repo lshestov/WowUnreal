@@ -431,6 +431,9 @@ void FWowFrameManager::SetFrameSize(int64 Handle, float W, float H)
 	}
 
 	if (FMath::IsNearlyEqual(Entry->Def.Width, W) && FMath::IsNearlyEqual(Entry->Def.Height, H)) return;
+    static const FString SizeChanged = TEXT("OnSizeChanged");
+    const bool bNotifySize = Entry->Widget.IsValid() && EventSystem && EventSystem->HasFrameScript(Handle, SizeChanged);
+    const FVector4 Before = bNotifySize ? GetLayoutRect(Handle) : FVector4(0, 0, 0, 0);
 	bLayoutDirty = true;
 	Entry->Def.Width = W;
 	Entry->Def.Height = H;
@@ -444,6 +447,20 @@ void FWowFrameManager::SetFrameSize(int64 Handle, float W, float H)
 		// Re-apply anchors to recalculate position with new size
 		ApplyAnchors(Entry->Widget.Get(), Entry->Def);
 	}
+
+    if (bNotifySize)
+    {
+        const FVector4 After = GetLayoutRect(Handle);
+        if (!FMath::IsNearlyEqual(Before.Z, After.Z) || !FMath::IsNearlyEqual(Before.W, After.W))
+        {
+            // Opposite anchors can supply a dimension independently of its requested size.
+            const float Scale = FMath::Max(GetEffectiveFrameScale(Handle), UE_SMALL_NUMBER);
+            EventSystem->RunFrameScript(Handle, SizeChanged, {
+                FString::Printf(TEXT("%.17g"), After.Z / Scale),
+                FString::Printf(TEXT("%.17g"), After.W / Scale),
+            });
+        }
+    }
 }
 
 void FWowFrameManager::SetFrameAnchors(int64 Handle, const TArray<FWowAnchor>& NewAnchors)
@@ -3290,6 +3307,9 @@ void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
 
 	// Set the tooltip frame size
 	SetFrameSize(TooltipHandle, TooltipWidth, TooltipHeight);
+    // The resize handler may have created or cleared another tooltip.
+    State = TooltipStates.Find(TooltipHandle);
+    if (!State) return;
 	if(State->AnchorType!=TEXT("ANCHOR_NONE") && State->AnchorType!=TEXT("ANCHOR_PRESERVE"))
 	{
 		const auto Root=GetFrameRect(TEXT("UIParent")); const auto Owner=GetLayoutRect(State->OwnerHandle);

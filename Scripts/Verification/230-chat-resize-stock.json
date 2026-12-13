@@ -1,0 +1,44 @@
+{
+  "description": "Check that a direct resize invokes the original chat dock callback and preserves numeric HookScript arguments.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "ChatFrame1 and ChatFrame1:IsVisible() and GENERAL_CHAT_DOCK and GENERAL_CHAT_DOCK.primary==ChatFrame1 and FCFDock_OnPrimarySizeChanged and ChatFrame1:GetScript('OnSizeChanged')",
+      "timeout": 30
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "capture",
+      "name": "01-before-width"
+    },
+    {
+      "op": "lua",
+      "code": "QAStockResizeCalls=0; QAHookResizeCalls=0; QAOldChatWidth=ChatFrame1:GetWidth(); QAOldChatHeight=ChatFrame1:GetHeight(); hooksecurefunc('FCFDock_OnPrimarySizeChanged',function(dock) assert(dock==GENERAL_CHAT_DOCK); QAStockResizeCalls=QAStockResizeCalls+1 end); ChatFrame1:HookScript('OnSizeChanged',function(self,width,height) assert(self==ChatFrame1 and type(width)=='number' and type(height)=='number' and math.abs(width-self:GetWidth())<.01 and math.abs(height-self:GetHeight())<.01); QAHookResizeCalls=QAHookResizeCalls+1 end); ChatFrame1:SetWidth(QAOldChatWidth+40); assert(QAStockResizeCalls==1 and QAHookResizeCalls==1,'resizing chat must notify the original dock and its hook exactly once'); assert(GENERAL_CHAT_DOCK.isDirty and GENERAL_CHAT_DOCK:GetScript('OnUpdate'))"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "capture",
+      "name": "02-increased-width"
+    },
+    {
+      "op": "lua",
+      "code": "local calls=QAStockResizeCalls; ChatFrame1:SetWidth(ChatFrame1:GetWidth()); assert(QAStockResizeCalls==calls and QAHookResizeCalls==calls,'unchanged width fired a callback'); ChatFrame1:SetSize(QAOldChatWidth,QAOldChatHeight); assert(QAStockResizeCalls==calls+1 and QAHookResizeCalls==calls+1,'restoring width did not notify the dock')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "capture",
+      "name": "03-restored-width"
+    }
+  ]
+}

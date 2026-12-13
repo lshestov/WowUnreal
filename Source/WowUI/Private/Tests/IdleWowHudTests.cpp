@@ -78,6 +78,65 @@ struct FHudFixture
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudSecureFunctionHooks, "WowUnreal.Hud.SecureFunctionHooks",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudSecureFunctionHooks::RunTest(const FString&)
+{
+    FHudFixture F;
+    return TestTrue(TEXT("Secure function hooks preserve calls and report hook errors"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local function pack(...) return {n=select('#', ...), ...} end
+        local calls, notified = '', 0
+        local hookError, originalError = {}, {}
+        seterrorhandler(function(message)
+            assert(message == hookError)
+            notified = notified + 1
+        end)
+        function QASecureGlobal(...)
+            local args = pack(...)
+            assert(args.n == 4 and args[1] == 9 and args[2] == nil and args[3] == false and args[4] == nil)
+            calls = calls .. 'original'
+            return 7, nil, 42, nil
+        end
+        hooksecurefunc('QASecureGlobal', function(...)
+            local args = pack(...)
+            assert(args.n == 4 and args[1] == 9 and args[2] == nil and args[3] == false and args[4] == nil)
+            assert(calls:sub(-8) == 'original')
+            calls = calls .. '1'
+            error(hookError, 0)
+        end)
+        local saved = QASecureGlobal
+        hooksecurefunc('QASecureGlobal', function() calls = calls .. '2'; return 'ignored' end)
+        local result = pack(QASecureGlobal(9, nil, false, nil))
+        assert(result.n == 4 and result[1] == 7 and result[2] == nil and result[3] == 42 and result[4] == nil)
+        assert(calls == 'original12' and notified == 1)
+        saved(9, nil, false, nil)
+        assert(calls == 'original12original1' and notified == 2)
+
+        local tableTarget, methodCalls = nil, ''
+        local base = {Method=function(self, ...)
+            local args = pack(...)
+            assert(self == tableTarget and args.n == 3 and args[1] == nil and args[2] == 5 and args[3] == nil)
+            methodCalls = methodCalls .. 'original'
+        end}
+        tableTarget = setmetatable({}, {__index=base, __newindex=function() error('unexpected assignment') end})
+        hooksecurefunc(tableTarget, 'Method', function(self, ...)
+            local args = pack(...)
+            assert(self == tableTarget and args.n == 3 and args[1] == nil and args[2] == 5 and args[3] == nil)
+            methodCalls = methodCalls .. '1'
+        end)
+        assert(select('#', tableTarget:Method(nil, 5, nil)) == 0 and methodCalls == 'original1')
+        assert(base.Method ~= tableTarget.Method and rawget(tableTarget, 'Method') == tableTarget.Method)
+
+        function QAOriginalFailure() error(originalError, 0) end
+        local failureHookCalled = false
+        hooksecurefunc('QAOriginalFailure', function() failureHookCalled = true end)
+        local ok, err = pcall(QAOriginalFailure)
+        assert(not ok and err == originalError and not failureHookCalled and notified == 2)
+        assert(not pcall(hooksecurefunc, 'QAMissingSecureFunction', function() end))
+        assert(not pcall(hooksecurefunc, tableTarget, 'Method', false))
+    )LUA")));
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudFrameHooks, "WowUnreal.Hud.FrameHooks",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FHudFrameHooks::RunTest(const FString&)
@@ -2685,6 +2744,55 @@ bool FHudDressUpApi::RunTest(const FString&)
     TestEqual(TEXT("Preview never mutates authoritative equipment"),Player.GetField(PlayerField::INV_SLOT_HEAD+15*2),123u);
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudFrameSizeChanged, "WowUnreal.Hud.FrameSizeChanged", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudFrameSizeChanged::RunTest(const FString&)
+{
+    FHudFixture F;
+    return TestTrue(TEXT("Direct resize reports both resolved dimensions once and preserves the hook chain"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            ResizeFrame = CreateFrame('Frame', 'ResizeFrame', UIParent)
+            ResizeFrame:SetSize(180, 90)
+            ResizeFrame:SetScale(.75)
+            ResizeFrame:SetPoint('CENTER')
+            local calls, hooks = 0, 0
+            ResizeFrame:SetScript('OnSizeChanged', function(self, width, height)
+                assert(self == ResizeFrame and this == self)
+                assert(type(width) == 'number' and type(height) == 'number')
+                assert(math.abs(width - self:GetWidth()) < .01 and math.abs(height - self:GetHeight()) < .01)
+                assert(arg1 == width and arg2 == height)
+                calls = calls + 1
+            end)
+            ResizeFrame:HookScript('OnSizeChanged', function(_, width, height)
+                assert(type(width) == 'number' and type(height) == 'number')
+                hooks = hooks + 1
+                assert(hooks == calls)
+            end)
+            ResizeFrame:SetWidth(240)
+            assert(calls == 1 and hooks == 1, 'direct resize lost OnSizeChanged')
+            ResizeFrame:SetWidth(240)
+            assert(calls == 1 and hooks == 1, 'equal width fired OnSizeChanged')
+            ResizeFrame:SetHeight(130)
+            assert(calls == 2 and hooks == 2)
+            ResizeFrame:ClearAllPoints()
+            ResizeFrame:SetPoint('CENTER', UIParent, 'CENTER', 30, 0)
+            assert(calls == 2 and hooks == 2, 'position-only change fired OnSizeChanged')
+
+            local fixed = CreateFrame('Frame', 'FixedResizeFrame', UIParent)
+            fixed:SetHeight(20)
+            fixed:SetPoint('LEFT', ResizeFrame, 'LEFT', 10, 0)
+            fixed:SetPoint('RIGHT', ResizeFrame, 'RIGHT', -10, 0)
+            local fixedCalls = 0
+            fixed:SetScript('OnSizeChanged', function(self, width, height)
+                assert(math.abs(width - self:GetWidth()) < .01 and math.abs(height - 35) < .01)
+                fixedCalls = fixedCalls + 1
+            end)
+            fixed:SetWidth(250)
+            assert(fixedCalls == 0, 'anchor-constrained width stayed unchanged')
+            fixed:SetHeight(35)
+            assert(fixedCalls == 1)
+        )LUA")));
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUiWindowMovement,"WowUnreal.Hud.WindowMovement",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FUiWindowMovement::RunTest(const FString&)
 {
@@ -2710,8 +2818,16 @@ bool FUiWindowMovement::RunTest(const FString&)
     TestTrue(TEXT("Movement follows physical pointer delta at non-unit scale"),FMath::IsNearlyEqual(After.X-Before.X,120/F.Frames.GetScreenScale(),.01) && FMath::IsNearlyEqual(After.Y-Before.Y,50/F.Frames.GetScreenScale(),.01));
     F.Frames.UpdateMouseHover(300,200);
     TestTrue(TEXT("Stop prevents later cursor movement from changing the frame"),After.Equals(F.Frames.GetLayoutRect(H),.01));
-    TestTrue(TEXT("Resize starts"),F.Lua.ExecuteString(TEXT("Move:StartSizing('BOTTOMRIGHT')")));
+    TestTrue(TEXT("Resize starts"),F.Lua.ExecuteString(TEXT(R"LUA(
+        SizeCalls=0
+        Move:SetScript('OnSizeChanged', function(self,width,height)
+            assert(math.abs(width-self:GetWidth())<.01 and math.abs(height-self:GetHeight())<.01)
+            SizeCalls=SizeCalls+1
+        end)
+        Move:StartSizing('BOTTOMRIGHT')
+    )LUA")));
     F.Frames.UpdateMouseHover(2000,2000); F.Lua.ExecuteString(TEXT("Move:StopMovingOrSizing()"));
+    TestTrue(TEXT("Native resizing fires once at the final dimensions"),F.Lua.ExecuteString(TEXT("assert(SizeCalls==1)")));
     TestTrue(TEXT("Resize honors max bounds"),F.Lua.ExecuteString(TEXT("assert(math.abs(Move:GetWidth()-260)<.01 and math.abs(Move:GetHeight()-180)<.01); Move:StartMoving()")));
     F.Frames.UpdateMouseHover(-2000,-2000); F.Lua.ExecuteString(TEXT("Move:StopMovingOrSizing()"));
     const auto Clamped=F.Frames.GetLayoutRect(H);
