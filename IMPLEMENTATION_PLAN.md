@@ -22,11 +22,20 @@ Use the [work and test plan](Docs/NextPass.md) for acceptance criteria and [Wind
 - [x] [Recovery, addons and paired actions](Docs/FollowupChecks.md). Exercise a silent authenticated loopback socket, original chat resizing, a foreign bobber and controller replacement through vehicle seat switches. Verify replacement of all three visible action textures in both directions. The coalesced field change is covered separately in Editor.
 - [x] [Portal experiment](Docs/FollowupChecks.md). Compare the same camera and collision rays with and without selected static groups. Reject the current mask for production. It removes visible walls at Valiance Keep.
 
+### December 13 guild and group interactions
+
+See the [Windows results and replay conditions](Docs/IsolatedInteractions.md). The static review sample remains fixed at 893 directions. Four sends and two receives now have code paths and wire evidence. There are 158 directions left to review, 92 outgoing and 66 incoming.
+
+- [x] Open a real guild vault, enforce view rights and finite allowances, show stacks and tooltips, clear the view on close and request a new list on reopening. Compare the same two tabs as a member and a leader.
+- [x] Check both answers to a party-accept quest in two Windows clients. Verify the journal and database for each role. Check decline, accept and server timeout of a provisional raid bind.
+- [x] Let a guest remove their own invitation. Confirm the owner retains the event until deleting it. Correct the shared tooltip placement that obscured part of the context menu.
+- [x] Preserve the beginning of long unit names in the player, target and small focus frames at 1280 by 900. Keep full text available to Lua and restore short labels.
+
 ### Next work
 
-- [ ] Verify guild bank tab contents and rights using an isolated guild. Use an ordinary member with a finite allowance, a known stack in a viewable tab and a second tab without view access. Check a fresh list after reopening. Keep item and money transfers separate until rollback is proven. Continue with group quest confirmation and raid lock checks from the ranked protocol table.
-- [ ] Extend the personal calendar to editing and guest-side removal with permission, stale selection and recovery checks. Check simultaneous spell-controlled proxies separately from vehicle control.
-- [ ] Check long unit names in the vehicle and focus frames at 1280 by 900. Route 238 clips the left side of the name in the smaller frame. Compare with the regular target and original FrameXML before changing the layout.
+- [ ] Extend personal events to owner edits, other RSVP statuses and stale selections. Verify persistence after reentry and recovery after a rejected edit. Exercise overlapping spell-controlled units separately from vehicle control.
+- [ ] Verify guild balance and tab changes from another online member. Cover partial rights changes, item attributes and logs. Establish rollback for item and money transfers before enabling writes.
+- [ ] Recheck foreground and background NPC clicks with two instances. Inspect the first frames and floor at the entrance to Onyxia's Lair through the actual portal. Check extensions of an existing lock.
 - [ ] Revisit visibility across linked rooms using Valiance Keep 02 and 03 as counterexamples. Retest both traversal orders and moving cameras before considering any production change. Track the engine's first viewport draw independently of terrain streaming.
 
 ## Earlier December 12 Windows results

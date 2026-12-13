@@ -1,0 +1,20 @@
+{
+  "character": "",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and UnitLevel('player')==42 and FocusFrame_SetSmallSize","timeout":30},
+    {"op":"click_world_unit_slate","entry":69,"timeout":12},
+    {"op":"lua_wait","condition":"UnitName('target')=='Diseased Timber Wolf' and TargetFrame:IsVisible()","timeout":5},
+    {"op":"lua","code":"FocusUnit('target'); FocusFrame_SetSmallSize(true)"},
+    {"op":"lua_wait","condition":"FocusFrame:IsVisible() and FocusFrame.smallSize and UnitIsUnit('focus','target') and PlayerName:IsVisible() and TargetFrameTextureFrameName:IsVisible() and FocusFrameTextureFrameName:IsVisible()","timeout":5},
+    {"op":"move_pointer","x":0.72,"y":0.37},
+    {"op":"lua","code":"local labels={PlayerName,TargetFrameTextureFrameName,FocusFrameTextureFrameName}; for i,label in ipairs(labels) do local face,size=label:GetFont(); assert(face:upper():match('FRIZQT__%.TTF$') and size==(i==3 and 13 or 10), label:GetName()); assert(label:GetWidth()>=(i==3 and 119.9 or 99.9), label:GetName()) end; function QASetUnitNameFixture(text) QAUnitNameFixture=text; for _,label in ipairs(labels) do if label:GetText()~=text then label:SetText(text) end end end; QAUnitNameDriver=CreateFrame('Frame',nil,UIParent); QAUnitNameDriver:SetScript('OnUpdate',function() QASetUnitNameFixture(QAUnitNameFixture) end); QASetUnitNameFixture('Salvaged Siege Engine')"},
+    {"op":"wait","seconds":0.5},
+    {"op":"capture","name":"01-route-238-name"},
+    {"op":"lua","code":"QASetUnitNameFixture('Salvaged Siege Engine with Thunderous Cannons'); for _,label in ipairs({PlayerName,TargetFrameTextureFrameName,FocusFrameTextureFrameName}) do assert(label:GetText()==QAUnitNameFixture and label:GetStringWidth()>label:GetWidth(),label:GetName()) end"},
+    {"op":"wait","seconds":0.5},
+    {"op":"capture","name":"02-overflow-all-three"},
+    {"op":"lua","code":"QASetUnitNameFixture('Siege Engine'); for _,label in ipairs({PlayerName,TargetFrameTextureFrameName,FocusFrameTextureFrameName}) do assert(label:GetText()==QAUnitNameFixture and label:GetStringWidth()<label:GetWidth(),label:GetName()) end"},
+    {"op":"wait","seconds":0.5},
+    {"op":"capture","name":"03-short-name-restored"}
+  ]
+}

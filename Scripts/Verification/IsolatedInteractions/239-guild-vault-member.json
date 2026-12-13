@@ -1,0 +1,318 @@
+{
+  "description": "Read the Stormwind guild vault as a member with limited access. Confirm the inaccessible tab stays private and refresh after reopening.",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "activate",
+      "opcode": "03E6",
+      "phase": "open",
+      "direction": "tx",
+      "minBytes": 9,
+      "maxBytes": 9,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "permissions",
+      "direction": "rx",
+      "opcode": "03FD",
+      "minBytes": 61,
+      "maxBytes": 61
+    },
+    {
+      "name": "initialContents",
+      "direction": "rx",
+      "opcode": "03E8",
+      "phase": "open",
+      "minBytes": 15
+    },
+    {
+      "name": "noRestrictedQuery",
+      "opcode": "03E7",
+      "phase": "denied",
+      "direction": "tx",
+      "minBytes": 10,
+      "maxBytes": 10,
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "reactivate",
+      "opcode": "03E6",
+      "phase": "reopen",
+      "direction": "tx",
+      "minBytes": 9,
+      "maxBytes": 9,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "explicitRefresh",
+      "opcode": "03E7",
+      "phase": "refresh",
+      "direction": "tx",
+      "minBytes": 10,
+      "maxBytes": 10,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "reopened",
+      "direction": "rx",
+      "opcode": "03E8",
+      "phase": "reopen"
+    },
+    {
+      "name": "freshReply",
+      "direction": "rx",
+      "opcode": "03E8",
+      "phase": "refresh"
+    },
+    {
+      "name": "noWrite03E9",
+      "opcode": "03E9",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noWrite03EA",
+      "opcode": "03EA",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noWrite03EB",
+      "opcode": "03EB",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noWrite03EC",
+      "opcode": "03EC",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noWrite03ED",
+      "opcode": "03ED",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noWrite00B1",
+      "opcode": "00B1",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsInGuild() and GetNumGuildBankTabs()==2",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "function QAVaultReady(tab,id,count)\n    if GetCurrentGuildBankTab()~=tab or not GuildBankColumn1Button14:IsVisible() then return false end\n    local tex,n = GetGuildBankItemInfo(tab,14)\n    local link = GetGuildBankItemLink(tab,14)\n    local label = GuildBankColumn1Button14Count\n    return tex and n==count and link and link:find('item:'..id..':',1,true) and not GetGuildBankItemInfo(tab,13)\n        and label and label:IsVisible() and tonumber(label:GetText())==count\nend"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE open')"
+    },
+    {
+      "op": "frame_camera_target",
+      "gameObjectEntry": 187329,
+      "minYards": 0.1,
+      "maxYards": 5,
+      "distance": 250,
+      "timeout": 13
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "01-stormwind-vault"
+    },
+    {
+      "op": "click_world_object",
+      "entry": 187329,
+      "nativeMouse": true,
+      "timeout": 11
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GuildBankFrame and GuildBankFrame:IsVisible() and GetNumGuildBankTabs()==2",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "capture",
+      "name": "02-first-open"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAVaultReady(1,2592,7)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local name,icon,view,deposit,limit,left=GetGuildBankTabInfo(1); assert(name=='Supplies' and icon:find('INV_Misc_Bag_10',1,true) and view and GetGuildBankMoney()==123456);assert(GuildBankFrameDepositButton:IsEnabled()==0 and GuildBankFrameWithdrawButton:IsEnabled()==0);assert(not deposit and limit==3 and left==3)"
+    },
+    {
+      "op": "hover_frame",
+      "name": "GuildBankColumn1Button14",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GameTooltip:IsVisible() and GameTooltip:GetOwner()==GuildBankColumn1Button14 and GameTooltipTextLeft1:GetText()=='Wool Cloth'",
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "capture",
+      "name": "02a-wool-tooltip"
+    },
+    {
+      "op": "hover_frame",
+      "name": "GuildBankColumn1Button13",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not GameTooltip:IsVisible() and GameTooltip:NumLines()==0 and GameTooltip:GetItem()==nil",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "GuildBankFrameTab2:Click(); assert(GuildBankFrame.mode=='bank')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE denied')"
+    },
+    {
+      "op": "lua",
+      "code": "local name,_,view,deposit,limit,left=GetGuildBankTabInfo(2); assert(name=='Reserve' and not view and not deposit and limit==0 and left==0); SetCurrentGuildBankTab(2); QueryGuildBankTab(2)"
+    },
+    {
+      "op": "click_frame",
+      "name": "GuildBankTab2Button",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetCurrentGuildBankTab()==1 and not GetGuildBankItemInfo(2,14) and not GetGuildBankItemLink(2,14))"
+    },
+    {
+      "op": "capture",
+      "name": "03-restricted-tab"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not GuildBankFrame:IsVisible() and not GetGuildBankItemLink(1,14) and not GetGuildBankItemLink(2,14) and GetGuildBankMoney()==0",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE reopen')"
+    },
+    {
+      "op": "frame_camera_target",
+      "gameObjectEntry": 187329,
+      "minYards": 0.1,
+      "maxYards": 5,
+      "distance": 250,
+      "timeout": 13
+    },
+    {
+      "op": "click_world_object",
+      "entry": 187329,
+      "nativeMouse": true,
+      "timeout": 11
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GuildBankFrame and GuildBankFrame:IsVisible() and GetNumGuildBankTabs()==2",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAVaultReady(1,2592,7)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE refresh')"
+    },
+    {
+      "op": "lua",
+      "code": "QueryGuildBankTab(1)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAVaultReady(1,2592,7)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "04-member-reopened"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not GuildBankFrame:IsVisible() and not GetGuildBankItemLink(1,14) and not GetGuildBankItemLink(2,14) and GetGuildBankMoney()==0",
+      "timeout": 12
+    }
+  ]
+}
