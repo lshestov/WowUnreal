@@ -60,3 +60,43 @@ The name from vehicle route 238 and a wider string were applied to the standard 
 The second build changes tooltip placement and its editor coverage. It reruns both vault roles and all six calendar phases. Quest and raid results refer to the first build. Counts are for accepted runs, including their logout steps. Both editor suites had zero failed or warning-bearing tests. The editor still reported four missing engine image files during startup. The accepted client sessions logged zero warnings or errors.
 
 Local result files are `verified-pass.json`, `tooltip-pass.json`, the individual session directories, `proof-b5-staged.json` and `directions-final.json`. Vault runs use `m4`, `l4`, `m5` and `l5`. Party runs use `pb4` and `pdb4` with giver and receiver suffixes. Raid runs use `raid4-no`, `raid4-yes` and `raid4-time`. Calendar runs use `leave4` and `leave5` with phase suffixes. The fixed 893-direction review finds 92 outgoing and 66 incoming directions still needing investigation. The 158 include conditional and unsupported paths. Each requires a separate applicability check.
+
+## December 13 follow-up on calendar, vault and creature control
+
+All runs below used disposable characters on an isolated local realm. The session directories and readbacks are under `logs/wowunreal-packet-audit/20261213-sync/`. See the [replay instructions](../Scripts/Verification/IsolatedInteractions/README.md).
+
+### Calendar and live vault
+
+In seven independent logins (`edit1-*`), Bankkeeper created a personal event, attempted an invitation to a nonexistent player, retried with Banktester and changed the event. Closing an unsaved draft and submitting with no current selection sent no update. The owner sent one `042E`. Its `0444` reply and the stored row agreed on the new title, description, meeting type and both times advanced by five minutes. The guest saw the change after login, chose Tentative, logged in again and declined. The owner saw Declined and removed the invitation before deleting the event. The guest saw an empty day. The database had no remaining event or invite. The server error for editing a deleted event is covered by the editor test, separately from the live invitation error.
+
+In `sync1` the leader and member opened the same Stormwind vault. With the member window continuously open, the leader deposited 123 copper, changed the first tab's title and icon, moved seven Wool Cloth and granted view access to Reserve. The observer saw 11 Linen Cloth and three remaining withdrawals. Revoking visibility discarded the contents and returned the member to the first tab. The subsequent inverse move reached the client as a 43-byte `03E8` without a tab query. Each rank change requested fresh permissions and renewed the vault subscription. The original name, icon, stacks, money and rights matched the initial snapshot. The member sent no writes. The two money journal entries were checked on the server. AzerothCore does not journal moves within one tab. Leader writes are fixed local probe operations. Regular players still have read-only bank controls.
+
+### Control changes
+
+The old build showed Unknown for the first Eye of Kilrogg and retained the imp portrait throughout Dream Vision. The new one updates the frame when the charm changes and when a late creature query supplies its name. In `eye2`, two Eyes moved 6.45 and 6.50 yards while the caster stayed still. AzerothCore temporarily removes the imp during this spell. Both returns restored its name, Firebolt and Follow. The imp's persistent row matched the next session.
+
+In `dream2` the imp stayed alive under its original runtime GUID. Dream Vision moved 9.57 yards without moving the caster. After the server cleared the puppet bar, the client requested the remaining pet once and received the 124-byte action bar. Follow sent a 20-byte pet command and normal player movement resumed. In `demon3`, two casts of Enslave Demon transferred commands between two different Felmusk demons. Dismiss on the second portrait sent the release command and both pet frames disappeared before the test-only combat cleanup. Editor checks exclude a stale bar and hunter pets from that command.
+
+### Paired window input
+
+The two `bg2` sessions used the real quest 3702 Accept button. Slate granted and released capture to an isolated virtual pointer in a background window. The desktop pointer and foreground window remained unchanged. Both characters received the quest in their journals and on the server. Two additional native pointer attempts (`fg3` and `fg4`) hit and held the visible button, and both quests persisted. Windows reported that the game did not own the foreground. Those attempts are excluded from the accepted count. The probe change is confined to automated dialog input.
+
+### Layered entry floors
+
+Area trigger 2848 sends a character to (29.1607, -71.3372, -8.18032). Both the client WMO and the server VMAP put the upper floor at Z -8.18033 in SpiralDown, group 4, ID 13556. Four collision faces cover the first ten yards along heading 4.58. The former vertical clearance check embedded the bottom sphere about 4 cm into the incline. It selected a lower surface at Z -12.77182, leaving a visible gap across the corridor. The capsule center was 0.90 yards above that lower surface. The two numbers refer to different points.
+
+The corrected overlap check and the actual placement share the same center calculation. The vertical lift above flat placement is radius times (1 / normalZ - 1). The editor covers two levels, a flat floor and an obstructed ceiling. A repeated server position check (`onyxia/onygps` and `onyxia/onygps3`) reduced the support height error on arrival from 4.59 yards to less than 0.001 yard. The floor remained on the expected slope after 7.89 yards. See `floor/portal-agreement.json` and `onyxia/entrance-floor-source.json`.
+
+A separate run without elevated character permissions (`onyxia/ony3`) verified the ordered `00B4`, `003E`, `00DC` transfer, the loading screen, the first ready frame and the 25-point entrance survey. The ramp was continuous. Leave Instance returned the guest to Kalimdor. Only the leader retained a permanent bind.
+
+### Follow-up results by executable
+
+| Installed SHA-256 prefix | Sessions | Steps | Scope |
+| --- | ---: | ---: | --- |
+| `C3677F77514C` | 9 | 255 | Calendar and vault pair |
+| `703B773E29A9` | 5 | 171 | Controlled units and background quest pair |
+| `843F8046DD0D` | 4 | 163 | Onyxia transfer twice and vault pair again |
+
+In the final vault replay, the first attempt clicked before the stock button reflected the new access. Guild UI events run on a 0.2-second update. The revised observer requires a visible, enabled button with the expected tab title before clicking. It observes the actual callback, one tab query and the stack in the same run. The nine database states and final journal in `sync4` match `sync1`.
+
+The 18 accepted sessions include 589 steps and normal logouts. Their logs contained zero warnings and errors. Each build passed 477 editor tests without warnings in the tests. Four engine PNG warnings remain during editor startup. `verified-pass.json` separates accepted runs from foreground diagnostics. The fixed 893-direction review now leaves 157 to investigate, 91 outgoing and 66 incoming. Four new vault probe sends remain in that count. Only the calendar update moved from the review list into player-facing code.

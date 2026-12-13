@@ -117,8 +117,11 @@ def member_route(entry, balance):
         phase("move"),
         wait("QABankSlot(1,13,2592,7) and QABankEmpty(1,14)"),
         capture("04-live-slot-move"),
-        phase("grant"),
-        wait("select(3,GetGuildBankTabInfo(2)) and GuildBankFrame:IsVisible()"),
+        lua("print('QA_MOVE sync-grant'); GuildBankTab2Button:HookScript('OnClick',"
+            "function() print('QA_VAULT_CLICK '..GetCurrentGuildBankTab()) end)"),
+        # The permission reply can precede FrameXML enabling and naming the button.
+        wait("select(3,GetGuildBankTabInfo(2)) and GuildBankFrame:IsVisible() and GuildBankTab2Button:IsVisible() "
+             "and GuildBankTab2Button:IsEnabled()==1 and GuildBankTab2Button.tooltip=='Reserve'"),
         click_tab(2),
         wait("QABankSlot(2,14,2589,11) and QABankTab(2,'Reserve','INV_Misc_Coin_01')"),
         lua("local _,_,view,put,limit,left=GetGuildBankTabInfo(2); "

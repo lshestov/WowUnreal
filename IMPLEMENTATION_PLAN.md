@@ -31,12 +31,24 @@ See the [Windows results and replay conditions](Docs/IsolatedInteractions.md). T
 - [x] Let a guest remove their own invitation. Confirm the owner retains the event until deleting it. Correct the shared tooltip placement that obscured part of the context menu.
 - [x] Preserve the beginning of long unit names in the player, target and small focus frames at 1280 by 900. Keep full text available to Lua and restore short labels.
 
+### December 13 calendar, vault, control and world entry
+
+See the [Windows follow-up](Docs/IsolatedInteractions.md#december-13-follow-up-on-calendar-vault-and-creature-control) and [replay instructions](Scripts/Verification/IsolatedInteractions/README.md).
+
+- [x] Save owner edits to personal events. Verify stale draft rejection, persistence across logins, Tentative, Declined and full cleanup. Exercise recovery after a rejected invitation in the client and a rejected edit in Editor.
+- [x] Keep the guild vault open across changes to money, tab metadata, stacks and permissions. Verify that revocation removes hidden contents and that later slot deltas still arrive.
+- [x] Switch control between the caster, Eye of Kilrogg, Dream Vision, the imp and two enslaved demons. Restore the command bar and dismiss the second demon from its portrait.
+- [x] Verify background Slate button capture, the quest acceptance packet and both journals in two clients.
+- [x] Enter Onyxia's Lair through trigger 2848. Fix placement on layered slopes, compare the entry and walk with the original geometry and server, and leave the instance without a permanent guest bind.
+
+The fixed sample has 157 directions still under review, 91 outgoing and 66 incoming. The event update is a new player send observed on the wire. Four vault writes moved to QA-only and remain under review.
+
 ### Next work
 
-- [ ] Extend personal events to owner edits, other RSVP statuses and stale selections. Verify persistence after reentry and recovery after a rejected edit. Exercise overlapping spell-controlled units separately from vehicle control.
-- [ ] Verify guild balance and tab changes from another online member. Cover partial rights changes, item attributes and logs. Establish rollback for item and money transfers before enabling writes.
-- [ ] Recheck foreground and background NPC clicks with two instances. Inspect the first frames and floor at the entrance to Onyxia's Lair through the actual portal. Check extensions of an existing lock.
-- [ ] Revisit visibility across linked rooms using Valiance Keep 02 and 03 as counterexamples. Retest both traversal orders and moving cameras before considering any production change. Track the engine's first viewport draw independently of terrain streaming.
+- [ ] Read guild bank money and item logs. Compare a cross-tab transfer with a same-tab move. Cover permanent enchants, gems, charges and random suffixes in item links and tooltips. Test rollback for partial moves and failures before allowing regular player writes.
+- [ ] Add extension and cancellation of an existing raid lock, including the calendar notification, saved instance list and server state on relog. Keep weekly rollover separate.
+- [ ] Retest the NPC button with verified Windows foreground ownership. Check long pet labels against the stock UI at several scales before constraining the auto-sized PetName region.
+- [ ] Sample more layered entries near creases, transport ramps and underpasses. Revisit visibility across linked rooms using Valiance Keep 02 and 03 as counterexamples in both traversal orders. Track the engine's first viewport draw independently of terrain streaming.
 
 ## Earlier December 12 Windows results
 
