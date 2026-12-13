@@ -170,3 +170,11 @@ Both disconnect cases sent one 25-byte 03E9, lost the connection before consumin
 ### Layered entry checks
 
 Four Windows routes completed 84 steps. The first two on C91C1A5EB763 covered the Blackrock ramp and the sloped lip at Ahn'kahet. The two Dalaran routes on 138FF1F0CA79 started at the same XY on different levels. The lower route swam four yards and rose 0.27 yards with Space while the breath bar was draining. No transfer or layer change occurred. The server saved the character 3.23 yards below the surface. Across 11 surveys (99 samples), the maximum difference between the Unreal floor and the original VMAP surface was under 0.00003 yards. These destinations required no collision changes.
+
+### Verified builds
+
+The final Windows build (138FF1F0CA79) repeated all 122 hunter steps in h3 after the duplicate request guard was added. Editor also checked a second abandonment request for the same pet while the name timestamp changed.
+
+The accepted report counts h3 once, excludes diagnostic trials and records the executable hash for each of the 22 Windows sessions (543 steps). The weekly reset used 07C5AFBFC079. The bank and floor checks span C91C1A5EB763 and 138FF1F0CA79. All accepted client logs passed the Lua, engine and protocol checks. The final Editor run passed 482 tests without test warnings. Four engine PNG warnings remain during Editor startup.
+
+The workspace report `logs/wowunreal-packet-audit/20261213-wave/verified-pass.json` lists the sessions and frames. The adjacent `proof-r3-final.json` compares the installed package with the build artifacts and records any documentation or verification changes since staging.

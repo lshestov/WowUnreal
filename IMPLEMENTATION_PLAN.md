@@ -52,19 +52,25 @@ See the [Windows results](Docs/IsolatedInteractions.md#guild-logs-raid-resets-an
 - [x] Extend and cancel a permanent Onyxia bind. Compare the calendar and raid panel with the database after relog. Preserve midnight across year boundaries.
 - [x] Check the upper surface at two layered destinations with 36 samples. Fix the reverse side of the player's body showing through during camera fade and recheck both sites.
 
-The same 893-direction static sample now has 153 directions under review, 89 outgoing and 64 incoming. The two guild log directions, the extension request and the calendar lockout update all had live packet evidence.
+The two guild log directions, the extension request and the calendar lockout update all had live packet evidence. At that point 153 directions remained under review.
 
+### December 13 follow-up on the disposable realm
+
+- [x] [Guild bank interruption](Docs/IsolatedInteractions.md#guild-bank-interruption) after revocation, on an overdraw and on disconnect with both server outcomes. Reconciled inventory, money, journal and remaining allowance after re-entry.
+- [x] [Weekly resets](Docs/IsolatedInteractions.md#weekly-raid-reset) with two open calendars and on restart. The extended Onyxia save survived for one more cycle. Both saves then expired. Eight Windows sessions matched the server.
+- [x] [Hunter portrait menu](Docs/IsolatedInteractions.md#hunter-portrait-menu) now handles Rename and Abandon. Windows verified cancellation, invalid input, server confirmation, two new sessions and the untouched second pet.
 - [x] [Remote player movement](Docs/IsolatedInteractions.md#remote-player-movement) after a corrected login position, while jumping, and at the end of a run. Confirmed the observer's actor height against movement relays on two clients.
+- [x] [Four layered entry routes](Docs/IsolatedInteractions.md#layered-entry-checks) at Blackrock Mountain, Ahn'kahet and two elevations at Dalaran. Verified the WMO floor at 99 points and the submerged level in motion.
+
+The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 sessions. Rename, invalid-name feedback and abandonment account for three more directions in the fixed 893-direction sample. The 150 still under review include 87 outgoing and 63 incoming directions. Five of the 150 only have QA paths.
 
 ### Next work
 
-- [x] [Guild bank interruption](Docs/IsolatedInteractions.md#guild-bank-interruption) after revocation, on an overdraw and on disconnect with both server outcomes. Reconciled inventory, money, journal and remaining allowance after re-entry.
 - [ ] Add player-facing guild bank withdrawals with permission and remaining-limit checks. Keep item moves pending until the server confirms the vault and bag. Check silent refusal, full bags and reconnect without automatic retry.
-- [x] [Weekly resets](Docs/IsolatedInteractions.md#weekly-raid-reset) with two open calendars and on restart. The extended Onyxia save survived for one more cycle. Both saves then expired. Eight Windows sessions matched the server.
-- [x] [Hunter portrait menu](Docs/IsolatedInteractions.md#hunter-portrait-menu) now handles Rename and Abandon. Windows verified cancellation, invalid input, server confirmation, two new sessions and the untouched second pet.
+- [ ] Check paid NPC options and confirmation text. Start with Behsten in Stormwind (35365) on a disposable character. Confirm cancellation, insufficient funds, a single charge of ten gold on acceptance and the resulting experience setting.
 - [ ] Verify the NPC button with Windows foreground ownership. Compare the long PetName label with the original client at three scales before changing its width.
+- [ ] Measure the remote player's height before the first movement relay under latency and with observers on different floors. Preserve the authoritative floor when correcting a stale spawn.
 - [ ] Correct depth ordering during partial camera fade. At the front quarter angle the two-sided cape can draw over the nearer arm. Keep both faces when they are actually visible.
-- [x] [Four layered entry routes](Docs/IsolatedInteractions.md#layered-entry-checks) at Blackrock Mountain, Ahn'kahet and two elevations at Dalaran. Verified the WMO floor at 99 points and the submerged level in motion.
 - [ ] Sample transport ramps and underpasses. Revisit visibility across linked rooms using Valiance Keep 02 and 03 in both traversal orders. Track the engine's first viewport draw independently of terrain streaming.
 
 ## Earlier December 12 Windows results
