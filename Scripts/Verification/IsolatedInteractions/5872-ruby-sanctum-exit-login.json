@@ -1,0 +1,26 @@
+{
+  "description": "Log in at the Ruby Sanctum exit and follow the sloping upper Wyrmrest floor four yards before it meets the lower surface.",
+  "character": "",
+  "qaGm": false,
+  "qaPosition": {"map":571,"x":3604.23,"y":192.083,"z":-110.821,"facing":2.195},
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","map":571,"timeout":90},
+    {"op":"assert_map","id":571},
+    {"op":"wait_floor","timeout":12},
+    {"op":"capture","name":"01-wyrmrest-exit-arrival"},
+    {"op":"survey","name":"arrival-floor","min":[3603.73,191.583,-110.821],"max":[3604.73,192.583,-107.821],"spacing":0.5},
+    {"op":"assert_position","position":[3604.23,192.083,-110.822571],"tolerance":0.5,"timeout":5},
+    {"op":"remember_position"},
+    {"op":"walk","position":[3603.061097,193.705858,-111.932004],"direct":true,"range":0.2,"timeout":7},
+    {"op":"wait_floor","timeout":6},
+    {"op":"assert_position","position":[3603.061097,193.705858,-111.932004],"tolerance":0.5,"timeout":5},
+    {"op":"walk","position":[3601.892195,195.328715,-113.041437],"direct":true,"range":0.2,"timeout":7},
+    {"op":"wait_position_changed","label":"portal-heading","minimumYards":3.5,"timeout":5},
+    {"op":"wait_floor","timeout":6},
+    {"op":"capture","name":"02-wyrmrest-exit-after-four-yards"},
+    {"op":"survey","name":"end-floor","min":[3601.392195,194.828715,-113.041437],"max":[3602.392195,195.828715,-110.041437],"spacing":0.5},
+    {"op":"assert_position","position":[3601.892195,195.328715,-113.041437],"tolerance":0.5,"timeout":5}
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "description": "Log in at the Stormwind Deeprun Tram arrival and walk four yards over the upper station slab.",
+  "character": "",
+  "qaGm": false,
+  "qaPosition": {"map":369,"x":68.3006,"y":2490.91,"z":-4.29647,"facing":3.12192},
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"wait_world","map":369,"timeout":90},
+    {"op":"assert_map","id":369},
+    {"op":"wait_floor","timeout":12},
+    {"op":"capture","name":"01-tram-arrival"},
+    {"op":"survey","name":"arrival-floor","min":[67.8006,2490.41,-4.29647],"max":[68.8006,2491.41,-1.29647],"spacing":0.5},
+    {"op":"assert_position","position":[68.3006,2490.91,-4.29649],"tolerance":0.5,"timeout":5},
+    {"op":"remember_position"},
+    {"op":"walk","position":[64.301374,2490.988686,-4.296518],"direct":true,"range":0.2,"timeout":7},
+    {"op":"wait_position_changed","label":"portal-heading","minimumYards":3.5,"timeout":5},
+    {"op":"wait_floor","timeout":6},
+    {"op":"capture","name":"02-tram-after-four-yards"},
+    {"op":"survey","name":"end-floor","min":[63.801374,2490.488686,-4.296518],"max":[64.801375,2491.488687,-1.296518],"spacing":0.5},
+    {"op":"assert_position","position":[64.301374,2490.988686,-4.296518],"tolerance":0.5,"timeout":5}
+  ]
+}
