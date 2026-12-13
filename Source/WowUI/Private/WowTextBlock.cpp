@@ -10,10 +10,12 @@
 #include "Framework/Text/SlateWidgetRun.h"
 #include "Framework/Text/TextLayout.h"
 #include "Framework/Text/ILayoutBlock.h"
+#include "Internationalization/BreakIterator.h"
 #include "Rendering/SlateRenderer.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Text/SRichTextBlock.h"
+#include "Widgets/Text/STextBlock.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -340,7 +342,14 @@ void UWowTextBlock::SetText(FText InText)
 void UWowTextBlock::RebuildContent()
 {
     if(!Host.IsValid()) return;
-    if(!Parsed.Formatted && ContinuationIndent==0) { RichWidget.Reset(); RichState.Reset(); Host->SetContent(PlainWidget.ToSharedRef()); return; }
+    if(!Parsed.Formatted && ContinuationIndent==0)
+    {
+        RichWidget.Reset();
+        RichState.Reset();
+        Host->SetContent(PlainWidget.ToSharedRef());
+        UpdateUnitNameDisplayText();
+        return;
+    }
     RichState=MakeShared<FWowRichLabelState>();
     TArray<TSharedRef<ITextDecorator>> Decorators; Decorators.Add(MakeShared<FWowLabelDecorator>(RichState.ToSharedRef()));
     RichWidget=SNew(SRichTextBlock).Text(FText::FromString(Parsed.Rich)).Decorators(Decorators).Clipping(EWidgetClipping::Inherit)
@@ -399,6 +408,53 @@ float UWowTextBlock::GetMinimumLineHeight() const
     const auto Measure = Renderer->GetFontMeasureService();
     return Measure->GetMaxCharacterHeight(GetFont()) + FMath::Abs(GetShadowOffset().Y);
 }
+void UWowTextBlock::SetUnitNameDisplayWidth(float Width)
+{
+    if (!bUnitNameEllipsis) return;
+    UnitNameDisplayWidth = Width;
+    UpdateUnitNameDisplayText();
+}
+
+TOptional<float> UWowTextBlock::MeasureFullUnitNameWidth() const
+{
+    if (!bUnitNameEllipsis || Parsed.Formatted || !FSlateApplicationBase::IsInitialized()) return {};
+    const auto* Renderer = FSlateApplicationBase::Get().GetRenderer();
+    if (!Renderer) return {};
+    const auto Measure = Renderer->GetFontMeasureService();
+    return float(Measure->Measure(FStringView(Parsed.Plain), GetFont()).X + FMath::Abs(GetShadowOffset().X));
+}
+
+void UWowTextBlock::UpdateUnitNameDisplayText()
+{
+    if (!bUnitNameEllipsis || !MyTextBlock.IsValid() || Parsed.Formatted) return;
+    FString Display = Parsed.Plain;
+    const auto FullWidth = MeasureFullUnitNameWidth();
+    if (UnitNameDisplayWidth > 0 && FullWidth.IsSet() && FullWidth.GetValue() > UnitNameDisplayWidth)
+    {
+        // Wrath fits a prefix and a trailing ellipsis before applying center alignment.
+        const auto Measure = FSlateApplicationBase::Get().GetRenderer()->GetFontMeasureService();
+        const float Available = UnitNameDisplayWidth - float(FMath::Abs(GetShadowOffset().X));
+        if (Measure->Measure(FStringView(TEXT("...")), GetFont()).X > Available)
+        {
+            Display.Reset();
+        }
+        else
+        {
+            auto Characters = FBreakIterator::CreateCharacterBoundaryIterator();
+            Characters->SetStringRef(Parsed.Plain);
+            Characters->ResetToEnd();
+            for (int32 End = Characters->MoveToPrevious(); End != INDEX_NONE; End = Characters->MoveToPrevious())
+            {
+                Display = Parsed.Plain.Left(End) + TEXT("...");
+                if (Measure->Measure(FStringView(Display), GetFont()).X <= Available) break;
+            }
+        }
+    }
+
+    if (MyTextBlock->GetText().ToString() != Display)
+        MyTextBlock->SetText(FText::FromString(Display));
+}
+
 void UWowTextBlock::SetVerticalJustification(const FString& Value)
 {
     VerticalJustification=Value;
@@ -427,7 +483,12 @@ TSharedRef<SWidget> UWowTextBlock::RebuildWidget()
 {
     PlainWidget=Super::RebuildWidget(); Host=SNew(SBox); RebuildContent(); SetVerticalJustification(VerticalJustification); SetNonSpaceWrapping(NonSpaceWrapping); SetPixelSpacing(PixelSpacing); return Host.ToSharedRef();
 }
-void UWowTextBlock::SynchronizeProperties() { Super::SynchronizeProperties(); RefreshRichStyle(); }
+void UWowTextBlock::SynchronizeProperties()
+{
+    Super::SynchronizeProperties();
+    RefreshRichStyle();
+    UpdateUnitNameDisplayText();
+}
 void UWowTextBlock::ReleaseSlateResources(bool Children) { Super::ReleaseSlateResources(Children); Host.Reset(); PlainWidget.Reset(); RichWidget.Reset(); RichState.Reset(); }
 void UWowTextBlock::OnWrapTextAtChanged(float Value) { Super::OnWrapTextAtChanged(Value); RefreshRichStyle(); }
 void UWowTextBlock::OnAutoWrapTextChanged(bool Value) { Super::OnAutoWrapTextChanged(Value); RefreshRichStyle(); }

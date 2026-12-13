@@ -35,6 +35,9 @@ public:
     void RefreshRichStyle(float Scale=0);
     FVector2D MeasureRenderedText(float LayoutScale);
     float GetMinimumLineHeight() const;
+    void EnableUnitNameEllipsis() { bUnitNameEllipsis = true; }
+    void SetUnitNameDisplayWidth(float Width);
+    TOptional<float> MeasureFullUnitNameWidth() const;
     void SetVerticalJustification(const FString& Value);
     const FString& GetVerticalJustification() const { return VerticalJustification; }
     ETextJustify::Type GetHorizontalJustification() const { return Justification; }
@@ -71,10 +74,13 @@ private:
     bool WordWrapping=true,NonSpaceWrapping=false;
     float PixelSpacing=0;
     float ContinuationIndent=0;
+    float UnitNameDisplayWidth = 0;
+    bool bUnitNameEllipsis = false;
     UPROPERTY(Transient) TArray<TObjectPtr<UTexture2D>> IconTextures;
     TSharedPtr<FWowRichLabelState> RichState;
     TSharedPtr<SBox> Host;
     TSharedPtr<SWidget> PlainWidget;
     TSharedPtr<SRichTextBlock> RichWidget;
     void RebuildContent();
+    void UpdateUnitNameDisplayText();
 };

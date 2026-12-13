@@ -50,6 +50,8 @@
 #include "HAL/IConsoleManager.h"
 #include "Fonts/CompositeFont.h"
 #include "Styling/CoreStyle.h"
+#include "Layout/Children.h"
+#include "Widgets/Text/STextBlock.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
 extern "C" {
@@ -2871,6 +2873,54 @@ bool FWowBoundedFontString::RunTest(const FString&)
     TestTrue(TEXT("A short nominal height leaves room for one line and preserves a short name"), F.Lua.ExecuteString(TEXT(
         "BoundedLabel:SetHeight(1); BoundedLabel:SetText('Boots'); "
         "assert(BoundedLabel:GetHeight()>1 and BoundedLabel:GetText()=='Boots')")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowUnitNameEllipsis, "WowUnreal.Hud.UnitNameEllipsis",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowUnitNameEllipsis::RunTest(const FString&)
+{
+    FHudFixture F;
+    if (!TestTrue(TEXT("Unit names retain their complete Lua text and measured width"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local owner=CreateFrame('Frame','NameplateProbe',UIParent)
+        owner:SetSize(250,100); owner:SetPoint('CENTER'); owner:SetScale(.75)
+        local text='Salvaged Siege Engine with Thunderous Cannons'
+        names={'FocusFrameTextureFrameName','TargetFrameTextureFrameName','PlayerName'}
+        for i,name in ipairs(names) do
+            local label=owner:CreateFontString(name)
+            label:SetPoint('CENTER'); label:SetSize(i==1 and 120 or 100,10)
+            label:SetText(text)
+            assert(label:GetText()==text and label:GetStringWidth()>label:GetWidth())
+        end
+    )LUA")))) return false;
+
+    F.Frames.RefreshLayout();
+    const auto DisplayText = [&F](const TCHAR* Name)
+    {
+        auto* Label = F.Frames.GetNamedFontString(Name);
+        if (!Label) return FString();
+        TSharedRef<SWidget> Widget = Label->TakeWidget();
+        while (Widget->GetTypeAsString() != TEXT("STextBlock"))
+        {
+            FChildren* Children = Widget->GetChildren();
+            if (!Children || Children->Num() != 1) return FString();
+            Widget = Children->GetChildAt(0);
+        }
+        return StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString();
+    };
+
+    for (const TCHAR* Name : {TEXT("FocusFrameTextureFrameName"), TEXT("TargetFrameTextureFrameName"), TEXT("PlayerName")})
+    {
+        const FString Visible = DisplayText(Name);
+        TestTrue(Name, Visible.StartsWith(TEXT("Salvaged")) && Visible.EndsWith(TEXT("...")));
+    }
+    TestTrue(TEXT("A short name and a newly widened frame show the full name"), F.Lua.ExecuteString(TEXT(
+        "PlayerName:SetText('Driver'); FocusFrameTextureFrameName:SetWidth(500)")));
+    F.Frames.RefreshLayout();
+    TestEqual(TEXT("Short name"), DisplayText(TEXT("PlayerName")), FString(TEXT("Driver")));
+    TestEqual(TEXT("Widened focus"), DisplayText(TEXT("FocusFrameTextureFrameName")),
+        FString(TEXT("Salvaged Siege Engine with Thunderous Cannons")));
     return true;
 }
 

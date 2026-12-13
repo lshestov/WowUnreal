@@ -1746,13 +1746,22 @@ static int LF_FontStringGetStringWidth(lua_State* L)
 {
 	if(auto* TextBlock=GetTextBlockWidgetForTable(L,1))
 	{
-        if (const auto* Label = Cast<UWowTextBlock>(TextBlock); Label && !Label->HasDisplayContent()) { lua_pushnumber(L,0); return 1; }
+        const auto* Ctx = WowLuaApi::GetContext(L);
+        const float Scale = FMath::Max(Ctx && Ctx->FrameManager ? Ctx->FrameManager->GetUIScale() : 1.f, .001f);
+        if (const auto* Label = Cast<UWowTextBlock>(TextBlock))
+        {
+            if (!Label->HasDisplayContent()) { lua_pushnumber(L, 0); return 1; }
+            if (const auto Width = Label->MeasureFullUnitNameWidth(); Width.IsSet())
+            {
+                lua_pushnumber(L, Width.GetValue() / Scale);
+                return 1;
+            }
+        }
         const float Wrap=TextBlock->GetWrapTextAt(); const bool Auto=TextBlock->GetAutoWrapText(); TextBlock->SetAutoWrapText(false); TextBlock->SetWrapTextAt(0);
 		if(auto* Rich=Cast<UWowTextBlock>(TextBlock)) Rich->RefreshRichStyle();
 		TextBlock->TakeWidget()->Invalidate(EInvalidateWidgetReason::Prepass); TextBlock->ForceLayoutPrepass();
         const float Width=TextBlock->GetDesiredSize().X; TextBlock->SetWrapTextAt(Wrap); TextBlock->SetAutoWrapText(Auto);
-		const auto* C=WowLuaApi::GetContext(L); const float Scale=C && C->FrameManager?C->FrameManager->GetUIScale():1;
-		lua_pushnumber(L,Width/FMath::Max(Scale,.001f)); return 1;
+		lua_pushnumber(L,Width/Scale); return 1;
 	}
 	FString Text;
 	float FontSize = 12.0f;

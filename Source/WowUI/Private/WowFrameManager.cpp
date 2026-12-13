@@ -1129,6 +1129,11 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 		for (const FWowFontStringElement& FS : Layer.FontStrings)
 		{
 			UTextBlock* TextWidget = CreateTextBlock(Outer);
+            if (FS.Name == TEXT("PlayerName") || FS.Name == TEXT("FocusFrameTextureFrameName") ||
+                FS.Name == TEXT("TargetFrameTextureFrameName"))
+            {
+                CastChecked<UWowTextBlock>(TextWidget)->EnableUnitNameEllipsis();
+            }
 			TextWidget->SetVisibility(FS.bHidden ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 
 			const bool IsCaption=FS.Name==Def.Name+TEXT("Text") || FS.Name==Def.Name+TEXT("NormalText") || FS.ParentKey==TEXT("normalText");

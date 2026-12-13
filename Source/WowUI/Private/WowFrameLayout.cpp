@@ -480,6 +480,7 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
             Label->SetWrapTextAt(Label->CanWordWrap() ? ParentWidth * UIScale : 0.f);
             Label->SetTextOverflowPolicy(ETextOverflowPolicy::MultilineEllipsis);
             Label->SetClipping(EWidgetClipping::OnDemand);
+            Label->SetUnitNameDisplayWidth(0);
             Label->RefreshRichStyle(UIScale);
         }
         return;
@@ -529,7 +530,11 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
             : (bBoundedHeight ? ETextOverflowPolicy::MultilineEllipsis : ETextOverflowPolicy::Clip);
         Text->SetTextOverflowPolicy(Overflow);
         Text->SetClipping(bBoundedHeight ? EWidgetClipping::OnDemand : EWidgetClipping::Inherit);
-        if (Label) Label->RefreshRichStyle(UIScale);
+        if (Label)
+        {
+            Label->SetUnitNameDisplayWidth(SingleLine ? Width * UIScale : 0);
+            Label->RefreshRichStyle(UIScale);
+        }
         Text->TakeWidget()->Invalidate(EInvalidateWidgetReason::Prepass);
         Text->ForceLayoutPrepass(); const auto Desired=Text->GetDesiredSize()/UIScale;
         if(Width<=0)
