@@ -1,4 +1,5 @@
 #include "WowConnectionManager.h"
+#include "WowPetDismiss.h"
 #include "Formats/Dbc/DbcStore.h"
 
 namespace
@@ -29,6 +30,44 @@ void AppendValue(TArray<uint8>& Payload, T Value)
 {
     Payload.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
 }
+}
+
+uint64 WowPetDismiss::GetDismissiblePetGuid(const FWowPacketHandler& Packets)
+{
+    const auto* Player = Packets.EntityManager.GetLocalPlayer();
+    if (!Player) return 0;
+
+    const uint64 Charm = Player->GetField64(UnitField::CHARM);
+    const uint64 Summon = Player->GetField64(UnitField::SUMMON);
+    const auto* Unit = Packets.EntityManager.Find(Charm ? Charm : Summon);
+    if (!Unit || !Unit->IsUnit() || Packets.PetActionBar.PetGuid != Unit->Guid) return 0;
+
+    constexpr uint8 HunterClass = 3;
+    constexpr uint8 CanBeAbandoned = 0x02;
+    const bool bOwned = Unit->GetField64(UnitField::SUMMONEDBY) == Player->Guid;
+    if (Charm)
+    {
+        // A possessed Hunter pet is also the owner's summon. A late abandon packet
+        // for its GUID could delete it after the server ends possession.
+        return !bOwned && Charm != Summon && Unit->GetField64(UnitField::CHARMEDBY) == Player->Guid ? Charm : 0;
+    }
+    return bOwned && !Unit->GetField64(UnitField::CHARMEDBY) && Player->GetClassId() != HunterClass &&
+        !(Unit->GetFieldByte(UnitField::BYTES_2, 2) & CanBeAbandoned) ? Summon : 0;
+}
+
+void WowPetDismiss::DismissPet(UWowConnectionManager& Connection)
+{
+    if (Connection.GetState() != EWowSessionState::WorldInGame) return;
+    auto& Packets = Connection.PacketHandler;
+    const uint64 Guid = GetDismissiblePetGuid(Packets);
+    if (!Guid) return;
+
+    TArray<uint8> Payload;
+    Payload.Reserve(20);
+    AppendValue(Payload, Guid);
+    AppendValue(Payload, (uint32(WowPetActionType::COMMAND) << 24) | WowPetCommand::ABANDON);
+    AppendValue(Payload, uint64(0));
+    Packets.OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_PET_ACTION, Payload);
 }
 
 bool UWowConnectionManager::CanEditPetActionBar() const

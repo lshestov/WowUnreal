@@ -132,6 +132,38 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
     TestFalse(TEXT("The dismissed unit leaves no cursor payload"), Connection->HasCursorPayload());
     Packets.HandlePacket(WowOpcode::SMSG_PET_SPELLS, PetSpells);
     TestFalse(TEXT("Resummoning the same pet cannot revive the old drag"), Connection->HasCursorPayload());
+
+    constexpr uint32 PlayerGuid = 7;
+    auto& Entities = Packets.EntityManager;
+    Entities.LocalPlayerGuid = PlayerGuid;
+    auto& Player = Entities.PromoteToTyped(PlayerGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 9u << 8);
+    Player.SetField(UnitField::CHARM, uint32(PetGuid & MAX_uint32));
+    Player.SetField(UnitField::CHARM + 1, uint32(PetGuid >> 32));
+    Pet.SetField(UnitField::CHARMEDBY, PlayerGuid);
+    Expect(TEXT("Dismiss on the pet menu sends command 3 to the current external charm"),
+        TEXT("assert(PetCanBeDismissed()); PetDismiss()"), Lua, WowOpcode::CMSG_PET_ACTION,
+        {3, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0});
+    Packets.PetActionBar.PetGuid = PlayerGuid;
+    Expect(TEXT("Dismiss is unavailable when the bar still belongs to another unit"),
+        TEXT("assert(not PetCanBeDismissed()); PetDismiss()"), Lua);
+    Packets.PetActionBar.PetGuid = PetGuid;
+    Pet.SetField(UnitField::CHARMEDBY, PlayerGuid + 1);
+    Expect(TEXT("Dismiss is unavailable when the charm no longer belongs to the player"),
+        TEXT("assert(not PetCanBeDismissed()); PetDismiss()"), Lua);
+
+    Player.SetField(UnitField::BYTES_0, 3u << 8);
+    Player.SetField(UnitField::SUMMON, uint32(PetGuid & MAX_uint32));
+    Player.SetField(UnitField::SUMMON + 1, uint32(PetGuid >> 32));
+    Pet.SetField(UnitField::SUMMONEDBY, PlayerGuid);
+    Pet.SetField(UnitField::CHARMEDBY, PlayerGuid);
+    Expect(TEXT("Dismiss cannot abandon the Hunter pet while it is possessed"),
+        TEXT("assert(not PetCanBeDismissed()); PetDismiss()"), Lua);
+    Player.SetField(UnitField::CHARM, 0);
+    Player.SetField(UnitField::CHARM + 1, 0);
+    Pet.SetField(UnitField::CHARMEDBY, 0);
+    Expect(TEXT("Dismiss cannot abandon the Hunter pet after control is released"),
+        TEXT("assert(not PetCanBeDismissed()); PetDismiss()"), Lua);
     return true;
 }
 #endif

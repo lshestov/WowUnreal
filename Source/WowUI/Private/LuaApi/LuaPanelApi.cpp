@@ -1,5 +1,6 @@
 #include "LuaApiRegistry.h"
 #include "WowConnectionManager.h"
+#include "WowPetDismiss.h"
 #include "WowEntityManager.h"
 #include "WowFrameManager.h"
 #include "WowEventSystem.h"
@@ -191,7 +192,17 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
         lua_pushstring(S,Map?TCHAR_TO_UTF8(*Map->Name):""); lua_pushinteger(S,uint32(V.Id)); lua_pushinteger(S,V.Reset); lua_pushinteger(S,V.Difficulty+1); lua_pushboolean(S,V.Locked); lua_pushboolean(S,V.Extended); lua_pushinteger(S,uint32(V.Id>>32)); lua_pushboolean(S,Map && Map->MapType==2); lua_pushinteger(S,Map?Map->MaxPlayers:0); lua_pushstring(S,""); return 10;
     });
     RegisterPanel(L,"GetCurrentArenaSeason",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushinteger(S,C && C->ConnectionManager?C->ConnectionManager->PacketHandler.WorldStates.FindRef(3901):0); return 1; });
-    RegisterPanel(L,"PetCanBeDismissed",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; lua_pushboolean(S,P && P->GetField64(UnitField::SUMMON)!=0 && !P->GetField64(UnitField::CHARM)); return 1; });
+    RegisterPanel(L, "PetCanBeDismissed", [](lua_State* S) -> int {
+        const auto* Context = GetContext(S);
+        lua_pushboolean(S, Context && Context->ConnectionManager &&
+            WowPetDismiss::GetDismissiblePetGuid(Context->ConnectionManager->PacketHandler));
+        return 1;
+    });
+    RegisterPanel(L, "PetDismiss", [](lua_State* S) -> int {
+        if (const auto* Context = GetContext(S); Context && Context->ConnectionManager)
+            WowPetDismiss::DismissPet(*Context->ConnectionManager);
+        return 0;
+    });
     RegisterPanel(L,"GetPVPRankInfo",[](lua_State* S)->int {
         const int32 Rank=luaL_checkinteger(S,1); auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const auto* Race=P?FDbcStore::Get().ChrRaces().GetById(P->GetRaceId()):nullptr;
         if(Rank<=0) lua_pushnil(S); else { const FString Name=FString::Printf(TEXT("PVP_RANK_%d_%d%s"),Rank,Race && Race->FactionGroup==1?1:0,P && P->GetGenderId()==1?TEXT("_FEMALE"):TEXT("")); lua_getglobal(S,TCHAR_TO_UTF8(*Name)); } lua_pushinteger(S,Rank>=5?Rank-4:0); return 2;
