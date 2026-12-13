@@ -7,18 +7,27 @@ Build a performant WoW 3.3.5a client in UE 5.7 that reads original MPQ data file
 
 Use the [work and test plan](Docs/NextPass.md) for acceptance criteria and [Windows results](Docs/InteractionChecks.md) for evidence and outstanding cases.
 
-- [x] **A1 · Session recovery.** Same-process reentry, normal logout and separate pet bar and portrait lifetime verified in 220 and 213. Silent packet loss remains separate.
+- [x] **A1 · Session recovery.** Same-process reentry, normal logout and separate pet bar and portrait lifetime verified in 220 and 213. The December 13 follow-up also covers silent packet loss.
 - [x] **A2 · Quest objects.** Restored questgivers and verified server acceptance of quest 176 from Wanted Poster 68. Rechecked 150 and 164.
 - [x] **A3 · Dynamic macros.** Reproduced and fixed a stale icon when only pet combat changed. Verified stationary tooltip, slot notifications and pet removal in 212 and 218.
 - [x] **B · Interaction and input.** Verified fishing loot, each of three flame credits, forwarded bindings and vehicle gauge focus. The two obstructed cave views were repaired in D.
 - [x] **C · Control and protocol.** [Control, quest and packet results](Docs/ProtocolReadback.md) cover possession, summoned movement, red nest credit, seven indirect send paths and calendar reads.
 - [x] **D · Rendering and compatibility.** [Windows checks and measurements](Docs/RenderingChecks.md) cover view distance, exposed surfaces in animated objects, portals, additive fog, tram minimaps, login audio, stock UI events and matched frame timing.
 
-### Follow-up boundaries
+### December 13 follow-up
 
-- [ ] Trace the slowest frames at startup and the delay before control. Identify their cause before changing the streaming budget.
-- [ ] Check the remaining packet directions against server use. The 177 review entries include QA and event paths. Start calendar editing only with disposable invitations and cleanup.
-- [ ] Keep live foreign bobbers, simultaneous control replacement, silent socket loss and additional addon callbacks separate from the verified cases. Compare portal costs with matched rendering on and off before enabling culling.
+- [x] [Entry performance](Docs/EntryPerformance.md). Compare two launches at each revision on Windows. The mean time to control fell from 17.598 to 12.176 seconds. Report the first ordinary interval separately and retain its original start time.
+- [x] [Server paths](Docs/ServerDirections.md). Classify the 101 outgoing and 76 incoming directions that needed review. Keep the historical sample and separate a code path from a request verified on the wire.
+- [x] [Personal events](Docs/FollowupChecks.md). Confirm invitation cleanup before testing creation, invitation, acceptance and removal across two disposable accounts. Five sends and eight receive paths changed. 164 directions remain in the static review categories.
+- [x] [Recovery, addons and paired actions](Docs/FollowupChecks.md). Exercise a silent authenticated loopback socket, original chat resizing, a foreign bobber and controller replacement through vehicle seat switches. Verify replacement of all three visible action textures in both directions. The coalesced field change is covered separately in Editor.
+- [x] [Portal experiment](Docs/FollowupChecks.md). Compare the same camera and collision rays with and without selected static groups. Reject the current mask for production. It removes visible walls at Valiance Keep.
+
+### Next work
+
+- [ ] Verify guild bank tab contents and rights using an isolated guild. Use an ordinary member with a finite allowance, a known stack in a viewable tab and a second tab without view access. Check a fresh list after reopening. Keep item and money transfers separate until rollback is proven. Continue with group quest confirmation and raid lock checks from the ranked protocol table.
+- [ ] Extend the personal calendar to editing and guest-side removal with permission, stale selection and recovery checks. Check simultaneous spell-controlled proxies separately from vehicle control.
+- [ ] Check long unit names in the vehicle and focus frames at 1280 by 900. Route 238 clips the left side of the name in the smaller frame. Compare with the regular target and original FrameXML before changing the layout.
+- [ ] Revisit visibility across linked rooms using Valiance Keep 02 and 03 as counterexamples. Retest both traversal orders and moving cameras before considering any production change. Track the engine's first viewport draw independently of terrain streaming.
 
 ## Earlier December 12 Windows results
 

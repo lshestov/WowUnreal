@@ -36,7 +36,9 @@ In [227](../Scripts/Verification/227-red-raptor-nest.json), initially the nest c
 
 On `617191E37E29`, the inactive nest remained visible, clicking without a feather sent no use, and one click with the key sent item 5165, spell 5316, mask 0x0800 and the live GUID of 6906. The same GUID was credited. The server stored quest 905 at 0/0/0/1, the stack fell from three to two and stayed at two after another click. Captures 02 and 03 show the red row disappearing while blue and yellow stay at 0/1. This covers the red nest with seeded quest and items, excluding their acquisition and other nests.
 
-## C4 · Read-only calendar
+## C4 · Calendar before the December 13 write checks
+
+This section records the earlier read-only implementation. See [the Windows follow-up](FollowupChecks.md) for personal event creation, invitations, responses and deletion.
 
 `d51e08c` handles pending counts (0447/0448), the calendar (0429/0436), a single event (042A/0437) and a changed event (0444). Seven of 34 directions in this calendar review have routes. The other 27 remain ungraded. The previous count was a constant. Check CalendarHandler.cpp alongside the stock Blizzard_Calendar UI.
 
@@ -46,6 +48,8 @@ On `617191E37E29`, the inactive nest remained visible, clicking without a feathe
 
 The populated event and its change are offline cases. No event, invitation or RSVP was created on the realm. Editing events and right-click actions are separate work. Verify invitation cleanup before enabling any calendar mutation.
 
-## Remaining packet review
+## Packet review before the December 13 follow-up
 
-For the December 12 sample of 893 directions, the first scanner counted 678 direct and 20 range paths. The current comparison has 312 sends, 384 receive paths and 20 ranges. Seven of the direct paths were already present behind selectors. The other eleven changes cover fishing, remote sight and calendar reads. The scanner resolves all expressions. The remaining 177 directions (101 outgoing, 76 incoming) include 174 without a static path, one QA-only and two event-only cases. Check server registration and expected player effects before assigning implementation work. The separate inventory of 1,312 reference opcodes plus the reserved entry is a different population.
+For the December 12 sample of 893 directions, the first scanner counted 678 direct and 20 range paths. The December 12 comparison had 312 sends, 384 receive paths and 20 ranges. Seven of the direct paths were already present behind selectors. The other eleven changes cover fishing, remote sight and calendar reads. The scanner resolves all expressions. The remaining 177 directions (101 outgoing, 76 incoming) include 174 without a static path, one QA-only and two event-only cases. Check server registration and expected player effects before assigning implementation work. The separate inventory of 1,312 reference opcodes plus the reserved entry is a different population.
+
+[Classification of these 177 directions](ServerDirections.md) and [the new counts after calendar changes](FollowupChecks.md) are available separately.
