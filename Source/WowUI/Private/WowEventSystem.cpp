@@ -1854,7 +1854,6 @@ FString FWowEventSystem::OpcodeToEvent(uint16 Opcode)
 	// Character / login
 	case 0x0236: return FString(); // LoadUI fires login events after FrameXML is ready.
 	case 0x004D: return FString(); // The logout transition owns PLAYER_LEAVING_WORLD.
-	case 0x02CC: return TEXT("UPDATE_INSTANCE_INFO");
 	case 0x0329: case 0x04EB: return TEXT("PLAYER_DIFFICULTY_CHANGED");
 
 	// Targeting

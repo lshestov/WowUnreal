@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Formats/Dbc/MapDbc.h"
 #include "WowPacketHandler.h"
 
 namespace
@@ -97,6 +98,118 @@ FCalendarWire EventUpdate(uint64 Id = EventId, uint32 Old = NewYearsEve, uint32 
     Wire.Text("Moved meeting").Text("Meet at the bridge").Add<uint8>(1).Add<uint32>(25).Add(Lockout);
     return Wire;
 }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowRaidLockExtensionTest, "WowUnreal.Network.RaidLockExtension",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowRaidLockExtensionTest::RunTest(const FString&)
+{
+    constexpr uint32 Onyxia = 249, AzjolNerub = 601;
+    constexpr uint64 RaidId = 0x1f40000000000041ull, DungeonId = RaidId + 1, OtherModeId = RaidId + 2;
+    constexpr uint32 Before = 3600, After = Before + 604800;
+    const FDateTime OriginalDate(2026, 12, 31);
+    const FDateTime NextMonth(2027, 1, 1);
+
+    FCalendarWire MapDbc;
+    MapDbc.Add<uint32>(0x43424457).Add<uint32>(2).Add<uint32>(66).Add<uint32>(66 * 4).Add<uint32>(1);
+    for (const auto& Row : {TPair<uint32,uint32>{Onyxia, 2}, TPair<uint32,uint32>{AzjolNerub, 1}})
+    {
+        MapDbc.Add(Row.Key).Add<uint32>(0).Add(Row.Value);
+        MapDbc.Bytes.AddZeroed((66 - 3) * 4);
+    }
+    MapDbc.Add<uint8>(0);
+    FDbcParser Parser;
+    FMapDbc Maps;
+    if (!TestTrue(TEXT("Install raid and dungeon map types"), Parser.Parse(MapDbc.Bytes) && Maps.Load(Parser))) return false;
+
+    const auto Saved = [&](bool bExtended, uint32 Reset)
+    {
+        FCalendarWire Wire;
+        Wire.Add<uint32>(3).Add(Onyxia).Add<uint32>(0).Add(RaidId).Add<uint8>(1).Add<uint8>(bExtended).Add(Reset);
+        Wire.Add(Onyxia).Add<uint32>(1).Add(OtherModeId).Add<uint8>(1).Add<uint8>(0).Add(Before);
+        Wire.Add(AzjolNerub).Add<uint32>(1).Add(DungeonId).Add<uint8>(1).Add<uint8>(0).Add(Before);
+        return Wire.Bytes;
+    };
+    const auto Updated = [&](uint32 Mode, uint32 Old, uint32 New)
+    {
+        FCalendarWire Wire;
+        Wire.Add(NewYearsEve).Add(Onyxia).Add(Mode).Add(Old).Add(New);
+        return Wire.Bytes;
+    };
+
+    FWowPacketHandler Client;
+    Client.EntityManager.LocalPlayerGuid = Player;
+    TArray<TPair<uint32, TArray<uint8>>> Requests;
+    Client.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Body) { Requests.Emplace(Op, Body); });
+    TArray<bool> Confirmed;
+    int32 Lists = 0;
+    Client.OnRaidLockExtended.AddLambda([&](uint32 Map, uint32 Mode, bool bExtended)
+    {
+        TestTrue(TEXT("Notice belongs to the selected normal raid"), Map == Onyxia && Mode == 0);
+        Confirmed.Add(bExtended);
+    });
+    Client.OnSavedInstancesChanged.AddLambda([&] { ++Lists; });
+
+    Client.QuerySavedInstances();
+    TestTrue(TEXT("Initial raid-list request has an empty body"), Requests.Num() == 1 &&
+        Requests[0].Key == 0x02CD && Requests[0].Value.IsEmpty());
+    Client.HandlePacket(0x02CC, Saved(false, Before));
+    if (!TestTrue(TEXT("Server establishes three permanent saves"), Client.SavedInstances.Num() == 3 && Lists == 1)) return false;
+
+    FCalendarWire Snapshot;
+    Snapshot.Add<uint32>(0).Add<uint32>(0).Add<uint32>(1798761600).Add(NewYearsEve).Add<uint32>(1);
+    Snapshot.Add(Onyxia).Add<uint32>(0).Add(Before).Add(RaidId).Add<uint32>(1135814400).Add<uint32>(0).Add<uint32>(0);
+    Client.HandlePacket(CalendarList, Snapshot.Bytes);
+    const auto* Initial = Client.Calendar.FindLockout(NextMonth, 1, 1);
+    TestTrue(TEXT("Calendar uses the server binding across a month boundary"), Initial && Initial->Id == RaidId &&
+        Initial->Reset == OriginalDate + FTimespan(1, 0, 59, 0));
+
+    TestFalse(TEXT("A normal-mode cancel is a no-op"), Client.SetSavedInstanceExtend(0, false, Maps));
+    TestFalse(TEXT("A heroic dungeon cannot be extended"), Client.SetSavedInstanceExtend(2, true, Maps));
+    TestTrue(TEXT("An existing raid can be extended"), Client.SetSavedInstanceExtend(0, true, Maps));
+    TestFalse(TEXT("A duplicate click is suppressed"), Client.SetSavedInstanceExtend(0, true, Maps));
+    TestTrue(TEXT("Extension contains the map, zero-based mode and boolean flag"), Requests.Num() == 2 &&
+        Requests.Last().Key == 0x0292 && Requests.Last().Value == TArray<uint8>{249,0,0,0, 0,0,0,0, 1});
+    TestTrue(TEXT("No change appears before the server replies"), !Client.SavedInstances[0].Extended && Confirmed.IsEmpty());
+
+    auto Truncated = Updated(0, Before, After);
+    Truncated.Pop();
+    Client.HandlePacket(0x0471, Truncated);
+    Client.HandlePacket(0x0471, Updated(1, Before, After));
+    TestTrue(TEXT("Malformed replies and another mode cannot confirm the write"), !Client.SavedInstances[0].Extended && Confirmed.IsEmpty());
+    Client.HandlePacket(0x0471, Updated(0, Before, After));
+    const auto* Extended = Client.Calendar.FindLockout(NextMonth, 8, 1);
+    TestTrue(TEXT("Server notification moves the calendar marker one week"), Extended && Extended->Id == RaidId &&
+        !Client.Calendar.FindLockout(NextMonth, 1, 1));
+    TestTrue(TEXT("The same raid is extended with the server duration"), Client.SavedInstances[0].Id == RaidId &&
+        Client.SavedInstances[0].Extended && Client.SavedInstances[0].Reset == After && !Client.SavedInstances[1].Extended);
+    Client.HandlePacket(0x0471, Updated(0, Before, After));
+    TestTrue(TEXT("Only one confirmed extension is announced"), Confirmed == TArray<bool>{true});
+
+    Client.ResetMapState();
+    Client.Calendar = {};
+    TestTrue(TEXT("A fresh character session has no pending saved raid"), Client.SavedInstances.IsEmpty());
+    Client.HandlePacket(0x02CC, Saved(true, After));
+    TestTrue(TEXT("Relog restores the extended state from the server list"), Client.SavedInstances.Num() == 3 &&
+        Client.SavedInstances[0].Id == RaidId && Client.SavedInstances[0].Extended && Client.SavedInstances[0].Reset == After);
+    if (Client.SavedInstances.IsEmpty()) return false;
+    TestTrue(TEXT("Cancel the same raid's extension after relog"), Client.SetSavedInstanceExtend(0, false, Maps));
+    TestTrue(TEXT("Cancel uses the same packet with flag zero"), Requests.Last().Key == 0x0292 &&
+        Requests.Last().Value == TArray<uint8>{249,0,0,0, 0,0,0,0, 0});
+    Client.HandlePacket(0x0471, Updated(0, After, Before));
+    TestTrue(TEXT("Cancel restores the original marker and leaves the permanent raid"),
+        Client.Calendar.FindLockout(NextMonth, 1, 1) && !Client.SavedInstances[0].Extended &&
+        Client.SavedInstances[0].Locked && Client.SavedInstances[0].Reset == Before && Confirmed == TArray<bool>{true, false});
+
+    const int32 ValidLists = Lists;
+    auto InvalidList = Saved(false, Before);
+    InvalidList.Pop();
+    Client.HandlePacket(0x02CC, InvalidList);
+    TestTrue(TEXT("A partial raid snapshot preserves the last good state"), Lists == ValidLists && Client.SavedInstances.Num() == 3);
+    Client.HandlePacket(0x02CC, {0,0,0,0});
+    TestTrue(TEXT("A valid empty raid snapshot clears the list"), Client.SavedInstances.IsEmpty() && Lists == ValidLists + 1);
+    return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCalendarReadTest, "WowUnreal.Network.CalendarRead",

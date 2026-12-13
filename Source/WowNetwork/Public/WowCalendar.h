@@ -33,6 +33,13 @@ struct FWowCalendarEvent
     }
 };
 
+struct FWowCalendarLockout
+{
+    uint32 Map = 0, Difficulty = 0;
+    uint64 Id = 0;
+    FDateTime Reset;
+};
+
 enum class EWowCalendarAction : uint8
 {
     Create, Update, Invite, Rsvp, RemoveInvite, RemoveEvent
@@ -61,6 +68,8 @@ struct WOWNETWORK_API FWowCalendar
 {
     uint32 Pending = 0;
     TArray<FWowCalendarEvent> Events;
+    TArray<FWowCalendarLockout> Lockouts;
+    uint64 SelectedLockout = 0;
     TOptional<FDateTime> DisplayMonth;
     TOptional<FWowCalendarEvent> Details;
     uint64 Selected = 0;
@@ -77,4 +86,6 @@ struct WOWNETWORK_API FWowCalendar
     bool HasPendingAction() const { return Action.IsSet(); }
     FDateTime Month(const FDateTime& Today, int32 Offset = 0) const;
     const FWowCalendarEvent* Find(const FDateTime& MonthStart, int32 Day, int32 Index) const;
+    const FWowCalendarLockout* FindLockout(const FDateTime& MonthStart, int32 Day, int32 Index) const;
+    int32 CountEventsOn(const FDateTime& Date) const;
 };

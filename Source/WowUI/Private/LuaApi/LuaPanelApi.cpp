@@ -166,7 +166,24 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetRaidDifficulty",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushinteger(S,C && C->ConnectionManager?C->ConnectionManager->PacketHandler.RaidDifficulty+1:1); return 1; });
     RegisterPanel(L,"SetDungeonDifficulty",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Mode=luaL_checkinteger(S,1)-1; if(C && C->ConnectionManager && Mode<2) { TArray<uint8> Data; Data.Append(reinterpret_cast<const uint8*>(&Mode),4); C->ConnectionManager->SendRawPacket(0x329,Data); } return 0; });
     RegisterPanel(L,"SetRaidDifficulty",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Mode=luaL_checkinteger(S,1)-1; if(C && C->ConnectionManager && Mode<4) { TArray<uint8> Data; Data.Append(reinterpret_cast<const uint8*>(&Mode),4); C->ConnectionManager->SendRawPacket(0x4EB,Data); } return 0; });
-    RegisterPanel(L,"RequestRaidInfo",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->SendRawPacket(0x2CD,{}); return 0; });
+    RegisterPanel(L, "RequestRaidInfo", [](lua_State* S) -> int {
+        const auto* Context = GetContext(S);
+        if (Context && Context->ConnectionManager && Context->ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+            Context->ConnectionManager->PacketHandler.QuerySavedInstances();
+        return 0;
+    });
+    RegisterPanel(L, "SetSavedInstanceExtend", [](lua_State* S) -> int {
+        const lua_Integer Index = luaL_checkinteger(S, 1);
+        luaL_checktype(S, 2, LUA_TBOOLEAN);
+        const auto* Context = GetContext(S);
+        if (Index > 0 && Index <= MAX_int32 && Context && Context->ConnectionManager &&
+            Context->ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+        {
+            Context->ConnectionManager->PacketHandler.SetSavedInstanceExtend(int32(Index - 1),
+                lua_toboolean(S, 2) != 0, FDbcStore::Get().Maps());
+        }
+        return 0;
+    });
     RegisterPanel(L, "CanShowResetInstances", [](lua_State* S)->int {
         const auto* C = GetContext(S);
         if (C && C->ConnectionManager && C->ConnectionManager->PacketHandler.CanShowResetInstances()) lua_pushinteger(S, 1);
@@ -187,9 +204,30 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     });
     RegisterPanel(L,"GetNumSavedInstances",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushinteger(S,C && C->ConnectionManager?C->ConnectionManager->PacketHandler.SavedInstances.Num():0); return 1; });
     RegisterPanel(L,"GetSavedInstanceInfo",[](lua_State* S)->int {
-        auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; if(!C || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.SavedInstances.IsValidIndex(I)) { lua_pushnil(S); return 1; }
-        const auto& V=C->ConnectionManager->PacketHandler.SavedInstances[I]; const auto* Map=FDbcStore::Get().Maps().GetById(V.Map);
-        lua_pushstring(S,Map?TCHAR_TO_UTF8(*Map->Name):""); lua_pushinteger(S,uint32(V.Id)); lua_pushinteger(S,V.Reset); lua_pushinteger(S,V.Difficulty+1); lua_pushboolean(S,V.Locked); lua_pushboolean(S,V.Extended); lua_pushinteger(S,uint32(V.Id>>32)); lua_pushboolean(S,Map && Map->MapType==2); lua_pushinteger(S,Map?Map->MaxPlayers:0); lua_pushstring(S,""); return 10;
+        const auto* Context = GetContext(S);
+        const lua_Integer Index = luaL_checkinteger(S, 1);
+        if (!Context || !Context->ConnectionManager || Index < 1 ||
+            Index > Context->ConnectionManager->PacketHandler.SavedInstances.Num())
+        {
+            lua_pushnil(S);
+            return 1;
+        }
+        const auto& Save = Context->ConnectionManager->PacketHandler.SavedInstances[int32(Index - 1)];
+        const auto& Maps = FDbcStore::Get().Maps();
+        const auto* Map = Maps.GetById(Save.Map);
+        const auto* Mode = Maps.GetDifficulty(Save.Map, Save.Difficulty);
+        lua_pushstring(S, Map ? TCHAR_TO_UTF8(*Map->Name) : "");
+        lua_pushinteger(S, uint32(Save.Id));
+        lua_pushinteger(S, Save.Reset);
+        lua_pushinteger(S, Save.Difficulty + 1);
+        lua_pushboolean(S, Save.Locked);
+        lua_pushboolean(S, Save.Extended);
+        lua_pushinteger(S, uint32(Save.Id >> 32));
+        lua_pushboolean(S, Map && Map->MapType == 2);
+        lua_pushinteger(S, Mode && Mode->MaxPlayers ? Mode->MaxPlayers : Map ? Map->MaxPlayers : 0);
+        const FString DifficultyName = Mode && Context->EventSystem ? Context->EventSystem->ResolveText(Mode->Label) : FString();
+        lua_pushstring(S, TCHAR_TO_UTF8(*DifficultyName));
+        return 10;
     });
     RegisterPanel(L,"GetCurrentArenaSeason",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushinteger(S,C && C->ConnectionManager?C->ConnectionManager->PacketHandler.WorldStates.FindRef(3901):0); return 1; });
     RegisterPanel(L, "PetCanBeDismissed", [](lua_State* S) -> int {

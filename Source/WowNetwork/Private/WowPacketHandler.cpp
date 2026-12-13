@@ -338,11 +338,6 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
     {
         FPacketReader R(Data); if(R.CanRead(4)) { auto& Difficulty=Opcode==0x0329?DungeonDifficulty:RaidDifficulty; Difficulty=R.ReadU32(); }
     }
-    else if(Opcode==0x02CC)
-    {
-        FPacketReader R(Data); const uint32 Count=R.ReadU32();
-        if(Count<1000 && R.CanRead(Count*22)) { SavedInstances.Reset(); for(uint32 I=0;I<Count;++I) { FSavedInstance V; V.Map=R.ReadU32(); V.Difficulty=R.ReadU32(); V.Id=R.ReadU64(); V.Locked=R.ReadU8()!=0; V.Extended=R.ReadU8()!=0; V.Reset=R.ReadU32(); SavedInstances.Add(V); } }
-    }
     else if(Opcode==0x02A9 || Opcode==0x0219 || Opcode==0x01CB || Opcode==0x02FD)
     {
         FPacketReader R(Data); FString Text;

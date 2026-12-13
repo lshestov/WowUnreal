@@ -79,6 +79,7 @@ void FWowPacketHandler::ResetMapState()
     PendingRideGuid = 0;
     ClearInstanceBoot();
     SavedInstances.Reset();
+    PendingRaidExtension.Reset();
     InstanceResetNotices.Reset();
     bOwnsInstance = false;
     LastResettableMap = MAX_uint32;

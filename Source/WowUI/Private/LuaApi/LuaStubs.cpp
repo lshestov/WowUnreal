@@ -3528,6 +3528,7 @@ static FString GetDefaultCVarValue(const FString& Name)
         { TEXT("trackerfilter"), TEXT("7") },
         { TEXT("chatstyle"), TEXT("classic") },
         { TEXT("chatmousescroll"), TEXT("1") },
+        { TEXT("calendarshowlockouts"), TEXT("1") },
         { TEXT("lasttalkedtogm"), TEXT("") },
         { TEXT("uiscale"), TEXT("1") },
         { TEXT("playerstatustext"), TEXT("1") },

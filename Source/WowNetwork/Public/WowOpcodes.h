@@ -25,7 +25,11 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_CALENDAR_EVENT_UPDATED_ALERT = 0x0444;
     inline constexpr uint16 CMSG_CALENDAR_GET_NUM_PENDING = 0x0447;
     inline constexpr uint16 SMSG_CALENDAR_SEND_NUM_PENDING= 0x0448;
+    inline constexpr uint16 SMSG_CALENDAR_RAID_LOCKOUT_UPDATED = 0x0471;
     inline constexpr uint16 SMSG_CALENDAR_CLEAR_PENDING_ACTION = 0x04BB;
+    inline constexpr uint16 CMSG_SET_SAVED_INSTANCE_EXTEND = 0x0292;
+    inline constexpr uint16 SMSG_RAID_INSTANCE_INFO = 0x02CC;
+    inline constexpr uint16 CMSG_REQUEST_RAID_INFO = 0x02CD;
 
     // ── Client → Server ──────────────────────────────────────────────────────
     inline constexpr uint16 CMSG_CHAR_CREATE            = 0x0036;

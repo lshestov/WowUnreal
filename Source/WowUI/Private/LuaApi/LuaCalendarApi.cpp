@@ -3,6 +3,7 @@
 #include "WowEventSystem.h"
 #include "WowFrameManager.h"
 #include "WowLuaVM.h"
+#include "Formats/Dbc/DbcStore.h"
 
 #if __has_include("lua.h")
 extern "C" {
@@ -150,6 +151,36 @@ FDateTime CalendarMonth(lua_State* L)
     return P ? P->Calendar.Month(P->CalendarToday(), Offset) : FWowCalendar().Month(FDateTime::Today(), Offset);
 }
 
+bool ShowCalendarLockouts(lua_State* L)
+{
+    lua_getglobal(L, "GetCVarBool");
+    lua_pushliteral(L, "calendarShowLockouts");
+    lua_call(L, 1, 1);
+    const bool bShow = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return bShow;
+}
+
+const FWowCalendarLockout* CalendarLockoutAt(lua_State* L, const FWowPacketHandler& P)
+{
+    return ShowCalendarLockouts(L) ? P.Calendar.FindLockout(CalendarMonth(L), lua_tointeger(L, 2), lua_tointeger(L, 3)) : nullptr;
+}
+
+void PushLockoutName(lua_State* L, const FWowCalendarLockout& Lockout)
+{
+    const auto* Map = FDbcStore::Get().Maps().GetById(Lockout.Map);
+    lua_pushstring(L, Map ? TCHAR_TO_UTF8(*Map->Name) : "");
+}
+
+void PushLockoutDifficulty(lua_State* L, const FWowCalendarLockout& Lockout)
+{
+    const auto* Difficulty = FDbcStore::Get().Maps().GetDifficulty(Lockout.Map, Lockout.Difficulty);
+    const auto* Context = WowLuaApi::GetContext(L);
+    const FString Name = Difficulty && Context && Context->EventSystem
+        ? Context->EventSystem->ResolveText(Difficulty->Label) : FString();
+    lua_pushstring(L, TCHAR_TO_UTF8(*Name));
+}
+
 FString CalendarName(const FWowPacketHandler& P, uint64 Guid)
 {
     return P.PlayerNameCache.FindRef(Guid);
@@ -172,7 +203,27 @@ int CalendarDayEvent(lua_State* L)
 {
     const auto* P = CalendarPackets(L);
     const auto* E = P ? P->Calendar.Find(CalendarMonth(L), lua_tointeger(L, 2), lua_tointeger(L, 3)) : nullptr;
-    if (!E) { lua_pushnil(L); return 1; }
+    if (!E)
+    {
+        const auto* Lockout = P ? CalendarLockoutAt(L, *P) : nullptr;
+        if (!Lockout) { lua_pushnil(L); return 1; }
+        PushLockoutName(L, *Lockout);
+        lua_pushinteger(L, Lockout->Reset.GetHour());
+        lua_pushinteger(L, Lockout->Reset.GetMinute());
+        lua_pushliteral(L, "RAID_LOCKOUT");
+        lua_pushliteral(L, "");
+        lua_pushinteger(L, 1);
+        lua_pushnil(L);
+        lua_pushliteral(L, "");
+        lua_pushinteger(L, 1);
+        lua_pushliteral(L, "");
+        lua_pushinteger(L, Lockout->Difficulty + 1);
+        lua_pushinteger(L, 1);
+        lua_pushinteger(L, 1);
+        lua_pushinteger(L, 1);
+        PushLockoutDifficulty(L, *Lockout);
+        return 15;
+    }
     lua_pushstring(L, TCHAR_TO_UTF8(*E->Title));
     lua_pushinteger(L, E->Start.GetHour());
     lua_pushinteger(L, E->Start.GetMinute());
@@ -330,7 +381,10 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
         if (P && Day > 0 && Day <= FDateTime::DaysInMonth(First.GetYear(), First.GetMonth()))
         {
             const auto Date = First + FTimespan::FromDays(Day-1);
-            for (const auto& E : P->Calendar.Events) if (E.Start.GetDate() == Date) ++Count;
+            Count = P->Calendar.CountEventsOn(Date);
+            if (ShowCalendarLockouts(S))
+                for (const auto& Lockout : P->Calendar.Lockouts)
+                    if (Lockout.Reset.GetDate() == Date) ++Count;
         }
         lua_pushinteger(S, Count);
         return 1;
@@ -352,24 +406,72 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "CalendarOpenEvent", [](lua_State* S) -> int
     {
         if (auto* P = CalendarPackets(S))
+        {
             if (const auto* E = P->Calendar.Find(CalendarMonth(S), lua_tointeger(S, 2), lua_tointeger(S, 3)))
             {
+                P->Calendar.SelectedLockout = 0;
                 const uint64 EventId = E->Id;
                 if (auto* Context = WowLuaApi::GetContext(S)) Context->CalendarSelectedGuest = 0;
                 P->QueryCalendarEvent(EventId);
                 if (P->Calendar.DetailRequest == EventId && P->Calendar.Selected == EventId && !P->Calendar.Details)
                     WowLuaApi::GetContext(S)->CalendarDraft.Reset();
             }
+            else if (const auto* Lockout = CalendarLockoutAt(S, *P))
+            {
+                P->Calendar.Selected = 0;
+                P->Calendar.Details.Reset();
+                P->Calendar.SelectedLockout = Lockout->Id;
+                if (auto* Context = WowLuaApi::GetContext(S))
+                {
+                    Context->CalendarDraft.Reset();
+                    Context->CalendarSelectedGuest = 0;
+                    if (Context->EventSystem) Context->EventSystem->FireEvent(TEXT("CALENDAR_OPEN_EVENT"), {TEXT("RAID_LOCKOUT")});
+                }
+            }
+        }
         return 0;
     });
     lua_register(L, "CalendarGetEventIndex", [](lua_State* S) -> int
     {
         const auto* P = CalendarPackets(S);
+        if (P && P->Calendar.SelectedLockout && ShowCalendarLockouts(S))
+        {
+            const auto First = P->Calendar.Month(P->CalendarToday());
+            for (const auto& Lockout : P->Calendar.Lockouts)
+            {
+                if (Lockout.Id != P->Calendar.SelectedLockout) continue;
+                const FDateTime Date = Lockout.Reset.GetDate();
+                int32 Index = P->Calendar.CountEventsOn(Date) + 1;
+                for (const auto& Earlier : P->Calendar.Lockouts)
+                {
+                    if (Earlier.Id == Lockout.Id) break;
+                    if (Earlier.Reset.GetDate() == Date) ++Index;
+                }
+                lua_pushinteger(S, (Date.GetYear() - First.GetYear()) * 12 + Date.GetMonth() - First.GetMonth());
+                lua_pushinteger(S, Date.GetDay());
+                lua_pushinteger(S, Index);
+                return 3;
+            }
+        }
         return PushCalendarEventIndex(S, P ? P->Calendar.Selected : 0);
+    });
+    lua_register(L, "CalendarGetRaidInfo", [](lua_State* S) -> int
+    {
+        const auto* P = CalendarPackets(S);
+        const auto* Lockout = P ? CalendarLockoutAt(S, *P) : nullptr;
+        if (!Lockout) { lua_pushnil(S); return 1; }
+        PushLockoutName(S, *Lockout);
+        lua_pushliteral(S, "RAID_LOCKOUT");
+        lua_pushinteger(S, uint32(Lockout->Id));
+        lua_pushinteger(S, Lockout->Reset.GetHour());
+        lua_pushinteger(S, Lockout->Reset.GetMinute());
+        lua_pushinteger(S, Lockout->Difficulty + 1);
+        PushLockoutDifficulty(S, *Lockout);
+        return 7;
     });
     lua_register(L, "CalendarCloseEvent", [](lua_State* S) -> int
     {
-        if (auto* P = CalendarPackets(S)) { P->Calendar.Selected = 0; P->Calendar.Details.Reset(); }
+        if (auto* P = CalendarPackets(S)) { P->Calendar.Selected = 0; P->Calendar.SelectedLockout = 0; P->Calendar.Details.Reset(); }
         if (auto* Context = WowLuaApi::GetContext(S))
         {
             Context->CalendarDraft.Reset();

@@ -629,6 +629,11 @@ public:
     FOnDirectSpellVisual OnDirectSpellVisual;
     struct FSavedInstance { uint32 Map=0,Difficulty=0,Reset=0; uint64 Id=0; bool Locked=false,Extended=false; };
     TArray<FSavedInstance> SavedInstances;
+    FSimpleMulticastDelegate OnSavedInstancesChanged;
+    DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnRaidLockExtended, uint32, uint32, bool);
+    FOnRaidLockExtended OnRaidLockExtended;
+    void QuerySavedInstances();
+    bool SetSavedInstanceExtend(int32 Index, bool bExtend, const class FMapDbc& Maps);
     bool CanShowResetInstances() const;
     void SendResetInstances();
     struct FInstanceResetNotice { uint32 Map; int32 Reason; };
@@ -1156,6 +1161,10 @@ private:
     void HandleCriteriaDeleted(FPacketReader& R);
     void RegisterPvpHandlers();
     void RegisterInstanceResetHandlers();
+    void HandleSavedInstances(FPacketReader& R);
+    void HandleCalendarLockoutUpdated(FPacketReader& R);
+    struct FPendingRaidExtension { uint32 Map, Difficulty; uint64 Id; bool bExtend; double Deadline; };
+    TOptional<FPendingRaidExtension> PendingRaidExtension;
     void RememberResettableInstance(uint32 FromMap, uint32 ToMap);
     void HandleInstanceOwnership(FPacketReader& R);
     void HandleLastInstance(FPacketReader& R);

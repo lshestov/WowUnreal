@@ -141,6 +141,75 @@ const FWowCalendarEvent* FWowCalendar::Find(const FDateTime& MonthStart, int32 D
     return nullptr;
 }
 
+int32 FWowCalendar::CountEventsOn(const FDateTime& Date) const
+{
+    int32 Count = 0;
+    for (const auto& Event : Events)
+        if (Event.Start.GetDate() == Date) ++Count;
+    return Count;
+}
+
+const FWowCalendarLockout* FWowCalendar::FindLockout(const FDateTime& MonthStart, int32 Day, int32 Index) const
+{
+    if (Day < 1 || Day > FDateTime::DaysInMonth(MonthStart.GetYear(), MonthStart.GetMonth())) return nullptr;
+    const FDateTime Date = MonthStart + FTimespan::FromDays(Day - 1);
+    Index -= CountEventsOn(Date);
+    if (Index < 1) return nullptr;
+    for (const auto& Lockout : Lockouts)
+        if (Lockout.Reset.GetDate() == Date && --Index == 0) return &Lockout;
+    return nullptr;
+}
+
+void FWowPacketHandler::HandleCalendarLockoutUpdated(FPacketReader& R)
+{
+    if (R.Remaining() != 20) return;
+    const auto Current = CalendarStamp(R.ReadU32());
+    const uint32 Map = R.ReadU32();
+    const uint32 Difficulty = R.ReadU32();
+    const uint32 OldReset = R.ReadU32();
+    const uint32 NewReset = R.ReadU32();
+    if (!Current || Difficulty > 3 || OldReset == NewReset) return;
+
+    const auto IsSameMode = [Map, Difficulty](const auto& Row) { return Row.Map == Map && Row.Difficulty == Difficulty; };
+    auto* Save = SavedInstances.FindByPredicate(IsSameMode);
+    auto* Lockout = Calendar.Lockouts.FindByPredicate(IsSameMode);
+    const uint64 Id = Save ? Save->Id : Lockout ? Lockout->Id : 0;
+    if (!Id) return;
+
+    const bool bExtended = NewReset > OldReset;
+    const bool bConfirmed = Save && PendingRaidExtension && Save->Id == PendingRaidExtension->Id &&
+        IsSameMode(*PendingRaidExtension) && PendingRaidExtension->bExtend == bExtended;
+    if (bConfirmed)
+    {
+        PendingRaidExtension.Reset();
+        Save->Extended = bExtended;
+        Save->Reset = NewReset;
+    }
+
+    // The update names a map and difficulty but carries no instance GUID.
+    if (NewReset == 0)
+    {
+        Calendar.Lockouts.RemoveAll(IsSameMode);
+        if (Calendar.SelectedLockout == Id)
+        {
+            Calendar.SelectedLockout = 0;
+            OnCalendarEventClosed.Broadcast();
+        }
+    }
+    else
+    {
+        const FWowCalendarLockout Updated{Map, Difficulty, Id, *Current + FTimespan::FromMinutes(NewReset / 60)};
+        if (Lockout) *Lockout = Updated;
+        else Calendar.Lockouts.Add(Updated);
+    }
+    OnCalendarList.Broadcast();
+    if (bConfirmed)
+    {
+        OnSavedInstancesChanged.Broadcast();
+        OnRaidLockExtended.Broadcast(Map, Difficulty, bExtended);
+    }
+}
+
 void FWowPacketHandler::QueryCalendarPending()
 {
     OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_CALENDAR_GET_NUM_PENDING, {});
@@ -507,11 +576,26 @@ void FWowPacketHandler::HandleCalendarList(FPacketReader& R)
         if (const auto* Invite = Invitations.Find(Event.Id)) Event.Invitation = *Invite;
         Event.bAmbiguousMembership = AmbiguousMemberships.Contains(Event.Id);
     }
-    // CalendarHandler writes realm time, bindings, reset anchor, raid resets,
-    // then modified holiday records with a variable-length texture filename.
+    // The list includes this character's instance locks. Weekly reset dates
+    // are a separate section of the packet.
     if (!R.CanRead(8)) return;
-    R.Skip(8);
-    if (!SkipRecords(R, 20) || !R.CanRead(4)) return;
+    const uint32 UnixTime = R.ReadU32();
+    const auto RealmTime = CalendarStamp(R.ReadU32());
+    if (!R.CanRead(4)) return;
+    const uint32 NumLocks = R.ReadU32();
+    if (NumLocks > uint32(R.Remaining() / 20) || (NumLocks && !RealmTime)) return;
+    TArray<FWowCalendarLockout> Lockouts;
+    for (uint32 Index = 0; Index < NumLocks; ++Index)
+    {
+        const uint32 Map = R.ReadU32();
+        const uint32 Difficulty = R.ReadU32();
+        const uint32 Reset = R.ReadU32();
+        const uint64 Id = R.ReadU64();
+        if (Difficulty > 3 || !Id) return;
+        if (Reset)
+            Lockouts.Add({Map, Difficulty, Id, *RealmTime + FTimespan::FromSeconds(double(Reset) + UnixTime % 60)});
+    }
+    if (!R.CanRead(4)) return;
     R.Skip(4);
     if (!SkipRecords(R, 12) || !R.CanRead(4)) return;
     const uint32 Holidays = R.ReadU32();
@@ -526,20 +610,24 @@ void FWowPacketHandler::HandleCalendarList(FPacketReader& R)
     if (R.Remaining()) return;
     Events.StableSort([](const auto& A, const auto& B) { return A.Start < B.Start; });
     Calendar.Events = MoveTemp(Events);
+    Calendar.Lockouts = MoveTemp(Lockouts);
     Calendar.SnapshotPlayer = EntityManager.LocalPlayerGuid;
     Calendar.bAwaitingRecoveryList = false;
-    const bool bClosed = Calendar.Selected && !FindCalendarEvent(Calendar, Calendar.Selected);
-    if (bClosed)
+    const bool bEventClosed = Calendar.Selected && !FindCalendarEvent(Calendar, Calendar.Selected);
+    const bool bLockoutClosed = Calendar.SelectedLockout && !Calendar.Lockouts.ContainsByPredicate([this](const auto& Lockout)
+        { return Lockout.Id == Calendar.SelectedLockout; });
+    if (bEventClosed)
     {
         Calendar.Selected = 0;
         Calendar.Details.Reset();
     }
+    if (bLockoutClosed) Calendar.SelectedLockout = 0;
     const bool bPendingChanged = Calendar.Pending != Pending;
     Calendar.Pending = Pending;
     for (const auto& Event : Calendar.Events) QueryCalendarName(Event.Creator, false);
     OnCalendarList.Broadcast();
     if (bPendingChanged) OnCalendarPending.Broadcast();
-    if (bClosed) OnCalendarEventClosed.Broadcast();
+    if (bEventClosed || bLockoutClosed) OnCalendarEventClosed.Broadcast();
 }
 
 void FWowPacketHandler::HandleCalendarEvent(FPacketReader& R)

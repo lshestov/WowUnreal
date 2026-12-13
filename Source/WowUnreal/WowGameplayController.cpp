@@ -361,6 +361,8 @@ void AWowGameplayController::BindEntityEvents()
     CalendarPackets.OnCalendarList.RemoveAll(this);
     CalendarPackets.OnCalendarEvent.RemoveAll(this);
     CalendarPackets.OnCalendarEventUpdated.RemoveAll(this);
+    CalendarPackets.OnSavedInstancesChanged.RemoveAll(this);
+    CalendarPackets.OnRaidLockExtended.RemoveAll(this);
     CalendarPackets.OnCalendarPending.AddWeakLambda(this, [this]
     {
         FireUIEvent(TEXT("CALENDAR_UPDATE_PENDING_INVITES"));
@@ -377,6 +379,26 @@ void AWowGameplayController::BindEntityEvents()
     CalendarPackets.OnCalendarEventUpdated.AddWeakLambda(this, [this]
     {
         FireUIEvent(TEXT("CALENDAR_UPDATE_EVENT"));
+    });
+    CalendarPackets.OnSavedInstancesChanged.AddWeakLambda(this, [this]
+    {
+        FireUIEvent(TEXT("UPDATE_INSTANCE_INFO"));
+    });
+    CalendarPackets.OnRaidLockExtended.AddWeakLambda(this, [this](uint32 MapId, uint32 Difficulty, bool bExtended)
+    {
+        const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+        const auto& Maps = FDbcStore::Get().Maps();
+        const auto* Map = Maps.GetById(MapId);
+        if (!Events || !Map) return;
+        FString Name = Map->Name;
+        if (const auto* Mode = Maps.GetDifficulty(MapId, Difficulty); Mode && !Mode->Label.IsEmpty())
+        {
+            Name = Events->ResolveText(TEXT("DUNGEON_NAME_WITH_DIFFICULTY"))
+                .Replace(TEXT("%1$s"), *Name).Replace(TEXT("%2$s"), *Events->ResolveText(Mode->Label));
+        }
+        const FString Message = Events->ResolveText(bExtended ? TEXT("RAID_INSTANCE_LOCK_EXTENDED") :
+            TEXT("RAID_INSTANCE_LOCK_NOT_EXTENDED")).Replace(TEXT("%s"), *Name);
+        OnChatMessage(0, 0, 0, FString(), Message, FString(), 0);
     });
 	ConnectionManager->PacketHandler.OnRealmClockChanged.AddUObject(this, &AWowGameplayController::OnRealmClockChanged);
 	OnRealmClockChanged(); // Login packets may have arrived before the gameplay controller.
