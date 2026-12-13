@@ -1349,20 +1349,25 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 		{
 			const FWowUnitEntity* UnitEntity = static_cast<const FWowUnitEntity*>(&Entity);
 			const uint64 CurrentPetGuid = UnitEntity->GetField64(UnitField::SUMMON);
-			if (CurrentPetGuid != LastKnownLocalPetGuid)
+			const uint64 CurrentCharmGuid = UnitEntity->GetField64(UnitField::CHARM);
+			const uint64 PreviousPetGuid = LastKnownLocalPetGuid;
+			if (CurrentPetGuid != PreviousPetGuid || CurrentCharmGuid != LastKnownLocalCharmGuid)
 			{
 				LastKnownLocalPetGuid = CurrentPetGuid;
+				LastKnownLocalCharmGuid = CurrentCharmGuid;
 				FireUIEvent(TEXT("UNIT_PET"), {TEXT("player")});
 				FireUIEvent(TEXT("PET_UI_UPDATE"));
 
-				if (CurrentPetGuid != 0)
+				if (CurrentPetGuid != PreviousPetGuid && !CurrentCharmGuid)
 				{
-					ConnectionManager->SendRequestPetInfo();
-				}
-				else
-				{
-					ConnectionManager->PacketHandler.PetActionBar.Clear();
-					OnPetBarUpdated(ConnectionManager->PacketHandler.PetActionBar);
+					auto& Bar = ConnectionManager->PacketHandler.PetActionBar;
+					if (CurrentPetGuid)
+						ConnectionManager->SendRequestPetInfo();
+					else if (PreviousPetGuid == Bar.PetGuid)
+					{
+						Bar.Clear();
+						OnPetBarUpdated(Bar);
+					}
 				}
 			}
 
@@ -1723,6 +1728,7 @@ void AWowGameplayController::PrepareCharacterSelect()
         bDraggingUi = bPetActionCursorGridShown = false;
         bLeftMouseWasDown = bRightMouseWasDown = false;
         LastKnownLocalPetGuid = 0;
+        LastKnownLocalCharmGuid = 0;
         bWasInCombat = bPlayerHealthInitialized = false;
     }
     PendingKeyUse.Reset();
@@ -5473,15 +5479,23 @@ void AWowGameplayController::OnCreatureNameReceived(uint32 Entry, const FString&
     if(ConnectionManager && ConnectionManager->PacketHandler.CurrentMailboxGuid) FireUIEvent(TEXT("MAIL_INBOX_UPDATE"));
 	if (ConnectionManager)
 	{
-        const auto* Target=ConnectionManager->PacketHandler.EntityManager.Find(TargetGuid);
+        auto& Entities = ConnectionManager->PacketHandler.EntityManager;
+        const auto* Target = Entities.Find(TargetGuid);
         if (Target && !Target->IsPlayer() && Target->Entry==Entry)
         {
             FireUIEvent(TEXT("UNIT_NAME_UPDATE"),{TEXT("target")});
             FireUIEvent(TEXT("UNIT_CLASSIFICATION_CHANGED"),{TEXT("target")});
         }
+        if (const auto* LocalPlayerUnit = Entities.GetLocalPlayer())
+        {
+            const uint64 Charm = LocalPlayerUnit->GetField64(UnitField::CHARM);
+            const auto* Pet = Entities.FindUnit(Charm ? Charm : LocalPlayerUnit->GetField64(UnitField::SUMMON));
+            if (Pet && !Pet->IsPlayer() && Pet->Entry == Entry)
+                FireUIEvent(TEXT("UNIT_NAME_UPDATE"), {TEXT("pet")});
+        }
 		for (const auto& Pair : SpawnedEntityActors)
 		{
-			const auto* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Pair.Key);
+			const auto* Entity = Entities.Find(Pair.Key);
 			if (Entity && Entity->Entry == Entry && IsValid(Pair.Value)) ApplyUnitScale(Pair.Value, *Entity);
 		}
 	}

@@ -82,8 +82,40 @@ bool FWowPetUnitLifecycleTest::RunTest(const FString&)
     Entities.PromoteToTyped(CharmGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT).Entry = 417;
     TestTrue(TEXT("The current charm resolves when its entity arrives"),
         Lua.ExecuteString(TEXT("assert(UnitName('pet') == 'Controlled creature')")));
-    Player.SetField(UnitField::CHARM, 0);
+
+    TArray<TArray<uint8>> RefreshRequests;
+    Packets.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>& Body)
+    {
+        if (Opcode == WowOpcode::CMSG_REQUEST_PET_INFO) RefreshRequests.Add(Body);
+    });
+    const auto PublishCharm = [&Packets](uint8 Guid)
+    {
+        static_assert(UnitField::CHARM + 1 < 32);
+        constexpr uint32 Mask = 3u << UnitField::CHARM;
+        Packets.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, {1, 0, 0, 0, 0, 1, uint8(PlayerGuid), 1,
+            uint8(Mask), uint8(Mask >> 8), uint8(Mask >> 16), uint8(Mask >> 24), Guid, 0, 0, 0, 0, 0, 0, 0});
+    };
+
+    Packets.PetActionBar.PetGuid = CharmGuid;
+    PublishCharm(11);
+    TestEqual(TEXT("Switching directly between two charms does not query the underlying pet"), RefreshRequests.Num(), 0);
+    Packets.HandlePacket(WowOpcode::SMSG_PET_SPELLS, {0, 0, 0, 0, 0, 0, 0, 0});
+    PublishCharm(0);
     TestTrue(TEXT("Removing charm restores the still-present summoned pet"), Lua.ExecuteString(PetName));
+    if (TestEqual(TEXT("Releasing the charm requests the surviving pet's spells once"), RefreshRequests.Num(), 1))
+        TestTrue(TEXT("The pet information request has no payload"), RefreshRequests[0].IsEmpty());
+
+    PublishCharm(0);
+    PublishCharm(CharmGuid);
+    Packets.PetActionBar.PetGuid = PetGuid;
+    PublishCharm(0);
+    TestEqual(TEXT("An already restored pet bar needs no request"), RefreshRequests.Num(), 1);
+
+    PublishCharm(CharmGuid);
+    Player.SetField(UnitField::SUMMON, 0);
+    Packets.PetActionBar.Clear();
+    PublishCharm(0);
+    TestEqual(TEXT("Releasing a charm with no surviving pet needs no request"), RefreshRequests.Num(), 1);
     return true;
 }
 #endif

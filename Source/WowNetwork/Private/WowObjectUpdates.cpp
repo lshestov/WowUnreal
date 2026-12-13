@@ -159,6 +159,9 @@ bool FWowPacketHandler::ApplyObjectUpdatePacket(FPacketReader& R, uint32& BlockC
         if (!ReadUpdateBlock(R, Updates.AddDefaulted_GetRef())) return false;
     }
     if (R.Remaining()) return false;
+    const auto* PlayerBefore = EntityManager.GetLocalPlayer();
+    const uint64 PreviousCharm = PlayerBefore ? PlayerBefore->GetField64(UnitField::CHARM) : 0;
+    const uint64 PreviousSummon = PreviousCharm ? PlayerBefore->GetField64(UnitField::SUMMON) : 0;
     bool bQuestItemsChanged = false;
     for (const FObjectUpdate& Update : Updates)
     {
@@ -177,6 +180,15 @@ bool FWowPacketHandler::ApplyObjectUpdatePacket(FPacketReader& R, uint32& BlockC
     if (bQuestItemsChanged) OnQuestLogChanged.Broadcast();
     ReconcileClientControl();
     RefreshLocalPetName();
+
+    // Releasing a puppet can clear the control bar without sending the surviving pet's spells.
+    // The controller already requests information for a new summon in the same update.
+    if (const auto* Player = EntityManager.GetLocalPlayer(); PreviousSummon && Player && !Player->GetField64(UnitField::CHARM))
+    {
+        const uint64 Pet = Player->GetField64(UnitField::SUMMON);
+        if (Pet == PreviousSummon && PetActionBar.PetGuid != Pet)
+            OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_REQUEST_PET_INFO, {});
+    }
     return true;
 }
 

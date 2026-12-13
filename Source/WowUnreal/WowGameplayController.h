@@ -182,6 +182,7 @@ public:
     bool bRaidIconsRequested = false;
     uint64 LastRaidGroupGuid = 0;
     uint64 LastKnownLocalPetGuid = 0;
+    uint64 LastKnownLocalCharmGuid = 0;
 
     /** Party invite dialog widget */
     TSharedPtr<SWowPartyInvite> PartyInviteWidget;
