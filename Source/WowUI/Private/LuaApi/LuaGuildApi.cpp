@@ -137,7 +137,7 @@ void WowLuaApi::RegisterGuildApi(lua_State* L)
 void WowLuaApi::UpdateGuildState(lua_State* L)
 {
     auto* C=GetContext(L); auto* H=Handler(C); if(!H || !C->EventSystem) return; auto& V=View(C); auto* E=C->EventSystem; const uint32 Guild=Id(C);
-    if(V.Id!=Guild) {const uint32 Old=V.Id; V.Id=Guild; V.Selected=0; V.NextRoster=0; V.MotdKnown=false; if(!Guild && Old) {C->ConnectionManager->CloseGuildBank(); H->GuildBankTabNames.Reset(); H->GuildBankMemberAccess=FWowGuildRankAccess(); H->GuildBankTabs=0; H->GuildRoster.Reset(); H->GuildRankAccess.Reset(); H->GuildName.Empty(); H->GuildMotd.Empty(); H->GuildInfoText.Empty(); ++H->GuildRevision;} if(Guild) {Roster(C); Send(C,0x3FD);}}
+    if(V.Id!=Guild) {const uint32 Old=V.Id; V.Id=Guild; V.Selected=0; V.NextRoster=0; V.MotdKnown=false; if(!Guild && Old) {H->GuildRoster.Reset(); H->GuildRankAccess.Reset(); H->GuildName.Empty(); H->GuildMotd.Empty(); H->GuildInfoText.Empty(); ++H->GuildRevision;} if(Guild) {Roster(C); Send(C,WowOpcode::MSG_GUILD_PERMISSIONS);}}
     Query(C,Guild);
     if(const auto* G=H->Guilds.Find(Guild)) H->GuildName=G->Name;
     if(V.Announced!=Guild && (!Guild || H->Guilds.Contains(Guild))) {V.Announced=Guild; E->FireEvent(TEXT("PLAYER_GUILD_UPDATE"),{TEXT("player")});}

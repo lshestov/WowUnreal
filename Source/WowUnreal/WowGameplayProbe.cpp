@@ -117,6 +117,75 @@ TSharedPtr<SWidget> FindVisibleWidget(TSharedRef<SWidget> Root, TFunctionRef<boo
 }
 }
 
+#if !UE_BUILD_SHIPPING
+// Only the coordinator-owned peer may drive the other side of a live vault
+// notification test. There is deliberately no arbitrary payload or target.
+static bool SendGuildSyncFixture(UWowConnectionManager& Connection, const FString& Action)
+{
+    const auto& Packets = Connection.PacketHandler;
+    const auto Realms = Connection.GetCachedRealms();
+    const auto* Player = Packets.EntityManager.GetLocalPlayer();
+    const auto* Guild = Player ? Packets.Guilds.Find(Player->GetField(PlayerField::GUILD_ID)) : nullptr;
+    if (Realms.Num() != 1 || Realms[0].Address != TEXT("127.0.0.1") || Realms[0].Port != 8085 ||
+        !Connection.GetAccountName().StartsWith(TEXT("QA_UI_")) || Connection.GetCharacterName() != TEXT("Bankkeeper") ||
+        !Guild || Guild->Name != TEXT("Vault Packet QA") || Player->GetField(PlayerField::GUILD_RANK) != 0 ||
+        Connection.GetState() != EWowSessionState::WorldInGame || !Packets.GuildBankOpen ||
+        Packets.GuildBankTabNames.Num() != 2 || !Packets.GuildBankGuid) return false;
+
+    TArray<uint8> Body;
+    const auto Write = [&Body](auto Value) { Body.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+    const auto WriteText = [&Body](const ANSICHAR* Text) {
+        Body.Append(reinterpret_cast<const uint8*>(Text), FCStringAnsi::Strlen(Text) + 1);
+    };
+    if (Action == TEXT("grant") || Action == TEXT("revoke"))
+    {
+        Write(uint32(4));
+        Write(uint32(0x43));
+        WriteText("Quartermaster");
+        Write(uint32(0));
+        for (int32 Tab = 0; Tab < 6; ++Tab)
+        {
+            Write(uint32(Tab == 0 || (Tab == 1 && Action == TEXT("grant"))));
+            Write(uint32(Tab < 2 ? 3 : 0));
+        }
+        Connection.SendRawPacket(0x231, Body); // GuildSetRankPermissions
+        return true;
+    }
+
+    Write(Packets.GuildBankGuid);
+    if (Action == TEXT("deposit") || Action == TEXT("withdraw"))
+    {
+        const bool Deposit = Action == TEXT("deposit");
+        if (Packets.GuildBankMoney != (Deposit ? 123456 : 123579)) return false;
+        Write(uint32(123));
+        Connection.SendRawPacket(Deposit ? 0x3EC : 0x3ED, Body);
+    }
+    else if (Action == TEXT("rename") || Action == TEXT("restore_tab"))
+    {
+        const bool Rename = Action == TEXT("rename");
+        if (Packets.GuildBankTabNames[0].Name != (Rename ? TEXT("Supplies") : TEXT("Shared"))) return false;
+        Write(uint8(0));
+        WriteText(Rename ? "Shared" : "Supplies");
+        WriteText(Rename ? "Interface\\Icons\\INV_Misc_Coin_01" : "Interface\\Icons\\INV_Misc_Bag_10");
+        Connection.SendRawPacket(0x3EB, Body);
+    }
+    else if (Action == TEXT("move") || Action == TEXT("restore_item"))
+    {
+        const uint8 From = Action == TEXT("move") ? 13 : 12;
+        const uint8 To = From == 13 ? 12 : 13;
+        const auto* Stack = Packets.GuildBankItems[0].Find(From);
+        if (!Stack || Stack->ItemId != 2592 || Stack->Count != 7 || Packets.GuildBankItems[0].Contains(To)) return false;
+        Write(uint8(1)); // BankOnly
+        Write(uint8(0)); Write(To); Write(uint32(0));
+        Write(uint8(0)); Write(From); Write(Stack->ItemId);
+        Write(uint8(0)); Write(int32(0)); // whole stack
+        Connection.SendRawPacket(0x3E9, Body);
+    }
+    else return false;
+    return true;
+}
+#endif
+
 // Explicit development probe. It invokes the same controller/UI callbacks as
 // ordinary input, waits for server state, captures rendered frames and exits.
 // The opt-in QA peer can create/delete its own coordinator-owned character.
@@ -1346,7 +1415,19 @@ struct FWowGameplayProbe
         if(Op.StartsWith(TEXT("offline_")) && (!C.bOfflineUiPreview || Connection->GetState()!=EWowSessionState::Disconnected))
         {Failure=TEXT("Offline fixture operations require the disconnected UI preview"); Finish(C,false); return;}
 #if !UE_BUILD_SHIPPING
-        if (Op == TEXT("set_wmo_render_mask") || Op == TEXT("restore_wmo_render_mask"))
+        if (Op == TEXT("qa_guild_sync"))
+        {
+            bool bFixture = false;
+            if (!Spec->TryGetBoolField(TEXT("qaIsolatedGuildWriter"), bFixture) || !bFixture ||
+                !SendGuildSyncFixture(*Connection, Step->GetStringField(TEXT("action"))))
+            {
+                Failure = TEXT("Guild synchronization requires the matching isolated test guild and ledger");
+                Finish(C, false);
+                return;
+            }
+            Done = true;
+        }
+        else if (Op == TEXT("set_wmo_render_mask") || Op == TEXT("restore_wmo_render_mask"))
         {
             bool bCullDiagnostic = false;
             if (!Spec->TryGetBoolField(TEXT("qaWmoCullDiagnostic"), bCullDiagnostic) || !bCullDiagnostic ||

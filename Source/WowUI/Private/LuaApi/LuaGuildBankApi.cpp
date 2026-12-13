@@ -197,7 +197,9 @@ void WowLuaApi::RegisterGuildBankApi(lua_State* L)
     RegisterGuildBankFunction(L, "CloseGuildBankFrame", [](lua_State* S) -> int {
         auto* Context = GetContext(S);
         if (!Context || !Context->ConnectionManager || GuildBankView(*Context).bClosing) return 0;
+        const bool bHadBank = Context->ConnectionManager->PacketHandler.GuildBankGuid != 0;
         Context->ConnectionManager->CloseGuildBank();
+        if (bHadBank) Context->ConnectionManager->SendRawPacket(WowOpcode::MSG_GUILD_PERMISSIONS, {});
         HideGuildBankPanel(*Context);
         return 0;
     });
@@ -250,8 +252,9 @@ void WowLuaApi::UpdateGuildBank(lua_State* L)
             View.Money = Packets->GuildBankMoney;
             Context->EventSystem->FireEvent(TEXT("GUILDBANK_UPDATE_MONEY"));
         }
-        // The tab update also refreshes slots and selects the next readable tab after a rank change.
-        Context->EventSystem->FireEvent(TEXT("GUILDBANK_UPDATE_TABS"));
+        // Clear slots while permissions are unknown. Let FrameXML choose a different tab
+        // only after the new access and metadata have arrived.
+        if (!Packets->IsGuildBankRefreshing()) Context->EventSystem->FireEvent(TEXT("GUILDBANK_UPDATE_TABS"));
         if (View.ShownGuid) Context->EventSystem->FireEvent(TEXT("GUILDBANKBAGSLOTS_CHANGED"));
     }
 

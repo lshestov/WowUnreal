@@ -751,6 +751,7 @@ public:
     bool QueryGuildBankTab(uint8 Tab);
     void CloseGuildBank();
     bool CanViewGuildBankTab(uint8 Tab) const;
+    bool IsGuildBankRefreshing() const { return GuildBankAwaitingPermissions || GuildBankAwaitingActivation; }
     void RequestGuildPermissions();
     struct FTabardState {uint64 Vendor=0; bool Open=false,Pending=false,HasResult=false; uint32 Revision=0,ResultRevision=0,Error=0; double SentAt=0;} Tabard;
     void ResetGuildState();
@@ -1416,6 +1417,8 @@ private:
     void HandleGuildPermissions(FPacketReader& R);
     void HandleGuildBankList(FPacketReader& R);
     void CheckGuildBankMembership();
+    void PrepareGuildBankRefresh();
+    void SendGuildBankPermissions();
     uint32 GuildPermissionGuildId = 0;
     uint32 GuildPermissionRepliesPending = 0;
     uint32 GuildBankPlayerRank = 0;
@@ -1423,6 +1426,7 @@ private:
     bool GuildBankAwaitingPermissions = false;
     bool GuildBankAwaitingActivation = false;
     bool GuildBankTabPending[GuildBankMaxTabs] = {};
+    bool GuildBankTabsToReload[GuildBankMaxTabs] = {};
     void HandleTabardOpen(FPacketReader& R);
     void HandleTabardResult(FPacketReader& R);
     void HandleItemRefundInfo(FPacketReader& R);

@@ -16,6 +16,25 @@ TArray<uint8> GuildBankRequest(uint64 Guid, TOptional<uint8> Tab = {})
     Data.Add(1); // Full update.
     return Data;
 }
+
+bool ParseGuildBankMoney(const FString& Value, uint64& Money)
+{
+    // AzerothCore broadcasts the entire balance as 16 hexadecimal digits, most significant first.
+    if (Value.Len() != 16) return false;
+    Money = 0;
+    for (TCHAR Digit : Value)
+    {
+        if (!FChar::IsHexDigit(Digit)) return false;
+        const TCHAR Upper = FChar::ToUpper(Digit);
+        Money = (Money << 4) + (Upper >= 'A' ? Upper - 'A' + 10 : Upper - '0');
+    }
+    return true;
+}
+
+int32 GuildEventIndex(const FString& Value)
+{
+    return Value.Len() == 1 && Value[0] >= '0' && Value[0] <= '9' ? Value[0] - '0' : INDEX_NONE;
+}
 }
 void FWowPacketHandler::ResetGuildState()
 {
@@ -84,19 +103,48 @@ void FWowPacketHandler::HandleGuildEvent(FPacketReader& R)
     if(R.Remaining()) return;
     if(E.Type==2 && E.Text.Num()==1) GuildMotd=E.Text[0];
     if(E.Type==9 || E.Type==10 || E.Type==11) GuildQueries.Reset();
-    // Rank edits are broadcast separately from the player's update fields.
-    const bool bOurRankEdited = E.Type == 10 && E.Text.Num() > 0 && E.Text[0].IsNumeric()
-        && FCString::Atoi(*E.Text[0]) == int32(GuildBankPlayerRank);
-    if (E.Type == 8 || E.Type == 11 || bOurRankEdited)
+    CheckGuildBankMembership();
+    if (E.Type == 8)
     {
         CloseGuildBank();
         GuildBankMemberAccess = {};
-        if (E.Type == 8)
+        GuildPermissionGuildId = GuildPermissionRepliesPending = 0;
+        GuildBankTabs = 0;
+    }
+    if (GuildBankGuid)
+    {
+        const FString LocalName = PlayerNameCache.FindRef(EntityManager.LocalPlayerGuid);
+        const bool bOurRankChanged = (E.Type == 0 || E.Type == 1) && E.Text.Num() == 3
+            && !LocalName.IsEmpty() && E.Text[1].Equals(LocalName, ESearchCase::IgnoreCase);
+        const bool bOurRankEdited = E.Type == 10 && E.Text.Num() == 3
+            && GuildEventIndex(E.Text[0]) == int32(GuildBankPlayerRank);
+        const bool bOurRankDeleted = E.Type == 11 && E.Text.Num() == 1
+            && GuildEventIndex(E.Text[0]) > 0 && GuildEventIndex(E.Text[0]) <= int32(GuildBankPlayerRank);
+        const bool bOurLeaderChanged = E.Type == 7 && E.Text.Num() == 2 && !LocalName.IsEmpty()
+            && (E.Text[0].Equals(LocalName, ESearchCase::IgnoreCase)
+                || E.Text[1].Equals(LocalName, ESearchCase::IgnoreCase));
+        if (bOurRankChanged || bOurRankEdited || bOurRankDeleted || bOurLeaderChanged
+            || ((E.Type == 15 || E.Type == 18) && E.Text.IsEmpty()))
+            SendGuildBankPermissions();
+
+        if (GuildBankOpen && E.Type == 16 && E.Text.Num() == 3)
         {
-            GuildPermissionGuildId = GuildPermissionRepliesPending = 0;
-            GuildBankTabs = 0;
+            const int32 Index = GuildEventIndex(E.Text[0]);
+            if (GuildBankTabNames.IsValidIndex(Index) && !E.Text[1].IsEmpty() && !E.Text[2].IsEmpty()
+                && FTCHARToUTF8(*E.Text[1]).Length() <= 127 && FTCHARToUTF8(*E.Text[2]).Length() <= 255)
+            {
+                GuildBankTabNames[Index] = {E.Text[1], E.Text[2]};
+                ++GuildBankRevision;
+            }
+        }
+        uint64 Money = 0;
+        if (GuildBankOpen && E.Type == 17 && E.Text.Num() == 1 && ParseGuildBankMoney(E.Text[0], Money))
+        {
+            GuildBankMoney = Money;
+            ++GuildBankRevision;
         }
     }
+    if (E.Type >= 14) return; // Bank events do not change the guild roster.
     E.Sequence=NextGuildEvent++; if(GuildEvents.Num()>=256) GuildEvents.RemoveAt(0); GuildEvents.Add(MoveTemp(E)); ++GuildRevision;
 }
 void FWowPacketHandler::HandleGuildInvite(FPacketReader& R)
@@ -151,23 +199,50 @@ void FWowPacketHandler::CheckGuildBankMembership()
     const uint32 Rank = Player ? Player->GetField(PlayerField::GUILD_RANK) : 0;
     if (GuildId == GuildPermissionGuildId && Rank == GuildBankPlayerRank) return;
 
-    CloseGuildBank();
-    GuildBankMemberAccess = {};
     GuildBankPlayerRank = Rank;
     if (GuildId != GuildPermissionGuildId)
     {
+        CloseGuildBank();
         GuildBankTabs = 0;
         GuildPermissionGuildId = GuildId;
         GuildPermissionRepliesPending = 0;
     }
+    else if (GuildBankGuid)
+        SendGuildBankPermissions();
+
+    GuildBankMemberAccess = {};
     ++GuildBankRevision;
 }
 
 void FWowPacketHandler::RequestGuildPermissions()
 {
     CheckGuildBankMembership();
+    SendGuildBankPermissions();
+}
+
+void FWowPacketHandler::PrepareGuildBankRefresh()
+{
+    if (!GuildBankGuid) return;
+    GuildBankAwaitingPermissions = true;
+    GuildBankAwaitingActivation = false;
+    for (uint8 Tab = 0; Tab < GuildBankMaxTabs; ++Tab)
+    {
+        GuildBankTabsToReload[Tab] |= GuildBankTabLoaded[Tab] || GuildBankTabPending[Tab];
+        GuildBankItems[Tab].Reset();
+        GuildBankTabLoaded[Tab] = GuildBankTabPending[Tab] = false;
+        GuildBankRemainingWithdraw[Tab] = 0;
+        ++GuildBankTabRevision[Tab];
+    }
+    ++GuildBankRevision;
+}
+
+void FWowPacketHandler::SendGuildBankPermissions()
+{
     if (!GuildPermissionGuildId || !OnSendPacket.IsBound()) return;
 
+    // AzerothCore unsubscribes this member from slot deltas when answering permissions.
+    // Discard cached rows and wait for the permissions reply before subscribing again.
+    PrepareGuildBankRefresh();
     ++GuildPermissionRepliesPending;
     OnSendPacket.Execute(WowOpcode::MSG_GUILD_PERMISSIONS, {});
 }
@@ -176,27 +251,24 @@ bool FWowPacketHandler::ActivateGuildBank(uint64 ObjectGuid)
 {
     CheckGuildBankMembership();
     if (!ObjectGuid || !GuildPermissionGuildId || !OnSendPacket.IsBound()) return false;
-    if (ObjectGuid == GuildBankGuid && GuildBankAwaitingPermissions) return true;
+    if (ObjectGuid == GuildBankGuid && (GuildBankAwaitingPermissions || GuildBankOpen)) return true;
 
     CloseGuildBank();
     GuildBankGuid = ObjectGuid;
-    GuildBankAwaitingPermissions = true;
-    // AzerothCore drops its partial-update subscription when answering permissions.
-    // Drain those replies before activating: the bank list carries no banker GUID.
-    RequestGuildPermissions();
+    SendGuildBankPermissions();
     return true;
 }
 
 bool FWowPacketHandler::CanViewGuildBankTab(uint8 Tab) const
 {
-    return GuildBankOpen && Tab < GuildBankTabs && GuildBankTabNames.IsValidIndex(Tab)
+    return GuildBankOpen && !IsGuildBankRefreshing() && Tab < GuildBankTabs && GuildBankTabNames.IsValidIndex(Tab)
         && (GuildBankPermissionRank == 0 || (GuildBankMemberAccess.TabRights[Tab] & 1) != 0);
 }
 
 bool FWowPacketHandler::QueryGuildBankTab(uint8 Tab)
 {
     CheckGuildBankMembership();
-    if (!CanViewGuildBankTab(Tab) || GuildBankTabPending[Tab] || !OnSendPacket.IsBound()) return false;
+    if (!CanViewGuildBankTab(Tab) || GuildBankAwaitingActivation || GuildBankTabPending[Tab] || !OnSendPacket.IsBound()) return false;
 
     GuildBankTabPending[Tab] = true;
     OnSendPacket.Execute(WowOpcode::CMSG_GUILD_BANK_QUERY_TAB, GuildBankRequest(GuildBankGuid, Tab));
@@ -214,7 +286,7 @@ void FWowPacketHandler::CloseGuildBank()
     for (uint8 Tab = 0; Tab < GuildBankMaxTabs; ++Tab)
     {
         GuildBankItems[Tab].Reset();
-        GuildBankTabLoaded[Tab] = GuildBankTabPending[Tab] = false;
+        GuildBankTabLoaded[Tab] = GuildBankTabPending[Tab] = GuildBankTabsToReload[Tab] = false;
         GuildBankRemainingWithdraw[Tab] = 0;
         ++GuildBankTabRevision[Tab];
     }
@@ -238,7 +310,10 @@ void FWowPacketHandler::HandleGuildPermissions(FPacketReader& R)
 
     CheckGuildBankMembership();
     if (GuildPermissionRepliesPending) --GuildPermissionRepliesPending;
-    if (!GuildPermissionGuildId || Rank != GuildBankPlayerRank) return;
+    if (!GuildPermissionGuildId || Rank != GuildBankPlayerRank || GuildPermissionRepliesPending) return;
+
+    // Purchasing a tab also sends an unsolicited permissions packet to the purchaser.
+    if (GuildBankGuid && !GuildBankAwaitingPermissions) PrepareGuildBankRefresh();
 
     GuildBankPermissionRank = Rank;
     GuildBankTabs = Tabs;
@@ -246,18 +321,7 @@ void FWowPacketHandler::HandleGuildPermissions(FPacketReader& R)
     GuildCanRepair = Rank == 0 || (Access.Rights & 0x40000) != 0;
     ++GuildRevision;
     ++GuildBankRevision;
-    for (uint8 Tab = 0; Tab < GuildBankMaxTabs; ++Tab)
-    {
-        if ((!GuildBankTabLoaded[Tab] && !GuildBankTabPending[Tab]) || CanViewGuildBankTab(Tab)) continue;
-        GuildBankItems[Tab].Reset();
-        GuildBankTabLoaded[Tab] = GuildBankTabPending[Tab] = false;
-        GuildBankRemainingWithdraw[Tab] = 0;
-        ++GuildBankTabRevision[Tab];
-    }
-    for (uint8 Tab = 0; Tab < GuildBankMaxTabs; ++Tab)
-        if (GuildBankTabLoaded[Tab]) GuildBankRemainingWithdraw[Tab] = Access.TabSlots[Tab];
-
-    if (GuildBankAwaitingPermissions && GuildPermissionRepliesPending == 0)
+    if (GuildBankAwaitingPermissions)
     {
         GuildBankAwaitingPermissions = false;
         GuildBankAwaitingActivation = true;
@@ -274,8 +338,9 @@ void FWowPacketHandler::HandleGuildBankList(FPacketReader& R)
     const uint32 WithdrawalsRemaining = R.ReadU32();
     const uint8 Full = R.ReadU8();
     if (Tab >= GuildBankMaxTabs || Full > 1) return;
-    const bool bOpening = GuildBankAwaitingActivation && Tab == 0 && Full;
-    if (!bOpening && (!GuildBankOpen || (Full && !GuildBankTabPending[Tab]))) return;
+    const bool bActivation = GuildBankAwaitingActivation && Tab == 0 && Full;
+    if (!bActivation && (!GuildBankOpen || GuildBankAwaitingActivation
+        || !CanViewGuildBankTab(Tab) || (Full && !GuildBankTabPending[Tab]))) return;
 
     TArray<FGuildBankTabName> Names;
     if (Tab == 0 && Full)
@@ -334,7 +399,7 @@ void FWowPacketHandler::HandleGuildBankList(FPacketReader& R)
         GuildBankTabs = uint8(GuildBankTabNames.Num());
         ++GuildRevision;
     }
-    if (bOpening)
+    if (bActivation)
     {
         GuildBankAwaitingActivation = false;
         GuildBankOpen = true;
@@ -357,7 +422,16 @@ void FWowPacketHandler::HandleGuildBankList(FPacketReader& R)
     if (Full) GuildBankTabPending[Tab] = false;
     ++GuildBankRevision;
 
-    if (bOpening) OnSendPacket.ExecuteIfBound(WowOpcode::MSG_GUILD_BANK_MONEY_WITHDRAWN, {});
+    if (bActivation)
+    {
+        for (uint8 Index = 0; Index < GuildBankMaxTabs; ++Index)
+        {
+            const bool bReload = GuildBankTabsToReload[Index];
+            GuildBankTabsToReload[Index] = false;
+            if (Index != 0 && bReload) QueryGuildBankTab(Index);
+        }
+        OnSendPacket.ExecuteIfBound(WowOpcode::MSG_GUILD_BANK_MONEY_WITHDRAWN, {});
+    }
 }
 void FWowPacketHandler::HandleTabardOpen(FPacketReader& R)
 {if(R.Remaining()!=8) return; const uint64 Guid=R.ReadU64(); if(!Guid) return; Tabard.Vendor=Guid; Tabard.Open=true; ++Tabard.Revision;}

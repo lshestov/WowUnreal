@@ -12,10 +12,10 @@ template <typename T> void AppendGuildBankValue(TArray<uint8>& Bytes, T Value)
     Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
 }
 
-TArray<uint8> VaultPermissions(uint32 FirstRights, uint32 SecondRights)
+TArray<uint8> VaultPermissions(uint32 FirstRights, uint32 SecondRights, uint32 Rank = 3)
 {
     TArray<uint8> Data;
-    AppendGuildBankValue(Data, uint32(3));
+    AppendGuildBankValue(Data, Rank);
     AppendGuildBankValue(Data, uint32(0));
     AppendGuildBankValue(Data, uint32(10000));
     Data.Add(2);
@@ -37,6 +37,16 @@ TArray<uint8> VaultList(uint8 Tab, bool bFull, uint8 Rows, uint32 Remaining = 3)
     if (Tab == 0 && bFull)
         Data.Append({2, 'C','l','o','t','h',0, 'c','l','o','t','h',0, 'G','e','m','s',0, 'g','e','m','s',0});
     Data.Add(Rows);
+    return Data;
+}
+
+TArray<uint8> GuildWireEvent(uint8 Event, std::initializer_list<const char*> Params)
+{
+    TArray<uint8> Data{Event, uint8(Params.size())};
+    for (const char* Param : Params)
+    {
+        Data.Append(reinterpret_cast<const uint8*>(Param), FCStringAnsi::Strlen(Param) + 1);
+    }
     return Data;
 }
 
@@ -64,6 +74,7 @@ bool FWowGuildVaultTest::RunTest(const FString&)
     Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data) { Sent.Emplace(Op, Data); });
 
     Handler.EntityManager.LocalPlayerGuid = PlayerGuid;
+    Handler.PlayerNameCache.Add(PlayerGuid, TEXT("Member"));
     auto& Player = Handler.EntityManager.PromoteToTyped(PlayerGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
     Player.SetField(PlayerField::GUILD_ID, 42);
     Player.SetField(PlayerField::GUILD_RANK, 3);
@@ -100,6 +111,16 @@ bool FWowGuildVaultTest::RunTest(const FString&)
     TestTrue(TEXT("Last slot retains its original stack and conditional property fields"),
         Item && Item->ItemId == 2592 && Item->Count == 20 && Item->RandomPropertyId == -7 && Item->RandomPropertySeed == 81);
     TestEqual(TEXT("The bank reports the member's finite remaining withdrawals"), Handler.GuildBankRemainingWithdraw[0], 3u);
+    const uint32 RevisionBeforeBankEvents = Handler.GuildRevision;
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(17, {"FEDCBA9876543210"}));
+    TestEqual(TEXT("The server's hexadecimal balance event updates an open bank"), Handler.GuildBankMoney, uint64(0xFEDCBA9876543210));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(17, {"0123456789ABCDEG"}));
+    TestEqual(TEXT("Invalid balance text leaves the displayed value intact"), Handler.GuildBankMoney, uint64(0xFEDCBA9876543210));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(16, {"0", "Materials", "new_icon"}));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(16, {"6", "Invalid", "invalid"}));
+    TestTrue(TEXT("A tab rename updates the cached name and icon without querying or switching tabs"),
+        Handler.GuildBankTabNames[0].Name == TEXT("Materials") && Handler.GuildBankTabNames[0].Icon == TEXT("new_icon"));
+    TestEqual(TEXT("Bank events leave the guild roster revision alone"), Handler.GuildRevision, RevisionBeforeBankEvents);
     TestFalse(TEXT("A hidden tab cannot send a query"), Handler.QueryGuildBankTab(1));
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, VaultList(1, true, 0));
     TestFalse(TEXT("A full reply for an unrequested tab has no effect"), Handler.GuildBankTabLoaded[1]);
@@ -123,6 +144,8 @@ bool FWowGuildVaultTest::RunTest(const FString&)
     Handler.QueryGuildBankTab(0);
     Handler.CloseGuildBank();
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(17, {"1111111111111111"}));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(16, {"0", "Closed", "closed"}));
     TestTrue(TEXT("Closing discards pending replies and cached rows"), !Handler.GuildBankGuid && !Handler.GuildBankOpen
         && Handler.GuildBankTabNames.IsEmpty() && !Handler.GuildBankTabLoaded[0] && Handler.GuildBankMoney == 0);
     Handler.ActivateGuildBank(Vault);
@@ -139,10 +162,53 @@ bool FWowGuildVaultTest::RunTest(const FString&)
     TestTrue(TEXT("A member can load the other visible tab"),
         Handler.GuildBankTabLoaded[1] && Handler.GuildBankItems[1].Contains(40));
 
-    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(0, 0));
+    const int32 SentBeforeUnrelatedRank = Sent.Num();
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(10, {"2", "Officer", "5"}));
+    TestTrue(TEXT("An unrelated rank edit leaves an open member's subscription alone"),
+        Sent.Num() == SentBeforeUnrelatedRank && Handler.GuildBankItems[1].Contains(40));
+
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(10, {"3", "Member", "5"}));
+    TestTrue(TEXT("An edit to our rank hides old data and asks for fresh permissions without closing the bank"),
+        Handler.GuildBankOpen && Handler.GuildBankItems[1].IsEmpty() && !Handler.CanViewGuildBankTab(1)
+        && Sent.Last().Key == WowOpcode::MSG_GUILD_PERMISSIONS);
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second);
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(1, 0));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second);
+    TestTrue(TEXT("The permissions reply resubscribes at the current object before publishing data"),
+        Sent.Last().Key == WowOpcode::CMSG_GUILD_BANKER_ACTIVATE && Handler.IsGuildBankRefreshing());
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
     TestTrue(TEXT("Revoked view rights purge existing rows and reject subsequent replies"),
-        !Handler.CanViewGuildBankTab(1) && Handler.GuildBankItems[1].IsEmpty() && !Handler.GuildBankTabLoaded[1]);
+        Handler.GuildBankOpen && Handler.CanViewGuildBankTab(0) && !Handler.CanViewGuildBankTab(1)
+        && Handler.GuildBankItems[1].IsEmpty() && !Handler.GuildBankTabLoaded[1]);
+
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(1, {"Leader", "Member", "Recruit"}));
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(0, 1, 4));
+    TestTrue(TEXT("A rank reply received before the player update cannot load the bank under the old rank"),
+        Handler.IsGuildBankRefreshing() && !Handler.CanViewGuildBankTab(0)
+        && Sent.Last().Key == WowOpcode::MSG_GUILD_PERMISSIONS);
+
+    Player.SetField(PlayerField::GUILD_RANK, 4);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second); // Triggers the same membership check as a values update.
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(0, 1, 4));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+    TestTrue(TEXT("The new membership rank applies without closing the vault"),
+        Handler.GuildBankOpen && !Handler.CanViewGuildBankTab(0) && Handler.CanViewGuildBankTab(1));
+    Handler.QueryGuildBankTab(1);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(18, {}));
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(0, 1, 4));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+    TestTrue(TEXT("An already loaded nonzero tab is queried again after the daily reset subscription fence"),
+        Sent.Num() >= 2 && Sent[Sent.Num() - 2].Key == WowOpcode::CMSG_GUILD_BANK_QUERY_TAB
+        && Sent[Sent.Num() - 2].Value[8] == 1 && Handler.GuildBankItems[1].IsEmpty());
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second);
+    auto Moved = VaultList(1, false, 2, 1);
+    AppendVaultItem(Moved, 40, 0, 0);
+    AppendVaultItem(Moved, 41, 1206, 5);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Moved);
+    TestTrue(TEXT("A slot move after resubscription arrives without a new tab query"),
+        !Handler.GuildBankItems[1].Contains(40) && Handler.GuildBankItems[1].Contains(41)
+        && Handler.GuildBankRemainingWithdraw[1] == 1);
 
     TArray<uint8> LeaveGuild{1,0,0,0, 0,1,PlayerGuid}; // one VALUES block with a packed GUID.
     const uint16 Field = PlayerField::GUILD_ID;
