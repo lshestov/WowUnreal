@@ -316,4 +316,78 @@ bool FWowPetControlTransferTest::RunTest(const FString&)
         Handler.GetActiveMover() == Hunter && ActiveRequests == TArray<uint64>{Pet, Hunter, AnotherPet, Hunter});
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowVehicleControlReplacementTest, "WowUnreal.Network.VehicleControlReplacement",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowVehicleControlReplacementTest::RunTest(const FString&)
+{
+    constexpr uint8 RiderGuid = 0x31;
+    constexpr uint64 EngineGuid = 0xf150000000000022ull, TurretGuid = 0xf150000000000033ull;
+    FWowPacketHandler Handler;
+    auto& Entities = Handler.EntityManager;
+    Entities.LocalPlayerGuid = RiderGuid;
+    const auto& Rider = Entities.PromoteToTyped(RiderGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Entities.PromoteToTyped(EngineGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT).VehicleId = 336;
+    Entities.PromoteToTyped(TurretGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT).VehicleId = 337;
+
+    TArray<uint32> Replies;
+    TArray<uint64> Acknowledged;
+    TArray<bool> LocalControl;
+    Handler.OnLocalMovementControl.AddLambda([&](bool bAllowed) { LocalControl.Add(bAllowed); });
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Body)
+    {
+        Replies.Add(Op);
+        if (Op != WowOpcode::CMSG_SET_ACTIVE_MOVER) return;
+        if (!TestEqual(TEXT("Mover acknowledgment is the unpacked eight-byte GUID"), Body.Num(), 8)) return;
+        FPacketReader Reader(Body);
+        Acknowledged.Add(Reader.ReadU64());
+    });
+    const TArray<uint8> GrantEngine{0xc1, 0x22, 0x50, 0xf1, 1};
+    const TArray<uint8> RevokeEngine{0xc1, 0x22, 0x50, 0xf1, 0};
+    const TArray<uint8> GrantTurret{0xc1, 0x33, 0x50, 0xf1, 1};
+    const TArray<uint8> GrantRider{1, RiderGuid, 1};
+    const auto PublishFarsight = [&](uint64 Mover)
+    {
+        // Object::BuildValuesUpdate emits the final values of both marked GUID words.
+        constexpr uint8 MaskWords = PlayerField::FARSIGHT / 32 + 1;
+        static_assert((PlayerField::FARSIGHT + 1) / 32 + 1 == MaskWords);
+        constexpr uint32 Mask = 3u << (PlayerField::FARSIGHT % 32);
+        TArray<uint8> Body{1, 0, 0, 0, 0, 1, RiderGuid, MaskWords};
+        Body.AddZeroed((MaskWords - 1) * sizeof(uint32));
+        AppendMovementOrderValue(Body, Mask);
+        AppendMovementOrderValue(Body, uint32(Mover));
+        AppendMovementOrderValue(Body, uint32(Mover >> 32));
+        Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Body);
+    };
+
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE, GrantEngine);
+    PublishFarsight(EngineGuid);
+    if (!TestTrue(TEXT("The starting vehicle is already the active mover"), Handler.GetActiveMover() == EngineGuid &&
+        Acknowledged == TArray<uint64>{EngineGuid})) return false;
+    Replies.Reset();
+    Acknowledged.Reset();
+    LocalControl.Reset();
+
+    // Exiting the old controllable seat restores the rider before boarding the other vehicle.
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE, RevokeEngine);
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE, GrantRider);
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE, GrantTurret);
+    TestTrue(TEXT("Control stays blocked while farsight still names the revoked engine"),
+        Rider.GetField64(PlayerField::FARSIGHT) == EngineGuid && Handler.GetActiveMover() == 0 && Replies.IsEmpty());
+
+    // The dirty FARSIGHT words need not expose the intermediate zero to the client.
+    PublishFarsight(TurretGuid);
+    TestTrue(TEXT("The coalesced update acknowledges the turret without an intermediate rider acknowledgment"),
+        Rider.GetField64(PlayerField::FARSIGHT) == TurretGuid && Handler.GetActiveMover() == TurretGuid &&
+        Acknowledged == TArray<uint64>{TurretGuid} && Replies == TArray<uint32>{WowOpcode::CMSG_SET_ACTIVE_MOVER} &&
+        !LocalControl.Contains(true));
+
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE, RevokeEngine);
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE, GrantTurret);
+    PublishFarsight(TurretGuid);
+    TestTrue(TEXT("Repeated orders leave the still-live new mover and its acknowledgment unchanged"),
+        Entities.FindUnit(EngineGuid) && Entities.FindUnit(TurretGuid) && Handler.GetActiveMover() == TurretGuid && Replies.Num() == 1);
+    return true;
+}
 #endif
