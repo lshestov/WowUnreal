@@ -821,7 +821,7 @@ public:
     FOnCalendarCommandError OnCalendarCommandError;
     void QueryCalendarPending();
     void QueryCalendar();
-    void QueryCalendarEvent(uint64 Event);
+    bool QueryCalendarEvent(uint64 Event);
     FDateTime CalendarToday() const;
     bool CanCreateCalendarEvent() const;
     bool CanManageCalendarEvent(uint64 EventId = 0) const;

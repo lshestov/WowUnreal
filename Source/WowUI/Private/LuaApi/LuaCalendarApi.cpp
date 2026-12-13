@@ -409,21 +409,36 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
         {
             if (const auto* E = P->Calendar.Find(CalendarMonth(S), lua_tointeger(S, 2), lua_tointeger(S, 3)))
             {
-                P->Calendar.SelectedLockout = 0;
-                const uint64 EventId = E->Id;
-                if (auto* Context = WowLuaApi::GetContext(S)) Context->CalendarSelectedGuest = 0;
-                P->QueryCalendarEvent(EventId);
-                if (P->Calendar.DetailRequest == EventId && P->Calendar.Selected == EventId && !P->Calendar.Details)
-                    WowLuaApi::GetContext(S)->CalendarDraft.Reset();
+                const bool bWasViewingLockout = P->Calendar.SelectedLockout != 0;
+                if (P->QueryCalendarEvent(E->Id))
+                {
+                    if (auto* Context = WowLuaApi::GetContext(S))
+                    {
+                        Context->CalendarSelectedGuest = 0;
+                        Context->CalendarDraft.Reset();
+                    }
+                    if (bWasViewingLockout)
+                    {
+                        lua_getglobal(S, "CalendarFrame_HideEventFrame");
+                        if (lua_isfunction(S, -1))
+                        {
+                            lua_getglobal(S, "CalendarViewRaidFrame");
+                            lua_call(S, 1, 0);
+                        }
+                        else lua_pop(S, 1);
+                    }
+                }
             }
             else if (const auto* Lockout = CalendarLockoutAt(S, *P))
             {
+                if (P->Calendar.HasPendingAction() || P->Calendar.DetailRequest) return 0;
                 P->Calendar.Selected = 0;
                 P->Calendar.Details.Reset();
                 P->Calendar.SelectedLockout = Lockout->Id;
                 if (auto* Context = WowLuaApi::GetContext(S))
                 {
                     Context->CalendarDraft.Reset();
+                    Context->CalendarContextEvent = 0;
                     Context->CalendarSelectedGuest = 0;
                     if (Context->EventSystem) Context->EventSystem->FireEvent(TEXT("CALENDAR_OPEN_EVENT"), {TEXT("RAID_LOCKOUT")});
                 }

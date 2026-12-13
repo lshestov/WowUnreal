@@ -107,8 +107,8 @@ bool FWowRaidLockExtensionTest::RunTest(const FString&)
 {
     constexpr uint32 Onyxia = 249, AzjolNerub = 601;
     constexpr uint64 RaidId = 0x1f40000000000041ull, DungeonId = RaidId + 1, OtherModeId = RaidId + 2;
-    constexpr uint32 Before = 3600, After = Before + 604800;
-    const FDateTime OriginalDate(2026, 12, 31);
+    constexpr uint32 Before = 1, After = Before + 604800;
+    constexpr uint32 NowUnix = 1798761599; // 2026-12-31 23:59:59 UTC
     const FDateTime NextMonth(2027, 1, 1);
 
     FCalendarWire MapDbc;
@@ -157,13 +157,28 @@ bool FWowRaidLockExtensionTest::RunTest(const FString&)
     Client.HandlePacket(0x02CC, Saved(false, Before));
     if (!TestTrue(TEXT("Server establishes three permanent saves"), Client.SavedInstances.Num() == 3 && Lists == 1)) return false;
 
-    FCalendarWire Snapshot;
-    Snapshot.Add<uint32>(0).Add<uint32>(0).Add<uint32>(1798761600).Add(NewYearsEve).Add<uint32>(1);
-    Snapshot.Add(Onyxia).Add<uint32>(0).Add(Before).Add(RaidId).Add<uint32>(1135814400).Add<uint32>(0).Add<uint32>(0);
-    Client.HandlePacket(CalendarList, Snapshot.Bytes);
+    const auto Snapshot = [&](uint32 Reset)
+    {
+        FCalendarWire Wire;
+        Wire.Add<uint32>(0).Add<uint32>(0).Add(NowUnix).Add(NewYearsEve).Add<uint32>(1);
+        Wire.Add(Onyxia).Add<uint32>(0).Add(Reset).Add(RaidId).Add<uint32>(1135814400).Add<uint32>(0).Add<uint32>(0);
+        return Wire.Bytes;
+    };
+    Client.HandlePacket(CalendarList, Snapshot(Before));
     const auto* Initial = Client.Calendar.FindLockout(NextMonth, 1, 1);
-    TestTrue(TEXT("Calendar uses the server binding across a month boundary"), Initial && Initial->Id == RaidId &&
-        Initial->Reset == OriginalDate + FTimespan(1, 0, 59, 0));
+    TestTrue(TEXT("Calendar crosses midnight using the snapshot's seconds"), Initial && Initial->Id == RaidId &&
+        Initial->Reset == NextMonth);
+    Client.Calendar.SelectedLockout = RaidId;
+    const FDateTime ExtendedDate = NextMonth + FTimespan::FromDays(7);
+    auto& SameDayEvent = Client.Calendar.Events.Emplace_GetRef();
+    SameDayEvent.Id = EventId;
+    SameDayEvent.Start = ExtendedDate;
+    Client.Calendar.DetailRequest = EventId;
+    Client.Calendar.DetailDeadline = FPlatformTime::Seconds() + 15.0;
+    TestTrue(TEXT("A blocked personal request preserves the raid selection"),
+        !Client.QueryCalendarEvent(EventId) && Client.Calendar.SelectedLockout == RaidId);
+    Client.Calendar.DetailRequest = 0;
+    Client.Calendar.DetailDeadline = 0;
 
     TestFalse(TEXT("A normal-mode cancel is a no-op"), Client.SetSavedInstanceExtend(0, false, Maps));
     TestFalse(TEXT("A heroic dungeon cannot be extended"), Client.SetSavedInstanceExtend(2, true, Maps));
@@ -179,13 +194,18 @@ bool FWowRaidLockExtensionTest::RunTest(const FString&)
     Client.HandlePacket(0x0471, Updated(1, Before, After));
     TestTrue(TEXT("Malformed replies and another mode cannot confirm the write"), !Client.SavedInstances[0].Extended && Confirmed.IsEmpty());
     Client.HandlePacket(0x0471, Updated(0, Before, After));
-    const auto* Extended = Client.Calendar.FindLockout(NextMonth, 8, 1);
-    TestTrue(TEXT("Server notification moves the calendar marker one week"), Extended && Extended->Id == RaidId &&
-        !Client.Calendar.FindLockout(NextMonth, 1, 1));
+    const auto* Extended = Client.Calendar.FindLockout(NextMonth, 8, 2);
+    TestTrue(TEXT("The marker moves to exactly midnight after the personal event"),
+        Extended && Extended->Id == RaidId && Extended->Reset == ExtendedDate &&
+        Client.Calendar.SelectedLockout == RaidId && !Client.Calendar.FindLockout(NextMonth, 1, 1));
     TestTrue(TEXT("The same raid is extended with the server duration"), Client.SavedInstances[0].Id == RaidId &&
         Client.SavedInstances[0].Extended && Client.SavedInstances[0].Reset == After && !Client.SavedInstances[1].Extended);
     Client.HandlePacket(0x0471, Updated(0, Before, After));
-    TestTrue(TEXT("Only one confirmed extension is announced"), Confirmed == TArray<bool>{true});
+    const auto* AfterDuplicate = Client.Calendar.FindLockout(NextMonth, 8, 2);
+    TestTrue(TEXT("A duplicate preserves midnight and produces no extra notice"),
+        AfterDuplicate && AfterDuplicate->Reset == ExtendedDate && Confirmed == TArray<bool>{true});
+    TestTrue(TEXT("An allowed personal request replaces the raid selection"),
+        Client.QueryCalendarEvent(EventId) && !Client.Calendar.SelectedLockout && Client.Calendar.Selected == EventId);
 
     Client.ResetMapState();
     Client.Calendar = {};
@@ -197,10 +217,26 @@ bool FWowRaidLockExtensionTest::RunTest(const FString&)
     TestTrue(TEXT("Cancel the same raid's extension after relog"), Client.SetSavedInstanceExtend(0, false, Maps));
     TestTrue(TEXT("Cancel uses the same packet with flag zero"), Requests.Last().Key == 0x0292 &&
         Requests.Last().Value == TArray<uint8>{249,0,0,0, 0,0,0,0, 0});
+    Client.HandlePacket(0x0471, Updated(0, Before, After));
+    TestTrue(TEXT("An old extension reply cannot confirm a pending cancellation"),
+        Client.SavedInstances[0].Extended && Confirmed == TArray<bool>{true});
+    const int32 BeforeRefresh = Requests.Num();
+    // With no calendar snapshot, 0471 lacks the second needed to place midnight.
     Client.HandlePacket(0x0471, Updated(0, After, Before));
-    TestTrue(TEXT("Cancel restores the original marker and leaves the permanent raid"),
-        Client.Calendar.FindLockout(NextMonth, 1, 1) && !Client.SavedInstances[0].Extended &&
+    TestTrue(TEXT("A missing calendar snapshot triggers a read without inventing a marker"),
+        Requests.Num() == BeforeRefresh + 1 && Requests.Last().Key == 0x0429 &&
+        Client.Calendar.Lockouts.IsEmpty());
+    Client.HandlePacket(CalendarList, Snapshot(Before));
+    Client.HandlePacket(0x0471, Updated(0, Before, After));
+    const auto* Canceled = Client.Calendar.FindLockout(NextMonth, 1, 1);
+    TestTrue(TEXT("Cancel keeps the permanent raid and the late duplicate cannot change it"),
+        Canceled && Canceled->Reset == NextMonth && !Client.SavedInstances[0].Extended &&
         Client.SavedInstances[0].Locked && Client.SavedInstances[0].Reset == Before && Confirmed == TArray<bool>{true, false});
+    TestTrue(TEXT("Request an extension of the last known normal lock"), Client.SetSavedInstanceExtend(0, true, Maps));
+    Client.HandlePacket(0x0471, Updated(0, NowUnix - 1, After));
+    const auto* AtRollover = Client.Calendar.FindLockout(NextMonth, 1, 1);
+    TestTrue(TEXT("An expired epoch field cannot be applied as a relative delta"),
+        AtRollover && AtRollover->Reset == NextMonth && !Client.SavedInstances[0].Extended);
 
     const int32 ValidLists = Lists;
     auto InvalidList = Saved(false, Before);

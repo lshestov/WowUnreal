@@ -173,20 +173,16 @@ void FWowPacketHandler::HandleCalendarLockoutUpdated(FPacketReader& R)
     const auto IsSameMode = [Map, Difficulty](const auto& Row) { return Row.Map == Map && Row.Difficulty == Difficulty; };
     auto* Save = SavedInstances.FindByPredicate(IsSameMode);
     auto* Lockout = Calendar.Lockouts.FindByPredicate(IsSameMode);
-    const uint64 Id = Save ? Save->Id : Lockout ? Lockout->Id : 0;
-    if (!Id) return;
-
     const bool bExtended = NewReset > OldReset;
-    const bool bConfirmed = Save && PendingRaidExtension && Save->Id == PendingRaidExtension->Id &&
-        IsSameMode(*PendingRaidExtension) && PendingRaidExtension->bExtend == bExtended;
-    if (bConfirmed)
-    {
-        PendingRaidExtension.Reset();
-        Save->Extended = bExtended;
-        Save->Reset = NewReset;
-    }
+    // AzerothCore emits this packet only in response to our extension request.
+    if (!Save || !PendingRaidExtension || Save->Id != PendingRaidExtension->Id ||
+        !IsSameMode(*PendingRaidExtension) || PendingRaidExtension->bExtend != bExtended) return;
 
-    // The update names a map and difficulty but carries no instance GUID.
+    PendingRaidExtension.Reset();
+    Save->Extended = bExtended;
+    Save->Reset = NewReset;
+    const uint64 Id = Save->Id;
+
     if (NewReset == 0)
     {
         Calendar.Lockouts.RemoveAll(IsSameMode);
@@ -195,19 +191,31 @@ void FWowPacketHandler::HandleCalendarLockoutUpdated(FPacketReader& R)
             Calendar.SelectedLockout = 0;
             OnCalendarEventClosed.Broadcast();
         }
+        OnCalendarList.Broadcast();
     }
     else
     {
-        const FWowCalendarLockout Updated{Map, Difficulty, Id, *Current + FTimespan::FromMinutes(NewReset / 60)};
-        if (Lockout) *Lockout = Updated;
-        else Calendar.Lockouts.Add(Updated);
+        const FDateTime EarliestOldReset = *Current + FTimespan::FromSeconds(OldReset);
+        const FDateTime EarliestNewReset = *Current + FTimespan::FromSeconds(NewReset);
+        const FTimespan MissingSeconds = FTimespan::FromSeconds(59);
+        const bool bSameSave = Lockout && Lockout->Id == Id;
+        const bool bAlreadyCurrent = bSameSave && Lockout->Reset >= EarliestNewReset &&
+            Lockout->Reset <= EarliestNewReset + MissingSeconds;
+
+        // The minute-only update can preserve exact seconds from a calendar snapshot.
+        // An expired old deadline is serialized as an epoch and cannot match this window.
+        if (!bAlreadyCurrent)
+        {
+            if (bSameSave && Lockout->Reset >= EarliestOldReset && Lockout->Reset <= EarliestOldReset + MissingSeconds)
+            {
+                Lockout->Reset += FTimespan::FromSeconds(int64(NewReset) - int64(OldReset));
+                OnCalendarList.Broadcast();
+            }
+            else QueryCalendar();
+        }
     }
-    OnCalendarList.Broadcast();
-    if (bConfirmed)
-    {
-        OnSavedInstancesChanged.Broadcast();
-        OnRaidLockExtended.Broadcast(Map, Difficulty, bExtended);
-    }
+    OnSavedInstancesChanged.Broadcast();
+    OnRaidLockExtended.Broadcast(Map, Difficulty, bExtended);
 }
 
 void FWowPacketHandler::QueryCalendarPending()
@@ -222,14 +230,16 @@ void FWowPacketHandler::QueryCalendar()
     OnSendPacket.Execute(WowOpcode::CMSG_CALENDAR_GET_CALENDAR, {});
 }
 
-void FWowPacketHandler::QueryCalendarEvent(uint64 Event)
+bool FWowPacketHandler::QueryCalendarEvent(uint64 Event)
 {
     TickCalendarAction();
     if (!OnSendPacket.IsBound() || !Event || Calendar.DetailRequest || Calendar.HasPendingAction() ||
-        !Calendar.Events.ContainsByPredicate([Event](const auto& Row) { return Row.Id == Event; })) return;
+        !Calendar.Events.ContainsByPredicate([Event](const auto& Row) { return Row.Id == Event; })) return false;
+    Calendar.SelectedLockout = 0;
     Calendar.Details.Reset();
     Calendar.Selected = Event;
     RequestCalendarDetails(Event, false);
+    return true;
 }
 
 void FWowPacketHandler::RequestCalendarDetails(uint64 Event, bool bRefresh)

@@ -370,6 +370,13 @@ void AWowGameplayController::BindEntityEvents()
     CalendarPackets.OnCalendarList.AddWeakLambda(this, [this]
     {
         FireUIEvent(TEXT("CALENDAR_UPDATE_EVENT_LIST"));
+        // FrameXML closes a detail pane if its event is no longer visible in the grid.
+        const auto* Frames = UIManager ? UIManager->GetFrameManager() : nullptr;
+        if (ConnectionManager->PacketHandler.Calendar.SelectedLockout && Frames &&
+            Frames->IsFrameDrawn(Frames->FindFrame(TEXT("CalendarViewRaidFrame"))))
+        {
+            FireUIEvent(TEXT("CALENDAR_OPEN_EVENT"), {TEXT("RAID_LOCKOUT")});
+        }
     });
     CalendarPackets.OnCalendarEvent.AddWeakLambda(this, [this]
     {
