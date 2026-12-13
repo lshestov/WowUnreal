@@ -56,6 +56,7 @@ constexpr uint8 WdlTransition_West = 1 << 2;
 constexpr uint8 WdlTransition_East = 1 << 3;
 constexpr int32 WdlTransitionSamples = 16 * 8 + 1;
 constexpr float WdlTransitionDepthOffset = 15.0f;
+constexpr int32 MaxPreparedStreamingJobs = 4;
 
 uint32 FindTerrainMapId(const FString& MapName)
 {
@@ -590,7 +591,7 @@ bool AWowWorldManager::SelectMap(uint32 MapId)
     for (auto& Job : PendingWmoLoads)
     {
         if (Job.ActivateReplacement && Job.Actor.IsValid()) Job.Actor->Destroy();
-        if (Job.Future.IsValid()) RetiredWmoReads.Add(MoveTemp(Job.Future));
+        RetireWmoReads(Job);
     }
     PendingTileKeys.Reset(); PendingLod1Keys.Reset(); PendingWdlKeys.Reset(); PendingWdlTiles.Reset(); InitialTileKeys.Reset(); InitialTilesQueued=InitialTilesLoaded=InitialObjectTiles=0; PendingWmoLoads.Reset(); WmoGroupCounts.Reset(); PendingObjectGroups=0;
     if(IsValid(GlobalWmo)) GlobalWmo->Destroy(); GlobalWmo=nullptr;
@@ -652,7 +653,7 @@ void AWowWorldManager::EndPlay(const EEndPlayReason::Type R)
     for (auto& Job : PendingWmoLoads)
     {
         if (Job.ActivateReplacement && Job.Actor.IsValid()) Job.Actor->Destroy();
-        if (Job.Future.IsValid()) Job.Future.Wait();
+        for (auto& Read : Job.GroupReads) Read.Wait();
     }
     for(auto& F:RetiredWmoReads) if(F.IsValid()) F.Wait(); PendingWmoLoads.Reset(); RetiredWmoReads.Reset();
     // Wait for any pending async loads to complete before cleanup
@@ -876,7 +877,7 @@ void AWowWorldManager::StartPendingTileLoads()
         }
     }
     int32 InFlight=GetPreparedTileCount();
-    while(InFlight<4)
+    while(InFlight<MaxPreparedStreamingJobs)
     {
         int32 Best=INDEX_NONE; double Distance=MAX_dbl;
         for(int32 I=0;I<PendingLoads.Num();++I)
@@ -968,7 +969,12 @@ int32 AWowWorldManager::GetPendingDoodadJobs() const
     return Count;
 }
 int32 AWowWorldManager::GetPreparedTileCount() const
-{int32 Count=0; for(const auto& P:PendingLoads) if(P.Future.IsValid()) ++Count; for(const auto& J:PendingWmoLoads) if(J.Future.IsValid()) ++Count; for(const auto& F:RetiredWmoReads) if(F.IsValid()) ++Count; return Count;}
+{
+    int32 Count = RetiredWmoReads.Num();
+    for (const auto& Load : PendingLoads) if (Load.Future.IsValid()) ++Count;
+    for (const auto& Job : PendingWmoLoads) Count += Job.GroupReads.Num();
+    return Count;
+}
 bool AWowWorldManager::NeedsTerrainAt(const FVector& Position) const
 {
     if (!bStreamingEnabled || !WdtData || (WdtData->Flags & 1)) return false;
@@ -1887,21 +1893,62 @@ bool AWowWorldManager::LoadGlobalWmo(const FVector& Position)
     FPendingWmoLoad Job; Job.Actor=GlobalWmo; Job.Path=WdtData->GlobalWmoPath; Job.Placement=Placement; Job.Root=Root; Job.Mpq=MpqManager.Get(); Job.Cache=AssetCache.Get(); Job.Order=FWowWmoRenderer::GroupLoadOrder(*Root,FVector(P.Y,P.X,P.Z)); PendingWmoLoads.Add(MoveTemp(Job));
     ActiveWmoGroupCount=Root->NumGroups; UE_LOG(LogWowWorld,Log,TEXT("Streaming global WMO %s (%u groups)"),*WdtData->GlobalWmoPath,Root->NumGroups); return true;
 }
+void AWowWorldManager::RetireWmoReads(FPendingWmoLoad& Job)
+{
+    for (auto& Read : Job.GroupReads) RetiredWmoReads.Add(MoveTemp(Read));
+    Job.GroupReads.Reset();
+}
+
 void AWowWorldManager::StartPendingWmoReads()
 {
-    for(int32 I=RetiredWmoReads.Num()-1;I>=0;--I) if(!RetiredWmoReads[I].IsValid() || RetiredWmoReads[I].IsReady()) {if(RetiredWmoReads[I].IsValid()) RetiredWmoReads[I].Get(); RetiredWmoReads.RemoveAt(I);}
-    int32 Slots=GetPreparedTileCount(); const FVector Focus=GetStreamingFocus();
-    while(Slots<4)
+    RetiredWmoReads.RemoveAll([](const auto& Read) { return Read.IsReady(); });
+    int32 Slots = GetPreparedTileCount();
+    const FVector Focus = GetStreamingFocus();
+    while (Slots < MaxPreparedStreamingJobs)
     {
-        int32 Best=INDEX_NONE; double Distance=MAX_dbl;
-        for(int32 I=0;I<PendingWmoLoads.Num();++I)
+        FPendingWmoLoad* FirstRead = nullptr;
+        FPendingWmoLoad* ReadAhead = nullptr;
+        double FirstDistance = MAX_dbl;
+        double AheadDistance = MAX_dbl;
+        for (auto& Job : PendingWmoLoads)
         {
-            const auto& J=PendingWmoLoads[I]; if(J.Future.IsValid() || !J.Root || !J.Actor.IsValid() || J.Actor->IsActorBeingDestroyed() || J.Next>=J.Order.Num()) continue;
-            const double D=FVector::DistSquared(J.Actor->GetActorLocation(),Focus); if(D<Distance){Best=I; Distance=D;}
+            const auto* Actor = Job.Actor.Get();
+            if (!Actor || Actor->IsActorBeingDestroyed() || !Job.Root || Job.Next + Job.GroupReads.Num() >= Job.Order.Num()) continue;
+
+            const double Distance = FVector::DistSquared(Actor->GetActorLocation(), Focus);
+            if (Job.GroupReads.IsEmpty())
+            {
+                if (Distance >= FirstDistance) continue;
+                FirstRead = &Job;
+                FirstDistance = Distance;
+            }
+            else if (Distance < AheadDistance)
+            {
+                ReadAhead = &Job;
+                AheadDistance = Distance;
+            }
         }
-        if(Best==INDEX_NONE) break;
-        auto& J=PendingWmoLoads[Best]; const auto Root=J.Root; const auto Path=J.Path; auto* Mpq=J.Mpq; const int32 Group=J.Order[J.Next];
-        J.Future=Async(EAsyncExecution::ThreadPool,[Root,Path,Mpq,Group](){return FWowWmoRenderer::PrepareGroup(Mpq,Path,*Root,Group);}); ++Slots;
+
+        // Terrain requests run first. Give each building its next group before
+        // using spare slots for read-ahead, and keep one slot for new requests.
+        FPendingWmoLoad* Job = FirstRead;
+        if (!Job && Slots < MaxPreparedStreamingJobs - 1) Job = ReadAhead;
+        if (!Job) break;
+
+        const auto Root = Job->Root;
+        const auto Path = Job->Path;
+        auto* Mpq = Job->Mpq;
+        const int32 Group = Job->Order[Job->Next + Job->GroupReads.Num()];
+        Job->GroupReads.Add(Async(EAsyncExecution::ThreadPool, [Root, Path, Mpq, Group]()
+        {
+            return FWowWmoRenderer::PrepareGroup(Mpq, Path, *Root, Group);
+        }));
+        ++Slots;
+        if (FWowStreamingProfile::IsEnabled())
+        {
+            if (Job->FirstReadAt == 0) Job->FirstReadAt = FPlatformTime::Seconds();
+            Job->PeakGroupReads = FMath::Max(Job->PeakGroupReads, Job->GroupReads.Num());
+        }
     }
 }
 bool AWowWorldManager::UpdatePendingWmoLoads()
@@ -1914,8 +1961,8 @@ bool AWowWorldManager::UpdatePendingWmoLoads()
             if (auto* Actor = Job.Actor.Get()) Actor->Destroy();
             Job.Actor.Reset();
         }
-        if ((!Job.Actor.IsValid() || Job.Actor->IsActorBeingDestroyed() || Job.Next >= Job.Order.Num()) && Job.Future.IsValid())
-            RetiredWmoReads.Add(MoveTemp(Job.Future));
+        if (!Job.Actor.IsValid() || Job.Actor->IsActorBeingDestroyed() || Job.Next >= Job.Order.Num())
+            RetireWmoReads(Job);
     }
     PendingWmoLoads.RemoveAll([](const auto& Job)
     {
@@ -1946,16 +1993,27 @@ bool AWowWorldManager::UpdatePendingWmoLoads()
     const FVector Focus=GetStreamingFocus(); int32 Best=INDEX_NONE; double Distance=MAX_dbl;
     for(int32 I=0;I<PendingWmoLoads.Num();++I)
     {
-        const auto& J=PendingWmoLoads[I]; if(!J.Future.IsValid() || !J.Future.IsReady()) continue; const FVector Local=J.Actor->GetActorTransform().InverseTransformPosition(Focus)/FWowCoordinate::SCALE;
+        const auto& J=PendingWmoLoads[I]; if(J.GroupReads.IsEmpty() || !J.GroupReads[0].IsReady()) continue; const FVector Local=J.Actor->GetActorTransform().InverseTransformPosition(Focus)/FWowCoordinate::SCALE;
         const double D=J.Root?J.Root->BoundingBox.ComputeSquaredDistanceToPoint(FVector(Local.Y,Local.X,Local.Z)):0;
         if(D<Distance){Distance=D; Best=I;}
     }
     if(Best==INDEX_NONE) return false;
-    auto& Job=PendingWmoLoads[Best]; const int32 Group=Job.Order[Job.Next++]; auto Prepared=Job.Future.Get();
-    // Unreal Get() consumes the result but leaves the shared future state valid.
-    // Release that state so the next group schedules its own worker preparation.
-    Job.Future=TFuture<TSharedPtr<FWowPreparedWmoGroup>>();
+    auto& Job = PendingWmoLoads[Best];
+    const int32 Group = Job.Order[Job.Next++];
+    auto Prepared = Job.GroupReads[0].Get();
+    Job.GroupReads.RemoveAt(0, EAllowShrinking::No);
     FWowWmoRenderer::SpawnWmo(GetWorld(),Job.Path,Job.Placement,Job.Mpq,Job.Cache,Job.Actor.Get(),Job.Root.Get(),Group,1,MoveTemp(Prepared));
+    if (Job.FirstReadAt > 0)
+    {
+        if (Job.LastCommitFrame != GFrameCounter)
+        {
+            Job.LastCommitFrame = GFrameCounter;
+            ++Job.CommitFrames;
+        }
+        if (Job.Next == Job.Order.Num())
+            UE_LOG(LogWowWorld, Display, TEXT("StreamWmo path=%s groups=%d peakReads=%d commitFrames=%d ms=%.3f"),
+                *Job.Path, Job.Next, Job.PeakGroupReads, Job.CommitFrames, (FPlatformTime::Seconds() - Job.FirstReadAt) * 1000.);
+    }
     if (Job.ActivateReplacement)
     {
         auto* Actor = Job.Actor.Get();
@@ -1965,6 +2023,7 @@ bool AWowWorldManager::UpdatePendingWmoLoads()
         {
             UE_LOG(LogWowWorld, Warning, TEXT("Game object WMO replacement %s failed loading group %d"), *Job.Path, Group);
             Actor->Destroy();
+            RetireWmoReads(Job);
             PendingWmoLoads.RemoveAt(Best);
             return true;
         }

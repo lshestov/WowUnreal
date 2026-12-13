@@ -42,10 +42,14 @@ bool FIdleWowWdlWorker::RunTest(const FString&)
     Manager->AssetCache=MakeUnique<FWowAssetCache>(); FAdtWmoPlacement Placement;
     auto* Building=FWowWmoRenderer::SpawnWmo(World,Wmo,Placement,Manager->MpqManager.Get(),Manager->AssetCache.Get(),nullptr,&WmoRoot.Get(),0,0);
     FPendingWmoLoad Sequence; Sequence.Actor=Building; Sequence.Root=WmoRoot; Sequence.Path=Wmo; Sequence.Placement=Placement; Sequence.Mpq=Manager->MpqManager.Get(); Sequence.Cache=Manager->AssetCache.Get(); Sequence.Order={0,1}; Manager->PendingWmoLoads.Add(MoveTemp(Sequence));
-    Manager->StartPendingWmoReads(); Manager->PendingWmoLoads[0].Future.Wait(); Manager->UpdatePendingWmoLoads();
-    TestTrue(TEXT("Consuming one prepared group releases its future so the next group cannot reuse a consumed result"),Manager->PendingWmoLoads.Num()==1 && Manager->PendingWmoLoads[0].Next==1 && !Manager->PendingWmoLoads[0].Future.IsValid());
     Manager->StartPendingWmoReads();
-    if(Manager->PendingWmoLoads[0].Future.IsValid()) {Manager->PendingWmoLoads[0].Future.Wait(); Manager->UpdatePendingWmoLoads();}
+    auto& Reads = Manager->PendingWmoLoads[0].GroupReads;
+    TestEqual(TEXT("Both groups of the original WMO can prepare together"), Reads.Num(), 2);
+    for (auto& Read : Reads) Read.Wait();
+    Manager->UpdatePendingWmoLoads();
+    TestTrue(TEXT("Consuming the first group leaves the distinct second result queued"),
+        Manager->PendingWmoLoads.Num() == 1 && Manager->PendingWmoLoads[0].Next == 1 && Reads.Num() == 1);
+    Manager->UpdatePendingWmoLoads();
     TestTrue(TEXT("The second original WMO group completes through its own worker handoff"),Manager->PendingWmoLoads.IsEmpty());
     if(Building) Building->Destroy();
     Manager->Destroy(); World->DestroyWorld(false); GEngine->DestroyWorldContext(World);

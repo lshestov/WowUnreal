@@ -134,7 +134,7 @@ bool FIdleWowRapidWmoReplacement::RunTest(const FString&)
     Manager->AssetCache = MakeUnique<FWowAssetCache>();
     const auto Cleanup = [World, Manager]()
     {
-        for (auto& Job : Manager->PendingWmoLoads) if (Job.Future.IsValid()) Job.Future.Wait();
+        for (auto& Job : Manager->PendingWmoLoads) for (auto& Read : Job.GroupReads) Read.Wait();
         for (auto& Read : Manager->RetiredWmoReads) if (Read.IsValid()) Read.Wait();
         World->DestroyWorld(false);
         GEngine->DestroyWorldContext(World);
@@ -205,6 +205,84 @@ bool FIdleWowRapidWmoReplacement::RunTest(const FString&)
         Cleanup();
         return true;
     }));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowWmoReadAhead, "WowUnreal.World.WmoReadAhead",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowWmoReadAhead::RunTest(const FString&)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Manager = World->SpawnActor<AWowWorldManager>();
+    Manager->LoadStreamingAt(FVector::ZeroVector);
+    Manager->InitialTilesQueued = Manager->InitialTilesLoaded = Manager->InitialObjectTiles = 1;
+
+    const auto AddBuilding = [World, Manager](double X)
+    {
+        auto* Actor = World->SpawnActor<AActor>();
+        auto* Root = NewObject<USceneComponent>(Actor);
+        Actor->SetRootComponent(Root);
+        Root->RegisterComponent();
+        Actor->SetActorLocation(FVector(X, 0, 0));
+
+        auto& Job = Manager->PendingWmoLoads.AddDefaulted_GetRef();
+        Job.Actor = Actor;
+        Job.Order = {2, 0, 1, 3};
+        Job.Root = MakeShared<FWmoRootData, ESPMode::ThreadSafe>();
+        Job.Root->BoundingBox = FBox(FVector(-1), FVector(1));
+        return Actor;
+    };
+
+    auto* Far = AddBuilding(1000);
+    auto* Near = AddBuilding(10);
+    TPromise<FWowPreparedTile> Terrain;
+    Manager->PendingLoads.AddDefaulted_GetRef().Future = Terrain.GetFuture();
+    Manager->StartPendingWmoReads();
+    TestEqual(TEXT("A distant building gets its first read before the near building reads ahead"),
+        Manager->PendingWmoLoads[0].GroupReads.Num(), 1);
+    TestEqual(TEXT("A pending terrain read occupies a shared slot"),
+        Manager->PendingWmoLoads[1].GroupReads.Num(), 1);
+    Terrain.SetValue(FWowPreparedTile{});
+    Manager->PendingLoads.Reset();
+    Manager->StartPendingWmoReads();
+    TestEqual(TEXT("The closest building can use a spare slot to read ahead"),
+        Manager->PendingWmoLoads[1].GroupReads.Num(), 2);
+    TestEqual(TEXT("Read-ahead leaves a slot for incoming terrain or buildings"), Manager->GetPreparedTileCount(), 3);
+
+    Far->Destroy();
+    Near->Destroy();
+    Manager->UpdatePendingWmoLoads();
+    TestTrue(TEXT("Destroyed buildings retire every queued result without applying it"),
+        Manager->PendingWmoLoads.IsEmpty() && Manager->RetiredWmoReads.Num() == 3);
+    for (auto& Read : Manager->RetiredWmoReads) Read.Wait();
+    Manager->StartPendingWmoReads();
+
+    auto* Partial = AddBuilding(10);
+    using FGroupResult = TSharedPtr<FWowPreparedWmoGroup>;
+    TPromise<FGroupResult> First, Second, Third;
+    auto& Pending = Manager->PendingWmoLoads[0];
+    Pending.GroupReads.Add(First.GetFuture());
+    Pending.GroupReads.Add(Second.GetFuture());
+    Pending.GroupReads.Add(Third.GetFuture());
+    Second.SetValue(FGroupResult{});
+    TestFalse(TEXT("A later ready result cannot pass the next group in GroupLoadOrder"), Manager->UpdatePendingWmoLoads());
+    TestFalse(TEXT("Prepared groups do not release the world-entry gate"), Manager->IsInitialLoadComplete());
+    First.SetValue(FGroupResult{});
+    TestTrue(TEXT("The stream consumes one group at a time in order"), Manager->UpdatePendingWmoLoads() && Pending.Next == 1);
+    TestTrue(TEXT("The next result already prepared can commit immediately"), Manager->UpdatePendingWmoLoads() && Pending.Next == 2);
+    Partial->Destroy();
+    Manager->UpdatePendingWmoLoads();
+    Manager->StartPendingWmoReads();
+    TestEqual(TEXT("A retired worker still counts against the shared cap"), Manager->GetPreparedTileCount(), 1);
+    Third.SetValue(FGroupResult{});
+    Manager->StartPendingWmoReads();
+    TestEqual(TEXT("Completed retired workers release their slots"), Manager->GetPreparedTileCount(), 0);
+
+    Manager->Destroy();
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
     return true;
 }
 

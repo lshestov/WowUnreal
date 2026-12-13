@@ -44,17 +44,23 @@ struct FPendingWmoLoad
     FString Path;
     FAdtWmoPlacement Placement;
     TSharedPtr<FWmoRootData,ESPMode::ThreadSafe> Root;
-    TFuture<TSharedPtr<FWowPreparedWmoGroup>> Future;
+    // Futures cover consecutive entries in Order, starting at Next.
+    TArray<TFuture<TSharedPtr<FWowPreparedWmoGroup>>, TInlineAllocator<3>> GroupReads;
     FMpqManager* Mpq=nullptr;
     FWowAssetCache* Cache=nullptr;
     TArray<int32> Order;
     int32 Next=0;
+    double FirstReadAt = 0;
+    int32 PeakGroupReads = 0;
+    int32 CommitFrames = 0;
+    uint64 LastCommitFrame = MAX_uint64;
 };
 
 UCLASS()
 class WOWWORLD_API AWowWorldManager : public AActor
 {
     friend class FIdleWowLargeWmo;
+    friend class FIdleWowWmoReadAhead;
     friend class FIdleWowServerMapSelection;
     friend class FIdleWowGlobalWmo;
     friend class FIdleWowWdlWorker;
@@ -247,6 +253,7 @@ private:
     void FinalizeTileLoad(int32 TX, int32 TY, TSharedPtr<FAdtData> AdtData,TSharedPtr<FWowTerrainGeometry> Prepared=nullptr);
     void StartPendingTileLoads();
     void StartPendingWmoReads();
+    void RetireWmoReads(FPendingWmoLoad& Job);
     bool ProcessPendingLoads(bool Lod1=false);
     void PumpStreamingWork();
     bool IsCollisionReady() const;
