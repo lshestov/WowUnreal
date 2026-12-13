@@ -9,6 +9,7 @@ namespace
 constexpr uint8 PetRenameFlag = 0x01;
 constexpr uint8 PetAbandonFlag = 0x02;
 constexpr int32 PetNameWireCapacity = 80;
+constexpr double PetActionRetrySeconds = 5.0;
 
 template <typename ValueType>
 void AppendHunterServiceValue(TArray<uint8>& Data, const ValueType& Value)
@@ -66,7 +67,7 @@ void FWowPacketHandler::RenameHunterPet(const FString& Name)
 
     const auto Pet = LocalPetNameTarget();
     const double Now = FPlatformTime::Seconds();
-    if (PendingPetRename.Pet == Pet && Now - PendingPetRename.SentAt < 5.0) return;
+    if (PendingPetRename.Pet == Pet && Now - PendingPetRename.SentAt < PetActionRetrySeconds) return;
 
     TArray<uint8> Data;
     AppendHunterServiceValue(Data, Pet.Guid);
@@ -80,9 +81,14 @@ void FWowPacketHandler::RenameHunterPet(const FString& Name)
 void FWowPacketHandler::AbandonHunterPet()
 {
     if (!CanAbandonHunterPet() || !OnSendPacket.IsBound()) return;
-    PendingPetAbandon = LocalPetNameTarget();
+    const auto Pet = LocalPetNameTarget();
+    const double Now = FPlatformTime::Seconds();
+    // Abandon has no dedicated result packet. Do not retry on a name update alone.
+    if (PendingPetAbandon.Pet.Guid == Pet.Guid && PendingPetAbandon.Pet.Number == Pet.Number &&
+        Now - PendingPetAbandon.SentAt < PetActionRetrySeconds) return;
+    PendingPetAbandon = {Pet, Now};
     TArray<uint8> Data;
-    AppendHunterServiceValue(Data, PendingPetAbandon.Guid);
+    AppendHunterServiceValue(Data, Pet.Guid);
     OnSendPacket.Execute(WowOpcode::CMSG_PET_ABANDON, Data);
 }
 
@@ -104,9 +110,9 @@ void FWowPacketHandler::ReconcileHunterPetManagement()
             PendingPetRename = {};
         }
     }
-    if (PendingPetAbandon.Guid && !SamePet(PendingPetAbandon))
+    if (PendingPetAbandon.Pet.Guid && !SamePet(PendingPetAbandon.Pet))
     {
-        const uint32 RemovedNumber = PendingPetAbandon.Number;
+        const uint32 RemovedNumber = PendingPetAbandon.Pet.Number;
         PendingPetAbandon = {};
         if (Stable.Guid && Stable.Active.IsSet() && Stable.Active->Number == RemovedNumber) RequestStableList(Stable.Guid);
     }

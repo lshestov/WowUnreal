@@ -1570,7 +1570,12 @@ private:
         double SentAt = 0.0;
     };
     FPendingPetRename PendingPetRename;
-    FPetNameTarget PendingPetAbandon;
+    struct FPendingPetAbandon
+    {
+        FPetNameTarget Pet;
+        double SentAt = 0.0;
+    };
+    FPendingPetAbandon PendingPetAbandon;
     const FWowEntity* OwnedHunterPet() const;
     FPetNameTarget LocalPetNameTarget() const;
     void RefreshLocalPetName();

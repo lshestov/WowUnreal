@@ -335,6 +335,12 @@ bool FWowHunterPetManagementTest::RunTest(const FString&)
     Handler.AbandonHunterPet();
     TestTrue(TEXT("Abandon sends the full GUID and waits for the realm to remove the pet"),
         Sent.Last() == 0x0176 && Bodies.Last() == WireGuid && Handler.FindLocalPetName(PetGuid));
+    const int32 SentAfterAbandon = Sent.Num();
+    Handler.AbandonHunterPet();
+    Pet.SetField(UnitField::PET_NAME_TIMESTAMP, 73);
+    Handler.AbandonHunterPet();
+    TestEqual(TEXT("Repeated abandon before removal sends no duplicate, even if the name timestamp changes"),
+        Sent.Num(), SentAfterAbandon);
     TArray<uint8> Destroy = WireGuid;
     Destroy.Add(0);
     Handler.HandlePacket(0x00AA, Destroy);
