@@ -64,6 +64,7 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_DUEL_WINNER:              return TEXT("SMSG_DUEL_WINNER");
     case SMSG_DUEL_COUNTDOWN:           return TEXT("SMSG_DUEL_COUNTDOWN");
     case SMSG_PET_SPELLS:               return TEXT("SMSG_PET_SPELLS");
+    case SMSG_PET_NAME_INVALID:         return TEXT("SMSG_PET_NAME_INVALID");
     case SMSG_PET_MODE:                 return TEXT("SMSG_PET_MODE");
     case SMSG_PET_ACTION_FEEDBACK:      return TEXT("SMSG_PET_ACTION_FEEDBACK");
     case SMSG_PET_LEARNED_SPELL:        return TEXT("SMSG_PET_LEARNED_SPELL");
@@ -211,6 +212,8 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case CMSG_DUEL_CANCELLED:           return TEXT("CMSG_DUEL_CANCELLED");
     case CMSG_PET_SET_ACTION:           return TEXT("CMSG_PET_SET_ACTION");
     case CMSG_PET_ACTION:               return TEXT("CMSG_PET_ACTION");
+    case CMSG_PET_ABANDON:              return TEXT("CMSG_PET_ABANDON");
+    case CMSG_PET_RENAME:               return TEXT("CMSG_PET_RENAME");
     case CMSG_PET_CAST_SPELL:           return TEXT("CMSG_PET_CAST_SPELL");
     case CMSG_REQUEST_PET_INFO:         return TEXT("CMSG_REQUEST_PET_INFO");
     case CMSG_PET_STOP_ATTACK:          return TEXT("CMSG_PET_STOP_ATTACK");

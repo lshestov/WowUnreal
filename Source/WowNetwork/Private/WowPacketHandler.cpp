@@ -526,6 +526,7 @@ void FWowPacketHandler::HandleDestroyObject(FPacketReader& R)
     if (Guid == GuildBankGuid) CloseGuildBank();
     CacheGroupUnit(Guid); Casts.Remove(Guid); EntityManager.Remove(Guid);
     ReconcileClientControl();
+    ReconcileHunterPetManagement();
     EntitiesDestroyed++;
     if (bQuestItem) OnQuestLogChanged.Broadcast();
 }

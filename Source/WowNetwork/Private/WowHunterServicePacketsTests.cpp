@@ -241,6 +241,108 @@ bool FWowLocalPetNamePacketsTest::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowHunterPetManagementTest, "WowUnreal.Network.HunterPetManagement",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FWowHunterPetManagementTest::RunTest(const FString&)
+{
+    constexpr uint64 PetGuid = 0xF14000000B000002ULL;
+    const TArray<uint8> WireGuid{2, 0, 0, 11, 0, 0, 0x40, 0xF1};
+    FWowPacketHandler Handler;
+    auto& Entities = Handler.EntityManager;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::PLAYER);
+    auto& Pet = Entities.PromoteToTyped(PetGuid, WowTypeMask::UNIT);
+    Pet.SetField(UnitField::SUMMONEDBY, 1);
+    Pet.SetField(UnitField::PETNUMBER, 11);
+    Pet.SetField(UnitField::PET_NAME_TIMESTAMP, 71);
+    Pet.SetField(UnitField::BYTES_2, 3u << 16);
+
+    TArray<uint32> Sent;
+    TArray<TArray<uint8>> Bodies;
+    TArray<uint32> Rejections;
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Body)
+    {
+        Sent.Add(Op);
+        Bodies.Add(Body);
+    });
+    Handler.OnPetRenameRejected.AddLambda([&](uint32 Reason) { Rejections.Add(Reason); });
+    const auto UpdateSummon = [&]
+    {
+        constexpr uint32 Mask = 3u << UnitField::SUMMON;
+        TArray<uint8> Update{1, 0, 0, 0, 0, 1, 1, 1};
+        Update.Append(reinterpret_cast<const uint8*>(&Mask), sizeof(Mask));
+        Update.Append(WireGuid);
+        Handler.HandlePacket(0x00A9, Update);
+    };
+
+    UpdateSummon();
+    const TArray<uint8> OldName{11, 0, 0, 0, 'W', 'o', 'l', 'f', 0, 71, 0, 0, 0, 0};
+    Handler.HandlePacket(0x0053, OldName);
+    Handler.RenameHunterPet(TEXT("A"));
+    Handler.AbandonHunterPet();
+    Player.SetField(UnitField::BYTES_0, 3u << 8);
+    Player.SetField(UnitField::CHARM, 3);
+    Handler.RenameHunterPet(TEXT("A"));
+    Handler.AbandonHunterPet();
+    Player.SetField(UnitField::CHARM, 0);
+    Pet.SetField(UnitField::SUMMONEDBY, 99);
+    Handler.RenameHunterPet(TEXT("A"));
+    Handler.AbandonHunterPet();
+    TestTrue(TEXT("A non-hunter, charmed unit, or pet with a different owner cannot send either action"),
+        Sent == TArray<uint32>{0x0052});
+
+    Pet.SetField(UnitField::SUMMONEDBY, 1);
+    const TArray<uint8> Rejected{3, 0, 0, 0, 'A', 0, 0};
+    Handler.HandlePacket(0x0178, Rejected);
+    Handler.RenameHunterPet(TEXT("A"));
+    Handler.RenameHunterPet(TEXT("A"));
+    TArray<uint8> ExpectedRename = WireGuid;
+    ExpectedRename.Append({'A', 0, 0});
+    TestTrue(TEXT("Rename sends the full GUID, a terminated UTF-8 name and the declined flag once"),
+        Sent == TArray<uint32>({0x0052, 0x0177}) && Bodies.Last() == ExpectedRename);
+    for (int32 Length = 0; Length < Rejected.Num(); ++Length)
+        Handler.HandlePacket(0x0178, TArray<uint8>(Rejected.GetData(), Length));
+    Handler.HandlePacket(0x0178, {3, 0, 0, 0, 'a', 0, 0});
+    Handler.HandlePacket(0x0178, {3, 0, 0, 0, 'A', 0, 0, 0});
+    Handler.HandlePacket(0x0178, {3, 0, 0, 0, 'A', 0, 1, 'a', 0});
+    TestTrue(TEXT("Malformed and unrelated rejections have no user-facing effect"), Rejections.IsEmpty());
+    Handler.HandlePacket(0x0178, Rejected);
+    Handler.HandlePacket(0x0178, Rejected);
+    const auto* Current = Handler.FindLocalPetName(PetGuid);
+    TestTrue(TEXT("The exact server rejection preserves the name and rename permission and allows a retry"),
+        Rejections == TArray<uint32>{3} && Current && *Current == TEXT("Wolf") && Handler.CanRenameHunterPet());
+
+    Handler.Stable.Guid = 9;
+    Handler.Stable.Active = FWowPacketHandler::FStablePet{11, 299, 40, TEXT("Wolf")};
+    Pet.SetField(UnitField::PET_NAME_TIMESTAMP, 72);
+    UpdateSummon();
+    Handler.RenameHunterPet(TEXT("Ashrunner"));
+    Pet.SetField(UnitField::BYTES_2, 2u << 16);
+    UpdateSummon();
+    TestTrue(TEXT("Server acceptance does not publish an optimistic name or overlap the old query"),
+        Sent == TArray<uint32>({0x0052, 0x0177, 0x0052, 0x0177}) && !Handler.FindLocalPetName(PetGuid) &&
+        !Handler.CanRenameHunterPet() && Handler.Stable.Active->Name == TEXT("Wolf"));
+    const TArray<uint8> OldNameSameSecond{11, 0, 0, 0, 'W', 'o', 'l', 'f', 0, 72, 0, 0, 0, 0};
+    Handler.HandlePacket(0x0053, OldNameSameSecond);
+    TestTrue(TEXT("An old reply in the same second cannot publish the old name after acceptance"),
+        Sent.Num() == 5 && Sent.Last() == 0x0052 && !Handler.FindLocalPetName(PetGuid));
+    Handler.HandlePacket(0x0053, {11, 0, 0, 0, 'A', 's', 'h', 'r', 'u', 'n', 'n', 'e', 'r', 0, 72, 0, 0, 0, 0});
+    Current = Handler.FindLocalPetName(PetGuid);
+    TestTrue(TEXT("The authoritative pet name updates the active stable row too"),
+        Current && *Current == TEXT("Ashrunner") && Handler.Stable.Active->Name == *Current);
+
+    Handler.AbandonHunterPet();
+    TestTrue(TEXT("Abandon sends the full GUID and waits for the realm to remove the pet"),
+        Sent.Last() == 0x0176 && Bodies.Last() == WireGuid && Handler.FindLocalPetName(PetGuid));
+    TArray<uint8> Destroy = WireGuid;
+    Destroy.Add(0);
+    Handler.HandlePacket(0x00AA, Destroy);
+    TestTrue(TEXT("Authoritative removal clears the local pet name and refreshes the open stable"),
+        !Handler.FindLocalPetName(PetGuid) && !Handler.CanAbandonHunterPet() && Sent.Last() == 0x026F);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCoinageUpdateTest, "WowUnreal.Network.CoinageUpdate",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

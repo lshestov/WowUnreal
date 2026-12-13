@@ -123,3 +123,9 @@ For the equipped variant, give Banktester a visible Frayed Cloak (1376) in the b
 ## Pet label reference
 
 Use the offline HUD runner with `pet-name-scales-offline.json`. This observational fixture supplies two display names through the original PetFrame event handler. It captures both at scales 0.75, 1 and 1.25 before restoring the previous name function and scale. Compare the label bounds with an original-client capture before changing the auto-sized PetName region.
+
+## Hunter portrait menu
+
+Run `make_hunter_routes.py` with a disposable level 40 hunter named Banktester beside Erma (6749) in Goldshire. Use a renameable level 40 wolf named Trailwolf, the active slot and an unlocked stable slot containing Bramble, a different level 40 boar. The realm must reject one-letter pet names. The second route permanently removes the active pet. Keep the fixture separate from any existing account.
+
+Launch `hunter/rename.json`, `hunter/abandon.json` and `hunter/cleanup.json` in order with fresh sessions. After each logout, compare character_pet, pet_spell and the original stored pet number. Expect Ashrunner with the original active number, then an empty active slot twice. Never substitute a GM rename for the portrait and two confirmation dialogs. Erma's service is selected by its English option text.

@@ -164,4 +164,115 @@ bool FHudHiddenPetStable::RunTest(const FString&)
         )LUA")));
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudHunterPetDialogs, "WowUnreal.Hud.HunterPetDialogs",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudHunterPetDialogs::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    TArray<uint8> Globals, StaticPopup, UnitPopup;
+    if (!TestTrue(TEXT("Read the stock PET menu and confirmation handlers"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath) &&
+        Mpq.ReadFile(TEXT("Interface\\FrameXML\\GlobalStrings.lua"), Globals) &&
+        Mpq.ReadFile(TEXT("Interface\\FrameXML\\StaticPopup.lua"), StaticPopup) &&
+        Mpq.ReadFile(TEXT("Interface\\FrameXML\\UnitPopup.lua"), UnitPopup))) return false;
+
+    FWowLuaVM Lua;
+    if (!Lua.Initialize() || !Lua.ExecuteBuffer(Globals, TEXT("GlobalStrings.lua")) ||
+        !Lua.ExecuteBuffer(StaticPopup, TEXT("StaticPopup.lua")) || !Lua.ExecuteBuffer(UnitPopup, TEXT("UnitPopup.lua"))) return false;
+
+    FWowLuaContext Context;
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Packets = Connection->PacketHandler;
+    auto& Entities = Packets.EntityManager;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Entities;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); };
+
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 3u << 8);
+    Player.SetField(UnitField::SUMMON, 2);
+    for (const uint32 Guid : {2u, 3u})
+    {
+        auto& Pet = Entities.PromoteToTyped(Guid, WowTypeMask::UNIT);
+        Pet.SetField(UnitField::SUMMONEDBY, 1);
+        Pet.SetField(UnitField::PETNUMBER, Guid);
+        Pet.SetField(UnitField::BYTES_2, 3u << 16);
+    }
+    TArray<uint32> Sent;
+    TArray<uint8> Body;
+    Packets.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data) { Sent.Add(Op); Body = Data; });
+    WowLuaApi::InstallHunterPetDialogs(Lua);
+
+    // Supply frame objects to the stock dispatchers in the headless test.
+    if (!Lua.ExecuteString(TEXT(R"LUA(
+        UIDROPDOWNMENU_INIT_MENU = {unit = 'pet'}
+        function ChatEdit_FocusActiveWindow() end
+        function StaticPopup_Show(which, text)
+            local dialog = assert(StaticPopupDialogs[which])
+            local frame = {which = which, text = text, shown = true}
+            local box = {text = ''}
+            function box:GetParent() return frame end
+            function box:SetText(value) self.text = value end
+            function box:GetText() return self.text end
+            function box:SetFocus() self.focused = true end
+            function frame:IsShown() return self.shown end
+            function frame:Hide()
+                self.shown = false
+                if dialog.OnHide then dialog.OnHide(self) end
+            end
+            frame.editBox = box
+            if dialog.OnShow then dialog.OnShow(frame) end
+            ActivePopup = frame
+            return frame
+        end
+        function OpenPetMenuEntry(action)
+            for _, value in ipairs(UnitPopupMenus.PET) do
+                if value == action then return UnitPopup_OnClick({value = action}) end
+            end
+            error('Missing PET menu entry: ' .. action)
+        end
+        OpenPetMenuEntry('PET_RENAME')
+        assert(ActivePopup.which == 'RENAME_PET' and ActivePopup.editBox.focused)
+        ActivePopup.editBox:SetText('Wolf')
+        StaticPopup_OnClick(ActivePopup, 1)
+        assert(ActivePopup.which == 'PETRENAMECONFIRM' and ActivePopup.data == 'Wolf')
+        StaticPopup_OnClick(ActivePopup, 2)
+        OpenPetMenuEntry('PET_ABANDON')
+        assert(ActivePopup.which == 'ABANDON_PET')
+        StaticPopup_OnClick(ActivePopup, 2)
+    )LUA"))) return false;
+    TestTrue(TEXT("Cancel on the stock rename and abandon confirmations sends neither opcode"), Sent.IsEmpty());
+
+    TestTrue(TEXT("The stock Enter handler reaches its rename confirmation"), Lua.ExecuteString(TEXT(R"LUA(
+        OpenPetMenuEntry('PET_RENAME')
+        ActivePopup.editBox:SetText('Wolf')
+        StaticPopup_EditBoxOnEnterPressed(ActivePopup.editBox)
+        assert(ActivePopup.which == 'PETRENAMECONFIRM' and ActivePopup.data == 'Wolf')
+    )LUA")));
+    Player.SetField(UnitField::SUMMON, 3);
+    TestTrue(TEXT("Accepting a confirmation for the previous pet sends nothing for the replacement"),
+        Lua.ExecuteString(TEXT("StaticPopup_OnClick(ActivePopup, 1); assert(not ActivePopup:IsShown())")) && Sent.IsEmpty());
+
+    TestTrue(TEXT("The stock rename confirmation names the current pet through the Lua API"), Lua.ExecuteString(TEXT(R"LUA(
+        OpenPetMenuEntry('PET_RENAME')
+        ActivePopup.editBox:SetText('Ashrunner')
+        StaticPopup_OnClick(ActivePopup, 1)
+        StaticPopup_OnClick(ActivePopup, 1)
+    )LUA")) && Sent == TArray<uint32>{0x0177} && Body.Num() == 19 && Body[0] == 3);
+
+    TestTrue(TEXT("Stock abandon confirmation opens for the replacement"),
+        Lua.ExecuteString(TEXT("OpenPetMenuEntry('PET_ABANDON'); assert(ActivePopup:IsShown())")));
+    Player.SetField(UnitField::SUMMON, 2);
+    TestTrue(TEXT("An open abandon confirmation closes on the next update when its pet changes"),
+        Lua.ExecuteString(TEXT("StaticPopupDialogs.ABANDON_PET.OnUpdate(ActivePopup, 0); assert(not ActivePopup:IsShown())")) &&
+        Sent == TArray<uint32>{0x0177});
+    TestTrue(TEXT("The stock abandon confirmation sends the selected pet's full GUID"),
+        Lua.ExecuteString(TEXT("OpenPetMenuEntry('PET_ABANDON'); StaticPopup_OnClick(ActivePopup, 1)")) &&
+        Sent == TArray<uint32>({0x0177, 0x0176}) && Body == TArray<uint8>({2, 0, 0, 0, 0, 0, 0, 0}));
+    return true;
+}
 #endif

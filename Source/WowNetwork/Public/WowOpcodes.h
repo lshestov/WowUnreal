@@ -340,6 +340,9 @@ namespace WowOpcode
     // Pet opcodes
     inline constexpr uint16 CMSG_PET_SET_ACTION          = 0x0174;
     inline constexpr uint16 CMSG_PET_ACTION              = 0x0175;
+    inline constexpr uint16 CMSG_PET_ABANDON             = 0x0176;
+    inline constexpr uint16 CMSG_PET_RENAME              = 0x0177;
+    inline constexpr uint16 SMSG_PET_NAME_INVALID        = 0x0178;
     inline constexpr uint16 SMSG_PET_SPELLS              = 0x0179;
     inline constexpr uint16 SMSG_PET_MODE                = 0x017A;
     inline constexpr uint16 SMSG_PET_LEARNED_SPELL       = 0x0499;

@@ -148,3 +148,9 @@ The Windows captures, frame checks and server comparisons for this pass are unde
 ### Weekly raid reset
 
 Eight Windows sessions (112 steps, 07C5AFBFC079) covered two permanent ten-player Onyxia saves. On the isolated realm we set the next deadline for this map and difficulty, kept the normal seven-day period and let the world server perform the actual reset. With both calendars open, the ordinary marker and detail card disappeared on 043F, 0436 and 02CC. The extended marker and detail card updated to the aligned reset hour on 0436 and 02CC. The raid panel offered another extension. Neither client sent a calendar or raid query during the rollover. After a second reset both lists were empty. Starting the server with an overdue deadline gave the same results. Both clients agreed with the persisted instances and binds. No client change was required for these cases.
+
+### Hunter portrait menu
+
+The old build raised a Lua error at StaticPopup.lua line 1115 when the confirmation called the missing PetRename function. On C91C1A5EB763 the three h2 sessions completed 122 steps. Cancelling either action sent no request. The server rejected A with 0178. The player saw the short-name error and could retry. A second 0177 succeeded and the client fetched Ashrunner with 0052 and 0053. The next session showed Ashrunner in the portrait and at the stable. Confirming Abandon sent one eight-byte 0176. AzerothCore cleared the bar twice (SetMinion and RemovePet). The last login and database readback showed no active pet and the original Bramble still in slot 1. No pet spells were left without an owner.
+
+The stock portrait menu and dialogs ran in the Windows client. The stable check selected the English service by text. A separate hidden-window mouse trial did not deliver the click and provides no evidence about foreground Windows input.

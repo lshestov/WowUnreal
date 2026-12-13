@@ -705,6 +705,21 @@ void AWowGameplayController::BindEntityEvents()
         FireUIEvent(TEXT("UNIT_NAME_UPDATE"), {TEXT("pet")});
         if (TargetGuid == Guid) FireUIEvent(TEXT("UNIT_NAME_UPDATE"), {TEXT("target")});
     });
+    ConnectionManager->PacketHandler.OnPetRenameRejected.AddWeakLambda(this, [this](uint32 Reason)
+    {
+        static constexpr const TCHAR* Keys[] = {
+            nullptr, TEXT("ERR_NAME_INVALID"), TEXT("ERR_NAME_NO_NAME"), TEXT("ERR_NAME_TOO_SHORT"),
+            TEXT("ERR_NAME_TOO_LONG"), nullptr, TEXT("ERR_NAME_MIXED_LANGUAGES"), TEXT("ERR_NAME_PROFANE"),
+            TEXT("ERR_NAME_RESERVED"), nullptr, nullptr, TEXT("ERR_NAME_THREE_CONSECUTIVE"),
+            TEXT("ERR_NAME_INVALID_SPACE"), TEXT("ERR_NAME_CONSECUTIVE_SPACES"),
+            TEXT("ERR_NAME_RUSSIAN_CONSECUTIVE_SILENT_CHARACTERS"),
+            TEXT("ERR_NAME_RUSSIAN_SILENT_CHARACTER_AT_BEGINNING_OR_END"),
+            TEXT("ERR_NAME_DECLENSION_DOESNT_MATCH_BASE_NAME")
+        };
+        const TCHAR* Key = Reason < UE_ARRAY_COUNT(Keys) && Keys[Reason] ? Keys[Reason] : TEXT("ERR_NAME_INVALID");
+        const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+        if (Events) FireUIEvent(TEXT("UI_ERROR_MESSAGE"), {Events->ResolveText(Key)});
+    });
     ConnectionManager->PacketHandler.OnTalentWipeOffer.AddWeakLambda(this, [this](uint32 Copper)
     {
         if (UIManager && UIManager->GetEventSystem())

@@ -421,6 +421,12 @@ public:
     const FString* FindLocalPetName(uint64 Guid) const;
     DECLARE_MULTICAST_DELEGATE_OneParam(FOnLocalPetName, uint64);
     FOnLocalPetName OnLocalPetName;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnPetRenameRejected, uint32);
+    FOnPetRenameRejected OnPetRenameRejected;
+    bool CanRenameHunterPet() const;
+    bool CanAbandonHunterPet() const;
+    void RenameHunterPet(const FString& Name);
+    void AbandonHunterPet();
 
     uint64 TalentWipeTrainerGuid = 0;
     DECLARE_MULTICAST_DELEGATE_OneParam(FOnTalentWipeOffer, uint32);
@@ -1557,9 +1563,20 @@ private:
     FPetNameTarget NamedLocalPet;
     FString LocalPetName;
     TMap<uint32, FPetNameTarget> PendingPetNames;
+    struct FPendingPetRename
+    {
+        FPetNameTarget Pet;
+        FString Name;
+        double SentAt = 0.0;
+    };
+    FPendingPetRename PendingPetRename;
+    FPetNameTarget PendingPetAbandon;
+    const FWowEntity* OwnedHunterPet() const;
     FPetNameTarget LocalPetNameTarget() const;
     void RefreshLocalPetName();
+    void ReconcileHunterPetManagement();
     void HandlePetNameResponse(FPacketReader& Reader);
+    void HandlePetNameInvalid(FPacketReader& Reader);
 
     void RegisterHunterServiceHandlers();
     void HandleStableList(FPacketReader& Reader);

@@ -363,6 +363,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	WowMirrorTimerUi::FixFrameHandlers(*LuaVM);
 	WowPetActionUi::InstallTooltipRefresh(*LuaVM);
     WowLuaApi::InstallQuestConfirmationDialog(*LuaVM);
+    WowLuaApi::InstallHunterPetDialogs(*LuaVM);
 
     // The stock name is centred over a slightly wider painted strip. Use its
     // available width so Slate's glyph advances don't cut off the two ends.

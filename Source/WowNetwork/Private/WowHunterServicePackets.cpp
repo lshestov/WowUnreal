@@ -1,9 +1,15 @@
 #include "WowPacketHandler.h"
+#include "Containers/StringConv.h"
 #include "HAL/PlatformTime.h"
 #include "WowConnectionManager.h"
+#include <cstring>
 
 namespace
 {
+constexpr uint8 PetRenameFlag = 0x01;
+constexpr uint8 PetAbandonFlag = 0x02;
+constexpr int32 PetNameWireCapacity = 80;
+
 template <typename ValueType>
 void AppendHunterServiceValue(TArray<uint8>& Data, const ValueType& Value)
 {
@@ -25,8 +31,106 @@ void FWowPacketHandler::RegisterHunterServiceHandlers()
     Handlers.Add(WowOpcode::MSG_LIST_STABLED_PETS, &FWowPacketHandler::HandleStableList);
     Handlers.Add(WowOpcode::SMSG_STABLE_RESULT, &FWowPacketHandler::HandleStableResult);
     Handlers.Add(WowOpcode::SMSG_PET_NAME_QUERY_RESPONSE, &FWowPacketHandler::HandlePetNameResponse);
+    Handlers.Add(WowOpcode::SMSG_PET_NAME_INVALID, &FWowPacketHandler::HandlePetNameInvalid);
     Handlers.Add(WowOpcode::MSG_TALENT_WIPE_CONFIRM, &FWowPacketHandler::HandleTalentWipeOffer);
     Handlers.Add(WowOpcode::SMSG_SUMMON_REQUEST, &FWowPacketHandler::HandleSummonOffer);
+}
+
+const FWowEntity* FWowPacketHandler::OwnedHunterPet() const
+{
+    const auto* Player = EntityManager.GetLocalPlayer();
+    if (!Player || Player->GetClassId() != 3 || Player->GetField64(UnitField::CHARM)) return nullptr;
+    const auto* Pet = EntityManager.Find(Player->GetField64(UnitField::SUMMON));
+    if (!Pet || !Pet->IsUnit() || Pet->IsPlayer() || !Pet->GetField(UnitField::PETNUMBER) ||
+        Pet->GetField64(UnitField::SUMMONEDBY) != Player->Guid) return nullptr;
+    return Pet;
+}
+
+bool FWowPacketHandler::CanRenameHunterPet() const
+{
+    const auto* Pet = OwnedHunterPet();
+    return Pet && (Pet->GetFieldByte(UnitField::BYTES_2, 2) & PetRenameFlag);
+}
+
+bool FWowPacketHandler::CanAbandonHunterPet() const
+{
+    const auto* Pet = OwnedHunterPet();
+    return Pet && (Pet->GetFieldByte(UnitField::BYTES_2, 2) & PetAbandonFlag);
+}
+
+void FWowPacketHandler::RenameHunterPet(const FString& Name)
+{
+    if (!CanRenameHunterPet() || !OnSendPacket.IsBound()) return;
+    const FTCHARToUTF8 Utf8(*Name, Name.Len());
+    if (Utf8.Length() >= PetNameWireCapacity || std::memchr(Utf8.Get(), 0, Utf8.Length())) return;
+
+    const auto Pet = LocalPetNameTarget();
+    const double Now = FPlatformTime::Seconds();
+    if (PendingPetRename.Pet == Pet && Now - PendingPetRename.SentAt < 5.0) return;
+
+    TArray<uint8> Data;
+    AppendHunterServiceValue(Data, Pet.Guid);
+    Data.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+    Data.Add(0); // End of name.
+    Data.Add(0); // No declined forms in the stock rename dialog.
+    PendingPetRename = {Pet, Name, Now};
+    OnSendPacket.Execute(WowOpcode::CMSG_PET_RENAME, Data);
+}
+
+void FWowPacketHandler::AbandonHunterPet()
+{
+    if (!CanAbandonHunterPet() || !OnSendPacket.IsBound()) return;
+    PendingPetAbandon = LocalPetNameTarget();
+    TArray<uint8> Data;
+    AppendHunterServiceValue(Data, PendingPetAbandon.Guid);
+    OnSendPacket.Execute(WowOpcode::CMSG_PET_ABANDON, Data);
+}
+
+void FWowPacketHandler::ReconcileHunterPetManagement()
+{
+    const auto Current = LocalPetNameTarget();
+    const auto SamePet = [Current](const FPetNameTarget& Other)
+    {
+        return Other.Guid == Current.Guid && Other.Number == Current.Number;
+    };
+    if (PendingPetRename.Pet.Guid)
+    {
+        if (!SamePet(PendingPetRename.Pet)) PendingPetRename = {};
+        else if (const auto* Pet = EntityManager.Find(Current.Guid); Pet && !(Pet->GetFieldByte(UnitField::BYTES_2, 2) & PetRenameFlag))
+        {
+            // Both the original timestamp and a successful rename may fall in the same second.
+            if (NamedLocalPet == Current) NamedLocalPet = {};
+            if (auto* InFlight = PendingPetNames.Find(Current.Number); InFlight && *InFlight == Current) InFlight->Guid = 0;
+            PendingPetRename = {};
+        }
+    }
+    if (PendingPetAbandon.Guid && !SamePet(PendingPetAbandon))
+    {
+        const uint32 RemovedNumber = PendingPetAbandon.Number;
+        PendingPetAbandon = {};
+        if (Stable.Guid && Stable.Active.IsSet() && Stable.Active->Number == RemovedNumber) RequestStableList(Stable.Guid);
+    }
+}
+
+void FWowPacketHandler::HandlePetNameInvalid(FPacketReader& Reader)
+{
+    if (!PendingPetRename.Pet.Guid || !Reader.CanRead(6)) return;
+    const uint32 Reason = Reader.ReadU32();
+    FString Name;
+    if (!Reason || !ReadPetNameText(Reader, Name, PetNameWireCapacity) || !Reader.CanRead(1)) return;
+    const uint8 HasDeclinedNames = Reader.ReadU8();
+    if (HasDeclinedNames > 1) return;
+    if (HasDeclinedNames)
+    {
+        FString DeclinedName;
+        for (int32 Case = 0; Case < 5; ++Case)
+            if (!ReadPetNameText(Reader, DeclinedName, 96)) return;
+    }
+    if (Reader.Remaining() || !Name.Equals(PendingPetRename.Name, ESearchCase::CaseSensitive) ||
+        !(PendingPetRename.Pet == LocalPetNameTarget())) return;
+
+    PendingPetRename = {};
+    OnPetRenameRejected.Broadcast(Reason);
 }
 
 FWowPacketHandler::FPetNameTarget FWowPacketHandler::LocalPetNameTarget() const
@@ -46,6 +150,7 @@ const FString* FWowPacketHandler::FindLocalPetName(uint64 Guid) const
 
 void FWowPacketHandler::RefreshLocalPetName()
 {
+    ReconcileHunterPetManagement();
     const FPetNameTarget Pet = LocalPetNameTarget();
     if (!Pet.Number || NamedLocalPet == Pet || PendingPetNames.Contains(Pet.Number) || !OnSendPacket.IsBound()) return;
 
@@ -64,7 +169,7 @@ void FWowPacketHandler::HandlePetNameResponse(FPacketReader& Reader)
     if (!PendingPetNames.Contains(Number)) return;
 
     FString Name;
-    if (!ReadPetNameText(Reader, Name, 80) || !Reader.CanRead(5)) return;
+    if (!ReadPetNameText(Reader, Name, PetNameWireCapacity) || !Reader.CanRead(5)) return;
     const uint32 Timestamp = Reader.ReadU32();
     const uint8 HasDeclinedNames = Reader.ReadU8();
     if (HasDeclinedNames > 1 || (Name.IsEmpty() && (Timestamp || HasDeclinedNames))) return;
@@ -88,7 +193,14 @@ void FWowPacketHandler::HandlePetNameResponse(FPacketReader& Reader)
 
     NamedLocalPet = Current;
     LocalPetName = MoveTemp(Name);
-    if (!LocalPetName.IsEmpty()) OnLocalPetName.Broadcast(Current.Guid);
+    if (LocalPetName.IsEmpty()) return;
+    if (Stable.Active.IsSet() && Stable.Active->Number == Current.Number &&
+        !Stable.Active->Name.Equals(LocalPetName, ESearchCase::CaseSensitive))
+    {
+        Stable.Active->Name = LocalPetName;
+        OnStableList.Broadcast(false);
+    }
+    OnLocalPetName.Broadcast(Current.Guid);
 }
 
 void FWowPacketHandler::SetAmmo(uint32 ItemId)
@@ -266,6 +378,8 @@ void FWowPacketHandler::ResetHunterServices()
     NamedLocalPet = {};
     LocalPetName.Reset();
     PendingPetNames.Reset();
+    PendingPetRename = {};
+    PendingPetAbandon = {};
     TalentWipeTrainerGuid = 0;
     ClearSummonOffer();
 }

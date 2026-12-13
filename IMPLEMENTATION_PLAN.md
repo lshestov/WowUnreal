@@ -58,7 +58,7 @@ The same 893-direction static sample now has 153 directions under review, 89 out
 
 - [ ] Verify the guild bank when a permission change or a disconnect interrupts a move. Exercise a rejected withdrawal and reconcile confirmed inventory and bank snapshots before enabling regular player writes.
 - [x] [Weekly resets](Docs/IsolatedInteractions.md#weekly-raid-reset) with two open calendars and on restart. The extended Onyxia save survived for one more cycle. Both saves then expired. Eight Windows sessions matched the server.
-- [ ] Exercise Rename and Abandon through the hunter pet portrait menu. Handle invalid names, confirmation, cancellation and stable contents after relog on disposable pets. The earlier rename check used a GM command.
+- [x] [Hunter portrait menu](Docs/IsolatedInteractions.md#hunter-portrait-menu) now handles Rename and Abandon. Windows verified cancellation, invalid input, server confirmation, two new sessions and the untouched second pet.
 - [ ] Verify the NPC button with Windows foreground ownership. Compare the long PetName label with the original client at three scales before changing its width.
 - [ ] Correct depth ordering during partial camera fade. At the front quarter angle the two-sided cape can draw over the nearer arm. Keep both faces when they are actually visible.
 - [ ] Sample more layered entries near creases, transport ramps and underpasses. Revisit visibility across linked rooms using Valiance Keep 02 and 03 in both traversal orders. Track the engine's first viewport draw independently of terrain streaming.

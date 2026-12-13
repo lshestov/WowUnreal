@@ -2,6 +2,7 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "WowConnectionManager.h"
 #include "WowFrameManager.h"
+#include "WowLuaVM.h"
 #include "WowOpcodes.h"
 
 #if __has_include("lua.h")
@@ -90,13 +91,9 @@ void Register(lua_State* L, const char* Name, lua_CFunction Function)
     lua_setglobal(L, Name);
 }
 
-int PushPetPermission(lua_State* L, uint8 Flag)
+int PushPetPermission(lua_State* L, bool bAllowed)
 {
-    const auto* Context = WowLuaApi::GetContext(L);
-    const auto* Player = LocalPlayer(Context);
-    const auto* Pet = CurrentPet(Context, Player);
-    if (Pet && Pet->GetField64(UnitField::SUMMONEDBY) == Player->Guid && (Pet->GetFieldByte(UnitField::BYTES_2, 2) & Flag))
-        lua_pushinteger(L, 1);
+    if (bAllowed) lua_pushinteger(L, 1);
     else lua_pushnil(L);
     return 1;
 }
@@ -279,8 +276,25 @@ void WowLuaApi::RegisterPetStableApi(lua_State* L)
         lua_pushinteger(State, Player ? int32(Player->GetField(PlayerField::PET_SPELL_POWER)) : 0);
         return 1;
     });
-    Register(L, "PetCanBeRenamed", [](lua_State* State)->int { return PushPetPermission(State, 1); });
-    Register(L, "PetCanBeAbandoned", [](lua_State* State)->int { return PushPetPermission(State, 2); });
+    Register(L, "PetCanBeRenamed", [](lua_State* State)->int {
+        const auto* Packets = StablePackets(GetContext(State));
+        return PushPetPermission(State, Packets && Packets->CanRenameHunterPet());
+    });
+    Register(L, "PetCanBeAbandoned", [](lua_State* State)->int {
+        const auto* Packets = StablePackets(GetContext(State));
+        return PushPetPermission(State, Packets && Packets->CanAbandonHunterPet());
+    });
+    Register(L, "PetRename", [](lua_State* State)->int {
+        size_t Length = 0;
+        const char* Name = luaL_checklstring(State, 1, &Length);
+        if (auto* Packets = StablePackets(GetContext(State)); Packets && Length == static_cast<size_t>(FCStringAnsi::Strlen(Name)))
+            Packets->RenameHunterPet(UTF8_TO_TCHAR(Name));
+        return 0;
+    });
+    Register(L, "PetAbandon", [](lua_State* State)->int {
+        if (auto* Packets = StablePackets(GetContext(State))) Packets->AbandonHunterPet();
+        return 0;
+    });
     Register(L, "GetPetIcon", [](lua_State* State)->int {
         const auto* Family = FDbcStore::Get().CreatureFamilies().GetById(HunterPetFamily(GetContext(State)));
         if (Family && !Family->Icon.IsEmpty()) lua_pushstring(State, TCHAR_TO_UTF8(*Family->Icon));
@@ -298,6 +312,54 @@ void WowLuaApi::RegisterPetStableApi(lua_State* L)
     });
 }
 
+void WowLuaApi::InstallHunterPetDialogs(FWowLuaVM& Lua)
+{
+    Lua.ExecuteString(TEXT(R"LUA(
+        if not StaticPopupDialogs then return end
+
+        local function protect(which, canAct)
+            local dialog = StaticPopupDialogs[which]
+            if not dialog then return end
+            local shown, hidden = dialog.OnShow, dialog.OnHide
+            local accept, update, enter = dialog.OnAccept, dialog.OnUpdate, dialog.EditBoxOnEnterPressed
+            local function stillOwnsPet(frame)
+                local guid = frame.wowUnrealPetGuid
+                return guid and guid == UnitGUID('pet') and canAct()
+            end
+            dialog.OnShow = function(self, ...)
+                self.wowUnrealPetGuid = canAct() and UnitGUID('pet') or nil
+                if shown then return shown(self, ...) end
+            end
+            dialog.OnHide = function(self, ...)
+                self.wowUnrealPetGuid = nil
+                if hidden then return hidden(self, ...) end
+            end
+            dialog.OnAccept = function(self, ...)
+                if stillOwnsPet(self) then return accept(self, ...) end
+            end
+            dialog.OnUpdate = function(self, ...)
+                if not stillOwnsPet(self) then self:Hide()
+                elseif update then return update(self, ...) end
+            end
+            if enter then
+                dialog.EditBoxOnEnterPressed = function(self, ...)
+                    local frame = self:GetParent()
+                    if stillOwnsPet(frame) then return enter(self, ...) end
+                    frame:Hide()
+                end
+            end
+        end
+
+        local function canRename()
+            return PetCanBeAbandoned() and PetCanBeRenamed()
+        end
+        protect('RENAME_PET', canRename)
+        protect('PETRENAMECONFIRM', canRename)
+        protect('ABANDON_PET', PetCanBeAbandoned)
+    )LUA"), TEXT("=hunter_pet_dialogs"));
+}
+
 #else
 void WowLuaApi::RegisterPetStableApi(lua_State*) {}
+void WowLuaApi::InstallHunterPetDialogs(FWowLuaVM&) {}
 #endif

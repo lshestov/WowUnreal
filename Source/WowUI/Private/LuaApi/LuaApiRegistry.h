@@ -286,6 +286,7 @@ namespace WowLuaApi
     void RegisterPanelApi(lua_State* L);
     void RegisterPetStableApi(lua_State* L);
     void RegisterHunterServiceApi(lua_State* L);
+    void InstallHunterPetDialogs(FWowLuaVM& Lua);
     FString SpellIconForUi(FWowLuaContext* Context, uint32 SpellId);
     void RegisterReputationApi(lua_State* L);
     void RegisterSettingsApi(lua_State* L);
