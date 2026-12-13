@@ -8,6 +8,7 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_CALENDAR_GET_CALENDAR    = 0x0429;
     inline constexpr uint16 CMSG_CALENDAR_GET_EVENT       = 0x042A;
     inline constexpr uint16 CMSG_CALENDAR_ADD_EVENT       = 0x042D;
+    inline constexpr uint16 CMSG_CALENDAR_UPDATE_EVENT    = 0x042E;
     inline constexpr uint16 CMSG_CALENDAR_REMOVE_EVENT    = 0x042F;
     inline constexpr uint16 CMSG_CALENDAR_EVENT_INVITE    = 0x0431;
     inline constexpr uint16 CMSG_CALENDAR_EVENT_RSVP      = 0x0432;

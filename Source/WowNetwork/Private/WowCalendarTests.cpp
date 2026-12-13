@@ -418,6 +418,95 @@ bool FWowCalendarPersonalEventTest::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCalendarEditTest, "WowUnreal.Network.CalendarEditPersonalEvent",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowCalendarEditTest::RunTest(const FString&)
+{
+    FWowPacketHandler Client;
+    auto& Calendar = Client.Calendar;
+    Client.EntityManager.LocalPlayerGuid = Creator;
+    Client.PlayerNameCache.Add(Creator, TEXT("Owner"));
+    Client.PlayerNameCache.Add(Player, TEXT("Guest"));
+    Client.PlayerIdentities.FindOrAdd(Player).Class = 8;
+    Client.RealmClock = FWowRealmClock{900, 1.0f, FPlatformTime::Seconds(), FDateTime(2026, 12, 31)};
+    TArray<TPair<uint32, TArray<uint8>>> Requests;
+    Client.OnSendPacket.BindLambda([&Requests](uint32 Op, const TArray<uint8>& Body) { Requests.Emplace(Op, Body); });
+    int32 Updated = 0, Closed = 0, Error = 0;
+    Client.OnCalendarEventUpdated.AddLambda([&Updated] { ++Updated; });
+    Client.OnCalendarEventClosed.AddLambda([&Closed] { ++Closed; });
+    Client.OnCalendarCommandError.AddLambda([&Error](uint8 Code, const FString&) { Error = Code; });
+    const FDateTime Start(2027, 1, 1, 19, 46);
+    const auto LoadOwnerEvent = [&]
+    {
+        Client.HandlePacket(CalendarList, PersonalCalendar(OwnerInviteId, 1, 2).Bytes);
+        Client.QueryCalendarEvent(EventId);
+        Client.HandlePacket(CalendarDetail, PersonalDetails(0, Creator, NewYear, true).Bytes);
+        Requests.Reset();
+    };
+    const auto Edit = [&](uint64 Id, uint64 Revision)
+    {
+        return Client.UpdateCalendarEvent(Id, Revision, TEXT("Moved meeting"), TEXT("At the bridge"), Start, 4, true);
+    };
+    const auto ErrorReply = [](uint32 Code)
+    {
+        return FCalendarWire().Add<uint32>(0).Add<uint8>(0).Text("").Add(Code).Bytes;
+    };
+    const auto Alert = [](uint32 New, const char* Description)
+    {
+        return FCalendarWire().Add<uint8>(1).Add(EventId).Add(NewYear).Add<uint32>(0x10).Add(New)
+            .Add<uint8>(4).Add<int32>(-1).Text("Moved meeting").Text(Description)
+            .Add<uint8>(0).Add<uint32>(100).Add<uint32>(0).Bytes;
+    };
+
+    LoadOwnerEvent();
+    const uint64 Revision = Calendar.DetailRevision;
+    TestFalse(TEXT("A stale selected ID cannot send an update"), Edit(EventId + 1, Revision));
+    TestFalse(TEXT("A draft from an earlier detail revision cannot send an update"), Edit(EventId, Revision - 1));
+    TestFalse(TEXT("An unchanged draft cannot send an update"),
+        Client.UpdateCalendarEvent(EventId, Revision, TEXT("Planning"), TEXT("One meeting"), FDateTime(2027, 1, 1, 19, 45), Meeting, false));
+    TestTrue(TEXT("Stale and unchanged drafts produce no requests"), Requests.IsEmpty());
+    if (!TestTrue(TEXT("An owner can update the selected event"), Edit(EventId, Revision))) return false;
+    const auto Wire = FCalendarWire().Add(EventId).Add(OwnerInviteId).Text("Moved meeting").Text("At the bridge")
+        .Add<uint8>(4).Add<uint8>(0).Add<uint32>(100).Add<int32>(-1).Add(NewYear + 1).Add(NewYear + 1).Add<uint32>(0x10).Bytes;
+    TestTrue(TEXT("Update serializes the selected event and own invite in AzerothCore order while leaving old data visible"),
+        Requests.Num() == 1 && Requests[0].Key == 0x042E && Requests[0].Value == Wire &&
+        Calendar.Details && Calendar.Details->Title == TEXT("Planning") && Calendar.HasPendingAction());
+    TestFalse(TEXT("Only one edit can be pending"), Edit(EventId, Revision));
+
+    Client.HandlePacket(0x043D, ErrorReply(5));
+    TestTrue(TEXT("A permission error leaves the saved event intact and ends the pending edit"),
+        Error == 5 && !Calendar.HasPendingAction() && Calendar.Details && Calendar.Details->Title == TEXT("Planning"));
+    if (!TestTrue(TEXT("The owner can retry after an error"), Edit(EventId, Revision))) return false;
+    Client.HandlePacket(CalendarEventUpdated, Alert(NewYear, "Another edit"));
+    TestTrue(TEXT("An authoritative broadcast for different settings does not complete the pending edit"),
+        Calendar.HasPendingAction() && Updated == 1);
+    Client.HandlePacket(CalendarEventUpdated, Alert(NewYear + 1, "At the bridge"));
+    TestTrue(TEXT("A matching alert publishes fields and retains guests in the selected details"),
+        !Calendar.HasPendingAction() && Updated == 2 && Calendar.Details && Calendar.Details->Start == Start &&
+        Calendar.Details->TimeZoneTime.Get(FDateTime()) == Start && Calendar.Details->Description == TEXT("At the bridge") &&
+        Calendar.Details->Guests.Num() == 2 && Calendar.Events[0].Flags == 0x10 && Calendar.Events[0].Type == 4);
+    TestFalse(TEXT("The acknowledged revision cannot be replayed as a new draft"), Edit(EventId, Revision));
+
+    LoadOwnerEvent();
+    if (!TestTrue(TEXT("Send an edit before the server reports a missing event"), Edit(EventId, Calendar.DetailRevision))) return false;
+    Client.HandlePacket(0x043D, ErrorReply(6));
+    TestTrue(TEXT("A missing event closes stale details and requests a fresh calendar"),
+        Error == 6 && Closed == 1 && !Calendar.HasPendingAction() && !Calendar.Selected &&
+        !Calendar.Details && Calendar.Events.IsEmpty() && Calendar.bAwaitingRecoveryList && Requests.Last().Key == 0x0429);
+    Client.HandlePacket(CalendarList, CalendarSnapshot(false).Bytes);
+    TestTrue(TEXT("The fresh snapshot re-enables actions"), Client.CanCreateCalendarEvent());
+
+    Client.EntityManager.LocalPlayerGuid = Player;
+    Client.HandlePacket(CalendarList, PersonalCalendar(InviteId, 0, 0).Bytes);
+    Client.QueryCalendarEvent(EventId);
+    Client.HandlePacket(CalendarDetail, PersonalDetails(0, Creator, NewYear, true).Bytes);
+    Requests.Reset();
+    TestFalse(TEXT("A guest cannot edit an event even with matching selected details"), Edit(EventId, Calendar.DetailRevision));
+    TestTrue(TEXT("A rejected guest update produces no requests"), Requests.IsEmpty());
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCalendarRsvpTest, "WowUnreal.Network.CalendarPersonalRsvp",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 

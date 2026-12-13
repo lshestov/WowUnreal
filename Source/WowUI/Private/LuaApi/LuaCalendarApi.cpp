@@ -47,6 +47,54 @@ FWowLuaContext::FCalendarDraft* GetCalendarDraft(lua_State* L)
     return Context && Context->CalendarDraft ? &*Context->CalendarDraft : nullptr;
 }
 
+bool IsNewCalendarDraft(lua_State* L)
+{
+    const auto* Draft = GetCalendarDraft(L);
+    return Draft && !Draft->EditEvent;
+}
+
+FWowLuaContext::FCalendarDraft* EditCalendarDraft(lua_State* L)
+{
+    if (IsNewCalendarDraft(L)) return GetCalendarDraft(L);
+    const auto* P = LiveCalendarPackets(L);
+    if (!P || !P->CanManageCalendarEvent()) return nullptr;
+    const auto& Event = *P->Calendar.Details;
+    auto& Draft = WowLuaApi::GetContext(L)->CalendarDraft;
+    if (!Draft || Draft->EditEvent != Event.Id || Draft->DetailRevision != P->Calendar.DetailRevision)
+    {
+        Draft.Emplace();
+        Draft->EditEvent = Event.Id;
+        Draft->DetailRevision = P->Calendar.DetailRevision;
+        Draft->Title = Event.Title;
+        Draft->Description = Event.Description;
+        Draft->Date = Event.Start.GetDate();
+        Draft->Hour = Event.Start.GetHour();
+        Draft->Minute = Event.Start.GetMinute();
+        Draft->Type = uint8(Event.Type);
+        Draft->bLocked = (Event.Flags & 0x10) != 0;
+        Draft->bRepeating = Event.Repeat != 0;
+    }
+    return &*Draft;
+}
+
+FDateTime CalendarDraftStart(const FWowLuaContext::FCalendarDraft& Draft)
+{
+    return *Draft.Date + FTimespan(0, Draft.Hour, Draft.Minute, 0);
+}
+
+bool CalendarSettingsChanged(lua_State* L)
+{
+    const auto* P = LiveCalendarPackets(L);
+    const auto* Draft = GetCalendarDraft(L);
+    if (!P || !Draft || !Draft->EditEvent || Draft->EditEvent != P->Calendar.Selected ||
+        Draft->DetailRevision != P->Calendar.DetailRevision || !P->CanManageCalendarEvent() ||
+        !Draft->Date || Draft->Title.IsEmpty()) return false;
+    const auto& Event = *P->Calendar.Details;
+    return Draft->Title != Event.Title || Draft->Description != Event.Description ||
+        CalendarDraftStart(*Draft) != Event.Start || Draft->Type != Event.Type ||
+        Draft->bLocked != ((Event.Flags & 0x10) != 0);
+}
+
 uint64 ContextEventId(lua_State* L)
 {
     const auto* Context = WowLuaApi::GetContext(L);
@@ -156,7 +204,7 @@ bool CanSubmitCalendarDraft(lua_State* L)
 {
     const auto* P = LiveCalendarPackets(L);
     const auto* Draft = GetCalendarDraft(L);
-    return P && P->CanCreateCalendarEvent() && Draft && Draft->Date.IsSet() && !Draft->Title.IsEmpty();
+    return P && P->CanCreateCalendarEvent() && Draft && !Draft->EditEvent && Draft->Date.IsSet() && !Draft->Title.IsEmpty();
 }
 
 bool CanRemoveCalendarGuest(const FWowPacketHandler& P, const FWowCalendarInvite& Guest)
@@ -303,10 +351,15 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "CalendarGetDayEvent", CalendarDayEvent);
     lua_register(L, "CalendarOpenEvent", [](lua_State* S) -> int
     {
-        if (auto* Context = WowLuaApi::GetContext(S)) Context->CalendarSelectedGuest = 0;
         if (auto* P = CalendarPackets(S))
             if (const auto* E = P->Calendar.Find(CalendarMonth(S), lua_tointeger(S, 2), lua_tointeger(S, 3)))
-                P->QueryCalendarEvent(E->Id);
+            {
+                const uint64 EventId = E->Id;
+                if (auto* Context = WowLuaApi::GetContext(S)) Context->CalendarSelectedGuest = 0;
+                P->QueryCalendarEvent(EventId);
+                if (P->Calendar.DetailRequest == EventId && P->Calendar.Selected == EventId && !P->Calendar.Details)
+                    WowLuaApi::GetContext(S)->CalendarDraft.Reset();
+            }
         return 0;
     });
     lua_register(L, "CalendarGetEventIndex", [](lua_State* S) -> int
@@ -339,7 +392,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "CalendarEventCanEdit", [](lua_State* S) -> int
     {
         const auto* P = LiveCalendarPackets(S);
-        PushCalendarBool(S, P && (GetCalendarDraft(S) || P->CanManageCalendarEvent()));
+        PushCalendarBool(S, P && (IsNewCalendarDraft(S) || P->CanManageCalendarEvent()));
         return 1;
     });
     lua_register(L, "CalendarCanAddEvent", [](lua_State* S) -> int { PushCalendarBool(S, CanSubmitCalendarDraft(S)); return 1; });
@@ -358,7 +411,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarEventSetTitle", [](lua_State* S) -> int
     {
-        if (auto* Draft = GetCalendarDraft(S))
+        if (auto* Draft = EditCalendarDraft(S))
         {
             Draft->Title = UTF8_TO_TCHAR(luaL_checkstring(S, 1));
             Draft->Title.TrimStartAndEndInline();
@@ -367,12 +420,12 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarEventSetDescription", [](lua_State* S) -> int
     {
-        if (auto* Draft = GetCalendarDraft(S)) Draft->Description = UTF8_TO_TCHAR(luaL_checkstring(S, 1));
+        if (auto* Draft = EditCalendarDraft(S)) Draft->Description = UTF8_TO_TCHAR(luaL_checkstring(S, 1));
         return 0;
     });
     lua_register(L, "CalendarEventSetDate", [](lua_State* S) -> int
     {
-        if (auto* Draft = GetCalendarDraft(S))
+        if (auto* Draft = EditCalendarDraft(S))
         {
             const auto Month = luaL_checkinteger(S, 1);
             const auto Day = luaL_checkinteger(S, 2);
@@ -389,7 +442,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarEventSetTime", [](lua_State* S) -> int
     {
-        if (auto* Draft = GetCalendarDraft(S))
+        if (auto* Draft = EditCalendarDraft(S))
         {
             const auto Hour = luaL_checkinteger(S, 1);
             const auto Minute = luaL_checkinteger(S, 2);
@@ -401,7 +454,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarEventSetType", [](lua_State* S) -> int
     {
-        if (auto* Draft = GetCalendarDraft(S))
+        if (auto* Draft = EditCalendarDraft(S))
         {
             const auto Type = luaL_checkinteger(S, 1);
             if (Type < 1 || Type > 5) return RejectCalendarMutation(S);
@@ -412,18 +465,18 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarEventSetRepeatOption", [](lua_State* S) -> int
     {
-        if (auto* Draft = GetCalendarDraft(S)) Draft->bRepeating = luaL_checkinteger(S, 1) != 1;
+        if (auto* Draft = EditCalendarDraft(S)) Draft->bRepeating = luaL_checkinteger(S, 1) != 1;
         return 0;
     });
     lua_register(L, "CalendarEventSetTextureID", [](lua_State* S) -> int
     {
-        if (auto* Draft = GetCalendarDraft(S)) Draft->bUsesDungeon = luaL_optinteger(S, 1, 0) > 0;
+        if (auto* Draft = EditCalendarDraft(S)) Draft->bUsesDungeon = luaL_optinteger(S, 1, 0) > 0;
         return 0;
     });
-    lua_register(L, "CalendarEventSetAutoApprove", [](lua_State* S) -> int { if (auto* D = GetCalendarDraft(S)) D->bAutoApprove = true; return 0; });
-    lua_register(L, "CalendarEventClearAutoApprove", [](lua_State* S) -> int { if (auto* D = GetCalendarDraft(S)) D->bAutoApprove = false; return 0; });
-    lua_register(L, "CalendarEventSetLocked", [](lua_State* S) -> int { if (auto* D = GetCalendarDraft(S)) D->bLocked = true; return 0; });
-    lua_register(L, "CalendarEventClearLocked", [](lua_State* S) -> int { if (auto* D = GetCalendarDraft(S)) D->bLocked = false; return 0; });
+    lua_register(L, "CalendarEventSetAutoApprove", [](lua_State* S) -> int { if (auto* D = EditCalendarDraft(S)) D->bAutoApprove = true; return 0; });
+    lua_register(L, "CalendarEventClearAutoApprove", [](lua_State* S) -> int { if (auto* D = EditCalendarDraft(S)) D->bAutoApprove = false; return 0; });
+    lua_register(L, "CalendarEventSetLocked", [](lua_State* S) -> int { if (auto* D = EditCalendarDraft(S)) D->bLocked = true; return 0; });
+    lua_register(L, "CalendarEventClearLocked", [](lua_State* S) -> int { if (auto* D = EditCalendarDraft(S)) D->bLocked = false; return 0; });
     lua_register(L, "CalendarAddEvent", [](lua_State* S) -> int
     {
         if (!CanSubmitCalendarDraft(S)) return RejectCalendarMutation(S);
@@ -434,13 +487,29 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
             return 0;
         }
         auto* P = LiveCalendarPackets(S);
-        const auto Start = *Draft.Date + FTimespan(0, Draft.Hour, Draft.Minute, 0);
-        if (!P->CreateCalendarEvent(Draft.Title, Draft.Description, Start, Draft.Type))
+        if (!P->CreateCalendarEvent(Draft.Title, Draft.Description, CalendarDraftStart(Draft), Draft.Type))
             return RejectCalendarMutation(S);
         return 0;
     });
-    lua_register(L, "CalendarEventHaveSettingsChanged", [](lua_State* S) -> int { lua_pushboolean(S, false); return 1; });
-    for (const char* Name : {"CalendarUpdateEvent", "CalendarEventSignUp", "CalendarNewGuildEvent", "CalendarNewGuildAnnouncement",
+    lua_register(L, "CalendarEventHaveSettingsChanged", [](lua_State* S) -> int
+    {
+        lua_pushboolean(S, CalendarSettingsChanged(S));
+        return 1;
+    });
+    lua_register(L, "CalendarUpdateEvent", [](lua_State* S) -> int
+    {
+        if (!CalendarSettingsChanged(S)) return RejectCalendarMutation(S);
+        const auto Draft = *GetCalendarDraft(S);
+        if (Draft.bRepeating || Draft.bUsesDungeon || Draft.bAutoApprove)
+        {
+            ShowCalendarError(S, TEXT("Repeat, dungeon selection, and automatic approval are unavailable for personal events."));
+            return 0;
+        }
+        auto* P = LiveCalendarPackets(S);
+        return P->UpdateCalendarEvent(Draft.EditEvent, Draft.DetailRevision, Draft.Title,
+            Draft.Description, CalendarDraftStart(Draft), Draft.Type, Draft.bLocked) ? 0 : RejectCalendarMutation(S);
+    });
+    for (const char* Name : {"CalendarEventSignUp", "CalendarNewGuildEvent", "CalendarNewGuildAnnouncement",
         "CalendarNewArenaTeamEvent", "CalendarEventSetModerator", "CalendarEventClearModerator", "CalendarEventSetStatus",
         "CalendarMassInviteGuild", "CalendarMassInviteArenaTeam", "CalendarContextEventPaste", "CalendarContextEventCopy",
         "CalendarContextEventComplain", "CalendarContextEventSignUp"})
@@ -452,14 +521,14 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "CalendarCanSendInvite", [](lua_State* S) -> int
     {
         const auto* P = LiveCalendarPackets(S);
-        lua_pushboolean(S, P && !GetCalendarDraft(S) && P->CanManageCalendarEvent() && !P->Calendar.HasPendingAction());
+        lua_pushboolean(S, P && !IsNewCalendarDraft(S) && P->CanManageCalendarEvent() && !P->Calendar.HasPendingAction());
         return 1;
     });
     lua_register(L, "CalendarEventInvite", [](lua_State* S) -> int
     {
         auto* P = LiveCalendarPackets(S);
         const FString Name = UTF8_TO_TCHAR(luaL_checkstring(S, 1));
-        return P && !GetCalendarDraft(S) && P->InviteToCalendarEvent(Name.TrimStartAndEnd()) ? 0 : RejectCalendarMutation(S);
+        return P && !IsNewCalendarDraft(S) && P->InviteToCalendarEvent(Name.TrimStartAndEnd()) ? 0 : RejectCalendarMutation(S);
     });
     lua_register(L, "CalendarEventRemoveInvite", [](lua_State* S) -> int
     {
@@ -539,7 +608,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarEventGetCalendarType", [](lua_State* S) -> int
     {
-        if (GetCalendarDraft(S)) { lua_pushliteral(S, "PLAYER"); return 1; }
+        if (IsNewCalendarDraft(S)) { lua_pushliteral(S, "PLAYER"); return 1; }
         const auto* P = CalendarPackets(S);
         if (!P || !P->Calendar.Details) return 0;
         lua_pushstring(S, TCHAR_TO_UTF8(P->Calendar.Details->CalendarType()));
@@ -670,10 +739,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "CalendarEventGetRepeatOptions", [](lua_State* S) -> int
     {
         lua_getglobal(S, "CALENDAR_REPEAT_NEVER");
-        lua_getglobal(S, "CALENDAR_REPEAT_WEEKLY");
-        lua_getglobal(S, "CALENDAR_REPEAT_BIWEEKLY");
-        lua_getglobal(S, "CALENDAR_REPEAT_MONTHLY");
-        return 4;
+        return 1;
     });
     lua_register(L, "CalendarDefaultGuildFilter", [](lua_State* S) -> int
     {
@@ -718,6 +784,20 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
 void WowLuaApi::InstallCalendarMenus(FWowLuaVM& Lua)
 {
     Lua.ExecuteString(TEXT(R"LUA(
+        if CalendarCreateEventFrame then
+            CalendarCreateEventAutoApproveCheck:Disable()
+            local update = CalendarCreateEventFrame_Update
+            CalendarCreateEventFrame_Update = function()
+                update()
+                if CalendarCreateEventFrame.mode == "edit" then
+                    CalendarCreateEventLockEventCheck:Enable()
+                else
+                    CalendarCreateEventLockEventCheck:Disable()
+                end
+            end
+            CalendarCreateEventFrame.update = CalendarCreateEventFrame_Update
+        end
+
         local function FilterButtons(menu, initialize, allow, ...)
             local addButton = UIMenu_AddButton
             UIMenu_AddButton = function(target, label, shortcut, action, ...)

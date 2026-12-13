@@ -35,7 +35,7 @@ struct FWowCalendarEvent
 
 enum class EWowCalendarAction : uint8
 {
-    Create, Invite, Rsvp, RemoveInvite, RemoveEvent
+    Create, Update, Invite, Rsvp, RemoveInvite, RemoveEvent
 };
 
 struct FWowCalendarAction
@@ -47,7 +47,10 @@ struct FWowCalendarAction
     uint64 Invite = 0;
     uint8 Status = 0;
     FDateTime Start;
+    FDateTime PreviousStart;
     uint8 EventType = 0;
+    uint32 Flags = 0;
+    int32 Dungeon = -1;
     FString Title;
     FString Description;
     FString TargetName;
@@ -61,6 +64,7 @@ struct WOWNETWORK_API FWowCalendar
     TOptional<FDateTime> DisplayMonth;
     TOptional<FWowCalendarEvent> Details;
     uint64 Selected = 0;
+    uint64 DetailRevision = 0;
     TMap<uint64, double> NameQueryAfter;
     uint64 SnapshotPlayer = 0;
     uint64 DetailRequest = 0;

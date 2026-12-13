@@ -56,6 +56,8 @@ struct FWowLuaContext
     {
         FString Title, Description;
         TOptional<FDateTime> Date;
+        uint64 EditEvent = 0;
+        uint64 DetailRevision = 0;
         int32 Hour = 12;
         int32 Minute = 0;
         uint8 Type = 4;

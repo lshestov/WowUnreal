@@ -822,6 +822,8 @@ public:
     bool CanManageCalendarEvent(uint64 EventId = 0) const;
     bool CanRsvpCalendarEvent(uint64 EventId = 0) const;
     bool CreateCalendarEvent(const FString& Title, const FString& Description, FDateTime Start, uint8 Type);
+    bool UpdateCalendarEvent(uint64 EventId, uint64 DetailRevision, const FString& Title,
+        const FString& Description, FDateTime Start, uint8 Type, bool bLocked);
     bool InviteToCalendarEvent(const FString& Name);
     bool RsvpCalendarEvent(uint8 Status, uint64 EventId = 0);
     bool RemoveCalendarInvite(uint64 GuestGuid);

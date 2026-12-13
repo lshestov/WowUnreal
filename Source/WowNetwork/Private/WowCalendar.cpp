@@ -193,7 +193,8 @@ const FWowCalendarEvent* FWowPacketHandler::CalendarActionEvent(uint64 EventId) 
     if (!bUseSelection) return Event;
     const auto* Detail = Calendar.Details ? &*Calendar.Details : nullptr;
     if (!Detail || Detail->Id != EventId || Detail->Creator != Event->Creator ||
-        Detail->Start != Event->Start || Detail->Flags != Event->Flags || !HasSelfInvite(*Detail, Player) ||
+        Detail->Start != Event->Start || Detail->Flags != Event->Flags || Detail->Title != Event->Title ||
+        Detail->Type != Event->Type || Detail->Dungeon != Event->Dungeon || !HasSelfInvite(*Detail, Player) ||
         Detail->Invitation->Id != Event->Invitation->Id ||
         Detail->Invitation->Rank != Event->Invitation->Rank ||
         Detail->Invitation->Status != Event->Invitation->Status) return nullptr;
@@ -248,9 +249,17 @@ void FWowPacketHandler::TickCalendarAction()
     }
     else if (FPlatformTime::Seconds() >= Calendar.Action->Deadline)
     {
+        const bool bCloseEdit = Calendar.Action->Kind == EWowCalendarAction::Update &&
+            Calendar.Selected == Calendar.Action->Event;
+        if (bCloseEdit)
+        {
+            Calendar.Selected = 0;
+            Calendar.Details.Reset();
+        }
         Calendar.bAwaitingRecoveryList = true;
         Calendar.RecoveryRepliesToSkip = Calendar.OutstandingLists;
         CompleteCalendarAction();
+        if (bCloseEdit) OnCalendarEventClosed.Broadcast();
         QueryCalendar();
         OnCalendarCommandError.Broadcast(8, FString());
     }
@@ -282,6 +291,47 @@ bool FWowPacketHandler::CreateCalendarEvent(const FString& Title, const FString&
     Action.Start = Minute;
     Action.EventType = Type;
     return SendCalendarAction(WowOpcode::CMSG_CALENDAR_ADD_EVENT, MoveTemp(Action), Data);
+}
+
+bool FWowPacketHandler::UpdateCalendarEvent(uint64 EventId, uint64 DetailRevision, const FString& Title,
+    const FString& Description, FDateTime Start, uint8 Type, bool bLocked)
+{
+    TickCalendarAction();
+    if (!EventId || Calendar.Selected != EventId || Calendar.DetailRevision != DetailRevision ||
+        !CanCreateCalendarEvent() || !CanManageCalendarEvent() || Title.TrimStartAndEnd().IsEmpty() ||
+        Type > 4 || Start.GetYear() < 2000 || Start.GetYear() > 2031 || Start.GetDate() < CalendarToday()) return false;
+    const auto& Event = *Calendar.Details;
+    if (Event.Repeat != 0) return false;
+    const FDateTime Minute(Start.GetYear(), Start.GetMonth(), Start.GetDay(), Start.GetHour(), Start.GetMinute());
+    const uint32 Flags = bLocked ? Event.Flags | InvitesLocked : Event.Flags & ~InvitesLocked;
+    if (Event.Title == Title && Event.Description == Description && Event.Start == Minute &&
+        Event.Type == Type && Event.Flags == Flags) return false;
+    const uint32 Packed = CalendarPackedTime(Minute);
+    const uint32 Secondary = Event.TimeZoneTime && *Event.TimeZoneTime != Event.Start
+        ? CalendarPackedTime(*Event.TimeZoneTime) : Packed;
+    const int32 Dungeon = Type == Event.Type ? Event.Dungeon : -1;
+    TArray<uint8> Data;
+    CalendarWrite(Data, Event.Id);
+    CalendarWrite(Data, Event.Invitation->Id);
+    if (!CalendarText(Data, Title, 31) || !CalendarText(Data, Description, 255)) return false;
+    Data.Add(Type);
+    Data.Add(0);
+    CalendarWrite(Data, MaxCalendarInvites);
+    CalendarWrite(Data, Dungeon);
+    CalendarWrite(Data, Packed);
+    CalendarWrite(Data, Secondary);
+    CalendarWrite(Data, Flags);
+    FWowCalendarAction Action{EWowCalendarAction::Update};
+    Action.Event = Event.Id;
+    Action.Invite = Event.Invitation->Id;
+    Action.Start = Minute;
+    Action.PreviousStart = Event.Start;
+    Action.EventType = Type;
+    Action.Flags = Flags;
+    Action.Dungeon = Dungeon;
+    Action.Title = Title;
+    Action.Description = Description;
+    return SendCalendarAction(WowOpcode::CMSG_CALENDAR_UPDATE_EVENT, MoveTemp(Action), Data);
 }
 
 bool FWowPacketHandler::InviteToCalendarEvent(const FString& Name)
@@ -584,6 +634,7 @@ void FWowPacketHandler::HandleCalendarEvent(FPacketReader& R)
         Calendar.Events.StableSort([](const auto& A, const auto& B) { return A.Start < B.Start; });
     }
     Calendar.Details = MoveTemp(Event);
+    ++Calendar.DetailRevision;
     QueryCalendarName(Calendar.Details->Creator, false);
     for (const auto& Guest : Calendar.Details->Guests) QueryCalendarName(Guest.Guid, true);
     if (!bCreated)
@@ -600,8 +651,9 @@ void FWowPacketHandler::HandleCalendarEvent(FPacketReader& R)
 void FWowPacketHandler::HandleCalendarEventUpdated(FPacketReader& R)
 {
     FWowCalendarEvent Update;
-    if (!R.CanRead(26)) return;
-    R.Skip(1); // The original client uses this byte to clear its pending edit request.
+    if (Calendar.SnapshotPlayer != EntityManager.LocalPlayerGuid || !R.CanRead(26)) return;
+    const uint8 PendingMarker = R.ReadU8();
+    if (PendingMarker > 1) return;
     Update.Id = R.ReadU64();
     const auto OldStart = CalendarStamp(R.ReadU32());
     Update.Flags = R.ReadU32();
@@ -622,8 +674,19 @@ void FWowPacketHandler::HandleCalendarEventUpdated(FPacketReader& R)
 
     auto* Event = Calendar.Events.FindByPredicate([&Update](const auto& Row) { return Row.Id == Update.Id; });
     if (!Event || Event->Start != *OldStart) return;
+    const uint64 Player = EntityManager.LocalPlayerGuid;
+    const bool bMatches = IsCalendarAction(EWowCalendarAction::Update, Update.Id) &&
+        Event->Creator == Player && HasSelfInvite(*Event, Player) && Event->Invitation->Rank == OwnerRank &&
+        Event->Invitation->Id == Calendar.Action->Invite && *OldStart == Calendar.Action->PreviousStart &&
+        Update.Start == Calendar.Action->Start && Update.Title == Calendar.Action->Title &&
+        Update.Description == Calendar.Action->Description && Update.Type == Calendar.Action->EventType &&
+        Update.Flags == Calendar.Action->Flags && Update.Dungeon == Calendar.Action->Dungeon &&
+        Update.Repeat == 0 && Update.MaxInvites == MaxCalendarInvites;
     const auto Apply = [&Update](FWowCalendarEvent& Row)
     {
+        if (Update.TimeZoneTime) Row.TimeZoneTime = Update.TimeZoneTime;
+        else if (!(Row.Flags & GuildCalendarFlags) && Row.TimeZoneTime && *Row.TimeZoneTime == Row.Start)
+            Row.TimeZoneTime = Update.Start;
         Row.Start = Update.Start;
         Row.Flags = Update.Flags;
         Row.Type = Update.Type;
@@ -632,13 +695,17 @@ void FWowPacketHandler::HandleCalendarEventUpdated(FPacketReader& R)
         Row.Description = Update.Description;
         Row.Repeat = Update.Repeat;
         Row.MaxInvites = Update.MaxInvites;
-        if (Update.TimeZoneTime) Row.TimeZoneTime = Update.TimeZoneTime;
     };
     Apply(*Event);
     Calendar.Events.StableSort([](const auto& A, const auto& B) { return A.Start < B.Start; });
     const bool bDetailUpdated = Calendar.Selected == Update.Id && Calendar.Details &&
         Calendar.Details->Id == Update.Id && Calendar.Details->Start == *OldStart;
-    if (bDetailUpdated) Apply(*Calendar.Details);
+    if (bDetailUpdated)
+    {
+        Apply(*Calendar.Details);
+        ++Calendar.DetailRevision;
+    }
+    if (bMatches) CompleteCalendarAction();
     OnCalendarList.Broadcast();
     if (bDetailUpdated) OnCalendarEventUpdated.Broadcast();
 }
@@ -772,7 +839,14 @@ void FWowPacketHandler::HandleCalendarCommandResult(FPacketReader& R)
     if (!Calendar.Action ||
         Calendar.Action->Player != EntityManager.LocalPlayerGuid ||
         FPlatformTime::Seconds() >= Calendar.Action->Deadline) return;
-    CompleteCalendarAction();
+    if (Calendar.Action->Kind == EWowCalendarAction::Update && Result == 6) // CALENDAR_ERROR_EVENT_INVALID
+    {
+        const uint64 Event = Calendar.Action->Event;
+        Calendar.bAwaitingRecoveryList = true;
+        Calendar.RecoveryRepliesToSkip = Calendar.OutstandingLists;
+        RemoveCalendarFromSnapshot(Event, true);
+    }
+    else CompleteCalendarAction();
     OnCalendarCommandError.Broadcast(uint8(Result), Param);
 }
 
