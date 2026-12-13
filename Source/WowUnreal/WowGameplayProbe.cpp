@@ -131,6 +131,7 @@ struct FWowGameplayProbe
     bool bInvoked=false, bFinished=false;
     bool bVerifiedCharacter=false;
 #if !UE_BUILD_SHIPPING
+    FWowWmoRenderMask WmoRenderMask;
     struct FInputFrame
     {
         uint64 EngineFrame = GFrameCounter;
@@ -413,6 +414,7 @@ struct FWowGameplayProbe
         if (bFinished) return;
         bFinished=true;
 #if !UE_BUILD_SHIPPING
+        WmoRenderMask.Restore();
         if (OfflineCalendarRequests && Controller.ConnectionManager)
             Controller.ConnectionManager->PacketHandler.OnSendPacket.Unbind();
 #endif
@@ -509,6 +511,113 @@ struct FWowGameplayProbe
         TGuardValue<bool> Synthetic(C.bProbeSyntheticKeyboard,true);
         return (Down?Slate.RoutePointerDownEvent(Path,Event):Slate.RoutePointerUpEvent(Path,Event)).IsEventHandled();
     }
+
+#if !UE_BUILD_SHIPPING
+    bool ClickForeignFishingBobber(AWowGameplayController& C, const FWowUiTestPeer& FishingPeer, const FString& Label)
+    {
+        auto& Observing = C.ConnectionManager->PacketHandler;
+        auto& Owning = FishingPeer.Get()->PacketHandler;
+        const auto* Observer = Observing.EntityManager.GetLocalPlayer();
+        const auto* Owner = Owning.EntityManager.GetLocalPlayer();
+        if (!Observer || !Owner || Owner->Guid != FishingPeer.Guid() || Owner->Guid == Observer->Guid ||
+            Owning.CurrentMapId != Observing.CurrentMapId ||
+            !Observing.EntityManager.Find(Owner->Guid) || !Owning.EntityManager.Find(Observer->Guid)) return false;
+        const uint64 Guid = Owner->GetField64(UnitField::CHANNEL_OBJECT);
+        const auto* Owned = Owning.EntityManager.FindGameObject(Guid);
+        const auto* Foreign = Observing.EntityManager.FindGameObject(Guid);
+        auto* Actor = C.SpawnedEntityActors.FindRef(Guid).Get();
+        const auto* Mesh = Actor ? Cast<USkeletalMeshComponent>(Actor->GetRootComponent()) : nullptr;
+        const auto* Anchor = Actor ? FindObjectFast<UBoxComponent>(Actor, TEXT("GameObjectSelection")) : nullptr;
+        if (!Guid || !Owned || Owned->GetCreatorGuid() != Owner->Guid || !Foreign ||
+            Foreign->GetCreatorGuid() != Owner->Guid || Foreign->Entry != 35591 ||
+            Foreign->GetGameObjectType() != WowGameObjectType::FISHING_NODE ||
+            Foreign->GetGameObjectDisplayId() != 668 || !Actor || Actor->IsHidden() || !Mesh ||
+            !Mesh->IsRegistered() || !Mesh->IsVisible() || !Mesh->GetSkeletalMeshAsset() ||
+            !Mesh->WasRecentlyRendered(0.5f) || !Anchor || !Anchor->IsRegistered()) return false;
+        const double Distance = FVector::Distance(Observer->Movement.Position, Foreign->Movement.Position);
+        if (Distance <= 5 || Distance >= 100 || !Owned->FishingAnimationRevision ||
+            Owned->GetGameObjectState() != 0) return false;
+
+        if (!PendingWorldClick)
+        {
+            int32 Width = 0, Height = 0;
+            C.GetViewportSize(Width, Height);
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(ProbeForeignBobberOcclusion), false, C.GetPawn());
+            Query.AddIgnoredActor(Actor);
+            // Project the same visual's selection anchor even when its collision
+            // is disabled. A picker miss by itself establishes no visibility.
+            FVector Origin, Ray;
+            const FVector Aim = Anchor->GetComponentLocation();
+            if (!C.ProjectWorldLocationToScreen(Aim, SlateClickPoint) ||
+                SlateClickPoint.X < 0 || SlateClickPoint.X >= Width ||
+                SlateClickPoint.Y < 0 || SlateClickPoint.Y >= Height ||
+                C.UIManager->GetFrameManager()->HitTestFrames(SlateClickPoint.X, SlateClickPoint.Y) >= 0 ||
+                !C.DeprojectScreenPositionToWorld(SlateClickPoint.X, SlateClickPoint.Y, Origin, Ray) ||
+                FVector::DotProduct(Ray, Aim - Origin) <= 0 ||
+                C.GetWorld()->LineTraceTestByChannel(Origin, Aim, ECC_Visibility, Query)) return false;
+            const uint64 Candidate = C.GetWorldUnitAtScreen(SlateClickPoint.X, SlateClickPoint.Y);
+            if (Candidate && Candidate != Guid) return false;
+            C.GameplayProbePointer.Reset();
+            PendingWorldClick = Guid;
+            if (!RouteViewportClick(C, true, true))
+                Failure = TEXT("Slate did not route the foreign bobber press");
+            return false;
+        }
+
+        if (Guid != PendingWorldClick)
+        {
+            Failure = TEXT("The peer changed its fishing cast during the observer click");
+            return false;
+        }
+        if (!bWorldClickReleased)
+        {
+            const auto& Press = C.RightWorldPress;
+            if (!Press.Active) return false;
+            const bool SamePixel = FVector2D::Distance(Press.Position, SlateClickPoint) <= 2;
+            const bool WorldInput = SamePixel && !Press.Dragged && C.GetUiFrameUnderCursor() < 0 &&
+                !C.IsPointerOverNativeWindow();
+            const uint64 Picked = Press.Guid;
+            if (!WorldInput || (Picked && Picked != Guid))
+                C.RightWorldPress = {};
+            if (!RouteViewportClick(C, false, true) || !WorldInput || Picked != 0)
+            {
+                Failure = FString::Printf(TEXT("Foreign bobber world press failed: input=%d picked=%llu bobber=%llu"),
+                    WorldInput, Picked, Guid);
+                return false;
+            }
+            bWorldClickReleased = true;
+            return false;
+        }
+        if (C.RightWorldPress.Active) return false;
+        if (C.GetWorldUnitAtScreen(SlateClickPoint.X, SlateClickPoint.Y) != 0 ||
+            Anchor->GetCollisionEnabled() != ECollisionEnabled::NoCollision ||
+            Observing.PendingLootGuid || Observing.Loot.Guid)
+        {
+            Failure = TEXT("The observer acquired an interaction or loot for a foreign fishing node");
+            return false;
+        }
+        const auto Sample = MakeShared<FJsonObject>();
+        Sample->SetStringField(TEXT("guid"), FString::Printf(TEXT("%llu"), Guid));
+        Sample->SetStringField(TEXT("ownerGuid"), FString::Printf(TEXT("%llu"), Owner->Guid));
+        Sample->SetStringField(TEXT("observerGuid"), FString::Printf(TEXT("%llu"), Observer->Guid));
+        Sample->SetStringField(TEXT("pickerGuid"), TEXT("0"));
+        Sample->SetNumberField(TEXT("ownerBiteRevision"), Owned->FishingAnimationRevision);
+        Sample->SetNumberField(TEXT("ownerState"), Owned->GetGameObjectState());
+        Sample->SetNumberField(TEXT("distanceYards"), Distance);
+        Sample->SetNumberField(TEXT("pixelX"), SlateClickPoint.X);
+        Sample->SetNumberField(TEXT("pixelY"), SlateClickPoint.Y);
+        Sample->SetBoolField(TEXT("visibleMesh"), true);
+        Sample->SetBoolField(TEXT("clearViewRay"), true);
+        Sample->SetBoolField(TEXT("worldPressAndRelease"), true);
+        Inspections->SetObjectField(Label, Sample);
+        UE_LOG(LogTemp, Log, TEXT("GameplayProbe: foreign-fishing refusal bobber=%llu owner=%llu observer=%llu"),
+            Guid, Owner->Guid, Observer->Guid);
+        RestoreSlateCursor();
+        PendingWorldClick = 0;
+        bWorldClickReleased = false;
+        return true;
+    }
+#endif
 
     FString DescribeWorldClick(AWowGameplayController& C) const
     {
@@ -1236,6 +1345,22 @@ struct FWowGameplayProbe
         // These fixtures never alter a connected session or server state.
         if(Op.StartsWith(TEXT("offline_")) && (!C.bOfflineUiPreview || Connection->GetState()!=EWowSessionState::Disconnected))
         {Failure=TEXT("Offline fixture operations require the disconnected UI preview"); Finish(C,false); return;}
+#if !UE_BUILD_SHIPPING
+        if (Op == TEXT("set_wmo_render_mask") || Op == TEXT("restore_wmo_render_mask"))
+        {
+            bool bCullDiagnostic = false;
+            if (!Spec->TryGetBoolField(TEXT("qaWmoCullDiagnostic"), bCullDiagnostic) || !bCullDiagnostic ||
+                Connection->GetState() != EWowSessionState::WorldInGame)
+                Failure = TEXT("WMO render mask requires an owned world diagnostic session");
+            else if (Op == TEXT("set_wmo_render_mask"))
+                Failure = WmoRenderMask.Apply(C, Handler.CurrentMapId, *Step);
+            else
+                WmoRenderMask.Restore();
+            if (!Failure.IsEmpty()) { Finish(C, false); return; }
+            Done = true;
+        }
+        else
+#endif
         // Keep peer dispatch separate: a single else-if chain exhausts MSVC's block nesting limit.
         if (Op.StartsWith(TEXT("peer_")))
         {
@@ -1309,6 +1434,19 @@ struct FWowGameplayProbe
                     }
                 }
             }
+#if !UE_BUILD_SHIPPING
+            else if (Op == TEXT("peer_click_foreign_fishing_bobber"))
+            {
+                const FString Label = Step->GetStringField(TEXT("label"));
+                if (!Peer || Label.IsEmpty())
+                {
+                    Failure = TEXT("Foreign fishing observation requires a started owned peer and a report label");
+                    Finish(C, false);
+                    return;
+                }
+                Done = Peer->Ready() && ClickForeignFishingBobber(C, *Peer, Label);
+            }
+#endif
             else if(Op==TEXT("peer_target")) {if(Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid())) {C.SetTarget(Peer->Guid()); Done=true;}}
             else if (Op == TEXT("peer_whisper"))
             {

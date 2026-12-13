@@ -253,6 +253,21 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
         const auto* Vehicle = Packets.GetRiddenVehicle(Packets.EntityManager.GetLocalPlayer());
         return Vehicle && Vehicle->Guid == MasterGuid && Client->PacketHandler.RequestVehicleExit();
     }
+#if !UE_BUILD_SHIPPING
+    if (Action == TEXT("start_fishing"))
+    {
+        constexpr uint32 Fishing = 7620, PoleEntry = 6256;
+        const auto& Packets = Client->PacketHandler;
+        const auto* Player = Packets.EntityManager.GetLocalPlayer();
+        const auto* Pole = Player ? Packets.EntityManager.FindItem(Player->GetEquipmentItemGuid(15)) : nullptr;
+        if (Slot != 0 || Value != 0 || !Player || !Pole || Pole->Entry != PoleEntry ||
+            Client->GetTargetGuid() || Player->GetField64(UnitField::CHANNEL_OBJECT) ||
+            !Packets.KnownSpells.Contains(Fishing)) return false;
+        // Same untargeted cast as the observer's ordinary 221 spell action.
+        Client->SendCastSpell(Fishing);
+        return true;
+    }
+#endif
     if(Action==TEXT("cast_owned"))
     {
         if(Slot<0 || Slot>1 || !Client->PacketHandler.KnownSpells.Contains(Value)) return false;
