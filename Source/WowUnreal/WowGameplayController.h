@@ -397,6 +397,7 @@ private:
     bool RetireGameObjectVisual(AActor& Actor);
     void ClearRetiringGameObjectVisuals();
     void InteractWithGameObject(const FWowEntity& Entity);
+    void CheckGuildBankInteraction(uint64 Guid);
     struct FPendingKeyUse
     {
         uint64 Player, Object, Key;

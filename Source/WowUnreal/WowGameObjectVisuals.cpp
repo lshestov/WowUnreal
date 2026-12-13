@@ -918,6 +918,35 @@ bool AWowGameplayController::CanTargetGameObjectWithItem(uint64 Guid)
     return IsWorldItemSpellInRange(Feet, Actor->GetActorLocation(), *LocalPlayer, Packets, *Spell, *Range);
 }
 
+namespace
+{
+FVector InteractionFeet(const APawn& Pawn)
+{
+    FVector Feet = Pawn.GetActorLocation();
+    if (const auto* Character = Cast<ACharacter>(&Pawn))
+        Feet.Z -= Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    return Feet;
+}
+
+constexpr double VaultRange = 5. * FWowCoordinate::SCALE;
+}
+
+void AWowGameplayController::CheckGuildBankInteraction(uint64 Guid)
+{
+    // Include a pending activation. A late reply must not reopen an out-of-range vault.
+    const auto& Entities = ConnectionManager->PacketHandler.EntityManager;
+    const auto* LocalPlayerEntity = Entities.GetLocalPlayer();
+    const auto* Entity = Entities.Find(Guid);
+    const auto* Actor = SpawnedEntityActors.FindRef(Guid).Get();
+    const auto* PlayerPawn = GetPawn().Get();
+    const auto* Vault = Entity && Entity->IsGameObject() ? static_cast<const FWowGameObjectEntity*>(Entity) : nullptr;
+    if (!PlayerPawn || !LocalPlayerEntity || LocalPlayerEntity->IsDead() || !Vault || Vault->GetGameObjectType() != WowGameObjectType::GUILD_BANK ||
+        !IsValid(Actor) || Actor->IsHidden() || HasGameObjectUseRestriction(*Vault) ||
+        !IsWithinGameObjectDisplayRange(*Actor, GameObjectDisplayBounds.Find(Vault->GetGameObjectDisplayId()),
+            InteractionFeet(*PlayerPawn), VaultRange))
+        ConnectionManager->CloseGuildBank();
+}
+
 void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
 {
     PendingKeyUse.Reset();
@@ -925,9 +954,10 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     const auto& Object = static_cast<const FWowGameObjectEntity&>(Entity);
     const uint8 Type = Object.GetGameObjectType();
     const bool bMailbox = Type == WowGameObjectType::MAILBOX;
+    const bool bGuildBank = Type == WowGameObjectType::GUILD_BANK;
     const bool bQuestgiver = Type == WowGameObjectType::QUESTGIVER;
     const bool bFishingNode = Type == WowGameObjectType::FISHING_NODE;
-    if (!bMailbox && !bQuestgiver && !bFishingNode && !MayHavePageText(Type) && !IsWorldContainerOrSwitch(Type)) return;
+    if (!bMailbox && !bGuildBank && !bQuestgiver && !bFishingNode && !MayHavePageText(Type) && !IsWorldContainerOrSwitch(Type)) return;
     const auto DisplayError = [this](const TCHAR* Key, const TCHAR* Fallback)
     {
         const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
@@ -936,7 +966,7 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     };
     auto& Packets = ConnectionManager->PacketHandler;
     const auto* Template = Packets.GameObjectTemplates.Find(Entity.Entry);
-    if (!bMailbox && !bFishingNode && !Template)
+    if (!bMailbox && !bGuildBank && !bFishingNode && !Template)
     {
         Packets.RequestGameObjectTemplate(Entity.Entry, Entity.Guid);
         return;
@@ -948,13 +978,10 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     const auto* PlayerPawn = GetPawn().Get();
     if (!IsValid(Actor) || Actor->IsHidden() || !PlayerPawn) return;
     if (bFishingNode && (!OwnsActiveFishingNode(Object, Packets.EntityManager.GetLocalPlayer()) || UsedFishingNode.Get() == Actor)) return;
-    const double InteractionRange = bFishingNode ? FishingInteractionRange :
+    const double InteractionRange = bGuildBank ? VaultRange : bFishingNode ? FishingInteractionRange :
         bQuestgiver || Type == WowGameObjectType::TEXT_OBJECT ? ShopInteractionRange : 5. * FWowCoordinate::SCALE;
-    const bool bUseDisplayBounds = bQuestgiver || bFishingNode || bQuestGoober;
-    FVector PlayerPosition = PlayerPawn->GetActorLocation();
-    if (bUseDisplayBounds)
-        if (const auto* LocalCharacter = Cast<ACharacter>(PlayerPawn))
-            PlayerPosition.Z -= LocalCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const bool bUseDisplayBounds = bGuildBank || bQuestgiver || bFishingNode || bQuestGoober;
+    const FVector PlayerPosition = bUseDisplayBounds ? InteractionFeet(*PlayerPawn) : PlayerPawn->GetActorLocation();
     const bool bInRange = bUseDisplayBounds
         ? IsWithinGameObjectDisplayRange(*Actor, GameObjectDisplayBounds.Find(Object.GetGameObjectDisplayId()), PlayerPosition, InteractionRange)
         : GameObjectInteractionBounds(*Actor).ComputeSquaredDistanceToPoint(PlayerPosition) <= FMath::Square(InteractionRange);
@@ -973,6 +1000,20 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     {
         DisplayError(Type == WowGameObjectType::CHEST ? TEXT("ERR_CHEST_IN_USE") : TEXT("ERR_USE_OBJECT_MOVING"),
             TEXT("That object is in use."));
+        return;
+    }
+    if (Packets.GuildBankGuid && Packets.GuildBankGuid != Entity.Guid)
+        ConnectionManager->CloseGuildBank();
+    if (bGuildBank)
+    {
+        const auto* LocalPlayerEntity = Packets.EntityManager.GetLocalPlayer();
+        if (!LocalPlayerEntity || LocalPlayerEntity->IsDead()) return;
+        if (!LocalPlayerEntity->GetField(PlayerField::GUILD_ID))
+        {
+            DisplayError(TEXT("ERR_GUILD_PLAYER_NOT_IN_GUILD"), TEXT("You are not in a guild."));
+            return;
+        }
+        ConnectionManager->ActivateGuildBank(Entity.Guid);
         return;
     }
     if (bMailbox)
@@ -1192,6 +1233,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         return;
     }
     const bool IsMailbox=Type==WowGameObjectType::MAILBOX;
+    const bool bGuildBank = Type == WowGameObjectType::GUILD_BANK;
     const bool bQuestgiver = Type == WowGameObjectType::QUESTGIVER;
     const bool bFishingNode = Type == WowGameObjectType::FISHING_NODE;
     const bool IsDuelArbiter=Type==DuelArbiterType;
@@ -1241,7 +1283,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         return Requirement.X == 1 && Requirement.Y != 0;
     });
     const bool bQuestGoober = Template && IsPageLessQuestGoober(*Template);
-    const bool bExistingSelection = IsMailbox || bQuestgiver || bFishingNode || IsReadable || IsContainerOrSwitch || bHasItemLock;
+    const bool bExistingSelection = IsMailbox || bGuildBank || bQuestgiver || bFishingNode || IsReadable || IsContainerOrSwitch || bHasItemLock;
     const bool bHasSelection = bExistingSelection || bQuestGoober;
     const bool IsSelectable = bHasSelection && !(Entity.GetGameObjectFlags() & NotSelectable) &&
         (!(bFishingNode || bQuestGoober) || (ConnectionManager && CanHighlightObject(Entity, ConnectionManager->PacketHandler)));
@@ -1477,7 +1519,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     if (bFishingNode) StartFishingAnimation(Entity, *Actor);
     StartGameObjectDespawn(Entity,*Actor);
     UE_LOG(LogWowGameObjectVisuals,Log,TEXT("%s visual guid=%llu entry=%u display=%u model=%s"),
-        IsMailbox?TEXT("Mailbox"):bQuestgiver?TEXT("Questgiver"):bFishingNode?TEXT("Fishing node"):IsReadable?TEXT("Readable object"):IsContainerOrSwitch?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
+        bGuildBank?TEXT("Guild vault"):IsMailbox?TEXT("Mailbox"):bQuestgiver?TEXT("Questgiver"):bFishingNode?TEXT("Fishing node"):IsReadable?TEXT("Readable object"):IsContainerOrSwitch?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
         Entity.Guid,Entity.Entry,DisplayId,**Path);
 }
 

@@ -346,12 +346,18 @@ public:
 
     /** Send banker activate to open the bank window */
     UFUNCTION(BlueprintCallable) void SendBankerActivate(int64 BankerGuid);
+    bool ActivateGuildBank(uint64 ObjectGuid);
+    bool QueryGuildBankTab(uint8 Tab);
+    void CloseGuildBank();
 
     /** Request mailbox contents from a mailbox gameobject or mailbox NPC */
     UFUNCTION(BlueprintCallable) void SendGetMailList(int64 MailboxGuid);
 
     /** Send quest accept command */
     UFUNCTION(BlueprintCallable) void SendQuestAccept(int64 QuestGiverGuid, int32 QuestId);
+    bool ConfirmAcceptQuest();
+    void DeclineQuestConfirmation();
+    bool RespondInstanceLock(bool bAccept);
     static TArray<uint8> BuildQuestAcceptPacket(uint64 Guid,uint32 QuestId,const FWowQuestDetails* Offer=nullptr);
     bool SendQuestShare(uint32 QuestId);
     bool SendSharedQuestDecline(uint32 QuestId);

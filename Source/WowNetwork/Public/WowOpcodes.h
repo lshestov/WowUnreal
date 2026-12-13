@@ -248,6 +248,8 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_CHARACTER_LOGIN_FAILED  = 0x0041;
     inline constexpr uint16 SMSG_AREA_TRIGGER_MESSAGE    = 0x02B8;
     inline constexpr uint16 SMSG_NEW_WORLD               = 0x003E;
+    inline constexpr uint16 CMSG_INSTANCE_LOCK_RESPONSE  = 0x013F;
+    inline constexpr uint16 SMSG_INSTANCE_LOCK_WARNING_QUERY = 0x0147;
 
     // Player progression opcodes
     inline constexpr uint16 SMSG_LEVELUP_INFO            = 0x01D4;
@@ -382,6 +384,8 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_QUESTUPDATE_FAILEDTIMER = 0x0197;
     inline constexpr uint16 SMSG_QUEST_UPDATE_COMPLETE   = 0x0198;
     inline constexpr uint16 SMSG_QUEST_UPDATE_ADD_KILL   = 0x0199;
+    inline constexpr uint16 CMSG_QUEST_CONFIRM_ACCEPT    = 0x019B;
+    inline constexpr uint16 SMSG_QUEST_CONFIRM_ACCEPT    = 0x019C;
     inline constexpr uint16 CMSG_PUSHQUESTTOPARTY        = 0x019D;
     inline constexpr uint16 MSG_QUEST_PUSH_RESULT        = 0x0276;
     inline constexpr uint16 CMSG_QUEST_QUERY             = 0x005C;
@@ -420,6 +424,11 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_GUILD_ROSTER            = 0x008A;
     inline constexpr uint16 SMSG_GUILD_EVENT             = 0x0092;
     inline constexpr uint16 CMSG_GUILD_ROSTER            = 0x0089;
+    inline constexpr uint16 CMSG_GUILD_BANKER_ACTIVATE   = 0x03E6;
+    inline constexpr uint16 CMSG_GUILD_BANK_QUERY_TAB    = 0x03E7;
+    inline constexpr uint16 SMSG_GUILD_BANK_LIST         = 0x03E8;
+    inline constexpr uint16 MSG_GUILD_PERMISSIONS        = 0x03FD;
+    inline constexpr uint16 MSG_GUILD_BANK_MONEY_WITHDRAWN = 0x03FE;
     inline constexpr uint16 SMSG_CHANNEL_NOTIFY          = 0x0099;
     inline constexpr uint16 SMSG_WHO                     = 0x0063;
     inline constexpr uint16 MSG_RANDOM_ROLL              = 0x01FB;

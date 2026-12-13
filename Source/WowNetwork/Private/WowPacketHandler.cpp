@@ -156,6 +156,8 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_STATUS,        &FWowPacketHandler::HandleQuestgiverStatus);
     Handlers.Add(WowOpcode::SMSG_QUEST_QUERY_RESPONSE,      &FWowPacketHandler::HandleQuestQueryResponse);
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_QUEST_DETAILS, &FWowPacketHandler::HandleQuestgiverQuestDetails);
+    Handlers.Add(WowOpcode::SMSG_QUEST_CONFIRM_ACCEPT,    &FWowPacketHandler::HandleQuestConfirmAccept);
+    Handlers.Add(WowOpcode::SMSG_INSTANCE_LOCK_WARNING_QUERY, &FWowPacketHandler::HandleInstanceLockWarning);
     Handlers.Add(WowOpcode::MSG_QUEST_PUSH_RESULT,        &FWowPacketHandler::HandleQuestShareResult);
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_REQUEST_ITEMS, &FWowPacketHandler::HandleQuestgiverRequestItems);
     Handlers.Add(WowOpcode::SMSG_QUESTGIVER_OFFER_REWARD,  &FWowPacketHandler::HandleQuestgiverOfferReward);
@@ -180,14 +182,14 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(0x0083, &FWowPacketHandler::HandleGuildInvite);
     Handlers.Add(0x0093, &FWowPacketHandler::HandleGuildResult);
     Handlers.Add(0x03FF, &FWowPacketHandler::HandleGuildLog);
-    Handlers.Add(0x03FD, &FWowPacketHandler::HandleGuildPermissions);
+    Handlers.Add(WowOpcode::MSG_GUILD_PERMISSIONS, &FWowPacketHandler::HandleGuildPermissions);
     Handlers.Add(0x03F4, &FWowPacketHandler::HandleInspectTalents);
     Handlers.Add(0x02D6, &FWowPacketHandler::HandleInspectHonor);
     Handlers.Add(0x0377, &FWowPacketHandler::HandleInspectArena);
     Handlers.Add(0x034C, &FWowPacketHandler::HandleArenaIdentity);
     Handlers.Add(0x01F2, &FWowPacketHandler::HandleTabardOpen);
     Handlers.Add(0x01F1, &FWowPacketHandler::HandleTabardResult);
-    Handlers.Add(0x03E8, &FWowPacketHandler::HandleGuildBankMetadata);
+    Handlers.Add(WowOpcode::SMSG_GUILD_BANK_LIST, &FWowPacketHandler::HandleGuildBankList);
     Handlers.Add(0x04B2,&FWowPacketHandler::HandleItemRefundInfo);
     Handlers.Add(0x04B5,&FWowPacketHandler::HandleItemRefundResult);
     Handlers.Add(WowOpcode::SMSG_GUILD_EVENT,              &FWowPacketHandler::HandleGuildEvent);
@@ -372,7 +374,7 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
     {FPacketReader Combat(Data); HandleCombatPacket(Opcode,Combat); return;}
     HandlerFunc* Found = Handlers.Find(Opcode);
     if(Opcode==0x01BA && Data.Num()>=4) { FPacketReader BankResult(Data); OnBankSlotResult.Broadcast(BankResult.ReadU32()); bHandledInline = true; }
-    if(Opcode==0x03FE && Data.Num()>=4)
+    if(Opcode==WowOpcode::MSG_GUILD_BANK_MONEY_WITHDRAWN && Data.Num()==4)
     {
         FPacketReader Withdraw(Data); const uint32 Money=Withdraw.ReadU32(); GuildWithdrawMoney=Money==MAX_uint32?-1:int64(Money); OnVendorUpdated.Broadcast();
         bHandledInline = true;
@@ -525,6 +527,7 @@ void FWowPacketHandler::HandleDestroyObject(FPacketReader& R)
     // Always remove from entity manager — the gameplay controller's OnEntityDestroyed
     // will clean up the actor.
     const bool bQuestItem = WowQuestItemProgress::Contribution(*this, Guid).Key != 0;
+    if (Guid == GuildBankGuid) CloseGuildBank();
     CacheGroupUnit(Guid); Casts.Remove(Guid); EntityManager.Remove(Guid);
     ReconcileClientControl();
     EntitiesDestroyed++;
@@ -1753,6 +1756,7 @@ void FWowPacketHandler::HandleMoveTeleport(FPacketReader& R)
     if(!ParseMovementPayload(R,Move,Time)) return;
     Entity->Movement=Move;
     LastLocalMovementGuid = 0;
+    CloseGuildBank();
     PendingSeatChange = {};
     PendingRideGuid = 0;
     OnTeleportRequest.Broadcast(Guid,OrderCounter,Time,Move.Position,Move.Orientation);
@@ -1765,6 +1769,9 @@ void FWowPacketHandler::HandleTransferPending(FPacketReader& R)
 {
     PendingTransportMapTransfer.Reset();
     if (R.Remaining() != 4 && R.Remaining() != 12) return;
+    CloseGuildBank();
+    DeclineQuestConfirmation();
+    ClearInstanceLockWarning();
     const uint32 MapId = R.ReadU32();
     const uint32 TransportEntry = R.Remaining() ? R.ReadU32() : 0;
     if (TransportEntry && R.ReadU32() == CurrentMapId)
@@ -1800,6 +1807,9 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
 
     RememberResettableInstance(CurrentMapId, MapId);
     ClearInstanceBoot();
+    CloseGuildBank();
+    DeclineQuestConfirmation();
+    ClearInstanceLockWarning();
     CurrentMapId=MapId;
     ResetTotems();
     CloseItemText();

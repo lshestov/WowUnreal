@@ -1,0 +1,159 @@
+#include "WowPacketHandler.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowGuildVaultTest, "WowUnreal.Network.GuildVault",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+namespace
+{
+template <typename T> void AppendGuildBankValue(TArray<uint8>& Bytes, T Value)
+{
+    Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+}
+
+TArray<uint8> VaultPermissions(uint32 FirstRights, uint32 SecondRights)
+{
+    TArray<uint8> Data;
+    AppendGuildBankValue(Data, uint32(3));
+    AppendGuildBankValue(Data, uint32(0));
+    AppendGuildBankValue(Data, uint32(10000));
+    Data.Add(2);
+    AppendGuildBankValue(Data, FirstRights);
+    AppendGuildBankValue(Data, uint32(FirstRights ? 4 : 0));
+    AppendGuildBankValue(Data, SecondRights);
+    AppendGuildBankValue(Data, uint32(SecondRights ? 2 : 0));
+    Data.AddZeroed(32);
+    return Data;
+}
+
+TArray<uint8> VaultList(uint8 Tab, bool bFull, uint8 Rows, uint32 Remaining = 3)
+{
+    TArray<uint8> Data;
+    AppendGuildBankValue(Data, uint64(0x100000154));
+    Data.Add(Tab);
+    AppendGuildBankValue(Data, Remaining);
+    Data.Add(bFull ? 1 : 0);
+    if (Tab == 0 && bFull)
+        Data.Append({2, 'C','l','o','t','h',0, 'c','l','o','t','h',0, 'G','e','m','s',0, 'g','e','m','s',0});
+    Data.Add(Rows);
+    return Data;
+}
+
+void AppendVaultItem(TArray<uint8>& Data, uint8 Slot, uint32 Item, uint32 Count)
+{
+    Data.Add(Slot);
+    AppendGuildBankValue(Data, Item);
+    if (!Item) return;
+    AppendGuildBankValue(Data, uint32(0x10)); // Flags.
+    AppendGuildBankValue(Data, int32(-7)); // Random property.
+    AppendGuildBankValue(Data, uint32(81)); // Conditional suffix seed.
+    AppendGuildBankValue(Data, Count);
+    AppendGuildBankValue(Data, uint32(6)); // Permanent enchantment.
+    Data.Append({3, 1, 2}); // Spell charges, one socket, socket index.
+    AppendGuildBankValue(Data, uint32(4));
+}
+}
+
+bool FWowGuildVaultTest::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    constexpr uint64 Vault = 0xF110000101000011;
+    constexpr uint8 PlayerGuid = 77;
+    TArray<TPair<uint32,TArray<uint8>>> Sent;
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data) { Sent.Emplace(Op, Data); });
+
+    Handler.EntityManager.LocalPlayerGuid = PlayerGuid;
+    auto& Player = Handler.EntityManager.PromoteToTyped(PlayerGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(PlayerField::GUILD_ID, 42);
+    Player.SetField(PlayerField::GUILD_RANK, 3);
+
+    auto Initial = VaultList(0, true, 2);
+    AppendVaultItem(Initial, 0, 2589, 12);
+    AppendVaultItem(Initial, 97, 2592, 20);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+    TestFalse(TEXT("Unsolicited metadata cannot open the vault"), Handler.GuildBankOpen);
+
+    Handler.RequestGuildPermissions(); // A normal guild window refresh is already pending.
+    TestTrue(TEXT("Valid activation tracks the object"), Handler.ActivateGuildBank(Vault) && Handler.GuildBankGuid == Vault);
+    TestTrue(TEXT("Activation first asks for fresh permissions"),
+        Sent.Num() == 2 && Sent.Last().Key == WowOpcode::MSG_GUILD_PERMISSIONS && Sent.Last().Value.IsEmpty());
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(1, 0));
+    TestEqual(TEXT("An older permissions reply cannot start activation"), Sent.Num(), 2);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+    TestFalse(TEXT("A late full list cannot cross the permissions fence"), Handler.GuildBankOpen);
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(1, 0));
+    TestTrue(TEXT("Activation sends the fixed GUID and full-update byte"),
+        Sent.Num() == 3 && Sent.Last().Key == WowOpcode::CMSG_GUILD_BANKER_ACTIVATE
+        && Sent.Last().Value == TArray<uint8>({0x11,0,0,1,1,0,0x10,0xF1,1}));
+
+    auto Truncated = Initial;
+    Truncated.Pop();
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Truncated);
+    TestTrue(TEXT("Malformed activation is atomic"), !Handler.GuildBankOpen && Handler.GuildBankTabNames.IsEmpty());
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+    if (!TestTrue(TEXT("Valid activation publishes two tab names and icons"),
+        Handler.GuildBankOpen && Handler.GuildBankTabNames.Num() == 2
+        && Handler.GuildBankTabNames[0].Name == TEXT("Cloth") && Handler.GuildBankTabNames[1].Icon == TEXT("gems"))) return false;
+    TestEqual(TEXT("Balance uses all 64 bits"), Handler.GuildBankMoney, uint64(0x100000154));
+    const auto* Item = Handler.GuildBankItems[0].Find(97);
+    TestTrue(TEXT("Last slot retains its original stack and conditional property fields"),
+        Item && Item->ItemId == 2592 && Item->Count == 20 && Item->RandomPropertyId == -7 && Item->RandomPropertySeed == 81);
+    TestEqual(TEXT("The bank reports the member's finite remaining withdrawals"), Handler.GuildBankRemainingWithdraw[0], 3u);
+    TestFalse(TEXT("A hidden tab cannot send a query"), Handler.QueryGuildBankTab(1));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, VaultList(1, true, 0));
+    TestFalse(TEXT("A full reply for an unrequested tab has no effect"), Handler.GuildBankTabLoaded[1]);
+
+    auto Partial = VaultList(0, false, 2, 2);
+    AppendVaultItem(Partial, 0, 0, 0);
+    AppendVaultItem(Partial, 34, 4306, 8);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Partial);
+    TestTrue(TEXT("Partial updates remove explicit empty rows and keep untouched slots"),
+        !Handler.GuildBankItems[0].Contains(0) && Handler.GuildBankItems[0].Contains(34)
+        && Handler.GuildBankItems[0].Contains(97) && Handler.GuildBankRemainingWithdraw[0] == 2);
+
+    TestTrue(TEXT("A viewable tab can request a new snapshot"), Handler.QueryGuildBankTab(0));
+    TestTrue(TEXT("Tab query sends the fixed GUID, zero-based tab and full-update byte"),
+        Sent.Last().Key == WowOpcode::CMSG_GUILD_BANK_QUERY_TAB
+        && Sent.Last().Value == TArray<uint8>({0x11,0,0,1,1,0,0x10,0xF1,0,1}));
+    TestFalse(TEXT("The same tab holds one pending request"), Handler.QueryGuildBankTab(0));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, VaultList(0, true, 0));
+    TestTrue(TEXT("An empty full reply replaces the old contents"), Handler.GuildBankTabLoaded[0] && Handler.GuildBankItems[0].IsEmpty());
+
+    Handler.QueryGuildBankTab(0);
+    Handler.CloseGuildBank();
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+    TestTrue(TEXT("Closing discards pending replies and cached rows"), !Handler.GuildBankGuid && !Handler.GuildBankOpen
+        && Handler.GuildBankTabNames.IsEmpty() && !Handler.GuildBankTabLoaded[0] && Handler.GuildBankMoney == 0);
+    Handler.ActivateGuildBank(Vault);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(0, 1));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+    TestTrue(TEXT("Activation can open a vault when tab zero's serialized items are private"),
+        Handler.GuildBankOpen && !Handler.CanViewGuildBankTab(0) && Handler.GuildBankItems[0].IsEmpty()
+        && !Handler.GuildBankTabLoaded[0] && Handler.CanViewGuildBankTab(1));
+    Handler.QueryGuildBankTab(1);
+    auto Second = VaultList(1, true, 1, 2);
+    AppendVaultItem(Second, 40, 1206, 5);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second);
+    TestTrue(TEXT("A member can load the other visible tab"),
+        Handler.GuildBankTabLoaded[1] && Handler.GuildBankItems[1].Contains(40));
+
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(0, 0));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Second);
+    TestTrue(TEXT("Revoked view rights purge existing rows and reject subsequent replies"),
+        !Handler.CanViewGuildBankTab(1) && Handler.GuildBankItems[1].IsEmpty() && !Handler.GuildBankTabLoaded[1]);
+
+    TArray<uint8> LeaveGuild{1,0,0,0, 0,1,PlayerGuid}; // one VALUES block with a packed GUID.
+    const uint16 Field = PlayerField::GUILD_ID;
+    const uint8 Words = uint8(Field / 32 + 1);
+    LeaveGuild.Add(Words);
+    const int32 MaskOffset = LeaveGuild.AddZeroed(Words * 4);
+    LeaveGuild[MaskOffset + Field / 8] = uint8(1u << (Field % 8));
+    AppendGuildBankValue(LeaveGuild, uint32(0));
+    Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, LeaveGuild);
+    TestTrue(TEXT("Leaving the guild closes the active vault"), !Handler.GuildBankGuid && Handler.GuildBankTabNames.IsEmpty());
+    TestFalse(TEXT("A player without a guild cannot activate its vault"), Handler.ActivateGuildBank(Vault));
+    return true;
+}
+#endif

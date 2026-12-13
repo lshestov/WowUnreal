@@ -1551,6 +1551,7 @@ void AWowGameplayController::Tick(float DeltaTime)
     if (ConnectionManager)
     {
         auto& Packets = ConnectionManager->PacketHandler;
+        if (Packets.GuildBankGuid) CheckGuildBankInteraction(Packets.GuildBankGuid);
         if (Packets.Auction.Guid && GetPawn())
         {
             const auto* Auctioneer = Packets.EntityManager.FindUnit(Packets.Auction.Guid);
@@ -3703,6 +3704,7 @@ void AWowGameplayController::InteractWithTarget()
 	}
 
 	if (!TargetEntity->IsUnit()) return;
+	if (ConnectionManager->PacketHandler.GuildBankGuid) ConnectionManager->CloseGuildBank();
 
 	// A rendered corpse can outlive its loot. Only the current server fields,
 	// not the animation/death cache, decide whether a loot request is valid.

@@ -362,6 +362,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	}
 	WowMirrorTimerUi::FixFrameHandlers(*LuaVM);
 	WowPetActionUi::InstallTooltipRefresh(*LuaVM);
+    WowLuaApi::InstallQuestConfirmationDialog(*LuaVM);
 
     // The stock name is centred over a slightly wider painted strip. Use its
     // available width so Slate's glyph advances don't cut off the two ends.
@@ -654,6 +655,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdateDeathState(LuaVM->GetState());
         WowLuaApi::UpdateLootState(LuaVM->GetState());
         WowLuaApi::UpdateGuildState(LuaVM->GetState());
+        WowLuaApi::UpdateGuildBank(LuaVM->GetState());
         WowLuaApi::UpdateSocialState(LuaVM->GetState());
         WowLuaApi::UpdateWhoState(LuaVM->GetState());
         FWowCombatLogUi::UpdatePendingCastErrors(LuaVM->GetState());
@@ -663,6 +665,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdateTabardState(LuaVM->GetState());
         WowLuaApi::UpdatePvpState(LuaVM->GetState());
         DispatchInstanceResetNotices();
+        WowLuaApi::UpdateWorldConfirmations(LuaVM->GetState());
         WowLuaApi::UpdateLfgState(LuaVM->GetState());
         WowLuaApi::UpdateAchievementState(LuaVM->GetState());
         WowLuaApi::UpdateUnitReactions(LuaVM->GetState());

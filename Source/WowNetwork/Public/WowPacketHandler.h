@@ -160,6 +160,15 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnInitialSpells, const TArray<uint32>& /*Sp
 DECLARE_MULTICAST_DELEGATE(FOnActionButtonsUpdated);
 DECLARE_DELEGATE_TwoParams(FOnWowAttackModeChanged, bool /* Ranged */, bool /* Active */);
 
+struct FWowGuildBankItem
+{
+    uint32 ItemId = 0;
+    uint32 Count = 0;
+    uint32 Flags = 0;
+    int32 RandomPropertyId = 0;
+    uint32 RandomPropertySeed = 0;
+};
+
 // Simple byte-stream reader for packet payloads
 struct FPacketReader
 {
@@ -352,6 +361,15 @@ public:
     uint32 BindAreaId=0;
     bool bShowBinderConfirmation=false;
     void ResetGossipState();
+    struct FQuestAcceptConfirmation
+    {
+        uint32 QuestId = 0;
+        FString Title;
+        uint64 PlayerGuid = 0;
+        uint32 Revision = 0;
+    } QuestAcceptConfirmation;
+    bool ConfirmAcceptQuest();
+    void DeclineQuestConfirmation();
 
     struct FStablePet
     {
@@ -579,6 +597,15 @@ public:
     bool CorpseKnown=false,CorpseRequested=false;
     double CorpseDeadline=0;
     void ResetMapState();
+    struct FInstanceLockWarning
+    {
+        double Deadline = 0.0;
+        uint32 CompletedEncountersMask = 0;
+        bool Extending = false;
+        uint32 Revision = 0;
+    } InstanceLockWarning;
+    bool RespondInstanceLock(bool bAccept);
+    void ClearInstanceLockWarning();
     int32 InstanceBootSeconds(double Now) const;
     uint32 DungeonDifficulty=0,RaidDifficulty=0;
     uint32 InstanceDifficulty=0, DynamicDifficulty=0;
@@ -710,6 +737,21 @@ public:
     struct FGuildBankTabName {FString Name,Icon;};
     TArray<FGuildBankTabName> GuildBankTabNames;
     FWowGuildRankAccess GuildBankMemberAccess;
+    static constexpr uint8 GuildBankMaxTabs = 6;
+    static constexpr uint8 GuildBankMaxSlots = 98;
+    uint64 GuildBankGuid = 0;
+    uint64 GuildBankMoney = 0;
+    bool GuildBankOpen = false;
+    uint32 GuildBankRevision = 0;
+    uint32 GuildBankTabRevision[GuildBankMaxTabs] = {};
+    uint32 GuildBankRemainingWithdraw[GuildBankMaxTabs] = {};
+    bool GuildBankTabLoaded[GuildBankMaxTabs] = {};
+    TMap<uint8, FWowGuildBankItem> GuildBankItems[GuildBankMaxTabs];
+    bool ActivateGuildBank(uint64 ObjectGuid);
+    bool QueryGuildBankTab(uint8 Tab);
+    void CloseGuildBank();
+    bool CanViewGuildBankTab(uint8 Tab) const;
+    void RequestGuildPermissions();
     struct FTabardState {uint64 Vendor=0; bool Open=false,Pending=false,HasResult=false; uint32 Revision=0,ResultRevision=0,Error=0; double SentAt=0;} Tabard;
     void ResetGuildState();
 
@@ -1309,6 +1351,8 @@ private:
     void HandleQuestQueryResponse(FPacketReader& R);
     void HandleQuestgiverQuestDetails(FPacketReader& R);
     void HandleQuestShareResult(FPacketReader& R);
+    void HandleQuestConfirmAccept(FPacketReader& R);
+    void HandleInstanceLockWarning(FPacketReader& R);
     void HandleQuestgiverRequestItems(FPacketReader& R);
     void HandleQuestgiverOfferReward(FPacketReader& R);
     void HandleQuestgiverQuestComplete(FPacketReader& R);
@@ -1370,7 +1414,15 @@ private:
     void HandleGuildResult(FPacketReader& R);
     void HandleGuildLog(FPacketReader& R);
     void HandleGuildPermissions(FPacketReader& R);
-    void HandleGuildBankMetadata(FPacketReader& R);
+    void HandleGuildBankList(FPacketReader& R);
+    void CheckGuildBankMembership();
+    uint32 GuildPermissionGuildId = 0;
+    uint32 GuildPermissionRepliesPending = 0;
+    uint32 GuildBankPlayerRank = 0;
+    uint32 GuildBankPermissionRank = 0;
+    bool GuildBankAwaitingPermissions = false;
+    bool GuildBankAwaitingActivation = false;
+    bool GuildBankTabPending[GuildBankMaxTabs] = {};
     void HandleTabardOpen(FPacketReader& R);
     void HandleTabardResult(FPacketReader& R);
     void HandleItemRefundInfo(FPacketReader& R);

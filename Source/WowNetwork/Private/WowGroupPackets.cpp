@@ -45,6 +45,7 @@ void FWowPacketHandler::CacheGroupUnit(uint64 Guid)
 
 void FWowPacketHandler::ResetGroupState()
 {
+    DeclineQuestConfirmation();
     const bool Icons=RaidTargets.HasAnyIcons(),Ready=ReadyCheck.bActive;
     GroupInfo.Clear(); RemoteGroupMembers.Reset(); PendingGroupInviter.Empty(); RaidTargets.Clear(); ReadyCheck.Clear(); ++GroupRevision; ++RemoteGroupRevision;
     if(!LootRolls.IsEmpty()) {LootRolls.Reset(); ++LootRollRevision;}
@@ -125,6 +126,8 @@ void FWowPacketHandler::HandleGroupList(FPacketReader& R)
     if (!Count && bPassOnGroupLoot) SetPassOnGroupLoot(false);
     if(!Incoming.LeaderGuid && !Count) {ResetGroupState(); return;}
     if(!Incoming.GroupGuid) return;
+    if (QuestAcceptConfirmation.PlayerGuid && !Guids.Contains(QuestAcceptConfirmation.PlayerGuid))
+        DeclineQuestConfirmation();
     Incoming.MemberCount=uint8(Count+1);
     const bool Changed=GroupInfo.GroupGuid!=Incoming.GroupGuid;
     const bool ClearIcons=Changed && RaidTargets.HasAnyIcons();

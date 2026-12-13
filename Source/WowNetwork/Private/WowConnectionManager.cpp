@@ -1705,6 +1705,11 @@ void UWowConnectionManager::SendQuestChooseReward(int64 QuestGiverGuid, int32 Qu
 void UWowConnectionManager::SendRawPacket(uint32 Opcode, const TArray<uint8>& Data)
 {
     if (!WorldSocket.IsValid()) return;
+    if (Opcode == WowOpcode::MSG_GUILD_PERMISSIONS && Data.IsEmpty())
+    {
+        PacketHandler.RequestGuildPermissions();
+        return;
+    }
     WorldSocket->SendPacket(Opcode, Data);
 }
 
@@ -1832,6 +1837,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.ResetGroupState();
     PacketHandler.ResetChannels();
     PacketHandler.ResetMapState();
+    PacketHandler.ClearInstanceLockWarning();
     PacketHandler.ResetGossipState();
     PacketHandler.Merchant.Clear();
     PacketHandler.CurrentBankerGuid = 0;

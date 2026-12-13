@@ -80,6 +80,99 @@ struct FHudFixture
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudQueuedWorldConfirmations, "WowUnreal.Hud.QueuedWorldConfirmations",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudQueuedWorldConfirmations::RunTest(const FString&)
+{
+    TStrongObjectPtr<UWowConnectionManager> Connection{NewObject<UWowConnectionManager>()};
+    FHudFixture F;
+    F.Context.ConnectionManager = Connection.Get();
+    auto& Handler = Connection->PacketHandler;
+    Handler.PlayerNameCache.Add(42, TEXT("Groupmate"));
+
+    // Model the FrameXML popup slots and its fallback OnCancel() when no slot exists.
+    if (!TestTrue(TEXT("Install a full popup stack and listen for the standard events"), F.Lua.ExecuteString(TEXT(R"LUA(
+        function UnitIsDeadOrGhost() return false end
+        function InCinematic() return false end
+        STATICPOPUP_NUMDIALOGS = 4
+        StaticPopupDialogs = {QUEST_ACCEPT = {}, QUEST_ACCEPT_LOG_FULL = {}, INSTANCE_LOCK = {}}
+        RaidCancels, QuestEvents, RaidEvents = 0, 0, 0
+        StaticPopupDialogs.INSTANCE_LOCK.OnCancel = function()
+            RaidCancels = RaidCancels + 1
+            RespondInstanceLock(false)
+        end
+        for i = 1, STATICPOPUP_NUMDIALOGS do
+            _G['StaticPopup' .. i] = {shown = true, IsShown = function(self) return self.shown end}
+        end
+        function StaticPopup_FindVisible(which)
+            for i = 1, STATICPOPUP_NUMDIALOGS do
+                local frame = _G['StaticPopup' .. i]
+                if frame:IsShown() and frame.which == which then return frame end
+            end
+        end
+        function StaticPopup_Hide(which)
+            local frame = StaticPopup_FindVisible(which)
+            if frame then frame.shown = false end
+        end
+        local function show(which)
+            local frame = StaticPopup_FindVisible(which)
+            if frame then return frame end
+            for i = 1, STATICPOPUP_NUMDIALOGS do
+                frame = _G['StaticPopup' .. i]
+                if not frame:IsShown() then
+                    frame.shown, frame.which = true, which
+                    return frame
+                end
+            end
+            StaticPopupDialogs[which].OnCancel()
+        end
+        local observer = CreateFrame('Frame', nil, UIParent)
+        observer:RegisterEvent('QUEST_ACCEPT_CONFIRM')
+        observer:RegisterEvent('INSTANCE_LOCK_START')
+        observer:SetScript('OnEvent', function(self, event, sharer, title)
+            if event == 'QUEST_ACCEPT_CONFIRM' then
+                assert(sharer == 'Groupmate')
+                QuestEvents, QuestTitle = QuestEvents + 1, title
+                show('QUEST_ACCEPT')
+            elseif event == 'INSTANCE_LOCK_START' then
+                RaidEvents = RaidEvents + 1
+                show('INSTANCE_LOCK')
+            end
+        end)
+    )LUA")))) return false;
+    WowLuaApi::InstallQuestConfirmationDialog(F.Lua);
+    const auto Tick = [&F] { WowLuaApi::UpdateWorldConfirmations(F.Lua.GetState()); };
+    Handler.HandlePacket(WowOpcode::SMSG_QUEST_CONFIRM_ACCEPT, {1,0,0,0,'O','l','d',0,42,0,0,0,0,0,0,0});
+    Handler.HandlePacket(WowOpcode::SMSG_INSTANCE_LOCK_WARNING_QUERY, {0x60,0xEA,0,0,1,0,0,0,0});
+    Tick();
+    TestTrue(TEXT("A busy stack neither announces nor discards either confirmation"),
+        F.Lua.ExecuteString(TEXT("assert(QuestEvents == 0 and RaidEvents == 0 and RaidCancels == 0)")) &&
+        Handler.QuestAcceptConfirmation.QuestId == 1 && Handler.InstanceLockWarning.Deadline > 0);
+    TestTrue(TEXT("No-frame cancellations and an unseen quest do not consume pending state"),
+        F.Lua.ExecuteString(TEXT("StaticPopupDialogs.QUEST_ACCEPT.OnCancel(); StaticPopupDialogs.INSTANCE_LOCK.OnCancel(); DeclineQuestConfirmation(); assert(RaidCancels == 0)")) &&
+        Handler.QuestAcceptConfirmation.QuestId == 1);
+
+    F.Lua.ExecuteString(TEXT("StaticPopup1.shown = false"));
+    Tick();
+    TestTrue(TEXT("The first free slot presents the existing quest once"), F.Lua.ExecuteString(TEXT(
+        "assert(QuestEvents == 1 and QuestTitle == 'Old' and RaidEvents == 0 and StaticPopup_FindVisible('QUEST_ACCEPT'))")));
+    F.Lua.ExecuteString(TEXT("StaticPopup2.shown = false"));
+    Tick();
+    Tick();
+    TestTrue(TEXT("The next free slot presents the raid warning once"), F.Lua.ExecuteString(TEXT(
+        "assert(QuestEvents == 1 and RaidEvents == 1 and RaidCancels == 0 and StaticPopup_FindVisible('INSTANCE_LOCK'))")));
+
+    Handler.HandlePacket(WowOpcode::SMSG_QUEST_CONFIRM_ACCEPT, {2,0,0,0,'N','e','w',0,42,0,0,0,0,0,0,0});
+    TestTrue(TEXT("A click on the preceding quest popup cannot cancel the replacement"),
+        F.Lua.ExecuteString(TEXT("StaticPopupDialogs.QUEST_ACCEPT.OnCancel(assert(StaticPopup_FindVisible('QUEST_ACCEPT')), nil, 'clicked')")) &&
+        Handler.QuestAcceptConfirmation.QuestId == 2);
+    Tick();
+    TestTrue(TEXT("The replacement is shown with its new title and its own cancel still works"),
+        F.Lua.ExecuteString(TEXT("assert(QuestEvents == 2 and QuestTitle == 'New'); StaticPopupDialogs.QUEST_ACCEPT.OnCancel(assert(StaticPopup_FindVisible('QUEST_ACCEPT')), nil, 'clicked')")) &&
+        Handler.QuestAcceptConfirmation.QuestId == 0);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudSecureFunctionHooks, "WowUnreal.Hud.SecureFunctionHooks",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FHudSecureFunctionHooks::RunTest(const FString&)

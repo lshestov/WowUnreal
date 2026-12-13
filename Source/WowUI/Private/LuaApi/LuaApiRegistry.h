@@ -24,6 +24,7 @@ struct FWowMinimapUiView;
 struct FWowGroupUiView;
 struct FWowLootUiView;
 struct FWowGuildUiView;
+struct FWowGuildBankUiView;
 struct FWowInspectUiView;
 struct FWowTabardUiView;
 struct FWowPvpUiView;
@@ -92,6 +93,15 @@ struct FWowLuaContext
     double VehicleAimTime = 0;
     TSharedPtr<FWowLootUiView> LootUi;
     TSharedPtr<FWowGuildUiView> GuildUi;
+    TSharedPtr<FWowGuildBankUiView> GuildBankUi;
+    struct FWorldConfirmationUi
+    {
+        uint32 QuestRevision = 0;
+        uint32 LockRevision = 0;
+        double QuestNameDeadline = 0;
+        bool bQuestShown = false;
+        bool bLockShown = false;
+    } WorldConfirmationUi;
     TSharedPtr<FWowInspectUiView> InspectUi;
     TSharedPtr<FWowTabardUiView> TabardUi;
     TSharedPtr<FWowPvpUiView> PvpUi;
@@ -229,6 +239,13 @@ namespace WowLuaApi
     bool IsAutoLooting(lua_State* L);
     void UpdateLootState(lua_State* L);
     void RegisterGuildApi(lua_State* L);
+    void RegisterGuildBankApi(lua_State* L);
+    void UpdateGuildBank(lua_State* L);
+    void InstallGuildBankPanel(FWowLuaVM& Lua);
+    int SetGuildBankItemTooltip(lua_State* L);
+    void RegisterWorldConfirmationApi(lua_State* L);
+    void InstallQuestConfirmationDialog(FWowLuaVM& Lua);
+    void UpdateWorldConfirmations(lua_State* L);
     void RegisterSocialApi(lua_State* L);
     void UpdateSocialState(lua_State* L);
     void RegisterWhoApi(lua_State* L);

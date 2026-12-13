@@ -312,6 +312,7 @@ void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
     {
         for (const uint64 Removed : Update.Removed)
         {
+            if (Removed == GuildBankGuid) CloseGuildBank();
             CacheGroupUnit(Removed);
             EntityManager.Remove(Removed);
             ++EntitiesDestroyed;
@@ -324,6 +325,8 @@ void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
         if (!Entity) return;
         const int32 PreviousHealth = Entity->IsUnit() ? Entity->GetHealth() : 0;
         ApplyUpdateFields(Update.Fields, *Entity);
+        if (Guid == EntityManager.LocalPlayerGuid && GuildPermissionGuildId)
+            CheckGuildBankMembership();
         if (PreviousHealth > 0 && Entity->IsUnit() && Entity->GetHealth() == 0)
         {
             RecordUnitDeath(Guid);
@@ -337,7 +340,10 @@ void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
             if (Entity->Scale == 0.f) Entity->Scale = 1.f;
         }
         if (Guid == EntityManager.LocalPlayerGuid && Entity->IsUnit() && Entity->GetHealth() == 0)
+        {
+            CloseGuildBank();
             OnPlayerDeath.Broadcast();
+        }
         ++EntitiesUpdated;
         EntityManager.OnEntityUpdated.Broadcast(*Entity);
         return;

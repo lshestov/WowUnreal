@@ -3955,6 +3955,7 @@ static const luaL_Reg FrameMethods[] =
 	{"SetPetAction", WowLuaApi::SetPetActionTooltip},
 	{"SetPossession", WowLuaApi::SetPossessionTooltip},
 	{"SetHyperlink", WowLuaApi::SetHyperlinkTooltip},
+    {"SetGuildBankItem", WowLuaApi::SetGuildBankItemTooltip},
 	{"SetHyperlinkCompareItem", WowLuaApi::SetHyperlinkCompareItem},
 	{"AddLine", LF_TooltipAddLine},
     {"AddTexture", LF_TooltipAddTexture},

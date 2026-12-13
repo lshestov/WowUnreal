@@ -10,6 +10,9 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowAddon, Log, All);
 
@@ -78,8 +81,26 @@ FString ResolveWowPath(const FString& BaseDirectory, const FString& RelativePath
 		return Candidate;
 	}
 
-	return NormalizeWowPath(BaseDirectory + Candidate);
+	// A leading ".." only has meaning relative to the file that contains the include.
+	const FString Resolved = NormalizeWowPath(BaseDirectory + RelativePath);
+	return Resolved.StartsWith(TEXT("Interface\\"), ESearchCase::IgnoreCase) ? Resolved : FString();
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowAddonRelativePathTest, "WowUnreal.Hud.AddonRelativePaths",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FWowAddonRelativePathTest::RunTest(const FString&)
+{
+	const FString Base = TEXT("Interface\\AddOns\\Blizzard_GuildBankUI\\");
+	TestEqual(TEXT("Stock shared include"), ResolveWowPath(Base, TEXT("..\\..\\FrameXML\\UIPanelTemplates.xml")),
+		FString(TEXT("Interface\\FrameXML\\UIPanelTemplates.xml")));
+	TestEqual(TEXT("Local script"), ResolveWowPath(Base + TEXT("Views\\"), TEXT("../Bank.lua")), Base + TEXT("Bank.lua"));
+	TestEqual(TEXT("Rooted include"), ResolveWowPath(Base, TEXT("Interface/FrameXML/ItemButtonTemplate.xml")),
+		FString(TEXT("Interface\\FrameXML\\ItemButtonTemplate.xml")));
+	TestTrue(TEXT("No loose file outside Interface"), ResolveWowPath(Base, TEXT("../../../Outside.lua")).IsEmpty());
+	return true;
+}
+#endif
 
 struct FAddonFiles
 {
@@ -96,7 +117,7 @@ FAddonFiles AddonFilesFromMpq(FMpqManager* Mpq)
 
 bool TryReadWowFile(const FAddonFiles& Files, const FString& InPath, TArray<uint8>& OutData)
 {
-	if (!Files.IsValid())
+	if (!Files.IsValid() || InPath.IsEmpty())
 	{
 		return false;
 	}
@@ -696,6 +717,8 @@ bool LoadAddonInternal(
 
     if (AddonName.Equals(TEXT("Blizzard_Calendar"), ESearchCase::IgnoreCase))
         WowLuaApi::InstallCalendarMenus(*LuaVM);
+    if (AddonName.Equals(TEXT("Blizzard_GuildBankUI"), ESearchCase::IgnoreCase))
+        WowLuaApi::InstallGuildBankPanel(*LuaVM);
 
 	MarkAddonLoadedInternal(AddonName);
 	if (EventSystem)

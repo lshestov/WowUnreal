@@ -525,6 +525,7 @@ namespace WowGameObjectType
     inline constexpr uint8 MO_TRANSPORT = 15;
     inline constexpr uint8 FISHING_NODE = 17;
     inline constexpr uint8 MAILBOX = 19;
+    inline constexpr uint8 GUILD_BANK = 34;
 }
 
 namespace WowMailMessageType
