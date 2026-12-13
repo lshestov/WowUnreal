@@ -169,16 +169,34 @@ static bool SendGuildSyncFixture(UWowConnectionManager& Connection, const FStrin
         WriteText(Rename ? "Interface\\Icons\\INV_Misc_Coin_01" : "Interface\\Icons\\INV_Misc_Bag_10");
         Connection.SendRawPacket(0x3EB, Body);
     }
-    else if (Action == TEXT("move") || Action == TEXT("restore_item"))
+    else if (Action == TEXT("move") || Action == TEXT("restore_item") ||
+             Action == TEXT("cross_move") || Action == TEXT("cross_restore") ||
+             Action == TEXT("split_move") || Action == TEXT("split_restore") || Action == TEXT("split_reject"))
     {
-        const uint8 From = Action == TEXT("move") ? 13 : 12;
-        const uint8 To = From == 13 ? 12 : 13;
-        const auto* Stack = Packets.GuildBankItems[0].Find(From);
-        if (!Stack || Stack->ItemId != 2592 || Stack->Count != 7 || Packets.GuildBankItems[0].Contains(To)) return false;
+        const bool Reject = Action == TEXT("split_reject");
+        const bool Split = Action == TEXT("split_move") || Reject;
+        const bool Merge = Action == TEXT("split_restore");
+        const bool Forward = Action == TEXT("move") || Action == TEXT("cross_move") || Split;
+        const uint8 From = Forward ? 13 : 12;
+        const uint8 To = Forward && !Reject ? 12 : 13;
+        const uint8 FromTab = Action == TEXT("cross_restore") || Merge ? 1 : 0;
+        const uint8 ToTab = Action == TEXT("cross_move") || Split ? 1 : 0;
+        if (!Packets.CanViewGuildBankTab(FromTab) || !Packets.CanViewGuildBankTab(ToTab) ||
+            !Packets.GuildBankTabLoaded[FromTab] || !Packets.GuildBankTabLoaded[ToTab]) return false;
+        const auto* Stack = Packets.GuildBankItems[FromTab].Find(From);
+        if (!Stack || Stack->ItemId != 2592 || Stack->Count != (Merge ? 3 : 7)) return false;
+        const auto* Destination = Packets.GuildBankItems[ToTab].Find(To);
+        // Only the two seeded stacks may participate, even for the expected rejection.
+        if (Reject || Merge)
+        {
+            if (!Destination || Destination->ItemId != (Reject ? 2589u : 2592u) ||
+                Destination->Count != (Reject ? 11 : 4)) return false;
+        }
+        else if (Destination) return false;
         Write(uint8(1)); // BankOnly
-        Write(uint8(0)); Write(To); Write(uint32(0));
-        Write(uint8(0)); Write(From); Write(Stack->ItemId);
-        Write(uint8(0)); Write(int32(0)); // whole stack
+        Write(ToTab); Write(To); Write(uint32(Destination ? Destination->ItemId : 0));
+        Write(FromTab); Write(From); Write(Stack->ItemId);
+        Write(uint8(0)); Write(int32(Split ? 3 : 0));
         Connection.SendRawPacket(0x3E9, Body);
     }
     else return false;
