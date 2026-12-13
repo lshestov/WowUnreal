@@ -203,6 +203,91 @@ static bool SendGuildSyncFixture(UWowConnectionManager& Connection, const FStrin
     else return false;
     return true;
 }
+
+static const FWowPlayerEntity* VaultInterruptionFixture(UWowConnectionManager& Connection)
+{
+    auto& Bank = Connection.PacketHandler;
+    const auto* Player = Bank.EntityManager.GetLocalPlayer();
+    const auto* Guild = Bank.Guilds.Find(1);
+    const auto* Object = Bank.EntityManager.FindGameObject(Bank.GuildBankGuid);
+    const auto Realms = Connection.GetCachedRealms();
+    if (Realms.Num() != 1 || Realms[0].Address != TEXT("127.0.0.1") || Realms[0].Port != 8085 ||
+        !Connection.GetAccountName().StartsWith(TEXT("QA_UI_")) || !Player ||
+        Player->GetField(PlayerField::GUILD_ID) != 1 || !Guild || Guild->Name != TEXT("Vault Packet QA") ||
+        Connection.GetState() != EWowSessionState::WorldInGame || !Bank.GuildBankOpen || Bank.IsGuildBankRefreshing() ||
+        !Object || Object->Entry != 187329 || Object->GetGameObjectType() != WowGameObjectType::GUILD_BANK ||
+        Bank.GuildBankTabNames.Num() != 2 || Bank.GuildBankTabNames[0].Name != TEXT("Supplies") ||
+        Bank.GuildBankTabNames[1].Name != TEXT("Reserve") || Bank.GuildBankMoney != 123456) return nullptr;
+
+    const uint32 Rank = Player->GetField(PlayerField::GUILD_RANK);
+    const FString Character = Connection.GetCharacterName();
+    const bool bMember = Character == TEXT("Banktester") && Player->Guid == 1 && Rank == 4;
+    const bool bLeader = Character == TEXT("Bankkeeper") && Player->Guid == 2 && Rank == 0;
+    return bMember || bLeader ? Player : nullptr;
+}
+
+static TSharedPtr<FJsonObject> VaultInterruptionSnapshot(const UWowConnectionManager& Connection, const FWowPlayerEntity& Player)
+{
+    const auto& Bank = Connection.PacketHandler;
+    auto Snapshot = MakeShared<FJsonObject>();
+    Snapshot->SetNumberField(TEXT("playerCopper"), Player.GetCoinage());
+    Snapshot->SetNumberField(TEXT("vaultCopper"), double(Bank.GuildBankMoney));
+    Snapshot->SetBoolField(TEXT("cursorHasPayload"), Connection.HasCursorPayload());
+    TArray<TSharedPtr<FJsonValue>> Inventory, Tabs;
+    for (const auto* Item : Bank.EntityManager.GetInventoryItems(false, false))
+    {
+        auto Stack = MakeShared<FJsonObject>();
+        Stack->SetStringField(TEXT("guid"), FString::Printf(TEXT("%llu"), Item->Guid));
+        Stack->SetNumberField(TEXT("entry"), Item->Entry);
+        Stack->SetNumberField(TEXT("count"), Item->GetStackCount());
+        Inventory.Add(MakeShared<FJsonValueObject>(Stack));
+    }
+    for (uint8 Tab = 0; Tab < 2; ++Tab)
+    {
+        auto TabState = MakeShared<FJsonObject>();
+        TabState->SetBoolField(TEXT("viewable"), Bank.CanViewGuildBankTab(Tab));
+        TabState->SetBoolField(TEXT("loaded"), Bank.GuildBankTabLoaded[Tab]);
+        TabState->SetNumberField(TEXT("remaining"), Bank.GuildBankRemainingWithdraw[Tab]);
+        TArray<TSharedPtr<FJsonValue>> Slots;
+        for (const auto& Pair : Bank.GuildBankItems[Tab])
+        {
+            auto Slot = MakeShared<FJsonObject>();
+            Slot->SetNumberField(TEXT("slot"), Pair.Key);
+            Slot->SetNumberField(TEXT("entry"), Pair.Value.ItemId);
+            Slot->SetNumberField(TEXT("count"), Pair.Value.Count);
+            Slots.Add(MakeShared<FJsonValueObject>(Slot));
+        }
+        TabState->SetArrayField(TEXT("slots"), Slots);
+        Tabs.Add(MakeShared<FJsonValueObject>(TabState));
+    }
+    Snapshot->SetArrayField(TEXT("inventory"), Inventory);
+    Snapshot->SetArrayField(TEXT("tabs"), Tabs);
+    return Snapshot;
+}
+
+static void SendVaultRejectionFixture(UWowConnectionManager& Connection, bool bWithdrawMoney)
+{
+    TArray<uint8> Body;
+    const auto Write = [&Body](auto Value) { Body.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+    Write(Connection.PacketHandler.GuildBankGuid);
+    if (bWithdrawMoney)
+    {
+        Write(uint32(123457)); // The preserved fixture balance is one copper below this request.
+        Connection.SendRawPacket(0x03ED, Body);
+    }
+    else
+    {
+        Write(uint8(0)); // BankOnly
+        Write(uint8(1)); // Reserve
+        Write(uint8(13));
+        Write(uint32(2589));
+        Write(uint8(1)); // AutoStore
+        Write(int32(11));
+        Write(uint8(1)); // To character
+        Write(int32(0)); // Entire stack
+        Connection.SendRawPacket(0x03E9, Body);
+    }
+}
 #endif
 
 // Explicit development probe. It invokes the same controller/UI callbacks as
@@ -451,7 +536,64 @@ struct FWowGameplayProbe
     }
 
     bool bInterruptedOwnWorld = false;
+    bool bVaultRecovery = false;
     uint32 RecoveryProcessId = 0;
+    uint64 StagedVaultWithdrawalGuid = 0;
+    bool bSentVaultRejection = false;
+
+    bool RunVaultInterruptionStep(UWowConnectionManager& Connection, const FJsonObject& Step)
+    {
+        bool bFixture = false;
+        const auto* Player = VaultInterruptionFixture(Connection);
+        if (!Player || !Spec->TryGetBoolField(TEXT("qaIsolatedGuildWriter"), bFixture) || !bFixture ||
+            Connection.GetCharacterName() != Spec->GetStringField(TEXT("character")) || Connection.HasCursorPayload()) return false;
+
+        auto& Bank = Connection.PacketHandler;
+        if (!Bank.CanViewGuildBankTab(0) || !Bank.GuildBankTabLoaded[0]) return false;
+        const FString Action = Step.GetStringField(TEXT("action"));
+        if (Action == TEXT("snapshot"))
+        {
+            Inspections->SetObjectField(Step.GetStringField(TEXT("label")), VaultInterruptionSnapshot(Connection, *Player));
+            return true;
+        }
+        if (Action == TEXT("reject_money"))
+        {
+            if (Player->Guid != 2 || Player->GetCoinage() != 10000 || bSentVaultRejection) return false;
+            SendVaultRejectionFixture(Connection, true);
+            bSentVaultRejection = true;
+            return true;
+        }
+        if (Player->Guid != 1) return false;
+        if (Action == TEXT("disconnect_move"))
+        {
+            if (RecoveryProcessId || !Connection.InterruptLocalWorldForProbe(true)) return false;
+            RecoveryProcessId = FPlatformProcess::GetCurrentProcessId();
+            bInterruptedOwnWorld = bVaultRecovery = true;
+            return true;
+        }
+        for (const auto* Item : Bank.EntityManager.GetInventoryItems(false, false))
+            if (Item->Entry == 2592 || Item->Entry == 2589) return false;
+
+        if (Action == TEXT("stage_revoked_move"))
+        {
+            const auto* Linen = Bank.GuildBankItems[1].Find(13);
+            if (StagedVaultWithdrawalGuid || !Bank.CanViewGuildBankTab(1) || !Bank.GuildBankTabLoaded[1] ||
+                Bank.GuildBankRemainingWithdraw[1] != 3 || Bank.GuildBankItems[1].Num() != 1 ||
+                !Linen || Linen->ItemId != 2589 || Linen->Count != 11) return false;
+            StagedVaultWithdrawalGuid = Bank.GuildBankGuid;
+            return true;
+        }
+        if (Action == TEXT("send_revoked_move"))
+        {
+            if (bSentVaultRejection || StagedVaultWithdrawalGuid != Bank.GuildBankGuid || Bank.CanViewGuildBankTab(1) ||
+                Bank.GuildBankTabLoaded[1] || !Bank.GuildBankItems[1].IsEmpty()) return false;
+            SendVaultRejectionFixture(Connection, false);
+            bSentVaultRejection = true;
+            return true;
+        }
+        return false;
+    }
+
     uint64 VehicleVitalsGuid = 0;
     uint32 SavedVehicleVitals[4] = {};
     uint8 VehicleVitalsPowerType = 0;
@@ -1664,6 +1806,16 @@ struct FWowGameplayProbe
             }
             Done = true;
         }
+        else if (Op == TEXT("qa_guild_interrupt"))
+        {
+            if (!RunVaultInterruptionStep(*Connection, *Step))
+            {
+                Failure = TEXT("Bank interruption requires the designated isolated character and expected vault snapshot");
+                Finish(C, false);
+                return;
+            }
+            Done = true;
+        }
         else if (Op == TEXT("set_wmo_render_mask") || Op == TEXT("restore_wmo_render_mask"))
         {
             bool bCullDiagnostic = false;
@@ -1885,7 +2037,8 @@ struct FWowGameplayProbe
         {
             auto* Login = Cast<AWowLoginController>(UGameplayStatics::GetActorOfClass(&C, AWowLoginController::StaticClass()));
             if (!Login || Login->ConnectionManager != Connection || !Login->AutoLoginOptions.bEnabled ||
-                !Login->AutoLoginOptions.CharacterName.StartsWith(TEXT("Uiq")) ||
+                !(Login->AutoLoginOptions.CharacterName.StartsWith(TEXT("Uiq")) ||
+                  (bVaultRecovery && Login->AutoLoginOptions.CharacterName == TEXT("Banktester"))) ||
                 Login->AutoLoginOptions.CharacterName != Spec->GetStringField(TEXT("character")))
             {
                 Failure = TEXT("Recovery requires a disposable autologin character");
@@ -1917,6 +2070,14 @@ struct FWowGameplayProbe
             {
                 if (Op == TEXT("wait_disconnect_notice"))
                 {
+                    if (bVaultRecovery && (Handler.GuildBankOpen || Handler.GuildBankGuid || Handler.GuildBankMoney ||
+                        !Handler.GuildBankTabNames.IsEmpty() || !Handler.GuildBankItems[0].IsEmpty() || !Handler.GuildBankItems[1].IsEmpty() ||
+                        !Handler.GuildBankTransactions[0].IsEmpty() || Connection->HasCursorPayload()))
+                    {
+                        Failure = TEXT("A disconnected vault session retained inventory or bank state");
+                        Finish(C, false);
+                        return;
+                    }
                     Inspections->SetNumberField(TEXT("interruptedPid"), RecoveryProcessId);
                     Done = true;
                 }

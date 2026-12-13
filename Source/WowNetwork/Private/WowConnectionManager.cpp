@@ -230,7 +230,7 @@ void UWowConnectionManager::HandleWorldConnectionLost(FWowWorldSocket& Source)
 }
 
 #if !UE_BUILD_SHIPPING
-bool UWowConnectionManager::InterruptLocalWorldForProbe()
+bool UWowConnectionManager::InterruptLocalWorldForProbe(bool bWithdrawVaultFixture)
 {
     if (!WorldSocket || State != EWowSessionState::WorldInGame ||
         !CachedAccountName.StartsWith(TEXT("QA_UI_"), ESearchCase::IgnoreCase)) return false;
@@ -240,8 +240,40 @@ bool UWowConnectionManager::InterruptLocalWorldForProbe()
     {
         return Entry.Guid == Guid;
     });
-    return Character && Character->Name.StartsWith(TEXT("Uiq"), ESearchCase::IgnoreCase) &&
-        WorldSocket->InterruptLocalWorldForProbe();
+    if (!Character) return false;
+    if (!bWithdrawVaultFixture)
+        return Character->Name.StartsWith(TEXT("Uiq"), ESearchCase::IgnoreCase) && WorldSocket->InterruptLocalWorldForProbe();
+
+    auto& Bank = PacketHandler;
+    const auto* Player = Bank.EntityManager.GetLocalPlayer();
+    const auto* Guild = Bank.Guilds.Find(1);
+    if (Guid != 1 || Character->Name != TEXT("Banktester") || !Player || Player->GetField(PlayerField::GUILD_ID) != 1 ||
+        Player->GetField(PlayerField::GUILD_RANK) != 4 || !Guild || Guild->Name != TEXT("Vault Packet QA") ||
+        CachedRealms.Num() != 1 || CachedRealms[0].Address != TEXT("127.0.0.1") || CachedRealms[0].Port != 8085 ||
+        !Bank.CanViewGuildBankTab(0) || Bank.CanViewGuildBankTab(1) || !Bank.GuildBankTabLoaded[0] ||
+        Bank.GuildBankTabNames.Num() != 2 || Bank.GuildBankTabNames[0].Name != TEXT("Supplies") ||
+        Bank.GuildBankTabNames[1].Name != TEXT("Reserve") || Bank.GuildBankMoney != 123456 ||
+        Bank.GuildBankRemainingWithdraw[0] != 3 || Bank.GuildBankItems[0].Num() != 1) return false;
+
+    const auto* Object = Bank.EntityManager.FindGameObject(Bank.GuildBankGuid);
+    const auto* Wool = Bank.GuildBankItems[0].Find(13);
+    if (!Object || Object->Entry != 187329 || Object->GetGameObjectType() != WowGameObjectType::GUILD_BANK ||
+        !Wool || Wool->ItemId != 2592 || Wool->Count != 7) return false;
+    for (const auto* Item : Bank.EntityManager.GetInventoryItems(false, false))
+        if (Item->Entry == 2592 || Item->Entry == 2589) return false;
+
+    TArray<uint8> Move;
+    const auto Write = [&Move](auto Value) { Move.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+    Write(Bank.GuildBankGuid);
+    Write(uint8(0)); // BankOnly
+    Write(uint8(0)); // Supplies
+    Write(uint8(13));
+    Write(uint32(2592));
+    Write(uint8(1)); // AutoStore
+    Write(int32(7));
+    Write(uint8(1)); // To character
+    Write(int32(0)); // Entire stack
+    return WorldSocket->InterruptLocalWorldForProbe(&Move);
 }
 #endif
 

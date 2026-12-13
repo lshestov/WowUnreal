@@ -58,7 +58,8 @@ The same 893-direction static sample now has 153 directions under review, 89 out
 
 ### Next work
 
-- [ ] Verify the guild bank when a permission change or a disconnect interrupts a move. Exercise a rejected withdrawal and reconcile confirmed inventory and bank snapshots before enabling regular player writes.
+- [x] [Guild bank interruption](Docs/IsolatedInteractions.md#guild-bank-interruption) after revocation, on an overdraw and on disconnect with both server outcomes. Reconciled inventory, money, journal and remaining allowance after re-entry.
+- [ ] Add player-facing guild bank withdrawals with permission and remaining-limit checks. Keep item moves pending until the server confirms the vault and bag. Check silent refusal, full bags and reconnect without automatic retry.
 - [x] [Weekly resets](Docs/IsolatedInteractions.md#weekly-raid-reset) with two open calendars and on restart. The extended Onyxia save survived for one more cycle. Both saves then expired. Eight Windows sessions matched the server.
 - [x] [Hunter portrait menu](Docs/IsolatedInteractions.md#hunter-portrait-menu) now handles Rename and Abandon. Windows verified cancellation, invalid input, server confirmation, two new sessions and the untouched second pet.
 - [ ] Verify the NPC button with Windows foreground ownership. Compare the long PetName label with the original client at three scales before changing its width.

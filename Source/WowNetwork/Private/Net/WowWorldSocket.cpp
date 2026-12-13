@@ -7,6 +7,11 @@
 #include "SocketSubsystem.h"
 #include "HAL/RunnableThread.h"
 #include "Async/Async.h"
+#if !UE_BUILD_SHIPPING
+#include "HAL/PlatformProcess.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 
 #include "Crypto/OpenSSLIncludes.h"
 
@@ -142,14 +147,20 @@ void FWowWorldSocket::Disconnect()
 }
 
 #if !UE_BUILD_SHIPPING
-bool FWowWorldSocket::InterruptLocalWorldForProbe()
+bool FWowWorldSocket::InterruptLocalWorldForProbe(const TArray<uint8>* VaultMove)
 {
     if (!Socket || !bRunning) return false;
     const auto Peer = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->CreateInternetAddr();
     if (!Socket->GetPeerAddress(*Peer)) return false;
     uint32 Ip = 0;
     Peer->GetIp(Ip);
-    return Ip == 0x7f000001u && Peer->GetPort() == 8085 && Socket->Shutdown(ESocketShutdownMode::Write);
+    if (Ip != 0x7f000001u || Peer->GetPort() != 8085) return false;
+    if (!VaultMove) return Socket->Shutdown(ESocketShutdownMode::Write);
+
+    constexpr uint16 GuildBankSwapItems = 0x03E9;
+    FQueuedPacket Packet = BuildPacket(GuildBankSwapItems, VaultMove->GetData(), VaultMove->Num());
+    Packet.bInterruptAfterSend = true;
+    return SendQueue.Enqueue(MoveTemp(Packet));
 }
 #endif
 
@@ -175,6 +186,19 @@ uint32 FWowWorldSocket::Run()
             {
                 if (!SendFrame(Queued))
                     return FailTransport(TEXT("send failed"));
+#if !UE_BUILD_SHIPPING
+                if (Queued.bInterruptAfterSend)
+                {
+                    // Give the isolated realm time to commit while this worker consumes no reply.
+                    // Only the loopback vault fixture can enqueue a packet with this flag.
+                    if (FParse::Param(FCommandLine::Get(), TEXT("WowQaHoldVaultRead")))
+                        FPlatformProcess::Sleep(0.35f);
+                    // Finish the write on the network worker before giving up the receive side.
+                    if (!Socket->Shutdown(ESocketShutdownMode::Write))
+                        return FailTransport(TEXT("could not interrupt the guild bank probe socket"));
+                    return FailTransport(TEXT("guild bank probe interrupted after send"));
+                }
+#endif
             }
         }
 

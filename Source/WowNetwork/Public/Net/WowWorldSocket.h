@@ -77,7 +77,7 @@ private:
     bool SendRawBytes(const uint8* Data, int32 Len);
     bool RecvExact(uint8* Buffer, int32 Len);
 #if !UE_BUILD_SHIPPING
-    bool InterruptLocalWorldForProbe();
+    bool InterruptLocalWorldForProbe(const TArray<uint8>* VaultMove = nullptr);
 #endif
 
     class FSocket* Socket = nullptr;
@@ -99,6 +99,9 @@ private:
     {
         uint32 Opcode;
         TArray<uint8> Frame;
+#if !UE_BUILD_SHIPPING
+        bool bInterruptAfterSend = false;
+#endif
     };
     static FQueuedPacket BuildPacket(uint32 Opcode, const uint8* Data, int32 DataSize);
     bool SendFrame(FQueuedPacket& Packet);

@@ -66,7 +66,7 @@ public:
     // Fires on the game thread after an unexpected loss has cleared the session.
     FOnWorldConnectionLost OnWorldConnectionLost;
 #if !UE_BUILD_SHIPPING
-    bool InterruptLocalWorldForProbe();
+    bool InterruptLocalWorldForProbe(bool bWithdrawVaultFixture = false);
 #endif
     static TArray<uint8> BuildChatPacket(const FString& Message,int32 Type,const FString& Target,int32 Language);
     static TArray<uint8> BuildChatComplaintPacket(uint64 SenderGuid, uint32 SenderContext, uint32 Type,
