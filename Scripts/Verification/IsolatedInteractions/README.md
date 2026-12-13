@@ -143,3 +143,13 @@ Use `make_vault_interruption_routes.py` with the isolated vault fixture above an
 1. Run `bank/money.json` as Bankkeeper. Recheck balances and the empty money journal after the one-copper overdraw.
 2. Run `bank/revoke-member.json`. Start `bank/revoke-leader.json` at the member-ready marker. The routes use in-game whispers between the temporary members. Verify the revoked tab is empty on the member, visible to the leader and untouched in storage. An outdated request must not move any items.
 3. Run `bank/disconnect.json` as Banktester, with automatic login and re-entry enabled. Repeat on a restored fixture with `-WowQaHoldVaultRead` to give the realm time to commit the withdrawal before dropping the reply. Each run must send exactly one 03E9, see no bank response before reconnecting, and load a fresh bank snapshot in the same process. Compare both visible tabs, bags, money, quota, item identifiers and guild journal with the server. An uncommitted request changes nothing. A committed request moves all seven wool under the original item identifier, consumes one withdrawal and adds one journal row.
+
+## Ramps and stacked floors
+
+Use the qaPosition in each file for a separate offline start on an isolated realm, with no transport or saved instance. Assign the disposable character at launch. These are login and locomotion tests at the destinations. They do not operate the portals.
+
+* `2890-blackrock-ramp.json` walks eight yards. The center at six yards has floor Z 181.91507 and normal Z 0.83233.
+* `5213-ahnkahet-lip.json` descends from Z 2.47005 to Z 1.78731. The overlapping faces are about half a yard apart at the first yard.
+* `5273-dalaran-upper.json` starts on the floor at Z 615.29415. `5273-dalaran-lower.json` starts below it at the same XY. The lower floor is submerged. Require swimming, breath loss and ascent on Space below the WMO water surface at 609.38190.
+
+For each survey compare all nine quarter-yard offsets with the walkable VMAP faces on the indicated layer. Check that height and normal Z both agree within 0.002, the capsule fits and the final character position persists on the same level.

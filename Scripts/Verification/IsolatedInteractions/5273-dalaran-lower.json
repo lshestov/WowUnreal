@@ -1,0 +1,197 @@
+{
+  "description": "Enter Dalaran below the well destination, swim four yards and rise while submerged.",
+  "character": "",
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPosition": {
+    "map": 571,
+    "x": 5878.56,
+    "y": 666.423,
+    "z": 605.77,
+    "facing": 4.0
+  },
+  "qaPacketFrames": [
+    {
+      "name": "startSwim",
+      "direction": "tx",
+      "opcode": "00CA",
+      "minBytes": 32
+    },
+    {
+      "name": "startSwimAscent",
+      "direction": "tx",
+      "opcode": "0359",
+      "minBytes": 32
+    },
+    {
+      "name": "stopSwimAscent",
+      "direction": "tx",
+      "opcode": "035A",
+      "minBytes": 32
+    },
+    {
+      "name": "noNewWorld",
+      "direction": "rx",
+      "opcode": "003E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noTransferPending",
+      "direction": "rx",
+      "opcode": "003F",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noTeleport",
+      "direction": "rx",
+      "opcode": "00C5",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 90
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "inspect_waterline",
+      "label": "lower-arrival-swimming",
+      "swimming": true,
+      "minFeetZ": 605.7499699401856,
+      "maxFeetZ": 606.0899699401856,
+      "surfaceZ": 609.3819007873535,
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5878.56,
+        666.423,
+        605.7699699401855
+      ],
+      "tolerance": 0.32,
+      "timeout": 5
+    },
+    {
+      "op": "inspect_liquid",
+      "label": "lower-arrival-liquid",
+      "type": 13,
+      "wmo": true,
+      "breathDraining": true,
+      "surfaceZ": 609.3819007873535,
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-5273-dalaran-lower-0yd"
+    },
+    {
+      "op": "survey",
+      "name": "01-5273-dalaran-lower-0yd-floor",
+      "spacing": 0.25,
+      "min": [
+        5878.31,
+        666.173,
+        605.7699699401855
+      ],
+      "max": [
+        5878.810001000001,
+        666.673001,
+        608.7699699401855
+      ]
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "walk",
+      "position": [
+        5875.945425516546,
+        663.3957900187683,
+        605.7699699401855
+      ],
+      "direct": true,
+      "range": 0.2,
+      "timeout": 12
+    },
+    {
+      "op": "wait_position_changed",
+      "label": "route-displacement",
+      "minimumYards": 3.5,
+      "timeout": 5
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "press"
+    },
+    {
+      "op": "inspect_vertical_motion",
+      "label": "lower-swim-ascent",
+      "falling": false,
+      "minSpeed": 0.15,
+      "maxSpeed": 6,
+      "minDisplacement": 0.25,
+      "maxDisplacement": 0.8,
+      "timeout": 4
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "release"
+    },
+    {
+      "op": "inspect_waterline",
+      "label": "lower-end-swimming",
+      "swimming": true,
+      "minFeetZ": 605.9699699401856,
+      "maxFeetZ": 607.3819007873535,
+      "surfaceZ": 609.3819007873535,
+      "timeout": 12
+    },
+    {
+      "op": "inspect_liquid",
+      "label": "lower-end-liquid",
+      "type": 13,
+      "wmo": true,
+      "breathDraining": true,
+      "surfaceZ": 609.3819007873535,
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-5273-dalaran-lower-4yd"
+    },
+    {
+      "op": "survey",
+      "name": "02-5273-dalaran-lower-4yd-floor",
+      "spacing": 0.25,
+      "min": [
+        5875.695425516546,
+        663.1457900187683,
+        605.7699699401855
+      ],
+      "max": [
+        5876.195426516546,
+        663.6457910187683,
+        608.7699699401855
+      ]
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    }
+  ]
+}

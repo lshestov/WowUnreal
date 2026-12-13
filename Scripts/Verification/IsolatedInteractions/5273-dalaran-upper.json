@@ -1,0 +1,115 @@
+{
+  "description": "Log in and walk on the expected WMO floor at Dalaran Well teleporter (5273-dalaran-upper).",
+  "character": "",
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPosition": {
+    "map": 571,
+    "x": 5878.56,
+    "y": 666.423,
+    "z": 615.294,
+    "facing": 4.0
+  },
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 90
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5878.56,
+        666.423,
+        615.2941452958235
+      ],
+      "tolerance": 0.45,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-5273-dalaran-upper-0yd"
+    },
+    {
+      "op": "survey",
+      "name": "01-5273-dalaran-upper-0yd-floor",
+      "spacing": 0.25,
+      "min": [
+        5878.31,
+        666.173,
+        615.2941452958235
+      ],
+      "max": [
+        5878.810001000001,
+        666.673001,
+        618.2941452958235
+      ]
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "walk",
+      "position": [
+        5875.945425516546,
+        663.3957900187683,
+        615.2941451190364
+      ],
+      "direct": true,
+      "range": 0.2,
+      "timeout": 9
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5875.945425516546,
+        663.3957900187683,
+        615.2941451190364
+      ],
+      "tolerance": 0.45,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02-5273-dalaran-upper-4yd"
+    },
+    {
+      "op": "survey",
+      "name": "02-5273-dalaran-upper-4yd-floor",
+      "spacing": 0.25,
+      "min": [
+        5875.695425516546,
+        663.1457900187683,
+        615.2941451190364
+      ],
+      "max": [
+        5876.195426516546,
+        663.6457910187683,
+        618.2941451190364
+      ]
+    },
+    {
+      "op": "wait_position_changed",
+      "label": "route-displacement",
+      "minimumYards": 3.5,
+      "timeout": 5
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    }
+  ]
+}

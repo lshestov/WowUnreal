@@ -64,7 +64,8 @@ The same 893-direction static sample now has 153 directions under review, 89 out
 - [x] [Hunter portrait menu](Docs/IsolatedInteractions.md#hunter-portrait-menu) now handles Rename and Abandon. Windows verified cancellation, invalid input, server confirmation, two new sessions and the untouched second pet.
 - [ ] Verify the NPC button with Windows foreground ownership. Compare the long PetName label with the original client at three scales before changing its width.
 - [ ] Correct depth ordering during partial camera fade. At the front quarter angle the two-sided cape can draw over the nearer arm. Keep both faces when they are actually visible.
-- [ ] Sample more layered entries near creases, transport ramps and underpasses. Revisit visibility across linked rooms using Valiance Keep 02 and 03 in both traversal orders. Track the engine's first viewport draw independently of terrain streaming.
+- [x] [Four layered entry routes](Docs/IsolatedInteractions.md#layered-entry-checks) at Blackrock Mountain, Ahn'kahet and two elevations at Dalaran. Verified the WMO floor at 99 points and the submerged level in motion.
+- [ ] Sample transport ramps and underpasses. Revisit visibility across linked rooms using Valiance Keep 02 and 03 in both traversal orders. Track the engine's first viewport draw independently of terrain streaming.
 
 ## Earlier December 12 Windows results
 

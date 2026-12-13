@@ -1,0 +1,203 @@
+{
+  "description": "Log in and walk on the expected WMO floor at The Molten Core, Exit (from inside of the Instance) (2890-blackrock-ramp).",
+  "character": "",
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPosition": {
+    "map": 0,
+    "x": -7508.32,
+    "y": -1039.74,
+    "z": 180.912,
+    "facing": 3.83972
+  },
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 90
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -7508.32,
+        -1039.74,
+        180.9116325378418
+      ],
+      "tolerance": 0.45,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-2890-blackrock-ramp-0yd"
+    },
+    {
+      "op": "survey",
+      "name": "01-2890-blackrock-ramp-0yd-floor",
+      "spacing": 0.25,
+      "min": [
+        -7508.57,
+        -1039.99,
+        180.9116325378418
+      ],
+      "max": [
+        -7508.069998999999,
+        -1039.489999,
+        183.9116325378418
+      ]
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -7511.384188968232,
+        -1042.3111370961044,
+        180.91163422190866
+      ],
+      "direct": true,
+      "range": 0.2,
+      "timeout": 9
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -7511.384188968232,
+        -1042.3111370961044,
+        180.91163422190866
+      ],
+      "tolerance": 0.45,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02-2890-blackrock-ramp-4yd"
+    },
+    {
+      "op": "survey",
+      "name": "02-2890-blackrock-ramp-4yd-floor",
+      "spacing": 0.25,
+      "min": [
+        -7511.634188968232,
+        -1042.5611370961044,
+        180.91163422190866
+      ],
+      "max": [
+        -7511.134187968231,
+        -1042.0611360961043,
+        183.91163422190866
+      ]
+    },
+    {
+      "op": "walk",
+      "position": [
+        -7512.916283452348,
+        -1043.5967056441564,
+        181.91506875050212
+      ],
+      "direct": true,
+      "range": 0.2,
+      "timeout": 9
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -7512.916283452348,
+        -1043.5967056441564,
+        181.91506875050212
+      ],
+      "tolerance": 0.45,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "03-2890-blackrock-ramp-6yd"
+    },
+    {
+      "op": "survey",
+      "name": "03-2890-blackrock-ramp-6yd-floor",
+      "spacing": 0.25,
+      "min": [
+        -7513.166283452348,
+        -1043.8467056441564,
+        181.91506875050212
+      ],
+      "max": [
+        -7512.666282452347,
+        -1043.3467046441563,
+        184.91506875050212
+      ]
+    },
+    {
+      "op": "walk",
+      "position": [
+        -7514.448377936465,
+        -1044.8822741922086,
+        182.30051803588867
+      ],
+      "direct": true,
+      "range": 0.2,
+      "timeout": 9
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -7514.448377936465,
+        -1044.8822741922086,
+        182.30051803588867
+      ],
+      "tolerance": 0.45,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "04-2890-blackrock-ramp-8yd"
+    },
+    {
+      "op": "survey",
+      "name": "04-2890-blackrock-ramp-8yd-floor",
+      "spacing": 0.25,
+      "min": [
+        -7514.698377936465,
+        -1045.1322741922086,
+        182.30051803588867
+      ],
+      "max": [
+        -7514.198376936464,
+        -1044.6322731922085,
+        185.30051803588867
+      ]
+    },
+    {
+      "op": "wait_position_changed",
+      "label": "route-displacement",
+      "minimumYards": 7.5,
+      "timeout": 5
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    }
+  ]
+}

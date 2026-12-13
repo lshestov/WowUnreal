@@ -1,0 +1,159 @@
+{
+  "description": "Log in and walk on the expected WMO floor at Ahn'Kahet (exit) (5213-ahnkahet-lip).",
+  "character": "",
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPosition": {
+    "map": 571,
+    "x": 3641.84,
+    "y": 2032.94,
+    "z": 2.47,
+    "facing": 1.178
+  },
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 90
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        3641.84,
+        2032.94,
+        2.4700485456895724
+      ],
+      "tolerance": 0.32,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-5213-ahnkahet-lip-0yd"
+    },
+    {
+      "op": "survey",
+      "name": "01-5213-ahnkahet-lip-0yd-floor",
+      "spacing": 0.25,
+      "min": [
+        3641.59,
+        2032.69,
+        2.4700485456895724
+      ],
+      "max": [
+        3642.090001,
+        2033.1900010000002,
+        5.470048545689572
+      ]
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "walk",
+      "position": [
+        3642.2227732733095,
+        2033.8638423140558,
+        2.2891020567428737
+      ],
+      "direct": true,
+      "range": 0.2,
+      "timeout": 9
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        3642.2227732733095,
+        2033.8638423140558,
+        2.2891020567428737
+      ],
+      "tolerance": 0.32,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02-5213-ahnkahet-lip-1yd"
+    },
+    {
+      "op": "survey",
+      "name": "02-5213-ahnkahet-lip-1yd-floor",
+      "spacing": 0.25,
+      "min": [
+        3641.9727732733095,
+        2033.6138423140558,
+        2.2891020567428737
+      ],
+      "max": [
+        3642.4727742733094,
+        2034.1138433140559,
+        5.289102056742873
+      ]
+    },
+    {
+      "op": "walk",
+      "position": [
+        3643.371093093238,
+        2036.6353692562232,
+        1.7873134295664768
+      ],
+      "direct": true,
+      "range": 0.2,
+      "timeout": 9
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        3643.371093093238,
+        2036.6353692562232,
+        1.7873134295664768
+      ],
+      "tolerance": 0.45,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "03-5213-ahnkahet-lip-4yd"
+    },
+    {
+      "op": "survey",
+      "name": "03-5213-ahnkahet-lip-4yd-floor",
+      "spacing": 0.25,
+      "min": [
+        3643.121093093238,
+        2036.3853692562232,
+        1.7873134295664768
+      ],
+      "max": [
+        3643.621094093238,
+        2036.8853702562233,
+        4.787313429566477
+      ]
+    },
+    {
+      "op": "wait_position_changed",
+      "label": "route-displacement",
+      "minimumYards": 3.5,
+      "timeout": 5
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    }
+  ]
+}
