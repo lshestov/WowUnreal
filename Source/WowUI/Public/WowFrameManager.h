@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "UObject/ObjectKey.h"
 #include "WowFrameTypes.h"
 
 class UCanvasPanel;
@@ -553,7 +554,13 @@ private:
         bool bNativeTooltipRow=false;
 		EWowDrawLayer DrawLayer=EWowDrawLayer::ARTWORK;
 	};
+	// Layouts are appended for the lifetime of a frame manager, including after reparenting.
 	TArray<FRegionLayout> RegionLayouts;
+	TMap<FObjectKey, int32> RegionLayoutIndices;
+	FRegionLayout& AddRegionLayout(FRegionLayout Layout);
+	int32 FindRegionLayoutIndex(const UWidget* Widget) const;
+	FRegionLayout* FindRegionLayout(const UWidget* Widget);
+	const FRegionLayout* FindRegionLayout(const UWidget* Widget) const;
 	void RefreshFrameDrawLayers(int64 Handle) const;
 	void ApplyRegionDrawLayer(const FRegionLayout& Region) const;
 	TSet<FString> UnanchoredRegions;

@@ -144,18 +144,16 @@ void FWowFrameManager::RefreshFrameDrawLayers(int64 Handle) const
 
 void FWowFrameManager::RefreshRegionDrawLayer(UWidget* Widget) const
 {
-    for (const auto& Region:RegionLayouts)
-        if (Widget && Region.Widget.Get()==Widget) { ApplyRegionDrawLayer(Region); return; }
+    if (const auto* Region = FindRegionLayout(Widget)) ApplyRegionDrawLayer(*Region);
 }
 
 void FWowFrameManager::SetRegionDrawLayer(UWidget* Widget, EWowDrawLayer Layer, int32 SubLevel)
 {
-    for (auto& Region:RegionLayouts) if (Widget && Region.Widget.Get()==Widget)
+    if (auto* Region = FindRegionLayout(Widget))
     {
-        Region.DrawLayer=Layer;
+        Region->DrawLayer = Layer;
         if (auto* Slot=Cast<UCanvasPanelSlot>(Widget->Slot)) Slot->SetZOrder(int32(Layer)*100+SubLevel);
-        ApplyRegionDrawLayer(Region);
-        return;
+        ApplyRegionDrawLayer(*Region);
     }
 }
 

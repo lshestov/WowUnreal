@@ -60,18 +60,17 @@ void FWowFrameManager::UpdateSliderThumb(int64 Handle)
     const auto Rect=GetLayoutRect(Handle); const float Scale=GetEffectiveFrameScale(Handle);
     const float Width=Rect.Z/Scale,Height=Rect.W/Scale;
     const float Range=Slider->GetMaxValue()-Slider->GetMinValue(),Fraction=Range>0?FMath::Clamp((GetSliderValue(Handle)-Slider->GetMinValue())/Range,0.f,1.f):0;
-    for(auto& Region:RegionLayouts) if(Region.Widget.Get()==Image)
+    if (auto* Region = FindRegionLayout(Image))
     {
-        const float W=Region.Width>0?Region.Width:Image->GetBrush().ImageSize.X,H=Region.Height>0?Region.Height:Image->GetBrush().ImageSize.Y;
+        const float W=Region->Width>0?Region->Width:Image->GetBrush().ImageSize.X,H=Region->Height>0?Region->Height:Image->GetBrush().ImageSize.Y;
         const bool Vertical=Slider->GetOrientation()==EOrientation::Orient_Vertical;
-        Region.bAllPoints=false; Region.bUnanchored=false;
-        Region.Anchors={{Vertical?EWowAnchorPoint::TOP:EWowAnchorPoint::LEFT,GetFrameName(Handle),Vertical?EWowAnchorPoint::TOP:EWowAnchorPoint::LEFT,Vertical?0:(Width-W)*Fraction,Vertical?-(Height-H)*Fraction:0}};
+        Region->bAllPoints=false; Region->bUnanchored=false;
+        Region->Anchors={{Vertical?EWowAnchorPoint::TOP:EWowAnchorPoint::LEFT,GetFrameName(Handle),Vertical?EWowAnchorPoint::TOP:EWowAnchorPoint::LEFT,Vertical?0:(Width-W)*Fraction,Vertical?-(Height-H)*Fraction:0}};
         UnanchoredRegions.Remove(*Name);
         if(Image->GetVisibility()==ESlateVisibility::Hidden) Image->SetVisibility(ESlateVisibility::HitTestInvisible);
         // Keep native slider hit geometry, and paint its canonical WoW region.
         auto Style=Slider->GetWidgetStyle(); FSlateBrush Empty; Empty.DrawAs=ESlateBrushDrawType::NoDrawType; Empty.ImageSize=FVector2D(W,H)*UIScale;
         Style.SetNormalThumbImage(Empty); Style.SetHoveredThumbImage(Empty); Style.SetDisabledThumbImage(Empty); Slider->SetWidgetStyle(Style);
-        break;
     }
 }
 void FWowFrameManager::UpdateSliderPointer()
@@ -79,8 +78,14 @@ void FWowFrameManager::UpdateSliderPointer()
     const int64 Handle=DraggingSlider; auto* Slider=GetSliderWidget(Handle);
     if(!Slider || !SliderThumbRegions.Contains(Handle) || !Slider->GetIsEnabled() || !IsFrameDrawn(Handle)) { DraggingSlider=-1; return; }
     const auto R=GetLayoutRect(Handle); const bool Vertical=Slider->GetOrientation()==EOrientation::Orient_Vertical;
-    float Thumb=0; if(const auto* Name=SliderThumbRegions.Find(Handle)) for(const auto& Region:RegionLayouts) if(Region.Widget.Get()==GetNamedTexture(*Name))
-    { const auto* Image=GetNamedTexture(*Name); Thumb=(Vertical?(Region.Height>0?Region.Height:Image->GetBrush().ImageSize.Y):(Region.Width>0?Region.Width:Image->GetBrush().ImageSize.X))*GetEffectiveFrameScale(Handle); break; }
+    float Thumb = 0;
+    const auto* Image = GetNamedTexture(SliderThumbRegions.FindRef(Handle));
+    if (const auto* Region = FindRegionLayout(Image))
+    {
+        const float Size = Vertical ? Region->Height : Region->Width;
+        const auto& BrushSize = Image->GetBrush().ImageSize;
+        Thumb = (Size > 0 ? Size : Vertical ? BrushSize.Y : BrushSize.X) * GetEffectiveFrameScale(Handle);
+    }
     const float Length=(Vertical?R.W:R.Z)-Thumb,Offset=(Vertical?LastPointerPosition.Y:LastPointerPosition.X)/RawViewportScale-(Vertical?R.Y:R.X)-Thumb*.5f;
     const float Before=GetSliderValue(Handle),Fraction=Length>0?FMath::Clamp(Offset/Length,0.f,1.f):0;
     SetSliderValue(Handle,Slider->GetMinValue()+(Slider->GetMaxValue()-Slider->GetMinValue())*Fraction);

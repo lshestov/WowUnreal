@@ -350,8 +350,9 @@ bool FWowFrameManager::ReparentRegion(const FString& Name,int64 ParentHandle)
         const auto* Previous=Cast<UCanvasPanelSlot>(Widget->Slot); const int32 Z=Previous?Previous->GetZOrder():10;
         Widget->RemoveFromParent(); if(auto* Slot=Canvas->AddChildToCanvas(Widget)) Slot->SetZOrder(Z);
     }
-    RegionOwners.Add(Name,GetFrameName(ParentHandle));
-    for(auto& Layout:RegionLayouts) if(Layout.Widget.Get()==Widget) Layout.Owner=GetFrameName(ParentHandle);
+    const FString Owner = GetFrameName(ParentHandle);
+    RegionOwners.Add(Name, Owner);
+    if (auto* Layout = FindRegionLayout(Widget)) Layout->Owner = Owner;
     FrameRects.Reset(); bLayoutDirty=true; return true;
 }
 
@@ -1074,9 +1075,8 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 
 			ApplyElementAnchors(ImgWidget, Container, Tex.Anchors, Tex.Width, Tex.Height,
 				Tex.bSetAllPoints || (Tex.Anchors.IsEmpty() && Tex.Width <= 0 && Tex.Height <= 0), EffectiveParentW, EffectiveParentH);
-			RegionLayouts.Add({ImgWidget, Def.Name, Tex.Anchors, Tex.Width, Tex.Height,
-				Tex.bSetAllPoints || (Tex.Anchors.IsEmpty() && Tex.Width <= 0 && Tex.Height <= 0),false,false,Layer.Level});
-			ApplyRegionDrawLayer(RegionLayouts.Last());
+			ApplyRegionDrawLayer(AddRegionLayout({ImgWidget, Def.Name, Tex.Anchors, Tex.Width, Tex.Height,
+				Tex.bSetAllPoints || (Tex.Anchors.IsEmpty() && Tex.Width <= 0 && Tex.Height <= 0), false, false, Layer.Level}));
 			if (!Tex.Name.IsEmpty()) RegionOwners.Add(Tex.Name, Def.Name);
             if(Tex.bSliderThumb) SliderThumbRegions.Add(OwnerHandle,Tex.Name);
 
@@ -1176,8 +1176,7 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
                     NativeTooltipRow=Row>0 && Suffix==FString::FromInt(Row);
                 }
             }
-			RegionLayouts.Add({TextWidget, Def.Name, FS.Anchors, FS.Width, FS.Height, false,false,NativeTooltipRow,Layer.Level});
-			ApplyRegionDrawLayer(RegionLayouts.Last());
+			ApplyRegionDrawLayer(AddRegionLayout({TextWidget, Def.Name, FS.Anchors, FS.Width, FS.Height, false, false, NativeTooltipRow, Layer.Level}));
 			if (!FS.Name.IsEmpty()) RegionOwners.Add(FS.Name, Def.Name);
 
 			if (!FS.Name.IsEmpty())
@@ -1432,7 +1431,7 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 					const FString ButtonTextName = Def.Name + TEXT("Text");
 					NamedFontStringWidgets.Add(ButtonTextName, ButtonText);
 					RegionOwners.Add(ButtonTextName,Def.Name);
-					RegionLayouts.Add({ButtonText,Def.Name,{{EWowAnchorPoint::CENTER,TEXT(""),EWowAnchorPoint::CENTER,0,0}},0,0,false});
+					AddRegionLayout({ButtonText,Def.Name,{{EWowAnchorPoint::CENTER,TEXT(""),EWowAnchorPoint::CENTER,0,0}},0,0,false});
 					if (EventSystem)
 					{
 						EventSystem->CreateTextureRegionGlobal(ButtonTextName, Handle, TEXT("FontString"),Caption);
@@ -2892,7 +2891,8 @@ int64 FWowFrameManager::GetScrollChild(int64 ScrollFrameHandle) const
 void FWowFrameManager::SetVerticalScroll(int64 Handle,float Offset)
 {
     if(!FMath::IsFinite(Offset)) return;
-    const float Value=FMath::Clamp(Offset,0.f,GetVerticalScrollRange(Handle));
+    // A nonpositive offset clamps to zero for every possible range.
+    const float Value = Offset <= 0.f ? 0.f : FMath::Min(Offset, GetVerticalScrollRange(Handle));
     if(FMath::IsNearlyEqual(Value,ScrollVerticalOffsets.FindRef(Handle))) return;
     ScrollVerticalOffsets.Add(Handle,Value); FrameRects.Reset(); bLayoutDirty=true;
     if(EventSystem) EventSystem->RunFrameScript(Handle,TEXT("OnVerticalScroll"),{FString::SanitizeFloat(Value)});

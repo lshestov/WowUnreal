@@ -9,6 +9,32 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/UserInterfaceSettings.h"
 
+FWowFrameManager::FRegionLayout& FWowFrameManager::AddRegionLayout(FRegionLayout Layout)
+{
+    const FObjectKey Key(Layout.Widget.Get());
+    RegionLayoutIndices.FindOrAdd(Key, RegionLayouts.Num());
+    return RegionLayouts.Add_GetRef(MoveTemp(Layout));
+}
+
+int32 FWowFrameManager::FindRegionLayoutIndex(const UWidget* Widget) const
+{
+    if (!Widget) return INDEX_NONE;
+    const int32* Index = RegionLayoutIndices.Find(FObjectKey(Widget));
+    return Index ? *Index : INDEX_NONE;
+}
+
+FWowFrameManager::FRegionLayout* FWowFrameManager::FindRegionLayout(const UWidget* Widget)
+{
+    const int32 Index = FindRegionLayoutIndex(Widget);
+    return Index != INDEX_NONE ? &RegionLayouts[Index] : nullptr;
+}
+
+const FWowFrameManager::FRegionLayout* FWowFrameManager::FindRegionLayout(const UWidget* Widget) const
+{
+    const int32 Index = FindRegionLayoutIndex(Widget);
+    return Index != INDEX_NONE ? &RegionLayouts[Index] : nullptr;
+}
+
 bool FWowFrameManager::IsFrameDrawn(int64 Handle) const
 {
     const auto* Own = Frames.Find(Handle);
@@ -152,16 +178,14 @@ FWowFrameManager::FFrameRect FWowFrameManager::GetFrameRect(const FString& Name)
         // Frames can anchor to paragraphs whose wrapped height changed in this
         // callback. Resolve those regions from their definitions before reading
         // their slots, rather than using geometry from the previous frame.
-        bool Anchored=true;
+        const auto* Layout = FindRegionLayout(Widget);
         // Native tooltip rows already have measured slots. Reading a row via
         // FontString:GetBottom must not restore its original XML anchors.
-        if(Widget) for(const auto& Layout:RegionLayouts) if(Layout.Widget.Get()==Widget)
+        const bool Anchored = !Layout || Layout->bNativeTooltipRow || !Layout->bUnanchored;
+        if (Layout && Anchored && !Layout->bNativeTooltipRow)
         {
-            if(Layout.bNativeTooltipRow) break;
-            if(Layout.bUnanchored) { Anchored=false; break; }
-            const float Scale=GetEffectiveFrameScale(FindFrame(*Owner));
-            ApplyElementAnchors(Widget,nullptr,Layout.Anchors,Layout.Width,Layout.Height,Layout.bAllPoints,Parent.W/Scale,Parent.H/Scale);
-            break;
+            const float Scale = GetEffectiveFrameScale(FindFrame(*Owner));
+            ApplyElementAnchors(Widget, nullptr, Layout->Anchors, Layout->Width, Layout->Height, Layout->bAllPoints, Parent.W / Scale, Parent.H / Scale);
         }
         const auto* Slot = Widget ? Cast<UCanvasPanelSlot>(Widget->Slot) : nullptr;
         if (Slot && Anchored)
@@ -201,12 +225,12 @@ FVector4 FWowFrameManager::GetRegionRect(const FString& Name)
 FVector2D FWowFrameManager::GetRegionSize(const FString& Name)
 {
     UWidget* Widget=GetNamedTexture(Name); if(!Widget) Widget=GetNamedFontString(Name);
-    for(const auto& Layout:RegionLayouts) if(Widget && Layout.Widget.Get()==Widget && Layout.bUnanchored)
+    if (const auto* Layout = FindRegionLayout(Widget); Layout && Layout->bUnanchored)
     {
         Widget->TakeWidget(); Widget->ForceLayoutPrepass(); auto Size=Widget->GetDesiredSize()/FMath::Max(UIScale,.001f);
         if(const auto* Image=Cast<UImage>(Widget)) Size=Image->GetBrush().DrawAs==ESlateBrushDrawType::NoDrawType?FVector2D::ZeroVector:FVector2D(Image->GetBrush().ImageSize);
         if (const auto* Label = Cast<UWowTextBlock>(Widget); Label && !Label->HasDisplayContent()) Size.X=1;
-        return FVector2D(Layout.Width>0?Layout.Width:Size.X,Layout.Height>0?Layout.Height:Size.Y);
+        return FVector2D(Layout->Width>0?Layout->Width:Size.X,Layout->Height>0?Layout->Height:Size.Y);
     }
     // GetFrameRect measures the requested region and its anchor dependencies.
     // Rebuilding thousands of unrelated frames for every FontString query
@@ -231,43 +255,43 @@ void FWowFrameManager::InvalidateRegionLayout(const FString& Name)
 void FWowFrameManager::SetRegionSize(const FString& Name,float Width,float Height)
 {
     UWidget* Widget=GetNamedTexture(Name); if(!Widget) Widget=GetNamedFontString(Name);
-    for(auto& Layout:RegionLayouts) if(Layout.Widget.Get()==Widget && Widget)
+    if (auto* Layout = FindRegionLayout(Widget))
     {
-        if((Width<0 || FMath::IsNearlyEqual(Layout.Width,Width)) && (Height<0 || FMath::IsNearlyEqual(Layout.Height,Height))) return;
-        if(Width>=0) Layout.Width=Width; if(Height>=0) Layout.Height=Height;
-        InvalidateRegionLayout(Name); return;
+        if((Width<0 || FMath::IsNearlyEqual(Layout->Width,Width)) && (Height<0 || FMath::IsNearlyEqual(Layout->Height,Height))) return;
+        if(Width>=0) Layout->Width=Width; if(Height>=0) Layout->Height=Height;
+        InvalidateRegionLayout(Name);
     }
 }
 
 void FWowFrameManager::SetRegionPoint(const FString& Name,const FWowAnchor& Anchor,bool Clear)
 {
     UWidget* Widget=GetNamedTexture(Name); if(!Widget) Widget=GetNamedFontString(Name);
-    for(auto& Layout:RegionLayouts) if(Layout.Widget.Get()==Widget && Widget)
+    if (auto* Layout = FindRegionLayout(Widget))
     {
-        if(Clear && Layout.bUnanchored && Layout.Anchors.IsEmpty()) return;
-        if(!Clear && !Layout.bAllPoints && !Layout.bUnanchored) if(const auto* A=Layout.Anchors.FindByPredicate([&](const auto& V){return V.Point==Anchor.Point;}))
+        if(Clear && Layout->bUnanchored && Layout->Anchors.IsEmpty()) return;
+        if(!Clear && !Layout->bAllPoints && !Layout->bUnanchored) if(const auto* A=Layout->Anchors.FindByPredicate([&](const auto& V){return V.Point==Anchor.Point;}))
             if(A->RelativePoint==Anchor.RelativePoint && A->RelativeTo==Anchor.RelativeTo && FMath::IsNearlyEqual(A->OffsetX,Anchor.OffsetX) && FMath::IsNearlyEqual(A->OffsetY,Anchor.OffsetY)) return;
-        Layout.bAllPoints=false;
-        Layout.bUnanchored=Clear;
+        Layout->bAllPoints=false;
+        Layout->bUnanchored=Clear;
         if(Clear) UnanchoredRegions.Add(Name); else UnanchoredRegions.Remove(Name);
         if(Widget->GetVisibility()!=ESlateVisibility::Collapsed) Widget->SetVisibility(Clear?ESlateVisibility::Hidden:ESlateVisibility::SelfHitTestInvisible);
-        if(Clear) Layout.Anchors.Reset();
+        if(Clear) Layout->Anchors.Reset();
         else
         {
-            if(auto* Existing=Layout.Anchors.FindByPredicate([&](const auto& A){return A.Point==Anchor.Point;})) *Existing=Anchor;
-            else Layout.Anchors.Add(Anchor);
+            if(auto* Existing=Layout->Anchors.FindByPredicate([&](const auto& A){return A.Point==Anchor.Point;})) *Existing=Anchor;
+            else Layout->Anchors.Add(Anchor);
         }
-        InvalidateRegionLayout(Name); return;
+        InvalidateRegionLayout(Name);
     }
 }
 
 TArray<FWowAnchor> FWowFrameManager::GetRegionPoints(const FString& Name) const
 {
     UWidget* Widget=GetNamedTexture(Name); if(!Widget) Widget=GetNamedFontString(Name);
-    for(const auto& Layout:RegionLayouts) if(Widget && Layout.Widget.Get()==Widget)
+    if (const auto* Layout = FindRegionLayout(Widget))
     {
-        if(Layout.bAllPoints) return {{EWowAnchorPoint::TOPLEFT,Layout.Owner,EWowAnchorPoint::TOPLEFT,0,0},{EWowAnchorPoint::BOTTOMRIGHT,Layout.Owner,EWowAnchorPoint::BOTTOMRIGHT,0,0}};
-        return Layout.Anchors;
+        if(Layout->bAllPoints) return {{EWowAnchorPoint::TOPLEFT,Layout->Owner,EWowAnchorPoint::TOPLEFT,0,0},{EWowAnchorPoint::BOTTOMRIGHT,Layout->Owner,EWowAnchorPoint::BOTTOMRIGHT,0,0}};
+        return Layout->Anchors;
     }
     return {};
 }

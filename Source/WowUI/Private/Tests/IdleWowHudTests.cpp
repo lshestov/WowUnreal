@@ -29,6 +29,7 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformTime.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
@@ -4454,10 +4455,63 @@ bool FHudScrollContent::RunTest(const FString&)
     Slider->SetValue(80); // Native vertical slider increases upward; WoW scroll offsets increase downward.
     for(int32 Tick=0;Tick<20;++Tick) F.Frames.TickWidgetEvents();
     TestTrue(TEXT("Native slider movement reports a stable raw offset exactly once"),F.Lua.ExecuteString(TEXT("assert(ScrollSlider:GetValue()==120 and Journal:GetVerticalScroll()==120 and SliderEvents==2)")));
+    TestTrue(TEXT("Negative scroll resets the offset and reports zero once"), F.Lua.ExecuteString(TEXT(R"LUA(
+        ScrollResetEvents=0
+        Journal:SetScript('OnVerticalScroll',function(_,offset) assert(offset==0); ScrollResetEvents=ScrollResetEvents+1 end)
+        Journal:SetVerticalScroll(-20)
+        Journal:SetVerticalScroll(0)
+        assert(Journal:GetVerticalScroll()==0 and ScrollResetEvents==1)
+    )LUA")));
     TestTrue(TEXT("Visible keyboard capture reaches the binding handler"),F.Frames.DispatchKeyboard(TEXT("F8"),true));
     TestTrue(TEXT("Capturing a key updates its real binding"),F.Lua.ExecuteString(TEXT("assert(GetBindingAction('F8')=='TOGGLESPELLBOOK'); LoadBindings(2); assert(GetBindingAction('F8')=='')")));
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudRegionLookup, "WowUnreal.Performance.RegionLayoutLookup", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudRegionLookup::RunTest(const FString&)
+{
+    FHudFixture F;
+    const int64 Parent = F.Frames.FindFrame(TEXT("UIParent"));
+    const FString First = TEXT("LookupRegion0");
+    constexpr int32 RegionCount = 2048;
+    const FString Last = FString::Printf(TEXT("LookupRegion%d"), RegionCount - 1);
+    FWowAnchor Point;
+    Point.Point = EWowAnchorPoint::TOPLEFT;
+    Point.RelativePoint = EWowAnchorPoint::TOPLEFT;
+    Point.OffsetX = 17;
+    for (int32 Index = 0; Index < RegionCount; ++Index)
+        F.Frames.CreateTextureRegion(Parent, FString::Printf(TEXT("LookupRegion%d"), Index), TEXT("ARTWORK"), {});
+    F.Frames.SetRegionPoint(First, Point, false);
+    F.Frames.SetRegionPoint(Last, Point, false);
+
+    constexpr int32 Lookups = 10000;
+    const auto Measure = [&](const FString& Name)
+    {
+        int32 AnchorCount = 0;
+        const double Started = FPlatformTime::Seconds();
+        for (int32 Index = 0; Index < Lookups; ++Index)
+            AnchorCount += F.Frames.GetRegionPoints(Name).Num();
+        const double Elapsed = (FPlatformTime::Seconds() - Started) * 1000.;
+        TestEqual(TEXT("Each region lookup finds its anchor"), AnchorCount, Lookups);
+        return Elapsed;
+    };
+    const double FirstMs = Measure(First);
+    const double LastMs = Measure(Last);
+    AddInfo(FString::Printf(TEXT("Region lookup count=%d regions=%d first_ms=%.3f last_ms=%.3f"), Lookups, RegionCount, FirstMs, LastMs));
+
+    const auto* Original = F.Frames.GetNamedTexture(Last);
+    F.Frames.CreateTextureRegion(Parent, Last, TEXT("ARTWORK"), {});
+    TestTrue(TEXT("A duplicate name uses the current widget and its independent layout"),
+        Original && F.Frames.GetNamedTexture(Last) != Original && F.Frames.GetRegionPoints(Last).IsEmpty());
+    if (!TestTrue(TEXT("Create a named owner"), F.Lua.ExecuteString(TEXT("LookupOwner=CreateFrame('Frame','LookupOwner',UIParent)")))) return false;
+    const int64 Owner = F.Frames.FindFrame(TEXT("LookupOwner"));
+    TestTrue(TEXT("Reparent the indexed region"), F.Frames.ReparentRegion(Last, Owner));
+    Point.OffsetX = 36;
+    F.Frames.SetRegionPoint(Last, Point, false);
+    const auto Points = F.Frames.GetRegionPoints(Last);
+    TestTrue(TEXT("The same region layout can be changed after reparenting"), Points.Num() == 1 && Points[0].OffsetX == 36);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudEditFocus,"WowUnreal.Hud.EditBoxFocusEvents",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudEditFocus::RunTest(const FString&)
 {
