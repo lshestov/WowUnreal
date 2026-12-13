@@ -88,6 +88,21 @@ void FWowWorldCollision::AppendM2(const FM2Data& Model, const FTransform& Transf
     }
 }
 
+namespace
+{
+// The bottom hemisphere must clear the plane by one radius along its normal.
+// On a slope, raising the capsule by the radius vertically leaves it embedded.
+double CapsuleSlopeLift(double Radius, double NormalZ)
+{
+    return NormalZ > UE_SMALL_NUMBER ? Radius * (1.0 / NormalZ - 1.0) : 0.0;
+}
+}
+
+FVector FWowWorldCollision::CapsuleCenterOnFloor(const FHitResult& Floor, float Radius, float HalfHeight)
+{
+    return Floor.ImpactPoint + FVector::UpVector * (HalfHeight + 2.0 + CapsuleSlopeLift(Radius, Floor.ImpactNormal.Z));
+}
+
 FVector FWowWorldCollision::ResolveGroundTeleport(UWorld* World, const FVector& Feet,
     const AActor* Ignore, float Radius, float HalfHeight)
 {
@@ -110,9 +125,7 @@ FVector FWowWorldCollision::ResolveGroundTeleport(UWorld* World, const FVector& 
         Surface.ImpactNormal.Z <= UE_SMALL_NUMBER)
         return Feet;
 
-    // Keep the bottom sphere one radius from the plane along its normal. A vertical
-    // radius alone would leave the capsule embedded on an incline.
-    const double Rise = Surface.ImpactPoint.Z - Feet.Z + Radius * (1.0 / Surface.ImpactNormal.Z - 1.0);
+    const double Rise = Surface.ImpactPoint.Z - Feet.Z + CapsuleSlopeLift(Radius, Surface.ImpactNormal.Z);
     if (Rise <= 0 || Rise > Height) return Feet;
     const auto Capsule = FCollisionShape::MakeCapsule(Radius, HalfHeight);
     // At a crease the capsule rim can still cut into an adjacent, steeper face.
@@ -159,7 +172,7 @@ bool FWowWorldCollision::FindFloor(UWorld* World, const FVector& Feet, const AAc
             if (Distance < FallbackDistance) { Fallback = Hit; FallbackDistance = Distance; }
             bool Clear = true;
             if (CapsuleHalfHeight > 0 && CapsuleRadius > 0)
-                Clear = !World->OverlapAnyTestByObjectType(Hit.ImpactPoint + FVector(0, 0, CapsuleHalfHeight + 2), FQuat::Identity,
+                Clear = !World->OverlapAnyTestByObjectType(CapsuleCenterOnFloor(Hit, CapsuleRadius, CapsuleHalfHeight), FQuat::Identity,
                     Objects, FCollisionShape::MakeCapsule(CapsuleRadius, CapsuleHalfHeight), Query);
             if (Clear && Distance < BestDistance) { OutHit = Hit; BestDistance = Distance; Found = true; }
         }

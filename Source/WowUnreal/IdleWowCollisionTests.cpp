@@ -48,6 +48,11 @@ bool FIdleWowCollisionSurfaces::RunTest(const FString& Parameters)
     UWorld* World = CollisionWorld();
     auto* Root = CollisionRoot(World);
     Floor(Root, 0, TEXT("Terrain")); Floor(Root, 130, TEXT("IndoorFloor"));
+    // Like the Onyxia worldport, a 33-degree entrance ramp above a second walkable layer.
+    FWowWorldCollision::Create(Root, TEXT("EntranceRamp"), {FVector(2800,-200,-130), FVector(3200,-200,130),
+        FVector(3200,200,130), FVector(2800,200,-130)}, {0,1,2,0,2,3});
+    FWowWorldCollision::Create(Root, TEXT("UnderRamp"), {FVector(2800,-200,-459), FVector(3200,-200,-459),
+        FVector(3200,200,-459), FVector(2800,200,-459)}, {0,1,2,0,2,3});
     FWowWorldCollision::Create(Root, TEXT("SteepSlope"), {FVector(800,-300,-400), FVector(1200,-300,400),
         FVector(1200,300,400), FVector(800,300,-400)}, {0,1,2,0,2,3});
     // A second face starts 8 cm from the axis, within the rim of a player's capsule.
@@ -67,6 +72,21 @@ bool FIdleWowCollisionSurfaces::RunTest(const FString& Parameters)
         if (Ready) TestTrue(TEXT("NPC resolves nearby floor below its server height"), FMath::IsNearlyEqual(Hit.ImpactPoint.Z,130.0,0.1));
         TestTrue(TEXT("Capsule placement finds room floor instead of terrain underneath it"),
             FWowWorldCollision::FindFloor(World, FVector::ZeroVector, nullptr, Hit, 200, 1000, 35, 88) && FMath::IsNearlyEqual(Hit.ImpactPoint.Z,130.0,0.1));
+        TestEqual(TEXT("Flat ground keeps the existing two centimetre gap"),
+            FWowWorldCollision::CapsuleCenterOnFloor(Hit, 35, 88).Z, 220.0, 0.1);
+        const FVector RampFeet(3000, 40, 0);
+        if (TestTrue(TEXT("A walkable ramp beats the clear layer beneath it"),
+            FWowWorldCollision::FindFloor(World, RampFeet, nullptr, Hit, 200, 1000, 35, 88) &&
+            FMath::IsNearlyEqual(Hit.ImpactPoint.Z, 0.0, 0.1)))
+        {
+            const FVector Center = FWowWorldCollision::CapsuleCenterOnFloor(Hit, 35, 88);
+            TestEqual(TEXT("Vertical offset clears the lower hemisphere"), Center.Z, 96.744, 0.1);
+            TestFalse(TEXT("The chosen placement clears the actual cooked ramp"), World->OverlapAnyTestByObjectType(
+                Center, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeCapsule(35,88)));
+        }
+        TestTrue(TEXT("A spawn below the ramp stays on the lower layer"),
+            FWowWorldCollision::FindFloor(World, FVector(3000,40,-459), nullptr, Hit, 600, 1000, 35, 88) &&
+            FMath::IsNearlyEqual(Hit.ImpactPoint.Z, -459.0, 0.1));
         const auto Destination = [World](double X, double Z) {
             return FWowWorldCollision::ResolveGroundTeleport(World, FVector(X,0,Z), nullptr, 35, 88).Z;
         };

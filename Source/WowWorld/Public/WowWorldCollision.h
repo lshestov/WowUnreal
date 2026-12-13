@@ -21,6 +21,8 @@ public:
     static bool FindFloor(UWorld* World, const FVector& Feet, const AActor* Ignore,
         FHitResult& OutHit, float MaxRise = 75, float MaxDrop = 1000,
         float CapsuleRadius = 0, float CapsuleHalfHeight = 0);
+    // Use the same placement for testing support and spawning on a FindFloor hit.
+    static FVector CapsuleCenterOnFloor(const FHitResult& Floor, float Radius, float HalfHeight);
     static FVector ResolveGroundTeleport(UWorld* World, const FVector& Feet, const AActor* Ignore,
         float Radius, float HalfHeight);
 };

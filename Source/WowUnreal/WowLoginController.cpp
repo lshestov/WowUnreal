@@ -1024,7 +1024,7 @@ bool AWowLoginController::TrySnapPawnToGround(APawn* Pawn, bool bLogFailure)
         return false;
     }
 
-    const FVector GroundPos = Hit.ImpactPoint + FVector(0, 0, HalfHeight + 2.0f);
+    const FVector GroundPos = FWowWorldCollision::CapsuleCenterOnFloor(Hit, Radius, HalfHeight);
     Pawn->SetActorLocation(GroundPos, false, nullptr, ETeleportType::TeleportPhysics);
     if (Transport)
     {

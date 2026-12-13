@@ -3549,7 +3549,8 @@ struct FWowGameplayProbe
                     Point->SetStringField(TEXT("surface"),GetNameSafe(Hit.GetComponent()));
                     Point->SetNumberField(TEXT("normalZ"),Hit.ImpactNormal.Z);
                     FCollisionQueryParams Query(SCENE_QUERY_STAT(ProbeSurvey),false,C.GetPawn());
-                    const bool Blocked=C.GetWorld()->OverlapBlockingTestByChannel(Hit.ImpactPoint+FVector(0,0,90),FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(35,88),Query);
+                    const FVector Center = FWowWorldCollision::CapsuleCenterOnFloor(Hit, 35, 88);
+                    const bool Blocked=C.GetWorld()->OverlapBlockingTestByChannel(Center,FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(35,88),Query);
                     Point->SetBoolField(TEXT("blocked"),Blocked);
                     Points.Add(MakeShared<FJsonValueObject>(Point));
                 }
