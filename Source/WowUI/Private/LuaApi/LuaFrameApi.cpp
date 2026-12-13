@@ -3887,6 +3887,13 @@ static const luaL_Reg FrameMethods[] =
 	{"UpdateColorByID", LF_UpdateColorByID},
 	{"GetNumLinesDisplayed", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushinteger(L,C && C->FrameManager?C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).Displayed:0); return 1; }},
 	{"GetCurrentScroll", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushinteger(L,C && C->FrameManager?C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).Offset:0); return 1; }},
+	{"SetScrollOffset", [](lua_State* L) -> int {
+		const auto Offset = luaL_checkinteger(L, 2);
+		auto* C = WowLuaApi::GetContext(L);
+		if (C && C->FrameManager)
+			C->FrameManager->ScrollMessages(GetFrameHandle(L), int32(FMath::Clamp<lua_Integer>(Offset, 0, MAX_int32)), true);
+		return 0;
+	}},
 	{"AtTop", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager && C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).AtTop) lua_pushinteger(L,1); else lua_pushnil(L); return 1; }},
 	{"AtBottom", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager && C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).Offset==0) lua_pushinteger(L,1); else lua_pushnil(L); return 1; }},
 	{"ScrollUp", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager) C->FrameManager->ScrollMessages(GetFrameHandle(L),1); return 0; }},
