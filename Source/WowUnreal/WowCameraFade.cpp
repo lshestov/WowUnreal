@@ -3,9 +3,11 @@
 #include "CollisionQueryParams.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Coord/WowCoordinate.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "WowCameraBoomComponent.h"
+#include "WowM2SectionData.h"
 #include "WowPlayerMovementComponent.h"
 #include "WowRuntimeMeshMaterials.h"
 
@@ -21,7 +23,20 @@ bool IsPlayerDisplayMesh(const UMeshComponent& Component, const USkeletalMeshCom
         (Component.IsA<USkeletalMeshComponent>() || Component.ComponentHasTag(TEXT("WowEquipment"))));
 }
 
-UMaterialInstanceDynamic* CreateCameraFadeMaterial(UMeshComponent& Mesh, UMaterialInterface& Source,
+bool ShowCameraBackfaces(const UMeshComponent& Mesh, int32 Slot, bool bDefault)
+{
+    // The shared masked material is two-sided even for one-sided skin.
+    // Read the original pass so that only authored two-sided sections (e.g. capes) keep both faces.
+    const auto* Component = Cast<USkeletalMeshComponent>(&Mesh);
+    auto* Asset = Component ? Component->GetSkeletalMeshAsset() : nullptr;
+    const auto* Sections = Asset ? Cast<UWowM2SectionData>(
+        Asset->GetAssetUserDataOfClass(UWowM2SectionData::StaticClass())) : nullptr;
+    if (Sections && Sections->RenderFlags.IsValidIndex(Slot))
+        return (Sections->RenderFlags[Slot] & 4) != 0;
+    return bDefault;
+}
+
+UMaterialInstanceDynamic* CreateCameraFadeMaterial(UMeshComponent& Mesh, int32 Slot, UMaterialInterface& Source,
     float& OriginalOpacity)
 {
     const FMaterialParameterInfo Opacity(FWowRuntimeMeshMaterials::DisplayOpacityParameter);
@@ -47,7 +62,7 @@ UMaterialInstanceDynamic* CreateCameraFadeMaterial(UMeshComponent& Mesh, UMateri
         Result->SetScalarParameterValue(TEXT("TextureAlphaMode"), Blend == BLEND_Opaque ? 0.f :
             Blend == BLEND_Masked ? 1.f : 2.f);
         Result->SetScalarParameterValue(TEXT("TextureAlphaCutoff"), Source.GetOpacityMaskClipValue());
-        Result->SetScalarParameterValue(TEXT("ShowBackfaces"), Source.IsTwoSided() ? 1.f : 0.f);
+        Result->SetScalarParameterValue(TEXT("ShowBackfaces"), ShowCameraBackfaces(Mesh, Slot, Source.IsTwoSided()) ? 1.f : 0.f);
     }
     return Result;
 }
@@ -81,6 +96,45 @@ FVector UWowCameraBoomComponent::BlendLocations(const FVector& Desired, const FV
 #include "Engine/Engine.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
+#include "Formats/M2Types.h"
+#include "WowSkeletalMeshBuilder.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowCameraFadePasses, "WowUnreal.Player.CameraFadePasses",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowCameraFadePasses::RunTest(const FString&)
+{
+    FM2Data Data;
+    Data.Bones.SetNum(1);
+    Data.Vertices.SetNum(3);
+    Data.Vertices[1].Position = FVector(1, 0, 0);
+    Data.Vertices[2].Position = FVector(0, 0, 1);
+    for (auto& V : Data.Vertices) { V.BoneWeights[0] = 255; V.Normal = FVector(0, 1, 0); }
+    Data.Indices = {0, 1, 2};
+    Data.BoundingBox = FBox(FVector::ZeroVector, FVector(1, 1, 1));
+    // The first cape is filtered out. Both remaining passes are opaque.
+    for (uint16 Geoset : {1502, 0, 1503})
+    {
+        auto& Section = Data.Submeshes.Emplace_GetRef();
+        Section.Id = Geoset;
+        Section.NumVertices = Section.NumTriangles = 3;
+        auto& Pass = Data.RenderPasses.Emplace_GetRef();
+        Pass.SubmeshIndex = Data.Submeshes.Num() - 1;
+        Pass.Flags = Geoset ? 4 : 0;
+    }
+    TMap<uint16, uint16> Visible;
+    Visible.Add(15, 3);
+    auto* Skeleton = FWowSkeletalMeshBuilder::CreateSkeleton(Data, TEXT("FadePasses"));
+    auto* Asset = FWowSkeletalMeshBuilder::CreateSkeletalMesh(Data, Skeleton, TEXT("FadePasses"),
+        nullptr, nullptr, nullptr, &Visible, true);
+    if (!TestNotNull(TEXT("Generated character mesh"), Asset)) return false;
+    auto* Mesh = NewObject<USkeletalMeshComponent>();
+    Mesh->SetSkeletalMesh(Asset);
+    TestFalse(TEXT("Skin does not show the opposite side"), ShowCameraBackfaces(*Mesh, 0, true));
+    TestTrue(TEXT("A two-sided cape keeps its inside face"), ShowCameraBackfaces(*Mesh, 1, false));
+    TestTrue(TEXT("Unmapped slots retain material sidedness"), ShowCameraBackfaces(*Mesh, 2, true));
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowCameraVehicleObstruction, "WowUnreal.Player.CameraVehicleObstruction",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -251,7 +305,7 @@ void AWowPlayerCharacter::ApplyCameraFade(uint8 Fade)
                 auto* Source = Component->GetMaterial(Slot);
                 if (!Source) continue;
                 float OriginalOpacity = 1.f;
-                auto* Faded = CreateCameraFadeMaterial(*Component, *Source, OriginalOpacity);
+                auto* Faded = CreateCameraFadeMaterial(*Component, Slot, *Source, OriginalOpacity);
                 if (!Faded) continue;
                 Entry = &CameraFadeMaterials.AddDefaulted_GetRef();
                 Entry->Component = Component;

@@ -1,0 +1,181 @@
+{
+  "description": "Static camera zoom sweep at the flat Deeprun Tram floor sample",
+  "character": "Banktester",
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 369,
+      "timeout": 100
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        64.30137,
+        2490.98869,
+        -4.29652
+      ],
+      "tolerance": 0.75,
+      "timeout": 5
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.18,
+      "y": 0.28
+    },
+    {
+      "op": "wait_camera_distance",
+      "minimumYards": 0,
+      "maximumYards": 5,
+      "minimumArmYards": 3.97,
+      "maximumArmYards": 4.03,
+      "label": "baseline",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-tram-default-arm"
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "wait_camera_distance",
+      "minimumYards": 0,
+      "maximumYards": 5,
+      "minimumArmYards": 1.47,
+      "maximumArmYards": 1.53,
+      "label": "near",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02-tram-near-arm"
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "wait_camera_distance",
+      "minimumYards": 0,
+      "maximumYards": 5,
+      "minimumArmYards": 0,
+      "maximumArmYards": 0.03,
+      "label": "minimum",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "03-tram-first-person"
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "wait_camera_distance",
+      "minimumYards": 0,
+      "maximumYards": 5,
+      "minimumArmYards": 3.97,
+      "maximumArmYards": 4.03,
+      "label": "restored",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "04-tram-restored-arm"
+    }
+  ]
+}

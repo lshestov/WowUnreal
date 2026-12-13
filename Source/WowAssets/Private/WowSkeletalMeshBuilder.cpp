@@ -1,5 +1,6 @@
 #include "WowSkeletalMeshBuilder.h"
 #include "WowPortraitCameraData.h"
+#include "WowM2SectionData.h"
 #include "Formats/M2Types.h"
 #include "Formats/BlpParser.h"
 #include "Formats/BlpTypes.h"
@@ -414,12 +415,19 @@ USkeletalMesh* FWowSkeletalMeshBuilder::CreateSkeletalMesh(const FM2Data& Data, 
 	const int32 NumSections = VisiblePasses.Num();
 	if (bHasRenderPasses)
 	{
+		auto* Sections = NewObject<UWowM2SectionData>(SkelMesh);
+		Sections->RenderFlags.Reserve(NumSections);
 		for (int32 Slot=0; Slot<NumSections; ++Slot)
-			if (!Data.RenderPasses[VisiblePasses[Slot]].SupportsPortraitLighting())
+		{
+			const FM2RenderPass& Pass = Data.RenderPasses[VisiblePasses[Slot]];
+			Sections->RenderFlags.Add(Pass.Flags);
+			if (!Pass.SupportsPortraitLighting())
 			{
 				if (!Portrait) Portrait=NewObject<UWowPortraitCameraData>(SkelMesh);
 				Portrait->PreserveMaterialSlots.Add(Slot);
 			}
+		}
+		SkelMesh->AddAssetUserData(Sections);
 	}
 	if (Portrait) SkelMesh->AddAssetUserData(Portrait);
 	TArray<FPolygonGroupID> PolyGroups;
