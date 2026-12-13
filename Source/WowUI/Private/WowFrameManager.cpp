@@ -3505,11 +3505,11 @@ const FTooltipState* FWowFrameManager::GetTooltipState(int64 TooltipHandle) cons
 	return TooltipStates.Find(TooltipHandle);
 }
 
-TArray<int64, TInlineAllocator<4>> FWowFrameManager::GetVisibleTimedItemTooltips() const
+TArray<int64, TInlineAllocator<4>> FWowFrameManager::GetVisibleDynamicItemTooltips() const
 {
     TArray<int64, TInlineAllocator<4>> Handles;
     for (const auto& Entry : TooltipStates)
-        if (Entry.Value.TimedItemGuid && IsFrameVisible(Entry.Key))
+        if ((Entry.Value.TimedItemGuid || !Entry.Value.PendingSetMembers.IsEmpty()) && IsFrameVisible(Entry.Key))
             Handles.Add(Entry.Key);
     return Handles;
 }

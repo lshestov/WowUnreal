@@ -217,6 +217,8 @@ def property_route(leader):
             wait(f"QAPropertyAvailable({slot}, {title_string})"),
             {"op": "hover_frame", "name": f"GuildBankColumn1Button{slot}", "timeout": 8},
             wait(f"GameTooltip:IsVisible() and GameTooltip:IsOwned(GuildBankColumn1Button{slot})"),
+            *([wait("QAPropertyLine('Soulcloth Shoulders') and QAPropertyLine('Soulcloth Gloves')")]
+              if slot == 10 else []),
             lua(f"QAPropertyShow({slot}, {json.dumps(attributes)}, {title_string})"),
             lua("; ".join(f"assert(QAPropertyLine({json.dumps(label)}), {json.dumps(label)})" for label in labels)),
             capture(frame),
@@ -257,6 +259,8 @@ def chat_route():
         result["steps"] += [
             phase(marker), lua(f"QAVaultChatSend({slot})"), wait("QAVaultChatVisible()", 25),
             {"op": "click_link", "name": "ChatFrame1", "dataFromGlobal": "QAVaultChatPayload", "timeout": 12},
+            *([wait("QAVaultChatLine('Soulcloth Shoulders') and QAVaultChatLine('Soulcloth Gloves')")]
+              if slot == 10 else []),
             lua(f"QAVaultChatAssert({slot}, {json.dumps(title)})\n{assertions}"),
             capture(f"0{index}-chat-{topic}"),
         ]

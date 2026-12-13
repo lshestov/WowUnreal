@@ -142,6 +142,21 @@ bool FIdleWowItemMetadataTooltipTest::RunTest(const FString&)
     TestEqual(TEXT("Two empty yellow sockets use the stock yellow art"), YellowArt, 2);
     TestEqual(TEXT("The empty red socket uses the stock red art"), RedArt, 1);
 
+    Packets.ItemTemplates.Remove(29016);
+    Packets.ItemTemplates.Remove(29017);
+    TestTrue(TEXT("A cold item link reserves both missing set rows"), Lua.ExecuteString(TEXT(
+        "ItemDataTip:SetHyperlink('item:29012'); assert(ItemText(RETRIEVING_ITEM_INFO)==2)")));
+    SetMember(29017, TEXT("Warbringer Handguards"), 10);
+    WowLuaApi::UpdateDynamicItemTooltips(Lua.GetState());
+    TestTrue(TEXT("An out-of-order template fills its own row without another hover"), Lua.ExecuteString(TEXT(
+        "assert(ItemText('Warbringer Handguards')==1 and ItemText(RETRIEVING_ITEM_INFO)==1)")));
+    TestTrue(TEXT("Replace the tooltip while a reply is outstanding"), Lua.ExecuteString(TEXT(
+        "ItemDataTip:SetBagItem(0,4); assert(ItemText('Hearthstone')==1)")));
+    SetMember(29016, TEXT("Warbringer Shoulderguards"), 3);
+    WowLuaApi::UpdateDynamicItemTooltips(Lua.GetState());
+    TestTrue(TEXT("A late reply cannot overwrite the next item"), Lua.ExecuteString(TEXT(
+        "assert(ItemText('Hearthstone')==1 and ItemText('Warbringer Shoulderguards')==0)")));
+
     Player.SetField(PlayerField::INV_SLOT_HEAD, 13);
     Player.SetField(PlayerField::INV_SLOT_HEAD + 4 * 2, 12);
     Player.SetField(PlayerField::PACK_SLOT_START + 2, 0);

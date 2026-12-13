@@ -927,10 +927,19 @@ void AddItemSet(lua_State* L, FWowLuaContext& Context, int64 Handle, const FWowI
     for (int32 Index = 0; Index < Set->Items.Num(); ++Index)
     {
         const bool bEquipped = ListedEquipped[Index] != 0;
-        const auto* Member = Template(&Context, bEquipped ? ListedEquipped[Index] : Set->Items[Index]);
-        if (Member)
-            Frames.TooltipAddLine(Handle, TEXT("  ") + Member->Name, bEquipped ? 1.f : .5f, bEquipped ? .82f : .5f,
-                bEquipped ? 0.f : .5f, false);
+        const uint32 Entry = bEquipped ? ListedEquipped[Index] : Set->Items[Index];
+        if (!Entry) continue;
+        const auto* Member = Template(&Context, Entry);
+        if (!Member)
+        {
+            // The chat tooltip stays open without a new OnEnter when the replies arrive.
+            auto* State = Frames.GetTooltipState(Handle);
+            State->PendingSetMembers.Emplace(State->Lines.Num(), Entry);
+        }
+        const FString Name = Member ? Member->Name :
+            Localized(L, TEXT("RETRIEVING_ITEM_INFO"), TEXT("Retrieving item information..."));
+        Frames.TooltipAddLine(Handle, TEXT("  ") + Name, bEquipped ? 1.f : .5f, bEquipped ? .82f : .5f,
+            bEquipped ? 0.f : .5f, false);
     }
     if (Set->Bonuses.IsEmpty()) return;
     Frames.TooltipAddLine(Handle, TEXT(" "), 1, 1, 1, false);
@@ -1353,15 +1362,32 @@ void WowLuaApi::UpdateItemComparisons(lua_State* L)
     lua_pushboolean(L,Compare); lua_setfield(L,Tip,"comparing"); lua_settop(L,Top);
 }
 
-void WowLuaApi::UpdateItemTooltipDurations(lua_State* L)
+void WowLuaApi::UpdateDynamicItemTooltips(lua_State* L)
 {
     auto* Context = GetContext(L);
     if (!Context || !Context->FrameManager || !Context->EntityManager) return;
     auto& Frames = *Context->FrameManager;
     const auto& Entities = *Context->EntityManager;
-    for (const int64 Handle : Frames.GetVisibleTimedItemTooltips())
+    for (const int64 Handle : Frames.GetVisibleDynamicItemTooltips())
     {
         auto* State = Frames.GetTooltipState(Handle);
+        if (Context->ConnectionManager && !State->PendingSetMembers.IsEmpty())
+        {
+            const auto& Templates = Context->ConnectionManager->PacketHandler.ItemTemplates;
+            const int32 Resolved = State->PendingSetMembers.RemoveAllSwap([&](const auto& Row)
+            {
+                const auto* Item = Templates.Find(Row.Value);
+                if (!Item) return false;
+                if (State->Lines.IsValidIndex(Row.Key))
+                    State->Lines[Row.Key].Text = TEXT("  ") + Item->Name;
+                return true;
+            }, EAllowShrinking::No);
+            if (Resolved)
+            {
+                Frames.TooltipUpdateDisplay(Handle);
+                State = Frames.GetTooltipState(Handle);
+            }
+        }
         if (!State->TimedItemGuid || !State->Lines.IsValidIndex(State->ItemDurationLine)) continue;
         if (!Entities.FindItem(State->TimedItemGuid))
         {
@@ -1728,7 +1754,7 @@ void WowLuaApi::ShowSocketingTooltip(lua_State*,uint32,const FWowItemEntity*,boo
 int WowLuaApi::SetHyperlinkCompareItem(lua_State*) { return 0; }
 void WowLuaApi::UpdateItemComparisons(lua_State*) {}
 void WowLuaApi::UpdateInventoryAlerts(lua_State*) {}
-void WowLuaApi::UpdateItemTooltipDurations(lua_State*) {}
+void WowLuaApi::UpdateDynamicItemTooltips(lua_State*) {}
 FString WowLuaApi::FormatTooltipDuration(lua_State*, const TCHAR*, uint32, const FString&) { return {}; }
 int WowLuaApi::TryOnItem(lua_State*) { return 0; }
 const FWowItemTemplate* WowLuaApi::QueryItemTemplate(FWowLuaContext*,uint32) { return nullptr; }

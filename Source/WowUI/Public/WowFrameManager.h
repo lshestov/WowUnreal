@@ -61,6 +61,8 @@ struct FTooltipState
     uint64 TimedItemGuid = 0;
     int32 ItemDurationLine = INDEX_NONE;
     uint32 ItemDurationDisplaySeconds = 0;
+    // Single-line index and item entry for each outstanding set member.
+    TArray<TPair<int32, uint32>> PendingSetMembers;
     FVector2D AnchorOffset=FVector2D::ZeroVector;
 	int32 SpellId = 0;
 	FString UnitToken;
@@ -77,6 +79,7 @@ struct FTooltipState
         TimedItemGuid = 0;
         ItemDurationLine = INDEX_NONE;
         ItemDurationDisplaySeconds = 0;
+        PendingSetMembers.Reset();
 		SpellId = 0;
 		UnitToken.Empty();
         UnitGuid=0;
@@ -529,7 +532,7 @@ public:
 	void TooltipUpdateDisplay(int64 TooltipHandle);
 	FTooltipState* GetTooltipState(int64 TooltipHandle);
 	const FTooltipState* GetTooltipState(int64 TooltipHandle) const;
-    TArray<int64, TInlineAllocator<4>> GetVisibleTimedItemTooltips() const;
+    TArray<int64, TInlineAllocator<4>> GetVisibleDynamicItemTooltips() const;
 
 private:
 

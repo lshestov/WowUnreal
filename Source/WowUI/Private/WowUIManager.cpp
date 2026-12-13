@@ -673,7 +673,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdateMinimapState(LuaVM->GetState());
         WowLuaApi::UpdateMapState(LuaVM->GetState());
         WowLuaApi::UpdateItemComparisons(LuaVM->GetState());
-        WowLuaApi::UpdateItemTooltipDurations(LuaVM->GetState());
+        WowLuaApi::UpdateDynamicItemTooltips(LuaVM->GetState());
         WowLuaApi::UpdateMerchant(LuaVM->GetState());
         WowLuaApi::UpdateTradeSkill(LuaVM->GetState());
         WowLuaApi::UpdateBank(LuaVM->GetState());
