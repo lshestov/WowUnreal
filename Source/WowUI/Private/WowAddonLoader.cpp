@@ -694,6 +694,9 @@ bool LoadAddonInternal(
 		UE_LOG(LogWowAddon,Log,TEXT("Addon %s OnLoad batch: %.1f ms"),*AddonName,(FPlatformTime::Seconds()-Started)*1000);
 	}
 
+    if (AddonName.Equals(TEXT("Blizzard_Calendar"), ESearchCase::IgnoreCase))
+        WowLuaApi::InstallCalendarMenus(*LuaVM);
+
 	MarkAddonLoadedInternal(AddonName);
 	if (EventSystem)
 	{

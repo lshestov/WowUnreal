@@ -158,6 +158,11 @@ void UWowUIManager::Deinitialize()
 {
 	if (ConnectionManager)
 	{
+        auto& CalendarPackets = ConnectionManager->PacketHandler;
+        CalendarPackets.OnCalendarEventCreated.RemoveAll(this);
+        CalendarPackets.OnCalendarEventClosed.RemoveAll(this);
+        CalendarPackets.OnCalendarInvitesChanged.RemoveAll(this);
+        CalendarPackets.OnCalendarCommandError.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
         ConnectionManager->PacketHandler.OnArenaUnitDestroyed.RemoveAll(this);
         ConnectionManager->PacketHandler.OnPetSpellNotice.RemoveAll(this);
@@ -587,6 +592,8 @@ void UWowUIManager::SetBindingCommandDispatcher(TFunction<void(const FString&, b
 void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bWorldItemTargetUnderPointer)
 {
     DispatchWorldEntryEvents();
+    if (bUILoaded && ConnectionManager && ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+        ConnectionManager->PacketHandler.TickCalendarAction();
     if (bUILoaded && UIContext && LuaVM)
     {
         UIContext->bWorldItemTargetUnderPointer = bWorldItemTargetUnderPointer;
@@ -822,6 +829,11 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 {
 	if (ConnectionManager && ConnectionManager != InConnectionManager)
 	{
+        auto& CalendarPackets = ConnectionManager->PacketHandler;
+        CalendarPackets.OnCalendarEventCreated.RemoveAll(this);
+        CalendarPackets.OnCalendarEventClosed.RemoveAll(this);
+        CalendarPackets.OnCalendarInvitesChanged.RemoveAll(this);
+        CalendarPackets.OnCalendarCommandError.RemoveAll(this);
         ConnectionManager->PacketHandler.OnArenaUnitDestroyed.RemoveAll(this);
         ConnectionManager->PacketHandler.OnPetSpellNotice.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
@@ -836,12 +848,40 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 	// Update the Lua context with connection manager and entity manager
 	if (UIContext)
 	{
-        if (UIContext->ConnectionManager != ConnectionManager) UIContext->PendingEquip.Reset();
+        if (UIContext->ConnectionManager != ConnectionManager)
+        {
+            UIContext->PendingEquip.Reset();
+            UIContext->CalendarDraft.Reset();
+            UIContext->CalendarContextEvent = 0;
+            UIContext->CalendarSelectedGuest = 0;
+        }
 		UIContext->ConnectionManager = ConnectionManager;
 		UIContext->EntityManager = ConnectionManager ? &ConnectionManager->PacketHandler.EntityManager : nullptr;
 	}
 	if (UIContext && ConnectionManager)
 	{
+        auto& CalendarPackets = ConnectionManager->PacketHandler;
+        CalendarPackets.OnCalendarEventCreated.RemoveAll(this);
+        CalendarPackets.OnCalendarEventCreated.AddWeakLambda(this, [this]
+        {
+            if (UIContext) UIContext->CalendarDraft.Reset();
+            if (bUILoaded && EventSystem) EventSystem->FireEvent(TEXT("CALENDAR_NEW_EVENT"));
+        });
+        CalendarPackets.OnCalendarEventClosed.RemoveAll(this);
+        CalendarPackets.OnCalendarEventClosed.AddWeakLambda(this, [this]
+        {
+            if (bUILoaded && EventSystem) EventSystem->FireEvent(TEXT("CALENDAR_CLOSE_EVENT"));
+        });
+        CalendarPackets.OnCalendarInvitesChanged.RemoveAll(this);
+        CalendarPackets.OnCalendarInvitesChanged.AddWeakLambda(this, [this]
+        {
+            if (bUILoaded && EventSystem) EventSystem->FireEvent(TEXT("CALENDAR_UPDATE_INVITE_LIST"));
+        });
+        CalendarPackets.OnCalendarCommandError.RemoveAll(this);
+        CalendarPackets.OnCalendarCommandError.AddWeakLambda(this, [this](uint8 Code, const FString& Name)
+        {
+            if (bUILoaded && LuaVM && LuaVM->GetState()) WowLuaApi::ShowCalendarCommandError(LuaVM->GetState(), Code, Name);
+        });
         ConnectionManager->PacketHandler.OnMailLockItems.RemoveAll(this);
         ConnectionManager->PacketHandler.OnMailLockItems.AddUObject(this,&UWowUIManager::OnMailLockItems);
         ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);

@@ -54,6 +54,14 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_CALENDAR_SEND_CALENDAR,    &FWowPacketHandler::HandleCalendarList);
     Handlers.Add(WowOpcode::SMSG_CALENDAR_SEND_EVENT,       &FWowPacketHandler::HandleCalendarEvent);
     Handlers.Add(WowOpcode::SMSG_CALENDAR_EVENT_UPDATED_ALERT, &FWowPacketHandler::HandleCalendarEventUpdated);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_EVENT_INVITE,     &FWowPacketHandler::HandleCalendarInvite);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_EVENT_INVITE_REMOVED, &FWowPacketHandler::HandleCalendarInviteRemoved);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_EVENT_STATUS,     &FWowPacketHandler::HandleCalendarStatus);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_COMMAND_RESULT,   &FWowPacketHandler::HandleCalendarCommandResult);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_EVENT_INVITE_ALERT, &FWowPacketHandler::HandleCalendarInviteAlert);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_EVENT_INVITE_REMOVED_ALERT, &FWowPacketHandler::HandleCalendarInviteRemovedAlert);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_EVENT_REMOVED_ALERT, &FWowPacketHandler::HandleCalendarRemovedAlert);
+    Handlers.Add(WowOpcode::SMSG_CALENDAR_CLEAR_PENDING_ACTION, &FWowPacketHandler::HandleCalendarClearPending);
     Handlers.Add(WowOpcode::SMSG_START_MIRROR_TIMER,       &FWowPacketHandler::HandleStartMirrorTimer);
     Handlers.Add(WowOpcode::SMSG_PAUSE_MIRROR_TIMER,       &FWowPacketHandler::HandlePauseMirrorTimer);
     Handlers.Add(WowOpcode::SMSG_STOP_MIRROR_TIMER,        &FWowPacketHandler::HandleStopMirrorTimer);

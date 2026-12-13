@@ -38,6 +38,72 @@ bool SkipRecords(FPacketReader& R, int32 Width)
     R.Skip(int32(Count) * Width);
     return true;
 }
+
+constexpr uint8 InviteAccepted = 1;
+constexpr uint8 InviteDeclined = 2;
+constexpr uint8 InviteTentative = 8;
+constexpr uint8 InviteRemoved = 9;
+constexpr uint8 MemberRank = 0;
+constexpr uint8 OwnerRank = 2;
+constexpr uint32 InvitesLocked = 0x10;
+constexpr uint32 GuildCalendarFlags = 0x440;
+constexpr uint32 MaxCalendarInvites = 100;
+
+uint32 CalendarPackedTime(FDateTime Time)
+{
+    const uint32 Weekday = (static_cast<uint32>(Time.GetDayOfWeek()) + 1) % 7;
+    return (uint32(Time.GetYear() - 2000) << 24) | (uint32(Time.GetMonth() - 1) << 20) |
+        (uint32(Time.GetDay() - 1) << 14) | (Weekday << 11) |
+        (uint32(Time.GetHour()) << 6) | uint32(Time.GetMinute());
+}
+
+bool CalendarText(TArray<uint8>& Data, const FString& Text, int32 MaxBytes)
+{
+    for (TCHAR Character : Text)
+        if (Character == 0) return false;
+    const FTCHARToUTF8 Utf8(*Text, Text.Len());
+    if (Utf8.Length() > MaxBytes) return false;
+    Data.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+    Data.Add(0);
+    return true;
+}
+
+template <typename T>
+void CalendarWrite(TArray<uint8>& Data, T Value)
+{
+    for (uint32 Byte = 0; Byte < sizeof(T); ++Byte)
+        Data.Add(uint8(uint64(Value) >> (Byte * 8)));
+}
+
+void CalendarWriteGuid(TArray<uint8>& Data, uint64 Guid)
+{
+    const int32 MaskIndex = Data.Add(0);
+    for (int32 Byte = 0; Byte < 8; ++Byte)
+    {
+        if (const uint8 Part = uint8(Guid >> (Byte * 8)))
+        {
+            Data[MaskIndex] |= 1u << Byte;
+            Data.Add(Part);
+        }
+    }
+}
+
+FWowCalendarEvent* FindCalendarEvent(FWowCalendar& Calendar, uint64 Id)
+{
+    return Calendar.Events.FindByPredicate([Id](const FWowCalendarEvent& Event) { return Event.Id == Id; });
+}
+
+FWowCalendarEvent* FindCalendarDetail(FWowCalendar& Calendar, uint64 Id)
+{
+    return Calendar.Selected == Id && Calendar.Details && Calendar.Details->Id == Id
+        ? &*Calendar.Details : nullptr;
+}
+
+bool HasSelfInvite(const FWowCalendarEvent& Event, uint64 Player)
+{
+    return !Event.bAmbiguousMembership && Event.Invitation && Event.Invitation->Guid == Player && Event.Invitation->Id &&
+        Event.Invitation->Status < InviteRemoved;
+}
 }
 
 FDateTime FWowPacketHandler::CalendarToday() const
@@ -72,18 +138,220 @@ void FWowPacketHandler::QueryCalendarPending()
 
 void FWowPacketHandler::QueryCalendar()
 {
-    OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_CALENDAR_GET_CALENDAR, {});
+    if (!OnSendPacket.IsBound()) return;
+    ++Calendar.OutstandingLists;
+    OnSendPacket.Execute(WowOpcode::CMSG_CALENDAR_GET_CALENDAR, {});
 }
 
 void FWowPacketHandler::QueryCalendarEvent(uint64 Event)
 {
-    if (!OnSendPacket.IsBound() || !Event ||
+    TickCalendarAction();
+    if (!OnSendPacket.IsBound() || !Event || Calendar.DetailRequest || Calendar.HasPendingAction() ||
         !Calendar.Events.ContainsByPredicate([Event](const auto& Row) { return Row.Id == Event; })) return;
     Calendar.Details.Reset();
     Calendar.Selected = Event;
+    RequestCalendarDetails(Event, false);
+}
+
+void FWowPacketHandler::RequestCalendarDetails(uint64 Event, bool bRefresh)
+{
+    if (!OnSendPacket.IsBound() || Calendar.DetailRequest) return;
+    Calendar.DetailRequest = Event;
+    Calendar.DetailDeadline = FPlatformTime::Seconds() + 15.0;
+    Calendar.bRefreshingDetails = bRefresh;
     TArray<uint8> Data;
     Data.Append(reinterpret_cast<const uint8*>(&Event), sizeof(Event));
     OnSendPacket.Execute(WowOpcode::CMSG_CALENDAR_GET_EVENT, Data);
+}
+
+bool FWowPacketHandler::CanCreateCalendarEvent() const
+{
+    const uint64 Player = EntityManager.LocalPlayerGuid;
+    return Player && Calendar.SnapshotPlayer == Player && OnSendPacket.IsBound() &&
+        !Calendar.HasPendingAction() && !Calendar.DetailRequest && !Calendar.bAwaitingRecoveryList;
+}
+
+const FWowCalendarEvent* FWowPacketHandler::CalendarActionEvent(uint64 EventId) const
+{
+    const uint64 Player = EntityManager.LocalPlayerGuid;
+    if (!Player || Calendar.SnapshotPlayer != Player || Calendar.bAwaitingRecoveryList) return nullptr;
+    const bool bUseSelection = EventId == 0;
+    if (bUseSelection) EventId = Calendar.Selected;
+    if (!EventId) return nullptr;
+    const auto* Event = Calendar.Events.FindByPredicate([EventId](const auto& Row) { return Row.Id == EventId; });
+    if (!Event || (Event->Flags & GuildCalendarFlags) || !HasSelfInvite(*Event, Player)) return nullptr;
+    if (!bUseSelection) return Event;
+    const auto* Detail = Calendar.Details ? &*Calendar.Details : nullptr;
+    if (!Detail || Detail->Id != EventId || Detail->Creator != Event->Creator ||
+        Detail->Start != Event->Start || Detail->Flags != Event->Flags || !HasSelfInvite(*Detail, Player) ||
+        Detail->Invitation->Id != Event->Invitation->Id ||
+        Detail->Invitation->Rank != Event->Invitation->Rank ||
+        Detail->Invitation->Status != Event->Invitation->Status) return nullptr;
+    return Detail;
+}
+
+bool FWowPacketHandler::CanManageCalendarEvent(uint64 EventId) const
+{
+    const auto* Event = CalendarActionEvent(EventId);
+    return Event && Event->Creator == EntityManager.LocalPlayerGuid && Event->Invitation->Rank == OwnerRank;
+}
+
+bool FWowPacketHandler::CanRsvpCalendarEvent(uint64 EventId) const
+{
+    const auto* Event = CalendarActionEvent(EventId);
+    return Event && Event->Creator != EntityManager.LocalPlayerGuid && Event->Invitation->Rank == MemberRank &&
+        !(Event->Flags & InvitesLocked);
+}
+
+bool FWowPacketHandler::SendCalendarAction(uint32 Opcode, FWowCalendarAction Action, const TArray<uint8>& Data)
+{
+    if (!CanCreateCalendarEvent()) return false;
+    Action.Player = EntityManager.LocalPlayerGuid;
+    Action.Deadline = FPlatformTime::Seconds() + 15.0;
+    Calendar.Action = MoveTemp(Action);
+    OnSendPacket.Execute(Opcode, Data);
+    OnCalendarActionPending.Broadcast();
+    return true;
+}
+
+bool FWowPacketHandler::IsCalendarAction(EWowCalendarAction Kind, uint64 Event) const
+{
+    return Calendar.Action && Calendar.Action->Kind == Kind && Calendar.Action->Event == Event &&
+        Calendar.Action->Player == EntityManager.LocalPlayerGuid && FPlatformTime::Seconds() < Calendar.Action->Deadline;
+}
+
+void FWowPacketHandler::CompleteCalendarAction()
+{
+    Calendar.Action.Reset();
+    OnCalendarActionPending.Broadcast();
+}
+
+void FWowPacketHandler::TickCalendarAction()
+{
+    if (Calendar.DetailRequest && FPlatformTime::Seconds() >= Calendar.DetailDeadline)
+        Calendar.DetailRequest = 0;
+    if (!Calendar.Action) return;
+    if (Calendar.Action->Player != EntityManager.LocalPlayerGuid)
+    {
+        Calendar = {};
+        OnCalendarActionPending.Broadcast();
+    }
+    else if (FPlatformTime::Seconds() >= Calendar.Action->Deadline)
+    {
+        Calendar.bAwaitingRecoveryList = true;
+        Calendar.RecoveryRepliesToSkip = Calendar.OutstandingLists;
+        CompleteCalendarAction();
+        QueryCalendar();
+        OnCalendarCommandError.Broadcast(8, FString());
+    }
+}
+
+bool FWowPacketHandler::CreateCalendarEvent(const FString& Title, const FString& Description, FDateTime Start, uint8 Type)
+{
+    TickCalendarAction();
+    if (!CanCreateCalendarEvent() || Title.TrimStartAndEnd().IsEmpty() || Type > 4 ||
+        Start.GetYear() < 2000 || Start.GetYear() > 2031 || Start.GetDate() < CalendarToday()) return false;
+    const FDateTime Minute(Start.GetYear(), Start.GetMonth(), Start.GetDay(), Start.GetHour(), Start.GetMinute());
+    const uint32 Packed = CalendarPackedTime(Minute);
+    TArray<uint8> Data;
+    if (!CalendarText(Data, Title, 31) || !CalendarText(Data, Description, 255)) return false;
+    Data.Add(Type);
+    Data.Add(0); // Non-repeating personal event.
+    CalendarWrite(Data, MaxCalendarInvites);
+    CalendarWrite(Data, int32(-1));
+    CalendarWrite(Data, Packed);
+    CalendarWrite(Data, Packed);
+    CalendarWrite(Data, uint32(0)); // Personal event flags.
+    CalendarWrite(Data, uint32(1));
+    CalendarWriteGuid(Data, EntityManager.LocalPlayerGuid);
+    Data.Add(InviteAccepted);
+    Data.Add(OwnerRank);
+    FWowCalendarAction Action{EWowCalendarAction::Create};
+    Action.Title = Title;
+    Action.Description = Description;
+    Action.Start = Minute;
+    Action.EventType = Type;
+    return SendCalendarAction(WowOpcode::CMSG_CALENDAR_ADD_EVENT, MoveTemp(Action), Data);
+}
+
+bool FWowPacketHandler::InviteToCalendarEvent(const FString& Name)
+{
+    TickCalendarAction();
+    if (!CanManageCalendarEvent()) return false;
+    const auto& Event = *Calendar.Details;
+    if ((Event.Flags & InvitesLocked) || Event.Guests.Num() >= int32(MaxCalendarInvites)) return false;
+    const FString Target = Name.TrimStartAndEnd();
+    if (Target.IsEmpty() || Target.Len() > 12) return false;
+    for (TCHAR Character : Target)
+        if (FChar::IsWhitespace(Character) || Character < 0x20 || Character == 0x7f) return false;
+    for (const auto& Guest : Event.Guests)
+    {
+        // Waiting for the existing names avoids sending a duplicate, including the owner.
+        const auto* ExistingName = PlayerNameCache.Find(Guest.Guid);
+        if (!ExistingName || ExistingName->Equals(Target, ESearchCase::IgnoreCase)) return false;
+    }
+    TArray<uint8> Data;
+    CalendarWrite(Data, Event.Id);
+    CalendarWrite(Data, Event.Invitation->Id);
+    if (!CalendarText(Data, Target, 48)) return false;
+    Data.Add(0); // Invite an existing event.
+    Data.Add(0); // Personal event.
+    FWowCalendarAction Action{EWowCalendarAction::Invite};
+    Action.Event = Event.Id;
+    Action.TargetName = Target;
+    return SendCalendarAction(WowOpcode::CMSG_CALENDAR_EVENT_INVITE, MoveTemp(Action), Data);
+}
+
+bool FWowPacketHandler::RsvpCalendarEvent(uint8 Status, uint64 EventId)
+{
+    TickCalendarAction();
+    if (!(Status == InviteAccepted || Status == InviteTentative || Status == InviteDeclined) ||
+        !CanRsvpCalendarEvent(EventId)) return false;
+    const auto& Event = *CalendarActionEvent(EventId);
+    if (Event.Invitation->Status == Status) return false;
+    TArray<uint8> Data;
+    CalendarWrite(Data, Event.Id);
+    CalendarWrite(Data, Event.Invitation->Id);
+    CalendarWrite(Data, uint32(Status));
+    FWowCalendarAction Action{EWowCalendarAction::Rsvp};
+    Action.Event = Event.Id;
+    Action.Invite = Event.Invitation->Id;
+    Action.Status = Status;
+    return SendCalendarAction(WowOpcode::CMSG_CALENDAR_EVENT_RSVP, MoveTemp(Action), Data);
+}
+
+bool FWowPacketHandler::RemoveCalendarInvite(uint64 GuestGuid)
+{
+    TickCalendarAction();
+    if (!CanManageCalendarEvent() || !GuestGuid || GuestGuid == EntityManager.LocalPlayerGuid) return false;
+    const auto& Event = *Calendar.Details;
+    const auto* Guest = Event.Guests.FindByPredicate([GuestGuid](const auto& Row) { return Row.Guid == GuestGuid; });
+    if (!Guest || !Guest->Id || Guest->Id == Event.Invitation->Id || Guest->Rank == OwnerRank) return false;
+    TArray<uint8> Data;
+    CalendarWriteGuid(Data, GuestGuid);
+    CalendarWrite(Data, Guest->Id);
+    CalendarWrite(Data, Event.Invitation->Id);
+    CalendarWrite(Data, Event.Id);
+    FWowCalendarAction Action{EWowCalendarAction::RemoveInvite};
+    Action.Event = Event.Id;
+    Action.Guest = GuestGuid;
+    Action.Invite = Guest->Id;
+    return SendCalendarAction(WowOpcode::CMSG_CALENDAR_EVENT_REMOVE_INVITE, MoveTemp(Action), Data);
+}
+
+bool FWowPacketHandler::RemoveCalendarEvent(uint64 EventId)
+{
+    TickCalendarAction();
+    if (!CanManageCalendarEvent(EventId)) return false;
+    const auto& Event = *CalendarActionEvent(EventId);
+    TArray<uint8> Data;
+    CalendarWrite(Data, Event.Id);
+    CalendarWrite(Data, Event.Invitation->Id);
+    CalendarWrite(Data, Event.Flags);
+    FWowCalendarAction Action{EWowCalendarAction::RemoveEvent};
+    Action.Event = Event.Id;
+    Action.Start = Event.Start;
+    return SendCalendarAction(WowOpcode::CMSG_CALENDAR_REMOVE_EVENT, MoveTemp(Action), Data);
 }
 
 void FWowPacketHandler::QueryCalendarName(uint64 Guid, bool bNeedsClass)
@@ -113,34 +381,52 @@ void FWowPacketHandler::HandleCalendarPending(FPacketReader& R)
 
 void FWowPacketHandler::HandleCalendarList(FPacketReader& R)
 {
+    if (Calendar.OutstandingLists) --Calendar.OutstandingLists;
+    if (Calendar.RecoveryRepliesToSkip)
+    {
+        --Calendar.RecoveryRepliesToSkip;
+        // An older request may have produced no packet. Replenish the
+        // discarded slot with a request issued after the mutation timeout.
+        QueryCalendar();
+        return;
+    }
+
     // Parse into temporary data. A partial response must not erase the last good month.
     if (!R.CanRead(4)) return;
     const uint32 NumInvites = R.ReadU32();
     if (NumInvites > uint32(R.Remaining() / 20)) return;
     TMap<uint64, FWowCalendarInvite> Invitations;
+    TSet<uint64> AmbiguousMemberships;
     uint32 Pending = 0;
     for (uint32 I = 0; I < NumInvites; ++I)
     {
         if (!R.CanRead(19)) return;
         const uint64 EventId = R.ReadU64();
+        if (!EventId) return;
+        if (Invitations.Contains(EventId)) AmbiguousMemberships.Add(EventId);
         auto& Invite = Invitations.FindOrAdd(EventId);
         Invite.Id = R.ReadU64();
         Invite.Status = R.ReadU8();
         Invite.Rank = R.ReadU8();
         Invite.Type = R.ReadU8();
-        if (!CalendarGuid(R, Invite.Guid)) return;
+        uint64 Creator;
+        if (!CalendarGuid(R, Creator)) return;
+        // GetCalendar lists only invitations belonging to this session's character.
+        Invite.Guid = EntityManager.LocalPlayerGuid;
         if (Invite.IsPending()) ++Pending;
     }
     if (!R.CanRead(4)) return;
     const uint32 NumEvents = R.ReadU32();
     if (NumEvents > uint32(R.Remaining() / 26)) return;
     TArray<FWowCalendarEvent> Events;
+    TSet<uint64> EventIds;
     for (uint32 I = 0; I < NumEvents; ++I)
     {
         if (!R.CanRead(8)) return;
         auto& Event = Events.Emplace_GetRef();
         Event.Id = R.ReadU64();
-        if (!Event.Id || !CalendarString(R, Event.Title) || !R.CanRead(16)) return;
+        if (!Event.Id || EventIds.Contains(Event.Id) || !CalendarString(R, Event.Title) || !R.CanRead(16)) return;
+        EventIds.Add(Event.Id);
         Event.Type = R.ReadU32();
         const auto Start = CalendarStamp(R.ReadU32());
         if (!Start) return;
@@ -149,6 +435,7 @@ void FWowPacketHandler::HandleCalendarList(FPacketReader& R)
         Event.Dungeon = int32(R.ReadU32());
         if (!CalendarGuid(R, Event.Creator)) return;
         if (const auto* Invite = Invitations.Find(Event.Id)) Event.Invitation = *Invite;
+        Event.bAmbiguousMembership = AmbiguousMemberships.Contains(Event.Id);
     }
     // CalendarHandler writes realm time, bindings, reset anchor, raid resets,
     // then modified holiday records with a variable-length texture filename.
@@ -169,7 +456,10 @@ void FWowPacketHandler::HandleCalendarList(FPacketReader& R)
     if (R.Remaining()) return;
     Events.StableSort([](const auto& A, const auto& B) { return A.Start < B.Start; });
     Calendar.Events = MoveTemp(Events);
-    if (!Calendar.Events.ContainsByPredicate([this](const auto& E) { return E.Id == Calendar.Selected; }))
+    Calendar.SnapshotPlayer = EntityManager.LocalPlayerGuid;
+    Calendar.bAwaitingRecoveryList = false;
+    const bool bClosed = Calendar.Selected && !FindCalendarEvent(Calendar, Calendar.Selected);
+    if (bClosed)
     {
         Calendar.Selected = 0;
         Calendar.Details.Reset();
@@ -179,14 +469,22 @@ void FWowPacketHandler::HandleCalendarList(FPacketReader& R)
     for (const auto& Event : Calendar.Events) QueryCalendarName(Event.Creator, false);
     OnCalendarList.Broadcast();
     if (bPendingChanged) OnCalendarPending.Broadcast();
+    if (bClosed) OnCalendarEventClosed.Broadcast();
 }
 
 void FWowPacketHandler::HandleCalendarEvent(FPacketReader& R)
 {
     FWowCalendarEvent Event;
-    if (!R.CanRead(1) || R.ReadU8() != 0 || !CalendarGuid(R, Event.Creator) || !R.CanRead(8)) return;
+    if (!R.CanRead(1)) return;
+    const uint8 SendType = R.ReadU8();
+    const bool bCreated = SendType == 1;
+    if ((bCreated ? !IsCalendarAction(EWowCalendarAction::Create) : SendType != 0) ||
+        !CalendarGuid(R, Event.Creator) || !R.CanRead(8)) return;
     Event.Id = R.ReadU64();
-    if (!Event.Id || Event.Id != Calendar.Selected ||
+    const bool bRefresh = !bCreated && Calendar.bRefreshingDetails && Event.Id == Calendar.DetailRequest;
+    if (!bCreated && !bRefresh && Event.Id != Calendar.Selected && Event.Id == Calendar.DetailRequest)
+        Calendar.DetailRequest = 0;
+    if (!Event.Id || (!bCreated && !bRefresh && Event.Id != Calendar.Selected) ||
         !CalendarString(R, Event.Title) || !CalendarString(R, Event.Description) || !R.CanRead(30)) return;
     Event.Type = R.ReadU8();
     Event.Repeat = R.ReadU8();
@@ -201,6 +499,8 @@ void FWowPacketHandler::HandleCalendarEvent(FPacketReader& R)
     R.Skip(4); // guild id
     const uint32 Count = R.ReadU32();
     if (Count > uint32(R.Remaining() / 18)) return;
+    TSet<uint64> GuestIds;
+    TSet<uint64> InviteIds;
     for (uint32 I = 0; I < Count; ++I)
     {
         auto& Invite = Event.Guests.Emplace_GetRef();
@@ -210,6 +510,11 @@ void FWowPacketHandler::HandleCalendarEvent(FPacketReader& R)
         Invite.Rank = R.ReadU8();
         Invite.Type = R.ReadU8();
         Invite.Id = R.ReadU64();
+        if (Invite.Status > InviteRemoved || Invite.Rank > OwnerRank) return;
+        if ((Invite.Guid && GuestIds.Contains(Invite.Guid)) || (Invite.Id && InviteIds.Contains(Invite.Id)))
+            Event.bAmbiguousMembership = true;
+        if (Invite.Guid) GuestIds.Add(Invite.Guid);
+        if (Invite.Id) InviteIds.Add(Invite.Id);
         if (const uint32 Response = R.ReadU32(); Response && (Response >> 24) != 0xff)
         {
             // AzerothCore uses 2000-01-01 UTC for "no response". Its packet
@@ -221,10 +526,55 @@ void FWowPacketHandler::HandleCalendarEvent(FPacketReader& R)
         if (Invite.Guid == EntityManager.LocalPlayerGuid) Event.Invitation = Invite;
     }
     if (R.Remaining()) return;
+    if (!bCreated && Calendar.DetailRequest == Event.Id) Calendar.DetailRequest = 0;
+    if (bRefresh)
+    {
+        const auto* Summary = FindCalendarEvent(Calendar, Event.Id);
+        if (!Summary || Summary->Creator != Event.Creator || Summary->Start != Event.Start ||
+            Summary->Flags != Event.Flags) return;
+        const bool bMatches = IsCalendarAction(EWowCalendarAction::Invite, Event.Id) &&
+            HasSelfInvite(Event, EntityManager.LocalPlayerGuid) &&
+            HasSelfInvite(*Summary, EntityManager.LocalPlayerGuid) &&
+            Event.Invitation->Id == Summary->Invitation->Id &&
+            Event.Guests.ContainsByPredicate([this](const auto& Guest)
+                { return Guest.Guid == Calendar.Action->Guest && Guest.Id == Calendar.Action->Invite; });
+        const bool bVisible = Calendar.Selected == Event.Id && Calendar.Details.IsSet();
+        if (bVisible)
+        {
+            Event.InviteSort = Calendar.Details->InviteSort;
+            Event.bReverseInviteSort = Calendar.Details->bReverseInviteSort;
+            Calendar.Details = MoveTemp(Event);
+            for (const auto& Guest : Calendar.Details->Guests) QueryCalendarName(Guest.Guid, true);
+        }
+        if (bMatches) CompleteCalendarAction();
+        if (bVisible) OnCalendarInvitesChanged.Broadcast();
+        return;
+    }
+    if (bCreated)
+    {
+        const uint64 Player = EntityManager.LocalPlayerGuid;
+        const auto& Action = *Calendar.Action;
+        if (Event.Creator != Player || !HasSelfInvite(Event, Player) || Event.Invitation->Rank != OwnerRank ||
+            Event.Invitation->Status != InviteAccepted || Event.Flags != 0 || Event.Start != Action.Start ||
+            Event.Title != Action.Title || Event.Description != Action.Description || Event.Type != Action.EventType)
+            return;
+        Calendar.Selected = Event.Id;
+        if (auto* Summary = FindCalendarEvent(Calendar, Event.Id)) *Summary = Event;
+        else Calendar.Events.Add(Event);
+        Calendar.Events.StableSort([](const auto& A, const auto& B) { return A.Start < B.Start; });
+    }
     Calendar.Details = MoveTemp(Event);
     QueryCalendarName(Calendar.Details->Creator, false);
     for (const auto& Guest : Calendar.Details->Guests) QueryCalendarName(Guest.Guid, true);
-    OnCalendarEvent.Broadcast();
+    if (!bCreated)
+    {
+        OnCalendarEvent.Broadcast();
+        return;
+    }
+    CompleteCalendarAction();
+    OnCalendarList.Broadcast();
+    OnCalendarEventCreated.Broadcast();
+    QueryCalendar();
 }
 
 void FWowPacketHandler::HandleCalendarEventUpdated(FPacketReader& R)
@@ -271,4 +621,202 @@ void FWowPacketHandler::HandleCalendarEventUpdated(FPacketReader& R)
     if (bDetailUpdated) Apply(*Calendar.Details);
     OnCalendarList.Broadcast();
     if (bDetailUpdated) OnCalendarEventUpdated.Broadcast();
+}
+
+void FWowPacketHandler::HandleCalendarInvite(FPacketReader& R)
+{
+    FWowCalendarInvite Guest;
+    if (!CalendarGuid(R, Guest.Guid) || !Guest.Guid || !R.CanRead(20)) return;
+    const uint64 EventId = R.ReadU64();
+    Guest.Id = R.ReadU64();
+    Guest.Level = R.ReadU8();
+    Guest.Status = R.ReadU8();
+    const uint8 HasResponse = R.ReadU8();
+    if (!EventId || !Guest.Id || Guest.Status >= InviteRemoved || HasResponse > 1 ||
+        R.Remaining() != (HasResponse ? 5 : 1)) return;
+    if (HasResponse)
+    {
+        Guest.ResponseTime = CalendarStamp(R.ReadU32());
+        if (!Guest.ResponseTime) return;
+    }
+    const uint8 IsInvitation = R.ReadU8();
+    if (IsInvitation > 1 || Calendar.SnapshotPlayer != EntityManager.LocalPlayerGuid) return;
+    auto* Event = FindCalendarEvent(Calendar, EventId);
+    if (!Event || (Event->Flags & GuildCalendarFlags)) return;
+    const auto* Detail = FindCalendarDetail(Calendar, EventId);
+    if (Detail && Detail->Guests.ContainsByPredicate([&Guest](const auto& Row)
+        { return Row.Guid == Guest.Guid || Row.Id == Guest.Id; })) return;
+    if (IsCalendarAction(EWowCalendarAction::Invite, EventId))
+    {
+        const auto* ActualName = PlayerNameCache.Find(Guest.Guid);
+        if (Calendar.DetailRequest || !IsInvitation || Guest.Guid == EntityManager.LocalPlayerGuid || Guest.Status != 0 ||
+            (ActualName && !ActualName->Equals(Calendar.Action->TargetName, ESearchCase::IgnoreCase))) return;
+        Calendar.Action->Guest = Guest.Guid;
+        Calendar.Action->Invite = Guest.Id;
+        RequestCalendarDetails(EventId, true);
+    }
+    else if (!Calendar.HasPendingAction() && Detail)
+        RequestCalendarDetails(EventId, true);
+}
+
+void FWowPacketHandler::HandleCalendarInviteRemoved(FPacketReader& R)
+{
+    uint64 Guest;
+    if (!CalendarGuid(R, Guest) || !Guest || R.Remaining() != 13) return;
+    const uint64 EventId = R.ReadU64();
+    const uint32 Flags = R.ReadU32();
+    if (R.ReadU8() > 1 || Calendar.SnapshotPlayer != EntityManager.LocalPlayerGuid) return;
+    const auto* Event = FindCalendarEvent(Calendar, EventId);
+    if (!Event || Event->Flags != Flags) return;
+    if (Guest == EntityManager.LocalPlayerGuid)
+    {
+        if (Event->Creator != Guest && HasSelfInvite(*Event, Guest)) RemoveCalendarFromSnapshot(EventId);
+        return;
+    }
+    auto* Detail = FindCalendarDetail(Calendar, EventId);
+    const bool bMatches = IsCalendarAction(EWowCalendarAction::RemoveInvite, EventId) &&
+        Calendar.Action->Guest == Guest;
+    if (Detail)
+    {
+        const auto* Existing = Detail->Guests.FindByPredicate([Guest](const auto& Row) { return Row.Guid == Guest; });
+        if (!Existing || (bMatches && Calendar.Action->Invite != Existing->Id)) return;
+        Detail->Guests.RemoveAll([Guest](const auto& Row) { return Row.Guid == Guest; });
+    }
+    if (bMatches) CompleteCalendarAction();
+    if (Detail) OnCalendarInvitesChanged.Broadcast();
+}
+
+void FWowPacketHandler::HandleCalendarStatus(FPacketReader& R)
+{
+    uint64 Guest;
+    if (!CalendarGuid(R, Guest) || !Guest || R.Remaining() != 22) return;
+    const uint64 EventId = R.ReadU64();
+    const auto Start = CalendarStamp(R.ReadU32());
+    const uint32 Flags = R.ReadU32();
+    const uint8 Status = R.ReadU8();
+    const uint8 Rank = R.ReadU8();
+    const auto Response = CalendarStamp(R.ReadU32());
+    if (!Start || !Response || Status > InviteRemoved || Rank > OwnerRank ||
+        Calendar.SnapshotPlayer != EntityManager.LocalPlayerGuid) return;
+    auto* Event = FindCalendarEvent(Calendar, EventId);
+    if (!Event || Event->Start != *Start || Event->Flags != Flags) return;
+    auto* Detail = FindCalendarDetail(Calendar, EventId);
+    const bool bSelf = Guest == EntityManager.LocalPlayerGuid;
+    if (bSelf && !HasSelfInvite(*Event, Guest)) return;
+    auto Apply = [Status, Rank, &Response](FWowCalendarInvite& Invite)
+    {
+        if (Invite.ResponseTime && *Invite.ResponseTime > *Response) return false;
+        Invite.Status = Status;
+        Invite.Rank = Rank;
+        Invite.ResponseTime = Response;
+        return true;
+    };
+    bool bDetailChanged = false;
+    if (Detail)
+    {
+        if (auto* Row = Detail->Guests.FindByPredicate([Guest](const auto& Invite) { return Invite.Guid == Guest; }))
+        {
+            if (bSelf && Row->Id != Event->Invitation->Id) return;
+            bDetailChanged = Apply(*Row);
+            if (bSelf && bDetailChanged) Detail->Invitation = *Row;
+        }
+    }
+    if (bSelf && Apply(*Event->Invitation))
+    {
+        const bool bMatches = IsCalendarAction(EWowCalendarAction::Rsvp, EventId) && Calendar.Action->Status == Status &&
+            Calendar.Action->Invite == Event->Invitation->Id;
+        if (bMatches) CompleteCalendarAction();
+        OnCalendarList.Broadcast();
+        if (!bMatches) QueryCalendarPending();
+    }
+    if (bDetailChanged) OnCalendarInvitesChanged.Broadcast();
+}
+
+void FWowPacketHandler::HandleCalendarCommandResult(FPacketReader& R)
+{
+    if (!R.CanRead(10)) return;
+    R.ReadU32(); // The server does not include an event or command correlation ID.
+    R.ReadU8();
+    FString Param;
+    if (!CalendarString(R, Param) || R.Remaining() != 4) return;
+    const uint32 Result = R.ReadU32();
+    if (!Result || Result > MAX_uint8) return;
+    if (Calendar.DetailRequest)
+    {
+        Calendar.DetailRequest = 0;
+        if (Calendar.Action && Calendar.Action->Kind == EWowCalendarAction::Invite &&
+            Calendar.Action->Player == EntityManager.LocalPlayerGuid) CompleteCalendarAction();
+        OnCalendarCommandError.Broadcast(uint8(Result), Param);
+        return;
+    }
+    if (!Calendar.Action ||
+        Calendar.Action->Player != EntityManager.LocalPlayerGuid ||
+        FPlatformTime::Seconds() >= Calendar.Action->Deadline) return;
+    CompleteCalendarAction();
+    OnCalendarCommandError.Broadcast(uint8(Result), Param);
+}
+
+void FWowPacketHandler::HandleCalendarInviteAlert(FPacketReader& R)
+{
+    if (!R.CanRead(8)) return;
+    const uint64 Event = R.ReadU64();
+    FString Title;
+    if (!Event || !CalendarString(R, Title) || !R.CanRead(28)) return;
+    const auto Start = CalendarStamp(R.ReadU32());
+    R.ReadU32(); // Flags.
+    const uint32 Type = R.ReadU32();
+    R.ReadU32(); // Dungeon.
+    const uint64 Invite = R.ReadU64();
+    const uint8 Status = R.ReadU8();
+    const uint8 Rank = R.ReadU8();
+    uint64 Creator, Sender;
+    if (!Start || Type > 4 || Status > InviteRemoved || Rank > OwnerRank ||
+        !CalendarGuid(R, Creator) || !Creator || !CalendarGuid(R, Sender) || R.Remaining()) return;
+    // The full calendar response identifies the recipient and confirms persisted membership.
+    if (Invite && EntityManager.LocalPlayerGuid) QueryCalendar();
+}
+
+void FWowPacketHandler::RemoveCalendarFromSnapshot(uint64 EventId, bool bCompleteAction)
+{
+    Calendar.Events.RemoveAll([EventId](const auto& Event) { return Event.Id == EventId; });
+    const bool bClosed = Calendar.Selected == EventId;
+    if (bClosed)
+    {
+        Calendar.Selected = 0;
+        Calendar.Details.Reset();
+    }
+    if (bCompleteAction) CompleteCalendarAction();
+    OnCalendarList.Broadcast();
+    if (bClosed) OnCalendarEventClosed.Broadcast();
+    QueryCalendar();
+}
+
+void FWowPacketHandler::HandleCalendarInviteRemovedAlert(FPacketReader& R)
+{
+    if (R.Remaining() != 17) return;
+    const uint64 EventId = R.ReadU64();
+    const auto Start = CalendarStamp(R.ReadU32());
+    const uint32 Flags = R.ReadU32();
+    if (R.ReadU8() != InviteRemoved || !Start || Calendar.SnapshotPlayer != EntityManager.LocalPlayerGuid) return;
+    const auto* Event = FindCalendarEvent(Calendar, EventId);
+    if (Event && Event->Start == *Start && Event->Flags == Flags &&
+        Event->Creator != EntityManager.LocalPlayerGuid && HasSelfInvite(*Event, EntityManager.LocalPlayerGuid))
+        RemoveCalendarFromSnapshot(EventId);
+}
+
+void FWowPacketHandler::HandleCalendarRemovedAlert(FPacketReader& R)
+{
+    if (R.Remaining() != 13 || R.ReadU8() > 1) return;
+    const uint64 EventId = R.ReadU64();
+    const auto Start = CalendarStamp(R.ReadU32());
+    if (!Start || Calendar.SnapshotPlayer != EntityManager.LocalPlayerGuid) return;
+    const auto* Event = FindCalendarEvent(Calendar, EventId);
+    if (!Event || Event->Start != *Start) return;
+    const bool bMatches = IsCalendarAction(EWowCalendarAction::RemoveEvent, EventId) && Calendar.Action->Start == *Start;
+    RemoveCalendarFromSnapshot(EventId, bMatches);
+}
+
+void FWowPacketHandler::HandleCalendarClearPending(FPacketReader& R)
+{
+    if (!R.Remaining() && EntityManager.LocalPlayerGuid) QueryCalendarPending();
 }

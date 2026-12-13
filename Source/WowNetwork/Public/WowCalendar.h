@@ -23,6 +23,7 @@ struct FWowCalendarEvent
     TArray<FWowCalendarInvite> Guests;
     FString InviteSort;
     bool bReverseInviteSort = false;
+    bool bAmbiguousMembership = false;
 
     const TCHAR* CalendarType() const
     {
@@ -30,6 +31,27 @@ struct FWowCalendarEvent
         if (Flags & 0x400) return TEXT("GUILD_EVENT");
         return TEXT("PLAYER");
     }
+};
+
+enum class EWowCalendarAction : uint8
+{
+    Create, Invite, Rsvp, RemoveInvite, RemoveEvent
+};
+
+struct FWowCalendarAction
+{
+    EWowCalendarAction Kind;
+    uint64 Player = 0;
+    uint64 Event = 0;
+    uint64 Guest = 0;
+    uint64 Invite = 0;
+    uint8 Status = 0;
+    FDateTime Start;
+    uint8 EventType = 0;
+    FString Title;
+    FString Description;
+    FString TargetName;
+    double Deadline = 0;
 };
 
 struct WOWNETWORK_API FWowCalendar
@@ -40,6 +62,15 @@ struct WOWNETWORK_API FWowCalendar
     TOptional<FWowCalendarEvent> Details;
     uint64 Selected = 0;
     TMap<uint64, double> NameQueryAfter;
+    uint64 SnapshotPlayer = 0;
+    uint64 DetailRequest = 0;
+    double DetailDeadline = 0;
+    bool bRefreshingDetails = false;
+    uint32 OutstandingLists = 0;
+    uint32 RecoveryRepliesToSkip = 0;
+    TOptional<FWowCalendarAction> Action;
+    bool bAwaitingRecoveryList = false;
+    bool HasPendingAction() const { return Action.IsSet(); }
     FDateTime Month(const FDateTime& Today, int32 Offset = 0) const;
     const FWowCalendarEvent* Find(const FDateTime& MonthStart, int32 Day, int32 Index) const;
 };

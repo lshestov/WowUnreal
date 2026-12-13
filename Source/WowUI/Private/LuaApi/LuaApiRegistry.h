@@ -41,6 +41,7 @@ struct FWowItemEntity;
 struct FWowMailAttachment;
 struct FWowAuctionRow;
 struct FWowGuildEmblem;
+class FWowLuaVM;
 
 /** Context passed to Lua API functions so they can access game state */
 struct FWowLuaContext
@@ -50,6 +51,21 @@ struct FWowLuaContext
     UWowConnectionManager* ConnectionManager = nullptr;
     FWowEventSystem* EventSystem = nullptr;
     FWowFrameManager* FrameManager = nullptr;
+    struct FCalendarDraft
+    {
+        FString Title, Description;
+        TOptional<FDateTime> Date;
+        int32 Hour = 12;
+        int32 Minute = 0;
+        uint8 Type = 4;
+        bool bRepeating = false;
+        bool bUsesDungeon = false;
+        bool bAutoApprove = false;
+        bool bLocked = false;
+    };
+    TOptional<FCalendarDraft> CalendarDraft;
+    uint64 CalendarContextEvent = 0;
+    uint64 CalendarSelectedGuest = 0;
     TSharedPtr<FWowSpellBookView> SpellBook;
     uint32 DisplayedPossessionSpellId = 0;
     TSharedPtr<FWowCombatLogView> CombatLog;
@@ -157,6 +173,8 @@ namespace WowLuaApi
     void UpdateMail(lua_State* L);
     void RegisterAuctionApi(lua_State* L);
     void RegisterCalendarApi(lua_State* L);
+    void InstallCalendarMenus(FWowLuaVM& Lua);
+    void ShowCalendarCommandError(lua_State* L, uint8 Code, const FString& Name);
     void UpdateAuction(lua_State* L);
     const FWowAuctionRow* AuctionRowForUi(lua_State* L, int32 TypeArg, int32 IndexArg);
     const FWowItemEntity* AuctionSellItemForUi(lua_State* L);

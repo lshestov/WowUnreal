@@ -288,4 +288,215 @@ bool FWowCalendarEventUpdatedTest::RunTest(const FString&)
     TestTrue(TEXT("An alert for a removed event cannot reopen it"), Calendar.Events.IsEmpty() && !Calendar.Details && Lists == 4 && Updated == 1);
     return true;
 }
+
+namespace
+{
+constexpr uint64 OwnerInviteId = InviteId + 1;
+constexpr uint8 Meeting = 3;
+
+FCalendarWire PersonalCalendar(uint64 Invite, uint8 Status, uint8 Rank)
+{
+    return FCalendarWire().Add<uint32>(1).Add(EventId).Add(Invite).Add(Status).Add(Rank).Add<uint8>(0).Guid(Creator)
+        .Add<uint32>(1).Add(EventId).Text("Planning").Add<uint32>(Meeting).Add(NewYear).Add<uint32>(0)
+        .Add<int32>(-1).Guid(Creator).Add<uint32>(1798761600).Add(NewYearsEve)
+        .Add<uint32>(0).Add<uint32>(1135814400).Add<uint32>(0).Add<uint32>(0);
+}
+
+FCalendarWire PersonalDetails(uint8 SendType, uint64 Owner = Creator, uint32 Stamp = NewYear, bool bWithGuest = false)
+{
+    FCalendarWire Result;
+    Result.Add(SendType).Guid(Owner).Add(EventId).Text("Planning").Text("One meeting")
+        .Add(Meeting).Add<uint8>(0).Add<uint32>(100).Add<int32>(-1).Add<uint32>(0)
+        .Add(Stamp).Add(Stamp).Add<uint32>(0).Add<uint32>(bWithGuest ? 2 : 1)
+        .Guid(Owner).Add<uint8>(80).Add<uint8>(1).Add<uint8>(2).Add<uint8>(0)
+        .Add(OwnerInviteId).Add<uint32>(0).Text("");
+    if (bWithGuest)
+        Result.Guid(Player).Add<uint8>(70).Add<uint8>(0).Add<uint8>(0).Add<uint8>(0)
+            .Add(InviteId).Add<uint32>(0).Text("");
+    return Result;
+}
+
+FCalendarWire GuestStatus(uint8 Status, uint32 Time = NewYearsEve)
+{
+    return FCalendarWire().Guid(Player).Add(EventId).Add(NewYear).Add<uint32>(0).Add(Status).Add<uint8>(0).Add(Time);
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCalendarPersonalEventTest, "WowUnreal.Network.CalendarPersonalEvent",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowCalendarPersonalEventTest::RunTest(const FString&)
+{
+    FWowPacketHandler Client;
+    auto& Calendar = Client.Calendar;
+    Client.EntityManager.LocalPlayerGuid = Creator;
+    Client.PlayerNameCache.Add(Creator, TEXT("Owner"));
+    Client.PlayerNameCache.Add(Player, TEXT("Guest"));
+    Client.PlayerIdentities.FindOrAdd(Player).Class = 8;
+    Client.RealmClock = FWowRealmClock{900, 1.0f, FPlatformTime::Seconds(), FDateTime(2026, 12, 31)};
+    TArray<TPair<uint32, TArray<uint8>>> Requests;
+    Client.OnSendPacket.BindLambda([&Requests](uint32 Op, const TArray<uint8>& Body) { Requests.Emplace(Op, Body); });
+    int32 Created = 0, Closed = 0, InviteChanges = 0, Error = 0;
+    Client.OnCalendarEventCreated.AddLambda([&Created] { ++Created; });
+    Client.OnCalendarEventClosed.AddLambda([&Closed] { ++Closed; });
+    Client.OnCalendarInvitesChanged.AddLambda([&InviteChanges] { ++InviteChanges; });
+    Client.OnCalendarCommandError.AddLambda([&Error](uint8 Code, const FString&) { Error = Code; });
+
+    const FDateTime Start(2027, 1, 1, 19, 45);
+    TestFalse(TEXT("Creation requires a calendar snapshot for the current character"),
+        Client.CreateCalendarEvent(TEXT("Planning"), TEXT("One meeting"), Start, Meeting));
+    Client.HandlePacket(CalendarList, CalendarSnapshot(false).Bytes);
+    TestFalse(TEXT("Reject a title that exceeds the server's UTF-8 byte limit"),
+        Client.CreateCalendarEvent(FString::ChrN(32, TEXT('A')), TEXT("One meeting"), Start, Meeting));
+    if (!TestTrue(TEXT("Create one personal event"), Client.CreateCalendarEvent(TEXT("Planning"), TEXT("One meeting"), Start, Meeting)))
+        return false;
+    const auto Create = FCalendarWire().Text("Planning").Text("One meeting").Add(Meeting).Add<uint8>(0)
+        .Add<uint32>(100).Add<int32>(-1).Add(NewYear).Add(NewYear).Add<uint32>(0).Add<uint32>(1)
+        .Guid(Creator).Add<uint8>(1).Add<uint8>(2).Bytes;
+    TestTrue(TEXT("Create request contains the current character as the only invite and leaves the calendar unchanged"),
+        Requests.Num() == 1 && Requests[0].Key == 0x042D && Requests[0].Value == Create &&
+        Calendar.HasPendingAction() && Calendar.Events.IsEmpty());
+    Client.HandlePacket(CalendarDetail, PersonalDetails(1, Player).Bytes);
+    Client.HandlePacket(CalendarDetail, PersonalDetails(1, Creator, NewYear + 1).Bytes);
+    TestTrue(TEXT("Unrelated creation replies cannot complete the pending operation"),
+        Calendar.HasPendingAction() && Calendar.Events.IsEmpty() && Created == 0);
+    Client.HandlePacket(CalendarDetail, PersonalDetails(1).Bytes);
+    if (!TestTrue(TEXT("A matching creation reply publishes the owner event and own invite ID"),
+        !Calendar.HasPendingAction() && Calendar.Events.Num() == 1 && Calendar.Details &&
+        Calendar.Details->Invitation && Calendar.Details->Invitation->Id == OwnerInviteId && Created == 1)) return false;
+    TestFalse(TEXT("Do not invite the owner twice"), Client.InviteToCalendarEvent(TEXT("Owner")));
+    TestFalse(TEXT("An owner cannot send attendee RSVP"), Client.RsvpCalendarEvent(1, EventId));
+
+    if (!TestTrue(TEXT("Invite a guest by name"), Client.InviteToCalendarEvent(TEXT("Guest")))) return false;
+    const auto Invite = FCalendarWire().Add(EventId).Add(OwnerInviteId).Text("Guest").Add<uint8>(0).Add<uint8>(0).Bytes;
+    TestTrue(TEXT("Invite uses the selected event and owner invite ID without a local guest"),
+        Requests.Last().Key == 0x0431 && Requests.Last().Value == Invite && Calendar.Details->Guests.Num() == 1);
+    Client.HandlePacket(0x043D, FCalendarWire().Add<uint32>(0).Add<uint8>(0).Text("").Add<uint32>(0).Bytes);
+    TestTrue(TEXT("An uncorrelated success result does not complete the invite"), Calendar.HasPendingAction());
+    Client.HandlePacket(0x043D, FCalendarWire().Add<uint32>(0).Add<uint8>(0).Text("").Add<uint32>(11).Bytes);
+    TestTrue(TEXT("A command error clears the action and preserves the guest list"),
+        !Calendar.HasPendingAction() && Calendar.Details->Guests.Num() == 1 && Error == 11);
+    if (!TestTrue(TEXT("Invite can be attempted again after an error"), Client.InviteToCalendarEvent(TEXT("Guest"))))
+        return false;
+    const auto Invitation = FCalendarWire().Guid(Player).Add(EventId).Add(InviteId).Add<uint8>(70)
+        .Add<uint8>(0).Add<uint8>(0).Add<uint8>(1).Bytes;
+    Client.HandlePacket(0x043A, Invitation);
+    TestTrue(TEXT("An invite notice requests details and waits for the recorded guest"),
+        Calendar.HasPendingAction() && Calendar.Details->Guests.Num() == 1 && Requests.Last().Key == 0x042A);
+    Client.HandlePacket(CalendarDetail, PersonalDetails(0, Creator, NewYear, true).Bytes);
+    TestTrue(TEXT("A refreshed event with the reported guest completes the action and updates the guest list"),
+        !Calendar.HasPendingAction() && Calendar.Details->Guests.Num() == 2 && InviteChanges == 1);
+    Client.HandlePacket(0x043C, GuestStatus(8).Bytes);
+    Client.HandlePacket(0x043C, GuestStatus(1, NewYearsEve - 1).Bytes);
+    Client.HandlePacket(0x043A, Invitation);
+    TestTrue(TEXT("An older or repeated notification cannot undo a guest's response"),
+        Calendar.Details->Guests.Last().Status == 8 && InviteChanges == 2);
+
+    TestFalse(TEXT("Owner cannot remove own invitation"), Client.RemoveCalendarInvite(Creator));
+    if (!TestTrue(TEXT("Remove an existing guest"), Client.RemoveCalendarInvite(Player))) return false;
+    const auto RemoveGuest = FCalendarWire().Guid(Player).Add(InviteId).Add(OwnerInviteId).Add(EventId).Bytes;
+    TestTrue(TEXT("Removal request uses the actual guest invitation, owner invitation and event"),
+        Requests.Last().Key == 0x0433 && Requests.Last().Value == RemoveGuest && Calendar.Details->Guests.Num() == 2);
+    Client.HandlePacket(0x043B, FCalendarWire().Guid(Player).Add(EventId).Add<uint32>(0).Add<uint8>(1).Bytes);
+    TestTrue(TEXT("An authoritative removal clears only the guest"),
+        !Calendar.HasPendingAction() && Calendar.Details->Guests.Num() == 1 && InviteChanges == 3);
+
+    Calendar.Selected = 0;
+    Calendar.Details.Reset();
+    if (!TestTrue(TEXT("The owner can delete a personal event from the month menu"),
+        Client.RemoveCalendarEvent(EventId))) return false;
+    const auto RemoveEvent = FCalendarWire().Add(EventId).Add(OwnerInviteId).Add<uint32>(0).Bytes;
+    TestTrue(TEXT("Month-menu deletion preserves selection and waits for confirmation"),
+        Requests.Last().Key == 0x042F && Requests.Last().Value == RemoveEvent &&
+        Calendar.Selected == 0 && Calendar.Events.Num() == 1);
+    Client.HandlePacket(0x0443, FCalendarWire().Add<uint8>(1).Add(EventId).Add(NewYearsEve).Bytes);
+    TestTrue(TEXT("An old event deletion cannot clear a different occurrence"), Calendar.HasPendingAction() &&
+        Calendar.Events.Num() == 1);
+    Client.HandlePacket(0x0443, FCalendarWire().Add<uint8>(1).Add(EventId).Add(NewYear).Bytes);
+    TestTrue(TEXT("The matching event deletion removes it from the month"), !Calendar.HasPendingAction() &&
+        Calendar.Events.IsEmpty() && Closed == 0);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCalendarRsvpTest, "WowUnreal.Network.CalendarPersonalRsvp",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowCalendarRsvpTest::RunTest(const FString&)
+{
+    FWowPacketHandler Client;
+    auto& Calendar = Client.Calendar;
+    Client.EntityManager.LocalPlayerGuid = Player;
+    Client.PlayerNameCache.Add(Creator, TEXT("Owner"));
+    TArray<TPair<uint32, TArray<uint8>>> Requests;
+    Client.OnSendPacket.BindLambda([&Requests](uint32 Op, const TArray<uint8>& Body) { Requests.Emplace(Op, Body); });
+    Client.HandlePacket(CalendarList, PersonalCalendar(InviteId, 0, 0).Bytes);
+    TestFalse(TEXT("An invitee cannot delete an owner's event"), Client.RemoveCalendarEvent(EventId));
+    TestFalse(TEXT("An unsupported response cannot emit a packet"), Client.RsvpCalendarEvent(6, EventId));
+    if (!TestTrue(TEXT("A personal invite belongs to the current character"), Client.CanRsvpCalendarEvent(EventId)))
+        return false;
+    if (!TestTrue(TEXT("Invitee can RSVP from the month menu"), Client.RsvpCalendarEvent(1, EventId))) return false;
+    const auto Rsvp = FCalendarWire().Add(EventId).Add(InviteId).Add<uint32>(1).Bytes;
+    TestTrue(TEXT("The RSVP uses the invitee record and leaves the UI unchanged while pending"),
+        Requests.Num() == 1 && Requests[0].Key == 0x0432 && Requests[0].Value == Rsvp &&
+        Calendar.Events[0].Invitation->Status == 0 && Calendar.Selected == 0);
+    Client.HandlePacket(0x04BB, {});
+    TestTrue(TEXT("Clear-pending notice requests a count but cannot by itself confirm RSVP"),
+        Requests.Last().Key == 0x0447 && Calendar.HasPendingAction());
+    Client.HandlePacket(0x043C, GuestStatus(1).Bytes);
+    TestTrue(TEXT("Matching RSVP confirmation publishes the accepted status"), !Calendar.HasPendingAction() &&
+        Calendar.Events[0].Invitation->Status == 1);
+    if (!TestTrue(TEXT("The invitee can change their answer"), Client.RsvpCalendarEvent(8, EventId))) return false;
+    Client.HandlePacket(0x043C, GuestStatus(8, NewYear).Bytes);
+    TestTrue(TEXT("Matching status accepts tentative"), !Calendar.HasPendingAction() &&
+        Calendar.Events[0].Invitation->Status == 8);
+    if (!TestTrue(TEXT("The invitee can decline"), Client.RsvpCalendarEvent(2, EventId))) return false;
+    Client.HandlePacket(0x043C, GuestStatus(2, NewYear + 1).Bytes);
+    TestTrue(TEXT("Confirmed decline updates the self invitation"), !Calendar.HasPendingAction() &&
+        Calendar.Events[0].Invitation->Status == 2);
+    Client.EntityManager.LocalPlayerGuid = Creator;
+    TestFalse(TEXT("A snapshot from a different character cannot be used to RSVP"),
+        Client.RsvpCalendarEvent(1, EventId));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCalendarTimeoutRecoveryTest, "WowUnreal.Network.CalendarTimeoutRecovery",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowCalendarTimeoutRecoveryTest::RunTest(const FString&)
+{
+    const TArray<uint8> Stale = CalendarSnapshot(true).Bytes;
+    const TArray<uint8> Fresh = PersonalCalendar(OwnerInviteId, 1, 2).Bytes;
+    const TArray<uint8> Malformed = {0};
+    // The first reply can be stale and valid, stale and malformed, or already
+    // fresh if the pre-timeout request was never answered.
+    for (const TArray<uint8>* FirstReply : {&Stale, &Malformed, &Fresh})
+    {
+        FWowPacketHandler Client;
+        Client.EntityManager.LocalPlayerGuid = Creator;
+        Client.RealmClock = FWowRealmClock{900, 1.0f, FPlatformTime::Seconds(), FDateTime(2026, 12, 31)};
+        int32 ListRequests = 0;
+        Client.OnSendPacket.BindLambda([&ListRequests](uint32 Op, const TArray<uint8>&)
+        {
+            if (Op == 0x0429) ++ListRequests;
+        });
+        Client.HandlePacket(CalendarList, CalendarSnapshot(false).Bytes);
+        Client.QueryCalendar();
+        if (!TestTrue(TEXT("Start a mutation with an older list request still in flight"),
+            Client.CreateCalendarEvent(TEXT("Planning"), TEXT("One meeting"), FDateTime(2027, 1, 1, 19, 45), Meeting)))
+            return false;
+        Client.Calendar.Action->Deadline = FPlatformTime::Seconds() - 1.0;
+        Client.TickCalendarAction();
+        TestTrue(TEXT("A timed-out mutation waits for a new snapshot"),
+            !Client.Calendar.HasPendingAction() && !Client.CanCreateCalendarEvent() && ListRequests == 2);
+
+        Client.HandlePacket(CalendarList, *FirstReply);
+        TestTrue(TEXT("Discard the older slot without publishing it and replenish the recovery request"),
+            Client.Calendar.Events.IsEmpty() && !Client.CanCreateCalendarEvent() && ListRequests == 3);
+        Client.HandlePacket(CalendarList, Fresh);
+        TestTrue(TEXT("A valid post-timeout snapshot re-enables actions and updates the calendar"),
+            Client.CanCreateCalendarEvent() && Client.Calendar.Events.Num() == 1 &&
+            Client.Calendar.Events[0].Title == TEXT("Planning"));
+    }
+    return true;
+}
 #endif

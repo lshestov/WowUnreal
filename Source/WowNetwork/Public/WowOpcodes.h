@@ -7,11 +7,24 @@ namespace WowOpcode
 {
     inline constexpr uint16 CMSG_CALENDAR_GET_CALENDAR    = 0x0429;
     inline constexpr uint16 CMSG_CALENDAR_GET_EVENT       = 0x042A;
+    inline constexpr uint16 CMSG_CALENDAR_ADD_EVENT       = 0x042D;
+    inline constexpr uint16 CMSG_CALENDAR_REMOVE_EVENT    = 0x042F;
+    inline constexpr uint16 CMSG_CALENDAR_EVENT_INVITE    = 0x0431;
+    inline constexpr uint16 CMSG_CALENDAR_EVENT_RSVP      = 0x0432;
+    inline constexpr uint16 CMSG_CALENDAR_EVENT_REMOVE_INVITE = 0x0433;
     inline constexpr uint16 SMSG_CALENDAR_SEND_CALENDAR   = 0x0436;
     inline constexpr uint16 SMSG_CALENDAR_SEND_EVENT      = 0x0437;
+    inline constexpr uint16 SMSG_CALENDAR_EVENT_INVITE    = 0x043A;
+    inline constexpr uint16 SMSG_CALENDAR_EVENT_INVITE_REMOVED = 0x043B;
+    inline constexpr uint16 SMSG_CALENDAR_EVENT_STATUS    = 0x043C;
+    inline constexpr uint16 SMSG_CALENDAR_COMMAND_RESULT  = 0x043D;
+    inline constexpr uint16 SMSG_CALENDAR_EVENT_INVITE_ALERT = 0x0440;
+    inline constexpr uint16 SMSG_CALENDAR_EVENT_INVITE_REMOVED_ALERT = 0x0441;
+    inline constexpr uint16 SMSG_CALENDAR_EVENT_REMOVED_ALERT = 0x0443;
     inline constexpr uint16 SMSG_CALENDAR_EVENT_UPDATED_ALERT = 0x0444;
     inline constexpr uint16 CMSG_CALENDAR_GET_NUM_PENDING = 0x0447;
     inline constexpr uint16 SMSG_CALENDAR_SEND_NUM_PENDING= 0x0448;
+    inline constexpr uint16 SMSG_CALENDAR_CLEAR_PENDING_ACTION = 0x04BB;
 
     // ── Client → Server ──────────────────────────────────────────────────────
     inline constexpr uint16 CMSG_CHAR_CREATE            = 0x0036;
