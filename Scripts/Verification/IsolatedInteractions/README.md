@@ -76,3 +76,42 @@ For a separate foreground check, reset the party and quest state. Use `foregroun
 ## Onyxia entrance
 
 Run `python make_onyxia_entry_route.py --output <route.json>`. Use the 10-player raid fixture with Bankkeeper as offline leader, save ID 1 and one completed encounter. The guest Banktester must have no permanent bind. Start with a level 80 guest on Kalimdor at (-4747.17, -3753.27, 49.8122) facing 3.087 radians. Walk through area trigger 2848. Verify the ordered transfer packets, the loading and first ready frames, and the walkable start of the ramp using the floor survey. Compare its center with (29.1607, -71.3372, -8.18032) on map 249. After Leave Instance, check that the guest returned to map 1 and that only the leader has a permanent bind.
+
+## Guild vault journals and item links
+
+Run `python -B make_vault_journal_routes.py --output <directory>` with the isolated live vault fixture. Start with an empty audit journal, 123456 copper in the vault, 10000 copper on Bankkeeper, seven Wool Cloth (2592) in Supplies and eleven Linen Cloth (2589) in Reserve. Each stack starts in UI slot 14. Leave slot 13 empty on both tabs.
+
+Add three items to Supplies before starting the disposable world. Item slots in the table are one-based. Enchantment indices in the item data are zero-based. Use the template's default durability.
+
+| UI slot | Item | Test data | Expected bank tooltip |
+| --- | --- | --- | --- |
+| 10 | Soulcloth Vest (21865) | Enchants 3832 at index 0, 2728 at 3 and 2731 at 4 | +10 All Stats, empty yellow socket, +9 Spell Power, +12 Stamina |
+| 11 | Outlander's Tunic (24583) | Random property -6, factor 37, enchants 2804 at 7 and 2803 at 8 | of the Eagle, +24 Intellect, +37 Stamina |
+| 12 | Wizard Oil (20750) | First charge field -3 | 3 Charges |
+
+Run the following on separate logins with a normal logout after each phase.
+
+1. Run `properties-member.json` as Banktester and `properties-leader.json` as Bankkeeper. Inspect each tooltip and require zero writes.
+2. Run `leader.json` as Bankkeeper and `member.json` as Banktester. Check the visible log title, balance, operations and inaccessible tab. Expect one deposit, one withdrawal and two cross-tab moves in the server journal. Same-tab moves create no rows.
+3. Run `split.json` as Bankkeeper. The incompatible split should leave both stacks intact. Check the four and three units after the successful split, the merge back into the original stack and one log query per side-tab switch. Expect two extra journal entries and no changes to final balances, rights, item IDs, stack counts or GUIDs.
+4. Run `chat.json` as Banktester. It closes the vault, whispers each link to the same test character and clicks the resulting link in ChatFrame1. Compare the vest and tunic effects with the bank tooltips. Keep the first link open while the server returns the names of the shoulders and gloves. All three set names should appear after one click. The oil link carries the use effect. Remaining charges belong to the bank snapshot.
+
+The ordinary bank UI stays read-only. Only the opted-in, loopback-only Development probe can run these fixture writes. Discard the isolated world snapshot after the database comparison.
+
+## Raid extension
+
+Run `python -B make_extension_routes.py --output <directory>` using the Onyxia fixture with Bankkeeper on map 0. Keep save ID 1, map 249, normal difficulty, one completed encounter and a permanent unextended owner bind. The guest has no bind. Start at least 30 minutes before the usual reset on a seven-day schedule.
+
+Use Bankkeeper for `raid-extend.json`, `raid-cancel.json` and `raid-relog.json` in that order. Check the saved instance, calendar date and owner bind after every logout. The extension flag should change from zero to one and back to zero, then remain zero. Verify a single 0292 write and 0471 reply per change and no repeat write on relog.
+
+## Layered entry and camera
+
+Prepare level 80 characters without GM privileges at the `qaPosition` coordinates in the two login routes. Use Banktester for `2173-deeprun-tram-login.json` and Bankkeeper for `5872-ruby-sanctum-exit-login.json`. These routes start at the destinations. They test placement and walking. The transfer itself needs a separate route. Compare the two nine-point surveys per route against the upper VMAP surface and check the stored position after logout.
+
+Keep the resulting positions for `tram-static-zoom.json` and `wyrmrest-static-zoom.json`. Each route moves the camera from four yards to 1.5, then zero, then four. The close view should fade the back of the model without revealing its face. Check that the body disappears in first person and returns at full opacity.
+
+For the equipped variant, give Banktester a visible Frayed Cloak (1376) in the back slot at the tram checkpoint. Run `tram-cloak-zoom.json` and inspect the near view from behind and the front quarter view. The HumanMale cape uses the two-sided geoset 1505. Discard the temporary equipment afterward.
+
+## Pet label reference
+
+Use the offline HUD runner with `pet-name-scales-offline.json`. This observational fixture supplies two display names through the original PetFrame event handler. It captures both at scales 0.75, 1 and 1.25 before restoring the previous name function and scale. Compare the label bounds with an original-client capture before changing the auto-sized PetName region.

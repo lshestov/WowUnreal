@@ -43,12 +43,25 @@ See the [Windows follow-up](Docs/IsolatedInteractions.md#december-13-follow-up-o
 
 The fixed sample has 157 directions still under review, 91 outgoing and 66 incoming. The event update is a new player send observed on the wire. Four vault writes moved to QA-only and remain under review.
 
+### December 13 guild logs, raid resets and camera fade
+
+See the [Windows results](Docs/IsolatedInteractions.md#guild-logs-raid-resets-and-camera-fade) and [fixture details](Scripts/Verification/IsolatedInteractions/README.md#guild-vault-journals-and-item-links).
+
+- [x] Read vault item and money journals with the correct title and balance. Check rights, cross-tab moves, an incompatible split, a partial transfer and merging the original stack. The fixture writer remains isolated.
+- [x] Keep permanent enchants, socket positions, gem icons and random suffix bonuses through a guild item link and a stock chat click. Display charges when the vault supplies them. Fill missing set names without clicking the link a second time.
+- [x] Extend and cancel a permanent Onyxia bind. Compare the calendar and raid panel with the database after relog. Preserve midnight across year boundaries.
+- [x] Check the upper surface at two layered destinations with 36 samples. Fix the reverse side of the player's body showing through during camera fade and recheck both sites.
+
+The same 893-direction static sample now has 153 directions under review, 89 outgoing and 64 incoming. The two guild log directions, the extension request and the calendar lockout update all had live packet evidence.
+
 ### Next work
 
-- [ ] Read guild bank money and item logs. Compare a cross-tab transfer with a same-tab move. Cover permanent enchants, gems, charges and random suffixes in item links and tooltips. Test rollback for partial moves and failures before allowing regular player writes.
-- [ ] Add extension and cancellation of an existing raid lock, including the calendar notification, saved instance list and server state on relog. Keep weekly rollover separate.
-- [ ] Retest the NPC button with verified Windows foreground ownership. Check long pet labels against the stock UI at several scales before constraining the auto-sized PetName region.
-- [ ] Sample more layered entries near creases, transport ramps and underpasses. Revisit visibility across linked rooms using Valiance Keep 02 and 03 as counterexamples in both traversal orders. Track the engine's first viewport draw independently of terrain streaming.
+- [ ] Verify the guild bank when a permission change or a disconnect interrupts a move. Exercise a rejected withdrawal and reconcile confirmed inventory and bank snapshots before enabling regular player writes.
+- [ ] Exercise an actual weekly reset on an isolated realm. Compare permanent and extended saves in the calendar and raid panel after rollover.
+- [ ] Exercise Rename and Abandon through the hunter pet portrait menu. Handle invalid names, confirmation, cancellation and stable contents after relog on disposable pets. The earlier rename check used a GM command.
+- [ ] Verify the NPC button with Windows foreground ownership. Compare the long PetName label with the original client at three scales before changing its width.
+- [ ] Correct depth ordering during partial camera fade. At the front quarter angle the two-sided cape can draw over the nearer arm. Keep both faces when they are actually visible.
+- [ ] Sample more layered entries near creases, transport ramps and underpasses. Revisit visibility across linked rooms using Valiance Keep 02 and 03 in both traversal orders. Track the engine's first viewport draw independently of terrain streaming.
 
 ## Earlier December 12 Windows results
 

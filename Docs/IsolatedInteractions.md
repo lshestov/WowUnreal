@@ -100,3 +100,43 @@ A separate run without elevated character permissions (`onyxia/ony3`) verified t
 In the final vault replay, the first attempt clicked before the stock button reflected the new access. Guild UI events run on a 0.2-second update. The revised observer requires a visible, enabled button with the expected tab title before clicking. It observes the actual callback, one tab query and the stack in the same run. The nine database states and final journal in `sync4` match `sync1`.
 
 The 18 accepted sessions include 589 steps and normal logouts. Their logs contained zero warnings and errors. Each build passed 477 editor tests without warnings in the tests. Four engine PNG warnings remain during editor startup. `verified-pass.json` separates accepted runs from foreground diagnostics. The fixed 893-direction review now leaves 157 to investigate, 91 outgoing and 66 incoming. Four new vault probe sends remain in that count. Only the calendar update moved from the review list into player-facing code.
+
+## Guild logs, raid resets and camera fade
+
+On December 13 we used a disposable copy of AzerothCore at `4c60fb82d` with two temporary characters. The Windows probe used the original UI, normal logout and packet capture. The local evidence root is `logs/wowunreal-packet-audit/20261213-next`. See [replay conditions](../Scripts/Verification/IsolatedInteractions/README.md#guild-vault-journals-and-item-links).
+
+### Raid lockouts
+
+The three `raid/c2-*` sessions on Windows build `62241875FFFA` completed 59 steps. Raid Info sent 0292 once per change. The server replied with 0471. The saved-instance request 02CD and reply 02CC confirmed the state. Onyxia remained save 1 on map 249, difficulty 0. The owner's extension flag changed from 0 to 1, then to 0 and stayed 0 on the third login. The calendar moved the reset by a week and restored December 20 at 07:00 after cancellation. No other character acquired a bind.
+
+The packed update has only minute precision. The client preserves the exact reset from the calendar snapshot plus the server delta, or requests a new snapshot when the old deadline is unavailable. The editor tests the last second of December 31, duplicate notifications, a stale reply during cancellation and a personal event on the same day. An actual weekly reset still needs a separate run.
+
+### Floor and camera
+
+The VMAP survey covered 276 portal destinations. We found an upward static WMO face near 234 destinations and a lower face 0.5 to 28 yards below it at 38. We selected the station platform at Deeprun Tram (2173) and the upper slope outside Ruby Sanctum (5872). The characters logged in at the destination coordinates and walked about four yards. These checks cover arrival and walking only.
+
+On `62241875FFFA`, both login routes passed 33 steps. The first tram survey missed one edge column because of floating-point rounding in the loop bound. We widened only the survey bound by 0.000001 yard and repeated both routes. The two grids at each site yielded 36 points. Every recorded height matched the upper VMAP face within 0.000062 yard. After logout the server placed the characters 0.020 and 0.068 yards above those faces. See `floor/comparison-f2.json`.
+
+A separate stationary zoom check reproduced a face and chest showing through the player's back at both locations. The shared masked material renders both sides. During fade the client now reads the original sidedness flag for each visible M2 pass. The same 60 steps and camera distances on `4858AB39A433` and `62241875FFFA` showed that the face and dark facets disappeared at the 1.5-yard arm setting. The background remained visible through the intended fade. First person hid the body and zooming out restored it. The equipped front quarter view on `07C5AFBFC079` revealed a separate depth issue. The two-sided orange cape can appear over the nearer arm during partial fade. There are also faint boundaries at overlapping arms and torso. The editor also checks an opaque two-sided cape after filtering out a different cape variant.
+
+### Guild journals, links and transfers
+
+An initial replay found a missing ScrollingMessageFrame method and repeated journal queries. On `B9229489AD92`, all six routes passed their original assertions. Inspecting the actual frames exposed a stale money label after a deposit and a tab name in place of the money log title. The revised checks read all three coin buttons and the localized title directly. They also switch side tabs without leaving the log. The editor covers a full tab snapshot and log response arriving in one tick, plus a transaction while an older log query is pending.
+
+The leader deposited and withdrew 123 copper, moved seven Wool Cloth within a tab and returned them, then moved them between tabs and back. The server logged only the money changes and the two cross-tab moves. The member could read the permitted logs. Querying the hidden tab and querying after close produced no 03EE requests.
+
+A split onto an incompatible stack returned 0112 without changing either stack. The successful split left four units in Supplies and three in Reserve. Merging them back restored the original stack. The database had six journal entries and the initial item GUIDs, counts, rights, slots and balances. These operations use the existing isolated Development probe. Regular player controls remain read-only.
+
+Both roles saw a permanent enchant, a gap before two gems, the suffix and its scaled bonuses, and three remaining oil charges. The member closed the bank and clicked the same three links after a server round trip in a whisper to self. Enchant, socket and suffix data survived. The chat link provides no remaining-charge or current durability fields.
+
+The first Soulcloth Vest capture showed one of three set names. After waiting 1.3 seconds on `7691D3464374`, the bank hover had both remaining names but the stationary chat link still showed only the vest. The shared tooltip now reserves rows in DBC order and fills them as item templates arrive. The bank and chat replay wait for Soulcloth Shoulders and Soulcloth Gloves without another hover or click. An editor regression supplies a reply out of order and switches to a Hearthstone before the last reply.
+
+### Open comparisons
+
+The pet name fixture measured the original PetFrame callback at local scales 0.75, 1 and 1.25 in Unreal. The long name extended about 84–86 UI units beyond the frame. The original XML supplies no fixed width. A matching original-client capture is still needed before constraining the region. Two attempts at the foreground quest click reached both journals, but Windows left another application in the foreground. We excluded them from the accepted sessions.
+
+### Accepted checks
+
+The installed 07C5AFBFC079 executable completed the six vault and chat sessions (g1-*, 434 steps) and the equipped camera route (cloak-n7, 35 steps). The equipped route checked item 1376 in the back slot, both close views and first person at the tram. The seven earlier sessions on 62241875FFFA covered the raid, layered entrances and both unequipped camera cycles. The 14 accepted online sessions total 621 steps with ordinary logout and clean client log checks. The offline label probe adds 29 steps. The latest editor run passed 480 tests with zero warnings in the tests. Four missing engine PNG files still produce editor startup warnings.
+
+The fixed sample has 153 directions under review (89 outgoing and 64 incoming). Both directions of 03EE, outgoing 0292 and incoming 0471 now have live evidence. The extra fixture writes do not increase player-facing protocol coverage.

@@ -1,0 +1,216 @@
+{
+  "description": "Inspect both faces of Frayed Cloak through the close-camera fade at Deeprun Tram",
+  "character": "Banktester",
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 369,
+      "timeout": 100
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',15) == 1376 and ShowingCloak()",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        64.30137,
+        2490.98869,
+        -4.29652
+      ],
+      "tolerance": 0.75,
+      "timeout": 5
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.18,
+      "y": 0.28
+    },
+    {
+      "op": "wait_camera_distance",
+      "minimumYards": 0,
+      "maximumYards": 5,
+      "minimumArmYards": 3.97,
+      "maximumArmYards": 4.03,
+      "label": "baseline",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-cloak-default-arm"
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "wait_camera_distance",
+      "minimumYards": 0,
+      "maximumYards": 5,
+      "minimumArmYards": 1.47,
+      "maximumArmYards": 1.53,
+      "label": "near",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02-cloak-near-arm"
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 48.87284,
+      "pitch": -20,
+      "arm": 1.5,
+      "minimum": 1.53,
+      "maximum": 1.64,
+      "label": "nearInnerCape",
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "02b-cloak-near-front-quarter"
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 178.87284,
+      "pitch": -20,
+      "arm": 1.5,
+      "minimum": 1.53,
+      "maximum": 1.64,
+      "label": "nearRearRestored",
+      "timeout": 6
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": 1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "wait_camera_distance",
+      "minimumYards": 0,
+      "maximumYards": 5,
+      "minimumArmYards": 0,
+      "maximumArmYards": 0.03,
+      "label": "minimum",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "03-cloak-first-person"
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "mouse_wheel",
+      "delta": -1,
+      "expectedZoom": true,
+      "timeout": 3
+    },
+    {
+      "op": "wait_camera_distance",
+      "minimumYards": 0,
+      "maximumYards": 5,
+      "minimumArmYards": 3.97,
+      "maximumArmYards": 4.03,
+      "label": "restored",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "04-cloak-restored-arm"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetInventoryItemID('player',15) == 1376 and ShowingCloak())"
+    }
+  ]
+}
