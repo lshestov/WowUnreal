@@ -1,0 +1,47 @@
+directions	path	token	role	expected
+SMSG_LOGOUT_CANCEL_ACK	src/server/game/Handlers/MiscHandler.cpp	WorldPackets::Character::LogoutCancelAck()	Отправка после сброса таймера	1
+SMSG_GUILD_INFO	src/server/game/Guilds/Guild.cpp	WorldPackets::Guild::GuildInfo	Отправка данных гильдии	1
+CMSG_GUILD_CREATE	src/server/game/Handlers/PetitionsHandler.cpp	HandleTurnInPetitionOpcode	Действующая сдача хартии	1
+CMSG_CHANNEL_LIST	src/server/game/Handlers/ChannelHandler.cpp	HandleChannelList(recvPacket);	Общий обработчик второго кода	1
+CMSG_CHANNEL_MODERATE	src/server/game/Chat/Channels/Channel.cpp	void Channel::ToggleModeration	Проверка прав модератора	1
+SMSG_TRIGGER_CINEMATIC CMSG_NEXT_CINEMATIC_CAMERA CMSG_COMPLETE_CINEMATIC	src/server/game/Handlers/CharacterHandler.cpp	//Show cinematic at the first time that player login	Проверка флага первого входа	1
+SMSG_TRIGGER_CINEMATIC CMSG_NEXT_CINEMATIC_CAMERA CMSG_COMPLETE_CINEMATIC	src/server/game/Entities/Player/CinematicMgr.cpp	void CinematicMgr::StartCinematicCamera	Запуск камеры и загрузка сетки	1
+CMSG_INSTANCE_LOCK_RESPONSE SMSG_INSTANCE_LOCK_WARNING_QUERY	src/server/game/Maps/Map.cpp	player->SetPendingBind(mapSave->GetInstanceId(), 60000);	Таймер ожидающей привязки	1
+CMSG_INSTANCE_LOCK_RESPONSE SMSG_INSTANCE_LOCK_WARNING_QUERY	src/server/game/Entities/Player/PlayerUpdates.cpp	SetPendingBind(0, 0);	Завершение по таймеру	1
+SMSG_PET_TAME_FAILURE	src/server/game/Spells/Spell.cpp	SendTameFailure(PET_TAME_DEAD)	Игровой вызов отправителя	1
+SMSG_PET_ACTION_FEEDBACK	src/server/game/Handlers/SpellHandler.cpp	SendPetActionFeedback(FEEDBACK_PET_DEAD)	Игровой вызов отправителя	1
+SMSG_QUESTUPDATE_ADD_ITEM	src/server/game/Entities/Player/PlayerQuest.cpp	void Player::SendQuestUpdateAddItem	Отправитель, для которого ищутся вызовы	1
+CMSG_QUEST_CONFIRM_ACCEPT SMSG_QUEST_CONFIRM_ACCEPT	src/server/game/Handlers/QuestHandler.cpp	_player->SendQuestConfirmAccept(quest, itrPlayer);	Подтверждение члену подходящей группы	1
+CMSG_QUEST_CONFIRM_ACCEPT SMSG_QUEST_CONFIRM_ACCEPT	src/server/game/Entities/Player/PlayerQuest.cpp	void Player::SendQuestConfirmAccept	Отправка предложения либо закрытие диалога при ошибке	1
+MSG_PETITION_DECLINE	src/server/game/Handlers/PetitionsHandler.cpp	ObjectGuid ownerguid;	Пустой GUID в ветке отказа	1
+MSG_PETITION_DECLINE	src/server/game/Entities/Object/ObjectGuid.h	uint64 _guid{0};	Нулевое значение по умолчанию	1
+SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT	src/server/scripts/Northrend/Ulduar/Ulduar/boss_razorscale.cpp	instance->SendEncounterUnit(ENCOUNTER_FRAME_ENGAGE, me);	Реальный маршрут рейдового боя	1
+SMSG_ZONE_UNDER_ATTACK	src/server/game/AI/CoreAI/GuardAI.cpp	me->SendZoneUnderAttackMessage(player);	Отправка при нападении на охрану	1
+SMSG_PLAY_MUSIC	src/server/scripts/World/go_scripts.cpp	PlayDirectMusic(MUSIC_DARKMOON_FAIRE_MUSIC)	Сценарная музыка Ярмарки Новолуния	1
+SMSG_CHAT_SERVER_MESSAGE	src/server/game/Server/WorldSessionMgr.cpp	void WorldSessionMgr::SendServerMessage	Отправка игроку или всем сессиям	1
+SMSG_CHAT_SERVER_MESSAGE	src/server/game/World/World.cpp	sWorldSessionMgr->SendServerMessage(msgid, str, player);	Использование при планировании рестарта	1
+CMSG_CHAR_RENAME SMSG_CHAR_RENAME	src/server/game/Handlers/CharacterHandler.cpp	if (!(atLoginFlags & AT_LOGIN_RENAME))	Проверка назначенной смены имени	1
+SMSG_RESET_FAILED_NOTIFY	src/server/game/Maps/Map.cpp	itr->GetSource()->SendResetFailedNotify(GetId());	Уведомление при занятости экземпляра	1
+SMSG_PLAY_TIME_WARNING	src/server/game/Server/WorldSession.cpp	WorldPackets::Misc::PlayTimeWarning playTimeWarning;	Отправитель предупреждения	1
+SMSG_PET_ACTION_SOUND	src/server/game/Handlers/PetHandler.cpp	pet->SendPetActionSound(PET_ACTION_ATTACK);	Игровой вызов звука команды	1
+SMSG_PET_DISMISS_SOUND	src/server/game/Handlers/PetHandler.cpp	pet->SendPetDismissSound();	Игровой вызов звука отпускания	1
+SMSG_CHAT_PLAYER_AMBIGUOUS	src/server/game/Handlers/ChatHandler.cpp	void WorldSession::SendPlayerAmbiguousNotice	Отправитель, для которого ищутся вызовы	1
+SMSG_ARENA_ERROR	src/server/game/Handlers/BattleGroundHandler.cpp	SendNotInArenaTeamPacket(arenatype);	Вызов уведомления при постановке в очередь	1
+SMSG_CROSSED_INEBRIATION_THRESHOLD	src/server/game/Entities/Player/Player.cpp	WorldPackets::Misc::CrossedInebriationThreshold data;	Отправка новой степени опьянения	1
+CMSG_GUILD_BANKER_ACTIVATE CMSG_GUILD_BANK_QUERY_TAB CMSG_GUILD_BANK_SWAP_ITEMS CMSG_GUILD_BANK_BUY_TAB CMSG_GUILD_BANK_UPDATE_TAB CMSG_GUILD_BANK_DEPOSIT_MONEY CMSG_GUILD_BANK_WITHDRAW_MONEY	src/server/game/Server/Packets/GuildPackets.h	GuildBankQueryResults() : ServerPacket(SMSG_GUILD_BANK_LIST, 25)	Основной ответ банка вне оставшихся 177	1
+CMSG_GUILD_BANKER_ACTIVATE CMSG_GUILD_BANK_QUERY_TAB	src/server/game/Guilds/Guild.cpp	void Guild::SendBankTabsInfo	Проверки просмотра и отправка списка	1
+CMSG_GUILD_BANK_SWAP_ITEMS	src/server/game/Guilds/Guild.cpp	bool Guild::BankMoveItemData::HasWithdrawRights	Проверки прав снятия со вкладки	1
+CMSG_GUILD_BANK_WITHDRAW_MONEY	src/server/game/Guilds/Guild.cpp	bool Guild::HandleMemberWithdrawMoney	Проверка прав и лимитов денег	1
+MSG_GUILD_BANK_LOG_QUERY	src/server/game/Guilds/Guild.cpp	void Guild::SendBankLog	Использование журнала банка	1
+MSG_QUERY_GUILD_BANK_TEXT CMSG_SET_GUILD_BANK_TEXT	src/server/game/Guilds/Guild.cpp	void Guild::SendBankTabText	Использование текста вкладки	1
+CMSG_SET_PLAYER_DECLINED_NAMES SMSG_SET_PLAYER_DECLINED_NAMES_RESULT	src/server/apps/worldserver/worldserver.conf.dist	DeclinedNames = 0	Значение серверной конфигурации поставки	1
+CMSG_CALENDAR_COMPLAIN	src/server/apps/worldserver/worldserver.conf.dist	LogSpamReports = 1	Значение серверной конфигурации поставки	1
+SMSG_TRIGGER_MOVIE	src/server/scripts/Northrend/IcecrownCitadel/boss_the_lich_king.cpp	player->SendMovieStart(MOVIE_FALL_OF_THE_LICH_KING);	Игровой вызов сюжетного фильма	1
+SMSG_QUESTUPDATE_ADD_PVP_KILL	src/server/game/Entities/Player/PlayerQuest.cpp	SendQuestUpdateAddPlayer(quest, curKill, count);	Игровой вызов счётчика PvP	1
+CMSG_CHAR_CUSTOMIZE SMSG_CHAR_CUSTOMIZE	src/server/game/Handlers/CharacterHandler.cpp	if (!(atLoginFlags & AT_LOGIN_CUSTOMIZE))	Проверка назначенной настройки внешности	1
+SMSG_SET_PHASE_SHIFT	src/server/game/Spells/Auras/SpellAuraEffects.cpp	player->GetSession()->SendSetPhaseShift(newPhase);	Вызов при применении фазы	1
+SMSG_MODIFY_COOLDOWN	src/server/game/Spells/Auras/SpellAuras.cpp	WorldPacket data(SMSG_MODIFY_COOLDOWN	Сценарное изменение перезарядки аурой	1
+CMSG_CORPSE_MAP_POSITION_QUERY SMSG_CORPSE_MAP_POSITION_QUERY_RESPONSE	src/server/game/Handlers/QueryHandler.cpp	WorldPacket data(MSG_CORPSE_QUERY, 1 + (6 * 4));	Существующий ответ отдельного запроса трупа	1
+SMSG_MOVE_GRAVITY_DISABLE CMSG_MOVE_GRAVITY_DISABLE_ACK SMSG_MOVE_GRAVITY_ENABLE CMSG_MOVE_GRAVITY_ENABLE_ACK rx:MSG_MOVE_GRAVITY_CHNG	src/server/game/Handlers/MiscHandler.cpp	case CMSG_MOVE_GRAVITY_DISABLE_ACK: response = MSG_MOVE_GRAVITY_CHNG; break;	Переключение направления для наблюдателей	1
+CMSG_CHAR_FACTION_CHANGE SMSG_CHAR_FACTION_CHANGE CMSG_CHAR_RACE_CHANGE	src/server/game/Handlers/CharacterHandler.cpp	uint32 usedLoginFlag = (factionChangeInfo->FactionChange ? AT_LOGIN_CHANGE_FACTION : AT_LOGIN_CHANGE_RACE);	Выбор назначенного флага услуги	1
+SMSG_WORLD_STATE_UI_TIMER_UPDATE	src/server/game/Handlers/MiscHandler.cpp	WorldPackets::Misc::UITime response;	Рабочий отправитель ответа	1
