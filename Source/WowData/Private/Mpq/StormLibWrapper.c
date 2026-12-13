@@ -18,6 +18,9 @@ bool StormLib_OpenArchive(const char* Path, STORMLIB_HANDLE* OutHandle)
 {
     HANDLE hMpq = NULL;
     bool Result;
+    // The client looks up known paths by hash. Importing every name from the
+    // internal (listfile) is only needed for enumeration, which we never use.
+    const DWORD Flags = MPQ_OPEN_READ_ONLY | MPQ_OPEN_NO_LISTFILE;
 #ifdef _WIN32
     int Length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, Path, -1, NULL, 0);
     wchar_t* WidePath;
@@ -30,10 +33,10 @@ bool StormLib_OpenArchive(const char* Path, STORMLIB_HANDLE* OutHandle)
         free(WidePath);
         return false;
     }
-    Result = SFileOpenArchive(WidePath, 0, MPQ_OPEN_READ_ONLY, &hMpq);
+    Result = SFileOpenArchive(WidePath, 0, Flags, &hMpq);
     free(WidePath);
 #else
-    Result = SFileOpenArchive(Path, 0, MPQ_OPEN_READ_ONLY, &hMpq);
+    Result = SFileOpenArchive(Path, 0, Flags, &hMpq);
 #endif
     *OutHandle = hMpq;
     return Result;
