@@ -17,20 +17,25 @@ constexpr uint16 AuthChallenge = 0x01ec;
 constexpr uint16 AuthResponse = 0x01ee;
 constexpr uint16 CharacterList = 0x003b;
 constexpr uint16 LogoutComplete = 0x004d;
+constexpr uint32 AuthSession = 0x01ed;
+constexpr uint32 Ping = 0x01dc;
+constexpr uint16 Pong = 0x01dd;
 
-struct FWorldLoopback
+FUniqueSocket CreateLoopbackListener(ISocketSubsystem& Sockets)
 {
-    TStrongObjectPtr<UWowConnectionManager> Client{NewObject<UWowConnectionManager>()};
-    TSharedPtr<FWowWorldSocket, ESPMode::ThreadSafe> Current;
+    const auto Address = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
+    Address->SetIp(0x7f000001u);
+    Address->SetPort(0);
+    auto Listener = Sockets.CreateUniqueSocket(NAME_Stream, TEXT("Wow world loopback listener"), FNetworkProtocolTypes::IPv4);
+    if (Listener && (!Listener->Bind(*Address) || !Listener->Listen(1))) Listener.Reset();
+    return Listener;
+}
+
+struct FWorldLoopbackPeer
+{
     FUniqueSocket Peer;
     FWowAuthCrypt PeerCrypt;
     double Deadline = 0.0;
-    double InterruptedAt = 0.0;
-    TArray<double> Losses;
-    int32 Logouts = 0;
-    int32 LateDeliveries = 0;
-    int32 CancelledDeliveries = 0;
-    bool bGameThreadDelivery = true;
     bool bFailed = false;
 
     bool Send(uint16 Opcode, const TArray<uint8>& Body, bool bEncrypted = true, int32 MissingBodyBytes = 0)
@@ -45,8 +50,68 @@ struct FWorldLoopback
         return Peer->Send(Frame.GetData(), Frame.Num(), Sent) && Sent == Frame.Num();
     }
 
-    void SetDeadline() { Deadline = FPlatformTime::Seconds() + PeerCloseDeadlineSeconds; }
+    void SetDeadline(double Timeout = PeerCloseDeadlineSeconds) { Deadline = FPlatformTime::Seconds() + Timeout; }
     bool HasTime() const { return FPlatformTime::Seconds() < Deadline; }
+};
+
+struct FWorldLoopback : FWorldLoopbackPeer
+{
+    TStrongObjectPtr<UWowConnectionManager> Client{NewObject<UWowConnectionManager>()};
+    TSharedPtr<FWowWorldSocket, ESPMode::ThreadSafe> Current;
+    double InterruptedAt = 0.0;
+    TArray<double> Losses;
+    int32 Logouts = 0;
+    int32 LateDeliveries = 0;
+    int32 CancelledDeliveries = 0;
+    bool bGameThreadDelivery = true;
+};
+
+struct FWorldIdleLoopback : FWorldLoopbackPeer
+{
+    TSharedRef<FWowWorldSocket, ESPMode::ThreadSafe> Client = MakeShared<FWowWorldSocket, ESPMode::ThreadSafe>();
+    bool bAuthenticated = false;
+    int32 Rosters = 0;
+    int32 Losses = 0;
+    int32 UnhandledPackets = 0;
+
+    bool ClientFrameReady() const
+    {
+        uint32 Available = 0;
+        return Peer->HasPendingData(Available);
+    }
+
+    bool ReadClientPacket(uint32& Opcode, TArray<uint8>& Body, bool bEncrypted = true)
+    {
+        uint8 Header[6];
+        if (!ReadClientBytes(Header, sizeof(Header))) return false;
+        if (bEncrypted) PeerCrypt.EncryptSend(Header, sizeof(Header));
+        const int32 Size = (int32(Header[0]) << 8) | Header[1];
+        if (Size < 4) return false;
+        FMemory::Memcpy(&Opcode, Header + 2, 4);
+        Body.SetNumUninitialized(Size - 4);
+        return ReadClientBytes(Body.GetData(), Body.Num());
+    }
+
+    bool ReadExpectedPacket(uint32 Opcode, const TArray<uint8>& Body)
+    {
+        uint32 ReceivedOpcode = 0;
+        TArray<uint8> ReceivedBody;
+        return ReadClientPacket(ReceivedOpcode, ReceivedBody) && ReceivedOpcode == Opcode && ReceivedBody == Body;
+    }
+
+private:
+    bool ReadClientBytes(uint8* Data, int32 Count)
+    {
+        while (Count > 0)
+        {
+            int32 Read = 0;
+            if (!Peer->Wait(ESocketWaitConditions::WaitForRead, FTimespan::FromMilliseconds(100)) ||
+                !Peer->Recv(Data, Count, Read) || Read <= 0) return false;
+            Data += Read;
+            Count -= Read;
+        }
+        return true;
+    }
 };
 }
 
@@ -57,11 +122,8 @@ bool FWowWorldSocketRecoveryTest::RunTest(const FString&)
 {
     ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
     if (!TestNotNull(TEXT("Platform socket subsystem"), Sockets)) return false;
-    const auto Address = Sockets->CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-    Address->SetIp(0x7f000001u);
-    Address->SetPort(0);
-    auto Listener = Sockets->CreateUniqueSocket(NAME_Stream, TEXT("Wow world loopback listener"), FNetworkProtocolTypes::IPv4);
-    if (!TestTrue(TEXT("Listen on an ephemeral loopback port"), Listener && Listener->Bind(*Address) && Listener->Listen(1)))
+    auto Listener = CreateLoopbackListener(*Sockets);
+    if (!TestTrue(TEXT("Listen on an ephemeral loopback port"), bool(Listener)))
         return false;
     const TSharedPtr<FSocket> SharedListener = MakeShareable(Listener.Release(), FSocketDeleter(Sockets));
 
@@ -271,6 +333,137 @@ bool FWowWorldSocketRecoveryTest::RunTest(const FString&)
         if (FPlatformTime::Seconds() - Fixture->InterruptedAt < 0.05) return false;
         TestEqual(TEXT("No duplicate or intentional-disconnect notification"), Fixture->Losses.Num(), 3);
         TestEqual(TEXT("Cancel the queued callback while the old socket is still alive"), Fixture->CancelledDeliveries, 0);
+        return true;
+    }));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowWorldSocketIdleProbeTest, "WowUnreal.Network.WorldSocketIdleProbe",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowWorldSocketIdleProbeTest::RunTest(const FString&)
+{
+    ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+    if (!TestNotNull(TEXT("Platform socket subsystem"), Sockets)) return false;
+    auto Listener = CreateLoopbackListener(*Sockets);
+    if (!TestTrue(TEXT("Listen on an ephemeral loopback port"), bool(Listener))) return false;
+
+    const auto Fixture = MakeShared<FWorldIdleLoopback>();
+    const TWeakPtr<FWorldIdleLoopback> Weak = Fixture;
+    Fixture->Client->OnPacket.BindLambda([Weak](uint16, const TArray<uint8>&)
+    {
+        if (const auto Live = Weak.Pin()) ++Live->UnhandledPackets;
+    });
+    Fixture->Client->OnAuthResult.BindLambda([Weak](bool bSuccess)
+    {
+        if (const auto Live = Weak.Pin()) Live->bAuthenticated = bSuccess;
+    });
+    Fixture->Client->OnCharacterList.BindLambda([Weak](const TArray<FWowCharacterInfo>&)
+    {
+        if (const auto Live = Weak.Pin()) ++Live->Rosters;
+    });
+    Fixture->Client->OnConnectionLost.BindLambda([Weak](FWowWorldSocket&)
+    {
+        if (const auto Live = Weak.Pin()) ++Live->Losses;
+    });
+
+    TArray<uint8> Key;
+    Key.Init(17, 40);
+    if (!TestTrue(TEXT("Connect the client to the loopback listener"),
+        Fixture->Client->Connect(TEXT("127.0.0.1"), Listener->GetPortNo(), TEXT("LOOPBACK"), Key, 1) &&
+        Listener->Wait(ESocketWaitConditions::WaitForRead, FTimespan::FromSeconds(1)))) return false;
+    Fixture->Peer = FUniqueSocket(Listener->Accept(TEXT("Wow idle loopback peer")), FSocketDeleter(Sockets));
+    Fixture->PeerCrypt.Init(Key);
+    TArray<uint8> Challenge;
+    Challenge.SetNumZeroed(40);
+    Challenge[0] = 1;
+    if (!TestTrue(TEXT("Send realm challenge"), Fixture->Peer && Fixture->Send(AuthChallenge, Challenge, false))) return false;
+
+    constexpr double TestDeadlineSeconds = 1.0;
+    Fixture->SetDeadline(TestDeadlineSeconds);
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Fixture, TestDeadlineSeconds]
+    {
+        if (!Fixture->ClientFrameReady() && Fixture->HasTime()) return false;
+        uint32 Opcode = 0;
+        TArray<uint8> Body;
+        Fixture->bFailed = !TestTrue(TEXT("Read authorization request and send AUTH_OK"),
+            Fixture->ReadClientPacket(Opcode, Body, false) && Opcode == AuthSession && Fixture->Send(AuthResponse, {0x0c}));
+        Fixture->SetDeadline(TestDeadlineSeconds);
+        return true;
+    }));
+
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Fixture, TestDeadlineSeconds]
+    {
+        if (Fixture->bFailed) return true;
+        if (!Fixture->bAuthenticated && Fixture->HasTime()) return false;
+        Fixture->bFailed = !TestTrue(TEXT("Authenticate on the open loopback connection"), Fixture->bAuthenticated);
+        Fixture->Client->IdleClockOffsetSeconds.Store(31);
+        Fixture->SetDeadline(TestDeadlineSeconds);
+        return true;
+    }));
+
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Fixture, TestDeadlineSeconds]
+    {
+        if (Fixture->bFailed) return true;
+        if (!Fixture->ClientFrameReady() && Fixture->HasTime()) return false;
+        Fixture->bFailed = !TestTrue(TEXT("Send a CMSG_PING sequence and latency after 30 seconds without inbound traffic"),
+            Fixture->ReadExpectedPacket(Ping, {1, 0, 0, 0, 0, 0, 0, 0}) && Fixture->Losses == 0);
+        if (!Fixture->bFailed)
+        {
+            Fixture->bFailed = !TestTrue(TEXT("Echo the probe, deliver ordinary traffic and repeat a late pong"),
+                Fixture->Send(Pong, {1, 0, 0, 0}) && Fixture->Send(CharacterList, {0}) &&
+                Fixture->Send(Pong, {1, 0, 0, 0}));
+        }
+        Fixture->SetDeadline(TestDeadlineSeconds);
+        return true;
+    }));
+
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Fixture, TestDeadlineSeconds]
+    {
+        if (Fixture->bFailed) return true;
+        if (Fixture->Rosters == 0 && Fixture->HasTime()) return false;
+        Fixture->bFailed = !TestTrue(TEXT("Deliver the roster normally"), Fixture->Rosters == 1 && Fixture->Losses == 0);
+        Fixture->Client->IdleClockOffsetSeconds.Store(62);
+        Fixture->SetDeadline(TestDeadlineSeconds);
+        return true;
+    }));
+
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Fixture, TestDeadlineSeconds]
+    {
+        if (Fixture->bFailed) return true;
+        if (!Fixture->ClientFrameReady() && Fixture->Losses == 0 && Fixture->HasTime()) return false;
+        Fixture->bFailed = !TestTrue(TEXT("Ordinary traffic clears the pending probe and allows a new ping after renewed silence"),
+            Fixture->Losses == 0 && Fixture->ReadExpectedPacket(Ping, {2, 0, 0, 0, 0, 0, 0, 0}));
+        TestEqual(TEXT("Current and delayed pongs stay on the socket thread"), Fixture->UnhandledPackets, 0);
+        // Synchronize with the worker's next queue flush after sending the probe.
+        Fixture->Client->SendPacket(WowOpcode::CMSG_KEEP_ALIVE);
+        Fixture->SetDeadline(TestDeadlineSeconds);
+        return true;
+    }));
+
+    for (const int32 Offset : {82, 93})
+    {
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Fixture, TestDeadlineSeconds, Offset]
+        {
+            if (Fixture->bFailed) return true;
+            if (!Fixture->ClientFrameReady() && Fixture->HasTime()) return false;
+            Fixture->bFailed = !TestTrue(TEXT("Send the normal keep-alive while waiting for inbound traffic"),
+                Fixture->ReadExpectedPacket(WowOpcode::CMSG_KEEP_ALIVE, {}));
+            Fixture->Client->IdleClockOffsetSeconds.Store(Offset);
+            if (Offset == 82) Fixture->Client->SendPacket(WowOpcode::CMSG_KEEP_ALIVE);
+            Fixture->SetDeadline(TestDeadlineSeconds);
+            return true;
+        }));
+    }
+
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Fixture]
+    {
+        if (!Fixture->bFailed && Fixture->Losses == 0 && Fixture->HasTime()) return false;
+        if (!Fixture->bFailed)
+        {
+            TestEqual(TEXT("Report the silent, still-open peer after the unanswered probe"), Fixture->Losses, 1);
+        }
+        Fixture->Client->Disconnect();
         return true;
     }));
     return true;

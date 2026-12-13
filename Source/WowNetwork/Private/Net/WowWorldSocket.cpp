@@ -19,6 +19,8 @@ static constexpr uint16 CMSG_CHAR_CREATE   = 0x0036;
 static constexpr uint16 CMSG_CHAR_ENUM     = 0x0037;
 static constexpr uint16 CMSG_CHAR_DELETE   = 0x0038;
 static constexpr uint16 CMSG_PLAYER_LOGIN  = 0x003D;
+static constexpr uint16 CMSG_PING          = 0x01DC;
+static constexpr uint16 SMSG_PONG          = 0x01DD;
 
 // Server -> Client
 static constexpr uint16 SMSG_AUTH_CHALLENGE      = 0x01EC;
@@ -33,6 +35,7 @@ static constexpr uint8 AUTH_OK = 0x0C;
 static constexpr uint32 CreatureQueryMissingMask = 0x80000000u;
 static const FTimespan SocketPollInterval = FTimespan::FromMilliseconds(10);
 static constexpr double SocketProgressTimeout = 30.0;
+static constexpr double SocketIdleTimeout = 30.0;
 
 // ── Construction / Destruction ─────────────────────────────────────────────────
 
@@ -159,6 +162,10 @@ bool FWowWorldSocket::Init()
 
 uint32 FWowWorldSocket::Run()
 {
+    double NextIdleAction = 0.0;
+    bool bAwaitingTraffic = false;
+    uint32 PingSequence = 0;
+
     while (bRunning)
     {
         // ── Flush outgoing send queue ──────────────────────────────────────
@@ -166,16 +173,27 @@ uint32 FWowWorldSocket::Run()
             FQueuedPacket Queued;
             while (bRunning && SendQueue.Dequeue(Queued))
             {
-                if (bEncrypted) Crypt.EncryptSend(Queued.Frame.GetData(), 6);
-                if (!SendRawBytes(Queued.Frame.GetData(), Queued.Frame.Num()))
+                if (!SendFrame(Queued))
                     return FailTransport(TEXT("send failed"));
-                WowPacketAudit::World(WowPacketAudit::EDirection::Tx, Queued.Opcode, Queued.Frame.Num() - 6,
-                    Queued.Frame.GetData() + 6);
             }
         }
 
         // A TCP FIN is readable even when the receive buffer is empty.
-        if (!bRunning || !Socket->Wait(ESocketWaitConditions::WaitForRead, SocketPollInterval)) continue;
+        if (!bRunning) break;
+        if (!Socket->Wait(ESocketWaitConditions::WaitForRead, SocketPollInterval))
+        {
+            if (NextIdleAction == 0.0 || IdleClock() < NextIdleAction) continue;
+            if (bAwaitingTraffic) return FailTransport(TEXT("no incoming traffic after CMSG_PING"));
+
+            // Sequence followed by latency in milliseconds, which this client does not measure.
+            const uint32 Body[] = {++PingSequence, 0};
+            FQueuedPacket Probe = BuildPacket(CMSG_PING, reinterpret_cast<const uint8*>(Body), sizeof(Body));
+            // Send from the worker without adding a producer to the game thread's send queue.
+            if (!SendFrame(Probe)) return FailTransport(TEXT("could not send CMSG_PING"));
+            bAwaitingTraffic = true;
+            NextIdleAction = IdleClock() + SocketIdleTimeout;
+            continue;
+        }
 
         // ── Read packet header ─────────────────────────────────────────────
         if (!bEncrypted)
@@ -252,12 +270,29 @@ uint32 FWowWorldSocket::Run()
                     return FailTransport(TEXT("could not read encrypted payload"));
             }
 
-            // Dispatch
             WowPacketAudit::World(WowPacketAudit::EDirection::Rx, Opcode, Payload.Num(), Payload.GetData());
+            // RecvExact bounds a stalled partial frame separately. Consume the
+            // realm's echoed sequence here so it never reaches gameplay dispatch.
+            const double ReceivedAt = IdleClock();
+            if (Opcode == SMSG_PONG)
+            {
+                uint32 Echo = 0;
+                if (!bAwaitingTraffic || Payload.Num() != sizeof(Echo)) continue;
+                FMemory::Memcpy(&Echo, Payload.GetData(), sizeof(Echo));
+                if (Echo != PingSequence) continue;
+            }
+            if (NextIdleAction != 0.0)
+            {
+                bAwaitingTraffic = false;
+                NextIdleAction = ReceivedAt + SocketIdleTimeout;
+            }
+
             switch (Opcode)
             {
+            case SMSG_PONG:
+                break;
             case SMSG_AUTH_RESPONSE:
-                HandleAuthResponse(Payload);
+                if (HandleAuthResponse(Payload)) NextIdleAction = ReceivedAt + SocketIdleTimeout;
                 break;
             case SMSG_CHAR_ENUM:
                 HandleCharEnum(Payload);
@@ -293,6 +328,16 @@ uint32 FWowWorldSocket::Run()
 void FWowWorldSocket::Stop()
 {
     bRunning = false;
+}
+
+double FWowWorldSocket::IdleClock() const
+{
+    const double Now = FPlatformTime::Seconds();
+#if WITH_DEV_AUTOMATION_TESTS
+    return Now + IdleClockOffsetSeconds.Load();
+#else
+    return Now;
+#endif
 }
 
 uint32 FWowWorldSocket::FailTransport(const TCHAR* Reason)
@@ -433,14 +478,14 @@ void FWowWorldSocket::HandleAuthChallenge(const TArray<uint8>& Data)
 
 // ── Auth Response Handler ──────────────────────────────────────────────────────
 
-void FWowWorldSocket::HandleAuthResponse(const TArray<uint8>& Data)
+bool FWowWorldSocket::HandleAuthResponse(const TArray<uint8>& Data)
 {
     if (Data.Num() < 1)
     {
         UE_LOG(LogWowWorld, Error, TEXT("AUTH_RESPONSE too short"));
         DispatchToGameThread([](FWowWorldSocket& Self) { Self.OnAuthResult.ExecuteIfBound(false); });
         bRunning = false;
-        return;
+        return false;
     }
 
     uint8 Result = Data[0];
@@ -449,13 +494,13 @@ void FWowWorldSocket::HandleAuthResponse(const TArray<uint8>& Data)
     {
         UE_LOG(LogWowWorld, Log, TEXT("World authentication successful (AUTH_OK)"));
         DispatchToGameThread([](FWowWorldSocket& Self) { Self.OnAuthResult.ExecuteIfBound(true); });
+        return true;
     }
-    else
-    {
-        UE_LOG(LogWowWorld, Error, TEXT("World authentication failed: result=0x%02X"), Result);
-        bRunning = false;
-        DispatchToGameThread([](FWowWorldSocket& Self) { Self.OnAuthResult.ExecuteIfBound(false); });
-    }
+
+    UE_LOG(LogWowWorld, Error, TEXT("World authentication failed: result=0x%02X"), Result);
+    bRunning = false;
+    DispatchToGameThread([](FWowWorldSocket& Self) { Self.OnAuthResult.ExecuteIfBound(false); });
+    return false;
 }
 
 // ── Character Enum Handler ─────────────────────────────────────────────────────
@@ -602,12 +647,17 @@ void FWowWorldSocket::ResetCreatureQueries()
 
 void FWowWorldSocket::SendPacket(uint32 Opcode, const TArray<uint8>& Data)
 {
+    SendQueue.Enqueue(BuildPacket(Opcode, Data.GetData(), Data.Num()));
+}
+
+FWowWorldSocket::FQueuedPacket FWowWorldSocket::BuildPacket(uint32 Opcode, const uint8* Data, int32 DataSize)
+{
     // Client packet header: 2 bytes size (big-endian) + 4 bytes opcode (little-endian)
     // Size = payload + 4 (opcode)
-    uint16 PacketSize = static_cast<uint16>(Data.Num() + 4);
+    uint16 PacketSize = static_cast<uint16>(DataSize + 4);
 
     TArray<uint8> Packet;
-    Packet.SetNumUninitialized(2 + 4 + Data.Num());
+    Packet.SetNumUninitialized(2 + 4 + DataSize);
 
     // Size (big-endian)
     Packet[0] = static_cast<uint8>((PacketSize >> 8) & 0xFF);
@@ -617,12 +667,20 @@ void FWowWorldSocket::SendPacket(uint32 Opcode, const TArray<uint8>& Data)
     FMemory::Memcpy(Packet.GetData() + 2, &Opcode, 4);
 
     // Payload
-    if (Data.Num() > 0)
+    if (DataSize > 0)
     {
-        FMemory::Memcpy(Packet.GetData() + 6, Data.GetData(), Data.Num());
+        FMemory::Memcpy(Packet.GetData() + 6, Data, DataSize);
     }
 
-    SendQueue.Enqueue(FQueuedPacket{Opcode, MoveTemp(Packet)});
+    return {Opcode, MoveTemp(Packet)};
+}
+
+bool FWowWorldSocket::SendFrame(FQueuedPacket& Packet)
+{
+    if (bEncrypted) Crypt.EncryptSend(Packet.Frame.GetData(), 6);
+    if (!SendRawBytes(Packet.Frame.GetData(), Packet.Frame.Num())) return false;
+    WowPacketAudit::World(WowPacketAudit::EDirection::Tx, Packet.Opcode, Packet.Frame.Num() - 6, Packet.Frame.GetData() + 6);
+    return true;
 }
 
 // ── Raw I/O ────────────────────────────────────────────────────────────────────

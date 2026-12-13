@@ -57,6 +57,7 @@ private:
     friend class UWowConnectionManager;
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FWowWorldSocketRecoveryTest;
+    friend class FWowWorldSocketIdleProbeTest;
     friend class FIdleWowWorldSocketLifetimeTest;
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
@@ -69,9 +70,10 @@ private:
     TAtomic<uint64> CallbackGeneration{0};
     uint32 FailTransport(const TCHAR* Reason);
     void HandleAuthChallenge(const TArray<uint8>& Data);
-    void HandleAuthResponse(const TArray<uint8>& Data);
+    bool HandleAuthResponse(const TArray<uint8>& Data);
     void HandleCharEnum(const TArray<uint8>& Data);
 
+    double IdleClock() const;
     bool SendRawBytes(const uint8* Data, int32 Len);
     bool RecvExact(uint8* Buffer, int32 Len);
 #if !UE_BUILD_SHIPPING
@@ -88,6 +90,9 @@ private:
 
     TAtomic<bool> bRunning{false};
     bool bEncrypted = false;
+#if WITH_DEV_AUTOMATION_TESTS
+    TAtomic<int32> IdleClockOffsetSeconds{0};
+#endif
 
     // Thread-safe send queue
     struct FQueuedPacket
@@ -95,6 +100,8 @@ private:
         uint32 Opcode;
         TArray<uint8> Frame;
     };
+    static FQueuedPacket BuildPacket(uint32 Opcode, const uint8* Data, int32 DataSize);
+    bool SendFrame(FQueuedPacket& Packet);
     TQueue<FQueuedPacket> SendQueue;
 
     TMap<uint32, double> PendingCreatureQueries;
