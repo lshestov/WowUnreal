@@ -80,6 +80,40 @@ struct FHudFixture
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudTooltipOwnerGeometry, "WowUnreal.Hud.TooltipOwnerGeometry",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudTooltipOwnerGeometry::RunTest(const FString&)
+{
+    FHudFixture F;
+    if (!F.Lua.ExecuteString(TEXT(R"LUA(
+        DayCell = CreateFrame("Button", "DayCell", UIParent)
+        DayCell:SetSize(90, 75)
+        DayCell:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 375, -245)
+        DayTip = CreateFrame("GameTooltip", "DayTip", UIParent)
+    )LUA"))) return false;
+    F.Frames.RefreshLayout();
+    const auto Cell = F.Frames.GetLayoutRect(F.Frames.FindFrame(TEXT("DayCell")));
+    const auto Tip = F.Frames.FindFrame(TEXT("DayTip"));
+    const auto Measure = [&](const TCHAR* Code) {
+        TestTrue(TEXT("Update the tip"), F.Lua.ExecuteString(Code));
+        F.Frames.RefreshLayout();
+        return F.Frames.GetLayoutRect(Tip);
+    };
+    const auto First = Measure(TEXT("DayTip:SetOwner(DayCell,'ANCHOR_RIGHT'); DayTip:AddLine('Friday'); DayTip:Show()"));
+    const auto Second = Measure(TEXT("DayTip:AddDoubleLine('Event description','12 AM'); DayTip:Show()"));
+    TestTrue(TEXT("Growing a right tooltip keeps its lower left above the day cell"), Second.W > First.W &&
+        FMath::IsNearlyEqual(First.Y + First.W, Cell.Y, 0.1) &&
+        FMath::IsNearlyEqual(Second.X, Cell.X + Cell.Z, 0.1) && FMath::IsNearlyEqual(Second.Y + Second.W, Cell.Y, 0.1));
+    const auto Left = Measure(TEXT("DayTip:SetAnchorType('ANCHOR_LEFT',3,5)"));
+    TestTrue(TEXT("Left placement offsets its bottom right from the owner's top left"),
+        FMath::IsNearlyEqual(Left.X + Left.Z, Cell.X + 3, 0.1) && FMath::IsNearlyEqual(Left.Y + Left.W, Cell.Y - 5, 0.1));
+    const auto Below = Measure(TEXT("DayTip:SetAnchorType('ANCHOR_BOTTOM')"));
+    TestTrue(TEXT("A bottom tooltip is centered below its owner"),
+        FMath::IsNearlyEqual(Below.X + Below.Z * 0.5, Cell.X + Cell.Z * 0.5, 0.1) &&
+        FMath::IsNearlyEqual(Below.Y, Cell.Y + Cell.W, 0.1));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudQueuedWorldConfirmations, "WowUnreal.Hud.QueuedWorldConfirmations",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FHudQueuedWorldConfirmations::RunTest(const FString&)

@@ -3006,6 +3006,38 @@ float FWowFrameManager::GetHorizontalScrollRange(int64 ScrollFrameHandle) const
 
 // ── Tooltip Implementation ──────────────────────────────────────────────────
 
+namespace
+{
+bool TooltipOwnerPoints(const FString& Type, FWowAnchor& Out)
+{
+    using Point = EWowAnchorPoint;
+    struct FPlacement
+    {
+        const TCHAR* Name;
+        Point Tooltip;
+        Point Owner;
+    };
+    static const FPlacement Placements[] = {
+        {TEXT("ANCHOR_LEFT"),        Point::BOTTOMRIGHT, Point::TOPLEFT},
+        {TEXT("ANCHOR_RIGHT"),       Point::BOTTOMLEFT,  Point::TOPRIGHT},
+        {TEXT("ANCHOR_BOTTOMLEFT"),  Point::TOPRIGHT,    Point::BOTTOMLEFT},
+        {TEXT("ANCHOR_BOTTOM"),      Point::TOP,         Point::BOTTOM},
+        {TEXT("ANCHOR_BOTTOMRIGHT"), Point::TOPLEFT,     Point::BOTTOMRIGHT},
+        {TEXT("ANCHOR_TOPLEFT"),     Point::BOTTOMLEFT,  Point::TOPLEFT},
+        {TEXT("ANCHOR_TOP"),         Point::BOTTOM,      Point::TOP},
+        {TEXT("ANCHOR_TOPRIGHT"),    Point::BOTTOMRIGHT, Point::TOPRIGHT},
+    };
+    for (const auto& Entry : Placements)
+    {
+        if (Type != Entry.Name) continue;
+        Out.Point = Entry.Tooltip;
+        Out.RelativePoint = Entry.Owner;
+        return true;
+    }
+    return false;
+}
+}
+
 void FWowFrameManager::TooltipSetOwner(int64 TooltipHandle, int64 OwnerHandle, const FString& AnchorType)
 {
 	FTooltipState* State = GetTooltipState(TooltipHandle);
@@ -3029,27 +3061,7 @@ void FWowFrameManager::TooltipSetOwner(int64 TooltipHandle, int64 OwnerHandle, c
 			TArray<FWowAnchor> NewAnchors;
 			FWowAnchor TooltipAnchor;
 
-			if (AnchorType == TEXT("ANCHOR_LEFT"))
-			{
-				TooltipAnchor.Point = EWowAnchorPoint::BOTTOMRIGHT;
-				TooltipAnchor.RelativePoint = EWowAnchorPoint::BOTTOMLEFT;
-			}
-			else if (AnchorType == TEXT("ANCHOR_RIGHT"))
-			{
-				TooltipAnchor.Point = EWowAnchorPoint::BOTTOMLEFT;
-				TooltipAnchor.RelativePoint = EWowAnchorPoint::BOTTOMRIGHT;
-			}
-			else if (AnchorType == TEXT("ANCHOR_TOP"))
-			{
-				TooltipAnchor.Point = EWowAnchorPoint::BOTTOM;
-				TooltipAnchor.RelativePoint = EWowAnchorPoint::TOP;
-			}
-			else if (AnchorType == TEXT("ANCHOR_BOTTOM"))
-			{
-				TooltipAnchor.Point = EWowAnchorPoint::TOP;
-				TooltipAnchor.RelativePoint = EWowAnchorPoint::BOTTOM;
-			}
-			else // ANCHOR_CURSOR or default
+			if (!TooltipOwnerPoints(AnchorType, TooltipAnchor))
 			{
 				TooltipAnchor.Point = EWowAnchorPoint::BOTTOMLEFT;
 				TooltipAnchor.RelativePoint = EWowAnchorPoint::BOTTOMLEFT;
@@ -3321,10 +3333,15 @@ void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
 		FVector2D P=LastPointerPosition/RawViewportScale+FVector2D(16,-TooltipHeight-12);
 		if(State->OwnerHandle>=0 && !State->AnchorType.Contains(TEXT("CURSOR")))
 		{
-			P=FVector2D(Owner.X+Owner.Z+8,Owner.Y);
-			if(State->AnchorType.Contains(TEXT("LEFT"))) P.X=Owner.X-TooltipWidth-8;
-			if(State->AnchorType==TEXT("ANCHOR_TOP")) P=FVector2D(Owner.X+(Owner.Z-TooltipWidth)*.5,Owner.Y-TooltipHeight-8);
-			if(State->AnchorType==TEXT("ANCHOR_BOTTOM")) P=FVector2D(Owner.X,Owner.Y+Owner.W+8);
+			// A new line or a late item template changes the tooltip size, not the owner point.
+			FWowAnchor Placement;
+			if (TooltipOwnerPoints(State->AnchorType, Placement))
+			{
+				P = FVector2D(Owner.X, Owner.Y)
+					+ GetAnchorPointOffset(Placement.RelativePoint, Owner.Z, Owner.W)
+					- GetAnchorPointOffset(Placement.Point, TooltipWidth, TooltipHeight);
+			}
+			else P = FVector2D(Owner.X + Owner.Z + 8, Owner.Y);
 		}
         P+=FVector2D(State->AnchorOffset.X,-State->AnchorOffset.Y);
 		FWowAnchor Anchor; Anchor.Point=Anchor.RelativePoint=EWowAnchorPoint::TOPLEFT; Anchor.RelativeTo=TEXT("UIParent");
