@@ -1091,6 +1091,33 @@ struct FWowGameplayProbe
         auto& Slate = FSlateApplication::Get();
         bool NativeMouse=false;
         Step.TryGetBoolField(TEXT("nativeMouse"), NativeMouse);
+        bool Click=false;
+        Step.TryGetBoolField(TEXT("click"), Click);
+        bool bVirtualBackgroundClick=false;
+        Step.TryGetBoolField(TEXT("virtualBackgroundClick"), bVirtualBackgroundClick);
+        if (bVirtualBackgroundClick && (!Click || NativeMouse))
+        {
+            Failure=TEXT("A virtual background click requires a button click without the native mouse");
+            return false;
+        }
+#if PLATFORM_WINDOWS
+        const HWND ForegroundBefore=bVirtualBackgroundClick ? ::GetForegroundWindow() : nullptr;
+        POINT HardwareBefore{};
+        if (bVirtualBackgroundClick)
+        {
+            const auto Native=Window->GetNativeWindow();
+            const auto TargetWindow=Native ? static_cast<HWND>(Native->GetOSWindowHandle()) : nullptr;
+            if (!TargetWindow || !ForegroundBefore || TargetWindow==ForegroundBefore || !::GetCursorPos(&HardwareBefore))
+                return false;
+        }
+#else
+        if (bVirtualBackgroundClick)
+        {
+            Failure=TEXT("The virtual background click probe requires Windows focus and cursor diagnostics");
+            return false;
+        }
+#endif
+        const uint32 PointerIndex=bVirtualBackgroundClick ? 0 : FSlateApplication::CursorPointerIndex;
         uint32 User=Slate.GetCursorUser()->GetUserIndex();
         const FVector2D PreviousScreen=Slate.GetCursorPos();
         const auto& Geometry = Viewport->GetCachedGeometry();
@@ -1113,7 +1140,7 @@ struct FWowGameplayProbe
         }
         else
         {
-            // Isolated pointer for routes that only verify visual hover state.
+            // Route this pointer through the target window without moving the desktop cursor.
             if (!DialogPointerUser) DialogPointerUser = Slate.FindOrCreateVirtualUser(0);
             User=DialogPointerUser->GetUserIndex();
         }
@@ -1126,7 +1153,10 @@ struct FWowGameplayProbe
         if (NativeMouse) C.GameplayProbePointer.Reset();
         else C.GameplayProbePointer = Pixel;
         const TSet<FKey> NoButtons;
-        const FPointerEvent Move(User, FSlateApplication::CursorPointerIndex, Screen, NativeMouse ? PreviousScreen : Screen, NoButtons,
+        const auto VirtualUser=bVirtualBackgroundClick ? Slate.GetUser(User) : nullptr;
+        const FVector2D PointerPrevious=VirtualUser ? FVector2D(VirtualUser->GetPointerPosition(PointerIndex))
+            : (NativeMouse ? PreviousScreen : Screen);
+        const FPointerEvent Move(User, PointerIndex, Screen, PointerPrevious, NoButtons,
             EKeys::Invalid, 0, FModifierKeysState());
         if (NativeMouse)
         {
@@ -1136,8 +1166,6 @@ struct FWowGameplayProbe
         }
         else Slate.RoutePointerMoveEvent(Path, Move, false);
         if (!Button->IsHovered()) return false;
-        bool Click = false;
-        Step.TryGetBoolField(TEXT("click"), Click);
         const auto Row = MakeShared<FJsonObject>();
         Row->SetNumberField(TEXT("x"), Pixel.X);
         Row->SetNumberField(TEXT("y"), Pixel.Y);
@@ -1147,9 +1175,9 @@ struct FWowGameplayProbe
         if (Click)
         {
             const TSet<FKey> PressedButtons{EKeys::LeftMouseButton};
-            const FPointerEvent Down(User, FSlateApplication::CursorPointerIndex, Screen, Screen,
+            const FPointerEvent Down(User, PointerIndex, Screen, Screen,
                 PressedButtons, EKeys::LeftMouseButton, 0, FModifierKeysState());
-            const FPointerEvent Up(User, FSlateApplication::CursorPointerIndex, Screen, Screen,
+            const FPointerEvent Up(User, PointerIndex, Screen, Screen,
                 NoButtons, EKeys::LeftMouseButton, 0, FModifierKeysState());
             ExpectedDialogHover.Reset();
             if (NativeMouse)
@@ -1169,8 +1197,35 @@ struct FWowGameplayProbe
                 }
                 return false;
             }
+            // A virtual user on a regular SWindow still needs Slate to honor the
+            // SButton capture reply while this process is in the background.
+            const bool bCapturePolicy=Slate.GetHandleDeviceInputWhenApplicationNotActive();
+            if (bVirtualBackgroundClick) Slate.SetHandleDeviceInputWhenApplicationNotActive(true);
             const bool Pressed=Slate.RoutePointerDownEvent(Path,Down).IsEventHandled();
+            const bool bCaptured=Button->HasMouseCaptureByUser(User, int32(PointerIndex));
             const bool Released=Slate.RoutePointerUpEvent(Path,Up).IsEventHandled();
+            if (bVirtualBackgroundClick) Slate.SetHandleDeviceInputWhenApplicationNotActive(bCapturePolicy);
+#if PLATFORM_WINDOWS
+            if (bVirtualBackgroundClick)
+            {
+                const bool bCaptureCleared=!VirtualUser->GetPointerCaptor(PointerIndex).IsValid();
+                if (!bCaptureCleared) VirtualUser->ReleaseCapture(PointerIndex);
+                POINT HardwareAfter{};
+                const bool bHardwareUnchanged=::GetCursorPos(&HardwareAfter)
+                    && HardwareAfter.x==HardwareBefore.x && HardwareAfter.y==HardwareBefore.y;
+                const bool bForegroundUnchanged=::GetForegroundWindow()==ForegroundBefore;
+                Row->SetBoolField(TEXT("virtualBackgroundClick"),true);
+                Row->SetBoolField(TEXT("virtualCaptureTaken"),bCaptured);
+                Row->SetBoolField(TEXT("virtualCaptureReleased"),bCaptureCleared);
+                Row->SetBoolField(TEXT("desktopCursorUnchanged"),bHardwareUnchanged);
+                Row->SetBoolField(TEXT("foregroundUnchanged"),bForegroundUnchanged);
+                if (!bCaptured || !bCaptureCleared || !bHardwareUnchanged || !bForegroundUnchanged)
+                {
+                    Failure=TEXT("Virtual dialog click did not preserve the foreground and desktop cursor or complete capture");
+                    return false;
+                }
+            }
+#endif
             if (!Pressed || !Released)
             {
                 Failure = FString::Printf(TEXT("Dialog button did not handle click: %s"), Tag.IsEmpty() ? *Label : *Tag);
