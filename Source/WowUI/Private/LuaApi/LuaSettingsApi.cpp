@@ -42,6 +42,16 @@ bool Preference(lua_State* L,const FString& Name,FString& Value);
 struct FNumericOption { const TCHAR* Name; const TCHAR* Default; float Minimum,Maximum; };
 constexpr FNumericOption UiScale{TEXT("uiscale"), TEXT("1"), .64f, 1.f};
 constexpr FNumericOption UseUiScale{TEXT("useuiscale"), TEXT("0"), 0.f, 1.f};
+// Display defaults use the window and size shipped in DefaultGameUserSettings.ini.
+// The stock resolution panel resets its own two UI scale controls separately.
+struct FDisplayDefault { const TCHAR* Name; const TCHAR* Value; };
+constexpr FDisplayDefault DisplayDefaults[] = {
+    {TEXT("gxmaximize"), TEXT("0")}, {TEXT("gxwindow"), TEXT("1")},
+    {TEXT("gxresolution"), TEXT("1280x720")}, {TEXT("gxvsync"), TEXT("1")},
+    {TEXT("gxtriplebuffer"), TEXT("0")}, {TEXT("gxcursor"), TEXT("1")},
+    {TEXT("gxfixlag"), TEXT("0")}, {TEXT("windowresizelock"), TEXT("0")},
+    {TEXT("desktopgamma"), TEXT("0")}, {TEXT("gamma"), TEXT("1")}
+};
 const FNumericOption EffectOptions[]={
     {TEXT("farclip"),TEXT("350"),WowRenderPolicy::ViewDistanceSliderMin,WowRenderPolicy::ViewDistanceSliderMax}, {TEXT("terrainmip"),TEXT("0"),0,1},
     {TEXT("particledensity"),TEXT("1"),.1f,1}, {TEXT("environmentdetail"),TEXT("1"),.5f,1.5f},
@@ -180,8 +190,20 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
     }
     if(Name==TEXT("terrainmip")) Settings->SetTextureQuality(FMath::Clamp(3-FCString::Atoi(*Value),0,3));
     else if(Name==TEXT("extshadowquality")) Settings->SetShadowQuality(FMath::Clamp(FCString::Atoi(*Value),0,4));
-    else if(Name==TEXT("gxwindow")) { Settings->SetFullscreenMode(Enabled?EWindowMode::Windowed:EWindowMode::Fullscreen); Resolution=true; }
-    else if(Name==TEXT("gxmaximize")) { Settings->SetFullscreenMode(Enabled?EWindowMode::WindowedFullscreen:EWindowMode::Windowed); Resolution=true; }
+    else if(Name==TEXT("gxwindow") || Name==TEXT("gxmaximize"))
+    {
+        // The two independent Wrath flags select a single Unreal window mode.
+        const auto Current = GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport
+            ? GEngine->GameViewport->Viewport->GetWindowMode() : Settings->GetFullscreenMode();
+        FString Window, Maximize;
+        const bool bWindowed = Preference(L, TEXT("gxwindow"), Window)
+            ? Window.ToBool() : Current != EWindowMode::Fullscreen;
+        const bool bMaximized = Preference(L, TEXT("gxmaximize"), Maximize)
+            ? Maximize.ToBool() : Current == EWindowMode::WindowedFullscreen;
+        Settings->SetFullscreenMode(!bWindowed ? EWindowMode::Fullscreen :
+            bMaximized ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
+        Resolution=true;
+    }
     else if(Name==TEXT("gxresolution"))
     {
         FString X,Y; if(!Value.Split(TEXT("x"),&X,&Y)) return; const FIntPoint Size(FCString::Atoi(*X),FCString::Atoi(*Y));
@@ -259,7 +281,8 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
                 if (Key.StartsWith(TEXT("cvar_")))
                 {
                     const FString Name = Key.Mid(5);
-                    if (Name != TEXT("farclip") && !IsInterfaceScaleOption(Name))
+                    if (Name != TEXT("farclip") && !IsInterfaceScaleOption(Name)
+                        && Name != TEXT("gxwindow") && Name != TEXT("gxmaximize"))
                         ApplyNative(L, Name, SettingValue(Name, UTF8_TO_TCHAR(lua_tostring(L, -1))));
                 }
             }
@@ -267,6 +290,9 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
         }
     }
     lua_pop(L, 1);
+    FString Mode;
+    if (Preference(L, TEXT("gxwindow"), Mode) || Preference(L, TEXT("gxmaximize"), Mode))
+        ApplyNative(L, TEXT("gxwindow"), Mode);
     ApplyInterfaceScaleSettings(L);
 }
 void WowLuaApi::RegisterSettingsApi(lua_State* L)
@@ -286,12 +312,24 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
     lua_getglobal(L,"SetCVar"); lua_pushcclosure(L,SetCvar,1); lua_setglobal(L,"SetCVar");
     lua_getglobal(L,"GetCVarDefault"); lua_pushcclosure(L,[](lua_State* S)->int {
         const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(S,1))).ToLower();
-        if(Name==TEXT("gamma") || Name==TEXT("gxwindow") || Name==TEXT("showtutorials")) { lua_pushstring(S,"1"); return 1; }
+        if(Name==TEXT("showtutorials")) { lua_pushstring(S,"1"); return 1; }
+        for (const auto& Option : DisplayDefaults)
+            if (Name == Option.Name) { lua_pushstring(S,TCHAR_TO_UTF8(Option.Value)); return 1; }
         if(const auto* Option=NumericOption(Name)) { lua_pushstring(S,TCHAR_TO_UTF8(Option->Default)); return 1; }
         lua_pushvalue(S,lua_upvalueindex(1)); lua_pushvalue(S,1); lua_call(S,1,1); return 1;
     },1); lua_setglobal(L,"GetCVarDefault");
     Register(L,"GetCVarMin",[](lua_State* S)->int { return CvarLimit(S,false); });
     Register(L,"GetCVarMax",[](lua_State* S)->int { return CvarLimit(S,true); });
+    Register(L,"RestoreVideoResolutionDefaults",[](lua_State* S)->int {
+        for (const auto& Option : DisplayDefaults)
+        {
+            lua_getglobal(S, "SetCVar");
+            lua_pushstring(S, TCHAR_TO_UTF8(Option.Name));
+            lua_pushstring(S, TCHAR_TO_UTF8(Option.Value));
+            lua_call(S, 2, 0);
+        }
+        return 0;
+    });
     Register(L,"RestoreVideoEffectsDefaults",[](lua_State* S)->int {
         for(const auto& Option:EffectOptions)
         {

@@ -575,7 +575,7 @@ private:
 	TSet<FString> ResolvingRects;
 	FVector2D LayoutViewport = FVector2D::ZeroVector;
 	TOptional<float> InterfaceScaleOverride;
-	void UpdateInterfaceScale();
+	void UpdateInterfaceScale(bool bViewportChanged = false);
 	FFrameRect CalculateFrameRect(const FWowFrameDef& Def);
     bool HasExternalRegionAnchors(const FWowFrameDef& Def);
 

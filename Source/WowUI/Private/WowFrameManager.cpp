@@ -103,6 +103,7 @@ void FWowFrameManager::Initialize(UCanvasPanel* InRootCanvas)
 		if (GEngine && GEngine->GameViewport)
 		{
 			GEngine->GameViewport->GetViewportSize(ViewportSize);
+			if (ViewportSize.X >= 100.f && ViewportSize.Y >= 100.f) LayoutViewport = ViewportSize;
 		}
 
 		// Guard against viewport not ready (returns 0,0 early in startup)
@@ -179,7 +180,7 @@ void FWowFrameManager::Initialize(UCanvasPanel* InRootCanvas)
 
 		Frames.Add(UIParentHandle, MoveTemp(UIParentEntry));
 		NameToHandle.Add(TEXT("UIParent"), UIParentHandle);
-		if (InterfaceScaleOverride.IsSet()) UpdateInterfaceScale();
+		UpdateInterfaceScale();
 
 		// Check DPI / application scale — on Retina displays, Slate operates
 		// in physical pixels while GetViewportSize returns logical pixels.
@@ -1746,7 +1747,8 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 	{
 		const auto Root=GetFrameRect(TEXT("UIParent"));
 		Resolved.Width=Root.W; Resolved.Height=Root.H; Resolved.bSetAllPoints=true;
-		if (InterfaceScaleOverride.IsSet()) Resolved.Scale = GetFrameScale(FindFrame(Resolved.Name));
+		// Stock FrameXML replaces the bootstrap root after the first viewport calculation.
+		Resolved.Scale = GetFrameScale(FindFrame(Resolved.Name));
 	}
 	if (Resolved.Name.IsEmpty() && !Resolved.bVirtual)
 	{

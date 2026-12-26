@@ -38,7 +38,7 @@ end)"""),
     if case == "scaled":
         steps[-2:-2] = [
             LUA("""QAVaultScale, QAVaultOverride = GetCVar('uiScale'), GetCVar('useUiScale')
-QAVaultButtonScale = GuildBankColumn1Button14:GetEffectiveScale()
+QAVaultButtonScale = GuildBankColumn1Button14:GetEffectiveScale() / UIParent:GetScale()
 SetCVar('uiScale', .75)
 SetCVar('useUiScale', 1)"""),
             WAIT("math.abs(UIParent:GetScale()-.75)<.001 and "

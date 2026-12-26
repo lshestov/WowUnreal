@@ -1,0 +1,74 @@
+{
+  "description": "Confirm Current Settings in the stock Video Options popup and check the active resolution panel.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and VideoOptionsResolutionPanel and VideoOptionsResolutionPanel_Default and VideoOptionsResolutionPanelUseUIScale and VideoOptionsResolutionPanelUIScaleSlider",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "function QARes(label) local r=({GetScreenResolutions()})[GetCurrentResolution()]; local w,h=string.match(r,'(%d+)x(%d+)'); local expected=math.max(.9,math.min(1,768/h,.75*w/h)); print(string.format('QA_SCALE %s resolution=%s auto=%.6f root=%.6f uiScale=%s useUiScale=%s gamma=%s gx=%s default=%s/%s',label,r,expected,UIParent:GetScale(),GetCVar('uiScale'),GetCVar('useUiScale'),GetCVar('gamma'),GetCVar('gxResolution'),tostring(VideoOptionsResolutionPanelUseUIScale.defaultValue),tostring(VideoOptionsResolutionPanelUIScaleSlider.defaultValue))); return math.abs(expected-UIParent:GetScale())<.001 end; QAResInitial=QARes('initial'); QAResFar=GetCVar('farclip')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "01-automatic"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('windowResizeLock',1); SetCVar('uiScale',.73); SetCVar('useUiScale',1); SetGamma(.2); QARes('manual'); assert(math.abs(UIParent:GetScale()-.73)<.001 and math.abs(GetGamma()-.2)<.01)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "02-manual"
+    },
+    {
+      "op": "lua",
+      "code": "VideoOptionsFrame_Toggle()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "VideoOptionsFrame:IsVisible() and VideoOptionsFrame.panelContainer.displayedPanel==VideoOptionsResolutionPanel and VideoOptionsFrameDefaults:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "VideoOptionsFrameDefaults:Click()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('CONFIRM_RESET_VIDEO_SETTINGS')",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02b-confirm"
+    },
+    {
+      "op": "lua",
+      "code": "local dialog=StaticPopup_FindVisible('CONFIRM_RESET_VIDEO_SETTINGS'); _G[dialog:GetName()..'Button3']:Click()"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "assert(QARes('defaults') and QAResInitial, 'automatic scale not restored'); assert(not GetCVarBool('useUiScale') and tonumber(GetCVar('uiScale'))==1 and math.abs(GetGamma())<.001 and not GetCVarBool('windowResizeLock'),'manual graphics settings remain'); assert(GetCVar('farclip')==QAResFar,'farclip changed'); assert(GetCVar('gxWindow')=='1' and GetCVar('gxMaximize')=='0' and GetCVar('gxResolution')==GetCVarDefault('gxResolution'), 'display mode not restored'); assert(not StaticPopup_FindVisible('CONFIRM_RESET_VIDEO_SETTINGS') and VideoOptionsFrame:IsVisible() and VideoOptionsFrameApply:IsEnabled()==0,'stock panel did not finish refresh')"
+    },
+    {
+      "op": "capture",
+      "name": "03-defaults"
+    }
+  ]
+}

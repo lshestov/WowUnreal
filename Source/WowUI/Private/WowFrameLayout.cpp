@@ -104,7 +104,7 @@ void FWowFrameManager::SetInterfaceScaleOverride(TOptional<float> Scale)
     UpdateInterfaceScale();
 }
 
-void FWowFrameManager::UpdateInterfaceScale()
+void FWowFrameManager::UpdateInterfaceScale(bool bViewportChanged)
 {
     const int64 Root = FindFrame(TEXT("UIParent"));
     if (Root < 0) return;
@@ -118,7 +118,16 @@ void FWowFrameManager::UpdateInterfaceScale()
         const float ConstrainedScale = Aspect < 4.f / 3.f ? FMath::Min(RequestedScale, Aspect * .75f) : RequestedScale;
         Scale = FMath::Max(ConstrainedScale, .64f);
     }
-    if (FMath::IsNearlyEqual(Scale, GetFrameScale(Root))) return;
+    else if (LayoutViewport.Y > 0)
+    {
+        // Wrath ScaleToScreenSize uses client pixels before Slate's DPI transform.
+        // The automatic layout has a higher minimum than the manual slider.
+        const float Height = LayoutViewport.Y;
+        const float Aspect = LayoutViewport.X / Height;
+        Scale = FMath::Clamp(FMath::Min(768.f / Height, .75f * Aspect), .90f, 1.f);
+    }
+    // Floating chat anchors are fractions of the screen and also change on a width-only resize.
+    if (!bViewportChanged && FMath::IsNearlyEqual(Scale, GetFrameScale(Root))) return;
     SetFrameScale(Root, Scale);
     if (EventSystem) EventSystem->FireEvent(TEXT("UPDATE_FLOATING_CHAT_WINDOWS"));
 }
@@ -612,7 +621,7 @@ void FWowFrameManager::UpdateViewportLayout()
         UIScale = RawViewportScale / FMath::Max(Dpi, 0.01f);
         FrameRects.Add(TEXT("UIParent"), FFrameRect(0, 0, Viewport.X / RawViewportScale, 768));
         if(auto* Root=Frames.Find(FindFrame(TEXT("UIParent")))) { Root->Def.Width=Viewport.X/RawViewportScale; Root->Def.Height=768; }
-        if (InterfaceScaleOverride.IsSet()) UpdateInterfaceScale();
+        UpdateInterfaceScale(true);
         bLayoutDirty = true;
     }
     if (bLayoutDirty) RefreshLayout();

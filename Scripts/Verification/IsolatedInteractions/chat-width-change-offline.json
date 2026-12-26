@@ -1,0 +1,52 @@
+{
+  "description": "Keep a moved chat window at the same fractional offset during a width-only resize. Start at 1280 by 900.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "ChatFrame1 and ChatFrame1:IsVisible() and FCF_RestorePositionAndDimensions",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('uiScale',.90); SetCVar('useUiScale',1)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "SetChatWindowSavedPosition(1,'BOTTOMLEFT',.20,.24); FCF_RestorePositionAndDimensions(ChatFrame1); ChatFrame1:SetFading(false); ChatFrame1:AddMessage('Moved chat window'); function QAWidth(label) local width=GetScreenWidth(); local left=ChatFrame1:GetLeft(); local height=GetScreenHeight(); local resolution=({GetScreenResolutions()})[GetCurrentResolution()]; print(string.format('QA_WIDTH %s resolution=%s scale=%.4f left=%.2f width=%.2f fraction=%.4f events=%d',label,resolution,UIParent:GetScale(),left,width,left/width,QAWidthEvents or 0)); return resolution,width,left/width end"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "local r,w,x=QAWidth('before'); assert(r=='1280x900' and math.abs(x-.20)<.002); QAWidthStart=w; QAWidthRoot=UIParent:GetScale(); QAWidthEvents=0; local f=CreateFrame('Frame'); f:RegisterEvent('UPDATE_FLOATING_CHAT_WINDOWS'); f:SetScript('OnEvent',function() QAWidthEvents=QAWidthEvents+1 end)"
+    },
+    {
+      "op": "capture",
+      "name": "01-position"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('gxResolution','1440x900')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "capture",
+      "name": "02-resized"
+    },
+    {
+      "op": "lua",
+      "code": "local r,w,x=QAWidth('after'); assert(r=='1440x900' and math.abs(UIParent:GetScale()-QAWidthRoot)<.001 and math.abs(w/QAWidthStart-1.125)<.001); assert(QAWidthEvents==1 and math.abs(x-.2)<.002,'chat did not follow width change')"
+    }
+  ]
+}

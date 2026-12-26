@@ -42,6 +42,23 @@ struct FInterfaceScaleFixture
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowBootstrapScale, "WowUnreal.Hud.BootstrapScale",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowBootstrapScale::RunTest(const FString&)
+{
+    FInterfaceScaleFixture F;
+    FWowFrameDef Root;
+    Root.Name = TEXT("UIParent");
+    const int64 Bootstrap = F.Frames.FindFrame(Root.Name);
+    F.Frames.SetFrameScale(Bootstrap, .90f);
+    const int64 Stock = F.Frames.CreateFrame(Root);
+    TestNotEqual(TEXT("FrameXML installs a new root"), Stock, Bootstrap);
+    TestEqual(TEXT("The root inherits the automatic scale without a manual preference"),
+        F.Frames.GetFrameScale(Stock), .90f);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowInterfaceScale, "WowUnreal.Hud.InterfaceScale",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
@@ -116,6 +133,19 @@ bool FIdleWowInterfaceScale::RunTest(const FString&)
         "IdleWowUIState={cvar_useuiscale='1', cvar_uiscale='0.64'}")));
     WowLuaApi::ApplySavedUiSettings(F.Lua.GetState());
     TestEqual(TEXT("A saved preference goes through the same layout path as the slider"), AtPoint(280, 200), Button);
+    TestTrue(TEXT("Resolution defaults leave the FrameXML scale controls and the effects page alone"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            SetGamma(.2)
+            SetCVar('windowResizeLock', 1)
+            SetCVar('gxResolution', '1366x768')
+            SetCVar('particleDensity', .5)
+            RestoreVideoResolutionDefaults()
+            assert(math.abs(GetGamma()) < .001 and not GetCVarBool('windowResizeLock'))
+            assert(GetCVar('gxResolution') == '1280x720' and GetCVarDefault('gxResolution') == '1280x720')
+            assert(GetCVarBool('gxWindow') and not GetCVarBool('gxMaximize') and GetCVarBool('gxVSync'))
+            assert(GetCVarBool('useUiScale') and math.abs(UIParent:GetScale()-.64)<.001)
+            assert(tonumber(GetCVar('particleDensity')) == .5)
+        )LUA")));
     return true;
 }
 #endif
