@@ -12,6 +12,7 @@
 #include "WowCredentialStore.h"
 #include "WowGameplayController.h"
 #include "WowPlayerCharacter.h"
+#include "WowPlayerMovementComponent.h"
 #include "WowWorldCollision.h"
 #include "Coord/WowCoordinate.h"
 #include "WowM2AnimInstance.h"
@@ -1014,8 +1015,21 @@ bool AWowLoginController::TrySnapPawnToGround(APawn* Pawn, bool bLogFailure)
 
     FHitResult Hit;
     UWorld* World = GetWorld();
-    if (!FWowWorldCollision::FindFloor(World, Feet, Pawn, Hit, 200, 10000, Radius, HalfHeight)
-        || (Transport && Gameplay->GetTransportSurfaceGuid(Hit.GetActor()) != Transport))
+    const bool bFoundFloor = FWowWorldCollision::FindFloor(World, Feet, Pawn, Hit, 200, 10000, Radius, HalfHeight);
+    if (!Transport && WorldManager)
+    {
+        const auto* Movement = Cast<UWowPlayerMovementComponent>(Pawn->GetMovementComponent());
+        if (Movement && (!bFoundFloor || FMath::Abs(Hit.ImpactPoint.Z - Feet.Z) > Movement->MaxStepHeight)
+            && Movement->CanArriveInLiquid(*WorldManager, Feet))
+        {
+            // Resume at the server height. The movement tick applies the normal
+            // immersion threshold and water-walking support at the waterline.
+            RestorePawnGameplayMovement(Pawn, false);
+            return true;
+        }
+    }
+
+    if (!bFoundFloor || (Transport && Gameplay->GetTransportSurfaceGuid(Hit.GetActor()) != Transport))
     {
         if (bLogFailure)
         {
@@ -1064,7 +1078,7 @@ void AWowLoginController::SuspendPawnUntilGroundReady(APawn* Pawn)
     }
 }
 
-void AWowLoginController::RestorePawnGameplayMovement(APawn* Pawn)
+void AWowLoginController::RestorePawnGameplayMovement(APawn* Pawn, bool bGrounded)
 {
     if (!Pawn)
     {
@@ -1078,7 +1092,7 @@ void AWowLoginController::RestorePawnGameplayMovement(APawn* Pawn)
         {
             Movement->GravityScale = 1.0f;
             Movement->Velocity = FVector::ZeroVector;
-            Movement->SetMovementMode(MOVE_Walking);
+            Movement->SetMovementMode(bGrounded ? MOVE_Walking : MOVE_Falling);
         }
     }
 }

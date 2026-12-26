@@ -1,0 +1,43 @@
+{
+  "description": "Walk up The Lady Mehley's port-side ramp at Menethil, cross onto the deck, and walk back down to the original pier while the ship is still docked.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPosition": {"map": 0, "zone": 11, "x": -3896.56, "y": -599.53, "z": 5.44, "facing": 2.07256},
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name": "attachWhileWalkingUpRamp", "phase": "menethil-ramp-up", "direction": "tx", "opcode": "038D", "minCount": 1, "maxCount": 1},
+    {"name": "boardingNeedsNoJump", "phase": "menethil-ramp-up", "direction": "tx", "opcode": "00BB", "minCount": 0, "maxCount": 0},
+    {"name": "detachWhileWalkingDownRamp", "phase": "menethil-ramp-down", "direction": "tx", "opcode": "038D", "minCount": 1, "maxCount": 1},
+    {"name": "returnNeedsNoJump", "phase": "menethil-ramp-down", "direction": "tx", "opcode": "00BB", "minCount": 0, "maxCount": 0}
+  ],
+  "steps": [
+    {"op": "wait_world", "timeout": 120},
+    {"op": "assert_map", "id": 0},
+    {"op": "wait_floor", "timeout": 30},
+    {"op": "time", "minutes": 720},
+    {"op": "transport_pose", "entry": 176231, "aboard": false},
+    {"op": "wait_transport_dock", "entry": 176231, "position": [-3905.225, -585.808, 0], "tolerance": 0.08, "timeout": 250},
+    {"op": "capture", "name": "01-menethil-pier-before-boarding"},
+    {"op": "survey", "name": "menethil-pier-floor", "min": [-3896.56, -599.53, 5.42], "max": [-3896.56, -599.53, 5.8], "spacing": 0.25},
+    {"op": "survey", "name": "mehley-ramp-floor", "min": [-3898.38397, -596.19896, 6], "max": [-3898.38397, -596.19896, 6.4], "spacing": 0.25},
+    {"op": "survey", "name": "mehley-deck-floor", "min": [-3899.49, -594.18, 6.1], "max": [-3899.49, -594.18, 6.4], "spacing": 0.25},
+    {"op": "lua", "code": "print('QA_MOVE menethil-ramp-up')"},
+    {"op": "walk", "position": [-3898.38397, -596.19896, 6], "range": 0.25, "direct": true, "timeout": 10},
+    {"op": "transport_pose", "entry": 176231, "aboard": true, "airborne": false, "remember": true, "label": "ascending-ramp", "timeout": 5},
+    {"op": "assert_position", "position": [-3898.38397, -596.19896, 6], "tolerance": 0.50, "timeout": 5},
+    {"op": "capture", "name": "02-standing-on-the-ramp"},
+    {"op": "walk", "position": [-3902.42, -588.83, 6.1], "range": 0.5, "direct": true, "timeout": 12},
+    {"op": "transport_pose", "entry": 176231, "aboard": true, "airborne": false, "minimumWalk": 6, "label": "reached-deck", "timeout": 5},
+    {"op": "assert_position", "position": [-3902.42, -588.83, 6.1], "tolerance": 0.7, "timeout": 5},
+    {"op": "lua", "code": "print('QA_MOVE menethil-ramp-down')"},
+    {"op": "walk", "position": [-3898.38397, -596.19896, 6], "range": 0.25, "direct": true, "timeout": 12},
+    {"op": "transport_pose", "entry": 176231, "aboard": true, "airborne": false, "label": "descending-ramp", "timeout": 5},
+    {"op": "capture", "name": "03-descending-to-the-pier"},
+    {"op": "walk", "position": [-3896.56, -599.53, 5.44], "range": 0.4, "direct": true, "timeout": 10},
+    {"op": "transport_pose", "entry": 176231, "aboard": false, "timeout": 5},
+    {"op": "assert_position", "position": [-3896.56, -599.53, 5.44], "tolerance": 0.6, "timeout": 5},
+    {"op": "capture", "name": "04-menethil-pier-after-disembarking"}
+  ]
+}

@@ -11,6 +11,7 @@
 #include "Misc/ScopeExit.h"
 #include "WowConnectionManager.h"
 #include "WowGameplayController.h"
+#include "WowLoginController.h"
 #include "WowPlayerCharacter.h"
 #include "WowPlayerMovementComponent.h"
 #include "WowTerrainTile.h"
@@ -80,7 +81,46 @@ bool FIdleWowOutdoorSwimmingTest::RunTest(const FString&)
         Shape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
         Shape->SetWorldLocation(Position);
         Shape->RegisterComponent();
+        return Actor;
     };
+
+    auto* Login = World->SpawnActor<AWowLoginController>();
+    Login->WorldManager = Manager;
+    const FVector WaterArrival(OpenWater.X, OpenWater.Y, 225);
+    auto* Seabed = Box(FVector(OpenWater.X, OpenWater.Y, -1010), FVector(80, 80, 10));
+    PlaceFeet(WaterArrival);
+    Login->SuspendPawnUntilGroundReady(Pawn);
+    TestTrue(TEXT("A liquid arrival resumes movement without waiting for a floor at the server height"),
+        Login->TrySnapPawnToGround(Pawn, false));
+    TestTrue(TEXT("A near-surface login preserves the server height and resumes falling above the seabed"),
+        Pawn->GetActorEnableCollision() && Movement->IsFalling() &&
+        Movement->GetActorFeetLocation().Equals(WaterArrival, 0.1));
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestFalse(TEXT("Preserving the arrival height does not skip the normal immersion threshold"), Movement->IsSwimming());
+
+    PlaceFeet(OpenWater);
+    TestTrue(TEXT("A deeper liquid arrival also preserves the server height"),
+        Login->TrySnapPawnToGround(Pawn, false) && Movement->GetActorFeetLocation().Equals(OpenWater, 0.1));
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestTrue(TEXT("A submerged login begins swimming at the server height"),
+        Movement->IsSwimming() && Movement->GetActorFeetLocation().Equals(OpenWater, 0.1));
+    Seabed->Destroy();
+
+    auto* WadeFloor = Box(FVector(OpenWater.X, OpenWater.Y, 225), FVector(80, 80, 10));
+    PlaceFeet(FVector(OpenWater.X, OpenWater.Y, 250));
+    TestTrue(TEXT("A nearby shallow-water floor still supports a walking arrival"),
+        Login->TrySnapPawnToGround(Pawn, false) && Movement->IsMovingOnGround() &&
+        FMath::IsNearlyEqual(Movement->GetActorFeetLocation().Z, 237.0, 0.5));
+    WadeFloor->Destroy();
+
+    auto* TunnelFloor = Box(FVector(OpenWater.X, OpenWater.Y, -110), FVector(80, 80, 10));
+    auto* TunnelCeiling = Box(FVector(OpenWater.X, OpenWater.Y, 230), FVector(80, 80, 10));
+    PlaceFeet(OpenWater);
+    TestTrue(TEXT("A ceiling between the spawn and the exterior water keeps the tunnel floor eligible"),
+        Login->TrySnapPawnToGround(Pawn, false) && Movement->IsMovingOnGround() &&
+        FMath::IsNearlyEqual(Movement->GetActorFeetLocation().Z, -98.0, 0.5));
+    TunnelCeiling->Destroy();
+    TunnelFloor->Destroy();
 
     Movement->SetMovementMode(MOVE_Walking);
     PlaceFeet(FVector(OpenWater.X, OpenWater.Y, 166));

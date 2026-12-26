@@ -1,0 +1,37 @@
+{
+  "description": "Swim from beneath the Menethil pier under the docked Lady Mehley's boarding ramp and back while remaining unattached to the ship. The original collision model gives at least 2.17 yards between the ocean and the ship's underside along the sampled centerline.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPosition": {"map": 0, "zone": 11, "x": -3896.55625, "y": -599.53054, "z": -0.75, "facing": 2.07256845},
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name": "staysOffTheShipDuringUnderpass", "phase": "menethil-underpass", "direction": "tx", "opcode": "038D", "minCount": 0, "maxCount": 0},
+    {"name": "staysInSwimModeDuringUnderpass", "phase": "menethil-underpass", "direction": "tx", "opcode": "00CB", "minCount": 0, "maxCount": 0}
+  ],
+  "steps": [
+    {"op": "wait_world", "timeout": 120},
+    {"op": "assert_map", "id": 0},
+    {"op": "time", "minutes": 720},
+    {"op": "inspect_waterline", "label": "under-pier", "swimming": true, "minFeetZ": -3, "maxFeetZ": 0.2, "surfaceZ": 0, "timeout": 10},
+    {"op": "wait_transport_dock", "entry": 176231, "position": [-3905.225, -585.808, 0], "tolerance": 0.08, "timeout": 250},
+    {"op": "survey", "name": "mehley-overhead-ramp-floor", "min": [-3898.38397, -596.19896, 6], "max": [-3898.38397, -596.19896, 6.4], "spacing": 0.25},
+    {"op": "capture", "name": "01-beneath-the-menethil-pier"},
+    {"op": "lua", "code": "print('QA_MOVE menethil-underpass')"},
+    {"op": "walk", "position": [-3898.38397, -596.19896, -0.75], "range": 0.25, "direct": true, "timeout": 12},
+    {"op": "inspect_waterline", "label": "beneath-ramp", "swimming": true, "minFeetZ": -3, "maxFeetZ": 0.2, "surfaceZ": 0, "timeout": 10},
+    {"op": "assert_position", "position": [-3898.38397, -596.19896, -0.75], "tolerance": 2.2, "timeout": 5},
+    {"op": "move_pointer", "x": 0.83, "y": 0.45},
+    {"op": "input_key", "name": "RightMouseButton", "event": "press"},
+    {"op": "mouse_axis", "dx": 0, "dy": 110, "expectedPitchSign": 1, "timeout": 5},
+    {"op": "input_key", "name": "RightMouseButton", "event": "release"},
+    {"op": "wait", "seconds": 0.4},
+    {"op": "capture", "name": "02-beneath-the-mehley-ramp"},
+    {"op": "walk", "position": [-3898.67256, -595.67292, -0.75], "range": 0.2, "direct": true, "timeout": 8},
+    {"op": "inspect_waterline", "label": "beyond-ramp", "swimming": true, "minFeetZ": -3, "maxFeetZ": 0.2, "surfaceZ": 0, "timeout": 10},
+    {"op": "walk", "position": [-3896.55625, -599.53054, -0.75], "range": 0.35, "direct": true, "timeout": 12},
+    {"op": "inspect_waterline", "label": "returned-under-pier", "swimming": true, "minFeetZ": -3, "maxFeetZ": 0.2, "surfaceZ": 0, "timeout": 10},
+    {"op": "capture", "name": "03-returned-under-the-pier"}
+  ]
+}

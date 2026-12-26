@@ -41,6 +41,7 @@ public:
 
 private:
     friend class AWowLoginTestGameMode;
+    friend class FIdleWowOutdoorSwimmingTest;
     friend struct FWowCharacterCreationProbe;
     friend struct FWowGameplayProbe;
     TSharedPtr<struct FWowCharacterCreationProbe> CreationProbe;
@@ -93,7 +94,7 @@ private:
     void FinalizeWorldEntry();
     bool TrySnapPawnToGround(APawn* Pawn, bool bLogFailure);
     void SuspendPawnUntilGroundReady(APawn* Pawn);
-    void RestorePawnGameplayMovement(APawn* Pawn);
+    void RestorePawnGameplayMovement(APawn* Pawn, bool bGrounded = true);
     void TryFinalizeGroundSnap();
 
     void ShowLoginScreen();

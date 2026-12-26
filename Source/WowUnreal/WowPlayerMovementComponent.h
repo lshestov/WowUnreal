@@ -20,6 +20,7 @@ public:
 
     void SetServerSurfaceEffects(uint32 Flags, float HoverHeight);
     uint32 GetSurfaceEffects() const { return SurfaceEffects; }
+    bool CanArriveInLiquid(const AWowWorldManager& Manager, const FVector& Feet) const;
     TOptional<double> GetGroundJumpTime() const { return GroundJumpTime; }
     void ClearGroundJump() { GroundJumpTime.Reset(); }
     void CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival);
@@ -68,7 +69,7 @@ private:
     TOptional<double> UpdateOutdoorSwimming(const FDbcStore& Dbc);
     const FWowEntity* GetLocalPlayerEntity() const;
     double GetSwimEntryDepth(const FDbcStore& Dbc) const;
-    bool CanUseOutdoorLiquid(const FWowEntity* LocalPlayer) const;
+    bool CanUseOutdoorLiquid(const FWowEntity* LocalPlayer, bool bWorldArrival = false) const;
     bool HasLiquidClearance(const FVector& Feet, double SurfaceZ) const;
     void LeaveOutdoorSwimming();
 

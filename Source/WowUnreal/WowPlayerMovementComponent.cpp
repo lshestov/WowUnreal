@@ -458,10 +458,10 @@ double UWowPlayerMovementComponent::GetSwimEntryDepth(const FDbcStore& Dbc) cons
     return Height * SwimDepthFraction;
 }
 
-bool UWowPlayerMovementComponent::CanUseOutdoorLiquid(const FWowEntity* LocalPlayer) const
+bool UWowPlayerMovementComponent::CanUseOutdoorLiquid(const FWowEntity* LocalPlayer, bool bWorldArrival) const
 {
     if (!CharacterOwner->GetController() || !CharacterOwner->IsLocallyControlled() ||
-        !CharacterOwner->GetActorEnableCollision() || !CanEverSwim())
+        (!bWorldArrival && !CharacterOwner->GetActorEnableCollision()) || !CanEverSwim())
         return false;
 
     const auto* Controller = Cast<AWowGameplayController>(CharacterOwner->GetController());
@@ -470,6 +470,18 @@ bool UWowPlayerMovementComponent::CanUseOutdoorLiquid(const FWowEntity* LocalPla
 
     return !LocalPlayer || (!LocalPlayer->Movement.TransportGuid && !LocalPlayer->VehicleId &&
         !LocalPlayer->Movement.bHasActiveSpline);
+}
+
+bool UWowPlayerMovementComponent::CanArriveInLiquid(const AWowWorldManager& Manager, const FVector& Feet) const
+{
+    if (!HasValidData() || !CanUseOutdoorLiquid(GetLocalPlayerEntity(), true)) return false;
+    const auto SurfaceZ = Manager.GetLiquidSurfaceZ(Feet);
+    if (!SurfaceZ) return false;
+
+    const bool bWaterWalk = (SurfaceEffects & WowMovementFlags::WATER_WALK) != 0;
+    const double Support = *SurfaceZ + ((SurfaceEffects & WowMovementFlags::HOVER) ? HoverHeightCm : 0.0);
+    return (Feet.Z <= *SurfaceZ || (bWaterWalk && FMath::Abs(Feet.Z - Support) <= MAX_FLOOR_DIST))
+        && HasLiquidClearance(Feet, *SurfaceZ);
 }
 
 bool UWowPlayerMovementComponent::HasLiquidClearance(const FVector& Feet, double SurfaceZ) const
