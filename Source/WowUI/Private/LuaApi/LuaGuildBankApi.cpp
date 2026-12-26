@@ -211,6 +211,17 @@ void WowLuaApi::RegisterGuildBankApi(lua_State* L)
         else lua_pushnil(S);
         return 3;
     });
+    RegisterGuildBankFunction(L, "WowGuildBankSlotIdentity", [](lua_State* S) -> int {
+        const int32 Tab = GuildBankIndex(S, 1, GuildBankTabCount);
+        const int32 Slot = GuildBankIndex(S, 2, GuildBankSlotCount);
+        const auto* Item = GuildBankItemAt(GuildBankPackets(GetContext(S)), Tab, Slot);
+        if (!Item) return 0;
+        // The bank list has no instance GUID. Compare the item details it does supply.
+        PushGuildBankString(S, FString::Printf(TEXT("%u:%u:%u:%d:%u:%u:%u:%u:%u:%u"), Item->ItemId, Item->Count,
+            Item->Flags, Item->RandomPropertyId, Item->RandomPropertySeed, Item->Enchantment,
+            Item->SocketEnchants[0], Item->SocketEnchants[1], Item->SocketEnchants[2], uint32(Item->Charges)));
+        return 1;
+    });
     RegisterGuildBankFunction(L, "AutoStoreGuildBankItem", [](lua_State* S) -> int {
         const int32 Tab = GuildBankIndex(S, 1, GuildBankTabCount);
         const int32 Slot = GuildBankIndex(S, 2, GuildBankSlotCount);
@@ -458,15 +469,43 @@ void WowLuaApi::InstallGuildBankPanel(FWowLuaVM& Lua)
             local row = mod(slot - 1, NUM_SLOTS_PER_GUILDBANK_GROUP) + 1
             return _G["GuildBankColumn"..column.."Button"..row]
         end
+        local paintedTab, paintedSlots = nil, {}
+        local slotIdentity = WowGuildBankSlotIdentity
+        local updateBank = GuildBankFrame_Update
+        GuildBankFrame_Update = function()
+            local tab = GetCurrentGuildBankTab()
+            updateBank()
+            paintedTab = nil
+            wipe(paintedSlots)
+            -- The stock update binds every button to the current tab on the same game thread.
+            if GuildBankFrame.mode == "bank" and GuildBankFrame:IsVisible() and not GuildBankFrame.noViewableTabs
+                and tab == GetCurrentGuildBankTab() then
+                paintedTab = tab
+                for slot=1,MAX_GUILDBANK_SLOTS_PER_TAB do paintedSlots[slot] = slotIdentity(tab, slot) end
+            end
+        end
         for slot=1,MAX_GUILDBANK_SLOTS_PER_TAB do
             local button = slotButton(slot)
+            local boundSlot = slot
+            local rightButtonPress
             button.guildBankSlot = true
-            button:SetScript("OnClick", function(self, mouseButton)
-                local tab = GetCurrentGuildBankTab()
-                if HandleModifiedItemClick(GetGuildBankItemLink(tab, self:GetID())) then return end
-                if mouseButton == "RightButton" and not IsModifiedClick("SPLITSTACK") then
-                    AutoStoreGuildBankItem(tab, self:GetID())
+            button:SetScript("OnMouseDown", function(self, mouseButton)
+                if mouseButton == "RightButton" then
+                    rightButtonPress = { tab = paintedTab, slot = self:GetID(), identity = paintedSlots[boundSlot] }
                 end
+            end)
+            button:SetScript("OnClick", function(self, mouseButton)
+                local tab, slot = GetCurrentGuildBankTab(), self:GetID()
+                local pressed = rightButtonPress
+                if mouseButton == "RightButton" then rightButtonPress = nil end
+                if not self:IsVisible() or GuildBankFrame.mode ~= "bank" then return end
+                if HandleModifiedItemClick(GetGuildBankItemLink(tab, slot)) then return end
+                if mouseButton ~= "RightButton" or IsModifiedClick("SPLITSTACK") then return end
+                local painted = paintedSlots[boundSlot]
+                -- Packet state can change before FrameXML updates the slot, or while the button is held.
+                if not painted or tab ~= paintedTab or slot ~= boundSlot or painted ~= slotIdentity(tab, slot) then return end
+                if pressed and (pressed.tab ~= tab or pressed.slot ~= slot or pressed.identity ~= painted) then return end
+                AutoStoreGuildBankItem(tab, slot)
             end)
             button:SetScript("OnDragStart", nil)
             button:SetScript("OnReceiveDrag", nil)
@@ -522,6 +561,8 @@ void WowLuaApi::InstallGuildBankPanel(FWowLuaVM& Lua)
             if owner and owner.guildBankSlot then GuildBankItemButton_OnEnter(owner) end
         end)
         GuildBankFrame:HookScript("OnHide", function()
+            paintedTab = nil
+            wipe(paintedSlots)
             local owner = GameTooltip:GetOwner()
             if owner and owner.guildBankSlot then GameTooltip:Hide() end
         end)
