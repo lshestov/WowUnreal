@@ -788,6 +788,9 @@ public:
     bool IsGuildBankItemLocked(uint8 Tab, uint8 Slot) const;
     enum class EGuildBankWithdrawalFailure { None, Unconfirmed, InventoryFull };
     EGuildBankWithdrawalFailure PollGuildBankWithdrawalFailure(double Now);
+    enum class EGuildBankDeposit { Ignored, InsufficientFunds, Sent };
+    EGuildBankDeposit DepositGuildBankMoney(uint32 Amount, double Now);
+    bool PollGuildBankDepositUnconfirmed(double Now);
     void RequestGuildPermissions();
     struct FTabardState {uint64 Vendor=0; bool Open=false,Pending=false,HasResult=false; uint32 Revision=0,ResultRevision=0,Error=0; double SentAt=0;} Tabard;
     void ResetGuildState();
@@ -1481,6 +1484,14 @@ private:
         bool bRequestedReadback = false;
     };
     TOptional<FPendingGuildBankWithdrawal> PendingGuildBankWithdrawal;
+    struct FPendingGuildBankDeposit
+    {
+        uint64 Banker;
+        uint64 Player;
+        uint32 ExpectedWallet;
+        double SentAt;
+    };
+    TOptional<FPendingGuildBankDeposit> PendingGuildBankDeposit;
     EGuildBankWithdrawalFailure GuildBankWithdrawalFailure = EGuildBankWithdrawalFailure::None;
     uint32 GuildPermissionGuildId = 0;
     uint32 GuildPermissionRepliesPending = 0;

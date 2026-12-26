@@ -176,7 +176,7 @@
     },
     {
       "op": "lua",
-      "code": "local name,icon,view,deposit,limit,left=GetGuildBankTabInfo(1); assert(name=='Supplies' and icon:find('INV_Misc_Bag_10',1,true) and view and GetGuildBankMoney()==123456);assert(GuildBankFrameDepositButton:IsEnabled()==0 and GuildBankFrameWithdrawButton:IsEnabled()==0);assert(not deposit and limit==3 and left==3)"
+      "code": "local name,icon,view,deposit,limit,left=GetGuildBankTabInfo(1); assert(name=='Supplies' and icon:find('INV_Misc_Bag_10',1,true) and view and GetGuildBankMoney()==123456);assert(GuildBankFrameDepositButton:IsEnabled()==1 and GuildBankFrameWithdrawButton:IsEnabled()==0);assert(not deposit and limit==3 and left==3)"
     },
     {
       "op": "hover_frame",

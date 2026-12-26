@@ -253,6 +253,16 @@ void WowLuaApi::RegisterGuildBankApi(lua_State* L)
         lua_pushnumber(S, Packets && Packets->GuildBankOpen ? double(Packets->GuildBankMoney) : 0.0);
         return 1;
     });
+    RegisterGuildBankFunction(L, "DepositGuildBankMoney", [](lua_State* S) -> int {
+        const lua_Number Amount = luaL_checknumber(S, 1);
+        auto* Context = GetContext(S);
+        if (!Context || !Context->ConnectionManager || !(Amount > 0 && Amount <= MAX_uint32)
+            || Amount != uint32(Amount)) return 0;
+        if (Context->ConnectionManager->DepositGuildBankMoney(uint32(Amount))
+            == FWowPacketHandler::EGuildBankDeposit::InsufficientFunds)
+            ShowGuildBankError(*Context, TEXT("ERR_NOT_ENOUGH_MONEY"));
+        return 0;
+    });
     RegisterGuildBankFunction(L, "GetGuildTabardFileNames", [](lua_State* S) -> int {
         const auto* Context = GetContext(S);
         const auto* Packets = GuildBankPackets(Context);
@@ -348,7 +358,7 @@ void WowLuaApi::RegisterGuildBankApi(lua_State* L)
 
     // Keep the remaining stock entry points available to FrameXML and addons.
     for (const char* Name : {"CanWithdrawGuildBankMoney", "CanEditGuildTabInfo", "PickupGuildBankItem",
-        "SplitGuildBankItem", "PickupGuildBankMoney", "DepositGuildBankMoney",
+        "SplitGuildBankItem", "PickupGuildBankMoney",
         "WithdrawGuildBankMoney", "GetGuildBankTabCost", "BuyGuildBankTab", "SetGuildBankTabInfo",
         "QueryGuildBankText", "GetGuildBankText", "SetGuildBankText"})
     {
@@ -377,6 +387,8 @@ void WowLuaApi::UpdateGuildBank(lua_State* L)
         const auto Failure = Context->ConnectionManager->PacketHandler.PollGuildBankWithdrawalFailure(FPlatformTime::Seconds());
         if (Failure == EFailure::InventoryFull) ShowGuildBankError(*Context, TEXT("ERR_INV_FULL"));
         else if (Failure == EFailure::Unconfirmed) ShowGuildBankError(*Context, TEXT("ERR_GUILD_INTERNAL"));
+        if (Context->ConnectionManager->PacketHandler.PollGuildBankDepositUnconfirmed(FPlatformTime::Seconds()))
+            ShowGuildBankError(*Context, TEXT("ERR_GUILD_INTERNAL"));
     }
     auto& View = GuildBankView(*Context);
     const uint64 Guid = Packets->GuildBankOpen ? Packets->GuildBankGuid : 0;
@@ -452,7 +464,6 @@ void WowLuaApi::InstallGuildBankPanel(FWowLuaVM& Lua)
         if not GuildBankFrame then return end
 
         tinsert(UISpecialFrames, "GuildBankFrame")
-        GuildBankFrameDepositButton:Disable()
         GuildBankFrameWithdrawButton:Disable()
         GuildBankFrameTab4:Hide()
         local selectMode = GuildBankFrameTab_OnClick

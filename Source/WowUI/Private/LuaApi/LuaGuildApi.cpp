@@ -160,7 +160,7 @@ void WowLuaApi::UpdateGuildState(lua_State* L)
         V.ResultRevision=H->GuildResultRevision;
         static const char* Errors[]={"","ERR_GUILD_INTERNAL","ERR_ALREADY_IN_GUILD","ERR_ALREADY_IN_GUILD_S","ERR_INVITED_TO_GUILD","ERR_ALREADY_INVITED_TO_GUILD_S","ERR_GUILD_NAME_INVALID","ERR_GUILD_NAME_EXISTS_S","ERR_GUILD_PERMISSIONS","ERR_GUILD_PLAYER_NOT_IN_GUILD","ERR_GUILD_PLAYER_NOT_IN_GUILD_S","ERR_GUILD_PLAYER_NOT_FOUND_S","ERR_GUILD_NOT_ALLIED","ERR_GUILD_RANK_TOO_HIGH_S","ERR_GUILD_RANK_TOO_LOW_S"};
         const uint32 Code=H->GuildResultCode;
-        if(Code) {const char* Key=Code<UE_ARRAY_COUNT(Errors)?Errors[Code]:Code==17?"ERR_GUILD_RANKS_LOCKED":Code==18?"ERR_GUILD_RANK_IN_USE":"ERR_GUILD_INTERNAL"; FString Message=Global(L,Key); if(Message.Contains(TEXT("%s"))) Message=Format(L,Message,{H->GuildResultName}); E->FireEvent(TEXT("UI_ERROR_MESSAGE"),{Message});}
+        if(Code) {const char* Key=Code<UE_ARRAY_COUNT(Errors)?Errors[Code]:Code==17?"ERR_GUILD_RANKS_LOCKED":Code==18?"ERR_GUILD_RANK_IN_USE":Code==28?"ERR_GUILD_BANK_FULL":"ERR_GUILD_INTERNAL"; FString Message=Global(L,Key); if(Message.Contains(TEXT("%s"))) Message=Format(L,Message,{H->GuildResultName}); E->FireEvent(TEXT("UI_ERROR_MESSAGE"),{Message});}
     }
     if(V.Revision!=H->GuildRevision) {V.Revision=H->GuildRevision; if(Guild && (!V.MotdKnown || V.Motd!=H->GuildMotd)) {V.Motd=H->GuildMotd; V.MotdKnown=true; E->FireEvent(TEXT("GUILD_MOTD"),{H->GuildMotd});} E->FireEventBoolean(TEXT("GUILD_ROSTER_UPDATE"),false);}
     if(V.LogRevision!=H->GuildLogRevision)

@@ -136,6 +136,7 @@ void FWowPacketHandler::ResetGuildState()
     GuildRoster.Reset(); GuildRankAccess.Reset(); Guilds.Reset(); GuildQueries.Reset(); GuildEvents.Reset(); GuildLogs.Reset();
     GuildName.Empty(); GuildMotd.Empty(); GuildInfoText.Empty(); GuildInviter.Empty(); GuildInvitation.Empty();
     GuildCanRepair=GuildRepairRequested=false; GuildRepairId=0; GuildWithdrawMoney=0;
+    PendingGuildBankDeposit.Reset();
     CloseGuildBank();
     GuildPermissionGuildId = GuildPermissionRepliesPending = 0;
     GuildBankPlayerRank = GuildBankPermissionRank = 0;
@@ -255,6 +256,8 @@ void FWowPacketHandler::HandleGuildResult(FPacketReader& R)
     if(!Text(R,Name,127) || R.Remaining()!=4) return;
     const uint32 Code=R.ReadU32(); if(Command>25 || Code>50) return;
     if (Command == 21 && Code != 0) CloseGuildBank();
+    // HandleMemberDepositMoney rejects a full bank with MOVE_ITEM / ERR_GUILD_BANK_FULL.
+    if (Command == 22 && Code == 28) PendingGuildBankDeposit.Reset();
     GuildResultCommand=Command; GuildResultName=Name; GuildResultCode=Code; ++GuildResultRevision;
 }
 void FWowPacketHandler::HandleGuildLog(FPacketReader& R)
@@ -288,6 +291,13 @@ FWowPacketHandler::EGuildBankWithdrawal UWowConnectionManager::WithdrawGuildBank
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || HasCursorPayload())
         return FWowPacketHandler::EGuildBankWithdrawal::Ignored;
     return PacketHandler.WithdrawGuildBankItem(Tab, Slot, FPlatformTime::Seconds());
+}
+
+FWowPacketHandler::EGuildBankDeposit UWowConnectionManager::DepositGuildBankMoney(uint32 Amount)
+{
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame)
+        return FWowPacketHandler::EGuildBankDeposit::Ignored;
+    return PacketHandler.DepositGuildBankMoney(Amount, FPlatformTime::Seconds());
 }
 
 void UWowConnectionManager::CloseGuildBank()
@@ -455,6 +465,44 @@ FWowPacketHandler::EGuildBankWithdrawalFailure FWowPacketHandler::PollGuildBankW
     const auto Failure = GuildBankWithdrawalFailure;
     GuildBankWithdrawalFailure = EGuildBankWithdrawalFailure::None;
     return Failure;
+}
+
+FWowPacketHandler::EGuildBankDeposit FWowPacketHandler::DepositGuildBankMoney(uint32 Amount, double Now)
+{
+    CheckGuildBankMembership();
+    const auto* Player = EntityManager.GetLocalPlayer();
+    if (!Player || !GuildBankGuid || !GuildBankOpen || IsGuildBankRefreshing()
+        || !Amount || PendingGuildBankDeposit || !OnSendPacket.IsBound())
+        return EGuildBankDeposit::Ignored;
+    const uint32 Wallet = Player->GetCoinage();
+    if (Amount > Wallet) return EGuildBankDeposit::InsufficientFunds;
+
+    PendingGuildBankDeposit.Emplace(FPendingGuildBankDeposit{GuildBankGuid, Player->Guid, Wallet - Amount, Now});
+    TArray<uint8> Data;
+    Data.Append(reinterpret_cast<const uint8*>(&GuildBankGuid), sizeof(GuildBankGuid));
+    Data.Append(reinterpret_cast<const uint8*>(&Amount), sizeof(Amount));
+    OnSendPacket.Execute(WowOpcode::CMSG_GUILD_BANK_DEPOSIT_MONEY, Data);
+    return EGuildBankDeposit::Sent;
+}
+
+bool FWowPacketHandler::PollGuildBankDepositUnconfirmed(double Now)
+{
+    if (!PendingGuildBankDeposit) return false;
+    const auto* Player = EntityManager.GetLocalPlayer();
+    const auto& Deposit = *PendingGuildBankDeposit;
+    if (!Player || Player->Guid != Deposit.Player || Player->GetCoinage() == Deposit.ExpectedWallet)
+    {
+        PendingGuildBankDeposit.Reset();
+        return false;
+    }
+    if (Now - Deposit.SentAt < 10.0) return false;
+
+    // The bank balance is shared. Only our wallet update can release a
+    // confirmed write, and a timeout requires a fresh view of the same banker.
+    const bool bSameBanker = GuildBankGuid == Deposit.Banker;
+    PendingGuildBankDeposit.Reset();
+    if (bSameBanker) CloseGuildBank();
+    return true;
 }
 
 void FWowPacketHandler::CloseGuildBank()

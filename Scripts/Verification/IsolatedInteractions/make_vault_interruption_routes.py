@@ -41,10 +41,10 @@ def delay(seconds=0.6):
     return {"op": "wait", "seconds": seconds}
 
 
-def open_side(character, other):
+def open_side(character, other, balance=123456):
     steps = OPEN(character, character == LEADER, ENTRY)
     steps += [LUA(f"""
-        assert({NO_CLOTH} and GetGuildBankMoney()==123456 and not GetCursorInfo())
+        assert({NO_CLOTH} and GetGuildBankMoney()=={balance} and not GetCursorInfo())
         QAVaultCopper = GetMoney()
         QAVaultSignals = {{}}
         local receiver = CreateFrame('Frame')

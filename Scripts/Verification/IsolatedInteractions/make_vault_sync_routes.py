@@ -87,7 +87,7 @@ end
         wait("GuildBankFrame and GuildBankFrame:IsVisible() and GetNumGuildBankTabs()==2"),
         wait("QABankSlot(1,14,2592,7) and QABankEmpty(1,13)"),
         lua("assert(QABankOpened==1 and QABankClosed==0); "
-            "assert(GuildBankFrameDepositButton:IsEnabled()==0 and GuildBankFrameWithdrawButton:IsEnabled()==0)"),
+            "assert(GuildBankFrameDepositButton:IsEnabled()==1 and GuildBankFrameWithdrawButton:IsEnabled()==0)"),
     ]
 
 

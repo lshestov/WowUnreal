@@ -524,4 +524,74 @@ bool FWowGuildVaultWithdrawalCapacityTest::RunTest(const FString&)
     TestEqual(TEXT("Readback presents the actual source stack"), Handler.GuildBankItems[0].FindChecked(Slot).Count, 6u);
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowGuildVaultDepositTest, "WowUnreal.Network.GuildVaultDeposit",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowGuildVaultDepositTest::RunTest(const FString&)
+{
+    using EResult = FWowPacketHandler::EGuildBankDeposit;
+    constexpr uint64 Vault = 0xF110000101000011;
+    constexpr uint64 PlayerGuid = 77;
+
+    FWowPacketHandler Handler;
+    TArray<TArray<uint8>> Deposits;
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data)
+    {
+        if (Op == 0x03EC) Deposits.Add(Data);
+    });
+    Handler.EntityManager.LocalPlayerGuid = PlayerGuid;
+    auto& Player = Handler.EntityManager.PromoteToTyped(PlayerGuid, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Player.SetField(PlayerField::GUILD_ID, 42);
+    Player.SetField(PlayerField::GUILD_RANK, 3);
+    Player.SetField(PlayerField::COINAGE, 10000);
+
+    const auto Open = [&]
+    {
+        Handler.ActivateGuildBank(Vault);
+        Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(1, 0));
+        Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, VaultList(0, true, 0));
+    };
+
+    TestTrue(TEXT("A closed vault cannot take a deposit"),
+        Handler.DepositGuildBankMoney(123, 0.0) == EResult::Ignored && Deposits.IsEmpty());
+    Open();
+    TestTrue(TEXT("Zero and an overdraw of one copper never produce a write"),
+        Handler.DepositGuildBankMoney(0, 10.0) == EResult::Ignored
+        && Handler.DepositGuildBankMoney(10001, 10.0) == EResult::InsufficientFunds && Deposits.IsEmpty());
+    TestTrue(TEXT("A viewer can deposit money using the banker GUID and copper amount"),
+        Handler.DepositGuildBankMoney(123, 10.0) == EResult::Sent && Deposits.Num() == 1
+        && Deposits[0] == TArray<uint8>({0x11,0,0,1,1,0,0x10,0xF1,123,0,0,0})
+        && Player.GetField(PlayerField::COINAGE) == 10000 && Handler.GuildBankMoney == 0x100000154);
+
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(17, {"00000001000001CF"}));
+    TestTrue(TEXT("A shared balance change does not release a pending deposit"),
+        !Handler.PollGuildBankDepositUnconfirmed(11.0)
+        && Handler.DepositGuildBankMoney(123, 11.0) == EResult::Ignored && Deposits.Num() == 1);
+    Handler.CloseGuildBank();
+    Open();
+    TestTrue(TEXT("Closing and reopening does not allow a second send while the wallet is unchanged"),
+        Handler.DepositGuildBankMoney(123, 12.0) == EResult::Ignored && Deposits.Num() == 1);
+
+    Player.SetField(PlayerField::COINAGE, 9877);
+    TestTrue(TEXT("The confirmed wallet allows another explicit deposit"),
+        !Handler.PollGuildBankDepositUnconfirmed(13.0) && Deposits.Num() == 1
+        && Handler.DepositGuildBankMoney(9877, 14.0) == EResult::Sent && Deposits.Num() == 2);
+    TestTrue(TEXT("A silent failure reports once and closes the old vault view without retry"),
+        !Handler.PollGuildBankDepositUnconfirmed(23.0) && Handler.PollGuildBankDepositUnconfirmed(24.0)
+        && !Handler.PollGuildBankDepositUnconfirmed(25.0) && !Handler.GuildBankOpen && Deposits.Num() == 2);
+    Open();
+    TestTrue(TEXT("A fresh vault view can submit a new action"),
+        Handler.DepositGuildBankMoney(123, 26.0) == EResult::Sent && Deposits.Num() == 3);
+    Handler.HandlePacket(0x0093, TArray<uint8>({22,0,0,0,0,28,0,0,0}));
+    TestTrue(TEXT("A bank-full response ends the pending deposit without a second timeout error"),
+        Handler.GuildResultCode == 28 && !Handler.PollGuildBankDepositUnconfirmed(36.5)
+        && Handler.GuildBankOpen && Deposits.Num() == 3);
+    TestTrue(TEXT("Only a new confirmation starts another deposit"),
+        Handler.DepositGuildBankMoney(123, 37.0) == EResult::Sent && Deposits.Num() == 4);
+    Handler.ResetGuildState();
+    TestTrue(TEXT("Session reset drops pending state without a retry"),
+        !Handler.PollGuildBankDepositUnconfirmed(48.0) && Deposits.Num() == 4);
+    return true;
+}
 #endif
