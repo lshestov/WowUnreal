@@ -736,6 +736,7 @@ bool UWowConnectionManager::DropActionCursor()
 
 bool UWowConnectionManager::HasCursorPayload() const
 {
+    if (HasGuildBankMoneyCursor()) return GetGuildBankCursorMoney() != 0;
     if (CursorPayload.Type == ECursorPayloadType::PetAction) return HasCursorPetActionPayload();
     return CursorPayload.Type==ECursorPayloadType::Item?HasCursorItemPayload():CursorPayload.Type==ECursorPayloadType::Merchant?HasCursorMerchantPayload():CursorPayload.Type!=ECursorPayloadType::None;
 }
@@ -760,6 +761,13 @@ bool UWowConnectionManager::GetCursorInfo(FString& OutType, int32& OutId, FStrin
         return true;
     }
     if(CursorPayload.Type==ECursorPayloadType::Money) { OutType=TEXT("money"); OutId=CursorPayload.PrimaryId; OutDetail.Empty(); return OutId>0; }
+    if (HasGuildBankMoneyCursor())
+    {
+        OutType = TEXT("guildbankmoney");
+        OutId = int32(GetGuildBankCursorMoney());
+        OutDetail.Empty();
+        return OutId > 0;
+    }
     if(HasCursorMerchantPayload()) { OutType=TEXT("merchant"); OutId=CursorPayload.SourceActionSlot+1; OutDetail.Empty(); return true; }
     if (CursorPayload.Type == ECursorPayloadType::Spell)
     {
@@ -809,7 +817,8 @@ bool UWowConnectionManager::PlaceCursorIntoActionSlot(int32 SlotIndex)
 {
     if (GetCursorAmmo() || GetCursorStablePet()) return false;
     // Vendor selections are not owned inventory and cannot replace an action.
-    if(CursorPayload.Type==ECursorPayloadType::Merchant || CursorPayload.Type==ECursorPayloadType::Money) return false;
+    if (CursorPayload.Type == ECursorPayloadType::Merchant || CursorPayload.Type == ECursorPayloadType::Money ||
+        HasGuildBankMoneyCursor()) return false;
     if (CursorPayload.Type == ECursorPayloadType::PetAction) return false;
     if(CursorPayload.Type==ECursorPayloadType::Item && !HasCursorItemPayload()) { RefreshItemCursor(); return false; }
     if (SlotIndex < 0 || SlotIndex >= 144 || CursorPayload.Type == ECursorPayloadType::None)

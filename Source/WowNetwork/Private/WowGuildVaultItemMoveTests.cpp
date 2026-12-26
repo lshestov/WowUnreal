@@ -197,6 +197,49 @@ bool FWowGuildVaultItemMoveTest::RunTest(const FString&)
     Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, EmptyBagSlot);
     TestTrue(TEXT("An equipped bag slot can change without a player field update"),
         Refreshes.Num() == 2 && Bag.GetField64(Slot) == 0);
+
+    using EFailure = FWowPacketHandler::EGuildBankWithdrawalFailure;
+    Bag.SetField(Slot, BagStack);
+    Open(1, 0);
+    TestTrue(TEXT("Auto-deposit requires put rights even when the tab is visible"),
+        Handler.AutoDepositGuildBankItem(0, 4, 3, 10.0) == EResult::Denied && Moves.Num() == 3);
+    Open(3, 0);
+    for (uint8 Index = 0; Index < FWowPacketHandler::GuildBankMaxSlots; ++Index)
+    {
+        auto& Stack = Handler.GuildBankItems[0].FindOrAdd(Index);
+        Stack.ItemId = Wool;
+        Stack.Count = 20;
+    }
+    Handler.GuildBankItems[0].FindChecked(SourceSlot).Count = 18;
+    TestTrue(TEXT("A full tab with only two units of merge space cannot take the whole four-item stack"),
+        Handler.AutoDepositGuildBankItem(0, 4, 3, 10.0) == EResult::InvalidDestination && Moves.Num() == 3);
+    Open(3, 0);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, ItemMoveVaultList(false, 0, SourceSlot, 18));
+    TestTrue(TEXT("Auto-deposit uses destination 255, zero bank entry and zero split size"),
+        Handler.AutoDepositGuildBankItem(0, 4, 3, 11.0) == EResult::Sent && Moves.Num() == 4
+        && Moves.Last() == TArray<uint8>({0x11,0,0,1,1,0,0x10,0xF1, 0,0,255, 0,0,0,0, 0,22,2,0, 0,0,0,0}));
+    TestTrue(TEXT("The source bag slot locks and duplicate writes are blocked"),
+        Handler.IsGuildBankBagSlotLocked(4, 3) && Handler.AutoDepositGuildBankItem(0, 4, 3, 11.1) == EResult::Ignored
+        && Moves.Num() == 4 && Bag.GetField64(Slot) == BagStack);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, ItemMoveVaultList(false, 0, SourceSlot, 20));
+    Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, EmptyBagSlot);
+    TestTrue(TEXT("An emptied bag slot and a partial bank increase cannot confirm the transfer"),
+        Handler.IsGuildBankBagSlotLocked(4, 3));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, ItemMoveVaultList(false, 0, DepositSlot, 2));
+    TestTrue(TEXT("The summed increase across the merged and new bank stacks completes the deposit"),
+        !Handler.IsGuildBankBagSlotLocked(4, 3) && Handler.GuildBankRemainingWithdraw[0] == 0
+        && Handler.PollGuildBankWithdrawalFailure(11.2) == EFailure::None);
+
+    Bag.SetField(Slot, BagStack);
+    Open(3, 0);
+    TestTrue(TEXT("A fresh explicit action starts another deposit"),
+        Handler.AutoDepositGuildBankItem(0, 4, 3, 12.0) == EResult::Sent && Moves.Num() == 5);
+    TestTrue(TEXT("A quiet server triggers readback and leaves the source locked"),
+        Handler.PollGuildBankWithdrawalFailure(14.0) == EFailure::None && Handler.IsGuildBankBagSlotLocked(4, 3));
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, ItemMoveVaultList(true, 0, SourceSlot, 7));
+    TestTrue(TEXT("An unchanged full readback reports one failure without replaying the deposit"),
+        Handler.PollGuildBankWithdrawalFailure(14.1) == EFailure::Unconfirmed && !Handler.IsGuildBankBagSlotLocked(4, 3)
+        && Handler.PollGuildBankWithdrawalFailure(14.2) == EFailure::None && Moves.Num() == 5 && Bag.GetField64(Slot) == BagStack);
     return true;
 }
 #endif

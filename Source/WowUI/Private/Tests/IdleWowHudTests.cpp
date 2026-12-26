@@ -2497,6 +2497,24 @@ bool FHudTradeApi::RunTest(const FString&)
         TradeBindFixture=CreateFrame('Frame'); TradeBindFixture:RegisterEvent('TRADE_POTENTIAL_BIND_ENCHANT')
         TradeBindFixture:SetScript('OnEvent',function(self,event,bound) assert(type(bound)=='boolean'); self.bound=bound end)
     )LUA")));
+    H.GuildBankOpen = true;
+    H.GuildBankGuid = 77;
+    H.GuildBankMoney = 321;
+    TestTrue(TEXT("A guild money cursor cannot be spent as trade money or personal cash"), F.Lua.ExecuteString(TEXT(R"LUA(
+        PickupGuildBankMoney(322); PickupGuildBankMoney(-1); PickupGuildBankMoney(1.5)
+        assert(not GetCursorInfo() and GetCursorMoney()==0)
+        PickupGuildBankMoney(321)
+        local kind, amount = GetCursorInfo()
+        assert(kind=='guildbankmoney' and amount==321 and GetCursorMoney()==321)
+        AddTradeMoney(); DropCursorMoney()
+        assert(GetPlayerTradeMoney()==75 and GetCursorMoney()==321)
+    )LUA")));
+    H.GuildBankMoney = 320;
+    TestTrue(TEXT("A balance decrease invalidates a cursor that exceeds the new balance"),
+        F.Lua.ExecuteString(TEXT("assert(not GetCursorInfo() and GetCursorMoney()==0); PickupGuildBankMoney(25)")));
+    H.CloseGuildBank();
+    TestTrue(TEXT("Bank money does not survive closing the vault"),
+        F.Lua.ExecuteString(TEXT("assert(not GetCursorInfo() and GetCursorMoney()==0); ClearCursor()")));
     F.Events.FireEventBoolean(TEXT("TRADE_POTENTIAL_BIND_ENCHANT"),true); TestTrue(TEXT("Binding warning receives a real boolean"),F.Lua.ExecuteString(TEXT("assert(TradeBindFixture.bound==true)")));
     F.Events.FireEventBoolean(TEXT("TRADE_POTENTIAL_BIND_ENCHANT"),false); TestTrue(TEXT("A false binding warning is false in Lua"),F.Lua.ExecuteString(TEXT("assert(TradeBindFixture.bound==false)")));
     C->ResetTradeState(); TestTrue(TEXT("Closed APIs cannot show stale remote offers"),F.Lua.ExecuteString(TEXT("assert(GetTradeTargetItemInfo(7)==nil and GetTradeTargetItemLink(7)==nil and GetTargetTradeMoney()==0 and not select(3,GetContainerItemInfo(0,1)))")));

@@ -5,6 +5,7 @@
 #include "Components/CanvasPanel.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WowConnectionManager.h"
+#include "Net/WowWorldSocket.h"
 #include "WowOpcodes.h"
 #include "WowEventSystem.h"
 #include "WowFrameManager.h"
@@ -428,6 +429,111 @@ bool FIdleWowGuildBankLogRefreshTest::RunTest(const FString&)
     Packets.HandlePacket(WowOpcode::MSG_GUILD_BANK_LOG_QUERY, {6, 0});
     WowLuaApi::UpdateGuildBank(Lua.GetState());
     TestEqual(TEXT("The refreshed money log does not query again"), Requests.Num(), 5);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGuildBankAdministrationTest, "WowUnreal.Hud.GuildBankAdministration",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowGuildBankAdministrationTest::RunTest(const FString&)
+{
+    FWowLuaVM Lua;
+    if (!Lua.Initialize()) return false;
+    FWowFrameManager Frames;
+    FWowEventSystem Events;
+    FWowLuaContext Context;
+    const TStrongObjectPtr<UCanvasPanel> Canvas(NewObject<UCanvasPanel>());
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    Connection->State = EWowSessionState::WorldInGame;
+    Connection->WorldSocket = MakeShared<FWowWorldSocket, ESPMode::ThreadSafe>();
+    auto& Packets = Connection->PacketHandler;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Packets.EntityManager;
+    Context.EventSystem = &Events;
+    Context.FrameManager = &Frames;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { Packets.OnSendPacket.Unbind(); WowLuaApi::ClearContext(Lua.GetState()); };
+    Events.SetLuaVM(&Lua);
+    Events.SetFrameManager(&Frames);
+    Frames.SetEventSystem(&Events);
+    Frames.Initialize(Canvas.Get());
+    Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+    if (!TestTrue(TEXT("Register a bank note listener"), Lua.ExecuteString(TEXT(R"LUA(
+        BankTextEvents = {}
+        BankTextListener = CreateFrame('Frame', 'BankTextListener', UIParent)
+        BankTextListener:RegisterEvent('GUILDBANK_UPDATE_TEXT')
+        BankTextListener:SetScript('OnEvent', function(self, event, tab) tinsert(BankTextEvents, tab) end)
+    )LUA")))) return false;
+
+    TArray<TPair<uint32, TArray<uint8>>> Requests;
+    Packets.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data) { Requests.Emplace(Op, Data); });
+    Packets.EntityManager.LocalPlayerGuid = 1;
+    auto& Player = Packets.EntityManager.PromoteToTyped(1, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Player.SetField(PlayerField::GUILD_ID, 42);
+    constexpr uint64 Vault = 0xF110000101000011;
+    TArray<uint8> Permissions;
+    Permissions.SetNumZeroed(61);
+    Permissions[0] = 3;
+    Permissions[12] = 2;
+    Permissions[13] = 1; // Read only.
+    Permissions[21] = 5; // Read and update text.
+    const TArray<uint8> BankList{
+        0,0xE1,0xF5,5,0,0,0,0, 0, 0,0,0,0, 1, 2, 'A',0, 'a',0, 'B',0, 'b',0, 0
+    };
+    Player.SetField(PlayerField::GUILD_RANK, 3);
+    Packets.ActivateGuildBank(Vault);
+    Packets.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, Permissions);
+    Packets.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, BankList);
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+
+    Requests.Reset();
+    TestTrue(TEXT("The read-only tab can obtain its note while the second tab can edit"), Lua.ExecuteString(TEXT(R"LUA(
+        assert(not CanEditGuildTabInfo(1) and CanEditGuildTabInfo(2) and GetGuildBankText(1)==nil)
+        SetCurrentGuildBankTab(3)
+        assert(GetCurrentGuildBankTab()==1 and not WowCanBuyGuildBankTab())
+        assert(not SetGuildBankText(1, 'Denied') and not SetGuildBankText(2, ('x'):rep(501)))
+        assert(not SetGuildBankText(2, 'A\000B'))
+        QueryGuildBankText(1)
+        assert(SetGuildBankText(2, ''))
+    )LUA")) && Requests.Num() == 2 && Requests[0].Key == WowOpcode::MSG_QUERY_GUILD_BANK_TEXT
+        && Requests[0].Value == TArray<uint8>({0}) && Requests[1].Key == WowOpcode::CMSG_SET_GUILD_BANK_TEXT
+        && Requests[1].Value == TArray<uint8>({1, 0}));
+    Packets.HandlePacket(WowOpcode::MSG_QUERY_GUILD_BANK_TEXT, {0, 'A', 0});
+    Packets.HandlePacket(WowOpcode::MSG_QUERY_GUILD_BANK_TEXT, {1, 0});
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+    TestTrue(TEXT("Replies notify FrameXML with one-based tabs, including a confirmed empty note"), Lua.ExecuteString(TEXT(
+        "assert(#BankTextEvents==2 and BankTextEvents[1]==1 and BankTextEvents[2]==2 "
+        "and GetGuildBankText(1)=='A' and GetGuildBankText(2)=='')")));
+
+    Packets.CloseGuildBank();
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+    Player.SetField(PlayerField::GUILD_RANK, 0);
+    Player.SetField(PlayerField::COINAGE, 4999999);
+    Permissions[0] = 0;
+    Packets.ActivateGuildBank(Vault);
+    Packets.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, Permissions);
+    Packets.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, BankList);
+    WowLuaApi::UpdateGuildBank(Lua.GetState());
+    Requests.Reset();
+    TestTrue(TEXT("The leader can select the next tab and choose its icon. Buying requires wallet funds"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            SetCurrentGuildBankTab(3)
+            assert(GetCurrentGuildBankTab()==3 and GetGuildBankTabCost()==5000000 and GetGuildBankMoney()>GetGuildBankTabCost())
+            assert(not WowCanBuyGuildBankTab() and GetGuildBankText(1)==nil)
+            BuyGuildBankTab()
+            assert(GetNumMacroItemIcons()>=1 and type(GetMacroItemIconInfo(1))=='string')
+            assert(GetMacroItemIconInfo(GetNumMacroItemIcons()+1)==nil)
+            assert(not SetGuildBankTabInfo(2, 'Gems', 1.5) and not SetGuildBankTabInfo(2, ('x'):rep(17), 1))
+            assert(SetGuildBankTabInfo(2, 'Gems', 1))
+        )LUA")) && Requests.Num() == 1 && Requests[0].Key == WowOpcode::CMSG_GUILD_BANK_UPDATE_TAB
+            && Requests[0].Value.IsValidIndex(8) && Requests[0].Value[8] == 1);
+    Player.SetField(PlayerField::COINAGE, 5000000);
+    Requests.Reset();
+    TestTrue(TEXT("A valid confirmation sends one purchase and requests readback"),
+        Lua.ExecuteString(TEXT("assert(WowCanBuyGuildBankTab()); BuyGuildBankTab(); BuyGuildBankTab()"))
+        && Requests.Num() == 2 && Requests[0].Key == WowOpcode::CMSG_GUILD_BANK_BUY_TAB
+        && Requests[0].Value.IsValidIndex(8) && Requests[0].Value[8] == 2
+        && Requests[1].Key == WowOpcode::MSG_GUILD_PERMISSIONS);
     return true;
 }
 #endif

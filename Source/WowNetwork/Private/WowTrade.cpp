@@ -204,6 +204,35 @@ void UWowConnectionManager::TickTradeState()
     }
     if(!T.bLocalAccepted) for(uint64 Guid:T.LocalGuids) if(Guid && !PacketHandler.EntityManager.FindItem(Guid)) {SendCancelTrade(); return;}
 }
+bool UWowConnectionManager::HasGuildBankMoneyCursor() const
+{
+    return CursorPayload.Type == ECursorPayloadType::GuildBankMoney;
+}
+
+uint32 UWowConnectionManager::GetGuildBankCursorMoney() const
+{
+    if (!HasGuildBankMoneyCursor() || !PacketHandler.GuildBankOpen ||
+        CursorPayload.SourceGuildBankGuid != PacketHandler.GuildBankGuid ||
+        uint32(CursorPayload.PrimaryId) > PacketHandler.GuildBankMoney)
+        return 0;
+    return uint32(CursorPayload.PrimaryId);
+}
+
+bool UWowConnectionManager::PickupGuildBankMoney(uint32 Amount)
+{
+    if (!Amount || Amount > MAX_int32 || !PacketHandler.GuildBankGuid || !PacketHandler.GuildBankOpen ||
+        Amount > PacketHandler.GuildBankMoney || PacketHandler.IsGuildBankRefreshing() ||
+        !PacketHandler.GetActiveMover() || PacketHandler.GetActiveMover() != PacketHandler.EntityManager.LocalPlayerGuid)
+        return false;
+    ClearCursorPayload();
+    CursorPayload.Type = ECursorPayloadType::GuildBankMoney;
+    CursorPayload.SourceGuildBankGuid = PacketHandler.GuildBankGuid;
+    CursorPayload.PrimaryId = int32(Amount);
+    OnCursorChanged.Broadcast();
+    return true;
+}
+
+// Trade and mail can spend only money picked up from the personal wallet.
 uint32 UWowConnectionManager::GetCursorMoney() const
 {
     return CursorPayload.Type==ECursorPayloadType::Money?uint32(CursorPayload.PrimaryId):0;

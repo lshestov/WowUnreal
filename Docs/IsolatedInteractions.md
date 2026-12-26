@@ -357,3 +357,27 @@ The isolated AzerothCore world still omits money from the update of an existing 
 ### Windows verification on 080B9233FCA8
 
 Eighteen bank sessions completed 977 steps. All reported a clean native client log and matched the expected packet counts, balances, items and journal. The separate daily spending check failed on the five withdrawal cases with existing member records. Four additional offline display sessions completed 63 steps. All 495 Editor tests passed without test warnings. Four missing engine PNG files still generate warnings at Editor startup.
+
+## Guild bank tab administration and transfer confirmation
+
+The stock tab buttons now offer the next purchase to the guild leader. The confirmation remembers the tab and price shown. The client reads the new permissions and catalog back from the realm and requests the new tab's contents even if the purchase button was already selected. Prices follow the six standard AzerothCore defaults. A realm with custom prices still decides what it charges.
+
+Right-clicking a tab opens the original name and icon selector. Its item icon list excludes files absent from the installed MPQs. The Info page distinguishes an unread note from an empty one, keeps a draft while the same tab refreshes, and requires both view and text-update rights to save. A member can have those rights without permission to rename the tab or deposit an item. FrameXML receives one-based tab numbers. The protocol uses zero-based tabs.
+
+Right-clicking an eligible backpack item sends a single move with destination slot 255. The server chooses partial stacks and open cells. The client checks the source bag slot and the total quantity of that item across the tab. The money cursor tracks the source of the copper, so returning guild money to a bank slot cancels the gesture. Clicking an inventory slot withdraws guild money. Clicking a bank slot deposits the player's money.
+
+A second expense can be folded into the same wallet update as a deposit. An exact guild credit and a wallet balance lower than expected now trigger a read of the money log. Only a fresh final deposit entry for that player and amount in the same guild and journal revision can confirm it. A read from before the payment cannot confirm the write. The protocol has no per-payment ID. A newer unrelated entry can still leave the action unconfirmed. The client times out without replaying the transfer.
+
+### Windows verification on 8796E3D16B75
+
+[Reproduction instructions](../Scripts/Verification/IsolatedInteractions/README.md#tab-administration-right-click-deposits-and-access-changes) use a disposable loopback realm with two temporary characters. The installed client on `080B9233FCA8` previously stopped at the missing purchase tab, never sent the return of a right-clicked stack, and skipped the second deposit after a simultaneous wallet debit.
+
+* Starting from an empty bank, the leader bought all six tabs with exactly 9350 gold. Each cancelled confirmation sent nothing. The sixth purchase exhausted the wallet without changing the vault's 123456 copper. A separate attempt one copper below the third price was disabled.
+* A fresh login as the member after a world restart read the saved Russian title and note and saw the selected icon. A read-only member sent no writes. A member with view and text-update rights saved and then cleared a note. Opening the bank again returned an empty string.
+* Seven wool returned from the bag filled a stack of 19 and left six in the first free cell. The receipt and journal recorded one withdrawal and one deposit. With two clients open, revoking access while a cross-tab drag was held removed the inaccessible stack and cancelled the selection. Releasing over the old slot sent no move.
+* The cash cursor was picked up through Lua and delivered with native mouse clicks. The ordinary cash dialogs were exercised separately. A concurrent 17-copper expense plus deposits of 123 and 17 produced an ending wallet of 9843 and a guild balance of 123596.
+* The loopback check interrupted each cash action before the first send and after sending it while the client had not consumed the reply. The original process logged back in and opened a fresh bank snapshot. Before-send runs had no writes or ledger changes. The two after-send runs each had one 123-copper transaction and no duplicate.
+
+**Realm dependency.** The installed server still loses the amount spent when updating an existing daily withdrawal record. The wallet, guild balance and journal remain correct in those runs. Testing the old and corrected prepared statements against a temporary copy of the table gave stored totals of 0 then 0 and 123 then 140 respectively. Verifying persistence after a world restart, transfer checks and note permissions on the rebuilt realm remains separate from the client results.
+
+The final Windows run completed 33 sessions, 1691 steps and 95 captures on the same installed executable. All 17 bank and permission directions were observed across 03E6–03EE, 03FD–03FE and 040A–040B. Six runs recorded the separate daily spending discrepancy above. Client logs had no errors or warnings. All 497 Editor tests passed without test warnings. Four missing engine PNG warnings preceded the tests.

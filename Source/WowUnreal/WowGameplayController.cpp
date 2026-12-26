@@ -331,8 +331,16 @@ void AWowGameplayController::BindEntityEvents()
         FireUIEvent(ConnectionManager->HasPendingGlyph()?TEXT("USE_GLYPH"):TEXT("CURRENT_SPELL_CAST_CHANGED"));
         FireUIEvent(TEXT("CURSOR_UPDATE"));
     });
-    ConnectionManager->OnCursorChanged.AddWeakLambda(this,[this]()
+    ConnectionManager->OnCursorChanged.AddWeakLambda(this,[this, bHeldBankMoney = false, bHeldWalletMoney = false]() mutable
 	{
+        const bool bBankMoney = ConnectionManager->GetGuildBankCursorMoney() != 0;
+        const bool bWalletMoney = ConnectionManager->GetCursorMoney() != 0;
+        const bool bRefreshBank = bHeldBankMoney != bBankMoney;
+        const bool bRefreshWallet = bHeldWalletMoney != bWalletMoney;
+        bHeldBankMoney = bBankMoney;
+        bHeldWalletMoney = bWalletMoney;
+        if (bRefreshBank) FireUIEvent(TEXT("GUILDBANK_UPDATE_MONEY"));
+        if (bRefreshWallet) FireUIEvent(TEXT("PLAYER_MONEY"));
 		FireUIEvent(TEXT("CURSOR_UPDATE"));
 		const bool bShowPetGrid = ConnectionManager->HasCursorPetActionPayload();
 		if (bShowPetGrid != bPetActionCursorGridShown)

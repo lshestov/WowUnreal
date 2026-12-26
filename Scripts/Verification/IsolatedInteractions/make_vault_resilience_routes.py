@@ -10,7 +10,8 @@ T = runpy.run_path(str(HERE / 'make_vault_transfer_routes.py'))
 V, LUA, WAIT, CAPTURE, CLICK, PHASE, PACKET = (
     T[key] for key in ('V', 'LUA', 'WAIT', 'CAPTURE', 'CLICK', 'PHASE', 'PACKET')
 )
-CASES = ('protected', 'cash-overlap', 'deposit-drop', 'withdraw-drop')
+CASES = ('debit-overlap', 'protected', 'cash-overlap', 'deposit-drop', 'withdraw-drop',
+         'deposit-unsent', 'withdraw-unsent')
 
 
 def protected_items():
@@ -40,11 +41,13 @@ f:SetScript('OnEvent',function(_,_,msg) QABlocked=QABlocked+1; QALast=msg end)""
     return steps + V['CLOSE'](), [PACKET('no-protected-writes', '03E9', 0)]
 
 
-def cash_drop(deposit):
+def cash_drop(deposit, unsent=False):
     key, opcode = ('deposit', '03EC') if deposit else ('withdraw', '03ED')
     after = 9877 if deposit else 10123
     balance = 123579 if deposit else 123333
     allowance = 140 if deposit else 17
+    if unsent:
+        after, balance, allowance = 10000, 123456, 140
     steps = [
         WAIT("GetMoney()==10000 and GetGuildBankWithdrawMoney()==140"),
         CAPTURE('01-open'),
@@ -63,13 +66,16 @@ def cash_drop(deposit):
             "and not StaticPopup_FindVisible('GUILDBANK_WITHDRAW'))"),
         *V['OPEN'](V['MEMBER'], False, V['ENTRY'], can_withdraw=True),
         WAIT(f"GetMoney()=={after} and GetGuildBankMoney()=={balance} and GetGuildBankWithdrawMoney()=={allowance}"),
-        CLICK('GuildBankFrameTab3'),
-        WAIT("GetNumGuildBankMoneyTransactions()==1 and GuildBankMessageFrame:GetNumMessages()==1"),
+        *([LUA("assert(GetNumGuildBankMoneyTransactions()==0)")] if unsent else [
+            CLICK('GuildBankFrameTab3'),
+            WAIT("GetNumGuildBankMoneyTransactions()==1 and GuildBankMessageFrame:GetNumMessages()==1"),
+        ]),
         CAPTURE('03-reloaded'),
         *V['CLOSE'](),
     ]
-    frames = [PACKET('sent-before-loss', opcode, 1, 12, 'disconnect'),
-              PACKET('one-write-in-both-sessions', opcode, 1, 12),
+    count = 0 if unsent else 1
+    frames = [PACKET('writes-at-disconnect', opcode, count, 12, 'disconnect'),
+              PACKET('writes-in-both-sessions', opcode, count, 12),
               PACKET('fresh-activation', '03E6', 2, 9)]
     return steps, frames
 
@@ -101,16 +107,41 @@ SendChatMessage('.modify money 17','SAY')"""),
                    PACKET('return-157', '03EC', 1, 12)]
 
 
+def debit_overlap():
+    steps = [
+        WAIT("GetMoney()==10000 and GetGuildBankWithdrawMoney()==140"),
+        PHASE('spend'),
+        *T['dialog'](123, deposit=True)[:-2],
+        LUA("""assert(UnitName('player')=='Banktester' and GetGuildInfo('player')=='Vault Packet QA')
+ClearTarget()
+_G[QABox:GetName()..'Button1']:Click()
+SendChatMessage('.modify money -17','SAY')"""),
+        WAIT("GetMoney()==9860 and GetGuildBankMoney()==123579 and GetGuildBankWithdrawMoney()==140"),
+        CAPTURE('01-purchase-and-deposit'),
+        PHASE('retry'),
+        *T['dialog'](17, deposit=True),
+        WAIT("GetMoney()==9843 and GetGuildBankMoney()==123596 and GetGuildBankWithdrawMoney()==140"),
+        CLICK('GuildBankFrameTab3'),
+        WAIT("GetNumGuildBankMoneyTransactions()==2 and GuildBankMessageFrame:GetNumMessages()==2"),
+        CAPTURE('02-deposits'),
+        *V['CLOSE'](),
+    ]
+    return steps, [PACKET('first-deposit', '03EC', 1, 12, 'spend'),
+                   PACKET('next-deposit', '03EC', 1, 12, 'retry')]
+
+
 def route(case):
     if case == 'protected':
         steps, frames = protected_items()
+    elif case == 'debit-overlap':
+        steps, frames = debit_overlap()
     elif case == 'cash-overlap':
         steps, frames = overlap()
     else:
-        steps, frames = cash_drop(case == 'deposit-drop')
+        steps, frames = cash_drop(case.startswith('deposit-'), case.endswith('-unsent'))
     start = V['OPEN'](V['MEMBER'], False, V['ENTRY'], can_withdraw=case != 'protected')
     result = V['route'](V['MEMBER'], 'Vault recovery and refusal, ' + case, start + steps, frames)
-    if case == 'cash-overlap':
+    if case in ('cash-overlap', 'debit-overlap'):
         result['qaGm'] = True
     return result
 

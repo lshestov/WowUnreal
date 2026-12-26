@@ -106,10 +106,16 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Move items within and between tabs](Docs/IsolatedInteractions.md#guild-vault-moves-and-session-recovery). Check transfer rights, partial merges, equal-count replacements, delayed tooltip repaint and five classes of rejected deposits.
 - [x] Verify an overlapping reward during withdrawal and interruption after sending each type of cash transfer. Confirm single writes and reentry in one process. Check unrelated wallet changes and reordered observations in Editor.
 
+### December 26 guild bank administration
+
+- [x] [Buy the six guild bank tabs, edit their names and icons and read, change or erase their notes](Docs/IsolatedInteractions.md#guild-bank-tab-administration-and-transfer-confirmation). Check leader, delegated editor and read-only access. Reopen the edited bank as a second character after a world restart.
+- [x] Deposit backpack items with the right mouse button and transfer money with the cursor. Verify a partial stack plus an empty slot, a cancelled payment and an item that must remain in the bag.
+- [x] Verify competing wallet expenses, loss before send and after a confirmed write, and a cross-tab selection interrupted by a second client's rank change. Check the visible state, packet counts, balances, stacks and journal after logout.
+
 ### Next work
 
-- [ ] Track the server daily cash counter across a world restart. AzerothCore drops the money field when updating an existing member record. Recheck a nonzero spend on a corrected realm before closing this.
-- [ ] Track server item identity validation after a withdrawal request leaves the client and the retained source record after a full merge. Check loss before commit, a concurrent debit during a deposit in a live client and a tab revocation during a cross-tab operation.
+- [ ] Verify the daily cash counter on a rebuilt AzerothCore realm. Start from an existing withdrawal record, spend 123 then 17 of 140, restart the world and require zero remaining. The SQL update was verified on a temporary table. The installed world still loses the daily amount.
+- [ ] Verify the server changes for tab permissions and bank transfers. Exercise revoked note access, a changed item type after the client sends a move and removal of the source record after a full stack merge. The move packet carries item entry IDs, so exchanging two instances of the same type is not distinguishable on that field.
 - [ ] Compare live 12340 PetName captures at three scales. Compare adapter defaults and actual presentation behavior for desktop gamma, input lag and triple buffering. Changing the physical refresh rate remains open.
 - [ ] Check the Valiance Keep exterior against the original at the same time of day. Inspect close-up highlights and the overlap with steam on a repeatable frame. Check transport transitions on moving platforms and at oblique angles.
 - [ ] Check audio continuity on a Windows output-device change during play and during logout. Separate engine startup icon warnings from the game client logs.

@@ -186,6 +186,11 @@ uint32 FWowWorldSocket::Run()
             FQueuedPacket Queued;
             while (bRunning && SendQueue.Dequeue(Queued))
             {
+#if !UE_BUILD_SHIPPING
+                // This flag is only armed for a matched operation in the loopback guild fixture.
+                if (Queued.bInterruptAfterSend && FParse::Param(FCommandLine::Get(), TEXT("WowQaDropVaultBeforeSend")))
+                    return FailTransport(TEXT("guild bank probe interrupted before send"));
+#endif
                 if (!SendFrame(Queued))
                     return FailTransport(TEXT("send failed"));
 #if !UE_BUILD_SHIPPING

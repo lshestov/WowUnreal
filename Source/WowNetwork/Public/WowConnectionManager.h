@@ -276,6 +276,9 @@ public:
     void TickTradeState();
     void ResetTradeState();
     uint32 GetCursorMoney() const;
+    bool HasGuildBankMoneyCursor() const;
+    uint32 GetGuildBankCursorMoney() const;
+    bool PickupGuildBankMoney(uint32 Amount);
     void PickupCursorMoney(int32 Amount,bool FromTrade=false);
     void AddCursorTradeMoney();
 
@@ -347,9 +350,14 @@ public:
     UFUNCTION(BlueprintCallable) void SendBankerActivate(int64 BankerGuid);
     bool ActivateGuildBank(uint64 ObjectGuid);
     bool QueryGuildBankTab(uint8 Tab);
+    bool BuyGuildBankTab();
+    bool SetGuildBankTabInfo(uint8 Tab, const FString& Name, const FString& Icon);
+    bool QueryGuildBankText(uint8 Tab);
+    bool SetGuildBankText(uint8 Tab, const FString& Text);
     FWowPacketHandler::EGuildBankWithdrawal WithdrawGuildBankItem(uint8 Tab, uint8 Slot);
     FWowPacketHandler::EGuildBankWithdrawal WithdrawGuildBankItemToBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count);
     FWowPacketHandler::EGuildBankWithdrawal DepositGuildBankItemFromBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count);
+    FWowPacketHandler::EGuildBankWithdrawal AutoDepositGuildBankItem(uint8 Tab, uint8 Bag, uint8 BagSlot);
     FWowPacketHandler::EGuildBankWithdrawal MoveGuildBankItem(uint8 FromTab, uint8 FromSlot, uint8 ToTab, uint8 ToSlot, uint32 Count);
     FWowPacketHandler::EGuildBankDeposit DepositGuildBankMoney(uint32 Amount);
     FWowPacketHandler::EGuildBankMoneyWithdrawal WithdrawGuildBankMoney(uint32 Amount);
@@ -428,6 +436,7 @@ private:
     friend class FWowPetActionBarEditingTest;
     friend class FWowBagItemOpeningTest;
     friend class FIdleWowGuildBankLogRefreshTest;
+    friend class FIdleWowGuildBankAdministrationTest;
     friend class FWowQuestWorldItemTargetTest;
     friend class FWowWorldEntryRecoveryTest;
     friend class FWowWorldSocketRecoveryTest;
@@ -441,6 +450,7 @@ private:
     {
         None,
         Money,
+        GuildBankMoney,
         Spell,
         Action,
         Item,
@@ -464,6 +474,7 @@ private:
         uint32 SplitCount = 0;
         uint64 SourceItemGuid=0;
         uint64 SourceVendorGuid=0;
+        uint64 SourceGuildBankGuid = 0;
         uint32 SourceVendorSlot=0;
         uint64 SourcePetGuid = 0;
     };

@@ -777,6 +777,7 @@ public:
     TArray<FGuildBankTransaction> GuildBankTransactions[GuildBankMaxTabs + 1];
     uint32 GuildBankLogRevision = 0;
     uint32 GuildBankLogRefreshRevision[GuildBankMaxTabs + 1] = {};
+    TOptional<uint32> GuildBankLogRequestedAt[GuildBankMaxTabs + 1];
     bool CanReadGuildBankLog(uint8 Tab) const;
     bool RequestGuildBankLog(uint8 Tab);
     uint64 GuildBankGuid = 0;
@@ -792,11 +793,22 @@ public:
     bool QueryGuildBankTab(uint8 Tab);
     void CloseGuildBank();
     bool CanViewGuildBankTab(uint8 Tab) const;
+    uint32 GetGuildBankTabCost() const;
+    bool CanBuyGuildBankTab() const;
+    bool BuyGuildBankTab();
+    bool CanEditGuildBankTabInfo(uint8 Tab) const;
+    bool SetGuildBankTabInfo(uint8 Tab, const FString& Name, const FString& Icon);
+    bool CanEditGuildBankText(uint8 Tab) const;
+    const FString* GetGuildBankText(uint8 Tab) const;
+    bool QueryGuildBankText(uint8 Tab);
+    bool SetGuildBankText(uint8 Tab, const FString& Text);
+    uint32 GuildBankTextRevision[GuildBankMaxTabs] = {};
     bool IsGuildBankRefreshing() const { return GuildBankAwaitingPermissions || GuildBankAwaitingActivation; }
     enum class EGuildBankWithdrawal { Ignored, Denied, LimitReached, Sent, InvalidDestination };
     EGuildBankWithdrawal WithdrawGuildBankItem(uint8 Tab, uint8 Slot, double Now);
     EGuildBankWithdrawal WithdrawGuildBankItemToBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count, double Now);
     EGuildBankWithdrawal DepositGuildBankItemFromBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count, double Now);
+    EGuildBankWithdrawal AutoDepositGuildBankItem(uint8 Tab, uint8 Bag, uint8 BagSlot, double Now);
     EGuildBankWithdrawal MoveGuildBankItem(uint8 FromTab, uint8 FromSlot, uint8 ToTab, uint8 ToSlot, uint32 Count, double Now);
     bool IsGuildBankItemLocked(uint8 Tab, uint8 Slot) const;
     bool IsGuildBankBagSlotLocked(uint8 Bag, uint8 BagSlot) const;
@@ -1485,6 +1497,8 @@ private:
     void HandleGuildBankList(FPacketReader& R);
     void HandleGuildBankMoneyAllowance(FPacketReader& R);
     void HandleGuildBankLog(FPacketReader& R);
+    void HandleGuildBankText(FPacketReader& R);
+    void ClearGuildBankText(uint8 Tab);
     void ClearGuildBankLogs();
     void CheckGuildBankMembership();
     void PrepareGuildBankRefresh();
@@ -1492,7 +1506,7 @@ private:
     uint64 CountCarriedGuildBankItem(uint32 ItemId) const;
     void ReconcileGuildBankWithdrawal();
     void FinishGuildBankWithdrawal(EGuildBankWithdrawalFailure Failure = EGuildBankWithdrawalFailure::None);
-    TOptional<EGuildBankWithdrawal> CheckGuildBankItemMove(uint8 Tab, uint8 Slot);
+    TOptional<EGuildBankWithdrawal> CheckGuildBankItemMove(uint8 Tab);
     EGuildBankWithdrawal MoveGuildBankItemWithBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count,
         bool bDeposit, double Now);
     struct FPendingGuildBankWithdrawal
@@ -1514,6 +1528,7 @@ private:
         uint32 ExpectedBagCount = 0;
         uint64 BagItemGuid = 0;
         bool bDeposit = false;
+        uint64 VaultTotalBefore = 0;
     };
     TOptional<FPendingGuildBankWithdrawal> PendingGuildBankWithdrawal;
     struct FPendingGuildBankSlotMove
@@ -1543,8 +1558,10 @@ private:
         uint32 ExpectedWallet;
         double SentAt;
         uint32 Amount;
+        uint32 Guild;
         bool bSawDebit = false;
         bool bSawBankCredit = false;
+        TOptional<uint32> RequestedLogRevision = {};
     };
     TOptional<FPendingGuildBankDeposit> PendingGuildBankDeposit;
     struct FPendingGuildBankMoneyWithdrawal
@@ -1570,6 +1587,8 @@ private:
     bool GuildBankAwaitingActivation = false;
     bool GuildBankTabPending[GuildBankMaxTabs] = {};
     bool GuildBankTabsToReload[GuildBankMaxTabs] = {};
+    TOptional<FString> GuildBankTabText[GuildBankMaxTabs];
+    bool GuildBankTextRequested[GuildBankMaxTabs] = {};
     bool GuildBankLogsPending[GuildBankMaxTabs + 1] = {};
     void HandleTabardOpen(FPacketReader& R);
     void HandleTabardResult(FPacketReader& R);

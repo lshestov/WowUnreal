@@ -595,6 +595,11 @@ int Use(lua_State* L)
         if(Item->GetField(ItemField::FLAGS)&0x1000) { C->ConnectionManager->RequestItemRefundInfo(Item->Guid); if(!H.ItemRefunds.Contains(Item->Guid) || H.PlayedTimeReceived<=0) return 0; }
         C->ConnectionManager->SendSellItem(H.Merchant.Guid,Item->Guid,0); return 0;
     }
+    if (Item && C->ConnectionManager->PacketHandler.GuildBankOpen)
+    {
+        WowLuaApi::AutoDepositGuildBankBagItem(*C, *Item, Bag, Slot);
+        return 0;
+    }
     const bool bGift = Item && Item->IsWrapped();
     if (!bGift && T && T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item->Guid, T->StartQuest);
     else if (!bGift && T && (T->PageText || Item->HasLetterText())) C->ConnectionManager->SendReadItem(B, S, Item->Guid);

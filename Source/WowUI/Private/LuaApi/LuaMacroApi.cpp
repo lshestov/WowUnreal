@@ -8,6 +8,38 @@
 #include "WowEventSystem.h"
 #include "WowFrameManager.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Mpq/MpqManager.h"
+
+const TArray<FString>& FWowMacros::ItemIcons(lua_State* L)
+{
+    static TArray<FString> Values;
+    static int32 ItemCount = -1;
+    static FString ArchiveRoot;
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Archives = Context && Context->FrameManager ? Context->FrameManager->GetMpqManager() : nullptr;
+    const bool bLoaded = Archives && Archives->IsInitialized();
+    const FString Root = bLoaded ? Archives->GetDataPath() : FString();
+    const auto& Items = FDbcStore::Get().ItemDisplayInfo();
+    if (ItemCount != Items.Num() || ArchiveRoot != Root)
+    {
+        ItemCount = Items.Num();
+        ArchiveRoot = Root;
+        Values = {TEXT("Interface\\Icons\\INV_Misc_QuestionMark")};
+        TSet<FString> Seen{Values[0].ToLower()};
+        for (const auto& Row : Items.GetAll())
+        {
+            if (Row.Icon1.IsEmpty()) continue;
+            FString Path = Row.Icon1.Replace(TEXT("/"), TEXT("\\"));
+            if (!Path.Contains(TEXT("\\"))) Path = TEXT("Interface\\Icons\\") + Path;
+            bool bAlreadyInSet = false;
+            Seen.Add(Path.ToLower(), &bAlreadyInSet);
+            // Some display rows name obsolete icons absent from the installed archives.
+            if (!bAlreadyInSet && (!bLoaded || Archives->FileExists(Path + TEXT(".blp"))))
+                Values.Add(MoveTemp(Path));
+        }
+    }
+    return Values;
+}
 
 #if __has_include("lua.h")
 extern "C" {
@@ -115,6 +147,18 @@ void FWowMacros::RegisterApi(lua_State* L)
 {
     Register(L,"GetNumMacroIcons",[](lua_State* S)->int { lua_pushinteger(S,Icons().Num()); return 1; });
     Register(L,"GetMacroIconInfo",[](lua_State* S)->int { const int32 I=luaL_checkinteger(S,1)-1; if(Icons().IsValidIndex(I)) lua_pushstring(S,TCHAR_TO_UTF8(*Icons()[I])); else lua_pushnil(S); return 1; });
+    Register(L, "GetNumMacroItemIcons", [](lua_State* S) -> int {
+        lua_pushinteger(S, ItemIcons(S).Num());
+        return 1;
+    });
+    Register(L, "GetMacroItemIconInfo", [](lua_State* S) -> int {
+        const lua_Number Index = luaL_checknumber(S, 1);
+        const auto& Items = ItemIcons(S);
+        if (Index >= 1 && Index <= Items.Num() && Index == int32(Index))
+            lua_pushstring(S, TCHAR_TO_UTF8(*Items[int32(Index) - 1]));
+        else lua_pushnil(S);
+        return 1;
+    });
     Register(L,"_IdleWowTextLength",[](lua_State* S)->int { const FString Text=UTF8_TO_TCHAR(luaL_checkstring(S,1)); lua_pushinteger(S,Text.Len()); return 1; });
     Register(L,"_IdleWowResolveMacroSpell",[](lua_State* S)->int { const uint32 Id=ResolveSpell(S); if(Id) lua_pushinteger(S,Id); else lua_pushnil(S); return 1; });
     Register(L,"_IdleWowResolveMacroItem",[](lua_State* S)->int { const auto Item=ResolveItem(S); if(Item.Id) lua_pushinteger(S,Item.Id); else lua_pushnil(S); return 1; });

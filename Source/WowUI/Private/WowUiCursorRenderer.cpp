@@ -86,7 +86,7 @@ void FWowUiCursorRenderer::Tick(lua_State* L)
         if(Type==TEXT("item")) { Path=WowLuaApi::ItemIconForUi(&Context,Id); Count=Connection->GetCursorItemCount(); }
         else if(Type==TEXT("pet")) Path = Detail;
         else if(Type==TEXT("merchant")) Path=WowLuaApi::ItemIconForUi(&Context,Connection->GetCursorMerchantItemId());
-        else if(Type==TEXT("money")) Path=ApiIcon(L,"GetCoinIcon",Id);
+        else if(Type==TEXT("money") || Type==TEXT("guildbankmoney")) Path=ApiIcon(L,"GetCoinIcon",Id);
         else if(Type==TEXT("action")) Path=ApiIcon(L,"GetActionTexture",Id);
         else if(Type==TEXT("spell")) Path=ApiIcon(L,"GetSpellTexture",Id);
         else if(Type==TEXT("macro")) Path=ApiIcon(L,"GetMacroInfo",Id,2,3);

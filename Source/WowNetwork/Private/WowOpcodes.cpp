@@ -233,6 +233,10 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_FRIEND_STATUS:            return TEXT("SMSG_FRIEND_STATUS");
     case SMSG_GUILD_ROSTER:             return TEXT("SMSG_GUILD_ROSTER");
     case SMSG_GUILD_EVENT:              return TEXT("SMSG_GUILD_EVENT");
+    case CMSG_GUILD_BANK_BUY_TAB:       return TEXT("CMSG_GUILD_BANK_BUY_TAB");
+    case CMSG_GUILD_BANK_UPDATE_TAB:    return TEXT("CMSG_GUILD_BANK_UPDATE_TAB");
+    case MSG_QUERY_GUILD_BANK_TEXT:     return TEXT("MSG_QUERY_GUILD_BANK_TEXT");
+    case CMSG_SET_GUILD_BANK_TEXT:      return TEXT("CMSG_SET_GUILD_BANK_TEXT");
     case SMSG_CHANNEL_NOTIFY:           return TEXT("SMSG_CHANNEL_NOTIFY");
     case SMSG_GROUP_LIST:               return TEXT("SMSG_GROUP_LIST");
     case SMSG_PARTY_COMMAND_RESULT:     return TEXT("SMSG_PARTY_COMMAND_RESULT");

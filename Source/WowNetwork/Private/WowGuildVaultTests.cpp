@@ -536,9 +536,11 @@ bool FWowGuildVaultDepositTest::RunTest(const FString&)
 
     FWowPacketHandler Handler;
     TArray<TArray<uint8>> Deposits;
+    int32 MoneyQueries = 0;
     Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data)
     {
         if (Op == 0x03EC) Deposits.Add(Data);
+        if (Op == 0x03EE && Data == TArray<uint8>({6})) ++MoneyQueries;
     });
     Handler.EntityManager.LocalPlayerGuid = PlayerGuid;
     auto& Player = Handler.EntityManager.PromoteToTyped(PlayerGuid, WowTypeMask::PLAYER | WowTypeMask::UNIT);
@@ -592,6 +594,189 @@ bool FWowGuildVaultDepositTest::RunTest(const FString&)
     Handler.ResetGuildState();
     TestTrue(TEXT("Session reset drops pending state without a retry"),
         !Handler.PollGuildBankDepositUnconfirmed(48.0) && Deposits.Num() == 4);
+
+    TestEqual(TEXT("An exact debit does not require the money journal"), MoneyQueries, 0);
+    for (int32 Case = 0; Case < 4; ++Case)
+    {
+        Open();
+        Player.SetField(PlayerField::COINAGE, 10000);
+        const double Now = FPlatformTime::Seconds();
+        const int32 Count = Deposits.Num();
+        if (Case == 0) TestTrue(TEXT("A manual log read precedes the deposit"), Handler.RequestGuildBankLog(6));
+        TestTrue(TEXT("Start a deposit before a concurrent debit"),
+            Handler.DepositGuildBankMoney(123, Now) == EResult::Sent);
+        Player.SetField(PlayerField::COINAGE, 9860);
+        Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, GuildWireEvent(17, {"00000001000001CF"}));
+        if (Case == 0)
+        {
+            TArray<uint8> Previous{6, 1};
+            AppendVaultLogRow(Previous, 4, PlayerGuid, 123, 0);
+            Handler.PollGuildBankDepositUnconfirmed(Now);
+            Handler.HandlePacket(0x03EE, Previous);
+            TestTrue(TEXT("A log query sent before the deposit cannot confirm it"),
+                MoneyQueries == 1 && Handler.DepositGuildBankMoney(17, Now) == EResult::Ignored);
+        }
+        TestTrue(TEXT("One combined wallet debit prompts a single fresh log query"),
+            !Handler.PollGuildBankDepositUnconfirmed(Now + 0.1)
+            && !Handler.PollGuildBankDepositUnconfirmed(Now + 0.2)
+            && MoneyQueries == Case + 2 && Deposits.Num() == Count + 1);
+        TArray<uint8> Log{6, 2};
+        AppendVaultLogRow(Log, 4, PlayerGuid, 123, 60);
+        AppendVaultLogRow(Log, 4, Case == 0 ? 99 : PlayerGuid, Case == 1 ? 124 : 123, Case == 2 ? 60 : 0);
+        Handler.HandlePacket(0x03EE, Log);
+        TestTrue(TEXT("Only a fresh matching personal journal entry releases the next explicit action"),
+            (Handler.DepositGuildBankMoney(17, Now + 0.3) == EResult::Sent) == (Case == 3));
+        Handler.ResetGuildState();
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowGuildVaultTabAdministrationTest, "WowUnreal.Network.GuildVaultTabAdministration",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowGuildVaultTabAdministrationTest::RunTest(const FString&)
+{
+    constexpr uint64 Vault = 0xF110000101000011;
+    constexpr uint64 PlayerGuid = 77;
+    FWowPacketHandler Handler;
+    TArray<TPair<uint32, TArray<uint8>>> Sent;
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data) { Sent.Emplace(Op, Data); });
+    Handler.EntityManager.LocalPlayerGuid = PlayerGuid;
+    auto& Player = Handler.EntityManager.PromoteToTyped(PlayerGuid, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Player.SetField(PlayerField::GUILD_ID, 42);
+    Player.SetField(PlayerField::GUILD_RANK, 3);
+    Player.SetField(PlayerField::COINAGE, 5000000);
+
+    Handler.ActivateGuildBank(Vault);
+    Handler.HandlePacket(0x03FD, VaultPermissions(1, 4));
+    TestTrue(TEXT("Repeating an interaction during activation preserves the in-flight response"),
+        Handler.ActivateGuildBank(Vault) && Sent.Num() == 2);
+    Handler.HandlePacket(0x03E8, VaultList(0, true, 0));
+    TestTrue(TEXT("Purchase price is visible independently of the member's purchase permission"),
+        Handler.GetGuildBankTabCost() == 5000000 && !Handler.CanBuyGuildBankTab() && !Handler.BuyGuildBankTab());
+    TestTrue(TEXT("Read-only access permits the text query and denies writes, including a hidden tab with the edit bit"),
+        Handler.QueryGuildBankText(0) && Sent.Last().Key == 0x040A && Sent.Last().Value == TArray<uint8>({0})
+        && !Handler.SetGuildBankText(0, TEXT("Denied")) && !Handler.SetGuildBankText(1, TEXT("Hidden"))
+        && !Handler.QueryGuildBankText(1) && !Handler.SetGuildBankTabInfo(0, TEXT("Denied"), TEXT("Icon")));
+
+    Handler.HandlePacket(0x040A, {0, 'X'});
+    Handler.HandlePacket(0x040A, {0, 'X', 0, 'Y'});
+    Handler.HandlePacket(0x040A, {1, 'X', 0});
+    TestTrue(TEXT("Malformed replies and notes for hidden tabs leave the cache empty"),
+        !Handler.GetGuildBankText(0) && !Handler.GetGuildBankText(1) && Handler.GuildBankTextRevision[0] == 0);
+    Handler.HandlePacket(0x040A, {0, 'H', 'i', 0});
+    const FString* Note = Handler.GetGuildBankText(0);
+    TestTrue(TEXT("The server's text packet publishes the note"), Note && *Note == TEXT("Hi"));
+    Handler.HandlePacket(0x0092, GuildWireEvent(19, {"0"}));
+    TestTrue(TEXT("A text change event requests a server readback"),
+        Sent.Last().Key == 0x040A && Sent.Last().Value == TArray<uint8>({0}));
+
+    Handler.HandlePacket(0x0092, GuildWireEvent(10, {"3", "Member", "5"}));
+    Handler.HandlePacket(0x040A, {0, 'X', 0});
+    TestTrue(TEXT("Permission refresh clears cached text and discards late packets"),
+        !Handler.GetGuildBankText(0) && Handler.GuildBankTextRevision[0] == 2);
+    Handler.HandlePacket(0x03FD, VaultPermissions(5, 0));
+    Handler.HandlePacket(0x03E8, VaultList(0, true, 0));
+    TestTrue(TEXT("An open note is re-queried under the member's refreshed permissions"),
+        Sent.Num() >= 2 && Sent[Sent.Num() - 2].Key == 0x040A && Sent[Sent.Num() - 2].Value == TArray<uint8>({0}));
+    Handler.HandlePacket(0x040A, {0, 'H', 'i', 0});
+    TestTrue(TEXT("The text update right permits a UTF-8 write using the zero-based tab and C string"),
+        Handler.SetGuildBankText(0, TEXT("\u00E9")) && Sent.Last().Key == 0x040B
+        && Sent.Last().Value == TArray<uint8>({0, 0xC3, 0xA9, 0}));
+    Note = Handler.GetGuildBankText(0);
+    TestTrue(TEXT("Sending a text edit waits for the server before replacing the note"), Note && *Note == TEXT("Hi"));
+    TestTrue(TEXT("The wire limit measures UTF-8 bytes and the realm rejects markup"),
+        !Handler.SetGuildBankText(0, FString::ChrN(251, TCHAR(0xE9))) && !Handler.SetGuildBankText(0, TEXT("|Hitem:1")));
+    TestTrue(TEXT("An empty write clears the note"), Handler.SetGuildBankText(0, TEXT(""))
+        && Sent.Last().Key == 0x040B && Sent.Last().Value == TArray<uint8>({0, 0}));
+    Handler.HandlePacket(0x040A, {0, 0});
+    Note = Handler.GetGuildBankText(0);
+    TestTrue(TEXT("A confirmed empty note is distinct from an unloaded note"), Note && Note->IsEmpty());
+
+    Handler.CloseGuildBank();
+    Handler.HandlePacket(0x040A, {0, 'X', 0});
+    Player.SetField(PlayerField::GUILD_RANK, 0);
+    Handler.ActivateGuildBank(Vault);
+    Handler.HandlePacket(0x040A, {0, 'X', 0});
+    Handler.HandlePacket(0x03FD, VaultPermissions(0, 0, 0));
+    Handler.HandlePacket(0x03E8, VaultList(0, true, 0));
+    TestTrue(TEXT("Reopening as leader loads fresh metadata with implicit write rights and no stale text"),
+        !Handler.GetGuildBankText(0) && Handler.CanEditGuildBankText(0) && Handler.CanEditGuildBankTabInfo(1));
+    TestTrue(TEXT("A leader can change a purchased tab's name and icon"),
+        Handler.SetGuildBankTabInfo(1, TEXT("Ore"), TEXT("icon")) && Sent.Last().Key == 0x03EB
+        && Sent.Last().Value == TArray<uint8>({0x11, 0, 0, 1, 1, 0, 0x10, 0xF1, 1, 'O', 'r', 'e', 0, 'i', 'c', 'o', 'n', 0}));
+    TestTrue(TEXT("A tab rename waits for the server, and invalid metadata cannot be submitted"),
+        Handler.GuildBankTabNames[1].Name == TEXT("Gems")
+        && !Handler.SetGuildBankTabInfo(1, FString::ChrN(9, TCHAR(0xE9)), TEXT("icon"))
+        && !Handler.SetGuildBankTabInfo(2, TEXT("New"), TEXT("icon")));
+    Handler.HandlePacket(0x0092, GuildWireEvent(16, {"1", "Ore", "icon"}));
+    TestTrue(TEXT("The server's metadata event publishes the purchased tab's new name and icon"),
+        Handler.GuildBankTabNames[1].Name == TEXT("Ore") && Handler.GuildBankTabNames[1].Icon == TEXT("icon"));
+
+    Player.SetField(PlayerField::COINAGE, 4999999);
+    TestTrue(TEXT("A rich vault does not cover the player's purchase cost"),
+        Handler.GetGuildBankTabCost() == 5000000 && !Handler.CanBuyGuildBankTab() && !Handler.BuyGuildBankTab());
+    Player.SetField(PlayerField::COINAGE, 5000000);
+    Sent.Reset();
+    TestTrue(TEXT("Purchasing sends the banker address, next tab and one readback, suppressing a double click"),
+        Handler.BuyGuildBankTab() && !Handler.BuyGuildBankTab() && Sent.Num() == 2
+        && Sent[0].Key == 0x03EA && Sent[0].Value == TArray<uint8>({0x11, 0, 0, 1, 1, 0, 0x10, 0xF1, 2})
+        && Sent[1].Key == 0x03FD && Handler.GuildBankTabs == 2 && Player.GetField(PlayerField::COINAGE) == 5000000);
+    Handler.HandlePacket(0x0092, GuildWireEvent(15, {}));
+    auto NewPermissions = VaultPermissions(0, 0, 0);
+    NewPermissions[12] = 3;
+    Handler.HandlePacket(0x03FD, NewPermissions); // Unsolicited permissions from the successful purchase.
+    Handler.HandlePacket(0x03FD, NewPermissions);
+    Handler.HandlePacket(0x03FD, NewPermissions);
+    auto Expanded = VaultList(0, true, 0);
+    Expanded[14] = 3;
+    Expanded.Pop();
+    Expanded.Append({0, 0, 0}); // A newly created tab has no name, icon or items.
+    Handler.HandlePacket(0x03E8, Expanded);
+    TestTrue(TEXT("Refresh after a successful purchase publishes the new tab alongside the existing tabs"),
+        Handler.GuildBankTabNames.Num() == 3 && Handler.GuildBankTabNames[2].Name.IsEmpty()
+        && Handler.GetGuildBankTabCost() == 10000000 && Handler.CanViewGuildBankTab(2));
+    TestTrue(TEXT("An open bank requests the new nonzero tab automatically on the catalog refresh"),
+        Sent.Num() >= 2 && Sent[Sent.Num() - 2].Key == 0x03E7
+        && Sent[Sent.Num() - 2].Value == TArray<uint8>({0x11, 0, 0, 1, 1, 0, 0x10, 0xF1, 2, 1}));
+    Handler.HandlePacket(0x03E8, VaultList(2, true, 0, MAX_uint32));
+    constexpr uint8 BagStack = 45;
+    auto& Item = Handler.EntityManager.PromoteToTyped(BagStack, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    Item.Entry = 2589;
+    Item.SetField(ItemField::OWNER, PlayerGuid);
+    Item.SetField(ItemField::STACK_COUNT, 2);
+    Player.SetField(PlayerField::PACK_SLOT_START, BagStack);
+    Handler.ItemTemplates.FindOrAdd(2589).MaxStack = 20;
+    TestTrue(TEXT("The first item deposit works on the newly purchased tab without a second selection"),
+        Handler.GuildBankTabLoaded[2]
+        && Handler.AutoDepositGuildBankItem(2, 0, 1, 30.0) == FWowPacketHandler::EGuildBankWithdrawal::Sent
+        && Sent.Last().Key == 0x03E9 && Sent.Last().Value[9] == 2);
+
+    Handler.CloseGuildBank();
+    Player.SetField(PlayerField::GUILD_ID, 43);
+    Handler.ActivateGuildBank(Vault);
+    auto EmptyPermissions = VaultPermissions(0, 0, 0);
+    EmptyPermissions[12] = 0;
+    Handler.HandlePacket(0x03FD, EmptyPermissions);
+    auto EmptyBank = VaultList(0, true, 0, MAX_uint32);
+    EmptyBank.SetNum(14);
+    EmptyBank.Append({0, 0});
+    Handler.HandlePacket(0x03E8, EmptyBank);
+    Sent.Reset();
+    TestTrue(TEXT("A fresh guild opens with zero tabs and can purchase the first tab for its configured price"),
+        Handler.GuildBankOpen && Handler.GuildBankTabs == 0 && Handler.GetGuildBankTabCost() == 1000000
+        && Handler.BuyGuildBankTab() && Sent.Num() == 2 && Sent[0].Key == 0x03EA && Sent[0].Value[8] == 0);
+    auto FirstPermissions = EmptyPermissions;
+    FirstPermissions[12] = 1;
+    Handler.HandlePacket(0x03FD, FirstPermissions); // Only the explicit purchase readback arrives.
+    TestTrue(TEXT("A permissions readback without the purchase event requests the current catalog"),
+        Sent.Last().Key == 0x03E6 && Handler.IsGuildBankRefreshing());
+    EmptyBank[14] = 1;
+    EmptyBank.Append({0, 0});
+    Handler.HandlePacket(0x03E8, EmptyBank);
+    TestTrue(TEXT("The first tab arrives ready to use with the catalog and leader permissions"),
+        Handler.GuildBankTabs == 1 && Handler.GuildBankTabLoaded[0] && Handler.CanViewGuildBankTab(0)
+        && Handler.CanEditGuildBankTabInfo(0) && Handler.GetGuildBankTabCost() == 2500000);
     return true;
 }
 #endif
