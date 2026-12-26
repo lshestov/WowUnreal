@@ -200,3 +200,33 @@ Generate the four recipes with `python -B make_vault_concurrent_routes.py --outp
 * In `race`, require a 25-byte withdrawal request from each client within 100 ms of the other. Compare both visible tabs, bags and allowances with the saved records. Only one player should own the original seven units. Both sessions should report one journal entry.
 * In `split`, the leader moves three units to Reserve using the test action. The member delays the panel redraw while the real packet updates the cached count. The old click and a simulated held press across the redraw must send no withdrawal. The explicit retry on four must send one 25-byte request. Check both players, the two journal entries and the unused allowance before the retry.
 * Repeat with `scaled` from `make_vault_withdraw_routes.py` on a fresh fixture. The right button must still hit the displayed slot after the open panel shrinks to 75%.
+
+## HUD resizing, vault deposits and tram entry
+
+### Offline HUD
+
+Run `Invoke-OfflineHudCapture.ps1` from the verification directory. Use a fresh name and a disposable profile for each invocation. Pass `-Spec IsolatedInteractions/<file>`.
+
+* Use `resolution-defaults-offline.json` with `-ResX 1280` and `-ResY` set to 900, 800 and 720. Check the initial scales of 0.90, 0.96 and 1.00. The route chooses These Settings in the stock Defaults confirmation, verifies a windowed 1280 by 720 viewport and checks that far clip is unchanged.
+* Run `chat-width-change-offline.json` at 1280 by 900. With a fixed 90% scale the left offset should remain 20% after the width changes to 1440. Verify one floating chat update. Use `chat-wrapped-scroll.json` at the same initial size. Inspect the upper edge at the bottom of history and scroll back to the violet marker.
+* Run `pet-name-ui-scale-setting-offline.json` at 1280 by 900. Use the automatic scale as the baseline for the 75%, 90% and 100% comparisons.
+
+### Guild vault writes
+
+Generate the five routes with `python -B make_vault_deposit_routes.py --output <directory>`. Restore the isolated two-tab fixture between cases with both players offline and the world stopped. Run each pair with the leader first and start the member on the leader's `QA_MOVE vault-ready`. The deposited amounts below are in copper. Check the ledger after ordinary logout.
+
+* For `deposit`, give Banktester 10000 and keep Bankkeeper at 10000. Cancel and try 10001, then accept 123. Check one 12-byte 03EC and one money log event on tab 100. Compare both visible journal rows and the final balance of 123579 with the server.
+* For `cap-member`, give Banktester 10000 and set the guild balance to 2251799813685246, one below AzerothCore's limit. Use only Banktester. Expect one refusal for two copper and a successful retry for one copper in the same window. Require two requests, one journal row and no second error after the timeout interval.
+* For `replace`, set the Reserve linen count to seven. The leader exchanges the two stacks using the isolated fixture. While the member holds the old wool icon, the cache already contains linen. Require zero withdrawals until the member repaints the slot and clicks again. Check the original linen GUID in the backpack, the original wool in Reserve and a remaining allowance of two.
+
+### Remote player entry in Deeprun Tram
+
+```powershell
+python -B make_global_wmo_routes.py --observer Dawnward --arriver Ashwarden --arriver-guid 42 --output tram-routes
+```
+
+Use the arriving character's actual numeric GUID. The generator writes `manifest.json` and two GameplayProbe inputs for each case. Before each case restore both disposable Alliance characters on an isolated Wrath realm to the manifest's positions and orientations on map 369, zone 2257. Use level 80, full health, completed intro cinematics and no active transport, taxi or instance bind. The arriving player must start at the stored Z of −3.25 yards.
+
+Prepare two local auto-login profiles. Launch the Windows Development clients with the manifest's common and per-role arguments, plus the appropriate `-wowdata`, `-character`, `-UserDir`, `-abslog` and `-gameplayprobe` values. Start the second process as soon as the first log contains the specified marker. In `race` the arriving client's frame cap keeps it from sending a movement relay before the observer can load. In `ready` the observer logs its marker once its floor is ready. Each generated route includes ordinary logout.
+
+Compare the observer's create and collision-ready markers in its Unreal log. The `race` case requires the model to spawn before collision is ready. The `ready` case requires the reverse sequence. Verify `platform-pre-relay` in `probe.json` still reports `positionFromCreate=true`, network Z near −325 cm and visual Z within 5 cm of the independently measured −429.6486 cm floor. Verify `platform-settled` after the relay and a received `00EE` heartbeat. Inspect the pre-relay and settled captures. If the measured order misses its expected sequence, repeat from fresh fixture positions. Use the resulting log order before interpreting a pose result.

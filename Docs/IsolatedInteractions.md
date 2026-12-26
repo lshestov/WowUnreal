@@ -263,3 +263,35 @@ The list supplies no item instance GUID. An indistinguishable replacement or a s
 ### Windows sample
 
 The accepted sample in `verified-pass.json` includes the controls on earlier builds. The 24 online sessions completed 700 steps with normal logout and no client errors. Eight offline HUD runs completed 212 more steps. One client on 28E3A6C28F4E reported a 1.62 ms shader preload wait. The final editor run passed 488 tests with no test warnings. Four missing engine PNG files still produced startup warnings. Between FEDCC5C1B5EC and B2170F226F37 only the editor test fixture changed to keep its Slate root alive. The final package receipt is `proof-q4-final.json`. See the [replay guide](../Scripts/Verification/IsolatedInteractions/README.md#foreground-cloak-and-pet-checks).
+
+## December 26 vault deposits, chat and world entry
+
+The Windows evidence is under workspace `logs/wowunreal-packet-audit/queue-e229ffc`, with offline runs under `logs/wowunreal-hud/queue-e229ffc-*`. The starting installation was B2170F226F37 at e229ffc. The [replay guide](../Scripts/Verification/IsolatedInteractions/README.md#hud-resizing-vault-deposits-and-tram-entry) describes the temporary profiles, amounts and controls.
+
+### A deposit from the guild bank window
+
+The original Guild Bank button and confirmation call `DepositGuildBankMoney`. The client had disabled the button and registered a stub. A member can now deposit money even without permission to deposit items in the selected tab. No client-side balance is credited before the reply. A pending transfer survives closing the window and blocks duplicate sends. The client handles an explicit bank-full result immediately. For an ambiguous response the guard checks the player's balance for ten seconds and never retries automatically. A concurrent wallet adjustment coalesced with the deposit can still cause an unconfirmed result.
+
+* In `vault/deposit-r3`, both characters opened the bank. The member used the Slate button and the original popup's input helpers and acceptance callbacks. Cancelling and attempting 10001 copper with 10000 in the wallet each sent zero requests. The accepted 123 copper produced one 12-byte 03EC body. The member ended with 9877 and the guild with 123579. Both windows displayed the same new money log row and the database had one event. The route waits for the text in the scrolling frame as the cache can update before FrameXML paints the transaction.
+* The capped fixture starts one copper below the server limit. Two copper elicited guild command 22 and result 28. The stock string refers to a full tab. The same open window accepted one copper immediately afterwards. Both requests produced just one committed event, and there was no delayed second error.
+* In the equal-count replacement the leader swapped seven wool for seven linen. The member's first right click while the painted wool lagged behind the cache sent no 03E9. The next click after repaint sent one 25-byte withdrawal. The original linen GUID moved to the member's bag, the wool remained in Reserve and two withdrawals remained. The scaled control also matched the ledger after the UI changed to 75%. This covers an update delivered before input. AzerothCore dispatches the inventory transfer by tab and slot, leaving server-side validation after send unresolved.
+
+Within the existing sample of 893 directions, `CMSG_GUILD_BANK_DEPOSIT_MONEY` moved from QA-only to a player send path with wire evidence. The 148 review entries consist of 85 sends and 63 receives. The sample contains 144 directions without a static path, three QA-only sends and one event-only direction.
+
+### Scale, resolution defaults and chat
+
+Wrath's `ScaleToScreenSize` applies the automatic scale from viewport pixels. Replacing the bootstrap root during FrameXML load used to lose this value. In the 1280 by 900 control the scale was 1 even though automatic mode was enabled. The fixed client started at 0.90, 0.96 and 1.00 at heights 900, 800 and 720. The same long pet name retained a positive gap from the player's resource bar through manual scale changes and return to automatic.
+
+The original Resolution panel used to hit a missing `RestoreVideoResolutionDefaults`. After changing the scale to 73%, locking the window and changing gamma, the stock These Settings confirmation restored automatic scale, neutral gamma and an unlocked 1280 by 720 window. The project configuration supplies that size in place of Wrath's adapter selection. The Effects page's far clip was unchanged. These checks cover the tested display settings. Fullscreen persistence, adapter format selection and support for each legacy graphics switch require separate checks.
+
+At 75%, 90% and 100% a partially visible older message used to extend through the upper edge. The scrolling frame now admits whole preceding messages while permitting the newest message to exceed the view. A single upward scroll exposes both the previous long entry and the oldest marker. At a fixed 90%, a 1280 to 1440 width change used to shift the moved window's left margin from 20% to 17.78%. The client now fires one floating chat update and keeps 20% in both manual and automatic modes.
+
+### Late collision in Deeprun Tram
+
+An observer could receive a remote player's create before the first global WMO group streamed. There is no local ADT on map 369. The early ground check used to stop retrying and the observer still saw the original height of −325 cm after loading the platform. The independently sampled VMAP floor is −429.65 cm. An arrival after the platform had loaded already worked on the starting build.
+
+The client now waits for the global WMO's initial collision before settling the model. In the late case the model was created 693 ms before the observer completed streaming. Both orderings put the model at −427.65 cm, 2 cm above the floor, while the network height was still −325 cm. The first movement relay reconciled the network state without a vertical jump. The editor fixture also covers a partial load with a different lower group already present. See `peers/reference.json`, `peers/base-race-pair.json`, `peers/r3-ready-pair.json` and `peers/r3-race-pair.json`.
+
+### Windows verification on E654AD757E66
+
+The final sample includes ten online client sessions with 253 completed steps, ordinary logout and a clean Lua and protocol scan. Eight offline HUD runs completed 119 steps with no warnings. In the equal-count run both clients logged one XAudio2 warning during the same change of Windows output device. Audio continuity during a device switch remains open. Editor ran 491 tests with zero failures and zero test warnings. Four engine PNG files still produced startup warnings. See `verified-pass.json` and `proof-r3-final.json` in the workspace evidence directory.

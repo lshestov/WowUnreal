@@ -82,12 +82,19 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Walk the Menethil ramp and swim below it](Docs/IsolatedInteractions.md#boarding-and-swimming-under-the-same-ramp). Preserve entry depth above a distant seabed. Check a bridge and two vertically separated Dalaran arrivals.
 - [x] [Guard the visible vault stack](Docs/IsolatedInteractions.md#stale-and-concurrent-withdrawals) against a concurrent count change. Compare simultaneous requests, a held press across a refresh, a retry, scaled input and the original merged stack after a world restart.
 
+### December 26 vault, chat and world entry
+
+- [x] [Enable guild bank money deposits](Docs/IsolatedInteractions.md#a-deposit-from-the-guild-bank-window) and compare the member and observer journals with the committed transaction. Exercise cancel, insufficient funds, a full bank and retry. Hold a stale icon when the item changes but the count stays the same.
+- [x] [Match automatic scaling and chat layout](Docs/IsolatedInteractions.md#scale-resolution-defaults-and-chat) at three heights, reset the Resolution panel and resize a moved chat window without changing scale. Check long pet labels and click a bank slot on the smaller panel.
+- [x] [Keep remote players on global WMO floors](Docs/IsolatedInteractions.md#late-collision-in-deeprun-tram) before the first movement relay. Verify both orders of collision and character creation.
+
 ### Next work
 
-- [ ] Replace the vault source with a different item while a withdrawal is in flight. Track server validation of item identity and the persisted source row after a full merge. Test partial withdrawals, deposits and gold separately.
-- [ ] Check remote player placement when global WMO collision arrives late. Compare Valiance Keep exterior lighting with the original at the same time of day.
-- [ ] Obtain matching live 12340 PetName captures at three scales. Check automatic scale on tall screens and resolution defaults. Compare the oldest visible chat line after wrapping at small scales.
-- [ ] Reduce fine camera fade grain at half a yard without losing cloak occlusion. Sample other transport geometries and check stair transitions.
+- [ ] Verify deposits with a concurrent wallet adjustment, the Enter key and a disconnect. Exercise partial item withdrawals and bag-to-bank deposits. Keep gold withdrawal separate until the rank allowance, wallet cap and rejection paths are covered.
+- [ ] Track server item identity validation after a withdrawal request leaves the client and the retained source record after a full merge. Check the slot tooltip during a delayed repaint.
+- [ ] Compare live 12340 PetName captures at three scales. Verify maximized and fullscreen preferences across ReloadUI, inspect refresh-rate choices and compare adapter defaults.
+- [ ] Check the Valiance Keep exterior against the original at the same time of day. Reduce fine camera fade grain at half a yard without losing cloak occlusion. Sample other transport geometries and check stair transitions.
+- [ ] Check audio continuity on a Windows output-device change during play and during logout. Separate engine startup icon warnings from the game client logs.
 
 ## Earlier December 12 Windows results
 
