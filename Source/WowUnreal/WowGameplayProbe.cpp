@@ -1161,7 +1161,8 @@ struct FWowGameplayProbe
     }
 #endif
 
-    bool ProbeHardwareCursor(AWowGameplayController& C, const FString& Label, bool PositionOnly=false)
+    bool ProbeHardwareCursor(AWowGameplayController& C, const FString& Label, bool PositionOnly=false,
+        bool bRequireForeground=false)
     {
 #if PLATFORM_WINDOWS
         auto* Viewport = C.GetWorld()->GetGameViewport();
@@ -1219,6 +1220,13 @@ struct FWowGameplayProbe
         State->SetNumberField(TEXT("win32Flags"), Cursor.flags);
         State->SetBoolField(TEXT("hasHardwareShape"), Cursor.hCursor != nullptr);
         Inspections->SetObjectField(Label, State);
+        if (bRequireForeground && Foreground != Hwnd)
+        {
+            // Before the press the tester may still be bringing the window forward.
+            // If focus changes during capture, release the button and fail the check.
+            if (!PositionOnly) Failure=TEXT("Game window lost foreground during dialog button capture");
+            return false;
+        }
         const bool PositionValid=InsideGame && InClient && OnMonitor && OnTarget;
         if (PositionOnly) return PositionValid;
         if (!PositionValid)
@@ -1365,6 +1373,8 @@ struct FWowGameplayProbe
 
     bool ProbeDialog(AWowGameplayController& C, const FJsonObject& Step, const FString& Op)
     {
+        bool bRequireForeground=false;
+        Step.TryGetBoolField(TEXT("requireForeground"), bRequireForeground);
         if (PendingDialogRelease.IsSet())
         {
             // Observe the cursor after Windows and Slate have had a frame with
@@ -1372,14 +1382,20 @@ struct FWowGameplayProbe
             // the dialog changed while the button was held.
             if (GFrameCounter==DialogPressFrame) return false;
             const FString Inspection=Step.GetStringField(TEXT("label"));
-            const bool CursorWhileHeld=ProbeHardwareCursor(C,Inspection+TEXT("-held"));
+            const bool CursorWhileHeld=ProbeHardwareCursor(C,Inspection+TEXT("-held"),false,bRequireForeground);
             if (!CursorWhileHeld && Failure.IsEmpty()) return false;
             const auto Button=PressedDialogButton.Pin();
-            Inspections->GetObjectField(Inspection)->SetBoolField(TEXT("buttonCapturedWhileHeld"),
-                Button && Button->HasMouseCaptureByUser(FSlateApplication::Get().GetCursorUser()->GetUserIndex(),FSlateApplication::CursorPointerIndex));
+            const bool bCaptured=Button && Button->HasMouseCaptureByUser(
+                FSlateApplication::Get().GetCursorUser()->GetUserIndex(),FSlateApplication::CursorPointerIndex);
+            Inspections->GetObjectField(Inspection)->SetBoolField(TEXT("buttonCapturedWhileHeld"),bCaptured);
             TGuardValue<bool> AllowGameplay(C.bProbeSyntheticKeyboard,true);
             const bool Released=ReleaseNativeDialogButton();
             Inspections->GetObjectField(Inspection)->SetNumberField(TEXT("framesHeld"),GFrameCounter-DialogPressFrame);
+            if (bRequireForeground && !bCaptured && Failure.IsEmpty())
+            {
+                Failure=TEXT("Foreground dialog button did not retain mouse capture");
+                return false;
+            }
             if (CursorWhileHeld && !Released) Failure=TEXT("Dialog did not handle primary mouse release");
             return Released && CursorWhileHeld;
         }
@@ -1491,6 +1507,11 @@ struct FWowGameplayProbe
         Step.TryGetBoolField(TEXT("nativeMouse"), NativeMouse);
         bool Click=false;
         Step.TryGetBoolField(TEXT("click"), Click);
+        if (bRequireForeground && (!Click || !NativeMouse))
+        {
+            Failure=TEXT("Foreground dialog checks require a native mouse click");
+            return false;
+        }
         bool bVirtualBackgroundClick=false;
         Step.TryGetBoolField(TEXT("virtualBackgroundClick"), bVirtualBackgroundClick);
         if (bVirtualBackgroundClick && (!Click || NativeMouse))
@@ -1499,6 +1520,13 @@ struct FWowGameplayProbe
             return false;
         }
 #if PLATFORM_WINDOWS
+        if (bRequireForeground)
+        {
+            // Never reposition the desktop cursor for this check while another app has focus.
+            const auto Native=Window->GetNativeWindow();
+            if (!Native || !Native->GetOSWindowHandle() || Native->GetOSWindowHandle()!=::GetForegroundWindow())
+                return false;
+        }
         const HWND ForegroundBefore=bVirtualBackgroundClick ? ::GetForegroundWindow() : nullptr;
         POINT HardwareBefore{};
         if (bVirtualBackgroundClick)
@@ -1509,9 +1537,9 @@ struct FWowGameplayProbe
                 return false;
         }
 #else
-        if (bVirtualBackgroundClick)
+        if (bVirtualBackgroundClick || bRequireForeground)
         {
-            Failure=TEXT("The virtual background click probe requires Windows focus and cursor diagnostics");
+            Failure=TEXT("The dialog focus probe requires Windows focus and cursor diagnostics");
             return false;
         }
 #endif
@@ -1530,7 +1558,7 @@ struct FWowGameplayProbe
             const FSlateRect ButtonBounds(Geometry.AbsoluteToLocal(Hit.GetAbsolutePositionAtCoordinates(FVector2D::ZeroVector))/LocalSize,
                 Geometry.AbsoluteToLocal(Hit.GetAbsolutePositionAtCoordinates(FVector2D(1,1)))/LocalSize);
             const bool Placed=PlaceNativeDialogPointer(Window,Screen,Relative,ButtonBounds);
-            const bool Ready=ProbeHardwareCursor(C,Step.GetStringField(TEXT("label"))+TEXT("-position"),true);
+            const bool Ready=ProbeHardwareCursor(C,Step.GetStringField(TEXT("label"))+TEXT("-position"),true,bRequireForeground);
             if (!Placed || !Ready) return false;
 #else
             Slate.SetCursorPos(Screen);
@@ -1581,7 +1609,7 @@ struct FWowGameplayProbe
             if (NativeMouse)
             {
 #if PLATFORM_WINDOWS
-                if (!ProbeHardwareCursor(C,Step.GetStringField(TEXT("label"))+TEXT("-position"),true)) return false;
+                if (!ProbeHardwareCursor(C,Step.GetStringField(TEXT("label"))+TEXT("-position"),true,bRequireForeground)) return false;
 #endif
                 DialogPressFrame=GFrameCounter;
                 PendingDialogRelease=Screen;

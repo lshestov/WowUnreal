@@ -105,7 +105,8 @@
       "text": "Accept",
       "click": true,
       "label": "foreground-npc-accept",
-      "timeout": 12,
+      "timeout": 30,
+      "requireForeground": true,
       "nativeMouse": true
     },
     {
