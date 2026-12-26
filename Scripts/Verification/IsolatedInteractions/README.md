@@ -178,3 +178,25 @@ Repeat with `--map 571 --initial-z 616.34 --floor-z 615.314 --observer-swim-z 60
 ## Valiance Keep gate
 
 Use `valiance_gate.py generate <directory>`. Each route specifies its own starting position. Run each with the ordinary visibility settings and validate its capture directory with `valiance_gate.py validate 02 <probe.json>` or `03`. Compare the outward arch and both stone supports, the inside wall and floor, camera room, collision rays and minimap across both traversal orders.
+
+## Foreground, cloak and pet checks
+
+The foreground giver must own the foreground window before the pointer moves and while the button is held. Check `buttonCapturedWhileHeld` and both `gameInForeground` observations. Use the same equipment as the tram route for `tram-cloak-fade-distances.json`. Inspect the nearer arm, both sides of the cloth, first person and restored distance.
+
+Run the offline HUD capture script with `IsolatedInteractions/pet-name-parent-scales-offline.json` to scale the player and pet together. Compare with the local-only pet scale measurements. Use `IsolatedInteractions/pet-name-ui-scale-setting-offline.json` to exercise the resolution controls and verify their saved slider value, effective scale, label and gap. Inspect all four captures.
+
+## Ramp and bridge checks
+
+Use a fresh non-GM warrior at each recipe's `qaPosition` and level. The transport must follow its normal schedule. Leave attachment clear and permit up to 250 seconds for docking.
+
+* `mehley-ramp.json` walks up The Lady Mehley's ramp, over the deck and back to the pier. Check the same ship identifier, grounded local poses and exactly one 038D per boarding or departure. Compare the floor surveys with map and VMAP data.
+* `mehley-ramp-underpass.json` starts in the water below the pier. Check the first waterline sample, passage under the docked ramp, return and saved position without boarding or falling to the bottom.
+* `bridge-underpass.json` uses a fixed Hillsbrad bridge as a control. Check the deck survey and swimmer's height separately. Run both `5273-dalaran-*.json` routes to distinguish a walkable upper floor from a lower volume of water.
+
+## Concurrent guild withdrawals
+
+Generate the four recipes with `python -B make_vault_concurrent_routes.py --output <directory>`. Restore the two-tab fixture before each pair. Launch the leader first, then the member at the leader's `QA_MOVE concurrent-ready` marker. Both clients must share the same monotonic clock. The two temporary characters use whispers to agree on a time.
+
+* In `race`, require a 25-byte withdrawal request from each client within 100 ms of the other. Compare both visible tabs, bags and allowances with the saved records. Only one player should own the original seven units. Both sessions should report one journal entry.
+* In `split`, the leader moves three units to Reserve using the test action. The member delays the panel redraw while the real packet updates the cached count. The old click and a simulated held press across the redraw must send no withdrawal. The explicit retry on four must send one 25-byte request. Check both players, the two journal entries and the unused allowance before the retry.
+* Repeat with `scaled` from `make_vault_withdraw_routes.py` on a fresh fixture. The right button must still hit the displayed slot after the open panel shrinks to 75%.

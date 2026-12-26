@@ -223,3 +223,43 @@ To replay the analysis, capture the isolated step with `-wowstreamprofile -wowpe
 ### Installed results
 
 The accepted sample includes 21 Windows client sessions, 492 steps and clean client logs across two installed builds. The separate offline trace is excluded. Editor passed 487 tests without test warnings. Startup still reports four unavailable engine PNG files. The final package check compares all six deployed artifacts and runtime sources with the staged inputs. See `proof-v4-final.json` for the verification and documentation differences after staging. Reproduction instructions are in the [isolated route guide](../Scripts/Verification/IsolatedInteractions/README.md#right-click-withdrawals).
+
+## Foreground, camera and water checks
+
+The December 26 follow-up used Windows Development at 1280 × 900. The workspace receipts are in `logs/wowunreal-packet-audit/queue-bd2f311/`, with offline pet captures in `logs/wowunreal-hud/queue-bd2f311-pet-*`. Build identifiers below are installed executable SHA-256 prefixes.
+
+### Accepting a quest in the foreground
+
+On AF39D5E724C7 the quest worked, but the development probe could also report success while Windows gave another application focus. On 28E3A6C28F4E, the foreground route waits for the game window before moving the cursor and requires focus again while Slate holds the button. The two observations in `party/fg-q1-capture.json` show the visible game window in front and the cursor on the target. Slate's simulated primary press retained capture. One 16-byte 0189 accepted quest 3702 from the Royal Historian. Both party members had status 3 after logout. This tightened the probe. The player's quest acceptance code is unchanged.
+
+### Close camera and two-sided equipment
+
+Compare `cloak-base/02b-cloak-near-front-quarter.png` with the same view in `cloak-q1`. On the original build the far side of the cloak appeared over the nearer arm. The body and equipment now share a depth-writing dither mask during camera fade and retain the authored sides of each section. The shoulder occludes the cape and the back view still shows the outer fabric. The original translucent effects keep their blend path. The second route (`close-q1`) also held the angle, moved into first person and restored the four-yard camera distance. Fine grain remains visible at very close range, especially at half a yard.
+
+### Boarding and swimming under the same ramp
+
+At Menethil, the pier, ramp and deck on 6AFC64643C60 were within 0.003 yards of the independent collision data. The round trip on The Lady Mehley used one 038D per crossing and no jump. The Hillsbrad bridge control also kept the swimmer below the deck on the original build and on B2170F226F37.
+
+A separate entry beneath the pier exposed a login problem. With feet at −0.75 yards the floor search placed the swimmer on the seabed at −11.0552. The same recipe now lets movement apply its normal immersion threshold when the local player arrives in clear liquid and has no walkable floor within a step. All four samples through and beyond the ramp and back under the pier read −1.5275 yards. There was no transport attachment. At the same horizontal coordinates in Dalaran a submerged arrival could swim and ascend while a dry arrival stayed on the upper floor. The outdoor swimming test also covers shallow water and a tunnel ceiling between the player and exterior water.
+
+### Reopening a merged stack
+
+In `repeat-q2-merge` a member with a full backpack right-clicked seven Wool Cloth. The existing stack of thirteen became twenty. After the test world restarted, `merge-reentry-q2/post-restart.json` confirmed an empty source slot, two remaining withdrawals and the same bag item. The old source `item_instance` row still existed with no references from inventory, guild storage, mail or auctions. The check did not remove the row or alter server code.
+
+### UI scale and pet names
+
+On 28E3A6C28F4E every slider request returned 1.4068 at this resolution. The client now stores the requested value separately from viewport conversion, respects the checkbox and applies the saved setting to UIParent. At 75%, 90% and 100% the effective root scale was 1.0551, 1.2661 and 1.4068 on FEDCC5C1B5EC. The pet and player scaled together. The long name remained on a single line with a positive gap below the resource bar. The 23-step fixture calls the stock controls' callbacks. A separate editor check verifies old and new input coordinates and the lifetime of a detached Slate overlay.
+
+The original PetFrame XML anchors PetName once and supplies no fixed width. The original font string code derives the missing width from the text. Independent measurements using FRIZQT__.TTF and the six local-scale captures support retaining the full name. Forcing only the pet frame to 75% can overlap the player bar. Scaling the pair or using the normal UI scale control kept them separate. We did not obtain a matching live 12340 screenshot. The supported manual range is the stock slider's 0.64 to 1.00. With the override off, the existing automatic Unreal layout remains in effect.
+
+### Stale and concurrent withdrawals
+
+A member saw seven Wool Cloth but received four on the earlier build. A second client had moved three before the first panel repainted. The button now checks the last displayed item fields against the current slot and the right-button press. A change discards the action without automatically retrying it.
+
+In `concurrent/split-q3-comparison.json` the real server update preceded a deliberately delayed panel refresh. The old click and the simulated held release both left the allowance at three and sent no 03E9. The next click on four sent one request, moved four to the member and left three in Reserve. In `concurrent/race-q4-comparison.json` both clients saw seven and clicked 1.6 ms apart. Each sent one valid request. Only one bag received seven and the journal gained one entry. B2170F226F37 also moved the intended stack by native viewport input after the open panel shrank to 75%.
+
+The list supplies no item instance GUID. An indistinguishable replacement or a swap after transmission still requires server-side validation. The Full Bags tutorial was readable at first login with a reset tutorial state while the editor was starting. The refusal kept all sixteen bag slots, the bank and the daily limit unchanged.
+
+### Windows sample
+
+The accepted sample in `verified-pass.json` includes the controls on earlier builds. The 24 online sessions completed 700 steps with normal logout and no client errors. Eight offline HUD runs completed 212 more steps. One client on 28E3A6C28F4E reported a 1.62 ms shader preload wait. The final editor run passed 488 tests with no test warnings. Four missing engine PNG files still produced startup warnings. Between FEDCC5C1B5EC and B2170F226F37 only the editor test fixture changed to keep its Slate root alive. The final package receipt is `proof-q4-final.json`. See the [replay guide](../Scripts/Verification/IsolatedInteractions/README.md#foreground-cloak-and-pet-checks).

@@ -74,13 +74,20 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 
 [Windows results](Docs/IsolatedInteractions.md#installed-results) cover 21 sessions and 492 steps. Guild bank auto-store gives 03E9 a regular send path. Of the fixed 893 directions, 149 remain under review (86 outgoing, 63 incoming), including four with only QA paths.
 
+### December 26 foreground and collision checks
+
+- [x] [Verify foreground ownership](Docs/IsolatedInteractions.md#accepting-a-quest-in-the-foreground) before moving the cursor and while the NPC quest button holds capture. Check both players' saved quests.
+- [x] [Restore UI scale](Docs/IsolatedInteractions.md#ui-scale-and-pet-names) across player and pet frames, input and detached overlays. Compare the long label with the original FrameXML and font. Check the Full Bags tutorial while starting the editor.
+- [x] [Keep the cloak behind the nearer arm](Docs/IsolatedInteractions.md#close-camera-and-two-sided-equipment) during camera fade and retain both authored faces.
+- [x] [Walk the Menethil ramp and swim below it](Docs/IsolatedInteractions.md#boarding-and-swimming-under-the-same-ramp). Preserve entry depth above a distant seabed. Check a bridge and two vertically separated Dalaran arrivals.
+- [x] [Guard the visible vault stack](Docs/IsolatedInteractions.md#stale-and-concurrent-withdrawals) against a concurrent count change. Compare simultaneous requests, a held press across a refresh, a retry, scaled input and the original merged stack after a world restart.
+
 ### Next work
 
-- [ ] Verify the NPC button with Windows foreground ownership. Compare the long PetName label with the original client at three scales before changing its width.
-- [ ] Exercise simultaneous guild withdrawals with a second member replacing the source. Track server-side validation of the expected item and removal of the unlinked source row after a full merge. Check the original stack after a world restart. Cover split withdrawals, deposits and gold separately.
-- [ ] Correct depth ordering during partial camera fade. At the front quarter angle the two-sided cape can draw over the nearer arm. Keep both faces when they are actually visible.
-- [ ] Sample transport ramps, underpasses and a remote player's first position before global WMO collision finishes loading. Compare the strong exterior blue light at Valiance Keep with the original at the same time of day.
-- [ ] Check the Full Bags tutorial on a busy first login. One diagnostic run had broken glyphs. The isolated installed replay with a fresh tutorial state was readable.
+- [ ] Replace the vault source with a different item while a withdrawal is in flight. Track server validation of item identity and the persisted source row after a full merge. Test partial withdrawals, deposits and gold separately.
+- [ ] Check remote player placement when global WMO collision arrives late. Compare Valiance Keep exterior lighting with the original at the same time of day.
+- [ ] Obtain matching live 12340 PetName captures at three scales. Check automatic scale on tall screens and resolution defaults. Compare the oldest visible chat line after wrapping at small scales.
+- [ ] Reduce fine camera fade grain at half a yard without losing cloak occlusion. Sample other transport geometries and check stair transitions.
 
 ## Earlier December 12 Windows results
 
