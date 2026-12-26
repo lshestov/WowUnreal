@@ -1,0 +1,201 @@
+{
+  "description": "Compare a cloaked human on the Valiance Keep porch with 12340 on the same in-game minute, then zoom into and out of first person.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 571,
+    "zone": 3537,
+    "x": 2131.54464,
+    "y": 5288.52463,
+    "z": 24.68148,
+    "facing": 5.9603013
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 0.75,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',15)==1376 and ShowingCloak()",
+      "timeout": 10
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.18,
+      "y": 0.28
+    },
+    {
+      "op": "time",
+      "minutes": 82
+    },
+    {
+      "op": "inspect_sky_time",
+      "label": "valianceTime",
+      "minutes": 82,
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "capture",
+      "name": "00-default"
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 341.499079,
+      "pitch": -9,
+      "arm": 4,
+      "horizontalFov": 81.7,
+      "minimum": 3.9661288741492746,
+      "maximum": 4.096128874149275,
+      "label": "01-four",
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "inspect_sky_time",
+      "label": "noon",
+      "minutes": 720,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 1.6
+    },
+    {
+      "op": "capture",
+      "name": "01b-day"
+    },
+    {
+      "op": "time",
+      "minutes": 82
+    },
+    {
+      "op": "inspect_sky_time",
+      "label": "night-restored",
+      "minutes": 82,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 1.6
+    },
+    {
+      "op": "capture",
+      "name": "01-four"
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 341.499079,
+      "pitch": -9,
+      "arm": 1,
+      "horizontalFov": 81.7,
+      "minimum": 0.97,
+      "maximum": 1.03,
+      "label": "02-one",
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "02-one"
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 341.499079,
+      "pitch": -9,
+      "arm": 0.5,
+      "horizontalFov": 81.7,
+      "minimum": 0.47,
+      "maximum": 0.53,
+      "label": "03-half",
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "03-half"
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 341.499079,
+      "pitch": -9,
+      "arm": 0,
+      "horizontalFov": 81.7,
+      "minimum": 0,
+      "maximum": 0.03,
+      "label": "04-first",
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "04-first"
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 341.499079,
+      "pitch": -9,
+      "arm": 4,
+      "horizontalFov": 81.7,
+      "minimum": 3.9661288741492746,
+      "maximum": 4.096128874149275,
+      "label": "05-restored",
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "05-restored"
+    }
+  ]
+}

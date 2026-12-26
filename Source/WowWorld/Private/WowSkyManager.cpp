@@ -832,10 +832,12 @@ void AWowSkyManager::LoadLightZones(int32 MapId)
 {
 	CurrentMapId = MapId;
 	MapLights.Empty();
+	LightReference.Reset();
 
 	const FDbcStore& Dbc = FDbcStore::Get();
 	MapTimeOverride.Reset();
-	if (const auto* Map = Dbc.Maps().GetById(static_cast<uint32>(MapId)))
+	const auto* Map = Dbc.Maps().GetById(static_cast<uint32>(MapId));
+	if (Map)
 	{
 		const int32 Minute = Map->TimeOfDayOverride;
 		if (Minute != -1) MapTimeOverride = Minute >= 0 && Minute <= 1440 ? Minute : 720.;
@@ -851,7 +853,12 @@ void AWowSkyManager::LoadLightZones(int32 MapId)
 	}
 
 	MapLights = Dbc.Lights().GetByMap(static_cast<uint32>(MapId));
-	bHasDbcLights = MapLights.Num() > 0;
+	if ((Map || !MapLights.IsEmpty()) && !MapLights.ContainsByPredicate([](const auto* L) { return L->IsGlobal(); }))
+	{
+		// DayNight::LightLoad also uses record 1 when the map has no rows at all.
+		if (const auto* Default = Dbc.Lights().GetById(1)) MapLights.Insert(Default, 0);
+	}
+	bHasDbcLights = !MapLights.IsEmpty();
 
 	UE_LOG(LogWowSky, Log, TEXT("Loaded %d light zones for map %d"), MapLights.Num(), MapId);
 }
@@ -925,8 +932,9 @@ void AWowSkyManager::Tick(float DeltaTime)
 	if (bRefreshEnvironment)
 	{
 		// DBC/room work stays bounded at 10 Hz; it must not quantize shadows.
+		UpdateLightColors();
 		UpdateInteriorUnits(EnvironmentElapsed); EnvironmentElapsed=0;
-		UpdateLightColors(); UpdateOutdoorWaterLighting(); UpdateFog(); UpdateSkydome(); UpdateClouds();
+		UpdateOutdoorWaterLighting(); UpdateFog(); UpdateSkydome(); UpdateClouds();
 	}
 }
 
@@ -1402,9 +1410,22 @@ void AWowSkyManager::UpdateOutdoorWaterLighting()
 	Water->SetLighting(Lighting);
 }
 
+const FWowZoneLighting& AWowSkyManager::ResolveLighting(const FVector& Position) const
+{
+	const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	const FVector Eye = Camera ? Camera->GetCameraLocation() : Position;
+	if (!LightReference.IsSet() || LightReference.GetValue() != Position || LightCamera != Eye)
+	{
+		ZoneLighting.Resolve(CurrentMapId, MapLights, FWowCoordinate::UEToWow(Eye), FWowCoordinate::UEToWow(Position));
+		LightReference = Position;
+		LightCamera = Eye;
+	}
+	return ZoneLighting;
+}
+
 FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVector& PlayerPos, int32 LightBand) const
 {
-	if (MapLights.Num() == 0)
+	const auto Fallback = [&]()
 	{
 		switch (Property)
 		{
@@ -1412,13 +1433,10 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 		case LP_SkyFogColor: return GetFogColorFallback();
 		default: return GetSkyColorFallback();
 		}
-	}
+	};
+	if (MapLights.IsEmpty()) return Fallback();
 
-	FVector WowPos = FWowCoordinate::UEToWow(PlayerPos);
 	const bool bWaterBand = Property >= LP_OceanShallow && Property <= LP_RiverDeep;
-	FLinearColor Result = bWaterBand ? FLinearColor::Transparent : FLinearColor::Black;
-	float TotalWeight = 0.0f;
-	const FLightDbcEntry* DefaultLight = nullptr;
 	const auto Sample = [&](uint32 ParamID)
 	{
 		FLinearColor Value = InterpolateDbcColor(ParamID, Property);
@@ -1438,107 +1456,20 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 		else if (Property == LP_RiverShallow) Value.A = .5f;
 		return Value;
 	};
-
-	for (const FLightDbcEntry* Light : MapLights)
-	{
-		if (Light->IsGlobal())
-		{
-			DefaultLight = Light;
-			continue;
-		}
-
-		FVector LightPos(Light->X, Light->Y, Light->Z);
-		float Dist = FVector::Dist(WowPos, LightPos);
-		if (Dist > Light->FalloffEnd) continue;
-
-		float Weight = 1.0f;
-		if (Dist > Light->FalloffStart && Light->FalloffEnd > Light->FalloffStart)
-		{
-			Weight = 1.0f - (Dist - Light->FalloffStart) / (Light->FalloffEnd - Light->FalloffStart);
-		}
-
-		uint32 ParamID = Light->ParamIDs[LightBand];
-		if (ParamID == 0) continue;
-
-		Result += Sample(ParamID) * Weight;
-		TotalWeight += Weight;
-	}
-
-	if (TotalWeight < 1.0f && DefaultLight)
-	{
-		uint32 DefaultParamID = DefaultLight->ParamIDs[LightBand];
-		if (DefaultParamID != 0)
-		{
-			float DefaultWeight = 1.0f - TotalWeight;
-			Result += Sample(DefaultParamID) * DefaultWeight;
-			TotalWeight += DefaultWeight;
-		}
-	}
-
-	if (TotalWeight > 0.0f)
-	{
-		Result /= TotalWeight;
-	}
-	else
-	{
-		switch (Property)
-		{
-		case LP_SunColor: return GetSunColorFallback();
-		case LP_SkyFogColor: return GetFogColorFallback();
-		default: return GetSkyColorFallback();
-		}
-	}
-
+	const auto Value = ResolveLighting(PlayerPos).Sample<FLinearColor>(LightBand, Sample);
+	if (!Value.IsSet()) return Fallback();
+	const FLinearColor Result = Value.GetValue();
 	// The fog component and the skydome horizon both consume linear RGB.
 	return Property == LP_SkyFogColor ? DecodeLightingBand(Result) : Result;
 }
 
 float AWowSkyManager::BlendZoneFloat(ELightFloatProperty Property, const FVector& PlayerPos, int32 LightBand) const
 {
-	if (MapLights.Num() == 0 || !bHasFloatParams) return 0.0f;
-
-	FVector WowPos = FWowCoordinate::UEToWow(PlayerPos);
-	float Result = 0.0f;
-	float TotalWeight = 0.0f;
-	const FLightDbcEntry* DefaultLight = nullptr;
-
-	for (const FLightDbcEntry* Light : MapLights)
+	if (MapLights.IsEmpty() || !bHasFloatParams) return 0.f;
+	return ResolveLighting(PlayerPos).Sample<float>(LightBand, [&](uint32 ParamID)
 	{
-		if (Light->IsGlobal())
-		{
-			DefaultLight = Light;
-			continue;
-		}
-
-		FVector LightPos(Light->X, Light->Y, Light->Z);
-		float Dist = FVector::Dist(WowPos, LightPos);
-		if (Dist > Light->FalloffEnd) continue;
-
-		float Weight = 1.0f;
-		if (Dist > Light->FalloffStart && Light->FalloffEnd > Light->FalloffStart)
-		{
-			Weight = 1.0f - (Dist - Light->FalloffStart) / (Light->FalloffEnd - Light->FalloffStart);
-		}
-
-		uint32 ParamID = Light->ParamIDs[LightBand];
-		if (ParamID == 0) continue;
-
-		Result += InterpolateDbcFloat(ParamID, Property) * Weight;
-		TotalWeight += Weight;
-	}
-
-	if (TotalWeight < 1.0f && DefaultLight)
-	{
-		uint32 DefaultParamID = DefaultLight->ParamIDs[LightBand];
-		if (DefaultParamID != 0)
-		{
-			float DefaultWeight = 1.0f - TotalWeight;
-			Result += InterpolateDbcFloat(DefaultParamID, Property) * DefaultWeight;
-			TotalWeight += DefaultWeight;
-		}
-	}
-
-	return (TotalWeight > 0.0f) ? Result / TotalWeight : 0.0f;
+		return InterpolateDbcFloat(ParamID, Property);
+	}).Get(0.f);
 }
 
 // ── Fallback (hardcoded) color functions ────────────────────────────────────────

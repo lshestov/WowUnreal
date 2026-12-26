@@ -21,6 +21,7 @@ public:
     void SetServerSurfaceEffects(uint32 Flags, float HoverHeight);
     uint32 GetSurfaceEffects() const { return SurfaceEffects; }
     bool CanArriveInLiquid(const AWowWorldManager& Manager, const FVector& Feet) const;
+    double GetNativeCollisionHeight(const FDbcStore& Dbc) const;
     TOptional<double> GetGroundJumpTime() const { return GroundJumpTime; }
     void ClearGroundJump() { GroundJumpTime.Reset(); }
     void CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival);

@@ -3457,6 +3457,9 @@ void AWowGameplayController::UpdateLocalSplineMovement(float DeltaTime)
     const bool HideRider=Seat && (Seat->Flags & 0x200);
     LocalCharacter->SetVehicleCamera(Base ? Base->VehicleId : 0, Base ? LocalPlayerEntity->Movement.TransportSeat : -1,
         Base ? SpawnedEntityActors.FindRef(Base->Guid).Get() : nullptr);
+    const bool bUseFootCamera = LocalPlayerEntity && !bOfflineUiPreview && !Base &&
+        !LocalPlayerEntity->GetMountDisplayId() && Handler->GetActiveMover() == LocalPlayerEntity->Guid;
+    LocalCharacter->UpdateFootCameraPivot(bUseFootCamera, LocalPlayerEntity ? LocalPlayerEntity->Movement.CollisionHeight : 0.f);
     if (HideRider!=bVehicleHidRider)
     {
         bVehicleHidRider=HideRider;

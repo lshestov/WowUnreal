@@ -1,0 +1,129 @@
+{
+  "description": "Visit Hyjal Summit, which has no Light.dbc rows, then return to the Valiance Keep porch. Expect the light count to change from 97 to 1 and back to 97.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 571,
+    "zone": 3537,
+    "x": 2131.54464,
+    "y": 5288.52463,
+    "z": 24.68148,
+    "facing": 5.9603013
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 0.75,
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')) SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 4259.61 -4233.77 868.199 534 2.53','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        4259.61,
+        -4233.77,
+        868.199
+      ],
+      "tolerance": 6,
+      "timeout": 45
+    },
+    {
+      "op": "wait_world",
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 534
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 16
+    },
+    {
+      "op": "wait",
+      "seconds": 2.5
+    },
+    {
+      "op": "capture",
+      "name": "01-hyjal"
+    },
+    {
+      "op": "wait",
+      "seconds": 10
+    },
+    {
+      "op": "capture",
+      "name": "01b-hyjal-settled"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 2131.54464 5288.52463 24.68148 571 5.9603','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 6,
+      "timeout": 45
+    },
+    {
+      "op": "wait_world",
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 16
+    },
+    {
+      "op": "wait",
+      "seconds": 2.5
+    },
+    {
+      "op": "capture",
+      "name": "02-valiance"
+    }
+  ]
+}

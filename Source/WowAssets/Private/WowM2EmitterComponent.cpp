@@ -15,10 +15,82 @@
 #include "Engine/World.h"
 #include "Engine/Texture2D.h"
 #include "Components/SkeletalMeshComponent.h"
+#if UE_BUILD_DEVELOPMENT
+#include "Misc/CommandLine.h"
+#include "Misc/DefaultValueHelper.h"
+#include "Misc/Parse.h"
+#endif
+
+#if UE_BUILD_DEVELOPMENT
+namespace
+{
+struct FWorldEmitterCaptureSettings
+{
+    int32 PhaseMs;
+    int32 Seed;
+};
+
+TOptional<FWorldEmitterCaptureSettings> ParseWorldEmitterCapture(const TCHAR* CommandLine)
+{
+    FString Phase, Seed;
+    const bool bHasPhase = FParse::Value(CommandLine, TEXT("WowWorldEmitterPhaseMs="), Phase);
+    const bool bHasSeed = FParse::Value(CommandLine, TEXT("WowWorldEmitterSeed="), Seed);
+    if (!bHasPhase && !bHasSeed)
+        return {};
+
+    FWorldEmitterCaptureSettings Settings{};
+    if (!bHasPhase || !bHasSeed || !FDefaultValueHelper::ParseInt(Phase, Settings.PhaseMs) ||
+        !FDefaultValueHelper::ParseInt(Seed, Settings.Seed) || Settings.PhaseMs < 0 || Settings.PhaseMs > 60000)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("WorldEmitterCapture requires -WowWorldEmitterPhaseMs=0..60000 and -WowWorldEmitterSeed=<int32>"));
+        return {};
+    }
+
+    UE_LOG(LogTemp, Display, TEXT("WorldEmitterCapture phaseMs=%d seed=%d"), Settings.PhaseMs, Settings.Seed);
+    return Settings;
+}
+}
+
+bool UWowM2EmitterComponent::ConfigureWorldEmitterCapture()
+{
+    static const auto Settings = ParseWorldEmitterCapture(FCommandLine::Get());
+    if (Settings.IsSet())
+    {
+        WorldCapturePhaseMs = Settings->PhaseMs;
+        WorldCaptureSeed = Settings->Seed;
+    }
+    return Settings.IsSet();
+}
+
+void UWowM2EmitterComponent::CaptureWorldEmitterPhase()
+{
+    constexpr int32 StepMs = 16;
+    Random.Initialize(WorldCaptureSeed);
+    CapturedEmitterTransform = GetComponentTransform();
+    // Billboard bones may query the camera during the simulation. Give the
+    // pre-roll a source-relative view so streaming order cannot change it.
+    const auto OriginalView = CaptureView;
+    CaptureView = CapturedEmitterTransform;
+    const int32 TargetMs = WorldCapturePhaseMs.GetValue();
+    for (int32 TimeMs = 0; TimeMs < TargetMs;)
+    {
+        const int32 DeltaMs = FMath::Min(StepMs, TargetMs - TimeMs);
+        TimeMs += DeltaMs;
+        AnimateBones(float(TimeMs));
+        AdvanceParticles(DeltaMs / 1000.f, float(TimeMs));
+        UpdateRibbons(DeltaMs / 1000.f, AnimationTimeMs);
+    }
+    CaptureView = OriginalView;
+    AnimateBones(float(TargetMs));
+}
+#endif
 
 namespace
 {
 FVector M2Vector(const FVector& V) {return FVector(V.Y,V.X,V.Z)*FWowCoordinate::SCALE;}
+// CM2Model applies a quarter turn around +Z in emitter space before the
+// authored origin and bone. The origin itself stays in model space.
+FVector EmitterVector(const FVector& V) {return M2Vector(FVector(-V.Y,V.X,V.Z));}
 UTexture2D* ParticleTexture(const FString& Path,FMpqManager* Mpq,FWowAssetCache* Cache,int32 Wrap=-1,bool LegacyColor=false)
 {
     const FString Key=FString::Printf(TEXT("particle:%d:%d:"),Wrap,int32(LegacyColor))+Path.ToLower().Replace(TEXT("/"),TEXT("\\"));
@@ -147,7 +219,13 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     }
     if(GetAttachParent()) AddTickPrerequisiteComponent(GetAttachParent());
     StartedAt=LastAt=FPlatformTime::Seconds(); EmitUntil=StartedAt+FMath::Clamp(EmitSeconds>0?EmitSeconds:60.f,.01f,60.f);
-    LoopAnimation=EmitSeconds>OneShotSeconds(*Model)+.1f; Emitting=true; AnimateBones(0); Render(); return true;
+    LoopAnimation=EmitSeconds>OneShotSeconds(*Model)+.1f; Emitting=true;
+#if UE_BUILD_DEVELOPMENT
+    if (WorldCapturePhaseMs.IsSet()) CaptureWorldEmitterPhase();
+    else
+#endif
+        AnimateBones(0);
+    Render(); return true;
 }
 float UWowM2EmitterComponent::OneShotSeconds(const FM2Data& Data)
 {
@@ -351,6 +429,10 @@ void UWowM2EmitterComponent::UpdateRibbons(float Delta,float TimeMs)
 }
 void UWowM2EmitterComponent::RenderRibbons()
 {
+    FTransform SimulationTransform = GetComponentTransform();
+#if UE_BUILD_DEVELOPMENT
+    if (WorldCapturePhaseMs.IsSet()) SimulationTransform = CapturedEmitterTransform;
+#endif
     for(int32 I=0;I<ActiveRibbons.Num();++I)
     {
         const int32 Section=ActiveEmitters.Num()+GeometryPasses.Num()+I; const auto& R=Model->Ribbons[ActiveRibbons[I]];
@@ -363,7 +445,7 @@ void UWowM2EmitterComponent::RenderRibbons()
         for(int32 N=0;N<Nodes.Num();++N)
         {
             const auto& Node=Nodes[N];
-            Positions[N*2]=GetComponentTransform().InverseTransformPosition(Node.Position+Node.Up*Above); Positions[N*2+1]=GetComponentTransform().InverseTransformPosition(Node.Position-Node.Up*Below);
+            Positions[N*2]=SimulationTransform.InverseTransformPosition(Node.Position+Node.Up*Above); Positions[N*2+1]=SimulationTransform.InverseTransformPosition(Node.Position-Node.Up*Below);
             const float U=(Cell%Cols+FMath::Clamp(Node.Age/R.EdgeLifetime,0.f,1.f))/Cols;
             UV[N*2]=FVector2D(U,float(Cell/Cols)/Rows); UV[N*2+1]=FVector2D(U,float(Cell/Cols+1)/Rows); Colors[N*2]=Colors[N*2+1]=Color;
         }
@@ -393,7 +475,8 @@ void UWowM2EmitterComponent::Emit(int32 Index,float TimeMs)
     if(Z!=0) Direction=FVector(Position.X,Position.Y,Position.Z-Z).GetSafeNormal();
     const FVector Velocity=Direction*Speed;
     FParticle P; P.Emitter=Index; P.Local=(E.Flags&0x10)!=0;
-    P.Position=M2Vector(E.Position+Position); P.Velocity=M2Vector(Velocity);
+    P.Position=M2Vector(E.Position)+EmitterVector(Position);
+    P.Velocity=EmitterVector(Velocity);
     if(!P.Local && BoneTransforms.IsValidIndex(E.Bone)) {P.Position=BoneTransforms[E.Bone].TransformPosition(P.Position); P.Velocity=BoneTransforms[E.Bone].TransformVector(P.Velocity);}
     if(!P.Local) {P.Position=GetComponentTransform().TransformPosition(P.Position); P.Velocity=GetComponentTransform().TransformVector(P.Velocity);}
     P.Life=FMath::Clamp(SampleTrack(E.LifeTrack,1)+Random.FRandRange(-1.f,1.f)*E.LifeVariation,.001f,10.f);
@@ -405,6 +488,14 @@ void UWowM2EmitterComponent::Emit(int32 Index,float TimeMs)
 void UWowM2EmitterComponent::TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Function)
 {
     Super::TickComponent(Delta,Type,Function); if(!Model || !Mesh) return;
+#if UE_BUILD_DEVELOPMENT
+    if (WorldCapturePhaseMs.IsSet())
+    {
+        AnimateBones(float(WorldCapturePhaseMs.GetValue()));
+        Render();
+        return;
+    }
+#endif
     const double Now=FPlatformTime::Seconds(); const float Elapsed=FMath::Max(0.f,float(Now-LastAt)),TimeMs=float((Now-StartedAt)*1000); LastAt=Now;
     // Login scenes own their renderer until EndPlay, even after a long pause between frames.
     if(!bGlueScene && !bPersistentGeometry && Emitting && Now>=EmitUntil) StopEmitting();
@@ -441,21 +532,46 @@ void UWowM2EmitterComponent::Render()
     const double Began=FPlatformTime::Seconds();
     FVector Camera=FVector::ZeroVector; FRotator View=FRotator::ZeroRotator; if(auto* PC=GetWorld()->GetFirstPlayerController()) PC->GetPlayerViewPoint(Camera,View);
     if(CaptureView.IsSet()) {Camera=CaptureView->GetLocation();View=CaptureView->Rotator();}
-    const FVector Right=FRotationMatrix(View).GetUnitAxis(EAxis::Y),Up=FRotationMatrix(View).GetUnitAxis(EAxis::Z);
-    const FTransform Transform=GetComponentTransform(); const float SizeScale=Transform.GetScale3D().GetAbsMax()*FWowCoordinate::SCALE;
+    const FRotationMatrix ViewBasis(View);
+    const FVector Right=ViewBasis.GetUnitAxis(EAxis::Y),Up=ViewBasis.GetUnitAxis(EAxis::Z);
+    const FVector Forward=ViewBasis.GetUnitAxis(EAxis::X);
+    const FTransform Transform=GetComponentTransform();
+    FTransform SimulationToWorld = FTransform::Identity;
+#if UE_BUILD_DEVELOPMENT
+    if (WorldCapturePhaseMs.IsSet()) SimulationToWorld = CapturedEmitterTransform.Inverse() * Transform;
+#endif
     for(int32 S=0;S<ActiveEmitters.Num();++S)
     {
         auto* Draw=SectionMeshes.IsValidIndex(S)?SectionMeshes[S].Get():Mesh.Get();
         const auto& E=Model->ParticleEmitters[ActiveEmitters[S]]; const int32 Rows=FMath::Clamp(int32(E.Rows),1,256),Cols=FMath::Clamp(int32(E.Cols),1,256);
         TArray<FVector> Vertices,Normals; TArray<FVector2D> UV; TArray<FLinearColor> Colors; TArray<FProcMeshTangent> Tangents;
         Vertices.SetNumZeroed(PerEmitterCapacity*8); Normals.Init(FVector::UpVector,Vertices.Num()); UV.SetNumZeroed(Vertices.Num()); Colors.Init(FLinearColor::Transparent,Vertices.Num());
-        int32 Slot=0;
-        for(const auto& P:Particles) if(P.Emitter==S && Slot<PerEmitterCapacity)
+        const FTransform Bone=BoneTransforms.IsValidIndex(E.Bone)?BoneTransforms[E.Bone]:FTransform::Identity;
+        // Only flagged sprites inherit the length of the transformed emitter X axis
+        // (model Y, i.e. UE X). Other sizes are already given in world yards.
+        const double SizeScale = FWowCoordinate::SCALE * ((E.Flags & 0x20)
+            ? Transform.TransformVector(Bone.TransformVector(FVector::ForwardVector)).Size() : 1.0);
+        struct FDrawParticle { int32 Index; FVector Center; double Depth; };
+        TArray<FDrawParticle, TInlineAllocator<128>> DrawParticles;
+        for (int32 Index = 0; Index < Particles.Num(); ++Index)
         {
+            const auto& P = Particles[Index];
+            if (P.Emitter != S) continue;
+            const FVector Center = P.Local ? Transform.TransformPosition(Bone.TransformPosition(P.Position)) : SimulationToWorld.TransformPosition(P.Position);
+            DrawParticles.Add({Index, Center, FVector::DotProduct(Center - Camera, Forward)});
+        }
+        // CM2Model maps the authored 0x2 bit to depth sorting in
+        // CParticleEmitter2::BuildParticleVertices. Keep the simulation order.
+        if (E.Flags & 0x2)
+            DrawParticles.StableSort([](const FDrawParticle& A, const FDrawParticle& B) { return A.Depth > B.Depth; });
+        const int32 SlotCount = FMath::Min(DrawParticles.Num(), PerEmitterCapacity);
+        for (int32 Slot = 0; Slot < SlotCount; ++Slot)
+        {
+            const auto& DrawParticle = DrawParticles[Slot];
+            const auto& P = Particles[DrawParticle.Index];
+            const FVector& Center = DrawParticle.Center;
             const float Age=FMath::Clamp(P.Age/P.Life,0.f,1.f); const FVector3f RGB=E.ColorCurve.Sample(Age,FVector3f(1)); const float Alpha=E.AlphaCurve.Sample(Age,1.f);
             const auto Scale=E.ScaleCurve.Sample(Age,FVector2f(1)); const FVector2f Size(Scale.X*(1+P.ScaleSeed.X*E.ScaleVariance.X),Scale.Y*(1+P.ScaleSeed.Y*E.ScaleVariance.Y));
-            const FTransform Bone=BoneTransforms.IsValidIndex(E.Bone)?BoneTransforms[E.Bone]:FTransform::Identity;
-            const FVector Center=P.Local?Transform.TransformPosition(Bone.TransformPosition(P.Position)):P.Position;
             const float Angle=P.Spin+P.Age*P.SpinRate,Cos=FMath::Cos(Angle),Sin=FMath::Sin(Angle);
             const FVector X=Right*Cos+Up*Sin,Y=Up*Cos-Right*Sin;
             const float Corners[4][2]={{-1,1},{-1,-1},{1,1},{1,-1}};
@@ -463,7 +579,7 @@ void UWowM2EmitterComponent::Render()
             {
                 if(!(E.Flags&(Kind==0?0x20000:0x40000))) continue;
                 const int32 Cell=(P.Cell+FMath::Max(0,FMath::FloorToInt((Kind==0?E.HeadCellCurve:E.TailCellCurve).Sample(Age,0.f))))%(Rows*Cols);
-                const FVector Velocity=P.Local?Transform.TransformVector(Bone.TransformVector(P.Velocity)):P.Velocity;
+                const FVector Velocity=P.Local?Transform.TransformVector(Bone.TransformVector(P.Velocity)):SimulationToWorld.TransformVector(P.Velocity);
                 const FVector Tail=-Velocity*FMath::Min(P.Age,FMath::Max(0.f,E.TailLengthUnits));
                 FVector Side=FVector::CrossProduct(Tail,(Camera-Center).GetSafeNormal()).GetSafeNormal(); if(Side.IsNearlyZero()) Side=Right;
                 for(int32 V=0;V<4;++V)
@@ -474,7 +590,6 @@ void UWowM2EmitterComponent::Render()
                     UV[Index]=FVector2D((Cell%Cols+(V>=2?1:0))/float(Cols),(Cell/Cols+(V%2?1:0))/float(Rows)); Colors[Index]=FLinearColor(RGB.X,RGB.Y,RGB.Z,Alpha);
                 }
             }
-            ++Slot;
         }
         if(Draw->GetProcMeshSection(S)) Draw->UpdateMeshSection_LinearColor(S,Vertices,Normals,UV,Colors,Tangents,false);
         else

@@ -199,7 +199,7 @@ bool FWowHudTutorials::RunTest(const FString&)
         Lua.ExecuteString(TEXT(R"lua(
         BACKPACK_CONTAINER = 0
         MainMenuBarBackpackButton = CreateFrame('Button', 'MainMenuBarBackpackButton', UIParent)
-        MainMenuBarBackpackButtonCount = MainMenuBarBackpackButton:CreateFontString('MainMenuBarBackpackButtonCount','OVERLAY')
+        MainMenuBarBackpackButtonCount = MainMenuBarBackpackButton:CreateFontString('MainMenuBarBackpackButtonCount','OVERLAY','NumberFontNormal')
         local count, family = GetContainerNumFreeSlots(0)
         assert(count==15 and family==0)
         count, family = GetContainerNumFreeSlots(1)

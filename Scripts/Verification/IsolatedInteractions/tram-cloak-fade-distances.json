@@ -15,6 +15,10 @@
       "timeout": 12
     },
     {
+      "op": "time",
+      "minutes": 86
+    },
+    {
       "op": "lua_wait",
       "condition": "GetInventoryItemID('player',15) == 1376 and ShowingCloak()",
       "timeout": 12
@@ -96,8 +100,8 @@
       "yaw": 48.87284,
       "pitch": -20,
       "arm": 1.5,
-      "minimum": 1.53,
-      "maximum": 1.64,
+      "minimum": 1.47,
+      "maximum": 1.53,
       "label": "nearInnerCape",
       "timeout": 6
     },
@@ -119,8 +123,8 @@
       "yaw": 48.87284,
       "pitch": -20,
       "arm": 1,
-      "minimum": 1.068,
-      "maximum": 1.168,
+      "minimum": 0.97,
+      "maximum": 1.03,
       "label": "midFront",
       "timeout": 6
     },
@@ -138,8 +142,8 @@
       "yaw": 178.87284,
       "pitch": -20,
       "arm": 1,
-      "minimum": 1.068,
-      "maximum": 1.168,
+      "minimum": 0.97,
+      "maximum": 1.03,
       "label": "midBack",
       "timeout": 6
     },
@@ -157,8 +161,8 @@
       "yaw": 178.87284,
       "pitch": -20,
       "arm": 0.5,
-      "minimum": 0.657,
-      "maximum": 0.757,
+      "minimum": 0.47,
+      "maximum": 0.53,
       "label": "closestBack",
       "timeout": 6
     },
@@ -176,8 +180,8 @@
       "yaw": 178.87284,
       "pitch": -20,
       "arm": 1.5,
-      "minimum": 1.53,
-      "maximum": 1.64,
+      "minimum": 1.47,
+      "maximum": 1.53,
       "label": "nearRearRestored",
       "timeout": 6
     },

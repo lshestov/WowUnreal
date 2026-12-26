@@ -130,6 +130,7 @@ public:
     void SetRealmInputAllowed(bool Allowed);
     void SetControlledUnitMovement(AWowPlayerCharacter* Mover);
     void UpdateControlledUnitCamera();
+    void UpdateFootCameraPivot(bool bUseModelPivot, float CollisionHeight);
     void ApplyRealmKnockback(const FVector& Velocity);
     bool IsRealmKnockback() const { return bRealmKnockback; }
     uint32 GetServerRootFlags() const;
@@ -190,6 +191,12 @@ private:
     FRotator GetMovementHeading() const;
     TWeakObjectPtr<AWowPlayerCharacter> ControlledUnitMovement;
     FVector OwnCameraTargetOffset = FVector::ZeroVector;
+    struct FCameraHeightOffsets
+    {
+        double BoomZ;
+        double SocketZ;
+    };
+    TOptional<FCameraHeightOffsets> CameraHeightBeforeFootPivot;
     void SampleFlightLookPitch();
     FVector ApplyFlightPitch(const FVector& PlanarForward) const;
     bool bAwaitingSpiritRelease = false;

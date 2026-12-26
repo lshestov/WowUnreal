@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "WowZoneLighting.h"
 #include "WowSkyManager.generated.h"
 
 class AWowWorldManager;
@@ -155,6 +156,10 @@ private:
 
 	/** Cached light zone entries for the current map */
 	TArray<const FLightDbcEntry*> MapLights;
+	mutable FWowZoneLighting ZoneLighting;
+	mutable TOptional<FVector> LightReference;
+	mutable FVector LightCamera = FVector::ZeroVector;
+	const FWowZoneLighting& ResolveLighting(const FVector& Position) const;
 
 	/** Whether we have DBC-driven light data loaded */
 	bool bHasDbcLights = false;

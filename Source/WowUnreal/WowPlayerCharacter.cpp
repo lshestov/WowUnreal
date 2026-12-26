@@ -3,6 +3,7 @@
 #include "WowPlayerMovementComponent.h"
 #include "Coord/WowCoordinate.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Formats/M2Types.h"
 #include "Components/CapsuleComponent.h"
 #include "Camera/CameraComponent.h"
 #include "WowCameraBoomComponent.h"
@@ -339,6 +340,50 @@ void AWowPlayerCharacter::UpdateControlledUnitCamera()
 {
     if (const auto* Mover = ControlledUnitMovement.Get())
         CameraBoom->TargetOffset = OwnCameraTargetOffset + Mover->GetActorLocation() - GetActorLocation();
+}
+
+void AWowPlayerCharacter::UpdateFootCameraPivot(bool bUseModelPivot, float CollisionHeight)
+{
+    constexpr int32 CameraAttachmentId = 0x11;
+    constexpr double MinimumPivotYards = 0.8333333;
+    constexpr double EyeOffsetYards = 0.097222224;
+    constexpr double CollisionClearanceYards = 0.16666667;
+    const bool bUseFootCamera = bUseModelPivot && !CameraVehicleId && !ControlledUnitMovement.IsValid() &&
+        !GetCharacterMovement()->IsSwimming() && !IsPlayerFlying() && AnimationController;
+    const auto Model = bUseFootCamera ? AnimationController->GetRuntimeModel() : TSharedPtr<const FM2Data>{};
+    const int32 Index = Model && Model->AttachmentLookup.IsValidIndex(CameraAttachmentId)
+        ? Model->AttachmentLookup[CameraAttachmentId] : INDEX_NONE;
+    const FM2Attachment* Attachment = Model && Model->Attachments.IsValidIndex(Index)
+        ? &Model->Attachments[Index] : nullptr;
+    const double RootScaleZ = GetRootComponent()->GetComponentScale().Z;
+    const double MeshScaleZ = GetMesh()->GetComponentScale().Z;
+    FVector BoomLocation = CameraBoom->GetRelativeLocation();
+    if (!Attachment || Attachment->Id != CameraAttachmentId || !FMath::IsFinite(Attachment->Position.Z) ||
+        !FMath::IsFinite(RootScaleZ) || RootScaleZ <= UE_SMALL_NUMBER ||
+        !FMath::IsFinite(MeshScaleZ) || MeshScaleZ <= UE_SMALL_NUMBER)
+    {
+        if (!CameraHeightBeforeFootPivot.IsSet()) return;
+        BoomLocation.Z = CameraHeightBeforeFootPivot->BoomZ;
+        CameraBoom->SocketOffset.Z = CameraHeightBeforeFootPivot->SocketZ;
+        CameraHeightBeforeFootPivot.Reset();
+    }
+    else
+    {
+        if (!CameraHeightBeforeFootPivot.IsSet())
+            CameraHeightBeforeFootPivot = FCameraHeightOffsets{BoomLocation.Z, CameraBoom->SocketOffset.Z};
+        const auto* Movement = CastChecked<UWowPlayerMovementComponent>(GetCharacterMovement());
+        const double Scale = FWowCoordinate::SCALE;
+        const double NativeHeight = FMath::IsFinite(CollisionHeight) && CollisionHeight > 0.f
+            ? CollisionHeight * Scale : Movement->GetNativeCollisionHeight(FDbcStore::Get());
+        const double Minimum = MinimumPivotYards * Scale;
+        const double Maximum = FMath::Max(Minimum, NativeHeight - CollisionClearanceYards * Scale);
+        const double EyeHeight = (Attachment->Position.Z + EyeOffsetYards) * MeshScaleZ * Scale;
+        const double PivotHeight = FMath::Clamp(EyeHeight, Minimum, Maximum);
+        // Wrath raises the point where the camera traces and looks, in world Z.
+        BoomLocation.Z = (PivotHeight - GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) / RootScaleZ;
+        CameraBoom->SocketOffset.Z = 0.0;
+    }
+    if (!CameraBoom->GetRelativeLocation().Equals(BoomLocation)) CameraBoom->SetRelativeLocation(BoomLocation);
 }
 
 void AWowPlayerCharacter::OnLook(const FInputActionValue& Value)

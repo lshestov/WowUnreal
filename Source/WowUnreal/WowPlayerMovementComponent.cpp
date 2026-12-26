@@ -429,7 +429,7 @@ const FWowEntity* UWowPlayerMovementComponent::GetLocalPlayerEntity() const
         Controller->ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
 }
 
-double UWowPlayerMovementComponent::GetSwimEntryDepth(const FDbcStore& Dbc) const
+double UWowPlayerMovementComponent::GetNativeCollisionHeight(const FDbcStore& Dbc) const
 {
     double Height = CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() * 2.0;
     if (const auto* Player = GetLocalPlayerEntity())
@@ -455,7 +455,12 @@ double UWowPlayerMovementComponent::GetSwimEntryDepth(const FDbcStore& Dbc) cons
             Height = Model->CollisionHeight * ModelScale * ObjectScale * FWowCoordinate::SCALE;
         }
     }
-    return Height * SwimDepthFraction;
+    return Height;
+}
+
+double UWowPlayerMovementComponent::GetSwimEntryDepth(const FDbcStore& Dbc) const
+{
+    return GetNativeCollisionHeight(Dbc) * SwimDepthFraction;
 }
 
 bool UWowPlayerMovementComponent::CanUseOutdoorLiquid(const FWowEntity* LocalPlayer, bool bWorldArrival) const

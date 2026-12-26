@@ -96,8 +96,8 @@
       "yaw": 48.87284,
       "pitch": -20,
       "arm": 1.5,
-      "minimum": 1.53,
-      "maximum": 1.64,
+      "minimum": 1.47,
+      "maximum": 1.53,
       "label": "nearInnerCape",
       "timeout": 6
     },
@@ -111,8 +111,8 @@
       "yaw": 178.87284,
       "pitch": -20,
       "arm": 1.5,
-      "minimum": 1.53,
-      "maximum": 1.64,
+      "minimum": 1.47,
+      "maximum": 1.53,
       "label": "nearRearRestored",
       "timeout": 6
     },

@@ -683,6 +683,17 @@ bool FHudStockChatFont::RunTest(const FString&)
     if (!TestTrue(TEXT("Unit name, level and HP text inherit their stock TTF, height and effects"),F.Lua.ExecuteString(TEXT(R"LUA(
         local owner=CreateFrame('Frame','StockUnitTextProbe',UIParent)
         owner:SetSize(160,100); owner:SetPoint('CENTER')
+        local empty=owner:CreateFontString()
+        local face,height,flags=empty:GetFont()
+        assert(face==nil and height==0 and flags=='' and empty:GetFontObject()==nil)
+        local ok,reason=pcall(empty.SetText,empty,'Text')
+        assert(not ok and reason:find('<unnamed>:SetText(): Font not set',1,true))
+        ok,reason=pcall(empty.SetFormattedText,empty,'%s','Text')
+        assert(not ok and reason:find('<unnamed>:SetFormattedText(): Font not set',1,true))
+        empty:SetFontObject(GameFontNormal)
+        empty:SetFormattedText('%s','Text')
+        assert(empty:GetText()=='Text')
+        empty:Hide()
         local name=owner:CreateFontString('StockUnitName',nil,'GameFontNormalSmall')
         name:SetPoint('CENTER'); name:SetSize(100,10); name:SetText('Diseased Timber Wolf')
         local file,size=name:GetFont(); assert(file:upper()=='FONTS\\FRIZQT__.TTF' and size==10)
@@ -1776,11 +1787,11 @@ bool FHudOptionAnchors::RunTest(const FString&)
     TestTrue(TEXT("Original options-list SetPoint overloads"),F.Lua.ExecuteString(TEXT(R"LUA(
         OptionPanel=CreateFrame('Frame','OptionPanel',UIParent); OptionPanel:SetSize(300,400); OptionPanel:SetPoint('TOPLEFT',UIParent,'TOPLEFT',100,-70)
         OptionRow=CreateFrame('Button','OptionRow',OptionPanel); OptionRow:SetSize(175,18); OptionRow:SetPoint('TOPLEFT',OptionPanel,0,-8)
-        OptionRowText=OptionRow:CreateFontString('OptionRowText'); OptionRowText:SetText('Controls'); OptionRowText:SetPoint('LEFT',8,2)
+        OptionRowText=OptionRow:CreateFontString('OptionRowText',nil,'GameFontNormal'); OptionRowText:SetText('Controls'); OptionRowText:SetPoint('LEFT',8,2)
         OptionRowToggle=CreateFrame('Button','OptionRowToggle',OptionRow); OptionRowToggle:SetSize(14,14); OptionRowToggle:SetPoint('TOPRIGHT',OptionRow,'TOPRIGHT',-6,-1)
         OptionRowText:SetPoint('RIGHT','$parentToggle','LEFT',-2,0)
         OptionNext=CreateFrame('Button','OptionNext',OptionPanel); OptionNext:SetSize(175,18); OptionNext:SetPoint('TOPLEFT','OptionRow',0,-18)
-        OptionLabel=OptionPanel:CreateFontString('OptionLabel'); OptionLabel:SetSize(160,32); OptionLabel:SetPoint('TOPLEFT',OptionPanel,12,-60)
+        OptionLabel=OptionPanel:CreateFontString('OptionLabel',nil,'GameFontNormal'); OptionLabel:SetSize(160,32); OptionLabel:SetPoint('TOPLEFT',OptionPanel,12,-60)
         OptionLabel:SetText('A long options description should wrap inside its explicitly sized text region instead of running beyond the window.')
     )LUA")));
     F.Frames.RefreshLayout();
@@ -2272,7 +2283,7 @@ bool FHudInlineLabels::RunTest(const FString&)
     FMpqManager Mpq; if(!Mpq.Initialize(DataPath)) return false;
     FHudFixture F; F.Frames.SetMpqManager(&Mpq); FWowAssetCache Cache; F.Frames.SetAssetCache(&Cache);
     TestTrue(TEXT("Inline icons participate in measured width and wrapping"),F.Lua.ExecuteString(TEXT(R"LUA(
-        InlineLabel=UIParent:CreateFontString('InlineLabel'); InlineLabel:SetPoint('CENTER',UIParent,'CENTER',0,0)
+        InlineLabel=UIParent:CreateFontString('InlineLabel',nil,'GameFontNormal'); InlineLabel:SetPoint('CENTER',UIParent,'CENTER',0,0)
         InlineLabel:SetText('A'); local before=InlineLabel:GetStringWidth()
         local raw='A|TInterface\\Icons\\INV_Misc_QuestionMark:20:40|t'; InlineLabel:SetText(raw)
         assert(InlineLabel:GetText()==raw and InlineLabel:GetStringWidth()>=before+39)
@@ -2992,11 +3003,11 @@ bool FWowBoundedFontString::RunTest(const FString&)
         local owner=CreateFrame('Frame','FontBoundsOwner',UIParent)
         owner:SetSize(93,38); owner:SetPoint('CENTER')
         local text='Formula: Enchant Weapon - Minor Beastslayer\nRequires Enchanting (90)\nUse: Teaches you the enchantment.'
-        BoundedLabel=owner:CreateFontString('BoundedLabel'); BoundedLabel:SetPoint('TOPLEFT')
+        BoundedLabel=owner:CreateFontString('BoundedLabel',nil,'GameFontNormal'); BoundedLabel:SetPoint('TOPLEFT')
         BoundedLabel:SetSize(93,38); BoundedLabel:SetText(text)
-        FullHeightLabel=owner:CreateFontString('FullHeightLabel'); FullHeightLabel:SetPoint('TOPLEFT')
+        FullHeightLabel=owner:CreateFontString('FullHeightLabel',nil,'GameFontNormal'); FullHeightLabel:SetPoint('TOPLEFT')
         FullHeightLabel:SetWidth(93); FullHeightLabel:SetText(text)
-        RichBoundedLabel=owner:CreateFontString('RichBoundedLabel')
+        RichBoundedLabel=owner:CreateFontString('RichBoundedLabel',nil,'GameFontNormal')
         RichBoundedLabel:SetPoint('TOPLEFT'); RichBoundedLabel:SetPoint('BOTTOMRIGHT')
         RichBoundedLabel:SetText('|cffffffff'..text..'|r')
         assert(BoundedLabel:GetText()==text and FullHeightLabel:GetText()==text)
@@ -3033,7 +3044,7 @@ bool FWowUnitNameEllipsis::RunTest(const FString&)
         local text='Salvaged Siege Engine with Thunderous Cannons'
         names={'FocusFrameTextureFrameName','TargetFrameTextureFrameName','PlayerName'}
         for i,name in ipairs(names) do
-            local label=owner:CreateFontString(name)
+            local label=owner:CreateFontString(name,nil,'GameFontNormalSmall')
             label:SetPoint('CENTER'); label:SetSize(i==1 and 120 or 100,10)
             label:SetText(text)
             assert(label:GetText()==text and label:GetStringWidth()>label:GetWidth())
@@ -3088,7 +3099,7 @@ bool FUiRegionControls::RunTest(const FString&)
         assert(Tex:GetNumPoints()==2 and math.abs(Tex:GetWidth()-Owner:GetWidth())<.1)
         Other=CreateTexture(nil,Owner,'BORDER'); Other:SetSize(30,20); Other:SetPoint('CENTER',Tex,'CENTER')
         assert(Other:GetName()==nil and Other:GetParent()==Owner and select(2,Other:GetPoint())==Tex)
-        Label=Owner:CreateFontString('ControlLabel'); Label:SetSize(180,80); Label:SetPoint('CENTER'); Label:SetText('long words that should wrap onto more than one line')
+        Label=Owner:CreateFontString('ControlLabel',nil,'GameFontNormal'); Label:SetSize(180,80); Label:SetPoint('CENTER'); Label:SetText('long words that should wrap onto more than one line')
         Label:SetJustifyH('RIGHT'); Label:SetJustifyV('BOTTOM'); assert(Label:GetJustifyH()=='RIGHT' and Label:GetJustifyV()=='BOTTOM')
         Label:SetWordWrap(false); assert(not Label:CanWordWrap()); Label:SetWordWrap(true); assert(Label:CanWordWrap()==1)
         Label:SetNonSpaceWrap(true); assert(Label:CanNonSpaceWrap()==1)
@@ -3255,7 +3266,7 @@ bool FButtonStateRegions::RunTest(const FString&)
     auto* Disabled=F.Frames.GetNamedTexture(TEXT("MenuTestDisabledTexture"));
     TestTrue(TEXT("Normal state renders an opaque region with its explicit size"),Normal && Normal->GetRenderOpacity()==1 && Normal->GetVisibility()!=ESlateVisibility::Collapsed && Cast<UCanvasPanelSlot>(Normal->Slot)->GetSize().X>60);
     TestTrue(TEXT("Button icons draw above the empty-slot background"),Cast<UCanvasPanelSlot>(Normal->Slot)->GetZOrder()>Cast<UCanvasPanelSlot>(F.Frames.GetNamedTexture(TEXT("MenuBackground"))->Slot)->GetZOrder());
-    TestTrue(TEXT("A button can use an artwork name label independently from its default caption"),F.Lua.ExecuteString(TEXT("MenuArtwork=MenuTest:CreateFontString('MenuArtwork','ARTWORK'); MenuArtwork:SetText('Member'); MenuArtwork:SetPoint('CENTER')")));
+    TestTrue(TEXT("A button can use an artwork name label independently from its default caption"),F.Lua.ExecuteString(TEXT("MenuArtwork=MenuTest:CreateFontString('MenuArtwork','ARTWORK','GameFontNormal'); MenuArtwork:SetText('Member'); MenuArtwork:SetPoint('CENTER')")));
     const auto* Artwork=F.Frames.GetNamedFontString(TEXT("MenuArtwork"));
     TestTrue(TEXT("Opaque normal button art stays below artwork text"),Artwork && Cast<UCanvasPanelSlot>(Artwork->Slot)->GetZOrder()>Cast<UCanvasPanelSlot>(Normal->Slot)->GetZOrder());
     const auto Rect=F.Frames.GetLayoutRect(Handle);
@@ -4881,7 +4892,7 @@ bool FHudUnitCombatFeedback::RunTest(const FString&)
         F.Lua.ExecuteString(TEXT(R"LUA(
         PortraitRows={}
         Portrait=CreateFrame('Frame','QAPortrait',UIParent)
-        PortraitInk=Portrait:CreateFontString('QAPortraitInk','OVERLAY')
+        PortraitInk=Portrait:CreateFontString('QAPortraitInk','OVERLAY','GameFontNormal')
         CombatFeedback_Initialize(Portrait,PortraitInk,30)
         Portrait:RegisterEvent('UNIT_COMBAT')
         Portrait:SetScript('OnEvent',function(self,event,...)

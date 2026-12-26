@@ -1234,6 +1234,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     }
     const bool IsMailbox=Type==WowGameObjectType::MAILBOX;
     const bool bGuildBank = Type == WowGameObjectType::GUILD_BANK;
+    const bool bGeneric = Type == WowGameObjectType::GENERIC;
     const bool bQuestgiver = Type == WowGameObjectType::QUESTGIVER;
     const bool bFishingNode = Type == WowGameObjectType::FISHING_NODE;
     const bool IsDuelArbiter=Type==DuelArbiterType;
@@ -1287,7 +1288,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     const bool bHasSelection = bExistingSelection || bQuestGoober;
     const bool IsSelectable = bHasSelection && !(Entity.GetGameObjectFlags() & NotSelectable) &&
         (!(bFishingNode || bQuestGoober) || (ConnectionManager && CanHighlightObject(Entity, ConnectionManager->PacketHandler)));
-    const bool HasVisual=DisplayId!=0 && (bHasSelection || Type==SpellFocusType || IsDuelArbiter || bDestructible);
+    const bool HasVisual=DisplayId!=0 && (bHasSelection || bGeneric || Type==SpellFocusType || IsDuelArbiter || bDestructible);
     // ResetAnimState uses the replicated display state. startOpen affects
     // the lock's CheckPropState, not the pose of an already spawned door.
     const bool bOpen = Entity.GetGameObjectState() != ReadyState;
@@ -1509,9 +1510,10 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
                 PosedGameObjectSelections.Add(Entity.Guid, MoveTemp(PosedSelection));
             }
         }
-        if (bExistingSelection && !bFishingNode) AddGameObjectCollision(*Mesh, *Model);
         if (IsReadable) Actor->Tags.Add(TEXT("WowReadableObject"));
     }
+    // Generic objects can have authored geometry without an interaction box.
+    if (bGeneric || (bExistingSelection && !bFishingNode)) AddGameObjectCollision(*Mesh, *Model);
     SyncGameObjectCollision(*Actor, IsSelectable, bSolid, this);
     SpawnedEntityActors.Add(Entity.Guid,Actor);
     if (IsContainerOrSwitch && (Template || bDoor || Type == WowGameObjectType::CHEST))
@@ -1519,7 +1521,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     if (bFishingNode) StartFishingAnimation(Entity, *Actor);
     StartGameObjectDespawn(Entity,*Actor);
     UE_LOG(LogWowGameObjectVisuals,Log,TEXT("%s visual guid=%llu entry=%u display=%u model=%s"),
-        bGuildBank?TEXT("Guild vault"):IsMailbox?TEXT("Mailbox"):bQuestgiver?TEXT("Questgiver"):bFishingNode?TEXT("Fishing node"):IsReadable?TEXT("Readable object"):IsContainerOrSwitch?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
+        bGuildBank?TEXT("Guild vault"):IsMailbox?TEXT("Mailbox"):bQuestgiver?TEXT("Questgiver"):bFishingNode?TEXT("Fishing node"):IsReadable?TEXT("Readable object"):(IsContainerOrSwitch || bGeneric)?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
         Entity.Guid,Entity.Entry,DisplayId,**Path);
 }
 
@@ -1873,9 +1875,20 @@ bool FIdleWowGameObjectQuestgiver::RunTest(const FString&)
         Entity.SetField(GameObjectField::DYNAMIC, QuestActivation);
         Entity.SetField(GameObjectField::BYTES_1, AlternateActiveState | (WowGameObjectType::QUESTGIVER << 8));
         TestTrue(TEXT("An alternate-active questgiver rejects use"), HasGameObjectUseRestriction(Entity));
-        Entity.SetField(GameObjectField::BYTES_1, ReadyState | (5u << 8)); // Generic.
+        Entity.SetField(GameObjectField::BYTES_1, ReadyState | (WowGameObjectType::GENERIC << 8));
         Controller->SyncGameObjectVisual(Entity);
-        TestFalse(TEXT("A generic object cannot gain a visual or selection from this display ID"),
+        auto* Decoration = Controller->SpawnedEntityActors.FindRef(Entity.Guid).Get();
+        TestTrue(TEXT("Changing the questgiver type keeps the model but drops its interaction proxy"),
+            Decoration && Decoration != Actor && !Decoration->IsHidden() &&
+            !FindObjectFast<UBoxComponent>(Decoration, SelectionName));
+        Entity.SetField(GameObjectField::DISPLAY_ID, 5251);
+        Controller->SyncGameObjectVisual(Entity);
+        auto* Tree = Controller->SpawnedEntityActors.FindRef(Entity.Guid).Get();
+        TestTrue(TEXT("The Winter Veil tree loads as scenery without a questgiver hit box"),
+            Tree && Tree != Decoration && !Tree->IsHidden() && !FindObjectFast<UBoxComponent>(Tree, SelectionName));
+        Entity.SetField(GameObjectField::DISPLAY_ID, 0);
+        Controller->SyncGameObjectVisual(Entity);
+        TestFalse(TEXT("A generic object without a display removes the old visual"),
             Controller->SpawnedEntityActors.Contains(Entity.Guid));
     }
     World->DestroyWorld(false);

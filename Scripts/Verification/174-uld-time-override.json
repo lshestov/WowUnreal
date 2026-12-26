@@ -27,7 +27,7 @@
     {"op":"assert_map","id":603},
     {"op":"wait_floor","timeout":16},
     {"op":"inspect_sky_time","label":"timeInside","minutes":0,"timeout":5},
-    {"op":"check_camera_obstacle","entry":0,"yaw":135,"pitch":55,"arm":0.1,"minimum":0.4,"maximum":0.65,"label":"uldOverride","timeout":6},
+    {"op":"check_camera_obstacle","entry":0,"yaw":135,"pitch":55,"arm":0.1,"minimum":0.07,"maximum":0.13,"label":"uldOverride","timeout":6},
     {"op":"wait","seconds":0.55},
     {"op":"capture","name":"02-ulduar-fixed-midnight"},
     {"op":"lua","code":"SendChatMessage('.go xyz -9463.28 64.49 56.5 0 0','SAY')"},

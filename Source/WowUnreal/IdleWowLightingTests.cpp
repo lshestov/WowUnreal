@@ -19,6 +19,8 @@
 #include "Components/SceneComponent.h"
 #include "WowWmoRenderer.h"
 #include "WowWmoLighting.h"
+#include "WowAssetCache.h"
+#include "Formats/AdtTypes.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Mpq/MpqManager.h"
@@ -139,6 +141,29 @@ bool FLightingDataLifecycle::RunTest(const FString&)
         TestTrue(TEXT("The world light stays low and uses a fixed azimuth"),
             Aim.Pitch >= -37.01 && Aim.Pitch <= -19.99 && FMath::IsNearlyEqual(Aim.Yaw, 135., .01));
     }
+    Sky->LoadLightZones(571);
+    Sky->TimeOfDay = 82.;
+    const FVector Gate = FWowCoordinate::WowToUE(2131.54464, 5288.52463, 24.68148);
+    const auto GateBand = Sky->BlendZoneColor(AWowSkyManager::LP_GlobalAmbient, Gate);
+    TestTrue(TEXT("Valiance Keep gets Light 914 at 01:22, not the continent ambient"),
+        GateBand.Equals(FLinearColor(89/255.f, 98/255.f, 107/255.f), 2.f/255.f));
+    TestTrue(TEXT("The zone also controls fog distance"),
+        FMath::IsNearlyEqual(Sky->BlendZoneFloat(AWowSkyManager::FP_FogDistance, Gate),
+                             Sky->InterpolateDbcFloat(616, AWowSkyManager::FP_FogDistance)));
+    const auto CheckZone = [&](const TCHAR* Label, const FVector& Position, FColor Expected)
+    {
+        const auto Color = Sky->BlendZoneColor(AWowSkyManager::LP_GlobalAmbient, FWowCoordinate::WowToUE(Position));
+        TestTrue(Label, Color.Equals(Expected.ReinterpretAsLinear(), 2.f/255.f));
+    };
+    CheckZone(TEXT("Dragonblight Light 825"), FVector(3545.,275.,342.), FColor(71,109,94));
+    CheckZone(TEXT("Sholazar Light 1796"), FVector(4950.,5300.,70.), FColor(87,92,126));
+    CheckZone(TEXT("The overlapping Tundra and Basin contours blend in table order"),
+        FVector(4626.88709,5222.07839,70.), FColor(70,87,115));
+    Sky->LoadLightZones(534);
+    TestTrue(TEXT("Hyjal Summit has a map entry but zero light rows"),
+        Dbc.Maps().GetById(534) && Dbc.Lights().GetByMap(534).IsEmpty());
+    TestTrue(TEXT("Hyjal Summit inherits the default light after leaving Northrend"),
+        Sky->bHasDbcLights && Sky->MapLights.Num() == 1 && Sky->MapLights[0]->ID == 1);
     Sky->TimeOfDay = 630.;
     auto* Manager=World->SpawnActor<AWowWorldManager>();
     TestTrue(TEXT("Selecting Kalimdor succeeds"),Manager->SelectMap(1));
@@ -340,6 +365,67 @@ bool FLightingWmoBake::RunTest(const FString&)
     World->DestroyWorld(false); GEngine->DestroyWorldContext(World);
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLightingWmoExterior, "WowUnreal.Lighting.WmoUnifiedExterior", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FLightingWmoExterior::RunTest(const FString&)
+{
+    FString DataPath;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath))
+    {
+        AddError(TEXT("Supply existing -wowdata"));
+        return false;
+    }
+    FMpqManager Mpq;
+    if (!Mpq.Initialize(DataPath)) return false;
+    const FString Model = TEXT("WORLD\\WMO\\NORTHREND\\BUILDINGS\\HUMAN\\ND_HUMAN_BOREANALLIANCETOWN_BARRACKS\\ND_HUMAN_BOREANALLIANCETOWN_BARRACKS");
+    const FString Path = Model + TEXT(".WMO");
+    TArray<uint8> Raw;
+    if (!TestTrue(TEXT("Read the Valiance Keep barracks root"), Mpq.ReadFile(Path, Raw))) return false;
+    auto Root = FWmoParser::ParseRoot(Raw);
+    if (!TestEqual(TEXT("Barracks root comes from the original client"), Root.RootId, 5057u)) return false;
+    if (!TestTrue(TEXT("Read the exterior gate group"), Mpq.ReadFile(Model + TEXT("_003.WMO"), Raw))) return false;
+    auto Group = FWmoParser::ParseGroup(Raw);
+    const int32 Black = Group.VertexColors.Find(FColor(0, 0, 0));
+    const int32 Tinted = Group.VertexColors.Find(FColor(24, 18, 6));
+    const auto Lighting = FWowWmoLighting::Prepare(Root, Group);
+    if (!TestTrue(TEXT("The gate has black and tinted authored vertices"), Lighting.IsValidIndex(Black) && Lighting.IsValidIndex(Tinted))) return false;
+    TestTrue(TEXT("A black MOCV contributes no extra exterior light"), Lighting[Black].Equals(FLinearColor(0, 0, 0, 1)));
+    TestTrue(TEXT("A tinted MOCV contributes twice its encoded RGB"),
+        Lighting[Tinted].Equals(FLinearColor(48.f / 255.f, 36.f / 255.f, 12.f / 255.f, 1.f)));
+    Group.Flags &= ~0x48u;
+    const auto InteriorLighting = FWowWmoLighting::Prepare(Root, Group);
+    TestTrue(TEXT("The same MOCV in an interior keeps the root ambient"),
+        InteriorLighting[Black].Equals(FLinearColor(71.f / 255.f, 55.f / 255.f, 49.f / 255.f, 0.f)));
+
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    Root.Doodads.Reset();
+    const auto CheckSpecular = [&](const TCHAR* Label, uint32 Shader, float Expected)
+    {
+        FWowAssetCache Cache;
+        Root.Materials[Group.Batches[0].MaterialIndex].Shader = Shader;
+        auto* Wmo = FWowWmoRenderer::SpawnWmo(World, Path, FAdtWmoPlacement(), &Mpq, &Cache, nullptr, &Root, 3, 1);
+        auto* Mesh = Wmo ? FindObjectFast<UStaticMeshComponent>(Wmo, TEXT("WmoGroup_3")) : nullptr;
+        if (TestNotNull(TEXT("Gate group enters the normal WMO material path"), Mesh))
+        {
+            auto* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0));
+            float Specular = -1.f;
+            TestTrue(Label, Material && Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Specular")), Specular) &&
+                FMath::IsNearlyEqual(Specular, Expected));
+        }
+        if (Wmo) Wmo->Destroy();
+    };
+    if (TestTrue(TEXT("The first gate batch uses the diffuse shader"), !Group.Batches.IsEmpty() &&
+            Root.Materials.IsValidIndex(Group.Batches[0].MaterialIndex) && Root.Materials[Group.Batches[0].MaterialIndex].Shader == 0))
+    {
+        CheckSpecular(TEXT("Stock diffuse gate has no specular response"), 0, 0.f);
+        CheckSpecular(TEXT("Opaque variant has no specular response"), 4, 0.f);
+        CheckSpecular(TEXT("Specular variant retains the current material response"), 1, .05f);
+    }
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLightingDbcUnits,"WowUnreal.Lighting.DbcCoordinatesAndUnits",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FLightingDbcUnits::RunTest(const FString&)
 {

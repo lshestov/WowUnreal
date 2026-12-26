@@ -17,6 +17,7 @@ UCLASS(ClassGroup=(WowAssets))
 class WOWASSETS_API UWowM2EmitterComponent : public USceneComponent
 {
     friend class FGraphicsParticleDensity;
+    friend class FWowM2WorldEmitterCapture;
     GENERATED_BODY()
 public:
     UWowM2EmitterComponent();
@@ -38,6 +39,9 @@ public:
     // budget for the full-screen login model. Spell/character callers retain
     // their existing material path and particle budgets.
     void ConfigureGlueScene() {bGlueScene=true;}
+#if UE_BUILD_DEVELOPMENT
+    bool ConfigureWorldEmitterCapture();
+#endif
     void SetGlueLighting(const FWowGlueLighting& Lighting) { GlueLighting = Lighting; }
     virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Function) override;
     virtual void OnComponentDestroyed(bool Hierarchy) override;
@@ -66,6 +70,12 @@ private:
     int32 PerEmitterCapacity=0;
     TArray<FTransform> BoneTransforms;
     TOptional<FTransform> CaptureView;
+#if UE_BUILD_DEVELOPMENT
+    TOptional<int32> WorldCapturePhaseMs;
+    int32 WorldCaptureSeed=0;
+    FTransform CapturedEmitterTransform=FTransform::Identity;
+    void CaptureWorldEmitterPhase();
+#endif
     TArray<int32> GeometryPasses,ActiveRibbons;
     TArray<TArray<int32>> GeometryVertices,GeometryTriangles;
     struct FRibbonNode {FVector Position,Up; float Age=0;};

@@ -10,12 +10,12 @@
     {"op":"move_pointer","x":0.04,"y":0.55},
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and GetInventoryItemID('player',16))"},
     {"op":"time","minutes":0},
-    {"op":"check_camera_obstacle","entry":0,"yaw":135,"pitch":55,"arm":1,"minimum":1.10,"maximum":1.14,"label":"nearModelBeforeFirstPerson","timeout":4},
+    {"op":"check_camera_obstacle","entry":0,"yaw":135,"pitch":55,"arm":1,"minimum":0.97,"maximum":1.03,"label":"nearModelBeforeFirstPerson","timeout":4},
     {"op":"mouse_wheel","delta":1,"expectedZoom":true,"timeout":3},
     {"op":"mouse_wheel","delta":1,"expectedZoom":true,"timeout":3},
-    {"op":"wait_camera_distance","minimumYards":0.45,"maximumYards":0.55,"minimumArmYards":0,"maximumArmYards":0.001,"label":"wheelReachedFirstPerson","timeout":4},
+    {"op":"wait_camera_distance","minimumYards":0,"maximumYards":0.001,"minimumArmYards":0,"maximumArmYards":0.001,"label":"wheelReachedFirstPerson","timeout":4},
     {"op":"capture","name":"01-first-person-looking-up"},
-    {"op":"check_camera_obstacle","entry":0,"yaw":135,"pitch":-15,"arm":4,"minimum":4,"maximum":4.4,"label":"thirdPersonRestored","timeout":4},
+    {"op":"check_camera_obstacle","entry":0,"yaw":135,"pitch":-15,"arm":4,"minimum":3.97,"maximum":4.03,"label":"thirdPersonRestored","timeout":4},
     {"op":"capture","name":"02-third-person-body-and-equipment"}
   ]
 }

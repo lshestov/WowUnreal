@@ -55,14 +55,14 @@ bool FHudHiddenPetStable::RunTest(const FString&)
     if (!TestTrue(TEXT("Create the stock handler's widgets, with the window hidden"), Lua.ExecuteString(TEXT(R"LUA(
         local frame=CreateFrame('Frame','PetStableFrame',UIParent)
         PetStableFramePortrait=frame:CreateTexture('PetStableFramePortrait')
-        PetStableLevelText=frame:CreateFontString('PetStableLevelText')
+        PetStableLevelText=frame:CreateFontString('PetStableLevelText',nil,'GameFontNormal')
         PetStableModel=CreateFrame('PlayerModel','PetStableModel',frame)
         PetStableCurrentPet=CreateFrame('CheckButton','PetStableCurrentPet',frame)
         PetStablePetInfo=CreateFrame('Frame','PetStablePetInfo',frame)
         PetStablePurchaseButton=CreateFrame('Button','PetStablePurchaseButton',frame)
-        PetStableCostLabel=frame:CreateFontString('PetStableCostLabel')
+        PetStableCostLabel=frame:CreateFontString('PetStableCostLabel',nil,'GameFontNormal')
         PetStableCostMoneyFrame=CreateFrame('Frame','PetStableCostMoneyFrame',frame)
-        PetStableSlotText=frame:CreateFontString('PetStableSlotText')
+        PetStableSlotText=frame:CreateFontString('PetStableSlotText',nil,'GameFontNormal')
         GameTooltip=CreateFrame('GameTooltip','GameTooltip',UIParent)
         for slot=1,NUM_PET_STABLE_SLOTS do
             local name='PetStableStabledPet'..slot

@@ -25,9 +25,10 @@ struct FWowWmoUnitLighting
     float DiffuseScale;
 };
 
-/** WotLK vertex-light preparation. RGB is linear light; A is outdoor weight. */
+/** WotLK vertex-light preparation. RGB is encoded light and A is outdoor weight. */
 struct WOWWORLD_API FWowWmoLighting
 {
+    static bool UsesUnifiedExteriorLighting(const FWmoRootData& Root, const FWmoGroupData& Group);
     static TArray<FLinearColor> Prepare(const FWmoRootData& Root,const FWmoGroupData& Group);
     static float PortalWeight(const FWmoRootData& Root,const FWmoGroupData& Group,const FVector& Position);
     static FLinearColor UnitAmbient(const FLinearColor& Floor);

@@ -3924,7 +3924,9 @@ struct FWowGameplayProbe
             const auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
             if (Pawn && Pawn->FollowCamera && Pawn->CameraBoom)
             {
-                const double Distance = FVector::Dist(Pawn->GetActorLocation(), Pawn->FollowCamera->GetComponentLocation())
+                // Use the same origin as the actual boom sweep and check_camera_obstacle.
+                const FVector Pivot = Pawn->CameraBoom->GetComponentLocation() + Pawn->CameraBoom->TargetOffset;
+                const double Distance = FVector::Dist(Pivot, Pawn->FollowCamera->GetComponentLocation())
                     / FWowCoordinate::SCALE;
                 const double Arm = Pawn->CameraBoom->TargetArmLength / FWowCoordinate::SCALE;
                 bool bRestore = false;

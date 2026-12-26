@@ -197,12 +197,20 @@ void UWowM2LightSubsystem::UpdateWmoEmitters(const FVector& Focus)
         Effect->SetupAttachment(Anchor);
         Effect->SetRelativeTransform(P.Local);
         Effect->RegisterComponent();
+#if UE_BUILD_DEVELOPMENT
+        const bool bCapturing=Effect->ConfigureWorldEmitterCapture();
+#endif
         if(Effect->Initialize(Source.Model,P.Mpq,P.Cache,60.f,false,false))
         {
             Effect->ExtendEmission(TNumericLimits<double>::Max());
             Source.Effect=Effect;
             UE_LOG(LogM2Lights,Display,TEXT("AuthoredWorldEmitters source=%s count=%d at=%s"),
                 *P.Path,Effect->GetEmitterCount(),*P.Position.ToString());
+#if UE_BUILD_DEVELOPMENT
+            if(bCapturing)
+                UE_LOG(LogM2Lights,Display,TEXT("WorldEmitterCaptureSource source=%s emitters=%d particles=%d at=%s"),
+                    *P.Path,Effect->GetEmitterCount(),Effect->GetParticleCount(),*P.Position.ToString());
+#endif
         }
         else
         {

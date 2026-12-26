@@ -5,6 +5,7 @@
 #include "LuaApiRegistry.h"
 #include "WowMapUi.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Mpq/MpqManager.h"
 #include "WowEventSystem.h"
 #include "WowFrameManager.h"
 #include "WowFrameTypes.h"
@@ -43,9 +44,28 @@ DEFINE_LOG_CATEGORY(LogWowLuaFrame);
 
 static UImage* GetTextureImage(lua_State* L, int idx = 1);
 static int LF_SetText(lua_State* L);
+static int LF_GetName(lua_State* L);
+static bool NeedsFont(lua_State* L)
+{
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_pushliteral(L, "__needsFont");
+    lua_rawget(L, 1);
+    const bool bMissing = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return bMissing;
+}
+
+static void RequireTextFont(lua_State* L, const char* Method)
+{
+    if (!NeedsFont(L)) return;
+    LF_GetName(L);
+    luaL_error(L, "%s:%s(): Font not set", luaL_optstring(L, -1, "<unnamed>"), Method);
+}
+
 static int LF_TooltipSetUnit(lua_State* L);
 static int LF_SetFormattedText(lua_State* L)
 {
+    RequireTextFont(L, "SetFormattedText");
 	const int32 Args=lua_gettop(L)-1;
 	lua_getglobal(L,"string"); lua_getfield(L,-1,"format"); lua_remove(L,-2);
 	for(int32 I=2; I<=Args+1; ++I) lua_pushvalue(L,I);
@@ -1685,7 +1705,22 @@ static int LF_FontStringSetFont(lua_State* L)
 	const char* FontPath = luaL_optstring(L, 2, "Fonts\\FRIZQT__.TTF");
 	float FontSize = static_cast<float>(luaL_optnumber(L, 3, 12.0));
 	const char* Flags = luaL_optstring(L, 4, "");
+    const auto* C = WowLuaApi::GetContext(L);
+    const auto* Mpq = C && C->FrameManager ? C->FrameManager->GetMpqManager() : nullptr;
+    if (!FMath::IsFinite(FontSize) || FontSize <= 0.f)
+        return luaL_argerror(L, 3, "font height must be greater than zero");
+    if (!*FontPath) return 0;
 
+    // Validate before replacing the face, size or flags. Rendering may use a
+    // fallback for missing glyphs, but a missing font file fails SetFont.
+    if (Mpq && Mpq->IsInitialized() && !Mpq->FileExists(UTF8_TO_TCHAR(FontPath)))
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    lua_pushnil(L);
+    lua_setfield(L, 1, "__needsFont");
 	lua_pushstring(L, FontPath);
 	lua_setfield(L, 1, "__fontPath");
 	lua_pushnumber(L, FontSize);
@@ -1693,7 +1728,6 @@ static int LF_FontStringSetFont(lua_State* L)
 	lua_pushstring(L, Flags);
 	lua_setfield(L, 1, "__fontFlags");
 
-	const auto* C=WowLuaApi::GetContext(L);
     const FString FontFlags=UTF8_TO_TCHAR(Flags);
     const auto RenderFont=[&](FSlateFontInfo Info)
     {
@@ -1715,12 +1749,20 @@ static int LF_FontStringSetFont(lua_State* L)
     if(auto* Edit=GetMultiLineEditor(L)) { auto Style=Edit->WidgetStyle; Style.SetFont(RenderFont(Style.Font)); Edit->SetWidgetStyle(Style); }
     if(C && C->FrameManager) C->FrameManager->SetMessageFont(GetFrameHandle(L),UTF8_TO_TCHAR(FontPath),FontSize);
 
-	return 0;
+    lua_pushnumber(L, 1);
+    return 1;
 }
 
 // fontstring:GetFont() -> fontPath, size, flags
 static int LF_FontStringGetFont(lua_State* L)
 {
+    if (NeedsFont(L))
+    {
+        lua_pushnil(L);
+        lua_pushnumber(L, 0);
+        lua_pushliteral(L, "");
+        return 3;
+    }
 	lua_getfield(L, 1, "__fontPath");
 	if (lua_isnil(L, -1))
 	{
@@ -1940,12 +1982,18 @@ static int LF_GetTexCoord(lua_State* L)
 static int LF_CreateFontString(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C || !C->FrameManager) { lua_pushnil(L); return 1; }
-    // A missing template uses the fallback face without inheriting GameFontNormal's shadow and color.
+    // A native fallback for drawing does not assign a face to a bare Lua region.
+    const bool bBare = lua_isnoneornil(L, 4);
     const FString Name=UTF8_TO_TCHAR(luaL_optstring(L,2,"")),Inherits=UTF8_TO_TCHAR(luaL_optstring(L,4,""));
     const FString Layer=UTF8_TO_TCHAR(luaL_optstring(L,3,""));
     const FString Key=C->FrameManager->CreateFontStringRegion(GetFrameHandle(L),Name,Inherits);
     if(Key.IsEmpty()) { lua_pushnil(L); return 1; }
     lua_getglobal(L,TCHAR_TO_UTF8(*Key));
+    if (bBare)
+    {
+        lua_pushboolean(L, 1); lua_setfield(L, -2, "__needsFont");
+        lua_pushboolean(L, 0); lua_setfield(L, -2, "__fontObject");
+    }
     if (!Layer.IsEmpty())
     {
         C->FrameManager->SetRegionDrawLayer(C->FrameManager->GetNamedFontString(Key),FWowFrameXmlParser::ParseDrawLayer(Layer));
@@ -2387,7 +2435,7 @@ static FString SimpleHtmlDisplayText(const FString& Source)
 
 static int LF_SetText(lua_State* L)
 {
-	luaL_checktype(L, 1, LUA_TTABLE);
+    RequireTextFont(L, "SetText");
 	// WoW uses lua_tolstring here: a deferred label function initially clears
 	// the string and FrameXML evaluates it during its following update pass.
 	const char* Text = lua_tostring(L,2); if(!Text) Text="";
@@ -2818,6 +2866,14 @@ static int LF_SetTextInsets(lua_State* L)
 static int LF_SetMultiLine(lua_State* L) { return 0; }
 static int LF_SetFontObject(lua_State* L)
 {
+    if (lua_isnil(L, 2))
+    {
+        // Detach the object but keep its current values on the region. Use
+        // false to distinguish an explicit detach from the legacy default.
+        lua_pushboolean(L, 0);
+        lua_setfield(L, 1, "__fontObject");
+        return 0;
+    }
     if(lua_isstring(L,2)) { lua_getglobal(L,lua_tostring(L,2)); lua_replace(L,2); }
     if(!lua_istable(L,2)) return 0;
     lua_pushvalue(L,2); lua_setfield(L,1,"__fontObject");
@@ -2852,8 +2908,13 @@ static int LF_SetFontObject(lua_State* L)
 }
 static int LF_GetFontObject(lua_State* L)
 {
-    lua_getfield(L,1,"__fontObject"); if(lua_istable(L,-1)) return 1; lua_pop(L,1);
-    lua_getglobal(L,"GameFontNormal"); return 1;
+    lua_getfield(L, 1, "__fontObject");
+    if (lua_istable(L, -1)) return 1;
+    const bool bDetached = lua_isboolean(L, -1) && !lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    if (bDetached) lua_pushnil(L);
+    else lua_getglobal(L, "GameFontNormal");
+    return 1;
 }
 
 // ScrollFrame methods

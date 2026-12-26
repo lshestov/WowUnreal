@@ -473,10 +473,7 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
 
     const auto Lighting=Prepared?TArray<FLinearColor>():FWowWmoLighting::Prepare(RootData,GroupData);
     const int32 LightingCount=Prepared?Prepared->Lighting.Num():Lighting.Num();
-    // UnifiedRender selects daylight for every non-transition batch of an exterior group.
-    const bool bUnifiedExterior = (RootData.Flags & 0x2) && (GroupData.Flags & 0x48) &&
-        GroupData.TransitionBatchCount == 0 &&
-        GroupData.InteriorBatchCount + GroupData.ExteriorBatchCount == GroupData.Batches.Num();
+    const bool bUnifiedExterior = FWowWmoLighting::UsesUnifiedExteriorLighting(RootData, GroupData);
     // Build materials BEFORE mesh so sections are initialized correctly
     UMaterial* BaseMat = LoadObject<UMaterial>(nullptr,TEXT("/Game/Materials/M_WowWmo"));
     if (!BaseMat) BaseMat=FWowTerrainMaterial::GetSimpleObjectMaterial();
@@ -514,6 +511,11 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
                     MID->SetScalarParameterValue(TEXT("BakedLightStrength"), bUseBaked ? 1.f : 0.f);
                     MID->SetVectorParameterValue(TEXT("WmoAmbient"),(RootData.Flags&2) || GroupData.VertexColors.IsEmpty()?FLinearColor::Black:FLinearColor(RootData.AmbientColor.R/255.f,RootData.AmbientColor.G/255.f,RootData.AmbientColor.B/255.f));
                     MID->SetScalarParameterValue(TEXT("Unlit"), bUnlit ? 1.f : 0.f);
+                    // MapObjDiffuse and MapObjOpaque have no specular term.
+                    if (WmoMat.Shader == 0 || WmoMat.Shader == 4)
+                    {
+                        MID->SetScalarParameterValue(TEXT("Specular"), 0.f);
+                    }
                     Mat = MID;
                 }
             }

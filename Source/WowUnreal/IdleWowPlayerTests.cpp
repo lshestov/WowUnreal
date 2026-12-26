@@ -6,6 +6,11 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "WowSkeletalMeshBuilder.h"
 #include "Formats/M2Types.h"
+#include "Formats/M2Parser.h"
+#include "WowAnimationController.h"
+#include "Mpq/MpqManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "WowPlayerCharacter.h"
 #include "WowTerrainTile.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -69,6 +74,73 @@ bool FIdleWowPlayerCamera::RunTest(const FString& Parameters)
     Player->ApplyLoginSpawn(Feet,1.25f);
     TestTrue(TEXT("Server facing survives the movement coordinate round trip"),FMath::IsNearlyEqual(-FMath::DegreesToRadians(Player->GetActorRotation().Yaw),1.25,.001));
     TestTrue(TEXT("Camera and player use the same converted facing"),FMath::IsNearlyZero(FMath::FindDeltaAngleDegrees(Controller->GetControlRotation().Yaw,Player->GetActorRotation().Yaw),.001));
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowFootCameraPivot, "WowUnreal.Player.FootCameraPivot",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowFootCameraPivot::RunTest(const FString&)
+{
+    FString DataPath;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath))
+    {
+        AddError(TEXT("Supply existing -wowdata"));
+        return false;
+    }
+    FMpqManager Mpq;
+    if (!Mpq.Initialize(DataPath)) return false;
+    const FString ModelPath = TEXT("Character\\Human\\Male\\HumanMale.m2");
+    TArray<uint8> ModelBytes, SkinBytes;
+    if (!TestTrue(TEXT("Read the stock human male"), Mpq.ReadFile(ModelPath, ModelBytes) &&
+            Mpq.ReadFile(TEXT("Character\\Human\\Male\\HumanMale00.skin"), SkinBytes))) return false;
+    const auto Model = MakeShared<FM2Data>(FM2Parser::Parse(ModelBytes, SkinBytes));
+    if (!TestTrue(TEXT("Human male model parses"), Model->bIsValid)) return false;
+
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Player = World->SpawnActor<AWowPlayerCharacter>();
+    auto* Controller = World->SpawnActor<APlayerController>();
+    Controller->Possess(Player);
+    const FVector Feet(100, 200, 300);
+    Player->ApplyLoginSpawn(Feet, .3f);
+    auto* Animation = NewObject<UWowAnimationController>(Player);
+    Animation->InitializeRuntime(Player->GetMesh(), Model);
+    Player->SetupAnimationController(Animation);
+    const FVector DefaultBoom = Player->CameraBoom->GetRelativeLocation();
+    const FVector DefaultSocket = Player->CameraBoom->SocketOffset;
+    const auto HeightCm = [&]() { return Player->CameraBoom->GetComponentLocation().Z - Feet.Z; };
+
+    Player->UpdateFootCameraPivot(true, 2.031f);
+    TestTrue(TEXT("Human camera uses its attachment height capped by the native collision box"),
+        FMath::IsNearlyEqual(HeightCm(), 186.4333, .01));
+    TestEqual(TEXT("The model pivot uses world height"), Player->CameraBoom->SocketOffset.Z, 0.0);
+    TestEqual(TEXT("Zoom arm stays at four yards"), Player->CameraBoom->TargetArmLength, 400.f);
+    Controller->SetControlRotation(FRotator(60, 30, 0));
+    Player->UpdateFootCameraPivot(true, 2.1f);
+    TestTrue(TEXT("Pitch does not move the vertical pivot and the attachment remains the source"),
+        FMath::IsNearlyEqual(HeightCm(), 190.0269, .01));
+
+    Player->SetVehicleCamera(999999, 0, nullptr);
+    Player->UpdateFootCameraPivot(true, 2.031f);
+    TestTrue(TEXT("Vehicle camera restores both previous offsets"),
+        Player->CameraBoom->GetRelativeLocation().Equals(DefaultBoom) && Player->CameraBoom->SocketOffset.Equals(DefaultSocket));
+    Player->SetVehicleCamera(0, -1, nullptr);
+    Player->UpdateFootCameraPivot(true, 2.031f);
+    TestTrue(TEXT("Dismount restores the character pivot"), FMath::IsNearlyEqual(HeightCm(), 186.4333, .01));
+    auto* Mover = World->SpawnActor<AWowPlayerCharacter>();
+    Player->SetControlledUnitMovement(Mover);
+    Player->UpdateFootCameraPivot(true, 2.031f);
+    TestTrue(TEXT("The controlled unit retains the camera pivot after handoff"),
+        (Player->CameraBoom->GetComponentLocation() + Player->CameraBoom->TargetOffset).Equals(Mover->GetActorLocation()));
+    Player->SetControlledUnitMovement(nullptr);
+    Player->UpdateFootCameraPivot(true, 2.031f);
+    TestTrue(TEXT("Returning control restores the character pivot"), FMath::IsNearlyEqual(HeightCm(), 186.4333, .01));
+    Player->UpdateFootCameraPivot(false, 0.f);
+    TestTrue(TEXT("Existing camera geometry is restored when the model pivot is disabled"),
+        Player->CameraBoom->GetRelativeLocation().Equals(DefaultBoom) && Player->CameraBoom->SocketOffset.Equals(DefaultSocket));
     World->DestroyWorld(false);
     GEngine->DestroyWorldContext(World);
     return true;

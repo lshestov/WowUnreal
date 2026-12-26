@@ -127,11 +127,15 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 
 ### Next work
 
-- [ ] Compare the exterior at the [Valiance Keep gate](Scripts/Verification/162-minimap-valiance-keep.json) at the same in-game minute in both clients. Separate reflections on the WMO from those on the player and equipment. Use the [tram cloak case](Scripts/Verification/IsolatedInteractions/tram-cloak-fade-distances.json) for steam at 0.5, 1 and 4 yards. Freeze the emitter phase as well as the sky for a repeatable comparison.
-- [ ] Verify oblique boarding, departure and disembarkation at the Kraken's Valiance Keep stop. Path 965 stops at node 23501. At (2225.811, 5130.449) the quay and gangway overlap. At (2226.712, 5130.017) the ship provides the only support. Check local position through departure and count one 038D per transition. Confirm the walk in both clients.
+- [x] [Valiance Keep and the Deeprun Tram](Docs/ValianceVerification.md) — compare the exterior and character at the same clock minute, check the foot camera against 12340, and isolate the portal overlay from pipe steam at fixed particle phases. Verify a map with no Light.dbc rows and the return to Northrend.
+- [x] [Kraken at stop 23501](Docs/ValianceVerification.md#kraken-at-valiance-keep) — cross the angled gangway in both clients. Verify one 038D per transition and the moving deck in Unreal. The original recording ends before departure.
+- [x] [Font assignment and links](Docs/ValianceVerification.md#font-assignment) — check bare labels, failed font changes, detaching font objects, Cyrillic fallback and links containing inline textures.
+- [ ] Compare the [Hyjal Summit entrance](Scripts/Verification/IsolatedInteractions/hyjal-default-light.json) with 12340, including ground detail and minimap tile coverage at the edge of the playable area.
+- [ ] Check audio continuity on a Windows output-device change during play and during logout. Keep engine startup icon warnings separate from game client logs.
 - [ ] Measure input-to-display latency separately from the delay after Present. Verify physical refresh-rate selection and check the fallback behavior on another RHI.
-- [ ] Check localized fallback fonts, mixed inline textures and links, and FrameXML behavior before an addon explicitly assigns a font.
-- [ ] Check audio continuity on a Windows output-device change during play and during logout. Separate engine startup icon warnings from the game client logs.
+- [ ] Compare the default view, mounted, swimming and flying camera against 12340. Check sky layers and indoor tint independently from camera distance.
+- [ ] Check alternate idle sequences for M2 world effects, starting with the stronger steam bursts on pipes 03 and 04. Check light ordering for nearly coincident spheres including Outland 451/755.
+- [ ] Test malformed font resources, inherited font changes and custom font files outside the four standard faces.
 
 ## Earlier December 12 Windows results
 

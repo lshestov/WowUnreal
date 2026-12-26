@@ -78,6 +78,12 @@ float FWowWmoLighting::PortalWeight(const FWmoRootData& Root,const FWmoGroupData
     return FMath::Clamp(Weight,0.f,1.f);
 }
 
+bool FWowWmoLighting::UsesUnifiedExteriorLighting(const FWmoRootData& Root, const FWmoGroupData& Group)
+{
+    return (Root.Flags & 0x2) && (Group.Flags & 0x48) && Group.TransitionBatchCount == 0 &&
+        Group.InteriorBatchCount + Group.ExteriorBatchCount == Group.Batches.Num();
+}
+
 TArray<FLinearColor> FWowWmoLighting::Prepare(const FWmoRootData& Root,const FWmoGroupData& Group)
 {
     TArray<FLinearColor> Out;
@@ -90,6 +96,9 @@ TArray<FLinearColor> FWowWmoLighting::Prepare(const FWmoRootData& Root,const FWm
     const int32 Trans=FMath::Min(int32(Group.TransitionBatchCount),Group.Batches.Num());
     const int32 FirstExterior=Trans?int32(Group.Batches[Trans-1].VertexEnd)+1:0;
     Out.Reserve(Group.Vertices.Num());
+    // UnifiedRender selects daylight rather than MOHD ambient for these groups.
+    const FColor Ambient = (Root.Flags & 2) && !UsesUnifiedExteriorLighting(Root, Group)
+        ? Root.AmbientColor : FColor::Black;
     for(int32 I=0;I<Group.Vertices.Num();++I)
     {
         FColor C=Group.VertexColors[I];
@@ -105,8 +114,11 @@ TArray<FLinearColor> FWowWmoLighting::Prepare(const FWmoRootData& Root,const FWm
             const float Alpha=PortalWeight(Root,Group,Group.Vertices[I]);
             C.R=uint8(FMath::Lerp(float(C.R),127.f,Alpha)); C.G=uint8(FMath::Lerp(float(C.G),127.f,Alpha)); C.B=uint8(FMath::Lerp(float(C.B),127.f,Alpha)); C.A=uint8(Alpha*255);
         }
-        const auto Channel=[&](uint8 V,uint8 Ambient){return FMath::Min(255,2*int32(V)+((Root.Flags&2)?int32(Ambient):0))/255.f;};
-        Out.Emplace(Channel(C.R,Root.AmbientColor.R),Channel(C.G,Root.AmbientColor.G),Channel(C.B,Root.AmbientColor.B),
+        const auto Channel = [](uint8 Value, uint8 AmbientValue)
+        {
+            return FMath::Min(255, 2 * int32(Value) + int32(AmbientValue)) / 255.f;
+        };
+        Out.Emplace(Channel(C.R, Ambient.R), Channel(C.G, Ambient.G), Channel(C.B, Ambient.B),
             Transition?C.A/255.f:((Group.Flags&0x48)?1.f:0.f));
     }
     return Out;
