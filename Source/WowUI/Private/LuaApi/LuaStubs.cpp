@@ -1408,9 +1408,9 @@ static int L_GetCursorPosition(lua_State* L)
         const auto Root=Frames.GetLayoutRect(Frames.FindFrame(TEXT("UIParent")));
         const FVector2D Pointer=Frames.GetPointerPosition()/Frames.GetScreenScale();
         // The pointer is viewport-local, while WoW uses a bottom-left origin.
-        // Match GetEffectiveScale so stock cursor-anchored menus undo UI scaling.
-        lua_pushnumber(L,Pointer.X*Frames.GetUIScale());
-        lua_pushnumber(L,(Root.W-Pointer.Y)*Frames.GetUIScale());
+        // FrameXML divides this position by the target's inherited layout scale.
+        lua_pushnumber(L,Pointer.X);
+        lua_pushnumber(L,Root.W-Pointer.Y);
     }
     else {lua_pushnumber(L,0); lua_pushnumber(L,0);}
     return 2;

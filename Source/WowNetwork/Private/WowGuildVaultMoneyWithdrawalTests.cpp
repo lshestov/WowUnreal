@@ -178,6 +178,31 @@ bool FWowGuildVaultMoneyWithdrawalTest::RunTest(const FString&)
     TestTrue(TEXT("Even exact wallet and balance deltas do not release an unchanged finite allowance"),
         !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(56.5) && Handler.WithdrawGuildBankMoney(50, 56.6) == EResult::Ignored &&
         Handler.PollGuildBankMoneyWithdrawalUnconfirmed(67.0) && !Handler.GuildBankOpen && Sent.Num() == 4);
+    Open(3, 0x80000, 140, 500);
+    Readback(140);
+    WalletUpdate(10000);
+    TestTrue(TEXT("Issue a withdrawal before the next HUD update"), Handler.WithdrawGuildBankMoney(123, 70.0) == EResult::Sent);
+    SetBankBalance("0000000000000179"); // 377
+    Readback(17);
+    TestTrue(TEXT("A missing wallet update still blocks a fast deposit"),
+        Handler.DepositGuildBankMoney(157, 70.01) == EDeposit::Ignored && Sent.Num() == 2);
+    WalletUpdate(10140); // Credit and an unrelated reward in the same update.
+    TestTrue(TEXT("A second withdrawal can follow complete confirmation without a HUD tick"),
+        Handler.WithdrawGuildBankMoney(17, 70.02) == EResult::Sent && Sent.Num() == 4);
+    SetBankBalance("0000000000000168"); // 360
+    WalletUpdate(10157);
+    TestTrue(TEXT("A missing allowance still blocks a fast deposit"),
+        Handler.DepositGuildBankMoney(157, 70.03) == EDeposit::Ignored && Sent.Num() == 4);
+    Readback(0);
+    TestTrue(TEXT("Enter submits the next deposit once before polling"),
+        Handler.DepositGuildBankMoney(157, 70.04) == EDeposit::Sent &&
+        Handler.DepositGuildBankMoney(157, 70.05) == EDeposit::Ignored && Sent.Num() == 5);
+    WalletUpdate(10000);
+    TestTrue(TEXT("An unmatched debit cannot release another operation"),
+        Handler.WithdrawGuildBankMoney(1, 70.06) == EResult::Ignored);
+    SetBankBalance("0000000000000205"); // 517
+    TestTrue(TEXT("After the bank credit the next click sees the real zero allowance without polling"),
+        Handler.WithdrawGuildBankMoney(1, 70.07) == EResult::LimitReached && Sent.Num() == 5);
     return true;
 }
 #endif

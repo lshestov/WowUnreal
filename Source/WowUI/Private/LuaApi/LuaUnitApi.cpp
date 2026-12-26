@@ -173,7 +173,7 @@ void WowLuaApi::RegisterUnitApi(lua_State* L)
     RegisterUnit(L,"GetHonorCurrency",[](lua_State* S)->int { lua_settop(S,0); lua_pushstring(S,"player"); lua_pushinteger(S,Field(S,PlayerField::BASE+0x0469)); return 1; });
     RegisterUnit(L,"GetArenaCurrency",[](lua_State* S)->int { lua_settop(S,0); lua_pushstring(S,"player"); lua_pushinteger(S,Field(S,PlayerField::BASE+0x046A)); return 1; });
     RegisterUnit(L,"GetLifetimeHonorableKills",[](lua_State* S)->int { lua_settop(S,0); lua_pushstring(S,"player"); lua_pushinteger(S,Field(S,PlayerField::BASE+0x0438)); return 1; });
-    RegisterUnit(L,"GetCursorPosition",[](lua_State* S)->int { const auto* C=GetContext(S); const auto P=C && C->FrameManager?C->FrameManager->GetPointerPosition()/C->FrameManager->GetScreenScale():FVector2D::ZeroVector; lua_pushnumber(S,P.X); lua_pushnumber(S,768-P.Y); return 2; });
+
     RegisterUnit(L,"UnitResistance",Resist);
     RegisterUnit(L,"UnitStat",[](lua_State* S)->int {
         const int32 Index=luaL_checkinteger(S,2)-1; if(Index<0 || Index>4) return luaL_argerror(S,2,"invalid stat index");

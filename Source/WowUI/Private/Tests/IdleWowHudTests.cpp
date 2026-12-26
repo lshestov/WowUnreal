@@ -3179,8 +3179,8 @@ bool FUiStatefulControls::RunTest(const FString&)
         assert(math.abs(math.sin(math.pi/2)-1)<0.00001)
         assert(format('%2$s / %1$d',42,'value')=='value / 42')
         assert(string.format('%2$s %1$04d %% %2$s',7,'x')=='x 0007 % x')
-        SetGamma(-.25); assert(math.abs(tonumber(GetCVar('gamma'))-.75)<.0001 and math.abs(GetGamma()+.25)<.0001)
-        SetGamma(.25); assert(math.abs(tonumber(GetCVar('gamma'))-1.25)<.0001 and math.abs(GetGamma()-.25)<.0001)
+        SetGamma(-.25); assert(math.abs(tonumber(GetCVar('gamma'))-1.25)<.0001 and math.abs(GetGamma()+.25)<.0001)
+        SetGamma(.25); assert(math.abs(tonumber(GetCVar('gamma'))-.75)<.0001 and math.abs(GetGamma()-.25)<.0001)
         SetGamma(0); assert(math.abs(tonumber(GetCVar('gamma'))-1)<.0001 and math.abs(GetGamma())<.0001)
         assert(GetBindingAction('W')=='MOVEFORWARD' and GetBindingKey('MOVEFORWARD')=='W')
         assert(tonumber(GetCVar('uiScale'))>0 and tonumber(GetCVarDefault('uiScale'))>0)
@@ -3199,7 +3199,14 @@ bool FUiStatefulControls::RunTest(const FString&)
         CaptionButtonText:SetFontObject(FixtureFont); assert(CaptionButtonText:GetFontObject()==FixtureFont)
         local r,g,b=CaptionButtonText:GetTextColor(); assert(math.abs(r-.2)<.0001 and math.abs(g-.4)<.0001 and math.abs(b-.6)<.0001)
         Control:SetSize(24,24); Control:SetPoint('TOPLEFT',UIParent,'TOPLEFT',20,-20)
-        Control:SetChecked(true); assert(Control:GetChecked()); Control:SetChecked(0); assert(not Control:GetChecked())
+        Control:SetChecked(); assert(Control:GetChecked()==1)
+        Control:SetChecked(nil); assert(Control:GetChecked()==nil)
+        for _,value in ipairs({true,1,'1','ON','enabled'}) do
+            Control:SetChecked(value); assert(Control:GetChecked()==1)
+        end
+        for _,value in ipairs({false,0,'0','False','no','OFF','disabled'}) do
+            Control:SetChecked(value); assert(Control:GetChecked()==nil)
+        end
         Control:RegisterForDrag('LeftButton')
         Dragged=0; Dropped=0
         Control:SetScript('OnDragStart',function(self,button) assert(button=='LeftButton'); Dragged=Dragged+1 end)

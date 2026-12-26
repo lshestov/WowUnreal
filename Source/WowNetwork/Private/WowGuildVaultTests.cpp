@@ -416,6 +416,26 @@ bool FWowGuildVaultWithdrawalTest::RunTest(const FString&)
     TestTrue(TEXT("Unlimited allowance remains unchanged when both authoritative updates arrive"),
         !Handler.IsGuildBankItemLocked(0, Slot) && Handler.GuildBankRemainingWithdraw[0] == MAX_uint32
         && Handler.GuildBankItems[0].IsEmpty() && CountWrites() == 4);
+
+    Handler.CloseGuildBank();
+    Open(MAX_uint32, 0);
+    TestTrue(TEXT("Leader starts one more full-stack withdrawal"),
+        Handler.WithdrawGuildBankItem(0, Slot, 70.0) == EResult::Sent);
+    TArray<uint8> Failures;
+    Handler.OnInventoryFailure.AddLambda([&](const FWowInventoryFailure& Failure) { Failures.Add(Failure.Result); });
+    for (const bool bFull : {false, true})
+    {
+        auto Replaced = VaultList(0, bFull, 1, MAX_uint32);
+        AppendVaultItem(Replaced, Slot, 2589, 7);
+        Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Replaced);
+        if (!bFull)
+            TestTrue(TEXT("A swap delta alone waits for the ordered tab readback"),
+                Handler.IsGuildBankItemLocked(0, Slot) && Handler.PollGuildBankWithdrawalFailure(72.1) == EFailure::None);
+    }
+    TestTrue(TEXT("A full tab with another item releases the slot without retrying or closing the bank"),
+        Handler.PollGuildBankWithdrawalFailure(72.2) == EFailure::None && Failures.Num() == 1 && Failures[0] == 23 &&
+        !Handler.IsGuildBankItemLocked(0, Slot) && Handler.GuildBankOpen &&
+        Handler.GuildBankItems[0].FindChecked(Slot).ItemId == 2589 && CountWrites() == 5);
     return true;
 }
 

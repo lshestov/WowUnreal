@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Engine/Engine.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/SWidget.h"
 #include "WowEventSystem.h"
@@ -96,7 +97,7 @@ bool FIdleWowInterfaceScale::RunTest(const FString&)
         SetCVar('uiScale', .25)
         local function near(actual, expected) return math.abs(actual - expected) < .001 end
         assert(near(tonumber(GetCVar('uiScale')), .64) and near(UIParent:GetScale(), .64) and ScalePanel:GetScale() == 1)
-        assert(near(ScaleButton:GetEffectiveScale() / UIParent:GetEffectiveScale(), 1.25))
+        assert(near(UIParent:GetEffectiveScale(), .64) and near(ScaleButton:GetEffectiveScale(), .8))
         assert(near(GetScreenWidth(), UIParent:GetWidth()) and near(GetScreenHeight(), 768 / .64))
     )LUA")))) return false;
 
@@ -199,6 +200,52 @@ bool FIdleWowDisplayOptions::RunTest(const FString&)
             SetCVar('gxRefresh', '991')
             assert(tonumber(GetCVar('gxRefresh')) == current)
         )LUA")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowDisplayGamma, "WowUnreal.Hud.DisplayGamma",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowDisplayGamma::RunTest(const FString&)
+{
+    FInterfaceScaleFixture F;
+    const float EditorGamma = GEngine->DisplayGamma;
+    TestTrue(TEXT("A fresh profile has neutral brightness and no desktop override"), F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(GetGamma() == 0 and tonumber(GetCVar('gamma')) == 1 and not GetCVarBool('desktopGamma'))
+        assert(tonumber(GetCVarDefault('gamma')) == 1 and tonumber(GetCVarDefault('desktopGamma')) == 0)
+        IdleWowUIState = {cvar_gamma='1.2', cvar_desktopgamma='1'}
+    )LUA")));
+    WowLuaApi::ApplySavedUiSettings(F.Lua.GetState());
+    TestTrue(TEXT("Migrating the previous multiplier keeps the same slider position"), F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(math.abs(GetGamma() - .2) < .001 and tonumber(GetCVar('gamma')) == .8)
+        assert(IdleWowUIState.gammaIsExponent and tonumber(IdleWowUIState.cvar_gamma) == .8)
+        assert(GetCVarBool('desktopGamma'))
+    )LUA")));
+    WowLuaApi::ApplySavedUiSettings(F.Lua.GetState());
+    TestTrue(TEXT("Reapplying the profile preserves the migrated exponent"), F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(tonumber(GetCVar('gamma')) == .8)
+        SetGamma(-.25)
+        assert(tonumber(GetCVar('gamma')) == 1.25 and GetGamma() == -.25 and GetCVarBool('desktopGamma'))
+        SetCVar('desktopGamma', false)
+        assert(tonumber(GetCVar('gamma')) == 1.25 and GetGamma() == -.25 and not GetCVarBool('desktopGamma'))
+        SetGamma(1)
+        assert(tonumber(GetCVar('gamma')) == .5 and GetGamma() == .5)
+        SetCVar('gamma', 'bad')
+        assert(tonumber(GetCVar('gamma')) == 1 and GetGamma() == 0)
+        SetGamma(.25)
+        SetCVar('desktopGamma', true)
+    )LUA")));
+    WowLuaApi::ApplySavedUiSettings(F.Lua.GetState());
+    TestTrue(TEXT("New values reload without migration and a different empty profile uses neutral brightness"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            assert(tonumber(GetCVar('gamma')) == .75 and GetGamma() == .25 and GetCVarBool('desktopGamma'))
+            IdleWowUIState = {}
+        )LUA")));
+    WowLuaApi::ApplySavedUiSettings(F.Lua.GetState());
+    TestTrue(TEXT("An empty profile does not reuse cached display preferences"), F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(GetGamma() == 0 and not GetCVarBool('desktopGamma'))
+    )LUA")));
+    TestEqual(TEXT("Lua preview and profile reload leave the editor's renderer alone"), GEngine->DisplayGamma, EditorGamma);
     return true;
 }
 #endif

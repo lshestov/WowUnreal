@@ -3090,7 +3090,9 @@ static int LF_GetEffectiveScale(lua_State* L)
 	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
 	if (Ctx && Ctx->FrameManager)
 	{
-		lua_pushnumber(L, Ctx->FrameManager->GetUIScale() * Ctx->FrameManager->GetEffectiveFrameScale(GetFrameHandle(L)));
+		// FrameXML uses the inherited layout scale in its 768-unit coordinate system.
+		// Viewport pixels and Slate DPI only affect the final render transform.
+		lua_pushnumber(L, Ctx->FrameManager->GetEffectiveFrameScale(GetFrameHandle(L)));
 	}
 	else
 	{
@@ -3722,8 +3724,34 @@ static const luaL_Reg FrameMethods[] =
 		if (!lua_isnil(L, -1)) lua_setmetatable(L, -2); else lua_pop(L, 1);
 		return 1;
 	}},
-	{"SetChecked", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager) C->FrameManager->SetChecked(GetFrameHandle(L),lua_toboolean(L,2)!=0 && (!lua_isnumber(L,2) || lua_tonumber(L,2)!=0)); return 0; }},
-	{"GetChecked", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushboolean(L,C && C->FrameManager && C->FrameManager->GetChecked(GetFrameHandle(L))); return 1; }},
+	{"SetChecked", [](lua_State* L) -> int {
+		auto* C = WowLuaApi::GetContext(L);
+		if (!C || !C->FrameManager) return 0;
+		// 3.3.5 uses true for a missing argument, but nil explicitly clears the check.
+		bool bChecked = true;
+		switch (lua_type(L, 2))
+		{
+		case LUA_TNIL: bChecked = false; break;
+		case LUA_TBOOLEAN: bChecked = lua_toboolean(L, 2) != 0; break;
+		case LUA_TNUMBER: bChecked = FMath::Abs(lua_tonumber(L, 2)) >= 1.0; break;
+		case LUA_TSTRING:
+		{
+			const FString Value = UTF8_TO_TCHAR(lua_tostring(L, 2));
+			bChecked = !Value.StartsWith(TEXT("0")) && !Value.StartsWith(TEXT("f")) && !Value.StartsWith(TEXT("n"))
+				&& !Value.Equals(TEXT("off"), ESearchCase::IgnoreCase) && !Value.Equals(TEXT("disabled"), ESearchCase::IgnoreCase);
+			break;
+		}
+		default: break;
+		}
+		C->FrameManager->SetChecked(GetFrameHandle(L), bChecked);
+		return 0;
+	}},
+	{"GetChecked", [](lua_State* L) -> int {
+		auto* C = WowLuaApi::GetContext(L);
+		if (C && C->FrameManager && C->FrameManager->GetChecked(GetFrameHandle(L))) lua_pushnumber(L, 1);
+		else lua_pushnil(L);
+		return 1;
+	}},
 	{"SetNormalFontObject", [](lua_State* L) -> int { return ButtonFontObject(L,TEXT("Normal"),false); }},
     {"GetNormalFontObject", [](lua_State* L) -> int { return ButtonFontObject(L,TEXT("Normal"),true); }},
 	{"SetHighlightFontObject", [](lua_State* L) -> int { return ButtonFontObject(L,TEXT("Highlight"),false); }},

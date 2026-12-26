@@ -31,6 +31,9 @@
     {"op":"lua","code":"QAPetNameRecord('short',1.25)"},
     {"op":"capture","name":"06-scale125-short"},
     {"op":"lua","code":"GetUnitName=QAPetName.original; PetFrame:SetScale(QAPetName.scale); QAPetName=nil; PetFrame_OnEvent(PetFrame,'UNIT_NAME_UPDATE','pet')"},
+    {"op":"lua","code":"assert(UnitMana('pet')==200 and UnitManaMax('pet')==200); assert(math.abs(UIParent:GetEffectiveScale()-UIParent:GetScale())<.001); QAScaleCheck=CreateFrame('Button','QAScaleCheck',UIParent); QAScaleCheck:SetSize(64,32); QAScaleCheck:SetPoint('CENTER',UIParent,'CENTER',45,30); QAScaleCheck:SetScale(.75); QAScaleCheck:EnableMouse(true); QAScaleCheck:SetFrameStrata('DIALOG'); QAScaleCheck:Show()"},
+    {"op":"hover_frame","name":"QAScaleCheck","timeout":6},
+    {"op":"lua","code":"local s=QAScaleCheck:GetEffectiveScale(); local cx,cy=QAScaleCheck:GetCenter(); local x,y=GetCursorPosition(); local mx,my=GetMousePosition(); assert(math.abs(s-.75*UIParent:GetScale())<.001 and math.abs(cx-x/s)<1 and math.abs(cy-y/s)<1 and x==mx and y==my, string.format('Cursor %.2f %.2f / %.2f, anchor %.2f %.2f',x,y,s,cx,cy)); QAScaleCheck:Hide()"},
     {"op":"offline_pet_tooltip_fixture","phase":"clear"}
   ]
 }

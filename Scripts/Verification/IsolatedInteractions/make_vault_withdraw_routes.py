@@ -12,10 +12,38 @@ MEMBER = VAULT["MEMBER"]
 BUTTON = "GuildBankColumn1Button14"
 
 
+def full_backpack(count):
+    return ("ContainerFrame1Item16 and ContainerFrame1Item16:IsVisible() and ContainerFrame1Item16:GetID()==1 "
+            "and GetContainerNumSlots(0)==16 and GetContainerNumFreeSlots(0)==0 and GetContainerItemID(0,1)==2592 "
+            f"and select(2,GetContainerItemInfo(0,1))=={count} and GetItemCount(2592)=={count} "
+            f"and ContainerFrame1Item16Count:IsVisible() and tonumber(ContainerFrame1Item16Count:GetText())=={count}")
+
+
+def merged(restart=False):
+    return WAIT("QABankEmpty(1,14) and QABankEmpty(1,13) and GuildBankFrame:IsVisible() "
+                "and not GuildBankColumn1Button14Count:IsVisible() and GuildBankLimitLabel:IsVisible() "
+                "and GuildBankLimitLabel:GetText():find(format(STACKS, 2), 1, true) "
+                "and select(6,GetGuildBankTabInfo(1))==2 and GetGuildBankMoney()==123456 and not GetCursorInfo() and "
+                + (VAULT["HIDDEN"] + " and " if restart else "") + full_backpack(20))
+
+
 def route(case):
-    success = case in ("withdraw", "double", "merge", "scaled")
+    if case == "merge-restart":
+        steps = [
+            *OPEN(MEMBER, False, VAULT["ENTRY"], after_merge=True),
+            LUA(VAULT["SHOW_BACKPACK"]), merged(restart=True), SNAPSHOT("afterRestart"),
+            CAPTURE("01-after-world-restart"), *CLOSE(),
+        ]
+        frames = [
+            VAULT["SYNC"]["packet"]("fresh-vault-activation", "tx", "03E6", 1, 9, "open"),
+            dict(VAULT["SYNC"]["packet"]("read-back-vault-on-login", "rx", "03E8", stage="open"),
+                 minCount=1, maxCount=255),
+            PACKET("no-withdrawal-on-login", "tx", "03E9", 0),
+        ]
+        return VAULT["route"](MEMBER, "Reopen the vault and backpack after restarting the world", steps, frames)
+    success = case in ("withdraw", "double", "merge", "merge-run", "scaled")
     remaining = 0 if case == "limit" else 3
-    before = 13 if case == "merge" else 0
+    before = 13 if case in ("merge", "merge-run") else 0
     steps = [
         *OPEN(MEMBER, False, VAULT["ENTRY"]),
         LUA(f"""assert({VAULT['HIDDEN']} and not GetCursorInfo() and GetItemCount(2592)=={before})
@@ -45,6 +73,9 @@ SetCVar('useUiScale', 1)"""),
                  "math.abs(GuildBankColumn1Button14:GetEffectiveScale()-QAVaultButtonScale*.75)<.001"),
             {"op": "wait", "seconds": .35},
         ]
+    if case == "merge-run":
+        steps.insert(-2, WAIT(full_backpack(13)))
+        steps.append(LUA("print('QA_MOVE merge-withdraw')"))
     if case == "double":
         steps.append(LUA(f"""{BUTTON}:Click('RightButton')
 assert(select(3,GetGuildBankItemInfo(1,14)) and GetItemCount(2592)==0)
@@ -70,7 +101,16 @@ assert(select(6,GetGuildBankTabInfo(1))==3 and select(2,GetGuildBankItemInfo(1,1
             steps.append(LUA("assert(QALockEvents==0 and QALastError==ERR_GUILD_WITHDRAW_LIMIT)"))
         else:
             steps.append(LUA("assert(QALockEvents==1 and QALastError==ERR_INV_FULL)"))
+    if case == "merge-run":
+        steps.append(merged())
     steps += [SNAPSHOT("afterClick"), CAPTURE("02-result"), *CLOSE()]
+    if case == "merge-run":
+        frames = [
+            VAULT["SYNC"]["packet"]("real-vault-open", "tx", "03E6", 1, 9, "open"),
+            dict(PACKET("one-full-stack-withdrawal", "tx", "03E9", 1, 25), phase="merge-withdraw"),
+        ]
+        return VAULT["route"](MEMBER, "Right-click seven Wool Cloth into the existing stack of 13 in a full backpack",
+                              steps, frames)
     if case == "scaled":
         steps.append(LUA("SetCVar('useUiScale', QAVaultOverride); SetCVar('uiScale', QAVaultScale)"))
     frames = [PACKET("withdrawal-count", "tx", "03E9", 0 if case == "limit" else 1, 25)]
@@ -82,5 +122,5 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    for name in ("withdraw", "double", "limit", "full", "merge", "scaled"):
+    for name in ("withdraw", "double", "limit", "full", "merge", "merge-run", "merge-restart", "scaled"):
         (args.output / f"{name}.json").write_text(json.dumps(route(name), indent=2) + "\n", encoding="utf-8")

@@ -294,6 +294,7 @@ namespace WowLuaApi
     FString SpellIconForUi(FWowLuaContext* Context, uint32 SpellId);
     void RegisterReputationApi(lua_State* L);
     void RegisterSettingsApi(lua_State* L);
+    void ReleaseDisplaySettings();
     void RegisterTutorialApi(lua_State* L);
     void TriggerTutorial(lua_State* L, int32 TutorialId);
     void ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld = nullptr);

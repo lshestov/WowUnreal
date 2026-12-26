@@ -52,6 +52,10 @@ bool Preference(lua_State* L,const FString& Name,FString& Value);
 struct FNumericOption { const TCHAR* Name; const TCHAR* Default; float Minimum,Maximum; };
 constexpr FNumericOption UiScale{TEXT("uiscale"), TEXT("1"), .64f, 1.f};
 constexpr FNumericOption UseUiScale{TEXT("useuiscale"), TEXT("0"), 0.f, 1.f};
+constexpr FNumericOption Gamma{TEXT("gamma"), TEXT("1"), .5f, 1.5f};
+constexpr const TCHAR* DesktopGamma = TEXT("desktopgamma");
+constexpr const char* GammaFormatKey = "gammaIsExponent";
+constexpr float NeutralDisplayGamma = 2.2f;
 // Display defaults use the window and size shipped in DefaultGameUserSettings.ini.
 // The stock resolution panel resets its own two UI scale controls separately.
 struct FDisplayDefault { const TCHAR* Name; const TCHAR* Value; };
@@ -60,7 +64,7 @@ constexpr FDisplayDefault DisplayDefaults[] = {
     {TEXT("gxresolution"), TEXT("1280x720")}, {TEXT("gxvsync"), TEXT("1")},
     {TEXT("gxtriplebuffer"), TEXT("0")}, {TEXT("gxcursor"), TEXT("1")},
     {TEXT("gxfixlag"), TEXT("0")}, {TEXT("windowresizelock"), TEXT("0")},
-    {TEXT("desktopgamma"), TEXT("0")}, {TEXT("gamma"), TEXT("1")}
+    {DesktopGamma, TEXT("0")}, {Gamma.Name, Gamma.Default}
 };
 const FIntPoint DefaultDisplaySize(1280, 720);
 
@@ -225,12 +229,13 @@ const FNumericOption* NumericOption(const FString& Name)
 {
     if (Name == UiScale.Name) return &UiScale;
     if (Name == UseUiScale.Name) return &UseUiScale;
+    if (Name == Gamma.Name) return &Gamma;
     for(const auto& Option:EffectOptions) if(Name==Option.Name) return &Option;
     return nullptr;
 }
 FString SettingValue(const FString& Name,const FString& Value)
 {
-    if (Name == UseUiScale.Name)
+    if (Name == UseUiScale.Name || Name == DesktopGamma)
         return Value.ToBool() || FCString::Atoi(*Value) != 0 ? TEXT("1") : TEXT("0");
     if(const auto* Option=NumericOption(Name))
     {
@@ -239,6 +244,59 @@ FString SettingValue(const FString& Name,const FString& Value)
         return FMath::IsFinite(Number)?FString::Printf(TEXT("%.6g"),double(FMath::Clamp(Number,Option->Minimum,Option->Maximum))):Option->Default;
     }
     return Value;
+}
+
+float FullscreenDisplayGamma = NeutralDisplayGamma;
+FDelegateHandle GammaViewportResizeHandle;
+
+void RefreshDisplayGamma(FViewport* Viewport)
+{
+    if (!GIsEditor && IsInGameThread() && Viewport && Viewport == DisplayViewport())
+        GEngine->DisplayGamma = Viewport->GetWindowMode() == EWindowMode::Fullscreen
+            ? FullscreenDisplayGamma : NeutralDisplayGamma;
+}
+
+void ApplyGammaSettings(lua_State* L, const UWorld* SettingsWorld = nullptr)
+{
+    if (GIsEditor || !DisplaySettings(SettingsWorld)) return;
+
+    FString Exponent = Gamma.Default;
+    Preference(L, Gamma.Name, Exponent);
+    FString Desktop;
+    const bool bDesktop = Preference(L, DesktopGamma, Desktop) && SettingValue(DesktopGamma, Desktop) == TEXT("1");
+    // Wrath raises the output to the saved exponent. Unreal's SDR gamma adjustment uses 2.2 / DisplayGamma.
+    FullscreenDisplayGamma = bDesktop ? NeutralDisplayGamma
+        : NeutralDisplayGamma / FCString::Atof(*SettingValue(Gamma.Name, Exponent));
+    if (!GammaViewportResizeHandle.IsValid())
+    {
+        // A mode change can reach the viewport after ApplyResolutionSettings, including via Alt+Enter.
+        GammaViewportResizeHandle = FViewport::ViewportResizedEvent.AddLambda(
+            [](FViewport* Viewport, uint32) { RefreshDisplayGamma(Viewport); });
+    }
+    RefreshDisplayGamma(DisplayViewport());
+}
+
+void MigrateSavedGamma(lua_State* L)
+{
+    lua_getglobal(L, "IdleWowUIState");
+    if (lua_istable(L, -1))
+    {
+        lua_getfield(L, -1, GammaFormatKey);
+        const bool bIsExponent = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        FString LegacyGamma;
+        if (!bIsExponent && Preference(L, Gamma.Name, LegacyGamma))
+        {
+            // Older profiles stored 1 + slider; 12340 stores 1 - slider.
+            const float Exponent = 2.f - FCString::Atof(*SettingValue(Gamma.Name, LegacyGamma));
+            const FString Value = FString::Printf(TEXT("%.6g"), double(Exponent));
+            lua_pushstring(L, TCHAR_TO_UTF8(*Value));
+            lua_setfield(L, -2, "cvar_gamma");
+            lua_pushboolean(L, 1);
+            lua_setfield(L, -2, GammaFormatKey);
+        }
+    }
+    lua_pop(L, 1);
 }
 void ApplyInterfaceScaleSettings(lua_State* L)
 {
@@ -268,7 +326,7 @@ int CvarLimit(lua_State* L,bool Maximum)
     if(Name==TEXT("farclip")) { Low=WowRenderPolicy::ViewDistanceSliderMin; High=WowRenderPolicy::ViewDistanceSliderMax; }
     else if(Name==TEXT("extshadowquality")) High=4;
     else if(Name==TEXT("maxfps")) High=360;
-    else if(Name==TEXT("gamma")) { Low=.5f; High=1.5f; }
+    else if(Name==Gamma.Name) { Low=Gamma.Minimum; High=Gamma.Maximum; }
     else if(Name==UiScale.Name) { Low=UiScale.Minimum; High=UiScale.Maximum; }
     else if(Name!=TEXT("terrainmip") && Name!=TEXT("ffxglow"))
     {
@@ -332,8 +390,7 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
     }
     const auto* Settings=UGameUserSettings::GetGameUserSettings();
     if(Name.StartsWith(TEXT("sound_"))) if(auto* Manager=ResolveAudioManager(L); Manager && Manager->GetUiOption(Name,Value)) return true;
-    if(Name==TEXT("gamma")) Value=FString::SanitizeFloat(GEngine?GEngine->DisplayGamma/2.2f:1.f);
-    else if(Name==TEXT("extshadowquality") && Settings) Value=FString::FromInt(FMath::Clamp(Settings->GetShadowQuality(),0,4));
+    if(Name==TEXT("extshadowquality") && Settings) Value=FString::FromInt(FMath::Clamp(Settings->GetShadowQuality(),0,4));
     else if(Name==TEXT("ffxglow"))
     {
         const auto* Bloom=IConsoleManager::Get().FindConsoleVariable(TEXT("r.BloomQuality"));
@@ -357,6 +414,12 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
     if (IsDisplayModeOption(Name))
     {
         ApplyDisplayMode(L, SettingsWorld);
+        ApplyGammaSettings(L, SettingsWorld);
+        return;
+    }
+    if (Name == Gamma.Name || Name == DesktopGamma)
+    {
+        ApplyGammaSettings(L, SettingsWorld);
         return;
     }
     if (Name == TEXT("gxvsync"))
@@ -401,7 +464,6 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
     }
     if(Name.StartsWith(TEXT("sound_"))) if(auto* Manager=ResolveAudioManager(L); Manager && Manager->SetUiOption(Name,Value)) return;
     auto* Settings=UGameUserSettings::GetGameUserSettings(); if(!Settings) return;
-    if(Name==TEXT("gamma")) { if(GEngine) GEngine->DisplayGamma=2.2f*FMath::Clamp(FCString::Atof(*Value),.5f,1.5f); return; }
     if(Name==TEXT("ffxglow"))
     {
         SetGlow(Value);
@@ -427,6 +489,7 @@ int GetCvar(lua_State* L)
     const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(L,1))).ToLower(); FString Value;
     if(NativeValue(L,Name,Value) || Preference(L,Name,Value)) { Value=SettingValue(Name,Value); if(Name==TEXT("lasttalkedtogm") && Value==TEXT("0")) Value.Reset(); lua_pushstring(L,TCHAR_TO_UTF8(*Value)); return 1; }
     if(Name==TEXT("showtutorials")) { lua_pushstring(L,"1"); return 1; }
+    if(Name==DesktopGamma) { lua_pushstring(L,"0"); return 1; }
     if(const auto* Option=NumericOption(Name)) { lua_pushstring(L,TCHAR_TO_UTF8(Option->Default)); return 1; }
     lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_call(L,1,1); return 1;
 }
@@ -446,7 +509,13 @@ int SetCvar(lua_State* L)
     lua_getglobal(L,"GetCVar"); lua_pushvalue(L,1); lua_call(L,1,1); const FString Old=UTF8_TO_TCHAR(lua_tostring(L,-1)); lua_pop(L,1);
     const bool Changed=Old!=Value && !(Old.IsNumeric() && Value.IsNumeric() && FMath::IsNearlyEqual(FCString::Atod(*Old),FCString::Atod(*Value),1.e-6));
     lua_getglobal(L,"IdleWowUIState"); if(!lua_istable(L,-1)) { lua_pop(L,1); lua_newtable(L); lua_pushvalue(L,-1); lua_setglobal(L,"IdleWowUIState"); }
-    lua_pushstring(L,TCHAR_TO_UTF8(*Value)); lua_setfield(L,-2,TCHAR_TO_UTF8(*(TEXT("cvar_")+Name))); lua_pop(L,1);
+    lua_pushstring(L,TCHAR_TO_UTF8(*Value)); lua_setfield(L,-2,TCHAR_TO_UTF8(*(TEXT("cvar_")+Name)));
+    if (Name == Gamma.Name)
+    {
+        lua_pushboolean(L, 1);
+        lua_setfield(L, -2, GammaFormatKey);
+    }
+    lua_pop(L,1);
     lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_pushvalue(L,2); lua_call(L,2,0);
     const bool bInterfaceScale = IsInterfaceScaleOption(Name);
     if (bInterfaceScale) ApplyInterfaceScaleSettings(L);
@@ -481,8 +550,18 @@ TArray<FIntPoint> Resolutions(lua_State* L)
     return Values;
 }
 }
+void WowLuaApi::ReleaseDisplaySettings()
+{
+    if (GammaViewportResizeHandle.IsValid())
+    {
+        FViewport::ViewportResizedEvent.Remove(GammaViewportResizeHandle);
+        GammaViewportResizeHandle.Reset();
+    }
+}
+
 void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
 {
+    MigrateSavedGamma(L);
     // The world subsystem can outlive a character's FrameXML VM and preferences.
     FString FarClip = NumericOption(TEXT("farclip"))->Default;
     Preference(L, TEXT("farclip"), FarClip);
@@ -500,6 +579,7 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
                 {
                     const FString Name = Key.Mid(5);
                     if (Name != TEXT("farclip") && Name != TEXT("windowresizelock")
+                        && Name != Gamma.Name && Name != DesktopGamma
                         && !IsInterfaceScaleOption(Name) && !IsDisplayModeOption(Name))
                         ApplyNative(L, Name, SettingValue(Name, UTF8_TO_TCHAR(lua_tostring(L, -1))), SettingsWorld);
                 }
@@ -512,6 +592,7 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
     if (Preference(L, TEXT("gxwindow"), Mode) || Preference(L, TEXT("gxmaximize"), Mode)
         || Preference(L, TEXT("gxresolution"), Mode))
         ApplyDisplayMode(L, SettingsWorld);
+    ApplyGammaSettings(L, SettingsWorld);
 #if PLATFORM_WINDOWS
     FString Lock;
     ApplyWindowResizeLock(Preference(L, TEXT("windowresizelock"), Lock) && Lock.ToBool(), SettingsWorld);
@@ -567,10 +648,16 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
         return 0;
     });
     Register(L,"GetCVarBool",[](lua_State* S)->int { lua_getglobal(S,"GetCVar"); lua_pushvalue(S,1); lua_call(S,1,1); const FString Value=UTF8_TO_TCHAR(lua_tostring(S,-1)); lua_pushboolean(S,Value.ToBool() || FCString::Atof(*Value)!=0); return 1; });
-    // FrameXML uses a signed brightness offset (-0.5..0.5), while the CVar
-    // and engine bridge store a multiplier with neutral value 1.
-    Register(L,"GetGamma",[](lua_State* S)->int { lua_getglobal(S,"GetCVar"); lua_pushstring(S,"gamma"); lua_call(S,1,1); const float Gain=lua_tonumber(S,-1); lua_pop(S,1); lua_pushnumber(S,Gain-1.f); return 1; });
-    Register(L,"SetGamma",[](lua_State* S)->int { const float Gain=1.f+FMath::Clamp(float(luaL_checknumber(S,1)),-.5f,.5f); lua_pushnumber(S,Gain); lua_replace(S,1); return SetNamedValue(S,"gamma"); });
+    // FrameXML uses a signed slider whose value is one minus the saved gamma exponent.
+    Register(L,"GetGamma",[](lua_State* S)->int {
+        lua_getglobal(S,"GetCVar"); lua_pushstring(S,"gamma"); lua_call(S,1,1);
+        const lua_Number Exponent = lua_tonumber(S,-1);
+        lua_pop(S,1); lua_pushnumber(S,1.0-Exponent); return 1;
+    });
+    Register(L,"SetGamma",[](lua_State* S)->int {
+        lua_pushnumber(S,1.0-luaL_checknumber(S,1)); lua_replace(S,1);
+        return SetNamedValue(S,"gamma");
+    });
     Register(L,"GetTerrainMip",[](lua_State* S)->int { FString Value; lua_pushnumber(S,NativeValue(S,TEXT("terrainmip"),Value)?FCString::Atoi(*Value):0); return 1; });
     Register(L,"SetTerrainMip",[](lua_State* S)->int { return SetNamedValue(S,"terrainMip"); });
     Register(L, "GetScreenResolutions", [](lua_State* S) -> int
@@ -629,5 +716,6 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
 }
 #else
 void WowLuaApi::RegisterSettingsApi(lua_State*) {}
+void WowLuaApi::ReleaseDisplaySettings() {}
 void WowLuaApi::ApplySavedUiSettings(lua_State*, UWorld*) {}
 #endif

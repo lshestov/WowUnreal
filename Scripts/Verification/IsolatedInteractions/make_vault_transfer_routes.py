@@ -14,7 +14,7 @@ LUA, WAIT, CAPTURE, CLICK, PHASE, PACKET = (
 SLOT = 'GuildBankColumn1Button14'
 EMPTY = 'GuildBankColumn1Button13'
 BAG = 'ContainerFrame1Item16'
-CASES = ('items', 'merge', 'room', 'bound', 'restricted', 'allowance', 'wallet', 'leader')
+CASES = ('items', 'merge', 'room', 'bound', 'restricted', 'allowance', 'wallet', 'leader', 'restart', 'inflight')
 
 
 def shift_split(button=SLOT):
@@ -230,7 +230,65 @@ f:SetScript('OnEvent',function(_,_,msg) QAErrors=QAErrors+1; QALast=msg end)""")
     return steps, frames
 
 
+def restart_route():
+    """Reconnect to the same database after spending the daily allowance and restarting worldserver."""
+    steps = [
+        *V['OPEN'](V['MEMBER'], False, V['ENTRY'], can_withdraw=True),
+        WAIT('GetGuildBankMoney()==123316 and GetMoney()==140 and GuildBankWithdrawMoneyFrame:IsVisible()'),
+        CLICK('GuildBankFrameTab3'),
+        WAIT("GuildBankFrame.mode=='moneylog' and GetNumGuildBankMoneyTransactions()==2 "
+             "and GuildBankMessageFrame:GetNumMessages()==2 and GuildBankMessageFrame:GetNumLinesDisplayed()==2"),
+        LUA("""assert(GetGuildBankWithdrawMoney()==0 and CanWithdrawGuildBankMoney())
+QAErrors=0
+local frame=CreateFrame('Frame')
+frame:RegisterEvent('UI_ERROR_MESSAGE')
+frame:SetScript('OnEvent',function() QAErrors=QAErrors+1 end)
+WithdrawGuildBankMoney(1)"""),
+        WAIT('QAErrors==1 and GetGuildBankWithdrawMoney()==0 and GetGuildBankMoney()==123316 and GetMoney()==140'),
+        CAPTURE('01-after-restart'),
+        *V['CLOSE'](),
+    ]
+    return V['route'](V['MEMBER'], 'Spent allowance after world restart', steps, [PACKET('no-cash', '03ED', 0)])
+
+
+def inflight_route():
+    """Both tabs have seven cloth. Change the type while the original withdrawal is in flight."""
+    steps = [
+        *V['OPEN'](V['LEADER'], True, V['ENTRY']),
+        V['CLICK'](2),
+        WAIT("QABankSlot(2,14,2589,7) and " + V['NO_CLOTH']),
+        V['snapshot']('before'),
+        LUA("""QAVaultErrors = {}
+local listener = CreateFrame('Frame')
+listener:RegisterEvent('UI_ERROR_MESSAGE')
+listener:SetScript('OnEvent', function(_, _, message) table.insert(QAVaultErrors, message) end)"""),
+        PHASE('swap'),
+        {'op': 'qa_guild_sync', 'action': 'swap_then_withdraw_reserve'},
+        WAIT("QABankSlot(2,14,2592,7)"),
+        V['CLICK'](1),
+        WAIT("QABankSlot(1,14,2589,7)"),
+        V['CLICK'](2),
+        WAIT("QABankSlot(2,14,2592,7)"),
+        LUA(V['SHOW_BACKPACK']),
+        WAIT("ContainerFrame1:IsVisible() and not GetCursorInfo() and " + V['NO_CLOTH']),
+        WAIT("QABankSlot(2,14,2592,7) and not select(3,GetGuildBankItemInfo(2,14))", 6),
+        WAIT("#QAVaultErrors==1 and QAVaultErrors[1]==ERR_ITEM_NOT_FOUND"),
+        V['snapshot']('after'),
+        CAPTURE('01-wool-remains'),
+        *V['CLOSE'](),
+    ]
+    frames = [
+        PACKET('exchange-seven', '03E9', 1, 26, 'swap'),
+        PACKET('original-withdrawal', '03E9', 1, 25, 'swap'),
+    ]
+    return V['route'](V['LEADER'], 'Withdrawal overlapping a same-count swap', steps, frames)
+
+
 def route(case):
+    if case == 'inflight':
+        return inflight_route()
+    if case == 'restart':
+        return restart_route()
     leader = case == 'leader'
     name = V['LEADER'] if leader else V['MEMBER']
     cash = case in ('wallet', 'allowance', 'leader')

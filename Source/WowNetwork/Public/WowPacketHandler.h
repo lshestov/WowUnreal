@@ -1577,6 +1577,7 @@ private:
         bool bReceivedReadback = false;
     };
     TOptional<FPendingGuildBankMoneyWithdrawal> PendingGuildBankMoneyWithdrawal;
+    void ReconcileGuildBankMoney();
     bool bGuildBankMoneyAllowanceKnown = false;
     EGuildBankWithdrawalFailure GuildBankWithdrawalFailure = EGuildBankWithdrawalFailure::None;
     uint32 GuildPermissionGuildId = 0;

@@ -1,0 +1,59 @@
+{
+  "description": "Compare the stock gamma API and the rendered HUD in windowed and fullscreen modes.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and UIParent:GetWidth()>300 and GetCVar('gxResolution')=='1280x720' and not GetCVarBool('gxMaximize') and GetCVarBool('gxWindow') and VideoOptionsFrame_Toggle and VideoOptionsResolutionPanel_RefreshGammaControls and VideoOptionsResolutionPanelDesktopGamma","timeout":30},
+    {"op":"lua","code":"VideoOptionsFrame_Toggle()"},
+    {"op":"lua_wait","condition":"VideoOptionsFrame:IsVisible() and VideoOptionsFrame.panelContainer.displayedPanel==VideoOptionsResolutionPanel and VideoOptionsResolutionPanelDesktopGamma:IsVisible() and VideoOptionsResolutionPanelWindowed:GetChecked()==1 and VideoOptionsResolutionPanelMaximized:GetChecked()==nil and GetCVarBool('gxWindow') and not GetCVarBool('gxMaximize')","timeout":10},
+    {
+      "op":"lua",
+      "code":"local desktop=VideoOptionsResolutionPanelDesktopGamma\nlocal slider=VideoOptionsResolutionPanelGammaSlider\ndesktop:SetChecked(false)\ndesktop:Enable()\nassert(desktop:GetChecked()==nil and desktop:IsEnabled()==1,'desktop gamma checkbox could not be reset for the probe')\nVideoOptionsResolutionPanel_RefreshGammaControls()\nassert(desktop:GetChecked()==1 and desktop:IsEnabled()==0 and slider:IsEnabled()==0,'windowed Resolution panel did not check and disable desktop gamma')\nVideoOptionsFrame_Toggle()\nprint('QA GAMMA stock Resolution panel forced desktop gamma on in a window')"
+    },
+    {
+      "op":"lua",
+      "code":"QAGamma={previous={}, patches={}, mismatches={}}\nlocal q=QAGamma\nfor _,name in ipairs({'gxWindow','gxMaximize','gxResolution','desktopGamma','gamma'}) do q.previous[name]=assert(GetCVar(name)) end\nlocal panel=CreateFrame('Frame','QAGammaPanel',UIParent)\npanel:SetSize(216,184)\npanel:SetPoint('CENTER',UIParent,'CENTER',0,0)\npanel:SetFrameStrata('DIALOG')\nlocal backing=panel:CreateTexture('QAGammaBacking','BACKGROUND')\nbacking:SetAllPoints(panel)\nbacking:SetTexture(0,0,0,1)\nfor i,patch in ipairs({{-52,44,.12},{52,44,.30},{-52,-44,.50},{52,-44,.74}}) do\n    local region=panel:CreateTexture('QAGammaSwatch'..i,'ARTWORK')\n    region:SetSize(76,64)\n    region:SetPoint('CENTER',panel,'CENTER',patch[1],patch[2])\n    region:SetTexture(patch[3],patch[3],patch[3],1)\n    q.patches[i]=region\nend\npanel:Show()\nfunction q.record(label,expectedGamma,expectedWindow,expectedDesktop)\n    local gamma,slider,window,desktop=tonumber(GetCVar('gamma')),GetGamma(),tonumber(GetCVar('gxWindow')),tonumber(GetCVar('desktopGamma'))\n    if math.abs(gamma-expectedGamma)>.001 or math.abs(slider-(1-expectedGamma))>.001 or window~=expectedWindow or desktop~=expectedDesktop then\n        table.insert(q.mismatches,string.format('%s gamma=%.4f slider=%.4f window=%d desktop=%d',label,gamma,slider,window,desktop))\n    end\n    local width,height=UIParent:GetWidth(),UIParent:GetHeight()\n    local centers={}\n    for i,region in ipairs(q.patches) do\n        local x,y=region:GetCenter()\n        centers[i]=string.format('%.6f,%.6f',x/width,1-y/height)\n    end\n    print(string.format('QA GAMMA %s gamma=%.4f slider=%.4f window=%d desktop=%d resolution=%s centers=%s',label,gamma,slider,window,desktop,GetCVar('gxResolution'),table.concat(centers,';')))\nend\nSetCVar('desktopGamma',0)\nSetCVar('gamma',1)"
+    },
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"QAGamma.record('01-window-neutral',1,1,0)"},
+    {"op":"capture","name":"01-window-neutral"},
+    {"op":"lua","code":"SetCVar('gamma',.75)"},
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"QAGamma.record('02-window-075',.75,1,0)"},
+    {"op":"capture","name":"02-window-075"},
+    {"op":"lua","code":"SetGamma(-.25)"},
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"QAGamma.record('03-window-125',1.25,1,0)"},
+    {"op":"capture","name":"03-window-125"},
+    {"op":"lua","code":"SetCVar('gxWindow',0)"},
+    {"op":"lua_wait","condition":"not GetCVarBool('gxWindow') and PlayerFrame:IsVisible() and math.abs(GetScreenWidth()/GetScreenHeight()-1280/720)<.02","timeout":15},
+    {"op":"wait","seconds":1.5},
+    {"op":"lua","code":"QAGamma.record('04-fullscreen-125',1.25,0,0)"},
+    {"op":"capture","name":"04-fullscreen-125"},
+    {"op":"lua","code":"SetCVar('gamma',1)"},
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"QAGamma.record('05-fullscreen-neutral',1,0,0)"},
+    {"op":"capture","name":"05-fullscreen-neutral"},
+    {"op":"lua","code":"SetGamma(.25)"},
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"QAGamma.record('06-fullscreen-075',.75,0,0)"},
+    {"op":"capture","name":"06-fullscreen-075"},
+    {"op":"lua","code":"SetCVar('desktopGamma',1)"},
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"QAGamma.record('07-fullscreen-desktop',.75,0,1)"},
+    {"op":"capture","name":"07-fullscreen-desktop"},
+    {"op":"lua","code":"SetCVar('desktopGamma',0)"},
+    {"op":"wait","seconds":0.5},
+    {"op":"lua","code":"QAGamma.record('08-fullscreen-restored-075',.75,0,0)"},
+    {"op":"capture","name":"08-fullscreen-restored-075"},
+    {"op":"lua","code":"SetCVar('gxWindow',1)"},
+    {"op":"lua_wait","condition":"GetCVarBool('gxWindow') and not GetCVarBool('gxMaximize') and PlayerFrame:IsVisible() and math.abs(GetScreenWidth()/GetScreenHeight()-1280/720)<.02","timeout":15},
+    {"op":"wait","seconds":1.5},
+    {"op":"lua","code":"QAGamma.record('09-window-restored-075',.75,1,0)"},
+    {"op":"capture","name":"09-window-restored-075"},
+    {
+      "op":"lua",
+      "code":"local q=QAGamma\nQAGammaPanel:Hide()\nSetCVar('gamma',q.previous.gamma)\nSetCVar('desktopGamma',q.previous.desktopGamma)\nfor _,name in ipairs({'gxResolution','gxMaximize','gxWindow'}) do\n    if GetCVar(name)~=q.previous[name] then SetCVar(name,q.previous[name]) end\n    assert(GetCVar(name)==q.previous[name],name..' was not restored')\nend\nassert(math.abs(tonumber(GetCVar('gamma'))-tonumber(q.previous.gamma))<.001 and GetCVarBool('desktopGamma')==(tonumber(q.previous.desktopGamma)~=0),'gamma preferences were not restored')\nprint('QA GAMMA settings restored')\nassert(#q.mismatches==0,'stock gamma readings differ: '..table.concat(q.mismatches,'; '))"
+    }
+  ]
+}

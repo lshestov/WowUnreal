@@ -1008,9 +1008,42 @@ void FWowPacketHandler::ReconcileGuildBankSlotMove(uint8 Tab, bool bFull, const 
     }
 }
 
+// Lua can submit the next transaction as soon as the server values are visible,
+// before the periodic HUD update. Only complete confirmations can free the slot
+// here. Error reporting and timeouts still belong to the HUD poll.
+void FWowPacketHandler::ReconcileGuildBankMoney()
+{
+    if (!PendingGuildBankDeposit && !PendingGuildBankMoneyWithdrawal) return;
+    const auto* Player = EntityManager.GetLocalPlayer();
+    if (PendingGuildBankDeposit)
+    {
+        const auto& Deposit = *PendingGuildBankDeposit;
+        if (!Player || Player->Guid != Deposit.Player ||
+            (Deposit.bSawBankCredit && (Deposit.bSawDebit || Player->GetCoinage() == Deposit.ExpectedWallet)))
+            PendingGuildBankDeposit.Reset();
+    }
+    if (!PendingGuildBankMoneyWithdrawal) return;
+    const auto& Withdrawal = *PendingGuildBankMoneyWithdrawal;
+    if (!Player || Player->Guid != Withdrawal.Player)
+    {
+        PendingGuildBankMoneyWithdrawal.Reset();
+        return;
+    }
+
+    if (!Withdrawal.bReceivedReadback || GuildWithdrawMoney != Withdrawal.ExpectedAllowance ||
+        !Withdrawal.bSawBalanceEvent) return;
+    const uint32 Wallet = Player->GetCoinage();
+    // A finite debit on the member's allowance also identifies a coalesced wallet credit.
+    const bool bLimitedCredit = Withdrawal.ExpectedAllowance >= 0 &&
+        Wallet != Withdrawal.ExpectedWallet - Withdrawal.Amount;
+    if (Withdrawal.bSawCredit || Wallet == Withdrawal.ExpectedWallet || bLimitedCredit)
+        PendingGuildBankMoneyWithdrawal.Reset();
+}
+
 FWowPacketHandler::EGuildBankDeposit FWowPacketHandler::DepositGuildBankMoney(uint32 Amount, double Now)
 {
     CheckGuildBankMembership();
+    ReconcileGuildBankMoney();
     const auto* Player = EntityManager.GetLocalPlayer();
     if (!Player || !GuildBankGuid || !GuildBankOpen || IsGuildBankRefreshing()
         || !Amount || PendingGuildBankDeposit || PendingGuildBankMoneyWithdrawal || !OnSendPacket.IsBound())
@@ -1026,15 +1059,10 @@ FWowPacketHandler::EGuildBankDeposit FWowPacketHandler::DepositGuildBankMoney(ui
 
 bool FWowPacketHandler::PollGuildBankDepositUnconfirmed(double Now)
 {
+    ReconcileGuildBankMoney();
     if (!PendingGuildBankDeposit) return false;
     const auto* Player = EntityManager.GetLocalPlayer();
     auto& Deposit = *PendingGuildBankDeposit;
-    if (!Player || Player->Guid != Deposit.Player ||
-        (Deposit.bSawBankCredit && (Deposit.bSawDebit || Player->GetCoinage() == Deposit.ExpectedWallet)))
-    {
-        PendingGuildBankDeposit.Reset();
-        return false;
-    }
     if (Now - Deposit.SentAt < 10.0)
     {
         // A purchase and this deposit can share one COINAGE update. In that case
@@ -1075,6 +1103,7 @@ int64 FWowPacketHandler::GetGuildBankWithdrawMoney() const
 FWowPacketHandler::EGuildBankMoneyWithdrawal FWowPacketHandler::WithdrawGuildBankMoney(uint32 Amount, double Now)
 {
     CheckGuildBankMembership();
+    ReconcileGuildBankMoney();
     const auto* Player = EntityManager.GetLocalPlayer();
     if (!Player || !GuildBankGuid || !GuildBankOpen || IsGuildBankRefreshing() || !Amount
         || PendingGuildBankDeposit || PendingGuildBankMoneyWithdrawal || !OnSendPacket.IsBound())
@@ -1099,27 +1128,12 @@ FWowPacketHandler::EGuildBankMoneyWithdrawal FWowPacketHandler::WithdrawGuildBan
 
 bool FWowPacketHandler::PollGuildBankMoneyWithdrawalUnconfirmed(double Now)
 {
+    ReconcileGuildBankMoney();
     if (!PendingGuildBankMoneyWithdrawal) return false;
-    const auto* Player = EntityManager.GetLocalPlayer();
     const auto& Withdrawal = *PendingGuildBankMoneyWithdrawal;
-    if (!Player || Player->Guid != Withdrawal.Player)
-    {
-        PendingGuildBankMoneyWithdrawal.Reset();
-        return false;
-    }
-
     const bool bLimited = Withdrawal.ExpectedAllowance >= 0;
-    const bool bAllowanceMatches = Withdrawal.bReceivedReadback && GuildWithdrawMoney == Withdrawal.ExpectedAllowance;
-    const uint32 Wallet = Player->GetCoinage();
-    const bool bWalletMatches = Withdrawal.bSawCredit || Wallet == Withdrawal.ExpectedWallet;
-    // A finite debit on the member's allowance also identifies a coalesced wallet credit.
-    const bool bWalletChanged = Wallet != Withdrawal.ExpectedWallet - Withdrawal.Amount;
-    if (bAllowanceMatches && Withdrawal.bSawBalanceEvent && (bWalletMatches || (bLimited && bWalletChanged)))
-    {
-        PendingGuildBankMoneyWithdrawal.Reset();
-        return false;
-    }
-
+    const bool bAllowanceMatches = GuildWithdrawMoney == Withdrawal.ExpectedAllowance;
+    const bool bWalletMatches = Withdrawal.bSawCredit || EntityManager.GetLocalPlayer()->GetCoinage() == Withdrawal.ExpectedWallet;
     const double Elapsed = Now - Withdrawal.SentAt;
     if (Withdrawal.bReceivedReadback && !Withdrawal.bSawBalanceEvent && Elapsed >= 2.0 &&
         (bLimited ? !bAllowanceMatches : !bWalletMatches))
@@ -1451,7 +1465,11 @@ void FWowPacketHandler::HandleGuildBankList(FPacketReader& R)
             const bool bAllowanceSpent = Move.Remaining == MAX_uint32
                 ? WithdrawalsRemaining == MAX_uint32 : WithdrawalsRemaining < Move.Remaining;
             const bool bExactBankCount = BankItem && BankItem->ItemId == Move.ItemId && BankItem->Count == Move.ExpectedVaultCount;
-            const bool bBankSlotConfirmed = Move.BagSlot ? bExactBankCount || (!BankItem && Move.ExpectedVaultCount == 0) : bSourceChanged;
+            // Auto-store takes the entire source. A different stack in the same slot can
+            // be another player's swap, even when our rank has unlimited withdrawals.
+            const bool bBankSlotConfirmed = Move.BagSlot
+                ? bExactBankCount || (!BankItem && Move.ExpectedVaultCount == 0)
+                : !BankItem;
             const bool bRelevantBankUpdate = Full || (bAutoDeposit ? !Changes.IsEmpty() : Changes.Contains(Move.Slot));
             const bool bBankConfirmed = bAutoDeposit
                 ? CountGuildBankTabItem(GuildBankItems[Tab], Move.ItemId) == Move.VaultTotalBefore + Move.Count
@@ -1468,8 +1486,19 @@ void FWowPacketHandler::HandleGuildBankList(FPacketReader& R)
                 const bool bInventoryFull = Move.bLackedBagSpace && BankItem && !bSourceChanged &&
                     WithdrawalsRemaining == Move.Remaining && CountCarriedGuildBankItem(Move.ItemId) == Move.CarriedBefore &&
                     GuildBankItemExceedsBagSpace(*this, *BankItem);
-                FinishGuildBankWithdrawal(bInventoryFull ? EGuildBankWithdrawalFailure::InventoryFull
-                    : EGuildBankWithdrawalFailure::Unconfirmed);
+                if (!Move.bDeposit && BankItem && BankItem->ItemId != Move.ItemId)
+                {
+                    // A fresh tab identifies the missing source. Use the same localized
+                    // feedback as an inventory action on an item that is no longer there.
+                    FinishGuildBankWithdrawal();
+                    constexpr uint8 ItemNotFound = 23; // EQUIP_ERR_ITEM_NOT_FOUND
+                    OnInventoryFailure.Broadcast(FWowInventoryFailure{ItemNotFound});
+                }
+                else
+                {
+                    FinishGuildBankWithdrawal(bInventoryFull ? EGuildBankWithdrawalFailure::InventoryFull
+                        : EGuildBankWithdrawalFailure::Unconfirmed);
+                }
             }
             else ReconcileGuildBankWithdrawal();
         }

@@ -170,19 +170,25 @@ static bool SendGuildSyncFixture(UWowConnectionManager& Connection, const FStrin
         WriteText(Rename ? "Interface\\Icons\\INV_Misc_Coin_01" : "Interface\\Icons\\INV_Misc_Bag_10");
         Connection.SendRawPacket(0x3EB, Body);
     }
-    else if (Action == TEXT("replace_equal_stack"))
+    else if (Action == TEXT("replace_equal_stack") || Action == TEXT("swap_then_withdraw_reserve"))
     {
+        const bool bWithdrawAfterSwap = Action == TEXT("swap_then_withdraw_reserve");
         if (!Packets.CanViewGuildBankTab(0) || !Packets.CanViewGuildBankTab(1) ||
             !Packets.GuildBankTabLoaded[0] || !Packets.GuildBankTabLoaded[1]) return false;
         const auto* Wool = Packets.GuildBankItems[0].Find(13);
         const auto* Linen = Packets.GuildBankItems[1].Find(13);
         if (!Wool || Wool->ItemId != 2592 || Wool->Count != 7 ||
             !Linen || Linen->ItemId != 2589 || Linen->Count != 7) return false;
+        if (bWithdrawAfterSwap && (Packets.IsGuildBankRefreshing() || Connection.HasCursorPayload())) return false;
         Write(uint8(1)); // BankOnly
         Write(uint8(0)); Write(uint8(13)); Write(Wool->ItemId);
         Write(uint8(1)); Write(uint8(13)); Write(Linen->ItemId);
         Write(uint8(0)); Write(uint32(0));
+        // The fixture swap leaves the local slot snapshot and pending state intact.
+        // The next send uses the ordinary right-click path before either reply is processed.
         Connection.SendRawPacket(WowOpcode::CMSG_GUILD_BANK_SWAP_ITEMS, Body);
+        if (bWithdrawAfterSwap)
+            return Connection.WithdrawGuildBankItem(1, 13) == FWowPacketHandler::EGuildBankWithdrawal::Sent;
     }
     else if (Action == TEXT("move") || Action == TEXT("restore_item") ||
              Action == TEXT("cross_move") || Action == TEXT("cross_restore") ||
@@ -2457,6 +2463,8 @@ struct FWowGameplayProbe
                     Pet.SetField(UnitField::LEVEL, 12);
                     Pet.SetField(UnitField::MAXHEALTH, 150);
                     Pet.SetField(UnitField::HEALTH, 150);
+                    Pet.SetField(UnitField::MAXPOWER1, 200);
+                    Pet.SetField(UnitField::POWER1, 200);
                     Pet.SetField(UnitField::FLAGS, 0);
                     Pet.SetField(UnitField::DISPLAYID, ImpDisplay);
                     // Wrath SMSG_PET_SPELLS. Use the same command, spell and reaction slots as the stock bar.

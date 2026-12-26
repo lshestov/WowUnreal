@@ -112,11 +112,17 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] Deposit backpack items with the right mouse button and transfer money with the cursor. Verify a partial stack plus an empty slot, a cancelled payment and an item that must remain in the bag.
 - [x] Verify competing wallet expenses, loss before send and after a confirmed write, and a cross-tab selection interrupted by a second client's rank change. Check the visible state, packet counts, balances, stacks and journal after logout.
 
+### December 26 guild bank persistence and display checks
+
+- [x] [Verify the rebuilt guild bank](Docs/IsolatedInteractions.md#guild-bank-restart-and-concurrent-updates) on a separate realm. Spend 123 then 17 of 140 on an existing row. Restart only the world and check the zero allowance, unchanged balances and two journal entries.
+- [x] Reopen a full backpack after merging a withdrawal, check the source GUID has gone and verify the remaining allowance. Reject a withdrawal if the item type changed while it was in flight. Unlock the slot on the fresh list and display one localized item error. Verify live note broadcasts against the receiving member's rights.
+- [x] Settle complete money transfers before a subsequent click, including a fast deposit by Enter. Keep the write blocked if a required confirmation is missing.
+- [x] [Compare pet names at three scales and verify desktop gamma](Docs/IsolatedInteractions.md#pet-names-and-display-settings). Test scaled cursor positions at two resolutions and compare windowed and fullscreen midtones. Record the 12340 defaults on the same adapter.
+
 ### Next work
 
-- [ ] Verify the daily cash counter on a rebuilt AzerothCore realm. Start from an existing withdrawal record, spend 123 then 17 of 140, restart the world and require zero remaining. The SQL update was verified on a temporary table. The installed world still loses the daily amount.
-- [ ] Verify the server changes for tab permissions and bank transfers. Exercise revoked note access, a changed item type after the client sends a move and removal of the source record after a full stack merge. The move packet carries item entry IDs, so exchanging two instances of the same type is not distinguishable on that field.
-- [ ] Compare live 12340 PetName captures at three scales. Compare adapter defaults and actual presentation behavior for desktop gamma, input lag and triple buffering. Changing the physical refresh rate remains open.
+- [ ] Match FontString width and height at fractional scales. Compare glyph advances, shadows, constrained text and auto-sized labels in both clients. Check updates to the active pet's power during spell spending and regeneration.
+- [ ] Verify actual latency and presentation behavior for gxFixLag and gxTripleBuffer. The 12340 adapter default for gxFixLag was 1 on this PC and the current value was 0. Check the DXGI buffer count with VSync on and off. Changing the physical refresh rate remains open.
 - [ ] Check the Valiance Keep exterior against the original at the same time of day. Inspect close-up highlights and the overlap with steam on a repeatable frame. Check transport transitions on moving platforms and at oblique angles.
 - [ ] Check audio continuity on a Windows output-device change during play and during logout. Separate engine startup icon warnings from the game client logs.
 
