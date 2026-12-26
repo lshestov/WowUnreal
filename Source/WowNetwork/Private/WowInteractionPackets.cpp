@@ -556,7 +556,8 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     R.Skip(24); // Lock ID through block.
     Item.ItemSet = R.ReadU32();
     Item.MaxDurability = R.ReadU32();
-    R.Skip(8);
+    Item.RestrictedArea = R.ReadU32();
+    Item.RestrictedMap = R.ReadU32();
     Item.BagFamily = R.ReadU32();
     Item.TotemCategory = R.ReadU32();
     for (auto& Socket : Item.Sockets)

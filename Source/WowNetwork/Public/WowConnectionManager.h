@@ -66,7 +66,7 @@ public:
     // Fires on the game thread after an unexpected loss has cleared the session.
     FOnWorldConnectionLost OnWorldConnectionLost;
 #if !UE_BUILD_SHIPPING
-    bool InterruptLocalWorldForProbe(bool bWaitForVaultClick = false);
+    bool InterruptLocalWorldForProbe(uint16 VaultOpcode = 0);
 #endif
     static TArray<uint8> BuildChatPacket(const FString& Message,int32 Type,const FString& Target,int32 Language);
     static TArray<uint8> BuildChatComplaintPacket(uint64 SenderGuid, uint32 SenderContext, uint32 Type,
@@ -350,6 +350,7 @@ public:
     FWowPacketHandler::EGuildBankWithdrawal WithdrawGuildBankItem(uint8 Tab, uint8 Slot);
     FWowPacketHandler::EGuildBankWithdrawal WithdrawGuildBankItemToBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count);
     FWowPacketHandler::EGuildBankWithdrawal DepositGuildBankItemFromBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count);
+    FWowPacketHandler::EGuildBankWithdrawal MoveGuildBankItem(uint8 FromTab, uint8 FromSlot, uint8 ToTab, uint8 ToSlot, uint32 Count);
     FWowPacketHandler::EGuildBankDeposit DepositGuildBankMoney(uint32 Amount);
     FWowPacketHandler::EGuildBankMoneyWithdrawal WithdrawGuildBankMoney(uint32 Amount);
     void CloseGuildBank();

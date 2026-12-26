@@ -170,6 +170,15 @@ struct FWowGuildBankItem
     uint32 Enchantment = 0;
     uint32 SocketEnchants[3] = {};
     uint8 Charges = 0;
+
+    bool operator==(const FWowGuildBankItem& Other) const
+    {
+        return ItemId == Other.ItemId && Count == Other.Count && Flags == Other.Flags &&
+            RandomPropertyId == Other.RandomPropertyId && RandomPropertySeed == Other.RandomPropertySeed &&
+            Enchantment == Other.Enchantment && Charges == Other.Charges &&
+            SocketEnchants[0] == Other.SocketEnchants[0] && SocketEnchants[1] == Other.SocketEnchants[1] &&
+            SocketEnchants[2] == Other.SocketEnchants[2];
+    }
 };
 
 // Simple byte-stream reader for packet payloads
@@ -775,6 +784,7 @@ public:
     bool GuildBankOpen = false;
     uint32 GuildBankRevision = 0;
     uint32 GuildBankTabRevision[GuildBankMaxTabs] = {};
+    uint32 GuildBankSlotRevision[GuildBankMaxTabs][GuildBankMaxSlots] = {};
     uint32 GuildBankRemainingWithdraw[GuildBankMaxTabs] = {};
     bool GuildBankTabLoaded[GuildBankMaxTabs] = {};
     TMap<uint8, FWowGuildBankItem> GuildBankItems[GuildBankMaxTabs];
@@ -787,11 +797,13 @@ public:
     EGuildBankWithdrawal WithdrawGuildBankItem(uint8 Tab, uint8 Slot, double Now);
     EGuildBankWithdrawal WithdrawGuildBankItemToBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count, double Now);
     EGuildBankWithdrawal DepositGuildBankItemFromBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count, double Now);
+    EGuildBankWithdrawal MoveGuildBankItem(uint8 FromTab, uint8 FromSlot, uint8 ToTab, uint8 ToSlot, uint32 Count, double Now);
     bool IsGuildBankItemLocked(uint8 Tab, uint8 Slot) const;
     bool IsGuildBankBagSlotLocked(uint8 Bag, uint8 BagSlot) const;
     enum class EGuildBankWithdrawalFailure { None, Unconfirmed, InventoryFull };
     EGuildBankWithdrawalFailure PollGuildBankWithdrawalFailure(double Now);
     enum class EGuildBankDeposit { Ignored, InsufficientFunds, Sent };
+    const TCHAR* GuildBankDepositItemError(const FWowItemEntity& Item) const;
     EGuildBankDeposit DepositGuildBankMoney(uint32 Amount, double Now);
     bool PollGuildBankDepositUnconfirmed(double Now);
     enum class EGuildBankMoneyWithdrawal { Ignored, Denied, LimitReached, InsufficientFunds, WalletFull, Sent };
@@ -1504,12 +1516,35 @@ private:
         bool bDeposit = false;
     };
     TOptional<FPendingGuildBankWithdrawal> PendingGuildBankWithdrawal;
+    struct FPendingGuildBankSlotMove
+    {
+        struct FEndpoint
+        {
+            uint8 Tab;
+            uint8 Slot;
+            uint32 ExpectedItem;
+            uint32 ExpectedCount;
+            uint32 ExpectedRemaining;
+            bool bConfirmed = false;
+            bool bReadBack = false;
+            bool IsSlot(uint8 InTab, uint8 InSlot) const { return Tab == InTab && Slot == InSlot; }
+        };
+        FEndpoint Source;
+        FEndpoint Destination;
+        double SentAt;
+    };
+    TOptional<FPendingGuildBankSlotMove> PendingGuildBankSlotMove;
+    void ReconcileGuildBankSlotMove(uint8 Tab, bool bFull, const TMap<uint8, FWowGuildBankItem>& Changes);
+    void PollGuildBankSlotMove(double Now);
     struct FPendingGuildBankDeposit
     {
         uint64 Banker;
         uint64 Player;
         uint32 ExpectedWallet;
         double SentAt;
+        uint32 Amount;
+        bool bSawDebit = false;
+        bool bSawBankCredit = false;
     };
     TOptional<FPendingGuildBankDeposit> PendingGuildBankDeposit;
     struct FPendingGuildBankMoneyWithdrawal
@@ -1518,6 +1553,9 @@ private:
         uint64 Player;
         uint32 ExpectedWallet;
         double SentAt;
+        uint32 Amount;
+        int64 ExpectedAllowance;
+        bool bSawCredit = false;
         bool bSawBalanceEvent = false;
         bool bReceivedReadback = false;
     };

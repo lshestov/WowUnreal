@@ -140,6 +140,26 @@ bool FWowGuildVaultItemMoveTest::RunTest(const FString&)
     TestTrue(TEXT("A bound item cannot be deposited into an empty slot"),
         Handler.DepositGuildBankItemFromBag(0, DepositSlot + 1, 4, 3, 0, 5.0) == EResult::Ignored && Moves.Num() == 2);
     Carried->SetField(ItemField::FLAGS, 0);
+    for (const uint32 Reason : {0u, 1u, 2u, 3u, 4u, 5u})
+    {
+        Carried->SetField(ItemField::FLAGS, Reason == 0 ? 8u : 0u);
+        Carried->SetField(ItemField::DURATION, Reason == 1 ? 1800u : 0u);
+        auto& Template = Handler.ItemTemplates.FindChecked(Wool);
+        Template.Flags = Reason == 2 ? 2u : Reason == 3 ? 0x10000u : 0u;
+        Template.DurationSeconds = Reason == 3 ? 1800u : 0u;
+        Template.RestrictedArea = Reason == 4 ? 12u : 0u;
+        Template.RestrictedMap = Reason == 5 ? 369u : 0u;
+        const TCHAR* Message = Handler.GuildBankDepositItemError(*Carried);
+        TestTrue(TEXT("Wrapped, temporary or location-restricted items do not reach the server or acquire a lock"),
+            Message && FString(Message) == (Reason == 0 ? TEXT("ERR_GUILD_BANK_WRAPPED_ITEM") : TEXT("ERR_GUILD_BANK_CONJURED_ITEM"))
+            && Handler.DepositGuildBankItemFromBag(0, DepositSlot + 1, 4, 3, 0, 5.0) == EResult::Ignored
+            && Moves.Num() == 2 && !Handler.IsGuildBankBagSlotLocked(4, 3));
+    }
+    Handler.ItemTemplates.Remove(Wool);
+    TestTrue(TEXT("An uncached source cannot bypass template restrictions or acquire a lock"),
+        Handler.DepositGuildBankItemFromBag(0, DepositSlot + 1, 4, 3, 0, 5.0) == EResult::Ignored &&
+        Moves.Num() == 2 && !Handler.IsGuildBankBagSlotLocked(4, 3));
+    Handler.ItemTemplates.FindOrAdd(Wool).MaxStack = 20;
     Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, ItemMoveVaultList(false, 0, DepositSlot, 18));
     TestTrue(TEXT("An invalid source count cannot become valid by shrinking it to the destination's remaining space"),
         Handler.DepositGuildBankItemFromBag(0, DepositSlot, 4, 3, 6, 6.0) == EResult::Ignored && Moves.Num() == 2);

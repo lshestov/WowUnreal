@@ -364,7 +364,7 @@ bool FIdleWowGuildBankLogRefreshTest::RunTest(const FString&)
         MAX_GUILDBANK_TABS = 6
         NUM_SLOTS_PER_GUILDBANK_GROUP = 1
         MAX_GUILDBANK_SLOTS_PER_TAB = 1
-        GuildBankColumn1Button1 = { SetScript=function() end }
+        GuildBankColumn1Button1 = CreateFrame('Button', 'GuildBankColumn1Button1', GuildBankFrame)
     )LUA")))) return false;
     WowLuaApi::InstallGuildBankPanel(Lua);
 

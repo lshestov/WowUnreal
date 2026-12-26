@@ -341,3 +341,19 @@ The local character fade now blends the nearest surface using custom depth durin
 On the same cloak and route as `F8A497DE2DB6`, the high-frequency red residual at half a yard fell from 6.389 to 0.302 levels and at one yard from 5.972 to 0.384. The near shoulder occluded the cloak. In first person no model remained. At four yards the cloak was opaque again. The close view has a weak warm tint. Steam on a front view and highlights on the moving model merit separate checks with a fixed particle state.
 
 The Kraken in Stormwind and the Moonspray at Auberdine each had one attach and one detach without jumping. The same GUID was retained across each ramp and deck. The maximum absolute error between the nine vertical floor samples and the independent VMAP survey was 0.0024 yards. These paths required no collision changes.
+
+## Guild vault moves and session recovery
+
+Use the [slot, tooltip and resilience generators](../Scripts/Verification/IsolatedInteractions/README.md#moves-inside-the-vault-stale-selections-and-interrupted-transfers). Each case restores a disposable realm. The two-player case keeps both players in the same guild.
+
+* Before the fix a click on a second tab loaded the list but never sent the move. With the new cursor the client keeps the source across tabs and checks both endpoints. Within one tab the player can rearrange a stack even at zero remaining withdrawals. A two-unit split onto 19 out of 20 adds one. Cross-tab moves, returning a stack, swapping two different items and a denied partial exchange have separate packet counts and checks of both tab limits. A view-only tab denies the drop.
+* The tooltip used to show Linen Cloth over the stale Wool Cloth icon. The stock button now uses the same slot revision for tooltip, mouse-down, release and quantity selection. In a pair of Windows clients an unrelated move kept the two-unit choice open. Replacing the selected seven wool with seven linen closed it. Only the writer sent item moves. A new selection picked up the replacement.
+* A wrapped present initially reached the bank. Wrapped, conjured, time-limited, enchant-bound and soulbound items now stay in the backpack, with the appropriate stock error and no transfer packet. The item query parser also preserves area and map restrictions. Tests in Editor cover the two location fields and a cold template cache.
+* A concurrent 17-copper reward had left the next request blocked. With a 140-copper limit the client withdrew 123 and 17 and deposited 157. The wallet returned to 10000 and the bank rose from 123456 to 123473. The write guard reconciles the personal wallet, bank observations and the ordered allowance response. An unrelated change alone cannot unlock an in-flight write.
+* Development-only interruption checks use an exact outgoing request on the loopback world. Both the 123-copper deposit and withdrawal survived reentry in the same process, with one write and a fresh bank activation. These cases cover a transfer the server committed before the client saw the reply. A lost request before the server sees it remains untested.
+
+The isolated AzerothCore world still omits money from the update of an existing daily withdrawal record. Wallet, bank and journal changes are checked separately from this failing persistence invariant. No server patch was applied.
+
+### Windows verification on 080B9233FCA8
+
+Eighteen bank sessions completed 977 steps. All reported a clean native client log and matched the expected packet counts, balances, items and journal. The separate daily spending check failed on the five withdrawal cases with existing member records. Four additional offline display sessions completed 63 steps. All 495 Editor tests passed without test warnings. Four missing engine PNG files still generate warnings at Editor startup.

@@ -431,7 +431,19 @@ void FWowPacketHandler::ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& F
     for (const auto& Field : Fields)
     {
         const uint16 Index = Field.Key;
-        bInventoryUpdated |= bLocalPlayer && Index == PlayerField::COINAGE && Entity.GetField(Index) != Field.Value;
+        if (bLocalPlayer && Index == PlayerField::COINAGE && Entity.GetField(Index) != Field.Value)
+        {
+            bInventoryUpdated = true;
+            // Several wallet updates can arrive between two HUD ticks. Retain the
+            // exact personal leg of a bank transfer even when a later update supersedes it.
+            const int64 Delta = int64(Field.Value) - Entity.GetField(Index);
+            if (PendingGuildBankDeposit && PendingGuildBankDeposit->Player == Entity.Guid &&
+                Delta == -int64(PendingGuildBankDeposit->Amount))
+                PendingGuildBankDeposit->bSawDebit = true;
+            if (PendingGuildBankMoneyWithdrawal && PendingGuildBankMoneyWithdrawal->Player == Entity.Guid &&
+                Delta == int64(PendingGuildBankMoneyWithdrawal->Amount))
+                PendingGuildBankMoneyWithdrawal->bSawCredit = true;
+        }
         Entity.SetField(Index, Field.Value);
         if (Entity.IsItem() && !Field.Value && Index >= ItemField::ENCHANTMENT_1_1
             && Index <= ItemField::ENCHANTMENT_12_3 && (Index - ItemField::ENCHANTMENT_1_1) % 3 == 0)

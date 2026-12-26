@@ -150,7 +150,7 @@ void FWowWorldSocket::Disconnect()
 }
 
 #if !UE_BUILD_SHIPPING
-bool FWowWorldSocket::InterruptLocalWorldForProbe(const TArray<uint8>* ExpectedVaultMove)
+bool FWowWorldSocket::InterruptLocalWorldForProbe(const TArray<uint8>* ExpectedVaultMove, uint16 VaultOpcode)
 {
     if (!Socket || !bRunning) return false;
     const auto Peer = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->CreateInternetAddr();
@@ -161,6 +161,7 @@ bool FWowWorldSocket::InterruptLocalWorldForProbe(const TArray<uint8>* ExpectedV
     if (!ExpectedVaultMove) return Socket->Shutdown(ESocketShutdownMode::Write);
     if (!IsInGameThread() || ExpectedVaultMove->IsEmpty() || !ExpectedVaultMoveForInterruption.IsEmpty()) return false;
     ExpectedVaultMoveForInterruption = *ExpectedVaultMove;
+    ExpectedVaultOpcodeForInterruption = VaultOpcode;
     return true;
 }
 #endif
@@ -674,8 +675,7 @@ void FWowWorldSocket::SendPacket(uint32 Opcode, const TArray<uint8>& Data)
 {
     FQueuedPacket Packet = BuildPacket(Opcode, Data.GetData(), Data.Num());
 #if !UE_BUILD_SHIPPING
-    constexpr uint16 GuildBankSwapItems = 0x03E9;
-    if (Opcode == GuildBankSwapItems && IsInGameThread() && !ExpectedVaultMoveForInterruption.IsEmpty())
+    if (IsInGameThread() && !ExpectedVaultMoveForInterruption.IsEmpty() && Opcode == ExpectedVaultOpcodeForInterruption)
     {
         Packet.bInterruptAfterSend = Data == ExpectedVaultMoveForInterruption;
         ExpectedVaultMoveForInterruption.Reset();

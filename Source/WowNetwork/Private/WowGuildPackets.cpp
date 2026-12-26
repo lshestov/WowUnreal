@@ -1,4 +1,5 @@
 #include "WowConnectionManager.h"
+#include "Formats/Dbc/DbcStore.h"
 #include "HAL/PlatformTime.h"
 
 namespace
@@ -74,6 +75,21 @@ TArray<uint8> GuildBankMoveWithBag(uint64 Guid, uint8 Tab, uint8 Slot, uint32 Ba
     Data.Append({0, Tab, Slot}); // Inventory transfer, followed by the bank address.
     Write(BankItemId);
     Data.Append({0, BagSlot.Container, BagSlot.Slot, uint8(bDeposit ? 0 : 1)});
+    Write(Count);
+    return Data;
+}
+
+TArray<uint8> GuildBankMoveBetweenSlots(uint64 Guid, uint8 FromTab, uint8 FromSlot, uint32 FromItem,
+    uint8 ToTab, uint8 ToSlot, uint32 ToItem, uint32 Count)
+{
+    TArray<uint8> Data;
+    const auto Write = [&Data](auto Value) { Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+    Write(Guid);
+    Data.Append({1, ToTab, ToSlot}); // The destination is first in the vault-only form.
+    Write(ToItem);
+    Data.Append({FromTab, FromSlot});
+    Write(FromItem);
+    Data.Add(0); // No auto-store.
     Write(Count);
     return Data;
 }
@@ -291,7 +307,13 @@ void FWowPacketHandler::HandleGuildEvent(FPacketReader& R)
     uint64 Money = 0;
     if (E.Type == 17 && E.Text.Num() == 1 && ParseGuildBankMoney(E.Text[0], Money))
     {
-        if (PendingGuildBankMoneyWithdrawal) PendingGuildBankMoneyWithdrawal->bSawBalanceEvent = true;
+        if (PendingGuildBankMoneyWithdrawal && GuildBankGuid == PendingGuildBankMoneyWithdrawal->Banker &&
+            (PendingGuildBankMoneyWithdrawal->ExpectedAllowance >= 0 ||
+             (GuildBankMoney >= Money && GuildBankMoney - Money == PendingGuildBankMoneyWithdrawal->Amount)))
+            PendingGuildBankMoneyWithdrawal->bSawBalanceEvent = true;
+        if (PendingGuildBankDeposit && GuildBankGuid == PendingGuildBankDeposit->Banker &&
+            Money >= GuildBankMoney && Money - GuildBankMoney == PendingGuildBankDeposit->Amount)
+            PendingGuildBankDeposit->bSawBankCredit = true;
         if (GuildBankOpen)
         {
             if (GuildBankMoney != Money) ++GuildBankLogRefreshRevision[GuildBankMoneyLog];
@@ -342,6 +364,14 @@ bool UWowConnectionManager::QueryGuildBankTab(uint8 Tab)
 {
     return WorldSocket.IsValid() && State == EWowSessionState::WorldInGame
         && PacketHandler.QueryGuildBankTab(Tab);
+}
+
+FWowPacketHandler::EGuildBankWithdrawal UWowConnectionManager::MoveGuildBankItem(
+    uint8 FromTab, uint8 FromSlot, uint8 ToTab, uint8 ToSlot, uint32 Count)
+{
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || HasCursorPayload())
+        return FWowPacketHandler::EGuildBankWithdrawal::Ignored;
+    return PacketHandler.MoveGuildBankItem(FromTab, FromSlot, ToTab, ToSlot, Count, FPlatformTime::Seconds());
 }
 
 FWowPacketHandler::EGuildBankWithdrawal UWowConnectionManager::WithdrawGuildBankItem(uint8 Tab, uint8 Slot)
@@ -435,6 +465,7 @@ void FWowPacketHandler::PrepareGuildBankRefresh()
     {
         GuildBankTabsToReload[Tab] |= GuildBankTabLoaded[Tab] || GuildBankTabPending[Tab];
         GuildBankItems[Tab].Reset();
+        for (auto& Revision : GuildBankSlotRevision[Tab]) ++Revision;
         GuildBankTabLoaded[Tab] = GuildBankTabPending[Tab] = false;
         GuildBankRemainingWithdraw[Tab] = 0;
         ++GuildBankTabRevision[Tab];
@@ -484,11 +515,64 @@ bool FWowPacketHandler::QueryGuildBankTab(uint8 Tab)
 TOptional<FWowPacketHandler::EGuildBankWithdrawal> FWowPacketHandler::CheckGuildBankItemMove(uint8 Tab, uint8 Slot)
 {
     CheckGuildBankMembership();
-    if (!GuildBankOpen || !GuildBankGuid || IsGuildBankRefreshing() || PendingGuildBankWithdrawal || !OnSendPacket.IsBound()
+    if (!GuildBankOpen || !GuildBankGuid || IsGuildBankRefreshing() || PendingGuildBankWithdrawal || PendingGuildBankSlotMove
+        || !OnSendPacket.IsBound()
         || Tab >= GuildBankMaxTabs || Slot >= GuildBankMaxSlots) return EGuildBankWithdrawal::Ignored;
     if (!CanViewGuildBankTab(Tab)) return EGuildBankWithdrawal::Denied;
     if (!GuildBankTabLoaded[Tab] || GuildBankTabPending[Tab]) return EGuildBankWithdrawal::Ignored;
     return {};
+}
+
+FWowPacketHandler::EGuildBankWithdrawal FWowPacketHandler::MoveGuildBankItem(
+    uint8 FromTab, uint8 FromSlot, uint8 ToTab, uint8 ToSlot, uint32 Count, double Now)
+{
+    using EResult = EGuildBankWithdrawal;
+    if (FromTab == ToTab && FromSlot == ToSlot) return EResult::Ignored;
+    if (const auto Failure = CheckGuildBankItemMove(FromTab, FromSlot)) return *Failure;
+    if (const auto Failure = CheckGuildBankItemMove(ToTab, ToSlot)) return *Failure;
+    if (GetActiveMover() != EntityManager.LocalPlayerGuid) return EResult::Ignored;
+
+    const auto* Source = GuildBankItems[FromTab].Find(FromSlot);
+    const auto* Destination = GuildBankItems[ToTab].Find(ToSlot);
+    if (!Source || !Source->Count || Count > Source->Count) return EResult::Ignored;
+    const bool bAcrossTabs = FromTab != ToTab;
+    const bool bSwap = Destination && Destination->ItemId != Source->ItemId;
+    constexpr uint32 PutItemRight = 0x02;
+    if (GuildBankPermissionRank != 0 && (!(GuildBankMemberAccess.TabRights[ToTab] & PutItemRight) ||
+        (bAcrossTabs && bSwap && !(GuildBankMemberAccess.TabRights[FromTab] & PutItemRight))))
+        return EResult::Denied;
+
+    const uint32 SourceRemaining = GuildBankRemainingWithdraw[FromTab];
+    const uint32 DestinationRemaining = GuildBankRemainingWithdraw[ToTab];
+    if (bAcrossTabs && (!SourceRemaining || (Destination && !DestinationRemaining)))
+        return EResult::LimitReached;
+
+    uint32 Moved = Count ? Count : Source->Count;
+    if (bSwap && Moved != Source->Count) return EResult::InvalidDestination;
+    if (Destination && !bSwap)
+    {
+        const auto* Item = ItemTemplates.Find(Source->ItemId);
+        if (!Item) return EResult::Ignored;
+        if (Destination->Count >= Item->MaxStack) return EResult::InvalidDestination;
+        Moved = FMath::Min(Moved, Item->MaxStack - Destination->Count);
+    }
+
+    const uint32 SourceCount = bSwap ? Destination->Count : Source->Count - Moved;
+    const uint32 DestinationCount = Moved + (Destination && !bSwap ? Destination->Count : 0u);
+    const uint32 SourceItem = bSwap ? Destination->ItemId : (SourceCount ? Source->ItemId : 0u);
+    const auto RemainingAfter = [bAcrossTabs](uint32 Before, bool bWithdraw)
+    {
+        return bAcrossTabs && bWithdraw && Before != MAX_uint32 ? Before - 1 : Before;
+    };
+    PendingGuildBankSlotMove.Emplace(FPendingGuildBankSlotMove{
+        {FromTab, FromSlot, SourceItem, SourceCount, RemainingAfter(SourceRemaining, true)},
+        {ToTab, ToSlot, Source->ItemId, DestinationCount, RemainingAfter(DestinationRemaining, bSwap)}, Now});
+    ++GuildBankRevision;
+    // The realm treats an explicit count equal to the current source as a full move.
+    // Sending that count also bounds the transfer if the stack grows before the realm processes it.
+    OnSendPacket.Execute(WowOpcode::CMSG_GUILD_BANK_SWAP_ITEMS, GuildBankMoveBetweenSlots(GuildBankGuid,
+        FromTab, FromSlot, Source->ItemId, ToTab, ToSlot, Destination ? Destination->ItemId : 0, Moved));
+    return EResult::Sent;
 }
 
 FWowPacketHandler::EGuildBankWithdrawal FWowPacketHandler::WithdrawGuildBankItem(uint8 Tab, uint8 Slot, double Now)
@@ -511,6 +595,26 @@ FWowPacketHandler::EGuildBankWithdrawal FWowPacketHandler::WithdrawGuildBankItem
     uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count, double Now)
 {
     return MoveGuildBankItemWithBag(Tab, Slot, Bag, BagSlot, Count, false, Now);
+}
+
+const TCHAR* FWowPacketHandler::GuildBankDepositItemError(const FWowItemEntity& Item) const
+{
+    const auto* Template = ItemTemplates.Find(Item.Entry);
+    bool bBound = (Item.GetItemFlags() & 1u) != 0;
+    for (int32 Slot = 0; !bBound && Slot < 12; ++Slot)
+    {
+        const uint32 Id = Item.GetEnchantmentId(Slot);
+        const auto* Enchant = Id ? FDbcStore::Get().ItemUi().Enchant(Id) : nullptr;
+        bBound = Enchant && (Enchant->Flags & 1u);
+    }
+    if (bBound)
+        return Template && Template->Bonding == 4 ? TEXT("ERR_GUILD_BANK_QUEST_ITEM") : TEXT("ERR_GUILD_BANK_BOUND_ITEM");
+    // The stock UI uses the conjured-item message for time and location restrictions too.
+    if (Item.GetDuration() || (Template && (Template->RestrictedArea || Template->RestrictedMap || (Template->Flags & 2u) ||
+        ((Template->Flags & 0x10000u) && int32(Template->DurationSeconds) > 0))))
+        return TEXT("ERR_GUILD_BANK_CONJURED_ITEM");
+    if (Item.GetItemFlags() & 8u) return TEXT("ERR_GUILD_BANK_WRAPPED_ITEM");
+    return nullptr;
 }
 
 FWowPacketHandler::EGuildBankWithdrawal FWowPacketHandler::DepositGuildBankItemFromBag(
@@ -542,14 +646,14 @@ FWowPacketHandler::EGuildBankWithdrawal FWowPacketHandler::MoveGuildBankItemWith
     const uint32 SourceCount = bDeposit ? BagCount : VaultCount;
     if (!SourceCount || Count > SourceCount) return EResult::Ignored;
     if (!Count) Count = SourceCount;
-    constexpr uint32 SoulboundItemFlag = 0x00000001;
-    if (bDeposit && BagItem && (BagItem->GetItemFlags() & SoulboundItemFlag)) return EResult::Ignored;
+    if (bDeposit && BagItem && GuildBankDepositItemError(*BagItem)) return EResult::Ignored;
 
     const uint32 BagId = BagItem ? BagItem->Entry : 0;
     const uint32 VaultId = VaultItem ? VaultItem->ItemId : 0;
     const uint32 ItemId = bDeposit ? BagId : VaultId;
     const auto* ItemTemplate = ItemTemplates.Find(ItemId);
-    if (bDeposit && VaultId && VaultId == BagId && ItemTemplate)
+    if (bDeposit && !ItemTemplate) return EResult::Ignored;
+    if (bDeposit && VaultId && VaultId == BagId)
     {
         const uint32 StackLimit = FMath::Min(ItemTemplate->MaxStack, uint32(MAX_int32));
         if (VaultCount >= StackLimit) return EResult::InvalidDestination;
@@ -582,7 +686,9 @@ FWowPacketHandler::EGuildBankWithdrawal FWowPacketHandler::MoveGuildBankItemWith
 
 bool FWowPacketHandler::IsGuildBankItemLocked(uint8 Tab, uint8 Slot) const
 {
-    return PendingGuildBankWithdrawal && PendingGuildBankWithdrawal->Tab == Tab && PendingGuildBankWithdrawal->Slot == Slot;
+    return (PendingGuildBankWithdrawal && PendingGuildBankWithdrawal->Tab == Tab && PendingGuildBankWithdrawal->Slot == Slot) ||
+        (PendingGuildBankSlotMove && (PendingGuildBankSlotMove->Source.IsSlot(Tab, Slot) ||
+            PendingGuildBankSlotMove->Destination.IsSlot(Tab, Slot)));
 }
 
 bool FWowPacketHandler::IsGuildBankBagSlotLocked(uint8 Bag, uint8 BagSlot) const
@@ -631,6 +737,7 @@ void FWowPacketHandler::FinishGuildBankWithdrawal(EGuildBankWithdrawalFailure Fa
 
 FWowPacketHandler::EGuildBankWithdrawalFailure FWowPacketHandler::PollGuildBankWithdrawalFailure(double Now)
 {
+    PollGuildBankSlotMove(Now);
     if (PendingGuildBankWithdrawal)
     {
         const uint8 Tab = PendingGuildBankWithdrawal->Tab;
@@ -657,6 +764,58 @@ FWowPacketHandler::EGuildBankWithdrawalFailure FWowPacketHandler::PollGuildBankW
     return Failure;
 }
 
+void FWowPacketHandler::PollGuildBankSlotMove(double Now)
+{
+    if (!PendingGuildBankSlotMove) return;
+    const auto Move = *PendingGuildBankSlotMove;
+    const double Elapsed = Now - Move.SentAt;
+    if (Elapsed >= 10.0)
+    {
+        CloseGuildBank();
+        GuildBankWithdrawalFailure = EGuildBankWithdrawalFailure::Unconfirmed;
+    }
+    else if (!IsGuildBankRefreshing() && (!CanViewGuildBankTab(Move.Source.Tab) || !CanViewGuildBankTab(Move.Destination.Tab)))
+    {
+        PendingGuildBankSlotMove.Reset();
+        GuildBankWithdrawalFailure = EGuildBankWithdrawalFailure::Unconfirmed;
+        ++GuildBankRevision;
+    }
+    else if (Elapsed >= 2.0)
+    {
+        // A refusal can be silent. Query each unresolved tab on the same connection
+        // without repeating the write. QueryGuildBankTab coalesces in-flight requests.
+        const bool bReadSource = !Move.Source.bConfirmed && !Move.Source.bReadBack;
+        if (bReadSource) QueryGuildBankTab(Move.Source.Tab);
+        if (!Move.Destination.bConfirmed && !Move.Destination.bReadBack && (!bReadSource || Move.Destination.Tab != Move.Source.Tab))
+            QueryGuildBankTab(Move.Destination.Tab);
+    }
+}
+
+void FWowPacketHandler::ReconcileGuildBankSlotMove(uint8 Tab, bool bFull, const TMap<uint8, FWowGuildBankItem>& Changes)
+{
+    if (!PendingGuildBankSlotMove) return;
+    auto& Move = *PendingGuildBankSlotMove;
+    const auto Reconcile = [&](FPendingGuildBankSlotMove::FEndpoint& Endpoint)
+    {
+        if (Endpoint.Tab != Tab || (!bFull && !Changes.Contains(Endpoint.Slot))) return;
+        const auto* Item = GuildBankItems[Tab].Find(Endpoint.Slot);
+        const bool bMatches = Item ? Item->ItemId == Endpoint.ExpectedItem && Item->Count == Endpoint.ExpectedCount
+            : Endpoint.ExpectedItem == 0;
+        const bool bConfirmed = bMatches && GuildBankRemainingWithdraw[Tab] == Endpoint.ExpectedRemaining;
+        if (bConfirmed && bFull && !Endpoint.bConfirmed) ++GuildBankLogRefreshRevision[Tab];
+        Endpoint.bConfirmed = bConfirmed;
+        Endpoint.bReadBack |= bFull;
+    };
+    Reconcile(Move.Source);
+    Reconcile(Move.Destination);
+    if ((Move.Source.bConfirmed || Move.Source.bReadBack) && (Move.Destination.bConfirmed || Move.Destination.bReadBack))
+    {
+        if (!Move.Source.bConfirmed || !Move.Destination.bConfirmed)
+            GuildBankWithdrawalFailure = EGuildBankWithdrawalFailure::Unconfirmed;
+        PendingGuildBankSlotMove.Reset();
+    }
+}
+
 FWowPacketHandler::EGuildBankDeposit FWowPacketHandler::DepositGuildBankMoney(uint32 Amount, double Now)
 {
     CheckGuildBankMembership();
@@ -667,7 +826,7 @@ FWowPacketHandler::EGuildBankDeposit FWowPacketHandler::DepositGuildBankMoney(ui
     const uint32 Wallet = Player->GetCoinage();
     if (Amount > Wallet) return EGuildBankDeposit::InsufficientFunds;
 
-    PendingGuildBankDeposit.Emplace(FPendingGuildBankDeposit{GuildBankGuid, Player->Guid, Wallet - Amount, Now});
+    PendingGuildBankDeposit.Emplace(FPendingGuildBankDeposit{GuildBankGuid, Player->Guid, Wallet - Amount, Now, Amount});
     OnSendPacket.Execute(WowOpcode::CMSG_GUILD_BANK_DEPOSIT_MONEY, GuildBankMoneyTransferRequest(GuildBankGuid, Amount));
     return EGuildBankDeposit::Sent;
 }
@@ -677,15 +836,16 @@ bool FWowPacketHandler::PollGuildBankDepositUnconfirmed(double Now)
     if (!PendingGuildBankDeposit) return false;
     const auto* Player = EntityManager.GetLocalPlayer();
     const auto& Deposit = *PendingGuildBankDeposit;
-    if (!Player || Player->Guid != Deposit.Player || Player->GetCoinage() == Deposit.ExpectedWallet)
+    if (!Player || Player->Guid != Deposit.Player ||
+        (Deposit.bSawBankCredit && (Deposit.bSawDebit || Player->GetCoinage() == Deposit.ExpectedWallet)))
     {
         PendingGuildBankDeposit.Reset();
         return false;
     }
     if (Now - Deposit.SentAt < 10.0) return false;
 
-    // The bank balance is shared. Only our wallet update can release a
-    // confirmed write, and a timeout requires a fresh view of the same banker.
+    // A wallet debit can come from another action, and a bank credit from another guild member.
+    // Wait for both observations or require a fresh vault view after a timeout.
     const bool bSameBanker = GuildBankGuid == Deposit.Banker;
     PendingGuildBankDeposit.Reset();
     if (bSameBanker) CloseGuildBank();
@@ -725,7 +885,7 @@ FWowPacketHandler::EGuildBankMoneyWithdrawal FWowPacketHandler::WithdrawGuildBan
     if (Wallet >= MaxWallet || Amount > MaxWallet - Wallet) return EGuildBankMoneyWithdrawal::WalletFull;
 
     PendingGuildBankMoneyWithdrawal.Emplace(FPendingGuildBankMoneyWithdrawal{GuildBankGuid, Player->Guid,
-        Wallet + Amount, Now});
+        Wallet + Amount, Now, Amount, GuildWithdrawMoney < 0 ? -1 : GuildWithdrawMoney - Amount});
     OnSendPacket.Execute(WowOpcode::CMSG_GUILD_BANK_WITHDRAW_MONEY, GuildBankMoneyTransferRequest(GuildBankGuid, Amount));
     // The realm processes this query after the withdrawal, which has no direct result opcode.
     OnSendPacket.ExecuteIfBound(WowOpcode::MSG_GUILD_BANK_MONEY_WITHDRAWN, {});
@@ -737,20 +897,34 @@ bool FWowPacketHandler::PollGuildBankMoneyWithdrawalUnconfirmed(double Now)
     if (!PendingGuildBankMoneyWithdrawal) return false;
     const auto* Player = EntityManager.GetLocalPlayer();
     const auto& Withdrawal = *PendingGuildBankMoneyWithdrawal;
-    if (!Player || Player->Guid != Withdrawal.Player
-        || (Withdrawal.bReceivedReadback && Withdrawal.bSawBalanceEvent
-            && Player->GetCoinage() == Withdrawal.ExpectedWallet))
+    if (!Player || Player->Guid != Withdrawal.Player)
     {
         PendingGuildBankMoneyWithdrawal.Reset();
         return false;
     }
-    if (Withdrawal.bReceivedReadback && !Withdrawal.bSawBalanceEvent)
+
+    const bool bLimited = Withdrawal.ExpectedAllowance >= 0;
+    const bool bAllowanceMatches = Withdrawal.bReceivedReadback && GuildWithdrawMoney == Withdrawal.ExpectedAllowance;
+    const uint32 Wallet = Player->GetCoinage();
+    const bool bWalletMatches = Withdrawal.bSawCredit || Wallet == Withdrawal.ExpectedWallet;
+    // A finite debit on the member's allowance also identifies a coalesced wallet credit.
+    const bool bWalletChanged = Wallet != Withdrawal.ExpectedWallet - Withdrawal.Amount;
+    if (bAllowanceMatches && Withdrawal.bSawBalanceEvent && (bWalletMatches || (bLimited && bWalletChanged)))
     {
-        // A successful withdrawal broadcasts the balance before answering the allowance query.
+        PendingGuildBankMoneyWithdrawal.Reset();
+        return false;
+    }
+
+    const double Elapsed = Now - Withdrawal.SentAt;
+    if (Withdrawal.bReceivedReadback && !Withdrawal.bSawBalanceEvent && Elapsed >= 2.0 &&
+        (bLimited ? !bAllowanceMatches : !bWalletMatches))
+    {
+        // A silent refusal still answers the ordered allowance query. Allow pending
+        // balance and wallet updates to arrive before releasing the write slot.
         PendingGuildBankMoneyWithdrawal.Reset();
         return true;
     }
-    if (Now - Withdrawal.SentAt < 10.0) return false;
+    if (Elapsed < 10.0) return false;
 
     const bool bSameBanker = GuildBankGuid == Withdrawal.Banker;
     PendingGuildBankMoneyWithdrawal.Reset();
@@ -760,6 +934,7 @@ bool FWowPacketHandler::PollGuildBankMoneyWithdrawalUnconfirmed(double Now)
 
 void FWowPacketHandler::HandleGuildBankMoneyAllowance(FPacketReader& R)
 {
+    if (R.Remaining() != 4) return;
     const uint32 Money = R.ReadU32();
     if (Money > MAX_int32 && Money != MAX_uint32) return;
     GuildWithdrawMoney = Money == MAX_uint32 ? -1 : int64(Money);
@@ -776,6 +951,7 @@ void FWowPacketHandler::CloseGuildBank()
 {
     bGuildBankMoneyAllowanceKnown = false;
     PendingGuildBankWithdrawal.Reset();
+    PendingGuildBankSlotMove.Reset();
     GuildBankWithdrawalFailure = EGuildBankWithdrawalFailure::None;
     if (!GuildBankGuid) return;
 
@@ -787,6 +963,7 @@ void FWowPacketHandler::CloseGuildBank()
     for (uint8 Tab = 0; Tab < GuildBankMaxTabs; ++Tab)
     {
         GuildBankItems[Tab].Reset();
+        for (auto& Revision : GuildBankSlotRevision[Tab]) ++Revision;
         GuildBankTabLoaded[Tab] = GuildBankTabPending[Tab] = GuildBankTabsToReload[Tab] = false;
         GuildBankRemainingWithdraw[Tab] = 0;
         ++GuildBankTabRevision[Tab];
@@ -989,6 +1166,15 @@ void FWowPacketHandler::HandleGuildBankList(FPacketReader& R)
     // Activation can include tab zero's items even for members without view rights.
     if (CanViewGuildBankTab(Tab) && (Full || GuildBankTabLoaded[Tab]))
     {
+        if (Full)
+            for (const auto& Old : GuildBankItems[Tab])
+                if (!Changes.Contains(Old.Key)) ++GuildBankSlotRevision[Tab][Old.Key];
+        for (const auto& Change : Changes)
+        {
+            const auto* Old = GuildBankItems[Tab].Find(Change.Key);
+            const bool bSame = Old ? *Old == Change.Value : Change.Value.ItemId == 0;
+            if (!bSame) ++GuildBankSlotRevision[Tab][Change.Key];
+        }
         if (Full) GuildBankItems[Tab].Reset();
         for (const auto& Change : Changes)
         {
@@ -999,6 +1185,7 @@ void FWowPacketHandler::HandleGuildBankList(FPacketReader& R)
         GuildBankRemainingWithdraw[Tab] = WithdrawalsRemaining;
         GuildBankMemberAccess.TabSlots[Tab] = WithdrawalsRemaining;
         ++GuildBankTabRevision[Tab];
+        ReconcileGuildBankSlotMove(Tab, Full != 0, Changes);
 
         if (PendingGuildBankWithdrawal && PendingGuildBankWithdrawal->Tab == Tab)
         {

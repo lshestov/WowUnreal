@@ -479,6 +479,7 @@ struct FWowItemTemplate
     struct FSocket { uint32 Color = 0, Content = 0; };
     uint32 Id=0, Class=0, Subclass=0, DisplayId=0, Quality=0, InventoryType=0, RequiredLevel=0;
     uint32 Flags=0, SellPrice=0, ItemLevel=0, MaxStack=1, ContainerSlots=0, Armor=0, Delay=0, MaxDurability=0, BagFamily=0;
+    uint32 RestrictedArea = 0, RestrictedMap = 0;
     uint32 TotemCategory = 0;
     uint32 DurationSeconds = 0;
     uint32 PageText = 0, PageLanguage = 0, PageMaterial = 0;

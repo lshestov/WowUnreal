@@ -230,7 +230,7 @@ void UWowConnectionManager::HandleWorldConnectionLost(FWowWorldSocket& Source)
 }
 
 #if !UE_BUILD_SHIPPING
-bool UWowConnectionManager::InterruptLocalWorldForProbe(bool bWaitForVaultClick)
+bool UWowConnectionManager::InterruptLocalWorldForProbe(uint16 VaultOpcode)
 {
     if (!WorldSocket || State != EWowSessionState::WorldInGame ||
         !CachedAccountName.StartsWith(TEXT("QA_UI_"), ESearchCase::IgnoreCase)) return false;
@@ -241,7 +241,7 @@ bool UWowConnectionManager::InterruptLocalWorldForProbe(bool bWaitForVaultClick)
         return Entry.Guid == Guid;
     });
     if (!Character) return false;
-    if (!bWaitForVaultClick)
+    if (!VaultOpcode)
         return Character->Name.StartsWith(TEXT("Uiq"), ESearchCase::IgnoreCase) && WorldSocket->InterruptLocalWorldForProbe();
 
     auto& Bank = PacketHandler;
@@ -266,6 +266,14 @@ bool UWowConnectionManager::InterruptLocalWorldForProbe(bool bWaitForVaultClick)
     TArray<uint8> Move;
     const auto Write = [&Move](auto Value) { Move.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
     Write(Bank.GuildBankGuid);
+    if (VaultOpcode == WowOpcode::CMSG_GUILD_BANK_DEPOSIT_MONEY || VaultOpcode == WowOpcode::CMSG_GUILD_BANK_WITHDRAW_MONEY)
+    {
+        if (Player->GetCoinage() != 10000 || !Bank.CanWithdrawGuildBankMoney() || Bank.GetGuildBankWithdrawMoney() != 140)
+            return false;
+        Write(uint32(123));
+        return WorldSocket->InterruptLocalWorldForProbe(&Move, VaultOpcode);
+    }
+    if (VaultOpcode != WowOpcode::CMSG_GUILD_BANK_SWAP_ITEMS) return false;
     Write(uint8(0)); // BankOnly
     Write(uint8(0)); // Supplies
     Write(uint8(13));
@@ -274,7 +282,7 @@ bool UWowConnectionManager::InterruptLocalWorldForProbe(bool bWaitForVaultClick)
     Write(int32(7));
     Write(uint8(1)); // To character
     Write(int32(0)); // Entire stack
-    return WorldSocket->InterruptLocalWorldForProbe(&Move);
+    return WorldSocket->InterruptLocalWorldForProbe(&Move, VaultOpcode);
 }
 #endif
 

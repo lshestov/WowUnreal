@@ -657,9 +657,13 @@ struct FWowGameplayProbe
             return true;
         }
         if (Player->Guid != 1) return false;
-        if (Action == TEXT("arm_disconnect_on_withdrawal"))
+        uint16 InterruptOpcode = 0;
+        if (Action == TEXT("arm_disconnect_on_withdrawal")) InterruptOpcode = WowOpcode::CMSG_GUILD_BANK_SWAP_ITEMS;
+        else if (Action == TEXT("arm_disconnect_on_deposit_money")) InterruptOpcode = WowOpcode::CMSG_GUILD_BANK_DEPOSIT_MONEY;
+        else if (Action == TEXT("arm_disconnect_on_withdraw_money")) InterruptOpcode = WowOpcode::CMSG_GUILD_BANK_WITHDRAW_MONEY;
+        if (InterruptOpcode)
         {
-            if (RecoveryProcessId || !Connection.InterruptLocalWorldForProbe(true)) return false;
+            if (RecoveryProcessId || !Connection.InterruptLocalWorldForProbe(InterruptOpcode)) return false;
             RecoveryProcessId = FPlatformProcess::GetCurrentProcessId();
             bInterruptedOwnWorld = bVaultRecovery = true;
             return true;

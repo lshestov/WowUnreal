@@ -52,9 +52,18 @@ bool FWowItemDurationPacketsTest::RunTest(const FString&)
     const ANSICHAR Name[] = "Short-lived item";
     Query.Append(reinterpret_cast<const uint8*>(Name), UE_ARRAY_COUNT(Name));
     Query.AddZeroed(3 + 88 + 196 + 1 + 116);
+    // ItemHandler writes area and map directly between max durability and bag family.
+    Query[Query.Num() - 72] = 45;
+    Query[Query.Num() - 68] = 12;
+    Query[Query.Num() - 64] = 0x71;
+    Query[Query.Num() - 63] = 0x01;
+    Query[Query.Num() - 60] = 4;
     Query[Query.Num() - 12] = 20;
     Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE, Query);
     const auto* Template = Handler.ItemTemplates.Find(Entry);
+    TestTrue(TEXT("Location restrictions keep separate fields and preserve the adjacent equipment data"),
+        Template && Template->MaxDurability == 45 && Template->RestrictedArea == 12 &&
+        Template->RestrictedMap == 369 && Template->BagFamily == 4);
     TestTrue(TEXT("The query tail decodes the template lifetime separately from the instance clock"),
         Template && Template->DurationSeconds == 20 && Template->Name == TEXT("Short-lived item"));
     return true;

@@ -25,6 +25,7 @@ bool FWowGuildVaultMoneyWithdrawalTest::RunTest(const FString&)
     Handler.EntityManager.LocalPlayerGuid = PlayerGuid;
     auto& Player = Handler.EntityManager.PromoteToTyped(PlayerGuid, WowTypeMask::PLAYER | WowTypeMask::UNIT);
     Player.SetField(PlayerField::GUILD_ID, 42);
+    Player.SetField(UnitField::HEALTH, 100);
     Player.SetField(PlayerField::COINAGE, 10000);
 
     const auto Open = [&](uint32 Rank, uint32 Rights, uint32 DailyLimit, uint64 Balance)
@@ -105,17 +106,78 @@ bool FWowGuildVaultMoneyWithdrawalTest::RunTest(const FString&)
     TestTrue(TEXT("The exact wallet headroom is a valid withdrawal"),
         Handler.WithdrawGuildBankMoney(5, 6.2) == EResult::Sent && Sent.Num() == 2);
     Readback(MAX_uint32);
+    TestTrue(TEXT("A readback without a balance event leaves the request pending while replies are arriving"),
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(6.3) && Handler.WithdrawGuildBankMoney(5, 6.4) == EResult::Ignored);
     TestTrue(TEXT("A silent refusal reports once, with balances unchanged and no automatic resend"),
-        Handler.PollGuildBankMoneyWithdrawalUnconfirmed(6.3) && !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(6.4)
+        Handler.PollGuildBankMoneyWithdrawalUnconfirmed(8.7) && !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(8.8)
         && Handler.GuildBankOpen && Handler.GuildBankMoney == 10
         && Player.GetField(PlayerField::COINAGE) == 0x7FFFFFF8 && Sent.Num() == 2);
     TestTrue(TEXT("Only a new confirmation starts another withdrawal"),
-        Handler.WithdrawGuildBankMoney(5, 6.5) == EResult::Sent && Sent.Num() == 4);
+        Handler.WithdrawGuildBankMoney(5, 9.0) == EResult::Sent && Sent.Num() == 4);
     SetBankBalance("0000000000000005");
     Readback(MAX_uint32);
     TestTrue(TEXT("A shared balance change with no personal credit times out and invalidates the old vault view"),
-        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(7.0) && Handler.PollGuildBankMoneyWithdrawalUnconfirmed(16.5)
-        && !Handler.GuildBankOpen && !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(17.0) && Sent.Num() == 4);
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(9.5) && Handler.PollGuildBankMoneyWithdrawalUnconfirmed(19.0)
+        && !Handler.GuildBankOpen && !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(19.5) && Sent.Num() == 4);
+
+    const auto WalletUpdate = [&](uint32 Copper)
+    {
+        constexpr uint16 Index = PlayerField::COINAGE;
+        TArray<uint8> Data{1,0,0,0, 0,1,uint8(PlayerGuid), uint8(Index / 32 + 1)};
+        Data.AddZeroed((Index / 32) * 4);
+        AppendWireValue(Data, uint32(1) << (Index % 32));
+        AppendWireValue(Data, Copper);
+        Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Data);
+    };
+    Open(0, 0, 0, 500);
+    Readback(MAX_uint32);
+    WalletUpdate(1000);
+    TestTrue(TEXT("Leader starts the withdrawal after a wallet values packet"), Player.GetField(PlayerField::COINAGE) == 1000 &&
+        Handler.WithdrawGuildBankMoney(50, 20.0) == EResult::Sent);
+    SetBankBalance("0000000000000205"); // Another member adds 17 copper before our withdrawal.
+    Readback(MAX_uint32);
+    WalletUpdate(1050);
+    WalletUpdate(1072);
+    TestTrue(TEXT("The exact wallet credit and an unrelated shared balance event hold the write slot"),
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(22.5) && Handler.WithdrawGuildBankMoney(50, 22.6) == EResult::Ignored);
+    SetBankBalance("00000000000001D3"); // 517 - 50, our debit.
+    SetBankBalance("00000000000001F4"); // Another member adds 33 copper before the HUD tick.
+    TestTrue(TEXT("An intervening reward before polling preserves the exact credit without retrying"),
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(31.0) && Handler.GuildBankOpen && Sent.Num() == 2);
+
+    using EDeposit = FWowPacketHandler::EGuildBankDeposit;
+    TestTrue(TEXT("A new deposit can start after credit"), Handler.DepositGuildBankMoney(50, 32.0) == EDeposit::Sent);
+    WalletUpdate(1022);
+    SetBankBalance("0000000000000205"); // Another member adds 17 copper, not our 50.
+    TestTrue(TEXT("Even the exact expected wallet cannot settle a deposit without a matching bank credit"),
+        !Handler.PollGuildBankDepositUnconfirmed(32.5) && Handler.DepositGuildBankMoney(50, 32.5) == EDeposit::Ignored &&
+        Sent.Num() == 3);
+    WalletUpdate(1050);
+    SetBankBalance("0000000000000237"); // 517 + 50, our credit.
+    SetBankBalance("0000000000000226"); // Another member withdraws 17 copper before the HUD tick.
+    TestTrue(TEXT("The matching shared credit confirms the separate debit after another reward"),
+        !Handler.PollGuildBankDepositUnconfirmed(43.0) && Handler.GuildBankOpen && Sent.Num() == 3);
+
+    Open(3, 0x80000, 140, 500);
+    Readback(140);
+    TestTrue(TEXT("Member starts limited withdrawal"), Handler.WithdrawGuildBankMoney(50, 44.0) == EResult::Sent);
+    Readback(90);
+    TestTrue(TEXT("The exact allowance received first waits for the remaining observations"),
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(46.1) && Handler.WithdrawGuildBankMoney(50, 46.2) == EResult::Ignored);
+    SetBankBalance("00000000000001C2");
+    TestTrue(TEXT("Balance and allowance still wait for the late wallet packet"),
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(46.3) && Handler.WithdrawGuildBankMoney(50, 46.4) == EResult::Ignored);
+    WalletUpdate(1120);
+    TestTrue(TEXT("A coalesced wallet amount requires a matching personal allowance change and bank event"),
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(55.0) && Handler.GuildBankOpen && Sent.Num() == 2);
+
+    TestTrue(TEXT("Start a final limited withdrawal"), Handler.WithdrawGuildBankMoney(50, 56.0) == EResult::Sent);
+    SetBankBalance("0000000000000190");
+    Readback(90);
+    WalletUpdate(1170);
+    TestTrue(TEXT("Even exact wallet and balance deltas do not release an unchanged finite allowance"),
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(56.5) && Handler.WithdrawGuildBankMoney(50, 56.6) == EResult::Ignored &&
+        Handler.PollGuildBankMoneyWithdrawalUnconfirmed(67.0) && !Handler.GuildBankOpen && Sent.Num() == 4);
     return true;
 }
 #endif
