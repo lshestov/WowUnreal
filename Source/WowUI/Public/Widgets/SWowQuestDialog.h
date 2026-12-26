@@ -15,7 +15,7 @@ DECLARE_DELEGATE_TwoParams(FOnQuestDialogAccept, uint64 /*QuestGiverGuid*/, uint
 DECLARE_DELEGATE_ThreeParams(FOnQuestDialogComplete, uint64 /*QuestGiverGuid*/, uint32 /*QuestId*/, int32 /*RewardChoice*/);
 DECLARE_DELEGATE(FOnQuestDialogDecline);
 DECLARE_DELEGATE_OneParam(FOnGossipQuestSelected, uint32);
-DECLARE_DELEGATE_OneParam(FOnGossipOptionSelected, uint32);
+DECLARE_DELEGATE_TwoParams(FOnGossipOptionSelected, uint32 /*OptionId*/, uint64 /*MenuRevision*/);
 
 /**
  * WoW-style quest dialog widget
@@ -35,7 +35,7 @@ public:
     SLATE_END_ARGS()
 
     void Construct(const FArguments& InArgs);
-    void SetPresentation(class FWowFrameManager& Frames, const FString& Name, uint64 QuestUnitGuid);
+    void SetPresentation(class UWowUIManager& UI, const FString& Name, uint64 QuestUnitGuid);
     void PrepareItems(class UWowUIManager& UI, class UWowConnectionManager* Connection, const FWowQuestDetails& Quest);
 
     /** Show quest details dialog (for new quest) */
@@ -48,6 +48,10 @@ public:
     void CloseDialog();
     void ShowGossip(const FWowGossipMenu& Menu);
     void UpdateGossipGreeting(const FString& Greeting);
+    bool IsShowingGossip(uint64 Revision) const;
+    void ShowGossipConfirmation(const FString& Text, uint32 Money, FSimpleDelegate OnAccept);
+    bool CancelGossipConfirmation();
+    bool IsConfirmingGossip() const;
     void AcceptCurrentQuest();
     void CompleteCurrentQuest();
     uint32 GetCurrentQuestId() const { return CurrentQuest.QuestId; }
@@ -90,10 +94,13 @@ private:
 
     TSharedPtr<SScrollBox> ContentArea;
     TSharedPtr<SHorizontalBox> ButtonArea;
+    TSharedPtr<class SBox> GossipConfirmationArea;
 
     FWowQuestDetails CurrentQuest;
     bool bUsesGossipFrame = false;
     bool bIsRewardDialog = false;
+    uint64 ShownGossipRevision = 0;
+    uint64 GossipConfirmationSerial = 0;
     int32 SelectedRewardChoice = 0;
 
     FReply OnAcceptClicked();

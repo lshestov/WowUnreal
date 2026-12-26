@@ -63,6 +63,7 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
     if (!R.CanRead(4) || !ReadQuests(R,R.ReadU32(),Menu.Quests)) return;
     PendingBinderGuid=0;
     bShowBinderConfirmation=false;
+    Menu.Revision = ++GossipMenuRevision;
     GossipMenu=MoveTemp(Menu);
     if (const auto* Cached = NpcTextCache.Find(GossipMenu.TextId))
     {
@@ -78,6 +79,28 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
     UE_LOG(LogWowInteraction,Log,TEXT("Gossip: guid=%llu menu=%u options=%d quests=%d"),GossipMenu.Guid,GossipMenu.MenuId,GossipMenu.Options.Num(),GossipMenu.Quests.Num());
     OnGossipMessage.Broadcast(GossipMenu.Guid,GossipMenu.TextId,GossipMenu.MenuId);
     OnGossipMenu.Broadcast(GossipMenu);
+}
+
+EWowGossipSelectionResult FWowPacketHandler::SubmitGossipOption(uint64 Revision, uint32 OptionId, bool bConfirmed)
+{
+    using EResult = EWowGossipSelectionResult;
+    if (!GossipMenu.Guid || GossipMenu.Revision != Revision || GossipMenu.bConfirmationSubmitted || !OnSendPacket.IsBound())
+        return EResult::Rejected;
+
+    const auto* Option = GossipMenu.Options.FindByPredicate([OptionId](const FWowGossipOption& Row) { return Row.Id == OptionId; });
+    if (!Option || Option->bCoded || Option->RequiresConfirmation() != bConfirmed) return EResult::Rejected;
+    const auto* Player = EntityManager.GetLocalPlayer();
+    if (Option->Money && (!Player || Player->GetCoinage() < Option->Money)) return EResult::NotEnoughMoney;
+
+    TArray<uint8> Request;
+    Request.Reserve(16);
+    Request.Append(reinterpret_cast<const uint8*>(&GossipMenu.Guid), sizeof(GossipMenu.Guid));
+    Request.Append(reinterpret_cast<const uint8*>(&GossipMenu.MenuId), sizeof(GossipMenu.MenuId));
+    Request.Append(reinterpret_cast<const uint8*>(&OptionId), sizeof(OptionId));
+    // Keep the paid action locked until the server closes or replaces this menu.
+    GossipMenu.bConfirmationSubmitted = bConfirmed;
+    OnSendPacket.Execute(WowOpcode::CMSG_GOSSIP_SELECT_OPTION, Request);
+    return EResult::Sent;
 }
 
 void FWowPacketHandler::ResetGossipState()
@@ -222,6 +245,7 @@ void FWowPacketHandler::HandleQuestgiverQuestList(FPacketReader& R)
     if (Emote.Id) Menu.Emotes.Add(Emote);
     const uint8 Count=R.ReadU8();
     if (!ReadQuests(R,Count,Menu.Quests) || R.Remaining()) return;
+    Menu.Revision = ++GossipMenuRevision;
     GossipMenu=MoveTemp(Menu);
     UE_LOG(LogWowInteraction,Log,TEXT("QuestList: guid=%llu quests=%d"),GossipMenu.Guid,GossipMenu.Quests.Num());
     OnGossipMenu.Broadcast(GossipMenu);

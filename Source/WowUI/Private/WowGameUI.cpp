@@ -59,6 +59,7 @@ bool UWowGameUI::CloseActiveWindow()
     if(LootWindow.IsValid() && LootWindow->GetVisibility().IsVisible()) { OnCloseLoot(); return true; }
     if (QuestDialog.IsValid() && QuestDialog->GetVisibility().IsVisible())
     {
+        if (QuestDialog->CancelGossipConfirmation()) return true;
         OnQuestDecline();
         HideQuestDialog();
         return true;
@@ -157,7 +158,7 @@ void UWowGameUI::PrepareQuestDialog(uint64 Guid, const FWowQuestDetails* Details
             else Name = Packets->CreatureNameCache.FindRef(Entity->Entry);
         }
     }
-    QuestDialog->SetPresentation(*UI->GetFrameManager(),Name,Entity && Entity->IsUnit() ? Guid : 0);
+    QuestDialog->SetPresentation(*UI,Name,Entity && Entity->IsUnit() ? Guid : 0);
     if (Details) QuestDialog->PrepareItems(*UI, ConnectionManager, *Details);
 }
 
@@ -223,11 +224,40 @@ void UWowGameUI::SelectGossipQuest(uint32 Id)
 
 void UWowGameUI::SelectGossipOption(uint32 Id)
 {
-    if (!ConnectionManager) return;
-    const auto& Menu=ConnectionManager->PacketHandler.GossipMenu;
-    const auto* Option=Menu.Options.FindByPredicate([Id](const auto& O){return O.Id==Id;});
-    if (Option && !Option->bCoded && !Option->Money && Option->Confirmation.IsEmpty())
-        ConnectionManager->SendGossipSelect(Menu.Guid,Menu.MenuId,Id);
+    if (ConnectionManager) OnGossipOption(Id, ConnectionManager->PacketHandler.GossipMenu.Revision);
+}
+
+void UWowGameUI::OnGossipOption(uint32 Id, uint64 Revision)
+{
+    if (!ConnectionManager || !QuestDialog || !QuestDialog->IsShowingGossip(Revision) || QuestDialog->IsConfirmingGossip()) return;
+    const auto& Menu = ConnectionManager->PacketHandler.GossipMenu;
+    if (Menu.Revision != Revision || Menu.bConfirmationSubmitted) return;
+    const auto* Option = Menu.Options.FindByPredicate([Id](const FWowGossipOption& Row) { return Row.Id == Id; });
+    if (!Option || Option->bCoded) return;
+
+    if (Option->RequiresConfirmation())
+    {
+        const auto& Text = Option->Confirmation.IsEmpty() ? Option->Text : Option->Confirmation;
+        QuestDialog->ShowGossipConfirmation(FormatNpcText(Text, ConnectionManager), Option->Money,
+            FSimpleDelegate::CreateUObject(this, &UWowGameUI::SubmitGossipOption, Id, Revision, true));
+        return;
+    }
+    SubmitGossipOption(Id, Revision, false);
+}
+
+void UWowGameUI::SubmitGossipOption(uint32 Id, uint64 Revision, bool bConfirmed)
+{
+    if (!ConnectionManager || ConnectionManager->GetState() != EWowSessionState::WorldInGame ||
+        !QuestDialog || !QuestDialog->IsShowingGossip(Revision)) return;
+
+    const auto Result = ConnectionManager->PacketHandler.SubmitGossipOption(Revision, Id, bConfirmed);
+    if (Result == EWowGossipSelectionResult::NotEnoughMoney)
+    {
+        auto* GameInstance = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
+        auto* UI = GameInstance ? GameInstance->GetSubsystem<UWowUIManager>() : nullptr;
+        if (auto* Events = UI ? UI->GetEventSystem() : nullptr)
+            Events->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Events->ResolveText(TEXT("ERR_NOT_ENOUGH_MONEY"))});
+    }
 }
 
 void UWowGameUI::AcceptQuest() { if (QuestDialog.IsValid()) QuestDialog->AcceptCurrentQuest(); }
@@ -293,7 +323,7 @@ void UWowGameUI::CreateWidgets()
         .OnQuestComplete_UObject(this, &UWowGameUI::OnQuestComplete)
         .OnQuestDecline_UObject(this, &UWowGameUI::OnQuestDecline)
         .OnGossipQuest_UObject(this,&UWowGameUI::SelectGossipQuest)
-        .OnGossipOption_UObject(this,&UWowGameUI::SelectGossipOption);
+        .OnGossipOption_UObject(this,&UWowGameUI::OnGossipOption);
 
     TradeWindow = SNew(SWowTradeWindow)
         .OnTradeAccept_UObject(this, &UWowGameUI::OnAcceptTrade)

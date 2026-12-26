@@ -364,6 +364,7 @@ public:
     uint32 BindAreaId=0;
     bool bShowBinderConfirmation=false;
     void ResetGossipState();
+    EWowGossipSelectionResult SubmitGossipOption(uint64 Revision, uint32 OptionId, bool bConfirmed);
     struct FQuestAcceptConfirmation
     {
         uint32 QuestId = 0;
@@ -1099,6 +1100,7 @@ public:
     FOnOpcodeReceived OnOpcodeReceived;
 
 private:
+    uint64 GossipMenuRevision = 0;
     TOptional<uint8> PendingSheathMode;
     double PendingSheathUntil = 0.0;
     struct FLocalSpellCooldownRequest

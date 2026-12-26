@@ -32,6 +32,7 @@
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
 #include "Widgets/Layout/SSpacer.h"
+#include "Widgets/SNullWidget.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowQuestDialog, Log, All);
 
@@ -112,6 +113,7 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
     {
         const auto Arrow = SNew(SButton).Tag(FName(Index == 0 ? TEXT("QuestScrollUp") : TEXT("QuestScrollDown")))
             .ButtonStyle(&ScrollArrowStyle[Index]).ContentPadding(0)
+            .Visibility_Lambda([this] { return IsConfirmingGossip() ? EVisibility::Hidden : EVisibility::Visible; })
             .IsEnabled_Lambda([this,Index]
             {
                 if (Index == 0) return ContentArea->GetScrollOffset() > .005f;
@@ -131,10 +133,11 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
         }));
         Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(328,Index == 0 ? 81 : 399,18,16))[Arrow];
     }
-    auto HasRange = [this] { return ContentArea->GetScrollOffsetOfEnd() >= 1.f; };
+    auto HasRange = [this] { return !IsConfirmingGossip() && ContentArea->GetScrollOffsetOfEnd() >= 1.f; };
     auto Fraction = [this] { return FMath::Clamp(ContentArea->GetScrollOffset() / FMath::Max(1.f,ContentArea->GetScrollOffsetOfEnd()),0.f,1.f); };
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset_Lambda([Fraction] { return FMargin(328,97 + Fraction() * 278,18,24); })
-        [SNew(SImage).Image(&ScrollKnob).Visibility(EVisibility::HitTestInvisible)];
+        [SNew(SImage).Image(&ScrollKnob)
+            .Visibility_Lambda([this] { return IsConfirmingGossip() ? EVisibility::Hidden : EVisibility::HitTestInvisible; })];
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(328,109,18,278))
         [SNew(SSlider).Orientation(Orient_Vertical).IndentHandle(false).IsFocusable(false).RenderOpacity(0)
             .Visibility_Lambda([HasRange] { return HasRange() ? EVisibility::Visible : EVisibility::Hidden; })
@@ -147,11 +150,16 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
     })
         [SAssignNew(ButtonArea,SHorizontalBox)];
 
+    Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(23,81,322,358))
+        [SAssignNew(GossipConfirmationArea,SBox).Visibility(EVisibility::Collapsed)];
+
     SetVisibility(EVisibility::Collapsed);
 }
 
-void SWowQuestDialog::SetPresentation(FWowFrameManager& Frames, const FString& Name, uint64 QuestUnitGuid)
+void SWowQuestDialog::SetPresentation(UWowUIManager& UI, const FString& Name, uint64 QuestUnitGuid)
 {
+    ItemUI = &UI;
+    auto& Frames = *UI.GetFrameManager();
     static const TCHAR* Tiles[]={TEXT("TopLeft"),TEXT("TopRight"),TEXT("BotLeft"),TEXT("BotRight")};
     for (int32 I=0;I<4;++I)
     {
@@ -495,6 +503,8 @@ void SWowQuestDialog::ShowQuestReward(const FWowQuestDetails& QuestDetails)
 
 void SWowQuestDialog::CloseDialog()
 {
+    CancelGossipConfirmation();
+    ShownGossipRevision = 0;
     SetRewardApiActive(false);
     if (Portrait.IsValid()) Portrait->SetVisibility(ESlateVisibility::Collapsed);
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
@@ -518,6 +528,8 @@ void SWowQuestDialog::CompleteCurrentQuest()
 
 void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
 {
+    CancelGossipConfirmation();
+    ShownGossipRevision = Menu.Revision;
     SetRewardApiActive(false);
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
     ContentArea->ScrollToStart();
@@ -562,8 +574,11 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
     }
     for (const auto& Option : Menu.Options)
         ContentArea->AddSlot().Padding(0,0,0,3)[GossipRow(Option.Text,&GossipIcon,
-            FOnClicked::CreateLambda([this,Id=Option.Id](){OnGossipOption.ExecuteIfBound(Id); return FReply::Handled();}),
-            !Option.bCoded && Option.Money==0 && Option.Confirmation.IsEmpty())];
+            FOnClicked::CreateLambda([this,Id=Option.Id,Revision=Menu.Revision]
+            {
+                OnGossipOption.ExecuteIfBound(Id, Revision);
+                return FReply::Handled();
+            }), !Option.bCoded)];
     ButtonArea->AddSlot().FillWidth(1)[SNew(SSpacer)];
     ButtonArea->AddSlot().AutoWidth()[PanelButton(TEXT("Goodbye"),FOnClicked::CreateSP(this,&SWowQuestDialog::OnDeclineClicked))];
     SetVisibility(EVisibility::Visible);
@@ -578,8 +593,70 @@ void SWowQuestDialog::UpdateGossipGreeting(const FString& Greeting)
     }
 }
 
+bool SWowQuestDialog::IsShowingGossip(uint64 Revision) const
+{
+    return Revision && ShownGossipRevision == Revision && GetVisibility().IsVisible();
+}
+
+bool SWowQuestDialog::IsConfirmingGossip() const
+{
+    return GossipConfirmationArea && GossipConfirmationArea->GetVisibility().IsVisible();
+}
+
+void SWowQuestDialog::ShowGossipConfirmation(const FString& Text, uint32 Money, FSimpleDelegate OnAccept)
+{
+    CancelGossipConfirmation();
+    const uint64 Serial = ++GossipConfirmationSerial;
+    const auto Prompt = SNew(SVerticalBox);
+    Prompt->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(10,14,20,0)
+        [ParchmentText(Text, BodyText, 275)];
+    if (Money)
+    {
+        Prompt->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(10,12,20,0)
+            [SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,8,0)
+                    [ParchmentText(Label(TEXT("REQUIRED_MONEY"), TEXT("Required Money:")), BodyText, 200)]
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                    [MoneyAmount(Money, true)]];
+    }
+    Prompt->AddSlot().FillHeight(1.f)[SNew(SSpacer)];
+    Prompt->AddSlot().AutoHeight()
+        [SNew(SBox).HeightOverride(22.f)
+            [SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth()
+                    [PanelButton(Label(TEXT("ACCEPT"), TEXT("Accept")), FOnClicked::CreateLambda([this, Serial, OnAccept]
+                    {
+                        if (Serial == GossipConfirmationSerial && CancelGossipConfirmation()) OnAccept.ExecuteIfBound();
+                        return FReply::Handled();
+                    }))]
+                + SHorizontalBox::Slot().FillWidth(1.f)[SNew(SSpacer)]
+                + SHorizontalBox::Slot().AutoWidth()
+                    [PanelButton(Label(TEXT("CANCEL"), TEXT("Cancel")), FOnClicked::CreateLambda([this, Serial]
+                    {
+                        if (Serial == GossipConfirmationSerial) CancelGossipConfirmation();
+                        return FReply::Handled();
+                    }))]]];
+    ContentArea->SetVisibility(EVisibility::Hidden);
+    ButtonArea->SetVisibility(EVisibility::Hidden);
+    GossipConfirmationArea->SetContent(Prompt);
+    GossipConfirmationArea->SetVisibility(EVisibility::Visible);
+}
+
+bool SWowQuestDialog::CancelGossipConfirmation()
+{
+    if (!IsConfirmingGossip()) return false;
+    ++GossipConfirmationSerial;
+    GossipConfirmationArea->SetVisibility(EVisibility::Collapsed);
+    GossipConfirmationArea->SetContent(SNullWidget::NullWidget);
+    ContentArea->SetVisibility(EVisibility::Visible);
+    ButtonArea->SetVisibility(EVisibility::Visible);
+    return true;
+}
+
 void SWowQuestDialog::RefreshContent()
 {
+    CancelGossipConfirmation();
+    ShownGossipRevision = 0;
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
     bUsesGossipFrame = false;
     GreetingBlock.Reset();

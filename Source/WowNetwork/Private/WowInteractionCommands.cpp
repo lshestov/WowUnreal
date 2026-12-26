@@ -8,13 +8,6 @@ template<typename T> void Append(TArray<uint8>& Data, T Value)
 }
 }
 
-void UWowConnectionManager::SendGossipSelect(uint64 Guid, uint32 Menu, uint32 Option)
-{
-    if (GetState()!=EWowSessionState::WorldInGame) return;
-    TArray<uint8> Data; Append(Data,Guid); Append(Data,Menu); Append(Data,Option);
-    SendRawPacket(WowOpcode::CMSG_GOSSIP_SELECT_OPTION,Data);
-}
-
 void UWowConnectionManager::SendQuestQuery(uint64 Guid, uint32 Quest)
 {
     if (GetState()!=EWowSessionState::WorldInGame) return;

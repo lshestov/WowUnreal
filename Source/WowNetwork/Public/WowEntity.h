@@ -389,6 +389,8 @@ struct FWowGossipOption
     bool bCoded = false;
     uint32 Money = 0;
     FString Text, Confirmation;
+
+    bool RequiresConfirmation() const { return Money || !Confirmation.IsEmpty(); }
 };
 
 struct FWowGossipQuest
@@ -402,13 +404,22 @@ struct FWowGossipQuest
 struct FWowGossipMenu
 {
     uint64 Guid = 0;
+    uint64 Revision = 0;
     uint32 MenuId = 0, TextId = 0;
     bool bQuestList = false;
+    bool bConfirmationSubmitted = false;
     FString Greeting;
     uint32 Language=0;
     TArray<FWowDialogEmote> Emotes;
     TArray<FWowGossipOption> Options;
     TArray<FWowGossipQuest> Quests;
+};
+
+enum class EWowGossipSelectionResult : uint8
+{
+    Rejected,
+    NotEnoughMoney,
+    Sent
 };
 
 struct FWowLootState
