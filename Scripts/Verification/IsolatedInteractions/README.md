@@ -53,7 +53,7 @@ The generator writes accept, decline and timeout routes. Use a fresh eligible ch
 
 ## Live vault updates
 
-Run `python make_vault_sync_routes.py --output <directory>` with a disposable copy of the vault fixture above. Give the second tab a stored daily allowance of three and zero view rights for rank 4. Use guild Vault Packet QA, leader Bankkeeper and member Banktester at rank 4 (Quartermaster, rights 0x43). Start the leader at 10000 copper. The leader uses a Development-only probe with an opt-in flag and fixed operations. It requires a local test account with the QA_UI_ prefix and exactly one realm on 127.0.0.1 port 8085. The ordinary client retains its read-only controls.
+Run `python make_vault_sync_routes.py --output <directory>` with a disposable copy of the vault fixture above. Give the second tab a stored daily allowance of three and zero view rights for rank 4. Use guild Vault Packet QA, leader Bankkeeper and member Banktester at rank 4 (Quartermaster, rights 0x43). Start the leader at 10000 copper. The leader uses a Development-only probe with an opt-in flag and fixed operations. It requires a local test account with the QA_UI_ prefix and exactly one realm on 127.0.0.1 port 8085. The ordinary client supports withdrawing a full stack by right click. The leader’s scripted changes still require the isolated probe.
 
 Take an offline snapshot of the disposable realm before starting. Start the observer first. Once its log contains `QA_MOVE sync-observer-ready`, run the leader route in a second profile. The observer should remain open through the deposit, rename, move, grant and all four inverse changes. Require zero observer writes and compare the final balances, rank rights, allowances and item positions with the original snapshot. The audit journal should record deposit and withdrawal. Restore the disposable snapshot after logout even if a run fails.
 
@@ -96,7 +96,7 @@ Run the following on separate logins with a normal logout after each phase.
 3. Run `split.json` as Bankkeeper. The incompatible split should leave both stacks intact. Check the four and three units after the successful split, the merge back into the original stack and one log query per side-tab switch. Expect two extra journal entries and no changes to final balances, rights, item IDs, stack counts or GUIDs.
 4. Run `chat.json` as Banktester. It closes the vault, whispers each link to the same test character and clicks the resulting link in ChatFrame1. Compare the vest and tunic effects with the bank tooltips. Keep the first link open while the server returns the names of the shoulders and gloves. All three set names should appear after one click. The oil link carries the use effect. Remaining charges belong to the bank snapshot.
 
-The ordinary bank UI stays read-only. Only the opted-in, loopback-only Development probe can run these fixture writes. Discard the isolated world snapshot after the database comparison.
+The two-way scripted moves use the opted-in, loopback-only Development probe. See [Right-click withdrawals](#right-click-withdrawals) for the ordinary bank control. Discard the isolated world snapshot after the database comparison.
 
 ## Raid extension
 
@@ -153,3 +153,28 @@ Use the qaPosition in each file for a separate offline start on an isolated real
 * `5273-dalaran-upper.json` starts on the floor at Z 615.29415. `5273-dalaran-lower.json` starts below it at the same XY. The lower floor is submerged. Require swimming, breath loss and ascent on Space below the WMO water surface at 609.38190.
 
 For each survey compare all nine quarter-yard offsets with the walkable VMAP faces on the indicated layer. Check that height and normal Z both agree within 0.002, the capsule fits and the final character position persists on the same level.
+
+## Right-click withdrawals
+
+Use `make_vault_withdraw_routes.py --output <directory>` with the isolated vault fixture. Restore the initial state before each test with both characters offline and the world stopped. Run as Banktester, with Supplies visible and Reserve unavailable. Keep seven Wool Cloth in the fourteenth slot of Supplies. Verify the default right click through the viewport and compare the resulting bag and vault snapshots, balance, remaining allowance and journal with the database after logout. For successful withdrawals, also wait for the source count to vanish and the visible allowance to change to two stacks. A packet snapshot can precede the next panel redraw.
+
+* `withdraw` starts with an empty backpack. The original stack should appear there with one fewer withdrawal remaining.
+* `double` clicks twice from the same frame and checks the lock before the server replies. Only one 03E9 may be sent.
+* `limit` starts with all three allowances used. Expect the withdrawal limit error and no transfer packet.
+* `full` fills backpack slots 23 through 38 with twenty units of item 159 each. Equip no other bags. After one 03E9, expect one 03E7 readback and an unchanged 03E8. The player should see the inventory full message.
+* `merge` replaces the first water stack in that full backpack with thirteen Wool Cloth. The resulting stack should hold twenty with its original bag item identifier.
+* Repeat the interrupted withdrawal from `make_vault_interruption_routes.py`. The Development step arms the loopback socket. It accepts only the expected payload from the subsequent right click. An old recipe that submits a fixture move directly is obsolete.
+
+## Paid dialog confirmation
+
+Generate the five routes with `make_paid_gossip_routes.py --output <directory>`. Use the default ToggleXP.Cost of 100000 on the isolated realm. Place the two players near Behsten (35365) in Stormwind, map 0 at (-8419, 282.6, 120.986), facing 3.35. Start both characters with experience enabled. Give Banktester 200000 copper and Bankkeeper 99999. Run `cancel` on Banktester, `low` on Bankkeeper, then `stop`, `resume` and `relog` on Banktester in separate processes without resetting that account. Compare the balance and bit 0x02000000 of playerFlags after each logout. Only stop and resume may submit 017C.
+
+## Other players at login
+
+Run `make_peer_entry_routes.py --output <directory> --walk -8929.8 621.1 99.55` at the Stormwind fixture positions described above. Start Banktester first. Launch Bankkeeper after `peers-observer-ready`. Compare the actor and network heights during create and at the first movement relay. Inspect the pre-relay screenshot as well as jump, landing and stop.
+
+Repeat with `--map 571 --initial-z 616.34 --floor-z 615.314 --observer-swim-z 605.77 --stationary-only`. Place both characters at (5878.56, 666.423), facing 4.0, with Banktester underwater at 605.77 and Bankkeeper upstairs at 616.34. Repeat with Bankkeeper already at the VMAP floor, setting both the character height and initial-z to 615.294. The observer may not see the upper floor through the ceiling. Check the actor coordinates in the observer report and the arriving player's own frame.
+
+## Valiance Keep gate
+
+Use `valiance_gate.py generate <directory>`. Each route specifies its own starting position. Run each with the ordinary visibility settings and validate its capture directory with `valiance_gate.py validate 02 <probe.json>` or `03`. Compare the outward arch and both stone supports, the inside wall and floor, camera room, collision rays and minimap across both traversal orders.

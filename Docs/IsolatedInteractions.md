@@ -178,3 +178,48 @@ The final Windows build (138FF1F0CA79) repeated all 122 hunter steps in h3 after
 The accepted report counts h3 once, excludes diagnostic trials and records the executable hash for each of the 22 Windows sessions (543 steps). The weekly reset used 07C5AFBFC079. The bank and floor checks span C91C1A5EB763 and 138FF1F0CA79. All accepted client logs passed the Lua, engine and protocol checks. The final Editor run passed 482 tests without test warnings. Four engine PNG warnings remain during Editor startup.
 
 The workspace report `logs/wowunreal-packet-audit/20261213-wave/verified-pass.json` lists the sessions and frames. The adjacent `proof-r3-final.json` compares the installed package with the build artifacts and records any documentation or verification changes since staging.
+
+## Player withdrawals, paid dialogs and positions at login
+
+The installed Windows Development passes are recorded under `logs/wowunreal-packet-audit/queue-5285a94` in the workspace. Each row in `verified-pass.json` identifies the installed executable and the route. Baseline screenshots, diagnostic builds that used an earlier package and incomplete runs are excluded.
+
+### Paid NPC choices
+
+On the previous Unreal build 138FF1F0CA79 the paid option was disabled. On 02CFC440E46C five sessions (96 steps) used the rendered Slate rows and confirmation buttons for Behsten in Stormwind. The game displayed the server question and a cost of ten gold. Cancelling preserved the menu and the balance. With 99999 copper the player saw the insufficient funds message. Neither case sent 017C.
+
+At 200000 copper, accepting the stop option sent a single 16-byte selection and left 100000 copper. The persisted NO_XP_GAIN bit was set. After logging in again, the reverse option cost exactly the remaining balance and cleared the bit. A further login offered the original option and showed zero copper. These checks cover the player flag and the charge. The test did not award any experience. They use Slate input and do not establish foreground Windows mouse ownership. Coded options that require text input remain disabled.
+
+### Height before the first movement relay
+
+Six installed sessions (75 steps) compared actor roots with actual create and movement packets. In Stormwind the previous Unreal build displayed the saved Z of 100.590 until the first correction. The floor is at about 99.543. With the fix the observer saw the arriving player on that floor while the network height was still 104.73 cm higher. The first movement update arrived after 16.49 s. Both players' feet were visible on the tiles in the pre-relay screenshot. The jump reached 152.72 cm visually and 155.44 cm in network samples. The model and network positions agreed after landing and stopping.
+
+In Dalaran the observer was submerged at Z 605.79 and the arriving player was on the passage directly overhead. With a saved Z of 616.34 the model displayed 615.314 before the relay, matching the later server position. A control at 615.294 preserved that height until the first relay moved it by about 2 cm. The two waits were 23.60 and 29.75 s. These were measured login delays on loopback. The observer could not see through the ceiling, so these checks use the measured model transform and the arriving client's view.
+
+### Valiance Keep in both directions
+
+Two 44-step routes sampled the gate with each side as the starting point. All twelve samples had complete WMO streaming. The player crossed between floor groups 4 and 3. At the outside stop looking out, the camera remained in group 4 with collision hits in 2, 3 and 21. At the inside stop looking in, all three rays hit group 4 while the camera was in group 3. The arch and supports remained visible and the minimap changed between rooms in both orders. The earlier experimental render mask stays disabled.
+
+### Guild bank withdrawals
+
+The earlier read-only descriptions refer to previous builds. On AF39D5E724C7 a member can right-click a visible stack to withdraw it in full. Gold, split stacks and deposits have separate controls and are outside this change. The client checks access, allowance, cursor and pending state before sending a single 25-byte 03E9. The UI locks the source until the tab and the inventory reflect the move. If the realm is silent, the client queries the tab once. A timeout closes the panel and requires a fresh activation.
+
+Eight sessions covered 233 steps. Each started with fresh disposable characters and bank data. The test compared the open panel, the packet directions, the guild journal and the persisted inventory.
+
+* A normal click moved all seven Wool Cloth under the original identifier. Two right clicks on the same FrameXML button before the next update still sent one request. The source became empty, the label dropped from three stacks to two and the journal gained one row. The first captures were early enough to show the old slot after the bag changed. The accepted routes wait for both the visible label and the slot count before capture. The panel stayed open.
+* With all 16 slots occupied and 13 Wool Cloth in the first stack, the result was 20 in that stack. The original source row survived in the server's item_instance table with owner zero. The separate source-links.json check found no reference in the character inventory, guild vault, mail or auction. This is a server cleanup issue. Never remove all rows with owner zero, since live bank items also use that value.
+* No allowance produced an error with no 03E9. With no room for the item, the server gave no direct result. One 03E7 readback and the unchanged 03E8 matched the no-space condition. The player saw the inventory full message instead of the earlier generic error. Both the standard and fresh-tutorial checks preserved the inventory, quota and journal. The Full Bags text, Close button and HUD were readable in tutorial4-full. A glyph issue from one mixed-package trial did not recur in this installed run.
+* In both disconnect cases a right click sent one transfer before the connection closed. After login in the same process, the immediate case showed three withdrawals remaining and an untouched source. With reads held briefly the request committed and the player had seven cloth, two withdrawals left and one journal entry. Neither session retried the transfer.
+
+AzerothCore's auto-store handler addresses the current occupant of the slot. It reads the supplied item information without enforcing an atomic match. Test replacement by a second member before treating the operation as safe against concurrent slot reuse.
+
+### First viewport draw
+
+One offline run on AF39D5E724C7 used just the initial-abbey step from route 17 at 1280 × 900. With a fresh user directory and uncontrolled system file cache, the first scene draw under WaitForMovieToFinish began 42.982 ms after setup began. Scene submission was at 85.088 ms and the draw ended at 90.344 ms. The first ordinary sample was at 214.682 ms with all 25 terrain tiles pending. The first tile loaded about 120 ms later. The stream took 315 ms to the first tile and 1572 ms to the last tile from queueing.
+
+These are game-thread CPU timings. They do not measure display presentation, first playable frame or online entry. Insights reported allocation tag errors during import. Only CPU timing events and the independent client log and frame samples were used.
+
+To replay the analysis, capture the isolated step with `-wowstreamprofile -wowperfnoimages -trace=cpu,frame,bookmark,rendercommands,rhicommands -NoTraceTail -tracefile=<path>`. Export `TimingInsights.ExportTimingEvents <events.csv> -columns=ThreadName,TimerName,StartTime,EndTime,Duration,Depth -threads=GameThread` in Unreal Insights. Put events.csv beside frames.csv, client.log and runtime.json. Run `node Scripts/Verification/Measure-FirstViewport.mjs <directory>` with a current Node.js installation. The local timing and input evidence is in `viewport/v4-a`.
+
+### Installed results
+
+The accepted sample includes 21 Windows client sessions, 492 steps and clean client logs across two installed builds. The separate offline trace is excluded. Editor passed 487 tests without test warnings. Startup still reports four unavailable engine PNG files. The final package check compares all six deployed artifacts and runtime sources with the staged inputs. See `proof-v4-final.json` for the verification and documentation differences after staging. Reproduction instructions are in the [isolated route guide](../Scripts/Verification/IsolatedInteractions/README.md#right-click-withdrawals).

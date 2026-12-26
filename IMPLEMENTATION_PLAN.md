@@ -64,14 +64,23 @@ The two guild log directions, the extension request and the calendar lockout upd
 
 The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 sessions. Rename, invalid-name feedback and abandonment account for three more directions in the fixed 893-direction sample. The 150 still under review include 87 outgoing and 63 incoming directions. Five of the 150 only have QA paths.
 
+### December 26 follow-up
+
+- [x] [Withdraw a guild stack](Docs/IsolatedInteractions.md#guild-bank-withdrawals) from the panel. Verify the visible slot, allowance, double clicks, full bags, merging, journal and both reconnect outcomes.
+- [x] [Confirm paid NPC choices](Docs/IsolatedInteractions.md#paid-npc-choices) on Behsten. Check cancellation, insufficient funds, exact payment, the saved experience setting and another login.
+- [x] [Position remote players before the first movement relay](Docs/IsolatedInteractions.md#height-before-the-first-movement-relay). Check natural delays of 16 to 30 seconds, a submerged observer on another floor, a valid saved height and a jump.
+- [x] [Cross the Valiance Keep gate both ways](Docs/IsolatedInteractions.md#valiance-keep-in-both-directions) with ordinary visibility. Compare floor groups, camera rooms, collision and minimap.
+- [x] [Separate the first viewport draw from streaming](Docs/IsolatedInteractions.md#first-viewport-draw) with a CPU trace and a 25-tile offline run.
+
+[Windows results](Docs/IsolatedInteractions.md#installed-results) cover 21 sessions and 492 steps. Guild bank auto-store gives 03E9 a regular send path. Of the fixed 893 directions, 149 remain under review (86 outgoing, 63 incoming), including four with only QA paths.
+
 ### Next work
 
-- [ ] Add player-facing guild bank withdrawals with permission and remaining-limit checks. Keep item moves pending until the server confirms the vault and bag. Check silent refusal, full bags and reconnect without automatic retry.
-- [ ] Check paid NPC options and confirmation text. Start with Behsten in Stormwind (35365) on a disposable character. Confirm cancellation, insufficient funds, a single charge of ten gold on acceptance and the resulting experience setting.
 - [ ] Verify the NPC button with Windows foreground ownership. Compare the long PetName label with the original client at three scales before changing its width.
-- [ ] Measure the remote player's height before the first movement relay under latency and with observers on different floors. Preserve the authoritative floor when correcting a stale spawn.
+- [ ] Exercise simultaneous guild withdrawals with a second member replacing the source. Track server-side validation of the expected item and removal of the unlinked source row after a full merge. Check the original stack after a world restart. Cover split withdrawals, deposits and gold separately.
 - [ ] Correct depth ordering during partial camera fade. At the front quarter angle the two-sided cape can draw over the nearer arm. Keep both faces when they are actually visible.
-- [ ] Sample transport ramps and underpasses. Revisit visibility across linked rooms using Valiance Keep 02 and 03 in both traversal orders. Track the engine's first viewport draw independently of terrain streaming.
+- [ ] Sample transport ramps, underpasses and a remote player's first position before global WMO collision finishes loading. Compare the strong exterior blue light at Valiance Keep with the original at the same time of day.
+- [ ] Check the Full Bags tutorial on a busy first login. One diagnostic run had broken glyphs. The isolated installed replay with a fresh tutorial state was readable.
 
 ## Earlier December 12 Windows results
 
