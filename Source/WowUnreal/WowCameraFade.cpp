@@ -5,7 +5,9 @@
 #include "Coord/WowCoordinate.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "UObject/StrongObjectPtr.h"
 #include "WowCameraBoomComponent.h"
 #include "WowM2SectionData.h"
 #include "WowPlayerMovementComponent.h"
@@ -16,6 +18,20 @@ namespace
 constexpr float NearClipYards = 0.2f;
 constexpr float FadeStartYards = 1.8315002f;
 constexpr float FadeEndYards = 0.0027777778f;
+const FName CameraFadeOpacityParameter(TEXT("WowCameraFadeOpacity"));
+
+bool IsDepthWritingBlendMode(EBlendMode Blend)
+{
+    return Blend == BLEND_Opaque || Blend == BLEND_Masked;
+}
+
+UMaterial* GetMaskedCameraFadeMaterial()
+{
+    static const TStrongObjectPtr<UMaterial> Material(LoadObject<UMaterial>(nullptr,
+        TEXT("/Game/Materials/M_WowCharacterCameraFade.M_WowCharacterCameraFade")));
+    ensureMsgf(Material.IsValid(), TEXT("Generate and cook M_WowCharacterCameraFade with CreateCharacterLightingMaterial.py"));
+    return Material.Get();
+}
 
 bool IsPlayerDisplayMesh(const UMeshComponent& Component, const USkeletalMeshComponent* Body)
 {
@@ -43,15 +59,16 @@ UMaterialInstanceDynamic* CreateCameraFadeMaterial(UMeshComponent& Mesh, int32 S
     UMaterialInterface* Parent = &Source;
     if (auto* Dynamic = Cast<UMaterialInstanceDynamic>(&Source)) Parent = Dynamic->Parent;
     const EBlendMode Blend = Source.GetBlendMode();
-    const bool bReplace = Blend == BLEND_Opaque || Blend == BLEND_Masked ||
+    const bool bDepthWriting = IsDepthWritingBlendMode(Blend);
+    const bool bReplace = bDepthWriting ||
         !Source.GetScalarParameterValue(Opacity, OriginalOpacity);
     UTexture* BaseTexture = nullptr;
     if (bReplace)
     {
-        // The cooked character alpha material has the same inputs as the character/equipment material.
         if (!Source.GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseTexture")), BaseTexture))
             return nullptr;
-        Parent = FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial();
+        // A shared dither mask retains depth ordering among the body, cape and attachments.
+        Parent = bDepthWriting ? GetMaskedCameraFadeMaterial() : FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial();
     }
     if (!Parent) return nullptr;
     auto* Result = UMaterialInstanceDynamic::Create(Parent, &Mesh);
@@ -112,7 +129,7 @@ bool FIdleWowCameraFadePasses::RunTest(const FString&)
     for (auto& V : Data.Vertices) { V.BoneWeights[0] = 255; V.Normal = FVector(0, 1, 0); }
     Data.Indices = {0, 1, 2};
     Data.BoundingBox = FBox(FVector::ZeroVector, FVector(1, 1, 1));
-    // The first cape is filtered out. Both remaining passes are opaque.
+    // The first cape is filtered out. Skin and the visible cape keep distinct flags.
     for (uint16 Geoset : {1502, 0, 1503})
     {
         auto& Section = Data.Submeshes.Emplace_GetRef();
@@ -133,6 +150,45 @@ bool FIdleWowCameraFadePasses::RunTest(const FString&)
     TestFalse(TEXT("Skin does not show the opposite side"), ShowCameraBackfaces(*Mesh, 0, true));
     TestTrue(TEXT("A two-sided cape keeps its inside face"), ShowCameraBackfaces(*Mesh, 1, false));
     TestTrue(TEXT("Unmapped slots retain material sidedness"), ShowCameraBackfaces(*Mesh, 2, true));
+
+    auto* Character = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowCharacter.M_WowCharacter"));
+    if (!TestNotNull(TEXT("Cookable character material"), Character)) return false;
+    auto* Source = UMaterialInstanceDynamic::Create(Character, Mesh);
+    const FMaterialParameterInfo TextureParameter(TEXT("BaseTexture"));
+    UTexture* Texture = nullptr;
+    TestTrue(TEXT("Character supplies a texture"), Source->GetTextureParameterValue(TextureParameter, Texture));
+    for (int32 Slot = 0; Slot < 2; ++Slot)
+    {
+        float OriginalOpacity = 1.f;
+        auto* Faded = CreateCameraFadeMaterial(*Mesh, Slot, *Source, OriginalOpacity);
+        if (!TestNotNull(TEXT("Faded character section"), Faded)) return false;
+        TestEqual(TEXT("Faded skin and cape can both write scene depth"), Faded->GetBlendMode(), BLEND_Masked);
+        TestTrue(TEXT("The material can render either face"), Faded->IsTwoSided());
+        UTexture* FadedTexture = nullptr;
+        TestTrue(TEXT("Fade retains the character texture"),
+            Faded->GetTextureParameterValue(TextureParameter, FadedTexture) && FadedTexture == Texture);
+        float Parameter = -1.f;
+        TestTrue(TEXT("The original material cutoff still controls texture holes"),
+            Faded->GetScalarParameterValue(FMaterialParameterInfo(TEXT("TextureAlphaCutoff")), Parameter) &&
+            Parameter == Source->GetOpacityMaskClipValue());
+        TestTrue(TEXT("The M2 flag still controls backfaces"),
+            Faded->GetScalarParameterValue(FMaterialParameterInfo(TEXT("ShowBackfaces")), Parameter) &&
+            Parameter == (Slot == 1 ? 1.f : 0.f));
+        TestTrue(TEXT("Camera coverage has a separate parameter"),
+            Faded->GetScalarParameterValue(FMaterialParameterInfo(CameraFadeOpacityParameter), Parameter));
+        TestFalse(TEXT("Attaching equipment cannot read camera coverage as display opacity"),
+            Faded->GetScalarParameterValue(FMaterialParameterInfo(FWowRuntimeMeshMaterials::DisplayOpacityParameter), Parameter));
+    }
+
+    auto* Alpha = FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial();
+    if (!TestNotNull(TEXT("Cookable translucent character material"), Alpha)) return false;
+    auto* AlphaSource = UMaterialInstanceDynamic::Create(Alpha, Mesh);
+    AlphaSource->SetScalarParameterValue(FWowRuntimeMeshMaterials::DisplayOpacityParameter, 0.4f);
+    float OriginalOpacity = 1.f;
+    auto* FadedAlpha = CreateCameraFadeMaterial(*Mesh, 1, *AlphaSource, OriginalOpacity);
+    if (!TestNotNull(TEXT("Faded translucent section"), FadedAlpha)) return false;
+    TestEqual(TEXT("The effect keeps its own blend mode"), FadedAlpha->GetBlendMode(), BLEND_Translucent);
+    TestEqual(TEXT("The effect keeps its original opacity as a fade multiplier"), OriginalOpacity, 0.4f);
     return true;
 }
 
@@ -318,8 +374,10 @@ void AWowPlayerCharacter::ApplyCameraFade(uint8 Fade)
             }
             if (Entry->Fade != Fade)
             {
-                Entry->Faded->SetScalarParameterValue(FWowRuntimeMeshMaterials::DisplayOpacityParameter,
-                    Entry->OriginalOpacity * (Fade / 255.f));
+                // Equipment uses display opacity when it attaches during the fade.
+                const FName& Parameter = IsDepthWritingBlendMode(Entry->Faded->GetBlendMode()) ?
+                    CameraFadeOpacityParameter : FWowRuntimeMeshMaterials::DisplayOpacityParameter;
+                Entry->Faded->SetScalarParameterValue(Parameter, Entry->OriginalOpacity * (Fade / 255.f));
                 Entry->Fade = Fade;
             }
         }

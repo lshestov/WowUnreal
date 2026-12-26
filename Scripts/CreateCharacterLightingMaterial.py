@@ -1,9 +1,12 @@
-"""Cookable character material with floor-sampled WMO ambient, no game assets."""
+"""Cookable character materials with floor-sampled WMO ambient, no game assets."""
 import unreal
 
 edit = unreal.MaterialEditingLibrary
-translucent = '-WowCreatureMaterialsOnly' in unreal.SystemLibrary.get_command_line().split()
-name = 'M_WowCharacterAlpha' if translucent else 'M_WowCharacter'
+options = unreal.SystemLibrary.get_command_line().split()
+camera_fade = '-WowCameraFadeMaterialsOnly' in options
+translucent = not camera_fade and '-WowCreatureMaterialsOnly' in options
+name = 'M_WowCharacterCameraFade' if camera_fade else (
+    'M_WowCharacterAlpha' if translucent else 'M_WowCharacter')
 path = '/Game/Materials/' + name
 asset = unreal.load_asset(path)
 if asset is None:
@@ -41,23 +44,38 @@ tex = node(unreal.MaterialExpressionTextureSampleParameter2D)
 tex.set_editor_property('parameter_name', 'BaseTexture')
 tex.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
 prop(tex, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
-if translucent:
+if translucent or camera_fade:
     coverage = node(unreal.MaterialExpressionCustom)
     coverage.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    # Wrath's alpha test is relative to the current model alpha. Test the
-    # original texture alpha before blending the model with the background.
-    coverage.set_editor_property('code', '''
-float Coverage = Mode < 0.5 ? 1.0 : (Mode < 1.5 ? step(Cutout, TextureAlpha) * TextureAlpha : TextureAlpha);
-return DisplayOpacity * Coverage * max(saturate(FaceSign), ShowBackfaces);
-''')
     sources = [
         ('TextureAlpha', tex, 'A'),
-        ('DisplayOpacity', parameter('WowDisplayOpacity', 1), ''),
         ('Mode', parameter('TextureAlphaMode', 1), ''),
         ('Cutout', parameter('TextureAlphaCutoff', 1 / 3), ''),
         ('FaceSign', node(unreal.MaterialExpressionTwoSidedSign), ''),
         ('ShowBackfaces', parameter('ShowBackfaces', 1), ''),
     ]
+    if camera_fade:
+        dither_function = unreal.load_asset(
+            '/Engine/Functions/Engine_MaterialFunctions02/Utility/DitherTemporalAA')
+        dither = node(unreal.MaterialExpressionMaterialFunctionCall)
+        if not dither_function or not dither.set_material_function(dither_function):
+            raise RuntimeError('Cannot bind DitherTemporalAA for the camera fade material')
+        link(parameter('WowCameraFadeOpacity', 1), '', dither, 'Alpha Threshold')
+        # All character surfaces use the same screen-space coverage so a faded
+        # pixel reveals the scene instead of the next surface of the model.
+        coverage.set_editor_property('code', '''
+float AlphaTest = Mode < 0.5 ? 1.0 : step(Cutout, TextureAlpha);
+return FadeMask * AlphaTest * max(saturate(FaceSign), ShowBackfaces);
+''')
+        sources.append(('FadeMask', dither, 'Result'))
+    else:
+        # Wrath's alpha test is relative to the current model alpha. Test the
+        # original texture alpha before blending the model with the background.
+        coverage.set_editor_property('code', '''
+float Coverage = Mode < 0.5 ? 1.0 : (Mode < 1.5 ? step(Cutout, TextureAlpha) * TextureAlpha : TextureAlpha);
+return DisplayOpacity * Coverage * max(saturate(FaceSign), ShowBackfaces);
+''')
+        sources.append(('DisplayOpacity', parameter('WowDisplayOpacity', 1), ''))
     inputs = []
     for key, _, _ in sources:
         entry = unreal.CustomInput()
@@ -66,7 +84,7 @@ return DisplayOpacity * Coverage * max(saturate(FaceSign), ShowBackfaces);
     coverage.set_editor_property('inputs', inputs)
     for key, source, output in sources:
         link(source, output, coverage, key)
-    prop(coverage, '', unreal.MaterialProperty.MP_OPACITY)
+    prop(coverage, '', unreal.MaterialProperty.MP_OPACITY_MASK if camera_fade else unreal.MaterialProperty.MP_OPACITY)
 else:
     prop(tex, 'A', unreal.MaterialProperty.MP_OPACITY_MASK)
 ambient = node(unreal.MaterialExpressionVectorParameter)
