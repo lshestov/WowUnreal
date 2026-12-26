@@ -69,6 +69,7 @@ class WOWWORLD_API AWowWorldManager : public AActor
     friend class FIdleWowSurfaceEffectPhysicsTest;
     friend class FIdleWowRapidWmoReplacement;
     friend class FIdleWowGroundArrivalBridge;
+    friend class FIdleWowRemotePlayerSpawnFloorTest;
     GENERATED_BODY()
 public:
     AWowWorldManager();

@@ -3,6 +3,7 @@
 #include "WowGameplayController.h"
 #include "WowConnectionManager.h"
 #include "WowUpdateFields.h"
+#include "WowWorldManager.h"
 #include "Coord/WowCoordinate.h"
 #include "Components/BoxComponent.h"
 #include "Engine/Engine.h"
@@ -27,9 +28,8 @@ bool FIdleWowRemotePlayerSpawnFloorTest::RunTest(const FString& Parameters)
 
     constexpr double LowerFloorZ = 100.0, UpperFloorZ = 500.0;
     const FVector PeerXY(200.0, 0.0, 0.0);
-    for (double FloorZ : {LowerFloorZ, UpperFloorZ})
+    const auto AddFloor = [&](AActor* Floor, double FloorZ)
     {
-        auto* Floor = World->SpawnActor<AActor>();
         auto* Box = NewObject<UBoxComponent>(Floor);
         Floor->SetRootComponent(Box);
         Box->SetBoxExtent(FVector(300.0, 300.0, 5.0));
@@ -38,7 +38,9 @@ bool FIdleWowRemotePlayerSpawnFloorTest::RunTest(const FString& Parameters)
         Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
         Box->SetWorldLocation(PeerXY + FVector(0.0, 0.0, FloorZ - 5.0));
         Box->RegisterComponent();
-    }
+    };
+    AddFloor(World->SpawnActor<AActor>(), LowerFloorZ);
+    AddFloor(World->SpawnActor<AActor>(), UpperFloorZ);
 
     auto* Controller = World->SpawnActor<AWowGameplayController>();
     Controller->ConnectionManager = NewObject<UWowConnectionManager>(Controller);
@@ -136,6 +138,47 @@ bool FIdleWowRemotePlayerSpawnFloorTest::RunTest(const FString& Parameters)
             Controller->ResolveRemotePlayerSpawnPosition(*Seated, SavedPosition).Z, SavedPosition.Z);
     }
     else AddError(TEXT("Missing seated player"));
+
+    auto* Manager = World->SpawnActor<AWowWorldManager>();
+    Manager->WdtData = MakeUnique<FWdtData>();
+    Manager->WdtData->Flags = 1;
+    Manager->WdtData->bIsValid = true;
+    Manager->bStreamingEnabled = true;
+    Manager->SuspendStreaming(); // Login has selected the WDT but has not started the first group.
+
+    constexpr double GlobalFloorZ = UpperFloorZ + 100.0;
+    const auto GlobalSaved = MoveAt(GlobalFloorZ + 104.0, 0);
+    const auto* LatePlayer = Create(11, GlobalSaved);
+    if (!TestNotNull(TEXT("Player arrives before the world-entry streaming tick"), LatePlayer)) return false;
+    const FVector LateSaved = FWowCoordinate::WowToUE(LatePlayer->Movement.Position);
+    Controller->SpawnedEntityActors.Add(LatePlayer->Guid, Model);
+    Controller->SpawnedEntityActors.Remove(ArriverGuid);
+    Model->SetActorLocation(Controller->ResolveRemotePlayerSpawnPosition(*LatePlayer, LateSaved));
+    TestEqual(TEXT("Create preserves the server pose while the global WMO is absent"),
+        Model->GetActorLocation().Z, LateSaved.Z, 0.1);
+
+    auto* Building = World->SpawnActor<AActor>();
+    Manager->GlobalWmo = Building;
+    Manager->LoadStreamingAt(LateSaved);
+    auto& Pending = Manager->PendingWmoLoads.AddDefaulted_GetRef();
+    Pending.Actor = Building;
+    Pending.Order = {0, 1};
+    auto* EarlierGroup = World->SpawnActor<AActor>();
+    constexpr double EarlierGroupZ = GlobalFloorZ - 20.0;
+    AddFloor(EarlierGroup, EarlierGroupZ);
+    Controller->UpdateEntitySplineMovement(0.7f);
+    TestEqual(TEXT("A partially loaded floor cannot replace the saved pose"),
+        Model->GetActorLocation().Z, LateSaved.Z, 0.1);
+
+    AddFloor(Building, GlobalFloorZ);
+    Manager->PendingWmoLoads.Reset();
+    TestTrue(TEXT("The global map is ready without an ADT tile"), Manager->IsInitialLoadComplete());
+    Controller->UpdateEntitySplineMovement(0.7f);
+    TestEqual(TEXT("The model settles on the completed WMO before any movement relay"),
+        Model->GetActorLocation().Z, GlobalFloorZ + 2.0, 0.1);
+    TestTrue(TEXT("The visual correction preserves the remote create"), LatePlayer->Movement.bPositionFromCreate);
+    TestEqual(TEXT("The saved height remains the network height"),
+        FWowCoordinate::WowToUE(LatePlayer->Movement.Position).Z, LateSaved.Z);
     return true;
 }
 

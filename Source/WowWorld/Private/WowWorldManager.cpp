@@ -985,6 +985,9 @@ bool AWowWorldManager::NeedsTerrainAt(const FVector& Position) const
 
 bool AWowWorldManager::IsGroundSupportStreamingAt(const FVector& Feet, double Tolerance) const
 {
+    // A global WMO owns the map's floor without an ADT tile. Its create packets
+    // can arrive before the first streaming tick or while group collision cooks.
+    if (WdtData && (WdtData->Flags & 1)) return !IsInitialLoadComplete();
     if (!bStreamingEnabled || bStreamingSuspended) return false;
     if (NeedsTerrainAt(Feet)) return true;
 
