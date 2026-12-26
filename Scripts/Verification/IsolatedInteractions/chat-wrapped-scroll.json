@@ -1,0 +1,24 @@
+{
+  "description": "Stock chat at three UI scales. At bottom, a wrapped yellow message that cannot fit belongs entirely above the viewport. The cyan newest message ends at the lower edge. Scroll up to read all of the yellow message and the older violet marker.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"ChatFrame1 and ChatFrame1:IsVisible() and VideoOptionsResolutionPanelUseUIScale and VideoOptionsResolutionPanelUseUIScale.SetValue and VideoOptionsResolutionPanelUIScaleSlider and VideoOptionsResolutionPanelUIScaleSlider.SetValue","timeout":30},
+    {"op":"lua","code":"VideoOptionsResolutionPanelUseUIScale:SetValue('1'); VideoOptionsResolutionPanelUIScaleSlider:SetValue(.75); ChatFrame1:SetFading(false); ChatFrame1:Clear(); ChatFrame1:AddMessage('OLDEST: violet history marker',1,.35,1); ChatFrame1:AddMessage('OLDER: Meet me by the western bridge. Follow the road past the inn and wait at the entrance. The next group will arrive from the old tower after sundown. Give the gatekeeper our message and leave the supplies by the lantern before taking the road back to town.',1,.84,.15); ChatFrame1:AddMessage('NEWEST: Bring enough provisions for the road past the abandoned farm and wait by the river. We can return to town together before the gates close tonight. Leave a note beneath the door if you reach the inn first and ask the keeper about a room for two.',.15,1,1); QAChat={}; function QAChatSample(name) QAChat[name]={rows=ChatFrame1:GetNumLinesDisplayed(), offset=ChatFrame1:GetCurrentScroll(), top=ChatFrame1:AtTop(), bottom=ChatFrame1:AtBottom(), messages=ChatFrame1:GetNumMessages()} end"},
+    {"op":"move_pointer","x":0.72,"y":0.37},
+    {"op":"wait","seconds":0.35},
+    {"op":"lua","code":"QAChatSample('bottom075')"},
+    {"op":"capture","name":"01-bottom-075"},
+    {"op":"lua","code":"VideoOptionsResolutionPanelUIScaleSlider:SetValue(.90)"},
+    {"op":"wait","seconds":0.35},
+    {"op":"lua","code":"QAChatSample('bottom090')"},
+    {"op":"capture","name":"02-bottom-090"},
+    {"op":"lua","code":"ChatFrame1:ScrollUp(); QAChatSample('history090')"},
+    {"op":"capture","name":"03-history-090"},
+    {"op":"lua","code":"VideoOptionsResolutionPanelUIScaleSlider:SetValue(1)"},
+    {"op":"wait","seconds":0.35},
+    {"op":"lua","code":"QAChatSample('history100'); ChatFrame1:ScrollToBottom(); QAChatSample('bottom100')"},
+    {"op":"capture","name":"04-bottom-100"},
+    {"op":"lua","code":"for _,name in ipairs({'bottom075','bottom090','history090','history100','bottom100'}) do local sample=QAChat[name]; print(string.format('QA CHAT %s rows=%d offset=%d top=%s bottom=%s messages=%d',name,sample.rows,sample.offset,tostring(sample.top),tostring(sample.bottom),sample.messages)) end; for _,name in ipairs({'bottom075','bottom090','bottom100'}) do local sample=QAChat[name]; assert(sample.rows==1 and sample.offset==0 and not sample.top and sample.bottom and sample.messages==3, name..': bottom must show just the newest complete message') end; for _,name in ipairs({'history090','history100'}) do local sample=QAChat[name]; assert(sample.rows==2 and sample.offset==1 and sample.top and not sample.bottom and sample.messages==3, name..': one scroll must show the previous complete message and the oldest marker') end"}
+  ]
+}

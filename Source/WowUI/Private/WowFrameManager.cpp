@@ -2246,6 +2246,7 @@ void FWowFrameManager::DrawMessages(int64 Handle,double Now)
 	auto* Canvas=Cast<UCanvasPanel>(GetWidgetForHandle(Handle)); if(!Canvas) return;
 	auto& State=MessageFrames.FindOrAdd(Handle); const auto R=GetLayoutRect(Handle);
 	const auto* Def=GetFrameDef(Handle);
+	const bool bScrollingFrame=Def && Def->Type==EWowFrameType::ScrollingMessageFrame;
 	// GetLayoutRect includes inherited frame scale. Children of this canvas
 	// already inherit that transform, so their geometry is in local units.
 	const float FrameScale=FMath::Max(.001f,GetEffectiveFrameScale(Handle));
@@ -2291,7 +2292,7 @@ void FWowFrameManager::DrawMessages(int64 Handle,double Now)
 		if (FontManager) Font = FontName.IsEmpty() ? FontManager->GetDefaultFont(Pixels) : FontManager->GetFont(FontName,Pixels);
 		else Font.Size = FMath::Max(1,FMath::RoundToInt(Pixels*.75f));
 		// Arial Narrow's stock padded and rounded glyph advances measure wider than Slate's.
-		State.FontWidthFactor=Def && Def->Type==EWowFrameType::ScrollingMessageFrame &&
+		State.FontWidthFactor=bScrollingFrame &&
 			Font.TypefaceFontName==FName(TEXT("ARIALN")) ? 1.25f : 1.f;
 		for (int32 I=FirstFontRow; I<State.Widgets.Num(); ++I)
 			if (auto* Label=State.Widgets[I].Get())
@@ -2306,25 +2307,34 @@ void FWowFrameManager::DrawMessages(int64 Handle,double Now)
 	// Wrap in the row's untransformed coordinates. The clipping canvas stays in viewport units.
 	const float RowWidth=Width*UIScale/State.TextAspect;
 	const float ContinuationIndent=State.Indented?24.f*UIScale/State.FontWidthFactor:0.f;
-	float Bottom=State.InsertTop?0:Height*UIScale;
+	const float ViewHeight=Height*UIScale;
+	float RemainingHeight=ViewHeight;
 	State.Displayed=0;
 	State.AtTop=false;
 	for(int32 I=0; I<State.Widgets.Num(); ++I) if(auto* Text=State.Widgets[I].Get())
 	{
 		const int32 Index=State.Lines.Num()-1-State.Offset-I;
-		if(I>=Visible || Index<0 || (State.InsertTop?Bottom>=Height*UIScale:Bottom<=0)) { Text->SetVisibility(ESlateVisibility::Collapsed); continue; }
+		if(I>=Visible || Index<0 || RemainingHeight<=0) { Text->SetVisibility(ESlateVisibility::Collapsed); continue; }
 		auto* Label=CastChecked<UWowTextBlock>(Text);
 		Label->SetContinuationIndent(ContinuationIndent);
 		const auto& Line=State.Lines[Index]; Text->SetText(FText::FromString(Line.Text)); UWowTextBlock::SetWowTextColor(*Text, Line.Color);
 		Text->SetWrapTextAt(RowWidth);
 		Text->SetRenderScale(FVector2D(State.TextAspect,1));
-		++State.Displayed;
-		State.AtTop=Index==0;
 		Label->TakeWidget(); Label->RefreshRichStyle(UIScale);
 		const float RowHeight=FMath::Max(RowSpacing*UIScale,Label->MeasureRenderedText(State.TextLayoutScale).Y);
-		if(!State.InsertTop) Bottom-=RowHeight;
-		if(auto* Slot=Cast<UCanvasPanelSlot>(Text->Slot)) { Slot->SetAnchors(FAnchors(0,0)); Slot->SetAlignment(FVector2D::ZeroVector); Slot->SetPosition(FVector2D(0,Bottom)); Slot->SetSize(FVector2D(RowWidth,RowHeight)); Slot->SetZOrder(200); }
-		Text->SetRenderOpacity(MessageOpacity(State,Line,Now)); Text->SetVisibility(ESlateVisibility::HitTestInvisible); if(State.InsertTop) Bottom+=RowHeight;
+		// Wrath fits whole messages, while the first entry can exceed the viewport.
+		if(bScrollingFrame && I>0 && RowHeight>RemainingHeight+UE_KINDA_SMALL_NUMBER)
+		{
+			Text->SetVisibility(ESlateVisibility::Collapsed);
+			RemainingHeight=0;
+			continue;
+		}
+		const float Y=State.InsertTop?ViewHeight-RemainingHeight:RemainingHeight-RowHeight;
+		RemainingHeight-=RowHeight;
+		++State.Displayed;
+		State.AtTop=Index==0;
+		if(auto* Slot=Cast<UCanvasPanelSlot>(Text->Slot)) { Slot->SetAnchors(FAnchors(0,0)); Slot->SetAlignment(FVector2D::ZeroVector); Slot->SetPosition(FVector2D(0,Y)); Slot->SetSize(FVector2D(RowWidth,RowHeight)); Slot->SetZOrder(200); }
+		Text->SetRenderOpacity(MessageOpacity(State,Line,Now)); Text->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 }
 

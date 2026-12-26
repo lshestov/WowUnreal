@@ -192,4 +192,58 @@ bool FHudMessageReflow::RunTest(const FString&)
     TestEqual(TEXT("Reflow preserves message history"),State.Lines.Num(),2);
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudChatMessageViewport, "WowUnreal.Hud.ChatMessageViewport",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudChatMessageViewport::RunTest(const FString&)
+{
+    FWowFrameManager Frames;
+    TStrongObjectPtr<UCanvasPanel> Canvas(NewObject<UCanvasPanel>());
+    Frames.Initialize(Canvas.Get());
+
+    FWowFrameDef Def;
+    Def.Name = TEXT("ChatViewport");
+    Def.Parent = TEXT("UIParent");
+    Def.Type = EWowFrameType::ScrollingMessageFrame;
+    Def.Width = 200;
+    Def.Height = 300;
+    Def.Anchors.Add({EWowAnchorPoint::BOTTOMLEFT, TEXT("UIParent"), EWowAnchorPoint::BOTTOMLEFT, 10, 40});
+    const int64 Handle = Frames.CreateFrame(Def);
+    Frames.RefreshLayout();
+    const FString Older = TEXT("Walk past the Northshire stables and follow the road along the river until you reach the old wooden bridge.");
+    Frames.AddMessage(Handle, Older, FLinearColor::Yellow);
+    Frames.AddMessage(Handle, TEXT("Newest message"), FLinearColor::White);
+
+    auto& State = Frames.MessageFrames[Handle];
+    if (!TestEqual(TEXT("The full viewport fits both messages"), State.Displayed, 2)) return false;
+    auto* NewestSlot = CastChecked<UCanvasPanelSlot>(State.Widgets[0]->Slot);
+    auto* OlderSlot = CastChecked<UCanvasPanelSlot>(State.Widgets[1]->Slot);
+    const float NewestHeight = NewestSlot->GetSize().Y;
+    const float OlderHeight = OlderSlot->GetSize().Y;
+    if (!TestTrue(TEXT("The older message wraps onto multiple lines"), OlderHeight > NewestHeight)) return false;
+
+    const float CompactHeight = (OlderHeight + NewestHeight * .5f) / Frames.GetUIScale();
+    Frames.SetFrameScale(Frames.FindFrame(TEXT("UIParent")), .75f);
+    Frames.SetFrameSize(Handle, Def.Width, CompactHeight);
+    Frames.RefreshLayout();
+    Frames.TickMessages(FPlatformTime::Seconds());
+    TestEqual(TEXT("The scaled viewport counts only the newest complete message"), State.Displayed, 1);
+    TestFalse(TEXT("The overflowing message widget is hidden"), State.Widgets[1]->IsVisible());
+    TestFalse(TEXT("The oldest message is still available by scrolling up"), State.AtTop);
+    TestTrue(TEXT("The newest message stays at the bottom of the viewport"),
+        FMath::IsNearlyEqual(NewestSlot->GetPosition().Y + NewestSlot->GetSize().Y, CompactHeight * Frames.GetUIScale(), .1));
+
+    Frames.ScrollMessages(Handle, 1);
+    TestEqual(TEXT("One normal scroll step reaches the older message"), State.Offset, 1);
+    TestTrue(TEXT("The older message now fits entirely and reaches the top of history"), State.AtTop &&
+        State.Displayed == 1 && State.Widgets[0]->GetText().ToString() == Older && NewestSlot->GetPosition().Y >= 0);
+
+    Frames.SetFrameSize(Handle, Def.Width, OlderHeight * .5f / Frames.GetUIScale());
+    Frames.RefreshLayout();
+    Frames.TickMessages(FPlatformTime::Seconds());
+    TestTrue(TEXT("An oversized first message still occupies the viewport"), State.AtTop &&
+        State.Displayed == 1 && State.Widgets[0]->IsVisible() && NewestSlot->GetPosition().Y < 0);
+    return true;
+}
 #endif
