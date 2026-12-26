@@ -1,4 +1,5 @@
 #include "LuaApiRegistry.h"
+#include "HAL/PlatformTime.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
 #include "WowGuildEmblem.h"
@@ -55,7 +56,7 @@ FWowGuildBankUiView& GuildBankView(FWowLuaContext& Context)
 int32 GuildBankIndex(lua_State* L, int32 Argument, int32 Count)
 {
     const lua_Number Value = luaL_checknumber(L, Argument);
-    return Value >= 1 && Value <= Count ? int32(Value) - 1 : INDEX_NONE;
+    return Value >= 1 && Value <= Count && Value == int32(Value) ? int32(Value) - 1 : INDEX_NONE;
 }
 
 void PushGuildBankString(lua_State* L, const FString& Value)
@@ -66,6 +67,12 @@ void PushGuildBankString(lua_State* L, const FString& Value)
 void PushGuildBankAllowance(lua_State* L, uint32 Allowance)
 {
     lua_pushnumber(L, Allowance == MAX_uint32 ? -1.0 : double(Allowance));
+}
+
+void ShowGuildBankError(FWowLuaContext& Context, const TCHAR* Key)
+{
+    if (Context.EventSystem)
+        Context.EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Context.EventSystem->ResolveText(Key)});
 }
 
 const FWowGuildBankItem* GuildBankItemAt(const FWowPacketHandler* Packets, int32 Tab, int32 Slot)
@@ -200,8 +207,26 @@ void WowLuaApi::RegisterGuildBankApi(lua_State* L)
         }
         else lua_pushnil(S);
         lua_pushinteger(S, Item ? Item->Count : 0);
-        lua_pushnil(S);
+        if (Item && Packets->IsGuildBankItemLocked(uint8(Tab), uint8(Slot))) lua_pushinteger(S, 1);
+        else lua_pushnil(S);
         return 3;
+    });
+    RegisterGuildBankFunction(L, "AutoStoreGuildBankItem", [](lua_State* S) -> int {
+        const int32 Tab = GuildBankIndex(S, 1, GuildBankTabCount);
+        const int32 Slot = GuildBankIndex(S, 2, GuildBankSlotCount);
+        auto* Context = GetContext(S);
+        if (!Context || !Context->ConnectionManager || Tab == INDEX_NONE || Slot == INDEX_NONE) return 0;
+        using EResult = FWowPacketHandler::EGuildBankWithdrawal;
+        switch (Context->ConnectionManager->WithdrawGuildBankItem(uint8(Tab), uint8(Slot)))
+        {
+        case EResult::Denied: ShowGuildBankError(*Context, TEXT("ERR_GUILD_PERMISSIONS")); break;
+        case EResult::LimitReached: ShowGuildBankError(*Context, TEXT("ERR_GUILD_WITHDRAW_LIMIT")); break;
+        case EResult::Sent:
+            if (Context->EventSystem) Context->EventSystem->FireEvent(TEXT("GUILDBANK_ITEM_LOCK_CHANGED"));
+            break;
+        default: break;
+        }
+        return 0;
     });
     RegisterGuildBankFunction(L, "GetGuildBankItemLink", [](lua_State* S) -> int {
         const int32 Tab = GuildBankIndex(S, 1, GuildBankTabCount);
@@ -310,9 +335,9 @@ void WowLuaApi::RegisterGuildBankApi(lua_State* L)
         return 7;
     });
 
-    // Stock FrameXML and addons call these APIs even in a client without bank write support.
+    // Keep the remaining stock entry points available to FrameXML and addons.
     for (const char* Name : {"CanWithdrawGuildBankMoney", "CanEditGuildTabInfo", "PickupGuildBankItem",
-        "AutoStoreGuildBankItem", "SplitGuildBankItem", "PickupGuildBankMoney", "DepositGuildBankMoney",
+        "SplitGuildBankItem", "PickupGuildBankMoney", "DepositGuildBankMoney",
         "WithdrawGuildBankMoney", "GetGuildBankTabCost", "BuyGuildBankTab", "SetGuildBankTabInfo",
         "QueryGuildBankText", "GetGuildBankText", "SetGuildBankText"})
     {
@@ -335,6 +360,13 @@ void WowLuaApi::UpdateGuildBank(lua_State* L)
     const auto* Packets = GuildBankPackets(Context);
     if (!Packets || !Context->EventSystem || (!Context->GuildBankUi && !Packets->GuildBankOpen)) return;
 
+    if (Context->ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+    {
+        using EFailure = FWowPacketHandler::EGuildBankWithdrawalFailure;
+        const auto Failure = Context->ConnectionManager->PacketHandler.PollGuildBankWithdrawalFailure(FPlatformTime::Seconds());
+        if (Failure == EFailure::InventoryFull) ShowGuildBankError(*Context, TEXT("ERR_INV_FULL"));
+        else if (Failure == EFailure::Unconfirmed) ShowGuildBankError(*Context, TEXT("ERR_GUILD_INTERNAL"));
+    }
     auto& View = GuildBankView(*Context);
     const uint64 Guid = Packets->GuildBankOpen ? Packets->GuildBankGuid : 0;
     if (View.ShownGuid != Guid)
@@ -429,8 +461,12 @@ void WowLuaApi::InstallGuildBankPanel(FWowLuaVM& Lua)
         for slot=1,MAX_GUILDBANK_SLOTS_PER_TAB do
             local button = slotButton(slot)
             button.guildBankSlot = true
-            button:SetScript("OnClick", function(self)
-                HandleModifiedItemClick(GetGuildBankItemLink(GetCurrentGuildBankTab(), self:GetID()))
+            button:SetScript("OnClick", function(self, mouseButton)
+                local tab = GetCurrentGuildBankTab()
+                if HandleModifiedItemClick(GetGuildBankItemLink(tab, self:GetID())) then return end
+                if mouseButton == "RightButton" and not IsModifiedClick("SPLITSTACK") then
+                    AutoStoreGuildBankItem(tab, self:GetID())
+                end
             end)
             button:SetScript("OnDragStart", nil)
             button:SetScript("OnReceiveDrag", nil)
@@ -489,7 +525,7 @@ void WowLuaApi::InstallGuildBankPanel(FWowLuaVM& Lua)
             local owner = GameTooltip:GetOwner()
             if owner and owner.guildBankSlot then GameTooltip:Hide() end
         end)
-    )LUA"), TEXT("=guild_bank_read_only"));
+    )LUA"), TEXT("=guild_bank_panel"));
 }
 #else
 void WowLuaApi::RegisterGuildBankApi(lua_State*) {}

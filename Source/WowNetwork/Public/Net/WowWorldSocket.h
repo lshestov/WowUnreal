@@ -77,7 +77,9 @@ private:
     bool SendRawBytes(const uint8* Data, int32 Len);
     bool RecvExact(uint8* Buffer, int32 Len);
 #if !UE_BUILD_SHIPPING
-    bool InterruptLocalWorldForProbe(const TArray<uint8>* VaultMove = nullptr);
+    bool InterruptLocalWorldForProbe(const TArray<uint8>* ExpectedVaultMove = nullptr);
+    // Game thread only. The probe must still perform the actual UI action.
+    TArray<uint8> ExpectedVaultMoveForInterruption;
 #endif
 
     class FSocket* Socket = nullptr;

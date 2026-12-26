@@ -643,7 +643,7 @@ struct FWowGameplayProbe
             return true;
         }
         if (Player->Guid != 1) return false;
-        if (Action == TEXT("disconnect_move"))
+        if (Action == TEXT("arm_disconnect_on_withdrawal"))
         {
             if (RecoveryProcessId || !Connection.InterruptLocalWorldForProbe(true)) return false;
             RecoveryProcessId = FPlatformProcess::GetCurrentProcessId();
@@ -4692,6 +4692,15 @@ struct FWowGameplayProbe
         else if (Op == TEXT("click_frame") && Step->HasTypedField<EJson::Boolean>(TEXT("nativeMouse")) && Step->GetBoolField(TEXT("nativeMouse")))
         {
             const FString Name = Step->GetStringField(TEXT("name"));
+            FString Button = TEXT("LeftButton");
+            Step->TryGetStringField(TEXT("button"), Button);
+            if (Button != TEXT("LeftButton") && Button != TEXT("RightButton"))
+            {
+                Failure = FString::Printf(TEXT("Unsupported mouse button '%s'"), *Button);
+                Finish(C, false);
+                return;
+            }
+            const bool bRightClick = Button == TEXT("RightButton");
             if (!bInvoked)
             {
                 auto* Frames = C.UIManager->GetFrameManager();
@@ -4706,7 +4715,7 @@ struct FWowGameplayProbe
                 const FVector4 Rect = Frames->GetLayoutRect(Handle);
                 SlateClickPoint = FVector2D(Rect.X + Rect.Z / 2, Rect.Y + Rect.W / 2) * Frames->GetScreenScale();
                 C.GameplayProbePointer.Reset();
-                if (!RouteViewportClick(C, true))
+                if (!RouteViewportClick(C, true, bRightClick))
                 {
                     Failure = FString::Printf(TEXT("Slate did not handle a mouse press at '%s'"), *Name);
                     Finish(C, false);
@@ -4717,7 +4726,7 @@ struct FWowGameplayProbe
                 return;
             }
             if (GFrameCounter == DialogPressFrame) return;
-            if (!RouteViewportClick(C, false))
+            if (!RouteViewportClick(C, false, bRightClick))
             {
                 Failure = FString::Printf(TEXT("Slate did not handle a mouse release at '%s'"), *Name);
                 Finish(C, false);
@@ -4725,6 +4734,7 @@ struct FWowGameplayProbe
             }
             const auto Row = MakeShared<FJsonObject>();
             Row->SetStringField(TEXT("frame"), Name);
+            Row->SetStringField(TEXT("button"), Button);
             Row->SetNumberField(TEXT("x"), SlateClickPoint.X);
             Row->SetNumberField(TEXT("y"), SlateClickPoint.Y);
             Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);

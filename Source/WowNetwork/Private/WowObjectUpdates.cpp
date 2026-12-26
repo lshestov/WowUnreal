@@ -179,6 +179,7 @@ bool FWowPacketHandler::ApplyObjectUpdatePacket(FPacketReader& R, uint32& BlockC
     }
     // Let FrameXML see the final inventory even when several stacks changed together.
     if (bQuestItemsChanged) OnQuestLogChanged.Broadcast();
+    ReconcileGuildBankWithdrawal();
     ReconcileClientControl();
     RefreshLocalPetName();
 

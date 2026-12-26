@@ -299,4 +299,229 @@ bool FWowGuildVaultTest::RunTest(const FString&)
     TestFalse(TEXT("A player without a guild cannot activate its vault"), Handler.ActivateGuildBank(Vault));
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowGuildVaultWithdrawalTest, "WowUnreal.Network.GuildVaultWithdrawal",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowGuildVaultWithdrawalTest::RunTest(const FString&)
+{
+    using EResult = FWowPacketHandler::EGuildBankWithdrawal;
+    using EFailure = FWowPacketHandler::EGuildBankWithdrawalFailure;
+    constexpr uint64 Vault = 0xF110000101000011;
+    constexpr uint8 PlayerGuid = 77;
+    constexpr uint8 StackGuid = 17;
+    constexpr uint8 Slot = 13;
+    constexpr uint32 Wool = 2592;
+    FWowPacketHandler Handler;
+    TArray<TPair<uint32,TArray<uint8>>> Sent;
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data) { Sent.Emplace(Op, Data); });
+    Handler.EntityManager.LocalPlayerGuid = PlayerGuid;
+    auto& Player = Handler.EntityManager.PromoteToTyped(PlayerGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(PlayerField::GUILD_ID, 42);
+    Player.SetField(PlayerField::GUILD_RANK, 3);
+    auto& Carried = Handler.EntityManager.PromoteToTyped(StackGuid, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    Carried.Entry = Wool;
+    Carried.SetField(ItemField::OWNER, PlayerGuid);
+    Carried.SetField(ItemField::STACK_COUNT, 2);
+    Player.SetField(PlayerField::INV_SLOT_HEAD + 23 * 2, StackGuid);
+    Handler.QuestLog.AddDefaulted_GetRef().QuestId = 100;
+    Handler.QuestTemplates.FindOrAdd(100).ItemId[0] = Wool;
+    int32 QuestUpdates = 0;
+    Handler.OnQuestLogChanged.AddLambda([&] { ++QuestUpdates; });
+
+    const auto SetCarriedCount = [&Handler, StackGuid](uint8 Count)
+    {
+        Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, {1,0,0,0, 0,1,StackGuid, 1,0,0x40,0,0, Count,0,0,0});
+    };
+    const auto Open = [&Handler, Vault, Slot, Wool](uint32 Allowance, uint32 Rank = 3)
+    {
+        Handler.ActivateGuildBank(Vault);
+        Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(1, 0, Rank));
+        auto Initial = VaultList(0, true, 1, Allowance);
+        AppendVaultItem(Initial, Slot, Wool, 7);
+        Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+        return Initial;
+    };
+    const auto ConfirmSourceEmpty = [&Handler, Slot](uint32 Allowance)
+    {
+        auto Delta = VaultList(0, false, 1, Allowance);
+        AppendVaultItem(Delta, Slot, 0, 0);
+        Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Delta);
+    };
+    const auto CountWrites = [&Sent]
+    {
+        return Sent.FilterByPredicate([](const auto& Entry) { return Entry.Key == 0x03E9; }).Num();
+    };
+
+    Open(1);
+    TestTrue(TEXT("A hidden tab and an empty source cannot send an item move"),
+        Handler.WithdrawGuildBankItem(1, Slot, 20.0) == EResult::Denied
+        && Handler.WithdrawGuildBankItem(0, Slot + 1, 20.0) == EResult::Ignored && CountWrites() == 0);
+    TestTrue(TEXT("View rights and one withdrawal suffice without deposit rights"),
+        Handler.WithdrawGuildBankItem(0, Slot, 20.0) == EResult::Sent);
+    TestTrue(TEXT("03E9 encodes the full stack and auto-store destination"),
+        Sent.Last().Key == 0x03E9 && Sent.Last().Value == TArray<uint8>({
+            0x11,0,0,1,1,0,0x10,0xF1, 0,0,13, 0x20,0x0A,0,0, 1, 7,0,0,0, 1, 0,0,0,0}));
+    TestTrue(TEXT("A pending withdrawal only marks the existing slot locked"),
+        Handler.IsGuildBankItemLocked(0, Slot) && Handler.GuildBankItems[0].FindChecked(Slot).Count == 7
+        && Handler.GuildBankRemainingWithdraw[0] == 1 && Carried.GetField(ItemField::STACK_COUNT) == 2 && QuestUpdates == 0);
+    auto Unrelated = VaultList(0, false, 1, 1);
+    AppendVaultItem(Unrelated, Slot + 1, 2589, 4);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Unrelated);
+    TestTrue(TEXT("A nearby slot update cannot release a pending move"),
+        Handler.WithdrawGuildBankItem(0, Slot + 1, 20.1) == EResult::Ignored && CountWrites() == 1);
+
+    ConfirmSourceEmpty(0);
+    TestTrue(TEXT("A zero-allowance source update alone leaves the action pending"),
+        Handler.IsGuildBankItemLocked(0, Slot) && !Handler.GuildBankItems[0].Contains(Slot) && QuestUpdates == 0);
+    SetCarriedCount(9);
+    TestTrue(TEXT("Only the authoritative stack change completes the bank move and refreshes the quest"),
+        !Handler.IsGuildBankItemLocked(0, Slot) && Carried.GetField(ItemField::STACK_COUNT) == 9 && QuestUpdates == 1);
+    TestTrue(TEXT("The other occupied slot cannot use exhausted allowance"),
+        Handler.WithdrawGuildBankItem(0, Slot + 1, 20.3) == EResult::LimitReached && CountWrites() == 1);
+
+    Handler.CloseGuildBank();
+    const auto Unchanged = Open(3);
+    TestTrue(TEXT("The next explicit click can attempt a withdrawal"),
+        Handler.WithdrawGuildBankItem(0, Slot, 30.0) == EResult::Sent);
+    const int32 SentBeforeReadback = Sent.Num();
+    TestTrue(TEXT("A silent refusal waits and can only send a read-only refresh"),
+        Handler.PollGuildBankWithdrawalFailure(31.0) == EFailure::None && Sent.Num() == SentBeforeReadback
+        && Handler.PollGuildBankWithdrawalFailure(32.0) == EFailure::None && Sent.Num() == SentBeforeReadback + 1
+        && Sent.Last().Key == WowOpcode::CMSG_GUILD_BANK_QUERY_TAB && Handler.PollGuildBankWithdrawalFailure(33.0) == EFailure::None
+        && Handler.IsGuildBankItemLocked(0, Slot) && Sent.Num() == SentBeforeReadback + 1);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Unchanged);
+    TestTrue(TEXT("An unchanged snapshot releases the slot once without changing allowance or inventory"),
+        Handler.PollGuildBankWithdrawalFailure(33.1) == EFailure::Unconfirmed
+        && Handler.PollGuildBankWithdrawalFailure(33.2) == EFailure::None
+        && !Handler.IsGuildBankItemLocked(0, Slot) && Handler.GuildBankItems[0].FindChecked(Slot).Count == 7
+        && Handler.GuildBankRemainingWithdraw[0] == 3 && Carried.GetField(ItemField::STACK_COUNT) == 9
+        && QuestUpdates == 1 && CountWrites() == 2);
+
+    TestTrue(TEXT("A following click can be pending during a connection loss"),
+        Handler.WithdrawGuildBankItem(0, Slot, 35.0) == EResult::Sent);
+    Handler.ResetGuildState();
+    ConfirmSourceEmpty(2);
+    TestTrue(TEXT("Session reset drops pending writes and ignores late replies"), !Handler.GuildBankOpen
+        && !Handler.IsGuildBankItemLocked(0, Slot) && Handler.PollGuildBankWithdrawalFailure(55.0) == EFailure::None && CountWrites() == 3);
+
+    Player.SetField(PlayerField::GUILD_RANK, 0);
+    Open(MAX_uint32, 0);
+    TestTrue(TEXT("A fresh leader snapshot permits an unlimited withdrawal only after another click"),
+        CountWrites() == 3 && Handler.WithdrawGuildBankItem(0, Slot, 60.0) == EResult::Sent);
+    SetCarriedCount(16);
+    TestTrue(TEXT("Carried items can arrive first while the vault stays locked"),
+        Handler.IsGuildBankItemLocked(0, Slot) && QuestUpdates == 2);
+    ConfirmSourceEmpty(MAX_uint32);
+    TestTrue(TEXT("Unlimited allowance remains unchanged when both authoritative updates arrive"),
+        !Handler.IsGuildBankItemLocked(0, Slot) && Handler.GuildBankRemainingWithdraw[0] == MAX_uint32
+        && Handler.GuildBankItems[0].IsEmpty() && CountWrites() == 4);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowGuildVaultWithdrawalCapacityTest, "WowUnreal.Network.GuildVaultWithdrawalCapacity",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowGuildVaultWithdrawalCapacityTest::RunTest(const FString&)
+{
+    using EFailure = FWowPacketHandler::EGuildBankWithdrawalFailure;
+    using EResult = FWowPacketHandler::EGuildBankWithdrawal;
+
+    constexpr uint64 Vault = 0xF110000101000011;
+    constexpr uint64 PlayerGuid = 77;
+    constexpr uint8 Slot = 13;
+    constexpr uint32 Wool = 2592;
+    constexpr uint32 HerbBag = 22250;
+    constexpr uint32 Filler = 159;
+
+    FWowPacketHandler Handler;
+    uint32 LastOpcode = 0;
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>&) { LastOpcode = Op; });
+    Handler.EntityManager.LocalPlayerGuid = PlayerGuid;
+    auto& Player = Handler.EntityManager.PromoteToTyped(PlayerGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(PlayerField::GUILD_ID, 42);
+    Player.SetField(PlayerField::GUILD_RANK, 3);
+
+    for (uint32 Index = 0; Index < 16; ++Index)
+    {
+        const uint32 Guid = 100 + Index;
+        auto& Item = Handler.EntityManager.PromoteToTyped(Guid, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+        Item.Entry = Filler;
+        Item.SetField(ItemField::STACK_COUNT, 20);
+        Player.SetField(PlayerField::PACK_SLOT_START + Index * 2, Guid);
+    }
+
+    auto& Template = Handler.ItemTemplates.FindOrAdd(Wool);
+    Template.MaxStack = 20;
+    auto& BagTemplate = Handler.ItemTemplates.FindOrAdd(HerbBag);
+    BagTemplate.Class = 1;
+    BagTemplate.Subclass = 2;
+    auto& Bag = Handler.EntityManager.PromoteToTyped(120, WowTypeMask::OBJECT | WowTypeMask::ITEM | WowTypeMask::CONTAINER);
+    Bag.Entry = HerbBag;
+    Bag.SetField(ContainerField::NUM_SLOTS, 4);
+    Player.SetField(PlayerField::INV_SLOT_BAG_1, 120);
+
+    const auto MakeSnapshot = [](uint32 Count)
+    {
+        auto Snapshot = VaultList(0, true, 1, 3);
+        AppendVaultItem(Snapshot, Slot, Wool, Count);
+        return Snapshot;
+    };
+    Handler.ActivateGuildBank(Vault);
+    Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, VaultPermissions(1, 0));
+    const auto Initial = MakeSnapshot(7);
+    Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Initial);
+
+    const auto Begin = [&]
+    {
+        TestTrue(TEXT("A right click always gives the realm the opportunity to auto-store"),
+            Handler.WithdrawGuildBankItem(0, Slot, 30.0) == EResult::Sent && LastOpcode == 0x03E9);
+        TestTrue(TEXT("Only the expected source tab is queried after a silent refusal"),
+            Handler.PollGuildBankWithdrawalFailure(32.0) == EFailure::None && LastOpcode == WowOpcode::CMSG_GUILD_BANK_QUERY_TAB);
+    };
+    const auto Complete = [&](EFailure Expected, const FString& What, const TArray<uint8>& Refresh)
+    {
+        Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, Refresh);
+        TestTrue(What, Handler.PollGuildBankWithdrawalFailure(33.0) == Expected &&
+            !Handler.IsGuildBankItemLocked(0, Slot) && Handler.GuildBankRemainingWithdraw[0] == 3);
+    };
+    const auto Check = [&](EFailure Expected, const FString& What)
+    {
+        Begin();
+        Complete(Expected, What, Initial);
+    };
+
+    Check(EFailure::InventoryFull, TEXT("An empty herb bag offers no place for wool"));
+    auto& First = *Handler.EntityManager.Find(100);
+    First.Entry = Wool;
+    First.SetField(ItemField::STACK_COUNT, 14);
+    Check(EFailure::InventoryFull, TEXT("The server needs room for the whole stack even when six units could merge"));
+    auto& Second = *Handler.EntityManager.Find(101);
+    Second.Entry = Wool;
+    Second.SetField(ItemField::STACK_COUNT, 19);
+    Check(EFailure::Unconfirmed, TEXT("Enough merge capacity across two stacks rules out a full inventory"));
+
+    First.Entry = Second.Entry = Filler;
+    Handler.ItemTemplates.FindChecked(Wool).BagFamily = 0x20;
+    Check(EFailure::Unconfirmed, TEXT("An eligible profession bag can hold the stack"));
+    Handler.ItemTemplates.FindChecked(Wool).BagFamily = 0x100;
+    Check(EFailure::Unconfirmed, TEXT("An eligible keyring can hold the stack"));
+    Handler.ItemTemplates.FindChecked(Wool).BagFamily = 0x2000;
+    Check(EFailure::Unconfirmed, TEXT("An eligible currency slot can hold the stack"));
+    Handler.ItemTemplates.FindChecked(Wool).BagFamily = 0;
+
+    Player.SetField(PlayerField::INV_SLOT_BAG_1, 121);
+    Check(EFailure::Unconfirmed, TEXT("Pending equipped bag data cannot prove that the inventory is full"));
+    Player.SetField(PlayerField::INV_SLOT_BAG_1, 120);
+
+    Begin();
+    Player.SetField(PlayerField::PACK_SLOT_START, 0);
+    Complete(EFailure::Unconfirmed, TEXT("Space freed during the request prevents a specific full-inventory error"), Initial);
+    Player.SetField(PlayerField::PACK_SLOT_START, 100);
+
+    Begin();
+    Complete(EFailure::Unconfirmed, TEXT("A changed source quantity is not reported as full inventory"), MakeSnapshot(6));
+    TestEqual(TEXT("Readback presents the actual source stack"), Handler.GuildBankItems[0].FindChecked(Slot).Count, 6u);
+    return true;
+}
 #endif

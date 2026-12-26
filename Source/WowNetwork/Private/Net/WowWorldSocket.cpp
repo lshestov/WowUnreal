@@ -143,11 +143,14 @@ void FWowWorldSocket::Disconnect()
         Socket = nullptr;
     }
     SendQueue.Empty();
+#if !UE_BUILD_SHIPPING
+    ExpectedVaultMoveForInterruption.Reset();
+#endif
     ResetCreatureQueries();
 }
 
 #if !UE_BUILD_SHIPPING
-bool FWowWorldSocket::InterruptLocalWorldForProbe(const TArray<uint8>* VaultMove)
+bool FWowWorldSocket::InterruptLocalWorldForProbe(const TArray<uint8>* ExpectedVaultMove)
 {
     if (!Socket || !bRunning) return false;
     const auto Peer = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->CreateInternetAddr();
@@ -155,12 +158,10 @@ bool FWowWorldSocket::InterruptLocalWorldForProbe(const TArray<uint8>* VaultMove
     uint32 Ip = 0;
     Peer->GetIp(Ip);
     if (Ip != 0x7f000001u || Peer->GetPort() != 8085) return false;
-    if (!VaultMove) return Socket->Shutdown(ESocketShutdownMode::Write);
-
-    constexpr uint16 GuildBankSwapItems = 0x03E9;
-    FQueuedPacket Packet = BuildPacket(GuildBankSwapItems, VaultMove->GetData(), VaultMove->Num());
-    Packet.bInterruptAfterSend = true;
-    return SendQueue.Enqueue(MoveTemp(Packet));
+    if (!ExpectedVaultMove) return Socket->Shutdown(ESocketShutdownMode::Write);
+    if (!IsInGameThread() || ExpectedVaultMove->IsEmpty() || !ExpectedVaultMoveForInterruption.IsEmpty()) return false;
+    ExpectedVaultMoveForInterruption = *ExpectedVaultMove;
+    return true;
 }
 #endif
 
@@ -671,7 +672,16 @@ void FWowWorldSocket::ResetCreatureQueries()
 
 void FWowWorldSocket::SendPacket(uint32 Opcode, const TArray<uint8>& Data)
 {
-    SendQueue.Enqueue(BuildPacket(Opcode, Data.GetData(), Data.Num()));
+    FQueuedPacket Packet = BuildPacket(Opcode, Data.GetData(), Data.Num());
+#if !UE_BUILD_SHIPPING
+    constexpr uint16 GuildBankSwapItems = 0x03E9;
+    if (Opcode == GuildBankSwapItems && IsInGameThread() && !ExpectedVaultMoveForInterruption.IsEmpty())
+    {
+        Packet.bInterruptAfterSend = Data == ExpectedVaultMoveForInterruption;
+        ExpectedVaultMoveForInterruption.Reset();
+    }
+#endif
+    SendQueue.Enqueue(MoveTemp(Packet));
 }
 
 FWowWorldSocket::FQueuedPacket FWowWorldSocket::BuildPacket(uint32 Opcode, const uint8* Data, int32 DataSize)

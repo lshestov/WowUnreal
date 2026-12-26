@@ -1,4 +1,5 @@
 #include "WowConnectionManager.h"
+#include "HAL/PlatformTime.h"
 
 namespace
 {
@@ -15,6 +16,100 @@ TArray<uint8> GuildBankRequest(uint64 Guid, TOptional<uint8> Tab = {})
     if (Tab.IsSet()) Data.Add(Tab.GetValue());
     Data.Add(1); // Full update.
     return Data;
+}
+
+TArray<uint8> GuildBankAutoStore(uint64 Guid, uint8 Tab, uint8 Slot, const FWowGuildBankItem& Item)
+{
+    TArray<uint8> Data;
+    const auto Write = [&Data](auto Value) { Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+    Write(Guid);
+    Data.Append({0, Tab, Slot}); // Bank-to-inventory, followed by the source address.
+    Write(Item.ItemId);
+    Data.Add(1); // Auto-store.
+    Write(Item.Count);
+    Data.Add(1); // To character.
+    Write(uint32(0)); // Entire stack.
+    return Data;
+}
+
+constexpr uint32 ContainerItemClass = 1;
+constexpr uint32 QuiverItemClass = 11;
+constexpr uint32 KeysBagFamily = 0x100;
+constexpr uint32 CurrencyBagFamily = 0x2000;
+
+bool GuildBankItemMayFitBag(const FWowItemTemplate& Item, const FWowItemTemplate* Bag)
+{
+    // Indexed by 3.3.5a container subclass: general, soul, herb, enchanting,
+    // engineering, gem, mining, leatherworking, inscription.
+    constexpr uint32 ContainerFamilies[] = {0, 0x04, 0x20, 0x40, 0x80, 0x200, 0x400, 0x08, 0x10};
+    if (Bag && Bag->Class == ContainerItemClass && Bag->Subclass < UE_ARRAY_COUNT(ContainerFamilies))
+    {
+        return Bag->Subclass == 0 ||
+            (Item.Class != ContainerItemClass && (Item.BagFamily & ContainerFamilies[Bag->Subclass]) != 0);
+    }
+    if (Bag && Bag->Class == QuiverItemClass && (Bag->Subclass == 2 || Bag->Subclass == 3))
+    {
+        const uint32 AmmoFamily = Bag->Subclass == 2 ? 0x01 : 0x02;
+        return Item.Class != QuiverItemClass && (Item.BagFamily & AmmoFamily) != 0;
+    }
+    // Count potential space in bags whose templates are missing or unfamiliar.
+    return true;
+}
+
+bool GuildBankItemExceedsBagSpace(const FWowPacketHandler& Handler, const FWowGuildBankItem& Stack)
+{
+    const auto& Entities = Handler.EntityManager;
+    const auto* Player = Entities.GetLocalPlayer();
+    const auto* Template = Handler.ItemTemplates.Find(Stack.ItemId);
+    if (!Player || !Template) return false;
+
+    // Item-template parsing maps unlimited stacks and ordinary size-one stacks
+    // to 1. Overestimate the capacity of an eligible slot in that case.
+    const uint32 StackLimit = Template->MaxStack > 1 ? Template->MaxStack : uint32(MAX_int32);
+    uint64 Capacity = 0;
+    const auto AddSlot = [&](uint64 Guid, bool bAllowEmpty)
+    {
+        if (!Guid)
+        {
+            if (bAllowEmpty) Capacity += StackLimit;
+            return;
+        }
+
+        const auto* Existing = Entities.FindItem(Guid);
+        if (!Existing || !Existing->Entry || Existing->GetStackCount() <= 0)
+        {
+            Capacity += StackLimit;
+            return;
+        }
+        // The realm merges by entry. Counting all such headroom also allows
+        // for item state the client cannot determine, including generated loot.
+        if (Existing->Entry == Stack.ItemId && uint32(Existing->GetStackCount()) < StackLimit)
+            Capacity += StackLimit - uint32(Existing->GetStackCount());
+    };
+
+    for (uint8 Slot = 0; Slot < 16; ++Slot) AddSlot(Player->GetBackpackItemGuid(Slot), true);
+    for (uint8 BagIndex = 1; BagIndex <= 4; ++BagIndex)
+    {
+        const uint64 Guid = Player->GetBagGuid(BagIndex);
+        if (!Guid) continue;
+        const auto* Bag = Entities.FindContainer(Guid);
+        if (!Bag || Bag->GetNumSlots() < 1 || Bag->GetNumSlots() > 36) return false;
+        if (!GuildBankItemMayFitBag(*Template, Handler.ItemTemplates.Find(Bag->Entry))) continue;
+        for (int32 Slot = 0; Slot < Bag->GetNumSlots(); ++Slot)
+            AddSlot(Bag->GetItemGuidAtSlot(Slot), true);
+    }
+
+    // Auto-store can merge existing keyring and currency stacks even when it
+    // would not choose an empty slot there. Only keys and currency use vacant slots.
+    constexpr int32 KeyringStart = 86;
+    constexpr int32 CurrencyStart = 118;
+    constexpr int32 CurrencyEnd = 150;
+    for (int32 Slot = KeyringStart; Slot < CurrencyEnd; ++Slot)
+    {
+        const uint32 Family = Slot < CurrencyStart ? KeysBagFamily : CurrencyBagFamily;
+        AddSlot(Player->GetField64(PlayerField::INV_SLOT_HEAD + Slot * 2), (Template->BagFamily & Family) != 0);
+    }
+    return Capacity < Stack.Count;
 }
 
 bool ParseGuildBankMoney(const FString& Value, uint64& Money)
@@ -188,6 +283,13 @@ bool UWowConnectionManager::QueryGuildBankTab(uint8 Tab)
         && PacketHandler.QueryGuildBankTab(Tab);
 }
 
+FWowPacketHandler::EGuildBankWithdrawal UWowConnectionManager::WithdrawGuildBankItem(uint8 Tab, uint8 Slot)
+{
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || HasCursorPayload())
+        return FWowPacketHandler::EGuildBankWithdrawal::Ignored;
+    return PacketHandler.WithdrawGuildBankItem(Tab, Slot, FPlatformTime::Seconds());
+}
+
 void UWowConnectionManager::CloseGuildBank()
 {
     PacketHandler.CloseGuildBank();
@@ -277,8 +379,88 @@ bool FWowPacketHandler::QueryGuildBankTab(uint8 Tab)
     return true;
 }
 
+FWowPacketHandler::EGuildBankWithdrawal FWowPacketHandler::WithdrawGuildBankItem(uint8 Tab, uint8 Slot, double Now)
+{
+    CheckGuildBankMembership();
+    if (!GuildBankOpen || IsGuildBankRefreshing() || PendingGuildBankWithdrawal || !OnSendPacket.IsBound()
+        || Tab >= GuildBankMaxTabs || Slot >= GuildBankMaxSlots) return EGuildBankWithdrawal::Ignored;
+    if (!CanViewGuildBankTab(Tab)) return EGuildBankWithdrawal::Denied;
+    if (!GuildBankTabLoaded[Tab] || GuildBankTabPending[Tab]) return EGuildBankWithdrawal::Ignored;
+    const auto* Item = GuildBankItems[Tab].Find(Slot);
+    if (!Item || !Item->ItemId || !Item->Count) return EGuildBankWithdrawal::Ignored;
+    const uint32 Remaining = GuildBankRemainingWithdraw[Tab];
+    if (!Remaining) return EGuildBankWithdrawal::LimitReached;
+
+    PendingGuildBankWithdrawal.Emplace(FPendingGuildBankWithdrawal{
+        Tab, Slot, Item->ItemId, Item->Count, Remaining, CountCarriedGuildBankItem(Item->ItemId), Now,
+        GuildBankItemExceedsBagSpace(*this, *Item)});
+    ++GuildBankRevision;
+    OnSendPacket.Execute(WowOpcode::CMSG_GUILD_BANK_SWAP_ITEMS, GuildBankAutoStore(GuildBankGuid, Tab, Slot, *Item));
+    return EGuildBankWithdrawal::Sent;
+}
+
+bool FWowPacketHandler::IsGuildBankItemLocked(uint8 Tab, uint8 Slot) const
+{
+    return PendingGuildBankWithdrawal && PendingGuildBankWithdrawal->Tab == Tab && PendingGuildBankWithdrawal->Slot == Slot;
+}
+
+uint64 FWowPacketHandler::CountCarriedGuildBankItem(uint32 ItemId) const
+{
+    uint64 Count = 0;
+    for (const auto* Item : EntityManager.GetInventoryItems())
+        if (Item->Entry == ItemId && Item->GetStackCount() > 0) Count += Item->GetStackCount();
+    return Count;
+}
+
+void FWowPacketHandler::ReconcileGuildBankWithdrawal()
+{
+    if (PendingGuildBankWithdrawal && PendingGuildBankWithdrawal->bVaultConfirmed)
+    {
+        const auto& Move = *PendingGuildBankWithdrawal;
+        if (CountCarriedGuildBankItem(Move.ItemId) >= Move.CarriedBefore + Move.Count)
+            FinishGuildBankWithdrawal();
+    }
+}
+
+void FWowPacketHandler::FinishGuildBankWithdrawal(EGuildBankWithdrawalFailure Failure)
+{
+    PendingGuildBankWithdrawal.Reset();
+    if (Failure != EGuildBankWithdrawalFailure::None) GuildBankWithdrawalFailure = Failure;
+    ++GuildBankRevision;
+}
+
+FWowPacketHandler::EGuildBankWithdrawalFailure FWowPacketHandler::PollGuildBankWithdrawalFailure(double Now)
+{
+    if (PendingGuildBankWithdrawal)
+    {
+        const uint8 Tab = PendingGuildBankWithdrawal->Tab;
+        const double Elapsed = Now - PendingGuildBankWithdrawal->SentAt;
+        if (!IsGuildBankRefreshing() && !CanViewGuildBankTab(Tab))
+        {
+            FinishGuildBankWithdrawal();
+        }
+        else if (Elapsed >= 10.0)
+        {
+            // A fresh activation is required before another write can use these slots.
+            CloseGuildBank();
+            return EGuildBankWithdrawalFailure::Unconfirmed;
+        }
+        else if (Elapsed >= 2.0 && !PendingGuildBankWithdrawal->bRequestedReadback)
+        {
+            // An auto-store refusal may be silent. Query only the source tab, never resend the move.
+            if (QueryGuildBankTab(Tab) && PendingGuildBankWithdrawal)
+                PendingGuildBankWithdrawal->bRequestedReadback = true;
+        }
+    }
+    const auto Failure = GuildBankWithdrawalFailure;
+    GuildBankWithdrawalFailure = EGuildBankWithdrawalFailure::None;
+    return Failure;
+}
+
 void FWowPacketHandler::CloseGuildBank()
 {
+    PendingGuildBankWithdrawal.Reset();
+    GuildBankWithdrawalFailure = EGuildBankWithdrawalFailure::None;
     if (!GuildBankGuid) return;
 
     GuildBankGuid = 0;
@@ -501,6 +683,31 @@ void FWowPacketHandler::HandleGuildBankList(FPacketReader& R)
         GuildBankRemainingWithdraw[Tab] = WithdrawalsRemaining;
         GuildBankMemberAccess.TabSlots[Tab] = WithdrawalsRemaining;
         ++GuildBankTabRevision[Tab];
+
+        if (PendingGuildBankWithdrawal && PendingGuildBankWithdrawal->Tab == Tab)
+        {
+            auto& Move = *PendingGuildBankWithdrawal;
+            const auto* SourceNow = GuildBankItems[Tab].Find(Move.Slot);
+            const bool bSourceChanged = !SourceNow || SourceNow->ItemId != Move.ItemId || SourceNow->Count != Move.Count;
+            const bool bAllowanceSpent = Move.Remaining == MAX_uint32
+                ? WithdrawalsRemaining == MAX_uint32 : WithdrawalsRemaining < Move.Remaining;
+            if ((Full || Changes.Contains(Move.Slot)) && bSourceChanged && bAllowanceSpent)
+            {
+                if (Full && !Move.bVaultConfirmed) ++GuildBankLogRefreshRevision[Tab];
+                Move.bVaultConfirmed = true;
+            }
+            // Queries sent after the move run on the same realm queue. A full snapshot
+            // can settle a silent refusal even when no inventory failure packet arrived.
+            if (Full && !Move.bVaultConfirmed)
+            {
+                const bool bInventoryFull = Move.bLackedBagSpace && SourceNow && !bSourceChanged &&
+                    WithdrawalsRemaining == Move.Remaining && CountCarriedGuildBankItem(Move.ItemId) == Move.CarriedBefore &&
+                    GuildBankItemExceedsBagSpace(*this, *SourceNow);
+                FinishGuildBankWithdrawal(bInventoryFull ? EGuildBankWithdrawalFailure::InventoryFull
+                    : EGuildBankWithdrawalFailure::Unconfirmed);
+            }
+            else ReconcileGuildBankWithdrawal();
+        }
     }
     if (Full) GuildBankTabPending[Tab] = false;
     ++GuildBankRevision;

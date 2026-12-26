@@ -230,7 +230,7 @@ void UWowConnectionManager::HandleWorldConnectionLost(FWowWorldSocket& Source)
 }
 
 #if !UE_BUILD_SHIPPING
-bool UWowConnectionManager::InterruptLocalWorldForProbe(bool bWithdrawVaultFixture)
+bool UWowConnectionManager::InterruptLocalWorldForProbe(bool bWaitForVaultClick)
 {
     if (!WorldSocket || State != EWowSessionState::WorldInGame ||
         !CachedAccountName.StartsWith(TEXT("QA_UI_"), ESearchCase::IgnoreCase)) return false;
@@ -241,7 +241,7 @@ bool UWowConnectionManager::InterruptLocalWorldForProbe(bool bWithdrawVaultFixtu
         return Entry.Guid == Guid;
     });
     if (!Character) return false;
-    if (!bWithdrawVaultFixture)
+    if (!bWaitForVaultClick)
         return Character->Name.StartsWith(TEXT("Uiq"), ESearchCase::IgnoreCase) && WorldSocket->InterruptLocalWorldForProbe();
 
     auto& Bank = PacketHandler;
@@ -262,6 +262,7 @@ bool UWowConnectionManager::InterruptLocalWorldForProbe(bool bWithdrawVaultFixtu
     for (const auto* Item : Bank.EntityManager.GetInventoryItems(false, false))
         if (Item->Entry == 2592 || Item->Entry == 2589) return false;
 
+    // Match the exact fixture request from the player's slot click before dropping the reply.
     TArray<uint8> Move;
     const auto Write = [&Move](auto Value) { Move.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
     Write(Bank.GuildBankGuid);
