@@ -1,0 +1,121 @@
+#include "WowPacketHandler.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowGuildVaultMoneyWithdrawalTest, "WowUnreal.Network.GuildVaultMoneyWithdrawal",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+namespace
+{
+template <typename T> void AppendWireValue(TArray<uint8>& Data, T Value)
+{
+    Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+}
+}
+
+bool FWowGuildVaultMoneyWithdrawalTest::RunTest(const FString&)
+{
+    using EResult = FWowPacketHandler::EGuildBankMoneyWithdrawal;
+    constexpr uint64 Vault = 0xF110000101000011;
+    constexpr uint64 PlayerGuid = 77;
+
+    FWowPacketHandler Handler;
+    TArray<TPair<uint32, TArray<uint8>>> Sent;
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Data) { Sent.Emplace(Op, Data); });
+    Handler.EntityManager.LocalPlayerGuid = PlayerGuid;
+    auto& Player = Handler.EntityManager.PromoteToTyped(PlayerGuid, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Player.SetField(PlayerField::GUILD_ID, 42);
+    Player.SetField(PlayerField::COINAGE, 10000);
+
+    const auto Open = [&](uint32 Rank, uint32 Rights, uint32 DailyLimit, uint64 Balance)
+    {
+        Handler.CloseGuildBank();
+        Player.SetField(PlayerField::GUILD_RANK, Rank);
+        Handler.ActivateGuildBank(Vault);
+        TArray<uint8> Permissions;
+        AppendWireValue(Permissions, Rank);
+        AppendWireValue(Permissions, Rights);
+        AppendWireValue(Permissions, DailyLimit);
+        Permissions.AddZeroed(49); // No purchased tabs and six empty tab rights/slot pairs.
+        Handler.HandlePacket(WowOpcode::MSG_GUILD_PERMISSIONS, Permissions);
+        TArray<uint8> List;
+        AppendWireValue(List, Balance);
+        List.Append({0, 0, 0, 0, 0, 1, 0, 0}); // Tab zero, full update, zero tabs and items.
+        Handler.HandlePacket(WowOpcode::SMSG_GUILD_BANK_LIST, List);
+        Sent.Reset();
+    };
+    const auto Readback = [&](uint32 Money)
+    {
+        TArray<uint8> Data;
+        AppendWireValue(Data, Money);
+        Handler.HandlePacket(0x03FE, Data);
+    };
+    const auto SetBankBalance = [&](const char* Balance)
+    {
+        TArray<uint8> Data{17, 1};
+        Data.Append(reinterpret_cast<const uint8*>(Balance), 17);
+        Handler.HandlePacket(WowOpcode::SMSG_GUILD_EVENT, Data);
+    };
+
+    TestTrue(TEXT("A closed vault cannot send a cash withdrawal"),
+        Handler.WithdrawGuildBankMoney(1, 1.0) == EResult::Ignored && Sent.IsEmpty());
+    Open(3, 0x40000, 100, 500);
+    Readback(100);
+    TestTrue(TEXT("Repair-only allowance is insufficient for cash withdrawals"),
+        !Handler.CanWithdrawGuildBankMoney() && Handler.WithdrawGuildBankMoney(1, 2.0) == EResult::Denied
+        && Sent.IsEmpty());
+    Open(3, 0x80000, 0, 500);
+    Readback(0);
+    TestTrue(TEXT("A cash right with a zero configured daily limit still denies the write"),
+        !Handler.CanWithdrawGuildBankMoney() && Handler.WithdrawGuildBankMoney(1, 3.0) == EResult::Denied
+        && Sent.IsEmpty());
+    Open(3, 0x80000, 100, 500);
+    TestTrue(TEXT("A reopen cannot spend the prior view's allowance before the query answers"),
+        Handler.WithdrawGuildBankMoney(1, 4.0) == EResult::Ignored && Sent.IsEmpty());
+    Readback(50);
+    TestTrue(TEXT("The current copper allowance controls the write, independent of the configured daily limit"),
+        Handler.CanWithdrawGuildBankMoney() && Handler.GetGuildBankWithdrawMoney() == 50
+        && Handler.WithdrawGuildBankMoney(51, 5.0) == EResult::LimitReached && Sent.IsEmpty());
+    TestTrue(TEXT("The exact allowance sends an independent 03ED payload and an ordered allowance query"),
+        Handler.WithdrawGuildBankMoney(50, 5.0) == EResult::Sent && Sent.Num() == 2
+        && Sent[0].Key == 0x03ED && Sent[0].Value == TArray<uint8>({0x11,0,0,1,1,0,0x10,0xF1,50,0,0,0})
+        && Sent[1].Key == 0x03FE && Sent[1].Value.IsEmpty());
+    TestTrue(TEXT("The wallet and shared balance are not credited optimistically and a duplicate is ignored"),
+        Player.GetField(PlayerField::COINAGE) == 10000 && Handler.GuildBankMoney == 500
+        && Handler.WithdrawGuildBankMoney(50, 5.1) == EResult::Ignored && Sent.Num() == 2);
+    SetBankBalance("00000000000001C2");
+    Readback(0);
+    TestTrue(TEXT("Balance and allowance packets alone do not release an in-flight withdrawal"),
+        Handler.GuildBankMoney == 450 && Handler.GetGuildBankWithdrawMoney() == 0
+        && !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(5.2)
+        && Handler.WithdrawGuildBankMoney(1, 5.3) == EResult::Ignored);
+    Player.SetField(PlayerField::COINAGE, 10050);
+    TestTrue(TEXT("After the wallet confirms, a new attempt sees the exhausted allowance"),
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(5.4)
+        && Handler.WithdrawGuildBankMoney(1, 5.5) == EResult::LimitReached && Sent.Num() == 2);
+
+    Open(0, 0, 0, 10);
+    Readback(MAX_uint32);
+    TestTrue(TEXT("The leader has unlimited rank allowance and is still constrained by the vault balance"),
+        Handler.CanWithdrawGuildBankMoney() && Handler.GetGuildBankWithdrawMoney() == -1
+        && Handler.WithdrawGuildBankMoney(11, 6.0) == EResult::InsufficientFunds && Sent.IsEmpty());
+    Player.SetField(PlayerField::COINAGE, 0x7FFFFFF8);
+    TestTrue(TEXT("AzerothCore's strict wallet cap rejects one copper beyond the highest valid total"),
+        Handler.WithdrawGuildBankMoney(6, 6.1) == EResult::WalletFull && Sent.IsEmpty());
+    TestTrue(TEXT("The exact wallet headroom is a valid withdrawal"),
+        Handler.WithdrawGuildBankMoney(5, 6.2) == EResult::Sent && Sent.Num() == 2);
+    Readback(MAX_uint32);
+    TestTrue(TEXT("A silent refusal reports once, with balances unchanged and no automatic resend"),
+        Handler.PollGuildBankMoneyWithdrawalUnconfirmed(6.3) && !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(6.4)
+        && Handler.GuildBankOpen && Handler.GuildBankMoney == 10
+        && Player.GetField(PlayerField::COINAGE) == 0x7FFFFFF8 && Sent.Num() == 2);
+    TestTrue(TEXT("Only a new confirmation starts another withdrawal"),
+        Handler.WithdrawGuildBankMoney(5, 6.5) == EResult::Sent && Sent.Num() == 4);
+    SetBankBalance("0000000000000005");
+    Readback(MAX_uint32);
+    TestTrue(TEXT("A shared balance change with no personal credit times out and invalidates the old vault view"),
+        !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(7.0) && Handler.PollGuildBankMoneyWithdrawalUnconfirmed(16.5)
+        && !Handler.GuildBankOpen && !Handler.PollGuildBankMoneyWithdrawalUnconfirmed(17.0) && Sent.Num() == 4);
+    return true;
+}
+#endif

@@ -6825,6 +6825,7 @@ void AWowGameplayController::OnEscapeKey()
     {
         ConnectionManager->ClearCursorPayload(); return;
     }
+    if (UIManager && UIManager->CancelGuildBankItemCursor()) return;
 
 	// 1. Stop auto-attack
 	if (bIsAutoAttacking)

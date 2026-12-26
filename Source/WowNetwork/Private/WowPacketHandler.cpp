@@ -372,7 +372,8 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
     if(Opcode==0x01BA && Data.Num()>=4) { FPacketReader BankResult(Data); OnBankSlotResult.Broadcast(BankResult.ReadU32()); bHandledInline = true; }
     if(Opcode==WowOpcode::MSG_GUILD_BANK_MONEY_WITHDRAWN && Data.Num()==4)
     {
-        FPacketReader Withdraw(Data); const uint32 Money=Withdraw.ReadU32(); GuildWithdrawMoney=Money==MAX_uint32?-1:int64(Money); OnVendorUpdated.Broadcast();
+        FPacketReader Withdraw(Data);
+        HandleGuildBankMoneyAllowance(Withdraw);
         bHandledInline = true;
     }
     if(Opcode==0x0127 && Data.Num()>=5)

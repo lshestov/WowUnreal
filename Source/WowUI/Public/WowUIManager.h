@@ -52,6 +52,7 @@ public:
 
 	bool IsUILoaded() const { return bUILoaded; }
     bool HasSoftwareCursor() const;
+    bool CancelGuildBankItemCursor();
     void RaiseItemTooltips();
     bool ShouldDeselectOnClick() const;
     void GetNpcOverheadSettings(bool& ShowNames, bool& TrackTrivial) const;

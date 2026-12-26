@@ -48,7 +48,7 @@ def deposit(member):
     stages = [
         LUA("""
 assert(GetMoney()==10000 and GuildBankFrameDepositButton:IsEnabled()==1)
-assert(GuildBankFrameWithdrawButton:IsEnabled()==0)
+assert(GuildBankFrameWithdrawButton:IsEnabled()==(IsGuildLeader() and 1 or 0))
 local errors = CreateFrame('Frame')
 errors:RegisterEvent('UI_ERROR_MESSAGE')
 errors:SetScript('OnEvent', function(_, _, message) if message==ERR_NOT_ENOUGH_MONEY then QAOverdraw=true end end)

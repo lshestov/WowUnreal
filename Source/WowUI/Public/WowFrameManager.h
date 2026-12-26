@@ -4,6 +4,7 @@
 #include "WowFrameTypes.h"
 
 class UCanvasPanel;
+struct FKey;
 class UWidget;
 class UUserWidget;
 class UImage;
@@ -492,6 +493,8 @@ private:
 	TMap<int64,FButtonVisualState> ButtonVisualStates;
 	TMap<FString,bool> ButtonRegionHidden;
 	TMap<int64, TWeakObjectPtr<UEditableTextBox>> EditBoxWidgets;
+	// A detached Slate widget can outlive the frame manager after logout.
+	TSharedPtr<TFunction<bool(int64, const FKey&)>> SingleLineFrameKey;
 	TMap<int64,TWeakObjectPtr<UWowMultiLineEditBox>> MultiLineEditBoxWidgets;
 	TMap<int64,FVector4> EditBoxLastCursor;
 	TMap<int64,float> EditBoxMinimumHeight;

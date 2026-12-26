@@ -70,7 +70,12 @@ void FWowUiCursorRenderer::Tick(lua_State* L)
 {
     auto* Connection=Context.ConnectionManager; FString Path,Type,Detail; int32 Id=0; uint32 Count=0; bool Held=false;
     const TOptional<FWowPetActionSlot> PetAction = Connection ? Connection->GetCursorPetAction() : TOptional<FWowPetActionSlot>();
-    if (PetAction)
+    if (const auto* BankItem = WowLuaApi::GetGuildBankItemCursor(&Context, Count))
+    {
+        Held = true;
+        Path = WowLuaApi::ItemIconForUi(&Context, BankItem->ItemId);
+    }
+    else if (PetAction)
     {
         Held = true;
         Path = WowPetActionUi::TexturePath(*PetAction);

@@ -492,6 +492,10 @@ bool Position(FWowLuaContext* C,int32 Bag,int32 Slot,uint8& WireBag,uint8& WireS
     WireBag=Bag==0 || Bag==-1?255:Bag<=4?Bag+18:Bag+62;
     WireSlot=Slot-1+(Bag==0?23:Bag==-1?39:0); return true;
 }
+bool IsGuildBankBagSlotLocked(const FWowLuaContext& Context, int32 Bag, int32 Slot)
+{
+    return Bag >= 0 && Bag <= 4 && Context.ConnectionManager->PacketHandler.IsGuildBankBagSlotLocked(uint8(Bag), uint8(Slot));
+}
 bool ItemTarget(lua_State* L,int32 Index,uint64& Target)
 {
     Target=0; if(!lua_isstring(L,Index)) return true;
@@ -501,10 +505,11 @@ int Pickup(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C || !C->ConnectionManager) return 0;
     const int32 Bag=luaL_checkinteger(L,1),Slot=luaL_checkinteger(L,2); uint8 B,S;
-    if(!Position(C,Bag,Slot,B,S)) return 0;
+    if(!Position(C,Bag,Slot,B,S) || IsGuildBankBagSlotLocked(*C, Bag, Slot)) return 0;
     auto* Connection=C->ConnectionManager;
     if (Connection->HasPendingWorldItemSpell()) return 0;
     if (const auto* Item=BagItem(C,Bag,Slot); Item && WowLuaApi::IsSocketingItemLocked(C,Item->Guid)) return 0;
+    if (WowLuaApi::PlaceGuildBankCursorInBag(C, Bag, Slot)) return 0;
     if(Connection->HasPendingItemSpell()) {if(const auto* Item=BagItem(C,Bag,Slot)) Connection->TargetItemSpell(Item->Guid); return 0;}
     if(Connection->IsRepairMode()) { if(auto* Item=BagItem(C,Bag,Slot)) Connection->SendRepairItems(Item->Guid); return 0; }
     if(Connection->GetCursorAmmo()) Connection->ClearCursorPayload();
@@ -516,6 +521,8 @@ int PickupEquipment(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); const int32 Slot=luaL_checkinteger(L,1);
     if(!C || !C->ConnectionManager || Slot<0 || Slot>23) return 0;
+    uint32 BankCount = 0;
+    if (WowLuaApi::GetGuildBankItemCursor(C, BankCount)) return 0;
     auto* Connection=C->ConnectionManager;
     if (Connection->HasPendingWorldItemSpell()) return 0;
     if (Slot == 0)
@@ -555,9 +562,11 @@ int PickupEquipment(lua_State* L)
 int Use(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C || !C->ConnectionManager) return 0;
+    uint32 BankCount = 0;
+    if (WowLuaApi::GetGuildBankItemCursor(C, BankCount)) return 0;
     if (C->ConnectionManager->HasPendingWorldItemSpell()) return 0;
     const int32 Bag=luaL_checkinteger(L,1),Slot=luaL_checkinteger(L,2); uint8 B,S;
-    if(!Position(C,Bag,Slot,B,S)) return 0;
+    if(!Position(C,Bag,Slot,B,S) || IsGuildBankBagSlotLocked(*C, Bag, Slot)) return 0;
     auto* Item=BagItem(C,Bag,Slot); const auto* T=Item?Template(C,Item->Entry):nullptr;
     if((Bag==-1 || (Bag>=5 && Bag<=11)) && !C->ConnectionManager->PacketHandler.CurrentBankerGuid) return 0;
     if(Item && (WowLuaApi::IsSocketingItemLocked(C, Item->Guid) || C->ConnectionManager->IsItemInOutgoingMail(Item->Guid) || C->ConnectionManager->IsItemInTrade(Item->Guid))) return 0;
@@ -609,9 +618,11 @@ int Use(lua_State* L)
 int Split(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C || !C->ConnectionManager) return 0;
+    uint32 BankCount = 0;
+    if (WowLuaApi::GetGuildBankItemCursor(C, BankCount)) return 0;
     const int32 Bag=luaL_checkinteger(L,1),Slot=luaL_checkinteger(L,2),Count=luaL_checkinteger(L,3); uint8 B,S;
     auto* Item=BagItem(C,Bag,Slot);
-    if(!Position(C,Bag,Slot,B,S) || !Item || Count<1 || Count>Item->GetStackCount()) return 0;
+    if(!Position(C,Bag,Slot,B,S) || IsGuildBankBagSlotLocked(*C, Bag, Slot) || !Item || Count<1 || Count>Item->GetStackCount()) return 0;
     C->ConnectionManager->PickupBagItemCursor(B,S,Item->Entry,Link(Template(C,Item->Entry),Item->Entry),Count==Item->GetStackCount()?0:Count); return 0;
 }
 int64 Handle(lua_State* L)

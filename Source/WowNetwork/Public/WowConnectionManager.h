@@ -348,7 +348,10 @@ public:
     bool ActivateGuildBank(uint64 ObjectGuid);
     bool QueryGuildBankTab(uint8 Tab);
     FWowPacketHandler::EGuildBankWithdrawal WithdrawGuildBankItem(uint8 Tab, uint8 Slot);
+    FWowPacketHandler::EGuildBankWithdrawal WithdrawGuildBankItemToBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count);
+    FWowPacketHandler::EGuildBankWithdrawal DepositGuildBankItemFromBag(uint8 Tab, uint8 Slot, uint8 Bag, uint8 BagSlot, uint32 Count);
     FWowPacketHandler::EGuildBankDeposit DepositGuildBankMoney(uint32 Amount);
+    FWowPacketHandler::EGuildBankMoneyWithdrawal WithdrawGuildBankMoney(uint32 Amount);
     void CloseGuildBank();
 
     /** Request mailbox contents from a mailbox gameobject or mailbox NPC */

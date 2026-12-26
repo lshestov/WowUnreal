@@ -1679,6 +1679,14 @@ static int L_PickupSpell(lua_State* L)
 static int L_GetCursorInfo(lua_State* L)
 {
     FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+    uint32 Count = 0;
+    if (const auto* Item = WowLuaApi::GetGuildBankItemCursor(Ctx, Count))
+    {
+        lua_pushliteral(L, "item");
+        lua_pushinteger(L, Item->ItemId);
+        lua_pushstring(L, TCHAR_TO_UTF8(*WowLuaApi::ItemLinkForUi(Ctx, *Item)));
+        return 3;
+    }
     FString Type;
     FString Detail;
     int32 Id = 0;
@@ -1706,6 +1714,7 @@ static int L_GetCursorInfo(lua_State* L)
 static int L_ClearCursor(lua_State* L)
 {
     FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
+    WowLuaApi::ClearGuildBankItemCursor(Ctx);
     if (Ctx && Ctx->ConnectionManager)
     {
         Ctx->ConnectionManager->ClearCursorPayload();
@@ -5500,7 +5509,9 @@ lua_pushboolean(L2, PLATFORM_MAC);
     });
     lua_register(L, "CursorHasItem", [](lua_State* L2) -> int {
         FWowLuaContext* C = WowLuaApi::GetContext(L2);
-        lua_pushboolean(L2, C && C->ConnectionManager && (C->ConnectionManager->HasCursorItemPayload() || C->ConnectionManager->HasCursorMerchantPayload()));
+        uint32 Count = 0;
+        lua_pushboolean(L2, WowLuaApi::GetGuildBankItemCursor(C, Count) || (C && C->ConnectionManager &&
+            (C->ConnectionManager->HasCursorItemPayload() || C->ConnectionManager->HasCursorMerchantPayload())));
         return 1;
     });
     lua_register(L, "CursorHasSpell", L_CursorHasSpell);

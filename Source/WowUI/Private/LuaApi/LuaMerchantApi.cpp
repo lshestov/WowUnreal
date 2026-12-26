@@ -154,7 +154,7 @@ void WowLuaApi::RegisterMerchantApi(lua_State* L)
     // A guild-less player has no guild repair allowance. Guild rank/withdrawal
     // state is queried separately and filled by the guild UI packet handlers.
     Register(L,"CanGuildBankRepair",[](lua_State* S)->int {auto* C=GetContext(S); lua_pushboolean(S,C && C->ConnectionManager && C->ConnectionManager->PacketHandler.GuildCanRepair); return 1;});
-    Register(L,"GetGuildBankWithdrawMoney",[](lua_State* S)->int {auto* C=GetContext(S); lua_pushnumber(S,C && C->ConnectionManager?C->ConnectionManager->PacketHandler.GuildWithdrawMoney:0); return 1;});
+    Register(L,"GetGuildBankWithdrawMoney",[](lua_State* S)->int {auto* C=GetContext(S); lua_pushnumber(S,C && C->ConnectionManager?C->ConnectionManager->PacketHandler.GetGuildBankWithdrawMoney():0); return 1;});
 }
 #else
 void WowLuaApi::RegisterMerchantApi(lua_State*) {}

@@ -41,7 +41,8 @@ def packet(name, direction, opcode, count=None, size=None, stage=None):
     return result
 
 
-def open_vault(character, leader, entry):
+def open_vault(character, leader, entry, *, can_withdraw=None):
+    cash = leader if can_withdraw is None else can_withdraw
     return [
         {"op": "wait_world", "timeout": 140},
         {"op": "wait_floor", "timeout": 60},
@@ -87,7 +88,7 @@ end
         wait("GuildBankFrame and GuildBankFrame:IsVisible() and GetNumGuildBankTabs()==2"),
         wait("QABankSlot(1,14,2592,7) and QABankEmpty(1,13)"),
         lua("assert(QABankOpened==1 and QABankClosed==0); "
-            "assert(GuildBankFrameDepositButton:IsEnabled()==1 and GuildBankFrameWithdrawButton:IsEnabled()==0)"),
+            f"assert(GuildBankFrameDepositButton:IsEnabled()==1 and GuildBankFrameWithdrawButton:IsEnabled()=={int(cash)})"),
     ]
 
 

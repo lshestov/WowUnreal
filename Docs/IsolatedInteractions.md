@@ -295,3 +295,31 @@ The client now waits for the global WMO's initial collision before settling the 
 ### Windows verification on E654AD757E66
 
 The final sample includes ten online client sessions with 253 completed steps, ordinary logout and a clean Lua and protocol scan. Eight offline HUD runs completed 119 steps with no warnings. In the equal-count run both clients logged one XAudio2 warning during the same change of Windows output device. Audio continuity during a device switch remains open. Editor ran 491 tests with zero failures and zero test warnings. Four engine PNG files still produced startup warnings. See `verified-pass.json` and `proof-r3-final.json` in the workspace evidence directory.
+
+## Guild bank controls and inventory refresh
+
+The December 26 follow-up uses the [stack and money recipes](../Scripts/Verification/IsolatedInteractions/README.md#guild-bank-stack-and-cash-controls) and Windows build `F8A497DE2DB6`. Local evidence is under `logs/wowunreal-packet-audit/queue-1ee41e4/` in the workspace. Each case uses disposable characters. The vault starts with 123456 copper. The scripts drive the original controls, check packet counts, read the visible labels and compare the final state with server records after logout.
+
+### Selecting an amount
+
+On `E654AD757E66`, the member's Shift modifier was down but the split dialog never opened. The leader saw an unlimited allowance with a disabled withdrawal button. The reference controls are the stock GuildBankFrame, StackSplitFrame, ContainerFrame and StaticPopup scripts. The selected-slot branch in the 12340 guild bank implementation limits an incoming stack to the available space. AzerothCore's bank swap handler distinguishes a 23-byte selected-slot transfer from the existing 25-byte right click.
+
+On the revised client, cancelling the dialog or pressing Escape after selecting two leaves all seven units in Supplies and sends nothing. A fresh selection puts two in the first backpack slot. Returning two into an empty slot leaves five in the original slot, two in its neighbor and two withdrawals remaining. The view-only member can take the same two but cannot deposit them. A soulbound robe stays on the cursor with the localized error and no transfer.
+
+The first merge test passed the item and journal checks while the backpack still showed two instead of one. Repeating the test with an assertion on the visible count reproduced the stale label for 15 seconds on `7D0B62B54694`. A values update can change a stack without touching the player's slot GUID. The client now refreshes after applying the packet's changes to owned stacks and bag slots. The same test on the final build shows six in the vault and a single unnumbered unit in the backpack. Placing two on a stack of nineteen moves only one. Compare `tx/final-merge/failure.png`, `tx/release-merge/03-final.png` and `tx/release-room/03-final.png`.
+
+### Withdrawing cash
+
+A focused Slate single-line editor consumed Enter before the popup handler. The same Enter route stopped at step 38 on `F789BC502FA9` and finished all 61 steps on the final build. One 03ED withdrew 123 and one 03EC put it back. The two transactions are visible in `tx/release-leader/04-money-log.png`. The amount is set through MoneyInputFrame and the confirmation uses a Slate key event. Typing each digit is outside this check.
+
+The repair-only member could not withdraw. A member starting at 2147483644 copper could take one but not two. A member with a 140-copper daily allowance could take 123 then 17. Each accepted withdrawal generated one 12-byte 03ED followed by a 03FE allowance query. Cancellation and local rejection sent no write. The wallet, bank balance and journal matched the database.
+
+### Server persistence discrepancy
+
+The member saw zero available after the final 17. Restarting the isolated world without restoring the seed brought the available amount back to 140. The bank still held 123316 and the member still held 140. No additional withdrawal was attempted. AzerothCore's `CHAR_INS_GUILD_MEMBER_WITHDRAW` inserts the money field but only updates the six tab counters for an existing row. See `tx/release-allowance/server-persistence-failure.json` and `tx/release-restart/01-after-restart.png`. A candidate query was replayed on temporary tables only. The server remains unchanged.
+
+The client still requires an exact wallet update to confirm its own transfer. A second wallet change in the same interval can leave the result unconfirmed. Moving a selected stack directly between vault slots is a separate path. The client also cannot guarantee the server slot's identity after the request leaves the client.
+
+### Windows verification on F8A497DE2DB6
+
+Ten sessions completed 494 steps, including the read after restarting the world and the original right click at 75% scale. There were no client log warnings, Lua errors or malformed packet records. All 493 Editor tests passed without test warnings. The four missing engine PNG warnings remain at startup. The workspace report `verified-pass.json` tracks the client routes and the failing server persistence check separately.

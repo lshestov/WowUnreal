@@ -164,8 +164,24 @@ bool FWowPacketHandler::ApplyObjectUpdatePacket(FPacketReader& R, uint32& BlockC
     const uint64 PreviousCharm = PlayerBefore ? PlayerBefore->GetField64(UnitField::CHARM) : 0;
     const uint64 PreviousSummon = PreviousCharm ? PlayerBefore->GetField64(UnitField::SUMMON) : 0;
     bool bQuestItemsChanged = false;
+    bool bBagContentsChanged = false;
     for (const FObjectUpdate& Update : Updates)
     {
+        // A split or merge can leave the player's inventory GUIDs untouched.
+        // Notify once after all item and container values in this packet have landed.
+        if (!bBagContentsChanged && Update.Type == UpdateType::VALUES && EntityManager.LocalPlayerGuid)
+        {
+            const auto* Item = EntityManager.FindItem(Update.Guid);
+            if (Item && Item->GetField64(ItemField::OWNER) == EntityManager.LocalPlayerGuid)
+            {
+                bBagContentsChanged = Update.Fields.ContainsByPredicate([Item](const auto& Field)
+                {
+                    return (Field.Key == ItemField::STACK_COUNT ||
+                        (Item->IsContainer() && Field.Key >= ContainerField::SLOT_1 && Field.Key < ContainerField::END))
+                        && Item->GetField(Field.Key) != Field.Value;
+                });
+            }
+        }
         if (bQuestItemsChanged || QuestLog.IsEmpty() || Update.Type == UpdateType::MOVEMENT)
         {
             ApplyUpdateBlock(Update);
@@ -180,6 +196,7 @@ bool FWowPacketHandler::ApplyObjectUpdatePacket(FPacketReader& R, uint32& BlockC
     // Let FrameXML see the final inventory even when several stacks changed together.
     if (bQuestItemsChanged) OnQuestLogChanged.Broadcast();
     ReconcileGuildBankWithdrawal();
+    if (bBagContentsChanged) OnPlayerInventoryUpdate.Broadcast();
     ReconcileClientControl();
     RefreshLocalPetName();
 

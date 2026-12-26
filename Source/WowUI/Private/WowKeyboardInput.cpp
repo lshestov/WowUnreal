@@ -3,6 +3,23 @@
 #include "WowMultiLineEditBox.h"
 #include "Components/EditableTextBox.h"
 #include "Framework/Application/SlateApplication.h"
+#include "WowSingleLineEditBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
+
+TSharedRef<SWidget> UWowSingleLineEditBox::RebuildWidget()
+{
+    TSharedRef<SWidget> Widget = Super::RebuildWidget();
+    // Slate consumes Enter before the viewport can dispatch the Lua edit box handler.
+    MyEditableTextBlock->SetOnKeyDownHandler(FOnKeyDown::CreateWeakLambda(this,
+        [this](const FGeometry&, const FKeyEvent& Event)
+        {
+            const FKey Key = Event.GetKey();
+            if (Key != EKeys::Enter && Key != EKeys::Escape) return FReply::Unhandled();
+            const auto Dispatch = FrameKey.Pin();
+            return Dispatch && (*Dispatch)(FrameHandle, Key) ? FReply::Handled() : FReply::Unhandled();
+        }));
+    return Widget;
+}
 
 bool FWowFrameManager::HasEditFocus(int64 Handle) const
 {

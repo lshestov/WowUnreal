@@ -245,6 +245,9 @@ namespace WowLuaApi
     void UpdateLootState(lua_State* L);
     void RegisterGuildApi(lua_State* L);
     void RegisterGuildBankApi(lua_State* L);
+    const FWowGuildBankItem* GetGuildBankItemCursor(FWowLuaContext* Context, uint32& Count);
+    void ClearGuildBankItemCursor(FWowLuaContext* Context);
+    bool PlaceGuildBankCursorInBag(FWowLuaContext* Context, int32 Bag, int32 Slot);
     void UpdateGuildBank(lua_State* L);
     void InstallGuildBankPanel(FWowLuaVM& Lua);
     int SetGuildBankItemTooltip(lua_State* L);

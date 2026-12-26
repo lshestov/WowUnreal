@@ -779,6 +779,14 @@ void UWowUIManager::SetWorldUiVisible(bool Visible)
 
 bool UWowUIManager::HasSoftwareCursor() const { return bUILoaded && UIContext && (UIContext->SoftwareCursorVisible || UIContext->CursorHidden); }
 
+bool UWowUIManager::CancelGuildBankItemCursor()
+{
+    uint32 Count = 0;
+    if (!WowLuaApi::GetGuildBankItemCursor(UIContext, Count)) return false;
+    WowLuaApi::ClearGuildBankItemCursor(UIContext);
+    return true;
+}
+
 void UWowUIManager::ToggleCharacterPanel()
 {
 	if (CharacterPanel.IsValid())

@@ -28,6 +28,8 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "WowUiText.h"
 #include "WowMultiLineEditBox.h"
+#include "WowSingleLineEditBox.h"
+#include "InputCoreTypes.h"
 DEFINE_LOG_CATEGORY_STATIC(LogWowFrame, Log, All);
 
 namespace
@@ -1492,7 +1494,21 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 		}
 		else if (Def.Type == EWowFrameType::EditBox)
 		{
-			UEditableTextBox* EditBox = NewObject<UEditableTextBox>(ContainerWidget);
+			auto* EditBox = NewObject<UWowSingleLineEditBox>(ContainerWidget);
+			if (!SingleLineFrameKey)
+			{
+				SingleLineFrameKey = MakeShared<TFunction<bool(int64, const FKey&)>>(
+					[this](int64 Frame, const FKey& Key)
+					{
+						if (!EventSystem || !IsFrameHierarchyShown(Frame)) return false;
+						const TCHAR* Script = Key == EKeys::Enter ? TEXT("OnEnterPressed") : TEXT("OnEscapePressed");
+						if (!EventSystem->HasFrameScript(Frame, Script)) return false;
+						EventSystem->RunFrameScript(Frame, Script);
+						return true;
+					});
+			}
+			EditBox->FrameHandle = Handle;
+			EditBox->FrameKey = SingleLineFrameKey;
 			// Make edit box background transparent — WoW edit boxes use XML textures for appearance
 			FEditableTextBoxStyle& BoxStyle = EditBox->WidgetStyle;
 			FSlateBrush EmptyBrush;
