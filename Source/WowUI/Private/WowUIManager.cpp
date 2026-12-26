@@ -394,6 +394,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	{
 		const char* PostLoadFixup = R"LUA(
             SHOW_BUFF_DURATIONS = GetCVar("buffDurations")
+            IdleWowInstallPresentationPanel()
 			-- BuffFrame: ensure OnLoad fields exist (OnLoad may have run on wrong self)
 			if BuffFrame and BuffFrame.BuffFrameUpdateTime == nil then
 				BuffFrame.BuffFrameUpdateTime = 0

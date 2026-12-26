@@ -1,0 +1,52 @@
+{
+  "description": "Compare forced breaks, optional wrap flags and large type with build 12340 on a 1024x768 grid.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and math.abs(GetScreenHeight()-768)<.1",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "local panel=CreateFrame(\"Frame\",\"QAFontPanel\",UIParent)\npanel:SetPoint(\"TOPLEFT\",UIParent,\"TOPLEFT\",320,-120)\npanel:SetSize(400,370)\npanel:SetFrameStrata(\"DIALOG\")\nlocal bg=panel:CreateTexture(nil,\"BACKGROUND\")\nbg:SetAllPoints(panel)\nbg:SetTexture(.03,.05,.07,.95)\nfunction QAWrap(scale)\n panel:SetScale(scale)\n local function save(name,f)\n  print(string.format(\"FONT|%s|%.2f|%.4f|%.4f|%.4f|%.4f\",name,scale,f:GetWidth(),f:GetHeight(),f:GetStringWidth(),f:GetStringHeight()))\n end\n for _,v in ipairs({false,true}) do\n  local t=QAFontPanel:CreateFontString(nil,\"ARTWORK\")\n  t:SetPoint(\"TOPLEFT\")\n  t:SetFont(\"Fonts\\\\FRIZQT__.TTF\",12,\"\")\n  t:SetWidth(48)\n  t:SetHeight(48)\n  t:SetNonSpaceWrap(v)\n  t:SetText(\"WWWWWWWWWW\")\n  save(\"box-\"..tostring(v),t)\n  t:SetWordWrap(v)\n  t:SetWidth(90)\n  t:SetText(\"Alpha\\nBeta\")\n  save(\"break-\"..tostring(v),t)\n  t:Hide()\n end\n for i,size in ipairs({32,40,48,64}) do\n  local t=QAFontPanel:CreateFontString(nil,\"ARTWORK\")\n  t:SetPoint(\"TOPLEFT\")\n  t:SetFont(\"Fonts\\\\FRIZQT__.TTF\",size,\"\")\n  t:SetText(\"Goldshire\")\n  save(\"large-\"..size,t)\n  t:SetShadowOffset(1,-1)\n  save(\"large-shadow-\"..size,t)\n  t:SetWidth(180)\n  t:SetText(\"Tower Gate Yard\")\n  save(\"large-wrap-\"..size,t)\n  t:Hide()\n end\n local t=QAFontPanel:CreateFontString(nil,\"ARTWORK\")\n t:SetPoint(\"TOPLEFT\")\n t:SetFont(\"Fonts\\\\FRIZQT__.TTF\",12,\"\")\n for _,w in ipairs({42,48,54,60,66,72}) do\n  t:SetWidth(w)\n  for _,v in ipairs({false,true}) do\n   t:SetNonSpaceWrap(v)\n   for i,s in ipairs({\"WWWWWWWW Gate Yard\",\"SSSSSSSSS Knight II\",\"WWWWWWWWW WWWWWWWW\",\"BlackrockMountain Guard\",\"aaaaaaaaaaaa abbccd\",\"Hearthstone/Goldshire\"}) do\n    t:SetText(s)\n    save(\"wrap-\"..w..\"-\"..tostring(v)..\"-\"..i,t)\n   end\n  end\n end\n t:Hide()\n\nend\nfor i,size in ipairs({32,40,48,64}) do\n local t=panel:CreateFontString(nil,\"ARTWORK\")\n t:SetPoint(\"TOPLEFT\",panel,\"TOPLEFT\",12,-8-(i-1)*58)\n t:SetFont(\"Fonts\\\\FRIZQT__.TTF\",size,\"\")\n t:SetText(\"Goldshire\")\nend\nfor i,v in ipairs({false,true}) do\n local t=panel:CreateFontString(nil,\"ARTWORK\")\n t:SetPoint(\"TOPLEFT\",panel,\"TOPLEFT\",12+(i-1)*140,-252)\n t:SetWidth(48)\n t:SetHeight(48)\n t:SetFont(\"Fonts\\\\FRIZQT__.TTF\",12,\"\")\n t:SetJustifyV(\"TOP\")\n t:SetNonSpaceWrap(v)\n t:SetText(\"WWWWWWWWWW\")\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QAWrap(1)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "capture",
+      "name": "01-font-scale100"
+    },
+    {
+      "op": "lua",
+      "code": "QAWrap(0.75)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "capture",
+      "name": "02-font-scale075"
+    },
+    {
+      "op": "lua",
+      "code": "QAWrap(1.25)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "capture",
+      "name": "03-font-scale125"
+    }
+  ]
+}

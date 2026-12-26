@@ -273,6 +273,7 @@ public:
 	/** Get the current UI scale factor */
 	float GetUIScale() const { return UIScale; }
 	float GetScreenScale() const { return RawViewportScale; }
+	FVector2D GetLayoutViewport() const { return LayoutViewport; }
 
 	/** Debug: dump key frame layout info to log */
 	void DebugDumpLayout() const;

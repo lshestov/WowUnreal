@@ -1,4 +1,5 @@
 #include "WowFontManager.h"
+#include "WowFontMetrics.h"
 #include "Mpq/MpqManager.h"
 #include "HAL/PlatformFilemanager.h"
 #include "Misc/FileHelper.h"
@@ -89,6 +90,7 @@ bool FWowFontManager::Initialize(FMpqManager* Mpq)
 
 	// Set up the font mappings
 	SetupFontMappings();
+	Metrics = MakeUnique<FWowFontMetrics>(AvailableFonts);
 
 	bInitialized = true;
 	UE_LOG(LogWowFont, Log, TEXT("WoW font manager initialized successfully (%d fonts available)"), ExtractedCount);
@@ -99,6 +101,7 @@ void FWowFontManager::Shutdown()
 {
 	if (bInitialized)
 	{
+		Metrics.Reset();
 		FontMappings.Empty();
 		AvailableFonts.Empty();
 		bInitialized = false;

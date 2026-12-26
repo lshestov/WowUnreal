@@ -401,3 +401,33 @@ The slot identifiers on the wire describe item types. Two instances of the same 
 The local Windows 12340 client selected 1024×768. A summoned imp and the Unreal offline imp used the same two strings in the stock name handler. At scales 0.75, 1 and 1.25, the complete name was visible in both clients. At 0.75 it overlapped the player resource bar in both. The Lua effective scale now agrees in all six samples. Previously the 1.0 sample returned 1.4074 because of the Slate DPI adjustment. The cursor test checks a scaled button in the same 768-unit coordinate system at 1024×768 and 1280×900. The remaining difference in text metrics is shared with font rendering. The 12340 long string widths were 196.27, 179.20 and 183.04, compared with 159 for all three Unreal measurements.
 
 For gamma, 12340 reported slider +0.25 for an exponent of 0.75, and writing +0.25 returned the same exponent. The client migrates existing multiplier settings once. Run `gamma-offline.json` through the offline HUD runner at 1280×720 and pass the run directory to `Test-UnrealGammaCapture.ps1 -Run`. The test opens Resolution, checks the forced Desktop Gamma box in a window and samples four solid gray regions across nine frames, including native D3D12 mode transitions. The neutral values were 97, 149, 188 and 223. They stayed fixed in a window and with Desktop Gamma enabled. Fullscreen at exponent 0.75 gave 124, 171, 203 and 231. At 1.25 it gave 75, 130, 174 and 216. The run restored the starting preferences.
+
+## FontString measurements and wrapping
+
+The earlier cold-window reference above used a 1024×768 configuration before the stock renderer had updated its pixel grid. The same glyphs reproduced those readings with a 640×480 grid. Resize the disposable 12340 window, return it to a measured 1024×768 client area and wait for layout before sampling. Use the same extracted fonts on both sides. Check the effective parent scale independently. A Windows client area alone cannot confirm the font grid.
+
+In build 12340 the long pet name measured 190.67, 171 and 179.20 UI units at scales 0.75, 1 and 1.25. The short name measured 24, 22 and 21.60. All six pairs of region width, text width, height and effective scale now agree within 0.05. At 1280×900 a separate check uses the stock font object at equivalent pixel densities. The long name occupies 162, 186 and 209 physical pixels at root scales 0.75, 0.90 and 1. Rounding each glyph advance makes the local width change in steps.
+
+Run from the client repository in PowerShell with a fresh run name for each capture.
+
+```powershell
+$verify = 'Scripts/Verification'
+$specs = "$verify/IsolatedInteractions"
+foreach ($case in 'font-metrics','font-wrapping','font-boundaries','unit-name-ellipsis','pet-name-scales') {
+    & "$verify/Invoke-OfflineHudCapture.ps1" -Name "check-$case" -Spec "IsolatedInteractions/$case-offline.json" -ResX 1024 -ResY 768
+}
+& "$specs/Compare-FontMetrics.ps1" -UnrealRun '../../logs/wowunreal-hud/check-font-metrics'
+& "$specs/Compare-FontMetrics.ps1" -Wrapping -UnrealRun '../../logs/wowunreal-hud/check-font-wrapping'
+```
+
+The two numeric references are independent 12340 measurements. At each scale create the same fields as in the Lua steps and record GetWidth, GetHeight, GetStringWidth and GetStringHeight in that order. The wrapping reference includes six widths from 42 to 72, both settings of SetNonSpaceWrap, six strings, bounded fields, explicit line breaks and font sizes 32 to 64. Use both GetStringWidth and GetText on constrained labels. The former can describe a shortened prefix ending in dots while the latter still returns the complete string.
+
+On the previous release none of the first 60 rows agreed on all four dimensions. The installed build matched all 60, all 264 additional rows and the 12 reuse checks for fields with no inherited shadow. The capture also checks that GameFontNormal retains its own shadow. Inspect the four Goldshire labels in the wrapping capture. At scale 1 they share the same 32-pixel cell even when the requested size exceeds 32. The two W strings compare a single shortened line and a four-line box.
+
+FreeType supplies advances and glyph bounds. Slate still draws the text, so smoothing and individual pixels can differ. Fallback glyphs, inline textures, hyperlinks, hanging indents and wrapped multi-style runs retain the Slate path. The Latin reference suite does not establish localized font coverage. Bare labels still have a fallback face if an addon calls SetText before setting a font.
+
+## Active pet power
+
+On the isolated Northshire fixture use the disposable level 40 warlock Banktester with Summon Imp and Fire Shield rank 3, no active Fire Shield, autocast off, full pet mana and an empty target. The `imp-power-live.json` route uses the pet action button and waits for the owner's aura, spell 8317. Use a disposable character and append the native runner's two logout checks. Compare only packets and UNIT_MANA events for that same pet GUID.
+
+Before this change the server sent the mana debit and regeneration, but the client failed to deliver the pet event. In the installed run one cast spent 115 of 1156 mana. The visible bar matched 1041 and returned to 1156. Each power update agreed with the corresponding Lua event, including intermediate ticks. The live route passed 17 steps including logout. The 38-step `pet-power-offline.json` capture also covers object field updates, duplicate values, maximum changes, focus, energy, control handoff and removal. Run the offline case at 1280×900 with the same HUD runner.

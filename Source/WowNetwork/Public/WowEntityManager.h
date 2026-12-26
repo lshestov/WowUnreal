@@ -67,6 +67,15 @@ public:
             ? static_cast<const FWowPlayerEntity*>(Found->Get()) : nullptr;
     }
 
+    /** Owner reference for the pet unit token. The unit may arrive later or already be gone. */
+    uint64 GetLocalPetGuid() const
+    {
+        const auto* Player = GetLocalPlayer();
+        if (!Player) return 0;
+        const uint64 Charm = Player->GetField64(UnitField::CHARM);
+        return Charm ? Charm : Player->GetField64(UnitField::SUMMON);
+    }
+
     // Events
     FOnEntityCreated OnEntityCreated;
     FOnEntityUpdated OnEntityUpdated;

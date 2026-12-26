@@ -5,6 +5,7 @@
 #include "WowFrameManager.h"
 #include "WowAudioManager.h"
 #include "WowRenderSettings.h"
+#include "../WowPresentationSettings.h"
 #include "WowSavedVariables.h"
 #include "WowAddonLoader.h"
 #include "Formats/Dbc/DbcStore.h"
@@ -17,6 +18,8 @@
 #include "RHIGlobals.h"
 #include "UnrealClient.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Widgets/SWindow.h"
 
 #if PLATFORM_WINDOWS
@@ -54,6 +57,9 @@ constexpr FNumericOption UiScale{TEXT("uiscale"), TEXT("1"), .64f, 1.f};
 constexpr FNumericOption UseUiScale{TEXT("useuiscale"), TEXT("0"), 0.f, 1.f};
 constexpr FNumericOption Gamma{TEXT("gamma"), TEXT("1"), .5f, 1.5f};
 constexpr const TCHAR* DesktopGamma = TEXT("desktopgamma");
+constexpr const TCHAR* VSyncName = TEXT("gxvsync");
+constexpr const TCHAR* TripleBufferName = TEXT("gxtriplebuffer");
+constexpr const TCHAR* FixLagName = TEXT("gxfixlag");
 constexpr const char* GammaFormatKey = "gammaIsExponent";
 constexpr float NeutralDisplayGamma = 2.2f;
 // Display defaults use the window and size shipped in DefaultGameUserSettings.ini.
@@ -61,12 +67,24 @@ constexpr float NeutralDisplayGamma = 2.2f;
 struct FDisplayDefault { const TCHAR* Name; const TCHAR* Value; };
 constexpr FDisplayDefault DisplayDefaults[] = {
     {TEXT("gxmaximize"), TEXT("0")}, {TEXT("gxwindow"), TEXT("1")},
-    {TEXT("gxresolution"), TEXT("1280x720")}, {TEXT("gxvsync"), TEXT("1")},
-    {TEXT("gxtriplebuffer"), TEXT("0")}, {TEXT("gxcursor"), TEXT("1")},
-    {TEXT("gxfixlag"), TEXT("0")}, {TEXT("windowresizelock"), TEXT("0")},
+    {TEXT("gxresolution"), TEXT("1280x720")}, {VSyncName, TEXT("1")},
+    {TripleBufferName, TEXT("0")}, {TEXT("gxcursor"), TEXT("1")},
+    {FixLagName, TEXT("1")}, {TEXT("windowresizelock"), TEXT("0")},
     {DesktopGamma, TEXT("0")}, {Gamma.Name, Gamma.Default}
 };
 const FIntPoint DefaultDisplaySize(1280, 720);
+
+const TCHAR* DisplayDefault(const FString& Name)
+{
+    for (const auto& Option : DisplayDefaults)
+        if (Name == Option.Name) return Option.Value;
+    return nullptr;
+}
+
+bool IsPresentationOption(const FString& Name)
+{
+    return Name == VSyncName || Name == TripleBufferName || Name == FixLagName;
+}
 
 FViewport* DisplayViewport()
 {
@@ -79,6 +97,11 @@ UGameUserSettings* DisplaySettings(const UWorld* SettingsWorld = nullptr)
         SettingsWorld = GEngine->GameViewport->GetWorld();
     return SettingsWorld && SettingsWorld->WorldType == EWorldType::Game && DisplayViewport()
         ? UGameUserSettings::GetGameUserSettings() : nullptr;
+}
+
+bool HasFixedTripleBuffer()
+{
+    return DisplaySettings() && WowPresentation::HasFixedD3D12TripleBuffer();
 }
 
 bool IsDisplaySize(const FIntPoint& Size)
@@ -235,7 +258,7 @@ const FNumericOption* NumericOption(const FString& Name)
 }
 FString SettingValue(const FString& Name,const FString& Value)
 {
-    if (Name == UseUiScale.Name || Name == DesktopGamma)
+    if (Name == UseUiScale.Name || Name == DesktopGamma || IsPresentationOption(Name))
         return Value.ToBool() || FCString::Atoi(*Value) != 0 ? TEXT("1") : TEXT("0");
     if(const auto* Option=NumericOption(Name))
     {
@@ -374,7 +397,7 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
         Value = FString::FromInt(CurrentDisplayRefresh());
         return true;
     }
-    if (Name == TEXT("gxvsync"))
+    if (Name == VSyncName)
     {
         const auto* Settings = DisplaySettings();
         if (!Settings) return false;
@@ -422,22 +445,25 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
         ApplyGammaSettings(L, SettingsWorld);
         return;
     }
-    if (Name == TEXT("gxvsync"))
+    if (Name == VSyncName)
     {
         if (auto* Settings = DisplaySettings(SettingsWorld))
         {
             const bool bEnabled = Value.ToBool();
-            if (Settings->IsVSyncEnabled() != bEnabled)
-            {
-                Settings->SetVSyncEnabled(bEnabled);
-                Settings->ApplyNonResolutionSettings();
-                FString Glow;
-                if (Preference(L, TEXT("ffxglow"), Glow)) SetGlow(Glow);
-                Settings->SaveSettings();
-            }
+            const bool bChanged = Settings->IsVSyncEnabled() != bEnabled;
+            Settings->SetVSyncEnabled(bEnabled);
+            WowPresentation::ApplyVSync(bEnabled);
+            if (bChanged) Settings->SaveSettings();
         }
         return;
     }
+    if (Name == FixLagName)
+    {
+        if (!GIsEditor && DisplaySettings(SettingsWorld)) WowPresentation::ApplyFixLag(Value.ToBool());
+        return;
+    }
+    // Keep the 12340 preference for addons and profiles. UE's D3D viewports own their buffer count.
+    if (Name == TripleBufferName) return;
     if (Name == TEXT("farclip"))
     {
         auto* W = SettingsWorld ? SettingsWorld : World(L);
@@ -490,6 +516,7 @@ int GetCvar(lua_State* L)
     if(NativeValue(L,Name,Value) || Preference(L,Name,Value)) { Value=SettingValue(Name,Value); if(Name==TEXT("lasttalkedtogm") && Value==TEXT("0")) Value.Reset(); lua_pushstring(L,TCHAR_TO_UTF8(*Value)); return 1; }
     if(Name==TEXT("showtutorials")) { lua_pushstring(L,"1"); return 1; }
     if(Name==DesktopGamma) { lua_pushstring(L,"0"); return 1; }
+    if (IsPresentationOption(Name)) { lua_pushstring(L, TCHAR_TO_UTF8(DisplayDefault(Name))); return 1; }
     if(const auto* Option=NumericOption(Name)) { lua_pushstring(L,TCHAR_TO_UTF8(Option->Default)); return 1; }
     lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_call(L,1,1); return 1;
 }
@@ -519,7 +546,8 @@ int SetCvar(lua_State* L)
     lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_pushvalue(L,2); lua_call(L,2,0);
     const bool bInterfaceScale = IsInterfaceScaleOption(Name);
     if (bInterfaceScale) ApplyInterfaceScaleSettings(L);
-    else if (Changed || IsDisplayModeOption(Name) || Name == TEXT("windowresizelock")) ApplyNative(L, Name, Value);
+    else if (Changed || IsDisplayModeOption(Name) || IsPresentationOption(Name) || Name == TEXT("windowresizelock"))
+        ApplyNative(L, Name, Value);
     if(Changed)
     {
         const FString Event=lua_isstring(L,3)?UTF8_TO_TCHAR(lua_tostring(L,3)):Name.ToUpper();
@@ -549,6 +577,96 @@ TArray<FIntPoint> Resolutions(lua_State* L)
     Values.AddUnique(PanelDisplaySize(L));
     return Values;
 }
+
+int InstallPresentationPanel(lua_State* L)
+{
+#if PLATFORM_WINDOWS
+    if (GIsEditor || !GDynamicRHI || GUsingNullRHI || RHIGetInterfaceType() != ERHIInterfaceType::D3D12) return 0;
+
+    constexpr char Script[] = R"LUA(
+        local hasFixedTripleBuffer = ...
+        local control = VideoOptionsResolutionPanelTripleBuffer
+        if not control or not BlizzardOptionsPanel_SetupControl or control.__wowPresentationInstalled then return end
+        control.__wowPresentationInstalled = true
+
+        local setChecked = control.SetChecked
+        local stockMotion = control:GetMotionScriptsWhileDisabled()
+        local function showFixedState(self)
+            local fixed = hasFixedTripleBuffer()
+            self:SetMotionScriptsWhileDisabled(fixed or stockMotion)
+            if not fixed then return false end
+            setChecked(self, true)
+            self:Disable()
+            self.newValue = nil
+            return true
+        end
+
+        control.SetChecked = function(self, ...)
+            if not showFixedState(self) then return setChecked(self, ...) end
+        end
+
+        -- FrameXML installs new methods for check buttons on PLAYER_ENTERING_WORLD.
+        hooksecurefunc("BlizzardOptionsPanel_SetupControl", function(frame)
+            if frame ~= control then return end
+            local enable, setValue = frame.Enable, frame.SetValue
+            frame.Enable = function(self, ...)
+                if not showFixedState(self) then return enable(self, ...) end
+            end
+            frame.SetValue = function(self, ...)
+                if not showFixedState(self) then return setValue(self, ...) end
+            end
+        end)
+
+        control:HookScript("OnShow", function(self) showFixedState(self) end)
+        control:HookScript("OnEnter", function(self)
+            if hasFixedTripleBuffer() then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText("DirectX 12 uses three buffers for this window with or without vertical sync. The buffer count is fixed.", nil, nil, nil, nil, 1)
+                GameTooltip:Show()
+            end
+        end)
+    )LUA";
+    if (luaL_loadbuffer(L, Script, sizeof(Script) - 1, "=InstallPresentationPanel") != 0) return lua_error(L);
+    lua_pushcfunction(L, [](lua_State* S) -> int
+    {
+        lua_pushboolean(S, HasFixedTripleBuffer());
+        return 1;
+    });
+    lua_call(L, 1, 0);
+#endif
+    return 0;
+}
+
+#if !UE_BUILD_SHIPPING
+int PresentationProbe(lua_State* L)
+{
+    const auto Snapshot = WowPresentation::ReadSnapshot();
+    if (lua_isstring(L, 1)) WowPresentation::LogSnapshot(Snapshot, UTF8_TO_TCHAR(lua_tostring(L, 1)));
+
+    lua_newtable(L);
+    lua_pushstring(L, TCHAR_TO_UTF8(*Snapshot.RhiName));
+    lua_setfield(L, -2, "rhi");
+    lua_pushstring(L, TCHAR_TO_UTF8(*Snapshot.SwapChainStatus));
+    lua_setfield(L, -2, "swapChainStatus");
+    lua_pushboolean(L, Snapshot.bSupportsFixLag);
+    lua_setfield(L, -2, "fixLagSupported");
+    const auto AddNumber = [L](const char* Field, const auto& Value)
+    {
+        if (!Value.IsSet()) return;
+        lua_pushnumber(L, Value.GetValue());
+        lua_setfield(L, -2, Field);
+    };
+    AddNumber("vSync", Snapshot.VSync);
+    AddNumber("configuredSyncInterval", Snapshot.ConfiguredSyncInterval);
+    AddNumber("finishCurrentFrame", Snapshot.FinishCurrentFrame);
+    AddNumber("bufferCount", Snapshot.BufferCount);
+    AddNumber("swapEffect", Snapshot.SwapEffect);
+    AddNumber("swapChainFlags", Snapshot.SwapChainFlags);
+    AddNumber("lastPresentCount", Snapshot.LastPresentCount);
+    AddNumber("maximumFrameLatency", Snapshot.MaximumFrameLatency);
+    return 1;
+}
+#endif
 }
 void WowLuaApi::ReleaseDisplaySettings()
 {
@@ -566,6 +684,9 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
     FString FarClip = NumericOption(TEXT("farclip"))->Default;
     Preference(L, TEXT("farclip"), FarClip);
     ApplyNative(L, TEXT("farclip"), SettingValue(TEXT("farclip"), FarClip), SettingsWorld);
+    FString FixLag = DisplayDefault(FixLagName);
+    Preference(L, FixLagName, FixLag);
+    ApplyNative(L, FixLagName, SettingValue(FixLagName, FixLag), SettingsWorld);
     lua_getglobal(L,"IdleWowUIState");
     if (lua_istable(L, -1))
     {
@@ -578,7 +699,7 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
                 if (Key.StartsWith(TEXT("cvar_")))
                 {
                     const FString Name = Key.Mid(5);
-                    if (Name != TEXT("farclip") && Name != TEXT("windowresizelock")
+                    if (Name != TEXT("farclip") && Name != FixLagName && Name != TEXT("windowresizelock")
                         && Name != Gamma.Name && Name != DesktopGamma
                         && !IsInterfaceScaleOption(Name) && !IsDisplayModeOption(Name))
                         ApplyNative(L, Name, SettingValue(Name, UTF8_TO_TCHAR(lua_tostring(L, -1))), SettingsWorld);
@@ -601,6 +722,12 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
 }
 void WowLuaApi::RegisterSettingsApi(lua_State* L)
 {
+    Register(L, "IdleWowInstallPresentationPanel", InstallPresentationPanel);
+#if !UE_BUILD_SHIPPING
+    FString ProbePath;
+    if (FParse::Value(FCommandLine::Get(), TEXT("-gameplayprobe="), ProbePath) && !ProbePath.IsEmpty())
+        Register(L, "IdleWowPresentationProbe", PresentationProbe);
+#endif
     Register(L,"SetupFullscreenScale",[](lua_State* S)->int {
         auto* C=GetContext(S); luaL_checktype(S,1,LUA_TTABLE); lua_getfield(S,1,"__handle"); const int64 H=lua_tointeger(S,-1); lua_pop(S,1);
         if(C && C->FrameManager) {const auto R=C->FrameManager->GetLayoutRect(C->FrameManager->FindFrame(TEXT("UIParent"))); C->FrameManager->SetFrameScale(H,R.W>0?FMath::Min(float(R.Z/R.W*.75),1.f):1.f);} return 0;
@@ -623,16 +750,17 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
             lua_pushstring(S, TCHAR_TO_UTF8(*Rate));
             return 1;
         }
-        for (const auto& Option : DisplayDefaults)
-            if (Name == Option.Name) { lua_pushstring(S,TCHAR_TO_UTF8(Option.Value)); return 1; }
+        if (const TCHAR* Value = DisplayDefault(Name)) { lua_pushstring(S,TCHAR_TO_UTF8(Value)); return 1; }
         if(const auto* Option=NumericOption(Name)) { lua_pushstring(S,TCHAR_TO_UTF8(Option->Default)); return 1; }
         lua_pushvalue(S,lua_upvalueindex(1)); lua_pushvalue(S,1); lua_call(S,1,1); return 1;
     },1); lua_setglobal(L,"GetCVarDefault");
     Register(L,"GetCVarMin",[](lua_State* S)->int { return CvarLimit(S,false); });
     Register(L,"GetCVarMax",[](lua_State* S)->int { return CvarLimit(S,true); });
     Register(L,"RestoreVideoResolutionDefaults",[](lua_State* S)->int {
+        const bool bFixedTripleBuffer = HasFixedTripleBuffer();
         for (const auto& Option : DisplayDefaults)
         {
+            if (bFixedTripleBuffer && Option.Name == TripleBufferName) continue;
             lua_getglobal(S, "SetCVar");
             lua_pushstring(S, TCHAR_TO_UTF8(Option.Name));
             lua_pushstring(S, TCHAR_TO_UTF8(Option.Value));

@@ -314,13 +314,9 @@ static uint64 ResolveUnitGuidToken(const FWowLuaContext* Ctx, const FString& Uni
 
     if (UnitToken.Equals(TEXT("pet"), ESearchCase::IgnoreCase))
     {
-        const auto* Player = Ctx->EntityManager ? Ctx->EntityManager->GetLocalPlayer() : nullptr;
-        if (!Player) return 0;
-
-        const uint64 CharmedGuid = Player->GetField64(UnitField::CHARM);
-        const uint64 Guid = CharmedGuid ? CharmedGuid : Player->GetField64(UnitField::SUMMON);
+        const uint64 Guid = Ctx->EntityManager ? Ctx->EntityManager->GetLocalPetGuid() : 0;
         // The entity can disappear before the server clears the owner's GUID.
-        return Ctx->EntityManager->FindUnit(Guid) ? Guid : 0;
+        return Guid && Ctx->EntityManager->FindUnit(Guid) ? Guid : 0;
     }
 
     if (const uint64 DirectGuid = ResolveDirectUnitGuid(Ctx, UnitToken))

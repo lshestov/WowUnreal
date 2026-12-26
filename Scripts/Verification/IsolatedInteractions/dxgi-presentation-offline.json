@@ -1,0 +1,32 @@
+{
+  "character": "",
+  "steps": [
+    {"op":"lua_wait","condition":"IdleWowPresentationProbe and PlayerFrame and PlayerFrame:IsVisible() and (IdleWowPresentationProbe().lastPresentCount or 0) > 0","timeout":30},
+    {"op":"lua","code":"function QAPresentationLog(label) local s=IdleWowPresentationProbe(label); assert(s.swapChainStatus=='DXGI' and s.rhi:find('D3D12',1,true) and s.fixLagSupported and s.lastPresentCount and s.bufferCount>=2, label); return s end; QAInitialPresentation=QAPresentationLog('defaults'); assert(QAInitialPresentation.vSync==1 and QAInitialPresentation.finishCurrentFrame==1); function QASetPresentation(v,t,f) SetCVar('gxVSync',v); SetCVar('gxTripleBuffer',t); SetCVar('gxFixLag',f); assert(tonumber(GetCVar('gxVSync'))==v and tonumber(GetCVar('gxTripleBuffer'))==t and tonumber(GetCVar('gxFixLag'))==f); QAPresentation={v=v,t=t,f=f,present=IdleWowPresentationProbe().lastPresentCount} end; function QAPresentationAdvanced() local s=IdleWowPresentationProbe(); return s.lastPresentCount and s.lastPresentCount>=QAPresentation.present+3 end; function QAObservePresentation(suffix) local p=QAPresentation; local s=QAPresentationLog(string.format('v%d-t%d-f%d-%s',p.v,p.t,p.f,suffix)); assert(s.vSync==p.v and s.finishCurrentFrame==p.f and s.bufferCount==QAInitialPresentation.bufferCount); if suffix=='begin' then p.begin=s.lastPresentCount else assert(s.lastPresentCount>p.begin) end end"},
+    {"op":"lua","code":"QASetPresentation(0,0,0)"},
+    {"op":"lua_wait","condition":"QAPresentationAdvanced()","timeout":8},
+    {"op":"lua","code":"QAObservePresentation('begin')"},
+    {"op":"wait","seconds":2},
+    {"op":"lua","code":"QAObservePresentation('end'); QASetPresentation(0,1,0)"},
+    {"op":"lua_wait","condition":"QAPresentationAdvanced()","timeout":8},
+    {"op":"lua","code":"QAObservePresentation('begin')"},
+    {"op":"wait","seconds":2},
+    {"op":"lua","code":"QAObservePresentation('end'); QASetPresentation(1,1,0)"},
+    {"op":"lua_wait","condition":"QAPresentationAdvanced()","timeout":8},
+    {"op":"lua","code":"QAObservePresentation('begin')"},
+    {"op":"wait","seconds":2},
+    {"op":"lua","code":"QAObservePresentation('end'); QASetPresentation(1,0,0)"},
+    {"op":"lua_wait","condition":"QAPresentationAdvanced()","timeout":8},
+    {"op":"lua","code":"QAObservePresentation('begin')"},
+    {"op":"wait","seconds":2},
+    {"op":"lua","code":"QAObservePresentation('end'); QASetPresentation(1,0,1)"},
+    {"op":"lua_wait","condition":"QAPresentationAdvanced()","timeout":8},
+    {"op":"lua","code":"QAObservePresentation('begin')"},
+    {"op":"wait","seconds":2},
+    {"op":"lua","code":"QAObservePresentation('end'); QASetPresentation(1,0,0)"},
+    {"op":"lua_wait","condition":"QAPresentationAdvanced()","timeout":8},
+    {"op":"lua","code":"QAObservePresentation('begin')"},
+    {"op":"wait","seconds":2},
+    {"op":"lua","code":"QAObservePresentation('end'); RestoreVideoResolutionDefaults(); assert(GetCVarBool('gxVSync') and GetCVarBool('gxFixLag') and not GetCVarBool('gxTripleBuffer')); local s=QAPresentationLog('restored'); assert(s.vSync==1 and s.finishCurrentFrame==1)"}
+  ]
+}

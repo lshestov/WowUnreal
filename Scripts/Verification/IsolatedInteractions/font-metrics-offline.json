@@ -1,0 +1,68 @@
+{
+  "description": "Measure the 12340 FontString cases at three local scales in a 1024 by 768 window.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and GameFontNormalSmall and UIParent",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QAFontPanel = CreateFrame(\"Frame\", \"QAFontPanel\", UIParent)\nQAFontPanel:SetSize(350, 500)\nQAFontPanel:SetFrameStrata(\"DIALOG\")\nQAFontPanel:SetPoint(\"TOPLEFT\", UIParent, \"TOPLEFT\", 360, -30)\nlocal background = QAFontPanel:CreateTexture(nil, \"BACKGROUND\")\nbackground:SetAllPoints(QAFontPanel)\nbackground:SetTexture(.03, .05, .07, .95)\n\nlocal items = {\n  {\"friz\", 10, 0, \"Imp\"},\n  {\"short\", 10, 1, \"Imp\"},\n  {\"long\", 10, 1, \"Vengeful Harbinger of the Legion\"},\n  {\"neg\", 12, -1, \"Goldshire\"},\n  {\"kern\", 12, 0, \"AVAWAY To fi\"},\n  {\"end\", 12, 0, \"Guild Bank \"},\n  {\"shadow\", 12, 2, \"Goldshire\"},\n  {\"narrow\", 12, 1, \"Quest Log - Chapter One\", 0, 72},\n  {\"fixed\", 12, 0, \"Quest Log - Chapter One\", 0, 72, 13},\n  {\"color\", 12, 0, \"Guild |cffffaa00Bank|r\"},\n  {\"multi\", 12, 0, \"Stormwind\\nGoldshire\"},\n  {\"title\", 16, 1, \"Goldshire Inn\"},\n  {\"arial\", 14, 1, \"Welcome to Stormwind\", 1},\n  {\"outline\", 14, 0, \"Level 70\", 0, 0, 0, \"OUTLINE\"},\n  {\"wide\", 18, 0, \"Trade District\", 0, 180, 25},\n  {\"empty\", 12, 1, \"\"},\n  {\"big\", 22, 0, \"The Quick Brown Fox\"},\n  {\"small\", 9, 0, \"iiilll WWW\"},\n  {\"skurri\", 24, 1, \"10275\", 2},\n  {\"morpheus\", 20, 0, \"Elwynn Forest\", 3}\n}\nlocal faces = {\n  \"Fonts\\\\FRIZQT__.TTF\", \"Fonts\\\\ARIALN.TTF\",\n  \"Fonts\\\\SKURRI.TTF\", \"Fonts\\\\MORPHEUS.TTF\"\n}\nlocal labels = {}\nfor i, item in ipairs(items) do\n  local label = QAFontPanel:CreateFontString(\"QAFont\"..i, \"ARTWORK\")\n  label:SetPoint(\"TOPLEFT\", QAFontPanel, \"TOPLEFT\",\n    10, -10 - (i-1)*23 - (i>8 and 28 or 0) - (i>11 and 10 or 0))\n  label:SetFont(faces[1+(item[5] or 0)], item[2], item[8] or \"\")\n  if (item[6] or 0)>0 then label:SetWidth(item[6]) end\n  if (item[7] or 0)>0 then label:SetHeight(item[7]) end\n  label:SetJustifyH(\"LEFT\")\n  label:SetTextColor(1, .86, .27)\n  label:SetShadowColor(0, 0, 0, 1)\n  label:SetShadowOffset(item[3], -1)\n  label:SetText(item[4])\n  labels[i] = label\nend\n\nfunction QAFontRecord(scale)\n  assert(QAFontPanel:IsVisible() and math.abs(QAFontPanel:GetScale()-scale)<.001)\n  assert(math.abs(QAFontPanel:GetEffectiveScale()-scale)<.001)\n  for i, item in ipairs(items) do\n    local label = labels[i]\n    print(string.format(\"FONT|%s|%.2f|%.4f|%.4f|%.4f|%.4f\", item[1], scale,\n      label:GetWidth(), label:GetHeight(), label:GetStringWidth(), label:GetStringHeight()))\n  end\nend\n\nQAFontPanel:Show()"
+    },
+    {
+      "op": "lua",
+      "code": "QAFontPanel:SetScale(1.00)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "01-font-scale100"
+    },
+    {
+      "op": "lua",
+      "code": "QAFontRecord(1.00)"
+    },
+    {
+      "op": "lua",
+      "code": "QAFontPanel:SetScale(0.75)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "02-font-scale075"
+    },
+    {
+      "op": "lua",
+      "code": "QAFontRecord(0.75)"
+    },
+    {
+      "op": "lua",
+      "code": "QAFontPanel:SetScale(1.25)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "03-font-scale125"
+    },
+    {
+      "op": "lua",
+      "code": "QAFontRecord(1.25)"
+    },
+    {
+      "op": "lua",
+      "code": "QAFontPanel:Hide(); QAFontRecord=nil"
+    }
+  ]
+}

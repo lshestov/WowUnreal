@@ -1,0 +1,58 @@
+# Windows presentation verification
+
+The 12340 Direct3D 9 and 9Ex clients wait for an event query before presenting when `gxFixLag` is enabled. `gxTripleBuffer` requests two D3D9 back buffers when VSync is enabled and one otherwise. The captured 12340 profile reported defaults of `1` for `gxVSync`, `0` for `gxTripleBuffer` and `1` for `gxFixLag`. Its active `gxFixLag` was `0`. The 12340 default is adapter-dependent. WowUnreal uses `1` as its default and retains saved overrides. [12340 Direct3D 9 implementation](../../wowdecomp/Engine/Source/Gx/CGxDeviceD3d/CGxDeviceD3d.cpp#L3229), [12340 option registration](../../wowdecomp/WoW/Source/ConsoleDevice/ConsoleDevice_CVar.cpp#L556)
+
+WowUnreal uses `r.FinishCurrentFrame` for `gxFixLag` on the Direct3D RHIs. The installed UE 5.7 D3D12 present path reads the CVar after native presentation. The zero branch waits for the previous GPU frame before issuing the current frame event. The nonzero branch issues the current frame event and waits for it. The two clients place their waits on different sides of `Present`. [Unreal CVar documentation](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-console-variables-reference)
+
+`gxTripleBuffer` remains a saved preference. UE's D3D12 viewport owns `NumBackBuffers` and the swap chain's backing resources. The project has no runtime buffer-count control. DXGI flip-model `BufferCount` includes the front buffer and has a minimum of two. `MaximumFrameLatency` is a separate queue setting that the probe reads when the current chain is waitable. [D3D12 swap chains](https://learn.microsoft.com/en-us/windows/win32/direct3d12/swap-chains), [DXGI maximum frame latency](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_3/nf-dxgi1_3-idxgiswapchain2-getmaximumframelatency)
+
+## Verify the runtime settings
+
+Run the Editor Automation test `WowUnreal.Graphics.PresentationSettings` for defaults, legacy profile values and reset. The Development package is required for the native window run. `Wow.Presentation manual` shows the current game window swap chain and engine settings in the client log. Use the offline fixture and the `dxgi-presentation-offline.json` spec for the complete matrix. The probe requires successful native DXGI queries and advancing `GetLastPresentCount` at every setting combination. A hidden or headless run may fail this check, and can never establish visible display behavior.
+
+For a visible run from `D:\Games\idle_wow`, prepare a fresh output directory and disposable config profile. Run the package directly in a visible Windows desktop session. The fixture runs without a realm.
+
+```powershell
+$presentationRun = Join-Path (Get-Location) 'logs\dxgi-presentation-visible'
+New-Item -ItemType Directory -Path $presentationRun -ErrorAction Stop | Out-Null
+$presentationSpec = Join-Path $presentationRun 'steps.json'
+$scenario = Get-Content -Raw 'src/WowUnreal/Scripts/Verification/IsolatedInteractions/dxgi-presentation-offline.json' | ConvertFrom-Json
+$scenario | Add-Member -NotePropertyName output -NotePropertyValue $presentationRun
+$scenario | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 $presentationSpec
+$presentationData = Join-Path (Get-Location) 'runtime\client-enUS-3.3.5a\Data'
+$presentationExe = 'runtime\client-wowunreal\WowUnreal\Binaries\Win64\WowUnreal.exe'
+$presentationArgs = @('/Game/Maps/WowWorld?game=/Script/WowUnreal.WowViewerGameMode', '-testscene=ui', '-d3d12',
+    "-wowdata=`"$presentationData`"", "-gameplayprobe=`"$presentationSpec`"", "-UserDir=`"$presentationRun/user`"",
+    "-abslog=`"$presentationRun/client.log`"", '-windowed', '-ResX=1280', '-ResY=900', '-nosplash', '-nosound')
+Start-Process -FilePath $presentationExe -ArgumentList $presentationArgs -PassThru
+```
+
+Check `probe.json` for `passed` and completed steps. The `LogWowPresentation` lines contain `BufferCount` from `IDXGISwapChain::GetDesc`, the swap effect, flags, and `GetLastPresentCount`. The six `begin` and `end` pairs encode `v` for VSync, `t` for the triple-buffer request and `f` for the input-lag setting. The four VSync/triple-buffer combinations are tested with the same lag setting. The final three intervals compare lag off, on and off with VSync on. The test records the actual buffer count and checks that it stays constant through all four combinations. The `rhi.SyncInterval.configured` field is Unreal's configuration for synchronized presentation.
+
+## Observe Present and display timing
+
+Start the PresentMon bundled with UE in a second PowerShell before starting the visible fixture above. Create the run directory before starting capture. Stop the trace with Ctrl+C after the fixture exits. Use the same Windows session and keep the game window visible throughout.
+
+```powershell
+$presentMon = 'deps\UE_5.7\Engine\Binaries\ThirdParty\PresentMon\Win64\PresentMon-1.8.0-x64.exe'
+& $presentMon -process_name WowUnreal.exe -session_name WowUnrealPresentation -no_top -qpc_time `
+    -output_file 'logs\dxgi-presentation-visible\presents.csv'
+```
+
+Match CSV rows to each `begin`/`end` interval using the logged PID, `SwapChainAddress` and the QPC bounds. Require nonempty rows from the exact process and swap chain. `SyncInterval` should be zero in the VSync-off intervals and positive in the VSync-on intervals. Check `PresentMode` and `Dropped` to see which presents reached the display. Without matching ETW data, the run establishes engine settings and native swap chain state only. [DXGI Present sync interval](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-present)
+
+For a presentation-timing comparison, use `MsUntilDisplayed` from displayed frames with the same `PresentMode` across `v1-t0-f0` and `v1-t0-f1` intervals. Record the displayed sample counts, median and 95th percentile and repeat the run to check consistency. This interval begins at the application's Present call. Measuring input-to-display latency requires timing an input and the resulting visible frame separately.
+
+## December 26 installed Windows run
+
+The Development build on UE 5.7.4 used the D3D12 flip-model swap chain in a 1280×900 game window. DXGI returned three buffers throughout the six intervals. All 3108 matched ETW records used the selected SyncInterval, including both values of the saved triple-buffer request. One of the 3108 presents did not reach the display. The latency calculation excludes it.
+
+| VSync on, triple-buffer request off | Displayed frames | Median ms to display | 95th percentile ms |
+| --- | ---: | ---: | ---: |
+| Reduce Input Lag off | 290 | 23.95 | 24.29 |
+| Reduce Input Lag on | 290 | 17.91 | 18.16 |
+| Reduce Input Lag off again | 289 | 23.92 | 24.26 |
+
+All three intervals used hardware-composed independent flip. A preceding build gave medians of 24.00, 17.94 and 24.01 ms. This measures the time between Present and display on this system. It excludes input acquisition and the work that happens before Present. The physical refresh rate was left unchanged.
+
+Open the Resolution panel with `IsolatedInteractions/dxgi-triple-buffer-panel-offline.json` in the offline HUD runner. On this standalone D3D12 window the checked Triple Buffering box is read-only. Its explanation appears on hover with VSync on and off. Apply, Cancel, Okay and Defaults leave the saved preference available for addons. The 29-step run verified both captures. A window with an unconfirmed descriptor, the Editor and other backends retain the normal panel behavior. Those fallback paths still need a native window check.

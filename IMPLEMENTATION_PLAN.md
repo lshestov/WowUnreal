@@ -119,11 +119,18 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] Settle complete money transfers before a subsequent click, including a fast deposit by Enter. Keep the write blocked if a required confirmation is missing.
 - [x] [Compare pet names at three scales and verify desktop gamma](Docs/IsolatedInteractions.md#pet-names-and-display-settings). Test scaled cursor positions at two resolutions and compare windowed and fullscreen midtones. Record the 12340 defaults on the same adapter.
 
+### December 26 text, pet power and presentation
+
+- [x] [Compare FrameXML text at three scales](Docs/IsolatedInteractions.md#fontstring-measurements-and-wrapping). Check advances, shadows, bounds, reusing a label, forced breaks, large glyphs and six pet name samples against the same 12340 pixel grid.
+- [x] [Verify pet resource updates](Docs/IsolatedInteractions.md#active-pet-power). Check the summoned imp's mana debit and every regeneration tick against the server. Cover maximum changes, duplicate packets and changing to focus and energy in the offline replay.
+- [x] [Measure presentation on D3D12](Docs/PresentationVerification.md). Correlate actual SyncInterval and frame display timing with the viewport's swap chain. Check the three-buffer indicator, tooltip and saved preference after applying and cancelling changes.
+
 ### Next work
 
-- [ ] Match FontString width and height at fractional scales. Compare glyph advances, shadows, constrained text and auto-sized labels in both clients. Check updates to the active pet's power during spell spending and regeneration.
-- [ ] Verify actual latency and presentation behavior for gxFixLag and gxTripleBuffer. The 12340 adapter default for gxFixLag was 1 on this PC and the current value was 0. Check the DXGI buffer count with VSync on and off. Changing the physical refresh rate remains open.
-- [ ] Check the Valiance Keep exterior against the original at the same time of day. Inspect close-up highlights and the overlap with steam on a repeatable frame. Check transport transitions on moving platforms and at oblique angles.
+- [ ] Compare the exterior at the [Valiance Keep gate](Scripts/Verification/162-minimap-valiance-keep.json) at the same in-game minute in both clients. Separate reflections on the WMO from those on the player and equipment. Use the [tram cloak case](Scripts/Verification/IsolatedInteractions/tram-cloak-fade-distances.json) for steam at 0.5, 1 and 4 yards. Freeze the emitter phase as well as the sky for a repeatable comparison.
+- [ ] Verify oblique boarding, departure and disembarkation at the Kraken's Valiance Keep stop. Path 965 stops at node 23501. At (2225.811, 5130.449) the quay and gangway overlap. At (2226.712, 5130.017) the ship provides the only support. Check local position through departure and count one 038D per transition. Confirm the walk in both clients.
+- [ ] Measure input-to-display latency separately from the delay after Present. Verify physical refresh-rate selection and check the fallback behavior on another RHI.
+- [ ] Check localized fallback fonts, mixed inline textures and links, and FrameXML behavior before an addon explicitly assigns a font.
 - [ ] Check audio continuity on a Windows output-device change during play and during logout. Separate engine startup icon warnings from the game client logs.
 
 ## Earlier December 12 Windows results

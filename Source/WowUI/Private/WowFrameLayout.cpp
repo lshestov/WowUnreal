@@ -263,6 +263,13 @@ FVector2D FWowFrameManager::GetRegionSize(const FString& Name)
     UWidget* Widget=GetNamedTexture(Name); if(!Widget) Widget=GetNamedFontString(Name);
     if (const auto* Layout = FindRegionLayout(Widget); Layout && Layout->bUnanchored)
     {
+        if (auto* Label = Cast<UWowTextBlock>(Widget))
+        {
+            const float Scale = GetEffectiveFrameScale(FindFrame(Layout->Owner));
+            if (const auto Natural = Label->UpdateFontLayout(Scale, FVector2D(Layout->Width, Layout->Height)))
+                return FVector2D(Layout->Width > 0 ? Layout->Width : FMath::Max(1., Natural->X),
+                    Layout->Height > 0 ? Layout->Height : FMath::Max(1., Natural->Y));
+        }
         Widget->TakeWidget(); Widget->ForceLayoutPrepass(); auto Size=Widget->GetDesiredSize()/FMath::Max(UIScale,.001f);
         if(const auto* Image=Cast<UImage>(Widget)) Size=Image->GetBrush().DrawAs==ESlateBrushDrawType::NoDrawType?FVector2D::ZeroVector:FVector2D(Image->GetBrush().ImageSize);
         if (const auto* Label = Cast<UWowTextBlock>(Widget); Label && !Label->HasDisplayContent()) Size.X=1;
@@ -523,6 +530,7 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
             Label->SetClipping(EWidgetClipping::OnDemand);
             Label->SetUnitNameDisplayWidth(0);
             Label->RefreshRichStyle(UIScale);
+            Label->UpdateFontLayout(OwnerScale, FVector2D(ParentWidth, ParentHeight));
         }
         return;
     }
@@ -575,6 +583,19 @@ void FWowFrameManager::ApplyElementAnchors(UWidget* Widget, UCanvasPanel* Parent
         {
             Label->SetUnitNameDisplayWidth(SingleLine ? Width * UIScale : 0);
             Label->RefreshRichStyle(UIScale);
+        }
+        if (Label)
+        {
+            Text->TakeWidget();
+            if (const auto Natural = Label->UpdateFontLayout(OwnerScale, FVector2D(Width, Height)))
+            {
+                if (Width <= 0) Width = FMath::Max(1., Natural->X);
+                if (Height <= 0) Height = FMath::Max(1., Natural->Y);
+                const FVector2D Size(Width, Height);
+                Slot->SetPosition((Point - Fraction * Size) * UIScale);
+                Slot->SetSize(Size * UIScale);
+                return;
+            }
         }
         Text->TakeWidget()->Invalidate(EInvalidateWidgetReason::Prepass);
         Text->ForceLayoutPrepass(); const auto Desired=Text->GetDesiredSize()/UIScale;

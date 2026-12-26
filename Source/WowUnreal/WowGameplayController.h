@@ -697,6 +697,16 @@ private:
     UFUNCTION()
     void OnUnitPowerUpdate(uint64 EntityGuid);
 
+    struct FPetPowerState
+    {
+        uint64 Guid = 0;
+        uint8 Type = 0;
+        int32 Current[7] = {};
+        int32 Maximum[7] = {};
+    };
+    FPetPowerState LastPetPower;
+    void RefreshPetPower(uint64 UpdatedGuid, bool bRefreshPetFrame = false);
+
     /** Handle guild roster updates from server */
     UFUNCTION()
     void OnGuildRosterUpdated();

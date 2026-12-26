@@ -842,6 +842,108 @@ struct FWowGameplayProbe
     }
 
 #if !UE_BUILD_SHIPPING
+    FString RunOfflinePetPowerStep(FWowPacketHandler& Handler, const FString& Phase)
+    {
+        constexpr uint64 Imp = 0xF140012345678911ULL;
+        constexpr uint64 Wolf = 0xF140012345678922ULL;
+        auto& Entities = Handler.EntityManager;
+        if (!Entities.GetLocalPlayer()) return TEXT("Pet power fixture requires an offline player");
+
+        TArray<uint8> Packet;
+        const auto Write = [&Packet](auto Value) { Packet.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+        const auto WritePackedGuid = [&Packet](uint64 Guid)
+        {
+            const int32 MaskIndex = Packet.Add(0);
+            for (int32 Byte = 0; Byte < 8; ++Byte)
+            {
+                const uint8 Value = uint8(Guid >> (8 * Byte));
+                if (!Value) continue;
+                Packet[MaskIndex] |= 1u << Byte;
+                Packet.Add(Value);
+            }
+        };
+        const auto SendFields = [&](uint64 Guid, TArray<TPair<uint16, uint32>> Fields, bool bCreate = false)
+        {
+            Fields.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; });
+            Packet.Reset();
+            Write(1u); // One UpdateObject block.
+            Packet.Add(bCreate ? UpdateType::CREATE_OBJECT2 : UpdateType::VALUES);
+            WritePackedGuid(Guid);
+            if (bCreate)
+            {
+                Packet.Add(3); // TYPEID_UNIT
+                Write(UpdateFlag::NONE);
+            }
+            TArray<uint32> Mask;
+            Mask.AddZeroed(Fields.Last().Key / 32 + 1);
+            for (const auto& Field : Fields) Mask[Field.Key / 32] |= 1u << (Field.Key % 32);
+            Packet.Add(uint8(Mask.Num()));
+            for (uint32 Word : Mask) Write(Word);
+            for (const auto& Field : Fields) Write(Field.Value);
+            Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Packet);
+        };
+        const auto SendPower = [&](uint64 Guid, uint8 Power, uint32 Value)
+        {
+            Packet.Reset();
+            WritePackedGuid(Guid);
+            Packet.Add(Power);
+            Write(Value);
+            Handler.HandlePacket(WowOpcode::SMSG_POWER_UPDATE, Packet);
+        };
+        const auto DestroyPet = [&](uint64 Guid)
+        {
+            Packet.Reset();
+            Write(Guid);
+            Packet.Add(0); // OnDeath
+            Handler.HandlePacket(WowOpcode::SMSG_DESTROY_OBJECT, Packet);
+        };
+
+        if (Phase == TEXT("create_mana") || Phase == TEXT("create_focus"))
+        {
+            const bool bFocus = Phase == TEXT("create_focus");
+            const uint32 Entry = bFocus ? 299 : 416;
+            Handler.CreatureNameCache.Add(Entry, bFocus ? TEXT("Diseased Young Wolf") : TEXT("Imp"));
+            TArray<TPair<uint16, uint32>> Fields{
+                {ObjectField::TYPE, WowTypeMask::OBJECT | WowTypeMask::UNIT}, {ObjectField::ENTRY, Entry},
+                {UnitField::DISPLAYID, bFocus ? 31049u : 4449u}, {UnitField::LEVEL, 12},
+                {UnitField::HEALTH, 150}, {UnitField::MAXHEALTH, 150},
+                {UnitField::BYTES_0, bFocus ? 2u << 24 : 0u}};
+            const uint8 Power = bFocus ? 2 : 0;
+            const uint32 MaxPower = bFocus ? 100 : 120;
+            Fields.Emplace(UnitField::POWER1 + Power, MaxPower);
+            Fields.Emplace(UnitField::MAXPOWER1 + Power, MaxPower);
+            if (bFocus)
+            {
+                Fields.Emplace(UnitField::POWER4, 65);
+                Fields.Emplace(UnitField::MAXPOWER4, 120);
+            }
+            SendFields(bFocus ? Wolf : Imp, MoveTemp(Fields), true);
+        }
+        else if (Phase == TEXT("select_mana") || Phase == TEXT("select_focus") || Phase == TEXT("clear"))
+        {
+            const uint64 Guid = Phase == TEXT("select_mana") ? Imp : Phase == TEXT("select_focus") ? Wolf : 0;
+            SendFields(Entities.LocalPlayerGuid, {{UnitField::SUMMON, uint32(Guid)}, {UnitField::SUMMON + 1, uint32(Guid >> 32)}});
+            if (!Guid) DestroyPet(Imp);
+        }
+        else if (Phase == TEXT("mana_spend")) SendPower(Imp, 0, 72);
+        else if (Phase == TEXT("mana_repeat")) SendFields(Imp, {{UnitField::POWER1, 72}});
+        else if (Phase == TEXT("mana_regen"))
+        {
+            SendPower(Imp, 0, 96);
+            SendFields(Imp, {{UnitField::POWER1, 96}});
+        }
+        else if (Phase == TEXT("mana_max")) SendFields(Imp, {{UnitField::MAXPOWER1, 150}});
+        else if (Phase == TEXT("old_mana")) SendPower(Imp, 0, 30);
+        else if (Phase == TEXT("focus_spend")) SendPower(Wolf, 2, 40);
+        else if (Phase == TEXT("focus_regen")) SendFields(Wolf, {{UnitField::POWER3, 65}});
+        else if (Phase == TEXT("focus_max")) SendFields(Wolf, {{UnitField::MAXPOWER3, 120}});
+        else if (Phase == TEXT("focus_display_energy")) SendFields(Wolf, {{UnitField::BYTES_0, 3u << 24}});
+        else if (Phase == TEXT("energy_spend")) SendPower(Wolf, 3, 0);
+        else if (Phase == TEXT("destroy_focus")) DestroyPet(Wolf);
+        else return TEXT("Unknown offline pet power phase");
+        return {};
+    }
+
     FString RunOfflineCalendarStep(FWowPacketHandler& Handler, const FJsonObject& Step)
     {
         const FString Action = Step.GetStringField(TEXT("action"));
@@ -2397,6 +2499,12 @@ struct FWowGameplayProbe
         else if (Op == TEXT("offline_calendar"))
         {
             Failure = RunOfflineCalendarStep(Handler, *Step);
+            if (!Failure.IsEmpty()) { Finish(C, false); return; }
+            Done = true;
+        }
+        else if (Op == TEXT("offline_pet_power_fixture"))
+        {
+            Failure = RunOfflinePetPowerStep(Handler, Step->GetStringField(TEXT("phase")));
             if (!Failure.IsEmpty()) { Finish(C, false); return; }
             Done = true;
         }

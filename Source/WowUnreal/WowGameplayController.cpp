@@ -1197,6 +1197,7 @@ void AWowGameplayController::OnLoginVerifyWorld(uint32 MapId, float X, float Y, 
 	// Fire UI events for entering the world
 	FireUIEvent(TEXT("PLAYER_ENTERING_WORLD"));
 	FireUIEvent(TEXT("PLAYER_TARGET_CHANGED"));
+	RefreshPetPower(0, true);
 
 	// Re-fire action bar events — action data may have arrived before UI was ready
 	if (ConnectionManager)
@@ -1257,6 +1258,7 @@ void AWowGameplayController::ApplyDeferredSpawn()
 	// Fire UI events for entering the world
 	FireUIEvent(TEXT("PLAYER_ENTERING_WORLD"));
 	FireUIEvent(TEXT("PLAYER_TARGET_CHANGED"));
+	RefreshPetPower(0, true);
 
 	// Re-fire action bar events — action data may have arrived before UI was ready
 	if (ConnectionManager)
@@ -1472,6 +1474,8 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 			FireUIEvent(TEXT("UNIT_MAXMANA"), {TEXT("target")});
 		}
 	}
+
+	RefreshPetPower(Entity.Guid);
 
 	// Only start tracking once we've seen a positive health value
 	// This prevents false death triggers from entities whose fields aren't populated yet
@@ -1792,6 +1796,7 @@ void AWowGameplayController::PrepareCharacterSelect()
         bLeftMouseWasDown = bRightMouseWasDown = false;
         LastKnownLocalPetGuid = 0;
         LastKnownLocalCharmGuid = 0;
+        LastPetPower = {};
         bWasInCombat = bPlayerHealthInitialized = false;
     }
     PendingKeyUse.Reset();
@@ -2791,6 +2796,7 @@ void AWowGameplayController::CacheWorldResources()
 void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 {
 	if (!ConnectionManager) return;
+	if (Entity.IsUnit()) RefreshPetPower(Entity.Guid, true);
 
 	// Handle local player differently - apply character model to existing pawn
 	if (Entity.Guid == ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid)
@@ -2951,12 +2957,11 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
         if(!ConnectionManager || !ConnectionManager->PacketHandler.FindUiUnit(Guid)) SetTarget(0);
 	}
 
-    if (const auto* LocalPlayerUnit = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr)
+    if (ConnectionManager && ConnectionManager->PacketHandler.EntityManager.GetLocalPetGuid() == Guid)
     {
-        const uint64 Charm = LocalPlayerUnit->GetField64(UnitField::CHARM);
-        const uint64 Pet = Charm ? Charm : LocalPlayerUnit->GetField64(UnitField::SUMMON);
         // The entity is already gone, even if the owner update has not arrived.
-        if (Pet && Pet == Guid) FireUIEvent(TEXT("UNIT_PET"), {TEXT("player")});
+        RefreshPetPower(Guid);
+        FireUIEvent(TEXT("UNIT_PET"), {TEXT("player")});
     }
 }
 
@@ -6515,6 +6520,53 @@ void AWowGameplayController::OnUnitPowerUpdate(uint64 EntityGuid)
 	Args.Add(UnitToken);
 	EventSystem->FireEvent(TEXT("UNIT_POWER"), Args);
 	EventSystem->FireEvent(TEXT("UNIT_MANA"), Args);  // WoW 3.3.5 compatibility alias
+}
+
+void AWowGameplayController::RefreshPetPower(uint64 UpdatedGuid, bool bRefreshPetFrame)
+{
+    if (!ConnectionManager || !UIManager || !UIManager->IsUILoaded()) return;
+
+    auto& Entities = ConnectionManager->PacketHandler.EntityManager;
+    const uint64 PetGuid = Entities.GetLocalPetGuid();
+    if (UpdatedGuid && UpdatedGuid != PetGuid && UpdatedGuid != Entities.LocalPlayerGuid) return;
+
+    const auto* Pet = PetGuid ? Entities.FindUnit(PetGuid) : nullptr;
+    if (!Pet)
+    {
+        LastPetPower = {};
+        return;
+    }
+
+    // Both power packets and object field updates can carry the same value.
+    const FPetPowerState Previous = LastPetPower;
+    FPetPowerState Current;
+    Current.Guid = PetGuid;
+    Current.Type = Pet->GetPowerTypeId();
+    for (uint8 Type = 0; Type < UE_ARRAY_COUNT(Current.Current); ++Type)
+    {
+        Current.Current[Type] = Pet->GetPower(Type);
+        Current.Maximum[Type] = Pet->GetMaxPower(Type);
+    }
+    LastPetPower = Current;
+
+    if (bRefreshPetFrame) FireUIEvent(TEXT("UNIT_PET"), {TEXT("player")});
+    const bool bNewPet = Previous.Guid != Current.Guid;
+    if (bNewPet || Previous.Type != Current.Type) FireUIEvent(TEXT("UNIT_DISPLAYPOWER"), {TEXT("pet")});
+    if (bNewPet) return;
+
+    static constexpr const TCHAR* PowerEvents[] = {
+        TEXT("UNIT_MANA"), TEXT("UNIT_RAGE"), TEXT("UNIT_FOCUS"), TEXT("UNIT_ENERGY"),
+        TEXT("UNIT_HAPPINESS"), nullptr, TEXT("UNIT_RUNIC_POWER")};
+    static constexpr const TCHAR* MaxPowerEvents[] = {
+        TEXT("UNIT_MAXMANA"), TEXT("UNIT_MAXRAGE"), TEXT("UNIT_MAXFOCUS"), TEXT("UNIT_MAXENERGY"),
+        TEXT("UNIT_MAXHAPPINESS"), nullptr, TEXT("UNIT_MAXRUNIC_POWER")};
+    for (uint8 Type = 0; Type < UE_ARRAY_COUNT(PowerEvents); ++Type)
+    {
+        if (PowerEvents[Type] && Previous.Current[Type] != Current.Current[Type])
+            FireUIEvent(PowerEvents[Type], {TEXT("pet")});
+        if (MaxPowerEvents[Type] && Previous.Maximum[Type] != Current.Maximum[Type])
+            FireUIEvent(MaxPowerEvents[Type], {TEXT("pet")});
+    }
 }
 
 void AWowGameplayController::OnInitialSpells(const TArray<uint32>& SpellIds)

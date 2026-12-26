@@ -1,0 +1,31 @@
+{
+  "description": "On the isolated Northshire eye fixture, cast the Imp's Fire Shield on its owner and compare real power packets, UNIT_MANA and the visible pet status bar until mana returns to full.",
+  "character": "Banktester",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"realmPetBar","direction":"rx","opcode":"0179","minBytes":58},
+    {"name":"oneFireShieldCommand","phase":"fire-shield","direction":"tx","opcode":"0175","minBytes":20,"maxBytes":20,"minCount":1,"maxCount":1},
+    {"name":"realmFireShieldCast","phase":"fire-shield","direction":"rx","opcode":"0132","minCount":1},
+    {"name":"manaSpentOnRealm","phase":"fire-shield","direction":"rx","opcode":"0480","minBytes":7},
+    {"name":"realmRegeneration","phase":"mana-regeneration","direction":"rx","opcode":"0480","minBytes":7},
+    {"name":"noSecondPetAction","phase":"mana-regeneration","direction":"tx","opcode":"0175","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player')=='Banktester' and UnitLevel('player')==40 and select(2,UnitClass('player'))=='WARLOCK' and IsSpellKnown(688),'requires the Northshire eye fixture'); if UnitBuff('player','Fire Shield') then CancelUnitBuff('player','Fire Shield') end; if not UnitExists('pet') then CastSpellByID(688) end; function QAFireShieldSlot() for slot=1,10 do local name,rank=GetPetActionInfo(slot); if name=='Fire Shield' and rank=='Rank 3' and _G['PetActionButton'..slot]:IsVisible() then return slot end end end"},
+    {"op":"lua_wait","condition":"UnitExists('pet') and UnitCreatureFamily('pet')=='Imp' and PetFrame:IsVisible() and PetFrameManaBar:IsVisible() and QAFireShieldSlot() and not UnitBuff('player','Fire Shield') and UnitPowerMax('pet')>115 and UnitPower('pet')==UnitPowerMax('pet')","timeout":25},
+    {"op":"lua","code":"TargetUnit('player'); assert(UnitGUID('target')==UnitGUID('player') and not UnitBuff('player','Fire Shield'),'requires the owner as the unbuffed friendly target'); local slot=assert(QAFireShieldSlot()); assert(not select(7,GetPetActionInfo(slot)),'requires Fire Shield autocast off on a fresh Imp'); local q={guid=assert(UnitGUID('pet')),maximum=UnitPowerMax('pet'),rows={}}; QALivePetPower=q; q.frame=CreateFrame('Frame',nil,UIParent); q.frame:RegisterEvent('UNIT_MANA'); q.frame:SetScript('OnEvent',function(_,event,unit) if unit~='pet' then return end; local value,maximum,guid=UnitPower(unit),UnitPowerMax(unit),UnitGUID(unit); q.rows[#q.rows+1]={value,maximum,guid}; print(string.format('QA LIVE PET MANA event=%s guid=%s value=%d max=%d',event,guid or 'nil',value,maximum)) end); function QACheckLivePetBar(label) local q=QALivePetPower; local bar=PetFrameManaBar; local low,high=bar:GetMinMaxValues(); local value=UnitPower('pet'); print('QA MANA COMPARE',label,UnitPowerType('pet'),value,q.maximum,low,bar:GetValue(),high); assert(UnitGUID('pet')==q.guid and UnitPowerType('pet')==0 and PetFrame:IsVisible() and bar:IsVisible() and low==0 and high==q.maximum and bar:GetValue()==value,label..': wrong active pet, bar value or maximum'); print(string.format('QA LIVE PET BAR %s guid=%s value=%d max=%d text=%q',label,q.guid,value,high,PetFrameManaBarText:GetText() or '')); return value end; ShowTextStatusBarText(PetFrameManaBar); assert(QACheckLivePetBar('before')==q.maximum)"},
+    {"op":"capture","name":"01-imp-full-before-fire-shield"},
+    {"op":"lua","code":"assert(UnitPower('pet')==QALivePetPower.maximum and #QALivePetPower.rows==0); print('QA_MOVE fire-shield'); PetActionButton_OnClick(_G['PetActionButton'..assert(QAFireShieldSlot())],'LeftButton')"},
+    {"op":"lua_wait","condition":"UnitPower('pet')<QALivePetPower.maximum and PetFrameManaBar:GetValue()==UnitPower('pet')","timeout":8},
+    {"op":"lua","code":"assert(QACheckLivePetBar('spent')<QALivePetPower.maximum,'missing visible mana debit')"},
+    {"op":"capture","name":"02-imp-mana-after-fire-shield"},
+    {"op":"lua","code":"print('QA_MOVE mana-regeneration')"},
+    {"op":"lua_wait","condition":"UnitPower('pet')==QALivePetPower.maximum and PetFrameManaBar:GetValue()==UnitPower('pet') and select(11,UnitBuff('player','Fire Shield'))==8317","timeout":22},
+    {"op":"lua","code":"local q=QALivePetPower; assert(QACheckLivePetBar('regenerated')==q.maximum); assert(#q.rows>=2,'missing UNIT_MANA pet debit or regeneration events'); local debit=q.rows[1]; assert(debit[1]==q.maximum-115,'Fire Shield rank 3 must spend 115 mana on the unmodified Imp'); for i,row in ipairs(q.rows) do assert(row[2]==q.maximum and row[3]==q.guid,'resource event belongs to a different pet or capacity'); if i>1 then assert(row[1]>q.rows[i-1][1],'duplicate mana event or a second debit') end end; assert(q.rows[#q.rows][1]==q.maximum,'missing UNIT_MANA event on full recovery'); print(string.format('QA LIVE PET POWER ACCEPTED guid=%s before=%d debit=%d recovered=%d events=%d',q.guid,q.maximum,debit[1],q.rows[#q.rows][1],#q.rows))"},
+    {"op":"capture","name":"03-imp-mana-restored"},
+    {"op":"lua","code":"HideTextStatusBarText(PetFrameManaBar); QALivePetPower.frame:UnregisterAllEvents(); ClearTarget()"}
+  ]
+}

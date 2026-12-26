@@ -1,5 +1,8 @@
 #include "WowTextBlock.h"
 #include "WowFrameManager.h"
+#include "WowFontManager.h"
+#include "WowFontMetrics.h"
+#include "Layout/ArrangedChildren.h"
 #include "Application/SlateApplicationBase.h"
 #include "Engine/Texture2D.h"
 #include "Fonts/FontMeasure.h"
@@ -36,6 +39,49 @@ FLinearColor ToSlateTextColor(const FLinearColor& Color)
     return Linear;
 }
 }
+
+// Keep the paint box aligned with the same advances that Lua and anchors
+// use. Slate still rasterizes and colors the original font. Its own measured
+// run may be narrower or wider, especially with a fractional parent scale.
+class SWowLabelHost : public SBox
+{
+public:
+    void SetRunBounds(FVector2D InSize, ETextJustify::Type H, EVerticalAlignment V, float InScaleY = 1.f)
+    {
+        if (RunSize.Equals(InSize, .001) && H == Horizontal && V == Vertical && InScaleY == PaintScaleY) return;
+        PaintScaleY = InScaleY;
+        RunSize = InSize;
+        Horizontal = H;
+        Vertical = V;
+        Invalidate(EInvalidateWidgetReason::Layout);
+    }
+
+    virtual void OnArrangeChildren(const FGeometry& Geometry, FArrangedChildren& Children) const override
+    {
+        const auto Child = ChildSlot.GetWidget();
+        const FVector2D Natural = Child->GetDesiredSize();
+        if (RunSize.X <= 0 || Natural.X <= 0 || Natural.Y <= 0)
+        {
+            SBox::OnArrangeChildren(Geometry, Children);
+            return;
+        }
+
+        const FVector2D Box = Geometry.GetLocalSize();
+        const double Height = Natural.Y * PaintScaleY;
+        const double X = (Box.X - RunSize.X) * (Horizontal == ETextJustify::Left ? 0 : Horizontal == ETextJustify::Center ? .5 : 1);
+        const double Y = (Box.Y - RunSize.Y) * (Vertical == VAlign_Top ? 0 : Vertical == VAlign_Center ? .5 : 1)
+            + .5 * (RunSize.Y - Height);
+        const FSlateRenderTransform Fit(FScale2f(float(RunSize.X / Natural.X), PaintScaleY));
+        const auto ChildGeometry = Geometry.MakeChild(Natural, FSlateLayoutTransform(FVector2f(X, Y)), Fit, FVector2f::ZeroVector);
+        Children.AddWidget(FArrangedWidget(Child, ChildGeometry));
+    }
+
+private:
+    FVector2D RunSize = FVector2D::ZeroVector;
+    float PaintScaleY = 1.f;
+    ETextJustify::Type Horizontal = ETextJustify::Left;
+    EVerticalAlignment Vertical = VAlign_Center;
+};
 
 void UWowTextBlock::SetWowTextColor(UTextBlock& Widget, const FLinearColor& Color)
 {
@@ -312,7 +358,14 @@ public:
     }
 };
 
-void UWowTextBlock::InitializeLabel(FWowFrameManager* InFrames,float Scale) { Frames=InFrames; UnitScale=Scale; }
+void UWowTextBlock::InitializeLabel(FWowFrameManager* InFrames,float Scale)
+{
+    Frames = InFrames;
+    UnitScale = Scale;
+    // A bare FontString has no shadow. An inherited font or an explicit
+    // SetShadowOffset may supply one later, even without changing its color.
+    SetShadowOffset(FVector2D::ZeroVector);
+}
 TArray<FWowHyperlinkRect> UWowTextBlock::HyperlinkRects() const
 {
     TArray<FWowHyperlinkRect> Result; const auto Layout=RichState.IsValid()?RichState->Layout.Pin():nullptr; if(!Layout) return Result;
@@ -334,6 +387,13 @@ TOptional<FWowLabelMarkup::FLink> UWowTextBlock::HyperlinkAt(FVector2D Local) co
 void UWowTextBlock::SetText(FText InText)
 {
     const FString Raw=InText.ToString(); if(HasOriginal && Raw==OriginalText) return;
+    StringExtent.Reset();
+    if (Host) Host->SetRunBounds(FVector2D::ZeroVector, Justification, VAlign_Center);
+    if (MyTextBlock)
+    {
+        MyTextBlock->SetWrapTextAt(GetWrapTextAt());
+        SetPixelSpacing(PixelSpacing);
+    }
     HasOriginal=true; OriginalText=Raw; Parsed=ParseMarkup(Raw);
     Super::SetText(FText::FromString(Parsed.Plain)); IconTextures.Reset();
     for(const auto& Icon:Parsed.Icons) IconTextures.Add(Frames?Frames->LoadUITexture(Icon.Path):nullptr);
@@ -365,7 +425,17 @@ void UWowTextBlock::RebuildContent()
 }
 void UWowTextBlock::RefreshRichStyle(float Scale)
 {
-    if(Scale>0) UnitScale=Scale;
+    if (Scale > 0 && !FMath::IsNearlyEqual(UnitScale, Scale))
+    {
+        // Existing and newly created labels must use the same local font
+        // height after a viewport DPI change.
+        const float Ratio = Scale / FMath::Max(UnitScale, .001f);
+        UnitScale = Scale;
+        auto Info = GetFont();
+        Info.Size *= Ratio;
+        SetFont(Info);
+        SetShadowOffset(GetShadowOffset() * Ratio);
+    }
     if(!RichWidget.IsValid() || !RichState.IsValid()) return;
     FTextBlockStyle Style; Style.SetFont(GetFont()); Style.SetColorAndOpacity(GetColorAndOpacity());
     Style.SetShadowColorAndOpacity(GetShadowColorAndOpacity()); Style.SetShadowOffset(GetShadowOffset());
@@ -390,6 +460,89 @@ void UWowTextBlock::RefreshRichStyle(float Scale)
     if(RichState->Overflow!=GetTextOverflowPolicy()) { RichState->Overflow=GetTextOverflowPolicy(); RichWidget->SetOverflowPolicy(RichState->Overflow); }
     if(RichState->Justification!=LabelJustification) { RichState->Justification=LabelJustification; RichWidget->SetJustification(LabelJustification); }
 }
+TOptional<FVector2D> UWowTextBlock::UpdateFontLayout(float OwnerScale, FVector2D Bounds)
+{
+    const auto* Fonts = Frames ? Frames->GetFontManager() : nullptr;
+    auto* Metrics = Fonts ? Fonts->GetMetrics() : nullptr;
+    // Icon runs, link hit boxes and hanging indents share Slate's text
+    // layout. Preserve that path, including fallback fonts for user text.
+    const bool bSimple = Metrics && Parsed.Icons.IsEmpty() && Parsed.Links.IsEmpty() && ContinuationIndent == 0;
+    const auto& Info = GetFont();
+    const float Scale = FMath::Max(UnitScale, .001f);
+    TOptional<FWowStringLayout> Layout;
+    if (bSimple)
+    {
+        const float PixelsPerUnit = Frames->GetScreenScale() * OwnerScale;
+        FVector2D PixelBounds = Bounds * PixelsPerUnit;
+        const FVector2D View = Frames->GetLayoutViewport();
+        if (Bounds.X > 0 && View.X > 0 && View.Y > 0)
+        {
+            // FrameXML stores a region's width in normalized diagonal units.
+            // Keep the single-precision conversions before rounding up the
+            // pixel budget. Rounding just the logical width can lose a pixel.
+            const float Horizontal = View.X / View.Size();
+            const float UiWidth = View.X / Frames->GetScreenScale();
+            const float RegionWidth = (float(Bounds.X) / UiWidth) * Horizontal;
+            const float Normalized = (RegionWidth * OwnerScale) / Horizontal;
+            PixelBounds.X = Normalized * float(View.X);
+        }
+        Layout = Metrics->Measure(Info, Parsed.Plain, Info.Size * (4.f / 3.f) / Scale,
+            PixelsPerUnit, GetShadowOffset().X / Scale, Info.OutlineSettings.OutlineSize / Scale,
+            PixelSpacing, PixelBounds, WordWrapping, NonSpaceWrapping);
+        // Rich runs cannot be split by inserting characters into their plain
+        // text without losing run offsets. Leave wrapped rich text to Slate.
+        if (Layout && Parsed.Formatted && Layout->DisplayText != Parsed.Plain) Layout.Reset();
+    }
+
+    if (!Layout)
+    {
+        if (Host && StringExtent)
+        {
+            Host->SetRunBounds(FVector2D::ZeroVector, Justification, VAlign_Center);
+            if (MyTextBlock && !Parsed.Formatted)
+            {
+                MyTextBlock->SetText(FText::FromString(Parsed.Plain));
+                MyTextBlock->SetWrapTextAt(GetWrapTextAt());
+                SetPixelSpacing(PixelSpacing);
+                UpdateUnitNameDisplayText();
+            }
+        }
+        StringExtent.Reset();
+        return {};
+    }
+    StringExtent = Layout->Size;
+    if (Host)
+    {
+        if (MyTextBlock && !Parsed.Formatted)
+        {
+            if (MyTextBlock->GetText().ToString() != Layout->DisplayText)
+                MyTextBlock->SetText(FText::FromString(Layout->DisplayText));
+            MyTextBlock->SetWrapTextAt(0);
+            // Change the baseline interval, keeping the glyphs themselves at
+            // their native height. The last line has no following gap.
+            if (Layout->Lines > 1)
+            {
+                const float Dpi = Frames->GetScreenScale() / Scale;
+                const auto Measure = FSlateApplicationBase::Get().GetRenderer()->GetFontMeasureService();
+                const float LinePixels = Measure->GetMaxCharacterHeight(Info, Dpi) + FMath::Abs(GetShadowOffset().Y) * Dpi;
+                const float PixelsPerUnit = OwnerScale * Frames->GetScreenScale();
+                const float Gap = FMath::CeilToFloat(PixelSpacing * PixelsPerUnit);
+                const float Step = (Layout->Size.Y * PixelsPerUnit + Gap) / (Layout->Lines * OwnerScale);
+                MyTextBlock->SetApplyLineHeightToBottomLine(false);
+                MyTextBlock->SetLineHeightPercentage(FMath::Max(.1f, Step / FMath::Max(1.f, LinePixels * Layout->PaintScaleY)));
+            }
+            else
+            {
+                MyTextBlock->SetLineHeightPercentage(1.f);
+            }
+        }
+        const auto V = VerticalJustification == TEXT("TOP") ? VAlign_Top :
+            VerticalJustification == TEXT("BOTTOM") ? VAlign_Bottom : VAlign_Center;
+        Host->SetRunBounds(FVector2D(Layout->PaintWidth, Layout->Size.Y) * Scale, Justification, V, Layout->PaintScaleY);
+    }
+    return StringExtent;
+}
+
 FVector2D UWowTextBlock::MeasureRenderedText(float LayoutScale)
 {
     TakeWidget();
@@ -481,7 +634,7 @@ void UWowTextBlock::SetPixelSpacing(float Value)
 }
 TSharedRef<SWidget> UWowTextBlock::RebuildWidget()
 {
-    PlainWidget=Super::RebuildWidget(); Host=SNew(SBox); RebuildContent(); SetVerticalJustification(VerticalJustification); SetNonSpaceWrapping(NonSpaceWrapping); SetPixelSpacing(PixelSpacing); return Host.ToSharedRef();
+    PlainWidget=Super::RebuildWidget(); Host=SNew(SWowLabelHost); RebuildContent(); SetVerticalJustification(VerticalJustification); SetNonSpaceWrapping(NonSpaceWrapping); SetPixelSpacing(PixelSpacing); return Host.ToSharedRef();
 }
 void UWowTextBlock::SynchronizeProperties()
 {

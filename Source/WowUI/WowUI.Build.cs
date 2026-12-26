@@ -21,5 +21,6 @@ public class WowUI : ModuleRules
             : Path.Combine(ThirdParty, "lua", "liblua.a");
         if (!File.Exists(Library)) throw new BuildException("Build Lua 5.1 for the target platform; see README.md and BuildSupport/Windows/README.md.");
         PublicAdditionalLibraries.Add(Library);
+        AddEngineThirdPartyPrivateStaticDependencies(Target, "FreeType2", "UElibPNG", "zlib");
     }
 }

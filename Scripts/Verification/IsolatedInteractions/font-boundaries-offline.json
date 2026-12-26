@@ -1,0 +1,16 @@
+{
+  "description": "Compare a reused FontString with the 12340 1024x768 measurements for constrained text and fractional width.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and GetScreenHeight()>767 and GetScreenHeight()<769",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "local panel=CreateFrame('Frame','QAMeasureBounds',UIParent)\npanel:SetPoint('CENTER')\npanel:SetSize(160,160)\nlocal field=panel:CreateFontString('QAExtentText','OVERLAY')\nfield:SetPoint('TOPLEFT')\nlocal inherited=panel:CreateFontString(nil,'OVERLAY','GameFontNormal')\nlocal sx,sy=field:GetShadowOffset()\nlocal ix,iy=inherited:GetShadowOffset()\nassert(sx==0 and sy==0 and math.abs(ix-1)<.01 and math.abs(iy+1)<.01,'template shadow leaked or disappeared')\nlocal failures={}\nlocal function check(name,expectedW,expectedH)\n    local w,h=field:GetStringWidth(),field:GetStringHeight()\n    print(string.format('QA MEASURE %s %.2f actual=%.4f,%.4f expected=%.4f,%.4f',name,panel:GetScale(),w,h,expectedW,expectedH))\n    if math.abs(w-expectedW)>.05 or math.abs(h-expectedH)>.05 then table.insert(failures,name) end\nend\nfor _,row in ipairs({{1,138,36,65,14},{.75,141.3333,36,72,14.6667},{1.25,144.8,35.2,64.8,14.4}}) do\n    panel:SetScale(row[1])\n    field:SetFont('Fonts\\\\FRIZQT__.TTF',12,'')\n    field:SetWidth(72)\n    field:SetHeight(24)\n    field:SetText('Quest Log - Chapter One')\n    check('two',row[2],24)\n    field:SetText('Quest Log - Chapter One Extra Long Description')\n    check('two-long',row[2],24)\n    field:SetHeight(1)\n    field:SetText('Boots')\n    assert(math.abs(field:GetHeight()-1)<.01)\n    check('nominal-height',row[3],12)\n    field:SetWidth(71)\n    field:SetHeight(15)\n    field:SetFont('Fonts\\\\FRIZQT__.TTF',14,'OUTLINE')\n    field:SetText('Level 70')\n    check('fractional',row[4],row[5])\nend\npanel:Hide()\nassert(#failures==0,table.concat(failures,', '))"
+    }
+  ]
+}

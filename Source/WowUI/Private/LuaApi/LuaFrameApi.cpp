@@ -1704,7 +1704,11 @@ static int LF_FontStringSetFont(lua_State* L)
         Info.OutlineSettings.OutlineSize=FMath::RoundToInt(Width*Scale);
         return Info;
     };
-    if(auto* Text=GetTextBlockWidgetForTable(L,1)) Text->SetFont(RenderFont(Text->GetFont()));
+    if(auto* Text=GetTextBlockWidgetForTable(L,1))
+    {
+        Text->SetFont(RenderFont(Text->GetFont()));
+        if (C && C->FrameManager) C->FrameManager->InvalidateTextLayout();
+    }
     // UE 5.7 forwards the SetWidgetStyle argument's address to Slate. Keep it in
     // the widget's owned storage so later layout passes never read a stack copy.
     if(auto* Edit=GetEditBoxWidgetForTable(L)) { auto& Style=Edit->WidgetStyle; Style.SetFont(RenderFont(Style.TextStyle.Font)); Edit->SetWidgetStyle(Style); }
@@ -1741,9 +1745,38 @@ static int LF_FontStringGetFont(lua_State* L)
 	return 3;
 }
 
-// fontstring:GetStringWidth() -> approximate width
+static TOptional<FVector2D> GetFontStringExtent(lua_State* L)
+{
+    const auto* Ctx = WowLuaApi::GetContext(L);
+    auto* Label = Cast<UWowTextBlock>(GetTextBlockWidgetForTable(L, 1));
+    if (!Label || !Ctx || !Ctx->FrameManager || !TableRepresentsRegion(L, 1)) return {};
+    if (!Label->HasDisplayContent()) return FVector2D::ZeroVector;
+    lua_getfield(L, 1, "__name");
+    const FString Name = UTF8_TO_TCHAR(lua_tostring(L, -1) ? lua_tostring(L, -1) : "");
+    lua_pop(L, 1);
+    // Resolve only the requested region and its anchors, including scale and
+    // wrap constraints changed in this same FrameXML callback.
+    Ctx->FrameManager->GetRegionSize(Name);
+    return Label->GetStringExtent();
+}
+
+static int LF_FontStringGetStringHeight(lua_State* L)
+{
+    if (const auto Extent = GetFontStringExtent(L))
+    {
+        lua_pushnumber(L, Extent->Y);
+        return 1;
+    }
+    return LF_GetHeight(L);
+}
+
 static int LF_FontStringGetStringWidth(lua_State* L)
 {
+    if (const auto Extent = GetFontStringExtent(L))
+    {
+        lua_pushnumber(L, Extent->X);
+        return 1;
+    }
 	if(auto* TextBlock=GetTextBlockWidgetForTable(L,1))
 	{
         const auto* Ctx = WowLuaApi::GetContext(L);
@@ -1907,7 +1940,8 @@ static int LF_GetTexCoord(lua_State* L)
 static int LF_CreateFontString(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C || !C->FrameManager) { lua_pushnil(L); return 1; }
-    const FString Name=UTF8_TO_TCHAR(luaL_optstring(L,2,"")),Inherits=UTF8_TO_TCHAR(luaL_optstring(L,4,"GameFontNormal"));
+    // A missing template uses the fallback face without inheriting GameFontNormal's shadow and color.
+    const FString Name=UTF8_TO_TCHAR(luaL_optstring(L,2,"")),Inherits=UTF8_TO_TCHAR(luaL_optstring(L,4,""));
     const FString Layer=UTF8_TO_TCHAR(luaL_optstring(L,3,""));
     const FString Key=C->FrameManager->CreateFontStringRegion(GetFrameHandle(L),Name,Inherits);
     if(Key.IsEmpty()) { lua_pushnil(L); return 1; }
@@ -3812,7 +3846,7 @@ static const luaL_Reg FrameMethods[] =
 	{"SetVertexColor", LF_SetVertexColorDispatch},
 	{"GetTextWidth", LF_FontStringGetStringWidth},
 	{"GetStringWidth", LF_FontStringGetStringWidth},
-	{"GetStringHeight", LF_GetHeight},
+	{"GetStringHeight", LF_FontStringGetStringHeight},
 	{"SetAlphaGradient", [](lua_State* L)->int { lua_pushboolean(L,0); return 1; }},
 	{"SetTextHeight", [](lua_State* L)->int { return LF_TextHeight(L,false); }},
 	{"SetShadowOffset", [](lua_State* L)->int { return LF_TextShadow(L,true,false); }},

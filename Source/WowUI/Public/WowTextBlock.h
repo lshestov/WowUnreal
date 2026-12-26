@@ -4,7 +4,7 @@
 #include "WowTextBlock.generated.h"
 
 class FWowFrameManager;
-class SBox;
+class SWowLabelHost;
 class SRichTextBlock;
 class UTexture2D;
 struct FWowRichLabelState;
@@ -33,6 +33,8 @@ public:
     void InitializeLabel(FWowFrameManager* Frames,float Scale);
     virtual void SetText(FText InText) override;
     void RefreshRichStyle(float Scale=0);
+    TOptional<FVector2D> UpdateFontLayout(float OwnerScale, FVector2D Bounds);
+    TOptional<FVector2D> GetStringExtent() const { return StringExtent; }
     FVector2D MeasureRenderedText(float LayoutScale);
     float GetMinimumLineHeight() const;
     void EnableUnitNameEllipsis() { bUnitNameEllipsis = true; }
@@ -78,7 +80,8 @@ private:
     bool bUnitNameEllipsis = false;
     UPROPERTY(Transient) TArray<TObjectPtr<UTexture2D>> IconTextures;
     TSharedPtr<FWowRichLabelState> RichState;
-    TSharedPtr<SBox> Host;
+    TOptional<FVector2D> StringExtent;
+    TSharedPtr<SWowLabelHost> Host;
     TSharedPtr<SWidget> PlainWidget;
     TSharedPtr<SRichTextBlock> RichWidget;
     void RebuildContent();

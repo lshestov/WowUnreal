@@ -4,6 +4,7 @@
 #include "Fonts/SlateFontInfo.h"
 
 class FMpqManager;
+class FWowFontMetrics;
 
 /**
  * Manages WoW font loading from MPQ archives.
@@ -34,6 +35,7 @@ public:
 
 	/** Check if fonts are available */
 	bool IsInitialized() const { return bInitialized; }
+	FWowFontMetrics* GetMetrics() const { return Metrics.Get(); }
 
 private:
 	/** Extract a TTF font file from MPQ to the temp directory */
@@ -55,5 +57,6 @@ private:
 	// Available font paths
 	TMap<FString, FString> AvailableFonts;
 
+	TUniquePtr<FWowFontMetrics> Metrics;
 	bool bInitialized = false;
 };
