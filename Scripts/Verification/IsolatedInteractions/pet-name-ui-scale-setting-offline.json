@@ -1,0 +1,30 @@
+{
+  "description": "Apply the stock resolution checkbox and slider values and verify the long pet name moves and scales with the HUD.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"UIParent and PlayerFrame and PlayerFrame:IsVisible() and PlayerFrameManaBar and PetFrame and PetName and PetFrame_OnEvent and GetUnitName and VideoOptionsResolutionPanelUseUIScale and VideoOptionsResolutionPanelUseUIScale.SetValue and VideoOptionsResolutionPanelUIScaleSlider and VideoOptionsResolutionPanelUIScaleSlider.SetDisplayValue","timeout":30},
+    {"op":"offline_pet_tooltip_fixture","phase":"open"},
+    {"op":"lua_wait","condition":"UnitIsVisible('pet') and PetName:IsVisible() and PetName:GetText()=='Imp'","timeout":10},
+    {"op":"lua","code":"QAPetCvar={originalScale=GetCVar('uiScale'),originalEnabled=GetCVar('useUiScale'),name='Vengeful Harbinger of the Legion'}; VideoOptionsResolutionPanelUseUIScale:SetValue('0'); VideoOptionsResolutionPanelUIScaleSlider:SetValue(.75); local original=GetUnitName; GetUnitName=function(unit, ...) if unit=='pet' then return QAPetCvar.name end return original(unit, ...) end; local ok,err=pcall(PetFrame_OnEvent,PetFrame,'UNIT_NAME_UPDATE','pet'); GetUnitName=original; assert(ok,err); function QAPetCheck(request,enabled) local q=QAPetCvar; local root,player,pet=UIParent:GetEffectiveScale(),PlayerFrame:GetEffectiveScale(),PetFrame:GetEffectiveScale(); local left,bottom,width,height=PetName:GetRect(); local powerBottom=PlayerFrameManaBar:GetBottom(); local petLocal=PetFrame:GetScale(); local aspect=GetScreenWidth()/GetScreenHeight(); local screenHeight=GetScreenHeight()*root; local x,top,w=left*pet,screenHeight-(bottom+height)*pet,width*pet; local gap=powerBottom*player-(bottom+height)*pet; local function near(actual,expected,tolerance,label) assert(math.abs(actual-expected)<=tolerance,string.format('%s expected %.4f, got %.4f',label,expected,actual)) end; local factor=enabled and math.max(.64,math.min(request,aspect*.75)) or 1; near(tonumber(GetCVar('uiScale')),request,.001,'requested slider scale'); assert(GetCVarBool('useUiScale')==enabled and PetName:IsVisible() and PetName:GetText()==q.name and width>0 and height>0 and gap>0,'pet label, toggle or gap'); near(UIParent:GetScale(),factor,.001,'UIParent local scale'); near(GetScreenHeight()*factor,768,.05,'screen height in local units'); if not q.baseline then q.baseline={root=root,player=player,pet=pet,petLocal=petLocal,x=x,top=top,w=w,screenHeight=screenHeight,width=width,gap=gap} end; local b=q.baseline; near(root,b.root*factor,.001,'UIParent effective scale'); near(player,b.player*factor,.001,'PlayerFrame effective scale'); near(pet,b.pet*factor,.001,'PetFrame effective scale'); near(petLocal,b.petLocal,.001,'PetFrame local scale'); near(screenHeight,b.screenHeight,.05,'viewport height'); near(width,b.width,2,'local label width'); near(x,b.x*factor,.5,'rendered label left'); near(top,b.top*factor,2,'rendered label top'); near(w,b.w*factor,2,'rendered label width'); near(gap,b.gap*factor,2,'gap below the player resource bar'); print(string.format('QA PET SCALE CVAR requested=%.2f enabled=%s applied=%.4f root=%.4f player=%.4f pet=%.4f petLocal=%.2f rect=%.2f,%.2f,%.2f,%.2f rendered=%.2f,%.2f,%.2f gap=%.2f text=%q',request,tostring(enabled),factor,root,player,pet,petLocal,left,bottom,width,height,x,top,w,gap,PetName:GetText())) end"},
+    {"op":"wait","seconds":0.3},
+    {"op":"lua","code":"QAPetCheck(.75,false)"},
+    {"op":"capture","name":"01-cvar-baseline"},
+    {"op":"lua","code":"VideoOptionsResolutionPanelUseUIScale:SetValue('1')"},
+    {"op":"wait","seconds":0.3},
+    {"op":"lua","code":"QAPetCheck(.75,true)"},
+    {"op":"capture","name":"02-cvar-075"},
+    {"op":"lua","code":"VideoOptionsResolutionPanelUIScaleSlider:SetValue(.90)"},
+    {"op":"wait","seconds":0.3},
+    {"op":"lua","code":"QAPetCheck(.90,true)"},
+    {"op":"capture","name":"03-cvar-090"},
+    {"op":"lua","code":"VideoOptionsResolutionPanelUIScaleSlider:SetValue(1)"},
+    {"op":"wait","seconds":0.3},
+    {"op":"lua","code":"QAPetCheck(1,true)"},
+    {"op":"capture","name":"04-cvar-100"},
+    {"op":"lua","code":"VideoOptionsResolutionPanelUseUIScale:SetValue('0'); VideoOptionsResolutionPanelUIScaleSlider:SetValue(.75)"},
+    {"op":"wait","seconds":0.3},
+    {"op":"lua","code":"QAPetCheck(.75,false); VideoOptionsResolutionPanelUseUIScale:SetValue(QAPetCvar.originalEnabled); VideoOptionsResolutionPanelUIScaleSlider:SetValue(tonumber(QAPetCvar.originalScale)); PetFrame_OnEvent(PetFrame,'UNIT_NAME_UPDATE','pet'); QAPetCheck=nil; QAPetCvar=nil"},
+    {"op":"offline_pet_tooltip_fixture","phase":"clear"}
+  ]
+}

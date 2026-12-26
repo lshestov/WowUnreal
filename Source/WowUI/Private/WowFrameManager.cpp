@@ -179,6 +179,7 @@ void FWowFrameManager::Initialize(UCanvasPanel* InRootCanvas)
 
 		Frames.Add(UIParentHandle, MoveTemp(UIParentEntry));
 		NameToHandle.Add(TEXT("UIParent"), UIParentHandle);
+		if (InterfaceScaleOverride.IsSet()) UpdateInterfaceScale();
 
 		// Check DPI / application scale — on Retina displays, Slate operates
 		// in physical pixels while GetViewportSize returns logical pixels.
@@ -327,7 +328,7 @@ bool FWowFrameManager::PlaceFrameAboveNativeWindows(int64 Handle, UCanvasPanel& 
     NewSlot->SetLayout(Layout);
     NewSlot->SetZOrder(Order);
     FrameAboveNativeWindows = Handle;
-    UpdateFrameVisibility(Handle);
+    ApplyAnchors(Widget, *GetFrameDef(Handle));
     return true;
 }
 
@@ -1745,6 +1746,7 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 	{
 		const auto Root=GetFrameRect(TEXT("UIParent"));
 		Resolved.Width=Root.W; Resolved.Height=Root.H; Resolved.bSetAllPoints=true;
+		if (InterfaceScaleOverride.IsSet()) Resolved.Scale = GetFrameScale(FindFrame(Resolved.Name));
 	}
 	if (Resolved.Name.IsEmpty() && !Resolved.bVirtual)
 	{
@@ -3330,22 +3332,25 @@ void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
 	if(State->AnchorType!=TEXT("ANCHOR_NONE") && State->AnchorType!=TEXT("ANCHOR_PRESERVE"))
 	{
 		const auto Root=GetFrameRect(TEXT("UIParent")); const auto Owner=GetLayoutRect(State->OwnerHandle);
-		FVector2D P=LastPointerPosition/RawViewportScale+FVector2D(16,-TooltipHeight-12);
+		const float Scale = GetEffectiveFrameScale(TooltipHandle);
+		// Cursor and owner geometry are in screen units. Convert them to tooltip units before setting the anchor.
+		FVector2D P = LastPointerPosition / (RawViewportScale * Scale) + FVector2D(16, -TooltipHeight - 12);
 		if(State->OwnerHandle>=0 && !State->AnchorType.Contains(TEXT("CURSOR")))
 		{
 			// A new line or a late item template changes the tooltip size, not the owner point.
 			FWowAnchor Placement;
 			if (TooltipOwnerPoints(State->AnchorType, Placement))
 			{
-				P = FVector2D(Owner.X, Owner.Y)
-					+ GetAnchorPointOffset(Placement.RelativePoint, Owner.Z, Owner.W)
+				P = (FVector2D(Owner.X, Owner.Y)
+					+ GetAnchorPointOffset(Placement.RelativePoint, Owner.Z, Owner.W)) / Scale
 					- GetAnchorPointOffset(Placement.Point, TooltipWidth, TooltipHeight);
 			}
-			else P = FVector2D(Owner.X + Owner.Z + 8, Owner.Y);
+			else P = FVector2D(Owner.X + Owner.Z, Owner.Y) / Scale + FVector2D(8, 0);
 		}
         P+=FVector2D(State->AnchorOffset.X,-State->AnchorOffset.Y);
 		FWowAnchor Anchor; Anchor.Point=Anchor.RelativePoint=EWowAnchorPoint::TOPLEFT; Anchor.RelativeTo=TEXT("UIParent");
-		Anchor.OffsetX=FMath::Clamp(float(P.X),4.f,FMath::Max(4.f,Root.W-TooltipWidth-4)); Anchor.OffsetY=-FMath::Clamp(float(P.Y),4.f,FMath::Max(4.f,Root.H-TooltipHeight-4));
+		Anchor.OffsetX = FMath::Clamp(float(P.X), 4.f, FMath::Max(4.f, Root.W / Scale - TooltipWidth - 4));
+		Anchor.OffsetY = -FMath::Clamp(float(P.Y), 4.f, FMath::Max(4.f, Root.H / Scale - TooltipHeight - 4));
 		SetFrameAnchors(TooltipHandle,{Anchor});
 	}
 }

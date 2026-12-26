@@ -566,6 +566,7 @@ void UWowUIManager::RaiseItemTooltips()
         auto* NewSlot = CursorCanvas->AddChildToCanvas(Widget);
         NewSlot->SetLayout(Layout);
         NewSlot->SetZOrder(Order);
+        FrameManager->InvalidateTextLayout();
     }
 }
 

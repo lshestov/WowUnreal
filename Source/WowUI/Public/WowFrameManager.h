@@ -160,6 +160,7 @@ public:
 	FString CreateTextureRegion(int64 Parent,const FString& Name,const FString& Layer,const FString& Inherits);
 	void InvalidateTextLayout() { FrameRects.Reset(); bLayoutDirty=true; }
 	void SetFrameScale(int64 Handle, float Scale);
+	void SetInterfaceScaleOverride(TOptional<float> Scale);
 	float GetFrameScale(int64 Handle) const;
 	float GetEffectiveFrameScale(int64 Handle) const;
 	FVector4 GetLayoutRect(int64 Handle);
@@ -573,6 +574,8 @@ private:
 	bool bLayoutDirty = false;
 	TSet<FString> ResolvingRects;
 	FVector2D LayoutViewport = FVector2D::ZeroVector;
+	TOptional<float> InterfaceScaleOverride;
+	void UpdateInterfaceScale();
 	FFrameRect CalculateFrameRect(const FWowFrameDef& Def);
     bool HasExternalRegionAnchors(const FWowFrameDef& Def);
 

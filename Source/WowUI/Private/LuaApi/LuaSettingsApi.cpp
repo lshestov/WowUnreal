@@ -39,8 +39,10 @@ UWorld* World(lua_State* L)
 }
 AWowAudioManager* ResolveAudioManager(lua_State* L) { auto* W=World(L); return W?Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(W,AWowAudioManager::StaticClass())):nullptr; }
 bool Preference(lua_State* L,const FString& Name,FString& Value);
-struct FEffectOption { const TCHAR* Name; const TCHAR* Default; float Minimum,Maximum; };
-const FEffectOption EffectOptions[]={
+struct FNumericOption { const TCHAR* Name; const TCHAR* Default; float Minimum,Maximum; };
+constexpr FNumericOption UiScale{TEXT("uiscale"), TEXT("1"), .64f, 1.f};
+constexpr FNumericOption UseUiScale{TEXT("useuiscale"), TEXT("0"), 0.f, 1.f};
+const FNumericOption EffectOptions[]={
     {TEXT("farclip"),TEXT("350"),WowRenderPolicy::ViewDistanceSliderMin,WowRenderPolicy::ViewDistanceSliderMax}, {TEXT("terrainmip"),TEXT("0"),0,1},
     {TEXT("particledensity"),TEXT("1"),.1f,1}, {TEXT("environmentdetail"),TEXT("1"),.5f,1.5f},
     {TEXT("groundeffectdensity"),TEXT("16"),16,64}, {TEXT("groundeffectdist"),TEXT("70"),70,140},
@@ -51,20 +53,44 @@ const FEffectOption EffectOptions[]={
     {TEXT("ffxglow"),TEXT("1"),0,1}, {TEXT("ffxdeath"),TEXT("1"),0,1},
     {TEXT("projectedtextures"),TEXT("0"),0,1}
 };
-const FEffectOption* EffectOption(const FString& Name)
+bool IsInterfaceScaleOption(const FString& Name)
 {
+    return Name == UiScale.Name || Name == UseUiScale.Name;
+}
+const FNumericOption* NumericOption(const FString& Name)
+{
+    if (Name == UiScale.Name) return &UiScale;
+    if (Name == UseUiScale.Name) return &UseUiScale;
     for(const auto& Option:EffectOptions) if(Name==Option.Name) return &Option;
     return nullptr;
 }
 FString SettingValue(const FString& Name,const FString& Value)
 {
-    if(const auto* Option=EffectOption(Name))
+    if (Name == UseUiScale.Name)
+        return Value.ToBool() || FCString::Atoi(*Value) != 0 ? TEXT("1") : TEXT("0");
+    if(const auto* Option=NumericOption(Name))
     {
         if(!Value.IsNumeric()) return Option->Default;
         const float Number=FCString::Atof(*Value);
         return FMath::IsFinite(Number)?FString::Printf(TEXT("%.6g"),double(FMath::Clamp(Number,Option->Minimum,Option->Maximum))):Option->Default;
     }
     return Value;
+}
+void ApplyInterfaceScaleSettings(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->FrameManager) return;
+
+    FString Enabled = UseUiScale.Default;
+    Preference(L, UseUiScale.Name, Enabled);
+    TOptional<float> Override;
+    if (SettingValue(UseUiScale.Name, Enabled) == TEXT("1"))
+    {
+        FString Value = UiScale.Default;
+        Preference(L, UiScale.Name, Value);
+        Override = FCString::Atof(*SettingValue(UiScale.Name, Value));
+    }
+    Context->FrameManager->SetInterfaceScaleOverride(Override);
 }
 void SetGlow(const FString& Value)
 {
@@ -79,6 +105,7 @@ int CvarLimit(lua_State* L,bool Maximum)
     else if(Name==TEXT("extshadowquality")) High=4;
     else if(Name==TEXT("maxfps")) High=360;
     else if(Name==TEXT("gamma")) { Low=.5f; High=1.5f; }
+    else if(Name==UiScale.Name) { Low=UiScale.Minimum; High=UiScale.Maximum; }
     else if(Name!=TEXT("terrainmip") && Name!=TEXT("ffxglow"))
     {
         // Unbounded/unknown CVars must leave the original FrameXML range intact.
@@ -89,12 +116,6 @@ int CvarLimit(lua_State* L,bool Maximum)
 }
 bool NativeValue(lua_State* L,const FString& Name,FString& Value)
 {
-    if(Name==TEXT("uiscale"))
-    {
-        const auto* C=WowLuaApi::GetContext(L);
-        Value=FString::SanitizeFloat(C && C->FrameManager?C->FrameManager->GetUIScale():1.f);
-        return true;
-    }
     auto* W=World(L); if(!W) return false;
     if(auto* Render=W->GetSubsystem<UWowRenderSettings>())
     {
@@ -186,7 +207,7 @@ int GetCvar(lua_State* L)
     const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(L,1))).ToLower(); FString Value;
     if(NativeValue(L,Name,Value) || Preference(L,Name,Value)) { Value=SettingValue(Name,Value); if(Name==TEXT("lasttalkedtogm") && Value==TEXT("0")) Value.Reset(); lua_pushstring(L,TCHAR_TO_UTF8(*Value)); return 1; }
     if(Name==TEXT("showtutorials")) { lua_pushstring(L,"1"); return 1; }
-    if(const auto* Option=EffectOption(Name)) { lua_pushstring(L,TCHAR_TO_UTF8(Option->Default)); return 1; }
+    if(const auto* Option=NumericOption(Name)) { lua_pushstring(L,TCHAR_TO_UTF8(Option->Default)); return 1; }
     lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_call(L,1,1); return 1;
 }
 int SetCvar(lua_State* L)
@@ -198,9 +219,11 @@ int SetCvar(lua_State* L)
     lua_getglobal(L,"IdleWowUIState"); if(!lua_istable(L,-1)) { lua_pop(L,1); lua_newtable(L); lua_pushvalue(L,-1); lua_setglobal(L,"IdleWowUIState"); }
     lua_pushstring(L,TCHAR_TO_UTF8(*Value)); lua_setfield(L,-2,TCHAR_TO_UTF8(*(TEXT("cvar_")+Name))); lua_pop(L,1);
     lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_pushvalue(L,2); lua_call(L,2,0);
+    const bool bInterfaceScale = IsInterfaceScaleOption(Name);
+    if (bInterfaceScale) ApplyInterfaceScaleSettings(L);
     if(Changed)
     {
-        ApplyNative(L,Name,Value);
+        if (!bInterfaceScale) ApplyNative(L,Name,Value);
         const FString Event=lua_isstring(L,3)?UTF8_TO_TCHAR(lua_tostring(L,3)):Name.ToUpper();
         if(auto* C=WowLuaApi::GetContext(L); C && C->EventSystem) C->EventSystem->FireEvent(TEXT("CVAR_UPDATE"),{Event,Value});
     }
@@ -221,11 +244,30 @@ TArray<FIntPoint> Resolutions()
 void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
 {
     // The world subsystem can outlive a character's FrameXML VM and preferences.
-    FString FarClip = EffectOption(TEXT("farclip"))->Default;
+    FString FarClip = NumericOption(TEXT("farclip"))->Default;
     Preference(L, TEXT("farclip"), FarClip);
     ApplyNative(L, TEXT("farclip"), SettingValue(TEXT("farclip"), FarClip), SettingsWorld);
     lua_getglobal(L,"IdleWowUIState");
-    if(lua_istable(L,-1)) { lua_pushnil(L); while(lua_next(L,-2)) { if(lua_type(L,-2)==LUA_TSTRING && lua_isstring(L,-1)) { const FString Key=UTF8_TO_TCHAR(lua_tostring(L,-2)); if(Key.StartsWith(TEXT("cvar_")) && Key!=TEXT("cvar_farclip")) ApplyNative(L,Key.Mid(5),SettingValue(Key.Mid(5),UTF8_TO_TCHAR(lua_tostring(L,-1)))); } lua_pop(L,1); } } lua_pop(L,1);
+    if (lua_istable(L, -1))
+    {
+        lua_pushnil(L);
+        while (lua_next(L, -2))
+        {
+            if (lua_type(L, -2) == LUA_TSTRING && lua_isstring(L, -1))
+            {
+                const FString Key = UTF8_TO_TCHAR(lua_tostring(L, -2));
+                if (Key.StartsWith(TEXT("cvar_")))
+                {
+                    const FString Name = Key.Mid(5);
+                    if (Name != TEXT("farclip") && !IsInterfaceScaleOption(Name))
+                        ApplyNative(L, Name, SettingValue(Name, UTF8_TO_TCHAR(lua_tostring(L, -1))));
+                }
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+    ApplyInterfaceScaleSettings(L);
 }
 void WowLuaApi::RegisterSettingsApi(lua_State* L)
 {
@@ -245,7 +287,7 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
     lua_getglobal(L,"GetCVarDefault"); lua_pushcclosure(L,[](lua_State* S)->int {
         const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(S,1))).ToLower();
         if(Name==TEXT("gamma") || Name==TEXT("gxwindow") || Name==TEXT("showtutorials")) { lua_pushstring(S,"1"); return 1; }
-        if(const auto* Option=EffectOption(Name)) { lua_pushstring(S,TCHAR_TO_UTF8(Option->Default)); return 1; }
+        if(const auto* Option=NumericOption(Name)) { lua_pushstring(S,TCHAR_TO_UTF8(Option->Default)); return 1; }
         lua_pushvalue(S,lua_upvalueindex(1)); lua_pushvalue(S,1); lua_call(S,1,1); return 1;
     },1); lua_setglobal(L,"GetCVarDefault");
     Register(L,"GetCVarMin",[](lua_State* S)->int { return CvarLimit(S,false); });

@@ -1417,6 +1417,13 @@ static int L_GetCursorPosition(lua_State* L)
 }
 static int L_GetScreenWidth(lua_State* L)
 {
+    if (const auto* C = WowLuaApi::GetContext(L); C && C->FrameManager)
+    {
+        auto& Frames = *C->FrameManager;
+        const int64 Root = Frames.FindFrame(TEXT("UIParent"));
+        lua_pushnumber(L, Frames.GetLayoutRect(Root).Z / Frames.GetEffectiveFrameScale(Root));
+        return 1;
+    }
     FVector2D Size(1920, 1080);
     if (GEngine && GEngine->GameViewport)
     {
@@ -1430,6 +1437,13 @@ static int L_GetScreenWidth(lua_State* L)
 
 static int L_GetScreenHeight(lua_State* L)
 {
+    if (const auto* C = WowLuaApi::GetContext(L); C && C->FrameManager)
+    {
+        auto& Frames = *C->FrameManager;
+        const int64 Root = Frames.FindFrame(TEXT("UIParent"));
+        lua_pushnumber(L, Frames.GetLayoutRect(Root).W / Frames.GetEffectiveFrameScale(Root));
+        return 1;
+    }
     // WoW's base UI height is always 768 units
     lua_pushnumber(L, 768.0);
     return 1;

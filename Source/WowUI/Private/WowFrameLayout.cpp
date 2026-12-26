@@ -1,5 +1,6 @@
 #include "WowTextBlock.h"
 #include "WowBackdropWidget.h"
+#include "WowEventSystem.h"
 #include "WowFrameManager.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -94,6 +95,32 @@ void FWowFrameManager::SetFrameScale(int64 Handle, float Scale)
     Entry->Def.Scale = Scale;
     FrameRects.Empty(); bLayoutDirty=true;
     if(Entry->Widget.IsValid()) ApplyAnchors(Entry->Widget.Get(),Entry->Def);
+}
+
+void FWowFrameManager::SetInterfaceScaleOverride(TOptional<float> Scale)
+{
+    if (InterfaceScaleOverride == Scale) return;
+    InterfaceScaleOverride = Scale;
+    UpdateInterfaceScale();
+}
+
+void FWowFrameManager::UpdateInterfaceScale()
+{
+    const int64 Root = FindFrame(TEXT("UIParent"));
+    if (Root < 0) return;
+
+    float Scale = 1.f;
+    if (InterfaceScaleOverride.IsSet())
+    {
+        const auto Screen = GetLayoutRect(Root);
+        const float Aspect = Screen.Z / Screen.W;
+        const float RequestedScale = InterfaceScaleOverride.GetValue();
+        const float ConstrainedScale = Aspect < 4.f / 3.f ? FMath::Min(RequestedScale, Aspect * .75f) : RequestedScale;
+        Scale = FMath::Max(ConstrainedScale, .64f);
+    }
+    if (FMath::IsNearlyEqual(Scale, GetFrameScale(Root))) return;
+    SetFrameScale(Root, Scale);
+    if (EventSystem) EventSystem->FireEvent(TEXT("UPDATE_FLOATING_CHAT_WINDOWS"));
 }
 
 bool FWowFrameManager::HasExternalRegionAnchors(const FWowFrameDef& Def)
@@ -363,14 +390,19 @@ void FWowFrameManager::ApplyAnchors(UWidget* Widget, const FWowFrameDef& Def)
     if (!Slot) return;
     const auto Parent = GetFrameRect(Def.Parent);
     const auto Rect = CalculateFrameRect(Def);
-    const float ParentScale = GetEffectiveFrameScale(FindFrame(Def.Parent));
+    const int64 ParentHandle = FindFrame(Def.Parent);
+    const float ParentScale = GetEffectiveFrameScale(ParentHandle);
+    // The bootstrap root and detached tooltip/modal canvases do not supply UIParent's Slate transform.
+    const bool bApplyRootTransform = Def.Parent == TEXT("UIParent") && Widget->GetParent() != GetWidgetForHandle(ParentHandle);
+    const float ParentRenderScale = bApplyRootTransform ? 1.f : ParentScale;
+    const float RenderScale = bApplyRootTransform ? ParentScale * Def.Scale : Def.Scale;
     Slot->SetAutoSize(false);
     Slot->SetAnchors(FAnchors(0, 0));
     Slot->SetAlignment(FVector2D::ZeroVector);
-    Slot->SetPosition(FVector2D(Rect.X - Parent.X, Rect.Y - Parent.Y) * (UIScale / ParentScale));
+    Slot->SetPosition(FVector2D(Rect.X - Parent.X, Rect.Y - Parent.Y) * (UIScale / ParentRenderScale));
     Slot->SetSize(FVector2D(Rect.W, Rect.H) * (UIScale / (ParentScale * Def.Scale)));
     Widget->SetRenderTransformPivot(FVector2D::ZeroVector);
-    Widget->SetRenderScale(FVector2D(Def.Scale));
+    Widget->SetRenderScale(FVector2D(RenderScale));
     // CreateWidgetForFrame lays out the widget before registering its handle.
     const int64 Handle=FindFrame(Def.Name);
     if(GetWidgetForHandle(Handle)==Widget) UpdateFrameVisibility(Handle);
@@ -580,6 +612,7 @@ void FWowFrameManager::UpdateViewportLayout()
         UIScale = RawViewportScale / FMath::Max(Dpi, 0.01f);
         FrameRects.Add(TEXT("UIParent"), FFrameRect(0, 0, Viewport.X / RawViewportScale, 768));
         if(auto* Root=Frames.Find(FindFrame(TEXT("UIParent")))) { Root->Def.Width=Viewport.X/RawViewportScale; Root->Def.Height=768; }
+        if (InterfaceScaleOverride.IsSet()) UpdateInterfaceScale();
         bLayoutDirty = true;
     }
     if (bLayoutDirty) RefreshLayout();
