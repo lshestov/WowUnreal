@@ -1812,6 +1812,7 @@ void AWowGameplayController::PrepareCharacterSelect()
     TransportPlayback.Reset();
     bAwaitingTransportWorldSpawn = false;
     RenderedCreatureDisplays.Reset();
+    RemotePlayerSpawnFloorOffsets.Reset();
     NpcGroundOffsets.Reset(); NpcReferenceFeet.Reset(); LocalPlayerAppearance.Reset();
     bHasServerPosition=false;
     LastSentMovementFlags = 0;
@@ -2824,6 +2825,7 @@ void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 	// Only spawn models for units and players
 	if (!Entity.IsUnit() && !Entity.IsPlayer()) return;
 
+	RemotePlayerSpawnFloorOffsets.Remove(Entity.Guid);
 	// Skip if already spawned
 	if (SpawnedEntityActors.Contains(Entity.Guid)) return;
 
@@ -2911,6 +2913,7 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
     StopAuthoredCastEffects(Guid,0,0); LastVisualLaunches.Remove(Guid);
 	NpcGroundOffsets.Remove(Guid);
 	NpcReferenceFeet.Remove(Guid);
+    RemotePlayerSpawnFloorOffsets.Remove(Guid);
     DeadEntityGuids.Remove(Guid);
 
 	TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Guid);
@@ -2980,6 +2983,7 @@ void AWowGameplayController::SpawnEntityModel(const FWowEntity& Entity)
 
 		if (RaceId > 0)
 		{
+			UEPos = ResolveRemotePlayerSpawnPosition(Entity, UEPos);
 			auto Race = static_cast<FWowCharacterBuilder::ERace>(RaceId);
 			auto Gender = static_cast<FWowCharacterBuilder::EGender>(GenderId);
 
@@ -3180,6 +3184,45 @@ void AWowGameplayController::UpdateEntityFacing(const FWowEntity& Entity, AActor
     Actor->SetActorRotation(FRotator(0,Yaw,0));
 }
 
+FVector AWowGameplayController::ResolveRemotePlayerSpawnPosition(const FWowEntity& Entity, const FVector& Position)
+{
+    const auto& Move = Entity.Movement;
+    if (!Move.bPositionFromCreate || Position.IsZero() || Position.ContainsNaN()) return Position;
+
+    using namespace WowMovementFlags;
+    constexpr uint32 NonGrounded = FALLING | FALLING_FAR | WATER_WALK | SAFE_FALL | SPLINE_ELEVATION;
+    // Walking into visibility already has a meaningful path. A stationary create can still contain
+    // the realm's saved feet height while the joining client loads its collision and finds the floor.
+    if (Entity.GetFieldByte(UnitField::BYTES_1, 0) != WowStandState::STAND ||
+        !UsesRemoteFootMovement(Entity, ControlledUnitGuid) ||
+        (Move.MoveFlags & (NonGrounded | WowLocalMovement::HorizontalMask)))
+    {
+        RemotePlayerSpawnFloorOffsets.Add(Entity.Guid, 0.0);
+        return Position;
+    }
+    if (const double* Offset = RemotePlayerSpawnFloorOffsets.Find(Entity.Guid))
+        return Position + FVector(0, 0, *Offset);
+
+    // The audited bank create is about 105 cm high. Search just below the peer's own Z
+    // and let any immediately overlying surface veto the drop. Never use the observer's floor.
+    constexpr float MaxDropCm = 125.0f;
+    constexpr float NearbySurfaceAboveCm = 50.0f;
+    const auto* WorldManager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(this, AWowWorldManager::StaticClass()));
+    if (WorldManager && WorldManager->IsGroundSupportStreamingAt(Position, MaxDropCm)) return Position;
+
+    double Offset = 0.0;
+    FHitResult Floor;
+    if (FWowWorldCollision::FindFloor(GetWorld(), Position, nullptr, Floor, NearbySurfaceAboveCm, MaxDropCm) &&
+        !GetTransportSurfaceGuid(Floor.GetActor()))
+    {
+        constexpr double FloorClearanceCm = 2.0;
+        const double Drop = Position.Z - Floor.ImpactPoint.Z - FloorClearanceCm;
+        if (Drop > 5.0) Offset = -Drop;
+    }
+    RemotePlayerSpawnFloorOffsets.Add(Entity.Guid, Offset);
+    return Position + FVector(0, 0, Offset);
+}
+
 void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
 {
 	if (!ConnectionManager) return;
@@ -3244,7 +3287,7 @@ void AWowGameplayController::UpdateEntitySplineMovement(float DeltaTime)
             else if (UsesRemoteFootMovement(Entity, ControlledUnitGuid) && Entity.Movement.Position != FVector::ZeroVector)
             {
                 AActor& Actor = *ActorPtr->Get();
-                const FVector Goal = FWowCoordinate::WowToUE(Entity.Movement.Position);
+                const FVector Goal = ResolveRemotePlayerSpawnPosition(Entity, FWowCoordinate::WowToUE(Entity.Movement.Position));
                 const FVector Current = Actor.GetActorLocation();
                 if (!Goal.ContainsNaN() && !Current.Equals(Goal))
                 {

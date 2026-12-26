@@ -116,6 +116,7 @@ private:
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
     friend class FIdleWowNpcFacingTest;
+    friend class FIdleWowRemotePlayerSpawnFloorTest;
     friend class FIdleWowInvisibleCreatureModelTest;
     friend class FIdleWowSelfBotMovementTest;
     friend class FIdleWowNpcFamilyScaleTest;
@@ -494,6 +495,8 @@ private:
     void CacheWorldResources();
 
     // Entity movement interpolation
+    FVector ResolveRemotePlayerSpawnPosition(const FWowEntity& Entity, const FVector& Position);
+    TMap<uint64, double> RemotePlayerSpawnFloorOffsets;
     void UpdateEntitySplineMovement(float DeltaTime);
     void UpdateEntityFacing(const FWowEntity& Entity, AActor* Actor) const;
 

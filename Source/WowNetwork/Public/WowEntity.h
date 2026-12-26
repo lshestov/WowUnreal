@@ -84,6 +84,7 @@ namespace WowMovementFlag2
 struct WOWNETWORK_API FWowMovementInfo
 {
     FVector Position = FVector::ZeroVector;
+    bool bPositionFromCreate = false;
     float Orientation = 0.0f;
     uint32 MoveFlags = 0;
     uint16 MoveFlags2 = 0;
@@ -111,6 +112,7 @@ struct WOWNETWORK_API FWowMovementInfo
     int8 TransportSeat = -1;
     void FollowTransport(const FWowMovementInfo& Base)
     {
+        bPositionFromCreate = false;
         Position = Base.Position + TransportOffset.RotateAngleAxis(FMath::RadiansToDegrees(Base.Orientation), FVector::UpVector);
         Orientation = Base.Orientation + TransportOrientation;
     }

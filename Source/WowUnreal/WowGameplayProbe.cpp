@@ -318,6 +318,8 @@ struct FWowGameplayProbe
         TWeakObjectPtr<AActor> Actor;
         FVector InitialNetwork = FVector::ZeroVector;
         FVector GroundNetwork = FVector::ZeroVector;
+        double CreateAt = 0.0;
+        double FirstRelayAt = 0.0;
         double RelayAt = 0.0;
         double LandingAt = 0.0;
         double StoppedAt = 0.0;
@@ -334,10 +336,40 @@ struct FWowGameplayProbe
         auto& Entities = C.ConnectionManager->PacketHandler.EntityManager;
         const auto* Player = Entities.FindPlayer(Guid);
         AActor* Actor = C.SpawnedEntityActors.FindRef(Guid).Get();
-        if (!Player || Guid == Entities.LocalPlayerGuid || !IsValid(Actor) || Player->GetHealth() <= 0)
+        if (!Player || Guid == Entities.LocalPlayerGuid || Player->GetHealth() <= 0)
             return false;
 
         const auto& Move = Player->Movement;
+        auto& Pose = RemotePlayerPose;
+        const FVector Network = FWowCoordinate::WowToUE(Move.Position);
+        if (Phase == TEXT("entry"))
+        {
+            if (!Move.bPositionFromCreate)
+            {
+                Failure = TEXT("Observer missed the remote player's create before the first position relay");
+                return false;
+            }
+            if (!bInvoked)
+            {
+                bInvoked = true;
+                Pose = {};
+                Pose.CreateAt = Now;
+                Pose.InitialNetwork = Network;
+                const auto Row = MakeShared<FJsonObject>();
+                Row->SetStringField(TEXT("guid"), LexToString(Guid));
+                Row->SetNumberField(TEXT("frame"), double(GFrameCounter));
+                Row->SetNumberField(TEXT("networkZCm"), Network.Z);
+                Row->SetBoolField(TEXT("modelReady"), IsValid(Actor));
+                Inspections->SetObjectField(Label + TEXT("-create-packet"), Row);
+                if (FMath::Abs(Move.Position.Z - Step.GetNumberField(TEXT("initialZ"))) > 0.02)
+                {
+                    Failure = TEXT("Remote create carried a different Z from the fixture");
+                    return false;
+                }
+            }
+        }
+        if (!IsValid(Actor)) return false;
+
         const bool bAirborne = (Move.MoveFlags & (WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR)) != 0;
         constexpr uint32 Locomotion = WowLocalMovement::VerticalMask |
             WowLocalMovement::VerticalModes | WowMovementFlags::ON_TRANSPORT | WowMovementFlags::DISABLE_GRAVITY |
@@ -350,7 +382,6 @@ struct FWowGameplayProbe
             return false;
         }
 
-        const FVector Network = FWowCoordinate::WowToUE(Move.Position);
         const FVector Actual = Actor->GetActorLocation();
         const double ErrorCm = FVector::Dist(Actual, Network);
         const auto Record = [&](const FString& Suffix, double At)
@@ -368,13 +399,32 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("peakNetworkRiseCm"), RemotePlayerPose.PeakNetworkRiseCm);
             Row->SetNumberField(TEXT("peakVisualRiseCm"), RemotePlayerPose.PeakVisualRiseCm);
             Row->SetBoolField(TEXT("airborne"), bAirborne);
+            Row->SetBoolField(TEXT("positionFromCreate"), Move.bPositionFromCreate);
             Inspections->SetObjectField(Label + Suffix, Row);
             UE_LOG(LogTemp, Log, TEXT("GameplayProbe: remote pose %s guid=%llu visualZCm=%.2f networkZCm=%.2f errorCm=%.2f"),
                 *(Label + Suffix), Guid, Actual.Z, Network.Z, ErrorCm);
         };
-        auto& Pose = RemotePlayerPose;
         constexpr double SettleSeconds = 0.7;
         constexpr double MaxPositionErrorCm = 5.0;
+        if (Phase == TEXT("entry"))
+        {
+            const double Age = Now - Pose.CreateAt;
+            const double FloorZ = Step.GetNumberField(TEXT("floorZ")) * FWowCoordinate::SCALE;
+            if (bAirborne || FVector::Dist2D(Actual, Pose.InitialNetwork) > MaxPositionErrorCm ||
+                FMath::Abs(Actual.Z - FloorZ) > MaxPositionErrorCm)
+            {
+                Record(TEXT("-pre-relay"), Pose.CreateAt);
+                Failure = TEXT("Remote create did not render on its own floor before the first position relay");
+                return false;
+            }
+            if (Age < Step.GetNumberField(TEXT("minCreateSeconds"))) return false;
+            Pose.Actor = Actor;
+            Record(TEXT("-pre-relay"), Pose.CreateAt);
+            FString CaptureName;
+            if (Step.TryGetStringField(TEXT("captureName"), CaptureName) && FrameFromSide(C, *Actor, 400.0))
+                FScreenshotRequest::RequestScreenshot(Output / (CaptureName + TEXT(".png")), true, false);
+            return true;
+        }
 
         if (Phase == TEXT("spawn") && !bInvoked)
         {
@@ -383,8 +433,8 @@ struct FWowGameplayProbe
             Pose.Actor = Actor;
             Pose.InitialNetwork = Network;
             Record(TEXT("-created"), Now);
-            if (bAirborne || FMath::Abs(Move.Position.Z - Step.GetNumberField(TEXT("initialZ"))) > .02 || ErrorCm > 5.0)
-                Failure = TEXT("Observer missed the remote player's untouched spawn pose");
+            if (bAirborne || FMath::Abs(Move.Position.Z - Step.GetNumberField(TEXT("initialZ"))) > .02)
+                Failure = TEXT("Observer missed the remote player's initial network pose");
             return false;
         }
         if (Pose.Actor.Get() != Actor)
@@ -412,6 +462,35 @@ struct FWowGameplayProbe
             Record(TEXT("-settled"), Pose.RelayAt);
             if (FVector::Dist(Pose.GroundNetwork, Network) > MaxPositionErrorCm || ErrorCm > MaxPositionErrorCm)
                 Failure = TEXT("Remote player did not visually converge after the first stationary position correction");
+            return Failure.IsEmpty();
+        }
+
+        if (Phase == TEXT("relay"))
+        {
+            if (Move.bPositionFromCreate) return false;
+            if (Pose.FirstRelayAt == 0.0)
+            {
+                Pose.FirstRelayAt = Now;
+                Record(TEXT("-first-relay"), Pose.CreateAt);
+            }
+            const double FloorZ = Step.GetNumberField(TEXT("floorZ")) * FWowCoordinate::SCALE;
+            if (bAirborne || FVector::Dist2D(Network, Pose.InitialNetwork) > MaxPositionErrorCm)
+            {
+                Failure = TEXT("Remote player moved before the settled entry measurement");
+                return false;
+            }
+            if (FMath::Abs(Network.Z - FloorZ) > MaxPositionErrorCm) return false;
+            if (Pose.RelayAt == 0.0)
+            {
+                Pose.RelayAt = Now;
+                Pose.GroundNetwork = Network;
+                Record(TEXT("-relay"), Pose.FirstRelayAt);
+                return false;
+            }
+            if (Now - Pose.RelayAt < SettleSeconds) return false;
+            Record(TEXT("-settled"), Pose.RelayAt);
+            if (ErrorCm > MaxPositionErrorCm)
+                Failure = TEXT("Remote player did not visually converge after its first settled position relay");
             return Failure.IsEmpty();
         }
 

@@ -114,6 +114,7 @@ void ApplyObjectMovement(FWowEntity& Entity, uint16 Flags, const FWowMovementInf
     }
     else if (Flags & (UpdateFlag::POSITION | UpdateFlag::STATIONARY_POSITION))
     {
+        Entity.Movement.bPositionFromCreate = false;
         Entity.Movement.Position = Movement.Position;
         Entity.Movement.Orientation = Movement.Orientation;
         if (Flags & UpdateFlag::POSITION)
@@ -377,6 +378,8 @@ void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
         return;
     }
 
+    BaseEntity.Movement.bPositionFromCreate = (Update.MovementFlags &
+        (UpdateFlag::LIVING | UpdateFlag::POSITION | UpdateFlag::STATIONARY_POSITION)) != 0;
     BaseEntity.ObjectTypeId = Update.ObjectType;
     ApplyUpdateFields(Update.Fields, BaseEntity);
     BaseEntity.TypeMask = BaseEntity.GetField(ObjectField::TYPE);

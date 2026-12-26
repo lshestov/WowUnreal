@@ -719,6 +719,7 @@ void UWowConnectionManager::SendTeleportAck(uint64 Guid,uint32 OrderCounter,uint
 bool FWowPacketHandler::ParseMovementPayload(FPacketReader& R, FWowMovementInfo& Out, uint32& Time, bool bRequireEnd)
 {
     FWowMovementInfo Move=Out;
+    Move.bPositionFromCreate=false;
     Move.KnockbackReceivedAt=0;
     Move.SplineFlightFallStartedAt=0;
     const auto ReadGuid=[&](uint64& Guid) {

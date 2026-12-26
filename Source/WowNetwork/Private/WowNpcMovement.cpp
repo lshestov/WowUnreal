@@ -204,6 +204,7 @@ float FWowMovementInfo::GetSplineSpeed() const
 void FWowMovementInfo::AdvanceSpline(float DeltaSeconds, const FVector* FacingTargetPosition, const FWowMovementInfo* Transport)
 {
     if (!bHasActiveSpline || SplineWaypoints.IsEmpty() || SplineDuration == 0) return;
+    bPositionFromCreate = false;
     if (CreateSpline.IsSet())
     {
         AdvanceCreateSpline(*this, DeltaSeconds, FacingTargetPosition, Transport);

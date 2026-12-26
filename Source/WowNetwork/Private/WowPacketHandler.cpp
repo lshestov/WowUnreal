@@ -981,6 +981,7 @@ void FWowPacketHandler::ReadMonsterMove(FPacketReader& R, bool bTransport)
     if (!FMath::IsFinite(X) || !FMath::IsFinite(Y) || !FMath::IsFinite(Z)) return;
     // Parse into a copy so a truncated update cannot destroy a valid route.
     FWowMovementInfo Move = Entity->Movement;
+    Move.bPositionFromCreate = false;
     Move.Position = Move.SplineStartPosition = FVector(X, Y, Z);
     Move.SplineFlightFallStartedAt = 0;
     Move.SplineId = SplineId;
