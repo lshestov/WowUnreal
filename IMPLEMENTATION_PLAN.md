@@ -97,6 +97,10 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 
 - [x] [Apply the resolution and window mode](Docs/IsolatedInteractions.md#display-modes-and-native-resize-controls), survive two reloads, retain the requested scale and lock the native Windows sizing border. Verify an external resize, Defaults and moved chat.
 
+### December 26 close camera and ship approaches
+
+- [x] [Reduce fine fade grain and check near-surface occlusion](Docs/IsolatedInteractions.md#close-camera-blending-and-additional-ramps). Check attachment, walking support and departure on the icebreaker stairs and the short night elf gangway.
+
 ### Next work
 
 - [ ] Track the server daily cash counter across a world restart. AzerothCore drops the money field when updating an existing member record. Recheck a nonzero spend on a corrected realm before closing this.
@@ -104,7 +108,7 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [ ] Extend the bank cursor to moves between vault slots. Check cross-tab rights, partial moves and changes during selection. Exercise deposits of wrapped, temporary and enchant-bound items.
 - [ ] Track server item identity validation after a withdrawal request leaves the client and the retained source record after a full merge. Check the slot tooltip during a delayed repaint.
 - [ ] Compare live 12340 PetName captures at three scales. Compare adapter defaults and actual presentation behavior for desktop gamma, input lag and triple buffering. Changing the physical refresh rate remains open.
-- [ ] Check the Valiance Keep exterior against the original at the same time of day. Reduce fine camera fade grain at half a yard without losing cloak occlusion. Sample other transport geometries and check stair transitions.
+- [ ] Check the Valiance Keep exterior against the original at the same time of day. Inspect close-up highlights and the overlap with steam on a repeatable frame. Check transport transitions on moving platforms and at oblique angles.
 - [ ] Check audio continuity on a Windows output-device change during play and during logout. Separate engine startup icon warnings from the game client logs.
 
 ## Earlier December 12 Windows results

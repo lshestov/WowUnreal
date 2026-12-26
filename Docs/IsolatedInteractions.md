@@ -331,3 +331,13 @@ The stock Resolution panel uses the actual game viewport and keeps the selected 
 On Windows `080B9233FCA8`, run `display-settings-reload-offline.json`, `resolution-defaults-offline.json` and `chat-width-change-offline.json` using the offline HUD runner at 1280×900. The four display captures measured 1280×720, 5120×1440, 1280×720 and 1280×720. The selected scale was 0.73 after both reloads. The panel reported 144 Hz on this display. Indexed resolution queries expose the rates reported by the active RHI. Changing the hardware refresh rate or display adapter is outside this check.
 
 Run `Scripts/Verification/Test-DisplayResizeLock.ps1 -Name <unique-name>` on Windows with the packaged client installed. This uses a separate offline profile. The driver monitors the hidden client window by PID and class. It checks the response to sizing hit tests and applies an external programmatic resize. Eight points on the corner permitted sizing before locking, zero after locking, zero after reload and eight after unlocking. The dropdown restored 1280×720 after an external resize to 1440×900. All four scenarios passed 63 steps including the Defaults popup and width-only chat resize.
+
+## Close camera blending and additional ramps
+
+Windows `41F1B4055A7B` completed 46 camera steps and 82 steps on two additional ship paths. Reuse the [camera and dock recipes](../Scripts/Verification/IsolatedInteractions/README.md#camera-opacity-and-two-more-docks).
+
+The local character fade now blends the nearest surface using custom depth during the transition. The fade retains the original cutouts and face rules. First person hides the model. Moving the camera back or detaching an item restores the previous materials and releases the temporary depth setting.
+
+On the same cloak and route as `F8A497DE2DB6`, the high-frequency red residual at half a yard fell from 6.389 to 0.302 levels and at one yard from 5.972 to 0.384. The near shoulder occluded the cloak. In first person no model remained. At four yards the cloak was opaque again. The close view has a weak warm tint. Steam on a front view and highlights on the moving model merit separate checks with a fixed particle state.
+
+The Kraken in Stormwind and the Moonspray at Auberdine each had one attach and one detach without jumping. The same GUID was retained across each ramp and deck. The maximum absolute error between the nine vertical floor samples and the independent VMAP survey was 0.0024 yards. These paths required no collision changes.

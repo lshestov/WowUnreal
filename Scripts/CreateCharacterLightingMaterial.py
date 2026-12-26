@@ -14,10 +14,13 @@ if asset is None:
         name, '/Game/Materials', unreal.Material, unreal.MaterialFactoryNew())
 edit.delete_all_material_expressions(asset)
 asset.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
-asset.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT if translucent else unreal.BlendMode.BLEND_MASKED)
-if translucent:
+asset.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT if translucent or camera_fade else unreal.BlendMode.BLEND_MASKED)
+if translucent or camera_fade:
     asset.set_editor_property('translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     asset.set_editor_property('translucency_pass', unreal.MaterialTranslucencyPass.MTP_BEFORE_DOF)
+if camera_fade:
+    asset.set_editor_property('allow_translucent_custom_depth_writes', True)
+    asset.set_editor_property('opacity_mask_clip_value', 0.5)
 asset.set_editor_property('two_sided', True)
 asset.set_editor_property('used_with_skeletal_mesh', True)
 
@@ -55,19 +58,25 @@ if translucent or camera_fade:
         ('ShowBackfaces', parameter('ShowBackfaces', 1), ''),
     ]
     if camera_fade:
-        dither_function = unreal.load_asset(
-            '/Engine/Functions/Engine_MaterialFunctions02/Utility/DitherTemporalAA')
-        dither = node(unreal.MaterialExpressionMaterialFunctionCall)
-        if not dither_function or not dither.set_material_function(dither_function):
-            raise RuntimeError('Cannot bind DitherTemporalAA for the camera fade material')
-        link(parameter('WowCameraFadeOpacity', 1), '', dither, 'Alpha Threshold')
-        # All character surfaces use the same screen-space coverage so a faded
-        # pixel reveals the scene instead of the next surface of the model.
+        depth = node(unreal.MaterialExpressionSceneTexture)
+        depth.set_editor_property('scene_texture_id', unreal.SceneTextureId.PPI_CUSTOM_DEPTH)
+        # UE's depth-only shader disables scene textures. Write the undimmed
+        # silhouette there and blend only its nearest surface in the color pass.
         coverage.set_editor_property('code', '''
 float AlphaTest = Mode < 0.5 ? 1.0 : step(Cutout, TextureAlpha);
-return FadeMask * AlphaTest * max(saturate(FaceSign), ShowBackfaces);
+float Surface = AlphaTest * max(saturate(FaceSign), ShowBackfaces);
+#if SCENE_TEXTURES_DISABLED
+return Surface;
+#else
+float Tolerance = max(0.01, PixelDepth * 0.00001);
+return Surface * step(PixelDepth, CharacterDepth.r + Tolerance) * CameraOpacity;
+#endif
 ''')
-        sources.append(('FadeMask', dither, 'Result'))
+        sources.extend([
+            ('CharacterDepth', depth, 'Color'),
+            ('PixelDepth', node(unreal.MaterialExpressionPixelDepth), ''),
+            ('CameraOpacity', parameter('WowCameraFadeOpacity', 1), ''),
+        ])
     else:
         # Wrath's alpha test is relative to the current model alpha. Test the
         # original texture alpha before blending the model with the background.
@@ -84,7 +93,7 @@ return DisplayOpacity * Coverage * max(saturate(FaceSign), ShowBackfaces);
     coverage.set_editor_property('inputs', inputs)
     for key, source, output in sources:
         link(source, output, coverage, key)
-    prop(coverage, '', unreal.MaterialProperty.MP_OPACITY_MASK if camera_fade else unreal.MaterialProperty.MP_OPACITY)
+    prop(coverage, '', unreal.MaterialProperty.MP_OPACITY)
 else:
     prop(tex, 'A', unreal.MaterialProperty.MP_OPACITY_MASK)
 ambient = node(unreal.MaterialExpressionVectorParameter)

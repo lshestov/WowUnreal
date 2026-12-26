@@ -1,0 +1,348 @@
+{
+  "description": "Walk up and down moonspray-darkshore via its surveyed dock, ramp and deck during an ordinary stop.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 1,
+    "zone": 148,
+    "x": 6580.391703007562,
+    "y": 767.3546725965703,
+    "z": 5.772366553569096,
+    "facing": 6.0240463727475655
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "ramp-up-transport-change",
+      "phase": "ramp-up",
+      "direction": "tx",
+      "opcode": "038D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "ramp-up-jump",
+      "phase": "ramp-up",
+      "direction": "tx",
+      "opcode": "00BB",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "ramp-down-transport-change",
+      "phase": "ramp-down",
+      "direction": "tx",
+      "opcode": "038D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "ramp-down-jump",
+      "phase": "ramp-down",
+      "direction": "tx",
+      "opcode": "00BB",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 1,
+      "timeout": 120
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 30
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "transport_pose",
+      "entry": 176244,
+      "aboard": false,
+      "airborne": false,
+      "label": "starting-on-pier",
+      "timeout": 5
+    },
+    {
+      "op": "wait_transport_dock",
+      "entry": 176244,
+      "position": [
+        6594.591796875,
+        769.7974853515625,
+        0.0
+      ],
+      "tolerance": 0.08,
+      "timeout": 330
+    },
+    {
+      "op": "capture",
+      "name": "01-docked-from-pier"
+    },
+    {
+      "op": "survey",
+      "name": "pier",
+      "min": [
+        6580.391703007562,
+        767.3546725965703,
+        5.652366553569096
+      ],
+      "max": [
+        6580.391703007562,
+        767.3546725965703,
+        6.012366553569096
+      ],
+      "spacing": 0.25
+    },
+    {
+      "op": "survey",
+      "name": "lower-ramp",
+      "min": [
+        6583.388197055052,
+        766.5603027687483,
+        5.3734651650508845
+      ],
+      "max": [
+        6583.388197055052,
+        766.5603027687483,
+        5.733465165050885
+      ],
+      "spacing": 0.25
+    },
+    {
+      "op": "survey",
+      "name": "upper-ramp",
+      "min": [
+        6583.919833095736,
+        766.4193661863928,
+        5.590913054154571
+      ],
+      "max": [
+        6583.919833095736,
+        766.4193661863928,
+        5.950913054154571
+      ],
+      "spacing": 0.25
+    },
+    {
+      "op": "survey",
+      "name": "deck",
+      "min": [
+        6587.254640987298,
+        765.5353094425265,
+        5.191384710218686
+      ],
+      "max": [
+        6587.254640987298,
+        765.5353094425265,
+        5.551384710218686
+      ],
+      "spacing": 0.25
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ramp-up')"
+    },
+    {
+      "op": "walk",
+      "position": [
+        6583.388197055052,
+        766.5603027687483,
+        5.493465165050885
+      ],
+      "range": 0.2,
+      "direct": true,
+      "timeout": 9
+    },
+    {
+      "op": "transport_pose",
+      "entry": 176244,
+      "aboard": true,
+      "airborne": false,
+      "label": "on-lower-ramp",
+      "timeout": 5,
+      "remember": true
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        6583.388197055052,
+        766.5603027687483,
+        5.493465165050885
+      ],
+      "tolerance": 0.45,
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "03-ramp-up"
+    },
+    {
+      "op": "walk",
+      "position": [
+        6583.919833095736,
+        766.4193661863928,
+        5.710913054154571
+      ],
+      "range": 0.2,
+      "direct": true,
+      "timeout": 9
+    },
+    {
+      "op": "transport_pose",
+      "entry": 176244,
+      "aboard": true,
+      "airborne": false,
+      "label": "on-upper-ramp",
+      "timeout": 5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        6583.919833095736,
+        766.4193661863928,
+        5.710913054154571
+      ],
+      "tolerance": 0.45,
+      "timeout": 4
+    },
+    {
+      "op": "walk",
+      "position": [
+        6587.254640987298,
+        765.5353094425265,
+        5.311384710218686
+      ],
+      "range": 0.2,
+      "direct": true,
+      "timeout": 9
+    },
+    {
+      "op": "transport_pose",
+      "entry": 176244,
+      "aboard": true,
+      "airborne": false,
+      "label": "reached-deck",
+      "timeout": 5,
+      "minimumWalk": 3.4
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        6587.254640987298,
+        765.5353094425265,
+        5.311384710218686
+      ],
+      "tolerance": 0.45,
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "04-deck"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ramp-down')"
+    },
+    {
+      "op": "walk",
+      "position": [
+        6583.919833095736,
+        766.4193661863928,
+        5.710913054154571
+      ],
+      "range": 0.2,
+      "direct": true,
+      "timeout": 9
+    },
+    {
+      "op": "transport_pose",
+      "entry": 176244,
+      "aboard": true,
+      "airborne": false,
+      "label": "descending-upper-ramp",
+      "timeout": 5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        6583.919833095736,
+        766.4193661863928,
+        5.710913054154571
+      ],
+      "tolerance": 0.45,
+      "timeout": 4
+    },
+    {
+      "op": "walk",
+      "position": [
+        6583.388197055052,
+        766.5603027687483,
+        5.493465165050885
+      ],
+      "range": 0.2,
+      "direct": true,
+      "timeout": 9
+    },
+    {
+      "op": "transport_pose",
+      "entry": 176244,
+      "aboard": true,
+      "airborne": false,
+      "label": "descending-lower-ramp",
+      "timeout": 5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        6583.388197055052,
+        766.5603027687483,
+        5.493465165050885
+      ],
+      "tolerance": 0.45,
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "05-ramp-down"
+    },
+    {
+      "op": "walk",
+      "position": [
+        6580.391703007562,
+        767.3546725965703,
+        5.772366553569096
+      ],
+      "range": 0.2,
+      "direct": true,
+      "timeout": 9
+    },
+    {
+      "op": "transport_pose",
+      "entry": 176244,
+      "aboard": false,
+      "airborne": false,
+      "label": "returned-pier",
+      "timeout": 5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        6580.391703007562,
+        767.3546725965703,
+        5.772366553569096
+      ],
+      "tolerance": 0.45,
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "06-pier-after-disembarking"
+    }
+  ]
+}

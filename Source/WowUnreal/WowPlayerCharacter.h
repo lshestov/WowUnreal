@@ -31,6 +31,7 @@ struct FWowCameraFadeMaterial
     int32 Slot = INDEX_NONE;
     float OriginalOpacity = 1.f;
     uint8 Fade = 255;
+    bool bUsesCameraOpacity = false;
 };
 
 UCLASS()
@@ -165,6 +166,7 @@ private:
     UPROPERTY(Transient)
     TArray<FWowCameraFadeMaterial> CameraFadeMaterials;
     TArray<TWeakObjectPtr<UMeshComponent>> CameraHiddenMeshes;
+    TArray<TWeakObjectPtr<UMeshComponent>> CameraFadeDepthMeshes;
 
     uint32 CameraVehicleId=0;
     int8 CameraVehicleSeat=-1;

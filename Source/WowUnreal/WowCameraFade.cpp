@@ -25,7 +25,7 @@ bool IsDepthWritingBlendMode(EBlendMode Blend)
     return Blend == BLEND_Opaque || Blend == BLEND_Masked;
 }
 
-UMaterial* GetMaskedCameraFadeMaterial()
+UMaterial* GetCameraFadeMaterial()
 {
     static const TStrongObjectPtr<UMaterial> Material(LoadObject<UMaterial>(nullptr,
         TEXT("/Game/Materials/M_WowCharacterCameraFade.M_WowCharacterCameraFade")));
@@ -41,7 +41,7 @@ bool IsPlayerDisplayMesh(const UMeshComponent& Component, const USkeletalMeshCom
 
 bool ShowCameraBackfaces(const UMeshComponent& Mesh, int32 Slot, bool bDefault)
 {
-    // The shared masked material is two-sided even for one-sided skin.
+    // The shared fade material is two-sided even for one-sided skin.
     // Read the original pass so that only authored two-sided sections (e.g. capes) keep both faces.
     const auto* Component = Cast<USkeletalMeshComponent>(&Mesh);
     auto* Asset = Component ? Component->GetSkeletalMeshAsset() : nullptr;
@@ -67,8 +67,7 @@ UMaterialInstanceDynamic* CreateCameraFadeMaterial(UMeshComponent& Mesh, int32 S
     {
         if (!Source.GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseTexture")), BaseTexture))
             return nullptr;
-        // A shared dither mask retains depth ordering among the body, cape and attachments.
-        Parent = bDepthWriting ? GetMaskedCameraFadeMaterial() : FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial();
+        Parent = bDepthWriting ? GetCameraFadeMaterial() : FWowRuntimeMeshMaterials::GetCreatureAlphaMaterial();
     }
     if (!Parent) return nullptr;
     auto* Result = UMaterialInstanceDynamic::Create(Parent, &Mesh);
@@ -111,6 +110,7 @@ FVector UWowCameraBoomComponent::BlendLocations(const FVector& Desired, const FV
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
 #include "Formats/M2Types.h"
@@ -162,7 +162,8 @@ bool FIdleWowCameraFadePasses::RunTest(const FString&)
         float OriginalOpacity = 1.f;
         auto* Faded = CreateCameraFadeMaterial(*Mesh, Slot, *Source, OriginalOpacity);
         if (!TestNotNull(TEXT("Faded character section"), Faded)) return false;
-        TestEqual(TEXT("Faded skin and cape can both write scene depth"), Faded->GetBlendMode(), BLEND_Masked);
+        TestEqual(TEXT("Faded skin and cape blend with the world"), Faded->GetBlendMode(), BLEND_Translucent);
+        TestTrue(TEXT("Faded skin and cape write the silhouette to custom depth"), Faded->GetMaterial()->AllowTranslucentCustomDepthWrites);
         TestTrue(TEXT("The material can render either face"), Faded->IsTwoSided());
         UTexture* FadedTexture = nullptr;
         TestTrue(TEXT("Fade retains the character texture"),
@@ -189,6 +190,7 @@ bool FIdleWowCameraFadePasses::RunTest(const FString&)
     if (!TestNotNull(TEXT("Faded translucent section"), FadedAlpha)) return false;
     TestEqual(TEXT("The effect keeps its own blend mode"), FadedAlpha->GetBlendMode(), BLEND_Translucent);
     TestEqual(TEXT("The effect keeps its original opacity as a fade multiplier"), OriginalOpacity, 0.4f);
+    TestFalse(TEXT("The effect does not enter the character depth pass"), FadedAlpha->GetMaterial()->AllowTranslucentCustomDepthWrites);
     return true;
 }
 
@@ -258,21 +260,47 @@ bool FIdleWowMinimumCameraVisibility::RunTest(const FString&)
     auto* Equipment = NewObject<UStaticMeshComponent>(Player);
     Equipment->SetupAttachment(Player->GetMesh());
     Equipment->ComponentTags.Add(TEXT("WowEquipment"));
+    Equipment->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    auto* EquipmentMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+    auto* EquipmentMaterial = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowCharacter.M_WowCharacter"));
+    Equipment->SetStaticMesh(EquipmentMesh);
+    Equipment->SetMaterial(0, EquipmentMaterial);
     Player->AddInstanceComponent(Equipment);
     Equipment->RegisterComponent();
     auto* Arm = Player->CameraBoom.Get();
     Controller->SetControlRotation(FRotator(55, 0, 0));
-    FMinimalViewInfo View;
-    Arm->TargetArmLength = Player->MinCameraDistance;
-    Arm->TickComponent(.016f, LEVELTICK_All, &Arm->PrimaryComponentTick);
-    Player->CalcCamera(.016f, View);
+    const auto SetCameraDistance = [Player, Arm](float Distance)
+    {
+        Arm->TargetArmLength = Distance;
+        Arm->TickComponent(.016f, LEVELTICK_All, &Arm->PrimaryComponentTick);
+        FMinimalViewInfo View;
+        Player->CalcCamera(.016f, View);
+    };
+    SetCameraDistance(50.f);
+    TestTrue(TEXT("Equipment enters the custom depth pass at half a yard"), Equipment->bRenderCustomDepth);
+    float Opacity = -1.f;
+    const auto* HalfYardMaterial = Equipment->GetMaterial(0);
+    TestTrue(TEXT("Half a yard uses the Wrath fade value for uniform blending"),
+        HalfYardMaterial && HalfYardMaterial->GetScalarParameterValue(FMaterialParameterInfo(CameraFadeOpacityParameter), Opacity) &&
+        FMath::IsNearlyEqual(Opacity, 16.f / 255.f));
+    SetCameraDistance(Player->MinCameraDistance);
     TestEqual(TEXT("Scroll zoom can reach first person"), Player->MinCameraDistance, 0.f);
     TestTrue(TEXT("The complete local model is hidden from the camera at minimum zoom"),
         Player->GetMesh()->bOwnerNoSee && Equipment->bOwnerNoSee);
-    Arm->TargetArmLength = 400.f;
-    Arm->TickComponent(.016f, LEVELTICK_All, &Arm->PrimaryComponentTick);
-    Player->CalcCamera(.016f, View);
+    TestFalse(TEXT("First person clears the camera's custom depth writer"), Equipment->bRenderCustomDepth);
+    TestTrue(TEXT("First person releases the fade material"), Equipment->GetMaterial(0) == EquipmentMaterial);
+    SetCameraDistance(400.f);
     TestFalse(TEXT("Zooming out restores both body and equipment"), Player->GetMesh()->bOwnerNoSee || Equipment->bOwnerNoSee);
+    SetCameraDistance(50.f);
+    Equipment->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+    SetCameraDistance(50.f);
+    TestTrue(TEXT("Detaching equipment restores its material and custom depth flag during the fade"),
+        Equipment->GetMaterial(0) == EquipmentMaterial && !Equipment->bRenderCustomDepth);
+    Equipment->AttachToComponent(Player->GetMesh(), FAttachmentTransformRules::KeepRelativeTransform);
+    Equipment->SetRenderCustomDepth(true);
+    SetCameraDistance(50.f);
+    SetCameraDistance(400.f);
+    TestTrue(TEXT("Ending the fade preserves an existing custom depth writer"), Equipment->bRenderCustomDepth);
     World->DestroyWorld(false);
     GEngine->DestroyWorldContext(World);
     return true;
@@ -311,12 +339,14 @@ void AWowPlayerCharacter::EndViewTarget(APlayerController* PlayerController)
 
 void AWowPlayerCharacter::ApplyCameraFade(uint8 Fade)
 {
-    if (Fade > 0)
+    CameraHiddenMeshes.RemoveAllSwap([this, Fade](const auto& Hidden)
     {
-        for (const auto& Hidden : CameraHiddenMeshes)
-            if (auto* HiddenMesh = Hidden.Get()) HiddenMesh->SetOwnerNoSee(false);
-        CameraHiddenMeshes.Reset();
-    }
+        auto* Component = Hidden.Get();
+        if (!Component) return true;
+        if (Fade == 0 && IsPlayerDisplayMesh(*Component, GetMesh())) return false;
+        Component->SetOwnerNoSee(false);
+        return true;
+    }, EAllowShrinking::No);
 
     if (Fade == 255 || Fade == 0)
     {
@@ -324,13 +354,30 @@ void AWowPlayerCharacter::ApplyCameraFade(uint8 Fade)
             if (auto* Component = Entry.Component.Get(); Component && Component->GetMaterial(Entry.Slot) == Entry.Faded.Get())
                 Component->SetMaterial(Entry.Slot, Entry.OriginalOverride.Get());
         CameraFadeMaterials.Reset();
+        for (const auto& Depth : CameraFadeDepthMeshes)
+            if (auto* DepthMesh = Depth.Get()) DepthMesh->SetRenderCustomDepth(false);
+        CameraFadeDepthMeshes.Reset();
         if (Fade == 255) return;
     }
 
-    CameraFadeMaterials.RemoveAllSwap([](const auto& Entry)
+    CameraFadeMaterials.RemoveAllSwap([this](const auto& Entry)
     {
-        const auto* Component = Entry.Component.Get();
-        return !Component || Component->GetMaterial(Entry.Slot) != Entry.Faded.Get();
+        auto* Component = Entry.Component.Get();
+        if (!Component || Component->GetMaterial(Entry.Slot) != Entry.Faded.Get()) return true;
+        if (IsPlayerDisplayMesh(*Component, GetMesh())) return false;
+        Component->SetMaterial(Entry.Slot, Entry.OriginalOverride.Get());
+        return true;
+    }, EAllowShrinking::No);
+    CameraFadeDepthMeshes.RemoveAllSwap([this](const auto& Depth)
+    {
+        auto* Component = Depth.Get();
+        if (!Component) return true;
+        if (CameraFadeMaterials.ContainsByPredicate([Component](const auto& Entry)
+        {
+            return Entry.Component.Get() == Component && Entry.bUsesCameraOpacity;
+        })) return false;
+        Component->SetRenderCustomDepth(false);
+        return true;
     }, EAllowShrinking::No);
 
     TInlineComponentArray<UMeshComponent*> Components(this);
@@ -368,14 +415,20 @@ void AWowPlayerCharacter::ApplyCameraFade(uint8 Fade)
                 Entry->Slot = Slot;
                 Entry->Faded = Faded;
                 Entry->OriginalOpacity = OriginalOpacity;
+                Entry->bUsesCameraOpacity = IsDepthWritingBlendMode(Source->GetBlendMode());
                 if (Component->OverrideMaterials.IsValidIndex(Slot))
                     Entry->OriginalOverride = Component->OverrideMaterials[Slot];
                 Component->SetMaterial(Slot, Faded);
             }
+            if (Entry->bUsesCameraOpacity && !Component->bRenderCustomDepth)
+            {
+                Component->SetRenderCustomDepth(true);
+                CameraFadeDepthMeshes.AddUnique(Component);
+            }
             if (Entry->Fade != Fade)
             {
                 // Equipment uses display opacity when it attaches during the fade.
-                const FName& Parameter = IsDepthWritingBlendMode(Entry->Faded->GetBlendMode()) ?
+                const FName& Parameter = Entry->bUsesCameraOpacity ?
                     CameraFadeOpacityParameter : FWowRuntimeMeshMaterials::DisplayOpacityParameter;
                 Entry->Faded->SetScalarParameterValue(Parameter, Entry->OriginalOpacity * (Fade / 255.f));
                 Entry->Fade = Fade;

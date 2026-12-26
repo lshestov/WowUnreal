@@ -242,3 +242,9 @@ Run `python -B make_vault_transfer_routes.py --output <directory>` with the othe
 * `leader` uses Bankkeeper with 10000 copper. Reject one copper above the entire bank balance. Send Enter through Slate in the focused copper fields to take and return 123. Check one 03ED, one 03EC and two journal rows.
 
 After `allowance`, restart the isolated world without restoring the fixture. A fresh read should return zero remaining. Record any discrepancy separately from the visible balance and journal. Do not retry the withdrawal.
+
+### Camera opacity and two more docks
+
+Use `tram-cloak-fade-distances.json` with an isolated level 80 warrior in Deeprun Tram (map 369, 64.4707, 2490.98, −4.27649, facing 3.12192) wearing cloak 1376 in equipment slot 14. Compare the body and cloth from front and back, the closest approach, first person and return to four yards. Check clean and smoky frames separately. At 1280×900, compare the mean absolute deviation of each red sample from its four direct neighbors in the rectangle [540,700) × [540,660) in 02e and 02f. This measures fine spatial variation, not color accuracy.
+
+Use `kraken-stormwind.json` and `moonspray-darkshore.json` on separate temporary characters, at each recipe's `qaPosition` with no active attachment or taxi. Both are ordinary scheduled ships. Use a full dock interval. Check support on the pier, the two ramp samples and the deck in both directions. The icebreaker also has a fixed landing. Compare the reported floor surveys against the original VMAP triangles at those X/Y coordinates. Look for one 038D per transition, no jump and one ship GUID from lower ramp to deck and back. The measured floor is distinct from the foot height of the moving capsule.
