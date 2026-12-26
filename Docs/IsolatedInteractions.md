@@ -323,3 +323,11 @@ The client still requires an exact wallet update to confirm its own transfer. A 
 ### Windows verification on F8A497DE2DB6
 
 Ten sessions completed 494 steps, including the read after restarting the world and the original right click at 75% scale. There were no client log warnings, Lua errors or malformed packet records. All 493 Editor tests passed without test warnings. The four missing engine PNG warnings remain at startup. The workspace report `verified-pass.json` tracks the client routes and the failing server persistence check separately.
+
+## Display modes and native resize controls
+
+The stock Resolution panel uses the actual game viewport and keeps the selected window size across borderless, fullscreen and ordinary windowed modes. Changing a dropdown does not apply the mode until Apply. Returning to the saved resolution after an external resize reconciles it with the live viewport. The window flags and the UI scale survive ReloadUI. On Windows the resize lock suppresses sizing edges and system size commands on the game window only.
+
+On Windows `080B9233FCA8`, run `display-settings-reload-offline.json`, `resolution-defaults-offline.json` and `chat-width-change-offline.json` using the offline HUD runner at 1280×900. The four display captures measured 1280×720, 5120×1440, 1280×720 and 1280×720. The selected scale was 0.73 after both reloads. The panel reported 144 Hz on this display. Indexed resolution queries expose the rates reported by the active RHI. Changing the hardware refresh rate or display adapter is outside this check.
+
+Run `Scripts/Verification/Test-DisplayResizeLock.ps1 -Name <unique-name>` on Windows with the packaged client installed. This uses a separate offline profile. The driver monitors the hidden client window by PID and class. It checks the response to sizing hit tests and applies an external programmatic resize. Eight points on the corner permitted sizing before locking, zero after locking, zero after reload and eight after unlocking. The dropdown restored 1280×720 after an external resize to 1440×900. All four scenarios passed 63 steps including the Defaults popup and width-only chat resize.

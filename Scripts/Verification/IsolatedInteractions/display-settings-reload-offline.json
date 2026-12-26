@@ -1,0 +1,27 @@
+{
+  "description": "Exercise pending and applied stock video options, then retain the requested resolution, independent window flags and UI scale across two FrameXML reloads.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and VideoOptionsResolutionPanelMaximized and VideoOptionsFrameApply","timeout":20},
+    {"op":"lua","code":"VideoOptionsFrame_Toggle()"},
+    {"op":"lua_wait","condition":"VideoOptionsFrame:IsVisible() and VideoOptionsFrame.panelContainer.displayedPanel==VideoOptionsResolutionPanel","timeout":5},
+    {"op":"lua","code":"local index; for i,res in ipairs({GetScreenResolutions()}) do if res=='1280x720' then index=i end end; assert(index and GetCVar('gxResolution')=='1280x900'); VideoOptionsResolutionPanelResolutionDropDown_OnClick({GetID=function() return index end}); assert(GetCVar('gxResolution')=='1280x900' and VideoOptionsFrameApply:IsEnabled()==1); VideoOptionsFrameApply:Click()"},
+    {"op":"lua_wait","condition":"GetCVar('gxResolution')=='1280x720' and math.abs(GetScreenWidth()/GetScreenHeight()-1280/720)<.02","timeout":10},
+    {"op":"lua","code":"function QADisplay(label,window,maximize) local resolution=GetCVar('gxResolution'); local rate=tonumber(GetCVar('gxRefresh')); local index=GetCurrentResolution(); local rates={GetRefreshRates(index)}; assert(GetCVarBool('gxWindow')==window and GetCVarBool('gxMaximize')==maximize and resolution=='1280x720' and ({GetScreenResolutions()})[index]==resolution); assert(rate==GetRefreshRates() and rate>1 and tonumber(GetCVarDefault('gxRefresh'))==rate); for i=2,#rates do assert(rates[i]>rates[i-1]) end; print(string.format('QA DISPLAY %s resolution=%s window=%s maximize=%s activeHz=%d indexedHz=%s aspect=%.4f uiScale=%.4f',label,resolution,tostring(window),tostring(maximize),rate,table.concat(rates,','),GetScreenWidth()/GetScreenHeight(),UIParent:GetScale())) end; QADisplay('windowed',true,false)"},
+    {"op":"capture","name":"01-windowed"},
+    {"op":"lua","code":"VideoOptionsResolutionPanelMaximized:Click(); assert(not GetCVarBool('gxMaximize') and VideoOptionsFrameApply:IsEnabled()==1); VideoOptionsFrameCancel:Click(); assert(not GetCVarBool('gxMaximize')); VideoOptionsFrame_Toggle(); VideoOptionsResolutionPanelMaximized:Click(); VideoOptionsFrameApply:Click(); SetCVar('uiScale',.73); SetCVar('useUiScale',1)"},
+    {"op":"wait","seconds":1.0},
+    {"op":"lua","code":"QADisplay('maximized',true,true); assert(math.abs(UIParent:GetScale()-.73)<.001); QADisplayBeforeReload=true; ReloadUI()"},
+    {"op":"lua_wait","condition":"not QADisplayBeforeReload and PlayerFrame and PlayerFrame:IsVisible() and VideoOptionsResolutionPanelMaximized","timeout":20},
+    {"op":"lua","code":"assert(GetCVarBool('gxWindow') and GetCVarBool('gxMaximize') and GetCVar('gxResolution')=='1280x720' and math.abs(UIParent:GetScale()-.73)<.001); VideoOptionsFrame_Toggle(); assert(VideoOptionsResolutionPanelWindowed:GetChecked() and VideoOptionsResolutionPanelMaximized:GetChecked()); print('QA DISPLAY reload maximized')"},
+    {"op":"capture","name":"02-maximized-after-reload"},
+    {"op":"lua","code":"VideoOptionsResolutionPanelWindowed:Click(); assert(GetCVarBool('gxWindow')); VideoOptionsFrameApply:Click(); assert(not GetCVarBool('gxWindow') and GetCVarBool('gxMaximize')); QADisplayBeforeReload=true; ReloadUI()"},
+    {"op":"lua_wait","condition":"not QADisplayBeforeReload and PlayerFrame and PlayerFrame:IsVisible() and VideoOptionsResolutionPanelMaximized","timeout":20},
+    {"op":"lua","code":"assert(not GetCVarBool('gxWindow') and GetCVarBool('gxMaximize') and GetCVar('gxResolution')=='1280x720' and math.abs(UIParent:GetScale()-.73)<.001); VideoOptionsFrame_Toggle(); assert(not VideoOptionsResolutionPanelWindowed:GetChecked()); print('QA DISPLAY reload fullscreen')"},
+    {"op":"capture","name":"03-fullscreen-after-reload"},
+    {"op":"lua","code":"VideoOptionsResolutionPanelWindowed:Click(); VideoOptionsFrameApply:Click(); assert(GetCVarBool('gxWindow') and GetCVarBool('gxMaximize')); VideoOptionsResolutionPanelMaximized:Click(); VideoOptionsFrameApply:Click(); SetCVar('useUiScale',0)"},
+    {"op":"lua_wait","condition":"GetCVarBool('gxWindow') and not GetCVarBool('gxMaximize') and not GetCVarBool('useUiScale') and math.abs(GetScreenWidth()/GetScreenHeight()-1280/720)<.02","timeout":10},
+    {"op":"capture","name":"04-windowed-restored"}
+  ]
+}

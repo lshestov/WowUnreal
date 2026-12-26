@@ -1,0 +1,23 @@
+{
+  "description": "Use Test-DisplayResizeLock.ps1 to drive the physical window while this probe applies the stock settings.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and VideoOptionsResolutionPanelDisableResize","timeout":20},
+    {"op":"lua","code":"function SizeLockAspect(w,h) return math.abs(GetScreenWidth()/GetScreenHeight()-w/h)<.015 end; function SizeLockSelect() for i,size in ipairs({GetScreenResolutions()}) do if size=='1280x720' then SetScreenResolution(i); return end end; error('missing 1280x720') end; SizeLockSelect(); assert(not GetCVarBool('windowResizeLock'))"},
+    {"op":"lua_wait","condition":"SizeLockAspect(1280,720)","timeout":10},
+    {"op":"lua","code":"print('RESIZE_QA unlocked')"},
+    {"op":"lua_wait","condition":"SizeLockAspect(1440,900)","timeout":30},
+    {"op":"lua","code":"assert(GetCVar('gxResolution')=='1280x720'); assert(({GetScreenResolutions()})[GetCurrentResolution()]=='1440x900'); VideoOptionsFrame_Toggle(); for i,size in ipairs({GetScreenResolutions()}) do if size=='1280x720' then VideoOptionsResolutionPanelResolutionDropDown_OnClick({GetID=function() return i end}); break end end; VideoOptionsFrameApply:Click()"},
+    {"op":"lua_wait","condition":"SizeLockAspect(1280,720)","timeout":10},
+    {"op":"lua","code":"VideoOptionsResolutionPanelDisableResize:Click(); VideoOptionsFrameApply:Click(); assert(GetCVarBool('windowResizeLock')); print('RESIZE_QA locked')"},
+    {"op":"lua_wait","condition":"SizeLockAspect(1440,900)","timeout":30},
+    {"op":"lua","code":"SizeLockSelect(); ReloadUI()"},
+    {"op":"lua_wait","condition":"not SizeLockSelect and PlayerFrame and PlayerFrame:IsVisible() and VideoOptionsResolutionPanelDisableResize and math.abs(GetScreenWidth()/GetScreenHeight()-1280/720)<.015","timeout":20},
+    {"op":"lua","code":"assert(GetCVarBool('windowResizeLock')); VideoOptionsFrame_Toggle(); assert(VideoOptionsResolutionPanelDisableResize:GetChecked()); print('RESIZE_QA reloaded')"},
+    {"op":"lua_wait","condition":"math.abs(GetScreenWidth()/GetScreenHeight()-1440/900)<.015","timeout":30},
+    {"op":"lua","code":"VideoOptionsResolutionPanelDisableResize:Click(); VideoOptionsFrameApply:Click(); assert(not GetCVarBool('windowResizeLock')); print('RESIZE_QA restored')"},
+    {"op":"lua_wait","condition":"math.abs(GetScreenWidth()/GetScreenHeight()-1280/720)<.015","timeout":30},
+    {"op":"capture","name":"01-window-restored"}
+  ]
+}

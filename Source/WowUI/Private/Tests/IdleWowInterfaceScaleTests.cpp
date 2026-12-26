@@ -148,4 +148,57 @@ bool FIdleWowInterfaceScale::RunTest(const FString&)
         )LUA")));
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowDisplayOptions, "WowUnreal.Hud.DisplayOptions",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowDisplayOptions::RunTest(const FString&)
+{
+    FInterfaceScaleFixture F;
+    TestTrue(TEXT("Requested window mode and numbered resolution remain independent"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            assert(GetCVarBool('gxWindow') and not GetCVarBool('gxMaximize'))
+            SetCVar('gxResolution', '1440X900')
+            local function selected()
+                return ({GetScreenResolutions()})[GetCurrentResolution()]
+            end
+            assert(selected() == '1440x900' and GetCVar('gxResolution') == selected())
+            SetCVar('gxMaximize', true)
+            SetCVar('gxWindow', false)
+            assert(not GetCVarBool('gxWindow') and GetCVarBool('gxMaximize') and selected() == '1440x900')
+            SetCVar('gxResolution', '1440x900bad')
+            SetCVar('gxResolution', '10000x5000')
+            SetScreenResolution(0)
+            SetScreenResolution(10000)
+            assert(selected() == '1440x900')
+            SetCVar('gxWindow', true)
+            assert(GetCVarBool('gxWindow') and GetCVarBool('gxMaximize') and selected() == '1440x900')
+            local resolutions = {GetScreenResolutions()}
+            for index, value in ipairs(resolutions) do
+                if value == '1280x720' then SetScreenResolution(index) end
+            end
+            assert(selected() == '1280x720')
+        )LUA")));
+
+    TestTrue(TEXT("Saved profiles preserve both flags and discard stale or invalid display data"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            IdleWowUIState = {cvar_gxwindow='0', cvar_gxmaximize='1', cvar_gxresolution='-1x-1', cvar_gxrefresh='987'}
+        )LUA")));
+    WowLuaApi::ApplySavedUiSettings(F.Lua.GetState());
+    TestTrue(TEXT("The current refresh is live and indexed mode queries reject invalid indices"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            assert(not GetCVarBool('gxWindow') and GetCVarBool('gxMaximize'))
+            assert(GetCVar('gxResolution') == GetCVarDefault('gxResolution'))
+            assert(select('#', GetRefreshRates(0)) == 0 and select('#', GetRefreshRates(10000)) == 0)
+            local current = GetRefreshRates()
+            local rates = {GetRefreshRates(GetCurrentResolution())}
+            for index, rate in ipairs(rates) do
+                assert(type(rate) == 'number' and rate > 1 and (index == 1 or rate > rates[index-1]))
+            end
+            assert(type(current) == 'number' and tonumber(GetCVar('gxRefresh')) == current and current ~= 987)
+            SetCVar('gxRefresh', '991')
+            assert(tonumber(GetCVar('gxRefresh')) == current)
+        )LUA")));
+    return true;
+}
 #endif

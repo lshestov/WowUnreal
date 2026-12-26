@@ -9,6 +9,9 @@ public class WowUI : ModuleRules
         PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "UMG", "Slate", "SlateCore", "WowData", "WowAssets", "WowNetwork", "XmlParser", "InputCore" });
         PrivateDependencyModuleNames.Add("WowWorld");
         PrivateDependencyModuleNames.Add("ApplicationCore");
+        PrivateDependencyModuleNames.Add("RHI");
+        if (Target.Platform == UnrealTargetPlatform.Win64)
+            PublicSystemLibraries.AddRange(new[] { "User32.lib", "Comctl32.lib" });
         string ThirdParty = Path.GetFullPath(Path.Combine(ModuleDirectory, "..", "ThirdParty"));
         PublicIncludePaths.Add(Path.Combine(ThirdParty, "pugixml"));
         PrivateDefinitions.Add("HAS_PUGIXML=1");

@@ -10,11 +10,21 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "GameFramework/GameUserSettings.h"
 #include "Kismet/GameplayStatics.h"
-#include "Kismet/KismetSystemLibrary.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "DynamicRHI.h"
+#include "GenericPlatform/GenericWindow.h"
+#include "RHIGlobals.h"
 #include "UnrealClient.h"
 #include "HAL/IConsoleManager.h"
+#include "Widgets/SWindow.h"
+
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <CommCtrl.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+#endif
 
 #if __has_include("lua.h")
 extern "C" {
@@ -52,6 +62,150 @@ constexpr FDisplayDefault DisplayDefaults[] = {
     {TEXT("gxfixlag"), TEXT("0")}, {TEXT("windowresizelock"), TEXT("0")},
     {TEXT("desktopgamma"), TEXT("0")}, {TEXT("gamma"), TEXT("1")}
 };
+const FIntPoint DefaultDisplaySize(1280, 720);
+
+FViewport* DisplayViewport()
+{
+    return GEngine && GEngine->GameViewport ? GEngine->GameViewport->Viewport : nullptr;
+}
+
+UGameUserSettings* DisplaySettings(const UWorld* SettingsWorld = nullptr)
+{
+    if (!SettingsWorld && GEngine && GEngine->GameViewport)
+        SettingsWorld = GEngine->GameViewport->GetWorld();
+    return SettingsWorld && SettingsWorld->WorldType == EWorldType::Game && DisplayViewport()
+        ? UGameUserSettings::GetGameUserSettings() : nullptr;
+}
+
+bool IsDisplaySize(const FIntPoint& Size)
+{
+    return Size.X >= 640 && Size.X <= 7680 && Size.Y >= 360 && Size.Y <= 4320;
+}
+
+FIntPoint ParseDisplaySize(const FString& Value)
+{
+    FString Width, Height;
+    if (!Value.Split(TEXT("x"), &Width, &Height) || !Width.IsNumeric() || !Height.IsNumeric())
+        return FIntPoint::ZeroValue;
+    const FIntPoint Size(FCString::Atoi(*Width), FCString::Atoi(*Height));
+    return IsDisplaySize(Size) && Value.Equals(FString::Printf(TEXT("%dx%d"), Size.X, Size.Y), ESearchCase::IgnoreCase)
+        ? Size : FIntPoint::ZeroValue;
+}
+
+FIntPoint DisplaySize(lua_State* L)
+{
+    FString Value;
+    if (Preference(L, TEXT("gxresolution"), Value))
+    {
+        const FIntPoint Size = ParseDisplaySize(Value);
+        if (IsDisplaySize(Size)) return Size;
+    }
+
+    if (const auto* Settings = DisplaySettings())
+    {
+        const auto* Viewport = DisplayViewport();
+        if (Viewport->GetWindowMode() == EWindowMode::Windowed && IsDisplaySize(Viewport->GetSizeXY()))
+            return Viewport->GetSizeXY();
+        if (IsDisplaySize(Settings->GetScreenResolution())) return Settings->GetScreenResolution();
+    }
+    return DefaultDisplaySize;
+}
+
+FIntPoint PanelDisplaySize(lua_State* L)
+{
+    const auto* Viewport = DisplaySettings() ? DisplayViewport() : nullptr;
+    if (Viewport && Viewport->GetWindowMode() == EWindowMode::Windowed && IsDisplaySize(Viewport->GetSizeXY()))
+        return Viewport->GetSizeXY();
+    return DisplaySize(L);
+}
+
+bool IsDisplayModeOption(const FString& Name)
+{
+    return Name == TEXT("gxresolution") || Name == TEXT("gxwindow") || Name == TEXT("gxmaximize");
+}
+
+EWindowMode::Type DisplayMode(lua_State* L, EWindowMode::Type Current)
+{
+    FString Window, Maximize;
+    const bool bWindowed = Preference(L, TEXT("gxwindow"), Window)
+        ? Window.ToBool() : Current != EWindowMode::Fullscreen;
+    const bool bMaximized = Preference(L, TEXT("gxmaximize"), Maximize)
+        ? Maximize.ToBool() : Current == EWindowMode::WindowedFullscreen;
+    if (!bWindowed) return EWindowMode::Fullscreen;
+    return bMaximized ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed;
+}
+
+void ApplyDisplayMode(lua_State* L, const UWorld* SettingsWorld = nullptr)
+{
+    auto* Settings = DisplaySettings(SettingsWorld);
+    if (!Settings) return;
+
+    const auto* Viewport = DisplayViewport();
+    const EWindowMode::Type Mode = DisplayMode(L, Viewport->GetWindowMode());
+    const FIntPoint Size = DisplaySize(L);
+    if (Settings->GetFullscreenMode() == Mode && Settings->GetScreenResolution() == Size
+        && Viewport->GetWindowMode() == Mode
+        && (Mode == EWindowMode::WindowedFullscreen || Viewport->GetSizeXY() == Size))
+        return;
+
+    Settings->SetScreenResolution(Size);
+    Settings->SetFullscreenMode(Mode);
+    Settings->ApplyResolutionSettings(false);
+    Settings->ConfirmVideoMode();
+    Settings->SaveSettings();
+}
+
+#if PLATFORM_WINDOWS
+HWND NativeDisplayWindow()
+{
+    const TSharedPtr<SWindow> Window = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetWindow() : nullptr;
+    const TSharedPtr<FGenericWindow> NativeWindow = Window ? Window->GetNativeWindow() : nullptr;
+    return NativeWindow ? static_cast<HWND>(NativeWindow->GetOSWindowHandle()) : nullptr;
+}
+
+constexpr UINT_PTR ResizeLockId = 1;
+LRESULT CALLBACK WindowResizeLock(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR Id, DWORD_PTR)
+{
+    if (Message == WM_NCDESTROY)
+        ::RemoveWindowSubclass(Window, WindowResizeLock, Id);
+    if (Message == WM_SYSCOMMAND && (WParam & 0xFFF0) == SC_SIZE)
+        return 0;
+
+    const LRESULT Result = ::DefSubclassProc(Window, Message, WParam, LParam);
+    if (Message == WM_NCHITTEST && (Result == HTGROWBOX || (Result >= HTLEFT && Result <= HTBOTTOMRIGHT)))
+        return HTBORDER;
+    return Result;
+}
+
+void ApplyWindowResizeLock(bool bLocked, const UWorld* SettingsWorld = nullptr)
+{
+    if (!DisplaySettings(SettingsWorld)) return;
+    const HWND Window = NativeDisplayWindow();
+    if (!Window) return;
+    if (bLocked)
+        ::SetWindowSubclass(Window, WindowResizeLock, ResizeLockId, 0);
+    else
+        ::RemoveWindowSubclass(Window, WindowResizeLock, ResizeLockId);
+}
+#endif
+
+int32 CurrentDisplayRefresh()
+{
+#if PLATFORM_WINDOWS
+    const HWND WindowHandle = NativeDisplayWindow();
+    if (!WindowHandle) return 0;
+    MONITORINFOEXW MonitorInfo{};
+    MonitorInfo.cbSize = sizeof(MonitorInfo);
+    const HMONITOR Monitor = ::MonitorFromWindow(WindowHandle, MONITOR_DEFAULTTONEAREST);
+    if (!::GetMonitorInfoW(Monitor, reinterpret_cast<MONITORINFO*>(&MonitorInfo))) return 0;
+    DEVMODEW Mode{};
+    Mode.dmSize = sizeof(Mode);
+    if (::EnumDisplaySettingsW(MonitorInfo.szDevice, ENUM_CURRENT_SETTINGS, &Mode) && Mode.dmDisplayFrequency > 1)
+        return static_cast<int32>(Mode.dmDisplayFrequency);
+#endif
+    return 0;
+}
+
 const FNumericOption EffectOptions[]={
     {TEXT("farclip"),TEXT("350"),WowRenderPolicy::ViewDistanceSliderMin,WowRenderPolicy::ViewDistanceSliderMax}, {TEXT("terrainmip"),TEXT("0"),0,1},
     {TEXT("particledensity"),TEXT("1"),.1f,1}, {TEXT("environmentdetail"),TEXT("1"),.5f,1.5f},
@@ -126,6 +280,49 @@ int CvarLimit(lua_State* L,bool Maximum)
 }
 bool NativeValue(lua_State* L,const FString& Name,FString& Value)
 {
+#if PLATFORM_WINDOWS
+    if (Name == TEXT("windowresizelock") && DisplaySettings())
+    {
+        if (const HWND Window = NativeDisplayWindow())
+        {
+            DWORD_PTR Data = 0;
+            Value = ::GetWindowSubclass(Window, WindowResizeLock, ResizeLockId, &Data) ? TEXT("1") : TEXT("0");
+            return true;
+        }
+    }
+#endif
+    if (Name == TEXT("gxresolution"))
+    {
+        const FIntPoint Size = DisplaySize(L);
+        Value = FString::Printf(TEXT("%dx%d"), Size.X, Size.Y);
+        return true;
+    }
+    if (Name == TEXT("gxwindow") || Name == TEXT("gxmaximize"))
+    {
+        const bool bWindowedFlag = Name == TEXT("gxwindow");
+        if (Preference(L, Name, Value))
+            Value = Value.ToBool() ? TEXT("1") : TEXT("0");
+        else
+        {
+            const auto* Viewport = DisplaySettings() ? DisplayViewport() : nullptr;
+            const auto Mode = Viewport ? Viewport->GetWindowMode() : EWindowMode::Windowed;
+            Value = (bWindowedFlag ? Mode != EWindowMode::Fullscreen : Mode == EWindowMode::WindowedFullscreen)
+                ? TEXT("1") : TEXT("0");
+        }
+        return true;
+    }
+    if (Name == TEXT("gxrefresh"))
+    {
+        Value = FString::FromInt(CurrentDisplayRefresh());
+        return true;
+    }
+    if (Name == TEXT("gxvsync"))
+    {
+        const auto* Settings = DisplaySettings();
+        if (!Settings) return false;
+        Value = Settings->IsVSyncEnabled() ? TEXT("1") : TEXT("0");
+        return true;
+    }
     auto* W=World(L); if(!W) return false;
     if(auto* Render=W->GetSubsystem<UWowRenderSettings>())
     {
@@ -144,16 +341,40 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
         Value=Bloom->GetInt()>0?TEXT("1"):TEXT("0");
     }
     else if(Name==TEXT("terrainmip") && Settings) Value=FString::FromInt(FMath::Clamp(3-Settings->GetTextureQuality(),0,2));
-    else if(Name==TEXT("gxwindow") && Settings) Value=(GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport?GEngine->GameViewport->Viewport->GetWindowMode():Settings->GetFullscreenMode())!=EWindowMode::Fullscreen?TEXT("1"):TEXT("0");
-    else if(Name==TEXT("gxmaximize") && Settings) Value=(GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport?GEngine->GameViewport->Viewport->GetWindowMode():Settings->GetFullscreenMode())==EWindowMode::WindowedFullscreen?TEXT("1"):TEXT("0");
-    else if(Name==TEXT("gxvsync") && Settings) Value=Settings->IsVSyncEnabled()?TEXT("1"):TEXT("0");
     else if(Name==TEXT("maxfps") && Settings) Value=FString::SanitizeFloat(Settings->GetFrameRateLimit());
-    else if(Name==TEXT("gxresolution") && GEngine && GEngine->GameViewport) { FVector2D Size; GEngine->GameViewport->GetViewportSize(Size); Value=FString::Printf(TEXT("%dx%d"),int32(Size.X),int32(Size.Y)); }
     else return false;
     return true;
 }
 void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* SettingsWorld=nullptr)
 {
+#if PLATFORM_WINDOWS
+    if (Name == TEXT("windowresizelock"))
+    {
+        ApplyWindowResizeLock(Value.ToBool(), SettingsWorld);
+        return;
+    }
+#endif
+    if (IsDisplayModeOption(Name))
+    {
+        ApplyDisplayMode(L, SettingsWorld);
+        return;
+    }
+    if (Name == TEXT("gxvsync"))
+    {
+        if (auto* Settings = DisplaySettings(SettingsWorld))
+        {
+            const bool bEnabled = Value.ToBool();
+            if (Settings->IsVSyncEnabled() != bEnabled)
+            {
+                Settings->SetVSyncEnabled(bEnabled);
+                Settings->ApplyNonResolutionSettings();
+                FString Glow;
+                if (Preference(L, TEXT("ffxglow"), Glow)) SetGlow(Glow);
+                Settings->SaveSettings();
+            }
+        }
+        return;
+    }
     if (Name == TEXT("farclip"))
     {
         auto* W = SettingsWorld ? SettingsWorld : World(L);
@@ -180,8 +401,6 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
     }
     if(Name.StartsWith(TEXT("sound_"))) if(auto* Manager=ResolveAudioManager(L); Manager && Manager->SetUiOption(Name,Value)) return;
     auto* Settings=UGameUserSettings::GetGameUserSettings(); if(!Settings) return;
-    const bool Enabled=Value.ToBool() || FCString::Atof(*Value)!=0;
-    bool Resolution=false;
     if(Name==TEXT("gamma")) { if(GEngine) GEngine->DisplayGamma=2.2f*FMath::Clamp(FCString::Atof(*Value),.5f,1.5f); return; }
     if(Name==TEXT("ffxglow"))
     {
@@ -190,30 +409,9 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
     }
     if(Name==TEXT("terrainmip")) Settings->SetTextureQuality(FMath::Clamp(3-FCString::Atoi(*Value),0,3));
     else if(Name==TEXT("extshadowquality")) Settings->SetShadowQuality(FMath::Clamp(FCString::Atoi(*Value),0,4));
-    else if(Name==TEXT("gxwindow") || Name==TEXT("gxmaximize"))
-    {
-        // The two independent Wrath flags select a single Unreal window mode.
-        const auto Current = GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport
-            ? GEngine->GameViewport->Viewport->GetWindowMode() : Settings->GetFullscreenMode();
-        FString Window, Maximize;
-        const bool bWindowed = Preference(L, TEXT("gxwindow"), Window)
-            ? Window.ToBool() : Current != EWindowMode::Fullscreen;
-        const bool bMaximized = Preference(L, TEXT("gxmaximize"), Maximize)
-            ? Maximize.ToBool() : Current == EWindowMode::WindowedFullscreen;
-        Settings->SetFullscreenMode(!bWindowed ? EWindowMode::Fullscreen :
-            bMaximized ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
-        Resolution=true;
-    }
-    else if(Name==TEXT("gxresolution"))
-    {
-        FString X,Y; if(!Value.Split(TEXT("x"),&X,&Y)) return; const FIntPoint Size(FCString::Atoi(*X),FCString::Atoi(*Y));
-        if(Size.X<640 || Size.X>7680 || Size.Y<360 || Size.Y>4320) return;
-        Settings->SetScreenResolution(Size); Resolution=true;
-    }
-    else if(Name==TEXT("gxvsync")) Settings->SetVSyncEnabled(Enabled);
     else if(Name==TEXT("maxfps")) Settings->SetFrameRateLimit(FMath::Clamp(FCString::Atof(*Value),0.f,360.f));
     else return;
-    if(Resolution) Settings->ApplyResolutionSettings(false); else Settings->ApplyNonResolutionSettings();
+    Settings->ApplyNonResolutionSettings();
     // Scalability also writes bloom. Reapply the independent stock checkbox
     // at the same priority, avoiding ignored-CVar warnings on quality changes.
     FString Glow; if(Preference(L,TEXT("ffxglow"),Glow)) SetGlow(Glow);
@@ -235,7 +433,16 @@ int GetCvar(lua_State* L)
 int SetCvar(lua_State* L)
 {
     const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(L,1))).ToLower();
-    const FString Value=SettingValue(Name,lua_isboolean(L,2)?lua_toboolean(L,2)?TEXT("1"):TEXT("0"):UTF8_TO_TCHAR(luaL_checkstring(L,2)));
+    FString Value=SettingValue(Name,lua_isboolean(L,2)?lua_toboolean(L,2)?TEXT("1"):TEXT("0"):UTF8_TO_TCHAR(luaL_checkstring(L,2)));
+    if (Name == TEXT("gxresolution"))
+    {
+        const FIntPoint Size = ParseDisplaySize(Value);
+        if (!IsDisplaySize(Size)) return 0;
+        Value.ToLowerInline();
+    }
+    // The engine controls the monitor's active refresh rate. Do not retain an
+    // unrelated value written by an old profile or a saved dropdown item.
+    if (Name == TEXT("gxrefresh")) return 0;
     lua_getglobal(L,"GetCVar"); lua_pushvalue(L,1); lua_call(L,1,1); const FString Old=UTF8_TO_TCHAR(lua_tostring(L,-1)); lua_pop(L,1);
     const bool Changed=Old!=Value && !(Old.IsNumeric() && Value.IsNumeric() && FMath::IsNearlyEqual(FCString::Atod(*Old),FCString::Atod(*Value),1.e-6));
     lua_getglobal(L,"IdleWowUIState"); if(!lua_istable(L,-1)) { lua_pop(L,1); lua_newtable(L); lua_pushvalue(L,-1); lua_setglobal(L,"IdleWowUIState"); }
@@ -243,9 +450,9 @@ int SetCvar(lua_State* L)
     lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_pushvalue(L,2); lua_call(L,2,0);
     const bool bInterfaceScale = IsInterfaceScaleOption(Name);
     if (bInterfaceScale) ApplyInterfaceScaleSettings(L);
+    else if (Changed || IsDisplayModeOption(Name) || Name == TEXT("windowresizelock")) ApplyNative(L, Name, Value);
     if(Changed)
     {
-        if (!bInterfaceScale) ApplyNative(L,Name,Value);
         const FString Event=lua_isstring(L,3)?UTF8_TO_TCHAR(lua_tostring(L,3)):Name.ToUpper();
         if(auto* C=WowLuaApi::GetContext(L); C && C->EventSystem) C->EventSystem->FireEvent(TEXT("CVAR_UPDATE"),{Event,Value});
     }
@@ -255,12 +462,23 @@ int SetNamedValue(lua_State* L,const char* Name)
 {
     lua_getglobal(L,"SetCVar"); lua_pushstring(L,Name); lua_pushvalue(L,1); lua_call(L,2,0); return 0;
 }
-TArray<FIntPoint> Resolutions()
+FScreenResolutionArray MonitorModes()
 {
-    TArray<FIntPoint> Values; UKismetSystemLibrary::GetSupportedFullscreenResolutions(Values);
+    FScreenResolutionArray Modes;
+    if (GDynamicRHI && !GUsingNullRHI) RHIGetAvailableResolutions(Modes, false);
+    return Modes;
+}
+
+TArray<FIntPoint> Resolutions(lua_State* L)
+{
+    TArray<FIntPoint> Values;
+    for (const auto& Mode : MonitorModes()) Values.AddUnique(FIntPoint(Mode.Width, Mode.Height));
     for(const FIntPoint Size:{FIntPoint(1280,720),FIntPoint(1600,900),FIntPoint(1920,1080)}) Values.AddUnique(Size);
-    if(GEngine && GEngine->GameViewport) { FVector2D Current=FVector2D::ZeroVector; GEngine->GameViewport->GetViewportSize(Current); if(Current.X>=640 && Current.Y>=360) Values.AddUnique(FIntPoint(Current.X,Current.Y)); }
-    Values.RemoveAll([](const auto& S){return S.X<640 || S.Y<360;}); Values.Sort([](const auto& A,const auto& B){return A.X==B.X?A.Y<B.Y:A.X<B.X;}); return Values;
+    Values.RemoveAll([](const auto& Size) { return !IsDisplaySize(Size); });
+    Values.Sort([](const auto& A,const auto& B){return A.X==B.X?A.Y<B.Y:A.X<B.X;});
+    Values.AddUnique(DisplaySize(L));
+    Values.AddUnique(PanelDisplaySize(L));
+    return Values;
 }
 }
 void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
@@ -281,9 +499,9 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
                 if (Key.StartsWith(TEXT("cvar_")))
                 {
                     const FString Name = Key.Mid(5);
-                    if (Name != TEXT("farclip") && !IsInterfaceScaleOption(Name)
-                        && Name != TEXT("gxwindow") && Name != TEXT("gxmaximize"))
-                        ApplyNative(L, Name, SettingValue(Name, UTF8_TO_TCHAR(lua_tostring(L, -1))));
+                    if (Name != TEXT("farclip") && Name != TEXT("windowresizelock")
+                        && !IsInterfaceScaleOption(Name) && !IsDisplayModeOption(Name))
+                        ApplyNative(L, Name, SettingValue(Name, UTF8_TO_TCHAR(lua_tostring(L, -1))), SettingsWorld);
                 }
             }
             lua_pop(L, 1);
@@ -291,8 +509,13 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
     }
     lua_pop(L, 1);
     FString Mode;
-    if (Preference(L, TEXT("gxwindow"), Mode) || Preference(L, TEXT("gxmaximize"), Mode))
-        ApplyNative(L, TEXT("gxwindow"), Mode);
+    if (Preference(L, TEXT("gxwindow"), Mode) || Preference(L, TEXT("gxmaximize"), Mode)
+        || Preference(L, TEXT("gxresolution"), Mode))
+        ApplyDisplayMode(L, SettingsWorld);
+#if PLATFORM_WINDOWS
+    FString Lock;
+    ApplyWindowResizeLock(Preference(L, TEXT("windowresizelock"), Lock) && Lock.ToBool(), SettingsWorld);
+#endif
     ApplyInterfaceScaleSettings(L);
 }
 void WowLuaApi::RegisterSettingsApi(lua_State* L)
@@ -313,6 +536,12 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
     lua_getglobal(L,"GetCVarDefault"); lua_pushcclosure(L,[](lua_State* S)->int {
         const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(S,1))).ToLower();
         if(Name==TEXT("showtutorials")) { lua_pushstring(S,"1"); return 1; }
+        if (Name == TEXT("gxrefresh"))
+        {
+            const FString Rate = FString::FromInt(CurrentDisplayRefresh());
+            lua_pushstring(S, TCHAR_TO_UTF8(*Rate));
+            return 1;
+        }
         for (const auto& Option : DisplayDefaults)
             if (Name == Option.Name) { lua_pushstring(S,TCHAR_TO_UTF8(Option.Value)); return 1; }
         if(const auto* Option=NumericOption(Name)) { lua_pushstring(S,TCHAR_TO_UTF8(Option->Default)); return 1; }
@@ -344,9 +573,53 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
     Register(L,"SetGamma",[](lua_State* S)->int { const float Gain=1.f+FMath::Clamp(float(luaL_checknumber(S,1)),-.5f,.5f); lua_pushnumber(S,Gain); lua_replace(S,1); return SetNamedValue(S,"gamma"); });
     Register(L,"GetTerrainMip",[](lua_State* S)->int { FString Value; lua_pushnumber(S,NativeValue(S,TEXT("terrainmip"),Value)?FCString::Atoi(*Value):0); return 1; });
     Register(L,"SetTerrainMip",[](lua_State* S)->int { return SetNamedValue(S,"terrainMip"); });
-    Register(L,"GetScreenResolutions",[](lua_State* S)->int { const auto Values=Resolutions(); for(const auto& Size:Values) lua_pushstring(S,TCHAR_TO_UTF8(*FString::Printf(TEXT("%dx%d"),Size.X,Size.Y))); return Values.Num(); });
-    Register(L,"GetCurrentResolution",[](lua_State* S)->int { const auto Values=Resolutions(); FVector2D Current=FVector2D::ZeroVector; if(GEngine && GEngine->GameViewport) GEngine->GameViewport->GetViewportSize(Current); const int32 Index=Values.Find(FIntPoint(Current.X,Current.Y)); lua_pushinteger(S,FMath::Max(Index+1,1)); return 1; });
-    Register(L,"SetScreenResolution",[](lua_State* S)->int { const auto Values=Resolutions(); const int32 Index=luaL_checkinteger(S,1)-1; if(Values.IsValidIndex(Index)) { lua_pushstring(S,TCHAR_TO_UTF8(*FString::Printf(TEXT("%dx%d"),Values[Index].X,Values[Index].Y))); lua_replace(S,1); SetNamedValue(S,"gxResolution"); } return 0; });
+    Register(L, "GetScreenResolutions", [](lua_State* S) -> int
+    {
+        const auto Values = Resolutions(S);
+        luaL_checkstack(S, Values.Num(), "screen resolutions");
+        for (const auto& Size : Values)
+            lua_pushstring(S, TCHAR_TO_UTF8(*FString::Printf(TEXT("%dx%d"), Size.X, Size.Y)));
+        return Values.Num();
+    });
+    Register(L, "GetCurrentResolution", [](lua_State* S) -> int
+    {
+        const auto Values = Resolutions(S);
+        lua_pushinteger(S, Values.Find(PanelDisplaySize(S)) + 1);
+        return 1;
+    });
+    Register(L, "SetScreenResolution", [](lua_State* S) -> int
+    {
+        const auto Values = Resolutions(S);
+        const lua_Integer Index = luaL_checkinteger(S, 1);
+        if (Index < 1 || Index > Values.Num()) return 0;
+        const FIntPoint Size = Values[int32(Index - 1)];
+        lua_pushstring(S, TCHAR_TO_UTF8(*FString::Printf(TEXT("%dx%d"), Size.X, Size.Y)));
+        lua_replace(S, 1);
+        return SetNamedValue(S, "gxResolution");
+    });
+    Register(L, "GetRefreshRates", [](lua_State* S) -> int
+    {
+        // The stock panel calls with no index. Only the active rate can be
+        // selected through the current Unreal backends. Indexed callers can
+        // still inspect the resolutions and rates reported by the active RHI.
+        if (lua_isnoneornil(S, 1))
+        {
+            lua_pushinteger(S, CurrentDisplayRefresh());
+            return 1;
+        }
+        const auto Values = Resolutions(S);
+        const lua_Integer Index = luaL_checkinteger(S, 1);
+        if (Index < 1 || Index > Values.Num()) return 0;
+        const FIntPoint Size = Values[int32(Index - 1)];
+        TArray<int32> Rates;
+        for (const auto& Mode : MonitorModes())
+            if (Mode.Width == uint32(Size.X) && Mode.Height == uint32(Size.Y) && Mode.RefreshRate > 1)
+                Rates.AddUnique(int32(Mode.RefreshRate));
+        Rates.Sort();
+        luaL_checkstack(S, Rates.Num(), "refresh rates");
+        for (const int32 Rate : Rates) lua_pushinteger(S, Rate);
+        return Rates.Num();
+    });
     Register(L,"RegisterForSave",[](lua_State* S)->int { for(int32 I=1;I<=lua_gettop(S);++I) { const FString Name=UTF8_TO_TCHAR(luaL_checkstring(S,I)); if(Name.IsEmpty() || Name.Contains(TEXT("/")) || Name.Contains(TEXT("\\"))) continue; FWowTocData Toc; Toc.SavedVariables.Add(Name); FWowSavedVariables::RegisterAddon(TEXT("FrameXML_")+Name,Toc); FWowSavedVariables::LoadForAddon(S,TEXT("FrameXML_")+Name,Toc); } return 0; });
     Register(L,"PlaySound",[](lua_State* S)->int {
         uint32 Id=0; if(lua_isnumber(S,1)) Id=lua_tointeger(S,1);

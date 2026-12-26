@@ -93,13 +93,17 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Transfer stacks between the vault and bags](Docs/IsolatedInteractions.md#guild-bank-controls-and-inventory-refresh). Verify Shift selection, cancellation, Escape, partial merges, deposit permissions and soulbound refusal. Check the rendered bag count after an update that preserves the item GUID.
 - [x] [Withdraw money through the stock dialog](Docs/IsolatedInteractions.md#guild-bank-controls-and-inventory-refresh). Compare limited, repair-only and unlimited ranks. Check the wallet ceiling, ledger and Enter for both directions.
 
+### December 26 display controls
+
+- [x] [Apply the resolution and window mode](Docs/IsolatedInteractions.md#display-modes-and-native-resize-controls), survive two reloads, retain the requested scale and lock the native Windows sizing border. Verify an external resize, Defaults and moved chat.
+
 ### Next work
 
 - [ ] Track the server daily cash counter across a world restart. AzerothCore drops the money field when updating an existing member record. Recheck a nonzero spend on a corrected realm before closing this.
 - [ ] Cover disconnect and concurrent changes to the player's wallet during a deposit or withdrawal. Keep ambiguous outcomes safe from automatic repeats.
 - [ ] Extend the bank cursor to moves between vault slots. Check cross-tab rights, partial moves and changes during selection. Exercise deposits of wrapped, temporary and enchant-bound items.
 - [ ] Track server item identity validation after a withdrawal request leaves the client and the retained source record after a full merge. Check the slot tooltip during a delayed repaint.
-- [ ] Compare live 12340 PetName captures at three scales. Verify maximized and fullscreen preferences across ReloadUI, inspect refresh-rate choices and compare adapter defaults.
+- [ ] Compare live 12340 PetName captures at three scales. Compare adapter defaults and actual presentation behavior for desktop gamma, input lag and triple buffering. Changing the physical refresh rate remains open.
 - [ ] Check the Valiance Keep exterior against the original at the same time of day. Reduce fine camera fade grain at half a yard without losing cloak occlusion. Sample other transport geometries and check stair transitions.
 - [ ] Check audio continuity on a Windows output-device change during play and during logout. Separate engine startup icon warnings from the game client logs.
 
