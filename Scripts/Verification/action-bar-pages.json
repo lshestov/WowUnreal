@@ -1,0 +1,24 @@
+{
+  "description": "Page the original action bar by mouse, hardware binding, and Lua, then ensure ReloadUI preserves the selected page.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"ActionButton1 and ActionButton1:IsVisible() and MainMenuBarPageNumber and ActionBarUpButton and type(ChangeActionBarPage)=='function'","timeout":24},
+    {"op":"lua","code":"function QAPage(n) return GetActionBarPage()==n and GetCurrentActionBarPage()==n and tonumber(MainMenuBarPageNumber:GetText())==n and ActionButton1.action==1+12*(n-1) end; assert(QAPage(1) and select(2,GetActionInfo(1))==6603 and not HasAction(13))"},
+    {"op":"click_frame","name":"ActionBarUpButton"},
+    {"op":"lua_wait","condition":"QAPage(2)","timeout":8},
+    {"op":"hover_frame","name":"PlayerFrameHealthBar"},
+    {"op":"capture","name":"01-arrow-page-2"},
+    {"op":"input_key","name":"LeftShift","event":"press"},
+    {"op":"input_key","name":"Six","event":"press"},
+    {"op":"input_key","name":"Six","event":"release"},
+    {"op":"input_key","name":"LeftShift","event":"release"},
+    {"op":"lua_wait","condition":"QAPage(6)","timeout":8},
+    {"op":"capture","name":"02-shift-page-6"},
+    {"op":"lua","code":"ChangeActionBarPage(2); assert(QAPage(2) and not pcall(ChangeActionBarPage,7)); ReloadUI()"},
+    {"op":"lua_wait","condition":"not QAPage and ActionButton1 and ActionButton1.action==13 and not HasAction(13) and ActionButton1:GetAttribute('showgrid')==0 and not ActionButton1:IsVisible() and ActionBarDownButton:IsVisible() and GetActionBarPage()==2 and tonumber(MainMenuBarPageNumber:GetText())==2","timeout":25},
+    {"op":"click_frame","name":"ActionBarDownButton"},
+    {"op":"lua_wait","condition":"GetActionBarPage()==1 and ActionButton1.action==1 and select(2,GetActionInfo(1))==6603","timeout":8},
+    {"op":"capture","name":"03-return-page-1"}
+  ]
+}

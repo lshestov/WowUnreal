@@ -10,6 +10,12 @@ public:
     void Resolve(int32 MapId, TConstArrayView<const FLightDbcEntry*> Lights,
         FVector Camera, FVector Reference);
 
+    void VisitLayers(TFunctionRef<void(const FLightDbcEntry&, float)> Visit) const
+    {
+        for (const FLayer& Layer : Layers)
+            Visit(*Layer.Light, Layer.Weight);
+    }
+
     template<typename T, typename Sampler>
     TOptional<T> Sample(int32 Band, Sampler Read) const
     {

@@ -2,6 +2,7 @@
 #include "WowConnectionManager.h"
 #include "WowVisibleEquipment.h"
 #include "WowEventSystem.h"
+#include "WowCameraOptions.h"
 #include "WowFrameManager.h"
 #include "WowAudioManager.h"
 #include "WowRenderSettings.h"
@@ -63,6 +64,18 @@ AWowAudioManager* ResolveAudioOutput(lua_State* L)
     }
     return W ? Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(W, AWowAudioManager::StaticClass())) : nullptr;
 }
+UWowCameraOptions* CameraOptions(lua_State* L, UWorld* SettingsWorld = nullptr)
+{
+    if (!SettingsWorld) SettingsWorld = World(L);
+    if (!SettingsWorld)
+    {
+        const auto* Context = WowLuaApi::GetContext(L);
+        const auto* Owner = Context && Context->ConnectionManager
+            ? Context->ConnectionManager->GetTypedOuter<AActor>() : nullptr;
+        if (Owner) SettingsWorld = Owner->GetWorld();
+    }
+    return SettingsWorld ? SettingsWorld->GetSubsystem<UWowCameraOptions>() : nullptr;
+}
 constexpr const TCHAR* SoundOutputDriverIndex = TEXT("sound_outputdriverindex");
 constexpr const TCHAR* SoundOutputDriverName = TEXT("sound_outputdrivername");
 bool IsSoundOutputOption(const FString& Name)
@@ -75,6 +88,10 @@ struct FNumericOption { const TCHAR* Name; const TCHAR* Default; float Minimum,M
 constexpr FNumericOption UiScale{TEXT("uiscale"), TEXT("1"), .64f, 1.f};
 constexpr FNumericOption UseUiScale{TEXT("useuiscale"), TEXT("0"), 0.f, 1.f};
 constexpr FNumericOption Gamma{TEXT("gamma"), TEXT("1"), .5f, 1.5f};
+constexpr FNumericOption CameraWater{TEXT("camerawatercollision"), TEXT("1"), 0.f, 1.f};
+constexpr FNumericOption CameraInvert{TEXT("mouseinvertpitch"), TEXT("0"), 0.f, 1.f};
+constexpr FNumericOption CameraZoom{TEXT("cameradistancemaxfactor"), TEXT("2"),
+    UWowCameraOptions::ZoomFactorMin, UWowCameraOptions::ZoomFactorMax};
 constexpr const TCHAR* DesktopGamma = TEXT("desktopgamma");
 constexpr const TCHAR* VSyncName = TEXT("gxvsync");
 constexpr const TCHAR* TripleBufferName = TEXT("gxtriplebuffer");
@@ -273,12 +290,16 @@ const FNumericOption* NumericOption(const FString& Name)
     if (Name == UiScale.Name) return &UiScale;
     if (Name == UseUiScale.Name) return &UseUiScale;
     if (Name == Gamma.Name) return &Gamma;
+    if (Name == CameraWater.Name) return &CameraWater;
+    if (Name == CameraInvert.Name) return &CameraInvert;
+    if (Name == CameraZoom.Name) return &CameraZoom;
     for(const auto& Option:EffectOptions) if(Name==Option.Name) return &Option;
     return nullptr;
 }
 FString SettingValue(const FString& Name,const FString& Value)
 {
-    if (Name == UseUiScale.Name || Name == DesktopGamma || IsPresentationOption(Name))
+    if (Name == UseUiScale.Name || Name == DesktopGamma || IsPresentationOption(Name)
+        || Name == CameraWater.Name || Name == CameraInvert.Name)
         return Value.ToBool() || FCString::Atoi(*Value) != 0 ? TEXT("1") : TEXT("0");
     if(const auto* Option=NumericOption(Name))
     {
@@ -371,6 +392,7 @@ int CvarLimit(lua_State* L,bool Maximum)
     else if(Name==TEXT("maxfps")) High=360;
     else if(Name==Gamma.Name) { Low=Gamma.Minimum; High=Gamma.Maximum; }
     else if(Name==UiScale.Name) { Low=UiScale.Minimum; High=UiScale.Maximum; }
+    else if (Name == CameraZoom.Name) { Low = CameraZoom.Minimum; High = CameraZoom.Maximum; }
     else if(Name!=TEXT("terrainmip") && Name!=TEXT("ffxglow"))
     {
         // Unbounded/unknown CVars must leave the original FrameXML range intact.
@@ -424,6 +446,15 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
         Value = Settings->IsVSyncEnabled() ? TEXT("1") : TEXT("0");
         return true;
     }
+    if (Name == CameraWater.Name || Name == CameraInvert.Name || Name == CameraZoom.Name)
+    {
+        const auto* Camera = CameraOptions(L);
+        if (!Camera) return false;
+        if (Name == CameraWater.Name) Value = Camera->bWaterCollision ? TEXT("1") : TEXT("0");
+        else if (Name == CameraInvert.Name) Value = Camera->bInvertPitch ? TEXT("1") : TEXT("0");
+        else Value = FString::SanitizeFloat(Camera->GetZoomFactor());
+        return true;
+    }
     auto* W=World(L); if(!W) return false;
     if(auto* Render=W->GetSubsystem<UWowRenderSettings>())
     {
@@ -447,6 +478,16 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
 }
 void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* SettingsWorld=nullptr)
 {
+    if (Name == CameraWater.Name || Name == CameraInvert.Name || Name == CameraZoom.Name)
+    {
+        if (auto* Camera = CameraOptions(L, SettingsWorld))
+        {
+            if (Name == CameraWater.Name) Camera->bWaterCollision = Value == TEXT("1");
+            else if (Name == CameraInvert.Name) Camera->bInvertPitch = Value == TEXT("1");
+            else Camera->SetZoomFactor(FCString::Atof(*Value));
+        }
+        return;
+    }
 #if PLATFORM_WINDOWS
     if (Name == TEXT("windowresizelock"))
     {
@@ -732,6 +773,12 @@ void WowLuaApi::ReleaseDisplaySettings()
 void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
 {
     MigrateSavedGamma(L);
+    for (const FNumericOption* Option : {&CameraWater, &CameraInvert, &CameraZoom})
+    {
+        FString Value = Option->Default;
+        Preference(L, Option->Name, Value);
+        ApplyNative(L, Option->Name, SettingValue(Option->Name, Value), SettingsWorld);
+    }
     // The world subsystem can outlive a character's FrameXML VM and preferences.
     FString FarClip = NumericOption(TEXT("farclip"))->Default;
     Preference(L, TEXT("farclip"), FarClip);
@@ -758,6 +805,7 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
                 {
                     const FString Name = Key.Mid(5);
                     if (Name != TEXT("farclip") && Name != FixLagName && Name != TEXT("windowresizelock")
+                        && Name != CameraWater.Name && Name != CameraInvert.Name && Name != CameraZoom.Name
                         && Name != Gamma.Name && Name != DesktopGamma
                         && !IsInterfaceScaleOption(Name) && !IsDisplayModeOption(Name) && !IsSoundOutputOption(Name))
                         ApplyNative(L, Name, SettingValue(Name, UTF8_TO_TCHAR(lua_tostring(L, -1))), SettingsWorld);

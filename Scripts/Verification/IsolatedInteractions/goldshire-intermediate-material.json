@@ -1,0 +1,307 @@
+{
+  "description": "Measure the authored Goldshire Inn transition floor and sample the player material at the same stops.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaPosition": {
+    "map": 0,
+    "x": -9459.05176,
+    "y": 45.22037,
+    "z": 56.66362,
+    "facing": 4.59022
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 105
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 16
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9459.05176,
+        45.22037,
+        56.66362
+      ],
+      "tolerance": 0.55,
+      "timeout": 6
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.04,
+      "y": 0.55
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "porch",
+      "roots": [
+        53
+      ],
+      "timeout": 8
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "porch",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "01-porch"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.32439,
+        43,
+        56.94957
+      ],
+      "range": 0.14,
+      "direct": true,
+      "timeout": 7
+    },
+    {
+      "op": "wait",
+      "seconds": 0.85
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "in-high",
+      "roots": [
+        53
+      ],
+      "timeout": 8
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "in-high",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-in-high"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.53929,
+        41.25,
+        56.94957
+      ],
+      "range": 0.14,
+      "direct": true,
+      "timeout": 7
+    },
+    {
+      "op": "wait",
+      "seconds": 0.85
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "in-mid",
+      "roots": [
+        53
+      ],
+      "timeout": 8
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "in-mid",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "03-in-mid"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.75419,
+        39.5,
+        56.94957
+      ],
+      "range": 0.14,
+      "direct": true,
+      "timeout": 7
+    },
+    {
+      "op": "wait",
+      "seconds": 0.85
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "in-low",
+      "roots": [
+        53
+      ],
+      "timeout": 8
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "in-low",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "04-in-low"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9460.17296,
+        36.08895,
+        56.94958
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 7
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9468.11333,
+        37.0639,
+        56.96606
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 0.85
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "common-room",
+      "roots": [
+        53
+      ],
+      "timeout": 8
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "common-room",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "05-common-room"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9460.17296,
+        36.08895,
+        56.94958
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 8
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.75419,
+        39.5,
+        56.94957
+      ],
+      "range": 0.14,
+      "direct": true,
+      "timeout": 7
+    },
+    {
+      "op": "wait",
+      "seconds": 0.85
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "out-low",
+      "roots": [
+        53
+      ],
+      "timeout": 8
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "out-low",
+      "timeout": 10
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.53929,
+        41.25,
+        56.94957
+      ],
+      "range": 0.14,
+      "direct": true,
+      "timeout": 7
+    },
+    {
+      "op": "wait",
+      "seconds": 0.85
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "out-mid",
+      "roots": [
+        53
+      ],
+      "timeout": 8
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "out-mid",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "06-out-mid"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.05176,
+        45.22037,
+        56.66362
+      ],
+      "range": 0.22,
+      "direct": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 6
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "porch-return",
+      "roots": [
+        53
+      ],
+      "timeout": 8
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "porch-return",
+      "timeout": 10
+    }
+  ]
+}

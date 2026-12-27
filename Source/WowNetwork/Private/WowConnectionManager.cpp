@@ -1420,7 +1420,8 @@ void UWowConnectionManager::SendDestroyItem(uint8 Bag, uint8 Slot, uint8 Count)
 
 void UWowConnectionManager::SendInitiateTrade(int64 TargetGuidToTrade)
 {
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !TargetGuidToTrade) return;
+    if (PacketHandler.CurrentTrade.TraderGuid || PacketHandler.CurrentTrade.bTradeOpen) return;
 
     TArray<uint8> Data;
     Data.SetNumUninitialized(8);
@@ -1430,18 +1431,36 @@ void UWowConnectionManager::SendInitiateTrade(int64 TargetGuidToTrade)
     WorldSocket->SendPacket(WowOpcode::CMSG_INITIATE_TRADE, Data);
     PacketHandler.CurrentTrade = FWowTradeState{};
     PacketHandler.CurrentTrade.TraderGuid = Guid;
+    PacketHandler.CurrentTrade.bLocallyInitiated = true;
     PacketHandler.CurrentTrade.UseCursorOnOpen=HasCursorItemPayload();
     UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_INITIATE_TRADE for player %llu"), Guid);
 }
 
 void UWowConnectionManager::SendBeginTrade()
 {
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
-    if(PacketHandler.CurrentTrade.Status!=WowTradeStatus::BEGIN_TRADE || !PacketHandler.CurrentTrade.TraderGuid || PacketHandler.CurrentTrade.BeginSent) return;
-    PacketHandler.CurrentTrade.BeginSent=true;
+    RespondToTradeProposal(false);
+}
 
-    WorldSocket->SendPacket(WowOpcode::CMSG_BEGIN_TRADE, {});
-    UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_BEGIN_TRADE"));
+EWowTradeProposalReply UWowConnectionManager::RespondToTradeProposal(bool bBlockIncomingTrades)
+{
+    auto& Trade = PacketHandler.CurrentTrade;
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame ||
+        Trade.Status != WowTradeStatus::BEGIN_TRADE || !Trade.TraderGuid || Trade.bTradeOpen ||
+        Trade.ProposalReply != EWowTradeProposalReply::None)
+        return EWowTradeProposalReply::None;
+
+    // The 12340 client treats a proposal received while it has a request pending as busy.
+    if (Trade.bLocallyInitiated)
+        Trade.ProposalReply = EWowTradeProposalReply::BusyCrossed;
+    else if (bBlockIncomingTrades)
+        Trade.ProposalReply = EWowTradeProposalReply::BusyBlocked;
+    else
+        Trade.ProposalReply = EWowTradeProposalReply::Begin;
+
+    const bool bBegin = Trade.ProposalReply == EWowTradeProposalReply::Begin;
+    WorldSocket->SendPacket(bBegin ? WowOpcode::CMSG_BEGIN_TRADE : WowOpcode::CMSG_BUSY_TRADE, {});
+    UE_LOG(LogWowNet, Log, TEXT("Sent %s"), bBegin ? TEXT("CMSG_BEGIN_TRADE") : TEXT("CMSG_BUSY_TRADE"));
+    return Trade.ProposalReply;
 }
 
 void UWowConnectionManager::SendAcceptTrade()
@@ -1859,6 +1878,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.EntityManager.Clear();
     PacketHandler.EntityManager.LocalPlayerGuid = 0;
     TargetGuid = 0;
+    ActionBarPage = 1;
     CursorPayload = FCursorPayloadState();
     PacketHandler.LocalAutoRepeatSpell = 0;
     PacketHandler.LocalMeleeAttacking = false;

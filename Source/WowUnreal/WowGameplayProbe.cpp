@@ -13,6 +13,8 @@
 #include "WowOutdoorWaterSubsystem.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "WowSkyManager.h"
+#include "WowSkyboxSelection.h"
+#include "Mpq/MpqManager.h"
 #include "WowSpellMissile.h"
 #include "WowPlayerCharacter.h"
 #include "WowLocalMovementTransitions.h"
@@ -53,6 +55,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/ProgressBar.h"
 #include "Components/Image.h"
@@ -3220,6 +3223,77 @@ struct FWowGameplayProbe
             Done = FMath::IsNearlyEqual(Effective, Step->GetNumberField(TEXT("minutes")), .01);
             if (Done) Inspections->SetNumberField(Step->GetStringField(TEXT("label")), Effective);
         }
+#if !UE_BUILD_SHIPPING
+        else if (Op == TEXT("inspect_sky_layers"))
+        {
+            const auto* Sky = Cast<AWowSkyManager>(
+                UGameplayStatics::GetActorOfClass(C.GetWorld(), AWowSkyManager::StaticClass()));
+            const auto* World = Cast<AWowWorldManager>(
+                UGameplayStatics::GetActorOfClass(C.GetWorld(), AWowWorldManager::StaticClass()));
+            const auto* Mpq = World ? World->GetMpqManager() : nullptr;
+            if (!Sky || !Mpq) return;
+
+            const FWowSkyboxSelection Selection = Sky->InspectSkyboxSelection();
+            const bool bAboveWater = Sky->GetFogState().CameraLiquidType == 0;
+            const auto Projected = Selection.BuildDrawPlan(bAboveWater, [](const FWowSkyboxLayer&) { return true; });
+            const auto WriteLayer = [Mpq](const FWowSkyboxLayer& Layer)
+            {
+                auto Row = MakeShared<FJsonObject>();
+                Row->SetNumberField(TEXT("id"), Layer.Skybox.ID);
+                Row->SetStringField(TEXT("model"), Layer.Skybox.ModelPath);
+                Row->SetNumberField(TEXT("flags"), Layer.Skybox.Flags);
+                Row->SetNumberField(TEXT("weight"), Layer.Weight);
+                Row->SetBoolField(TEXT("archiveModelPresent"), Layer.HasModel() && Mpq->FileExists(Layer.Skybox.ModelPath));
+                return Row;
+            };
+            const TArray<TSharedPtr<FJsonValue>>* Expected = nullptr;
+            const TArray<TSharedPtr<FJsonValue>>* Weights = nullptr;
+            FString Label;
+            if (!Step->TryGetArrayField(TEXT("areaIds"), Expected) ||
+                !Step->TryGetStringField(TEXT("label"), Label) || Label.IsEmpty())
+            {
+                Failure = TEXT("Sky layer verification requires expected areaIds and label");
+                Finish(C, false);
+                return;
+            }
+            Done = Selection.AreaLayers.Num() == Expected->Num();
+            if (Step->TryGetArrayField(TEXT("weights"), Weights) && Weights->Num() != Expected->Num())
+            {
+                Failure = TEXT("Sky layer verification requires a weight for each expected area ID");
+                Finish(C, false);
+                return;
+            }
+            bool bRequireArchive = false;
+            Step->TryGetBoolField(TEXT("requireArchive"), bRequireArchive);
+            auto Row = MakeShared<FJsonObject>();
+            Row->SetNumberField(TEXT("map"), Sky->CurrentMapId);
+            Row->SetNumberField(TEXT("realmMinutes"), Sky->GetTimeOfDay());
+            Row->SetBoolField(TEXT("aboveWater"), bAboveWater);
+            Row->SetBoolField(TEXT("drawBaseIfDrawable"), Projected.bDrawBase);
+            TArray<TSharedPtr<FJsonValue>> Area;
+            for (int32 LayerIndex = 0; LayerIndex < Selection.AreaLayers.Num(); ++LayerIndex)
+            {
+                const FWowSkyboxLayer& Layer = Selection.AreaLayers[LayerIndex];
+                const auto Info = WriteLayer(Layer);
+                if (!Expected->IsValidIndex(LayerIndex) || (*Expected)[LayerIndex]->AsNumber() != Layer.Skybox.ID)
+                    Done = false;
+                if (Weights && Weights->IsValidIndex(LayerIndex))
+                    Done = Done && FMath::IsNearlyEqual(double(Layer.Weight), (*Weights)[LayerIndex]->AsNumber(), .004);
+                if (bRequireArchive)
+                    Done = Done && Info->GetBoolField(TEXT("archiveModelPresent"));
+                Area.Add(MakeShared<FJsonValueObject>(Info));
+            }
+            Row->SetArrayField(TEXT("area"), Area);
+            if (Selection.Override.IsSet())
+                Row->SetObjectField(TEXT("override"), WriteLayer(*Selection.Override));
+
+            bool bExpectedBase = false;
+            if (Step->TryGetBoolField(TEXT("drawBaseIfDrawable"), bExpectedBase))
+                Done = Done && Projected.bDrawBase == bExpectedBase;
+
+            Inspections->SetObjectField(Label, Row);
+        }
+#endif
         else if (Op==TEXT("water_phase"))
         {
             auto* Water = C.GetWorld()->GetSubsystem<UWowOutdoorWaterSubsystem>();
@@ -4878,6 +4952,97 @@ struct FWowGameplayProbe
                 Done = true;
             }
         }
+#if !UE_BUILD_SHIPPING
+        else if (Op == TEXT("inspect_unit_lighting"))
+        {
+            auto* World = C.GetWorld();
+            const APawn* Pawn = C.GetPawn();
+            const auto* Sky = Cast<AWowSkyManager>(UGameplayStatics::GetActorOfClass(&C, AWowSkyManager::StaticClass()));
+            const auto* Manager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(&C, AWowWorldManager::StaticClass()));
+            if (!World || !Pawn || !Sky || !Manager || !Manager->IsStreamingWorkIdle()) return;
+
+            const auto Coordinates = [](const FVector& Position)
+            {
+                return TArray<TSharedPtr<FJsonValue>>{
+                    MakeShared<FJsonValueNumber>(Position.X), MakeShared<FJsonValueNumber>(Position.Y),
+                    MakeShared<FJsonValueNumber>(Position.Z)};
+            };
+            TMap<const AActor*, uint64> Guids;
+            for (const auto& Pair : C.SpawnedEntityActors)
+                if (const auto* Actor = Pair.Value.Get()) Guids.Add(Actor, Pair.Key);
+            const FVector Focus = Pawn->GetActorLocation();
+            TArray<TSharedPtr<FJsonValue>> Subjects;
+            for (TActorIterator<AActor> It(World); It; ++It)
+            {
+                auto* Actor = *It;
+                const auto* Skeletal = Actor->FindComponentByClass<USkeletalMeshComponent>();
+                if (!Skeletal || !Skeletal->LightingChannels.bChannel1) continue;
+                const double Distance = FVector::Dist(Actor->GetActorLocation(), Focus) / FWowCoordinate::SCALE;
+                const bool bLocal = Actor == Pawn;
+                const bool bTracked = bLocal ? Sky->HasProbeLightingPlayer() : Sky->IsProbeLightingNpc(Actor);
+                if (Distance > 100. && !bTracked) continue;
+                const uint64 Guid = Guids.FindRef(Actor);
+                const auto* Unit = bLocal ? Handler.EntityManager.GetLocalPlayer() : Handler.EntityManager.FindUnit(Guid);
+                const auto Row = MakeShared<FJsonObject>();
+                Row->SetBoolField(TEXT("localPlayer"), bLocal);
+                Row->SetBoolField(TEXT("tracked"), bTracked);
+                Row->SetNumberField(TEXT("instance"), Actor->GetUniqueID());
+                Row->SetBoolField(TEXT("recentlyRendered"), Skeletal->WasRecentlyRendered(.3f));
+                Row->SetNumberField(TEXT("distance"), Distance);
+                Row->SetArrayField(TEXT("visualPosition"), Coordinates(FWowCoordinate::UEToWow(Actor->GetActorLocation())));
+                if (Unit)
+                {
+                    Row->SetStringField(TEXT("guid"), LexToString(Unit->Guid));
+                    Row->SetNumberField(TEXT("entry"), Unit->Entry);
+                    Row->SetBoolField(TEXT("npc"), !Unit->IsPlayer());
+                    Row->SetArrayField(TEXT("serverPosition"), Coordinates(Unit->Movement.Position));
+                }
+                int32 WeightSlots = 0, FillSlots = 0;
+                float RoomWeightMin = 1.f, RoomWeightMax = 0.f, AreaFillMax = 0.f;
+                TInlineComponentArray<UMeshComponent*> Meshes(Actor);
+                for (const auto* Mesh : Meshes)
+                {
+                    for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
+                    {
+                        const auto* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
+                        if (!Material) continue;
+                        float Weight = 0.f;
+                        if (Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WowRoomWeight")), Weight))
+                        {
+                            ++WeightSlots;
+                            RoomWeightMin = FMath::Min(RoomWeightMin, Weight);
+                            RoomWeightMax = FMath::Max(RoomWeightMax, Weight);
+                        }
+                        FLinearColor Fill;
+                        if (Material->GetVectorParameterValue(FMaterialParameterInfo(TEXT("WowInteriorAmbient")), Fill))
+                        {
+                            ++FillSlots;
+                            AreaFillMax = FMath::Max(AreaFillMax,
+                                FMath::Max3(FMath::Abs(Fill.R), FMath::Abs(Fill.G), FMath::Abs(Fill.B)));
+                        }
+                    }
+                }
+                Row->SetNumberField(TEXT("weightSlots"), WeightSlots);
+                Row->SetNumberField(TEXT("fillSlots"), FillSlots);
+                if (WeightSlots)
+                {
+                    Row->SetNumberField(TEXT("roomWeightMin"), RoomWeightMin);
+                    Row->SetNumberField(TEXT("roomWeightMax"), RoomWeightMax);
+                }
+                if (FillSlots) Row->SetNumberField(TEXT("areaFillMax"), AreaFillMax);
+                Subjects.Add(MakeShared<FJsonValueObject>(Row));
+            }
+            const auto Snapshot = MakeShared<FJsonObject>();
+            Snapshot->SetNumberField(TEXT("mapId"), Handler.CurrentMapId);
+            Snapshot->SetNumberField(TEXT("worldSeconds"), World->GetTimeSeconds());
+            Snapshot->SetNumberField(TEXT("trackedNpcCount"), Sky->GetProbeLightingNpcCount());
+            Snapshot->SetBoolField(TEXT("playerTracked"), Sky->HasProbeLightingPlayer());
+            Snapshot->SetArrayField(TEXT("observer"), Coordinates(FWowCoordinate::UEToWow(Focus)));
+            Snapshot->SetArrayField(TEXT("actors"), Subjects);
+            Inspections->SetObjectField(TEXT("unit-lighting:") + Step->GetStringField(TEXT("label")), Snapshot);
+            Done = true;
+        }
+#endif
         else if (Op==TEXT("inspect_render_settings"))
         {
             bool RequireStreamingIdle = false;

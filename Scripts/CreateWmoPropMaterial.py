@@ -5,7 +5,27 @@ import unreal
 edit = unreal.MaterialEditingLibrary
 
 
-def build(name, additive=False):
+def fog_collection():
+    name = 'MPC_WowWmoFog'
+    path = '/Game/Materials/' + name
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        return unreal.load_asset(path)
+    collection = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+        name, '/Game/Materials', unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
+    vectors = []
+    for parameter, default in (('IndoorFogRange', unreal.LinearColor(0, 0, 1, 0)),
+                               ('IndoorFogColor', unreal.LinearColor(0, 0, 0, 0))):
+        entry = unreal.CollectionVectorParameter()
+        entry.set_editor_property('parameter_name', parameter)
+        entry.set_editor_property('default_value', default)
+        vectors.append(entry)
+    collection.set_editor_property('vector_parameters', vectors)
+    if not unreal.EditorAssetLibrary.save_loaded_asset(collection):
+        raise RuntimeError('Could not save ' + path)
+    return collection
+
+
+def build(name, additive=False, use_scene_color=True, collection=None):
     path = "/Game/Materials/" + name
     asset = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None
     if asset is None:
@@ -99,24 +119,57 @@ def build(name, additive=False):
         connect(texture, "A", opacity, "A")
         connect(weight, "", opacity, "B")
         output(opacity, "", unreal.MaterialProperty.MP_OPACITY)
-        # 12340 applies Combiners_Mod and GxBlend_Add in display space. Use the
-        # opaque destination to compute a linear increment and keep UE additive
-        # blending so overlapping translucent draws still contribute.
-        unlit_rgb = custom("M2 display-space additive", ("OpaqueRGB", "SourceRGB", "SourceAlpha"), """
+        if use_scene_color:
+            def fog_parameter(name):
+                parameter = node(unreal.MaterialExpressionCollectionParameter)
+                parameter.set_editor_property("collection", collection)
+                parameter.set_editor_property("parameter_name", name)
+                return parameter
+
+            no_fog_value = node(unreal.MaterialExpressionScalarParameter)
+            no_fog_value.set_editor_property("parameter_name", "WmoNoFog")
+            no_fog_value.set_editor_property("default_value", 0.0)
+            inputs = (
+                ("OpaqueRGB", node(unreal.MaterialExpressionSceneColor), ""),
+                ("SourceRGB", texture, "RGB"),
+                ("SourceAlpha", opacity, ""),
+                ("OpaqueDepth", node(unreal.MaterialExpressionSceneDepth), ""),
+                ("SourceDepth", node(unreal.MaterialExpressionPixelDepth), ""),
+                ("FogRange", fog_parameter("IndoorFogRange"), ""),
+                ("FogRGB", fog_parameter("IndoorFogColor"), ""),
+                ("NoFog", no_fog_value, ""),
+            )
+            unlit_rgb = custom("M2 display-space additive", [name for name, _, _ in inputs], """
 if (SourceAlpha < 1.0 / 255.0) return 0.0;
-float3 dst = saturate(OpaqueRGB);
+float3 dst = max(OpaqueRGB, 0.0);
 float3 src = saturate(SourceRGB);
 float3 dstDisplay = lerp(dst * 12.92, 1.055 * pow(dst, 1.0 / 2.4) - 0.055, step(0.0031308, dst));
 float3 srcDisplay = lerp(src * 12.92, 1.055 * pow(src, 1.0 / 2.4) - 0.055, step(0.0031308, src));
 float3 mixed = saturate(dstDisplay + srcDisplay * SourceAlpha);
-float3 linearMixed = lerp(mixed / 12.92, pow((mixed + 0.055) / 1.055, 2.4), step(0.04045, mixed));
+if (FogRange.w > 0.5 && FogRange.y > FogRange.x)
+{
+    const float invWidth = rcp(FogRange.y - FogRange.x);
+    // Use the same sky cutoff as M_WowIndoorFog. The cutoff applies to the background only.
+    const float opaqueVisibility = OpaqueDepth >= 810000.0 ? 1.0
+        : pow(saturate((FogRange.y - OpaqueDepth) * invWidth), FogRange.z);
+    if (opaqueVisibility <= 0.0) return 0.0;
+    const float sourceVisibility = NoFog > 0.5 ? 1.0
+        : pow(saturate((FogRange.y - SourceDepth) * invWidth), FogRange.z);
+    float3 fogRGB = max(FogRGB.rgb, 0.0);
+    float3 fogDisplay = lerp(fogRGB * 12.92, 1.055 * pow(fogRGB, 1.0 / 2.4) - 0.055, step(0.0031308, fogRGB));
+    float3 foggedBackground = lerp(fogDisplay, dstDisplay, opaqueVisibility);
+    float3 acceptedGain = min(srcDisplay * (SourceAlpha * sourceVisibility), saturate(1.0 - foggedBackground));
+    // Undo post-fog attenuation in display space. Bound the pre-fog gain in distant haze.
+    // Fully fogged scenery cannot carry an additive contribution through the existing pass.
+    mixed = dstDisplay + acceptedGain / max(0.25, opaqueVisibility);
+}
+float3 linearMixed = lerp(mixed / 12.92, pow(max(0.0, (mixed + 0.055) / 1.055), 2.4), step(0.04045, mixed));
 // Undo the opacity premultiplication performed by Unreal's additive base pass.
 return max(linearMixed - dst, 0.0) / SourceAlpha;
-        """)
-        connect(node(unreal.MaterialExpressionSceneColor), "", unlit_rgb, "OpaqueRGB")
-        connect(texture, "RGB", unlit_rgb, "SourceRGB")
-        connect(opacity, "", unlit_rgb, "SourceAlpha")
-        unlit_pin = ""
+            """)
+            for name, source, pin in inputs:
+                connect(source, pin, unlit_rgb, name)
+            unlit_pin = ""
 
         pivot = node(unreal.MaterialExpressionVectorParameter)
         pivot.set_editor_property("parameter_name", "BillboardPivot")
@@ -237,4 +290,8 @@ return lerp(lit / 12.92, pow((lit + 0.055) / 1.055, 2.4), step(0.04045, lit)) * 
 
 if '-WowWmoPropAddOnly' not in unreal.SystemLibrary.get_command_line().split():
     build("M_WowWmoProp")
-build("M_WowWmoPropAdd", additive=True)
+collection = fog_collection()
+build("M_WowWmoPropAdd", additive=True, collection=collection)
+
+if "-WowAuditWmoAdditiveVariants" in unreal.SystemLibrary.get_command_line().split():
+    build("M_WowWmoPropAddAuditLinear", additive=True, use_scene_color=False)

@@ -17,6 +17,7 @@
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
 #include "HAL/PlatformMemory.h"
@@ -109,6 +110,25 @@ void AWowPerformanceTestGameMode::StartStep()
     From=Position(Step,TEXT("position")); To=Position(Step,TEXT("end"),From); Target=Position(Step,TEXT("target"),To+FVector(100,0,0));
     auto* PC=UGameplayStatics::GetPlayerController(this,0); if(!PC || !PC->GetPawn()){Finish(false,TEXT("No camera")); return;}
     PC->GetPawn()->SetActorLocation(From); PC->SetControlRotation((Target-From).Rotation());
+    if (auto* Camera = PC->PlayerCameraManager.Get())
+    {
+        double Fov = 0;
+        if (Step->TryGetNumberField(TEXT("horizontalFov"), Fov) && Fov >= 5.0 && Fov <= 160.0)
+        {
+            Camera->SetFOV(static_cast<float>(Fov));
+            bTestFovLocked = true;
+        }
+        else if (bTestFovLocked)
+        {
+            Camera->UnlockFOV();
+            bTestFovLocked = false;
+        }
+    }
+    MotionSamples.Reset();
+    MotionStartedAt.Reset();
+    MotionFrameCount = FParse::Param(FCommandLine::Get(), TEXT("wowperfnoimages")) || From.Equals(To, .01)
+        ? 0 : FMath::TruncToInt32(FMath::Clamp(Number(Step, TEXT("motionFrames"), 0.0), 0.0, 120.0));
+    if (MotionFrameCount) IFileManager::Get().MakeDirectory(*Output, true);
     // Optional graphics comparison reuses the real world route and source M2.
     if(auto* Settings=GetWorld()->GetSubsystem<UWowRenderSettings>())
     {
@@ -116,6 +136,17 @@ void AWowPerformanceTestGameMode::StartStep()
         if(Step->TryGetNumberField(TEXT("particleDensity"),Value)) Settings->SetParticleDensity(Value);
         if(Step->TryGetNumberField(TEXT("environmentDetail"),Value)) Settings->SetEnvironmentDetail(Value);
     }
+#if UE_BUILD_DEVELOPMENT
+    if (IsValid(AdditiveAuditGrid)) AdditiveAuditGrid->DestroyComponent();
+    AdditiveAuditGrid = nullptr;
+    const int32 AuditCopies = FMath::Clamp(int32(Number(Step, TEXT("wmoAdditiveCopies"), 0)), 0, 256);
+    if (AuditCopies > 0)
+    {
+        AdditiveAuditGrid = FWowDoodadManager::CreateWmoAdditiveAuditGrid(*PC->GetPawn(), From,
+            (Target - From).GetSafeNormal(), AuditCopies, WM->GetMpqManager(), WM->GetAssetCache());
+        if (!AdditiveAuditGrid) {Finish(false, TEXT("Cannot spawn the additive audit grid")); return;}
+    }
+#endif
     if(IsValid(GraphicsEffect)) GraphicsEffect->DestroyComponent(); GraphicsEffect=nullptr;
     FString EffectPath;
     if(Step->TryGetStringField(TEXT("graphicsEffect"),EffectPath))
@@ -183,6 +214,17 @@ TSharedPtr<FJsonObject> AWowPerformanceTestGameMode::Snapshot() const
     {O->SetNumberField(TEXT("lightSources"),L->GetSourceCount()); O->SetNumberField(TEXT("lightPending"),L->GetPendingCount());}
     const auto P=FWowCoordinate::UEToWow(To); const auto Room=UWowWmoAreaComponent::Locate(GetWorld(),To,0);
     O->SetStringField(TEXT("position"),P.ToString()); O->SetNumberField(TEXT("area"),CachedWorldManager->GetAreaAt(To)); O->SetBoolField(TEXT("indoors"),Room.Indoors);
+#if UE_BUILD_DEVELOPMENT
+    if (Sky)
+    {
+        const auto& Fog = Sky->GetFogState();
+        O->SetBoolField(TEXT("indoorDepthFog"), Fog.bIndoorDepthFog);
+        O->SetNumberField(TEXT("fogStartYards"), Fog.StartYards);
+        O->SetNumberField(TEXT("fogEndYards"), Fog.EndYards);
+        O->SetNumberField(TEXT("fogExponent"), Fog.Rate);
+    }
+    O->SetNumberField(TEXT("wmoAdditiveCopies"), AdditiveAuditGrid ? AdditiveAuditGrid->GetInstanceCount() : 0);
+#endif
     if(Steps[Index]->AsObject()->HasField(TEXT("environmentDetail"))) O->SetObjectField(TEXT("graphics"),WowGraphicsSnapshot(GetWorld(),UGameplayStatics::GetPlayerController(this,0)));
     return O;
 }
@@ -230,11 +272,43 @@ void AWowPerformanceTestGameMode::Tick(float DT)
     const double Elapsed=Now-PhaseStarted,Duration=Number(Step,TEXT("duration"),8);
     auto* PC=UGameplayStatics::GetPlayerController(this,0); APawn* Pawn=PC?PC->GetPawn():nullptr;
     if(!Pawn){Finish(false,TEXT("Camera lost")); return;}
-    const FVector P=FMath::Lerp(From,To,FMath::Clamp(Elapsed/FMath::Max(.01,Duration),0.,1.));
-    Pawn->SetActorLocation(P); PC->SetControlRotation((Target-P).Rotation());
     const bool Ready=(!Number(Step,TEXT("initial"),0) || CachedWorldManager->IsInitialLoadComplete()) && CachedWorldManager->IsStreamingWorkIdle() && FDbcStore::Get().IsDeferredLoaded();
     if(Ready){if(!IdleSince) IdleSince=Now;} else IdleSince=0;
-    if(!ShotRequested && Elapsed>=Duration && IdleSince && Now-IdleSince>=Number(Step,TEXT("settle"),2))
+    const bool bSettled = IdleSince && Now - IdleSince >= Number(Step, TEXT("settle"), 2);
+    if (MotionFrameCount && !MotionStartedAt && bSettled) MotionStartedAt = Now;
+    const double MotionElapsed = MotionFrameCount ? (MotionStartedAt ? Now - *MotionStartedAt : 0.0) : Elapsed;
+    const double Alpha = FMath::Clamp(MotionElapsed / FMath::Max(.01, Duration), 0.0, 1.0);
+    const FVector P = FMath::Lerp(From, To, Alpha);
+    const FRotator Rotation = (Target - P).Rotation();
+    Pawn->SetActorLocation(P);
+    PC->SetControlRotation(Rotation);
+
+    if (MotionFrameCount && MotionStartedAt && Alpha < 1.0 && MotionSamples.Num() < MotionFrameCount)
+    {
+        const int32 Ordinal = MotionSamples.Num() + 1;
+        const double PlannedAlpha = double(Ordinal) / (MotionFrameCount + 1);
+        if (Alpha >= PlannedAlpha && !FScreenshotRequest::IsScreenshotRequested())
+        {
+            const FString FrameName = FString::Printf(TEXT("%s-move-%03d.png"), *Name, Ordinal);
+            auto Sample = MakeShared<FJsonObject>();
+            const FVector Eye = FWowCoordinate::UEToWow(P);
+            Sample->SetStringField(TEXT("file"), FrameName);
+            Sample->SetNumberField(TEXT("alpha"), Alpha);
+            Sample->SetNumberField(TEXT("plannedAlpha"), PlannedAlpha);
+            Sample->SetNumberField(TEXT("seconds"), MotionElapsed);
+            Sample->SetNumberField(TEXT("engineFrame"), double(EngineFrame));
+            Sample->SetNumberField(TEXT("x"), Eye.X);
+            Sample->SetNumberField(TEXT("y"), Eye.Y);
+            Sample->SetNumberField(TEXT("z"), Eye.Z);
+            Sample->SetNumberField(TEXT("yaw"), -Rotation.Yaw);
+            Sample->SetNumberField(TEXT("pitch"), Rotation.Pitch);
+            Sample->SetNumberField(TEXT("horizontalFov"), PC->PlayerCameraManager ? PC->PlayerCameraManager->GetFOVAngle() : 90.0);
+            MotionSamples.Add(MakeShared<FJsonValueObject>(Sample));
+            FScreenshotRequest::RequestScreenshot(FPaths::Combine(Output, FrameName), false, false);
+            DiagnosticFrames = 4;
+        }
+    }
+    if(!ShotRequested && MotionElapsed>=Duration && bSettled && !FScreenshotRequest::IsScreenshotRequested())
     {
         if(Number(Step,TEXT("collect"),0)>0 && !DiagnosticCollected)
         {
@@ -242,6 +316,11 @@ void AWowPerformanceTestGameMode::Tick(float DT)
             CollectGarbage(RF_NoFlags); IdleSince=0; return;
         }
         auto Row=Snapshot(); Row->SetStringField(TEXT("name"),Name); Row->SetNumberField(TEXT("secondsToSettled"),Elapsed); Row->SetObjectField(TEXT("ordinary"),Profile(Ordinary));
+        if (MotionFrameCount)
+        {
+            Row->SetArrayField(TEXT("motionSamples"), MotionSamples);
+            Row->SetNumberField(TEXT("plannedMotionSamples"), MotionFrameCount);
+        }
         Results.Add(MakeShared<FJsonValueObject>(Row));
         if (!FParse::Param(FCommandLine::Get(), TEXT("wowperfnoimages")))
             FScreenshotRequest::RequestScreenshot(FPaths::Combine(Output,Name+TEXT(".png")),false,false);

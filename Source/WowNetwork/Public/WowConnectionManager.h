@@ -258,6 +258,7 @@ public:
 
     /** Accept an incoming trade request and open the trade window */
     UFUNCTION(BlueprintCallable) void SendBeginTrade();
+    EWowTradeProposalReply RespondToTradeProposal(bool bBlockIncomingTrades);
 
     /** Accept the current trade contents */
     UFUNCTION(BlueprintCallable) void SendAcceptTrade();
@@ -335,6 +336,9 @@ public:
     void RequestItemTemplate(uint32 ItemId);
     void RequestQuestTemplate(uint32 QuestId);
     int32 GetBonusActionOffset() const;
+    static constexpr int32 ActionBarPageCount = 6;
+    int32 GetActionBarPage() const;
+    bool ChangeActionBarPage(int32 Page);
     static constexpr int32 VehicleActionStart = 120;
     static constexpr int32 VehicleActionCount = 12;
     uint32 GetActionSlotData(int32 SlotIndex) const;
@@ -503,6 +507,7 @@ private:
     TArray<FWowRealmInfo> CachedRealms;
     TArray<FWowCharacterInfo> CachedCharacters;
     int64 TargetGuid = 0;
+    int32 ActionBarPage = 1;
     struct FPendingItemSpell
     {
         uint32 Spell = 0;

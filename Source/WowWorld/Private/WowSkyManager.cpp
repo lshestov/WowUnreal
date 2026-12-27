@@ -29,6 +29,7 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "Formats/Dbc/LightDbc.h"
 #include "Formats/Dbc/LightParamsDbc.h"
+#include "WowSkyboxSelection.h"
 #include "Formats/Dbc/LightIntParamsDbc.h"
 #include "Formats/Dbc/LightFloatParamsDbc.h"
 #include "Coord/WowCoordinate.h"
@@ -90,6 +91,8 @@ static void ClearUnitLightOverrides(AActor* Subject)
 
 void AWowSkyManager::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (WmoFogParameters)
+        WmoFogParameters->SetVectorParameterValue(TEXT("IndoorFogRange"), FLinearColor(0.f, 0.f, 1.f, 0.f));
     ClearUnitLightOverrides(LitPlayer.Get());
     LitPlayer.Reset();
     for (const auto& Old : LightingSubjects) ClearUnitLightOverrides(Old.Get());
@@ -227,6 +230,10 @@ void AWowSkyManager::BeginPlay()
 	TerrainLightingCollection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/Materials/MPC_WowTerrainLight"));
 	if (TerrainLightingCollection)
 		TerrainLighting = GetWorld()->GetParameterCollectionInstance(TerrainLightingCollection);
+    WmoFogCollection = LoadObject<UMaterialParameterCollection>(nullptr,
+        TEXT("/Game/Materials/MPC_WowWmoFog.MPC_WowWmoFog"));
+    if (WmoFogCollection)
+        WmoFogParameters = GetWorld()->GetParameterCollectionInstance(WmoFogCollection);
 
 	// Create sun directional light
 	SunLight = NewObject<UDirectionalLightComponent>(this, TEXT("SunLight"));
@@ -890,6 +897,7 @@ void AWowSkyManager::LoadLightZones(int32 MapId)
 	CurrentMapId = MapId;
 	MapLights.Empty();
 	LightReference.Reset();
+	OverrideLightParam = 0;
 
 	const FDbcStore& Dbc = FDbcStore::Get();
 	MapTimeOverride.Reset();
@@ -1421,14 +1429,33 @@ bool AWowSkyManager::UpdateFog(bool bRefresh)
     const bool bInterior = IndoorFog && WorldColor->bEnabled && Camera && !Liquid && bHasRange &&
         FogEnd * FWowCoordinate::SCALE > FogStartDist &&
         UWowWmoAreaComponent::Locate(GetWorld(), CameraPosition, CurrentMapId).bUsesWmoLighting;
-    if (bInterior)
+    bool bApplyInteriorFog = bInterior;
+#if UE_BUILD_DEVELOPMENT
+    static const bool bAuditNoIndoorDepthFog = FParse::Param(FCommandLine::Get(), TEXT("WowAuditNoIndoorDepthFog"));
+    bApplyInteriorFog &= !bAuditNoIndoorDepthFog;
+#endif
+    if (bApplyInteriorFog)
     {
         IndoorFog->SetVectorParameterValue(TEXT("FogRange"), FLinearColor(FogStartDist, FogEnd * FWowCoordinate::SCALE, FogRate));
         IndoorFog->SetVectorParameterValue(TEXT("FogRGB"), FogColor);
         if (!FogState.bIndoorDepthFog) WorldColor->AddOrUpdateBlendable(IndoorFog.Get());
     }
     else if (FogState.bIndoorDepthFog) WorldColor->Settings.RemoveBlendable(IndoorFog.Get());
-    FogState = {Liquid ? Liquid->Type : 0, FogStartDist / FWowCoordinate::SCALE, FogEnd, Density, FogColor, bInterior, FogRate};
+    if (WmoFogParameters)
+    {
+        const auto* Client = GetWorld()->GetGameViewport();
+        const auto* Viewport = Client ? Client->Viewport : nullptr;
+        bool bCompensate = bApplyInteriorFog && Viewport && !Viewport->GetSceneHDREnabled() &&
+            Client->EngineShowFlags.PostProcessing && Client->EngineShowFlags.PostProcessMaterial;
+#if UE_BUILD_DEVELOPMENT
+        static const bool bAuditOldFragmentFog = FParse::Param(FCommandLine::Get(), TEXT("WowAuditOldFragmentFog"));
+        bCompensate &= !bAuditOldFragmentFog;
+#endif
+        WmoFogParameters->SetVectorParameterValue(TEXT("IndoorFogRange"),
+            FLinearColor(FogStartDist, FogEnd * FWowCoordinate::SCALE, FogRate, bCompensate ? 1.f : 0.f));
+        if (bCompensate) WmoFogParameters->SetVectorParameterValue(TEXT("IndoorFogColor"), FogColor);
+    }
+    FogState = {Liquid ? Liquid->Type : 0, FogStartDist / FWowCoordinate::SCALE, FogEnd, Density, FogColor, bApplyInteriorFog, FogRate};
 
 	HeightFog->SetFogInscatteringColor(FogColor);
 	HeightFog->SetFogDensity(bInterior ? 0.f : Density);
@@ -1680,6 +1707,22 @@ const FWowZoneLighting& AWowSkyManager::ResolveLighting(const FVector& Position)
 	}
 	return ZoneLighting;
 }
+
+#if !UE_BUILD_SHIPPING
+FWowSkyboxSelection AWowSkyManager::InspectSkyboxSelection() const
+{
+    const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0);
+    const FVector Position = Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector;
+    const FDbcStore& Dbc = FDbcStore::Get();
+    return FWowSkyboxSelection::Select(ResolveLighting(Position), 0, OverrideLightParam,
+        [&](uint32 Param)
+        {
+            const auto* Row = Dbc.LightParams().GetById(Param);
+            return Row ? Row->SkyboxID : 0u;
+        },
+        [&](uint32 ID) { return Dbc.LightSkyboxes().GetById(ID); });
+}
+#endif
 
 FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVector& PlayerPos, int32 LightBand) const
 {

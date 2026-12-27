@@ -320,6 +320,7 @@ namespace
 constexpr uint16 M2BlendAlphaKey = 1;
 constexpr uint16 M2BlendAdd = 4;
 constexpr uint16 M2Unlit = 0x1;
+constexpr uint16 M2NoFog = 0x2;
 constexpr int32 BillboardEpochIndex = 4;
 // Fits the minimum texture width used by the runtime. Kalidar uses six texels.
 constexpr int32 MaxBillboardScaleKeys = 2048;
@@ -475,6 +476,16 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
         return Sequence.AnimationId == 0;
     });
     UMaterial* Additive = nullptr;
+#if UE_BUILD_DEVELOPMENT
+    static const bool bAuditLinear = FParse::Param(FCommandLine::Get(), TEXT("WowAuditWmoAddWithoutSceneColor"));
+    static const int32 AuditKalidarLayers = []
+    {
+        int32 Mask = 3;
+        FParse::Value(FCommandLine::Get(), TEXT("WowAuditKalidarLayers="), Mask);
+        return FMath::Clamp(Mask, 0, 3);
+    }();
+    static const bool bMuteFoggedBlueGlow = FParse::Param(FCommandLine::Get(), TEXT("WowAuditMuteFoggedBlueGlow"));
+#endif
     bool bUsesBillboard = false;
     for (int32 Slot = 0; Slot < FMath::Min(Component.GetNumMaterials(), Batches.Num()); ++Slot)
     {
@@ -488,7 +499,12 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
         {
             if (!Additive)
             {
-                Additive = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowWmoPropAdd.M_WowWmoPropAdd"));
+                const TCHAR* Path = TEXT("/Game/Materials/M_WowWmoPropAdd.M_WowWmoPropAdd");
+#if UE_BUILD_DEVELOPMENT
+                if (bAuditLinear)
+                    Path = TEXT("/Game/Materials/M_WowWmoPropAddAuditLinear.M_WowWmoPropAddAuditLinear");
+#endif
+                Additive = LoadObject<UMaterial>(nullptr, Path);
             }
             if (ensureMsgf(Additive, TEXT("Generate and cook M_WowWmoPropAdd with CreateWmoPropMaterial.py")))
             {
@@ -510,6 +526,19 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
         }
         if (Parent == Additive)
         {
+            Material->SetScalarParameterValue(TEXT("WmoNoFog"), Batch.Flags & M2NoFog ? 1.f : 0.f);
+#if UE_BUILD_DEVELOPMENT
+            if (Model.TexturePaths.IsValidIndex(Batch.TextureIndex))
+            {
+                const FString& TexturePath = Model.TexturePaths[Batch.TextureIndex];
+                const bool bBlueGlow = TexturePath.EndsWith(TEXT("GlowBlue32.blp"));
+                const bool bFlare = TexturePath.EndsWith(TEXT("LensFlare1A.blp"));
+                const bool bMuted = Batch.Flags & M2NoFog
+                    ? (bBlueGlow && !(AuditKalidarLayers & 1)) || (bFlare && !(AuditKalidarLayers & 2))
+                    : bBlueGlow && bMuteFoggedBlueGlow;
+                if (bMuted) Material->SetScalarParameterValue(TEXT("TextureWeight"), 0.f);
+            }
+#endif
             if (const auto Billboard = GetPropBillboard(Model, Batch))
                 bUsesBillboard |= BindPropBillboard(*Material, Billboard.GetValue());
         }
@@ -923,3 +952,38 @@ USkeletalMesh* FWowDoodadManager::GetOrCreateSkeletalMesh(const FString& M2Path,
 
     return SkelMesh;
 }
+
+#if UE_BUILD_DEVELOPMENT
+UInstancedStaticMeshComponent* FWowDoodadManager::CreateWmoAdditiveAuditGrid(AActor& Owner,
+    const FVector& Origin, const FVector& Forward, int32 Count, FMpqManager* Mpq, FWowAssetCache* Cache)
+{
+    const FString ModelPath = TEXT("World\\Generic\\NightElf\\Passive Doodads\\Lamps\\KalidarStreetLamp01.m2");
+    const auto Model = GetOrParseM2(ModelPath, Mpq);
+    auto* Mesh = GetOrCreateStaticMesh(ModelPath, Mpq, Cache, true);
+    if (!Model || !Mesh) return nullptr;
+
+    auto* Component = NewObject<UInstancedStaticMeshComponent>(&Owner);
+    Owner.AddInstanceComponent(Component);
+    Component->SetupAttachment(Owner.GetRootComponent());
+    // Locations are already in world space before RegisterComponent attaches the grid.
+    Component->SetAbsolute(true, true, true);
+    Component->SetStaticMesh(Mesh);
+    Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Component->SetCastShadow(false);
+    Component->SetNumCustomDataFloats(4);
+    WowDoodadMaterials::ApplyWmoPropMaterial(*Component, *Model);
+    const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
+    const FVector Up = FVector::CrossProduct(Forward, Right).GetSafeNormal();
+    const FVector Center = Origin + Forward * 650.f;
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        const FVector Location = Center + Right * ((Index % 8 - 3.5) * 55.0)
+            + Up * ((Index / 8 % 8 - 3.5) * 45.0) + Forward * (Index / 64 * 24.0);
+        Component->AddInstance(FTransform(FQuat::Identity, Location, FVector(.32)), true);
+    }
+    Component->RegisterComponent();
+    UE_LOG(LogWowDoodad, Display, TEXT("WmoAdditiveAuditGrid count=%d center=%s bounds=%s"),
+        Component->GetInstanceCount(), *Center.ToString(), *Component->Bounds.Origin.ToString());
+    return Component;
+}
+#endif

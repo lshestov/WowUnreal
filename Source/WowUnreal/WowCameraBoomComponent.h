@@ -22,5 +22,5 @@ private:
     TWeakObjectPtr<AWowWorldManager> LiquidWorld;
 
     FVector LimitArmAgainstLiquid(const FVector& Pivot, const FVector& Position,
-        const FCollisionQueryParams& Query);
+        const FCollisionQueryParams& Query, bool bRetractAtWater);
 };

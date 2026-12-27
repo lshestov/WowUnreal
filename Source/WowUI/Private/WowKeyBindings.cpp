@@ -11,7 +11,7 @@ extern "C" {
 }
 namespace
 {
-struct FBinding { const char* Action; const char* Key; FKey Native; };
+struct FBinding { const char* Action; const char* Key; FKey Native; const char* SecondaryKey = ""; };
 const TArray<FBinding>& Defaults()
 {
     static const TArray<FBinding> Values={
@@ -20,6 +20,10 @@ const TArray<FBinding>& Defaults()
         {"HEADER_ACTIONBAR","",{}},{"ACTIONBUTTON1","1",EKeys::One},{"ACTIONBUTTON2","2",EKeys::Two},{"ACTIONBUTTON3","3",EKeys::Three},
         {"ACTIONBUTTON4","4",EKeys::Four},{"ACTIONBUTTON5","5",EKeys::Five},{"ACTIONBUTTON6","6",EKeys::Six},{"ACTIONBUTTON7","7",EKeys::Seven},
         {"ACTIONBUTTON8","8",EKeys::Eight},{"ACTIONBUTTON9","9",EKeys::Nine},{"ACTIONBUTTON10","0",EKeys::Zero},{"ACTIONBUTTON11","-",EKeys::Hyphen},{"ACTIONBUTTON12","=",EKeys::Equals},
+        {"ACTIONPAGE1","SHIFT-1",{}},{"ACTIONPAGE2","SHIFT-2",{}},{"ACTIONPAGE3","SHIFT-3",{}},
+        {"ACTIONPAGE4","SHIFT-4",{}},{"ACTIONPAGE5","SHIFT-5",{}},{"ACTIONPAGE6","SHIFT-6",{}},
+        {"PREVIOUSACTIONPAGE","SHIFT-UP",{},"SHIFT-MOUSEWHEELUP"},
+        {"NEXTACTIONPAGE","SHIFT-DOWN",{},"SHIFT-MOUSEWHEELDOWN"},
         // WTF/DefaultBindings.wtf. FrameXML dispatches these on both press and release.
         {"BONUSACTIONBUTTON1","CTRL-1",{}},{"BONUSACTIONBUTTON2","CTRL-2",{}},{"BONUSACTIONBUTTON3","CTRL-3",{}},
         {"BONUSACTIONBUTTON4","CTRL-4",{}},{"BONUSACTIONBUTTON5","CTRL-5",{}},{"BONUSACTIONBUTTON6","CTRL-6",{}},
@@ -50,7 +54,11 @@ void Preferences(lua_State* L)
 TMap<FString,FString> Bindings(lua_State* L)
 {
     TMap<FString,FString> Result;
-    for(const auto& D:Defaults()) if(*D.Key) Result.Add(UTF8_TO_TCHAR(D.Key),UTF8_TO_TCHAR(D.Action));
+    for (const auto& D : Defaults())
+    {
+        if (*D.Key) Result.Add(UTF8_TO_TCHAR(D.Key), UTF8_TO_TCHAR(D.Action));
+        if (*D.SecondaryKey) Result.Add(UTF8_TO_TCHAR(D.SecondaryKey), UTF8_TO_TCHAR(D.Action));
+    }
     Preferences(L); lua_pushnil(L);
     while(lua_next(L,-2)) { if(lua_type(L,-2)==LUA_TSTRING && lua_type(L,-1)==LUA_TSTRING) Result.Add(UTF8_TO_TCHAR(lua_tostring(L,-2)),UTF8_TO_TCHAR(lua_tostring(L,-1))); lua_pop(L,1); } lua_pop(L,1);
     return Result;

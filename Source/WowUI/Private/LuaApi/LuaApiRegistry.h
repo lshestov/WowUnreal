@@ -83,6 +83,7 @@ struct FWowLuaContext
     int8 DisplayedVehicleSeat = -1;
     bool bDisplayedVehicleEntered = false;
     uint64 DisplayedVehicleActionBarGuid = 0;
+    int32 OfflineActionBarPage = 1;
     struct FVehicleVitals
     {
         int32 Health, MaxHealth, Power, MaxPower;

@@ -176,7 +176,14 @@ private:
     static constexpr float DefaultCameraDistance = 555.0f;
     float FootCameraDistance=DefaultCameraDistance;
     float VehicleZoomDistance=5000.f;
-    float SeatMinDistance=0.f,SeatMaxDistance=0.f;
+    float SeatMinDistance=0.f;
+    TOptional<float> SeatMaxDistanceOverride;
+    TOptional<float> LastCameraZoomFactor;
+    float GetCameraZoomFactor() const;
+    float GetOrdinaryCameraZoomLimit(float Factor) const;
+    float GetCameraZoomLimit(float Factor) const;
+    void ApplyCameraZoomPreference();
+    friend class FIdleWowCameraWheelPreference;
     TOptional<float> ServerWalkCap;
     TOptional<float> ServerRunBackCap;
     TOptional<float> ServerSwimCap;

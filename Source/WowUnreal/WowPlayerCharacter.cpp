@@ -7,6 +7,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Camera/CameraComponent.h"
 #include "WowCameraBoomComponent.h"
+#include "WowCameraOptions.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "EnhancedInputComponent.h"
@@ -160,6 +161,7 @@ void AWowPlayerCharacter::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 	RefreshDefaultCameraFieldOfView();
 	SampleFlightLookPitch();
+	ApplyCameraZoomPreference();
 
 	// Auto-run: inject forward movement each tick
 	if (bIsAutoRunning && !bServerSplineMovement && bRealmInputAllowed && !bRealmKnockback)
@@ -526,7 +528,8 @@ void AWowPlayerCharacter::OnLook(const FInputActionValue& Value)
 		AddControllerYawInput(Input.X);
 		// Mouse Y is positive upwards; the configured legacy pitch scale is
 		// negative. Cancel that inversion so dragging down looks down.
-		AddControllerPitchInput(-Input.Y);
+		const auto* Options = GetWorld()->GetSubsystem<UWowCameraOptions>();
+		AddControllerPitchInput(Options ? Options->GetMousePitchInput(Input.Y) : -Input.Y);
 		if (!Input.IsNearlyZero() && IsPlayerFlying() && !IsMoveInputIgnored()) bFlightPitchFromLookPending = true;
 	}
 }
@@ -723,13 +726,45 @@ float AWowPlayerCharacter::GetOutdoorSwimPitch() const
 	return FMath::DegreesToRadians(FMath::Clamp(FRotator::NormalizeAxis(PC->GetControlRotation().Pitch), -89.0, 89.0));
 }
 
+float AWowPlayerCharacter::GetCameraZoomFactor() const
+{
+    const auto* World = GetWorld();
+    const auto* Options = World ? World->GetSubsystem<UWowCameraOptions>() : nullptr;
+    return Options ? Options->GetZoomFactor() : UWowCameraOptions::DefaultZoomFactor;
+}
+
+float AWowPlayerCharacter::GetOrdinaryCameraZoomLimit(float Factor) const
+{
+    return FMath::Min(MaxCameraDistance * (Factor / UWowCameraOptions::DefaultZoomFactor),
+        50.f * FWowCoordinate::SCALE);
+}
+
+float AWowPlayerCharacter::GetCameraZoomLimit(float Factor) const
+{
+    const float OrdinaryLimit = GetOrdinaryCameraZoomLimit(Factor);
+    if (CameraVehicleId) return FMath::Max(SeatMinDistance, SeatMaxDistanceOverride.Get(OrdinaryLimit));
+    return FMath::Max(MinCameraDistance, OrdinaryLimit);
+}
+
+void AWowPlayerCharacter::ApplyCameraZoomPreference()
+{
+    const float Factor = GetCameraZoomFactor();
+    if (Factor < LastCameraZoomFactor.Get(UWowCameraOptions::DefaultZoomFactor))
+    {
+        const float OrdinaryLimit = GetOrdinaryCameraZoomLimit(Factor);
+        FootCameraDistance = FMath::Min(FootCameraDistance, FMath::Max(MinCameraDistance, OrdinaryLimit));
+        if ((!CameraVehicleId || !SeatMaxDistanceOverride.IsSet()) &&
+            !FParse::Param(FCommandLine::Get(), TEXT("aerialview")))
+            CameraBoom->TargetArmLength = FMath::Min(CameraBoom->TargetArmLength, GetCameraZoomLimit(Factor));
+    }
+    LastCameraZoomFactor = Factor;
+}
+
 void AWowPlayerCharacter::OnZoom(const FInputActionValue& Value)
 {
-	float Delta = Value.Get<float>();
-	float Current = CameraBoom->TargetArmLength;
-    const float Minimum=CameraVehicleId ? SeatMinDistance : MinCameraDistance;
-    const float Maximum=CameraVehicleId ? SeatMaxDistance : MaxCameraDistance;
-	CameraBoom->TargetArmLength = FMath::Clamp(Current - Delta * 50.0f, Minimum, Maximum);
+    const float Minimum = CameraVehicleId ? SeatMinDistance : MinCameraDistance;
+    const float Maximum = GetCameraZoomLimit(GetCameraZoomFactor());
+    CameraBoom->TargetArmLength = FMath::Clamp(CameraBoom->TargetArmLength - Value.Get<float>() * 50.f, Minimum, Maximum);
 }
 
 void AWowPlayerCharacter::SetVehicleCamera(uint32 VehicleId, int8 SeatIndex, AActor* VehicleActor)
@@ -743,18 +778,18 @@ void AWowPlayerCharacter::SetVehicleCamera(uint32 VehicleId, int8 SeatIndex, AAc
     const auto* Seat=FDbcStore::Get().MapUi().Seat(VehicleId,SeatIndex);
     bUsingVehicleZoom=Seat && (Seat->Flags & 0x01000000);
     SeatMinDistance=MinCameraDistance;
-    SeatMaxDistance=MaxCameraDistance;
+    SeatMaxDistanceOverride.Reset();
     float Desired=FootCameraDistance;
     if (bUsingVehicleZoom)
     {
         // The original stores a separate zoom for these seats, initially 50 yards.
-        SeatMaxDistance=50.f*FWowCoordinate::SCALE;
+        SeatMaxDistanceOverride = 50.f * FWowCoordinate::SCALE;
         Desired=VehicleZoomDistance;
     }
     else if (Seat && (Seat->FlagsB & 0x400))
     {
         if (Seat->FlagsB & 0x4000) SeatMinDistance=Seat->CameraMin*FWowCoordinate::SCALE;
-        if (Seat->FlagsB & 0x8000) SeatMaxDistance=Seat->CameraMax*FWowCoordinate::SCALE;
+        if (Seat->FlagsB & 0x8000) SeatMaxDistanceOverride = Seat->CameraMax * FWowCoordinate::SCALE;
         const float Preferred=Seat->CameraDistance*FWowCoordinate::SCALE;
         if (Seat->FlagsB & 0x800)
         {
@@ -762,8 +797,8 @@ void AWowPlayerCharacter::SetVehicleCamera(uint32 VehicleId, int8 SeatIndex, AAc
                 Desired=Preferred;
         }
     }
-    SeatMaxDistance=FMath::Max(SeatMinDistance,SeatMaxDistance);
-    CameraBoom->TargetArmLength=VehicleId ? FMath::Clamp(Desired,SeatMinDistance,SeatMaxDistance) : FootCameraDistance;
+    CameraBoom->TargetArmLength = VehicleId
+        ? FMath::Clamp(Desired, SeatMinDistance, GetCameraZoomLimit(GetCameraZoomFactor())) : FootCameraDistance;
 }
 
 void AWowPlayerCharacter::OnToggleWalk()

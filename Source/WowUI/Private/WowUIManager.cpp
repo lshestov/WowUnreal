@@ -700,6 +700,11 @@ bool UWowUIManager::ShouldDeselectOnClick() const
     return !LuaVM || !LuaVM->GetState() || WowLuaApi::GetUiPreference(LuaVM->GetState(),TEXT("cvar_deselectonclick"),1)!=0;
 }
 
+bool UWowUIManager::ShouldBlockIncomingTrades() const
+{
+    return LuaVM && LuaVM->GetState() && WowLuaApi::GetUiPreference(LuaVM->GetState(), TEXT("cvar_blocktrades")) != 0;
+}
+
 uint8 UWowUIManager::GetQuestGiverStatus(uint64 Guid) const
 {
     const auto* Unit = UIContext && UIContext->EntityManager ? UIContext->EntityManager->Find(Guid) : nullptr;
@@ -742,6 +747,7 @@ void UWowUIManager::ProcessPendingReload()
     // Focus belongs to the world session, not the Lua VM. The replacement
     // FrameXML must see it during OnLoad to rebuild its unit frame correctly.
     const uint64 FocusGuid=UIContext->FocusGuid;
+    const int32 OfflineActionBarPage = UIContext->OfflineActionBarPage;
     auto Action=FrameManager->OnSecureActionDispatch;
     auto Spell=FrameManager->OnSecureSpellDispatch;
     ModelRenderer.Reset(); MapRenderer.Reset(); CursorRenderer.Reset();
@@ -761,6 +767,7 @@ void UWowUIManager::ProcessPendingReload()
     SetBindingCommandDispatcher(MoveTemp(RunBindingCommand), MoveTemp(CancelScriptBindings));
     UIContext->ResolveDungeonFloor=MoveTemp(FloorResolver);
     UIContext->FocusGuid=FocusGuid;
+    UIContext->OfflineActionBarPage = OfflineActionBarPage;
     FrameManager->OnSecureActionDispatch=Action; FrameManager->OnSecureSpellDispatch=Spell;
     FrameManager->Initialize(RootCanvas);
     SetConnectionManager(ConnectionManager);

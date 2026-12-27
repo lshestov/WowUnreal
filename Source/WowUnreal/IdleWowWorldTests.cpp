@@ -329,12 +329,12 @@ bool FIdleWowGroundArrivalBridge::RunTest(const FString&)
     Near.UniqueId = 2;
     Near.BoundingBox = PlacedBounds(0);
 
-    const auto PlacePlayer = [&]()
+    const auto PlacePlayer = [&](EMovementMode Mode = MOVE_Walking)
     {
         Player->SetBase(nullptr);
         Player->SetActorLocation(Center, false, nullptr, ETeleportType::TeleportPhysics);
         Movement->StopMovementImmediately();
-        Movement->SetMovementMode(MOVE_Walking);
+        Movement->SetMovementMode(Mode);
         Movement->CheckTeleportEnclosure({}, true);
     };
     PlacePlayer();
@@ -346,7 +346,15 @@ bool FIdleWowGroundArrivalBridge::RunTest(const FString&)
     Movement->PerformMovement(.2f);
     TestEqual(TEXT("A missing deck cannot hold movement past the deadline"), Movement->ArrivalDeadline, 0.0);
 
-    PlacePlayer();
+    PlacePlayer(MOVE_Flying);
+    Movement->PerformMovement(.05f);
+    TestTrue(TEXT("Stationary flight keeps the destination armed for fly-off"),
+        Movement->IsFlying() && Movement->ArrivalDeadline > 0. && Player->GetActorLocation().Equals(Center, 1.));
+    Movement->SetMovementMode(MOVE_Falling);
+    Movement->PerformMovement(.3f);
+    TestTrue(TEXT("Fly-off at the arrival point waits at the server height"),
+        Movement->IsWaitingForTeleportGround() && Player->GetActorLocation().Equals(Center, 1.) && Movement->Velocity.IsNearlyZero());
+
     auto* Bridge = World->SpawnActor<AActor>();
     auto* Deck = AddSurface(Bridge, Feet.Z);
     Tile->SpawnedWmos.Add(2, Bridge);
@@ -354,6 +362,13 @@ bool FIdleWowGroundArrivalBridge::RunTest(const FString&)
     TestTrue(TEXT("Deck collision releases the hold and becomes the pawn's floor"),
         Movement->ArrivalDeadline == 0.0 && Movement->CurrentFloor.IsWalkableFloor() &&
         Movement->CurrentFloor.HitResult.GetComponent() == Deck && FMath::Abs(Player->GetActorLocation().Z - Center.Z) < 5.);
+    Tile->SpawnedWmos.Remove(2);
+    Bridge->Destroy();
+    PlacePlayer(MOVE_Flying);
+    Player->SetActorLocation(Center + FVector(100, 0, 0), false, nullptr, ETeleportType::TeleportPhysics);
+    Movement->PerformMovement(.05f);
+    TestTrue(TEXT("Flying away abandons the arrival barrier"),
+        Movement->IsFlying() && Movement->ArrivalDeadline == 0.0);
     World->DestroyWorld(false);
     GEngine->DestroyWorldContext(World);
     return true;

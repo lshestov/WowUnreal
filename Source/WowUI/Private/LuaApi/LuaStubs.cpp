@@ -2240,11 +2240,29 @@ static int L_GetBonusBarOffset(lua_State* L)
     return 1;
 }
 
-// Global variable for action bar page
 static int L_GetCurrentActionBarPage(lua_State* L)
 {
-    lua_pushnumber(L, 1);
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Connection = Context ? Context->ConnectionManager : nullptr;
+    lua_pushinteger(L, Connection ? Connection->GetActionBarPage() : Context ? Context->OfflineActionBarPage : 1);
     return 1;
+}
+
+static int L_ChangeActionBarPage(lua_State* L)
+{
+    constexpr int32 PageCount = UWowConnectionManager::ActionBarPageCount;
+    const double Requested = lua_tonumber(L, 1);
+    if (!(Requested >= 1 && Requested < PageCount + 1.0))
+        return luaL_error(L, "ChangeActionBarPage() needs a page in the range 1 to %d", PageCount);
+
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context) return 0;
+    const int32 Page = static_cast<int32>(Requested);
+    const bool bChanged = Context->ConnectionManager ? Context->ConnectionManager->ChangeActionBarPage(Page)
+        : Context->OfflineActionBarPage != Page;
+    if (!Context->ConnectionManager) Context->OfflineActionBarPage = Page;
+    if (bChanged && Context->EventSystem) Context->EventSystem->FireEvent(TEXT("ACTIONBAR_PAGE_CHANGED"));
+    return 0;
 }
 
 // ─── Spell functions ────────────────────────────────────────────────────────────
@@ -4868,6 +4886,7 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "GetBonusBarOffset", L_GetBonusBarOffset);
     lua_register(L, "GetCurrentActionBarPage", L_GetCurrentActionBarPage);
     lua_register(L, "GetActionBarPage", L_GetCurrentActionBarPage); // WoW 3.3.5 alias
+    lua_register(L, "ChangeActionBarPage", L_ChangeActionBarPage);
     lua_register(L, "UseAction", L_UseAction);
     lua_register(L, "PetHasActionBar", L_PetHasActionBar);
     lua_register(L, "GetPetActionsUsable", L_GetPetActionsUsable);

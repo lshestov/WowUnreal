@@ -299,6 +299,14 @@ struct FWowTradeItem
     bool HasItem() const { return ItemId != 0; }
 };
 
+enum class EWowTradeProposalReply : uint8
+{
+    None,
+    Begin,
+    BusyCrossed,
+    BusyBlocked,
+};
+
 // Trade window state
 struct FWowTradeState
 {
@@ -310,7 +318,8 @@ struct FWowTradeState
     uint64 ReturnCursorGuid=0;
     bool BindWarningShown=false;
     bool UseCursorOnOpen=false;
-    bool BeginSent=false;
+    bool bLocallyInitiated = false;
+    EWowTradeProposalReply ProposalReply = EWowTradeProposalReply::None;
     struct FSplit
     {
         int32 Index=-1;

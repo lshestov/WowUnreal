@@ -150,6 +150,9 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
         }
     }
 
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\LightSkybox.dbc"), Parser) && LightSkyboxDbc.Load(Parser))
+        ++Loaded;
+
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\ScreenEffect.dbc"), Parser) && ScreenEffectDbc.Load(Parser))
         ++Loaded;
 

@@ -146,9 +146,22 @@ uint32 UWowConnectionManager::GetActionSlotData(int32 SlotIndex) const
     return PacketHandler.ActionButtons.IsValidIndex(SlotIndex) ? PacketHandler.ActionButtons[SlotIndex] : 0;
 }
 
+int32 UWowConnectionManager::GetActionBarPage() const
+{
+    return PacketHandler.HasControlledVehicleActionBar() ? 1 : ActionBarPage;
+}
+
+bool UWowConnectionManager::ChangeActionBarPage(int32 Page)
+{
+    if (Page < 1 || Page > ActionBarPageCount || Page == ActionBarPage) return false;
+    ActionBarPage = Page;
+    return true;
+}
+
 int32 UWowConnectionManager::GetVisibleActionSlot(int32 ButtonIndex) const
 {
-    if (ButtonIndex<0 || ButtonIndex>=12) return INDEX_NONE;
-    const int32 Bonus=GetBonusActionOffset();
-    return ButtonIndex+(Bonus>0?((Bonus+5)*12):0);
+    if (ButtonIndex < 0 || ButtonIndex >= 12) return INDEX_NONE;
+    const int32 Page = GetActionBarPage();
+    const int32 Bonus = Page == 1 ? GetBonusActionOffset() : 0;
+    return ButtonIndex + (Bonus ? ActionBarPageCount + Bonus - 1 : Page - 1) * 12;
 }

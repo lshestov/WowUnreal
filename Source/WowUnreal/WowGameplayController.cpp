@@ -890,10 +890,21 @@ void AWowGameplayController::BindEntityEvents()
     ConnectionManager->PacketHandler.OnTradeUpdated.AddLambda([this,LastPartner=uint64(0)](const FWowTradeState& Trade) mutable
     {
         if(Trade.TraderGuid) LastPartner=Trade.TraderGuid;
-        if(Trade.Status==WowTradeStatus::BEGIN_TRADE)
+        if (Trade.Status == WowTradeStatus::BEGIN_TRADE)
         {
-            ConnectionManager->SendNameQuery(int64(Trade.TraderGuid));
-            ConnectionManager->SendBeginTrade(); return;
+            const auto Reply = ConnectionManager->RespondToTradeProposal(UIManager && UIManager->ShouldBlockIncomingTrades());
+            if (Reply == EWowTradeProposalReply::Begin)
+                ConnectionManager->SendNameQuery(int64(Trade.TraderGuid));
+            else if (Reply == EWowTradeProposalReply::BusyBlocked)
+            {
+                const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
+                FString Message = Events ? Events->ResolveText(TEXT("ERR_TRADE_BLOCKED_S")) : FString();
+                if (Message.IsEmpty() || Message == TEXT("ERR_TRADE_BLOCKED_S"))
+                    Message = TEXT("You have blocked trade requests from %s.");
+                Message.ReplaceInline(TEXT("%s"), *GetPlayerDisplayName(Trade.TraderGuid));
+                FireUIEvent(TEXT("UI_ERROR_MESSAGE"), {Message});
+            }
+            return;
         }
         auto* Events=UIManager?UIManager->GetEventSystem():nullptr;
         auto* Frames=UIManager?UIManager->GetFrameManager():nullptr;
@@ -935,7 +946,9 @@ void AWowGameplayController::BindEntityEvents()
         const TCHAR* Key=nullptr;
         switch(Trade.Status)
         {
-        case 0: Key=TEXT("ERR_PLAYER_BUSY_S"); break;
+        case WowTradeStatus::BUSY:
+            if (Trade.ProposalReply != EWowTradeProposalReply::BusyBlocked) Key=TEXT("ERR_PLAYER_BUSY_S");
+            break;
         case 3: case 13: Key=TEXT("ERR_TRADE_CANCELLED"); break;
         case 5: Key=TEXT("ERR_ALREADY_TRADING"); break;
         case 6: Key=TEXT("ERR_GENERIC_NO_TARGET"); break;
@@ -1935,6 +1948,8 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	const auto* LocalCharacter = Cast<AWowPlayerCharacter>(Char);
 	if (LocalCharacter && LocalCharacter->IsAwaitingSpiritRelease()) return;
 	if (const auto* Movement = Char->GetCharacterMovement(); Movement && Movement->MovementMode == MOVE_None) return;
+    if (const auto* Movement = Cast<UWowPlayerMovementComponent>(Char->GetCharacterMovement());
+        Movement && Movement->IsWaitingForTeleportGround()) return;
 	if (bDeferSpawnTeleport || bHasDeferredSpawn || !Char->GetActorEnableCollision()) return;
 	const UPrimitiveComponent* Base = !Vehicle ? Char->GetMovementBase() : nullptr;
 	AActor* SurfaceActor = Base ? Base->GetOwner() : nullptr;
@@ -2231,6 +2246,23 @@ bool AWowGameplayController::IsBindingKeyHeld(const FKey& Key) const
 
 bool AWowGameplayController::DispatchDiscreteBinding(const FString& Action, const FKey& Virtual, bool bDown)
 {
+    constexpr TCHAR ActionPagePrefix[] = TEXT("ACTIONPAGE");
+    constexpr int32 PrefixLength = UE_ARRAY_COUNT(ActionPagePrefix) - 1;
+    const bool bNextPage = Action == TEXT("NEXTACTIONPAGE");
+    const bool bPreviousPage = Action == TEXT("PREVIOUSACTIONPAGE");
+    const int32 Page = Action.Len() == PrefixLength + 1 && Action.StartsWith(ActionPagePrefix)
+        ? Action[PrefixLength] - TEXT('0') : 0;
+    if (bNextPage || bPreviousPage || (Page >= 1 && Page <= UWowConnectionManager::ActionBarPageCount))
+    {
+        if (bDown && UIManager && UIManager->IsUILoaded())
+            if (auto* Lua = UIManager->GetLuaVM())
+            {
+                const FString Script = bNextPage ? TEXT("ActionBar_PageUp()") : bPreviousPage ? TEXT("ActionBar_PageDown()")
+                    : FString::Printf(TEXT("ChangeActionBarPage(%d)"), Page);
+                Lua->ExecuteString(Script, TEXT("=action_bar_page_binding"));
+            }
+        return true;
+    }
     if (Action == TEXT("TOGGLESHEATH") || Action == TEXT("VEHICLEPREVSEAT") || Action == TEXT("VEHICLENEXTSEAT"))
     {
         if (bDown && ConnectionManager)
@@ -3377,7 +3409,10 @@ void AWowGameplayController::OnLocalFlightPermissionChanged(bool bCanFly, FWowMo
 	{
 		Report.MoveFlags &= ~(WowMovementFlags::FLYING | WowMovementFlags::ASCENDING | WowMovementFlags::DESCENDING |
 			WowMovementFlags::PITCH_UP | WowMovementFlags::PITCH_DOWN);
-		Report.MoveFlags |= WowMovementFlags::FALLING;
+        const auto* Movement = CastChecked<UWowPlayerMovementComponent>(LocalCharacter->GetCharacterMovement());
+        const bool bWaitingForGround = Movement->IsWaitingForTeleportGround();
+        Report.MoveFlags &= ~(WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR);
+        if (!bWaitingForGround) Report.MoveFlags |= WowMovementFlags::FALLING;
 		Report.Pitch = 0.0f;
 		Report.FallTime = 0;
 		Report.JumpZSpeed = 0.0f;
@@ -3386,7 +3421,7 @@ void AWowGameplayController::OnLocalFlightPermissionChanged(bool bCanFly, FWowMo
 		const FVector Direction = Velocity.GetSafeNormal2D();
 		Report.JumpSinAngle = -Direction.Y;
 		Report.JumpCosAngle = Direction.IsNearlyZero() ? 1.0f : Direction.X;
-		MovementFallStarted = GetWorld()->GetTimeSeconds();
+        if (!bWaitingForGround) MovementFallStarted = GetWorld()->GetTimeSeconds();
 		MovementJumpZSpeed = 0.0f;
 	}
 
@@ -3634,17 +3669,17 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 			CastChecked<UWowPlayerMovementComponent>(LocalCharacter->GetCharacterMovement())->ClearGroundJump();
 		}
 		FVector Center=UEPosition;
-		bool bGroundArrival = false;
+        const auto* MovingEntity = ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
+        const bool bWaitForGroundSupport = MovingEntity && !MovingEntity->IsOnTaxi() &&
+            !MovingEntity->Movement.TransportGuid && !(MovingEntity->Movement.MoveFlags &
+                (WowMovementFlags::ON_TRANSPORT | WowMovementFlags::SWIMMING));
 		if(auto* PlayerPawn=Cast<ACharacter>(LocalPawn))
 		{
 			float Radius, HalfHeight;
 			PlayerPawn->GetCapsuleComponent()->GetScaledCapsuleSize(Radius, HalfHeight);
-			const auto* MovingEntity = ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer();
-			if (MovingEntity && PlayerPawn->GetCharacterMovement()->IsMovingOnGround() &&
-				!MovingEntity->Movement.TransportGuid && !(MovingEntity->Movement.MoveFlags &
-					(WowMovementFlags::ON_TRANSPORT | WowMovementFlags::FLYING | WowMovementFlags::SWIMMING)))
+            if (bWaitForGroundSupport && PlayerPawn->GetCharacterMovement()->IsMovingOnGround() &&
+                !(MovingEntity->Movement.MoveFlags & WowMovementFlags::FLYING))
 			{
-				bGroundArrival = true;
 				Center = FWowWorldCollision::ResolveGroundTeleport(GetWorld(), UEPosition, PlayerPawn, Radius, HalfHeight);
 				if (Center.Z > UEPosition.Z)
 					UE_LOG(LogWowGameplay, Log, TEXT("Ground teleport cleared intersecting surface by lifting %.1f cm"), Center.Z - UEPosition.Z);
@@ -3655,7 +3690,11 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 		LocalPawn->SetActorLocation(Center, false, nullptr, ETeleportType::TeleportPhysics);
         TickTransportVisuals();
         if (auto* Movement = Cast<UWowPlayerMovementComponent>(LocalPawn->GetMovementComponent()))
-            Movement->CheckTeleportEnclosure(SpawnedEntityActors, bGroundArrival);
+        {
+            Movement->CheckTeleportEnclosure(SpawnedEntityActors, bWaitForGroundSupport);
+            if (Movement->IsWaitingForTeleportGround())
+                LastSentMovementFlags &= ~(WowMovementFlags::FALLING | WowMovementFlags::FALLING_FAR);
+        }
 		const float Yaw=-FMath::RadiansToDegrees(Orientation);
 		LocalPawn->SetActorRotation(FRotator(0.0f, Yaw, 0.0f));
 
@@ -5568,7 +5607,8 @@ void AWowGameplayController::CastSpellFromSlot(int32 SlotIndex)
 	}
 	if (UIManager && UIManager->GetFrameManager() && UIManager->GetEventSystem())
 	{
-		const FString Name=FString::Printf(TEXT("%s%d"),ConnectionManager->GetBonusActionOffset()>0?TEXT("BonusActionButton"):TEXT("ActionButton"),SlotIndex+1);
+		const bool bBonusPage = ConnectionManager->GetActionBarPage() == 1 && ConnectionManager->GetBonusActionOffset() > 0;
+		const FString Name = FString::Printf(TEXT("%s%d"), bBonusPage ? TEXT("BonusActionButton") : TEXT("ActionButton"), SlotIndex + 1);
 		const auto Handle=UIManager->GetFrameManager()->FindFrame(Name);
 		const FString Action=UIManager->GetEventSystem()->GetFrameAttribute(Handle,TEXT("action"));
 		if (!Action.IsEmpty()) AbsoluteSlot=FCString::Atoi(*Action)-1;

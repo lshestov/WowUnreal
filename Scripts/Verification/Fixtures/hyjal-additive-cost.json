@@ -1,0 +1,105 @@
+{
+  "steps": [
+    {
+      "name": "0-lamps",
+      "map": 534,
+      "position": [
+        4262.846,
+        -4236.037,
+        870.75
+      ],
+      "target": [
+        4259.609,
+        -4233.771,
+        870.124
+      ],
+      "initial": 1,
+      "settle": 1.5,
+      "duration": 6.2
+    },
+    {
+      "name": "1-lamp",
+      "map": 534,
+      "position": [
+        4262.846,
+        -4236.037,
+        870.75
+      ],
+      "target": [
+        4259.609,
+        -4233.771,
+        870.124
+      ],
+      "wmoAdditiveCopies": 1,
+      "settle": 1.5,
+      "duration": 6.2
+    },
+    {
+      "name": "16-lamps",
+      "map": 534,
+      "position": [
+        4262.846,
+        -4236.037,
+        870.75
+      ],
+      "target": [
+        4259.609,
+        -4233.771,
+        870.124
+      ],
+      "wmoAdditiveCopies": 16,
+      "settle": 1.5,
+      "duration": 6.2
+    },
+    {
+      "name": "64-lamps",
+      "map": 534,
+      "position": [
+        4262.846,
+        -4236.037,
+        870.75
+      ],
+      "target": [
+        4259.609,
+        -4233.771,
+        870.124
+      ],
+      "wmoAdditiveCopies": 64,
+      "settle": 1.5,
+      "duration": 6.2
+    },
+    {
+      "name": "256-lamps",
+      "map": 534,
+      "position": [
+        4262.846,
+        -4236.037,
+        870.75
+      ],
+      "target": [
+        4259.609,
+        -4233.771,
+        870.124
+      ],
+      "wmoAdditiveCopies": 256,
+      "settle": 1.5,
+      "duration": 6.2
+    },
+    {
+      "name": "0-lamps-repeat",
+      "map": 534,
+      "position": [
+        4262.846,
+        -4236.037,
+        870.75
+      ],
+      "target": [
+        4259.609,
+        -4233.771,
+        870.124
+      ],
+      "settle": 1.5,
+      "duration": 6.2
+    }
+  ]
+}

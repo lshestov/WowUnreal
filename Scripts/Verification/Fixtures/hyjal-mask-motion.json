@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "name": "rope-approach",
+      "map": 534,
+      "position": [4256.0, -4230.0, 871.6],
+      "end": [4230.0, -4214.0, 876.25],
+      "target": [4188.5, -4191.5, 895.25],
+      "horizontalFov": 71.858566,
+      "initial": 1,
+      "settle": 5,
+      "duration": 9,
+      "motionFrames": 17
+    },
+    {
+      "name": "sail-pan",
+      "map": 534,
+      "position": [4248.0, -4215.0, 900.5],
+      "end": [4248.0, -4191.0, 900.5],
+      "target": [4188.0, -4176.0, 896.5],
+      "horizontalFov": 71.858566,
+      "settle": 5,
+      "duration": 9,
+      "motionFrames": 17
+    }
+  ]
+}

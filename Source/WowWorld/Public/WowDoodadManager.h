@@ -24,6 +24,10 @@ public:
     /** Parse M2 data from MPQ (cached). Returns shared pointer to parsed data. */
     static TSharedPtr<FM2Data> GetOrParseM2(const FString& M2Path, FMpqManager* Mpq);
     static FWowM2CacheStats GetParsedCacheStats();
+#if UE_BUILD_DEVELOPMENT
+    static UInstancedStaticMeshComponent* CreateWmoAdditiveAuditGrid(AActor& Owner,
+        const FVector& Origin, const FVector& Forward, int32 Count, FMpqManager* Mpq, FWowAssetCache* Cache);
+#endif
 
     /** Spawn doodad instances for a tile as UStaticMeshComponents on the parent actor */
     static void SpawnDoodads(AActor* ParentActor, const TArray<FAdtDoodadPlacement>& Placements,

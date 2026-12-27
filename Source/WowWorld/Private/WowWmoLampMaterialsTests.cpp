@@ -11,6 +11,9 @@
 #include "Coord/WowCoordinate.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
+#include "Materials/MaterialExpressionPixelDepth.h"
+#include "Materials/MaterialExpressionSceneDepth.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
@@ -35,6 +38,7 @@ bool FWowWmoLampMaterialsTest::RunTest(const FString&)
 
     const FString StormwindLamp = TEXT("World\\Generic\\Human\\Passive Doodads\\Lamps\\StormwindStreetLamp01.m2");
     const FString KalidarLamp = TEXT("World\\Generic\\NightElf\\Passive Doodads\\Lamps\\KalidarStreetLamp01.m2");
+    const FString FoggedLantern = TEXT("World\\Environment\\Doodad\\GeneralDoodads\\NightElfLanternBlue\\NE_LanternBlue01.m2");
     const FMaterialParameterInfo TextureParameter(TEXT("Layer0Texture"));
     const FMaterialParameterInfo UnlitParameter(TEXT("Unlit"));
     const FMaterialParameterInfo WeightParameter(TEXT("TextureWeight"));
@@ -104,9 +108,23 @@ bool FWowWmoLampMaterialsTest::RunTest(const FString&)
         {
             const auto* DisplayBlend = Cast<UMaterialExpressionCustom>(Emissive->B.Expression);
             if (!TestTrue(TEXT("Unlit additive emissive uses the pre-translucency destination"),
-                DisplayBlend && DisplayBlend->Inputs.Num() == 3 &&
+                DisplayBlend && DisplayBlend->Inputs.Num() == 8 &&
                 DisplayBlend->Inputs[0].InputName == TEXT("OpaqueRGB") &&
                 Cast<UMaterialExpressionSceneColor>(DisplayBlend->Inputs[0].Input.Expression))) return;
+            const bool bNoFog = (Model.RenderPasses[Slot].Flags & 2) != 0;
+            float NoFog = -1.f;
+            const auto* FogMode = Cast<UMaterialExpressionScalarParameter>(DisplayBlend->Inputs[7].Input.Expression);
+            TestTrue(TEXT("The additive batch binds its authored NoFog bit to fragment fog"),
+                FogMode && FogMode->ParameterName == TEXT("WmoNoFog") &&
+                Material->GetScalarParameterValue(FMaterialParameterInfo(FogMode->ParameterName), NoFog) &&
+                NoFog == (bNoFog ? 1.f : 0.f));
+            const auto* Range = Cast<UMaterialExpressionCollectionParameter>(DisplayBlend->Inputs[5].Input.Expression);
+            const auto* Color = Cast<UMaterialExpressionCollectionParameter>(DisplayBlend->Inputs[6].Input.Expression);
+            TestTrue(TEXT("The additive pass receives opaque depth, fragment depth and the current room fog"),
+                Cast<UMaterialExpressionSceneDepth>(DisplayBlend->Inputs[3].Input.Expression) &&
+                Cast<UMaterialExpressionPixelDepth>(DisplayBlend->Inputs[4].Input.Expression) &&
+                Range && Range->ParameterName == TEXT("IndoorFogRange") && Color && Color->ParameterName == TEXT("IndoorFogColor") &&
+                Range->Collection && Range->Collection == Color->Collection);
             const auto& SourceRGB = DisplayBlend->Inputs[1];
             const auto& SourceAlpha = DisplayBlend->Inputs[2];
             auto* Albedo = Cast<UMaterialExpressionTextureSampleParameter2D>(SourceRGB.Input.Expression);
@@ -139,6 +157,16 @@ bool FWowWmoLampMaterialsTest::RunTest(const FString&)
         TEXT("World/Generic/Human/Passive Doodads/Lamps/StreetLamp.blp"), 1.f);
     CheckSlot(*Single, *Stormwind, 1, 1.f, BLEND_Masked,
         TEXT("Dungeons/Textures/Doodads/StormwindLampGlass.blp"), 1.f);
+
+    const auto Lantern = FWowDoodadManager::GetOrParseM2(FoggedLantern, &Mpq);
+    auto* LanternMesh = FWowDoodadManager::GetOrCreateStaticMesh(FoggedLantern, &Mpq, &Cache, true);
+    if (!TestTrue(TEXT("Load the original fogged lantern pass"), Lantern && !Lantern->RenderPasses.IsEmpty()) ||
+        !TestNotNull(TEXT("Build the fogged lantern mesh"), LanternMesh)) return false;
+    auto* LanternComponent = NewObject<UStaticMeshComponent>();
+    LanternComponent->SetStaticMesh(LanternMesh);
+    WowDoodadMaterials::ApplyWmoPropMaterial(*LanternComponent, *Lantern);
+    CheckSlot(*LanternComponent, *Lantern, 0, 1.f, BLEND_Additive,
+        TEXT("World/Generic/NightElf/Passive Doodads/Lamps/GlowBlue32.blp"), 1.f);
 
     const auto Kalidar = FWowDoodadManager::GetOrParseM2(KalidarLamp, &Mpq);
     auto* BaseMesh = FWowDoodadManager::GetOrCreateStaticMesh(KalidarLamp, &Mpq, &Cache);

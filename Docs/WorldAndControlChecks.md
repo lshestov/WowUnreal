@@ -1,0 +1,65 @@
+# World rendering, movement and interface checks
+
+## Additive lamps in room fog
+
+KalidarStreetLamp01 has two additive layers with material flags 0x13. Both keep their contribution in room fog. NE_LanternBlue01 uses the same blue texture with flags 0x11. Its contribution fades with the lantern depth. The material now reads the M2 NoFog bit per batch. With the SDR room pass enabled, it calculates the contribution relative to the fogged background and compensates for that pass using the opaque depth. The correction is capped at 4×. Fully obscured background pixels still lose the glow. Separate draws still read the same opaque color, so there is a small error where two glows overlap.
+
+Use the [Hyjal entrance](../Scripts/Verification/Fixtures/hyjal-kalidar.json) with 1280 × 900 SDR and `-WowWorldEmitterSeed=500`. Set `r.BloomQuality 0`, `r.AntiAliasingMethod 0` and `ShowFlag.LocalExposure 0`. Keep camera and time fixed. In Development, collect `-WowAuditKalidarLayers=0`, 1, 2 and 3 in that order. Repeat with `-WowAuditNoIndoorDepthFog` and, for the old attenuation on the same renderer, with `-WowAuditOldFragmentFog`.
+
+```powershell
+python Scripts/Verification/Verify-AdditiveLayers.py --off clear0.png clear1.png clear2.png clear3.png --on room0.png room1.png room2.png room3.png --rect 902 283 29 30 --control 920 318 17 6 --control 488 272 40 30 --min-gain 2 --min-overlap 12
+```
+
+The room range was 43.75 to 350 yards with exponent 1.5. At 350 ms D3D12 had 307 active pixels, including 38 overlapping pixels. Mean absolute error against the sum of clear-layer gains and the fogged background fell from 9.76 to 0.84 codes. The 95th percentile fell from 30 to 3. At 1233 ms D3D11 had 374 active pixels, 51 overlapping pixels and mean error 0.96. Neither control had a gain reaching the two-code threshold. The strict check for individual darkened channels still flagged the green channel at (918, 296) on D3D11, down six codes. Retain the single-pixel diagnostic and the error across all overlaps separately. The adjacent fogged light has 21 active pixels. Turning off that light with `-WowAuditMuteFoggedBlueGlow` and using the farthest of the three source depths (121.73 yards) gave mean error 0.54 over 49 channels. Its previous mean error was 0.51. This is a control for the flag, with no measured improvement on that particular background.
+
+On the final A7A5EA3F8D1B build after the depth change, D3D12 had 305 active pixels, 38 overlapping and mean error 0.858. D3D11 had 373 active pixels, 53 overlapping and mean error 1.015. Both had p95 of 3 codes and both control rectangles stayed inactive. The strict per-category two-code test still fails on D3D11. Its single darkened channel was six codes lower.
+
+### Cost of reading scene color
+
+For an A/B build, regenerate the WMO additive material in a scratch Development stage with `-WowWmoPropAddOnly -WowAuditWmoAdditiveVariants` and cook the additional linear control there. The optional control material is excluded from the normal source tree. Run [the Hyjal sweep](../Scripts/Verification/Fixtures/hyjal-additive-cost.json) twice at 1280 × 900 on D3D12, 120 FPS cap, VSync off, and the same emitter phase and seed. Include `-trace=gpu,frame,bookmark -NoTraceTail -tracefile=<absolute path>` and add `-WowAuditWmoAddWithoutSceneColor` only on the control. In Unreal Insights export GPU timing events to events.csv with ThreadName, TimerName, StartTime, EndTime, Duration and Depth beside frames.csv and runtime.json. Run [Measure-SceneColor.py](../Scripts/Verification/Measure-SceneColor.py) with the normal and linear capture folders. Check the images for actual instances even if the instance counter is correct.
+
+A development sweep on `0549821DCCB2` had 300 settled pass samples per stop per version. The first and last stops still contain the natural lamps. At every stop there was one CopySceneColor per RenderTranslucency event and zero on the linear control. Copy median was 6.3–6.4 µs. At 256 added lamps its p95 was 6.8 µs. The full pass cost includes shading, depth, overdraw and all the other transparent objects.
+
+| Additional instances | 0 | 1 | 16 | 64 | 256 | 0 again |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Median RenderTranslucency, µs | 37.1 | 38.8 | 43.7 | 55.85 | 87.5 | 37.0 |
+
+The 256-lamp linear control took 76.4 µs for the pass. The difference between passes includes shader work. Use the nested GPU event to estimate the copy itself. No 4K or multi-view GPU cost is inferred from this run.
+
+### Moving crowds and doorway lighting
+
+Live on the disposable realm, the light selection budget covered the player and up to 63 NPCs. Dalaran's initial scene contained 200 NPCs in range, Shattrath's contained 67. Track the server GUID and actor instance together as the observer moves away and comes back. There were 68 cases with room lighting cleared and restored on the same actor in Dalaran. Eight Shattrath cases cleared and restored nonzero ambient fill. The Dalaran ambient multiplier is zero, so it cannot establish that property.
+
+At the Goldshire Inn the outdoor weights were 1, 0.81, 0.53, 0.25, 0, 0.19, 0.47 and 1. Compare both directions using the actual feet, since a walking character may stop short of the target. Each sample passed the 0.025 tolerance against the original WMO triangle and its byte-interpolated contribution. The player's material slots received the complementary indoor weight within 0.035.
+
+### Moving mask checks
+
+The [Hyjal flythrough](../Scripts/Verification/Fixtures/hyjal-mask-motion.json) adds 17 in-motion PNGs per leg. Use the recorded motionSamples in runtime.json for replays. In five paired views along each leg, all 26 detectable rope edges were retained. One sail edge was lost at the last sampled position. The high camera intersects the cave ceiling and part of the hull. These samples cover the visible strips only.
+
+A separate [Northrend sweep](../Scripts/Verification/Fixtures/northrend-open-sail.json) covers the entire 24-triangle two-sided AlphaKey mesh at the shipwreck in The Seabreach Flow. Both sections were present in the front views. In the [reverse distance control](../Scripts/Verification/Fixtures/northrend-sail-reverse-distance.json), both appeared at 120 and 144 yards but disappeared at 156 and 175. The yardarm remained visible. Investigate the 150-yard fixed cull distance for instanced WMO props.
+
+## Sampling room depth after upscaling
+
+In Blackrock the transition on the near stone was at x=768 instead of the silhouette at x=843 on row 385. At 50 percent screen percentage the displaced copy of the transition moved to (421,193). Disabling translucent objects left the misplaced transition intact. Disabling the room post process removed it. A separate depth read in buffer coordinates no longer lined up with the scene after upscaling. The room material now requests the linear depth through SceneTexture and samples the same view as the color pass.
+
+Run [the wall camera](../Scripts/Verification/Fixtures/blackrock-wall.json) at 1280 × 900 with `-timeofday=506` and `ShowFlag.Translucency 0`. Keep the default screen percentage and then use 50 and 100. At each scale capture the same camera with `-WowAuditNoIndoorDepthFog` too. Run [Measure-WallFog.ps1](../Scripts/Verification/Windows/Measure-WallFog.ps1) with `-Frame`, `-NoFog` and `-AssertAligned`. Test the near wall, the misplaced region at half resolution and the distant surface independently.
+
+On A7A5EA3F8D1B, the red gain on the near wall was 1.35, 1.35 and 1.36 codes. The half-resolution strip stayed below 1.56. The distant surface gained 61.37, 61.35 and 61.30 respectively. Previously the near wall gained 99.44 at default settings. The comparison isolates depth fog. Translucent draw order is a separate property.
+
+## Area sky selection
+
+[The Outland route](../Scripts/Verification/IsolatedInteractions/sky-authored.json) follows Light, LightParams and LightSkybox through the source archives. Verify the list in the probe, including the archive checks, at 907 realm minutes. Of the 124 skybox records the two single-region views used no model in Shattrath and model 7 in Hellfire, at both 177 and 1277 far clip. At (1450, 2400, 300) models 10 and 7 had weights 0.19838 and 0.80823, within 0.001 of the independent table calculation. Returning to Shattrath cleared the list. Selection alone does not draw the sky models or verify the appearance of the original sky. The minimap at the high overlap position showed a mostly black tile. Check the original map coverage there first.
+
+## Skin color controls
+
+The [Hyjal skin reference](../Scripts/Verification/IsolatedInteractions/hyjal-skin-reference.json) uses the same character appearance, camera, time and equipment as the original 12340 capture. On A7A5EA3F8D1B the floor matched to 1.33 codes or better and the first scalp sample had a red excess difference of 0.24. Nevertheless the per-channel scalp differences were +25.41, +15.91 and +34.43 and all three repeats missed the ±6 target. Turning off glow changes the sign of the blue discrepancy. Isolate glow from unit lighting before altering the tint.
+
+## Live interface and movement checks
+
+Use disposable characters as described in [Interface verification](InterfaceVerification.md). On Windows Development A7A5EA3F8D1B, the following live checks used a separate realm with sound disabled.
+
+* [Teleport and flight removal](../Scripts/Verification/IsolatedInteractions/near-teleport-flight-revoke.json) reproduced a fall below Shattrath while the WMO loaded. The previous run died at the destination. Preserve the existing five-second support check across stationary flight and an immediate flight revoke. Keep movement possible in flight and release the guard on displacement. On the fixed run the client answered counter 5 with 0x0345 and flags 0 at Z = −12.43. Local support arrived 3.046 s after the transfer. Repeating three yards above the loaded surface gave flags 0x1000 at Z = −9.43 and an ordinary landing.
+* [Camera input](../Scripts/Verification/IsolatedInteractions/camera-live-input.json) checked mouseInvertPitch at zero pitch. The same 45-unit vertical input produced +7.875° and −7.875°. The cameraDistanceMaxFactor slider range 1–2 limits normal zoom to 15–30 yards. Raising the cap preserves the view until wheel input. Lowering the cap pulls the camera in. A seat with its own zoom still uses its own limits.
+* [Water collision](../Scripts/Verification/IsolatedInteractions/camera-live-water.json) toggled cameraWaterCollision at a fixed 15° pitch. Actual zoom was 0.722 → 5.55 → 0.722 yards. The requested arm stayed at 5.55 yards. With the crossing check disabled, a 1° endpoint still kept clearance from the surface. Looking back up restored full zoom.
+* For blockTrades use two temporary clients in reach, starting with empty trade slots. Invite the same recipient three times, changing the recipient setting 0 → 1 → 0. The recipient replied 0x0117 → 0x0118 → 0x0117. The two open windows were canceled. Both inventories and balances stayed unchanged. The setting affects incoming proposals. A crossed request also gets a busy response. Duplicate and crossed proposals have separate automation coverage.
+* [Action bar pages](../Scripts/Verification/action-bar-pages.json) use stock ActionButton.lua and MainMenuBar.lua in the offline warrior HUD. Click the upper arrow, press Shift+6, select page 2 in Lua, reload the UI and click the lower arrow. Check both the page text and slot indices 1 → 13 → 61 → 13 → 1. After reload an empty slot is hidden when showgrid is zero. FrameXML reads page 2 even though the button is hidden. Character reset clears the selected page. The live API inventory now reports 294 global names without a function at HUD load, down from 295. Method coverage is unchanged.

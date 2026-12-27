@@ -1,0 +1,280 @@
+{
+  "description": "Sample the natural Dalaran crowd from four positions. Follow retained actor instances through the lighting budget and measure movement at a fixed observer.",
+  "qaGm": true,
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaPosition": {
+    "map": 571,
+    "x": 5796,
+    "y": 638.55,
+    "z": 647.49,
+    "facing": 1.1
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5796,
+        638.55,
+        647.49
+      ],
+      "tolerance": 1.75,
+      "timeout": 12
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "wait",
+      "seconds": 4
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "a-before",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "a-before"
+    },
+    {
+      "op": "wait",
+      "seconds": 2.25
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "a-motion",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "a-motion"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 5814.23 680.564 647.132 571 4.4','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5814.23,
+        680.564,
+        647.132
+      ],
+      "tolerance": 1.75,
+      "timeout": 12
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 2.4
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "b-toymaker",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "b-toymaker"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 5796 638.55 647.49 571 1.1','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5796,
+        638.55,
+        647.49
+      ],
+      "tolerance": 1.75,
+      "timeout": 12
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 2.4
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "a-after-b",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "a-after-b"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 5847.97 635.435 647.574 571 3.2','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5847.97,
+        635.435,
+        647.574
+      ],
+      "tolerance": 1.75,
+      "timeout": 12
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 2.4
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "c-innkeeper",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "c-innkeeper"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 5796 638.55 647.49 571 1.1','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5796,
+        638.55,
+        647.49
+      ],
+      "tolerance": 1.75,
+      "timeout": 12
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 2.4
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "a-after-c",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "a-after-c"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 5808.13 585.193 652.463 571 1.5','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5808.13,
+        585.193,
+        652.463
+      ],
+      "tolerance": 1.75,
+      "timeout": 12
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 2.4
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "d-portal-trainer",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "d-portal-trainer"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 5796 638.55 647.49 571 1.1','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        5796,
+        638.55,
+        647.49
+      ],
+      "tolerance": 1.75,
+      "timeout": 12
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 2.4
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "a-after-d",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "a-after-d"
+    }
+  ]
+}

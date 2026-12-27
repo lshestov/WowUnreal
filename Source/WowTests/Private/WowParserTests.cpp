@@ -1255,7 +1255,6 @@ bool FTradePackets::RunTest(const FString&)
         H.HandlePacket(WowOpcode::SMSG_TRADE_STATUS_EXTENDED,Data);
     };
     uint32 Op=0; TArray<uint8> Data;
-    C->SendInitiateTrade(2); TestTrue(TEXT("Initiation includes full partner GUID"),WowTestUtils::DequeueClientPacket(*Socket,Op,Data) && Op==0x0116 && Data==TArray<uint8>({2,0,0,0,0,0,0,0}));
     TArray<uint8> Begin; Put(Begin,uint32(1)); Put(Begin,uint64(2)); H.HandlePacket(WowOpcode::SMSG_TRADE_STATUS,Begin); C->SendBeginTrade();
     TestTrue(TEXT("A validated invitation can begin the trade"),WowTestUtils::DequeueClientPacket(*Socket,Op,Data) && Op==0x0117 && Data.IsEmpty());
     H.HandlePacket(WowOpcode::SMSG_TRADE_STATUS,{2,0,0,0,0,0,0,0}); Snapshot(true,200);
@@ -1283,6 +1282,86 @@ bool FTradePackets::RunTest(const FString&)
     TestTrue(TEXT("Dropping cursor money adds it to the local offer"),!C->GetCursorMoney() && H.CurrentTrade.PlayerMoney==150 && WowTestUtils::DequeueClientPacket(*Socket,Op,Data) && Op==0x011F);
     Snapshot(false,150); C->SendCancelTrade(); TestTrue(TEXT("Cancel closes and releases all selections"),!H.CurrentTrade.bTradeOpen && !H.CurrentTrade.TraderGuid && !C->IsItemInTrade(Guid) && WowTestUtils::DequeueClientPacket(*Socket,Op,Data) && Op==0x011C);
     C->SendCancelTrade(); C->SendAcceptTrade(); TestFalse(TEXT("Closed trades cannot emit repeat cancel or accept"),WowTestUtils::DequeueClientPacket(*Socket,Op,Data));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTradeProposalReplies, "WowUnreal.Network.TradeProposalReplies",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FTradeProposalReplies::RunTest(const FString&)
+{
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, 0);
+    auto& Handler = Connection->PacketHandler;
+    bool bBlock = true;
+    Handler.OnTradeUpdated.AddLambda([&](const FWowTradeState& State)
+    {
+        if (State.Status == WowTradeStatus::BEGIN_TRADE) Connection->RespondToTradeProposal(bBlock);
+    });
+    const auto Propose = [&](uint64 Guid)
+    {
+        TArray<uint8> Packet{1, 0, 0, 0};
+        Packet.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+        Handler.HandlePacket(WowOpcode::SMSG_TRADE_STATUS, Packet);
+    };
+    const auto Status = [&](uint8 Value)
+    {
+        Handler.HandlePacket(WowOpcode::SMSG_TRADE_STATUS, {Value, 0, 0, 0});
+    };
+    const auto Open = [&]()
+    {
+        Handler.HandlePacket(WowOpcode::SMSG_TRADE_STATUS, {2, 0, 0, 0, 0, 0, 0, 0});
+    };
+    uint32 Opcode = 0;
+    TArray<uint8> Payload;
+    const auto TakePacket = [&]() { return WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload); };
+
+    Propose(0);
+    TestFalse(TEXT("Invalid proposer elicits no packet"), TakePacket());
+    Propose(2);
+    TestTrue(TEXT("The checked option sends one empty CMSG_BUSY_TRADE"), TakePacket() && Opcode == 0x0118 && Payload.IsEmpty());
+    Propose(2);
+    TestFalse(TEXT("A duplicate proposal elicits no second response"), TakePacket());
+    Open();
+    TestFalse(TEXT("A refused proposal cannot open the trade window"), Handler.CurrentTrade.bTradeOpen);
+    Status(0);
+    TestTrue(TEXT("Busy echo clears the partner but retains the UI suppression marker"),
+        !Handler.CurrentTrade.TraderGuid && Handler.CurrentTrade.ProposalReply == EWowTradeProposalReply::BusyBlocked);
+
+    bBlock = false;
+    Propose(2);
+    TestTrue(TEXT("An unchecked option sends CMSG_BEGIN_TRADE after the previous rejection"),
+        TakePacket() && Opcode == 0x0117 && Payload.IsEmpty());
+    Open();
+    TestTrue(TEXT("Accepted incoming proposal opens with its own partner"),
+        Handler.CurrentTrade.bTradeOpen && Handler.CurrentTrade.TraderGuid == 2);
+    Propose(4);
+    TestTrue(TEXT("A stale proposal leaves the open trade intact"),
+        !TakePacket() && Handler.CurrentTrade.bTradeOpen && Handler.CurrentTrade.TraderGuid == 2);
+    Status(3);
+
+    bBlock = true;
+    Connection->SendInitiateTrade(3);
+    TestTrue(TEXT("The checked option permits outbound initiation with the complete partner GUID"),
+        TakePacket() && Opcode == 0x0116 && Payload == TArray<uint8>({3, 0, 0, 0, 0, 0, 0, 0}));
+    Open();
+    TestTrue(TEXT("AzerothCore can open a locally initiated trade with no incoming proposal"),
+        !TakePacket() && Handler.CurrentTrade.bTradeOpen && Handler.CurrentTrade.TraderGuid == 3);
+    Status(3);
+
+    for (bool bOption : {false, true})
+    {
+        bBlock = bOption;
+        Connection->SendInitiateTrade(3);
+        TestTrue(TEXT("Outgoing trade was sent"), TakePacket() && Opcode == 0x0116);
+        Propose(4);
+        TestTrue(TEXT("A crossed request sends busy independently of the preference"),
+            TakePacket() && Opcode == 0x0118 && Payload.IsEmpty());
+        TestTrue(TEXT("A crossed request preserves the outbound identity until a server result"),
+            Handler.CurrentTrade.bLocallyInitiated && Handler.CurrentTrade.TraderGuid == 3 &&
+            Handler.CurrentTrade.ProposalReply == EWowTradeProposalReply::BusyCrossed);
+        Status(0);
+        TestFalse(TEXT("Busy terminates the in-flight local request"), Handler.CurrentTrade.bLocallyInitiated);
+    }
     return true;
 }
 

@@ -55,6 +55,7 @@ public:
     bool CancelGuildBankItemCursor();
     void RaiseItemTooltips();
     bool ShouldDeselectOnClick() const;
+    bool ShouldBlockIncomingTrades() const;
     void GetNpcOverheadSettings(bool& ShowNames, bool& TrackTrivial) const;
     uint8 GetQuestGiverStatus(uint64 Guid) const;
     FLinearColor GetUnitSelectionColor(uint64 Guid) const;

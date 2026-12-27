@@ -6,6 +6,7 @@
 
 class AWowSkyManager;
 class UWowM2EmitterComponent;
+class UInstancedStaticMeshComponent;
 
 /** Replays real MPQ streaming routes. No accounts, network or substitute geometry. */
 UCLASS()
@@ -21,7 +22,12 @@ protected:
 private:
     UPROPERTY() TObjectPtr<AWowSkyManager> Sky;
     UPROPERTY() TObjectPtr<UWowM2EmitterComponent> GraphicsEffect;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> AdditiveAuditGrid;
     TArray<TSharedPtr<FJsonValue>> Steps, Results;
+    TArray<TSharedPtr<FJsonValue>> MotionSamples;
+    TOptional<double> MotionStartedAt;
+    int32 MotionFrameCount = 0;
+    bool bTestFovLocked = false;
     TMap<FString,TArray<double>> Ordinary, Capture;
     FString Output, Frames;
     int32 Index=-1, DiagnosticFrames=0;

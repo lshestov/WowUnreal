@@ -26,7 +26,8 @@ public:
     TOptional<double> GetSwimmingLiquidDepth() const;
     TOptional<double> GetGroundJumpTime() const { return GroundJumpTime; }
     void ClearGroundJump() { GroundJumpTime.Reset(); }
-    void CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival);
+    void CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bWaitForGroundSupport);
+    bool IsWaitingForTeleportGround() const;
     void CheckArrivingGameObject(UProceduralMeshComponent& Body);
     void AllowExitFromClosingDoor(UProceduralMeshComponent& Door);
     bool AddCameraEnclosureExclusions(FCollisionQueryParams& Query) const;
@@ -58,6 +59,7 @@ private:
     FVector ArrivalCenter = FVector::ZeroVector;
     double ArrivalDeadline = 0;
     bool IsAtEnclosureArrival() const;
+    bool IsAtPendingTeleport() const;
     void AddObjectExit(UProceduralMeshComponent& Body);
     friend class FIdleWowFlyingBodyOrientationTest;
     friend class FIdleWowFlightMouseLookTest;

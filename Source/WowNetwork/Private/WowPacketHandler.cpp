@@ -2620,10 +2620,19 @@ void FWowPacketHandler::HandleTradeStatus(FPacketReader& R)
     auto Next=CurrentTrade; Next.Status=Status; Next.Result=Next.LimitedItem=0; Next.TargetResult=false; Next.ErrorSlot=255;
     if(Status==WowTradeStatus::BEGIN_TRADE)
     {
-        Next=FWowTradeState(); Next.Status=Status; Next.TraderGuid=R.ReadU64();
+        const uint64 Proposer = R.ReadU64();
+        if (!Proposer || CurrentTrade.bTradeOpen) return;
+        if (!CurrentTrade.bLocallyInitiated &&
+            (CurrentTrade.Status != Status || CurrentTrade.TraderGuid != Proposer))
+        {
+            Next = FWowTradeState();
+            Next.Status = Status;
+            Next.TraderGuid = Proposer;
+        }
     }
     else if(Status==WowTradeStatus::OPEN_WINDOW)
     {
+        if (Next.ProposalReply == EWowTradeProposalReply::BusyBlocked) return;
         const uint64 Partner=Next.TraderGuid; const bool UseCursor=Next.UseCursorOnOpen; Next=FWowTradeState(); Next.Status=Status; Next.TraderGuid=Partner; Next.UseCursorOnOpen=UseCursor;
         Next.TradeId=R.ReadU32(); Next.bTradeOpen=true;
     }
@@ -2640,6 +2649,9 @@ void FWowPacketHandler::HandleTradeStatus(FPacketReader& R)
     else
     {
         if(Status==WowTradeStatus::CLOSE_WINDOW) { Next.Result=R.ReadU32(); Next.TargetResult=R.ReadU8()!=0; Next.LimitedItem=R.ReadU32(); }
+        Next.bLocallyInitiated = false;
+        if (Status != WowTradeStatus::BUSY || Next.ProposalReply != EWowTradeProposalReply::BusyBlocked)
+            Next.ProposalReply = EWowTradeProposalReply::None;
         Next.bTradeOpen=false; Next.TraderGuid=0; Next.bLocalAccepted=Next.bTargetAccepted=false;
         Next.PlayerMoney=Next.TargetMoney=Next.PlayerSpell=Next.TargetSpell=0;
         Next.PlayerItems.Empty(); Next.TargetItems.Empty(); for(auto& Guid:Next.LocalGuids) Guid=0;

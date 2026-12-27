@@ -1,5 +1,6 @@
 #include "Misc/AutomationTest.h"
 #include "WowRenderSettings.h"
+#include "WowCameraOptions.h"
 #include "WowM2EmitterComponent.h"
 #include "Formats/M2Types.h"
 #include "WowLuaVM.h"
@@ -93,6 +94,34 @@ bool FGraphicsViewDistance::RunTest(const FString&)
     TestTrue(TEXT("The character profile may have no prior view-distance setting"), F.Lua.ExecuteString(TEXT("IdleWowUIState={}")));
     WowLuaApi::ApplySavedUiSettings(F.Lua.GetState(), F.World);
     TestEqual(TEXT("An empty profile clears the previous character's distance"), Settings->GetRequestedViewDistance(), 350.f);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCameraFrameXmlOptions, "WowUnreal.UI.CameraFrameXmlOptions",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FCameraFrameXmlOptions::RunTest(const FString&)
+{
+    FGraphicsFixture F;
+    const auto* Options = F.World->GetSubsystem<UWowCameraOptions>();
+    if (!TestNotNull(TEXT("World camera settings"), Options)) return false;
+    TestTrue(TEXT("FrameXML reads the effective native defaults and exact slider range"), F.Lua.ExecuteString(TEXT(
+        "assert(GetCVarBool('cameraWaterCollision') and not GetCVarBool('mouseInvertPitch')); "
+        "assert(GetCVarMin('cameraDistanceMaxFactor')==1 and GetCVarMax('cameraDistanceMaxFactor')==2); "
+        "assert(tonumber(GetCVarDefault('cameraDistanceMaxFactor'))==2)")));
+    TestEqual(TEXT("Uninverted mouselook preserves the native sign"), Options->GetMousePitchInput(5.f), -5.f);
+    TestTrue(TEXT("Stock option writes reach the same world as the pawn"), F.Lua.ExecuteString(TEXT(
+        "SetCVar('CameraWaterCollision',0); SetCVar('mOuSeInvertPitch',true); SetCVar('cameraDistanceMaxFactor',1.5)")));
+    TestFalse(TEXT("The stock checkbox disables water retraction"), Options->bWaterCollision);
+    TestEqual(TEXT("Inverted mouselook reverses the native vertical delta"), Options->GetMousePitchInput(5.f), 5.f);
+    TestEqual(TEXT("The slider reaches the camera"), Options->GetZoomFactor(), 1.5f);
+    TestTrue(TEXT("Invalid data and mixed saved numeric formats are accepted safely"), F.Lua.ExecuteString(TEXT(
+        "IdleWowUIState={cvar_camerawatercollision='1',cvar_mouseinvertpitch='0',cvar_cameradistancemaxfactor='-8.5'}")));
+    WowLuaApi::ApplySavedUiSettings(F.Lua.GetState(), F.World);
+    TestTrue(TEXT("Saved numeric preferences restore live camera booleans"), Options->bWaterCollision && !Options->bInvertPitch);
+    TestEqual(TEXT("Saved distances below the panel range clamp"), Options->GetZoomFactor(), 1.f);
+    TestTrue(TEXT("An empty profile clears previous camera settings"), F.Lua.ExecuteString(TEXT("IdleWowUIState={}")));
+    WowLuaApi::ApplySavedUiSettings(F.Lua.GetState(), F.World);
+    TestEqual(TEXT("An empty profile restores the existing 30-yard cap"), Options->GetZoomFactor(), 2.f);
     return true;
 }
 

@@ -10,6 +10,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WowCameraBoomComponent.h"
+#include "WowCameraOptions.h"
 #include "WowM2SectionData.h"
 #include "WowPlayerMovementComponent.h"
 #include "WowRuntimeMeshMaterials.h"
@@ -111,12 +112,15 @@ FVector UWowCameraBoomComponent::BlendLocations(const FVector& Desired, const FV
     }
 
     if (bCanCollideWithLiquid)
-        return LimitArmAgainstLiquid(Pivot, Position, Query);
+    {
+        const auto* Options = GetWorld()->GetSubsystem<UWowCameraOptions>();
+        return LimitArmAgainstLiquid(Pivot, Position, Query, !Options || Options->bWaterCollision);
+    }
     return Position;
 }
 
 FVector UWowCameraBoomComponent::LimitArmAgainstLiquid(const FVector& Pivot, const FVector& Position,
-    const FCollisionQueryParams& Query)
+    const FCollisionQueryParams& Query, bool bRetractAtWater)
 {
     const double Distance = FVector::Distance(Pivot, Position);
     if (Distance <= UE_SMALL_NUMBER) return Position;
@@ -126,13 +130,17 @@ FVector UWowCameraBoomComponent::LimitArmAgainstLiquid(const FVector& Pivot, con
     if (!Manager) return Position;
 
     FVector Camera = Position;
-    if (const auto Hit = Manager->TraceLiquidSurface(Pivot, Position))
+    if (bRetractAtWater)
     {
-        constexpr double Backoff = FWowCoordinate::SCALE / 9.0;
-        const double HitDistance = FVector::Distance(Pivot, *Hit);
-        Camera = Pivot + (Position - Pivot) * (FMath::Max(0.0, HitDistance - Backoff) / Distance);
+        if (const auto Hit = Manager->TraceLiquidSurface(Pivot, Position))
+        {
+            constexpr double Backoff = FWowCoordinate::SCALE / 9.0;
+            const double HitDistance = FVector::Distance(Pivot, *Hit);
+            Camera = Pivot + (Position - Pivot) * (FMath::Max(0.0, HitDistance - Backoff) / Distance);
+        }
     }
 
+    // Wrath's separate endpoint clearance applies even when the arm can cross the surface.
     constexpr double Clearance = 2.0 * FWowCoordinate::SCALE / 9.0;
     const FVector VerticalProbe(0.0, 0.0, Clearance);
     const auto Surface = Manager->TraceLiquidSurface(Camera + VerticalProbe, Camera - VerticalProbe);

@@ -5,6 +5,7 @@
 #include "Formats/Dbc/AreaTableDbc.h"
 #include "Formats/Dbc/LightDbc.h"
 #include "Formats/Dbc/LightParamsDbc.h"
+#include "Formats/Dbc/LightSkyboxDbc.h"
 #include "Formats/Dbc/LightIntParamsDbc.h"
 #include "Formats/Dbc/LiquidTypeDbc.h"
 #include "Formats/Dbc/AnimationDataDbc.h"
@@ -127,6 +128,7 @@ public:
     const FAreaTableDbc& AreaTable() const { return AreaTableDbc; }
     const FLightDbc& Lights() const { return LightDbc; }
     const FLightParamsDbc& LightParams() const { return LightParamsDbc; }
+    const FLightSkyboxDbc& LightSkyboxes() const { return LightSkyboxDbc; }
     const FLightIntParamsDbc& LightIntParams() const { return LightIntParamsDbc; }
     const FLightFloatParamsDbc& LightFloatParams() const { return LightFloatParamsDbc; }
     const FLiquidTypeDbc& LiquidTypes() const { return LiquidTypeDbc; }
@@ -175,6 +177,7 @@ private:
     FAreaTableDbc AreaTableDbc;
     FLightDbc LightDbc;
     FLightParamsDbc LightParamsDbc;
+    FLightSkyboxDbc LightSkyboxDbc;
     FLightIntParamsDbc LightIntParamsDbc;
     FLightFloatParamsDbc LightFloatParamsDbc;
     FLiquidTypeDbc LiquidTypeDbc;

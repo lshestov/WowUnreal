@@ -13,6 +13,7 @@
 #include "InputActionValue.h"
 #include "Misc/ScopeExit.h"
 #include "WowAnimationController.h"
+#include "WowCameraOptions.h"
 #include "WowConnectionManager.h"
 #include "WowGameplayController.h"
 #include "WowLoginController.h"
@@ -324,6 +325,23 @@ bool FIdleWowOutdoorSwimmingTest::RunTest(const FString&)
         FMath::IsNearlyEqual(Start.Y - SurfaceHit.Y, SurfaceHitRange * FMath::Cos(FMath::DegreesToRadians(10.0)), .5));
     TestTrue(TEXT("Moving the pitch back restores the original position and selected zoom"),
         Air.Equals(SampleArm(-10.0), .01) && Pawn->CameraBoom->TargetArmLength == ViewTwoArm);
+
+    auto* CameraOptions = World->GetSubsystem<UWowCameraOptions>();
+    if (!TestNotNull(TEXT("Camera preferences belong to the test world"), CameraOptions)) return false;
+    CameraOptions->bWaterCollision = false;
+    const FVector Crossed = SampleArm(10.0);
+    TestTrue(TEXT("Unchecked Camera Water Collision lets the selected arm cross MH2O"),
+        Crossed.Z < *SurfaceZ && FMath::IsNearlyEqual(Start.Y - Crossed.Y,
+            ViewTwoArm * FMath::Cos(FMath::DegreesToRadians(10.0)), .01));
+    TestTrue(TEXT("The original endpoint clearance remains active when liquid retraction is off"),
+        SampleArm(2.0).Equals(CloseToWater, .01));
+    auto* DryWall = Box(FVector(Start.X, Start.Y - 200.0, *SurfaceZ), FVector(30.0, 10.0, 100.0));
+    TestTrue(TEXT("A wall still retracts the arm while liquid retraction is off"),
+        Start.Y - SampleArm(10.0).Y < 200.0);
+    DryWall->Destroy();
+    CameraOptions->bWaterCollision = true;
+    TestTrue(TEXT("Re-enabling the option restores the liquid hit during the same swim"),
+        SampleArm(10.0).Equals(SurfaceHit, .01) && Pawn->CameraBoom->TargetArmLength == ViewTwoArm);
 
     SampleSwimmingCamera(SurfaceLimit + 1.0);
     const FVector SubmergedHit = SampleArm(-25.0);

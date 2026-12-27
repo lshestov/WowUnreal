@@ -193,6 +193,18 @@ bool OccupiesObjectShell(UProceduralMeshComponent& Body, const UCapsuleComponent
 }
 }
 
+bool UWowPlayerMovementComponent::IsAtPendingTeleport() const
+{
+    return ArrivalDeadline > 0 && HasValidData() && WorldManager.IsValid() &&
+        UpdatedComponent->GetComponentLocation().Equals(ArrivalCenter, 1.) &&
+        FPlatformTime::Seconds() < ArrivalDeadline;
+}
+
+bool UWowPlayerMovementComponent::IsWaitingForTeleportGround() const
+{
+    return (IsMovingOnGround() || IsFalling()) && IsAtPendingTeleport();
+}
+
 void UWowPlayerMovementComponent::PerformMovement(float DeltaTime)
 {
     if (ArrivalDeadline > 0)
@@ -200,9 +212,14 @@ void UWowPlayerMovementComponent::PerformMovement(float DeltaTime)
         // A same-map transfer can reach an unloaded tile. The first ADT
         // collision may be the ground underneath a tunnel or bridge. Allow
         // physics to resume as soon as the requested level has support.
-        if (HasValidData() && WorldManager.IsValid() && IsMovingOnGround() &&
-            UpdatedComponent->GetComponentLocation().Equals(ArrivalCenter, 1.) &&
-            FPlatformTime::Seconds() < ArrivalDeadline)
+        // Preserve the destination while stationary in flight. Moving away by
+        // flight remains possible and clears the pending point on the next tick.
+        if (IsFlying() && IsAtPendingTeleport())
+        {
+            Super::PerformMovement(DeltaTime);
+            return;
+        }
+        if (IsWaitingForTeleportGround())
         {
             const FVector Feet = ArrivalCenter - FVector::UpVector * CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
             const FVector Step = FVector::UpVector * MaxStepHeight;
@@ -220,7 +237,7 @@ void UWowPlayerMovementComponent::PerformMovement(float DeltaTime)
     Super::PerformMovement(DeltaTime);
 }
 
-void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival)
+void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bWaitForGroundSupport)
 {
     auto* Capsule = CharacterOwner->GetCapsuleComponent();
     for (const auto& Exit : ObjectExits)
@@ -230,7 +247,7 @@ void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObj
     // Only the server placement can arm an escape for a newly loaded body.
     EnclosureArrivalCenter = Capsule->GetComponentLocation();
     ArrivalDeadline = 0;
-    if (bGroundArrival)
+    if (bWaitForGroundSupport)
     {
         CacheOutdoorLiquidManager();
         const FVector Feet = Capsule->GetComponentLocation() - FVector::UpVector * Capsule->GetScaledCapsuleHalfHeight();
@@ -241,6 +258,8 @@ void UWowPlayerMovementComponent::CheckTeleportEnclosure(const TMap<uint64, TObj
             ArrivalCenter = Capsule->GetComponentLocation();
             ArrivalDeadline = FPlatformTime::Seconds() + 5.;
             CurrentFloor.Clear();
+            UE_LOG(LogWowWmoStep, Log, TEXT("Ground transfer waiting for local collision at %s mode=%u"),
+                *Feet.ToString(), uint32(MovementMode.GetValue()));
         }
     }
     for (const auto& Pair : Entities)

@@ -1,0 +1,358 @@
+{
+  "description": "Keep the camera fixed during two farclip sweeps, first without and then inside a 12340 authored skybox volume.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 530,
+    "zone": 3703,
+    "x": -1838.16,
+    "y": 5301.79,
+    "z": -12.428,
+    "facing": 5.9517
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 530
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -1838.16,
+        5301.79,
+        -12.428
+      ],
+      "tolerance": 0.25,
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm on','SAY'); SetCVar('farclip',177); assert(tonumber(GetCVar('farclip'))==177)"
+    },
+    {
+      "op": "time",
+      "minutes": 907
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": 35
+    },
+    {
+      "op": "wait",
+      "seconds": 3
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "baseline-near",
+      "minimumYards": 0.2,
+      "maximumYards": 6,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": 35,
+      "expectedFov": 71.85857,
+      "timeout": 5
+    },
+    {
+      "op": "inspect_sky_layers",
+      "label": "baseline-177-sky-layers",
+      "areaIds": [],
+      "drawBaseIfDrawable": true,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "baseline-177"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('farclip',1277); assert(tonumber(GetCVar('farclip'))==1277)"
+    },
+    {
+      "op": "time",
+      "minutes": 907
+    },
+    {
+      "op": "wait",
+      "seconds": 4
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -1838.16,
+        5301.79,
+        -12.428
+      ],
+      "tolerance": 0.25,
+      "timeout": 5
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "baseline-far",
+      "minimumYards": 0.2,
+      "maximumYards": 6,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": 35,
+      "expectedFov": 71.85857,
+      "timeout": 5
+    },
+    {
+      "op": "inspect_sky_layers",
+      "label": "baseline-1277-sky-layers",
+      "areaIds": [],
+      "drawBaseIfDrawable": true,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "baseline-1277"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm fly on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "press"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsFlying()",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz -213 3958.5 120 530 5.9517','SAY'); SetCVar('farclip',177); assert(tonumber(GetCVar('farclip'))==177)"
+    },
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -213,
+        3958.5,
+        120
+      ],
+      "tolerance": 0.25,
+      "timeout": 12
+    },
+    {
+      "op": "time",
+      "minutes": 907
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": 35
+    },
+    {
+      "op": "wait",
+      "seconds": 3
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -213,
+        3958.5,
+        120
+      ],
+      "tolerance": 0.25,
+      "timeout": 5
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "skybox-near",
+      "minimumYards": 0.2,
+      "maximumYards": 6,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": 35,
+      "expectedFov": 71.85857,
+      "timeout": 5
+    },
+    {
+      "op": "inspect_sky_layers",
+      "label": "hellfire-177-sky-layers",
+      "areaIds": [
+        7
+      ],
+      "drawBaseIfDrawable": false,
+      "timeout": 5,
+      "weights": [
+        1
+      ],
+      "requireArchive": true
+    },
+    {
+      "op": "capture",
+      "name": "hellfire-177"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('farclip',1277); assert(tonumber(GetCVar('farclip'))==1277)"
+    },
+    {
+      "op": "time",
+      "minutes": 907
+    },
+    {
+      "op": "wait",
+      "seconds": 4
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -213,
+        3958.5,
+        120
+      ],
+      "tolerance": 0.25,
+      "timeout": 5
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "skybox-far",
+      "minimumYards": 0.2,
+      "maximumYards": 6,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": 35,
+      "expectedFov": 71.85857,
+      "timeout": 5
+    },
+    {
+      "op": "inspect_sky_layers",
+      "label": "hellfire-1277-sky-layers",
+      "areaIds": [
+        7
+      ],
+      "drawBaseIfDrawable": false,
+      "timeout": 5,
+      "weights": [
+        1
+      ],
+      "requireArchive": true
+    },
+    {
+      "op": "capture",
+      "name": "hellfire-1277"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 1450 2400 300 530 5.9517','SAY')"
+    },
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        1450,
+        2400,
+        300
+      ],
+      "tolerance": 0.25,
+      "timeout": 12
+    },
+    {
+      "op": "time",
+      "minutes": 907
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": 35
+    },
+    {
+      "op": "wait",
+      "seconds": 3
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        1450,
+        2400,
+        300
+      ],
+      "tolerance": 0.25,
+      "timeout": 5
+    },
+    {
+      "op": "inspect_sky_layers",
+      "label": "netherstorm-hellfire-sky-layers",
+      "areaIds": [
+        10,
+        7
+      ],
+      "weights": [
+        0.198667,
+        0.808654
+      ],
+      "drawBaseIfDrawable": true,
+      "requireArchive": true,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "netherstorm-hellfire-1277"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('farclip',350); SendChatMessage('.go xyz -1838.16 5301.79 -12.428 530 5.9517','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -1838.16,
+        5301.79,
+        -12.428
+      ],
+      "tolerance": 0.5,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm fly off','SAY')"
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 15
+    },
+    {
+      "op": "inspect_sky_layers",
+      "label": "returned-to-shattrath-sky-layers",
+      "areaIds": [],
+      "drawBaseIfDrawable": true,
+      "timeout": 5
+    }
+  ]
+}

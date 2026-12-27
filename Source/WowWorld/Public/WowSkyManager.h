@@ -16,6 +16,7 @@ class UPostProcessComponent;
 class UMaterialParameterCollection;
 class UMaterialParameterCollectionInstance;
 struct FLightDbcEntry;
+struct FWowSkyboxSelection;
 
 /**
  * Manages time-of-day sky rendering with sun/moon positioning,
@@ -76,6 +77,15 @@ public:
         float Rate = 1.f;
     };
     const FFogState& GetFogState() const { return FogState; }
+#if !UE_BUILD_SHIPPING
+    FWowSkyboxSelection InspectSkyboxSelection() const;
+    bool IsProbeLightingNpc(const AActor* Subject) const
+    {
+        return LightingSubjects.ContainsByPredicate([Subject](const auto& Entry) { return Entry.Get() == Subject; });
+    }
+    int32 GetProbeLightingNpcCount() const { return LightingSubjects.Num(); }
+    bool HasProbeLightingPlayer() const { return LitPlayer.IsValid(); }
+#endif
     TDelegate<uint8()> QueryInebriation;
     TDelegate<uint32()> QueryScreenEffect;
     struct FWorldScreenEffect
@@ -118,6 +128,10 @@ private:
 	TObjectPtr<UMaterialParameterCollection> TerrainLightingCollection;
 	UPROPERTY()
 	TObjectPtr<UMaterialParameterCollectionInstance> TerrainLighting;
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialParameterCollection> WmoFogCollection;
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialParameterCollectionInstance> WmoFogParameters;
 	UPROPERTY()
 	TObjectPtr<UPostProcessComponent> WorldColor;
 	void UpdateInteriorUnits(float DeltaTime);
