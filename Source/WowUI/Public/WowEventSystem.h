@@ -5,6 +5,7 @@ struct lua_State;
 class FWowLuaVM;
 class FWowFrameManager;
 struct FWowFrameDef;
+struct FWowFontStringElement;
 struct FWowTextureElement;
 struct FWowAnimationDef;
 struct FWowXmlDirective;
@@ -73,7 +74,7 @@ public:
 
 	/** Create a Lua global table for a named texture/fontstring region */
 	void CreateTextureRegionGlobal(const FString& RegionName, int64 ParentHandle = -1, const FString& ObjectType = TEXT("Texture"), const FString& InitialText = FString());
-	void ApplyRegionFont(const FString& RegionName,const FString& FontName);
+	void ApplyRegionFont(const FString& RegionName, const FString& FontName, const FWowFontStringElement* Overrides = nullptr);
 	TOptional<FLinearColor> GetFontObjectColor(const FString& FontName) const;
     static void RegisterFontDefinition(FWowLuaVM* VM,FWowFontManager* Fonts,const FWowXmlDirective& Definition);
 	void InitializeTextureRegion(const FWowTextureElement& Texture,const FString& Layer);

@@ -2,7 +2,6 @@
 
 #include "Fonts/CompositeFont.h"
 #include "Fonts/SlateFontInfo.h"
-#include "Misc/FileHelper.h"
 
 THIRD_PARTY_INCLUDES_START
 #include <ft2build.h>
@@ -73,11 +72,7 @@ struct FWowFontMetrics::FCache
 {
     FT_Library Library = nullptr;
     TMap<FString, TUniquePtr<WowStringMetrics::FFace>> Faces;
-    explicit FCache(const TMap<FString, FString>& Files)
-    {
-        if (FT_Init_FreeType(&Library)) return;
-        for (const auto& Pair : Files) Faces.Add(Pair.Value);
-    }
+    FCache() { FT_Init_FreeType(&Library); }
     ~FCache()
     {
         Faces.Empty();
@@ -89,22 +84,26 @@ struct FWowFontMetrics::FCache
         const FCompositeFont* Font = Info.GetCompositeFont();
         if (!Library || !Font || Font->DefaultTypeface.Fonts.Num() != 1) return nullptr;
         const FString& File = Font->DefaultTypeface.Fonts[0].Font.GetFontFilename();
-        auto* Entry = Faces.Find(File);
-        if (!Entry) return nullptr;
-        if (!*Entry)
-        {
-            *Entry = MakeUnique<WowStringMetrics::FFace>();
-            auto& Data = **Entry;
-            if (!FFileHelper::LoadFileToArray(Data.Bytes, *File) ||
-                FT_New_Memory_Face(Library, Data.Bytes.GetData(), Data.Bytes.Num(), 0, &Data.Face))
-                return nullptr;
-        }
-        return (*Entry)->Face ? Entry->Get() : nullptr;
+        const auto* Entry = Faces.Find(File);
+        return Entry ? Entry->Get() : nullptr;
     }
 };
 
-FWowFontMetrics::FWowFontMetrics(const TMap<FString, FString>& Files) : Cache(MakeUnique<FCache>(Files)) {}
+FWowFontMetrics::FWowFontMetrics() : Cache(MakeUnique<FCache>()) {}
 FWowFontMetrics::~FWowFontMetrics() = default;
+
+bool FWowFontMetrics::RegisterFace(const FString& File, TArray<uint8> Bytes)
+{
+    if (!Cache->Library || Bytes.IsEmpty()) return false;
+    auto Data = MakeUnique<WowStringMetrics::FFace>();
+    Data->Bytes = MoveTemp(Bytes);
+    if (FT_New_Memory_Face(Cache->Library, Data->Bytes.GetData(), Data->Bytes.Num(), 0, &Data->Face) ||
+        !FT_IS_SCALABLE(Data->Face) || FT_Select_Charmap(Data->Face, FT_ENCODING_UNICODE))
+        return false;
+
+    Cache->Faces.Add(File, MoveTemp(Data));
+    return true;
+}
 
 TOptional<FWowStringLayout> FWowFontMetrics::Measure(const FSlateFontInfo& Font, const FString& Text, float Height,
     float PixelsPerUnit, float ShadowX, float Outline, float Spacing, FVector2D PixelBounds, bool bWrap, bool bNonSpaceWrap)

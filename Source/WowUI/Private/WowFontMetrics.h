@@ -18,8 +18,10 @@ struct FWowStringLayout
 class FWowFontMetrics
 {
 public:
-    explicit FWowFontMetrics(const TMap<FString, FString>& AvailableFonts);
+    FWowFontMetrics();
     ~FWowFontMetrics();
+
+    bool RegisterFace(const FString& File, TArray<uint8> Bytes);
 
     TOptional<FWowStringLayout> Measure(const FSlateFontInfo& Font, const FString& Text, float Height,
         float PixelsPerUnit, float ShadowX, float Outline, float Spacing, FVector2D PixelBounds, bool bWrap, bool bNonSpaceWrap);

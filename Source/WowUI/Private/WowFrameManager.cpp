@@ -1213,12 +1213,8 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 					EventSystem->CreateTextureRegionGlobal(FS.Name, OwnerHandle, TEXT("FontString"),ResolvedCaption);
 				}
 				NamedFontStringWidgets.Add(FS.Name, TextWidget);
-				if(EventSystem && !FS.Inherits.IsEmpty()) EventSystem->ApplyRegionFont(FS.Name,FS.Inherits);
-                // Explicit region attributes override attributes of the font object.
-                if(FS.bHasJustifyH) TextWidget->SetJustification(FS.JustifyH==TEXT("LEFT")?ETextJustify::Left:FS.JustifyH==TEXT("RIGHT")?ETextJustify::Right:ETextJustify::Center);
-                if(FS.bHasJustifyV) if(auto* Label=Cast<UWowTextBlock>(TextWidget)) Label->SetVerticalJustification(FS.JustifyV);
-				if(FS.FontHeight>0) TextWidget->SetFont(FontInfo);
-				if(FS.bHasColor) UWowTextBlock::SetWowTextColor(*TextWidget, FS.Color);
+				if (EventSystem)
+					EventSystem->ApplyRegionFont(FS.Name, FS.Inherits, &FS);
 				// Warn if fontstring name still contains unresolved $parent
 				if (FS.Name.Contains(TEXT("$parent")))
 				{

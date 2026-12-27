@@ -12,6 +12,7 @@
 #include "WowEventSystem.h"
 #include "WowFrameManager.h"
 #include "WowLuaVM.h"
+#include "WowTooltipTestFonts.h"
 #include "../LuaApi/LuaApiRegistry.h"
 #include "../WowPetActionUi.h"
 
@@ -28,6 +29,7 @@ bool FWowPetTooltipsTest::RunTest(const FString&)
     if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
     if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
 
+    FWowFontManager Fonts;
     FWowLuaVM Lua;
     if (!TestTrue(TEXT("Initialize the Lua VM"), Lua.Initialize())) return false;
 
@@ -49,6 +51,7 @@ bool FWowPetTooltipsTest::RunTest(const FString&)
     Frames.Initialize(Canvas.Get());
     Frames.SetMpqManager(&Mpq);
     Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+    if (!WowTooltipTest::LoadFonts(*this, Lua, Mpq, Frames, Fonts)) return false;
     // UIParent.lua creates its animation frames as it loads and provides GetBindingText to the pet bar.
     for (const TCHAR* Name : {TEXT("GlobalStrings.lua"), TEXT("UIParent.lua"), TEXT("GameTooltip.lua"),
         TEXT("PetActionBarFrame.lua"), TEXT("BonusActionBarFrame.lua")})

@@ -13,6 +13,9 @@
 #include "UObject/StrongObjectPtr.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
+#include "Misc/ScopeExit.h"
+#include "WowTooltipTestFonts.h"
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudTooltipReuse,"WowUnreal.Hud.TooltipReuse",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudTooltipReuse::RunTest(const FString&)
@@ -55,6 +58,7 @@ bool FHudTooltipReuse::RunTest(const FString&)
     TestTrue(TEXT("Nested formulas preserve fractional talent multipliers until the final damage"),
         TalentedFrostbolt.Contains(TEXT("20 to 22 Frost damage")) && !TalentedFrostbolt.Contains(TEXT("$")));
 
+    FWowFontManager Fonts;
     FWowLuaVM Lua;
     FWowFrameManager Frames;
     FWowEventSystem Events;
@@ -67,9 +71,11 @@ bool FHudTooltipReuse::RunTest(const FString&)
     Context.FrameManager=&Frames; Context.EventSystem=&Events; Context.ConnectionManager=Connection.Get();
     Context.EntityManager=&Connection->PacketHandler.EntityManager;
     WowLuaApi::SetContext(Lua.GetState(),&Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); Lua.Shutdown(); };
     Events.SetLuaVM(&Lua); Events.SetFrameManager(&Frames);
     Frames.SetEventSystem(&Events); Frames.Initialize(Canvas.Get()); Frames.SetSpellSource(Connection.Get());
     Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")),TEXT("UIParent"));
+    if (!WowTooltipTest::LoadFonts(*this, Lua, Mpq, Frames, Fonts)) return false;
     TestTrue(TEXT("Stock GameTooltip SetText shows a hidden tooltip"), Lua.ExecuteString(TEXT(R"LUA(
         local tip = CreateFrame('GameTooltip', 'GameTooltip', UIParent)
         tip:Hide()
@@ -153,8 +159,6 @@ bool FHudTooltipReuse::RunTest(const FString&)
     TestTrue(FString::Printf(TEXT("Mixed rows preserve the column gap and border (left %.2f + %.2f, right %.2f + %.2f, tooltip %.2f + %.2f)"),
         Left.X,Left.Z,Right.X,Right.Z,Rect.X,Rect.Z),
         Left.Z>0 && Right.Z>0 && Left.X+Left.Z+8<=Right.X && Right.X+Right.Z<=Rect.X+Rect.Z-7);
-    WowLuaApi::ClearContext(Lua.GetState());
-    Lua.Shutdown();
     return true;
 }
 #endif

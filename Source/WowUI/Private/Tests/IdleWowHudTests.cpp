@@ -27,6 +27,7 @@
 #include "../WowMinimapUi.h"
 #include "Formats/DbcParser.h"
 #include "Misc/Paths.h"
+#include "Misc/FileHelper.h"
 #include "Misc/ScopeExit.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
@@ -651,6 +652,140 @@ bool FHudUnitBarArt::RunTest(const FString&)
         return true;
     }
     AddError(TEXT("Original PlayerFrame missing")); return false;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudFontResources, "WowUnreal.Hud.FontResources",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudFontResources::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Stock;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) ||
+        !TestTrue(TEXT("Open stock 12340 archives"), Stock.Initialize(DataPath))) return false;
+
+    const FString Root = FPaths::ProjectSavedDir() / TEXT("Automation") / FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    auto& Files = IFileManager::Get();
+    ON_SCOPE_EXIT { Files.DeleteDirectory(*Root, false, true); };
+    const FString Data = Root / TEXT("Data");
+    const FString CustomA = TEXT("Interface/AddOns/FontResources/A/Shared.ttf");
+    const FString CustomB = TEXT("Interface/AddOns/FontResources/B/Shared.ttf");
+    const FString Malformed = TEXT("Interface/AddOns/FontResources/Fonts.xml");
+    const auto CopyResource = [&](const FString& From, const FString& To)
+    {
+        TArray<uint8> Bytes;
+        const FString Target = Root / To;
+        return Stock.ReadFile(From, Bytes) && Files.MakeDirectory(*FPaths::GetPath(Target), true) &&
+            FFileHelper::SaveArrayToFile(Bytes, *Target);
+    };
+    if (!TestTrue(TEXT("Stage two distinct user-owned fonts with the same basename and a real XML file"),
+        CopyResource(TEXT("Fonts/ARIALN.TTF"), TEXT("Data/") + CustomA) &&
+        CopyResource(TEXT("Fonts/MORPHEUS.TTF"), CustomB) &&
+        CopyResource(TEXT("Interface/FrameXML/Fonts.xml"), TEXT("Data/") + Malformed))) return false;
+    FWowFontManager Fonts;
+    if (!TestTrue(TEXT("Read loose fixture files alongside the original archives"), Fonts.Initialize(&Stock, Data)))
+        return false;
+    FHudFixture F;
+    F.Frames.SetFontManager(&Fonts);
+    F.Frames.SetMpqManager(&Stock);
+    F.Frames.SetUIScale(1.f);
+
+    const char* Xml = R"XML(<Ui>
+        <Font name="FontProbeParent" font="Interface\AddOns\FontResources\A\Shared.ttf">
+            <FontHeight><AbsValue val="16"/></FontHeight>
+        </Font>
+        <Font name="FontProbeChild" inherits="FontProbeParent"/>
+        <Font name="FontProbeOverride" inherits="FontProbeParent" height="24" outline="THICK"/>
+        <Font name="FontProbeAlias" font="FontProbeParent" height="18" outline="NORMAL"/>
+        <Font name="FontProbeMalformed" inherits="FontProbeParent" font="Interface\AddOns\FontResources\Fonts.xml">
+            <FontHeight><AbsValue val="33"/></FontHeight>
+        </Font>
+        <Frame name="FontProbeOwner" parent="UIParent">
+            <Layers><Layer level="OVERLAY">
+                <FontString name="FontProbeRegion" inherits="FontProbeParent" justifyH="RIGHT">
+                    <FontHeight><AbsValue val="17"/></FontHeight>
+                    <Color r="1" g="0" b="0"/>
+                </FontString>
+            </Layer></Layers>
+        </Frame>
+    </Ui>)XML";
+    TArray<uint8> XmlBytes;
+    XmlBytes.Append(reinterpret_cast<const uint8*>(Xml), FCStringAnsi::Strlen(Xml));
+    for (const auto& Definition : FWowFrameXmlParser::ParseXml(XmlBytes, TEXT("FontResources")))
+    {
+        if (Definition.Type == FWowXmlDirective::EType::Font)
+            FWowEventSystem::RegisterFontDefinition(&F.Lua, &Fonts, Definition);
+        else if (Definition.Type == FWowXmlDirective::EType::Frame)
+            F.Frames.CreateFrame(Definition.FrameDef);
+    }
+
+    const auto Verify = [&](const TCHAR* Label, const TCHAR* Code) { return TestTrue(Label, F.Lua.ExecuteString(Code)); };
+    if (!Verify(TEXT("XML inheritance supports a custom face and preserves it when a non-font is declared"), TEXT(R"LUA(
+        local face,height=FontProbeChild:GetFont()
+        local invalidFace,invalidHeight=FontProbeMalformed:GetFont()
+        local overrideFace,overrideHeight,overrideFlags=FontProbeOverride:GetFont()
+        local aliasFace,aliasHeight,aliasFlags=FontProbeAlias:GetFont()
+        assert(FontProbeChild:GetFontObject()==FontProbeParent and FontProbeMalformed:GetFontObject()==FontProbeParent)
+        assert(face==[[Interface\AddOns\FontResources\A\Shared.ttf]] and height==16)
+        assert(invalidFace==face and invalidHeight==height)
+        assert(overrideFace==face and overrideHeight==24 and overrideFlags=='THICKOUTLINE')
+        assert(aliasFace==face and aliasHeight==18 and aliasFlags=='OUTLINE')
+        OverrideLabel=UIParent:CreateFontString('OverrideLabel','OVERLAY','FontProbeOverride')
+        OverrideLabel:SetPoint('CENTER')
+        OverrideLabel:SetText('WWWWiiii')
+        ProbeLabel=UIParent:CreateFontString('ProbeLabel','OVERLAY','FontProbeChild')
+        ProbeLabel:SetPoint('CENTER')
+        ProbeLabel:SetText('WWWWiiii')
+        ProbeWidth=ProbeLabel:GetStringWidth()
+        LocalLabel=UIParent:CreateFontString('LocalLabel','OVERLAY','FontProbeChild')
+        LocalLabel:SetFont([[Fonts\FRIZQT__.TTF]],12,'OUTLINE')
+        DetachedLabel=UIParent:CreateFontString('DetachedLabel','OVERLAY','FontProbeChild')
+        DetachedLabel:SetFontObject(nil)
+    )LUA"))) return false;
+
+    const auto* Label = F.Frames.GetNamedFontString(TEXT("ProbeLabel"));
+    const auto* OverrideLabel = F.Frames.GetNamedFontString(TEXT("OverrideLabel"));
+    if (!TestNotNull(TEXT("The inherited label has a native Slate widget"), Label)) return false;
+    if (!TestNotNull(TEXT("The XML face override has a native Slate widget"), OverrideLabel)) return false;
+    TestTrue(TEXT("XML height and outline reach Slate"), OverrideLabel->GetFont().Size == 18.f &&
+        OverrideLabel->GetFont().OutlineSettings.OutlineSize == 2);
+    const auto FontPath = [&]()
+    {
+        auto* Composite = Label->GetFont().GetCompositeFont();
+        return Composite && Composite->DefaultTypeface.Fonts.Num() == 1
+            ? Composite->DefaultTypeface.Fonts[0].Font.GetFontFilename() : FString();
+    };
+    const FString FirstPath = FontPath();
+    TestTrue(TEXT("Slate receives the first custom face"), FirstPath.EndsWith(TEXT("Shared.ttf")) &&
+        Label->GetFont().TypefaceFontName == FName(TEXT("Shared")));
+    if (!Verify(TEXT("Face updates travel through XML and preserve detachment and a local face"), TEXT(R"LUA(
+        local parent=FontProbeParent
+        local bad=[[Interface\AddOns\FontResources\Fonts.xml]]
+        local second=[[Interface/AddOns/FontResources/B/Shared.ttf]]
+        local function rejected(...) return select('#',...)==1 and (...)==nil end
+        assert(rejected(parent:SetFont(bad,31,'THICKOUTLINE')))
+        assert(rejected(ProbeLabel:SetFont(bad,29,'THICKOUTLINE')))
+        assert(ProbeLabel:GetStringWidth()==ProbeWidth)
+        assert(parent:SetFont(second,26,'THICKOUTLINE')==1)
+        local face,size,flags=ProbeLabel:GetFont()
+        assert(face==second and size==26 and flags=='THICKOUTLINE' and ProbeLabel:GetStringWidth()>ProbeWidth)
+        assert(LocalLabel:GetFont()==[[Fonts\FRIZQT__.TTF]])
+        assert(DetachedLabel:GetFont()==[[Interface\AddOns\FontResources\A\Shared.ttf]])
+        local overrideFace,overrideHeight,overrideFlags=OverrideLabel:GetFont()
+        assert(overrideFace==[[Interface\AddOns\FontResources\A\Shared.ttf]] and
+            overrideHeight==24 and overrideFlags=='THICKOUTLINE')
+        parent:SetTextColor(0,1,0)
+        parent:SetJustifyH('LEFT')
+        local _,regionHeight=FontProbeRegion:GetFont()
+        local red,green=FontProbeRegion:GetTextColor()
+        assert(regionHeight==17 and red==1 and green==0 and FontProbeRegion:GetJustifyH()=='RIGHT')
+        assert(not pcall(parent.SetFontObject,parent,FontProbeChild))
+        assert(parent:GetFontObject()==nil)
+    )LUA"))) return false;
+    TestTrue(TEXT("The second same-named resource replaces the face on the live widget"), FontPath() != FirstPath &&
+        FontPath().EndsWith(TEXT("Shared.ttf")));
+    TestEqual(TEXT("The inherited size reaches the widget"), Label->GetFont().Size, 19.5f);
+    TestEqual(TEXT("Native mapping retains the XML size override"), Fonts.GetFontSize(TEXT("FontProbeOverride")), 24);
+    return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudStockChatFont, "WowUnreal.Hud.StockChatFont",
@@ -3110,7 +3245,13 @@ bool FUiRegionControls::RunTest(const FString&)
         ControlFont=CreateFont('ControlFont'); ControlFont:SetFont('Fonts\\FRIZQT__.TTF',14)
         ControlFont:SetJustifyH('LEFT'); ControlFont:SetJustifyV('TOP'); ControlFont:SetSpacing(5); ControlFont:SetWordWrap(false)
         ControlFont:SetShadowOffset(1,-1); ControlFont:SetShadowColor(0,0,0,1)
-        Label:SetFontObject(ControlFont); assert(Label:GetJustifyH()=='LEFT' and Label:GetJustifyV()=='TOP' and Label:GetSpacing()==5 and not Label:CanWordWrap())
+        Label:SetFontObject(ControlFont)
+        assert(Label:GetFontObject()==ControlFont and Label:GetJustifyH()=='RIGHT' and Label:GetJustifyV()=='BOTTOM'
+            and Label:GetSpacing()==3 and Label:CanWordWrap()==1)
+        local clean=Owner:CreateFontString()
+        clean:SetFontObject(ControlFont)
+        assert(clean:GetJustifyH()=='LEFT' and clean:GetJustifyV()=='TOP'
+            and clean:GetSpacing()==5 and not clean:CanWordWrap())
     )LUA")));
     const auto* Image=F.Frames.GetNamedTexture(TEXT("OwnerTexture")); const auto* Slot=Image?Cast<UCanvasPanelSlot>(Image->Slot):nullptr;
     TestTrue(TEXT("Draw layer/sublevel changes reach the native image"),Slot && Slot->GetZOrder()==303);

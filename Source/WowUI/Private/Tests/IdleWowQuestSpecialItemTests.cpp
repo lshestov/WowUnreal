@@ -12,6 +12,7 @@
 #include "WowEventSystem.h"
 #include "WowFrameManager.h"
 #include "WowLuaVM.h"
+#include "WowTooltipTestFonts.h"
 #include "../LuaApi/LuaApiRegistry.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowQuestSpecialItemTest, "WowUnreal.Hud.QuestSpecialItemTooltip",
@@ -36,6 +37,7 @@ bool FWowQuestSpecialItemTest::RunTest(const FString&)
             Spell && Dbc.Spells().GetRange(Spell->RangeIndex))) return false;
     }
 
+    FWowFontManager Fonts;
     FWowLuaVM Lua;
     if (!TestTrue(TEXT("Initialize the Lua VM"), Lua.Initialize())) return false;
     for (const TCHAR* Name : {TEXT("GlobalStrings.lua"), TEXT("WatchFrame.lua")})
@@ -61,6 +63,7 @@ bool FWowQuestSpecialItemTest::RunTest(const FString&)
     Frames.SetEventSystem(&Events);
     Frames.Initialize(Canvas.Get());
     Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+    if (!WowTooltipTest::LoadFonts(*this, Lua, Mpq, Frames, Fonts)) return false;
 
     constexpr uint64 SourceGuid = 0x4000000000001234ULL, OtherGuid = 0x4000000000009876ULL;
     Packets.EntityManager.LocalPlayerGuid = 1;

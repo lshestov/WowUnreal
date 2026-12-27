@@ -1,0 +1,40 @@
+{
+  "description": "Check malformed font rejection, live inheritance, local and detached font strings, and distinct loose font files that share a basename.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and GameFontNormal and UIParent",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local arial = [[Fonts\\ARIALN.TTF]]\nlocal friz = [[Fonts\\FRIZQT__.TTF]]\nlocal morpheus = [[Fonts\\MORPHEUS.TTF]]\nlocal customA = [[Interface\\AddOns\\WowUnrealFontAuditFixture\\A\\Shared.ttf]]\nlocal customB = [[Interface/AddOns/WowUnrealFontAuditFixture/B/Shared.ttf]]\nlocal bad = [[Interface\\FrameXML\\Fonts.xml]]\nlocal missing = [[Fonts\\QA_FontResources_Missing_8DA297.ttf]]\nlocal sample = 'Wandering smith 47'\nlocal parent, derived = CreateFont('QAFontResourceParent'), CreateFont('QAFontResourceDerived')\nparent:SetFont(arial, 15, '')\nparent:SetTextColor(.9, .92, 1)\nderived:SetFontObject(parent)\nlocal panel = CreateFrame('Frame', 'QAFontResourcePanel', UIParent)\npanel:SetFrameStrata('DIALOG')\npanel:SetSize(610, 245)\npanel:SetPoint('CENTER', UIParent, 'CENTER', 0, 100)\nlocal bg = panel:CreateTexture(nil, 'BACKGROUND')\nbg:SetAllPoints(panel)\nbg:SetTexture(.03, .043, .065, .98)\nlocal function row(index, description, object)\n    local y = -14 - (index - 1) * 36\n    local tag = panel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')\n    tag:SetPoint('TOPLEFT', panel, 'TOPLEFT', 14, y)\n    tag:SetText(description)\n    local label = panel:CreateFontString(nil, 'OVERLAY')\n    label:SetPoint('TOPLEFT', panel, 'TOPLEFT', 260, y)\n    label:SetFontObject(object)\n    label:SetText(sample)\n    return label\nend\nlocal live = row(1, 'Inherited through two font objects', derived)\nlocal detached = row(2, 'Detached from parent', derived)\ndetached:SetFontObject(nil)\nlocal overridden = row(3, 'Local Friz Quadrata', derived)\noverridden:SetFont(friz, 15, '')\nlocal controlA = row(4, 'Stock Arial Narrow', parent)\ncontrolA:SetFont(arial, 21, '')\nlocal controlB = row(5, 'Stock Morpheus', parent)\ncontrolB:SetFont(morpheus, 21, '')\nlocal loose = row(6, 'Custom A, same filename as B', parent)\nloose:SetFont(arial, 21, '')\n\nlocal failures = {}\nlocal function record(case, passed)\n    print('FONTRESOURCE|' .. case .. '|' .. (passed and 'PASS' or 'FAIL'))\n    if not passed then failures[#failures + 1] = case end\nend\nlocal function close(a,b) return math.abs(a-b)<.05 end\nlocal function rejected(...) return select('#', ...) == 1 and (...) == nil end\nlocal function state(label)\n    local f,h,g = label:GetFont()\n    return f,h,g,label:GetStringWidth()\nend\nfunction QAFontResourcesApply()\n    local a,b,c,w = state(live)\n    record('existing-non-font-rejected', rejected(parent:SetFont(bad, 34, 'THICKOUTLINE')))\n    record('missing-font-rejected', rejected(live:SetFont(missing, 31, 'OUTLINE')))\n    local d,e,f,newWidth = state(live)\n    record('failed-assignment-preserves-layout', d==a and close(e,b) and f==c and close(w,newWidth))\n    record('custom-loose-font-a', loose:SetFont(customA, 21, '')==1)\n    record('custom-loose-font-b', parent:SetFont(customB, 21, '')==1)\n    parent:SetTextColor(.65, 1, .74)\n    local fpath,size,flags = live:GetFont()\n    local _,green = live:GetTextColor()\n    record('inherited-face-size-color', fpath==customB and close(size,21) and flags=='' and green>.99\n        and live:GetFontObject()==derived and derived:GetFontObject()==parent)\n    record('detached-retains-font', detached:GetFontObject()==nil and detached:GetFont()==arial)\n    record('local-face-retained', overridden:GetFont()==friz)\n    record('custom-metrics-match-stock', close(loose:GetStringWidth(), controlA:GetStringWidth())\n        and close(live:GetStringWidth(), controlB:GetStringWidth())\n        and not close(controlA:GetStringWidth(),controlB:GetStringWidth()))\n    print(string.format('FONTWIDTH|customA=%.3f|arial=%.3f|customB=%.3f|morpheus=%.3f',\n        loose:GetStringWidth(),controlA:GetStringWidth(),live:GetStringWidth(),controlB:GetStringWidth()))\nend\nfunction QAFontResourcesAssert()\n    assert(#failures==0, table.concat(failures, ', '))\nend\n"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "capture",
+      "name": "01-before-font-change"
+    },
+    {
+      "op": "lua",
+      "code": "QAFontResourcesApply()"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "capture",
+      "name": "02-after-font-change"
+    },
+    {
+      "op": "lua",
+      "code": "QAFontResourcesAssert()"
+    }
+  ]
+}

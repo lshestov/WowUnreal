@@ -876,18 +876,77 @@ void FWowEventSystem::RemoveFrameScripts(int64 Handle)
 #endif
 }
 
-void FWowEventSystem::ApplyRegionFont(const FString& RegionName,const FString& FontName)
+void FWowEventSystem::ApplyRegionFont(const FString& RegionName, const FString& FontName, const FWowFontStringElement* Overrides)
 {
 #if HAS_LUA
-    if(!LuaVM || FontName.IsEmpty()) return;
-    lua_State* L=LuaVM->GetState(); const int32 Top=lua_gettop(L);
-    lua_getglobal(L,TCHAR_TO_UTF8(*RegionName));
-    if(lua_istable(L,-1))
+    if (!LuaVM || !LuaVM->GetState()) return;
+    lua_State* L = LuaVM->GetState();
+    const int32 Top = lua_gettop(L);
+    lua_getglobal(L, TCHAR_TO_UTF8(*RegionName));
+    if (!lua_istable(L, -1))
     {
-        lua_getfield(L,-1,"SetFontObject"); lua_pushvalue(L,-2); lua_getglobal(L,TCHAR_TO_UTF8(*FontName));
-        if(lua_pcall(L,2,0,0)!=0) UE_LOG(LogWowEvent,Warning,TEXT("Font inheritance failed: %s"),UTF8_TO_TCHAR(lua_tostring(L,-1)));
+        lua_settop(L, Top);
+        return;
     }
-    lua_settop(L,Top);
+    const int32 Region = lua_gettop(L);
+    const auto Apply = [&](const char* Method, TFunctionRef<int32()> PushArgs)
+    {
+        lua_getfield(L, Region, Method);
+        lua_pushvalue(L, Region);
+        const int32 ArgumentCount = PushArgs();
+        if (lua_pcall(L, 1 + ArgumentCount, 0, 0) == 0) return;
+        UE_LOG(LogWowEvent, Warning, TEXT("%s:%hs() for font %s failed: %hs"),
+            *RegionName, Method, *FontName, lua_tostring(L, -1));
+        lua_pop(L, 1);
+    };
+    if (!FontName.IsEmpty())
+    {
+        Apply("SetFontObject", [&]
+        {
+            lua_getglobal(L, TCHAR_TO_UTF8(*FontName));
+            return 1;
+        });
+    }
+
+    // Use the ordinary setters to keep track of the region's local XML properties.
+    if (Overrides)
+    {
+        const auto SetJustify = [&](const char* Method, const FString& Value)
+        {
+            Apply(Method, [&] { lua_pushstring(L, TCHAR_TO_UTF8(*Value)); return 1; });
+        };
+        if (Overrides->bHasJustifyH) SetJustify("SetJustifyH", Overrides->JustifyH);
+        if (Overrides->bHasJustifyV) SetJustify("SetJustifyV", Overrides->JustifyV);
+        if (Overrides->bHasColor)
+        {
+            Apply("SetTextColor", [&]
+            {
+                const FLinearColor& Color = Overrides->Color;
+                lua_pushnumber(L, Color.R);
+                lua_pushnumber(L, Color.G);
+                lua_pushnumber(L, Color.B);
+                lua_pushnumber(L, Color.A);
+                return 4;
+            });
+        }
+        if (Overrides->FontHeight > 0)
+        {
+            lua_getfield(L, Region, "__fontPath");
+            const bool bHasFile = lua_isstring(L, -1) != 0;
+            lua_pop(L, 1);
+            if (bHasFile)
+            {
+                Apply("SetFont", [&]
+                {
+                    lua_getfield(L, Region, "__fontPath");
+                    lua_pushnumber(L, Overrides->FontHeight);
+                    lua_getfield(L, Region, "__fontFlags");
+                    return 3;
+                });
+            }
+        }
+    }
+    lua_settop(L, Top);
 #endif
 }
 
@@ -921,51 +980,104 @@ TOptional<FLinearColor> FWowEventSystem::GetFontObjectColor(const FString& FontN
 #endif
 }
 
-void FWowEventSystem::RegisterFontDefinition(FWowLuaVM* VM,FWowFontManager* Fonts,const FWowXmlDirective& Definition)
+void FWowEventSystem::RegisterFontDefinition(FWowLuaVM* VM, FWowFontManager* Fonts, const FWowXmlDirective& Definition)
 {
-    if(Definition.FontName.IsEmpty()) return;
-    if(Fonts) Fonts->RegisterFontMapping(Definition.FontName,Definition.FontInherits,int32(Definition.FontHeight),Definition.FontFile);
+    if (Definition.FontName.IsEmpty()) return;
+    if (Fonts) Fonts->RegisterFontMapping(Definition.FontName, Definition.FontInherits,
+        int32(Definition.FontHeight), Definition.FontFile);
 #if HAS_LUA
-    if(!VM || !VM->GetState()) return;
-    auto* L=VM->GetState(); const int32 Top=lua_gettop(L);
-    lua_getglobal(L,"CreateFont"); lua_pushstring(L,TCHAR_TO_UTF8(*Definition.FontName));
-    if(lua_pcall(L,1,1,0)!=0) { UE_LOG(LogWowEvent,Error,TEXT("Cannot create font %s: %hs"),*Definition.FontName,lua_tostring(L,-1)); lua_settop(L,Top); return; }
-    const int32 Font=lua_gettop(L);
-    if(!Definition.FontInherits.IsEmpty())
+    if (!VM || !VM->GetState()) return;
+    auto* L = VM->GetState();
+    const int32 Top = lua_gettop(L);
+    lua_getglobal(L, "CreateFont");
+    lua_pushstring(L, TCHAR_TO_UTF8(*Definition.FontName));
+    if (lua_pcall(L, 1, 1, 0) != 0)
     {
-        lua_getglobal(L,TCHAR_TO_UTF8(*Definition.FontInherits));
-        if(lua_istable(L,-1)) for(const char* Key:{"__fontPath","__fontSize","__fontFlags","__textColorR","__textColorG","__textColorB","__textColorA","__justifyH","__justifyV",
-            "__shadowX","__shadowY","__shadowR","__shadowG","__shadowB","__shadowA"}) { lua_getfield(L,-1,Key); lua_setfield(L,Font,Key); }
-        lua_pop(L,1);
+        UE_LOG(LogWowEvent, Error, TEXT("Cannot create font %s: %hs"), *Definition.FontName, lua_tostring(L, -1));
+        lua_settop(L, Top);
+        return;
     }
-    if(!Definition.FontFile.IsEmpty()) { lua_pushstring(L,TCHAR_TO_UTF8(*Definition.FontFile)); lua_setfield(L,Font,"__fontPath"); }
-    if(Fonts || Definition.FontHeight>0) { lua_pushnumber(L,Definition.FontHeight>0?Definition.FontHeight:Fonts->GetFontSize(Definition.FontName)); lua_setfield(L,Font,"__fontSize"); }
-    if(!Definition.FontFlags.IsEmpty()) { lua_pushstring(L,TCHAR_TO_UTF8(*Definition.FontFlags)); lua_setfield(L,Font,"__fontFlags"); }
-    if(Definition.FontShadowOffset.IsSet())
+
+    const int32 Font = lua_gettop(L);
+    const auto Begin = [&](const char* Method)
     {
-        const auto Offset=Definition.FontShadowOffset.GetValue();
-        lua_pushnumber(L,Offset.X); lua_setfield(L,Font,"__shadowX");
-        lua_pushnumber(L,Offset.Y); lua_setfield(L,Font,"__shadowY");
-    }
-    if(Definition.FontShadowColor.IsSet())
+        lua_getfield(L, Font, Method);
+        lua_pushvalue(L, Font);
+    };
+    const auto Finish = [&](int32 ArgumentCount)
     {
-        const auto Color=Definition.FontShadowColor.GetValue();
-        lua_pushnumber(L,Color.R); lua_setfield(L,Font,"__shadowR");
-        lua_pushnumber(L,Color.G); lua_setfield(L,Font,"__shadowG");
-        lua_pushnumber(L,Color.B); lua_setfield(L,Font,"__shadowB");
-        lua_pushnumber(L,Color.A); lua_setfield(L,Font,"__shadowA");
-    }
-    if(!Definition.FontJustifyH.IsEmpty()) { lua_pushstring(L,TCHAR_TO_UTF8(*Definition.FontJustifyH)); lua_setfield(L,Font,"__justifyH"); }
-    if(!Definition.FontJustifyV.IsEmpty()) { lua_pushstring(L,TCHAR_TO_UTF8(*Definition.FontJustifyV)); lua_setfield(L,Font,"__justifyV"); }
-    if(Definition.FontColor.IsSet())
+        if (lua_pcall(L, 1 + ArgumentCount, 0, 0) == 0) return;
+        UE_LOG(LogWowEvent, Warning, TEXT("Font %s: %hs"), *Definition.FontName, lua_tostring(L, -1));
+        lua_pop(L, 1);
+    };
+    const auto SetString = [&](const char* Method, const FString& Value)
     {
-        const auto Color=Definition.FontColor.GetValue(); const float Values[]={Color.R,Color.G,Color.B,Color.A}; const char* Keys[]={"__textColorR","__textColorG","__textColorB","__textColorA"};
-        for(int32 I=0;I<4;++I) { lua_pushnumber(L,Values[I]); lua_setfield(L,Font,Keys[I]); }
+        Begin(Method);
+        lua_pushstring(L, TCHAR_TO_UTF8(*Value));
+        Finish(1);
+    };
+    const auto SetColor = [&](const char* Method, const FLinearColor& Color)
+    {
+        Begin(Method);
+        lua_pushnumber(L, Color.R);
+        lua_pushnumber(L, Color.G);
+        lua_pushnumber(L, Color.B);
+        lua_pushnumber(L, Color.A);
+        Finish(4);
+    };
+    if (!Definition.FontInherits.IsEmpty()) SetString("SetFontObject", Definition.FontInherits);
+    bool bFilePath = !Definition.FontFile.IsEmpty();
+    if (bFilePath)
+    {
+        lua_getglobal(L, TCHAR_TO_UTF8(*Definition.FontFile));
+        bool bNamedFont = false;
+        if (lua_istable(L, -1))
+        {
+            lua_getfield(L, -1, "__objectType");
+            bNamedFont = FCStringAnsi::Strcmp(luaL_optstring(L, -1, ""), "Font") == 0;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        if (bNamedFont)
+        {
+            SetString("SetFontObject", Definition.FontFile);
+            bFilePath = false;
+        }
     }
-    lua_settop(L,Top);
+    if ((bFilePath && Definition.FontHeight > 0) ||
+        (!bFilePath && (Definition.FontHeight > 0 || !Definition.FontFlags.IsEmpty())))
+    {
+        Begin("SetFont");
+        if (bFilePath) lua_pushstring(L, TCHAR_TO_UTF8(*Definition.FontFile));
+        else lua_getfield(L, Font, "__fontPath");
+        if (lua_isnil(L, -1))
+        {
+            lua_pop(L, 3);
+        }
+        else
+        {
+            if (Definition.FontHeight > 0) lua_pushnumber(L, Definition.FontHeight);
+            else lua_getfield(L, Font, "__fontSize");
+            if (bFilePath || !Definition.FontFlags.IsEmpty()) lua_pushstring(L, TCHAR_TO_UTF8(*Definition.FontFlags));
+            else lua_getfield(L, Font, "__fontFlags");
+            Finish(3);
+        }
+    }
+    if (Definition.FontShadowOffset.IsSet())
+    {
+        const auto Offset = Definition.FontShadowOffset.GetValue();
+        Begin("SetShadowOffset");
+        lua_pushnumber(L, Offset.X);
+        lua_pushnumber(L, Offset.Y);
+        Finish(2);
+    }
+    if (Definition.FontShadowColor.IsSet()) SetColor("SetShadowColor", Definition.FontShadowColor.GetValue());
+    if (!Definition.FontJustifyH.IsEmpty()) SetString("SetJustifyH", Definition.FontJustifyH);
+    if (!Definition.FontJustifyV.IsEmpty()) SetString("SetJustifyV", Definition.FontJustifyV);
+    if (Definition.FontColor.IsSet()) SetColor("SetTextColor", Definition.FontColor.GetValue());
+    lua_settop(L, Top);
 #endif
 }
-
 bool FWowEventSystem::RunFrameScript(int64 Handle, const FString& ScriptName, const TArray<FString>& StringArgs)
 {
 #if HAS_LUA

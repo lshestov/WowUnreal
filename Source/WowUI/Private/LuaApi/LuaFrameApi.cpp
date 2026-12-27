@@ -5,7 +5,6 @@
 #include "LuaApiRegistry.h"
 #include "WowMapUi.h"
 #include "Formats/Dbc/DbcStore.h"
-#include "Mpq/MpqManager.h"
 #include "WowEventSystem.h"
 #include "WowFrameManager.h"
 #include "WowFrameTypes.h"
@@ -75,6 +74,12 @@ static int LF_SetFormattedText(lua_State* L)
 static int LF_GetText(lua_State* L);
 static int LF_FontStringSetTextColor(lua_State* L);
 static int LF_SetFontObject(lua_State* L);
+
+enum class EFontAttribute : uint8
+{
+    Face, Color, JustifyH, JustifyV, WordWrap, NonSpaceWrap, Spacing, ShadowOffset, ShadowColor, Count
+};
+static void FontAttributeChanged(lua_State* L, EFontAttribute Attribute);
 
 // Get the frame handle from a frame table (self argument at ArgIdx)
 static int64 GetFrameHandle(lua_State* L, int ArgIdx = 1)
@@ -1695,6 +1700,7 @@ static int LF_FontStringSetTextColor(lua_State* L)
     if(auto* Edit=GetEditBoxWidgetForTable(L)) Edit->SetForegroundColor(FLinearColor(R,G,B,A));
     if(auto* Edit=GetMultiLineEditor(L)) { auto Style=Edit->WidgetStyle; Style.SetColorAndOpacity(FLinearColor(R,G,B,A)); Edit->SetWidgetStyle(Style); }
 
+    FontAttributeChanged(L, EFontAttribute::Color);
 	return 0;
 }
 
@@ -1706,17 +1712,21 @@ static int LF_FontStringSetFont(lua_State* L)
 	float FontSize = static_cast<float>(luaL_optnumber(L, 3, 12.0));
 	const char* Flags = luaL_optstring(L, 4, "");
     const auto* C = WowLuaApi::GetContext(L);
-    const auto* Mpq = C && C->FrameManager ? C->FrameManager->GetMpqManager() : nullptr;
+    const auto* Fonts = C && C->FrameManager ? C->FrameManager->GetFontManager() : nullptr;
+    const float Scale = C && C->FrameManager ? C->FrameManager->GetUIScale() : 1;
     if (!FMath::IsFinite(FontSize) || FontSize <= 0.f)
         return luaL_argerror(L, 3, "font height must be greater than zero");
     if (!*FontPath) return 0;
 
-    // Validate before replacing the face, size or flags. Rendering may use a
-    // fallback for missing glyphs, but a missing font file fails SetFont.
-    if (Mpq && Mpq->IsInitialized() && !Mpq->FileExists(UTF8_TO_TCHAR(FontPath)))
+    TOptional<FSlateFontInfo> RequestedFont;
+    if (Fonts && Fonts->IsInitialized())
     {
-        lua_pushnil(L);
-        return 1;
+        RequestedFont = Fonts->TryGetFontFile(UTF8_TO_TCHAR(FontPath), FontSize * Scale);
+        if (!RequestedFont)
+        {
+            lua_pushnil(L);
+            return 1;
+        }
     }
 
     lua_pushnil(L);
@@ -1731,9 +1741,8 @@ static int LF_FontStringSetFont(lua_State* L)
     const FString FontFlags=UTF8_TO_TCHAR(Flags);
     const auto RenderFont=[&](FSlateFontInfo Info)
     {
-        const float Scale=C && C->FrameManager?C->FrameManager->GetUIScale():1;
-        Info.Size=FMath::Max(1,FMath::RoundToInt(FontSize*.75f*Scale));
-        if(C && C->FrameManager) if(const auto* Fonts=C->FrameManager->GetFontManager(); Fonts && Fonts->IsInitialized()) Info=Fonts->GetFont(UTF8_TO_TCHAR(FontPath),FontSize*Scale);
+        if (RequestedFont) Info = RequestedFont.GetValue();
+        else Info.Size = FMath::Max(1, FMath::RoundToInt(FontSize * .75f * Scale));
         const int32 Width=FontFlags.Contains(TEXT("THICKOUTLINE"))?2:FontFlags.Contains(TEXT("OUTLINE"))?1:0;
         Info.OutlineSettings.OutlineSize=FMath::RoundToInt(Width*Scale);
         return Info;
@@ -1749,6 +1758,7 @@ static int LF_FontStringSetFont(lua_State* L)
     if(auto* Edit=GetMultiLineEditor(L)) { auto Style=Edit->WidgetStyle; Style.SetFont(RenderFont(Style.Font)); Edit->SetWidgetStyle(Style); }
     if(C && C->FrameManager) C->FrameManager->SetMessageFont(GetFrameHandle(L),UTF8_TO_TCHAR(FontPath),FontSize);
 
+    FontAttributeChanged(L, EFontAttribute::Face);
     lua_pushnumber(L, 1);
     return 1;
 }
@@ -1884,7 +1894,9 @@ static int LF_Justify(lua_State* L,bool Vertical,bool Get)
     lua_pushvalue(L,2); lua_setfield(L,1,Key);
     if(Vertical && Label) Label->SetVerticalJustification(Value);
     else if(T) T->SetJustification(Value==TEXT("LEFT")?ETextJustify::Left:Value==TEXT("RIGHT")?ETextJustify::Right:ETextJustify::Center);
-    InvalidateLabel(L); return 0;
+    InvalidateLabel(L);
+    FontAttributeChanged(L, Vertical ? EFontAttribute::JustifyV : EFontAttribute::JustifyH);
+    return 0;
 }
 static int LF_TextWrap(lua_State* L,bool NonSpace,bool Get)
 {
@@ -1899,13 +1911,17 @@ static int LF_TextWrap(lua_State* L,bool NonSpace,bool Get)
     const bool Value=lua_isnoneornil(L,2) || (lua_toboolean(L,2)!=0 && (!lua_isnumber(L,2) || lua_tonumber(L,2)!=0));
     lua_pushboolean(L,Value); lua_setfield(L,1,Key);
     if(Label) { if(NonSpace) Label->SetNonSpaceWrapping(Value); else Label->SetWordWrapping(Value); }
-    InvalidateLabel(L); return 0;
+    InvalidateLabel(L);
+    FontAttributeChanged(L, NonSpace ? EFontAttribute::NonSpaceWrap : EFontAttribute::WordWrap);
+    return 0;
 }
 static int LF_TextSpacing(lua_State* L,bool Get)
 {
     auto* Label=Cast<UWowTextBlock>(GetTextBlockWidgetForTable(L));
     if(Get) { if(Label) lua_pushnumber(L,Label->GetPixelSpacing()); else { lua_getfield(L,1,"__spacing"); if(!lua_isnumber(L,-1)) { lua_pop(L,1); lua_pushnumber(L,0); } } return 1; }
-    const float Value=luaL_checknumber(L,2); lua_pushnumber(L,Value); lua_setfield(L,1,"__spacing"); if(Label) Label->SetPixelSpacing(Value); InvalidateLabel(L); return 0;
+    const float Value=luaL_checknumber(L,2); lua_pushnumber(L,Value); lua_setfield(L,1,"__spacing"); if(Label) Label->SetPixelSpacing(Value); InvalidateLabel(L);
+    FontAttributeChanged(L, EFontAttribute::Spacing);
+    return 0;
 }
 static int LF_IndentedWordWrap(lua_State* L,bool Get)
 {
@@ -1950,7 +1966,9 @@ static int LF_TextShadow(lua_State* L,bool Offset,bool Get)
             if(!State->Lines.IsEmpty()) C->FrameManager->DrawMessages(Handle);
         }
     }
-    InvalidateLabel(L); return 0;
+    InvalidateLabel(L);
+    FontAttributeChanged(L, Offset ? EFontAttribute::ShadowOffset : EFontAttribute::ShadowColor);
+    return 0;
 }
 static int LF_TextHeight(lua_State* L,bool Get)
 {
@@ -2015,7 +2033,21 @@ static int LF_CreateTextureGlobal(lua_State* L)
 static int LF_CreateFont(lua_State* L)
 {
     const FString Name=UTF8_TO_TCHAR(luaL_optstring(L,1,""));
+    if (!Name.IsEmpty())
+    {
+        lua_getglobal(L, TCHAR_TO_UTF8(*Name));
+        if (lua_istable(L, -1))
+        {
+            lua_getfield(L, -1, "__objectType");
+            const bool bExistingFont = FCStringAnsi::Strcmp(luaL_optstring(L, -1, ""), "Font") == 0;
+            lua_pop(L, 1);
+            if (bExistingFont) return 1;
+        }
+        lua_pop(L, 1);
+    }
     lua_newtable(L); lua_pushstring(L,"Font"); lua_setfield(L,-2,"__objectType");
+    lua_pushboolean(L, 1); lua_setfield(L, -2, "__needsFont");
+    lua_pushboolean(L, 0); lua_setfield(L, -2, "__fontObject");
     if(!Name.IsEmpty()) { lua_pushstring(L,TCHAR_TO_UTF8(*Name)); lua_setfield(L,-2,"__name"); }
     luaL_getmetatable(L,WowLuaApi::FRAME_METATABLE); lua_setmetatable(L,-2);
     if(!Name.IsEmpty()) { lua_pushvalue(L,-1); lua_setglobal(L,TCHAR_TO_UTF8(*Name)); }
@@ -2864,46 +2896,152 @@ static int LF_SetTextInsets(lua_State* L)
     return 0;
 }
 static int LF_SetMultiLine(lua_State* L) { return 0; }
+
+namespace
+{
+struct FFontAttributeBinding
+{
+    lua_CFunction Setter;
+    const char* Keys[4];
+};
+
+const FFontAttributeBinding FontAttributes[] = {
+    {LF_FontStringSetFont, {"__fontPath", "__fontSize", "__fontFlags"}},
+    {LF_FontStringSetTextColor, {"__textColorR", "__textColorG", "__textColorB", "__textColorA"}},
+    {[](lua_State* L) { return LF_Justify(L, false, false); }, {"__justifyH"}},
+    {[](lua_State* L) { return LF_Justify(L, true, false); }, {"__justifyV"}},
+    {[](lua_State* L) { return LF_TextWrap(L, false, false); }, {"__wordWrap"}},
+    {[](lua_State* L) { return LF_TextWrap(L, true, false); }, {"__nonSpaceWrap"}},
+    {[](lua_State* L) { return LF_TextSpacing(L, false); }, {"__spacing"}},
+    {[](lua_State* L) { return LF_TextShadow(L, true, false); }, {"__shadowX", "__shadowY"}},
+    {[](lua_State* L) { return LF_TextShadow(L, false, false); }, {"__shadowR", "__shadowG", "__shadowB", "__shadowA"}},
+};
+static_assert(UE_ARRAY_COUNT(FontAttributes) == static_cast<int32>(EFontAttribute::Count));
+
+void ApplyInheritedAttribute(lua_State* L, int32 Child, int32 Parent, int32 Attribute)
+{
+    lua_getfield(L, Child, "__localFontAttributes");
+    const bool bOverridden = (lua_tointeger(L, -1) & (lua_Integer{1} << Attribute)) != 0;
+    lua_pop(L, 1);
+    if (bOverridden) return;
+
+    const FFontAttributeBinding& Binding = FontAttributes[Attribute];
+    lua_getfield(L, Parent, Binding.Keys[0]);
+    const bool bSetOnParent = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (!bSetOnParent) return;
+
+    lua_pushboolean(L, 1);
+    lua_pushcclosure(L, Binding.Setter, 1);
+    lua_pushvalue(L, Child);
+    int32 Arguments = 1;
+    for (const char* Key : Binding.Keys)
+    {
+        if (!Key) break;
+        lua_getfield(L, Parent, Key);
+        ++Arguments;
+    }
+    lua_call(L, Arguments, 0);
+}
+
+bool IsFontObject(lua_State* L, int32 Index)
+{
+    if (!lua_istable(L, Index)) return false;
+    lua_getfield(L, Index, "__objectType");
+    const bool bFont = FCStringAnsi::Strcmp(luaL_optstring(L, -1, ""), "Font") == 0;
+    lua_pop(L, 1);
+    return bFont;
+}
+}
+
+static void FontAttributeChanged(lua_State* L, EFontAttribute Attribute)
+{
+    const int32 Index = static_cast<int32>(Attribute);
+    if (!lua_toboolean(L, lua_upvalueindex(1)))
+    {
+        lua_getfield(L, 1, "__localFontAttributes");
+        const lua_Integer LocalAttributes = lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        lua_pushinteger(L, LocalAttributes | (lua_Integer{1} << Index));
+        lua_setfield(L, 1, "__localFontAttributes");
+    }
+
+    lua_getfield(L, 1, "__fontChildren");
+    if (lua_istable(L, -1))
+    {
+        const int32 Children = lua_gettop(L);
+        lua_pushnil(L);
+        while (lua_next(L, Children))
+        {
+            const int32 Child = lua_gettop(L) - 1;
+            ApplyInheritedAttribute(L, Child, 1, Index);
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+}
+
 static int LF_SetFontObject(lua_State* L)
 {
-    if (lua_isnil(L, 2))
+    lua_settop(L, 2);
+    if (lua_type(L, 2) == LUA_TSTRING)
     {
-        // Detach the object but keep its current values on the region. Use
-        // false to distinguish an explicit detach from the legacy default.
-        lua_pushboolean(L, 0);
-        lua_setfield(L, 1, "__fontObject");
-        return 0;
+        lua_getglobal(L, lua_tostring(L, 2));
+        if (!IsFontObject(L, -1))
+            return luaL_error(L, "SetFontObject(): Couldn't find font named %s", lua_tostring(L, 2));
+        lua_replace(L, 2);
     }
-    if(lua_isstring(L,2)) { lua_getglobal(L,lua_tostring(L,2)); lua_replace(L,2); }
-    if(!lua_istable(L,2)) return 0;
-    lua_pushvalue(L,2); lua_setfield(L,1,"__fontObject");
-    for(const char* Key:{"__fontPath","__fontSize","__fontFlags","__textColorR","__textColorG","__textColorB","__textColorA"}) { lua_getfield(L,2,Key); lua_setfield(L,1,Key); }
-    if(auto* Text=GetTextBlockWidgetForTable(L))
+    const bool bDetach = lua_isnil(L, 2);
+    if (!bDetach && !IsFontObject(L, 2))
+        return luaL_argerror(L, 2, "expected a font object, font name or nil");
+
+    lua_pushvalue(L, 2);
+    while (lua_istable(L, -1))
     {
-        auto* C=WowLuaApi::GetContext(L); auto* Fonts=C && C->FrameManager?C->FrameManager->GetFontManager():nullptr;
-        lua_getfield(L,2,"__name"); const FString Name=UTF8_TO_TCHAR(luaL_optstring(L,-1,"GameFontNormal")); lua_pop(L,1);
-        lua_getfield(L,2,"__fontSize"); const float Size=luaL_optnumber(L,-1,Fonts?Fonts->GetFontSize(Name):12); lua_pop(L,1);
-        const float Scale=C && C->FrameManager?C->FrameManager->GetUIScale():1;
-        lua_getfield(L,2,"__fontPath"); const FString Path=UTF8_TO_TCHAR(luaL_optstring(L,-1,TCHAR_TO_UTF8(*Name))); lua_pop(L,1);
-        if(Fonts) Text->SetFont(Fonts->GetFont(Path,Size*Scale));
-        else { auto Info=Text->GetFont(); Info.Size=FMath::Max(1,FMath::RoundToInt(Size*Scale*.75f)); Text->SetFont(Info); }
-        FLinearColor Color; float* Components[]={&Color.R,&Color.G,&Color.B,&Color.A}; const char* Keys[]={"__textColorR","__textColorG","__textColorB","__textColorA"};
-        for(int32 I=0;I<4;++I) { lua_getfield(L,2,Keys[I]); *Components[I]=luaL_optnumber(L,-1,1); lua_pop(L,1); }
-        UWowTextBlock::SetWowTextColor(*Text, Color);
+        if (lua_rawequal(L, 1, -1))
+            return luaL_error(L, "SetFontObject(): Can't create a font object loop");
+        lua_getfield(L, -1, "__fontObject");
+        lua_remove(L, -2);
     }
-    const int32 Source=2;
-    const auto Apply=[&](const char* Method,std::initializer_list<const char*> Keys)
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "__fontObject");
+    if (!bDetach && lua_rawequal(L, 2, -1)) return 0;
+    if (lua_istable(L, -1))
     {
-        lua_getfield(L,Source,*Keys.begin()); const bool Present=!lua_isnil(L,-1); lua_pop(L,1); if(!Present) return;
-        lua_getfield(L,1,Method); lua_pushvalue(L,1); for(const auto Key:Keys) lua_getfield(L,Source,Key);
-        lua_call(L,1+static_cast<int32>(Keys.size()),0);
-    };
-    Apply("SetFont",{"__fontPath","__fontSize","__fontFlags"});
-    Apply("SetTextColor",{"__textColorR","__textColorG","__textColorB","__textColorA"});
-    Apply("SetJustifyH",{"__justifyH"}); Apply("SetJustifyV",{"__justifyV"});
-    Apply("SetWordWrap",{"__wordWrap"}); Apply("SetNonSpaceWrap",{"__nonSpaceWrap"}); Apply("SetSpacing",{"__spacing"});
-    Apply("SetShadowOffset",{"__shadowX","__shadowY"}); Apply("SetShadowColor",{"__shadowR","__shadowG","__shadowB","__shadowA"});
-    InvalidateLabel(L);
+        lua_getfield(L, -1, "__fontChildren");
+        if (lua_istable(L, -1))
+        {
+            lua_pushvalue(L, 1);
+            lua_pushnil(L);
+            lua_rawset(L, -3);
+        }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    if (bDetach) lua_pushboolean(L, 0);
+    else lua_pushvalue(L, 2);
+    lua_setfield(L, 1, "__fontObject");
+    if (bDetach) return 0;
+
+    lua_getfield(L, 2, "__fontChildren");
+    if (!lua_istable(L, -1))
+    {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_newtable(L);
+        lua_pushliteral(L, "k");
+        lua_setfield(L, -2, "__mode");
+        lua_setmetatable(L, -2);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, 2, "__fontChildren");
+    }
+    lua_pushvalue(L, 1);
+    lua_pushboolean(L, 1);
+    lua_rawset(L, -3);
+    lua_pop(L, 1);
+    for (int32 Index = 0; Index < static_cast<int32>(EFontAttribute::Count); ++Index)
+        ApplyInheritedAttribute(L, 1, 2, Index);
     return 0;
 }
 static int LF_GetFontObject(lua_State* L)
