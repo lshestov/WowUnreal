@@ -23,6 +23,7 @@ bool UWowConnectionManager::BeginItemSpell(uint32 Spell,uint64 Source,uint8 Bag,
     const bool bWorldObject = Source && RequiresWorldObject(*Row);
     if (!bWorldObject && (!(Row->Targets & 0x4010) || (!Source && !PacketHandler.KnownSpells.Contains(Spell)))) return false;
     CancelGlyphUse();
+    CancelFriendlySpell();
     if (bWorldObject) CancelGroundSpell();
     ClearCursorPayload();
     PendingItemSpell = {Spell, Source, Bag, Slot, bWorldObject};

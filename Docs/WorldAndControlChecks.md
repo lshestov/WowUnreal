@@ -54,6 +54,16 @@ On A7A5EA3F8D1B, the red gain on the near wall was 1.35, 1.35 and 1.36 codes. Th
 
 The [Hyjal skin reference](../Scripts/Verification/IsolatedInteractions/hyjal-skin-reference.json) uses the same character appearance, camera, time and equipment as the original 12340 capture. On A7A5EA3F8D1B the floor matched to 1.33 codes or better and the first scalp sample had a red excess difference of 0.24. Nevertheless the per-channel scalp differences were +25.41, +15.91 and +34.43 and all three repeats missed the ±6 target. Turning off glow changes the sign of the blue discrepancy. Isolate glow from unit lighting before altering the tint.
 
+## Prop distance and mount animation
+
+The WMO model queue now checks the placement bounds, scale and environment detail before choosing the distance band for a prop. Previously the 150-yard budget for local effects hid geometry as well. A full-size 37-yard shipwreck sail uses the 750-yard visual band at normal detail. A one-tenth placement of the very same model stays pending at 175 yards. Light and particle activation keep their independent range. An unchanged camera can reuse an unsuccessful search until the queue, an anchor or detail changes.
+
+Compare the [receding route](../Scripts/Verification/Fixtures/northrend-sail-distance.json), [cold approach](../Scripts/Verification/Fixtures/northrend-sail-cold.json) and [moving views](../Scripts/Verification/Fixtures/northrend-sail-approach.json). The independent mask uses the triangles from Shipwreck_Sails.m2 and the authored alpha of Shipwreck_TornSail.blp. Examine opaque texels and holes separately. On B54C3D17DD77, the fraction of solid samples changing by more than ten codes from the previous build was 0% at 120 and 144 yards, 51.8% at 156 yards and 49.4% at 175 yards. The hole samples at the last two distances changed by 3.2% and 2.5% respectively. At each distance no solid sample crossed that threshold between the receding route and the cold approach.
+
+The [Golden Gryphon case](../Scripts/Verification/245-gryphon-hover-variations.json) uses the normal takeoff and a deterministic input to the variation selector. The two 2-second clips have weights 28672 and 4095. The client played 41/0 → 41/1 → 41/0 on the same actor. Four captures show both upper poses of the less frequent clip and the return to the first. The same choice logic runs for remote mounts in automation. The reference images lack a synchronized animation clock, so this confirms variation choice and timing only.
+
+A second look at the Hyjal glow controls found that the head, shoulders and cloak shifted vertically by three to four pixels between idle frames. Across six comparisons in two builds the two background edges matched with zero displacement and at most 0.55 codes mean absolute error per channel. Correcting for the pose brought the scalp below 2.5 codes relative to the CPU glow pass. The absolute color difference against the original remains open.
+
 ## Live interface and movement checks
 
 Use disposable characters as described in [Interface verification](InterfaceVerification.md). On Windows Development A7A5EA3F8D1B, the following live checks used a separate realm with sound disabled.

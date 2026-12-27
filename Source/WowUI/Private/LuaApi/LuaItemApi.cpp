@@ -1688,8 +1688,8 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
                 const bool bHeld = Action && Handler.PetActionBar.HeldSpellCooldowns.Contains(Action->ActionId);
                 const double Duration = Spell ? FMath::Max(Spell->RecoveryTime, Spell->CategoryRecoveryTime) / 1000. : 0.;
                 const double Now = FPlatformTime::Seconds();
-                const double* Expiry = Action ? Handler.PetActionBar.SpellCooldownExpirySeconds.Find(Action->ActionId) : nullptr;
-                const double Remaining = Expiry ? FMath::Max(0., *Expiry - Now) : 0.;
+                const auto* Cooldown = Action ? Handler.PetActionBar.SpellCooldowns.Find(Action->ActionId) : nullptr;
+                const double Remaining = Cooldown ? Cooldown->Remaining(Now) : 0.;
                 const double DisplayDuration = Remaining > 0. ? FMath::Max(Duration, Remaining) : 0.;
                 lua_pushnumber(S, bHeld ? Now : DisplayDuration > 0. ? Now + Remaining - DisplayDuration : 0.);
                 lua_pushnumber(S, bHeld ? Duration : DisplayDuration);

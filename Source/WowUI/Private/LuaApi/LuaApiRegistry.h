@@ -285,6 +285,7 @@ namespace WowLuaApi
     int SetLootItemTooltip(lua_State* L);
     int SetLootRollItemTooltip(lua_State* L);
     int32 UnitReactionRank(const FWowLuaContext* Context,const FWowEntity* From,const FWowEntity* To);
+    TOptional<uint64> ResolveFriendlySpellTarget(const FWowLuaContext* Context, uint32 SpellId, uint64 TargetGuid, bool bAutoSelf);
     bool CanUnitAttack(const FWowLuaContext* Context,const FWowEntity* From,const FWowEntity* To);
     FLinearColor UnitSelectionColor(const FWowLuaContext* Context,const FWowEntity* Unit);
     void UpdateUnitReactions(lua_State* L);
@@ -303,6 +304,7 @@ namespace WowLuaApi
     void SetUiPreference(lua_State* L,const FString& Key,int32 Value);
     int PushSpellCooldown(lua_State* L, uint32 SpellId, bool bIncludeShared = false);
     FWowEntity* ResolveUnitToken(lua_State* L,int32 Index=1);
+    uint64 ResolveUnitTokenGuid(lua_State* L, int32 Index=1);
     uint32 CombatLogFlags(FWowLuaContext* Context,uint64 Guid);
     void RegisterFrameApi(lua_State* L);
     int SetBagItemTooltip(lua_State* L);

@@ -1,6 +1,33 @@
 #include "WowEventSystem.h"
 #include "Formats/Dbc/DbcStore.h"
 
+void FWowEventSystem::FirePetTameFailure(uint8 Reason)
+{
+    static const TCHAR* Keys[] = {
+        TEXT("PETTAME_UNKNOWNERROR"),
+        TEXT("PETTAME_INVALIDCREATURE"),
+        TEXT("PETTAME_TOOMANY"),
+        TEXT("PETTAME_CREATUREALREADYOWNED"),
+        TEXT("PETTAME_NOTTAMEABLE"),
+        TEXT("PETTAME_ANOTHERSUMMONACTIVE"),
+        TEXT("PETTAME_UNITSCANTTAME"),
+        TEXT("PETTAME_NOPETAVAILABLE"),
+        TEXT("PETTAME_INTERNALERROR"),
+        TEXT("PETTAME_TOOHIGHLEVEL"),
+        TEXT("PETTAME_DEAD"),
+        TEXT("PETTAME_NOTDEAD"),
+        TEXT("PETTAME_CANTCONTROLEXOTIC")
+    };
+    const TCHAR* Key = Keys[Reason < UE_ARRAY_COUNT(Keys) ? Reason : 0];
+    const FString Explanation = ResolveText(Key);
+    if (Explanation == Key || Explanation.IsEmpty()) return;
+
+    FString Message = ResolveText(TEXT("ERR_TAME_FAILED"));
+    if (!Message.ReplaceInline(TEXT("%1$s"), *Explanation) && !Message.ReplaceInline(TEXT("%s"), *Explanation))
+        Message = Explanation;
+    FireEvent(TEXT("UI_ERROR_MESSAGE"), {Message});
+}
+
 void FWowEventSystem::FirePetSpellNotice(uint32 SpellId, bool bLearned)
 {
     const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId);

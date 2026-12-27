@@ -444,8 +444,21 @@ void UWowConnectionManager::SendChatMessage(const FString& Message,int32 Type,co
 
 void UWowConnectionManager::SendSetSelection(int64 InTargetGuid)
 {
+    SetSelectionAndUpdateMelee(InTargetGuid);
+}
+
+bool UWowConnectionManager::SetSelectionAndUpdateMelee(int64 InTargetGuid)
+{
+    const bool bTargetChanged = TargetGuid != InTargetGuid;
     TargetGuid = InTargetGuid;
-    if (!WorldSocket.IsValid()) return;
+    if (!WorldSocket.IsValid()) return false;
+
+    const bool bUpdateAttack = bTargetChanged && State == EWowSessionState::WorldInGame;
+    const bool bWasInMelee = bUpdateAttack && (PacketHandler.LocalMeleeAttacking || PacketHandler.HasPendingAttackCast);
+    if (bWasInMelee)
+    {
+        SendAttackStop();
+    }
 
     TArray<uint8> Data;
     Data.SetNumUninitialized(8);
@@ -453,7 +466,21 @@ void UWowConnectionManager::SendSetSelection(int64 InTargetGuid)
     FMemory::Memcpy(Data.GetData(), &G, 8);
 
     WorldSocket->SendPacket(WowOpcode::CMSG_SET_SELECTION, Data);
+    if (bUpdateAttack && PacketHandler.LocalAutoRepeatSpell && (!G || bStopAutoAttackOnTargetChange))
+    {
+        WorldSocket->SendPacket(WowOpcode::CMSG_CANCEL_AUTO_REPEAT_SPELL);
+        PacketHandler.SetLocalAutoRepeatSpell(0);
+    }
+    const bool bRestarted = bWasInMelee && G && !bStopAutoAttackOnTargetChange &&
+        CanContinueMeleeOnTarget.IsBound() && CanContinueMeleeOnTarget.Execute(G);
+    if (bRestarted)
+    {
+        // The server acknowledges the previous stop before starting this swing.
+        // A selection change does not create an explicit cast request for a macro.
+        WorldSocket->SendPacket(WowOpcode::CMSG_ATTACKSWING, Data);
+    }
     UE_LOG(LogWowNet, Log, TEXT("Set target: GUID %lld"), InTargetGuid);
+    return bRestarted;
 }
 
 void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
@@ -462,11 +489,12 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
 
     if (OnOpenTradeSkill.IsBound() && OnOpenTradeSkill.Execute(uint32(SpellId))) return;
 
+    CancelFriendlySpell();
     // Most UI callers pass 0 to mean "use the current selection".
     if(const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId); Spell && (Spell->Targets&0x40))
     {PendingGroundSpell=SpellId; PendingVehicleGroundSlot=INDEX_NONE; PendingVehicleGroundCaster=0; OnCursorChanged.Broadcast(); return;}
     if(BeginItemSpell(uint32(SpellId))) return;
-    const int64 ResolvedTargetGuid = (InTargetGuid != 0) ? InTargetGuid : TargetGuid;
+    uint64 ResolvedTargetGuid = InTargetGuid ? uint64(InTargetGuid) : uint64(TargetGuid);
 
     // Auto Attack (spell 6603) is not cast via CMSG_CAST_SPELL in 3.3.5.
     // Route it through the melee swing opcode so Blizzard action buttons can start combat.
@@ -478,13 +506,52 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
             return;
         }
 
-        SendAttackSwing(ResolvedTargetGuid);
-        UE_LOG(LogWowNet, Log, TEXT("SendCastSpell: routed auto-attack spell %d to AttackSwing on target %lld"),
+        SendAttackSwing(static_cast<int64>(ResolvedTargetGuid));
+        UE_LOG(LogWowNet, Log, TEXT("SendCastSpell: routed auto-attack spell %d to AttackSwing on target %llu"),
             SpellId, ResolvedTargetGuid);
         return;
     }
 
-    SendSpellCastWithTarget(static_cast<uint32>(SpellId), ResolvedTargetGuid ? 0x0002 : 0, static_cast<uint64>(ResolvedTargetGuid));
+    if (!InTargetGuid && ResolveFriendlySpellTarget.IsBound())
+    {
+        const auto FriendlyTarget = ResolveFriendlySpellTarget.Execute(uint32(SpellId), ResolvedTargetGuid, bAutoSelfCast);
+        if (FriendlyTarget.IsSet())
+        {
+            ResolvedTargetGuid = FriendlyTarget.GetValue();
+            if (!ResolvedTargetGuid)
+            {
+                // A spell targets one kind of object at a time. In particular,
+                // the world click handler checks a ground reticle before units.
+                CancelGroundSpell();
+                CancelGlyphUse();
+                CancelItemSpell();
+                PendingFriendlySpell = uint32(SpellId);
+                OnCursorChanged.Broadcast();
+                return;
+            }
+        }
+    }
+
+    SendSpellCastWithTarget(static_cast<uint32>(SpellId), ResolvedTargetGuid ? 0x0002 : 0, ResolvedTargetGuid);
+}
+
+bool UWowConnectionManager::TargetFriendlySpell(uint64 Guid)
+{
+    if (!PendingFriendlySpell || !Guid || !WorldSocket.IsValid() ||
+        State != EWowSessionState::WorldInGame || !ResolveFriendlySpellTarget.IsBound()) return false;
+    const auto Resolved = ResolveFriendlySpellTarget.Execute(PendingFriendlySpell, Guid, false);
+    if (!Resolved.IsSet() || Resolved.GetValue() != Guid) return false;
+    const uint32 Spell = PendingFriendlySpell;
+    CancelFriendlySpell();
+    SendSpellCastWithTarget(Spell, 0x0002, Guid);
+    return true;
+}
+
+void UWowConnectionManager::CancelFriendlySpell()
+{
+    if (!PendingFriendlySpell) return;
+    PendingFriendlySpell = 0;
+    OnCursorChanged.Broadcast();
 }
 
 void UWowConnectionManager::SendGameObjectOpenLock(uint32 SpellId, uint64 GameObjectGuid)
@@ -1071,8 +1138,9 @@ bool UWowConnectionManager::UseActionSlot(int32 SlotIndex)
         return false;
     }
 
-    const FWowActionInvocation Invocation =
-        ResolveActionInvocation(PacketHandler.ActionButtons[SlotIndex], OnResolveActionTarget.IsBound()?OnResolveActionTarget.Execute(GetTargetGuid()):GetTargetGuid());
+    const uint64 ExplicitTarget = OnResolveActionTarget.IsBound() ? OnResolveActionTarget.Execute(0) : 0;
+    const FWowActionInvocation Invocation = ResolveActionInvocation(PacketHandler.ActionButtons[SlotIndex],
+        ExplicitTarget ? ExplicitTarget : GetTargetGuid());
     if (!Invocation.IsValid())
     {
         return false;
@@ -1081,7 +1149,7 @@ bool UWowConnectionManager::UseActionSlot(int32 SlotIndex)
     switch (Invocation.Kind)
     {
     case EWowActionInvocationKind::SpellCast:
-        SendCastSpell(static_cast<int32>(Invocation.ActionId), Invocation.TargetGuid);
+        SendCastSpell(static_cast<int32>(Invocation.ActionId), static_cast<int64>(ExplicitTarget));
         return true;
 
     case EWowActionInvocationKind::AutoAttack:
@@ -1895,6 +1963,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.Casts.Reset();
     PacketHandler.RecentSpellLaunches.Reset();
     PendingGroundSpell = 0;
+    PendingFriendlySpell = 0;
     PendingVehicleGroundSlot = INDEX_NONE;
     PendingVehicleGroundCaster = 0;
     PacketHandler.CastFailures.Reset();

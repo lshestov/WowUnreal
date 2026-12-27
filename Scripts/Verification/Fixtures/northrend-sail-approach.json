@@ -1,0 +1,37 @@
+{
+  "steps": [
+    {
+      "name": "sail-open-face-motion",
+      "map": 571,
+      "position": [5566, 6152, 65],
+      "end": [5535, 6162, 65],
+      "target": [5522.304, 6063.348, 29.380],
+      "horizontalFov": 57,
+      "initial": 1,
+      "settle": 5,
+      "duration": 6.5,
+      "motionFrames": 10,
+      "waveSeconds": 0.35
+    },
+    {
+      "name": "sail-open-face-hold",
+      "map": 571,
+      "position": [5550.5, 6157, 65],
+      "target": [5522.304, 6063.348, 29.380],
+      "horizontalFov": 57,
+      "settle": 4,
+      "duration": 1,
+      "waveSeconds": 0.35
+    },
+    {
+      "name": "sail-open-reverse-hold",
+      "map": 571,
+      "position": [5631.276, 5923.87, 59.38],
+      "target": [5522.304, 6063.348, 29.380],
+      "horizontalFov": 57,
+      "settle": 4,
+      "duration": 1,
+      "waveSeconds": 0.35
+    }
+  ]
+}

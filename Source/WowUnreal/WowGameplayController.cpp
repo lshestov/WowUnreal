@@ -243,7 +243,9 @@ void AWowGameplayController::BeginPlay()
 			{
 				if (ConnectionManager)
 				{
-					ConnectionManager->SendCastSpell(SpellId, static_cast<int64>(TargetGuid));
+					const uint64 ExplicitTarget = ConnectionManager->OnResolveActionTarget.IsBound()
+						? ConnectionManager->OnResolveActionTarget.Execute(0) : 0;
+					ConnectionManager->SendCastSpell(SpellId, static_cast<int64>(ExplicitTarget));
 				}
 			});
 		}
@@ -2724,6 +2726,12 @@ void AWowGameplayController::ApplyWorldClick(uint64 Picked,bool RightButton,bool
 {
     PendingKeyUse.Reset();
     if(!ConnectionManager) return;
+    if (ConnectionManager->HasPendingFriendlySpell())
+    {
+        if (RightButton) ConnectionManager->CancelFriendlySpell();
+        else ConnectionManager->TargetFriendlySpell(Picked);
+        return;
+    }
     if (ConnectionManager->HasPendingWorldItemSpell())
     {
         if (CanTargetGameObjectWithItem(Picked)) ConnectionManager->TargetWorldItemSpell(Picked);
@@ -2734,7 +2742,6 @@ void AWowGameplayController::ApplyWorldClick(uint64 Picked,bool RightButton,bool
         // Original terrain clicks only deselect for the left button and when
         // deselectOnClick is enabled. An empty right click never acts on the old target.
         if(RightButton || !DeselectOnEmpty) return;
-        if(bIsAutoAttacking) StopAutoAttack();
         if(TargetGuid) SetTarget(0);
         return;
     }
@@ -3772,8 +3779,9 @@ void AWowGameplayController::CastSpell(int32 SpellId)
 		return;
 	}
 
-	int64 TargetGuidSigned = static_cast<int64>(TargetGuid);
-	ConnectionManager->SendCastSpell(SpellId, TargetGuidSigned);
+	const uint64 ExplicitTarget = ConnectionManager->OnResolveActionTarget.IsBound()
+		? ConnectionManager->OnResolveActionTarget.Execute(0) : 0;
+	ConnectionManager->SendCastSpell(SpellId, static_cast<int64>(ExplicitTarget));
 
 	UE_LOG(LogWowGameplay, Log, TEXT("Cast spell %u on target %llu"), SpellId, TargetGuid);
 }
@@ -4921,7 +4929,17 @@ void AWowGameplayController::SetTarget(uint64 NewTargetGuid, bool bUpdateConnect
 	uint64 OldTargetGuid = TargetGuid;
     const uint64 OldConnectionGuid=ConnectionManager?uint64(ConnectionManager->GetTargetGuid()):OldTargetGuid;
 	TargetGuid = NewTargetGuid;
-	if (ConnectionManager && bUpdateConnection) ConnectionManager->SendSetSelection(static_cast<int64>(TargetGuid));
+    if (ConnectionManager && bUpdateConnection)
+    {
+        const bool bRestarted = ConnectionManager->SetSelectionAndUpdateMelee(static_cast<int64>(TargetGuid));
+        if (OldConnectionGuid != TargetGuid || !TargetGuid)
+        {
+            // Reflect the selection immediately. The connection owns both packets.
+            // A right click can call StartAutoAttack before the server replies.
+            bIsAutoAttacking = bRestarted;
+            AutoAttackTargetGuid = bRestarted ? TargetGuid : 0;
+        }
+    }
 
 	// Fire target change event
 	if ((OldTargetGuid != NewTargetGuid || OldConnectionGuid != NewTargetGuid) && bUpdateConnection)
@@ -6943,6 +6961,7 @@ void AWowGameplayController::OnSpellbookKey()
 void AWowGameplayController::OnEscapeKey()
 {
     if(ConnectionManager && ConnectionManager->HasPendingGroundSpell()) {ConnectionManager->CancelGroundSpell(); return;}
+    if (ConnectionManager && ConnectionManager->HasPendingFriendlySpell()) { ConnectionManager->CancelFriendlySpell(); return; }
 	// If a Lua EditBox has keyboard focus, dispatch OnEscapePressed to it first
 	if (UIManager && UIManager->GetFrameManager())
 	{

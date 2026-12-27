@@ -63,6 +63,7 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case SMSG_DUEL_COMPLETE:            return TEXT("SMSG_DUEL_COMPLETE");
     case SMSG_DUEL_WINNER:              return TEXT("SMSG_DUEL_WINNER");
     case SMSG_DUEL_COUNTDOWN:           return TEXT("SMSG_DUEL_COUNTDOWN");
+    case SMSG_PET_TAME_FAILURE:         return TEXT("SMSG_PET_TAME_FAILURE");
     case SMSG_PET_SPELLS:               return TEXT("SMSG_PET_SPELLS");
     case SMSG_PET_NAME_INVALID:         return TEXT("SMSG_PET_NAME_INVALID");
     case SMSG_PET_MODE:                 return TEXT("SMSG_PET_MODE");

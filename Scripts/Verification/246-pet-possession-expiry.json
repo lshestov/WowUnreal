@@ -1,0 +1,79 @@
+{
+  "description": "Eye of Kilrogg 126 transfers and releases pet possession",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "eye-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1
+    },
+    {
+      "name": "world-cast-go",
+      "direction": "rx",
+      "opcode": "0132",
+      "minCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2, UnitClass('player')) == 'WARLOCK')\n            assert(IsSpellKnown(126) and IsSpellKnown(688))\n            if not UnitExists('pet') then CastSpellByID(688) end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitPlayerControlled('pet') == 1 and UnitIsCharmed('pet') == nil and UnitIsPossessed('pet') == nil",
+      "timeout": 16,
+      "label": "ordinary-summon"
+    },
+    {
+      "op": "lua",
+      "code": "QAImp = UnitGUID('pet')\n            assert(QAImp and UnitIsCharmed('player') == nil)\n            CastSpellByID(126)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitGUID('pet') ~= QAImp and UnitPlayerControlled('pet') == 1 and UnitIsCharmed('pet') == 1 and UnitIsPossessed('pet') == 1 and UnitIsCharmed('player') == nil",
+      "timeout": 20,
+      "label": "eye-charmer-and-possessed-bit"
+    },
+    {
+      "op": "lua",
+      "code": "QAEye = UnitGUID('pet'); assert(QAEye and tonumber(QAEye:sub(-12, -7), 16) == 4277)"
+    },
+    {
+      "op": "capture",
+      "name": "01-possessed-eye"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('pet') ~= QAEye and UnitIsCharmed('pet') == nil and UnitIsPossessed('pet') == nil",
+      "timeout": 75,
+      "label": "control-clears-after-eye-expires"
+    },
+    {
+      "op": "capture",
+      "name": "02-released-eye"
+    }
+  ],
+  "qaClass": 9,
+  "qaLevel": 80,
+  "qaSpells": [
+    688,
+    126
+  ],
+  "qaGm": true
+}

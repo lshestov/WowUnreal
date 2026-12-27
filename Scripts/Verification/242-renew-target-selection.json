@@ -1,0 +1,167 @@
+{
+  "description": "12340 autoSelfCast with Renew, a real health deficit, an untouched hostile selection and the manual target cursor",
+  "qaClass": 5,
+  "qaLevel": 14,
+  "qaGm": true,
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80693,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-implicit-cast-no-selection",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "selfcast-on-empty",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "one-implicit-cast-with-hostile-selection",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "selfcast-on-hostile",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-cast-while-targeting-hostile-case",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "selfcast-off-hostile-pending",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-cast-after-manual-unit-target",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "selfcast-off-manual",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-cast-while-targeting-empty-case",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "selfcast-off-empty-pending",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(2,UnitClass('player'))=='PRIEST' and not UnitInVehicle('player'))\n      assert(GetCVarDefault('autoSelfCast')=='1')\n      QA={renew=139,castCount=0,healCount=0,player=UnitGUID('player')}\n      local f=CreateFrame('Frame','QASelfCastProof',UIParent)\n      f:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED')\n      f:SetScript('OnEvent',function(_,event,...)\n        local ts,kind,src,srcName,srcFlags,dst,dstName,dstFlags,spell,name,school,amount,overheal=...\n        if src~=QA.player or spell~=QA.renew then return end\n        if kind=='SPELL_CAST_SUCCESS' then\n          QA.castCount=QA.castCount+1\n          QA.lastRecipient=dst\n          print('QA_SELFCAST_GO '..tostring(dst)..' '..tostring(QA.castCount))\n        elseif kind=='SPELL_PERIODIC_HEAL' and dst==QA.player and type(amount)=='number' and amount>(overheal or 0) then\n          QA.healCount=QA.healCount+1\n          print('QA_SELFCAST_HEAL '..tostring(amount)..' '..tostring(overheal)..' '..UnitHealth('player'))\n        end\n      end)\n      if not IsSpellKnown(QA.renew) then SendChatMessage('.learn 139','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(QA.renew)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QA.old=GetCVar('autoSelfCast'); TargetUnit('player'); assert(UnitGUID('target')==QA.player)\n      SendChatMessage('.damage 35 pct','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitHealth('player')>0 and UnitHealth('player')<UnitHealthMax('player')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QA.hurt=UnitHealth('player'); ClearTarget(); assert(not UnitExists('target'))\n      SetCVar('autoSelfCast','1'); print('QA_MOVE selfcast-on-empty'); CastSpellByID(QA.renew)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.castCount==1 and QA.lastRecipient==QA.player and QA.healCount>=1 and UnitHealth('player')>QA.hurt",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(not UnitExists('target') and not SpellIsTargeting()); SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 28,
+      "timeout": 22
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitCanAttack('player','target') and UnitGUID('target')~=QA.player)\n      QA.foe=UnitGUID('target'); print('QA_MOVE selfcast-on-hostile'); CastSpellByID(QA.renew)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.castCount==2 and QA.lastRecipient==QA.player",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QA.foe and not SpellIsTargeting()); print('QA_SELFCAST_SELECTION '..QA.foe)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.75
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('autoSelfCast','0'); print('QA_MOVE selfcast-off-hostile-pending'); CastSpellByID(QA.renew)\n      assert(UnitGUID('target')==QA.foe and SpellIsTargeting())"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA.castCount==2 and SpellIsTargeting() and UnitGUID('target')==QA.foe)"
+    },
+    {
+      "op": "hover_frame",
+      "name": "PlayerFrameHealthBar"
+    },
+    {
+      "op": "capture",
+      "name": "01-selfcast-off-pending"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE selfcast-off-manual'); SpellTargetUnit('player')\n      assert(not SpellIsTargeting() and UnitGUID('target')==QA.foe)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.castCount==3 and QA.lastRecipient==QA.player",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 1.75
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); assert(not UnitExists('target')); print('QA_MOVE selfcast-off-empty-pending'); CastSpellByID(QA.renew)\n      assert(SpellIsTargeting())"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA.castCount==3 and SpellIsTargeting()); SpellStopTargeting(); assert(not SpellIsTargeting()); SetCVar('autoSelfCast',QA.old)"
+    }
+  ]
+}

@@ -627,7 +627,7 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         if (C && C->ConnectionManager && UsesPetSpellbook(S, 1)) C->ConnectionManager->SetPetSpellAutocast(Resolve(S));
         return 0;
     });
-    RegisterSpell(L,"CastSpell",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Id=Resolve(S); if(C && C->ConnectionManager && Id) C->ConnectionManager->SendCastSpell(Id,WowModifiedClicks::ActionTarget(S,C->ConnectionManager->GetTargetGuid())); return 0; });
+    RegisterSpell(L,"CastSpell",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Id=Resolve(S); if(C && C->ConnectionManager && Id) C->ConnectionManager->SendCastSpell(Id,WowModifiedClicks::ActionTarget(S,0)); return 0; });
     RegisterSpell(L,"GetNumShapeshiftForms",[](lua_State* S)->int { lua_pushinteger(S,Forms(GetContext(S)).Num()); return 1; });
     RegisterSpell(L,"GetShapeshiftFormInfo",[](lua_State* S)->int {
         auto* C=GetContext(S); const uint32 Id=Form(S); const auto* Spell=FDbcStore::Get().Spells().GetById(Id); if(!Spell) { lua_pushnil(S); return 1; }

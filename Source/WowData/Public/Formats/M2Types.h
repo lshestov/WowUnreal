@@ -43,6 +43,9 @@ struct WOWDATA_API FM2AnimSequence
 	float MoveSpeed = 0.0f;
 	uint32 Flags = 0;
 	uint32 Frequency = 0; // authored variation weight in the original 15-bit random range
+	int32 MinRepetitions = 0;
+	int32 MaxRepetitions = 0;
+	uint32 BlendTimeMs = 0;
 	int16 NextAnimation = -1;
 	uint16 AliasNext = 0;
 	float BoundsMaxZ = 0.0f;

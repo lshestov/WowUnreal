@@ -338,6 +338,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_DUEL_COUNTDOWN          = 0x02B7;
 
     // Pet opcodes
+    inline constexpr uint16 SMSG_PET_TAME_FAILURE       = 0x0173;
     inline constexpr uint16 CMSG_PET_SET_ACTION          = 0x0174;
     inline constexpr uint16 CMSG_PET_ACTION              = 0x0175;
     inline constexpr uint16 CMSG_PET_ABANDON             = 0x0176;

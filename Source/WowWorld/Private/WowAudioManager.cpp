@@ -96,7 +96,7 @@ bool AWowAudioManager::GetUiOption(const FString& Name,FString& Value) const
     else if(Name==TEXT("sound_musicvolume")) Value=FString::SanitizeFloat(MusicVolume);
     else if(Name==TEXT("sound_ambiencevolume")) Value=FString::SanitizeFloat(AmbienceVolume);
     else if(Name==TEXT("sound_sfxvolume")) Value=FString::SanitizeFloat(EffectsVolume);
-    else if(Name==TEXT("sound_enableall")) Value=bSoundEnabled?TEXT("1"):TEXT("0");
+    else if(Name==TEXT("sound_enableall") || Name==TEXT("sound_enableallsound")) Value=bSoundEnabled?TEXT("1"):TEXT("0");
     else if(Name==TEXT("sound_enablemusic")) Value=bMusicEnabled?TEXT("1"):TEXT("0");
     else if(Name==TEXT("sound_enableambience")) Value=bAmbienceEnabled?TEXT("1"):TEXT("0");
     else if(Name==TEXT("sound_enablesfx")) Value=bEffectsEnabled?TEXT("1"):TEXT("0");
@@ -107,8 +107,11 @@ bool AWowAudioManager::SetUiOption(const FString& Name,const FString& Value)
 {
     if (Name == TEXT("sound_outputdriverindex") || Name == TEXT("sound_outputdrivername"))
         return SetOutputDriverOption(Name, Value);
-    if (!ApplyMixerOption(Name, Value)) return false;
-    SaveAudioPreference(Name, Value);
+    // AudioOptionsPanels.lua and the login mixer use different names for
+    // the same master switch. Keep a single persisted key across both screens.
+    const FString MixerName = Name == TEXT("sound_enableallsound") ? TEXT("sound_enableall") : Name;
+    if (!ApplyMixerOption(MixerName, Value)) return false;
+    SaveAudioPreference(MixerName, Value);
     return true;
 }
 

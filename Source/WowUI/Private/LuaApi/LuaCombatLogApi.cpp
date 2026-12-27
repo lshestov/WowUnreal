@@ -382,6 +382,14 @@ void FWowCombatLogUi::UpdatePendingCastErrors(lua_State* L)
         else if (!Text.bSilent && !Text.Text.IsEmpty()) C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Text.Text});
     }
 }
+void FWowCombatLogUi::ShowPetCastError(lua_State* L, const FWowCombatEntry& Entry)
+{
+    const auto* C = WowLuaApi::GetContext(L);
+    if (!C || !C->EventSystem) return;
+    const auto Error = ResolveCastError(L, Entry, false);
+    if (!Error.bSilent && !Error.Text.IsEmpty()) C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Error.Text});
+}
+
 void FWowCombatLogUi::ShowMissingReagentError(lua_State* L, const FString& Name)
 {
     const auto* C = WowLuaApi::GetContext(L);
@@ -398,6 +406,7 @@ void FWowCombatLogUi::ShowMissingReagentError(lua_State* L, const FString& Name)
     C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Error});
 }
 #else
+void FWowCombatLogUi::ShowPetCastError(lua_State*, const FWowCombatEntry&) {}
 void FWowCombatLogUi::ShowMissingReagentError(lua_State*, const FString&) {}
 void FWowCombatLogUi::RegisterApi(lua_State*) {}
 void FWowCombatLogUi::Dispatch(lua_State*,const FWowCombatEntry&) {}

@@ -20,6 +20,7 @@ bool UWowConnectionManager::BeginGlyphUse(uint8 Bag,uint8 Slot,uint64 ItemGuid,u
     {
         PendingGlyph={ItemGuid,SpellId,uint32(Spell->EffectMiscValue[I]),Bag,Slot,PacketHandler.ActiveTalentGroup};
         if(!HasPendingGlyph()) { PendingGlyph={}; return false; }
+        CancelFriendlySpell();
         OnGlyphTargetingChanged.Broadcast(); return true;
     }
     return false;

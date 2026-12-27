@@ -1,0 +1,210 @@
+{
+  "description": "Ordinary Hunter pet Growl server cooldown and expiry",
+  "qaClass": 3,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80361,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "ordinary-pet-slot-activation",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "growl-cooldown",
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "no-vehicle-pet-cast",
+      "opcode": "01F0",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-refusal-for-in-range",
+      "opcode": "0138",
+      "direction": "rx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "growl-cooldown",
+      "minBytes": 6,
+      "maxBytes": 6
+    },
+    {
+      "name": "realm-starts-recovery",
+      "opcode": "0134",
+      "direction": "rx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "growl-cooldown",
+      "minBytes": 17
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2, UnitClass('player')) == 'HUNTER')\n    assert(not UnitExists('pet') and not UnitInVehicle('player'))\n    QA = {gps={}, spell=14916, events=0, success=0, refused=0}\n    function QASlot(wanted)\n        for slot=1,10 do if GetPetActionInfo(slot) == wanted then return slot end end\n    end\n    function QAButton(slot)\n        local b = _G['PetActionButton' .. tostring(slot)]\n        assert(b and b:IsVisible())\n        return b\n    end\n    function QAReadPos(label, unit)\n        TargetUnit(unit)\n        assert(UnitGUID('target') == UnitGUID(unit) and UnitExists('target'))\n        QA.pendingGps = label\n        SendChatMessage('.gps','SAY')\n    end\n    function QADistance()\n        local a, b = QA.gps.pet, QA.gps.target\n        if not a or not b then return nil end\n        return math.sqrt((a[1]-b[1])^2 + (a[2]-b[2])^2 + (a[3]-b[3])^2)\n    end\n    function QACooldown()\n        local start, duration, enabled = GetPetActionCooldown(QA.slot)\n        return start, duration, enabled, start+duration-GetTime()\n    end\n    function QATimerSample(label)\n        local s,d,e,r = QACooldown()\n        print(string.format('QA_GROWL_SAMPLE %s %.6f %.6f %.6f %d',label,GetTime(),s,d,e))\n        return s,d,e,r\n    end\n    local f = CreateFrame('Frame', 'QAGrowlObserver', UIParent)\n    for _, event in ipairs({'PET_BAR_UPDATE_COOLDOWN','COMBAT_LOG_EVENT_UNFILTERED','UI_ERROR_MESSAGE','CHAT_MSG_SYSTEM'}) do\n        f:RegisterEvent(event)\n    end\n    f:SetScript('OnEvent', function(_, event, ...)\n        if event == 'PET_BAR_UPDATE_COOLDOWN' then\n            QA.events = QA.events+1\n        elseif event == 'COMBAT_LOG_EVENT_UNFILTERED' then\n            local a={...}\n            if a[2]=='SPELL_CAST_SUCCESS' and a[3]==UnitGUID('pet') and a[9]==QA.spell then QA.success=QA.success+1 end\n        elseif event == 'UI_ERROR_MESSAGE' then\n            local message=...\n            if type(message)=='string' and message==ERR_PET_SPELL_OUT_OF_RANGE then QA.refused=QA.refused+1 end\n        elseif event == 'CHAT_MSG_SYSTEM' then\n            local message=...\n            if not QA.pendingGps or type(message)~='string' then return end\n            local x,y,z=message:match('X: ([%-%d%.]+) Y: ([%-%d%.]+) Z: ([%-%d%.]+)')\n            if x and y and z then QA.gps[QA.pendingGps]={tonumber(x),tonumber(y),tonumber(z)}; QA.pendingGps=nil end\n        end\n    end)"
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 30,
+      "timeout": 18
+    },
+    {
+      "op": "approach",
+      "range": 12,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Stonetusk Boar'); SendChatMessage('.pet create','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Boar' and PetActionBarFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "if not QASlot(GetSpellInfo(QA.spell)) then SendChatMessage('.pet learn 14916','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASlot(GetSpellInfo(QA.spell)) and QASlot('PET_ACTION_WAIT') and QASlot('PET_ACTION_FOLLOW') and QASlot('PET_MODE_PASSIVE')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QA.slot=QASlot(GetSpellInfo(QA.spell))\n            local tip=CreateFrame('GameTooltip','QAGrowlIdentityTip',UIParent)\n            tip:SetOwner(UIParent,'ANCHOR_NONE'); assert(tip:SetPetAction(QA.slot)==nil)\n            print('QA_GROWL_ID '..tostring(select(3,tip:GetSpell()))); assert(select(3,tip:GetSpell())==QA.spell); tip:Hide()\n            local _,_,_,_,_,allowed,enabled=GetPetActionInfo(QA.slot)\n            if allowed and enabled then TogglePetAutocast(QA.slot) end\n            QAButton(QASlot('PET_MODE_PASSIVE')):Click()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not select(7,GetPetActionInfo(QA.slot)) and select(5,GetPetActionInfo(QASlot('PET_MODE_PASSIVE')))",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "select_entry",
+      "entry": 30,
+      "maxYards": 85,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitExists('target') and UnitCanAttack('player','target')); FocusUnit('target'); assert(UnitGUID('focus')==UnitGUID('target'))"
+    },
+    {
+      "op": "lua",
+      "code": "QAButton(QASlot('PET_ACTION_FOLLOW')):Click()"
+    },
+    {
+      "op": "approach",
+      "range": 2.8,
+      "timeout": 22
+    },
+    {
+      "op": "wait",
+      "seconds": 1.6
+    },
+    {
+      "op": "lua",
+      "code": "QAReadPos('target','focus')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.gps.target",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAReadPos('pet','pet')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.gps.pet",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('focus'); assert(UnitGUID('target')==UnitGUID('focus') and UnitCanAttack('player','target')); print(string.format('QA_GROWL_RANGE %.4f',QADistance()))"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QADistance()<=6.5,'The pet must have followed within Combat Range')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not select(7,GetPetActionInfo(QA.slot)) and not UnitInVehicle('player')); local s,d=QACooldown(); assert(s==0 and d==0); QA.events,QA.success,QA.refused=0,0,0; print('QA_GROWL_PET '..UnitGUID('pet')); print('QA_MOVE growl-cooldown'); QAButton(QA.slot):Click()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local s,d,e,r=QACooldown(); return QA.events>=1 and QA.success==1 and s>0 and d>=4.5 and d<=5.2 and e==1 and r>2.8 end)()",
+      "timeout": 3
+    },
+    {
+      "op": "lua",
+      "code": "local s,d,e,r=QATimerSample('active'); QA.started,QA.duration,QA.remaining=s,d,r; assert(QA.refused==0 and _G['PetActionButton'..QA.slot..'Cooldown']:IsShown())"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "local s,d,e,r=QATimerSample('advanced'); assert(math.abs(s-QA.started)<.08 and math.abs(d-QA.duration)<.08 and e==1 and r>0 and QA.remaining-r>=.45)"
+    },
+    {
+      "op": "capture",
+      "name": "01-growl-cooldown"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local s,d=QACooldown(); return s==0 and d==0 end)()",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "QATimerSample('expired'); assert(QA.success==1 and QA.refused==0)"
+    },
+    {
+      "op": "capture",
+      "name": "02-growl-ready"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE restore-after-growl'); SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitAffectingCombat('player')",
+      "timeout": 10
+    }
+  ]
+}

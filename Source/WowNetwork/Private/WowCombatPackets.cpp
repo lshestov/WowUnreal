@@ -337,7 +337,7 @@ void FWowPacketHandler::HandleSpellGo(FPacketReader& R)
         const uint32 CooldownMs = FMath::Max(Definition->RecoveryTime, Definition->CategoryRecoveryTime);
         if (CooldownMs)
         {
-            PetActionBar.SpellCooldownExpirySeconds.Add(Spell, Launch.ReceivedAt + CooldownMs / 1000.0);
+            PetActionBar.SpellCooldowns.Add(Spell, {Launch.ReceivedAt, CooldownMs / 1000.0});
             NotifySpellCooldownChanged(Spell);
         }
     }
@@ -386,6 +386,29 @@ FIntPoint CastFailureWordRange(uint8 Reason)
         default: return {0,0};
     }
 }
+
+const TCHAR* SpellFailureKey(uint8 Reason)
+{
+    static const TCHAR* Keys[] = {
+#include "WowSpellFailureKeys.inl"
+    };
+    return Reason < UE_ARRAY_COUNT(Keys) ? Keys[Reason] : TEXT("SPELL_FAILED_ERROR");
+}
+
+const TCHAR* PetSpellFailureKey(uint8 Reason)
+{
+    switch (Reason)
+    {
+        case 1: return TEXT("ERR_PET_SPELL_AFFECTING_COMBAT");
+        case 23: return TEXT("ERR_PET_SPELL_DEAD");
+        case 56: return TEXT("ERR_PET_SPELL_NOPATH");
+        case 57: return TEXT("ERR_PET_SPELL_NOT_BEHIND");
+        case 97: return TEXT("ERR_PET_SPELL_OUT_OF_RANGE");
+        case 103: return TEXT("ERR_PET_SPELL_ROOTED");
+        case 109: return TEXT("ERR_PET_SPELL_TARGETS_DEAD");
+        default: return SpellFailureKey(Reason);
+    }
+}
 }
 void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source,const FWowCastFailureArgs& Args)
 {
@@ -431,10 +454,7 @@ void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Count
 }
 void FWowPacketHandler::RecordCastFailure(uint64 Caster,uint32 Spell,uint8 Reason,const FWowCastFailureArgs& Args)
 {
-    static const TCHAR* Keys[]={
-#include "WowSpellFailureKeys.inl"
-    };
-    if(Reason && Reason!=27) {FWowCombatEntry E; E.CastFailureArgs=Args; E.Source=Caster; E.Spell=Spell; E.Event=TEXT("SPELL_CAST_FAILED"); E.Values={V::L(Reason<UE_ARRAY_COUNT(Keys)?Keys[Reason]:TEXT("SPELL_FAILED_ERROR"))}; RecordSpellCombat(MoveTemp(E));}
+    if(Reason && Reason!=27) {FWowCombatEntry E; E.CastFailureArgs=Args; E.Source=Caster; E.Spell=Spell; E.Event=TEXT("SPELL_CAST_FAILED"); E.Values={V::L(SpellFailureKey(Reason))}; RecordSpellCombat(MoveTemp(E));}
 }
 void FWowPacketHandler::HandleAttackerStateUpdate(FPacketReader& R)
 {
@@ -546,13 +566,34 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
         if (Args.Count > 0) Args.First = R.ReadU32();
         if (Args.Count > 1) Args.Second = R.ReadU32();
         uint64 Caster = EntityManager.LocalPlayerGuid;
+        bool bOrdinaryPet = false;
         if (Opcode == WowOpcode::SMSG_PET_CAST_FAILED)
         {
-            if (!IsControlledVehicleCastPending(Counter, Spell)) return;
-            VehicleCastRequests.Remove(Counter);
+            if (IsControlledVehicleCastPending(Counter, Spell))
+            {
+                VehicleCastRequests.Remove(Counter);
+            }
+            else
+            {
+                // PET_ACTION does not provide a cast counter. The private result has no caster GUID.
+                if (Counter || !Spell || !HasOrdinaryPetActionBar()) return;
+                if (!PetActionBar.KnownSpells.Contains(Spell) && !PetActionBar.ActionSlots.ContainsByPredicate(
+                    [Spell](const FWowPetActionSlot& Slot) { return Slot.IsSpell() && Slot.ActionId == Spell; })) return;
+                bOrdinaryPet = true;
+            }
             Caster = PetActionBar.PetGuid;
         }
         HandleCastFailure(Caster,Spell,Counter,Reason,ECastFailurePacket::Private,Args);
+        if (bOrdinaryPet && Reason && Reason != 27)
+        {
+            // Only the private response produces a UI cue. Public combat rows retain their existing deduplication.
+            FWowCombatEntry Failure;
+            Failure.Source = Caster;
+            Failure.Spell = Spell;
+            Failure.CastFailureArgs = Args;
+            Failure.Values = {V::L(PetSpellFailureKey(Reason))};
+            OnPetCastFailureMessage.ExecuteIfBound(Failure);
+        }
         return;
     }
     else if(Opcode==0x024E) // periodic aura log; every effect is validated before publishing any

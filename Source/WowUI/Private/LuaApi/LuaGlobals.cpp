@@ -421,6 +421,18 @@ static int L_debugprofilestop(lua_State* L)
 
 // ─── Error handling ─────────────────────────────────────────────────────────────
 
+// BasicControls and Blizzard_DebugTools expect these names. Keep the Lua debug module sandboxed.
+static int L_debuginfo(lua_State*)
+{
+    return 0;
+}
+
+static int L_debuglocals(lua_State* L)
+{
+    lua_pushliteral(L, "");
+    return 1;
+}
+
 static int L_geterrorhandler(lua_State* L)
 {
     lua_getglobal(L, "_ERRORHANDLER");
@@ -772,6 +784,8 @@ void WowLuaApi::RegisterGlobals(lua_State* L)
     // Error handling
     lua_register(L, "geterrorhandler", L_geterrorhandler);
     lua_register(L, "seterrorhandler", L_seterrorhandler);
+    lua_register(L, "debuginfo", L_debuginfo);
+    lua_register(L, "debuglocals", L_debuglocals);
 
     // Security functions
     lua_register(L, "securecall", L_securecall);

@@ -78,6 +78,134 @@ bool LoadCombatDbc()
 constexpr uint64 Victim=0xF130000005000001ULL;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCombatOrdinaryPetSpellResults, "WowUnreal.Hud.CombatOrdinaryPetSpellResults",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FCombatOrdinaryPetSpellResults::RunTest(const FString&)
+{
+    FCombatFixture Fixture;
+    auto& Handler = Fixture.Connection->PacketHandler;
+    auto& Bar = Handler.PetActionBar;
+    auto& Player = *Handler.EntityManager.GetLocalPlayer();
+    constexpr uint64 Pet = 0xF140000005000001ULL;
+    constexpr uint32 SpellLock = 19647;
+    constexpr uint32 Firebolt = 3110;
+    Player.SetField(UnitField::SUMMON, uint32(Pet & 0xFFFFFFFFULL));
+    Player.SetField(UnitField::SUMMON + 1, uint32(Pet >> 32));
+    Bar.PetGuid = Pet;
+    Bar.ActionSlots[2].SetPackedData(SpellLock | (uint32(WowPetActionType::ENABLED) << 24));
+    Bar.ActionSlots[3].SetPackedData(Firebolt | (uint32(WowPetActionType::ENABLED) << 24));
+
+    if (!TestTrue(TEXT("Listen for combat rows and errors"), Fixture.Listen())) return false;
+    TestTrue(TEXT("Provide distinct localized error strings"), Fixture.Lua.ExecuteString(TEXT(
+        "ERR_PET_SPELL_OUT_OF_RANGE='Pet range failure'; SPELL_FAILED_OUT_OF_RANGE='Generic range failure'; "
+        "PETTAME_DEAD='Revive the pet first'; ERR_TAME_FAILED='Tame error: %s'")));
+    Handler.OnPetCastFailureMessage.BindLambda([&](const FWowCombatEntry& Failure)
+    {
+        TestEqual(TEXT("The current ordinary pet is the caster"), Failure.Source, Pet);
+        FWowCombatLogUi::ShowPetCastError(Fixture.Lua.GetState(), Failure);
+    });
+    Handler.OnPetTameFailure.BindLambda([&](uint8 Reason) { Fixture.Events.FirePetTameFailure(Reason); });
+    int32 CooldownEvents = 0;
+    int32 PlayerCooldownEvents = 0;
+    Handler.OnPetCooldownEvent.AddLambda([&]() { ++CooldownEvents; });
+    Handler.OnSpellCooldown.AddLambda([&](uint32, float) { ++PlayerCooldownEvents; });
+
+    const auto SetCooldown = [&](uint64 Guid)
+    {
+        FCombatPacket Packet;
+        Packet.Wide(Guid);
+        Packet.Byte(0);
+        Packet.Word(SpellLock);
+        Packet.Word(24000);
+        Packet.Word(Firebolt);
+        Packet.Word(12500);
+        return Packet.Data;
+    };
+    Bar.HeldSpellCooldowns.Add(SpellLock);
+    Handler.HandlePacket(WowOpcode::SMSG_SPELL_COOLDOWN, SetCooldown(Pet + 1));
+    auto Truncated = SetCooldown(Pet);
+    Truncated.Pop();
+    Handler.HandlePacket(WowOpcode::SMSG_SPELL_COOLDOWN, Truncated);
+    TestTrue(TEXT("A foreign caster or malformed batch cannot mutate pet timers"), Bar.SpellCooldowns.IsEmpty() && CooldownEvents == 0);
+
+    Handler.HandlePacket(WowOpcode::SMSG_SPELL_COOLDOWN, SetCooldown(Pet));
+    TestEqual(TEXT("A batch emits one pet event"), CooldownEvents, 1);
+    TestFalse(TEXT("The running timer supersedes a held timer"), Bar.HeldSpellCooldowns.Contains(SpellLock));
+    TestTrue(TEXT("The exact server durations share one receipt time in the Lua clock"), Fixture.Lua.ExecuteString(TEXT(R"LUA(
+        local start, duration, enabled = GetPetActionCooldown(3)
+        local start2, duration2, enabled2 = GetPetActionCooldown(4)
+        assert(start == start2 and duration == 24 and duration2 == 12.5 and enabled == 1 and enabled2 == 1)
+        assert(start + duration > GetTime() and start <= GetTime())
+    )LUA")));
+
+    const auto ClearCooldown = [&](uint64 Guid)
+    {
+        FCombatPacket Packet;
+        Packet.Word(SpellLock);
+        Packet.Wide(Guid);
+        return Packet.Data;
+    };
+    Handler.HandlePacket(WowOpcode::SMSG_CLEAR_COOLDOWN, ClearCooldown(Pet + 1));
+    auto Oversized = ClearCooldown(Pet);
+    Oversized.Add(0);
+    Handler.HandlePacket(WowOpcode::SMSG_CLEAR_COOLDOWN, Oversized);
+    TestTrue(TEXT("Only a complete packet from the current pet can clear a timer"),
+        Bar.SpellCooldowns.Contains(SpellLock) && CooldownEvents == 1);
+    Handler.HandlePacket(WowOpcode::SMSG_CLEAR_COOLDOWN, ClearCooldown(Pet));
+    TestTrue(TEXT("Clear refreshes only the pet state and preserves the other spell"),
+        CooldownEvents == 2 && PlayerCooldownEvents == 0 && !Bar.SpellCooldowns.Contains(SpellLock)
+        && Bar.SpellCooldowns.Contains(Firebolt));
+    if (auto* Timer = Bar.SpellCooldowns.Find(Firebolt)) Timer->Start -= 30.0;
+    TestTrue(TEXT("Cleared and expired timers both report ready"), Fixture.Lua.ExecuteString(TEXT(R"LUA(
+        for i = 3, 4 do
+            local start, duration, enabled = GetPetActionCooldown(i)
+            assert(start == 0 and duration == 0 and enabled == 1)
+        end
+    )LUA")));
+
+    const auto Refuse = [&](uint8 Counter, uint32 Spell, bool bPublic)
+    {
+        FCombatPacket Packet;
+        if (bPublic) Packet.Guid(Pet);
+        Packet.Byte(Counter);
+        Packet.Word(Spell);
+        Packet.Byte(97); // SPELL_FAILED_OUT_OF_RANGE
+        Handler.HandlePacket(bPublic ? WowOpcode::SMSG_SPELL_FAILURE : WowOpcode::SMSG_PET_CAST_FAILED, Packet.Data);
+    };
+    Refuse(61, Firebolt, false);
+    Refuse(0, 67442, false);
+    TestTrue(TEXT("Untracked vehicle counters and unknown spells give no ordinary pet feedback"),
+        Fixture.Lua.ExecuteString(TEXT("assert(Errors == 0 and #Rows == 0)")));
+    Refuse(0, Firebolt, true);
+    Refuse(0, Firebolt, false);
+    TestTrue(TEXT("Public and private Firebolt failures yield one combat row and one pet-specific UI message"),
+        Fixture.Lua.ExecuteString(TEXT("assert(#Rows == 1 and Errors == 1 and ErrorTexts[1] == ERR_PET_SPELL_OUT_OF_RANGE)")));
+
+    Bar.Flags = 0x0800;
+    Refuse(0, Firebolt, false);
+    Handler.HandlePacket(WowOpcode::SMSG_SPELL_COOLDOWN, SetCooldown(Pet));
+    Bar.Flags = 0;
+    Player.SetField(UnitField::SUMMON, 0);
+    Player.SetField(UnitField::SUMMON + 1, 0);
+    Refuse(0, Firebolt, false);
+    Handler.HandlePacket(WowOpcode::SMSG_SPELL_COOLDOWN, SetCooldown(Pet));
+    TestEqual(TEXT("An inactive vehicle or stale ordinary bar receives no timer"), CooldownEvents, 2);
+    TestTrue(TEXT("An inactive vehicle or stale ordinary bar cannot receive a private result"),
+        Fixture.Lua.ExecuteString(TEXT("assert(#Rows == 1 and Errors == 1)")));
+
+    Handler.HandlePacket(WowOpcode::SMSG_PET_TAME_FAILURE, {});
+    Handler.HandlePacket(WowOpcode::SMSG_PET_TAME_FAILURE, {10, 0});
+    FCombatPacket SilentCastFailure;
+    SilentCastFailure.Byte(3);
+    SilentCastFailure.Word(883);
+    SilentCastFailure.Byte(27); // SPELL_FAILED_DONT_REPORT
+    Handler.HandlePacket(WowOpcode::SMSG_CAST_FAILED, SilentCastFailure.Data);
+    Handler.HandlePacket(WowOpcode::SMSG_PET_TAME_FAILURE, {10});
+    TestTrue(TEXT("A dead stored pet delivers one localized tame error with no duplicate cast error"),
+        Fixture.Lua.ExecuteString(TEXT("assert(#Rows == 1 and Errors == 2 and ErrorTexts[2] == 'Tame error: Revive the pet first')")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCombatParameterizedCastErrors, "WowUnreal.Hud.ParameterizedCastErrors",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FCombatParameterizedCastErrors::RunTest(const FString&)

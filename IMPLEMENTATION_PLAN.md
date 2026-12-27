@@ -144,7 +144,8 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Moving unit lighting](Docs/WorldGlowAndEmitters.md#moving-units) — release room weight and local fill when a visible NPC leaves the 64-unit lighting budget, then restore it on re-entry.
 - [x] [Room lighting](Docs/WorldAndControlChecks.md#additive-lamps-in-room-fog) — measure overlapping glows at fixed phases on D3D11 and D3D12 and check portal weights and live crowds in two cities.
 - [x] [Moving masks](Docs/WorldAndControlChecks.md#moving-mask-checks) — sample ropes in Hyjal and the full shipwreck sail in motion. Separate two-sided rendering from distance culling.
-- [ ] Correct the WMO prop visibility cutoff at 150 yards. Isolate glow from unit lighting on skin and investigate the remaining D3D11 additive outlier.
+- [x] [Prop visibility](Docs/WorldAndControlChecks.md#prop-distance-and-mount-animation) — distinguish large WMO geometry from local effects on cold and warm approaches and align the skin glow samples for pose.
+- [ ] Compare base skin color and unit lighting at matching animation phases with glow disabled. Investigate the remaining D3D11 additive outlier.
 - [x] [Underwater and intoxication effects](Docs/WorldGlowAndEmitters.md#liquid-and-intoxication) — verify two wave phases on D3D11 and D3D12, drink and aura priority, and recovery after surfacing and toggling the SDR filter.
 - [x] [Ghost vision and spell effects](Docs/WorldGlowAndEmitters.md#ghost-vision-and-spell-effects) — check aura priority, death and revival, light and audio overrides, filter toggles and underwater output without a height fog component.
 - [x] [HDR output](Docs/WorldGlowAndEmitters.md#hdr-output) — distinguish the active scene from a requested mode, verify the swap format and keep light and sound independent of the SDR composite.
@@ -156,6 +157,7 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Sloped WMO and transition timing](Docs/CameraAndMaterialsVerification.md#sloped-wmo-and-transition-timing) — measure a real Blackrock quad and check liquid type and waves on consecutive frames at both crossings.
 - [x] [Area skies and room depth](Docs/WorldAndControlChecks.md#sampling-room-depth-after-upscaling) — verify selected sky models independently of camera distance and align fog with the Blackrock wall at three screen percentages.
 - [x] [Flight revoke and camera controls](Docs/WorldAndControlChecks.md#live-interface-and-movement-checks) — protect unloaded ground during teleport, connect pitch inversion, water collision and the zoom cap.
+- [x] [Hover variations](Docs/WorldAndControlChecks.md#prop-distance-and-mount-animation) — apply M2 weights and replay both Golden Gryphon clips on the same actor.
 - [ ] Compare wing silhouettes at a known reference phase, including alternative hover clips. Render and compare the selected sky M2 layers and check map coverage at the Outland overlap.
 - [x] [World emitter variations](Docs/WorldGlowAndEmitters.md#steam) — follow weighted Idle links on placed WMO props, verify the timing of tram pipes 03 and 04, and preserve the active clip on game objects.
 - [x] [Font resources and inheritance](Docs/ShutdownAndMaterialsVerification.md#font-resources-and-inheritance) — reject non-font resources, propagate inherited changes, preserve local XML and Lua overrides, and load distinct addon faces sharing a filename.
@@ -295,6 +297,8 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] Zone detection from MCNK area IDs
 
 ### WoW UI System (Lua + FrameXML)
+- [x] [Targeting and pet controls](Docs/InterfaceStatus.md#targeting-and-pet-controls) — verify action timers, refusals, possession, self-casting, melee target changes, raid rank, script notifications and the shared sound preference.
+- [ ] Verify explicit secure button targets, signed cooldown changes, group markers, pullout vehicle rows and multiline color codes.
 - [x] The stock Breath bar shows the server's remaining air, refill and stop. Packaged scenario 75 checks the caption over its fill and waits for the bar to disappear after resurfacing.
 - [x] Wrapped chat rows use the same backing text for layout and painting. Verified the line that previously crashed the client during a dive and the Goldshire chat with indentation toggled (scenarios 75 and 53).
 - [x] Moving a conversation from a player's name menu preserves its history and routes new whispers to the named tab. Packaged scenario 76 uses two server characters and checks the history, tab identity, report eligibility and colors before and after recoloring.

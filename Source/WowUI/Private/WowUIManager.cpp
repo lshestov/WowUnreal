@@ -259,6 +259,14 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	{ return LuaVM?WowLuaApi::CombatLogFlags(WowLuaApi::GetContext(LuaVM->GetState()),Guid):0x80000000u; });
 	if(ConnectionManager) ConnectionManager->PacketHandler.OnCombatLog.BindWeakLambda(this,[this](const FWowCombatEntry& Entry)
 	{ if(LuaVM) FWowCombatLogUi::Dispatch(LuaVM->GetState(),Entry); });
+    if (ConnectionManager) ConnectionManager->PacketHandler.OnPetCastFailureMessage.BindWeakLambda(this, [this](const FWowCombatEntry& Entry)
+    {
+        if (bUILoaded && LuaVM) FWowCombatLogUi::ShowPetCastError(LuaVM->GetState(), Entry);
+    });
+    if (ConnectionManager) ConnectionManager->PacketHandler.OnPetTameFailure.BindWeakLambda(this, [this](uint8 Reason)
+    {
+        if (bUILoaded && EventSystem) EventSystem->FirePetTameFailure(Reason);
+    });
     if(ConnectionManager) ConnectionManager->PacketHandler.OnAttackModeChanged.BindWeakLambda(this,[this](bool Ranged,bool Active)
     {
         if(!bUILoaded || !EventSystem) return;
@@ -287,6 +295,21 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
     });
 	if(ConnectionManager) ConnectionManager->OnLocalCastSent.BindWeakLambda(this,[this](uint32 Spell,uint8 Counter)
 	{if(LuaVM) FWowMacros::CastSent(LuaVM->GetState(),Spell,Counter);});
+    if (ConnectionManager) ConnectionManager->CanContinueMeleeOnTarget.BindWeakLambda(this, [this](uint64 Guid)
+    {
+        const auto* Context = LuaVM ? WowLuaApi::GetContext(LuaVM->GetState()) : nullptr;
+        const auto* Entities = Context ? Context->EntityManager : nullptr;
+        const auto* Target = Entities ? Entities->Find(Guid) : nullptr;
+        const auto* Player = Entities ? Entities->GetLocalPlayer() : nullptr;
+        return Player && Player->GetHealth() > 0 && Target && Target->GetHealth() > 0
+            && WowLuaApi::CanUnitAttack(Context, Player, Target);
+    });
+    if (ConnectionManager) ConnectionManager->ResolveFriendlySpellTarget.BindWeakLambda(this,
+        [this](uint32 Spell, uint64 Target, bool bAutoSelf) -> TOptional<uint64>
+    {
+        return WowLuaApi::ResolveFriendlySpellTarget(LuaVM ? WowLuaApi::GetContext(LuaVM->GetState()) : nullptr,
+            Spell, Target, bAutoSelf);
+    });
     if(ConnectionManager) ConnectionManager->OnResolveActionTarget.BindWeakLambda(this,[this](uint64 Selected)->uint64
     {return LuaVM?WowModifiedClicks::ActionTarget(LuaVM->GetState(),Selected):Selected;});
 	if(ConnectionManager) ConnectionManager->PacketHandler.OnCastResult.BindWeakLambda(this,[this](uint64 Caster,uint32 Spell,uint8 Counter,bool Success,uint8 Reason)

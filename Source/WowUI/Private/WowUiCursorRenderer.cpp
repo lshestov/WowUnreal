@@ -98,7 +98,7 @@ void FWowUiCursorRenderer::Tick(lua_State* L)
     }
     else if (Connection && Connection->HasPendingWorldItemSpell())
         Path = Context.bWorldItemTargetUnderPointer ? TEXT("Interface\\Cursor\\Cast") : TEXT("Interface\\Cursor\\UnableCast");
-    else if(Connection && Connection->HasPendingItemSpell()) Path=TEXT("Interface\\Cursor\\Cast");
+    else if (Connection && (Connection->HasPendingItemSpell() || Connection->HasPendingFriendlySpell())) Path=TEXT("Interface\\Cursor\\Cast");
     else if(Connection && Connection->IsRepairMode()) Path=TEXT("Interface\\Cursor\\Repair");
     else Path=Context.CursorTexture.IsEmpty() ? WorldCursor(L,Context) : Context.CursorTexture;
     const FVector2D Pointer=Frames.GetPointerPosition();

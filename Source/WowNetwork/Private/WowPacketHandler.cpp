@@ -292,6 +292,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(0x0285,&FWowPacketHandler::HandleReceivedMail);
 
     // ── Pet system handlers ─────────────────────────────────────────────────
+    Handlers.Add(WowOpcode::SMSG_PET_TAME_FAILURE,        &FWowPacketHandler::HandlePetTameFailure);
     Handlers.Add(WowOpcode::SMSG_PET_SPELLS,              &FWowPacketHandler::HandlePetSpells);
     Handlers.Add(WowOpcode::SMSG_PET_LEARNED_SPELL,       &FWowPacketHandler::HandlePetLearnedSpell);
     Handlers.Add(WowOpcode::SMSG_PET_UNLEARNED_SPELL,     &FWowPacketHandler::HandlePetUnlearnedSpell);
@@ -799,18 +800,34 @@ void FWowPacketHandler::HandleSpellCooldown(FPacketReader& R)
 
     const uint64 CasterGuid = R.ReadU64();
     const uint8 Flags = R.ReadU8();
-    if (CasterGuid == PetActionBar.PetGuid && HasControlledVehicleActionBar())
+    const bool bOrdinaryPet = CasterGuid == PetActionBar.PetGuid && HasOrdinaryPetActionBar();
+    const bool bVehicle = CasterGuid == PetActionBar.PetGuid && HasControlledVehicleActionBar();
+    if (bOrdinaryPet || bVehicle)
     {
         const double Now = FPlatformTime::Seconds();
+        bool bUpdated = false;
         while (R.CanRead(EntryBytes))
         {
-            const uint32 Spell = R.ReadU32();
-            const uint32 Duration = R.ReadU32();
-            if (!Spell) continue;
-            if (Duration) PetActionBar.SpellCooldownExpirySeconds.Add(Spell, Now + Duration / 1000.0);
-            else PetActionBar.SpellCooldownExpirySeconds.Remove(Spell);
-            NotifySpellCooldownChanged(Spell);
+            const uint32 SpellId = R.ReadU32();
+            uint32 DurationMs = R.ReadU32();
+            if (!SpellId) continue;
+            if (bOrdinaryPet)
+            {
+                if (!DurationMs)
+                {
+                    if (const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId))
+                    {
+                        DurationMs = FMath::Max(Spell->RecoveryTime, Spell->Category ? Spell->CategoryRecoveryTime : 0u);
+                    }
+                }
+                PetActionBar.HeldSpellCooldowns.Remove(SpellId);
+            }
+            if (DurationMs) PetActionBar.SpellCooldowns.Add(SpellId, {Now, DurationMs / 1000.0});
+            else PetActionBar.SpellCooldowns.Remove(SpellId);
+            if (bVehicle) NotifySpellCooldownChanged(SpellId);
+            bUpdated = true;
         }
+        if (bOrdinaryPet && bUpdated) OnPetCooldownEvent.Broadcast();
         return;
     }
     if (!CasterGuid || CasterGuid != EntityManager.LocalPlayerGuid) return;
@@ -858,11 +875,14 @@ void FWowPacketHandler::HandleClearSpellCooldown(FPacketReader& R)
     if (R.Remaining() != 12) return;
     const uint32 SpellId = R.ReadU32();
     const uint64 CasterGuid = R.ReadU64();
-    if (SpellId && CasterGuid == PetActionBar.PetGuid && HasControlledVehicleActionBar())
+    const bool bOrdinaryPet = CasterGuid == PetActionBar.PetGuid && HasOrdinaryPetActionBar();
+    const bool bVehicle = CasterGuid == PetActionBar.PetGuid && HasControlledVehicleActionBar();
+    if (SpellId && (bOrdinaryPet || bVehicle))
     {
         PetActionBar.HeldSpellCooldowns.Remove(SpellId);
-        PetActionBar.SpellCooldownExpirySeconds.Remove(SpellId);
-        NotifySpellCooldownChanged(SpellId);
+        PetActionBar.SpellCooldowns.Remove(SpellId);
+        if (bOrdinaryPet) OnPetCooldownEvent.Broadcast();
+        else NotifySpellCooldownChanged(SpellId);
         return;
     }
     if (!SpellId || !CasterGuid || CasterGuid != EntityManager.LocalPlayerGuid) return;
@@ -2506,7 +2526,7 @@ void FWowPacketHandler::HandlePetSpells(FPacketReader& R)
         {
             const uint32 Id=R.ReadU32(); R.ReadU16(); const uint32 SpellMs=R.ReadU32(),CategoryMs=R.ReadU32(),Ms=FMath::Max(SpellMs,CategoryMs);
             if (Id && (CategoryMs & 0x80000000u)) Incoming.HeldSpellCooldowns.Add(Id);
-            else if(Id && Ms) Incoming.SpellCooldownExpirySeconds.Add(Id,FPlatformTime::Seconds()+Ms/1000.);
+            else if(Id && Ms) Incoming.SpellCooldowns.Add(Id, {FPlatformTime::Seconds(), Ms / 1000.0});
         }
     }
     if(R.CanRead(1)) return;

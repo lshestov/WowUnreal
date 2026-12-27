@@ -1,5 +1,11 @@
 #include "WowPacketHandler.h"
 
+void FWowPacketHandler::HandlePetTameFailure(FPacketReader& R)
+{
+    if (R.Remaining() != 1) return;
+    OnPetTameFailure.ExecuteIfBound(R.ReadU8());
+}
+
 void FWowPacketHandler::HandlePetLearnedSpell(FPacketReader& R)
 {
     HandlePetSpellNotice(R, true);

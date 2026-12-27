@@ -196,6 +196,7 @@ public:
     bool PlayAnimationById(EWowAnimId AnimId, bool bLooping = true);
     float PlayEmoteSequence(uint32 AnimationId);
     bool PlayStandPose(EWowAnimId AnimId, bool bLooping = true);
+    bool PlayMountHoverPose();
 
     /** Character pose from the spell's original precast/cast visual kit. */
     static int32 ResolveSpellAnimation(uint32 SpellId, bool bRelease);

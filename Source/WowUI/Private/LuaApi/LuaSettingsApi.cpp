@@ -88,7 +88,9 @@ struct FNumericOption { const TCHAR* Name; const TCHAR* Default; float Minimum,M
 constexpr FNumericOption UiScale{TEXT("uiscale"), TEXT("1"), .64f, 1.f};
 constexpr FNumericOption UseUiScale{TEXT("useuiscale"), TEXT("0"), 0.f, 1.f};
 constexpr FNumericOption Gamma{TEXT("gamma"), TEXT("1"), .5f, 1.5f};
+constexpr FNumericOption StopAutoAttackOnTargetChange{TEXT("stopautoattackontargetchange"), TEXT("0"), 0.f, 1.f};
 constexpr FNumericOption CameraWater{TEXT("camerawatercollision"), TEXT("1"), 0.f, 1.f};
+constexpr FNumericOption AutoSelfCast{TEXT("autoselfcast"), TEXT("1"), 0.f, 1.f};
 constexpr FNumericOption CameraInvert{TEXT("mouseinvertpitch"), TEXT("0"), 0.f, 1.f};
 constexpr FNumericOption CameraZoom{TEXT("cameradistancemaxfactor"), TEXT("2"),
     UWowCameraOptions::ZoomFactorMin, UWowCameraOptions::ZoomFactorMax};
@@ -290,7 +292,9 @@ const FNumericOption* NumericOption(const FString& Name)
     if (Name == UiScale.Name) return &UiScale;
     if (Name == UseUiScale.Name) return &UseUiScale;
     if (Name == Gamma.Name) return &Gamma;
+    if (Name == StopAutoAttackOnTargetChange.Name) return &StopAutoAttackOnTargetChange;
     if (Name == CameraWater.Name) return &CameraWater;
+    if (Name == AutoSelfCast.Name) return &AutoSelfCast;
     if (Name == CameraInvert.Name) return &CameraInvert;
     if (Name == CameraZoom.Name) return &CameraZoom;
     for(const auto& Option:EffectOptions) if(Name==Option.Name) return &Option;
@@ -299,7 +303,8 @@ const FNumericOption* NumericOption(const FString& Name)
 FString SettingValue(const FString& Name,const FString& Value)
 {
     if (Name == UseUiScale.Name || Name == DesktopGamma || IsPresentationOption(Name)
-        || Name == CameraWater.Name || Name == CameraInvert.Name)
+        || Name == CameraWater.Name || Name == CameraInvert.Name
+        || Name == StopAutoAttackOnTargetChange.Name || Name == AutoSelfCast.Name)
         return Value.ToBool() || FCString::Atoi(*Value) != 0 ? TEXT("1") : TEXT("0");
     if(const auto* Option=NumericOption(Name))
     {
@@ -463,7 +468,7 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
         if(Name==TEXT("environmentdetail")) {Value=FString::SanitizeFloat(Render->GetEnvironmentDetail()); return true;}
     }
     const auto* Settings=UGameUserSettings::GetGameUserSettings();
-    if(Name.StartsWith(TEXT("sound_"))) if(auto* Manager=ResolveAudioManager(L); Manager && Manager->GetUiOption(Name,Value)) return true;
+    if(Name.StartsWith(TEXT("sound_"))) if(auto* Manager=ResolveAudioOutput(L); Manager && Manager->GetUiOption(Name,Value)) return true;
     if(Name==TEXT("extshadowquality") && Settings) Value=FString::FromInt(FMath::Clamp(Settings->GetShadowQuality(),0,4));
     else if(Name==TEXT("ffxglow"))
     {
@@ -478,6 +483,18 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
 }
 void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* SettingsWorld=nullptr)
 {
+    if (Name == AutoSelfCast.Name)
+    {
+        if (auto* C = WowLuaApi::GetContext(L); C && C->ConnectionManager)
+            C->ConnectionManager->bAutoSelfCast = Value == TEXT("1");
+        return;
+    }
+    if (Name == StopAutoAttackOnTargetChange.Name)
+    {
+        if (auto* C = WowLuaApi::GetContext(L); C && C->ConnectionManager)
+            C->ConnectionManager->bStopAutoAttackOnTargetChange = Value == TEXT("1");
+        return;
+    }
     if (Name == CameraWater.Name || Name == CameraInvert.Name || Name == CameraZoom.Name)
     {
         if (auto* Camera = CameraOptions(L, SettingsWorld))
@@ -552,7 +569,7 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
         if(Name==TEXT("particledensity")) {Render->SetParticleDensity(FCString::Atof(*Value)); return;}
         if(Name==TEXT("environmentdetail")) {Render->SetEnvironmentDetail(FCString::Atof(*Value)); return;}
     }
-    if(Name.StartsWith(TEXT("sound_"))) if(auto* Manager=ResolveAudioManager(L); Manager && Manager->SetUiOption(Name,Value)) return;
+    if(Name.StartsWith(TEXT("sound_"))) if(auto* Manager=ResolveAudioOutput(L); Manager && Manager->SetUiOption(Name,Value)) return;
     auto* Settings=UGameUserSettings::GetGameUserSettings(); if(!Settings) return;
     if(Name==TEXT("ffxglow"))
     {
@@ -773,7 +790,7 @@ void WowLuaApi::ReleaseDisplaySettings()
 void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
 {
     MigrateSavedGamma(L);
-    for (const FNumericOption* Option : {&CameraWater, &CameraInvert, &CameraZoom})
+    for (const FNumericOption* Option : {&CameraWater, &CameraInvert, &CameraZoom, &StopAutoAttackOnTargetChange, &AutoSelfCast})
     {
         FString Value = Option->Default;
         Preference(L, Option->Name, Value);
@@ -806,6 +823,7 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
                     const FString Name = Key.Mid(5);
                     if (Name != TEXT("farclip") && Name != FixLagName && Name != TEXT("windowresizelock")
                         && Name != CameraWater.Name && Name != CameraInvert.Name && Name != CameraZoom.Name
+                        && Name != StopAutoAttackOnTargetChange.Name && Name != AutoSelfCast.Name
                         && Name != Gamma.Name && Name != DesktopGamma
                         && !IsInterfaceScaleOption(Name) && !IsDisplayModeOption(Name) && !IsSoundOutputOption(Name))
                         ApplyNative(L, Name, SettingValue(Name, UTF8_TO_TCHAR(lua_tostring(L, -1))), SettingsWorld);

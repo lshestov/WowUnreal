@@ -113,6 +113,70 @@ bool FIdleWowAttackVariations::RunTest(const FString&)
     World->DestroyWorld(false);GEngine->DestroyWorldContext(World);return true;
 }
 
+#if !UE_BUILD_SHIPPING
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowMountHoverReplay, "WowUnreal.Animation.MountHoverReplay",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowMountHoverReplay::RunTest(const FString&)
+{
+    auto Data = MakeShared<FM2Data>();
+    Data->Animations.SetNum(2);
+    Data->AnimationTracks.SetNum(2);
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        auto& Sequence = Data->Animations[Index];
+        Sequence.AnimationId = 41;
+        Sequence.SubAnimationId = uint16(Index);
+        Sequence.Length = 2000;
+        Sequence.Flags = Index == 0 ? 0x20 : 0x21;
+        Sequence.NextAnimation = Index == 0 ? 1 : -1;
+        Sequence.Frequency = Index == 0 ? 28672 : 4095;
+        auto& Track = Data->AnimationTracks[Index];
+        Track.AnimationId = Sequence.AnimationId;
+        Track.SubAnimationId = Sequence.SubAnimationId;
+        Track.Duration = Sequence.Length;
+        Track.BoneTracks.SetNum(1);
+    }
+    // The looping base's replay bounds do not delay its per-cycle roll.
+    Data->Animations[0].MinRepetitions = Data->Animations[0].MaxRepetitions = 9;
+    Data->Animations[1].MinRepetitions = 1;
+    Data->Animations[1].MaxRepetitions = 3;
+    auto* Mesh = NewObject<USkeletalMeshComponent>();
+    auto* Instance = NewObject<UWowM2AnimInstance>(Mesh);
+    Instance->InitializeModel(Data);
+    const auto Check = [&](int32 Variant, float Time)
+    {
+        return Instance->GetM2AnimationId() == 41 && Instance->GetM2VariationId() == Variant &&
+            FMath::IsNearlyEqual(Instance->GetM2Time(), Time, .001f);
+    };
+
+    // Seed 16 rolls 30888 for the rare track, 29149 for 2 repeats from
+    // [1,3), then 23658 for the base track.
+    Instance->SetM2MountHoverSeed(16);
+    TestTrue(TEXT("The authored terminating variant can start a hover"), Instance->PlayM2MountHover() && Check(1, 0.f));
+    Instance->NativeUpdateAnimation(2.25f);
+    TestTrue(TEXT("Authored replay count retains the terminating variation on its second pass"), Check(1, .25f));
+    Instance->NativeUpdateAnimation(2.f);
+    TestTrue(TEXT("The next roll starts only after the terminating replay completes"), Check(0, .25f));
+
+    Instance->PlayM2Animation(41, true);
+    Instance->SetM2MountHoverSeed(0);
+    Instance->NativeUpdateAnimation(2.25f);
+    TestTrue(TEXT("Ordinary SwimIdle keeps its base loop after leaving mount hover, even for the same animation ID"),
+        Check(0, .25f));
+    TestTrue(TEXT("Re-entering hover begins a fresh seeded cycle"), Instance->PlayM2MountHover() && Check(0, 0.f));
+    Instance->NativeUpdateAnimation(2.125f);
+    TestTrue(TEXT("A looping base rolls at the first boundary despite its replay range"), Check(1, .125f));
+
+    Instance->PlayM2Animation(41, true);
+    Data->Animations[1].MinRepetitions = Data->Animations[1].MaxRepetitions = 0;
+    Instance->SetM2MountHoverSeed(81);
+    TestTrue(TEXT("A second seed starts at the terminating variation"), Instance->PlayM2MountHover() && Check(1, 0.f));
+    Instance->NativeUpdateAnimation(4.125f);
+    TestTrue(TEXT("A long frame consumes both distinct rare rolls and preserves the phase of the base that follows"), Check(0, .125f));
+    return true;
+}
+#endif
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowOriginalAttackVariants,"WowUnreal.Animation.OriginalDwarfAttackVariants",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FIdleWowOriginalAttackVariants::RunTest(const FString&)

@@ -1,6 +1,7 @@
 #include "WowM2LightSubsystem.h"
 #include "WowM2Lighting.h"
 #include "WowWmoLighting.h"
+#include "WowRenderSettings.h"
 #include "WowDoodadManager.h"
 #include "WowDoodadMaterials.h"
 #include "WowM2EmitterComponent.h"
@@ -25,7 +26,43 @@ DEFINE_LOG_CATEGORY_STATIC(LogM2Lights,Log,All);
 namespace
 {
 constexpr int32 LightBudget=32, WmoEmitterBudget=16;
+// Visual distance follows the authored size band. Local effects keep their separate budget and range.
 constexpr float DrawDistance=15000, GameObjectEmitterDistance=5000;
+
+struct FWmoPlacementVisibility
+{
+    FVector Center;
+    int32 Level;
+};
+
+FWmoPlacementVisibility GetWmoPlacementVisibility(const FBox& LocalBounds, const FTransform& Transform)
+{
+    if (!LocalBounds.IsValid) return {Transform.GetLocation(), 0};
+    const FBox Bounds = LocalBounds.TransformBy(Transform);
+    return {Bounds.GetCenter(), WowRenderPolicy::DoodadFadeLevel(Bounds.GetSize().GetMax() / FWowCoordinate::SCALE)};
+}
+
+bool IsWmoPlacementInRange(const FVector& Focus, const FTransform& Transform, const FWmoPlacementVisibility& Visibility,
+    float Detail, bool bHasSpatialEffects)
+{
+    const double VisualRange = WowRenderPolicy::DoodadCullDistanceCm(Visibility.Level, Detail);
+    return FVector::DistSquared(Focus, Visibility.Center) < FMath::Square(VisualRange) ||
+        (bHasSpatialEffects && FVector::DistSquared(Focus, Transform.GetLocation()) < FMath::Square(double(DrawDistance)));
+}
+
+void ApplyWmoVisualDistance(UStaticMeshComponent& Component, UWowRenderSettings* Settings, int32 Level)
+{
+    if (Settings)
+    {
+        Settings->RegisterDoodad(&Component, Level);
+        return;
+    }
+    const float Distance = WowRenderPolicy::DoodadCullDistanceCm(Level, 1.f);
+    if (auto* Instances = Cast<UInstancedStaticMeshComponent>(&Component))
+        Instances->SetCullDistances(0, FMath::RoundToInt(Distance));
+    else
+        Component.SetCullDistance(Distance);
+}
 }
 static FIntPoint Cell(const FVector& P) {return FIntPoint(FMath::FloorToInt(P.X/DrawDistance),FMath::FloorToInt(P.Y/DrawDistance));}
 static TAutoConsoleVariable<int32> CVarM2Lights(TEXT("wow.M2Lights.Enabled"),1,TEXT("Render authored M2 point lights"));
@@ -54,6 +91,7 @@ void UWowM2LightSubsystem::QueueWmoModel(USceneComponent* Anchor,const FString& 
     P.PropLight=MoveTemp(PropLight);
     P.Position=Anchor->GetComponentTransform().TransformPosition(Local.GetLocation());
     Pending.FindOrAdd(Cell(P.Position)).Add(MoveTemp(P)); ++PendingCount;
+    bHasPendingMiss = false;
 }
 void UWowM2LightSubsystem::RemoveModel(uint32 Id)
 {
@@ -68,36 +106,139 @@ static void TagWmoPropForTramProbe(UStaticMeshComponent& Component, const FStrin
     if (bCaptureSource) Component.ComponentTags.Add(FName(*FString::Printf(TEXT("WowM2Source:%s"), *ModelPath)));
 }
 
+bool UWowM2LightSubsystem::CanReusePendingMiss(const FVector& Focus, float Detail) const
+{
+    if (!bHasPendingMiss || Focus != PendingMissFocus || Detail != PendingMissDetail) return false;
+    for (const auto& Pair : PendingScanAnchors)
+    {
+        const auto* Anchor = Pair.Key.Get();
+        if (!Anchor || !Anchor->GetComponentTransform().Equals(Pair.Value, 0.0)) return false;
+    }
+    return true;
+}
+
 void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
 {
-    int32 Best=INDEX_NONE; FIntPoint BestCell=FIntPoint::ZeroValue; double Distance=FMath::Square(double(DrawDistance));
-    const FIntPoint Center=Cell(Focus);
-    for(int32 X=-1;X<=1;++X) for(int32 Y=-1;Y<=1;++Y)
+    if (!PendingCount) return;
+    auto* Settings = GetWorld()->GetSubsystem<UWowRenderSettings>();
+    const float Detail = Settings ? Settings->GetEnvironmentDetail() : 1.f;
+    if (CanReusePendingMiss(Focus, Detail)) return;
+
+    // Reuse only a completed miss. On a hit, the next tick can still load the next model.
+    bHasPendingMiss = false;
+    PendingScanAnchors.Reset();
+    // Band 4 is the largest possible distance at any supported detail setting.
+    const double DiscoveryRange = WowRenderPolicy::DoodadCullDistanceCm(4, Detail);
+    const double DiscoveryRangeSquared = FMath::Square(DiscoveryRange);
+    constexpr double EffectsRangeSquared = double(DrawDistance) * DrawDistance;
+    const int32 CellRadius = FMath::CeilToInt(DiscoveryRange / DrawDistance) + 1;
+    int32 Best = INDEX_NONE;
+    FIntPoint BestCell = FIntPoint::ZeroValue;
+    double Nearest = TNumericLimits<double>::Max();
+    const FIntPoint Center = Cell(Focus);
+    for (int32 X = -CellRadius; X <= CellRadius; ++X)
+    for (int32 Y = -CellRadius; Y <= CellRadius; ++Y)
     {
-        const FIntPoint Key=Center+FIntPoint(X,Y); auto* Bucket=Pending.Find(Key); if(!Bucket) continue;
-        PendingCount-=Bucket->RemoveAllSwap([](const auto& P){return !P.Anchor.IsValid();});
-        for(int32 I=0;I<Bucket->Num();++I)
+        const FIntPoint Key = Center + FIntPoint(X, Y);
+        auto* Bucket = Pending.Find(Key);
+        if (!Bucket) continue;
+        PendingCount -= Bucket->RemoveAllSwap([](const FPending& P) { return !P.Anchor.IsValid(); });
+        const USceneComponent* PreviousAnchor = nullptr;
+        const FTransform* AnchorTransform = nullptr;
+        for (int32 I = 0; I < Bucket->Num(); ++I)
         {
-            const double D=FVector::DistSquared(Focus,(*Bucket)[I].Position);
-            if(D<Distance) {Distance=D; Best=I; BestCell=Key;}
+            const auto& P = (*Bucket)[I];
+            const auto* Anchor = P.Anchor.Get();
+            if (Anchor != PreviousAnchor)
+            {
+                PreviousAnchor = Anchor;
+                AnchorTransform = &PendingScanAnchors.FindOrAdd(P.Anchor, Anchor->GetComponentTransform());
+            }
+            const FVector Origin = AnchorTransform->TransformPosition(P.Local.GetLocation());
+            const double Distance = FVector::DistSquared(Focus, Origin);
+            if (Distance >= Nearest) continue;
+
+            if (const auto* Known = WmoModelVisibility.Find(P.Path))
+            {
+                if (!Known->bHasSpatialEffects || Distance >= EffectsRangeSquared)
+                {
+                    const FTransform Transform = P.Local * *AnchorTransform;
+                    const auto Visibility = GetWmoPlacementVisibility(Known->LocalBounds, Transform);
+                    if (!IsWmoPlacementInRange(Focus, Transform, Visibility, Detail, false)) continue;
+                }
+            }
+            else if (Distance >= DiscoveryRangeSquared)
+            {
+                continue;
+            }
+            Nearest = Distance;
+            Best = I;
+            BestCell = Key;
         }
     }
-    if(Best<0) return;
-    // Build at most one nearby model per frame. Repeated props share the
-    // WMO actor's component and retain their model-local transforms.
-    const double Before=FPlatformTime::Seconds();
-    auto& Bucket=Pending.FindChecked(BestCell);
-    const FPending P=MoveTemp(Bucket[Best]);
+    if (Best == INDEX_NONE)
+    {
+        PendingMissFocus = Focus;
+        PendingMissDetail = Detail;
+        bHasPendingMiss = true;
+        return;
+    }
+
+    // Discover at most one model or build one visual per tick. A classification
+    // beyond its own range stays queued so movement or a detail change can activate it.
+    const double Before = FPlatformTime::Seconds();
+    const auto FinishLoad = [this, Before]()
+    {
+        MaxLoadMilliseconds = FMath::Max(MaxLoadMilliseconds, (FPlatformTime::Seconds() - Before) * 1000);
+    };
+    auto& Bucket = Pending.FindChecked(BestCell);
+    const auto& NearestPlacement = Bucket[Best];
+    auto* Anchor = NearestPlacement.Anchor.Get();
+    auto* Owner = Anchor ? Anchor->GetOwner() : nullptr;
+    if (!IsValid(Owner) || Owner->IsActorBeingDestroyed() || !Anchor->IsRegistered())
+    {
+        Bucket.RemoveAtSwap(Best);
+        --PendingCount;
+        return;
+    }
+
+    const auto Model = FWowDoodadManager::GetOrParseM2(NearestPlacement.Path, NearestPlacement.Mpq);
+    if (!Model)
+    {
+        Bucket.RemoveAtSwap(Best);
+        --PendingCount;
+        FinishLoad();
+        return;
+    }
+    const bool HasEmitters = !Model->ParticleEmitters.IsEmpty() || !Model->Ribbons.IsEmpty();
+    auto* ModelVisibility = WmoModelVisibility.Find(NearestPlacement.Path);
+    if (!ModelVisibility)
+    {
+        FWmoModelVisibility Entry;
+        if (Model->BoundingBox.IsValid && !Model->BoundingBox.Min.ContainsNaN() && !Model->BoundingBox.Max.ContainsNaN())
+        {
+            Entry.LocalBounds = FBox(FWowCoordinate::ModelToUE(Model->BoundingBox.Min),
+                FWowCoordinate::ModelToUE(Model->BoundingBox.Max));
+        }
+        else
+        {
+            for (const auto& Vertex : Model->Vertices) Entry.LocalBounds += FWowCoordinate::ModelToUE(Vertex.Position);
+        }
+        Entry.bHasSpatialEffects = HasEmitters || !Model->Lights.IsEmpty();
+        ModelVisibility = &WmoModelVisibility.Add(NearestPlacement.Path, Entry);
+    }
+    const FTransform WorldTransform = NearestPlacement.Local * Anchor->GetComponentTransform();
+    const auto Placement = GetWmoPlacementVisibility(ModelVisibility->LocalBounds, WorldTransform);
+    if (!IsWmoPlacementInRange(Focus, WorldTransform, Placement, Detail, ModelVisibility->bHasSpatialEffects))
+    {
+        FinishLoad();
+        return;
+    }
+    const FPending P = MoveTemp(Bucket[Best]);
     Bucket.RemoveAtSwap(Best);
     --PendingCount;
-    USceneComponent* Anchor=P.Anchor.Get();
-    AActor* Owner=Anchor ? Anchor->GetOwner() : nullptr;
-    if(!IsValid(Owner) || Owner->IsActorBeingDestroyed() || !Anchor->IsRegistered()) return;
-
-    auto Model=FWowDoodadManager::GetOrParseM2(P.Path,P.Mpq);
-    const bool HasEmitters=Model && (!Model->ParticleEmitters.IsEmpty() || !Model->Ribbons.IsEmpty());
     USceneComponent* VisibilityComponent = nullptr;
-    if(Model && !Model->Lights.IsEmpty())
+    if (!Model->Lights.IsEmpty())
     {
         FTransform Local=P.Local;
         if(auto* Mesh=FWowDoodadManager::GetOrCreateStaticMesh(P.Path,P.Mpq,P.Cache,true))
@@ -107,6 +248,7 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
             WowDoodadMaterials::ApplyWmoPropMaterial(*Visual, *Model);
             TagWmoPropForTramProbe(*Visual, P.Path);
             P.PropLight->Bind(Visual);
+            ApplyWmoVisualDistance(*Visual, Settings, Placement.Level);
             Visual->SetCastShadow(true); Visual->RegisterComponent(); Anchor=Visual; Local=FTransform::Identity;
             VisibilityComponent = Visual;
             TArray<FVector> Vertices; TArray<int32> Indices;
@@ -115,9 +257,10 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
         RegisterModel(Anchor,Model,Local);
         UE_LOG(LogM2Lights,Display,TEXT("AuthoredM2Light source=%s lights=%d at=%s"),*P.Path,Model->Lights.Num(),*(Local*Anchor->GetComponentTransform()).GetLocation().ToString());
     }
-    else if(Model)
+    else
     {
-        auto& Visual=WmoVisuals.FindOrAdd(P.Anchor).FindOrAdd(P.Path);
+        // A shared mesh may cross a size band when the placement is rotated or scaled.
+        auto& Visual = WmoVisuals.FindOrAdd(P.Anchor).FindOrAdd(P.Path).Band[Placement.Level];
         if(!Visual.IsValid())
         {
             if(auto* Mesh=FWowDoodadManager::GetOrCreateStaticMesh(P.Path,P.Mpq,P.Cache,true))
@@ -131,7 +274,7 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
                 WowDoodadMaterials::ApplyWmoPropMaterial(*Instanced, *Model);
                 TagWmoPropForTramProbe(*Instanced, P.Path);
                 Instanced->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-                Instanced->SetCullDistances(0,DrawDistance);
+                ApplyWmoVisualDistance(*Instanced, Settings, Placement.Level);
                 Instanced->SetCastShadow(true);
                 Instanced->RegisterComponent();
                 Visual=Instanced;
@@ -145,8 +288,11 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
             TArray<TSharedPtr<FWowWmoPropLight>> Lights{P.PropLight};
             if(!HasEmitters) PendingCount-=Bucket.RemoveAllSwap([&](const FPending& Candidate)
             {
-                if(Candidate.Anchor!=P.Anchor || Candidate.Path!=P.Path ||
-                    FVector::DistSquared(Focus,Candidate.Position)>=FMath::Square(double(DrawDistance))) return false;
+                if (Candidate.Anchor != P.Anchor || Candidate.Path != P.Path) return false;
+                const FTransform Transform = Candidate.Local * Anchor->GetComponentTransform();
+                const auto OtherPlacement = GetWmoPlacementVisibility(ModelVisibility->LocalBounds, Transform);
+                if (OtherPlacement.Level != Placement.Level ||
+                    !IsWmoPlacementInRange(Focus, Transform, OtherPlacement, Detail, false)) return false;
                 Transforms.Add(Candidate.Local);
                 Lights.Add(Candidate.PropLight);
                 return true;
@@ -161,7 +307,7 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
     {
         WmoEmitters.Add({P, Model, VisibilityComponent ? VisibilityComponent : P.Anchor.Get()});
     }
-    MaxLoadMilliseconds=FMath::Max(MaxLoadMilliseconds,(FPlatformTime::Seconds()-Before)*1000);
+    FinishLoad();
 }
 
 TArray<int32> UWowM2LightSubsystem::SelectWmoEmitters(const FVector& Focus) const
@@ -334,5 +480,7 @@ void UWowM2LightSubsystem::Deinitialize()
     for(auto& Pair:Active) if(Pair.Value.Light.IsValid()) Pair.Value.Light->DestroyComponent();
     for(auto& Source:WmoEmitters) if(Source.Effect.IsValid()) Source.Effect->DestroyComponent();
     WmoEmitters.Reset();
-    Active.Reset(); Sources.Reset(); Pending.Reset(); PendingCount=0; WmoVisuals.Reset(); Super::Deinitialize();
+    Active.Reset(); Sources.Reset(); Pending.Reset(); PendingCount=0;
+    PendingScanAnchors.Reset(); bHasPendingMiss = false;
+    WmoModelVisibility.Reset(); WmoVisuals.Reset(); Super::Deinitialize();
 }

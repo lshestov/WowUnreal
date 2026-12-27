@@ -14,6 +14,10 @@ class WOWASSETS_API UWowM2AnimInstance : public UAnimInstance
 public:
     void InitializeModel(TSharedPtr<const FM2Data> InModel);
     bool PlayM2Animation(int32 AnimationId, bool bLooping, float StartProgress = 0.f);
+    bool PlayM2MountHover();
+#if !UE_BUILD_SHIPPING
+    void SetM2MountHoverSeed(int32 Seed) { MountHoverRandom.Initialize(Seed); }
+#endif
     bool PlayM2GameObjectState(int32 AnimationId, bool bInitial);
     bool HasM2GameObjectReferencePose(int32 AnimationId) const;
     bool SetM2KeyBoneLoop(uint64 Owner, int32 KeyBoneId, int32 AnimationId);
@@ -60,6 +64,16 @@ private:
     float BlendElapsed = 0;
     bool bLoop = true;
     FRandomStream VariationRandom;
+    FRandomStream MountHoverRandom;
+    bool bMountHover = false;
+    bool bMountHoverReselect = false;
+    double MountHoverElapsed = 0.0;
+    double MountHoverCycleLength = 0.0;
+    double MountHoverHoldAfterBoundary = -1.0;
+    int32 MountHoverBlendTrack = INDEX_NONE;
+    float MountHoverBlendRate = 1.f;
+    double MountHoverBlendHoldAfter = -1.0;
+    float PrimaryBlendDuration = BlendDuration;
     int32 SpellTrackIndex = INDEX_NONE, SpellNextTrackIndex = INDEX_NONE;
     float SpellTime = 0, SpellBlendElapsed = 0, SpellFadeElapsed = 0, SpellLowerBodyWeight = 0;
     bool bSpellLoop = false, bSpellNextLoop = false, bSpellIntro = false, bSpellFadingOut = false;
@@ -78,6 +92,9 @@ private:
     void SetPrimaryClip(int32 Clip, int32 ReferenceSequence, bool bLooping, float StartProgress, bool bBlend = true);
     TArray<bool> GetBoneSubtreeMask(int32 RootBone) const;
     void SampleClip(int32 Clip, float Time, TArray<FTransform>& OutPose, bool UseGlobalClock=true) const;
+    void BeginMountHoverCycle(int32 Clip);
+    void AdvanceMountHover(float DeltaSeconds);
+    void AdvancePrimaryBlend(float DeltaSeconds);
     void UpdateSpellAnimation(float DeltaSeconds);
     static constexpr float BlendDuration = 0.12f;
 };

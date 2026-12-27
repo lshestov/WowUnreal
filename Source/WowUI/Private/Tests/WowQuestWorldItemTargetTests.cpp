@@ -2,6 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
 #include "../LuaApi/LuaApiRegistry.h"
+#include "../WowModifiedClicks.h"
+#include "InputCoreTypes.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -98,6 +100,109 @@ bool FWowQuestWorldItemTargetTest::RunTest(const FString&)
     TestTrue(TEXT("Remove targeting on inventory change before any send"),
         Lua.ExecuteString(TEXT("assert(not SpellIsTargeting())")) && !Connection->TargetWorldItemSpell(FlameGuid) &&
         Socket.SendQueue.IsEmpty());
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowAutoSelfCastTest, "WowUnreal.Hud.AutoSelfCastTargetPreference",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FWowAutoSelfCastTest::RunTest(const FString&)
+{
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsDeferredLoaded())
+    {
+        FString Path;
+        FMpqManager Mpq;
+        if (!TestTrue(TEXT("Load original Wrath DBCs"), FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path)
+            && Mpq.Initialize(Path))) return false;
+        if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+        Dbc.LoadDeferred(Mpq);
+    }
+    constexpr uint32 Renew = 139;
+    constexpr uint32 Fireball = 133;
+    if (!TestTrue(TEXT("The original Renew and Fireball are available"),
+        Dbc.Spells().GetById(Renew) && Dbc.Spells().GetById(Fireball))) return false;
+
+    TStrongObjectPtr<UWowConnectionManager> Client{NewObject<UWowConnectionManager>()};
+    Client->State = EWowSessionState::WorldInGame;
+    Client->WorldSocket = MakeShared<FWowWorldSocket, ESPMode::ThreadSafe>();
+    auto& Socket = *Client->WorldSocket;
+    auto& Handler = Client->PacketHandler;
+    auto& Entities = Handler.EntityManager;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    auto& Enemy = Entities.PromoteToTyped(2, WowTypeMask::UNIT);
+    auto& Friend = Entities.PromoteToTyped(3, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Player.SetField(UnitField::FACTIONTEMPLATE, 1);
+    Enemy.SetField(UnitField::FACTIONTEMPLATE, 14);
+    Friend.SetField(UnitField::FACTIONTEMPLATE, 1);
+    Player.SetField(UnitField::HEALTH, 50);
+    Enemy.SetField(UnitField::HEALTH, 50);
+    Friend.SetField(UnitField::HEALTH, 50);
+    Handler.KnownSpells.Add(Renew);
+    Handler.KnownSpells.Add(Fireball);
+    Handler.ActionButtons.Add(Renew);
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize FrameXML Lua"), Lua.Initialize())) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Client.Get();
+    Context.EntityManager = &Entities;
+    Context.FocusGuid = Enemy.Guid;
+    bool bAlt = false;
+    bool bControl = false;
+    Context.KeyDown = [&](const FKey& Key) { return (bAlt && Key == EKeys::LeftAlt) || (bControl && Key == EKeys::LeftControl); };
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); };
+    Client->ResolveFriendlySpellTarget.BindLambda([&](uint32 Spell, uint64 Target, bool bAutoSelf)
+    { return WowLuaApi::ResolveFriendlySpellTarget(&Context, Spell, Target, bAutoSelf); });
+    Client->OnResolveActionTarget.BindLambda([&](uint64 Selected)
+    { return WowModifiedClicks::ActionTarget(Lua.GetState(), Selected); });
+    const auto Cast = [&](uint32 ExpectedSpell, uint64 ExpectedTarget)
+    {
+        FWowWorldSocket::FQueuedPacket Packet;
+        if (!Socket.SendQueue.Dequeue(Packet) || Packet.Opcode != WowOpcode::CMSG_CAST_SPELL ||
+            Packet.Frame.Num() < 16) return false;
+        TArray<uint8> Payload(Packet.Frame.GetData() + 6, Packet.Frame.Num() - 6);
+        FPacketReader Reader(Payload);
+        Reader.ReadU8();
+        const uint32 Spell = Reader.ReadU32();
+        Reader.ReadU8();
+        const uint32 Mask = Reader.ReadU32();
+        const uint64 Target = Mask ? Reader.ReadPackedGuid() : 0;
+        return Spell == ExpectedSpell && Mask == (ExpectedTarget ? 2u : 0u) && Target == ExpectedTarget &&
+            Reader.Remaining() == 0 && Socket.SendQueue.IsEmpty();
+    };
+    TestTrue(TEXT("12340 defaults to automatic self cast"),
+        Lua.ExecuteString(TEXT("assert(GetCVar('autoSelfCast') == '1' and GetCVarDefault('autoSelfCast') == '1')")));
+    TestTrue(TEXT("With no selection the action slot casts on self"),
+        Client->UseActionSlot(0) && Cast(Renew, 1) && Client->GetTargetGuid() == 0);
+    Client->TargetGuid = Enemy.Guid;
+    TestTrue(TEXT("Hostile selection falls back to self without selecting self"),
+        Lua.ExecuteString(TEXT("CastSpellByID(139)")) && Cast(Renew, 1) && Client->GetTargetGuid() == int64(Enemy.Guid));
+    Client->PendingGroundSpell = 42940;
+    TestTrue(TEXT("Off replaces the ground reticle and waits without a server fallback packet"),
+        Lua.ExecuteString(TEXT("SetCVar('autoSelfCast', '0'); CastSpellByID(139); assert(SpellIsTargeting())")) &&
+        Client->HasPendingFriendlySpell() && !Client->HasPendingGroundSpell() && Socket.SendQueue.IsEmpty());
+    TestTrue(TEXT("A manual friendly unit cast preserves the selected enemy"),
+        Lua.ExecuteString(TEXT("SpellTargetUnit('player'); assert(not SpellIsTargeting())")) &&
+        Cast(Renew, 1) && Client->GetTargetGuid() == int64(Enemy.Guid));
+    Client->TargetGuid = 0;
+    TestTrue(TEXT("Off without selection also waits for a target and can be canceled"),
+        Lua.ExecuteString(TEXT("CastSpellByID(139); assert(SpellIsTargeting()); SpellStopTargeting(); assert(not SpellIsTargeting())")) &&
+        Socket.SendQueue.IsEmpty());
+
+    TestTrue(TEXT("Enable the CVar again through FrameXML"), Lua.ExecuteString(TEXT("SetCVar('autoSelfCast', '1')")));
+    Client->TargetGuid = Friend.Guid;
+    TestTrue(TEXT("A usable friendly selection stays the cast target"), Client->UseActionSlot(0) && Cast(Renew, 3));
+    TestTrue(TEXT("Explicit macro target is not rewritten"), Lua.ExecuteString(TEXT("CastSpellByID(139, 'focus')")) && Cast(Renew, 2));
+    bAlt = true;
+    TestTrue(TEXT("SELFCAST overrides a friendly selection"), Client->UseActionSlot(0) && Cast(Renew, 1));
+    bAlt = false;
+    bControl = true;
+    TestTrue(TEXT("FOCUSCAST precedes the automatic fallback"),
+        Lua.ExecuteString(TEXT("SetModifiedClick('FOCUSCAST', 'CTRL')")) && Client->UseActionSlot(0) && Cast(Renew, 2));
+    bControl = false;
+    Client->TargetGuid = Enemy.Guid;
+    TestTrue(TEXT("Harmful spells preserve their enemy target"),
+        Lua.ExecuteString(TEXT("CastSpellByID(133)")) && Cast(Fireball, 2));
     return true;
 }
 #endif

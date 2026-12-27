@@ -106,7 +106,7 @@ bool FWowPetTooltipsTest::RunTest(const FString&)
         assert(select(3,GameTooltip:GetSpell())==3110 and not pcall(GameTooltip.SetPetAction,GameTooltip,'invalid'))
     )lua")))) return false;
 
-    Packets.PetActionBar.SpellCooldownExpirySeconds.Add(3110, FPlatformTime::Seconds() + 30.0);
+    Packets.PetActionBar.SpellCooldowns.Add(3110, {FPlatformTime::Seconds(), 30.0});
     TestTrue(TEXT("A remaining pet cooldown adds the localized countdown and returns 1"), Lua.ExecuteString(TEXT(R"lua(
         assert(GameTooltip:SetPetAction(2)==1 and HasPetTooltipLine('Cooldown remaining:'))
     )lua"), TEXT("=PetTooltipCooldown")));

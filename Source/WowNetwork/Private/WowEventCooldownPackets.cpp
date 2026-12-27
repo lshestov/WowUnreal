@@ -64,7 +64,7 @@ void FWowPacketHandler::HandleCooldownEvent(FPacketReader& R)
             if (const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId))
             {
                 const uint32 Milliseconds = FMath::Max(Spell->RecoveryTime, Spell->CategoryRecoveryTime);
-                if (Milliseconds) PetActionBar.SpellCooldownExpirySeconds.Add(SpellId, FPlatformTime::Seconds() + Milliseconds / 1000.0);
+                if (Milliseconds) PetActionBar.SpellCooldowns.Add(SpellId, {FPlatformTime::Seconds(), Milliseconds / 1000.0});
             }
         }
         OnPetCooldownEvent.Broadcast();

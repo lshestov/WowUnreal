@@ -278,6 +278,7 @@ public:
     FThreatEvents TakeThreatEvents();
     void ResetThreatState();
     FOnWowCombatLog OnCombatLog;
+    FOnWowCombatLog OnPetCastFailureMessage;
     FOnWowCombatFlags OnResolveCombatFlags;
     FOnWowCastResult OnCastResult;
     FOnWowCastState OnCastState;
@@ -872,6 +873,7 @@ public:
 
     /** Current pet action bar state */
     FWowPetActionBarState PetActionBar;
+    bool HasOrdinaryPetActionBar() const;
     bool HasControlledVehicleActionBar() const;
     const FWowPetActionSlot* GetControlledVehicleActionSlot(int32 Index) const;
     bool RequestControlledVehicleCast(int32 Slot, uint8 Counter, uint64 TargetGuid, const FVector* Ground = nullptr,
@@ -993,6 +995,8 @@ public:
     FOnDuelUpdated OnDuelUpdated;
     FOnPetBarUpdated OnPetBarUpdated;
     FOnPetSpellNotice OnPetSpellNotice;
+    DECLARE_DELEGATE_OneParam(FOnPetTameFailure, uint8);
+    FOnPetTameFailure OnPetTameFailure;
     FOnBankOpened OnBankOpened;
     DECLARE_MULTICAST_DELEGATE_OneParam(FBankSlotResult,uint32);
     FBankSlotResult OnBankSlotResult;
@@ -1775,6 +1779,7 @@ private:
     void HandlePetLearnedSpell(FPacketReader& R);
     void HandlePetUnlearnedSpell(FPacketReader& R);
     void HandlePetSpellNotice(FPacketReader& R, bool bLearned);
+    void HandlePetTameFailure(FPacketReader& R);
 
     // ── Duel system handlers ────────────────────────────────────────────────
     void HandleDuelRequested(FPacketReader& R);

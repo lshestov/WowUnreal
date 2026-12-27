@@ -100,9 +100,20 @@ public:
 
     /** Set target selection */
     UFUNCTION(BlueprintCallable) void SendSetSelection(int64 TargetGuid);
+    /** Return true when this selection already sent a swing at the new target. */
+    bool SetSelectionAndUpdateMelee(int64 InTargetGuid);
+    bool bStopAutoAttackOnTargetChange = false;
+    DECLARE_DELEGATE_RetVal_OneParam(bool, FCanContinueMeleeOnTarget, uint64);
+    FCanContinueMeleeOnTarget CanContinueMeleeOnTarget;
 
     /** Cast a spell on the current target (or self if no target) */
     UFUNCTION(BlueprintCallable) void SendCastSpell(int32 SpellId, int64 TargetGuid = 0);
+    bool bAutoSelfCast = true;
+    DECLARE_DELEGATE_RetVal_ThreeParams(TOptional<uint64>, FResolveFriendlySpellTarget, uint32, uint64, bool);
+    FResolveFriendlySpellTarget ResolveFriendlySpellTarget;
+    bool HasPendingFriendlySpell() const { return PendingFriendlySpell != 0; }
+    bool TargetFriendlySpell(uint64 Guid);
+    void CancelFriendlySpell();
     TOptional<uint8> SendTradeSkillCast(uint32 SpellId);
     bool HasPendingGroundSpell() const {return PendingGroundSpell!=0;}
     void CancelGroundSpell() {if(PendingGroundSpell) {PendingGroundSpell=0; PendingVehicleGroundSlot=INDEX_NONE; PendingVehicleGroundCaster=0; OnCursorChanged.Broadcast();}}
@@ -442,6 +453,7 @@ private:
     friend class FIdleWowGuildBankLogRefreshTest;
     friend class FIdleWowGuildBankAdministrationTest;
     friend class FWowQuestWorldItemTargetTest;
+    friend class FWowAutoSelfCastTest;
     friend class FWowWorldEntryRecoveryTest;
     friend class FWowWorldSocketRecoveryTest;
     friend class AWowLoginTestGameMode;
@@ -516,6 +528,7 @@ private:
         bool bWorldObject = false;
     };
     FPendingItemSpell PendingItemSpell;
+    uint32 PendingFriendlySpell = 0;
     const FWowItemEntity* ResolvePendingItemSpellSource() const;
     FCursorPayloadState CursorPayload;
     bool RepairCursor=false;

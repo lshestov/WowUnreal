@@ -253,7 +253,7 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
                 else if (Flags & WowMovementFlags::STRAFE_RIGHT) Clip = EWowAnimId::SwimRight;
                 else if (Flags & WowMovementFlags::BACKWARD) Clip = EWowAnimId::SwimBackward;
                 else if (Flags & WowMovementFlags::FORWARD) Clip = EWowAnimId::Swim;
-                bFlightPose = Animation->PlayStandPose(Clip);
+                bFlightPose = Clip == EWowAnimId::SwimIdle ? Animation->PlayMountHoverPose() : Animation->PlayStandPose(Clip);
                 if (bFlightPose && !Mounted->bFlightReported && IsMountAuditEnabled())
                     UE_LOG(LogWowMountPresentation, Log, TEXT("mount-flight display=%u animation=%d"), DisplayId, int32(Clip));
                 Mounted->bFlightReported = bFlightPose;
@@ -369,6 +369,28 @@ bool FIdleWowMountedActors::RunTest(const FString&)
         auto* LocalRider = Cast<AWowPlayerCharacter>(Rider);
         auto* Runtime = MountAnimation->GetRuntimeInstance();
         if (!TestNotNull(TEXT("The mount evaluates the original M2 sequences at runtime"), Runtime)) return;
+        const auto* HoverBase = Model ? Model->Animations.FindByPredicate([](const FM2AnimSequence& Sequence)
+            { return Sequence.AnimationId == 41 && Sequence.SubAnimationId == 0; }) : nullptr;
+        const auto* HoverAlt = Model ? Model->Animations.FindByPredicate([](const FM2AnimSequence& Sequence)
+            { return Sequence.AnimationId == 41 && Sequence.SubAnimationId == 1; }) : nullptr;
+        if (!TestTrue(TEXT("Original 12340 gryphon has a 2 second 7:1 hover family with 150 ms blend and a terminating alternative"),
+            HoverBase && HoverAlt && HoverBase->Length == 2000 && HoverAlt->Length == 2000 &&
+            HoverBase->Frequency == 28672 && HoverAlt->Frequency == 4095 &&
+            HoverBase->BlendTimeMs == 150 && HoverAlt->BlendTimeMs == 150 &&
+            !(HoverBase->Flags & 1) && (HoverAlt->Flags & 1) &&
+            HoverAlt->MinRepetitions == 0 && HoverAlt->MaxRepetitions == 0)) return;
+        TestTrue(TEXT("The linked source variations consume the real 15-bit weight ranges, with base on the last roll"), [&]()
+        {
+            const auto Variant = [&](uint32 Roll)
+            {
+                const int32 Index = UWowM2AnimInstance::SelectM2Variation(*Model, 41, Roll);
+                return Model->AnimationTracks.IsValidIndex(Index) ? int32(Model->AnimationTracks[Index].SubAnimationId) : -1;
+            };
+            return Variant(28671) == 0 && Variant(28672) == 1 && Variant(32766) == 1 && Variant(32767) == 0;
+        }());
+#if !UE_BUILD_SHIPPING
+        Runtime->SetM2MountHoverSeed(0);
+#endif
         if (!LocalRider)
         {
             const auto& Skeleton = MountMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
@@ -452,6 +474,36 @@ bool FIdleWowMountedActors::RunTest(const FString&)
             TestTrue(TEXT("An observer sees pure vertical flight level regardless of retained movement pitch"),
                 FMath::IsNearlyZero(MountMesh->GetRightVector().Z, .001));
         }
+#if !UE_BUILD_SHIPPING
+        TestTrue(TEXT("Both local and observed stationary flight enter the first seeded base cycle"),
+            Runtime->GetM2AnimationId() == 41 && Runtime->GetM2VariationId() == 0 && Runtime->GetM2Time() <= .25f);
+        Runtime->NativeUpdateAnimation(.625f - Runtime->GetM2Time());
+        TArray<FTransform> BasePose, VariantPose;
+        Runtime->SampleLocalPose(BasePose);
+        Runtime->NativeUpdateAnimation(1.25f);
+        for (int32 Tick = 0; Tick < 12; ++Tick) Controller->UpdateMountedActor(Entity, *Rider, *Animation);
+        TestTrue(TEXT("Polling the mount preserves the first cycle's variation and clock"),
+            Runtime->GetM2VariationId() == 0 && FMath::IsNearlyEqual(Runtime->GetM2Time(), 1.875f, .001f));
+        Runtime->NativeUpdateAnimation(.25f);
+        TestTrue(TEXT("Crossing the cycle boundary selects the seeded rare variation and preserves 125 ms of elapsed time"),
+            Runtime->GetM2VariationId() == 1 && FMath::IsNearlyEqual(Runtime->GetM2Time(), .125f, .001f));
+        Runtime->NativeUpdateAnimation(.5f);
+        Runtime->SampleLocalPose(VariantPose);
+        const auto& MountSkeleton = MountMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
+        const int32 OuterWing = MountSkeleton.FindBoneIndex(FWowSkeletalMeshBuilder::GetBoneName(34));
+        bool bDifferentWing = false;
+        for (int32 Bone = OuterWing; BasePose.IsValidIndex(Bone) && VariantPose.IsValidIndex(Bone);
+            Bone = MountSkeleton.GetParentIndex(Bone))
+        {
+            if (!BasePose[Bone].Equals(VariantPose[Bone], .01f)) bDifferentWing = true;
+        }
+        TestTrue(TEXT("At the same 625 ms wing phase the variants evaluate different authored bone poses"), bDifferentWing);
+        Runtime->NativeUpdateAnimation(1.5f);
+        Controller->UpdateMountedActor(Entity, *Rider, *Animation);
+        TestTrue(TEXT("The rare play-once clip completes and base flight resumes at 125 ms"),
+            Runtime->GetM2VariationId() == 0 && FMath::IsNearlyEqual(Runtime->GetM2Time(), .125f, .001f) &&
+            Animation->GetRuntimeInstance()->GetM2AnimationId() == 91);
+#endif
         const FVector RiderBefore = RiderMesh->GetComponentLocation();
         Rider->AddActorWorldOffset(FVector(100, 50, 30));
         TestTrue(TEXT("Mount and attached controls follow a moving actor without changing its authoritative root"),

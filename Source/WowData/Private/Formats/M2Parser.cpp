@@ -176,8 +176,8 @@ struct FM2AnimSequenceRaw
 	float  MoveSpeed;
 	uint32 Flags;
 	uint32 Frequency;
-	uint32 MinRepetitions;
-	uint32 MaxRepetitions;
+	int32 MinRepetitions;
+	int32 MaxRepetitions;
 	uint32 BlendTime;
 	float  BoundsMin[3];
 	float  BoundsMax[3];
@@ -521,6 +521,9 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
             Dst.MoveSpeed = Src.MoveSpeed;
             Dst.Flags = Src.Flags;
             Dst.Frequency = Src.Frequency;
+            Dst.MinRepetitions = Src.MinRepetitions;
+            Dst.MaxRepetitions = Src.MaxRepetitions;
+            Dst.BlendTimeMs = Src.BlendTime;
             Dst.NextAnimation = Src.NextAnimation;
             Dst.AliasNext = Src.AliasNext;
             Dst.BoundsMaxZ = Src.BoundsMax[2];

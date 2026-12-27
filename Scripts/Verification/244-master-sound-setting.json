@@ -1,0 +1,37 @@
+{
+  "description": "Two FrameXML and login names control one native master switch on a temporary profile. No endpoint or OS state changes.",
+  "qaClass": 1,
+  "qaLevel": 8,
+  "qaPosition": {
+    "map": 0,
+    "x": -8949.95,
+    "y": -132.493,
+    "z": 83.5312,
+    "facing": 0
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 100
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq'))\nlocal master=GetCVar('Sound_EnableAllSound')\nlocal music=GetCVar('Sound_EnableMusic')\nassert(master=='1' and GetCVar('sound_enableall')==master)\nSetCVar('Sound_EnableAllSound',0)\nassert(GetCVar('sound_enableall')=='0' and GetCVar('Sound_EnableAllSound')=='0' and GetCVar('Sound_EnableMusic')==music)\nprint('QA_MASTER stock-off, preserved music '..tostring(music))\nReloadUI()"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetCVar('Sound_EnableAllSound')=='0' and GetCVar('sound_enableall')=='0')\nSetCVar('Sound_EnableAll',1)\nassert(GetCVar('sound_enableall')=='1' and GetCVar('Sound_EnableAllSound')=='1')\nSetCVar('Sound_EnableAllSound',0)\nSetCVar('Sound_EnableAllSound',1)\nassert(GetCVar('sound_enableall')=='1' and GetCVar('Sound_EnableAllSound')=='1')\nprint('QA_MASTER reload and restore')"
+    }
+  ]
+}

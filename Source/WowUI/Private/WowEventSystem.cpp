@@ -72,6 +72,39 @@ namespace
 		SavedGlobals.Reset();
 	}
 
+	static const char* GetLuaErrorText(lua_State* L, size_t* Length = nullptr)
+	{
+		if (lua_type(L, -1) == LUA_TSTRING)
+		{
+			return lua_tolstring(L, -1, Length);
+		}
+		static constexpr char Fallback[] = "non-string Lua error";
+		if (Length)
+		{
+			*Length = sizeof(Fallback) - 1;
+		}
+		return Fallback;
+	}
+
+	struct FLuaErrorMessage
+	{
+		const char* Text = nullptr;
+		size_t Length = 0;
+	};
+
+	static int CallInstalledLuaErrorHandler(lua_State* L)
+	{
+		const auto* Message = static_cast<const FLuaErrorMessage*>(lua_touserdata(L, 1));
+		lua_pushliteral(L, "_ERRORHANDLER");
+		lua_rawget(L, LUA_GLOBALSINDEX);
+		if (lua_isfunction(L, -1))
+		{
+			lua_pushlstring(L, Message->Text, Message->Length);
+			lua_call(L, 1, 0);
+		}
+		return 0;
+	}
+
 	static void SetWowHandlerGlobals(lua_State* L, int32 SelfIndex, int32 EventIndex, const TArray<int32>& ArgIndices, TArray<FLuaSavedGlobal>& SavedGlobals)
 	{
 		SavedGlobals.Reset();
@@ -365,6 +398,26 @@ void FWowEventSystem::FireEventBoolean(const FString& EventName,bool Value)
 #endif
 }
 
+void FWowEventSystem::NotifyLuaErrorHandler(lua_State* L, int32 ErrorStatus)
+{
+#if HAS_LUA
+	if (ErrorStatus == LUA_ERRMEM || bInLuaErrorHandler)
+	{
+		return;
+	}
+
+	TGuardValue<bool> InHandler(bInLuaErrorHandler, true);
+	// The failed call's error stays on the caller's stack. Protect both handler lookup and execution.
+	FLuaErrorMessage Message;
+	Message.Text = GetLuaErrorText(L, &Message.Length);
+	if (lua_cpcall(L, CallInstalledLuaErrorHandler, &Message) != 0)
+	{
+		lua_pop(L, 1);
+		UE_LOG(LogWowEvent, Warning, TEXT("Lua error handler failed"));
+	}
+#endif
+}
+
 void FWowEventSystem::FireEventTyped(const FString& EventName,TFunctionRef<int32(lua_State*)> PushArguments)
 {
 	const TSet<int64>* Handles = EventRegistrations.Find(EventName);
@@ -451,16 +504,14 @@ void FWowEventSystem::FireEventTyped(const FString& EventName,TFunctionRef<int32
 		TArray<FLuaSavedGlobal> SavedGlobals;
 		SetWowHandlerGlobals(L, SelfIndex, EventIndex, LegacyArgIndices, SavedGlobals);
 		const double Started=FPlatformTime::Seconds();
-		if (lua_pcall(L, NumArgs, 0, 0) != 0)
+		const int32 ErrorStatus = lua_pcall(L, NumArgs, 0, 0);
+		RestoreLuaGlobals(L, SavedGlobals);
+		if (ErrorStatus != 0)
 		{
-			RestoreLuaGlobals(L, SavedGlobals);
 			UE_LOG(LogWowEvent, Error, TEXT("OnEvent error [frame %lld] %s: %s"),
-				Handle, *EventName, UTF8_TO_TCHAR(lua_tostring(L, -1)));
+				Handle, *EventName, UTF8_TO_TCHAR(GetLuaErrorText(L)));
+			NotifyLuaErrorHandler(L, ErrorStatus);
 			lua_pop(L, 1);
-		}
-		else
-		{
-			RestoreLuaGlobals(L, SavedGlobals);
 		}
 
 		const double Milliseconds=(FPlatformTime::Seconds()-Started)*1000;
@@ -1160,16 +1211,16 @@ bool FWowEventSystem::RunFrameScript(int64 Handle, const FString& ScriptName, co
 
 	TArray<FLuaSavedGlobal> SavedGlobals;
 	SetWowHandlerGlobals(L, SelfIndex, 0, LegacyArgIndices, SavedGlobals);
-	if (lua_pcall(L, NumArgs, 0, 0) != 0)
+	const int32 ErrorStatus = lua_pcall(L, NumArgs, 0, 0);
+	RestoreLuaGlobals(L, SavedGlobals);
+	if (ErrorStatus != 0)
 	{
-		RestoreLuaGlobals(L, SavedGlobals);
-		const char* Err = lua_tostring(L, -1);
 		UE_LOG(LogWowEvent, Error, TEXT("RunFrameScript error [%lld] %s: %s"),
-			Handle, *ScriptName, Err ? UTF8_TO_TCHAR(Err) : TEXT("unknown"));
+			Handle, *ScriptName, UTF8_TO_TCHAR(GetLuaErrorText(L)));
+		NotifyLuaErrorHandler(L, ErrorStatus);
 		lua_pop(L, 1);
 		return false;
 	}
-	RestoreLuaGlobals(L, SavedGlobals);
 	return true;
 #else
 	return false;
@@ -1220,17 +1271,16 @@ bool FWowEventSystem::RunFrameClickScript(int64 Handle, const FString& ScriptNam
 
 	TArray<FLuaSavedGlobal> SavedGlobals;
 	SetWowHandlerGlobals(L, SelfIndex, 0, LegacyArgIndices, SavedGlobals);
-	if (lua_pcall(L, NumArgs, 0, 0) != 0)
+	const int32 ErrorStatus = lua_pcall(L, NumArgs, 0, 0);
+	RestoreLuaGlobals(L, SavedGlobals);
+	if (ErrorStatus != 0)
 	{
-		RestoreLuaGlobals(L, SavedGlobals);
-		const char* Err = lua_tostring(L, -1);
 		UE_LOG(LogWowEvent, Error, TEXT("RunFrameClickScript error [%lld] %s: %s"),
-			Handle, *ScriptName, Err ? UTF8_TO_TCHAR(Err) : TEXT("unknown"));
+			Handle, *ScriptName, UTF8_TO_TCHAR(GetLuaErrorText(L)));
+		NotifyLuaErrorHandler(L, ErrorStatus);
 		lua_pop(L, 1);
 		return false;
 	}
-
-	RestoreLuaGlobals(L, SavedGlobals);
 	return true;
 #else
 	return false;
@@ -1947,15 +1997,15 @@ void FWowEventSystem::TickOnUpdate(float DeltaTime)
 		TArray<FLuaSavedGlobal> SavedGlobals;
 		SetWowHandlerGlobals(L, lua_gettop(L) - 1, 0, LegacyArgIndices, SavedGlobals);
 
-		if (lua_pcall(L, 2, 0, 0) != 0)
+		const int32 ErrorStatus = lua_pcall(L, 2, 0, 0);
+		RestoreLuaGlobals(L, SavedGlobals);
+		if (ErrorStatus != 0)
 		{
-			RestoreLuaGlobals(L, SavedGlobals);
 			const FString FrameName = FrameManager ? FrameManager->GetFrameName(Handle) : FString();
-			const FString ErrorText = UTF8_TO_TCHAR(lua_tostring(L, -1));
-			lua_pop(L, 1);
-
-			if (ErrorText.Contains(TEXT("not enough memory")))
+			const FString ErrorText = UTF8_TO_TCHAR(GetLuaErrorText(L));
+			if (ErrorStatus == LUA_ERRMEM)
 			{
+				lua_pop(L, 1);
 				LuaVM->CollectGarbage();
 				UE_LOG(LogWowEvent, Warning, TEXT("OnUpdate memory pressure [frame %lld] %s: %s — forced full GC, will retry next tick"),
 					Handle, FrameName.IsEmpty() ? TEXT("<unnamed>") : *FrameName, *ErrorText);
@@ -1964,13 +2014,11 @@ void FWowEventSystem::TickOnUpdate(float DeltaTime)
 
 			UE_LOG(LogWowEvent, Warning, TEXT("OnUpdate error [frame %lld] %s: %s — disabling OnUpdate for this frame"),
 				Handle, FrameName.IsEmpty() ? TEXT("<unnamed>") : *FrameName, *ErrorText);
-			// Disable further OnUpdate calls for this erroring frame to prevent spam
+			// Disable the failing frame before Lua can rebind scripts or dispatch more work.
 			OnUpdateFrames.Remove(Handle);
-			break; // Iterator invalidated
-		}
-		else
-		{
-			RestoreLuaGlobals(L, SavedGlobals);
+			NotifyLuaErrorHandler(L, ErrorStatus);
+			lua_pop(L, 1);
+			break;
 		}
 
 		if ((HandleIndex & 15) == 15)

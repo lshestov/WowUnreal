@@ -1,0 +1,75 @@
+{
+  "description": "Tame Beast denied on higher-level target, exactly one stock localized reason",
+  "qaClass": 3,
+  "qaLevel": 3,
+  "qaSpells": [
+    1515
+  ],
+  "qaGm": true,
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80691,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-tame-request",
+      "direction": "tx",
+      "opcode": "012E",
+      "maxCount": 1,
+      "minCount": 1
+    },
+    {
+      "name": "one-server-reason",
+      "direction": "rx",
+      "opcode": "0173",
+      "maxCount": 1,
+      "minCount": 1,
+      "maxBytes": 1,
+      "minBytes": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 30
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 26,
+      "timeout": 18
+    },
+    {
+      "op": "approach",
+      "range": 11,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitExists('pet') and IsSpellKnown(1515))\nassert(UnitLevel('target')>UnitLevel('player') and UnitCanAttack('player','target'))\nQATame = {expected = string.format(ERR_TAME_FAILED, PETTAME_TOOHIGHLEVEL), seen = 0}\nlocal observer = CreateFrame('Frame', 'QATameWatch', UIParent)\nobserver:RegisterEvent('UI_ERROR_MESSAGE')\nobserver:SetScript('OnEvent', function(_,event,message)\n  print('QA_TAME error '..tostring(message))\n  if message==QATame.expected then QATame.seen=QATame.seen+1 end\nend)\nCastSpellByID(1515)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QATame.seen==1",
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "assert(QATame.seen==1 and not UnitExists('pet'))"
+    },
+    {
+      "op": "capture",
+      "name": "01-higher-level-tame"
+    }
+  ]
+}

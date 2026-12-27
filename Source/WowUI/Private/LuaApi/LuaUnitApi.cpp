@@ -13,6 +13,25 @@ extern "C" {
 namespace
 {
 void RegisterUnit(lua_State* L,const char* Name,lua_CFunction Function) { lua_pushcfunction(L,Function); lua_setglobal(L,Name); }
+
+// UNIT_FIELD_FLAGS values in build 12340.
+constexpr uint32 PlayerControlled = 0x00000008;
+constexpr uint32 Possessed = 0x01000000;
+
+const FWowUnitEntity* LiveUnit(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    const uint64 Guid = WowLuaApi::ResolveUnitTokenGuid(L);
+    return Guid && Context && Context->EntityManager ? Context->EntityManager->FindUnit(Guid) : nullptr;
+}
+
+int PushUnitFlag(lua_State* L, bool Value)
+{
+    if (Value) lua_pushinteger(L, 1);
+    else lua_pushnil(L);
+    return 1;
+}
+
 int32 Field(lua_State* L,uint16 Offset) { const auto* E=WowLuaApi::ResolveUnitToken(L); return E?int32(E->GetField(Offset)):0; }
 float Float(lua_State* L,uint16 Offset) { const auto* E=WowLuaApi::ResolveUnitToken(L); return E?E->GetFieldFloat(Offset):0; }
 int32 CombatRatingIndex(lua_State* L)
@@ -141,6 +160,18 @@ void WowLuaApi::UpdateCharacterStats(lua_State* L)
 
 void WowLuaApi::RegisterUnitApi(lua_State* L)
 {
+    RegisterUnit(L, "UnitPlayerControlled", [](lua_State* S) -> int {
+        const auto* Unit = LiveUnit(S);
+        return PushUnitFlag(S, Unit && (Unit->GetField(UnitField::FLAGS) & PlayerControlled));
+    });
+    RegisterUnit(L, "UnitIsCharmed", [](lua_State* S) -> int {
+        const auto* Unit = LiveUnit(S);
+        return PushUnitFlag(S, Unit && Unit->GetField64(UnitField::CHARMEDBY));
+    });
+    RegisterUnit(L, "UnitIsPossessed", [](lua_State* S) -> int {
+        const auto* Unit = LiveUnit(S);
+        return PushUnitFlag(S, Unit && (Unit->GetField(UnitField::FLAGS) & Possessed));
+    });
     RegisterUnit(L,"FocusUnit",[](lua_State* S)->int {
         auto* C=GetContext(S); if(!C) return 0; if(lua_isnoneornil(S,1)) {lua_settop(S,0); lua_pushstring(S,"target");}
         const auto* E=ResolveUnitToken(S); if(!E || !E->IsUnit() || C->FocusGuid==E->Guid) return 0;
@@ -275,4 +306,5 @@ void WowLuaApi::RegisterUnitApi(lua_State* L)
 void WowLuaApi::RegisterUnitApi(lua_State*) {}
 void WowLuaApi::UpdateCharacterStats(lua_State*) {}
 FWowEntity* WowLuaApi::ResolveUnitToken(lua_State*,int32) { return nullptr; }
+uint64 WowLuaApi::ResolveUnitTokenGuid(lua_State*, int32) { return 0; }
 #endif

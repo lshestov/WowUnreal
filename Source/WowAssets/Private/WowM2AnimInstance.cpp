@@ -9,6 +9,10 @@
 
 namespace
 {
+constexpr int32 MountHoverAnimation = 41; // 12340 ANIM_SWIM_IDLE is also the flying mount's stationary clip.
+constexpr uint32 PlayOnce = 0x1;
+constexpr uint32 HoldSecondaryAtEnd = 0x80;
+
 template<typename T, typename Interpolate>
 T SampleKeys(const TArray<uint32>& Times, const TArray<T>& Values, double TimeMs,
     const T& Default, Interpolate Lerp)
@@ -55,6 +59,10 @@ void UWowM2AnimInstance::InitializeModel(TSharedPtr<const FM2Data> InModel)
 {
     Model = MoveTemp(InModel);
     VariationRandom.GenerateNewSeed();
+    MountHoverRandom.Initialize(VariationRandom.GetInitialSeed());
+    bMountHover = false;
+    MountHoverBlendTrack = INDEX_NONE;
+    PrimaryBlendDuration = BlendDuration;
     TrackIndex = INDEX_NONE;
     ReferenceSequenceIndex = INDEX_NONE;
     GlobalTimeMs = 0;
@@ -118,14 +126,107 @@ int32 UWowM2AnimInstance::FindClip(int32 AnimationId) const
 bool UWowM2AnimInstance::PlayM2Animation(int32 AnimationId, bool bLooping, float StartProgress)
 {
     // State polling must preserve the chosen looping variant and its clock.
-    if (TrackIndex!=INDEX_NONE && GetM2AnimationId()==AnimationId && bLoop && bLooping) return true;
-    // Looping states retain their base clip until variation callbacks at loop
-    // boundaries are supported; a randomly chosen Stand fidget must not loop forever.
+    if (!bMountHover && TrackIndex!=INDEX_NONE && GetM2AnimationId()==AnimationId && bLoop && bLooping) return true;
+    // Generic looping states retain their base clip. Mount hover has its own cycle policy.
     const int32 Next=bLooping?FindClip(AnimationId):
         (Model?SelectM2Variation(*Model,AnimationId,VariationRandom.RandRange(0,32767)):INDEX_NONE);
     if (Next == INDEX_NONE) return false;
     SetPrimaryClip(Next, INDEX_NONE, bLooping, StartProgress);
     return true;
+}
+
+bool UWowM2AnimInstance::PlayM2MountHover()
+{
+    if (bMountHover) return true;
+    if (!Model) return false;
+    const int32 Clip = SelectM2Variation(*Model, MountHoverAnimation, MountHoverRandom.RandRange(0, 32767));
+    if (Clip == INDEX_NONE) return false;
+    BeginMountHoverCycle(Clip);
+    return true;
+}
+
+void UWowM2AnimInstance::BeginMountHoverCycle(int32 Clip)
+{
+    const auto& Track = Model->AnimationTracks[Clip];
+    const auto* Sequence = Model->Animations.FindByPredicate([&Track](const FM2AnimSequence& Candidate)
+    {
+        return Candidate.AnimationId == Track.AnimationId && Candidate.SubAnimationId == Track.SubAnimationId;
+    });
+    // SetupBoneSequence draws replay even for loops, whose variation callback
+    // still runs at the first boundary. Replay also limits a held secondary clip.
+    const uint32 ReplayRoll = MountHoverRandom.RandRange(0, 32767);
+    const bool bPlayOnce = Sequence && (Sequence->Flags & PlayOnce);
+    uint32 Repetitions = 1;
+    if (Sequence)
+    {
+        const uint32 Minimum = FMath::Max(0, Sequence->MinRepetitions);
+        const uint32 Maximum = FMath::Max(Minimum, uint32(FMath::Max(0, Sequence->MaxRepetitions)));
+        const uint64 Offset = (uint64(Maximum) - Minimum) * ReplayRoll / 32768;
+        Repetitions = FMath::Max(1u, uint32(Minimum + Offset));
+    }
+
+    if (!bMountHover || TrackIndex != Clip)
+    {
+        const float Rate = bMountHover ? PlaybackRate : 1.f;
+        const float Blend = Sequence ? Sequence->BlendTimeMs * .001f : BlendDuration;
+        // Continue the outgoing clip under the blend. Its secondary flags
+        // determine whether the final pose holds. Keep the existing pose blend
+        // for state entry or when a prior transition is still contributing.
+        const int32 Outgoing = bMountHover && Blend > 0.f && BlendFromPose.IsEmpty() &&
+            MountHoverBlendTrack == INDEX_NONE ? TrackIndex : INDEX_NONE;
+        const double HoldAfter = MountHoverHoldAfterBoundary;
+        SetPrimaryClip(Clip, INDEX_NONE, true, 0.f, Blend > 0.f && Outgoing == INDEX_NONE);
+        MountHoverBlendTrack = Outgoing;
+        MountHoverBlendRate = Rate;
+        MountHoverBlendHoldAfter = HoldAfter;
+        PrimaryBlendDuration = Blend;
+        PlaybackRate = Rate;
+    }
+    bMountHover = true;
+    bMountHoverReselect = bPlayOnce || (Sequence && (Sequence->SubAnimationId != 0 || Sequence->NextAnimation != INDEX_NONE));
+    MountHoverElapsed = 0.0;
+    const double Duration = GetM2Duration();
+    MountHoverCycleLength = Duration * (bPlayOnce ? Repetitions : 1);
+    MountHoverHoldAfterBoundary = Sequence && (Sequence->Flags & HoldSecondaryAtEnd)
+        ? Duration * Repetitions - MountHoverCycleLength : -1.0;
+    PlaybackTime = 0.f;
+}
+
+void UWowM2AnimInstance::AdvanceMountHover(float DeltaSeconds)
+{
+    const double Rate = PlaybackRate;
+    if (!bMountHoverReselect)
+    {
+        PlaybackTime = FMath::Fmod(PlaybackTime + DeltaSeconds * PlaybackRate, GetM2Duration());
+        AdvancePrimaryBlend(DeltaSeconds);
+        return;
+    }
+    double Remaining = double(DeltaSeconds) * Rate;
+    double UntilSelection = MountHoverCycleLength - MountHoverElapsed;
+    while (Remaining >= UntilSelection)
+    {
+        PlaybackTime = GetM2Duration();
+        AdvancePrimaryBlend(float(UntilSelection / Rate));
+        Remaining -= UntilSelection;
+        // A terminating variation goes through the mount state callback in 12340,
+        // which resolves the still-requested hover with the automatic variation again.
+        const int32 Clip = SelectM2Variation(*Model, MountHoverAnimation, MountHoverRandom.RandRange(0, 32767));
+        BeginMountHoverCycle(Clip);
+        UntilSelection = MountHoverCycleLength;
+    }
+    MountHoverElapsed += Remaining;
+    PlaybackTime = float(FMath::Fmod(MountHoverElapsed, double(GetM2Duration())));
+    AdvancePrimaryBlend(float(Remaining / Rate));
+}
+
+void UWowM2AnimInstance::AdvancePrimaryBlend(float DeltaSeconds)
+{
+    BlendElapsed += DeltaSeconds;
+    if (BlendElapsed >= PrimaryBlendDuration)
+    {
+        BlendFromPose.Reset();
+        MountHoverBlendTrack = INDEX_NONE;
+    }
 }
 
 int32 UWowM2AnimInstance::FindReferencePoseSequence(int32 AnimationId) const
@@ -157,6 +258,9 @@ void UWowM2AnimInstance::SetPrimaryClip(int32 Clip, int32 ReferenceSequence, boo
     BlendElapsed = 0;
     TrackIndex = Clip;
     ReferenceSequenceIndex = ReferenceSequence;
+    bMountHover = false;
+    MountHoverBlendTrack = INDEX_NONE;
+    PrimaryBlendDuration = BlendDuration;
     PlaybackTime = FMath::Clamp(StartProgress, 0.f, 1.f) * GetM2Duration();
     PlaybackRate = 1;
     bLoop = bLooping;
@@ -252,14 +356,20 @@ void UWowM2AnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
     Super::NativeUpdateAnimation(DeltaSeconds);
     GlobalTimeMs += double(FMath::Max(0.0f, DeltaSeconds)) * 1000.0;
-    const float Duration = GetM2Duration();
-    if (Duration > 0)
+    if (bMountHover)
     {
-        PlaybackTime += FMath::Max(0.0f, DeltaSeconds) * PlaybackRate;
-        PlaybackTime = bLoop ? FMath::Fmod(PlaybackTime, Duration) : FMath::Min(PlaybackTime, Duration);
+        if (FMath::IsFinite(DeltaSeconds)) AdvanceMountHover(FMath::Max(0.f, DeltaSeconds));
     }
-    BlendElapsed += FMath::Max(0.0f, DeltaSeconds);
-    if (BlendElapsed >= BlendDuration) BlendFromPose.Reset();
+    else
+    {
+        const float Duration = GetM2Duration();
+        if (Duration > 0)
+        {
+            PlaybackTime += FMath::Max(0.0f, DeltaSeconds) * PlaybackRate;
+            PlaybackTime = bLoop ? FMath::Fmod(PlaybackTime, Duration) : FMath::Min(PlaybackTime, Duration);
+        }
+        AdvancePrimaryBlend(FMath::Max(0.0f, DeltaSeconds));
+    }
     for (auto& Loop : KeyBoneLoops)
     {
         const float LoopDuration = Model->AnimationTracks[Loop.Clip].Duration * .001f;
@@ -394,10 +504,27 @@ const TArray<FTransform>& UWowM2AnimInstance::GetPortraitStandPose()
 void UWowM2AnimInstance::SampleLocalPose(TArray<FTransform>& OutPose) const
 {
     SampleClip(TrackIndex,PlaybackTime,OutPose);
-    for(int32 Bone=0;Bone<OutPose.Num();++Bone) if(BlendFromPose.IsValidIndex(Bone))
+    TArray<FTransform> OutgoingHoverPose;
+    const TArray<FTransform>* BlendSource = &BlendFromPose;
+    if (Model && Model->AnimationTracks.IsValidIndex(MountHoverBlendTrack))
     {
-        const FTransform Target=OutPose[Bone];
-        OutPose[Bone].Blend(BlendFromPose[Bone],Target,FMath::Clamp(BlendElapsed/BlendDuration,0.f,1.f));
+        const float Duration = Model->AnimationTracks[MountHoverBlendTrack].Duration * .001f;
+        const float Elapsed = BlendElapsed * MountHoverBlendRate;
+        const bool bHold = MountHoverBlendHoldAfter >= 0.0 && Elapsed >= MountHoverBlendHoldAfter;
+        const float Time = bHold ? Duration : FMath::Fmod(Elapsed, Duration);
+        SampleClip(MountHoverBlendTrack, Time, OutgoingHoverPose);
+        BlendSource = &OutgoingHoverPose;
+    }
+    if (!BlendSource->IsEmpty() && PrimaryBlendDuration > 0.f)
+    {
+        float Weight = FMath::Clamp(BlendElapsed / PrimaryBlendDuration, 0.f, 1.f);
+        if (bMountHover) Weight = Weight * Weight * (3.f - 2.f * Weight);
+        for (int32 Bone = 0; Bone < OutPose.Num(); ++Bone)
+        {
+            if (!BlendSource->IsValidIndex(Bone)) continue;
+            const FTransform Target = OutPose[Bone];
+            OutPose[Bone].Blend((*BlendSource)[Bone], Target, Weight);
+        }
     }
     for (const auto& Loop : KeyBoneLoops)
     {

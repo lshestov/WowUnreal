@@ -1,0 +1,203 @@
+{
+  "description": "12340 stopAutoAttackOnTargetChange target replacement, repeated GUID and friendly target with live melee acknowledgments",
+  "qaClass": 1,
+  "qaLevel": 8,
+  "qaGm": true,
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80693,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "enabled-sends-one-stop",
+      "opcode": "0142",
+      "direction": "tx",
+      "phase": "stopattack-on-swap",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "enabled-does-not-restart",
+      "opcode": "0141",
+      "direction": "tx",
+      "phase": "stopattack-on-swap",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "disabled-stops-old-victim",
+      "opcode": "0142",
+      "direction": "tx",
+      "phase": "stopattack-off-swap",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "disabled-restarts-on-new-victim",
+      "opcode": "0141",
+      "direction": "tx",
+      "phase": "stopattack-off-swap",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "same-guid-no-stop",
+      "opcode": "0142",
+      "direction": "tx",
+      "phase": "stopattack-off-same",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "same-guid-no-new-swing",
+      "opcode": "0141",
+      "direction": "tx",
+      "phase": "stopattack-off-same",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "friendly-target-stops-the-old-attack",
+      "opcode": "0142",
+      "direction": "tx",
+      "phase": "stopattack-off-friendly",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "friendly-target-does-not-restart",
+      "opcode": "0141",
+      "direction": "tx",
+      "phase": "stopattack-off-friendly",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(2,UnitClass('player'))=='WARRIOR' and not UnitInVehicle('player'))\n      assert(GetCVarDefault('stopAutoAttackOnTargetChange')=='0')\n      QA={entered=0,left=0,old=GetCVar('stopAutoAttackOnTargetChange'),player=UnitGUID('player')}\n      local f=CreateFrame('Frame','QAMeleeTargetProof',UIParent)\n      f:RegisterEvent('PLAYER_ENTER_COMBAT'); f:RegisterEvent('PLAYER_LEAVE_COMBAT')\n      f:SetScript('OnEvent',function(_,event)\n        if event=='PLAYER_ENTER_COMBAT' then QA.entered=QA.entered+1 else QA.left=QA.left+1 end\n      end)\n      SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 30,
+      "timeout": 22
+    },
+    {
+      "op": "approach",
+      "range": 4.6,
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitCanAttack('player','target'))\n      QA.a=UnitGUID('target'); SetCVar('stopAutoAttackOnTargetChange','1')\n      print('QA_MOVE stopattack-start-first'); StartAttack('target')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.entered>=1 and IsCurrentSpell(6603)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QA.beforeLeave=QA.left; print('QA_MOVE stopattack-on-swap')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 30,
+      "maxYards": 85,
+      "timeout": 22
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.left>QA.beforeLeave and not IsCurrentSpell(6603)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QA.b=UnitGUID('target'); assert(QA.b and QA.b~=QA.a and UnitCanAttack('player','target'))\n      SetCVar('stopAutoAttackOnTargetChange','0'); QA.beforeEnter=QA.entered\n      print('QA_MOVE stopattack-start-second'); StartAttack('target')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.entered>QA.beforeEnter and IsCurrentSpell(6603)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QA.beforeEnter,QA.beforeLeave=QA.entered,QA.left; print('QA_MOVE stopattack-off-swap')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 30,
+      "timeout": 22
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.entered>QA.beforeEnter and QA.left>QA.beforeLeave and IsCurrentSpell(6603)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QA.a); QA.beforeEnter,QA.beforeLeave=QA.entered,QA.left\n      print('QA_MOVE stopattack-off-same')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 30,
+      "timeout": 22
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QA.a and QA.entered==QA.beforeEnter and QA.left==QA.beforeLeave\n      and IsCurrentSpell(6603)); print('QA_MOVE stopattack-off-friendly'); TargetUnit('player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('target')==QA.player and QA.left>QA.beforeLeave and not IsCurrentSpell(6603)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('stopAutoAttackOnTargetChange',QA.old); print('QA_MELEE_SWITCH '..QA.a..' '..QA.b)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE restore-after-melee'); SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitAffectingCombat('player')",
+      "timeout": 10
+    }
+  ]
+}

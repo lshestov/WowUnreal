@@ -109,6 +109,75 @@ bool WowLuaApi::CanUnitAttack(const FWowLuaContext* C,const FWowEntity* A,const 
     return !(PlayerA?(PvpB&8):(PvpA&8));
 }
 
+TOptional<uint64> WowLuaApi::ResolveFriendlySpellTarget(const FWowLuaContext* Context, uint32 SpellId,
+    uint64 TargetGuid, bool bAutoSelf)
+{
+    const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId);
+    const auto* Entities = Context ? Context->EntityManager : nullptr;
+    const auto* Player = Entities ? Entities->GetLocalPlayer() : nullptr;
+    if (!Spell || !Player) return {};
+
+    constexpr uint32 Ally = 0x100;
+    constexpr uint32 Raid = 0x8;
+    constexpr uint32 Party = 0x4;
+    constexpr uint32 DestinationOrSource = 0x60;
+    constexpr uint32 Item = 0x1010;
+    constexpr uint32 Corpse = 0x8600;
+    constexpr uint32 ObjectOrPet = 0x14800;
+    constexpr uint32 Enemy = 0x80;
+    if (Spell->Targets & (DestinationOrSource | Item | Corpse | ObjectOrPet | Enemy)) return {};
+
+    uint32 FriendlyMask = Spell->Targets & (Ally | Raid | Party);
+    for (int32 Index = 0; Index < 3; ++Index)
+    {
+        if (!Spell->Effect[Index]) continue;
+        for (const uint32 Implicit : {Spell->EffectImplicitTargetA[Index], Spell->EffectImplicitTargetB[Index]})
+        {
+            switch (Implicit)
+            {
+            case 21: case 45: FriendlyMask |= Ally; break;
+            case 35: FriendlyMask |= Raid; break;
+            case 57: case 61: FriendlyMask |= Party; break;
+            case 5: case 6: case 23: case 26: case 53: return {};
+            }
+        }
+    }
+    if (!FriendlyMask) return {};
+
+    const auto IsValid = [&](const FWowEntity& Target)
+    {
+        if (!Target.IsUnit() || Target.GetHealth() <= 0) return false;
+        constexpr uint32 NoSelfTarget = 0x80000;
+        if (Target.Guid == Player->Guid && (Spell->AttributesEx & NoSelfTarget)) return false;
+        const uint32 Flags = Target.GetField(UnitField::FLAGS);
+        if ((Flags & 0x02000000) || ((Flags & 0x100) && !(Spell->AttributesEx6 & 8)) ||
+            ((Flags & 0x10000) && !(Spell->AttributesEx6 & 0x1000000))) return false;
+        if (Spell->TargetCreatureType)
+        {
+            const uint32 Type = Target.IsPlayer() ? 7u : Context->ConnectionManager
+                ? Context->ConnectionManager->PacketHandler.CreatureTypes.FindRef(Target.Entry) : 0u;
+            if (!Type || Type > 32 || !(Spell->TargetCreatureType & (1u << (Type - 1)))) return false;
+        }
+        if (Spell->TargetAuraState && (Spell->TargetAuraState > 32 ||
+            !(Target.GetField(UnitField::AURA_STATE) & (1u << (Spell->TargetAuraState - 1))))) return false;
+        if (UnitReactionRank(Context, Player, &Target) < 5) return false;
+        if ((FriendlyMask & Ally) || Target.Guid == Player->Guid) return true;
+        const auto* Owner = Controller(Context, &Target);
+        if (!Owner || !Context->ConnectionManager) return false;
+        if (Owner->Guid == Player->Guid) return true;
+        const auto& Group = Context->ConnectionManager->PacketHandler.GroupInfo;
+        const auto* Member = Group.FindMember(Owner->Guid);
+        return Member && ((FriendlyMask & Raid) || Member->Group == Group.SelfSubgroup);
+    };
+
+    const auto* Target = TargetGuid ? Entities->Find(TargetGuid) : nullptr;
+    if (Target && IsValid(*Target)) return TargetGuid;
+    // As in 12340, a rejected friendly target remains a targeting operation.
+    if (bAutoSelf && (!TargetGuid || (Target && Target->IsUnit() && UnitReactionRank(Context, Player, Target) < 5))
+        && IsValid(*Player)) return Player->Guid;
+    return uint64(0);
+}
+
 FLinearColor WowLuaApi::UnitSelectionColor(const FWowLuaContext* C,const FWowEntity* E)
 {
     const auto* Player=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr;

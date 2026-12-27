@@ -2142,6 +2142,71 @@ bool FPetSpellsPacketParsesActionBar::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowAutoAttackTargetPreference, "WowUnreal.Network.AutoAttackTargetPreference",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FWowAutoAttackTargetPreference::RunTest(const FString&)
+{
+    auto* Client = NewObject<UWowConnectionManager>();
+    auto Socket = WowTestUtils::AttachTestWorldSocket(*Client, 2);
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize FrameXML Lua"), Lua.Initialize())) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Client;
+    Context.EntityManager = &Client->PacketHandler.EntityManager;
+    WowTestUtils::SetLuaContext(Lua, Context);
+    auto& Handler = Client->PacketHandler;
+    Client->CanContinueMeleeOnTarget.BindLambda([](uint64 Guid) { return Guid == 3 || Guid == 4; });
+    const auto Packet = [&](uint32 ExpectedOpcode, TOptional<uint64> ExpectedGuid = {})
+    {
+        uint32 Opcode = 0;
+        TArray<uint8> Payload;
+        if (!WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload) || Opcode != ExpectedOpcode) return false;
+        if (!ExpectedGuid.IsSet()) return Payload.IsEmpty();
+        return Payload.Num() == 8 && FPacketReader(Payload).ReadU64() == ExpectedGuid.GetValue();
+    };
+    const auto Selection = [&](uint64 Guid) { return Packet(WowOpcode::CMSG_SET_SELECTION, Guid); };
+    const auto QueueEmpty = [&]()
+    {
+        uint32 Opcode = 0;
+        TArray<uint8> Payload;
+        return !WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload);
+    };
+    TestTrue(TEXT("Factory preference is off"), Lua.ExecuteString(TEXT(
+        "assert(GetCVar('stopAutoAttackOnTargetChange') == '0' and GetCVarDefault('stopAutoAttackOnTargetChange') == '0')")));
+    Handler.LocalMeleeAttacking = true;
+    Handler.LocalAutoRepeatSpell = 75;
+    TestTrue(TEXT("The controller can skip a duplicate right-click attack"), Client->SetSelectionAndUpdateMelee(3));
+    TestTrue(TEXT("Off moves active melee to the eligible new target and leaves auto shot repeating"),
+        Packet(WowOpcode::CMSG_ATTACKSTOP) && Selection(3) && Packet(WowOpcode::CMSG_ATTACKSWING, uint64(3)) &&
+        QueueEmpty() && Handler.LocalAutoRepeatSpell == 75);
+
+    TestTrue(TEXT("Update the CVar through FrameXML"), Lua.ExecuteString(TEXT("SetCVar('stopAutoAttackOnTargetChange', '1')")));
+    Client->SendSetSelection(3);
+    TestTrue(TEXT("Reselecting the same GUID does not cancel either attack mode"),
+        Selection(3) && QueueEmpty() && Handler.LocalAutoRepeatSpell == 75);
+    TestFalse(TEXT("Selecting with stop enabled clears the controller attack"), Client->SetSelectionAndUpdateMelee(4));
+    TestTrue(TEXT("On stops melee and auto shot without restarting"),
+        Packet(WowOpcode::CMSG_ATTACKSTOP) && Selection(4) && Packet(WowOpcode::CMSG_CANCEL_AUTO_REPEAT_SPELL) &&
+        QueueEmpty() && Handler.LocalAutoRepeatSpell == 0);
+
+    TestTrue(TEXT("Turn the preference off"), Lua.ExecuteString(TEXT("SetCVar('stopAutoAttackOnTargetChange', '0')")));
+    Client->SendSetSelection(5);
+    TestTrue(TEXT("An ineligible selection never retargets melee"),
+        Packet(WowOpcode::CMSG_ATTACKSTOP) && Selection(5) && QueueEmpty());
+    TestFalse(TEXT("An empty click releases local melee without a second stop"), Client->SetSelectionAndUpdateMelee(0));
+    TestTrue(TEXT("Only one stop precedes the cleared selection"),
+        Packet(WowOpcode::CMSG_ATTACKSTOP) && Selection(0) && QueueEmpty());
+    Handler.LocalMeleeAttacking = false;
+    Client->SendSetSelection(5);
+    TestTrue(TEXT("An idle selection starts no combat"), Selection(5) && QueueEmpty());
+    Handler.LocalAutoRepeatSpell = 5019;
+    Client->SendSetSelection(0);
+    TestTrue(TEXT("Explicit clear cancels ranged repeat even with the preference off"),
+        Selection(0) && Packet(WowOpcode::CMSG_CANCEL_AUTO_REPEAT_SPELL) && QueueEmpty() && !Handler.LocalAutoRepeatSpell);
+    WowTestUtils::ClearLuaContext(Lua);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLuaPetActionInfoReflectsPetBarState, "WowUnreal.UI.LuaPetActionInfoReflectsPetBarState",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FLuaPetActionInfoReflectsPetBarState::RunTest(const FString& Parameters)
@@ -2161,7 +2226,8 @@ bool FLuaPetActionInfoReflectsPetBarState::RunTest(const FString& Parameters)
         WowPetReactState::DEFENSIVE | (static_cast<uint32>(WowPetActionType::REACTION) << 24));
     Connection->PacketHandler.PetActionBar.ActionSlots[2].SetPackedData(
         16827u | (static_cast<uint32>(WowPetActionType::ENABLED) << 24));
-    Connection->PacketHandler.PetActionBar.SpellCooldownExpirySeconds.Add(16827u, FPlatformTime::Seconds() + 3.0);
+    const double CooldownStart = FPlatformTime::Seconds() - 0.5;
+    Connection->PacketHandler.PetActionBar.SpellCooldowns.Add(16827u, {CooldownStart, 30.0});
 
     FWowLuaVM LuaVM;
     TestTrue(TEXT("Lua VM initializes"), LuaVM.Initialize());
@@ -2186,7 +2252,10 @@ bool FLuaPetActionInfoReflectsPetBarState::RunTest(const FString& Parameters)
         TEXT("PET_ATTACK_SLOT_USABLE = GetPetActionSlotUsable(1)\n")
         TEXT("PET_ATTACK_IS_ATTACK = IsPetAttackAction(1)\n")
         TEXT("local start, duration, enabled = GetPetActionCooldown(3)\n")
+        TEXT("PET_COOLDOWN_START = start\n")
         TEXT("PET_COOLDOWN_DURATION = duration\n")
+        TEXT("PET_COOLDOWN_REMAINING = start + duration - GetTime()\n")
+        TEXT("PET_COOLDOWN_START_AGAIN, PET_COOLDOWN_DURATION_AGAIN = GetPetActionCooldown(3)\n")
         TEXT("PET_COOLDOWN_ENABLED = enabled\n"),
         TEXT("LuaPetActionInfoReflectsPetBarState"));
     TestTrue(TEXT("Pet action Lua helpers execute successfully"), bExecuted);
@@ -2210,7 +2279,11 @@ bool FLuaPetActionInfoReflectsPetBarState::RunTest(const FString& Parameters)
     TestTrue(TEXT("GetPetActionTexture works for command slots too"), !WowTestUtils::GetLuaStringGlobal(L, "PET_ATTACK_TEXTURE").IsEmpty());
     TestTrue(TEXT("GetPetActionSlotUsable returns true for usable pet commands"), bAttackSlotUsable && bAttackSlotUsableIsBoolean);
     TestTrue(TEXT("IsPetAttackAction recognizes the attack button"), bAttackAction && bAttackActionIsBoolean);
-    TestTrue(TEXT("GetPetActionCooldown returns a positive cooldown duration"), WowTestUtils::GetLuaNumberGlobal(L, "PET_COOLDOWN_DURATION") > 0.0);
+    TestEqual(TEXT("GetPetActionCooldown returns the timer start"), WowTestUtils::GetLuaNumberGlobal(L, "PET_COOLDOWN_START"), CooldownStart);
+    TestEqual(TEXT("GetPetActionCooldown returns the originally transmitted duration"), WowTestUtils::GetLuaNumberGlobal(L, "PET_COOLDOWN_DURATION"), 30.0);
+    TestTrue(TEXT("The timer ends in the future in the Lua GetTime clock"), WowTestUtils::GetLuaNumberGlobal(L, "PET_COOLDOWN_REMAINING") > 0.0);
+    TestEqual(TEXT("Repeated queries keep the timer start"), WowTestUtils::GetLuaNumberGlobal(L, "PET_COOLDOWN_START_AGAIN"), CooldownStart);
+    TestEqual(TEXT("Repeated queries keep the timer duration"), WowTestUtils::GetLuaNumberGlobal(L, "PET_COOLDOWN_DURATION_AGAIN"), 30.0);
     TestEqual(TEXT("GetPetActionCooldown reports enabled=1"), WowTestUtils::GetLuaNumberGlobal(L, "PET_COOLDOWN_ENABLED"), 1.0);
 
     WowTestUtils::ClearLuaContext(LuaVM);

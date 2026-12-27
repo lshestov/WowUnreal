@@ -856,6 +856,17 @@ struct FWowPetActionSlot
     }
 };
 
+struct FWowPetSpellCooldown
+{
+    double Start = 0.0;
+    double Duration = 0.0;
+
+    double Remaining(double Now) const
+    {
+        return FMath::Max(0.0, Start + Duration - Now);
+    }
+};
+
 struct FWowPetActionBarState
 {
     uint64 PetGuid = 0;
@@ -869,7 +880,7 @@ struct FWowPetActionBarState
     TArray<FWowPetActionSlot> ActionSlots;
     TArray<uint32> KnownSpells;
     TMap<uint32, FWowPetActionSlot> KnownSpellActions;
-    TMap<uint32, double> SpellCooldownExpirySeconds;
+    TMap<uint32, FWowPetSpellCooldown> SpellCooldowns;
     TSet<uint32> HeldSpellCooldowns;
 
     FWowPetActionBarState()
@@ -890,7 +901,7 @@ struct FWowPetActionBarState
         ActionSlots.Init(FWowPetActionSlot{}, WOW_PET_ACTION_SLOT_COUNT);
         KnownSpells.Empty();
         KnownSpellActions.Empty();
-        SpellCooldownExpirySeconds.Empty();
+        SpellCooldowns.Empty();
         HeldSpellCooldowns.Empty();
     }
 
@@ -922,9 +933,9 @@ struct FWowPetActionBarState
             return 0.0f;
         }
 
-        if (const double* ExpirySeconds = SpellCooldownExpirySeconds.Find(Slot->ActionId))
+        if (const auto* Cooldown = SpellCooldowns.Find(Slot->ActionId))
         {
-            return static_cast<float>(FMath::Max(0.0, *ExpirySeconds - FPlatformTime::Seconds()));
+            return static_cast<float>(Cooldown->Remaining(FPlatformTime::Seconds()));
         }
 
         return 0.0f;

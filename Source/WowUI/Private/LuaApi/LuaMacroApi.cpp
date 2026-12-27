@@ -194,8 +194,12 @@ void FWowMacros::RegisterApi(lua_State* L)
     Register(L,"_IdleWowMacroButton",[](lua_State* S)->int {const auto* C=WowLuaApi::GetContext(S); lua_pushstring(S,C && C->FrameManager?TCHAR_TO_UTF8(*C->FrameManager->CurrentMouseButton):"LeftButton"); return 1;});
     const lua_CFunction CastSpell=[](lua_State* S)->int {
         auto* C=WowLuaApi::GetContext(S); const uint32 Id=ResolveSpell(S); if(!C || !C->ConnectionManager || (Id!=6603 && !C->ConnectionManager->PacketHandler.KnownSpells.Contains(Id))) return 0;
-        bool Valid; uint64 Target=ExplicitTarget(S,2,Valid); if(!Valid) return 0; if(!lua_isstring(S,2)) Target=WowModifiedClicks::ActionTarget(S,C->ConnectionManager->GetTargetGuid());
-        if(Id==6603) { if(Target) C->ConnectionManager->SendAttackSwing(Target); } else C->ConnectionManager->SendCastSpell(Id,Target); return 0;
+        bool Valid;
+        uint64 Target = ExplicitTarget(S, 2, Valid);
+        if (!Valid) return 0;
+        if (!lua_isstring(S, 2)) Target = WowModifiedClicks::ActionTarget(S, 0);
+        C->ConnectionManager->SendCastSpell(Id, static_cast<int64>(Target));
+        return 0;
     };
     Register(L,"CastSpellByName",CastSpell); Register(L,"CastSpellByID",CastSpell);
     Register(L,"UseItemByName",[](lua_State* S)->int {

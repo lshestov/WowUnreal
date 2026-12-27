@@ -577,6 +577,15 @@ bool UWowAnimationController::PlayStandPose(EWowAnimId AnimId, bool bLooping)
     return true;
 }
 
+bool UWowAnimationController::PlayMountHoverPose()
+{
+    if (!RuntimeInstance) return PlayStandPose(EWowAnimId::SwimIdle);
+    if (!RuntimeInstance->PlayM2MountHover()) return false;
+    bPlayingOneShot = false;
+    bPlayingStandPose = true;
+    return true;
+}
+
 float UWowAnimationController::PlayEmoteSequence(uint32 AnimationId)
 {
     if (AnimationId>=506) return 0.f;

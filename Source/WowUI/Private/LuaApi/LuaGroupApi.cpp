@@ -31,8 +31,42 @@ void Flag(lua_State* L,bool Value) {if(Value) lua_pushinteger(L,1); else lua_pus
 UWowConnectionManager* Connection(lua_State* L) {const auto* C=WowLuaApi::GetContext(L); return C?C->ConnectionManager:nullptr;}
 FWowGroupUiView& View(FWowLuaContext* C) {if(!C->GroupUi) C->GroupUi=MakeShared<FWowGroupUiView>(); return *C->GroupUi;}
 uint64 Local(const FWowLuaContext* C) {return C && C->EntityManager?C->EntityManager->LocalPlayerGuid:0;}
-bool Leader(const FWowLuaContext* C) {return C && C->ConnectionManager && C->ConnectionManager->PacketHandler.GroupInfo.LocalPlayerIsLeader(Local(C));}
-bool Officer(const FWowLuaContext* C) {return Leader(C) || (C && C->ConnectionManager && C->ConnectionManager->PacketHandler.GroupInfo.LocalPlayerIsAssistant());}
+const FWowGroupInfo* Group(const FWowLuaContext* C)
+{
+    return C && C->ConnectionManager ? &C->ConnectionManager->PacketHandler.GroupInfo : nullptr;
+}
+
+bool GroupLeader(const FWowLuaContext* C, uint64 Guid)
+{
+    const auto* Roster = Group(C);
+    return Roster && !Roster->IsEmpty() && Guid && Guid == Roster->LeaderGuid;
+}
+
+bool Leader(const FWowLuaContext* C) { return GroupLeader(C, Local(C)); }
+
+uint8 RaidRank(const FWowLuaContext* C, uint64 Guid)
+{
+    const auto* Roster = Group(C);
+    if (!Guid || !Roster || Roster->IsEmpty() || !Roster->IsRaidGroup()) return 0;
+
+    const bool bSelf = Guid == Local(C);
+    const auto* Member = Roster->FindMember(Guid);
+    if (!bSelf && !Member) return 0;
+    if (Guid == Roster->LeaderGuid) return 2;
+    const uint8 Flags = bSelf ? Roster->SelfFlags : Member->Flags;
+    return (Flags & WowGroupMemberFlags::ASSISTANT) ? 1 : 0;
+}
+
+bool Officer(const FWowLuaContext* C) { return Leader(C) || RaidRank(C, Local(C)) > 0; }
+
+bool PartyLeaderUnit(const FWowLuaContext* C, uint64 Guid)
+{
+    if (GroupLeader(C, Guid)) return true;
+    if (!Guid || !C || !C->EntityManager) return false;
+    constexpr uint32 PlayerGroupLeader = 0x00000001; // PLAYER_FLAGS in build 12340.
+    const auto* Player = C->EntityManager->FindPlayer(Guid);
+    return Player && (Player->GetField(PlayerField::FLAGS) & PlayerGroupLeader);
+}
 template<typename T> void Add(TArray<uint8>& Bytes,T Value) {Bytes.Append(reinterpret_cast<const uint8*>(&Value),sizeof(Value));}
 void Text(TArray<uint8>& Bytes,const FString& Value) {FTCHARToUTF8 Utf8(*Value); Bytes.Append(reinterpret_cast<const uint8*>(Utf8.Get()),Utf8.Length()); Bytes.Add(0);}
 bool Send(FWowLuaContext* C,uint32 Opcode,const TArray<uint8>& Bytes={})
@@ -82,6 +116,36 @@ void SetAssignment(lua_State* L,bool Apply)
 
 void WowLuaApi::RegisterGroupApi(lua_State* L)
 {
+    Reg(L, "UnitIsPartyLeader", [](lua_State* S) -> int {
+        Flag(S, PartyLeaderUnit(GetContext(S), ResolveUnitTokenGuid(S)));
+        return 1;
+    });
+    Reg(L, "IsPartyLeader", [](lua_State* S) -> int {
+        Flag(S, Leader(GetContext(S)));
+        return 1;
+    });
+    Reg(L, "IsRaidLeader", [](lua_State* S) -> int {
+        // Both legacy APIs read the active group leader in build 12340.
+        Flag(S, Leader(GetContext(S)));
+        return 1;
+    });
+    Reg(L, "UnitIsRaidOfficer", [](lua_State* S) -> int {
+        Flag(S, RaidRank(GetContext(S), ResolveUnitTokenGuid(S)) > 0);
+        return 1;
+    });
+    Reg(L, "IsRaidOfficer", [](lua_State* S) -> int {
+        const auto* Context = GetContext(S);
+        Flag(S, RaidRank(Context, Local(Context)) > 0);
+        return 1;
+    });
+    Reg(L, "UnitIsGroupLeader", [](lua_State* S) -> int {
+        lua_pushboolean(S, GroupLeader(GetContext(S), ResolveUnitTokenGuid(S)));
+        return 1;
+    });
+    Reg(L, "UnitIsGroupAssistant", [](lua_State* S) -> int {
+        lua_pushboolean(S, RaidRank(GetContext(S), ResolveUnitTokenGuid(S)) == 1);
+        return 1;
+    });
     Reg(L,"InviteUnit",[](lua_State* S)->int {
         auto* C=GetContext(S); const uint64 Guid=GuidArg(S); const FString Value=Guid?Name(C,Guid):UTF8_TO_TCHAR(luaL_checkstring(S,1));
         if(Value.IsEmpty() || Value.Len()>63) return 0; TArray<uint8> Bytes; Text(Bytes,Value); Add(Bytes,uint32(0)); Send(C,0x006E,Bytes); return 0;
@@ -113,7 +177,7 @@ void WowLuaApi::RegisterGroupApi(lua_State* L)
         auto& H=C->ConnectionManager->PacketHandler; const auto& G=H.GroupInfo; const auto* M=G.FindMember(Guid); const auto* E=H.FindUiUnit(Guid);
         const auto* Remote=H.RemoteGroupMembers.Find(Guid); const bool Self=Guid==Local(C),Online=Self || (Remote?(Remote->Status&1)!=0:M && (M->Status&1));
         const uint8 Flags=Self?G.SelfFlags:M?M->Flags:0,Roles=Self?G.SelfRoles:M?M->Roles:0;
-        lua_pushstring(S,TCHAR_TO_UTF8(*Name(C,Guid))); lua_pushinteger(S,Guid==G.LeaderGuid?2:(Flags&1)?1:0); lua_pushinteger(S,(Self?G.SelfSubgroup:M?M->Group:0)+1);
+        lua_pushstring(S,TCHAR_TO_UTF8(*Name(C,Guid))); lua_pushinteger(S,RaidRank(C,Guid)); lua_pushinteger(S,(Self?G.SelfSubgroup:M?M->Group:0)+1);
         lua_pushinteger(S,Online && E?E->GetLevel():0);
         const uint8 Class=E?E->GetFieldByte(UnitField::BYTES_0,1):M?M->Class:0;
         if((Class>=1 && Class<=9) || Class==11)

@@ -69,6 +69,13 @@ void AppendVehicleGround(TArray<uint8>& Packet, const FVector& Position)
 }
 }
 
+bool FWowPacketHandler::HasOrdinaryPetActionBar() const
+{
+    const uint64 Pet = PetActionBar.PetGuid;
+    return Pet && Pet != EntityManager.LocalPlayerGuid && !(PetActionBar.Flags & VehicleBar)
+        && Pet == EntityManager.GetLocalPetGuid();
+}
+
 bool FWowPacketHandler::HasControlledVehicleActionBar() const
 {
     const auto* Player = EntityManager.GetLocalPlayer();
@@ -102,6 +109,7 @@ bool UWowConnectionManager::SendVehicleActionBarSlot(int32 SlotIndex, int64 InTa
     }
     if (Spell->Targets & TargetDestination)
     {
+        CancelFriendlySpell();
         PendingGroundSpell = Spell->ID;
         PendingVehicleGroundSlot = SlotIndex;
         PendingVehicleGroundCaster = PacketHandler.PetActionBar.PetGuid;

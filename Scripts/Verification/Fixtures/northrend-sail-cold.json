@@ -1,0 +1,77 @@
+{
+  "steps": [
+    {
+      "name": "reverse-175yd",
+      "map": 571,
+      "position": [
+        5628.5305,
+        5927.3795,
+        58.6401
+      ],
+      "target": [
+        5522.1591,
+        6063.3513,
+        29.9731
+      ],
+      "horizontalFov": 57,
+      "settle": 7,
+      "duration": 1,
+      "waveSeconds": 0.35,
+      "initial": 1
+    },
+    {
+      "name": "reverse-156yd",
+      "map": 571,
+      "position": [
+        5616.9816,
+        5942.1422,
+        55.5277
+      ],
+      "target": [
+        5522.1591,
+        6063.3513,
+        29.9731
+      ],
+      "horizontalFov": 57,
+      "settle": 4,
+      "duration": 1,
+      "waveSeconds": 0.35
+    },
+    {
+      "name": "reverse-144yd",
+      "map": 571,
+      "position": [
+        5609.6875,
+        5951.466,
+        53.5619
+      ],
+      "target": [
+        5522.1591,
+        6063.3513,
+        29.9731
+      ],
+      "horizontalFov": 57,
+      "settle": 4,
+      "duration": 1,
+      "waveSeconds": 0.35
+    },
+    {
+      "name": "reverse-120yd",
+      "map": 571,
+      "position": [
+        5595.0995,
+        5970.1135,
+        49.6305
+      ],
+      "target": [
+        5522.1591,
+        6063.3513,
+        29.9731
+      ],
+      "horizontalFov": 57,
+      "settle": 5,
+      "duration": 1,
+      "waveSeconds": 0.35
+    }
+  ]
+}

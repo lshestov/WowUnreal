@@ -1,0 +1,32 @@
+{
+  "description": "Invoke the stock FrameXML error handler with harmless QA text and capture the scriptErrors off and on states.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "ActionButton1 and ActionButton1:IsVisible() and BasicScriptErrors and BasicScriptErrorsText and geterrorhandler() == _ERRORMESSAGE",
+      "timeout": 24
+    },
+    {
+      "op": "lua",
+      "code": "assert(debug == nil and debuginfo() == nil and debuglocals(1) == '')\nQAScriptErrors = {saved = GetCVar('scriptErrors'), before = _ERROR_COUNT}\nassert(not BasicScriptErrors:IsShown() and (not ScriptErrorsFrame or not ScriptErrorsFrame:IsShown()))\nSetCVar('scriptErrors', false)\nassert(not GetCVarBool('scriptErrors'))\nassert(geterrorhandler()('QA hidden script notification') == 'QA hidden script notification')\nassert(_ERROR_COUNT == QAScriptErrors.before + 1)\nassert(not BasicScriptErrors:IsShown() and (not ScriptErrorsFrame or not ScriptErrorsFrame:IsShown()))\nprint('QA scriptErrors disabled: stock handler returned and both dialogs are hidden')"
+    },
+    {
+      "op": "capture",
+      "name": "01-script-errors-disabled"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('scriptErrors', true)\nassert(GetCVarBool('scriptErrors'))\nlocal message = 'QA visible script notification'\nassert(geterrorhandler()(message) == message)\nassert(_ERROR_COUNT == QAScriptErrors.before + 2)\nif IsAddOnLoaded('Blizzard_DebugTools') and not DEBUG_DEBUGTOOLS then\n  assert(ScriptErrorsFrame:IsShown() and ScriptErrorsFrameScrollFrameText:GetText():find(message, 1, true))\n  print('QA scriptErrors enabled: DebugTools dialog shows the synthetic message')\nelse\n  assert(BasicScriptErrors:IsShown() and BasicScriptErrorsText:GetText() == message)\n  print('QA scriptErrors enabled: BasicScriptErrors dialog shows the synthetic message')\nend"
+    },
+    {
+      "op": "capture",
+      "name": "02-script-errors-enabled"
+    },
+    {
+      "op": "lua",
+      "code": "BasicScriptErrors:Hide()\nif ScriptErrorsFrame then ScriptErrorsFrame:Hide() end\nSetCVar('scriptErrors', QAScriptErrors.saved)\nassert(GetCVar('scriptErrors') == QAScriptErrors.saved)\nQAScriptErrors = nil"
+    }
+  ]
+}

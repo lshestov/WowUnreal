@@ -1,0 +1,160 @@
+{
+  "description": "Party leader, raid leader, online and offline assistant",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "invitation",
+      "direction": "tx",
+      "opcode": "006E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "convert-to-raid",
+      "direction": "tx",
+      "opcode": "028E",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "two-promotions-and-two-demotions",
+      "direction": "tx",
+      "opcode": "028F",
+      "minCount": 4,
+      "maxCount": 4,
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "real-server-roster-updates",
+      "direction": "rx",
+      "opcode": "007D",
+      "minCount": 7
+    },
+    {
+      "name": "leader-left-group",
+      "direction": "tx",
+      "opcode": "007B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY'); SendChatMessage('.whispers on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Banktester' and GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0)\n        assert(type(UnitIsRaidOfficer) == 'function' and type(UnitIsGroupAssistant) == 'function')\n        assert(IsPartyLeader() == nil and IsRaidOfficer() == nil)\n        QA = { peer = 'Bankkeeper', prefix = 'qarank-plan-', heard = {}, sentAt = {} }\n        local eventFrame = CreateFrame('Frame', 'QARankEvents', UIParent)\n        eventFrame:RegisterEvent('CHAT_MSG_WHISPER')\n        eventFrame:RegisterEvent('PARTY_INVITE_REQUEST')\n        eventFrame:SetScript('OnEvent', function(_, event, first, second)\n            if event == 'PARTY_INVITE_REQUEST' and type(first) == 'string' and\n                (first:match('^[^-]+') or ''):lower() == QA.peer:lower() then\n                QA.invited = true\n            elseif event == 'CHAT_MSG_WHISPER' and type(first) == 'string' and type(second) == 'string' and\n                (second:match('^[^-]+') or ''):lower() == QA.peer:lower() and first:sub(1, #QA.prefix) == QA.prefix then\n                QA.heard[first:sub(#QA.prefix + 1)] = true\n            end\n        end)\n\n        function QASend(signal)\n            local now = GetTime()\n            if not QA.sentAt[signal] or now - QA.sentAt[signal] >= 2 then\n                QA.sentAt[signal] = now\n                SendChatMessage(QA.prefix .. signal, 'WHISPER', nil, QA.peer)\n            end\n        end\n\n        function QARaidRank(name, rank, online)\n            for index = 1, GetNumRaidMembers() do\n                local member, role, _, _, _, _, _, connected = GetRaidRosterInfo(index)\n                if member == name then\n                    local unit = 'raid' .. index\n                    return UnitName(unit) == name and role == rank and\n                        (connected == 1) == online and (UnitIsConnected(unit) and true or false) == online and\n                        UnitIsRaidOfficer(unit) == (rank > 0 and 1 or nil) and\n                        UnitIsGroupAssistant(unit) == (rank == 1) and UnitIsGroupLeader(unit) == (rank == 2) and\n                        UnitIsPartyLeader(unit) == (rank == 2 and 1 or nil)\n                end\n            end\n            return false\n        end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['ready']",
+      "timeout": 45,
+      "label": "peer-ready"
+    },
+    {
+      "op": "lua",
+      "code": "InviteUnit(QA.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 0 and GetNumPartyMembers() == 1 and UnitName('party1') == QA.peer and IsPartyLeader() == 1 and UnitIsPartyLeader('player') == 1 and UnitIsPartyLeader('party1') == nil and IsRaidOfficer() == nil and QA.heard['party-seen']",
+      "timeout": 16,
+      "label": "party-leader"
+    },
+    {
+      "op": "lua",
+      "code": "ConvertToRaid()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 2 and IsPartyLeader() == 1 and IsRaidLeader() == 1 and IsRaidOfficer() == 1 and QARaidRank('Banktester', 2, true) and QARaidRank(QA.peer, 0, true) and QA.heard['raid-seen']",
+      "timeout": 16,
+      "label": "raid-leader"
+    },
+    {
+      "op": "lua",
+      "code": "PromoteToAssistant(QA.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QARaidRank(QA.peer, 1, true) and QA.heard['assistant-seen']",
+      "timeout": 16,
+      "label": "online-assistant"
+    },
+    {
+      "op": "lua",
+      "code": "DemoteAssistant(QA.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QARaidRank(QA.peer, 0, true) and QA.heard['demoted-seen']",
+      "timeout": 16,
+      "label": "online-demotion"
+    },
+    {
+      "op": "lua",
+      "code": "PromoteToAssistant(QA.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QARaidRank(QA.peer, 1, true) and QA.heard['ready-logout']",
+      "timeout": 16,
+      "label": "repromoted-online"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('logout-now')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 2 and QARaidRank(QA.peer, 1, false) and IsRaidOfficer() == 1",
+      "timeout": 60,
+      "label": "offline-assistant-keeps-rank"
+    },
+    {
+      "op": "lua",
+      "code": "DemoteAssistant(QA.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 2 and QARaidRank(QA.peer, 0, false)",
+      "timeout": 16,
+      "label": "demoted-offline"
+    },
+    {
+      "op": "lua",
+      "code": "LeaveParty()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0 and not UnitExists('raid1') and IsPartyLeader() == nil and IsRaidOfficer() == nil and UnitIsRaidOfficer('raid2') == nil",
+      "timeout": 16,
+      "label": "cleaned-up-group"
+    }
+  ]
+}

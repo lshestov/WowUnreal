@@ -74,10 +74,18 @@ void WowLuaApi::RegisterGlyphApi(lua_State* L)
         const auto* C = GetContext(S);
         const auto* Connection = C ? C->ConnectionManager : nullptr;
         lua_pushboolean(S, Connection && (Connection->HasPendingGlyph() || Connection->HasPendingItemSpell() ||
-            Connection->HasPendingGroundSpell() || Connection->HasPendingWorldItemSpell()));
+            Connection->HasPendingGroundSpell() || Connection->HasPendingWorldItemSpell() || Connection->HasPendingFriendlySpell()));
         return 1;
     });
-    Register(L,"SpellStopTargeting",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) {C->ConnectionManager->CancelGlyphUse(); C->ConnectionManager->CancelItemSpell(); C->ConnectionManager->CancelGroundSpell();} return 0; });
+    Register(L, "SpellTargetUnit", [](lua_State* S) -> int
+    {
+        const auto* Context = GetContext(S);
+        const auto* Target = ResolveUnitToken(S);
+        if (Context && Context->ConnectionManager && Target)
+            Context->ConnectionManager->TargetFriendlySpell(Target->Guid);
+        return 0;
+    });
+    Register(L,"SpellStopTargeting",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) {C->ConnectionManager->CancelGlyphUse(); C->ConnectionManager->CancelItemSpell(); C->ConnectionManager->CancelGroundSpell(); C->ConnectionManager->CancelFriendlySpell();} return 0; });
 }
 #else
 void WowLuaApi::RegisterGlyphApi(lua_State*) {}

@@ -61,6 +61,7 @@ public:
 	void FireExplorationExperience(const FString& AreaName, uint32 Experience, bool bExperienceEnabled);
     void FireExperienceGain(class FWowPacketHandler& Packets, const struct FWowExperienceGain& Gain);
     void FirePetSpellNotice(uint32 SpellId, bool bLearned);
+    void FirePetTameFailure(uint8 Reason);
 
 	/** Compile a script handler for a frame and store the Lua function reference */
 	void SetFrameScript(int64 Handle, const FString& ScriptName, const FString& Code);
@@ -123,6 +124,8 @@ private:
     TArray<FWowChatRecord> ChatRecords;
     uint32 RecordChat(uint8 Type, uint64 SenderGuid, uint32 SenderContext, uint32 ChannelId,
         const FString& SenderName, const FString& Message, const FString& Channel, uint64 LocalGuid);
+	void NotifyLuaErrorHandler(lua_State* L, int32 ErrorStatus);
+	bool bInLuaErrorHandler = false;
 	FWowLuaVM* LuaVM = nullptr;
 	FWowFrameManager* FrameManager = nullptr;
     int32 AnimationFactoryRef=-2,AnimationTickRef=-2;

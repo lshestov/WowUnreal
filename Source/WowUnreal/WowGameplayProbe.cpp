@@ -4661,6 +4661,28 @@ struct FWowGameplayProbe
                 }
             }
         }
+#if !UE_BUILD_SHIPPING
+        else if (Op == TEXT("seed_mount_hover"))
+        {
+            const auto* Rider = Cast<AWowPlayerCharacter>(C.GetPawn());
+            const auto* Mount = C.MountedActors.Find(Handler.EntityManager.LocalPlayerGuid);
+            auto* Animation = Mount ? FWowCharacterBuilder::GetAnimationController(Mount->Actor.Get()) : nullptr;
+            auto* Runtime = Animation ? Animation->GetRuntimeInstance() : nullptr;
+            double Seed = 0;
+            if (!Step->TryGetNumberField(TEXT("seed"), Seed) || !FMath::IsFinite(Seed) ||
+                Seed < 0 || Seed > MAX_int32 || Seed != FMath::FloorToDouble(Seed))
+            {
+                Failure = TEXT("seed_mount_hover requires a nonnegative integer seed");
+                Finish(C, false);
+                return;
+            }
+            if (Runtime && Rider && Rider->IsLocallyControlled() && !Rider->IsPlayerFlying())
+            {
+                Runtime->SetM2MountHoverSeed(int32(Seed));
+                Done = true;
+            }
+        }
+#endif
         else if (Op==TEXT("wait_unit_animation"))
         {
             const FString Unit=Step->GetStringField(TEXT("unit"));
@@ -4676,6 +4698,9 @@ struct FWowGameplayProbe
             const auto* Entity=Handler.EntityManager.Find(Guid);
             Done=Entity && Runtime && Runtime->GetM2AnimationId()==Step->GetIntegerField(TEXT("id")) &&
                 Runtime->GetM2Time()>=Runtime->GetM2Duration()*Progress;
+            double ExpectedVariation = 0;
+            if (Done && Step->TryGetNumberField(TEXT("variation"), ExpectedVariation))
+                Done = Runtime->GetM2VariationId() == ExpectedVariation;
             double MaxProgress;
             if (Done && Step->TryGetNumberField(TEXT("maxProgress"), MaxProgress))
                 Done = Runtime->GetM2Time() <= Runtime->GetM2Duration() * MaxProgress;

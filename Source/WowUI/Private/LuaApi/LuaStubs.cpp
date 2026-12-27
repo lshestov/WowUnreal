@@ -1247,6 +1247,12 @@ static int L_UnitPowerType(lua_State* L)
 
 FWowEntity* WowLuaApi::ResolveUnitToken(lua_State* L,int32 Index) { return ResolveUnit(L,Index); }
 
+uint64 WowLuaApi::ResolveUnitTokenGuid(lua_State* L, int32 Index)
+{
+    const char* Token = lua_tostring(L, Index);
+    return Token ? ResolveUnitGuidToken(GetContext(L), UTF8_TO_TCHAR(Token)) : 0;
+}
+
 static int L_UnitStat(lua_State* L)
 {
     // UnitStat(unit, statIndex) → base, stat, posBuff, negBuff
@@ -2050,7 +2056,7 @@ static int L_GetPetActionCooldown(lua_State* L)
     const FWowPetActionBarState* PetActionBar = GetPetActionBarState(L);
     const int32 SlotIndex = SafePetActionSlot(L);
     const FWowPetActionSlot* Slot = (PetActionBar && SlotIndex >= 0) ? PetActionBar->GetSlot(SlotIndex) : nullptr;
-    if (PetActionBar && Slot && Slot->IsUsable())
+    if (Slot && Slot->IsSpell() && Slot->ActionId)
     {
         if (PetActionBar->HeldSpellCooldowns.Contains(Slot->ActionId))
         {
@@ -2060,12 +2066,11 @@ static int L_GetPetActionCooldown(lua_State* L)
             lua_pushinteger(L, 0);
             return 3;
         }
-        const float RemainingTime = PetActionBar->GetCooldownRemaining(SlotIndex);
-        if (RemainingTime > 0.0f)
+        if (const auto* Cooldown = PetActionBar->SpellCooldowns.Find(Slot->ActionId);
+            Cooldown && Cooldown->Remaining(FPlatformTime::Seconds()) > 0.0)
         {
-            const double CurrentTime = FPlatformTime::Seconds();
-            lua_pushnumber(L, CurrentTime - RemainingTime);
-            lua_pushnumber(L, RemainingTime);
+            lua_pushnumber(L, Cooldown->Start);
+            lua_pushnumber(L, Cooldown->Duration);
             lua_pushnumber(L, 1);
             return 3;
         }
@@ -4736,12 +4741,6 @@ static int L_ToggleSpellBook(lua_State* L)
 
 void WowLuaApi::RegisterStubs(lua_State* L)
 {
-    lua_register(L,"UnitIsPartyLeader",[](lua_State* State)->int {
-        const auto* Context=WowLuaApi::GetContext(State);
-        const uint64 Guid=ResolveUnitGuid(State);
-        const uint64 Leader=Context && Context->ConnectionManager?Context->ConnectionManager->PacketHandler.GroupInfo.LeaderGuid:0;
-        lua_pushboolean(State,Guid && Guid==Leader); return 1;
-    });
     lua_register(L,"IsInventoryItemLocked",[](lua_State* State)->int { lua_pushboolean(State,false); return 1; });
     lua_register(L,"GetRepairAllCost",[](lua_State* State)->int { lua_pushnumber(State,0); lua_pushboolean(State,false); return 2; });
     lua_register(L, "PartialPlayTime", [](lua_State* State) -> int { lua_pushboolean(State, false); return 1; });
@@ -5297,40 +5296,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         else lua_pushnil(L2);
         return 1;
     });
-    lua_register(L, "UnitPlayerControlled", [](lua_State* L2) -> int {
-        FWowEntity* Entity = ResolveUnit(L2, 1);
-        if (!Entity)
-        {
-            lua_pushboolean(L2, 0);
-            return 1;
-        }
-
-        // Players are player-controlled, pets/minions controlled by players also count
-        if (Entity->IsPlayer())
-        {
-            lua_pushboolean(L2, 1);
-            return 1;
-        }
-
-        // Check if unit has a player owner/creator (for pets/minions)
-        if (Entity->IsUnit())
-        {
-            FWowUnitEntity* Unit = static_cast<FWowUnitEntity*>(Entity);
-            // Check summoned by field or created by field for player control
-            uint64 SummonedBy = Unit->GetField64(UnitField::SUMMONEDBY);
-            uint64 CreatedBy = Unit->GetField64(UnitField::CREATEDBY);
-            uint64 CharmedBy = Unit->GetField64(UnitField::CHARMEDBY);
-
-            if (SummonedBy != 0 || CreatedBy != 0 || CharmedBy != 0)
-            {
-                lua_pushboolean(L2, 1);
-                return 1;
-            }
-        }
-
-        lua_pushboolean(L2, 0);
-        return 1;
-    });
     lua_register(L, "UnitIsControlling", [](lua_State* S) -> int {
         const FWowEntity* Unit = ResolveUnit(S, 1);
         if (Unit && Unit->IsUnit() && (Unit->GetField64(UnitField::CHARM) || Unit->GetField64(UnitField::SUMMON)))
@@ -5339,8 +5304,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
             lua_pushnil(S);
         return 1;
     });
-    lua_register(L, "UnitIsCharmed", [](lua_State* L2) -> int { lua_pushboolean(L2, 0); return 1; });
-    lua_register(L, "UnitIsPossessed", [](lua_State* L2) -> int { lua_pushboolean(L2, 0); return 1; });
     lua_register(L, "UnitCanAssist", [](lua_State* L2) -> int {
         // UnitCanAssist(unit1, unit2) → boolean (can unit1 assist unit2?)
         FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
@@ -6207,31 +6170,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         if(First && Second && First->Guid && First->Guid==Second->Guid) lua_pushinteger(L2,1); else lua_pushnil(L2);
         return 1;
     });
-    lua_register(L, "UnitIsGroupLeader", [](lua_State* L2) -> int {
-        // UnitIsGroupLeader(unit) → boolean (true if unit is group leader)
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        FWowEntity* Entity = ResolveUnit(L2, 1);
-        if (Ctx && Ctx->ConnectionManager && Entity) {
-            const FWowGroupInfo& GroupInfo = Ctx->ConnectionManager->PacketHandler.GroupInfo;
-            lua_pushboolean(L2, Entity->Guid == GroupInfo.LeaderGuid);
-        } else {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
-    lua_register(L, "UnitIsGroupAssistant", [](lua_State* L2) -> int {
-        // UnitIsGroupAssistant(unit) → boolean (true if unit is group assistant)
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        FWowEntity* Entity = ResolveUnit(L2, 1);
-        if (Ctx && Ctx->ConnectionManager && Entity) {
-            const FWowGroupInfo& GroupInfo = Ctx->ConnectionManager->PacketHandler.GroupInfo;
-            // TODO: Check if unit is an assistant (when that data is available)
-            lua_pushboolean(L2, false);
-        } else {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
     lua_register(L, "UnitReaction", [](lua_State* L2) -> int {
         FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
         if (!Ctx || !Ctx->EntityManager)
@@ -6253,42 +6191,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 1;
     });
 
-    // Party/raid leadership
-    lua_register(L, "IsPartyLeader", [](lua_State* L2) -> int {
-        // IsPartyLeader() → boolean (true if player is party leader)
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        if (Ctx && Ctx->ConnectionManager && Ctx->EntityManager) {
-            uint64 PlayerGuid = Ctx->EntityManager->LocalPlayerGuid;
-            const FWowGroupInfo& GroupInfo = Ctx->ConnectionManager->PacketHandler.GroupInfo;
-            lua_pushboolean(L2, GroupInfo.IsPartyGroup() && GroupInfo.LocalPlayerIsLeader(PlayerGuid));
-        } else {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
-    lua_register(L, "IsRaidLeader", [](lua_State* L2) -> int {
-        // IsRaidLeader() → boolean (true if player is raid leader)
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        if (Ctx && Ctx->ConnectionManager && Ctx->EntityManager) {
-            uint64 PlayerGuid = Ctx->EntityManager->LocalPlayerGuid;
-            const FWowGroupInfo& GroupInfo = Ctx->ConnectionManager->PacketHandler.GroupInfo;
-            lua_pushboolean(L2, GroupInfo.IsRaidGroup() && GroupInfo.LocalPlayerIsLeader(PlayerGuid));
-        } else {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
-    lua_register(L, "IsRaidOfficer", [](lua_State* L2) -> int {
-        // IsRaidOfficer() → boolean (true if player is raid officer)
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        if (Ctx && Ctx->ConnectionManager && Ctx->EntityManager) {
-            const FWowGroupInfo& GroupInfo = Ctx->ConnectionManager->PacketHandler.GroupInfo;
-            lua_pushboolean(L2, GroupInfo.IsRaidGroup() && GroupInfo.LocalPlayerIsAssistant());
-        } else {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
     lua_register(L, "PromoteToLeader", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "DemoteAssistant", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "UninviteUnit", [](lua_State* L2) -> int { return 0; });
@@ -6913,7 +6815,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         lua_pushboolean(L2, false);
         return 1;
     });
-    lua_register(L, "SpellTargetUnit", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "SpellStopTargeting", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "SpellStopCasting", [](lua_State* L2) -> int { return 0; });
 
