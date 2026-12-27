@@ -63,6 +63,7 @@ struct WOWDATA_API FM2AnimKeyframe
 struct WOWDATA_API FM2BoneTrack
 {
     int16 TranslationGlobal=-1,RotationGlobal=-1,ScaleGlobal=-1;
+    uint16 ScaleInterpolation=0;
     TArray<uint32> TransTimestamps;
     TArray<FVector> TransValues;
     TArray<uint32> RotTimestamps;

@@ -24,6 +24,7 @@ UCLASS()
 class WOWWORLD_API AWowSkyManager : public AActor
 {
 	friend class FLightingDataLifecycle;
+	friend class FLightingSubjectBudget;
 	GENERATED_BODY()
 public:
 	AWowSkyManager();
@@ -88,6 +89,7 @@ private:
 	bool bTimeOverride = false;
 	float EnvironmentElapsed=.1f;
 	TArray<TWeakObjectPtr<AActor>> LightingSubjects;
+	TWeakObjectPtr<APawn> LitPlayer;
 	int32 LightingCursor=0;
 	float SubjectRefresh=0;
 	float CharacterAmbientScale = 1.f;
@@ -118,6 +120,12 @@ private:
 
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> IndoorFog;
+
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UMaterialInstanceDynamic>> WorldGlowPasses;
+    bool bWorldGlowActive = false;
+    float WorldGlowAt(const FVector& Position, uint32 LiquidLight, bool bUnderwater) const;
+    void UpdateWorldGlow();
 
 	/** Skydome mesh for gradient band rendering */
 	UPROPERTY()

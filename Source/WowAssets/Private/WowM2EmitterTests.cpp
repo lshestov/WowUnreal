@@ -45,6 +45,7 @@ bool FWowM2WorldEmitterCapture::RunTest(const FString& Parameters)
     const auto Capture = [&](int32 Phase, int32 Seed)
     {
         auto* Component = MakeEmitter();
+        Component->ConfigureWorldAnimation();
         Component->WorldCapturePhaseMs = Phase;
         Component->WorldCaptureSeed = Seed;
         Component->CaptureWorldEmitterPhase();
@@ -120,6 +121,74 @@ bool FWowM2WorldEmitterCapture::RunTest(const FString& Parameters)
         Portal->Particles[0].Position, FVector(700, 300, 700));
     TestEqual(TEXT("The launch velocity uses the same quarter turn"),
         Portal->Particles[0].Velocity, FVector(200, 0, 0));
+
+    // The tram pipes carry two Idle sequences and a high-rate particle curve
+    // in the second one. Use nonconsecutive rows to exercise the source links.
+    constexpr int32 Idle = 1;
+    constexpr int32 Burst = 3;
+    Model->Animations.SetNum(4);
+    Model->Animations[0].AnimationId = 19;
+    Model->Animations[2].AnimationId = 97;
+    auto& IdleSequence = Model->Animations[Idle];
+    IdleSequence.Length = 3333;
+    IdleSequence.Flags = 0x20;
+    IdleSequence.Frequency = 29491;
+    IdleSequence.NextAnimation = Burst;
+    auto& BurstSequence = Model->Animations[Burst];
+    BurstSequence.SubAnimationId = 1;
+    BurstSequence.Length = 6600;
+    BurstSequence.Flags = 0x20;
+    BurstSequence.Frequency = 3276;
+    Emitter.RateTrack.Interpolation = 1;
+    Emitter.RateTrack.Sequences.SetNum(4);
+    Emitter.RateTrack.Sequences[Idle].Times = {0};
+    Emitter.RateTrack.Sequences[Idle].Values = {25.f};
+    Emitter.RateTrack.Sequences[Burst].Times = {0, 2266, 2300, 4933, 6333, 6600};
+    Emitter.RateTrack.Sequences[Burst].Values = {0.f, 0.f, 200.f, 20.f, 0.f, 0.f};
+
+    auto* Calm = Capture(6000, 12340);
+    auto* Steam = Capture(6000, 500);
+    TestEqual(TEXT("The base Idle is looked up by animation ID"), Calm->GetCaptureSequenceIndex(), Idle);
+    TestEqual(TEXT("The original six-second capture retains its clip phase"), Calm->GetCaptureSequenceTimeMs(), 2667.f);
+    TestEqual(TEXT("The second selection can start a particle-only variation"), Steam->GetCaptureSequenceIndex(), Burst);
+    TestEqual(TEXT("Changing sequences carries the elapsed part of the frame"), Steam->GetCaptureSequenceTimeMs(), 2667.f);
+    TestEqual(TEXT("The model clock continues across the variation boundary"), Steam->ModelAgeMs, 6000.f);
+    TestTrue(TEXT("The alternate track creates more steam"), Steam->GetParticleCount() > Calm->GetParticleCount());
+    TestEqual(TEXT("The last base roll chooses the first Idle"), Steam->SelectWorldIdleVariation(29490), Idle);
+    TestEqual(TEXT("The first burst roll follows the source link"), Steam->SelectWorldIdleVariation(29491), Burst);
+    TestEqual(TEXT("The last burst roll still chooses the variation"), Steam->SelectWorldIdleVariation(32766), Burst);
+    TestEqual(TEXT("The uncovered roll falls back to the first Idle"), Steam->SelectWorldIdleVariation(32767), Idle);
+
+    auto* Timeline = Capture(3332, 500);
+    TestEqual(TEXT("The base clip plays through its final millisecond"), Timeline->GetCaptureSequenceIndex(), Idle);
+    Timeline->AnimateBones(3333);
+    TestEqual(TEXT("Playback rerolls at the base clip boundary"), Timeline->GetCaptureSequenceIndex(), Burst);
+    TestEqual(TEXT("The alternate clip begins at local zero"), Timeline->GetCaptureSequenceTimeMs(), 0.f);
+    Timeline->AnimateBones(5633);
+    TestEqual(TEXT("The source burst key reaches 200 particles per second"), Timeline->SampleTrack(Emitter.RateTrack), 200.f);
+    Timeline->AnimateBones(9932);
+    TestEqual(TEXT("The alternate retains its own duration"), Timeline->GetCaptureSequenceTimeMs(), 6599.f);
+    Timeline->AnimateBones(9950);
+    TestEqual(TEXT("At the alternate boundary playback rerolls from the base"), Timeline->GetCaptureSequenceIndex(), Idle);
+    TestEqual(TEXT("The next clip carries 17 milliseconds beyond the boundary"), Timeline->GetCaptureSequenceTimeMs(), 17.f);
+    TestEqual(TEXT("The initial selection can also start the alternate Idle"), Capture(0, 1000)->GetCaptureSequenceIndex(), Burst);
+
+    BurstSequence.Length = 6633;
+    auto* Longer = Capture(9950, 500);
+    TestEqual(TEXT("A longer alternate does not switch on the shorter clip's schedule"), Longer->GetCaptureSequenceIndex(), Burst);
+    TestEqual(TEXT("The longer alternate is still at its own local phase"), Longer->GetCaptureSequenceTimeMs(), 6617.f);
+
+    // G_FlyingMachine's single Idle hides the emitters that run on clip zero.
+    Model->Animations.SetNum(2);
+    Model->Animations[0].AnimationId = 157;
+    Model->Animations[0].Length = 4000;
+    Model->Animations[1].Length = 266;
+    Model->Animations[1].Flags = 0x21;
+    Model->Animations[1].NextAnimation = -1;
+    auto* Stateful = Capture(900, 500);
+    TestEqual(TEXT("An unlinked Idle preserves the active clip"), Stateful->GetCaptureSequenceIndex(), 0);
+    TestEqual(TEXT("The active effect keeps its own clock"), Stateful->GetCaptureSequenceTimeMs(), 900.f);
+    TestTrue(TEXT("The original rate still emits particles"), Stateful->GetParticleCount() > 0);
 
     World->DestroyWorld(false);
     GEngine->DestroyWorldContext(World);

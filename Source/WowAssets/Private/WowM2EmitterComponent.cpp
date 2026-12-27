@@ -66,6 +66,7 @@ void UWowM2EmitterComponent::CaptureWorldEmitterPhase()
 {
     constexpr int32 StepMs = 16;
     Random.Initialize(WorldCaptureSeed);
+    InitializeWorldAnimation(WorldCaptureSeed);
     CapturedEmitterTransform = GetComponentTransform();
     // Billboard bones may query the camera during the simulation. Give the
     // pre-roll a source-relative view so streaming order cannot change it.
@@ -224,7 +225,10 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     if (WorldCapturePhaseMs.IsSet()) CaptureWorldEmitterPhase();
     else
 #endif
+    {
+        InitializeWorldAnimation(GetUniqueID());
         AnimateBones(0);
+    }
     Render(); return true;
 }
 float UWowM2EmitterComponent::OneShotSeconds(const FM2Data& Data)
@@ -255,20 +259,86 @@ template<typename T,typename L> T SampleBone(const TArray<uint32>& Times,const T
     return Values[Count-1];
 }
 }
+
+void UWowM2EmitterComponent::InitializeWorldAnimation(int32 Seed)
+{
+    if (!bWorldAnimation) return;
+    const auto& Sequences = Model->Animations;
+    WorldIdleSequence = Sequences.IndexOfByPredicate([](const auto& Sequence)
+    {
+        return Sequence.AnimationId == 0 && Sequence.SubAnimationId == 0;
+    });
+    if (WorldIdleSequence == INDEX_NONE) return;
+    // A standalone Idle is not a request to replace the object's active
+    // sequence. In particular, flying machines emit during Spawn, not Idle.
+    const int32 Next = Sequences[WorldIdleSequence].NextAnimation;
+    if (!Sequences.IsValidIndex(Next) || Next == WorldIdleSequence || Sequences[Next].AnimationId != 0)
+    {
+        WorldIdleSequence = INDEX_NONE;
+        return;
+    }
+
+    WorldAnimationRandom.Initialize(Seed);
+    WorldSequenceStartMs = 0;
+    AnimationIndex = SelectWorldIdleVariation(WorldAnimationRandom.RandRange(0, 32767));
+}
+
+int32 UWowM2EmitterComponent::SelectWorldIdleVariation(uint32 Roll) const
+{
+    const auto& Sequences = Model->Animations;
+    TArray<int32, TInlineAllocator<8>> Visited;
+    // CM2Model::PickRandomSequenceVariation walks source indices. Emitter-only
+    // variations may have authored particle keys without any bone tracks.
+    for (int32 Index = WorldIdleSequence; Sequences.IsValidIndex(Index) && !Visited.Contains(Index);)
+    {
+        const auto& Sequence = Sequences[Index];
+        if (Sequence.AnimationId != 0) break;
+        if (Roll < Sequence.Frequency) return Index;
+        Roll -= Sequence.Frequency;
+        Visited.Add(Index);
+        Index = Sequence.NextAnimation;
+    }
+    return WorldIdleSequence;
+}
+
+float UWowM2EmitterComponent::AdvanceWorldAnimation(float TimeMs)
+{
+    const auto& Sequences = Model->Animations;
+    for (;;)
+    {
+        const auto& Sequence = Sequences[AnimationIndex];
+        const double DurationMs = Sequence.Length;
+        const double LocalTimeMs = double(TimeMs) - WorldSequenceStartMs;
+        if (!Sequence.Length || (Sequence.Flags & 1)) return float(FMath::Min(LocalTimeMs, DurationMs));
+        if (LocalTimeMs < DurationMs) return float(LocalTimeMs);
+
+        // A doodad requests random Idle at creation and again from the head
+        // of the chain on completion. Keep the time elapsed after the boundary.
+        WorldSequenceStartMs += DurationMs;
+        AnimationIndex = SelectWorldIdleVariation(WorldAnimationRandom.RandRange(0, 32767));
+    }
+}
+
 void UWowM2EmitterComponent::AnimateBones(float TimeMs)
 {
-    ModelAgeMs=TimeMs; AnimationIndex=0; ModelVisible=Emitting;
+    ModelAgeMs=TimeMs; ModelVisible=Emitting;
     const auto& Sequences=Model->Animations;
-    if(!Emitting && LoopAnimation)
+    if (WorldIdleSequence != INDEX_NONE)
+        TimeMs = AdvanceWorldAnimation(TimeMs);
+    else
     {
-        const int32 Decay=Sequences.IndexOfByPredicate([](const auto& A){return A.AnimationId==159;});
-        if(Decay>=0) {AnimationIndex=Decay; TimeMs=FMath::Max(0.f,TimeMs-StopAgeMs); ModelVisible=TimeMs<Sequences[Decay].Length;}
-    }
-    else if(LoopAnimation && Sequences.Num() && TimeMs>=Sequences[0].Length)
-    {
-        const int32 Hold=Sequences.IndexOfByPredicate([](const auto& A){return A.AnimationId==158;});
-        if(Hold>=0) {TimeMs-=Sequences[0].Length; AnimationIndex=Hold;}
-        if(Sequences[AnimationIndex].Length) TimeMs=FMath::Fmod(TimeMs,float(Sequences[AnimationIndex].Length));
+        AnimationIndex=0;
+        if(!Emitting && LoopAnimation)
+        {
+            const int32 Decay=Sequences.IndexOfByPredicate([](const auto& A){return A.AnimationId==159;});
+            if(Decay>=0) {AnimationIndex=Decay; TimeMs=FMath::Max(0.f,TimeMs-StopAgeMs); ModelVisible=TimeMs<Sequences[Decay].Length;}
+        }
+        else if(LoopAnimation && Sequences.Num() && TimeMs>=Sequences[0].Length)
+        {
+            const int32 Hold=Sequences.IndexOfByPredicate([](const auto& A){return A.AnimationId==158;});
+            if(Hold>=0) {TimeMs-=Sequences[0].Length; AnimationIndex=Hold;}
+            if(Sequences[AnimationIndex].Length) TimeMs=FMath::Fmod(TimeMs,float(Sequences[AnimationIndex].Length));
+        }
     }
     if (bPersistentGeometry || bFollowParentAnimation)
     {

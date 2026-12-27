@@ -24,7 +24,6 @@ def build(name, additive=False):
     def node(kind):
         return edit.create_material_expression(asset, kind)
 
-
     def connect(source, pin, target, target_pin):
         if not edit.connect_material_expressions(source, pin, target, target_pin):
             raise RuntimeError("Could not connect " + target.get_class().get_name() + "." + target_pin)
@@ -34,6 +33,18 @@ def build(name, additive=False):
         if not edit.connect_material_property(source, pin, prop):
             raise RuntimeError("Could not connect material output " + str(prop))
 
+    def custom(description, names, code):
+        expression = node(unreal.MaterialExpressionCustom)
+        expression.set_editor_property("description", description)
+        expression.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+        inputs = []
+        for key in names:
+            input_pin = unreal.CustomInput()
+            input_pin.set_editor_property("input_name", key)
+            inputs.append(input_pin)
+        expression.set_editor_property("inputs", inputs)
+        expression.set_editor_property("code", code)
+        return expression
 
     texture = node(unreal.MaterialExpressionTextureSampleParameter2D)
     texture.set_editor_property("parameter_name", "Layer0Texture")
@@ -77,6 +88,8 @@ def build(name, additive=False):
     connect(texture, "RGB", base, "A")
     connect(exterior_lit, "", base, "B")
     output(base, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    unlit_rgb = texture
+    unlit_pin = "RGB"
     if additive:
         # UE multiplies additive RGB by opacity. M2 also applies the batch's texture weight.
         weight = node(unreal.MaterialExpressionScalarParameter)
@@ -86,6 +99,90 @@ def build(name, additive=False):
         connect(texture, "A", opacity, "A")
         connect(weight, "", opacity, "B")
         output(opacity, "", unreal.MaterialProperty.MP_OPACITY)
+        # 12340 applies Combiners_Mod and GxBlend_Add in display space. Use the
+        # opaque destination to compute a linear increment and keep UE additive
+        # blending so overlapping translucent draws still contribute.
+        unlit_rgb = custom("M2 display-space additive", ("OpaqueRGB", "SourceRGB", "SourceAlpha"), """
+if (SourceAlpha < 1.0 / 255.0) return 0.0;
+float3 dst = saturate(OpaqueRGB);
+float3 src = saturate(SourceRGB);
+float3 dstDisplay = lerp(dst * 12.92, 1.055 * pow(dst, 1.0 / 2.4) - 0.055, step(0.0031308, dst));
+float3 srcDisplay = lerp(src * 12.92, 1.055 * pow(src, 1.0 / 2.4) - 0.055, step(0.0031308, src));
+float3 mixed = saturate(dstDisplay + srcDisplay * SourceAlpha);
+float3 linearMixed = lerp(mixed / 12.92, pow((mixed + 0.055) / 1.055, 2.4), step(0.04045, mixed));
+// Undo the opacity premultiplication performed by Unreal's additive base pass.
+return max(linearMixed - dst, 0.0) / SourceAlpha;
+        """)
+        connect(node(unreal.MaterialExpressionSceneColor), "", unlit_rgb, "OpaqueRGB")
+        connect(texture, "RGB", unlit_rgb, "SourceRGB")
+        connect(opacity, "", unlit_rgb, "SourceAlpha")
+        unlit_pin = ""
+
+        pivot = node(unreal.MaterialExpressionVectorParameter)
+        pivot.set_editor_property("parameter_name", "BillboardPivot")
+        pivot.set_editor_property("default_value", unreal.LinearColor(0, 0, 0, 0))
+        track = node(unreal.MaterialExpressionVectorParameter)
+        track.set_editor_property("parameter_name", "BillboardTrack")
+        track.set_editor_property("default_value", unreal.LinearColor(0, 0, 0, -1))
+        keys = node(unreal.MaterialExpressionTextureObjectParameter)
+        keys.set_editor_property("parameter_name", "BillboardKeys")
+        keys.set_editor_property("texture", unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"))
+
+        epoch_primitive = node(unreal.MaterialExpressionScalarParameter)
+        epoch_primitive.set_editor_property("parameter_name", "BillboardEpoch")
+        epoch_primitive.set_editor_property("use_custom_primitive_data", True)
+        epoch_primitive.set_editor_property("primitive_data_index", 4)
+        epoch = node(unreal.MaterialExpressionPerInstanceCustomData)
+        epoch.set_editor_property("data_index", 4)
+        connect(epoch_primitive, "", epoch, "DefaultValue")
+
+        frame = node(unreal.MaterialExpressionPreviousFrameSwitch)
+        past = node(unreal.MaterialExpressionConstant)
+        past.set_editor_property("r", 1.0)
+        current_pin, previous_pin = edit.get_material_expression_input_names(frame)
+        connect(node(unreal.MaterialExpressionConstant), "", frame, current_pin)
+        connect(past, "", frame, previous_pin)
+        billboard = custom("M2 spherical billboard", ("Pivot", "Track", "Keys", "Epoch", "Previous"), """
+if (Pivot.w == 0.0) return 0.0;
+const bool previous = Previous > 0.0;
+const float4x4 model = previous ? GetPrevLocalToWorldDF(Parameters).M : GetLocalToWorldDF(Parameters).M;
+const float4x4 camera = previous ? ResolvedView.PrevCameraViewToTranslatedWorld : ResolvedView.CameraViewToTranslatedWorld;
+float3 scale = 1.0;
+const int count = (int)Track.x;
+if (count > 0)
+{
+    const float clock = previous ? ResolvedView.PrevFrameGameTime : ResolvedView.GameTime;
+    const float phase = Track.w >= 0.0 ? Track.w : floor(max(0.0, clock - Epoch) * 1000.0);
+    const float time = fmod(phase, Track.y);
+    int lo = 0;
+    int hi = count - 1;
+    while (hi > lo + 1)
+    {
+        const int mid = (lo + hi) >> 1;
+        if (time < Keys.Load(int3(mid, 0, 0)).w) hi = mid;
+        else lo = mid;
+    }
+    const float4 a = Keys.Load(int3(lo, 0, 0));
+    const float4 b = Keys.Load(int3(hi, 0, 0));
+    scale = Track.z == 0.0 ? (time >= b.w ? b.xyz : a.xyz)
+                           : lerp(a.xyz, b.xyz, saturate((time - a.w) / max(1.0, b.w - a.w)));
+}
+const float3 offset = GetPositionInstanceSpace(Parameters) - Pivot.xyz;
+const float3 modelScale = float3(length(model[0].xyz), length(model[1].xyz), length(model[2].xyz));
+const float3 facing = offset * modelScale * scale;
+// CM2Model spherical billboard maps M2 X/Y/Z to -forward/right/up. UE stores M2 Y/X/Z.
+return facing.x * camera[0].xyz - facing.y * camera[2].xyz + facing.z * camera[1].xyz
+       - mul(offset, (float3x3)model);
+        """)
+        for value, name in ((pivot, "Pivot"), (track, "Track")):
+            packed_value = node(unreal.MaterialExpressionAppendVector)
+            connect(value, "RGB", packed_value, "A")
+            connect(value, "A", packed_value, "B")
+            connect(packed_value, "", billboard, name)
+        connect(keys, "", billboard, "Keys")
+        connect(epoch, "", billboard, "Epoch")
+        connect(frame, "", billboard, "Previous")
+        output(billboard, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     else:
         alpha_key = node(unreal.MaterialExpressionScalarParameter)
         alpha_key.set_editor_property("parameter_name", "AlphaKey")
@@ -106,16 +203,7 @@ def build(name, additive=False):
 
     # CMapStaticEntity::AdjustLightmap limits directional and ambient brightness
     # while preserving hue. CMapDoodadDef::SelectLights uses a fixed room direction.
-    room = node(unreal.MaterialExpressionCustom)
-    room.set_editor_property("description", "WMO interior prop light")
-    room.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-    inputs = []
-    for key in ("Placement", "NormalWS", "Albedo"):
-        input_pin = unreal.CustomInput()
-        input_pin.set_editor_property("input_name", key)
-        inputs.append(input_pin)
-    room.set_editor_property("inputs", inputs)
-    room.set_editor_property("code", """
+    room = custom("WMO interior prop light", ("Placement", "NormalWS", "Albedo"), """
 float3 tint = Placement.rgb;
 float brightest = max(1.0/255.0, max(tint.r, max(tint.g, tint.b)));
 float3 ambient = tint * min(1.0, (96.0/255.0)/brightest);
@@ -135,7 +223,7 @@ return lerp(lit / 12.92, pow((lit + 0.055) / 1.055, 2.4), step(0.04045, lit)) * 
     # CM2SceneRender::SetupMaterial moves diffuse into emissive on unlit passes.
     emissive = node(unreal.MaterialExpressionLinearInterpolate)
     connect(room, "", emissive, "A")
-    connect(texture, "RGB", emissive, "B")
+    connect(unlit_rgb, unlit_pin, emissive, "B")
     connect(unlit, "", emissive, "Alpha")
     output(emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     roughness = node(unreal.MaterialExpressionConstant)

@@ -11,6 +11,7 @@
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/TextureCube.h"
 #include "Engine/StaticMesh.h"
@@ -157,6 +158,8 @@ bool FLightingDataLifecycle::RunTest(const FString&)
     Sky->TimeOfDay = 82.;
     const FVector Gate = FWowCoordinate::WowToUE(2131.54464, 5288.52463, 24.68148);
     const auto GateBand = Sky->BlendZoneColor(AWowSkyManager::LP_GlobalAmbient, Gate);
+    TestTrue(TEXT("Valiance Keep uses the local glow strength from LightParams 616"),
+        FMath::IsNearlyEqual(Sky->WorldGlowAt(Gate, 0, false), 25.f / 255.f));
     TestTrue(TEXT("Valiance Keep gets Light 914 at 01:22, not the continent ambient"),
         GateBand.Equals(FLinearColor(89/255.f, 98/255.f, 107/255.f), 2.f/255.f));
     TestTrue(TEXT("The zone also controls fog distance"),
@@ -176,6 +179,18 @@ bool FLightingDataLifecycle::RunTest(const FString&)
         Dbc.Maps().GetById(534) && Dbc.Lights().GetByMap(534).IsEmpty());
     TestTrue(TEXT("Hyjal Summit inherits the default light after leaving Northrend"),
         Sky->bHasDbcLights && Sky->MapLights.Num() == 1 && Sky->MapLights[0]->ID == 1);
+    TestTrue(TEXT("Hyjal quantizes LightParams 12 on land and switches to band 13 underwater"),
+        FMath::IsNearlyEqual(Sky->WorldGlowAt(Gate, 0, false), 165.f / 255.f) &&
+        Sky->WorldGlowAt(Gate, 0, true) == 1.f);
+    TestTrue(TEXT("An explicit liquid light takes precedence over the map band"),
+        FMath::IsNearlyEqual(Sky->WorldGlowAt(Gate, 616, true), 25.f / 255.f));
+    if (TestEqual(TEXT("World glow loads all intermediate passes"), Sky->WorldGlowPasses.Num(), 4))
+    {
+        float Value = 0.f;
+        TestTrue(TEXT("The final pass combines the original image with the blurred layer"),
+            Sky->WorldGlowPasses.Last()->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GlowStrength")), Value) &&
+            Sky->WorldGlowPasses.Last()->GetScalarParameterValue(FMaterialParameterInfo(TEXT("BlurStrength")), Value));
+    }
     Sky->TimeOfDay = 630.;
     auto* Manager=World->SpawnActor<AWowWorldManager>();
     TestTrue(TEXT("Selecting Kalimdor succeeds"),Manager->SelectMap(1));
@@ -185,6 +200,8 @@ bool FLightingDataLifecycle::RunTest(const FString&)
     TestEqual(TEXT("Map transfer does not reset the game clock"),Sky->TimeOfDay,630.);
     // A same-map selection used to return before refreshing an early sky.
     Sky->LoadLightZones(999999);
+    TestEqual(TEXT("A missing map uses the quantized DayNight fallback for glow"),
+        Sky->WorldGlowAt(Gate, 0, false) * 255.f, 127.f, .0001f);
     TestFalse(TEXT("Unknown map has a fallback"),Sky->bHasDbcLights);
     TestTrue(TEXT("Reselecting the current map succeeds"),Manager->SelectMap(1));
     TestTrue(TEXT("Same-map login restores authored lighting"),Sky->bHasDbcLights && Sky->CurrentMapId==1);
@@ -268,6 +285,71 @@ bool FLightingDataLifecycle::RunTest(const FString&)
             Horizon.Equals(Fog));
     }
     World->DestroyWorld(false); GEngine->DestroyWorldContext(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLightingSubjectBudget,"WowUnreal.Lighting.MovingUnitBudget",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FLightingSubjectBudget::RunTest(const FString&)
+{
+    auto* Parent = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_WowCharacter.M_WowCharacter"));
+    auto* Shape = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+    if (!TestNotNull(TEXT("Character material"), Parent) || !TestNotNull(TEXT("One-slot mesh"), Shape)) return false;
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Sky = World->SpawnActor<AWowSkyManager>();
+    auto* Controller = World->SpawnActor<APlayerController>();
+    if (World->GetFirstPlayerController() != Controller) World->AddController(Controller);
+    Controller->SetAsLocalPlayerController();
+    const auto Unit = [World](double X)
+    {
+        auto* Actor = World->SpawnActor<ACharacter>(FVector(X, 0, 0), FRotator::ZeroRotator);
+        Actor->GetMesh()->SetLightingChannels(false, true, false);
+        return Actor;
+    };
+    auto* Observer = Unit(0);
+    Controller->Possess(Observer);
+    auto* Moving = Unit(100);
+    for (int32 I = 1; I <= 63; ++I) Unit(100. + I * 125.);
+    auto* Gear = NewObject<UStaticMeshComponent>(Moving);
+    Gear->SetStaticMesh(Shape);
+    auto* Material = UMaterialInstanceDynamic::Create(Parent, Gear);
+    Gear->SetMaterial(0, Material);
+    Gear->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Gear->RegisterComponent();
+    Sky->bHasDbcLights = true;
+    Sky->CharacterAmbientScale = Sky->TargetCharacterAmbientScale = 1.6f;
+    Sky->OutdoorAmbientBand = FLinearColor(.35f, .4f, .45f);
+    Sky->UpdateInteriorUnits(.1f);
+    TestEqual(TEXT("One player leaves 63 nearby slots"), Sky->LightingSubjects.Num(), 63);
+    const auto HasFill = [&](bool Expected)
+    {
+        FLinearColor Value;
+        return Material->GetVectorParameterValue(FMaterialParameterInfo(TEXT("WowInteriorAmbient")), Value)
+            && (Value.GetLuminance() > .001f) == Expected;
+    };
+    TestTrue(TEXT("Nearby unit receives the area fill"), HasFill(true));
+    Material->SetScalarParameterValue(TEXT("WowRoomWeight"), .75f);
+    Moving->SetActorLocation(FVector(9100., 0, 0));
+    Sky->UpdateInteriorUnits(1.f);
+    float Weight = -1.f;
+    TestTrue(TEXT("The 64th NPC remains within 100 yards but loses both overrides"),
+        !Sky->LightingSubjects.Contains(Moving) && HasFill(false) &&
+        Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WowRoomWeight")), Weight) && Weight == 0.f);
+    Moving->SetActorLocation(FVector(100., 0, 0));
+    Sky->UpdateInteriorUnits(1.f);
+    TestTrue(TEXT("Returning to the nearby set reapplies the fill"), HasFill(true));
+    auto* Manager = World->SpawnActor<AWowWorldManager>();
+    Manager->bStreamingEnabled = true;
+    Sky->UpdateInteriorUnits(.1f);
+    TestTrue(TEXT("World post-processing resumes before the next NPC scan"), Sky->WorldColor->bEnabled);
+    Manager->bStreamingEnabled = false;
+    Sky->UpdateInteriorUnits(.1f);
+    TestFalse(TEXT("Suspending streaming immediately disables world effects"), Sky->WorldColor->bEnabled);
+    Controller->UnPossess();
+    Sky->UpdateInteriorUnits(.1f);
+    TestTrue(TEXT("Loss of the viewpoint releases the nearby set"), Sky->LightingSubjects.IsEmpty() && HasFill(false));
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
     return true;
 }
 

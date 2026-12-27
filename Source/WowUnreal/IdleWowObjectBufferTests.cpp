@@ -95,12 +95,34 @@ bool FIdleWowHyjalWmoSurface::RunTest(const FString&)
     }
     // At the area trigger the floor is triangle 32, with original MOCV colors
     // (15,21,38,0), (8,11,22,0) and (11,14,28,0). Classic MapObjDiffuse
-    // multiplies the texture by twice the colors after FixColorVertexAlpha.
-    TestEqual(TEXT("Sand vertex 17 uses encoded MOCV bytes"), Buffers.ColorVertexBuffer.VertexColor(17), FColor(14, 20, 38, 0));
-    TestEqual(TEXT("Sand vertex 21 uses encoded MOCV bytes"), Buffers.ColorVertexBuffer.VertexColor(21), FColor(8, 10, 22, 0));
-    TestEqual(TEXT("Sand vertex 22 uses encoded MOCV bytes"), Buffers.ColorVertexBuffer.VertexColor(22), FColor(10, 14, 28, 0));
+    // interpolates the prepared colors and doubles their product with the texture.
+    TestEqual(TEXT("Sand vertex 17 retains the prepared MOCV bytes"), Buffers.ColorVertexBuffer.VertexColor(17), FColor(7, 10, 19, 0));
+    TestEqual(TEXT("Sand vertex 21 retains the prepared MOCV bytes"), Buffers.ColorVertexBuffer.VertexColor(21), FColor(4, 5, 11, 0));
+    TestEqual(TEXT("Sand vertex 22 retains the prepared MOCV bytes"), Buffers.ColorVertexBuffer.VertexColor(22), FColor(5, 7, 14, 0));
     TestTrue(TEXT("Sand retains the authored tiled UVs"),
         Buffers.StaticMeshVertexBuffer.GetVertexUV(17, 0).Equals(FVector2f(-11.2730093f, 9.9556656f), .004f));
+
+    const auto LampRoom = FWowWmoRenderer::PrepareGroup(&Mpq, Model, Root, 4);
+    constexpr int32 LampFloorTriangle = 215 * 3;
+    if (!TestTrue(TEXT("Kalidar's illuminated sand triangle is present in group 21318"),
+        LampRoom->Data && LampRoom->Data->GroupId == 21318 && LampRoom->RenderData &&
+        LampRoom->RenderData->LODResources.Num() == 1 && LampRoom->Data->Indices.IsValidIndex(LampFloorTriangle + 2)))
+    {
+        return false;
+    }
+    const auto& LampColors = LampRoom->RenderData->LODResources[0].VertexBuffers.ColorVertexBuffer;
+    const uint16 LampVertices[] = {95, 93, 61};
+    const FColor Expected[] = {FColor(62, 106, 155, 0), FColor(64, 108, 159, 0), FColor(49, 85, 122, 0)};
+    for (int32 Corner = 0; Corner < UE_ARRAY_COUNT(LampVertices); ++Corner)
+    {
+        const uint16 Vertex = LampVertices[Corner];
+        TestEqual(TEXT("The stock sand triangle uses the expected vertex"), LampRoom->Data->Indices[LampFloorTriangle + Corner], Vertex);
+        if (TestTrue(TEXT("Kalidar sand vertex exists in the GPU buffer"), Vertex < LampColors.GetNumVertices()))
+        {
+            TestEqual(TEXT("Bright and ordinary MOCV bytes survive together in the triangle"),
+                LampColors.VertexColor(Vertex), Expected[Corner]);
+        }
+    }
 
     FWowAssetCache Cache;
     auto* Terrain = FWowTerrainMaterial::LoadBlpTexture(Sand, &Mpq, &Cache);

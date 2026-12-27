@@ -1,0 +1,124 @@
+"""Generate the four stock-style world glow passes for Windows SDR."""
+import unreal
+
+
+edit = unreal.MaterialEditingLibrary
+directory = '/Game/Materials'
+downsample = 'WowGlowQuarter'
+horizontal = 'WowGlowHorizontal'
+vertical = 'WowGlowVertical'
+
+# Work in view-rect coordinates even if the RHI pads the underlying allocation.
+# Adjacent center-to-center UVs are one physical texel apart in either dimension.
+source_geometry = """
+const uint source = Tex.ID;
+const float2 size = GetSceneTextureViewSize(source).xy;
+const float4 rect = GetSceneTextureUVMinMax(source);
+const float2 texel = (rect.zw - rect.xy) / max(size - 1.0, 1.0);
+const float2 dstPixel = floor(GetPixelPosition(Parameters));
+"""
+downsample_code = source_geometry + """
+// D3D9 samples this quad at integer output pixels. Its source UV starts at
+// the first texel center, with the original Box4 offsets in source pixels.
+const float2 quarterSize = max(floor(size * 0.25), 1.0);
+const float2 center = rect.xy + size * texel * min(dstPixel, quarterSize - 1.0) / quarterSize;
+const float2 lo = center - 1.5 * texel;
+const float2 hi = center + 0.5 * texel;
+float3 color = SceneTextureLookup(clamp(lo, rect.xy, rect.zw), source, true).rgb;
+color += SceneTextureLookup(clamp(float2(hi.x, lo.y), rect.xy, rect.zw), source, true).rgb;
+color += SceneTextureLookup(clamp(hi, rect.xy, rect.zw), source, true).rgb;
+color += SceneTextureLookup(clamp(float2(lo.x, hi.y), rect.xy, rect.zw), source, true).rgb;
+// FFX uses an 8-bit ARGB intermediate even on the first blur pass.
+return round(saturate(color * 0.25) * 255.0) / 255.0;
+"""
+gauss_code = source_geometry + """
+// The full-size Scene node supplies its input view size independently of
+// the quarter-size texture. Four bilinear taps implement the stock kernel.
+const float2 fullSize = GetSceneTextureViewSize(Scene.ID).xy;
+const float2 quarterSize = min(size, max(floor(fullSize * 0.25), 1.0));
+const float2 last = rect.xy + (quarterSize - 1.0) * texel;
+const float2 center = rect.xy + min(dstPixel, quarterSize - 1.0) * texel;
+const float2 axis = texel * DIRECTION;
+float3 nearColor = SceneTextureLookup(clamp(center - 0.5 * axis, rect.xy, last), source, true).rgb;
+nearColor += SceneTextureLookup(clamp(center + 0.5 * axis, rect.xy, last), source, true).rgb;
+float3 farColor = SceneTextureLookup(clamp(center - 2.5 * axis, rect.xy, last), source, true).rgb;
+farColor += SceneTextureLookup(clamp(center + 2.5 * axis, rect.xy, last), source, true).rgb;
+return round(saturate(0.375 * nearColor + 0.125 * farColor) * 255.0) / 255.0;
+"""
+composite_code = source_geometry + """
+// Sample the full-resolution image at its native pixel centers. The
+// quarter image uses the source-center convention from the stock FFX quad.
+const float2 fullSize = GetSceneTextureViewSize(Scene.ID).xy;
+const float2 quarterSize = min(size, max(floor(fullSize * 0.25), 1.0));
+const float2 last = rect.xy + (quarterSize - 1.0) * texel;
+const float2 tap = rect.xy + (dstPixel / fullSize) * quarterSize * texel;
+const float3 blurred = SceneTextureLookup(clamp(tap, rect.xy, last), source, true).rgb;
+const float3 scene = SceneTextureLookup(GetDefaultSceneTextureUV(Parameters, Scene.ID), Scene.ID, false).rgb;
+return saturate(lerp(scene, blurred, saturate(BlurStrength)) + blurred * blurred * GlowStrength);
+"""
+
+
+def scene_input(asset, name):
+    node = edit.create_material_expression(asset, unreal.MaterialExpressionUserSceneTexture)
+    node.set_editor_property('user_scene_texture', name)
+    node.set_editor_property('filtered', True)
+    node.set_editor_property('clamped', True)
+    return node
+
+
+def build(name, priority, source, code, output=None, uses_scene=False):
+    path = directory + '/' + name
+    asset = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None
+    if asset is None:
+        asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            name, directory, unreal.Material, unreal.MaterialFactoryNew())
+    edit.delete_all_material_expressions(asset)
+    asset.set_editor_property('material_domain', unreal.MaterialDomain.MD_POST_PROCESS)
+    asset.set_editor_property('blendable_location', unreal.BlendableLocation.BL_SCENE_COLOR_AFTER_TONEMAPPING)
+    asset.set_editor_property('blendable_priority', priority)
+    asset.set_editor_property('disable_pre_exposure_scale', True)
+
+    if output:
+        asset.set_editor_property('user_scene_texture', output)
+        asset.set_editor_property('user_texture_divisor', unreal.IntPoint(4, 4))
+    else:
+        asset.set_editor_property('user_scene_texture', unreal.Name('None'))
+
+    custom = edit.create_material_expression(asset, unreal.MaterialExpressionCustom)
+    custom.set_editor_property('description', name)
+    custom.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    pins = [('Tex', scene_input(asset, source))]
+    if uses_scene:
+        pins.append(('Scene', scene_input(asset, 'SceneColor')))
+    if not output:
+        for key in ('GlowStrength', 'BlurStrength'):
+            strength = edit.create_material_expression(asset, unreal.MaterialExpressionScalarParameter)
+            strength.set_editor_property('parameter_name', key)
+            strength.set_editor_property('default_value', 0)
+            pins.append((key, strength))
+
+    inputs = []
+    for key, _ in pins:
+        item = unreal.CustomInput()
+        item.set_editor_property('input_name', key)
+        inputs.append(item)
+    custom.set_editor_property('inputs', inputs)
+    custom.set_editor_property('code', code)
+    for key, expression in pins:
+        if not edit.connect_material_expressions(expression, '', custom, key):
+            raise RuntimeError(f'{path} could not connect {key}')
+    if not edit.connect_material_property(custom, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+        raise RuntimeError(f'{path} could not connect Emissive Color')
+    edit.layout_material_expressions(asset)
+    edit.recompile_material(asset)
+    if not unreal.EditorAssetLibrary.save_loaded_asset(asset):
+        raise RuntimeError(f'Cannot save {path}')
+    unreal.log(f'WORLD_GLOW_MATERIAL_SAVED: {path}')
+
+
+build('M_WowWorldGlowDownsample', 10, 'SceneColor', downsample_code, downsample)
+build('M_WowWorldGlowHorizontal', 11, downsample,
+      gauss_code.replace('DIRECTION', 'float2(1.0, 0.0)'), horizontal, uses_scene=True)
+build('M_WowWorldGlowVertical', 12, horizontal,
+      gauss_code.replace('DIRECTION', 'float2(0.0, 1.0)'), vertical, uses_scene=True)
+build('M_WowWorldGlowComposite', 13, vertical, composite_code, uses_scene=True)

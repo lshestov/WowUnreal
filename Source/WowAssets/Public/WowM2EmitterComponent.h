@@ -39,8 +39,11 @@ public:
     // budget for the full-screen login model. Spell/character callers retain
     // their existing material path and particle budgets.
     void ConfigureGlueScene() {bGlueScene=true;}
+    void ConfigureWorldAnimation() {bWorldAnimation=true;}
 #if UE_BUILD_DEVELOPMENT
     bool ConfigureWorldEmitterCapture();
+    int32 GetCaptureSequenceIndex() const {return AnimationIndex;}
+    float GetCaptureSequenceTimeMs() const {return AnimationTimeMs;}
 #endif
     void SetGlueLighting(const FWowGlueLighting& Lighting) { GlueLighting = Lighting; }
     virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Function) override;
@@ -66,6 +69,13 @@ private:
     bool LoopAnimation=false;
     bool bGlueScene=false;
     bool bPersistentGeometry=false;
+    bool bWorldAnimation=false;
+    FRandomStream WorldAnimationRandom;
+    int32 WorldIdleSequence=INDEX_NONE;
+    double WorldSequenceStartMs=0;
+    void InitializeWorldAnimation(int32 Seed);
+    int32 SelectWorldIdleVariation(uint32 Roll) const;
+    float AdvanceWorldAnimation(float TimeMs);
     FWowGlueLighting GlueLighting;
     int32 PerEmitterCapacity=0;
     TArray<FTransform> BoneTransforms;

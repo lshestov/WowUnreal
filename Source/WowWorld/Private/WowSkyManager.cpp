@@ -1,4 +1,5 @@
 #include "WowSkyManager.h"
+#include "HAL/IConsoleManager.h"
 #include "WowRenderSettings.h"
 #include "WowTextureFactory.h"
 #include "Engine/Texture2D.h"
@@ -65,8 +66,26 @@ static void SetShadowStrength(UDirectionalLightComponent& Light, float Amount)
 	}
 }
 
+// Both overrides are local to the last sample. At zero room weight the
+// character shader still adds WowInteriorAmbient to the outdoor lighting.
+static void ClearUnitLightOverrides(AActor* Subject)
+{
+    if (!IsValid(Subject)) return;
+    TInlineComponentArray<UMeshComponent*> Meshes(Subject);
+    for (auto* Mesh : Meshes)
+        for (int32 I = 0; I < Mesh->GetNumMaterials(); ++I)
+            if (auto* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(I)))
+            {
+                Material->SetScalarParameterValue(TEXT("WowRoomWeight"), 0.f);
+                Material->SetVectorParameterValue(TEXT("WowInteriorAmbient"), FLinearColor::Black);
+            }
+}
+
 void AWowSkyManager::EndPlay(const EEndPlayReason::Type Reason)
 {
+    ClearUnitLightOverrides(LitPlayer.Get());
+    LitPlayer.Reset();
+    for (const auto& Old : LightingSubjects) ClearUnitLightOverrides(Old.Get());
     LightingSubjects.Reset();
     Super::EndPlay(Reason);
 }
@@ -75,14 +94,31 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
 {
     SubjectRefresh-=DeltaTime;
     APawn* Pawn=UGameplayStatics::GetPlayerPawn(this,0);
-    if(!Pawn) {WorldColor->bEnabled=false; return;}
-    const auto* PawnMesh=Pawn->FindComponentByClass<USkeletalMeshComponent>();
+    const auto* PawnMesh=Pawn ? Pawn->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
     const bool bLightPlayer=PawnMesh && PawnMesh->LightingChannels.bChannel1;
+    auto* NewPlayer = bLightPlayer ? Pawn : nullptr;
+    if (LitPlayer.Get() != NewPlayer)
+    {
+        ClearUnitLightOverrides(LitPlayer.Get());
+        LitPlayer = NewPlayer;
+        SubjectRefresh = 0;
+    }
+    if (!Pawn)
+    {
+        for (const auto& Old : LightingSubjects) ClearUnitLightOverrides(Old.Get());
+        LightingSubjects.Reset();
+        SubjectRefresh = 0;
+        WorldColor->bEnabled = false;
+        return;
+    }
     const FVector Focus=Pawn->GetActorLocation();
+    // Streaming can stop or resume between the one-second subject scans.
+    if (!LiquidWorld.IsValid())
+        LiquidWorld = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(this, AWowWorldManager::StaticClass()));
+    const auto* Manager = LiquidWorld.Get();
+    WorldColor->bEnabled = Manager && Manager->bStreamingEnabled;
     if(SubjectRefresh<=0)
     {
-        const auto* Manager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(this, AWowWorldManager::StaticClass()));
-        WorldColor->bEnabled = Manager && Manager->bStreamingEnabled;
         if (Manager)
             TargetCharacterAmbientScale = FDbcStore::Get().AreaTable().GetCharacterAmbientScale(Manager->GetAreaAt(Focus));
         const auto PreviousSubjects = MoveTemp(LightingSubjects);
@@ -100,12 +136,7 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
         // room contribution even if this actor will receive no more updates.
         for (const auto& Old : PreviousSubjects)
         {
-            if (!Old.IsValid() || Old.Get() == Pawn || LightingSubjects.Contains(Old)) continue;
-            TInlineComponentArray<UMeshComponent*> Meshes(Old.Get());
-            for (auto* Mesh : Meshes)
-                for (int32 I = 0; I < Mesh->GetNumMaterials(); ++I)
-                    if (auto* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(I)))
-                        Material->SetScalarParameterValue(TEXT("WowRoomWeight"), 0.f);
+            if (Old.Get() != NewPlayer && !LightingSubjects.Contains(Old)) ClearUnitLightOverrides(Old.Get());
         }
     }
     CharacterAmbientScale = FMath::Lerp(CharacterAmbientScale, TargetCharacterAmbientScale, FMath::Min(DeltaTime, 1.f));
@@ -261,6 +292,20 @@ void AWowSkyManager::BeginPlay()
         if (auto* Parent = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_WowIndoorFog")))
             IndoorFog = UMaterialInstanceDynamic::Create(Parent, this);
 	}
+
+    // An incomplete chain cannot consume the named quarter-resolution buffers.
+    for (const TCHAR* Name : {TEXT("Downsample"), TEXT("Horizontal"), TEXT("Vertical"), TEXT("Composite")})
+    {
+        const FString Path = FString(TEXT("/Game/Materials/M_WowWorldGlow")) + Name;
+        auto* Parent = LoadObject<UMaterialInterface>(nullptr, *Path);
+        auto* Pass = Parent ? UMaterialInstanceDynamic::Create(Parent, this) : nullptr;
+        if (!Pass)
+        {
+            WorldGlowPasses.Reset();
+            break;
+        }
+        WorldGlowPasses.Add(Pass);
+    }
 
 	// Create skydome for gradient band rendering
 	CreateSkydomeMesh();
@@ -844,6 +889,7 @@ void AWowSkyManager::LoadLightZones(int32 MapId)
 		if (Minute != -1) MapTimeOverride = Minute >= 0 && Minute <= 1440 ? Minute : 720.;
 	}
 	EnvironmentElapsed = .1f; // Apply the new map's bands on the next frame.
+	SubjectRefresh = 0.f;
 	bLightTablesReady = Dbc.Lights().Num() > 0 && Dbc.LightIntParams().Num() > 0;
 	bHasFloatParams = Dbc.LightFloatParams().Num() > 0;
 	if (!bLightTablesReady)
@@ -936,6 +982,7 @@ void AWowSkyManager::Tick(float DeltaTime)
 		UpdateLightColors();
 		UpdateInteriorUnits(EnvironmentElapsed); EnvironmentElapsed=0;
 		UpdateOutdoorWaterLighting(); UpdateFog(); UpdateSkydome(); UpdateClouds();
+        UpdateWorldGlow();
 	}
 }
 
@@ -1086,6 +1133,60 @@ AWowSkyManager::FOutdoorFog AWowSkyManager::ResolveOutdoorFog(float DbcEnd, floa
 		Multiplier = FMath::Max(0.f, Multiplier);
 	}
 	return {End * Multiplier, End, Rate};
+}
+
+float AWowSkyManager::WorldGlowAt(const FVector& Position, uint32 LiquidLight, bool bUnderwater) const
+{
+    const auto Strength = [](uint32 ParamID)
+    {
+        const auto* Row = FDbcStore::Get().LightParams().GetById(ParamID);
+        return Row && FMath::IsFinite(Row->Glow) ? Row->Glow : .5f;
+    };
+    const float Glow = LiquidLight ? Strength(LiquidLight)
+        : ResolveLighting(Position).Sample<float>(bUnderwater ? 1 : 0, Strength).Get(.5f);
+    // CGWorldFrame::UpdateScreenEffectParams packs the blended strength in
+    // vertex alpha. Quantize after blending the zones, never per Light.dbc row.
+    return FMath::TruncToInt(FMath::Clamp(Glow, 0.f, 1.f) * 255.f) / 255.f;
+}
+
+void AWowSkyManager::UpdateWorldGlow()
+{
+    if (WorldGlowPasses.IsEmpty()) return;
+    // The existing ffxGlow option follows r.BloomQuality, including profile
+    // restore. The original filter operates on the SDR image after tonemapping.
+    static const auto* Bloom = IConsoleManager::Get().FindConsoleVariable(TEXT("r.BloomQuality"));
+    static const auto* HDR = IConsoleManager::Get().FindConsoleVariable(TEXT("r.HDR.EnableHDROutput"));
+    const bool bUseWorldGlow = WorldColor->bEnabled && (!HDR || !HDR->GetInt()) && Bloom && Bloom->GetInt() > 0;
+    float Strength = 0.f;
+    float Blur = 0.f;
+    if (bUseWorldGlow)
+    {
+        if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
+        {
+            const bool bUnderwater = FogState.CameraLiquidType != 0;
+            const auto* Type = bUnderwater ? FDbcStore::Get().LiquidTypes().GetById(FogState.CameraLiquidType) : nullptr;
+            // Camera depth selects the liquid. Local zone spheres follow the player.
+            Strength = WorldGlowAt(Pawn->GetActorLocation(), Type ? Type->LightID : 0, bUnderwater);
+            if (bUnderwater) Blur = 84.f / 255.f;
+        }
+    }
+
+    auto& Settings = WorldColor->Settings;
+    Settings.bOverride_BloomIntensity = bUseWorldGlow;
+    Settings.BloomIntensity = 0.f;
+    const bool bActive = Strength > 0.f || Blur > 0.f;
+    if (bActive)
+    {
+        WorldGlowPasses.Last()->SetScalarParameterValue(TEXT("GlowStrength"), Strength);
+        WorldGlowPasses.Last()->SetScalarParameterValue(TEXT("BlurStrength"), Blur);
+    }
+    if (bActive == bWorldGlowActive) return;
+    for (UMaterialInstanceDynamic* Pass : WorldGlowPasses)
+    {
+        if (bActive) WorldColor->AddOrUpdateBlendable(Pass);
+        else Settings.RemoveBlendable(Pass);
+    }
+    bWorldGlowActive = bActive;
 }
 
 void AWowSkyManager::UpdateFog()

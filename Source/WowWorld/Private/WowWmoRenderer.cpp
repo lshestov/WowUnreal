@@ -209,8 +209,8 @@ static TUniquePtr<FStaticMeshRenderData> PrepareWmoGeometry(const FWmoGroupData&
         }
     }
 
-    // The WMO material consumes the original encoded lighting as a modulation
-    // factor. Vertex-buffer fetch returns normalized bytes without an sRGB decode.
+    // The WMO material doubles the interpolated MOCV values. Keep their encoded
+    // bytes in the vertex buffer so bright light still has headroom in the material.
     return FWowRuntimeStaticMesh::Prepare(MeshDesc, true, true, /*bEncodeVertexColorsAsSRGB=*/false);
 }
 TSharedPtr<FWowPreparedWmoGroup> FWowWmoRenderer::PrepareGroup(FMpqManager* Mpq,const FString& Path,const FWmoRootData& Root,int32 Index)
@@ -219,8 +219,9 @@ TSharedPtr<FWowPreparedWmoGroup> FWowWmoRenderer::PrepareGroup(FMpqManager* Mpq,
     TArray<uint8> Raw; if(!Mpq || !Mpq->ReadFile(GetGroupPath(Path,Index),Raw)) return Result;
     Result->Data=MakeShared<FWmoGroupData>(FWmoParser::ParseGroup(Raw));
     if(!Result->Data->bIsValid || Result->Data->Vertices.IsEmpty() || Result->Data->Indices.IsEmpty()){Result->Data.Reset(); return Result;}
-    Result->Lighting=FWowWmoLighting::Prepare(Root,*Result->Data);
-    Result->RenderData=PrepareWmoGeometry(*Result->Data,Root,Result->Lighting);
+    TArray<FLinearColor> SurfaceColors;
+    Result->Lighting = FWowWmoLighting::Prepare(Root, *Result->Data, &SurfaceColors);
+    Result->RenderData = PrepareWmoGeometry(*Result->Data, Root, SurfaceColors);
     return Result;
 }
 
@@ -499,9 +500,14 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
     SM->CreateBodySetup();
     SM->GetBodySetup()->bNeverNeedsCookedCollisionData = true;
 
-    const auto Lighting=Prepared?TArray<FLinearColor>():FWowWmoLighting::Prepare(RootData,GroupData);
-    const int32 LightingCount=Prepared?Prepared->Lighting.Num():Lighting.Num();
+    TArray<FLinearColor> SurfaceColors;
+    if (!Prepared) FWowWmoLighting::Prepare(RootData, GroupData, &SurfaceColors);
+    const int32 LightingCount = Prepared ? Prepared->Lighting.Num() : SurfaceColors.Num();
     const bool bUnifiedExterior = FWowWmoLighting::UsesUnifiedExteriorLighting(RootData, GroupData);
+    const bool bHasMocv = !GroupData.VertexColors.IsEmpty();
+    const bool bUnified = (RootData.Flags & 2) != 0;
+    const bool bAmbientInVertexTint = bHasMocv ? bUnified && !bUnifiedExterior : (GroupData.Flags & 0x48) == 0;
+    const FColor Ambient = bAmbientInVertexTint || (bHasMocv && !bUnified) ? RootData.AmbientColor : FColor::Black;
     // Build materials BEFORE mesh so sections are initialized correctly
     UMaterial* BaseMat = LoadObject<UMaterial>(nullptr,TEXT("/Game/Materials/M_WowWmo"));
     if (!BaseMat) BaseMat=FWowTerrainMaterial::GetSimpleObjectMaterial();
@@ -558,12 +564,13 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
                     MID->SetScalarParameterValue(TEXT("ShowBackfaces"), (WmoMat.Flags & 0x4) ? 1.f : 0.f);
                     const bool bUnlit = (WmoMat.Flags & 0x1) != 0;
                     // The unified exterior pass adds vertex lighting instead of tinting the base texture.
-                    const bool bAddLight = bUnifiedExterior && !bUnlit && !GroupData.VertexColors.IsEmpty() &&
+                    const bool bAddLight = bUnifiedExterior && !bUnlit && bHasMocv &&
                         LightingCount == GroupData.Vertices.Num();
                     const bool bUseBaked = LightingCount == GroupData.Vertices.Num() && !bAddLight;
                     MID->SetScalarParameterValue(TEXT("UnifiedExterior"), bAddLight ? 1.f : 0.f);
                     MID->SetScalarParameterValue(TEXT("BakedLightStrength"), bUseBaked ? 1.f : 0.f);
-                    MID->SetVectorParameterValue(TEXT("WmoAmbient"),(RootData.Flags&2) || GroupData.VertexColors.IsEmpty()?FLinearColor::Black:FLinearColor(RootData.AmbientColor.R/255.f,RootData.AmbientColor.G/255.f,RootData.AmbientColor.B/255.f));
+                    MID->SetVectorParameterValue(TEXT("WmoAmbient"), FLinearColor(Ambient.R / 255.f, Ambient.G / 255.f, Ambient.B / 255.f));
+                    MID->SetScalarParameterValue(TEXT("AmbientInVertexTint"), bAmbientInVertexTint ? 1.f : 0.f);
                     MID->SetScalarParameterValue(TEXT("Unlit"), bUnlit ? 1.f : 0.f);
                     // These effects have no separate light-driven specular term.
                     if (WmoMat.Shader == 0 || WmoMat.Shader == 4 || WmoMat.Shader == 6 || EffectTex)
@@ -583,7 +590,8 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
 
     // Rendering buffers need neither editor topology commits nor an imported
     // physics body: original WMO collision is a separate procedural component.
-    FWowRuntimeStaticMesh::Initialize(SM,Prepared?MoveTemp(Prepared->RenderData):PrepareWmoGeometry(GroupData,RootData,Lighting),SectionMaterials);
+    FWowRuntimeStaticMesh::Initialize(SM, Prepared ? MoveTemp(Prepared->RenderData) :
+        PrepareWmoGeometry(GroupData, RootData, SurfaceColors), SectionMaterials);
 
     if(Cache) Cache->CacheMesh(CacheKey,SM);
     return SM;

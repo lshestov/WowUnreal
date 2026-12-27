@@ -1,5 +1,6 @@
 #include "WowWmoLighting.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/World.h"
 
 void FWowWmoPropLight::UseOutdoorLight()
 {
@@ -13,6 +14,13 @@ void FWowWmoPropLight::Bind(UStaticMeshComponent* Component, int32 Instance)
     Visual = Component;
     InstanceIndex = Instance;
     Update();
+    // Keep the 12340 loop origin per placement even when the mesh is instanced.
+    constexpr int32 BillboardEpochIndex = 4;
+    if (auto* Instances = Cast<UInstancedStaticMeshComponent>(Component))
+    {
+        if (Instances->NumCustomDataFloats > BillboardEpochIndex && Instances->GetWorld())
+            Instances->SetCustomDataValue(Instance, BillboardEpochIndex, Instances->GetWorld()->GetTimeSeconds(), true);
+    }
 }
 
 void FWowWmoPropLight::Update() const
@@ -23,7 +31,19 @@ void FWowWmoPropLight::Update() const
     if (InstanceIndex == INDEX_NONE)
         Component->SetCustomPrimitiveDataFloatArray(0, MakeArrayView(Values));
     else if (auto* Instances = Cast<UInstancedStaticMeshComponent>(Component))
-        Instances->SetCustomData(InstanceIndex, MakeArrayView(Values), true);
+    {
+        if (Instances->NumCustomDataFloats == UE_ARRAY_COUNT(Values))
+        {
+            Instances->SetCustomData(InstanceIndex, MakeArrayView(Values), true);
+        }
+        else
+        {
+            // A tint update may be triggered by an adjacent room after binding.
+            // Update only the lighting slots so the billboard phase stays put.
+            for (int32 Index = 0; Index < UE_ARRAY_COUNT(Values); ++Index)
+                Instances->SetCustomDataValue(InstanceIndex, Index, Values[Index], Index == UE_ARRAY_COUNT(Values) - 1);
+        }
+    }
 }
 
 FLinearColor FWowWmoLighting::UnitAmbient(const FLinearColor& Floor)
@@ -84,18 +104,22 @@ bool FWowWmoLighting::UsesUnifiedExteriorLighting(const FWmoRootData& Root, cons
         Group.InteriorBatchCount + Group.ExteriorBatchCount == Group.Batches.Num();
 }
 
-TArray<FLinearColor> FWowWmoLighting::Prepare(const FWmoRootData& Root,const FWmoGroupData& Group)
+TArray<FLinearColor> FWowWmoLighting::Prepare(const FWmoRootData& Root, const FWmoGroupData& Group,
+    TArray<FLinearColor>* SurfaceColors)
 {
+    if (SurfaceColors) SurfaceColors->Reset();
     TArray<FLinearColor> Out;
     if(Group.VertexColors.IsEmpty() && !(Group.Flags&0x48))
     {
         Out.Init(FLinearColor(Root.AmbientColor.R/255.f,Root.AmbientColor.G/255.f,Root.AmbientColor.B/255.f,0),Group.Vertices.Num());
+        if (SurfaceColors) SurfaceColors->Init(FLinearColor(0, 0, 0, 0), Group.Vertices.Num());
         return Out;
     }
     if(Group.VertexColors.Num()!=Group.Vertices.Num()) return Out;
     const int32 Trans=FMath::Min(int32(Group.TransitionBatchCount),Group.Batches.Num());
     const int32 FirstExterior=Trans?int32(Group.Batches[Trans-1].VertexEnd)+1:0;
     Out.Reserve(Group.Vertices.Num());
+    if (SurfaceColors) SurfaceColors->Reserve(Group.Vertices.Num());
     // UnifiedRender selects daylight rather than MOHD ambient for these groups.
     const FColor Ambient = (Root.Flags & 2) && !UsesUnifiedExteriorLighting(Root, Group)
         ? Root.AmbientColor : FColor::Black;
@@ -118,8 +142,9 @@ TArray<FLinearColor> FWowWmoLighting::Prepare(const FWmoRootData& Root,const FWm
         {
             return FMath::Min(255, 2 * int32(Value) + int32(AmbientValue)) / 255.f;
         };
-        Out.Emplace(Channel(C.R, Ambient.R), Channel(C.G, Ambient.G), Channel(C.B, Ambient.B),
-            Transition?C.A/255.f:((Group.Flags&0x48)?1.f:0.f));
+        const float OutdoorWeight = Transition ? C.A / 255.f : ((Group.Flags & 0x48) ? 1.f : 0.f);
+        Out.Emplace(Channel(C.R, Ambient.R), Channel(C.G, Ambient.G), Channel(C.B, Ambient.B), OutdoorWeight);
+        if (SurfaceColors) SurfaceColors->Emplace(C.R / 255.f, C.G / 255.f, C.B / 255.f, OutdoorWeight);
     }
     return Out;
 }

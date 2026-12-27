@@ -218,6 +218,9 @@ void UWowM2LightSubsystem::UpdateWmoEmitters(const FVector& Focus)
         Effect->SetupAttachment(Anchor);
         Effect->SetRelativeTransform(P.Local);
         Effect->RegisterComponent();
+        // Only placed WMO props follow the random Idle chain. Game objects
+        // also use this pool and retain their state-dependent playback.
+        if (P.PropLight) Effect->ConfigureWorldAnimation();
 #if UE_BUILD_DEVELOPMENT
         const bool bCapturing=Effect->ConfigureWorldEmitterCapture();
 #endif
@@ -229,8 +232,9 @@ void UWowM2LightSubsystem::UpdateWmoEmitters(const FVector& Focus)
                 *P.Path,Effect->GetEmitterCount(),*P.Position.ToString());
 #if UE_BUILD_DEVELOPMENT
             if(bCapturing)
-                UE_LOG(LogM2Lights,Display,TEXT("WorldEmitterCaptureSource source=%s emitters=%d particles=%d at=%s"),
-                    *P.Path,Effect->GetEmitterCount(),Effect->GetParticleCount(),*P.Position.ToString());
+                UE_LOG(LogM2Lights,Display,TEXT("WorldEmitterCaptureSource source=%s emitters=%d particles=%d at=%s sequence=%d sequenceMs=%.1f"),
+                    *P.Path,Effect->GetEmitterCount(),Effect->GetParticleCount(),*P.Position.ToString(),
+                    Effect->GetCaptureSequenceIndex(),Effect->GetCaptureSequenceTimeMs());
 #endif
         }
         else

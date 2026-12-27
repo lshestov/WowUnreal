@@ -71,5 +71,6 @@ private:
 
     /** Create a UStaticMesh from M2 geometry data */
     static UStaticMesh* CreateStaticMeshFromM2(const FM2Data& Data, const FString& M2Path,
-                                                FMpqManager* Mpq, FWowAssetCache* Cache, bool bUseAlphaKeyMips);
+                                                FMpqManager* Mpq, FWowAssetCache* Cache, bool bUseAlphaKeyMips,
+                                                bool bUseBillboardBounds);
 };

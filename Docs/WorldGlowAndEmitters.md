@@ -1,0 +1,65 @@
+# World glow and placed M2 effects
+
+Windows Development, 1280 × 900 SDR. Compared against the installed build from `9b1130d`, the project's 12340 data and the earlier 12340 entrance capture. The packaged game and editor were built from the same staged sources. Both SM5 and SM6 permutations cooked. All 509 editor tests passed without test warnings. Startup still reports four missing engine icon PNGs for VisionOS and Slate.
+
+## Kalidar
+
+The blue lamp in the Hyjal entrance has **zero point lights** in the M2. Turning off M2 lights on the old build barely changed the floor. Turning off translucency removed the halo and left the floor. The floor is a separate WMO surface in root 4632, group 4. In the affected shaders we doubled vertex colors and clamped them to a byte before multiplying by the surface texture. Preserve the prepared color, reconstruct the multiplier in the shader and keep probe sampling independent. On an intermediate build with post materials and translucency disabled the blue channel on the floor changed from 155.9 to 185.0. Sampling the source triangles and texture predicted 186.5. The control on the ship stayed within 0.1.
+
+The two unlit additive layers on the lamp now face the viewer and use six scale keys over a 3267 ms global sequence. Only rigid root billboards with a supported scale track or no scale track take this path. Lighting changes preserve the instance start time. Unsupported skinning, inherited bones and unsupported animation retain their previous geometry. On the fixed camera, changing the phase from 350 to 1233 ms moved 361 of 870 pixels in the lamp region by more than two code values. No pixel exceeded that threshold on the 102-pixel floor control or the 1200-pixel control on the ship.
+
+The unlit additive material computes the light increment in display space against opaque scene color. Each transparent layer reads the same opaque background. Overlap and depth fog can therefore differ from a sequential blend in 12340.
+
+## SDR filter
+
+The world filter uses a quarter-size box pass, two separable blur passes and a full-size composite. The strength comes from the blended LightParams value, quantized after interpolation. The fallback with no zone data is 127/255. Hyjal uses the map fallback record, yielding 165/255 on land, while the Valiance Keep gate uses 25/255. The camera chooses the liquid band and the player selects nearby light volumes. The filter replaces engine bloom when enabled in SDR. HDR retains the existing renderer path. Underwater blur is implemented. Wave distortion, intoxication and special screen overrides still need separate comparisons.
+
+Use [hyjal-kalidar.json](../Scripts/Verification/Fixtures/hyjal-kalidar.json) as `-perfsteps` in `WowPerformanceTestGameMode`. Use the same view, time, fresh profile and `-WowWorldEmitterPhaseMs=350 -WowWorldEmitterSeed=500` on both runs. Add `-ExecCmds="r.BloomQuality 0"` to the off run. Keep scene quality, exposure and fog identical. Repeat with `-d3d11` and `-d3d12`.
+
+```powershell
+python Scripts/Verification/Verify-WorldGlow.py --self-test
+python Scripts/Verification/Verify-WorldGlow.py off/entrance.png on/entrance.png --max-error 1
+```
+
+The check predicts the enabled pixels directly from the disabled image with an independent CPU implementation of the original filter. These are 8-bit values for 17 × 6 pixels at (920, 318).
+
+| Renderer | Off RGB | Predicted RGB | Actual RGB | Mean absolute error per channel |
+| --- | --- | --- | --- | --- |
+| D3D12 | 105.75, 156.83, 171.98 | 128.69, 205.87, 231.70 | 128.88, 205.65, 231.70 | 0.41, 0.46, 0.59 |
+| D3D11 | 105.66, 156.77, 171.83 | 128.66, 205.81, 231.83 | 128.99, 205.75, 231.81 | 0.57, 0.73, 0.49 |
+
+The old enabled image fails this comparison with a mean blue error of 80.57. The same final-build comparison passed on the lamp, ship and two screen edges. Median GPU time on an RTX 5080 at the entrance was 1.49 ms on D3D12 with the effect both on and off, rounded to hundredths. The D3D11 sample was close to the frame cap. These short captures cannot establish an isolated GPU cost.
+
+An additional D3D12 pair at 1279 × 899 exercised integer quarter dimensions with padded render targets. The largest mean absolute channel error across six areas including the last row and column was 0.56. The gameplay dive uses the default fog component. The separate editor configuration that disables creation of that component does not update the liquid state for glow.
+
+## In-game comparison
+
+Run [hyjal-default-light.json](../Scripts/Verification/IsolatedInteractions/hyjal-default-light.json) on an isolated test realm with a fresh profile. The 79-step run including logout recorded 97 → 1 → 97 light zones. The route switches `ffxGlow` from 1 to 0 and back with a fixed camera. The on-again floor at (1050, 256), size 23 × 7, was 122.84, 197.34, 218.54 against a prediction of 122.81, 197.57, 218.91. Animation continues during the live switch, so use the fixed-phase captures above to score the lamp itself.
+
+The earlier 12340 JPEG and the UE captures have different projected sizes. The table uses corresponding landmark-relative areas in the entrance views. The previous UE column is the earlier matched gameplay capture, separate from the direct `9b1130d` controls above.
+
+| Mean blue, 0–255 | Earlier UE | Current UE | 12340 |
+| --- | ---: | ---: | ---: |
+| Floor under lamp | 141.7 | 221.4 | 242.2 |
+| Right halo | 144.0 | 179.8 | 242.2 |
+| 15 × 15 core | 128.4 | 151.4 | 201.7 |
+
+The floor is closer. The core remains too warm, and the halo is still weak. The live images have different phase, compression and camera framing. Use the fixed-phase test to distinguish a filter regression from a change in the lamp artwork or its animation.
+
+## Moving units
+
+`WowUnreal.Lighting.MovingUnitBudget` drives a possessed character and 64 nearby actors in a game world in the editor. It moves a subject with an equipped mesh from 1 to 91 yards and back, without crossing the 100-yard cutoff. Both room weight and interior ambient are released on eviction. Moving back reapplies fill. Loss of the viewpoint releases the subjects. Suspending and resuming streaming updates world post-processing before the next one-second actor scan. A crowded server transition is still unmeasured.
+
+## Steam
+
+Use [tram-pipe-variations.json](../Scripts/Verification/Fixtures/tram-pipe-variations.json) as the performance steps. Supply both `-WowWorldEmitterPhaseMs` and `-WowWorldEmitterSeed`. Read `WorldEmitterCaptureSource` in the Development log. The keys below are source sequence indices and local times in milliseconds.
+
+| Seed | Model age | Pipe 02 | Pipe 03 | Pipe 04 |
+| ---: | ---: | --- | --- | --- |
+| 12340 | 6800 | 0 at 134 | 0 at 134 | 0 at 134 |
+| 500 | 6800 | 0 at 134 | 1 at 3467 | 1 at 3467 |
+| 500 | 9950 | 0 at 3284 | 0 at 17 | 1 at 6617 |
+
+The base animation lasts 3333 ms. At creation and on completion, follow the linked Idle chain with weights 29491 and 3276 on a 15-bit roll. The unused value falls back to the head. The burst durations are 6600 and 6633 ms. Emission shifts between outlets. The particle total can rise or fall depending on the active curves. For Pipe 04 at 6800 ms it rose from 142 to 271. The 48-step gameplay run on the tram also reported 271 particles at local phase 3467.
+
+The selection applies only to placed WMO props with a linked Idle variation. The game object pool shares the emitter implementation. Choosing Idle unconditionally there would hide the flying machine and battlefield banner effects. At phase 900 ms and seed 500 the live client reported sequence 0 for both. The Alliance banner had 4 emitters with 17 particles during the Outland leg of [default-camera-profiles.json](../Scripts/Verification/IsolatedInteractions/default-camera-profiles.json). The flying machine had 12 emitters with 131 particles at the [Valiance quay](../Scripts/Verification/IsolatedInteractions/kraken-valiance.json). The dock check covered spawning at that position, settling and logout. It did not repeat the boat trip. The camera run also covered mounted flight, a dive and the return to dry land.

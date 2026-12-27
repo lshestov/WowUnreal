@@ -29,7 +29,10 @@ struct FWowWmoUnitLighting
 struct WOWWORLD_API FWowWmoLighting
 {
     static bool UsesUnifiedExteriorLighting(const FWmoRootData& Root, const FWmoGroupData& Group);
-    static TArray<FLinearColor> Prepare(const FWmoRootData& Root,const FWmoGroupData& Group);
+    // Surface RGB is stored as the prepared MOCV bytes. The material applies
+    // the stock factor of two after interpolation, independently of unit lighting.
+    static TArray<FLinearColor> Prepare(const FWmoRootData& Root, const FWmoGroupData& Group,
+        TArray<FLinearColor>* SurfaceColors = nullptr);
     static float PortalWeight(const FWmoRootData& Root,const FWmoGroupData& Group,const FVector& Position);
     static FLinearColor UnitAmbient(const FLinearColor& Floor);
     static FLinearColor UnitDiffuse(const FLinearColor& Floor);

@@ -24,6 +24,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Engine/SkeletalMesh.h"
 #include "Animation/AnimSequence.h"
@@ -32,6 +33,10 @@
 #include "StaticMeshAttributes.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#if UE_BUILD_DEVELOPMENT
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 #include "WowM2ParticleComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowDoodad, Log, All);
@@ -313,6 +318,11 @@ UTexture2D* FWowDoodadManager::LoadBlpTexture(const FString& Path, FMpqManager* 
 namespace
 {
 constexpr uint16 M2BlendAlphaKey = 1;
+constexpr uint16 M2BlendAdd = 4;
+constexpr uint16 M2Unlit = 0x1;
+constexpr int32 BillboardEpochIndex = 4;
+// Fits the minimum texture width used by the runtime. Kalidar uses six texels.
+constexpr int32 MaxBillboardScaleKeys = 2048;
 
 struct FMaterialBatch
 {
@@ -343,6 +353,114 @@ TArray<FMaterialBatch> GetMaterialBatches(const FM2Data& Data)
     if (Batches.IsEmpty()) Batches.Add({0, Data.Indices.Num(), 0, 0, 0, -1});
     return Batches;
 }
+
+FVector DoodadPosition(const FVector& M2)
+{
+    return FVector(M2.Y, M2.X, M2.Z) * FWowCoordinate::SCALE;
+}
+
+struct FPropBillboard
+{
+    FVector Pivot;
+    const FM2BoneTrack* Scale = nullptr;
+    uint32 DurationMs = 1;
+    double Radius = 0;
+};
+
+TOptional<FPropBillboard> GetPropBillboard(const FM2Data& Model, const FMaterialBatch& Batch)
+{
+    // Keep lit normals, blended skinning, inherited bones and unsupported
+    // animation in the existing static path.
+    if (Batch.BlendMode != M2BlendAdd || !(Batch.Flags & M2Unlit) || Batch.NumIndices < 3)
+        return {};
+    const int32 First = Model.Indices[Batch.StartIndex];
+    if (!Model.Vertices.IsValidIndex(First))
+        return {};
+    const int32 BoneIndex = Model.Vertices[First].BoneIndices[0];
+    if (!Model.Bones.IsValidIndex(BoneIndex))
+        return {};
+    const FM2Bone& Bone = Model.Bones[BoneIndex];
+    if (Bone.ParentBone >= 0 || (Bone.Flags & 0xF8) != 8 || Bone.PivotPoint.ContainsNaN())
+        return {};
+
+    FPropBillboard Billboard{DoodadPosition(Bone.PivotPoint)};
+    FVector MaxScale = FVector::OneVector;
+    for (const FM2AnimationData& Animation : Model.AnimationTracks)
+    {
+        if (!Animation.BoneTracks.IsValidIndex(BoneIndex))
+            continue;
+        const FM2BoneTrack& Track = Animation.BoneTracks[BoneIndex];
+        if (Track.HasTranslation() || Track.HasRotation())
+            return {};
+        if (!Track.HasScale() || Billboard.Scale)
+            continue;
+        if (!Model.GlobalSequenceDurations.IsValidIndex(Track.ScaleGlobal) ||
+            Model.GlobalSequenceDurations[Track.ScaleGlobal] == 0 || Track.ScaleInterpolation > 1 ||
+            Track.ScaleValues.Num() != Track.ScaleTimestamps.Num() || Track.ScaleValues.Num() > MaxBillboardScaleKeys)
+            return {};
+        for (int32 Key = 0; Key < Track.ScaleValues.Num(); ++Key)
+        {
+            const FVector& Scale = Track.ScaleValues[Key];
+            if (Scale.ContainsNaN() || (Key > 0 && Track.ScaleTimestamps[Key] <= Track.ScaleTimestamps[Key-1]))
+                return {};
+            MaxScale = MaxScale.ComponentMax(FVector(Scale.Y, Scale.X, Scale.Z).GetAbs());
+        }
+        Billboard.Scale = &Track;
+        Billboard.DurationMs = Model.GlobalSequenceDurations[Track.ScaleGlobal];
+    }
+
+    for (int32 Index = Batch.StartIndex; Index < Batch.StartIndex + Batch.NumIndices; ++Index)
+    {
+        const int32 VertexIndex = Model.Indices[Index];
+        if (!Model.Vertices.IsValidIndex(VertexIndex))
+            return {};
+        const FM2Vertex& Vertex = Model.Vertices[VertexIndex];
+        if (Vertex.BoneIndices[0] != BoneIndex || Vertex.BoneWeights[0] != 255 ||
+            Vertex.BoneWeights[1] || Vertex.BoneWeights[2] || Vertex.BoneWeights[3] || Vertex.Position.ContainsNaN())
+            return {};
+        const FVector Offset = (DoodadPosition(Vertex.Position) - Billboard.Pivot) * MaxScale;
+        Billboard.Radius = FMath::Max(Billboard.Radius, Offset.Size());
+    }
+    return Billboard;
+}
+
+bool BindPropBillboard(UMaterialInstanceDynamic& Material, const FPropBillboard& Billboard)
+{
+    int32 NumKeys = 0;
+    uint16 Mode = 0;
+    if (const FM2BoneTrack* Scale = Billboard.Scale)
+    {
+        NumKeys = Scale->ScaleValues.Num();
+        Mode = Scale->ScaleInterpolation;
+        auto* Texture = UTexture2D::CreateTransient(NumKeys, 1, PF_A32B32G32R32F);
+        if (!Texture)
+            return false;
+        Texture->SRGB = false;
+        Texture->NeverStream = true;
+        auto& Bulk = Texture->GetPlatformData()->Mips[0].BulkData;
+        auto* Keys = static_cast<FVector4f*>(Bulk.Lock(LOCK_READ_WRITE));
+        for (int32 Key = 0; Key < NumKeys; ++Key)
+        {
+            const FVector& Value = Scale->ScaleValues[Key];
+            Keys[Key] = FVector4f(Value.Y, Value.X, Value.Z, Scale->ScaleTimestamps[Key]);
+        }
+        Bulk.Unlock();
+        Texture->UpdateResource();
+        Material.SetTextureParameterValue(TEXT("BillboardKeys"), Texture);
+    }
+    int32 PhaseMs = -1;
+#if UE_BUILD_DEVELOPMENT
+    int32 Seed = 0;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("WowWorldEmitterPhaseMs="), PhaseMs) ||
+        !FParse::Value(FCommandLine::Get(), TEXT("WowWorldEmitterSeed="), Seed) ||
+        PhaseMs < 0 || PhaseMs > 60000)
+        PhaseMs = -1;
+#endif
+    const FVector& Pivot = Billboard.Pivot;
+    Material.SetVectorParameterValue(TEXT("BillboardPivot"), FLinearColor(Pivot.X, Pivot.Y, Pivot.Z, 1));
+    Material.SetVectorParameterValue(TEXT("BillboardTrack"), FLinearColor(NumKeys, Billboard.DurationMs, Mode, PhaseMs));
+    return true;
+}
 }
 
 void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, const FM2Data& Model)
@@ -352,13 +470,12 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
 
     const TArray<FMaterialBatch> Batches = GetMaterialBatches(Model);
     const FMaterialParameterInfo TextureParameter(TEXT("Layer0Texture"));
-    constexpr uint16 M2BlendAdd = 4; // Source-alpha additive.
-    constexpr uint16 M2Unlit = 0x1; // CM2SceneRender::SetupLighting.
     const int32 StandSequence = Model.Animations.IndexOfByPredicate([](const FM2AnimSequence& Sequence)
     {
         return Sequence.AnimationId == 0;
     });
     UMaterial* Additive = nullptr;
+    bool bUsesBillboard = false;
     for (int32 Slot = 0; Slot < FMath::Min(Component.GetNumMaterials(), Batches.Num()); ++Slot)
     {
         UTexture* Texture = nullptr;
@@ -391,12 +508,29 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
                 FMath::Max(0, StandSequence), 0.f, Model.GlobalSequenceDurations, 1.f);
             Material->SetScalarParameterValue(TEXT("TextureWeight"), Weight);
         }
+        if (Parent == Additive)
+        {
+            if (const auto Billboard = GetPropBillboard(Model, Batch))
+                bUsesBillboard |= BindPropBillboard(*Material, Billboard.GetValue());
+        }
         Component.SetMaterial(Slot, Material);
+    }
+    if (bUsesBillboard)
+    {
+        if (auto* Instances = Cast<UInstancedStaticMeshComponent>(&Component))
+        {
+            if (Instances->NumCustomDataFloats <= BillboardEpochIndex)
+                Instances->SetNumCustomDataFloats(BillboardEpochIndex + 1);
+        }
+        else if (const UWorld* World = Component.GetWorld())
+        {
+            Component.SetCustomPrimitiveDataFloat(BillboardEpochIndex, World->GetTimeSeconds());
+        }
     }
 }
 
 UStaticMesh* FWowDoodadManager::CreateStaticMeshFromM2(const FM2Data& Data, const FString& M2Path,
-                                                         FMpqManager* Mpq, FWowAssetCache* Cache, bool bUseAlphaKeyMips)
+    FMpqManager* Mpq, FWowAssetCache* Cache, bool bUseAlphaKeyMips, bool bUseBillboardBounds)
 {
     if (Data.Vertices.Num() == 0 || Data.Indices.Num() == 0)
     {
@@ -442,9 +576,7 @@ UStaticMesh* FWowDoodadManager::CreateStaticMeshFromM2(const FM2Data& Data, cons
 
         // WoW model space → UE local: (Y, X, Z) * SCALE
         // Same derivation as WMO: model→ADT is (X,Z,-Y), ADT→UE is (-Z,X,Y)
-        VertexPositions[VertID] = FVector3f(V.Position.Y * FWowCoordinate::SCALE,
-                                             V.Position.X * FWowCoordinate::SCALE,
-                                             V.Position.Z * FWowCoordinate::SCALE);
+        VertexPositions[VertID] = FVector3f(DoodadPosition(V.Position));
 
         FVertexInstanceID InstID = MeshDesc.CreateVertexInstance(VertID);
         VertexInstanceIDs[i] = InstID;
@@ -558,7 +690,21 @@ UStaticMesh* FWowDoodadManager::CreateStaticMeshFromM2(const FM2Data& Data, cons
         }
     }
 
-    FWowRuntimeStaticMesh::Initialize(StaticMesh,FWowRuntimeStaticMesh::Prepare(MeshDesc,false,true),BatchMaterials);
+    auto RenderData = FWowRuntimeStaticMesh::Prepare(MeshDesc, false, true);
+    if (bUseBillboardBounds)
+    {
+        for (const FMaterialBatch& Batch : Batches)
+        {
+            if (const auto Billboard = GetPropBillboard(Data, Batch))
+            {
+                const FVector Extent(Billboard->Radius);
+                RenderData->Bounds = RenderData->Bounds +
+                    FBoxSphereBounds(FBox(Billboard->Pivot - Extent, Billboard->Pivot + Extent));
+            }
+        }
+        RenderData->LODResources[0].SourceMeshBounds = RenderData->Bounds;
+    }
+    FWowRuntimeStaticMesh::Initialize(StaticMesh, MoveTemp(RenderData), BatchMaterials);
 
     return StaticMesh;
 }
@@ -579,13 +725,19 @@ UStaticMesh* FWowDoodadManager::GetOrCreateStaticMesh(const FString& M2Path, FMp
         return Pass.BlendMode == M2BlendAlphaKey && M2Data->TexturePaths.IsValidIndex(Pass.TextureIndex) &&
             !M2Data->TexturePaths[Pass.TextureIndex].IsEmpty();
     });
-    const FString CacheKey = bUseAlphaKeyMips ? FString(TEXT("WmoAlphaKey:")) + NormalizedPath : NormalizedPath;
+    const bool bUseBillboardBounds = M2Data &&
+        GetMaterialBatches(*M2Data).ContainsByPredicate([&](const FMaterialBatch& Batch)
+        {
+            return GetPropBillboard(*M2Data, Batch).IsSet();
+        });
+    const FString CacheKey = bUseBillboardBounds || bUseAlphaKeyMips
+        ? FString(TEXT("WmoProp:")) + NormalizedPath : NormalizedPath;
     if (UStaticMesh* Cached = Cache->FindMesh(CacheKey)) return Cached;
 
     if (!bWmoProp) M2Data = GetOrParseM2(M2Path, Mpq);
     if (!M2Data || !M2Data->bIsValid) return nullptr;
 
-    UStaticMesh* SM = CreateStaticMeshFromM2(*M2Data, M2Path, Mpq, Cache, bUseAlphaKeyMips);
+    UStaticMesh* SM = CreateStaticMeshFromM2(*M2Data, M2Path, Mpq, Cache, bUseAlphaKeyMips, bUseBillboardBounds);
     if (SM)
     {
         Cache->CacheMesh(CacheKey, SM);

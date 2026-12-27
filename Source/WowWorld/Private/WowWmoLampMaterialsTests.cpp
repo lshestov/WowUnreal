@@ -8,9 +8,13 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Formats/M2Types.h"
+#include "Coord/WowCoordinate.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
+#include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionSceneColor.h"
 #include "Materials/MaterialExpressionStep.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Misc/AutomationTest.h"
@@ -94,9 +98,34 @@ bool FWowWmoLampMaterialsTest::RunTest(const FString&)
         const FExpressionInput* Output = Material->GetMaterial()->GetExpressionInputForProperty(MP_EmissiveColor);
         const auto* Emissive = Output ? Cast<UMaterialExpressionLinearInterpolate>(Output->Expression) : nullptr;
         const auto* Select = Emissive ? Cast<UMaterialExpressionScalarParameter>(Emissive->Alpha.Expression) : nullptr;
-        const auto* Albedo = Emissive ? Cast<UMaterialExpressionTextureSampleParameter2D>(Emissive->B.Expression) : nullptr;
-        TestTrue(TEXT("Unlit emissive uses the original BLP RGB"), Select && Select->ParameterName == UnlitParameter.Name &&
-            Albedo && Albedo->ParameterName == TextureParameter.Name && Emissive->A.IsConnected());
+        if (!TestTrue(TEXT("Unlit bit selects emissive while lit props keep the room shader"),
+            Select && Select->ParameterName == UnlitParameter.Name && Emissive->A.IsConnected())) return;
+        if (ExpectedBlend == BLEND_Additive)
+        {
+            const auto* DisplayBlend = Cast<UMaterialExpressionCustom>(Emissive->B.Expression);
+            if (!TestTrue(TEXT("Unlit additive emissive uses the pre-translucency destination"),
+                DisplayBlend && DisplayBlend->Inputs.Num() == 3 &&
+                DisplayBlend->Inputs[0].InputName == TEXT("OpaqueRGB") &&
+                Cast<UMaterialExpressionSceneColor>(DisplayBlend->Inputs[0].Input.Expression))) return;
+            const auto& SourceRGB = DisplayBlend->Inputs[1];
+            const auto& SourceAlpha = DisplayBlend->Inputs[2];
+            auto* Albedo = Cast<UMaterialExpressionTextureSampleParameter2D>(SourceRGB.Input.Expression);
+            const FExpressionInput* Opacity = Material->GetMaterial()->GetExpressionInputForProperty(MP_Opacity);
+            const auto* WeightedAlpha = Opacity ? Cast<UMaterialExpressionMultiply>(Opacity->Expression) : nullptr;
+            const auto* Alpha = Albedo && WeightedAlpha ? Albedo->GetOutput(WeightedAlpha->A.OutputIndex) : nullptr;
+            const auto* Weight = WeightedAlpha ? Cast<UMaterialExpressionScalarParameter>(WeightedAlpha->B.Expression) : nullptr;
+            TestTrue(TEXT("Display blend and UE additive opacity use the same authored source alpha"),
+                SourceRGB.InputName == TEXT("SourceRGB") && SourceAlpha.InputName == TEXT("SourceAlpha") &&
+                Albedo && Albedo->ParameterName == TextureParameter.Name && Alpha && Alpha->MaskA &&
+                !Alpha->MaskR && !Alpha->MaskG && !Alpha->MaskB && Weight && Weight->ParameterName == WeightParameter.Name &&
+                WeightedAlpha->A.Expression == Albedo && SourceAlpha.Input.Expression == WeightedAlpha);
+        }
+        else
+        {
+            const auto* Albedo = Cast<UMaterialExpressionTextureSampleParameter2D>(Emissive->B.Expression);
+            TestTrue(TEXT("Unlit masked emissive uses the original BLP RGB"),
+                Albedo && Albedo->ParameterName == TextureParameter.Name);
+        }
     };
 
     const auto Stormwind = FWowDoodadManager::GetOrParseM2(StormwindLamp, &Mpq);
@@ -140,6 +169,52 @@ bool FWowWmoLampMaterialsTest::RunTest(const FString&)
     CheckSlot(*Instanced, *Kalidar, 1, 1.f, BLEND_Additive,
         TEXT("World/Generic/NightElf/Passive Doodads/Lamps/GlowBlue32.blp"), 1.f);
     CheckSlot(*Instanced, *Kalidar, 2, 1.f, BLEND_Additive, TEXT("Spells/LensFlare1A.blp"), 7209.f / 32767.f);
+
+    TestEqual(TEXT("An instanced Kalidar placement has its own global animation origin"), Instanced->NumCustomDataFloats, 5);
+    for (int32 Slot = 1; Slot < 3; ++Slot)
+    {
+        const FM2RenderPass& Pass = Kalidar->RenderPasses[Slot];
+        const FM2Vertex& Vertex = Kalidar->Vertices[Kalidar->Indices[Kalidar->Submeshes[Pass.SubmeshIndex].StartTriangle]];
+        const FM2Bone& Bone = Kalidar->Bones[Vertex.BoneIndices[0]];
+        TestEqual(TEXT("Kalidar glow is weighted to an authored root spherical billboard"), Bone.Flags & 0x78, 8u);
+        const FLinearColor ExpectedPivot(Bone.PivotPoint.Y * FWowCoordinate::SCALE, Bone.PivotPoint.X * FWowCoordinate::SCALE,
+            Bone.PivotPoint.Z * FWowCoordinate::SCALE, 1.f);
+        FLinearColor Pivot;
+        TestTrue(TEXT("Material gets the model-space billboard pivot after coordinate conversion"),
+            Instanced->GetMaterial(Slot)->GetVectorParameterValue(FMaterialParameterInfo(TEXT("BillboardPivot")), Pivot) &&
+            Pivot.Equals(ExpectedPivot));
+        FLinearColor Track;
+        TestTrue(TEXT("Glow follows the six linear keys of the 3267 ms global sequence"),
+            Instanced->GetMaterial(Slot)->GetVectorParameterValue(FMaterialParameterInfo(TEXT("BillboardTrack")), Track) &&
+            Track.R == 6.f && Track.G == 3267.f && Track.B == 1.f);
+        UTexture* Curve = nullptr;
+        TestTrue(TEXT("Material binds an exact float key table for vertex-stage lookup"),
+            Instanced->GetMaterial(Slot)->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BillboardKeys")), Curve) &&
+            Cast<UTexture2D>(Curve) && Cast<UTexture2D>(Curve)->GetSizeX() == 6 && !Curve->SRGB);
+    }
+    TestTrue(TEXT("WMO glow bounds enclose the camera-facing billboard across scale phases"),
+        KalidarMesh->GetBounds().BoxExtent.X > BaseMesh->GetBounds().BoxExtent.X);
+    FM2Data Mixed = *Kalidar;
+    const FM2RenderPass& Glow = Mixed.RenderPasses[1];
+    auto& Vertex = Mixed.Vertices[Mixed.Indices[Mixed.Submeshes[Glow.SubmeshIndex].StartTriangle]];
+    Vertex.BoneWeights[0] = 128;
+    Vertex.BoneWeights[1] = 127;
+    auto* Blended = NewObject<UStaticMeshComponent>();
+    Blended->SetStaticMesh(KalidarMesh);
+    WowDoodadMaterials::ApplyWmoPropMaterial(*Blended, Mixed);
+    FLinearColor BlendedPivot;
+    TestTrue(TEXT("A mixed-weight batch keeps static geometry"),
+        Blended->GetMaterial(1)->GetVectorParameterValue(FMaterialParameterInfo(TEXT("BillboardPivot")), BlendedPivot) &&
+        BlendedPivot.A == 0.f);
+    Mixed.AnimationTracks.Reset();
+    WowDoodadMaterials::ApplyWmoPropMaterial(*Blended, Mixed);
+    FLinearColor StaticPivot;
+    FLinearColor StaticTrack;
+    TestTrue(TEXT("A keyless spherical batch still faces the camera at unit scale"),
+        Blended->GetMaterial(2)->GetVectorParameterValue(FMaterialParameterInfo(TEXT("BillboardPivot")), StaticPivot) &&
+        StaticPivot.A == 1.f &&
+        Blended->GetMaterial(2)->GetVectorParameterValue(FMaterialParameterInfo(TEXT("BillboardTrack")), StaticTrack) &&
+        StaticTrack.R == 0.f);
     return true;
 }
 

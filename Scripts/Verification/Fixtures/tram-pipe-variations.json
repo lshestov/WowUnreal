@@ -1,0 +1,55 @@
+{
+  "steps": [
+    {
+      "name": "tram-04",
+      "position": [
+        40,
+        2502,
+        2
+      ],
+      "target": [
+        39.234,
+        2520.865,
+        6.042
+      ],
+      "map": 369,
+      "initial": 1,
+      "settle": 2,
+      "duration": 1
+    },
+    {
+      "name": "tram-03",
+      "position": [
+        38,
+        2474,
+        3
+      ],
+      "target": [
+        38.029,
+        2455.658,
+        0.858
+      ],
+      "map": 369,
+      "initial": 0,
+      "settle": 2,
+      "duration": 1
+    },
+    {
+      "name": "tram-wide",
+      "position": [
+        25,
+        2491,
+        1
+      ],
+      "target": [
+        32,
+        2525,
+        1
+      ],
+      "map": 369,
+      "initial": 0,
+      "settle": 2,
+      "duration": 1
+    }
+  ]
+}

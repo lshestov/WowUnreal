@@ -718,6 +718,7 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                 // Parse scale block
                 const FAnimBlock* ScaleBlock = reinterpret_cast<const FAnimBlock*>(Bone.ScaleBlock);
                 Track.ScaleGlobal=ScaleBlock->GlobalSequence;
+                Track.ScaleInterpolation=ScaleBlock->InterpolationType;
                 const uint32 ScaleIndex = Track.ScaleGlobal >= 0 ? 0 : animIdx;
                 const uint8* ScaleBase = Track.ScaleGlobal >= 0 ? M2Base : SequenceBase;
                 const int32 ScaleSize = Track.ScaleGlobal >= 0 ? M2Size : SequenceSize;
