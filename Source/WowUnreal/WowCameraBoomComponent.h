@@ -3,6 +3,9 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "WowCameraBoomComponent.generated.h"
 
+class AWowWorldManager;
+struct FCollisionQueryParams;
+
 UCLASS()
 class UWowCameraBoomComponent : public USpringArmComponent
 {
@@ -16,4 +19,8 @@ protected:
 
 private:
     TWeakObjectPtr<AActor> Vehicle;
+    TWeakObjectPtr<AWowWorldManager> LiquidWorld;
+
+    FVector LimitArmAgainstLiquid(const FVector& Pivot, const FVector& Position,
+        const FCollisionQueryParams& Query);
 };

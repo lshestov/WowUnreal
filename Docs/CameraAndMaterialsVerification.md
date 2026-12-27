@@ -6,10 +6,28 @@ Run [default-camera-profiles](../Scripts/Verification/IsolatedInteractions/defau
 
 * View 2 starts 5.55 yards behind the pivot at −10°. Preserving a 54° vertical field gives 71.859° horizontal here and 84.342° at 16:9. Previously the defaults were 4 yards, −20° and 90° horizontal. Authored horizontal views retain their settings. The tram and Wyrmrest zoom surveys now set their original 4-yard starting view explicitly before any wheel input.
 * For HumanMale, compare sequence 42 and 91 maximum Z to stand, then use the saddle position from attachment 0 on the Golden Gryphon (32235). The tests also exercise height clamps, missing data and synthetic `$CMA` / `$CFM` events. With the new profile the head and heels at Valiance Keep are within about two pixels of the reference. On the grounded gryphon the head moved from about row 320 to 445, against 453 in 12340.
-* Compare the airborne frame separately. Both clients are flying, but the original reference does not establish a matching altitude and animation phase. The measured arm, pitch and pivot are regression checks. Framing in flight is still open.
+* Compare the airborne frame separately. The original overview lacks altitude and phase markers. Use the [takeoff and hover sequence](#takeoff-and-hover) for measurements.
 * Walk into Crystal Lake with W, keeping the initial pitch. The probe's scripted `walk` command would turn the camera to face the destination. That produced a submerged view even on the first revision with the corrected zoom. In third person, the original camera bounds the pivot relative to the water after smoothing the model height. A surfaced swimmer gets at least 2/9 yard clearance. On submersion the ceiling follows the surface minus 5/6 yard, with a 5/6 yard minimum. Deep water restores the model height. Check both sides of the threshold in `WowUnreal.Player.OutdoorSwimming`. The client route samples the transition during descent, then checks the submerged and resurfaced views.
 
 The initial surface correction moved the head from about row 371 to 419 (12340 about 423). Surface, crossing, deep water and resurfacing gave pivots of 1.756, 0.977, 1.455 and about 1.75 yards respectively. Camera Z was 58.817 both before and after the dive, with the surface at 57.631. Separate checks cover first person, a missing liquid surface and returning to dry land.
+
+## Takeoff and hover
+
+Run [gryphon-takeoff](../Scripts/Verification/IsolatedInteractions/gryphon-takeoff.json) on the same disposable character at 1280 × 900. On the Terrace of Light, spell 32235 gives the server's 17.5 yards/s. In 12340 two position reports bracketing the hover both gave Z −3.6780, 8.7502 yards above the floor at −12.4282. The earlier Unreal run rose only 2.68 yards on a nominal half-second press.
+
+Measure the interval between press and release in the client log, including the frames around the wait. Keep the game clock running. The three key intervals of 520, 504 and 494 ms produced rises of 9.128, 8.855 and 8.651 yards respectively. The short wait in the fixture accounts for dispatch time. Compare the rate with the server and use the exact half-second interval in the movement test. Releasing input must hold the new height while a change to forward movement immediately levels the trajectory.
+
+The one-time launch (37, 667 ms) leads to hovering (41, variation 0, 2 s). The mounted rider stays in 91. The animation test covers an observer joining after takeoff and a moving mount entering 42. A remote actor uses the transmitted pitch. In 12340 only the active mover uses the smoothed matrix with an explicit diagonal angle.
+
+The closest run held Z −3.7571 at all 20 samples. The first eight span the loop at quarter-second steps. The other twelve alternate strokes near the upper pose at 60 ms phase intervals on each stroke, offset by 30 ms between strokes. At screen columns 400 and 900, average the two vertical distances from the top of the saddle to the upper wing edge. Across the coarse series the ranges were −54 to +220 pixels in 12 reference frames and −54 to +183 in eight Unreal frames. With finer sampling Unreal reached +202. Manual edge selection is approximate (about 10 pixels), and the reference JPEGs have no clip timestamps. These observations establish a range of poses, not exact synchronization.
+
+## Manual pitch at the waterline
+
+Use [crystal-lake-camera](../Scripts/Verification/IsolatedInteractions/crystal-lake-camera.json) with a disposable GM. Let the third-person camera settle before reading each manual angle. The lake surface is at Z 57.6310. At +15° on the surface, the camera used to reach Z 56.4168 and enter the underwater filter. At −75° underwater it reached Z 58.103 and lost the filter while breath was still draining. The corrected camera reads 57.8533 and 57.4088 respectively. Returning to −10° restores the requested 5.55 yards, as does leaving the water.
+
+The arm first accounts for walls and the existing exclusions. A liquid crossing backs the camera away by 1/9 yard along the arm. It then tries to maintain 2/9 yard of vertical clearance without sweeping through an obstacle. Check both land and shallow water with the editor test. The arm skips first person and vehicle seats. A narrow isolated strip of water between two dry endpoints remains outside this check.
+
+During descent the controller moves the pivot before the spring arm updates. Sample the pivot at `06a-crossing` and check for the shortened arm and underwater camera at `06a-below`. Requiring the settled camera position on the pivot sample alone timed out. Use [the screen effect checks](WorldGlowAndEmitters.md#liquid-and-intoxication) for the appearance of the water and the return to dry land.
 
 ## Interior fog and lamps
 

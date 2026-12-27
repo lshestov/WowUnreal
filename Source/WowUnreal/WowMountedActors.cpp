@@ -4,6 +4,7 @@
 #include "WowCharacterBuilder.h"
 #include "WowConnectionManager.h"
 #include "WowEntity.h"
+#include "WowM2AnimInstance.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
@@ -121,7 +122,8 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
     if (!DisplayId || !RiderMesh || !RiderMesh->GetSkeletalMeshAsset()) return false;
 
     auto* LocalCharacter = Cast<AWowPlayerCharacter>(&Rider);
-    if (!Mounted)
+    const bool bNewMount = !Mounted;
+    if (bNewMount)
     {
         auto* Parent = RiderMesh->GetAttachParent();
         if (!Parent || !GetWorld()) return false;
@@ -234,21 +236,32 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
                     ModelForward.Z, Rider.GetActorUpVector().Z, HeadingDot);
             }
         }
-        bool bFlightClip = false;
+        bool bFlightPose = false;
         if (bFlying)
         {
-            // Player flight shares the original mount's swimming clips (stationary, then directional when moving).
-            EWowAnimId Clip = EWowAnimId::SwimIdle;
-            if (Flags & WowMovementFlags::STRAFE_LEFT) Clip = EWowAnimId::SwimLeft;
-            else if (Flags & WowMovementFlags::STRAFE_RIGHT) Clip = EWowAnimId::SwimRight;
-            else if (Flags & WowMovementFlags::BACKWARD) Clip = EWowAnimId::SwimBackward;
-            else if (Flags & WowMovementFlags::FORWARD) Clip = EWowAnimId::Swim;
-            bFlightClip = Animation->PlayStandPose(Clip);
-            if (bFlightClip && !Mounted->bFlightReported && IsMountAuditEnabled())
-                UE_LOG(LogWowMountPresentation, Log, TEXT("mount-flight display=%u animation=%d"), DisplayId, int32(Clip));
+            // 12340 starts JumpStart on the flight transition, then selects the swimming clips when it ends.
+            const auto* Runtime = Animation->GetRuntimeInstance();
+            if (!bNewMount && !Mounted->bWasFlying && Runtime && Runtime->GetM2AnimationId() != int32(EWowAnimId::Fall))
+                Animation->PlayStandPose(EWowAnimId::JumpStart, false);
+
+            bFlightPose = Runtime && Runtime->GetM2AnimationId() == int32(EWowAnimId::JumpStart)
+                && Runtime->GetM2Time() < Runtime->GetM2Duration();
+            if (!bFlightPose)
+            {
+                EWowAnimId Clip = EWowAnimId::SwimIdle;
+                if (Flags & WowMovementFlags::STRAFE_LEFT) Clip = EWowAnimId::SwimLeft;
+                else if (Flags & WowMovementFlags::STRAFE_RIGHT) Clip = EWowAnimId::SwimRight;
+                else if (Flags & WowMovementFlags::BACKWARD) Clip = EWowAnimId::SwimBackward;
+                else if (Flags & WowMovementFlags::FORWARD) Clip = EWowAnimId::Swim;
+                bFlightPose = Animation->PlayStandPose(Clip);
+                if (bFlightPose && !Mounted->bFlightReported && IsMountAuditEnabled())
+                    UE_LOG(LogWowMountPresentation, Log, TEXT("mount-flight display=%u animation=%d"), DisplayId, int32(Clip));
+                Mounted->bFlightReported = bFlightPose;
+            }
         }
-        Mounted->bFlightReported = bFlightClip;
-        if (!bFlightClip)
+        else Mounted->bFlightReported = false;
+        Mounted->bWasFlying = bFlying;
+        if (!bFlightPose)
         {
             if (LocalCharacter) Animation->UpdateLocalPlayerState(LocalCharacter, LocalCharacter->bIsWalking, false);
             else Animation->UpdateAnimationState(Entity.Movement);
@@ -271,10 +284,10 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
 #include "Engine/World.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Formats/M2Parser.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Mpq/MpqManager.h"
 #include "WowAssetCache.h"
-#include "WowM2AnimInstance.h"
 #include "WowSkeletalMeshBuilder.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowMountedActors, "WowUnreal.Animation.OriginalMountedActors",
@@ -353,15 +366,17 @@ bool FIdleWowMountedActors::RunTest(const FString&)
         }
         TestTrue(TEXT("Actual rider animation ID is the stock looping mount clip"), Animation->GetRuntimeInstance()
             && Animation->GetRuntimeInstance()->GetM2AnimationId() == 91);
-        if (!Cast<AWowPlayerCharacter>(Rider))
+        auto* LocalRider = Cast<AWowPlayerCharacter>(Rider);
+        auto* Runtime = MountAnimation->GetRuntimeInstance();
+        if (!TestNotNull(TEXT("The mount evaluates the original M2 sequences at runtime"), Runtime)) return;
+        if (!LocalRider)
         {
-            auto* Runtime = MountAnimation->GetRuntimeInstance();
             const auto& Skeleton = MountMesh->GetSkeletalMeshAsset()->GetRefSkeleton();
             const int32 SeatIndex = Skeleton.FindBoneIndex(FWowSkeletalMeshBuilder::GetBoneName(60));
             const int32 LeftWing = Skeleton.FindBoneIndex(FWowSkeletalMeshBuilder::GetBoneName(34));
             const int32 RightWing = Skeleton.FindBoneIndex(FWowSkeletalMeshBuilder::GetBoneName(35));
             if (TestTrue(TEXT("Original gryphon has the seat and paired outer wing bones"),
-                Runtime && SeatIndex != INDEX_NONE && LeftWing != INDEX_NONE && RightWing != INDEX_NONE))
+                SeatIndex != INDEX_NONE && LeftWing != INDEX_NONE && RightWing != INDEX_NONE))
             {
                 const auto VerifyMountPose = [&](int32 Clip, bool bAirborne)
                 {
@@ -394,12 +409,39 @@ bool FIdleWowMountedActors::RunTest(const FString&)
                 VerifyMountPose(0, false);
                 VerifyMountPose(41, true);
             }
+        }
+        if (LocalRider)
+        {
+            LocalRider->SetRealmInputAllowed(true);
+            LocalRider->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+            LocalRider->SetFlightPermission(true);
+            LocalRider->Jump();
+            TestTrue(TEXT("A local jump with flight permission starts player flight"), LocalRider->IsPlayerFlying());
+        }
+        else
+        {
             Entity.Movement.MoveFlags = WowMovementFlags::FLYING | WowMovementFlags::FORWARD;
             Entity.Movement.Pitch = .35f;
-            Controller->UpdateMountedActor(Entity, *Rider, *Animation);
-            TestTrue(TEXT("Flying observer plays original wing movement in the mount while the rider stays seated"),
-                MountAnimation->GetRuntimeInstance() && MountAnimation->GetRuntimeInstance()->GetM2AnimationId() == 42
-                && Animation->GetRuntimeInstance() && Animation->GetRuntimeInstance()->GetM2AnimationId() == 91);
+        }
+        Controller->UpdateMountedActor(Entity, *Rider, *Animation);
+        TestTrue(TEXT("Observed takeoff starts the original 667 ms gryphon jump clip"),
+            Runtime->GetM2AnimationId() == 37 && FMath::IsNearlyEqual(Runtime->GetM2Duration(), .667f, .0001f));
+        Runtime->NativeUpdateAnimation(.25f);
+        Controller->UpdateMountedActor(Entity, *Rider, *Animation);
+        TestTrue(TEXT("Polling flight keeps the takeoff clip and continues its clock"),
+            Runtime->GetM2AnimationId() == 37 && FMath::IsNearlyEqual(Runtime->GetM2Time(), .25f));
+        Runtime->NativeUpdateAnimation(.5f);
+        Controller->UpdateMountedActor(Entity, *Rider, *Animation);
+        const int32 FlightClip = LocalRider ? 41 : 42;
+        TestTrue(TEXT("Takeoff plays once before the flight loop and the rider remains seated"),
+            Runtime->GetM2AnimationId() == FlightClip && Animation->GetRuntimeInstance()
+            && Animation->GetRuntimeInstance()->GetM2AnimationId() == 91);
+        Runtime->NativeUpdateAnimation(.2f);
+        Controller->UpdateMountedActor(Entity, *Rider, *Animation);
+        TestTrue(TEXT("Continuing flight retains the wing phase"),
+            Runtime->GetM2AnimationId() == FlightClip && FMath::IsNearlyEqual(Runtime->GetM2Time(), .2f));
+        if (!LocalRider)
+        {
             const FVector ObservedForward = MountMesh->GetRightVector();
             TestTrue(TEXT("Observer uses received pitch on the skinned model, keeping the rider actor upright"),
                 FMath::IsNearlyEqual(ObservedForward.Z, FMath::Sin(.35), .001)
@@ -419,6 +461,16 @@ bool FIdleWowMountedActors::RunTest(const FString&)
         TestTrue(TEXT("Dismount restores the original rider mesh and removes the mount model"),
             RiderMesh->GetAttachParent() == GroundedParent && RiderMesh->GetRelativeTransform().Equals(GroundedTransform, .01)
             && (!IsValid(MountActor) || MountActor->IsActorBeingDestroyed()));
+
+        Entity.SetField(UnitField::MOUNTDISPLAYID, 17697);
+        Controller->UpdateMountedActor(Entity, *Rider, *Animation);
+        const auto* AirborneMount = Controller->MountedActors.Find(Guid);
+        const auto* AirborneAnimation = AirborneMount ? FWowCharacterBuilder::GetAnimationController(AirborneMount->Actor.Get()) : nullptr;
+        const auto* AirborneRuntime = AirborneAnimation ? AirborneAnimation->GetRuntimeInstance() : nullptr;
+        TestTrue(TEXT("An already airborne mount starts in its regular flight loop"),
+            AirborneRuntime && AirborneRuntime->GetM2AnimationId() == 41);
+        Controller->ClearMountedActor(Guid);
+        if (LocalRider) LocalRider->SetFlightPermission(false);
     };
     VerifyRider(Local, Local->AnimationController, 1);
     VerifyRider(Remote, FWowCharacterBuilder::GetAnimationController(Remote), 2);

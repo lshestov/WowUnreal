@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Coord/WowCoordinate.h"
@@ -293,9 +294,89 @@ bool FIdleWowOutdoorSwimmingTest::RunTest(const FString&)
         FMath::IsNearlyEqual(SampleSwimmingCamera(300.0), 149.72222, .01));
 
     const float PreviousArmLength = Pawn->CameraBoom->TargetArmLength;
+    constexpr float ViewTwoArm = 555.f;
+    constexpr double WaterlineClearance = 100.0 * 2.0 / 9.0;
+    Pawn->CameraBoom->TargetArmLength = ViewTwoArm;
+    const auto SampleArm = [&](double Pitch, double Yaw = 90.0)
+    {
+        Controller->SetControlRotation(FRotator(Pitch, Yaw, 0.0));
+        auto* Arm = Pawn->CameraBoom.Get();
+        Arm->TickComponent(.016f, LEVELTICK_All, &Arm->PrimaryComponentTick);
+        return Pawn->FollowCamera->GetComponentLocation();
+    };
+    SampleSwimmingCamera(153.0);
+    const FVector Air = SampleArm(-10.0);
+    const FVector CloseToWater = SampleArm(2.0);
+    const FVector SurfaceHit = SampleArm(10.0);
+    TestTrue(TEXT("A near-water endpoint rises by the native clearance without retracting the arm"),
+        FMath::IsNearlyEqual(CloseToWater.Z, *SurfaceZ + WaterlineClearance, .01) &&
+        FMath::IsNearlyEqual(Start.Y - CloseToWater.Y, ViewTwoArm * FMath::Cos(FMath::DegreesToRadians(2.0)), .01));
+    auto* BumpObstacle = Box(FVector(Start.X, Start.Y - 400.0, *SurfaceZ + 30.0), FVector(4, 4, 3));
+    const FVector BlockedBump = SampleArm(2.0);
+    BumpObstacle->Destroy();
+    TestTrue(TEXT("An obstacle on the raised sightline blocks the liquid bump even away from the endpoint"),
+        FMath::IsNearlyEqual(BlockedBump.Z, *SurfaceZ + WaterlineClearance -
+            ViewTwoArm * FMath::Sin(FMath::DegreesToRadians(2.0)), .01));
+    const double SurfaceHitRange = WaterlineClearance / FMath::Sin(FMath::DegreesToRadians(10.0)) - 100.0 / 9.0;
+    TestTrue(TEXT("Pitching up over a surfaced swimmer retracts to the liquid hit plus clearance"),
+        FMath::IsNearlyEqual(SurfaceHit.Z, *SurfaceZ + WaterlineClearance, .01) &&
+        FMath::IsNearlyEqual(Start.Y - SurfaceHit.Y, SurfaceHitRange * FMath::Cos(FMath::DegreesToRadians(10.0)), .5));
+    TestTrue(TEXT("Moving the pitch back restores the original position and selected zoom"),
+        Air.Equals(SampleArm(-10.0), .01) && Pawn->CameraBoom->TargetArmLength == ViewTwoArm);
+
+    SampleSwimmingCamera(SurfaceLimit + 1.0);
+    const FVector SubmergedHit = SampleArm(-25.0);
+    TestTrue(TEXT("Pitching down behind a submerged swimmer holds the camera below the water"),
+        FMath::IsNearlyEqual(SubmergedHit.Z, *SurfaceZ - WaterlineClearance, .01) &&
+        Start.Y - SubmergedHit.Y < 200.0);
+    SampleSwimmingCamera(300.0);
+    const FVector Deep = SampleArm(-10.0);
+    TestTrue(TEXT("A camera already deep below the water keeps the full zoom distance"),
+        FMath::IsNearlyEqual(FVector::Distance(Deep, Pawn->CameraBoom->GetComponentLocation()), ViewTwoArm, .01));
+
+    const FVector ShoreFeet(Start.X, 3260.0, *SurfaceZ - 153.0);
+    PlaceFeet(ShoreFeet);
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    TestTrue(TEXT("The shore-mask case starts with a swimmer inside the wet chunk"), Movement->IsSwimming());
+    Pawn->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
+    const FVector BeyondShore = SampleArm(10.0, -90.0);
+    TestTrue(TEXT("The arm crosses the water height freely beyond the liquid mask"),
+        BeyondShore.Z < *SurfaceZ && !Manager->GetLiquidSurfaceZ(BeyondShore) &&
+        FMath::IsNearlyEqual(FVector::Distance(BeyondShore, Pawn->CameraBoom->GetComponentLocation()), ViewTwoArm, .01));
+
+    const double ShoreEdge = FWowCoordinate::CHUNK_SIZE * FWowCoordinate::SCALE;
+    PlaceFeet(FVector(Start.X, ShoreEdge - 50.0, *SurfaceZ - 153.0));
+    Movement->UpdateOutdoorSwimming(TestDbc);
+    Pawn->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
+    const FVector HitBeforeShore = SampleArm(45.0, -90.0);
+    const double HitOffset = WaterlineClearance - 100.0 / 9.0 * FMath::Cos(FMath::DegreesToRadians(45.0));
+    TestTrue(TEXT("Pitching into water hits the surface before the first dry sample beyond the shore"),
+        FMath::IsNearlyEqual(HitBeforeShore.Z, *SurfaceZ + WaterlineClearance, .01) &&
+        FMath::IsNearlyEqual(HitBeforeShore.Y, ShoreEdge - 50.0 + HitOffset, .5));
+
+    const auto CheckWalkingClearance = [&](const FVector& Feet, bool bWetFeet, const TCHAR* Label)
+    {
+        auto* Ground = Box(Feet - FVector(0, 0, 10), FVector(80, 80, 10));
+        PlaceFeet(Feet);
+        Movement->SetMovementMode(MOVE_Walking);
+        Movement->UpdateOutdoorSwimming(TestDbc);
+        Pawn->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
+        const double PivotZ = Pawn->CameraBoom->GetComponentLocation().Z;
+        const double Pitch = FMath::RadiansToDegrees(FMath::Asin((PivotZ - *SurfaceZ - 10.0) / ViewTwoArm));
+        const FVector View = SampleArm(Pitch);
+        TestTrue(Label, !Movement->IsSwimming() && Manager->GetLiquidSurfaceZ(Feet).IsSet() == bWetFeet &&
+            Manager->GetLiquidSurfaceZ(View).IsSet() && FMath::IsNearlyEqual(View.Z, *SurfaceZ + WaterlineClearance, .01));
+        Ground->Destroy();
+    };
+    CheckWalkingClearance(FVector(Start.X, ShoreEdge + 167.0, *SurfaceZ), false,
+        TEXT("A camera above the water retains clearance when the player stands on dry land"));
+    CheckWalkingClearance(FVector(Start.X, Start.Y, *SurfaceZ - 20.0), true,
+        TEXT("A camera above the water retains clearance when the player is wading"));
+
     Pawn->CameraBoom->TargetArmLength = 0.f;
     TestTrue(TEXT("First person uses the model pivot without the third-person water limit"),
-        FMath::IsNearlyEqual(SampleSwimmingCamera(153.0), 149.72222, .01) && Pawn->CameraBoom->TargetArmLength == 0.f);
+        FMath::IsNearlyEqual(SampleSwimmingCamera(153.0), 149.72222, .01) &&
+        SampleArm(10.0).Equals(Pawn->CameraBoom->GetComponentLocation(), .01));
     Pawn->CameraBoom->TargetArmLength = PreviousArmLength;
 
     PlaceFeet(Start + FVector(-30000, -30000, 0));

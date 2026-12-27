@@ -52,8 +52,41 @@ const float2 fullSize = GetSceneTextureViewSize(Scene.ID).xy;
 const float2 quarterSize = min(size, max(floor(fullSize * 0.25), 1.0));
 const float2 last = rect.xy + (quarterSize - 1.0) * texel;
 const float2 tap = rect.xy + (dstPixel / fullSize) * quarterSize * texel;
-const float3 blurred = SceneTextureLookup(clamp(tap, rect.xy, last), source, true).rgb;
-const float3 scene = SceneTextureLookup(GetDefaultSceneTextureUV(Parameters, Scene.ID), Scene.ID, false).rgb;
+const float2 sceneUV = GetDefaultSceneTextureUV(Parameters, Scene.ID);
+float2 wave = 0.0;
+float3 scene;
+[branch] if (WaveStrength > 0.0)
+{
+    // PassGlowWave rotates the D3D9 texel centers by 10 degrees, then
+    // scales Y by 0.88. Each axis scrolls independently over 128 texels.
+    const float2 center = dstPixel + 0.5;
+    const float2 rotated = float2(dot(center, float2(0.98480775, -0.17364818)),
+                                 dot(center, float2(0.17364818, 0.98480775)));
+    const float2 periods = float2(3174.0, 2805.0);
+    const float2 phase = fmod(floor(WaveTimeSeconds * 1000.0), periods) / periods;
+    const float2 waveTexel = rotated * float2(1.0, 0.88) + 128.0 * phase - 0.5;
+
+    // Recreate the wrapped, bilinear lookup of the signed 8-bit wave map.
+    // The map uses the cubic approximation from CMath::sin_.
+    const float2 index = floor(waveTexel);
+    const float4 halfTurns = float4(index, index + 1.0) / 64.0 - 0.5;
+    const float4 t = frac(halfTurns);
+    const float4 sign = 1.0 - 4.0 * frac(floor(halfTurns) * 0.5);
+    const float4 samples = (1.0 - t * ((6.0 - 4.0 * t) * t)) * sign;
+    const float4 normalized = clamp(trunc(samples * 128.0), -127.0, 127.0) / 127.0;
+    wave = lerp(normalized.xy, normalized.zw, frac(waveTexel)) * saturate(WaveStrength);
+
+    const float4 sceneRect = GetSceneTextureUVMinMax(Scene.ID);
+    const float2 sceneTexel = (sceneRect.zw - sceneRect.xy) / max(fullSize - 1.0, 1.0);
+    const float2 shiftedSceneUV = clamp(sceneUV + 3.0 * wave * sceneTexel, sceneRect.xy, sceneRect.zw);
+    scene = SceneTextureLookup(shiftedSceneUV, Scene.ID, true).rgb;
+}
+else
+{
+    scene = SceneTextureLookup(sceneUV, Scene.ID, false).rgb;
+}
+const float2 shiftedBlurUV = clamp(tap + 0.75 * wave * texel, rect.xy, last);
+const float3 blurred = SceneTextureLookup(shiftedBlurUV, source, true).rgb;
 return saturate(lerp(scene, blurred, saturate(BlurStrength)) + blurred * blurred * GlowStrength);
 """
 
@@ -91,7 +124,7 @@ def build(name, priority, source, code, output=None, uses_scene=False):
     if uses_scene:
         pins.append(('Scene', scene_input(asset, 'SceneColor')))
     if not output:
-        for key in ('GlowStrength', 'BlurStrength'):
+        for key in ('GlowStrength', 'BlurStrength', 'WaveStrength', 'WaveTimeSeconds'):
             strength = edit.create_material_expression(asset, unreal.MaterialExpressionScalarParameter)
             strength.set_editor_property('parameter_name', key)
             strength.set_editor_property('default_value', 0)

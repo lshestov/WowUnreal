@@ -1,0 +1,40 @@
+{
+  "steps": [
+    {
+      "name": "lake0",
+      "map": 0,
+      "position": [
+        -9452.084,
+        -103.473,
+        53.35
+      ],
+      "target": [
+        -9451,
+        -109.4,
+        52.4
+      ],
+      "initial": 1,
+      "settle": 6,
+      "duration": 1,
+      "waveSeconds": 0
+    },
+    {
+      "name": "lake800",
+      "map": 0,
+      "position": [
+        -9452.084,
+        -103.473,
+        53.35
+      ],
+      "target": [
+        -9451,
+        -109.4,
+        52.4
+      ],
+      "initial": 0,
+      "settle": 2,
+      "duration": 1,
+      "waveSeconds": 0.8
+    }
+  ]
+}

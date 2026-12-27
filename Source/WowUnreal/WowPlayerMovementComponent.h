@@ -36,6 +36,7 @@ public:
     virtual float GetGravityZ() const override;
     virtual bool IsMovingOnGround() const override;
     virtual float GetMaxSpeed() const override;
+    virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
     virtual void SetBase(UPrimitiveComponent* NewBase, FName BoneName = NAME_None, bool bNotifyActor = true) override;
 
 protected:
@@ -45,7 +46,6 @@ protected:
     virtual bool ShouldRemainVertical() const override;
     virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
     virtual void UpdateCharacterStateAfterMovement(float DeltaSeconds) override;
-    virtual void PhysFlying(float DeltaSeconds, int32 Iterations) override;
     virtual void PhysSwimming(float DeltaSeconds, int32 Iterations) override;
     virtual void PhysCustom(float DeltaSeconds, int32 Iterations) override;
     virtual FVector NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const override;

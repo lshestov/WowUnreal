@@ -120,6 +120,48 @@ bool FIdleWowFlightMouseLookTest::RunTest(const FString&)
     TestTrue(TEXT("The optional pitch f32 in the real outgoing movement writer contains the retained angle"),
         FMath::IsNearlyEqual(Reader.ReadFloat(), AimedPitch, .0001f));
 
+    Player->ResetPlayerFlightPitch();
+    Player->ApplyServerSpeeds(7.f, 2.5f, 4.5f, 4.722f, 2.5f, 17.5f, 6.25f);
+    constexpr float Step = 1.f / 60.f;
+    const auto FlyFrame = [&](const FVector2D& Horizontal)
+    {
+        Player->OnMove(FInputActionValue(Horizontal));
+        Player->Tick(Step);
+        Motion->Acceleration = Motion->ScaleInputAcceleration(Player->ConsumeMovementInputVector());
+        Motion->PhysFlying(Step, 0);
+    };
+
+    Player->Jump();
+    const FVector BeforeAscent = Player->GetActorLocation();
+    FlyFrame(FVector2D::ZeroVector);
+    TestTrue(TEXT("The first ascent step uses the realm's full flight speed"),
+        Motion->Velocity.Equals(FVector(0, 0, 1750), .1));
+    for (int32 Frame = 1; Frame < 30; ++Frame) FlyFrame(FVector2D::ZeroVector);
+    TestTrue(TEXT("A half second of Shattrath ascent covers the stock 8.75 yards"),
+        (Player->GetActorLocation() - BeforeAscent).Equals(FVector(0, 0, 875), .1));
+
+    FlyFrame(FVector2D(1, 1));
+    TestTrue(TEXT("Holding forward and strafe during ascent still splits flight speed equally between plane and height"),
+        Motion->Velocity.Equals(FVector(875.0, 875.0, 1750.0 / FMath::Sqrt(2.0)), .1));
+    Player->StopJumping();
+    FlyFrame(FVector2D(0, 1));
+    TestTrue(TEXT("Releasing ascent while holding forward immediately levels the flight path"),
+        Motion->Velocity.Equals(FVector(1750, 0, 0), .1));
+
+    Player->SetDescendInput(true);
+    FlyFrame(FVector2D(0, -1));
+    const double BackwardDescentSpeed = 625.0 / FMath::Sqrt(2.0);
+    TestTrue(TEXT("Backpedaling plus descent splits the independent realm backpedal speed"),
+        Motion->Velocity.Equals(FVector(-BackwardDescentSpeed, 0, -BackwardDescentSpeed), .1));
+    FlyFrame(FVector2D::ZeroVector);
+    TestTrue(TEXT("Releasing backpedal leaves a straight descent at full flight speed"),
+        Motion->Velocity.Equals(FVector(0, 0, -1750), .1));
+    Player->SetDescendInput(false);
+    const FVector AfterDescent = Player->GetActorLocation();
+    FlyFrame(FVector2D::ZeroVector);
+    TestTrue(TEXT("Releasing descent stops displacement in the first hover frame"),
+        Motion->Velocity.IsNearlyZero() && Player->GetActorLocation().Equals(AfterDescent, .01));
+
     Player->SetFlightPermission(false);
     TestTrue(TEXT("Leaving flight clears the next mover's starting pitch"),
         !Player->IsPlayerFlying() && Player->GetPlayerFlightPitch() == 0.0f);

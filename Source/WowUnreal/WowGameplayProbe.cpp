@@ -3972,6 +3972,13 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("localMovementMode"), Movement ? int32(Movement->MovementMode.GetValue()) : -1);
             Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
         }
+        else if (Op==TEXT("set_camera_pitch"))
+        {
+            auto View = C.GetControlRotation();
+            View.Pitch = Step->GetNumberField(TEXT("pitch"));
+            C.SetControlRotation(View);
+            Done = true;
+        }
         else if (Op==TEXT("wait_camera_distance"))
         {
             const auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
@@ -3998,6 +4005,9 @@ struct FWowGameplayProbe
                 if (Step->TryGetNumberField(TEXT("minimumPivotYards"), Expected)) Done &= Height >= Expected;
                 if (Step->TryGetNumberField(TEXT("maximumPivotYards"), Expected)) Done &= Height <= Expected;
                 if (Step->TryGetNumberField(TEXT("expectedPitch"), Expected)) Done &= FMath::Abs(Pitch - Expected) < .1;
+                const double CameraZ = Pawn->FollowCamera->GetComponentLocation().Z / FWowCoordinate::SCALE;
+                if (Step->TryGetNumberField(TEXT("minCameraZ"), Expected)) Done &= CameraZ >= Expected;
+                if (Step->TryGetNumberField(TEXT("maxCameraZ"), Expected)) Done &= CameraZ <= Expected;
                 if (Step->TryGetNumberField(TEXT("expectedFov"), Expected)) Done &= FMath::Abs(Pawn->FollowCamera->FieldOfView - Expected) < .05;
                 if (Done && bRemember) SavedProbeCameraArmYards = Arm;
                 if (Done || !bInvoked)
@@ -4007,7 +4017,7 @@ struct FWowGameplayProbe
                     Row->SetNumberField(TEXT("distanceYards"), Distance);
                     Row->SetNumberField(TEXT("armYards"), Arm);
                     Row->SetNumberField(TEXT("feetZ"), FeetZ / FWowCoordinate::SCALE);
-                    Row->SetNumberField(TEXT("cameraZ"), Pawn->FollowCamera->GetComponentLocation().Z / FWowCoordinate::SCALE);
+                    Row->SetNumberField(TEXT("cameraZ"), CameraZ);
                     Row->SetNumberField(TEXT("pivotHeightYards"), Height);
                     Row->SetNumberField(TEXT("socketOffsetZ"), Pawn->CameraBoom->SocketOffset.Z / FWowCoordinate::SCALE);
                     Row->SetNumberField(TEXT("pitch"), Pitch);
@@ -4580,8 +4590,11 @@ struct FWowGameplayProbe
         else if (Op==TEXT("wait_unit_animation"))
         {
             const FString Unit=Step->GetStringField(TEXT("unit"));
-            const uint64 Guid=Unit==TEXT("player") ? Handler.EntityManager.LocalPlayerGuid : C.TargetGuid;
-            AActor* Actor=C.SpellActor(Guid);
+            const bool bMount = Unit == TEXT("mount");
+            const uint64 Guid=Unit==TEXT("player") || bMount ? Handler.EntityManager.LocalPlayerGuid : C.TargetGuid;
+            const auto* Mount = bMount ? C.MountedActors.Find(Guid) : nullptr;
+            AActor* Actor=bMount ? (Mount ? Mount->Actor.Get() : nullptr) : C.SpellActor(Guid);
+            if (!Actor) return;
             const auto* Player=Cast<AWowPlayerCharacter>(Actor);
             auto* Animation=Player ? Player->AnimationController.Get() : FWowCharacterBuilder::GetAnimationController(Actor);
             const auto* Runtime=Animation ? Animation->GetRuntimeInstance() : nullptr;
@@ -4589,6 +4602,9 @@ struct FWowGameplayProbe
             const auto* Entity=Handler.EntityManager.Find(Guid);
             Done=Entity && Runtime && Runtime->GetM2AnimationId()==Step->GetIntegerField(TEXT("id")) &&
                 Runtime->GetM2Time()>=Runtime->GetM2Duration()*Progress;
+            double MaxProgress;
+            if (Done && Step->TryGetNumberField(TEXT("maxProgress"), MaxProgress))
+                Done = Runtime->GetM2Time() <= Runtime->GetM2Duration() * MaxProgress;
             if (Done)
             {
                 const auto Row=MakeShared<FJsonObject>();
@@ -4596,6 +4612,12 @@ struct FWowGameplayProbe
                 Row->SetNumberField(TEXT("clip"),Runtime->GetM2AnimationId());
                 Row->SetNumberField(TEXT("variation"),Runtime->GetM2VariationId());
                 Row->SetNumberField(TEXT("seconds"),Runtime->GetM2Time()); Row->SetNumberField(TEXT("duration"),Runtime->GetM2Duration());
+                if (Mount)
+                {
+                    if (const auto* Rider = Cast<ACharacter>(C.GetPawn()))
+                        Row->SetNumberField(TEXT("feetZ"), Rider->GetCharacterMovement()->GetActorFeetLocation().Z / FWowCoordinate::SCALE);
+                    Row->SetNumberField(TEXT("mountZ"), Actor->GetActorLocation().Z / FWowCoordinate::SCALE);
+                }
                 if (Player) Row->SetBoolField(TEXT("grounded"),Player->GetCharacterMovement()->IsMovingOnGround());
                 Inspections->SetObjectField(FString::Printf(TEXT("animation:%d"),Index),Row);
             }
@@ -4654,6 +4676,11 @@ struct FWowGameplayProbe
             if (Step->TryGetNumberField(TEXT("surfaceZ"), Value))
                 Done = Done && Liquid && FMath::Abs(Liquid->Z / FWowCoordinate::SCALE - Value) <= .04;
             if (Step->TryGetNumberField(TEXT("cameraType"), Value)) Done = Done && Fog.CameraLiquidType == uint32(Value);
+            const auto& Effect = Sky->GetScreenEffect();
+            const auto* Self = Handler.EntityManager.GetLocalPlayer();
+            if (Step->TryGetNumberField(TEXT("blurByte"), Value)) Done &= Effect.Blur == Value;
+            if (Step->TryGetNumberField(TEXT("inebriation"), Value)) Done &= Self && Self->GetInebriation() == Value;
+            if (Step->TryGetBoolField(TEXT("wave"), bExpected)) Done &= Effect.bWave == bExpected;
             if (Step->TryGetNumberField(TEXT("maxFogEnd"), Value)) Done = Done && Fog.EndYards <= Value;
             if (Step->TryGetNumberField(TEXT("fogStart"), Value)) Done = Done && FMath::Abs(Fog.StartYards - Value) <= .05;
             if (Step->TryGetNumberField(TEXT("fogEnd"), Value)) Done = Done && FMath::Abs(Fog.EndYards - Value) <= .05;
@@ -4668,6 +4695,10 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("type"), Liquid ? Liquid->Type : 0);
             if (Liquid) Row->SetNumberField(TEXT("surfaceWowZ"), Liquid->Z / FWowCoordinate::SCALE);
             Row->SetNumberField(TEXT("cameraType"), Fog.CameraLiquidType);
+            Row->SetNumberField(TEXT("glow"), Effect.Glow);
+            Row->SetNumberField(TEXT("blurByte"), Effect.Blur);
+            Row->SetBoolField(TEXT("wave"), Effect.bWave);
+            if (Self) Row->SetNumberField(TEXT("inebriation"), Self->GetInebriation());
             Row->SetNumberField(TEXT("fogStartYards"), Fog.StartYards);
             Row->SetNumberField(TEXT("fogEndYards"), Fog.EndYards);
             Row->SetNumberField(TEXT("fogDensity"), Fog.Density);

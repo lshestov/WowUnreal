@@ -984,6 +984,17 @@ void AWowSkyManager::Tick(float DeltaTime)
 		UpdateOutdoorWaterLighting(); UpdateFog(); UpdateSkydome(); UpdateClouds();
         UpdateWorldGlow();
 	}
+    if (ScreenEffect.bWave)
+    {
+        // The 3174 and 2805 ms cycles coincide every 2967.69 s. Keep the
+        // uniform small without restarting the waves when the camera dives.
+        constexpr double PeriodSeconds = (3174. * 2805.) / (3. * 1000.);
+        float Time = static_cast<float>(FMath::Fmod(GetWorld()->GetRealTimeSeconds(), PeriodSeconds));
+#if UE_BUILD_DEVELOPMENT
+        if (CaptureWaveTime.IsSet()) Time = CaptureWaveTime.GetValue();
+#endif
+        WorldGlowPasses.Last()->SetScalarParameterValue(TEXT("WaveTimeSeconds"), Time);
+    }
 }
 
 FRotator AWowSkyManager::SunRotationForTime(double Minutes)
@@ -1149,6 +1160,13 @@ float AWowSkyManager::WorldGlowAt(const FVector& Position, uint32 LiquidLight, b
     return FMath::TruncToInt(FMath::Clamp(Glow, 0.f, 1.f) * 255.f) / 255.f;
 }
 
+uint8 AWowSkyManager::ScreenBlur(uint8 Inebriation, bool bUnderwater)
+{
+    // WorldFrame packs the larger contribution in a single byte.
+    const int32 Drunk = FMath::Min<int32>(Inebriation, 100) * 255 / 100;
+    return static_cast<uint8>(FMath::Max(Drunk, bUnderwater ? 84 : 0));
+}
+
 void AWowSkyManager::UpdateWorldGlow()
 {
     if (WorldGlowPasses.IsEmpty()) return;
@@ -1157,8 +1175,7 @@ void AWowSkyManager::UpdateWorldGlow()
     static const auto* Bloom = IConsoleManager::Get().FindConsoleVariable(TEXT("r.BloomQuality"));
     static const auto* HDR = IConsoleManager::Get().FindConsoleVariable(TEXT("r.HDR.EnableHDROutput"));
     const bool bUseWorldGlow = WorldColor->bEnabled && (!HDR || !HDR->GetInt()) && Bloom && Bloom->GetInt() > 0;
-    float Strength = 0.f;
-    float Blur = 0.f;
+    ScreenEffect = {};
     if (bUseWorldGlow)
     {
         if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
@@ -1166,19 +1183,22 @@ void AWowSkyManager::UpdateWorldGlow()
             const bool bUnderwater = FogState.CameraLiquidType != 0;
             const auto* Type = bUnderwater ? FDbcStore::Get().LiquidTypes().GetById(FogState.CameraLiquidType) : nullptr;
             // Camera depth selects the liquid. Local zone spheres follow the player.
-            Strength = WorldGlowAt(Pawn->GetActorLocation(), Type ? Type->LightID : 0, bUnderwater);
-            if (bUnderwater) Blur = 84.f / 255.f;
+            ScreenEffect.Glow = WorldGlowAt(Pawn->GetActorLocation(), Type ? Type->LightID : 0, bUnderwater);
+            ScreenEffect.Blur = ScreenBlur(QueryInebriation.IsBound() ? QueryInebriation.Execute() : 0, bUnderwater);
+            ScreenEffect.bWave = bUnderwater;
         }
     }
 
     auto& Settings = WorldColor->Settings;
     Settings.bOverride_BloomIntensity = bUseWorldGlow;
     Settings.BloomIntensity = 0.f;
-    const bool bActive = Strength > 0.f || Blur > 0.f;
+    const bool bActive = ScreenEffect.Glow > 0.f || ScreenEffect.Blur > 0;
     if (bActive)
     {
-        WorldGlowPasses.Last()->SetScalarParameterValue(TEXT("GlowStrength"), Strength);
-        WorldGlowPasses.Last()->SetScalarParameterValue(TEXT("BlurStrength"), Blur);
+        auto* Composite = WorldGlowPasses.Last().Get();
+        Composite->SetScalarParameterValue(TEXT("GlowStrength"), ScreenEffect.Glow);
+        Composite->SetScalarParameterValue(TEXT("BlurStrength"), ScreenEffect.Blur / 255.f);
+        Composite->SetScalarParameterValue(TEXT("WaveStrength"), ScreenEffect.bWave ? 1.f : 0.f);
     }
     if (bActive == bWorldGlowActive) return;
     for (UMaterialInstanceDynamic* Pass : WorldGlowPasses)
@@ -1191,13 +1211,18 @@ void AWowSkyManager::UpdateWorldGlow()
 
 void AWowSkyManager::UpdateFog()
 {
-	if (!HeightFog) return;
-
     const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
     if (!LiquidWorld.IsValid())
         LiquidWorld = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(this, AWowWorldManager::StaticClass()));
     const FVector CameraPosition = Camera ? Camera->GetCameraLocation() : FVector::ZeroVector;
     const auto Liquid = Camera && LiquidWorld.IsValid() ? LiquidWorld->FindLiquidSurface(CameraPosition, true) : TOptional<FWowLiquidSurface>();
+    if (!HeightFog)
+    {
+        // Camera immersion drives the screen filter even without a height fog component.
+        FogState = {};
+        FogState.CameraLiquidType = Liquid ? Liquid->Type : 0;
+        return;
+    }
     const auto* Type = Liquid ? FDbcStore::Get().LiquidTypes().GetById(Liquid->Type) : nullptr;
     const int32 LightBand = Liquid ? 1 : 0;
     const uint32 LiquidLight = Type ? Type->LightID : 0;

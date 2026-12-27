@@ -100,6 +100,12 @@ void AWowPerformanceTestGameMode::StartStep()
     const uint32 Map=uint32(Number(Step,TEXT("map"),0));
     if(!WM || !WM->SelectMap(Map)){Finish(false,TEXT("Map not available")); return;}
     Sky->CurrentMapId=Map; Sky->LoadLightZones(Map);
+#if UE_BUILD_DEVELOPMENT
+    Sky->CaptureWaveTime.Reset();
+    double WaveTime;
+    if (Step->TryGetNumberField(TEXT("waveSeconds"), WaveTime) && WaveTime >= 0)
+        Sky->CaptureWaveTime = static_cast<float>(WaveTime);
+#endif
     From=Position(Step,TEXT("position")); To=Position(Step,TEXT("end"),From); Target=Position(Step,TEXT("target"),To+FVector(100,0,0));
     auto* PC=UGameplayStatics::GetPlayerController(this,0); if(!PC || !PC->GetPawn()){Finish(false,TEXT("No camera")); return;}
     PC->GetPawn()->SetActorLocation(From); PC->SetControlRotation((Target-From).Rotation());

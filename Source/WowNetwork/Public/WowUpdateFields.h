@@ -189,6 +189,8 @@ namespace PlayerField
     inline constexpr uint16 FLAGS         = BASE + 0x0002;
     inline constexpr uint16 BYTES         = BASE + 0x0005;
     inline constexpr uint16 BYTES_2       = BASE + 0x0006;
+    inline constexpr uint16 BYTES_3       = BASE + 0x0007; // byte 1 is inebriation, byte 0 is gender
+    inline constexpr uint16 FAKE_INEBRIATION = BASE + 0x00AE;
     inline constexpr uint16 FIELD_BYTES   = BASE + 0x0419;
     inline constexpr uint16 SELF_RES_SPELL = BASE + 0x041B;
     inline constexpr uint16 RUNE_REGEN_1   = BASE + 0x0485;

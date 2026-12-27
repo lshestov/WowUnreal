@@ -75,6 +75,17 @@ public:
         float Rate = 1.f;
     };
     const FFogState& GetFogState() const { return FogState; }
+    TDelegate<uint8()> QueryInebriation;
+    struct FWorldScreenEffect
+    {
+        float Glow = 0.f;
+        uint8 Blur = 0;
+        bool bWave = false;
+    };
+    const FWorldScreenEffect& GetScreenEffect() const { return ScreenEffect; }
+#if UE_BUILD_DEVELOPMENT
+    TOptional<float> CaptureWaveTime;
+#endif
     float GetEffectiveFarClipYards() const;
 
 	/** Load light zones from Light.dbc for the given map */
@@ -124,6 +135,8 @@ private:
     UPROPERTY(Transient)
     TArray<TObjectPtr<UMaterialInstanceDynamic>> WorldGlowPasses;
     bool bWorldGlowActive = false;
+    FWorldScreenEffect ScreenEffect;
+    static uint8 ScreenBlur(uint8 Inebriation, bool bUnderwater);
     float WorldGlowAt(const FVector& Position, uint32 LiquidLight, bool bUnderwater) const;
     void UpdateWorldGlow();
 

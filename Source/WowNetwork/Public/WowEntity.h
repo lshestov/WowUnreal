@@ -1227,6 +1227,12 @@ struct WOWNETWORK_API FWowPlayerEntity : public FWowUnitEntity
     uint32 GetPlayerFlags() const { return GetField(PlayerField::FLAGS); }
     uint32 GetPlayerBytes() const { return GetField(PlayerField::BYTES); }
     uint32 GetPlayerBytes2() const { return GetField(PlayerField::BYTES_2); }
+    uint8 GetInebriation() const
+    {
+        const int32 Drink = GetFieldByte(PlayerField::BYTES_3, 1);
+        const int32 Aura = static_cast<int32>(GetField(PlayerField::FAKE_INEBRIATION));
+        return static_cast<uint8>(FMath::Min(100, FMath::Max(Drink, Aura)));
+    }
     uint32 GetXp() const { return GetField(PlayerField::XP); }
     uint32 GetNextLevelXp() const { return GetField(PlayerField::NEXT_LEVEL_XP); }
     uint32 GetCoinage() const { return GetField(PlayerField::COINAGE); }

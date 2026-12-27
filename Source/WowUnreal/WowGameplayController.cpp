@@ -1161,6 +1161,13 @@ void AWowGameplayController::OnRealmClockChanged()
 	if (!ConnectionManager) return;
 	auto* Sky = Cast<AWowSkyManager>(UGameplayStatics::GetActorOfClass(this, AWowSkyManager::StaticClass()));
 	if (!Sky) return;
+	// Read both public fields on the lighting tick. A sobering update or an
+	// aura change can arrive without a change to the realm clock.
+	Sky->QueryInebriation.BindWeakLambda(this, [this]() -> uint8
+	{
+		const auto* Player = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
+		return Player ? Player->GetInebriation() : 0;
+	});
 	const auto& Clock = ConnectionManager->PacketHandler.RealmClock;
 	if (Clock.IsSet())
 	{

@@ -117,16 +117,22 @@ bool UWowPlayerMovementComponent::ShouldRemainVertical() const
     return IsFlying() || Super::ShouldRemainVertical();
 }
 
-void UWowPlayerMovementComponent::PhysFlying(float DeltaSeconds, int32 Iterations)
+void UWowPlayerMovementComponent::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)
 {
-    const auto* Player = Cast<AWowPlayerCharacter>(CharacterOwner);
-    if (Player && Player->IsPlayerFlying() && Acceleration.IsNearlyZero() && !bHasRequestedVelocity
+    const auto* Player = IsFlying() ? Cast<AWowPlayerCharacter>(CharacterOwner) : nullptr;
+    if (Player && Player->IsPlayerFlying() && DeltaTime >= MIN_TICK_TIME && HasValidData() && !bHasRequestedVelocity
         && !HasAnimRootMotion() && !CurrentRootMotion.HasOverrideVelocity() && !CurrentRootMotion.HasAdditiveVelocity())
     {
-        // Releasing the movement inputs returns to a stationary hover while retaining the aimed pitch.
-        Velocity = FVector::ZeroVector;
+        // 12340 applies the current flight speed to input immediately. With explicit ascent or
+        // descent, a nonzero planar direction shares speed equally with the vertical direction.
+        FVector Direction = Acceleration.GetSafeNormal();
+        const int32 Vertical = int32(Player->HasAscendInput()) - int32(Player->HasDescendInput());
+        if (Vertical && !Direction.IsNearlyZero())
+            Direction = (Direction.GetSafeNormal2D() + FVector::UpVector * Vertical).GetSafeNormal();
+        Velocity = Direction * (GetMaxSpeed() * ComputeAnalogInputModifier());
+        return;
     }
-    Super::PhysFlying(DeltaSeconds, Iterations);
+    Super::CalcVelocity(DeltaTime, Friction, bFluid, BrakingDeceleration);
 }
 
 FVector UWowPlayerMovementComponent::NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const

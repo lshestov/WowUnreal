@@ -570,9 +570,9 @@ bool UWowAnimationController::IsPlayingOneShot() const
     return !RuntimeInstance || RuntimeInstance->GetM2Time() < RuntimeInstance->GetM2Duration();
 }
 
-bool UWowAnimationController::PlayStandPose(EWowAnimId AnimId)
+bool UWowAnimationController::PlayStandPose(EWowAnimId AnimId, bool bLooping)
 {
-    if (AnimId == EWowAnimId::Stand || !PlayAnimationById(AnimId, true)) return false;
+    if (AnimId == EWowAnimId::Stand || !PlayAnimationById(AnimId, bLooping)) return false;
     bPlayingStandPose = true;
     return true;
 }

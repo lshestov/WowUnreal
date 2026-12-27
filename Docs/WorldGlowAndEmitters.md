@@ -12,7 +12,7 @@ The unlit additive material computes the light increment in display space agains
 
 ## SDR filter
 
-The world filter uses a quarter-size box pass, two separable blur passes and a full-size composite. The strength comes from the blended LightParams value, quantized after interpolation. The fallback with no zone data is 127/255. Hyjal uses the map fallback record, yielding 165/255 on land, while the Valiance Keep gate uses 25/255. The camera chooses the liquid band and the player selects nearby light volumes. The filter replaces engine bloom when enabled in SDR. HDR retains the existing renderer path. Underwater blur is implemented. Wave distortion, intoxication and special screen overrides still need separate comparisons.
+The world filter uses a quarter-size box pass, two separable blur passes and a full-size composite. The strength comes from the blended LightParams value, quantized after interpolation. The fallback with no zone data is 127/255. Hyjal uses the map fallback record, yielding 165/255 on land, while the Valiance Keep gate uses 25/255. The camera chooses the liquid band and the player selects nearby light volumes. The filter replaces engine bloom when enabled in SDR. HDR retains the existing renderer path. See [liquid and intoxication checks](#liquid-and-intoxication) for the animated composite.
 
 Use [hyjal-kalidar.json](../Scripts/Verification/Fixtures/hyjal-kalidar.json) as `-perfsteps` in `WowPerformanceTestGameMode`. Use the same view, time, fresh profile and `-WowWorldEmitterPhaseMs=350 -WowWorldEmitterSeed=500` on both runs. Add `-ExecCmds="r.BloomQuality 0"` to the off run. Keep scene quality, exposure and fog identical. Repeat with `-d3d11` and `-d3d12`.
 
@@ -30,7 +30,7 @@ The check predicts the enabled pixels directly from the disabled image with an i
 
 The old enabled image fails this comparison with a mean blue error of 80.57. The same final-build comparison passed on the lamp, ship and two screen edges. Median GPU time on an RTX 5080 at the entrance was 1.49 ms on D3D12 with the effect both on and off, rounded to hundredths. The D3D11 sample was close to the frame cap. These short captures cannot establish an isolated GPU cost.
 
-An additional D3D12 pair at 1279 × 899 exercised integer quarter dimensions with padded render targets. The largest mean absolute channel error across six areas including the last row and column was 0.56. The gameplay dive uses the default fog component. The separate editor configuration that disables creation of that component does not update the liquid state for glow.
+An additional D3D12 pair at 1279 × 899 exercised integer quarter dimensions with padded render targets. The largest mean absolute channel error across six areas including the last row and column was 0.56. The gameplay dive uses the default fog component. The filter now reads camera immersion even if no height fog component was created. That configuration still needs a separate image check.
 
 ## In-game comparison
 
@@ -45,6 +45,21 @@ The earlier 12340 JPEG and the UE captures have different projected sizes. The t
 | 15 × 15 core | 128.4 | 151.4 | 201.7 |
 
 The floor is closer. The core remains too warm, and the halo is still weak. The live images have different phase, compression and camera framing. Use the fixed-phase test to distinguish a filter regression from a change in the lamp artwork or its animation.
+
+## Liquid and intoxication
+
+Use [crystal-lake-wave.json](../Scripts/Verification/Fixtures/crystal-lake-wave.json) with the same on/off procedure on D3D11 and D3D12 at 1280 × 900. Development captures can pin just the wave clock. Gameplay advances it each frame. The two axes cycle every 3174 and 2805 ms. The composite samples the scene and quarter-size blur at the same displacement (3 pixels and 0.75 texels respectively). A signed 128 × 128 lookup follows the cubic wave and bilinear interpolation in 12340.
+
+```sh
+python Scripts/Verification/Verify-WorldGlow.py off/lake0.png on/lake0.png --glow 1 --wave-time 0 --rect 735 594 66 79 --max-error 1
+python Scripts/Verification/Verify-WorldGlow.py off/lake800.png on/lake800.png --glow 1 --wave-time 0.8 --rect 735 594 66 79 --max-error 1
+```
+
+Repeat on rectangles (371, 508, 51, 60) and (478, 445, 38, 38). All twelve comparisons with the independent CPU implementation stayed below 0.29 mean absolute error per channel on the 0–255 scale. Omitting `--wave-time` and keeping `--blur 0.329411765` gave mean RGB errors of 2.30–6.04. Substituting the other phase gave 3.17–6.91. These figures measure the filter on the same input image. They do not measure differences in scene geometry or lighting between clients.
+
+The [lake route](../Scripts/Verification/IsolatedInteractions/crystal-lake-camera.json) needs a disposable GM. Use a fresh profile and restore or discard the character even if interrupted. The local player's drink byte and signed fake inebriation field compete by maximum. Spell 65607 supplies 60 and keeps the blur byte at 153 through a drink level of 25. Removing it exposes 63. A drink level of 80 selects 204. Immersion sets a minimum of 84, even when sober. Surfacing clears the wave. Check the effect disabled and restored with `ffxGlow` on both sides of the surface.
+
+On the tree at (565, 140, 174, 157), comparing `05-blur-off` to `05-clear`, `05-goggles` and `05-blur` with glow 165/255 and blur 0, 0.6 and 0.8 gave mean RGB errors of 0.36, 0.30 and 0.28. The other two blur settings scored worse in every case. The reeds move between captures. Keep the HUD and player out of the reference area. ScreenEffect overrides such as ghost vision and spell-specific light or sound substitutions remain separate work.
 
 ## Moving units
 

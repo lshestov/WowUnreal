@@ -189,8 +189,22 @@ bool FLightingDataLifecycle::RunTest(const FString&)
         float Value = 0.f;
         TestTrue(TEXT("The final pass combines the original image with the blurred layer"),
             Sky->WorldGlowPasses.Last()->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GlowStrength")), Value) &&
-            Sky->WorldGlowPasses.Last()->GetScalarParameterValue(FMaterialParameterInfo(TEXT("BlurStrength")), Value));
+            Sky->WorldGlowPasses.Last()->GetScalarParameterValue(FMaterialParameterInfo(TEXT("BlurStrength")), Value) &&
+            Sky->WorldGlowPasses.Last()->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WaveStrength")), Value) &&
+            Sky->WorldGlowPasses.Last()->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WaveTimeSeconds")), Value));
     }
+    FWowPlayerEntity Viewer;
+    Viewer.SetField(PlayerField::BYTES_3, 0xFE001901u);
+    TestEqual(TEXT("Only byte one carries the drink level"), int32(Viewer.GetInebriation()), 25);
+    TestEqual(TEXT("Dry blur truncates after scaling to a byte"), int32(Sky->ScreenBlur(Viewer.GetInebriation(), false)), 63);
+    TestEqual(TEXT("Immersion sets a minimum blur"), int32(Sky->ScreenBlur(Viewer.GetInebriation(), true)), 84);
+    Viewer.SetField(PlayerField::FAKE_INEBRIATION, 80);
+    TestEqual(TEXT("A stronger aura replaces the drink and immersion minimum"),
+        int32(Sky->ScreenBlur(Viewer.GetInebriation(), true)), 204);
+    Viewer.SetField(PlayerField::FAKE_INEBRIATION, 140);
+    TestEqual(TEXT("Effects clamp to a full image"), int32(Viewer.GetInebriation()), 100);
+    Viewer.SetField(PlayerField::FAKE_INEBRIATION, 0xffffffffu);
+    TestEqual(TEXT("A negative aura does not override the player"), int32(Viewer.GetInebriation()), 25);
     Sky->TimeOfDay = 630.;
     auto* Manager=World->SpawnActor<AWowWorldManager>();
     TestTrue(TEXT("Selecting Kalimdor succeeds"),Manager->SelectMap(1));

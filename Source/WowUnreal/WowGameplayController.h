@@ -456,6 +456,7 @@ private:
         int32 FlightOrientationDirection = 0;
         uint32 CombinedFlightInput = 0;
         bool bPoseReported = false;
+        bool bWasFlying = false;
         bool bFlightReported = false;
         bool bGroundOrientationReported = false;
         bool bFlightOrientationReported = false;

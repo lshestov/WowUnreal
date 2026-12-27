@@ -1,0 +1,713 @@
+{
+  "description": "Check manual pitch and camera clearance from both sides of Crystal Lake, with and without intoxication, aura and SDR effects. Restore zoom and return to land.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 571,
+    "zone": 3537,
+    "x": 2131.54464,
+    "y": 5288.52463,
+    "z": 24.68148,
+    "facing": 5.9603013
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 0.75,
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')) SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "time",
+      "minutes": 547
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz -9452.083 -72.917 59.35 0 4.71239','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9452.083,
+        -72.917,
+        59.35
+      ],
+      "tolerance": 7,
+      "timeout": 50
+    },
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "05-shore",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.85,
+      "maximumPivotYards": 1.88,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "capture",
+      "name": "05-shore"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "sober",
+      "cameraType": 0,
+      "inebriation": 0,
+      "blurByte": 0,
+      "wave": false,
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 65607','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "goggles",
+      "cameraType": 0,
+      "inebriation": 60,
+      "blurByte": 153,
+      "wave": false,
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "05-goggles"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.modify drunk 25','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "aura-over-drink",
+      "cameraType": 0,
+      "inebriation": 60,
+      "blurByte": 153,
+      "wave": false,
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 65607','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "aura-removed",
+      "cameraType": 0,
+      "inebriation": 25,
+      "blurByte": 63,
+      "wave": false,
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.modify drunk 80','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "drink",
+      "cameraType": 0,
+      "inebriation": 80,
+      "blurByte": 204,
+      "wave": false,
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "05-blur"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxGlow',0) assert(tonumber(GetCVar('ffxGlow'))==0)"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "drink-disabled",
+      "cameraType": 0,
+      "inebriation": 80,
+      "blurByte": 0,
+      "wave": false,
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "05-blur-off"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxGlow',1) assert(tonumber(GetCVar('ffxGlow'))==1)"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "drink-restored",
+      "cameraType": 0,
+      "inebriation": 80,
+      "blurByte": 204,
+      "wave": false,
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.modify drunk 0','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "sober-again",
+      "cameraType": 0,
+      "inebriation": 0,
+      "blurByte": 0,
+      "wave": false,
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "05-clear"
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": -25,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "dry",
+      "minimumYards": 5.45,
+      "maximumYards": 5.65,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": -25,
+      "timeout": 4
+    },
+    {
+      "op": "inspect_fog",
+      "label": "dry-water",
+      "cameraType": 0,
+      "timeout": 3,
+      "wave": false,
+      "blurByte": 0
+    },
+    {
+      "op": "capture",
+      "name": "dry"
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": -10,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "dry-back",
+      "minimumYards": 5.45,
+      "maximumYards": 5.65,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": -10,
+      "timeout": 4
+    },
+    {
+      "op": "inspect_fog",
+      "label": "dry-back-water",
+      "cameraType": 0,
+      "timeout": 3,
+      "wave": false,
+      "blurByte": 0
+    },
+    {
+      "op": "capture",
+      "name": "dry-back"
+    },
+    {
+      "op": "input_key",
+      "name": "W",
+      "event": "press"
+    },
+    {
+      "op": "wait",
+      "seconds": 5.6
+    },
+    {
+      "op": "input_key",
+      "name": "W",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSwimming()",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "06-swim",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.68,
+      "maximumPivotYards": 1.83,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "inspect_fog",
+      "label": "surface",
+      "cameraType": 0,
+      "indoorDepthFog": false,
+      "wave": false,
+      "blurByte": 0
+    },
+    {
+      "op": "capture",
+      "name": "06-swim"
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": 15,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "tilt",
+      "minimumYards": 0.6,
+      "maximumYards": 1.04,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": 15,
+      "timeout": 4,
+      "minCameraZ": 57.84
+    },
+    {
+      "op": "inspect_fog",
+      "label": "tilt-water",
+      "cameraType": 0,
+      "timeout": 3,
+      "wave": false,
+      "blurByte": 0
+    },
+    {
+      "op": "capture",
+      "name": "tilt"
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": -10,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "reset",
+      "minimumYards": 5.45,
+      "maximumYards": 5.65,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": -10,
+      "timeout": 4
+    },
+    {
+      "op": "inspect_fog",
+      "label": "reset-water",
+      "cameraType": 0,
+      "timeout": 3,
+      "wave": false,
+      "blurByte": 0
+    },
+    {
+      "op": "capture",
+      "name": "reset"
+    },
+    {
+      "op": "input_key",
+      "name": "X",
+      "event": "press"
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "06a-crossing",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 2,
+      "minimumPivotYards": 0.97,
+      "maximumPivotYards": 1.415,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "06a-below",
+      "minimumYards": 4,
+      "maximumYards": 5.45,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": -10,
+      "timeout": 0.6,
+      "maxCameraZ": 57.42
+    },
+    {
+      "op": "wait",
+      "seconds": 0.8
+    },
+    {
+      "op": "input_key",
+      "name": "X",
+      "event": "release"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "06b-dive",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.43,
+      "maximumPivotYards": 1.48,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "inspect_fog",
+      "label": "submerged",
+      "cameraType": 5,
+      "indoorDepthFog": false,
+      "timeout": 6,
+      "wave": true,
+      "blurByte": 84
+    },
+    {
+      "op": "capture",
+      "name": "06b-dive"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.modify drunk 25','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "minimum-blur",
+      "cameraType": 5,
+      "inebriation": 25,
+      "blurByte": 84,
+      "wave": true,
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.modify drunk 80','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "underwater-drink",
+      "cameraType": 5,
+      "inebriation": 80,
+      "blurByte": 204,
+      "wave": true,
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "06b-drink"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.modify drunk 0','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "wave-only",
+      "cameraType": 5,
+      "inebriation": 0,
+      "blurByte": 84,
+      "wave": true,
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxGlow',0) assert(tonumber(GetCVar('ffxGlow'))==0)"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "dive-disabled",
+      "cameraType": 5,
+      "inebriation": 0,
+      "blurByte": 0,
+      "wave": false,
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "06b-off"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxGlow',1) assert(tonumber(GetCVar('ffxGlow'))==1)"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "dive-restored",
+      "cameraType": 5,
+      "inebriation": 0,
+      "blurByte": 84,
+      "wave": true,
+      "timeout": 6
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": -75,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "up",
+      "minimumYards": 4,
+      "maximumYards": 5.4,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": -75,
+      "timeout": 4,
+      "maxCameraZ": 57.42
+    },
+    {
+      "op": "inspect_fog",
+      "label": "up-water",
+      "cameraType": 5,
+      "timeout": 3,
+      "wave": true,
+      "blurByte": 84
+    },
+    {
+      "op": "capture",
+      "name": "up"
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": -10,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "down",
+      "minimumYards": 5.45,
+      "maximumYards": 5.65,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "expectedPitch": -10,
+      "timeout": 4
+    },
+    {
+      "op": "inspect_fog",
+      "label": "down-water",
+      "cameraType": 5,
+      "timeout": 3,
+      "wave": true,
+      "blurByte": 84
+    },
+    {
+      "op": "capture",
+      "name": "down"
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "press"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.35
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "release"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "06c-surface",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.68,
+      "maximumPivotYards": 1.83,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "inspect_fog",
+      "label": "resurfaced",
+      "cameraType": 0,
+      "indoorDepthFog": false,
+      "timeout": 6,
+      "wave": false,
+      "blurByte": 0
+    },
+    {
+      "op": "capture",
+      "name": "06c-surface"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 2131.54464 5288.52463 24.68148 571 5.9603','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 7,
+      "timeout": 50
+    },
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsSwimming() and not IsMounted()",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "07-return",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.85,
+      "maximumPivotYards": 1.88,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "capture",
+      "name": "07-return"
+    }
+  ]
+}
