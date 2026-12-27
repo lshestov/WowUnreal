@@ -1,0 +1,119 @@
+{
+  "description": "Open the actual General chat settings Say swatch, drag the stock ColorSelect wheel and value ramp, then check Cancel and Okay.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and ChatConfigChatSettingsLeftCheckBox1ColorSwatch and ColorPickerFrame",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "function QAColorNear(a,b,c,x,y,z) return math.abs(a-x)<.012 and math.abs(b-y)<.012 and math.abs(c-z)<.012 end; QAPaletteSavedSay={GetMessageTypeColor('SAY')}; QAPaletteSavedYell={GetMessageTypeColor('YELL')}; ChangeChatColor('SAY',.25,.65,1); QAPaletteInitial={GetMessageTypeColor('SAY')}; FCF_Tab_OnClick(ChatFrame1Tab,'RightButton'); CloseDropDownMenus(); ShowUIPanel(ChatConfigFrame)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ChatConfigFrame:IsVisible() and ChatConfigChatSettingsLeftCheckBox1ColorSwatch:IsVisible() and ChatConfigChatSettingsLeftCheckBox1ColorSwatch.type=='SAY'",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "ChatConfigChatSettingsLeftCheckBox1ColorSwatch"
+    },
+    {
+      "op": "lua",
+      "code": "local p=ColorPickerFrame\nlocal r,g,b=p:GetColorRGB()\nlocal a,c,d=ColorPicker_GetPreviousValues()\nlocal width=ColorPickerWheel:GetWidth()\nprint('QA_PICKER_INITIAL',p:IsVisible(),p:GetObjectType(),p:IsObjectType('Frame'),OpacitySliderFrame:IsShown(),r,g,b,a,c,d,QAPaletteInitial[1],QAPaletteInitial[2],QAPaletteInitial[3],width)\nassert(p:IsVisible(),'picker visibility')\nassert(p:IsObjectType('ColorSelect') and p:IsObjectType('Frame'),'picker type inheritance')\nassert(not OpacitySliderFrame:IsShown(),'Say must hide the opacity slider')\nassert(QAColorNear(r,g,b,unpack(QAPaletteInitial)),'selected RGB does not match initial Say RGB')\nassert(QAColorNear(r,g,b,a,c,d),'selected RGB does not match previousValues')\nassert(math.abs(width-128)<.1,'wheel has incorrect layout width')\np:RegisterForDrag('LeftButton')\np:SetScript('OnDragStart',function() end)\np:HookScript('OnColorSelect',function(self,r,g,b)\n    assert(type(r)=='number' and type(g)=='number' and type(b)=='number','incorrect RGB event parameter types')\n    assert(QAColorNear(r,g,b,self:GetColorRGB()),'RGB event did not use the committed color')\n    QAPaletteEvents=(QAPaletteEvents or 0)+1\nend)"
+    },
+    {
+      "op": "capture",
+      "name": "01-stock-color-initial"
+    },
+    {
+      "op": "drag_frame",
+      "name": "ColorPickerFrame",
+      "xFraction": 0.19,
+      "yFraction": 0.48,
+      "dx": -65,
+      "dy": 0
+    },
+    {
+      "op": "lua",
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB(); assert(r>.9 and g<.12 and b<.12 and (QAPaletteEvents or 0)>0); assert(QAColorNear(r,g,b,GetMessageTypeColor('SAY'))); QAPaletteAfterWheel={r,g,b}"
+    },
+    {
+      "op": "drag_frame",
+      "name": "ColorPickerFrame",
+      "xFraction": 0.6033,
+      "yFraction": 0.24,
+      "dx": 0,
+      "dy": 69
+    },
+    {
+      "op": "lua",
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB(); assert(r>.20 and r<.6 and g<.08 and b<.08 and r<QAPaletteAfterWheel[1]); assert(QAColorNear(r,g,b,GetMessageTypeColor('SAY'))); QAPaletteChosen={r,g,b}; QAPaletteReleasedEvents=QAPaletteEvents"
+    },
+    {
+      "op": "hover_frame",
+      "name": "ColorPickerFrame",
+      "xFraction": 0.19,
+      "yFraction": 0.35
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAColorNear(QAPaletteChosen[1],QAPaletteChosen[2],QAPaletteChosen[3],ColorPickerFrame:GetColorRGB()) and QAPaletteEvents==QAPaletteReleasedEvents)"
+    },
+    {
+      "op": "capture",
+      "name": "02-stock-color-dim-red"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerCancelButton"
+    },
+    {
+      "op": "lua",
+      "code": "local r,g,b=GetMessageTypeColor('SAY'); assert(not ColorPickerFrame:IsVisible() and QAColorNear(r,g,b,unpack(QAPaletteInitial))); assert(QAColorNear(QAPaletteSavedYell[1],QAPaletteSavedYell[2],QAPaletteSavedYell[3],GetMessageTypeColor('YELL')))"
+    },
+    {
+      "op": "capture",
+      "name": "03-stock-color-cancelled"
+    },
+    {
+      "op": "click_frame",
+      "name": "ChatConfigChatSettingsLeftCheckBox1ColorSwatch"
+    },
+    {
+      "op": "lua",
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB(); assert(QAColorNear(r,g,b,unpack(QAPaletteInitial)))"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerFrame",
+      "xFraction": 0.45,
+      "yFraction": 0.48
+    },
+    {
+      "op": "lua",
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB(); assert(r<.25 and g>.85 and b>.85); QAPaletteAccepted={r,g,b}"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerOkayButton"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not ColorPickerFrame:IsVisible() and QAColorNear(QAPaletteAccepted[1],QAPaletteAccepted[2],QAPaletteAccepted[3],GetMessageTypeColor('SAY')))"
+    },
+    {
+      "op": "capture",
+      "name": "04-stock-color-accepted"
+    },
+    {
+      "op": "lua",
+      "code": "ChangeChatColor('SAY',unpack(QAPaletteSavedSay)); HideUIPanel(ChatConfigFrame); print('QA_STOCK_COLOR_SELECT_WHEEL_VALUE_CANCEL_OK')"
+    }
+  ]
+}

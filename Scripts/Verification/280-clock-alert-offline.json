@@ -1,0 +1,45 @@
+{
+  "description": "Check the actual Achievement alert OnFinished after a configured end delay.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "UIParent and PlayerFrame and PlayerFrame:IsVisible() and AlertFrame_AnimateIn",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "AchievementFrame_LoadUI(); assert(IsAddOnLoaded('Blizzard_AchievementUI') and type(AchievementShield_OnLoad)=='function' and AchievementFrame, 'stock Achievement UI failed to load'); QAP12ClockAlert=CreateFrame('Button','QAP12ClockAlert',UIParent,'AchievementAlertFrameTemplate'); local f=QAP12ClockAlert; local g=f.waitAndAnimOut; local a=g.animOut; assert(a:GetRegionParent()==f and a:GetDuration()==1.5); QAP12ClockAlertName:SetText('Animation end delay'); a:SetDuration(.8); a:SetStartDelay(.25); a:SetEndDelay(.8); a:HookScript('OnFinished',function() f.childFinished=(f.childFinished or 0)+1 end); g:HookScript('OnFinished',function(_,requested) f.groupFinished=(f.groupFinished or 0)+1; f.requested=requested end); f:Show(); g:Play()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAP12ClockAlert:IsShown() and QAP12ClockAlert:GetAlpha()<.8 and QAP12ClockAlert:GetAlpha()>.35",
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "01-stock-alert-fading"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local f=QAP12ClockAlert; return f:IsShown() and f.waitAndAnimOut:IsPlaying() and f.waitAndAnimOut.animOut:GetProgress()==1 and f:GetAlpha()<.01 and not f.childFinished end)()",
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "02-stock-alert-end-delay"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAP12ClockAlert.groupFinished==1",
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "local f=QAP12ClockAlert; assert(not f:IsShown() and f.waitAndAnimOut:IsStopped() and f.childFinished==1 and f.groupFinished==1 and f.requested==false); print('QA_STOCK_ALERT_END_DELAY')"
+    }
+  ]
+}

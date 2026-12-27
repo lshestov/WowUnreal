@@ -308,7 +308,8 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Selecting targets and giving pet orders](Docs/InterfaceStatus.md#selecting-targets-and-giving-pet-orders) — cycle through visible targets, restore a previous target, assist a party member and verify ordinary hunter and warlock orders and autocast.
 - [x] [Remaining reachable globals](Docs/InterfaceStatus.md#coverage-of-the-original-framexml-inventory) — verify pet control loss and icon recovery, item cursors, keyring slots, ground follow and dismount, death errors and play time.
 - [x] [Quest text and item tooltips](Docs/InterfaceStatus.md#quest-text-and-item-tooltips) — check automatic and manual acceptance, interrupted reveal, tracker links and equipment comparison.
-- [ ] Check simultaneous UI animations and long frames, secure macro clicks, chat colors and socketed trade links using stock controls and server acknowledgments.
+- [x] [Stock macros, animations, chat colors and gems](Docs/InterfaceStatus.md#macros-socketed-items-and-chat-colors) — verify long frames and overlapping animations, secure clicks, picker input and socketed trade links through the original UI.
+- [x] [Lua argument errors](Docs/InterfaceStatus.md#invalid-arguments-to-lua-functions) — return to protected calls with valid currency and mail state in the editor and packaged client.
 - [ ] Check saved addon enablement across ReloadUI, specialized frame methods and the remaining conditions in the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls).
 - [x] The stock Breath bar shows the server's remaining air, refill and stop. Packaged scenario 75 checks the caption over its fill and waits for the bar to disappear after resurfacing.
 - [x] Wrapped chat rows use the same backing text for layout and painting. Verified the line that previously crashed the client during a dive and the Goldshire chat with indentation toggled (scenarios 75 and 53).

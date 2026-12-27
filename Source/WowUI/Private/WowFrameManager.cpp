@@ -30,6 +30,7 @@
 #include "WowMultiLineEditBox.h"
 #include "WowSingleLineEditBox.h"
 #include "InputCoreTypes.h"
+#include "Misc/ScopeExit.h"
 DEFINE_LOG_CATEGORY_STATIC(LogWowFrame, Log, All);
 
 namespace
@@ -249,6 +250,9 @@ const FWowFrameDef* FWowFrameManager::GetFrameDef(int64 Handle) const
 
 void FWowFrameManager::SetFrameVisible(int64 Handle, bool bVisible)
 {
+    if (!bVisible && DraggingColorSelect >= 0)
+        for (int64 Parent = DraggingColorSelect; Parent >= 0; Parent = GetParentHandle(Parent))
+            if (Parent == Handle) { DraggingColorSelect = -1; break; }
 	if(!bVisible && MovingFrame>=0)
 		for(int64 Parent=MovingFrame; Parent>=0; Parent=GetParentHandle(Parent))
 			if(Parent==Handle) {StopFrameMovement(MovingFrame); break;}
@@ -1100,6 +1104,8 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 				Tex.bSetAllPoints || (Tex.Anchors.IsEmpty() && Tex.Width <= 0 && Tex.Height <= 0), false, false, Layer.Level}));
 			if (!Tex.Name.IsEmpty()) RegionOwners.Add(Tex.Name, Def.Name);
             if(Tex.bSliderThumb) SliderThumbRegions.Add(OwnerHandle,Tex.Name);
+            if (Tex.ColorSelectPart != EWowColorSelectPart::None)
+                RegisterColorSelectRegion(OwnerHandle, Tex.ColorSelectPart, Tex.Name, *ImgWidget, Tex.Alpha);
 
 			// Register named texture elements so other frames can anchor to them
 			if (!Tex.Name.IsEmpty())
@@ -1775,7 +1781,8 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 		Resolved.Type == EWowFrameType::Button ||
 		Resolved.Type == EWowFrameType::CheckButton ||
 		Resolved.Type == EWowFrameType::EditBox ||
-		Resolved.Type == EWowFrameType::Slider);
+		Resolved.Type == EWowFrameType::Slider ||
+        Resolved.Type == EWowFrameType::ColorSelect);
 	Entry.bKeyboardEnabled = Resolved.bEnableKeyboard ||
 		Resolved.Type == EWowFrameType::EditBox;
 	Entry.bMouseWheelEnabled = Resolved.Scripts.ContainsByPredicate([](const FWowScriptHandler& Script){return Script.Event==TEXT("OnMouseWheel");});
@@ -1836,6 +1843,7 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 	}
 
     if(Resolved.Type==EWowFrameType::Slider) SetSliderValue(Handle,Resolved.DefaultValue);
+    if (Resolved.Type == EWowFrameType::ColorSelect) RefreshColorSelect(Handle, false);
     if(Resolved.Type==EWowFrameType::MessageFrame || Resolved.Type==EWowFrameType::ScrollingMessageFrame)
     {
         auto& State=MessageFrames.FindOrAdd(Handle); const bool Transient=Resolved.Type==EWowFrameType::MessageFrame;
@@ -2690,6 +2698,7 @@ void FWowFrameManager::UpdateMouseHover(float ScreenX, float ScreenY, bool bNati
 {
 	LastPointerPosition=FVector2D(ScreenX,ScreenY);
 	UpdateFrameMovement(); UpdateSliderPointer();
+    if (!bNativeWindowUnderPointer && ScreenX >= 0.f && ScreenY >= 0.f) UpdateColorSelectPointer();
 	const int64 NewHover = bNativeWindowUnderPointer || ScreenX < 0.f || ScreenY < 0.f
 		? -1 : HitTestFrames(ScreenX, ScreenY);
 
@@ -2731,6 +2740,7 @@ void FWowFrameManager::DispatchMouseDown(int64 Handle, const FString& Button)
     {
         SetEditFocus(Handle,true);
     }
+    BeginColorSelectDrag(Handle, Button);
     if(auto* Slider=GetSliderWidget(Handle); Slider && Button==TEXT("LeftButton")) { if(!Slider->GetIsEnabled()) return; DraggingSlider=Handle; UpdateSliderPointer(); }
     if(auto* Widget=GetButtonWidget(Handle))
 	{
@@ -2774,6 +2784,11 @@ bool FWowFrameManager::DispatchMouseWheel(int64 Handle,float Delta)
 
 void FWowFrameManager::DispatchMouseUp(int64 Handle, const FString& Button)
 {
+    if (DraggingColorSelect >= 0 && ColorSelectDragButton == Button)
+    {
+        UpdateColorSelectPointer();
+        DraggingColorSelect = -1;
+    }
     if(Button==TEXT("LeftButton")) { UpdateSliderPointer(); DraggingSlider=-1; }
     const int64 LinkFrame=HyperlinkPressedFrame; HyperlinkPressedFrame=-1;
 	if (!EventSystem || Handle < 0) return;
@@ -2790,11 +2805,17 @@ void FWowFrameManager::DispatchMouseUp(int64 Handle, const FString& Button)
 
 void FWowFrameManager::DispatchClick(int64 Handle, const FString& Button, bool bMouseDown)
 {
-	if (!EventSystem || Handle < 0) return;
+	if (!EventSystem || Handle < 0 || FramesDispatchingClick.Contains(Handle)) return;
 	if(const auto* Widget=GetButtonWidget(Handle); Widget && !Widget->GetIsEnabled()) return;
 
-    const FString PreviousButton=CurrentMouseButton; CurrentMouseButton=Button;
-    EventSystem->RunFrameClickScript(Handle, TEXT("PreClick"), Button, bMouseDown);
+	// Suppress re-entry through scripts or secure delegates while this button is running.
+	FramesDispatchingClick.Add(Handle);
+	ON_SCOPE_EXIT
+	{
+		FramesDispatchingClick.Remove(Handle);
+	};
+	TGuardValue<FString> MouseButtonGuard(CurrentMouseButton, Button);
+	EventSystem->RunFrameClickScript(Handle, TEXT("PreClick"), Button, bMouseDown);
 	const FFrameEntry* Entry = Frames.Find(Handle);
 	if(Entry && Entry->Def.Type==EWowFrameType::CheckButton && Button==TEXT("LeftButton")) SetChecked(Handle,!GetChecked(Handle));
 
@@ -2890,8 +2911,7 @@ void FWowFrameManager::DispatchClick(int64 Handle, const FString& Button, bool b
 	}
 
 	EventSystem->RunFrameClickScript(Handle, TEXT("OnClick"), Button, bMouseDown);
-    EventSystem->RunFrameClickScript(Handle, TEXT("PostClick"), Button, bMouseDown);
-    CurrentMouseButton=PreviousButton;
+	EventSystem->RunFrameClickScript(Handle, TEXT("PostClick"), Button, bMouseDown);
 }
 
 bool FWowFrameManager::DispatchReceiveDrag(int64 Handle)

@@ -1,0 +1,24 @@
+{
+  "description": "Invalid Lua arguments return to pcall without terminating the client, including repeated calls from a coroutine.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and GameTooltip and ColorPickerFrame",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local function check()\n local function invalid(callback,...)\n  assert(type(callback)=='function')\n  local ok,err=pcall(callback,...)\n  assert(not ok and type(err)=='string' and #err>0)\n end\n invalid(GetClickFrame,{})\n invalid(GetItemGem,'item:29012:0:2734','invalid')\n invalid(GetItemGem,{},1)\n invalid(GetPlayerInfoByGUID,{})\n invalid(GetPlayerInfoByGUID,'invalid')\n invalid(SetChatColorNameByClass,{},true)\n invalid(GetCurrencyListInfo,{})\n invalid(GetBackpackCurrencyInfo,{})\n invalid(SetCurrencyBackpack,{},true)\n invalid(SetCurrencyUnused,{},true)\n invalid(GetStationeryInfo,{})\n invalid(SelectStationery,{})\n invalid(SendMail,{},'subject','body')\n invalid(SendMail,'QA',{},'body')\n invalid(SendMail,'QA','subject',{})\n assert(GetCurrencyListInfo(999)==nil)\n assert(select('#', GetStationeryInfo(999))==3)\n assert(GetClickFrame('ActionButton1')==ActionButton1 and ActionButton1~=nil)\n assert(select('#', GetItemGem('item:29012',4))==0)\n assert(select('#', ColorPickerFrame:GetColorRGB())==3)\nend\nfor n=1,3 do check() end\nlocal co=coroutine.create(check)\nlocal ok,e=coroutine.resume(co)\nassert(ok,e)\nassert(coroutine.status(co)=='dead')\nprint('QA_LUA_ARG_ERRORS_CONFIRMED')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.15
+    },
+    {
+      "op": "capture",
+      "name": "01-after-protected-errors"
+    }
+  ]
+}

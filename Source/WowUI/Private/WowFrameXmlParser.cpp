@@ -659,6 +659,18 @@ static TArray<FWowLayer> ParseLayers(const FXmlNode* LayersNode)
 	return Result;
 }
 
+static EWowColorSelectPart ParseColorSelectPart(EWowFrameType Type, const FString& Tag)
+{
+    if (Type == EWowFrameType::ColorSelect)
+    {
+        if (Tag == TEXT("ColorWheelTexture")) return EWowColorSelectPart::Wheel;
+        if (Tag == TEXT("ColorWheelThumbTexture")) return EWowColorSelectPart::WheelThumb;
+        if (Tag == TEXT("ColorValueTexture")) return EWowColorSelectPart::Value;
+        if (Tag == TEXT("ColorValueThumbTexture")) return EWowColorSelectPart::ValueThumb;
+    }
+    return EWowColorSelectPart::None;
+}
+
 static void AppendInlineTexturesToLayers(FWowFrameDef& Def, TArray<FWowTextureElement>& InlineTextures)
 {
 	if (InlineTextures.Num() == 0)
@@ -1119,6 +1131,21 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 		else if (Tag == TEXT("BarColor"))
 			Def.BarColor = FLinearColor(Child.attribute("r").as_float(1), Child.attribute("g").as_float(1),
 				Child.attribute("b").as_float(1), Child.attribute("a").as_float(1));
+        else if (const auto Part = ParseColorSelectPart(Def.Type, Tag); Part != EWowColorSelectPart::None)
+        {
+            pugi::xml_document Document;
+            auto Frame = Document.append_child("Frame");
+            auto Texture = Frame.append_child("Layers").append_child("Layer").append_copy(Child);
+            Texture.set_name("Texture");
+            const auto Parsed = ParseFrameNode_Pugi(Frame);
+            if (!Parsed.Layers.IsEmpty() && !Parsed.Layers[0].Textures.IsEmpty())
+            {
+                auto Region = Parsed.Layers[0].Textures[0];
+                Region.ColorSelectPart = Part;
+                if (Region.Name.IsEmpty()) Region.Name = TEXT("$parent") + Tag;
+                InlineTextures.Add(MoveTemp(Region));
+            }
+        }
 		else if (Tag == TEXT("ThumbTexture"))
 		{
             pugi::xml_document Document; auto Frame=Document.append_child("Frame");
@@ -1369,6 +1396,13 @@ static FWowFrameDef ParseFrameNode(const FXmlNode* Node)
 			Def.BarTexture = Child->GetAttribute(TEXT("file"));
 		else if (Tag.Equals(TEXT("BarColor"), ESearchCase::IgnoreCase))
 			Def.BarColor = ParseColor(Child);
+        else if (const auto Part = ParseColorSelectPart(Def.Type, Tag); Part != EWowColorSelectPart::None)
+        {
+            auto Region = ParseTextureNode(Child);
+            Region.ColorSelectPart = Part;
+            if (Region.Name.IsEmpty()) Region.Name = TEXT("$parent") + Tag;
+            InlineTextures.Add(MoveTemp(Region));
+        }
 		else if (Tag.Equals(TEXT("ThumbTexture"), ESearchCase::IgnoreCase))
 		{
 			auto Thumb=ParseTextureNode(Child); Thumb.bSliderThumb=true; if(Thumb.Name.IsEmpty()) Thumb.Name=TEXT("$parentThumbTexture"); InlineTextures.Add(Thumb);

@@ -53,6 +53,49 @@ TArray<const FItemUiDbc::FStationery*> Stationeries(FWowLuaContext* C)
     }
     return Rows;
 }
+// These workers own conversions or temporary arrays. Call only once all
+// argument checks in the Lua callback have finished.
+FORCENOINLINE void SendValidatedMail(UWowConnectionManager& Connection, const char* Recipient,
+    const char* Subject, const char* Body)
+{
+    Connection.SendMail(UTF8_TO_TCHAR(Recipient), UTF8_TO_TCHAR(Subject), UTF8_TO_TCHAR(Body));
+}
+
+FORCENOINLINE int PushStationeryInfo(lua_State* L, lua_Integer Index)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto Rows = Stationeries(Context);
+    const auto* Row = Index >= 1 && Index <= Rows.Num() ? Rows[static_cast<int32>(Index) - 1] : nullptr;
+    const auto* Item = Row ? WowLuaApi::QueryItemTemplate(Context, Row->Item) : nullptr;
+    if (!Item)
+    {
+        lua_pushnil(L);
+        lua_pushnil(L);
+        lua_pushnil(L);
+        return 3;
+    }
+
+    lua_pushstring(L, TCHAR_TO_UTF8(*Item->Name));
+    lua_pushstring(L, TCHAR_TO_UTF8(*WowLuaApi::ItemIconForUi(Context, Row->Item)));
+    if (Context && Context->EntityManager)
+        for (const auto* Owned : Context->EntityManager->GetInventoryItems())
+            if (Owned->Entry == Row->Item)
+            {
+                lua_pushnil(L);
+                return 3;
+            }
+    lua_pushinteger(L, Item->BuyPrice);
+    return 3;
+}
+
+FORCENOINLINE void SetStationery(FWowLuaContext* Context, FWowPacketHandler& Handler, lua_Integer Index)
+{
+    const auto Rows = Stationeries(Context);
+    Handler.MailComposer.Stationery = Index >= 1 && Index <= Rows.Num() ?
+        Rows[static_cast<int32>(Index) - 1]->Id : 0;
+    Event(Context, TEXT("MAIL_SEND_INFO_UPDATE"));
+}
+
 const FItemUiDbc::FStationery* Stationery(uint32 Id)
 {
     return FDbcStore::Get().ItemUi().Stationeries().FindByPredicate([Id](const auto& S){return S.Id==Id;});
@@ -193,10 +236,19 @@ void WowLuaApi::RegisterMailApi(lua_State* L)
     Register(L,"HasNewMail",[](lua_State* S)->int { auto* H=Handler(GetContext(S)); lua_pushboolean(S,H && H->HasUnreadMail); return 1; });
     Register(L,"GetLatestThreeSenders",[](lua_State* S)->int { auto* C=GetContext(S); auto* H=Handler(C); int32 Count=0; if(H) for(const auto& R:H->RecentMailSenders) if(R.TimeLeft<=0 && Count<3) {lua_pushstring(S,TCHAR_TO_UTF8(*Sender(S,C,R.Type,R.Guid,R.Entry,R.Stationery))); ++Count;} return Count; });
     Register(L,"GetSendMailItem",SendItem);
-    Register(L,"GetSendMailItemLink",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Item=C && C->ConnectionManager?C->ConnectionManager->GetOutgoingMailItem(luaL_optinteger(S,1,1)-1):nullptr; if(Item) lua_pushstring(S,TCHAR_TO_UTF8(*ItemLinkForUi(C,Item->Entry))); else lua_pushnil(S); return 1; });
+    Register(L,"GetSendMailItemLink",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Item=C && C->ConnectionManager?C->ConnectionManager->GetOutgoingMailItem(luaL_optinteger(S,1,1)-1):nullptr; if(Item) lua_pushstring(S,TCHAR_TO_UTF8(*ItemLinkForUi(C,*Item))); else lua_pushnil(S); return 1; });
     Register(L,"ClickSendMailItemButton",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->ClickOutgoingMailAttachment(lua_isnumber(S,1)?int32(lua_tointeger(S,1))-1:-1,lua_toboolean(S,2)!=0); return 0; });
     Register(L,"ClearSendMail",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->ClearOutgoingMail(); return 0; });
-    Register(L,"SendMail",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->SendMail(UTF8_TO_TCHAR(luaL_checkstring(S,1)),UTF8_TO_TCHAR(luaL_checkstring(S,2)),UTF8_TO_TCHAR(luaL_optstring(S,3,""))); return 0; });
+    Register(L, "SendMail", [](lua_State* S) -> int
+    {
+        auto* Context = GetContext(S);
+        if (!Context || !Context->ConnectionManager) return 0;
+        const char* Recipient = luaL_checkstring(S, 1);
+        const char* Subject = luaL_checkstring(S, 2);
+        const char* Body = luaL_optstring(S, 3, "");
+        SendValidatedMail(*Context->ConnectionManager, Recipient, Subject, Body);
+        return 0;
+    });
     Register(L,"RespondMailLockSendItem",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->RespondOutgoingMailLock(luaL_checkinteger(S,1)-1,lua_toboolean(S,2)!=0); return 0; });
     Register(L,"SetSendMailShowing",[](lua_State* S)->int { if(auto* H=Handler(GetContext(S))) H->MailComposer.Showing=lua_toboolean(S,1)!=0; return 0; });
     Register(L,"GetSendMailMoney",[](lua_State* S)->int { auto* H=Handler(GetContext(S)); lua_pushinteger(S,H?H->MailComposer.Money:0); return 1; });
@@ -222,14 +274,20 @@ void WowLuaApi::RegisterMailApi(lua_State* L)
         lua_pushnumber(S,double(Cost)); return 1;
     });
     Register(L,"GetNumStationeries",[](lua_State* S)->int { lua_pushinteger(S,Stationeries(GetContext(S)).Num()); return 1; });
-    Register(L,"GetStationeryInfo",[](lua_State* S)->int {
-        auto* C=GetContext(S); const auto Rows=Stationeries(C); const int32 Index=luaL_checkinteger(S,1)-1; const auto* R=Rows.IsValidIndex(Index)?Rows[Index]:nullptr; const auto* T=R?QueryItemTemplate(C,R->Item):nullptr;
-        if(!T) {lua_pushnil(S); lua_pushnil(S); lua_pushnil(S); return 3;}
-        lua_pushstring(S,TCHAR_TO_UTF8(*T->Name)); lua_pushstring(S,TCHAR_TO_UTF8(*ItemIconForUi(C,R->Item))); bool Owned=false;
-        if(C && C->EntityManager) for(const auto* Item:C->EntityManager->GetInventoryItems()) if(Item->Entry==R->Item) {Owned=true; break;}
-        if(Owned) lua_pushnil(S); else lua_pushinteger(S,T->BuyPrice); return 3;
+    Register(L, "GetStationeryInfo", [](lua_State* S) -> int
+    {
+        const lua_Integer Index = luaL_checkinteger(S, 1);
+        return PushStationeryInfo(S, Index);
     });
-    Register(L,"SelectStationery",[](lua_State* S)->int { auto* C=GetContext(S); if(auto* H=Handler(C)) { const auto Rows=Stationeries(C); const int32 Index=luaL_checkinteger(S,1)-1; H->MailComposer.Stationery=Rows.IsValidIndex(Index)?Rows[Index]->Id:0; Event(C,TEXT("MAIL_SEND_INFO_UPDATE")); } return 0; });
+    Register(L, "SelectStationery", [](lua_State* S) -> int
+    {
+        auto* Context = GetContext(S);
+        auto* Mail = Handler(Context);
+        if (!Mail) return 0;
+        const lua_Integer Index = luaL_checkinteger(S, 1);
+        SetStationery(Context, *Mail, Index);
+        return 0;
+    });
     Register(L,"GetSelectedStationeryTexture",[](lua_State* S)->int { auto* H=Handler(GetContext(S)); const auto* R=H?Stationery(H->MailComposer.Stationery):nullptr; if(R) lua_pushstring(S,TCHAR_TO_UTF8(*R->Texture)); else lua_pushnil(S); return 1; });
     Register(L,"GetNumPackages",[](lua_State* S)->int { lua_pushinteger(S,FDbcStore::Get().ItemUi().Packages().Num()); return 1; });
     Register(L,"GetPackageInfo",[](lua_State* S)->int { const auto& Rows=FDbcStore::Get().ItemUi().Packages(); const int32 Index=luaL_checkinteger(S,1)-1;

@@ -340,12 +340,25 @@ static bool TableRepresentsRegion(lua_State* L, int Idx = 1)
 	return bHasTextWidget;
 }
 
+// The Lua callback validates scalar arguments before this worker owns a
+// definition with strings and containers.
+static FORCENOINLINE int CreateValidatedAnimationGroup(lua_State* L, FWowLuaContext* Context, const char* Name)
+{
+    FWowAnimationDef Definition;
+    Definition.Type = TEXT("AnimationGroup");
+    Definition.Name = UTF8_TO_TCHAR(Name);
+    lua_pushvalue(L, 1);
+    if (Context && Context->EventSystem && Context->EventSystem->CreateAnimationGroup(Definition)) return 1;
+    lua_pushnil(L);
+    return 1;
+}
+
 static int LF_CreateAnimationGroup(lua_State* L)
 {
-    luaL_checktype(L,1,LUA_TTABLE); auto* C=WowLuaApi::GetContext(L);
-    FWowAnimationDef Def; Def.Type=TEXT("AnimationGroup"); Def.Name=UTF8_TO_TCHAR(luaL_optstring(L,2,""));
-    lua_pushvalue(L,1); if(C && C->EventSystem && C->EventSystem->CreateAnimationGroup(Def)) return 1;
-    lua_pushnil(L); return 1;
+    luaL_checktype(L, 1, LUA_TTABLE);
+    auto* Context = WowLuaApi::GetContext(L);
+    const char* Name = luaL_optstring(L, 2, "");
+    return CreateValidatedAnimationGroup(L, Context, Name);
 }
 
 static int LF_StopAnimating(lua_State* L)
@@ -426,6 +439,7 @@ static EWowFrameType ParseFrameType(const char* TypeStr)
 	if (FCStringAnsi::Stricmp(TypeStr, "EditBox") == 0) return EWowFrameType::EditBox;
 	if (FCStringAnsi::Stricmp(TypeStr, "ScrollFrame") == 0) return EWowFrameType::ScrollFrame;
 	if (FCStringAnsi::Stricmp(TypeStr, "Slider") == 0) return EWowFrameType::Slider;
+    if (FCStringAnsi::Stricmp(TypeStr, "ColorSelect") == 0) return EWowFrameType::ColorSelect;
 	if (FCStringAnsi::Stricmp(TypeStr, "StatusBar") == 0) return EWowFrameType::StatusBar;
 	if (FCStringAnsi::Stricmp(TypeStr, "SimpleHTML") == 0) return EWowFrameType::SimpleHTML;
 	if (FCStringAnsi::Stricmp(TypeStr, "Cooldown") == 0) return EWowFrameType::Cooldown;
@@ -436,6 +450,45 @@ static EWowFrameType ParseFrameType(const char* TypeStr)
 	if (FCStringAnsi::Stricmp(TypeStr, "MessageFrame") == 0) return EWowFrameType::MessageFrame;
 	if (FCStringAnsi::Stricmp(TypeStr, "ScrollingMessageFrame") == 0) return EWowFrameType::ScrollingMessageFrame;
 	return EWowFrameType::Frame;
+}
+
+static FORCENOINLINE int PushClickFrame(lua_State* L)
+{
+	const FWowLuaContext* Context = WowLuaApi::GetContext(L);
+	if (Context && Context->FrameManager && Context->EventSystem)
+	{
+		const char* GlobalName = lua_tostring(L, 1);
+		lua_pushstring(L, GlobalName);
+		lua_rawget(L, LUA_GLOBALSINDEX);
+		if (lua_istable(L, -1))
+		{
+			lua_pushliteral(L, "__handle");
+			lua_rawget(L, -2);
+			const int64 Handle = lua_type(L, -1) == LUA_TNUMBER ? lua_tointeger(L, -1) : -1;
+			lua_pop(L, 1);
+			const FWowFrameDef* Frame = Context->FrameManager->GetFrameDef(Handle);
+			if (Frame && !Frame->bAnonymous && Frame->Name.Equals(UTF8_TO_TCHAR(GlobalName), ESearchCase::CaseSensitive)
+				&& Context->EventSystem->PushFrameObject(Handle, L))
+			{
+				// Reject a replacement table even if it copied the frame's handle.
+				const bool bMatches = lua_rawequal(L, -1, -2) != 0;
+				lua_pop(L, 1);
+				if (bMatches)
+				{
+					return 1;
+				}
+			}
+		}
+		lua_pop(L, 1);
+	}
+	lua_pushnil(L);
+	return 1;
+}
+
+static int L_GetClickFrame(lua_State* L)
+{
+	if (!lua_isstring(L, 1)) return luaL_error(L, "Usage: GetClickFrame(\"name\")");
+	return PushClickFrame(L);
 }
 
 static int L_CreateFrame(lua_State* L)
@@ -513,6 +566,7 @@ static int LF_GetObjectType(lua_State* L)
 			case EWowFrameType::EditBox: lua_pushstring(L, "EditBox"); break;
 			case EWowFrameType::ScrollFrame: lua_pushstring(L, "ScrollFrame"); break;
 			case EWowFrameType::Slider: lua_pushstring(L, "Slider"); break;
+            case EWowFrameType::ColorSelect: lua_pushliteral(L, "ColorSelect"); break;
 			case EWowFrameType::StatusBar: lua_pushstring(L, "StatusBar"); break;
 			case EWowFrameType::SimpleHTML: lua_pushstring(L, "SimpleHTML"); break;
 			case EWowFrameType::Cooldown: lua_pushstring(L, "Cooldown"); break;
@@ -791,105 +845,103 @@ static const char* AnchorPointToString(EWowAnchorPoint Point)
 	}
 }
 
+struct FFramePointArguments
+{
+    EWowAnchorPoint Point = EWowAnchorPoint::CENTER;
+    EWowAnchorPoint RelativePoint = EWowAnchorPoint::CENTER;
+    float OffsetX = 0.f;
+    float OffsetY = 0.f;
+    const char* RelativeName = nullptr;
+    const char* RegionName = nullptr;
+};
+
+static FORCENOINLINE void ApplyValidatedPoint(FWowFrameManager& Frames, int64 Handle, int64 ParentLookup,
+    const FFramePointArguments& Arguments)
+{
+    FWowAnchor Anchor;
+    Anchor.Point = Arguments.Point;
+    Anchor.RelativePoint = Arguments.RelativePoint;
+    Anchor.OffsetX = Arguments.OffsetX;
+    Anchor.OffsetY = Arguments.OffsetY;
+    if (Arguments.RelativeName) Anchor.RelativeTo = UTF8_TO_TCHAR(Arguments.RelativeName);
+
+    const bool bRegion = Arguments.RegionName != nullptr;
+    if (Anchor.RelativeTo.Contains(TEXT("$parent")))
+    {
+        if (const auto* Self = Frames.GetFrameDef(ParentLookup))
+            Anchor.RelativeTo.ReplaceInline(TEXT("$parent"), bRegion ? *Self->Name : *Self->Parent);
+    }
+    if (bRegion)
+    {
+        Frames.SetRegionPoint(UTF8_TO_TCHAR(Arguments.RegionName), Anchor);
+        return;
+    }
+    if (const auto* Definition = Frames.GetFrameDef(Handle))
+    {
+        TArray<FWowAnchor> Anchors = Definition->Anchors;
+        if (auto* Existing = Anchors.FindByPredicate([&](const FWowAnchor& Value) { return Value.Point == Anchor.Point; }))
+            *Existing = Anchor;
+        else
+            Anchors.Add(Anchor);
+        Frames.SetFrameAnchors(Handle, Anchors);
+    }
+}
+
 // frame:SetPoint(point, relativeTo, relativePoint, ofsx, ofsy)
 static int LF_SetPoint(lua_State* L)
 {
-	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-	int64 Handle = GetFrameHandle(L);
-	if (!Ctx || !Ctx->FrameManager) return 0;
+    auto* Context = WowLuaApi::GetContext(L);
+    const int64 Handle = GetFrameHandle(L);
+    if (!Context || !Context->FrameManager) return 0;
 
-	const char* PointStr = luaL_checkstring(L, 2);
-	FWowAnchor Anchor;
-	Anchor.Point = ParseAnchorPoint(PointStr);
+    // Lua argument errors can longjmp. Parse and validate while the callback
+    // owns only scalar values, before constructing the native anchor.
+    FFramePointArguments Arguments;
+    const char* PointText = luaL_checkstring(L, 2);
+    Arguments.Point = Arguments.RelativePoint = ParseAnchorPoint(PointText);
+    const bool bFrameTable = lua_istable(L, 3) != 0;
+    const bool bNumericThird = lua_isnumber(L, 3) != 0;
+    const char* Third = !bNumericThird && lua_isstring(L, 3) ? lua_tostring(L, 3) : nullptr;
+    const EWowAnchorPoint ThirdPoint = ParseAnchorPoint(Third);
+    const bool bPointName = Third && (ThirdPoint != EWowAnchorPoint::CENTER || strcmp(Third, "CENTER") == 0);
+    if (bNumericThird)
+    {
+        Arguments.OffsetX = static_cast<float>(lua_tonumber(L, 3));
+        Arguments.OffsetY = static_cast<float>(luaL_optnumber(L, 4, 0));
+    }
+    else
+    {
+        const bool bCompactRelative = (bFrameTable || (Third && !bPointName)) && lua_isnumber(L, 4);
+        const int32 OffsetIndex = (bPointName || bCompactRelative) ? 4 : 5;
+        if (bPointName)
+            Arguments.RelativePoint = ThirdPoint;
+        else if (!bCompactRelative)
+            Arguments.RelativePoint = ParseAnchorPoint(luaL_optstring(L, 4, PointText));
+        Arguments.OffsetX = static_cast<float>(luaL_optnumber(L, OffsetIndex, 0));
+        Arguments.OffsetY = static_cast<float>(luaL_optnumber(L, OffsetIndex + 1, 0));
+    }
 
-	// arg3 = relativeTo (frame table, frame name string, or nil)
-	if (lua_istable(L, 3))
-	{
-		lua_getfield(L, 3, "__name");
-		if (lua_isstring(L, -1))
-			Anchor.RelativeTo = UTF8_TO_TCHAR(lua_tostring(L, -1));
-		lua_pop(L, 1);
-
-		// The relative point may be omitted: SetPoint(point, frame, x, y).
-		const bool HasOffsets=lua_isnumber(L,4)!=0;
-		Anchor.RelativePoint = HasOffsets ? Anchor.Point : ParseAnchorPoint(luaL_optstring(L,4,PointStr));
-		Anchor.OffsetX = static_cast<float>(luaL_optnumber(L,HasOffsets?4:5,0));
-		Anchor.OffsetY = static_cast<float>(luaL_optnumber(L,HasOffsets?5:6,0));
-	}
-	else if (lua_isstring(L, 3) && !lua_isnumber(L, 3))
-	{
-		// Could be relativeTo name or relativePoint if no frame given
-		const char* Arg3 = lua_tostring(L, 3);
-		// Check if arg3 looks like an anchor point name
-		if (strcmp(Arg3, "TOPLEFT") == 0 || strcmp(Arg3, "TOP") == 0 || strcmp(Arg3, "TOPRIGHT") == 0 ||
-			strcmp(Arg3, "LEFT") == 0 || strcmp(Arg3, "CENTER") == 0 || strcmp(Arg3, "RIGHT") == 0 ||
-			strcmp(Arg3, "BOTTOMLEFT") == 0 || strcmp(Arg3, "BOTTOM") == 0 || strcmp(Arg3, "BOTTOMRIGHT") == 0)
-		{
-			// SetPoint("POINT", "RELATIVEPOINT", x, y) — no relativeTo frame
-			Anchor.RelativePoint = ParseAnchorPoint(Arg3);
-			Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 4, 0));
-			Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 5, 0));
-		}
-		else
-		{
-			// SetPoint("POINT", "frameName", "RELATIVEPOINT", x, y)
-			Anchor.RelativeTo = UTF8_TO_TCHAR(Arg3);
-			const bool HasOffsets=lua_isnumber(L,4)!=0;
-			Anchor.RelativePoint = HasOffsets ? Anchor.Point : ParseAnchorPoint(luaL_optstring(L,4,PointStr));
-			Anchor.OffsetX = static_cast<float>(luaL_optnumber(L,HasOffsets?4:5,0));
-			Anchor.OffsetY = static_cast<float>(luaL_optnumber(L,HasOffsets?5:6,0));
-		}
-	}
-	else
-	{
-		// SetPoint("POINT", nil, relativePoint, x, y) or numeric offsets.
-		Anchor.RelativePoint = Anchor.Point;
-		if (lua_isnumber(L, 3))
-		{
-			Anchor.OffsetX = static_cast<float>(lua_tonumber(L, 3));
-			Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 4, 0));
-		}
-		else
-		{
-			Anchor.RelativePoint = ParseAnchorPoint(luaL_optstring(L,4,PointStr));
-			Anchor.OffsetX = static_cast<float>(luaL_optnumber(L, 5, 0));
-			Anchor.OffsetY = static_cast<float>(luaL_optnumber(L, 6, 0));
-		}
-	}
-
-	const bool IsRegion=TableRepresentsRegion(L,1);
-	if(Anchor.RelativeTo.Contains(TEXT("$parent")))
-	{
-		const auto* Self=Ctx->FrameManager->GetFrameDef(IsRegion?GetMouseQueryHandle(L):Handle);
-		if(Self) Anchor.RelativeTo.ReplaceInline(TEXT("$parent"),IsRegion?*Self->Name:*Self->Parent);
-	}
-	if(IsRegion)
-	{
-		lua_getfield(L,1,"__name"); const FString Name=UTF8_TO_TCHAR(lua_tostring(L,-1)?lua_tostring(L,-1):""); lua_pop(L,1);
-		Ctx->FrameManager->SetRegionPoint(Name,Anchor); return 0;
-	}
-	// Replace existing anchor with same point, or append if new
-	FWowFrameDef* Def = Ctx->FrameManager->GetMutableFrameDef(Handle);
-	if (Def)
-	{
-		TArray<FWowAnchor> Anchors = Def->Anchors;
-		bool bReplaced = false;
-		for (int32 i = 0; i < Anchors.Num(); i++)
-		{
-			if (Anchors[i].Point == Anchor.Point)
-			{
-				Anchors[i] = Anchor;
-				bReplaced = true;
-				break;
-			}
-		}
-		if (!bReplaced)
-		{
-			Anchors.Add(Anchor);
-		}
-		Ctx->FrameManager->SetFrameAnchors(Handle, Anchors);
-	}
-	return 0;
+    // Keep strings returned by table lookups rooted until the worker has
+    // copied them. Push them only after the optional argument slots are read.
+    const int32 Top = lua_gettop(L);
+    Arguments.RelativeName = bPointName ? nullptr : Third;
+    if (bFrameTable)
+    {
+        lua_getfield(L, 3, "__name");
+        Arguments.RelativeName = lua_tostring(L, -1);
+    }
+    int64 ParentLookup = Handle;
+    if (TableRepresentsRegion(L, 1))
+    {
+        if (Arguments.RelativeName && FCStringAnsi::Stristr(Arguments.RelativeName, "$parent"))
+            ParentLookup = GetMouseQueryHandle(L);
+        lua_getfield(L, 1, "__name");
+        const char* Name = lua_tostring(L, -1);
+        Arguments.RegionName = Name ? Name : "";
+    }
+    ApplyValidatedPoint(*Context->FrameManager, Handle, ParentLookup, Arguments);
+    lua_settop(L, Top);
+    return 0;
 }
 
 // frame:ClearAllPoints()
@@ -1373,7 +1425,16 @@ static int LF_TextureSetTexture(lua_State* L)
 			FSlateBrush Brush;
 			Brush.DrawAs = ESlateBrushDrawType::Box;
 			Brush.ImageSize = FVector2D(1, 1);
-			Brush.TintColor = FSlateColor(FLinearColor(lua_tonumber(L,2), lua_tonumber(L,3), lua_tonumber(L,4), luaL_optnumber(L,5,1)));
+            auto Tint = FLinearColor(lua_tonumber(L, 2), lua_tonumber(L, 3), lua_tonumber(L, 4), luaL_optnumber(L, 5, 1));
+            const auto* Context = WowLuaApi::GetContext(L);
+            lua_getfield(L, 1, "__parentHandle");
+            const auto* Owner = Context && Context->FrameManager
+                ? Context->FrameManager->GetFrameDef(lua_tointeger(L, -1)) : nullptr;
+            lua_pop(L, 1);
+            // ColorSelect reports display RGB, including the stock solid current-color swatch.
+            if (Owner && Owner->Type == EWowFrameType::ColorSelect)
+                Tint = FLinearColor::FromSRGBColor(Tint.ToFColor(false));
+            Brush.TintColor = FSlateColor(Tint);
 			Image->SetBrush(Brush); lua_getfield(L,1,"__alpha"); Image->SetRenderOpacity(luaL_optnumber(L,-1,1)); lua_pop(L,1);
 		}
 		return 0;
@@ -1673,16 +1734,26 @@ static int LF_SetVertexColorDispatch(lua_State* L)
 }
 
 // All dynamic regions share the XML layout/visibility bridge.
+static FORCENOINLINE int CreateValidatedTexture(lua_State* L, FWowFrameManager& Frames, int64 Handle,
+    const char* Name, const char* Layer, const char* Inherits)
+{
+    const FString RegionName = UTF8_TO_TCHAR(Name);
+    const FString Key = Frames.CreateTextureRegion(Handle, RegionName, UTF8_TO_TCHAR(Layer), UTF8_TO_TCHAR(Inherits));
+    if (Key.IsEmpty()) { lua_pushnil(L); return 1; }
+    lua_getglobal(L, TCHAR_TO_UTF8(*Key));
+    if (RegionName.IsEmpty()) { lua_pushboolean(L, 1); lua_setfield(L, -2, "__anonymous"); }
+    return 1;
+}
+
 static int LF_CreateTexture(lua_State* L)
 {
-    auto* C=WowLuaApi::GetContext(L); if(!C || !C->FrameManager) { lua_pushnil(L); return 1; }
-    const FString Name=UTF8_TO_TCHAR(luaL_optstring(L,2,""));
-    const FString Layer=UTF8_TO_TCHAR(luaL_optstring(L,3,"ARTWORK")),Inherits=UTF8_TO_TCHAR(luaL_optstring(L,4,""));
-    const FString Key=C->FrameManager->CreateTextureRegion(GetFrameHandle(L),Name,Layer,Inherits);
-    if(Key.IsEmpty()) { lua_pushnil(L); return 1; }
-    lua_getglobal(L,TCHAR_TO_UTF8(*Key));
-    if(Name.IsEmpty()) { lua_pushboolean(L,1); lua_setfield(L,-2,"__anonymous"); }
-    return 1;
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->FrameManager) { lua_pushnil(L); return 1; }
+    const char* Name = luaL_optstring(L, 2, "");
+    const char* Layer = luaL_optstring(L, 3, "ARTWORK");
+    const char* Inherits = luaL_optstring(L, 4, "");
+    const int64 Handle = GetFrameHandle(L);
+    return CreateValidatedTexture(L, *Context->FrameManager, Handle, Name, Layer, Inherits);
 }
 
 // FontString methods
@@ -2017,29 +2088,40 @@ static int LF_GetTexCoord(lua_State* L)
     double UV[8]; TextureCoordinates(L,1,UV); for(const double Value:UV) lua_pushnumber(L,Value); return 8;
 }
 
-// frame:CreateFontString(name, layer, inherits)
-static int LF_CreateFontString(lua_State* L)
+static FORCENOINLINE int CreateValidatedFontString(lua_State* L, FWowFrameManager& Frames, int64 Handle,
+    const char* Name, const char* Layer, const char* Inherits, bool bBare)
 {
-    auto* C=WowLuaApi::GetContext(L); if(!C || !C->FrameManager) { lua_pushnil(L); return 1; }
-    // A native fallback for drawing does not assign a face to a bare Lua region.
-    const bool bBare = lua_isnoneornil(L, 4);
-    const FString Name=UTF8_TO_TCHAR(luaL_optstring(L,2,"")),Inherits=UTF8_TO_TCHAR(luaL_optstring(L,4,""));
-    const FString Layer=UTF8_TO_TCHAR(luaL_optstring(L,3,""));
-    const FString Key=C->FrameManager->CreateFontStringRegion(GetFrameHandle(L),Name,Inherits);
-    if(Key.IsEmpty()) { lua_pushnil(L); return 1; }
-    lua_getglobal(L,TCHAR_TO_UTF8(*Key));
+    const FString RegionName = UTF8_TO_TCHAR(Name);
+    const FString DrawLayer = UTF8_TO_TCHAR(Layer);
+    const FString Key = Frames.CreateFontStringRegion(Handle, RegionName, UTF8_TO_TCHAR(Inherits));
+    if (Key.IsEmpty()) { lua_pushnil(L); return 1; }
+    lua_getglobal(L, TCHAR_TO_UTF8(*Key));
     if (bBare)
     {
         lua_pushboolean(L, 1); lua_setfield(L, -2, "__needsFont");
         lua_pushboolean(L, 0); lua_setfield(L, -2, "__fontObject");
     }
-    if (!Layer.IsEmpty())
+    if (!DrawLayer.IsEmpty())
     {
-        C->FrameManager->SetRegionDrawLayer(C->FrameManager->GetNamedFontString(Key),FWowFrameXmlParser::ParseDrawLayer(Layer));
-        lua_pushstring(L,TCHAR_TO_UTF8(*Layer)); lua_setfield(L,-2,"__drawLayer");
+        Frames.SetRegionDrawLayer(Frames.GetNamedFontString(Key), FWowFrameXmlParser::ParseDrawLayer(DrawLayer));
+        lua_pushstring(L, TCHAR_TO_UTF8(*DrawLayer)); lua_setfield(L, -2, "__drawLayer");
     }
-    if(Name.IsEmpty()) { lua_pushboolean(L,1); lua_setfield(L,-2,"__anonymous"); }
+    if (RegionName.IsEmpty()) { lua_pushboolean(L, 1); lua_setfield(L, -2, "__anonymous"); }
     return 1;
+}
+
+// frame:CreateFontString(name, layer, inherits)
+static int LF_CreateFontString(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->FrameManager) { lua_pushnil(L); return 1; }
+    // A native fallback for drawing does not assign a face to a bare Lua region.
+    const bool bBare = lua_isnoneornil(L, 4);
+    const char* Name = luaL_optstring(L, 2, "");
+    const char* Inherits = luaL_optstring(L, 4, "");
+    const char* Layer = luaL_optstring(L, 3, "");
+    const int64 Handle = GetFrameHandle(L);
+    return CreateValidatedFontString(L, *Context->FrameManager, Handle, Name, Layer, Inherits, bBare);
 }
 // Global CreateTexture(name, parent, drawLayer, inherits, subLevel) - WoW 3.3.5 API
 static int LF_CreateTextureGlobal(lua_State* L)
@@ -2632,9 +2714,37 @@ static int LF_IsEnabled(lua_State* L)
 	return 1;
 }
 
+// Build 12340 applies StringToBOOL to Button:Click's down argument.
+static bool IsScriptClickDown(lua_State* L)
+{
+	switch (lua_type(L, 3))
+	{
+	case LUA_TBOOLEAN:
+		return lua_toboolean(L, 3) != 0;
+	case LUA_TNUMBER:
+		return lua_tointeger(L, 3) != 0;
+	case LUA_TSTRING:
+	{
+		const char* Value = lua_tostring(L, 3);
+		const char First = Value[0];
+		return (First >= '1' && First <= '9') || First == 'T' || First == 't' || First == 'Y' || First == 'y'
+			|| FCStringAnsi::Stricmp(Value, "on") == 0 || FCStringAnsi::Stricmp(Value, "enabled") == 0;
+	}
+	default:
+		return false;
+	}
+}
+
 static int LF_Click(lua_State* L)
 {
-    auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager) C->FrameManager->DispatchClick(GetFrameHandle(L),UTF8_TO_TCHAR(luaL_optstring(L,2,"LeftButton")),lua_toboolean(L,3)!=0); return 0;
+	const FWowLuaContext* Context = WowLuaApi::GetContext(L);
+	if (Context && Context->FrameManager)
+	{
+		const int64 Handle = GetFrameHandle(L);
+		const char* Button = lua_isstring(L, 2) ? lua_tostring(L, 2) : "LeftButton";
+		Context->FrameManager->DispatchClick(Handle, UTF8_TO_TCHAR(Button), IsScriptClickDown(L));
+	}
+	return 0;
 }
 
 // StatusBar methods
@@ -3411,6 +3521,24 @@ static int LF_RegisterForClicks(lua_State* L)
 	return 0;
 }
 
+static FORCENOINLINE void SetValidatedInsertMode(FWowFrameManager& Frames, int64 Handle, bool bInsertTop)
+{
+    Frames.MessageFrames.FindOrAdd(Handle).InsertTop = bInsertTop;
+    Frames.DrawMessages(Handle);
+}
+
+static int LF_SetInsertMode(lua_State* L)
+{
+    const char* Mode = luaL_checkstring(L, 2);
+    const bool bInsertTop = strcmp(Mode, "TOP") == 0;
+    if (!bInsertTop && strcmp(Mode, "BOTTOM") != 0)
+        return luaL_argerror(L, 2, "TOP or BOTTOM expected");
+    auto* Context = WowLuaApi::GetContext(L);
+    if (Context && Context->FrameManager)
+        SetValidatedInsertMode(*Context->FrameManager, GetFrameHandle(L), bInsertTop);
+    return 0;
+}
+
 static int LF_AddMessage(lua_State* L)
 {
 	const char* Text = luaL_optstring(L, 2, "");
@@ -4143,7 +4271,7 @@ static const luaL_Reg FrameMethods[] =
 	{"GetFadeDuration", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushnumber(L,C && C->FrameManager?C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).FadeDuration:0); return 1; }},
 	{"SetTimeVisible", [](lua_State* L) -> int { const double V=luaL_checknumber(L,2); if(!FMath::IsFinite(V)) return luaL_argerror(L,2,"finite duration expected"); auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager) {const int64 H=GetFrameHandle(L); C->FrameManager->MessageFrames.FindOrAdd(H).TimeVisible=FMath::Clamp(V,0.,86400.); C->FrameManager->DrawMessages(H);} return 0; }},
 	{"GetTimeVisible", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushnumber(L,C && C->FrameManager?C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).TimeVisible:0); return 1; }},
-	{"SetInsertMode", [](lua_State* L) -> int { const FString Mode=UTF8_TO_TCHAR(luaL_checkstring(L,2)); if(Mode!=TEXT("TOP") && Mode!=TEXT("BOTTOM")) return luaL_argerror(L,2,"TOP or BOTTOM expected"); auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager) {const int64 H=GetFrameHandle(L); C->FrameManager->MessageFrames.FindOrAdd(H).InsertTop=Mode==TEXT("TOP"); C->FrameManager->DrawMessages(H);} return 0; }},
+	{"SetInsertMode", LF_SetInsertMode},
 	{"GetInsertMode", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushstring(L,C && C->FrameManager && C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)).InsertTop?"TOP":"BOTTOM"); return 1; }},
 	{"Clear", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager) { auto& State=C->FrameManager->MessageFrames.FindOrAdd(GetFrameHandle(L)); State.Lines.Reset(); State.Offset=0; C->FrameManager->DrawMessages(GetFrameHandle(L)); } return 0; }},
 	{"GetVerticalScrollRange", [](lua_State* L) -> int {
@@ -4366,6 +4494,36 @@ static const luaL_Reg FrameMethods[] =
 	{nullptr, nullptr}
 };
 
+static const luaL_Reg ColorSelectMethods[] = {
+    {"SetColorRGB", [](lua_State* L) -> int
+    {
+        const auto* C = WowLuaApi::GetContext(L);
+        const auto Handle = GetFrameHandle(L);
+        const auto* Def = C && C->FrameManager ? C->FrameManager->GetFrameDef(Handle) : nullptr;
+        if (!Def || Def->Type != EWowFrameType::ColorSelect) return luaL_error(L, "SetColorRGB requires a ColorSelect");
+        const auto Channel = [L](int32 Index)
+        {
+            const double Number = lua_tonumber(L, Index);
+            return uint8(FMath::RoundToInt(FMath::IsFinite(Number) ? FMath::Clamp(Number, 0.0, 1.0) * 255.0 : 0.0));
+        };
+        C->FrameManager->SetColorSelectRgb(Handle, FColor(Channel(2), Channel(3), Channel(4)));
+        return 0;
+    }},
+    {"GetColorRGB", [](lua_State* L) -> int
+    {
+        const auto* C = WowLuaApi::GetContext(L);
+        const auto Handle = GetFrameHandle(L);
+        const auto* Def = C && C->FrameManager ? C->FrameManager->GetFrameDef(Handle) : nullptr;
+        if (!Def || Def->Type != EWowFrameType::ColorSelect) return luaL_error(L, "GetColorRGB requires a ColorSelect");
+        const FColor Rgb = C->FrameManager->GetColorSelectRgb(Handle);
+        lua_pushnumber(L, Rgb.R / 255.0);
+        lua_pushnumber(L, Rgb.G / 255.0);
+        lua_pushnumber(L, Rgb.B / 255.0);
+        return 3;
+    }},
+    {nullptr, nullptr}
+};
+
 void WowLuaApi::RegisterFrameApi(lua_State* L)
 {
 	// Create the WowFrame metatable
@@ -4384,8 +4542,17 @@ void WowLuaApi::RegisterFrameApi(lua_State* L)
 
 	lua_pop(L, 1); // pop metatable
 
+    luaL_newmetatable(L, COLOR_SELECT_METATABLE);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -2, "__index");
+    luaL_getmetatable(L, FRAME_METATABLE);
+    lua_setmetatable(L, -2);
+    luaL_register(L, nullptr, ColorSelectMethods);
+    lua_pop(L, 1);
+
 	// Register global CreateFrame
 	lua_register(L, "CreateFrame", L_CreateFrame);
+	lua_register(L, "GetClickFrame", L_GetClickFrame);
 
 	// Register global CreateTexture(name, parent, drawLayer, inherits, subLevel)
 	// WoW API — MoneyFrame.lua and others call this as a global function

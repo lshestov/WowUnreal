@@ -28,6 +28,13 @@ try {
     if($client.ExitCode -ne 0){throw "Offline HUD capture failed (exit $($client.ExitCode)). See $run"}
     $result=Get-Content -Raw -LiteralPath "$run/probe.json" | ConvertFrom-Json
     if(!$result.passed -or $result.completedSteps -ne $scenario.steps.Count){throw 'Incomplete offline HUD scenario'}
+    # A probe can finish after an OnLoad failure leaves parts of a frame uninitialized.
+    # Report the line, without copying chat or arbitrary Lua messages into the runner output.
+    $failure=Select-String -LiteralPath "$run/client.log" -Pattern '^(?:\[[^\]]*\]\s*){0,2}Log\w+:\s*(?:Error|Fatal):',
+        '^(?:\[[^\]]*\]\s*){0,2}LogWow(?:Event|Frame):\s*Warning:\s*(?:OnUpdate error |Failed to (?:read|parse|create) UI texture:|Template .* not found for frame )' |
+        Select-Object -First 1
+    if($failure){throw "Offline HUD reported a failure in $run/client.log at line $($failure.LineNumber)"}
+    if(!(Select-String -Quiet -LiteralPath "$run/client.log" -Pattern 'Log file closed')){throw "Incomplete client log in $run"}
     foreach($step in $scenario.steps | Where-Object op -eq 'capture'){
         if((Get-Item -LiteralPath "$run/$($step.name).png").Length -le 0){throw "Empty capture $($step.name)"}
     }

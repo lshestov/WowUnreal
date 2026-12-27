@@ -1,0 +1,244 @@
+{
+  "description": "Socket three real gems, exchange a separate item, and reopen the saved non-traded offer link in the stock chat tooltip",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 1,
+  "qaLevel": 70,
+  "qaGm": true,
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 70,
+  "peerOffset": 3,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARRIOR')\n            TargetUnit('player'); assert(UnitIsUnit('target','player'))\n            QASocket={gems={24047,24051,24027}}\n            function QASocketSlot(id)\n                for slot=1,GetContainerNumSlots(0) do\n                    local link=GetContainerItemLink(0,slot)\n                    if link and tonumber(link:match('item:(%d+)'))==id then return slot end\n                end\n            end\n            function QASocketLine(tooltip, needle)\n                for line=1,tooltip:NumLines() do\n                    local row=_G[tooltip:GetName()..'TextLeft'..line]\n                    if row and row:GetText() and row:GetText():find(needle,1,true) then return true end\n                end\n                return false\n            end\n            for _,id in ipairs({29012,17184,24047,24051,24027}) do\n                assert(GetItemCount(id)==0); SendChatMessage('.additem '..id..' 1','SAY')\n            end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() for _,id in ipairs({29012,17184,24047,24051,24027}) do if not QASocketSlot(id) then return false end end return true end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE seed-sockets')"
+    },
+    {
+      "op": "lua",
+      "code": "SocketContainerItem(0,assert(QASocketSlot(29012))); assert(GetNumSockets()==3)"
+    },
+    {
+      "op": "lua",
+      "code": "for slot,id in ipairs(QASocket.gems) do PickupContainerItem(0,assert(QASocketSlot(id))); assert(CursorHasItem()); ClickSocketButton(slot) end; AcceptSockets()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(24047)==0 and GetItemCount(24051)==0 and GetItemCount(24027)==0 and (function() local a,b,c=GetContainerItemGems(0,assert(QASocketSlot(29012))); return a==24047 and b==24051 and c==24027 end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "CloseSocketInfo()\n            QASocket.original=assert(GetContainerItemLink(0,QASocketSlot(29012)))\n            assert(QASocket.original:find('item:29012:0:2734:2764:2725:0:0:0:70',1,true))\n            local name,gem=GetItemGem(QASocket.original,1)\n            assert(name=='Brilliant Dawnstone' and gem:find('item:24047:',1,true))"
+    },
+    {
+      "op": "peer_start",
+      "timeout": 45
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsPlayer('target') and UnitName('target')==QAUiPeerName and not UnitAffectingCombat('player')",
+      "timeout": 12
+    },
+    {
+      "op": "peer_assert",
+      "field": "item_count",
+      "entry": 17184,
+      "value": 0
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE open-socket-trade')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')==QAUiPeerName); PickupContainerItem(0,assert(QASocketSlot(17184))); assert(CursorHasItem()); DropItemOnUnit('target')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local link=GetTradePlayerItemLink(1); return TradeFrame:IsVisible() and link and link:find('item:17184:',1,true) end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE offer-socketed-item')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupContainerItem(0,assert(QASocketSlot(29012))); assert(CursorHasItem()); ClickTradeButton(7)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetTradePlayerItemLink(7)==QASocket.original",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QASocket.saved=assert(GetTradePlayerItemLink(7))\n            local _,normalized=GetItemInfo(QASocket.saved)\n            assert(normalized==QASocket.saved and GetItemGem(QASocket.saved,2)=='Rigid Dawnstone')\n            GameTooltip:SetOwner(UIParent,'ANCHOR_NONE'); GameTooltip:SetTradePlayerItem(7)\n            assert(select(2,GameTooltip:GetItem())==QASocket.saved and QASocketLine(GameTooltip,'+8 Strength')); GameTooltip:Hide()"
+    },
+    {
+      "op": "capture",
+      "name": "socketed-item-in-service-slot"
+    },
+    {
+      "op": "lua",
+      "code": "QATradeReply=CreateFrame('Frame'); QATradeReply:RegisterEvent('TRADE_ACCEPT_UPDATE'); QATradeReply:SetScript('OnEvent',function(_,_,mine,theirs) if mine==0 and theirs==1 then QATradePeerAccepted=true end end); print('QA_MOVE trade-peer')"
+    },
+    {
+      "op": "peer_trade",
+      "action": "accept",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QATradePeerAccepted and TradeFrame:IsVisible()",
+      "timeout": 10
+    },
+    {
+      "op": "peer_assert",
+      "field": "accepted",
+      "value": 1
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE complete-socket-trade')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(TradeFrame:IsVisible() and UnitName('target')==QAUiPeerName); AcceptTrade()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeFrame:IsVisible() and GetItemCount(17184)==0 and GetItemCount(29012)==1",
+      "timeout": 12
+    },
+    {
+      "op": "peer_assert",
+      "field": "item_count",
+      "entry": 17184,
+      "value": 1
+    },
+    {
+      "op": "peer_assert",
+      "field": "item_count",
+      "entry": 29012,
+      "value": 0
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE reopen-saved-link')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not GetTradePlayerItemLink(7) and GetContainerItemLink(0,QASocketSlot(29012))==QASocket.saved)\n            local payload=assert(QASocket.saved:match('|H(item:[^|]+)|h'))\n            SetItemRef(payload,QASocket.saved,'LeftButton',ChatFrame1)\n            assert(ItemRefTooltip:IsVisible() and select(2,ItemRefTooltip:GetItem())==QASocket.saved)\n            assert(QASocketLine(ItemRefTooltip,'+8 Intellect') and QASocketLine(ItemRefTooltip,'+8 Hit Rating') and QASocketLine(ItemRefTooltip,'+8 Strength'))\n            print('QA SOCKET REOPEN THREE GEMS AND EXACT TRANSFER')"
+    },
+    {
+      "op": "capture",
+      "name": "saved-chat-link-three-gems-after-trade"
+    },
+    {
+      "op": "peer_cleanup",
+      "timeout": 30
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "one-socket-transaction",
+      "opcode": "0347",
+      "direction": "tx",
+      "phase": "seed-sockets",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 32,
+      "maxBytes": 32
+    },
+    {
+      "name": "starts-one-trade",
+      "opcode": "0116",
+      "direction": "tx",
+      "phase": "open-socket-trade",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "auto-offers-one-shield",
+      "opcode": "011D",
+      "direction": "tx",
+      "phase": "open-socket-trade",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 3,
+      "maxBytes": 3
+    },
+    {
+      "name": "socketed-item-in-service-slot",
+      "opcode": "011D",
+      "direction": "tx",
+      "phase": "offer-socketed-item",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 3,
+      "maxBytes": 3
+    },
+    {
+      "name": "peer-accepts-once",
+      "opcode": "011A",
+      "direction": "tx",
+      "phase": "trade-peer",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "player-accepts-once",
+      "opcode": "011A",
+      "direction": "tx",
+      "phase": "complete-socket-trade",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "reopening-link-never-offers-an-item",
+      "opcode": "011D",
+      "direction": "tx",
+      "phase": "reopen-saved-link",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ]
+}

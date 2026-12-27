@@ -1,0 +1,157 @@
+{
+  "description": "Place actions before waiting for visible slots, validate direct Renew, then verify the stock macro condition and both programmatic click phases against the wire and server result",
+  "qaClass": 5,
+  "qaLevel": 14,
+  "qaGm": true,
+  "qaSpells": [
+    139
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "click-direct",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "click-direct",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "click-condition-false",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "click-condition-false",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "click-down",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "click-down",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "click-up",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "click-up",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='PRIEST')\nassert(ActionButton11 and ActionButton12 and GetActionBarPage()==1 and not UnitInVehicle('player'))\nlocal known=IsSpellKnown(139)\nprint(('QA_MACRO_CLICK_READY known=%s book=%s action11=%s visible11=%s grid11=%s action12=%s visible12=%s grid12=%s')\n  :format(tostring(known),tostring(FindSpellBookSlotByID(139)),tostring(HasAction(11)),\n    tostring(ActionButton11:IsVisible()),tostring(ActionButton11:GetAttribute('showgrid')),\n    tostring(HasAction(12)),tostring(ActionButton12:IsVisible()),tostring(ActionButton12:GetAttribute('showgrid'))))\nif not known then SendChatMessage('.learn 139','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(139)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='PRIEST')\nassert(GetActionBarPage()==1 and not HasAction(11) and not HasAction(12) and not GetCursorInfo())\nassert(not UnitInVehicle('player'))\nSendChatMessage('.gm off','SAY')\nlocal qa={spell=139,player=assert(UnitGUID('player')),seen={},casts={}}\nQAMacroClick=qa\nqa.observer=CreateFrame('Frame',nil,UIParent)\nqa.observer:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED')\nqa.observer:SetScript('OnEvent',function(_,_,...)\n    local _,kind,source,_,_,recipient,_,_,spell=...\n    if kind=='SPELL_CAST_SUCCESS' and source==qa.player and spell==qa.spell then\n        qa.casts[#qa.casts+1]={phase=qa.phase,source=source,recipient=recipient,spell=spell}\n        print(('QA_MACRO_CLICK_RENEW %s %s %s %d'):format(tostring(qa.phase),tostring(source),tostring(recipient),spell))\n    end\nend)\nlocal button=ActionButton12\nqa.oldUnit=button:GetAttribute('unit')\nqa.oldDown=button:GetAttribute('downbutton1')\nqa.oldRight=button:GetAttribute('type2')\nbutton:SetAttribute('unit','player')\nbutton:SetAttribute('downbutton1','RightButton')\nbutton:SetAttribute('type2',ATTRIBUTE_NOOP)\nassert(SecureButton_GetModifiedUnit(button,'LeftButton')=='player')\nassert(SecureButton_GetModifiedAttribute(button,'downbutton','LeftButton')=='RightButton')\nassert(SecureButton_GetModifiedAttribute(button,'type','LeftButton')=='action')\nassert(SecureButton_GetModifiedAttribute(button,'type','RightButton')==nil)\nbutton:HookScript('OnClick',function(_,mouse,down)\n    qa.seen[#qa.seen+1]=mouse..':'..tostring(down)\nend)\nlocal bookSlot=assert(FindSpellBookSlotByID(139),'Renew 139 is known but absent from the spellbook')\nlocal bookKind,bookId=GetSpellBookItemInfo(bookSlot,'spell')\nassert(bookKind=='SPELL' and bookId==139,'Renew occupies the wrong visible spellbook slot')\nPickupSpell(bookSlot,'spell')\nassert(CursorHasSpell())\nPlaceAction(12)\nlocal kind,id=GetActionInfo(12)\nassert(kind=='spell' and id==139 and not GetCursorInfo())\nqa.macro=assert(CreateMacro('QAclick',1,'/click [combat] ActionButton12 LeftButton',true))\nPickupMacro(qa.macro)\nPlaceAction(11)\nassert(GetActionInfo(11)=='macro' and not GetCursorInfo())"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function()\n    local kind,id=GetActionInfo(12)\n    return ActionButton11:IsVisible() and ActionButton12:IsVisible()\n      and GetActionInfo(11)=='macro' and kind=='spell' and id==139 and not GetCursorInfo()\nend)()",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitAffectingCombat('player') and not InCombatLockdown()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAMacroClick.phase='click-direct'; print('QA_MOVE click-direct')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton12"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function()\n    local cast=QAMacroClick.casts[1]\n    return #QAMacroClick.casts==1 and cast.phase=='click-direct'\n      and cast.source==QAMacroClick.player and cast.recipient==QAMacroClick.player and cast.spell==139\nend)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(#QAMacroClick.seen==1 and QAMacroClick.seen[1]=='LeftButton:false' and not SpellIsTargeting())"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.8
+    },
+    {
+      "op": "lua",
+      "code": "QAMacroClick.phase='click-condition-false'; print('QA_MOVE click-condition-false')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton11"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(#QAMacroClick.seen==1 and #QAMacroClick.casts==1,'[combat] clicked the delegate out of combat')\nassert(not SpellIsTargeting())\nassert(EditMacro(QAMacroClick.macro,nil,nil,'/click ActionButton12 LeftButton 1')==QAMacroClick.macro)"
+    },
+    {
+      "op": "lua",
+      "code": "QAMacroClick.phase='click-down'; print('QA_MOVE click-down')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton11"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(#QAMacroClick.seen==2 and QAMacroClick.seen[2]=='LeftButton:true','explicit down did not reach the delegate')\nassert(#QAMacroClick.casts==1 and not SpellIsTargeting(),'down bypassed the no-op button mapping')\nassert(EditMacro(QAMacroClick.macro,nil,nil,'/click ActionButton12 LeftButton')==QAMacroClick.macro)"
+    },
+    {
+      "op": "lua",
+      "code": "QAMacroClick.phase='click-up'; print('QA_MOVE click-up')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton11"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function()\n    local cast=QAMacroClick.casts[2]\n    return #QAMacroClick.casts==2 and cast.phase=='click-up'\n      and cast.source==QAMacroClick.player and cast.recipient==QAMacroClick.player and cast.spell==139\nend)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(#QAMacroClick.seen==3 and QAMacroClick.seen[3]=='LeftButton:false' and not SpellIsTargeting())"
+    },
+    {
+      "op": "capture",
+      "name": "macro-click-renew"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE click-cleanup')\nActionButton12:SetAttribute('unit',QAMacroClick.oldUnit)\nActionButton12:SetAttribute('downbutton1',QAMacroClick.oldDown)\nActionButton12:SetAttribute('type2',QAMacroClick.oldRight)\nQAMacroClick.observer:UnregisterAllEvents()\nPickupAction(11); ClearCursor()\nPickupAction(12); ClearCursor()\nDeleteMacro(QAMacroClick.macro)\nassert(not HasAction(11) and not HasAction(12) and not GetCursorInfo())"
+    }
+  ]
+}

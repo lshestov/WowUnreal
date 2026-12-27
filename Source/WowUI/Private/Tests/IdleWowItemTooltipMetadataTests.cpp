@@ -182,6 +182,126 @@ bool FIdleWowItemMetadataTooltipTest::RunTest(const FString&)
     }) : nullptr;
     TestTrue(TEXT("The applied socket bonus is green"), BonusLine && BonusLine->Color == FLinearColor::Green);
 
+    const auto CacheGem = [&](uint32 Entry, const TCHAR* Name)
+    {
+        auto& Gem = Packets.ItemTemplates.FindOrAdd(Entry);
+        Gem.Id = Entry;
+        Gem.Name = Name;
+        Gem.Quality = 3;
+    };
+    CacheGem(24027, TEXT("Bold Living Ruby"));
+    CacheGem(24047, TEXT("Brilliant Dawnstone"));
+    CacheGem(24051, TEXT("Rigid Dawnstone"));
+    ChestItem->SetField(ItemField::OWNER, 1);
+    ChestItem->SetField(ItemField::ENCHANTMENT_1_1, 3832);
+    TestTrue(TEXT("Gem lookup maps each physical hyperlink socket to the owning gem item"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local physical=assert(GetInventoryItemLink('player',5))
+            assert(physical:find('item:29012:3832:2734:2764:2725:0:0:0:70',1,true))
+            local first,second,third=GetInventoryItemGems(5)
+            assert(first==24047 and second==24051 and third==24027)
+            local name,gem=GetItemGem(physical,1)
+            assert(name=='Brilliant Dawnstone' and gem:find('item:24047:',1,true))
+            assert(GetItemGem(assert(physical:match('|H(item:[^|]+)|h')),2)=='Rigid Dawnstone')
+            assert(GetItemGem('Warbringer Chestguard',3)=='Bold Living Ruby')
+            assert(GetItemGem('item:29012:3832:2734',1)=='Brilliant Dawnstone')
+            assert(select('#',GetItemGem('item:29012',1))==0 and select('#',GetItemGem(physical,4))==0)
+            assert(not pcall(GetItemGem, physical, 'invalid'))
+            local _,normalized=GetItemInfo(physical)
+            assert(normalized==physical)
+        )LUA")));
+
+    auto& TradeSuffix = Packets.ItemTemplates.FindOrAdd(14948);
+    TradeSuffix.Id = 14948;
+    TradeSuffix.Name = TEXT("Bloodforged Chestpiece");
+    TradeSuffix.InventoryType = 5;
+    const auto ShowTrade = [&](uint8 Id)
+    {
+        Packets.HandlePacket(WowOpcode::SMSG_TRADE_STATUS, {uint8(WowTradeStatus::OPEN_WINDOW),0,0,0, Id,0,0,0});
+    };
+    const auto ReceiveOffers = [&](uint32 Id, uint32 FirstGem)
+    {
+        TArray<uint8> Packet;
+        const auto Put = [&Packet](auto Value) { Packet.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+        Put(uint8(1)); Put(Id); Put(1u); Put(1u); Put(0u); Put(0u);
+        Put(uint8(0)); Put(29012u); Put(40484u); Put(1u); Put(0u);
+        Put(uint64(0)); Put(3832u); Put(FirstGem); Put(2764u); Put(2725u);
+        Put(uint64(0)); Put(0u); Put(0u); Put(0); Put(0u); Put(120u); Put(111u);
+        Put(uint8(6)); Put(14948u); Put(26838u); Put(1u); Put(0u);
+        Put(uint64(0)); Put(0u); Put(0u); Put(0u); Put(0u);
+        Put(uint64(0)); Put(0u); Put(81u); Put(int32(-7)); Put(0u); Put(115u); Put(101u);
+        Packets.HandlePacket(WowOpcode::SMSG_TRADE_STATUS_EXTENDED, Packet);
+    };
+    ShowTrade(7);
+    auto& Trade = Packets.CurrentTrade;
+    Trade.PlayerItems.SetNum(7);
+    Trade.PlayerItems[0].ItemId = 29012;
+    Trade.LocalGuids[0] = 12;
+    ReceiveOffers(7, 2734);
+    TestTrue(TEXT("A local offer reads the real item and a remote offer uses the exact server gem fields"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local owned=assert(GetTradePlayerItemLink(1))
+            assert(owned==GetInventoryItemLink('player',5))
+            QASavedTradeGem=assert(GetTradeTargetItemLink(1))
+            assert(QASavedTradeGem:find('item:29012:3832:2734:2764:2725:0:0:0:70',1,true))
+            ItemDataTip:SetTradeTargetItem(1)
+            assert(select(2,ItemDataTip:GetItem())==QASavedTradeGem and ItemText('Durability 111 / 120')==1)
+            assert(ItemText('+10 All Stats')==1 and ItemText('+8 Intellect')==1 and ItemText('+8 Hit Rating')==1 and ItemText('+8 Strength')==1)
+            local suffix=assert(GetTradeTargetItemLink(7))
+            assert(suffix:find('item:14948:0:0:0:0:0:-7:81:70',1,true) and suffix:find('[Bloodforged Chestpiece of the Bear]',1,true))
+            local suffixName,roundTrip=GetItemInfo(suffix)
+            assert(suffixName=='Bloodforged Chestpiece of the Bear' and roundTrip==suffix)
+            ItemDataTip:SetTradeTargetItem(7)
+            assert(select(2,ItemDataTip:GetItem())==suffix and ItemText('+81 Stamina')==1 and ItemText('+53 Strength')==1)
+        )LUA")));
+    Packets.HandlePacket(WowOpcode::SMSG_TRADE_STATUS, {uint8(WowTradeStatus::TRADE_COMPLETE),0,0,0});
+    TestTrue(TEXT("A saved chat link can reopen after the exchange closed and the offer view cleared"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            assert(not GetTradeTargetItemLink(1) and not GetTradeTargetItemLink(7))
+            ItemDataTip:SetHyperlink(assert(QASavedTradeGem:match('|H(item:[^|]+)|h')))
+            assert(select(2,ItemDataTip:GetItem())==QASavedTradeGem)
+            assert(ItemText('+8 Intellect')==1 and ItemText('+8 Hit Rating')==1 and ItemText('Durability')==0)
+        )LUA")));
+    ShowTrade(8);
+    ReceiveOffers(7, 2734);
+    TestTrue(TEXT("Reopening trade does not restore an offer from the previous exchange"),
+        Lua.ExecuteString(TEXT("assert(not GetTradeTargetItemLink(1))")));
+    ReceiveOffers(8, 0);
+    TestTrue(TEXT("The new offer independently encodes an empty first socket"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local fresh=assert(GetTradeTargetItemLink(1))
+            assert(fresh:find('item:29012:3832:0:2764:2725:0:0:0:70',1,true) and fresh~=QASavedTradeGem)
+            assert(select('#',GetItemGem(fresh,1))==0 and GetItemGem(fresh,2)=='Rigid Dawnstone')
+        )LUA")));
+    Connection->ResetTradeState();
+    // The following guild bank hover must resolve icons from the DBC alone.
+    for (uint32 Entry : {24027u, 24047u, 24051u}) Packets.ItemTemplates.Remove(Entry);
+
+    FWowLootItem Looted;
+    Looted.ItemId = 14948;
+    Looted.Count = 1;
+    Looted.RandomProperty = uint32(-7);
+    Looted.RandomSuffix = 81;
+    Packets.Loot.Open = true;
+    Packets.Loot.Items = {Looted};
+    FWowMailAttachment Attached;
+    Attached.ItemEntry = Looted.ItemId;
+    Attached.Count = 1;
+    Attached.RandomPropertyId = -7;
+    Attached.SuffixFactor = 81;
+    FWowMailMessage Parcel;
+    Parcel.Attachments.Add(Attached);
+    Packets.MailInbox.Add(Parcel);
+    TestTrue(TEXT("Equivalent mail and loot links preserve the affix text as well as the raw fields"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local link = assert(GetLootSlotLink(1))
+            assert(link:find('item:14948:0:0:0:0:0:-7:81:70',1,true) and link:find('Bloodforged Chestpiece of the Bear',1,true))
+            assert(GetInboxItemLink(1,1)==link)
+            ItemDataTip:SetInboxItem(1,1)
+            assert(select(2,ItemDataTip:GetItem())==link and ItemText('+81 Stamina')==1)
+        )LUA")));
+
+
     Player.SetField(PlayerField::GUILD_ID, 42);
     Player.SetField(PlayerField::GUILD_RANK, 3);
     Packets.OnSendPacket.BindLambda([](uint32, const TArray<uint8>&) {});

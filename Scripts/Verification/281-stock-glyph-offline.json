@@ -1,0 +1,15 @@
+{
+  "description": "Run the stock glyph sparkle's saved translation and verify a simultaneous nonvisual timer leaves the texture position alone.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and LoadAddOn","timeout":30},
+    {"op":"lua","code":"assert(LoadAddOn('Blizzard_GlyphUI') or IsAddOnLoaded('Blizzard_GlyphUI')); assert(GlyphFrame and GlyphFrame_StartSlotAnimation); GlyphFrame:SetParent(UIParent); GlyphFrame:ClearAllPoints(); GlyphFrame:SetPoint('CENTER',UIParent,'CENTER',0,-30); GlyphFrame:Show(); GlyphFrame_StartSlotAnimation(1,3,1); local p=assert(GlyphFrameSparkle1); assert(p.animGroup.translate:GetRegionParent()==p and p.animGroup.translate:GetDuration()==3); local dx,dy=p.animGroup.translate:GetOffset(); assert(dx==0 and dy==83); QAP12GlyphTimer=p:CreateAnimationGroup(); local a=QAP12GlyphTimer:CreateAnimation('Animation'); a:SetDuration(3); QAP12GlyphTimer:Play()"},
+    {"op":"lua_wait","condition":"GlyphFrameSparkle1.animGroup.translate:GetProgress()>.24 and GlyphFrameSparkle1.animGroup.translate:GetProgress()<.7","timeout":5},
+    {"op":"lua","code":"local p=GlyphFrameSparkle1; local _,_,_,x,y=p:GetPoint(1); local t=p.animGroup.translate:GetProgress(); assert(p:IsVisible() and math.abs(x+13)<.01 and math.abs(y-(17+83*t))<.5); QAP12GlyphTimer:Stop(); local _,_,_,x2,y2=p:GetPoint(1); assert(math.abs(x2-x)<.01 and math.abs(y2-y)<.01 and p.animGroup:IsPlaying()); print('QA_GLYPH_TIMER_DOES_NOT_MOVE_SPARKLE',x2,y2,t)"},
+    {"op":"capture","name":"01-stock-glyph-sparkle-in-motion"},
+    {"op":"lua","code":"local p=GlyphFrameSparkle1; GlyphFrame_StopSlotAnimation(1); local _,_,_,x,y=p:GetPoint(1); assert(not p:IsShown() and p.animGroup:IsStopped() and math.abs(x+13)<.01 and math.abs(y-17)<.01); GlyphFrame:Hide()"}
+  ]
+}

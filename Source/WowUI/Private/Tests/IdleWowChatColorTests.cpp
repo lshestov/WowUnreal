@@ -31,6 +31,10 @@ bool FWowHudChatColors::RunTest(const FString&)
     const int32 End = Source.Find(TEXT("function ChatFrame_SystemEventHandler(self, event, ...)"));
     if (!TestTrue(TEXT("Find the original configuration event handler"), Begin >= 0 && End > Begin)) return false;
 
+    const int32 NamesBegin = Source.Find(TEXT("function GetColoredName("));
+    const int32 NamesEnd = Source.Find(TEXT("function ChatFrame_MessageEventHandler("));
+    if (!TestTrue(TEXT("Find the original colored-name helper"), NamesBegin >= 0 && NamesEnd > NamesBegin)) return false;
+
     FWowLuaVM Lua;
     if (!TestTrue(TEXT("Initialize the isolated Lua VM"), Lua.Initialize(false))) return false;
     WowLuaApi::RegisterAll(Lua.GetState());
@@ -52,22 +56,28 @@ bool FWowHudChatColors::RunTest(const FString&)
     Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
 
     if (!TestTrue(TEXT("Run the stock chat color event logic"), Lua.ExecuteString(Source.Mid(Begin, End - Begin))) ||
+        !TestTrue(TEXT("Run the stock colored-name helper"), Lua.ExecuteString(Source.Mid(NamesBegin, NamesEnd - NamesBegin))) ||
         !TestTrue(TEXT("Create a scrolling chat frame with stock message IDs"), Lua.ExecuteString(TEXT(R"lua(
         assert(GetChatTypeIndex('whisper') == 8 and GetChatTypeIndex('WHISPER_FOREIGN') == 9)
         assert(GetChatTypeIndex('WHISPER_INFORM') == 10 and GetChatTypeIndex('SYSTEM') == 1)
         assert(GetChatTypeIndex('CHANNEL1') == 63 and GetChatTypeIndex('CHANNEL10') == 72)
         assert(GetChatTypeIndex('CHANNEL11') == 0 and GetChatTypeIndex('REPLY') == 0)
-        local names = {'WHISPER', 'WHISPER_INFORM', 'REPLY', 'SYSTEM', 'SAY', 'PARTY_LEADER', 'CHANNEL10'}
+        local names = {'WHISPER', 'WHISPER_INFORM', 'REPLY', 'SYSTEM', 'SAY', 'YELL', 'PARTY_LEADER', 'CHANNEL10'}
         ChatTypeInfo = {}
         ComplaintLines = {}
         for _, name in ipairs(names) do ChatTypeInfo[name] = {id=GetChatTypeIndex(name), r=1, g=1, b=1} end
         local chat = CreateFrame('ScrollingMessageFrame', 'PaletteChat', UIParent)
         chat:SetPoint('CENTER'); chat:SetSize(450, 160); chat:SetFading(false)
         chat:RegisterEvent('UPDATE_CHAT_COLOR')
+        chat:RegisterEvent('UPDATE_CHAT_COLOR_NAME_BY_CLASS')
         for _, name in ipairs(names) do chat:RegisterEvent('CHAT_MSG_'..name) end
         chat:SetScript('OnEvent', function(self, event, message, ...)
             if event == 'UPDATE_CHAT_COLOR' then
                 assert(type(select(1, ...)) == 'number')
+                return ChatFrame_ConfigEventHandler(self, event, message, ...)
+            end
+            if event == 'UPDATE_CHAT_COLOR_NAME_BY_CLASS' then
+                assert(type(select(1, ...)) == 'boolean')
                 return ChatFrame_ConfigEventHandler(self, event, message, ...)
             end
             local info = ChatTypeInfo[event:sub(10)]
@@ -135,6 +145,40 @@ bool FWowHudChatColors::RunTest(const FString&)
     TestTrue(TEXT("Startup reapplies the stored whisper color"), Lua.ExecuteString(TEXT("assert(ChatTypeInfo.WHISPER.r == 0)")));
 
     auto& Packets = Connection->PacketHandler;
+    Packets.PlayerNameCache.Add(31, TEXT("ClassColorPeer"));
+    Packets.PlayerIdentities.Add(31, {3, 1, 8, TEXT("OtherRealm"), {}});
+    TestTrue(TEXT("Known GUIDs and the stock class-color event"), Lua.ExecuteString(TEXT(R"LUA(
+        assert(not pcall(GetPlayerInfoByGUID,{}))
+        assert(not pcall(GetPlayerInfoByGUID,'invalid'))
+        assert(not pcall(SetChatColorNameByClass,{},true))
+        local class,token,race,raceToken,sex,name,realm=GetPlayerInfoByGUID('0x000000000000001f')
+        assert(class=='Mage' and token=='MAGE' and sex==3 and name=='ClassColorPeer' and realm=='OtherRealm')
+        assert(select('#',GetPlayerInfoByGUID('0x0000000000000020'))==0)
+        assert(select('#',GetPlayerInfoByGUID('0xF13000000000001F'))==0)
+        RAID_CLASS_COLORS={MAGE={r=.25,g=.78,b=.92}}
+        QAClassNames={}
+        PaletteChat:HookScript('OnEvent',function(_,event,...)
+            if event=='CHAT_MSG_SAY' or event=='CHAT_MSG_YELL' then
+                QAClassNames[#QAClassNames+1]=GetColoredName(event,...)
+            end
+        end)
+        SetChatColorNameByClass('SAY',true)
+        assert(ChatTypeInfo.SAY.colorNameByClass and not ChatTypeInfo.YELL.colorNameByClass)
+    )LUA")));
+    Events.FireChatMessage(1, 0, 31, TEXT("ClassColorPeer"), TEXT("Say body"), FString());
+    Events.FireChatMessage(6, 0, 31, TEXT("ClassColorPeer"), TEXT("Yell body"), FString());
+    Events.FireChatMessage(1, 0, 0, TEXT("Server"), TEXT("No player identity"), FString());
+    TestTrue(TEXT("Two next messages keep their base colors and only Say colors the sender name"), Lua.ExecuteString(TEXT(R"LUA(
+        assert(QAClassNames[1]:find('^|cff%x%x%x%x%x%xClassColorPeer|r$') and QAClassNames[2]=='ClassColorPeer' and QAClassNames[3]=='Server')
+        assert(ChatTypeInfo.SAY.r==1 and ChatTypeInfo.SAY.g==1 and ChatTypeInfo.SAY.b==1)
+        ChatTypeInfo.SAY.colorNameByClass=nil
+    )LUA")));
+    WowChatColors::Publish(Lua.GetState(), Events);
+    TestTrue(TEXT("The class setting is restored independently of RGB on reload"), Lua.ExecuteString(TEXT(R"LUA(
+        assert(ChatTypeInfo.SAY.colorNameByClass==true)
+        SetChatColorNameByClass('SAY',false)
+        assert(ChatTypeInfo.SAY.colorNameByClass==false)
+    )LUA")));
     Packets.EntityManager.LocalPlayerGuid = 77;
     Packets.EntityManager.PromoteToTyped(77, WowTypeMask::PLAYER | WowTypeMask::UNIT);
     Packets.ChatComplaintMode = 2;

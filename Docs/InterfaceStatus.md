@@ -261,6 +261,52 @@ The original PetActionBarFrame refreshes from UNIT_FLAGS and UNIT_AURA for the l
 
 In the final run the two pets stayed in position, then followed to within 0.95 and 4.62 yards respectively. The server confirmed the boar's Growl (14916) and the imp's Firebolt (7799). Their action bars returned to full color. The tests use a private copy of the realm with temporary accounts and scripted auras.
 
+### Macros, socketed items and chat colors
+
+Scenarios 277 and 278 use disposable characters on the QA realm.
+
+- Socketing a chest piece with three different gems preserves the enchantment
+  fields in the backpack and in trade slot seven. The other player gets the
+  separately offered shield. The chest stays with its owner. After the trade,
+  opening the saved link in chat shows all three gems. The fixture checks the
+  link, the gem names, the socket request, the two offers and the server reply.
+  Item links keep signed random properties and suffix data. A gem whose item
+  template is still loading does not have a name to return yet.
+- A priest places Renew and a macro on two empty action buttons. The condition
+  `[combat]` outside combat sends no cast. A down click mapped to an inactive
+  right button also sends none. Direct activation and a macro click with no
+  explicit phase each send one `0x012E`. Both yield a server-backed
+  `SPELL_CAST_SUCCESS` for spell 139 on the caster. `GetClickFrame` checks the
+  original registered object even when called from a coroutine.
+- The [animation scenarios](UiAnimations.md#overlapping-animations-and-long-frames)
+  use stock XML. Scenarios 284 and 285 drag the chat color wheel and value ramp,
+  check Cancel and Okay, and toggle class-colored names for Say. This covers
+  a known player with DBC class and race data. It does not establish that
+  every remote name lookup is complete.
+
+Scenario 287 starts with the achievement module unloaded. Two distinct server
+completions produce two visible toasts. The first loads the module before
+constructing the toast, the second reuses it and the full panel stays hidden.
+
+### Invalid arguments to Lua functions
+
+A malformed gem index once terminated the Win64 editor inside a protected
+Lua call. Lua 5.1 can leave a function with a nonlocal jump on an argument
+error. The affected callbacks validate inputs before entering functions
+that own native string conversions and temporary arrays. Scenario 286 makes
+15 invalid calls three times on the main thread and once in a coroutine.
+Each returns an error to `pcall`, then valid calls still work. Editor tests
+also check currency flags, mail state and event counts. This check covers
+argument errors only. It does not simulate allocation failures or errors in
+arbitrary add-on metamethods. Scenario 288 checks failed and valid calls to
+SetPoint, CreateTexture, CreateFontString, CreateAnimationGroup and SetInsertMode.
+It also checks that a rejected call does not leave a partial anchor or region.
+
+The same inventory now returns 243 non-function globals and 58 method names.
+The three newly callable globals are `GetClickFrame`, `GetPlayerInfoByGUID`
+and `SetChatColorNameByClass`. The count cannot measure a stub that already
+returned a function, such as the earlier color picker methods.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

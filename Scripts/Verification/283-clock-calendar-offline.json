@@ -1,0 +1,182 @@
+{
+  "description": "Check multiple BOUNCE and REPEAT boundaries in one real frame of the stock Calendar timer.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and ToggleCalendar and CalendarGetNumPendingInvites",
+      "timeout": 30
+    },
+    {
+      "op": "offline_calendar",
+      "action": "setup"
+    },
+    {
+      "op": "offline_calendar",
+      "action": "clock",
+      "payload": "80a4b71a 8988883c 00000000"
+    },
+    {
+      "op": "lua",
+      "code": "local w,m,d,y=CalendarGetDate(); assert(w==5 and m==12 and d==31 and y==2026); QACalEvents={}; local f=CreateFrame('Frame'); for _,n in ipairs({'CALENDAR_UPDATE_PENDING_INVITES','CALENDAR_UPDATE_EVENT_LIST','CALENDAR_OPEN_EVENT','CALENDAR_UPDATE_EVENT'}) do f:RegisterEvent(n) end; f:SetScript('OnEvent',function(_,n) QACalEvents[n]=(QACalEvents[n] or 0)+1 end); QACalObserver=f; ToggleCalendar()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CalendarFrame and CalendarFrame:IsVisible() and CalendarMonthName:GetText()==MONTH_DECEMBER and tonumber(CalendarYearName:GetText())==2026",
+      "timeout": 8
+    },
+    {
+      "op": "offline_calendar",
+      "action": "expect_list",
+      "payload": ""
+    },
+    {
+      "op": "offline_calendar",
+      "action": "pending",
+      "payload": "01000000"
+    },
+    {
+      "op": "lua",
+      "code": "assert(CalendarGetNumPendingInvites()==1 and QACalEvents.CALENDAR_UPDATE_PENDING_INVITES==1)"
+    },
+    {
+      "op": "offline_calendar",
+      "action": "list",
+      "payload": "02000000 b200000001000000 b200000002000000 010000 033412 a100000001000000 a100000002000000 000000 033412 02000000 b200000001000000 4e6577205965617200 03000000 052d001b 00000000 ffffffff 033412 a100000001000000 4c6173742044617900 03000000 5ea5b71a 00000000 ffffffff 033412 2098366b 80a4b71a 00000000 605cb443 00000000 00000000"
+    },
+    {
+      "op": "offline_calendar",
+      "action": "expect_name",
+      "payload": "3412000000000000"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QACalEvents.CALENDAR_UPDATE_EVENT_LIST==1)"
+    },
+    {
+      "op": "lua",
+      "code": "function QACalDay(monthOffset,day) for i=1,42 do local f=_G['CalendarDayButton'..i]; if f and f:IsVisible() and f.monthOffset==monthOffset and f.day==day then return f end end end; function QACalCell(day,title,pending) local f=assert(QACalDay(0,day)); local b=assert(f.firstEventButton); assert(b:IsVisible() and _G[b:GetName()..'Text1']:GetText()==title); assert((not not _G[f:GetName()..'PendingInviteTexture']:IsShown())==pending); return b:GetName() end; function QACalGuest(name,status,className) for _,b in ipairs(CalendarViewEventInviteListScrollFrame.buttons) do if b:IsVisible() and _G[b:GetName()..'Name']:GetText()==name then return _G[b:GetName()..'Status']:GetText()==status and (not className or _G[b:GetName()..'Class']:GetText()==className) end end end"
+    },
+    {
+      "op": "lua",
+      "code": "local m,y,n,w=CalendarGetMonth(); assert(m==12 and y==2026 and n==31 and w==3 and QACalEvents.CALENDAR_UPDATE_EVENT_LIST==1); assert(CalendarGetNumDayEvents(0,30)==0 and CalendarGetNumDayEvents(0,32)==0 and CalendarGetDayEvent(1,1,1)=='New Year'); QACalCell(31,'Last Day',true)"
+    },
+    {
+      "op": "capture",
+      "name": "01-december-pending-invite"
+    },
+    {
+      "op": "click_frame",
+      "name": "CalendarNextMonthButton"
+    },
+    {
+      "op": "lua",
+      "code": "local m,y,n,w=CalendarGetMonth(); assert(m==1 and y==2027 and n==31 and w==6); assert(CalendarMonthName:GetText()==MONTH_JANUARY and tonumber(CalendarYearName:GetText())==2027); assert(CalendarGetNumDayEvents(0,2)==0 and CalendarGetDayEvent(-1,31,1)=='Last Day'); QACalCell(1,'New Year',false)"
+    },
+    {
+      "op": "capture",
+      "name": "02-january-year-rollover"
+    },
+    {
+      "op": "click_frame",
+      "name": "CalendarPrevMonthButton"
+    },
+    {
+      "op": "lua",
+      "code": "assert(CalendarFrame.viewedMonth==12 and CalendarFrame.viewedYear==2026); QACalClick=QACalCell(31,'Last Day',true)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACalClick"
+    },
+    {
+      "op": "offline_calendar",
+      "action": "expect_event",
+      "payload": "a100000001000000"
+    },
+    {
+      "op": "offline_calendar",
+      "action": "detail",
+      "payload": "00 033412 b200000001000000 4e6577205965617200 4d6565742061742074686520676174652e00 0300 64000000 ffffffff 00000000 052d001b 052d001b 00000000 02000000 033412 50030200 b201000002000000 80a4b71a 486f737400 0101 2a010000 b200000002000000 80a4b71a 477565737400"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not CalendarViewEventFrame:IsVisible() and not QACalEvents.CALENDAR_OPEN_EVENT); local mo,d,i=CalendarGetEventIndex(); assert(mo==0 and d==31 and i==1)"
+    },
+    {
+      "op": "offline_calendar",
+      "action": "detail",
+      "payload": "00 033412 a100000001000000 4c6173742044617900 4d65657420617420746865206272696467652e00 0300 64000000 ffffffff 00000000 5ea5b71a 5ea5b71a 00000000 02000000 033412 50030200 a101000002000000 80a4b71a 486f737400 0101 2a000000 a100000002000000 c0300000 477565737400"
+    },
+    {
+      "op": "lua",
+      "code": "local _,_,creator=CalendarGetEventInfo(); assert(creator=='' and CalendarViewEventFrame:IsVisible() and QACalEvents.CALENDAR_OPEN_EVENT==1); assert(CalendarViewEventCreatorName:GetText():find(UNKNOWN,1,true) and QACalGuest(UNKNOWN,CALENDAR_STATUS_CONFIRMED,UNKNOWN))"
+    },
+    {
+      "op": "capture",
+      "name": "02b-event-before-name-response"
+    },
+    {
+      "op": "offline_calendar",
+      "action": "name",
+      "payload": "033412 00 4d69726100 00 01010800"
+    },
+    {
+      "op": "lua",
+      "code": "local _,_,creator=CalendarGetEventInfo(); assert(creator=='Mira' and CalendarViewEventFrame:IsVisible() and QACalEvents.CALENDAR_OPEN_EVENT==1 and QACalEvents.CALENDAR_UPDATE_EVENT==1 and QACalEvents.CALENDAR_UPDATE_EVENT_LIST==2); assert(CalendarViewEventCreatorName:GetText():find('Mira',1,true) and QACalGuest('Mira',CALENDAR_STATUS_CONFIRMED,'Mage'))"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QACalEvents.CALENDAR_OPEN_EVENT==1 and CalendarViewEventFrame:IsVisible() and not CalendarCreateEventFrame:IsVisible()); assert(CalendarViewEventTitle:GetText()=='Last Day' and CalendarViewEventDescription:GetText()=='Meet at the bridge.' and CalendarViewEventCreatorName:GetText():find('Mira',1,true)); assert(CalendarViewEventDateLabel:GetText():find('31',1,true) and CalendarViewEventTimeLabel:GetText()==GameTime_GetFormattedTime(21,30,true)); assert(CalendarEventGetNumInvites()==2 and QACalGuest('Mira',CALENDAR_STATUS_CONFIRMED,'Mage') and QACalGuest('Aster',CALENDAR_STATUS_INVITED,'Warrior'))"
+    },
+    {
+      "op": "lua",
+      "code": "local n,l,c,t,s,r,own,k,note=CalendarEventGetInvite(1); assert(n=='Mira' and l==80 and c=='Mage' and t=='MAGE' and s==4 and r=='CREATOR' and own==false and k==1 and note=='Host'); local n,l,c,t,s,r,own,k,note=CalendarEventGetInvite(2); assert(n=='Aster' and l==42 and c=='Warrior' and t=='WARRIOR' and s==1 and r=='' and own==true and k==1 and note=='Guest'); local n,l,c,t,s,r,own,k,note=CalendarEventGetInvite(3); assert(select('#',CalendarEventGetInvite(3))==9 and n==nil and l==0 and c==nil and t==nil and s==nil and r==nil and own==false and k==0 and note==nil)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CalendarViewEventAcceptButtonFlashTexture:IsVisible() and CalendarViewEventFlashTimer:IsPlaying()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "local timer=CalendarViewEventFlashTimer; local g=timer:GetParent(); assert(math.abs(timer:GetDuration()-.7)<.001 and g:GetLooping()=='BOUNCE'); QAClockCalendarStockPeriod=timer:GetDuration(); function QAP12ClockCalendarStart(mode) local period=.00390625; g:Stop(); g:SetLooping(mode); timer:SetDuration(period); local p={loopCount=0,raw=0,lastLoop=0,directions=true}; QAP12ClockCalendarSample=p; g:SetScript('OnLoop',function(_,direction) p.loopCount=p.loopCount+1; local expected=mode=='BOUNCE' and p.loopCount%2==1 and 'REVERSE' or 'FORWARD'; p.directions=p.directions and direction==expected end); g:SetScript('OnUpdate',function(_,elapsed) if p.checked then return end; local dt=math.min(60,math.max(0,elapsed)); local total=p.raw*period+dt; local boundaries=math.floor(total/period); local remainder=total-boundaries*period; local raw=timer:GetProgress(); if boundaries>=2 and boundaries<128 and remainder>.00015 and period-remainder>.00015 then local reverse=mode=='BOUNCE' and p.loopCount%2==1; local expectedRaw=remainder/period; local expectedSmooth=math.sin((reverse and 1-expectedRaw or expectedRaw)*math.pi*.5); p.checked=true; p.ok=p.directions and p.loopCount-p.lastLoop==boundaries and math.abs(raw-expectedRaw)<.03 and math.abs(timer:GetSmoothProgress()-expectedSmooth)<.03; print('QA_STOCK_CALENDAR_HITCH',mode,dt,p.loopCount-p.lastLoop,boundaries,raw,expectedRaw) end; p.raw=raw; p.lastLoop=p.loopCount end); g:Play() end; QAP12ClockCalendarStart('BOUNCE')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAP12ClockCalendarSample.checked",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAP12ClockCalendarSample.ok); QAP12ClockCalendarStart('REPEAT')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAP12ClockCalendarSample.checked",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAP12ClockCalendarSample.ok); local timer=CalendarViewEventFlashTimer; local g=timer:GetParent(); g:Stop(); g:SetScript('OnLoop',nil); g:SetScript('OnUpdate',nil); g:SetLooping('BOUNCE'); timer:SetDuration(QAClockCalendarStockPeriod); g:Play()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CalendarViewEventAcceptButtonFlashTexture:GetAlpha()>.65",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-stock-rsvp-after-clock-test"
+    },
+    {
+      "op": "click_frame",
+      "name": "CalendarViewEventCloseButton"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not CalendarViewEventFrame:IsShown() and not CalendarGetEventIndex(), 'stock Close must hide and close the event'); local g=CalendarViewEventFlashTimer:GetParent(); print('QA_RSVP_CLOSED',g:IsPlaying()); g:Stop(); assert(g:IsStopped())"
+    }
+  ]
+}

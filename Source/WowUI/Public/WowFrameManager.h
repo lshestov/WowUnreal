@@ -159,6 +159,8 @@ public:
 
 	/** Show/hide a frame */
 	void SetFrameVisible(int64 Handle, bool bVisible);
+    FColor GetColorSelectRgb(int64 Handle) const;
+    void SetColorSelectRgb(int64 Handle, FColor Rgb);
 
 	/** Check if a frame is currently visible */
 	bool IsFrameVisible(int64 Handle) const;
@@ -426,6 +428,7 @@ private:
 
 	/** Handle of the frame currently under the mouse cursor (-1 if none) */
 	int64 HoverFrameHandle = -1;
+	TSet<int64> FramesDispatchingClick;
 	int64 FrameAboveNativeWindows = -1;
     int64 FocusedEditHandle=-1;
     uint32 EditFocusRevision=0;
@@ -437,6 +440,20 @@ private:
 	FWowAnchor GetNearestScreenAnchor(int64 Handle);
 	int64 DraggingFrame=-1;
     int64 DraggingSlider=-1;
+    struct FColorSelect
+    {
+        FLinearColor Hsv{0.f, 0.f, 1.f};
+        TMap<EWowColorSelectPart, FString> Regions;
+    };
+    TMap<int64, FColorSelect> ColorSelectors;
+    TWeakObjectPtr<UTexture2D> ColorWheelArt, ColorValueArt;
+    int64 DraggingColorSelect = -1;
+    EWowColorSelectPart ColorSelectDragPart = EWowColorSelectPart::None;
+    FString ColorSelectDragButton;
+    void RegisterColorSelectRegion(int64 Handle, EWowColorSelectPart Part, const FString& Name, UImage& Image, float Opacity);
+    void RefreshColorSelect(int64 Handle, bool bNotify);
+    void BeginColorSelectDrag(int64 Handle, const FString& Button);
+    void UpdateColorSelectPointer();
     void UpdateSliderPointer();
 	FString SizingPoint;
 	FVector2D MovePointerOrigin;

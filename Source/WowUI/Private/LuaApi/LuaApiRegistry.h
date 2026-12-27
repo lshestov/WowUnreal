@@ -40,6 +40,7 @@ struct FWowInventoryFailure;
 struct FWowDeathUiView;
 struct FWowItemTemplate;
 struct FWowItemEntity;
+struct FWowTradeItem;
 struct FWowMailAttachment;
 struct FWowGuildBankItem;
 struct FWowAuctionRow;
@@ -229,6 +230,9 @@ namespace WowLuaApi
     int SetSendMailItemTooltip(lua_State* L);
     const FWowItemTemplate* QueryItemTemplate(FWowLuaContext* Context,uint32 Id);
     FString ItemLinkForUi(FWowLuaContext* Context,uint32 Id);
+    FString ItemLinkForUi(FWowLuaContext* Context, const FWowItemEntity& Item);
+    FString ItemLinkForUi(FWowLuaContext* Context, const FWowTradeItem& Item);
+    FString ItemLinkForUi(FWowLuaContext* Context, uint32 Id, int32 RandomProperty, uint32 Seed);
     FString ItemLinkForUi(FWowLuaContext* Context,const FWowMailAttachment& Attachment);
     FString ItemLinkForUi(FWowLuaContext* Context,const FWowGuildBankItem& Item);
     void ShowGuildBankItemTooltip(lua_State* L,const FWowGuildBankItem* Item);
@@ -376,4 +380,5 @@ namespace WowLuaApi
 
     /** Key for the frame metatable in the Lua registry */
     extern const char* FRAME_METATABLE;
+    inline constexpr char COLOR_SELECT_METATABLE[] = "WowColorSelect";
 }

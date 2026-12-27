@@ -1,0 +1,61 @@
+{
+  "description": "Check overlapping stock alert fades and lifecycle on an actual AchievementAlertFrameTemplate.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "UIParent and PlayerFrame and PlayerFrame:IsVisible() and AlertFrame_AnimateIn",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "AchievementFrame_LoadUI(); assert(IsAddOnLoaded('Blizzard_AchievementUI') and type(AchievementShield_OnLoad)=='function' and AchievementFrame, 'stock Achievement UI failed to load'); QAP12Alert=CreateFrame('Button','QAP12Alert',UIParent,'AchievementAlertFrameTemplate'); local f=QAP12Alert; assert(f.animIn and f.waitAndAnimOut and f.glow and f.shine and f.waitAndAnimOut.animOut:GetRegionParent()==f); local zero,fade=f.animIn:GetAnimations(); assert(zero:GetDuration()==0 and math.abs(fade:GetDuration()-.2)<.001); fade:SetDuration(1); f.animIn:HookScript('OnUpdate',function(g) local alpha=f:GetAlpha(); if not f.qaHeld and alpha>.16 and alpha<.75 then f.qaHeld=alpha; g:Pause() end end); QAP12AlertName:SetText('Animation verification'); AlertFrame_AnimateIn(f); if not f.waitAndAnimOut:IsPlaying() then f.waitAndAnimOut.animOut:SetStartDelay(4.05); AlertFrame_ResumeOutAnimation(f) end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAP12Alert.qaHeld and QAP12Alert.animIn:IsPaused() and QAP12Alert.waitAndAnimOut:IsPlaying()",
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 0.2
+    },
+    {
+      "op": "lua",
+      "code": "local f=QAP12Alert; assert(math.abs(f:GetAlpha()-f.qaHeld)<.015 and f.animIn:IsPaused() and f.waitAndAnimOut.animOut:GetProgress()==0); print('QA_ALERT_HELD_DURING_DELAY',f:GetAlpha())"
+    },
+    {
+      "op": "capture",
+      "name": "01-alert-fade-in-held"
+    },
+    {
+      "op": "lua",
+      "code": "local f=QAP12Alert; f.animIn:Stop(); AlertFrame_StopOutAnimation(f); assert(not f.waitAndAnimOut:IsPlaying() and f:IsShown() and f:GetAlpha()==1 and f.waitAndAnimOut.animOut:GetStartDelay()==1); AlertFrame_ResumeOutAnimation(f); f.waitAndAnimOut.animOut:HookScript('OnFinished',function(a) assert(a:GetRegionParent()==f and not f:IsShown()); f.qaFinished=(f.qaFinished or 0)+1 end)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAP12Alert:IsVisible() and QAP12Alert:GetAlpha()<.8 and QAP12Alert:GetAlpha()>.25",
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "02-alert-fade-out"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAP12Alert.qaFinished==1 and not QAP12Alert:IsShown() and QAP12Alert.waitAndAnimOut:IsStopped()",
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "local f=QAP12Alert; f:SetAlpha(.6); f:ClearAllPoints(); f:SetPoint('CENTER', UIParent,'CENTER',37,51); f.waitAndAnimOut:Stop(); local _,_,_,x,y=f:GetPoint(1); assert(math.abs(f:GetAlpha()-.6)<.01 and math.abs(x-37)<.01 and math.abs(y-51)<.01 and f.qaFinished==1); print('QA_ALERT_STOP_IDLE_PRESERVES_POSE')"
+    },
+    {
+      "op": "capture",
+      "name": "03-alert-dismissed"
+    }
+  ]
+}

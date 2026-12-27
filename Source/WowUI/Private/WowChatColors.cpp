@@ -2,6 +2,7 @@
 #include "LuaApi/LuaApiRegistry.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
+#include "Formats/Dbc/DbcStore.h"
 
 #if __has_include("lua.h")
 extern "C" {
@@ -99,6 +100,108 @@ int ChangeColor(lua_State* L)
     return 0;
 }
 
+FString ClassPreferenceKey(const FChatColor& Color)
+{
+    return FString(TEXT("chat_class_color_")) + Color.Name;
+}
+
+void PublishClassColor(FWowEventSystem& Events, const FChatColor& Color, bool bEnabled)
+{
+    Events.FireEventTyped(TEXT("UPDATE_CHAT_COLOR_NAME_BY_CLASS"), [&](lua_State* L)
+    {
+        lua_pushstring(L, TCHAR_TO_UTF8(Color.Name));
+        lua_pushboolean(L, bEnabled);
+        return 2;
+    });
+}
+
+bool ClassColorEnabled(lua_State* L)
+{
+    if (lua_isboolean(L, 2)) return lua_toboolean(L, 2) != 0;
+    if (lua_type(L, 2) == LUA_TNUMBER)
+    {
+        const double Value = lua_tonumber(L, 2);
+        return FMath::IsFinite(Value) && (Value >= 1.0 || Value <= -1.0);
+    }
+    const char* Value = lua_tostring(L, 2);
+    if (!Value) return false;
+    return (*Value >= '1' && *Value <= '9') || *Value == 't' || *Value == 'T'
+        || *Value == 'y' || *Value == 'Y' || FCStringAnsi::Stricmp(Value, "on") == 0
+        || FCStringAnsi::Stricmp(Value, "enabled") == 0;
+}
+
+FORCENOINLINE int ApplyClassColor(lua_State* L, const char* Key)
+{
+    const int32 Index = FindColor(UTF8_TO_TCHAR(Key));
+    if (Index == INDEX_NONE) return 0;
+    const auto& Color = Colors[Index];
+    const bool bEnabled = ClassColorEnabled(L);
+    WowLuaApi::SetUiPreference(L, ClassPreferenceKey(Color), bEnabled ? 1 : 0);
+    if (const auto* Context = WowLuaApi::GetContext(L); Context && Context->EventSystem)
+        PublishClassColor(*Context->EventSystem, Color, bEnabled);
+    return 0;
+}
+
+int ChangeClassColor(lua_State* L)
+{
+    return ApplyClassColor(L, luaL_checkstring(L, 1));
+}
+
+FORCENOINLINE uint64 ReadPlayerGuid(const char* Text)
+{
+    FString Digits = UTF8_TO_TCHAR(Text);
+    Digits.RemoveFromStart(TEXT("0x"), ESearchCase::IgnoreCase);
+    if (Digits.IsEmpty() || Digits.Len() > 16) return 0;
+    for (const TCHAR Digit : Digits)
+        if (!FChar::IsHexDigit(Digit)) return 0;
+    return FCString::Strtoui64(*Digits, nullptr, 16);
+}
+
+FORCENOINLINE int PushPlayerInfo(lua_State* L, uint64 Guid)
+{
+    if ((Guid & 0xF000000000000000ull) || !(Guid & 0xF07FFFFFFFFFFFFFull)) return 0;
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->ConnectionManager) return 0;
+
+    auto& Packets = Context->ConnectionManager->PacketHandler;
+    const auto* Name = Packets.PlayerNameCache.Find(Guid);
+    if (!Name || Name->IsEmpty()) return 0;
+    const auto* Identity = Packets.PlayerIdentities.Find(Guid);
+    const auto* Player = Packets.EntityManager.FindPlayer(Guid);
+    if (!Identity && !Player) return 0;
+
+    const uint8 Class = Identity ? Identity->Class : Player->GetClassId();
+    const uint8 Race = Identity ? Identity->Race : Player->GetRaceId();
+    const uint8 Gender = Identity ? Identity->Gender : Player->GetGenderId();
+    if (!WowLuaApi::PushClassInfo(L, Class))
+    {
+        lua_pushnil(L);
+        lua_pushnil(L);
+    }
+    if (const auto* RaceData = FDbcStore::Get().ChrRaces().GetById(Race))
+    {
+        const FString& GenderName = Gender == 1 ? RaceData->FemaleName : RaceData->MaleName;
+        lua_pushstring(L, TCHAR_TO_UTF8(*(GenderName.IsEmpty() ? RaceData->Name : GenderName)));
+        lua_pushstring(L, TCHAR_TO_UTF8(*RaceData->ClientFileString));
+    }
+    else
+    {
+        lua_pushnil(L);
+        lua_pushnil(L);
+    }
+    lua_pushinteger(L, Gender == 0 ? 2 : Gender == 1 ? 3 : 1);
+    lua_pushstring(L, TCHAR_TO_UTF8(**Name));
+    lua_pushstring(L, Identity ? TCHAR_TO_UTF8(*Identity->Realm) : "");
+    return 7;
+}
+
+int PlayerInfoByGuid(lua_State* L)
+{
+    const uint64 Guid = ReadPlayerGuid(luaL_checkstring(L, 1));
+    if (!Guid) return luaL_error(L, "Usage: GetPlayerInfoByGUID(playerGUID)");
+    return PushPlayerInfo(L, Guid);
+}
+
 const FWowChatRecord* FindComplaintRecord(lua_State* L, const FWowLuaContext* Context)
 {
     const bool bByLineId = lua_isnumber(L, 1) != 0;
@@ -177,6 +280,8 @@ void WowChatColors::RegisterLua(lua_State* L)
         return 1;
     });
     lua_register(L, "ChangeChatColor", ChangeColor);
+    lua_register(L, "SetChatColorNameByClass", ChangeClassColor);
+    lua_register(L, "GetPlayerInfoByGUID", PlayerInfoByGuid);
     lua_register(L, "CanComplainChat", CanComplainChat);
     lua_register(L, "ComplainChat", ComplainChat);
 #endif
@@ -190,6 +295,8 @@ void WowChatColors::Publish(lua_State* L, FWowEventSystem& Events)
     {
         const int32 Saved = WowLuaApi::GetUiPreference(L, PreferenceKey(Color), Color.RGB);
         PublishColor(Events, Color, Saved >= 0 && Saved <= 0xFFFFFF ? uint32(Saved) : Color.RGB);
+        const int32 ClassColor = WowLuaApi::GetUiPreference(L, ClassPreferenceKey(Color), INDEX_NONE);
+        if (ClassColor == 0 || ClassColor == 1) PublishClassColor(Events, Color, ClassColor == 1);
     }
 #endif
 }

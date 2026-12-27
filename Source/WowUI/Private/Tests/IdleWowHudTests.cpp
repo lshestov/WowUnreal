@@ -31,6 +31,8 @@
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ScopeExit.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "Components/CanvasPanel.h"
@@ -81,6 +83,126 @@ struct FHudFixture
     }
     ~FHudFixture() { WowLuaApi::ClearContext(Lua.GetState()); Lua.Shutdown(); }
 };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMacroClick, "WowUnreal.Hud.MacroClick",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudMacroClick::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open local build-12340 client archives"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath)))
+    {
+        return false;
+    }
+
+    TArray<uint8> Bytes;
+    if (!TestTrue(TEXT("Read original ChatFrame"), Mpq.ReadFile(TEXT("Interface\\FrameXML\\ChatFrame.lua"), Bytes)))
+    {
+        return false;
+    }
+    Bytes.Add(0);
+    const FString Source = UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()));
+    const int32 Begin = Source.Find(TEXT("SecureCmdList[\"CLICK\"] = function(msg)"));
+    const int32 End = Source.Find(TEXT("-- Pre-populate the secure command hash table"));
+    if (!TestTrue(TEXT("Locate original secure /click handler"), Begin >= 0 && End > Begin))
+    {
+        return false;
+    }
+
+    FHudFixture F;
+    const FString Handler = TEXT("local SecureCmdList={}\nlocal strmatch=string.match\n")
+        + Source.Mid(Begin, End - Begin) + TEXT(R"LUA(
+        local listener=CreateFrame('Frame',nil,UIParent)
+        listener:RegisterEvent('EXECUTE_CHAT_LINE')
+        listener:SetScript('OnEvent',function(_,_,line)
+            local args=line:match('^/click%s+(.+)$')
+            if args then SecureCmdList.CLICK(args) end
+        end)
+    )LUA");
+    if (!TestTrue(TEXT("Connect actual macro runtime to the stock handler"), F.Lua.ExecuteString(Handler)))
+    {
+        return false;
+    }
+
+    TestTrue(TEXT("Registered objects, button phases, and refusal paths"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local button=CreateFrame('Button','QaNamedClickButton',UIParent)
+        local panel=CreateFrame('Frame','QaNamedClickPanel',UIParent)
+        local check=CreateFrame('CheckButton','QaNamedClickCheck',UIParent)
+        local clicks={}
+        button:SetScript('OnClick',function(_,mouse,down)
+            clicks[#clicks+1]=mouse..':'..tostring(down)
+        end)
+        panel:SetScript('OnClick',function() clicks[#clicks+1]='frame' end)
+        check:SetScript('OnClick',function() clicks[#clicks+1]='check' end)
+        assert(GetClickFrame('QaNamedClickButton')==button and GetClickFrame('QaNamedClickPanel')==panel)
+        assert(GetClickFrame('QaNamedClickCheck')==check and not pcall(GetClickFrame,{}))
+        assert(coroutine.wrap(function() return GetClickFrame('QaNamedClickButton') end)()==button)
+
+        QaClickAlias=button
+        QaClickImposter={Click=function() clicks[#clicks+1]='imposter' end,
+            IsObjectType=function() return true end}
+        assert(GetClickFrame('QaClickAlias')==nil and GetClickFrame('QaClickImposter')==nil)
+        assert(GetClickFrame('qanamedclickbutton')==nil and GetClickFrame('QaMissingButton')==nil)
+        local lower=CreateFrame('Button','qanamedclickbutton',UIParent)
+        assert(GetClickFrame('qanamedclickbutton')==lower and GetClickFrame('QaNamedClickButton')==button)
+        QaClickImposter.__handle=button.__handle
+        QaNamedClickButton=QaClickImposter
+        assert(GetClickFrame('QaNamedClickButton')==nil)
+        QaNamedClickButton=button
+
+        RunMacroText('/click QaNamedClickButton')
+        RunMacroText('/click QaNamedClickButton RightButton')
+        RunMacroText('/click QaNamedClickButton MiddleButton 1')
+        RunMacroText('/click QaNamedClickButton LeftButton false')
+        RunMacroText('/click QaNamedClickButton RightButton 0')
+        RunMacroText('/click QaNamedClickCheck')
+        RunMacroText('/click [combat] QaNamedClickButton')
+        RunMacroText('/click QaNamedClickPanel\n/click QaClickAlias\n/click QaClickImposter\n/click QaMissingButton')
+        button:Disable()
+        RunMacroText('/click QaNamedClickButton')
+        button:Enable()
+        button:Click('Button4',true)
+        assert(table.concat(clicks,',')=='LeftButton:false,RightButton:false,MiddleButton:true,LeftButton:false,RightButton:false,check,Button4:true')
+    )LUA"), TEXT("=MacroClick.LookupAndPhase")));
+
+    TestTrue(TEXT("A cyclic button delegate is skipped and normal clicks resume"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local a=CreateFrame('Button','QaClickCycleA',UIParent)
+        local b=CreateFrame('Button','QaClickCycleB',UIParent)
+        local trace={}
+        a:SetScript('PreClick',function() trace[#trace+1]='pre-a' end)
+        a:SetScript('OnClick',function()
+            trace[#trace+1]='a'
+            RunMacroText('/click QaClickCycleB')
+        end)
+        a:SetScript('PostClick',function() trace[#trace+1]='post-a' end)
+        b:SetScript('OnClick',function()
+            trace[#trace+1]='b'
+            RunMacroText('/click QaClickCycleA')
+        end)
+        RunMacroText('/click QaClickCycleA\n/click QaClickCycleA')
+        assert(table.concat(trace,',')=='pre-a,a,b,post-a,pre-a,a,b,post-a')
+    )LUA"), TEXT("=MacroClick.Cycle")));
+
+    return TestTrue(TEXT("Distinct buttons still obey the macro stack limit"), F.Lua.ExecuteString(TEXT(R"LUA(
+        local count,refused=0,0
+        for index=1,10 do
+            local nextName='QaClickChain'..(index+1)
+            local button=CreateFrame('Button','QaClickChain'..index,UIParent)
+            button:SetScript('OnClick',function()
+                count=count+1
+                local ok,message=pcall(RunMacroText,'/click '..nextName)
+                if not ok and tostring(message):find('Macro recursion limit exceeded',1,true) then
+                    refused=refused+1
+                end
+            end)
+        end
+        RunMacroText('/click QaClickChain1')
+        assert(count==8 and refused==1)
+        RunMacroText('/click QaClickChain10')
+        assert(count==9 and refused==1)
+    )LUA"), TEXT("=MacroClick.Depth")));
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudTooltipOwnerGeometry, "WowUnreal.Hud.TooltipOwnerGeometry",
@@ -2669,6 +2791,117 @@ bool FHudTradeApi::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudCurrencyLuaUnwind, "WowUnreal.Hud.LuaUnwind.Currency",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudCurrencyLuaUnwind::RunTest(const FString&)
+{
+    FString Path;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open local currency data"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    const auto* Currency = Dbc.Currencies().FindByPredicate([](const auto& Row)
+    {
+        return Row.Bit >= 1 && Row.Bit <= 64 && Row.Item != 0;
+    });
+    if (!TestNotNull(TEXT("One authored currency"), Currency)) return false;
+
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Handler = Connection->PacketHandler;
+    auto& Entities = Handler.EntityManager;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    const uint64 Known = uint64(1) << (Currency->Bit - 1);
+    Player.SetField(PlayerField::BASE + 0x01E4, uint32(Known));
+    Player.SetField(PlayerField::BASE + 0x01E5, uint32(Known >> 32));
+    FWowItemTemplate Item;
+    Item.Id = Currency->Item;
+    Item.Name = TEXT("QA currency");
+    Handler.ItemTemplates.Add(Item.Id, Item);
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Entities;
+
+    return TestTrue(TEXT("Currency errors return to pcall without changing flags or dispatching an update"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            assert(GetCurrencyListSize()>=1 and GetCurrencyListInfo(1)=='QA currency')
+            local frame=CreateFrame('Frame',nil,UIParent)
+            local updates=0
+            frame:RegisterEvent('CURRENCY_DISPLAY_UPDATE')
+            frame:SetScript('OnEvent',function() updates=updates+1 end)
+            for _,fn in ipairs({GetCurrencyListInfo,GetBackpackCurrencyInfo,SetCurrencyBackpack,SetCurrencyUnused}) do
+                local ok,msg=pcall(fn,{},true)
+                assert(not ok and type(msg)=='string' and msg:find('number expected',1,true))
+            end
+            assert(updates==0 and GetBackpackCurrencyInfo(1)==nil and not select(4,GetCurrencyListInfo(1)))
+            assert(GetCurrencyListInfo(999)==nil and GetCurrencyListInfo('1')=='QA currency')
+            SetCurrencyBackpack(1,true)
+            assert(updates==1 and GetBackpackCurrencyInfo(1)=='QA currency' and select(5,GetCurrencyListInfo(1)))
+            assert(GetBackpackCurrencyInfo(0)==nil and GetBackpackCurrencyInfo(4294967297)==nil)
+            SetCurrencyUnused(1,true)
+            assert(updates==2 and GetCurrencyListInfo(1)=='QA currency' and select(4,GetCurrencyListInfo(1)))
+        )LUA")));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMailLuaUnwind, "WowUnreal.Hud.LuaUnwind.Mail",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudMailLuaUnwind::RunTest(const FString&)
+{
+    FString Path;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open local stationery data"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    if (!TestTrue(TEXT("Authored stationery supplies a populated result array"),
+        Dbc.ItemUi().Stationeries().ContainsByPredicate([](const auto& Row) { return (Row.Flags & 1) != 0; })))
+        return false;
+
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Handler = Connection->PacketHandler;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Handler.EntityManager;
+    for (const auto& Row : Dbc.ItemUi().Stationeries())
+    {
+        FWowItemTemplate Item;
+        Item.Id = Row.Item;
+        Item.Name = TEXT("QA stationery");
+        Handler.ItemTemplates.Add(Item.Id, Item);
+    }
+
+    const bool bPassed = TestTrue(TEXT("Mail errors return to pcall without changing the compose window"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            assert(GetNumStationeries()>0 and GetStationeryInfo(1)=='QA stationery')
+            SelectStationery(1)
+            local paper=GetSelectedStationeryTexture()
+            assert(type(paper)=='string')
+            local frame=CreateFrame('Frame',nil,UIParent)
+            local updates=0
+            frame:RegisterEvent('MAIL_SEND_INFO_UPDATE')
+            frame:SetScript('OnEvent',function() updates=updates+1 end)
+            for _,fn in ipairs({GetStationeryInfo,SelectStationery}) do
+                local ok,msg=pcall(fn,{})
+                assert(not ok and type(msg)=='string' and msg:find('number expected',1,true))
+            end
+            local long=string.rep('x',4096)
+            for _,args in ipairs({{{},long,long},{'QA',{},long},{'QA',long,{}}}) do
+                local ok,msg=pcall(SendMail,unpack(args))
+                assert(not ok and type(msg)=='string' and msg:find('string expected',1,true))
+            end
+            assert(updates==0 and GetSelectedStationeryTexture()==paper)
+            assert(select('#',GetStationeryInfo(999))==3 and GetStationeryInfo(999)==nil)
+            SelectStationery(999)
+            assert(updates==1 and GetSelectedStationeryTexture()==nil)
+        )LUA")));
+    return TestFalse(TEXT("No send began in the offline compose fixture"), Handler.MailComposer.Sending) && bPassed;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMailApi,"WowUnreal.Hud.MailApi",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudMailApi::RunTest(const FString&)
 {
@@ -3163,6 +3396,84 @@ bool FUiWindowMovement::RunTest(const FString&)
     TestTrue(TEXT("Clamp insets persist and disabling clamp restores unrestricted placement"),F.Lua.ExecuteString(TEXT("Move:SetClampRectInsets(5,6,7,8); local l,r,t,b=Move:GetClampRectInsets(); assert(l==5 and r==6 and t==7 and b==8); Move:SetClampedToScreen(false); Move:ClearAllPoints(); Move:SetPoint('TOPLEFT',UIParent,'TOPLEFT',-500,500); assert(Move:GetLeft()<0)")));
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowFrameArgumentUnwindTest, "WowUnreal.Hud.LuaUnwind.FrameArguments",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowFrameArgumentUnwindTest::RunTest(const FString&)
+{
+    FHudFixture F;
+    const int32 StackTop = lua_gettop(F.Lua.GetState());
+    const bool bPassed = TestTrue(TEXT("Invalid FrameXML arguments return through pcall and preserve widget state"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        local function rejected(expected, fn, ...)
+            local ok, message=pcall(fn,...)
+            assert(not ok and type(message)=='string' and message:find(expected,1,true))
+        end
+        local parent=CreateFrame('Frame','QaLuaFrameParent',UIParent)
+        local child=CreateFrame('Frame','QaLuaFrameChild',parent)
+        parent:SetSize(160,100); parent:SetPoint('CENTER')
+        child:SetSize(30,20)
+        child:SetPoint('TOPLEFT',parent,'TOPLEFT',1,-2)
+        rejected('number expected',child.SetPoint,child,'TOPLEFT','QaLuaFrameParent','TOPLEFT',5,{})
+        rejected('number expected',child.SetPoint,child,'TOPLEFT',parent,5,{})
+        rejected('number expected',child.SetPoint,child,'TOPLEFT','TOPLEFT',5,{})
+        rejected('string expected',child.SetPoint,child,'TOPLEFT',nil,{},5,6)
+        rejected('number expected',child.SetPoint,child,'TOPLEFT',5,{})
+        local p,r,rp,x,y=child:GetPoint()
+        assert(child:GetNumPoints()==1 and p=='TOPLEFT' and r==parent and rp=='TOPLEFT' and x==1 and y==-2)
+        local function point(relative, x, y)
+            local p,r,rp,actualX,actualY=child:GetPoint()
+            assert(child:GetNumPoints()==1 and p=='TOPLEFT' and r==parent and rp==relative
+                and actualX==x and actualY==y)
+        end
+        child:SetPoint('TOPLEFT','QaLuaFrameParent','BOTTOMLEFT',7,8); point('BOTTOMLEFT',7,8)
+        child:SetPoint('TOPLEFT',parent,'9',10); point('TOPLEFT',9,10)
+        child:SetPoint('TOPLEFT','QaLuaFrameParent',11,12); point('TOPLEFT',11,12)
+        child:SetPoint('TOPLEFT','BOTTOMLEFT',13,14); point('BOTTOMLEFT',13,14)
+        child:SetPoint('TOPLEFT',nil,'BOTTOMLEFT',15,16); point('BOTTOMLEFT',15,16)
+        child:SetPoint('TOPLEFT','17',18); point('TOPLEFT',17,18)
+        child:SetPoint('TOPLEFT','$PARENT','TOPLEFT',19,20); point('TOPLEFT',19,20)
+        assert(not QaLuaFrameTexture and not QaLuaFrameGlobalTexture and not QaLuaFrameLabel)
+        rejected('string expected',parent.CreateTexture,parent,'QaLuaFrameTexture','ARTWORK',{})
+        rejected('string expected',parent.CreateFontString,parent,'QaLuaFrameLabel',{},nil)
+        rejected('string expected',CreateTexture,'QaLuaFrameGlobalTexture',parent,'OVERLAY',{})
+        assert(not QaLuaFrameTexture
+            and not QaLuaFrameGlobalTexture and not QaLuaFrameLabel)
+        local texture=parent:CreateTexture('QaLuaFrameTexture','ARTWORK')
+        local label=parent:CreateFontString('QaLuaFrameLabel','OVERLAY')
+        local globalTexture=CreateTexture('QaLuaFrameGlobalTexture',parent,'OVERLAY')
+        assert(texture==QaLuaFrameTexture and texture:GetDrawLayer()=='ARTWORK')
+        assert(label==QaLuaFrameLabel and label:GetDrawLayer()=='OVERLAY' and label:GetFontObject()==nil)
+        assert(globalTexture==QaLuaFrameGlobalTexture and globalTexture:GetDrawLayer()=='OVERLAY')
+        assert(texture:GetName()=='QaLuaFrameTexture' and label:GetName()=='QaLuaFrameLabel')
+        local unnamed=parent:CreateTexture()
+        assert(unnamed:GetName()==nil and unnamed:GetDrawLayer()=='ARTWORK')
+        texture:SetPoint('CENTER','$parent','CENTER',2,3)
+        rejected('number expected',texture.SetPoint,texture,'CENTER','$parent','CENTER',4,{})
+        local p,r,rp,x,y=texture:GetPoint()
+        assert(texture:GetNumPoints()==1 and p=='CENTER' and r==parent and rp=='CENTER' and x==2 and y==3)
+        texture:SetPoint('CENTER',parent,'CENTER',4,5)
+        local _,relative,_,x,y=texture:GetPoint()
+        assert(texture:GetNumPoints()==1 and relative==parent and x==4 and y==5)
+        rejected('string expected',parent.CreateAnimationGroup,parent,{})
+        assert(select('#',parent:GetAnimationGroups())==0)
+        local group=parent:CreateAnimationGroup('QaLuaFrameAnimation')
+        assert(select('#',parent:GetAnimationGroups())==1 and parent:GetAnimationGroups()==group)
+        local anim=group:CreateAnimation('Alpha')
+        anim:SetDuration(.25)
+        assert(group:GetAnimations()==anim and anim:GetDuration()==.25)
+        local log=CreateFrame('ScrollingMessageFrame','QaLuaFrameScroll',UIParent)
+        log:SetInsertMode('BOTTOM')
+        rejected('TOP or BOTTOM expected',log.SetInsertMode,log,'SIDE')
+        rejected('string expected',log.SetInsertMode,log,{})
+        assert(log:GetInsertMode()=='BOTTOM')
+        log:SetInsertMode('TOP'); assert(log:GetInsertMode()=='TOP')
+        log:SetInsertMode('BOTTOM'); assert(log:GetInsertMode()=='BOTTOM')
+        )LUA")));
+    return TestEqual(TEXT("Frame argument handling preserves the Lua stack"), lua_gettop(F.Lua.GetState()), StackTop)
+        && bPassed;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowBoundedFontString, "WowUnreal.Hud.BoundedFontString",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
@@ -4749,7 +5060,7 @@ bool FHudAnimationTimers::RunTest(const FString&)
          <OnFinished>self.finishes=(self.finishes or 0)+1;</OnFinished></Scripts>
        </Animation>
        <Scripts><OnLoad>assert(self.delay.loaded and self:GetDuration()==1); self:Play();</OnLoad>
-        <OnFinished>self.finishes=(self.finishes or 0)+1;</OnFinished></Scripts>
+        <OnFinished>self.finishes=(self.finishes or 0)+1; self.requested=requested;</OnFinished></Scripts>
       </AnimationGroup></Animations></Frame></Ui>)XML";
     TArray<uint8> Bytes; Bytes.Append(reinterpret_cast<const uint8*>(Xml),FCStringAnsi::Strlen(Xml));
     const auto Parsed=FWowFrameXmlParser::ParseXml(Bytes,TEXT("AnimationTimers"));
@@ -4765,16 +5076,16 @@ bool FHudAnimationTimers::RunTest(const FString&)
         assert(TimerOwner.countdown.delay:IsObjectType('Animation') and not TimerOwner.countdown.delay:IsObjectType('AnimationGroup'))
     )LUA")));
     F.Events.TickOnUpdate(.125f);
-    TestTrue(TEXT("Start delay does not fire child handlers early"),F.Lua.ExecuteString(TEXT("assert(not TimerOwner.countdown.delay.starts and TimerOwner.countdown.delay:GetProgress()==0)")));
+    TestTrue(TEXT("The current child has started, but its start delay holds progress at zero"),F.Lua.ExecuteString(TEXT("assert(TimerOwner.countdown.delay.starts==1 and TimerOwner.countdown.delay:GetProgress()==0)")));
     F.Events.TickOnUpdate(.375f);
     TestTrue(TEXT("Nonvisual timers advance and pause like visual animations"),F.Lua.ExecuteString(TEXT("local g=TimerOwner.countdown; assert(g.delay.starts==1 and g.delay:GetProgress()==.5); g:Pause(); assert(g:IsPaused() and g.delay.pauses==1)")));
     F.Events.TickOnUpdate(1.f);
     TestTrue(TEXT("Paused timer progress is retained on resume"),F.Lua.ExecuteString(TEXT("assert(TimerOwner.countdown.delay:GetProgress()==.5); TimerOwner.countdown:Play()")));
     F.Events.TickOnUpdate(.25f);
-    TestTrue(TEXT("Child completion happens before its end delay expires"),F.Lua.ExecuteString(TEXT("local g=TimerOwner.countdown; assert(g:IsPlaying() and g.delay.finishes==1 and not g.finishes)")));
+    TestTrue(TEXT("Active progress reaches one before the child finishes its end delay"),F.Lua.ExecuteString(TEXT("local g=TimerOwner.countdown; assert(g:IsPlaying() and g.delay:GetProgress()==1 and not g.delay.finishes and not g.finishes)")));
     F.Events.TickOnUpdate(.25f);
     TestTrue(TEXT("The group completes once after its end delay"),F.Lua.ExecuteString(TEXT(R"LUA(
-        local g=TimerOwner.countdown; assert(g:IsStopped() and g.finishes==1 and g.delay.finishes==1)
+        local g=TimerOwner.countdown; assert(g:IsStopped() and g.finishes==1 and g.delay.finishes==1 and g.requested==false)
         Ordered=TimerOwner:CreateAnimationGroup(); local a=Ordered:CreateAnimation(); a:SetDuration(.25); a:SetOrder(1)
         local b=Ordered:CreateAnimation('Animation'); b:SetDuration(.5); b:SetOrder(3); b:SetStartDelay(.25)
         assert(a:GetObjectType()=='Animation' and Ordered:GetDuration()==1); b:SetDuration(1); assert(Ordered:GetDuration()==1.5)
@@ -4810,6 +5121,53 @@ bool FHudAnimationTimers::RunTest(const FString&)
         EaseGroup:Stop()
     )LUA")));
     return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudAnimationClock,"WowUnreal.Hud.AnimationClock",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudAnimationClock::RunTest(const FString&)
+{
+    FHudFixture F;
+    TestTrue(TEXT("Set up ordered BOUNCE with unequal delays and a simple REPEAT"),F.Lua.ExecuteString(TEXT(R"LUA(
+        ClockOwner=CreateFrame('Frame','ClockOwner')
+        Bounce=ClockOwner:CreateAnimationGroup(); Bounce:SetLooping('BOUNCE')
+        Sequence={}
+        local function log(value) Sequence[#Sequence+1]=value end
+        local function add(name,order,startDelay,duration,endDelay)
+            local a=Bounce:CreateAnimation('Animation')
+            a:SetOrder(order); a:SetStartDelay(startDelay); a:SetDuration(duration); a:SetEndDelay(endDelay)
+            a:SetScript('OnPlay',function() log(name..'+') end)
+            a:SetScript('OnFinished',function() log(name..'-') end)
+            return a
+        end
+        First=add('first',1,.25,.5,.125)
+        Last=add('last',3,.125,.25,.25)
+        Bounce:SetScript('OnLoop',function(_,direction) log(direction) end)
+        Bounce:Play(); assert(table.concat(Sequence,',')=='first+')
+        Repeat=ClockOwner:CreateAnimationGroup(); Repeat:SetLooping('REPEAT')
+        Pulse=Repeat:CreateAnimation('Animation'); Pulse:SetDuration(.25)
+        Repeat:SetScript('OnLoop',function(self,direction) assert(direction=='FORWARD'); self.loops=(self.loops or 0)+1 end)
+        Repeat:SetScript('OnFinished',function(self,requested) assert(requested==true); self.finishes=(self.finishes or 0)+1 end)
+    )LUA")));
+    F.Events.TickOnUpdate(1.875f);
+    TestTrue(TEXT("One frame reaches the reverse order and uses its former end delay"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(table.concat(Sequence,',')=='first+,first-,last+,last-,last+,REVERSE')
+        assert(First:GetProgress()==0 and Last:GetProgress()==.5 and Last:GetSmoothProgress()==.5)
+    )LUA")));
+    F.Events.TickOnUpdate(1.875f);
+    TestTrue(TEXT("Reverse completion runs in reverse order and keeps the remaining forward time"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(table.concat(Sequence,',')=='first+,first-,last+,last-,last+,REVERSE,last-,first+,first-,first+,FORWARD')
+        assert(First:GetProgress()==1 and Last:GetProgress()==0)
+        Bounce:Stop(); Repeat:Play()
+    )LUA")));
+    F.Events.TickOnUpdate(1.125f);
+    TestTrue(TEXT("Every elapsed repeat fires OnLoop and the remaining fraction is applied within the tick"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(Repeat.loops==4 and Pulse:GetProgress()==.5 and Pulse:GetSmoothProgress()==.5)
+        Repeat:Finish()
+    )LUA")));
+    F.Events.TickOnUpdate(.125f);
+    return TestTrue(TEXT("An explicit finish stops at the pass boundary with requested=true"),F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(Repeat:IsStopped() and Repeat.loops==4 and Repeat.finishes==1)
+    )LUA")));
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudGlyphSockets,"WowUnreal.Hud.GlyphSockets",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)

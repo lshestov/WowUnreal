@@ -271,7 +271,8 @@ void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 Sender
 #endif
     const uint32 LineId = RecordChat(Type, SenderGuid, SenderContext, ChannelId, SenderName, Body, Channel, LocalGuid);
 	FireEvent(Event, {Body,SenderName,LanguageName,Display,TEXT(""),Flags,FString::FromInt(ChannelId),FString::FromInt(ChannelNumber),Channel,TEXT(""),LexToString(LineId),
-		FString::Printf(TEXT("0x%016llX"),SenderGuid)});
+        (SenderGuid & 0xF000000000000000ull) == 0 && (SenderGuid & 0xF07FFFFFFFFFFFFFull) != 0
+            ? FString::Printf(TEXT("0x%016llX"), SenderGuid) : FString()});
 }
 
 void FWowEventSystem::FireExperienceGain(FWowPacketHandler& Packets, const FWowExperienceGain& Gain)
@@ -575,6 +576,8 @@ void FWowEventSystem::SetFrameScript(int64 Handle, const FString& ScriptName, co
 		Params = TEXT("self, button, ...");
 	else if (ScriptName == TEXT("OnValueChanged"))
 		Params = TEXT("self, value, ...");
+    else if (ScriptName == TEXT("OnColorSelect"))
+        Params = TEXT("self, r, g, b, ...");
 	else if (ScriptName == TEXT("OnTextChanged"))
 		Params = TEXT("self, userInput, ...");
 	else if (ScriptName == TEXT("OnMouseWheel"))
@@ -716,10 +719,10 @@ void FWowEventSystem::CreateFrameObject(int64 Handle, const FString& FrameName, 
 			lua_pushstring(L, UTF8Name.Get());
 			lua_setfield(L, AbsTableIndex, "__name");
 		}
-		if (FrameManager)
+		const auto* Definition = FrameManager ? FrameManager->GetFrameDef(Handle) : nullptr;
+		if (Definition)
 		{
-			const auto* Definition = FrameManager->GetFrameDef(Handle);
-			if (Definition && Definition->bAnonymous)
+			if (Definition->bAnonymous)
 			{
 				lua_pushnil(L);
 				lua_setfield(L, AbsTableIndex, "__name");
@@ -756,7 +759,8 @@ void FWowEventSystem::CreateFrameObject(int64 Handle, const FString& FrameName, 
 			}
 		}
 
-		luaL_getmetatable(L, WowLuaApi::FRAME_METATABLE);
+		luaL_getmetatable(L, Definition && Definition->Type == EWowFrameType::ColorSelect
+            ? WowLuaApi::COLOR_SELECT_METATABLE : WowLuaApi::FRAME_METATABLE);
 		if (!lua_isnil(L, -1))
 		{
 			lua_setmetatable(L, AbsTableIndex);
@@ -811,12 +815,18 @@ void FWowEventSystem::CreateFrameObject(int64 Handle, const FString& FrameName, 
 #endif
 }
 
-bool FWowEventSystem::PushFrameObject(int64 Handle)
+bool FWowEventSystem::PushFrameObject(int64 Handle, lua_State* TargetState)
 {
 #if HAS_LUA
-    if(LuaVM && LuaVM->GetState()) if(const auto* Ref=FrameObjectRefs.Find(Handle)) { lua_rawgeti(LuaVM->GetState(),LUA_REGISTRYINDEX,*Ref); return true; }
+	lua_State* L = TargetState ? TargetState : (LuaVM ? LuaVM->GetState() : nullptr);
+	const int32* Ref = FrameObjectRefs.Find(Handle);
+	if (L && Ref)
+	{
+		lua_rawgeti(L, LUA_REGISTRYINDEX, *Ref);
+		return true;
+	}
 #endif
-    return false;
+	return false;
 }
 
 void FWowEventSystem::AliasGlobalObject(const FString& ExistingName, const FString& AliasName)
@@ -1195,7 +1205,7 @@ bool FWowEventSystem::RunFrameScript(int64 Handle, const FString& ScriptName, co
 	// Preserve the numeric/boolean contracts used by FrameXML controls.
 	for (const FString& Arg : StringArgs)
 	{
-		if(ScriptName==TEXT("OnMinMaxChanged") || ScriptName==TEXT("OnCursorChanged") || ScriptName==TEXT("OnMouseWheel") || ScriptName==TEXT("OnVerticalScroll") || ScriptName==TEXT("OnHorizontalScroll") || ScriptName==TEXT("OnValueChanged") || ScriptName==TEXT("OnSizeChanged") || ScriptName==TEXT("OnScrollRangeChanged") || ScriptName==TEXT("OnTooltipAddMoney")) lua_pushnumber(L,FCString::Atod(*Arg));
+		if(ScriptName==TEXT("OnMinMaxChanged") || ScriptName==TEXT("OnCursorChanged") || ScriptName==TEXT("OnMouseWheel") || ScriptName==TEXT("OnVerticalScroll") || ScriptName==TEXT("OnHorizontalScroll") || ScriptName==TEXT("OnValueChanged") || ScriptName==TEXT("OnSizeChanged") || ScriptName==TEXT("OnScrollRangeChanged") || ScriptName==TEXT("OnTooltipAddMoney") || ScriptName==TEXT("OnColorSelect")) lua_pushnumber(L,FCString::Atod(*Arg));
 		else if(ScriptName==TEXT("OnEnter") || ScriptName==TEXT("OnLeave") || ScriptName==TEXT("OnTextChanged")) lua_pushboolean(L,FCString::Atoi(*Arg)!=0);
 		else { FTCHARToUTF8 UTF8Arg(*Arg); lua_pushstring(L,UTF8Arg.Get()); }
 	}

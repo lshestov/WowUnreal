@@ -1,0 +1,17 @@
+{
+  "description": "Toggle the stock Say Color Classes checkbox and exercise GetColoredName with the offline fixture's known player.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and ChatConfigChatSettingsLeftCheckBox1ColorClasses and UnitGUID('player')","timeout":30},
+    {"op":"lua","code":"local guid=UnitGUID('player'); local class,token,race,raceFile,gender,name,realm=GetPlayerInfoByGUID(guid); assert(class=='Warrior' and token=='WARRIOR' and race=='Dwarf' and raceFile=='Dwarf' and gender==2 and name=='Aster' and realm==''); assert(select('#',GetPlayerInfoByGUID('0x0000000000FFFFFF'))==0 and select('#',GetPlayerInfoByGUID('0xF130000000000001'))==0 and not pcall(GetPlayerInfoByGUID,'invalid')); function QAColorName(kind,guid) return GetColoredName('CHAT_MSG_'..kind,'QA','Aster','','','','','',0,'','','',guid) end; QAPaletteOldSayFlag=ChatTypeInfo.SAY.colorNameByClass; QAPaletteOldYellFlag=ChatTypeInfo.YELL.colorNameByClass; QAPaletteSayBody={GetMessageTypeColor('SAY')}; SetChatColorNameByClass('SAY',false); SetChatColorNameByClass('YELL',false); FCF_Tab_OnClick(ChatFrame1Tab,'RightButton'); CloseDropDownMenus(); ShowUIPanel(ChatConfigFrame)"},
+    {"op":"lua_wait","condition":"ChatConfigChatSettingsLeftCheckBox1ColorClasses:IsVisible() and not ChatConfigChatSettingsLeftCheckBox1ColorClasses:GetChecked()","timeout":5},
+    {"op":"click_frame","name":"ChatConfigChatSettingsLeftCheckBox1ColorClasses"},
+    {"op":"lua","code":"local guid=UnitGUID('player'); local text=QAColorName('SAY',guid); assert(ChatTypeInfo.SAY.colorNameByClass==true and text:find('|cff%x%x%x%x%x%xAster|r') and QAColorName('YELL',guid)=='Aster' and QAColorName('SAY','0x0000000000FFFFFF')=='Aster'); local r,g,b=GetMessageTypeColor('SAY'); assert(r==QAPaletteSayBody[1] and g==QAPaletteSayBody[2] and b==QAPaletteSayBody[3]); ChatFrame1:AddMessage(text..': unchanged Say message body',r,g,b)"},
+    {"op":"capture","name":"01-stock-say-class-name"},
+    {"op":"click_frame","name":"ChatConfigChatSettingsLeftCheckBox1ColorClasses"},
+    {"op":"lua","code":"assert(ChatTypeInfo.SAY.colorNameByClass==false and QAColorName('SAY',UnitGUID('player'))=='Aster'); SetChatColorNameByClass('SAY',not not QAPaletteOldSayFlag); SetChatColorNameByClass('YELL',not not QAPaletteOldYellFlag); HideUIPanel(ChatConfigFrame); print('QA_STOCK_CHAT_CLASS_COLOR')"}
+  ]
+}

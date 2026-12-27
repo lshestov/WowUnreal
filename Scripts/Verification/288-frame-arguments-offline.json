@@ -1,0 +1,18 @@
+{
+  "description": "Caught FrameXML argument errors followed by successful calls in offline HUD",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "UIParent and PlayerFrame and PlayerFrame:IsVisible()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local function rejected(expected, fn, ...)\nlocal ok, message=pcall(fn,...)\nassert(not ok and type(message)=='string' and message:find(expected,1,true))\nend\nlocal parent=CreateFrame('Frame','QaLuaFrameParent',UIParent)\nlocal child=CreateFrame('Frame','QaLuaFrameChild',parent)\nparent:SetSize(160,100); parent:SetPoint('CENTER')\nchild:SetSize(30,20)\nlocal points=child:GetNumPoints()\nrejected('number expected',child.SetPoint,child,'TOPLEFT','QaLuaFrameParent','TOPLEFT',5,{})\nassert(child:GetNumPoints()==points)\nchild:SetPoint('TOPLEFT','QaLuaFrameParent','TOPLEFT',5,6)\nlocal point,relative,anchor,x,y=child:GetPoint()\nassert(point=='TOPLEFT' and relative==parent and anchor=='TOPLEFT' and x==5 and y==6)\nassert(not QaLuaFrameTexture and not QaLuaFrameLabel)\nrejected('string expected',parent.CreateTexture,parent,'QaLuaFrameTexture','ARTWORK',{})\nrejected('string expected',parent.CreateFontString,parent,'QaLuaFrameLabel',{},nil)\nassert(not QaLuaFrameTexture and not QaLuaFrameLabel)\nlocal texture=parent:CreateTexture('QaLuaFrameTexture','ARTWORK')\nlocal label=parent:CreateFontString('QaLuaFrameLabel','OVERLAY')\nassert(texture==QaLuaFrameTexture and texture:GetDrawLayer()=='ARTWORK')\nassert(label==QaLuaFrameLabel and label:GetDrawLayer()=='OVERLAY')\nrejected('string expected',parent.CreateAnimationGroup,parent,{})\nassert(select('#',parent:GetAnimationGroups())==0)\nlocal group=parent:CreateAnimationGroup('QaLuaFrameAnimation')\nassert(select('#',parent:GetAnimationGroups())==1 and parent:GetAnimationGroups()==group)\nlocal anim=group:CreateAnimation('Alpha')\nanim:SetDuration(.25)\nassert(group:GetAnimations()==anim and anim:GetDuration()==.25)\nlocal log=CreateFrame('ScrollingMessageFrame','QaLuaFrameScroll',UIParent)\nlog:SetInsertMode('BOTTOM')\nrejected('TOP or BOTTOM expected',log.SetInsertMode,log,'SIDE')\nrejected('string expected',log.SetInsertMode,log,{})\nassert(log:GetInsertMode()=='BOTTOM')\nlog:SetInsertMode('TOP'); assert(log:GetInsertMode()=='TOP')\nlog:SetInsertMode('BOTTOM'); assert(log:GetInsertMode()=='BOTTOM')"
+    }
+  ]
+}

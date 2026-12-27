@@ -1,0 +1,107 @@
+{
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "description": "Deliver two genuine achievement completions from the local QA realm and capture stock cold and warm notifications.",
+  "qaPacketFrames": [
+    {
+      "name": "goingDownEarned",
+      "direction": "rx",
+      "opcode": "0468",
+      "minBytes": 14,
+      "maxBytes": 21,
+      "phase": "going-down"
+    },
+    {
+      "name": "questsAchievementEarned",
+      "direction": "rx",
+      "opcode": "0468",
+      "minBytes": 14,
+      "maxBytes": 21,
+      "phase": "quests-completed"
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq'), 'Expected the disposable primary character')\nassert(not IsAddOnLoaded('Blizzard_AchievementUI') and not AchievementFrame and not AchievementAlertFrame1, 'Expected cold stock achievement UI')\nassert(type(AlertFrame:GetScript('OnEvent')) == 'function' and AlertFrame:IsEventRegistered('ACHIEVEMENT_EARNED'), 'Stock AlertFrame is not subscribed')\nfor _, id in ipairs({964, 503}) do\n    local found, name, points, completed = GetAchievementInfo(id)\n    assert(found == id and name ~= '' and points > 0 and not completed, 'Unexpected starting DBC or achievement state')\nend\nQAColdAchievement = {loads = 0, earned = {}}\nlocal observer = CreateFrame('Frame', nil, UIParent)\nobserver:RegisterEvent('ACHIEVEMENT_EARNED')\nobserver:RegisterEvent('ADDON_LOADED')\nobserver:SetScript('OnEvent', function(self, event, value)\n    if event == 'ADDON_LOADED' and value == 'Blizzard_AchievementUI' then\n        QAColdAchievement.loads = QAColdAchievement.loads + 1\n        QAColdAchievement.loadedBeforeAlert = not AchievementAlertFrame1\n    elseif event == 'ACHIEVEMENT_EARNED' then\n        table.insert(QAColdAchievement.earned, value)\n    end\nend)\nfunction QAColdAchievement.checkToast(id, eventCount)\n    local state, toast = QAColdAchievement, AchievementAlertFrame1\n    local _, title, points, completed, _, _, _, _, _, icon = GetAchievementInfo(id)\n    assert(state.loads == 1 and state.loadedBeforeAlert and IsAddOnLoaded('Blizzard_AchievementUI'), 'Expected one demand load before creating the toast')\n    assert(AchievementFrame and not AchievementFrame:IsShown(), 'Achievement panel should stay closed')\n    assert(type(AchievementShield_OnLoad) == 'function' and toast and toast.id == id and toast:IsVisible(), 'Expected stock toast for the earned achievement')\n    assert(#state.earned == eventCount and state.earned[eventCount] == id, 'Unexpected ACHIEVEMENT_EARNED arguments or count')\n    assert(completed and AchievementAlertFrame1Name:GetText() == title, 'Toast title does not match local achievement')\n    assert(tonumber(AchievementAlertFrame1Shield.points:GetText()) == points and AchievementAlertFrame1Shield.icon:GetTexture(), 'Stock achievement shield did not initialize')\n    assert(AchievementAlertFrame1IconTexture:GetTexture() == icon, 'Stock toast lost the achievement icon')\n    print('QA_ACHIEVEMENT_TOAST', id, eventCount, state.loads)\nend\nSendChatMessage('.gm off', 'SAY')"
+    },
+    {
+      "op": "capture",
+      "name": "01-server-cold"
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('player'); print('QA_MOVE going-down'); SendChatMessage('.achievement add 964','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "AchievementAlertFrame1 and AchievementAlertFrame1:IsVisible() and AchievementAlertFrame1:GetAlpha() > .99",
+      "timeout": 35
+    },
+    {
+      "op": "wait",
+      "seconds": 1.15
+    },
+    {
+      "op": "lua",
+      "code": "QAColdAchievement.checkToast(964, 1)"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "AchievementAlertFrame1IconTexture",
+      "label": "server-first-icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "capture",
+      "name": "02-server-first-earn"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not AchievementAlertFrame1:IsShown()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "03-server-first-dismissed"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE quests-completed'); SendChatMessage('.achievement add 503','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "AchievementAlertFrame1.id == 503 and AchievementAlertFrame1:IsVisible() and AchievementAlertFrame1:GetAlpha() > .99",
+      "timeout": 35
+    },
+    {
+      "op": "wait",
+      "seconds": 1.15
+    },
+    {
+      "op": "lua",
+      "code": "QAColdAchievement.checkToast(503, 2)"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "AchievementAlertFrame1IconTexture",
+      "label": "server-warm-icon",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "capture",
+      "name": "04-server-warm-earn"
+    }
+  ]
+}

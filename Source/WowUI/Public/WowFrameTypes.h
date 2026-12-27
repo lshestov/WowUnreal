@@ -55,6 +55,8 @@ struct FWowAnimationDef
     TArray<FWowAnimationDef> Children;
 };
 
+enum class EWowColorSelectPart : uint8 { None, Wheel, WheelThumb, Value, ValueThumb };
+
 /** A texture element within a layer */
 struct FWowTextureElement
 {
@@ -67,6 +69,7 @@ struct FWowTextureElement
     float Alpha=1.f;
 	bool bAdditive = false;
     bool bSliderThumb=false;
+    EWowColorSelectPart ColorSelectPart = EWowColorSelectPart::None;
 	FString Name;
 	FString ParentKey;
 	FString File;
