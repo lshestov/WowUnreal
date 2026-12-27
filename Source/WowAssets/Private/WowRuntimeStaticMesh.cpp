@@ -6,6 +6,15 @@
 #include "StaticMeshAttributes.h"
 #include "PhysicsEngine/BodySetup.h"
 
+static void InitRuntimeVertexBuffer(FStaticMeshVertexBuffer& Buffer, const TArray<FStaticMeshBuildVertex>& Vertices,
+    int32 NumUVChannels)
+{
+    // UE 5.7's array overload builds a view of all MAX_STATIC_TEXCOORDS slots.
+    auto View = MakeConstMeshBuildVertexView(Vertices);
+    View.UVs.SetNum(FMath::Min(View.UVs.Num(), NumUVChannels), EAllowShrinking::No);
+    Buffer.Init(View, /*bNeedsCPUAccess=*/false);
+}
+
 TUniquePtr<FStaticMeshRenderData> FWowRuntimeStaticMesh::Prepare(const FMeshDescription& Description,
     bool VertexColors, bool CastShadow, bool bEncodeVertexColorsAsSRGB)
 {
@@ -42,7 +51,7 @@ TUniquePtr<FStaticMeshRenderData> FWowRuntimeStaticMesh::Prepare(const FMeshDesc
         Lod.Sections.Add(Section);
     }
     Lod.VertexBuffers.PositionVertexBuffer.Init(Vertices,false);
-    Lod.VertexBuffers.StaticMeshVertexBuffer.Init(Vertices,UVs.GetNumChannels(),false);
+    InitRuntimeVertexBuffer(Lod.VertexBuffers.StaticMeshVertexBuffer, Vertices, UVs.GetNumChannels());
     Lod.IndexBuffer.SetIndices(Indices,EIndexBufferStride::AutoDetect);
     if(VertexColors) Lod.VertexBuffers.ColorVertexBuffer.Init(Vertices);
     Lod.MaxDeviation=0; Lod.bBuffersInlined=true; Lod.bIsOptionalLOD=false; Lod.bHasColorVertexData=VertexColors;
@@ -69,7 +78,9 @@ TUniquePtr<FStaticMeshRenderData> FWowRuntimeStaticMesh::PrepareSurface(const TA
     }
     TArray<uint32> Indices; Indices.Reserve(SourceIndices.Num()); for(int32 Index:SourceIndices) Indices.Add(Index);
     FStaticMeshSection Section; Section.NumTriangles=Indices.Num()/3; Section.MaxVertexIndex=FMath::Max(0,Vertices.Num()-1); Section.bCastShadow=false; Lod.Sections.Add(Section);
-    Lod.VertexBuffers.PositionVertexBuffer.Init(Vertices,false); Lod.VertexBuffers.StaticMeshVertexBuffer.Init(Vertices,1,false); Lod.IndexBuffer.SetIndices(Indices,EIndexBufferStride::AutoDetect);
+    Lod.VertexBuffers.PositionVertexBuffer.Init(Vertices,false);
+    InitRuntimeVertexBuffer(Lod.VertexBuffers.StaticMeshVertexBuffer, Vertices, 1);
+    Lod.IndexBuffer.SetIndices(Indices,EIndexBufferStride::AutoDetect);
     if(LiquidColors) Lod.VertexBuffers.ColorVertexBuffer.Init(Vertices);
     Lod.MaxDeviation=0; Lod.bBuffersInlined=true; Lod.bIsOptionalLOD=false; Lod.bHasColorVertexData=LiquidColors!=nullptr;
     Data->Bounds=FBoxSphereBounds(Bounds); Lod.SourceMeshBounds=Data->Bounds; Data->ScreenSize[0].Default=1; Data->NumInlinedLODs=1; Data->CurrentFirstLODIdx=0;

@@ -1,0 +1,38 @@
+{
+  "steps": [
+    {
+      "name": "forge-composite-ice",
+      "map": 632,
+      "initial": 1,
+      "position": [
+        5196.02605,
+        2126.08763,
+        656.16609
+      ],
+      "target": [
+        5197.33834,
+        2123.46893,
+        654.25027
+      ],
+      "duration": 1,
+      "settle": 3
+    },
+    {
+      "name": "forge-composite-mixed",
+      "map": 632,
+      "initial": 0,
+      "position": [
+        5147.86711,
+        2106.84899,
+        652.78949
+      ],
+      "target": [
+        5148.0899,
+        2104.97958,
+        652.11446
+      ],
+      "duration": 1,
+      "settle": 3
+    }
+  ]
+}

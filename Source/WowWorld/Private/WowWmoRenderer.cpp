@@ -79,7 +79,14 @@ FString FWowWmoRenderer::GetGroupPath(const FString& RootPath, int32 GroupIndex)
 }
 
 FWowPreparedWmoGroup::~FWowPreparedWmoGroup()=default;
-static TUniquePtr<FStaticMeshRenderData> PrepareWmoGeometry(const FWmoGroupData& GroupData,const TArray<FLinearColor>& Lighting)
+
+static bool HasCompositeLayer(const FWmoMaterial& Material)
+{
+    return Material.Shader == 6 && !Material.TexturePath2.IsEmpty();
+}
+
+static TUniquePtr<FStaticMeshRenderData> PrepareWmoGeometry(const FWmoGroupData& GroupData,
+    const FWmoRootData& RootData, const TArray<FLinearColor>& Lighting)
 {
     FMeshDescription MeshDesc;
     FStaticMeshAttributes Attributes(MeshDesc);
@@ -93,6 +100,14 @@ static TUniquePtr<FStaticMeshRenderData> PrepareWmoGeometry(const FWmoGroupData&
     TVertexInstanceAttributesRef<float> VertexInstanceBinormalSigns = Attributes.GetVertexInstanceBinormalSigns();
     TVertexInstanceAttributesRef<FVector2f> VertexInstanceUVs = Attributes.GetVertexInstanceUVs();
     TVertexInstanceAttributesRef<FVector4f> VertexInstanceColors = Attributes.GetVertexInstanceColors();
+    const bool bHasCompositeLayers = GroupData.Batches.ContainsByPredicate([&RootData](const FWmoGroupData::FBatch& Batch)
+    {
+        return RootData.Materials.IsValidIndex(Batch.MaterialIndex) && HasCompositeLayer(RootData.Materials[Batch.MaterialIndex]);
+    });
+    if (bHasCompositeLayers)
+    {
+        VertexInstanceUVs.SetNumChannels(3);
+    }
 
     // Create vertices and instances
     TArray<FVertexInstanceID> VertexInstanceIDs;
@@ -140,6 +155,17 @@ static TUniquePtr<FStaticMeshRenderData> PrepareWmoGeometry(const FWmoGroupData&
             ? FVector2f(GroupData.TexCoords[i].X, GroupData.TexCoords[i].Y)
             : FVector2f(0, 0);
         VertexInstanceUVs.Set(InstID, 0, UV);
+        if (bHasCompositeLayers)
+        {
+            // UV1 samples the second layer. UV2.x carries the secondary MOCV alpha
+            // independently of the primary vertex lighting and its portal weight.
+            const FVector2f SecondaryUV = GroupData.SecondaryTexCoords.IsValidIndex(i)
+                ? FVector2f(GroupData.SecondaryTexCoords[i]) : FVector2f::ZeroVector;
+            const float Blend = GroupData.CompositeBlendWeights.IsValidIndex(i)
+                ? GroupData.CompositeBlendWeights[i] / 255.f : 0.f;
+            VertexInstanceUVs.Set(InstID, 1, SecondaryUV);
+            VertexInstanceUVs.Set(InstID, 2, FVector2f(Blend, 0.f));
+        }
 
         if (Lighting.IsValidIndex(i))
         {
@@ -194,7 +220,7 @@ TSharedPtr<FWowPreparedWmoGroup> FWowWmoRenderer::PrepareGroup(FMpqManager* Mpq,
     Result->Data=MakeShared<FWmoGroupData>(FWmoParser::ParseGroup(Raw));
     if(!Result->Data->bIsValid || Result->Data->Vertices.IsEmpty() || Result->Data->Indices.IsEmpty()){Result->Data.Reset(); return Result;}
     Result->Lighting=FWowWmoLighting::Prepare(Root,*Result->Data);
-    Result->RenderData=PrepareWmoGeometry(*Result->Data,Result->Lighting);
+    Result->RenderData=PrepareWmoGeometry(*Result->Data,Root,Result->Lighting);
     return Result;
 }
 
@@ -504,23 +530,29 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
 
                 if (Tex)
                 {
-                    // The environment effects use base alpha as a reflection mask.
-                    // The opaque path can reproduce both effects without relying on the
-                    // renderer's masked approximation of transparent WMO batches.
-                    const bool bEnvironment = WmoMat.BlendMode == 0 &&
-                        (WmoMat.Shader == 3 || WmoMat.Shader == 5) && !WmoMat.TexturePath2.IsEmpty();
-                    UMaterial* EnvironmentMat = bEnvironment
-                        ? LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowWmoEnvironment"))
-                        : nullptr;
-                    UTexture2D* EnvironmentTex = EnvironmentMat
+                    const bool bComposite = HasCompositeLayer(WmoMat);
+                    UMaterial* EffectMat = nullptr;
+                    if (bComposite)
+                    {
+                        EffectMat = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowWmoComposite"));
+                    }
+                    else if (WmoMat.BlendMode == 0 && (WmoMat.Shader == 3 || WmoMat.Shader == 5) && !WmoMat.TexturePath2.IsEmpty())
+                    {
+                        // Base alpha is the reflection mask for both environment effects.
+                        EffectMat = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowWmoEnvironment"));
+                    }
+                    UTexture2D* EffectTex = EffectMat
                         ? FWowTerrainMaterial::LoadBlpTexture(WmoMat.TexturePath2, Mpq, Cache, /*bUseAuthoredMips=*/true)
                         : nullptr;
-                    UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(EnvironmentTex ? EnvironmentMat : BaseMat, SM);
+                    UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(EffectTex ? EffectMat : BaseMat, SM);
                     MID->SetTextureParameterValue(FName(TEXT("Layer0Texture")), Tex);
-                    if (EnvironmentTex)
+                    if (EffectTex)
                     {
-                        MID->SetTextureParameterValue(TEXT("EnvironmentTexture"), EnvironmentTex);
-                        MID->SetScalarParameterValue(TEXT("TintEnvironmentWithBase"), WmoMat.Shader == 5 ? 1.f : 0.f);
+                        MID->SetTextureParameterValue(bComposite ? TEXT("Layer1Texture") : TEXT("EnvironmentTexture"), EffectTex);
+                        if (!bComposite)
+                        {
+                            MID->SetScalarParameterValue(TEXT("TintEnvironmentWithBase"), WmoMat.Shader == 5 ? 1.f : 0.f);
+                        }
                     }
                     MID->SetScalarParameterValue(TEXT("UseTextureAlpha"), WmoMat.BlendMode != 0 ? 1.f : 0.f);
                     MID->SetScalarParameterValue(TEXT("ShowBackfaces"), (WmoMat.Flags & 0x4) ? 1.f : 0.f);
@@ -534,7 +566,7 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
                     MID->SetVectorParameterValue(TEXT("WmoAmbient"),(RootData.Flags&2) || GroupData.VertexColors.IsEmpty()?FLinearColor::Black:FLinearColor(RootData.AmbientColor.R/255.f,RootData.AmbientColor.G/255.f,RootData.AmbientColor.B/255.f));
                     MID->SetScalarParameterValue(TEXT("Unlit"), bUnlit ? 1.f : 0.f);
                     // These effects have no separate light-driven specular term.
-                    if (WmoMat.Shader == 0 || WmoMat.Shader == 4 || EnvironmentTex)
+                    if (WmoMat.Shader == 0 || WmoMat.Shader == 4 || WmoMat.Shader == 6 || EffectTex)
                     {
                         MID->SetScalarParameterValue(TEXT("Specular"), 0.f);
                     }
@@ -551,7 +583,7 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
 
     // Rendering buffers need neither editor topology commits nor an imported
     // physics body: original WMO collision is a separate procedural component.
-    FWowRuntimeStaticMesh::Initialize(SM,Prepared?MoveTemp(Prepared->RenderData):PrepareWmoGeometry(GroupData,Lighting),SectionMaterials);
+    FWowRuntimeStaticMesh::Initialize(SM,Prepared?MoveTemp(Prepared->RenderData):PrepareWmoGeometry(GroupData,RootData,Lighting),SectionMaterials);
 
     if(Cache) Cache->CacheMesh(CacheKey,SM);
     return SM;

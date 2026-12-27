@@ -59,6 +59,7 @@ struct WOWDATA_API FWmoGroupData
     TArray<FVector> Vertices;
     TArray<FVector> Normals;
     TArray<FVector2D> TexCoords;
+    TArray<FVector2D> SecondaryTexCoords;
     TArray<uint16> Indices;
     struct FTriangleMaterial { uint8 Flags = 0; uint8 Material = 0; };
     TArray<FTriangleMaterial> TriangleMaterials;
@@ -69,6 +70,7 @@ struct WOWDATA_API FWmoGroupData
         return (Face.Flags & 0x08) || ((Face.Flags & 0x20) && !(Face.Flags & 0x04)) || Face.Material == 0xFF;
     }
     TArray<FColor> VertexColors;
+    TArray<uint8> CompositeBlendWeights;
     struct FBatch { uint32 IndexStart=0; uint16 IndexCount=0; uint16 VertexStart=0; uint16 VertexEnd=0; uint8 MaterialIndex=0; };
     TArray<FBatch> Batches;
     FBox BoundingBox = FBox(ForceInit);

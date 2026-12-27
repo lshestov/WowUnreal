@@ -519,6 +519,13 @@ FWmoGroupData FWmoParser::ParseGroup(const TArray<uint8>& Data)
         return Result;
     }
 
+    constexpr uint32 HasPrimaryColors = 0x4;
+    constexpr uint32 HasSecondaryColors = 0x01000000;
+    constexpr uint32 HasSecondaryTexCoords = 0x02000000;
+    const bool bHasSecondaryColors = (Result.Flags & HasSecondaryColors) != 0;
+    int32 ColorChannel = bHasSecondaryColors && !(Result.Flags & HasPrimaryColors) ? 1 : 0;
+    int32 TexCoordChannel = 0;
+
     // Now iterate sub-chunks inside MOGP
     Offset = MogpDataStart;
     while (Offset + 8 <= MogpDataEnd)
@@ -588,20 +595,20 @@ FWmoGroupData FWmoParser::ParseGroup(const TArray<uint8>& Data)
         }
         else if (ChunkMagic == WMO_MOTV)
         {
-            // Texture coordinates: 2 floats (8 bytes) each
-            // Only store the first MOTV set (some groups have two)
-            if (Result.TexCoords.Num() == 0)
+            if (TexCoordChannel == 0 || (TexCoordChannel == 1 && (Result.Flags & HasSecondaryTexCoords)))
             {
+                auto& TexCoords = TexCoordChannel == 0 ? Result.TexCoords : Result.SecondaryTexCoords;
                 const uint32 NumCoords = ChunkSize / 8;
-                Result.TexCoords.SetNumUninitialized(NumCoords);
+                TexCoords.SetNumUninitialized(NumCoords);
                 uint32 Off = ChunkStart;
                 for (uint32 i = 0; i < NumCoords; i++)
                 {
                     const float U = ReadFloat(Base, Off, DataSize);
                     const float V = ReadFloat(Base, Off, DataSize);
-                    Result.TexCoords[i] = FVector2D(U, V);
+                    TexCoords[i] = FVector2D(U, V);
                 }
             }
+            ++TexCoordChannel;
         }
         else if (ChunkMagic == WMO_MOBA)
         {
@@ -627,8 +634,7 @@ FWmoGroupData FWmoParser::ParseGroup(const TArray<uint8>& Data)
         else if (ChunkMagic == WMO_MOCV)
         {
             // Vertex colors: BGRA, 4 bytes each
-            // Only store the first MOCV set
-            if (Result.VertexColors.Num() == 0)
+            if (ColorChannel == 0)
             {
                 const uint32 NumColors = ChunkSize / 4;
                 Result.VertexColors.SetNumUninitialized(NumColors);
@@ -642,6 +648,17 @@ FWmoGroupData FWmoParser::ParseGroup(const TArray<uint8>& Data)
                     Result.VertexColors[i] = FColor(R, G, B, A);
                 }
             }
+            else if (ColorChannel == 1 && bHasSecondaryColors)
+            {
+                // MapObjComposite uses only the secondary color's alpha.
+                const uint32 NumColors = ChunkSize / 4;
+                Result.CompositeBlendWeights.SetNumUninitialized(NumColors);
+                for (uint32 i = 0; i < NumColors; ++i)
+                {
+                    Result.CompositeBlendWeights[i] = Base[ChunkStart + 4 * i + 3];
+                }
+            }
+            ++ColorChannel;
         }
 
         else if (ChunkMagic == WMO_MLIQ)

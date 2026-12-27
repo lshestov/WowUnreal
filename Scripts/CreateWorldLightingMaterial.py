@@ -4,7 +4,7 @@ import unreal
 editing = unreal.MaterialEditingLibrary
 
 
-def build(name, environment=False):
+def build(name, environment=False, composite=False):
     path = '/Game/Materials/' + name
     asset = unreal.load_asset(path)
     if asset is None:
@@ -97,6 +97,43 @@ return Fill + max(0, combinedLinear - reference);''')
     texture = node(unreal.MaterialExpressionTextureSampleParameter2D)
     texture.set_editor_property('parameter_name', 'Layer0Texture')
     texture.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
+    surface_rgb = (texture, 'RGB')
+    surface_alpha = (texture, 'A')
+    if composite:
+        secondary_uv = node(unreal.MaterialExpressionTextureCoordinate)
+        secondary_uv.set_editor_property('coordinate_index', 1)
+        secondary = node(unreal.MaterialExpressionTextureSampleParameter2D)
+        secondary.set_editor_property('parameter_name', 'Layer1Texture')
+        secondary.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
+        connect(secondary_uv, '', secondary, 'UVs')
+
+        blend_uv = node(unreal.MaterialExpressionTextureCoordinate)
+        blend_uv.set_editor_property('coordinate_index', 2)
+        weight = node(unreal.MaterialExpressionComponentMask)
+        weight.set_editor_property('r', True)
+        weight.set_editor_property('g', False)
+        weight.set_editor_property('b', False)
+        weight.set_editor_property('a', False)
+        connect(blend_uv, '', weight, 'Input')
+
+        # MapObjComposite blends the two BLPs in encoded color before WMO lighting.
+        # Secondary MOCV alpha weights layer 0. Neither BLP alpha drives this blend.
+        color = custom('Wrath WMO composite layers', unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                       Layer0=(texture, 'RGB'), Layer1=(secondary, 'RGB'), Weight=(weight, ''))
+        color.set_editor_property('code', '''float3 base = saturate(Layer0);
+float3 layer = saturate(Layer1);
+float3 baseEncoded = lerp(12.92 * base, 1.055 * pow(base, 1.0 / 2.4) - 0.055, step(0.0031308, base));
+float3 layerEncoded = lerp(12.92 * layer, 1.055 * pow(layer, 1.0 / 2.4) - 0.055, step(0.0031308, layer));
+float3 blended = lerp(layerEncoded, baseEncoded, Weight);
+return lerp(blended / 12.92, pow((blended + 0.055) / 1.055, 2.4), step(0.04045, blended));''')
+        surface_rgb = (color, '')
+
+        alpha = node(unreal.MaterialExpressionLinearInterpolate)
+        connect(secondary, 'A', alpha, 'A')
+        connect(texture, 'A', alpha, 'B')
+        connect(weight, '', alpha, 'Alpha')
+        surface_alpha = (alpha, '')
+
     vertex = node(unreal.MaterialExpressionVertexColor)
     white = node(unreal.MaterialExpressionConstant3Vector)
     white.set_editor_property('constant', unreal.LinearColor(1, 1, 1, 1))
@@ -116,7 +153,7 @@ return Fill + max(0, combinedLinear - reference);''')
     connect(vertex, '', tint, 'B')
     connect(strength, '', tint, 'Alpha')
     surface = node(unreal.MaterialExpressionMultiply)
-    connect(texture, 'RGB', surface, 'A')
+    connect(*surface_rgb, surface, 'A')
     connect(tint, '', surface, 'B')
     base = node(unreal.MaterialExpressionMultiply)
     connect(surface, '', base, 'A')
@@ -129,7 +166,7 @@ return Fill + max(0, combinedLinear - reference);''')
     opaque = node(unreal.MaterialExpressionConstant)
     opaque.set_editor_property('r', 1.0)
     connect(opaque, '', coverage, 'A')
-    connect(texture, 'A', coverage, 'B')
+    connect(*surface_alpha, coverage, 'B')
     connect(scalar('UseTextureAlpha', 0), '', coverage, 'Alpha')
     front_face = node(unreal.MaterialExpressionSaturate)
     connect(node(unreal.MaterialExpressionTwoSidedSign), '', front_face, 'Input')
@@ -163,7 +200,7 @@ return Fill + max(0, combinedLinear - reference);''')
     float3 encoded = lerp(12.92 * linearRGB, 1.055 * pow(linearRGB, 1.0 / 2.4) - 0.055, step(0.0031308, linearRGB));
     float3 shaded = saturate(encoded * BakedRGB);
     return lerp(shaded / 12.92, pow((shaded + 0.055) / 1.055, 2.4), step(0.04045, shaded));''')
-    connect(texture, 'RGB', local, 'SurfaceRGB')
+    connect(*surface_rgb, local, 'SurfaceRGB')
     connect(baked, '', local, 'BakedRGB')
     interior_fill = node(unreal.MaterialExpressionMultiply)
     connect(local, '', interior_fill, 'A')
@@ -180,13 +217,13 @@ return Fill + max(0, combinedLinear - reference);''')
     connect(exterior_fill, '', add_light, 'B')
     fill = node(unreal.MaterialExpressionLinearInterpolate)
     connect(add_light, '', fill, 'A')
-    connect(texture, 'RGB', fill, 'B')
+    connect(*surface_rgb, fill, 'B')
     connect(unlit, '', fill, 'Alpha')
     highlight = node(unreal.MaterialExpressionVectorParameter)
     highlight.set_editor_property('parameter_name', 'ObjectHighlight')
     highlight.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 0))
     hover = node(unreal.MaterialExpressionMultiply)
-    connect(texture, 'RGB', hover, 'A')
+    connect(*surface_rgb, hover, 'A')
     connect(highlight, '', hover, 'B')
     emissive = node(unreal.MaterialExpressionAdd)
     if environment:
@@ -205,3 +242,4 @@ return Fill + max(0, combinedLinear - reference);''')
 
 build('M_WowWmo')
 build('M_WowWmoEnvironment', environment=True)
+build('M_WowWmoComposite', composite=True)

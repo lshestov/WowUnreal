@@ -13,6 +13,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Mpq/MpqManager.h"
+#include "StaticMeshResources.h"
 #include "WowAssetCache.h"
 #include "WowTerrainMaterial.h"
 #include "WowWmoRenderer.h"
@@ -65,12 +66,55 @@ bool FIdleWowWmoEnvironment::RunTest(const FString&)
 
         Root.Doodads.Reset();
         const auto Prepared = FWowWmoRenderer::PrepareGroup(&Mpq, Example.Model, Root, 0);
-        if (!TestTrue(TEXT("Read group zero and its render batches"), Prepared && Prepared->Data)) continue;
+        if (!TestTrue(TEXT("Read group zero and its render batches"), Prepared && Prepared->Data && Prepared->RenderData)) continue;
         const auto& Batches = Prepared->Data->Batches;
         const int32 Slot = Batches.IndexOfByPredicate([&](const FWmoGroupData::FBatch& Batch)
         {
             return Batch.MaterialIndex == Example.Material;
         });
+        int32 CompositeSlot = INDEX_NONE;
+        constexpr int32 ForgeCompositeMaterial = 23;
+        const TCHAR* ForgeCompositeLayer = TEXT("DUNGEONS\\TEXTURES\\ICECROWN\\IC_NEX_ICE_01.BLP");
+        const auto& UVs = Prepared->RenderData->LODResources[0].VertexBuffers.StaticMeshVertexBuffer;
+        if (Example.Shader == 3)
+        {
+            TestTrue(TEXT("Forge stock MOMT declares an opaque composite with the ice texture"),
+                Root.Materials.IsValidIndex(ForgeCompositeMaterial) &&
+                Root.Materials[ForgeCompositeMaterial].Shader == 6 &&
+                Root.Materials[ForgeCompositeMaterial].BlendMode == 0 &&
+                Root.Materials[ForgeCompositeMaterial].TexturePath2 == ForgeCompositeLayer);
+            CompositeSlot = Batches.IndexOfByPredicate([](const FWmoGroupData::FBatch& Batch)
+            {
+                return Batch.MaterialIndex == ForgeCompositeMaterial;
+            });
+            TestTrue(TEXT("Forge group zero contains the composite batch"), CompositeSlot != INDEX_NONE);
+            if (TestEqual(TEXT("Composite mesh carries two UV sets and a blend weight"), int32(UVs.GetNumTexCoords()), 3))
+            {
+                const struct
+                {
+                    int32 Index;
+                    FVector2f Primary;
+                    FVector2f Secondary;
+                    uint8 PrimaryWeight;
+                } Samples[] = {
+                    {22475, FVector2f(0.264205f, 1.116313f), FVector2f(-1.432173f, 3.421332f), 0},
+                    {22405, FVector2f(-0.014822f, 0.314511f), FVector2f(-1.976384f, 1.985952f), 127},
+                    {22432, FVector2f(1.102426f, 0.037466f), FVector2f(-0.548344f, 0.315233f), 255},
+                };
+                for (const auto& Sample : Samples)
+                {
+                    if (!TestTrue(TEXT("Stock composite vertex is present"), uint32(Sample.Index) < UVs.GetNumVertices())) continue;
+                    TestTrue(TEXT("Texture zero samples the first MOTV"), UVs.GetVertexUV(Sample.Index, 0).Equals(Sample.Primary, 0.002f));
+                    TestTrue(TEXT("Texture one samples the second MOTV"), UVs.GetVertexUV(Sample.Index, 1).Equals(Sample.Secondary, 0.002f));
+                    TestTrue(TEXT("Blend uses secondary MOCV alpha as the texture-zero weight"),
+                        FMath::IsNearlyEqual(UVs.GetVertexUV(Sample.Index, 2).X, Sample.PrimaryWeight / 255.f, 0.001f));
+                }
+            }
+        }
+        else
+        {
+            TestEqual(TEXT("Reflection mesh without composite batches keeps one UV channel"), int32(UVs.GetNumTexCoords()), 1);
+        }
         auto* Wmo = FWowWmoRenderer::SpawnWmo(World, Example.Model, FAdtWmoPlacement(), &Mpq, &Cache,
             nullptr, &Root, 0, 1, Prepared);
         auto* Mesh = Wmo ? FindObjectFast<UStaticMeshComponent>(Wmo, TEXT("WmoGroup_0")) : nullptr;
@@ -88,6 +132,20 @@ bool FIdleWowWmoEnvironment::RunTest(const FString&)
         TestTrue(TEXT("Only EnvMetal tints the reflection with the base texture"),
             Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("TintEnvironmentWithBase")), Tinted) &&
             Tinted == (Example.Shader == 5 ? 1.f : 0.f));
+
+        if (CompositeSlot != INDEX_NONE)
+        {
+            const auto* Composite = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(CompositeSlot));
+            if (TestNotNull(TEXT("Composite material instance"), Composite))
+            {
+                TestEqual(TEXT("Composite effect parent"), Composite->GetMaterial()->GetName(), FString(TEXT("M_WowWmoComposite")));
+                UTexture* Layer = nullptr;
+                const auto* ExpectedLayer = FWowTerrainMaterial::LoadBlpTexture(ForgeCompositeLayer, &Mpq, &Cache, true);
+                TestTrue(TEXT("The original composite ice layer is bound with authored mips"), ExpectedLayer &&
+                    Composite->GetTextureParameterValue(FMaterialParameterInfo(TEXT("Layer1Texture")), Layer) &&
+                    Layer == ExpectedLayer);
+            }
+        }
 
         const int32 DiffuseSlot = Batches.IndexOfByPredicate([&](const FWmoGroupData::FBatch& Batch)
         {

@@ -68,6 +68,7 @@ bool FIdleWowWorkerTerrain::RunTest(const FString&)
     auto Future=Async(EAsyncExecution::ThreadPool,[Data](){return MakeShared<FWowTerrainGeometry>(*Data,32,48);});
     auto Geometry=Future.Get(); const auto& Render=Geometry->RenderData->LODResources[0];
     const auto& Positions=Render.VertexBuffers.PositionVertexBuffer; const auto& UVs=Render.VertexBuffers.StaticMeshVertexBuffer;
+    if (!TestEqual(TEXT("Detailed terrain stores UVs for the alpha atlas, tiled texture and cell index"), int32(UVs.GetNumTexCoords()), 3)) return false;
     TestEqual(TEXT("All visible chunks survive worker preparation"),Geometry->Chunks,255);
     int32 Vertex=0,Triangles=0;
     for(int32 I=0;I<256;++I)
@@ -87,6 +88,8 @@ bool FIdleWowWorkerTerrain::RunTest(const FString&)
     TestEqual(TEXT("Independent runtime collision has identical triangle count"),Geometry->CollisionIndices.Num(),Triangles*3);
     auto Lod=Async(EAsyncExecution::ThreadPool,[Data](){return MakeShared<FWowTerrainGeometry>(*Data,32,48,true);}).Get();
     TestTrue(TEXT("LOD worker does not allocate full-detail alpha textures or collision"),Lod->AlphaPixels.IsEmpty() && Lod->CollisionVertices.IsEmpty() && Lod->Chunks==255);
+    TestEqual(TEXT("LOD1 terrain stores two UV channels"),
+        int32(Lod->RenderData->LODResources[0].VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords()), 2);
     return true;
 }
 #endif

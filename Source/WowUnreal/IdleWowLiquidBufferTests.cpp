@@ -146,6 +146,7 @@ bool FIdleWowLiquidBuffers::RunTest(const FString&)
     const TArray<FVector2D> UVs={{0,0},{1,0},{0,1}};
     const TArray<int32> Indices={0,1,2}; const TArray<FVector4f> Colors={FVector4f(1,1,1,0),FVector4f(1,1,1,.25f),FVector4f(1,1,1,1)};
     auto Data=FWowRuntimeStaticMesh::PrepareSurface(Positions,Normals,UVs,Indices,&Colors); const auto& L=Data->LODResources[0];
+    if (!TestEqual(TEXT("Liquid stores its single authored UV channel"), int32(L.VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords()), 1)) return false;
     TestTrue(TEXT("Liquid keeps authored transparency rather than losing the color stream"),L.bHasColorVertexData && L.VertexBuffers.ColorVertexBuffer.GetNumVertices()==3);
     for(int32 I=0;I<3;++I)
     {
