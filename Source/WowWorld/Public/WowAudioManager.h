@@ -2,12 +2,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Async/Future.h"
+#include "AudioDeviceHandle.h"
 #include "WowAudioManager.generated.h"
 
 class USoundWave;
 class UAudioComponent;
 class UWowPcmSoundWave;
 class FMpqManager;
+struct FWowOutputQuery;
 
 /**
  * Manages WoW audio: zone music, ambient sounds, and sound effects.
@@ -92,6 +94,7 @@ private:
     void LoadAudioPreferences();
     void SaveAudioPreference(const FString& Name, const FString& Value);
     void UpdateOutputDevice();
+    void CancelOutputQuery();
     bool GetOutputDriverOption(const FString& Name, FString& Value) const;
     bool SetOutputDriverOption(const FString& Name, const FString& Value);
     const UWowPcmSoundWave* GetWorldPlayback() const;
@@ -103,7 +106,9 @@ private:
     double OutputRequestDeadline = 0.0;
     double OutputSwapDeadline = 0.0;
     double NextOutputQueryTime = 0.0;
-    bool bOutputQueryInFlight = false;
+    // The game thread must release the device before the engine shuts down its mixer.
+    FAudioDeviceHandle OutputDeviceLease;
+    TSharedPtr<FWowOutputQuery, ESPMode::ThreadSafe> PendingOutputQuery;
 
     /** Current zone/area */
     uint32 CurrentZoneId = 0;

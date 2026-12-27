@@ -152,10 +152,86 @@ void AWowAudioManager::RestartOutputDevice()
     UpdateOutputDevice();
 }
 
+// Only this work item can outlive EndPlay. A queued audio command may never run
+// during shutdown. In particular it must not own an FAudioDeviceHandle or rely
+// on a final game-thread callback to release one.
+struct FWowOutputQuery
+{
+    FCriticalSection Access;
+    Audio::IAudioMixerPlatformInterface* Platform = nullptr;
+    TOptional<FString> Request;
+    FString ActiveId;
+    FString EndpointId;
+    bool bAccepted = false;
+    TAtomic<bool> bComplete{false};
+
+    void Run()
+    {
+        FScopeLock Lock(&Access);
+        if (!Platform) return;
+        const auto DeviceInfo = Platform->GetPlatformDeviceInfo();
+        ActiveId = DeviceInfo.NumChannels > 0 ? DeviceInfo.DeviceId : FString();
+        if (const auto* Cache = Platform->GetDeviceInfoCache(); Request.IsSet() && Cache)
+        {
+            const auto ExplicitOutput = Request->IsEmpty()
+                ? TOptional<Audio::FAudioPlatformDeviceInfo>()
+                : Cache->FindActiveOutputDevice(FName(**Request));
+            const auto Output = ExplicitOutput.IsSet() ? ExplicitOutput : Cache->FindDefaultOutputDevice();
+            if (Output.IsSet())
+            {
+                EndpointId = Output->DeviceId;
+                bAccepted = EndpointId == ActiveId || Platform->RequestDeviceSwap(
+                    ExplicitOutput.IsSet() ? EndpointId : FString(), true, TEXT("WoW sound output settings"));
+            }
+        }
+        Platform = nullptr;
+        bComplete.Store(true);
+    }
+
+    void Cancel()
+    {
+        // Wait only for active mixer access. An unstarted command will see null.
+        FScopeLock Lock(&Access);
+        Platform = nullptr;
+    }
+};
+
+void AWowAudioManager::CancelOutputQuery()
+{
+    if (PendingOutputQuery)
+    {
+        PendingOutputQuery->Cancel();
+        PendingOutputQuery.Reset();
+        OutputDeviceLease.Reset();
+    }
+}
+
 void AWowAudioManager::UpdateOutputDevice()
 {
     const double Now = FPlatformTime::Seconds();
-    if (bOutputQueryInFlight || Now < NextOutputQueryTime || !GetWorld()) return;
+    if (PendingOutputQuery)
+    {
+        if (!PendingOutputQuery->bComplete.Load()) return;
+        auto Result = MoveTemp(PendingOutputQuery);
+        OutputDeviceLease.Reset();
+        if (CurrentOutputDeviceId != Result->ActiveId && !Result->ActiveId.IsEmpty())
+            UE_LOG(LogWowAudioOutput, Log, TEXT("Audio mixer output opened"));
+        CurrentOutputDeviceId = MoveTemp(Result->ActiveId);
+
+        if (OutputEndpointInFlight.IsSet() && *OutputEndpointInFlight == CurrentOutputDeviceId)
+            OutputEndpointInFlight.Reset();
+        if (Result->bAccepted)
+        {
+            if (OutputDriverToApply == Result->Request) OutputDriverToApply.Reset();
+            if (Result->EndpointId != CurrentOutputDeviceId)
+            {
+                OutputEndpointInFlight = MoveTemp(Result->EndpointId);
+                OutputSwapDeadline = Now + OutputSwapTimeout;
+            }
+        }
+    }
+
+    if (Now < NextOutputQueryTime || !GetWorld() || !HasActorBegunPlay() || IsEngineExitRequested()) return;
     NextOutputQueryTime = Now + OutputQueryInterval;
 
     if (OutputEndpointInFlight.IsSet() && Now >= OutputSwapDeadline)
@@ -173,58 +249,11 @@ void AWowAudioManager::UpdateOutputDevice()
     auto* Platform = Device.IsValid() ? GetPlatform(GetWorld()) : nullptr;
     if (!Platform || !Platform->GetDeviceInfoCache()) return;
 
-    bOutputQueryInFlight = true;
-    const TOptional<FString> Request = OutputEndpointInFlight.IsSet() ? TOptional<FString>() : OutputDriverToApply;
-    const TWeakObjectPtr<AWowAudioManager> WeakThis(this);
-
-    // Keep the mixer alive through its audio-thread command. The only actor access
-    // is on the game thread, and the callback releases the handle there as well.
-    FAudioThread::RunCommandOnAudioThread([Device = MoveTemp(Device), Platform, Request, WeakThis]() mutable
-    {
-        const auto DeviceInfo = Platform->GetPlatformDeviceInfo();
-        FString ActiveId = DeviceInfo.NumChannels > 0 ? DeviceInfo.DeviceId : FString();
-        FString EndpointId;
-        bool bAccepted = false;
-        if (Request.IsSet())
-        {
-            const auto* Cache = Platform->GetDeviceInfoCache();
-            const auto ExplicitOutput = Request->IsEmpty()
-                ? TOptional<Audio::FAudioPlatformDeviceInfo>()
-                : Cache->FindActiveOutputDevice(FName(**Request));
-            const auto Output = ExplicitOutput.IsSet() ? ExplicitOutput : Cache->FindDefaultOutputDevice();
-            if (Output.IsSet())
-            {
-                EndpointId = Output->DeviceId;
-                bAccepted = EndpointId == ActiveId || Platform->RequestDeviceSwap(
-                    ExplicitOutput.IsSet() ? EndpointId : FString(), true, TEXT("WoW sound output settings"));
-            }
-        }
-
-        FAudioThread::RunCommandOnGameThread([Device = MoveTemp(Device), Request, WeakThis,
-            ActiveId = MoveTemp(ActiveId), EndpointId = MoveTemp(EndpointId), bAccepted]() mutable
-        {
-            Device.Reset();
-            auto* Self = WeakThis.Get();
-            if (!Self || !Self->HasActorBegunPlay()) return;
-
-            Self->bOutputQueryInFlight = false;
-            if (Self->CurrentOutputDeviceId != ActiveId && !ActiveId.IsEmpty())
-                UE_LOG(LogWowAudioOutput, Log, TEXT("Audio mixer output opened"));
-            Self->CurrentOutputDeviceId = MoveTemp(ActiveId);
-
-            if (Self->OutputEndpointInFlight.IsSet() && *Self->OutputEndpointInFlight == Self->CurrentOutputDeviceId)
-                Self->OutputEndpointInFlight.Reset();
-            if (bAccepted)
-            {
-                if (Self->OutputDriverToApply == Request) Self->OutputDriverToApply.Reset();
-                if (EndpointId != Self->CurrentOutputDeviceId)
-                {
-                    Self->OutputEndpointInFlight = MoveTemp(EndpointId);
-                    Self->OutputSwapDeadline = FPlatformTime::Seconds() + OutputSwapTimeout;
-                }
-            }
-        });
-    });
+    OutputDeviceLease = MoveTemp(Device);
+    PendingOutputQuery = MakeShared<FWowOutputQuery, ESPMode::ThreadSafe>();
+    PendingOutputQuery->Platform = Platform;
+    if (!OutputEndpointInFlight.IsSet()) PendingOutputQuery->Request = OutputDriverToApply;
+    FAudioThread::RunCommandOnAudioThread([Query = PendingOutputQuery]() { Query->Run(); });
 }
 
 const UWowPcmSoundWave* AWowAudioManager::GetWorldPlayback() const

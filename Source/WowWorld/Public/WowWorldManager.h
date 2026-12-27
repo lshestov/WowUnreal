@@ -75,6 +75,7 @@ public:
     AWowWorldManager();
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void BeginDestroy() override;
     virtual void Tick(float DeltaTime) override;
 
     FMpqManager* GetMpqManager() const { return MpqManager.Get(); }
@@ -188,9 +189,12 @@ private:
     TWeakObjectPtr<AActor> StreamingFocusActor;
     FVector StreamingPosition(const FVector& Camera) const { return StreamingLoadPosition.IsSet()?StreamingLoadPosition.GetValue():StreamingFocusActor.IsValid()?StreamingFocusActor->GetActorLocation():Camera; }
     TUniquePtr<FMpqManager> MpqManager;
+    TFuture<void> DeferredDbcLoad;
     TUniquePtr<FWowAssetCache> AssetCache;
     TUniquePtr<FWdtData> WdtData;
     TUniquePtr<FWdlData> WdlData;
+
+    void FinishDeferredDbcLoad();
 
     UPROPERTY()
     TMap<int64, TObjectPtr<AWowTerrainTile>> LoadedTiles;

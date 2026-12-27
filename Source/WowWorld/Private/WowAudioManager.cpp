@@ -537,6 +537,7 @@ uint64 AWowAudioManager::GetGlueGeneratedBytes() const {const auto* W=MusicCompo
 float AWowAudioManager::GetMusicGain() const {return MusicComponentA?MusicComponentA->VolumeMultiplier:0;}
 void AWowAudioManager::EndPlay(const EEndPlayReason::Type Reason)
 {
+    CancelOutputQuery();
     if (bGlueMode) SetGlueMode(false);
     else
     {

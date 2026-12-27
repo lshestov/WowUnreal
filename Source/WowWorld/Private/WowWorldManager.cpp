@@ -399,9 +399,9 @@ void AWowWorldManager::BeginPlay()
     FDbcStore::Get().LoadAll(*MpqManager);
 
     // Load deferred DBC tables (Tier 2) on background thread
-    Async(EAsyncExecution::Thread, [this]()
+    DeferredDbcLoad = Async(EAsyncExecution::Thread, [Mpq = MpqManager.Get()]()
     {
-        FDbcStore::Get().LoadDeferred(*MpqManager);
+        FDbcStore::Get().LoadDeferred(*Mpq);
     });
 
     // Check if a test scene mode wants MPQ-only (no terrain loading)
@@ -697,9 +697,25 @@ void AWowWorldManager::EndPlay(const EEndPlayReason::Type R)
     WdtData.Reset();
     WdlData.Reset();
 
+    FinishDeferredDbcLoad();
     if (AssetCache) AssetCache->Clear();
     if (MpqManager) MpqManager->Shutdown();
     Super::EndPlay(R);
+}
+
+void AWowWorldManager::BeginDestroy()
+{
+    FinishDeferredDbcLoad();
+    Super::BeginDestroy();
+}
+
+void AWowWorldManager::FinishDeferredDbcLoad()
+{
+    if (DeferredDbcLoad.IsValid())
+    {
+        DeferredDbcLoad.Wait();
+        DeferredDbcLoad.Reset();
+    }
 }
 
 void AWowWorldManager::Tick(float DT)
