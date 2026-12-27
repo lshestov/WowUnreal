@@ -53,6 +53,41 @@ const float2 quarterSize = min(size, max(floor(fullSize * 0.25), 1.0));
 const float2 last = rect.xy + (quarterSize - 1.0) * texel;
 const float2 tap = rect.xy + (dstPixel / fullSize) * quarterSize * texel;
 const float2 sceneUV = GetDefaultSceneTextureUV(Parameters, Scene.ID);
+const float2 screen = (dstPixel + 0.5) / fullSize;
+[branch] if (EffectMode > 2.5)
+{
+    // Approximate the original polar seed/propagation history with an
+    // advected density field. Keep the DBC tint, decay and combine.
+    const float3 original = SceneTextureLookup(sceneUV, Scene.ID, false).rgb;
+    const float2 polar = screen * 2.0 - 1.0;
+    const float radius = length(polar);
+    const float angle = atan2(polar.y, polar.x + 0.00001);
+    const float fade = saturate(EffectAge / 3.0);
+    const float spin = angle + radius * 2.2 - EffectAge * 0.16;
+    const float field = 0.57 + 0.21*sin(7.0*spin + radius*13.0) +
+        0.15*sin(11.0*spin - radius*17.0 - EffectAge*0.42) + 0.07*cos(19.0*angle + EffectAge*1.7);
+    const float alpha = saturate(field * MistOpacity - (1.0 - saturate(radius)) * MistDecay * 64.0);
+    const float3 grey = dot(original, float3(1.0/3.0, 1.0/3.0, 1.0/3.0)).xxx;
+    const float3 washed = lerp(lerp(original, grey, saturate(MistDensity*fade)), 1.0, 0.1*fade);
+    return lerp(washed, float3(MistRed, MistGreen, MistBlue), alpha*fade);
+}
+[branch] if (EffectMode > 1.5)
+{
+    // Approximate the original moving blur grid in screen space, using its
+    // four directional taps and the 750 ms combine transition.
+    const float4 bounds = GetSceneTextureUVMinMax(Scene.ID);
+    const float2 stepUV = (bounds.zw - bounds.xy) / max(fullSize - 1.0, 1.0);
+    const float angle = EffectHeading + 0.5*cos(EffectAge*2.0) +
+        1.5*sin(6.0*screen.x + EffectAge)*cos(5.0*screen.y - EffectAge*0.75);
+    const float2 delta = float2(cos(angle),sin(angle)) * 8.0 * stepUV.x;
+    const float3 original = SceneTextureLookup(sceneUV, Scene.ID, false).rgb;
+    float3 smear = 0.0;
+    [unroll] for (int i=0; i<4; ++i)
+        smear += SceneTextureLookup(clamp(sceneUV + delta * float(i), bounds.xy, bounds.zw), Scene.ID, true).rgb;
+    const float3 combined = 0.25*smear + 0.5*original;
+    const float3 toned = (0.5*combined + dot(combined, float3(1.0/6.0,1.0/6.0,1.0/6.0))) * float3(0.6,0.6,0.78);
+    return saturate(lerp(original, toned, min(EffectAge,0.75)));
+}
 float2 wave = 0.0;
 float3 scene;
 [branch] if (WaveStrength > 0.0)
@@ -87,6 +122,12 @@ else
 }
 const float2 shiftedBlurUV = clamp(tap + 0.75 * wave * texel, rect.xy, last);
 const float3 blurred = SceneTextureLookup(shiftedBlurUV, source, true).rgb;
+[branch] if (EffectMode > 0.5)
+{
+    // The 12340 death pass uses .144 as the blue weight.
+    const float grey = saturate(dot(scene + blurred*blurred*GlowStrength, float3(0.299,0.587,0.144)));
+    return saturate(grey + float3(83.0,147.0,168.0) * (4.0/255.0) * grey * (1.0-grey));
+}
 return saturate(lerp(scene, blurred, saturate(BlurStrength)) + blurred * blurred * GlowStrength);
 """
 
@@ -124,7 +165,9 @@ def build(name, priority, source, code, output=None, uses_scene=False):
     if uses_scene:
         pins.append(('Scene', scene_input(asset, 'SceneColor')))
     if not output:
-        for key in ('GlowStrength', 'BlurStrength', 'WaveStrength', 'WaveTimeSeconds'):
+        for key in ('GlowStrength', 'BlurStrength', 'WaveStrength', 'WaveTimeSeconds',
+                    'EffectMode', 'EffectAge', 'EffectHeading', 'MistRed', 'MistGreen',
+                    'MistBlue', 'MistOpacity', 'MistDecay', 'MistDensity'):
             strength = edit.create_material_expression(asset, unreal.MaterialExpressionScalarParameter)
             strength.set_editor_property('parameter_name', key)
             strength.set_editor_property('default_value', 0)

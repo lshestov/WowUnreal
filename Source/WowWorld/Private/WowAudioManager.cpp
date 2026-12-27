@@ -157,21 +157,44 @@ void AWowAudioManager::SetCurrentZone(uint32 ZoneId, uint32 AreaId)
 
     if (AreaEntry)
     {
-        if (AreaEntry->ZoneMusicID != 0 && AreaEntry->ZoneMusicID != PendingZoneMusicId)
-        {
-            PendingZoneMusicId = AreaEntry->ZoneMusicID;
-            UpdateMusic();
-        }
-
-        if (AreaEntry->AmbienceID != 0 && AreaEntry->AmbienceID != PendingAmbienceId)
-        {
-            PendingAmbienceId = AreaEntry->AmbienceID;
-            UpdateAmbience();
-        }
+        if (AreaEntry->ZoneMusicID) ZoneMusicId = AreaEntry->ZoneMusicID;
+        if (AreaEntry->AmbienceID) ZoneAmbienceId = AreaEntry->AmbienceID;
+        ApplyZoneSounds();
     }
 
     UE_LOG(LogWowAudio, Log, TEXT("Zone changed: zone=%d area=%d musicId=%d ambienceId=%d"),
         ZoneId, AreaId, PendingZoneMusicId, PendingAmbienceId);
+}
+
+void AWowAudioManager::SetScreenEffectSounds(uint32 AmbienceId, uint32 MusicId)
+{
+    if (bGlueMode || (OverrideMusicId == MusicId && OverrideAmbienceId == AmbienceId)) return;
+    OverrideMusicId = MusicId;
+    OverrideAmbienceId = AmbienceId;
+    ApplyZoneSounds();
+}
+
+void AWowAudioManager::ApplyZoneSounds()
+{
+    // Keep tracking the real zone under a spell. Each sound can be overridden independently.
+    const uint32 Music = OverrideMusicId ? OverrideMusicId : ZoneMusicId;
+    const uint32 Ambience = OverrideAmbienceId ? OverrideAmbienceId : ZoneAmbienceId;
+    if (Music != PendingZoneMusicId)
+    {
+        PendingZoneMusicId = Music;
+        if (Music) UpdateMusic();
+        else
+        {
+            if (MusicComponentA) MusicComponentA->Stop();
+            if (MusicComponentB) MusicComponentB->Stop();
+        }
+    }
+    if (Ambience != PendingAmbienceId)
+    {
+        PendingAmbienceId = Ambience;
+        if (Ambience) UpdateAmbience();
+        else if (AmbienceComponent) AmbienceComponent->Stop();
+    }
 }
 
 void AWowAudioManager::UpdateMusic()
@@ -423,6 +446,7 @@ void AWowAudioManager::SetGlueMode(bool Enabled, const FString& MusicOverride)
     CrossfadeProgress = 1.0f;
     bMusicAActive = true;
     CurrentZoneId = CurrentAreaId = PendingZoneMusicId = PendingAmbienceId = 0;
+    ZoneMusicId = ZoneAmbienceId = OverrideMusicId = OverrideAmbienceId = 0;
 
     if (!Enabled)
     {

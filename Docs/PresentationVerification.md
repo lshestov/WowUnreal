@@ -63,3 +63,9 @@ Run [the Resolution panel check](../Scripts/Verification/IsolatedInteractions/dx
 | D3D12 | 3 | Checked, read-only |
 
 On the previous D3D11 build the checkbox could be edited and saved while the count stayed at two. Independent 34-step checks on both backends verified the descriptor, increasing Present count, saved preference and both hover states. Editor, unknown descriptors and other backends retain stock panel behavior. The active 143.979 Hz monitor was displayed as 144 Hz. Switching physical modes and measuring the first displayed response to an input remain separate checks.
+
+## Window without a swap chain
+
+On Windows development build C46902DC90AD, launch the offline dwarf-warrior with `-RenderOffscreen -d3d12` and inspect the resolution panel. `IdleWowPresentationProbe` reported no game window swap chain, no buffer count and no Present count. With VSync on the checkbox was enabled. Clicking it changed the pending selection and Apply stored the preference. The RHI still supported the frame finish setting. No physical buffer count was inferred.
+
+The normal 1280×900 window had a three-buffer DXGI flip-discard chain. At 5120×1440 the display reported 143.979 Hz. Windows rounded this to 144 Hz and also offered 120 Hz. Requesting 120 through `gxRefresh` in the window left the panel and the Windows signal at 144. This measures windowed behavior only. A separate Null RHI startup hit the engine's static mesh assertion while building the sky dome before the panel opened.

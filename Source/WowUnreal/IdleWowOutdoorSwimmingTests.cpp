@@ -19,6 +19,7 @@
 #include "WowPlayerCharacter.h"
 #include "WowPlayerMovementComponent.h"
 #include "WowTerrainTile.h"
+#include "WowWmoArea.h"
 #include "WowWorldManager.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowOutdoorSwimmingTest, "WowUnreal.Player.OutdoorSwimming",
@@ -372,6 +373,91 @@ bool FIdleWowOutdoorSwimmingTest::RunTest(const FString&)
         TEXT("A camera above the water retains clearance when the player stands on dry land"));
     CheckWalkingClearance(FVector(Start.X, Start.Y, *SurfaceZ - 20.0), true,
         TEXT("A camera above the water retains clearance when the player is wading"));
+
+    // Clip less than half a yard off the corner of one 4 1/6-yard liquid cell.
+    constexpr int32 StripCell = 3;
+    const FIntPoint StripChunk(Chunk.X + 2, Chunk.Y);
+    auto& Strip = Tile->LiquidChunks.FindOrAdd(StripChunk.Y * 16 + StripChunk.X).Layers.AddDefaulted_GetRef();
+    Strip.LiquidType = 1;
+    Strip.XOffset = Strip.YOffset = StripCell;
+    Strip.Width = Strip.Height = 1;
+    Strip.ExistsBitmap = uint64(1) << (StripCell * 8 + StripCell);
+    Strip.MinHeight = Strip.MaxHeight = 3.f;
+    const auto CellEdge = [&](int32 TileIndex, int32 ChunkIndex)
+    {
+        return double(TileIndex) * FWowCoordinate::TILE_SIZE + ChunkIndex * FWowCoordinate::CHUNK_SIZE +
+            StripCell * FWowCoordinate::UNIT_SIZE;
+    };
+    const FVector StripHit = FWowCoordinate::AdtToUE(CellEdge(Tile->TileCoord.X, StripChunk.X), 3.f,
+        CellEdge(Tile->TileCoord.Y, StripChunk.Y)) + FVector(-12.0, 12.0, 0.0);
+    const FRotator StripView(20.0, -135.0, 0.0);
+    const FVector StripDirection = -StripView.Vector();
+    const FVector StripPivot = StripHit - StripDirection * (ViewTwoArm * .43);
+    const FVector StripEnd = StripPivot + StripDirection * ViewTwoArm;
+    const auto CheckStrip = [&]() { return SampleArm(StripView.Pitch, StripView.Yaw); };
+    Pawn->CameraBoom->SetWorldLocation(StripPivot);
+    TestTrue(TEXT("The thin MH2O crossing starts and ends outside the wet cell"),
+        !Manager->GetLiquidSurfaceZ(StripPivot) && !Manager->GetLiquidSurfaceZ(StripEnd) &&
+        Manager->GetLiquidSurfaceZ(StripHit).IsSet());
+    FVector StripCamera = StripHit - StripDirection * (100.0 / 9.0);
+    StripCamera.Z = *SurfaceZ + WaterlineClearance;
+    TestTrue(TEXT("The arm retracts at an intervening liquid surface with two dry endpoints"),
+        CheckStrip().Equals(StripCamera, .5));
+    const FVector StripMiss(30.0, -30.0, 0.0);
+    Pawn->CameraBoom->SetWorldLocation(StripPivot + StripMiss);
+    TestTrue(TEXT("Moving the same arm past the dry corner restores the full zoom"),
+        CheckStrip().Equals(StripEnd + StripMiss, .01));
+
+    Pawn->CameraBoom->SetWorldLocation(StripPivot);
+    auto* Vehicle = Box(StripPivot + StripDirection * 70.0, FVector(15.0, 15.0, 25.0));
+    TestTrue(TEXT("The unoccupied vehicle blocks the arm before the liquid"),
+        FVector::Distance(StripPivot, CheckStrip()) < 70.0);
+    Pawn->SetVehicleCamera(99999, 0, Vehicle);
+    TestTrue(TEXT("A seat ignores its vehicle's solid geometry and still retracts at the liquid"),
+        CheckStrip().Equals(StripCamera, .5) && Pawn->CameraBoom->TargetArmLength == ViewTwoArm);
+    Pawn->SetVehicleCamera(0, -1, nullptr);
+    Vehicle->Destroy();
+
+    // A nonplanar MLIQ cell makes the diagonal used by Wrath's physical trace observable.
+    auto* Wmo = Box(FVector(5000.0, 10000.0, 500.0), FVector(1.0));
+    Wmo->SetActorEnableCollision(false);
+    Wmo->SetActorRotation(FRotator(0.0, 35.0, 0.0));
+    auto* Area = NewObject<UWowWmoAreaComponent>(Wmo);
+    Area->RegisterComponent();
+    Area->Bounds = FBox(FVector(-1.0), FVector(6.0));
+    Area->Groups.AddDefaulted_GetRef().Bounds = Area->Bounds;
+    auto& WmoLayer = Area->Liquids.FindOrAdd(0);
+    WmoLayer.Type = 13;
+    auto& Slope = WmoLayer.Data;
+    Slope.XVerts = Slope.YVerts = 2;
+    Slope.XTiles = Slope.YTiles = 1;
+    Slope.TileFlags = {0};
+    Slope.Vertices.SetNum(4);
+    Slope.Vertices[3].Height = 4.f;
+    Manager->TrackWmoLiquid(*Area);
+
+    const FVector LocalPivot(FWmoLiquidData::TileSize * .4, FWmoLiquidData::TileSize * .7, 3.0);
+    const FVector LocalDirection = FRotator(-20.0, 0.0, 0.0).Vector();
+    const FVector WmoPivot = Area->ToWorld(LocalPivot);
+    const FVector WmoEnd = Area->ToWorld(LocalPivot + LocalDirection * (ViewTwoArm / FWowCoordinate::SCALE));
+    const FRotator WmoView = (WmoPivot - WmoEnd).Rotation();
+    const double HeightPerX = 4.0 / FWmoLiquidData::TileSize;
+    const double DistanceToSlope = (LocalPivot.Z - 1.6) / (HeightPerX * LocalDirection.X - LocalDirection.Z);
+    const FVector LocalHit = LocalPivot + LocalDirection * DistanceToSlope;
+    const auto Hit = Manager->TraceLiquidSurface(WmoPivot, WmoEnd);
+    TestTrue(TEXT("The first hit is on the physical diagonal of the rotated WMO's sloped liquid"),
+        Hit && Hit->Equals(Area->ToWorld(LocalHit), .01));
+    FVector LocalCamera = LocalPivot + LocalDirection * (DistanceToSlope - 1.0 / 9.0);
+    LocalCamera.Z = LocalCamera.X * HeightPerX + 2.0 / 9.0;
+    Pawn->CameraBoom->SetWorldLocation(WmoPivot);
+    TestTrue(TEXT("The arm backs off and clears the local height of the sloped WMO"),
+        SampleArm(WmoView.Pitch, WmoView.Yaw).Equals(Area->ToWorld(LocalCamera), .01));
+    Wmo->SetActorLocationAndRotation(FVector(-12000.0, -14000.0, 500.0), FRotator(8.0, -30.0, -5.0));
+    const auto MovedHit = Manager->TraceLiquidSurface(Area->ToWorld(LocalPivot),
+        Area->ToWorld(LocalPivot + LocalDirection * (ViewTwoArm / FWowCoordinate::SCALE)));
+    TestTrue(TEXT("The liquid on a moving and tilted WMO follows its current transform"),
+        MovedHit && MovedHit->Equals(Area->ToWorld(LocalHit), .01) && !Manager->TraceLiquidSurface(WmoPivot, WmoEnd));
+    Wmo->Destroy();
 
     Pawn->CameraBoom->TargetArmLength = 0.f;
     TestTrue(TEXT("First person uses the model pivot without the third-person water limit"),

@@ -1,0 +1,299 @@
+{
+  "description": "Check the death screen after actual release, the independent death toggle and the return to life on a disposable GM.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 571,
+    "zone": 3537,
+    "x": 2131.54464,
+    "y": 5288.52463,
+    "z": 24.68148,
+    "facing": 5.9603013
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 0.75,
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')) SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "time",
+      "minutes": 547
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz -9452.083 -72.917 59.35 0 4.71239','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9452.083,
+        -72.917,
+        59.35
+      ],
+      "tolerance": 7,
+      "timeout": 50
+    },
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "05-shore",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.85,
+      "maximumPivotYards": 1.88,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "lua",
+      "code": "assert(not UnitIsDeadOrGhost('player')); SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsUnit('target','player')",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitIsUnit('target','player')); SendChatMessage('.die','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsDead('player') and not UnitIsGhost('player') and StaticPopup_Visible('DEATH')",
+      "timeout": 12
+    },
+    {
+      "op": "inspect_fog",
+      "label": "dead",
+      "screenEffect": 0,
+      "filter": 0,
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "dead"
+    },
+    {
+      "op": "lua",
+      "code": "RepopMe()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsGhost('player')",
+      "timeout": 25
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "inspect_fog",
+      "label": "released",
+      "screenEffect": 1,
+      "filter": 1,
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "released"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxDeath',0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.55
+    },
+    {
+      "op": "inspect_fog",
+      "label": "filter-off",
+      "screenEffect": 1,
+      "filter": 0,
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "filter-off"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxDeath',1)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "filter-restored",
+      "screenEffect": 1,
+      "filter": 1,
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "filter-restored"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.revive '..UnitName('player'),'SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitIsDeadOrGhost('player') and UnitHealth('player')>0",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "inspect_fog",
+      "label": "revived",
+      "screenEffect": 0,
+      "filter": 0,
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "revived"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 2131.54464 5288.52463 24.68148 571 5.9603','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 7,
+      "timeout": 50
+    },
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsSwimming() and not IsMounted()",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "07-return",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.85,
+      "maximumPivotYards": 1.88,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "capture",
+      "name": "07-return"
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "ordinaryReleaseSpirit",
+      "direction": "tx",
+      "opcode": "015A",
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "preResurrectOnRelease",
+      "direction": "rx",
+      "opcode": "0494",
+      "minBytes": 2,
+      "maxBytes": 9
+    }
+  ]
+}

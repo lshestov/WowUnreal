@@ -15,6 +15,10 @@ public:
     float GetParticleDensity() const {return Density;}
     float GetEnvironmentDetail() const {return Detail;}
     float GetRequestedViewDistance() const { return ViewDistance; }
+    // Independent per-profile switches for the three non-glow ScreenEffect passes.
+    bool bDeathEffect = true;
+    bool bNetherEffect = true;
+    bool bSpecialEffect = true;
     float GetEffectiveViewDistance(int32 MapId) const;
     void SetViewDistance(float Value) { ViewDistance = WowRenderPolicy::RequestedViewDistance(Value); }
     void SetParticleDensity(float Value);

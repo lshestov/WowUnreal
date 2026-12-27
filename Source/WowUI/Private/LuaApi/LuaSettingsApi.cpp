@@ -261,6 +261,7 @@ const FNumericOption EffectOptions[]={
     // The character renderer currently builds the 512x512 (2^9) Wrath atlas.
     {TEXT("componenttexturelevel"),TEXT("9"),8,9}, {TEXT("specular"),TEXT("0"),0,1},
     {TEXT("ffxglow"),TEXT("1"),0,1}, {TEXT("ffxdeath"),TEXT("1"),0,1},
+    {TEXT("ffxnetherworld"),TEXT("1"),0,1}, {TEXT("ffxspecial"),TEXT("1"),0,1},
     {TEXT("projectedtextures"),TEXT("0"),0,1}
 };
 bool IsInterfaceScaleOption(const FString& Name)
@@ -501,9 +502,12 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
         lua_setglobal(L,"SHOW_BUFF_DURATIONS");
         return;
     }
-    auto* W=World(L); if(!W) return;
+    auto* W=SettingsWorld ? SettingsWorld : World(L); if(!W) return;
     if(auto* Render=W->GetSubsystem<UWowRenderSettings>())
     {
+        if(Name==TEXT("ffxdeath")) { Render->bDeathEffect = Value.ToBool(); return; }
+        if(Name==TEXT("ffxnetherworld")) { Render->bNetherEffect = Value.ToBool(); return; }
+        if(Name==TEXT("ffxspecial")) { Render->bSpecialEffect = Value.ToBool(); return; }
         if(Name==TEXT("particledensity")) {Render->SetParticleDensity(FCString::Atof(*Value)); return;}
         if(Name==TEXT("environmentdetail")) {Render->SetEnvironmentDetail(FCString::Atof(*Value)); return;}
     }
@@ -731,6 +735,12 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
     FString FixLag = DisplayDefault(FixLagName);
     Preference(L, FixLagName, FixLag);
     ApplyNative(L, FixLagName, SettingValue(FixLagName, FixLag), SettingsWorld);
+    for (const TCHAR* Key : {TEXT("ffxdeath"), TEXT("ffxnetherworld"), TEXT("ffxspecial")})
+    {
+        FString Effect = TEXT("1");
+        Preference(L, Key, Effect);
+        ApplyNative(L, Key, SettingValue(Key, Effect), SettingsWorld);
+    }
     lua_getglobal(L,"IdleWowUIState");
     if (lua_istable(L, -1))
     {

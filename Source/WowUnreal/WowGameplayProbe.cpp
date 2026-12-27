@@ -4677,6 +4677,13 @@ struct FWowGameplayProbe
                 Done = Done && Liquid && FMath::Abs(Liquid->Z / FWowCoordinate::SCALE - Value) <= .04;
             if (Step->TryGetNumberField(TEXT("cameraType"), Value)) Done = Done && Fog.CameraLiquidType == uint32(Value);
             const auto& Effect = Sky->GetScreenEffect();
+            const auto* ZoneAudio = Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(&C, AWowAudioManager::StaticClass()));
+            if (Step->TryGetNumberField(TEXT("screenEffect"), Value)) Done &= Effect.ID == Value;
+            if (Step->TryGetNumberField(TEXT("filter"), Value)) Done &= Effect.Filter == Value;
+            if (Step->TryGetNumberField(TEXT("lightParam"), Value)) Done &= Effect.LightParam == Value;
+            if (Step->TryGetBoolField(TEXT("heightFog"), bExpected)) Done &= Effect.bHeightFog == bExpected;
+            if (Step->TryGetNumberField(TEXT("soundAmbience"), Value)) Done &= ZoneAudio && ZoneAudio->GetActiveAmbienceId() == Value;
+            if (Step->TryGetNumberField(TEXT("zoneMusic"), Value)) Done &= ZoneAudio && ZoneAudio->GetActiveZoneMusicId() == Value;
             const auto* Self = Handler.EntityManager.GetLocalPlayer();
             if (Step->TryGetNumberField(TEXT("blurByte"), Value)) Done &= Effect.Blur == Value;
             if (Step->TryGetNumberField(TEXT("inebriation"), Value)) Done &= Self && Self->GetInebriation() == Value;
@@ -4696,6 +4703,15 @@ struct FWowGameplayProbe
             if (Liquid) Row->SetNumberField(TEXT("surfaceWowZ"), Liquid->Z / FWowCoordinate::SCALE);
             Row->SetNumberField(TEXT("cameraType"), Fog.CameraLiquidType);
             Row->SetNumberField(TEXT("glow"), Effect.Glow);
+            Row->SetNumberField(TEXT("screenEffect"), Effect.ID);
+            Row->SetNumberField(TEXT("filter"), Effect.Filter);
+            Row->SetNumberField(TEXT("lightParam"), Effect.LightParam);
+            Row->SetBoolField(TEXT("heightFog"), Effect.bHeightFog);
+            if (ZoneAudio)
+            {
+                Row->SetNumberField(TEXT("soundAmbience"), ZoneAudio->GetActiveAmbienceId());
+                Row->SetNumberField(TEXT("zoneMusic"), ZoneAudio->GetActiveZoneMusicId());
+            }
             Row->SetNumberField(TEXT("blurByte"), Effect.Blur);
             Row->SetBoolField(TEXT("wave"), Effect.bWave);
             if (Self) Row->SetNumberField(TEXT("inebriation"), Self->GetInebriation());

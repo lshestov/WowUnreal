@@ -59,7 +59,17 @@ Repeat on rectangles (371, 508, 51, 60) and (478, 445, 38, 38). All twelve compa
 
 The [lake route](../Scripts/Verification/IsolatedInteractions/crystal-lake-camera.json) needs a disposable GM. Use a fresh profile and restore or discard the character even if interrupted. The local player's drink byte and signed fake inebriation field compete by maximum. Spell 65607 supplies 60 and keeps the blur byte at 153 through a drink level of 25. Removing it exposes 63. A drink level of 80 selects 204. Immersion sets a minimum of 84, even when sober. Surfacing clears the wave. Check the effect disabled and restored with `ffxGlow` on both sides of the surface.
 
-On the tree at (565, 140, 174, 157), comparing `05-blur-off` to `05-clear`, `05-goggles` and `05-blur` with glow 165/255 and blur 0, 0.6 and 0.8 gave mean RGB errors of 0.36, 0.30 and 0.28. The other two blur settings scored worse in every case. The reeds move between captures. Keep the HUD and player out of the reference area. ScreenEffect overrides such as ghost vision and spell-specific light or sound substitutions remain separate work.
+On the tree at (565, 140, 174, 157), comparing `05-blur-off` to `05-clear`, `05-goggles` and `05-blur` with glow 165/255 and blur 0, 0.6 and 0.8 gave mean RGB errors of 0.36, 0.30 and 0.28. The other two blur settings scored worse in every case. The reeds move between captures. Keep the HUD and player out of the reference area.
+
+## Ghost vision and spell effects
+
+The 12340 world frame selects the most recent occupied aura slot with effect 260, then checks the ghost flag outside arenas and the private invisibility bit. The light index selects a parameter in the map's global light row. Audio and lighting can change even when a graphics filter is disabled. See [the world frame](../../wowdecomp/WoW/Source/Ui/WorldFrame.cpp#L1303) and `ScreenEffect.dbc`.
+
+Use [Crystal Lake](../Scripts/Verification/IsolatedInteractions/crystal-lake-screen-effects.json) and [release spirit](../Scripts/Verification/IsolatedInteractions/elwynn-spirit-release.json) on an isolated GM. At the lake, effect 82 changes the light slot to 4, ambience from 35 to 462 and zone music from 1 to 36. Effect 221 takes priority and removing it restores 82. Invisibility selects 81. Effect 141 uses ambience 472 and music 449 without a graphics filter. After releasing an actual corpse the sequence is 0, 1, 0 across death, release and revival. The death toggle preserves slot 4 during ghost vision.
+
+With zone glow 165/255, compare the stationary tree using `Verify-WorldGlow.py ghost-light.png ghost-without-glow.png --death --rect 565 140 174 157 --max-error 1`. The two frames have the same light and ordinary glow disabled. Mean absolute errors on the three channels were 0.30, 0.41 and 0.43. Omitting the boost raised each error above 18. The Netherworld blur and animated mist use approximations. The checks cover mode selection, visible motion and recovery. They do not establish an exact pixel match for these two filters.
+
+Repeat [the waterline route](../Scripts/Verification/IsolatedInteractions/crystal-lake-camera.json) with `-WowDisableHeightFog` in a development client and require `heightFog: false` on each `inspect_fog` step. Both runs completed 117 steps, including wave activation, manual pitch from either side of the waterline and recovery. The height fog component is optional for the post-process filter.
 
 ## Moving units
 

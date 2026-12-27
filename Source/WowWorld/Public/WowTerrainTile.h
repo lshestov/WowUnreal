@@ -57,6 +57,7 @@ public:
     TArray<uint32> ChunkAreaIds;
 
 private:
+    friend class AWowWorldManager;
     friend class FIdleWowOutdoorSwimmingTest;
     friend class FIdleWowSurfaceEffectPhysicsTest;
 

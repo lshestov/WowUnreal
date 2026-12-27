@@ -38,6 +38,9 @@ public:
 
     /** Update the current zone (triggers music/ambience change) */
     void SetCurrentZone(uint32 ZoneId, uint32 AreaId);
+    void SetScreenEffectSounds(uint32 AmbienceId, uint32 MusicId);
+    uint32 GetActiveZoneMusicId() const { return PendingZoneMusicId; }
+    uint32 GetActiveAmbienceId() const { return PendingAmbienceId; }
 
     /** Play a sound effect by SoundEntries.dbc ID (one-shot) */
     void PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location = {}, uint64 ReactionSource = 0, bool bFromPacket = false);
@@ -116,6 +119,11 @@ private:
     uint32 CurrentAreaId = 0;
     uint32 PendingZoneMusicId = 0;
     uint32 PendingAmbienceId = 0;
+    uint32 ZoneMusicId = 0;
+    uint32 ZoneAmbienceId = 0;
+    uint32 OverrideMusicId = 0;
+    uint32 OverrideAmbienceId = 0;
+    void ApplyZoneSounds();
 
     /** Music playback */
     UPROPERTY()

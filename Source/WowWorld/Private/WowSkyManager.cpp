@@ -1,4 +1,8 @@
 #include "WowSkyManager.h"
+#include "WowAudioManager.h"
+#include "Formats/Dbc/ScreenEffectDbc.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "HAL/IConsoleManager.h"
 #include "WowRenderSettings.h"
 #include "WowTextureFactory.h"
@@ -277,6 +281,9 @@ void AWowSkyManager::BeginPlay()
 	SkyLight->SetIntensity(1.0f);
 
 	// Create height fog
+#if UE_BUILD_DEVELOPMENT
+    if (FParse::Param(FCommandLine::Get(), TEXT("WowDisableHeightFog"))) bFogEnabled = false;
+#endif
 	if (bFogEnabled)
 	{
 		HeightFog = NewObject<UExponentialHeightFogComponent>(this, TEXT("HeightFog"));
@@ -979,11 +986,27 @@ void AWowSkyManager::Tick(float DeltaTime)
 	if (bRefreshEnvironment)
 	{
 		// DBC/room work stays bounded at 10 Hz; it must not quantize shadows.
+        UpdateScreenEnvironment();
 		UpdateLightColors();
 		UpdateInteriorUnits(EnvironmentElapsed); EnvironmentElapsed=0;
-		UpdateOutdoorWaterLighting(); UpdateFog(); UpdateSkydome(); UpdateClouds();
-        UpdateWorldGlow();
+		UpdateOutdoorWaterLighting(); UpdateSkydome(); UpdateClouds();
 	}
+    // The final camera can cross the surface in less than a lighting tick.
+    if (UpdateFog(bRefreshEnvironment)) UpdateWorldGlow();
+    UpdateFilterTime();
+}
+
+void AWowSkyManager::UpdateFilterTime()
+{
+    if (ScreenEffect.Filter >= 2)
+    {
+        auto* Composite = WorldGlowPasses.Last().Get();
+        const double Age = GetWorld()->GetRealTimeSeconds() - FilterStart;
+        Composite->SetScalarParameterValue(TEXT("EffectAge"), float(FMath::Max(0., Age)));
+        if (ScreenEffect.Filter == 2)
+            if (const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
+                Composite->SetScalarParameterValue(TEXT("EffectHeading"), float(FMath::DegreesToRadians(Camera->GetCameraRotation().Yaw)));
+    }
     if (ScreenEffect.bWave)
     {
         // The 3174 and 2805 ms cycles coincide every 2967.69 s. Keep the
@@ -1167,6 +1190,33 @@ uint8 AWowSkyManager::ScreenBlur(uint8 Inebriation, bool bUnderwater)
     return static_cast<uint8>(FMath::Max(Drunk, bUnderwater ? 84 : 0));
 }
 
+void AWowSkyManager::UpdateScreenEnvironment()
+{
+    const uint32 Id = QueryScreenEffect.IsBound() ? QueryScreenEffect.Execute() : 0;
+    const auto& Dbc = FDbcStore::Get();
+    const auto* Row = Id ? Dbc.ScreenEffects().GetById(Id) : nullptr;
+    EnvironmentEffectId = Row ? Id : 0;
+    bNetherFog = Row && Row->Effect == 2;
+    OverrideLightParam = 0;
+    if (Row && Row->LightParamsID >= 0 && Row->LightParamsID < 8)
+    {
+        // ScreenEffect.dbc supplies a column of the map's global Light row.
+        // DayNight preserves local glow, water opacity and cloud weight.
+        for (const auto* Light : MapLights)
+        {
+            if (!Light->IsGlobal()) continue;
+            const uint32 Param = Light->ParamIDs[Row->LightParamsID];
+            if (Param && Dbc.LightParams().GetById(Param)) OverrideLightParam = Param;
+            break;
+        }
+    }
+    if (Row && !EffectAudio.IsValid())
+        EffectAudio = Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(this, AWowAudioManager::StaticClass()));
+    if (auto* Audio = EffectAudio.Get())
+        Audio->SetScreenEffectSounds(Row ? FMath::Max(0, Row->SoundAmbienceID) : 0,
+            Row ? FMath::Max(0, Row->ZoneMusicID) : 0);
+}
+
 void AWowSkyManager::UpdateWorldGlow()
 {
     if (WorldGlowPasses.IsEmpty()) return;
@@ -1174,28 +1224,56 @@ void AWowSkyManager::UpdateWorldGlow()
     // restore. The original filter operates on the SDR image after tonemapping.
     static const auto* Bloom = IConsoleManager::Get().FindConsoleVariable(TEXT("r.BloomQuality"));
     static const auto* HDR = IConsoleManager::Get().FindConsoleVariable(TEXT("r.HDR.EnableHDROutput"));
-    const bool bUseWorldGlow = WorldColor->bEnabled && (!HDR || !HDR->GetInt()) && Bloom && Bloom->GetInt() > 0;
+    const auto* Row = FDbcStore::Get().ScreenEffects().GetById(EnvironmentEffectId);
+    const auto* Render = GetWorld()->GetSubsystem<UWowRenderSettings>();
+    const int32 Mode = Row ? Row->Effect : 0;
+    const bool bEnabled = Mode == 1 ? (!Render || Render->bDeathEffect) :
+        Mode == 2 ? (!Render || Render->bNetherEffect) :
+        Mode == 3 ? (!Render || Render->bSpecialEffect) : (Bloom && Bloom->GetInt() > 0);
+    const bool bSDR = WorldColor->bEnabled && (!HDR || !HDR->GetInt());
+    const bool bUseWorldGlow = bSDR && bEnabled;
+    const FWorldScreenEffect Last = ScreenEffect;
     ScreenEffect = {};
+    ScreenEffect.ID = EnvironmentEffectId;
+    ScreenEffect.LightParam = OverrideLightParam;
+    ScreenEffect.bHeightFog = HeightFog != nullptr;
     if (bUseWorldGlow)
     {
         if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
         {
+            ScreenEffect.Filter = Mode;
             const bool bUnderwater = FogState.CameraLiquidType != 0;
             const auto* Type = bUnderwater ? FDbcStore::Get().LiquidTypes().GetById(FogState.CameraLiquidType) : nullptr;
             // Camera depth selects the liquid. Local zone spheres follow the player.
             ScreenEffect.Glow = WorldGlowAt(Pawn->GetActorLocation(), Type ? Type->LightID : 0, bUnderwater);
-            ScreenEffect.Blur = ScreenBlur(QueryInebriation.IsBound() ? QueryInebriation.Execute() : 0, bUnderwater);
-            ScreenEffect.bWave = bUnderwater;
+            if (Mode == 0)
+            {
+                ScreenEffect.Blur = ScreenBlur(QueryInebriation.IsBound() ? QueryInebriation.Execute() : 0, bUnderwater);
+                ScreenEffect.bWave = bUnderwater;
+            }
         }
     }
 
     auto& Settings = WorldColor->Settings;
-    Settings.bOverride_BloomIntensity = bUseWorldGlow;
+    Settings.bOverride_BloomIntensity = bSDR && (bUseWorldGlow || Mode != 0);
     Settings.BloomIntensity = 0.f;
-    const bool bActive = ScreenEffect.Glow > 0.f || ScreenEffect.Blur > 0;
+    const bool bActive = ScreenEffect.Filter != 0 || ScreenEffect.Glow > 0.f || ScreenEffect.Blur > 0;
     if (bActive)
     {
         auto* Composite = WorldGlowPasses.Last().Get();
+        if (Last.ID != ScreenEffect.ID || Last.Filter != ScreenEffect.Filter)
+            FilterStart = GetWorld()->GetRealTimeSeconds();
+        Composite->SetScalarParameterValue(TEXT("EffectMode"), float(ScreenEffect.Filter));
+        if (Row && ScreenEffect.Filter == 3)
+        {
+            const uint32 Color = uint32(Row->Params[0]);
+            Composite->SetScalarParameterValue(TEXT("MistRed"), ((Color >> 16) & 255) / 255.f);
+            Composite->SetScalarParameterValue(TEXT("MistGreen"), ((Color >> 8) & 255) / 255.f);
+            Composite->SetScalarParameterValue(TEXT("MistBlue"), (Color & 255) / 255.f);
+            Composite->SetScalarParameterValue(TEXT("MistOpacity"), (Color >> 24) / 255.f);
+            Composite->SetScalarParameterValue(TEXT("MistDecay"), Row->Params[1] / 255.f);
+            Composite->SetScalarParameterValue(TEXT("MistDensity"), Row->Params[2] * .01f);
+        }
         Composite->SetScalarParameterValue(TEXT("GlowStrength"), ScreenEffect.Glow);
         Composite->SetScalarParameterValue(TEXT("BlurStrength"), ScreenEffect.Blur / 255.f);
         Composite->SetScalarParameterValue(TEXT("WaveStrength"), ScreenEffect.bWave ? 1.f : 0.f);
@@ -1209,19 +1287,22 @@ void AWowSkyManager::UpdateWorldGlow()
     bWorldGlowActive = bActive;
 }
 
-void AWowSkyManager::UpdateFog()
+bool AWowSkyManager::UpdateFog(bool bRefresh)
 {
     const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
     if (!LiquidWorld.IsValid())
         LiquidWorld = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(this, AWowWorldManager::StaticClass()));
     const FVector CameraPosition = Camera ? Camera->GetCameraLocation() : FVector::ZeroVector;
+    if (!bRefresh && PreviousFogEye.IsSet() && PreviousFogEye.GetValue() == CameraPosition) return false;
+    PreviousFogEye = CameraPosition;
     const auto Liquid = Camera && LiquidWorld.IsValid() ? LiquidWorld->FindLiquidSurface(CameraPosition, true) : TOptional<FWowLiquidSurface>();
+    if (!bRefresh && (Liquid ? Liquid->Type : 0) == FogState.CameraLiquidType) return false;
     if (!HeightFog)
     {
         // Camera immersion drives the screen filter even without a height fog component.
         FogState = {};
         FogState.CameraLiquidType = Liquid ? Liquid->Type : 0;
-        return;
+        return true;
     }
     const auto* Type = Liquid ? FDbcStore::Get().LiquidTypes().GetById(Liquid->Type) : nullptr;
     const int32 LightBand = Liquid ? 1 : 0;
@@ -1302,6 +1383,16 @@ void AWowSkyManager::UpdateFog()
         const float Shade = 1.f - Type->FogDarkenIntensity * FMath::Clamp(float(Depth / Type->MaxDarkenDepth), 0.f, 1.f);
         FogColor *= FMath::Clamp(Shade, 0.f, 1.f);
     }
+    if (bNetherFog)
+    {
+        FogColor = FLinearColor::White;
+        FogEnd = 150.f;
+        FogStartDist = 105.f * FWowCoordinate::SCALE;
+        FogRate = 1.f;
+        Density = 1000.f * 4.321928f / (45.f * FWowCoordinate::SCALE);
+        MaxOpacity = 1.f;
+        bHasRange = true;
+    }
     // MapObj uses depth along the view axis and a power of the remaining
     // visibility. Height fog integrates along the ray and mixes linear RGB,
     // lifting dark interiors especially strongly towards the screen edges.
@@ -1321,6 +1412,7 @@ void AWowSkyManager::UpdateFog()
 	HeightFog->SetFogDensity(bInterior ? 0.f : Density);
 	HeightFog->SetFogMaxOpacity(MaxOpacity);
 	HeightFog->SetStartDistance(FogStartDist);
+    return true;
 }
 
 void AWowSkyManager::UpdateSkydome()
@@ -1600,7 +1692,13 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 		else if (Property == LP_RiverShallow) Value.A = .5f;
 		return Value;
 	};
-	const auto Value = ResolveLighting(PlayerPos).Sample<FLinearColor>(LightBand, Sample);
+	auto Value = ResolveLighting(PlayerPos).Sample<FLinearColor>(LightBand, Sample);
+    if (OverrideLightParam)
+    {
+        FLinearColor Color = Sample(OverrideLightParam);
+        if (bWaterBand && Value.IsSet()) Color.A = Value.GetValue().A;
+        Value = Color;
+    }
 	if (!Value.IsSet()) return Fallback();
 	const FLinearColor Result = Value.GetValue();
 	// The fog component and the skydome horizon both consume linear RGB.
@@ -1610,6 +1708,8 @@ FLinearColor AWowSkyManager::BlendZoneColor(ELightProperty Property, const FVect
 float AWowSkyManager::BlendZoneFloat(ELightFloatProperty Property, const FVector& PlayerPos, int32 LightBand) const
 {
 	if (MapLights.IsEmpty() || !bHasFloatParams) return 0.f;
+    if (OverrideLightParam && Property != FP_CloudDensity)
+        return InterpolateDbcFloat(OverrideLightParam, Property);
 	return ResolveLighting(PlayerPos).Sample<float>(LightBand, [&](uint32 ParamID)
 	{
 		return InterpolateDbcFloat(ParamID, Property);

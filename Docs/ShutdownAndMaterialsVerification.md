@@ -29,6 +29,12 @@ The original 12340 font face loader checks the Unicode charmap. The original fon
 
 The control failed five of nine checks. The new build passed all nine. An existing XML document and a missing resource both fail without changing layout. After changing the parent, the top line matches the Morpheus reference in green. The detached line remains Arial Narrow. The local face remains Friz Quadrata. The two loose resources match their respective stock widths. Editor checks cover XML properties, parent changes, invalid files, cycle rejection and the stock tooltip definitions.
 
+### Stock fonts across profiles
+
+Run [Invoke-FontProfiles.ps1](../Scripts/Verification/Windows/Invoke-FontProfiles.ps1) with a fresh `-Name` in the workspace on Windows. The two processes use separate loose data and settings under `logs/wowunreal-fonts` and temporary read-only archive access via hard links. The first loads Arial Narrow under the stock Friz Quadrata name, then replaces it with Skurri before a real ReloadUI. The second keeps Morpheus loaded through both captures. The runner compares widths in Lua and checks the glyph masks against three rows rendered in the same frame.
+
+On 7a9f905 the width after reload indicated Skurri while its glyph mask matched the Skurri reference by only 0.289. A path keyed by the font bytes keeps the old face valid for existing Slate users while a new profile can load a replacement. The four scores were 0.993 and 0.970 for the first process and 0.942 twice for its peer. `FontProfileIsolation` and `InvalidFontTables` also exercise the cache, corrupted tables and a face without a usable Unicode map. No loose font or game archive is committed.
+
 ## Composite WMO surfaces
 
 Of 1,985 local WMO root candidates, 11 used shader 6. The sampled materials were opaque and associated with Icecrown. The stock Direct3D shader samples the second BLP with the second MOTV. Alpha in the second MOCV weights the first BLP in encoded color space before lighting. The mesh stores this weight in the third UV channel without overwriting baked light or portal alpha.

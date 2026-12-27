@@ -97,7 +97,7 @@ def stock_wave_sampler(time_seconds):
     return wave
 
 
-def stock_effect(width, height, color, glow, blur, wave_time=None):
+def stock_effect(width, height, color, glow, blur, wave_time=None, death=False):
     w, h = max(1, width // 4), max(1, height // 4)
     wave = stock_wave_sampler(wave_time) if wave_time is not None else None
 
@@ -130,6 +130,11 @@ def stock_effect(width, height, color, glow, blur, wave_time=None):
             quarter_x += 0.75 * dx
             quarter_y += 0.75 * dy
         blurred = filter_texture(vertical, w, h, quarter_x, quarter_y)
+        if death:
+            # 12340 applies its death tint to the boosted scene before clipping.
+            rgb = [(s + b*b*glow/255) / 255 for s, b in zip(scene, blurred)]
+            y0 = min(1.0, sum(c*w for c, w in zip(rgb, (.299, .587, .144))))
+            return quantize(255*y0 + k*4*y0*(1-y0) for k in (83, 147, 168))
         return quantize((direct * (1 - blur) + diffuse * blur + (diffuse ** 2) * glow / 255
                          for direct, diffuse in zip(scene, blurred)))
 
@@ -141,6 +146,10 @@ def self_test():
     uniform = stock_effect(1280, 900, lambda *_: base, .647, 0)
     expected = quantize(c + .647 * c * c / 255 for c in base)
     assert uniform(0, 0) == uniform(490, 180) == uniform(1279, 899) == expected
+    # Black and white are fixed points. A half-tone picks up the full tint.
+    half = stock_effect(32, 32, lambda *_: (124, 124, 124), 0, 0, death=True)
+    assert half(16, 16) == (211, 255, 255)
+    assert stock_effect(32, 32, lambda *_: (0, 0, 0), 1, 0, death=True)(0, 0) == (0, 0, 0)
     # A striped odd-sized viewport detects transposed coordinates and edge bleed.
     gradient = lambda x, y: (min(x, 255), max(0, 255 - y), 30)
     scaled = stock_effect(531, 301, gradient, 0, 1)
@@ -166,6 +175,7 @@ def run(arguments):
     parser.add_argument('on', type=Path, nargs='?')
     parser.add_argument('--glow', type=float, default=165 / 255)
     parser.add_argument('--blur', type=float, help='Blend with the blurred image. Defaults to 84/255 underwater and 0 otherwise.')
+    parser.add_argument('--death', action='store_true', help='Use the released-spirit filter on the same lighting')
     parser.add_argument('--wave-time', type=float, metavar='SECONDS', help='Apply underwater distortion at this elapsed time')
     parser.add_argument('--rect', type=int, nargs=4, metavar=('X', 'Y', 'WIDTH', 'HEIGHT'), default=(920, 318, 17, 6))
     parser.add_argument('--max-error', type=float, help='Fail if any mean absolute channel error exceeds this value on the 0..255 scale')
@@ -174,6 +184,8 @@ def run(arguments):
         parser.error('--max-error requires an on capture and a nonnegative, finite tolerance')
     if args.wave_time is not None and (not math.isfinite(args.wave_time * 1000) or args.wave_time < 0):
         parser.error('--wave-time requires nonnegative, finite seconds')
+    if args.death and (args.wave_time is not None or args.blur not in (None, 0)):
+        parser.error('Death replaces the wave and blur passes')
     blur = args.blur
     if blur is None:
         blur = 0.0 if args.wave_time is None else 84 / 255
@@ -181,13 +193,15 @@ def run(arguments):
     x, y, w, h = args.rect
     if not (0 <= x < x + w <= width and 0 <= y < y + h <= height):
         raise ValueError('Sample rectangle lies outside the viewport')
-    predicted = stock_effect(width, height, base, args.glow, blur, args.wave_time)
+    predicted = stock_effect(width, height, base, args.glow, blur, args.wave_time, death=args.death)
     patch = [(i, j) for j in range(y, y+h) for i in range(x, x+w)]
     by_channel = lambda fn: [round(statistics.mean(values), 2) for values in zip(*(fn(*p) for p in patch))]
     result = dict(rect=args.rect, count=len(patch), glow=args.glow, blur=blur,
                   off=by_channel(base), predicted=by_channel(predicted))
     if args.wave_time is not None:
         result['waveTimeSeconds'] = args.wave_time
+    if args.death:
+        result['death'] = True
     if args.on:
         enabled_width, enabled_height, enabled = read_png(args.on)
         if (width, height) != (enabled_width, enabled_height):
@@ -206,6 +220,6 @@ if __name__ == '__main__':
 
     self_test()
     if sys.argv[1:] == ['--self-test']:
-        print('Uniform, odd-size view-rect and underwater wave controls passed')
+        print('Uniform, death, odd-size view-rect and underwater wave controls passed')
     else:
         run(sys.argv[1:])

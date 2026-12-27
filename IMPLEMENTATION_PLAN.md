@@ -144,14 +144,17 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Moving unit lighting](Docs/WorldGlowAndEmitters.md#moving-units) — release room weight and local fill when a visible NPC leaves the 64-unit lighting budget, then restore it on re-entry.
 - [ ] Compare overlapping transparent lamp layers at matched animation phases and against depth fog. Check full sails and thin edges during continuous motion. Compare residual red on skin, intermediate portal weights and moving crowds in a live world.
 - [x] [Underwater and intoxication effects](Docs/WorldGlowAndEmitters.md#liquid-and-intoxication) — verify two wave phases on D3D11 and D3D12, drink and aura priority, and recovery after surfacing and toggling the SDR filter.
-- [ ] Check ScreenEffect overrides for ghost vision and spell auras, image output without a height fog component, HDR and the cost of copying scene color near many additive props.
+- [x] [Ghost vision and spell effects](Docs/WorldGlowAndEmitters.md#ghost-vision-and-spell-effects) — check aura priority, death and revival, light and audio overrides, filter toggles and underwater output without a height fog component.
+- [ ] Compare the Netherworld and mist filters with the original's animated passes. Verify HDR and the cost of copying scene color near many additive props.
 - [x] [Flying mounts](Docs/CameraAndMaterialsVerification.md#takeoff-and-hover) — match the server ascent rate, play the takeoff once, measure stable hover and sample the upper and lower wing positions at similar altitude.
 - [x] [Waterline camera](Docs/CameraAndMaterialsVerification.md#manual-pitch-at-the-waterline) — constrain the view on either side of the liquid during manual pitch, preserve solid obstacles and recover full zoom.
-- [ ] Compare wing silhouettes at a known reference phase and sky layers separately from camera distance. Check sloped WMO water, an intervening wet strip with dry endpoints, vehicle seats and fog timing on fast water transitions.
+- [x] [Water between two dry endpoints and vehicle seats](Docs/CameraAndMaterialsVerification.md#manual-pitch-at-the-waterline) — trace the physical liquid triangles, test both sides of the shore and recover the original on-foot zoom after a vehicle exit.
+- [ ] Compare wing silhouettes at a known reference phase and sky layers separately from camera distance. Check sloped WMO water in a live world and fog timing on fast water transitions.
 - [x] [World emitter variations](Docs/WorldGlowAndEmitters.md#steam) — follow weighted Idle links on placed WMO props, verify the timing of tram pipes 03 and 04, and preserve the active clip on game objects.
 - [x] [Font resources and inheritance](Docs/ShutdownAndMaterialsVerification.md#font-resources-and-inheritance) — reject non-font resources, propagate inherited changes, preserve local XML and Lua overrides, and load distinct addon faces sharing a filename.
-- [ ] Check simultaneous profiles using different loose overrides for a stock font, including a font change during ReloadUI. Test malformed font tables and non-Unicode faces separately.
-- [ ] Measure input-to-display latency separately from the delay after Present. Verify physical refresh-rate selection and check a non-DXGI backend or a window with no confirmed flip chain.
+- [x] [Stock fonts across profiles](Docs/ShutdownAndMaterialsVerification.md#stock-fonts-across-profiles) — compare rendered glyphs in concurrent clients, replace a loose stock font at ReloadUI and check malformed tables and non-Unicode faces.
+- [x] [Window without a swap chain](Docs/PresentationVerification.md#window-without-a-swap-chain) — verify the buffer preference with offscreen D3D12 and compare a windowed refresh request with the active monitor signal.
+- [ ] Measure input-to-display latency separately from the delay after Present. Verify physical refresh-rate selection and handle a packaged client starting with Null RHI.
 - [ ] Check audio hot-unplug and changes to the Windows default endpoint. Measure gaps at the output separately from PCM generation.
 
 ## Earlier December 12 Windows results

@@ -1,0 +1,558 @@
+{
+  "description": "Use real aura updates on a disposable GM to check ScreenEffect selection, settings, timed filters and recovery at Crystal Lake.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 571,
+    "zone": 3537,
+    "x": 2131.54464,
+    "y": 5288.52463,
+    "z": 24.68148,
+    "facing": 5.9603013
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 0.75,
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')) SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "time",
+      "minutes": 547
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz -9452.083 -72.917 59.35 0 4.71239','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9452.083,
+        -72.917,
+        59.35
+      ],
+      "tolerance": 7,
+      "timeout": 50
+    },
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "05-shore",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.85,
+      "maximumPivotYards": 1.88,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "normal",
+      "cameraType": 0,
+      "screenEffect": 0,
+      "filter": 0,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0
+    },
+    {
+      "op": "capture",
+      "name": "normal"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 51671','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "inspect_fog",
+      "label": "ghost",
+      "cameraType": 0,
+      "screenEffect": 82,
+      "filter": 1,
+      "soundAmbience": 462,
+      "zoneMusic": 36,
+      "timeout": 4,
+      "heightFog": true,
+      "lightParam": 4
+    },
+    {
+      "op": "capture",
+      "name": "ghost"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxGlow',0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "ghost-without-glow",
+      "cameraType": 0,
+      "screenEffect": 82,
+      "filter": 1,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 462,
+      "zoneMusic": 36,
+      "lightParam": 4
+    },
+    {
+      "op": "capture",
+      "name": "ghost-without-glow"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxDeath',0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "ghost-light",
+      "cameraType": 0,
+      "screenEffect": 82,
+      "filter": 0,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 462,
+      "zoneMusic": 36,
+      "lightParam": 4
+    },
+    {
+      "op": "capture",
+      "name": "ghost-light"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxGlow',1) SetCVar('ffxDeath',1)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "ghost-again",
+      "cameraType": 0,
+      "screenEffect": 82,
+      "filter": 1,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 462,
+      "zoneMusic": 36,
+      "lightParam": 4
+    },
+    {
+      "op": "capture",
+      "name": "ghost-again"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 42786','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.3
+    },
+    {
+      "op": "inspect_fog",
+      "label": "nether",
+      "cameraType": 0,
+      "screenEffect": 221,
+      "filter": 2,
+      "fogEnd": 150,
+      "fogStart": 105,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0
+    },
+    {
+      "op": "capture",
+      "name": "nether"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 42786','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "restored-ghost",
+      "cameraType": 0,
+      "screenEffect": 82,
+      "filter": 1,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 462,
+      "zoneMusic": 36,
+      "lightParam": 4
+    },
+    {
+      "op": "capture",
+      "name": "restored-ghost"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 51671','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "normal-restored",
+      "cameraType": 0,
+      "screenEffect": 0,
+      "filter": 0,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0
+    },
+    {
+      "op": "capture",
+      "name": "normal-restored"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 32612','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.3
+    },
+    {
+      "op": "inspect_fog",
+      "label": "invisible",
+      "cameraType": 0,
+      "screenEffect": 81,
+      "filter": 2,
+      "fogEnd": 150,
+      "fogStart": 105,
+      "lightParam": 4,
+      "soundAmbience": 462,
+      "zoneMusic": 36,
+      "timeout": 4,
+      "heightFog": true
+    },
+    {
+      "op": "capture",
+      "name": "invisible"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxNetherWorld',0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "invisible-disabled",
+      "cameraType": 0,
+      "screenEffect": 81,
+      "filter": 0,
+      "fogEnd": 150,
+      "lightParam": 4,
+      "timeout": 4,
+      "heightFog": true
+    },
+    {
+      "op": "capture",
+      "name": "invisible-disabled"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxNetherWorld',1)"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 32612','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "inspect_fog",
+      "label": "visible",
+      "cameraType": 0,
+      "screenEffect": 0,
+      "filter": 0,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0
+    },
+    {
+      "op": "capture",
+      "name": "visible"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 52598','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.9
+    },
+    {
+      "op": "inspect_fog",
+      "label": "lights-only",
+      "cameraType": 0,
+      "screenEffect": 141,
+      "filter": 0,
+      "soundAmbience": 472,
+      "zoneMusic": 449,
+      "timeout": 4,
+      "heightFog": true
+    },
+    {
+      "op": "capture",
+      "name": "lights-only"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 52598','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "inspect_fog",
+      "label": "normal-from-lights",
+      "cameraType": 0,
+      "screenEffect": 0,
+      "filter": 0,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0
+    },
+    {
+      "op": "capture",
+      "name": "normal-from-lights"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 50203','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 3.35
+    },
+    {
+      "op": "inspect_fog",
+      "label": "mist",
+      "cameraType": 0,
+      "screenEffect": 41,
+      "filter": 3,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0
+    },
+    {
+      "op": "capture",
+      "name": "mist"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.12
+    },
+    {
+      "op": "inspect_fog",
+      "label": "mist-later",
+      "cameraType": 0,
+      "screenEffect": 41,
+      "filter": 3,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0
+    },
+    {
+      "op": "capture",
+      "name": "mist-later"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxSpecial',0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "inspect_fog",
+      "label": "mist-disabled",
+      "cameraType": 0,
+      "screenEffect": 41,
+      "filter": 0,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0
+    },
+    {
+      "op": "capture",
+      "name": "mist-disabled"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxSpecial',1)"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 50203','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "clear",
+      "cameraType": 0,
+      "screenEffect": 0,
+      "filter": 0,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0
+    },
+    {
+      "op": "capture",
+      "name": "clear"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 2131.54464 5288.52463 24.68148 571 5.9603','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 7,
+      "timeout": 50
+    },
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsSwimming() and not IsMounted()",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "07-return",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.85,
+      "maximumPivotYards": 1.88,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "capture",
+      "name": "07-return"
+    }
+  ]
+}

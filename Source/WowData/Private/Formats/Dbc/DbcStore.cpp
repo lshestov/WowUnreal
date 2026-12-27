@@ -150,6 +150,9 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
         }
     }
 
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\ScreenEffect.dbc"), Parser) && ScreenEffectDbc.Load(Parser))
+        ++Loaded;
+
     FString LoadedPath;
     // WotLK stores these bands as LightIntBand.dbc; keep the wrapper name aligned with the project specs.
     if (LoadSingleDbcAny(Mpq, {TEXT("DBFilesClient\\LightIntParams.dbc"), TEXT("DBFilesClient\\LightIntBand.dbc")}, Parser, LoadedPath))
@@ -305,7 +308,7 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
     }
 
     bLoaded = Loaded > 0;
-    UE_LOG(LogDbcStore, Log, TEXT("DbcStore: loaded %d/12 essential DBC tables (Tier 1)"), Loaded);
+    UE_LOG(LogDbcStore, Log, TEXT("DbcStore: loaded %d essential DBC tables (Tier 1)"), Loaded);
     return bLoaded;
 }
 

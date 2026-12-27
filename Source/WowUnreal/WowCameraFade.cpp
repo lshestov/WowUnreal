@@ -94,15 +94,15 @@ FVector UWowCameraBoomComponent::BlendLocations(const FVector& Desired, const FV
 
     const auto* Movement = CastChecked<UWowPlayerMovementComponent>(Player->GetCharacterMovement());
     const auto* RiddenVehicle = Vehicle.Get();
-    const bool bCanCollideWithLiquid = !RiddenVehicle && TargetArmLength > UE_SMALL_NUMBER;
+    const bool bCanCollideWithLiquid = TargetArmLength > UE_SMALL_NUMBER;
     if (!bHit && !bCanCollideWithLiquid) return Position;
 
     FCollisionQueryParams Query(SCENE_QUERY_STAT(SpringArm), false, Player);
     const bool bHasEnclosure = Movement->AddCameraEnclosureExclusions(Query);
+    if (RiddenVehicle) Query.AddIgnoredActor(RiddenVehicle);
     const FVector Pivot = GetComponentLocation() + TargetOffset;
     if (bHit && (bHasEnclosure || RiddenVehicle))
     {
-        if (RiddenVehicle) Query.AddIgnoredActor(RiddenVehicle);
         // Repeat the sweep past permitted escape shells and the current vehicle.
         FHitResult Hit;
         GetWorld()->SweepSingleByChannel(Hit, Pivot, Desired, FQuat::Identity, ProbeChannel,
@@ -125,91 +125,20 @@ FVector UWowCameraBoomComponent::LimitArmAgainstLiquid(const FVector& Pivot, con
     const auto* Manager = LiquidWorld.Get();
     if (!Manager) return Position;
 
-    const auto SignedSeparation = [&](const FVector& Point) -> TOptional<double>
-    {
-        if (const auto SurfaceZ = Manager->GetLiquidSurfaceZ(Point)) return Point.Z - *SurfaceZ;
-        return {};
-    };
-
-    const auto SeparationAt = [&](double Alpha)
-    {
-        return SignedSeparation(FMath::Lerp(Pivot, Position, Alpha));
-    };
-    const auto RefineWetBoundary = [&](double& Wet, double Dry, TOptional<double>& WetSeparation)
-    {
-        for (int32 Iteration = 0; Iteration < 8; ++Iteration)
-        {
-            const double Mid = (Wet + Dry) * 0.5;
-            if (const auto Sample = SeparationAt(Mid))
-            {
-                Wet = Mid;
-                WetSeparation = Sample;
-            }
-            else Dry = Mid;
-        }
-    };
-
-    auto Previous = SignedSeparation(Pivot);
-    const auto Endpoint = SignedSeparation(Position);
-    // A dry pivot and dry endpoint need no clearance probes down the arm.
-    if (!Previous && !Endpoint) return Position;
-
-    const double Yard = FWowCoordinate::SCALE;
-    const int32 Steps = FMath::Max(1, FMath::CeilToInt(Distance / Yard));
     FVector Camera = Position;
-    auto Separation = Endpoint;
-    for (int32 Step = 1; Step <= Steps; ++Step)
+    if (const auto Hit = Manager->TraceLiquidSurface(Pivot, Position))
     {
-        const double Alpha = static_cast<double>(Step) / Steps;
-        const auto Sample = Step == Steps ? Endpoint : SeparationAt(Alpha);
-        double Near = static_cast<double>(Step - 1) / Steps;
-        double Far = Alpha;
-        auto Before = Previous;
-        auto After = Sample;
-        Previous = Sample;
-
-        // Find the edge of the wet part first. The ray can hit the surface before it leaves the mask.
-        if (Before && !After)
-        {
-            After = Before;
-            Far = Near;
-            RefineWetBoundary(Far, Alpha, After);
-        }
-        else if (!Before && After)
-        {
-            Before = After;
-            const double Dry = Near;
-            Near = Far;
-            RefineWetBoundary(Near, Dry, Before);
-        }
-        if (!Before || !After || (*Before > 0.0) == (*After > 0.0)) continue;
-
-        // Refine the height crossing within the wet part of the interval.
-        for (int32 Iteration = 0; Iteration < 8; ++Iteration)
-        {
-            const double Mid = (Near + Far) * 0.5;
-            const auto MidSeparation = SeparationAt(Mid);
-            if (!MidSeparation) break;
-            if ((*Before > 0.0) == (*MidSeparation > 0.0))
-            {
-                Near = Mid;
-                Before = MidSeparation;
-            }
-            else Far = Mid;
-        }
-        if (FMath::Abs(*Before) > 1.0) continue;
-
-        // Wrath backs off along the arm by 1/9 yard after a liquid hit.
-        Camera = FMath::Lerp(Pivot, Position, FMath::Max(0.0, Near - Yard / (9.0 * Distance)));
-        Separation = SignedSeparation(Camera);
-        break;
+        constexpr double Backoff = FWowCoordinate::SCALE / 9.0;
+        const double HitDistance = FVector::Distance(Pivot, *Hit);
+        Camera = Pivot + (Position - Pivot) * (FMath::Max(0.0, HitDistance - Backoff) / Distance);
     }
 
-    constexpr double ClearanceYards = 2.0 / 9.0;
-    const double Clearance = ClearanceYards * Yard;
-    if (!Separation || FMath::Abs(*Separation) >= Clearance) return Camera;
+    constexpr double Clearance = 2.0 * FWowCoordinate::SCALE / 9.0;
+    const FVector VerticalProbe(0.0, 0.0, Clearance);
+    const auto Surface = Manager->TraceLiquidSurface(Camera + VerticalProbe, Camera - VerticalProbe);
+    if (!Surface) return Camera;
     FVector Bumped = Camera;
-    Bumped.Z += (*Separation > 0.0 ? Clearance : -Clearance) - *Separation;
+    Bumped.Z = Surface->Z + (Surface->Z < Camera.Z ? Clearance : -Clearance);
     return GetWorld()->SweepTestByChannel(Pivot, Bumped, FQuat::Identity, ProbeChannel,
         FCollisionShape::MakeSphere(ProbeSize), Query) ? Camera : Bumped;
 }

@@ -6,6 +6,7 @@
 #include "HAL/PlatformFilemanager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Fonts/CompositeFont.h"
 #include "Styling/CoreStyle.h"
 
@@ -30,6 +31,27 @@ const TCHAR* StockFonts[] = {
     TEXT("Fonts/MORPHEUS.TTF"),
     TEXT("Fonts/SKURRI.TTF")
 };
+
+bool CacheFontFile(const FString& Path, const TArray<uint8>& Bytes)
+{
+    IPlatformFile& Files = FPlatformFileManager::Get().GetPlatformFile();
+    const auto HasExpectedBytes = [&]
+    {
+        TArray<uint8> Existing;
+        return FFileHelper::LoadFileToArray(Existing, *Path) && Existing == Bytes;
+    };
+    if (Files.FileExists(*Path)) return HasExpectedBytes();
+
+    const FString Directory = FPaths::GetPath(Path);
+    if (!Files.CreateDirectoryTree(*Directory) && !Files.DirectoryExists(*Directory)) return false;
+
+    // Slate can load the face long after we return. Publish a complete file and
+    // leave it untouched, including when another process caches the same face.
+    const FString Temporary = FPaths::CreateTempFilename(*Directory, TEXT("font-"));
+    ON_SCOPE_EXIT { Files.DeleteFile(*Temporary); };
+    return FFileHelper::SaveArrayToFile(Bytes, *Temporary) &&
+        (Files.MoveFile(*Path, *Temporary) || HasExpectedBytes());
+}
 }
 
 bool FWowFontManager::Initialize(FMpqManager* InMpq, const FString& InLooseDataPath)
@@ -128,14 +150,12 @@ const FString* FWowFontManager::FindOrLoadFontFile(const FString& ResourcePath) 
     if (!bRead && !Mpq->ReadFile(Path, Bytes)) return nullptr;
 
     const bool bStock = Algo::AnyOf(StockFonts, [&](const TCHAR* Stock) { return Path.Equals(Stock, ESearchCase::IgnoreCase); });
-    const FString LocalPath = bStock ? FontsDirectory / FPaths::GetCleanFilename(Path).ToUpper()
-        : FontsDirectory / TEXT("Resources") / LexToString(FBlake3::HashBuffer(Bytes.GetData(), Bytes.Num())) / FPaths::GetCleanFilename(Path);
+    const FString Basename = FPaths::GetCleanFilename(Path);
+    const FString LocalPath = FontsDirectory / TEXT("Resources") /
+        LexToString(FBlake3::HashBuffer(Bytes.GetData(), Bytes.Num())) / (bStock ? Basename.ToUpper() : Basename);
     if (!Metrics->RegisterFace(LocalPath, Bytes)) return nullptr;
 
-    IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
-    const FString CacheDirectory = FPaths::GetPath(LocalPath);
-    if ((!PlatformFile.DirectoryExists(*CacheDirectory) && !PlatformFile.CreateDirectoryTree(*CacheDirectory)) ||
-        !FFileHelper::SaveArrayToFile(Bytes, *LocalPath))
+    if (!CacheFontFile(LocalPath, Bytes))
     {
         UE_LOG(LogWowFont, Warning, TEXT("Cannot cache UI font: %s"), *Path);
         return nullptr;

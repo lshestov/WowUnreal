@@ -15,6 +15,7 @@
 #include "Formats/Dbc/CreatureModelDataDbc.h"
 #include "Formats/Dbc/CreatureFamilyDbc.h"
 #include "Formats/Dbc/ItemDisplayInfoDbc.h"
+#include "Formats/Dbc/ScreenEffectDbc.h"
 #include "Formats/Dbc/SpellDbc.h"
 #include "Formats/Dbc/SpellBookDbc.h"
 #include "Formats/Dbc/SpellIconDbc.h"
@@ -141,6 +142,7 @@ public:
     struct FPetPersonality { uint32 Threshold[3] = {}; float Damage[3] = {}; };
     const FPetPersonality* HunterPetPersonality() const { return PetPersonality.IsSet() ? &PetPersonality.GetValue() : nullptr; }
     const FItemDisplayInfoDbc& ItemDisplayInfo() const { return ItemDisplayInfoDbc; }
+    const FScreenEffectDbc& ScreenEffects() const { return ScreenEffectDbc; }
     const FSpellDbc& Spells() const { return SpellDbc; }
     const FSpellBookDbc& SpellBook() const { return SpellBookDbc; }
     const FSpellIconDbc& SpellIcons() const { return SpellIconDbc; }
@@ -187,6 +189,7 @@ private:
     TMap<uint32, uint32> StableSlotPrices;
     TOptional<FPetPersonality> PetPersonality;
     FItemDisplayInfoDbc ItemDisplayInfoDbc;
+    FScreenEffectDbc ScreenEffectDbc;
     FSpellDbc SpellDbc;
     TMap<uint32,uint32> SummonSlots;
     FSpellBookDbc SpellBookDbc;

@@ -5,6 +5,7 @@
 #include "WowSkyManager.generated.h"
 
 class AWowWorldManager;
+class AWowAudioManager;
 class UDirectionalLightComponent;
 class USkyAtmosphereComponent;
 class USkyLightComponent;
@@ -76,11 +77,16 @@ public:
     };
     const FFogState& GetFogState() const { return FogState; }
     TDelegate<uint8()> QueryInebriation;
+    TDelegate<uint32()> QueryScreenEffect;
     struct FWorldScreenEffect
     {
         float Glow = 0.f;
         uint8 Blur = 0;
         bool bWave = false;
+        uint32 ID = 0;
+        uint32 LightParam = 0;
+        int32 Filter = 0;
+        bool bHeightFog = false;
     };
     const FWorldScreenEffect& GetScreenEffect() const { return ScreenEffect; }
 #if UE_BUILD_DEVELOPMENT
@@ -136,6 +142,13 @@ private:
     TArray<TObjectPtr<UMaterialInstanceDynamic>> WorldGlowPasses;
     bool bWorldGlowActive = false;
     FWorldScreenEffect ScreenEffect;
+    TWeakObjectPtr<AWowAudioManager> EffectAudio;
+    uint32 EnvironmentEffectId = 0;
+    uint32 OverrideLightParam = 0;
+    bool bNetherFog = false;
+    double FilterStart = 0;
+    void UpdateScreenEnvironment();
+    void UpdateFilterTime();
     static uint8 ScreenBlur(uint8 Inebriation, bool bUnderwater);
     float WorldGlowAt(const FVector& Position, uint32 LiquidLight, bool bUnderwater) const;
     void UpdateWorldGlow();
@@ -245,7 +258,8 @@ private:
 	void UpdateOutdoorWaterLighting();
 
 	/** Update fog based on time */
-	void UpdateFog();
+    bool UpdateFog(bool bRefresh = true);
+    TOptional<FVector> PreviousFogEye;
     TWeakObjectPtr<AWowWorldManager> LiquidWorld;
     FFogState FogState;
 	struct FOutdoorFog

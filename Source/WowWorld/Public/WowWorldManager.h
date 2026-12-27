@@ -129,6 +129,8 @@ public:
     TOptional<double> GetOutdoorLiquidSurfaceZ(const FVector& Position) const;
     TOptional<double> GetLiquidSurfaceZ(const FVector& Position) const;
     TOptional<FWowLiquidSurface> FindLiquidSurface(const FVector& Position, bool bSubmerged = false) const;
+    /** First intersection with the collision triangles of loaded liquid cells. */
+    TOptional<FVector> TraceLiquidSurface(const FVector& Start, const FVector& End) const;
     void TrackWmoLiquid(UWowWmoAreaComponent& Area);
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "WoW")

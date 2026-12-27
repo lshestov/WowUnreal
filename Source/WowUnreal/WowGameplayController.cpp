@@ -16,6 +16,8 @@
 #include "WowSkyManager.h"
 #include "WowLoginController.h"
 #include "WowAudioManager.h"
+#include "IdleWowScreenEffect.h"
+#include "Formats/Dbc/MapDbc.h"
 #include "WowCharacterBuilder.h"
 #include "WowAnimationController.h"
 #include "WowM2AnimInstance.h"
@@ -1167,6 +1169,25 @@ void AWowGameplayController::OnRealmClockChanged()
 	{
 		const auto* Player = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
 		return Player ? Player->GetInebriation() : 0;
+	});
+	Sky->QueryScreenEffect.BindWeakLambda(this, [this]() -> uint32
+	{
+		if (!ConnectionManager) return 0;
+		const auto& Handler = ConnectionManager->PacketHandler;
+		const auto* Player = Handler.EntityManager.GetLocalPlayer();
+		const auto& Dbc = FDbcStore::Get();
+		// BattlefieldInfo is populated by the active queue, not by porting to an arena map.
+		const FMapDbcEntry* Map = nullptr;
+		double ActiveAt = -1.;
+		for (const auto& Queue : Handler.Pvp.Queues)
+		{
+			if (Queue.Status != 3 || Queue.At < ActiveAt) continue;
+			ActiveAt = Queue.At;
+			Map = Dbc.Maps().GetById(Queue.Map);
+		}
+		const auto* Effect = IdleWowScreenEffect::Select(Player, Map ? Map->MapType : 0,
+			Dbc.IsDeferredLoaded() ? &Dbc.Spells() : nullptr, Dbc.ScreenEffects());
+		return Effect ? Effect->ID : 0;
 	});
 	const auto& Clock = ConnectionManager->PacketHandler.RealmClock;
 	if (Clock.IsSet())
