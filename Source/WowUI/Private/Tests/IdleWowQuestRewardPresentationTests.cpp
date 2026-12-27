@@ -64,7 +64,7 @@ bool FHudQuestRewardPresentation::RunTest(const FString&)
     FWowLuaContext Context;
     Context.ConnectionManager = Connection.Get();
     Context.EntityManager = &Connection->PacketHandler.EntityManager;
-    Context.bQuestRewardDialogActive = true;
+    Context.bQuestDialogActive = true;
     WowLuaApi::SetContext(Lua.GetState(), &Context);
     ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); };
     TestTrue(TEXT("The getters use the original spell flags and honor units"), Lua.ExecuteString(TEXT(R"LUA(
@@ -80,7 +80,7 @@ bool FHudQuestRewardPresentation::RunTest(const FString&)
     Rows.Reset();
     QuestRewardText(Dialog, Rows);
     TestTrue(TEXT("An active spell reward uses the cast wording"), Rows.Contains(TEXT("The following spell will be cast on you:")));
-    Context.bQuestRewardDialogActive = false;
+    Context.bQuestDialogActive = false;
     TestTrue(TEXT("A closed offer exposes no stale values and returns the four nil spell values"), Lua.ExecuteString(TEXT(
         "assert(select('#',GetRewardSpell())==4 and not GetRewardSpell() and not GetRewardTitle() and GetRewardHonor()==0 "
         "and GetRewardArenaPoints()==0 and GetRewardTalents()==0)")));

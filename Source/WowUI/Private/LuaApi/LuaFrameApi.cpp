@@ -545,6 +545,23 @@ static int LF_RegisterEvent(lua_State* L)
 	return 0;
 }
 
+static int LF_RegisterAllEvents(lua_State* L)
+{
+	const auto* Ctx = WowLuaApi::GetContext(L);
+	if (Ctx && Ctx->EventSystem)
+		Ctx->EventSystem->RegisterAllEvents(GetFrameHandle(L));
+	return 0;
+}
+
+static int LF_IsEventRegistered(lua_State* L)
+{
+	const auto* Ctx = WowLuaApi::GetContext(L);
+	const char* Event = luaL_checkstring(L, 2);
+	lua_pushboolean(L, Ctx && Ctx->EventSystem &&
+		Ctx->EventSystem->IsEventRegistered(GetFrameHandle(L), UTF8_TO_TCHAR(Event)));
+	return 1;
+}
+
 // frame:UnregisterEvent(event)
 static int LF_UnregisterEvent(lua_State* L)
 {
@@ -3790,6 +3807,8 @@ static const luaL_Reg FrameMethods[] =
         lua_pushboolean(L,Match); return 1;
     }},
 	{"RegisterEvent", LF_RegisterEvent},
+	{"RegisterAllEvents", LF_RegisterAllEvents},
+	{"IsEventRegistered", LF_IsEventRegistered},
 	{"UnregisterEvent", LF_UnregisterEvent},
 	{"UnregisterAllEvents", LF_UnregisterAllEvents},
 	{"SetScript", LF_SetScript},
@@ -4202,6 +4221,10 @@ static const luaL_Reg FrameMethods[] =
 	{"SetInventoryItem", WowLuaApi::SetInventoryItemTooltip},
 	{"SetBagItem", WowLuaApi::SetBagItemTooltip},
 	{"SetQuestLogSpecialItem", WowLuaApi::SetQuestLogSpecialItemTooltip},
+	{"SetQuestItem", [](lua_State* L) { return WowLuaApi::SetQuestItemTooltip(L, GetFrameHandle(L), false); }},
+	{"SetQuestLogItem", [](lua_State* L) { return WowLuaApi::SetQuestItemTooltip(L, GetFrameHandle(L), true); }},
+	{"SetQuestRewardSpell", [](lua_State* L) { return WowLuaApi::SetQuestRewardSpellTooltip(L, GetFrameHandle(L), false); }},
+	{"SetQuestLogRewardSpell", [](lua_State* L) { return WowLuaApi::SetQuestRewardSpellTooltip(L, GetFrameHandle(L), true); }},
 	{"SetSocketedItem", WowLuaApi::SetSocketedItemTooltip},
 	{"SetSocketGem", WowLuaApi::SetSocketGemTooltip},
 	{"SetExistingSocketGem", WowLuaApi::SetExistingSocketGemTooltip},

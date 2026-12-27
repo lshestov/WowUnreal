@@ -159,12 +159,36 @@ namespace
 
 void FWowEventSystem::RegisterEvent(int64 FrameHandle, const FString& EventName)
 {
+	if (auto* Excluded = AllEventExclusions.Find(FrameHandle))
+	{
+		Excluded->Remove(EventName);
+		return;
+	}
 	EventRegistrations.FindOrAdd(EventName).Add(FrameHandle);
 	UE_LOG(LogWowEvent, Verbose, TEXT("Frame %lld registered for event: %s"), FrameHandle, *EventName);
 }
 
+void FWowEventSystem::RegisterAllEvents(int64 FrameHandle)
+{
+	UnregisterAllEvents(FrameHandle);
+	AllEventExclusions.Add(FrameHandle);
+}
+
+bool FWowEventSystem::IsEventRegistered(int64 FrameHandle, const FString& EventName) const
+{
+	if (const auto* Excluded = AllEventExclusions.Find(FrameHandle))
+		return !Excluded->Contains(EventName);
+	const auto* Handles = EventRegistrations.Find(EventName);
+	return Handles && Handles->Contains(FrameHandle);
+}
+
 void FWowEventSystem::UnregisterEvent(int64 FrameHandle, const FString& EventName)
 {
+	if (auto* Excluded = AllEventExclusions.Find(FrameHandle))
+	{
+		Excluded->Add(EventName);
+		return;
+	}
 	if (TSet<int64>* Handles = EventRegistrations.Find(EventName))
 	{
 		Handles->Remove(FrameHandle);
@@ -177,6 +201,7 @@ void FWowEventSystem::UnregisterEvent(int64 FrameHandle, const FString& EventNam
 
 void FWowEventSystem::UnregisterAllEvents(int64 FrameHandle)
 {
+	if (AllEventExclusions.Remove(FrameHandle)) return;
 	TArray<FString> EmptyKeys;
 	for (auto& Pair : EventRegistrations)
 	{
@@ -343,7 +368,12 @@ void FWowEventSystem::FireEventBoolean(const FString& EventName,bool Value)
 void FWowEventSystem::FireEventTyped(const FString& EventName,TFunctionRef<int32(lua_State*)> PushArguments)
 {
 	const TSet<int64>* Handles = EventRegistrations.Find(EventName);
-	if (!Handles || Handles->Num() == 0)
+	// Take a single snapshot before Lua can change subscriptions on a callback.
+	TArray<int64> HandlesCopy;
+	if (Handles) HandlesCopy = Handles->Array();
+	for (const auto& Pair : AllEventExclusions)
+		if (!Pair.Value.Contains(EventName)) HandlesCopy.Add(Pair.Key);
+	if (HandlesCopy.IsEmpty())
 	{
 		// ActionButton_Update unregisters ACTIONBAR_UPDATE_STATE when a
 		// slot empties. Even the last listener can leave on vehicle exit.
@@ -355,7 +385,7 @@ void FWowEventSystem::FireEventTyped(const FString& EventName,TFunctionRef<int32
 		return;
 	}
 
-	UE_LOG(LogWowEvent, Verbose, TEXT("Firing event %s to %d frames"), *EventName, Handles->Num());
+	UE_LOG(LogWowEvent, Verbose, TEXT("Firing event %s to %d frames"), *EventName, HandlesCopy.Num());
 
 #if HAS_LUA
 	if (!LuaVM || !LuaVM->IsInitialized())
@@ -370,9 +400,6 @@ void FWowEventSystem::FireEventTyped(const FString& EventName,TFunctionRef<int32
 	}
 
 	LuaVM->CollectGarbageIfNeeded(0.60);
-
-	// Copy handles — handlers may modify the registration set during iteration
-	TArray<int64> HandlesCopy = Handles->Array();
 
 	for (int32 HandleIndex = 0; HandleIndex < HandlesCopy.Num(); ++HandleIndex)
 	{

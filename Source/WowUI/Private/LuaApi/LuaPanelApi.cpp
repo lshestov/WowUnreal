@@ -53,9 +53,31 @@ const FWowQuestTemplate* QuestData(FWowLuaContext* C,const FWowQuestLogEntry* Qu
 {
     return C && C->ConnectionManager && Quest?C->ConnectionManager->PacketHandler.QuestTemplates.Find(Quest->QuestId):nullptr;
 }
+const FWowQuestDetails* QuestDialog(const FWowLuaContext* C)
+{
+    return C && C->bQuestDialogActive && C->ConnectionManager ? &C->ConnectionManager->PacketHandler.QuestDetails : nullptr;
+}
 const FWowQuestDetails* DialogReward(const FWowLuaContext* C)
 {
-    return C && C->bQuestRewardDialogActive && C->ConnectionManager ? &C->ConnectionManager->PacketHandler.QuestDetails : nullptr;
+    const auto* Quest = QuestDialog(C);
+    return Quest && !Quest->RequestedItems.IsSet() ? Quest : nullptr;
+}
+const TArray<FWowQuestRewardItem>* QuestTooltipItems(FWowLuaContext* C, const char* Type, bool bQuestLog)
+{
+    const bool bChoice = FCStringAnsi::Stricmp(Type, "choice") == 0;
+    const bool bReward = FCStringAnsi::Stricmp(Type, "reward") == 0;
+    if (bQuestLog)
+    {
+        if (!bChoice && !bReward) return nullptr;
+        const auto* Quest = QuestData(C, SelectedQuest(C));
+        return Quest ? (bChoice ? &Quest->Choices : &Quest->Rewards) : nullptr;
+    }
+    const auto* Quest = QuestDialog(C);
+    if (!Quest) return nullptr;
+    if (Quest->RequestedItems.IsSet())
+        return FCStringAnsi::Stricmp(Type, "required") == 0 ? &Quest->RequestedItems->Items : nullptr;
+    if (bChoice) return &Quest->ChoiceRewards;
+    return bReward ? &Quest->RewardItems : nullptr;
 }
 int PushQuestRewardSpell(lua_State* L, uint32 Display, int32 Cast)
 {
@@ -138,6 +160,37 @@ void WowLuaApi::SetUiPreference(lua_State* L,const FString& Key,int32 Value)
     if(!lua_istable(L,-1)) { lua_pop(L,1); lua_newtable(L); lua_pushvalue(L,-1); lua_setglobal(L,"IdleWowUIState"); }
     lua_pushinteger(L,Value); lua_setfield(L,-2,TCHAR_TO_UTF8(*Key)); lua_pop(L,1);
 }
+int WowLuaApi::SetQuestItemTooltip(lua_State* L, int64 Handle, bool bQuestLog)
+{
+    auto* C = GetContext(L);
+    const auto* Type = lua_tostring(L, 2);
+    const double Row = lua_tonumber(L, 3);
+    const auto* Items = Type && Row >= 1 && Row < 7 ? QuestTooltipItems(C, Type, bQuestLog) : nullptr;
+    const int32 Index = Items ? int32(Row) - 1 : INDEX_NONE;
+    if (!Items || !Items->IsValidIndex(Index) || !(*Items)[Index].ItemId)
+        return luaL_error(L, "Invalid quest item in %s(\"type\", index)", bQuestLog ? "SetQuestLogItem" : "SetQuestItem");
+
+    ShowQuestItemTooltip(L, Handle, (*Items)[Index].ItemId);
+    return 0;
+}
+
+int WowLuaApi::SetQuestRewardSpellTooltip(lua_State* L, int64 Handle, bool bQuestLog)
+{
+    auto* C = GetContext(L);
+    if (!C || !C->FrameManager) return 0;
+    uint32 SpellId = 0;
+    if (bQuestLog)
+    {
+        if (const auto* Quest = QuestData(C, SelectedQuest(C))) SpellId = Quest->RewardSpell;
+    }
+    else if (const auto* Quest = DialogReward(C))
+        SpellId = Quest->DisplaySpell;
+
+    if (SpellId && FDbcStore::Get().Spells().GetById(SpellId))
+        C->FrameManager->TooltipSetSpell(Handle, int32(SpellId));
+    return 0;
+}
+
 void WowLuaApi::RegisterPanelApi(lua_State* L)
 {
     RegisterPanel(L, "CloseGossip", [](lua_State* S) {
@@ -460,6 +513,8 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"IsPlayerResolutionAvailable",[](lua_State* S)->int { const auto* Settings=UGameUserSettings::GetGameUserSettings(); lua_pushboolean(S,Settings && Settings->GetScreenResolution().X>=640); return 1; });
 }
 #else
+int WowLuaApi::SetQuestItemTooltip(lua_State*, int64, bool) { return 0; }
+int WowLuaApi::SetQuestRewardSpellTooltip(lua_State*, int64, bool) { return 0; }
 void WowLuaApi::RegisterPanelApi(lua_State*) {}
 int32 WowLuaApi::GetUiPreference(lua_State*,const FString&,int32 Default) { return Default; }
 void WowLuaApi::SetUiPreference(lua_State*,const FString&,int32) {}

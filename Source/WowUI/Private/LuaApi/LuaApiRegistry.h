@@ -118,7 +118,7 @@ struct FWowLuaContext
     TSharedPtr<struct FWowSocketingView> Socketing;
     TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
-    bool bQuestRewardDialogActive = false;
+    bool bQuestDialogActive = false;
     uint64 StableSelectedPetGuid = 0;
     TOptional<bool> LastThreatWarningEnabled;
     uint64 TutorialsShown = 0;
@@ -307,6 +307,8 @@ namespace WowLuaApi
     int SetBagItemTooltip(lua_State* L);
     int SetInventoryItemTooltip(lua_State* L);
     int SetQuestLogSpecialItemTooltip(lua_State* L);
+    int SetQuestItemTooltip(lua_State* L, int64 Handle, bool bQuestLog);
+    int SetQuestRewardSpellTooltip(lua_State* L, int64 Handle, bool bQuestLog);
     int PushItemUseRange(lua_State* L, uint32 SpellId, int32 TargetArgument);
     int SetHyperlinkTooltip(lua_State* L);
     void ShowQuestItemTooltip(lua_State* L, int64 Handle, uint32 ItemId);

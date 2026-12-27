@@ -73,7 +73,7 @@ private:
     FString Label(const TCHAR* Key, const TCHAR* Fallback) const;
     TMap<uint32,TSharedPtr<class FDeferredCleanupSlateBrush>> ItemIcons;
     TSharedPtr<class FDeferredCleanupSlateBrush> RewardSpellIcon;
-    void SetRewardApiActive(bool bActive);
+    void SetQuestApiActive(bool bActive);
     TWeakObjectPtr<class UWowUIManager> ItemUI;
     TWeakObjectPtr<class UWowConnectionManager> ItemConnection;
     TSharedRef<class STextBlock> WrappedText(const FString& Text,const FTextBlockStyle& Style,float Width) const;

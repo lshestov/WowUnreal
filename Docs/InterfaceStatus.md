@@ -150,6 +150,21 @@ visual checks. Probe operations include frame click, drag, hover, wheel, Lua
 assertions, native key down/up and key-state assertions. Logic-only Editor tests
 may use NullRHI; visual checks require a rendered client.
 
+### FrameXML call sites and live subscriptions
+
+The December 27 sample follows the local 12340 FrameXML table of contents and the 23 bundled Blizzard addons registered by the loader. It covered 181 Lua files and 162 XML files with no missing includes. [Audit-FrameXmlCalls.py](../Scripts/Verification/Audit-FrameXmlCalls.py) compiles source strings with the project's Lua 5.1 interpreter and inspects the resulting bytecode. It does not execute the stock files.
+
+```powershell
+python Scripts/Verification/Audit-FrameXmlCalls.py $ExtractedInterface $Lua51 audit.json --probe audit-hud.json
+& Scripts/Verification/Invoke-OfflineHudCapture.ps1 -Name framexml-audit -Spec (Resolve-Path audit-hud.json).Path
+python Scripts/Verification/Audit-FrameXmlCalls.py $ExtractedInterface $Lua51 audit.json --log $ClientLog
+```
+
+The sample found 18,459 colon-method sites using 323 names, plus 17,019 candidate direct calls. For globals the probe excluded names assigned by the scanned code. In Windows build `0549821DCCB2`, 295 of 1,669 sampled global names and 61 of 323 methods did not resolve to functions at HUD startup. The six widget samples shared the same method table. These numbers include Lua string operations, addon-defined methods, optional features and names bound only on demand. A callable placeholder also passes a type check. Verify the receiver and behavior before treating a name as a gap.
+
+* Blizzard_DebugTools starts capture with `RegisterAllEvents`. BNet.lua queries chat registrations with `IsEventRegistered`. The [subscription probe](../Scripts/Verification/frame-event-subscriptions.json) delivered four CVar notifications to a regular subscriber and two to the frame that opted out and stopped itself. The test restores the original CVar. The editor test also covers typed event payloads, duplicate registration and exclusion reset.
+* The original handlers in QuestInfo.xml, QuestFrameTemplates.xml and QuestLogFrame.xml use four item and spell methods. The dialog uses the active server offer or required items. The log reads the selected quest's template. The spell shown to the player can differ from the spell the server casts. Editor tests load all three stock handlers. The [live hover route](../Scripts/Verification/IsolatedInteractions/quest-reward-hovers.json) requires a disposable level-80 GM character and changes its quest log. On an isolated world the original log template showed Wolfskin Bracers, Pikeman Shield and Summon Imp in succession. It rejected choice zero. All 30 steps including logout passed.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

@@ -290,11 +290,11 @@ void SWowQuestDialog::PrepareItems(UWowUIManager& UI, UWowConnectionManager* Con
     Prepare(Quest.ChoiceRewards);
 }
 
-void SWowQuestDialog::SetRewardApiActive(bool bActive)
+void SWowQuestDialog::SetQuestApiActive(bool bActive)
 {
     if (auto* VM = ItemUI.IsValid() ? ItemUI->GetLuaVM() : nullptr)
         if (auto* Context = VM->GetState() ? WowLuaApi::GetContext(VM->GetState()) : nullptr)
-            Context->bQuestRewardDialogActive = bActive;
+            Context->bQuestDialogActive = bActive;
 }
 
 FString SWowQuestDialog::Label(const TCHAR* Key, const TCHAR* Fallback) const
@@ -478,7 +478,7 @@ void SWowQuestDialog::ShowQuestDetails(const FWowQuestDetails& QuestDetails)
     ContentArea->ScrollToStart();
     CurrentQuest = QuestDetails;
     bIsRewardDialog = false;
-    SetRewardApiActive(!CurrentQuest.RequestedItems.IsSet());
+    SetQuestApiActive(true);
     SelectedRewardChoice = 0;
 
     RefreshContent();
@@ -492,7 +492,7 @@ void SWowQuestDialog::ShowQuestReward(const FWowQuestDetails& QuestDetails)
     ContentArea->ScrollToStart();
     CurrentQuest = QuestDetails;
     bIsRewardDialog = true;
-    SetRewardApiActive(true);
+    SetQuestApiActive(true);
     SelectedRewardChoice = QuestDetails.ChoiceRewards.IsEmpty() ? 0 : INDEX_NONE;
 
     RefreshContent();
@@ -505,7 +505,7 @@ void SWowQuestDialog::CloseDialog()
 {
     CancelGossipConfirmation();
     ShownGossipRevision = 0;
-    SetRewardApiActive(false);
+    SetQuestApiActive(false);
     if (Portrait.IsValid()) Portrait->SetVisibility(ESlateVisibility::Collapsed);
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
     GreetingBlock.Reset();
@@ -530,7 +530,7 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
 {
     CancelGossipConfirmation();
     ShownGossipRevision = Menu.Revision;
-    SetRewardApiActive(false);
+    SetQuestApiActive(false);
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
     ContentArea->ScrollToStart();
     CurrentQuest=FWowQuestDetails();

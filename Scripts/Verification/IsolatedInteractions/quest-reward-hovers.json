@@ -1,0 +1,133 @@
+{
+  "description": "Verify temporary quest reward item and spell hovers on the original QuestLogRewardItemTemplate, including changing rows and rejecting a missing choice.",
+  "qaGm": true,
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaPosition": {
+    "map": 571,
+    "x": 2131.54464,
+    "y": 5288.52463,
+    "z": 24.68148,
+    "facing": 5.9603013
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')) SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestRow=function(id) for i=1,GetNumQuestLogEntries() do local t,_,_,_,_,_,_,_,entry=GetQuestLogTitle(i) if entry==id and t and not t:find('Retrieving') then return i end end end; QuestHoverQA=CreateFrame('Button','QuestHoverQA',UIParent,'QuestLogRewardItemTemplate'); QuestHoverQA:SetPoint('CENTER',UIParent,'CENTER',-150,80); QuestHoverQA:SetSize(40,40); QuestHoverQA:Show(); assert(QuestHoverQA:GetScript('OnEnter'))"
+    },
+    {
+      "op": "lua",
+      "code": "if not QAQuestRow(33) then SendChatMessage('.quest add 33','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestRow(33) and GetItemInfo(6070)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "SelectQuestLogEntry(QAQuestRow(33));local row=QuestHoverQA;row.rewardType='item';row.type='choice';row:SetID(2);row:GetScript('OnEnter')(row)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "assert(GameTooltip:IsShown() and GameTooltip:IsOwned(QuestHoverQA)) local n,k=GameTooltip:GetItem();assert(n=='Wolfskin Bracers' and k:find('item:6070:',1,true) and not GameTooltip:GetSpell())"
+    },
+    {
+      "op": "capture",
+      "name": "quest-33-6070"
+    },
+    {
+      "op": "lua",
+      "code": "GameTooltip:Hide()"
+    },
+    {
+      "op": "lua",
+      "code": "if not QAQuestRow(54) then SendChatMessage('.quest add 54','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestRow(54) and GetItemInfo(6078)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "SelectQuestLogEntry(QAQuestRow(54));local row=QuestHoverQA;row.rewardType='item';row.type='reward';row:SetID(1);row:GetScript('OnEnter')(row)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "assert(GameTooltip:IsShown() and GameTooltip:IsOwned(QuestHoverQA)) local n,k=GameTooltip:GetItem();assert(n=='Pikeman Shield' and k:find('item:6078:',1,true) and not GameTooltip:GetSpell())"
+    },
+    {
+      "op": "capture",
+      "name": "quest-54-6078"
+    },
+    {
+      "op": "lua",
+      "code": "GameTooltip:Hide()"
+    },
+    {
+      "op": "lua",
+      "code": "if not QAQuestRow(8344) then SendChatMessage('.quest add 8344','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestRow(8344)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "SelectQuestLogEntry(QAQuestRow(8344));local row=QuestHoverQA;row.rewardType='spell';row.type='spell';row:SetID(1);row:GetScript('OnEnter')(row)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "assert(GameTooltip:IsShown() and GameTooltip:IsOwned(QuestHoverQA)) local n,_,s=GameTooltip:GetSpell();assert(n=='Summon Imp' and s==688 and not GameTooltip:GetItem())"
+    },
+    {
+      "op": "capture",
+      "name": "quest-8344-688"
+    },
+    {
+      "op": "lua",
+      "code": "GameTooltip:Hide()"
+    },
+    {
+      "op": "lua",
+      "code": "SelectQuestLogEntry(QAQuestRow(33)) assert(not pcall(GameTooltip.SetQuestLogItem,GameTooltip,'choice',0)) QuestHoverQA:Hide()"
+    }
+  ]
+}

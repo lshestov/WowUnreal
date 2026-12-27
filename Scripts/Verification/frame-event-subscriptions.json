@@ -1,0 +1,19 @@
+{
+  "character": "",
+  "description": "Toggle and restore a CVar while switching subscriptions during OnEvent.",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and UnitLevel('player')==42 and ChatFrame1",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local a,b=CreateFrame('Frame'),CreateFrame('Frame')\nlocal key='CVAR_UPDATE'\nlocal count, regular = 0,0\nlocal old=GetCVar('autoLootDefault')\nlocal alt=old=='1' and '0' or '1'\nassert(old=='1' or old=='0')\nassert(not a:IsEventRegistered(key))\nb:RegisterEvent(key)\na:RegisterEvent(key)\na:RegisterAllEvents()\na:RegisterAllEvents()\na:RegisterEvent(key)\nassert(a:IsEventRegistered(key) and a:IsEventRegistered('CHAT_MSG_BN_CONVERSATION'))\nassert(b:IsEventRegistered(key) and not b:IsEventRegistered('CHAT_MSG_BN_CONVERSATION'))\nb:SetScript('OnEvent',function(s,e,k) if e==key and k=='SUB_CHECK' then regular=regular+1 end end)\na:SetScript('OnEvent',function(s,e,k,v)\n    if e~=key or k~='SUB_CHECK' then return end\n    assert(s==a and event==e and arg1==k and arg2==v)\n    count=count+1\n    if count==1 then s:UnregisterEvent(e) else s:UnregisterAllEvents() end\nend)\nSetCVar('autoLootDefault',alt,'SUB_CHECK')\nassert(not a:IsEventRegistered(key) and a:IsEventRegistered('CHAT_MSG_BN_CONVERSATION'))\nSetCVar('autoLootDefault',old,'SUB_CHECK')\nassert(count==1 and regular==2)\na:RegisterEvent(key)\nSetCVar('autoLootDefault',alt,'SUB_CHECK')\nSetCVar('autoLootDefault',old,'SUB_CHECK')\nassert(count==2 and regular==4 and not a:IsEventRegistered(key) and not a:IsEventRegistered('CHAT_MSG_BN_CONVERSATION'))\nb:UnregisterAllEvents()\nassert(not b:IsEventRegistered(key) and GetCVar('autoLootDefault')==old)\nprint('SUB_CHECK all=2 named=4 original restored')"
+    },
+    {
+      "op": "capture",
+      "name": "subscriptions-restored"
+    }
+  ]
+}

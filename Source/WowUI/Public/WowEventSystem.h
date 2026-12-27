@@ -38,6 +38,8 @@ public:
 
 	/** Register a frame to receive an event */
 	void RegisterEvent(int64 FrameHandle, const FString& EventName);
+	void RegisterAllEvents(int64 FrameHandle);
+	bool IsEventRegistered(int64 FrameHandle, const FString& EventName) const;
 
 	/** Unregister a frame from an event */
 	void UnregisterEvent(int64 FrameHandle, const FString& EventName);
@@ -127,6 +129,9 @@ private:
 
 	/** Event name -> set of registered frame handles */
 	TMap<FString, TSet<int64>> EventRegistrations;
+	// All-event subscribers can opt out of individual events without enumerating
+	// the entire event catalogue. They never also appear in EventRegistrations.
+	TMap<int64, TSet<FString>> AllEventExclusions;
 
 	/** Compiled script Lua references: Handle -> {ScriptName -> LuaRef} */
 	TMap<int64, TMap<FString, int32>> ScriptRefs;
