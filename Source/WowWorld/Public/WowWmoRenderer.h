@@ -1,5 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "WowWmoLighting.h"
+#include "WowWmoGroundLink.h"
 
 class FMpqManager;
 class FWowAssetCache;
@@ -13,7 +15,8 @@ struct WOWWORLD_API FWowPreparedWmoGroup
 {
     int32 Index=INDEX_NONE;
     TSharedPtr<FWmoGroupData> Data;
-    TArray<FLinearColor> Lighting;
+    FWowWmoVertexLighting Lighting;
+    FWowWmoGroundLink GroundLink;
     TUniquePtr<FStaticMeshRenderData> RenderData;
     ~FWowPreparedWmoGroup();
 };
@@ -43,6 +46,6 @@ private:
 
     /** Create a UStaticMesh from WMO group geometry with Nanite support */
     static UStaticMesh* CreateStaticMeshFromWmoGroup(const FWmoGroupData& GroupData,
-        const FWmoRootData& RootData, const FString& WmoPath, int32 GroupIdx,
+        const FWmoRootData& RootData, const FWowWmoVertexLighting& Lighting, const FString& WmoPath, int32 GroupIdx,
         FMpqManager* Mpq, FWowAssetCache* Cache,FWowPreparedWmoGroup* Prepared=nullptr);
 };

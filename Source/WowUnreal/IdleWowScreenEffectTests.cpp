@@ -147,4 +147,40 @@ bool FIdleWowNetherEffectStateTest::RunTest(const FString&)
         Nether.GetFogColor().ToFColorSRGB(), FColor::White);
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowAnimatedFilterClockTest, "WowUnreal.World.ScreenEffect.AnimatedClock",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowAnimatedFilterClockTest::RunTest(const FString&)
+{
+    FWowScreenEffectClock Mist;
+    FWowNetherEffectState Nether;
+    Mist.SetApplication({41, 12.});
+    Nether.SetApplication({221, 12.}, true);
+    for (int32 Frame = 0; Frame < 40; ++Frame)
+    {
+        Mist.Advance(.03125f);
+        Nether.Advance(.03125f);
+    }
+
+    // Polling aura state while the CVar is off does not run either pass.
+    Mist.SetApplication({41, 12.});
+    Nether.SetApplication({221, 12.}, false);
+    TestEqual(TEXT("Mist resumes its existing ramp"), Mist.GetActiveSeconds(), 1.25f);
+    TestEqual(TEXT("Nether resumes its existing ramp"), Nether.GetActiveSeconds(), 1.25f);
+    TestEqual(TEXT("Nether motion is frozen off the active path"), Nether.GetMotionSeconds(), 1.25f);
+
+    Mist.SetApplication({41, 16.});
+    Nether.SetApplication({221, 16.}, true);
+    TestEqual(TEXT("New Mist aura with the same DBC row restarts its ramp"), Mist.GetActiveSeconds(), 0.f);
+    TestEqual(TEXT("New Nether aura with the same DBC row restarts its ramp"), Nether.GetActiveSeconds(), 0.f);
+    TestEqual(TEXT("Restarting the Nether blend preserves blur motion"), Nether.GetMotionSeconds(), 1.25f);
+
+    Nether.SetApplication({}, true);
+    Nether.Advance(3.f);
+    Nether.SetApplication({81, 0.}, true);
+    Nether.Advance(.125f);
+    TestEqual(TEXT("Invisibility continues the same motion and starts a fresh ramp"), Nether.GetMotionSeconds(), 1.375f);
+    TestEqual(TEXT("Only the new application's executed time is counted in the ramp"), Nether.GetActiveSeconds(), .125f);
+    return true;
+}
 #endif

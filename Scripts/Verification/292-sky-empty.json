@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {"name":"cold-no-world-m2-westfall","map":0,"position":[-10920,1500,120],"target":[-10980,1500,70],"horizontalFov":71.85856628417969,"initial":1,"settle":4,"duration":1},
+    {"name":"cold-empty-outland-selection","map":530,"position":[-1838.16,5301.79,-10.5],"target":[-1760.70425957,5275.13087415,46.85764364],"horizontalFov":71.85856628417969,"initial":1,"settle":4,"duration":1},
+    {"name":"cold-map-return","map":0,"position":[-10920,1500,120],"target":[-10980,1500,70],"horizontalFov":71.85856628417969,"initial":1,"settle":4,"duration":1}
+  ]
+}

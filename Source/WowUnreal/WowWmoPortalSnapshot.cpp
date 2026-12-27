@@ -1,5 +1,4 @@
 #include "WowWmoPortalSnapshot.h"
-#include "Algo/Count.h"
 #include "Components/StaticMeshComponent.h"
 #include "ConvexVolume.h"
 #include "Coord/WowCoordinate.h"
@@ -38,6 +37,9 @@ TSharedRef<FJsonObject> DescribeRoom(const FWowWmoLocation& Room)
     Result->SetBoolField(TEXT("usesWmoLighting"), Room.bUsesWmoLighting);
     Result->SetNumberField(TEXT("outdoorLight"), Room.OutdoorLight);
     Result->SetArrayField(TEXT("lighting"), Numbers({Room.Lighting.R, Room.Lighting.G, Room.Lighting.B, Room.Lighting.A}));
+    Result->SetNumberField(TEXT("unitGroundGroup"), Room.UnitGroundGroup);
+    Result->SetNumberField(TEXT("unitGroundFace"), Room.UnitGroundFace);
+    Result->SetArrayField(TEXT("unitFloor"), Numbers({Room.UnitFloor.R, Room.UnitFloor.G, Room.UnitFloor.B, Room.UnitFloor.A}));
     return Result;
 }
 
@@ -92,10 +94,13 @@ TSharedRef<FJsonObject> DescribeRoot(const UWowWmoAreaComponent& Area, const FWo
             Item->SetBoolField(TEXT("blocksVisibility"), bQueryCollision && Collision->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Block);
         }
         Item->SetNumberField(TEXT("preparedLightingVertices"), Group.Lighting.Num());
-        Item->SetNumberField(TEXT("preparedBlackRgbVertices"), Algo::CountIf(Group.Lighting, [](const FLinearColor& Color)
+        int32 BlackRgbVertices = 0;
+        for (int32 Vertex = 0; Vertex < Group.Lighting.Num(); ++Vertex)
         {
-            return FMath::Max3(Color.R, Color.G, Color.B) < .001f;
-        }));
+            const FLinearColor Color = Group.Lighting.RoomColor(Vertex);
+            if (FMath::Max3(Color.R, Color.G, Color.B) < .001f) ++BlackRgbVertices;
+        }
+        Item->SetNumberField(TEXT("preparedBlackRgbVertices"), BlackRgbVertices);
         TArray<TSharedPtr<FJsonValue>> Exits;
         for (int32 RefIndex = Group.PortalStart; RefIndex < Group.PortalStart + Group.PortalCount; ++RefIndex)
         {
@@ -163,7 +168,7 @@ TSharedRef<FJsonObject> CollisionRay(APlayerController& Controller, const FVecto
             {
                 const uint32 Vertex = Section->ProcIndexBuffer[Hit.FaceIndex * 3 + Corner];
                 if (!Group.Lighting.IsValidIndex(Vertex)) break;
-                const auto& Color = Group.Lighting[Vertex];
+                const FLinearColor Color = Group.Lighting.RoomColor(Vertex);
                 Colors.Add(MakeShared<FJsonValueArray>(Numbers({Color.R, Color.G, Color.B, Color.A})));
             }
             Row->SetArrayField(TEXT("preparedTriangleColors"), Colors);
@@ -218,9 +223,9 @@ TSharedPtr<FJsonObject> WowWmoPortalSnapshot(APlayerController& Controller, uint
     const FMatrix ViewProjection = Projection.ComputeViewProjectionMatrix();
     FConvexVolume Frustum;
     GetViewFrustumBounds(Frustum, ViewProjection, true);
-    const auto CameraRoom = UWowWmoAreaComponent::Locate(World, Projection.ViewOrigin, MapId);
+    const auto CameraRoom = UWowWmoAreaComponent::LocateUnitFloor(World, Projection.ViewOrigin, MapId);
     const FVector PawnLocation = Pawn->GetActorLocation();
-    const auto Floor = UWowWmoAreaComponent::Locate(World, PawnLocation, MapId);
+    const auto Floor = UWowWmoAreaComponent::LocateUnitFloor(World, PawnLocation, MapId);
     const auto* FloorMeta = Floor.Component.Get();
     const bool bExteriorDeck = FloorMeta && FloorMeta->Groups.IsValidIndex(Floor.Group) &&
         (FloorMeta->Groups[Floor.Group].Flags & 8) && FloorMeta->GetOwner()->ActorHasTag(UWowWmoAreaComponent::TransportGeometryTag);

@@ -11,6 +11,7 @@ struct FM2ParticleFloatTrack;
 class UProceduralMeshComponent;
 class UTexture2D;
 class UMaterialInstanceDynamic;
+class USceneCaptureComponent2D;
 
 /** Bounded authored M2 plane/sphere head sprites. */
 UCLASS(ClassGroup=(WowAssets))
@@ -42,6 +43,9 @@ public:
     void ConfigureWorldAnimation() {bWorldAnimation=true;}
 #if UE_BUILD_DEVELOPMENT
     bool ConfigureWorldEmitterCapture();
+    void ConfigureSkyProbe();
+    void PrepareSkyProbe(float Weight, int32 LayerIndex, const FRotator& ViewRotation, int32 PhaseMs,
+        USceneCaptureComponent2D& Capture);
     int32 GetCaptureSequenceIndex() const {return AnimationIndex;}
     float GetCaptureSequenceTimeMs() const {return AnimationTimeMs;}
 #endif
@@ -69,6 +73,12 @@ private:
     bool LoopAnimation=false;
     bool bGlueScene=false;
     bool bPersistentGeometry=false;
+    bool bSkyProbe=false;
+    float SkyProbeWeight=1.f;
+    int32 SkyProbePhaseMs=INDEX_NONE;
+    TOptional<FRotator> SkyProbeRotation;
+    TArray<float> SkyProbeAlphas;
+    UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> SkyProbeAlphaMaterials;
     bool bWorldAnimation=false;
     FRandomStream WorldAnimationRandom;
     int32 WorldIdleSequence=INDEX_NONE;

@@ -30,6 +30,9 @@
 #include "Formats/Dbc/LightDbc.h"
 #include "Formats/Dbc/LightParamsDbc.h"
 #include "WowSkyboxSelection.h"
+#if UE_BUILD_DEVELOPMENT
+#include "WowSkyM2Probe.h"
+#endif
 #include "Formats/Dbc/LightIntParamsDbc.h"
 #include "Formats/Dbc/LightFloatParamsDbc.h"
 #include "Coord/WowCoordinate.h"
@@ -97,6 +100,9 @@ void AWowSkyManager::EndPlay(const EEndPlayReason::Type Reason)
     LitPlayer.Reset();
     for (const auto& Old : LightingSubjects) ClearUnitLightOverrides(Old.Get());
     LightingSubjects.Reset();
+#if UE_BUILD_DEVELOPMENT
+    SkyM2Probe.Reset();
+#endif
     Super::EndPlay(Reason);
 }
 
@@ -167,7 +173,7 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
             Subject=LightingSubjects[LightingCursor++];
         }
         if(!Subject.IsValid()) continue;
-        const auto Room=UWowWmoAreaComponent::Locate(GetWorld(),Subject->GetActorLocation()+FVector(0,0,20),CurrentMapId);
+        const auto Room=UWowWmoAreaComponent::LocateUnitFloor(GetWorld(),Subject->GetActorLocation()+FVector(0,0,20),CurrentMapId);
         // Keep per-unit WMO light separate from scene lights. A shared point
         // light brightened nearby characters and could never cancel the sky.
         const float Weight = Room.bUsesWmoLighting ? 1.f - Room.OutdoorLight : 0.f;
@@ -177,7 +183,7 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
             : InteriorDirection;
         // The material mixes the indoor and outdoor results at the portal.
         // Do not blend the map bands a second time in the indoor contribution.
-        const auto UnitLight = FWowWmoLighting::ResolveUnit(Room.Lighting, FLinearColor::Black,
+        const auto UnitLight = FWowWmoLighting::ResolveUnit(Room.UnitFloor, FLinearColor::Black,
             FLinearColor::Black, 0.f, CharacterAmbientScale);
         TInlineComponentArray<UMeshComponent*> Meshes(Subject.Get());
         for (auto* Mesh : Meshes)
@@ -894,7 +900,14 @@ void AWowSkyManager::UpdateSkyGeometry()
 
 void AWowSkyManager::LoadLightZones(int32 MapId)
 {
-    if (MapId != CurrentMapId) NetherEffect.SetApplication({}, true);
+    if (MapId != CurrentMapId)
+    {
+        NetherEffect.SetApplication({}, true);
+        MistClock.SetApplication({});
+    }
+#if UE_BUILD_DEVELOPMENT
+    if (SkyM2Probe) SkyM2Probe->LeaveMap();
+#endif
 	CurrentMapId = MapId;
 	MapLights.Empty();
 	LightReference.Reset();
@@ -1009,6 +1022,12 @@ void AWowSkyManager::Tick(float DeltaTime)
     if (UpdateFog(bRefreshEnvironment)) UpdateWorldGlow();
     UpdateFilterTime(DeltaTime);
 #if UE_BUILD_DEVELOPMENT
+    static const bool bSkyM2Probe = FParse::Param(FCommandLine::Get(), TEXT("WowSkyM2Probe"));
+    if (bSkyM2Probe)
+    {
+        if (!SkyM2Probe) SkyM2Probe = MakeShared<FWowSkyM2Probe>(*this);
+        SkyM2Probe->Update();
+    }
     static const bool bTraceView = FParse::Param(FCommandLine::Get(), TEXT("WowTraceLiquidCamera"));
     if (bTraceView)
     {
@@ -1029,14 +1048,19 @@ void AWowSkyManager::UpdateFilterTime(float DeltaTime)
         auto* Composite = WorldGlowPasses.Last().Get();
         if (ScreenEffect.Filter == 2)
         {
-            ScreenEffect.Age = NetherEffect.GetActiveSeconds();
+            // Nether advances its blur phase and blend weight before drawing.
             NetherEffect.Advance(DeltaTime);
+            ScreenEffect.Age = NetherEffect.GetActiveSeconds();
+            ScreenEffect.MotionSeconds = NetherEffect.GetMotionSeconds();
+            Composite->SetScalarParameterValue(TEXT("NetherMotionSeconds"), ScreenEffect.MotionSeconds);
             if (const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
                 Composite->SetScalarParameterValue(TEXT("EffectHeading"), float(FMath::DegreesToRadians(Camera->GetCameraRotation().Yaw)));
         }
         else
         {
-            ScreenEffect.Age = float(FMath::Max(0., GetWorld()->GetRealTimeSeconds() - FilterStart));
+            // FogCombine uses the prior fade value, then subtracts the frame delta.
+            ScreenEffect.Age = MistClock.GetActiveSeconds();
+            MistClock.Advance(DeltaTime);
         }
         Composite->SetScalarParameterValue(TEXT("EffectAge"), ScreenEffect.Age);
     }
@@ -1232,6 +1256,7 @@ void AWowSkyManager::UpdateScreenEnvironment()
     bNetherFog = Row && Row->Effect == 2;
     const auto* Render = GetWorld()->GetSubsystem<UWowRenderSettings>();
     NetherEffect.SetApplication(bNetherFog ? Application : FWowScreenEffectApplication{}, !Render || Render->bFullScreenEffects);
+    MistClock.SetApplication(Row && Row->Effect == 3 ? Application : FWowScreenEffectApplication{});
     OverrideLightParam = 0;
     if (Row && Row->LightParamsID >= 0 && Row->LightParamsID < 8)
     {
@@ -1272,7 +1297,6 @@ void AWowSkyManager::UpdateWorldGlow()
     const bool bSDR = WorldColor->bEnabled && !bHDR;
     const bool bFullScreenEffects = !Render || Render->bFullScreenEffects;
     const bool bUseWorldGlow = bSDR && bFullScreenEffects && bEnabled;
-    const FWorldScreenEffect Last = ScreenEffect;
     ScreenEffect = {};
     ScreenEffect.ID = EnvironmentEffectId;
     ScreenEffect.LightParam = OverrideLightParam;
@@ -1303,8 +1327,6 @@ void AWowSkyManager::UpdateWorldGlow()
     if (bActive)
     {
         auto* Composite = WorldGlowPasses.Last().Get();
-        if (Last.ID != ScreenEffect.ID || Last.Filter != ScreenEffect.Filter)
-            FilterStart = GetWorld()->GetRealTimeSeconds();
         Composite->SetScalarParameterValue(TEXT("EffectMode"), float(ScreenEffect.Filter));
         if (Row && ScreenEffect.Filter == 3)
         {

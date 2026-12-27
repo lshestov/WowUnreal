@@ -16,12 +16,82 @@
 #include "Engine/Texture2D.h"
 #include "Components/SkeletalMeshComponent.h"
 #if UE_BUILD_DEVELOPMENT
+#include "Components/SceneCaptureComponent2D.h"
 #include "Misc/CommandLine.h"
 #include "Misc/DefaultValueHelper.h"
 #include "Misc/Parse.h"
 #endif
 
 #if UE_BUILD_DEVELOPMENT
+namespace
+{
+bool SkyOpaqueBase(const FM2RenderPass& Pass, float Alpha)
+{
+    return Pass.BaseMaterialBlendMode <= 1 && Alpha >= .99998999f;
+}
+}
+
+void UWowM2EmitterComponent::ConfigureSkyProbe()
+{
+    bSkyProbe = true;
+    PrimaryComponentTick.bStartWithTickEnabled = false;
+}
+
+void UWowM2EmitterComponent::PrepareSkyProbe(float Weight, int32 LayerIndex,
+    const FRotator& ViewRotation, int32 PhaseMs, USceneCaptureComponent2D& Capture)
+{
+    if (!bSkyProbe || GeometryPasses.IsEmpty()) return;
+    const float NewWeight = FMath::Clamp(Weight, 0.f, 1.f);
+    if (!SkyProbeRotation || !SkyProbeRotation->Equals(ViewRotation, .001) || SkyProbeWeight != NewWeight || SkyProbePhaseMs != PhaseMs)
+    {
+        SkyProbeRotation = ViewRotation;
+        SkyProbeWeight = NewWeight;
+        SkyProbePhaseMs = PhaseMs;
+        SetCaptureView(FVector::ZeroVector, ViewRotation);
+        AnimateBones(float(PhaseMs));
+        RenderGeometry();
+    }
+
+    struct FOrder
+    {
+        int32 Slot;
+        bool OpaqueBase;
+        int8 Priority;
+        double Depth;
+        uint16 MaterialLayer;
+        uint16 BlendMode;
+    };
+    TArray<FOrder, TInlineAllocator<48>> Order;
+    for (int32 Slot = 0; Slot < GeometryPasses.Num(); ++Slot)
+    {
+        if (SkyProbeAlphas[Slot] < .0001f) continue;
+        const auto& Pass = Model->RenderPasses[GeometryPasses[Slot]];
+        const auto& Section = Model->Submeshes[Pass.SubmeshIndex];
+        const FVector Center(Section.SortCenter.Y, Section.SortCenter.X, Section.SortCenter.Z);
+        // Both admitted models have header flag 0x10. The stock comparator uses the
+        // radial depth of the transformed SKIN sort center for that branch.
+        const auto Bone = GetModelBoneTransform(Section.SortCenterBone);
+        const double Depth = Bone.TransformPosition(Center * FWowCoordinate::SCALE).SizeSquared();
+        Order.Add({Slot, SkyOpaqueBase(Pass, SkyProbeAlphas[Slot]), Pass.PriorityPlane, Depth,
+                   Pass.MaterialLayer, Pass.BlendMode});
+    }
+    Order.StableSort([](const FOrder& A, const FOrder& B)
+    {
+        if (A.OpaqueBase != B.OpaqueBase) return A.OpaqueBase;
+        if (!A.OpaqueBase && A.Priority != B.Priority) return A.Priority < B.Priority;
+        if (!A.OpaqueBase && A.Depth != B.Depth) return A.Depth > B.Depth;
+        if (A.MaterialLayer != B.MaterialLayer) return A.MaterialLayer < B.MaterialLayer;
+        return A.BlendMode < B.BlendMode;
+    });
+    for (int32 Rank = 0; Rank < Order.Num(); ++Rank)
+    {
+        auto* Primitive = SectionMeshes[Order[Rank].Slot].Get();
+        const int32 Priority = LayerIndex * 64 + Rank;
+        if (Primitive->TranslucencySortPriority != Priority) Primitive->SetTranslucentSortPriority(Priority);
+        Capture.ShowOnlyComponent(Primitive);
+    }
+}
+
 namespace
 {
 struct FWorldEmitterCaptureSettings
@@ -92,15 +162,16 @@ FVector M2Vector(const FVector& V) {return FVector(V.Y,V.X,V.Z)*FWowCoordinate::
 // CM2Model applies a quarter turn around +Z in emitter space before the
 // authored origin and bone. The origin itself stays in model space.
 FVector EmitterVector(const FVector& V) {return M2Vector(FVector(-V.Y,V.X,V.Z));}
-UTexture2D* ParticleTexture(const FString& Path,FMpqManager* Mpq,FWowAssetCache* Cache,int32 Wrap=-1,bool LegacyColor=false)
+UTexture2D* ParticleTexture(const FString& Path,FMpqManager* Mpq,FWowAssetCache* Cache,int32 Wrap=-1,bool LegacyColor=false,bool bUseAuthoredMips=false)
 {
-    const FString Key=FString::Printf(TEXT("particle:%d:%d:"),Wrap,int32(LegacyColor))+Path.ToLower().Replace(TEXT("/"),TEXT("\\"));
+    const TCHAR* CacheNamespace = bUseAuthoredMips ? TEXT("sky-model") : TEXT("particle");
+    const FString Key=FString::Printf(TEXT("%s:%d:%d:"),CacheNamespace,Wrap,int32(LegacyColor))+Path.ToLower().Replace(TEXT("/"),TEXT("\\"));
     if(auto* Existing=Cache->FindTexture(Key)) return Existing;
     TArray<uint8> Raw; if(!Mpq->ReadFile(Path,Raw)) return nullptr;
     const auto Blp=FBlpParser::Parse(Raw); if(!Blp.bIsValid) return nullptr;
     auto* Texture = FWowTextureFactory::CreateTexture(Blp,
         MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), TEXT("M2ParticleTexture")).ToString(),
-        false, !LegacyColor, Wrap);
+        bUseAuthoredMips, !LegacyColor, Wrap);
     if (Texture) Cache->CacheTexture(Key, Texture);
     return Texture;
 }
@@ -135,7 +206,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     {
         if (bPersistentGeometry && !PersistentRenderPasses.Contains(I)) continue;
         const auto& Pass=Model->RenderPasses[I]; if(!Model->TexturePaths.IsValidIndex(Pass.TextureIndex) || !Model->Submeshes.IsValidIndex(Pass.SubmeshIndex)) continue;
-        auto* Texture=ParticleTexture(Model->TexturePaths[Pass.TextureIndex],Mpq,Cache,bUseModelMaterials && Model->TextureFlags.IsValidIndex(Pass.TextureIndex)?Model->TextureFlags[Pass.TextureIndex]:-1,bGlueScene); if(!Texture) continue;
+        auto* Texture=ParticleTexture(Model->TexturePaths[Pass.TextureIndex],Mpq,Cache,bUseModelMaterials && Model->TextureFlags.IsValidIndex(Pass.TextureIndex)?Model->TextureFlags[Pass.TextureIndex]:-1,bGlueScene,bSkyProbe); if(!Texture) continue;
         const TCHAR* MaterialPath=bUseModelMaterials?(Pass.BlendMode==0?TEXT("/Game/Materials/M_WowGlueOpaque"):Pass.BlendMode==1?TEXT("/Game/Materials/M_WowGlueMasked"):Pass.BlendMode==3 || Pass.BlendMode==4?TEXT("/Game/Materials/M_WowGlueAdd"):TEXT("/Game/Materials/M_WowGlueAlpha")):
             DepthGeometry && Pass.BlendMode==0?TEXT("/Game/Materials/M_WowM2Opaque"):
             DepthGeometry && Pass.BlendMode==1?TEXT("/Game/Materials/M_WowM2Masked"):
@@ -179,6 +250,20 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
             }
         }
         if (Triangles.IsEmpty()) continue;
+        if (bSkyProbe)
+        {
+            UMaterialInstanceDynamic* Alpha = nullptr;
+            if (Pass.BlendMode == 0)
+            {
+                const TCHAR* Path = Pass.Flags & 4 ? TEXT("/Game/Materials/M_WowGlueAlphaTwoSided") : TEXT("/Game/Materials/M_WowGlueAlpha");
+                auto* AlphaParent = LoadObject<UMaterial>(nullptr, Path);
+                if (!AlphaParent) return false;
+                Alpha = UMaterialInstanceDynamic::Create(AlphaParent, this);
+                Alpha->SetTextureParameterValue(TEXT("ParticleTexture"), Texture);
+                Alpha->SetScalarParameterValue(TEXT("Combiner"), 0.f);
+            }
+            SkyProbeAlphaMaterials.Add(Alpha);
+        }
         GeometryPasses.Add(I); Textures.Add(Texture); Materials.Add(Material);
         GeometryVertices.Add(MoveTemp(Vertices)); GeometryTriangles.Add(MoveTemp(Triangles));
     }
@@ -207,13 +292,16 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
         {
             const int32 Priority=S<ActiveEmitters.Num()?Model->ParticleEmitters[ActiveEmitters[S]].Priority:
                 S<ActiveEmitters.Num()+GeometryPasses.Num()?Model->RenderPasses[GeometryPasses[S-ActiveEmitters.Num()]].PriorityPlane:0;
-            auto** Existing=Planes.Find(Priority);UProceduralMeshComponent* Draw=Existing?*Existing:nullptr;
+            auto** Existing=Planes.Find(Priority);UProceduralMeshComponent* Draw=!bSkyProbe && Existing?*Existing:nullptr;
             if(!Draw)
             {
                 Draw=NewObject<UProceduralMeshComponent>(GetOwner());GetOwner()->AddInstanceComponent(Draw);Draw->SetupAttachment(this);
                 Draw->SetCollisionEnabled(ECollisionEnabled::NoCollision);Draw->SetCastShadow(false);Draw->SetCanEverAffectNavigation(false);
                 Draw->SetVisibleInRayTracing(false);Draw->bAffectDistanceFieldLighting=false;Draw->bAffectDynamicIndirectLighting=false;
-                Draw->TranslucencySortPriority=Priority;Draw->RegisterComponent();Planes.Add(Priority,Draw);
+                Draw->TranslucencySortPriority=Priority;
+                if (bSkyProbe) Draw->SetVisibleInSceneCaptureOnly(true);
+                Draw->RegisterComponent();
+                if (!bSkyProbe) Planes.Add(Priority,Draw);
             }
             SectionMeshes.Add(Draw);
         }
@@ -228,6 +316,11 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     {
         InitializeWorldAnimation(GetUniqueID());
         AnimateBones(0);
+    }
+    if (bSkyProbe)
+    {
+        SetComponentTickEnabled(false);
+        SkyProbeAlphas.SetNumZeroed(GeometryPasses.Num());
     }
     Render(); return true;
 }
@@ -414,7 +507,9 @@ void UWowM2EmitterComponent::RenderGeometry()
     };
     for(int32 S=0;S<GeometryPasses.Num();++S)
     {
-        const int32 Section=ActiveEmitters.Num()+S;auto* Draw=SectionMeshes.IsValidIndex(Section)?SectionMeshes[Section].Get():Mesh.Get();
+        const int32 MaterialSlot=ActiveEmitters.Num()+S;
+        auto* Draw=SectionMeshes.IsValidIndex(MaterialSlot)?SectionMeshes[MaterialSlot].Get():Mesh.Get();
+        const int32 Section=bSkyProbe?0:MaterialSlot;
         if(!ModelVisible){Draw->SetMeshSectionVisible(Section,false);continue;}
         const auto& Pass=Model->RenderPasses[GeometryPasses[S]];
         FLinearColor Color=FLinearColor::White;
@@ -424,6 +519,11 @@ void UWowM2EmitterComponent::RenderGeometry()
             Color=FLinearColor(RGB.X,RGB.Y,RGB.Z,SampleTrack(C.Alpha,1));
         }
         if(Model->TextureWeights.IsValidIndex(Pass.AlphaIndex)) Color.A*=SampleTrack(Model->TextureWeights[Pass.AlphaIndex],1);
+        if (bSkyProbe)
+        {
+            Color.A *= SkyProbeWeight;
+            SkyProbeAlphas[S] = Color.A;
+        }
         if (bPersistentGeometry && Color.A < .0001f)
         {
             if (Draw->IsMeshSectionVisible(Section)) Draw->SetMeshSectionVisible(Section,false);
@@ -478,7 +578,13 @@ void UWowM2EmitterComponent::RenderGeometry()
         }
         else
         {
-            Draw->CreateMeshSection_LinearColor(Section,Positions,GeometryTriangles[S],Normals,UV,UV1,EmptyUV,EmptyUV,Colors,Tangents,false,false);Draw->SetMaterial(Section,Materials[Section]);
+            Draw->CreateMeshSection_LinearColor(Section,Positions,GeometryTriangles[S],Normals,UV,UV1,EmptyUV,EmptyUV,Colors,Tangents,false,false);
+            Draw->SetMaterial(Section,Materials[MaterialSlot]);
+        }
+        if (bSkyProbe && SkyProbeAlphaMaterials[S])
+        {
+            auto* Material = Color.A < .99998999f ? SkyProbeAlphaMaterials[S].Get() : Materials[MaterialSlot].Get();
+            if (Draw->GetMaterial(Section) != Material) Draw->SetMaterial(Section, Material);
         }
     }
 }
@@ -675,7 +781,17 @@ void UWowM2EmitterComponent::OnComponentDestroyed(bool Hierarchy)
 {
     TSet<UProceduralMeshComponent*> Retired;
     for(auto& Draw:SectionMeshes) if(IsValid(Draw) && Draw!=Mesh && !Retired.Contains(Draw))
-    {Retired.Add(Draw);Draw->DestroyComponent();}
+    {
+        Retired.Add(Draw);
+        if (bSkyProbe && GetOwner()) GetOwner()->RemoveInstanceComponent(Draw);
+        Draw->DestroyComponent();
+    }
     SectionMeshes.Reset();
-    if(IsValid(Mesh)) Mesh->DestroyComponent(); Mesh=nullptr; Super::OnComponentDestroyed(Hierarchy);
+    if (IsValid(Mesh))
+    {
+        if (bSkyProbe && GetOwner()) GetOwner()->RemoveInstanceComponent(Mesh);
+        Mesh->DestroyComponent();
+    }
+    Mesh=nullptr;
+    Super::OnComponentDestroyed(Hierarchy);
 }

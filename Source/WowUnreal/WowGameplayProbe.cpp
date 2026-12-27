@@ -781,6 +781,9 @@ struct FWowGameplayProbe
     TMap<FString,TArray<double>> Profile;
     double PreviousProfileTime=0;
     TSharedPtr<FJsonObject> Inspections=MakeShared<FJsonObject>();
+#if !UE_BUILD_SHIPPING
+    FDelegateHandle MountPhaseCaptureHandle;
+#endif
     TSharedPtr<FWowProbeInputGuard> InputGuard;
     TSharedPtr<FSlateVirtualUserHandle> DialogPointerUser;
     TOptional<FVector2D> PendingDialogRelease;
@@ -808,10 +811,86 @@ struct FWowGameplayProbe
     }
     ~FWowGameplayProbe()
     {
+#if !UE_BUILD_SHIPPING
+        StopMountPhaseCapture();
+#endif
         ReleaseNativeDialogButton();
         RestoreSlateCursor();
         if(InputGuard && FSlateApplication::IsInitialized()) FSlateApplication::Get().UnregisterInputPreProcessor(InputGuard);
     }
+
+#if !UE_BUILD_SHIPPING
+    void StopMountPhaseCapture()
+    {
+        if (MountPhaseCaptureHandle.IsValid())
+        {
+            FScreenshotRequest::OnScreenshotRequestProcessed().Remove(MountPhaseCaptureHandle);
+            MountPhaseCaptureHandle.Reset();
+        }
+    }
+
+    bool BeginMountPhaseCapture(AWowGameplayController& C, uint64 RiderGuid, const FString& Label)
+    {
+        const auto* Mount = C.MountedActors.Find(RiderGuid);
+        if (!Mount || Mount->DisplayId != 17697 || !Mount->MountMesh.IsValid() ||
+            FScreenshotRequest::IsScreenshotRequested() || Inspections->HasField(Label))
+            return false;
+
+        const uint64 RequestedFrame = GFrameCounter;
+        MountPhaseCaptureHandle = FScreenshotRequest::OnScreenshotRequestProcessed().AddLambda(
+            [this, Controller = TWeakObjectPtr<AWowGameplayController>(&C), Subject = Mount->MountMesh,
+             RiderGuid, Label, RequestedFrame]()
+            {
+                if (Inspections->HasField(Label)) return;
+                const auto Row = MakeShared<FJsonObject>();
+                Inspections->SetObjectField(Label, Row);
+                Row->SetBoolField(TEXT("valid"), false);
+                const auto* Owner = Controller.Get();
+                const auto* Mesh = Subject.Get();
+                const auto* Current = Owner ? Owner->MountedActors.Find(RiderGuid) : nullptr;
+                if (!Mesh || !Current || Current->MountMesh.Get() != Mesh || Current->DisplayId != 17697) return;
+                const auto* Runtime = Cast<UWowM2AnimInstance>(Mesh->GetAnimInstance());
+                if (!Runtime) return;
+
+                Row->SetNumberField(TEXT("displayId"), Current->DisplayId);
+                Row->SetNumberField(TEXT("clip"), Runtime->GetM2AnimationId());
+                Row->SetNumberField(TEXT("variation"), Runtime->GetM2VariationId());
+                Row->SetNumberField(TEXT("seconds"), Runtime->GetM2Time());
+                Row->SetNumberField(TEXT("duration"), Runtime->GetM2Duration());
+                Row->SetNumberField(TEXT("playRate"), Runtime->GetM2PlayRate());
+                Row->SetBoolField(TEXT("blending"), Runtime->HasM2PoseLayersForAudit());
+                Row->SetNumberField(TEXT("requestEngineFrame"), RequestedFrame);
+                Row->SetNumberField(TEXT("screenshotEngineFrame"), GFrameCounter);
+                Row->SetNumberField(TEXT("screenshotGFrameNumber"), GFrameNumber);
+                Row->SetNumberField(TEXT("boneFrame"), Mesh->GetCurrentBoneTransformFrame());
+                Row->SetNumberField(TEXT("boneRevision"), Mesh->GetBoneTransformRevisionNumber());
+
+                const auto& Pose = Mesh->GetComponentSpaceTransforms();
+                const auto& ToWorld = Mesh->GetComponentTransform();
+                TArray<TSharedPtr<FJsonValue>> Bones;
+                for (const int32 RawBone : {10, 17, 25, 34, 11, 18, 26, 35})
+                {
+                    const int32 Index = Mesh->GetBoneIndex(FName(*FString::Printf(TEXT("Bone_%03d"), RawBone)));
+                    if (!Pose.IsValidIndex(Index)) return;
+                    const FVector Position = Pose[Index].GetTranslation();
+                    const auto Bone = MakeShared<FJsonObject>();
+                    Bone->SetNumberField(TEXT("m2Bone"), RawBone);
+                    Bone->SetArrayField(TEXT("modelUnits"), {
+                        MakeShared<FJsonValueNumber>(Position.Y / FWowCoordinate::SCALE),
+                        MakeShared<FJsonValueNumber>(Position.X / FWowCoordinate::SCALE),
+                        MakeShared<FJsonValueNumber>(Position.Z / FWowCoordinate::SCALE)});
+                    FVector2D Pixel;
+                    if (Owner->ProjectWorldLocationToScreen(ToWorld.TransformPosition(Position), Pixel))
+                        Bone->SetArrayField(TEXT("gameThreadProjectedPixels"), {
+                            MakeShared<FJsonValueNumber>(Pixel.X), MakeShared<FJsonValueNumber>(Pixel.Y)});
+                    Bones.Add(MakeShared<FJsonValueObject>(Bone));
+                }
+                Row->SetArrayField(TEXT("bones"), MoveTemp(Bones));
+                Row->SetBoolField(TEXT("valid"), true);
+            });
+        return true;
+    }
+#endif
 
     void RestoreSlateCursor()
     {
@@ -1013,6 +1092,7 @@ struct FWowGameplayProbe
         if (bFinished) return;
         bFinished=true;
 #if !UE_BUILD_SHIPPING
+        StopMountPhaseCapture();
         WmoRenderMask.Restore();
         if (OfflineCalendarRequests && Controller.ConnectionManager)
             Controller.ConnectionManager->PacketHandler.OnSendPacket.Unbind();
@@ -4818,6 +4898,8 @@ struct FWowGameplayProbe
             if (Step->TryGetNumberField(TEXT("filter"), Value)) Done &= Effect.Filter == Value;
             if (Step->TryGetNumberField(TEXT("minimumEffectAge"), Value)) Done &= Effect.Age >= Value;
             if (Step->TryGetNumberField(TEXT("maximumEffectAge"), Value)) Done &= Effect.Age <= Value;
+            if (Step->TryGetNumberField(TEXT("minimumNetherMotionSeconds"), Value)) Done &= Effect.MotionSeconds >= Value;
+            if (Step->TryGetNumberField(TEXT("maximumNetherMotionSeconds"), Value)) Done &= Effect.MotionSeconds <= Value;
             const FColor FogRgb = Fog.Color.ToFColorSRGB();
             const TArray<TSharedPtr<FJsonValue>>* ExpectedFogRgb = nullptr;
             if (Step->TryGetArrayField(TEXT("fogRgb"), ExpectedFogRgb))
@@ -4852,6 +4934,7 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("screenEffect"), Effect.ID);
             Row->SetNumberField(TEXT("filter"), Effect.Filter);
             Row->SetNumberField(TEXT("effectAge"), Effect.Age);
+            Row->SetNumberField(TEXT("netherMotionSeconds"), Effect.MotionSeconds);
             Row->SetArrayField(TEXT("fogRgb"), {MakeShared<FJsonValueNumber>(FogRgb.R),
                 MakeShared<FJsonValueNumber>(FogRgb.G), MakeShared<FJsonValueNumber>(FogRgb.B)});
             Row->SetNumberField(TEXT("lightParam"), Effect.LightParam);
@@ -5072,6 +5155,7 @@ struct FWowGameplayProbe
                     Row->SetArrayField(TEXT("serverPosition"), Coordinates(Unit->Movement.Position));
                 }
                 int32 WeightSlots = 0, FillSlots = 0;
+                TArray<TSharedPtr<FJsonValue>> PlayerMaterials;
                 float RoomWeightMin = 1.f, RoomWeightMax = 0.f, AreaFillMax = 0.f;
                 TInlineComponentArray<UMeshComponent*> Meshes(Actor);
                 for (const auto* Mesh : Meshes)
@@ -5080,6 +5164,22 @@ struct FWowGameplayProbe
                     {
                         const auto* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
                         if (!Material) continue;
+                        if (bLocal)
+                        {
+                            const auto MaterialRow = MakeShared<FJsonObject>();
+                            MaterialRow->SetStringField(TEXT("mesh"), Mesh->GetName());
+                            MaterialRow->SetNumberField(TEXT("slot"), Slot);
+                            UTexture* BaseTexture = nullptr;
+                            if (Material->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseTexture")), BaseTexture) && BaseTexture)
+                                MaterialRow->SetStringField(TEXT("baseTexture"), BaseTexture->GetName());
+                            for (const TCHAR* Name : {TEXT("WowRoomAmbient"), TEXT("WowRoomDiffuse"), TEXT("WowRoomDirection")})
+                            {
+                                FLinearColor Value;
+                                if (Material->GetVectorParameterValue(FMaterialParameterInfo(Name), Value))
+                                    MaterialRow->SetArrayField(Name, Coordinates(FVector(Value.R, Value.G, Value.B)));
+                            }
+                            PlayerMaterials.Add(MakeShared<FJsonValueObject>(MaterialRow));
+                        }
                         float Weight = 0.f;
                         if (Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WowRoomWeight")), Weight))
                         {
@@ -5096,6 +5196,7 @@ struct FWowGameplayProbe
                         }
                     }
                 }
+                if (bLocal) Row->SetArrayField(TEXT("materials"), PlayerMaterials);
                 Row->SetNumberField(TEXT("weightSlots"), WeightSlots);
                 Row->SetNumberField(TEXT("fillSlots"), FillSlots);
                 if (WeightSlots)
@@ -5557,9 +5658,48 @@ struct FWowGameplayProbe
                 Finish(C,false);
                 return;
             }
-            const FString Path=Output/(Step->GetStringField(TEXT("name"))+TEXT(".png"));
-            if (!bInvoked) { FScreenshotRequest::RequestScreenshot(Path,true,false); bInvoked=true; }
-            else Done=IFileManager::Get().FileSize(*Path)>0;
+            const FString Name = Step->GetStringField(TEXT("name"));
+            const FString Path = Output / (Name + TEXT(".png"));
+#if !UE_BUILD_SHIPPING
+            bool bAuditMount = false;
+            Step->TryGetBoolField(TEXT("mountPhase"), bAuditMount);
+            const FString AuditLabel = bAuditMount ? TEXT("mount-phase:") + Name : FString();
+#endif
+            if (!bInvoked)
+            {
+#if !UE_BUILD_SHIPPING
+                if (bAuditMount && (IFileManager::Get().FileExists(*Path) ||
+                    !BeginMountPhaseCapture(C, Handler.EntityManager.LocalPlayerGuid, AuditLabel)))
+                {
+                    Failure = TEXT("Mount phase capture requires a fresh screenshot and the local Golden Gryphon");
+                    Finish(C, false);
+                    return;
+                }
+#endif
+                FScreenshotRequest::RequestScreenshot(Path, true, false);
+                bInvoked = true;
+            }
+            else
+            {
+                Done = IFileManager::Get().FileSize(*Path) > 0;
+#if !UE_BUILD_SHIPPING
+                if (bAuditMount)
+                {
+                    const TSharedPtr<FJsonObject>* Row = nullptr;
+                    Done = Done && Inspections->TryGetObjectField(AuditLabel, Row);
+                    if (Done)
+                    {
+                        StopMountPhaseCapture();
+                        if (!(*Row)->GetBoolField(TEXT("valid")))
+                        {
+                            Failure = TEXT("Golden Gryphon pose was unavailable when the screenshot was processed");
+                            Finish(C, false);
+                            return;
+                        }
+                    }
+                }
+#endif
+            }
         }
         else { Failure=TEXT("Unknown probe operation: ")+Op; Finish(C,false); return; }
         if (Done)

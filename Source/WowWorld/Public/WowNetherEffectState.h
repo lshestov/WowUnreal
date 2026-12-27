@@ -1,17 +1,8 @@
 #pragma once
 
+#include "WowScreenEffectClock.h"
 #include "Math/Color.h"
-
-struct FWowScreenEffectApplication
-{
-    uint32 Id = 0;
-    double AuraUpdatedAt = 0.;
-
-    bool operator==(const FWowScreenEffectApplication& Other) const
-    {
-        return Id == Other.Id && AuraUpdatedAt == Other.AuraUpdatedAt;
-    }
-};
+#include "Math/UnrealMathUtility.h"
 
 // SetScreenEffect samples the master CVar once. The shader clock only advances
 // while the selected Nether effect is rendered.
@@ -20,19 +11,25 @@ class FWowNetherEffectState
 public:
     void SetApplication(FWowScreenEffectApplication Application, bool bFullScreenEffects)
     {
-        if (Application == Current) return;
-        Current = Application;
-        FogColor = (!Current.Id || bFullScreenEffects) ? FLinearColor::White
+        if (!Clock.SetApplication(Application)) return;
+        FogColor = (!Application.Id || bFullScreenEffects) ? FLinearColor::White
             : FLinearColor::FromSRGBColor(FColor(0x4c, 0x4c, 0x63));
-        ActiveSeconds = 0.f;
     }
 
     FLinearColor GetFogColor() const { return FogColor; }
-    float GetActiveSeconds() const { return ActiveSeconds; }
-    void Advance(float DeltaSeconds) { ActiveSeconds += DeltaSeconds; }
+    float GetActiveSeconds() const { return Clock.GetActiveSeconds(); }
+    float GetMotionSeconds() const { return static_cast<float>(MotionSeconds); }
+
+    void Advance(float DeltaSeconds)
+    {
+        if (!Clock.Advance(DeltaSeconds)) return;
+        // The original blur phase outlives End(). This period also closes the
+        // current material's 1 and 0.75 rad/s spatial approximation.
+        MotionSeconds = FMath::Fmod(MotionSeconds + DeltaSeconds, 8. * UE_DOUBLE_PI);
+    }
 
 private:
-    FWowScreenEffectApplication Current;
+    FWowScreenEffectClock Clock;
     FLinearColor FogColor = FLinearColor::White;
-    float ActiveSeconds = 0.f;
+    double MotionSeconds = 0.;
 };

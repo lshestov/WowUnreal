@@ -104,47 +104,148 @@ bool FWowWmoLighting::UsesUnifiedExteriorLighting(const FWmoRootData& Root, cons
         Group.InteriorBatchCount + Group.ExteriorBatchCount == Group.Batches.Num();
 }
 
-TArray<FLinearColor> FWowWmoLighting::Prepare(const FWmoRootData& Root, const FWmoGroupData& Group,
-    TArray<FLinearColor>* SurfaceColors)
+FColor FWowWmoVertexLighting::VertexColor(int32 Index) const
 {
-    if (SurfaceColors) SurfaceColors->Reset();
-    TArray<FLinearColor> Out;
-    if(Group.VertexColors.IsEmpty() && !(Group.Flags&0x48))
+    return Vertices.IsEmpty() ? FColor(0, 0, 0, 0) : Vertices[Index];
+}
+
+float FWowWmoVertexLighting::OutdoorWeight(int32 Index, uint8 Alpha) const
+{
+    return Index < FirstExterior ? Alpha / 255.f : (bExterior ? 1.f : 0.f);
+}
+
+FLinearColor FWowWmoVertexLighting::SurfaceColor(int32 Index) const
+{
+    // The WMO material applies the factor of two after interpolation.
+    const FColor Color = VertexColor(Index);
+    return FLinearColor(Color.R / 255.f, Color.G / 255.f, Color.B / 255.f, OutdoorWeight(Index, Color.A));
+}
+
+FLinearColor FWowWmoVertexLighting::RoomColor(int32 Index) const
+{
+    const FColor Color = VertexColor(Index);
+    const FColor RoomAmbient = bUnifiedExterior ? FColor::Black : Ambient;
+    const auto Channel = [](uint8 Value, uint8 AmbientValue)
     {
-        Out.Init(FLinearColor(Root.AmbientColor.R/255.f,Root.AmbientColor.G/255.f,Root.AmbientColor.B/255.f,0),Group.Vertices.Num());
-        if (SurfaceColors) SurfaceColors->Init(FLinearColor(0, 0, 0, 0), Group.Vertices.Num());
+        return FMath::Min(255, 2 * int32(Value) + int32(AmbientValue)) / 255.f;
+    };
+    return FLinearColor(Channel(Color.R, RoomAmbient.R), Channel(Color.G, RoomAmbient.G),
+        Channel(Color.B, RoomAmbient.B), OutdoorWeight(Index, Color.A));
+}
+
+TOptional<FColor> FWowWmoVertexLighting::SampleUnitFloor(const FIntVector& Face, const FVector3f& Point,
+    const FVector3f& A, const FVector3f& B, const FVector3f& C) const
+{
+    if (!Vertices.IsValidIndex(Face.X) || !Vertices.IsValidIndex(Face.Y) || !Vertices.IsValidIndex(Face.Z))
+        return {};
+
+    // CMapObjGroup::QueryLighting projects onto the two axes perpendicular to the dominant normal.
+    const FVector3f EdgeB = B - A;
+    const FVector3f EdgeC = C - A;
+    const FVector3f Delta = Point - A;
+    const FVector3f Normal = FVector3f::CrossProduct(EdgeB, EdgeC).GetAbs();
+    const int32 Axis = Normal.X <= Normal.Y
+        ? (Normal.Y > Normal.Z ? 1 : 2)
+        : (Normal.X > Normal.Z ? 0 : 2);
+    const int32 I = (Axis + 1) % 3;
+    const int32 J = (Axis + 2) % 3;
+    const float Determinant = EdgeC[J] * EdgeB[I] - EdgeB[J] * EdgeC[I];
+    if (Determinant == 0.f || !FMath::IsFinite(Determinant)) return {};
+    const float Inverse = 1.f / Determinant;
+    const float ScaledB = (EdgeC[J] * Delta[I] - EdgeC[I] * Delta[J]) * Inverse * 256.f;
+    const float ScaledC = Inverse * (EdgeB[I] * Delta[J] - Delta[I] * EdgeB[J]) * 256.f;
+    // Keep a malformed or nearly degenerate hit out of fixed-point arithmetic.
+    if (!FMath::IsFinite(ScaledB) || !FMath::IsFinite(ScaledC)
+        || FMath::Abs(ScaledB) > 32767.f || FMath::Abs(ScaledC) > 32767.f) return {};
+
+    int64 WeightB = int32(ScaledB);
+    int64 WeightC = int32(ScaledC);
+    int64 WeightA = 256 - WeightB - WeightC;
+    const auto MoveOntoEdge = [](int64& Negative, int64& Along, int64& Other)
+    {
+        if (Negative >= 0) return;
+        const int64 Shift = Along * Negative / (Along + Other);
+        Other += Negative - Shift;
+        Along += Shift;
+        Negative = 0;
+    };
+    MoveOntoEdge(WeightB, WeightC, WeightA);
+    MoveOntoEdge(WeightC, WeightB, WeightA);
+    MoveOntoEdge(WeightA, WeightB, WeightC);
+
+    const FColor& AColor = Vertices[Face.X];
+    const FColor& BColor = Vertices[Face.Y];
+    const FColor& CColor = Vertices[Face.Z];
+    const auto InterpolateByte = [&](uint8 X, uint8 Y, uint8 Z)
+    {
+        return int32((WeightA * X + WeightB * Y + WeightC * Z) >> 8);
+    };
+    const auto Channel = [&](uint8 X, uint8 Y, uint8 Z, uint8 AmbientByte)
+    {
+        return uint8(FMath::Min(255, 2 * InterpolateByte(X, Y, Z) + AmbientByte));
+    };
+    // MOHD bit 0x2 selects ambient for the floor independently of UnifiedRender.
+    return FColor(Channel(AColor.R, BColor.R, CColor.R, Ambient.R),
+        Channel(AColor.G, BColor.G, CColor.G, Ambient.G),
+        Channel(AColor.B, BColor.B, CColor.B, Ambient.B),
+        uint8(InterpolateByte(AColor.A, BColor.A, CColor.A)));
+}
+
+FWowWmoVertexLighting FWowWmoLighting::PrepareVertices(const FWmoRootData& Root, const FWmoGroupData& Group)
+{
+    FWowWmoVertexLighting Out;
+    Out.bExterior = (Group.Flags & 0x48) != 0;
+    if (Group.VertexColors.IsEmpty() && !Out.bExterior)
+    {
+        Out.VertexCount = Group.Vertices.Num();
+        Out.Ambient = Root.AmbientColor;
         return Out;
     }
-    if(Group.VertexColors.Num()!=Group.Vertices.Num()) return Out;
-    const int32 Trans=FMath::Min(int32(Group.TransitionBatchCount),Group.Batches.Num());
-    const int32 FirstExterior=Trans?int32(Group.Batches[Trans-1].VertexEnd)+1:0;
-    Out.Reserve(Group.Vertices.Num());
-    if (SurfaceColors) SurfaceColors->Reserve(Group.Vertices.Num());
-    // UnifiedRender selects daylight rather than MOHD ambient for these groups.
-    const FColor Ambient = (Root.Flags & 2) && !UsesUnifiedExteriorLighting(Root, Group)
-        ? Root.AmbientColor : FColor::Black;
-    for(int32 I=0;I<Group.Vertices.Num();++I)
+    if (Group.VertexColors.Num() != Group.Vertices.Num()) return Out;
+    Out.VertexCount = Group.Vertices.Num();
+    Out.Ambient = (Root.Flags & 2) ? Root.AmbientColor : FColor::Black;
+    Out.bUnifiedExterior = UsesUnifiedExteriorLighting(Root, Group);
+    const int32 Trans = FMath::Min(int32(Group.TransitionBatchCount), Group.Batches.Num());
+    Out.FirstExterior = Trans ? int32(Group.Batches[Trans - 1].VertexEnd) + 1 : 0;
+    Out.Vertices.Reserve(Out.VertexCount);
+    for (int32 Index = 0; Index < Out.VertexCount; ++Index)
     {
-        FColor C=Group.VertexColors[I];
-        // CMapObjGroup::FixColorVertexAlpha (skipped by MOHD flag 8).
-        if(!(Root.Flags&8))
+        FColor Color = Group.VertexColors[Index];
+        const bool bTransition = Index < Out.FirstExterior;
+        // CMapObjGroup::FixColorVertexAlpha.
+        if (!(Root.Flags & 8))
         {
-            const auto Fix=[&](uint8 V){return uint8(I<FirstExterior?V>>1:FMath::Min(255u,(uint32(V)+((uint32(C.A)*V)>>6))>>1));};
-            C.R=Fix(C.R); C.G=Fix(C.G); C.B=Fix(C.B); if(I>=FirstExterior) C.A=255;
+            const auto Fix = [&](uint8 Value)
+            {
+                return uint8(bTransition ? Value >> 1
+                    : FMath::Min(255u, (uint32(Value) + ((uint32(Color.A) * Value) >> 6)) >> 1));
+            };
+            Color.R = Fix(Color.R);
+            Color.G = Fix(Color.G);
+            Color.B = Fix(Color.B);
+            if (!bTransition) Color.A = 255;
         }
-        const bool Transition=I<FirstExterior;
-        if(Transition && !(Root.Flags&1))
+        if (bTransition && !(Root.Flags & 1))
         {
-            const float Alpha=PortalWeight(Root,Group,Group.Vertices[I]);
-            C.R=uint8(FMath::Lerp(float(C.R),127.f,Alpha)); C.G=uint8(FMath::Lerp(float(C.G),127.f,Alpha)); C.B=uint8(FMath::Lerp(float(C.B),127.f,Alpha)); C.A=uint8(Alpha*255);
+            const float Alpha = PortalWeight(Root, Group, Group.Vertices[Index]);
+            Color.R = uint8(FMath::Lerp(float(Color.R), 127.f, Alpha));
+            Color.G = uint8(FMath::Lerp(float(Color.G), 127.f, Alpha));
+            Color.B = uint8(FMath::Lerp(float(Color.B), 127.f, Alpha));
+            Color.A = uint8(Alpha * 255);
         }
-        const auto Channel = [](uint8 Value, uint8 AmbientValue)
-        {
-            return FMath::Min(255, 2 * int32(Value) + int32(AmbientValue)) / 255.f;
-        };
-        const float OutdoorWeight = Transition ? C.A / 255.f : ((Group.Flags & 0x48) ? 1.f : 0.f);
-        Out.Emplace(Channel(C.R, Ambient.R), Channel(C.G, Ambient.G), Channel(C.B, Ambient.B), OutdoorWeight);
-        if (SurfaceColors) SurfaceColors->Emplace(C.R / 255.f, C.G / 255.f, C.B / 255.f, OutdoorWeight);
+        Out.Vertices.Add(Color);
     }
     return Out;
+}
+
+TArray<FLinearColor> FWowWmoLighting::Prepare(const FWmoRootData& Root, const FWmoGroupData& Group)
+{
+    const auto Packed = PrepareVertices(Root, Group);
+    TArray<FLinearColor> Lighting;
+    Lighting.Reserve(Packed.Num());
+    for (int32 Index = 0; Index < Packed.Num(); ++Index)
+    {
+        Lighting.Add(Packed.RoomColor(Index));
+    }
+    return Lighting;
 }

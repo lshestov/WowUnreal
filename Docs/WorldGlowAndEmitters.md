@@ -75,6 +75,12 @@ Repeat [the waterline route](../Scripts/Verification/IsolatedInteractions/crysta
 
 [251](../Scripts/Verification/251-nether-ffx.json) applies 42786 at Crystal Lake. The original effect samples the master FFX preference at application. Disabling only the individual filter retains white fog, while applying the aura with master FFX off uses 76, 76, 99. Switching preferences mid-aura retains that choice. Verify pause and resume without resetting the animation, then remove the aura and run [Verify-NetherFog.py](../Scripts/Verification/Verify-NetherFog.py) on probe.json. On C148D85A92BF the effect clock resumed at 0.821 s after a sample at 0.800 s before the pause. The zone recovered RGB 85, 122, 127 and a 45.45–350 yard interval. Matching the original animated blur and history remains open.
 
+### Mist and Netherworld animation clocks
+
+The blend time for each application advances only while the material is drawing the selected filter. Replacing the aura restarts that blend. Netherworld has a separate motion phase which persists across applications. A world clock measured from the first draw used to count time spent with mist disabled. Reusing the blend time for both Netherworld inputs also restarted the moving texture.
+
+Run [289](../Scripts/Verification/289-screen-effect-clocks.json) on a disposable character at Crystal Lake. Check the completed capture with [Verify-ScreenEffectClocks.py](../Scripts/Verification/Verify-ScreenEffectClocks.py) using `--probe probe.json --negative-control`. The control deliberately substitutes a restarted Netherworld phase in memory and must fail only the continuity assertion. The checks cover filter toggles, an interrupted blend, reapplication and the return to zone lighting. The material still approximates the original spatial blur. A comparison of its animated history requires separate reference frames.
+
 ### HDR output
 
 Run [the HDR camera check](../Scripts/Verification/IsolatedInteractions/crystal-lake-hdr.json) with `-hdr` and `"-ExecCmds=r.HDR.EnableHDROutput 1"` on a supported D3D12 display. The camera check requires a native HDR scene and a 10-bit or floating-point chain. The display probe logs the request and actual output separately. On this host the command-line flag by itself yielded request 0, scene format 0 and DXGI format 24. With the explicit request UE reported HDR scene format 3 (1000-nit ST 2084) and the same DXGI format 24. The 10-bit buffer alone cannot establish the transfer function.

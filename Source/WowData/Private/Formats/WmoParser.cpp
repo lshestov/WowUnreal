@@ -19,6 +19,7 @@ static constexpr uint32 WMO_MODD = MakeFourCC('D','D','O','M');
 static constexpr uint32 WMO_MOGP = MakeFourCC('P','G','O','M');
 static constexpr uint32 WMO_MOPY = MakeFourCC('Y','P','O','M');
 static constexpr uint32 WMO_MOVI = MakeFourCC('I','V','O','M');
+static constexpr uint32 WMO_MOBR = MakeFourCC('R','B','O','M');
 static constexpr uint32 WMO_MOVT = MakeFourCC('T','V','O','M');
 static constexpr uint32 WMO_MONR = MakeFourCC('R','N','O','M');
 static constexpr uint32 WMO_MOTV = MakeFourCC('V','T','O','M');
@@ -553,6 +554,13 @@ FWmoGroupData FWmoParser::ParseGroup(const TArray<uint8>& Data)
                 Result.TriangleMaterials[I].Flags = Base[ChunkStart + I * 2];
                 Result.TriangleMaterials[I].Material = Base[ChunkStart + I * 2 + 1];
             }
+        }
+        else if (ChunkMagic == WMO_MOBR)
+        {
+            Result.BspFaceRefs.SetNumUninitialized(ChunkSize / sizeof(uint16));
+            uint32 Cursor = ChunkStart;
+            for (uint16& Face : Result.BspFaceRefs)
+                Face = ReadU16(Base, Cursor, DataSize);
         }
         else if (ChunkMagic == WMO_MOVI)
         {

@@ -86,7 +86,7 @@ static bool HasCompositeLayer(const FWmoMaterial& Material)
 }
 
 static TUniquePtr<FStaticMeshRenderData> PrepareWmoGeometry(const FWmoGroupData& GroupData,
-    const FWmoRootData& RootData, const TArray<FLinearColor>& Lighting)
+    const FWmoRootData& RootData, const FWowWmoVertexLighting& Lighting)
 {
     FMeshDescription MeshDesc;
     FStaticMeshAttributes Attributes(MeshDesc);
@@ -169,7 +169,7 @@ static TUniquePtr<FStaticMeshRenderData> PrepareWmoGeometry(const FWmoGroupData&
 
         if (Lighting.IsValidIndex(i))
         {
-            const FLinearColor& LC=Lighting[i];
+            const FLinearColor LC = Lighting.SurfaceColor(i);
             VertexInstanceColors[InstID] = FVector4f(LC.R, LC.G, LC.B, LC.A);
         }
         else VertexInstanceColors[InstID]=FVector4f(1,1,1,1);
@@ -219,9 +219,9 @@ TSharedPtr<FWowPreparedWmoGroup> FWowWmoRenderer::PrepareGroup(FMpqManager* Mpq,
     TArray<uint8> Raw; if(!Mpq || !Mpq->ReadFile(GetGroupPath(Path,Index),Raw)) return Result;
     Result->Data=MakeShared<FWmoGroupData>(FWmoParser::ParseGroup(Raw));
     if(!Result->Data->bIsValid || Result->Data->Vertices.IsEmpty() || Result->Data->Indices.IsEmpty()){Result->Data.Reset(); return Result;}
-    TArray<FLinearColor> SurfaceColors;
-    Result->Lighting = FWowWmoLighting::Prepare(Root, *Result->Data, &SurfaceColors);
-    Result->RenderData = PrepareWmoGeometry(*Result->Data, Root, SurfaceColors);
+    Result->Lighting = FWowWmoLighting::PrepareVertices(Root, *Result->Data);
+    Result->GroundLink = FWowWmoGroundLink::Build(*Result->Data);
+    Result->RenderData = PrepareWmoGeometry(*Result->Data, Root, Result->Lighting);
     return Result;
 }
 
@@ -347,7 +347,27 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
                 SyncGameObjectWmoBody(*Body, *WmoActor);
             }
         }
-        Room.Lighting=Prepared?PreparedGroup->Lighting:FWowWmoLighting::Prepare(RootData,GroupData);
+        if (!Prepared)
+        {
+            Room.Lighting = FWowWmoLighting::PrepareVertices(RootData, GroupData);
+            Room.GroundLink = FWowWmoGroundLink::Build(GroupData);
+        }
+        else if (PreparedGroup.IsUnique())
+        {
+            Room.Lighting = MoveTemp(PreparedGroup->Lighting);
+            Room.GroundLink = MoveTemp(PreparedGroup->GroundLink);
+        }
+        else
+        {
+            Room.Lighting = PreparedGroup->Lighting;
+            Room.GroundLink = PreparedGroup->GroundLink;
+        }
+        if (!Room.Collision.IsValid() && !Room.GroundLink.IsEmpty())
+        {
+            Room.GroundLink.LocalVertices.Reserve(GroupData.Vertices.Num());
+            for (const FVector& Vertex : GroupData.Vertices)
+                Room.GroundLink.LocalVertices.Add(FVector3f(Vertex));
+        }
         Room.FallbackLight=FLinearColor(RootData.AmbientColor.R/255.f,RootData.AmbientColor.G/255.f,RootData.AmbientColor.B/255.f);
         if(auto* Lights=World->GetSubsystem<UWowM2LightSubsystem>()) for(uint16 Ref:GroupData.DoodadRefs)
         {
@@ -368,7 +388,7 @@ AActor* FWowWmoRenderer::SpawnWmo(UWorld* World, const FString& WmoPath, const F
         }
 
         // Create UStaticMesh with Nanite for this group
-        UStaticMesh* GroupMesh = [&](){FWowStreamingProfile P(TEXT("wmoMesh")); return CreateStaticMeshFromWmoGroup(GroupData, RootData, WmoPath, GroupIdx, Mpq, Cache,Prepared?PreparedGroup.Get():nullptr);}();
+        UStaticMesh* GroupMesh = [&](){FWowStreamingProfile P(TEXT("wmoMesh")); return CreateStaticMeshFromWmoGroup(GroupData, RootData, Room.Lighting, WmoPath, GroupIdx, Mpq, Cache,Prepared?PreparedGroup.Get():nullptr);}();
         if (!GroupMesh) continue;
 
         FName CompName = *FString::Printf(TEXT("WmoGroup_%d"), GroupIdx);
@@ -484,7 +504,7 @@ TArray<int32> FWowWmoRenderer::GroupLoadOrder(const FWmoRootData& Root,const FVe
     Order.Sort([&](int32 A,int32 B) {const auto Distance=[&](int32 I){return Root.GroupBounds.IsValidIndex(I) && Root.GroupBounds[I].IsValid?Root.GroupBounds[I].ComputeSquaredDistanceToPoint(ModelPosition):MAX_dbl;}; const double DA=Distance(A),DB=Distance(B); return DA==DB?A<B:DA<DB;}); return Order;
 }
 UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
-    const FWmoGroupData& GroupData, const FWmoRootData& RootData,
+    const FWmoGroupData& GroupData, const FWmoRootData& RootData, const FWowWmoVertexLighting& Lighting,
     const FString& WmoPath, int32 GroupIdx,
     FMpqManager* Mpq, FWowAssetCache* Cache,FWowPreparedWmoGroup* Prepared)
 {
@@ -500,9 +520,7 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
     SM->CreateBodySetup();
     SM->GetBodySetup()->bNeverNeedsCookedCollisionData = true;
 
-    TArray<FLinearColor> SurfaceColors;
-    if (!Prepared) FWowWmoLighting::Prepare(RootData, GroupData, &SurfaceColors);
-    const int32 LightingCount = Prepared ? Prepared->Lighting.Num() : SurfaceColors.Num();
+    const int32 LightingCount = Lighting.Num();
     const bool bUnifiedExterior = FWowWmoLighting::UsesUnifiedExteriorLighting(RootData, GroupData);
     const bool bHasMocv = !GroupData.VertexColors.IsEmpty();
     const bool bUnified = (RootData.Flags & 2) != 0;
@@ -591,7 +609,7 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
     // Rendering buffers need neither editor topology commits nor an imported
     // physics body: original WMO collision is a separate procedural component.
     FWowRuntimeStaticMesh::Initialize(SM, Prepared ? MoveTemp(Prepared->RenderData) :
-        PrepareWmoGeometry(GroupData, RootData, SurfaceColors), SectionMaterials);
+        PrepareWmoGeometry(GroupData, RootData, Lighting), SectionMaterials);
 
     if(Cache) Cache->CacheMesh(CacheKey,SM);
     return SM;

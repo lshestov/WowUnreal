@@ -77,8 +77,8 @@ const float2 screen = (dstPixel + 0.5) / fullSize;
     // four directional taps and the 750 ms combine transition.
     const float4 bounds = GetSceneTextureUVMinMax(Scene.ID);
     const float2 stepUV = (bounds.zw - bounds.xy) / max(fullSize - 1.0, 1.0);
-    const float angle = EffectHeading + 0.5*cos(EffectAge*2.0) +
-        1.5*sin(6.0*screen.x + EffectAge)*cos(5.0*screen.y - EffectAge*0.75);
+    const float angle = EffectHeading + 0.5*cos(NetherMotionSeconds*2.0) +
+        1.5*sin(6.0*screen.x + NetherMotionSeconds)*cos(5.0*screen.y - NetherMotionSeconds*0.75);
     const float2 delta = float2(cos(angle),sin(angle)) * 8.0 * stepUV.x;
     const float3 original = SceneTextureLookup(sceneUV, Scene.ID, false).rgb;
     float3 smear = 0.0;
@@ -166,7 +166,7 @@ def build(name, priority, source, code, output=None, uses_scene=False):
         pins.append(('Scene', scene_input(asset, 'SceneColor')))
     if not output:
         for key in ('GlowStrength', 'BlurStrength', 'WaveStrength', 'WaveTimeSeconds',
-                    'EffectMode', 'EffectAge', 'EffectHeading', 'MistRed', 'MistGreen',
+                    'EffectMode', 'EffectAge', 'EffectHeading', 'NetherMotionSeconds', 'MistRed', 'MistGreen',
                     'MistBlue', 'MistOpacity', 'MistDecay', 'MistDensity'):
             strength = edit.create_material_expression(asset, unreal.MaterialExpressionScalarParameter)
             strength.set_editor_property('parameter_name', key)
@@ -192,9 +192,10 @@ def build(name, priority, source, code, output=None, uses_scene=False):
     unreal.log(f'WORLD_GLOW_MATERIAL_SAVED: {path}')
 
 
-build('M_WowWorldGlowDownsample', 10, 'SceneColor', downsample_code, downsample)
-build('M_WowWorldGlowHorizontal', 11, downsample,
-      gauss_code.replace('DIRECTION', 'float2(1.0, 0.0)'), horizontal, uses_scene=True)
-build('M_WowWorldGlowVertical', 12, horizontal,
-      gauss_code.replace('DIRECTION', 'float2(0.0, 1.0)'), vertical, uses_scene=True)
+if '-WowWorldGlowCompositeOnly' not in unreal.SystemLibrary.get_command_line().split():
+    build('M_WowWorldGlowDownsample', 10, 'SceneColor', downsample_code, downsample)
+    build('M_WowWorldGlowHorizontal', 11, downsample,
+          gauss_code.replace('DIRECTION', 'float2(1.0, 0.0)'), horizontal, uses_scene=True)
+    build('M_WowWorldGlowVertical', 12, horizontal,
+          gauss_code.replace('DIRECTION', 'float2(0.0, 1.0)'), vertical, uses_scene=True)
 build('M_WowWorldGlowComposite', 13, vertical, composite_code, uses_scene=True)

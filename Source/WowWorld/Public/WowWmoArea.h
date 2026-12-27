@@ -2,6 +2,8 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "WowLiquidSurface.h"
+#include "WowWmoLighting.h"
+#include "WowWmoGroundLink.h"
 #include "WowWmoArea.generated.h"
 
 class UPrimitiveComponent;
@@ -16,6 +18,8 @@ struct WOWWORLD_API FWowWmoLocation
     FVector LocalPosition=FVector::ZeroVector;
     FString ZoneName,SubzoneName;
     FLinearColor Lighting=FLinearColor::Black;
+    FLinearColor UnitFloor=FLinearColor::Black;
+    int32 UnitGroundGroup=INDEX_NONE, UnitGroundFace=INDEX_NONE;
     float OutdoorLight=1;
     bool bUsesWmoLighting=false;
 };
@@ -38,7 +42,8 @@ public:
         uint16 PortalStart=0,PortalCount=0;
         FBox Bounds=FBox(ForceInit);
         TWeakObjectPtr<UPrimitiveComponent> Collision;
-        TArray<FLinearColor> Lighting;
+        FWowWmoVertexLighting Lighting;
+        FWowWmoGroundLink GroundLink;
         TBitArray<> OutdoorLightFaces;
         FLinearColor FallbackLight=FLinearColor::Black;
     };
@@ -61,11 +66,13 @@ public:
     TArray<FWmoRootData::FPortalRef> PortalRefs;
     static FWowWmoLocation Locate(UWorld* World,const FVector& Position,uint32 MapId,
         const AActor* ExteriorDeck = nullptr, FString* ParentProbe = nullptr);
+    static FWowWmoLocation LocateUnitFloor(UWorld* World, const FVector& Position, uint32 MapId);
     FWowWmoLocation Location(int32 Group,const FVector& Position,uint32 MapId) const;
     FVector ToLocal(const FVector& Position) const;
     FVector ToWorld(const FVector& Position) const;
     TArray<FWowWmoMapQuad> MapQuads(const FWowWmoLocation& Location,float Radius,int32 PortalDepth=99) const;
     static TArray<FWowWmoMapQuad> GroupQuads(const FBox& Bounds,int32 Group);
 private:
+    void SampleUnitFloor(FWowWmoLocation& Location, const FVector& Start, const FVector& End, const FVector& Mid) const;
     float InteriorFogWeight(int32 Group, const FVector& Position) const;
 };

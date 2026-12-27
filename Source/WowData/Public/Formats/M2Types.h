@@ -22,6 +22,8 @@ struct WOWDATA_API FM2RenderPass
     int16 SecondaryTransformIndex=-1;
     uint8 Combiner=1,SecondaryCombiner=1;
     int8 PriorityPlane=0;
+    uint16 MaterialLayer=0;
+    uint16 BaseMaterialBlendMode=0;
     bool bGeometryHitTestPass = true;
 
     bool SupportsPortraitLighting() const { return !(Flags & 1) && BlendMode <= 1 && TextureCount == 1; }
@@ -225,6 +227,8 @@ struct WOWDATA_API FM2Submesh
     uint16 StartTriangle = 0;
     uint16 NumTriangles = 0;
     FVector CenterMass = FVector::ZeroVector;
+    FVector SortCenter = FVector::ZeroVector;
+    uint16 SortCenterBone = 0;
     float Radius = 0.0f;
 };
 
@@ -300,6 +304,7 @@ struct WOWDATA_API FM2Data
     TArray<int16> AttachmentLookup;        // attachment ID → index in Attachments
     uint32 NumBones = 0;
     bool bHasAuthoredEmptySkin = false;
+    uint32 HeaderFlags = 0;
     bool bIsValid = false;
 
     bool HasBones() const { return Bones.Num() > 0; }

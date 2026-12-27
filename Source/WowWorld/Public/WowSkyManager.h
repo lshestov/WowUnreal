@@ -6,6 +6,7 @@
 #include "WowSkyManager.generated.h"
 
 class AWowWorldManager;
+class FWowSkyM2Probe;
 class AWowAudioManager;
 class UDirectionalLightComponent;
 class USkyAtmosphereComponent;
@@ -98,6 +99,7 @@ public:
         uint32 LightParam = 0;
         int32 Filter = 0;
         float Age = 0.f;
+        float MotionSeconds = 0.f;
         bool bHeightFog = false;
         bool bHDR = false;
     };
@@ -111,6 +113,10 @@ public:
 	void LoadLightZones(int32 MapId);
 
 private:
+#if UE_BUILD_DEVELOPMENT
+    friend class FWowSkyM2Probe;
+    TSharedPtr<FWowSkyM2Probe> SkyM2Probe;
+#endif
 	int32 RealmDay = 0;
 	TOptional<double> MapTimeOverride;
 	bool bDiscTexturesLoaded = false;
@@ -164,7 +170,7 @@ private:
     uint32 OverrideLightParam = 0;
     bool bNetherFog = false;
     FWowNetherEffectState NetherEffect;
-    double FilterStart = 0;
+    FWowScreenEffectClock MistClock;
     void UpdateScreenEnvironment();
     void UpdateFilterTime(float DeltaTime);
     static uint8 ScreenBlur(uint8 Inebriation, bool bUnderwater);

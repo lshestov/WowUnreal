@@ -63,6 +63,7 @@ struct WOWDATA_API FWmoGroupData
     TArray<uint16> Indices;
     struct FTriangleMaterial { uint8 Flags = 0; uint8 Material = 0; };
     TArray<FTriangleMaterial> TriangleMaterials;
+    TArray<uint16> BspFaceRefs;
     bool HasCollision(int32 Triangle) const
     {
         if (!TriangleMaterials.IsValidIndex(Triangle)) return true;

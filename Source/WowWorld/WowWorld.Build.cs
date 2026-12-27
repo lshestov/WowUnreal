@@ -5,7 +5,7 @@ public class WowWorld : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "WowData", "WowAssets", "MeshDescription", "StaticMeshDescription", "ProceduralMeshComponent" });
-        PrivateDependencyModuleNames.AddRange(new[] { "AudioExtensions", "AudioMixer", "AudioMixerCore" });
+        PrivateDependencyModuleNames.AddRange(new[] { "AudioExtensions", "AudioMixer", "AudioMixerCore", "RenderCore", "RHI" });
         AddEngineThirdPartyPrivateStaticDependencies(Target,"dr_libs");
     }
 }

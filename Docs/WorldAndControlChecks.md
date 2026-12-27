@@ -78,6 +78,33 @@ A second control used a fresh 12340 profile, the same warrior and the same camer
 
 Against the median of the three original disabled images, UE's disabled image on 18046886CFF7 measured +19.07, +10.16, +20.26 codes on the scalp. The left shoulder differed by +16.01, +9.88, +19.38 and the right by +18.49, +7.59, +17.77. The floor differed by −0.68, −1.07, −0.85. The fixed scalp window's mean absolute RGB error against the CPU glow replay was 0.36, 0.46, 0.84. There is a color difference before glow. The original does not expose the active animation phase. The closest disabled silhouette is frame 02 and world edges still differ in position by up to 17 pixels vertically. Check projection and character lighting inputs separately before changing tint.
 
+### WMO light on characters
+
+Run [293](../Scripts/Verification/293-hyjal-lighting.json) with a disposable human warrior at the position specified by the scenario. Match the four-yard camera, Stand animation, 19:26 game time, 450-yard far clip and disabled glow. Keep the same character appearance and eleven slots for a direct comparison. The camera and pawn stay in WMO 4632, group 0.
+
+The floor ray for unit lighting and the walkable surface serve different purposes. Two nearly coincident faces cover this point. Face 167 has MOPY flag 0x08 and supplies an interior hit. The build 12340 BSP ground rule selects face 32 with 0x24 from MOBR. The vertex weights are 108, 16 and 132 out of 256. Interpolating the original bytes before doubling produces RGB 10, 16, 30. The character shader also clamps vertex illumination before interpolating it across the triangle. Camera, support and minimap queries keep their ordinary floor trace.
+
+On 1E6D681C6E4B, the portal snapshot identified face 32, the expected three bytes and the original physical floor, room color and outdoor weight. Compared with the three reference frames with glow disabled, the mean scalp difference fell from (+19.25, +10.29, +20.41) on CE632DDB401C to (−1.76, −2.67, −4.47). Changing only the interpolation and material, with the old face, gave (+13.57, +5.39, +15.29). The final left and right shoulder differences were (−1.67, −2.90, −4.31) and (−2.47, −4.39, −6.67). The remaining difference needs matched normals, pose and texture samples. The original screenshots lack an exact timestamp for the idle animation.
+
+### Gryphon wing contours
+
+[290](../Scripts/Verification/290-gryphon-phase-review.json) exercises two variations of animation 41 on the same Golden Gryphon and returns to variation 0. Use a disposable level 80 GM character. Pass the player's local build 12340 `Gryphon_Mount.m2` and the completed probe to [Verify-GryphonPose.py](../Scripts/Verification/Verify-GryphonPose.py) with `--m2 FILE --probe probe.json --seeded`. The checker reads the animation tracks independently of Unreal and compares eight observed bone positions and the clip phase. Keep both engine frame numbers. A screenshot callback alone cannot establish which pose reached the render thread.
+
+On Development 2477AFE0DEA0, the observed clips and times were 41/0 at 575 ms, 41/1 at 581 and 1559 ms, then 41/0 at 576 ms. A separate projection of the 12340 M2 vertices through the SKIN indices and cutout mask matched the visible upper wing contour to 1.12 px mean error over 21 unambiguous sections, with a maximum of 5.5 px. Seven ambiguous sections were excluded. Swapping the variation at the same time raised the per-frame means to 39–131 px. The old reference JPEG has no known animation timestamp.
+
+### Outland sky models
+
+[291](../Scripts/Verification/291-sky-probe.json) is a performance scene route for Development builds. Set the viewport to 1280 × 900 in SDR with anti-aliasing, dynamic resolution, motion blur and bloom disabled and screen percentage 100. Use the same settings for each capture. Run once without extra flags for the fallback, once with `-WowSkyM2Probe` for the fixed-phase reference and once with `-WowSkyM2Probe -WowSkyM2ProbeContinuous` for the moving view. The optional switches `-WowSkyM2ProbeOnly=7` and `-WowSkyM2ProbeOnly=10` isolate the two models. [292](../Scripts/Verification/292-sky-empty.json) covers a view without those layers.
+
+The reference path uses a small center sample to validate a settled capture. `-WowSkyM2ProbeAsync` queues that check on the GPU. The continuous experiment submits a capture before the main view without a CPU readback. `-WowSkyM2ProbeAnimate` advances the model clock only in this mode. Keep it off for a pose comparison. The normal renderer stays on the existing sky.
+
+1. Run [Verify-SkyMotion.py](../Scripts/Verification/Verify-SkyMotion.py) with `MOVING --write-stop-spec stops.json`. Render the generated route into a fresh directory with the same continuous flags and phase. Use the actual motion samples of this run, as interpolation times vary.
+2. Run the same script with `MOVING --legacy FALLBACK --old-static FIXED --stops STOPS --stop-spec stops.json --expect-pass`. Each argument in capitals is a capture directory. The controls compare a frozen start, the prior sample, shifted viewing angles and missing models.
+
+On 1E6D681C6E4B, the two moving views and the first frame at the end of the turn matched their static controls. Mean maximum-channel errors at 9,234 sky points were 0.340, 0.353 and 0.288 codes. In the older readback path, all three images showed the fallback. In the overlap, Netherstorm (41 batches) and Hellfire (34 batches) have weights 0.198665 and 0.808653. The background differs between capture modes here. Verify the base layer, ordinary gameplay settings, occlusion and frame cost before enabling these models by default.
+
+[294](../Scripts/Verification/294-outland-live-camera.json) uses the normal player camera in a disposable GM session with the same display settings. In the continuous mode on 1E6D681C6E4B, the 83 steps included walking on the Hellfire terrain, right-dragging, hovering over the two-layer overlap, then leaving and re-entering Outland. Four mouse input samples rotated the camera by 3.15 or 3.85 degrees. The log showed capture release on map 0 and resubmission on map 530. The fixed-phase images cover a moving camera. They cannot establish GPU frame ownership under temporal upscaling.
+
 ## Live interface and movement checks
 
 Use disposable characters as described in [Interface verification](InterfaceVerification.md). On Windows Development A7A5EA3F8D1B, the following live checks used a separate realm with sound disabled.

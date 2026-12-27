@@ -121,13 +121,30 @@ def vector(name):
 # applying the directional term to the texture, just as on WMO surfaces.
 room = node(unreal.MaterialExpressionCustom)
 room.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-bands = [
-    ('SurfaceRGB', tex, 'RGB'),
-    ('RoomAmbient', vector('WowRoomAmbient'), ''),
-    ('RoomDiffuse', vector('WowRoomDiffuse'), ''),
-    ('LightVector', vector('WowRoomDirection'), ''),
-    ('WorldNormal', node(unreal.MaterialExpressionPixelNormalWS), ''),
+# The D3D9 Diffuse_T1 vertex shader clamps the light before interpolating.
+# Combiners_Opaque then multiplies by the texture in the pixel shader.
+vertex_light = node(unreal.MaterialExpressionCustom)
+vertex_light.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+vertex_sources = [
+    ('Ambient', vector('WowRoomAmbient')),
+    ('Diffuse', vector('WowRoomDiffuse')),
+    ('Direction', vector('WowRoomDirection')),
+    ('Normal', node(unreal.MaterialExpressionVertexNormalWS)),
 ]
+vertex_inputs = []
+for key, _ in vertex_sources:
+    entry = unreal.CustomInput()
+    entry.set_editor_property('input_name', key)
+    vertex_inputs.append(entry)
+vertex_light.set_editor_property('inputs', vertex_inputs)
+vertex_light.set_editor_property('code', '''
+return saturate(Ambient + Diffuse * saturate(dot(normalize(Normal), Direction)));
+''')
+for key, source in vertex_sources:
+    link(source, '', vertex_light, key)
+interpolated_light = node(unreal.MaterialExpressionVertexInterpolator)
+link(vertex_light, '', interpolated_light, 'Input')
+bands = [('SurfaceRGB', tex, 'RGB'), ('VertexLight', interpolated_light, '')]
 inputs = []
 for key, _, _ in bands:
     entry = unreal.CustomInput()
@@ -137,8 +154,7 @@ room.set_editor_property('inputs', inputs)
 room.set_editor_property('code', '''
 float3 src = saturate(SurfaceRGB);
 float3 encoded = lerp(src * 12.92, 1.055 * pow(src, 1.0 / 2.4) - 0.055, step(0.0031308, src));
-float3 light = RoomAmbient + RoomDiffuse * saturate(dot(WorldNormal, LightVector));
-float3 shaded = saturate(encoded * light);
+float3 shaded = saturate(encoded * VertexLight);
 return lerp(shaded / 12.92, pow((shaded + 0.055) / 1.055, 2.4), step(0.04045, shaded));
 ''')
 for key, source, output in bands:

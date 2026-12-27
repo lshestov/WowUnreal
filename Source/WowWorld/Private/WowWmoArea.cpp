@@ -13,7 +13,15 @@
 namespace
 {
 constexpr double OutdoorSupportDistance = 1.25 * FWowCoordinate::SCALE;
+constexpr double AreaFloorTraceDepth = 12. * FWowCoordinate::SCALE;
+const FVector AreaFloorTraceStartOffset(0, 0, 10);
 const FName GameObjectCollisionTag(TEXT("WowGameObjectCollision"));
+
+FVector3f ToWmoVertex(const FVector& Local)
+{
+    return FVector3f(Local.Y / FWowCoordinate::SCALE, Local.X / FWowCoordinate::SCALE,
+        Local.Z / FWowCoordinate::SCALE);
+}
 
 struct FObjectSupport
 {
@@ -147,8 +155,10 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
     // Only the minimap's parent-room query can look down a shaft past a deck.
     // The usual floor search, lighting and movement keep their short range.
     if (ExteriorDeck) Query.AddIgnoredActor(ExteriorDeck);
-    const double Depth = (ExteriorDeck ? 128. : 12.) * FWowCoordinate::SCALE;
-    World->LineTraceMultiByObjectType(Hits,Position+FVector(0,0,10),Position-FVector(0,0,Depth),Objects,Query);
+    const double Depth = ExteriorDeck ? 128. * FWowCoordinate::SCALE : AreaFloorTraceDepth;
+    const FVector Start = Position + AreaFloorTraceStartOffset;
+    const FVector End = Position - FVector(0, 0, Depth);
+    World->LineTraceMultiByObjectType(Hits, Start, End, Objects, Query);
     if (ParentProbe) *ParentProbe = FString::Printf(TEXT("hits=%d"), Hits.Num());
     double Best=MAX_dbl,Terrain=MAX_dbl,ClosestGroupFloor=MAX_dbl;
     bool bUsesOutdoorSupport = false;
@@ -199,6 +209,7 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
             Result=MoveTemp(Location); Best=Distance;
             bUsesOutdoorSupport = bOutsideBounds;
             Result.Lighting=Room.FallbackLight;
+            Result.UnitFloor=Result.Lighting;
             // WMOAreaTable overrides area identity, while the group itself chooses unit lighting.
             Result.bUsesWmoLighting=!(Room.Flags&0x48);
             Result.OutdoorLight=Result.bUsesWmoLighting?0.f:1.f;
@@ -207,14 +218,18 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
             if(Section && Hit.FaceIndex>=0 && Section->ProcIndexBuffer.IsValidIndex(Hit.FaceIndex*3+2))
             {
                 const int32 A=Section->ProcIndexBuffer[Hit.FaceIndex*3],B=Section->ProcIndexBuffer[Hit.FaceIndex*3+1],C=Section->ProcIndexBuffer[Hit.FaceIndex*3+2];
-                if(Room.Lighting.IsValidIndex(A) && Room.Lighting.IsValidIndex(B) && Room.Lighting.IsValidIndex(C))
+                if (Room.Lighting.IsValidIndex(A) && Room.Lighting.IsValidIndex(B) && Room.Lighting.IsValidIndex(C)
+                    && Section->ProcVertexBuffer.IsValidIndex(A) && Section->ProcVertexBuffer.IsValidIndex(B)
+                    && Section->ProcVertexBuffer.IsValidIndex(C))
                 {
                     const FVector P=Component->GetComponentTransform().InverseTransformPosition(Hit.ImpactPoint);
                     FVector W=FMath::ComputeBaryCentric2D(P,Section->ProcVertexBuffer[A].Position,Section->ProcVertexBuffer[B].Position,Section->ProcVertexBuffer[C].Position);
                     if(!W.ContainsNaN())
                     {
                         W=W.ComponentMax(FVector::ZeroVector); W/=FMath::Max(SMALL_NUMBER,W.X+W.Y+W.Z);
-                        Result.Lighting=Room.Lighting[A]*W.X+Room.Lighting[B]*W.Y+Room.Lighting[C]*W.Z;
+                        Result.Lighting = Room.Lighting.RoomColor(A) * W.X + Room.Lighting.RoomColor(B) * W.Y
+                            + Room.Lighting.RoomColor(C) * W.Z;
+                        Result.UnitFloor = Result.Lighting;
                         if (Result.bUsesWmoLighting && Room.OutdoorLightFaces.IsValidIndex(Hit.FaceIndex) &&
                             Room.OutdoorLightFaces[Hit.FaceIndex])
                             Result.OutdoorLight=FMath::Clamp(Result.Lighting.A,0.f,1.f);
@@ -229,6 +244,61 @@ FWowWmoLocation UWowWmoAreaComponent::Locate(UWorld* World,const FVector& Positi
         *ParentProbe += FString::Printf(TEXT(" rejectedBySupport terrainCm=%.2f chosenCm=%.2f"), Terrain, Best);
     return bRejectedBySupport ? FWowWmoLocation() : Result;
 }
+
+FWowWmoLocation UWowWmoAreaComponent::LocateUnitFloor(UWorld* World, const FVector& Position, uint32 MapId)
+{
+    FWowWmoLocation Result = Locate(World, Position, MapId);
+    if (!Result.bUsesWmoLighting) return Result;
+    if (const auto* Meta = Result.Component.Get())
+    {
+        const FVector Start = Position + AreaFloorTraceStartOffset;
+        const FVector End = Position - FVector(0, 0, AreaFloorTraceDepth);
+        Meta->SampleUnitFloor(Result, Start, End, Position);
+    }
+    return Result;
+}
+
+void UWowWmoAreaComponent::SampleUnitFloor(FWowWmoLocation& Location, const FVector& Start,
+    const FVector& End, const FVector& Mid) const
+{
+    // Collision and interior identity still come from Locate. The lighting ray
+    // sees ground-only BSP triangles as well, including faces without movement collision.
+    const FVector3f LocalStart(ToLocal(Start)), LocalEnd(ToLocal(End));
+    const FVector LocalMid = ToLocal(Mid);
+    const FLinearColor Fallback = Groups[Location.Group].FallbackLight.CopyWithNewOpacity(0.f);
+    Location.UnitFloor = Fallback;
+    float Nearest = 1.f;
+    for (int32 Index = 0; Index < Groups.Num(); ++Index)
+    {
+        const FGroup& Group = Groups[Index];
+        if (Group.GroundLink.IsEmpty() || (Group.Flags & 0x410080)
+            || (!(Group.Flags & 8) && !Group.Bounds.ExpandBy(.25).IsInsideOrOn(LocalMid))) continue;
+
+        const auto* Proc = Cast<UProceduralMeshComponent>(Group.Collision.Get());
+        const auto* Section = Proc ? const_cast<UProceduralMeshComponent*>(Proc)->GetProcMeshSection(0) : nullptr;
+        if (!Section && Group.GroundLink.LocalVertices.IsEmpty()) continue;
+        const auto VertexAt = [&](uint16 Index)
+        {
+            return Section ? ToWmoVertex(Section->ProcVertexBuffer[Index].Position) : Group.GroundLink.LocalVertices[Index];
+        };
+        const auto Ground = Group.GroundLink.Find(LocalStart, LocalEnd, VertexAt, Nearest);
+        if (!Ground) continue;
+        Nearest = Ground->Time;
+        Location.UnitGroundGroup = Index;
+        Location.UnitGroundFace = Ground->Face;
+        Location.UnitFloor = Fallback;
+        if (Group.Flags & 0x48) continue;
+
+        const auto Indices = Ground->Vertices;
+        const auto Sample = Group.Lighting.SampleUnitFloor(Indices, Ground->Point,
+            VertexAt(uint16(Indices.X)), VertexAt(uint16(Indices.Y)), VertexAt(uint16(Indices.Z)));
+        if (Sample)
+        {
+            Location.UnitFloor = FLinearColor(Sample->R / 255.f, Sample->G / 255.f, Sample->B / 255.f, Sample->A / 255.f);
+        }
+    }
+}
+
 FWowWmoLocation UWowWmoAreaComponent::Location(int32 Index,const FVector& Position,uint32 MapId) const
 {
     FWowWmoLocation L; if(!Groups.IsValidIndex(Index)) return L;

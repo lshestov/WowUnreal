@@ -1,0 +1,66 @@
+{
+  "steps": [
+    {
+      "name": "shattrath-control",
+      "map": 530,
+      "position": [-1838.16, 5301.79, -10.5],
+      "target": [-1760.70425957, 5275.13087415, 46.85764364],
+      "horizontalFov": 71.85856628417969,
+      "initial": 1,
+      "settle": 4,
+      "duration": 1
+    },
+    {
+      "name": "hellfire-full",
+      "map": 530,
+      "position": [-213, 3958.5, 120],
+      "target": [-135.54425957, 3931.84087415, 177.35764364],
+      "horizontalFov": 71.85856628417969,
+      "initial": 1,
+      "settle": 4,
+      "duration": 1
+    },
+    {
+      "name": "hellfire-jerk",
+      "map": 530,
+      "position": [-213, 3958.5, 120],
+      "end": [-206.5, 3946.5, 120],
+      "target": [-209, 3957, 126],
+      "horizontalFov": 71.85856628417969,
+      "initial": 1,
+      "settle": 4,
+      "duration": 0.35,
+      "motionFrames": 2
+    },
+    {
+      "name": "void-overlap",
+      "map": 530,
+      "position": [1450, 2400, 300],
+      "target": [1527.45574043, 2373.34087415, 357.35764364],
+      "horizontalFov": 71.85856628417969,
+      "initial": 1,
+      "settle": 4,
+      "duration": 1
+    },
+    {
+      "name": "westfall-map-control",
+      "map": 0,
+      "position": [-10920, 1500, 120],
+      "target": [-10980, 1500, 70],
+      "horizontalFov": 71.85856628417969,
+      "initial": 1,
+      "settle": 4,
+      "duration": 1
+    },
+    {
+      "name": "hellfire-return",
+      "map": 530,
+      "position": [-213, 3958.5, 120],
+      "target": [-135.54425957, 3931.84087415, 177.35764364],
+      "horizontalFov": 71.85856628417969,
+      "initial": 1,
+      "settle": 4,
+      "duration": 1
+    }
+  ]
+}

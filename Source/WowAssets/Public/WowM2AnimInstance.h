@@ -17,6 +17,11 @@ public:
     bool PlayM2MountHover();
 #if !UE_BUILD_SHIPPING
     void SetM2MountHoverSeed(int32 Seed) { MountHoverRandom.Initialize(Seed); }
+    bool HasM2PoseLayersForAudit() const
+    {
+        return !BlendFromPose.IsEmpty() || MountHoverBlendTrack != INDEX_NONE ||
+            SpellTrackIndex != INDEX_NONE || !KeyBoneLoops.IsEmpty();
+    }
 #endif
     bool PlayM2GameObjectState(int32 AnimationId, bool bInitial);
     bool HasM2GameObjectReferencePose(int32 AnimationId) const;

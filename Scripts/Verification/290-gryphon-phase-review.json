@@ -1,0 +1,139 @@
+{
+  "description": "Golden Gryphon seeded hover with screenshot-time gameplay probe bone snapshots",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 530,
+    "x": -1838.16,
+    "y": 5301.79,
+    "z": -12.428,
+    "facing": 5.9517
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 120
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 30
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -1838.16,
+        5301.79,
+        -12.428
+      ],
+      "tolerance": 2,
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitExists('player') and not UnitInVehicle('player')); SendChatMessage('.gm on','SAY'); SendChatMessage('.aura 32235','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsMounted() and not IsFlying()",
+      "timeout": 14
+    },
+    {
+      "op": "wait_unit_animation",
+      "unit": "mount",
+      "id": 0,
+      "timeout": 5
+    },
+    {
+      "op": "seed_mount_hover",
+      "seed": 0,
+      "timeout": 4
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "press"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.478
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsMounted() and IsFlying()",
+      "timeout": 10
+    },
+    {
+      "op": "wait_unit_animation",
+      "unit": "mount",
+      "id": 41,
+      "variation": 0,
+      "progress": 0.28,
+      "maxProgress": 0.34,
+      "timeout": 3
+    },
+    {
+      "op": "capture",
+      "name": "01-base-41-0-upper",
+      "mountPhase": true,
+      "timeout": 5
+    },
+    {
+      "op": "wait_unit_animation",
+      "unit": "mount",
+      "id": 41,
+      "variation": 1,
+      "progress": 0.28,
+      "maxProgress": 0.34,
+      "timeout": 3
+    },
+    {
+      "op": "capture",
+      "name": "02-rare-41-1-upper",
+      "mountPhase": true,
+      "timeout": 5
+    },
+    {
+      "op": "wait_unit_animation",
+      "unit": "mount",
+      "id": 41,
+      "variation": 1,
+      "progress": 0.77,
+      "maxProgress": 0.84,
+      "timeout": 1.8
+    },
+    {
+      "op": "capture",
+      "name": "03-rare-41-1-late-upper",
+      "mountPhase": true,
+      "timeout": 5
+    },
+    {
+      "op": "wait_unit_animation",
+      "unit": "mount",
+      "id": 41,
+      "variation": 0,
+      "progress": 0.28,
+      "maxProgress": 0.34,
+      "timeout": 2
+    },
+    {
+      "op": "capture",
+      "name": "04-base-41-0-restored",
+      "mountPhase": true,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsMounted() and IsFlying()); print('QA_GRYPHON_HOVER_BASE_RARE_BASE')"
+    }
+  ]
+}

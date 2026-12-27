@@ -913,6 +913,7 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
 
         Pass.SubmeshIndex = TU.SkinSectionIndex; Pass.ColorIndex=TU.ColorIndex;
         Pass.PriorityPlane=TU.PriorityPlane;
+        Pass.MaterialLayer=TU.MaterialLayer;
         // CM2Scene::HitTestGeometry skips material layers and batches with bit 3 set.
         Pass.bGeometryHitTestPass = TU.MaterialLayer == 0 && !(TU.Flags & 8);
         Pass.TextureCount=FMath::Clamp<uint16>(TU.OpCount,1,2);
@@ -943,6 +944,9 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
         {
             Pass.Flags     = RenderFlags[TU.RenderFlagsIndex].Flags;
             Pass.BlendMode = RenderFlags[TU.RenderFlagsIndex].BlendMode;
+            const int32 BaseMaterial = int32(TU.RenderFlagsIndex) - int32(TU.MaterialLayer);
+            Pass.BaseMaterialBlendMode = RenderFlags.IsValidIndex(BaseMaterial)
+                ? RenderFlags[BaseMaterial].BlendMode : Pass.BlendMode;
         }
         // CM2Shared::SubstituteSimpleShaders: flag 8 adds a combiner table
         // after the ordinary 304-byte header. ShaderId then indexes that table.
@@ -1133,11 +1137,14 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
                 Dst.NumTriangles = Src.nTriangles;
                 Dst.CenterMass = FVector(Src.CenterMass[0], Src.CenterMass[1], Src.CenterMass[2]);
                 Dst.Radius = Src.Radius;
+                Dst.SortCenter = FVector(Src.CenterBoundingBox[0], Src.CenterBoundingBox[1], Src.CenterBoundingBox[2]);
+                Dst.SortCenterBone = Src.RootBone;
             }
             UE_LOG(LogM2, Verbose, TEXT("  Parsed %d submeshes from skin"), Result.Submeshes.Num());
         }
     }
 
+    Result.HeaderFlags = Header.GlobalFlags;
     Result.bIsValid = true;
     UE_LOG(LogM2, Verbose, TEXT("M2 '%s' parsed: %d verts, %d indices, %d passes, %d textures, %d attachments, %d submeshes, %d particle emitters"),
         *ModelName, Result.Vertices.Num(), Result.Indices.Num(),
