@@ -426,14 +426,19 @@ UTexture2D* FWowTerrainMaterial::CreateAlphaTexture(const TArray<uint8>& AlphaDa
     return Tex;
 }
 
-UTexture2D* FWowTerrainMaterial::LoadBlpTexture(const FString& Path, FMpqManager* Mpq, FWowAssetCache* Cache)
+UTexture2D* FWowTerrainMaterial::LoadBlpTexture(const FString& Path, FMpqManager* Mpq, FWowAssetCache* Cache,
+    bool bUseAuthoredMips, int32 Wrap)
 {
     if (Path.IsEmpty() || !Mpq) return nullptr;
+
+    const FString CacheKey = bUseAuthoredMips || Wrap != 3
+        ? FString::Printf(TEXT("Blp:%d:%d:%s"), int32(bUseAuthoredMips), Wrap, *Path)
+        : Path;
 
     // Check cache first
     if (Cache)
     {
-        UTexture2D* Cached = Cache->FindTexture(Path);
+        UTexture2D* Cached = Cache->FindTexture(CacheKey);
         if (Cached) return Cached;
     }
 
@@ -455,21 +460,17 @@ UTexture2D* FWowTerrainMaterial::LoadBlpTexture(const FString& Path, FMpqManager
 
     // Create UTexture2D
     FString TexName = FPaths::GetBaseFilename(Path);
-    UTexture2D* Tex = FWowTextureFactory::CreateTexture(BlpData, TexName);
+    UTexture2D* Tex = FWowTextureFactory::CreateTexture(BlpData, TexName, bUseAuthoredMips, true, Wrap);
     if (!Tex)
     {
         UE_LOG(LogTemp, Warning, TEXT("Failed to create texture: %s"), *Path);
         return nullptr;
     }
 
-    // Terrain textures should tile
-    Tex->AddressX = TA_Wrap;
-    Tex->AddressY = TA_Wrap;
-
     // Cache it
     if (Cache)
     {
-        Cache->CacheTexture(Path, Tex);
+        Cache->CacheTexture(CacheKey, Tex);
     }
 
     return Tex;

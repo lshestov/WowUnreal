@@ -130,12 +130,15 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Valiance Keep and the Deeprun Tram](Docs/ValianceVerification.md) — compare the exterior and character at the same clock minute, check the foot camera against 12340, and isolate the portal overlay from pipe steam at fixed particle phases. Verify a map with no Light.dbc rows and the return to Northrend.
 - [x] [Kraken at stop 23501](Docs/ValianceVerification.md#kraken-at-valiance-keep) — cross the angled gangway in both clients. Verify one 038D per transition and the moving deck in Unreal. The original recording ends before departure.
 - [x] [Font assignment and links](Docs/ValianceVerification.md#font-assignment) — check bare labels, failed font changes, detaching font objects, Cyrillic fallback and links containing inline textures.
-- [ ] Compare the [Hyjal Summit entrance](Scripts/Verification/IsolatedInteractions/hyjal-default-light.json) with 12340, including ground detail and minimap tile coverage at the edge of the playable area.
-- [ ] Check audio continuity on a Windows output-device change during play and during logout. Keep engine startup icon warnings separate from game client logs.
-- [ ] Measure input-to-display latency separately from the delay after Present. Verify physical refresh-rate selection and check the fallback behavior on another RHI.
-- [ ] Compare the default view, mounted, swimming and flying camera against 12340. Check sky layers and indoor tint independently from camera distance.
-- [ ] Check alternate idle sequences for M2 world effects, starting with the stronger steam bursts on pipes 03 and 04. Check light ordering for nearly coincident spheres including Outland 451/755.
+- [x] [Hyjal Summit and Valiance Keep](Docs/HyjalVerification.md) — compare ground, room lighting and overlapping minimap tiles with 12340, including zoom 0, 3 and 4. Check ordering for coincident centres in Light.dbc, including Outland 451/755.
+- [x] [Windows audio routing](Docs/HyjalVerification.md#windows-audio-output) — observe the active mixer and advancing world source on two endpoints. Check the logout transition and a new process using the same profile.
+- [x] [Direct3D 11 and 12](Docs/PresentationVerification.md) — check the actual flip-chain count, disabled indicator, hover text, VSync, Defaults and addon preference on each backend.
+- [ ] Compare fog on the wreck, the missing lamp glow, residual red on skin and lighting at intermediate portal weights. Cover crowded rooms where a moving NPC leaves the 64-unit lighting budget. Compare layered WMO materials separately from single-texture Hyjal batches.
+- [ ] Compare the default view, mounted, swimming and flying camera against 12340. Check sky layers independently from camera distance.
+- [ ] Check alternate idle sequences for M2 world effects, starting with the stronger steam bursts on pipes 03 and 04.
 - [ ] Test malformed font resources, inherited font changes and custom font files outside the four standard faces.
+- [ ] Measure input-to-display latency separately from the delay after Present. Verify physical refresh-rate selection and check a non-DXGI backend or a window with no confirmed flip chain.
+- [ ] Check audio hot-unplug and changes to the Windows default endpoint. Measure gaps at the output separately from PCM generation.
 
 ## Earlier December 12 Windows results
 

@@ -1,5 +1,5 @@
 {
-  "description": "Visit Hyjal Summit, which has no Light.dbc rows, then return to the Valiance Keep porch. Expect the light count to change from 97 to 1 and back to 97.",
+  "description": "Match the 12340 entrance at 08:26, farclip 450 and minimap zooms 3, 0 and 4. Check 97, 1, 97 light zones on transfer from Valiance Keep to Hyjal Summit and back.",
   "qaClass": 1,
   "qaLevel": 80,
   "qaGm": true,
@@ -39,11 +39,11 @@
     },
     {
       "op": "lua",
-      "code": "assert(UnitName('player'):match('^Uiq')) SendChatMessage('.gm on','SAY')"
+      "code": "assert(UnitName('player'):match('^Uiq')) SendChatMessage('.gm on','SAY') SetCVar('farclip','450') assert(tonumber(GetCVar('farclip'))==450)"
     },
     {
       "op": "time",
-      "minutes": 720
+      "minutes": 506
     },
     {
       "op": "wait",
@@ -81,15 +81,108 @@
     },
     {
       "op": "capture",
-      "name": "01-hyjal"
+      "name": "01-entrance"
+    },
+    {
+      "op": "inspect_fog",
+      "cameraType": 0,
+      "label": "cave"
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "entrance",
+      "roots": [
+        4632
+      ],
+      "timeout": 12
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 144.9583,
+      "pitch": -9,
+      "arm": 4,
+      "horizontalFov": 81.7,
+      "minimum": 3.75,
+      "maximum": 4.2,
+      "label": "four",
+      "timeout": 6
     },
     {
       "op": "wait",
-      "seconds": 10
+      "seconds": 2
     },
     {
       "op": "capture",
-      "name": "01b-hyjal-settled"
+      "name": "02-four"
+    },
+    {
+      "op": "wait",
+      "seconds": 6
+    },
+    {
+      "op": "capture",
+      "name": "03-settled"
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "capture",
+      "name": "04-wide"
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(4)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.75
+    },
+    {
+      "op": "capture",
+      "name": "05-near"
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 144.9583,
+      "pitch": -9,
+      "arm": 0,
+      "horizontalFov": 81.7,
+      "minimum": 0,
+      "maximum": 0.2,
+      "label": "first",
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "06-first"
+    },
+    {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 144.9583,
+      "pitch": -9,
+      "arm": 4,
+      "horizontalFov": 81.7,
+      "minimum": 3.75,
+      "maximum": 4.2,
+      "label": "return",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(3)"
     },
     {
       "op": "lua",
@@ -123,7 +216,7 @@
     },
     {
       "op": "capture",
-      "name": "02-valiance"
+      "name": "07-porch"
     }
   ]
 }

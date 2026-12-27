@@ -1,0 +1,39 @@
+{
+  "description": "Switch the game mixer from the system default endpoint to another active Windows endpoint and back with one procedural source still playing. Request another client-only switch while logging out.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaSpawnEntry": 295,
+  "qaSpawnOffset": -4,
+  "qaLogoutOnFailure": true,
+  "qaInitialOwnLogout": true,
+  "qaPacketFrames": [
+    {"name":"oneLogoutRequest","direction":"tx","opcode":"004B","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1},
+    {"name":"oneLogoutComplete","direction":"rx","opcode":"004D","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"oneLogoutRequest","direction":"tx","opcode":"004B","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1},
+    {"name":"oneLogoutComplete","direction":"rx","opcode":"004D","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(math.abs(tonumber(GetCVar('Sound_SFXVolume'))-0.4)<0.00001); assert(math.abs(tonumber(GetCVar('Sound_AmbienceVolume'))-0.3)<0.00001); assert(GetCVar('Sound_OutputDriverIndex')=='2'); assert(GetCVar('Sound_OutputDriverName')==Sound_GameSystem_GetOutputDriverNameByIndex(2))"},
+    {"op":"audio_output_snapshot","label":"reopened-alternate","timeout":15}
+  ],
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op": "wait_world", "timeout": 140},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "lua", "code": "assert(UnitName('player'):match('^Uiq')); assert(type(Sound_GameSystem_RestartSoundSystem)=='function'); QAAudioCount=Sound_GameSystem_GetNumOutputDrivers(); assert(QAAudioCount>=3,'This route requires two active Windows playback endpoints'); assert(GetCVarDefault('Sound_OutputDriverIndex')=='0'); assert(GetCVar('Sound_OutputDriverIndex')=='0','Use a fresh UserDir with the default client output'); for i=0,QAAudioCount-1 do assert(#Sound_GameSystem_GetOutputDriverNameByIndex(i)>0) end; assert(Sound_GameSystem_GetOutputDriverNameByIndex(QAAudioCount)=='' and Sound_GameSystem_GetOutputDriverNameByIndex(-1)==''); SetCVar('Sound_SFXVolume',0.4); SetCVar('Sound_OutputDriverIndex',QAAudioCount); assert(GetCVar('Sound_OutputDriverIndex')=='0')"},
+    {"op": "audio_output_snapshot", "label": "world-default", "timeout": 15},
+    {"op": "lua", "code": "SetCVar('Sound_OutputDriverIndex',2); assert(GetCVar('Sound_OutputDriverIndex')=='2'); assert(GetCVar('Sound_OutputDriverName')==Sound_GameSystem_GetOutputDriverNameByIndex(2)); assert(select('#',Sound_GameSystem_RestartSoundSystem())==0)"},
+    {"op": "audio_output_changed", "label": "world-alternate", "timeout": 12},
+    {"op": "lua", "code": "SetCVar('Sound_OutputDriverIndex',0); Sound_GameSystem_RestartSoundSystem(); assert(GetCVar('Sound_OutputDriverIndex')=='0')"},
+    {"op": "audio_output_changed", "label": "world-default-restored", "returnToFirst": true, "timeout": 12},
+    {"op": "lua", "code": "Logout(); SetCVar('Sound_OutputDriverIndex',2); assert(GetCVar('Sound_OutputDriverIndex')=='2'); Sound_GameSystem_RestartSoundSystem(); SetCVar('Sound_AmbienceVolume',0.3)"},
+    {"op": "wait_character_select", "timeout": 60},
+    {"op": "audio_output_changed", "label": "character-select-alternate", "endpointOnly": true, "timeout": 12}
+  ]
+}

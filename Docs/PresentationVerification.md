@@ -55,4 +55,11 @@ The Development build on UE 5.7.4 used the D3D12 flip-model swap chain in a 1280
 
 All three intervals used hardware-composed independent flip. A preceding build gave medians of 24.00, 17.94 and 24.01 ms. This measures the time between Present and display on this system. It excludes input acquisition and the work that happens before Present. The physical refresh rate was left unchanged.
 
-Open the Resolution panel with `IsolatedInteractions/dxgi-triple-buffer-panel-offline.json` in the offline HUD runner. On this standalone D3D12 window the checked Triple Buffering box is read-only. Its explanation appears on hover with VSync on and off. Apply, Cancel, Okay and Defaults leave the saved preference available for addons. The 29-step run verified both captures. A window with an unconfirmed descriptor, the Editor and other backends retain the normal panel behavior. Those fallback paths still need a native window check.
+Run [the Resolution panel check](../Scripts/Verification/IsolatedInteractions/dxgi-triple-buffer-panel-offline.json) in separate Windows game processes with `-d3d11` and `-d3d12`. The two 29-step runs check Apply, Cancel, Okay and Defaults. Compare the disabled Triple Buffering indicator and its hover explanation with the window's DXGI flip-chain descriptor. Keep the saved preference available for addons even when it differs from the active count.
+
+| Backend | Observed buffer count with VSync on and off | Indicator |
+| --- | --- | --- |
+| D3D11 | 2 | Unchecked, read-only |
+| D3D12 | 3 | Checked, read-only |
+
+On the previous D3D11 build the checkbox could be edited and saved while the count stayed at two. Independent 34-step checks on both backends verified the descriptor, increasing Present count, saved preference and both hover states. Editor, unknown descriptors and other backends retain stock panel behavior. The active 143.979 Hz monitor was displayed as 144 Hz. Switching physical modes and measuring the first displayed response to an input remain separate checks.

@@ -41,6 +41,17 @@ bool FWowZoneLightingTest::RunTest(const FString&)
     Map.Add(&Far);
     TestTrue(TEXT("Nearest sphere blends last over the region and distant sphere"),
         FMath::IsNearlyEqual(At(Player), 4.5f, .001f));
+
+    // The pair of concentric Outland lights 451/755 must also work in
+    // reverse table order. Move the wider centre slightly towards the eye.
+    Near.FalloffStart = 12.f;
+    Far.FalloffStart = 16.f;
+    Far.Z = Near.Z;
+    TestEqual(TEXT("Narrower concentric volume wins"), At(Player), 7.f);
+    Far.Z += .3f;
+    TestEqual(TEXT("Sub-third-yard centre jitter preserves priority"), At(Player), 7.f);
+    Far.Z += .1f;
+    TestEqual(TEXT("Separate centres go by distance"), At(Player), 3.f);
     return true;
 }
 #endif

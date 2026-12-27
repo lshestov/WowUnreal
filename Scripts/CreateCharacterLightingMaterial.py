@@ -46,7 +46,15 @@ def parameter(name, value):
 tex = node(unreal.MaterialExpressionTextureSampleParameter2D)
 tex.set_editor_property('parameter_name', 'BaseTexture')
 tex.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
-prop(tex, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
+# A unit inside a WMO receives its own two light terms. Fade out the
+# outdoor contribution, including the skylight, on the same material.
+room_weight = parameter('WowRoomWeight', 0)
+outside = node(unreal.MaterialExpressionOneMinus)
+link(room_weight, '', outside, 'Input')
+outdoor_base = node(unreal.MaterialExpressionMultiply)
+link(tex, 'RGB', outdoor_base, 'A')
+link(outside, '', outdoor_base, 'B')
+prop(outdoor_base, '', unreal.MaterialProperty.MP_BASE_COLOR)
 if translucent or camera_fade:
     coverage = node(unreal.MaterialExpressionCustom)
     coverage.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT1)
@@ -102,7 +110,44 @@ ambient.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 1))
 emission = node(unreal.MaterialExpressionMultiply)
 link(tex, 'RGB', emission, 'A')
 link(ambient, '', emission, 'B')
-prop(emission, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+
+def vector(name):
+    value = node(unreal.MaterialExpressionVectorParameter)
+    value.set_editor_property('parameter_name', name)
+    value.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 1))
+    return value
+
+# These are the M2 lighting bands in display space. Decode only after
+# applying the directional term to the texture, just as on WMO surfaces.
+room = node(unreal.MaterialExpressionCustom)
+room.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+bands = [
+    ('SurfaceRGB', tex, 'RGB'),
+    ('RoomAmbient', vector('WowRoomAmbient'), ''),
+    ('RoomDiffuse', vector('WowRoomDiffuse'), ''),
+    ('LightVector', vector('WowRoomDirection'), ''),
+    ('WorldNormal', node(unreal.MaterialExpressionPixelNormalWS), ''),
+]
+inputs = []
+for key, _, _ in bands:
+    entry = unreal.CustomInput()
+    entry.set_editor_property('input_name', key)
+    inputs.append(entry)
+room.set_editor_property('inputs', inputs)
+room.set_editor_property('code', '''
+float3 src = saturate(SurfaceRGB);
+float3 encoded = lerp(src * 12.92, 1.055 * pow(src, 1.0 / 2.4) - 0.055, step(0.0031308, src));
+float3 light = RoomAmbient + RoomDiffuse * saturate(dot(WorldNormal, LightVector));
+float3 shaded = saturate(encoded * light);
+return lerp(shaded / 12.92, pow((shaded + 0.055) / 1.055, 2.4), step(0.04045, shaded));
+''')
+for key, source, output in bands:
+    link(source, output, room, key)
+mix = node(unreal.MaterialExpressionLinearInterpolate)
+link(emission, '', mix, 'A')
+link(room, '', mix, 'B')
+link(room_weight, '', mix, 'Alpha')
+prop(mix, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 for name, value, target in [('Roughness', 1, unreal.MaterialProperty.MP_ROUGHNESS),
                             ('Specular', 0, unreal.MaterialProperty.MP_SPECULAR),
                             ('Metallic', 0, unreal.MaterialProperty.MP_METALLIC)]:

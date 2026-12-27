@@ -6,6 +6,7 @@
 
 class USoundWave;
 class UAudioComponent;
+class UWowPcmSoundWave;
 class FMpqManager;
 
 /**
@@ -40,6 +41,13 @@ public:
     void PlaySoundEffect(uint32 SoundEntryId, TOptional<FVector> Location = {}, uint64 ReactionSource = 0, bool bFromPacket = false);
     bool GetUiOption(const FString& Name,FString& Value) const;
     bool SetUiOption(const FString& Name,const FString& Value);
+    int32 GetNumOutputDrivers() const;
+    FString GetOutputDriverName(int32 Index) const;
+    void RestartOutputDevice();
+    FString GetCurrentOutputDeviceId() const { return CurrentOutputDeviceId; }
+    bool IsSelectedOutputDeviceActive() const;
+    uint64 GetWorldGeneratedBytes() const;
+    uint32 GetWorldPlaybackId() const;
 
     /** Master volume (0-1) */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Audio")
@@ -80,6 +88,22 @@ private:
     void UpdateAmbience();
     void ApplyVolumes();
     void UpdateGlue();
+    bool ApplyMixerOption(const FString& Name, const FString& Value);
+    void LoadAudioPreferences();
+    void SaveAudioPreference(const FString& Name, const FString& Value);
+    void UpdateOutputDevice();
+    bool GetOutputDriverOption(const FString& Name, FString& Value) const;
+    bool SetOutputDriverOption(const FString& Name, const FString& Value);
+    const UWowPcmSoundWave* GetWorldPlayback() const;
+
+    FString SelectedOutputDriverId;
+    FString CurrentOutputDeviceId;
+    TOptional<FString> OutputDriverToApply;
+    TOptional<FString> OutputEndpointInFlight;
+    double OutputRequestDeadline = 0.0;
+    double OutputSwapDeadline = 0.0;
+    double NextOutputQueryTime = 0.0;
+    bool bOutputQueryInFlight = false;
 
     /** Current zone/area */
     uint32 CurrentZoneId = 0;

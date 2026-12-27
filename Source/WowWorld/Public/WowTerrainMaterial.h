@@ -36,8 +36,9 @@ public:
     /** Get or create a simple single-texture material for WMOs/doodads (uses UV0 for texture) */
     static UMaterial* GetSimpleObjectMaterial();
 
-    /** Load a BLP texture from MPQ, with caching */
-    static UTexture2D* LoadBlpTexture(const FString& Path, FMpqManager* Mpq, FWowAssetCache* Cache);
+    /** Load a BLP texture from MPQ, with caching. Wrap bits 0 and 1 address U and V. */
+    static UTexture2D* LoadBlpTexture(const FString& Path, FMpqManager* Mpq, FWowAssetCache* Cache,
+        bool bUseAuthoredMips = false, int32 Wrap = 3);
 
 private:
     /** Create a UTexture2D from alpha map data (64x64 grayscale) */

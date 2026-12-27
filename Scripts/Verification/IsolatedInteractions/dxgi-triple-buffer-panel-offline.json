@@ -1,13 +1,13 @@
 {
-  "description": "Open the stock Resolution panel on a Windows DX12 client and verify its fixed DXGI triple-buffer indicator.",
+  "description": "Open the stock Resolution panel in a Windows D3D11 or D3D12 game window. Compare the read-only indicator with the DXGI buffer count and keep the addon preference independently.",
   "character": "",
   "steps": [
     {"op":"lua_wait","condition":"IdleWowPresentationProbe and PlayerFrame and PlayerFrame:IsVisible() and VideoOptionsResolutionPanelTripleBuffer and VideoOptionsResolutionPanelTripleBuffer.SetValue and (IdleWowPresentationProbe().lastPresentCount or 0)>0","timeout":30},
-    {"op":"lua","code":"function QATripleBufferPanel(vsync, preference, label) local r=IdleWowPresentationProbe(label); assert(r.rhi:find('D3D12',1,true) and r.swapChainStatus=='DXGI' and r.bufferCount==3 and r.vSync==vsync, label); local c=VideoOptionsResolutionPanelTripleBuffer; assert(c:IsVisible() and c:GetChecked() and c:IsEnabled()==0 and c.newValue==nil, label); assert(tonumber(GetCVar('gxTripleBuffer'))==preference and tonumber(IdleWowUIState.cvar_gxtriplebuffer)==preference, label) end; function QATripleBufferOpen() VideoOptionsFrame_Toggle(); OptionsFrame_OpenToCategory(VideoOptionsFrame, VideoOptionsResolutionPanel.name) end; SetCVar('gxVSync',1); SetCVar('gxTripleBuffer',0); SetCVar('gxFixLag',1); QATripleBufferOpen()"},
+    {"op":"lua","code":"local rhi=IdleWowPresentationProbe().rhi; assert(rhi=='D3D11' or rhi=='D3D12'); QAWindowBuffers=rhi=='D3D11' and 2 or 3; QABufferExplanation=QAWindowBuffers==2 and 'DirectX 11 uses two buffers' or 'DirectX 12 uses three buffers'; function QATripleBufferPanel(vsync, preference, label) local r=IdleWowPresentationProbe(label); assert(r.rhi==rhi and r.swapChainStatus=='DXGI' and r.bufferCount==QAWindowBuffers and r.vSync==vsync, label); local c=VideoOptionsResolutionPanelTripleBuffer; assert(c:IsVisible() and (not not c:GetChecked())==(QAWindowBuffers==3) and c:IsEnabled()==0 and c.newValue==nil, label); assert(tonumber(GetCVar('gxTripleBuffer'))==preference and tonumber(IdleWowUIState.cvar_gxtriplebuffer)==preference, label) end; function QATripleBufferOpen() VideoOptionsFrame_Toggle(); OptionsFrame_OpenToCategory(VideoOptionsFrame, VideoOptionsResolutionPanel.name) end; SetCVar('gxVSync',1); SetCVar('gxTripleBuffer',0); SetCVar('gxFixLag',1); QATripleBufferOpen()"},
     {"op":"lua_wait","condition":"VideoOptionsFrame:IsVisible() and VideoOptionsFrame.panelContainer.displayedPanel==VideoOptionsResolutionPanel","timeout":5},
     {"op":"lua","code":"QATripleBufferPanel(1,0,'panel-vsync-on'); QATripleApplyBefore=VideoOptionsFrameApply:IsEnabled()"},
     {"op":"hover_frame","name":"VideoOptionsResolutionPanelTripleBuffer"},
-    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:GetOwner()==VideoOptionsResolutionPanelTripleBuffer and (GameTooltipTextLeft1:GetText() or ''):find('DirectX 12 uses three buffers',1,true)","timeout":5},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:GetOwner()==VideoOptionsResolutionPanelTripleBuffer and (GameTooltipTextLeft1:GetText() or ''):find(QABufferExplanation,1,true)","timeout":5},
     {"op":"capture","name":"01-triple-buffer-vsync-on"},
     {"op":"click_frame","name":"VideoOptionsResolutionPanelTripleBuffer"},
     {"op":"lua","code":"QATripleBufferPanel(1,0); assert(VideoOptionsFrameApply:IsEnabled()==QATripleApplyBefore)"},
@@ -27,7 +27,7 @@
     {"op":"lua_wait","condition":"StaticPopup_FindVisible('CONFIRM_RESET_VIDEO_SETTINGS')","timeout":5},
     {"op":"lua","code":"local dialog=StaticPopup_FindVisible('CONFIRM_RESET_VIDEO_SETTINGS'); QATripleDefaults=dialog:GetName()..'Button3'"},
     {"op":"click_frame","nameFromGlobal":"QATripleDefaults"},
-    {"op":"lua_wait","condition":"VideoOptionsFrame:IsVisible() and not StaticPopup_FindVisible('CONFIRM_RESET_VIDEO_SETTINGS') and IdleWowPresentationProbe().bufferCount==3","timeout":8},
+    {"op":"lua_wait","condition":"VideoOptionsFrame:IsVisible() and not StaticPopup_FindVisible('CONFIRM_RESET_VIDEO_SETTINGS') and IdleWowPresentationProbe().bufferCount==QAWindowBuffers","timeout":8},
     {"op":"lua","code":"assert(GetCVarBool('gxVSync') and GetCVarBool('gxFixLag') and VideoOptionsFrameApply:IsEnabled()==0); QATripleBufferPanel(1,1,'panel-after-defaults')"},
     {"op":"click_frame","name":"VideoOptionsFrameOkay"},
     {"op":"lua","code":"assert(not VideoOptionsFrame:IsVisible() and GetCVarBool('gxVSync') and GetCVarBool('gxTripleBuffer') and IdleWowUIState.cvar_gxtriplebuffer=='1')"}

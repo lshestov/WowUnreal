@@ -8,10 +8,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "WowPcmSoundWave.h"
 #include "Async/Async.h"
-#include "Misc/ConfigCacheIni.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#include "Misc/Paths.h"
 #include "Internationalization/Regex.h"
 #if WITH_DR_LIBS_MP3
 #include "dr_libs_mp3decoder.h"
@@ -58,13 +56,13 @@ void AWowAudioManager::BeginPlay()
     AmbienceComponent->RegisterComponent();
 
     UE_LOG(LogWowAudio, Log, TEXT("Audio manager initialized"));
-    const TCHAR* Options[]={TEXT("sound_mastervolume"),TEXT("sound_musicvolume"),TEXT("sound_ambiencevolume"),TEXT("sound_sfxvolume"),TEXT("sound_enableall"),TEXT("sound_enablemusic"),TEXT("sound_enableambience"),TEXT("sound_enablesfx")};
-    for(const auto* Name:Options){FString Value;if(GConfig->GetString(TEXT("Audio"),Name,Value,FPaths::ProjectSavedDir()/TEXT("Config/WowAudio.ini"))) SetUiOption(Name,Value);}
+    LoadAudioPreferences();
 }
 
 void AWowAudioManager::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
+    UpdateOutputDevice();
     UpdateGlue();
     for(int32 I=GlueEffects.Num()-1;I>=0;--I) if(FPlatformTime::Seconds()>=GlueEffectDeadlines[I])
     {if(GlueEffects[I]) GlueEffects[I]->DestroyComponent();GlueEffects.RemoveAtSwap(I);GlueEffectDeadlines.RemoveAtSwap(I);GlueEffectGains.RemoveAtSwap(I);}
@@ -93,6 +91,7 @@ void AWowAudioManager::Tick(float DeltaTime)
 
 bool AWowAudioManager::GetUiOption(const FString& Name,FString& Value) const
 {
+    if(GetOutputDriverOption(Name, Value)) return true;
     if(Name==TEXT("sound_mastervolume")) Value=FString::SanitizeFloat(MasterVolume);
     else if(Name==TEXT("sound_musicvolume")) Value=FString::SanitizeFloat(MusicVolume);
     else if(Name==TEXT("sound_ambiencevolume")) Value=FString::SanitizeFloat(AmbienceVolume);
@@ -106,6 +105,15 @@ bool AWowAudioManager::GetUiOption(const FString& Name,FString& Value) const
 }
 bool AWowAudioManager::SetUiOption(const FString& Name,const FString& Value)
 {
+    if (Name == TEXT("sound_outputdriverindex") || Name == TEXT("sound_outputdrivername"))
+        return SetOutputDriverOption(Name, Value);
+    if (!ApplyMixerOption(Name, Value)) return false;
+    SaveAudioPreference(Name, Value);
+    return true;
+}
+
+bool AWowAudioManager::ApplyMixerOption(const FString& Name, const FString& Value)
+{
     const float Volume=FMath::Clamp(FCString::Atof(*Value),0.f,1.f); const bool Enabled=Value.ToBool() || FCString::Atof(*Value)!=0;
     if(Name==TEXT("sound_mastervolume")) MasterVolume=Volume;
     else if(Name==TEXT("sound_musicvolume")) MusicVolume=Volume;
@@ -117,7 +125,6 @@ bool AWowAudioManager::SetUiOption(const FString& Name,const FString& Value)
     else if(Name==TEXT("sound_enablesfx")) bEffectsEnabled=Enabled;
     else return false;
     ApplyVolumes();
-    const FString Path=FPaths::ProjectSavedDir()/TEXT("Config/WowAudio.ini");GConfig->SetString(TEXT("Audio"),*Name,*Value,Path);GConfig->Flush(false,Path);
     return true;
 }
 void AWowAudioManager::ApplyVolumes()

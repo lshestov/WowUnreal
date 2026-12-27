@@ -8,7 +8,6 @@
 #include "WowWorldManager.h"
 #include "WowWmoArea.h"
 #include "WowWmoLighting.h"
-#include "Components/PointLightComponent.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/MeshComponent.h"
@@ -68,8 +67,8 @@ static void SetShadowStrength(UDirectionalLightComponent& Light, float Amount)
 
 void AWowSkyManager::EndPlay(const EEndPlayReason::Type Reason)
 {
-    for(auto& Pair:UnitLights) if(Pair.Value.IsValid()) Pair.Value->DestroyComponent();
-    UnitLights.Reset(); LightingSubjects.Reset(); Super::EndPlay(Reason);
+    LightingSubjects.Reset();
+    Super::EndPlay(Reason);
 }
 
 void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
@@ -86,6 +85,7 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
         WorldColor->bEnabled = Manager && Manager->bStreamingEnabled;
         if (Manager)
             TargetCharacterAmbientScale = FDbcStore::Get().AreaTable().GetCharacterAmbientScale(Manager->GetAreaAt(Focus));
+        const auto PreviousSubjects = MoveTemp(LightingSubjects);
         SubjectRefresh=1; LightingSubjects.Reset(); LightingCursor=0;
         for(TActorIterator<AActor> It(GetWorld());It;++It)
         {
@@ -96,11 +96,16 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
         LightingSubjects.Sort([&](const auto& A,const auto& B){return FVector::DistSquared(A->GetActorLocation(),Focus)<FVector::DistSquared(B->GetActorLocation(),Focus);});
         const int32 NearbyLimit=bLightPlayer ? 63 : 64;
         if(LightingSubjects.Num()>NearbyLimit) LightingSubjects.SetNum(NearbyLimit);
-        for(auto It=UnitLights.CreateIterator();It;++It)
+        // A unit can leave the budget while still visible. Release the last
+        // room contribution even if this actor will receive no more updates.
+        for (const auto& Old : PreviousSubjects)
         {
-            if ((bLightPlayer && It.Key().Get()==Pawn) || LightingSubjects.Contains(It.Key())) continue;
-            if (It.Value().IsValid()) It.Value()->DestroyComponent();
-            It.RemoveCurrent();
+            if (!Old.IsValid() || Old.Get() == Pawn || LightingSubjects.Contains(Old)) continue;
+            TInlineComponentArray<UMeshComponent*> Meshes(Old.Get());
+            for (auto* Mesh : Meshes)
+                for (int32 I = 0; I < Mesh->GetNumMaterials(); ++I)
+                    if (auto* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(I)))
+                        Material->SetScalarParameterValue(TEXT("WowRoomWeight"), 0.f);
         }
     }
     CharacterAmbientScale = FMath::Lerp(CharacterAmbientScale, TargetCharacterAmbientScale, FMath::Min(DeltaTime, 1.f));
@@ -108,7 +113,6 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
     const FLinearColor AreaFill = bHasDbcLights
         ? DecodeLightingBand(OutdoorAmbientBand * CharacterAmbientScale) - SkyAmbient
         : FLinearColor::Black;
-    const FLinearColor OutdoorDiffuse = bHasDbcLights ? BlendZoneColor(LP_GlobalDiffuse, Focus) : FLinearColor::Black;
     // Sample the player every lighting tick; the nearby NPC cursor can take
     // several ticks to wrap, long enough to show stale light at a doorway.
     const int32 FirstNpc=bLightPlayer ? 1 : 0;
@@ -123,43 +127,32 @@ void AWowSkyManager::UpdateInteriorUnits(float DeltaTime)
         }
         if(!Subject.IsValid()) continue;
         const auto Room=UWowWmoAreaComponent::Locate(GetWorld(),Subject->GetActorLocation()+FVector(0,0,20),CurrentMapId);
-        const float OutdoorWeight=Room.OutdoorLight;
-        const float InteriorWeight=1.f-OutdoorWeight;
-        const auto UnitLight=FWowWmoLighting::ResolveUnit(Room.Lighting, OutdoorAmbientBand, OutdoorDiffuse,
-            bHasDbcLights ? OutdoorWeight : 0.f, CharacterAmbientScale);
-        // The global skylight already supplies part of the target ambient.
-        // A lit material can add the remaining channels to its emissive term.
-        FLinearColor Ambient=AreaFill;
-        if (Room.bUsesWmoLighting)
-        {
-            Ambient=bHasDbcLights ? (DecodeLightingBand(UnitLight.Ambient)-SkyAmbient).GetClamped()
-                : FMath::Lerp(AreaFill, UnitLight.Ambient, InteriorWeight);
-        }
-        TInlineComponentArray<UMeshComponent*> Meshes(Subject.Get());
-        for(auto* Mesh:Meshes) for(int32 I=0;I<Mesh->GetNumMaterials();++I)
-            if(auto* Material=Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(I))) Material->SetVectorParameterValue(TEXT("WowInteriorAmbient"),Ambient);
-        auto* Light=UnitLights.FindRef(Subject).Get();
-        if(InteriorWeight<=.001f || UnitLight.Diffuse.IsAlmostBlack()) {if(Light) Light->SetVisibility(false); continue;}
-        if(!Light)
-        {
-            // A subject can re-enter while its previous light is still releasing render resources.
-            Light=NewObject<UPointLightComponent>(Subject.Get()); Subject->AddInstanceComponent(Light);
-            Light->SetupAttachment(Subject->GetRootComponent()); Light->SetMobility(EComponentMobility::Movable);
-            Light->SetRelativeLocation(FVector(0,0,215)); Light->bUseInverseSquaredFalloff=false; Light->LightFalloffExponent=1;
-            Light->SetAttenuationRadius(500); Light->SetCastShadows(false); Light->SetLightingChannels(false,true,false);
-            Light->MaxDrawDistance=8000; Light->MaxDistanceFadeRange=1000; Light->ComponentTags.Add(TEXT("WowUnitInteriorLight")); Light->RegisterComponent();
-            UnitLights.Add(Subject,Light);
-        }
-        // Original fixed interior direction (-.30822,-.30822,-.9), converted
-        // from movement coordinates to UE, blends into the map light at portals.
-        const FVector InteriorDirection(.30822,-.30822,.9);
-        const FVector Direction=bHasDbcLights && SunLight
-            ? FMath::Lerp(InteriorDirection, -SunLight->GetForwardVector(), OutdoorWeight).GetSafeNormal()
+        // Keep per-unit WMO light separate from scene lights. A shared point
+        // light brightened nearby characters and could never cancel the sky.
+        const float Weight = Room.bUsesWmoLighting ? 1.f - Room.OutdoorLight : 0.f;
+        const FVector InteriorDirection(.30822, -.30822, .9);
+        const FVector Direction = SunLight && Weight > 0.f
+            ? FMath::Lerp(-SunLight->GetForwardVector(), InteriorDirection, Weight).GetSafeNormal()
             : InteriorDirection;
-        Light->SetWorldLocation(Subject->GetActorLocation()+Direction*250);
-        Light->SetLightColor(UnitLight.Diffuse);
-        // Fade the additional point out where the global directional light takes over.
-        Light->SetIntensity(4.f*UnitLight.DiffuseScale*InteriorWeight); Light->SetVisibility(true);
+        // The material mixes the indoor and outdoor results at the portal.
+        // Do not blend the map bands a second time in the indoor contribution.
+        const auto UnitLight = FWowWmoLighting::ResolveUnit(Room.Lighting, FLinearColor::Black,
+            FLinearColor::Black, 0.f, CharacterAmbientScale);
+        TInlineComponentArray<UMeshComponent*> Meshes(Subject.Get());
+        for (auto* Mesh : Meshes)
+        {
+            for (int32 I = 0; I < Mesh->GetNumMaterials(); ++I)
+            {
+                auto* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(I));
+                if (!Material) continue;
+                Material->SetVectorParameterValue(TEXT("WowInteriorAmbient"), AreaFill);
+                Material->SetScalarParameterValue(TEXT("WowRoomWeight"), Weight);
+                if (Weight <= 0.f) continue;
+                Material->SetVectorParameterValue(TEXT("WowRoomAmbient"), UnitLight.Ambient);
+                Material->SetVectorParameterValue(TEXT("WowRoomDiffuse"), UnitLight.Diffuse);
+                Material->SetVectorParameterValue(TEXT("WowRoomDirection"), FLinearColor(Direction.X, Direction.Y, Direction.Z));
+            }
+        }
     }
 }
 
@@ -182,6 +175,12 @@ AWowSkyManager::AWowSkyManager()
 	WorldColor->Settings.ExpandGamut = 0.f;
 	WorldColor->Settings.bOverride_BlueCorrection = true;
 	WorldColor->Settings.BlueCorrection = 0.f;
+	// Authored vertex lighting already contains the intended shadow contrast.
+	// Adapting it to adjacent bright surfaces lifts baked black levels in caves.
+	WorldColor->Settings.bOverride_LocalExposureHighlightContrastScale = true;
+	WorldColor->Settings.LocalExposureHighlightContrastScale = 1.f;
+	WorldColor->Settings.bOverride_LocalExposureShadowContrastScale = true;
+	WorldColor->Settings.LocalExposureShadowContrastScale = 1.f;
 }
 
 void AWowSkyManager::BeginPlay()

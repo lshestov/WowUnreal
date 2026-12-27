@@ -94,7 +94,19 @@ void FWowZoneLighting::Resolve(int32 MapId, TConstArrayView<const FLightDbcEntry
 
     // DayNight::DoAreaLights applies the nearest sphere last, on top of
     // the local zone. Normalizing all overlapping spheres loses that priority.
-    Locals.Sort([](const FLocal& A, const FLocal& B) { return A.DistanceSq > B.DistanceSq; });
+    // DayNight::LightQE prioritizes the wider inner radius for centres
+    // within 1/3 yard. The proximity test is pairwise, so it cannot be
+    // used as a strict weak ordering for Sort.
+    const auto Before = [](const FLocal& A, const FLocal& B)
+    {
+        const FVector Delta(A.Light->X - B.Light->X, A.Light->Y - B.Light->Y, A.Light->Z - B.Light->Z);
+        if (Delta.SizeSquared() <= 1.0 / 9.0)
+            return A.Light->FalloffStart > B.Light->FalloffStart;
+        return A.DistanceSq > B.DistanceSq;
+    };
+    for (int32 I = 1; I < Locals.Num(); ++I)
+        for (int32 J = I; J > 0 && Before(Locals[J], Locals[J - 1]); --J)
+            Locals.Swap(J, J - 1);
     for (const FLocal& Local : Locals)
     {
         const auto* Light = Local.Light;

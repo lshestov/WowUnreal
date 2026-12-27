@@ -11,7 +11,6 @@ class USkyLightComponent;
 class UExponentialHeightFogComponent;
 class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
-class UPointLightComponent;
 class UPostProcessComponent;
 class UMaterialParameterCollection;
 class UMaterialParameterCollectionInstance;
@@ -87,7 +86,6 @@ private:
 	bool bTimeOverride = false;
 	float EnvironmentElapsed=.1f;
 	TArray<TWeakObjectPtr<AActor>> LightingSubjects;
-	TMap<TWeakObjectPtr<AActor>,TWeakObjectPtr<UPointLightComponent>> UnitLights;
 	int32 LightingCursor=0;
 	float SubjectRefresh=0;
 	float CharacterAmbientScale = 1.f;

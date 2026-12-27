@@ -9,6 +9,7 @@
 #include "Engine/Engine.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/PostProcessComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/TextureCube.h"
@@ -103,6 +104,10 @@ bool FLightingDataLifecycle::RunTest(const FString&)
     GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
     auto* Sky=World->SpawnActor<AWowSkyManager>();
     Sky->TimeOfDay=630; Sky->TimeSpeed=0; Sky->DispatchBeginPlay();
+    const auto& Post = Sky->WorldColor->Settings;
+    TestTrue(TEXT("World lighting preserves authored shadow and highlight contrast"),
+        Post.bOverride_LocalExposureShadowContrastScale && Post.LocalExposureShadowContrastScale == 1.f &&
+        Post.bOverride_LocalExposureHighlightContrastScale && Post.LocalExposureHighlightContrastScale == 1.f);
     TestFalse(TEXT("Early login starts with a fallback until tables exist"),Sky->bLightTablesReady || Sky->bHasDbcLights || Sky->bHasFloatParams);
     TestTrue(TEXT("Fallback sunlight is filtered by the sky atmosphere"), Sky->SunLight->IsUsedAsAtmosphereSunLight());
     Dbc.Lights()=MoveTemp(SavedLights); Dbc.LightIntParams()=MoveTemp(SavedInts); Dbc.LightFloatParams()=MoveTemp(SavedFloats);
@@ -476,6 +481,19 @@ bool FLightingWmoPortal::RunTest(const FString&)
     const auto Exterior=FWowWmoLighting::ResolveUnit(Floor,MapAmbient,MapDiffuse,1.f,2.2f);
     TestTrue(TEXT("Full outdoor weight uses the authored map bands"),
         Exterior.Diffuse.Equals(MapDiffuse,1.e-5f) && Exterior.Ambient.Equals((MapAmbient*2.2f).GetClamped(),1.e-5f));
+    for (const TCHAR* Name : {TEXT("M_WowCharacter"), TEXT("M_WowCharacterAlpha"), TEXT("M_WowCharacterCameraFade")})
+    {
+        UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/Game/Materials/%s.%s"), Name, Name));
+        if (!TestNotNull(Name, Material)) continue;
+        float Weight = -1.f;
+        TestTrue(TEXT("Previews and outdoor meshes start without a room override"),
+            Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WowRoomWeight")), Weight) && Weight == 0.f);
+        for (const TCHAR* Band : {TEXT("WowRoomAmbient"), TEXT("WowRoomDiffuse"), TEXT("WowRoomDirection")})
+        {
+            FLinearColor Value;
+            TestTrue(Band, Material->GetVectorParameterValue(FMaterialParameterInfo(Band), Value));
+        }
+    }
     Group.VertexColors.Pop(); TestTrue(TEXT("Incomplete MOCV falls back without indexing missing vertices"),FWowWmoLighting::Prepare(Root,Group).IsEmpty());
     return true;
 }

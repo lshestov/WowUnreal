@@ -183,7 +183,9 @@ static TUniquePtr<FStaticMeshRenderData> PrepareWmoGeometry(const FWmoGroupData&
         }
     }
 
-    return FWowRuntimeStaticMesh::Prepare(MeshDesc,true,true);
+    // The WMO material consumes the original encoded lighting as a modulation
+    // factor. Vertex-buffer fetch returns normalized bytes without an sRGB decode.
+    return FWowRuntimeStaticMesh::Prepare(MeshDesc, true, true, /*bEncodeVertexColorsAsSRGB=*/false);
 }
 TSharedPtr<FWowPreparedWmoGroup> FWowWmoRenderer::PrepareGroup(FMpqManager* Mpq,const FString& Path,const FWmoRootData& Root,int32 Index)
 {
@@ -493,7 +495,11 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
                 UTexture2D* Tex = nullptr;
                 if (!WmoMat.TexturePath1.IsEmpty())
                 {
-                    Tex = FWowTerrainMaterial::LoadBlpTexture(WmoMat.TexturePath1, Mpq, Cache);
+                    constexpr uint32 ClampU = 0x40;
+                    constexpr uint32 ClampV = 0x80;
+                    const int32 Wrap = ((WmoMat.Flags & ClampU) ? 0 : 1) | ((WmoMat.Flags & ClampV) ? 0 : 2);
+                    Tex = FWowTerrainMaterial::LoadBlpTexture(WmoMat.TexturePath1, Mpq, Cache,
+                        /*bUseAuthoredMips=*/true, Wrap);
                 }
 
                 if (Tex)

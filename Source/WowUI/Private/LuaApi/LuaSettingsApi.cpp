@@ -51,6 +51,25 @@ UWorld* World(lua_State* L)
     const auto* Actor=C->ResolveActor(C->ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid); return Actor?Actor->GetWorld():nullptr;
 }
 AWowAudioManager* ResolveAudioManager(lua_State* L) { auto* W=World(L); return W?Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(W,AWowAudioManager::StaticClass())):nullptr; }
+AWowAudioManager* ResolveAudioOutput(lua_State* L)
+{
+    auto* W = World(L);
+    if (!W)
+    {
+        const auto* Context = WowLuaApi::GetContext(L);
+        const auto* Owner = Context && Context->ConnectionManager
+            ? Context->ConnectionManager->GetTypedOuter<AActor>() : nullptr;
+        if (Owner) W = Owner->GetWorld();
+    }
+    return W ? Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(W, AWowAudioManager::StaticClass())) : nullptr;
+}
+constexpr const TCHAR* SoundOutputDriverIndex = TEXT("sound_outputdriverindex");
+constexpr const TCHAR* SoundOutputDriverName = TEXT("sound_outputdrivername");
+bool IsSoundOutputOption(const FString& Name)
+{
+    return Name == SoundOutputDriverIndex || Name == SoundOutputDriverName;
+}
+
 bool Preference(lua_State* L,const FString& Name,FString& Value);
 struct FNumericOption { const TCHAR* Name; const TCHAR* Default; float Minimum,Maximum; };
 constexpr FNumericOption UiScale{TEXT("uiscale"), TEXT("1"), .64f, 1.f};
@@ -99,9 +118,9 @@ UGameUserSettings* DisplaySettings(const UWorld* SettingsWorld = nullptr)
         ? UGameUserSettings::GetGameUserSettings() : nullptr;
 }
 
-bool HasFixedTripleBuffer()
+int32 FixedBufferCount()
 {
-    return DisplaySettings() && WowPresentation::HasFixedD3D12TripleBuffer();
+    return DisplaySettings() ? WowPresentation::FixedWindowBufferCount() : 0;
 }
 
 bool IsDisplaySize(const FIntPoint& Size)
@@ -513,6 +532,14 @@ bool Preference(lua_State* L,const FString& Name,FString& Value)
 int GetCvar(lua_State* L)
 {
     const FString Name=FString(UTF8_TO_TCHAR(luaL_checkstring(L,1))).ToLower(); FString Value;
+    if (IsSoundOutputOption(Name))
+    {
+        const auto* Audio = ResolveAudioOutput(L);
+        if (!Audio || !Audio->GetUiOption(Name, Value))
+            Value = Name == SoundOutputDriverIndex ? TEXT("0") : TEXT("System Default");
+        lua_pushstring(L, TCHAR_TO_UTF8(*Value));
+        return 1;
+    }
     if(NativeValue(L,Name,Value) || Preference(L,Name,Value)) { Value=SettingValue(Name,Value); if(Name==TEXT("lasttalkedtogm") && Value==TEXT("0")) Value.Reset(); lua_pushstring(L,TCHAR_TO_UTF8(*Value)); return 1; }
     if(Name==TEXT("showtutorials")) { lua_pushstring(L,"1"); return 1; }
     if(Name==DesktopGamma) { lua_pushstring(L,"0"); return 1; }
@@ -534,6 +561,19 @@ int SetCvar(lua_State* L)
     // unrelated value written by an old profile or a saved dropdown item.
     if (Name == TEXT("gxrefresh")) return 0;
     lua_getglobal(L,"GetCVar"); lua_pushvalue(L,1); lua_call(L,1,1); const FString Old=UTF8_TO_TCHAR(lua_tostring(L,-1)); lua_pop(L,1);
+    if (IsSoundOutputOption(Name))
+    {
+        auto* Audio = ResolveAudioOutput(L);
+        if (!Audio || !Audio->SetUiOption(Name, Value)) return 0;
+        Audio->GetUiOption(Name, Value);
+        if (Old != Value)
+        {
+            const FString Event = lua_isstring(L, 3) ? UTF8_TO_TCHAR(lua_tostring(L, 3)) : Name.ToUpper();
+            if (auto* Context = WowLuaApi::GetContext(L); Context && Context->EventSystem)
+                Context->EventSystem->FireEvent(TEXT("CVAR_UPDATE"), {Event, Value});
+        }
+        return 0;
+    }
     const bool Changed=Old!=Value && !(Old.IsNumeric() && Value.IsNumeric() && FMath::IsNearlyEqual(FCString::Atod(*Old),FCString::Atod(*Value),1.e-6));
     lua_getglobal(L,"IdleWowUIState"); if(!lua_istable(L,-1)) { lua_pop(L,1); lua_newtable(L); lua_pushvalue(L,-1); lua_setglobal(L,"IdleWowUIState"); }
     lua_pushstring(L,TCHAR_TO_UTF8(*Value)); lua_setfield(L,-2,TCHAR_TO_UTF8(*(TEXT("cvar_")+Name)));
@@ -581,10 +621,12 @@ TArray<FIntPoint> Resolutions(lua_State* L)
 int InstallPresentationPanel(lua_State* L)
 {
 #if PLATFORM_WINDOWS
-    if (GIsEditor || !GDynamicRHI || GUsingNullRHI || RHIGetInterfaceType() != ERHIInterfaceType::D3D12) return 0;
+    if (GIsEditor || !GDynamicRHI || GUsingNullRHI) return 0;
+    const auto Rhi = RHIGetInterfaceType();
+    if (Rhi != ERHIInterfaceType::D3D11 && Rhi != ERHIInterfaceType::D3D12) return 0;
 
     constexpr char Script[] = R"LUA(
-        local hasFixedTripleBuffer = ...
+        local fixedBufferCount = ...
         local control = VideoOptionsResolutionPanelTripleBuffer
         if not control or not BlizzardOptionsPanel_SetupControl or control.__wowPresentationInstalled then return end
         control.__wowPresentationInstalled = true
@@ -592,10 +634,10 @@ int InstallPresentationPanel(lua_State* L)
         local setChecked = control.SetChecked
         local stockMotion = control:GetMotionScriptsWhileDisabled()
         local function showFixedState(self)
-            local fixed = hasFixedTripleBuffer()
-            self:SetMotionScriptsWhileDisabled(fixed or stockMotion)
-            if not fixed then return false end
-            setChecked(self, true)
+            local count = fixedBufferCount()
+            self:SetMotionScriptsWhileDisabled(count > 0 or stockMotion)
+            if count == 0 then return false end
+            setChecked(self, count == 3)
             self:Disable()
             self.newValue = nil
             return true
@@ -619,9 +661,11 @@ int InstallPresentationPanel(lua_State* L)
 
         control:HookScript("OnShow", function(self) showFixedState(self) end)
         control:HookScript("OnEnter", function(self)
-            if hasFixedTripleBuffer() then
+            local count = fixedBufferCount()
+            if count > 0 then
+                local backend = count == 3 and "DirectX 12 uses three buffers" or "DirectX 11 uses two buffers"
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText("DirectX 12 uses three buffers for this window with or without vertical sync. The buffer count is fixed.", nil, nil, nil, nil, 1)
+                GameTooltip:SetText(backend.." for this window with or without vertical sync. The buffer count is fixed.", nil, nil, nil, nil, 1)
                 GameTooltip:Show()
             end
         end)
@@ -629,7 +673,7 @@ int InstallPresentationPanel(lua_State* L)
     if (luaL_loadbuffer(L, Script, sizeof(Script) - 1, "=InstallPresentationPanel") != 0) return lua_error(L);
     lua_pushcfunction(L, [](lua_State* S) -> int
     {
-        lua_pushboolean(S, HasFixedTripleBuffer());
+        lua_pushinteger(S, FixedBufferCount());
         return 1;
     });
     lua_call(L, 1, 0);
@@ -701,7 +745,7 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
                     const FString Name = Key.Mid(5);
                     if (Name != TEXT("farclip") && Name != FixLagName && Name != TEXT("windowresizelock")
                         && Name != Gamma.Name && Name != DesktopGamma
-                        && !IsInterfaceScaleOption(Name) && !IsDisplayModeOption(Name))
+                        && !IsInterfaceScaleOption(Name) && !IsDisplayModeOption(Name) && !IsSoundOutputOption(Name))
                         ApplyNative(L, Name, SettingValue(Name, UTF8_TO_TCHAR(lua_tostring(L, -1))), SettingsWorld);
                 }
             }
@@ -751,13 +795,14 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
             return 1;
         }
         if (const TCHAR* Value = DisplayDefault(Name)) { lua_pushstring(S,TCHAR_TO_UTF8(Value)); return 1; }
+        if (Name == SoundOutputDriverName) { lua_pushliteral(S, "Primary Sound Driver"); return 1; }
         if(const auto* Option=NumericOption(Name)) { lua_pushstring(S,TCHAR_TO_UTF8(Option->Default)); return 1; }
         lua_pushvalue(S,lua_upvalueindex(1)); lua_pushvalue(S,1); lua_call(S,1,1); return 1;
     },1); lua_setglobal(L,"GetCVarDefault");
     Register(L,"GetCVarMin",[](lua_State* S)->int { return CvarLimit(S,false); });
     Register(L,"GetCVarMax",[](lua_State* S)->int { return CvarLimit(S,true); });
     Register(L,"RestoreVideoResolutionDefaults",[](lua_State* S)->int {
-        const bool bFixedTripleBuffer = HasFixedTripleBuffer();
+        const bool bFixedTripleBuffer = FixedBufferCount() != 0;
         for (const auto& Option : DisplayDefaults)
         {
             if (bFixedTripleBuffer && Option.Name == TripleBufferName) continue;
@@ -840,6 +885,32 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
         uint32 Id=0; if(lua_isnumber(S,1)) Id=lua_tointeger(S,1);
         else { const FString Name=UTF8_TO_TCHAR(luaL_checkstring(S,1)); for(const auto& Sound:FDbcStore::Get().SoundEntries().GetAll()) if(Sound.Name.Equals(Name,ESearchCase::IgnoreCase)) { Id=Sound.ID; break; } }
         if(Id) if(auto* Manager=ResolveAudioManager(S)) Manager->PlaySoundEffect(Id); lua_pushboolean(S,Id!=0); return 1;
+    });
+    Register(L, "Sound_GameSystem_GetNumOutputDrivers", [](lua_State* S) -> int
+    {
+        const auto* Audio = ResolveAudioOutput(S);
+        lua_pushinteger(S, Audio ? Audio->GetNumOutputDrivers() : 0);
+        return 1;
+    });
+    Register(L, "Sound_GameSystem_GetOutputDriverNameByIndex", [](lua_State* S) -> int
+    {
+        const lua_Number Index = luaL_checknumber(S, 1);
+        const auto* Audio = ResolveAudioOutput(S);
+        const FString Name = Audio && Index >= 0 && Index <= double(MAX_int32)
+            ? Audio->GetOutputDriverName(int32(Index)) : FString();
+        if (Index == 0 && !Name.IsEmpty())
+        {
+            lua_getglobal(S, "SYSTEM_DEFAULT");
+            if (lua_isstring(S, -1) && lua_objlen(S, -1)) return 1;
+            lua_pop(S, 1);
+        }
+        lua_pushstring(S, TCHAR_TO_UTF8(*Name));
+        return 1;
+    });
+    Register(L, "Sound_GameSystem_RestartSoundSystem", [](lua_State* S) -> int
+    {
+        if (auto* Audio = ResolveAudioOutput(S)) Audio->RestartOutputDevice();
+        return 0;
     });
 }
 #else

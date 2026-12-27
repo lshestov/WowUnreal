@@ -323,6 +323,9 @@ struct FWowGameplayProbe
     double Started=FPlatformTime::Seconds(), StepStarted=0;
     bool bInvoked=false, bFinished=false;
     bool bVerifiedCharacter=false;
+    FString FirstAudioOutput, PreviousAudioOutput, PendingAudioOutput;
+    uint32 AudioPlaybackId = 0;
+    uint64 AudioBytesAtOpen = 0, PreviousAudioBytes = 0;
 #if !UE_BUILD_SHIPPING
     FWowWmoRenderMask WmoRenderMask;
     struct FInputFrame
@@ -3132,6 +3135,56 @@ struct FWowGameplayProbe
             if(Done) Inspections->SetStringField(FString::Printf(TEXT("cursor:%d"),Index),Path);
         }
         else if(Op==TEXT("wait_character_select")) Done=Connection->GetState()==EWowSessionState::WorldHaveCharList;
+        else if (Op == TEXT("audio_output_snapshot") || Op == TEXT("audio_output_changed"))
+        {
+            const auto* Audio = Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(&C, AWowAudioManager::StaticClass()));
+            if (!Audio || !Audio->IsSelectedOutputDeviceActive()) return;
+            const FString OutputId = Audio->GetCurrentOutputDeviceId();
+            const bool bChanged = Op == TEXT("audio_output_changed");
+            bool bReturn = false, bEndpointOnly = false;
+            Step->TryGetBoolField(TEXT("returnToFirst"), bReturn);
+            Step->TryGetBoolField(TEXT("endpointOnly"), bEndpointOnly);
+            if (OutputId.IsEmpty() || (bChanged && (PreviousAudioOutput.IsEmpty() || OutputId == PreviousAudioOutput)) ||
+                (bReturn && OutputId != FirstAudioOutput)) return;
+            const uint32 Wave = Audio->GetWorldPlaybackId();
+            const uint64 Bytes = Audio->GetWorldGeneratedBytes();
+            if (!bEndpointOnly)
+            {
+                if (!Wave || !Bytes) return;
+                if (bChanged && Wave != AudioPlaybackId)
+                {
+                    Failure = TEXT("World audio source was replaced during device switch");
+                    Finish(C, false);
+                    return;
+                }
+                // Require progress *after* observing the new mixer endpoint.
+                if (PendingAudioOutput != OutputId)
+                {
+                    PendingAudioOutput = OutputId;
+                    AudioBytesAtOpen = Bytes;
+                    AudioPlaybackId = Wave;
+                    return;
+                }
+                if (Bytes <= AudioBytesAtOpen || (bChanged && Bytes <= PreviousAudioBytes)) return;
+            }
+            if (!bChanged) FirstAudioOutput = OutputId;
+            auto Row = MakeShared<FJsonObject>();
+            Row->SetBoolField(TEXT("selectedActive"), true);
+            Row->SetBoolField(TEXT("initialEndpoint"), OutputId == FirstAudioOutput);
+            Row->SetBoolField(TEXT("changed"), bChanged);
+            Row->SetNumberField(TEXT("availableDrivers"), Audio->GetNumOutputDrivers());
+            if (!bEndpointOnly)
+            {
+                Row->SetNumberField(TEXT("wave"), Wave);
+                Row->SetNumberField(TEXT("bytesAtOpen"), double(AudioBytesAtOpen));
+                Row->SetNumberField(TEXT("bytes"), double(Bytes));
+            }
+            Inspections->SetObjectField(TEXT("audio:") + Step->GetStringField(TEXT("label")), Row);
+            PreviousAudioOutput = OutputId;
+            PreviousAudioBytes = Bytes;
+            PendingAudioOutput.Reset();
+            Done = true;
+        }
         else if(Op==TEXT("assert_lobby_lifecycle"))
         {
             int32 LoginScenes=0,Previews=0,AudioOwners=0;AWowAudioManager* Audio=nullptr;

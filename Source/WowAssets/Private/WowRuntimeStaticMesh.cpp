@@ -6,7 +6,8 @@
 #include "StaticMeshAttributes.h"
 #include "PhysicsEngine/BodySetup.h"
 
-TUniquePtr<FStaticMeshRenderData> FWowRuntimeStaticMesh::Prepare(const FMeshDescription& Description,bool VertexColors,bool CastShadow)
+TUniquePtr<FStaticMeshRenderData> FWowRuntimeStaticMesh::Prepare(const FMeshDescription& Description,
+    bool VertexColors, bool CastShadow, bool bEncodeVertexColorsAsSRGB)
 {
     auto Data=MakeUnique<FStaticMeshRenderData>(); Data->AllocateLODResources(1);
     auto& Lod=Data->LODResources[0]; FStaticMeshConstAttributes Attributes(Description);
@@ -19,7 +20,11 @@ TUniquePtr<FStaticMeshRenderData> FWowRuntimeStaticMesh::Prepare(const FMeshDesc
     {
         FStaticMeshBuildVertex V{}; V.Position=Positions[Description.GetVertexInstanceVertex(Instance)];
         V.TangentX=Tangents[Instance]; V.TangentZ=Normals[Instance]; V.TangentY=FVector3f::CrossProduct(V.TangentZ,V.TangentX)*Signs[Instance]; V.Color=FColor::White;
-        if(VertexColors){const auto C=Colors[Instance]; V.Color=FLinearColor(C.X,C.Y,C.Z,C.W).ToFColor(true);}
+        if (VertexColors)
+        {
+            const auto C = Colors[Instance];
+            V.Color = FLinearColor(C.X, C.Y, C.Z, C.W).ToFColor(bEncodeVertexColorsAsSRGB);
+        }
         for(int32 UV=0;UV<UVs.GetNumChannels();++UV) V.UVs[UV]=UVs.Get(Instance,UV);
         Bounds+=FVector(V.Position); Lookup.Add(Instance,Vertices.Add(V));
     }

@@ -10,6 +10,7 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Formats/WmoParser.h"
 #include "GameFramework/Character.h"
 #include "Misc/ScopeExit.h"
 #include "Mpq/MpqManager.h"
@@ -65,23 +66,24 @@ bool FHudMinimapWorldEntry::RunTest(const FString&)
     Context.ResolveActor=[Pawn](uint64 Guid) -> AActor* { return Guid==PlayerGuid ? Pawn : nullptr; };
     FWowUiMapRenderer Renderer(Frames,Context);
 
-    const auto TerrainPixel=[&]() -> TOptional<FColor>
+    const auto MapPixel=[&](int32 X,int32 Y) -> TOptional<FColor>
     {
         if(!Renderer.MiniTarget.IsValid()) return {};
         TArray<FColor> Pixels;
         auto* Resource=Renderer.MiniTarget->GameThread_GetRenderTargetResource();
-        if(!Resource || !Resource->ReadPixels(Pixels,FReadSurfaceDataFlags(),FIntRect(170,128,171,129)) || Pixels.Num()!=1) return {};
+        if(!Resource || !Resource->ReadPixels(Pixels,FReadSurfaceDataFlags(),FIntRect(X,Y,X+1,Y+1)) || Pixels.Num()!=1) return {};
         return Pixels[0];
     };
-    const auto HasTerrain=[&]()
+    const auto HasMapArt=[&](int32 X,int32 Y)
     {
-        const auto Color=TerrainPixel();
+        const auto Color=MapPixel(X,Y);
         return Color.IsSet() && FMath::Max3(Color->R,Color->G,Color->B)>10;
     };
+    const auto HasTerrain=[&]() { return HasMapArt(170,128); };
     const auto Loaded=[&](const TCHAR* Name)
     {
         const auto* Tile=Renderer.Tiles.Find(FString(TEXT("Textures\\Minimap\\"))+Name);
-        return Tile && Tile->IsValid();
+        return Tile && Tile->Art.IsValid();
     };
 
     // The positions and art for Northshire and Orgrimmar come from build 12340.
@@ -98,7 +100,7 @@ bool FHudMinimapWorldEntry::RunTest(const FString&)
 
     Entities.LocalPlayerGuid=0;
     Renderer.Tick(World);
-    const auto AfterLogout=TerrainPixel();
+    const auto AfterLogout=MapPixel(170,128);
     TestTrue(TEXT("Logging out clears the previous character's rendered terrain"),
         AfterLogout.IsSet() && AfterLogout->R==0 && AfterLogout->G==0 && AfterLogout->B==0);
 
@@ -120,9 +122,84 @@ bool FHudMinimapWorldEntry::RunTest(const FString&)
     TestTrue(TEXT("The transfer rejects the previous room and the previous pawn cell"),
         Renderer.DrawnIndoorRoom==0 && !Loaded(PreviousCellOnKalimdor));
 
+    // At this spawn the minimap straddles the western and southern edges of
+    // Kalimdor map40_28. Both neighboring tiles have art in the 12340 index.
+    constexpr const TCHAR* WestOfOrgrimmar=TEXT("6ef3b0bb9a5b9b8d5ad8d09d21388116.blp");
+    constexpr const TCHAR* SouthOfOrgrimmar=TEXT("97d3bbc464589877d93aaf159234ba6a.blp");
+    const FString WestPath=FString(TEXT("Textures\\Minimap\\"))+WestOfOrgrimmar;
+    const FString SouthPath=FString(TEXT("Textures\\Minimap\\"))+SouthOfOrgrimmar;
+    // Simulate the cache reaching its limit with old entries from earlier views.
+    // The usual draw has already queued the two real neighbors at this position.
+    while(Renderer.Tiles.Num()<Renderer.TileCapacity)
+    {
+        const FString OldPath=FString::Printf(TEXT("Old tile %d"),Renderer.Tiles.Num());
+        Renderer.Tiles.Add(OldPath, FWowUiMapRenderer::FTile{});
+    }
+    if(!TestTrue(TEXT("Both neighboring tiles are waiting for upload"),
+        Renderer.Pending.Num() && Renderer.Pending[0]==WestPath && Renderer.Pending.Contains(SouthPath))) return false;
+    const int32 ReadyBefore=Renderer.Tiles.Num();
+    Renderer.Tick(World);
+    TestTrue(TEXT("Uploading a neighbor at capacity keeps the center tile on screen"),
+        Loaded(WestOfOrgrimmar) && Loaded(Orgrimmar) && HasTerrain());
+    TestTrue(TEXT("One eviction keeps the cache bounded and the second neighbor pending"),
+        Renderer.Tiles.Num()==ReadyBefore && Renderer.Pending.Contains(SouthPath) && !Loaded(SouthOfOrgrimmar));
+
     Pawn->SetActorEnableCollision(true);
     TestTrue(TEXT("A hidden vehicle rider still uses the live actor coordinates"),
         FVector::DistSquared2D(WowMinimapUi::Position(&Context,PlayerGuid),LoginPosition)<.01);
+
+    // HyjalPast_39_24.adt places root 4632 at this origin with a 56-degree MODF yaw.
+    // The entrance stands in group 000 and shares its atlas footprint with group 001.
+    const FString HyjalPath=TEXT("World\\WMO\\Dungeon\\CavernsOfTime\\CavernsofTimeHyjal");
+    TArray<uint8> Bytes;
+    if(!TestTrue(TEXT("Read the original Hyjal entrance WMO"),Mpq.ReadFile(HyjalPath+TEXT(".wmo"),Bytes))) return false;
+    const auto Wmo=FWmoParser::ParseRoot(Bytes);
+    if(!TestTrue(TEXT("Load the entrance and its four connected groups"),Wmo.RootId==4632 && Wmo.NumGroups==5)) return false;
+    auto* Area=NewObject<UWowWmoAreaComponent>(Pawn);
+    Pawn->AddInstanceComponent(Area);
+    Area->RegisterComponent();
+    Area->Path=HyjalPath+TEXT(".wmo");
+    Area->RootId=Wmo.RootId;
+    Area->Bounds=Wmo.BoundingBox;
+    Area->PortalVertices=Wmo.PortalVertices;
+    Area->Portals=Wmo.Portals;
+    Area->PortalRefs=Wmo.PortalRefs;
+    Area->Groups.SetNum(Wmo.NumGroups);
+    for(int32 I=0;I<Area->Groups.Num();++I)
+    {
+        if(!TestTrue(TEXT("Read the original Hyjal WMO group"),
+            Mpq.ReadFile(FString::Printf(TEXT("%s_%03d.wmo"),*HyjalPath,I),Bytes))) return false;
+        const auto Model=FWmoParser::ParseGroup(Bytes);
+        auto& Group=Area->Groups[I];
+        Group.Id=Model.GroupId;
+        Group.Flags=Model.Flags;
+        Group.Bounds=Model.BoundingBox;
+        Group.PortalStart=Model.PortalStart;
+        Group.PortalCount=Model.PortalCount;
+    }
+
+    Pawn->SetActorEnableCollision(false);
+    Pawn->SetActorLocation(FWowCoordinate::WowToUE(4231.8376,-4167.933,880.0641));
+    Pawn->SetActorRotation(FWowCoordinate::WmoRotationToUEQuat(FVector(0,56,0)));
+    Packets.CurrentMapId=534;
+    Player.Movement.Position=FVector(4259.61,-4233.77,868.199);
+    View.LocationMap=534;
+    View.Location=Area->Location(0,FWowCoordinate::WowToUE(Player.Movement.Position),534);
+    View.WmoHash=2;
+    Frames.MinimapZoom=3;
+    Renderer.Tick(World);
+    for(int32 I=0;I<12 && Renderer.Pending.Num();++I) Renderer.Tick(World);
+
+    TestTrue(TEXT("The current and connected room both have their original BLPs"),
+        Loaded(TEXT("30d6eedec817367759c525feab579903.blp")) &&
+        Loaded(TEXT("7fead409bb7fc2201f1ace0b6207899b.blp")));
+    // Projected 12340 BLP samples at the stock 60-yard radius. At (101,41),
+    // group 001 is solid while group 000 drawn over it has a clear texel.
+    TestTrue(TEXT("The current room's alpha cutout exposes the connected room"),HasMapArt(101,41));
+    TestTrue(TEXT("Opaque art of the current room remains visible"),HasMapArt(142,76));
+    const auto ClearOfRooms=MapPixel(199,122);
+    TestTrue(TEXT("The unpainted area outside the room art stays black"),
+        ClearOfRooms.IsSet() && ClearOfRooms->R==0 && ClearOfRooms->G==0 && ClearOfRooms->B==0);
     return true;
 }
 #endif

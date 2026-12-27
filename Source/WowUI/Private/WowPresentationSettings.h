@@ -6,7 +6,8 @@ namespace WowPresentation
 {
 void ApplyVSync(bool bEnabled);
 void ApplyFixLag(bool bEnabled);
-bool HasFixedD3D12TripleBuffer();
+// Zero leaves the stock panel in control when the window is not confirmed.
+int32 FixedWindowBufferCount();
 
 #if !UE_BUILD_SHIPPING
 struct FSnapshot

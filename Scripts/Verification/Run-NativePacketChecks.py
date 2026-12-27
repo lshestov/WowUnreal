@@ -1256,7 +1256,9 @@ def main():
                 hold_auction_settlement(fixture)
                 raise
         selection = bool(sessions and scenario.get('qaRelogCharacterSelectionPet'))
-        if not selection:
+        # A first session may need to observe asynchronous work after its own
+        # logout. The relog session still gets the normal logout sequence.
+        if not selection and (sessions or not scenario.get('qaInitialOwnLogout')):
             scenario = {**scenario, 'qaLogoutOnFailure': True, 'steps': [*scenario['steps'], *LOGOUT_STEPS]}
         launch = private / run_name
         launch.mkdir()
@@ -1473,6 +1475,9 @@ def main():
                    'checks': checks}
         if report:
             inspections = report.get('ui', {})
+            outputs = {key: value for key, value in inspections.items() if key.startswith('audio:')}
+            if outputs:
+                summary['audioOutputs'] = outputs
             if scenario.get('qaVerifyWorldReentry'):
                 log = log_file.read_text(encoding='utf-8-sig', errors='replace')
                 notice = 'World connection lost. Returned to login.'

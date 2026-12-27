@@ -18,10 +18,18 @@ public:
     void Tick(UWorld* World);
 private:
     friend class FHudMinimapWorldEntry;
+    struct FTile
+    {
+        TStrongObjectPtr<UTexture2D> Art;
+        uint64 LastUse=0;
+    };
+
+    static constexpr int32 TileCapacity=48;
     FWowFrameManager& Frames;
     FWowLuaContext& Context;
     TMap<FString,FString> TileNames;
-    TMap<FString,TStrongObjectPtr<UTexture2D>> Tiles;
+    TMap<FString,FTile> Tiles;
+    uint64 TileUse=0;
     TArray<FString> Pending;
     TStrongObjectPtr<UTextureRenderTarget2D> MiniTarget;
     TMap<int64,TStrongObjectPtr<UTextureRenderTarget2D>> BlobTargets;

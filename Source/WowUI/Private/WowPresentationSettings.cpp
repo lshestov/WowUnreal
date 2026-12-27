@@ -84,18 +84,21 @@ void ApplyFixLag(bool bEnabled)
     if (IsDirect3D()) SetUserSetting(FinishCurrentFrame, bEnabled);
 }
 
-bool HasFixedD3D12TripleBuffer()
+int32 FixedWindowBufferCount()
 {
 #if PLATFORM_WINDOWS
-    if (GIsEditor || !IsInGameThread() || !GDynamicRHI || GUsingNullRHI || RHIGetInterfaceType() != ERHIInterfaceType::D3D12)
-        return false;
+    if (GIsEditor || !IsInGameThread() || !IsDirect3D()) return 0;
     DXGI_SWAP_CHAIN_DESC Desc{};
     auto* Chain = GameWindowSwapChain();
-    return Chain && SUCCEEDED(Chain->GetDesc(&Desc)) && Desc.BufferCount == 3
-        && (Desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD || Desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL);
-#else
-    return false;
+    if (!Chain || FAILED(Chain->GetDesc(&Desc)) ||
+        (Desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD && Desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL))
+        return 0;
+    // Both UE backends own the allocation independently of gxTripleBuffer.
+    // Expose only configurations confirmed in a real standalone game window.
+    const UINT Expected = RHIGetInterfaceType() == ERHIInterfaceType::D3D12 ? 3u : 2u;
+    if (Desc.BufferCount == Expected) return static_cast<int32>(Desc.BufferCount);
 #endif
+    return 0;
 }
 
 #if !UE_BUILD_SHIPPING

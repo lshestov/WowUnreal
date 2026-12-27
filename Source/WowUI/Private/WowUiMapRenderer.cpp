@@ -8,6 +8,7 @@
 #include "Formats/Dbc/DbcStore.h"
 #include "Coord/WowCoordinate.h"
 #include "Mpq/MpqManager.h"
+#include "CanvasItem.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
@@ -16,6 +17,7 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Kismet/KismetRenderingLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "TextureResource.h"
 
 namespace
 {
@@ -45,15 +47,32 @@ FWowUiMapRenderer::FWowUiMapRenderer(FWowFrameManager& InFrames,FWowLuaContext& 
 
 UTexture2D* FWowUiMapRenderer::Texture(const FString& Path)
 {
-    if(auto* Found=Tiles.Find(Path)) return Found->Get();
+    if(auto* Found=Tiles.Find(Path))
+    {
+        Found->LastUse=++TileUse;
+        return Found->Art.Get();
+    }
     Pending.AddUnique(Path); return nullptr;
 }
 UTexture2D* FWowUiMapRenderer::LoadTexture(const FString& Path)
 {
     Pending.RemoveSingle(Path);
-    if(Tiles.Num()>=48) { Tiles.Reset(); Pending.Reset(); }
+    if(Tiles.Num()>=TileCapacity)
+    {
+        FString OldestPath;
+        uint64 OldestUse=MAX_uint64;
+        for(const auto& Tile:Tiles)
+        {
+            if(Tile.Value.LastUse<OldestUse)
+            {
+                OldestPath=Tile.Key;
+                OldestUse=Tile.Value.LastUse;
+            }
+        }
+        Tiles.Remove(OldestPath);
+    }
     auto* Result=Frames.LoadUITexture(Path);
-    Tiles.Add(Path,TStrongObjectPtr<UTexture2D>(Result));
+    Tiles.Add(Path,FTile{TStrongObjectPtr<UTexture2D>(Result),++TileUse});
     NextDraw=0;
     return Result;
 }
@@ -228,10 +247,15 @@ void FWowUiMapRenderer::DrawIndoor(UCanvas* Canvas,const FVector& Pos,float Radi
             bPrimeCurrentRoom=false;
         }
         else Art=Texture(Path);
-        if(!Art) continue;
+        const auto* Resource=Art?Art->GetResource():nullptr;
+        if(!Resource) continue;
         const FVector2D Half(.5/Art->GetSizeX(),.5/Art->GetSizeY()); const FVector2D UV[]={Half,FVector2D(1-Half.X,Half.Y),FVector2D(Half.X,1-Half.Y),FVector2D(1)-Half}; TArray<FCanvasUVTri> Triangles;
         for(const auto Indices:{FIntVector(0,1,2),FIntVector(2,1,3)}) {FCanvasUVTri T; T.V0_Pos=Points[Indices.X]; T.V1_Pos=Points[Indices.Y]; T.V2_Pos=Points[Indices.Z]; T.V0_UV=UV[Indices.X]; T.V1_UV=UV[Indices.Y]; T.V2_UV=UV[Indices.Z]; T.V0_Color=T.V1_Color=T.V2_Color=FLinearColor::White; Triangles.Add(T);}
-        Canvas->K2_DrawTriangle(Art,Triangles);
+        // Build 12340 alpha-tests room art so the current room's clear texels
+        // leave connected rooms visible underneath.
+        FCanvasTriangleItem Item(Triangles,Resource);
+        Item.BlendMode=SE_BLEND_Masked;
+        Canvas->DrawItem(Item);
     }
 }
 void FWowUiMapRenderer::DrawQuestBlobs(UWorld* World)
