@@ -56,6 +56,17 @@ void FWowPacketHandler::HandleLearnedDanceMoves(FPacketReader& R)
     if (WowPacketAudit::Enabled()) UE_LOG(LogWowPacketAuditWorldState, Log, TEXT("learned-dance mask=%016llX"), LearnedDanceMoves);
 }
 
+bool FWowPacketHandler::RequestDismount()
+{
+    const auto* Player = EntityManager.GetLocalPlayer();
+    constexpr uint32 Ghost = 0x10;
+    if (!OnSendPacket.IsBound() || !Player || Player->IsDead() || (Player->GetPlayerFlags() & Ghost)
+        || Player->IsOnTaxi() || !Player->GetMountDisplayId()) return false;
+
+    OnSendPacket.Execute(WowOpcode::CMSG_CANCEL_MOUNT_AURA, {});
+    return true;
+}
+
 void FWowPacketHandler::HandleDismount(FPacketReader& R)
 {
     if (!R.CanRead(1) || R.Remaining() != 1 + int32(FMath::CountBits(R.Data[R.Pos]))) return;

@@ -77,6 +77,15 @@ void WowLuaApi::RegisterGlyphApi(lua_State* L)
             Connection->HasPendingGroundSpell() || Connection->HasPendingWorldItemSpell() || Connection->HasPendingFriendlySpell()));
         return 1;
     });
+    Register(L, "SpellCanTargetItem", [](lua_State* S) -> int
+    {
+        const auto* Context = GetContext(S);
+        if (Context && Context->ConnectionManager && Context->ConnectionManager->HasPendingItemSpell())
+            lua_pushinteger(S, 1);
+        else
+            lua_pushnil(S);
+        return 1;
+    });
     Register(L, "SpellCanTargetUnit", [](lua_State* S) -> int
     {
         const auto* Context = GetContext(S);

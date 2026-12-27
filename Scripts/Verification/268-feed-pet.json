@@ -1,0 +1,190 @@
+{
+  "description": "Feed Pet through the stock secure unit button, cancellation, bad food and one server-confirmed consumption",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 3,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpells": [
+    6991
+  ],
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80361,
+  "qaSpawnOffset": 12,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitInVehicle('player'))\nfunction QAItemSlot(id)\n    for i=1,GetContainerNumSlots(0) do\n        local link=GetContainerItemLink(0,i)\n        if link and tonumber(link:match('item:(%d+)'))==id then return i end\n    end\nend\nfunction QADropButton(name, unit)\n    local button=CreateFrame('Button',name,UIParent,'SecureActionButtonTemplate')\n    button:SetSize(55,40); button:SetFrameStrata('DIALOG'); button:SetPoint('CENTER',UIParent,'CENTER',-155,50)\n    button:SetNormalTexture('Interface\\\\Buttons\\\\UI-Quickslot2')\n    button:RegisterForClicks('LeftButtonUp'); button:SetAttribute('type','target'); button:SetAttribute('unit',unit)\n    return button\nend\n\nassert(select(2,UnitClass('player'))=='HUNTER' and IsSpellKnown(6991) and not UnitExists('pet'))"
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 30,
+      "timeout": 18
+    },
+    {
+      "op": "approach",
+      "range": 12,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Stonetusk Boar'); SendChatMessage('.pet create','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Boar' and PetActionBarFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('player'); assert(UnitIsUnit('target','player'))\nQAFeed={meat=GetItemCount(2287), water=GetItemCount(159), refusals=0}\nlocal observer=CreateFrame('Frame','QAFeedRejection',UIParent)\nobserver:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED')\nobserver:SetScript('OnEvent',function(_,_,...)\n    local a={...}\n    if a[2]=='SPELL_CAST_FAILED' and a[3]==UnitGUID('player') and a[9]==6991 then\n        QAFeed.refusals=QAFeed.refusals+1; QAFeed.reason=a[12]\n    end\nend)\nSendChatMessage('.additem 2287 2','SAY'); SendChatMessage('.additem 159 1','SAY'); QADropButton('QAFeedPortrait','pet')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2287)==QAFeed.meat+2 and GetItemCount(159)==QAFeed.water+1 and QAItemSlot(2287) and QAItemSlot(159)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feed-virtual')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupItem(2287); assert(select(2,GetCursorInfo())==2287 and not CursorHasItem())"
+    },
+    {
+      "op": "click_frame",
+      "name": "QAFeedPortrait"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetItemCount(2287)==QAFeed.meat+2 and select(2,GetCursorInfo())==2287); ClearCursor()"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feed-cancel')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupContainerItem(0,assert(QAItemSlot(2287))); assert(CursorHasItem()); ClearCursor(); assert(not CursorHasItem() and GetItemCount(2287)==QAFeed.meat+2)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feed-rejected')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupContainerItem(0,assert(QAItemSlot(159))); assert(CursorHasItem())"
+    },
+    {
+      "op": "click_frame",
+      "name": "QAFeedPortrait"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFeed.refusals>0",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAFeed.refusals==1 and QAFeed.reason==SPELL_FAILED_WRONG_PET_FOOD); assert(GetItemCount(159)==QAFeed.water+1 and GetItemCount(2287)==QAFeed.meat+2 and UnitExists('pet')); ClearCursor()"
+    },
+    {
+      "op": "capture",
+      "name": "feed-rejected-no-consumption"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feed-success')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupContainerItem(0,assert(QAItemSlot(2287))); assert(CursorHasItem() and select(2,GetCursorInfo())==2287)"
+    },
+    {
+      "op": "click_frame",
+      "name": "QAFeedPortrait"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2287)==QAFeed.meat+1 and GetItemCount(159)==QAFeed.water+1 and UnitExists('pet') and not CursorHasItem()",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAFeed.refusals==1); assert(GetItemCount(2287)==QAFeed.meat+1 and GetItemCount(159)==QAFeed.water+1); print('QA FEED ONLY ONE CONSUMED')"
+    },
+    {
+      "op": "capture",
+      "name": "feed-success-one-consumed"
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "virtual-no-feed",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "feed-virtual",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cancel-no-feed",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "feed-cancel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "wrong-food-request",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "feed-rejected",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "wrong-food-rejected",
+      "opcode": "0130",
+      "direction": "rx",
+      "phase": "feed-rejected",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "usable-food-request",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "feed-success",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "usable-food-not-rejected",
+      "opcode": "0130",
+      "direction": "rx",
+      "phase": "feed-success",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ]
+}

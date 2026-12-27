@@ -1967,8 +1967,9 @@ static int L_PetHasActionBar(lua_State* L)
 
 static int L_GetPetActionsUsable(lua_State* L)
 {
-    const FWowPetActionBarState* PetActionBar = GetPetActionBarState(L);
-    lua_pushboolean(L, PetActionBar && PetActionBar->HasActionBar());
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Connection = Context ? Context->ConnectionManager : nullptr;
+    lua_pushboolean(L, Connection && Connection->CanUsePetActions());
     return 1;
 }
 
@@ -2064,10 +2065,10 @@ static int L_GetPetActionCooldown(lua_State* L)
 
 static int L_GetPetActionSlotUsable(lua_State* L)
 {
-    const FWowPetActionBarState* PetActionBar = GetPetActionBarState(L);
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Connection = Context ? Context->ConnectionManager : nullptr;
     const int32 SlotIndex = SafePetActionSlot(L);
-    const FWowPetActionSlot* Slot = (PetActionBar && SlotIndex >= 0) ? PetActionBar->GetSlot(SlotIndex) : nullptr;
-    lua_pushboolean(L, Slot && Slot->IsUsable());
+    lua_pushboolean(L, Connection && SlotIndex >= 0 && Connection->CanUsePetActionBarSlot(SlotIndex));
     return 1;
 }
 
@@ -2138,6 +2139,56 @@ static const FWowUnitEntity* FindNamedUnit(const FWowLuaContext& Context, const 
         }
     }
     return Closest;
+}
+
+static int L_FollowUnit(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    auto* Connection = Context ? Context->ConnectionManager : nullptr;
+    const auto* Entities = Context ? Context->EntityManager : nullptr;
+    const auto* Player = Entities ? Entities->GetLocalPlayer() : nullptr;
+    if (!Player || !Connection || Connection->GetState() != EWowSessionState::WorldInGame) return 0;
+    const auto Fail = [&](const TCHAR* Key)
+    {
+        if (Context->EventSystem)
+            Context->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Context->EventSystem->ResolveText(Key)});
+        return 0;
+    };
+
+    const char* RawName = lua_tostring(L, 1);
+    const FString Requested = RawName ? UTF8_TO_TCHAR(RawName) : TEXT("");
+    FString Name = Requested.IsEmpty() ? TEXT("target") : Requested;
+    const FString Realm = Connection->GetRealmName();
+    if (!Realm.IsEmpty()) Name.RemoveFromEnd(TEXT("-") + Realm, ESearchCase::IgnoreCase);
+    const bool bExact = TargetOptionBool(L, 2);
+    const auto* Target = FindNamedUnit(*Context, Name, bExact, [&](const FWowUnitEntity* Unit)
+    {
+        return Unit->IsPlayer() && !Unit->IsDead() && WowLuaApi::UnitReactionRank(Context, Player, Unit) >= 5;
+    });
+    if (!Target)
+        Target = FindNamedUnit(*Context, Name, bExact, [](const FWowUnitEntity*) { return true; });
+    if (!Target)
+        return Fail(Name.Equals(TEXT("target"), ESearchCase::IgnoreCase) ? TEXT("ERR_GENERIC_NO_TARGET") : TEXT("ERR_UNIT_NOT_FOUND"));
+    if (Target->Guid == Connection->PacketHandler.GetActiveMover()) return 0;
+    const auto& Dbc = FDbcStore::Get().ItemUi();
+    const auto* SourceFaction = Dbc.ReactionTemplate(Player->GetFactionTemplate());
+    const auto* TargetFaction = Dbc.ReactionTemplate(Target->GetFactionTemplate());
+    if (!Target->IsPlayer() || Target->GetField64(UnitField::CHARMEDBY)
+        || (SourceFaction && TargetFaction && SourceFaction->Group != TargetFaction->Group)
+        || WowLuaApi::CanUnitAttack(Context, Player, Target))
+        return Fail(TEXT("ERR_INVALID_FOLLOW_TARGET"));
+
+    Connection->FollowUnit.ExecuteIfBound(Target->Guid);
+    return 0;
+}
+
+static int L_Dismount(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    auto* Connection = Context ? Context->ConnectionManager : nullptr;
+    if (Connection && Connection->GetState() == EWowSessionState::WorldInGame)
+        Connection->PacketHandler.RequestDismount();
+    return 0;
 }
 
 static int L_PetAttack(lua_State* L)
@@ -3136,6 +3187,41 @@ static int L_PickupInventoryItem(lua_State* L)
 static int L_UseInventoryItem(lua_State* L)
 {
     return L_PickupInventoryItem(L);
+}
+
+static int L_DropItemOnUnit(lua_State* L)
+{
+    luaL_checkstring(L, 1);
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->ConnectionManager || !Context->EntityManager) return 0;
+    auto& Connection = *Context->ConnectionManager;
+    const auto* Item = Connection.GetCursorItem();
+    const auto* Player = Context->EntityManager->GetLocalPlayer();
+    const uint64 Guid = ResolveUnitGuid(L);
+    const auto* Target = Context->EntityManager->FindUnit(Guid);
+    if (!Item || !Player || Item->GetOwnerGuid() != Player->Guid || !Target ||
+        Connection.IsItemInTrade(Item->Guid) || Connection.IsItemInOutgoingMail(Item->Guid)
+        || WowLuaApi::IsSocketingItemLocked(Context, Item->Guid)) return 0;
+
+    if (Guid == Player->Guid)
+        Connection.AutoEquipCursorItem();
+    else if (Target->IsPlayer())
+    {
+        const auto& Dbc = FDbcStore::Get().ItemUi();
+        const auto* LocalFaction = Dbc.ReactionTemplate(Player->GetField(UnitField::FACTIONTEMPLATE));
+        const auto* TargetFaction = Dbc.ReactionTemplate(Target->GetField(UnitField::FACTIONTEMPLATE));
+        if (Player->GetField64(UnitField::CHARMEDBY) || Target->GetField64(UnitField::CHARMEDBY)
+            || (LocalFaction && TargetFaction && LocalFaction->Group != TargetFaction->Group)
+            || WowLuaApi::CanUnitAttack(Context, Player, Target)) return 0;
+        const auto& Trade = Connection.PacketHandler.CurrentTrade;
+        if (Trade.TraderGuid == Guid)
+            Connection.AddCursorItemToTrade();
+        else if (!Trade.TraderGuid)
+            Connection.SendInitiateTrade(static_cast<int64>(Guid));
+    }
+    else if (Guid == Context->EntityManager->GetLocalPetGuid())
+        Connection.FeedCursorItemToPet(Guid);
+    return 0;
 }
 
 static int L_AutoEquipCursorItem(lua_State* L)
@@ -4867,7 +4953,19 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "GetMoney", L_GetMoney);
     lua_register(L, "InCombatLockdown", L_InCombatLockdown);
     lua_register(L, "IsResting", L_IsResting);
+    lua_register(L, "NotWhileDeadError", [](lua_State* S) -> int
+    {
+        const auto* C = WowLuaApi::GetContext(S);
+        if (C && C->EventSystem)
+        {
+            const FString Text = C->EventSystem->ResolveText(TEXT("ERR_PLAYER_DEAD"));
+            if (!Text.IsEmpty()) C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Text});
+        }
+        return 0;
+    });
     lua_register(L, "IsMounted", L_IsMounted);
+    lua_register(L, "Dismount", L_Dismount);
+    lua_register(L, "FollowUnit", L_FollowUnit);
     lua_register(L, "IsFlying", L_IsFlying);
     lua_register(L, "IsSwimming", L_IsSwimming);
     lua_register(L, "GetUnitSpeed", L_GetUnitSpeed);
@@ -4968,6 +5066,12 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "GetRealmName", L_GetRealmName);
     lua_register(L, "GetServerTime", L_GetServerTime);
     lua_register(L, "GetGameTime", L_GetGameTime);
+    lua_register(L, "RequestTimePlayed", [](lua_State* S) -> int
+    {
+        const auto* C = WowLuaApi::GetContext(S);
+        if (C && C->ConnectionManager) C->ConnectionManager->RequestPlayedTime(true);
+        return 0;
+    });
 
     // Screen
     lua_register(L, "GetScreenWidth", L_GetScreenWidth);
@@ -6543,6 +6647,7 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "PickupInventoryItem", L_PickupInventoryItem);
     lua_register(L, "UseInventoryItem", L_UseInventoryItem);
     lua_register(L, "AutoEquipCursorItem", L_AutoEquipCursorItem);
+    lua_register(L, "DropItemOnUnit", L_DropItemOnUnit);
     lua_register(L, "PutItemInBackpack", L_PutItemInBackpack);
     lua_register(L, "PutItemInBag", L_PutItemInBag);
     lua_register(L, "DeleteCursorItem", L_DeleteCursorItem);
@@ -6872,10 +6977,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     });
 
     // Spell targeting
-    lua_register(L, "SpellCanTargetItem", [](lua_State* L2) -> int {
-        lua_pushboolean(L2, false);
-        return 1;
-    });
     lua_register(L, "SpellIsTargeting", [](lua_State* L2) -> int {
         lua_pushboolean(L2, false);
         return 1;

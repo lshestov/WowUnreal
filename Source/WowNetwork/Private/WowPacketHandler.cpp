@@ -2235,6 +2235,7 @@ void FWowPacketHandler::HandlePlayedTime(FPacketReader& R)
     TotalPlayedTime=TotalTime; PlayedTimeReceived=FPlatformTime::Seconds(); PlayedTimeRequested=true;
     uint32 LevelTime = R.ReadU32();
     uint8 TriggerEvent = R.ReadU8();
+    if (TriggerEvent) OnPlayedTime.Broadcast(TotalTime, LevelTime);
 
     uint32 TotalHours = TotalTime / 3600;
     uint32 TotalMinutes = (TotalTime % 3600) / 60;
@@ -2674,7 +2675,14 @@ void FWowPacketHandler::HandleTradeStatus(FPacketReader& R)
     else if(Status==WowTradeStatus::OPEN_WINDOW)
     {
         if (Next.ProposalReply == EWowTradeProposalReply::BusyBlocked) return;
-        const uint64 Partner=Next.TraderGuid; const bool UseCursor=Next.UseCursorOnOpen; Next=FWowTradeState(); Next.Status=Status; Next.TraderGuid=Partner; Next.UseCursorOnOpen=UseCursor;
+        const uint64 Partner = Next.TraderGuid;
+        const uint64 CursorItem = Next.CursorItemOnOpen;
+        const uint32 CursorCount = Next.CursorCountOnOpen;
+        Next = FWowTradeState();
+        Next.Status = Status;
+        Next.TraderGuid = Partner;
+        Next.CursorItemOnOpen = CursorItem;
+        Next.CursorCountOnOpen = CursorCount;
         Next.TradeId=R.ReadU32(); Next.bTradeOpen=true;
     }
     else if(Status==WowTradeStatus::TRADE_ACCEPT) Next.bTargetAccepted=true;

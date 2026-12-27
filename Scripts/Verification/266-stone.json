@@ -1,0 +1,170 @@
+{
+  "description": "Stock secure item button resolves a weapon link and consumes one stone only after application",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 1,
+  "qaLevel": 14,
+  "qaGm": true,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(2,UnitClass('player'))=='WARRIOR' and not UnitInVehicle('player'))\nQAItem={}\nfunction QAItem.slot(id)\n    for slot=1,GetContainerNumSlots(0) do\n        local link=GetContainerItemLink(0,slot)\n        if link and tonumber(link:match('item:(%d+)'))==id then return slot end\n    end\nend"
+    },
+    {
+      "op": "lua",
+      "code": "if GetInventoryItemID('player',16) ~= 25 and not QAItem.slot(25)\n    then SendChatMessage('.additem 25 1','SAY') end\nSendChatMessage('.additem 2862 2','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(GetInventoryItemID('player',16)==25 or QAItem.slot(25)) and GetItemCount(2862)==2",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "if GetInventoryItemID('player',16)~=25 then UseContainerItem(0,assert(QAItem.slot(25))) end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',16)==25",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(not GetWeaponEnchantInfo() and not SpellIsTargeting() and GetItemCount(2862)==2)\nQAItem.weapon=assert(GetInventoryItemLink('player',16))\nlocal button=CreateFrame('Button','QAStoneButton',UIParent,'SecureActionButtonTemplate')\nbutton:SetPoint('CENTER',UIParent,'CENTER',-150,100)\nbutton:SetSize(64,40)\nbutton:SetFrameStrata('DIALOG')\nbutton:RegisterForClicks('LeftButtonUp')\nbutton:SetNormalTexture('Interface\\\\Buttons\\\\UI-Quickslot2')\nbutton:SetAttribute('type','item')\nbutton:SetAttribute('item','0 '..assert(QAItem.slot(2862)))\nQAItem.button=button"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stone-arm-cancel')"
+    },
+    {
+      "op": "click_frame",
+      "name": "QAStoneButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellCanTargetItem()==1 and SpellIsTargeting()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "SpellTargetItem('item:0')\nassert(SpellCanTargetItem()==1)\nSpellStopTargeting()\nSpellTargetItem(QAItem.weapon)\nassert(SpellCanTargetItem()==nil and not SpellIsTargeting() and GetItemCount(2862)==2)\nprint('QA_ITEM_STONE cancelled '..GetItemCount(2862))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stone-apply')"
+    },
+    {
+      "op": "lua",
+      "code": "QAItem.button:SetAttribute('target-item',QAItem.weapon)"
+    },
+    {
+      "op": "click_frame",
+      "name": "QAStoneButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetWeaponEnchantInfo()==1 and GetItemCount(2862)==1 and not SpellIsTargeting()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetInventoryItemLink('player',16)==QAItem.weapon); print('QA_ITEM_STONE applied '..GetItemCount(2862))"
+    },
+    {
+      "op": "capture",
+      "name": "stone-applied"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.4
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stone-replace-cancel')"
+    },
+    {
+      "op": "lua",
+      "code": "QAItem.button:SetAttribute('item','0 '..assert(QAItem.slot(2862)))"
+    },
+    {
+      "op": "click_frame",
+      "name": "QAStoneButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('REPLACE_ENCHANT') and SpellCanTargetItem()==1",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "stone-replace-prompt"
+    },
+    {
+      "op": "lua",
+      "code": "local popup=assert(StaticPopup_FindVisible('REPLACE_ENCHANT'))\nassert(_G[popup:GetName()..'Button2']):Click()\nSpellStopTargeting()\nassert(not SpellIsTargeting() and GetWeaponEnchantInfo()==1 and GetItemCount(2862)==1)\nprint('QA_ITEM_STONE replacement-cancelled '..GetItemCount(2862))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stone-done')"
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "stone-arm-cancel-00AB",
+      "opcode": "00AB",
+      "direction": "tx",
+      "phase": "stone-arm-cancel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "stone-arm-cancel-012E",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "stone-arm-cancel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "stone-apply-00AB",
+      "opcode": "00AB",
+      "direction": "tx",
+      "phase": "stone-apply",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "stone-apply-012E",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "stone-apply",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "stone-replace-cancel-00AB",
+      "opcode": "00AB",
+      "direction": "tx",
+      "phase": "stone-replace-cancel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "stone-replace-cancel-012E",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "stone-replace-cancel",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ]
+}

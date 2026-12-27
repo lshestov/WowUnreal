@@ -238,9 +238,41 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
     Expect(TEXT("Unknown spell names and invalid book slots are ignored"),
         TEXT("EnableSpellAutocast('Missing'); EnableSpellAutocast(3,'spell'); DisableSpellAutocast(99,'pet')"), Lua);
 
+    constexpr uint32 Bullheaded = 53490;
+    Bar.ActionSlots[5].SetPackedData(0x01000000u | Bullheaded);
+    for (const uint32 ControlLoss : {0x00040000u, 0x00400000u, 0x00800000u})
+    {
+        Pet.SetField(UnitField::FLAGS, ControlLoss);
+        const FString Case = FString::Printf(TEXT("Pet control-loss state %08x"), ControlLoss);
+        Expect(*Case, TEXT(R"LUA(
+            assert(not GetPetActionsUsable() and not GetPetActionSlotUsable(2))
+            PetWait(); PetFollow(); PetAttack('focus'); PetAggressiveMode()
+            CastPetAction(2); PetActionButton_OnClick(TestButton(1),'LeftButton')
+            PetActionButton_OnClick(TestButton(4),'RightButton'); EnableSpellAutocast('Growl')
+            assert(not select(2,GetSpellAutocast('Growl')) and not select(7,GetPetActionInfo(4)))
+            assert(not GetPetActionSlotUsable(4)); CastPetAction(4)
+        )LUA"), Lua);
+        TestEqual(TEXT("Suppressed commands leave Follow selected"), Bar.CommandState, uint8(WowPetCommand::FOLLOW));
+        TestEqual(TEXT("Suppressed reactions leave Passive selected"), Bar.ReactState, uint8(WowPetReactState::PASSIVE));
+        Expect(TEXT("Bullheaded remains castable under the DBC exemptions"),
+            TEXT("assert(GetPetActionSlotUsable(6)); PetActionButton_OnClick(TestButton(6),'LeftButton')"),
+            Lua, WowOpcode::CMSG_PET_ACTION, {0xF2,0xD0,0,1, 21,0,0,0,0,0,0,0});
+    }
+    Bar.ActionSlots[5].SetPackedData(0);
+    Pet.SetField(UnitField::FLAGS, 0);
+    Expect(TEXT("The bonus-action path can command the pet once control returns"),
+        TEXT("assert(GetPetActionsUsable() and GetPetActionSlotUsable(2)); CastPetAction(2)"),
+        Lua, WowOpcode::CMSG_PET_ACTION, {1,0,0,7, 0,0,0,0,0,0,0,0});
+    Expect(TEXT("The bar can toggle autocast again once control returns"),
+        TEXT("PetActionButton_OnClick(TestButton(4),'RightButton'); assert(select(7,GetPetActionInfo(4)))"),
+        Lua, WowOpcode::CMSG_PET_SET_ACTION, {3,0,0,0, 0x44,0x3A,0,0xC1});
+    Expect(TEXT("The book can disable autocast again once control returns"),
+        TEXT("DisableSpellAutocast('Growl'); assert(not select(7,GetPetActionInfo(4)))"),
+        Lua, WowOpcode::CMSG_PET_SPELL_AUTOCAST, {0x44,0x3A,0,0,0});
+
     Pet.SetField(UnitField::SUMMONEDBY, PlayerGuid + 1);
     Expect(TEXT("A stale pet roster cannot command or configure a unit owned by another player"),
-        TEXT("PetFollow(); PetAttack('focus'); EnableSpellAutocast('Growl')"), Lua);
+        TEXT("PetFollow(); PetAttack('focus'); CastPetAction(2); TogglePetAutocast(4); EnableSpellAutocast('Growl')"), Lua);
     Pet.SetField(UnitField::SUMMONEDBY, PlayerGuid);
     Bar.Flags = 0x0800;
     Expect(TEXT("A vehicle bar cannot consume ordinary pet globals"),

@@ -139,6 +139,7 @@ public:
     void ResetServerMovementOrders();
     uint32 GetHorizontalMovementInputFlags() const;
     void ClearHorizontalMovementInput();
+    void SetAutoFollowDirection(const FVector& Direction);
     float GetOutdoorSwimPitch() const;
     float GetPlayerFlightPitch() const { return PlayerFlightPitch; }
     void ResetPlayerFlightPitch();
@@ -193,6 +194,7 @@ private:
     float PlayerFlightPitch = 0.0f;
     friend class FIdleWowRuntimeAnimations;
     friend class FIdleWowSelfBotMovementTest;
+    friend class FIdleWowAutoFollowTest;
     friend class FIdleWowOutdoorSwimmingTest;
     friend class FIdleWowFlightMouseLookTest;
     void RefreshGroundSpeed();
@@ -227,6 +229,7 @@ private:
     uint8 CustomModeBeforeSpline = 0;
     bool bIsBackpedaling = false;
     FVector2D HorizontalMovementInput = FVector2D::ZeroVector;
+    FVector AutoFollowDirection = FVector::ZeroVector;
     bool bAscendHeld = false;
     bool bDescendHeld = false;
     bool bCanFly = false;

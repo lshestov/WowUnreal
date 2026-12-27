@@ -13,6 +13,9 @@ const FWowItemEntity* UWowConnectionManager::ResolveCursorSource(uint8 Bag,uint8
     const auto& Entities=PacketHandler.EntityManager; const auto* Player=Entities.GetLocalPlayer(); if(!Player) return nullptr;
     uint64 Guid=0;
     if(Bag==255 && Slot<74) Guid=Player->GetField64(PlayerField::INV_SLOT_HEAD+uint16(Slot)*2);
+    else if (Bag == 255 && Slot >= PlayerField::KEYRING_FIRST_SLOT
+        && Slot < PlayerField::KEYRING_FIRST_SLOT + PlayerField::KEYRING_SLOT_COUNT)
+        Guid = Player->GetKeyringItemGuid(Slot - PlayerField::KEYRING_FIRST_SLOT);
     else
     {
         const uint64 ContainerGuid=Bag>=19 && Bag<=22?Player->GetBagGuid(Bag-18):Bag>=67 && Bag<=73?Player->GetBankBagGuid(Bag-67):0;

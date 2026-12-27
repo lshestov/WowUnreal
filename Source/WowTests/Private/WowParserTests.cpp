@@ -821,6 +821,65 @@ bool FTaxiFramePackets::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowPlayedTimeLuaTest, "WowUnreal.UI.RequestTimePlayed",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowPlayedTimeLuaTest::RunTest(const FString&)
+{
+    auto* Connection = NewObject<UWowConnectionManager>();
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, 0);
+    auto& Packets = Connection->PacketHandler;
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize Lua"), Lua.Initialize())) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection;
+    WowTestUtils::SetLuaContext(Lua, Context);
+
+    uint32 Opcode = 0;
+    TArray<uint8> Body;
+    Connection->RequestPlayedTime(false);
+    TestTrue(TEXT("Automatic cache refresh requests a silent response"),
+        WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body)
+            && Opcode == WowOpcode::CMSG_PLAYED_TIME && Body == TArray<uint8>({0}));
+    Connection->RequestPlayedTime(false);
+    TestFalse(TEXT("A pending cache refresh does not send again"), WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body));
+
+    const auto Request = [&]
+    {
+        return Lua.ExecuteString(TEXT("assert(select('#',RequestTimePlayed())==0)"))
+            && WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body)
+            && Opcode == WowOpcode::CMSG_PLAYED_TIME && Body == TArray<uint8>({1});
+    };
+    TestTrue(TEXT("The explicit UI request sends byte one even while a silent request is pending"), Request());
+    TestFalse(TEXT("The explicit request sends exactly one packet"), WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body));
+
+    TArray<FIntPoint> Values;
+    Packets.OnPlayedTime.AddLambda([&](uint32 Total, uint32 Level)
+    {
+        TestEqual(TEXT("The cache is refreshed before notifying UI"), Packets.TotalPlayedTime, Total);
+        Values.Add(FIntPoint(int32(Total), int32(Level)));
+    });
+    const auto Reply = [&](uint32 Total, uint32 Level, uint8 Trigger)
+    {
+        TArray<uint8> Bytes;
+        Bytes.Append(reinterpret_cast<const uint8*>(&Total), sizeof(Total));
+        Bytes.Append(reinterpret_cast<const uint8*>(&Level), sizeof(Level));
+        Bytes.Add(Trigger);
+        Packets.HandlePacket(WowOpcode::SMSG_PLAYED_TIME, Bytes);
+    };
+    Reply(5000, 120, 0);
+    TestTrue(TEXT("Silent response refreshes total without a display event"), Packets.TotalPlayedTime == 5000 && Values.IsEmpty());
+    Reply(5002, 122, 1);
+    TestTrue(TEXT("Display response provides both unformatted, ordered values"),
+        Values.Num() == 1 && Values[0] == FIntPoint(5002, 122));
+    TestTrue(TEXT("A cached total does not suppress a later explicit request"), Request());
+    Connection->State = EWowSessionState::Disconnected;
+    TestTrue(TEXT("The Lua API outside the world does not send"), Lua.ExecuteString(TEXT("RequestTimePlayed()")));
+    TestFalse(TEXT("Outside-world stack remains empty"), WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body));
+    WowTestUtils::ClearLuaContext(Lua);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMerchantPackets,"WowUnreal.UI.MerchantPackets",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FMerchantPackets::RunTest(const FString&)
 {
@@ -866,7 +925,7 @@ bool FMerchantPackets::RunTest(const FString&)
     constexpr uint64 RefundGuid=0x4000000000000033ull;
     auto& RefundItem=Handler.EntityManager.PromoteToTyped(RefundGuid,WowTypeMask::OBJECT|WowTypeMask::ITEM); RefundItem.Entry=117; RefundItem.SetField(ItemField::FLAGS,0x1000);
     Connection->RequestItemRefundInfo(RefundGuid);
-    TestTrue(TEXT("Refund query requests silent played time first"),WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload) && Opcode==0x01CC && Payload==TArray<uint8>({0}));
+    TestTrue(TEXT("Refund query requests silent played time first"),WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload) && Opcode==WowOpcode::CMSG_PLAYED_TIME && Payload==TArray<uint8>({0}));
     TestTrue(TEXT("Refund query carries full item identity"),WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload) && Opcode==0x04B3 && Payload.Num()==8);
     Connection->RequestItemRefundInfo(RefundGuid); TestFalse(TEXT("Repeated UI updates do not flood refund requests"),WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload));
     TArray<uint8> Played; Put(Played,uint32(1000)); Put(Played,uint32(100)); Put(Played,uint8(0)); Handler.HandlePacket(WowOpcode::SMSG_PLAYED_TIME,Played);
@@ -1245,7 +1304,7 @@ bool FTradePackets::RunTest(const FString&)
     H.OnSendPacket.BindLambda([&](uint32 Opcode,const TArray<uint8>& Data){Socket->SendPacket(Opcode,Data);});
     auto& P=E.PromoteToTyped(1,WowTypeMask::OBJECT|WowTypeMask::UNIT|WowTypeMask::PLAYER); P.SetField(PlayerField::COINAGE,1000); P.SetField(UnitField::HEALTH,100);
     constexpr uint64 Guid=0x4000000000000088ull;
-    auto& Item=E.PromoteToTyped(Guid,WowTypeMask::OBJECT|WowTypeMask::ITEM); Item.Entry=2589; Item.SetField(ItemField::STACK_COUNT,5); WowTestUtils::SetGuidField64(P,PlayerField::PACK_SLOT_START,Guid);
+    auto& Item=E.PromoteToTyped(Guid,WowTypeMask::OBJECT|WowTypeMask::ITEM); Item.Entry=2589; Item.SetField(ItemField::STACK_COUNT,5); WowTestUtils::SetGuidField64(Item,ItemField::OWNER,1); WowTestUtils::SetGuidField64(P,PlayerField::PACK_SLOT_START,Guid);
     FWowItemTemplate Template; Template.Id=2589; Template.Name=TEXT("Cloth"); H.ItemTemplates.Add(2589,Template);
     const auto Put=[](TArray<uint8>& B,const auto Value){const int32 At=B.AddUninitialized(sizeof(Value)); FMemory::Memcpy(B.GetData()+At,&Value,sizeof(Value));};
     uint32 Revision=1;
@@ -1285,6 +1344,212 @@ bool FTradePackets::RunTest(const FString&)
     C->SendCancelTrade(); C->SendAcceptTrade(); TestFalse(TEXT("Closed trades cannot emit repeat cancel or accept"),WowTestUtils::DequeueClientPacket(*Socket,Op,Data));
     return true;
 }
+
+
+#if __has_include("lua.h")
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowSecureItemActions, "WowUnreal.UI.SecureItemActions",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowSecureItemActions::RunTest(const FString&)
+{
+    auto& Dbc = FDbcStore::Get();
+    auto& Mpq = WowTestUtils::GetMpq();
+    if (!Dbc.IsLoaded() && !TestTrue(TEXT("Load the original item and spell data"), Dbc.LoadAll(Mpq))) return false;
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    if (!TestNotNull(TEXT("Rough Sharpening Stone item-target spell"), Dbc.Spells().GetById(2828))) return false;
+
+    TStrongObjectPtr<UWowConnectionManager> Connection{NewObject<UWowConnectionManager>()};
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, 0);
+    auto& H = Connection->PacketHandler;
+    auto& E = H.EntityManager;
+    constexpr uint64 Owner=1, Partner=2;
+    constexpr uint64 Stone=0x4000000000000221ull, Sword=0x4000000000000222ull, Spare=0x4000000000000223ull;
+    E.LocalPlayerGuid = Owner;
+    for (const uint64 Guid : {Owner, Partner})
+    {
+        auto& Player = E.PromoteToTyped(Guid, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+        Player.SetField(UnitField::HEALTH,100);
+    }
+    H.GroupInfo.MemberCount = 2;
+    H.GroupInfo.Members.SetNum(1);
+    H.GroupInfo.Members[0].Guid = Partner;
+    auto& Player = *E.GetLocalPlayer();
+    const auto CreateItem = [&](uint64 Guid, uint32 Entry, uint32 Count, uint16 Field)
+    {
+        auto& Item = E.PromoteToTyped(Guid, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+        Item.Entry = Entry;
+        Item.SetField(ItemField::STACK_COUNT, Count);
+        WowTestUtils::SetGuidField64(Item, ItemField::OWNER, Owner);
+        WowTestUtils::SetGuidField64(Player, Field, Guid);
+    };
+    CreateItem(Stone, 2862, 2, PlayerField::PACK_SLOT_START);
+    CreateItem(Spare, 2589, 2, PlayerField::PACK_SLOT_START + 2);
+    CreateItem(Sword, 25, 1, PlayerField::INV_SLOT_HEAD + 2 * PlayerField::EQUIPMENT_SLOT_MAINHAND);
+    H.ItemTemplates.FindOrAdd(2862).Name = TEXT("Rough Sharpening Stone");
+    H.ItemTemplates.FindOrAdd(25).Name = TEXT("Worn Shortsword");
+    H.ItemTemplates.FindOrAdd(25).InventoryType = 21;
+    H.ItemTemplates.FindOrAdd(2589).Name = TEXT("Linen Cloth");
+
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &E;
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize Lua"), Lua.Initialize(false))) return false;
+    WowLuaApi::RegisterAll(Lua.GetState());
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    const auto Check = [&](const TCHAR* Label, const TCHAR* Code) {
+        return TestTrue(Label, Lua.ExecuteString(Code, TEXT("=SecureItemActions")));
+    };
+    uint32 Opcode = 0;
+    TArray<uint8> Wire;
+    const auto InQueue = [&] { return WowTestUtils::DequeueClientPacket(*Socket, Opcode, Wire); };
+
+    Check(TEXT("Bag IDs map to equipment slots and reject special containers"), TEXT(R"lua(
+        assert(ContainerIDToInventoryID(1)==20 and ContainerIDToInventoryID(4)==23)
+        assert(ContainerIDToInventoryID(5)==68 and ContainerIDToInventoryID(11)==74)
+        assert(not pcall(ContainerIDToInventoryID,0) and not pcall(ContainerIDToInventoryID,-2))
+    )lua"));
+    Check(TEXT("Virtual item is an action payload and cannot equip or trade"), TEXT(R"lua(
+        PickupItem('Rough Sharpening Stone')
+        local kind,id,link = GetCursorInfo()
+        assert(kind=='item' and id==2862 and link:find('item:2862:',1,true) and not CursorHasItem())
+        DropItemOnUnit('player')
+        DropItemOnUnit('party1')
+        assert(select(2,GetCursorInfo())==2862)
+    )lua"));
+    TestFalse(TEXT("Virtual pickup and drop have no inventory packets"), InQueue());
+    Check(TEXT("The same cursor can place an item reference on the action bar"), TEXT("PlaceAction(12); assert(not GetCursorInfo())"));
+    TestTrue(TEXT("Only the action assignment is sent"), InQueue() && Opcode == WowOpcode::CMSG_SET_ACTION_BUTTON && !InQueue());
+
+    Connection->SendUseItem(255, 23, Stone, 2828);
+    Check(TEXT("Canceling the target mode leaves the source untouched"), TEXT(R"lua(
+        assert(SpellCanTargetItem()==1 and SpellIsTargeting())
+        SpellTargetItem('no such inventory item')
+        assert(SpellCanTargetItem()==1)
+        SpellStopTargeting()
+        SpellTargetItem(25)
+        assert(SpellCanTargetItem()==nil and not SpellIsTargeting() and GetItemCount(2862)==2)
+    )lua"));
+    TestFalse(TEXT("Cancel sends no cast or use"), InQueue());
+
+    Connection->SendUseItem(255, 23, Stone, 2828);
+    Check(TEXT("Spell target resolves an equipped item through its real link"), TEXT(R"lua(
+        local sword = assert(GetInventoryItemLink('player',16))
+        SpellTargetItem(sword)
+        assert(not SpellIsTargeting() and GetItemCount(2862)==2)
+    )lua"));
+    if (!TestTrue(TEXT("One submitted item use"), InQueue() && Opcode == WowOpcode::CMSG_USE_ITEM)) return false;
+    FPacketReader Reader(Wire);
+    TestEqual(TEXT("Source bag"), uint32(Reader.ReadU8()), 255u);
+    TestEqual(TEXT("Source position"), uint32(Reader.ReadU8()), 23u);
+    const uint8 FirstCast = Reader.ReadU8();
+    TestEqual(TEXT("Authoritative spell ID"), Reader.ReadU32(), 2828u);
+    TestEqual(TEXT("The source identifies the stone"), Reader.ReadU64(), Stone);
+    TestEqual(TEXT("No glyph slot"), Reader.ReadU32(), 0u);
+    TestEqual(TEXT("Ordinary cast flags"), uint32(Reader.ReadU8()), 0u);
+    TestEqual(TEXT("Item target mask"), Reader.ReadU32(), 0x10u);
+    TestEqual(TEXT("The target is the sword, not its item entry"), Reader.ReadPackedGuid(), Sword);
+    TestTrue(TEXT("The cast was registered and only one packet was sent"),
+        H.LocalCastRequests.FindRef(FirstCast) == 2828 && Reader.Remaining() == 0 && !InQueue());
+
+    Connection->SendUseItem(255, 23, Stone, 2828);
+    Check(TEXT("Name prefixes select the same weapon and repeated targeting only sends once"),
+        TEXT("SpellTargetItem('Worn Short'); SpellTargetItem(25)"));
+    TestTrue(TEXT("Next cast has a new counter and still one request"),
+        InQueue() && Opcode == WowOpcode::CMSG_USE_ITEM && Wire.IsValidIndex(2) &&
+        Wire[2] == uint8(FirstCast + 1) && !InQueue());
+
+    constexpr uint64 WrongEnchant = 0x4000000000000224ULL, WrongGem = 0x4000000000000225ULL;
+    constexpr uint64 WrongProperty = 0x4000000000000226ULL, WrongSeed = 0x4000000000000227ULL;
+    constexpr uint64 Desired = 0x4000000000000228ULL, Plain = 0x4000000000000229ULL;
+    Player.SetField(UnitField::LEVEL, 14);
+    uint16 Field = PlayerField::PACK_SLOT_START + 4;
+    for (const uint64 Guid : {WrongEnchant, WrongGem, WrongProperty, WrongSeed, Desired, Plain})
+    {
+        CreateItem(Guid, 25, 1, Field);
+        Field += 2;
+        if (Guid == Plain) continue;
+        auto* Instance = E.FindItem(Guid);
+        Instance->SetField(ItemField::ENCHANTMENT_1_1, Guid == WrongEnchant ? 1900u : 908u);
+        Instance->SetField(ItemField::ENCHANTMENT_3_1, 2725);
+        Instance->SetField(ItemField::ENCHANTMENT_4_1, Guid == WrongGem ? 2728u : 2734u);
+        Instance->SetField(ItemField::ENCHANTMENT_5_1, 2764);
+        Instance->SetField(ItemField::RANDOM_PROPERTIES_ID, uint32(Guid == WrongProperty ? 7 : -7));
+        Instance->SetField(ItemField::PROPERTY_SEED, Guid == WrongSeed ? 82u : 81u);
+    }
+    Check(TEXT("Physical bag links preserve permanent enchant, raw gem enchants, and signed suffix/seed"), TEXT(R"lua(
+        QAActualLink = assert(GetContainerItemLink(0,7))
+        assert(QAActualLink:find('item:25:908:2725:2734:2764:0:-7:81:14',1,true))
+        assert(select(7,GetContainerItemInfo(0,7)) == QAActualLink)
+        PickupContainerItem(0,7)
+        assert(select(3,GetCursorInfo()) == QAActualLink); ClearCursor()
+    )lua"));
+    const auto ExpectTarget = [&](const TCHAR* Label, const TCHAR* Code, uint64 Expected)
+    {
+        Connection->SendUseItem(255, 23, Stone, 2828);
+        Check(Label, Code);
+        if (!TestTrue(TEXT("One item-use request carries the resolved item link"), InQueue() && Opcode == WowOpcode::CMSG_USE_ITEM))
+            return;
+        FPacketReader TargetReader(Wire);
+        TargetReader.Skip(24);
+        TestEqual(TEXT("Exact physical item GUID"), TargetReader.ReadPackedGuid(), Expected);
+        TestTrue(TEXT("The source stack is still server-owned and only one request was submitted"),
+            !InQueue() && E.FindItem(Stone)->GetStackCount() == 2);
+    };
+    ExpectTarget(TEXT("A link skips earlier copies that differ in enchant, socket, property sign or seed"),
+        TEXT("SpellTargetItem(QAActualLink)"), Desired);
+    ExpectTarget(TEXT("Zero fields in a physical link still identify the plain copy"),
+        TEXT("SpellTargetItem(GetContainerItemLink(0,8))"), Plain);
+    ExpectTarget(TEXT("A partial stock item string matches its supplied raw socket and affix fields"),
+        TEXT("SpellTargetItem('item:25:908:2725:2734:2764:0:-7:81')"), Desired);
+    WowTestUtils::SetGuidField64(Player, PlayerField::INV_SLOT_HEAD + 2 * PlayerField::EQUIPMENT_SLOT_MAINHAND, Desired);
+    Check(TEXT("The same physical item yields the same bag and equipment link"),
+        TEXT("assert(GetInventoryItemLink('player',16) == QAActualLink)"));
+    WowTestUtils::SetGuidField64(Player, PlayerField::INV_SLOT_HEAD + 2 * PlayerField::EQUIPMENT_SLOT_MAINHAND, Sword);
+    Connection->SendUseItem(255, 23, Stone, 2828);
+    Check(TEXT("A vanished affix seed can never silently select another copy"), TEXT(R"lua(
+        SpellTargetItem((QAActualLink:gsub(':81:14', ':85:14')))
+        assert(SpellIsTargeting()); SpellStopTargeting()
+    )lua"));
+    TestFalse(TEXT("No packet for the unmatched detailed link"), InQueue());
+
+    using EConfirmation = UWowConnectionManager::EItemSpellConfirmation;
+    Connection->SendUseItem(255, 23, Stone, 2828);
+    Connection->SetItemSpellConfirmation(Sword, EConfirmation::Replace);
+    E.FindItem(Sword)->SetField(ItemField::ENCHANTMENT_1_1 + 3, 40);
+    TestTrue(TEXT("A changed target invalidates the displayed confirmation"),
+        !Connection->ConfirmItemSpell(EConfirmation::Replace) && Connection->HasPendingItemSpell() && !InQueue());
+    Connection->CancelItemSpell();
+    TestFalse(TEXT("Cancel invalidates all pending confirmations"), Connection->ConfirmItemSpell(EConfirmation::Replace));
+
+    Check(TEXT("A real item dropped on the cooperating party member opens trade"), TEXT(R"lua(
+        PickupContainerItem(0,1)
+        assert(CursorHasItem())
+        DropItemOnUnit('party1')
+    )lua"));
+    TestTrue(TEXT("Trade request snapshots the specific cursor item"),
+        InQueue() && Opcode == WowOpcode::CMSG_INITIATE_TRADE
+        && H.CurrentTrade.CursorItemOnOpen == Stone && H.CurrentTrade.CursorCountOnOpen == 2);
+    Check(TEXT("Changing the held item before trade opens leaves the new item on the cursor"), TEXT(R"lua(
+        ClearCursor()
+        PickupContainerItem(0,2)
+        assert(select(2,GetCursorInfo())==2589)
+    )lua"));
+    H.CurrentTrade.bTradeOpen = true;
+    Connection->TickTradeState();
+    TestTrue(TEXT("Opening trade cannot offer a replacement cursor item"),
+        !InQueue() && Connection->GetCursorItem() && Connection->GetCursorItem()->Guid == Spare);
+
+    Check(TEXT("Dropping that physical item again while trading explicitly offers it"),
+        TEXT("DropItemOnUnit('party1'); assert(not CursorHasItem())"));
+    TestTrue(TEXT("Open trade receives a single slot offer without consuming any stack"),
+        InQueue() && Opcode == WowOpcode::CMSG_SET_TRADE_ITEM &&
+        Wire == TArray<uint8>({0,255,24}) && !InQueue() &&
+        E.FindItem(Spare)->GetStackCount() == 2 && E.FindItem(Stone)->GetStackCount() == 2);
+    Lua.Shutdown();
+    return true;
+}
+#endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTradeProposalReplies, "WowUnreal.Network.TradeProposalReplies",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -1523,6 +1788,67 @@ bool FLuaSplitContainerItemQueuesSplitPacket::RunTest(const FString& Parameters)
 
     WowTestUtils::ClearLuaContext(LuaVM);
     LuaVM.Shutdown();
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowKeyringLuaTest, "WowUnreal.UI.KeyringSlots",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowKeyringLuaTest::RunTest(const FString&)
+{
+    auto* Connection = NewObject<UWowConnectionManager>();
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, 0);
+    auto& Handler = Connection->PacketHandler;
+    auto& Entities = Handler.EntityManager;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::PLAYER);
+    constexpr uint64 First = 0x4000000000000061ULL, Last = 0x4000000000000062ULL;
+    const auto Place = [&](uint64 Guid, uint32 Entry, uint16 Field)
+    {
+        auto& Item = Entities.PromoteToTyped(Guid, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+        Item.Entry = Entry;
+        Item.SetField(ItemField::STACK_COUNT, 1);
+        WowTestUtils::SetGuidField64(Item, ItemField::OWNER, Player.Guid);
+        auto& Info = Handler.ItemTemplates.Add(Entry);
+        Info.Id = Entry;
+        Info.Name = Entry == 7146 ? TEXT("The Scarlet Key") : TEXT("Shadowforge Key");
+        WowTestUtils::SetGuidField64(Player, Field, Guid);
+    };
+    Place(First, 7146, PlayerField::KEYRING_SLOT_START);
+    Place(Last, 11000, PlayerField::KEYRING_SLOT_END - 1);
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize Lua"), Lua.Initialize())) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection;
+    Context.EntityManager = &Entities;
+    WowTestUtils::SetLuaContext(Lua, Context);
+
+    TestTrue(TEXT("Keyring UI reads the first and last physical keys only"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            assert(GetContainerNumSlots(-2)==32 and HasKey())
+            assert(KeyRingButtonIDToInvSlotID(1)==87 and KeyRingButtonIDToInvSlotID(32)==118)
+            assert(KeyRingButtonIDToInvSlotID('2')==88 and not pcall(KeyRingButtonIDToInvSlotID,'bogus'))
+            assert(GetContainerItemID(-2,1)==7146 and GetContainerItemID(-2,32)==11000)
+            assert(GetInventoryItemID('player',KeyRingButtonIDToInvSlotID(32))==11000)
+            assert(GetInventoryItemLink('player',KeyRingButtonIDToInvSlotID(1)):find('|Hitem:7146:',1,true))
+            assert(GetContainerItemID(-2,0)==nil and GetContainerItemID(-2,33)==nil and GetContainerItemID(0,1)==nil)
+            PickupContainerItem(-2,1)
+            assert(CursorHasItem())
+            PickupContainerItem(-2,33)
+            assert(CursorHasItem())
+        )LUA")));
+    uint32 Opcode = 0;
+    TArray<uint8> Payload;
+    TestFalse(TEXT("Picking up a key and rejecting an out-of-range slot use no wire packet"),
+        WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload));
+    TestTrue(TEXT("Picking a valid backpack destination runs the existing swap"),
+        Lua.ExecuteString(TEXT("PickupContainerItem(0,1)")));
+    TestTrue(TEXT("The keyring swap carries the exact key and backpack wire positions"),
+        WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload)
+            && Opcode == WowOpcode::CMSG_SWAP_ITEM && Payload == TArray<uint8>({255, 23, 255, 86}));
+    TestTrue(TEXT("No optimistic move while awaiting the server inventory update"),
+        Lua.ExecuteString(TEXT("assert(GetContainerItemID(-2,1)==7146 and GetContainerItemID(0,1)==nil)")));
+    WowTestUtils::ClearLuaContext(Lua);
     return true;
 }
 
@@ -2208,6 +2534,20 @@ bool FWowAutoAttackTargetPreference::RunTest(const FString&)
     return true;
 }
 
+static void SetUpOwnedPetActionBar(UWowConnectionManager& Connection, uint64 PetGuid)
+{
+    auto& Entities = Connection.PacketHandler.EntityManager;
+    constexpr uint32 PlayerGuid = 7;
+    Entities.LocalPlayerGuid = PlayerGuid;
+    auto& Player = Entities.PromoteToTyped(PlayerGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(UnitField::SUMMON, uint32(PetGuid & MAX_uint32));
+    Player.SetField(UnitField::SUMMON + 1, uint32(PetGuid >> 32));
+    auto& Pet = Entities.PromoteToTyped(PetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Pet.SetField(UnitField::SUMMONEDBY, PlayerGuid);
+    Pet.SetField(UnitField::HEALTH, 100);
+    Connection.PacketHandler.PetActionBar.PetGuid = PetGuid;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLuaPetActionInfoReflectsPetBarState, "WowUnreal.UI.LuaPetActionInfoReflectsPetBarState",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FLuaPetActionInfoReflectsPetBarState::RunTest(const FString& Parameters)
@@ -2219,7 +2559,7 @@ bool FLuaPetActionInfoReflectsPetBarState::RunTest(const FString& Parameters)
         return false;
     }
 
-    Connection->PacketHandler.PetActionBar.PetGuid = 0x1020304050607080ULL;
+    SetUpOwnedPetActionBar(*Connection, 0x1020304050607080ULL);
     Connection->PacketHandler.PetActionBar.ReactState = static_cast<uint8>(WowPetReactState::DEFENSIVE);
     Connection->PacketHandler.PetActionBar.ActionSlots[0].SetPackedData(
         WowPetCommand::ATTACK | (static_cast<uint32>(WowPetActionType::COMMAND) << 24));
@@ -2312,7 +2652,7 @@ bool FLuaCastPetActionQueuesPetPacket::RunTest(const FString& Parameters)
         return false;
     }
 
-    Connection->PacketHandler.PetActionBar.PetGuid = PetGuid;
+    SetUpOwnedPetActionBar(*Connection, PetGuid);
     Connection->PacketHandler.PetActionBar.ActionSlots[0].SetPackedData(
         WowPetCommand::ATTACK | (static_cast<uint32>(WowPetActionType::COMMAND) << 24));
     Connection->PacketHandler.OnSendPacket.BindLambda([WorldSocket](uint32 Opcode, const TArray<uint8>& Payload)
@@ -2382,10 +2722,9 @@ bool FLuaTogglePetAutocastQueuesAutocastPacket::RunTest(const FString& Parameter
         return false;
     }
 
-    Connection->PacketHandler.PetActionBar.PetGuid = PetGuid;
+    SetUpOwnedPetActionBar(*Connection, PetGuid);
     Connection->PacketHandler.PetActionBar.ActionSlots[0].SetPackedData(
         SpellId | (static_cast<uint32>(WowPetActionType::DISABLED) << 24));
-    Connection->PacketHandler.EntityManager.PromoteToTyped(PetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
     Connection->PacketHandler.OnSendPacket.BindLambda([WorldSocket](uint32 Opcode, const TArray<uint8>& Payload)
     {
         WorldSocket->SendPacket(Opcode, Payload);

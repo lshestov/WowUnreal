@@ -6,6 +6,7 @@
 #include "Styling/SlateTypes.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WowEntity.h"
+#include "WowTextBlock.h"
 
 class SScrollBox;
 class SButton;
@@ -35,6 +36,7 @@ public:
     SLATE_END_ARGS()
 
     void Construct(const FArguments& InArgs);
+    virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
     void SetPresentation(class UWowUIManager& UI, const FString& Name, uint64 QuestUnitGuid);
     void PrepareItems(class UWowUIManager& UI, class UWowConnectionManager* Connection, const FWowQuestDetails& Quest);
 
@@ -108,6 +110,18 @@ private:
     FReply OnDeclineClicked();
     FReply OnCompleteClicked();
     FReply OnRewardItemClicked(int32 RewardIndex);
+
+    TStrongObjectPtr<UWowTextBlock> OfferGradient;
+    TSharedPtr<class SOverlay> OfferDescriptionLayer;
+    TSharedPtr<SWidget> OfferGradientWidget;
+    TSharedPtr<class STextBlock> OfferDescription;
+    int32 OfferFooterStart = INDEX_NONE;
+    int32 OfferGradientStart = 0;
+    float OfferRevealTime = 0.f;
+    float OfferFooterTime = 0.f;
+    void BeginOfferReveal(const TSharedRef<STextBlock>& Description);
+    void UpdateOfferFooter(float Opacity);
+    void ResetOfferReveal();
 
     /** Generate quest text content */
     void RefreshContent();

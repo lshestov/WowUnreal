@@ -124,6 +124,16 @@ bool FIdleWowInventoryFailureTest::RunTest(const FString&)
             CancelPendingEquip(InventoryPrompts[1]); assert(not CursorHasItem() and GetContainerItemID(0,1)==2572)
         )LUA")));
 
+    TestTrue(TEXT("The dead-panel error uses the stock localized one-string event and UIErrorsFrame"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local events = {}
+            local probe = CreateFrame('Frame')
+            probe:RegisterEvent('UI_ERROR_MESSAGE')
+            probe:SetScript('OnEvent',function(_,event,...) events[#events+1]={n=select('#',...),...} end)
+            assert(select('#',NotWhileDeadError())==0)
+            assert(#events==1 and events[1].n==1 and events[1][1]==ERR_PLAYER_DEAD)
+            assert(UIErrorsFrame:GetMessageInfo(UIErrorsFrame:GetNumMessages())==ERR_PLAYER_DEAD)
+        )LUA")));
     WowLuaApi::ClearContext(Lua.GetState());
     return true;
 }

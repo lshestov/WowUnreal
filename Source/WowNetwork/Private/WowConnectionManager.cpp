@@ -793,10 +793,22 @@ void UWowConnectionManager::PickupActionCursor(int32 SlotIndex)
     BroadcastActionButtonsChanged();
 }
 
+void UWowConnectionManager::PickupVirtualItemCursor(uint32 ItemId, const FString& ItemLink)
+{
+    CancelGlyphUse();
+    CancelItemSpell();
+    CancelGroundSpell();
+    CancelFriendlySpell();
+    HoldActionCursor(ItemId && ItemId <= 0x00FFFFFFu ? ItemId | (uint32(ACTION_BUTTON_TYPE_ITEM) << 24) : 0);
+    CursorPayload.Detail = ItemLink;
+    OnCursorChanged.Broadcast();
+}
+
 void UWowConnectionManager::PickupBagItemCursor(uint8 SourceBag, uint8 SourceSlot, int32 ItemId, const FString& ItemLink, uint32 SplitCount)
 {
     const auto* Item=ResolveCursorSource(SourceBag,SourceSlot);
     if(!Item || IsItemInOutgoingMail(Item->Guid) || IsItemInTrade(Item->Guid) || Item->Entry!=uint32(ItemId) || Item->GetStackCount()<=0 || SplitCount>=uint32(Item->GetStackCount())) return;
+    ClearPendingCursorTradeOffer();
     CancelGlyphUse(); CancelItemSpell(); CursorPayload=FCursorPayloadState(); CursorPayload.SourceItemGuid=Item->Guid;
     CursorPayload.Type = ECursorPayloadType::Item;
     CursorPayload.PrimaryId = ItemId;
@@ -814,6 +826,7 @@ void UWowConnectionManager::PickupInventoryItemCursor(uint8 InventorySlot, int32
 {
     const auto* Item=InventorySlot<23?ResolveCursorSource(255,InventorySlot):nullptr;
     if(!Item || IsItemInOutgoingMail(Item->Guid) || IsItemInTrade(Item->Guid) || Item->Entry!=uint32(ItemId) || Item->GetStackCount()<=0) return;
+    ClearPendingCursorTradeOffer();
     CancelGlyphUse(); CancelItemSpell(); CursorPayload=FCursorPayloadState(); CursorPayload.SourceItemGuid=Item->Guid;
     CursorPayload.Type = ECursorPayloadType::Item;
     CursorPayload.PrimaryId = ItemId;
@@ -827,8 +840,15 @@ void UWowConnectionManager::PickupInventoryItemCursor(uint8 InventorySlot, int32
     OnCursorChanged.Broadcast();
 }
 
+void UWowConnectionManager::ClearPendingCursorTradeOffer()
+{
+    PacketHandler.CurrentTrade.CursorItemOnOpen = 0;
+    PacketHandler.CurrentTrade.CursorCountOnOpen = 0;
+}
+
 void UWowConnectionManager::ClearCursorPayload()
 {
+    ClearPendingCursorTradeOffer();
     CursorPayload = FCursorPayloadState();
     OnCursorChanged.Broadcast();
 }
@@ -898,7 +918,7 @@ bool UWowConnectionManager::GetCursorInfo(FString& OutType, int32& OutId, FStrin
         }
         OutType = CursorPayload.ActionType == ACTION_BUTTON_TYPE_ITEM ? TEXT("item") : TEXT("macro");
         OutId = CursorPayload.PrimaryId;
-        OutDetail.Empty();
+        OutDetail = CursorPayload.Detail;
         return true;
     }
 
@@ -1439,11 +1459,22 @@ void UWowConnectionManager::SendUseItem(uint8 Bag,uint8 Slot,uint64 ItemGuid,uin
     if(TargetMask != ItemUseGameObjectTarget && GlyphSocket<0 && BeginItemSpell(SpellId,ItemGuid,Bag,Slot)) return;
     if(GlyphSocket<0) if(const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId)) for(const uint32 Effect:Spell->Effect) if(Effect==74) { BeginGlyphUse(Bag,Slot,ItemGuid,SpellId); return; }
     if(GlyphSocket>=6) return;
-    const uint8 Count=NextSpellCastCount++; PacketHandler.CastFailures.Remove(PacketHandler.EntityManager.LocalPlayerGuid); PacketHandler.LocalCastRequests.Add(Count,SpellId); OnLocalCastSent.ExecuteIfBound(SpellId,Count);
+    SendResolvedItemUse(Bag, Slot, ItemGuid, SpellId, ExplicitTargetGuid, TargetMask, GlyphSocket < 0 ? 0 : GlyphSocket);
+}
+
+void UWowConnectionManager::SendResolvedItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
+    uint64 ExplicitTargetGuid, uint32 TargetMask, uint32 GlyphSocket)
+{
+    const uint8 Count = NextSpellCastCount++;
+    PacketHandler.CastFailures.Remove(PacketHandler.EntityManager.LocalPlayerGuid);
+    PacketHandler.LocalCastRequests.Add(Count, SpellId);
+    OnLocalCastSent.ExecuteIfBound(SpellId, Count);
     if (const auto* Item = PacketHandler.EntityManager.FindItem(ItemGuid))
         PacketHandler.TrackLocalSpellCooldownRequest(Count, SpellId, ItemGuid, Item->Entry);
-    WorldSocket->SendPacket(WowOpcode::CMSG_USE_ITEM, BuildTargetedUseItemPacket(Bag, Slot, ItemGuid, SpellId,
-        ExplicitTargetGuid, TargetMask, GlyphSocket < 0 ? 0 : GlyphSocket, Count));
+    WorldSocket->SendPacket(WowOpcode::CMSG_USE_ITEM,
+        BuildTargetedUseItemPacket(Bag, Slot, ItemGuid, SpellId, ExplicitTargetGuid, TargetMask, GlyphSocket, Count));
+    UE_LOG(LogWowNet, Log, TEXT("Use item spell %u: source=%llu target=%llu mask=0x%04x castCount=%u"),
+        SpellId, ItemGuid, ExplicitTargetGuid, TargetMask, Count);
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1550,7 +1581,11 @@ void UWowConnectionManager::SendInitiateTrade(int64 TargetGuidToTrade)
     PacketHandler.CurrentTrade = FWowTradeState{};
     PacketHandler.CurrentTrade.TraderGuid = Guid;
     PacketHandler.CurrentTrade.bLocallyInitiated = true;
-    PacketHandler.CurrentTrade.UseCursorOnOpen=HasCursorItemPayload();
+    if (const auto* Item = GetCursorItem())
+    {
+        PacketHandler.CurrentTrade.CursorItemOnOpen = Item->Guid;
+        PacketHandler.CurrentTrade.CursorCountOnOpen = GetCursorItemCount();
+    }
     UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_INITIATE_TRADE for player %llu"), Guid);
 }
 

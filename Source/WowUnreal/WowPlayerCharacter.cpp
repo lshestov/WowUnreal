@@ -163,6 +163,10 @@ void AWowPlayerCharacter::Tick(float DeltaTime)
 	SampleFlightLookPitch();
 	ApplyCameraZoomPreference();
 
+    if (!AutoFollowDirection.IsNearlyZero() && !IsMoveInputIgnored() && !bServerSplineMovement
+        && GetCharacterMovement()->IsMovingOnGround())
+        AddMovementInput(AutoFollowDirection);
+
 	// Auto-run: inject forward movement each tick
 	if (bIsAutoRunning && !bServerSplineMovement && bRealmInputAllowed && !bRealmKnockback)
 	{
@@ -261,6 +265,10 @@ void AWowPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 
 void AWowPlayerCharacter::OnMove(const FInputActionValue& Value)
 {
+
+    if (!Value.Get<FVector2D>().IsNearlyZero() && !IsMoveInputIgnored())
+        if (auto* PlayerController = Cast<AWowGameplayController>(GetController()))
+            PlayerController->CancelAutoFollow();
     if (auto* Mover = ControlledUnitMovement.Get())
     {
         const auto* PC = GetController();
@@ -309,6 +317,7 @@ uint32 AWowPlayerCharacter::GetHorizontalMovementInputFlags() const
 {
 	if (IsMoveInputIgnored()) return 0;
 	if (bIsAutoRunning) return WowMovementFlags::FORWARD;
+	if (!AutoFollowDirection.IsNearlyZero() && GetCharacterMovement()->IsMovingOnGround()) return WowMovementFlags::FORWARD;
 
 	uint32 Flags = 0;
 	if (HorizontalMovementInput.Y > 0.0) Flags |= WowMovementFlags::FORWARD;
@@ -316,6 +325,12 @@ uint32 AWowPlayerCharacter::GetHorizontalMovementInputFlags() const
 	if (HorizontalMovementInput.X > 0.0) Flags |= WowMovementFlags::STRAFE_RIGHT;
 	else if (HorizontalMovementInput.X < 0.0) Flags |= WowMovementFlags::STRAFE_LEFT;
 	return Flags;
+}
+
+void AWowPlayerCharacter::SetAutoFollowDirection(const FVector& Direction)
+{
+    AutoFollowDirection = Direction;
+    if (!Direction.IsNearlyZero()) GetCharacterMovement()->bOrientRotationToMovement = true;
 }
 
 void AWowPlayerCharacter::ClearHorizontalMovementInput()
@@ -558,6 +573,9 @@ FVector AWowPlayerCharacter::ApplyFlightPitch(const FVector& PlanarForward) cons
 
 void AWowPlayerCharacter::OnJumpPressed()
 {
+    if (!IsMoveInputIgnored())
+        if (auto* PlayerController = Cast<AWowGameplayController>(GetController()))
+            PlayerController->CancelAutoFollow();
 	if (auto* Mover = ControlledUnitMovement.Get()) Mover->Jump();
 	else Jump();
 }
@@ -818,6 +836,8 @@ void AWowPlayerCharacter::OnToggleAutoRun()
 {
     if (auto* Mover = ControlledUnitMovement.Get()) { Mover->OnToggleAutoRun(); return; }
     if (bAwaitingSpiritRelease || bServerSplineMovement || IsMoveInputIgnored()) return;
+    if (auto* PlayerController = Cast<AWowGameplayController>(GetController()))
+        PlayerController->CancelAutoFollow();
 	bIsAutoRunning = !bIsAutoRunning;
 	if (bIsAutoRunning)
 	{

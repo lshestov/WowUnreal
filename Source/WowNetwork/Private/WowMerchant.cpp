@@ -111,12 +111,19 @@ int32 FWowPacketHandler::ItemRefundSeconds(uint64 Guid) const
     const double Played=TotalPlayedTime+FMath::Max(0.,FPlatformTime::Seconds()-PlayedTimeReceived);
     return FMath::Clamp(int32(Info->PurchasePlayedTime+7200.-Played),0,7200);
 }
+void UWowConnectionManager::RequestPlayedTime(bool bNotifyLua)
+{
+    if (!WorldSocket || State != EWowSessionState::WorldInGame || (!bNotifyLua && PacketHandler.PlayedTimeRequested)) return;
+    PacketHandler.PlayedTimeRequested = true;
+    WorldSocket->SendPacket(WowOpcode::CMSG_PLAYED_TIME, {uint8(bNotifyLua ? 1 : 0)});
+}
+
 void UWowConnectionManager::RequestItemRefundInfo(uint64 Guid)
 {
     const auto* Item=PacketHandler.EntityManager.FindItem(Guid);
     if(!WorldSocket || State!=EWowSessionState::WorldInGame || !Item || !(Item->GetField(ItemField::FLAGS)&0x1000) || PacketHandler.RequestedItemRefunds.Contains(Guid)) return;
     PacketHandler.RequestedItemRefunds.Add(Guid);
-    if(!PacketHandler.PlayedTimeRequested) { PacketHandler.PlayedTimeRequested=true; WorldSocket->SendPacket(0x01CC,{0}); }
+    RequestPlayedTime(false);
     TArray<uint8> Data; Append(Data,Guid); WorldSocket->SendPacket(0x04B3,Data);
 }
 bool UWowConnectionManager::SendItemRefund(uint64 Guid)

@@ -1,0 +1,199 @@
+{
+  "description": "Stock bag portrait tooltip and secure target button distinguish virtual references from real items",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 1,
+  "qaLevel": 14,
+  "qaGm": true,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(2,UnitClass('player'))=='WARRIOR' and not UnitInVehicle('player'))\nQAItem={}\nfunction QAItem.slot(id)\n    for slot=1,GetContainerNumSlots(0) do\n        local link=GetContainerItemLink(0,slot)\n        if link and tonumber(link:match('item:(%d+)'))==id then return slot end\n    end\nend"
+    },
+    {
+      "op": "lua",
+      "code": "if GetInventoryItemID('player',20)~=4496 and not QAItem.slot(4496)\n    then SendChatMessage('.additem 4496 1','SAY') end\nif GetInventoryItemID('player',16)~=25 and not QAItem.slot(25)\n    then SendChatMessage('.additem 25 1','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(GetInventoryItemID('player',20)==4496 or QAItem.slot(4496)) and (GetInventoryItemID('player',16)==25 or QAItem.slot(25))",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetActionBarPage()==1 and not HasAction(12))\nif GetInventoryItemID('player',20)~=4496 then UseContainerItem(0,assert(QAItem.slot(4496))) end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',20)==4496",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "if GetInventoryItemID('player',16) then PickupInventoryItem(16); PutItemInBackpack() end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not GetInventoryItemID('player',16) and QAItem.slot(25)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(ContainerIDToInventoryID(1)==20 and ContainerIDToInventoryID(11)==74)\nassert(not pcall(ContainerIDToInventoryID,0) and not pcall(ContainerIDToInventoryID,-2))\nOpenBag(1)\nlocal target=CreateFrame('Button','QAItemDropOnSelf',UIParent,'SecureActionButtonTemplate')\ntarget:SetPoint('CENTER',UIParent,'CENTER',-155,50)\ntarget:SetSize(55,40)\ntarget:SetFrameStrata('DIALOG')\ntarget:SetNormalTexture('Interface\\\\Buttons\\\\UI-Quickslot2')\ntarget:RegisterForClicks('LeftButtonUp')\ntarget:SetAttribute('type','target')\ntarget:SetAttribute('unit','player')\nQAItem.count=GetItemCount(25)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() for i=1,NUM_CONTAINER_FRAMES do\n            local frame=_G['ContainerFrame'..i]\n            if frame and frame:IsShown() and frame:GetID()==1 then\n                QABagPortrait=frame:GetName()..'PortraitButton'; return true\n            end\n        end end)()",
+      "timeout": 12
+    },
+    {
+      "op": "hover_frame",
+      "nameFromGlobal": "QABagPortrait"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GameTooltip:IsShown()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local name,link=GameTooltip:GetItem()\n            assert(name=='Small Brown Pouch' and link and link:find('item:4496:',1,true))"
+    },
+    {
+      "op": "capture",
+      "name": "equipped-bag-tooltip"
+    },
+    {
+      "op": "lua",
+      "code": "CloseBag(1)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE item-virtual')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupItem('item:25')\nlocal kind,id,link=GetCursorInfo()\nassert(kind=='item' and id==25 and link and not CursorHasItem())"
+    },
+    {
+      "op": "click_frame",
+      "name": "QAItemDropOnSelf"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not GetInventoryItemID('player',16) and GetItemCount(25)==QAItem.count and select(2,GetCursorInfo())==25)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE item-virtual-action')"
+    },
+    {
+      "op": "lua",
+      "code": "PlaceAction(12); assert(not GetCursorInfo() and select(2,GetActionInfo(12))==25)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE item-physical-drop')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupContainerItem(0,assert(QAItem.slot(25))); assert(CursorHasItem())"
+    },
+    {
+      "op": "click_frame",
+      "name": "QAItemDropOnSelf"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',16)==25 and not CursorHasItem() and GetItemCount(25)==QAItem.count",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "physical-item-equipped"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE item-cleanup')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupAction(12); ClearCursor(); assert(not HasAction(12))"
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "item-virtual-0128",
+      "opcode": "0128",
+      "direction": "tx",
+      "phase": "item-virtual",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "item-virtual-010A",
+      "opcode": "010A",
+      "direction": "tx",
+      "phase": "item-virtual",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "item-virtual-action-0128",
+      "opcode": "0128",
+      "direction": "tx",
+      "phase": "item-virtual-action",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "item-virtual-action-010A",
+      "opcode": "010A",
+      "direction": "tx",
+      "phase": "item-virtual-action",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "item-physical-drop-0128",
+      "opcode": "0128",
+      "direction": "tx",
+      "phase": "item-physical-drop",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "item-physical-drop-010A",
+      "opcode": "010A",
+      "direction": "tx",
+      "phase": "item-physical-drop",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "item-cleanup-0128",
+      "opcode": "0128",
+      "direction": "tx",
+      "phase": "item-cleanup",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "item-cleanup-010A",
+      "opcode": "010A",
+      "direction": "tx",
+      "phase": "item-cleanup",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ]
+}

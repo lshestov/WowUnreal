@@ -77,7 +77,11 @@ def inspect_client_log(path: Path) -> dict:
                     result['onUpdateErrors'].append(update)
                 critical_error = (category in ('LogWindows', 'LogOutputDevice') and severity == 'Error'
                                   and message == '=== Critical error: ===')
-                if severity == 'Fatal' or project_error or disabled_update or critical_error:
+                # The frame can still receive a click when its artwork failed to load.
+                missing_texture = (category == 'LogWowFrame' and severity == 'Warning'
+                                   and message.startswith(('Failed to read UI texture:', 'Failed to parse UI texture:',
+                                                           'Failed to create UI texture:')))
+                if severity == 'Fatal' or project_error or disabled_update or critical_error or missing_texture:
                     group = error_groups.setdefault((category, severity), {
                         'category': category, 'severity': severity, 'count': 0, 'firstLogLine': line_number,
                     })

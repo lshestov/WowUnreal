@@ -2951,6 +2951,39 @@ bool FHudItemComparison::RunTest(const FString&)
         Player.SetField(PlayerField::INV_SLOT_HEAD+Slot*2,uint32(Guid&0xffffffffull)); Player.SetField(PlayerField::INV_SLOT_HEAD+Slot*2+1,uint32(Guid>>32));
     };
     Equip(15,1002); Equip(16,1003); Equip(10,1005); Equip(11,1006);
+    constexpr uint64 CopyGuid = 0x4000000000010002ULL;
+    auto& Copy = Entities.PromoteToTyped(CopyGuid, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    Copy.Entry = 1002;
+    Copy.SetField(ItemField::STACK_COUNT, 1);
+    Player.SetField(PlayerField::PACK_SLOT_START, uint32(CopyGuid & MAX_uint32));
+    Player.SetField(PlayerField::PACK_SLOT_START + 1, uint32(CopyGuid >> 32));
+    TestTrue(TEXT("Tooltip comparison distinguishes an equipment instance from the identical backpack item"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            local oldTooltip, oldModified, oldCVar, oldCompare = GameTooltip, IsModifiedClick, GetCVar, GameTooltip_ShowCompareItem
+            function QARestoreComparison()
+                GameTooltip, IsModifiedClick, GetCVar, GameTooltip_ShowCompareItem = oldTooltip, oldModified, oldCVar, oldCompare
+                QARestoreComparison, QAModified, QACompared = nil, nil, nil
+            end
+            GameTooltipText=GameTooltipText or CreateFont('GameTooltipText')
+            GameTooltip=CreateFrame('GameTooltip','GameTooltip',UIParent)
+            GameTooltip:SetOwner(UIParent,'ANCHOR_RIGHT')
+            QAModified=false
+            function IsModifiedClick() return QAModified end
+            function GetCVar() return '1' end
+            QACompared=0
+            function GameTooltip_ShowCompareItem() QACompared=QACompared+1 end
+            GameTooltip:SetInventoryItem('player',16)
+            assert(GameTooltip:GetItem()=='Main Sword' and GameTooltip:IsEquippedItem()==1)
+        )LUA")));
+    WowLuaApi::UpdateItemComparisons(F.Lua.GetState());
+    TestTrue(TEXT("Automatic comparison skips the same equipped instance"), F.Lua.ExecuteString(TEXT("assert(QACompared==0); QAModified=true")));
+    WowLuaApi::UpdateItemComparisons(F.Lua.GetState());
+    TestTrue(TEXT("Explicit comparison can still compare equipment"), F.Lua.ExecuteString(
+        TEXT("assert(QACompared==1); QAModified=false; GameTooltip:SetBagItem(0,1); assert(GameTooltip:GetItem()=='Main Sword' and not GameTooltip:IsEquippedItem())")));
+    WowLuaApi::UpdateItemComparisons(F.Lua.GetState());
+    TestTrue(TEXT("Automatic comparison accepts a bag copy with the same template ID"), F.Lua.ExecuteString(TEXT(
+        "assert(QACompared==2); GameTooltip:SetHyperlink('item:1002'); assert(not GameTooltip:IsEquippedItem()); "
+        "GameTooltip:SetInventoryItem('player',16); GameTooltip:ClearLines(); assert(not GameTooltip:IsEquippedItem()); QARestoreComparison()")));
     TestTrue(TEXT("Original tooltip signatures, weapon priority and signed stat APIs"),F.Lua.ExecuteString(TEXT(R"LUA(
         Incoming=CreateFrame('GameTooltip','CompareIncoming',UIParent)
         Compare=CreateFrame('GameTooltip','CompareEquipped',UIParent)

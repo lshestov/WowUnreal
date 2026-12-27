@@ -225,6 +225,42 @@ The Lua journal counts visible rows first and quests second. AreaTable and Quest
 
 The HUD probe on D3888EBBB65C recorded 259 non-function globals and 59 method names. It gained 27 globals relative to D6ECEE81564F. Of the 38 initially reachable names, nine still need implementation or verification. The rest of the full inventory includes conditional features, local Lua methods and the other categories above.
 
+### Coverage of the original FrameXML inventory
+
+The next HUD sample found 246 non-function globals and 58 non-function method names. All 38 global names in the original reachable set now resolve. The earlier raw totals include conditional names and methods on other receiver types. Registration alone cannot detect an empty implementation or a missing control. Subsequent audits should exercise reachable behavior through stock controls and macros.
+
+The two Development builds 72898F303463 and 350F28CAD64B each passed 552 editor tests with no test warnings. Their only runtime source difference was local pet event delivery in LuaGroupApi.cpp. Both used the same isolated realm and no audio. The second build repeated the pet and item routes, the death and recovery check, and the HUD cases. The native log checker also rejects a texture that failed to load, parse or instantiate, even if an invisible control accepted the click.
+
+### Following players and leaving a mount
+
+The two [leader](../Scripts/Verification/IsolatedInteractions/follow-leader.json) and [follower](../Scripts/Verification/IsolatedInteractions/follow-follower.json) probes start together on the temporary Northshire realm. As in 12340 ChatFrame.lua and UnitPopup.lua, the command and menu resolve a player without changing the current selection. The controller tracks that player's GUID, stops within 3 yards and waits until the gap reaches 4.5 yards at ordinary running speed before restarting. A manual movement or a disappearing target ends follow. Check the positions seen by the other client. This covers ground movement only. Swimming, flight, riding in vehicles and pathfinding around obstacles are outside this check.
+
+[Dismount](../Scripts/Verification/270-dismount.json) sends one 0375 on the ground and another from a flying mount. A redundant request while on foot sends nothing. [Sentinel Hill to Stormwind](../Scripts/Verification/271-dismount-taxi.json) checks that the command does not cancel a taxi and that the ride completes at the destination.
+
+### Quest text and item tooltips
+
+The default for Instant Quest Text is enabled in the 12340 client. The Objectives checkbox now controls both the saved setting and the native offer. When disabled, the description advances at 70 characters per second with a 30-character fade. Accept unlocks at the end of the description. The objectives and rewards then fade in over half a second. The [FrameXML probe](../Scripts/Verification/273-gradient-stock-offline.json) runs the original QuestInfo functions in an isolated frame. Conversations with NPCs use a separate Slate widget.
+
+* [Northshire](../Scripts/Verification/275-quest-fade-auto.json) starts at level 1 with an empty journal. The realm adds 783 on query. Acknowledging the offer sends **zero** 0189 requests. The early programmatic attempt leaves the dialog open.
+* [Goldshire](../Scripts/Verification/276-quest-fade-manual.json) uses 62. The journal stays empty through the early attempt. Closing while the text appears and reopening starts a fresh reveal. Enable instant text, reopen and accept. The client sends exactly one 16-byte 0189 request. At 1280 × 900 the fully revealed and instant captures match pixel for pixel in the description (32,257 to 370,404) and the objectives and rewards (32,419 to 370,583).
+* [Padding](../Scripts/Verification/272-itemref-tooltip-padding-offline.json) adds 16 UI units to the item reference tooltip without changing the lines or height. [Equipment](../Scripts/Verification/274-tooltip-equipped-instance-offline.json) uses the instance GUID to suppress automatic comparison of the item already equipped. The same template in the backpack can still be compared, as can an explicit modified click on equipment.
+
+### Using and targeting carried items
+
+A virtual item on an action button and a physical item on the cursor now follow separate paths. [Cursor checks](../Scripts/Verification/265-cursor.json) exercise the bag portrait and dropping onto the player. A template can create a shortcut without moving anything. The physical item equips through the server.
+
+* [Targeted use](../Scripts/Verification/266-stone.json) arms and cancels, sharpens once and cancels a replacement. For a real bag or equipped item the link includes the permanent enchant, socket enchant IDs, signed random property, seed and level. The [two-copy test](../Scripts/Verification/267-link-copy.json) applies 250 to the second of two identical weapons. A secure button receives its link and applies 40 to the same weapon. Equip each in turn and check both enchantments. A link cannot distinguish two instances with identical encoded fields. Short item IDs and names still select a matching item. [Quest tracker](../Scripts/Verification/215-quest-tracker-item-offline.json) checks that the carried quest item and its tooltip return the same link.
+* [Trade](../Scripts/Verification/269-drop-trade.json) verifies cancellation, cursor replacement and the first offer slot. The two connections share a packet trace. Wait for the other player's acceptance before accepting locally. Verify one 011A per side and the resulting inventory on each player.
+* [Feeding](../Scripts/Verification/268-feed-pet.json) checks cancellation, inappropriate food and one real consumption. The negative control expects exactly one rejection of spell 6991 with code 135. The server leaves the food counts intact until the valid attempt.
+* [Keyring](../Scripts/Verification/262-keyring.json) maps container −2 onto wire slots 86–117 and Lua slots 87–118. Opening and hovering the two keys and cancelling a pickup send no move. One 010C moves The Scarlet Key to the backpack. Shadowforge Key remains in the second keyring slot.
+* [Death](../Scripts/Verification/264-dead-error.json) checks the localized message and a successful retry after resurrection. [Play time](../Scripts/Verification/263-played.json) verifies the two numbers from 01CD and the two corresponding chat lines on each request. Internal time refreshes still use the silent flag.
+
+### Pet controls and control loss
+
+The original PetActionBarFrame refreshes from UNIT_FLAGS and UNIT_AURA for the local pet. The client previously updated group pet tokens and missed this one. Commands were blocked but the icons stayed in color. [Hunter](../Scripts/Verification/260-pet-commands-boar.json) and [warlock](../Scripts/Verification/261-pet-commands-imp.json) now check three separate effects on the summoned unit. Verify the Wait and spell icons lose saturation under each effect, recover after removal and send no 0175, 02F3 or 01F0 during the lock. The DBC exemptions apply to each spell and disabling state separately. The live pets use ordinary spells. The exception for Bullheaded has editor coverage.
+
+In the final run the two pets stayed in position, then followed to within 0.95 and 4.62 yards respectively. The server confirmed the boar's Growl (14916) and the imp's Firebolt (7799). Their action bars returned to full color. The tests use a private copy of the realm with temporary accounts and scripted auras.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

@@ -318,6 +318,7 @@ namespace WowLuaApi
     void RegisterReputationApi(lua_State* L);
     void RegisterSettingsApi(lua_State* L);
     void ReleaseDisplaySettings();
+    bool IsInstantQuestTextEnabled(lua_State* L);
     void RegisterTutorialApi(lua_State* L);
     void TriggerTutorial(lua_State* L, int32 TutorialId);
     void ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld = nullptr);
@@ -346,6 +347,7 @@ namespace WowLuaApi
     void ShowQuestItemTooltip(lua_State* L, int64 Handle, uint32 ItemId);
     void ShowSocketingTooltip(lua_State* L, uint32 ItemId, const FWowItemEntity* Item = nullptr, bool bDestroyed = false);
     int SetHyperlinkCompareItem(lua_State* L);
+    int IsTooltipEquippedItem(lua_State* L);
     void UpdateItemComparisons(lua_State* L);
     void UpdateDynamicItemTooltips(lua_State* L);
     FString FormatTooltipDuration(lua_State* L, const TCHAR* Stem, uint32 Seconds, const FString& Prefix = FString());

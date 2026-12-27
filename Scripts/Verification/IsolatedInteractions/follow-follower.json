@@ -1,0 +1,373 @@
+{
+  "description": "Stock /follow, re-approach, native input cancellation and removal on realm logout",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player')=='Bankkeeper' and not UnitIsDeadOrGhost('player'))\n            assert(not IsMounted() and not UnitOnTaxi('player'))\n            assert(type(FollowUnit)=='function')\n            QA = {peer='Banktester', prefix='qafollow-plan-', heard={}, sent={}, starts=0, ends=0}\n            function QASend(label)\n                local now=GetTime()\n                if not QA.sent[label] or now-QA.sent[label]>=1.5 then\n                    QA.sent[label]=now\n                    SendChatMessage(QA.prefix..label, 'WHISPER', nil, QA.peer)\n                end\n            end\n            function QASlash(text)\n                local edit=ChatEdit_ChooseBoxForSend(ChatFrame1)\n                edit:SetText(text)\n                ChatEdit_SendText(edit,0)\n                assert(edit:GetText()=='')\n            end\n            local f=CreateFrame('Frame','QAFollowProbe',UIParent)\n            f:RegisterEvent('CHAT_MSG_WHISPER')\n            f:RegisterEvent('AUTOFOLLOW_BEGIN')\n            f:RegisterEvent('AUTOFOLLOW_END')\n            f:SetScript('OnEvent',function(_,event,first,second)\n                if event=='AUTOFOLLOW_BEGIN' then\n                    QA.starts=QA.starts+1\n                    QA.followed=first\n                elseif event=='AUTOFOLLOW_END' then\n                    QA.ends=QA.ends+1\n                elseif type(first)=='string' and type(second)=='string' and\n                       (second:match('^[^-]+') or ''):lower()==QA.peer:lower() and\n                       first:sub(1,#QA.prefix)==QA.prefix then\n                    QA.heard[first:sub(#QA.prefix+1)]=true\n                end\n            end)"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -8949.95,
+        -132.493,
+        83.5312
+      ],
+      "range": 0.6,
+      "timeout": 23
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('player'); QA.selection=assert(UnitGUID('player')); assert(UnitGUID('target')==QA.selection)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('ready'); return QA.heard[\"leader-ready\"] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE follow-first')"
+    },
+    {
+      "op": "lua",
+      "code": "QASlash('/follow '..QA.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.starts==1 and QA.ends==0 and QA.followed==QA.peer",
+      "timeout": 12
+    },
+    {
+      "op": "wait_position_changed",
+      "minimumYards": 1.5,
+      "timeout": 13,
+      "label": "follow-first"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetUnitSpeed('player') < .1",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA.starts==1 and QA.ends==0 and UnitGUID('target')==QA.selection)"
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE follow-second')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('caught'); return QA.heard[\"leader-second\"] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "wait_position_changed",
+      "minimumYards": 1.5,
+      "timeout": 13,
+      "label": "follow-second"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetUnitSpeed('player') < .1",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA.starts==1 and QA.ends==0 and UnitGUID('target')==QA.selection)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('caught-again'); return QA.heard[\"manual-window\"] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE manual')"
+    },
+    {
+      "op": "input_key",
+      "name": "S",
+      "event": "press"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.72
+    },
+    {
+      "op": "input_key",
+      "name": "S",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetUnitSpeed('player') < .1",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA.starts==1 and QA.ends==1 and UnitGUID('target')==QA.selection)"
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cancelled')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('manual-settled'); return QA.heard[\"leader-third\"] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "wait",
+      "seconds": 1.1
+    },
+    {
+      "op": "assert_position_unchanged"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('manual-verified'); return QA.heard[\"manual-observed\"] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE follow-restart')"
+    },
+    {
+      "op": "lua",
+      "code": "FollowUnit(QA.peer,1)"
+    },
+    {
+      "op": "wait_position_changed",
+      "minimumYards": 1.5,
+      "timeout": 13,
+      "label": "follow-restart"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetUnitSpeed('player') < .1",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA.starts==2 and QA.ends==1 and QA.followed==QA.peer and UnitGUID('target')==QA.selection)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('restart-ready'); return QA.heard.departing end)()",
+      "timeout": 30
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.ends==2",
+      "timeout": 42
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7
+    },
+    {
+      "op": "assert_position_unchanged"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA.starts==2 and QA.ends==2 and UnitGUID('target')==QA.selection); print('QA_FOLLOW done')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE follow-done')"
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "follow-first-00B5",
+      "direction": "tx",
+      "opcode": "00B5",
+      "phase": "follow-first",
+      "minCount": 1,
+      "maxCount": 16777215
+    },
+    {
+      "name": "follow-first-00B7",
+      "direction": "tx",
+      "opcode": "00B7",
+      "phase": "follow-first",
+      "minCount": 1,
+      "maxCount": 16777215
+    },
+    {
+      "name": "follow-second-00B5",
+      "direction": "tx",
+      "opcode": "00B5",
+      "phase": "follow-second",
+      "minCount": 1,
+      "maxCount": 16777215
+    },
+    {
+      "name": "follow-second-00B7",
+      "direction": "tx",
+      "opcode": "00B7",
+      "phase": "follow-second",
+      "minCount": 1,
+      "maxCount": 16777215
+    },
+    {
+      "name": "follow-restart-00B5",
+      "direction": "tx",
+      "opcode": "00B5",
+      "phase": "follow-restart",
+      "minCount": 1,
+      "maxCount": 16777215
+    },
+    {
+      "name": "follow-restart-00B7",
+      "direction": "tx",
+      "opcode": "00B7",
+      "phase": "follow-restart",
+      "minCount": 1,
+      "maxCount": 16777215
+    },
+    {
+      "name": "manual-00B6",
+      "direction": "tx",
+      "opcode": "00B6",
+      "phase": "manual",
+      "minCount": 1,
+      "maxCount": 16777215
+    },
+    {
+      "name": "manual-00B7",
+      "direction": "tx",
+      "opcode": "00B7",
+      "phase": "manual",
+      "minCount": 1,
+      "maxCount": 16777215
+    },
+    {
+      "name": "follow-first-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "follow-first",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "follow-second-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "follow-second",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "manual-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "manual",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cancelled-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "cancelled",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cancelled-00B5",
+      "direction": "tx",
+      "opcode": "00B5",
+      "phase": "cancelled",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cancelled-00B6",
+      "direction": "tx",
+      "opcode": "00B6",
+      "phase": "cancelled",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cancelled-00B8",
+      "direction": "tx",
+      "opcode": "00B8",
+      "phase": "cancelled",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cancelled-00B9",
+      "direction": "tx",
+      "opcode": "00B9",
+      "phase": "cancelled",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "follow-restart-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "follow-restart",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ]
+}

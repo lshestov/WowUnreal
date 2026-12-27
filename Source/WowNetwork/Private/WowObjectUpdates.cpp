@@ -457,6 +457,7 @@ void FWowPacketHandler::ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& F
                 || (Index >= PlayerField::PACK_SLOT_START && Index <= PlayerField::PACK_SLOT_END)
                 || (Index >= PlayerField::BANK_SLOT_START && Index <= PlayerField::BANK_SLOT_END)
                 || (Index >= PlayerField::BANKBAG_SLOT_1 && Index <= PlayerField::BANKBAG_SLOT_END)
+                || (Index >= PlayerField::KEYRING_SLOT_START && Index <= PlayerField::KEYRING_SLOT_END)
                 || Index == PlayerField::AMMO_ID || Index == PlayerField::BYTES_2);
         bHealthUpdated |= Entity.IsUnit() && (Index == UnitField::HEALTH || Index == UnitField::MAXHEALTH);
         bPowerUpdated |= Entity.IsUnit() && ((Index >= UnitField::POWER1 && Index <= UnitField::POWER7)

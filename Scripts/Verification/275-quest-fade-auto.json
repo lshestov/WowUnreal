@@ -1,0 +1,182 @@
+{
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "width": 1280,
+  "height": 720,
+  "qaPacketFrames": [
+    {
+      "name": "noDuplicateAccept",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -8949.95,
+        -132.493,
+        83.5312
+      ],
+      "tolerance": 2,
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitLevel('player')==1 and UnitXP('player')==0 and GetNumQuestLogEntries()==0",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QuestOfferSavedMode=GetCVar('questFadingDisable'); SetCVar('questFadingDisable','1','SHOW_QUEST_FADING_TEXT'); InterfaceOptionsFrame_OpenToCategory(InterfaceOptionsObjectivesPanel)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "InterfaceOptionsObjectivesPanelInstantQuestText:IsVisible() and InterfaceOptionsObjectivesPanelInstantQuestText:GetChecked()==1",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "InterfaceOptionsObjectivesPanelInstantQuestText"
+    },
+    {
+      "op": "click_frame",
+      "name": "InterfaceOptionsFrameOkay"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not InterfaceOptionsFrame:IsVisible() and GetCVar('questFadingDisable')=='0' and QUEST_FADING_DISABLE=='0'",
+      "timeout": 8
+    },
+    {
+      "op": "hover_world_unit",
+      "entry": 823,
+      "timeout": 12
+    },
+    {
+      "op": "input_key",
+      "name": "RightMouseButton",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "RightMouseButton",
+      "event": "release"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "A Threat Within",
+      "label": "open-delayed-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog",
+      "id": 783,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Accept",
+      "enabled": false,
+      "timeout": 1.2
+    },
+    {
+      "op": "accept"
+    },
+    {
+      "op": "wait_dialog",
+      "id": 783,
+      "timeout": 1.2
+    },
+    {
+      "op": "wait_quest",
+      "id": 783,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(2,GetNumQuestLogEntries())==1 and select(9,GetQuestLogTitle(2))==783)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "capture",
+      "name": "01-partial-description"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Accept",
+      "enabled": false,
+      "timeout": 1.2
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Accept",
+      "enabled": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "inside the abbey behind me",
+      "timeout": 3
+    },
+    {
+      "op": "capture",
+      "name": "02-accept-unlocked"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Quest Objectives",
+      "timeout": 3
+    },
+    {
+      "op": "capture",
+      "name": "03-footer-fully-visible"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "acknowledge-auto-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 8
+    },
+    {
+      "op": "wait_quest",
+      "id": 783,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetCVarDefault('questFadingDisable')=='1'); SetCVar('questFadingDisable', QuestOfferSavedMode, 'SHOW_QUEST_FADING_TEXT')"
+    }
+  ],
+  "description": "Fresh Northshire auto-accepted offer. Acknowledge it after the text without sending a second request."
+}

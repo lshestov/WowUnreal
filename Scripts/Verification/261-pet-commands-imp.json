@@ -139,6 +139,78 @@
       "direction": "tx",
       "minCount": 0,
       "maxCount": 0
+    },
+    {
+      "name": "blocked-stun-0175",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "hold-stun"
+    },
+    {
+      "name": "blocked-stun-02F3",
+      "opcode": "02F3",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "hold-stun"
+    },
+    {
+      "name": "blocked-stun-01F0",
+      "opcode": "01F0",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "hold-stun"
+    },
+    {
+      "name": "blocked-confuse-0175",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "hold-confuse"
+    },
+    {
+      "name": "blocked-confuse-02F3",
+      "opcode": "02F3",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "hold-confuse"
+    },
+    {
+      "name": "blocked-confuse-01F0",
+      "opcode": "01F0",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "hold-confuse"
+    },
+    {
+      "name": "blocked-fear-0175",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "hold-fear"
+    },
+    {
+      "name": "blocked-fear-02F3",
+      "opcode": "02F3",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "hold-fear"
+    },
+    {
+      "name": "blocked-fear-01F0",
+      "opcode": "01F0",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "hold-fear"
     }
   ],
   "steps": [
@@ -176,6 +248,116 @@
     {
       "op": "lua",
       "code": "QA.book=assert(FindSpellBookSlotByID(QA.spell,true))\n    QA.spellName=assert(GetPetActionInfo(QA.slot))\n    assert(type(RunMacroText)=='function' and type(ChatEdit_SendText)=='function')\n    assert(select(6,GetPetActionInfo(QA.slot)) and not select(7,GetPetActionInfo(QA.slot)))\n    function QAChat(line)\n        local box=assert(ChatFrame1.editBox or ChatFrame1EditBox)\n        ChatEdit_ActivateChat(box); box:SetText(line); ChatEdit_SendText(box,0); ChatEdit_DeactivateChat(box)\n    end\n    function QAActive(token)\n        return not not select(5,GetPetActionInfo(assert(QASlot(token))))\n    end\n    function QAAutocast(enabled)\n        local _,on=GetSpellAutocast(QA.book,BOOKTYPE_PET)\n        local bar=select(7,GetPetActionInfo(QA.slot))\n        assert((not not on)==enabled and (not not bar)==enabled)\n    end\n    function QAPetMoved()\n        local a,b=assert(QA.gps['stay-before']),assert(QA.gps['stay-after'])\n        return math.sqrt((a[1]-b[1])^2 + (a[2]-b[2])^2 + (a[3]-b[3])^2)\n    end\n    assert(UnitExists('pet') and not UnitIsCharmed('pet') and not UnitIsPossessed('pet'))"
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('pet'); assert(UnitGUID('target')==UnitGUID('pet'))\n               QA.stay = assert(QASlot('PET_ACTION_WAIT'))\n               function QAFree() return GetPetActionsUsable() and GetPetActionSlotUsable(QA.stay) and GetPetActionSlotUsable(QA.slot) end\n               function QAHeld() return not GetPetActionsUsable() and not GetPetActionSlotUsable(QA.stay) and not GetPetActionSlotUsable(QA.slot) end\n               function QAIcons(gray)\n                   for _,slot in ipairs({QA.stay,QA.slot}) do\n                       local icon=assert(_G[QAButton(slot):GetName()..'Icon'])\n                       if (not not icon:IsDesaturated())~=gray then return false end\n                   end\n                   return true\n               end\n               assert(QAFree() and QAIcons(false))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE hold-stun'); assert(UnitGUID('target')==UnitGUID('pet')); SendChatMessage('.aura 10308','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHeld()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QAChat('/petstay'); CastPetAction(QA.stay); CastPetAction(QA.slot); EnableSpellAutocast(QA.book,BOOKTYPE_PET); QAAutocast(false); assert(not QAActive('PET_ACTION_WAIT'))"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.24
+    },
+    {
+      "op": "capture",
+      "name": "00-held-stun"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAIcons(true))"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAHeld()); SendChatMessage('.unaura 10308','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFree() and QAIcons(false)",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE hold-confuse'); assert(UnitGUID('target')==UnitGUID('pet')); SendChatMessage('.aura 118','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHeld()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QAChat('/petstay'); CastPetAction(QA.stay); CastPetAction(QA.slot); EnableSpellAutocast(QA.book,BOOKTYPE_PET); QAAutocast(false); assert(not QAActive('PET_ACTION_WAIT'))"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.24
+    },
+    {
+      "op": "capture",
+      "name": "00-held-confuse"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAIcons(true))"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAHeld()); SendChatMessage('.unaura 118','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFree() and QAIcons(false)",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE hold-fear'); assert(UnitGUID('target')==UnitGUID('pet')); SendChatMessage('.aura 5782','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHeld()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QAChat('/petstay'); CastPetAction(QA.stay); CastPetAction(QA.slot); EnableSpellAutocast(QA.book,BOOKTYPE_PET); QAAutocast(false); assert(not QAActive('PET_ACTION_WAIT'))"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.24
+    },
+    {
+      "op": "capture",
+      "name": "00-held-fear"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAIcons(true))"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAHeld()); SendChatMessage('.unaura 5782','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFree() and QAIcons(false)",
+      "timeout": 7
+    },
+    {
+      "op": "capture",
+      "name": "00-recovered"
     },
     {
       "op": "lua",

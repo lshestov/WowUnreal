@@ -7,7 +7,7 @@
     {"op":"offline_quest_tracker_item","phase":"open"},
     {"op":"lua","code":"local link,texture,charges=GetQuestLogSpecialItemInfo(1); assert(link:find('item:35127:',1,true) and charges==0 and texture~=''); assert(not GetQuestLogSpecialItemInfo(11865) and IsQuestLogSpecialItemInRange(1,'player')==nil); QAQuestButton=CreateFrame('Button','QAQuestItemButton',UIParent,'WatchFrameItemButtonTemplate'); QAQuestButton:SetID(1); QAQuestButton:SetPoint('CENTER',UIParent,'CENTER',-150,80); QAQuestButton.charges=charges; QAQuestButton.rangeTimer=-1; SetItemButtonTexture(QAQuestButton,texture); WatchFrameItem_UpdateCooldown(QAQuestButton); QAQuestButton:Show()"},
     {"op":"hover_frame","name":"QAQuestItemButton","timeout":8},
-    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:IsOwned(QAQuestButton) and GameTooltip:GetItem()=='Pile of Fake Furs' and GameTooltipTextLeft2:GetText()==ITEM_SOULBOUND and GameTooltipTextLeft3:GetText():find('fake fur',1,true)","timeout":5},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:IsOwned(QAQuestButton) and GameTooltip:GetItem()=='Pile of Fake Furs' and select(2,GameTooltip:GetItem())==GetQuestLogSpecialItemInfo(1) and GameTooltipTextLeft2:GetText()==ITEM_SOULBOUND and GameTooltipTextLeft3:GetText():find('fake fur',1,true)","timeout":5},
     {"op":"capture","name":"01-tracker-item-tooltip"},
     {"op":"click_frame","name":"QAQuestItemButton","timeout":8},
     {"op":"hover_frame","name":"ActionButton2","timeout":8},

@@ -4069,7 +4069,17 @@ static const luaL_Reg FrameMethods[] =
 	{"GetTextWidth", LF_FontStringGetStringWidth},
 	{"GetStringWidth", LF_FontStringGetStringWidth},
 	{"GetStringHeight", LF_FontStringGetStringHeight},
-	{"SetAlphaGradient", [](lua_State* L)->int { lua_pushboolean(L,0); return 1; }},
+    {"SetAlphaGradient", [](lua_State* L) -> int
+    {
+        const double Start = luaL_checknumber(L, 2), Length = luaL_checknumber(L, 3);
+        auto* Label = Cast<UWowTextBlock>(GetTextBlockWidgetForTable(L));
+        if (Label && FMath::IsFinite(Start) && FMath::IsFinite(Length)
+            && Start >= MIN_int32 && Start <= MAX_int32 && Length >= MIN_int32 && Length <= MAX_int32
+            && Label->SetAlphaGradient(int32(Start), int32(Length)))
+            lua_pushinteger(L, 1);
+        else lua_pushnil(L);
+        return 1;
+    }},
 	{"SetTextHeight", [](lua_State* L)->int { return LF_TextHeight(L,false); }},
 	{"SetShadowOffset", [](lua_State* L)->int { return LF_TextShadow(L,true,false); }},
 	{"SetShadowColor", [](lua_State* L)->int { return LF_TextShadow(L,false,false); }},
@@ -4092,8 +4102,18 @@ static const luaL_Reg FrameMethods[] =
 	{"GetMotionScriptsWhileDisabled", [](lua_State* L)->int { return LF_MotionWhileDisabled(L,true); }},
 
 	// Missing common methods
-	{"SetPadding", [](lua_State* L) -> int { return 0; }},
-	{"GetPadding", [](lua_State* L) -> int { lua_pushnumber(L, 0); lua_pushnumber(L, 0); lua_pushnumber(L, 0); lua_pushnumber(L, 0); return 4; }},
+    {"SetPadding", [](lua_State* L) -> int
+    {
+        auto* C = WowLuaApi::GetContext(L);
+        if (C && C->FrameManager) C->FrameManager->TooltipSetPadding(GetFrameHandle(L), float(lua_tonumber(L, 2)));
+        return 0;
+    }},
+    {"GetPadding", [](lua_State* L) -> int
+    {
+        const auto* C = WowLuaApi::GetContext(L);
+        lua_pushnumber(L, C && C->FrameManager ? C->FrameManager->TooltipGetPadding(GetFrameHandle(L)) : 0.f);
+        return 1;
+    }},
 	{"SetIndentedWordWrap", [](lua_State* L) -> int { return LF_IndentedWordWrap(L,false); }},
 	{"GetIndentedWordWrap", [](lua_State* L) -> int { return LF_IndentedWordWrap(L,true); }},
 	{"SetClampRectInsets", [](lua_State* L)->int { return LF_ClampInsets(L,false); }},
@@ -4263,6 +4283,7 @@ static const luaL_Reg FrameMethods[] =
 	{"GetMinimumWidth", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); const auto* S=C && C->FrameManager?C->FrameManager->GetTooltipState(GetFrameHandle(L,1)):nullptr; lua_pushnumber(L,S?S->MinimumWidth:0); return 1; }},
 	{"AppendText", LF_TooltipAppendText},
 	{"GetItem", LF_TooltipGetItem},
+    {"IsEquippedItem", WowLuaApi::IsTooltipEquippedItem},
 	{"GetSpell", LF_TooltipGetSpell},
 	{"GetUnit", LF_TooltipGetUnit},
     {"IsUnit", LF_TooltipIsUnit},

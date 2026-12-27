@@ -317,7 +317,8 @@ struct FWowTradeState
     uint64 PendingGuid=0;
     uint64 ReturnCursorGuid=0;
     bool BindWarningShown=false;
-    bool UseCursorOnOpen=false;
+    uint64 CursorItemOnOpen=0;
+    uint32 CursorCountOnOpen=0;
     bool bLocallyInitiated = false;
     EWowTradeProposalReply ProposalReply = EWowTradeProposalReply::None;
     struct FSplit
@@ -1299,6 +1300,11 @@ struct WOWNETWORK_API FWowPlayerEntity : public FWowUnitEntity
         if (BagIndex >= 1 && BagIndex <= 4)
             return GetField64(PlayerField::INV_SLOT_BAG_1 + (BagIndex - 1) * 2);
         return 0;
+    }
+
+    uint64 GetKeyringItemGuid(uint8 SlotIndex) const
+    {
+        return SlotIndex < PlayerField::KEYRING_SLOT_COUNT ? GetField64(PlayerField::KEYRING_SLOT_START + SlotIndex * 2) : 0;
     }
 
     uint64 GetBankItemGuid(uint8 SlotIndex) const

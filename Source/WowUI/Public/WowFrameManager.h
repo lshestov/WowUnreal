@@ -67,6 +67,7 @@ struct FTooltipState
 	FString ItemLink;
     FString ItemName;
     uint32 ItemId=0;
+    uint64 ItemGuid = 0;
     uint64 TimedItemGuid = 0;
     int32 ItemDurationLine = INDEX_NONE;
     TOptional<FProfessionItemTooltipPreview> PendingProfessionItem;
@@ -78,6 +79,7 @@ struct FTooltipState
 	FString UnitToken;
     uint64 UnitGuid=0;
 	float MinimumWidth = 0.f;
+    TOptional<float> RightPadding;
 
     void ClearContent()
 	{
@@ -86,6 +88,7 @@ struct FTooltipState
         LineOrder.Empty();
 		ItemLink.Empty();
         ItemName.Empty(); ItemId=0;
+        ItemGuid = 0;
         TimedItemGuid = 0;
         ItemDurationLine = INDEX_NONE;
         PendingProfessionItem.Reset();
@@ -531,6 +534,8 @@ public:
 	void TooltipSetOwner(int64 TooltipHandle, int64 OwnerHandle, const FString& AnchorType);
     void TooltipSetAnchorType(int64 Handle,const FString& Type,float X,float Y);
     void TooltipSetMinimumWidth(int64 Handle,float Width);
+    void TooltipSetPadding(int64 Handle, float Padding);
+    float TooltipGetPadding(int64 Handle) const;
 	void TooltipAddLine(int64 TooltipHandle, const FString& Text, float R, float G, float B, bool bWrapText);
 	void TooltipAddDoubleLine(int64 TooltipHandle, const FString& LeftText, const FString& RightText,
 							  float LR, float LG, float LB, float RR, float RG, float RB);

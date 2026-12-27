@@ -1,0 +1,99 @@
+{
+  "description": "Observe the stock backpack and panel guards while alive and dead and verify one localized UI error per rejected request.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "deadPanelGuardDoesNotSwapItems",
+      "phase": "dead-panel-feedback",
+      "direction": "tx",
+      "opcode": "010C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "deadPanelGuardDoesNotUseItems",
+      "phase": "dead-panel-feedback",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitIsDeadOrGhost('player')); QADeadEvents={}; local observer=CreateFrame('Frame'); observer:RegisterEvent('UI_ERROR_MESSAGE'); observer:SetScript('OnEvent',function(_,event,...) if select(1,...)==ERR_PLAYER_DEAD then QADeadEvents[#QADeadEvents+1]={n=select('#',...),...} end end); CloseBackpack(); if QuestFrame:IsShown() then HideUIPanel(QuestFrame) end; ShowUIPanel(GameMenuFrame); assert(not CanOpenPanels()); OpenBackpack(); assert(not IsBagOpen(0) and #QADeadEvents==0); HideUIPanel(GameMenuFrame); OpenBackpack(); assert(IsBagOpen(0) and #QADeadEvents==0); CloseBackpack(); TargetUnit('player'); assert(UnitIsUnit('target','player')); SendChatMessage('.die','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsDead('player') and not UnitIsGhost('player')",
+      "timeout": 35
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE dead-panel-feedback'); ShowUIPanel(GameMenuFrame); assert(not CanOpenPanels()); OpenBackpack(); assert(#QADeadEvents==1 and QADeadEvents[1].n==1 and not IsBagOpen(0)); HideUIPanel(GameMenuFrame); assert(CanOpenPanels()); ShowUIPanel(QuestFrame); assert(#QADeadEvents==2 and QADeadEvents[2].n==1 and not QuestFrame:IsShown()); local h=false; for i=1,UIErrorsFrame:GetNumMessages() do if UIErrorsFrame:GetMessageInfo(i)==ERR_PLAYER_DEAD then h=true end end; assert(h)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_Visible('DEATH') and UnitIsDeadOrGhost('player')",
+      "timeout": 7
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "01-dead-panel-stock-error"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE dead-panel-recovery'); TargetUnit('player'); SendChatMessage('.revive','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitIsDeadOrGhost('player') and #QADeadEvents==2",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_Visible('DEATH') and UnitHealth('player')>0",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "OpenBackpack(); assert(IsBagOpen(0) and #QADeadEvents==2); ClearTarget()"
+    },
+    {
+      "op": "wait",
+      "seconds": 3.2
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsBagOpen(0) and not StaticPopup_Visible('DEATH') and not UnitIsDeadOrGhost('player'))"
+    },
+    {
+      "op": "capture",
+      "name": "02-revived-panel-control"
+    },
+    {
+      "op": "lua",
+      "code": "CloseBackpack()"
+    }
+  ]
+}

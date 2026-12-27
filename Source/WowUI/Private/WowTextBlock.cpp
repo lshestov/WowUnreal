@@ -4,6 +4,7 @@
 #include "WowFontMetrics.h"
 #include "Layout/ArrangedChildren.h"
 #include "Application/SlateApplicationBase.h"
+#include "Containers/StringConv.h"
 #include "Engine/Texture2D.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Text/ITextDecorator.h"
@@ -30,6 +31,20 @@ namespace
 FString EscapeLabel(FString Text)
 {
     return Text.Replace(TEXT("&"),TEXT("&amp;")).Replace(TEXT("<"),TEXT("&lt;")).Replace(TEXT(">"),TEXT("&gt;"));
+}
+
+int32 NextGradientCharacter(const FString& Text, int32 Index)
+{
+    return Index + (StringConv::IsHighSurrogate(Text[Index]) && Index + 1 < Text.Len()
+        && StringConv::IsLowSurrogate(Text[Index + 1]) ? 2 : 1);
+}
+
+int32 GradientGlyphCount(const FString& Text)
+{
+    int32 Count = 0;
+    for (int32 I = 0; I < Text.Len(); I = NextGradientCharacter(Text, I))
+        if (Text[I] != '\n' && Text[I] != '\r') ++Count;
+    return Count;
 }
 
 FLinearColor ToSlateTextColor(const FLinearColor& Color)
@@ -99,13 +114,52 @@ FLinearColor UWowTextBlock::GetWowTextColor(const UTextBlock& Widget)
     Color.A = Linear.A;
     return Color;
 }
-FWowLabelMarkup UWowTextBlock::ParseMarkup(const FString& Text)
+FWowLabelMarkup UWowTextBlock::ParseMarkup(const FString& Text, int32 GradientStart, int32 GradientLength)
 {
     FWowLabelMarkup Result; FString Pending,Color; int32 Link=-1;
+    const bool bGradient = GradientStart >= 0 && GradientLength > 0;
+    const int32 Fade = bGradient ? 255 / GradientLength : 0;
+    int64 Glyph = 0;
     auto Flush=[&]()
     {
         Result.Plain+=Pending;
-        if(Color.IsEmpty() && Link<0) Result.Rich+=EscapeLabel(Pending);
+        if (bGradient)
+        {
+            // Keep the entire sequence in the layout. Alpha belongs to the paint spans.
+            // 12340 decreases the vertex alpha twice per glyph. Slate uses one tint
+            // per span, so sample at the middle of those two halves of the glyph.
+            const auto Append = [&](int32 First, int32 End, int32 Alpha)
+            {
+                if (First == End) return;
+                const FString Segment = EscapeLabel(Pending.Mid(First, End - First));
+                if (Alpha == 255 && Color.IsEmpty() && Link < 0) Result.Rich += Segment;
+                else Result.Rich += FString::Printf(TEXT("<wowtext c=\"%s\" l=\"%d\" a=\"%d\">%s</>"),
+                    *Color, Link, Alpha, *Segment);
+            };
+            int32 Begin = 0, RunAlpha = 255;
+            for (int32 Index = 0; Index < Pending.Len(); Index = NextGradientCharacter(Pending, Index))
+            {
+                if (Pending[Index] == '\n' || Pending[Index] == '\r')
+                {
+                    Append(Begin, Index, RunAlpha);
+                    Result.Rich.AppendChar(Pending[Index]);
+                    Begin = Index + 1;
+                    continue;
+                }
+                const int32 Alpha = Glyph >= GradientStart
+                    ? int32(FMath::Max<int64>(0, 255 - Fade * (2 * (Glyph - GradientStart) + 1) / 2))
+                    : 255;
+                if (Alpha != RunAlpha)
+                {
+                    Append(Begin, Index, RunAlpha);
+                    Begin = Index;
+                    RunAlpha = Alpha;
+                }
+                ++Glyph;
+            }
+            Append(Begin, Pending.Len(), RunAlpha);
+        }
+        else if(Color.IsEmpty() && Link<0) Result.Rich+=EscapeLabel(Pending);
         else if(!Pending.IsEmpty())
         {
             // Slate's rich-text parser treats runs as single-line spans. Split
@@ -354,6 +408,14 @@ public:
             const uint32 Value=FCString::Strtoui64(*Hex,nullptr,16);
             Style.SetColorAndOpacity(FLinearColor::FromSRGBColor(FColor((Value>>16)&255,(Value>>8)&255,Value&255,Value>>24)));
         }
+        const FString Alpha = Meta(TEXT("a"));
+        if (!Alpha.IsEmpty())
+        {
+            const float Opacity = FMath::Clamp(FCString::Atoi(*Alpha), 0, 255) / 255.f;
+            const auto Apply = [Opacity](FLinearColor Color) { Color.A *= Opacity; return Color; };
+            Style.SetColorAndOpacity(Apply(Style.ColorAndOpacity.GetSpecifiedColor()));
+            Style.SetShadowColorAndOpacity(Apply(Style.ShadowColorAndOpacity));
+        }
         return FSlateTextRun::Create(Info,Model,Style,FTextRange(Begin,Model->Len()));
     }
 };
@@ -388,6 +450,7 @@ void UWowTextBlock::SetText(FText InText)
 {
     const FString Raw=InText.ToString(); if(HasOriginal && Raw==OriginalText) return;
     StringExtent.Reset();
+    GradientLayoutText.Reset();
     if (Host) Host->SetRunBounds(FVector2D::ZeroVector, Justification, VAlign_Center);
     if (MyTextBlock)
     {
@@ -399,10 +462,48 @@ void UWowTextBlock::SetText(FText InText)
     for(const auto& Icon:Parsed.Icons) IconTextures.Add(Frames?Frames->LoadUITexture(Icon.Path):nullptr);
     RebuildContent();
 }
+FString UWowTextBlock::GradientMarkup() const
+{
+    const FString Display = GradientLayoutText.IsSet()
+        ? GradientLayoutText.GetValue().Replace(TEXT("|"), TEXT("||")) : OriginalText;
+    return ParseMarkup(Display, AlphaGradient.X, AlphaGradient.Y).Rich;
+}
+
+void UWowTextBlock::UpdateGradientMarkup()
+{
+    if (!RichWidget || AlphaGradient.X < 0) return;
+    RichWidget->SetText(FText::FromString(GradientMarkup()));
+    RefreshRichStyle();
+}
+
+bool UWowTextBlock::SetAlphaGradient(int32 Start, int32 Length)
+{
+    if (Start < 0 || Length < 0) return false;
+    const bool bMeasured = !Parsed.Formatted && StringExtent.IsSet() && MyTextBlock.IsValid();
+    const FString Display = bMeasured ? MyTextBlock->GetText().ToString() : Parsed.Plain;
+    const int32 Glyphs = GradientGlyphCount(Display);
+    const bool bMore = Glyphs == 0 || Start < Glyphs;
+    const FIntPoint Next = Start < Glyphs && Length > 0 ? FIntPoint(Start, Length) : FIntPoint(INDEX_NONE, 0);
+    if (Next == AlphaGradient) return bMore;
+
+    const bool bRebuild = (Next.X < 0) != (AlphaGradient.X < 0);
+    const bool bChangingMeasuredText = Next.X >= 0 && bMeasured;
+    if (bChangingMeasuredText) GradientLayoutText = Display;
+    else GradientLayoutText.Reset();
+    AlphaGradient = Next;
+    if (bRebuild)
+    {
+        RebuildContent();
+        if (Frames) Frames->InvalidateTextLayout();
+    }
+    else UpdateGradientMarkup();
+    return bMore;
+}
+
 void UWowTextBlock::RebuildContent()
 {
     if(!Host.IsValid()) return;
-    if(!Parsed.Formatted && ContinuationIndent==0)
+    if(!Parsed.Formatted && ContinuationIndent==0 && AlphaGradient.X < 0)
     {
         RichWidget.Reset();
         RichState.Reset();
@@ -412,7 +513,8 @@ void UWowTextBlock::RebuildContent()
     }
     RichState=MakeShared<FWowRichLabelState>();
     TArray<TSharedRef<ITextDecorator>> Decorators; Decorators.Add(MakeShared<FWowLabelDecorator>(RichState.ToSharedRef()));
-    RichWidget=SNew(SRichTextBlock).Text(FText::FromString(Parsed.Rich)).Decorators(Decorators).Clipping(EWidgetClipping::Inherit)
+    const FString Display = AlphaGradient.X >= 0 ? GradientMarkup() : Parsed.Rich;
+    RichWidget=SNew(SRichTextBlock).Text(FText::FromString(Display)).Decorators(Decorators).Clipping(EWidgetClipping::Inherit)
         .CreateSlateTextLayout(FCreateSlateTextLayout::CreateLambda(
             [State=RichState,Indent=ContinuationIndent](SWidget* Owner,const FTextBlockStyle& Style)->TSharedRef<FSlateTextLayout>
             {
@@ -421,6 +523,7 @@ void UWowTextBlock::RebuildContent()
                 State->IndentedLayout=Layout;
                 return Layout;
             }));
+    ShapedTextOptions.SynchronizeShapedTextProperties(*RichWidget);
     RefreshRichStyle(); Host->SetContent(RichWidget.ToSharedRef()); SetNonSpaceWrapping(NonSpaceWrapping); SetPixelSpacing(PixelSpacing);
 }
 void UWowTextBlock::RefreshRichStyle(float Scale)
@@ -455,8 +558,11 @@ void UWowTextBlock::RefreshRichStyle(float Scale)
         }
         RichWidget->SetTextStyle(Style); RichWidget->Refresh();
     }
-    if(RichState->Wrap!=GetWrapTextAt()) { RichState->Wrap=GetWrapTextAt(); RichWidget->SetWrapTextAt(RichState->Wrap); }
-    if(RichState->AutoWrap!=GetAutoWrapText()) { RichState->AutoWrap=GetAutoWrapText(); RichWidget->SetAutoWrapText(RichState->AutoWrap); }
+    const bool bUseMeasuredLines = AlphaGradient.X >= 0 && GradientLayoutText.IsSet();
+    const float Wrap = bUseMeasuredLines ? 0.f : GetWrapTextAt();
+    const bool bAutoWrap = !bUseMeasuredLines && GetAutoWrapText();
+    if (RichState->Wrap != Wrap) { RichState->Wrap = Wrap; RichWidget->SetWrapTextAt(Wrap); }
+    if (RichState->AutoWrap != bAutoWrap) { RichState->AutoWrap = bAutoWrap; RichWidget->SetAutoWrapText(bAutoWrap); }
     if(RichState->Overflow!=GetTextOverflowPolicy()) { RichState->Overflow=GetTextOverflowPolicy(); RichWidget->SetOverflowPolicy(RichState->Overflow); }
     if(RichState->Justification!=LabelJustification) { RichState->Justification=LabelJustification; RichWidget->SetJustification(LabelJustification); }
 }
@@ -507,8 +613,19 @@ TOptional<FVector2D> UWowTextBlock::UpdateFontLayout(float OwnerScale, FVector2D
                 UpdateUnitNameDisplayText();
             }
         }
+        if (GradientLayoutText.IsSet())
+        {
+            GradientLayoutText.Reset();
+            UpdateGradientMarkup();
+        }
         StringExtent.Reset();
         return {};
+    }
+    if (AlphaGradient.X >= 0 && !Parsed.Formatted
+        && (!GradientLayoutText.IsSet() || GradientLayoutText.GetValue() != Layout->DisplayText))
+    {
+        GradientLayoutText = Layout->DisplayText;
+        UpdateGradientMarkup();
     }
     StringExtent = Layout->Size;
     if (Host)
@@ -529,11 +646,18 @@ TOptional<FVector2D> UWowTextBlock::UpdateFontLayout(float OwnerScale, FVector2D
                 const float Gap = FMath::CeilToFloat(PixelSpacing * PixelsPerUnit);
                 const float Step = (Layout->Size.Y * PixelsPerUnit + Gap) / (Layout->Lines * OwnerScale);
                 MyTextBlock->SetApplyLineHeightToBottomLine(false);
-                MyTextBlock->SetLineHeightPercentage(FMath::Max(.1f, Step / FMath::Max(1.f, LinePixels * Layout->PaintScaleY)));
+                const float Height = FMath::Max(.1f, Step / FMath::Max(1.f, LinePixels * Layout->PaintScaleY));
+                MyTextBlock->SetLineHeightPercentage(Height);
+                if (RichWidget && AlphaGradient.X >= 0)
+                {
+                    RichWidget->SetApplyLineHeightToBottomLine(false);
+                    RichWidget->SetLineHeightPercentage(Height);
+                }
             }
             else
             {
                 MyTextBlock->SetLineHeightPercentage(1.f);
+                if (RichWidget && AlphaGradient.X >= 0) RichWidget->SetLineHeightPercentage(1.f);
             }
         }
         const auto V = VerticalJustification == TEXT("TOP") ? VAlign_Top :
@@ -630,7 +754,9 @@ void UWowTextBlock::SetContinuationIndent(float Value)
 void UWowTextBlock::SetPixelSpacing(float Value)
 {
     PixelSpacing=Value; const float Percentage=FMath::Max(.1f,1+Value*UnitScale/FMath::Max(1.f,GetFont().Size*4.f/3));
-    SetLineHeightPercentage(Percentage); if(RichWidget) RichWidget->SetLineHeightPercentage(Percentage);
+    SetLineHeightPercentage(Percentage);
+    // Measured layouts may override the Slate value without changing the UMG property.
+    if (RichWidget) RichWidget->SetLineHeightPercentage(Percentage);
 }
 TSharedRef<SWidget> UWowTextBlock::RebuildWidget()
 {
@@ -646,8 +772,42 @@ void UWowTextBlock::ReleaseSlateResources(bool Children) { Super::ReleaseSlateRe
 void UWowTextBlock::OnWrapTextAtChanged(float Value) { Super::OnWrapTextAtChanged(Value); RefreshRichStyle(); }
 void UWowTextBlock::OnAutoWrapTextChanged(bool Value) { Super::OnAutoWrapTextChanged(Value); RefreshRichStyle(); }
 void UWowTextBlock::OnJustificationChanged(ETextJustify::Type Value) { Super::OnJustificationChanged(Value); LabelJustification=Value; RefreshRichStyle(); }
+void UWowTextBlock::OnLineHeightPercentageChanged(float Value)
+{
+    Super::OnLineHeightPercentageChanged(Value);
+    if (RichWidget) RichWidget->SetLineHeightPercentage(Value);
+}
+void UWowTextBlock::OnShapedTextOptionsChanged(FShapedTextOptions Value)
+{
+    Super::OnShapedTextOptionsChanged(Value);
+    if (RichWidget) Value.SynchronizeShapedTextProperties(*RichWidget);
+}
 
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowFontStringAlphaGradient, "WowUnreal.Hud.FontStringAlphaGradient",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowFontStringAlphaGradient::RunTest(const FString&)
+{
+    auto* Label = NewObject<UWowTextBlock>();
+    Label->SetText(FText::FromString(TEXT("Quest one\nQuest two")));
+    TestTrue(TEXT("Reveal continues while glyphs remain"), Label->SetAlphaGradient(0, 3));
+    TestTrue(TEXT("Current glyph offset remains within the second line"), Label->SetAlphaGradient(17, 3));
+    TestFalse(TEXT("Newlines consume no glyphs and the end reports completion"), Label->SetAlphaGradient(18, 3));
+    TestTrue(TEXT("Zero length clears the managed gradient"), Label->SetAlphaGradient(0, 0));
+    TestFalse(TEXT("Negative gradient has no valid geometry"), Label->SetAlphaGradient(-1, 3));
+
+    const FString Text = TEXT("AB |cff00cc11CDEF|r\nGH");
+    const auto Plain = UWowTextBlock::ParseMarkup(Text);
+    const auto Faded = UWowTextBlock::ParseMarkup(Text, 1, 3);
+    TestEqual(TEXT("Gradient does not remove any glyphs or line breaks"), Faded.Plain, Plain.Plain);
+    TestTrue(TEXT("Gradient includes transparent suffix and preserves color markup"),
+        Faded.Rich.Contains(TEXT("c=\"ff00cc11\"")) && Faded.Rich.Contains(TEXT("a=\"0\"")));
+    TestEqual(TEXT("Text and its measurement input are never truncated"),
+        Label->GetText().ToString(), FString(TEXT("Quest one\nQuest two")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowIndentedTextRanges, "WowUnreal.Hud.IndentedTextRanges",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 

@@ -24,7 +24,7 @@ bool UWowConnectionManager::BeginItemSpell(uint32 Spell,uint64 Source,uint8 Bag,
     if (!bWorldObject && (!(Row->Targets & 0x4010) || (!Source && !PacketHandler.KnownSpells.Contains(Spell)))) return false;
     CancelGlyphUse();
     CancelFriendlySpell();
-    if (bWorldObject) CancelGroundSpell();
+    CancelGroundSpell();
     ClearCursorPayload();
     PendingItemSpell = {Spell, Source, Bag, Slot, bWorldObject};
     OnGlyphTargetingChanged.Broadcast();
@@ -34,8 +34,9 @@ bool UWowConnectionManager::BeginItemSpell(uint32 Spell,uint64 Source,uint8 Bag,
 const FWowItemEntity* UWowConnectionManager::ResolvePendingItemSpellSource() const
 {
     const auto* Source = PendingItemSpell.Source ? ResolveCursorSource(PendingItemSpell.Bag, PendingItemSpell.Slot) : nullptr;
-    return Source && Source->Guid == PendingItemSpell.Source && !IsItemInTrade(Source->Guid) &&
-        !IsItemInOutgoingMail(Source->Guid) ? Source : nullptr;
+    return Source && Source->Guid == PendingItemSpell.Source && Source->GetStackCount() > 0
+        && Source->GetOwnerGuid() == PacketHandler.EntityManager.LocalPlayerGuid
+        && !IsItemInTrade(Source->Guid) && !IsItemInOutgoingMail(Source->Guid) ? Source : nullptr;
 }
 
 bool UWowConnectionManager::HasPendingItemSpell() const
@@ -81,27 +82,102 @@ void UWowConnectionManager::CancelItemSpell()
     if(!PendingItemSpell.Spell) return;
     PendingItemSpell={}; OnGlyphTargetingChanged.Broadcast();
 }
-bool UWowConnectionManager::TargetItemSpell(uint64 ItemGuid,bool Trade)
+void UWowConnectionManager::SetItemSpellConfirmation(uint64 ItemGuid, EItemSpellConfirmation Kind)
 {
-    if(!WorldSocket || State!=EWowSessionState::WorldInGame || !HasPendingItemSpell()) return false;
-    const auto& T=PacketHandler.CurrentTrade;
-    if(Trade ? (!T.bTradeOpen || !T.TargetItems.IsValidIndex(6) || !T.TargetItems[6].ItemId || T.PendingKind) : (!PacketHandler.EntityManager.FindItem(ItemGuid) || IsItemInTrade(ItemGuid) || IsItemInOutgoingMail(ItemGuid))) return false;
-    const auto Use=PendingItemSpell; const uint32 Mask=Trade?0x1000:0x10; const uint64 Target=Trade?6:ItemGuid;
-    if (const auto* Item = Use.Source ? PacketHandler.EntityManager.FindItem(Use.Source) : nullptr;
-        Item && PacketHandler.GetActiveItemEquipCooldown(Item->Entry, Use.Spell))
+    if (!HasPendingItemSpell()) return;
+    PendingItemSpell.ConfirmationTarget = ItemGuid;
+    PendingItemSpell.ConfirmationKind = Kind;
+    if (const auto* Item = PacketHandler.EntityManager.FindItem(ItemGuid))
+    {
+        PendingItemSpell.ConfirmationFlags = Item->GetItemFlags();
+        PendingItemSpell.ConfirmationPermanent = Item->GetEnchantmentId(0);
+        PendingItemSpell.ConfirmationTemporary = Item->GetEnchantmentId(1);
+    }
+}
+
+bool UWowConnectionManager::ConfirmItemSpell(EItemSpellConfirmation Kind)
+{
+    if (!HasPendingItemSpell() || Kind == EItemSpellConfirmation::None ||
+        PendingItemSpell.ConfirmationKind != Kind || !PendingItemSpell.ConfirmationTarget)
+        return false;
+    const uint64 Guid = PendingItemSpell.ConfirmationTarget;
+    const auto* Item = PacketHandler.EntityManager.FindItem(Guid);
+    const bool bUnchanged = Item && Item->GetItemFlags() == PendingItemSpell.ConfirmationFlags
+        && Item->GetEnchantmentId(0) == PendingItemSpell.ConfirmationPermanent
+        && Item->GetEnchantmentId(1) == PendingItemSpell.ConfirmationTemporary;
+    SetItemSpellConfirmation(0, EItemSpellConfirmation::None);
+    return bUnchanged && TargetItemSpell(Guid);
+}
+
+bool UWowConnectionManager::TargetItemSpell(uint64 ItemGuid, bool Trade)
+{
+    if (!WorldSocket || State != EWowSessionState::WorldInGame || !HasPendingItemSpell()) return false;
+    const auto& T = PacketHandler.CurrentTrade;
+    if (Trade)
+    {
+        if (!T.bTradeOpen || !T.TargetItems.IsValidIndex(6) || !T.TargetItems[6].ItemId || T.PendingKind)
+            return false;
+    }
+    else
+    {
+        if (!ItemGuid || PendingItemSpell.ConfirmationKind != EItemSpellConfirmation::None) return false;
+        const auto& Entities = PacketHandler.EntityManager;
+        const auto* Item = Entities.FindItem(ItemGuid);
+        if (!Item || Item->GetOwnerGuid() != Entities.LocalPlayerGuid || Item->GetStackCount() <= 0
+            || IsItemInTrade(ItemGuid) || IsItemInOutgoingMail(ItemGuid)
+            || !Entities.GetInventoryItems(PacketHandler.CurrentBankerGuid != 0, true).Contains(Item))
+            return false;
+    }
+
+    const auto Use = PendingItemSpell;
+    const auto* Source = Use.Source ? ResolvePendingItemSpellSource() : nullptr;
+    if (Source && PacketHandler.GetActiveItemEquipCooldown(Source->Entry, Use.Spell))
     {
         CancelItemSpell();
         PacketHandler.OnItemUseNotReady.Broadcast();
         return false;
     }
-    TArray<uint8> Data;
-    if(Use.Source) {Data=BuildUseItemPacket(Use.Bag,Use.Slot,Use.Source,Use.Spell); Data.SetNum(20);}
-    else {Data.Add(0); Data.Append(reinterpret_cast<const uint8*>(&Use.Spell),4); Data.Add(0);}
-    Data.Append(reinterpret_cast<const uint8*>(&Mask),4); uint8 GuidMask=0; TArray<uint8> Bytes;
-    for(int32 I=0;I<8;++I) if(const uint8 Byte=Target>>(I*8)) {GuidMask|=1<<I; Bytes.Add(Byte);}
-    Data.Add(GuidMask); Data.Append(Bytes);
-    if(Trade) SendUnacceptTrade(); WorldSocket->SendPacket(Use.Source?WowOpcode::CMSG_USE_ITEM:WowOpcode::CMSG_CAST_SPELL,Data);
-    CancelItemSpell(); return true;
+
+    const uint32 Mask = Trade ? 0x1000 : 0x10;
+    const uint64 Target = Trade ? 6 : ItemGuid;
+    CancelItemSpell();
+    if (Trade) SendUnacceptTrade();
+    if (Use.Source)
+        SendResolvedItemUse(Use.Bag, Use.Slot, Use.Source, Use.Spell, Target, Mask, 0);
+    else
+        SendSpellCastWithTarget(Use.Spell, Mask, Target);
+    return true;
+}
+
+bool UWowConnectionManager::FeedCursorItemToPet(uint64 Guid)
+{
+    constexpr uint32 FeedPet = 6991;
+    const auto& Entities = PacketHandler.EntityManager;
+    const auto* Player = Entities.GetLocalPlayer();
+    const auto* Pet = Entities.Find(Guid);
+    const auto* Food = GetCursorItem();
+    if (!WorldSocket || State != EWowSessionState::WorldInGame || !Player || !Pet || !Pet->IsUnit()
+        || !Food || Food->GetOwnerGuid() != Player->Guid || CursorPayload.SplitCount
+        || PacketHandler.GetActiveMover() != Player->Guid
+        || Guid != Entities.GetLocalPetGuid() || !Pet->GetField(UnitField::PETNUMBER)
+        || Pet->GetField64(UnitField::CREATEDBY) != Player->Guid || !PacketHandler.KnownSpells.Contains(FeedPet))
+        return false;
+    const uint64 FoodGuid = Food->Guid;
+    return BeginItemSpell(FeedPet) && TargetItemSpell(FoodGuid);
+}
+
+bool UWowConnectionManager::AddCursorItemToTrade()
+{
+    const auto& T = PacketHandler.CurrentTrade;
+    const auto* Item = GetCursorItem();
+    if (!T.bTradeOpen || T.PendingKind || !Item || IsItemInTrade(Item->Guid)) return false;
+    int32 Slot = 0;
+    if (Item->GetItemFlags() & 1u)
+        Slot = 6;
+    else
+        while (Slot < 6 && T.LocalGuids[Slot]) ++Slot;
+    if (T.LocalGuids[Slot] || (Slot == 6 && !(Item->GetItemFlags() & 1u))) return false;
+    return ClickTradeItem(Slot);
 }
 
 bool UWowConnectionManager::IsItemInTrade(uint64 Guid) const
@@ -188,7 +264,14 @@ void UWowConnectionManager::TickTradeState()
         if(!Item || Item->Guid!=T.PendingGuid) {T.PendingKind=0; T.PendingSlot=-1; T.PendingGuid=0;}
         else if(PacketHandler.ItemTemplates.Contains(Item->Entry)) {const int32 Index=T.PendingSlot; T.PendingKind=0; T.PendingSlot=-1; T.PendingGuid=0; ClickTradeItem(Index);}
     }
-    if(T.UseCursorOnOpen && !T.PendingKind) {T.UseCursorOnOpen=false; if(HasCursorItemPayload()) ClickTradeItem(0);}
+    if (T.CursorItemOnOpen && !T.PendingKind)
+    {
+        const uint64 Expected = T.CursorItemOnOpen;
+        const uint32 Count = T.CursorCountOnOpen;
+        ClearPendingCursorTradeOffer();
+        if (const auto* Item = GetCursorItem(); Item && Item->Guid == Expected && GetCursorItemCount() == Count)
+            AddCursorItemToTrade();
+    }
     if(T.Split.Index>=0)
     {
         const auto Pending=T.Split; const auto* Source=PacketHandler.EntityManager.FindItem(Pending.SourceGuid); const auto* Item=ResolveCursorSource(Pending.Bag,Pending.Slot);

@@ -1,0 +1,16 @@
+{
+  "description": "Open the real stock item reference from a Frostbolt link and verify its trailing inset, reuse, and independence from the mouse tooltip.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"ItemRefTooltip and ItemRefCloseButton and GameTooltip and SetItemRef and GetSpellLink(116)","timeout":30},
+    {"op":"lua","code":"local link=assert(GetSpellLink(116)); QAPaddingLink=assert(link:match('|H([^|]+)|h')); GameTooltip:Hide(); SetItemRef(QAPaddingLink,link,'LeftButton',ChatFrame1); assert(ItemRefTooltip:IsVisible() and ItemRefCloseButton:IsVisible() and select(3,ItemRefTooltip:GetSpell())==116); local w,h=GetScreenWidth(),GetScreenHeight(); local p=16*h/(768*math.sqrt(w*w+h*h)); assert(select('#',ItemRefTooltip:GetPadding())==1 and math.abs(ItemRefTooltip:GetPadding()-p)<0.00001 and GameTooltip:GetPadding()==0); QAPadded={ItemRefTooltip:GetWidth(),ItemRefTooltip:GetHeight(),ItemRefTooltip:NumLines()}; print('QA_ITEMREF_PAD_16',unpack(QAPadded))"},
+    {"op":"capture","name":"01-stock-itemref-padding"},
+    {"op":"lua","code":"ItemRefTooltip:SetPadding(0); assert(ItemRefTooltip:GetPadding()==0); assert(math.abs(QAPadded[1]-ItemRefTooltip:GetWidth()-16)<0.2 and math.abs(QAPadded[2]-ItemRefTooltip:GetHeight())<0.2 and ItemRefTooltip:NumLines()==QAPadded[3]); print('QA_ITEMREF_PAD_0',ItemRefTooltip:GetWidth(),ItemRefTooltip:GetHeight(),ItemRefTooltip:NumLines())"},
+    {"op":"capture","name":"02-itemref-padding-disabled-control"},
+    {"op":"lua","code":"ItemRefTooltip:SetPadding(16); ItemRefTooltip:ClearLines(); ItemRefTooltip:SetHyperlink(QAPaddingLink); assert(ItemRefTooltip:IsVisible() and math.abs(QAPadded[1]-ItemRefTooltip:GetWidth())<0.2 and math.abs(QAPadded[2]-ItemRefTooltip:GetHeight())<0.2 and GameTooltip:GetPadding()==0)"},
+    {"op":"capture","name":"03-itemref-padding-restored"}
+  ]
+}

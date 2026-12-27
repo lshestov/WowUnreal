@@ -90,6 +90,7 @@ constexpr FNumericOption UseUiScale{TEXT("useuiscale"), TEXT("0"), 0.f, 1.f};
 constexpr FNumericOption Gamma{TEXT("gamma"), TEXT("1"), .5f, 1.5f};
 constexpr FNumericOption StopAutoAttackOnTargetChange{TEXT("stopautoattackontargetchange"), TEXT("0"), 0.f, 1.f};
 constexpr FNumericOption CameraWater{TEXT("camerawatercollision"), TEXT("1"), 0.f, 1.f};
+constexpr FNumericOption InstantQuestText{TEXT("questfadingdisable"), TEXT("1"), 0.f, 1.f};
 constexpr FNumericOption AutoSelfCast{TEXT("autoselfcast"), TEXT("1"), 0.f, 1.f};
 constexpr FNumericOption CameraInvert{TEXT("mouseinvertpitch"), TEXT("0"), 0.f, 1.f};
 constexpr FNumericOption CameraZoom{TEXT("cameradistancemaxfactor"), TEXT("2"),
@@ -295,6 +296,7 @@ const FNumericOption* NumericOption(const FString& Name)
     if (Name == StopAutoAttackOnTargetChange.Name) return &StopAutoAttackOnTargetChange;
     if (Name == CameraWater.Name) return &CameraWater;
     if (Name == AutoSelfCast.Name) return &AutoSelfCast;
+    if (Name == InstantQuestText.Name) return &InstantQuestText;
     if (Name == CameraInvert.Name) return &CameraInvert;
     if (Name == CameraZoom.Name) return &CameraZoom;
     for(const auto& Option:EffectOptions) if(Name==Option.Name) return &Option;
@@ -304,7 +306,8 @@ FString SettingValue(const FString& Name,const FString& Value)
 {
     if (Name == UseUiScale.Name || Name == DesktopGamma || IsPresentationOption(Name)
         || Name == CameraWater.Name || Name == CameraInvert.Name
-        || Name == StopAutoAttackOnTargetChange.Name || Name == AutoSelfCast.Name || Name == TEXT("ffx"))
+        || Name == StopAutoAttackOnTargetChange.Name || Name == AutoSelfCast.Name
+        || Name == InstantQuestText.Name || Name == TEXT("ffx"))
         return Value.ToBool() || FCString::Atoi(*Value) != 0 ? TEXT("1") : TEXT("0");
     if(const auto* Option=NumericOption(Name))
     {
@@ -779,6 +782,13 @@ int PresentationProbe(lua_State* L)
 }
 #endif
 }
+bool WowLuaApi::IsInstantQuestTextEnabled(lua_State* L)
+{
+    FString Value = InstantQuestText.Default;
+    if (L) Preference(L, InstantQuestText.Name, Value);
+    return SettingValue(InstantQuestText.Name, Value) == TEXT("1");
+}
+
 void WowLuaApi::ReleaseDisplaySettings()
 {
     if (GammaViewportResizeHandle.IsValid())
@@ -997,5 +1007,6 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
 #else
 void WowLuaApi::RegisterSettingsApi(lua_State*) {}
 void WowLuaApi::ReleaseDisplaySettings() {}
+bool WowLuaApi::IsInstantQuestTextEnabled(lua_State*) { return true; }
 void WowLuaApi::ApplySavedUiSettings(lua_State*, UWorld*) {}
 #endif

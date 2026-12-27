@@ -423,6 +423,39 @@ TSharedRef<SWidget> SWowQuestDialog::PanelButton(const FString& Label,FOnClicked
     return SNew(SBox).WidthOverride(Width).HeightOverride(bClose?32.f:22.f)[Button];
 }
 
+namespace
+{
+constexpr int32 OfferGradientLength = 30;
+constexpr float OfferGlyphsPerSecond = 70.f;
+constexpr float OfferFooterDuration = .5f;
+constexpr float OfferDescriptionWidth = 285.f;
+
+float QuestTextAspect()
+{
+    FVector2D ViewportSize(1024, 768);
+    if (GEngine && GEngine->GameViewport) GEngine->GameViewport->GetViewportSize(ViewportSize);
+    return ViewportSize.Y > 0 ? FMath::Max(1.0, ViewportSize.X * 0.75 / ViewportSize.Y) : 1.f;
+}
+
+float QuestTextLineHeight(const FTextBlockStyle& Style, float Scale)
+{
+    const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+    const int32 Height = Measure->GetMaxCharacterHeight(Style.Font, Scale)
+        + FMath::RoundToInt(FMath::Abs(Style.ShadowOffset.Y) * Scale);
+    const int32 Advance = FMath::Max(1, FMath::RoundToInt(Style.Font.Size * (96.f / 72.f) * Scale));
+    return Height > 0 ? float(Advance) / Height : 1.f;
+}
+
+void ApplyQuestInkTransform(const TSharedRef<SWidget>& Widget, FVector2f Offset = FVector2f::ZeroVector)
+{
+    Widget->SetRenderTransformPivot(FVector2D::ZeroVector);
+    Widget->SetRenderTransform(TAttribute<TOptional<FSlateRenderTransform>>::CreateLambda([Offset]() -> TOptional<FSlateRenderTransform>
+    {
+        return FSlateRenderTransform(FScale2D(QuestTextAspect(), 1.f), Offset);
+    }));
+}
+}
+
 TSharedRef<STextBlock> SWowQuestDialog::WrappedText(const FString& Text,const FTextBlockStyle& Style,float Width) const
 {
     return SNew(STextBlock).TextStyle(&Style).Text(FText::FromString(Text))
@@ -433,12 +466,7 @@ TSharedRef<STextBlock> SWowQuestDialog::WrappedText(const FString& Text,const FT
         {
             // 3.3.5a advances by the requested pixel height, whereas Slate uses
             // the font's ascent and descent. Account for pixel rounding on resize.
-            const float Scale = GetCachedGeometry().GetAccumulatedLayoutTransform().GetScale();
-            const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-            const int32 Height = Measure->GetMaxCharacterHeight(Style.Font,Scale)
-                + FMath::RoundToInt(FMath::Abs(Style.ShadowOffset.Y) * Scale);
-            const int32 Advance = FMath::Max(1,FMath::RoundToInt(Style.Font.Size * (96.f / 72.f) * Scale));
-            return Height > 0 ? float(Advance) / Height : 1.f;
+            return QuestTextLineHeight(Style, GetCachedGeometry().GetAccumulatedLayoutTransform().GetScale());
         });
 }
 
@@ -446,19 +474,9 @@ TSharedRef<STextBlock> SWowQuestDialog::ParchmentText(const FString& Text,const 
 {
     // Wrath's parchment glyphs widen with aspect while the pane follows viewport height.
     // Bind both the wrap width and ink scale so an open dialog follows window resizes.
-    const auto GetAspect = []() -> float
-    {
-        FVector2D ViewportSize(1024, 768);
-        if (GEngine && GEngine->GameViewport) GEngine->GameViewport->GetViewportSize(ViewportSize);
-        return ViewportSize.Y > 0 ? FMath::Max(1.0, ViewportSize.X * 0.75 / ViewportSize.Y) : 1.f;
-    };
     const auto Block = WrappedText(Text, Style, Width);
-    Block->SetWrapTextAt(TAttribute<float>::CreateLambda([Width, GetAspect]() { return Width / GetAspect(); }));
-    Block->SetRenderTransformPivot(FVector2D::ZeroVector);
-    Block->SetRenderTransform(TAttribute<TOptional<FSlateRenderTransform>>::CreateLambda([InkOffset, GetAspect]() -> TOptional<FSlateRenderTransform>
-    {
-        return FSlateRenderTransform(FScale2D(GetAspect(), 1.f), InkOffset);
-    }));
+    Block->SetWrapTextAt(TAttribute<float>::CreateLambda([Width]() { return Width / QuestTextAspect(); }));
+    ApplyQuestInkTransform(Block, InkOffset);
     return Block;
 }
 
@@ -503,6 +521,7 @@ void SWowQuestDialog::ShowQuestReward(const FWowQuestDetails& QuestDetails)
 
 void SWowQuestDialog::CloseDialog()
 {
+    ResetOfferReveal();
     CancelGossipConfirmation();
     ShownGossipRevision = 0;
     SetQuestApiActive(false);
@@ -528,6 +547,7 @@ void SWowQuestDialog::CompleteCurrentQuest()
 
 void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
 {
+    ResetOfferReveal();
     CancelGossipConfirmation();
     ShownGossipRevision = Menu.Revision;
     SetQuestApiActive(false);
@@ -653,8 +673,96 @@ bool SWowQuestDialog::CancelGossipConfirmation()
     return true;
 }
 
+void SWowQuestDialog::BeginOfferReveal(const TSharedRef<STextBlock>& Description)
+{
+    OfferGradient.Reset(NewObject<UWowTextBlock>());
+    OfferGradient->SetFont(BodyText.Font);
+    OfferGradient->SetColorAndOpacity(BodyText.ColorAndOpacity);
+    OfferGradient->SetShadowOffset(BodyText.ShadowOffset);
+    OfferGradient->SetShadowColorAndOpacity(BodyText.ShadowColorAndOpacity);
+    OfferGradient->SetNonSpaceWrapping(true);
+    OfferGradient->SetVerticalJustification(TEXT("TOP"));
+    FShapedTextOptions Shaping;
+    Shaping.bOverride_TextShapingMethod = true;
+    Shaping.TextShapingMethod = ETextShapingMethod::FullShaping;
+    OfferGradient->SetShapedTextOptions(Shaping);
+    // Native quest text has already been formatted and is rendered literally.
+    OfferGradient->SetText(FText::FromString(CurrentQuest.Details.Replace(TEXT("|"), TEXT("||"))));
+    OfferGradient->SetWrapTextAt(OfferDescriptionWidth / QuestTextAspect());
+    OfferGradient->SetAlphaGradient(0, OfferGradientLength);
+    const auto Gradient = OfferGradient->TakeWidget();
+    ApplyQuestInkTransform(Gradient);
+
+    OfferDescription = Description;
+    Description->SetVisibility(EVisibility::Hidden);
+    // Hidden text reserves the original row's size while the rich runs paint the reveal.
+    OfferGradientWidget = SNew(SBox).WidthOverride(0.f).HeightOverride(0.f)
+        .VAlign(VAlign_Top).Visibility(EVisibility::HitTestInvisible)[Gradient];
+    ContentArea->AddSlot().HAlign(HAlign_Left).Padding(5, 5, 0, 0)
+        [SAssignNew(OfferDescriptionLayer, SOverlay)
+            + SOverlay::Slot()[Description]
+            + SOverlay::Slot()[OfferGradientWidget.ToSharedRef()]];
+    OfferFooterStart = ContentArea->NumSlots();
+}
+
+void SWowQuestDialog::UpdateOfferFooter(float Opacity)
+{
+    for (int32 Index = OfferFooterStart; Index < ContentArea->NumSlots(); ++Index)
+    {
+        const auto& Row = ContentArea->GetSlot(Index).GetWidget();
+        Row->SetRenderOpacity(Opacity);
+        Row->SetVisibility(Opacity <= 0.f ? EVisibility::Hidden : EVisibility::Visible);
+    }
+}
+
+void SWowQuestDialog::ResetOfferReveal()
+{
+    if (OfferDescriptionLayer && OfferGradientWidget)
+        OfferDescriptionLayer->RemoveSlot(OfferGradientWidget.ToSharedRef());
+    if (OfferDescription) OfferDescription->SetVisibility(EVisibility::Visible);
+    OfferDescriptionLayer.Reset();
+    OfferGradientWidget.Reset();
+    OfferDescription.Reset();
+    OfferGradient.Reset();
+    OfferFooterStart = INDEX_NONE;
+    OfferGradientStart = 0;
+    OfferRevealTime = 0.f;
+    OfferFooterTime = 0.f;
+}
+
+void SWowQuestDialog::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
+{
+    SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+    if (OfferFooterStart == INDEX_NONE || !ContentArea->GetVisibility().IsVisible()) return;
+
+    if (OfferGradient.IsValid())
+    {
+        OfferGradient->SetWrapTextAt(OfferDescriptionWidth / QuestTextAspect());
+        OfferGradient->SetLineHeightPercentage(QuestTextLineHeight(BodyText, AllottedGeometry.GetAccumulatedLayoutTransform().GetScale()));
+        OfferRevealTime += InDeltaTime;
+        const int32 Start = FMath::FloorToInt(OfferRevealTime * OfferGlyphsPerSecond);
+        if (Start == OfferGradientStart) return;
+        OfferGradientStart = Start;
+        if (OfferGradient->SetAlphaGradient(Start, OfferGradientLength)) return;
+
+        OfferDescriptionLayer->RemoveSlot(OfferGradientWidget.ToSharedRef());
+        OfferDescription->SetVisibility(EVisibility::Visible);
+        OfferDescriptionLayer.Reset();
+        OfferGradientWidget.Reset();
+        OfferDescription.Reset();
+        OfferGradient.Reset();
+        return;
+    }
+
+    OfferFooterTime += InDeltaTime;
+    const float Opacity = FMath::Min(OfferFooterTime / OfferFooterDuration, 1.f);
+    UpdateOfferFooter(Opacity);
+    if (Opacity >= 1.f) ResetOfferReveal();
+}
+
 void SWowQuestDialog::RefreshContent()
 {
+    ResetOfferReveal();
     CancelGossipConfirmation();
     ShownGossipRevision = 0;
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
@@ -674,7 +782,17 @@ void SWowQuestDialog::RefreshContent()
         ContentArea->AddSlot().HAlign(HAlign_Left).Padding(5,Top,0,0)[Paragraph];
     };
     AddParagraph(CurrentQuest.Title, TitleText, 10);
-    if (!CurrentQuest.Details.IsEmpty()) AddParagraph(CurrentQuest.Details, BodyText, 5, bProgress ? 275.f : 285.f);
+    if (!CurrentQuest.Details.IsEmpty())
+    {
+        const auto* VM = ItemUI.IsValid() ? ItemUI->GetLuaVM() : nullptr;
+        const bool bReveal = !bProgress && !bIsRewardDialog
+            && !WowLuaApi::IsInstantQuestTextEnabled(VM ? VM->GetState() : nullptr)
+            && !CurrentQuest.Details.TrimStartAndEnd().IsEmpty();
+        if (bReveal)
+            BeginOfferReveal(ParchmentText(CurrentQuest.Details, BodyText, OfferDescriptionWidth));
+        else
+            AddParagraph(CurrentQuest.Details, BodyText, 5, bProgress ? 275.f : OfferDescriptionWidth);
+    }
 
     if (bProgress)
     {
@@ -800,7 +918,10 @@ void SWowQuestDialog::RefreshContent()
     }
     else
     {
-        ButtonArea->AddSlot().AutoWidth()[PanelButton(TEXT("Accept"),FOnClicked::CreateSP(this,&SWowQuestDialog::OnAcceptClicked),77)];
+        if (OfferFooterStart != INDEX_NONE) UpdateOfferFooter(0.f);
+        ButtonArea->AddSlot().AutoWidth()
+            [PanelButton(TEXT("Accept"), FOnClicked::CreateSP(this, &SWowQuestDialog::OnAcceptClicked), 77, false,
+                TAttribute<bool>::CreateLambda([this] { return !OfferGradient.IsValid(); }))];
         ButtonArea->AddSlot().FillWidth(1)[SNew(SSpacer)];
         if (!CurrentQuest.bAutoAccepted)
             ButtonArea->AddSlot().AutoWidth()[PanelButton(TEXT("Decline"),FOnClicked::CreateSP(this,&SWowQuestDialog::OnDeclineClicked))];
@@ -809,6 +930,7 @@ void SWowQuestDialog::RefreshContent()
 
 FReply SWowQuestDialog::OnAcceptClicked()
 {
+    if (OfferGradient.IsValid()) return FReply::Handled();
     // QuestFrameDetailPanel uses its single Accept button to dismiss an
     // auto-accepted quest. The server has already written the journal slot.
     if (!CurrentQuest.bAutoAccepted && OnQuestAccept.IsBound())

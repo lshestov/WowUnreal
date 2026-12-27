@@ -1,0 +1,135 @@
+{
+  "description": "A real enchant and a sharpening stone distinguish two physical copies of Worn Shortsword through stock secure target-item",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 1,
+  "qaLevel": 14,
+  "qaGm": true,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 35
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARRIOR')\n            TargetUnit('player'); assert(UnitIsUnit('target','player'))\n            QALink={swords=GetItemCount(25), scrolls=GetItemCount(38780), stones=GetItemCount(2862)}\n            function QACopySlots(id)\n                local slots={}\n                for i=1,GetContainerNumSlots(0) do\n                    local link=GetContainerItemLink(0,i)\n                    if link and tonumber(link:match('item:(%d+)'))==id then slots[#slots+1]=i end\n                end\n                return slots\n            end\n            function QAPermanent(link)\n                return link and tonumber(link:match('item:%d+:(%d+)'))\n            end\n            SendChatMessage('.additem 25 2','SAY')\n            SendChatMessage('.additem 38780 1','SAY')\n            SendChatMessage('.additem 2862 1','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(25)==QALink.swords+2 and GetItemCount(38780)==QALink.scrolls+1 and GetItemCount(2862)==QALink.stones+1 and #QACopySlots(25)>=2",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QALink.a,QALink.b=unpack(QACopySlots(25))\n            assert(QALink.a<QALink.b and QAPermanent(GetContainerItemLink(0,QALink.a))==0\n                and QAPermanent(GetContainerItemLink(0,QALink.b))==0)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE seed-permanent')"
+    },
+    {
+      "op": "lua",
+      "code": "UseContainerItem(0,assert(QACopySlots(38780)[1])); assert(SpellCanTargetItem()==1); PickupContainerItem(0,QALink.b)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(38780)==QALink.scrolls or StaticPopup_FindVisible('BIND_ENCHANT')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local popup=StaticPopup_FindVisible('BIND_ENCHANT')\n            if popup then assert(_G[popup:GetName()..'Button1']):Click() end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(38780)==QALink.scrolls and not SpellIsTargeting() and QAPermanent(GetContainerItemLink(0,QALink.b))==250",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QALink.physical=assert(GetContainerItemLink(0,QALink.b))\n            assert(QAPermanent(GetContainerItemLink(0,QALink.a))==0 and QAPermanent(QALink.physical)==250)\n            local button=CreateFrame('Button','QACopyTargetButton',UIParent,'SecureActionButtonTemplate')\n            button:SetPoint('CENTER',UIParent,'CENTER',-150,100); button:SetSize(64,40); button:SetFrameStrata('DIALOG')\n            button:RegisterForClicks('LeftButtonUp'); button:SetNormalTexture('Interface\\\\Buttons\\\\UI-Quickslot2')\n            button:SetAttribute('type','item'); button:SetAttribute('item','0 '..assert(QACopySlots(2862)[1]))\n            button:SetAttribute('target-item',QALink.physical)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE target-exact-copy')"
+    },
+    {
+      "op": "click_frame",
+      "name": "QACopyTargetButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2862)==QALink.stones and not SpellIsTargeting()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE verify-after-equip')"
+    },
+    {
+      "op": "lua",
+      "code": "UseContainerItem(0,QALink.b)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPermanent(GetInventoryItemLink('player',16))==250 and GetWeaponEnchantInfo()==1",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "permanent-and-temporary-on-selected-copy"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAPermanent(GetContainerItemLink(0,QALink.a))==0); UseContainerItem(0,QALink.a)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',16)==25 and QAPermanent(GetInventoryItemLink('player',16))==0 and not GetWeaponEnchantInfo()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetItemCount(25)==QALink.swords+2 and GetItemCount(2862)==QALink.stones); print('QA EXACT COPY ONLY SECOND SWORD SHARPENED')"
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "scroll-consumed-once",
+      "opcode": "00AB",
+      "direction": "tx",
+      "phase": "seed-permanent",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "exact-copy-item-use",
+      "opcode": "00AB",
+      "direction": "tx",
+      "phase": "target-exact-copy",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-second-spell-request",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "target-exact-copy",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "target-accepted",
+      "opcode": "0130",
+      "direction": "rx",
+      "phase": "target-exact-copy",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ]
+}

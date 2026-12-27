@@ -1,0 +1,302 @@
+{
+  "qaClass": 1,
+  "qaLevel": 5,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "oneQuestAcceptance",
+      "direction": "tx",
+      "opcode": "0189",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitLevel('player')==5 and GetNumQuestLogEntries()==0",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QuestOfferSavedMode=GetCVar('questFadingDisable'); SetCVar('questFadingDisable','1','SHOW_QUEST_FADING_TEXT'); InterfaceOptionsFrame_OpenToCategory(InterfaceOptionsObjectivesPanel)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "InterfaceOptionsObjectivesPanelInstantQuestText:IsVisible() and InterfaceOptionsObjectivesPanelInstantQuestText:GetChecked()==1",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "InterfaceOptionsObjectivesPanelInstantQuestText"
+    },
+    {
+      "op": "click_frame",
+      "name": "InterfaceOptionsFrameOkay"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not InterfaceOptionsFrame:IsVisible() and GetCVar('questFadingDisable')=='0' and QUEST_FADING_DISABLE=='0'",
+      "timeout": 8
+    },
+    {
+      "op": "select_entry",
+      "entry": 240,
+      "timeout": 15
+    },
+    {
+      "op": "approach",
+      "range": 3.25,
+      "timeout": 16
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "The Fargodeep Mine",
+      "label": "open-delayed-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog",
+      "id": 62,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Accept",
+      "enabled": false,
+      "timeout": 1.2
+    },
+    {
+      "op": "accept"
+    },
+    {
+      "op": "wait_dialog",
+      "id": 62,
+      "timeout": 1.2
+    },
+    {
+      "op": "lua",
+      "code": "local rows,count=GetNumQuestLogEntries(); assert(rows==0 and count==0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "capture",
+      "name": "01-partial-description"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Accept",
+      "enabled": false,
+      "timeout": 1.2
+    },
+    {
+      "op": "dialog_button",
+      "text": "Decline",
+      "label": "close-during-reveal",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 8
+    },
+    {
+      "op": "select_entry",
+      "entry": 240,
+      "timeout": 15
+    },
+    {
+      "op": "approach",
+      "range": 3.25,
+      "timeout": 16
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "The Fargodeep Mine",
+      "label": "reopen-delayed-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog",
+      "id": 62,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Accept",
+      "enabled": false,
+      "timeout": 1.2
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Accept",
+      "enabled": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Stonefield and Maclure homesteads",
+      "timeout": 3
+    },
+    {
+      "op": "capture",
+      "name": "02-accept-unlocked"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Quest Objectives",
+      "timeout": 3
+    },
+    {
+      "op": "capture",
+      "name": "03-footer-fully-visible"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Decline",
+      "label": "leave-delayed-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "InterfaceOptionsFrame_OpenToCategory(InterfaceOptionsObjectivesPanel)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "InterfaceOptionsObjectivesPanelInstantQuestText:IsVisible() and InterfaceOptionsObjectivesPanelInstantQuestText:GetChecked()~=1",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "InterfaceOptionsObjectivesPanelInstantQuestText"
+    },
+    {
+      "op": "click_frame",
+      "name": "InterfaceOptionsFrameOkay"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not InterfaceOptionsFrame:IsVisible() and GetCVar('questFadingDisable')=='1' and QUEST_FADING_DISABLE=='1'",
+      "timeout": 8
+    },
+    {
+      "op": "select_entry",
+      "entry": 240,
+      "timeout": 15
+    },
+    {
+      "op": "approach",
+      "range": 3.25,
+      "timeout": 16
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "The Fargodeep Mine",
+      "label": "open-instant-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog",
+      "id": 62,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Accept",
+      "enabled": true,
+      "timeout": 0.7
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Stonefield and Maclure homesteads",
+      "timeout": 0.7
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Quest Objectives",
+      "timeout": 0.7
+    },
+    {
+      "op": "capture",
+      "name": "04-instant-offer"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "accept-instant-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_quest",
+      "id": 62,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetCVarDefault('questFadingDisable')=='1'); SetCVar('questFadingDisable', QuestOfferSavedMode, 'SHOW_QUEST_FADING_TEXT')"
+    }
+  ],
+  "description": "Toggle Instant Quest Text in Objectives and check the regular offer, cancellation, reopening and single acceptance in Goldshire.",
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4
+}

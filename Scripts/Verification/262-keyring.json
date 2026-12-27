@@ -1,0 +1,38 @@
+{
+  "description": "Open the stock keyring with two real keys and verify hover, cursor cancellation, and a server-confirmed transfer to the backpack.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"hoverAndCancelDoNotMoveKeys","phase":"keyring-read","direction":"tx","opcode":"010C","minCount":0,"maxCount":0},
+    {"name":"oneRealKeyringToBackpackSwap","phase":"keyring-swap","direction":"tx","opcode":"010C","minBytes":4,"maxBytes":4,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and not HasKey() and GetContainerNumSlots(KEYRING_CONTAINER)==32 and not GetContainerItemID(0,16)); if IsBagOpen(0) then CloseBackpack() end; function QAKeyButton(slot) local i=IsBagOpen(KEYRING_CONTAINER); if not i then return end; local bag=_G['ContainerFrame'..i]; local b=_G[bag:GetName()..'Item'..(bag.size+1-slot)]; if b and b:IsVisible() and b:GetID()==slot then return b:GetName() end end; SendChatMessage('.additem 7146 1','SAY')"},
+    {"op":"lua_wait","condition":"GetContainerItemID(KEYRING_CONTAINER,1)==7146 and HasKey() and KeyRingButton:IsVisible() and GetItemInfo(7146)=='The Scarlet Key'","timeout":15},
+    {"op":"lua","code":"SendChatMessage('.additem 11000 1','SAY')"},
+    {"op":"lua_wait","condition":"GetContainerItemID(KEYRING_CONTAINER,2)==11000 and GetItemInfo(11000)=='Shadowforge Key'","timeout":15},
+    {"op":"click_frame","name":"KeyRingButton","button":"LeftButton","timeout":10},
+    {"op":"lua","code":"QAScarlet=assert(QAKeyButton(1)); QAShadowforge=assert(QAKeyButton(2)); print('QA_MOVE keyring-read'); assert(KeyRingButtonIDToInvSlotID(1)==87 and KeyRingButtonIDToInvSlotID(32)==118 and GetInventoryItemID('player',87)==7146 and GetInventoryItemID('player',88)==11000)"},
+    {"op":"hover_frame","nameFromGlobal":"QAScarlet","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:IsOwned(_G[QAScarlet]) and GameTooltip:GetItem()=='The Scarlet Key' and select(2,GameTooltip:GetItem()):find('item:7146:',1,true)","timeout":8},
+    {"op":"capture","name":"01-keyring-first-stock-hover"},
+    {"op":"hover_frame","nameFromGlobal":"QAShadowforge","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:IsOwned(_G[QAShadowforge]) and GameTooltip:GetItem()=='Shadowforge Key' and select(2,GameTooltip:GetItem()):find('item:11000:',1,true)","timeout":8},
+    {"op":"capture","name":"02-keyring-second-stock-hover"},
+    {"op":"click_frame","nameFromGlobal":"QAScarlet","button":"LeftButton","timeout":8},
+    {"op":"lua","code":"assert(CursorHasItem() and select(2,GetCursorInfo())==7146); ClearCursor(); assert(not CursorHasItem() and GetContainerItemID(KEYRING_CONTAINER,1)==7146 and GetContainerItemID(KEYRING_CONTAINER,2)==11000); OpenBackpack(); local index=assert(IsBagOpen(0)); local f=_G['ContainerFrame'..index]; assert(f.size==16 and not GetContainerItemID(0,16)); QADestination=f:GetName()..'Item1'; assert(_G[QADestination]:GetID()==16 and _G[QADestination]:IsVisible()); print('QA_MOVE keyring-swap')"},
+    {"op":"click_frame","nameFromGlobal":"QAScarlet","button":"LeftButton","timeout":8},
+    {"op":"lua","code":"assert(CursorHasItem() and select(2,GetCursorInfo())==7146)"},
+    {"op":"click_frame","nameFromGlobal":"QADestination","button":"LeftButton","timeout":8},
+    {"op":"lua_wait","condition":"not CursorHasItem() and GetContainerItemID(0,16)==7146 and not GetInventoryItemID('player',87) and GetInventoryItemID('player',88)==11000 and HasKey()","timeout":15},
+    {"op":"capture","name":"03-keyring-server-confirmed-move"}
+  ]
+}

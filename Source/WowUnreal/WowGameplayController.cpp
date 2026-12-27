@@ -335,6 +335,7 @@ void AWowGameplayController::BindEntityEvents()
 {
 	if (!ConnectionManager) return;
     ConnectionManager->SelectNearestTarget.BindUObject(this, &AWowGameplayController::SelectNearestTarget);
+    ConnectionManager->FollowUnit.BindUObject(this, &AWowGameplayController::StartAutoFollow);
 	ConnectionManager->OnGlyphTargetingChanged.AddWeakLambda(this,[this]()
     {
         FireUIEvent(ConnectionManager->HasPendingGlyph()?TEXT("USE_GLYPH"):TEXT("CURRENT_SPELL_CAST_CHANGED"));
@@ -358,7 +359,7 @@ void AWowGameplayController::BindEntityEvents()
 			FireUIEvent(bShowPetGrid ? TEXT("PET_BAR_SHOWGRID") : TEXT("PET_BAR_HIDEGRID"));
 		}
 		FireUIEvent(ConnectionManager->HasCursorPayload() && !bShowPetGrid ? TEXT("ACTIONBAR_SHOWGRID") : TEXT("ACTIONBAR_HIDEGRID"));
-        if(UIManager && UIManager->GetEventSystem()) for(int32 Bag=-1;Bag<=11;++Bag)
+        if(UIManager && UIManager->GetEventSystem()) for(int32 Bag=-2;Bag<=11;++Bag)
             UIManager->GetEventSystem()->FireEventNumbers(TEXT("BAG_UPDATE"),{double(Bag)});
 	});
 	ConnectionManager->PacketHandler.OnUnitAuraUpdate.AddWeakLambda(this,[this](uint64 Guid)
@@ -824,6 +825,11 @@ void AWowGameplayController::BindEntityEvents()
     {
         if (GameUI) GameUI->HideQuestDialog();
         FireUIEvent(TEXT("GOSSIP_CLOSED"));
+    });
+    ConnectionManager->PacketHandler.OnPlayedTime.AddWeakLambda(this, [this](uint32 Total, uint32 Level)
+    {
+        if (auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr)
+            Events->FireEventNumbers(TEXT("TIME_PLAYED_MSG"), {double(Total), double(Level)});
     });
     ConnectionManager->PacketHandler.OnGossipGreetingUpdated.AddLambda([this](const FWowGossipMenu& Menu)
     {
@@ -1655,6 +1661,12 @@ void AWowGameplayController::Tick(float DeltaTime)
     UpdateDialogEmotes();
 	UpdateLocalSplineMovement(DeltaTime);
     UpdateControlledUnitMovement();
+
+    if (AutoFollowGuid)
+    {
+        if (ConnectionManager && ConnectionManager->GetState() == EWowSessionState::WorldInGame) UpdateAutoFollow();
+        else CancelAutoFollow();
+    }
 	TickGameplayProbe();
     FVector2D WorldPointer;
     if(GetWorldPointer(WorldPointer))
@@ -1836,6 +1848,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 void AWowGameplayController::PrepareCharacterSelect()
 {
+    CancelAutoFollow();
     ClearControlledUnitMovement(false);
     // A disconnected session will never receive a matching mouse-up or
     // final pet/combat update. Map transfers still retain the same player.
@@ -1893,6 +1906,7 @@ void AWowGameplayController::SetSitOrDescendInput(bool bPressed)
 	auto* StancePawn = Cast<AWowPlayerCharacter>(GetPawn());
 	if (!StancePawn) return;
 	StancePawn->SetDescendInput(bPressed);
+	if (bPressed && !StancePawn->IsMoveInputIgnored()) CancelAutoFollow();
 	if (!bPressed || !ConnectionManager || ConnectionManager->GetState() != EWowSessionState::WorldInGame) return;
 
 	const auto* Movement = StancePawn->GetCharacterMovement();
@@ -3012,6 +3026,7 @@ void AWowGameplayController::OnEntityDeath(uint64 Guid)
 
 void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 {
+    if (Guid == AutoFollowGuid) CancelAutoFollow();
     if (Guid && Guid == ControlledUnitGuid) ClearControlledUnitMovement(false);
     if (PendingKeyUse && (PendingKeyUse->Object == Guid || PendingKeyUse->Key == Guid)) PendingKeyUse.Reset();
     DialogEmoteQueues.Remove(Guid);
@@ -3697,6 +3712,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 		return;
 	}
 
+    CancelAutoFollow();
 	// Convert from WoW coordinates to UE coordinates
 	PendingKeyUse.Reset();
 	FVector UEPosition = FWowCoordinate::WowToUE(Position);
@@ -3760,6 +3776,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 
 void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation, uint32 TransportEntry)
 {
+    CancelAutoFollow();
     TargetCycle = {};
     ClearControlledUnitMovement(false);
 	ActiveAreaTriggerId = 0;
@@ -6593,7 +6610,7 @@ void AWowGameplayController::OnPlayerInventoryUpdated()
     SetupLocalPlayerCharacterModel(*LocalEntity);
 
 	// Fire inventory events
-    if(UIManager && UIManager->GetEventSystem()) for(int32 Bag=-1;Bag<=11;++Bag)
+    if(UIManager && UIManager->GetEventSystem()) for(int32 Bag=-2;Bag<=11;++Bag)
         UIManager->GetEventSystem()->FireEventNumbers(TEXT("BAG_UPDATE"),{double(Bag)});
 	FireUIEvent(TEXT("PLAYER_MONEY"));
 	FireUIEvent(TEXT("UNIT_INVENTORY_CHANGED"),{TEXT("player")});

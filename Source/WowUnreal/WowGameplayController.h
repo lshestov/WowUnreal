@@ -94,6 +94,7 @@ public:
     /** Wire entity events from the packet handler (call after setting ConnectionManager) */
     void BindEntityEvents();
     void SetSitOrDescendInput(bool bPressed);
+    void CancelAutoFollow();
     void PrepareCharacterSelect();
     bool ConfigureNpcCapture(uint32 DisplayId, uint64 Guid = 0);
     void LogNpcCapture() const;
@@ -104,6 +105,13 @@ public:
 
 private:
     friend struct FWowGameplayProbe;
+    friend class FIdleWowAutoFollowTest;
+    uint64 AutoFollowGuid = 0;
+    TWeakObjectPtr<AWowPlayerCharacter> AutoFollowCharacter;
+    bool bAutoFollowMoving = false;
+    void StartAutoFollow(uint64 Guid);
+    void UpdateAutoFollow();
+    bool CanAutoFollowOnGround(const AWowPlayerCharacter* Character) const;
     bool IsBindingKeyHeld(const FKey& Key) const;
     bool DispatchDiscreteBinding(const FString& Action, const FKey& Virtual, bool bDown);
     void DispatchActionButtonBinding(int32 Slot, bool bBonus, bool bDown);

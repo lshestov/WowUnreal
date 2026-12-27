@@ -1,0 +1,151 @@
+{
+  "description": "Ordinary movement and independent realm snapshots of the follower",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player')=='Banktester' and not UnitIsDeadOrGhost('player'))\n            assert(not IsMounted() and not UnitOnTaxi('player'))\n            assert(type(FollowUnit)=='function')\n            QA = {peer='Bankkeeper', prefix='qafollow-plan-', heard={}, sent={}, starts=0, ends=0}\n            function QASend(label)\n                local now=GetTime()\n                if not QA.sent[label] or now-QA.sent[label]>=1.5 then\n                    QA.sent[label]=now\n                    SendChatMessage(QA.prefix..label, 'WHISPER', nil, QA.peer)\n                end\n            end\n            function QASlash(text)\n                local edit=ChatEdit_ChooseBoxForSend(ChatFrame1)\n                edit:SetText(text)\n                ChatEdit_SendText(edit,0)\n                assert(edit:GetText()=='')\n            end\n            local f=CreateFrame('Frame','QAFollowProbe',UIParent)\n            f:RegisterEvent('CHAT_MSG_WHISPER')\n            f:RegisterEvent('AUTOFOLLOW_BEGIN')\n            f:RegisterEvent('AUTOFOLLOW_END')\n            f:SetScript('OnEvent',function(_,event,first,second)\n                if event=='AUTOFOLLOW_BEGIN' then\n                    QA.starts=QA.starts+1\n                    QA.followed=first\n                elseif event=='AUTOFOLLOW_END' then\n                    QA.ends=QA.ends+1\n                elseif type(first)=='string' and type(second)=='string' and\n                       (second:match('^[^-]+') or ''):lower()==QA.peer:lower() and\n                       first:sub(1,#QA.prefix)==QA.prefix then\n                    QA.heard[first:sub(#QA.prefix+1)]=true\n                end\n            end)"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY'); SendChatMessage('.whispers on','SAY')"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -8954.72852,
+        -127.28125,
+        83.20952
+      ],
+      "range": 0.6,
+      "timeout": 23
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard.ready",
+      "timeout": 30
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "initial",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('leader-ready'); return QA.heard.caught end)()",
+      "timeout": 30
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "caught",
+      "timeout": 12
+    },
+    {
+      "op": "walk",
+      "position": [
+        -8939.56641,
+        -126.4188,
+        83.25796
+      ],
+      "range": 0.6,
+      "timeout": 23
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('leader-second'); return QA.heard[\"caught-again\"] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "caught-again",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('manual-window'); return QA.heard[\"manual-settled\"] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "manual-anchor",
+      "timeout": 12
+    },
+    {
+      "op": "walk",
+      "position": [
+        -8940.58398,
+        -117.8464,
+        82.69233
+      ],
+      "range": 0.6,
+      "timeout": 23
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.45
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('leader-third'); return QA.heard[\"manual-verified\"] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "manual-stable",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('manual-observed'); return QA.heard[\"restart-ready\"] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "restart-caught",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QASend('departing')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    }
+  ],
+  "qaPacketFrames": []
+}

@@ -156,6 +156,7 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FOnProficiencySet, uint8 /*ItemClass*/, uin
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnGossipMessage, uint64 /*NpcGuid*/, uint32 /*TextId*/, uint32 /*MenuId*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnGossipMenu, const FWowGossipMenu&);
 DECLARE_MULTICAST_DELEGATE(FOnQuestLogChanged);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnPlayedTime, uint32 /*Total*/, uint32 /*ThisLevel*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnInitialSpells, const TArray<uint32>& /*SpellIds*/);
 DECLARE_MULTICAST_DELEGATE(FOnActionButtonsUpdated);
 DECLARE_DELEGATE_TwoParams(FOnWowAttackModeChanged, bool /* Ranged */, bool /* Active */);
@@ -685,6 +686,7 @@ public:
     void ResetEquipmentSets();
     uint8 GetLocalStandState() const;
     bool RequestLocalStandState(uint8 State);
+    bool RequestDismount();
     void ResetLocalStandState() { PendingLocalStandState.Reset(); }
     bool SaveEquipmentSet(const FString& Name, const FString& Icon, uint32 IgnoredSlots,
         const FWowEquipmentSet* Existing = nullptr);
@@ -1106,6 +1108,7 @@ public:
     FOnGossipMenu OnGossipGreetingUpdated;
     FSimpleMulticastDelegate OnGossipClosed;
     FOnQuestLogChanged OnQuestLogChanged;
+    FOnPlayedTime OnPlayedTime;
     FOnInitialSpells OnInitialSpells;
     FOnActionButtonsUpdated OnActionButtonsUpdated;
 

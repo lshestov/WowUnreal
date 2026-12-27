@@ -1,0 +1,28 @@
+{
+  "description": "Send the stock /played slash command twice and verify both typed server values and the two normal lines in the default chat tab.",
+  "qaClass": 1,
+  "qaLevel": 5,
+  "qaGm": false,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"firstPlayedRequest","phase":"played-first","direction":"tx","opcode":"01CC","minBytes":1,"maxBytes":1,"minCount":1,"maxCount":1},
+    {"name":"firstPlayedReply","phase":"played-first","direction":"rx","opcode":"01CD","minBytes":9,"maxBytes":9,"minCount":1,"maxCount":1},
+    {"name":"repeatPlayedRequest","phase":"played-repeat","direction":"tx","opcode":"01CC","minBytes":1,"maxBytes":1,"minCount":1,"maxCount":1},
+    {"name":"repeatPlayedReply","phase":"played-repeat","direction":"rx","opcode":"01CD","minBytes":9,"maxBytes":9,"minCount":1,"maxCount":1},
+    {"name":"slashCommandsAreNotSayMessages","direction":"tx","opcode":"0095","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and ChatFrame1:IsVisible()); QAPlayed={}; local listener=CreateFrame('Frame'); listener:RegisterEvent('TIME_PLAYED_MSG'); listener:SetScript('OnEvent',function(_,_,...) local total,level=...; assert(select('#',...)==2 and type(total)=='number' and type(level)=='number' and total>=level and level>=0); QAPlayed[#QAPlayed+1]={total,level} end); function QAPlayedLine(template,value) return format(template,format(TIME_DAYHOURMINUTESECOND,ChatFrame_TimeBreakDown(value))) end; function QAPlayedOutput(expected) local times=QAPlayed[expected]; if not times or #QAPlayed~=expected then return false end; local n=ChatFrame1:GetNumMessages(); return n>=QAChatBefore+2 and ChatFrame1:GetMessageInfo(n-1)==QAPlayedLine(TIME_PLAYED_TOTAL,times[1]) and ChatFrame1:GetMessageInfo(n)==QAPlayedLine(TIME_PLAYED_LEVEL,times[2]) end; function QASendPlayed() QAChatBefore=ChatFrame1:GetNumMessages(); local box=assert(ChatFrame1.editBox or ChatFrame1EditBox); ChatEdit_ActivateChat(box); box:SetText('/played'); ChatEdit_SendText(box,0); ChatEdit_DeactivateChat(box) end; print('QA_MOVE played-first'); QASendPlayed()"},
+    {"op":"lua_wait","condition":"QAPlayedOutput(1)","timeout":12},
+    {"op":"capture","name":"01-played-stock-chat"},
+    {"op":"lua","code":"print('QA_MOVE played-repeat'); QASendPlayed()"},
+    {"op":"lua_wait","condition":"QAPlayedOutput(2) and QAPlayed[2][1]>=QAPlayed[1][1] and QAPlayed[2][2]>=QAPlayed[1][2]","timeout":12},
+    {"op":"capture","name":"02-played-repeated-stock-chat"}
+  ]
+}

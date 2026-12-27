@@ -107,6 +107,7 @@ namespace WowOpcode
     inline constexpr uint16 MSG_MOVE_SET_SWIM_SPEED      = 0x00D3;
     inline constexpr uint16 MSG_MOVE_SET_SWIM_BACK_SPEED = 0x00D5;
     inline constexpr uint16 MSG_MOVE_SET_TURN_RATE       = 0x00D8;
+    inline constexpr uint16 CMSG_CANCEL_MOUNT_AURA       = 0x0375;
     inline constexpr uint16 MSG_MOVE_SET_FLIGHT_SPEED      = 0x037E;
     inline constexpr uint16 MSG_MOVE_SET_FLIGHT_BACK_SPEED = 0x0380;
     inline constexpr uint16 MSG_MOVE_SET_PITCH_RATE        = 0x045B;
@@ -269,6 +270,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_PLAYERBOUND             = 0x0158;
     inline constexpr uint16 CMSG_BINDER_ACTIVATE         = 0x01B5;
     inline constexpr uint16 SMSG_BINDER_CONFIRM          = 0x02EB;
+    inline constexpr uint16 CMSG_PLAYED_TIME             = 0x01CC;
     inline constexpr uint16 SMSG_PLAYED_TIME             = 0x01CD;
 
     // World state opcodes

@@ -131,6 +131,9 @@ public:
     FResolveFriendlySpellTarget ResolveFriendlySpellTarget;
     DECLARE_DELEGATE_TwoParams(FSelectNearestTarget, EWowTargetSearch, bool);
     FSelectNearestTarget SelectNearestTarget;
+
+    DECLARE_DELEGATE_OneParam(FFollowUnit, uint64);
+    FFollowUnit FollowUnit;
     bool HasPendingFriendlySpell() const { return PendingFriendlySpell != 0; }
     bool CanTargetFriendlySpell(uint64 Guid) const;
     bool TargetFriendlySpell(uint64 Guid);
@@ -163,6 +166,7 @@ public:
     FOnWowLocalCastSent OnLocalCastSent;
     FOnWowActionTarget OnResolveActionTarget;
     void PickupActionCursor(int32 SlotIndex);
+    void PickupVirtualItemCursor(uint32 ItemId, const FString& ItemLink);
     void PickupBagItemCursor(uint8 SourceBag, uint8 SourceSlot, int32 ItemId, const FString& ItemLink = TEXT(""), uint32 SplitCount = 0);
     void PickupInventoryItemCursor(uint8 InventorySlot, int32 ItemId, const FString& ItemLink = TEXT(""));
     void PickupAmmoCursor(uint32 ItemId, const FString& Link);
@@ -184,6 +188,7 @@ public:
     const FWowItemEntity* GetCursorItem() const;
     uint32 GetCursorItemCount() const;
     bool IsCursorItemDestroyProtected() const;
+    void RequestPlayedTime(bool bNotifyLua);
     void RequestItemRefundInfo(uint64 Guid);
     bool SendBankItem(uint8 Bag,uint8 Slot,bool Deposit);
     bool SendBuyBankSlot();
@@ -271,6 +276,10 @@ public:
     void CancelItemSpell();
     void CancelItemSpellForSource(uint64 ItemGuid);
     bool TargetItemSpell(uint64 ItemGuid,bool Trade=false);
+    enum class EItemSpellConfirmation : uint8 { None, Replace, Bind, Refund, Tradeability };
+    void SetItemSpellConfirmation(uint64 ItemGuid, EItemSpellConfirmation Kind);
+    bool ConfirmItemSpell(EItemSpellConfirmation Kind);
+    bool FeedCursorItemToPet(uint64 Guid);
     bool TargetWorldItemSpell(uint64 ObjectGuid);
     void SendRemoveGlyph(uint32 Socket);
     static TArray<uint8> BuildUseItemPacket(uint8 Bag,uint8 Slot,uint64 ItemGuid,uint32 SpellId,uint64 ExplicitTargetGuid=0,uint32 GlyphSocket=0,uint8 CastCount=0);
@@ -289,6 +298,7 @@ public:
     UFUNCTION(BlueprintCallable) void SendInitiateTrade(int64 TargetGuid);
 
     /** Accept an incoming trade request and open the trade window */
+    bool AddCursorItemToTrade();
     UFUNCTION(BlueprintCallable) void SendBeginTrade();
     EWowTradeProposalReply RespondToTradeProposal(bool bBlockIncomingTrades);
 
@@ -330,6 +340,8 @@ public:
     /** Trigger the pet action currently assigned to a pet action bar slot */
     void SendPetActionBarSlot(int32 SlotIndex, int64 TargetGuid = 0);
     void SendPetCommand(uint8 ActionType, uint32 ActionId, uint64 Target = 0);
+    bool CanUsePetActions() const;
+    bool CanUsePetActionBarSlot(int32 SlotIndex) const;
     bool SendVehicleActionBarSlot(int32 SlotIndex, int64 TargetGuid = 0);
     DECLARE_DELEGATE_RetVal_TwoParams(TOptional<FWowVehicleSpellTrajectory>, FOnBuildVehicleSpellTrajectory,
         const FWowEntity&, const struct FSpellDbcEntry&);
@@ -474,6 +486,7 @@ private:
     friend class FIdleWowNativeBindingsTest;
     friend class FIdleWowPartyInvitePacketTest;
     friend class FWowPetActionBarEditingTest;
+    friend class FWowStockMovementCommandsTest;
     friend class FWowBagItemOpeningTest;
     friend class FIdleWowGuildBankLogRefreshTest;
     friend class FIdleWowGuildBankAdministrationTest;
@@ -531,8 +544,10 @@ private:
     void EnsureActionButtonCapacity(int32 SlotIndex);
     void SetActionSlotData(int32 SlotIndex, uint32 PackedAction);
     void HoldActionCursor(uint32 PackedAction);
+    void ClearPendingCursorTradeOffer();
     bool CanEditPetActionBar() const;
     bool CanCommandPet() const;
+    bool CanUsePetAction(const FWowPetActionSlot& Action) const;
     void SendPetAction(const FWowPetActionSlot& Action, uint64 Target, int32 SlotIndex);
     void HoldPetAction(const FWowPetActionSlot& Action);
     void SetPetActionSlots(int32 SlotIndex, uint32 PackedAction, int32 SwapSlot = INDEX_NONE, uint32 SwapAction = 0);
@@ -560,8 +575,13 @@ private:
         uint64 Source = 0;
         uint8 Bag = 255, Slot = 0;
         bool bWorldObject = false;
+        uint64 ConfirmationTarget = 0;
+        uint32 ConfirmationFlags = 0, ConfirmationPermanent = 0, ConfirmationTemporary = 0;
+        EItemSpellConfirmation ConfirmationKind = EItemSpellConfirmation::None;
     };
     FPendingItemSpell PendingItemSpell;
+    void SendResolvedItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
+        uint64 TargetGuid, uint32 TargetMask, uint32 GlyphSocket);
     uint32 PendingFriendlySpell = 0;
     const FWowItemEntity* ResolvePendingItemSpellSource() const;
     FCursorPayloadState CursorPayload;

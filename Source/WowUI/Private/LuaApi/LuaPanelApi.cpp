@@ -948,7 +948,7 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"SetGuildRosterSelection",[](lua_State* S)->int { return Selection(S,TEXT("guild"),true); });
     RegisterPanel(L,"GetGuildRosterSelection",[](lua_State* S)->int { return Selection(S,TEXT("guild"),false); });
     RegisterPanel(L,"GetAccountExpansionLevel",[](lua_State* S)->int { lua_pushinteger(S,2); return 1; });
-    RegisterPanel(L,"HasKey",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; bool Found=false; if(P) for(int32 I=0; I<32; ++I) Found|=P->GetField64(PlayerField::BASE+0x015C+I*2)!=0; lua_pushboolean(S,Found); return 1; });
+    RegisterPanel(L,"HasKey",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; bool Found=false; if(P) for(uint8 I=0; I<PlayerField::KEYRING_SLOT_COUNT; ++I) Found|=P->GetKeyringItemGuid(I)!=0; lua_pushboolean(S,Found); return 1; });
     RegisterPanel(L,"SetAbandonQuest",[](lua_State* S)->int {
         auto* C = GetContext(S);
         const auto* Quest = SelectedQuest(C);

@@ -2749,6 +2749,43 @@ struct FWowGameplayProbe
             Handler.HandlePacket(WowOpcode::SMSG_BINDPOINTUPDATE, {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 87,0,0,0});
             Done = true;
         }
+        else if (Op == TEXT("offline_compare_item_instances"))
+        {
+            auto* Player = Handler.EntityManager.GetLocalPlayer();
+            if (!Player) return;
+            constexpr uint32 Entry = 25; // Worn Shortsword, item_template and Item.dbc.
+            constexpr uint8 Slot = PlayerField::EQUIPMENT_SLOT_MAINHAND;
+            const auto* Model = FDbcStore::Get().ItemUi().ItemModel(Entry);
+            if (!C.bOfflineUiPreview || !Model || Player->GetBackpackItemGuid(0) || Player->GetEquipmentItemGuid(Slot))
+            {
+                Failure = TEXT("Comparison fixture needs an offline client and empty equipment and backpack slots");
+                Finish(C, false);
+                return;
+            }
+            auto& Template = Handler.ItemTemplates.FindOrAdd(Entry);
+            Template.Id = Entry;
+            Template.Name = TEXT("Worn Shortsword");
+            Template.InventoryType = 21;
+            Template.Class = Model->Class;
+            Template.DisplayId = Model->DisplayId;
+            Template.Quality = 1;
+            Template.DamageMin = 1;
+            Template.DamageMax = 3;
+            Template.Delay = 1900;
+            const auto Put = [&](uint64 Guid, uint16 Field)
+            {
+                auto& Item = Handler.EntityManager.PromoteToTyped(Guid, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+                Item.Entry = Entry;
+                Item.SetField(ItemField::OWNER, uint32(Player->Guid));
+                Item.SetField(ItemField::OWNER + 1, uint32(Player->Guid >> 32));
+                Item.SetField(ItemField::STACK_COUNT, 1);
+                Player->SetField(Field, uint32(Guid));
+                Player->SetField(Field + 1, uint32(Guid >> 32));
+            };
+            Put(0x4000000000009101ULL, PlayerField::INV_SLOT_HEAD + Slot * 2);
+            Put(0x4000000000009102ULL, PlayerField::PACK_SLOT_START);
+            Done = true;
+        }
         else if (Op == TEXT("offline_item_trail_equipment"))
         {
             auto* Player = Handler.EntityManager.GetLocalPlayer();

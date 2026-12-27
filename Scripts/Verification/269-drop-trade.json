@@ -1,0 +1,254 @@
+{
+  "description": "Secure unit-button cursor drop starts trade and selects the exact physical offer, with cancellation and completed transfer",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 1,
+  "qaLevel": 14,
+  "qaGm": true,
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 14,
+  "peerOffset": 3,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitInVehicle('player'))\nfunction QAItemSlot(id)\n    for i=1,GetContainerNumSlots(0) do\n        local link=GetContainerItemLink(0,i)\n        if link and tonumber(link:match('item:(%d+)'))==id then return i end\n    end\nend\nfunction QADropButton(name, unit)\n    local button=CreateFrame('Button',name,UIParent,'SecureActionButtonTemplate')\n    button:SetSize(55,40); button:SetFrameStrata('DIALOG'); button:SetPoint('CENTER',UIParent,'CENTER',-155,50)\n    button:SetNormalTexture('Interface\\\\Buttons\\\\UI-Quickslot2')\n    button:RegisterForClicks('LeftButtonUp'); button:SetAttribute('type','target'); button:SetAttribute('unit',unit)\n    return button\nend\n\nTargetUnit('player'); SendChatMessage('.additem 17184 2','SAY'); QADropButton('QATradePortrait','target')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(17184)==2 and QAItemSlot(17184)",
+      "timeout": 12
+    },
+    {
+      "op": "peer_start",
+      "timeout": 40
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsPlayer('target') and UnitName('target')==QAUiPeerName and not UnitAffectingCombat('player')",
+      "timeout": 12
+    },
+    {
+      "op": "peer_assert",
+      "field": "item_count",
+      "entry": 17184,
+      "value": 0
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE trade-virtual')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupItem(17184); assert(select(2,GetCursorInfo())==17184 and not CursorHasItem())"
+    },
+    {
+      "op": "click_frame",
+      "name": "QATradePortrait"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not TradeFrame:IsVisible() and select(2,GetCursorInfo())==17184); ClearCursor()"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE trade-replace-cursor')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupContainerItem(0,assert(QAItemSlot(17184))); assert(CursorHasItem()); DropItemOnUnit('target'); PickupItem(17184); assert(not CursorHasItem() and select(2,GetCursorInfo())==17184)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "for i=1,7 do assert(not GetTradePlayerItemLink(i)) end; assert(GetItemCount(17184)==2); ClearCursor(); CloseTrade()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "peer_assert",
+      "field": "item_count",
+      "entry": 17184,
+      "value": 0
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE trade-offer')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')==QAUiPeerName); PickupContainerItem(0,assert(QAItemSlot(17184))); assert(CursorHasItem())"
+    },
+    {
+      "op": "click_frame",
+      "name": "QATradePortrait"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local link=GetTradePlayerItemLink(1); return TradeFrame:IsVisible() and link and link:find('item:17184:',1,true) and not CursorHasItem() end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "for i=2,7 do assert(not GetTradePlayerItemLink(i)) end; assert(GetItemCount(17184)==2)"
+    },
+    {
+      "op": "capture",
+      "name": "cursor-item-automatically-in-first-trade-slot"
+    },
+    {
+      "op": "lua",
+      "code": "QATradeReply=CreateFrame('Frame'); QATradeReply:RegisterEvent('TRADE_ACCEPT_UPDATE'); QATradeReply:SetScript('OnEvent',function(_,_,mine,theirs) if mine==0 and theirs==1 then QATradePeerAccepted=true end end); print('QA_MOVE trade-peer')"
+    },
+    {
+      "op": "peer_trade",
+      "action": "accept",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QATradePeerAccepted and TradeFrame:IsVisible()",
+      "timeout": 10
+    },
+    {
+      "op": "peer_assert",
+      "field": "accepted",
+      "value": 1
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE trade-complete')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(TradeFrame:IsVisible() and UnitName('target')==QAUiPeerName); AcceptTrade()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeFrame:IsVisible() and GetItemCount(17184)==1",
+      "timeout": 12
+    },
+    {
+      "op": "peer_assert",
+      "field": "item_count",
+      "entry": 17184,
+      "value": 1
+    },
+    {
+      "op": "peer_cleanup",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "print('QA TRADE ONE ITEM IN EACH INVENTORY')"
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "virtual-no-proposal",
+      "opcode": "0116",
+      "direction": "tx",
+      "phase": "trade-virtual",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "replace-initiates",
+      "opcode": "0116",
+      "direction": "tx",
+      "phase": "trade-replace-cursor",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "replacement-not-offered",
+      "opcode": "011D",
+      "direction": "tx",
+      "phase": "trade-replace-cursor",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cancels-empty-trade",
+      "opcode": "011C",
+      "direction": "tx",
+      "phase": "trade-replace-cursor",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "physical-drop-initiates",
+      "opcode": "0116",
+      "direction": "tx",
+      "phase": "trade-offer",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "physical-drop-offers-once",
+      "opcode": "011D",
+      "direction": "tx",
+      "phase": "trade-offer",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 3,
+      "maxBytes": 3
+    },
+    {
+      "name": "peer-accepts-once",
+      "opcode": "011A",
+      "direction": "tx",
+      "phase": "trade-peer",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "player-accepts-once",
+      "opcode": "011A",
+      "direction": "tx",
+      "phase": "trade-complete",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    }
+  ]
+}

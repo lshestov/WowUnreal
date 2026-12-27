@@ -1,0 +1,22 @@
+{
+  "description": "Hover the actual PaperDoll and backpack buttons for two offline copies of Worn Shortsword. Automatic comparison uses the instance GUID.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"CharacterMainHandSlot and GameTooltip and ShoppingTooltip1 and OpenBackpack","timeout":30},
+    {"op":"offline_compare_item_instances"},
+    {"op":"lua","code":"QAAutoCompare=GetCVar('alwaysCompareItems'); SetCVar('alwaysCompareItems','1'); ToggleCharacter('PaperDollFrame'); OpenBackpack(); assert(CharacterMainHandSlot:IsVisible() and GetInventoryItemID('player',16)==25 and GetContainerItemID(0,1)==25 and not IsModifiedClick('COMPAREITEMS'))"},
+    {"op":"lua_wait","condition":"ContainerFrame1 and ContainerFrame1:GetID()==0 and ContainerFrame1.size==16 and ContainerFrame1Item16:IsVisible()","timeout":8},
+    {"op":"hover_frame","name":"CharacterMainHandSlot","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:IsOwned(CharacterMainHandSlot) and GameTooltip:GetItem()=='Worn Shortsword' and GameTooltip:IsEquippedItem()==1 and not ShoppingTooltip1:IsVisible() and not ShoppingTooltip2:IsVisible()","timeout":8},
+    {"op":"capture","name":"01-equipped-sword-no-auto-compare"},
+    {"op":"hover_frame","name":"ContainerFrame1Item16","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsVisible() and GameTooltip:IsOwned(ContainerFrame1Item16) and GameTooltip:GetItem()=='Worn Shortsword' and not GameTooltip:IsEquippedItem() and ShoppingTooltip1:IsVisible() and ShoppingTooltip1:GetItem()=='Worn Shortsword' and ShoppingTooltip1TextLeft1:GetText()==CURRENTLY_EQUIPPED","timeout":8},
+    {"op":"capture","name":"02-bag-copy-compared-to-equipped-instance"},
+    {"op":"hover_frame","name":"CharacterMainHandSlot","timeout":8},
+    {"op":"lua_wait","condition":"GameTooltip:IsOwned(CharacterMainHandSlot) and GameTooltip:IsEquippedItem()==1 and not ShoppingTooltip1:IsVisible() and not ShoppingTooltip2:IsVisible()","timeout":8},
+    {"op":"lua","code":"SetCVar('alwaysCompareItems',QAAutoCompare); GameTooltip:Hide(); CloseBackpack(); HideUIPanel(CharacterFrame)"}
+  ]
+}

@@ -327,6 +327,10 @@ void WowLuaApi::UpdateGroupState(lua_State* L)
             NotifyGroupVehicleSeat(*C,Token,U.VehicleSeat);
         Units.Add(Token,U);
     };
+    // PetActionBarFrame listens for UNIT_FLAGS and UNIT_AURA on "pet" even
+    // when the same creature is also targeted or has a raidpet alias.
+    if (const uint64 Pet = C->EntityManager->GetLocalPetGuid(); Pet && C->EntityManager->FindUnit(Pet))
+        Update(TEXT("pet"), Pet, 1);
     int32 PartyIndex=0;
     for(int32 I=0;I<G.Members.Num();++I)
     {

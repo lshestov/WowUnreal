@@ -50,7 +50,8 @@ public:
     bool CanNonSpaceWrap() const { return NonSpaceWrapping; }
     void SetPixelSpacing(float Value);
     float GetPixelSpacing() const { return PixelSpacing; }
-    static FWowLabelMarkup ParseMarkup(const FString& Text);
+    static FWowLabelMarkup ParseMarkup(const FString& Text, int32 GradientStart = INDEX_NONE, int32 GradientLength = 0);
+    bool SetAlphaGradient(int32 Start, int32 Length);
     static void SetWowTextColor(UTextBlock& Widget, const FLinearColor& Color);
     static FLinearColor GetWowTextColor(const UTextBlock& Widget);
     const FWowLabelMarkup& Markup() const { return Parsed; }
@@ -64,6 +65,8 @@ protected:
     virtual void OnWrapTextAtChanged(float Value) override;
     virtual void OnAutoWrapTextChanged(bool Value) override;
     virtual void OnJustificationChanged(ETextJustify::Type Value) override;
+    virtual void OnLineHeightPercentageChanged(float Value) override;
+    virtual void OnShapedTextOptionsChanged(FShapedTextOptions Value) override;
 private:
     FWowFrameManager* Frames=nullptr;
     float UnitScale=1;
@@ -81,9 +84,13 @@ private:
     UPROPERTY(Transient) TArray<TObjectPtr<UTexture2D>> IconTextures;
     TSharedPtr<FWowRichLabelState> RichState;
     TOptional<FVector2D> StringExtent;
+    TOptional<FString> GradientLayoutText;
+    FIntPoint AlphaGradient = FIntPoint(INDEX_NONE, 0);
     TSharedPtr<SWowLabelHost> Host;
     TSharedPtr<SWidget> PlainWidget;
     TSharedPtr<SRichTextBlock> RichWidget;
     void RebuildContent();
+    FString GradientMarkup() const;
+    void UpdateGradientMarkup();
     void UpdateUnitNameDisplayText();
 };

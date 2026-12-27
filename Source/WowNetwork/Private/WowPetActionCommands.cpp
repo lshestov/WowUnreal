@@ -9,6 +9,13 @@ namespace
 constexpr uint32 PetSpellIdMask = 0x00FFFFFFu;
 constexpr uint32 PetActionIdentityMask = 0x3FFFFFFFu;
 constexpr uint32 UnitFlagPossessed = 0x01000000u;
+constexpr uint32 UnitFlagStunned = 0x00040000u;
+constexpr uint32 UnitFlagConfused = 0x00400000u;
+constexpr uint32 UnitFlagFleeing = 0x00800000u;
+constexpr uint32 PetControlLossFlags = UnitFlagStunned | UnitFlagConfused | UnitFlagFleeing;
+constexpr uint32 SpellAllowWhileStunned = 0x00000008u;
+constexpr uint32 SpellAllowWhileFleeing = 0x00020000u;
+constexpr uint32 SpellAllowWhileConfused = 0x00040000u;
 
 bool IsPassiveSpell(const FWowPetActionSlot& Action)
 {
@@ -80,17 +87,48 @@ bool UWowConnectionManager::CanEditPetActionBar() const
         && Bar.HasActionBar() && Pet && Pet->IsUnit() && !(Pet->GetField(UnitField::FLAGS) & UnitFlagPossessed);
 }
 
-bool UWowConnectionManager::CanCommandPet() const
+bool UWowConnectionManager::CanUsePetActions() const
 {
+    const auto& Bar = PacketHandler.PetActionBar;
     const auto* Player = PacketHandler.EntityManager.GetLocalPlayer();
-    const auto* Pet = PacketHandler.EntityManager.Find(PacketHandler.PetActionBar.PetGuid);
-    if (!CanEditPetActionBar() || !PacketHandler.HasOrdinaryPetActionBar() || !Player || !Pet ||
-        Player->GetField64(UnitField::CHARMEDBY)) return false;
+    const auto* Pet = PacketHandler.EntityManager.Find(Bar.PetGuid);
+    if (!Bar.HasActionBar() || !Player || !Pet || !Pet->IsUnit() || Player->GetField64(UnitField::CHARMEDBY) ||
+        (Pet->GetField(UnitField::FLAGS) & PetControlLossFlags)) return false;
+    if (!PacketHandler.HasOrdinaryPetActionBar() && !PacketHandler.HasControlledVehicleActionBar()) return false;
 
     const uint64 FarSight = Player->GetField64(PlayerField::FARSIGHT);
     const uint64 Charmer = Pet->GetField64(UnitField::CHARMEDBY);
     const uint64 Owner = Charmer ? Charmer : Pet->GetField64(UnitField::SUMMONEDBY);
     return Owner == Player->Guid && (!FarSight || FarSight == Pet->Guid);
+}
+
+bool UWowConnectionManager::CanCommandPet() const
+{
+    return CanEditPetActionBar() && PacketHandler.HasOrdinaryPetActionBar() && CanUsePetActions();
+}
+
+bool UWowConnectionManager::CanUsePetAction(const FWowPetActionSlot& Action) const
+{
+    if (!Action.IsUsable()) return false;
+    if (IsFixedPetAction(Action)) return CanUsePetActions();
+    if (!PacketHandler.HasOrdinaryPetActionBar()) return true;
+
+    const auto* Pet = PacketHandler.EntityManager.Find(PacketHandler.PetActionBar.PetGuid);
+    if (!Pet || !Pet->IsUnit()) return false;
+    const uint32 Flags = Pet->GetField(UnitField::FLAGS);
+    if (!(Flags & PetControlLossFlags)) return true;
+
+    // 12340 checks each disabling state against the spell's own exemptions.
+    const auto* Spell = FDbcStore::Get().Spells().GetById(Action.ActionId);
+    return Spell && (!(Flags & UnitFlagStunned) || (Spell->AttributesEx5 & SpellAllowWhileStunned))
+        && (!(Flags & UnitFlagFleeing) || (Spell->AttributesEx5 & SpellAllowWhileFleeing))
+        && (!(Flags & UnitFlagConfused) || (Spell->AttributesEx5 & SpellAllowWhileConfused));
+}
+
+bool UWowConnectionManager::CanUsePetActionBarSlot(int32 SlotIndex) const
+{
+    const auto* Slot = PacketHandler.PetActionBar.GetSlot(SlotIndex);
+    return Slot && CanUsePetAction(*Slot);
 }
 
 void UWowConnectionManager::SendPetActionBarSlot(int32 SlotIndex, int64 InTargetGuid)
@@ -117,7 +155,7 @@ void UWowConnectionManager::SendPetAction(const FWowPetActionSlot& Action, uint6
 {
     auto& Bar = PacketHandler.PetActionBar;
     if (State != EWowSessionState::WorldInGame || !PacketHandler.OnSendPacket.IsBound() ||
-        !Bar.PetGuid || !Action.IsUsable()) return;
+        !Bar.PetGuid || !CanUsePetAction(Action)) return;
 
     if (!Action.IsSpell() && (!Action.IsCommand() || Action.ActionId != WowPetCommand::ATTACK)) Target = 0;
     TArray<uint8> Payload;
@@ -276,7 +314,7 @@ void UWowConnectionManager::SetPetActionAutocast(int32 SlotIndex)
     }
     auto& Bar = PacketHandler.PetActionBar;
     const auto* Slot = Bar.GetSlot(SlotIndex);
-    if (!CanEditPetActionBar() || !Slot || !Slot->ActionId || !Slot->IsAutocastCapable()) return;
+    if (!CanEditPetActionBar() || !CanUsePetActions() || !Slot || !Slot->ActionId || !Slot->IsAutocastCapable()) return;
     const uint32 Packed = WithAutocast(*Slot, !Slot->IsAutocastEnabled());
     SetPetActionSlots(SlotIndex, Packed);
     if (auto* Spell = Bar.KnownSpellActions.Find(Slot->ActionId)) Spell->SetPackedData(Packed);

@@ -95,6 +95,20 @@ class NativeClientLogTests(unittest.TestCase):
         self.assertEqual([(group['category'], group['count']) for group in result['otherErrors']],
                          [('LogMaterial', 2), ('LogShaderCompilers', 1)])
 
+    def test_invisible_buttons_invalidate_an_otherwise_passing_route(self):
+        result = self.inspect(
+            'LogWowFrame: Warning: Viewport size not available yet, defaulting to 1920x1080',
+            '[2026.12.27-17.59.00:715][774]LogWowFrame: Warning: Failed to read UI texture: private-art.blp',
+            'LogWowFrame: Warning: Failed to parse UI texture: private-art.blp',
+            'LogWowFrame: Warning: Failed to create UI texture: private-art.blp',
+            'LogTemp: GameplayProbe: PASS step=28 reason=',
+        )
+        self.assertEqual(result['status'], 'errors')
+        self.assertEqual(result['otherErrors'], [
+            {'category': 'LogWowFrame', 'severity': 'Warning', 'count': 3, 'firstLogLine': 2},
+        ])
+        self.assertNotIn('private-art', json.dumps(result))
+
     def test_other_channels_and_callstack_text_do_not_count(self):
         result = self.inspect(
             'LogOutputDevice: Error: [Callstack] FakeEnsure',

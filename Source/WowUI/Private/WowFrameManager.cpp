@@ -3127,6 +3127,24 @@ void FWowFrameManager::TooltipSetAnchorType(int64 Handle,const FString& Type,flo
     }
 }
 
+void FWowFrameManager::TooltipSetPadding(int64 Handle, float Padding)
+{
+    auto* State = GetTooltipState(Handle);
+    if (!State || !FMath::IsFinite(Padding) || (State->RightPadding.IsSet() && State->RightPadding.GetValue() == Padding))
+        return;
+    State->RightPadding = Padding;
+    if (State->GetTotalLines() > 0) TooltipUpdateDisplay(Handle);
+}
+
+float FWowFrameManager::TooltipGetPadding(int64 Handle) const
+{
+    const auto* State = GetTooltipState(Handle);
+    const auto View = GetLayoutViewport();
+    const double Diagonal = View.Size();
+    // 12340 exposes the stored diagonal-coordinate value, rather than Lua's input units.
+    return State && Diagonal > 0 ? float(State->RightPadding.Get(0.f) * View.Y / (768.0 * Diagonal)) : 0.f;
+}
+
 void FWowFrameManager::TooltipSetMinimumWidth(int64 Handle,float Width)
 {
     if(auto* State=GetTooltipState(Handle))
@@ -3243,7 +3261,8 @@ void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
 			if(auto* Slot=Cast<UCanvasPanelSlot>(Text->Slot))
 			{
 				Slot->SetAnchors(FAnchors(Right?1.f:0.f,0)); Slot->SetAlignment(FVector2D(Right?1.f:0.f,0));
-				Slot->SetPosition(FVector2D((Right?-8:8)*UIScale,TextY*UIScale)); Slot->SetAutoSize(true); Slot->SetZOrder(100);
+				Slot->SetPosition(FVector2D((Right ? -(8 + State->RightPadding.Get(0.f)) : 8) * UIScale, TextY * UIScale));
+				Slot->SetAutoSize(true); Slot->SetZOrder(100);
 			}
 		}
 		return Text;
@@ -3269,6 +3288,8 @@ void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
         return Desired(Label)/UIScale;
     };
     float HeaderReserve=0;
+    // A native padding request already reserves the trailing space for ItemRef's close button.
+    if (!State->RightPadding.IsSet())
     for(int64 Child:GetChildHandles(TooltipHandle)) if(const auto* Def=GetFrameDef(Child); Def && !Def->bHidden && (Def->Type==EWowFrameType::Button || Def->Type==EWowFrameType::CheckButton))
         for(const auto& Anchor:Def->Anchors) if(Anchor.Point==EWowAnchorPoint::TOPRIGHT) HeaderReserve=FMath::Max(HeaderReserve,Def->Width+FMath::Max(0.f,-Anchor.OffsetX));
     // SetTooltipMoney passes the width of the money frame inside the tooltip.
@@ -3354,7 +3375,8 @@ void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
 		}
 	}
 
-    const float TooltipWidth=ContentWidth+16,TooltipHeight=TextY+8;
+    const float TooltipWidth = FMath::Max(1.f, ContentWidth + 16 + State->RightPadding.Get(0.f));
+    const float TooltipHeight = TextY + 8;
 
 	// Set the tooltip frame size
 	SetFrameSize(TooltipHandle, TooltipWidth, TooltipHeight);
