@@ -1,0 +1,231 @@
+{
+  "description": "Check actual D3D12 buffer format and scene output after requesting HDR in a fresh window. Keep spell lighting and zone audio independent of output.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 571,
+    "zone": 3537,
+    "x": 2131.54464,
+    "y": 5288.52463,
+    "z": 24.68148,
+    "facing": 5.9603013
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 0.75,
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')) SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "time",
+      "minutes": 547
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz -9452.083 -72.917 59.35 0 4.71239','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9452.083,
+        -72.917,
+        59.35
+      ],
+      "tolerance": 7,
+      "timeout": 50
+    },
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "05-shore",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.85,
+      "maximumPivotYards": 1.88,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "normal",
+      "cameraType": 0,
+      "screenEffect": 0,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0,
+      "hdr": true,
+      "filter": 0
+    },
+    {
+      "op": "lua",
+      "code": "local p = IdleWowPresentationProbe('output-normal'); assert(p.rhi=='D3D12' and p.swapChainStatus=='DXGI' and (p.bufferFormat==24 or p.bufferFormat==10) and p.sceneFormat>=3 and p.sceneFormat<=6 and p.sceneHDR==1)"
+    },
+    {
+      "op": "capture",
+      "name": "normal"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 51671','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "inspect_fog",
+      "label": "ghost",
+      "cameraType": 0,
+      "screenEffect": 82,
+      "soundAmbience": 462,
+      "zoneMusic": 36,
+      "timeout": 4,
+      "heightFog": true,
+      "lightParam": 4,
+      "hdr": true,
+      "filter": 0
+    },
+    {
+      "op": "lua",
+      "code": "local p = IdleWowPresentationProbe('output-ghost'); assert(p.rhi=='D3D12' and p.swapChainStatus=='DXGI' and (p.bufferFormat==24 or p.bufferFormat==10) and p.sceneFormat>=3 and p.sceneFormat<=6 and p.sceneHDR==1)"
+    },
+    {
+      "op": "capture",
+      "name": "ghost"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 51671','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "inspect_fog",
+      "label": "normal-restored",
+      "cameraType": 0,
+      "screenEffect": 0,
+      "timeout": 4,
+      "heightFog": true,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "lightParam": 0,
+      "hdr": true,
+      "filter": 0
+    },
+    {
+      "op": "lua",
+      "code": "local p = IdleWowPresentationProbe('output-normal-restored'); assert(p.rhi=='D3D12' and p.swapChainStatus=='DXGI' and (p.bufferFormat==24 or p.bufferFormat==10) and p.sceneFormat>=3 and p.sceneFormat<=6 and p.sceneHDR==1)"
+    },
+    {
+      "op": "capture",
+      "name": "normal-restored"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 2131.54464 5288.52463 24.68148 571 5.9603','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2131.54464,
+        5288.52463,
+        24.68148
+      ],
+      "tolerance": 7,
+      "timeout": 50
+    },
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsSwimming() and not IsMounted()",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "wait_camera_distance",
+      "label": "07-return",
+      "minimumYards": 5.48,
+      "maximumYards": 5.63,
+      "minimumArmYards": 5.54,
+      "maximumArmYards": 5.56,
+      "timeout": 4,
+      "minimumPivotYards": 1.85,
+      "maximumPivotYards": 1.88,
+      "expectedPitch": -10,
+      "expectedFov": 71.85857
+    },
+    {
+      "op": "capture",
+      "name": "07-return"
+    }
+  ]
+}

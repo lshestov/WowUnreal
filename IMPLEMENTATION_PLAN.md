@@ -145,17 +145,21 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [ ] Compare overlapping transparent lamp layers at matched animation phases and against depth fog. Check full sails and thin edges during continuous motion. Compare residual red on skin, intermediate portal weights and moving crowds in a live world.
 - [x] [Underwater and intoxication effects](Docs/WorldGlowAndEmitters.md#liquid-and-intoxication) — verify two wave phases on D3D11 and D3D12, drink and aura priority, and recovery after surfacing and toggling the SDR filter.
 - [x] [Ghost vision and spell effects](Docs/WorldGlowAndEmitters.md#ghost-vision-and-spell-effects) — check aura priority, death and revival, light and audio overrides, filter toggles and underwater output without a height fog component.
-- [ ] Compare the Netherworld and mist filters with the original's animated passes. Verify HDR and the cost of copying scene color near many additive props.
+- [x] [HDR output](Docs/WorldGlowAndEmitters.md#hdr-output) — distinguish the active scene from a requested mode, verify the swap format and keep light and sound independent of the SDR composite.
+- [ ] Compare the Netherworld and mist filters with the original's animated passes. Measure the cost of copying scene color near many additive props and check HDR appearance on a calibrated display.
 - [x] [Flying mounts](Docs/CameraAndMaterialsVerification.md#takeoff-and-hover) — match the server ascent rate, play the takeoff once, measure stable hover and sample the upper and lower wing positions at similar altitude.
 - [x] [Waterline camera](Docs/CameraAndMaterialsVerification.md#manual-pitch-at-the-waterline) — constrain the view on either side of the liquid during manual pitch, preserve solid obstacles and recover full zoom.
 - [x] [Water between two dry endpoints and vehicle seats](Docs/CameraAndMaterialsVerification.md#manual-pitch-at-the-waterline) — trace the physical liquid triangles, test both sides of the shore and recover the original on-foot zoom after a vehicle exit.
-- [ ] Compare wing silhouettes at a known reference phase and sky layers separately from camera distance. Check sloped WMO water in a live world and fog timing on fast water transitions.
+- [x] [Sloped WMO and transition timing](Docs/CameraAndMaterialsVerification.md#sloped-wmo-and-transition-timing) — measure a real Blackrock quad and check liquid type and waves on consecutive frames at both crossings.
+- [ ] Compare wing silhouettes at a known reference phase, including alternative hover clips. Check authored sky layers separately from camera distance and verify transparent geometry near the Blackrock wall.
 - [x] [World emitter variations](Docs/WorldGlowAndEmitters.md#steam) — follow weighted Idle links on placed WMO props, verify the timing of tram pipes 03 and 04, and preserve the active clip on game objects.
 - [x] [Font resources and inheritance](Docs/ShutdownAndMaterialsVerification.md#font-resources-and-inheritance) — reject non-font resources, propagate inherited changes, preserve local XML and Lua overrides, and load distinct addon faces sharing a filename.
 - [x] [Stock fonts across profiles](Docs/ShutdownAndMaterialsVerification.md#stock-fonts-across-profiles) — compare rendered glyphs in concurrent clients, replace a loose stock font at ReloadUI and check malformed tables and non-Unicode faces.
 - [x] [Window without a swap chain](Docs/PresentationVerification.md#window-without-a-swap-chain) — verify the buffer preference with offscreen D3D12 and compare a windowed refresh request with the active monitor signal.
-- [ ] Measure input-to-display latency separately from the delay after Present. Verify physical refresh-rate selection and handle a packaged client starting with Null RHI.
-- [ ] Check audio hot-unplug and changes to the Windows default endpoint. Measure gaps at the output separately from PCM generation.
+- [x] [Input and display timestamps](Docs/PresentationVerification.md#input-and-display-timestamps) — measure a visible UI response separately from post-Present delay and verify the packaged Null RHI client.
+- [ ] Verify physical refresh-rate selection beyond the maximized window and repeat the lag comparison with matched single-frame samples in both settings.
+- [x] [Output recovery and packet timing](Docs/ShutdownAndMaterialsVerification.md#output-recovery-and-packet-timing) — exercise the client with simulated endpoint changes, real XAudio2 switches and per-process output measurements.
+- [ ] Restore and verify normal Windows audio startup after the loopback test. Check physical hot-unplug, a real default change and output continuity on a separate endpoint test setup.
 
 ## Earlier December 12 Windows results
 

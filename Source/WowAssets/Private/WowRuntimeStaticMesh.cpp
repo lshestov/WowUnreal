@@ -1,4 +1,5 @@
 #include "WowRuntimeStaticMesh.h"
+#include "Misc/App.h"
 #include "Engine/StaticMesh.h"
 #include "Components.h"
 #include "StaticMeshResources.h"
@@ -100,5 +101,8 @@ void FWowRuntimeStaticMesh::Initialize(UStaticMesh* Mesh,TUniquePtr<FStaticMeshR
     }
     Mesh->bAllowCPUAccess=false; Mesh->NeverStream=true;
     Mesh->CreateBodySetup(); Mesh->GetBodySetup()->bNeverNeedsCookedCollisionData=true;
-    Mesh->SetRenderData(MoveTemp(Data)); Mesh->CalculateExtendedBounds(); Mesh->InitResources();
+    Mesh->SetRenderData(MoveTemp(Data));
+    Mesh->CalculateExtendedBounds();
+    // Keep CPU geometry and bounds available to headless collision queries.
+    if (FApp::CanEverRenderOrProduceRenderData()) Mesh->InitResources();
 }

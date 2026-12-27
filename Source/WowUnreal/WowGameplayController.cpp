@@ -5691,8 +5691,14 @@ void AWowGameplayController::OnSpellFailure(uint64 CasterGuid, uint32 SpellId, u
 		// AzerothCore reports these ordinary gameplay outcomes through the same
 		// callback as unexpected failures. Preserve the client-facing error.
 		constexpr uint8 SpellFailedBadTargets = 12;
+		constexpr uint8 SpellFailedDontReport = 27;
 		constexpr uint8 SpellFailedInterrupted = 40;
-		if (FailureReason == SpellFailedInterrupted)
+		if (FailureReason == SpellFailedDontReport)
+		{
+			// Suppressed triggered spells still end matching cast visuals.
+			UE_LOG(LogWowGameplay, Verbose, TEXT("Silent spell result for %u"), SpellId);
+		}
+		else if (FailureReason == SpellFailedInterrupted)
 		{
 			UE_LOG(LogWowGameplay, Log, TEXT("Spell %u interrupted"), SpellId);
 		}

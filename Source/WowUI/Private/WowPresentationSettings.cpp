@@ -7,6 +7,7 @@
 #if PLATFORM_WINDOWS
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "UnrealClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
 #include "RHIResources.h"
@@ -113,8 +114,15 @@ FSnapshot ReadSnapshot()
     Result.FinishCurrentFrame = ConsoleSetting(FinishCurrentFrame);
     Result.bSupportsFixLag = IsDirect3D() && Result.FinishCurrentFrame.IsSet();
     Result.SwapChainStatus = TEXT("no DXGI backend");
+    Result.RequestedHDR = ConsoleSetting(TEXT("r.HDR.EnableHDROutput"));
 
 #if PLATFORM_WINDOWS
+    if (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport)
+    {
+        const auto* Viewport = GEngine->GameViewport->Viewport;
+        Result.SceneHDR = Viewport->GetSceneHDREnabled() ? 1 : 0;
+        Result.SceneFormat = static_cast<uint32>(Viewport->GetDisplayOutputFormat());
+    }
     if (!IsDirect3D()) return Result;
     Result.SwapChainStatus = TEXT("no game window swap chain");
 
@@ -133,6 +141,7 @@ FSnapshot ReadSnapshot()
     LARGE_INTEGER Counter{};
     if (::QueryPerformanceCounter(&Counter)) Result.QueryPerformanceCounter = static_cast<uint64>(Counter.QuadPart);
     Result.BufferCount = Desc.BufferCount;
+    Result.BufferFormat = static_cast<uint32>(Desc.BufferDesc.Format);
     Result.SwapEffect = static_cast<uint32>(Desc.SwapEffect);
     Result.SwapChainFlags = Desc.Flags;
 
@@ -163,6 +172,9 @@ void LogSnapshot(const FSnapshot& Snapshot, const FString& Label)
         *Snapshot.SwapChainStatus, *Address, *FormatValue(Snapshot.QueryPerformanceCounter),
         *FormatValue(Snapshot.BufferCount), *FormatValue(Snapshot.SwapEffect),
         *FormatValue(Snapshot.SwapChainFlags), *FormatValue(Snapshot.LastPresentCount), *FormatValue(Snapshot.MaximumFrameLatency));
+    UE_LOG(LogWowPresentation, Display, TEXT("%s hdrRequest=%s sceneHDR=%s sceneFormat=%s bufferFormat=%s"),
+        *Label, *FormatValue(Snapshot.RequestedHDR), *FormatValue(Snapshot.SceneHDR),
+        *FormatValue(Snapshot.SceneFormat), *FormatValue(Snapshot.BufferFormat));
 }
 
 static FAutoConsoleCommand PresentationCommand(

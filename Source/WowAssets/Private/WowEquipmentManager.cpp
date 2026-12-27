@@ -22,6 +22,7 @@
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/UObjectGlobals.h"
+#include "Misc/App.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowEquip, Log, All);
 
@@ -402,7 +403,7 @@ USceneComponent* FWowEquipmentManager::AttachEquipment(FMpqManager* Mpq, FWowAss
     uint32 ItemDisplayId, EAttachmentPoint AttachPoint,
     USkeletalMeshComponent* CharacterMesh, const FM2Data& CharacterM2, uint32 RaceId, uint32 Gender, bool bWorldHandItem)
 {
-    if (!Mpq || !CharacterMesh) return nullptr;
+    if (!Mpq || !CharacterMesh || !FApp::CanEverRenderOrProduceRenderData()) return nullptr;
 
     FString ModelPath;
     FString OverrideTexturePath;

@@ -1,0 +1,30 @@
+{
+  "description": "Open FrameXML without a renderer on Windows. The video options panel must accept the requested buffer preference without advertising a physical swap chain.",
+  "steps": [
+    {
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and IdleWowPresentationProbe and VideoOptionsResolutionPanelTripleBuffer.SetValue",
+      "op": "lua_wait",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "local native=IdleWowPresentationProbe('unconfirmed-buffer')\nassert(native.swapChainStatus~='DXGI' and native.bufferCount==nil and native.lastPresentCount==nil and not native.fixLagSupported)\nSetCVar('gxVSync', 1)\nSetCVar('gxTripleBuffer', 0)\nVideoOptionsFrame_Toggle()\nOptionsFrame_OpenToCategory(VideoOptionsFrame, VideoOptionsResolutionPanel.name)\nlocal control=VideoOptionsResolutionPanelTripleBuffer\nassert(control:IsVisible() and control:IsEnabled()==1 and not control:GetChecked())\nprint('QA_FALLBACK enabled before option change', native.rhi, native.swapChainStatus)"
+    },
+    {
+      "op": "click_frame",
+      "name": "VideoOptionsResolutionPanelTripleBuffer"
+    },
+    {
+      "op": "lua",
+      "code": "assert(VideoOptionsResolutionPanelTripleBuffer:GetChecked() and not GetCVarBool(\"gxTripleBuffer\"))"
+    },
+    {
+      "op": "click_frame",
+      "name": "VideoOptionsFrameApply"
+    },
+    {
+      "op": "lua",
+      "code": "assert(VideoOptionsResolutionPanelTripleBuffer:IsEnabled()==1 and GetCVarBool(\"gxTripleBuffer\")); print(\"QA_FALLBACK applied preference\")"
+    }
+  ]
+}

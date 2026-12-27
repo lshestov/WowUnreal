@@ -21,6 +21,16 @@ Run [audio routing](../Scripts/Verification/audio-output-device-native.json) on 
 
 On the disposable realm [camera and water](../Scripts/Verification/IsolatedInteractions/default-camera-profiles.json) finished all 74 steps and [Hyjal and return](../Scripts/Verification/IsolatedInteractions/hyjal-default-light.json) finished all 73 steps. Both processes exited normally. One earlier control attempt timed out waiting for submersion and returned zero. We excluded it from the route passes.
 
+## Output recovery and packet timing
+
+The selected driver, the applied setting and the actual mixer output have separate lifetimes. If the chosen endpoint disappears, follow the active default temporarily. Retry a request that was rejected or accepted without opening the new endpoint. When the original selection becomes available again, restore it. An explicit selection survives a change of default. With no available endpoints there is no request for a stale device.
+
+The Windows Development audio probe supplies a changing list of available devices to the routing decision. It does not change Windows settings. XAudio2 opens real endpoints. A single procedural source generates a quiet 997 Hz tone. Validate its identity and advancing byte count as well as the actual mixer endpoint and that process's Windows audio session. The seven stable phases on EB62AC763F9F were A, A, B, A, A, B, A. The second A verifies that an explicit selection ignores a default change. The first B and next A cover removal and return. The final three follow the simulated default.
+
+For an existing trace use [Measure-ClientEndpointTrace.ps1](../Scripts/Verification/Windows/Measure-ClientEndpointTrace.ps1) with `-AnalyzeDirectory` pointing to the control or swap folder and `-EndpointMeters`. It reads packet timestamps, probe events and session peaks offline. It rejects traces missing per-packet clock data. The independent control had 6.926 s of confirmed tone with no internal gap. The source advanced in all phases. Sum of the intervals without packets and the silent PCM per switch was 318, 323, 383 and 312 ms. Missing packets do not prove acoustic silence. Physical removal, a real OS default change and speaker output remain untested.
+
+A repeat of process loopback measurement stalled after its client had exited. Subsequent startup failed before the game audio manager ran, including on the previous release. Standalone shared-mode initialization returned 0x800706CC for all four endpoints. The exact cause is unresolved. The live recording utility is excluded from routine verification. No service restart or endpoint change is required for offline analysis.
+
 ## Font resources and inheritance
 
 Run [Invoke-FontResourceCheck.ps1](../Scripts/Verification/Invoke-FontResourceCheck.ps1) with a fresh `-Name`. It extracts Arial Narrow and Morpheus into separate temporary addon folders as two files named `Shared.ttf`. It refuses an existing fixture and removes the unchanged copies after the run. The local MPQ reader and original files are required. No font files are included here.

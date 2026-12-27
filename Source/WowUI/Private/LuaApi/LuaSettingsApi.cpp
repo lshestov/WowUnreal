@@ -708,6 +708,10 @@ int PresentationProbe(lua_State* L)
     AddNumber("configuredSyncInterval", Snapshot.ConfiguredSyncInterval);
     AddNumber("finishCurrentFrame", Snapshot.FinishCurrentFrame);
     AddNumber("bufferCount", Snapshot.BufferCount);
+    AddNumber("bufferFormat", Snapshot.BufferFormat);
+    AddNumber("sceneFormat", Snapshot.SceneFormat);
+    AddNumber("requestedHDR", Snapshot.RequestedHDR);
+    AddNumber("sceneHDR", Snapshot.SceneHDR);
     AddNumber("swapEffect", Snapshot.SwapEffect);
     AddNumber("swapChainFlags", Snapshot.SwapChainFlags);
     AddNumber("lastPresentCount", Snapshot.LastPresentCount);

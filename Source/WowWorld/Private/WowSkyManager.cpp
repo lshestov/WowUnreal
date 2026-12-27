@@ -3,6 +3,9 @@
 #include "Formats/Dbc/ScreenEffectDbc.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/App.h"
+#include "Engine/GameViewportClient.h"
+#include "UnrealClient.h"
 #include "HAL/IConsoleManager.h"
 #include "WowRenderSettings.h"
 #include "WowTextureFactory.h"
@@ -314,14 +317,14 @@ void AWowSkyManager::BeginPlay()
         WorldGlowPasses.Add(Pass);
     }
 
-	// Create skydome for gradient band rendering
-	CreateSkydomeMesh();
-
-	// Create cloud plane
-	CreateCloudMesh();
-
-	// Create sun/moon disc billboards
-	CreateCelestialDiscs();
+	// A cooked Null RHI client can still run the UI and world clock. Unreal
+	// forbids initializing runtime static mesh resources without a renderer.
+	if (FApp::CanEverRenderOrProduceRenderData())
+	{
+		CreateSkydomeMesh();
+		CreateCloudMesh();
+		CreateCelestialDiscs();
+	}
 
 	// Parse -timeofday= command-line override for deterministic verification
 	float CmdTimeOfDay = -1.0f;
@@ -354,6 +357,7 @@ static UStaticMesh* BuildDomeMesh(
 	const TArray<int32>& Indices,
 	const TArray<FVector4f>& Colors, bool bDiscUV = false)
 {
+	if (!FApp::CanEverRenderOrProduceRenderData()) return nullptr;
 	FMeshDescription MeshDesc;
 	FStaticMeshAttributes Attrs(MeshDesc);
 	Attrs.Register();
@@ -979,7 +983,8 @@ void AWowSkyManager::Tick(float DeltaTime)
 		const auto& Dbc=FDbcStore::Get();
 		if(!bLightTablesReady && Dbc.Lights().Num()>0 && Dbc.LightIntParams().Num()>0)
 			LoadLightZones(CurrentMapId);
-		if (!bDiscTexturesLoaded) LoadDiscTextures();
+		// Deferred MPQ availability only requires a retry for an existing sky.
+		if (!bDiscTexturesLoaded && SunDiscMesh) LoadDiscTextures();
 	}
 	UpdateSunPosition();
 	UpdateSkyGeometry();
@@ -994,6 +999,18 @@ void AWowSkyManager::Tick(float DeltaTime)
     // The final camera can cross the surface in less than a lighting tick.
     if (UpdateFog(bRefreshEnvironment)) UpdateWorldGlow();
     UpdateFilterTime();
+#if UE_BUILD_DEVELOPMENT
+    static const bool bTraceView = FParse::Param(FCommandLine::Get(), TEXT("WowTraceLiquidCamera"));
+    if (bTraceView)
+    {
+        const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+        if (Camera)
+            UE_LOG(LogWowSky, Log, TEXT("LiquidView frame=%llu time=%.6f z=%.6f type=%u wave=%d refresh=%d"),
+                static_cast<unsigned long long>(GFrameCounter), FPlatformTime::Seconds(),
+                Camera->GetCameraLocation().Z / FWowCoordinate::SCALE, FogState.CameraLiquidType,
+                ScreenEffect.bWave, bRefreshEnvironment);
+    }
+#endif
 }
 
 void AWowSkyManager::UpdateFilterTime()
@@ -1223,20 +1240,25 @@ void AWowSkyManager::UpdateWorldGlow()
     // The existing ffxGlow option follows r.BloomQuality, including profile
     // restore. The original filter operates on the SDR image after tonemapping.
     static const auto* Bloom = IConsoleManager::Get().FindConsoleVariable(TEXT("r.BloomQuality"));
-    static const auto* HDR = IConsoleManager::Get().FindConsoleVariable(TEXT("r.HDR.EnableHDROutput"));
+    // A window can remain in SDR after an HDR request, or move to an SDR
+    // monitor. Use the actual scene viewport that will consume this image.
+    const auto* Client = GetWorld()->GetGameViewport();
+    const auto* Viewport = Client ? Client->Viewport : nullptr;
     const auto* Row = FDbcStore::Get().ScreenEffects().GetById(EnvironmentEffectId);
     const auto* Render = GetWorld()->GetSubsystem<UWowRenderSettings>();
     const int32 Mode = Row ? Row->Effect : 0;
     const bool bEnabled = Mode == 1 ? (!Render || Render->bDeathEffect) :
         Mode == 2 ? (!Render || Render->bNetherEffect) :
         Mode == 3 ? (!Render || Render->bSpecialEffect) : (Bloom && Bloom->GetInt() > 0);
-    const bool bSDR = WorldColor->bEnabled && (!HDR || !HDR->GetInt());
+    const bool bHDR = Viewport && Viewport->GetSceneHDREnabled();
+    const bool bSDR = WorldColor->bEnabled && !bHDR;
     const bool bUseWorldGlow = bSDR && bEnabled;
     const FWorldScreenEffect Last = ScreenEffect;
     ScreenEffect = {};
     ScreenEffect.ID = EnvironmentEffectId;
     ScreenEffect.LightParam = OverrideLightParam;
     ScreenEffect.bHeightFog = HeightFog != nullptr;
+    ScreenEffect.bHDR = bHDR;
     if (bUseWorldGlow)
     {
         if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))

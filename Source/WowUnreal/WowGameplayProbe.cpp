@@ -4682,6 +4682,7 @@ struct FWowGameplayProbe
             if (Step->TryGetNumberField(TEXT("filter"), Value)) Done &= Effect.Filter == Value;
             if (Step->TryGetNumberField(TEXT("lightParam"), Value)) Done &= Effect.LightParam == Value;
             if (Step->TryGetBoolField(TEXT("heightFog"), bExpected)) Done &= Effect.bHeightFog == bExpected;
+            if (Step->TryGetBoolField(TEXT("hdr"), bExpected)) Done &= Effect.bHDR == bExpected;
             if (Step->TryGetNumberField(TEXT("soundAmbience"), Value)) Done &= ZoneAudio && ZoneAudio->GetActiveAmbienceId() == Value;
             if (Step->TryGetNumberField(TEXT("zoneMusic"), Value)) Done &= ZoneAudio && ZoneAudio->GetActiveZoneMusicId() == Value;
             const auto* Self = Handler.EntityManager.GetLocalPlayer();
@@ -4707,6 +4708,7 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("filter"), Effect.Filter);
             Row->SetNumberField(TEXT("lightParam"), Effect.LightParam);
             Row->SetBoolField(TEXT("heightFog"), Effect.bHeightFog);
+            Row->SetBoolField(TEXT("hdr"), Effect.bHDR);
             if (ZoneAudio)
             {
                 Row->SetNumberField(TEXT("soundAmbience"), ZoneAudio->GetActiveAmbienceId());

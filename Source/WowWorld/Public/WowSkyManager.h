@@ -87,6 +87,7 @@ public:
         uint32 LightParam = 0;
         int32 Filter = 0;
         bool bHeightFog = false;
+        bool bHDR = false;
     };
     const FWorldScreenEffect& GetScreenEffect() const { return ScreenEffect; }
 #if UE_BUILD_DEVELOPMENT

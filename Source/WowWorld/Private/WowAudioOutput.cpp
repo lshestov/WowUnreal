@@ -8,6 +8,7 @@
 #include "HAL/FileManager.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
+#include "WowAudioOutputRoute.h"
 #include "WowPcmSoundWave.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowAudioOutput, Log, All);
@@ -17,7 +18,8 @@ namespace
 constexpr const TCHAR* DefaultDriverName = TEXT("System Default");
 constexpr const TCHAR* DriverIdKey = TEXT("OutputDriverId");
 constexpr double OutputQueryInterval = 0.25;
-constexpr double OutputSwapTimeout = 5.0;
+constexpr double OutputAcceptedRetryInterval = 5.0;
+constexpr double OutputRejectedRetryInterval = 1.0;
 
 Audio::IAudioMixerPlatformInterface* GetPlatform(const UWorld* World)
 {
@@ -52,6 +54,19 @@ int32 AWowAudioManager::GetNumOutputDrivers() const
     const int32 Count = GetOutputDrivers(GetWorld()).Num();
     return Count ? Count + 1 : 0;
 }
+
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+TArray<FString> AWowAudioManager::GetProbeEndpoints() const
+{
+    const auto* Platform = GetPlatform(GetWorld());
+    TArray<FString> Endpoints;
+    if (Platform && Platform->GetPlatformApi() == TEXT("XAudio2"))
+        for (const auto& Driver : GetOutputDrivers(GetWorld()))
+            if (!Driver.DeviceId.IsEmpty())
+                Endpoints.AddUnique(Driver.DeviceId);
+    return Endpoints;
+}
+#endif
 
 FString AWowAudioManager::GetOutputDriverName(int32 Index) const
 {
@@ -125,11 +140,7 @@ void AWowAudioManager::LoadAudioPreferences()
         if (Config.GetString(TEXT("Audio"), Name, Value)) ApplyMixerOption(Name, Value);
     }
     Config.GetString(TEXT("Audio"), DriverIdKey, SelectedOutputDriverId);
-    if (!SelectedOutputDriverId.IsEmpty())
-    {
-        OutputDriverToApply = SelectedOutputDriverId;
-        OutputRequestDeadline = FPlatformTime::Seconds() + OutputSwapTimeout;
-    }
+    AppliedOutputDriverId = SelectedOutputDriverId;
 }
 
 void AWowAudioManager::SaveAudioPreference(const FString& Name, const FString& Value)
@@ -146,9 +157,12 @@ void AWowAudioManager::RestartOutputDevice()
 {
     SaveAudioPreference(DriverIdKey, SelectedOutputDriverId);
 
-    OutputDriverToApply = SelectedOutputDriverId;
-    OutputRequestDeadline = FPlatformTime::Seconds() + OutputSwapTimeout;
+    CancelOutputQuery();
+    AppliedOutputDriverId = SelectedOutputDriverId;
+    LastOutputSwapTarget.Reset();
+    NextOutputSwapRetryTime = 0.0;
     NextOutputQueryTime = 0.0;
+    bForceNextOutputSwap = true;
     UpdateOutputDevice();
 }
 
@@ -159,29 +173,69 @@ struct FWowOutputQuery
 {
     FCriticalSection Access;
     Audio::IAudioMixerPlatformInterface* Platform = nullptr;
-    TOptional<FString> Request;
+    FString Preference;
+    FString LastTarget;
+    double RetryAt = 0.0;
+    bool bForce = false;
     FString ActiveId;
-    FString EndpointId;
+    FString DesiredId;
+    bool bAttempted = false;
     bool bAccepted = false;
     TAtomic<bool> bComplete{false};
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    TOptional<FWowOutputProbeTopology> ProbeTopology;
+    FString HardwareEndpoint;
+#endif
 
     void Run()
     {
         FScopeLock Lock(&Access);
         if (!Platform) return;
         const auto DeviceInfo = Platform->GetPlatformDeviceInfo();
-        ActiveId = DeviceInfo.NumChannels > 0 ? DeviceInfo.DeviceId : FString();
-        if (const auto* Cache = Platform->GetDeviceInfoCache(); Request.IsSet() && Cache)
+        if (const auto* Cache = Platform->GetDeviceInfoCache())
         {
-            const auto ExplicitOutput = Request->IsEmpty()
-                ? TOptional<Audio::FAudioPlatformDeviceInfo>()
-                : Cache->FindActiveOutputDevice(FName(**Request));
-            const auto Output = ExplicitOutput.IsSet() ? ExplicitOutput : Cache->FindDefaultOutputDevice();
-            if (Output.IsSet())
+            const auto FindActive = [&](const FString& Id)
             {
-                EndpointId = Output->DeviceId;
-                bAccepted = EndpointId == ActiveId || Platform->RequestDeviceSwap(
-                    ExplicitOutput.IsSet() ? EndpointId : FString(), true, TEXT("WoW sound output settings"));
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+                if (ProbeTopology.IsSet() && !ProbeTopology->VisibleEndpoints.Contains(Id))
+                    return TOptional<Audio::FAudioPlatformDeviceInfo>();
+#endif
+                return Id.IsEmpty() ? TOptional<Audio::FAudioPlatformDeviceInfo>()
+                    : Cache->FindActiveOutputDevice(FName(*Id));
+            };
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+            if (ProbeTopology.IsSet() && DeviceInfo.NumChannels > 0 && !DeviceInfo.DeviceId.IsEmpty()
+                && Cache->FindActiveOutputDevice(FName(*DeviceInfo.DeviceId)).IsSet())
+                HardwareEndpoint = DeviceInfo.DeviceId;
+#endif
+            if (DeviceInfo.NumChannels > 0 && FindActive(DeviceInfo.DeviceId).IsSet())
+                ActiveId = DeviceInfo.DeviceId;
+
+            const auto ExplicitOutput = FindActive(Preference);
+            FString DefaultId;
+            if (!ExplicitOutput.IsSet())
+            {
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+                if (ProbeTopology.IsSet()) DefaultId = ProbeTopology->DefaultEndpoint;
+                else
+#endif
+                if (const auto DefaultOutput = Cache->FindDefaultOutputDevice(); DefaultOutput.IsSet())
+                    DefaultId = DefaultOutput->DeviceId;
+                if (!FindActive(DefaultId).IsSet()) DefaultId.Reset();
+            }
+            const FWowAudioOutputRoute Route = FWowAudioOutputRoute::Resolve(
+                ExplicitOutput.IsSet() ? ExplicitOutput->DeviceId : FString(), DefaultId);
+            DesiredId = Route.EndpointId;
+            if (Route.ShouldRequest(ActiveId, LastTarget, FPlatformTime::Seconds(), RetryAt))
+            {
+                bAttempted = true;
+                const FString& SwapId =
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+                    // Resolve only the simulated default alias before entering the real backend.
+                    ProbeTopology.IsSet() && Route.SwapId.IsEmpty() ? Route.EndpointId :
+#endif
+                    Route.SwapId;
+                bAccepted = Platform->RequestDeviceSwap(SwapId, bForce, TEXT("WoW sound output routing"));
             }
         }
         Platform = nullptr;
@@ -217,42 +271,44 @@ void AWowAudioManager::UpdateOutputDevice()
         if (CurrentOutputDeviceId != Result->ActiveId && !Result->ActiveId.IsEmpty())
             UE_LOG(LogWowAudioOutput, Log, TEXT("Audio mixer output opened"));
         CurrentOutputDeviceId = MoveTemp(Result->ActiveId);
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        ProbeHardwareEndpoint = MoveTemp(Result->HardwareEndpoint);
+#endif
 
-        if (OutputEndpointInFlight.IsSet() && *OutputEndpointInFlight == CurrentOutputDeviceId)
-            OutputEndpointInFlight.Reset();
-        if (Result->bAccepted)
+        if (Result->DesiredId.IsEmpty() || Result->DesiredId == CurrentOutputDeviceId)
         {
-            if (OutputDriverToApply == Result->Request) OutputDriverToApply.Reset();
-            if (Result->EndpointId != CurrentOutputDeviceId)
-            {
-                OutputEndpointInFlight = MoveTemp(Result->EndpointId);
-                OutputSwapDeadline = Now + OutputSwapTimeout;
-            }
+            LastOutputSwapTarget.Reset();
+            NextOutputSwapRetryTime = 0.0;
+        }
+        else if (Result->bAttempted)
+        {
+            LastOutputSwapTarget = MoveTemp(Result->DesiredId);
+            NextOutputSwapRetryTime = Now + (Result->bAccepted ? OutputAcceptedRetryInterval : OutputRejectedRetryInterval);
         }
     }
 
     if (Now < NextOutputQueryTime || !GetWorld() || !HasActorBegunPlay() || IsEngineExitRequested()) return;
     NextOutputQueryTime = Now + OutputQueryInterval;
 
-    if (OutputEndpointInFlight.IsSet() && Now >= OutputSwapDeadline)
-    {
-        OutputEndpointInFlight.Reset();
-        UE_LOG(LogWowAudioOutput, Warning, TEXT("Timed out waiting for the audio mixer to open the requested output"));
-    }
-    if (OutputDriverToApply.IsSet() && Now >= OutputRequestDeadline)
-    {
-        OutputDriverToApply.Reset();
-        UE_LOG(LogWowAudioOutput, Warning, TEXT("The audio mixer did not accept the requested output"));
-    }
-
     FAudioDeviceHandle Device = GetWorld()->GetAudioDevice();
     auto* Platform = Device.IsValid() ? GetPlatform(GetWorld()) : nullptr;
-    if (!Platform || !Platform->GetDeviceInfoCache()) return;
+    if (!Platform || !Platform->GetDeviceInfoCache())
+    {
+        CurrentOutputDeviceId.Reset();
+        return;
+    }
 
     OutputDeviceLease = MoveTemp(Device);
     PendingOutputQuery = MakeShared<FWowOutputQuery, ESPMode::ThreadSafe>();
     PendingOutputQuery->Platform = Platform;
-    if (!OutputEndpointInFlight.IsSet()) PendingOutputQuery->Request = OutputDriverToApply;
+    PendingOutputQuery->Preference = AppliedOutputDriverId;
+    PendingOutputQuery->LastTarget = LastOutputSwapTarget;
+    PendingOutputQuery->RetryAt = NextOutputSwapRetryTime;
+    PendingOutputQuery->bForce = bForceNextOutputSwap;
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    PendingOutputQuery->ProbeTopology = OutputProbeTopology;
+#endif
+    bForceNextOutputSwap = false;
     FAudioThread::RunCommandOnAudioThread([Query = PendingOutputQuery]() { Query->Run(); });
 }
 

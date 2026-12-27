@@ -21,6 +21,10 @@ struct FSnapshot
     TOptional<uint64> SwapChainAddress;
     TOptional<uint64> QueryPerformanceCounter;
     TOptional<uint32> BufferCount;
+    TOptional<uint32> BufferFormat;
+    TOptional<uint32> SceneFormat;
+    TOptional<int32> RequestedHDR;
+    TOptional<int32> SceneHDR;
     TOptional<uint32> SwapEffect;
     TOptional<uint32> SwapChainFlags;
     TOptional<uint32> LastPresentCount;

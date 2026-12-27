@@ -31,6 +31,14 @@ The camera visits wet MH2O and MLIQ cells crossed by the arm. Physical triangles
 
 At [Crystal Lake](../Scripts/Verification/IsolatedInteractions/crystal-lake-vehicle.json) a temporary Demolisher at pitch 12 degrees gave 12.587 yards, with the camera at 57.853 and the water at 57.631. Restoring pitch gave the full 50 yards and leaving via the vehicle menu restored the saved 5.55-yard walking zoom.
 
+At this pitch the old vehicle camera stayed 50.002 yards away and went under the lake to Z 50.248. The old route reached the water check but timed out there with liquid type 5. The corrected view stays above the surface with type 0.
+
+### Sloped WMO and transition timing
+
+[The Blackrock route](../Scripts/Verification/IsolatedInteractions/blackrock-sloped-wmo.json) places a temporary GM on an authored collision-only triangle under the visible floor. The stone wall crosses the frame here. This location is for the liquid test, not for judging the visual alignment of a walking character. With group 38, cell (12,45), yaw 67.5602 and pitch 16.9981, the physical diagonal predicts distance 4.917 and eye Z 171.414 yards. The prior client gave 5.402 and 171.275. The corrected client gave 4.916 and 171.412, with the full 5.55-yard arm restored at negative pitch.
+
+Run the Crystal Lake walking route with `-WowTraceLiquidCamera`. Pass the log to [Verify-Waterline.py](../Scripts/Verification/Verify-Waterline.py). Each post-camera sample is compared with the MH2O height 57.631, independently of the fog state. In 589 samples on 190665C24429 both crossings fell between normal lighting ticks. Frames 3919 and 3920 changed from Z 58.792 to 57.409 with type 0 to 5 and waves off to on. Frames 4645 and 4646 went from 57.409 to 58.858 with both states reversed.
+
 During descent the controller moves the pivot before the spring arm updates. Sample the pivot at `06a-crossing` and check for the shortened arm and underwater camera at `06a-below`. Requiring the settled camera position on the pivot sample alone timed out. Use [the screen effect checks](WorldGlowAndEmitters.md#liquid-and-intoxication) for the appearance of the water and the return to dry land.
 
 ## Interior fog and lamps

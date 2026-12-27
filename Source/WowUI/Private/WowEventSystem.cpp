@@ -345,8 +345,9 @@ void FWowEventSystem::FireEventTyped(const FString& EventName,TFunctionRef<int32
 	const TSet<int64>* Handles = EventRegistrations.Find(EventName);
 	if (!Handles || Handles->Num() == 0)
 	{
-		// Log when important events have no listeners
-		if (EventName == TEXT("ACTIONBAR_SLOT_CHANGED") || EventName == TEXT("ACTIONBAR_UPDATE_STATE") ||
+		// ActionButton_Update unregisters ACTIONBAR_UPDATE_STATE when a
+		// slot empties. Even the last listener can leave on vehicle exit.
+		if (EventName == TEXT("ACTIONBAR_SLOT_CHANGED") ||
 		    EventName == TEXT("UNIT_HEALTH") || EventName == TEXT("UNIT_MANA"))
 		{
 			UE_LOG(LogWowEvent, Warning, TEXT("Event %s has NO registered frames"), *EventName);

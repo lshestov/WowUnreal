@@ -71,6 +71,12 @@ With zone glow 165/255, compare the stationary tree using `Verify-WorldGlow.py g
 
 Repeat [the waterline route](../Scripts/Verification/IsolatedInteractions/crystal-lake-camera.json) with `-WowDisableHeightFog` in a development client and require `heightFog: false` on each `inspect_fog` step. Both runs completed 117 steps, including wave activation, manual pitch from either side of the waterline and recovery. The height fog component is optional for the post-process filter.
 
+### HDR output
+
+Run [the HDR camera check](../Scripts/Verification/IsolatedInteractions/crystal-lake-hdr.json) with `-hdr` and `"-ExecCmds=r.HDR.EnableHDROutput 1"` on a supported D3D12 display. The camera check requires a native HDR scene and a 10-bit or floating-point chain. The display probe logs the request and actual output separately. On this host the command-line flag by itself yielded request 0, scene format 0 and DXGI format 24. With the explicit request UE reported HDR scene format 3 (1000-nit ST 2084) and the same DXGI format 24. The 10-bit buffer alone cannot establish the transfer function.
+
+The world filter now follows the viewport that displays the scene. The SDR composite is bypassed in HDR. Spell 51671 still selected effect 82, light slot 4, ambience 462 and music 36. Removing the aura restored normal lighting and zone sound. The saved 8-bit previews looked darker. These checks cover path selection and restoration, not panel luminance or HDR color matching.
+
 ## Moving units
 
 `WowUnreal.Lighting.MovingUnitBudget` drives a possessed character and 64 nearby actors in a game world in the editor. It moves a subject with an equipped mesh from 1 to 91 yards and back, without crossing the 100-yard cutoff. Both room weight and interior ambient are released on eviction. Moving back reapplies fill. Loss of the viewpoint releases the subjects. Suspending and resuming streaming updates world post-processing before the next one-second actor scan. A crowded server transition is still unmeasured.

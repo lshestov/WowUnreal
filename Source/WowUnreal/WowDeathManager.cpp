@@ -124,7 +124,7 @@ void UWowDeathManager::OnReleaseSpirit()
 
 void UWowDeathManager::OnPlayerDeath()
 {
-    UE_LOG(LogWowDeath, Warning, TEXT("Player has died!"));
+    UE_LOG(LogWowDeath, Log, TEXT("Player has died"));
     ShowDeathScreen();
     // TODO: Disable movement input, apply post-process effect
 }

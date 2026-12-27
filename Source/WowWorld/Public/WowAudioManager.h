@@ -11,6 +11,14 @@ class UWowPcmSoundWave;
 class FMpqManager;
 struct FWowOutputQuery;
 
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+struct FWowOutputProbeTopology
+{
+    TArray<FString> VisibleEndpoints;
+    FString DefaultEndpoint;
+};
+#endif
+
 /**
  * Manages WoW audio: zone music, ambient sounds, and sound effects.
  * Loads MP3/WAV from MPQ archives into USoundWave, handles crossfading.
@@ -78,6 +86,12 @@ public:
 
 private:
     friend class FIdleWowGlueAudio;
+#if PLATFORM_WINDOWS && !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    friend class AWowAudioOutputProbeGameMode;
+    TArray<FString> GetProbeEndpoints() const;
+    TOptional<FWowOutputProbeTopology> OutputProbeTopology;
+    FString ProbeHardwareEndpoint;
+#endif
     FMpqManager* Mpq = nullptr;
 
     /** Load an audio file from MPQ into a USoundWave */
@@ -103,12 +117,12 @@ private:
     const UWowPcmSoundWave* GetWorldPlayback() const;
 
     FString SelectedOutputDriverId;
+    FString AppliedOutputDriverId;
     FString CurrentOutputDeviceId;
-    TOptional<FString> OutputDriverToApply;
-    TOptional<FString> OutputEndpointInFlight;
-    double OutputRequestDeadline = 0.0;
-    double OutputSwapDeadline = 0.0;
+    FString LastOutputSwapTarget;
+    double NextOutputSwapRetryTime = 0.0;
     double NextOutputQueryTime = 0.0;
+    bool bForceNextOutputSwap = false;
     // The game thread must release the device before the engine shuts down its mixer.
     FAudioDeviceHandle OutputDeviceLease;
     TSharedPtr<FWowOutputQuery, ESPMode::ThreadSafe> PendingOutputQuery;

@@ -68,4 +68,20 @@ On the previous D3D11 build the checkbox could be edited and saved while the cou
 
 On Windows development build C46902DC90AD, launch the offline dwarf-warrior with `-RenderOffscreen -d3d12` and inspect the resolution panel. `IdleWowPresentationProbe` reported no game window swap chain, no buffer count and no Present count. With VSync on the checkbox was enabled. Clicking it changed the pending selection and Apply stored the preference. The RHI still supported the frame finish setting. No physical buffer count was inferred.
 
-The normal 1280×900 window had a three-buffer DXGI flip-discard chain. At 5120×1440 the display reported 143.979 Hz. Windows rounded this to 144 Hz and also offered 120 Hz. Requesting 120 through `gxRefresh` in the window left the panel and the Windows signal at 144. This measures windowed behavior only. A separate Null RHI startup hit the engine's static mesh assertion while building the sky dome before the panel opened.
+The normal 1280×900 window had a three-buffer DXGI flip-discard chain. At 5120×1440 the display reported 143.979 Hz. Windows rounded this to 144 Hz and also offered 120 Hz. Requesting 120 through `gxRefresh` in the window left the panel and the Windows signal at 144. This measures windowed behavior only.
+
+The first packaged `-nullrhi` run hit the engine assertion in static mesh initialization. The same restriction applies to the sky dome, the late celestial texture retry and hand attachments. Runtime geometry needed for bounds and collision can still exist without GPU resources. The [headless panel check](../Scripts/Verification/IsolatedInteractions/display-null-offline.json) now passes all seven steps, including Apply, and exits normally. It reports no DXGI backend. The missing viewport triggers the existing 1920×1080 layout fallback warning. The separate `-RenderOffscreen` run tests the panel with an actual image.
+
+## Input and display timestamps
+
+Run [Build-MeasurementTools.ps1](../Scripts/Verification/Windows/Build-MeasurementTools.ps1) from an x64 Visual Studio developer PowerShell, then [Invoke-WindowLatency.ps1](../Scripts/Verification/Windows/Invoke-WindowLatency.ps1) with a fresh `-Name` and `-Trials 60`. The latter runs three isolated clients. It needs the local MPQs, the UE PresentMon executable and the active desktop. A Lua key handler alternates a small red and green marker. The helper posts to the matching client window and reads the marker pixels while it is unobstructed. It saves timestamps and color labels. It does not record desktop images or send system-wide keys.
+
+For each key, the last old color and the first new one bound the response in desktop updates. If updates merged, keep the full interval. Compare single-frame transitions only to an unambiguous PresentMon display timestamp on the same PID and chain within 1 ms. The origin is a queued WM_KEYDOWN. Physical switch travel, device polling and panel light emission are outside the measurement.
+
+| gxFixLag | Reactions | Bounds on median input to first desktop change (ms) | Single-frame observations | Unique ETW matches |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 60 | 28.337–41.230 | 2 | 0 |
+| On | 60 | 29.825–41.603 | 7 | 0 |
+| Off again | 60 | 39.921–39.927 | 60 | 39 |
+
+On EB62AC763F9F the last interval had 39 matched frames in hardware-composed independent flip. Median input to ETW display was 38.973 ms, with 15.048 ms to Present and 23.946 ms from Present to display. Medians are calculated independently. The other intervals bound input latency but do not support a comparison between settings. This was an unobstructed test window without keyboard focus. A `-fullscreen` launch used a maximized window (`gxWindow=1`, `gxMaximize=1`). The 120 Hz request left the signal unchanged at 143.979 Hz. Exclusive hardware selection remains unverified.
