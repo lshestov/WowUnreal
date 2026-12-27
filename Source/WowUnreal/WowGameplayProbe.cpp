@@ -3991,6 +3991,14 @@ struct FWowGameplayProbe
                     && Arm >= Step->GetNumberField(TEXT("minimumArmYards"))
                     && Arm <= Step->GetNumberField(TEXT("maximumArmYards"))
                     && (!bRestore || (SavedProbeCameraArmYards.IsSet() && FMath::IsNearlyEqual(Arm, SavedProbeCameraArmYards.GetValue(), 0.01)));
+                const double FeetZ = Pawn->GetActorLocation().Z - Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+                const double Height = (Pivot.Z - FeetZ) / FWowCoordinate::SCALE;
+                const double Pitch = Pawn->FollowCamera->GetComponentRotation().Pitch;
+                double Expected = 0;
+                if (Step->TryGetNumberField(TEXT("minimumPivotYards"), Expected)) Done &= Height >= Expected;
+                if (Step->TryGetNumberField(TEXT("maximumPivotYards"), Expected)) Done &= Height <= Expected;
+                if (Step->TryGetNumberField(TEXT("expectedPitch"), Expected)) Done &= FMath::Abs(Pitch - Expected) < .1;
+                if (Step->TryGetNumberField(TEXT("expectedFov"), Expected)) Done &= FMath::Abs(Pawn->FollowCamera->FieldOfView - Expected) < .05;
                 if (Done && bRemember) SavedProbeCameraArmYards = Arm;
                 if (Done || !bInvoked)
                 {
@@ -3998,6 +4006,12 @@ struct FWowGameplayProbe
                     const auto Row = MakeShared<FJsonObject>();
                     Row->SetNumberField(TEXT("distanceYards"), Distance);
                     Row->SetNumberField(TEXT("armYards"), Arm);
+                    Row->SetNumberField(TEXT("feetZ"), FeetZ / FWowCoordinate::SCALE);
+                    Row->SetNumberField(TEXT("cameraZ"), Pawn->FollowCamera->GetComponentLocation().Z / FWowCoordinate::SCALE);
+                    Row->SetNumberField(TEXT("pivotHeightYards"), Height);
+                    Row->SetNumberField(TEXT("socketOffsetZ"), Pawn->CameraBoom->SocketOffset.Z / FWowCoordinate::SCALE);
+                    Row->SetNumberField(TEXT("pitch"), Pitch);
+                    Row->SetNumberField(TEXT("horizontalFov"), Pawn->FollowCamera->FieldOfView);
                     if (SavedProbeCameraArmYards.IsSet())
                         Row->SetNumberField(TEXT("savedFootArmYards"), SavedProbeCameraArmYards.GetValue());
                     Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
@@ -4634,6 +4648,7 @@ struct FWowGameplayProbe
             Done = Op == TEXT("inspect_fog") || (Liquid ? Liquid->Type : 0) == uint32(Step->GetIntegerField(TEXT("type")));
             bool bExpected = false;
             if (Step->TryGetBoolField(TEXT("wmo"), bExpected)) Done = Done && Liquid && Liquid->bWmo == bExpected;
+            if (Step->TryGetBoolField(TEXT("indoorDepthFog"), bExpected)) Done = Done && Fog.bIndoorDepthFog == bExpected;
             if (Step->TryGetBoolField(TEXT("breathDraining"), bExpected)) Done = Done && (Breath && Breath->Scale < 0) == bExpected;
             double Value = 0;
             if (Step->TryGetNumberField(TEXT("surfaceZ"), Value))
@@ -4656,6 +4671,8 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("fogStartYards"), Fog.StartYards);
             Row->SetNumberField(TEXT("fogEndYards"), Fog.EndYards);
             Row->SetNumberField(TEXT("fogDensity"), Fog.Density);
+            Row->SetBoolField(TEXT("indoorDepthFog"), Fog.bIndoorDepthFog);
+            Row->SetNumberField(TEXT("fogRate"), Fog.Rate);
             Row->SetStringField(TEXT("fogColor"), Fog.Color.ToString());
             Row->SetNumberField(TEXT("breathScale"), Breath ? Breath->Scale : 0);
             Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);

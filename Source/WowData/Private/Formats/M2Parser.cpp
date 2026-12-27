@@ -523,6 +523,7 @@ FM2Data FM2Parser::Parse(const TArray<uint8>& InData, const TArray<uint8>& SkinD
             Dst.Frequency = Src.Frequency;
             Dst.NextAnimation = Src.NextAnimation;
             Dst.AliasNext = Src.AliasNext;
+            Dst.BoundsMaxZ = Src.BoundsMax[2];
         }
         UE_LOG(LogM2, Verbose, TEXT("  Parsed %d animation sequences"), Result.Animations.Num());
     }

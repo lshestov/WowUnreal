@@ -23,6 +23,7 @@
 #include "WowAssetCache.h"
 #include "WowSessionState.h"
 #include "WowAnimationController.h"
+#include "WowSkeletalMeshBuilder.h"
 #include "Mpq/MpqManager.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimSequence.h"
@@ -72,7 +73,7 @@ AWowPlayerCharacter::AWowPlayerCharacter(const FObjectInitializer& ObjectInitial
 	// Spring arm — follows controller rotation (standard UE5 3rd person)
 	CameraBoom = CreateDefaultSubobject<UWowCameraBoomComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
-	CameraBoom->TargetArmLength = 400.0f;
+	CameraBoom->TargetArmLength = DefaultCameraDistance;
 	CameraBoom->SocketOffset = FVector(0.0f, 0.0f, 50.0f);
 	CameraBoom->bUsePawnControlRotation = true;
 	CameraBoom->bDoCollisionTest = true;
@@ -157,6 +158,7 @@ void AWowPlayerCharacter::BeginPlay()
 void AWowPlayerCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	RefreshDefaultCameraFieldOfView();
 	SampleFlightLookPitch();
 
 	// Auto-run: inject forward movement each tick
@@ -342,46 +344,171 @@ void AWowPlayerCharacter::UpdateControlledUnitCamera()
         CameraBoom->TargetOffset = OwnCameraTargetOffset + Mover->GetActorLocation() - GetActorLocation();
 }
 
-void AWowPlayerCharacter::UpdateFootCameraPivot(bool bUseModelPivot, float CollisionHeight)
+void AWowPlayerCharacter::RefreshDefaultCameraFieldOfView()
+{
+    if (!DefaultHorizontalCameraFov.IsSet()) return;
+    if (FollowCamera->FieldOfView != *DefaultHorizontalCameraFov)
+    {
+        // An explicitly configured view controls its own horizontal angle.
+        DefaultHorizontalCameraFov.Reset();
+        return;
+    }
+
+    int32 Width = 0;
+    int32 Height = 0;
+    if (const auto* ViewController = Cast<APlayerController>(GetController())) ViewController->GetViewportSize(Width, Height);
+    const double Aspect = Width > 0 && Height > 0 ? double(Width) / Height : 16.0 / 9.0;
+    const double VerticalHalfAngle = FMath::DegreesToRadians(54.0 * 0.5);
+    DefaultHorizontalCameraFov = FMath::RadiansToDegrees(2.0 * FMath::Atan(Aspect * FMath::Tan(VerticalHalfAngle)));
+    FollowCamera->SetFieldOfView(*DefaultHorizontalCameraFov);
+}
+
+namespace
+{
+const FM2Attachment* CameraAttachment(const FM2Data& Model, uint32 Id)
+{
+    const int32 Index = Model.AttachmentLookup.IsValidIndex(Id) ? Model.AttachmentLookup[Id] : INDEX_NONE;
+    const auto* Attachment = Model.Attachments.IsValidIndex(Index) ? &Model.Attachments[Index] : nullptr;
+    return Attachment && Attachment->Id == Id && FMath::IsFinite(Attachment->Position.Z) ? Attachment : nullptr;
+}
+
+double CameraAnimationHeightDelta(const FM2Data& Model, uint16 AnimationId)
+{
+    const auto FindSequence = [&Model](uint16 Id)
+    {
+        return Model.Animations.FindByPredicate([Id](const FM2AnimSequence& Sequence)
+        {
+            return Sequence.AnimationId == Id && Sequence.SubAnimationId == 0 && FMath::IsFinite(Sequence.BoundsMaxZ);
+        });
+    };
+    const auto* Stand = FindSequence(0);
+    const auto* Sequence = FindSequence(AnimationId);
+    return Stand && Sequence ? double(Sequence->BoundsMaxZ) - Stand->BoundsMaxZ : 0.0;
+}
+}
+
+void AWowPlayerCharacter::FCameraHeightBlend::Reset(double Height)
+{
+    Start = Target = Current = Height;
+    Elapsed = 0.0;
+}
+
+double AWowPlayerCharacter::FCameraHeightBlend::Advance(double Height, double Speed, double DeltaTime)
+{
+    if (!FMath::IsNearlyEqual(Height, Target, 0.1))
+    {
+        Start = Current;
+        Target = Height;
+        Elapsed = 0.0;
+    }
+    const double Distance = FMath::Abs(Target - Start);
+    if (Distance > UE_SMALL_NUMBER)
+    {
+        Elapsed += DeltaTime;
+        const double Fraction = FMath::Min(Elapsed * Speed / Distance, 1.0);
+        Current = FMath::Lerp(Start, Target, (1.0 - FMath::Cos(UE_PI * Fraction)) * 0.5);
+    }
+    return Current;
+}
+
+void AWowPlayerCharacter::UpdatePlayerCameraPivot(bool bUseModelPivot, float CollisionHeight, float DeltaTime,
+    const UWowAnimationController* MountAnimation, bool bTaxiFlight)
 {
     constexpr int32 CameraAttachmentId = 0x11;
     constexpr double MinimumPivotYards = 0.8333333;
     constexpr double EyeOffsetYards = 0.097222224;
     constexpr double CollisionClearanceYards = 0.16666667;
-    const bool bUseFootCamera = bUseModelPivot && !CameraVehicleId && !ControlledUnitMovement.IsValid() &&
-        !GetCharacterMovement()->IsSwimming() && !IsPlayerFlying() && AnimationController;
-    const auto Model = bUseFootCamera ? AnimationController->GetRuntimeModel() : TSharedPtr<const FM2Data>{};
-    const int32 Index = Model && Model->AttachmentLookup.IsValidIndex(CameraAttachmentId)
-        ? Model->AttachmentLookup[CameraAttachmentId] : INDEX_NONE;
-    const FM2Attachment* Attachment = Model && Model->Attachments.IsValidIndex(Index)
-        ? &Model->Attachments[Index] : nullptr;
+    const bool bUsePlayerCamera = bUseModelPivot && !CameraVehicleId && !ControlledUnitMovement.IsValid() && AnimationController;
+    const auto Model = bUsePlayerCamera ? AnimationController->GetRuntimeModel() : TSharedPtr<const FM2Data>{};
+    const auto* Attachment = Model ? CameraAttachment(*Model, CameraAttachmentId) : nullptr;
     const double RootScaleZ = GetRootComponent()->GetComponentScale().Z;
     const double MeshScaleZ = GetMesh()->GetComponentScale().Z;
     FVector BoomLocation = CameraBoom->GetRelativeLocation();
-    if (!Attachment || Attachment->Id != CameraAttachmentId || !FMath::IsFinite(Attachment->Position.Z) ||
+    if (!Attachment ||
         !FMath::IsFinite(RootScaleZ) || RootScaleZ <= UE_SMALL_NUMBER ||
         !FMath::IsFinite(MeshScaleZ) || MeshScaleZ <= UE_SMALL_NUMBER)
     {
-        if (!CameraHeightBeforeFootPivot.IsSet()) return;
-        BoomLocation.Z = CameraHeightBeforeFootPivot->BoomZ;
-        CameraBoom->SocketOffset.Z = CameraHeightBeforeFootPivot->SocketZ;
-        CameraHeightBeforeFootPivot.Reset();
+        if (!CameraHeightBeforeModelPivot.IsSet()) return;
+        BoomLocation.Z = CameraHeightBeforeModelPivot->BoomZ;
+        CameraBoom->SocketOffset.Z = CameraHeightBeforeModelPivot->SocketZ;
+        CameraHeightBeforeModelPivot.Reset();
     }
     else
     {
-        if (!CameraHeightBeforeFootPivot.IsSet())
-            CameraHeightBeforeFootPivot = FCameraHeightOffsets{BoomLocation.Z, CameraBoom->SocketOffset.Z};
         const auto* Movement = CastChecked<UWowPlayerMovementComponent>(GetCharacterMovement());
         const double Scale = FWowCoordinate::SCALE;
         const double NativeHeight = FMath::IsFinite(CollisionHeight) && CollisionHeight > 0.f
             ? CollisionHeight * Scale : Movement->GetNativeCollisionHeight(FDbcStore::Get());
         const double Minimum = MinimumPivotYards * Scale;
         const double Maximum = FMath::Max(Minimum, NativeHeight - CollisionClearanceYards * Scale);
-        const double EyeHeight = (Attachment->Position.Z + EyeOffsetYards) * MeshScaleZ * Scale;
-        const double PivotHeight = FMath::Clamp(EyeHeight, Minimum, Maximum);
-        // Wrath raises the point where the camera traces and looks, in world Z.
+        double EyeHeight = Attachment->Position.Z + EyeOffsetYards;
+        if (Movement->IsSwimming()) EyeHeight += CameraAnimationHeightDelta(*Model, 42);
+        else if (MountAnimation) EyeHeight += CameraAnimationHeightDelta(*Model, 91);
+        EyeHeight *= MeshScaleZ * Scale;
+
+        double FlightLift = 0.0;
+        double HeightSpeed = 1.2 * Scale;
+        const auto MountModel = MountAnimation ? MountAnimation->GetRuntimeModel() : nullptr;
+        const auto* MountMesh = MountAnimation ? MountAnimation->GetModelMesh() : nullptr;
+        const double MountScaleZ = MountMesh ? MountMesh->GetComponentScale().Z : 0.0;
+        if (MountModel && FMath::IsFinite(MountScaleZ) && MountScaleZ > UE_SMALL_NUMBER)
+        {
+            if (const auto* Seat = CameraAttachment(*MountModel, 0))
+            {
+                double SeatHeight = Seat->Position.Z;
+                if (bTaxiFlight) SeatHeight += CameraAnimationHeightDelta(*MountModel, 135);
+                EyeHeight += SeatHeight * MountScaleZ * Scale;
+            }
+            EyeHeight = FMath::Clamp(EyeHeight, Minimum, Maximum);
+
+            if (HasFlightPermission())
+            {
+                if (const auto* Event = MountModel->Events.FindByPredicate([](const FM2Data::FEvent& Entry) { return Entry.Token == TEXT("$CMA"); });
+                    Event && MountModel->Bones.IsValidIndex(Event->Bone) && !Event->Position.ContainsNaN())
+                {
+                    const FName Bone = FWowSkeletalMeshBuilder::GetBoneName(Event->Bone);
+                    if (MountMesh->GetBoneIndex(Bone) != INDEX_NONE)
+                    {
+                        const FVector Offset = FWowCoordinate::ModelToUE(Event->Position - MountModel->Bones[Event->Bone].PivotPoint);
+                        EyeHeight = MountMesh->GetSocketTransform(Bone).TransformPosition(Offset).Z - MountMesh->GetComponentLocation().Z;
+                        HeightSpeed *= 2.0;
+                    }
+                }
+                else if (!Movement->IsSwimming() && CameraBoom->TargetArmLength >= 1.8315002 * Scale)
+                {
+                    if (const auto* LiftEvent = MountModel->Events.FindByPredicate([](const FM2Data::FEvent& Entry) { return Entry.Token == TEXT("$CFM"); });
+                        LiftEvent && FMath::IsFinite(LiftEvent->Position.Z))
+                    {
+                        // The original adds this offset along the viewing camera's up axis, in unscaled model yards.
+                        FlightLift = LiftEvent->Position.Z * Scale;
+                    }
+                }
+            }
+        }
+        else EyeHeight = FMath::Clamp(EyeHeight, Minimum, Maximum);
+
+        if (!CameraHeightBeforeModelPivot.IsSet())
+        {
+            CameraHeightBeforeModelPivot = FCameraHeightOffsets{BoomLocation.Z, CameraBoom->SocketOffset.Z};
+            CameraPivotHeight.Reset(EyeHeight);
+            CameraMountLift.Reset(FlightLift);
+        }
+        double PivotHeight = CameraPivotHeight.Advance(EyeHeight, HeightSpeed, DeltaTime);
+        if (CameraBoom->TargetArmLength > UE_SMALL_NUMBER)
+        {
+            if (const auto LiquidDepth = Movement->GetSwimmingLiquidDepth())
+            {
+                // Wrath bounds the third-person pivot relative to the water surface after smoothing the model height.
+                constexpr double SwimSurfaceClearanceYards = 2.0 / 9.0;
+                const double SurfaceClearance = SwimSurfaceClearanceYards * Scale;
+                if (*LiquidDepth > NativeHeight - SurfaceClearance)
+                    PivotHeight = FMath::Min(PivotHeight, FMath::Max(Minimum, *LiquidDepth - Minimum));
+                else
+                    PivotHeight = FMath::Max(PivotHeight, *LiquidDepth + SurfaceClearance);
+            }
+        }
         BoomLocation.Z = (PivotHeight - GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) / RootScaleZ;
-        CameraBoom->SocketOffset.Z = 0.0;
+        CameraBoom->SocketOffset.Z = CameraMountLift.Advance(FlightLift, 2.0 * Scale, DeltaTime);
     }
     if (!CameraBoom->GetRelativeLocation().Equals(BoomLocation)) CameraBoom->SetRelativeLocation(BoomLocation);
 }
@@ -776,12 +903,19 @@ void AWowPlayerCharacter::ApplyLoginSpawn(const FVector& SpawnPos, float Orienta
 	// Set controller rotation so spring arm follows
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
-		float Pitch = bIsAutomatedCapture ? -80.0f : -20.0f;
+		const float Pitch = bIsAutomatedCapture ? -80.0f : -10.0f;
 		PC->SetControlRotation(FRotator(Pitch, YawDegrees, 0.0f));
 	}
 	if (CameraBoom)
 	{
-		CameraBoom->TargetArmLength = bIsAutomatedCapture ? 4500.0f : 400.0f;
+		CameraBoom->TargetArmLength = bIsAutomatedCapture ? 4500.0f : DefaultCameraDistance;
+	}
+	if (!bIsAutomatedCapture)
+	{
+		FollowCamera->bOverrideAspectRatioAxisConstraint = true;
+		FollowCamera->SetAspectRatioAxisConstraint(EAspectRatioAxisConstraint::AspectRatio_MaintainXFOV);
+		DefaultHorizontalCameraFov = FollowCamera->FieldOfView;
+		RefreshDefaultCameraFieldOfView();
 	}
 
 	if (UCharacterMovementComponent* Mov = GetCharacterMovement())

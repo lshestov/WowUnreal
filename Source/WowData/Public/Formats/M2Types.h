@@ -45,6 +45,7 @@ struct WOWDATA_API FM2AnimSequence
 	uint32 Frequency = 0; // authored variation weight in the original 15-bit random range
 	int16 NextAnimation = -1;
 	uint16 AliasNext = 0;
+	float BoundsMaxZ = 0.0f;
 	bool bUsesReferencePose = false; // Valid embedded sequence with no authored bone keys.
 	bool IsLooping() const { return (Flags & 0x20) != 0; }
 };

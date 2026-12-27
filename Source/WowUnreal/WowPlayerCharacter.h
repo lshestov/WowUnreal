@@ -130,7 +130,8 @@ public:
     void SetRealmInputAllowed(bool Allowed);
     void SetControlledUnitMovement(AWowPlayerCharacter* Mover);
     void UpdateControlledUnitCamera();
-    void UpdateFootCameraPivot(bool bUseModelPivot, float CollisionHeight);
+    void UpdatePlayerCameraPivot(bool bUseModelPivot, float CollisionHeight, float DeltaTime,
+        const UWowAnimationController* MountAnimation = nullptr, bool bTaxiFlight = false);
     void ApplyRealmKnockback(const FVector& Velocity);
     bool IsRealmKnockback() const { return bRealmKnockback; }
     uint32 GetServerRootFlags() const;
@@ -172,7 +173,8 @@ private:
     uint32 CameraVehicleId=0;
     int8 CameraVehicleSeat=-1;
     bool bUsingVehicleZoom=false;
-    float FootCameraDistance=400.f;
+    static constexpr float DefaultCameraDistance = 555.0f;
+    float FootCameraDistance=DefaultCameraDistance;
     float VehicleZoomDistance=5000.f;
     float SeatMinDistance=0.f,SeatMaxDistance=0.f;
     TOptional<float> ServerWalkCap;
@@ -196,7 +198,20 @@ private:
         double BoomZ;
         double SocketZ;
     };
-    TOptional<FCameraHeightOffsets> CameraHeightBeforeFootPivot;
+    TOptional<FCameraHeightOffsets> CameraHeightBeforeModelPivot;
+    struct FCameraHeightBlend
+    {
+        double Start = 0.0;
+        double Target = 0.0;
+        double Current = 0.0;
+        double Elapsed = 0.0;
+        void Reset(double Height);
+        double Advance(double Height, double Speed, double DeltaTime);
+    };
+    FCameraHeightBlend CameraPivotHeight;
+    FCameraHeightBlend CameraMountLift;
+    TOptional<float> DefaultHorizontalCameraFov;
+    void RefreshDefaultCameraFieldOfView();
     void SampleFlightLookPitch();
     FVector ApplyFlightPitch(const FVector& PlanarForward) const;
     bool bAwaitingSpiritRelease = false;

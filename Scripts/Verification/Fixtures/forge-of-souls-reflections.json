@@ -1,0 +1,6 @@
+{
+  "steps": [
+    {"name":"forge-normal","map":632,"initial":1,"position":[5292.72948,2359.60269,692.74286],"target":[5295.92601,2361.97664,692.36001],"duration":1,"settle":3},
+    {"name":"forge-oblique","map":632,"initial":0,"position":[5291.41779,2361.36889,692.74286],"target":[5295.92601,2361.97664,692.36001],"duration":1,"settle":3}
+  ]
+}

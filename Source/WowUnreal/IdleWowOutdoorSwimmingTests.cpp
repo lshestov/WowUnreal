@@ -7,8 +7,11 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Formats/M2Types.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
 #include "Misc/ScopeExit.h"
+#include "WowAnimationController.h"
 #include "WowConnectionManager.h"
 #include "WowGameplayController.h"
 #include "WowLoginController.h"
@@ -253,6 +256,57 @@ bool FIdleWowOutdoorSwimmingTest::RunTest(const FString&)
     TestFalse(TEXT("149 cm of water exits stock Human swimming"), SampleNativeDepth(149));
     TestEqual(TEXT("The stock liquid thresholds leave the Unreal capsule height unchanged"),
         Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(), 88.f);
+
+    const auto CameraModel = MakeShared<FM2Data>();
+    CameraModel->AttachmentLookup.Init(INDEX_NONE, 18);
+    CameraModel->AttachmentLookup[17] = 0;
+    auto& Eye = CameraModel->Attachments.AddDefaulted_GetRef();
+    Eye.Id = 17;
+    Eye.Position.Z = 1.8;
+    CameraModel->Animations.SetNum(2);
+    CameraModel->Animations[0].BoundsMaxZ = 2.1f;
+    CameraModel->Animations[1].AnimationId = 42;
+    CameraModel->Animations[1].BoundsMaxZ = 1.7f;
+    auto* Animation = NewObject<UWowAnimationController>(Pawn);
+    Animation->InitializeRuntime(Pawn->GetMesh(), CameraModel);
+    Pawn->SetupAnimationController(Animation);
+    const auto CameraPivotHeight = [&]()
+    {
+        return Pawn->CameraBoom->GetComponentLocation().Z - Movement->GetActorFeetLocation().Z;
+    };
+    const auto SampleSwimmingCamera = [&](double Depth, float CollisionHeight = 2.031f)
+    {
+        if (!TestTrue(TEXT("The camera checks a swimmer over the loaded liquid"), SampleNativeDepth(Depth))) return -1.0;
+        Pawn->UpdatePlayerCameraPivot(true, CollisionHeight, 1.f);
+        return CameraPivotHeight();
+    };
+    TestTrue(TEXT("At the surface the third-person pivot clears the liquid by 2/9 yard"),
+        FMath::IsNearlyEqual(SampleSwimmingCamera(153.0), 175.22222, .01));
+    const double SurfaceLimit = 203.1 - 100.0 * 2.0 / 9.0;
+    TestTrue(TEXT("The pivot stays above the water just before the head submerges"),
+        FMath::IsNearlyEqual(SampleSwimmingCamera(SurfaceLimit - .01), 203.09, .01));
+    TestTrue(TEXT("The pivot drops below the water just after the head submerges"),
+        FMath::IsNearlyEqual(SampleSwimmingCamera(SurfaceLimit + .01), 97.55444, .01));
+    TestTrue(TEXT("The underwater limit retains the 5/6-yard minimum for short collision boxes"),
+        FMath::IsNearlyEqual(SampleSwimmingCamera(153.0, 1.2f), 83.33333, .01));
+    TestTrue(TEXT("A sufficiently deep swimmer keeps the original animation pivot"),
+        FMath::IsNearlyEqual(SampleSwimmingCamera(300.0), 149.72222, .01));
+
+    const float PreviousArmLength = Pawn->CameraBoom->TargetArmLength;
+    Pawn->CameraBoom->TargetArmLength = 0.f;
+    TestTrue(TEXT("First person uses the model pivot without the third-person water limit"),
+        FMath::IsNearlyEqual(SampleSwimmingCamera(153.0), 149.72222, .01) && Pawn->CameraBoom->TargetArmLength == 0.f);
+    Pawn->CameraBoom->TargetArmLength = PreviousArmLength;
+
+    PlaceFeet(Start + FVector(-30000, -30000, 0));
+    TestFalse(TEXT("A missing liquid tile supplies no swimming depth"), Movement->GetSwimmingLiquidDepth().IsSet());
+    Pawn->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
+    TestTrue(TEXT("A swimmer without a loaded water surface keeps the animation pivot"),
+        FMath::IsNearlyEqual(CameraPivotHeight(), 149.72222, .01));
+    Movement->SetMovementMode(MOVE_Walking);
+    Pawn->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
+    TestTrue(TEXT("Outside the liquid the normal standing pivot applies"),
+        FMath::IsNearlyEqual(CameraPivotHeight(), 186.43333, .01) && Pawn->CameraBoom->TargetArmLength == PreviousArmLength);
     return true;
 }
 #endif

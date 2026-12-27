@@ -1,0 +1,122 @@
+#if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
+
+#include "WowAssetCache.h"
+#include "WowDoodadManager.h"
+#include "WowDoodadMaterials.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "Formats/M2Types.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionLinearInterpolate.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionStep.h"
+#include "Materials/MaterialExpressionTextureSampleParameter2D.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Mpq/MpqManager.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowWmoLampMaterialsTest, "WowUnreal.Lighting.WmoLampMaterials",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowWmoLampMaterialsTest::RunTest(const FString&)
+{
+    FString DataPath;
+    if (!TestTrue(TEXT("Supply existing -wowdata"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath))) return false;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open client archives"), Mpq.Initialize(DataPath))) return false;
+
+    const FString StormwindLamp = TEXT("World\\Generic\\Human\\Passive Doodads\\Lamps\\StormwindStreetLamp01.m2");
+    const FString KalidarLamp = TEXT("World\\Generic\\NightElf\\Passive Doodads\\Lamps\\KalidarStreetLamp01.m2");
+    const FMaterialParameterInfo TextureParameter(TEXT("Layer0Texture"));
+    const FMaterialParameterInfo UnlitParameter(TEXT("Unlit"));
+    const FMaterialParameterInfo WeightParameter(TEXT("TextureWeight"));
+    const FMaterialParameterInfo AlphaKeyParameter(TEXT("AlphaKey"));
+    FWowAssetCache Cache;
+
+    const auto CheckSlot = [&](UStaticMeshComponent& Component, const FM2Data& Model, int32 Slot, float ExpectedUnlit,
+        EBlendMode ExpectedBlend, const FString& TexturePath, float ExpectedWeight, bool bExpectedAlphaKey = false)
+    {
+        UMaterialInterface* Material = Component.GetMaterial(Slot);
+        if (!TestNotNull(TEXT("Lamp batch has a material"), Material)) return;
+        TestEqual(TEXT("Lamp batch uses the matching blend"), Material->GetBlendMode(), ExpectedBlend);
+        UTexture* Texture = nullptr;
+        const int32 TextureIndex = Model.RenderPasses[Slot].TextureIndex;
+        if (TestTrue(TEXT("Lamp batch has a texture entry"), Model.TexturePaths.IsValidIndex(TextureIndex)))
+        {
+            const FString& AuthoredPath = Model.TexturePaths[TextureIndex];
+            TestEqual(TEXT("Lamp batch names the expected BLP"), AuthoredPath.ToLower(), TexturePath.ToLower());
+            TestTrue(*FString::Printf(TEXT("Lamp material binds the loaded BLP %s"), *AuthoredPath),
+                Material->GetTextureParameterValue(TextureParameter, Texture) &&
+                Texture && Texture == Cache.FindTexture(AuthoredPath));
+        }
+        float Unlit = -1.f;
+        TestTrue(TEXT("Lamp batch reads the authored Unlit bit"),
+            Material->GetScalarParameterValue(UnlitParameter, Unlit) && Unlit == ExpectedUnlit);
+        float AlphaKey = -1.f;
+        const bool bHasAlphaKey = Material->GetScalarParameterValue(AlphaKeyParameter, AlphaKey);
+        if (ExpectedBlend == BLEND_Additive)
+        {
+            TestFalse(TEXT("Additive glow does not apply the AlphaKey cutoff"), bHasAlphaKey);
+            float Weight = -1.f;
+            TestTrue(TEXT("Additive lamp batch uses its authored texture weight"),
+                Material->GetScalarParameterValue(WeightParameter, Weight) &&
+                FMath::IsNearlyEqual(Weight, ExpectedWeight));
+        }
+        else
+        {
+            TestTrue(TEXT("Only the authored AlphaKey pass enables the cutoff"),
+                bHasAlphaKey && AlphaKey == (bExpectedAlphaKey ? 1.f : 0.f));
+            const FExpressionInput* MaskOutput = Material->GetMaterial()->GetExpressionInputForProperty(MP_OpacityMask);
+            const auto* Mask = MaskOutput ? Cast<UMaterialExpressionLinearInterpolate>(MaskOutput->Expression) : nullptr;
+            const auto* Cutoff = Mask ? Cast<UMaterialExpressionStep>(Mask->B.Expression) : nullptr;
+            const auto* Switch = Mask ? Cast<UMaterialExpressionScalarParameter>(Mask->Alpha.Expression) : nullptr;
+            auto* Sample = Mask ? Cast<UMaterialExpressionTextureSampleParameter2D>(Mask->A.Expression) : nullptr;
+            const auto* Alpha = Sample ? Sample->GetOutput(Mask->A.OutputIndex) : nullptr;
+            TestTrue(TEXT("AlphaKey applies 224/255 to the same BLP alpha used by the default mask"),
+                Cutoff && !Cutoff->Y.IsConnected() && FMath::IsNearlyEqual(Cutoff->ConstY, 224.f / 255.f) &&
+                Switch && Switch->ParameterName == AlphaKeyParameter.Name && Switch->DefaultValue == 0.f &&
+                Sample && Sample->ParameterName == TextureParameter.Name &&
+                Alpha && Alpha->MaskA && !Alpha->MaskR && !Alpha->MaskG && !Alpha->MaskB &&
+                Cutoff->X.Expression == Sample && Cutoff->X.OutputIndex == Mask->A.OutputIndex);
+        }
+
+        const FExpressionInput* Output = Material->GetMaterial()->GetExpressionInputForProperty(MP_EmissiveColor);
+        const auto* Emissive = Output ? Cast<UMaterialExpressionLinearInterpolate>(Output->Expression) : nullptr;
+        const auto* Select = Emissive ? Cast<UMaterialExpressionScalarParameter>(Emissive->Alpha.Expression) : nullptr;
+        const auto* Albedo = Emissive ? Cast<UMaterialExpressionTextureSampleParameter2D>(Emissive->B.Expression) : nullptr;
+        TestTrue(TEXT("Unlit emissive uses the original BLP RGB"), Select && Select->ParameterName == UnlitParameter.Name &&
+            Albedo && Albedo->ParameterName == TextureParameter.Name && Emissive->A.IsConnected());
+    };
+
+    const auto Stormwind = FWowDoodadManager::GetOrParseM2(StormwindLamp, &Mpq);
+    auto* StormwindMesh = FWowDoodadManager::GetOrCreateStaticMesh(StormwindLamp, &Mpq, &Cache);
+    if (!TestTrue(TEXT("Load both Stormwind lamp passes"), Stormwind && Stormwind->RenderPasses.Num() == 2) ||
+        !TestNotNull(TEXT("Build Stormwind lamp mesh"), StormwindMesh)) return false;
+    auto* Single = NewObject<UStaticMeshComponent>();
+    Single->SetStaticMesh(StormwindMesh);
+    WowDoodadMaterials::ApplyWmoPropMaterial(*Single, *Stormwind);
+    CheckSlot(*Single, *Stormwind, 0, 0.f, BLEND_Masked,
+        TEXT("World/Generic/Human/Passive Doodads/Lamps/StreetLamp.blp"), 1.f);
+    CheckSlot(*Single, *Stormwind, 1, 1.f, BLEND_Masked,
+        TEXT("Dungeons/Textures/Doodads/StormwindLampGlass.blp"), 1.f);
+
+    const auto Kalidar = FWowDoodadManager::GetOrParseM2(KalidarLamp, &Mpq);
+    auto* KalidarMesh = FWowDoodadManager::GetOrCreateStaticMesh(KalidarLamp, &Mpq, &Cache);
+    if (!TestTrue(TEXT("Load all three Kalidar lamp passes"), Kalidar && Kalidar->RenderPasses.Num() == 3) ||
+        !TestNotNull(TEXT("Build Kalidar lamp mesh"), KalidarMesh)) return false;
+    auto* Instanced = NewObject<UInstancedStaticMeshComponent>();
+    Instanced->SetStaticMesh(KalidarMesh);
+    Instanced->SetNumCustomDataFloats(4);
+    WowDoodadMaterials::ApplyWmoPropMaterial(*Instanced, *Kalidar);
+    CheckSlot(*Instanced, *Kalidar, 0, 0.f, BLEND_Masked,
+        TEXT("World/Generic/NightElf/Passive Doodads/Lamps/KalidarLampPost_256.blp"), 1.f, true);
+    CheckSlot(*Instanced, *Kalidar, 1, 1.f, BLEND_Additive,
+        TEXT("World/Generic/NightElf/Passive Doodads/Lamps/GlowBlue32.blp"), 1.f);
+    CheckSlot(*Instanced, *Kalidar, 2, 1.f, BLEND_Additive, TEXT("Spells/LensFlare1A.blp"), 7209.f / 32767.f);
+    return true;
+}
+
+#endif

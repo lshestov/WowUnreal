@@ -105,6 +105,13 @@ bool FLightingDataLifecycle::RunTest(const FString&)
     auto* Sky=World->SpawnActor<AWowSkyManager>();
     Sky->TimeOfDay=630; Sky->TimeSpeed=0; Sky->DispatchBeginPlay();
     const auto& Post = Sky->WorldColor->Settings;
+    FLinearColor Parameter;
+    TestTrue(TEXT("Room haze uses a separate depth range and colour"), Sky->IndoorFog &&
+        Sky->IndoorFog->GetVectorParameterValue(FMaterialParameterInfo(TEXT("FogRange")), Parameter) &&
+        Sky->IndoorFog->GetVectorParameterValue(FMaterialParameterInfo(TEXT("FogRGB")), Parameter));
+    const auto Cavern = AWowSkyManager::ResolveOutdoorFog(466.9753f, .10138889f, 450.f, true);
+    TestTrue(TEXT("Hyjal 08:26 uses the clipped shader range and minimum exponent"),
+        FMath::IsNearlyEqual(Cavern.Start, 45.625f, .001f) && Cavern.End == 450.f && Cavern.Rate == 1.5f);
     TestTrue(TEXT("World lighting preserves authored shadow and highlight contrast"),
         Post.bOverride_LocalExposureShadowContrastScale && Post.LocalExposureShadowContrastScale == 1.f &&
         Post.bOverride_LocalExposureHighlightContrastScale && Post.LocalExposureHighlightContrastScale == 1.f);

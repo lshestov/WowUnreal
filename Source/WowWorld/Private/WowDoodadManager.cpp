@@ -318,6 +318,8 @@ struct FMaterialBatch
     int32 NumIndices;
     int32 TextureIndex;
     uint16 BlendMode;
+    uint16 Flags;
+    int16 AlphaIndex;
 };
 
 TArray<FMaterialBatch> GetMaterialBatches(const FM2Data& Data)
@@ -333,10 +335,10 @@ TArray<FMaterialBatch> GetMaterialBatches(const FM2Data& Data)
         const int32 Count = Sub.NumTriangles;
         if (Count < 3 || Start + Count > Data.Indices.Num()) continue;
 
-        Batches.Add({Start, Count, Pass.TextureIndex, Pass.BlendMode});
+        Batches.Add({Start, Count, Pass.TextureIndex, Pass.BlendMode, Pass.Flags, Pass.AlphaIndex});
     }
 
-    if (Batches.IsEmpty()) Batches.Add({0, Data.Indices.Num(), 0, 0});
+    if (Batches.IsEmpty()) Batches.Add({0, Data.Indices.Num(), 0, 0, 0, -1});
     return Batches;
 }
 }
@@ -348,7 +350,13 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
 
     const TArray<FMaterialBatch> Batches = GetMaterialBatches(Model);
     const FMaterialParameterInfo TextureParameter(TEXT("Layer0Texture"));
+    constexpr uint16 M2BlendAlphaKey = 1;
     constexpr uint16 M2BlendAdd = 4; // Source-alpha additive.
+    constexpr uint16 M2Unlit = 0x1; // CM2SceneRender::SetupLighting.
+    const int32 StandSequence = Model.Animations.IndexOfByPredicate([](const FM2AnimSequence& Sequence)
+    {
+        return Sequence.AnimationId == 0;
+    });
     UMaterial* Additive = nullptr;
     for (int32 Slot = 0; Slot < FMath::Min(Component.GetNumMaterials(), Batches.Num()); ++Slot)
     {
@@ -357,7 +365,8 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
         if (!Existing || !Existing->GetTextureParameterValue(TextureParameter, Texture) || !Texture) continue;
 
         UMaterial* Parent = Masked;
-        if (Batches[Slot].BlendMode == M2BlendAdd)
+        const FMaterialBatch& Batch = Batches[Slot];
+        if (Batch.BlendMode == M2BlendAdd)
         {
             if (!Additive)
             {
@@ -370,6 +379,17 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
         }
         auto* Material = UMaterialInstanceDynamic::Create(Parent, &Component);
         Material->SetTextureParameterValue(TextureParameter.Name, Texture);
+        Material->SetScalarParameterValue(TEXT("Unlit"), (Batch.Flags & M2Unlit) ? 1.f : 0.f);
+        if (Batch.BlendMode == M2BlendAlphaKey)
+        {
+            Material->SetScalarParameterValue(TEXT("AlphaKey"), 1.f);
+        }
+        if (Parent == Additive && Model.TextureWeights.IsValidIndex(Batch.AlphaIndex))
+        {
+            const float Weight = Model.TextureWeights[Batch.AlphaIndex].Sample(
+                FMath::Max(0, StandSequence), 0.f, Model.GlobalSequenceDurations, 1.f);
+            Material->SetScalarParameterValue(TEXT("TextureWeight"), Weight);
+        }
         Component.SetMaterial(Slot, Material);
     }
 }

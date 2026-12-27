@@ -22,6 +22,8 @@ public:
     uint32 GetSurfaceEffects() const { return SurfaceEffects; }
     bool CanArriveInLiquid(const AWowWorldManager& Manager, const FVector& Feet) const;
     double GetNativeCollisionHeight(const FDbcStore& Dbc) const;
+    /** Depth from the swimmer's feet to the physical liquid surface, in Unreal units. */
+    TOptional<double> GetSwimmingLiquidDepth() const;
     TOptional<double> GetGroundJumpTime() const { return GroundJumpTime; }
     void ClearGroundJump() { GroundJumpTime.Reset(); }
     void CheckTeleportEnclosure(const TMap<uint64, TObjectPtr<AActor>>& Entities, bool bGroundArrival);

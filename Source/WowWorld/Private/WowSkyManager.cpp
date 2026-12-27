@@ -258,6 +258,8 @@ void AWowSkyManager::BeginPlay()
 		// The sky already carries the fog band. Do not apply world fog to the
 		// background geometry, whose nearest point is beyond this cutoff.
 		HeightFog->SetFogCutoffDistance(810000.f);
+        if (auto* Parent = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_WowIndoorFog")))
+            IndoorFog = UMaterialInstanceDynamic::Create(Parent, this);
 	}
 
 	// Create skydome for gradient band rendering
@@ -1106,6 +1108,8 @@ void AWowSkyManager::UpdateFog()
 	float FogStartDist = 50000.0f;
 	float Density = FogDensity;
 	float MaxOpacity = .85f;
+    float FogRate = 1.f;
+    bool bHasRange = false;
 
     if (bHasDbcLights || LiquidLight)
     {
@@ -1123,6 +1127,8 @@ void AWowSkyManager::UpdateFog()
                 const float StartMultiplier = LiquidLight ? InterpolateDbcFloat(LiquidLight, FP_FogStartMultiplier) :
                     BlendZoneFloat(FP_FogStartMultiplier, Position, LightBand);
                 const FOutdoorFog Fog = ResolveOutdoorFog(AuthoredEnd, StartMultiplier, FarClip, bExponential);
+                FogRate = Fog.Rate;
+                bHasRange = true;
                 FogEnd = Fog.End;
                 FogStartDist = FMath::Max(0.f, Fog.Start) * FWowCoordinate::SCALE;
 				// Approximate the legacy linear mode with 95% fog by its authored
@@ -1170,10 +1176,23 @@ void AWowSkyManager::UpdateFog()
         const float Shade = 1.f - Type->FogDarkenIntensity * FMath::Clamp(float(Depth / Type->MaxDarkenDepth), 0.f, 1.f);
         FogColor *= FMath::Clamp(Shade, 0.f, 1.f);
     }
-    FogState = {Liquid ? Liquid->Type : 0, FogStartDist / FWowCoordinate::SCALE, FogEnd, Density, FogColor};
+    // MapObj uses depth along the view axis and a power of the remaining
+    // visibility. Height fog integrates along the ray and mixes linear RGB,
+    // lifting dark interiors especially strongly towards the screen edges.
+    const bool bInterior = IndoorFog && WorldColor->bEnabled && Camera && !Liquid && bHasRange &&
+        FogEnd * FWowCoordinate::SCALE > FogStartDist &&
+        UWowWmoAreaComponent::Locate(GetWorld(), CameraPosition, CurrentMapId).bUsesWmoLighting;
+    if (bInterior)
+    {
+        IndoorFog->SetVectorParameterValue(TEXT("FogRange"), FLinearColor(FogStartDist, FogEnd * FWowCoordinate::SCALE, FogRate));
+        IndoorFog->SetVectorParameterValue(TEXT("FogRGB"), FogColor);
+        if (!FogState.bIndoorDepthFog) WorldColor->AddOrUpdateBlendable(IndoorFog.Get());
+    }
+    else if (FogState.bIndoorDepthFog) WorldColor->Settings.RemoveBlendable(IndoorFog.Get());
+    FogState = {Liquid ? Liquid->Type : 0, FogStartDist / FWowCoordinate::SCALE, FogEnd, Density, FogColor, bInterior, FogRate};
 
 	HeightFog->SetFogInscatteringColor(FogColor);
-	HeightFog->SetFogDensity(Density);
+	HeightFog->SetFogDensity(bInterior ? 0.f : Density);
 	HeightFog->SetFogMaxOpacity(MaxOpacity);
 	HeightFog->SetStartDistance(FogStartDist);
 }

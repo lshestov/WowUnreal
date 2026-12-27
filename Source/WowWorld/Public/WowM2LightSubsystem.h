@@ -53,6 +53,7 @@ private:
     {
         FPending Placement;
         TSharedPtr<const FM2Data> Model;
+        TWeakObjectPtr<USceneComponent> VisibilityComponent;
         TWeakObjectPtr<UWowM2EmitterComponent> Effect;
         bool bUnsupported=false;
     };
@@ -67,5 +68,9 @@ private:
     float PruneTimer=0;
     double TickMilliseconds=0,MaxLoadMilliseconds=0;
     void ProcessPending(const FVector& Focus);
+    TArray<int32> SelectWmoEmitters(const FVector& Focus) const;
     void UpdateWmoEmitters(const FVector& Focus);
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FWowWmoEmitterSelectionTest;
+#endif
 };

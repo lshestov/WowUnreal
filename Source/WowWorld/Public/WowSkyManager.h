@@ -70,6 +70,8 @@ public:
         float EndYards = 0.f;
         float Density = 0.f;
         FLinearColor Color = FLinearColor::Black;
+        bool bIndoorDepthFog = false;
+        float Rate = 1.f;
     };
     const FFogState& GetFogState() const { return FogState; }
     float GetEffectiveFarClipYards() const;
@@ -113,6 +115,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UExponentialHeightFogComponent> HeightFog;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> IndoorFog;
 
 	/** Skydome mesh for gradient band rendering */
 	UPROPERTY()

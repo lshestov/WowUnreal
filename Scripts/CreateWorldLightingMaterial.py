@@ -2,137 +2,206 @@
 import unreal
 
 editing = unreal.MaterialEditingLibrary
-path = '/Game/Materials/M_WowWmo'
-asset = unreal.load_asset(path)
-if asset is None:
-    asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
-        'M_WowWmo', '/Game/Materials', unreal.Material, unreal.MaterialFactoryNew())
-editing.delete_all_material_expressions(asset)
-asset.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
-asset.set_editor_property('blend_mode', unreal.BlendMode.BLEND_MASKED)
-asset.set_editor_property('two_sided', True)
 
 
-def node(kind):
-    return editing.create_material_expression(asset, kind)
+def build(name, environment=False):
+    path = '/Game/Materials/' + name
+    asset = unreal.load_asset(path)
+    if asset is None:
+        asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            name, '/Game/Materials', unreal.Material, unreal.MaterialFactoryNew())
+    editing.delete_all_material_expressions(asset)
+    asset.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    asset.set_editor_property('blend_mode', unreal.BlendMode.BLEND_MASKED)
+    asset.set_editor_property('two_sided', True)
+    def node(kind):
+        return editing.create_material_expression(asset, kind)
+    def connect(source, output, target, input_name):
+        names = list(editing.get_material_expression_input_names(target))
+        actual = names[0] if input_name not in names and len(names) == 1 else input_name
+        if not editing.connect_material_expressions(source, output, target, actual):
+            raise RuntimeError('Cannot connect ' + target.get_class().get_name() + '.' + input_name + ': ' + str(names))
+    def scalar(name, value):
+        result = node(unreal.MaterialExpressionScalarParameter)
+        result.set_editor_property('parameter_name', name)
+        result.set_editor_property('default_value', value)
+        return result
 
 
-def connect(source, output, target, input_name):
-    names = list(editing.get_material_expression_input_names(target))
-    actual = names[0] if input_name not in names and len(names) == 1 else input_name
-    if not editing.connect_material_expressions(source, output, target, actual):
-        raise RuntimeError('Cannot connect ' + target.get_class().get_name() + '.' + input_name + ': ' + str(names))
+    def custom(description, output_type, **connections):
+        result = node(unreal.MaterialExpressionCustom)
+        result.set_editor_property('description', description)
+        result.set_editor_property('output_type', output_type)
+        inputs = []
+        for name in connections:
+            entry = unreal.CustomInput()
+            entry.set_editor_property('input_name', name)
+            inputs.append(entry)
+        result.set_editor_property('inputs', inputs)
+        for name, (source, output) in connections.items():
+            connect(source, output, result, name)
+        return result
+
+    def environment_fill(base_texture, fill, interior_light, lit_surface):
+        # The Wrath T1_Refl vertex shader uses the signed XY of the reflected
+        # view-space incident vector. UVs interpolate across the triangle.
+        camera = node(unreal.MaterialExpressionCameraPositionWS)
+        position = node(unreal.MaterialExpressionWorldPosition)
+        normal = node(unreal.MaterialExpressionVertexNormalWS)
+        delta = node(unreal.MaterialExpressionSubtract)
+        connect(position, '', delta, 'A')
+        connect(camera, '', delta, 'B')
+        incident = node(unreal.MaterialExpressionNormalize)
+        connect(delta, '', incident, '')
+        reflection = custom('Wrath WMO reflection vector', unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                            Incident=(incident, ''), Normal=(normal, ''))
+        reflection.set_editor_property('code', 'return reflect(Incident, normalize(Normal));')
+        view = node(unreal.MaterialExpressionTransform)
+        view.set_editor_property('transform_source_type', unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
+        view.set_editor_property('transform_type', unreal.MaterialVectorCoordTransform.TRANSFORM_VIEW)
+        connect(reflection, '', view, '')
+        xy = node(unreal.MaterialExpressionComponentMask)
+        xy.set_editor_property('r', True)
+        xy.set_editor_property('g', True)
+        xy.set_editor_property('b', False)
+        xy.set_editor_property('a', False)
+        connect(view, '', xy, '')
+        interpolated = node(unreal.MaterialExpressionVertexInterpolator)
+        connect(xy, '', interpolated, '')
+        environment_texture = node(unreal.MaterialExpressionTextureSampleParameter2D)
+        environment_texture.set_editor_property('parameter_name', 'EnvironmentTexture')
+        environment_texture.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
+        connect(interpolated, '', environment_texture, 'UVs')
+        metal = scalar('TintEnvironmentWithBase', 0)
+        # Env adds tex1 * tex0.a in encoded RGB. EnvMetal also multiplies
+        # by tex0.rgb. The alpha is a reflection mask for both effects.
+        # For halves of the surface lit by Unreal, use albedo as the
+        # reference for converting this additive contribution to linear.
+        combine = custom('Wrath WMO environment blend', unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                         Base=(base_texture, 'RGB'), Mask=(base_texture, 'A'),
+                         Env=(environment_texture, 'RGB'), Fill=(fill, ''), Interior=(interior_light, ''),
+                         Lit=(lit_surface, ''), Metal=(metal, ''))
+        combine.set_editor_property('code', '''float3 base = saturate(Base);
+float3 env = saturate(Env);
+float3 reference = saturate(lerp(base, Fill, Interior * Lit));
+float3 baseEncoded = lerp(12.92 * base, 1.055 * pow(base, 1.0 / 2.4) - 0.055, step(0.0031308, base));
+float3 envEncoded = lerp(12.92 * env, 1.055 * pow(env, 1.0 / 2.4) - 0.055, step(0.0031308, env));
+float3 referenceEncoded = lerp(12.92 * reference, 1.055 * pow(reference, 1.0 / 2.4) - 0.055,
+                               step(0.0031308, reference));
+float3 combined = saturate(referenceEncoded + envEncoded * Mask * lerp(1, baseEncoded, Metal));
+float3 combinedLinear = lerp(combined / 12.92, pow((combined + 0.055) / 1.055, 2.4), step(0.04045, combined));
+return Fill + max(0, combinedLinear - reference);''')
+        return combine
 
 
-def scalar(name, value):
-    result = node(unreal.MaterialExpressionScalarParameter)
-    result.set_editor_property('parameter_name', name)
-    result.set_editor_property('default_value', value)
-    return result
+    texture = node(unreal.MaterialExpressionTextureSampleParameter2D)
+    texture.set_editor_property('parameter_name', 'Layer0Texture')
+    texture.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
+    vertex = node(unreal.MaterialExpressionVertexColor)
+    white = node(unreal.MaterialExpressionConstant3Vector)
+    white.set_editor_property('constant', unreal.LinearColor(1, 1, 1, 1))
+    strength = scalar('BakedLightStrength', 0)
+    outdoor = node(unreal.MaterialExpressionLinearInterpolate)
+    connect(white, '', outdoor, 'A')
+    connect(vertex, 'A', outdoor, 'B')
+    connect(strength, '', outdoor, 'Alpha')
+    unlit = scalar('Unlit', 0)
+    lit = node(unreal.MaterialExpressionOneMinus)
+    connect(unlit, '', lit, 'Input')
+    weight = node(unreal.MaterialExpressionMultiply)
+    connect(lit, '', weight, 'A')
+    connect(outdoor, '', weight, 'B')
+    tint = node(unreal.MaterialExpressionLinearInterpolate)
+    connect(white, '', tint, 'A')
+    connect(vertex, '', tint, 'B')
+    connect(strength, '', tint, 'Alpha')
+    surface = node(unreal.MaterialExpressionMultiply)
+    connect(texture, 'RGB', surface, 'A')
+    connect(tint, '', surface, 'B')
+    base = node(unreal.MaterialExpressionMultiply)
+    connect(surface, '', base, 'A')
+    connect(weight, '', base, 'B')
+    editing.connect_material_property(base, '', unreal.MaterialProperty.MP_BASE_COLOR)
+
+    # WMO batches declare opacity and backface culling independently of texture alpha.
+    # Keep both modes in this cookable material for runtime per-batch instances.
+    coverage = node(unreal.MaterialExpressionLinearInterpolate)
+    opaque = node(unreal.MaterialExpressionConstant)
+    opaque.set_editor_property('r', 1.0)
+    connect(opaque, '', coverage, 'A')
+    connect(texture, 'A', coverage, 'B')
+    connect(scalar('UseTextureAlpha', 0), '', coverage, 'Alpha')
+    front_face = node(unreal.MaterialExpressionSaturate)
+    connect(node(unreal.MaterialExpressionTwoSidedSign), '', front_face, 'Input')
+    face_coverage = node(unreal.MaterialExpressionMax)
+    connect(front_face, '', face_coverage, 'A')
+    connect(scalar('ShowBackfaces', 0), '', face_coverage, 'B')
+    opacity = node(unreal.MaterialExpressionMultiply)
+    connect(coverage, '', opacity, 'A')
+    connect(face_coverage, '', opacity, 'B')
+    editing.connect_material_property(opacity, '', unreal.MaterialProperty.MP_OPACITY_MASK)
+    ambient = node(unreal.MaterialExpressionVectorParameter)
+    ambient.set_editor_property('parameter_name', 'WmoAmbient')
+    ambient.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 1))
+    baked = node(unreal.MaterialExpressionAdd)
+    connect(vertex, '', baked, 'A')
+    connect(ambient, '', baked, 'B')
+    interior = node(unreal.MaterialExpressionOneMinus)
+    connect(outdoor, '', interior, 'Input')
+    # Wrath combines encoded texture RGB and WMO light in display space.
+    # Convert the shaded result to linear before handing it to Unreal's output.
+    local = node(unreal.MaterialExpressionCustom)
+    local.set_editor_property('description', 'Legacy interior texture modulation')
+    local.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    inputs = []
+    for name in ('SurfaceRGB', 'BakedRGB'):
+        entry = unreal.CustomInput()
+        entry.set_editor_property('input_name', name)
+        inputs.append(entry)
+    local.set_editor_property('inputs', inputs)
+    local.set_editor_property('code', '''float3 linearRGB = saturate(SurfaceRGB);
+    float3 encoded = lerp(12.92 * linearRGB, 1.055 * pow(linearRGB, 1.0 / 2.4) - 0.055, step(0.0031308, linearRGB));
+    float3 shaded = saturate(encoded * BakedRGB);
+    return lerp(shaded / 12.92, pow((shaded + 0.055) / 1.055, 2.4), step(0.04045, shaded));''')
+    connect(texture, 'RGB', local, 'SurfaceRGB')
+    connect(baked, '', local, 'BakedRGB')
+    interior_fill = node(unreal.MaterialExpressionMultiply)
+    connect(local, '', interior_fill, 'A')
+    connect(interior, '', interior_fill, 'B')
+    # MapObjUDiffuse_T1 adds vertex light to daylight on unified exterior
+    # batches. Black MOCV means no extra light there, not a black albedo.
+    # The renderer sets BakedLightStrength to zero for these batches, leaving
+    # the base texture lit by the environment and adding the MOCV once here.
+    exterior_fill = node(unreal.MaterialExpressionMultiply)
+    connect(local, '', exterior_fill, 'A')
+    connect(scalar('UnifiedExterior', 0), '', exterior_fill, 'B')
+    add_light = node(unreal.MaterialExpressionAdd)
+    connect(interior_fill, '', add_light, 'A')
+    connect(exterior_fill, '', add_light, 'B')
+    fill = node(unreal.MaterialExpressionLinearInterpolate)
+    connect(add_light, '', fill, 'A')
+    connect(texture, 'RGB', fill, 'B')
+    connect(unlit, '', fill, 'Alpha')
+    highlight = node(unreal.MaterialExpressionVectorParameter)
+    highlight.set_editor_property('parameter_name', 'ObjectHighlight')
+    highlight.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 0))
+    hover = node(unreal.MaterialExpressionMultiply)
+    connect(texture, 'RGB', hover, 'A')
+    connect(highlight, '', hover, 'B')
+    emissive = node(unreal.MaterialExpressionAdd)
+    if environment:
+        fill = environment_fill(texture, fill, interior, lit)
+    connect(fill, '', emissive, 'A')
+    connect(hover, '', emissive, 'B')
+    editing.connect_material_property(emissive, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    editing.connect_material_property(scalar('Roughness', .9), '', unreal.MaterialProperty.MP_ROUGHNESS)
+    editing.connect_material_property(scalar('Specular', .05), '', unreal.MaterialProperty.MP_SPECULAR)
+    editing.layout_material_expressions(asset)
+    editing.recompile_material(asset)
+    if not unreal.EditorAssetLibrary.save_loaded_asset(asset):
+        raise RuntimeError('Cannot save ' + path)
+    unreal.log('WORLD_LIGHTING_MATERIAL_SAVED: ' + path)
 
 
-texture = node(unreal.MaterialExpressionTextureSampleParameter2D)
-texture.set_editor_property('parameter_name', 'Layer0Texture')
-texture.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
-vertex = node(unreal.MaterialExpressionVertexColor)
-white = node(unreal.MaterialExpressionConstant3Vector)
-white.set_editor_property('constant', unreal.LinearColor(1, 1, 1, 1))
-strength = scalar('BakedLightStrength', 0)
-outdoor = node(unreal.MaterialExpressionLinearInterpolate)
-connect(white, '', outdoor, 'A')
-connect(vertex, 'A', outdoor, 'B')
-connect(strength, '', outdoor, 'Alpha')
-unlit = scalar('Unlit', 0)
-lit = node(unreal.MaterialExpressionOneMinus)
-connect(unlit, '', lit, 'Input')
-weight = node(unreal.MaterialExpressionMultiply)
-connect(lit, '', weight, 'A')
-connect(outdoor, '', weight, 'B')
-tint = node(unreal.MaterialExpressionLinearInterpolate)
-connect(white, '', tint, 'A')
-connect(vertex, '', tint, 'B')
-connect(strength, '', tint, 'Alpha')
-surface = node(unreal.MaterialExpressionMultiply)
-connect(texture, 'RGB', surface, 'A')
-connect(tint, '', surface, 'B')
-base = node(unreal.MaterialExpressionMultiply)
-connect(surface, '', base, 'A')
-connect(weight, '', base, 'B')
-editing.connect_material_property(base, '', unreal.MaterialProperty.MP_BASE_COLOR)
-
-# WMO batches declare opacity and backface culling independently of texture alpha.
-# Keep both modes in this cookable material for runtime per-batch instances.
-coverage = node(unreal.MaterialExpressionLinearInterpolate)
-opaque = node(unreal.MaterialExpressionConstant)
-opaque.set_editor_property('r', 1.0)
-connect(opaque, '', coverage, 'A')
-connect(texture, 'A', coverage, 'B')
-connect(scalar('UseTextureAlpha', 0), '', coverage, 'Alpha')
-front_face = node(unreal.MaterialExpressionSaturate)
-connect(node(unreal.MaterialExpressionTwoSidedSign), '', front_face, 'Input')
-face_coverage = node(unreal.MaterialExpressionMax)
-connect(front_face, '', face_coverage, 'A')
-connect(scalar('ShowBackfaces', 0), '', face_coverage, 'B')
-opacity = node(unreal.MaterialExpressionMultiply)
-connect(coverage, '', opacity, 'A')
-connect(face_coverage, '', opacity, 'B')
-editing.connect_material_property(opacity, '', unreal.MaterialProperty.MP_OPACITY_MASK)
-ambient = node(unreal.MaterialExpressionVectorParameter)
-ambient.set_editor_property('parameter_name', 'WmoAmbient')
-ambient.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 1))
-baked = node(unreal.MaterialExpressionAdd)
-connect(vertex, '', baked, 'A')
-connect(ambient, '', baked, 'B')
-interior = node(unreal.MaterialExpressionOneMinus)
-connect(outdoor, '', interior, 'Input')
-# Wrath combines encoded texture RGB and WMO light in display space.
-# Convert the shaded result to linear before handing it to Unreal's output.
-local = node(unreal.MaterialExpressionCustom)
-local.set_editor_property('description', 'Legacy interior texture modulation')
-local.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-inputs = []
-for name in ('SurfaceRGB', 'BakedRGB'):
-    entry = unreal.CustomInput()
-    entry.set_editor_property('input_name', name)
-    inputs.append(entry)
-local.set_editor_property('inputs', inputs)
-local.set_editor_property('code', '''float3 linearRGB = saturate(SurfaceRGB);
-float3 encoded = lerp(12.92 * linearRGB, 1.055 * pow(linearRGB, 1.0 / 2.4) - 0.055, step(0.0031308, linearRGB));
-float3 shaded = saturate(encoded * BakedRGB);
-return lerp(shaded / 12.92, pow((shaded + 0.055) / 1.055, 2.4), step(0.04045, shaded));''')
-connect(texture, 'RGB', local, 'SurfaceRGB')
-connect(baked, '', local, 'BakedRGB')
-interior_fill = node(unreal.MaterialExpressionMultiply)
-connect(local, '', interior_fill, 'A')
-connect(interior, '', interior_fill, 'B')
-# MapObjUDiffuse_T1 adds vertex light to daylight on unified exterior
-# batches. Black MOCV means no extra light there, not a black albedo.
-# The renderer sets BakedLightStrength to zero for these batches, leaving
-# the base texture lit by the environment and adding the MOCV once here.
-exterior_fill = node(unreal.MaterialExpressionMultiply)
-connect(local, '', exterior_fill, 'A')
-connect(scalar('UnifiedExterior', 0), '', exterior_fill, 'B')
-add_light = node(unreal.MaterialExpressionAdd)
-connect(interior_fill, '', add_light, 'A')
-connect(exterior_fill, '', add_light, 'B')
-fill = node(unreal.MaterialExpressionLinearInterpolate)
-connect(add_light, '', fill, 'A')
-connect(texture, 'RGB', fill, 'B')
-connect(unlit, '', fill, 'Alpha')
-highlight = node(unreal.MaterialExpressionVectorParameter)
-highlight.set_editor_property('parameter_name', 'ObjectHighlight')
-highlight.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 0))
-hover = node(unreal.MaterialExpressionMultiply)
-connect(texture, 'RGB', hover, 'A')
-connect(highlight, '', hover, 'B')
-emissive = node(unreal.MaterialExpressionAdd)
-connect(fill, '', emissive, 'A')
-connect(hover, '', emissive, 'B')
-editing.connect_material_property(emissive, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-editing.connect_material_property(scalar('Roughness', .9), '', unreal.MaterialProperty.MP_ROUGHNESS)
-editing.connect_material_property(scalar('Specular', .05), '', unreal.MaterialProperty.MP_SPECULAR)
-editing.layout_material_expressions(asset)
-editing.recompile_material(asset)
-if not unreal.EditorAssetLibrary.save_loaded_asset(asset):
-    raise RuntimeError('Cannot save ' + path)
-unreal.log('WORLD_LIGHTING_MATERIAL_SAVED: ' + path)
+build('M_WowWmo')
+build('M_WowWmoEnvironment', environment=True)

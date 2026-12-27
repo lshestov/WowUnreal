@@ -9,6 +9,7 @@
 #include "Engine/Texture2D.h"
 #include "Formats/M2Types.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Misc/AutomationTest.h"
@@ -55,8 +56,9 @@ bool FWowWmoDoodadAdditiveTest::RunTest(const FString&)
     UMaterial* Shader = FogSlot->GetMaterial();
     TestTrue(TEXT("Additive WMO shader supports ISM"), Shader->GetUsageByFlag(MATUSAGE_InstancedStaticMeshes));
     const FExpressionInput* Alpha = Shader->GetExpressionInputForProperty(MP_Opacity);
-    auto* Sample = Alpha ? Cast<UMaterialExpressionTextureSampleParameter2D>(Alpha->Expression) : nullptr;
-    const FExpressionOutput* AlphaOutput = Sample ? Sample->GetOutput(Alpha->OutputIndex) : nullptr;
+    const auto* Multiply = Alpha ? Cast<UMaterialExpressionMultiply>(Alpha->Expression) : nullptr;
+    auto* Sample = Multiply ? Cast<UMaterialExpressionTextureSampleParameter2D>(Multiply->A.Expression) : nullptr;
+    const FExpressionOutput* AlphaOutput = Sample ? Sample->GetOutput(Multiply->A.OutputIndex) : nullptr;
     TestTrue(TEXT("Additive opacity reads Layer0Texture alpha"), Sample && Sample->ParameterName == TextureParameter.Name &&
         AlphaOutput && AlphaOutput->MaskA && !AlphaOutput->MaskR && !AlphaOutput->MaskG && !AlphaOutput->MaskB);
 

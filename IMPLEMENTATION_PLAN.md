@@ -133,8 +133,12 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Hyjal Summit and Valiance Keep](Docs/HyjalVerification.md) — compare ground, room lighting and overlapping minimap tiles with 12340, including zoom 0, 3 and 4. Check ordering for coincident centres in Light.dbc, including Outland 451/755.
 - [x] [Windows audio routing](Docs/HyjalVerification.md#windows-audio-output) — observe the active mixer and advancing world source on two endpoints. Check the logout transition and a new process using the same profile.
 - [x] [Direct3D 11 and 12](Docs/PresentationVerification.md) — check the actual flip-chain count, disabled indicator, hover text, VSync, Defaults and addon preference on each backend.
-- [ ] Compare fog on the wreck, the missing lamp glow, residual red on skin and lighting at intermediate portal weights. Cover crowded rooms where a moving NPC leaves the 64-unit lighting budget. Compare layered WMO materials separately from single-texture Hyjal batches.
-- [ ] Compare the default view, mounted, swimming and flying camera against 12340. Check sky layers independently from camera distance.
+- [x] [Default camera, mounts and swimming](Docs/CameraAndMaterialsVerification.md) — compare view 2 to 12340, test dry land, grounded gryphon, takeoff, surface, submersion and resurfacing. Verify first person, doors and explicit zoom sweeps.
+- [x] [Indoor fog and lamp passes](Docs/CameraAndMaterialsVerification.md#interior-fog-and-lamps) — compare the wreck, lamp glass and additive layers in Hyjal. Move the camera across the Valiance Keep threshold without moving the player.
+- [x] [WMO reflections](Docs/CameraAndMaterialsVerification.md#world-material-layers) — check MapObjEnv and MapObjEnvMetal on the Forge of Souls spike, Dalaran mirror and vault at multiple viewing angles.
+- [ ] Capture a shutdown stack if the intermittent access violation after log close recurs. Keep failed launches separate from clean reruns of the same route.
+- [ ] Compare the Kalidar core at distance, residual red on skin and lighting at intermediate portal weights. Check translucent surfaces against depth fog and a moving NPC leaving the 64-unit lighting budget. Next layered WMO case is shader 6 with a second UV set.
+- [ ] Synchronize altitude and wing phase for the airborne gryphon comparison. Check waterline camera clearance during manual pitch changes and compare sky layers separately from camera distance.
 - [ ] Check alternate idle sequences for M2 world effects, starting with the stronger steam bursts on pipes 03 and 04.
 - [ ] Test malformed font resources, inherited font changes and custom font files outside the four standard faces.
 - [ ] Measure input-to-display latency separately from the delay after Present. Verify physical refresh-rate selection and check a non-DXGI backend or a window with no confirmed flip chain.

@@ -13,8 +13,11 @@
 #include "Misc/Parse.h"
 #include "WowPlayerCharacter.h"
 #include "WowTerrainTile.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Camera/CameraComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowRuntimePlayerMesh, "WowUnreal.Player.RuntimeSkeletalMesh",
@@ -67,8 +70,10 @@ bool FIdleWowPlayerCamera::RunTest(const FString& Parameters)
     Player->ApplyLoginSpawn(Feet, 0.0f);
     const float HalfHeight = Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     TestEqual(TEXT("Spawn is feet plus capsule, without a growing altitude offset"), Player->GetActorLocation().Z, Feet.Z + HalfHeight);
-    TestEqual(TEXT("Normal third-person distance"), Player->CameraBoom->TargetArmLength, 400.0f);
-    TestTrue(TEXT("Normal camera pitch"), FMath::IsNearlyZero(FMath::FindDeltaAngleDegrees(Controller->GetControlRotation().Pitch, -20.0), 0.01));
+    TestEqual(TEXT("The original third-person preset starts at 5.55 yards"), Player->CameraBoom->TargetArmLength, 555.0f);
+    TestTrue(TEXT("The original third-person preset looks ten degrees down"), FMath::IsNearlyZero(FMath::FindDeltaAngleDegrees(Controller->GetControlRotation().Pitch, -10.0), 0.01));
+    TestTrue(TEXT("A 54-degree vertical angle gives 84.342 degrees horizontally at the fallback aspect"),
+        FMath::IsNearlyEqual(Player->FollowCamera->FieldOfView, 84.34202f, .01f));
     Player->ApplyLoginSpawn(Feet, 0.0f);
     TestEqual(TEXT("Repeated spawn does not accumulate height"), Player->GetActorLocation().Z, Feet.Z + HalfHeight);
     Player->ApplyLoginSpawn(Feet,1.25f);
@@ -113,34 +118,79 @@ bool FIdleWowFootCameraPivot::RunTest(const FString&)
     const FVector DefaultSocket = Player->CameraBoom->SocketOffset;
     const auto HeightCm = [&]() { return Player->CameraBoom->GetComponentLocation().Z - Feet.Z; };
 
-    Player->UpdateFootCameraPivot(true, 2.031f);
+    Player->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
     TestTrue(TEXT("Human camera uses its attachment height capped by the native collision box"),
         FMath::IsNearlyEqual(HeightCm(), 186.4333, .01));
     TestEqual(TEXT("The model pivot uses world height"), Player->CameraBoom->SocketOffset.Z, 0.0);
-    TestEqual(TEXT("Zoom arm stays at four yards"), Player->CameraBoom->TargetArmLength, 400.f);
+    TestEqual(TEXT("The model pivot preserves the preset zoom arm"), Player->CameraBoom->TargetArmLength, 555.f);
     Controller->SetControlRotation(FRotator(60, 30, 0));
-    Player->UpdateFootCameraPivot(true, 2.1f);
+    Player->UpdatePlayerCameraPivot(true, 2.1f, 1.f);
     TestTrue(TEXT("Pitch does not move the vertical pivot and the attachment remains the source"),
         FMath::IsNearlyEqual(HeightCm(), 190.0269, .01));
 
     Player->SetVehicleCamera(999999, 0, nullptr);
-    Player->UpdateFootCameraPivot(true, 2.031f);
+    Player->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
     TestTrue(TEXT("Vehicle camera restores both previous offsets"),
         Player->CameraBoom->GetRelativeLocation().Equals(DefaultBoom) && Player->CameraBoom->SocketOffset.Equals(DefaultSocket));
     Player->SetVehicleCamera(0, -1, nullptr);
-    Player->UpdateFootCameraPivot(true, 2.031f);
+    Player->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
     TestTrue(TEXT("Dismount restores the character pivot"), FMath::IsNearlyEqual(HeightCm(), 186.4333, .01));
     auto* Mover = World->SpawnActor<AWowPlayerCharacter>();
     Player->SetControlledUnitMovement(Mover);
-    Player->UpdateFootCameraPivot(true, 2.031f);
+    Player->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
     TestTrue(TEXT("The controlled unit retains the camera pivot after handoff"),
         (Player->CameraBoom->GetComponentLocation() + Player->CameraBoom->TargetOffset).Equals(Mover->GetActorLocation()));
     Player->SetControlledUnitMovement(nullptr);
-    Player->UpdateFootCameraPivot(true, 2.031f);
+    Player->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
     TestTrue(TEXT("Returning control restores the character pivot"), FMath::IsNearlyEqual(HeightCm(), 186.4333, .01));
-    Player->UpdateFootCameraPivot(false, 0.f);
+    Player->UpdatePlayerCameraPivot(false, 0.f, 1.f);
     TestTrue(TEXT("Existing camera geometry is restored when the model pivot is disabled"),
         Player->CameraBoom->GetRelativeLocation().Equals(DefaultBoom) && Player->CameraBoom->SocketOffset.Equals(DefaultSocket));
+
+    Player->GetCharacterMovement()->SetMovementMode(MOVE_Swimming);
+    Player->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
+    // Stock HumanMale.m2 sequence 42 max Z is 1.68432951, versus 2.12919998 in Stand.
+    TestTrue(TEXT("Swimming uses the original swim animation bounds relative to Stand"),
+        FMath::IsNearlyEqual(HeightCm(), 145.53987, .01));
+    Player->UpdatePlayerCameraPivot(true, 0.6f, 1.f);
+    TestTrue(TEXT("A tiny collision height retains the original minimum pivot"), FMath::IsNearlyEqual(HeightCm(), 83.33333, .01));
+    Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    Player->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
+    TestTrue(TEXT("Leaving the water restores the standing pivot"), FMath::IsNearlyEqual(HeightCm(), 186.4333, .01));
+
+    TArray<uint8> MountBytes, MountSkinBytes;
+    if (TestTrue(TEXT("Read the stock Golden Gryphon"), Mpq.ReadFile(TEXT("Creature\\Gryphon\\Gryphon_Mount.m2"), MountBytes) &&
+        Mpq.ReadFile(TEXT("Creature\\Gryphon\\Gryphon_Mount00.skin"), MountSkinBytes)))
+    {
+        auto MountModel = MakeShared<FM2Data>(FM2Parser::Parse(MountBytes, MountSkinBytes));
+        auto* MountMesh = NewObject<USkeletalMeshComponent>(Player);
+        auto* MountAnimation = NewObject<UWowAnimationController>(Player);
+        MountAnimation->InitializeRuntime(MountMesh, MountModel);
+        Player->UpdatePlayerCameraPivot(true, 4.f, 1.f, MountAnimation);
+        // Stock mount attachment 0 Z is 1.56762099. HumanMale sequence 91 max Z is 1.14937472.
+        TestTrue(TEXT("The saddle and the mounted rider animation determine the pivot together"),
+            FMath::IsNearlyEqual(HeightCm(), 248.80649, .01));
+        Player->UpdatePlayerCameraPivot(true, 2.1f, 1.f, MountAnimation);
+        TestTrue(TEXT("The mounted pivot preserves the collision height limit"), FMath::IsNearlyEqual(HeightCm(), 193.33333, .01));
+
+        // The stock Gryphon supplies a zero offset. Exercise a nonzero offset in the same record.
+        auto* FlightOffset = MountModel->Events.FindByPredicate([](const FM2Data::FEvent& Event) { return Event.Token == TEXT("$CFM"); });
+        if (TestNotNull(TEXT("The stock Golden Gryphon contains the flight camera event"), FlightOffset))
+            FlightOffset->Position.Z = 0.75;
+        Player->SetFlightPermission(true);
+        Player->UpdatePlayerCameraPivot(true, 4.f, .05f, MountAnimation);
+        TestTrue(TEXT("The camera eases into a mount's authored flight offset"),
+            Player->CameraBoom->SocketOffset.Z > 0.0 && Player->CameraBoom->SocketOffset.Z < 75.0);
+        Player->UpdatePlayerCameraPivot(true, 4.f, 1.f, MountAnimation);
+        TestEqual(TEXT("A flight camera event lifts the camera along its own up axis"), Player->CameraBoom->SocketOffset.Z, 75.0);
+        Player->CameraBoom->TargetArmLength = 100.f;
+        Player->UpdatePlayerCameraPivot(true, 4.f, 1.f, MountAnimation);
+        TestEqual(TEXT("The closest views keep the model pivot without the flight offset"), Player->CameraBoom->SocketOffset.Z, 0.0);
+        Player->SetFlightPermission(false);
+        Player->UpdatePlayerCameraPivot(true, 2.031f, 1.f);
+        TestTrue(TEXT("Dismount restores standing height at the current zoom"),
+            FMath::IsNearlyEqual(HeightCm(), 186.4333, .01) && Player->CameraBoom->TargetArmLength == 100.f);
+    }
     World->DestroyWorld(false);
     GEngine->DestroyWorldContext(World);
     return true;

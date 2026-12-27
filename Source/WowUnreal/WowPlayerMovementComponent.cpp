@@ -477,6 +477,16 @@ bool UWowPlayerMovementComponent::CanUseOutdoorLiquid(const FWowEntity* LocalPla
         !LocalPlayer->Movement.bHasActiveSpline);
 }
 
+TOptional<double> UWowPlayerMovementComponent::GetSwimmingLiquidDepth() const
+{
+    const auto* Manager = WorldManager.Get();
+    if (!IsSwimming() || !Manager) return {};
+    const FVector Feet = GetActorFeetLocation();
+    const auto SurfaceZ = Manager->GetLiquidSurfaceZ(Feet);
+    if (!SurfaceZ || !FMath::IsFinite(*SurfaceZ) || *SurfaceZ < Feet.Z) return {};
+    return *SurfaceZ - Feet.Z;
+}
+
 bool UWowPlayerMovementComponent::CanArriveInLiquid(const AWowWorldManager& Manager, const FVector& Feet) const
 {
     if (!HasValidData() || !CanUseOutdoorLiquid(GetLocalPlayerEntity(), true)) return false;

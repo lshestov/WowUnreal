@@ -206,6 +206,8 @@ bool FIdleWowCameraVehicleObstruction::RunTest(const FString&)
     auto* Controller = World->SpawnActor<APlayerController>();
     Controller->Possess(Player);
     Controller->SetControlRotation(FRotator::ZeroRotator);
+    constexpr float SelectedArmLength = 400.f;
+    Player->CameraBoom->TargetArmLength = SelectedArmLength;
     const auto AddObstacle = [World](const FVector& Center)
     {
         auto* Actor = World->SpawnActor<AActor>();
@@ -231,7 +233,7 @@ bool FIdleWowCameraVehicleObstruction::RunTest(const FString&)
     Player->SetVehicleCamera(99999, 0, Vehicle);
     const double WallX = ArmX();
     TestTrue(TEXT("An unrelated wall still retracts the arm after boarding"), WallX < -150.0 && WallX > -240.0);
-    TestEqual(TEXT("Collision does not change player-selected zoom"), Player->CameraBoom->TargetArmLength, 400.f);
+    TestEqual(TEXT("Collision does not change player-selected zoom"), Player->CameraBoom->TargetArmLength, SelectedArmLength);
     Player->SetVehicleCamera(0, -1, nullptr);
     TestTrue(TEXT("Dismount restores obstruction by the former vehicle"), ArmX() > -100.0);
     World->DestroyWorld(false);

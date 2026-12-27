@@ -504,8 +504,24 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
 
                 if (Tex)
                 {
-                    UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, SM);
+                    // The environment effects use base alpha as a reflection mask.
+                    // The opaque path can reproduce both effects without relying on the
+                    // renderer's masked approximation of transparent WMO batches.
+                    const bool bEnvironment = WmoMat.BlendMode == 0 &&
+                        (WmoMat.Shader == 3 || WmoMat.Shader == 5) && !WmoMat.TexturePath2.IsEmpty();
+                    UMaterial* EnvironmentMat = bEnvironment
+                        ? LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowWmoEnvironment"))
+                        : nullptr;
+                    UTexture2D* EnvironmentTex = EnvironmentMat
+                        ? FWowTerrainMaterial::LoadBlpTexture(WmoMat.TexturePath2, Mpq, Cache, /*bUseAuthoredMips=*/true)
+                        : nullptr;
+                    UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(EnvironmentTex ? EnvironmentMat : BaseMat, SM);
                     MID->SetTextureParameterValue(FName(TEXT("Layer0Texture")), Tex);
+                    if (EnvironmentTex)
+                    {
+                        MID->SetTextureParameterValue(TEXT("EnvironmentTexture"), EnvironmentTex);
+                        MID->SetScalarParameterValue(TEXT("TintEnvironmentWithBase"), WmoMat.Shader == 5 ? 1.f : 0.f);
+                    }
                     MID->SetScalarParameterValue(TEXT("UseTextureAlpha"), WmoMat.BlendMode != 0 ? 1.f : 0.f);
                     MID->SetScalarParameterValue(TEXT("ShowBackfaces"), (WmoMat.Flags & 0x4) ? 1.f : 0.f);
                     const bool bUnlit = (WmoMat.Flags & 0x1) != 0;
@@ -517,8 +533,8 @@ UStaticMesh* FWowWmoRenderer::CreateStaticMeshFromWmoGroup(
                     MID->SetScalarParameterValue(TEXT("BakedLightStrength"), bUseBaked ? 1.f : 0.f);
                     MID->SetVectorParameterValue(TEXT("WmoAmbient"),(RootData.Flags&2) || GroupData.VertexColors.IsEmpty()?FLinearColor::Black:FLinearColor(RootData.AmbientColor.R/255.f,RootData.AmbientColor.G/255.f,RootData.AmbientColor.B/255.f));
                     MID->SetScalarParameterValue(TEXT("Unlit"), bUnlit ? 1.f : 0.f);
-                    // MapObjDiffuse and MapObjOpaque have no specular term.
-                    if (WmoMat.Shader == 0 || WmoMat.Shader == 4)
+                    // These effects have no separate light-driven specular term.
+                    if (WmoMat.Shader == 0 || WmoMat.Shader == 4 || EnvironmentTex)
                     {
                         MID->SetScalarParameterValue(TEXT("Specular"), 0.f);
                     }

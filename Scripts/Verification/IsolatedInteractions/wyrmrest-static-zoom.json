@@ -30,6 +30,18 @@
       "y": 0.28
     },
     {
+      "op": "check_camera_obstacle",
+      "entry": 0,
+      "yaw": 125.76424,
+      "pitch": -20,
+      "arm": 4,
+      "horizontalFov": 90,
+      "minimum": 3.97,
+      "maximum": 4.03,
+      "label": "fixed-zoom-survey-start",
+      "timeout": 5
+    },
+    {
       "op": "wait_camera_distance",
       "minimumYards": 0,
       "maximumYards": 5,

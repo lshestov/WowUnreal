@@ -3457,9 +3457,14 @@ void AWowGameplayController::UpdateLocalSplineMovement(float DeltaTime)
     const bool HideRider=Seat && (Seat->Flags & 0x200);
     LocalCharacter->SetVehicleCamera(Base ? Base->VehicleId : 0, Base ? LocalPlayerEntity->Movement.TransportSeat : -1,
         Base ? SpawnedEntityActors.FindRef(Base->Guid).Get() : nullptr);
-    const bool bUseFootCamera = LocalPlayerEntity && !bOfflineUiPreview && !Base &&
-        !LocalPlayerEntity->GetMountDisplayId() && Handler->GetActiveMover() == LocalPlayerEntity->Guid;
-    LocalCharacter->UpdateFootCameraPivot(bUseFootCamera, LocalPlayerEntity ? LocalPlayerEntity->Movement.CollisionHeight : 0.f);
+    const bool bUsePlayerCamera = LocalPlayerEntity && !bOfflineUiPreview && !Base &&
+        Handler->GetActiveMover() == LocalPlayerEntity->Guid;
+    const FMountedActor* Mount = bUsePlayerCamera && LocalPlayerEntity->GetMountDisplayId()
+        ? MountedActors.Find(LocalPlayerEntity->Guid) : nullptr;
+    const auto* MountAnimation = Mount && Mount->DisplayId == LocalPlayerEntity->GetMountDisplayId()
+        ? FWowCharacterBuilder::GetAnimationController(Mount->Actor.Get()) : nullptr;
+    LocalCharacter->UpdatePlayerCameraPivot(bUsePlayerCamera, LocalPlayerEntity ? LocalPlayerEntity->Movement.CollisionHeight : 0.f,
+        DeltaTime, MountAnimation, LocalPlayerEntity && LocalPlayerEntity->IsOnTaxi());
     if (HideRider!=bVehicleHidRider)
     {
         bVehicleHidRider=HideRider;

@@ -25,7 +25,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogM2Lights,Log,All);
 namespace
 {
 constexpr int32 LightBudget=32, WmoEmitterBudget=16;
-constexpr float DrawDistance=15000, WmoEmitterDistance=5000;
+constexpr float DrawDistance=15000, GameObjectEmitterDistance=5000;
 }
 static FIntPoint Cell(const FVector& P) {return FIntPoint(FMath::FloorToInt(P.X/DrawDistance),FMath::FloorToInt(P.Y/DrawDistance));}
 static TAutoConsoleVariable<int32> CVarM2Lights(TEXT("wow.M2Lights.Enabled"),1,TEXT("Render authored M2 point lights"));
@@ -43,7 +43,7 @@ void UWowM2LightSubsystem::RegisterWorldEmitters(USceneComponent* Anchor,TShared
     FPending Placement;
     Placement.Anchor=Anchor; Placement.Path=Path; Placement.Local=FTransform::Identity;
     Placement.Position=Anchor->GetComponentLocation(); Placement.Mpq=Mpq; Placement.Cache=Cache;
-    WmoEmitters.Add({MoveTemp(Placement),MoveTemp(Model)});
+    WmoEmitters.Add({MoveTemp(Placement),MoveTemp(Model),Anchor});
     SelectionTimer=0;
 }
 void UWowM2LightSubsystem::QueueWmoModel(USceneComponent* Anchor,const FString& Path,const FTransform& Local,FMpqManager* Mpq,FWowAssetCache* Cache,TSharedPtr<FWowWmoPropLight> PropLight)
@@ -96,7 +96,7 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
 
     auto Model=FWowDoodadManager::GetOrParseM2(P.Path,P.Mpq);
     const bool HasEmitters=Model && (!Model->ParticleEmitters.IsEmpty() || !Model->Ribbons.IsEmpty());
-    if(HasEmitters) WmoEmitters.Add({P,Model});
+    USceneComponent* VisibilityComponent = nullptr;
     if(Model && !Model->Lights.IsEmpty())
     {
         FTransform Local=P.Local;
@@ -108,6 +108,7 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
             TagWmoPropForTramProbe(*Visual, P.Path);
             P.PropLight->Bind(Visual);
             Visual->SetCastShadow(true); Visual->RegisterComponent(); Anchor=Visual; Local=FTransform::Identity;
+            VisibilityComponent = Visual;
             TArray<FVector> Vertices; TArray<int32> Indices;
             FWowWorldCollision::AppendM2(*Model,FTransform::Identity,Vertices,Indices); FWowWorldCollision::Create(Visual,TEXT("LitDoodadCollision"),Vertices,Indices);
         }
@@ -151,13 +152,19 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
                 return true;
             });
             const TArray<int32> Indices = Instanced->AddInstances(Transforms,true,false,false);
+            if (!Indices.IsEmpty()) VisibilityComponent = Instanced;
             for (int32 I = 0; I < Indices.Num(); ++I)
                 Lights[I]->Bind(Instanced, Indices[I]);
         }
     }
+    if (HasEmitters && (VisibilityComponent || Model->Vertices.IsEmpty()))
+    {
+        WmoEmitters.Add({P, Model, VisibilityComponent ? VisibilityComponent : P.Anchor.Get()});
+    }
     MaxLoadMilliseconds=FMath::Max(MaxLoadMilliseconds,(FPlatformTime::Seconds()-Before)*1000);
 }
-void UWowM2LightSubsystem::UpdateWmoEmitters(const FVector& Focus)
+
+TArray<int32> UWowM2LightSubsystem::SelectWmoEmitters(const FVector& Focus) const
 {
     struct FCandidate {int32 Index; double Distance;};
     TArray<FCandidate> Candidates;
@@ -165,14 +172,28 @@ void UWowM2LightSubsystem::UpdateWmoEmitters(const FVector& Focus)
     {
         const auto& Source=WmoEmitters[Index];
         const auto* Anchor=Source.Placement.Anchor.Get();
-        if(Source.bUnsupported || !IsValid(Anchor) || !Anchor->IsRegistered()) continue;
+        const auto* Visual=Source.VisibilityComponent.Get();
+        if(Source.bUnsupported || !IsValid(Anchor) || !Anchor->IsRegistered() ||
+            !IsValid(Visual) || !Visual->IsRegistered() || !Visual->ShouldRender()) continue;
+        const auto* Owner=Anchor->GetOwner();
+        if(!IsValid(Owner) || Owner->IsActorBeingDestroyed()) continue;
         const double Distance=FVector::DistSquared(Focus,Anchor->GetComponentTransform().TransformPosition(Source.Placement.Local.GetLocation()));
-        if(Distance<FMath::Square(double(WmoEmitterDistance))) Candidates.Add({Index,Distance});
+        const float Limit=Source.Placement.PropLight ? DrawDistance : GameObjectEmitterDistance;
+        if(Distance<FMath::Square(double(Limit))) Candidates.Add({Index,Distance});
     }
     Candidates.Sort([](const auto& A,const auto& B){return A.Distance==B.Distance?A.Index<B.Index:A.Distance<B.Distance;});
     if(Candidates.Num()>WmoEmitterBudget) Candidates.SetNum(WmoEmitterBudget);
+    TArray<int32> Selected;
+    Selected.Reserve(Candidates.Num());
+    for (const auto& Candidate : Candidates) Selected.Add(Candidate.Index);
+    return Selected;
+}
+
+void UWowM2LightSubsystem::UpdateWmoEmitters(const FVector& Focus)
+{
+    const TArray<int32> Candidates = SelectWmoEmitters(Focus);
     TSet<int32> Selected;
-    for(const auto& Candidate:Candidates) Selected.Add(Candidate.Index);
+    for (const int32 Index : Candidates) Selected.Add(Index);
 
     // Drop out-of-range effects before allocating their replacements.
     for(int32 Index=0;Index<WmoEmitters.Num();++Index)
@@ -184,9 +205,9 @@ void UWowM2LightSubsystem::UpdateWmoEmitters(const FVector& Focus)
             Source.Effect.Reset();
         }
     }
-    for(const auto& Candidate:Candidates)
+    for(const int32 Index:Candidates)
     {
-        auto& Source=WmoEmitters[Candidate.Index];
+        auto& Source=WmoEmitters[Index];
         if(Source.Effect.IsValid()) continue;
         const auto& P=Source.Placement;
         auto* Anchor=P.Anchor.Get();

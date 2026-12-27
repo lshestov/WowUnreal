@@ -78,7 +78,11 @@ void AWowLightingTestGameMode::SetupTestScene(UWorld* World,AWowWorldManager* WM
         Light->GetLightComponent()->SetIntensity(3.14159f); Light->GetLightComponent()->SetLightColor(FLinearColor(1,.95,.85));
     }
     if(Root->HasField(TEXT("skyTickInterval"))) Sky->SetActorTickInterval(Number(Root,TEXT("skyTickInterval"),0));
-    WM->EnableTerrainStreaming(); WM->LoadTilesAroundPosition(Start,2);
+    // SelectMap suspends streaming on a continent change. StartCase cannot
+    // follow the camera until its initial tiles have actually finished.
+    WM->EnableTerrainStreaming();
+    WM->LoadStreamingAt(Start);
+    WM->LoadTilesAroundPosition(Start,2);
     UE_LOG(LogLightingCapture,Display,TEXT("LightingCapture loading map=%s cases=%d"),*WM->GetMapName(),Cases.Num());
 }
 void AWowLightingTestGameMode::StartCase()
