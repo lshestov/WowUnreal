@@ -2315,6 +2315,10 @@ bool FLuaCastPetActionQueuesPetPacket::RunTest(const FString& Parameters)
     Connection->PacketHandler.PetActionBar.PetGuid = PetGuid;
     Connection->PacketHandler.PetActionBar.ActionSlots[0].SetPackedData(
         WowPetCommand::ATTACK | (static_cast<uint32>(WowPetActionType::COMMAND) << 24));
+    Connection->PacketHandler.OnSendPacket.BindLambda([WorldSocket](uint32 Opcode, const TArray<uint8>& Payload)
+    {
+        WorldSocket->SendPacket(Opcode, Payload);
+    });
 
     FWowLuaVM LuaVM;
     TestTrue(TEXT("Lua VM initializes"), LuaVM.Initialize());

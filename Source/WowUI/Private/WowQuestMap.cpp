@@ -71,6 +71,45 @@ TArray<WowMapUi::FQuestIcon> WowMapUi::QuestIcons(FWowLuaContext* C)
     }
     Out.StableSort([](const auto& A,const auto& B){return A.Complete && !B.Complete;}); return Out;
 }
+double WowMapUi::QuestWatchDistance(FWowLuaContext* C, const FWowQuestLogEntry& Quest)
+{
+    const auto* Player = C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    if (!Player) return 0.0;
+
+    const auto& Packets = C->ConnectionManager->PacketHandler;
+    const auto* Pois = Packets.QuestPois.Find(Quest.QuestId);
+    if (!Pois) return DBL_MAX;
+    const auto& Data = FDbcStore::Get().MapUi();
+    const auto* Floor = Data.Floor(CurrentFloor(C));
+    const int32 CurrentFloorIndex = Floor ? int32(Floor->Index) : 0;
+    int32 BestFloorDelta = MAX_int32;
+    double Best = DBL_MAX;
+    for (const auto& Poi : *Pois)
+    {
+        const auto* Area = Data.Area(Poi.AreaId);
+        if ((Area ? Area->MapId : Poi.MapId) != Packets.CurrentMapId || Poi.Points.IsEmpty()
+            || !Active(C, Quest, Poi.Objective)) continue;
+        const int32 FloorDelta = FMath::Abs(CurrentFloorIndex - int32(Poi.Floor));
+        if (FloorDelta > BestFloorDelta) continue;
+
+        int64 X = 0, Y = 0;
+        for (const auto& Point : Poi.Points)
+        {
+            X += Point.X;
+            Y += Point.Y;
+        }
+        // The 12340 blob center is the integer average of its vertices.
+        const FVector Center(double(X / Poi.Points.Num()), double(Y / Poi.Points.Num()), 0.0);
+        const double Distance = FVector::DistSquared2D(Center, Player->Movement.Position);
+        if (FloorDelta < BestFloorDelta || Distance < Best)
+        {
+            BestFloorDelta = FloorDelta;
+            Best = Distance;
+        }
+    }
+    return Best;
+}
+
 uint32 WowMapUi::QuestDestination(FWowLuaContext* C,uint32 Quest,uint32& Floor)
 {
     Floor=0; if(!C || !C->ConnectionManager) return 0; const auto& H=C->ConnectionManager->PacketHandler;

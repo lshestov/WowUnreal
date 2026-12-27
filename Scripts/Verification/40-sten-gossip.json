@@ -32,7 +32,7 @@
     {"op":"wait","seconds":0.4}, {"op":"capture","name":"03-quest-details-cursor","requireDialogHover":true},
     {"op":"dialog_button","text":"Accept","label":"accept-click","click":true,"timeout":8},
     {"op":"wait_dialog_closed","timeout":8},
-    {"op":"lua_wait","condition":"GetNumQuestLogEntries()==1 and GetQuestLogTitle(1)=='Dwarven Outfitters'","timeout":8},
+    {"op":"lua_wait","condition":"(function() local rows,quests=GetNumQuestLogEntries(); if quests~=1 then return false end; for i=1,rows do local title,_,_,_,_,_,_,_,id=GetQuestLogTitle(i); if id==179 then return title=='Dwarven Outfitters' end end end)()","timeout":8},
     {"op":"frame_camera_target","distance":550,"sideView":true},
     {"op":"lua","code":"ClearTarget()"}, {"op":"lua_wait","condition":"not UnitExists('target')","timeout":5},
     {"op":"click_world_unit_slate","entry":658,"timeout":12},

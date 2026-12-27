@@ -1,0 +1,384 @@
+{
+  "description": "Three independently identified visible targets through native Tab, reverse API and macro",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "tab-first-013D",
+      "phase": "tab-first",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "tab-first-0141",
+      "phase": "tab-first",
+      "direction": "tx",
+      "opcode": "0141",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "tab-second-013D",
+      "phase": "tab-second",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "tab-second-0141",
+      "phase": "tab-second",
+      "direction": "tx",
+      "opcode": "0141",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "tab-third-013D",
+      "phase": "tab-third",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "tab-third-0141",
+      "phase": "tab-third",
+      "direction": "tx",
+      "opcode": "0141",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "tab-after-timeout-013D",
+      "phase": "tab-after-timeout",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "tab-after-timeout-0141",
+      "phase": "tab-after-timeout",
+      "direction": "tx",
+      "opcode": "0141",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "reverse-native-013D",
+      "phase": "reverse-native",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "reverse-native-0141",
+      "phase": "reverse-native",
+      "direction": "tx",
+      "opcode": "0141",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "reverse-api-013D",
+      "phase": "reverse-api",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "reverse-api-0141",
+      "phase": "reverse-api",
+      "direction": "tx",
+      "opcode": "0141",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "targetenemy-macro-013D",
+      "phase": "targetenemy-macro",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "targetenemy-macro-0141",
+      "phase": "targetenemy-macro",
+      "direction": "tx",
+      "opcode": "0141",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Bankkeeper' and not UnitIsDeadOrGhost('player'))\n            assert(GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0)\n            for _, api in ipairs({'TargetNearestEnemy','TargetNearestFriend','TargetNearestPartyMember'}) do\n                assert(type(rawget(_G, api)) == 'function', api)\n            end\n            QAT = {peer='Banktester', prefix='qatarget-plan-', heard={}, sent={}, deadlines={}, changes=0}\n            function QATSend(label)\n                local now = GetTime()\n                if not QAT.sent[label] or now - QAT.sent[label] >= 1.5 then\n                    QAT.sent[label] = now\n                    SendChatMessage(QAT.prefix .. label, 'WHISPER', nil, QAT.peer)\n                end\n            end\n            function QATSlash(text)\n                local edit = ChatEdit_ChooseBoxForSend(ChatFrame1)\n                edit:SetText(text)\n                ChatEdit_SendText(edit, 0)\n                assert(edit:GetText() == '')\n            end\n            local f = CreateFrame('Frame', 'QATargetEvents', UIParent)\n            f:RegisterEvent('CHAT_MSG_WHISPER')\n            f:RegisterEvent('PARTY_INVITE_REQUEST')\n            f:RegisterEvent('PLAYER_TARGET_CHANGED')\n            f:SetScript('OnEvent', function(_, event, first, second)\n                if event == 'PLAYER_TARGET_CHANGED' then\n                    QAT.changes = QAT.changes + 1\n                elseif event == 'PARTY_INVITE_REQUEST' and type(first) == 'string' and\n                    (first:match('^[^-]+') or ''):lower() == QAT.peer:lower() then\n                    QAT.invited = true\n                elseif event == 'CHAT_MSG_WHISPER' and type(first) == 'string' and type(second) == 'string'\n                    and (second:match('^[^-]+') or ''):lower() == QAT.peer:lower()\n                    and first:sub(1, #QAT.prefix) == QAT.prefix then\n                    QAT.heard[first:sub(#QAT.prefix + 1)] = true\n                end\n            end)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QATSend('ready'); return QAT.heard.placing end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QAT.targets={}"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() for label in pairs(QAT.heard) do local guid=label:match('^seed%-1%-(0x%x+)$'); if guid then QAT.targets[1]=guid; return true end end end)()",
+      "timeout": 55
+    },
+    {
+      "op": "lua",
+      "code": "QATSend('ack-1')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 24,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.targets[1] and UnitCanAttack('player','target'))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() for label in pairs(QAT.heard) do local guid=label:match('^seed%-2%-(0x%x+)$'); if guid then QAT.targets[2]=guid; return true end end end)()",
+      "timeout": 55
+    },
+    {
+      "op": "lua",
+      "code": "QATSend('ack-2')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 524,
+      "maxYards": 24,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.targets[2] and UnitCanAttack('player','target'))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() for label in pairs(QAT.heard) do local guid=label:match('^seed%-3%-(0x%x+)$'); if guid then QAT.targets[3]=guid; return true end end end)()",
+      "timeout": 55
+    },
+    {
+      "op": "lua",
+      "code": "QATSend('ack-3')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 1126,
+      "maxYards": 24,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.targets[3] and UnitCanAttack('player','target'))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAT.heard[\"ready-view\"]",
+      "timeout": 45
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitExists('target')",
+      "timeout": 30
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetBindingAction('TAB') == 'TARGETNEARESTENEMY')\n            print('QA_TARGET_NEAREST begin '..table.concat(QAT.targets, ' '))"
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "three-targets",
+      "timeout": 18
+    },
+    {
+      "op": "capture",
+      "name": "three-targets"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before=QAT.changes; print('QA_MOVE tab-first')"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAT.targets[1] and QAT.changes==QAT.before+1,'tab-first'); print('QA_TARGET_NEAREST tab-first '..UnitGUID('target')..' '..string.format('%.6f',GetTime()))"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before=QAT.changes; print('QA_MOVE tab-second')"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAT.targets[2] and QAT.changes==QAT.before+1,'tab-second'); print('QA_TARGET_NEAREST tab-second '..UnitGUID('target')..' '..string.format('%.6f',GetTime()))"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before=QAT.changes; print('QA_MOVE tab-third')"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAT.targets[3] and QAT.changes==QAT.before+1,'tab-third'); print('QA_TARGET_NEAREST tab-third '..UnitGUID('target')..' '..string.format('%.6f',GetTime()))"
+    },
+    {
+      "op": "wait",
+      "seconds": 3.3
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before=QAT.changes; print('QA_MOVE tab-after-timeout')"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAT.targets[1] and QAT.changes==QAT.before+1,'tab-after-timeout'); print('QA_TARGET_NEAREST tab-after-timeout '..UnitGUID('target')..' '..string.format('%.6f',GetTime()))"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before=QAT.changes; print('QA_MOVE reverse-native')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Tab",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAT.targets[3] and QAT.changes==QAT.before+1,'reverse-native'); print('QA_TARGET_NEAREST reverse-native '..UnitGUID('target')..' '..string.format('%.6f',GetTime()))"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before=QAT.changes; print('QA_MOVE reverse-api')"
+    },
+    {
+      "op": "lua",
+      "code": "TargetNearestEnemy(true)"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAT.targets[2] and QAT.changes==QAT.before+1,'reverse-api'); print('QA_TARGET_NEAREST reverse-api '..UnitGUID('target')..' '..string.format('%.6f',GetTime()))"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before=QAT.changes; print('QA_MOVE targetenemy-macro')"
+    },
+    {
+      "op": "lua",
+      "code": "RunMacroText('/targetenemy')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAT.targets[3] and QAT.changes==QAT.before+1,'targetenemy-macro'); print('QA_TARGET_NEAREST targetenemy-macro '..UnitGUID('target')..' '..string.format('%.6f',GetTime()))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE nearest-done')"
+    },
+    {
+      "op": "capture",
+      "name": "nearest-reset"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QATSend('finish'); return QAT.heard.cleaned end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QATSend('done')"
+    }
+  ]
+}

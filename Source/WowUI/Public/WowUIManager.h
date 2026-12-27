@@ -18,6 +18,7 @@ class FWowAssetCache;
 class UCanvasPanel;
 class UWowConnectionManager;
 enum class EWowMirrorTimerEvent : uint8;
+enum class EWowTargetSearch : uint8;
 
 /**
  * GameInstanceSubsystem that owns the WoW UI systems (Lua VM, FrameManager, EventSystem).
@@ -59,6 +60,8 @@ public:
     void GetNpcOverheadSettings(bool& ShowNames, bool& TrackTrivial) const;
     uint8 GetQuestGiverStatus(uint64 Guid) const;
     FLinearColor GetUnitSelectionColor(uint64 Guid) const;
+    static bool MatchesTargetSearch(UWowConnectionManager& Connection, uint64 Searcher, uint64 Candidate,
+        EWowTargetSearch Search);
 
 	/** UI Window Management */
 	void ToggleBagWindow();

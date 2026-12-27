@@ -390,8 +390,6 @@ bool FIdleWowInvisibleCreatureModelTest::RunTest(const FString&)
     TestEqual(TEXT("The normal update path records the hidden display"), Controller->RenderedCreatureDisplays.FindRef(Guid), HiddenDisplay);
     Controller->OnEntityUpdated(Entity);
     TestTrue(TEXT("Repeated movement or values updates reuse the same hidden actor"), Controller->SpawnedEntityActors.FindRef(Guid).Get() == Hidden);
-    Controller->OnTabTarget();
-    TestEqual(TEXT("Tab does not target the hidden placeholder"), Controller->TargetGuid, uint64(0));
 
     Entity.SetField(UnitField::DISPLAYID, VisibleDisplay);
     Controller->OnEntityUpdated(Entity);
@@ -399,8 +397,6 @@ bool FIdleWowInvisibleCreatureModelTest::RunTest(const FString&)
     if (!TestNotNull(TEXT("A later visible display restores the body"), Restored)) return false;
     TestTrue(TEXT("The restored unit renders at the same position"), Hidden->IsActorBeingDestroyed() && !Restored->IsHidden() &&
         Restored->GetActorLocation().Equals(Location, 0.01) && Restored->FindComponentByClass<USkeletalMeshComponent>());
-    Controller->OnTabTarget();
-    TestEqual(TEXT("Tab still targets the ordinary unit"), Controller->TargetGuid, Guid);
     return true;
 }
 

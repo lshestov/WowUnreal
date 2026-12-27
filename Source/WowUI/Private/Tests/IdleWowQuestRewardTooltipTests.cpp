@@ -85,7 +85,11 @@ bool FWowQuestRewardTooltipTest::RunTest(const FString&)
     const FWowQuestRewardItem WolfChoices[] = {{80, 1, 16854}, {6070, 1, 17173}};
     const FWowQuestRewardItem Shield{6078, 1, 18664};
     Packets.QuestLog.AddDefaulted_GetRef().QuestId = 54;
-    Packets.QuestTemplates.Add(54).Rewards.Add(Shield);
+    auto& ShieldQuest = Packets.QuestTemplates.Add(54);
+    ShieldQuest.Id = 54;
+    ShieldQuest.Title = TEXT("Report to Goldshire");
+    ShieldQuest.Objectives = TEXT("Speak to Marshal Dughan.");
+    ShieldQuest.Rewards.Add(Shield);
     Packets.QuestLog.AddDefaulted_GetRef().QuestId = 33;
     Packets.QuestTemplates.Add(33).Choices.Append(WolfChoices, UE_ARRAY_COUNT(WolfChoices));
     Packets.QuestLog.AddDefaulted_GetRef().QuestId = 8344;
@@ -124,6 +128,20 @@ bool FWowQuestRewardTooltipTest::RunTest(const FString&)
     TestTrue(TEXT("The quest log hover updates when selection changes"),
         Lua.ExecuteString(TEXT("SelectQuestLogEntry(2); RewardRow.type='CHOICE'")) &&
         Hover(QuestLogEnter, TEXT("local name,link=GameTooltip:GetItem(); assert(name=='Soft Fur-lined Shoes' and ComparedItem==link)")));
+
+    TestTrue(TEXT("Journal links read fixed and choice rewards and expose quest tooltips"),
+        Lua.ExecuteString(TEXT(R"lua(
+            assert(GetQuestLogItemLink('choice',2):find('item:6070:',1,true))
+            assert(GetQuestLogItemLink('reward',1)==nil and GetQuestLogItemLink('choice',0)==nil)
+            SelectQuestLogEntry(1)
+            assert(GetQuestLogItemLink('REWARD',1):find('item:6078:',1,true))
+            assert(GetQuestLogItemLink('required',1)==nil and GetQuestLogSpellLink()==nil)
+            GameTooltip:SetOwner(RewardRow)
+            GameTooltip:SetHyperlink(GetQuestLink(1))
+            assert(GameTooltip:IsShown() and GameTooltip:NumLines()>=3 and not GameTooltip:GetItem())
+            SelectQuestLogEntry(3)
+            assert(GetQuestLogSpellLink():find('|Hspell:688|h[Summon Imp]',1,true))
+        )lua")));
 
     Dialog = {};
     Dialog.QuestId = 54;

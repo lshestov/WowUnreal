@@ -51,6 +51,20 @@ class WOWNETWORK_API UWowConnectionManager : public UObject
 {
     GENERATED_BODY()
 public:
+    enum class ESelectionRelation : uint8
+    {
+        None,
+        Enemy,
+        Friend,
+    };
+
+    struct FSelectionHistory
+    {
+        uint64 Previous = 0;
+        uint64 LastEnemy = 0;
+        uint64 LastFriend = 0;
+    };
+
     uint32 GetCharacterCreateSendCount() const { return CharacterCreateSendCount; }
     UFUNCTION(BlueprintCallable) void Login(const FString& User, const FString& Pass, const FString& Server, int32 Port = 3724);
     UFUNCTION(BlueprintCallable) void SelectRealm(int32 Index);
@@ -105,12 +119,18 @@ public:
     bool bStopAutoAttackOnTargetChange = false;
     DECLARE_DELEGATE_RetVal_OneParam(bool, FCanContinueMeleeOnTarget, uint64);
     FCanContinueMeleeOnTarget CanContinueMeleeOnTarget;
+    DECLARE_DELEGATE_RetVal_OneParam(ESelectionRelation, FClassifySelection, uint64);
+    FClassifySelection ClassifySelection;
+    const FSelectionHistory& GetSelectionHistory() const { return SelectionHistory; }
+    void ForgetSelectionHistory(uint64 Guid);
 
     /** Cast a spell on the current target (or self if no target) */
     UFUNCTION(BlueprintCallable) void SendCastSpell(int32 SpellId, int64 TargetGuid = 0);
     bool bAutoSelfCast = true;
     DECLARE_DELEGATE_RetVal_ThreeParams(TOptional<uint64>, FResolveFriendlySpellTarget, uint32, uint64, bool);
     FResolveFriendlySpellTarget ResolveFriendlySpellTarget;
+    DECLARE_DELEGATE_TwoParams(FSelectNearestTarget, EWowTargetSearch, bool);
+    FSelectNearestTarget SelectNearestTarget;
     bool HasPendingFriendlySpell() const { return PendingFriendlySpell != 0; }
     bool CanTargetFriendlySpell(uint64 Guid) const;
     bool TargetFriendlySpell(uint64 Guid);
@@ -309,6 +329,7 @@ public:
 
     /** Trigger the pet action currently assigned to a pet action bar slot */
     void SendPetActionBarSlot(int32 SlotIndex, int64 TargetGuid = 0);
+    void SendPetCommand(uint8 ActionType, uint32 ActionId, uint64 Target = 0);
     bool SendVehicleActionBarSlot(int32 SlotIndex, int64 TargetGuid = 0);
     DECLARE_DELEGATE_RetVal_TwoParams(TOptional<FWowVehicleSpellTrajectory>, FOnBuildVehicleSpellTrajectory,
         const FWowEntity&, const struct FSpellDbcEntry&);
@@ -322,7 +343,7 @@ public:
     void RefreshPetActionCursor();
     bool HasCursorPetActionPayload() const;
     void SetPetActionAutocast(int32 SlotIndex);
-    void SetPetSpellAutocast(uint32 SpellId);
+    void SetPetSpellAutocast(uint32 SpellId, TOptional<bool> Enabled = {});
 
     /** Request the current raid target icon assignments */
     void SendRequestRaidTargetIcons();
@@ -511,6 +532,8 @@ private:
     void SetActionSlotData(int32 SlotIndex, uint32 PackedAction);
     void HoldActionCursor(uint32 PackedAction);
     bool CanEditPetActionBar() const;
+    bool CanCommandPet() const;
+    void SendPetAction(const FWowPetActionSlot& Action, uint64 Target, int32 SlotIndex);
     void HoldPetAction(const FWowPetActionSlot& Action);
     void SetPetActionSlots(int32 SlotIndex, uint32 PackedAction, int32 SwapSlot = INDEX_NONE, uint32 SwapAction = 0);
 
@@ -529,6 +552,7 @@ private:
     TArray<FWowRealmInfo> CachedRealms;
     TArray<FWowCharacterInfo> CachedCharacters;
     int64 TargetGuid = 0;
+    FSelectionHistory SelectionHistory;
     int32 ActionBarPage = 1;
     struct FPendingItemSpell
     {

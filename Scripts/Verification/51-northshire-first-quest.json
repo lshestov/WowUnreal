@@ -21,7 +21,7 @@
     {"op":"wait_dialog_closed","timeout":8},
     {"op":"input_key","name":"L","event":"press"},
     {"op":"input_key","name":"L","event":"release"},
-    {"op":"lua_wait","condition":"QuestLogFrame:IsVisible() and GetQuestLogTitle(1)=='A Threat Within' and string.find(QuestInfoObjectivesText:GetText() or '', 'Speak with Marshal McBride.',1,true)","timeout":12},
+    {"op":"lua_wait","condition":"(function() local title,_,_,_,_,_,_,_,id=GetQuestLogTitle(GetQuestLogSelection()); return QuestLogFrame:IsVisible() and id==783 and title=='A Threat Within' and string.find(QuestInfoObjectivesText:GetText() or '', 'Speak with Marshal McBride.',1,true) end)()","timeout":12},
     {"op":"lua","code":"NorthshireScrollStart = QuestLogDetailScrollFrame:GetVerticalScroll()"},
     {"op":"hover_frame","name":"QuestLogDetailScrollFrame","forWheel":true},
     {"op":"mouse_wheel","delta":-1,"expectedZoom":false},

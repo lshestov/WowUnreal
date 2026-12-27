@@ -208,6 +208,23 @@ Use isolated characters for cases 247–256. The server supplies the actual spel
 
 For [256](../Scripts/Verification/256-recipe-tooltips.json), run [Verify-ReagentPrice.py](../Scripts/Verification/Verify-ReagentPrice.py) with the capture directory. The minimum width passed by SetTooltipMoney is content width. The 12340 tooltip adds two border insets afterward. On 18046886CFF7 the copper icon ended at x=136 and the right edge at 129. On D6ECEE81564F the icon remained at 136 and the edge moved to 147. The longer product description retained its width.
 
+### Journal rows and quest tracking
+
+The Lua journal counts visible rows first and quests second. AreaTable and QuestSort supply the headings. A collapsed quest remains accessible to the tracker, map and timer list. The native quest slot is resolved by quest ID when a request is sent.
+
+* [Reward links](../Scripts/Verification/257-journal-reward-links.json) verifies item 6078, choice 6070 and the display spell Redemption (7328) on an isolated paladin. No reward is requested.
+* [Three headings](../Scripts/Verification/258-journal-headers-watch-order.json) checks that the journal displays 3/25 with six rows. Collapse Westfall, open Poor Old Blanchy from its tracker link, reverse the difficulty sort and move the first watch to third. The selection follows quest 151. GetQuestSortIndex returns the visible header row because WatchFrame passes the number to ExpandQuestHeader. Addons expecting a section ordinal on mixed expanded and collapsed lists may see a different value. Distance ordering has an editor fixture with known POIs.
+* [Abandon and timeout](../Scripts/Verification/259-journal-watch-abandon-timer.json) opens the stock confirmation for 151 with an oat in inventory while the prior selection is 62. The preview names the quest and Handful of Oats. The confirmation sends one 0194. Quest 62 stays in the journal and the item disappears. The real 40-second Torch Tossing timer exposes a tooltip, then leaves the timer list on failure. The realm sends objective drop IDs with a zero count. The warning uses owned quest-bound drops by ID. Unknown item names can require another hover after the response.
+* [Full journal](../Scripts/Verification/129-quest-failures.json) checks the 25-quest limit, stale prerequisite and failed timer. [A Threat Within](../Scripts/Verification/51-northshire-first-quest.json) follows quest 783 through the journal, map and reward.
+
+### Selecting targets and giving pet orders
+
+* [History](../Scripts/Verification/IsolatedInteractions/target-history-primary.json) and [support](../Scripts/Verification/IsolatedInteractions/target-history-support.json) use a party at Valiance Keep. The helper has local test privileges and summons a temporary boar. The observer uses G, F, chat and macros. With assistAttack off the seven selections send no attack. Assisting a party member with no target preserves the existing selection.
+* [Tab](../Scripts/Verification/IsolatedInteractions/target-nearest-primary.json) and [placement](../Scripts/Verification/IsolatedInteractions/target-nearest-support.json) use the Northshire clearing. The support client supplies independent GUIDs for three temporary creatures. Check each selection against those GUIDs, reset after 3.3 seconds and reverse with Shift-Tab. Candidate filtering combines the view frustum with recent rendering. This does not measure visibility at individual pixels.
+* [Hunter](../Scripts/Verification/260-pet-commands-boar.json) and [warlock](../Scripts/Verification/261-pet-commands-imp.json) exercise chat, macros, focus, the spell book and bar. Run only on a temporary realm with disposable players. Check server coordinates for Stay and Follow, 0175 for orders and stances, 02F3 for autocast and spell execution by the expected pet. The instant Growl produces SPELL_CAST_SUCCESS. For Firebolt, verify SPELL_DAMAGE on the focus GUID after the cast and projectile travel. Right-clicking an action slot still uses 0174.
+
+The HUD probe on D3888EBBB65C recorded 259 non-function globals and 59 method names. It gained 27 globals relative to D6ECEE81564F. Of the 38 initially reachable names, nine still need implementation or verification. The rest of the full inventory includes conditional features, local Lua methods and the other categories above.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

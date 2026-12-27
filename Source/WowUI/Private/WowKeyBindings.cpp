@@ -32,6 +32,11 @@ const TArray<FBinding>& Defaults()
         {"HEADER_INTERFACE","",{}},{"TOGGLEBACKPACK","B",EKeys::B},{"TOGGLECHARACTER0","C",EKeys::C},{"TOGGLEQUESTLOG","L",EKeys::L},
         {"TOGGLESPELLBOOK","P",EKeys::P},{"TOGGLETALENTS","N",EKeys::N},{"TOGGLEWORLDMAP","M",EKeys::M},{"TOGGLEGUILDTAB","J",EKeys::J},
         {"OPENCHAT","ENTER",EKeys::Enter},{"TOGGLEGAMEMENU","ESCAPE",EKeys::Escape},{"TARGETNEARESTENEMY","TAB",EKeys::Tab},
+        {"TARGETLASTHOSTILE","G",EKeys::G},{"ASSISTTARGET","F",EKeys::F},{"TARGETLASTTARGET","",{}},
+        {"TARGETPREVIOUSENEMY","SHIFT-TAB",{}},{"TARGETNEARESTFRIEND","CTRL-TAB",{}},
+        {"TARGETPREVIOUSFRIEND","CTRL-SHIFT-TAB",{}},{"TARGETNEARESTENEMYPLAYER","",{}},
+        {"TARGETPREVIOUSENEMYPLAYER","",{}},{"TARGETNEARESTFRIENDPLAYER","",{}},
+        {"TARGETPREVIOUSFRIENDPLAYER","",{}},
         {"HEADER_VEHICLE","",{}},{"VEHICLEPREVSEAT","",{}},{"VEHICLENEXTSEAT","",{}}
     }; return Values;
 }
@@ -102,8 +107,15 @@ void FWowKeyBindings::RegisterApi(lua_State* L)
     });
     Register(L,"SetBinding",[](lua_State* S)->int {
         const FString Key=FString(UTF8_TO_TCHAR(luaL_checkstring(S,1))).ToUpper(),Command=UTF8_TO_TCHAR(luaL_optstring(S,2,"")); bool Valid=Command.IsEmpty();
-        Valid |= Command == TEXT("VEHICLEPREVSEAT") || Command == TEXT("VEHICLENEXTSEAT");
-        for(const auto& D:Defaults()) Valid|=Command==UTF8_TO_TCHAR(D.Action) && *D.Key;
+        Valid |= Command == TEXT("VEHICLEPREVSEAT") || Command == TEXT("VEHICLENEXTSEAT")
+            || Command == TEXT("TARGETLASTTARGET");
+        for(const auto& D:Defaults())
+        {
+            const bool bUnboundTargetAction = FCStringAnsi::Strstr(D.Action, "PLAYER") &&
+                (FCStringAnsi::Strncmp(D.Action, "TARGETNEAREST", 13) == 0 ||
+                    FCStringAnsi::Strncmp(D.Action, "TARGETPREVIOUS", 14) == 0);
+            Valid |= Command == UTF8_TO_TCHAR(D.Action) && (*D.Key || bUnboundTargetAction);
+        }
         if(Key.IsEmpty() || Key.Len()>64 || !Valid) { lua_pushboolean(S,0); return 1; }
         Preferences(S); lua_pushstring(S,TCHAR_TO_UTF8(*Command)); lua_setfield(S,-2,TCHAR_TO_UTF8(*Key)); lua_pop(S,1);
         if(auto* C=WowLuaApi::GetContext(S); C && C->EventSystem) C->EventSystem->FireEvent(TEXT("UPDATE_BINDINGS")); lua_pushboolean(S,1); return 1;

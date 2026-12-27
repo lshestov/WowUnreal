@@ -158,7 +158,7 @@
       "timeout": 15
     },
     {
-      "condition": "not QuestLogFrame:IsVisible() and (function() local i=1; local title,_,_,_,_,_,complete=GetQuestLogTitle(i); if title~='The Fargodeep Mine' or complete or GetNumQuestLeaderBoards(i)~=1 then return false end; local text,kind,done=GetQuestLogLeaderBoard(1,i); return text=='Scout through the Fargodeep Mine' and kind=='event' and not done end)()",
+      "condition": "not QuestLogFrame:IsVisible() and (function() for i=1,GetNumQuestLogEntries() do local title,_,_,_,_,_,complete,_,id=GetQuestLogTitle(i); if id==62 then if title~='The Fargodeep Mine' or complete or GetNumQuestLeaderBoards(i)~=1 then return false end; local text,kind,done=GetQuestLogLeaderBoard(1,i); return text=='Scout through the Fargodeep Mine' and kind=='event' and not done end end end)()",
       "op": "lua_wait",
       "timeout": 18
     },
@@ -177,7 +177,7 @@
       "op": "input_key"
     },
     {
-      "condition": "QuestLogFrame:IsVisible() and GetQuestLogTitle(1)=='The Fargodeep Mine'",
+      "condition": "(function() local title,_,_,_,_,_,_,_,id=GetQuestLogTitle(GetQuestLogSelection()); return QuestLogFrame:IsVisible() and id==62 and title=='The Fargodeep Mine' end)()",
       "op": "lua_wait",
       "timeout": 10
     },

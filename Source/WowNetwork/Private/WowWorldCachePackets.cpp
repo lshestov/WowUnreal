@@ -15,6 +15,7 @@ void FWowPacketHandler::ResetWorldQueryCaches()
     ItemTemplates.Reset();
     RequestedItems.Reset();
     QuestTemplates.Reset();
+    ++QuestTemplateRevision;
     RequestedQuestTemplates.Reset();
     QuestPois.Reset();
     QuestPoiRequests.Reset();

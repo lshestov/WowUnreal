@@ -1,0 +1,29 @@
+{
+  "description": "Verify real fixed and choice journal links and the display spell from the original Paladin quest, without accepting any rewards.",
+  "qaClass": 2,
+  "qaLevel": 12,
+  "qaGm": true,
+  "qaSpawnEntry": 6171,
+  "qaSpawnGuid": 39536,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"questLinkDoesNotCompleteQuest","direction":"tx","opcode":"018A","minCount":0,"maxCount":0},
+    {"name":"questLinkDoesNotChooseReward","direction":"tx","opcode":"018E","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,GetNumQuestLogEntries())==0 and not IsSpellKnown(7328)); function QAQuestRow(id) for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==id then return i end end end; function QAQuestAdd(id) SendChatMessage('.quest add '..id..' '..UnitName('player'),'SAY') end; QAQuestAdd(54)"},
+    {"op":"wait_quest","id":54,"timeout":15},
+    {"op":"lua","code":"QAQuestAdd(33)"},
+    {"op":"wait_quest","id":33,"timeout":15},
+    {"op":"lua","code":"QAQuestAdd(1788)"},
+    {"op":"wait_quest","id":1788,"timeout":15},
+    {"op":"lua_wait","condition":"(function() local q=QAQuestRow(54); if not q then return false end; SelectQuestLogEntry(q); return GetQuestLogTitle(q)=='Report to Goldshire' and (GetQuestLogItemLink('reward',1) or ''):find('|Hitem:6078:',1,true) and GetQuestLogItemLink('required',1)==nil and GetQuestLogItemLink('choice',1)==nil end)()","timeout":12},
+    {"op":"lua_wait","condition":"(function() local q=QAQuestRow(33); if not q then return false end; SelectQuestLogEntry(q); for i=1,GetNumQuestLogChoices() do if (GetQuestLogItemLink('choice',i) or ''):find('|Hitem:6070:',1,true) then QAChoice=i; return true end end end)()","timeout":12},
+    {"op":"lua","code":"assert(GetQuestLogItemLink('choice',QAChoice+6)==nil); local q=assert(QAQuestRow(1788)); QuestLog_OpenToQuest(q,true); assert(GetQuestLogTitle(q)=='The Tome of Divinity' and GetQuestLink(q):find('|Hquest:1788:-1|h[The Tome of Divinity]',1,true)); assert(GetQuestLogSpellLink():find('|Hspell:7328|h[Redemption]',1,true)); assert(not IsSpellKnown(7328))"},
+    {"op":"capture","name":"01-journal-redemption-display-link"}
+  ]
+}

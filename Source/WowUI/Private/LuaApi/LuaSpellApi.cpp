@@ -136,6 +136,48 @@ uint32 Resolve(lua_State* L,int32 Index=1)
     return Found;
 }
 
+uint32 ResolvePetAutocastSpell(lua_State* L)
+{
+    const auto* Bar = ActivePetBook(WowLuaApi::GetContext(L));
+    if (!Bar) return 0;
+    if (lua_isnumber(L, 1)) return UsesPetSpellbook(L, 1) ? Resolve(L) : 0;
+    if (lua_type(L, 1) != LUA_TSTRING) return 0;
+
+    FString Name = UTF8_TO_TCHAR(lua_tostring(L, 1));
+    Name.TrimStartAndEndInline();
+    Name.RemoveFromStart(TEXT("!"));
+    const auto Lookup = [&](const FString& SpellName, const FString& Rank)
+    {
+        const FSpellDbcEntry* Best = nullptr;
+        for (uint32 Id : Bar->KnownSpells)
+        {
+            const auto* Spell = FDbcStore::Get().Spells().GetById(Id);
+            if (!Spell || !Spell->SpellName.Equals(SpellName, ESearchCase::IgnoreCase) ||
+                (!Rank.IsEmpty() && !Spell->Rank.Equals(Rank, ESearchCase::IgnoreCase))) continue;
+            const int32 SpellRank = ProgressionRank(*Spell);
+            const int32 BestRank = Best ? ProgressionRank(*Best) : 0;
+            if (!Best || SpellRank > BestRank || (SpellRank == BestRank && Spell->ID > Best->ID)) Best = Spell;
+        }
+        return Best ? Best->ID : 0u;
+    };
+
+    const char* RankString = lua_tostring(L, 2);
+    const FString Rank = RankString ? UTF8_TO_TCHAR(RankString) : TEXT("");
+    if (!Rank.IsEmpty() && !UsesPetSpellbook(L, 1) && !WowLuaApi::ResolveUnitTokenGuid(L, 2)) return Lookup(Name, Rank);
+    if (const uint32 Id = Lookup(Name, FString())) return Id;
+
+    int32 Open = INDEX_NONE;
+    if (!Name.EndsWith(TEXT(")")) || !Name.FindLastChar('(', Open)) return 0;
+    return Lookup(Name.Left(Open).TrimEnd(), Name.Mid(Open + 1, Name.Len() - Open - 2));
+}
+
+int SetPetBookAutocast(lua_State* L, TOptional<bool> Enabled)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (const uint32 Spell = ResolvePetAutocastSpell(L)) Context->ConnectionManager->SetPetSpellAutocast(Spell, Enabled);
+    return 0;
+}
+
 using EModifier = FWowPacketHandler::ESpellModifierOp;
 
 const FWowItemTemplate* EquippedItemTemplate(const FWowLuaContext* Context, const FWowPlayerEntity* Player, int32 Slot)
@@ -683,10 +725,8 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         return PushSpellCooldown(S, SpellId, true);
     });
     RegisterSpell(L,"GetSpellAutocast",[](lua_State* S)->int {
-        const auto* C = GetContext(S);
-        const uint32 Id = Resolve(S);
-        const auto* Bar = C && C->ConnectionManager ? &C->ConnectionManager->PacketHandler.PetActionBar : nullptr;
-        const FWowPetActionSlot* Action = Bar && UsesPetSpellbook(S, 1) ? Bar->KnownSpellActions.Find(Id) : nullptr;
+        const auto* Bar = ActivePetBook(GetContext(S));
+        const auto* Action = Bar ? Bar->KnownSpellActions.Find(ResolvePetAutocastSpell(S)) : nullptr;
         lua_pushboolean(S, Action && Action->IsAutocastCapable());
         lua_pushboolean(S, Action && Action->IsAutocastEnabled());
         return 2;
@@ -724,11 +764,9 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         }
         return 0;
     });
-    RegisterSpell(L, "ToggleSpellAutocast", [](lua_State* S) -> int {
-        const auto* C = GetContext(S);
-        if (C && C->ConnectionManager && UsesPetSpellbook(S, 1)) C->ConnectionManager->SetPetSpellAutocast(Resolve(S));
-        return 0;
-    });
+    RegisterSpell(L, "EnableSpellAutocast", [](lua_State* S) -> int { return SetPetBookAutocast(S, true); });
+    RegisterSpell(L, "DisableSpellAutocast", [](lua_State* S) -> int { return SetPetBookAutocast(S, false); });
+    RegisterSpell(L, "ToggleSpellAutocast", [](lua_State* S) -> int { return SetPetBookAutocast(S, {}); });
     RegisterSpell(L, "CastSpell", [](lua_State* S) -> int
     {
         auto* Context = GetContext(S);

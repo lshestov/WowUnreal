@@ -1,0 +1,120 @@
+{
+  "description": "Owned party member whose selection supplies Assist target",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY'); SendChatMessage('.whispers on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Banktester' and not UnitIsDeadOrGhost('player'))\n            assert(GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0)\n            for _, api in ipairs({'TargetLastTarget','TargetLastEnemy','TargetLastFriend','AssistUnit'}) do\n                assert(type(rawget(_G, api)) == 'function', api)\n            end\n            QAT = {peer='Bankkeeper', prefix='qatarget-plan-', heard={}, sent={}, deadlines={}, changes=0}\n            function QATSend(label)\n                local now = GetTime()\n                if not QAT.sent[label] or now - QAT.sent[label] >= 1.5 then\n                    QAT.sent[label] = now\n                    SendChatMessage(QAT.prefix .. label, 'WHISPER', nil, QAT.peer)\n                end\n            end\n            function QATSlash(text)\n                local edit = ChatEdit_ChooseBoxForSend(ChatFrame1)\n                edit:SetText(text)\n                ChatEdit_SendText(edit, 0)\n                assert(edit:GetText() == '')\n            end\n            local f = CreateFrame('Frame', 'QATargetEvents', UIParent)\n            f:RegisterEvent('CHAT_MSG_WHISPER')\n            f:RegisterEvent('PARTY_INVITE_REQUEST')\n            f:RegisterEvent('PLAYER_TARGET_CHANGED')\n            f:SetScript('OnEvent', function(_, event, first, second)\n                if event == 'PLAYER_TARGET_CHANGED' then\n                    QAT.changes = QAT.changes + 1\n                elseif event == 'PARTY_INVITE_REQUEST' and type(first) == 'string' and\n                    (first:match('^[^-]+') or ''):lower() == QAT.peer:lower() then\n                    QAT.invited = true\n                elseif event == 'CHAT_MSG_WHISPER' and type(first) == 'string' and type(second) == 'string'\n                    and (second:match('^[^-]+') or ''):lower() == QAT.peer:lower()\n                    and first:sub(1, #QAT.prefix) == QAT.prefix then\n                    QAT.heard[first:sub(#QAT.prefix + 1)] = true\n                end\n            end)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QATSend('ready'); return QAT.invited and StaticPopup_FindVisible('PARTY_INVITE') end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local popup = assert(StaticPopup_FindVisible('PARTY_INVITE'))\n            local accept = assert(_G[popup:GetName() .. 'Button1'])\n            assert(accept:IsVisible())\n            accept:Click()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('party1') == QAT.peer and UnitIsVisible('party1')",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "remember_units",
+      "entry": 113
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.npc add temp 113','SAY')"
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 113,
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "QAT.enemy = assert(UnitGUID('target')); assert(tonumber(QAT.enemy:sub(-12,-7),16) == 113); SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QATSend('held'); local now=GetTime(); QAT.deadlines['held']=QAT.deadlines['held'] or now+24; if QAT.heard.clear then return true end; if now<QAT.deadlines['held'] then return false end; QAT.cleanupOnly=true; return true end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); assert(not UnitExists(\"target\"))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QATSend('cleared'); local now=GetTime(); QAT.deadlines['cleared']=QAT.deadlines['cleared'] or now+24; if QAT.heard.finish then return true end; if now<QAT.deadlines['cleared'] then return false end; QAT.cleanupOnly=true; return true end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 113,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.enemy); SendChatMessage('.die','SAY')"
+    },
+    {
+      "op": "wait_new_unit_removed",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QATSend('cleaned'); local now=GetTime(); QAT.deadlines['cleaned']=QAT.deadlines['cleaned'] or now+10; if GetNumPartyMembers() == 0 then return true end; if now<QAT.deadlines['cleaned'] then return false end; QAT.cleanupOnly=true; return true end)()",
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "if GetNumPartyMembers()>0 then LeaveParty() end; assert(not QAT.cleanupOnly,'Primary timed out before cleanup')"
+    }
+  ],
+  "qaPacketFrames": []
+}

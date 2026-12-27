@@ -72,12 +72,14 @@ public:
     }
     uint32 ResourceLockMask(uint32 Id) const {return ResourceLocks.FindRef(Id);}
     const FArea* Area(uint32 Id) const;
+    const FString* QuestSortName(uint32 Id) const { return QuestSortNames.Find(Id); }
     const FFloor* Floor(uint32 Id) const;
     const FContinent* Continent(uint32 MapId) const;
     uint32 Transform(uint32 MapId,FVector& Position,uint32& FloorId) const;
     uint32 FloorAt(uint32 MapId,uint32 GroupId,float Z) const;
     uint32 HitArea(uint32 MapId,const FVector2D& Point) const;
 private:
+    TMap<uint32, FString> QuestSortNames;
     TArray<FArea> AreaRows;
     TArray<FOverlay> OverlayRows;
     TArray<FContinent> ContinentRows;

@@ -510,7 +510,9 @@ void FWowPacketHandler::HandleQuestQueryResponse(FPacketReader& R)
     }
     for(int32 I=0; I<6; ++I) { Q.ItemId[I]=R.ReadU32(); Q.ItemCount[I]=R.ReadU32(); }
     for(int32 I=0; I<4; ++I) Q.ObjectiveText[I]=R.ReadCString();
-    QuestTemplates.Add(Q.Id,MoveTemp(Q)); OnQuestLogChanged.Broadcast();
+    QuestTemplates.Add(Q.Id,MoveTemp(Q));
+    ++QuestTemplateRevision;
+    OnQuestLogChanged.Broadcast();
 }
 
 // ── SMSG_DESTROY_OBJECT ──────────────────────────────────────────────────────

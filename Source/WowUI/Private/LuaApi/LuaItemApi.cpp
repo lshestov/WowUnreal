@@ -151,9 +151,10 @@ FQuestSpecialItem FindQuestSpecialItem(FWowLuaContext* Context, double QuestInde
     if (!Context || !Context->ConnectionManager || !Context->EntityManager) return {};
     const auto* Player = Context->EntityManager->GetLocalPlayer();
     const auto& Packets = Context->ConnectionManager->PacketHandler;
-    if (!Player || !(QuestIndex >= 1 && QuestIndex < Packets.QuestLog.Num() + 1.0)) return {};
+    if (!Player || !(QuestIndex >= 1 && QuestIndex < 51.0)) return {};
 
-    const uint32 QuestId = Packets.QuestLog[static_cast<int32>(QuestIndex) - 1].QuestId;
+    const uint32 QuestId = WowLuaApi::QuestJournalId(Context, static_cast<int32>(QuestIndex));
+    if (!QuestId) return {};
     Context->ConnectionManager->RequestQuestTemplate(QuestId);
     const auto* Quest = Packets.QuestTemplates.Find(QuestId);
     if (!Quest) return {};
@@ -1348,7 +1349,11 @@ int WowLuaApi::SetHyperlinkTooltip(lua_State* L)
     const int32 End=Link.Find(TEXT("|h")); if(End>=0) Link.LeftInline(End);
     TArray<FString> Parts; Link.ParseIntoArray(Parts,TEXT(":"),false);
     const uint32 Id = Parts.Num() > 1 ? FCString::Strtoui64(*Parts[1],nullptr,10) : Parts.Num() == 1 && !Parts[0].IsEmpty() ? ItemId(L,2) : 0;
-    if (Parts.Num() > 1 && Parts[0] == TEXT("achievement"))
+    if (Parts.Num() > 1 && Parts[0] == TEXT("quest") && Id)
+    {
+        if (ShowQuestHyperlinkTooltip(L, Handle(L), Id)) return 0;
+    }
+    else if (Parts.Num() > 1 && Parts[0] == TEXT("achievement"))
     {
         if (SetAchievementTooltip(L, Id)) return 0;
     }

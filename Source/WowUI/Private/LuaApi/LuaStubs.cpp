@@ -150,7 +150,7 @@ static uint64 ResolveGuidByName(const FWowLuaContext* Ctx, const FString& Name)
     return 0;
 }
 
-static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& UnitToken)
+static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& UnitToken, bool bAllowNameFallback)
 {
     if (!Ctx || !Ctx->EntityManager)
     {
@@ -291,7 +291,7 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
         return GroupInfo.Members.IsValidIndex(MemberIndex) ? GroupInfo.Members[MemberIndex].Guid : 0;
     }
 
-    if(Ctx->ConnectionManager)
+    if(bAllowNameFallback && Ctx->ConnectionManager)
     {
         auto& H=Ctx->ConnectionManager->PacketHandler;
         for(const auto& Pair:H.PlayerNameCache)
@@ -300,7 +300,7 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
     return 0;
 }
 
-static uint64 ResolveUnitGuidToken(const FWowLuaContext* Ctx, const FString& UnitToken)
+static uint64 ResolveUnitGuidToken(const FWowLuaContext* Ctx, const FString& UnitToken, bool bAllowNameFallback = true)
 {
     if (!Ctx || UnitToken.IsEmpty())
     {
@@ -314,7 +314,7 @@ static uint64 ResolveUnitGuidToken(const FWowLuaContext* Ctx, const FString& Uni
         return Guid && Ctx->EntityManager->FindUnit(Guid) ? Guid : 0;
     }
 
-    if (const uint64 DirectGuid = ResolveDirectUnitGuid(Ctx, UnitToken))
+    if (const uint64 DirectGuid = ResolveDirectUnitGuid(Ctx, UnitToken, bAllowNameFallback))
     {
         return DirectGuid;
     }
@@ -322,7 +322,7 @@ static uint64 ResolveUnitGuidToken(const FWowLuaContext* Ctx, const FString& Uni
     if (UnitToken.EndsWith(TEXT("target"), ESearchCase::IgnoreCase) && UnitToken.Len() > 6)
     {
         const FString BaseToken = UnitToken.LeftChop(6);
-        const uint64 BaseGuid = ResolveUnitGuidToken(Ctx, BaseToken);
+        const uint64 BaseGuid = ResolveUnitGuidToken(Ctx, BaseToken, bAllowNameFallback);
         if (BaseGuid == 0)
         {
             return 0;
@@ -345,7 +345,7 @@ static uint64 ResolveUnitGuidToken(const FWowLuaContext* Ctx, const FString& Uni
         return 0;
     }
 
-    return ResolveGuidByName(Ctx, UnitToken);
+    return bAllowNameFallback ? ResolveGuidByName(Ctx, UnitToken) : 0;
 }
 
 static uint64 ResolveUnitGuid(lua_State* L, int ArgIdx = 1)
@@ -2080,6 +2080,86 @@ static int L_IsPetAttackAction(lua_State* L)
     return 1;
 }
 
+static int SendPetControl(lua_State* L, uint8 Type, uint32 Action)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (Context && Context->ConnectionManager) Context->ConnectionManager->SendPetCommand(Type, Action);
+    return 0;
+}
+
+static bool TargetOptionBool(lua_State* L, int32 Index)
+{
+    if (lua_type(L, Index) == LUA_TBOOLEAN) return lua_toboolean(L, Index) != 0;
+    if (lua_type(L, Index) == LUA_TNUMBER) return lua_tointeger(L, Index) != 0;
+    const char* Value = lua_tostring(L, Index);
+    if (!Value) return false;
+    const char First = Value[0];
+    return (First >= '1' && First <= '9') || First == 'T' || First == 't' || First == 'Y' || First == 'y'
+        || FCStringAnsi::Stricmp(Value, "on") == 0 || FCStringAnsi::Stricmp(Value, "enabled") == 0;
+}
+
+static const FWowUnitEntity* FindNamedUnit(const FWowLuaContext& Context, const FString& Name, bool bExact,
+    TFunctionRef<bool(const FWowUnitEntity*)> Accept)
+{
+    const auto& Handler = Context.ConnectionManager->PacketHandler;
+    auto& Entities = *Context.EntityManager;
+    const auto* Player = Entities.GetLocalPlayer();
+    if (!Player || Name.IsEmpty()) return nullptr;
+    if (const uint64 Guid = ResolveUnitGuidToken(&Context, Name, false))
+    {
+        const auto* Unit = Entities.FindUnit(Guid);
+        return Unit && Accept(Unit) ? Unit : nullptr;
+    }
+
+    if (Name.Equals(TEXT("target"), ESearchCase::IgnoreCase) || Name.Equals(TEXT("focus"), ESearchCase::IgnoreCase))
+        return nullptr;
+
+    const FWowUnitEntity* Closest = nullptr;
+    double Best = 0;
+    for (const auto& Pair : Entities.GetAll())
+    {
+        const auto* Candidate = Pair.Value.Get();
+        if (!Candidate || !Candidate->IsUnit()) continue;
+        const FString* Label = Candidate->IsPlayer() ? Handler.PlayerNameCache.Find(Pair.Key)
+            : Handler.CreatureNameCache.Find(Candidate->Entry);
+        if (!Label || !(bExact ? Label->Equals(Name, ESearchCase::IgnoreCase)
+                               : Label->StartsWith(Name, ESearchCase::IgnoreCase))) continue;
+        const auto* Unit = static_cast<const FWowUnitEntity*>(Candidate);
+        if (!Accept(Unit)) continue;
+        // Prefer live objects over corpses. An explicit unit token bypasses name ranking.
+        const double Distance = FVector::DistSquared(Player->Movement.Position, Unit->Movement.Position);
+        const bool bPreferLiving = Closest && Closest->IsDead() && !Unit->IsDead();
+        const bool bCloser = Closest && Closest->IsDead() == Unit->IsDead()
+            && (Distance < Best || (Distance == Best && Unit->Guid < Closest->Guid));
+        if (!Closest || bPreferLiving || bCloser)
+        {
+            Closest = Unit;
+            Best = Distance;
+        }
+    }
+    return Closest;
+}
+
+static int L_PetAttack(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    auto* Connection = Context ? Context->ConnectionManager : nullptr;
+    const auto* Entities = Context ? Context->EntityManager : nullptr;
+    const auto* Player = Entities ? Entities->GetLocalPlayer() : nullptr;
+    if (!Player || !Connection || !Connection->PacketHandler.HasOrdinaryPetActionBar()) return 0;
+
+    const auto IsAttackable = [&](const FWowUnitEntity* Unit)
+    {
+        return !Unit->IsDead() && !(Unit->GetField(UnitField::DYNAMIC_FLAGS) & 0x20u) &&
+            WowLuaApi::CanUnitAttack(Context, Player, Unit);
+    };
+    const char* RawName = lua_tostring(L, 1);
+    const FString Name = RawName && *RawName ? FString(UTF8_TO_TCHAR(RawName)) : FString(TEXT("target"));
+    if (const auto* Unit = FindNamedUnit(*Context, Name, TargetOptionBool(L, 2), IsAttackable))
+        Connection->SendPetCommand(WowPetActionType::COMMAND, WowPetCommand::ATTACK, Unit->Guid);
+    return 0;
+}
+
 static int L_CastPetAction(lua_State* L)
 {
     FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
@@ -3200,45 +3280,89 @@ static int L_GetItemIcon(lua_State* L)
 }
 
 // ─── Target ─────────────────────────────────────────────────────────────────────
-static int L_TargetUnit(lua_State* L)
+static bool SelectUnit(FWowLuaContext& Context, uint64 Guid)
 {
-    FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    if (Ctx && Ctx->ConnectionManager && Ctx->EntityManager)
+    auto& Connection = *Context.ConnectionManager;
+    if (Guid && Connection.HasPendingFriendlySpell())
     {
-        const uint64 TargetGuid = ResolveUnitGuid(L, 1);
-        if (Ctx->ConnectionManager->HasPendingFriendlySpell())
+        Connection.TargetFriendlySpell(Guid);
+        return false;
+    }
+    if (Guid == uint64(Connection.GetTargetGuid())) return false;
+    const bool bRestarted = Connection.SetSelectionAndUpdateMelee(static_cast<int64>(Guid));
+    if (Context.EventSystem)
+    {
+        Context.EventSystem->FireEvent(TEXT("PLAYER_TARGET_CHANGED"));
+        if (Guid)
         {
-            Ctx->ConnectionManager->TargetFriendlySpell(TargetGuid);
-            return 0;
-        }
-        if (TargetGuid != 0 && TargetGuid != uint64(Ctx->ConnectionManager->GetTargetGuid()))
-        {
-            Ctx->ConnectionManager->SendSetSelection(static_cast<int64>(TargetGuid));
-
-            if (Ctx->EventSystem)
-            {
-                Ctx->EventSystem->FireEvent(TEXT("PLAYER_TARGET_CHANGED"));
-                Ctx->EventSystem->FireEvent(TEXT("UNIT_HEALTH"), {TEXT("target")});
-                Ctx->EventSystem->FireEvent(TEXT("UNIT_POWER"), {TEXT("target")});
-                Ctx->EventSystem->FireEvent(TEXT("UNIT_MANA"), {TEXT("target")});
-            }
+            Context.EventSystem->FireEvent(TEXT("UNIT_HEALTH"), {TEXT("target")});
+            Context.EventSystem->FireEvent(TEXT("UNIT_POWER"), {TEXT("target")});
+            Context.EventSystem->FireEvent(TEXT("UNIT_MANA"), {TEXT("target")});
         }
     }
+    return bRestarted;
+}
 
+static int L_TargetUnit(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    if (Context && Context->ConnectionManager && Context->EntityManager)
+        if (const uint64 Guid = ResolveUnitGuid(L, 1)) SelectUnit(*Context, Guid);
     return 0;
 }
 
 static int L_ClearTarget(lua_State* L)
 {
-    FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    if (Ctx && Ctx->ConnectionManager && Ctx->ConnectionManager->GetTargetGuid() != 0)
+    auto* Context = WowLuaApi::GetContext(L);
+    if (Context && Context->ConnectionManager)
+        SelectUnit(*Context, 0);
+    return 0;
+}
+
+static bool IsKnownSelectionUnit(FWowPacketHandler& Handler, uint64 Guid)
+{
+    const auto* Unit = Handler.FindUiUnit(Guid);
+    return Guid && ((Unit && Unit->IsUnit()) || Handler.GroupInfo.FindMember(Guid));
+}
+
+template <uint64 UWowConnectionManager::FSelectionHistory::* HistoryGuid>
+static int TargetFromHistory(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->ConnectionManager) return 0;
+    const auto& History = Context->ConnectionManager->GetSelectionHistory();
+    const uint64 Guid = History.*HistoryGuid;
+    if ((HistoryGuid == &UWowConnectionManager::FSelectionHistory::Previous && !Guid) ||
+        IsKnownSelectionUnit(Context->ConnectionManager->PacketHandler, Guid))
+        SelectUnit(*Context, Guid);
+    return 0;
+}
+
+static int L_AssistUnit(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->ConnectionManager || !Context->EntityManager) return 0;
+    const FString Name = UTF8_TO_TCHAR(luaL_optstring(L, 1, "target"));
+    auto& Connection = *Context->ConnectionManager;
+    const auto* Source = FindNamedUnit(*Context, Name.IsEmpty() ? FString(TEXT("target")) : Name,
+        TargetOptionBool(L, 2), [](const FWowUnitEntity*) { return true; });
+    if (!Source)
     {
-        Ctx->ConnectionManager->SendSetSelection(0);
-        if (Ctx->EventSystem)
+        if (Context->EventSystem)
         {
-            Ctx->EventSystem->FireEvent(TEXT("PLAYER_TARGET_CHANGED"));
+            const TCHAR* Key = Name.IsEmpty() || Name.Equals(TEXT("target"), ESearchCase::IgnoreCase)
+                ? TEXT("ERR_GENERIC_NO_TARGET") : TEXT("ERR_UNIT_NOT_FOUND");
+            Context->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Context->EventSystem->ResolveText(Key)});
         }
+        return 0;
     }
+    const uint64 Guid = Source->GetField64(UnitField::TARGET);
+    if (!IsKnownSelectionUnit(Connection.PacketHandler, Guid)) return 0;
+    const bool bWasTargeting = Connection.HasPendingFriendlySpell();
+    const bool bRestarted = SelectUnit(*Context, Guid);
+    if (!bWasTargeting && !bRestarted && WowLuaApi::GetUiPreference(L, TEXT("cvar_assistattack")) != 0
+        && Connection.CanContinueMeleeOnTarget.IsBound() && Connection.CanContinueMeleeOnTarget.Execute(Guid))
+        Connection.SendAttackSwing(static_cast<int64>(Guid));
     return 0;
 }
 
@@ -3612,6 +3736,7 @@ static FString GetDefaultCVarValue(const FString& Name)
     };
 
     const FString Normalized = NormalizeCVarName(Name);
+    if (Normalized == TEXT("assistattack")) return TEXT("0");
     if (const FString* Explicit = ExplicitDefaults.Find(Normalized))
     {
         return *Explicit;
@@ -4879,6 +5004,12 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "GetPetActionCooldown", L_GetPetActionCooldown);
     lua_register(L, "GetPetActionSlotUsable", L_GetPetActionSlotUsable);
     lua_register(L, "IsPetAttackAction", L_IsPetAttackAction);
+    lua_register(L, "PetAttack", L_PetAttack);
+    lua_register(L, "PetFollow", [](lua_State* S) -> int { return SendPetControl(S, WowPetActionType::COMMAND, WowPetCommand::FOLLOW); });
+    lua_register(L, "PetWait", [](lua_State* S) -> int { return SendPetControl(S, WowPetActionType::COMMAND, WowPetCommand::STAY); });
+    lua_register(L, "PetAggressiveMode", [](lua_State* S) -> int { return SendPetControl(S, WowPetActionType::REACTION, WowPetReactState::AGGRESSIVE); });
+    lua_register(L, "PetDefensiveMode", [](lua_State* S) -> int { return SendPetControl(S, WowPetActionType::REACTION, WowPetReactState::DEFENSIVE); });
+    lua_register(L, "PetPassiveMode", [](lua_State* S) -> int { return SendPetControl(S, WowPetActionType::REACTION, WowPetReactState::PASSIVE); });
     lua_register(L, "CastPetAction", L_CastPetAction);
     lua_register(L, "TogglePetAutocast", L_TogglePetAutocast);
     lua_register(L, "PickupPetAction", L_PickupPetAction);
@@ -4910,6 +5041,10 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     // Target
     lua_register(L, "TargetUnit", L_TargetUnit);
     lua_register(L, "ClearTarget", L_ClearTarget);
+    lua_register(L, "TargetLastTarget", TargetFromHistory<&UWowConnectionManager::FSelectionHistory::Previous>);
+    lua_register(L, "TargetLastEnemy", TargetFromHistory<&UWowConnectionManager::FSelectionHistory::LastEnemy>);
+    lua_register(L, "TargetLastFriend", TargetFromHistory<&UWowConnectionManager::FSelectionHistory::LastFriend>);
+    lua_register(L, "AssistUnit", L_AssistUnit);
 
     // Combat
     lua_register(L, "AttackTarget", L_AttackTarget);

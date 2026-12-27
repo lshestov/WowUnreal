@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "WowSpellLaunch.h"
+#include "WowTargetCycle.h"
 #include "WowVehicleSpell.h"
 #include "WowEntity.h"
 #include "GameFramework/PlayerController.h"
@@ -720,6 +721,8 @@ private:
     void OnRightClick();
     void OnRightClickReleased();
     void OnTabTarget();
+    void SelectNearestTarget(EWowTargetSearch Search, bool bReverse);
+    FWowTargetCycle TargetCycle;
 
     // Minimap input
     void OnToggleMap(); // 'M' key handler

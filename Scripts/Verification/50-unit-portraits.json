@@ -15,7 +15,7 @@
     {"op":"lua","code":"TargetUnit('player'); assert(UnitIsUnit('target','player')); SendChatMessage('.quest add 18','SAY')"},
     {"op":"wait_quest","id":18,"timeout":15},
     {"op":"lua","code":"SendChatMessage('.additem 752 8','SAY')"},
-    {"op":"lua_wait","condition":"GetItemCount(752)==8 and select(7,GetQuestLogTitle(1))==1","timeout":20},
+    {"op":"lua_wait","condition":"(function() if GetItemCount(752)~=8 then return false end; for i=1,GetNumQuestLogEntries() do local _,_,_,_,_,_,state,_,id=GetQuestLogTitle(i); if id==18 then return state==1 end end end)()","timeout":20},
     {"op":"select_entry","entry":823,"timeout":20},
     {"op":"approach","range":3.5,"timeout":30},
     {"op":"interact"},

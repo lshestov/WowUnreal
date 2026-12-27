@@ -492,6 +492,7 @@ public:
     uint32 WeaponProficiency=0,ArmorProficiency=0;
     bool HasWeaponProficiency=false,HasArmorProficiency=false;
     TMap<uint32,FWowQuestTemplate> QuestTemplates;
+    uint32 QuestTemplateRevision = 0;
     TSet<uint32> RequestedQuestTemplates;
     void RefreshQuestLog();
 

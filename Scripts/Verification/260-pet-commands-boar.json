@@ -1,0 +1,359 @@
+{
+  "description": "Stock chat and macro commands on the owned boar",
+  "qaGm": true,
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80361,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "stance-aggressive",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "stance-aggressive",
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "stance-defensive",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "stance-defensive",
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "stance-passive",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "stance-passive",
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "chat-stay",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "chat-stay",
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "macro-follow",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "macro-follow",
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "macro-attack",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "macro-attack",
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "panel-follow",
+      "opcode": "0175",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "panel-follow",
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "chat-autocast-on",
+      "opcode": "02F3",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "chat-autocast-on",
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "macro-autocast-off",
+      "opcode": "02F3",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "macro-autocast-off",
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "macro-autocast-toggle-on",
+      "opcode": "02F3",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "macro-autocast-toggle-on",
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "macro-autocast-toggle-off",
+      "opcode": "02F3",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "macro-autocast-toggle-off",
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "book-autocast-live",
+      "opcode": "02F3",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "book-autocast-live",
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "ordinary-pet-bar",
+      "opcode": "0179",
+      "direction": "rx",
+      "minCount": 1
+    },
+    {
+      "name": "no-vehicle-action",
+      "opcode": "01F0",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2, UnitClass('player')) == 'HUNTER')\n    assert(not UnitExists('pet') and not UnitInVehicle('player'))\n    QA = {gps={}, spell=14916, events=0, success=0, refused=0}\n    function QASlot(wanted)\n        for slot=1,10 do if GetPetActionInfo(slot) == wanted then return slot end end\n    end\n    function QAButton(slot)\n        local b = _G['PetActionButton' .. tostring(slot)]\n        assert(b and b:IsVisible())\n        return b\n    end\n    function QAReadPos(label, unit)\n        TargetUnit(unit)\n        assert(UnitGUID('target') == UnitGUID(unit) and UnitExists('target'))\n        QA.pendingGps = label\n        SendChatMessage('.gps','SAY')\n    end\n    function QADistance()\n        local a, b = QA.gps.pet, QA.gps.target\n        if not a or not b then return nil end\n        return math.sqrt((a[1]-b[1])^2 + (a[2]-b[2])^2 + (a[3]-b[3])^2)\n    end\n    function QACooldown()\n        local start, duration, enabled = GetPetActionCooldown(QA.slot)\n        return start, duration, enabled, start+duration-GetTime()\n    end\n    function QATimerSample(label)\n        local s,d,e,r = QACooldown()\n        print(string.format('QA_GROWL_SAMPLE %s %.6f %.6f %.6f %d',label,GetTime(),s,d,e))\n        return s,d,e,r\n    end\n    local f = CreateFrame('Frame', 'QAGrowlObserver', UIParent)\n    for _, event in ipairs({'PET_BAR_UPDATE_COOLDOWN','COMBAT_LOG_EVENT_UNFILTERED','UI_ERROR_MESSAGE','CHAT_MSG_SYSTEM'}) do\n        f:RegisterEvent(event)\n    end\n    f:SetScript('OnEvent', function(_, event, ...)\n        if event == 'PET_BAR_UPDATE_COOLDOWN' then\n            QA.events = QA.events+1\n        elseif event == 'COMBAT_LOG_EVENT_UNFILTERED' then\n            local a={...}\n            if a[2]=='SPELL_CAST_SUCCESS' and a[3]==UnitGUID('pet') and a[9]==QA.spell then QA.success=QA.success+1 end\n        elseif event == 'UI_ERROR_MESSAGE' then\n            local message=...\n            if type(message)=='string' and message==ERR_PET_SPELL_OUT_OF_RANGE then QA.refused=QA.refused+1 end\n        elseif event == 'CHAT_MSG_SYSTEM' then\n            local message=...\n            if not QA.pendingGps or type(message)~='string' then return end\n            local x,y,z=message:match('X: ([%-%d%.]+) Y: ([%-%d%.]+) Z: ([%-%d%.]+)')\n            if x and y and z then QA.gps[QA.pendingGps]={tonumber(x),tonumber(y),tonumber(z)}; QA.pendingGps=nil end\n        end\n    end)"
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 30,
+      "timeout": 18
+    },
+    {
+      "op": "approach",
+      "range": 12,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Stonetusk Boar'); SendChatMessage('.pet create','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Boar' and PetActionBarFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "if not QASlot(GetSpellInfo(QA.spell)) then SendChatMessage('.pet learn 14916','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASlot(GetSpellInfo(QA.spell)) and QASlot('PET_ACTION_WAIT') and QASlot('PET_ACTION_FOLLOW') and QASlot('PET_MODE_PASSIVE')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QA.slot=QASlot(GetSpellInfo(QA.spell))\n            local tip=CreateFrame('GameTooltip','QAGrowlIdentityTip',UIParent)\n            tip:SetOwner(UIParent,'ANCHOR_NONE'); assert(tip:SetPetAction(QA.slot)==nil)\n            print('QA_GROWL_ID '..tostring(select(3,tip:GetSpell()))); assert(select(3,tip:GetSpell())==QA.spell); tip:Hide()\n            local _,_,_,_,_,allowed,enabled=GetPetActionInfo(QA.slot)\n            if allowed and enabled then TogglePetAutocast(QA.slot) end\n            QAButton(QASlot('PET_MODE_PASSIVE')):Click()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not select(7,GetPetActionInfo(QA.slot)) and select(5,GetPetActionInfo(QASlot('PET_MODE_PASSIVE')))",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QA.book=assert(FindSpellBookSlotByID(QA.spell,true))\n    QA.spellName=assert(GetPetActionInfo(QA.slot))\n    assert(type(RunMacroText)=='function' and type(ChatEdit_SendText)=='function')\n    assert(select(6,GetPetActionInfo(QA.slot)) and not select(7,GetPetActionInfo(QA.slot)))\n    function QAChat(line)\n        local box=assert(ChatFrame1.editBox or ChatFrame1EditBox)\n        ChatEdit_ActivateChat(box); box:SetText(line); ChatEdit_SendText(box,0); ChatEdit_DeactivateChat(box)\n    end\n    function QAActive(token)\n        return not not select(5,GetPetActionInfo(assert(QASlot(token))))\n    end\n    function QAAutocast(enabled)\n        local _,on=GetSpellAutocast(QA.book,BOOKTYPE_PET)\n        local bar=select(7,GetPetActionInfo(QA.slot))\n        assert((not not on)==enabled and (not not bar)==enabled)\n    end\n    function QAPetMoved()\n        local a,b=assert(QA.gps['stay-before']),assert(QA.gps['stay-after'])\n        return math.sqrt((a[1]-b[1])^2 + (a[2]-b[2])^2 + (a[3]-b[3])^2)\n    end\n    assert(UnitExists('pet') and not UnitIsCharmed('pet') and not UnitIsPossessed('pet'))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stance-aggressive'); QAChat('/petaggressive'); assert(QAActive('PET_MODE_AGGRESSIVE'))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stance-defensive'); RunMacroText('/petdefensive'); assert(QAActive('PET_MODE_DEFENSIVE'))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stance-passive'); RunMacroText('/petpassive'); assert(QAActive('PET_MODE_PASSIVE'))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE chat-autocast-on'); QAChat('/petautocaston '..QA.spellName); QAAutocast(true)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE macro-autocast-off'); RunMacroText('/petautocastoff '..QA.spellName); QAAutocast(false)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE macro-autocast-toggle-on'); RunMacroText('/petautocasttoggle '..QA.spellName); QAAutocast(true)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE macro-autocast-toggle-off'); RunMacroText('/petautocasttoggle '..QA.spellName); QAAutocast(false)"
+    },
+    {
+      "op": "capture",
+      "name": "01-pet-stance-and-autocast-off"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE chat-stay'); QAChat('/petstay'); assert(QAActive('PET_ACTION_WAIT'))"
+    },
+    {
+      "op": "lua",
+      "code": "QAReadPos('stay-before','pet')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.gps['stay-before']",
+      "timeout": 12
+    },
+    {
+      "op": "select_entry",
+      "entry": 30,
+      "maxYards": 85,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Forest Spider'); FocusUnit('target'); QA.victim=assert(UnitGUID('focus'))"
+    },
+    {
+      "op": "approach",
+      "range": 2.8,
+      "timeout": 22
+    },
+    {
+      "op": "lua",
+      "code": "QAReadPos('stay-after','pet')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.gps['stay-after']",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAPetMoved()<=2 and QAActive('PET_ACTION_WAIT')); print(string.format('QA PET STAY %.4f',QAPetMoved()))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE macro-follow'); RunMacroText('/petfollow'); assert(QAActive('PET_ACTION_FOLLOW'))"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.8
+    },
+    {
+      "op": "lua",
+      "code": "QAReadPos('target','focus')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.gps.target",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAReadPos('pet','pet')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.gps.pet",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function()\n            if QA.pendingGps then return false end\n            if QADistance() and QADistance()<=6.5 then return true end\n            if not QA.nextGps or GetTime()>=QA.nextGps then\n                QA.nextGps=GetTime()+1.0; QA.gps.pet=nil\n                QAReadPos('pet','pet')\n            end\n            return false\n        end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(QADistance()<=6.5); print(string.format('QA PET FOLLOW %.4f',QADistance())); SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "select_entry",
+      "entry": 30,
+      "maxYards": 10,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QA.victim and UnitCanAttack('player','target')); print(string.format('QA PET ID %s %s %d',UnitGUID('pet'),QA.victim,QA.spell)); QA.success=0"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE book-autocast-live'); EnableSpellAutocast(QA.book,BOOKTYPE_PET); QAAutocast(true)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE macro-attack'); TargetUnit('pet'); assert(UnitGUID('target')==UnitGUID('pet')); RunMacroText('/petattack [@focus]'); assert(UnitGUID('target')==UnitGUID('pet'))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.success>=1",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==UnitGUID('pet') and UnitGUID('focus')==QA.victim); print('QA PET AUTOCAST OBSERVED')"
+    },
+    {
+      "op": "capture",
+      "name": "02-autocast-and-explicit-target"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE panel-follow'); QAButton(assert(QASlot('PET_ACTION_FOLLOW'))):Click()"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE restore-pet-commands'); DisableSpellAutocast(QA.book,BOOKTYPE_PET); SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitAffectingCombat('player')",
+      "timeout": 12
+    }
+  ],
+  "qaClass": 3,
+  "qaLevel": 20
+}

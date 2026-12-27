@@ -11,6 +11,16 @@ bool FMapUiDbc::Load(FMpqManager& Mpq)
         if(!Valid) {Complete=false; UE_LOG(LogTemp,Warning,TEXT("Missing map UI DBC: %s"),File);} return Valid;
     };
     AreaRows.Reset(); OverlayRows.Reset(); ContinentRows.Reset(); FloorRows.Reset(); TransformRows.Reset(); LandmarkRows.Reset(); FloorChunkRows.Reset(); WmoAreaRows.Reset();
+    QuestSortNames.Reset();
+    if (Read(TEXT("QuestSort.dbc"), 18))
+        for (uint32 Row = 0; Row < P.GetRecordCount(); ++Row)
+        {
+            FString Name = P.GetString(Row, 1);
+            // English is the project's default DBC locale. Localized archives may populate another column.
+            for (uint32 Column = 2; Name.IsEmpty() && Column <= 16; ++Column)
+                Name = P.GetString(Row, Column);
+            if (!Name.IsEmpty()) QuestSortNames.Add(P.GetUInt(Row, 0), MoveTemp(Name));
+        }
     if(Read(TEXT("WorldMapArea.dbc"),11)) for(uint32 I=0;I<P.GetRecordCount();++I)
     {
         FArea A; A.Id=P.GetUInt(I,0); A.MapId=P.GetUInt(I,1); A.AreaId=P.GetUInt(I,2); A.Name=P.GetString(I,3);

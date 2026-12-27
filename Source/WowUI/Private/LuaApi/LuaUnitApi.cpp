@@ -18,6 +18,26 @@ void RegisterUnit(lua_State* L,const char* Name,lua_CFunction Function) { lua_pu
 constexpr uint32 PlayerControlled = 0x00000008;
 constexpr uint32 Possessed = 0x01000000;
 
+bool ReverseTargetSearch(lua_State* L)
+{
+    if (lua_type(L, 1) == LUA_TBOOLEAN) return lua_toboolean(L, 1) != 0;
+    if (lua_type(L, 1) == LUA_TNUMBER) return lua_tointeger(L, 1) != 0;
+    const char* Value = lua_tostring(L, 1);
+    if (!Value) return false;
+    const char First = Value[0];
+    return (First >= '1' && First <= '9') || First == 'T' || First == 't' || First == 'Y' || First == 'y'
+        || FCStringAnsi::Stricmp(Value, "on") == 0 || FCStringAnsi::Stricmp(Value, "enabled") == 0;
+}
+
+template <EWowTargetSearch Search>
+int SelectNearestUnit(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (Context && Context->ConnectionManager)
+        Context->ConnectionManager->SelectNearestTarget.ExecuteIfBound(Search, ReverseTargetSearch(L));
+    return 0;
+}
+
 const FWowUnitEntity* LiveUnit(lua_State* L)
 {
     const auto* Context = WowLuaApi::GetContext(L);
@@ -160,6 +180,13 @@ void WowLuaApi::UpdateCharacterStats(lua_State* L)
 
 void WowLuaApi::RegisterUnitApi(lua_State* L)
 {
+    RegisterUnit(L, "TargetNearest", SelectNearestUnit<EWowTargetSearch::Any>);
+    RegisterUnit(L, "TargetNearestEnemy", SelectNearestUnit<EWowTargetSearch::Enemy>);
+    RegisterUnit(L, "TargetNearestEnemyPlayer", SelectNearestUnit<EWowTargetSearch::EnemyPlayer>);
+    RegisterUnit(L, "TargetNearestFriend", SelectNearestUnit<EWowTargetSearch::Friend>);
+    RegisterUnit(L, "TargetNearestFriendPlayer", SelectNearestUnit<EWowTargetSearch::FriendPlayer>);
+    RegisterUnit(L, "TargetNearestPartyMember", SelectNearestUnit<EWowTargetSearch::Party>);
+    RegisterUnit(L, "TargetNearestRaidMember", SelectNearestUnit<EWowTargetSearch::Raid>);
     RegisterUnit(L, "UnitPlayerControlled", [](lua_State* S) -> int {
         const auto* Unit = LiveUnit(S);
         return PushUnitFlag(S, Unit && (Unit->GetField(UnitField::FLAGS) & PlayerControlled));

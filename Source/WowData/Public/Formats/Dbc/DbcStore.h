@@ -62,6 +62,7 @@ public:
     struct FCreatureReactionSounds { uint32 Alert, Aggro; };
     const FCreatureReactionSounds* CreatureReactionSounds(uint32 DisplayId) const;
     const FString* CreatureTypeName(uint32 Id) const { return CreatureTypeNames.Find(Id); }
+    bool ExcludesNearestTarget(uint32 Id) const { return NonCyclingCreatureTypes.Contains(Id); }
     struct FRestState { FString Name; float Factor=0; };
     const FRestState* RestState(uint32 Id) const { return RestStates.Find(Id); }
     uint32 MaxTitleIndex() const { return TitleMax; }
@@ -200,6 +201,7 @@ private:
     TMap<uint32,FTitle> Titles;
     TMap<uint32,FCreatureReactionSounds> CreatureSounds;
     TMap<uint32,FString> CreatureTypeNames;
+    TSet<uint32> NonCyclingCreatureTypes;
     TMap<uint32,FRestState> RestStates;
     TMap<uint32,uint32> TitleMasks;
     TMap<uint32,TArray<uint32>> QuestXPValues;

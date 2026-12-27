@@ -1,0 +1,283 @@
+{
+  "description": "Native G/F, target history slash and macro commands",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Bankkeeper' and not UnitIsDeadOrGhost('player'))\n            assert(GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0)\n            for _, api in ipairs({'TargetLastTarget','TargetLastEnemy','TargetLastFriend','AssistUnit'}) do\n                assert(type(rawget(_G, api)) == 'function', api)\n            end\n            QAT = {peer='Banktester', prefix='qatarget-plan-', heard={}, sent={}, deadlines={}, changes=0}\n            function QATSend(label)\n                local now = GetTime()\n                if not QAT.sent[label] or now - QAT.sent[label] >= 1.5 then\n                    QAT.sent[label] = now\n                    SendChatMessage(QAT.prefix .. label, 'WHISPER', nil, QAT.peer)\n                end\n            end\n            function QATSlash(text)\n                local edit = ChatEdit_ChooseBoxForSend(ChatFrame1)\n                edit:SetText(text)\n                ChatEdit_SendText(edit, 0)\n                assert(edit:GetText() == '')\n            end\n            local f = CreateFrame('Frame', 'QATargetEvents', UIParent)\n            f:RegisterEvent('CHAT_MSG_WHISPER')\n            f:RegisterEvent('PARTY_INVITE_REQUEST')\n            f:RegisterEvent('PLAYER_TARGET_CHANGED')\n            f:SetScript('OnEvent', function(_, event, first, second)\n                if event == 'PLAYER_TARGET_CHANGED' then\n                    QAT.changes = QAT.changes + 1\n                elseif event == 'PARTY_INVITE_REQUEST' and type(first) == 'string' and\n                    (first:match('^[^-]+') or ''):lower() == QAT.peer:lower() then\n                    QAT.invited = true\n                elseif event == 'CHAT_MSG_WHISPER' and type(first) == 'string' and type(second) == 'string'\n                    and (second:match('^[^-]+') or ''):lower() == QAT.peer:lower()\n                    and first:sub(1, #QAT.prefix) == QAT.prefix then\n                    QAT.heard[first:sub(#QAT.prefix + 1)] = true\n                end\n            end)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAT.heard.ready",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "InviteUnit(QAT.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('party1') == QAT.peer and UnitIsVisible('party1') and QAT.heard.held and UnitGUID('party1target')",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetBindingAction('G') == 'TARGETLASTHOSTILE' and GetBindingAction('F') == 'ASSISTTARGET')\n            QAT.friend, QAT.enemy = UnitGUID('party1'), UnitGUID('party1target')\n            assert(QAT.friend ~= QAT.enemy and tonumber(QAT.enemy:sub(-12,-7),16) == 113)\n            assert(UnitCanAttack('player','party1target') and not UnitIsDeadOrGhost('party1target'))\n            QAT.assist = GetCVar('assistAttack')\n            SetCVar('assistAttack',0)\n            TargetUnit('party1target')\n            assert(UnitGUID('target') == QAT.enemy)\n            TargetUnit('party1')\n            assert(UnitGUID('target') == QAT.friend)\n            print('QA_TARGET_HISTORY begin '..QAT.friend..' '..QAT.enemy)"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before = QAT.changes; print('QA_MOVE g-enemy')"
+    },
+    {
+      "op": "input_key",
+      "name": "G",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "G",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.enemy and QAT.changes == QAT.before + 1, 'g-enemy'); print('QA_TARGET_HISTORY g-enemy '..UnitGUID('target'))"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before = QAT.changes; print('QA_MOVE last-friend')"
+    },
+    {
+      "op": "lua",
+      "code": "QATSlash('/targetlastfriend')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.friend and QAT.changes == QAT.before + 1, 'last-friend'); print('QA_TARGET_HISTORY last-friend '..UnitGUID('target'))"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before = QAT.changes; print('QA_MOVE last-target')"
+    },
+    {
+      "op": "lua",
+      "code": "QATSlash('/targetlasttarget')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.enemy and QAT.changes == QAT.before + 1, 'last-target'); print('QA_TARGET_HISTORY last-target '..UnitGUID('target'))"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before = QAT.changes; print('QA_MOVE macro-last-target')"
+    },
+    {
+      "op": "lua",
+      "code": "RunMacroText('/targetlasttarget')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.friend and QAT.changes == QAT.before + 1, 'macro-last-target'); print('QA_TARGET_HISTORY macro-last-target '..UnitGUID('target'))"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before = QAT.changes; print('QA_MOVE f-assist')"
+    },
+    {
+      "op": "input_key",
+      "name": "F",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.enemy and QAT.changes == QAT.before + 1, 'f-assist'); print('QA_TARGET_HISTORY f-assist '..UnitGUID('target'))"
+    },
+    {
+      "op": "capture",
+      "name": "native-assist-target"
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before = QAT.changes; print('QA_MOVE macro-assist')"
+    },
+    {
+      "op": "lua",
+      "code": "QATSlash('/targetlastfriend'); assert(UnitGUID('target') == QAT.friend); RunMacroText('/assist [@party1,exists]')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.enemy and QAT.changes == QAT.before + 2, 'macro-assist'); print('QA_TARGET_HISTORY macro-assist '..UnitGUID('target'))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QATSend('clear'); return QAT.heard.cleared and not UnitExists('party1target') end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QAT.before = QAT.changes; print('QA_MOVE missing-source-target')"
+    },
+    {
+      "op": "lua",
+      "code": "QATSlash('/assist party1')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAT.enemy and QAT.changes == QAT.before + 0, 'missing-source-target'); print('QA_TARGET_HISTORY missing-source-target '..UnitGUID('target'))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE history-done'); SetCVar('assistAttack',QAT.assist)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QATSend('finish'); return QAT.heard.cleaned end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "LeaveParty()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumPartyMembers() == 0",
+      "timeout": 30
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "g-enemy-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "g-enemy",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "g-enemy-0141",
+      "direction": "tx",
+      "opcode": "0141",
+      "phase": "g-enemy",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "last-friend-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "last-friend",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "last-friend-0141",
+      "direction": "tx",
+      "opcode": "0141",
+      "phase": "last-friend",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "last-target-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "last-target",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "last-target-0141",
+      "direction": "tx",
+      "opcode": "0141",
+      "phase": "last-target",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "macro-last-target-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "macro-last-target",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "macro-last-target-0141",
+      "direction": "tx",
+      "opcode": "0141",
+      "phase": "macro-last-target",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "f-assist-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "f-assist",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "f-assist-0141",
+      "direction": "tx",
+      "opcode": "0141",
+      "phase": "f-assist",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "macro-assist-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "macro-assist",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "macro-assist-0141",
+      "direction": "tx",
+      "opcode": "0141",
+      "phase": "macro-assist",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "missing-source-target-013D",
+      "direction": "tx",
+      "opcode": "013D",
+      "phase": "missing-source-target",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "missing-source-target-0141",
+      "direction": "tx",
+      "opcode": "0141",
+      "phase": "missing-source-target",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ]
+}

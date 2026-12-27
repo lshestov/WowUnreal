@@ -140,6 +140,22 @@ struct FWowLuaContext
     uint32 EquipmentSetIgnoredSlots = 0;
     uint64 SelectedFriend = 0, SelectedIgnore = 0;
     TMap<FName,int32> SelectedRows;
+    uint32 SelectedQuestId = 0;
+    uint32 AbandonQuestId = 0;
+    TArray<uint32> QuestWatchOrder;
+    struct FQuestJournalRow
+    {
+        uint32 QuestId = 0;
+        int32 Group = 0;
+        FString Header;
+    };
+    TSet<int32> CollapsedQuestGroups;
+    TArray<uint32, TInlineAllocator<25>> JournalSourceIds;
+    TArray<FQuestJournalRow, TInlineAllocator<50>> JournalRows;
+    int32 JournalVisibleCount = 0;
+    int32 JournalTemplateCount = INDEX_NONE;
+    uint32 JournalTemplateRevision = 0;
+    int32 JournalPlayerLevel = INDEX_NONE;
     TMap<FString,uint64> UnitReactionState;
     uint64 CharacterStatGuid=0;
     TMap<uint16,uint32> CharacterStatFields;
@@ -320,7 +336,10 @@ namespace WowLuaApi
     int SetTradeSkillItemTooltip(lua_State* L, int64 Handle);
     void ShowProfessionItemTooltip(lua_State* L, int64 Handle, uint32 ItemId,
         int32 MinimumCount = INDEX_NONE, int32 MaximumCount = INDEX_NONE, bool bBaseCharges = false);
+    uint32 QuestJournalId(FWowLuaContext* Context, int32 LogIndex);
+    int32 QuestJournalIndex(FWowLuaContext* Context, uint32 QuestId);
     int SetQuestItemTooltip(lua_State* L, int64 Handle, bool bQuestLog);
+    bool ShowQuestHyperlinkTooltip(lua_State* L, int64 Handle, uint32 QuestId);
     int SetQuestRewardSpellTooltip(lua_State* L, int64 Handle, bool bQuestLog);
     int PushItemUseRange(lua_State* L, uint32 SpellId, int32 TargetArgument);
     int SetHyperlinkTooltip(lua_State* L);

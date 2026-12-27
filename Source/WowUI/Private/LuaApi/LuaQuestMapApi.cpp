@@ -16,7 +16,6 @@ FWowMapBlob* Blob(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C) return nullptr; luaL_checktype(L,1,LUA_TTABLE); lua_getfield(L,1,"__handle"); const int64 H=lua_tointeger(L,-1); lua_pop(L,1); return &View(C).Blobs.FindOrAdd(H);
 }
-int LogIndex(FWowLuaContext* C,uint32 Id) {if(C && C->ConnectionManager) {const int32 I=C->ConnectionManager->PacketHandler.QuestLog.IndexOfByPredicate([&](const auto& Q){return Q.QuestId==Id;}); if(I>=0) return I+1;} return 0;}
 void Icons(FWowLuaContext* C)
 {
     if(!C) return; auto& V=View(C); V.VisibleQuests.Reset(); V.Icons.Reset(); const auto Rows=QuestIcons(C);
@@ -33,8 +32,12 @@ void Icons(FWowLuaContext* C)
 int Leaderboard(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); const int32 Raw=luaL_checkinteger(L,1),Index=luaL_checkinteger(L,2);
-    if(!C || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.QuestLog.IsValidIndex(Index-1)) return 0;
-    const auto& Q=C->ConnectionManager->PacketHandler.QuestLog[Index-1]; const auto* T=C->ConnectionManager->PacketHandler.QuestTemplates.Find(Q.QuestId); if(!T) return 0;
+    const uint32 Id = WowLuaApi::QuestJournalId(C, Index);
+    if (!Id) return 0;
+    const auto& Packets = C->ConnectionManager->PacketHandler;
+    const auto* Quest = Packets.QuestLog.FindByPredicate([Id](const auto& Entry) { return Entry.QuestId == Id; });
+    const auto* T = Packets.QuestTemplates.Find(Id);
+    if (!T || !Quest) return 0;
     int32 Dense=0;
     if(Raw>=0 && Raw<10)
     {
@@ -43,14 +46,14 @@ int Leaderboard(lua_State* L)
         if((Raw<4 && !T->CreatureId[Raw]) || (Raw>=4 && !T->ItemId[Raw-4])) return 0;
         lua_getglobal(L,"GetQuestLogLeaderBoard"); lua_pushinteger(L,Dense+1); lua_pushinteger(L,Index); lua_call(L,2,3); return 3;
     }
-    if((Raw==16 || Raw==17) && !T->AreaDescription.IsEmpty()) {lua_pushstring(L,TCHAR_TO_UTF8(*T->AreaDescription)); lua_pushstring(L,"event"); lua_pushboolean(L,Q.State==1); return 3;} return 0;
+    if((Raw==16 || Raw==17) && !T->AreaDescription.IsEmpty()) {lua_pushstring(L,TCHAR_TO_UTF8(*T->AreaDescription)); lua_pushstring(L,"event"); lua_pushboolean(L,Quest->State==1); return 3;} return 0;
 }
 }
 void WowLuaApi::RegisterQuestMapApi(lua_State* L)
 {
     Reg(L,"QuestMapUpdateAllQuests",[](lua_State* S)->int {auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->RequestQuestPois(); lua_getglobal(S,"GetCVarBool"); lua_pushstring(S,"questPOI"); lua_call(S,1,1); const bool Enabled=lua_toboolean(S,-1)!=0; lua_pop(S,1); if(C && !Enabled) {View(C).VisibleQuests.Reset(); View(C).Icons.Reset();} else Icons(C); lua_pushinteger(S,C?View(C).VisibleQuests.Num():0); return 1;});
     Reg(L,"QuestPOIUpdateIcons",[](lua_State* S)->int {Icons(GetContext(S)); return 0;});
-    Reg(L,"QuestPOIGetQuestIDByVisibleIndex",[](lua_State* S)->int {auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; if(!C || !View(C).VisibleQuests.IsValidIndex(I)) return 0; const uint32 Id=View(C).VisibleQuests[I]; lua_pushinteger(S,Id); lua_pushinteger(S,LogIndex(C,Id)); return 2;});
+    Reg(L,"QuestPOIGetQuestIDByVisibleIndex",[](lua_State* S)->int {auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; if(!C || !View(C).VisibleQuests.IsValidIndex(I)) return 0; const uint32 Id=View(C).VisibleQuests[I]; lua_pushinteger(S,Id); lua_pushinteger(S,QuestJournalIndex(C,Id)); return 2;});
     Reg(L,"QuestPOIGetQuestIDByIndex",[](lua_State* S)->int {auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; if(!C || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.QuestLog.IsValidIndex(I)) return 0; lua_pushinteger(S,C->ConnectionManager->PacketHandler.QuestLog[I].QuestId); return 1;});
     Reg(L,"QuestPOIGetIconInfo",[](lua_State* S)->int {auto* C=GetContext(S); const uint32 Id=luaL_checkinteger(S,1); for(const auto& I:QuestIcons(C)) if(I.Quest==Id) {const auto P=C?View(C).Icons.FindRef(Id):I.Point; lua_pushboolean(S,I.Complete); lua_pushnumber(S,P.IsNearlyZero()?I.Point.X:P.X); lua_pushnumber(S,P.IsNearlyZero()?I.Point.Y:P.Y); lua_pushinteger(S,I.Objective); return 4;} return 0;});
     Reg(L,"GetQuestWorldMapAreaID",[](lua_State* S)->int {
@@ -59,7 +62,6 @@ void WowLuaApi::RegisterQuestMapApi(lua_State* L)
             if(!Area) if(const auto* T=H.QuestTemplates.Find(Id)) for(const auto& A:FDbcStore::Get().MapUi().Areas()) if(T->Zone>0 && A.AreaId==uint32(T->Zone)) {Area=A.Id; break;}}
         lua_pushinteger(S,Area); lua_pushinteger(S,Floor); return 2;
     });
-    Reg(L,"GetQuestSortIndex",[](lua_State* S)->int {auto* C=GetContext(S); const int32 I=luaL_checkinteger(S,1)-1; int32 Result=0; if(C && C->ConnectionManager) {TArray<int32> Zones; const auto& H=C->ConnectionManager->PacketHandler; for(int32 J=0;J<H.QuestLog.Num();++J) {const auto* T=H.QuestTemplates.Find(H.QuestLog[J].QuestId); if(T) {const int32 Z=Zones.AddUnique(T->Zone)+1; if(J==I) Result=Z;}}} lua_pushinteger(S,Result); return 1;});
     Reg(L,"GetQuestPOILeaderBoard",Leaderboard);
     // This compatibility entry point is also empty in build 12340; FrameXML sets its atlas.
     Reg(L,"QuestPOIUpdateTexture",[](lua_State*)->int {return 0;});
@@ -79,7 +81,7 @@ void WowLuaApi::RegisterQuestMapApi(lua_State* L)
     Method("SetNumSplinePoints",[](lua_State* S)->int {if(auto* B=Blob(S)) B->SplinePoints=FMath::Clamp(int32(luaL_checkinteger(S,2)),8,30); return 0;});
     Method("DrawQuestBlob",[](lua_State* S)->int {if(auto* B=Blob(S)) {const uint32 Id=luaL_checkinteger(S,2); if(lua_toboolean(S,3)) B->Quests.Add(Id); else B->Quests.Remove(Id);} return 0;});
     Method("UpdateQuestPOI",[](lua_State*)->int {return 0;});
-    Method("UpdateMouseOverTooltip",[](lua_State* S)->int {auto* C=GetContext(S); auto* B=Blob(S); if(!B) return 0; B->HoverQuest=0; B->HoverObjectives.Reset(); const FVector2D P(luaL_checknumber(S,2),luaL_checknumber(S,3)); for(const auto& Shape:QuestShapes(C,*B)) if(Contains(Shape.Points,P)) {if(!B->HoverQuest) B->HoverQuest=Shape.Quest; if(B->HoverQuest==Shape.Quest) for(int32 O:Shape.Objectives) B->HoverObjectives.AddUnique(O);} if(!B->HoverQuest) return 0; lua_pushinteger(S,LogIndex(C,B->HoverQuest)); lua_pushinteger(S,B->HoverObjectives.Num()); return 2;});
+    Method("UpdateMouseOverTooltip",[](lua_State* S)->int {auto* C=GetContext(S); auto* B=Blob(S); if(!B) return 0; B->HoverQuest=0; B->HoverObjectives.Reset(); const FVector2D P(luaL_checknumber(S,2),luaL_checknumber(S,3)); for(const auto& Shape:QuestShapes(C,*B)) if(Contains(Shape.Points,P)) {if(!B->HoverQuest) B->HoverQuest=Shape.Quest; if(B->HoverQuest==Shape.Quest) for(int32 O:Shape.Objectives) B->HoverObjectives.AddUnique(O);} if(!B->HoverQuest) return 0; lua_pushinteger(S,QuestJournalIndex(C,B->HoverQuest)); lua_pushinteger(S,B->HoverObjectives.Num()); return 2;});
     Method("GetNumTooltips",[](lua_State* S)->int {const auto* B=Blob(S); lua_pushinteger(S,B?B->HoverObjectives.Num():0); return 1;});
     Method("GetTooltipIndex",[](lua_State* S)->int {const auto* B=Blob(S); const int32 I=luaL_checkinteger(S,2)-1; lua_pushinteger(S,B && B->HoverObjectives.IsValidIndex(I)?B->HoverObjectives[I]:0); return 1;});
     lua_pop(L,1);

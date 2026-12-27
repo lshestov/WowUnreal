@@ -270,10 +270,12 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
         ++Loaded;
     }
 
+    NonCyclingCreatureTypes.Reset();
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\CreatureType.dbc"), Parser) && Parser.GetFieldCount()>=18)
     {
         for(uint32 Row=0; Row<Parser.GetRecordCount(); ++Row)
         {
+            if (Parser.GetFieldCount() >= 19 && (Parser.GetUInt(Row, 18) & 1u)) NonCyclingCreatureTypes.Add(Parser.GetUInt(Row, 0));
             for(uint32 Locale=1; Locale<=16; ++Locale)
             {
                 FString Name=Parser.GetString(Row,Locale);

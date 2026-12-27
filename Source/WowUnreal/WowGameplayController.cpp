@@ -71,6 +71,10 @@
 #include "WowFloatingText.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
+#include "SceneView.h"
+#include "ConvexVolume.h"
+#include "Components/MeshComponent.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Styling/AppStyle.h"
 #include "Widgets/SWeakWidget.h"
@@ -330,6 +334,7 @@ void AWowGameplayController::SetupInputComponent()
 void AWowGameplayController::BindEntityEvents()
 {
 	if (!ConnectionManager) return;
+    ConnectionManager->SelectNearestTarget.BindUObject(this, &AWowGameplayController::SelectNearestTarget);
 	ConnectionManager->OnGlyphTargetingChanged.AddWeakLambda(this,[this]()
     {
         FireUIEvent(ConnectionManager->HasPendingGlyph()?TEXT("USE_GLYPH"):TEXT("CURRENT_SPELL_CAST_CHANGED"));
@@ -609,7 +614,9 @@ void AWowGameplayController::BindEntityEvents()
 	// Bind taxi events
     ConnectionManager->PacketHandler.OnBreakTarget.AddWeakLambda(this, [this](uint64 Guid)
     {
-        if (ConnectionManager && uint64(ConnectionManager->GetTargetGuid()) == Guid) SetTarget(0);
+        if (!ConnectionManager) return;
+        if (uint64(ConnectionManager->GetTargetGuid()) == Guid) SetTarget(0);
+        ConnectionManager->ForgetSelectionHistory(Guid);
     });
 	ConnectionManager->PacketHandler.OnTaxiNodesShown.AddUObject(
 		this, &AWowGameplayController::OnTaxiNodesShown);
@@ -1216,6 +1223,7 @@ void AWowGameplayController::OnRealmClockChanged()
 
 void AWowGameplayController::OnLoginVerifyWorld(uint32 MapId, float X, float Y, float Z, float Orientation)
 {
+    TargetCycle = {};
 #if !UE_BUILD_SHIPPING
     MarkGameplayProbeWorldVerify();
 #endif
@@ -2249,6 +2257,22 @@ bool AWowGameplayController::IsBindingKeyHeld(const FKey& Key) const
 
 bool AWowGameplayController::DispatchDiscreteBinding(const FString& Action, const FKey& Virtual, bool bDown)
 {
+    struct FTargetBinding { const TCHAR* Next; const TCHAR* Previous; EWowTargetSearch Search; };
+    static constexpr FTargetBinding TargetBindings[] = {
+        {TEXT("TARGETNEARESTENEMY"), TEXT("TARGETPREVIOUSENEMY"), EWowTargetSearch::Enemy},
+        {TEXT("TARGETNEARESTENEMYPLAYER"), TEXT("TARGETPREVIOUSENEMYPLAYER"), EWowTargetSearch::EnemyPlayer},
+        {TEXT("TARGETNEARESTFRIEND"), TEXT("TARGETPREVIOUSFRIEND"), EWowTargetSearch::Friend},
+        {TEXT("TARGETNEARESTFRIENDPLAYER"), TEXT("TARGETPREVIOUSFRIENDPLAYER"), EWowTargetSearch::FriendPlayer},
+    };
+    for (const auto& Binding : TargetBindings)
+    {
+        const bool bReverse = Action == Binding.Previous;
+        if (bReverse || Action == Binding.Next)
+        {
+            if (bDown) SelectNearestTarget(Binding.Search, bReverse);
+            return true;
+        }
+    }
     constexpr TCHAR ActionPagePrefix[] = TEXT("ACTIONPAGE");
     constexpr int32 PrefixLength = UE_ARRAY_COUNT(ActionPagePrefix) - 1;
     const bool bNextPage = Action == TEXT("NEXTACTIONPAGE");
@@ -2273,6 +2297,16 @@ bool AWowGameplayController::DispatchDiscreteBinding(const FString& Action, cons
             if (Action == TEXT("TOGGLESHEATH")) ConnectionManager->PacketHandler.RequestToggleSheath();
             else ConnectionManager->PacketHandler.RequestVehicleSeatStep(Action == TEXT("VEHICLENEXTSEAT"));
         }
+        return true;
+    }
+    const TCHAR* TargetScript = Action == TEXT("ASSISTTARGET") ? TEXT("AssistUnit('target')") :
+        Action == TEXT("TARGETLASTHOSTILE") ? TEXT("TargetLastEnemy()") :
+        Action == TEXT("TARGETLASTTARGET") ? TEXT("TargetLastTarget()") : nullptr;
+    if (TargetScript)
+    {
+        if (bDown && UIManager && UIManager->IsUILoaded())
+            if (auto* Lua = UIManager->GetLuaVM())
+                Lua->ExecuteString(TargetScript, TEXT("=target_binding"));
         return true;
     }
     // Discrete bindings are already resolved to commands. UE's key chord filters
@@ -3024,6 +3058,7 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 		}
         if(!ConnectionManager || !ConnectionManager->PacketHandler.FindUiUnit(Guid)) SetTarget(0);
 	}
+    if (ConnectionManager) ConnectionManager->ForgetSelectionHistory(Guid);
 
     if (ConnectionManager && ConnectionManager->PacketHandler.EntityManager.GetLocalPetGuid() == Guid)
     {
@@ -3725,6 +3760,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 
 void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation, uint32 TransportEntry)
 {
+    TargetCycle = {};
     ClearControlledUnitMovement(false);
 	ActiveAreaTriggerId = 0;
 	LastSentMovementFlags = 0;
@@ -4024,45 +4060,60 @@ void AWowGameplayController::OnRightClickReleased()
 
 void AWowGameplayController::OnTabTarget()
 {
-	// Enemy targeting cannot satisfy a friendly spell cursor.
-	if (!ConnectionManager || ConnectionManager->HasPendingFriendlySpell()) return;
+    SelectNearestTarget(EWowTargetSearch::Enemy, false);
+}
 
-	APawn* MyPawn = GetPawn();
-	if (!MyPawn) return;
+void AWowGameplayController::SelectNearestTarget(EWowTargetSearch Search, bool bReverse)
+{
+    if (!ConnectionManager || !GetPawn() || ConnectionManager->HasPendingGroundSpell()) return;
+    const bool bFriendlyCursor = ConnectionManager->HasPendingFriendlySpell();
+    if (bFriendlyCursor && (Search == EWowTargetSearch::Enemy || Search == EWowTargetSearch::EnemyPlayer)) return;
 
-	FVector MyPos = MyPawn->GetActorLocation();
-	float ClosestDist = MAX_FLT;
-	uint64 ClosestGuid = 0;
-	AActor* ClosestActor = nullptr;
+    const auto* LocalPlayer = GetLocalPlayer();
+    FSceneViewProjectionData Projection;
+    if (!LocalPlayer || !LocalPlayer->ViewportClient || !LocalPlayer->ViewportClient->Viewport
+        || !LocalPlayer->GetProjectionData(LocalPlayer->ViewportClient->Viewport, Projection)) return;
+    FConvexVolume Frustum;
+    GetViewFrustumBounds(Frustum, Projection.ComputeViewProjectionMatrix(), true);
 
-	// Find closest NPC/hostile entity (skip current target to cycle)
-	for (const auto& Pair : SpawnedEntityActors)
-	{
-		if (!IsValid(Pair.Value) || !Pair.Value->GetActorEnableCollision()) continue;
-		if (Pair.Key == TargetGuid) continue; // Skip current target to cycle
+    const uint64 PlayerGuid = ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid;
+    const uint64 MoverGuid = DrivenVehicleGuid ? DrivenVehicleGuid : ControlledUnitGuid;
+    const auto* Mover = MoverGuid ? SpellActor(MoverGuid) : nullptr;
+    const AActor* Origin = IsValid(Mover) ? Mover : GetPawn();
+    const uint64 Searcher = IsValid(Mover) ? MoverGuid : PlayerGuid;
+    const FVector Position = Origin->GetActorLocation();
+    const FVector Forward = Origin->GetActorForwardVector();
+    const double RenderTime = GetWorld()->GetTimeSeconds();
 
-		// Only target units (not players for tab target)
-		const FWowEntity* Entity = ConnectionManager->PacketHandler.EntityManager.Find(Pair.Key);
-		if (!Entity || !Entity->IsUnit() || Entity->IsPlayer()) continue;
+    TArray<FWowTargetCycle::FCandidate> Candidates;
+    for (const auto& Pair : SpawnedEntityActors)
+    {
+        const auto* Actor = Pair.Value.Get();
+        if (!IsValid(Actor) || Actor->IsHidden() || Pair.Key == Searcher) continue;
+        const FVector Delta = (Actor->GetActorLocation() - Position) / FWowCoordinate::SCALE;
+        const auto Candidate = FWowTargetCycle::Candidate(Pair.Key, Delta, Forward);
+        if (!Candidate.IsSet()) continue;
 
-		float Dist = FVector::Dist(MyPos, Pair.Value->GetActorLocation());
-		if (Dist < ClosestDist && Dist < 4000000.0f) // ~400 yards max range
-		{
-			ClosestDist = Dist;
-			ClosestGuid = Pair.Key;
-			ClosestActor = Pair.Value;
-		}
-	}
+        TInlineComponentArray<UMeshComponent*> Meshes;
+        Actor->GetComponents(Meshes);
+        const bool bVisible = Meshes.ContainsByPredicate([&](const UMeshComponent* Mesh)
+        {
+            return IsValid(Mesh) && Mesh->IsRegistered() && Mesh->IsVisible() && !Mesh->bHiddenInGame
+                && Frustum.IntersectBox(Mesh->Bounds.Origin, Mesh->Bounds.BoxExtent)
+                && Mesh->GetLastRenderTimeOnScreen() > 0
+                && RenderTime - Mesh->GetLastRenderTimeOnScreen() <= 0.25;
+        });
+        if (bVisible && UWowUIManager::MatchesTargetSearch(*ConnectionManager, Searcher, Pair.Key, Search))
+            Candidates.Add(Candidate.GetValue());
+    }
 
-	if (ClosestGuid != 0)
-	{
-		SetTarget(ClosestGuid);
-	}
-	else if (TargetGuid != 0)
-	{
-		// No other targets — clear
-		SetTarget(0);
-	}
+    const uint64 Current = uint64(ConnectionManager->GetTargetGuid());
+    const uint64 Selected = TargetCycle.Select(Candidates, Search, Searcher, Current, FPlatformTime::Seconds(), bReverse);
+    if (!Selected) return;
+    if (bFriendlyCursor)
+        ConnectionManager->TargetFriendlySpell(Selected);
+    else if (Selected != Current)
+        SetTarget(Selected);
 }
 
 void AWowGameplayController::OnSpellStart(uint64 CasterGuid, uint32 SpellId, uint32 CastFlags, int32 CastTime)

@@ -994,6 +994,17 @@ enum class EWowEntityKind : uint8
     Corpse
 };
 
+enum class EWowTargetSearch : uint8
+{
+    Any,
+    Enemy,
+    EnemyPlayer,
+    Friend,
+    FriendPlayer,
+    Party,
+    Raid,
+};
+
 namespace WowGroupType
 {
     inline constexpr uint8 NORMAL         = 0x00;

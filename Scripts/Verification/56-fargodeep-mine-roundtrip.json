@@ -79,8 +79,12 @@
       "timeout": 8
     },
     {
+      "op": "lua",
+      "code": "function QAQuestRow(id) for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==id then return i end end end"
+    },
+    {
       "op": "lua_wait",
-      "condition": "GetNumQuestLeaderBoards(1)==1 and GetQuestLogLeaderBoard(1,1)=='Scout through the Fargodeep Mine'",
+      "condition": "(function() local i=QAQuestRow(62); return i and GetNumQuestLeaderBoards(i)==1 and GetQuestLogLeaderBoard(1,i)=='Scout through the Fargodeep Mine' end)()",
       "timeout": 10
     },
     {
@@ -487,7 +491,7 @@
     {
       "op": "lua_wait",
       "timeout": 15,
-      "condition": "GetQuestLogTitle(1)=='The Fargodeep Mine' and select(7,GetQuestLogTitle(1))==1 and GetQuestLogCompletionText(1)=='Return to Marshal Dughan at Goldshire in Elwynn Forest.'"
+      "condition": "(function() local i=QAQuestRow(62); return i and GetQuestLogTitle(i)=='The Fargodeep Mine' and select(7,GetQuestLogTitle(i))==1 and GetQuestLogCompletionText(i)=='Return to Marshal Dughan at Goldshire in Elwynn Forest.' end)()"
     },
     {
       "name": "05-fargodeep-explored-and-ready-to-return",

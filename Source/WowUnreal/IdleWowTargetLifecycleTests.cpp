@@ -1,4 +1,13 @@
 #include "Misc/AutomationTest.h"
+#include "Components/CanvasPanel.h"
+#include "Engine/GameInstance.h"
+#include "Misc/ScopeExit.h"
+#include "Subsystems/SubsystemCollection.h"
+#include "UObject/StrongObjectPtr.h"
+#include "WowEventSystem.h"
+#include "WowFrameManager.h"
+#include "WowLuaVM.h"
+#include "WowUIManager.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "WowGameplayController.h"
@@ -95,6 +104,129 @@ bool FIdleWowTargetLifecycleTest::RunTest(const FString&)
     TestTrue(TEXT("A resurrected creature is not deselected by old loot completion"),Selected(Corpse));
 
     Controller->Destroy(); World->DestroyWorld(false); GEngine->DestroyWorldContext(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowTargetHistoryAssistTest, "WowUnreal.Hud.TargetHistoryAndAssist",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowTargetHistoryAssistTest::RunTest(const FString&)
+{
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    ON_SCOPE_EXIT { World->DestroyWorld(false); GEngine->DestroyWorldContext(World); };
+
+    auto* Controller = World->SpawnActor<AWowGameplayController>();
+    if (!TestNotNull(TEXT("Game controller"), Controller)) return false;
+    Controller->ConnectionManager = NewObject<UWowConnectionManager>(Controller);
+    TStrongObjectPtr<UGameInstance> Instance{NewObject<UGameInstance>()};
+    Controller->UIManager = NewObject<UWowUIManager>(Instance.Get());
+    auto& UI = *Controller->UIManager;
+    FSubsystemCollection<UGameInstanceSubsystem> Subsystems;
+    UI.Initialize(Subsystems);
+    ON_SCOPE_EXIT { UI.Deinitialize(); };
+    UI.SetConnectionManager(Controller->ConnectionManager);
+    TStrongObjectPtr<UCanvasPanel> Canvas{NewObject<UCanvasPanel>()};
+    auto& Frames = *UI.GetFrameManager();
+    Frames.Initialize(Canvas.Get());
+    UI.GetEventSystem()->CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+    Controller->BindEntityEvents();
+
+    constexpr uint64 Owner = 1, Friend = 2, Enemy = 3, FarFriend = 4;
+    auto& Handler = Controller->ConnectionManager->PacketHandler;
+    auto& Entities = Handler.EntityManager;
+    Entities.LocalPlayerGuid = Owner;
+    for (const uint64 Guid : {Owner, Friend, Enemy, FarFriend})
+    {
+        auto& Unit = Entities.PromoteToTyped(Guid, WowTypeMask::UNIT | WowTypeMask::PLAYER);
+        Unit.SetField(UnitField::HEALTH, 100);
+        Unit.SetField(UnitField::MAXHEALTH, 100);
+    }
+    Handler.GroupInfo.MemberCount = 3;
+    Handler.GroupInfo.Members.SetNum(2);
+    Handler.GroupInfo.Members[0].Guid = Friend;
+    Handler.GroupInfo.Members[1].Guid = FarFriend;
+    Handler.PlayerNameCache.Add(Friend, TEXT("Testhelper"));
+    Handler.PlayerNameCache.Add(FarFriend, TEXT("Testhelperfar"));
+    Entities.Find(Friend)->Movement.Position.X = 4;
+    Entities.Find(FarFriend)->Movement.Position.X = 8;
+    Entities.Find(Friend)->SetField(UnitField::TARGET, uint32(Enemy));
+    Entities.Find(Owner)->SetField(PlayerField::BASE, 90);
+    Entities.Find(Enemy)->SetField(PlayerField::BASE, 90);
+    Entities.Find(Owner)->SetField(PlayerField::BASE + 8, 1);
+    Entities.Find(Enemy)->SetField(PlayerField::BASE + 8, 2);
+
+    const auto Check = [&](const TCHAR* Label, const TCHAR* Script)
+    {
+        return TestTrue(Label, UI.GetLuaVM()->ExecuteString(Script, TEXT("=TargetHistoryAndAssist")));
+    };
+    if (!Check(TEXT("Observe target changes from Lua actions"), TEXT(R"lua(
+        assert(GetBindingAction('F') == 'ASSISTTARGET' and GetBindingAction('G') == 'TARGETLASTHOSTILE')
+        assert(SetBinding('CTRL-G', 'TARGETLASTTARGET') and GetBindingAction('CTRL-G') == 'TARGETLASTTARGET')
+        changes = 0
+        local f = CreateFrame('Frame', nil, UIParent)
+        f:RegisterEvent('PLAYER_TARGET_CHANGED')
+        f:RegisterEvent('UNIT_HEALTH')
+        f:RegisterEvent('UNIT_MANA')
+        healthUpdates, manaUpdates = 0, 0
+        f:SetScript('OnEvent', function(_, event, unit)
+            if event == 'PLAYER_TARGET_CHANGED' then changes = changes + 1 end
+            if unit == 'target' then
+                if event == 'UNIT_HEALTH' then healthUpdates = healthUpdates + 1 end
+                if event == 'UNIT_MANA' then manaUpdates = manaUpdates + 1 end
+            end
+        end)
+    )lua"))) return false;
+
+    Controller->SetTarget(Enemy);
+    Check(TEXT("Lua and native changes share all three histories"), TEXT(R"lua(
+        local enemy = UnitGUID('target')
+        assert(enemy)
+        TargetUnit('party1')
+        local friend = UnitGUID('target')
+        assert(friend and friend ~= enemy)
+        TargetLastEnemy()
+        assert(UnitGUID('target') == enemy)
+        TargetLastFriend()
+        assert(UnitGUID('target') == friend)
+        TargetLastTarget()
+        assert(UnitGUID('target') == enemy)
+        TargetLastTarget()
+        assert(UnitGUID('target') == friend)
+        ClearTarget()
+        assert(not UnitExists('target'))
+        TargetLastTarget()
+        assert(UnitGUID('target') == friend)
+        assert(changes == 8)
+        assert(healthUpdates > 0 and manaUpdates == healthUpdates)
+    )lua"));
+
+    Check(TEXT("Assist follows the source's target and selecting it again is silent"), TEXT(R"lua(
+        local expected = UnitGUID('party1target')
+        assert(expected)
+        local before = changes
+        AssistUnit('party1')
+        assert(UnitGUID('target') == expected and changes == before + 1)
+        AssistUnit('Testhelper', true)
+        assert(UnitGUID('target') == expected and changes == before + 1)
+        TargetLastFriend()
+        local friend = UnitGUID('target')
+        AssistUnit('Testh', true)
+        assert(UnitGUID('target') == friend)
+        AssistUnit('Testh')
+        assert(UnitGUID('target') == expected)
+    )lua"));
+
+    Entities.Remove(Enemy);
+    Check(TEXT("A disappeared enemy cannot be restored by history or assist"), TEXT(R"lua(
+        TargetUnit('party1')
+        local friend = UnitGUID('target')
+        local before = changes
+        TargetLastEnemy()
+        AssistUnit('party1')
+        assert(UnitGUID('target') == friend and changes == before)
+    )lua"));
     return true;
 }
 #endif

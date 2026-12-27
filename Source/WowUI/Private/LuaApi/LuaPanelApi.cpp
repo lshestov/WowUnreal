@@ -1,4 +1,5 @@
 #include "LuaApiRegistry.h"
+#include "Algo/Find.h"
 #include "WowConnectionManager.h"
 #include "WowPetDismiss.h"
 #include "WowEntityManager.h"
@@ -41,13 +42,135 @@ int32 Selection(lua_State* L,const TCHAR* Name,bool Set)
     auto& Value=C->SelectedRows.FindOrAdd(FName(Name)); if(Set) { Value=FMath::Max(int32(luaL_optinteger(L,1,0)),0); return 0; }
     lua_pushinteger(L,Value); return 1;
 }
+const FWowQuestLogEntry* QuestById(const FWowLuaContext* C, uint32 QuestId)
+{
+    if (!C || !C->ConnectionManager || !QuestId) return nullptr;
+    return C->ConnectionManager->PacketHandler.QuestLog.FindByPredicate([QuestId](const auto& Entry)
+    {
+        return Entry.QuestId == QuestId;
+    });
+}
+
+const FString* QuestJournalGroupName(int32 Group)
+{
+    if (Group > 0)
+    {
+        const auto* Area = FDbcStore::Get().AreaTable().GetById(uint32(Group));
+        return Area ? &Area->Name : nullptr;
+    }
+    return Group < 0 ? FDbcStore::Get().MapUi().QuestSortName(uint32(-int64(Group))) : nullptr;
+}
+
+void RefreshQuestJournal(FWowLuaContext* C)
+{
+    const auto& Packets = C->ConnectionManager->PacketHandler;
+    TArray<uint32, TInlineAllocator<25>> Ids;
+    for (const auto& Quest : Packets.QuestLog) Ids.Add(Quest.QuestId);
+    const auto* Player = C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    const int32 PlayerLevel = Player ? Player->GetLevel() : 0;
+    if (Ids == C->JournalSourceIds && Packets.QuestTemplates.Num() == C->JournalTemplateCount
+        && Packets.QuestTemplateRevision == C->JournalTemplateRevision
+        && PlayerLevel == C->JournalPlayerLevel) return;
+
+    C->JournalSourceIds = MoveTemp(Ids);
+    C->JournalTemplateCount = Packets.QuestTemplates.Num();
+    C->JournalTemplateRevision = Packets.QuestTemplateRevision;
+    C->JournalPlayerLevel = PlayerLevel;
+    auto& Rows = C->JournalRows;
+    Rows.Reset();
+    struct FGroup
+    {
+        int32 Id;
+        const FString* Name;
+        TArray<const FWowQuestTemplate*, TInlineAllocator<8>> Quests;
+    };
+    TArray<FGroup, TInlineAllocator<25>> Groups;
+    for (const uint32 Id : C->JournalSourceIds)
+    {
+        const auto* Quest = Packets.QuestTemplates.Find(Id);
+        const auto* Name = Quest ? QuestJournalGroupName(Quest->Zone) : nullptr;
+        if (!Name || Name->IsEmpty())
+        {
+            // Keep newly received quests visible while their template is still in flight.
+            Rows.Add({Id, 0, {}});
+            continue;
+        }
+        auto* Existing = Groups.FindByPredicate([Quest](const FGroup& Group) { return Group.Id == Quest->Zone; });
+        auto& Group = Existing ? *Existing : Groups.Add_GetRef({Quest->Zone, Name, {}});
+        Group.Quests.Add(Quest);
+    }
+    Groups.Sort([](const FGroup& A, const FGroup& B)
+    {
+        const int32 Compare = A.Name->Compare(*B.Name, ESearchCase::IgnoreCase);
+        return Compare == 0 ? A.Id < B.Id : Compare < 0;
+    });
+    TArray<FWowLuaContext::FQuestJournalRow, TInlineAllocator<25>> Hidden;
+    const auto Level = [PlayerLevel](const FWowQuestTemplate& Quest)
+    {
+        return Quest.Level == -1 ? PlayerLevel : Quest.Level;
+    };
+    for (auto& Group : Groups)
+    {
+        Rows.Add({0, Group.Id, *Group.Name});
+        Group.Quests.StableSort([&](const FWowQuestTemplate& A, const FWowQuestTemplate& B)
+        {
+            const int32 LevelA = Level(A), LevelB = Level(B);
+            return LevelA == LevelB ? A.Title.Compare(B.Title, ESearchCase::IgnoreCase) < 0 : LevelA < LevelB;
+        });
+        for (const auto* Quest : Group.Quests)
+        {
+            if (C->CollapsedQuestGroups.Contains(Group.Id)) Hidden.Add({Quest->Id, Group.Id, {}});
+            else Rows.Add({Quest->Id, Group.Id, {}});
+        }
+    }
+    C->JournalVisibleCount = Rows.Num();
+    Rows.Append(Hidden.GetData(), Hidden.Num());
+}
+
+const FWowLuaContext::FQuestJournalRow* QuestJournalRow(FWowLuaContext* C, int32 Index)
+{
+    if (!C || !C->ConnectionManager || Index < 1) return nullptr;
+    RefreshQuestJournal(C);
+    return C->JournalRows.IsValidIndex(Index - 1) ? &C->JournalRows[Index - 1] : nullptr;
+}
+
+int32 QuestLogIndex(FWowLuaContext* C, uint32 QuestId)
+{
+    if (!C || !C->ConnectionManager || !QuestId) return 0;
+    RefreshQuestJournal(C);
+    return C->JournalRows.IndexOfByPredicate([QuestId](const auto& Row) { return Row.QuestId == QuestId; }) + 1;
+}
+
+int SetQuestHeaders(lua_State* L, bool bCollapse)
+{
+    const int32 Index = luaL_checkinteger(L, 1);
+    auto* C = WowLuaApi::GetContext(L);
+    if (!C || !C->ConnectionManager) return 0;
+    const auto* Row = QuestJournalRow(C, Index);
+    if (Row && !Row->QuestId)
+    {
+        if (bCollapse) C->CollapsedQuestGroups.Add(Row->Group);
+        else C->CollapsedQuestGroups.Remove(Row->Group);
+    }
+    else if (bCollapse)
+    {
+        RefreshQuestJournal(C);
+        for (const auto& Entry : C->JournalRows)
+            if (!Entry.QuestId) C->CollapsedQuestGroups.Add(Entry.Group);
+    }
+    else C->CollapsedQuestGroups.Reset();
+
+    C->JournalTemplateCount = INDEX_NONE;
+    if (C->EventSystem) C->EventSystem->FireEvent(TEXT("QUEST_LOG_UPDATE"));
+    return 0;
+}
+
 const FWowQuestLogEntry* SelectedQuest(FWowLuaContext* C,int32 Index=0)
 {
-    if(!C || !C->ConnectionManager) return nullptr;
-    if(!Index) Index=C->SelectedRows.FindRef(TEXT("quest"));
-    const auto& Log=C->ConnectionManager->PacketHandler.QuestLog;
-    if(!Log.IsValidIndex(Index-1)) return nullptr;
-    C->ConnectionManager->RequestQuestTemplate(Log[Index-1].QuestId); return &Log[Index-1];
+    if (!C || !C->ConnectionManager) return nullptr;
+    const auto* Quest = QuestById(C, Index == 0 ? C->SelectedQuestId : WowLuaApi::QuestJournalId(C, Index));
+    if (Quest) C->ConnectionManager->RequestQuestTemplate(Quest->QuestId);
+    return Quest;
 }
 const FWowQuestTemplate* QuestData(FWowLuaContext* C,const FWowQuestLogEntry* Quest)
 {
@@ -111,15 +234,84 @@ uint16 QuestField(const FWowEntity* Player, uint32 Id)
     }
     return 0;
 }
-TOptional<int64> QuestTimeLeft(FWowLuaContext* C, const FWowQuestLogEntry* Quest, int64 Now)
+TOptional<int64> QuestTimeLeft(FWowLuaContext* C, const FWowQuestLogEntry* Quest, int64 Now, bool bIncludeExpired = true)
 {
-    if (!Quest || (Quest->State & 2)) return {};
+    if (!Quest || (Quest->State & 2) || Quest->bTimerExpired) return {};
     const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
     const uint16 Field = QuestField(Player, Quest->QuestId);
     const uint32 Expiry = Field ? Player->GetField(Field + 4) : 0;
     if (!Expiry) return {};
-    return FMath::Max(int64(Expiry) - Now - 1, int64(0));
+    const int64 Remaining = int64(Expiry) - Now - 1;
+    if (Remaining < 0 && !bIncludeExpired) return {};
+    return FMath::Max(Remaining, int64(0));
 }
+
+struct FQuestTimerRow { int32 LogIndex; int64 Remaining; };
+TArray<FQuestTimerRow> QuestTimers(FWowLuaContext* C)
+{
+    TArray<FQuestTimerRow> Rows;
+    if (!C || !C->ConnectionManager) return Rows;
+    RefreshQuestJournal(C);
+    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    for (int32 Index = 0; Index < C->JournalRows.Num(); ++Index)
+        if (const auto Remaining = QuestTimeLeft(C, QuestById(C, C->JournalRows[Index].QuestId), Now, false); Remaining.IsSet())
+            Rows.Add({Index + 1, Remaining.GetValue()});
+    return Rows;
+}
+
+int32 QuestGreenRange(const FWowEntity* Player)
+{
+    constexpr int32 GreenRange[] = {4,4,5,5,6,6,7,7,8,8,8,8,8,8,8,8,8,8,8,8};
+    return Player ? GreenRange[FMath::Clamp(Player->GetLevel() / 5, 0, int32(UE_ARRAY_COUNT(GreenRange)) - 1)] : 0;
+}
+
+int PushOptionalLink(lua_State* L, const FString& Link)
+{
+    if (Link.IsEmpty()) lua_pushnil(L);
+    else lua_pushstring(L, TCHAR_TO_UTF8(*Link));
+    return 1;
+}
+
+FString AbandonItems(FWowLuaContext* C)
+{
+    const auto* Quest = C ? QuestById(C, C->AbandonQuestId) : nullptr;
+    const auto* Data = QuestData(C, Quest);
+    if (!Data || !C->EntityManager) return {};
+
+    TSet<uint32> Owned;
+    for (const auto* Item : C->EntityManager->GetInventoryItems(false)) Owned.Add(Item->Entry);
+    const auto& Templates = C->ConnectionManager->PacketHandler.ItemTemplates;
+    TArray<uint32> Added;
+    TArray<FString> Names;
+    const auto Add = [&](uint32 ItemId, bool bSource)
+    {
+        if (!ItemId || Added.Contains(ItemId)) return;
+        const bool bCarried = Owned.Contains(ItemId);
+        if (!bCarried)
+        {
+            if (!bSource) return;
+            const auto AllOwned = C->EntityManager->GetInventoryItems(true);
+            if (!AllOwned.ContainsByPredicate([ItemId](const FWowItemEntity* Item) { return Item->Entry == ItemId; })) return;
+        }
+        const auto* Item = Templates.Find(ItemId);
+        if (!Item)
+        {
+            C->ConnectionManager->RequestItemTemplate(ItemId);
+            return;
+        }
+        // AzerothCore can remove any source item and removes quest-bound objective drops.
+        if (bSource ? (Item->StartQuest == Quest->QuestId && Algo::Find(Data->ItemId, ItemId)) : Item->Bonding != 4) return;
+        Added.Add(ItemId);
+        Names.Add(Item->Name);
+    };
+    for (int32 N = 0; N < UE_ARRAY_COUNT(Data->ItemId); ++N)
+        if (Data->ItemCount[N]) Add(Data->ItemId[N], false);
+    Add(Data->SourceItemId, true);
+    // 12340 receives the drop ID. AzerothCore does not send its server-side count.
+    for (const uint32 ItemId : Data->ObjectiveSourceItemId) Add(ItemId, false);
+    return FString::Join(Names, TEXT(", "));
+}
+
 int32 CountItem(FWowLuaContext* C,uint32 Id)
 {
     int32 Count=0; if(!C || !C->EntityManager) return Count;
@@ -127,11 +319,79 @@ int32 CountItem(FWowLuaContext* C,uint32 Id)
     { const auto* Item=static_cast<const FWowItemEntity*>(Pair.Value.Get()); if(Item->GetOwnerGuid()==C->EntityManager->LocalPlayerGuid) Count+=FMath::Max(Item->GetStackCount(),1); }
     return Count;
 }
+int32 TrackerSortMode(lua_State* L)
+{
+    lua_getglobal(L, "GetCVar");
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 1);
+        return 0;
+    }
+    lua_pushliteral(L, "trackerSorting");
+    lua_call(L, 1, 1);
+    const int32 Mode = lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    return Mode;
+}
+
+bool SortWatchedQuests(FWowLuaContext* C, int32 Mode)
+{
+    auto& Order = C->QuestWatchOrder;
+    if (!Mode || Order.Num() < 2) return false;
+    if (Mode == 1)
+    {
+        C->ConnectionManager->RequestQuestPois();
+        TMap<uint32, double> Distance;
+        for (const uint32 Id : Order)
+            if (const auto* Quest = QuestById(C, Id)) Distance.Add(Id, WowMapUi::QuestWatchDistance(C, *Quest));
+        const auto Previous = Order;
+        Order.StableSort([&](uint32 A, uint32 B) { return Distance.FindChecked(A) < Distance.FindChecked(B); });
+        return Order != Previous;
+    }
+
+    const auto* Player = C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    const auto Level = [C, Player](uint32 Id)
+    {
+        const auto* Quest = C->ConnectionManager->PacketHandler.QuestTemplates.Find(Id);
+        if (!Quest) return 0;
+        return Quest->Level == -1 && Player ? Player->GetLevel() : Quest->Level;
+    };
+    Order.Sort([&](uint32 A, uint32 B)
+    {
+        if (Mode != 2 && Mode != 3) return A < B;
+        const int32 LevelA = Level(A), LevelB = Level(B);
+        if (LevelA == LevelB) return A < B;
+        return Mode == 2 ? LevelA > LevelB : LevelA < LevelB;
+    });
+    return true;
+}
+
+bool SyncWatchedQuests(lua_State* L, FWowLuaContext* C)
+{
+    TArray<uint32, TInlineAllocator<25>> Watched;
+    for (const auto& Quest : C->ConnectionManager->PacketHandler.QuestLog)
+        if (WowLuaApi::GetUiPreference(L, FString::Printf(TEXT("questWatch%u"), Quest.QuestId), 1))
+            Watched.Add(Quest.QuestId);
+    auto& Order = C->QuestWatchOrder;
+    Order.RemoveAll([&](uint32 Id) { return !Watched.Contains(Id); });
+    bool bNewWatch = false;
+    for (const uint32 Id : Watched)
+        if (!Order.Contains(Id))
+        {
+            Order.Add(Id);
+            bNewWatch = true;
+        }
+    return bNewWatch;
+}
+
 TArray<int32> QuestWatches(lua_State* L)
 {
-    TArray<int32> Rows; auto* C=WowLuaApi::GetContext(L); if(!C || !C->ConnectionManager) return Rows;
-    const auto& Log=C->ConnectionManager->PacketHandler.QuestLog;
-    for(int32 I=0;I<Log.Num();++I) if(WowLuaApi::GetUiPreference(L,FString::Printf(TEXT("questWatch%u"),Log[I].QuestId),1)) Rows.Add(I+1);
+    TArray<int32> Rows;
+    auto* C = WowLuaApi::GetContext(L);
+    if (!C || !C->ConnectionManager) return Rows;
+    if (SyncWatchedQuests(L, C)) SortWatchedQuests(C, TrackerSortMode(L));
+    Rows.Reserve(C->QuestWatchOrder.Num());
+    for (const uint32 Id : C->QuestWatchOrder) Rows.Add(QuestLogIndex(C, Id));
     return Rows;
 }
 int QuestRewardInfo(lua_State* L,bool bChoice)
@@ -148,6 +408,17 @@ int QuestRewardInfo(lua_State* L,bool bChoice)
     lua_pushinteger(L,Reward.Count); lua_pushinteger(L,Item?Item->Quality:1); lua_pushboolean(L,Item && P && uint32(P->GetLevel())>=Item->RequiredLevel); return 5;
 }
 }
+uint32 WowLuaApi::QuestJournalId(FWowLuaContext* C, int32 LogIndex)
+{
+    const auto* Row = QuestJournalRow(C, LogIndex);
+    return Row ? Row->QuestId : 0;
+}
+
+int32 WowLuaApi::QuestJournalIndex(FWowLuaContext* C, uint32 QuestId)
+{
+    return QuestLogIndex(C, QuestId);
+}
+
 int32 WowLuaApi::GetUiPreference(lua_State* L,const FString& Key,int32 Default)
 {
     lua_getglobal(L,"IdleWowUIState");
@@ -172,6 +443,63 @@ int WowLuaApi::SetQuestItemTooltip(lua_State* L, int64 Handle, bool bQuestLog)
 
     ShowQuestItemTooltip(L, Handle, (*Items)[Index].ItemId);
     return 0;
+}
+
+bool WowLuaApi::ShowQuestHyperlinkTooltip(lua_State* L, int64 Handle, uint32 QuestId)
+{
+    auto* C = GetContext(L);
+    if (!C || !C->FrameManager || !C->ConnectionManager) return false;
+    const auto* Quest = C->ConnectionManager->PacketHandler.QuestTemplates.Find(QuestId);
+    if (!Quest)
+    {
+        C->ConnectionManager->RequestQuestTemplate(QuestId);
+        return false;
+    }
+
+    auto& Frames = *C->FrameManager;
+
+    Frames.TooltipSetText(Handle, Quest->Title);
+    if (QuestById(C, QuestId))
+    {
+        lua_getglobal(L, "QUEST_TOOLTIP_ACTIVE");
+        const char* Label = lua_isstring(L, -1) ? lua_tostring(L, -1) : "You are on this quest";
+        Frames.TooltipAddLine(Handle, UTF8_TO_TCHAR(Label), 0.25f, 0.75f, 0.25f, false);
+        lua_pop(L, 1);
+    }
+    if (!Quest->Objectives.IsEmpty())
+    {
+        Frames.TooltipAddLine(Handle, TEXT(" "), 1.f, 1.f, 1.f, false);
+        Frames.TooltipAddLine(Handle, QuestText(C, Quest->Objectives), 1.f, 1.f, 1.f, true);
+    }
+    TArray<FString, TInlineAllocator<11>> Requirements;
+    if (!Quest->AreaDescription.IsEmpty()) Requirements.Add(QuestText(C, Quest->AreaDescription));
+    for (int32 I = 0; I < UE_ARRAY_COUNT(Quest->CreatureId); ++I)
+    {
+        if (!Quest->CreatureId[I] || !Quest->CreatureCount[I]) continue;
+        FString Name = Quest->ObjectiveText[I];
+        if (Name.IsEmpty())
+            if (const auto* Cached = WowMapUi::QuestObjectiveName(C, Quest->CreatureId[I])) Name = *Cached;
+        if (!Name.IsEmpty()) Requirements.Add(FString::Printf(TEXT("%s x%u"), *Name, Quest->CreatureCount[I]));
+    }
+    for (int32 I = 0; I < UE_ARRAY_COUNT(Quest->ItemId); ++I)
+    {
+        if (!Quest->ItemId[I] || !Quest->ItemCount[I]) continue;
+        if (const auto* Item = C->ConnectionManager->PacketHandler.ItemTemplates.Find(Quest->ItemId[I]))
+            Requirements.Add(FString::Printf(TEXT("%s x%u"), *Item->Name, Quest->ItemCount[I]));
+        else C->ConnectionManager->RequestItemTemplate(Quest->ItemId[I]);
+    }
+    if (!Requirements.IsEmpty())
+    {
+        Frames.TooltipAddLine(Handle, TEXT(" "), 1.f, 1.f, 1.f, false);
+        lua_getglobal(L, "QUEST_TOOLTIP_REQUIREMENTS");
+        const char* Label = lua_isstring(L, -1) ? lua_tostring(L, -1) : "Requirements";
+        Frames.TooltipAddLine(Handle, UTF8_TO_TCHAR(Label), 1.f, 1.f, 1.f, false);
+        lua_pop(L, 1);
+        for (const auto& Line : Requirements)
+            Frames.TooltipAddLine(Handle, TEXT(" - ") + Line, 1.f, 1.f, 1.f, true);
+    }
+    Frames.SetFrameVisible(Handle, true);
+    return true;
 }
 
 int WowLuaApi::SetQuestRewardSpellTooltip(lua_State* L, int64 Handle, bool bQuestLog)
@@ -313,7 +641,18 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"UnitSex",[](lua_State* S)->int { const auto* E=ResolveUnitToken(S); lua_pushinteger(S,E?E->GetFieldByte(UnitField::BYTES_0,2)+2:0); return 1; });
     RegisterPanel(L,"GetDailyQuestsCompleted",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; int32 Count=0; if(P) for(int32 I=0;I<25;++I) Count+=P->GetField(PlayerField::BASE+0x046C+I)!=0; lua_pushinteger(S,Count); return 1; });
     RegisterPanel(L,"GetMaxDailyQuests",[](lua_State* S)->int { lua_pushinteger(S,25); return 1; });
-    RegisterPanel(L,"GetAbandonQuestName",[](lua_State* S)->int { auto* C=GetContext(S); const auto* T=QuestData(C,SelectedQuest(C)); if(T) lua_pushstring(S,TCHAR_TO_UTF8(*T->Title)); else lua_pushnil(S); return 1; });
+    RegisterPanel(L,"GetAbandonQuestName",[](lua_State* S)->int {
+        auto* C = GetContext(S);
+        const auto* T = QuestData(C, C ? QuestById(C, C->AbandonQuestId) : nullptr);
+        if (T) lua_pushstring(S, TCHAR_TO_UTF8(*T->Title)); else lua_pushnil(S);
+        return 1;
+    });
+    RegisterPanel(L,"GetAbandonQuestItems",[](lua_State* S)->int {
+        const FString Items = AbandonItems(GetContext(S));
+        if (Items.IsEmpty()) return 0;
+        lua_pushstring(S, TCHAR_TO_UTF8(*Items));
+        return 1;
+    });
     RegisterPanel(L, "GetQuestLogPushable", [](lua_State* S)->int
     {
         auto* C = GetContext(S);
@@ -361,28 +700,135 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"RemoveTrackedAchievement",[](lua_State* S)->int { SetUiPreference(S,FString::Printf(TEXT("achievementWatch%d"),int32(luaL_checkinteger(S,1))),0); if(auto* C=GetContext(S); C && C->EventSystem) C->EventSystem->FireEvent(TEXT("TRACKED_ACHIEVEMENT_UPDATE")); return 0; });
     RegisterPanel(L,"IsTrackedAchievement",[](lua_State* S)->int { lua_pushboolean(S,GetUiPreference(S,FString::Printf(TEXT("achievementWatch%d"),int32(luaL_checkinteger(S,1))))!=0); return 1; });
     RegisterPanel(L,"GetQuestLogIsAutoComplete",[](lua_State* S)->int { auto* C=GetContext(S); const auto* T=QuestData(C,SelectedQuest(C,luaL_optinteger(S,1,0))); lua_pushboolean(S,T && (T->Flags&0x10000)); return 1; });
+    RegisterPanel(L, "ShiftQuestWatches", [](lua_State* S) -> int
+    {
+        const int32 From = luaL_checkinteger(S, 1), To = luaL_checkinteger(S, 2);
+        auto* C = GetContext(S);
+        if (!C || !C->ConnectionManager || From < 1 || To < 1) return 0;
+        SyncWatchedQuests(S, C);
+        auto& Order = C->QuestWatchOrder;
+        if (Order.IsValidIndex(From - 1) && Order.IsValidIndex(To - 1) && From != To)
+        {
+            const uint32 Quest = Order[From - 1];
+            Order.RemoveAt(From - 1, 1, EAllowShrinking::No);
+            Order.Insert(Quest, To - 1);
+        }
+        return 0;
+    });
+    RegisterPanel(L, "SortQuestWatches", [](lua_State* S) -> int
+    {
+        auto* C = GetContext(S);
+        bool bSorted = false;
+        if (C && C->ConnectionManager)
+        {
+            SyncWatchedQuests(S, C);
+            bSorted = SortWatchedQuests(C, TrackerSortMode(S));
+        }
+        lua_pushboolean(S, bSorted);
+        return 1;
+    });
     RegisterPanel(L,"GetNumQuestWatches",[](lua_State* S)->int { lua_pushinteger(S,QuestWatches(S).Num()); return 1; });
     RegisterPanel(L,"GetQuestIndexForWatch",[](lua_State* S)->int { const auto Rows=QuestWatches(S); const int32 I=luaL_checkinteger(S,1)-1; if(Rows.IsValidIndex(I)) lua_pushinteger(S,Rows[I]); else lua_pushnil(S); return 1; });
     RegisterPanel(L,"GetQuestWatchIndex",[](lua_State* S)->int { const int32 I=QuestWatches(S).Find(luaL_checkinteger(S,1)); if(I>=0) lua_pushinteger(S,I+1); else lua_pushnil(S); return 1; });
     RegisterPanel(L,"IsQuestWatched",[](lua_State* S)->int { lua_pushboolean(S,QuestWatches(S).Contains(luaL_checkinteger(S,1))); return 1; });
     RegisterPanel(L,"AddQuestWatch",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=SelectedQuest(C,luaL_checkinteger(S,1)); if(Q) { SetUiPreference(S,FString::Printf(TEXT("questWatch%u"),Q->QuestId),1); if(C->EventSystem) C->EventSystem->FireEvent(TEXT("QUEST_WATCH_UPDATE")); } return 0; });
-    RegisterPanel(L,"RemoveQuestWatch",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=SelectedQuest(C,luaL_checkinteger(S,1)); if(Q) { SetUiPreference(S,FString::Printf(TEXT("questWatch%u"),Q->QuestId),0); if(C->EventSystem) C->EventSystem->FireEvent(TEXT("QUEST_WATCH_UPDATE")); } return 0; });
-    RegisterPanel(L,"GetNumQuestLogEntries",[](lua_State* S)->int { auto* C=GetContext(S); const int32 Count=C && C->ConnectionManager?C->ConnectionManager->PacketHandler.QuestLog.Num():0; lua_pushinteger(S,Count); lua_pushinteger(S,Count); return 2; });
-    RegisterPanel(L,"SelectQuestLogEntry",[](lua_State* S)->int { Selection(S,TEXT("quest"),true); SelectedQuest(GetContext(S)); return 0; });
-    RegisterPanel(L,"GetQuestLogSelection",[](lua_State* S)->int { return Selection(S,TEXT("quest"),false); });
+    RegisterPanel(L,"RemoveQuestWatch",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=SelectedQuest(C,luaL_checkinteger(S,1)); if(Q) { SetUiPreference(S,FString::Printf(TEXT("questWatch%u"),Q->QuestId),0); C->QuestWatchOrder.Remove(Q->QuestId); if(C->EventSystem) C->EventSystem->FireEvent(TEXT("QUEST_WATCH_UPDATE")); } return 0; });
+    RegisterPanel(L, "CollapseQuestHeader", [](lua_State* S) -> int { return SetQuestHeaders(S, true); });
+    RegisterPanel(L, "ExpandQuestHeader", [](lua_State* S) -> int { return SetQuestHeaders(S, false); });
+    RegisterPanel(L, "GetQuestSortIndex", [](lua_State* S) -> int
+    {
+        auto* C = GetContext(S);
+        const auto* Row = QuestJournalRow(C, luaL_checkinteger(S, 1));
+        const int32 Group = Row ? Row->Group : 0;
+        // The stock watch link passes this result directly to ExpandQuestHeader.
+        const int32 Header = Group ? C->JournalRows.IndexOfByPredicate([Group](const auto& Entry)
+        {
+            return !Entry.QuestId && Entry.Group == Group;
+        }) + 1 : 0;
+        lua_pushinteger(S, Header);
+        return 1;
+    });
+    RegisterPanel(L, "GetNumQuestLogEntries", [](lua_State* S) -> int
+    {
+        auto* C = GetContext(S);
+        if (C && C->ConnectionManager) RefreshQuestJournal(C);
+        lua_pushinteger(S, C && C->ConnectionManager ? C->JournalVisibleCount : 0);
+        lua_pushinteger(S, C && C->ConnectionManager ? C->JournalSourceIds.Num() : 0);
+        return 2;
+    });
+    RegisterPanel(L,"SelectQuestLogEntry",[](lua_State* S)->int {
+        auto* C = GetContext(S);
+        const int32 Index = luaL_checkinteger(S, 1);
+        const auto* Quest = Index > 0 ? SelectedQuest(C, Index) : nullptr;
+        if (C) C->SelectedQuestId = Quest ? Quest->QuestId : 0;
+        return 0;
+    });
+    RegisterPanel(L,"GetQuestLogSelection",[](lua_State* S)->int {
+        auto* C = GetContext(S);
+        lua_pushinteger(S, C ? QuestLogIndex(C, C->SelectedQuestId) : 0);
+        return 1;
+    });
     RegisterPanel(L,"ToggleQuestLog",[](lua_State* S)->int { lua_getglobal(S,"ToggleFrame"); lua_getglobal(S,"QuestLogFrame"); lua_call(S,1,0); return 0; });
     RegisterPanel(L,"IsCurrentQuestFailed",[](lua_State* S)->int { const auto* Q=SelectedQuest(GetContext(S)); lua_pushboolean(S,Q && (Q->State&2)); return 1; });
     RegisterPanel(L,"GetQuestLogGroupNum",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); lua_pushinteger(S,Q?Q->Group:0); return 1; });
     RegisterPanel(L,"GetQuestGreenRange",[](lua_State* S)->int {
-        constexpr int32 GreenRange[] = {4,4,5,5,6,6,7,7,8,8,8,8,8,8,8,8,8,8,8,8};
         const auto* C = GetContext(S);
-        const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
-        const int32 Band = Player ? FMath::Clamp(Player->GetLevel() / 5, 0, int32(UE_ARRAY_COUNT(GreenRange)) - 1) : 0;
-        lua_pushinteger(S, Player ? GreenRange[Band] : 0);
+        lua_pushinteger(S, QuestGreenRange(C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr));
         return 1;
     });
+    RegisterPanel(L,"GetQuestLink",[](lua_State* S)->int {
+        auto* C = GetContext(S);
+        const int32 Index = luaL_checkinteger(S, 1);
+        const auto* Quest = Index > 0 ? SelectedQuest(C, Index) : nullptr;
+        const auto* T = QuestData(C, Quest);
+        if (!T || T->Title.IsEmpty()) return PushOptionalLink(S, {});
+        const auto* P = C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+        const int32 Level = T->Level == -1 && P ? P->GetLevel() : T->Level;
+        const int32 Delta = P ? Level - P->GetLevel() : 0;
+        const TCHAR* Color = Delta >= 5 ? TEXT("ffff2020") : Delta >= 3 ? TEXT("ffff8040") :
+            Delta >= -2 ? TEXT("ffffff00") : -Delta <= QuestGreenRange(P) ? TEXT("ff40c040") : TEXT("ff808080");
+        return PushOptionalLink(S, FString::Printf(TEXT("|c%s|Hquest:%u:%d|h[%s]|h|r"), Color, Quest->QuestId, T->Level, *T->Title));
+    });
+    RegisterPanel(L,"GetQuestLogItemLink",[](lua_State* S)->int {
+        auto* C = GetContext(S);
+        const char* Type = luaL_checkstring(S, 1);
+        const int32 Index = luaL_checkinteger(S, 2);
+        const auto* Items = QuestTooltipItems(C, Type, true);
+        if (!Items || Index < 1 || !Items->IsValidIndex(Index - 1)) return PushOptionalLink(S, {});
+        const uint32 Item = (*Items)[Index - 1].ItemId;
+        if (!Item) return PushOptionalLink(S, {});
+        C->ConnectionManager->RequestItemTemplate(Item);
+        return PushOptionalLink(S, C->ConnectionManager->PacketHandler.ItemTemplates.Contains(Item) ? ItemLinkForUi(C, Item) : FString());
+    });
+    RegisterPanel(L,"GetQuestLogSpellLink",[](lua_State* S)->int {
+        auto* C = GetContext(S);
+        const auto* T = QuestData(C, SelectedQuest(C));
+        if (!T || !T->RewardSpell) return PushOptionalLink(S, {});
+        const auto* Spell = FDbcStore::Get().Spells().GetById(T->RewardSpell);
+        return PushOptionalLink(S, Spell ? FString::Printf(TEXT("|cff71d5ff|Hspell:%u|h[%s]|h|r"),
+            T->RewardSpell, *Spell->SpellName) : FString());
+    });
     RegisterPanel(L,"GetQuestLogTitle",[](lua_State* S)->int {
-        auto* C=GetContext(S); const auto* Q=SelectedQuest(C,luaL_checkinteger(S,1)); const auto* T=QuestData(C,Q); if(!Q) { lua_pushnil(S); return 1; }
+        auto* C = GetContext(S);
+        const int32 Index = luaL_checkinteger(S, 1);
+        const auto* Row = QuestJournalRow(C, Index);
+        if (Row && !Row->QuestId)
+        {
+            lua_pushstring(S, TCHAR_TO_UTF8(*Row->Header));
+            lua_pushinteger(S, 0);
+            lua_pushnil(S);
+            lua_pushinteger(S, 0);
+            lua_pushinteger(S, 1);
+            if (C->CollapsedQuestGroups.Contains(Row->Group)) lua_pushinteger(S, 1);
+            else lua_pushnil(S);
+            lua_pushnil(S);
+            lua_pushnil(S);
+            lua_pushinteger(S, 0);
+            return 9;
+        }
+        const auto* Q = Row ? SelectedQuest(C, Index) : nullptr;
+        const auto* T = QuestData(C, Q);
+        if (!Q) { lua_pushnil(S); return 1; }
         lua_pushstring(S,TCHAR_TO_UTF8(*(T?T->Title:TEXT("Retrieving quest information...")))); const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr;
         lua_pushinteger(S,T && T->Level>0?T->Level:P?P->GetLevel():0); lua_pushnil(S); lua_pushinteger(S,T?T->Group:0); lua_pushnil(S); lua_pushnil(S);
         if(Q->State&2) lua_pushinteger(S,-1); else if(Q->State&1) lua_pushinteger(S,1); else lua_pushnil(S);
@@ -476,18 +922,17 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L, "GetQuestTimers", [](lua_State* S) -> int {
         auto* Context = GetContext(S);
         if (!Context || !Context->ConnectionManager) return 0;
-        const auto& Log = Context->ConnectionManager->PacketHandler.QuestLog;
-        if (!lua_checkstack(S, Log.Num())) return 0;
-        const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
-        int32 Count = 0;
-        for (const auto& Quest : Log)
-        {
-            const auto Remaining = QuestTimeLeft(Context, &Quest, Now);
-            if (!Remaining.IsSet()) continue;
-            lua_pushnumber(S, double(Remaining.GetValue()));
-            ++Count;
-        }
-        return Count;
+        const auto Timers = QuestTimers(Context);
+        if (!lua_checkstack(S, Timers.Num())) return 0;
+        for (const auto& Timer : Timers) lua_pushnumber(S, double(Timer.Remaining));
+        return Timers.Num();
+    });
+    RegisterPanel(L,"GetQuestIndexForTimer",[](lua_State* S)->int {
+        const int32 Index = luaL_checkinteger(S, 1);
+        const auto Timers = QuestTimers(GetContext(S));
+        if (Index > 0 && Timers.IsValidIndex(Index - 1)) lua_pushinteger(S, Timers[Index - 1].LogIndex);
+        else lua_pushnil(S);
+        return 1;
     });
     RegisterPanel(L,"GetNumSkillLines",[](lua_State* S)->int { lua_pushinteger(S,Skills(GetContext(S)).Num()); return 1; });
     RegisterPanel(L,"GetSkillLineInfo",[](lua_State* S)->int {
@@ -504,8 +949,22 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetGuildRosterSelection",[](lua_State* S)->int { return Selection(S,TEXT("guild"),false); });
     RegisterPanel(L,"GetAccountExpansionLevel",[](lua_State* S)->int { lua_pushinteger(S,2); return 1; });
     RegisterPanel(L,"HasKey",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; bool Found=false; if(P) for(int32 I=0; I<32; ++I) Found|=P->GetField64(PlayerField::BASE+0x015C+I*2)!=0; lua_pushboolean(S,Found); return 1; });
-    RegisterPanel(L,"SetAbandonQuest",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->SelectedRows.FindOrAdd(TEXT("abandonQuest"))=C->SelectedRows.FindRef(TEXT("quest")); return 0; });
-    RegisterPanel(L,"AbandonQuest",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) { const auto& Q=C->ConnectionManager->PacketHandler.QuestLog; const int32 I=C->SelectedRows.FindRef(TEXT("abandonQuest"))-1; if(Q.IsValidIndex(I)) C->ConnectionManager->SendQuestAbandon(Q[I].QuestId); } return 0; });
+    RegisterPanel(L,"SetAbandonQuest",[](lua_State* S)->int {
+        auto* C = GetContext(S);
+        const auto* Quest = SelectedQuest(C);
+        if (C) C->AbandonQuestId = Quest ? Quest->QuestId : 0;
+        return 0;
+    });
+    RegisterPanel(L,"AbandonQuest",[](lua_State* S)->int {
+        auto* C = GetContext(S);
+        if (C)
+        {
+            const uint32 Id = C->AbandonQuestId;
+            C->AbandonQuestId = 0;
+            if (QuestById(C, Id)) C->ConnectionManager->SendQuestAbandon(Id);
+        }
+        return 0;
+    });
     RegisterPanel(L,"SetActionBarToggles",[](lua_State* S)->int { for(int32 I=1;I<=4;++I) SetUiPreference(S,FString::Printf(TEXT("actionbar%d"),I),!lua_isnil(S,I) && lua_toboolean(S,I) && (!lua_isnumber(S,I) || lua_tonumber(S,I)!=0)); return 0; });
     RegisterPanel(L,"GetActionBarToggles",[](lua_State* S)->int { for(int32 I=1;I<=4;++I) { if(GetUiPreference(S,FString::Printf(TEXT("actionbar%d"),I))) lua_pushinteger(S,1); else lua_pushnil(S); } return 4; });
     RegisterPanel(L,"Quit",[](lua_State* S)->int { FWowSavedVariables::SaveAll(S); FPlatformMisc::RequestExit(false); return 0; });
@@ -513,7 +972,10 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"IsPlayerResolutionAvailable",[](lua_State* S)->int { const auto* Settings=UGameUserSettings::GetGameUserSettings(); lua_pushboolean(S,Settings && Settings->GetScreenResolution().X>=640); return 1; });
 }
 #else
+uint32 WowLuaApi::QuestJournalId(FWowLuaContext*, int32) { return 0; }
+int32 WowLuaApi::QuestJournalIndex(FWowLuaContext*, uint32) { return 0; }
 int WowLuaApi::SetQuestItemTooltip(lua_State*, int64, bool) { return 0; }
+bool WowLuaApi::ShowQuestHyperlinkTooltip(lua_State*, int64, uint32) { return false; }
 int WowLuaApi::SetQuestRewardSpellTooltip(lua_State*, int64, bool) { return 0; }
 void WowLuaApi::RegisterPanelApi(lua_State*) {}
 int32 WowLuaApi::GetUiPreference(lua_State*,const FString&,int32 Default) { return Default; }

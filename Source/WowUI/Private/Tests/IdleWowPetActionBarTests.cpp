@@ -45,7 +45,17 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
     Packets.OnPetBarUpdated.AddLambda([&Connection](const FWowPetActionBarState&) { Connection->RefreshPetActionCursor(); });
     const TArray<uint8> Guid = {0xAB, 0x89, 0x67, 0x45, 0x23, 0x01, 0x40, 0xF1};
     constexpr uint64 PetGuid = 0xF1400123456789ABULL;
-    auto& Pet = Packets.EntityManager.PromoteToTyped(PetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    constexpr uint32 PlayerGuid = 7;
+    auto& Entities = Packets.EntityManager;
+    Entities.LocalPlayerGuid = PlayerGuid;
+    auto& Player = Entities.PromoteToTyped(PlayerGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(UnitField::HEALTH, 100);
+    Player.SetField(UnitField::FACTIONTEMPLATE, 1);
+    Player.SetField(UnitField::SUMMON, uint32(PetGuid & MAX_uint32));
+    Player.SetField(UnitField::SUMMON + 1, uint32(PetGuid >> 32));
+    auto& Pet = Entities.PromoteToTyped(PetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Pet.SetField(UnitField::HEALTH, 100);
+    Pet.SetField(UnitField::SUMMONEDBY, PlayerGuid);
     TArray<uint8> PetSpells = Guid;
     PetSpells.Append({1,0, 0,0,0,0, 1,1, 0,0,
         2,0,0,7, 1,0,0,7, 0x65,0x43,0,0xC1, 0,0,0,1, 1,0,0,6,
@@ -133,11 +143,10 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
     Packets.HandlePacket(WowOpcode::SMSG_PET_SPELLS, PetSpells);
     TestFalse(TEXT("Resummoning the same pet cannot revive the old drag"), Connection->HasCursorPayload());
 
-    constexpr uint32 PlayerGuid = 7;
-    auto& Entities = Packets.EntityManager;
-    Entities.LocalPlayerGuid = PlayerGuid;
-    auto& Player = Entities.PromoteToTyped(PlayerGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
     Player.SetField(UnitField::BYTES_0, 9u << 8);
+    Pet.SetField(UnitField::SUMMONEDBY, 0);
+    Player.SetField(UnitField::SUMMON, 0);
+    Player.SetField(UnitField::SUMMON + 1, 0);
     Player.SetField(UnitField::CHARM, uint32(PetGuid & MAX_uint32));
     Player.SetField(UnitField::CHARM + 1, uint32(PetGuid >> 32));
     Pet.SetField(UnitField::CHARMEDBY, PlayerGuid);
@@ -164,6 +173,86 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
     Pet.SetField(UnitField::CHARMEDBY, 0);
     Expect(TEXT("Dismiss cannot abandon the Hunter pet after control is released"),
         TEXT("assert(not PetCanBeDismissed()); PetDismiss()"), Lua);
+    // Give the slash globals two eligible targets and no dependence on button order.
+    auto& NearSpider = Entities.PromoteToTyped(20, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    auto& FarSpider = Entities.PromoteToTyped(21, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    for (auto* Spider : {&NearSpider, &FarSpider})
+    {
+        Spider->Entry = 30;
+        Spider->SetField(UnitField::HEALTH, 100);
+        Spider->SetField(UnitField::FACTIONTEMPLATE, 14);
+    }
+    NearSpider.Movement.Position = FVector(5, 0, 0);
+    FarSpider.Movement.Position = FVector(9, 0, 0);
+    Packets.CreatureNameCache.Add(30, TEXT("Forest Spider"));
+    Connection->TargetGuid = FarSpider.Guid;
+    Context.FocusGuid = NearSpider.Guid;
+
+    Expect(TEXT("Default attack uses the owner's selected target"), TEXT("PetAttack()"), Lua,
+        WowOpcode::CMSG_PET_ACTION, {2,0,0,7, 21,0,0,0,0,0,0,0});
+    Expect(TEXT("Explicit unit token changes the pet's target only"), TEXT("PetAttack('focus')"), Lua,
+        WowOpcode::CMSG_PET_ACTION, {2,0,0,7, 20,0,0,0,0,0,0,0});
+    Expect(TEXT("A local name prefix resolves to the closest attackable unit"), TEXT("PetAttack('Forest')"), Lua,
+        WowOpcode::CMSG_PET_ACTION, {2,0,0,7, 20,0,0,0,0,0,0,0});
+    Expect(TEXT("Invalid names, exact prefix mismatch and friendly target never fall back to selection"),
+        TEXT("PetAttack('Missing'); PetAttack('Forest',true); PetAttack('player')"), Lua);
+    TestTrue(TEXT("The owner's selected target is unchanged"), Connection->TargetGuid == FarSpider.Guid);
+
+    Expect(TEXT("Stay updates the pet panel and is untargeted"),
+        TEXT("PetWait()"), Lua,
+        WowOpcode::CMSG_PET_ACTION, {0,0,0,7, 0,0,0,0,0,0,0,0});
+    TestEqual(TEXT("Stay updates cached command state"), Packets.PetActionBar.CommandState, uint8(WowPetCommand::STAY));
+    Expect(TEXT("Follow is untargeted"), TEXT("PetFollow()"), Lua,
+        WowOpcode::CMSG_PET_ACTION, {1,0,0,7, 0,0,0,0,0,0,0,0});
+    TestEqual(TEXT("Follow updates cached command state"), Packets.PetActionBar.CommandState, uint8(WowPetCommand::FOLLOW));
+    Expect(TEXT("The existing Follow button uses the same packet path"),
+        TEXT("assert(GetPetActionInfo(2)=='PET_ACTION_FOLLOW'); PetActionButton_OnClick(TestButton(2),'LeftButton')"), Lua,
+        WowOpcode::CMSG_PET_ACTION, {1,0,0,7, 0,0,0,0,0,0,0,0});
+    Expect(TEXT("Aggressive uses reaction 2"), TEXT("PetAggressiveMode()"), Lua,
+        WowOpcode::CMSG_PET_ACTION, {2,0,0,6, 0,0,0,0,0,0,0,0});
+    TestEqual(TEXT("Aggressive updates cached reaction"), Packets.PetActionBar.ReactState, uint8(WowPetReactState::AGGRESSIVE));
+    Expect(TEXT("Defensive uses reaction 1"), TEXT("PetDefensiveMode()"), Lua,
+        WowOpcode::CMSG_PET_ACTION, {1,0,0,6, 0,0,0,0,0,0,0,0});
+    TestTrue(TEXT("The existing defensive button lights up"), Lua.ExecuteString(TEXT("assert(select(5,GetPetActionInfo(5)))")));
+    Expect(TEXT("Passive uses reaction 0"), TEXT("PetPassiveMode()"), Lua,
+        WowOpcode::CMSG_PET_ACTION, {0,0,0,6, 0,0,0,0,0,0,0,0});
+    TestEqual(TEXT("Passive updates cached reaction"), Packets.PetActionBar.ReactState, uint8(WowPetReactState::PASSIVE));
+
+    auto& Bar = Packets.PetActionBar;
+    constexpr uint32 GrowlRank2 = 14916;
+    Bar.KnownSpells.Add(GrowlRank2);
+    Bar.KnownSpellActions.FindOrAdd(GrowlRank2).SetPackedData(0x81000000u | GrowlRank2);
+    Bar.ActionSlots[3].SetPackedData(0x81000000u | GrowlRank2);
+    Expect(TEXT("Named autocast enables the highest owned rank"),
+        TEXT("EnableSpellAutocast('Growl'); assert(select(2,GetSpellAutocast('Growl')) and select(7,GetPetActionInfo(4)))"), Lua,
+        WowOpcode::CMSG_PET_SPELL_AUTOCAST, {0x44,0x3A,0,0,1});
+    Expect(TEXT("A repeated explicit enable resends true and never toggles off"),
+        TEXT("EnableSpellAutocast(3, BOOKTYPE_PET); assert(select(7,GetPetActionInfo(4)))"), Lua,
+        WowOpcode::CMSG_PET_SPELL_AUTOCAST, {0x44,0x3A,0,0,1});
+    Expect(TEXT("Explicit rank text addresses the unassigned lower rank"),
+        TEXT("DisableSpellAutocast('Growl(Rank 1)'); assert(select(7,GetPetActionInfo(4)))"), Lua,
+        WowOpcode::CMSG_PET_SPELL_AUTOCAST, {0x59,0x0A,0,0,0});
+    Expect(TEXT("Named toggle sends false on the enabled rank"),
+        TEXT("ToggleSpellAutocast('Growl'); assert(not select(2,GetSpellAutocast(3, BOOKTYPE_PET)) and not select(7,GetPetActionInfo(4)))"), Lua,
+        WowOpcode::CMSG_PET_SPELL_AUTOCAST, {0x44,0x3A,0,0,0});
+    Expect(TEXT("Unknown spell names and invalid book slots are ignored"),
+        TEXT("EnableSpellAutocast('Missing'); EnableSpellAutocast(3,'spell'); DisableSpellAutocast(99,'pet')"), Lua);
+
+    Pet.SetField(UnitField::SUMMONEDBY, PlayerGuid + 1);
+    Expect(TEXT("A stale pet roster cannot command or configure a unit owned by another player"),
+        TEXT("PetFollow(); PetAttack('focus'); EnableSpellAutocast('Growl')"), Lua);
+    Pet.SetField(UnitField::SUMMONEDBY, PlayerGuid);
+    Bar.Flags = 0x0800;
+    Expect(TEXT("A vehicle bar cannot consume ordinary pet globals"),
+        TEXT("PetWait(); PetAggressiveMode(); EnableSpellAutocast('Growl')"), Lua);
+    Bar.Flags = 0;
+    Pet.SetField(UnitField::HEALTH, 0);
+    Expect(TEXT("A dead pet cannot receive movement, attack or stance commands"),
+        TEXT("PetWait(); PetAttack('focus'); PetDefensiveMode()"), Lua);
+    Pet.SetField(UnitField::HEALTH, 100);
+    Packets.HandlePacket(WowOpcode::SMSG_PET_SPELLS, {0,0,0,0,0,0,0,0});
+    Expect(TEXT("Without a bar none of the slash globals send packets"),
+        TEXT("PetWait(); PetFollow(); PetAttack(); PetPassiveMode(); DisableSpellAutocast('Growl')"), Lua);
     return true;
 }
 #endif

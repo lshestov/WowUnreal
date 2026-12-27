@@ -2,6 +2,8 @@
 #include "WowPetDismiss.h"
 #include "Formats/Dbc/DbcStore.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogWowPetCommands, Log, All);
+
 namespace
 {
 constexpr uint32 PetSpellIdMask = 0x00FFFFFFu;
@@ -76,6 +78,67 @@ bool UWowConnectionManager::CanEditPetActionBar() const
     const auto* Pet = PacketHandler.EntityManager.Find(Bar.PetGuid);
     return State == EWowSessionState::WorldInGame && PacketHandler.OnSendPacket.IsBound()
         && Bar.HasActionBar() && Pet && Pet->IsUnit() && !(Pet->GetField(UnitField::FLAGS) & UnitFlagPossessed);
+}
+
+bool UWowConnectionManager::CanCommandPet() const
+{
+    const auto* Player = PacketHandler.EntityManager.GetLocalPlayer();
+    const auto* Pet = PacketHandler.EntityManager.Find(PacketHandler.PetActionBar.PetGuid);
+    if (!CanEditPetActionBar() || !PacketHandler.HasOrdinaryPetActionBar() || !Player || !Pet ||
+        Player->GetField64(UnitField::CHARMEDBY)) return false;
+
+    const uint64 FarSight = Player->GetField64(PlayerField::FARSIGHT);
+    const uint64 Charmer = Pet->GetField64(UnitField::CHARMEDBY);
+    const uint64 Owner = Charmer ? Charmer : Pet->GetField64(UnitField::SUMMONEDBY);
+    return Owner == Player->Guid && (!FarSight || FarSight == Pet->Guid);
+}
+
+void UWowConnectionManager::SendPetActionBarSlot(int32 SlotIndex, int64 InTargetGuid)
+{
+    const auto* Slot = PacketHandler.PetActionBar.GetSlot(SlotIndex);
+    if (Slot) SendPetAction(*Slot, InTargetGuid ? InTargetGuid : TargetGuid, SlotIndex);
+}
+
+void UWowConnectionManager::SendPetCommand(uint8 ActionType, uint32 ActionId, uint64 Target)
+{
+    const bool bOrder = ActionType == WowPetActionType::COMMAND && ActionId <= WowPetCommand::ATTACK;
+    const bool bReaction = ActionType == WowPetActionType::REACTION && ActionId <= WowPetReactState::AGGRESSIVE;
+    if ((!bOrder && !bReaction) || !CanCommandPet()) return;
+
+    const auto* Pet = PacketHandler.EntityManager.FindUnit(PacketHandler.PetActionBar.PetGuid);
+    if (!Pet || Pet->IsDead() || (bOrder && ActionId == WowPetCommand::ATTACK && !Target)) return;
+
+    FWowPetActionSlot Action;
+    Action.SetPackedData((uint32(ActionType) << 24) | ActionId);
+    SendPetAction(Action, Target, INDEX_NONE);
+}
+
+void UWowConnectionManager::SendPetAction(const FWowPetActionSlot& Action, uint64 Target, int32 SlotIndex)
+{
+    auto& Bar = PacketHandler.PetActionBar;
+    if (State != EWowSessionState::WorldInGame || !PacketHandler.OnSendPacket.IsBound() ||
+        !Bar.PetGuid || !Action.IsUsable()) return;
+
+    if (!Action.IsSpell() && (!Action.IsCommand() || Action.ActionId != WowPetCommand::ATTACK)) Target = 0;
+    TArray<uint8> Payload;
+    Payload.Reserve(20);
+    AppendValue(Payload, Bar.PetGuid);
+    AppendValue(Payload, Action.PackedData);
+    AppendValue(Payload, Target);
+    PacketHandler.OnSendPacket.Execute(WowOpcode::CMSG_PET_ACTION, Payload);
+    UE_LOG(LogWowPetCommands, Log, TEXT("Sent CMSG_PET_ACTION slot=%d pet=%llu packed=0x%08X target=%llu"),
+        SlotIndex, Bar.PetGuid, Action.PackedData, Target);
+
+    if (Action.IsReaction())
+    {
+        Bar.ReactState = uint8(Action.ActionId);
+        PacketHandler.OnPetBarUpdated.Broadcast(Bar);
+    }
+    else if (Action.IsCommand() && (Action.ActionId == WowPetCommand::FOLLOW || Action.ActionId == WowPetCommand::STAY))
+    {
+        Bar.CommandState = uint8(Action.ActionId);
+        PacketHandler.OnPetBarUpdated.Broadcast(Bar);
+    }
 }
 
 bool UWowConnectionManager::HasCursorPetActionPayload() const
@@ -220,12 +283,12 @@ void UWowConnectionManager::SetPetActionAutocast(int32 SlotIndex)
     PacketHandler.OnPetBarUpdated.Broadcast(Bar);
 }
 
-void UWowConnectionManager::SetPetSpellAutocast(uint32 SpellId)
+void UWowConnectionManager::SetPetSpellAutocast(uint32 SpellId, TOptional<bool> Enabled)
 {
     auto& Bar = PacketHandler.PetActionBar;
     auto* Action = Bar.KnownSpellActions.Find(SpellId);
-    if (!CanEditPetActionBar() || !Action || !Action->IsAutocastCapable()) return;
-    const bool bNewEnabled = !Action->IsAutocastEnabled();
+    if (!CanCommandPet() || !Action || !Action->IsAutocastCapable()) return;
+    const bool bNewEnabled = Enabled.Get(!Action->IsAutocastEnabled());
     const uint32 Packed = WithAutocast(*Action, bNewEnabled);
     TArray<uint8> Payload;
     Payload.Reserve(13);
@@ -233,6 +296,8 @@ void UWowConnectionManager::SetPetSpellAutocast(uint32 SpellId)
     AppendValue(Payload, SpellId);
     Payload.Add(uint8(bNewEnabled));
     PacketHandler.OnSendPacket.Execute(WowOpcode::CMSG_PET_SPELL_AUTOCAST, Payload);
+    UE_LOG(LogWowPetCommands, Log, TEXT("Sent CMSG_PET_SPELL_AUTOCAST pet=%llu spell=%u enabled=%d"),
+        Bar.PetGuid, SpellId, int32(bNewEnabled));
     Action->SetPackedData(Packed);
     for (auto& Slot : Bar.ActionSlots)
     {

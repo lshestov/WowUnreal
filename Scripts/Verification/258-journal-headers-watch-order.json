@@ -1,0 +1,34 @@
+{
+  "description": "Use the stock tracker to reopen a collapsed Westfall quest and verify the journal header and watch ordering on three real quests.",
+  "qaClass": 1,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"journalDoesNotAbandonQuests","direction":"tx","opcode":"0194","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,GetNumQuestLogEntries())==0); function QAQuestRow(id) for i=1,50 do if select(9,GetQuestLogTitle(i))==id then return i end end end; function QAHeader(name) for i=1,GetNumQuestLogEntries() do local t,_,_,_,h=GetQuestLogTitle(i); if h and t==name then return i end end end; function QAWatch(i) return select(9,GetQuestLogTitle(assert(GetQuestIndexForWatch(i)))) end; function QAQuestAdd(id) SendChatMessage('.quest add '..id..' '..UnitName('player'),'SAY') end; QAPriorSort=tonumber(GetCVar('trackerSorting')); WatchFrame_SetSorting(nil,WATCHFRAME_SORT_MANUAL); QAQuestAdd(151)"},
+    {"op":"wait_quest","id":151,"timeout":15},
+    {"op":"lua","code":"QAQuestAdd(62)"},
+    {"op":"wait_quest","id":62,"timeout":15},
+    {"op":"lua","code":"QAQuestAdd(33)"},
+    {"op":"wait_quest","id":33,"timeout":15},
+    {"op":"lua_wait","condition":"QAHeader('Westfall') and QAHeader('Elwynn Forest') and QAHeader('Northshire Valley') and GetNumQuestLogEntries()==6 and select(2,GetNumQuestLogEntries())==3 and GetNumQuestWatches()==3","timeout":12},
+    {"op":"input_key","name":"L","event":"press"},
+    {"op":"input_key","name":"L","event":"release"},
+    {"op":"lua","code":"assert(QuestLogFrame:IsVisible()); CollapseQuestHeader(QAHeader('Westfall')); assert(GetNumQuestLogEntries()==5 and QAQuestRow(151)>5 and select(6,GetQuestLogTitle(QAHeader('Westfall')))); assert(IsQuestWatched(QAQuestRow(151)) and QAWatch(1)==151)"},
+    {"op":"capture","name":"01-westfall-header-collapsed"},
+    {"op":"lua","code":"local index=assert(GetQuestWatchIndex(QAQuestRow(151))); WatchFrameLinkButtonTemplate_OnLeftClick({type='QUEST',index=index},'LeftButton'); assert(GetNumQuestLogEntries()==6 and GetQuestLogSelection()==QAQuestRow(151) and not select(6,GetQuestLogTitle(QAHeader('Westfall')))); WatchFrame_SetSorting(nil,WATCHFRAME_SORT_DIFFICULTY_LOW); assert(QAWatch(1)==33 and QAWatch(2)==62 and QAWatch(3)==151)"},
+    {"op":"capture","name":"02-westfall-reopened-sorted-low"},
+    {"op":"lua","code":"WatchFrame_SetSorting(nil,WATCHFRAME_SORT_DIFFICULTY_HIGH); assert(QAWatch(1)==151 and QAWatch(2)==62 and QAWatch(3)==33); WatchFrame_SetSorting(nil,WATCHFRAME_SORT_MANUAL); ShiftQuestWatches(1,3); WatchFrame_Update(); assert(QAWatch(1)==62 and QAWatch(2)==33 and QAWatch(3)==151); assert(GetQuestLogSelection()==QAQuestRow(151))"},
+    {"op":"capture","name":"03-manual-watch-order"},
+    {"op":"lua","code":"WatchFrame_SetSorting(nil,QAPriorSort)"}
+  ]
+}

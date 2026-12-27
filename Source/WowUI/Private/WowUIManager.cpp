@@ -158,6 +158,7 @@ void UWowUIManager::Deinitialize()
 {
 	if (ConnectionManager)
 	{
+        ConnectionManager->ClassifySelection.Unbind();
         auto& CalendarPackets = ConnectionManager->PacketHandler;
         CalendarPackets.OnCalendarEventCreated.RemoveAll(this);
         CalendarPackets.OnCalendarEventClosed.RemoveAll(this);
@@ -740,6 +741,49 @@ FLinearColor UWowUIManager::GetUnitSelectionColor(uint64 Guid) const
     return WowLuaApi::UnitSelectionColor(UIContext,Unit);
 }
 
+bool UWowUIManager::MatchesTargetSearch(UWowConnectionManager& Connection, uint64 Searcher, uint64 Candidate,
+    EWowTargetSearch Search)
+{
+    auto& Handler = Connection.PacketHandler;
+    auto& Entities = Handler.EntityManager;
+    const auto* From = Entities.FindUnit(Searcher);
+    const auto* Unit = Entities.FindUnit(Candidate);
+    if (!From || !Unit || From == Unit) return false;
+    if ((Unit->GetField(UnitField::FLAGS) & 0x02000000u) &&
+        !(Candidate == Entities.GetLocalPetGuid() && Unit->GetField64(UnitField::CREATEDBY) == Entities.LocalPlayerGuid))
+        return false;
+    if (!Unit->IsPlayer())
+        if (const auto* Type = Handler.CreatureTypes.Find(Unit->Entry); Type && FDbcStore::Get().ExcludesNearestTarget(*Type))
+            return false;
+
+    FWowLuaContext Context;
+    Context.ConnectionManager = &Connection;
+    Context.EntityManager = &Entities;
+    switch (Search)
+    {
+    case EWowTargetSearch::Any:
+        return true;
+    case EWowTargetSearch::EnemyPlayer:
+        if (!Unit->IsPlayer()) return false;
+        [[fallthrough]];
+    case EWowTargetSearch::Enemy:
+        return !Unit->IsDead() && !(Unit->GetDynamicFlags() & WowDynFlags::DEAD)
+            && WowLuaApi::CanUnitAttack(&Context, From, Unit);
+    case EWowTargetSearch::FriendPlayer:
+        if (!Unit->IsPlayer()) return false;
+        [[fallthrough]];
+    case EWowTargetSearch::Friend:
+        return Unit->GetHealth() > 0 && WowLuaApi::UnitReactionRank(&Context, From, Unit) >= 5;
+    case EWowTargetSearch::Party:
+    case EWowTargetSearch::Raid:
+        if (Candidate == Entities.LocalPlayerGuid) return true;
+        if (const auto* Member = Handler.GroupInfo.FindMember(Candidate))
+            return Search == EWowTargetSearch::Raid || Member->Group == Handler.GroupInfo.SelfSubgroup;
+        return false;
+    }
+    return false;
+}
+
 void UWowUIManager::MapCommand(int32 Command)
 {
     if(!LuaVM) return;
@@ -873,6 +917,7 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 {
 	if (ConnectionManager && ConnectionManager != InConnectionManager)
 	{
+        ConnectionManager->ClassifySelection.Unbind();
         auto& CalendarPackets = ConnectionManager->PacketHandler;
         CalendarPackets.OnCalendarEventCreated.RemoveAll(this);
         CalendarPackets.OnCalendarEventClosed.RemoveAll(this);
@@ -904,6 +949,17 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
 	}
 	if (UIContext && ConnectionManager)
 	{
+        ConnectionManager->ClassifySelection.BindWeakLambda(this, [this](uint64 Guid)
+        {
+            const auto* Player = UIContext->EntityManager->GetLocalPlayer();
+            const auto* Unit = UIContext->EntityManager->Find(Guid);
+            if (Unit && Unit->GetHealth() > 0 && !(Unit->GetField(UnitField::DYNAMIC_FLAGS) & WowDynFlags::DEAD)
+                && WowLuaApi::CanUnitAttack(UIContext, Player, Unit))
+                return UWowConnectionManager::ESelectionRelation::Enemy;
+            if (Unit && WowLuaApi::UnitReactionRank(UIContext, Player, Unit) >= 5)
+                return UWowConnectionManager::ESelectionRelation::Friend;
+            return UWowConnectionManager::ESelectionRelation::None;
+        });
         auto& CalendarPackets = ConnectionManager->PacketHandler;
         CalendarPackets.OnCalendarEventCreated.RemoveAll(this);
         CalendarPackets.OnCalendarEventCreated.AddWeakLambda(this, [this]

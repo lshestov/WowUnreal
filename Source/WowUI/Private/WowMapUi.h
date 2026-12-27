@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Formats/Dbc/MapUiDbc.h"
 struct FWowLuaContext;
+struct FWowQuestLogEntry;
 
 struct FWowMapBlob
 {
@@ -53,6 +54,7 @@ uint32 CurrentFloor(FWowLuaContext* Context);
 struct FQuestShape {uint32 Quest=0; TArray<int32> Objectives; TArray<FVector2D> Points;};
 struct FQuestIcon {uint32 Quest=0; int32 LogIndex=0,Objective=-1; bool Complete=false; FVector2D Point=FVector2D(-1,-1);};
 TArray<FQuestIcon> QuestIcons(FWowLuaContext* Context);
+double QuestWatchDistance(FWowLuaContext* Context, const FWowQuestLogEntry& Quest);
 uint32 QuestDestination(FWowLuaContext* Context,uint32 Quest,uint32& Floor);
 TArray<FQuestShape> QuestShapes(FWowLuaContext* Context,const FWowMapBlob& Style);
 bool Contains(const TArray<FVector2D>& Points,const FVector2D& Point);

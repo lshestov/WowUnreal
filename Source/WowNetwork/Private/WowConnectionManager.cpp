@@ -458,9 +458,29 @@ void UWowConnectionManager::SendSetSelection(int64 InTargetGuid)
     SetSelectionAndUpdateMelee(InTargetGuid);
 }
 
+void UWowConnectionManager::ForgetSelectionHistory(uint64 Guid)
+{
+    if (SelectionHistory.Previous == Guid) SelectionHistory.Previous = 0;
+    if (SelectionHistory.LastEnemy == Guid) SelectionHistory.LastEnemy = 0;
+    if (SelectionHistory.LastFriend == Guid) SelectionHistory.LastFriend = 0;
+}
+
 bool UWowConnectionManager::SetSelectionAndUpdateMelee(int64 InTargetGuid)
 {
     const bool bTargetChanged = TargetGuid != InTargetGuid;
+    if (bTargetChanged)
+    {
+        SelectionHistory.Previous = uint64(TargetGuid);
+        if (InTargetGuid && ClassifySelection.IsBound())
+        {
+            switch (ClassifySelection.Execute(uint64(InTargetGuid)))
+            {
+            case ESelectionRelation::Enemy: SelectionHistory.LastEnemy = uint64(InTargetGuid); break;
+            case ESelectionRelation::Friend: SelectionHistory.LastFriend = uint64(InTargetGuid); break;
+            case ESelectionRelation::None: break;
+            }
+        }
+    }
     TargetGuid = InTargetGuid;
     if (!WorldSocket.IsValid()) return false;
 
@@ -1668,51 +1688,6 @@ void UWowConnectionManager::SendRequestPetInfo()
     UE_LOG(LogWowNet, Verbose, TEXT("Sent CMSG_REQUEST_PET_INFO"));
 }
 
-void UWowConnectionManager::SendPetActionBarSlot(int32 SlotIndex, int64 InTargetGuid)
-{
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
-
-    const FWowPetActionSlot* Slot = PacketHandler.PetActionBar.GetSlot(SlotIndex);
-    if (!Slot || !Slot->IsUsable() || PacketHandler.PetActionBar.PetGuid == 0)
-    {
-        return;
-    }
-
-    uint64 Target = static_cast<uint64>(InTargetGuid != 0 ? InTargetGuid : TargetGuid);
-    if (!Slot->IsSpell() && (!Slot->IsCommand() || Slot->ActionId != WowPetCommand::ATTACK))
-    {
-        Target = 0;
-    }
-
-    TArray<uint8> Data;
-    Data.Reserve(sizeof(uint64) + sizeof(uint32) + sizeof(uint64));
-
-    const uint64 PetGuid = PacketHandler.PetActionBar.PetGuid;
-    const uint32 PackedData = Slot->PackedData;
-    Data.Append(reinterpret_cast<const uint8*>(&PetGuid), sizeof(PetGuid));
-    Data.Append(reinterpret_cast<const uint8*>(&PackedData), sizeof(PackedData));
-    Data.Append(reinterpret_cast<const uint8*>(&Target), sizeof(Target));
-
-    WorldSocket->SendPacket(WowOpcode::CMSG_PET_ACTION, Data);
-
-    if (Slot->IsReaction())
-    {
-        PacketHandler.PetActionBar.ReactState = static_cast<uint8>(Slot->ActionId);
-        PacketHandler.OnPetBarUpdated.Broadcast(PacketHandler.PetActionBar);
-    }
-    else if (Slot->IsCommand())
-    {
-        if (Slot->ActionId == WowPetCommand::FOLLOW || Slot->ActionId == WowPetCommand::STAY)
-        {
-            PacketHandler.PetActionBar.CommandState = static_cast<uint8>(Slot->ActionId);
-            PacketHandler.OnPetBarUpdated.Broadcast(PacketHandler.PetActionBar);
-        }
-    }
-
-    UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_PET_ACTION slot=%d pet=%llu packed=0x%08X target=%llu"),
-        SlotIndex, PetGuid, PackedData, Target);
-}
-
 void UWowConnectionManager::SendRequestRaidTargetIcons()
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
@@ -1988,6 +1963,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.EntityManager.Clear();
     PacketHandler.EntityManager.LocalPlayerGuid = 0;
     TargetGuid = 0;
+    SelectionHistory = {};
     ActionBarPage = 1;
     CursorPayload = FCursorPayloadState();
     PacketHandler.LocalAutoRepeatSpell = 0;

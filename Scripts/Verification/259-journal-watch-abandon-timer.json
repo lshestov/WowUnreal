@@ -1,0 +1,38 @@
+{
+  "description": "Use the stock tracker abandon confirmation and watch a real quest timer tooltip. Preserve the staged quest across a selection change, verify exactly one removal, and let Torch Tossing expire.",
+  "qaClass": 1,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"warningDoesNotSendRemoval","phase":"journal-preview","direction":"tx","opcode":"0194","minCount":0,"maxCount":0},
+    {"name":"confirmSendsOneQuestSlot","phase":"journal-confirm","direction":"tx","opcode":"0194","minBytes":1,"maxBytes":1,"minCount":1,"maxCount":1},
+    {"name":"realQuestTimeout","phase":"journal-timer","direction":"rx","opcode":"0197","minBytes":4,"maxBytes":4,"minCount":1,"maxCount":1}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and select(2,GetNumQuestLogEntries())==0 and GetItemCount(1528)==0); function QAQuestRow(id) for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==id then return i end end end; function QAQuestAdd(id) SendChatMessage('.quest add '..id..' '..UnitName('player'),'SAY') end; QAQuestAdd(62)"},
+    {"op":"wait_quest","id":62,"timeout":15},
+    {"op":"lua","code":"QAQuestAdd(151)"},
+    {"op":"wait_quest","id":151,"timeout":15},
+    {"op":"lua","code":"SendChatMessage('.additem 1528 1','SAY')"},
+    {"op":"lua_wait","condition":"QAQuestRow(62) and QAQuestRow(151) and GetQuestLogTitle(QAQuestRow(151))=='Poor Old Blanchy' and GetItemCount(1528)==1 and GetItemInfo(1528)=='Handful of Oats'","timeout":12},
+    {"op":"lua","code":"print('QA_MOVE journal-preview'); SelectQuestLogEntry(QAQuestRow(62)); local w=GetQuestWatchIndex(QAQuestRow(151)); assert(w); WatchFrame_AbandonQuest(nil,w,nil,false); assert(GetQuestLogSelection()==QAQuestRow(62)); assert(GetAbandonQuestName()=='Poor Old Blanchy' and GetAbandonQuestItems()=='Handful of Oats'); QAPopup=StaticPopup_Visible('ABANDON_QUEST_WITH_ITEMS'); assert(QAPopup); QAPopup=assert(_G[QAPopup]); assert(QAPopup:IsVisible()); local text=_G[QAPopup:GetName()..'Text']:GetText(); assert(text:find('Poor Old Blanchy',1,true) and text:find('Handful of Oats',1,true)); assert(GetItemCount(1528)==1)"},
+    {"op":"capture","name":"01-tracker-abandon-warning"},
+    {"op":"lua","code":"print('QA_MOVE journal-confirm'); assert(QAPopup.which=='ABANDON_QUEST_WITH_ITEMS'); _G[QAPopup:GetName()..'Button1']:Click()"},
+    {"op":"wait_quest_removed","id":151,"timeout":15},
+    {"op":"lua_wait","condition":"QAQuestRow(62) and not QAQuestRow(151) and GetItemCount(1528)==0","timeout":12},
+    {"op":"lua","code":"print('QA_MOVE journal-timer'); QAQuestAdd(11731)"},
+    {"op":"lua_wait","condition":"(function() local i=GetQuestIndexForTimer(1); local line=WATCHFRAME_TIMERLINES[2]; return i and i==QAQuestRow(11731) and GetQuestLogTitle(i)=='Torch Tossing' and GetQuestTimers()>15 and line and line:IsVisible() and line:GetScript('OnEnter') end)()","timeout":15},
+    {"op":"lua","code":"local i=assert(GetQuestIndexForTimer(1)); assert(GetQuestLink(i):find('|Hquest:11731:-1|h[Torch Tossing]',1,true)); local line=WATCHFRAME_TIMERLINES[2]; line:GetScript('OnEnter')(line); assert(GameTooltip:IsVisible() and GameTooltip:NumLines()>=3 and GameTooltipTextLeft1:GetText()=='Torch Tossing')"},
+    {"op":"capture","name":"02-real-watch-timer-hover"},
+    {"op":"lua","code":"GameTooltip:Hide()"},
+    {"op":"lua_wait","condition":"(function() local row=QAQuestRow(11731); return row and select(7,GetQuestLogTitle(row))==-1 and not GetQuestIndexForTimer(1) and select('#',GetQuestTimers())==0 end)()","timeout":55},
+    {"op":"capture","name":"03-timer-expired"}
+  ]
+}
