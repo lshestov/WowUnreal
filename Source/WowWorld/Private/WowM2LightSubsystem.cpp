@@ -100,7 +100,7 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
     if(Model && !Model->Lights.IsEmpty())
     {
         FTransform Local=P.Local;
-        if(auto* Mesh=FWowDoodadManager::GetOrCreateStaticMesh(P.Path,P.Mpq,P.Cache))
+        if(auto* Mesh=FWowDoodadManager::GetOrCreateStaticMesh(P.Path,P.Mpq,P.Cache,true))
         {
             auto* Visual=NewObject<UStaticMeshComponent>(Owner); Owner->AddInstanceComponent(Visual); Visual->SetupAttachment(Anchor); Visual->SetRelativeTransform(Local);
             Visual->SetMobility(EComponentMobility::Movable); Visual->SetStaticMesh(Mesh); Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -120,7 +120,7 @@ void UWowM2LightSubsystem::ProcessPending(const FVector& Focus)
         auto& Visual=WmoVisuals.FindOrAdd(P.Anchor).FindOrAdd(P.Path);
         if(!Visual.IsValid())
         {
-            if(auto* Mesh=FWowDoodadManager::GetOrCreateStaticMesh(P.Path,P.Mpq,P.Cache))
+            if(auto* Mesh=FWowDoodadManager::GetOrCreateStaticMesh(P.Path,P.Mpq,P.Cache,true))
             {
                 auto* Instanced=NewObject<UInstancedStaticMeshComponent>(Owner);
                 Owner->AddInstanceComponent(Instanced);

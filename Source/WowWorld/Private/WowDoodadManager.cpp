@@ -312,6 +312,8 @@ UTexture2D* FWowDoodadManager::LoadBlpTexture(const FString& Path, FMpqManager* 
 
 namespace
 {
+constexpr uint16 M2BlendAlphaKey = 1;
+
 struct FMaterialBatch
 {
     int32 StartIndex;
@@ -350,7 +352,6 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
 
     const TArray<FMaterialBatch> Batches = GetMaterialBatches(Model);
     const FMaterialParameterInfo TextureParameter(TEXT("Layer0Texture"));
-    constexpr uint16 M2BlendAlphaKey = 1;
     constexpr uint16 M2BlendAdd = 4; // Source-alpha additive.
     constexpr uint16 M2Unlit = 0x1; // CM2SceneRender::SetupLighting.
     const int32 StandSequence = Model.Animations.IndexOfByPredicate([](const FM2AnimSequence& Sequence)
@@ -395,7 +396,7 @@ void WowDoodadMaterials::ApplyWmoPropMaterial(UStaticMeshComponent& Component, c
 }
 
 UStaticMesh* FWowDoodadManager::CreateStaticMeshFromM2(const FM2Data& Data, const FString& M2Path,
-                                                         FMpqManager* Mpq, FWowAssetCache* Cache)
+                                                         FMpqManager* Mpq, FWowAssetCache* Cache, bool bUseAlphaKeyMips)
 {
     if (Data.Vertices.Num() == 0 || Data.Indices.Num() == 0)
     {
@@ -500,11 +501,18 @@ UStaticMesh* FWowDoodadManager::CreateStaticMeshFromM2(const FM2Data& Data, cons
         for (int32 BatchIdx = 0; BatchIdx < Batches.Num(); ++BatchIdx)
         {
             const FMaterialBatch& Batch = Batches[BatchIdx];
+            const bool bUseAuthoredMips = bUseAlphaKeyMips && Batch.BlendMode == M2BlendAlphaKey;
+            const auto LoadTexture = [&](const FString& Path)
+            {
+                return bUseAuthoredMips
+                    ? FWowTerrainMaterial::LoadBlpTexture(Path, Mpq, Cache, true)
+                    : LoadBlpTexture(Path, Mpq, Cache);
+            };
             UTexture2D* Tex = nullptr;
 
             if (Batch.TextureIndex >= 0 && Batch.TextureIndex < Data.TexturePaths.Num())
             {
-                Tex = LoadBlpTexture(Data.TexturePaths[Batch.TextureIndex], Mpq, Cache);
+                Tex = LoadTexture(Data.TexturePaths[Batch.TextureIndex]);
             }
 
             // If texture failed to load, try alternate paths
@@ -515,20 +523,20 @@ UStaticMesh* FWowDoodadManager::CreateStaticMeshFromM2(const FM2Data& Data, cons
 
                 // Try 1: look in the M2 model's own directory
                 FString M2Dir = FPaths::GetPath(M2Path);
-                Tex = LoadBlpTexture(M2Dir / TexFilename, Mpq, Cache);
+                Tex = LoadTexture(M2Dir / TexFilename);
 
                 // Try 2: Interface/ textures often have duplicates in World/ paths
                 if (!Tex && FailedPath.Contains(TEXT("Interface"), ESearchCase::IgnoreCase))
                 {
                     // Try the StormWind passive doodads directory (common for Elwynn trees)
-                    Tex = LoadBlpTexture(FString(TEXT("World/Generic/Human/Passive Doodads/StormWind/")) + TexFilename, Mpq, Cache);
+                    Tex = LoadTexture(FString(TEXT("World/Generic/Human/Passive Doodads/StormWind/")) + TexFilename);
                 }
 
                 // Try 3: look in parent directories of the M2
                 if (!Tex)
                 {
                     FString ParentDir = FPaths::GetPath(M2Dir);
-                    Tex = LoadBlpTexture(ParentDir / TexFilename, Mpq, Cache);
+                    Tex = LoadTexture(ParentDir / TexFilename);
                 }
             }
 
@@ -555,26 +563,32 @@ UStaticMesh* FWowDoodadManager::CreateStaticMeshFromM2(const FM2Data& Data, cons
     return StaticMesh;
 }
 
-UStaticMesh* FWowDoodadManager::GetOrCreateStaticMesh(const FString& M2Path, FMpqManager* Mpq, FWowAssetCache* Cache)
+UStaticMesh* FWowDoodadManager::GetOrCreateStaticMesh(const FString& M2Path, FMpqManager* Mpq, FWowAssetCache* Cache,
+                                                    bool bWmoProp)
 {
     if (!Mpq || !Cache) return nullptr;
 
     FString NormalizedPath = M2Path.ToLower();
     NormalizedPath.ReplaceInline(TEXT("/"), TEXT("\\"));
 
-    // Check cache first
-    UStaticMesh* Cached = Cache->FindMesh(NormalizedPath);
-    if (Cached) return Cached;
+    // WMO placement already parsed the model. Only its AlphaKey passes need
+    // a separate cached mesh with materials that reference the authored mips.
+    TSharedPtr<FM2Data> M2Data = bWmoProp ? GetOrParseM2(M2Path, Mpq) : nullptr;
+    const bool bUseAlphaKeyMips = M2Data && M2Data->RenderPasses.ContainsByPredicate([&](const FM2RenderPass& Pass)
+    {
+        return Pass.BlendMode == M2BlendAlphaKey && M2Data->TexturePaths.IsValidIndex(Pass.TextureIndex) &&
+            !M2Data->TexturePaths[Pass.TextureIndex].IsEmpty();
+    });
+    const FString CacheKey = bUseAlphaKeyMips ? FString(TEXT("WmoAlphaKey:")) + NormalizedPath : NormalizedPath;
+    if (UStaticMesh* Cached = Cache->FindMesh(CacheKey)) return Cached;
 
-    // Parse M2
-    TSharedPtr<FM2Data> M2Data = GetOrParseM2(M2Path, Mpq);
+    if (!bWmoProp) M2Data = GetOrParseM2(M2Path, Mpq);
     if (!M2Data || !M2Data->bIsValid) return nullptr;
 
-    // Create static mesh
-    UStaticMesh* SM = CreateStaticMeshFromM2(*M2Data, M2Path, Mpq, Cache);
+    UStaticMesh* SM = CreateStaticMeshFromM2(*M2Data, M2Path, Mpq, Cache, bUseAlphaKeyMips);
     if (SM)
     {
-        Cache->CacheMesh(NormalizedPath, SM);
+        Cache->CacheMesh(CacheKey, SM);
         UE_LOG(LogWowDoodad, Log, TEXT("Created StaticMesh for %s (%d verts)"), *M2Path, M2Data->Vertices.Num());
     }
 

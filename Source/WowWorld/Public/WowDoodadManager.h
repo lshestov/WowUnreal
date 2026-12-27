@@ -43,7 +43,8 @@ public:
         const TArray<FString>& DoodadPaths, FMpqManager* Mpq, FWowAssetCache* Cache);
 
     /** Get or create a UStaticMesh from M2 data (cached in asset cache) */
-    static UStaticMesh* GetOrCreateStaticMesh(const FString& M2Path, FMpqManager* Mpq, FWowAssetCache* Cache);
+    static UStaticMesh* GetOrCreateStaticMesh(const FString& M2Path, FMpqManager* Mpq, FWowAssetCache* Cache,
+                                           bool bWmoProp = false);
 
     /** Check if an M2 model should use skeletal mesh (has bones + animation data) */
     static bool ShouldUseSkeletalMesh(const FM2Data& Data);
@@ -70,5 +71,5 @@ private:
 
     /** Create a UStaticMesh from M2 geometry data */
     static UStaticMesh* CreateStaticMeshFromM2(const FM2Data& Data, const FString& M2Path,
-                                                FMpqManager* Mpq, FWowAssetCache* Cache);
+                                                FMpqManager* Mpq, FWowAssetCache* Cache, bool bUseAlphaKeyMips);
 };

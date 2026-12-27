@@ -28,6 +28,12 @@ Sample means over 9 × 9 pixels in the four-yard view, rounded to the nearest by
 
 The yellow lamp glass and the blue halo are visible. WMO M2 batches respect unlit materials, additive texture weights and the AlphaKey threshold of 224/255. The Kalidar lamp at roughly 118 yards now also starts its particle emitter. WMO props use their existing 150-yard loading radius. Standalone game objects retain 50 yards. The shared budget remains 16 visible candidates, closest first. A visible component need not have been rendered in the preceding frame. `WowUnreal.Lighting.WmoEmitterSelection` checks the boundary, hidden components and selection in reverse distance order. The blue lamp remains dimmer than the reference and the character still has excess red.
 
+### AlphaKey at distance
+
+The Kalidar casing uses nine BLP levels. Sampling only the first at a distance replaced small transparent gaps with opaque pixels, obscuring the source behind them. WMO AlphaKey passes now load the original mip chain and use trilinear filtering. Their mesh and texture cache entries are separate from regular placements. The editor test binds both variants in the same cache and checks that repeated placements reuse the correct mesh. The additive and opaque lamp passes retain their original texture policy.
+
+In the 15 × 15 region around (1044,225) in `02-four`, the mean blue channel increased from 97.0 to 128.4. The number of pixels above 120 increased from 53 to 156. The second framing at (980,262) gave 102.2 to 130.4. The reference around (1074,210) is brighter at 201.7. The samples cover the centre of the lamp at one animation phase. In the approach sequence use W four times for 1.25 seconds each, keeping the same orientation. Compare the rope, light core and silhouette against the distant frame before returning through the gate.
+
 ## World material layers
 
 Use 1280 × 900 in the packaged client. Run [Dalaran](../Scripts/Verification/Fixtures/dalaran-reflections.json) and [Forge of Souls](../Scripts/Verification/Fixtures/forge-of-souls-reflections.json) separately with WowPerformanceTestGameMode. Run [the Dalaran lighting cases](../Scripts/Verification/Fixtures/dalaran-lighting.json) with WowLightingTestGameMode, which now resumes streaming at the first camera position after selecting the map. The original lighting capture stalled without producing its first frame.

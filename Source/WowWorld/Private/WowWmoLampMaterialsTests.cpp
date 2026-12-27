@@ -3,6 +3,7 @@
 #include "WowAssetCache.h"
 #include "WowDoodadManager.h"
 #include "WowDoodadMaterials.h"
+#include "WowTerrainMaterial.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
@@ -48,9 +49,16 @@ bool FWowWmoLampMaterialsTest::RunTest(const FString&)
         {
             const FString& AuthoredPath = Model.TexturePaths[TextureIndex];
             TestEqual(TEXT("Lamp batch names the expected BLP"), AuthoredPath.ToLower(), TexturePath.ToLower());
+            UTexture2D* Expected = bExpectedAlphaKey
+                ? FWowTerrainMaterial::LoadBlpTexture(AuthoredPath, &Mpq, &Cache, true)
+                : Cache.FindTexture(AuthoredPath);
             TestTrue(*FString::Printf(TEXT("Lamp material binds the loaded BLP %s"), *AuthoredPath),
-                Material->GetTextureParameterValue(TextureParameter, Texture) &&
-                Texture && Texture == Cache.FindTexture(AuthoredPath));
+                Material->GetTextureParameterValue(TextureParameter, Texture) && Texture && Texture == Expected);
+            if (TestNotNull(TEXT("Texture for the active lamp pass"), Expected))
+            {
+                TestEqual(TEXT("Only WMO AlphaKey samples the authored mip chain"), Expected->GetNumMips(),
+                    bExpectedAlphaKey ? 9 : 1);
+            }
         }
         float Unlit = -1.f;
         TestTrue(TEXT("Lamp batch reads the authored Unlit bit"),
@@ -92,7 +100,7 @@ bool FWowWmoLampMaterialsTest::RunTest(const FString&)
     };
 
     const auto Stormwind = FWowDoodadManager::GetOrParseM2(StormwindLamp, &Mpq);
-    auto* StormwindMesh = FWowDoodadManager::GetOrCreateStaticMesh(StormwindLamp, &Mpq, &Cache);
+    auto* StormwindMesh = FWowDoodadManager::GetOrCreateStaticMesh(StormwindLamp, &Mpq, &Cache, true);
     if (!TestTrue(TEXT("Load both Stormwind lamp passes"), Stormwind && Stormwind->RenderPasses.Num() == 2) ||
         !TestNotNull(TEXT("Build Stormwind lamp mesh"), StormwindMesh)) return false;
     auto* Single = NewObject<UStaticMeshComponent>();
@@ -104,9 +112,25 @@ bool FWowWmoLampMaterialsTest::RunTest(const FString&)
         TEXT("Dungeons/Textures/Doodads/StormwindLampGlass.blp"), 1.f);
 
     const auto Kalidar = FWowDoodadManager::GetOrParseM2(KalidarLamp, &Mpq);
-    auto* KalidarMesh = FWowDoodadManager::GetOrCreateStaticMesh(KalidarLamp, &Mpq, &Cache);
+    auto* BaseMesh = FWowDoodadManager::GetOrCreateStaticMesh(KalidarLamp, &Mpq, &Cache);
+    auto* KalidarMesh = FWowDoodadManager::GetOrCreateStaticMesh(KalidarLamp, &Mpq, &Cache, true);
     if (!TestTrue(TEXT("Load all three Kalidar lamp passes"), Kalidar && Kalidar->RenderPasses.Num() == 3) ||
         !TestNotNull(TEXT("Build Kalidar lamp mesh"), KalidarMesh)) return false;
+    if (!TestNotNull(TEXT("The ordinary Kalidar mesh is available separately"), BaseMesh)) return false;
+    TestTrue(TEXT("WMO AlphaKey uses a distinct cached mesh"), KalidarMesh != BaseMesh);
+    TestTrue(TEXT("A subsequent WMO placement reuses that mesh"),
+        FWowDoodadManager::GetOrCreateStaticMesh(KalidarLamp, &Mpq, &Cache, true) == KalidarMesh);
+    TestTrue(TEXT("An ordinary placement reuses the ordinary mesh"),
+        FWowDoodadManager::GetOrCreateStaticMesh(KalidarLamp, &Mpq, &Cache) == BaseMesh);
+    const int32 AlphaKeyIndex = Kalidar->RenderPasses[0].TextureIndex;
+    if (!TestTrue(TEXT("Kalidar AlphaKey has an authored BLP"), Kalidar->TexturePaths.IsValidIndex(AlphaKeyIndex))) return false;
+    const FString& AlphaKeyPath = Kalidar->TexturePaths[AlphaKeyIndex];
+    UTexture2D* BaseTexture = Cache.FindTexture(AlphaKeyPath);
+    UTexture* BaseBound = nullptr;
+    TestTrue(TEXT("Ordinary mesh retains its original base-only BLP despite the WMO cache entry"),
+        BaseTexture && BaseTexture->GetNumMips() == 1 && BaseMesh->GetMaterial(0) &&
+        BaseMesh->GetMaterial(0)->GetTextureParameterValue(TextureParameter, BaseBound) && BaseBound == BaseTexture);
+
     auto* Instanced = NewObject<UInstancedStaticMeshComponent>();
     Instanced->SetStaticMesh(KalidarMesh);
     Instanced->SetNumCustomDataFloats(4);
