@@ -1,0 +1,24 @@
+{
+  "description": "Check the stock 12340 multiline Lua Error window with raw color codes and a synthetic message.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "ActionButton1 and ActionButton1:IsVisible() and BasicScriptErrors and geterrorhandler() == _ERRORMESSAGE",
+      "timeout": 24
+    },
+    {
+      "op": "lua",
+      "code": "if not IsAddOnLoaded('Blizzard_DebugTools') then assert(LoadAddOn('Blizzard_DebugTools')) end\nassert(ScriptErrorsFrame and ScriptErrorsFrameScrollFrameText and not DEBUG_DEBUGTOOLS)\nQAScriptColorSetting = GetCVar('scriptErrors')\nSetCVar('scriptErrors', true)\nlocal message = 'QA stock multiline color probe'\nassert(geterrorhandler()(message) == message)\nlocal box = ScriptErrorsFrameScrollFrameText\nlocal raw = box:GetText()\nassert(ScriptErrorsFrame:IsShown() and box:IsVisible())\nassert(raw:find('|cffffd200Message:|cffffffff', 1, true) and raw:find(message, 1, true))\nassert(box:GetCursorPosition() == 0)\nprint('QA script colors: stock debug window visible with original raw format')"
+    },
+    {
+      "op": "capture",
+      "name": "01-script-error-colors"
+    },
+    {
+      "op": "lua",
+      "code": "ScriptErrorsFrame:Hide()\nSetCVar('scriptErrors', QAScriptColorSetting)\nQAScriptColorSetting = nil"
+    }
+  ]
+}

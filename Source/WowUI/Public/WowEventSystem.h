@@ -62,6 +62,7 @@ public:
     void FireExperienceGain(class FWowPacketHandler& Packets, const struct FWowExperienceGain& Gain);
     void FirePetSpellNotice(uint32 SpellId, bool bLearned);
     void FirePetTameFailure(uint8 Reason);
+    void FirePetCooldownUpdate();
 
 	/** Compile a script handler for a frame and store the Lua function reference */
 	void SetFrameScript(int64 Handle, const FString& ScriptName, const FString& Code);

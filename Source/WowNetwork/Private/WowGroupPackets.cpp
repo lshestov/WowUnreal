@@ -142,6 +142,7 @@ void FWowPacketHandler::HandleGroupList(FPacketReader& R)
         const bool New=!RemoteGroupMembers.Contains(Member.Guid);
         auto& State=RemoteGroupMembers.FindOrAdd(Member.Guid); State.Player.Guid=Member.Guid; State.Player.TypeMask=WowTypeMask::UNIT|WowTypeMask::PLAYER;
         State.Status=(State.Status&~uint16(1))|Member.Status; State.Player.SetField(UnitField::FLAGS,State.Player.GetField(UnitField::FLAGS)|8);
+        if (!(State.Status & WowGroupMemberStatus::ONLINE)) State.VehicleSeat=0;
         if(const auto* Identity=PlayerIdentities.Find(Member.Guid))
         {Byte(State.Player,UnitField::BYTES_0,0,Identity->Race); Byte(State.Player,UnitField::BYTES_0,1,Identity->Class); Byte(State.Player,UnitField::BYTES_0,2,Identity->Gender);}
         PlayerNameCache.Add(Member.Guid,Member.Name); CacheGroupUnit(Member.Guid);
@@ -163,7 +164,7 @@ void FWowPacketHandler::ParsePartyMemberStats(FPacketReader& R,bool Full)
     uint64 Guid=0; if(!Packed(R,Guid) || !R.CanRead(4)) return; const uint32 Mask=R.ReadU32();
     if(!GroupInfo.FindMember(Guid) || !Mask || (Mask&~0xfffffu)) return;
     FWowRemoteGroupMember State=RemoteGroupMembers.FindRef(Guid); State.Player.Guid=Guid; State.Player.TypeMask=WowTypeMask::UNIT|WowTypeMask::PLAYER;
-    if(Full) {Byte(State.Player,UnitField::BYTES_0,3,0); State.Player.Auras.Reset(); State.Pet=FWowUnitEntity(); State.PetName.Empty();}
+    if(Full) {Byte(State.Player,UnitField::BYTES_0,3,0); State.Player.Auras.Reset(); State.VehicleSeat=0; State.Pet=FWowUnitEntity(); State.PetName.Empty();}
     const auto U32=[&](uint32 Flag,FWowEntity& E,uint16 Field)->bool {if(!(Mask&Flag)) return true; if(!R.CanRead(4)) return false; E.SetField(Field,R.ReadU32()); return true;};
     const auto U16=[&](uint32 Flag,FWowEntity& E,uint16 Field)->bool {if(!(Mask&Flag)) return true; if(!R.CanRead(2)) return false; E.SetField(Field,R.ReadU16()); return true;};
     const auto Power=[&](uint32 Flag,FWowEntity& E)->bool {if(!(Mask&Flag)) return true; if(!R.CanRead(1)) return false; const uint8 Type=R.ReadU8(); if(Type>6) return false; Byte(E,UnitField::BYTES_0,3,Type); return true;};
@@ -197,6 +198,7 @@ void FWowPacketHandler::ParsePartyMemberStats(FPacketReader& R,bool Full)
     const uint8 PetPower=State.Pet.GetPowerTypeId();
     if(!U16(0x10000,State.Pet,UnitField::POWER1+PetPower) || !U16(0x20000,State.Pet,UnitField::MAXPOWER1+PetPower) || !Auras(0x40000,State.Pet)) return;
     if(Mask&0x80000) {if(!R.CanRead(4)) return; State.VehicleSeat=R.ReadU32();}
+    if (!(State.Status & WowGroupMemberStatus::ONLINE)) State.VehicleSeat=0;
     if(R.Remaining()) return;
     State.Player.SetField(UnitField::FLAGS,State.Player.GetField(UnitField::FLAGS)|8);
     Byte(State.Player,UnitField::BYTES_2,1,uint8(((State.Status&2)?1:0)|((State.Status&0x10)?4:0)));

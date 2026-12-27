@@ -279,7 +279,7 @@ const FNumericOption EffectOptions[]={
     {TEXT("texturefilteringmode"),TEXT("1"),0,5}, {TEXT("weatherdensity"),TEXT("2"),0,3},
     // The character renderer currently builds the 512x512 (2^9) Wrath atlas.
     {TEXT("componenttexturelevel"),TEXT("9"),8,9}, {TEXT("specular"),TEXT("0"),0,1},
-    {TEXT("ffxglow"),TEXT("1"),0,1}, {TEXT("ffxdeath"),TEXT("1"),0,1},
+    {TEXT("ffx"),TEXT("1"),0,1}, {TEXT("ffxglow"),TEXT("1"),0,1}, {TEXT("ffxdeath"),TEXT("1"),0,1},
     {TEXT("ffxnetherworld"),TEXT("1"),0,1}, {TEXT("ffxspecial"),TEXT("1"),0,1},
     {TEXT("projectedtextures"),TEXT("0"),0,1}
 };
@@ -304,7 +304,7 @@ FString SettingValue(const FString& Name,const FString& Value)
 {
     if (Name == UseUiScale.Name || Name == DesktopGamma || IsPresentationOption(Name)
         || Name == CameraWater.Name || Name == CameraInvert.Name
-        || Name == StopAutoAttackOnTargetChange.Name || Name == AutoSelfCast.Name)
+        || Name == StopAutoAttackOnTargetChange.Name || Name == AutoSelfCast.Name || Name == TEXT("ffx"))
         return Value.ToBool() || FCString::Atoi(*Value) != 0 ? TEXT("1") : TEXT("0");
     if(const auto* Option=NumericOption(Name))
     {
@@ -563,6 +563,7 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
     auto* W=SettingsWorld ? SettingsWorld : World(L); if(!W) return;
     if(auto* Render=W->GetSubsystem<UWowRenderSettings>())
     {
+        if(Name==TEXT("ffx")) { Render->bFullScreenEffects = Value.ToBool(); return; }
         if(Name==TEXT("ffxdeath")) { Render->bDeathEffect = Value.ToBool(); return; }
         if(Name==TEXT("ffxnetherworld")) { Render->bNetherEffect = Value.ToBool(); return; }
         if(Name==TEXT("ffxspecial")) { Render->bSpecialEffect = Value.ToBool(); return; }
@@ -803,7 +804,7 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
     FString FixLag = DisplayDefault(FixLagName);
     Preference(L, FixLagName, FixLag);
     ApplyNative(L, FixLagName, SettingValue(FixLagName, FixLag), SettingsWorld);
-    for (const TCHAR* Key : {TEXT("ffxdeath"), TEXT("ffxnetherworld"), TEXT("ffxspecial")})
+    for (const TCHAR* Key : {TEXT("ffx"), TEXT("ffxdeath"), TEXT("ffxnetherworld"), TEXT("ffxspecial")})
     {
         FString Effect = TEXT("1");
         Preference(L, Key, Effect);

@@ -64,7 +64,11 @@ private:
     friend class FIdleWowPartyInvitePacketTest;
     friend class FWowBagItemOpeningTest;
     friend class FWowQuestWorldItemTargetTest;
+    friend class FWowDuelCommandsTest;
     friend class FWowAutoSelfCastTest;
+    friend class FWowPlayerActionPickupTest;
+    friend class FWowMultiCastActionSlotTest;
+    friend class FWowActionButtonTransitionTest;
 #endif
     void DispatchToGameThread(TFunction<void(FWowWorldSocket&)> Callback);
     TWeakPtr<FWowWorldSocket, ESPMode::ThreadSafe> CallbackOwner;

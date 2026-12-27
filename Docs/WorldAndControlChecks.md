@@ -14,6 +14,10 @@ The room range was 43.75 to 350 yards with exponent 1.5. At 350 ms D3D12 had 307
 
 On the final A7A5EA3F8D1B build after the depth change, D3D12 had 305 active pixels, 38 overlapping and mean error 0.858. D3D11 had 373 active pixels, 53 overlapping and mean error 1.015. Both had p95 of 3 codes and both control rectangles stayed inactive. The strict per-category two-code test still fails on D3D11. Its single darkened channel was six codes lower.
 
+### Upscaling control
+
+The six-code drop above reproduced on both D3D11 and D3D12 at 1233 ms with seed 500, SDR, 1280 × 900 and indoor fog disabled. At (918, 296), drawing the blue layer changed green from 104 to 98. With the default upscaler, one green sample in the 29 × 30 lamp rectangle at (902, 283) dropped by more than three codes. The D3D12 control changed only `r.Upscale.Quality` to 0. No channel dropped by more than one code anywhere in that rectangle. Gamma alone left the drop in place. The residual depends on the image reconstruction filter. The normal rendering path keeps the user's filter and the lamp material unchanged. The original two-code limit still fails with the normal filter at this phase.
+
 ### Cost of reading scene color
 
 For an A/B build, regenerate the WMO additive material in a scratch Development stage with `-WowWmoPropAddOnly -WowAuditWmoAdditiveVariants` and cook the additional linear control there. The optional control material is excluded from the normal source tree. Run [the Hyjal sweep](../Scripts/Verification/Fixtures/hyjal-additive-cost.json) twice at 1280 × 900 on D3D12, 120 FPS cap, VSync off, and the same emitter phase and seed. Include `-trace=gpu,frame,bookmark -NoTraceTail -tracefile=<absolute path>` and add `-WowAuditWmoAddWithoutSceneColor` only on the control. In Unreal Insights export GPU timing events to events.csv with ThreadName, TimerName, StartTime, EndTime, Duration and Depth beside frames.csv and runtime.json. Run [Measure-SceneColor.py](../Scripts/Verification/Measure-SceneColor.py) with the normal and linear capture folders. Check the images for actual instances even if the instance counter is correct.
@@ -48,7 +52,11 @@ On A7A5EA3F8D1B, the red gain on the near wall was 1.35, 1.35 and 1.36 codes. Th
 
 ## Area sky selection
 
-[The Outland route](../Scripts/Verification/IsolatedInteractions/sky-authored.json) follows Light, LightParams and LightSkybox through the source archives. Verify the list in the probe, including the archive checks, at 907 realm minutes. Of the 124 skybox records the two single-region views used no model in Shattrath and model 7 in Hellfire, at both 177 and 1277 far clip. At (1450, 2400, 300) models 10 and 7 had weights 0.19838 and 0.80823, within 0.001 of the independent table calculation. Returning to Shattrath cleared the list. Selection alone does not draw the sky models or verify the appearance of the original sky. The minimap at the high overlap position showed a mostly black tile. Check the original map coverage there first.
+[The Outland route](../Scripts/Verification/IsolatedInteractions/sky-authored.json) follows Light, LightParams and LightSkybox through the source archives. Verify the list in the probe, including the archive checks, at 907 realm minutes. Of the 124 skybox records the two single-region views used no model in Shattrath and model 7 in Hellfire, at both 177 and 1277 far clip. At (1450, 2400, 300) models 10 and 7 had weights 0.19838 and 0.80823, within 0.001 of the independent table calculation. Returning to Shattrath cleared the list. Selection alone does not draw the sky models or verify the appearance of the original sky.
+
+### Minimap coverage above the void
+
+Use [252](../Scripts/Verification/252-minimap-boundary.json) and run [Verify-MinimapBoundary.py](../Scripts/Verification/Verify-MinimapBoundary.py) on the capture folder. The source tiles are mostly black here. The southern strip and road at zoom 0 and the void at zoom 5 distinguish legitimate absence of land from missing tiles. Wrapping the tile's edge into its opposite side leaked 68 colored pixels along the seam. Clamping addresses on minimap tiles removed all 68 while retaining 296 colored samples along the shore. At zoom 5 the void control had no colored samples and the Hellfire land control at zoom 0 had 1350.
 
 ## Skin color controls
 
@@ -63,6 +71,12 @@ Compare the [receding route](../Scripts/Verification/Fixtures/northrend-sail-dis
 The [Golden Gryphon case](../Scripts/Verification/245-gryphon-hover-variations.json) uses the normal takeoff and a deterministic input to the variation selector. The two 2-second clips have weights 28672 and 4095. The client played 41/0 → 41/1 → 41/0 on the same actor. Four captures show both upper poses of the less frequent clip and the return to the first. The same choice logic runs for remote mounts in automation. The reference images lack a synchronized animation clock, so this confirms variation choice and timing only.
 
 A second look at the Hyjal glow controls found that the head, shoulders and cloak shifted vertically by three to four pixels between idle frames. Across six comparisons in two builds the two background edges matched with zero displacement and at most 0.55 codes mean absolute error per channel. Correcting for the pose brought the scalp below 2.5 codes relative to the CPU glow pass. The absolute color difference against the original remains open.
+
+The [phase-matched capture](../Scripts/Verification/IsolatedInteractions/hyjal-paired-skin-phase.json) uses the same stationary warrior. Run [Verify-HyjalGlow.py](../Scripts/Verification/Verify-HyjalGlow.py) with the directory containing the four PNGs and probe.json. On C148D85A92BF all four samples landed in Stand 0 at 748.10–748.61 ms. The scalp and both background edges needed zero displacement. At (641.5, 435.5) the player mesh contributed at 399 cm, ahead of the WMO at 1781 cm. The 11 material slots retained a room weight of 1 and area fill 0.78777. Comparing the final enabled image against a CPU replay of the disabled image gave scalp mean absolute RGB errors of 0.395, 0.395 and 0.630 codes. Both shoulders, the cloak and the three static controls stayed below 0.86 codes on each channel. These measurements isolate glow on the UE scene.
+
+A second control used a fresh 12340 profile, the same warrior and the same camera. The addon captured six 1280 × 900 TGA images 2.667 s apart at 19:26 in Hyjal Summit, facing 2.53 radians, far clip 450. The recorded glow states were 1, 0, 0, 1, 1, 0. For the UE repeat, set both time steps and the expected clock to 1166 minutes. All observed material slots had room weight 1.
+
+Against the median of the three original disabled images, UE's disabled image on 18046886CFF7 measured +19.07, +10.16, +20.26 codes on the scalp. The left shoulder differed by +16.01, +9.88, +19.38 and the right by +18.49, +7.59, +17.77. The floor differed by −0.68, −1.07, −0.85. The fixed scalp window's mean absolute RGB error against the CPU glow replay was 0.36, 0.46, 0.84. There is a color difference before glow. The original does not expose the active animation phase. The closest disabled silhouette is frame 02 and world edges still differ in position by up to 17 pixels vertically. Check projection and character lighting inputs separately before changing tint.
 
 ## Live interface and movement checks
 

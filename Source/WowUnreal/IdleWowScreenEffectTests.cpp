@@ -7,6 +7,7 @@
 #include "Misc/Parse.h"
 #include "Mpq/MpqManager.h"
 #include "WowPacketHandler.h"
+#include "WowNetherEffectState.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowScreenEffectTest, "WowUnreal.World.ScreenEffect.OriginalDataAndPriority",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -77,6 +78,10 @@ bool FIdleWowScreenEffectTest::RunTest(const FString&)
 
     ApplyAura(5, 42786);
     TestEqual(TEXT("Echo of Ymiron reads the screen effect from the second spell effect"), SelectedID(0), 221u);
+    double AuraUpdatedAt = 0.;
+    IdleWowScreenEffect::Select(&Player, 0, &Dbc.Spells(), Effects, &AuraUpdatedAt);
+    TestTrue(TEXT("The selected screen effect carries the selected aura's update time"),
+        AuraUpdatedAt > 0. && AuraUpdatedAt == Player.Auras[5].UpdatedAt);
     ApplyAura(14, 50220, 0x0A);
     ApplyAura(3, 51671);
     ApplyAura(20, 41425);
@@ -108,6 +113,38 @@ bool FIdleWowScreenEffectTest::RunTest(const FString&)
     TestEqual(TEXT("Clearing the ghost bit restores invisibility"), SelectedID(0), 81u);
     Player.SetField(PlayerField::FIELD_BYTES2, 0);
     TestEqual(TEXT("Clearing the invisibility bit restores the default filter"), SelectedID(0), 0u);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowNetherEffectStateTest, "WowUnreal.World.ScreenEffect.NetherCvars",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowNetherEffectStateTest::RunTest(const FString&)
+{
+    FWowNetherEffectState Nether;
+    const FColor Dark(0x4c, 0x4c, 0x63);
+    Nether.SetApplication({221, 12.}, true);
+    TestEqual(TEXT("A fresh Nether application with ffx enabled picks a white fog source"),
+        Nether.GetFogColor().ToFColorSRGB(), FColor::White);
+    Nether.Advance(.75f);
+    Nether.SetApplication({221, 12.}, false);
+    TestEqual(TEXT("Disabling ffx under the same application preserves the fog source"),
+        Nether.GetFogColor().ToFColorSRGB(), FColor::White);
+    TestEqual(TEXT("Time off the render path does not restart the Nether clock"), Nether.GetActiveSeconds(), .75f);
+    Nether.Advance(.25f);
+    TestEqual(TEXT("Resuming the pass advances from the retained age"), Nether.GetActiveSeconds(), 1.f);
+
+    Nether.SetApplication({221, 13.}, false);
+    TestEqual(TEXT("Reapplying the same screen effect with ffx disabled samples the authored RGB"),
+        Nether.GetFogColor().ToFColorSRGB(), Dark);
+    TestEqual(TEXT("A new application starts fading from zero"), Nether.GetActiveSeconds(), 0.f);
+    Nether.SetApplication({221, 13.}, true);
+    TestEqual(TEXT("Enabling ffx under that application keeps its dark fog source"),
+        Nether.GetFogColor().ToFColorSRGB(), Dark);
+    Nether.SetApplication({}, false);
+    Nether.SetApplication({81, 0.}, true);
+    TestEqual(TEXT("After removal the invisibility record samples its own initial color"),
+        Nether.GetFogColor().ToFColorSRGB(), FColor::White);
     return true;
 }
 #endif

@@ -145,11 +145,13 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Room lighting](Docs/WorldAndControlChecks.md#additive-lamps-in-room-fog) — measure overlapping glows at fixed phases on D3D11 and D3D12 and check portal weights and live crowds in two cities.
 - [x] [Moving masks](Docs/WorldAndControlChecks.md#moving-mask-checks) — sample ropes in Hyjal and the full shipwreck sail in motion. Separate two-sided rendering from distance culling.
 - [x] [Prop visibility](Docs/WorldAndControlChecks.md#prop-distance-and-mount-animation) — distinguish large WMO geometry from local effects on cold and warm approaches and align the skin glow samples for pose.
-- [ ] Compare base skin color and unit lighting at matching animation phases with glow disabled. Investigate the remaining D3D11 additive outlier.
+- [x] [Upscaling control](Docs/WorldAndControlChecks.md#upscaling-control) — isolate the additive pixel loss at equal phases on both backends and repeat with a single sampling change.
+- [ ] Resolve the remaining base skin and unit lighting difference with glow disabled after matching the room, time and character pose.
 - [x] [Underwater and intoxication effects](Docs/WorldGlowAndEmitters.md#liquid-and-intoxication) — verify two wave phases on D3D11 and D3D12, drink and aura priority, and recovery after surfacing and toggling the SDR filter.
 - [x] [Ghost vision and spell effects](Docs/WorldGlowAndEmitters.md#ghost-vision-and-spell-effects) — check aura priority, death and revival, light and audio overrides, filter toggles and underwater output without a height fog component.
 - [x] [HDR output](Docs/WorldGlowAndEmitters.md#hdr-output) — distinguish the active scene from a requested mode, verify the swap format and keep light and sound independent of the SDR composite.
 - [x] [Scene color cost](Docs/WorldAndControlChecks.md#cost-of-reading-scene-color) — measure the copy and the enclosing GPU pass with 0–256 additional additive lamps.
+- [x] [Netherworld fog](Docs/WorldGlowAndEmitters.md#netherworld-fog) — preserve the master FFX state at application, stop the animation clock while disabled and restore zone fog.
 - [ ] Compare the Netherworld and mist filters with the original's animated passes and check HDR appearance on a calibrated display.
 - [x] [Flying mounts](Docs/CameraAndMaterialsVerification.md#takeoff-and-hover) — match the server ascent rate, play the takeoff once, measure stable hover and sample the upper and lower wing positions at similar altitude.
 - [x] [Waterline camera](Docs/CameraAndMaterialsVerification.md#manual-pitch-at-the-waterline) — constrain the view on either side of the liquid during manual pitch, preserve solid obstacles and recover full zoom.
@@ -158,7 +160,8 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Area skies and room depth](Docs/WorldAndControlChecks.md#sampling-room-depth-after-upscaling) — verify selected sky models independently of camera distance and align fog with the Blackrock wall at three screen percentages.
 - [x] [Flight revoke and camera controls](Docs/WorldAndControlChecks.md#live-interface-and-movement-checks) — protect unloaded ground during teleport, connect pitch inversion, water collision and the zoom cap.
 - [x] [Hover variations](Docs/WorldAndControlChecks.md#prop-distance-and-mount-animation) — apply M2 weights and replay both Golden Gryphon clips on the same actor.
-- [ ] Compare wing silhouettes at a known reference phase, including alternative hover clips. Render and compare the selected sky M2 layers and check map coverage at the Outland overlap.
+- [x] [Outland minimap](Docs/WorldAndControlChecks.md#minimap-coverage-above-the-void) — check the void, border and road against tile coverage and keep sampling inside the tile.
+- [ ] Compare wing silhouettes at a known reference phase, including alternative hover clips. Render and compare the selected sky M2 layers.
 - [x] [World emitter variations](Docs/WorldGlowAndEmitters.md#steam) — follow weighted Idle links on placed WMO props, verify the timing of tram pipes 03 and 04, and preserve the active clip on game objects.
 - [x] [Font resources and inheritance](Docs/ShutdownAndMaterialsVerification.md#font-resources-and-inheritance) — reject non-font resources, propagate inherited changes, preserve local XML and Lua overrides, and load distinct addon faces sharing a filename.
 - [x] [Stock fonts across profiles](Docs/ShutdownAndMaterialsVerification.md#stock-fonts-across-profiles) — compare rendered glyphs in concurrent clients, replace a loose stock font at ReloadUI and check malformed tables and non-Unicode faces.
@@ -298,7 +301,10 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 
 ### WoW UI System (Lua + FrameXML)
 - [x] [Targeting and pet controls](Docs/InterfaceStatus.md#targeting-and-pet-controls) — verify action timers, refusals, possession, self-casting, melee target changes, raid rank, script notifications and the shared sound preference.
-- [ ] Verify explicit secure button targets, signed cooldown changes, group markers, pullout vehicle rows and multiline color codes.
+- [x] [Spell books, bars and targets](Docs/InterfaceStatus.md#cursor-targeting-and-cooldowns) — verify secure targets, signed changes, held and pet timers, relogged actions, multicast slots and specialization changes.
+- [x] [Party and raid frames](Docs/InterfaceStatus.md#group-frames-and-multiline-text) — verify marker position on both clients, pullout vehicle rows and multiline colors.
+- [x] [Trainer, profession and duels](Docs/InterfaceStatus.md#stock-tooltips-and-duels) — display stock service and recipe hovers and exercise challenge, acceptance, surrender and cancellation with two clients.
+- [ ] Complete the reachable pet and targeting commands, quest links, watch list, timers and abandon confirmation from the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls).
 - [x] The stock Breath bar shows the server's remaining air, refill and stop. Packaged scenario 75 checks the caption over its fill and waits for the bar to disappear after resurfacing.
 - [x] Wrapped chat rows use the same backing text for layout and painting. Verified the line that previously crashed the client during a dive and the Goldshire chat with indentation toggled (scenarios 75 and 53).
 - [x] Moving a conversation from a player's name menu preserves its history and routes new whispers to the named tab. Packaged scenario 76 uses two server characters and checks the history, tab identity, report eligibility and colors before and after recoloring.

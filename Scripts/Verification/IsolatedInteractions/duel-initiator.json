@@ -1,0 +1,334 @@
+{
+  "description": "Ordinary dueling as Bankkeeper",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "duel-slash-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "duel-slash",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "duel-slash-proposal",
+      "direction": "rx",
+      "opcode": "0167",
+      "phase": "duel-slash",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "duel-slash-accept",
+      "direction": "tx",
+      "opcode": "016C",
+      "phase": "duel-slash",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "duel-slash-countdown",
+      "direction": "rx",
+      "opcode": "02B7",
+      "phase": "duel-slash",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "duel-slash-cancel",
+      "direction": "tx",
+      "opcode": "016D",
+      "phase": "duel-slash",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "duel-slash-complete",
+      "direction": "rx",
+      "opcode": "016A",
+      "phase": "duel-slash",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "duel-slash-winner",
+      "direction": "rx",
+      "opcode": "016B",
+      "phase": "duel-slash",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "duel-menu-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "duel-menu",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "duel-menu-proposal",
+      "direction": "rx",
+      "opcode": "0167",
+      "phase": "duel-menu",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "duel-menu-accept",
+      "direction": "tx",
+      "opcode": "016C",
+      "phase": "duel-menu",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "duel-menu-countdown",
+      "direction": "rx",
+      "opcode": "02B7",
+      "phase": "duel-menu",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "duel-menu-cancel",
+      "direction": "tx",
+      "opcode": "016D",
+      "phase": "duel-menu",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "duel-menu-complete",
+      "direction": "rx",
+      "opcode": "016A",
+      "phase": "duel-menu",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "duel-menu-winner",
+      "direction": "rx",
+      "opcode": "016B",
+      "phase": "duel-menu",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "duel-selected-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "duel-selected",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "duel-selected-proposal",
+      "direction": "rx",
+      "opcode": "0167",
+      "phase": "duel-selected",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "duel-selected-accept",
+      "direction": "tx",
+      "opcode": "016C",
+      "phase": "duel-selected",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "duel-selected-countdown",
+      "direction": "rx",
+      "opcode": "02B7",
+      "phase": "duel-selected",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "duel-selected-cancel",
+      "direction": "tx",
+      "opcode": "016D",
+      "phase": "duel-selected",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "duel-selected-complete",
+      "direction": "rx",
+      "opcode": "016A",
+      "phase": "duel-selected",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "duel-selected-winner",
+      "direction": "rx",
+      "opcode": "016B",
+      "phase": "duel-selected",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Bankkeeper' and not UnitIsDeadOrGhost('player'))\n            assert(type(rawget(_G,'StartDuel')) == 'function' and type(rawget(_G,'CancelDuel')) == 'function')\n            QADuel = { peer = 'Banktester', wire = 'qaduel-plan-', sent = {}, heard = {} }\n            function QADuelSend(label)\n                local now = GetTime()\n                if not QADuel.sent[label] or now - QADuel.sent[label] >= 2 then\n                    QADuel.sent[label] = now\n                    SendChatMessage(QADuel.wire .. label, 'WHISPER', nil, QADuel.peer)\n                end\n            end\n            function QADuelSlash(text)\n                local edit = ChatEdit_ChooseBoxForSend(ChatFrame1)\n                edit:SetText(text)\n                ChatEdit_SendText(edit, 0)\n                assert(edit:GetText() == '')\n            end\n            function QADuelSelect()\n                if UnitName('target') ~= QADuel.peer then TargetUnit(QADuel.peer, 1) end\n                return UnitName('target') == QADuel.peer and UnitIsPlayer('target') and not UnitIsDeadOrGhost('target')\n            end\n            local f = CreateFrame('Frame', 'QADuelEvents', UIParent)\n            f:RegisterEvent('CHAT_MSG_WHISPER')\n            f:SetScript('OnEvent', function(_, _, msg, author)\n                if type(msg) == 'string' and type(author) == 'string'\n                    and (author:match('^[^-]+') or ''):lower() == QADuel.peer:lower()\n                    and msg:sub(1, #QADuel.wire) == QADuel.wire then\n                    QADuel.heard[msg:sub(#QADuel.wire + 1)] = true\n                end\n            end)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_DUEL knows7266 '..tostring(IsSpellKnown(7266)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QADuelSelect()",
+      "timeout": 40
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE duel-slash')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QADuel.heard['ready-duel-slash']",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QADuelSlash('/duel Banktester')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QADuelSend('go-duel-slash'); return QADuel.heard['seen-duel-slash'] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QADuelSend('done-duel-slash'); return QADuel.heard['ack-duel-slash'] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE duel-menu')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QADuel.heard['ready-duel-menu']",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "assert(QADuelSelect())\n                    ToggleDropDownMenu(1, nil, TargetFrameDropDown, 'TargetFrame', 0, 0)\n                    local choice\n                    for i = 1, UIDROPDOWNMENU_MAXBUTTONS do\n                        local b = _G['DropDownList1Button' .. i]\n                        if b and b:IsVisible() and b.value == 'DUEL' and b:IsEnabled() then choice = b; break end\n                    end\n                    assert(choice, 'The target menu must display an enabled Duel entry')\n                    choice:Click()"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QADuelSend('go-duel-menu'); return QADuel.heard['seen-duel-menu'] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QADuelSend('done-duel-menu'); return QADuel.heard['ack-duel-menu'] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE duel-selected')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QADuel.heard['ready-duel-selected']",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); QADuelSlash('/duel'); assert(QADuelSelect())"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "QADuelSlash('/duel')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QADuelSend('go-duel-selected'); return QADuel.heard['seen-duel-selected'] end)()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QADuelSlash('/forfeit')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.8
+    },
+    {
+      "op": "lua",
+      "code": "QADuelSlash('/forfeit')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QADuelSend('done-duel-selected'); return QADuel.heard['ack-duel-selected'] end)()",
+      "timeout": 30
+    }
+  ]
+}

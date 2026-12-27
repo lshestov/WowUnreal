@@ -155,7 +155,12 @@ bool FCombatOrdinaryPetSpellResults::RunTest(const FString&)
     TestTrue(TEXT("Clear refreshes only the pet state and preserves the other spell"),
         CooldownEvents == 2 && PlayerCooldownEvents == 0 && !Bar.SpellCooldowns.Contains(SpellLock)
         && Bar.SpellCooldowns.Contains(Firebolt));
-    if (auto* Timer = Bar.SpellCooldowns.Find(Firebolt)) Timer->Start -= 30.0;
+    FCombatPacket Expire;
+    Expire.Word(Firebolt);
+    Expire.Wide(Pet);
+    Expire.Word(static_cast<uint32>(-30000));
+    Handler.HandlePacket(0x0491, Expire.Data);
+    TestTrue(TEXT("Only pet listeners see the pet reduction"), CooldownEvents == 3 && PlayerCooldownEvents == 0);
     TestTrue(TEXT("Cleared and expired timers both report ready"), Fixture.Lua.ExecuteString(TEXT(R"LUA(
         for i = 3, 4 do
             local start, duration, enabled = GetPetActionCooldown(i)
@@ -189,7 +194,7 @@ bool FCombatOrdinaryPetSpellResults::RunTest(const FString&)
     Player.SetField(UnitField::SUMMON + 1, 0);
     Refuse(0, Firebolt, false);
     Handler.HandlePacket(WowOpcode::SMSG_SPELL_COOLDOWN, SetCooldown(Pet));
-    TestEqual(TEXT("An inactive vehicle or stale ordinary bar receives no timer"), CooldownEvents, 2);
+    TestEqual(TEXT("An inactive vehicle or stale ordinary bar receives no timer"), CooldownEvents, 3);
     TestTrue(TEXT("An inactive vehicle or stale ordinary bar cannot receive a private result"),
         Fixture.Lua.ExecuteString(TEXT("assert(#Rows == 1 and Errors == 1)")));
 

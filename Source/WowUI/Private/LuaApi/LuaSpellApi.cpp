@@ -49,13 +49,18 @@ uint32 Form(lua_State* L, int32 Argument = 1)
     const auto List = Forms(WowLuaApi::GetContext(L));
     return Slot >= 1 && Slot < List.Num() + 1.0 ? List[static_cast<int32>(Slot) - 1] : 0;
 }
-TArray<uint32> Companions(lua_State* L)
+TArray<uint32> CompanionsForSkill(FWowLuaContext* C, uint32 Skill)
 {
-    TArray<uint32> Result; auto* C=WowLuaApi::GetContext(L); const FString Kind=UTF8_TO_TCHAR(luaL_checkstring(L,1)); const uint32 Skill=Kind==TEXT("MOUNT")?777:Kind==TEXT("CRITTER")?778:0;
+    TArray<uint32> Result;
     if(!Skill || !C || !C->ConnectionManager) return Result;
     for(uint32 Id:C->ConnectionManager->PacketHandler.KnownSpells) if(const auto* Abilities=FDbcStore::Get().SpellBook().Abilities(Id))
         for(const auto& A:*Abilities) if(A.Skill==Skill && FDbcStore::Get().Spells().GetById(Id)) { Result.Add(Id); break; }
     Result.Sort([](uint32 A,uint32 B){return FDbcStore::Get().Spells().GetById(A)->SpellName<FDbcStore::Get().Spells().GetById(B)->SpellName;}); return Result;
+}
+TArray<uint32> Companions(lua_State* L)
+{
+    const FString Kind = UTF8_TO_TCHAR(luaL_checkstring(L, 1));
+    return CompanionsForSkill(WowLuaApi::GetContext(L), Kind == TEXT("MOUNT") ? 777 : Kind == TEXT("CRITTER") ? 778 : 0);
 }
 FWowSpellBookView* Book(FWowLuaContext* C)
 {
@@ -94,6 +99,19 @@ FWowSpellBookView* Book(FWowLuaContext* C)
     }
     return B;
 }
+const FWowPetActionBarState* ActivePetBook(const FWowLuaContext* Context)
+{
+    const auto* Packets = Context && Context->ConnectionManager ? &Context->ConnectionManager->PacketHandler : nullptr;
+    return Packets && Packets->HasOrdinaryPetActionBar() ? &Packets->PetActionBar : nullptr;
+}
+
+bool HasPetSpell(const FWowPetActionBarState& Bar, uint32 Spell)
+{
+    return Bar.KnownSpells.Contains(Spell) || Bar.ActionSlots.ContainsByPredicate([Spell](const FWowPetActionSlot& Slot) {
+        return Slot.IsSpell() && Slot.ActionId == Spell;
+    });
+}
+
 bool UsesPetSpellbook(lua_State* L, int32 Index)
 {
     return lua_type(L, Index + 1) == LUA_TSTRING && FCStringAnsi::Stricmp(lua_tostring(L, Index + 1), "pet") == 0;
@@ -396,6 +414,36 @@ int WowLuaApi::PushSpellCooldown(lua_State* L, uint32 SpellId, bool bIncludeShar
     lua_pushinteger(L, Info && Info->bOnHold ? 0 : 1);
     return 3;
 }
+int WowLuaApi::PushPetSpellCooldown(lua_State* L, uint32 SpellId)
+{
+    const auto* Context = GetContext(L);
+    const auto* Bar = Context && Context->ConnectionManager ? &Context->ConnectionManager->PacketHandler.PetActionBar : nullptr;
+    if (Bar && SpellId)
+    {
+        const double Now = FPlatformTime::Seconds();
+        if (Bar->HeldSpellCooldowns.Contains(SpellId))
+        {
+            const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId);
+            lua_pushnumber(L, Now);
+            lua_pushnumber(L, Spell ? FMath::Max(Spell->RecoveryTime, Spell->CategoryRecoveryTime) / 1000.0 : 0);
+            lua_pushinteger(L, 0);
+            return 3;
+        }
+        if (const auto* Cooldown = Bar->SpellCooldowns.Find(SpellId); Cooldown && Cooldown->Remaining(Now) > 0.0)
+        {
+            lua_pushnumber(L, Cooldown->Start);
+            lua_pushnumber(L, Cooldown->Duration);
+            lua_pushinteger(L, 1);
+            return 3;
+        }
+    }
+
+    lua_pushnumber(L, 0);
+    lua_pushnumber(L, 0);
+    lua_pushinteger(L, 1);
+    return 3;
+}
+
 int WowLuaApi::SetSpellTooltip(lua_State* L)
 {
     auto* C=GetContext(L); if(!C || !C->FrameManager) return 0;
@@ -493,6 +541,36 @@ int WowLuaApi::SetAuraTooltip(lua_State* L,const char* DefaultFilter)
     }
     return 0;
 }
+int WowLuaApi::PushCursorSpellInfo(lua_State* L, uint32 SpellId)
+{
+    auto* Context = GetContext(L);
+    // The cursor keeps the stable spell ID for the server. Lua needs the
+    // current one-based slot in the same list that the spell book displays.
+    if (const auto* Abilities = FDbcStore::Get().SpellBook().Abilities(SpellId))
+    {
+        for (const auto& Ability : *Abilities)
+        {
+            if (Ability.Skill != 777 && Ability.Skill != 778) continue;
+            lua_pushliteral(L, "companion");
+            lua_pushinteger(L, CompanionsForSkill(Context, Ability.Skill).Find(SpellId) + 1);
+            lua_pushstring(L, Ability.Skill == 777 ? "MOUNT" : "CRITTER");
+            return 3;
+        }
+    }
+    const auto* Player = Book(Context);
+    int32 Slot = Player ? Player->Spells.Find(SpellId) : INDEX_NONE;
+    bool bPet = false;
+    if (Slot == INDEX_NONE && Context && Context->ConnectionManager)
+    {
+        Slot = Context->ConnectionManager->PacketHandler.PetActionBar.KnownSpells.Find(SpellId);
+        bPet = Slot != INDEX_NONE;
+    }
+    lua_pushliteral(L, "spell");
+    lua_pushinteger(L, Slot + 1);
+    lua_pushstring(L, bPet ? "pet" : "spell");
+    return 3;
+}
+
 void WowLuaApi::RegisterSpellApi(lua_State* L)
 {
     RegisterSpell(L, "GetSpellInfo", SpellInfo);
@@ -575,10 +653,34 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         lua_pushboolean(S,Context && Context->ConnectionManager && Context->ConnectionManager->PacketHandler.IsLocalCurrentSpell(Spell));
         return 1;
     });
+    RegisterSpell(L, "HasPetSpells", [](lua_State* S) -> int
+    {
+        const auto* Context = GetContext(S);
+        const auto* Bar = ActivePetBook(Context);
+        if (!Bar || Bar->KnownSpells.IsEmpty())
+        {
+            lua_pushnil(S);
+            lua_pushnil(S);
+            return 2;
+        }
+        const auto* Player = Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+        lua_pushinteger(S, Bar->KnownSpells.Num());
+        lua_pushstring(S, Player && Player->GetClassId() == 9 ? "DEMON" : "PET");
+        return 2;
+    });
     RegisterSpell(L, "GetSpellCooldown", [](lua_State* S) -> int
     {
-        const bool bPetBook = lua_isstring(S, 2) && FCStringAnsi::Strcmp(lua_tostring(S, 2), "pet") == 0;
-        return PushSpellCooldown(S, Resolve(S), !bPetBook);
+        const auto* Context = GetContext(S);
+        const auto* Bar = ActivePetBook(Context);
+        const uint32 SpellId = Resolve(S);
+        if (UsesPetSpellbook(S, 1)) return PushPetSpellCooldown(S, Bar ? SpellId : 0);
+
+        if (Bar && SpellId && lua_gettop(S) == 1 && lua_isnumber(S, 1)
+            && !Context->ConnectionManager->PacketHandler.KnownSpells.Contains(SpellId) && HasPetSpell(*Bar, SpellId))
+        {
+            return PushPetSpellCooldown(S, SpellId);
+        }
+        return PushSpellCooldown(S, SpellId, true);
     });
     RegisterSpell(L,"GetSpellAutocast",[](lua_State* S)->int {
         const auto* C = GetContext(S);
@@ -627,7 +729,26 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         if (C && C->ConnectionManager && UsesPetSpellbook(S, 1)) C->ConnectionManager->SetPetSpellAutocast(Resolve(S));
         return 0;
     });
-    RegisterSpell(L,"CastSpell",[](lua_State* S)->int { auto* C=GetContext(S); const uint32 Id=Resolve(S); if(C && C->ConnectionManager && Id) C->ConnectionManager->SendCastSpell(Id,WowModifiedClicks::ActionTarget(S,0)); return 0; });
+    RegisterSpell(L, "CastSpell", [](lua_State* S) -> int
+    {
+        auto* Context = GetContext(S);
+        const uint32 Spell = Resolve(S);
+        if (!Context || !Context->ConnectionManager || !Spell) return 0;
+        const int ArgumentType = lua_type(S, 3);
+        bool bCastOnSelf = (ArgumentType == LUA_TBOOLEAN && lua_toboolean(S, 3) != 0) ||
+            (ArgumentType == LUA_TNUMBER && lua_tointeger(S, 3) != 0);
+        if (ArgumentType == LUA_TSTRING)
+        {
+            const char* Flag = lua_tostring(S, 3);
+            bCastOnSelf = (*Flag && FCStringAnsi::Strchr("123456789TYty", *Flag)) ||
+                FCStringAnsi::Stricmp(Flag, "on") == 0 || FCStringAnsi::Stricmp(Flag, "enabled") == 0;
+        }
+        const uint64 Target = bCastOnSelf
+            ? Context->ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid
+            : WowModifiedClicks::ActionTarget(S, 0);
+        if (!bCastOnSelf || Target) Context->ConnectionManager->SendCastSpell(Spell, static_cast<int64>(Target));
+        return 0;
+    });
     RegisterSpell(L,"GetNumShapeshiftForms",[](lua_State* S)->int { lua_pushinteger(S,Forms(GetContext(S)).Num()); return 1; });
     RegisterSpell(L,"GetShapeshiftFormInfo",[](lua_State* S)->int {
         auto* C=GetContext(S); const uint32 Id=Form(S); const auto* Spell=FDbcStore::Get().Spells().GetById(Id); if(!Spell) { lua_pushnil(S); return 1; }
@@ -670,5 +791,6 @@ int WowLuaApi::SetPossessionTooltip(lua_State*) { return 0; }
 void WowLuaApi::UpdatePossessionState(lua_State*) {}
 int WowLuaApi::SetAuraTooltip(lua_State*,const char*) { return 0; }
 int WowLuaApi::PushSpellCooldown(lua_State*, uint32, bool) { return 0; }
+int WowLuaApi::PushPetSpellCooldown(lua_State*, uint32) { return 0; }
 void WowLuaApi::NotifyCastState(lua_State*,uint64,uint32,uint8,bool,uint8) {}
 #endif

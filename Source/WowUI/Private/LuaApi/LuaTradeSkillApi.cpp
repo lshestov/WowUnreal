@@ -3,6 +3,7 @@
 #include "WowCombatLogUi.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
+#include "WowFrameManager.h"
 
 #if __has_include("lua.h")
 extern "C" {
@@ -96,6 +97,13 @@ const FRecipe* Recipe(lua_State* L, int32 Index)
     const auto* V = View(L);
     const auto* R = Row(L, Index);
     return R && V->Recipes.IsValidIndex(R->Recipe) ? &V->Recipes[R->Recipe] : nullptr;
+}
+
+TPair<int32, int32> RecipeOutputCount(const FSpellDbcEntry& Spell)
+{
+    const int32 Base = Spell.EffectBasePoints[0];
+    const int32 Sides = Spell.EffectDieSides[0];
+    return {FMath::Max(1, Base + FMath::Min(1, Sides)), FMath::Max(1, Base + FMath::Max(1, Sides))};
 }
 
 const FReagent* Reagent(lua_State* L)
@@ -342,6 +350,51 @@ void WowLuaApi::UpdateTradeSkill(lua_State* L)
     if (bUpdated && C->TradeSkillUi == V) Fire(L, TEXT("TRADE_SKILL_UPDATE"));
 }
 
+int WowLuaApi::SetTradeSkillItemTooltip(lua_State* L, int64 Handle)
+{
+    const auto* Context = GetContext(L);
+    auto* Frames = Context ? Context->FrameManager : nullptr;
+    const auto* Def = Frames ? Frames->GetFrameDef(Handle) : nullptr;
+    if (!Def || Def->Type != EWowFrameType::GameTooltip) return luaL_argerror(L, 1, "GameTooltip expected");
+
+    const char* Error = "Invalid trade skill item in SetTradeSkillItem(index [,reagent])";
+    const lua_Integer Index = lua_tointeger(L, 2);
+    const auto* R = lua_isnumber(L, 2) && Index > 0 && Index <= MAX_int32 ? Recipe(L, int32(Index)) : nullptr;
+    const auto* Spell = R ? FDbcStore::Get().Spells().GetById(R->Spell) : nullptr;
+    if (!Spell) return luaL_error(L, "%s", Error);
+
+    if (lua_isnumber(L, 3))
+    {
+        const lua_Integer ReagentIndex = lua_tointeger(L, 3);
+        if (ReagentIndex <= 0 || ReagentIndex > UE_ARRAY_COUNT(Spell->Reagent)) return luaL_error(L, "%s", Error);
+        int32 Ordinal = 0;
+        for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(Spell->Reagent); ++Slot)
+        {
+            if (Spell->Reagent[Slot] <= 0 || ++Ordinal != ReagentIndex) continue;
+            const int32 Count = int32(Spell->ReagentCount[Slot]);
+            ShowProfessionItemTooltip(L, Handle, Spell->Reagent[Slot], Count, Count);
+            return 0;
+        }
+        return luaL_error(L, "%s", Error);
+    }
+
+    constexpr uint32 CreateRandomItemEffect = 59;
+    constexpr uint32 CreateItem2Effect = 157;
+    const uint32 Kind = Spell->Effect[0];
+    if (Spell->EffectItemType[0] && (Kind == CreateItemEffect || Kind == CreateRandomItemEffect || Kind == CreateItem2Effect))
+    {
+        const auto Count = RecipeOutputCount(*Spell);
+        ShowProfessionItemTooltip(L, Handle, Spell->EffectItemType[0], Count.Key, Count.Value, Kind == CreateItemEffect);
+    }
+    else
+    {
+        const auto* Player = Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+        Frames->TooltipSetSpell(Handle, Spell->ID, Player ? Player->GetLevel() : 1,
+            false, nullptr, ETooltipSpellStyle::WithoutRank);
+    }
+    return 0;
+}
+
 void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
 {
     lua_register(L, "CloseTradeSkill", [](lua_State* S) { Close(S); return 0; });
@@ -421,10 +474,9 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
         const auto* R = Recipe(S, luaL_checkinteger(S, 1));
         const auto* Spell = R ? FDbcStore::Get().Spells().GetById(R->Spell) : nullptr;
         if (!Spell) return 0;
-        const int32 Base = Spell->EffectBasePoints[0];
-        const int32 Sides = Spell->EffectDieSides[0];
-        lua_pushinteger(S, FMath::Max(1, Base + FMath::Min(1, Sides)));
-        lua_pushinteger(S, FMath::Max(1, Base + FMath::Max(1, Sides)));
+        const auto Count = RecipeOutputCount(*Spell);
+        lua_pushinteger(S, Count.Key);
+        lua_pushinteger(S, Count.Value);
         return 2;
     });
     lua_register(L, "GetTradeSkillItemLink", [](lua_State* S) { const auto* R = Recipe(S, luaL_checkinteger(S, 1)); return PushLink(S, R ? R->Item : 0); });
@@ -596,5 +648,6 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
 bool WowLuaApi::TryOpenTradeSkill(lua_State*, uint32) { return false; }
 void WowLuaApi::NotifyTradeSkillCast(lua_State*, uint32, uint8, bool) {}
 void WowLuaApi::UpdateTradeSkill(lua_State*) {}
+int WowLuaApi::SetTradeSkillItemTooltip(lua_State*, int64) { return 0; }
 void WowLuaApi::RegisterTradeSkillApi(lua_State*) {}
 #endif

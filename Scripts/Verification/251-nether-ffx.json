@@ -1,0 +1,266 @@
+{
+  "description": "Verify Nether fog selection on a fresh aura, master and per-effect switching, pause and recovery at Crystal Lake in SDR.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9452.083,
+    "y": -72.917,
+    "z": 59.35,
+    "facing": 4.71239
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9452.083,
+        -72.917,
+        59.35
+      ],
+      "tolerance": 0.75,
+      "timeout": 10
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": -10
+    },
+    {
+      "op": "time",
+      "minutes": 547
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') or UnitName('player')=='Banktester'); assert(GetCVarDefault('ffx')=='1' and GetCVarDefault('ffxNetherWorld')=='1'); QANether={ffx=GetCVar('ffx'),nether=GetCVar('ffxNetherWorld'),glow=GetCVar('ffxGlow'),farclip=GetCVar('farclip')}; SetCVar('farclip',350); SetCVar('ffxGlow',0); SetCVar('ffx',1); SetCVar('ffxNetherWorld',1); ClearTarget(); SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "inspect_fog",
+      "label": "baseline",
+      "screenEffect": 0,
+      "filter": 0,
+      "cameraType": 0,
+      "hdr": false,
+      "heightFog": true,
+      "lightParam": 0,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 42786','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "white-running",
+      "screenEffect": 221,
+      "filter": 2,
+      "minimumEffectAge": 0.8,
+      "fogStart": 105,
+      "fogEnd": 150,
+      "fogRgb": [
+        255,
+        255,
+        255
+      ],
+      "lightParam": 0,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxNetherWorld',0); assert(GetCVarBool('ffx') and not GetCVarBool('ffxNetherWorld'))"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "white-per-effect-off",
+      "screenEffect": 221,
+      "filter": 0,
+      "fogStart": 105,
+      "fogEnd": 150,
+      "fogRgb": [
+        255,
+        255,
+        255
+      ],
+      "lightParam": 0,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "01-white-fog-per-effect-off"
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffxNetherWorld',1)"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "white-resumed",
+      "screenEffect": 221,
+      "filter": 2,
+      "minimumEffectAge": 0.75,
+      "maximumEffectAge": 1.8,
+      "fogRgb": [
+        255,
+        255,
+        255
+      ],
+      "timeout": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffx',0); assert(not GetCVarBool('ffx') and GetCVarBool('ffxNetherWorld'))"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "white-master-off-mid-aura",
+      "screenEffect": 221,
+      "filter": 0,
+      "fogStart": 105,
+      "fogEnd": 150,
+      "fogRgb": [
+        255,
+        255,
+        255
+      ],
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 42786','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "clear-between-applications",
+      "screenEffect": 0,
+      "filter": 0,
+      "lightParam": 0,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 42786','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "dark-master-off-at-application",
+      "screenEffect": 221,
+      "filter": 0,
+      "fogStart": 105,
+      "fogEnd": 150,
+      "fogRgb": [
+        76,
+        76,
+        99
+      ],
+      "lightParam": 0,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02-dark-fog-master-off"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffx',1)"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "dark-master-on-mid-aura",
+      "screenEffect": 221,
+      "filter": 2,
+      "maximumEffectAge": 0.5,
+      "fogStart": 105,
+      "fogEnd": 150,
+      "fogRgb": [
+        76,
+        76,
+        99
+      ],
+      "timeout": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 42786','SAY'); SetCVar('ffx',0)"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "clear-before-invisibility",
+      "screenEffect": 0,
+      "filter": 0,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.aura 32612','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "dark-invisibility",
+      "screenEffect": 81,
+      "filter": 0,
+      "fogStart": 105,
+      "fogEnd": 150,
+      "fogRgb": [
+        76,
+        76,
+        99
+      ],
+      "lightParam": 4,
+      "soundAmbience": 462,
+      "zoneMusic": 36,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.unaura 32612','SAY')"
+    },
+    {
+      "op": "inspect_fog",
+      "label": "restored",
+      "screenEffect": 0,
+      "filter": 0,
+      "cameraType": 0,
+      "heightFog": true,
+      "lightParam": 0,
+      "soundAmbience": 35,
+      "zoneMusic": 1,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "03-zone-fog-restored"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('ffx',QANether.ffx); SetCVar('ffxNetherWorld',QANether.nether); SetCVar('ffxGlow',QANether.glow); SetCVar('farclip',QANether.farclip); assert(GetCVar('ffx')==QANether.ffx and GetCVar('ffxNetherWorld')==QANether.nether and GetCVar('ffxGlow')==QANether.glow and GetCVar('farclip')==QANether.farclip)"
+    }
+  ]
+}

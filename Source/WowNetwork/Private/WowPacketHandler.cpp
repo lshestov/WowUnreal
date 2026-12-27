@@ -99,6 +99,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_AUCTION_REMOVED_NOTIFICATION,  &FWowPacketHandler::HandleAuctionRemovedNotification);
     Handlers.Add(WowOpcode::SMSG_SPELL_COOLDOWN,           &FWowPacketHandler::HandleSpellCooldown);
     Handlers.Add(WowOpcode::SMSG_COOLDOWN_EVENT,           &FWowPacketHandler::HandleCooldownEvent);
+    Handlers.Add(WowOpcode::SMSG_MODIFY_COOLDOWN,          &FWowPacketHandler::HandleModifyCooldown);
     Handlers.Add(WowOpcode::SMSG_ITEM_COOLDOWN,            &FWowPacketHandler::HandleItemCooldown);
     Handlers.Add(WowOpcode::SMSG_SET_FLAT_SPELL_MODIFIER,  &FWowPacketHandler::HandleFlatSpellModifier);
     Handlers.Add(WowOpcode::SMSG_SET_PCT_SPELL_MODIFIER,   &FWowPacketHandler::HandlePercentSpellModifier);
@@ -730,16 +731,20 @@ void FWowPacketHandler::HandleInitialSpells(FPacketReader& R)
 
 void FWowPacketHandler::HandleActionButtons(FPacketReader& R)
 {
-    // 3.3.5: first byte is packet type (0=initial, 1=update, 2=clear)
     if (R.Remaining() < 1) return;
-    uint8 PacketType = R.ReadU8();
+    const uint8 PacketType = R.ReadU8();
     UE_LOG(LogWowPacket, Log, TEXT("ACTION_BUTTONS packet type: %d"), PacketType);
 
-    // 144 action buttons × 4 bytes each = 576 bytes
-    int32 ButtonCount = FMath::Min(R.Remaining() / 4, 144);
+    // Mode 2 starts a spec change. The old bar remains displayed while edits wait for a full list.
+    if (PacketType == 2)
+    {
+        if (!R.Remaining()) bActionButtonsPending = true;
+        return;
+    }
 
-    ActionButtons.Empty(ButtonCount);
-    ActionButtons.AddZeroed(ButtonCount);
+    constexpr int32 ButtonCount = 144;
+    if (PacketType > 1 || R.Remaining() != ButtonCount * int32(sizeof(uint32))) return;
+    ActionButtons.SetNumUninitialized(ButtonCount);
 
     int32 NonEmpty = 0;
     for (int32 i = 0; i < ButtonCount; ++i)
@@ -763,7 +768,7 @@ void FWowPacketHandler::HandleActionButtons(FPacketReader& R)
         }
     }
 
-    // Fire delegate for action bar updates
+    bActionButtonsPending = false;
     OnActionButtonsUpdated.Broadcast();
 }
 
@@ -1615,6 +1620,7 @@ void FWowPacketHandler::HandleLearnedSpell(FPacketReader& R)
 
 void FWowPacketHandler::ReplaceSpellActions(uint32 OldId,uint32 NewId)
 {
+    if (bActionButtonsPending) return;
     const auto& Spells=FDbcStore::Get().Spells(); const auto* New=Spells.GetById(NewId); bool Changed=false;
     for(int32 I=0;I<FMath::Min(144,ActionButtons.Num());++I)
     {
@@ -1831,6 +1837,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
     DeclineQuestConfirmation();
     ClearInstanceLockWarning();
     CurrentMapId=MapId;
+    CurrentDuel.Clear();
     ResetTotems();
     CloseItemText();
     ResetMirrorTimers();
@@ -2556,6 +2563,7 @@ void FWowPacketHandler::HandleDuelRequested(FPacketReader& R)
     const uint64 ArbiterGuid = R.ReadU64();
     const uint64 InitiatorGuid = R.ReadU64();
 
+    if (!ArbiterGuid || !InitiatorGuid || (CurrentDuel.IsActive() && CurrentDuel.ArbiterGuid == ArbiterGuid)) return;
     CurrentDuel.BeginRequest(ArbiterGuid, InitiatorGuid);
     UE_LOG(LogWowPacket, Log, TEXT("DUEL_REQUESTED: arbiter=%llu initiator=%llu"), ArbiterGuid, InitiatorGuid);
     OnDuelUpdated.Broadcast(CurrentDuel);
@@ -2564,6 +2572,7 @@ void FWowPacketHandler::HandleDuelRequested(FPacketReader& R)
 void FWowPacketHandler::HandleDuelOutOfBounds(FPacketReader& R)
 {
     static_cast<void>(R);
+    if (!CurrentDuel.IsActive() || CurrentDuel.IsRequestPending()) return;
     CurrentDuel.SetInBounds(false);
     UE_LOG(LogWowPacket, Log, TEXT("DUEL_OUTOFBOUNDS"));
     OnDuelUpdated.Broadcast(CurrentDuel);
@@ -2572,6 +2581,7 @@ void FWowPacketHandler::HandleDuelOutOfBounds(FPacketReader& R)
 void FWowPacketHandler::HandleDuelInBounds(FPacketReader& R)
 {
     static_cast<void>(R);
+    if (!CurrentDuel.IsActive() || CurrentDuel.IsRequestPending()) return;
     CurrentDuel.SetInBounds(true);
     UE_LOG(LogWowPacket, Log, TEXT("DUEL_INBOUNDS"));
     OnDuelUpdated.Broadcast(CurrentDuel);
@@ -2611,9 +2621,17 @@ void FWowPacketHandler::HandleDuelWinner(FPacketReader& R)
     const FString WinnerName = R.ReadCString();
     const FString LoserName = R.ReadCString();
 
-    CurrentDuel.SetWinner(ResultReason, WinnerName, LoserName);
     UE_LOG(LogWowPacket, Log, TEXT("DUEL_WINNER: reason=%u winner='%s' loser='%s'"),
         ResultReason, *WinnerName, *LoserName);
+    // Nearby players also receive this packet. A participant receives DUEL_COMPLETE first.
+    if (CurrentDuel.IsActive())
+    {
+        FWowDuelState NearbyResult;
+        NearbyResult.SetWinner(ResultReason, WinnerName, LoserName);
+        OnDuelUpdated.Broadcast(NearbyResult);
+        return;
+    }
+    CurrentDuel.SetWinner(ResultReason, WinnerName, LoserName);
     OnDuelUpdated.Broadcast(CurrentDuel);
 }
 
@@ -2625,6 +2643,7 @@ void FWowPacketHandler::HandleDuelCountdown(FPacketReader& R)
         return;
     }
 
+    if (!CurrentDuel.IsRequestPending()) return;
     const uint32 CountdownMilliseconds = R.ReadU32();
     CurrentDuel.BeginCountdown(static_cast<double>(CountdownMilliseconds) / 1000.0);
     UE_LOG(LogWowPacket, Log, TEXT("DUEL_COUNTDOWN: duration_ms=%u"), CountdownMilliseconds);

@@ -3,6 +3,20 @@
 #include "WowEventSystem.h"
 #include "Formats/Dbc/DbcStore.h"
 
+uint32 WowLuaApi::ResolveVehicleSeatId(const FWowPacketHandler& Handler, uint64 RiderGuid)
+{
+    if (const auto* Rider = Handler.EntityManager.Find(RiderGuid))
+    {
+        const auto* Base = Handler.GetRiddenVehicle(Rider);
+        const auto* Vehicle = Base ? FDbcStore::Get().MapUi().Vehicle(Base->VehicleId) : nullptr;
+        const int8 SeatIndex = Rider->Movement.TransportSeat;
+        return Vehicle && SeatIndex >= 0 && SeatIndex < 8 ? Vehicle->Seats[SeatIndex] : 0;
+    }
+
+    const auto* Member = Handler.RemoteGroupMembers.Find(RiderGuid);
+    return Member && (Member->Status & WowGroupMemberStatus::ONLINE) ? Member->VehicleSeat : 0;
+}
+
 #if __has_include("lua.h")
 extern "C" {
 #include "lua.h"
@@ -44,6 +58,28 @@ const char* VehicleSkin(const FMapUiDbc::FVehicleSeat* Seat)
     static const char* const Skins[] = {"Natural", "Mechanical"};
     return Seat && Seat->Skin < UE_ARRAY_COUNT(Skins) ? Skins[Seat->Skin] : "";
 }
+const FMapUiDbc::FVehicleSeat* UnitSeat(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    const uint64 Guid = WowLuaApi::ResolveUnitTokenGuid(L);
+    if (!Context || !Context->ConnectionManager || !Guid) return nullptr;
+    const uint32 SeatId = WowLuaApi::ResolveVehicleSeatId(Context->ConnectionManager->PacketHandler, Guid);
+    return FDbcStore::Get().MapUi().SeatById(SeatId);
+}
+
+int PushVehicleEventArgs(lua_State* L, const char* Unit, const FMapUiDbc::FVehicleSeat* Seat, uint32 Indicator)
+{
+    const auto* Sound = Seat && Seat->EnterUiSound
+        ? FDbcStore::Get().SoundEntries().GetById(Seat->EnterUiSound) : nullptr;
+    lua_pushstring(L, Unit);
+    lua_pushboolean(L, Seat && (Seat->Flags & 0x20000000));
+    lua_pushstring(L, VehicleSkin(Seat));
+    lua_pushstring(L, Sound ? TCHAR_TO_UTF8(*Sound->Name) : "");
+    lua_pushboolean(L, Seat && (Seat->Flags & 0x800));
+    lua_pushinteger(L, Indicator);
+    return 6;
+}
+
 bool RiderState(lua_State* L,bool bIncludeBoarding)
 {
     const auto V=View(L,false);
@@ -92,18 +128,38 @@ void RefreshVehicleVitals(FWowLuaContext& Context, const FWowEntity* Base, bool 
         Context.EventSystem->FireEvent(PowerEvents[EventIndex], {TEXT("vehicle")});
 }
 }
+void WowLuaApi::NotifyGroupVehicleSeat(FWowLuaContext& Context, const FString& Token, uint32 SeatId)
+{
+    if (!SeatId)
+    {
+        Context.EventSystem->FireEvent(TEXT("UNIT_EXITED_VEHICLE"), {Token});
+        return;
+    }
+    const auto* Seat = FDbcStore::Get().MapUi().SeatById(SeatId);
+    Context.EventSystem->FireEventTyped(TEXT("UNIT_ENTERED_VEHICLE"), [&](lua_State* L) {
+        return PushVehicleEventArgs(L, TCHAR_TO_UTF8(*Token), Seat, 0);
+    });
+}
+
 void WowLuaApi::RegisterVehicleApi(lua_State* L)
 {
     RegisterVehicleAim(L);
     lua_register(L,"UnitInVehicle",[](lua_State* S)->int {if (RiderState(S,false)) lua_pushinteger(S,1); else lua_pushnil(S); return 1;});
     lua_register(L,"UnitUsingVehicle",[](lua_State* S)->int {if (RiderState(S,true)) lua_pushinteger(S,1); else lua_pushnil(S); return 1;});
     lua_register(L,"UnitHasVehicleUI",[](lua_State* S)->int {
-        const auto V=View(S,false); lua_pushboolean(S,V.Seat && (V.Seat->Flags & 0x20000000)); return 1;
+        const auto* Seat = UnitSeat(S);
+        lua_pushboolean(S, Seat && (Seat->Flags & 0x20000000));
+        return 1;
+    });
+    lua_register(L,"UnitTargetsVehicleInRaidUI",[](lua_State* S)->int {
+        const auto* Seat = UnitSeat(S);
+        lua_pushboolean(S, Seat && (Seat->FlagsB & 0x8));
+        return 1;
     });
     lua_register(L,"UnitVehicleSkin",[](lua_State* S)->int {
-        const auto V = View(S, false);
-        if (!V.Seat) return 0;
-        lua_pushstring(S, VehicleSkin(V.Seat));
+        const auto* Seat = UnitSeat(S);
+        if (!Seat) return 0;
+        lua_pushstring(S, VehicleSkin(Seat));
         return 1;
     });
     lua_register(L,"UnitControllingVehicle",[](lua_State* S)->int {
@@ -236,13 +292,7 @@ void WowLuaApi::UpdateVehicleState(lua_State* L)
     if (Base)
     {
         auto Args=[&](lua_State* S) {
-            const auto* Sound = V.Seat && V.Seat->EnterUiSound
-                ? FDbcStore::Get().SoundEntries().GetById(V.Seat->EnterUiSound) : nullptr;
-            lua_pushstring(S,"player"); lua_pushboolean(S,V.Seat && (V.Seat->Flags & 0x20000000));
-            lua_pushstring(S, VehicleSkin(V.Seat));
-            lua_pushstring(S, Sound ? TCHAR_TO_UTF8(*Sound->Name) : "");
-            lua_pushboolean(S,V.Seat && (V.Seat->Flags & 0x800));
-            lua_pushinteger(S,V.Vehicle ? V.Vehicle->Indicator : 0); return 6;
+            return PushVehicleEventArgs(S, "player", V.Seat, V.Vehicle ? V.Vehicle->Indicator : 0);
         };
         if (bSeatChange) C->EventSystem->FireEventTyped(TEXT("UNIT_ENTERING_VEHICLE"),Args);
         if (bNewlyEntered) C->EventSystem->FireEventTyped(TEXT("UNIT_ENTERED_VEHICLE"),Args);
@@ -253,4 +303,5 @@ void WowLuaApi::UpdateVehicleState(lua_State* L)
 #else
 void WowLuaApi::RegisterVehicleApi(lua_State*) {}
 void WowLuaApi::UpdateVehicleState(lua_State*) {}
+void WowLuaApi::NotifyGroupVehicleSeat(FWowLuaContext&, const FString&, uint32) {}
 #endif

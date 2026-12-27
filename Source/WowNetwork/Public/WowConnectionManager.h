@@ -112,6 +112,7 @@ public:
     DECLARE_DELEGATE_RetVal_ThreeParams(TOptional<uint64>, FResolveFriendlySpellTarget, uint32, uint64, bool);
     FResolveFriendlySpellTarget ResolveFriendlySpellTarget;
     bool HasPendingFriendlySpell() const { return PendingFriendlySpell != 0; }
+    bool CanTargetFriendlySpell(uint64 Guid) const;
     bool TargetFriendlySpell(uint64 Guid);
     void CancelFriendlySpell();
     TOptional<uint8> SendTradeSkillCast(uint32 SpellId);
@@ -199,7 +200,7 @@ public:
     static FWowActionInvocation ResolveActionInvocation(uint32 PackedAction, int64 TargetGuid);
 
     /** Use the action assigned to a slot, matching Blizzard action-button behavior. */
-    bool UseActionSlot(int32 SlotIndex);
+    bool UseActionSlot(int32 SlotIndex, uint64 ExplicitTarget = 0);
 
     /** Start melee attack on target */
     UFUNCTION(BlueprintCallable) void SendAttackSwing(int64 TargetGuid);
@@ -293,6 +294,9 @@ public:
     bool PickupGuildBankMoney(uint32 Amount);
     void PickupCursorMoney(int32 Amount,bool FromTrade=false);
     void AddCursorTradeMoney();
+
+    /** Challenge a visible player to a normal duel */
+    void SendStartDuel(uint64 OpponentGuid);
 
     /** Accept the currently pending duel request */
     void SendAcceptDuel(int64 ArbiterGuid);
@@ -453,7 +457,11 @@ private:
     friend class FIdleWowGuildBankLogRefreshTest;
     friend class FIdleWowGuildBankAdministrationTest;
     friend class FWowQuestWorldItemTargetTest;
+    friend class FWowDuelCommandsTest;
     friend class FWowAutoSelfCastTest;
+    friend class FWowPlayerActionPickupTest;
+    friend class FWowMultiCastActionSlotTest;
+    friend class FWowActionButtonTransitionTest;
     friend class FWowWorldEntryRecoveryTest;
     friend class FWowWorldSocketRecoveryTest;
     friend class AWowLoginTestGameMode;
@@ -482,7 +490,7 @@ private:
         int32 PrimaryId = 0;
         FString Detail;
         uint8 ActionType = 0;
-        int32 SourceActionSlot = -1;
+        int32 MerchantIndex = -1;
         uint8 SourceBag = 255;
         uint8 SourceSlot = 0;
         uint8 SourceInventorySlot = 0;
@@ -500,6 +508,8 @@ private:
     void SetState(EWowSessionState S);
     void BroadcastActionButtonsChanged();
     void EnsureActionButtonCapacity(int32 SlotIndex);
+    void SetActionSlotData(int32 SlotIndex, uint32 PackedAction);
+    void HoldActionCursor(uint32 PackedAction);
     bool CanEditPetActionBar() const;
     void HoldPetAction(const FWowPetActionSlot& Action);
     void SetPetActionSlots(int32 SlotIndex, uint32 PackedAction, int32 SwapSlot = INDEX_NONE, uint32 SwapAction = 0);

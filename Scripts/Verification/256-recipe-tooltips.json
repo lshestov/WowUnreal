@@ -1,0 +1,105 @@
+{
+  "description": "Prepare First Aid only on the disposable character, then verify the stock product and reagent tooltip receivers without crafting.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "noCraftCast",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noTrainerPurchase",
+      "direction": "tx",
+      "opcode": "01B2",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')); QAProfessionMoney=GetMoney(); function QAProfessionRank() for i=1,GetNumSkillLines() do local name,_,_,rank,_,_,max=GetSkillLineInfo(i); if name==GetSpellInfo(3273) then return rank,max end end end; if not IsSpellKnown(3273) then SendChatMessage('.learn 3273','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(3273) and QAProfessionRank()~=nil",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); SendChatMessage('.setskill 129 40 75','SAY'); if not IsSpellKnown(3276) then SendChatMessage('.learn 3276','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAProfessionRank()==40 and IsSpellKnown(3276)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "CastSpell(assert(FindSpellBookSlotByID(3273)), 'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeSkillFrame and TradeSkillFrame:IsVisible() and GetNumTradeSkills()>0",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local recipe=GetSpellInfo(3276); local row; for i=1,GetNumTradeSkills() do if GetTradeSkillInfo(i)==recipe then row=i; break end end; TradeSkillFrame_SetSelection(assert(row,'Expected learned Heavy Linen Bandage')); QAProfessionRow=row; assert(TradeSkillFrame.selectedSkill==row and GetTradeSkillSelectionIndex()==row); assert(select(3,GetTradeSkillReagentInfo(row,1))==2); print('QA_TRADE_TOOLTIP_METHOD',type(GameTooltip.SetTradeSkillItem),row); GameTooltip:Hide()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetTradeSkillItemLink(QAProfessionRow) and GetTradeSkillReagentItemLink(QAProfessionRow,1)",
+      "timeout": 12
+    },
+    {
+      "op": "hover_frame",
+      "name": "TradeSkillSkillIcon",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "01-heavy-linen-bandage-product"
+    },
+    {
+      "op": "lua",
+      "code": "assert(type(GameTooltip.SetTradeSkillItem)=='function','GameTooltip:SetTradeSkillItem missing on the stock receiver'); local name,link=GameTooltip:GetItem(); assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(TradeSkillSkillIcon) and name==GetItemInfo(2581) and link:find('item:2581:',1,true),'Product hover must show Heavy Linen Bandage')"
+    },
+    {
+      "op": "hover_frame",
+      "name": "TradeSkillReagent1",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "02-linen-cloth-reagent"
+    },
+    {
+      "op": "lua",
+      "code": "local copper=assert(GameTooltipMoneyFrame1CopperButton); local money=assert(GameTooltipMoneyFrame1); local edge=GameTooltip:GetRight()-copper:GetRight(); print('QA_REAGENT_BOUNDS',GameTooltip:GetWidth(),GameTooltip:GetMinimumWidth(),money:GetWidth(),edge); assert(GameTooltip:GetMinimumWidth()>=money:GetWidth() and GameTooltip:GetWidth()>=money:GetWidth()+16 and edge>=2 and copper:IsVisible()); local name,link=GameTooltip:GetItem(); assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(TradeSkillReagent1) and name==GetItemInfo(2589) and link:find('item:2589:',1,true),'Reagent hover must show Linen Cloth'); assert(GetTradeSkillSelectionIndex()==QAProfessionRow and GetMoney()==QAProfessionMoney); print('QA_TRADE_TOOLTIP_OK',2581,2589,2); CloseTradeSkill()"
+    }
+  ]
+}

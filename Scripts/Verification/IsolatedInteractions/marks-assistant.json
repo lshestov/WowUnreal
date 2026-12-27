@@ -1,0 +1,239 @@
+{
+  "description": "Observer sees party marks and confirms raid permissions",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "party-list-request",
+      "direction": "tx",
+      "opcode": "0321",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 1,
+      "maxBytes": 1,
+      "phase": "party"
+    },
+    {
+      "name": "ordinary-member-request",
+      "direction": "tx",
+      "opcode": "0321",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 9,
+      "maxBytes": 9,
+      "phase": "raid-denied"
+    },
+    {
+      "name": "no-denied-broadcast",
+      "direction": "rx",
+      "opcode": "0321",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 18,
+      "maxBytes": 18,
+      "phase": "raid-denied"
+    },
+    {
+      "name": "assistant-mark-request",
+      "direction": "tx",
+      "opcode": "0321",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 9,
+      "maxBytes": 9,
+      "phase": "raid-allowed"
+    },
+    {
+      "name": "assistant-set-leader-clear",
+      "direction": "rx",
+      "opcode": "0321",
+      "minCount": 2,
+      "minBytes": 18,
+      "maxBytes": 18,
+      "phase": "raid-allowed"
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY'); SendChatMessage('.whispers on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Bankkeeper' and GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0)\n        assert(type(UnitIsRaidOfficer) == 'function' and type(UnitIsGroupAssistant) == 'function')\n        assert(IsPartyLeader() == nil and IsRaidOfficer() == nil)\n        QA = { peer = 'Banktester', prefix = 'qarank-plan-', heard = {}, sentAt = {} }\n        local eventFrame = CreateFrame('Frame', 'QARankEvents', UIParent)\n        eventFrame:RegisterEvent('CHAT_MSG_WHISPER')\n        eventFrame:RegisterEvent('PARTY_INVITE_REQUEST')\n        eventFrame:SetScript('OnEvent', function(_, event, first, second)\n            if event == 'PARTY_INVITE_REQUEST' and type(first) == 'string' and\n                (first:match('^[^-]+') or ''):lower() == QA.peer:lower() then\n                QA.invited = true\n            elseif event == 'CHAT_MSG_WHISPER' and type(first) == 'string' and type(second) == 'string' and\n                (second:match('^[^-]+') or ''):lower() == QA.peer:lower() and first:sub(1, #QA.prefix) == QA.prefix then\n                QA.heard[first:sub(#QA.prefix + 1)] = true\n            end\n        end)\n\n        function QASend(signal)\n            local now = GetTime()\n            if not QA.sentAt[signal] or now - QA.sentAt[signal] >= 2 then\n                QA.sentAt[signal] = now\n                SendChatMessage(QA.prefix .. signal, 'WHISPER', nil, QA.peer)\n            end\n        end\n\n        function QARaidRank(name, rank, online)\n            for index = 1, GetNumRaidMembers() do\n                local member, role, _, _, _, _, _, connected = GetRaidRosterInfo(index)\n                if member == name then\n                    local unit = 'raid' .. index\n                    return UnitName(unit) == name and role == rank and\n                        (connected == 1) == online and (UnitIsConnected(unit) and true or false) == online and\n                        UnitIsRaidOfficer(unit) == (rank > 0 and 1 or nil) and\n                        UnitIsGroupAssistant(unit) == (rank == 1) and UnitIsGroupLeader(unit) == (rank == 2) and\n                        UnitIsPartyLeader(unit) == (rank == 2 and 1 or nil)\n                end\n            end\n            return false\n        end"
+    },
+    {
+      "op": "lua",
+      "code": "assert(type(SetRaidTarget) == 'function' and type(SetRaidTargetIcon) == 'function')\n        assert(TargetFrame and TargetFrame.raidTargetIcon)\n        function QAMark(index)\n            if UnitName('target') ~= QA.markTarget or GetRaidTargetIndex('target') ~= index then\n                return false\n            end\n            local icon = TargetFrame.raidTargetIcon\n            if not index then return not icon:IsVisible() end\n            local left, top = icon:GetTexCoord()\n            return icon:IsVisible() and left == (index == 8 and 0.75 or 0.50) and top == 0.25\n        end"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE party')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('ready'); return QA.invited and StaticPopup_FindVisible('PARTY_INVITE') end)()",
+      "timeout": 45,
+      "label": "party-invitation"
+    },
+    {
+      "op": "lua",
+      "code": "local f = StaticPopup_FindVisible('PARTY_INVITE')\n            local accept = _G[f:GetName() .. 'Button1']\n            assert(accept and accept:IsVisible())\n            accept:Click()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 0 and UnitName('party1') == QA.peer",
+      "timeout": 16,
+      "label": "joined-party"
+    },
+    {
+      "op": "lua",
+      "code": "QA.markTarget = QA.peer; TargetUnit('party1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMark(nil)",
+      "timeout": 16,
+      "label": "unmarked-leader"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('party-set')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMark(8)",
+      "timeout": 16,
+      "label": "remote-party-skull"
+    },
+    {
+      "op": "capture",
+      "name": "02-observer-skull"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAMark(8)); TargetFrame.raidTargetIcon:Hide()"
+    },
+    {
+      "op": "capture",
+      "name": "02-observer-skull-hidden"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "TargetFrameTextureFrame",
+      "label": "02-observer-skull-target"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "PlayerFrame",
+      "label": "02-observer-skull-player"
+    },
+    {
+      "op": "lua",
+      "code": "TargetFrame.raidTargetIcon:Show(); assert(QAMark(8))"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('skull-seen')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMark(7)",
+      "timeout": 16,
+      "label": "remote-party-cross"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('cross-seen')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMark(nil)",
+      "timeout": 16,
+      "label": "remote-party-no-mark"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('party-cleared')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 2 and IsRaidOfficer() == nil",
+      "timeout": 16,
+      "label": "ordinary-raid-member"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE raid-denied')"
+    },
+    {
+      "op": "lua",
+      "code": "SetRaidTarget('target',3)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAMark(nil)); QASend('denied-seen')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE raid-allowed')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsRaidOfficer() == 1 and UnitIsGroupAssistant('player')",
+      "timeout": 16,
+      "label": "promoted"
+    },
+    {
+      "op": "lua",
+      "code": "SetRaidTargetIcon('target',8)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMark(8)",
+      "timeout": 16,
+      "label": "assistant-request-acknowledged"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('assistant-skull')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMark(nil)",
+      "timeout": 16,
+      "label": "assistant-observed-clear"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('raid-cleared')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 0 and QA.heard['finish']",
+      "timeout": 16,
+      "label": "disbanded"
+    }
+  ]
+}

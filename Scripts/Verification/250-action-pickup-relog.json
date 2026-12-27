@@ -1,0 +1,37 @@
+{
+  "description": "Detach a learned spell with PickupAction and verify clearing and placement persist after relog",
+  "qaClass": 5,
+  "qaLevel": 14,
+  "qaGm": false,
+  "qaSpells": [139],
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80693,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"assign-two-buttons","phase":"pickup-assign","direction":"tx","opcode":"0128","minBytes":5,"maxBytes":5,"minCount":2,"maxCount":2},
+    {"name":"one-removal-on-pickup","phase":"pickup-detach","direction":"tx","opcode":"0128","minBytes":5,"maxBytes":5,"minCount":1,"maxCount":1},
+    {"name":"no-repeated-removal-on-clear","phase":"pickup-clear","direction":"tx","opcode":"0128","minCount":0,"maxCount":0},
+    {"name":"move-sends-source-clear-and-destination","phase":"pickup-move","direction":"tx","opcode":"0128","minBytes":5,"maxBytes":5,"minCount":2,"maxCount":2}
+  ],
+  "qaRelogPacketFrames": [
+    {"name":"restored-buttons-from-server","direction":"rx","opcode":"0129","minBytes":577,"maxBytes":577,"minCount":1},
+    {"name":"no-client-reapplication","direction":"tx","opcode":"0128","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","map":0,"timeout":125},
+    {"op":"wait_floor","timeout":50},
+    {"op":"lua_wait","condition":"IsSpellKnown(139) and FindSpellBookSlotByID(139)","timeout":12},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and not HasAction(12) and not HasAction(13) and not HasAction(14) and not GetCursorInfo()); print('QA_MOVE pickup-assign'); local slot=assert(FindSpellBookSlotByID(139)); PickupSpell(slot,'spell'); PlaceAction(12); PickupSpell(slot,'spell'); PlaceAction(13); assert(select(2,GetActionInfo(12))==139 and select(2,GetActionInfo(13))==139 and not GetCursorInfo())"},
+    {"op":"lua","code":"print('QA_MOVE pickup-detach'); PickupAction(12); assert(not HasAction(12) and CursorHasSpell() and select(2,GetCursorInfo())==FindSpellBookSlotByID(139) and select(3,GetCursorInfo())=='spell' and select(2,GetCursorInfo())~=139)"},
+    {"op":"lua","code":"print('QA_MOVE pickup-clear'); ClearCursor(); assert(not HasAction(12) and not GetCursorInfo())"},
+    {"op":"lua","code":"print('QA_MOVE pickup-move'); PickupAction(13); assert(not HasAction(13) and CursorHasSpell()); PlaceAction(14); assert(not HasAction(12) and not HasAction(13) and select(2,GetActionInfo(14))==139 and not GetCursorInfo())"}
+  ],
+  "qaRelogSteps": [
+    {"op":"wait_world","map":0,"timeout":125},
+    {"op":"wait_floor","timeout":50},
+    {"op":"lua_wait","condition":"not HasAction(12) and not HasAction(13) and select(2,GetActionInfo(14))==139 and not GetCursorInfo()","timeout":14},
+    {"op":"lua","code":"assert(select(1,GetActionInfo(14))=='spell' and select(2,GetActionInfo(14))==139)"}
+  ]
+}

@@ -245,6 +245,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_SET_PCT_SPELL_MODIFIER  = 0x0267;
     inline constexpr uint16 SMSG_PET_UPDATE_COMBO_POINTS = 0x0492;
     inline constexpr uint16 SMSG_CLEAR_COOLDOWN          = 0x01DE;
+    inline constexpr uint16 SMSG_MODIFY_COOLDOWN         = 0x0491;
     inline constexpr uint16 SMSG_CHAR_CREATE              = 0x003A;
     inline constexpr uint16 SMSG_CHAR_ENUM               = 0x003B;
     inline constexpr uint16 SMSG_CHAR_DELETE              = 0x003C;

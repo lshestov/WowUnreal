@@ -1,0 +1,109 @@
+{
+  "description": "Check three shaman multicast rows and persistence after rejecting an ordinary spell and the wrong totem element",
+  "qaClass": 7,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaSpells": [
+    403,
+    3599,
+    8071,
+    8512,
+    8190
+  ],
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80693,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "assign-totems",
+      "phase": "assign-totems",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 3,
+      "maxCount": 3,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "reject-totems",
+      "phase": "reject-totems",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "replace-totem",
+      "phase": "replace-totem",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 5,
+      "maxBytes": 5
+    }
+  ],
+  "qaRelogPacketFrames": [
+    {
+      "name": "restored-buttons-from-server",
+      "direction": "rx",
+      "opcode": "0129",
+      "minBytes": 577,
+      "maxBytes": 577,
+      "minCount": 1
+    },
+    {
+      "name": "no-client-reapplication",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(3599) and IsSpellKnown(8071) and IsSpellKnown(8512) and IsSpellKnown(403) and IsSpellKnown(8190)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not GetCursorInfo()); function QAPick(id) PickupSpell(assert(FindSpellBookSlotByID(id)),'spell'); assert(CursorHasSpell() and select(2,GetCursorInfo())==FindSpellBookSlotByID(id)) end; function QASlot(slot,id) return select(2,GetActionInfo(slot))==id end; print('QA_MOVE assign-totems'); for _,b in ipairs({{133,3599},{138,8071},{144,8512}}) do assert(not HasAction(b[1])); QAPick(b[2]); PlaceAction(b[1]); assert(QASlot(b[1],b[2]) and not GetCursorInfo()) end"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE reject-totems'); QAPick(403); PickupAction(133); assert(QASlot(133,3599) and select(2,GetCursorInfo())==FindSpellBookSlotByID(403)); ClearCursor(); QAPick(3599); PlaceAction(138); PickupAction(144); assert(QASlot(138,8071) and QASlot(144,8512) and select(2,GetCursorInfo())==FindSpellBookSlotByID(3599)); ClearCursor()"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE replace-totem'); QAPick(8190); PlaceAction(133); assert(QASlot(133,8190) and select(2,GetCursorInfo())==FindSpellBookSlotByID(3599)); ClearCursor()"
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua_wait",
+      "condition": "select(2,GetActionInfo(133))==8190 and select(2,GetActionInfo(138))==8071 and select(2,GetActionInfo(144))==8512 and not GetCursorInfo()",
+      "timeout": 15
+    }
+  ]
+}

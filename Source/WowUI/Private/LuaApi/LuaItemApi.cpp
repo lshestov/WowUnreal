@@ -677,7 +677,7 @@ int PushStats(lua_State* L,const TMap<FString,float>& Values,int32 OptionalTable
     for(const auto& Stat:Values) if(!FMath::IsNearlyZero(Stat.Value)) { lua_pushnumber(L,Stat.Value); lua_setfield(L,-2,TCHAR_TO_UTF8(*Stat.Key)); }
     return 1;
 }
-enum class EItemTooltipView { Standard, Comparison, QuestPreview, SocketPreview };
+enum class EItemTooltipView { Standard, Comparison, QuestPreview, SocketPreview, ProfessionPreview };
 
 FString ItemBinding(lua_State* L, const FWowItemTemplate& Data, const FWowItemEntity* Instance)
 {
@@ -789,7 +789,8 @@ void AddItemResistances(lua_State* L, FWowFrameManager& Frames, int64 Handle, co
     }
 }
 
-void AddItemSpellEffects(lua_State* L, FWowLuaContext& Context, int64 Handle, const FWowItemTemplate& Data)
+void AddItemSpellEffects(lua_State* L, FWowLuaContext& Context, int64 Handle, const FWowItemTemplate& Data,
+    const int32* RecipeCharges, bool bProfessionPreview)
 {
     auto& Frames = *Context.FrameManager;
     const auto* Player = Context.EntityManager ? Context.EntityManager->GetLocalPlayer() : nullptr;
@@ -819,6 +820,14 @@ void AddItemSpellEffects(lua_State* L, FWowLuaContext& Context, int64 Handle, co
         case 2:
             AddEffect(Spell.Id, TEXT("ITEM_SPELL_TRIGGER_ONPROC"), TEXT("Chance on hit:"));
             break;
+        }
+        if ((RecipeCharges || bProfessionPreview) && Spell.Charges && Spell.Charges != -1)
+        {
+            const int32 Count = RecipeCharges ? *RecipeCharges : Spell.Charges;
+            const FString Text = Count
+                ? ItemTooltipNumbers(L, TEXT("ITEM_SPELL_CHARGES"), TEXT("%d |4Charge:Charges;"), {uint32(FMath::Abs(int64(Count)))})
+                : Localized(L, TEXT("ITEM_SPELL_CHARGES_NONE"), TEXT("No charges"));
+            Frames.TooltipAddLine(Handle, Text, 1, 1, 1, false);
         }
     }
     if (!bHasUseRecord && Data.UseSpellId) AddEffect(Data.UseSpellId, TEXT("ITEM_SPELL_TRIGGER_ONUSE"), TEXT("Use:"));
@@ -993,7 +1002,7 @@ void AddRandomItemBonuses(FWowFrameManager& Frames, int64 Handle, int32 Property
 
 void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* T,uint32 Id,const FWowItemEntity* Item=nullptr,
     EItemTooltipView View=EItemTooltipView::Standard, const FWowGuildBankItem* BankItem=nullptr,
-    const FString* HyperlinkAttributes=nullptr)
+    const FString* HyperlinkAttributes=nullptr, const int32* RecipeCharges=nullptr)
 {
     auto* F=C->FrameManager; F->TooltipClearLines(H);
     auto* State=F->GetTooltipState(H);
@@ -1009,12 +1018,13 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
     F->TooltipAddLine(H,State->ItemName,Color.R,Color.G,Color.B,false);
     if(T)
     {
-        if ((Item && !HyperlinkAttributes) || View == EItemTooltipView::QuestPreview)
+        const bool bPreview = View == EItemTooltipView::QuestPreview || View == EItemTooltipView::ProfessionPreview;
+        if ((Item && !HyperlinkAttributes) || bPreview)
         {
             const FString Binding = ItemBinding(L,*T,Item);
             if (!Binding.IsEmpty()) F->TooltipAddLine(H,Binding,1,1,1,false);
         }
-        if (View == EItemTooltipView::QuestPreview && T->InventoryType)
+        if (bPreview && T->InventoryType)
         {
             const FString Slot = Localized(L,EquipType(T->InventoryType),FString());
             const auto* Subclass = FDbcStore::Get().ItemUi().SubclassName(T->Class,T->Subclass);
@@ -1058,7 +1068,7 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
         if(T->StartQuest) F->TooltipAddLine(H,Localized(L,TEXT("ITEM_STARTS_QUEST"),TEXT("This Item Begins a Quest")),1,.82f,0,false);
         if(!T->Description.IsEmpty()) F->TooltipAddLine(H,T->Description,1,.82f,0,true);
         AddItemSockets(L, *C, H, *T, Item, View != EItemTooltipView::SocketPreview);
-        AddItemSpellEffects(L, *C, H, *T);
+        AddItemSpellEffects(L, *C, H, *T, RecipeCharges, View == EItemTooltipView::ProfessionPreview);
         if (BankItem)
         {
             if (BankItem->Charges)
@@ -1096,6 +1106,39 @@ void WowLuaApi::ShowQuestItemTooltip(lua_State* L, int64 H, uint32 Id)
     auto* C = GetContext(L);
     if (C && C->FrameManager && Id && C->FrameManager->GetTooltipState(H))
         ItemTooltip(L,C,H,Template(C,Id),Id,nullptr,EItemTooltipView::QuestPreview);
+}
+void WowLuaApi::ShowProfessionItemTooltip(lua_State* L, int64 H, uint32 Id, int32 MinimumCount, int32 MaximumCount, bool bBaseCharges)
+{
+    auto* C = GetContext(L);
+    if (!C || !C->FrameManager || !Id) return;
+
+    const auto* Item = Template(C, Id);
+    const bool bRecipe = MinimumCount != INDEX_NONE;
+    int32 Charges = INDEX_NONE;
+    if (Item && bBaseCharges)
+    {
+        Charges = 0;
+        for (const auto& Spell : Item->Spells)
+        {
+            if (!Spell.Id || Spell.Trigger != 0) continue;
+            Charges = Spell.Charges;
+            break;
+        }
+    }
+    ItemTooltip(L, C, H, Item, Id, nullptr, EItemTooltipView::ProfessionPreview, nullptr, nullptr,
+        bRecipe ? &Charges : nullptr);
+    if (!Item)
+        C->FrameManager->GetTooltipState(H)->PendingProfessionItem = FProfessionItemTooltipPreview{MinimumCount, MaximumCount, bBaseCharges};
+
+    // In 12340 only the recipe and reagent branches use the stack bounds
+    // when dispatching the tooltip's sell-price handler. Trainer previews
+    // of craft results explicitly skip the sell price.
+    if (bRecipe && Item && Item->SellPrice && C->EventSystem && C->EventSystem->HasFrameScript(H, TEXT("OnTooltipAddMoney")))
+    {
+        TArray<FString> Prices{LexToString(uint64(Item->SellPrice) * uint32(MinimumCount))};
+        if (MaximumCount > MinimumCount) Prices.Add(LexToString(uint64(Item->SellPrice) * uint32(MaximumCount)));
+        C->EventSystem->RunFrameScript(H, TEXT("OnTooltipAddMoney"), Prices);
+    }
 }
 void WowLuaApi::ShowSocketingTooltip(lua_State* L, uint32 Id, const FWowItemEntity* Item, bool bDestroyed)
 {
@@ -1387,6 +1430,13 @@ void WowLuaApi::UpdateDynamicItemTooltips(lua_State* L)
     for (const int64 Handle : Frames.GetVisibleDynamicItemTooltips())
     {
         auto* State = Frames.GetTooltipState(Handle);
+        if (State->PendingProfessionItem && Context->ConnectionManager &&
+            Context->ConnectionManager->PacketHandler.ItemTemplates.Contains(State->ItemId))
+        {
+            const auto Pending = State->PendingProfessionItem.GetValue();
+            ShowProfessionItemTooltip(L, Handle, State->ItemId, Pending.MinimumCount, Pending.MaximumCount, Pending.bBaseCharges);
+            continue;
+        }
         if (Context->ConnectionManager && !State->PendingSetMembers.IsEmpty())
         {
             const auto& Templates = Context->ConnectionManager->PacketHandler.ItemTemplates;
@@ -1766,6 +1816,7 @@ int WowLuaApi::SetInventoryItemTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetQuestLogSpecialItemTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetHyperlinkTooltip(lua_State*) { return 0; }
 void WowLuaApi::ShowQuestItemTooltip(lua_State*,int64,uint32) {}
+void WowLuaApi::ShowProfessionItemTooltip(lua_State*, int64, uint32, int32, int32, bool) {}
 void WowLuaApi::ShowSocketingTooltip(lua_State*,uint32,const FWowItemEntity*,bool) {}
 int WowLuaApi::SetHyperlinkCompareItem(lua_State*) { return 0; }
 void WowLuaApi::UpdateItemComparisons(lua_State*) {}

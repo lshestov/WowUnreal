@@ -1,0 +1,33 @@
+{
+  "description": "Read-only stock trainer tooltip. Open existing Khelden Bremen, select Frostbolt rank 1 and hover its detail icon.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 6,
+  "qaGm": false,
+  "qaSpawnEntry": 198,
+  "qaSpawnOffset": 2,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"trainerGossipSelection","direction":"tx","opcode":"017C","minBytes":16},
+    {"name":"populatedTrainerList","direction":"rx","opcode":"01B1","minBytes":24},
+    {"name":"noTrainerPurchase","direction":"tx","opcode":"01B2","minCount":0,"maxCount":0},
+    {"name":"noTrainerPurchaseResponse","direction":"rx","opcode":"01B3","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and not IsSpellKnown(116)); QATrainerAuditMoney=GetMoney()"},
+    {"op":"select_entry","entry":198,"timeout":14},
+    {"op":"approach","range":3.5,"timeout":12},
+    {"op":"interact"},
+    {"op":"wait_menu","timeout":15},
+    {"op":"dialog_button","text":"I am interested in mage training.","click":true,"timeout":12},
+    {"op":"lua_wait","condition":"ClassTrainerFrame and ClassTrainerFrame:IsVisible() and GetNumTrainerServices()>0","timeout":14},
+    {"op":"lua","code":"local row; for i=1,GetNumTrainerServices() do local name,rank,kind=GetTrainerServiceInfo(i); if name==GetSpellInfo(116) and kind=='available' then row=i; break end end; assert(row,'Frostbolt rank 1 unavailable in real trainer list'); ClassTrainerFrame.showSkillDetails=1; ClassTrainer_SetSelection(row); ClassTrainerFrame_Update(); assert(ClassTrainerFrame.selectedService==row and ClassTrainerSkillIcon:IsVisible()); assert(type(ClassTrainerSkillIcon:GetScript('OnEnter'))=='function'); assert(ClassTrainerSkillDescription:GetText():find('Frost damage',1,true)); GameTooltip:Hide(); print('QA_TRAINER_TOOLTIP_METHOD',type(GameTooltip.SetTrainerService),row)"},
+    {"op":"hover_frame","name":"ClassTrainerSkillIcon","timeout":8},
+    {"op":"wait","seconds":0.4},
+    {"op":"capture","name":"01-trainer-frostbolt-tooltip"},
+    {"op":"lua","code":"assert(type(GameTooltip.SetTrainerService)=='function','GameTooltip:SetTrainerService missing on the stock receiver'); assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(ClassTrainerSkillIcon),'Stock hover did not show the trainer tooltip'); assert(select(3,GameTooltip:GetSpell())==116,'Trainer hover did not resolve Frostbolt rank 1'); assert(GameTooltipTextLeft1:GetText()==GetSpellInfo(116)); assert(not IsSpellKnown(116) and GetMoney()==QATrainerAuditMoney); print('QA_TRAINER_TOOLTIP_OK',116); CloseTrainer()"}
+  ]
+}

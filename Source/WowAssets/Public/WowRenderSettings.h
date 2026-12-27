@@ -15,6 +15,7 @@ public:
     float GetParticleDensity() const {return Density;}
     float GetEnvironmentDetail() const {return Detail;}
     float GetRequestedViewDistance() const { return ViewDistance; }
+    bool bFullScreenEffects = true;
     // Independent per-profile switches for the three non-glow ScreenEffect passes.
     bool bDeathEffect = true;
     bool bNetherEffect = true;

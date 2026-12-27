@@ -1,0 +1,183 @@
+{
+  "description": "Check the original black void, the exterior minimap seam, and two map-art controls on Outland",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 530,
+    "x": -1838.16,
+    "y": 5301.79,
+    "z": -12.428,
+    "facing": 5.9517
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -1838.16,
+        5301.79,
+        -12.428
+      ],
+      "tolerance": 0.25,
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') or UnitName('player')=='Banktester'); assert(Minimap and Minimap:IsVisible()); QAOutlandMap={zoom=Minimap:GetZoom(),rotate=GetCVar('rotateMinimap')}; SetCVar('rotateMinimap','0'); SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm fly on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "press"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "input_key",
+      "name": "SpaceBar",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsFlying()",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 1450 2400 300 530 5.9517','SAY')"
+    },
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        1450,
+        2400,
+        300
+      ],
+      "tolerance": 0.25,
+      "timeout": 12
+    },
+    {
+      "op": "time",
+      "minutes": 907
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": 35
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(0); assert(Minimap:GetZoom()==0 and GetCVar('rotateMinimap')=='0' and IsOutdoors())"
+    },
+    {
+      "op": "wait",
+      "seconds": 3
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        1450,
+        2400,
+        300
+      ],
+      "tolerance": 0.25,
+      "timeout": 5
+    },
+    {
+      "op": "inspect_frame",
+      "name": "Minimap",
+      "label": "border-zoom0-layout"
+    },
+    {
+      "op": "capture",
+      "name": "01-border-zoom0"
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(5); assert(Minimap:GetZoom()==5)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "02-void-zoom5"
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(0); SendChatMessage('.go xyz -213 3958.5 120 530 5.9517','SAY')"
+    },
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -213,
+        3958.5,
+        120
+      ],
+      "tolerance": 0.25,
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 3
+    },
+    {
+      "op": "capture",
+      "name": "03-hellfire-ground-zoom0"
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(QAOutlandMap.zoom); SetCVar('rotateMinimap',QAOutlandMap.rotate); SendChatMessage('.go xyz -1838.16 5301.79 -12.428 530 5.9517','SAY')"
+    },
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -1838.16,
+        5301.79,
+        -12.428
+      ],
+      "tolerance": 0.25,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm fly off','SAY')"
+    }
+  ]
+}

@@ -638,9 +638,17 @@ enum class EWowDuelPhase : uint8
     Completed
 };
 
+enum class EWowDuelInviteReply : uint8
+{
+    None,
+    Accepted,
+    Cancelled
+};
+
 struct FWowDuelState
 {
     EWowDuelPhase Phase = EWowDuelPhase::None;
+    EWowDuelInviteReply LocalReply = EWowDuelInviteReply::None;
     uint64 ArbiterGuid = 0;
     uint64 InitiatorGuid = 0;
     bool bInBounds = true;
@@ -655,6 +663,7 @@ struct FWowDuelState
     void Clear()
     {
         Phase = EWowDuelPhase::None;
+        LocalReply = EWowDuelInviteReply::None;
         ArbiterGuid = 0;
         InitiatorGuid = 0;
         bInBounds = true;
@@ -695,17 +704,12 @@ struct FWowDuelState
 
     void SetInBounds(bool bIsInBounds)
     {
+        if (!IsActive() || IsRequestPending())
+        {
+            return;
+        }
+
         bInBounds = bIsInBounds;
-        if (Phase == EWowDuelPhase::Requested)
-        {
-            return;
-        }
-
-        if (Phase == EWowDuelPhase::Completed && !bInterrupted && !bHasWinner)
-        {
-            return;
-        }
-
         if (GetCountdownRemainingSeconds() <= KINDA_SMALL_NUMBER)
         {
             MarkActive();
@@ -746,6 +750,16 @@ struct FWowDuelState
         }
 
         return static_cast<float>(FMath::Max(0.0, CountdownEndTimeSeconds - FPlatformTime::Seconds()));
+    }
+
+    bool IsActive() const
+    {
+        return ArbiterGuid && Phase != EWowDuelPhase::None && Phase != EWowDuelPhase::Completed;
+    }
+
+    bool CanAnswerInvite() const
+    {
+        return ArbiterGuid && IsRequestPending() && LocalReply == EWowDuelInviteReply::None;
     }
 
     bool IsRequestPending() const

@@ -86,6 +86,44 @@ void FWowPacketHandler::HandleCooldownEvent(FPacketReader& R)
     NotifySpellCooldownChanged(SpellId);
 }
 
+void FWowPacketHandler::HandleModifyCooldown(FPacketReader& R)
+{
+    if (R.Remaining() != 16) return;
+    const uint32 SpellId = R.ReadU32();
+    const uint64 Owner = R.ReadU64();
+    const int32 DeltaMs = static_cast<int32>(R.ReadU32());
+    if (!SpellId || !Owner || !DeltaMs) return;
+
+    // SpellHistory::DelayCooldown shifts both starts in this spell's history.
+    // The total duration, shared global recovery and unrelated casts stay intact.
+    const double Now = FPlatformTime::Seconds();
+    const double Shift = DeltaMs / 1000.0;
+    if (Owner == PetActionBar.PetGuid && (HasOrdinaryPetActionBar() || HasControlledVehicleActionBar()))
+    {
+        auto* Timer = PetActionBar.SpellCooldowns.Find(SpellId);
+        if (!Timer || Timer->Remaining(Now) <= 0.0) return;
+        Timer->Start += Shift;
+        if (HasOrdinaryPetActionBar()) OnPetCooldownEvent.Broadcast();
+        else NotifySpellCooldownChanged(SpellId);
+        return;
+    }
+    if (Owner != EntityManager.LocalPlayerGuid) return;
+
+    bool bChanged = false;
+    const auto Adjust = [&](FCooldownInfo* Timer)
+    {
+        if (!Timer || Timer->bOnHold || Timer->Duration <= 0.0 || Timer->End() <= Now) return;
+        Timer->Start += Shift;
+        Timer->bServerAuthoritative = true;
+        bChanged = true;
+    };
+    Adjust(SpellCooldowns.Find(SpellId));
+    for (auto& Category : CategoryCooldowns) Adjust(Category.Value.Find(SpellId));
+    if (auto* Equip = ItemEquipCooldowns.Find(SpellId))
+        for (auto& Pair : *Equip) Adjust(&Pair.Value);
+    if (bChanged) NotifySpellCooldownChanged(SpellId);
+}
+
 void FWowPacketHandler::HandleItemCooldown(FPacketReader& R)
 {
     if (R.Remaining() != 12 || !EntityManager.LocalPlayerGuid) return;

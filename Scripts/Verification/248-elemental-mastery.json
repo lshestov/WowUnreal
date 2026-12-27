@@ -1,0 +1,136 @@
+{
+  "description": "Elemental Mastery with the Shaman T10 two-piece aura shortens only the category by two seconds on Lightning Bolt",
+  "qaClass": 7,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpells": [
+    16166,
+    403,
+    548,
+    16188
+  ],
+  "qaSpawnEntry": 94,
+  "qaSpawnGuid": 79893,
+  "qaSpawnOffset": -30,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-modification",
+      "direction": "rx",
+      "opcode": "0491",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "two-requests",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 2,
+      "maxCount": 2
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 45
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and IsSpellKnown(16166) and IsSpellKnown(403)); TargetUnit('player'); SendChatMessage('.aura 70811','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 94,
+      "timeout": 24
+    },
+    {
+      "op": "approach",
+      "range": 12,
+      "timeout": 22
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitCanAttack('player','target'))\nfor i,id in ipairs({16166,403,16188}) do PickupSpell(id); PlaceAction(i); ClearCursor(); assert(select(2,GetActionInfo(i))==id) end\nfunction QAMastery(label)\n local s,d=GetSpellCooldown(16166); local a,b=GetActionCooldown(1)\n local gs,gd=GetSpellCooldown(548)\n print(string.format('QA_MASTERY %s spell %.6f/%.3f action %.6f/%.3f global %.6f/%.3f',label,s,d,a,b,gs,gd))\n local ns,nd=GetSpellCooldown(16188); local n1,n2=GetActionCooldown(3)\n print(string.format('QA_NATURE %s book %.6f/%.3f action %.6f/%.3f',label,ns,nd,n1,n2))\n assert(a==s and b==d and d==180 and ns==s and nd==d and n1==s and n2==d); return s\nend"
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "select(2,GetActionCooldown(1))==180",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "local _,d,e=GetSpellCooldown(16166); print('QA_MASTERY held '..tostring(e)); assert(e==0 and d==180 and select(3,GetSpellCooldown(16188))==0)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "select(3,GetSpellCooldown(16166))==1 and select(2,GetSpellCooldown(16166))==180",
+      "timeout": 33
+    },
+    {
+      "op": "lua",
+      "code": "QAMasteryStart=QAMastery('initial')"
+    },
+    {
+      "op": "capture",
+      "name": "01-before-bolt"
+    },
+    {
+      "op": "select_entry",
+      "entry": 94,
+      "timeout": 10
+    },
+    {
+      "op": "approach",
+      "range": 12,
+      "timeout": 22
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton2"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetSpellCooldown(16166)<QAMasteryStart-1.9",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "local s=QAMastery('reduced'); assert(math.abs(QAMasteryStart-s-2)<0.02)"
+    },
+    {
+      "op": "capture",
+      "name": "02-shortened"
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "lua",
+      "code": "local s=QAMastery('stable'); assert(math.abs(QAMasteryStart-s-2)<0.02 and GetSpellCooldown(548)==0); SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    }
+  ]
+}

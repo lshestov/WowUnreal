@@ -1,0 +1,254 @@
+{
+  "description": "Driver boards two temporary creatures with opposite seat FlagsB",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "actually-boarded-twice",
+      "direction": "tx",
+      "opcode": "03F8",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "dismissed-two-controlled-vehicles",
+      "direction": "tx",
+      "opcode": "046D",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 31
+    },
+    {
+      "name": "no-passenger-request-on-driver-exit",
+      "direction": "tx",
+      "opcode": "0476",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY'); SendChatMessage('.whispers on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Banktester' and GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0)\n        assert(type(UnitIsRaidOfficer) == 'function' and type(UnitIsGroupAssistant) == 'function')\n        assert(IsPartyLeader() == nil and IsRaidOfficer() == nil)\n        QA = { peer = 'Bankkeeper', prefix = 'qarank-plan-', heard = {}, sentAt = {} }\n        local eventFrame = CreateFrame('Frame', 'QARankEvents', UIParent)\n        eventFrame:RegisterEvent('CHAT_MSG_WHISPER')\n        eventFrame:RegisterEvent('PARTY_INVITE_REQUEST')\n        eventFrame:SetScript('OnEvent', function(_, event, first, second)\n            if event == 'PARTY_INVITE_REQUEST' and type(first) == 'string' and\n                (first:match('^[^-]+') or ''):lower() == QA.peer:lower() then\n                QA.invited = true\n            elseif event == 'CHAT_MSG_WHISPER' and type(first) == 'string' and type(second) == 'string' and\n                (second:match('^[^-]+') or ''):lower() == QA.peer:lower() and first:sub(1, #QA.prefix) == QA.prefix then\n                QA.heard[first:sub(#QA.prefix + 1)] = true\n            end\n        end)\n\n        function QASend(signal)\n            local now = GetTime()\n            if not QA.sentAt[signal] or now - QA.sentAt[signal] >= 2 then\n                QA.sentAt[signal] = now\n                SendChatMessage(QA.prefix .. signal, 'WHISPER', nil, QA.peer)\n            end\n        end\n\n        function QARaidRank(name, rank, online)\n            for index = 1, GetNumRaidMembers() do\n                local member, role, _, _, _, _, _, connected = GetRaidRosterInfo(index)\n                if member == name then\n                    local unit = 'raid' .. index\n                    return UnitName(unit) == name and role == rank and\n                        (connected == 1) == online and (UnitIsConnected(unit) and true or false) == online and\n                        UnitIsRaidOfficer(unit) == (rank > 0 and 1 or nil) and\n                        UnitIsGroupAssistant(unit) == (rank == 1) and UnitIsGroupLeader(unit) == (rank == 2) and\n                        UnitIsPartyLeader(unit) == (rank == 2 and 1 or nil)\n                end\n            end\n            return false\n        end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() QASend('ready'); return QA.invited and StaticPopup_FindVisible('PARTY_INVITE') end)()",
+      "timeout": 45,
+      "label": "party-invitation"
+    },
+    {
+      "op": "lua",
+      "code": "local f = StaticPopup_FindVisible('PARTY_INVITE')\n            local accept = _G[f:GetName() .. 'Button1']\n            assert(accept and accept:IsVisible())\n            accept:Click()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('party1') == QA.peer and GetNumPartyMembers() == 1 and UnitIsVisible('party1')",
+      "timeout": 16,
+      "label": "nearby-party-member"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('party-ready')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 2 and UnitIsGroupLeader('raid2') and UnitName('raid2') == QA.peer",
+      "timeout": 16,
+      "label": "in-raid"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['pullout-ready']",
+      "timeout": 16,
+      "label": "pullout-ready"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitTargetsVehicleInRaidUI('player') == false); SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "remember_units",
+      "entry": 33062
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.npc add temp 33062','SAY')"
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 33062,
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "QA.vehicle = assert(UnitGUID('target')); assert(tonumber(QA.vehicle:sub(-12,-7),16)==33062)"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('vehicle') == QA.vehicle and UnitInVehicle('player') and UnitHasVehicleUI('player') == true and UnitTargetsVehicleInRaidUI('player') == true",
+      "timeout": 16,
+      "label": "boarded-chopper"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('boarded-chopper')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['seen-chopper']",
+      "timeout": 16,
+      "label": "other-client-confirmed-chopper"
+    },
+    {
+      "op": "lua",
+      "code": "VehicleExit()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitExists('vehicle') and UnitTargetsVehicleInRaidUI('player') == false",
+      "timeout": 16,
+      "label": "exited-chopper"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('exited-chopper')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['restored-chopper']",
+      "timeout": 16,
+      "label": "other-client-restored-chopper"
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 33062,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QA.vehicle); SendChatMessage('.die','SAY')"
+    },
+    {
+      "op": "wait_new_unit_removed",
+      "timeout": 15
+    },
+    {
+      "op": "remember_units",
+      "entry": 35415
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.npc add temp 35415','SAY')"
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 35415,
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "QA.vehicle = assert(UnitGUID('target')); assert(tonumber(QA.vehicle:sub(-12,-7),16)==35415)"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('vehicle') == QA.vehicle and UnitInVehicle('player') and UnitHasVehicleUI('player') == true and UnitTargetsVehicleInRaidUI('player') == false",
+      "timeout": 16,
+      "label": "boarded-demolisher"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('boarded-demolisher')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['seen-demolisher']",
+      "timeout": 16,
+      "label": "other-client-confirmed-demolisher"
+    },
+    {
+      "op": "lua",
+      "code": "VehicleExit()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitExists('vehicle') and UnitTargetsVehicleInRaidUI('player') == false",
+      "timeout": 16,
+      "label": "exited-demolisher"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('exited-demolisher')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['restored-demolisher']",
+      "timeout": 16,
+      "label": "other-client-restored-demolisher"
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 35415,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QA.vehicle); SendChatMessage('.die','SAY')"
+    },
+    {
+      "op": "wait_new_unit_removed",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY'); QASend('driver-done')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['finish'] and GetNumRaidMembers() == 0",
+      "timeout": 16,
+      "label": "group-cleanup"
+    }
+  ]
+}

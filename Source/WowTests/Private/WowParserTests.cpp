@@ -443,8 +443,9 @@ bool FActionCursorMovesExistingAction::RunTest(const FString& Parameters)
     FString CursorDetail;
     int32 CursorId = 0;
     TestTrue(TEXT("Cursor info available after action pickup"), Connection->GetCursorInfo(CursorType, CursorId, CursorDetail));
-    TestEqual(TEXT("Cursor type is action"), CursorType, FString(TEXT("action")));
-    TestEqual(TEXT("Cursor action id is 1-based source slot"), CursorId, 2);
+    TestEqual(TEXT("Cursor holds a spell detached from the source button"), CursorType, FString(TEXT("spell")));
+    TestEqual(TEXT("Network cursor keeps the original spell ID"), CursorId, int32(PackedSpellAction));
+    TestEqual(TEXT("Source slot is already clear at pickup"), Connection->PacketHandler.ActionButtons[1], 0u);
 
     const bool bPlaced = Connection->PlaceCursorIntoActionSlot(3);
     TestTrue(TEXT("Moving action payload into destination slot succeeds"), bPlaced);

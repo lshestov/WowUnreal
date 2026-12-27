@@ -17,6 +17,46 @@
 #include "WowUIManager.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowModifyCooldownTest, "WowUnreal.Network.ModifyCooldown",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowModifyCooldownTest::RunTest(const FString&)
+{
+    FWowPacketHandler Handler;
+    Handler.EntityManager.LocalPlayerGuid = 1;
+    int32 Updates = 0;
+    Handler.OnSpellCooldown.AddLambda([&](uint32, float) { ++Updates; });
+    const uint32 Spirit = 47788;
+    const TArray<uint8> Timers{1,0,0,0,0,0,0,0,0, 0xAC,0xBA,0,0, 0x20,0xBF,2,0, 133,0,0,0, 0x30,0x75,0,0};
+    Handler.HandlePacket(0x0134, Timers);
+    auto Read = [&](uint32 Id){ return Handler.GetActiveSpellCooldown(Id, false); };
+    if (!TestTrue(TEXT("Two active individual recoveries"), Read(Spirit) && Read(133))) return false;
+    const double Original = Read(Spirit)->Start, Neighbor = Read(133)->Start;
+    const TArray<uint8> Reduce{0xAC,0xBA,0,0, 1,0,0,0,0,0,0,0, 0x50,0x52,0xFE,0xFF};
+    TArray<uint8> Bad = Reduce;
+    Bad[11] = 1;
+    Handler.HandlePacket(0x0491, Bad);
+    Bad = Reduce;
+    Bad.Add(0);
+    Handler.HandlePacket(0x0491, Bad);
+    Bad.SetNum(15);
+    Handler.HandlePacket(0x0491, Bad);
+    TestEqual(TEXT("Malformed and foreign deltas have no events"), Updates, 2);
+    Handler.HandlePacket(0x0491, Reduce);
+    if (!TestNotNull(TEXT("Guardian Spirit remains active"), Read(Spirit))) return false;
+    TestEqual(TEXT("Glyph expiry shifts the start by minus 110 seconds"), Read(Spirit)->Start, Original - 110.0);
+    TestEqual(TEXT("Duration is unchanged"), Read(Spirit)->Duration, 180.0);
+    TestEqual(TEXT("Neighbor was not moved"), Read(133)->Start, Neighbor);
+    Handler.HandlePacket(0x0491, {0xAC,0xBA,0,0, 1,0,0,0,0,0,0,0, 0xE8,3,0,0});
+    TestTrue(TEXT("Positive millisecond delta extends the same timer"),
+        Read(Spirit) && Read(Spirit)->Start == Original - 109.0 && Updates == 4);
+    Handler.HandlePacket(0x0491, Reduce);
+    TestTrue(TEXT("Negative overshoot leaves no active timer"), !Read(Spirit) && Updates == 5);
+    Handler.HandlePacket(0x0491, {0xAC,0xBA,0,0, 1,0,0,0,0,0,0,0, 0x20,0xBF,2,0});
+    TestTrue(TEXT("A delayed packet cannot resurrect an elapsed timer"), !Read(Spirit) && Updates == 5);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowServerSpellCooldownTest, "WowUnreal.Hud.ServerSpellCooldown",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FWowServerSpellCooldownTest::RunTest(const FString&)
@@ -198,6 +238,14 @@ bool FWowLocalCastSpellCooldownTest::RunTest(const FString&)
     TestEqual(TEXT("A successful Frost Nova uses its 25-second category recovery"), Duration(122), 25.0);
     Launch(7, 122);
     TestEqual(TEXT("A retransmitted launch cannot restart cooldown"), Changes, BeforeLaunch + 1);
+
+    const auto* NovaCategory = Handler.GetActiveSpellCooldown(122);
+    if (!TestNotNull(TEXT("Nova category timer"), NovaCategory)) return false;
+    const double NovaStart = NovaCategory->Start;
+    Handler.HandlePacket(0x0491, {122,0,0,0, 1,0,0,0,0,0,0,0, 0x30,0xF8,0xFF,0xFF});
+    NovaCategory = Handler.GetActiveSpellCooldown(122);
+    TestTrue(TEXT("The spell's category start follows the signed delta"),
+        NovaCategory && NovaCategory->Duration == 25.0 && NovaCategory->Start == NovaStart - 2.0);
 
     Handler.HandlePacket(0x01de, ClearNova);
     Handler.TrackLocalSpellCooldownRequest(8, 122);

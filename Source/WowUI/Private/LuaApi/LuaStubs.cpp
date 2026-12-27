@@ -219,12 +219,7 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
             return 0;
         }
 
-        if (const auto* PartyMember = Ctx->ConnectionManager->PacketHandler.FindUiUnit(PartyEntry->Guid))
-        {
-            return PartyMember->GetField64(UnitField::SUMMON);
-        }
-
-        return 0;
+        return WowLuaApi::ResolveGroupPetGuid(Ctx->ConnectionManager->PacketHandler, PartyEntry->Guid);
     }
 
     if (UnitToken.StartsWith(TEXT("party"), ESearchCase::IgnoreCase))
@@ -252,7 +247,7 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
         const int32 Index=FCString::Atoi(*IndexString); auto& H=Ctx->ConnectionManager->PacketHandler;
         if(!H.GroupInfo.IsRaidGroup() || Index<1 || Index>H.GroupInfo.MemberCount) return 0;
         const uint64 Owner=Index==1?Ctx->EntityManager->LocalPlayerGuid:H.GroupInfo.Members[Index-2].Guid;
-        const auto* E=H.FindUiUnit(Owner); return E?E->GetField64(UnitField::SUMMON):0;
+        return WowLuaApi::ResolveGroupPetGuid(H,Owner);
     }
     if (UnitToken.StartsWith(TEXT("raid"), ESearchCase::IgnoreCase))
     {
@@ -1695,6 +1690,7 @@ static int L_GetCursorInfo(lua_State* L)
 
     if (Ctx && Ctx->ConnectionManager && Ctx->ConnectionManager->GetCursorInfo(Type, Id, Detail))
     {
+        if (Type == TEXT("spell")) return WowLuaApi::PushCursorSpellInfo(L, Id);
         lua_pushstring(L, TCHAR_TO_UTF8(*Type));
         if (Type == TEXT("equipmentset"))
         {
@@ -1888,7 +1884,14 @@ static int L_UseAction(lua_State* L)
 
     if (Ctx && Ctx->ConnectionManager && Slot >= 0 && Slot < 144)
     {
-        Ctx->ConnectionManager->UseActionSlot(Slot);
+        uint64 ExplicitTarget = 0;
+        const char* Unit = lua_tostring(L, 2);
+        if (Unit && *Unit)
+        {
+            ExplicitTarget = ResolveUnitGuid(L, 2);
+            if (!ExplicitTarget) return 0;
+        }
+        Ctx->ConnectionManager->UseActionSlot(Slot, ExplicitTarget);
     }
 
     return 0;
@@ -2056,30 +2059,7 @@ static int L_GetPetActionCooldown(lua_State* L)
     const FWowPetActionBarState* PetActionBar = GetPetActionBarState(L);
     const int32 SlotIndex = SafePetActionSlot(L);
     const FWowPetActionSlot* Slot = (PetActionBar && SlotIndex >= 0) ? PetActionBar->GetSlot(SlotIndex) : nullptr;
-    if (Slot && Slot->IsSpell() && Slot->ActionId)
-    {
-        if (PetActionBar->HeldSpellCooldowns.Contains(Slot->ActionId))
-        {
-            const auto* Spell = FDbcStore::Get().Spells().GetById(Slot->ActionId);
-            lua_pushnumber(L, FPlatformTime::Seconds());
-            lua_pushnumber(L, Spell ? FMath::Max(Spell->RecoveryTime, Spell->CategoryRecoveryTime) / 1000.0 : 0);
-            lua_pushinteger(L, 0);
-            return 3;
-        }
-        if (const auto* Cooldown = PetActionBar->SpellCooldowns.Find(Slot->ActionId);
-            Cooldown && Cooldown->Remaining(FPlatformTime::Seconds()) > 0.0)
-        {
-            lua_pushnumber(L, Cooldown->Start);
-            lua_pushnumber(L, Cooldown->Duration);
-            lua_pushnumber(L, 1);
-            return 3;
-        }
-    }
-
-    lua_pushnumber(L, 0);
-    lua_pushnumber(L, 0);
-    lua_pushnumber(L, 1);
-    return 3;
+    return WowLuaApi::PushPetSpellCooldown(L, Slot && Slot->IsSpell() ? Slot->ActionId : 0);
 }
 
 static int L_GetPetActionSlotUsable(lua_State* L)
@@ -3226,6 +3206,11 @@ static int L_TargetUnit(lua_State* L)
     if (Ctx && Ctx->ConnectionManager && Ctx->EntityManager)
     {
         const uint64 TargetGuid = ResolveUnitGuid(L, 1);
+        if (Ctx->ConnectionManager->HasPendingFriendlySpell())
+        {
+            Ctx->ConnectionManager->TargetFriendlySpell(TargetGuid);
+            return 0;
+        }
         if (TargetGuid != 0 && TargetGuid != uint64(Ctx->ConnectionManager->GetTargetGuid()))
         {
             Ctx->ConnectionManager->SendSetSelection(static_cast<int64>(TargetGuid));
@@ -5554,32 +5539,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         lua_pushboolean(L2, IsHunterPet);
         return 2;
     });
-    lua_register(L, "HasPetSpells", [](lua_State* L2) -> int {
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        if (!Ctx || !Ctx->EntityManager)
-        {
-            lua_pushnil(L2);
-            return 1;
-        }
-
-        FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer();
-        if (!Player)
-        {
-            lua_pushnil(L2);
-            return 1;
-        }
-
-        const uint64 PetGuid = Player->GetField64(UnitField::SUMMON);
-        if (PetGuid == 0)
-        {
-            lua_pushnil(L2);
-            return 1;
-        }
-
-        lua_pushnumber(L2, 1);
-        lua_pushstring(L2, Player->GetClassId() == 9 ? "DEMON" : "PET");
-        return 2;
-    });
     lua_register(L, "PetHasActionBar", L_PetHasActionBar);
     lua_register(L, "HasFullControl", [](lua_State* L2) -> int { lua_pushboolean(L2, 1); return 1; });
     lua_register(L, "GetComboPoints", [](lua_State* L2) -> int {
@@ -6551,31 +6510,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
         lua_pushnumber(L2, Ctx->ConnectionManager->PacketHandler.ReadyCheck.GetTimeLeftSeconds());
         return 1;
     });
-    lua_register(L, "GetRaidTargetIndex", [](lua_State* L2) -> int {
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        if (!Ctx || !Ctx->ConnectionManager)
-        {
-            lua_pushnil(L2);
-            return 1;
-        }
-
-        const uint64 UnitGuid = ResolveUnitGuid(L2, 1);
-        if (UnitGuid == 0)
-        {
-            lua_pushnil(L2);
-            return 1;
-        }
-
-        const int32 IconIndex = Ctx->ConnectionManager->PacketHandler.RaidTargets.GetIconIndex(UnitGuid);
-        if (IconIndex == INDEX_NONE)
-        {
-            lua_pushnil(L2);
-            return 1;
-        }
-
-        lua_pushnumber(L2, IconIndex + 1);
-        return 1;
-    });
     lua_register(L, "DoReadyCheck", [](lua_State* L2) -> int {
         FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
         if (Ctx && Ctx->ConnectionManager)
@@ -6804,10 +6738,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
 
     // Spell targeting
     lua_register(L, "SpellCanTargetItem", [](lua_State* L2) -> int {
-        lua_pushboolean(L2, false);
-        return 1;
-    });
-    lua_register(L, "SpellCanTargetUnit", [](lua_State* L2) -> int {
         lua_pushboolean(L2, false);
         return 1;
     });

@@ -82,6 +82,7 @@ struct FSpellDbcEntry
     uint32 SpellFamilyName;
     uint32 SpellFamilyFlags[3] = {};
     uint32 DmgClass;
+    uint32 RequiredTotemCategories[2] = {};
     uint32 SchoolMask;
     uint32 RuneCostId = 0;
     uint32 MissileId = 0;

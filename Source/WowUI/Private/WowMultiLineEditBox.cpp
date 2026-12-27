@@ -3,6 +3,8 @@
 #include "Framework/Text/SlateTextLayout.h"
 #include "Framework/Text/SlateTextLayoutFactory.h"
 #include "WowChatEditMarshaller.h"
+#include "WowEditColorMarshaller.h"
+#include "Input/Events.h"
 #include "WowEditOffsets.h"
 #include "InputCoreTypes.h"
 #include "HAL/PlatformApplicationMisc.h"
@@ -12,6 +14,37 @@
 
 namespace
 {
+class SWowColorEditableText : public SMultiLineEditableText
+{
+protected:
+    FReply OnKeyChar(const FGeometry& Geometry, const FCharacterEvent& Event) override
+    {
+        if (Event.GetCharacter() == TCHAR('|') && !IsTextReadOnly())
+        {
+            InsertTextAtCursor(TEXT("||"));
+            return FReply::Handled();
+        }
+        return SMultiLineEditableText::OnKeyChar(Geometry, Event);
+    }
+
+    FReply OnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override
+    {
+        if (Event.IsControlDown() && (Event.GetKey() == EKeys::C || Event.GetKey() == EKeys::X) &&
+            !IsTextPassword() && AnyTextSelected())
+        {
+            const FString Raw = GetSelectedText().ToString();
+            const FString Plain = FWowEditColorMarshaller::WithoutFormatting(Raw);
+            if (Plain != Raw)
+            {
+                const FReply Reply = SMultiLineEditableText::OnKeyDown(Geometry, Event);
+                if (Reply.IsEventHandled()) FPlatformApplicationMisc::ClipboardCopy(*Plain);
+                return Reply;
+            }
+        }
+        return SMultiLineEditableText::OnKeyDown(Geometry, Event);
+    }
+};
+
 class SWowChatEditableText : public SMultiLineEditableText
 {
 public:
@@ -56,8 +89,8 @@ TSharedRef<SWidget> UWowMultiLineEditBox::RebuildWidget()
             {MeasuredLayout=FSlateTextLayout::Create(Owner,Style); return MeasuredLayout.ToSharedRef();}));
         Edit->Owner=this; MyMultiLineEditableText=Edit; return Edit;
     }
-    MyMultiLineEditableText=SNew(SMultiLineEditableText)
-        .Text(GetText()).TextStyle(&WidgetStyle)
+    MyMultiLineEditableText=SNew(SWowColorEditableText)
+        .Text(GetText()).TextStyle(&WidgetStyle).Marshaller(MakeShared<FWowEditColorMarshaller>(WidgetStyle))
         .OnTextChanged(BIND_UOBJECT_DELEGATE(FOnTextChanged,Edited))
         .OnTextCommitted(BIND_UOBJECT_DELEGATE(FOnTextCommitted,Committed))
         .CreateSlateTextLayout(FCreateSlateTextLayout::CreateLambda([this](SWidget* Owner,const FTextBlockStyle& Style)

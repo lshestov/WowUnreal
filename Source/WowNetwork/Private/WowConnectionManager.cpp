@@ -14,6 +14,17 @@ namespace
     constexpr uint8 ACTION_BUTTON_TYPE_SPELL = 0x00;
     constexpr uint8 ACTION_BUTTON_TYPE_ITEM = 0x80;
     constexpr uint32 AUTO_ATTACK_SPELL_ID = 6603;
+    constexpr int32 FirstMultiCastSlot = 132;
+    constexpr uint32 MultiCastTotemCategories[] = {4, 2, 5, 3}; // Fire, Earth, Water, Air
+    constexpr uint32 MultiCastTotemAttribute = 0x20; // Spell attributes Ex7
+    constexpr uint32 PassiveSpellAttribute = 0x40;
+
+    bool IsEditablePlayerActionSlot(int32 Slot)
+    {
+        return Slot >= 0 && Slot < 144
+            && (Slot < UWowConnectionManager::VehicleActionStart
+                || Slot >= UWowConnectionManager::VehicleActionStart + UWowConnectionManager::VehicleActionCount);
+    }
 }
 
 void UWowConnectionManager::SetState(EWowSessionState S)
@@ -535,12 +546,16 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
     SendSpellCastWithTarget(static_cast<uint32>(SpellId), ResolvedTargetGuid ? 0x0002 : 0, ResolvedTargetGuid);
 }
 
+bool UWowConnectionManager::CanTargetFriendlySpell(uint64 Guid) const
+{
+    if (!PendingFriendlySpell || !Guid || !ResolveFriendlySpellTarget.IsBound()) return false;
+    const auto Resolved = ResolveFriendlySpellTarget.Execute(PendingFriendlySpell, Guid, false);
+    return Resolved.IsSet() && Resolved.GetValue() == Guid;
+}
+
 bool UWowConnectionManager::TargetFriendlySpell(uint64 Guid)
 {
-    if (!PendingFriendlySpell || !Guid || !WorldSocket.IsValid() ||
-        State != EWowSessionState::WorldInGame || !ResolveFriendlySpellTarget.IsBound()) return false;
-    const auto Resolved = ResolveFriendlySpellTarget.Execute(PendingFriendlySpell, Guid, false);
-    if (!Resolved.IsSet() || Resolved.GetValue() != Guid) return false;
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !CanTargetFriendlySpell(Guid)) return false;
     const uint32 Spell = PendingFriendlySpell;
     CancelFriendlySpell();
     SendSpellCastWithTarget(Spell, 0x0002, Guid);
@@ -640,7 +655,7 @@ bool UWowConnectionManager::PlaceGroundSpell(const FVector& Position)
 
 void UWowConnectionManager::SendSetActionButton(int32 SlotIndex, uint32 ActionId, uint8 ActionType)
 {
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || PacketHandler.bActionButtonsPending) return;
     if (SlotIndex < 0 || SlotIndex >= 144) return;
 
     TArray<uint8> Data;
@@ -658,7 +673,7 @@ void UWowConnectionManager::SendSetActionButton(int32 SlotIndex, uint32 ActionId
 
 void UWowConnectionManager::SendClearActionButton(int32 SlotIndex)
 {
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || PacketHandler.bActionButtonsPending) return;
     if (SlotIndex < 0 || SlotIndex >= 144) return;
 
     TArray<uint8> Data;
@@ -681,7 +696,6 @@ void UWowConnectionManager::PickupSpellCursor(int32 SpellId, const FString& Book
     CursorPayload.PrimaryId = SpellId;
     CursorPayload.Detail = BookType;
     CursorPayload.ActionType = ACTION_BUTTON_TYPE_SPELL;
-    CursorPayload.SourceActionSlot = -1;
     OnCursorChanged.Broadcast();
 }
 
@@ -690,7 +704,7 @@ void UWowConnectionManager::PickupMacroCursor(uint32 Id)
     if(!Id || Id>=0x1000000u) return;
     RepairCursor=false;
     CursorPayload=FCursorPayloadState(); CursorPayload.Type=ECursorPayloadType::Action;
-    CursorPayload.PrimaryId=Id; CursorPayload.ActionType=0x40; CursorPayload.SourceActionSlot=-1;
+    CursorPayload.PrimaryId=Id; CursorPayload.ActionType=0x40;
     OnCursorChanged.Broadcast();
 }
 
@@ -703,7 +717,6 @@ void UWowConnectionManager::PickupEquipmentSetCursor(uint32 Index)
     CursorPayload.Type = ECursorPayloadType::Action;
     CursorPayload.PrimaryId = Index;
     CursorPayload.ActionType = FWowEquipmentSet::ActionType;
-    CursorPayload.SourceActionSlot = -1;
     OnCursorChanged.Broadcast();
 }
 
@@ -714,8 +727,7 @@ void UWowConnectionManager::RemoveEquipmentSetActions(uint32 Index)
     for (int32 Slot = 0; Slot < PacketHandler.ActionButtons.Num(); ++Slot)
     {
         if (PacketHandler.ActionButtons[Slot] != Action) continue;
-        PacketHandler.ActionButtons[Slot] = 0;
-        SendClearActionButton(Slot);
+        SetActionSlotData(Slot, 0);
         bChanged = true;
     }
     if (CursorPayload.Type == ECursorPayloadType::Action && CursorPayload.ActionType == FWowEquipmentSet::ActionType
@@ -723,27 +735,42 @@ void UWowConnectionManager::RemoveEquipmentSetActions(uint32 Index)
     if (bChanged) BroadcastActionButtonsChanged();
 }
 
+void UWowConnectionManager::HoldActionCursor(uint32 PackedAction)
+{
+    RepairCursor = false;
+    CursorPayload = FCursorPayloadState();
+    if (!PackedAction) return;
+
+    CursorPayload.PrimaryId = static_cast<int32>(PackedAction & 0x00FFFFFFu);
+    CursorPayload.ActionType = static_cast<uint8>(PackedAction >> 24);
+    if (CursorPayload.ActionType == ACTION_BUTTON_TYPE_SPELL)
+    {
+        CursorPayload.Type = ECursorPayloadType::Spell;
+        CursorPayload.Detail = TEXT("spell");
+    }
+    else
+    {
+        CursorPayload.Type = ECursorPayloadType::Action;
+    }
+}
+
 void UWowConnectionManager::PickupActionCursor(int32 SlotIndex)
 {
-    if (SlotIndex < 0 || SlotIndex >= 144 || !PacketHandler.ActionButtons.IsValidIndex(SlotIndex))
+    if (PacketHandler.bActionButtonsPending || !IsEditablePlayerActionSlot(SlotIndex)) return;
+    if (CursorPayload.Type == ECursorPayloadType::Spell || CursorPayload.Type == ECursorPayloadType::Action || HasCursorItemPayload())
     {
+        PlaceCursorIntoActionSlot(SlotIndex);
         return;
     }
 
+    if (!PacketHandler.ActionButtons.IsValidIndex(SlotIndex)) return;
     const uint32 PackedAction = PacketHandler.ActionButtons[SlotIndex];
-    if (PackedAction == 0)
-    {
-        return;
-    }
+    if (!PackedAction) return;
 
-    RepairCursor=false;
-
-    CursorPayload.Type = ECursorPayloadType::Action;
-    CursorPayload.PrimaryId = static_cast<int32>(PackedAction & 0x00FFFFFFu);
-    CursorPayload.Detail.Empty();
-    CursorPayload.ActionType = static_cast<uint8>((PackedAction >> 24) & 0xFF);
-    CursorPayload.SourceActionSlot = SlotIndex;
+    HoldActionCursor(PackedAction);
+    SetActionSlotData(SlotIndex, 0);
     OnCursorChanged.Broadcast();
+    BroadcastActionButtonsChanged();
 }
 
 void UWowConnectionManager::PickupBagItemCursor(uint8 SourceBag, uint8 SourceSlot, int32 ItemId, const FString& ItemLink, uint32 SplitCount)
@@ -759,7 +786,6 @@ void UWowConnectionManager::PickupBagItemCursor(uint8 SourceBag, uint8 SourceSlo
     CursorPayload.SourceInventorySlot = 0;
     CursorPayload.bFromInventorySlot = false;
     CursorPayload.ActionType = 0;
-    CursorPayload.SourceActionSlot = -1;
     CursorPayload.SplitCount = SplitCount;
     OnCursorChanged.Broadcast();
 }
@@ -777,7 +803,6 @@ void UWowConnectionManager::PickupInventoryItemCursor(uint8 InventorySlot, int32
     CursorPayload.SourceInventorySlot = InventorySlot;
     CursorPayload.bFromInventorySlot = true;
     CursorPayload.ActionType = 0;
-    CursorPayload.SourceActionSlot = -1;
     CursorPayload.SplitCount = 0;
     OnCursorChanged.Broadcast();
 }
@@ -790,15 +815,11 @@ void UWowConnectionManager::ClearCursorPayload()
 
 bool UWowConnectionManager::DropActionCursor()
 {
-    if (HasCursorPetActionPayload())
-    {
-        ClearCursorPayload();
-        return true;
-    }
-    if(CursorPayload.Type!=ECursorPayloadType::Action) return false;
-    const int32 Slot=CursorPayload.SourceActionSlot;
-    if(PacketHandler.ActionButtons.IsValidIndex(Slot)) { SendClearActionButton(Slot); PacketHandler.ActionButtons[Slot]=0; }
-    ClearCursorPayload(); BroadcastActionButtonsChanged(); return true;
+    if (!HasCursorPetActionPayload() && CursorPayload.Type != ECursorPayloadType::Action &&
+        CursorPayload.Type != ECursorPayloadType::Spell) return false;
+
+    ClearCursorPayload();
+    return true;
 }
 
 bool UWowConnectionManager::HasCursorPayload() const
@@ -835,7 +856,7 @@ bool UWowConnectionManager::GetCursorInfo(FString& OutType, int32& OutId, FStrin
         OutDetail.Empty();
         return OutId > 0;
     }
-    if(HasCursorMerchantPayload()) { OutType=TEXT("merchant"); OutId=CursorPayload.SourceActionSlot+1; OutDetail.Empty(); return true; }
+    if(HasCursorMerchantPayload()) { OutType=TEXT("merchant"); OutId=CursorPayload.MerchantIndex+1; OutDetail.Empty(); return true; }
     if (CursorPayload.Type == ECursorPayloadType::Spell)
     {
         OutType = TEXT("spell");
@@ -855,13 +876,8 @@ bool UWowConnectionManager::GetCursorInfo(FString& OutType, int32& OutId, FStrin
             OutDetail = Set->Name;
             return true;
         }
-        if(CursorPayload.SourceActionSlot<0)
-        {
-            OutType=CursorPayload.ActionType==0x80?TEXT("item"):CursorPayload.ActionType==0?TEXT("spell"):TEXT("macro");
-            OutId=CursorPayload.PrimaryId; OutDetail=CursorPayload.ActionType==0?TEXT("spell"):FString(); return true;
-        }
-        OutType = TEXT("action");
-        OutId = CursorPayload.SourceActionSlot + 1;
+        OutType = CursorPayload.ActionType == ACTION_BUTTON_TYPE_ITEM ? TEXT("item") : TEXT("macro");
+        OutId = CursorPayload.PrimaryId;
         OutDetail.Empty();
         return true;
     }
@@ -882,57 +898,51 @@ bool UWowConnectionManager::GetCursorInfo(FString& OutType, int32& OutId, FStrin
 
 bool UWowConnectionManager::PlaceCursorIntoActionSlot(int32 SlotIndex)
 {
-    if (GetCursorAmmo() || GetCursorStablePet()) return false;
-    // Vendor selections are not owned inventory and cannot replace an action.
-    if (CursorPayload.Type == ECursorPayloadType::Merchant || CursorPayload.Type == ECursorPayloadType::Money ||
-        HasGuildBankMoneyCursor()) return false;
-    if (CursorPayload.Type == ECursorPayloadType::PetAction) return false;
-    if(CursorPayload.Type==ECursorPayloadType::Item && !HasCursorItemPayload()) { RefreshItemCursor(); return false; }
-    if (SlotIndex < 0 || SlotIndex >= 144 || CursorPayload.Type == ECursorPayloadType::None)
+    if (PacketHandler.bActionButtonsPending || !IsEditablePlayerActionSlot(SlotIndex)) return false;
+
+    uint8 ActionType;
+    switch (CursorPayload.Type)
     {
-        return false;
+        case ECursorPayloadType::Spell:
+            ActionType = ACTION_BUTTON_TYPE_SPELL;
+            break;
+        case ECursorPayloadType::Action:
+            ActionType = CursorPayload.ActionType;
+            break;
+        case ECursorPayloadType::Item:
+            if (!HasCursorItemPayload())
+            {
+                RefreshItemCursor();
+                return false;
+            }
+            ActionType = ACTION_BUTTON_TYPE_ITEM;
+            break;
+        default:
+            return false;
     }
 
-    EnsureActionButtonCapacity(SlotIndex);
-    const uint32 ReplacedAction=PacketHandler.ActionButtons[SlotIndex];
-
-    if (CursorPayload.Type == ECursorPayloadType::Spell)
+    const uint32 ActionId = static_cast<uint32>(CursorPayload.PrimaryId) & 0x00FFFFFFu;
+    const auto* Spell = ActionType == ACTION_BUTTON_TYPE_SPELL ? FDbcStore::Get().Spells().GetById(ActionId) : nullptr;
+    if (Spell && (Spell->Attributes & PassiveSpellAttribute)) return false;
+    if (SlotIndex >= FirstMultiCastSlot)
     {
-        SendSetActionButton(SlotIndex, static_cast<uint32>(CursorPayload.PrimaryId), ACTION_BUTTON_TYPE_SPELL);
-        PacketHandler.ActionButtons[SlotIndex] = (static_cast<uint32>(CursorPayload.PrimaryId) & 0x00FFFFFFu);
-    }
-    else if (CursorPayload.Type == ECursorPayloadType::Action)
-    {
-        if (CursorPayload.SourceActionSlot == SlotIndex)
-        {
-            ClearCursorPayload();
-            return true;
-        }
-
-        const uint32 PackedAction = (static_cast<uint32>(CursorPayload.PrimaryId) & 0x00FFFFFFu)
-            | (uint32(CursorPayload.ActionType) << 24);
-        SendSetActionButton(SlotIndex, static_cast<uint32>(CursorPayload.PrimaryId), CursorPayload.ActionType);
-        PacketHandler.ActionButtons[SlotIndex] = PackedAction;
-
-        if (CursorPayload.SourceActionSlot >= 0 && CursorPayload.SourceActionSlot < 144)
-        {
-            EnsureActionButtonCapacity(CursorPayload.SourceActionSlot);
-            SendClearActionButton(CursorPayload.SourceActionSlot);
-            PacketHandler.ActionButtons[CursorPayload.SourceActionSlot] = 0;
-        }
-    }
-    else if(CursorPayload.Type==ECursorPayloadType::Item)
-    {
-        SendSetActionButton(SlotIndex,uint32(CursorPayload.PrimaryId),ACTION_BUTTON_TYPE_ITEM);
-        PacketHandler.ActionButtons[SlotIndex]=(uint32(CursorPayload.PrimaryId)&0x00ffffffu)|(uint32(ACTION_BUTTON_TYPE_ITEM)<<24);
+        const uint32 Category = MultiCastTotemCategories[(SlotIndex - FirstMultiCastSlot) % UE_ARRAY_COUNT(MultiCastTotemCategories)];
+        if (!Spell || !(Spell->AttributesEx7 & MultiCastTotemAttribute)
+            || (Spell->RequiredTotemCategories[0] != Category && Spell->RequiredTotemCategories[1] != Category)) return false;
     }
 
-    CursorPayload = FCursorPayloadState();
-    if(ReplacedAction)
+    const uint32 PackedAction = ActionId | (uint32(ActionType) << 24);
+    if (!PackedAction) return false;
+    const uint32 ReplacedAction = PacketHandler.ActionButtons.IsValidIndex(SlotIndex)
+        ? PacketHandler.ActionButtons[SlotIndex] : 0;
+    if (PackedAction == ReplacedAction)
     {
-        CursorPayload.Type=ECursorPayloadType::Action; CursorPayload.PrimaryId=ReplacedAction&0x00ffffffu;
-        CursorPayload.ActionType=ReplacedAction>>24; CursorPayload.SourceActionSlot=-1;
+        ClearCursorPayload();
+        return true;
     }
+
+    SetActionSlotData(SlotIndex, PackedAction);
+    HoldActionCursor(ReplacedAction);
     OnCursorChanged.Broadcast();
     BroadcastActionButtonsChanged();
     return true;
@@ -1126,21 +1136,26 @@ FWowActionInvocation UWowConnectionManager::ResolveActionInvocation(uint32 Packe
     return Invocation;
 }
 
-bool UWowConnectionManager::UseActionSlot(int32 SlotIndex)
+bool UWowConnectionManager::UseActionSlot(int32 SlotIndex, uint64 ExplicitTarget)
 {
-    if (SlotIndex >= VehicleActionStart && SlotIndex < VehicleActionStart + VehicleActionCount && PacketHandler.HasControlledVehicleActionBar())
-    {
-        const int64 ResolvedTarget = OnResolveActionTarget.IsBound() ? OnResolveActionTarget.Execute(GetTargetGuid()) : GetTargetGuid();
-        return SendVehicleActionBarSlot(SlotIndex - VehicleActionStart, ResolvedTarget);
-    }
-    if (SlotIndex < 0 || SlotIndex >= 144 || !PacketHandler.ActionButtons.IsValidIndex(SlotIndex))
+    const bool bVehicleSlot = SlotIndex >= VehicleActionStart && SlotIndex < VehicleActionStart + VehicleActionCount &&
+        PacketHandler.HasControlledVehicleActionBar();
+    if (!bVehicleSlot && (SlotIndex < 0 || SlotIndex >= 144 || !PacketHandler.ActionButtons.IsValidIndex(SlotIndex)))
     {
         return false;
     }
 
-    const uint64 ExplicitTarget = OnResolveActionTarget.IsBound() ? OnResolveActionTarget.Execute(0) : 0;
-    const FWowActionInvocation Invocation = ResolveActionInvocation(PacketHandler.ActionButtons[SlotIndex],
-        ExplicitTarget ? ExplicitTarget : GetTargetGuid());
+    if (!ExplicitTarget && OnResolveActionTarget.IsBound())
+    {
+        ExplicitTarget = OnResolveActionTarget.Execute(0);
+    }
+    const int64 EffectiveTarget = ExplicitTarget ? static_cast<int64>(ExplicitTarget) : GetTargetGuid();
+    if (bVehicleSlot)
+    {
+        return SendVehicleActionBarSlot(SlotIndex - VehicleActionStart, EffectiveTarget);
+    }
+
+    const FWowActionInvocation Invocation = ResolveActionInvocation(PacketHandler.ActionButtons[SlotIndex], EffectiveTarget);
     if (!Invocation.IsValid())
     {
         return false;
@@ -1205,6 +1220,21 @@ bool UWowConnectionManager::UseActionSlot(int32 SlotIndex)
 void UWowConnectionManager::BroadcastActionButtonsChanged()
 {
     PacketHandler.OnActionButtonsUpdated.Broadcast();
+}
+
+void UWowConnectionManager::SetActionSlotData(int32 SlotIndex, uint32 PackedAction)
+{
+    if (PacketHandler.bActionButtonsPending || !IsEditablePlayerActionSlot(SlotIndex)) return;
+    EnsureActionButtonCapacity(SlotIndex);
+    PacketHandler.ActionButtons[SlotIndex] = PackedAction;
+    if (PackedAction)
+    {
+        SendSetActionButton(SlotIndex, PackedAction & 0x00FFFFFFu, static_cast<uint8>(PackedAction >> 24));
+    }
+    else
+    {
+        SendClearActionButton(SlotIndex);
+    }
 }
 
 void UWowConnectionManager::EnsureActionButtonCapacity(int32 SlotIndex)
@@ -1586,36 +1616,47 @@ void UWowConnectionManager::SendSetTradeGold(int32 CopperAmount)
     UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_SET_TRADE_GOLD amount=%u"), Gold);
 }
 
+void UWowConnectionManager::SendStartDuel(uint64 OpponentGuid)
+{
+    constexpr uint32 DuelSpell = 7266;
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || PacketHandler.CurrentDuel.IsActive()
+        || !PacketHandler.KnownSpells.Contains(DuelSpell)) return;
+
+    auto& Entities = PacketHandler.EntityManager;
+    const auto* Player = Entities.GetLocalPlayer();
+    const auto* Opponent = Entities.FindPlayer(OpponentGuid);
+    if (!Player || !Opponent || Player == Opponent || !Player->GetHealth() || !Opponent->GetHealth()) return;
+
+    SendCastSpell(DuelSpell, int64(OpponentGuid));
+}
+
 void UWowConnectionManager::SendAcceptDuel(int64 ArbiterGuid)
 {
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || ArbiterGuid == 0) return;
+    auto& Duel = PacketHandler.CurrentDuel;
+    const uint64 Guid = static_cast<uint64>(ArbiterGuid);
+    const uint64 LocalGuid = PacketHandler.EntityManager.LocalPlayerGuid;
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !LocalGuid
+        || !Duel.CanAnswerInvite() || Duel.ArbiterGuid != Guid || Duel.InitiatorGuid == LocalGuid) return;
 
     TArray<uint8> Data;
-    Data.SetNumUninitialized(sizeof(uint64));
-    const uint64 Guid = static_cast<uint64>(ArbiterGuid);
-    FMemory::Memcpy(Data.GetData(), &Guid, sizeof(Guid));
-
+    Data.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+    Duel.LocalReply = EWowDuelInviteReply::Accepted;
     WorldSocket->SendPacket(WowOpcode::CMSG_DUEL_ACCEPTED, Data);
     UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_DUEL_ACCEPTED arbiter=%llu"), Guid);
 }
 
 void UWowConnectionManager::SendCancelDuel(int64 ArbiterGuid)
 {
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || ArbiterGuid == 0) return;
+    auto& Duel = PacketHandler.CurrentDuel;
+    const uint64 Guid = static_cast<uint64>(ArbiterGuid);
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !Duel.IsActive()
+        || Duel.ArbiterGuid != Guid || Duel.LocalReply == EWowDuelInviteReply::Cancelled) return;
 
     TArray<uint8> Data;
-    Data.SetNumUninitialized(sizeof(uint64));
-    const uint64 Guid = static_cast<uint64>(ArbiterGuid);
-    FMemory::Memcpy(Data.GetData(), &Guid, sizeof(Guid));
-
+    Data.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+    // Keep the arbiter and phase until SMSG_DUEL_COMPLETE decides the outcome.
+    Duel.LocalReply = EWowDuelInviteReply::Cancelled;
     WorldSocket->SendPacket(WowOpcode::CMSG_DUEL_CANCELLED, Data);
-
-    if (PacketHandler.CurrentDuel.IsRequestPending())
-    {
-        PacketHandler.CurrentDuel.MarkInterrupted();
-        PacketHandler.OnDuelUpdated.Broadcast(PacketHandler.CurrentDuel);
-    }
-
     UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_DUEL_CANCELLED arbiter=%llu"), Guid);
 }
 
@@ -1940,6 +1981,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 
 void UWowConnectionManager::ResetCharacterState()
 {
+    PacketHandler.CurrentDuel.Clear();
     PacketHandler.Calendar = {};
     PacketHandler.ResetLocalSheathRequest();
     PacketHandler.PetActionBar = FWowPetActionBarState();
@@ -1954,6 +1996,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.SetLocalQueuedMeleeSpell(0);
     PacketHandler.KnownSpells.Reset();
     PacketHandler.ActionButtons.Reset();
+    PacketHandler.bActionButtonsPending = false;
     PacketHandler.QuestLog.Reset();
     PacketHandler.ResetTalentState();
     PacketHandler.Reputations.Reset();

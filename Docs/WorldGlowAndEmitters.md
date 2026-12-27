@@ -71,6 +71,10 @@ With zone glow 165/255, compare the stationary tree using `Verify-WorldGlow.py g
 
 Repeat [the waterline route](../Scripts/Verification/IsolatedInteractions/crystal-lake-camera.json) with `-WowDisableHeightFog` in a development client and require `heightFog: false` on each `inspect_fog` step. Both runs completed 117 steps, including wave activation, manual pitch from either side of the waterline and recovery. The height fog component is optional for the post-process filter.
 
+### Netherworld fog
+
+[251](../Scripts/Verification/251-nether-ffx.json) applies 42786 at Crystal Lake. The original effect samples the master FFX preference at application. Disabling only the individual filter retains white fog, while applying the aura with master FFX off uses 76, 76, 99. Switching preferences mid-aura retains that choice. Verify pause and resume without resetting the animation, then remove the aura and run [Verify-NetherFog.py](../Scripts/Verification/Verify-NetherFog.py) on probe.json. On C148D85A92BF the effect clock resumed at 0.821 s after a sample at 0.800 s before the pause. The zone recovered RGB 85, 122, 127 and a 45.45–350 yard interval. Matching the original animated blur and history remains open.
+
 ### HDR output
 
 Run [the HDR camera check](../Scripts/Verification/IsolatedInteractions/crystal-lake-hdr.json) with `-hdr` and `"-ExecCmds=r.HDR.EnableHDROutput 1"` on a supported D3D12 display. The camera check requires a native HDR scene and a 10-bit or floating-point chain. The display probe logs the request and actual output separately. On this host the command-line flag by itself yielded request 0, scene format 0 and DXGI format 24. With the explicit request UE reported HDR scene format 3 (1000-nit ST 2084) and the same DXGI format 24. The 10-bit buffer alone cannot establish the transfer function.

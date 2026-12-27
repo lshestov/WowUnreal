@@ -200,6 +200,23 @@ bool FHudMinimapWorldEntry::RunTest(const FString&)
     const auto ClearOfRooms=MapPixel(199,122);
     TestTrue(TEXT("The unpainted area outside the room art stays black"),
         ClearOfRooms.IsSet() && ClearOfRooms->R==0 && ClearOfRooms->G==0 && ClearOfRooms->B==0);
+
+    // At zoom 0 on map 530, the y=29 tile boundary is at render-target y=45.714.
+    // The two near edges are black. Only the distant north edge of map27_28 has art.
+    Packets.CurrentMapId = 530;
+    Player.Movement.Position = FVector(1450, 2400, 300);
+    Pawn->SetActorLocation(FWowCoordinate::WowToUE(Player.Movement.Position));
+    Frames.MinimapZoom = 0;
+    Renderer.Tick(World);
+    for (int32 I = 0; I < 12 && Renderer.Pending.Num(); ++I) Renderer.Tick(World);
+
+    TestTrue(TEXT("Outland loads the two original exterior BLPs around the void"),
+        Loaded(TEXT("4cf0f173d7f35f6358de04186542cd84.blp")) &&
+        Loaded(TEXT("6aa269d9f174f3a65f982669afa4d5c6.blp")));
+    const auto OutlandSeam = MapPixel(128, 45);
+    TestTrue(TEXT("Outdoor minimap tiles do not sample the opposite edge across the void"),
+        OutlandSeam.IsSet() && OutlandSeam->R == 0 && OutlandSeam->G == 0 && OutlandSeam->B == 0);
+    TestTrue(TEXT("The nearby Hellfire shore remains textured"), HasMapArt(128, 246));
     return true;
 }
 #endif

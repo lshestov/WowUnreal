@@ -894,6 +894,7 @@ void AWowSkyManager::UpdateSkyGeometry()
 
 void AWowSkyManager::LoadLightZones(int32 MapId)
 {
+    if (MapId != CurrentMapId) NetherEffect.SetApplication({}, true);
 	CurrentMapId = MapId;
 	MapLights.Empty();
 	LightReference.Reset();
@@ -1006,7 +1007,7 @@ void AWowSkyManager::Tick(float DeltaTime)
 	}
     // The final camera can cross the surface in less than a lighting tick.
     if (UpdateFog(bRefreshEnvironment)) UpdateWorldGlow();
-    UpdateFilterTime();
+    UpdateFilterTime(DeltaTime);
 #if UE_BUILD_DEVELOPMENT
     static const bool bTraceView = FParse::Param(FCommandLine::Get(), TEXT("WowTraceLiquidCamera"));
     if (bTraceView)
@@ -1021,16 +1022,23 @@ void AWowSkyManager::Tick(float DeltaTime)
 #endif
 }
 
-void AWowSkyManager::UpdateFilterTime()
+void AWowSkyManager::UpdateFilterTime(float DeltaTime)
 {
     if (ScreenEffect.Filter >= 2)
     {
         auto* Composite = WorldGlowPasses.Last().Get();
-        const double Age = GetWorld()->GetRealTimeSeconds() - FilterStart;
-        Composite->SetScalarParameterValue(TEXT("EffectAge"), float(FMath::Max(0., Age)));
         if (ScreenEffect.Filter == 2)
+        {
+            ScreenEffect.Age = NetherEffect.GetActiveSeconds();
+            NetherEffect.Advance(DeltaTime);
             if (const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
                 Composite->SetScalarParameterValue(TEXT("EffectHeading"), float(FMath::DegreesToRadians(Camera->GetCameraRotation().Yaw)));
+        }
+        else
+        {
+            ScreenEffect.Age = float(FMath::Max(0., GetWorld()->GetRealTimeSeconds() - FilterStart));
+        }
+        Composite->SetScalarParameterValue(TEXT("EffectAge"), ScreenEffect.Age);
     }
     if (ScreenEffect.bWave)
     {
@@ -1217,11 +1225,13 @@ uint8 AWowSkyManager::ScreenBlur(uint8 Inebriation, bool bUnderwater)
 
 void AWowSkyManager::UpdateScreenEnvironment()
 {
-    const uint32 Id = QueryScreenEffect.IsBound() ? QueryScreenEffect.Execute() : 0;
+    const FWowScreenEffectApplication Application = QueryScreenEffect.IsBound() ? QueryScreenEffect.Execute() : FWowScreenEffectApplication{};
     const auto& Dbc = FDbcStore::Get();
-    const auto* Row = Id ? Dbc.ScreenEffects().GetById(Id) : nullptr;
-    EnvironmentEffectId = Row ? Id : 0;
+    const auto* Row = Application.Id ? Dbc.ScreenEffects().GetById(Application.Id) : nullptr;
+    EnvironmentEffectId = Row ? Application.Id : 0;
     bNetherFog = Row && Row->Effect == 2;
+    const auto* Render = GetWorld()->GetSubsystem<UWowRenderSettings>();
+    NetherEffect.SetApplication(bNetherFog ? Application : FWowScreenEffectApplication{}, !Render || Render->bFullScreenEffects);
     OverrideLightParam = 0;
     if (Row && Row->LightParamsID >= 0 && Row->LightParamsID < 8)
     {
@@ -1260,7 +1270,8 @@ void AWowSkyManager::UpdateWorldGlow()
         Mode == 3 ? (!Render || Render->bSpecialEffect) : (Bloom && Bloom->GetInt() > 0);
     const bool bHDR = Viewport && Viewport->GetSceneHDREnabled();
     const bool bSDR = WorldColor->bEnabled && !bHDR;
-    const bool bUseWorldGlow = bSDR && bEnabled;
+    const bool bFullScreenEffects = !Render || Render->bFullScreenEffects;
+    const bool bUseWorldGlow = bSDR && bFullScreenEffects && bEnabled;
     const FWorldScreenEffect Last = ScreenEffect;
     ScreenEffect = {};
     ScreenEffect.ID = EnvironmentEffectId;
@@ -1285,7 +1296,8 @@ void AWowSkyManager::UpdateWorldGlow()
     }
 
     auto& Settings = WorldColor->Settings;
-    Settings.bOverride_BloomIntensity = bSDR && (bUseWorldGlow || Mode != 0);
+    Settings.bOverride_BloomIntensity = (WorldColor->bEnabled && !bFullScreenEffects) ||
+        (bSDR && (bUseWorldGlow || Mode != 0));
     Settings.BloomIntensity = 0.f;
     const bool bActive = ScreenEffect.Filter != 0 || ScreenEffect.Glow > 0.f || ScreenEffect.Blur > 0;
     if (bActive)
@@ -1415,7 +1427,7 @@ bool AWowSkyManager::UpdateFog(bool bRefresh)
     }
     if (bNetherFog)
     {
-        FogColor = FLinearColor::White;
+        FogColor = NetherEffect.GetFogColor();
         FogEnd = 150.f;
         FogStartDist = 105.f * FWowCoordinate::SCALE;
         FogRate = 1.f;

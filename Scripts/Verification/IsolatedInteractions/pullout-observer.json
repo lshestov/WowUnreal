@@ -1,0 +1,149 @@
+{
+  "description": "Stock pullout follows only the designated vehicle seats",
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 571
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY'); SendChatMessage('.whispers on','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player') == 'Bankkeeper' and GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0)\n        assert(type(UnitIsRaidOfficer) == 'function' and type(UnitIsGroupAssistant) == 'function')\n        assert(IsPartyLeader() == nil and IsRaidOfficer() == nil)\n        QA = { peer = 'Banktester', prefix = 'qarank-plan-', heard = {}, sentAt = {} }\n        local eventFrame = CreateFrame('Frame', 'QARankEvents', UIParent)\n        eventFrame:RegisterEvent('CHAT_MSG_WHISPER')\n        eventFrame:RegisterEvent('PARTY_INVITE_REQUEST')\n        eventFrame:SetScript('OnEvent', function(_, event, first, second)\n            if event == 'PARTY_INVITE_REQUEST' and type(first) == 'string' and\n                (first:match('^[^-]+') or ''):lower() == QA.peer:lower() then\n                QA.invited = true\n            elseif event == 'CHAT_MSG_WHISPER' and type(first) == 'string' and type(second) == 'string' and\n                (second:match('^[^-]+') or ''):lower() == QA.peer:lower() and first:sub(1, #QA.prefix) == QA.prefix then\n                QA.heard[first:sub(#QA.prefix + 1)] = true\n            end\n        end)\n\n        function QASend(signal)\n            local now = GetTime()\n            if not QA.sentAt[signal] or now - QA.sentAt[signal] >= 2 then\n                QA.sentAt[signal] = now\n                SendChatMessage(QA.prefix .. signal, 'WHISPER', nil, QA.peer)\n            end\n        end\n\n        function QARaidRank(name, rank, online)\n            for index = 1, GetNumRaidMembers() do\n                local member, role, _, _, _, _, _, connected = GetRaidRosterInfo(index)\n                if member == name then\n                    local unit = 'raid' .. index\n                    return UnitName(unit) == name and role == rank and\n                        (connected == 1) == online and (UnitIsConnected(unit) and true or false) == online and\n                        UnitIsRaidOfficer(unit) == (rank > 0 and 1 or nil) and\n                        UnitIsGroupAssistant(unit) == (rank == 1) and UnitIsGroupLeader(unit) == (rank == 2) and\n                        UnitIsPartyLeader(unit) == (rank == 2 and 1 or nil)\n                end\n            end\n            return false\n        end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['ready']",
+      "timeout": 45,
+      "label": "peer-ready"
+    },
+    {
+      "op": "lua",
+      "code": "InviteUnit(QA.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('party1') == QA.peer and UnitIsVisible('party1') and QA.heard['party-ready']",
+      "timeout": 16,
+      "label": "nearby-member"
+    },
+    {
+      "op": "lua",
+      "code": "ConvertToRaid()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 2 and UnitName('raid2') == QA.peer",
+      "timeout": 16,
+      "label": "raid-visible"
+    },
+    {
+      "op": "lua",
+      "code": "if not RaidPullout_GeneratePulloutFrame then LoadAddOn('Blizzard_RaidUI') end\n            assert(type(RaidPullout_GeneratePulloutFrame) == 'function')\n            QAPullout = assert(RaidPullout_GeneratePulloutFrame(QA.peer))\n            QAPullout:ClearAllPoints()\n            QAPullout:SetPoint('CENTER',UIParent,'CENTER',-150,100)\n            QAPullout:Show()\n            QARow = assert(QAPullout.buttons[1])\n            assert(QARow.nameLabel:GetText() == QA.peer)\n            assert(QARow.unit == 'raid2' and QARow.clearButton:GetAttribute('unit') == 'raid2')\n            function QAObservedSeat(entry, targetsVehicle)\n                local token = targetsVehicle and 'raidpet2' or 'raid2'\n                local vehicle = UnitGUID('raidpet2')\n                return UnitExists('raid2') and UnitName('raid2') == QA.peer and UnitIsVisible('raid2')\n                    and UnitTargetsVehicleInRaidUI('raid2') == targetsVehicle\n                    and UnitHasVehicleUI('raid2') == true and QARow.vehicleIndicator:IsShown()\n                    and QARow:IsVisible() and QARow.unit == token and QARow.clearButton:GetAttribute('unit') == token\n                    and QARow.healthbar.unit == token and QARow.manabar.unit == token\n                    and vehicle and tonumber(vehicle:sub(-12,-7),16) == entry and UnitGUID('partypet1') == vehicle\n            end\n            function QARowOnFoot()\n                return QARow:IsVisible() and QARow.unit == 'raid2'\n                    and QARow.clearButton:GetAttribute('unit') == 'raid2'\n                    and QARow.healthbar.unit == 'raid2' and QARow.manabar.unit == 'raid2'\n                    and UnitTargetsVehicleInRaidUI('raid2') == false and not QARow.vehicleIndicator:IsShown()\n            end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QARowOnFoot()",
+      "timeout": 16,
+      "label": "stock-pullout-renders-ordinary-member"
+    },
+    {
+      "op": "capture",
+      "name": "01-raid-member-on-foot"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('pullout-ready')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['boarded-chopper'] and QAObservedSeat(33062,true)",
+      "timeout": 45,
+      "label": "pullout-chopper-correct-token"
+    },
+    {
+      "op": "capture",
+      "name": "chopper-raid-row"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('seen-chopper')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['exited-chopper'] and QARowOnFoot()",
+      "timeout": 45,
+      "label": "pullout-chopper-restored"
+    },
+    {
+      "op": "capture",
+      "name": "chopper-restored-player"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('restored-chopper')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['boarded-demolisher'] and QAObservedSeat(35415,false)",
+      "timeout": 45,
+      "label": "pullout-demolisher-correct-token"
+    },
+    {
+      "op": "capture",
+      "name": "demolisher-raid-row"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('seen-demolisher')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['exited-demolisher'] and QARowOnFoot()",
+      "timeout": 45,
+      "label": "pullout-demolisher-restored"
+    },
+    {
+      "op": "capture",
+      "name": "demolisher-restored-player"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('restored-demolisher')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA.heard['driver-done']",
+      "timeout": 16,
+      "label": "driver-finished"
+    },
+    {
+      "op": "lua",
+      "code": "QASend('finish'); LeaveParty()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumRaidMembers() == 0",
+      "timeout": 16,
+      "label": "group-cleanup"
+    }
+  ]
+}

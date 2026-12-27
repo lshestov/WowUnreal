@@ -420,6 +420,8 @@ bool FSpellDbc::Load(const FDbcParser& Parser)
         E.SpellFamilyName = Parser.GetUInt(i, 208);
         for (int32 Word = 0; Word < 3; ++Word) E.SpellFamilyFlags[Word] = Parser.GetUInt(i, 209 + Word);
         E.DmgClass = Parser.GetUInt(i, 213);
+        for (int32 Category = 0; Category < 2; ++Category)
+            E.RequiredTotemCategories[Category] = Parser.GetUInt(i, 222 + Category);
         E.SchoolMask = Parser.GetUInt(i, 225);
         if (Parser.GetFieldCount() > 226) E.RuneCostId = Parser.GetUInt(i, 226);
         if (Parser.GetFieldCount() > 227) E.MissileId = Parser.GetUInt(i, 227);

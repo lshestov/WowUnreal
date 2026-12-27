@@ -47,6 +47,70 @@ void Flag(lua_State* L,bool B) {if(B) lua_pushinteger(L,1); else lua_pushnil(L);
 bool Bool(lua_State* L,int32 I) {return lua_toboolean(L,I)!=0 && (!lua_isnumber(L,I) || lua_tonumber(L,I)!=0);}
 struct FWire {TArray<uint8> B; template<typename T> FWire& Add(T V) {B.Append(reinterpret_cast<const uint8*>(&V),sizeof(V)); return *this;} FWire& Text(const FString& S) {FTCHARToUTF8 V(*S); B.Append(reinterpret_cast<const uint8*>(V.Get()),V.Length()+1); return *this;}};
 bool Send(FWowLuaContext* C,uint32 Op,const FWire& W=FWire()) {if(!C || !C->ConnectionManager || C->ConnectionManager->GetState()!=EWowSessionState::WorldInGame) return false; C->ConnectionManager->SendRawPacket(Op,W.B); return true;}
+bool ExactDuelName(lua_State* L)
+{
+    const int32 Type = lua_type(L, 2);
+    if (Type == LUA_TBOOLEAN) return lua_toboolean(L, 2) != 0;
+    if (Type == LUA_TNUMBER)
+    {
+        const double Value = lua_tonumber(L, 2);
+        return Value >= 1.0 || Value <= -1.0;
+    }
+    if (Type != LUA_TSTRING) return false;
+    const FString Value = UTF8_TO_TCHAR(lua_tostring(L, 2));
+    if (Value.IsEmpty()) return false;
+    const TCHAR First = FChar::ToLower(Value[0]);
+    return (First >= '1' && First <= '9') || First == 't' || First == 'y'
+        || Value.Equals(TEXT("on"), ESearchCase::IgnoreCase) || Value.Equals(TEXT("enabled"), ESearchCase::IgnoreCase);
+}
+
+uint64 FindDuelOpponent(lua_State* L, UWowConnectionManager& Connection)
+{
+    const char* Requested = lua_tostring(L, 1);
+    const FString Text = Requested ? FString(UTF8_TO_TCHAR(Requested)).TrimStartAndEnd() : FString();
+    if (Text.IsEmpty()) return uint64(Connection.GetTargetGuid());
+
+    auto& Handler = Connection.PacketHandler;
+    auto& Entities = Handler.EntityManager;
+    const auto* Player = Entities.GetLocalPlayer();
+    if (!Player) return 0;
+
+    const bool bExact = ExactDuelName(L);
+    if (const auto* Unit = WowLuaApi::ResolveUnitToken(L))
+    {
+        const auto* Name = Handler.PlayerNameCache.Find(Unit->Guid);
+        // A unit token takes precedence. An actual name can still be a prefix for a closer player.
+        if (bExact || !Name || !Name->Equals(Text, ESearchCase::IgnoreCase)) return Unit->Guid;
+    }
+
+    FString Name, Realm;
+    if (Text.Split(TEXT("-"), &Name, &Realm))
+    {
+        if (!Realm.Equals(Connection.GetRealmName(), ESearchCase::IgnoreCase)) return 0;
+    }
+    else Name = Text;
+    if (Name.IsEmpty()) return 0;
+
+    double BestDistance = TNumericLimits<double>::Max();
+    uint64 BestGuid = 0;
+    for (const auto& Pair : Entities.GetAll())
+    {
+        if (!Pair.Value.IsValid()) continue;
+        const auto& Unit = *Pair.Value;
+        if (!Unit.IsPlayer() || Unit.Guid == Player->Guid || !Unit.GetHealth()) continue;
+        const auto* CandidateName = Handler.PlayerNameCache.Find(Unit.Guid);
+        if (!CandidateName || !(bExact ? CandidateName->Equals(Name, ESearchCase::IgnoreCase)
+                                     : CandidateName->StartsWith(Name, ESearchCase::IgnoreCase))) continue;
+        const double Distance = FVector::DistSquared(Player->Movement.Position, Unit.Movement.Position);
+        if (Distance < BestDistance || (Distance == BestDistance && Unit.Guid < BestGuid))
+        {
+            BestDistance = Distance;
+            BestGuid = Unit.Guid;
+        }
+    }
+    return BestGuid;
+}
+
 uint32 Field(FWowLuaContext* C,uint32 Offset) {const auto* P=Player(C); return P?P->GetField(UnitField::END+Offset):0;}
 constexpr uint32 PvpDesired = 0x200;
 constexpr uint32 PvpTimer = 0x40000;
@@ -167,6 +231,30 @@ int Port(lua_State* L)
 }
 void WowLuaApi::RegisterPvpApi(lua_State* L)
 {
+    Reg(L, "StartDuel", [](lua_State* S) {
+        const auto* Context = GetContext(S);
+        if (Context && Context->ConnectionManager)
+            Context->ConnectionManager->SendStartDuel(FindDuelOpponent(S, *Context->ConnectionManager));
+        return 0;
+    });
+    Reg(L, "AcceptDuel", [](lua_State* S) {
+        const auto* Context = GetContext(S);
+        if (Context && Context->ConnectionManager)
+        {
+            auto& Connection = *Context->ConnectionManager;
+            Connection.SendAcceptDuel(int64(Connection.PacketHandler.CurrentDuel.ArbiterGuid));
+        }
+        return 0;
+    });
+    Reg(L, "CancelDuel", [](lua_State* S) {
+        const auto* Context = GetContext(S);
+        if (Context && Context->ConnectionManager)
+        {
+            auto& Connection = *Context->ConnectionManager;
+            Connection.SendCancelDuel(int64(Connection.PacketHandler.CurrentDuel.ArbiterGuid));
+        }
+        return 0;
+    });
     Reg(L, "TogglePVP", [](lua_State* S) {
         Send(GetContext(S), WowOpcode::CMSG_TOGGLE_PVP);
         return 0;

@@ -665,7 +665,7 @@ void AWowGameplayController::BindEntityEvents()
     });
     ConnectionManager->PacketHandler.OnPetCooldownEvent.AddWeakLambda(this, [this]()
     {
-        FireUIEvent(TEXT("PET_BAR_UPDATE_COOLDOWN"));
+        if (auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr) Events->FirePetCooldownUpdate();
     });
 
 	// Bind game UI events
@@ -1185,9 +1185,9 @@ void AWowGameplayController::OnRealmClockChanged()
 		const auto* Player = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
 		return Player ? Player->GetInebriation() : 0;
 	});
-	Sky->QueryScreenEffect.BindWeakLambda(this, [this]() -> uint32
+	Sky->QueryScreenEffect.BindWeakLambda(this, [this]() -> FWowScreenEffectApplication
 	{
-		if (!ConnectionManager) return 0;
+		if (!ConnectionManager) return {};
 		const auto& Handler = ConnectionManager->PacketHandler;
 		const auto* Player = Handler.EntityManager.GetLocalPlayer();
 		const auto& Dbc = FDbcStore::Get();
@@ -1200,9 +1200,10 @@ void AWowGameplayController::OnRealmClockChanged()
 			ActiveAt = Queue.At;
 			Map = Dbc.Maps().GetById(Queue.Map);
 		}
+        double AuraUpdatedAt = 0.;
 		const auto* Effect = IdleWowScreenEffect::Select(Player, Map ? Map->MapType : 0,
-			Dbc.IsDeferredLoaded() ? &Dbc.Spells() : nullptr, Dbc.ScreenEffects());
-		return Effect ? Effect->ID : 0;
+			Dbc.IsDeferredLoaded() ? &Dbc.Spells() : nullptr, Dbc.ScreenEffects(), &AuraUpdatedAt);
+		return Effect ? FWowScreenEffectApplication{Effect->ID, AuraUpdatedAt} : FWowScreenEffectApplication{};
 	});
 	const auto& Clock = ConnectionManager->PacketHandler.RealmClock;
 	if (Clock.IsSet())
@@ -4023,7 +4024,8 @@ void AWowGameplayController::OnRightClickReleased()
 
 void AWowGameplayController::OnTabTarget()
 {
-	if (!ConnectionManager) return;
+	// Enemy targeting cannot satisfy a friendly spell cursor.
+	if (!ConnectionManager || ConnectionManager->HasPendingFriendlySpell()) return;
 
 	APawn* MyPawn = GetPawn();
 	if (!MyPawn) return;
@@ -5092,7 +5094,7 @@ void AWowGameplayController::OnGroupUpdated()
 		PartyFrameWidget->UpdatePartyInfo(ConnectionManager->PacketHandler.GroupInfo);
 	}
 
-	if (ConnectionManager->PacketHandler.GroupInfo.IsRaidGroup())
+	if (!ConnectionManager->PacketHandler.GroupInfo.IsEmpty())
 	{
 		if (ConnectionManager->PacketHandler.GroupInfo.GroupGuid != LastRaidGroupGuid)
 		{
@@ -5241,7 +5243,7 @@ void AWowGameplayController::RefreshDuelUi()
 	MaybeRequestDuelPlayerName(DuelState);
 
 	const uint64 LocalPlayerGuid = ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid;
-	const bool bIncomingRequest = DuelState.IsRequestPending()
+	const bool bIncomingRequest = DuelState.CanAnswerInvite()
 		&& DuelState.InitiatorGuid != 0
 		&& DuelState.InitiatorGuid != LocalPlayerGuid;
 
@@ -6713,9 +6715,8 @@ void AWowGameplayController::OnPetBarUpdated(const FWowPetActionBarState& PetAct
 	FireUIEvent(TEXT("PET_UI_UPDATE"));
 	FireUIEvent(TEXT("PET_BAR_UPDATE"));
 	FireUIEvent(TEXT("PET_BAR_UPDATE_USABLE"));
-	FireUIEvent(TEXT("PET_BAR_UPDATE_COOLDOWN"));
+	if (auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr) Events->FirePetCooldownUpdate();
 	FireUIEvent(TEXT("ACTIONBAR_UPDATE_USABLE"));
-	FireUIEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN"));
 	FireUIEvent(TEXT("ACTIONBAR_UPDATE_STATE"));
 	FireUIEvent(TEXT("SPELL_UPDATE_USABLE"));
 }

@@ -1,0 +1,63 @@
+{
+  "description": "FrameXML action binding, manual TargetUnit and explicit spellbook targeting with autoSelfCast disabled",
+  "qaClass": 5,
+  "qaLevel": 14,
+  "qaGm": true,
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80693,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"binding-without-unit-waits", "opcode":"012E", "direction":"tx", "phase":"target-audit-pending", "minCount":0, "maxCount":0},
+    {"name":"enemy-binding-keeps-selection-while-targeting", "opcode":"013D", "direction":"tx", "phase":"target-audit-pending", "minCount":0, "maxCount":0},
+    {"name":"lua-target-unit-casts", "opcode":"012E", "direction":"tx", "phase":"target-audit-manual", "minCount":1, "maxCount":1},
+    {"name":"lua-target-unit-preserves-selection", "opcode":"013D", "direction":"tx", "phase":"target-audit-manual", "minCount":0, "maxCount":0},
+    {"name":"secure-button-explicit-unit-casts", "opcode":"012E", "direction":"tx", "phase":"target-audit-binding-unit", "minCount":1, "maxCount":1},
+    {"name":"secure-button-preserves-selection", "opcode":"013D", "direction":"tx", "phase":"target-audit-binding-unit", "minCount":0, "maxCount":0},
+    {"name":"spellbook-self-argument-casts", "opcode":"012E", "direction":"tx", "phase":"target-audit-spellbook-self", "minCount":1, "maxCount":1},
+    {"name":"spellbook-preserves-selection", "opcode":"013D", "direction":"tx", "phase":"target-audit-spellbook-self", "minCount":0, "maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world", "map":0, "timeout":125},
+    {"op":"wait_floor", "timeout":50},
+    {
+      "op":"lua",
+      "code":"assert(select(2,UnitClass('player'))=='PRIEST' and not UnitInVehicle('player'))\nassert(GetActionBarPage()==1 and ActionButton12 and not HasAction(12) and not GetCursorInfo())\nTargetAudit={player=UnitGUID('player'), saved=GetCVar('autoSelfCast'), oldUnit=ActionButton12:GetAttribute('unit'), casts=0, targetChanges=0}\nlocal observer=CreateFrame('Frame','TargetAuditObserver',UIParent)\nobserver:RegisterEvent('PLAYER_TARGET_CHANGED'); observer:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED')\nobserver:SetScript('OnEvent',function(_,event,...)\n  if event=='PLAYER_TARGET_CHANGED' then TargetAudit.targetChanges=TargetAudit.targetChanges+1; return end\n  local _,kind,source,_,_,recipient,_,_,spell=...\n  if kind=='SPELL_CAST_SUCCESS' and source==TargetAudit.player and spell==139 then\n    TargetAudit.casts=TargetAudit.casts+1; TargetAudit.recipient=recipient\n    print('QA_TARGET_AUDIT_CAST '..tostring(TargetAudit.casts)..' '..tostring(recipient))\n  end\nend)\nif not IsSpellKnown(139) then SendChatMessage('.learn 139','SAY') end"
+    },
+    {"op":"lua_wait", "condition":"IsSpellKnown(139) and FindSpellBookSlotByID(139)", "timeout":12},
+    {
+      "op":"lua",
+      "code":"TargetAudit.spellSlot=assert(FindSpellBookSlotByID(139))\nPickupSpell(TargetAudit.spellSlot,'spell'); assert(CursorHasSpell()); PlaceAction(12)\nlocal kind,id=GetActionInfo(12); assert(kind=='spell' and id==139 and not GetCursorInfo())\nSetCVar('autoSelfCast',false); assert(not GetCVarBool('autoSelfCast'))\nSendChatMessage('.gm off','SAY')"
+    },
+    {"op":"wait", "seconds":0.65},
+    {"op":"select_entry", "entry":113, "maxYards":28, "timeout":22},
+    {
+      "op":"lua",
+      "code":"assert(UnitCanAttack('player','target') and UnitGUID('target')~=TargetAudit.player)\nTargetAudit.enemy=UnitGUID('target'); TargetAudit.before=TargetAudit.targetChanges\nTargetAudit.bind=function() RunBinding('ACTIONBUTTON12','down'); RunBinding('ACTIONBUTTON12','up') end\nassert(not SecureButton_GetModifiedUnit(ActionButton12,'LeftButton'))\nprint('QA_MOVE target-audit-pending'); TargetAudit.bind()\nassert(SpellIsTargeting() and SpellCanTargetUnit('player')==1 and SpellCanTargetUnit('target')==nil)\nTargetUnit('target'); assert(SpellIsTargeting())\nRunBinding('TARGETNEARESTENEMY','down'); RunBinding('TARGETNEARESTENEMY','up')\nassert(SpellIsTargeting() and UnitGUID('target')==TargetAudit.enemy and TargetAudit.targetChanges==TargetAudit.before)"
+    },
+    {"op":"wait", "seconds":0.5},
+    {
+      "op":"lua",
+      "code":"assert(TargetAudit.casts==0 and SpellIsTargeting() and UnitGUID('target')==TargetAudit.enemy)\nprint('QA_MOVE target-audit-manual'); TargetUnit('player')\nassert(not SpellIsTargeting() and UnitGUID('target')==TargetAudit.enemy and TargetAudit.targetChanges==TargetAudit.before)"
+    },
+    {"op":"lua_wait", "condition":"TargetAudit.casts==1 and TargetAudit.recipient==TargetAudit.player", "timeout":12},
+    {"op":"wait", "seconds":1.8},
+    {
+      "op":"lua",
+      "code":"ActionButton12:SetAttribute('unit','player'); assert(SecureButton_GetModifiedUnit(ActionButton12,'LeftButton')=='player')\nprint('QA_MOVE target-audit-binding-unit'); TargetAudit.bind()\nActionButton12:SetAttribute('unit',TargetAudit.oldUnit)\nassert(not SpellIsTargeting() and UnitGUID('target')==TargetAudit.enemy and TargetAudit.targetChanges==TargetAudit.before)"
+    },
+    {"op":"lua_wait", "condition":"TargetAudit.casts==2 and TargetAudit.recipient==TargetAudit.player", "timeout":12},
+    {"op":"wait", "seconds":1.8},
+    {
+      "op":"lua",
+      "code":"print('QA_MOVE target-audit-spellbook-self'); CastSpell(TargetAudit.spellSlot,'spell',true)\nassert(not SpellIsTargeting() and UnitGUID('target')==TargetAudit.enemy and TargetAudit.targetChanges==TargetAudit.before)"
+    },
+    {"op":"lua_wait", "condition":"TargetAudit.casts==3 and TargetAudit.recipient==TargetAudit.player", "timeout":12},
+    {
+      "op":"lua",
+      "code":"print('QA_MOVE target-audit-restore'); SetCVar('autoSelfCast',TargetAudit.saved)\nPickupAction(12); ClearCursor(); assert(not HasAction(12) and not GetCursorInfo())\nTargetAuditObserver:UnregisterAllEvents(); SendChatMessage('.gm on','SAY')"
+    },
+    {"op":"capture", "name":"legacy-targeting-preserved-selection"}
+  ]
+}

@@ -45,7 +45,15 @@ enum class ETooltipSpellStyle : uint8
 {
     Default,
     RankOnTitle,
-    RankOnTitleBrief
+    RankOnTitleBrief,
+    WithoutRank
+};
+
+struct FProfessionItemTooltipPreview
+{
+    int32 MinimumCount = INDEX_NONE;
+    int32 MaximumCount = INDEX_NONE;
+    bool bBaseCharges = false;
 };
 
 struct FTooltipState
@@ -61,6 +69,7 @@ struct FTooltipState
     uint32 ItemId=0;
     uint64 TimedItemGuid = 0;
     int32 ItemDurationLine = INDEX_NONE;
+    TOptional<FProfessionItemTooltipPreview> PendingProfessionItem;
     uint32 ItemDurationDisplaySeconds = 0;
     // Single-line index and item entry for each outstanding set member.
     TArray<TPair<int32, uint32>> PendingSetMembers;
@@ -79,6 +88,7 @@ struct FTooltipState
         ItemName.Empty(); ItemId=0;
         TimedItemGuid = 0;
         ItemDurationLine = INDEX_NONE;
+        PendingProfessionItem.Reset();
         ItemDurationDisplaySeconds = 0;
         PendingSetMembers.Reset();
 		SpellId = 0;

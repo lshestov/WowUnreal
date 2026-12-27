@@ -4,6 +4,7 @@
 #include "WowFrameXmlParser.h"
 #include "WowEventSystem.h"
 #include "WowLuaVM.h"
+#include "WowRenderSettings.h"
 #include "../LuaApi/LuaApiRegistry.h"
 #include "WowEntityManager.h"
 #include "WowVisibleEquipment.h"
@@ -20,6 +21,7 @@
 #include "../WowUiModelRenderer.h"
 #include "../WowModifiedClicks.h"
 #include "../WowChatEditMarshaller.h"
+#include "../WowEditColorMarshaller.h"
 #include "../WowEditOffsets.h"
 #include "Internationalization/Regex.h"
 #include "ReferenceSkeleton.h"
@@ -3869,6 +3871,45 @@ bool FHudEditorOffsets::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudEditorColors,"WowUnreal.Hud.EditorColors",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudEditorColors::RunTest(const FString&)
+{
+    FHudFixture F;
+    FWowFrameDef Def; Def.Name=TEXT("DebugColorsProbe"); Def.Parent=TEXT("UIParent");
+    Def.Type=EWowFrameType::EditBox; Def.bMultiLine=true; Def.Width=600; Def.Height=150;
+    auto* Edit=F.Frames.GetMultiLineEditBoxWidget(F.Frames.CreateFrame(Def));
+    if (!TestNotNull(TEXT("Ordinary FrameXML multiline editor"), Edit)) return false;
+
+    if (!TestTrue(TEXT("The stock error text survives Lua byte offsets, highlighting and editing"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            DebugColorsRaw='|cffffd200Message:|cffffffff Привет\n\n|C00AACC33Count:|R ||cffff0000 |c0oops'
+            DebugColorsProbe:SetText(DebugColorsRaw)
+            assert(DebugColorsProbe:GetText()==DebugColorsRaw)
+            local pos=#'|cffffd200Message:|cffffffff '
+            DebugColorsProbe:SetCursorPosition(pos+#'При'); assert(DebugColorsProbe:GetCursorPosition()==pos+#'При')
+            DebugColorsProbe:HighlightText(pos,pos+#'При'); DebugColorsProbe:Insert('До')
+            assert(DebugColorsProbe:GetText()==DebugColorsRaw:sub(1,pos)..'До'..DebugColorsRaw:sub(pos+#'При'+1))
+            DebugColorsProbe:SetText(DebugColorsRaw)
+        )LUA")))) return false;
+
+    FVector4 StyledCursor, PlainCursor;
+    float StyledHeight=0, PlainHeight=0;
+    const FString Styled = Edit->LuaText();
+    const FString Plain = FWowEditColorMarshaller::WithoutFormatting(Styled);
+    TestEqual(TEXT("Color switches, reset and escaped pipes follow the stock visible text"),
+        Plain, FString(TEXT("Message: Привет\n\nCount: |cffff0000 |c0oops")));
+    const int32 StyledPrefix = FTCHARToUTF8(TEXT("|cffffd200Message:|cffffffff ")).Length();
+    Edit->SetCursorOffset(StyledPrefix);
+    if (!TestTrue(TEXT("Styled text has a Slate cursor and layout"), Edit->MeasureEditor(StyledCursor, StyledHeight))) return false;
+    Edit->SetLuaText(Plain.Replace(TEXT("|cffff0000"), TEXT("||cffff0000")));
+    Edit->SetCursorOffset(FTCHARToUTF8(TEXT("Message: ")).Length());
+    if (!TestTrue(TEXT("Plain comparison has a Slate cursor and layout"), Edit->MeasureEditor(PlainCursor, PlainHeight))) return false;
+    TestTrue(TEXT("Color bytes occupy zero horizontal layout space"),
+        FMath::IsNearlyEqual(StyledCursor.X, PlainCursor.X, .5));
+    TestTrue(TEXT("Styles preserve empty-line height"), FMath::IsNearlyEqual(StyledHeight, PlainHeight, .5f));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudChatEditCodec,"WowUnreal.Hud.ChatEditCodec",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudChatEditCodec::RunTest(const FString&)
 {
@@ -4640,7 +4681,21 @@ bool FHudRenderSettings::RunTest(const FString&)
     TestTrue(TEXT("Enabled shadows and glow reach the renderer"),Shadow->GetInt()>0 && Bloom->GetInt()>0);
     TestTrue(TEXT("Applying scalability does not undo the independent glow switch"),F.Lua.ExecuteString(TEXT("SetCVar('ffxGlow',0); SetCVar('extShadowQuality',2); assert(GetCVar('ffxGlow')=='0')")));
     TestEqual(TEXT("Glow remains disabled after a quality change"),Bloom->GetInt(),0);
-    TestTrue(TEXT("Stock defaults restore the implemented effect settings"),F.Lua.ExecuteString(TEXT("RestoreVideoEffectsDefaults(); assert(GetCVar('extShadowQuality')=='3' and GetCVar('ffxGlow')=='1')")));
+    auto* Render = World->GetSubsystem<UWowRenderSettings>();
+    if (TestNotNull(TEXT("Find the world render preferences"), Render))
+    {
+        TestTrue(TEXT("Master and Nether CVars default to on and can be set independently"), F.Lua.ExecuteString(TEXT(
+            "assert(GetCVarDefault('ffx')=='1' and GetCVarDefault('ffxNetherWorld')=='1'); "
+            "SetCVar('ffx',false); assert(GetCVar('ffx')=='0' and GetCVar('ffxNetherWorld')=='1')")) &&
+            !Render->bFullScreenEffects && Render->bNetherEffect);
+        TestTrue(TEXT("A saved Nether restriction does not overwrite the master switch"), F.Lua.ExecuteString(TEXT(
+            "SetCVar('ffx',1); SetCVar('ffxNetherWorld',0)")));
+        Render->bFullScreenEffects = false;
+        Render->bNetherEffect = true;
+        WowLuaApi::ApplySavedUiSettings(F.Lua.GetState(), World);
+        TestTrue(TEXT("Loading a profile restores both FFX settings"), Render->bFullScreenEffects && !Render->bNetherEffect);
+    }
+    TestTrue(TEXT("Stock defaults restore the implemented effect settings"),F.Lua.ExecuteString(TEXT("RestoreVideoEffectsDefaults(); assert(GetCVar('extShadowQuality')=='3' and GetCVar('ffxGlow')=='1' and GetCVar('ffx')=='1' and GetCVar('ffxNetherWorld')=='1')")));
     Settings->SetShadowQuality(PreviousShadow); Settings->ApplyNonResolutionSettings(); Settings->SaveSettings();
     Bloom->Set(PreviousBloom,ECVF_SetByScalability);
     World->DestroyWorld(false); GEngine->DestroyWorldContext(World);

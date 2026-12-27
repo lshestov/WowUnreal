@@ -7,8 +7,9 @@
 namespace IdleWowScreenEffect
 {
 inline const FScreenEffectDbcEntry* Select(const FWowEntity* Player, uint32 InstanceType,
-    const FSpellDbc* Spells, const FScreenEffectDbc& ScreenEffects)
+    const FSpellDbc* Spells, const FScreenEffectDbc& ScreenEffects, double* AuraUpdatedAt = nullptr)
 {
+    if (AuraUpdatedAt) *AuraUpdatedAt = 0.;
     constexpr uint32 ScreenEffectAura = 260;
     constexpr uint32 ArenaInstanceType = 4;
     constexpr uint32 GhostFlag = 0x10;
@@ -29,7 +30,10 @@ inline const FScreenEffectDbcEntry* Select(const FWowEntity* Player, uint32 Inst
 
             for (int32 EffectIndex = 0; EffectIndex < UE_ARRAY_COUNT(Spell->EffectApplyAuraName); ++EffectIndex)
                 if (Spell->EffectApplyAuraName[EffectIndex] == ScreenEffectAura)
+                {
+                    if (AuraUpdatedAt) *AuraUpdatedAt = Player->Auras[AuraSlot].UpdatedAt;
                     return ScreenEffects.GetById(static_cast<uint32>(Spell->EffectMiscValue[EffectIndex]));
+                }
         }
     }
 

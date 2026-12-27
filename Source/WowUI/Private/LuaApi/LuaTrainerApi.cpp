@@ -319,6 +319,46 @@ uint32 CreatedItem(const FSpellDbcEntry* Entry)
 }
 }
 
+int WowLuaApi::SetTrainerServiceTooltip(lua_State* L, int64 Handle)
+{
+    const auto* Context = GetContext(L);
+    auto* Frames = Context ? Context->FrameManager : nullptr;
+    const auto* Def = Frames ? Frames->GetFrameDef(Handle) : nullptr;
+    if (!Def || Def->Type != EWowFrameType::GameTooltip) return luaL_argerror(L, 1, "GameTooltip expected");
+
+    const lua_Integer Index = lua_tointeger(L, 2);
+    const auto* Offer = lua_isnumber(L, 2) && Index > 0 && Index <= MAX_int32 ? OfferAt(L, int32(Index) - 1) : nullptr;
+    const auto* Entry = Offer ? Spell(Offer->Spell) : nullptr;
+    if (!Entry) return luaL_error(L, "Invalid trainer service in SetTrainerService(index)");
+
+    const auto* DisplaySpell = Entry;
+    bool bPetSpell = false;
+    for (int32 Effect = 0; Effect < UE_ARRAY_COUNT(Entry->Effect); ++Effect)
+    {
+        constexpr uint32 LearnPetSpellEffect = 57;
+        const uint32 Kind = Entry->Effect[Effect];
+        if (Kind != LearnSpellEffect && Kind != LearnPetSpellEffect) continue;
+        const auto* Learned = Spell(Entry->EffectTriggerSpell[Effect]);
+        if (!Learned) continue;
+        constexpr uint32 TradeSpell = 0x20;
+        if (const uint32 Item = (Learned->Attributes & TradeSpell) ? CreatedItem(Learned) : 0)
+        {
+            ShowProfessionItemTooltip(L, Handle, Item);
+            return 0;
+        }
+        DisplaySpell = Learned;
+        bPetSpell = Kind == LearnPetSpellEffect;
+        break;
+    }
+
+    auto* Handler = Packets(L);
+    const FWowUnitEntity* Caster = bPetSpell ? Handler->EntityManager.FindUnit(Handler->PetActionBar.PetGuid)
+                                          : Handler->EntityManager.GetLocalPlayer();
+    Frames->TooltipSetSpell(Handle, DisplaySpell->ID, Caster ? Caster->GetLevel() : 1,
+        false, nullptr, ETooltipSpellStyle::WithoutRank);
+    return 0;
+}
+
 void WowLuaApi::RegisterTrainerApi(lua_State* L)
 {
     lua_register(L, "GetNumTrainerServices", [](lua_State* S)
@@ -641,5 +681,6 @@ void WowLuaApi::RegisterTrainerApi(lua_State* L)
     });
 }
 #else
+int WowLuaApi::SetTrainerServiceTooltip(lua_State*, int64) { return 0; }
 void WowLuaApi::RegisterTrainerApi(lua_State*) {}
 #endif

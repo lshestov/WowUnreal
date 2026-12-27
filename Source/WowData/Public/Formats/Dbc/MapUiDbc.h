@@ -64,6 +64,7 @@ public:
     const TArray<FLandmark>& Landmarks() const {return LandmarkRows;}
     const TArray<FWmoArea>& WmoAreas() const {return WmoAreaRows;}
     const FVehicle* Vehicle(uint32 Id) const {return Vehicles.Find(Id);}
+    const FVehicleSeat* SeatById(uint32 Id) const { return Id ? VehicleSeats.Find(Id) : nullptr; }
     const FVehicleSeat* Seat(uint32 VehicleId, int8 Index) const
     {
         const auto* Base = Vehicle(VehicleId);

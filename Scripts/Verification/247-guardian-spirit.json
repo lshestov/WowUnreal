@@ -1,0 +1,106 @@
+{
+  "description": "Glyph of Guardian Spirit changes both action and book recovery on expiration, without a rescue",
+  "qaClass": 5,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpells": [
+    47788
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-modification",
+      "direction": "rx",
+      "opcode": "0491",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "two-confirmed-launches",
+      "direction": "rx",
+      "opcode": "0132",
+      "minCount": 2
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 120
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 35
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and IsSpellKnown(47788)); TargetUnit('player'); SendChatMessage('.aura 63231','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "PickupSpell(47788); PlaceAction(1); ClearCursor(); assert(select(2,GetActionInfo(1))==47788)\nfunction QARecovery(label)\n local s,d=GetSpellCooldown(47788); local a,b=GetActionCooldown(1)\n print(string.format('QA_SPIRIT %s spell %.6f/%.3f action %.6f/%.3f remaining %.6f',label,s,d,a,b,s+d-GetTime()))\n assert(a==s and b==d and d==180); return s,s+d-GetTime()\nend"
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitBuff('player',GetSpellInfo(47788)) and select(2,GetActionCooldown(1))==180",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "QAGuardianStarted=QARecovery('active')"
+    },
+    {
+      "op": "capture",
+      "name": "01-before-expiry"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitBuff('player',GetSpellInfo(47788)) and GetTime()-QAGuardianStarted>9",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "lua",
+      "code": "local s,r=QARecovery('expired'); assert(math.abs(QAGuardianStarted-s-110)<0.02 and r>56 and r<=61)"
+    },
+    {
+      "op": "capture",
+      "name": "02-shortened"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetSpellCooldown(47788)==0 and GetActionCooldown(1)==0",
+      "timeout": 66
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitBuff('player',GetSpellInfo(47788)) and select(2,GetActionCooldown(1))==180",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "local s,r=QARecovery('recast'); assert(s>QAGuardianStarted+69 and r>175)"
+    },
+    {
+      "op": "capture",
+      "name": "03-recast"
+    }
+  ]
+}

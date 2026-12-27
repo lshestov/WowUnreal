@@ -6,6 +6,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogWowLuaFrame, Log, All);
 
 struct lua_State;
 class FWowEntityManager;
+class FWowPacketHandler;
 class UWowConnectionManager;
 class FWowEventSystem;
 class FWowFrameManager;
@@ -223,6 +224,7 @@ namespace WowLuaApi
     int SetMerchantItemTooltip(lua_State* L);
     int SetBuybackItemTooltip(lua_State* L);
     void RegisterSpellApi(lua_State* L);
+    int PushCursorSpellInfo(lua_State* L, uint32 SpellId);
     void RegisterTotemApi(lua_State* L);
     void RegisterItemTextApi(lua_State* L);
     void NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Kind,bool HasRequest=true,uint8 Counter=0);
@@ -240,6 +242,9 @@ namespace WowLuaApi
     void UpdateVehicleAim(lua_State* L);
     void UpdateVehicleState(lua_State* L);
     void UpdateGroupState(lua_State* L);
+    uint64 ResolveGroupPetGuid(const FWowPacketHandler& Handler, uint64 OwnerGuid);
+    uint32 ResolveVehicleSeatId(const FWowPacketHandler& Handler, uint64 RiderGuid);
+    void NotifyGroupVehicleSeat(FWowLuaContext& Context, const FString& Token, uint32 SeatId);
     void RegisterLootApi(lua_State* L);
     void RefreshLootAfterInventoryFailure(lua_State* L, uint64 Item);
     bool IsAutoLooting(lua_State* L);
@@ -303,6 +308,7 @@ namespace WowLuaApi
     int32 GetUiPreference(lua_State* L,const FString& Key,int32 Default=0);
     void SetUiPreference(lua_State* L,const FString& Key,int32 Value);
     int PushSpellCooldown(lua_State* L, uint32 SpellId, bool bIncludeShared = false);
+    int PushPetSpellCooldown(lua_State* L, uint32 SpellId);
     FWowEntity* ResolveUnitToken(lua_State* L,int32 Index=1);
     uint64 ResolveUnitTokenGuid(lua_State* L, int32 Index=1);
     uint32 CombatLogFlags(FWowLuaContext* Context,uint64 Guid);
@@ -310,6 +316,10 @@ namespace WowLuaApi
     int SetBagItemTooltip(lua_State* L);
     int SetInventoryItemTooltip(lua_State* L);
     int SetQuestLogSpecialItemTooltip(lua_State* L);
+    int SetTrainerServiceTooltip(lua_State* L, int64 Handle);
+    int SetTradeSkillItemTooltip(lua_State* L, int64 Handle);
+    void ShowProfessionItemTooltip(lua_State* L, int64 Handle, uint32 ItemId,
+        int32 MinimumCount = INDEX_NONE, int32 MaximumCount = INDEX_NONE, bool bBaseCharges = false);
     int SetQuestItemTooltip(lua_State* L, int64 Handle, bool bQuestLog);
     int SetQuestRewardSpellTooltip(lua_State* L, int64 Handle, bool bQuestLog);
     int PushItemUseRange(lua_State* L, uint32 SpellId, int32 TargetArgument);

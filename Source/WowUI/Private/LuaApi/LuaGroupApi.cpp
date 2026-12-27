@@ -3,11 +3,23 @@
 #include "WowEventSystem.h"
 #include "Formats/Dbc/DbcStore.h"
 
+uint64 WowLuaApi::ResolveGroupPetGuid(const FWowPacketHandler& Handler, uint64 OwnerGuid)
+{
+    if (const auto* Owner = Handler.EntityManager.Find(OwnerGuid); Owner && Owner->IsPlayer())
+    {
+        const uint64 Charm = Owner->GetField64(UnitField::CHARM);
+        return Charm ? Charm : Owner->GetField64(UnitField::SUMMON);
+    }
+    const auto* Remote = Handler.RemoteGroupMembers.Find(OwnerGuid);
+    return Remote && (Remote->Status & WowGroupMemberStatus::ONLINE) ? Remote->Pet.Guid : 0;
+}
+
 struct FWowGroupUiView
 {
     struct FUnit
     {
         uint64 Guid=0,Pet=0;
+        uint32 VehicleSeat=0;
         uint32 Health=0,MaxHealth=0,Power=0,MaxPower=0,Bytes=0,Level=0,Flags=0,Pvp=0,Auras=0;
         bool Online=false,Visible=false;
     };
@@ -98,6 +110,62 @@ void SetLeader(lua_State* L,bool Assistant,bool Apply)
     if(!Guid || !C->ConnectionManager->PacketHandler.GroupInfo.FindMember(Guid)) return;
     TArray<uint8> Bytes; Add(Bytes,Guid); if(Assistant) Add(Bytes,uint8(Apply)); Send(C,Assistant?0x028F:0x0078,Bytes);
 }
+void RaidTargetError(FWowLuaContext* Context, const TCHAR* Key)
+{
+    if (Context->EventSystem)
+        Context->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Context->EventSystem->ResolveText(Key)});
+}
+
+bool CanMarkRaidTarget(FWowLuaContext* Context, uint64 Guid)
+{
+    auto& Handler = Context->ConnectionManager->PacketHandler;
+    if (Handler.GroupInfo.FindMember(Guid)) return true;
+
+    const auto* Target = Handler.FindUiUnit(Guid);
+    if (!Target || !Target->IsUnit())
+    {
+        RaidTargetError(Context, TEXT("ERR_GENERIC_NO_TARGET"));
+        return false;
+    }
+
+    const auto* Player = Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    if (Player && Target->Guid != Player->Guid && Target->IsPlayer() &&
+        WowLuaApi::UnitReactionRank(Context, Player, Target) < 5)
+    {
+        RaidTargetError(Context, TEXT("ERR_INVALID_RAID_TARGET"));
+        return false;
+    }
+    return true;
+}
+
+int SetRaidTarget(lua_State* L)
+{
+    luaL_checkstring(L, 1);
+    const double Slot = luaL_checknumber(L, 2);
+    if (!FMath::IsFinite(Slot)) return 0;
+
+    auto* Context = WowLuaApi::GetContext(L);
+    const uint64 Guid = WowLuaApi::ResolveUnitTokenGuid(L);
+    if (!Guid || !Context || !Context->ConnectionManager || !Local(Context)) return 0;
+
+    auto& Handler = Context->ConnectionManager->PacketHandler;
+    auto& Targets = Handler.RaidTargets;
+    const int32 Current = Targets.GetIconIndex(Guid);
+    const bool bClear = Slot < 1.0 || Slot >= 9.0;
+    const int32 Index = bClear ? Current : static_cast<int32>(Slot) - 1;
+    if (Index == INDEX_NONE || (!bClear && !CanMarkRaidTarget(Context, Guid))) return 0;
+
+    if (!Handler.GroupInfo.IsEmpty())
+    {
+        Context->ConnectionManager->SendSetRaidTargetIcon(Index, bClear ? 0 : static_cast<int64>(Guid));
+        return 0;
+    }
+
+    // Solo marks are local. Selecting the same mark again toggles it off in build 12340.
+    Targets.SetTarget(static_cast<uint8>(Index), bClear || Current == Index ? 0 : Guid);
+    if (Context->EventSystem) Context->EventSystem->FireEvent(TEXT("RAID_TARGET_UPDATE"));
+    return 0;
+}
 const char* const LootNames[]={"freeforall","roundrobin","master","group","needbeforegreed"};
 int LootIndex(lua_State* L,int32 Index=1) {const FString Value=UTF8_TO_TCHAR(luaL_checkstring(L,Index)); for(int32 I=0;I<5;++I) if(Value==UTF8_TO_TCHAR(LootNames[I])) return I; return -1;}
 void Loot(FWowLuaContext* C,uint32 Method,uint64 Master,uint32 Threshold)
@@ -116,6 +184,15 @@ void SetAssignment(lua_State* L,bool Apply)
 
 void WowLuaApi::RegisterGroupApi(lua_State* L)
 {
+    Reg(L, "SetRaidTarget", SetRaidTarget);
+    Reg(L, "GetRaidTargetIndex", [](lua_State* S) -> int {
+        const auto* Network = Connection(S);
+        const uint64 Guid = ResolveUnitTokenGuid(S);
+        const int32 Index = Network && Guid ? Network->PacketHandler.RaidTargets.GetIconIndex(Guid) : INDEX_NONE;
+        if (Index == INDEX_NONE) lua_pushnil(S);
+        else lua_pushinteger(S, Index + 1);
+        return 1;
+    });
     Reg(L, "UnitIsPartyLeader", [](lua_State* S) -> int {
         Flag(S, PartyLeaderUnit(GetContext(S), ResolveUnitTokenGuid(S)));
         return 1;
@@ -227,7 +304,8 @@ void WowLuaApi::UpdateGroupState(lua_State* L)
         const auto* E=H.FindUiUnit(Guid); if(!E) return;
         FWowGroupUiView::FUnit U; U.Guid=Guid; U.Health=E->GetHealth(); U.MaxHealth=E->GetMaxHealth(); U.Bytes=E->GetField(UnitField::BYTES_0); U.Level=E->GetLevel();
         const uint8 Power=E->GetFieldByte(UnitField::BYTES_0,3); U.Power=Power<7?E->GetField(UnitField::POWER1+Power):0; U.MaxPower=Power<7?E->GetField(UnitField::MAXPOWER1+Power):0;
-        U.Flags=HashCombineFast(E->GetField(UnitField::FLAGS),E->GetField(PlayerField::FLAGS)); U.Pvp=E->GetField(UnitField::BYTES_2); U.Pet=E->GetField64(UnitField::SUMMON);
+        U.Flags=HashCombineFast(E->GetField(UnitField::FLAGS),E->GetField(PlayerField::FLAGS)); U.Pvp=E->GetField(UnitField::BYTES_2); U.Pet=E->IsPlayer()?ResolveGroupPetGuid(H,Guid):0;
+        if (E->IsPlayer()) U.VehicleSeat=ResolveVehicleSeatId(H,Guid);
         U.Online=(Status&1)!=0; U.Visible=C->EntityManager->Find(Guid)!=nullptr;
         for(const auto& Aura:E->Auras) if(Aura.bActive) U.Auras=HashCombineFast(U.Auras,HashCombineFast(Aura.SpellId,uint32(Aura.Flags)|(uint32(Aura.Charges)<<8)));
         const auto* Old=V.Units.Find(Token); const bool First=!Old || Old->Guid!=Guid;
@@ -245,23 +323,25 @@ void WowLuaApi::UpdateGroupState(lua_State* L)
         if(First || Old->Flags!=U.Flags || Old->Pvp!=U.Pvp) Event(TEXT("UNIT_FLAGS"));
         if(First || Old->Auras!=U.Auras) Event(TEXT("UNIT_AURA"));
         if(First || Old->Pet!=U.Pet) Event(TEXT("UNIT_PET"));
+        if ((First && U.VehicleSeat) || (!First && Old->VehicleSeat!=U.VehicleSeat))
+            NotifyGroupVehicleSeat(*C,Token,U.VehicleSeat);
         Units.Add(Token,U);
     };
     int32 PartyIndex=0;
     for(int32 I=0;I<G.Members.Num();++I)
     {
         const auto& M=G.Members[I]; const auto* Remote=H.RemoteGroupMembers.Find(M.Guid); const uint16 Status=Remote?Remote->Status:M.Status;
-        if(M.Group==G.SelfSubgroup && PartyIndex<4) {++PartyIndex; const FString Token=TEXT("party")+FString::FromInt(PartyIndex); Update(Token,M.Guid,Status); if(const auto* E=H.FindUiUnit(M.Guid); E && E->GetField64(UnitField::SUMMON)) Update(TEXT("partypet")+FString::FromInt(PartyIndex),E->GetField64(UnitField::SUMMON),Status);}
+        if(M.Group==G.SelfSubgroup && PartyIndex<4) {++PartyIndex; const FString Token=TEXT("party")+FString::FromInt(PartyIndex); Update(Token,M.Guid,Status); if (const uint64 Pet=ResolveGroupPetGuid(H,M.Guid)) Update(TEXT("partypet")+FString::FromInt(PartyIndex),Pet,Status);}
         if(G.IsRaidGroup())
         {
             Update(TEXT("raid")+FString::FromInt(I+2),M.Guid,Status);
-            if(const auto* E=H.FindUiUnit(M.Guid); E && E->GetField64(UnitField::SUMMON)) Update(TEXT("raidpet")+FString::FromInt(I+2),E->GetField64(UnitField::SUMMON),Status);
+            if (const uint64 Pet=ResolveGroupPetGuid(H,M.Guid)) Update(TEXT("raidpet")+FString::FromInt(I+2),Pet,Status);
         }
     }
     if(G.IsRaidGroup())
     {
         Update(TEXT("raid1"),Local(C),1);
-        if(const auto* P=C->EntityManager->GetLocalPlayer(); P && P->GetField64(UnitField::SUMMON)) Update(TEXT("raidpet1"),P->GetField64(UnitField::SUMMON),1);
+        if (const uint64 Pet=ResolveGroupPetGuid(H,Local(C))) Update(TEXT("raidpet1"),Pet,1);
     }
     if(C->FocusGuid)
     {

@@ -41,3 +41,10 @@ void FWowEventSystem::FirePetSpellNotice(uint32 SpellId, bool bLearned)
     Message.ReplaceInline(TEXT("%s"), *Name);
     FireChatMessage(0, 0, 0, FString(), Message, FString());
 }
+
+void FWowEventSystem::FirePetCooldownUpdate()
+{
+    FireEvent(TEXT("ACTIONBAR_UPDATE_COOLDOWN"));
+    FireEvent(TEXT("SPELL_UPDATE_COOLDOWN"));
+    FireEvent(TEXT("PET_BAR_UPDATE_COOLDOWN"));
+}

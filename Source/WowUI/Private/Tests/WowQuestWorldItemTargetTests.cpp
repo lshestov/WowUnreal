@@ -189,6 +189,28 @@ bool FWowAutoSelfCastTest::RunTest(const FString&)
         Lua.ExecuteString(TEXT("CastSpellByID(139); assert(SpellIsTargeting()); SpellStopTargeting(); assert(not SpellIsTargeting())")) &&
         Socket.SendQueue.IsEmpty());
 
+    TestTrue(TEXT("A rejected TargetUnit candidate leaves an empty selection empty"), Lua.ExecuteString(TEXT(
+        "CastSpellByID(139); TargetUnit('focus'); assert(SpellIsTargeting()); SpellStopTargeting()")) &&
+        Client->GetTargetGuid() == 0 && Socket.SendQueue.IsEmpty());
+    Client->TargetGuid = Enemy.Guid;
+    TestTrue(TEXT("Query an active friendly cursor without sending a packet"), Lua.ExecuteString(TEXT(
+        "CastSpellByID(139); assert(SpellIsTargeting()); "
+        "assert(SpellCanTargetUnit('player') == 1 and SpellCanTargetUnit('target') == nil)")) && Socket.SendQueue.IsEmpty());
+    TestTrue(TEXT("TargetUnit rejects a hostile candidate without changing selection or closing the cursor"),
+        Lua.ExecuteString(TEXT("TargetUnit('target'); assert(SpellIsTargeting())")) &&
+        Client->GetTargetGuid() == int64(Enemy.Guid) && Socket.SendQueue.IsEmpty());
+    TestTrue(TEXT("TargetUnit directs the spell without emitting SET_SELECTION"),
+        Lua.ExecuteString(TEXT("TargetUnit('player'); assert(not SpellIsTargeting() and SpellCanTargetUnit('player') == nil)")) &&
+        Cast(Renew, 1) && Client->GetTargetGuid() == int64(Enemy.Guid));
+    TestTrue(TEXT("UseAction preserves the unit passed by SecureActionButton"),
+        Lua.ExecuteString(TEXT("UseAction(1, 'player'); assert(not SpellIsTargeting())")) &&
+        Cast(Renew, 1) && Client->GetTargetGuid() == int64(Enemy.Guid));
+    TestTrue(TEXT("An absent explicit unit does not fall back to the selection"),
+        Lua.ExecuteString(TEXT("UseAction(1, 'party4'); assert(not SpellIsTargeting())")) && Socket.SendQueue.IsEmpty());
+    TestTrue(TEXT("CastSpell honors the spellbook self argument"),
+        Lua.ExecuteString(TEXT("CastSpell(assert(FindSpellBookSlotByID(139)), 'spell', true); assert(not SpellIsTargeting())")) &&
+        Cast(Renew, 1) && Client->GetTargetGuid() == int64(Enemy.Guid));
+
     TestTrue(TEXT("Enable the CVar again through FrameXML"), Lua.ExecuteString(TEXT("SetCVar('autoSelfCast', '1')")));
     Client->TargetGuid = Friend.Guid;
     TestTrue(TEXT("A usable friendly selection stays the cast target"), Client->UseActionSlot(0) && Cast(Renew, 3));

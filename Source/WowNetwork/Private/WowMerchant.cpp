@@ -61,7 +61,7 @@ void UWowConnectionManager::PickupMerchantCursor(int32 Index)
     const auto& M=PacketHandler.Merchant; if(!M.Open || !M.Items.IsValidIndex(Index-1) || M.Items[Index-1].MaxCount==0) return;
     SetRepairMode(false); CancelGlyphUse(); const auto& Item=M.Items[Index-1];
     CursorPayload=FCursorPayloadState(); CursorPayload.Type=ECursorPayloadType::Merchant; CursorPayload.PrimaryId=Item.ItemId;
-    CursorPayload.SourceActionSlot=Index-1; CursorPayload.SourceVendorGuid=M.Guid; CursorPayload.SourceVendorSlot=Item.Slot; OnCursorChanged.Broadcast();
+    CursorPayload.MerchantIndex=Index-1; CursorPayload.SourceVendorGuid=M.Guid; CursorPayload.SourceVendorSlot=Item.Slot; OnCursorChanged.Broadcast();
 }
 bool UWowConnectionManager::SellCursorToMerchant()
 {

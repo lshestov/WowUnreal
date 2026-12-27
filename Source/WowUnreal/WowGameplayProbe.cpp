@@ -4779,6 +4779,15 @@ struct FWowGameplayProbe
             const auto* ZoneAudio = Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(&C, AWowAudioManager::StaticClass()));
             if (Step->TryGetNumberField(TEXT("screenEffect"), Value)) Done &= Effect.ID == Value;
             if (Step->TryGetNumberField(TEXT("filter"), Value)) Done &= Effect.Filter == Value;
+            if (Step->TryGetNumberField(TEXT("minimumEffectAge"), Value)) Done &= Effect.Age >= Value;
+            if (Step->TryGetNumberField(TEXT("maximumEffectAge"), Value)) Done &= Effect.Age <= Value;
+            const FColor FogRgb = Fog.Color.ToFColorSRGB();
+            const TArray<TSharedPtr<FJsonValue>>* ExpectedFogRgb = nullptr;
+            if (Step->TryGetArrayField(TEXT("fogRgb"), ExpectedFogRgb))
+            {
+                Done &= ExpectedFogRgb->Num() == 3 && FogRgb.R == (*ExpectedFogRgb)[0]->AsNumber() &&
+                    FogRgb.G == (*ExpectedFogRgb)[1]->AsNumber() && FogRgb.B == (*ExpectedFogRgb)[2]->AsNumber();
+            }
             if (Step->TryGetNumberField(TEXT("lightParam"), Value)) Done &= Effect.LightParam == Value;
             if (Step->TryGetBoolField(TEXT("heightFog"), bExpected)) Done &= Effect.bHeightFog == bExpected;
             if (Step->TryGetBoolField(TEXT("hdr"), bExpected)) Done &= Effect.bHDR == bExpected;
@@ -4805,6 +4814,9 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("glow"), Effect.Glow);
             Row->SetNumberField(TEXT("screenEffect"), Effect.ID);
             Row->SetNumberField(TEXT("filter"), Effect.Filter);
+            Row->SetNumberField(TEXT("effectAge"), Effect.Age);
+            Row->SetArrayField(TEXT("fogRgb"), {MakeShared<FJsonValueNumber>(FogRgb.R),
+                MakeShared<FJsonValueNumber>(FogRgb.G), MakeShared<FJsonValueNumber>(FogRgb.B)});
             Row->SetNumberField(TEXT("lightParam"), Effect.LightParam);
             Row->SetBoolField(TEXT("heightFog"), Effect.bHeightFog);
             Row->SetBoolField(TEXT("hdr"), Effect.bHDR);

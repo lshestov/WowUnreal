@@ -1626,18 +1626,7 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 		CreateBackdrop(BackdropCanvas, Def.Backdrop.GetValue(),Handle);
 	}
 
-	// Create layer content (textures and fontstrings) inside the frame
 	if (auto* FrameCanvas = Cast<UCanvasPanel>(Widget)) CanvasNames.Add(FrameCanvas, Def.Name);
-	if (Def.Layers.Num() > 0)
-	{
-		UCanvasPanel* Container = Cast<UCanvasPanel>(Widget);
-		// Only create layers for canvas-type frames; skip for buttons/statusbars/etc.
-		// to avoid dumping textures onto the root canvas where they'd fill the screen
-		if (Container)
-		{
-			CreateLayerContent(Container, Def, Handle);
-		}
-	}
 
 	return Widget;
 }
@@ -1836,6 +1825,16 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 		NameToHandle.Add(Resolved.Name, Handle);
 	}
 
+	// Applying font properties can invalidate the layout cache during layer creation.
+	// The layer anchors must be able to resolve this frame again by name.
+	if (Resolved.Layers.Num() > 0)
+	{
+		if (UCanvasPanel* Container = Cast<UCanvasPanel>(GetWidgetForHandle(Handle)))
+		{
+			CreateLayerContent(Container, Resolved, Handle);
+		}
+	}
+
     if(Resolved.Type==EWowFrameType::Slider) SetSliderValue(Handle,Resolved.DefaultValue);
     if(Resolved.Type==EWowFrameType::MessageFrame || Resolved.Type==EWowFrameType::ScrollingMessageFrame)
     {
@@ -1951,6 +1950,7 @@ UTexture2D* FWowFrameManager::LoadUITexture(const FString& TexturePath)
 
 	// Convert interface path to BLP file path
 	FString BlpPath = TexturePath;
+	BlpPath.ReplaceInline(TEXT("/"), TEXT("\\"));
 	// Replace known extensions with .blp
 	if (BlpPath.EndsWith(TEXT(".tga"), ESearchCase::IgnoreCase))
 	{
@@ -1982,7 +1982,9 @@ UTexture2D* FWowFrameManager::LoadUITexture(const FString& TexturePath)
 	}
 
 	// Create UTexture2D
-	UTexture2D* Texture = FWowTextureFactory::CreateTexture(BlpTexture, TexturePath);
+	// Build 12340 clamps minimap tiles. The opposite edge is unrelated terrain.
+	const int32 Wrap = BlpPath.StartsWith(TEXT("Textures\\Minimap\\")) ? 0 : INDEX_NONE;
+	UTexture2D* Texture = FWowTextureFactory::CreateTexture(BlpTexture, TexturePath, false, true, Wrap);
 	if (!Texture)
 	{
 		UE_LOG(LogWowFrame, Warning, TEXT("Failed to create UI texture: %s"), *BlpPath);
@@ -3154,8 +3156,11 @@ void FWowFrameManager::TooltipClearLines(int64 TooltipHandle)
 	FTooltipState* State = GetTooltipState(TooltipHandle);
 	if (!State) return;
 
+    const bool HadLines = State->GetTotalLines() > 0;
 	State->ClearContent();
 	TooltipUpdateDisplay(TooltipHandle);
+    if (HadLines && EventSystem && EventSystem->HasFrameScript(TooltipHandle, TEXT("OnTooltipCleared")))
+        EventSystem->RunFrameScript(TooltipHandle, TEXT("OnTooltipCleared"));
 }
 
 int32 FWowFrameManager::TooltipNumLines(int64 TooltipHandle) const
@@ -3170,7 +3175,8 @@ void FWowFrameManager::TooltipSetText(int64 TooltipHandle, const FString& Text)
 	if (!State) return;
 
 	// SetText replaces line 1 or creates it
-	State->ClearContent();
+	TooltipClearLines(TooltipHandle);
+    State = GetTooltipState(TooltipHandle);
 
 	FTooltipLine NewLine;
 	NewLine.Text = Text;
@@ -3265,7 +3271,9 @@ void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
     float HeaderReserve=0;
     for(int64 Child:GetChildHandles(TooltipHandle)) if(const auto* Def=GetFrameDef(Child); Def && !Def->bHidden && (Def->Type==EWowFrameType::Button || Def->Type==EWowFrameType::CheckButton))
         for(const auto& Anchor:Def->Anchors) if(Anchor.Point==EWowAnchorPoint::TOPRIGHT) HeaderReserve=FMath::Max(HeaderReserve,Def->Width+FMath::Max(0.f,-Anchor.OffsetX));
-    float ContentWidth=FMath::Max(1.f,State->MinimumWidth-16);
+    // SetTooltipMoney passes the width of the money frame inside the tooltip.
+    // CGTooltip applies both border insets after measuring the content.
+    float ContentWidth=FMath::Max(1.f,State->MinimumWidth);
     for(int32 Row=0;Row<State->LineOrder.Num();++Row)
     {
         const int32 Ordered=State->LineOrder[Row];
@@ -3460,12 +3468,14 @@ void FWowFrameManager::TooltipSetSpell(int64 TooltipHandle,int32 SpellId,int32 L
 	const auto& Spells=FDbcStore::Get().Spells(); const auto* Spell=Spells.GetById(SpellId);
 	if(!Spell) { SetFrameVisible(TooltipHandle,false); return; }
     const bool bBrief = Style == ETooltipSpellStyle::RankOnTitleBrief;
-    if (Style != ETooltipSpellStyle::Default && !Spell->Rank.IsEmpty())
+    const bool RankOnTitle = Style == ETooltipSpellStyle::RankOnTitle || bBrief;
+    if (RankOnTitle && !Spell->Rank.IsEmpty())
         TooltipAddDoubleLine(TooltipHandle, Spell->SpellName, Spell->Rank, 1, 1, 1, .7f, .7f, .7f);
     else
     {
 	    TooltipAddLine(TooltipHandle,Spell->SpellName,1,1,1,false);
-	    if(!Spell->Rank.IsEmpty()) TooltipAddLine(TooltipHandle,Spell->Rank,.7f,.7f,.7f,false);
+        if (Style != ETooltipSpellStyle::WithoutRank && !Spell->Rank.IsEmpty())
+            TooltipAddLine(TooltipHandle, Spell->Rank, .7f, .7f, .7f, false);
     }
 	if(!Aura && !bBrief)
 	{
@@ -3538,7 +3548,7 @@ TArray<int64, TInlineAllocator<4>> FWowFrameManager::GetVisibleDynamicItemToolti
 {
     TArray<int64, TInlineAllocator<4>> Handles;
     for (const auto& Entry : TooltipStates)
-        if ((Entry.Value.TimedItemGuid || !Entry.Value.PendingSetMembers.IsEmpty()) && IsFrameVisible(Entry.Key))
+        if ((Entry.Value.TimedItemGuid || Entry.Value.PendingProfessionItem || !Entry.Value.PendingSetMembers.IsEmpty()) && IsFrameVisible(Entry.Key))
             Handles.Add(Entry.Key);
     return Handles;
 }

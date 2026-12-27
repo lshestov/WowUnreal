@@ -652,18 +652,22 @@ static int LF_Show(lua_State* L)
 	if (TableRepresentsRegion(L, 1))
 	{
 		lua_getfield(L,1,"__name"); const FString Name=UTF8_TO_TCHAR(luaL_optstring(L,-1,"")); lua_pop(L,1);
-		if(auto* C=WowLuaApi::GetContext(L); C && C->FrameManager && C->FrameManager->SetButtonRegionShown(Name,true)) return 0;
-		const auto* C=WowLuaApi::GetContext(L); const auto Visibility=C && C->FrameManager && !C->FrameManager->IsRegionAnchored(Name)?ESlateVisibility::Hidden:ESlateVisibility::SelfHitTestInvisible;
-		if (UImage* Image = GetTextureImage(L, 1))
+		const auto* Context = WowLuaApi::GetContext(L);
+		FWowFrameManager* Manager = Context ? Context->FrameManager : nullptr;
+		if (Manager && Manager->SetButtonRegionShown(Name, true)) return 0;
+		UWidget* Region = GetTextureImage(L, 1);
+		if (!Region) Region = GetTextBlockWidgetForTable(L, 1);
+		if (Region)
 		{
-			Image->SetVisibility(Visibility);
-			if(C && C->FrameManager) C->FrameManager->RefreshRegionDrawLayer(Image);
-			return 0;
-		}
-		if (UTextBlock* TextBlock = GetTextBlockWidgetForTable(L, 1))
-		{
-			TextBlock->SetVisibility(Visibility);
-			if(C && C->FrameManager) C->FrameManager->RefreshRegionDrawLayer(TextBlock);
+			const bool bWasCollapsed = Region->GetVisibility() == ESlateVisibility::Collapsed;
+			Region->SetVisibility(Manager && !Manager->IsRegionAnchored(Name)
+				? ESlateVisibility::Hidden : ESlateVisibility::SelfHitTestInvisible);
+			if (Manager)
+			{
+				Manager->RefreshRegionDrawLayer(Region);
+				// The regular layout pass skips collapsed regions. Re-anchor on reveal.
+				if (bWasCollapsed) Manager->InvalidateRegionLayout(Name);
+			}
 			return 0;
 		}
 	}
@@ -4231,6 +4235,8 @@ static const luaL_Reg FrameMethods[] =
     {"SetLootItem",WowLuaApi::SetLootItemTooltip},
     {"SetLootRollItem",WowLuaApi::SetLootRollItemTooltip},
     {"SetMerchantItem",WowLuaApi::SetMerchantItemTooltip},
+    {"SetTrainerService", [](lua_State* L) { return WowLuaApi::SetTrainerServiceTooltip(L, GetFrameHandle(L)); }},
+    {"SetTradeSkillItem", [](lua_State* L) { return WowLuaApi::SetTradeSkillItemTooltip(L, GetFrameHandle(L)); }},
     {"SetBuybackItem",WowLuaApi::SetBuybackItemTooltip},
     {"SetInboxItem",WowLuaApi::SetInboxItemTooltip},
     {"SetAuctionItem",WowLuaApi::SetAuctionItemTooltip},

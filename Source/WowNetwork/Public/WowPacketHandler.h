@@ -540,6 +540,7 @@ public:
 
     /** Action bar data (144 slots, first 12 are main action bar) */
     TArray<uint32> ActionButtons;
+    bool bActionButtonsPending = false; // A specialization change awaits the server's full bar.
 
     /** Player name cache */
     TMap<uint64, FString> PlayerNameCache;
@@ -1174,6 +1175,7 @@ private:
     void ReadSpellModifier(FPacketReader& R, TMap<uint16, int32>& Values);
     void HandlePetComboPoints(FPacketReader& R);
     void HandleCooldownEvent(FPacketReader& R);
+    void HandleModifyCooldown(FPacketReader& R);
     void HandleItemCooldown(FPacketReader& R);
     bool StoreEventCooldown(uint32 SpellId, uint32 ItemId, double Start, bool bHold, bool bAuthoritative);
     bool StartGlobalSpellCooldown(const FSpellDbcEntry& Spell, double Start, TOptional<uint8> RequestCounter);

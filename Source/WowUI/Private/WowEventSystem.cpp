@@ -589,6 +589,8 @@ void FWowEventSystem::SetFrameScript(int64 Handle, const FString& ScriptName, co
 		Params = TEXT("self, w, h, ...");
 	else if (ScriptName == TEXT("OnScrollRangeChanged"))
 		Params = TEXT("self, xrange, yrange, ...");
+    else if (ScriptName == TEXT("OnTooltipAddMoney"))
+        Params = TEXT("self, cost, maxcost, ...");
 	else if (ScriptName == TEXT("OnDragStart") || ScriptName == TEXT("OnDragStop"))
 		Params = TEXT("self, button, ...");
 	else if (ScriptName == TEXT("OnReceiveDrag"))
@@ -1193,7 +1195,7 @@ bool FWowEventSystem::RunFrameScript(int64 Handle, const FString& ScriptName, co
 	// Preserve the numeric/boolean contracts used by FrameXML controls.
 	for (const FString& Arg : StringArgs)
 	{
-		if(ScriptName==TEXT("OnMinMaxChanged") || ScriptName==TEXT("OnCursorChanged") || ScriptName==TEXT("OnMouseWheel") || ScriptName==TEXT("OnVerticalScroll") || ScriptName==TEXT("OnHorizontalScroll") || ScriptName==TEXT("OnValueChanged") || ScriptName==TEXT("OnSizeChanged") || ScriptName==TEXT("OnScrollRangeChanged")) lua_pushnumber(L,FCString::Atod(*Arg));
+		if(ScriptName==TEXT("OnMinMaxChanged") || ScriptName==TEXT("OnCursorChanged") || ScriptName==TEXT("OnMouseWheel") || ScriptName==TEXT("OnVerticalScroll") || ScriptName==TEXT("OnHorizontalScroll") || ScriptName==TEXT("OnValueChanged") || ScriptName==TEXT("OnSizeChanged") || ScriptName==TEXT("OnScrollRangeChanged") || ScriptName==TEXT("OnTooltipAddMoney")) lua_pushnumber(L,FCString::Atod(*Arg));
 		else if(ScriptName==TEXT("OnEnter") || ScriptName==TEXT("OnLeave") || ScriptName==TEXT("OnTextChanged")) lua_pushboolean(L,FCString::Atoi(*Arg)!=0);
 		else { FTCHARToUTF8 UTF8Arg(*Arg); lua_pushstring(L,UTF8Arg.Get()); }
 	}

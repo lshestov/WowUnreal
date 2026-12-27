@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "WowZoneLighting.h"
+#include "WowNetherEffectState.h"
 #include "WowSkyManager.generated.h"
 
 class AWowWorldManager;
@@ -87,7 +88,7 @@ public:
     bool HasProbeLightingPlayer() const { return LitPlayer.IsValid(); }
 #endif
     TDelegate<uint8()> QueryInebriation;
-    TDelegate<uint32()> QueryScreenEffect;
+    TDelegate<FWowScreenEffectApplication()> QueryScreenEffect;
     struct FWorldScreenEffect
     {
         float Glow = 0.f;
@@ -96,6 +97,7 @@ public:
         uint32 ID = 0;
         uint32 LightParam = 0;
         int32 Filter = 0;
+        float Age = 0.f;
         bool bHeightFog = false;
         bool bHDR = false;
     };
@@ -161,9 +163,10 @@ private:
     uint32 EnvironmentEffectId = 0;
     uint32 OverrideLightParam = 0;
     bool bNetherFog = false;
+    FWowNetherEffectState NetherEffect;
     double FilterStart = 0;
     void UpdateScreenEnvironment();
-    void UpdateFilterTime();
+    void UpdateFilterTime(float DeltaTime);
     static uint8 ScreenBlur(uint8 Inebriation, bool bUnderwater);
     float WorldGlowAt(const FVector& Position, uint32 LiquidLight, bool bUnderwater) const;
     void UpdateWorldGlow();
