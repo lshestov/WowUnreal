@@ -689,6 +689,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdateInspectState(LuaVM->GetState());
         WowLuaApi::UpdateTabardState(LuaVM->GetState());
         WowLuaApi::UpdatePvpState(LuaVM->GetState());
+        WowLuaApi::UpdateCurrencyState(LuaVM->GetState());
         DispatchInstanceResetNotices();
         WowLuaApi::UpdateWorldConfirmations(LuaVM->GetState());
         WowLuaApi::UpdateLfgState(LuaVM->GetState());
@@ -1036,6 +1037,9 @@ void UWowUIManager::DispatchWorldEntryEvents()
 
     bWorldEntryPending = false;
     EventSystem->FireEvent(TEXT("PLAYER_ENTERING_WORLD"));
+    // PetPaperDollFrame sets its availability on bar updates. An empty
+    // initial bar has no GUID transition and may receive no PET_SPELLS.
+    EventSystem->FireEvent(TEXT("PET_BAR_UPDATE"));
     EventSystem->FireEvent(TEXT("UPDATE_CHAT_WINDOWS"));
     DispatchPendingServerMotd();
 }

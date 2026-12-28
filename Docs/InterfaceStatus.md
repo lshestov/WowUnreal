@@ -395,16 +395,65 @@ MoneyFrame branches for picking up or adding amounts have no assigned
 frame type in the sampled XML. The map debug template uses GetRegions
 but the original and the client both report zero debug objects.
 
-Two groups warrant direct client checks.
+On EEDD321373A1 the same sample reported 232 globals and 54 method names.
+ExpandCurrencyList and three tooltip methods became callable. No
+previously callable name disappeared. These counts include conditional
+calls and methods supplied by individual addons. Confirm each candidate
+on its owning frame before treating it as a missing feature.
 
-* Hover an item cost at a vendor and a tracked token in both the currency
-  list and backpack. MoneyFrame.xml calls SetMerchantCostItem. TokenUI
-  calls SetCurrencyToken and SetBackpackToken. Try both cost indices for
-  product 27637 at vendor 18822 and pin only the second of two currencies.
-  Honor and Arena use different handlers.
-* Check the binding list, tooltip and pressed key for TOGGLEACHIEVEMENT,
-  TOGGLECURRENCY, TOGGLECHARACTER4 and TOGGLEPETBOOK against 12340.
-  The stock XML references them but the native command list omits them.
+### Token tooltips and currency categories
+
+With [314](../Scripts/Verification/314-merchant-cost-tooltips.json), hover
+the two additional costs of Sanctified Bloodmage Shoulderpads (51155) at Rueben
+Lauren in Dalaran. The buttons use the same vendor row and different
+cost indices. Verify 52025 and 50279 by tooltip title, owner and item link.
+The probe makes no purchase. Both OnEnter handlers previously raised
+Lua errors. The editor also checks an uncached cost, a reused button and
+a response after leaving the icon.
+
+[315](../Scripts/Verification/315-currency-categories-and-tooltips.json)
+starts on a temporary character with neither emblem. Discovery reveals
+the tab without a scripted refresh. Compare Heroism and Valor in the
+list and the backpack, including Valor changing from the second watched
+position to the first. Adding three more emblems changes both visible
+counts from 7 to 10, with a single display update. Move a watched emblem
+to Unused, collapse both categories, expand Unused and move the emblem
+back while its normal category is closed. The backpack still shows 10. Awarding Frost
+then repopulates the two existing buttons with Frost and Heroism. Both
+hover titles, item links and owners must follow the new order.
+
+The list uses CurrencyCategory.dbc and the visible names within each
+category. A late name can change the order. The backpack follows
+CurrencyTypes.dbc record order, even while the corresponding category
+is collapsed. See build 12340 CurrencyTypes.cpp and CurrencyTypes_Scripts.cpp.
+The stock UI limits the backpack to three entries. This check covers
+ordinary emblems. Honor and Arena have their own handlers. Preferences
+use the client's existing per-character storage. Direct access to the four
+stock currency bitmask CVars remains to be checked.
+
+### Stock panel keys
+
+The new commands use the scripts in 12340 Bindings.xml. Defaults come
+from DefaultBindings.wtf. Existing player assignments take precedence.
+The project's J shortcut for the guild stays available.
+
+* [316](../Scripts/Verification/316-stock-panel-keys-offline.json) covers
+  Y, Shift+Y, K, U, manual currency assignment, save and reload.
+* [317](../Scripts/Verification/317-pet-and-group-keys-offline.json) covers
+  H, I, O and Shift+I with and without a pet bar.
+* [318](../Scripts/Verification/318-social-and-glyph-keys.json) checks
+  the social tabs, Raid Browser and glyphs on a level 42 warrior with
+  one server talent group. The offline warrior has zero groups, so
+  the stock glyph toggle cannot select an active specialization there.
+* [319](../Scripts/Verification/319-first-pet-keys.json) checks level
+  limits and the character and spellbook tabs on a level 12 warlock
+  before and after summoning an imp. With no pet or companions, a new
+  character could previously open the character window with Shift+P.
+  PetPaperDollFrame needs a bar update on entry even if there is no pet
+  GUID change. After the summon the mouse and Shift+P select the same
+  page. Shift+I opens and closes the imp's book. The first capture
+  also showed internal scaling and DND spells. Check the visible spell
+  list separately from opening the book.
 
 ## Remaining compatibility work
 

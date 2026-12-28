@@ -56,6 +56,18 @@ struct FProfessionItemTooltipPreview
     bool bBaseCharges = false;
 };
 
+enum class EIndexedItemTooltip : uint8 { MerchantCost, CurrencyList, BackpackCurrency };
+
+struct FIndexedItemTooltip
+{
+    EIndexedItemTooltip Kind = EIndexedItemTooltip::CurrencyList;
+    int32 Index = 0;
+    int32 CostIndex = 0;
+    int64 IndexOwner = -1;
+    uint64 MerchantGuid = 0;
+    bool bHasTemplate = false;
+};
+
 struct FTooltipState
 {
 	TArray<FTooltipLine> Lines;
@@ -71,6 +83,7 @@ struct FTooltipState
     uint64 TimedItemGuid = 0;
     int32 ItemDurationLine = INDEX_NONE;
     TOptional<FProfessionItemTooltipPreview> PendingProfessionItem;
+    TOptional<FIndexedItemTooltip> IndexedItem;
     uint32 ItemDurationDisplaySeconds = 0;
     // Single-line index and item entry for each outstanding set member.
     TArray<TPair<int32, uint32>> PendingSetMembers;
@@ -92,6 +105,7 @@ struct FTooltipState
         TimedItemGuid = 0;
         ItemDurationLine = INDEX_NONE;
         PendingProfessionItem.Reset();
+        IndexedItem.Reset();
         ItemDurationDisplaySeconds = 0;
         PendingSetMembers.Reset();
 		SpellId = 0;

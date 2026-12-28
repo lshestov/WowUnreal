@@ -2805,7 +2805,7 @@ bool FHudCurrencyLuaUnwind::RunTest(const FString&)
     if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
     const auto* Currency = Dbc.Currencies().FindByPredicate([](const auto& Row)
     {
-        return Row.Bit >= 1 && Row.Bit <= 64 && Row.Item != 0;
+        return Row.Item == 29434; // Badge of Justice, Miscellaneous.
     });
     if (!TestNotNull(TEXT("One authored currency"), Currency)) return false;
 
@@ -2827,22 +2827,26 @@ bool FHudCurrencyLuaUnwind::RunTest(const FString&)
 
     return TestTrue(TEXT("Currency errors return to pcall without changing flags or dispatching an update"),
         F.Lua.ExecuteString(TEXT(R"LUA(
-            assert(GetCurrencyListSize()>=1 and GetCurrencyListInfo(1)=='QA currency')
+            assert(GetCurrencyListSize()==2 and GetCurrencyListInfo(2)=='QA currency')
             local frame=CreateFrame('Frame',nil,UIParent)
             local updates=0
             frame:RegisterEvent('CURRENCY_DISPLAY_UPDATE')
             frame:SetScript('OnEvent',function() updates=updates+1 end)
-            for _,fn in ipairs({GetCurrencyListInfo,GetBackpackCurrencyInfo,SetCurrencyBackpack,SetCurrencyUnused}) do
+            for _,fn in ipairs({GetCurrencyListInfo,GetBackpackCurrencyInfo,SetCurrencyBackpack,SetCurrencyUnused,ExpandCurrencyList}) do
                 local ok,msg=pcall(fn,{},true)
                 assert(not ok and type(msg)=='string' and msg:find('number expected',1,true))
             end
-            assert(updates==0 and GetBackpackCurrencyInfo(1)==nil and not select(4,GetCurrencyListInfo(1)))
-            assert(GetCurrencyListInfo(999)==nil and GetCurrencyListInfo('1')=='QA currency')
-            SetCurrencyBackpack(1,true)
-            assert(updates==1 and GetBackpackCurrencyInfo(1)=='QA currency' and select(5,GetCurrencyListInfo(1)))
-            assert(GetBackpackCurrencyInfo(0)==nil and GetBackpackCurrencyInfo(4294967297)==nil)
-            SetCurrencyUnused(1,true)
-            assert(updates==2 and GetCurrencyListInfo(1)=='QA currency' and select(4,GetCurrencyListInfo(1)))
+            assert(not pcall(ExpandCurrencyList,1,{}))
+            assert(not pcall(SetCurrencyUnused,2,{}) and not pcall(SetCurrencyBackpack,2,{}))
+            assert(updates==0 and GetBackpackCurrencyInfo(1)==nil and not select(4,GetCurrencyListInfo(2)))
+            assert(select('#',GetCurrencyListInfo(999))==9 and GetCurrencyListInfo(999)==nil)
+            assert(GetCurrencyListInfo('2')=='QA currency')
+            SetCurrencyBackpack(2,true)
+            assert(updates==1 and GetBackpackCurrencyInfo(1)=='QA currency' and select(5,GetCurrencyListInfo(2)))
+            assert(select('#',GetBackpackCurrencyInfo(0))==5 and GetBackpackCurrencyInfo(0)==nil)
+            assert(GetBackpackCurrencyInfo(4294967297)==nil)
+            SetCurrencyUnused(2,true)
+            assert(updates==2 and GetCurrencyListInfo(3)=='QA currency' and select(4,GetCurrencyListInfo(3)))
         )LUA")));
 }
 

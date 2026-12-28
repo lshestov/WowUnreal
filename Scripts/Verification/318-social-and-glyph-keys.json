@@ -1,0 +1,332 @@
+{
+  "description": "Open the stock social tabs, Raid Browser and glyph panel by clicks and manually assigned keys without listing or joining a group.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 42,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and FriendsFrame and RaidFrame and LFRParentFrame and ToggleGlyphFrame and GetNumTalentGroups()==1",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==42)\nLoadBindings(0)\nassert(GetBindingAction('O')=='TOGGLESOCIAL' and UnitLevel('player')>=SHOW_INSCRIPTION_LEVEL)\nassert(GetNumPartyMembers()==0 and GetNumRaidMembers()==0 and not IsInGuild())\nlocal assignment={F5='TOGGLEFRIENDSTAB', F6='TOGGLEWHOTAB', F7='TOGGLECHATTAB',\n                  F8='TOGGLERAIDTAB', F9='TOGGLELFRPARENT', F10='TOGGLEINSCRIPTION'}\nfor key, command in pairs(assignment) do\n    assert(not GetBindingKey(command), 'expected a manually assigned action: '..command)\n    assert(SetBinding(key,command) and GetBindingKey(command)==key)\nend\nQAPanelInitialLfgMode=GetLFGMode()\nfunction QAPanelSocial(tab, pane)\n    return FriendsFrame:IsVisible() and PanelTemplates_GetSelectedTab(FriendsFrame)==tab and pane:IsVisible()\nend"
+    },
+    {
+      "op": "input_key",
+      "name": "O",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "O",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPanelSocial(1,FriendsListFrame)",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "FriendsFrameTab2"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPanelSocial(2,WhoFrame)",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "O",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "O",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not FriendsFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "O",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "O",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPanelSocial(2,WhoFrame)",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-social-returns-to-who"
+    },
+    {
+      "op": "input_key",
+      "name": "F6",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F6",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not FriendsFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "F5",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F5",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPanelSocial(1,FriendsListFrame) and not WhoFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "F6",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F6",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPanelSocial(2,WhoFrame) and not FriendsListFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "F7",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F7",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPanelSocial(4,ChannelFrame) and not WhoFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-bound-chat-channels"
+    },
+    {
+      "op": "input_key",
+      "name": "F7",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F7",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not FriendsFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "F8",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F8",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPanelSocial(5,RaidFrame) and RaidFrameNotInRaid:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(RaidFrameConvertToRaidButton:IsVisible() and RaidFrameConvertToRaidButton:IsEnabled()~=1,\n       'a solo character can see the raid pane but cannot convert to raid')\nassert(GetNumPartyMembers()==0 and GetNumRaidMembers()==0 and not GuildFrame:IsVisible())"
+    },
+    {
+      "op": "capture",
+      "name": "03-bound-raid-solo"
+    },
+    {
+      "op": "click_frame",
+      "name": "RaidFrameNotInRaidRaidBrowserButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "LFRParentFrame:IsVisible() and LFRQueueFrame:IsVisible() and LFRParentFrame.activeTab==1",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "F9",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F9",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not LFRParentFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "F9",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F9",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "LFRParentFrame:IsVisible() and LFRQueueFrame:IsVisible() and LFRParentFrame.activeTab==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetLFGMode()==QAPanelInitialLfgMode and GetNumRaidMembers()==0,'opening Raid Browser must not list or join')"
+    },
+    {
+      "op": "capture",
+      "name": "04-bound-raid-browser"
+    },
+    {
+      "op": "input_key",
+      "name": "F9",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F9",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not LFRParentFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "if FriendsFrame:IsVisible() then HideUIPanel(FriendsFrame) end"
+    },
+    {
+      "op": "input_key",
+      "name": "N",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "N",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerTalentFrame and PlayerTalentFrame:IsVisible() and PlayerTalentFrameTab4:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "PlayerTalentFrameTab4"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GlyphFrame and GlyphFrame:IsVisible() and PanelTemplates_GetSelectedTab(PlayerTalentFrame)==GLYPH_TALENT_TAB",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not PlayerTalentFrame:IsVisible() and not GlyphFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerTalentFrame:IsVisible() and GlyphFrame:IsVisible() and PanelTemplates_GetSelectedTab(PlayerTalentFrame)==GLYPH_TALENT_TAB",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "05-bound-glyph-tab"
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not PlayerTalentFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "LoadBindings(0); assert(GetBindingAction('O')=='TOGGLESOCIAL' and not GetBindingKey('TOGGLEINSCRIPTION') and not GetBindingKey('TOGGLELFRPARENT'))"
+    }
+  ]
+}

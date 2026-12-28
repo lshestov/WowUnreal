@@ -31,6 +31,21 @@ For an existing trace use [Measure-ClientEndpointTrace.ps1](../Scripts/Verificat
 
 A repeat of process loopback measurement stalled after its client had exited. Subsequent startup failed before the game audio manager ran, including on the previous release. Standalone shared-mode initialization returned 0x800706CC for all four endpoints. The exact cause is unresolved. The live recording utility is excluded from routine verification. No service restart or endpoint change is required for offline analysis.
 
+## Windows audio startup after the loopback test
+
+A later independent shared-mode check opened the default endpoint
+successfully with four endpoints present. The cause of the earlier
+0x800706CC and the intervening recovery is unknown. We did not restart
+the service, switch the system default or repeat loopback recording.
+
+The Windows client on EEDD321373A1 passed three first-frame shutdown runs
+with XAudio2, [295](../Scripts/Verification/295-addon-recovery-offline.json)
+with `Invoke-OfflineHudCapture.ps1 -WithAudio` across ReloadUI, and
+a live priest run with Renew and logout. The client logs show mixer
+startup and shutdown with a normal process exit. These checks cover
+startup and lifetime. Physical hot-unplug and continuity at the speakers
+during a real Windows default switch still need an endpoint test setup.
+
 ## Font resources and inheritance
 
 Run [Invoke-FontResourceCheck.ps1](../Scripts/Verification/Invoke-FontResourceCheck.ps1) with a fresh `-Name`. It extracts Arial Narrow and Morpheus into separate temporary addon folders as two files named `Shared.ttf`. It refuses an existing fixture and removes the unchanged copies after the run. The local MPQ reader and original files are required. No font files are included here.

@@ -176,7 +176,8 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [ ] Verify physical refresh-rate selection beyond the maximized window and repeat the lag comparison with matched single-frame samples in both settings.
 - [x] [Local transformation](Docs/WorldAndControlChecks.md#player-transformation-and-instant-casts) — render a snowman and sheep and restore the equipped character on the original pawn. Skip held precast effects when a spell starts instantly.
 - [x] [Output recovery and packet timing](Docs/ShutdownAndMaterialsVerification.md#output-recovery-and-packet-timing) — exercise the client with simulated endpoint changes, real XAudio2 switches and per-process output measurements.
-- [ ] Restore and verify normal Windows audio startup after the loopback test. Check physical hot-unplug, a real default change and output continuity on a separate endpoint test setup.
+- [x] [Windows audio startup](Docs/ShutdownAndMaterialsVerification.md#windows-audio-startup-after-the-loopback-test) — verify the default endpoint, first-frame exit, ReloadUI and world login with sound enabled.
+- [ ] Check physical hot-unplug, a real default change and output continuity on a separate endpoint test setup.
 
 ## Earlier December 12 Windows results
 
@@ -320,7 +321,9 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Addon state and status bars](Docs/InterfaceStatus.md#addon-state-and-status-bars) — check addon enablement across ReloadUI and the texture and layout of stock loot and achievement bars.
 - [x] [Stock raid positions, status bars, companions and temporary keys](Docs/InterfaceStatus.md#saved-positions-companions-and-temporary-keys) — restore the raid tables before ADDON_LOADED. Check HIGHLIGHT fills, two creature previews, dragging, summon and dismissal. Verify click, macro and spell bindings on a priest and a second player.
 - [x] [Binding items](Docs/InterfaceStatus.md#confirmation-before-binding-an-item) — confirm before using or equipping, cancel on Escape and reload, reject a replaced item and compare ordinary bag moves.
-- [ ] Check the three token tooltips and stock panel key commands in the [remaining stock interactions](Docs/InterfaceStatus.md#remaining-stock-interactions). Continue checking the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) against actual handlers.
+- [x] [Token tooltips and currency categories](Docs/InterfaceStatus.md#token-tooltips-and-currency-categories) — resolve both vendor costs, track watched currencies through category changes and recheck tooltips after sorting.
+- [x] [Stock panel keys](Docs/InterfaceStatus.md#stock-panel-keys) — dispatch 16 stock commands, check level limits and initialize the empty pet tab before the first summon.
+- [ ] Restore chat subscriptions and colors on reset. Check visible pet spells, temporary summons and the skill and reputation headers. Continue checking the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) against actual handlers.
 - [x] The stock Breath bar shows the server's remaining air, refill and stop. Packaged scenario 75 checks the caption over its fill and waits for the bar to disappear after resurfacing.
 - [x] Wrapped chat rows use the same backing text for layout and painting. Verified the line that previously crashed the client during a dive and the Goldshire chat with indentation toggled (scenarios 75 and 53).
 - [x] Moving a conversation from a player's name menu preserves its history and routes new whispers to the named tab. Packaged scenario 76 uses two server characters and checks the history, tab identity, report eligibility and colors before and after recoloring.

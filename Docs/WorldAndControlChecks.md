@@ -103,6 +103,34 @@ The floor ray for unit lighting and the walkable surface serve different purpose
 
 On 1E6D681C6E4B, the portal snapshot identified face 32, the expected three bytes and the original physical floor, room color and outdoor weight. Compared with the three reference frames with glow disabled, the mean scalp difference fell from (+19.25, +10.29, +20.41) on CE632DDB401C to (−1.76, −2.67, −4.47). Changing only the interpolation and material, with the old face, gave (+13.57, +5.39, +15.29). The final left and right shoulder differences were (−1.67, −2.90, −4.31) and (−2.47, −4.39, −6.67). The remaining difference needs matched normals, pose and texture samples. The original screenshots lack an exact timestamp for the idle animation.
 
+### Pose and texture controls
+
+With glow off, the P13c color pass reports a Stand phase of 753.396 ms.
+The albedo pass at the same camera is at 751.084 ms. Projecting the
+HumanMale mesh, weighting its bone normals and sampling the skin atlas
+at the resulting UVs reproduces the mean Unreal RGB in seven 7×7
+patches to within 1.14 levels on the scalp and shoulders and 1.51 on
+the arms. At those same UVs the 256² authored mip sample differs from
+the Unreal albedo prediction by at most 1.10 levels. The original's
+actual UV and filtering footprint are unknown.
+
+To compare the three original frames without glow, fit four idle clips
+to alternating silhouette samples and reserve the other half for
+validation. Transfer each interior sample by triangle and barycentric
+coordinates, then subtract the predicted lighting change from the
+normal. The best estimates for the three original silhouettes have
+scale factors 1.029, 1.021 and 1.047 relative to Unreal. The held-out
+90th-percentile contour errors are 2.33, 2.19 and 1.17 pixels. A control
+fit to the Unreal image itself gives 0.63 pixels, yet shifts mean blue
+by 4.39 levels on the scalp and 3.05 on the right shoulder. Using the
+recorded phase and projection on that image instead gives zero.
+
+The original minus Unreal red residual after pose correction ranges
+from −1.63 to +1.63 on the scalp and −2.09 to −1.98 on the right
+shoulder. The right shoulder result varies with clip choice and the
+scalp changes sign across frames. Keep the existing tint until the
+pose and light response can be measured independently.
+
 ### Gryphon wing contours
 
 [290](../Scripts/Verification/290-gryphon-phase-review.json) exercises two variations of animation 41 on the same Golden Gryphon and returns to variation 0. Use a disposable level 80 GM character. Pass the player's local build 12340 `Gryphon_Mount.m2` and the completed probe to [Verify-GryphonPose.py](../Scripts/Verification/Verify-GryphonPose.py) with `--m2 FILE --probe probe.json --seeded`. The checker reads the animation tracks independently of Unreal and compares eight observed bone positions and the clip phase. Keep both engine frame numbers. A screenshot callback alone cannot establish which pose reached the render thread.

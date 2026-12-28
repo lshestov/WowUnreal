@@ -505,6 +505,7 @@ private:
     friend class FWowPlayerActionPickupTest;
     friend class FWowCompanionActionPickupTest;
     friend class FWowItemBindingTest;
+    friend class FWowIndexedItemTooltipTest;
     friend class FWowMultiCastActionSlotTest;
     friend class FWowActionButtonTransitionTest;
     friend class FWowWorldEntryRecoveryTest;

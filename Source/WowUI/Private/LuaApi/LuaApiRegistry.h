@@ -132,6 +132,11 @@ struct FWowLuaContext
     TOptional<bool> LastThreatWarningEnabled;
     uint64 TutorialsShown = 0;
     uint8 InventoryAlerts[12] = {};
+    uint64 CurrencyPlayer = 0;
+    TSet<uint32> CollapsedCurrencyCategories;
+    uint64 KnownCurrencies = 0;
+    uint64 LoadedCurrencies = 0;
+    int32 CurrencyBalances[64] = {};
     TFunction<uint32()> ResolveDungeonFloor;
     TFunction<uint32()> ResolveArea;
     uint32 LastAreaId=0,LastZoneId=0;
@@ -183,6 +188,7 @@ namespace WowLuaApi
     bool PushClassInfo(lua_State* L, uint8 ClassId);
     void RegisterItemApi(lua_State* L);
     void UpdateInventoryAlerts(lua_State* L);
+    void UpdateCurrencyState(lua_State* L);
     void RegisterSocketingApi(lua_State* L);
     void UpdateSocketing(lua_State* L);
     void OpenSocketItem(lua_State* L, uint64 Guid);
@@ -250,7 +256,12 @@ namespace WowLuaApi
     bool CanUseItem(FWowLuaContext* Context,const FWowItemTemplate& Item);
     uint32 ItemRepairCost(FWowLuaContext* Context,const FWowItemEntity& Item);
     FWowItemEntity* BuybackItemForUi(FWowLuaContext* Context,int32 Index,int32* Slot=nullptr);
+    struct FMerchantCostItem { uint32 ItemId = 0; uint32 Count = 0; };
+    FMerchantCostItem MerchantCostItemForUi(FWowLuaContext* Context, int32 MerchantIndex, int32 CostIndex);
     int SetMerchantItemTooltip(lua_State* L);
+    int SetMerchantCostItemTooltip(lua_State* L);
+    int SetCurrencyTokenTooltip(lua_State* L);
+    int SetBackpackTokenTooltip(lua_State* L);
     int SetBuybackItemTooltip(lua_State* L);
     void RegisterSpellApi(lua_State* L);
     int PushCursorSpellInfo(lua_State* L, uint32 SpellId);

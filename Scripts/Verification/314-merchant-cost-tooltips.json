@@ -1,0 +1,119 @@
+{
+  "description": "Hover both visible alternate-cost icons for Sanctified Bloodmage Shoulderpads at Rueben Lauren in Dalaran without making a purchase.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "shop-list-request",
+      "direction": "tx",
+      "opcode": "019E",
+      "minCount": 1
+    },
+    {
+      "name": "shop-list-reply",
+      "direction": "rx",
+      "opcode": "019F",
+      "minCount": 1,
+      "minBytes": 24
+    },
+    {
+      "name": "no-purchase",
+      "direction": "tx",
+      "opcode": "01A2",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-purchase-into-slot",
+      "direction": "tx",
+      "opcode": "01A3",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "select_entry",
+      "entry": 35496,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 3.5,
+      "timeout": 12
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MerchantFrame and MerchantFrame:IsVisible() and GetMerchantNumItems()>0",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='MAGE' and UnitName('npc')=='Rueben Lauren'); QAMerchant={product=51155, ids={52025,50279}, names={\"Vanquisher's Mark of Sanctification\",'Bloodmage Shoulderpads'}, money=GetMoney(), seen={}}; function QAMerchantRow() for row=1,GetMerchantNumItems() do local link=GetMerchantItemLink(row); if link and tonumber(link:match('item:(%d+)'))==QAMerchant.product then return row end end end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMerchantRow() and GetItemInfo(52025)=='Vanquisher\\039s Mark of Sanctification' and GetItemInfo(50279)=='Bloodmage Shoulderpads'",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMerchant; q.row=assert(QAMerchantRow()); local honor,arena,count=GetMerchantItemCostInfo(q.row); assert(honor==0 and arena==0 and count==2); MerchantFrame.page=math.floor((q.row-1)/MERCHANT_ITEMS_PER_PAGE)+1; MerchantFrame_Update(); local row=(q.row-1)%MERCHANT_ITEMS_PER_PAGE+1; local prefix='MerchantItem'..row..'AltCurrencyFrameItem'; for i=1,2 do local icon,count,link=GetMerchantItemCostItem(q.row,i); local button=_G[prefix..i]; assert(icon and count==1 and tonumber(link:match('item:(%d+)'))==q.ids[i]); assert(button and button:IsVisible() and button.index==q.row and button.item==i and type(button:GetScript('OnEnter'))=='function'); q[i]=button:GetName() end; QAMerchantCostFirst=q[1]; QAMerchantCostSecond=q[2]; function q.record(i) local button=_G[q[i]]; local _,link=GameTooltip:GetItem(); local title=GameTooltipTextLeft1:GetText(); local id=link and tonumber(link:match('item:(%d+)')); q.seen[i]=GameTooltip:IsVisible() and GameTooltip:IsOwned(button) and title==q.names[i] and id==q.ids[i]; print('QA_MERCHANT_COST',i,q.row,button:GetName(),tostring(GameTooltip:IsVisible()),tostring(GameTooltip:IsOwned(button)),tostring(title),tostring(id),type(GameTooltip.SetMerchantCostItem)) end; GameTooltip:Hide()"
+    },
+    {
+      "op": "hover_frame",
+      "nameFromGlobal": "QAMerchantCostFirst"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "01-merchant-cost-mark"
+    },
+    {
+      "op": "lua",
+      "code": "QAMerchant.record(1)"
+    },
+    {
+      "op": "hover_frame",
+      "nameFromGlobal": "QAMerchantCostSecond"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "02-merchant-cost-shoulderpads"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMerchant; q.record(2); assert(type(GameTooltip.SetMerchantCostItem)=='function','SetMerchantCostItem absent'); assert(q.seen[1] and q.seen[2],'The two visible merchant costs did not show their own item tooltips'); assert(GetMoney()==q.money and GetItemCount(q.product)==0); CloseMerchant()"
+    }
+  ],
+  "qaPosition": {
+    "map": 571,
+    "x": 5797.02,
+    "y": 687.87,
+    "z": 647.19,
+    "facing": 1.0472
+  }
+}

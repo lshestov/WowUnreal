@@ -3,7 +3,8 @@ param(
     [string]$Root='D:\Games\idle_wow',
     [string]$Spec='35-world-hud-offline.json',
     [ValidateRange(800,7680)][int]$ResX=1280,
-    [ValidateRange(600,4320)][int]$ResY=900
+    [ValidateRange(600,4320)][int]$ResY=900,
+    [switch]$WithAudio
 )
 $ErrorActionPreference='Stop'
 $run=Join-Path $Root "logs/wowunreal-hud/$Name"
@@ -17,7 +18,8 @@ $scenario | Add-Member -NotePropertyName output -NotePropertyValue $run
 $scenario | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 -LiteralPath "$run/steps.json"
 $arguments=@('/Game/Maps/WowWorld?game=/Script/WowUnreal.WowViewerGameMode','-testscene=ui',
     "-wowdata=`"$Root/runtime/client-enUS-3.3.5a/Data`"","-gameplayprobe=`"$run/steps.json`"",
-    "-UserDir=`"$run/user`"","-abslog=`"$run/client.log`"",'-windowed',"-ResX=$ResX","-ResY=$ResY",'-nosplash','-nosound','-unattended')
+    "-UserDir=`"$run/user`"","-abslog=`"$run/client.log`"",'-windowed',"-ResX=$ResX","-ResY=$ResY",'-nosplash','-unattended')
+if(!$WithAudio){$arguments+='-nosound'}
 if($scenario.offlineFixture){
     if($scenario.offlineFixture -ne 'dwarf-warrior'){throw 'Unknown offline UI fixture'}
     $arguments+="-offlinefixture=$($scenario.offlineFixture)"
@@ -35,6 +37,15 @@ try {
         Select-Object -First 1
     if($failure){throw "Offline HUD reported a failure in $run/client.log at line $($failure.LineNumber)"}
     if(!(Select-String -Quiet -LiteralPath "$run/client.log" -Pattern 'Log file closed')){throw "Incomplete client log in $run"}
+    if($WithAudio){
+        $logText=Get-Content -Raw -LiteralPath "$run/client.log"
+        $started=$logText.IndexOf('FMixerPlatformXAudio2::StartAudioStream')
+        $stopped=$logText.LastIndexOf('Display: Audio Device Manager Shutdown')
+        if($started -lt 0 -or $stopped -le $started){throw "Missing XAudio2 startup or audio shutdown in $run"}
+        foreach($reference in [regex]::Matches($logText,'Shutting down audio device while (\d+) references')){
+            if([int]$reference.Groups[1].Value -gt 1){throw "Audio device still in use during shutdown in $run"}
+        }
+    }
     foreach($step in $scenario.steps | Where-Object op -eq 'capture'){
         if((Get-Item -LiteralPath "$run/$($step.name).png").Length -le 0){throw "Empty capture $($step.name)"}
     }

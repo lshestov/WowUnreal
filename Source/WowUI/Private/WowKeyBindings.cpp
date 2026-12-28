@@ -14,7 +14,14 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowKeyBindings, Log, All);
 
 namespace
 {
-struct FBinding { const char* Action; const char* Key; FKey Native; const char* SecondaryKey = ""; };
+struct FBinding
+{
+    const char* Action;
+    const char* Key;
+    FKey Native;
+    const TCHAR* PanelScript = nullptr;
+    const char* SecondaryKey = "";
+};
 const TArray<FBinding>& Defaults()
 {
     static const TArray<FBinding> Values={
@@ -25,8 +32,8 @@ const TArray<FBinding>& Defaults()
         {"ACTIONBUTTON8","8",EKeys::Eight},{"ACTIONBUTTON9","9",EKeys::Nine},{"ACTIONBUTTON10","0",EKeys::Zero},{"ACTIONBUTTON11","-",EKeys::Hyphen},{"ACTIONBUTTON12","=",EKeys::Equals},
         {"ACTIONPAGE1","SHIFT-1",{}},{"ACTIONPAGE2","SHIFT-2",{}},{"ACTIONPAGE3","SHIFT-3",{}},
         {"ACTIONPAGE4","SHIFT-4",{}},{"ACTIONPAGE5","SHIFT-5",{}},{"ACTIONPAGE6","SHIFT-6",{}},
-        {"PREVIOUSACTIONPAGE","SHIFT-UP",{},"SHIFT-MOUSEWHEELUP"},
-        {"NEXTACTIONPAGE","SHIFT-DOWN",{},"SHIFT-MOUSEWHEELDOWN"},
+        {"PREVIOUSACTIONPAGE","SHIFT-UP",{},nullptr,"SHIFT-MOUSEWHEELUP"},
+        {"NEXTACTIONPAGE","SHIFT-DOWN",{},nullptr,"SHIFT-MOUSEWHEELDOWN"},
         // WTF/DefaultBindings.wtf. FrameXML dispatches these on both press and release.
         {"BONUSACTIONBUTTON1","CTRL-1",{}},{"BONUSACTIONBUTTON2","CTRL-2",{}},{"BONUSACTIONBUTTON3","CTRL-3",{}},
         {"BONUSACTIONBUTTON4","CTRL-4",{}},{"BONUSACTIONBUTTON5","CTRL-5",{}},{"BONUSACTIONBUTTON6","CTRL-6",{}},
@@ -34,6 +41,23 @@ const TArray<FBinding>& Defaults()
         {"BONUSACTIONBUTTON10","CTRL-0",{}},
         {"HEADER_INTERFACE","",{}},{"TOGGLEBACKPACK","B",EKeys::B},{"TOGGLECHARACTER0","C",EKeys::C},{"TOGGLEQUESTLOG","L",EKeys::L},
         {"TOGGLESPELLBOOK","P",EKeys::P},{"TOGGLETALENTS","N",EKeys::N},{"TOGGLEWORLDMAP","M",EKeys::M},{"TOGGLEGUILDTAB","J",EKeys::J},
+        // Panel commands from FrameXML/Bindings.xml and keys from WTF/DefaultBindings.wtf, build 12340.
+        {"TOGGLEPETBOOK", "SHIFT-I", {}, TEXT("ToggleSpellBook(BOOKTYPE_PET)")},
+        {"TOGGLEINSCRIPTION", "", {}, TEXT("ToggleGlyphFrame()")},
+        {"TOGGLECHARACTER4", "H", EKeys::H, TEXT("TogglePVPFrame()")},
+        {"TOGGLECHARACTER3", "SHIFT-P", {}, TEXT("ToggleCharacter('PetPaperDollFrame')")},
+        {"TOGGLECHARACTER2", "U", EKeys::U, TEXT("ToggleCharacter('ReputationFrame')")},
+        {"TOGGLECHARACTER1", "K", EKeys::K, TEXT("ToggleCharacter('SkillFrame')")},
+        {"TOGGLESOCIAL", "O", EKeys::O, TEXT("ToggleFriendsFrame()")},
+        {"TOGGLEFRIENDSTAB", "", {}, TEXT("ToggleFriendsFrame(1)")},
+        {"TOGGLEWHOTAB", "", {}, TEXT("ToggleFriendsFrame(2)")},
+        {"TOGGLECHATTAB", "", {}, TEXT("ToggleFriendsFrame(4)")},
+        {"TOGGLERAIDTAB", "", {}, TEXT("ToggleFriendsFrame(5)")},
+        {"TOGGLELFGPARENT", "I", EKeys::I, TEXT("ToggleLFDParentFrame()")},
+        {"TOGGLELFRPARENT", "", {}, TEXT("ToggleLFRParentFrame()")},
+        {"TOGGLEACHIEVEMENT", "Y", EKeys::Y, TEXT("ToggleAchievementFrame()")},
+        {"TOGGLESTATISTICS", "SHIFT-Y", {}, TEXT("ToggleAchievementFrame(1)")},
+        {"TOGGLECURRENCY", "", {}, TEXT("ToggleCharacter('TokenFrame')")},
         {"OPENCHAT","ENTER",EKeys::Enter},{"TOGGLEGAMEMENU","ESCAPE",EKeys::Escape},{"TARGETNEARESTENEMY","TAB",EKeys::Tab},
         {"TARGETLASTHOSTILE","G",EKeys::G},{"ASSISTTARGET","F",EKeys::F},{"TARGETLASTTARGET","",{}},
         {"TARGETPREVIOUSENEMY","SHIFT-TAB",{}},{"TARGETNEARESTFRIEND","CTRL-TAB",{}},
@@ -64,14 +88,18 @@ const FSpecialBindingType* SpecialType(const FString& Command)
     return nullptr;
 }
 
-bool IsRegisteredCommand(const FString& Command)
+const FBinding* FindBindingCommand(const FString& Command)
 {
-    if (SpecialType(Command) || Command == TEXT("SCREENSHOT") || Command == TEXT("TOGGLEWORLDMAPSIZE"))
-        return true;
     for (const auto& Default : Defaults())
         if (!FCStringAnsi::Strstr(Default.Action, "HEADER_") && Command == UTF8_TO_TCHAR(Default.Action))
-            return true;
-    return false;
+            return &Default;
+    return nullptr;
+}
+
+bool IsRegisteredCommand(const FString& Command)
+{
+    return SpecialType(Command) || Command == TEXT("SCREENSHOT") || Command == TEXT("TOGGLEWORLDMAPSIZE") ||
+        FindBindingCommand(Command);
 }
 
 struct FOverrideBinding
@@ -427,16 +455,8 @@ void FWowKeyBindings::RegisterApi(lua_State* L)
         return 0;
     });
     Register(L,"SetBinding",[](lua_State* S)->int {
-        const FString Key=FString(UTF8_TO_TCHAR(luaL_checkstring(S,1))).ToUpper(),Command=UTF8_TO_TCHAR(luaL_optstring(S,2,"")); bool Valid=Command.IsEmpty();
-        Valid |= Command == TEXT("VEHICLEPREVSEAT") || Command == TEXT("VEHICLENEXTSEAT")
-            || Command == TEXT("TARGETLASTTARGET");
-        for(const auto& D:Defaults())
-        {
-            const bool bUnboundTargetAction = FCStringAnsi::Strstr(D.Action, "PLAYER") &&
-                (FCStringAnsi::Strncmp(D.Action, "TARGETNEAREST", 13) == 0 ||
-                    FCStringAnsi::Strncmp(D.Action, "TARGETPREVIOUS", 14) == 0);
-            Valid |= Command == UTF8_TO_TCHAR(D.Action) && (*D.Key || bUnboundTargetAction);
-        }
+        const FString Key=FString(UTF8_TO_TCHAR(luaL_checkstring(S,1))).ToUpper(),Command=UTF8_TO_TCHAR(luaL_optstring(S,2,""));
+        const bool Valid = Command.IsEmpty() || FindBindingCommand(Command);
         if(Key.IsEmpty() || Key.Len()>64 || !Valid) { lua_pushboolean(S,0); return 1; }
         Preferences(S); lua_pushstring(S,TCHAR_TO_UTF8(*Command)); lua_setfield(S,-2,TCHAR_TO_UTF8(*Key)); lua_pop(S,1);
         if(auto* C=WowLuaApi::GetContext(S); C && C->EventSystem) C->EventSystem->FireEvent(TEXT("UPDATE_BINDINGS")); lua_pushboolean(S,1); return 1;
@@ -463,6 +483,15 @@ void FWowKeyBindings::ReleaseSpecialAction(lua_State*, const FSpecialBinding&) {
 void FWowKeyBindings::CancelSpecialAction(lua_State*, const FSpecialBinding&) {}
 void FWowKeyBindings::RegisterApi(lua_State*) {}
 #endif
+const TCHAR* FWowKeyBindings::PanelScript(const FString& Action)
+{
+#if __has_include("lua.h")
+    if (Action.StartsWith(TEXT("TOGGLE")))
+        if (const auto* Binding = FindBindingCommand(Action)) return Binding->PanelScript;
+#endif
+    return nullptr;
+}
+
 FString FWowKeyBindings::KeyName(const FKey& Key)
 {
 #if __has_include("lua.h")

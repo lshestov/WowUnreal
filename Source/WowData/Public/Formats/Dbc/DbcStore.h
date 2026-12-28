@@ -83,8 +83,15 @@ public:
         int32 BaseFor(uint8 Race,uint8 Class) const;
     };
     struct FCurrency { uint32 Item=0,Category=0,Bit=0; };
+    struct FCurrencyCategory
+    {
+        uint32 Id = 0;
+        uint32 Flags = 0;
+        FString Name;
+    };
     const TArray<FFaction>& Factions() const { return UiFactions; }
     const TArray<FCurrency>& Currencies() const { return UiCurrencies; }
+    const TArray<FCurrencyCategory>& CurrencyCategories() const { return UiCurrencyCategories; }
 
     struct FGlyph { uint32 Spell=0,Type=0,Icon=0; };
     struct FGlyphSlot { uint32 Type=0,Tooltip=0; };
@@ -210,6 +217,7 @@ private:
     FPvpUiDbc PvpUiDbc;
     TArray<FFaction> UiFactions;
     TArray<FCurrency> UiCurrencies;
+    TArray<FCurrencyCategory> UiCurrencyCategories;
     uint32 TitleMax=0;
     FSpellIconDbc SpellIconDbc;
     FSpellVisualDbc SpellVisualDbc;

@@ -1,0 +1,368 @@
+{
+  "description": "Use the proven level-12 non-GM Imp fixture, verify stock level gating and compare the real pet panel click with its two keyboard bindings.",
+  "qaClass": 9,
+  "qaLevel": 12,
+  "qaGm": false,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "qaSpells": [
+    688
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-real-imp-summon",
+      "phase": "live-imp-summon",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "initial-realm-pet-action-bar",
+      "direction": "rx",
+      "opcode": "0179",
+      "minBytes": 58
+    },
+    {
+      "name": "no-cast-while-opening-pet-panels",
+      "phase": "live-imp-panels",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and CharacterFrame and PetPaperDollFrame and PVPParentFrame and LFRParentFrame and LFDParentFrame and SpellBookFrame and IsSpellKnown(688)",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "LoadBindings(0)\nassert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARLOCK')\nassert(UnitLevel('player')==12 and UnitLevel('player')>=SHOW_PVP_LEVEL)\nassert(UnitLevel('player')<SHOW_INSCRIPTION_LEVEL and UnitLevel('player')<SHOW_LFD_LEVEL)\nassert(not UnitExists('pet') and not HasPetSpells() and not HasPetUI() and not UnitInVehicle('player'))\nassert(GetNumCompanions('MOUNT')==0 and GetNumCompanions('CRITTER')==0)\nassert(GetBindingAction('SHIFT-P')=='TOGGLECHARACTER3' and GetBindingAction('SHIFT-I')=='TOGGLEPETBOOK')\nassert(SetBinding('F6','TOGGLEINSCRIPTION') and SetBinding('F7','TOGGLELFRPARENT'))\nQAPanelLiveLfgMode=GetLFGMode()\nprint('QA_MOVE level-and-pet-gates')\nassert(PetPaperDollFrame.hidden and not CharacterFrameTab2:IsShown(),'A character with no pet or companions must start without a pet tab')"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "F6",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F6",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not LFDParentFrame:IsVisible() and (not GlyphFrame or not GlyphFrame:IsVisible()))\nassert(not SpellBookFrame:IsVisible() and not CharacterFrame:IsVisible() and PetPaperDollFrame.hidden,\n       'without summoning a pet or learning a companion, neither of the pet bindings opens a panel')\nassert(not IsBagOpen(0) and GetLFGMode()==QAPanelLiveLfgMode)"
+    },
+    {
+      "op": "input_key",
+      "name": "H",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "H",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PVPParentFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "H",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "H",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not PVPParentFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "F7",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F7",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "LFRParentFrame:IsVisible() and LFRQueueFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetLFGMode()==QAPanelLiveLfgMode and GetNumPartyMembers()==0 and GetNumRaidMembers()==0)"
+    },
+    {
+      "op": "capture",
+      "name": "01-raid-browser-at-level-12"
+    },
+    {
+      "op": "input_key",
+      "name": "F7",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F7",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not LFRParentFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE live-imp-summon'); CastSpellByID(688)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Imp' and UnitName('pet') and UnitName('pet')~='Unknown' and HasPetSpells() and HasPetUI() and PetActionBarFrame:IsVisible()",
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not PetPaperDollFrame.hidden and CharacterFrameTab2:IsShown()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPanelImp=assert(UnitGUID('pet')); print('QA_MOVE live-imp-panels')"
+    },
+    {
+      "op": "input_key",
+      "name": "C",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "C",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame:IsVisible() and PaperDollFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterFrameTab2"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame:IsVisible() and PetPaperDollFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not CharacterFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame:IsVisible() and PetPaperDollFrame:IsVisible() and UnitGUID('pet')==QAPanelImp",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-shift-p-live-imp-pane"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not CharacterFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellBookFrame:IsVisible() and SpellBookFrame.bookType==BOOKTYPE_PET and UnitGUID('pet')==QAPanelImp",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "03-shift-i-live-imp-spellbook"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellBookFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('pet')==QAPanelImp and GetLFGMode()==QAPanelLiveLfgMode and not IsBagOpen(0)); LoadBindings(0)"
+    }
+  ]
+}

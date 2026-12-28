@@ -267,6 +267,8 @@ void FWowFrameManager::SetFrameVisible(int64 Handle, bool bVisible)
 	}
 	FFrameEntry* Entry = Frames.Find(Handle);
 	if (!Entry) return;
+    if (!bVisible)
+        if (auto* Tooltip = TooltipStates.Find(Handle)) Tooltip->IndexedItem.Reset();
 	if(Entry->Def.bHidden==!bVisible) return;
 	TArray<int64> Descendants={Handle};
 	for(int32 I=0; I<Descendants.Num(); ++I)
@@ -3647,7 +3649,7 @@ TArray<int64, TInlineAllocator<4>> FWowFrameManager::GetVisibleDynamicItemToolti
 {
     TArray<int64, TInlineAllocator<4>> Handles;
     for (const auto& Entry : TooltipStates)
-        if ((Entry.Value.TimedItemGuid || Entry.Value.PendingProfessionItem || !Entry.Value.PendingSetMembers.IsEmpty()) && IsFrameVisible(Entry.Key))
+        if ((Entry.Value.TimedItemGuid || Entry.Value.PendingProfessionItem || Entry.Value.IndexedItem || !Entry.Value.PendingSetMembers.IsEmpty()) && IsFrameVisible(Entry.Key))
             Handles.Add(Entry.Key);
     return Handles;
 }

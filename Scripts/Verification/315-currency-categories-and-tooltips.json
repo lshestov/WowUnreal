@@ -1,0 +1,335 @@
+{
+  "description": "Check stock token and backpack tooltips, balance events, category collapse and moving a watched token to Unused and back.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 135
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')); QACurrency={ids={40752,40753}, names={'Emblem of Heroism','Emblem of Valor'}, counts={2,7}, seen={}}; function QACurrencyRow(wanted) for index=1,GetCurrencyListSize() do local name,header,_,_,watched,count,extra,_,id=GetCurrencyListInfo(index); if id==QACurrency.ids[wanted] then return index,name,header,watched,count,extra end end end; local q=QACurrency; q.known=0; q.changed=0; q.listener=CreateFrame('Frame',nil,UIParent); q.listener:RegisterEvent('KNOWN_CURRENCY_TYPES_UPDATE'); q.listener:RegisterEvent('CURRENCY_DISPLAY_UPDATE'); q.listener:SetScript('OnEvent',function(_,event) if event=='KNOWN_CURRENCY_TYPES_UPDATE' then q.known=q.known+1 else q.changed=q.changed+1 end end); for i,id in ipairs(QACurrency.ids) do assert(not QACurrencyRow(i),'Unexpected currency on clean fixture'); SendChatMessage('.additem '..id..' '..QACurrency.counts[i],'SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() for i=1,2 do local index,name,header,watched,count,extra=QACurrencyRow(i); if not index or name~=QACurrency.names[i] or header or watched or count~=QACurrency.counts[i] or extra~=0 then return false end end; return true end)()",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACurrency.known>0 and TokenFrame and TokenFrameContainer and CharacterFrameTab5:IsShown()",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "ToggleCharacter('PaperDollFrame'); assert(CharacterFrame:IsVisible() and CharacterFrameTab5:IsVisible()); OpenBackpack()"
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterFrameTab5"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TokenFrame:IsVisible() and GetBackpackFrame() and GetBackpackFrame():IsVisible()",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; q.rows={}; q.icons={}; assert(not GetBackpackCurrencyInfo(1)); for i=1,2 do local index=assert(QACurrencyRow(i)); for _,row in ipairs(TokenFrameContainer.buttons) do if row.index==index and row.itemID==q.ids[i] then assert(row:IsVisible() and row.name:GetText()==q.names[i] and tonumber(row.count:GetText())==q.counts[i]); assert(row.LinkButton:IsVisible() and type(row.LinkButton:GetScript('OnEnter'))=='function'); q.rows[i]=row; q.icons[i]=row.LinkButton; break end end; assert(q.icons[i],'Expected token is not in the visible currency list') end; QACurrencyRowFirst=q.rows[1]:GetName(); QACurrencyRowSecond=q.rows[2]:GetName(); local function probeName(button) return button:GetName() or ('__WowAnonymous_%d'):format(assert(button.__handle)) end; QACurrencyHoverFirst=probeName(q.icons[1]); QACurrencyHoverSecond=probeName(q.icons[2]); function q.record(label,button,currency,index) local title=GameTooltipTextLeft1:GetText(); local _,link=GameTooltip:GetItem(); local id=link and tonumber(link:match('item:(%d+)')); q.seen[label]=GameTooltip:IsVisible() and GameTooltip:IsOwned(button) and title==q.names[currency] and id==q.ids[currency]; print('QA_CURRENCY_TOOLTIP',label,index,tostring(GameTooltip:IsVisible()),tostring(GameTooltip:IsOwned(button)),tostring(title),tostring(id),type(GameTooltip.SetCurrencyToken),type(GameTooltip.SetBackpackToken)) end; function q.backpack(index,wanted) local button=_G['BackpackTokenFrameToken'..index]; local name,count,extra,_,id=GetBackpackCurrencyInfo(index); assert(button:IsVisible() and button:GetID()==index and button.itemID==q.ids[wanted]); assert(name==q.names[wanted] and count==q.counts[wanted] and extra==0 and id==q.ids[wanted]); assert(tonumber(button.count:GetText())==count); return button end; GameTooltip:Hide()"
+    },
+    {
+      "op": "hover_frame",
+      "nameFromGlobal": "QACurrencyHoverFirst"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "01-currency-heroism"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; q.record('list-heroism',q.icons[1],1,q.rows[1].index)"
+    },
+    {
+      "op": "hover_frame",
+      "nameFromGlobal": "QACurrencyHoverSecond"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "02-currency-valor"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; q.record('list-valor',q.icons[2],2,q.rows[2].index)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACurrencyRowFirst",
+      "xFraction": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "assert(TokenFramePopupBackpackCheckBox:IsVisible() and TokenFrame.selectedID==QACurrencyRow(1) and not TokenFramePopupBackpackCheckBox:GetChecked())"
+    },
+    {
+      "op": "click_frame",
+      "name": "TokenFramePopupBackpackCheckBox"
+    },
+    {
+      "op": "lua",
+      "code": "QACurrency.backpack(1,1); assert(not GetBackpackCurrencyInfo(2) and select(4,QACurrencyRow(1)))"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACurrencyRowSecond",
+      "xFraction": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "assert(TokenFramePopupBackpackCheckBox:IsVisible() and TokenFrame.selectedID==QACurrencyRow(2) and not TokenFramePopupBackpackCheckBox:GetChecked())"
+    },
+    {
+      "op": "click_frame",
+      "name": "TokenFramePopupBackpackCheckBox"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; q.backpack(1,1); q.backpack(2,2); assert(not GetBackpackCurrencyInfo(3) and select(4,QACurrencyRow(2)))"
+    },
+    {
+      "op": "hover_frame",
+      "name": "BackpackTokenFrameToken2"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "03-backpack-valor-index-2"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; q.record('backpack-valor-second',q.backpack(2,2),2,2)"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; q.changed=0; q.known=0; q.counts[2]=10; SendChatMessage('.additem 40753 3','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 12,
+      "condition": "QACurrency.changed>0 and QACurrency.known==0 and tonumber(QACurrency.rows[2].count:GetText())==10 and tonumber(BackpackTokenFrameToken2.count:GetText())==10"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "assert(QACurrency.changed==1,'one count change must not repeat every tick'); QACurrency.backpack(2,2); QACurrency.listener:UnregisterAllEvents()"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACurrencyRowFirst",
+      "xFraction": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "assert(TokenFramePopupBackpackCheckBox:IsVisible() and TokenFrame.selectedID==QACurrencyRow(1) and TokenFramePopupBackpackCheckBox:GetChecked())"
+    },
+    {
+      "op": "click_frame",
+      "name": "TokenFramePopupBackpackCheckBox"
+    },
+    {
+      "op": "lua",
+      "code": "QACurrency.backpack(1,2); assert(not GetBackpackCurrencyInfo(2) and not BackpackTokenFrameToken2:IsVisible() and not select(4,QACurrencyRow(1)))"
+    },
+    {
+      "op": "hover_frame",
+      "name": "BackpackTokenFrameToken1"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "04-backpack-valor-index-1"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; q.record('backpack-valor-first',q.backpack(1,2),2,1)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACurrencyRowSecond",
+      "xFraction": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "assert(TokenFramePopupBackpackCheckBox:IsVisible() and TokenFrame.selectedID==QACurrencyRow(2) and TokenFramePopupBackpackCheckBox:GetChecked())"
+    },
+    {
+      "op": "click_frame",
+      "name": "TokenFramePopupBackpackCheckBox"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; assert(not GetBackpackCurrencyInfo(1) and not BackpackTokenFrame:IsVisible()); assert(type(GameTooltip.SetCurrencyToken)=='function' and type(GameTooltip.SetBackpackToken)=='function','Stock currency tooltip methods absent'); for _,label in ipairs({'list-heroism','list-valor','backpack-valor-second','backpack-valor-first'}) do assert(q.seen[label],'Missing or wrong tooltip: '..label) end; "
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency\nfunction q.check(n,name,exp)\n local label,h,e=GetCurrencyListInfo(n)\n local row=TokenFrameContainer.buttons[n]\n assert(label==name and h and e==exp and row:IsVisible() and row.index==n and row.isHeader and row.isExpanded==exp and not row.LinkButton:IsVisible(),name..' header mismatch')\n return row:GetName()\nend\nassert(GetCurrencyListSize()==3 and QACurrencyRow(1)==2 and QACurrencyRow(2)==3)\nQACat=q.check(1,'Dungeon and Raid',true)\nassert(not TokenFramePopupBackpackCheckBox:GetChecked())"
+    },
+    {
+      "op": "click_frame",
+      "name": "TokenFramePopupBackpackCheckBox"
+    },
+    {
+      "op": "lua",
+      "code": "QACurrency.backpack(1,2); assert(not TokenFramePopupInactiveCheckBox:GetChecked())"
+    },
+    {
+      "op": "click_frame",
+      "name": "TokenFramePopupInactiveCheckBox"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency\nassert(GetCurrencyListSize()==4 and QACurrencyRow(1)==2 and QACurrencyRow(2)==4 and TokenFrame.selectedID==4)\nQAInactive=q.check(3,'Unused',true)\nassert(select(4,GetCurrencyListInfo(4)) and select(5,GetCurrencyListInfo(4)))\nq.backpack(1,2)\nassert(TokenFramePopup:IsVisible() and TokenFramePopupInactiveCheckBox:GetChecked())"
+    },
+    {
+      "op": "capture",
+      "name": "05-unused"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAInactive",
+      "xFraction": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency\nassert(GetCurrencyListSize()==3 and not QACurrencyRow(2) and not TokenFramePopup:IsVisible())\nq.check(3,'Unused',false)\nq.backpack(1,2)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACat",
+      "xFraction": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency\nassert(GetCurrencyListSize()==2 and not QACurrencyRow(1) and not QACurrencyRow(2))\nq.check(1,'Dungeon and Raid',false)\nQAInactive=q.check(2,'Unused',false)\nq.backpack(1,2)"
+    },
+    {
+      "op": "capture",
+      "name": "06-collapsed"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAInactive",
+      "xFraction": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency\nq.check(2,'Unused',true)\nassert(GetCurrencyListSize()==3 and QACurrencyRow(2)==3)\nq.backpack(1,2)\nQARestore=TokenFrameContainer.buttons[3]:GetName()"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QARestore",
+      "xFraction": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "assert(TokenFramePopupInactiveCheckBox:GetChecked() and TokenFramePopupBackpackCheckBox:GetChecked())"
+    },
+    {
+      "op": "click_frame",
+      "name": "TokenFramePopupInactiveCheckBox"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetCurrencyListSize()==1 and not TokenFramePopup:IsVisible()); QACurrency.check(1,'Dungeon and Raid',false); QACurrency.backpack(1,2)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACat",
+      "xFraction": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetCurrencyListSize()==3 and QACurrencyRow(2)==3 and not select(4,GetCurrencyListInfo(3))); QACurrency.backpack(1,2)"
+    },
+    {
+      "op": "capture",
+      "name": "07-restored"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACurrencyRowSecond",
+      "xFraction": 0.4
+    },
+    {
+      "op": "click_frame",
+      "name": "TokenFramePopupBackpackCheckBox"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not GetBackpackCurrencyInfo(1))\nlocal q=QACurrency\nq.ids[3]=49426\nq.names[3]='Emblem of Frost'\nassert(not QACurrencyRow(3))\nSendChatMessage('.additem 49426 1','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 15,
+      "condition": "(function()\n local idx,label=QACurrencyRow(3)\n return idx==2 and label==QACurrency.names[3] and QACurrencyRow(1)==3 and QACurrencyRow(2)==4 and QACurrency.rows[1].itemID==49426 and QACurrency.rows[2].itemID==40752\nend)()"
+    },
+    {
+      "op": "hover_frame",
+      "nameFromGlobal": "QACurrencyHoverFirst"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "08-frost-reuses-heroism-row"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; q.record('frost',q.icons[1],3,2); assert(q.seen.frost,'First visible token is now Frost')"
+    },
+    {
+      "op": "hover_frame",
+      "nameFromGlobal": "QACurrencyHoverSecond"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "capture",
+      "name": "09-heroism-reuses-valor-row"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACurrency; q.record('heroism',q.icons[2],1,3); assert(q.seen.heroism,'Second visible token is now Heroism'); CloseBackpack(); HideUIPanel(CharacterFrame)"
+    }
+  ]
+}

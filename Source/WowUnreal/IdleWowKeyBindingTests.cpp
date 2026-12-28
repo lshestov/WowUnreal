@@ -322,6 +322,63 @@ bool FIdleWowNativeBindingsTest::RunTest(const FString&)
         ClearOverrideBindings(OverrideA)
         CastSpellByName, UseItemByName, RunMacro = OriginalCastSpellByName, OriginalUseItemByName, OriginalRunMacro
     )LUA"));
+
+    Check(TEXT("Build 12340 distinguishes a panel default from a manually assignable command"), TEXT(R"LUA(
+        local defaults = {Y='TOGGLEACHIEVEMENT', ['SHIFT-Y']='TOGGLESTATISTICS', H='TOGGLECHARACTER4',
+            ['SHIFT-I']='TOGGLEPETBOOK', ['SHIFT-P']='TOGGLECHARACTER3', K='TOGGLECHARACTER1',
+            U='TOGGLECHARACTER2', O='TOGGLESOCIAL', I='TOGGLELFGPARENT'}
+        for key, command in pairs(defaults) do
+            assert(GetBindingAction(key) == command and GetBindingKey(command) == key)
+        end
+        local listed = {}
+        for row = 1, GetNumBindings() do listed[GetBinding(row)] = true end
+        for _, command in ipairs({'TOGGLECURRENCY','TOGGLEINSCRIPTION','TOGGLELFRPARENT','TOGGLEFRIENDSTAB',
+            'TOGGLEWHOTAB','TOGGLECHATTAB','TOGGLERAIDTAB'}) do
+            assert(listed[command] and not GetBindingKey(command) and SetBinding('F6',command))
+        end
+        assert(not SetBinding('F6','HEADER_INTERFACE') and not SetBinding('F6','UNKNOWN_PANEL'))
+        assert(SetBinding('F6','TOGGLECURRENCY') and GetBindingKey('TOGGLECURRENCY') == 'F6')
+        PanelTrace = {}
+        local function trace(value) table.insert(PanelTrace, value) end
+        function ToggleAchievementFrame(stats) trace(stats == 1 and 'statistics' or 'achievements') end
+        function TogglePVPFrame() trace('pvp') end
+        function ToggleSpellBook(book) trace(book) end
+        function ToggleLFDParentFrame() trace('dungeon-finder') end
+        function ToggleCharacter(tab) trace(tab) end
+        BOOKTYPE_PET = 'pet'
+    )LUA"));
+    Input(EKeys::Y); Input(EKeys::Y, IE_Repeat); Input(EKeys::Y, IE_Released, 0);
+    Input(EKeys::LeftShift); Tap(EKeys::Y); Tap(EKeys::I); Input(EKeys::LeftShift, IE_Released, 0);
+    Tap(EKeys::H); Tap(EKeys::I); Tap(EKeys::F6);
+    Check(TEXT("Native down edges call the matching stock panel exactly once"), TEXT(R"LUA(
+        assert(table.concat(PanelTrace, ',') == 'achievements,statistics,pet,pvp,dungeon-finder,TokenFrame')
+        PanelTrace = {}
+        SetOverrideBinding(OverrideA, true, 'Y', 'TOGGLECURRENCY')
+        assert(GetBindingAction('Y') == 'TOGGLEACHIEVEMENT' and GetBindingAction('Y',true) == 'TOGGLECURRENCY')
+        RunBinding('TOGGLECHARACTER3')
+        RunBinding('TOGGLESTATISTICS','up')
+    )LUA"));
+    Tap(EKeys::Y);
+    Check(TEXT("Script, physical override and explicit unbind share panel dispatch"), TEXT(R"LUA(
+        assert(table.concat(PanelTrace, ',') == 'PetPaperDollFrame,TokenFrame')
+        ClearOverrideBindings(OverrideA)
+        assert(SetBinding('Y') and GetBindingAction('Y') == '')
+    )LUA"));
+    Tap(EKeys::Y);
+    Check(TEXT("Existing profile choices still shadow a newly added default"), TEXT(R"LUA(
+        assert(#PanelTrace == 2)
+        IdleWowUIState.bindings.H = 'VEHICLENEXTSEAT'
+        IdleWowUIState.bindings.I = 'TOGGLEBACKPACK'
+        assert(GetBindingAction('H') == 'VEHICLENEXTSEAT' and GetBindingAction('I') == 'TOGGLEBACKPACK')
+        function ToggleBackpack() table.insert(PanelTrace, 'backpack') end
+    )LUA"));
+    Tap(EKeys::H); Tap(EKeys::I);
+    Check(TEXT("Reset restores stock defaults and removes temporary currency assignment"), TEXT(R"LUA(
+        assert(table.concat(PanelTrace, ',') == 'PetPaperDollFrame,TokenFrame,backpack')
+        LoadBindings(0)
+        assert(GetBindingAction('Y') == 'TOGGLEACHIEVEMENT' and not GetBindingKey('TOGGLECURRENCY'))
+        assert(GetBindingAction('H') == 'TOGGLECHARACTER4' and GetBindingAction('I') == 'TOGGLELFGPARENT')
+    )LUA"));
     UI->bUILoaded = false;
 
     // Real native key 2 -> stance bar button 2 -> spell 78 -> wire packet.

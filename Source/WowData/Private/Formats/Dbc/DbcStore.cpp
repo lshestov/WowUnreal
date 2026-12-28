@@ -665,6 +665,25 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
         UiCurrencies.Reset();
         for(uint32 I=0;I<Parser.GetRecordCount();++I) { FCurrency C; C.Item=Parser.GetUInt(I,1); C.Category=Parser.GetUInt(I,2); C.Bit=Parser.GetUInt(I,3); if(C.Bit>0 && C.Bit<=64) UiCurrencies.Add(C); }
     }
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\CurrencyCategory.dbc"), Parser) && Parser.GetFieldCount() >= 19)
+    {
+        UiCurrencyCategories.Reset();
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            FCurrencyCategory& Category = UiCurrencyCategories.AddDefaulted_GetRef();
+            Category.Id = Parser.GetUInt(Row, 0);
+            Category.Flags = Parser.GetUInt(Row, 1);
+            // The Lua UI currently reports enUS. Fall back when the archive has another locale only.
+            for (uint32 Locale = 0; Locale < 16 && Category.Name.IsEmpty(); ++Locale)
+                Category.Name = Parser.GetString(Row, 2 + Locale);
+        }
+        UiCurrencyCategories.StableSort([](const FCurrencyCategory& Left, const FCurrencyCategory& Right)
+        {
+            if ((Left.Flags & 1) != (Right.Flags & 1))
+                return (Left.Flags & 1) == 0;
+            return Left.Name.Compare(Right.Name, ESearchCase::IgnoreCase) < 0;
+        });
+    }
     ItemUiDbc.Load(Mpq);
     bDeferredLoaded.store(true,std::memory_order_release);
     UE_LOG(LogDbcStore, Log, TEXT("DbcStore: loaded %d/19 deferred DBC tables (Tier 2)"), Loaded);

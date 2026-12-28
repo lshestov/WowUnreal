@@ -9,6 +9,7 @@ public:
     static void RegisterApi(lua_State* L);
     static FString Action(lua_State* L, const FString& Key, bool bAllowModifierFallback = false,
         bool bIncludeOverrides = false, FString* MatchedChord = nullptr);
+    static const TCHAR* PanelScript(const FString& Action);
 
     struct FSpecialBinding
     {

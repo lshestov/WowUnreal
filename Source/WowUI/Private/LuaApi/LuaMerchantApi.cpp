@@ -18,7 +18,7 @@ const FWowPlayerEntity* Player(FWowLuaContext* C) { return C && C->EntityManager
 const FWowVendorItem* Row(FWowLuaContext* C,int32 Index)
 {
     const auto* M=C && C->ConnectionManager?&C->ConnectionManager->PacketHandler.Merchant:nullptr;
-    return M && M->Open && M->Items.IsValidIndex(Index-1)?&M->Items[Index-1]:nullptr;
+    return M && M->Open && Index > 0 && M->Items.IsValidIndex(Index - 1) ? &M->Items[Index - 1] : nullptr;
 }
 int32 Standing(FWowLuaContext* C,uint32 Faction)
 {
@@ -123,6 +123,17 @@ void WowLuaApi::UpdateMerchant(lua_State* L)
         if(IsValid(A) && IsValid(B) && FVector::DistSquared(A->GetActorLocation(),B->GetActorLocation())>FMath::Square(1000.f)) Close(C);
     }
 }
+WowLuaApi::FMerchantCostItem WowLuaApi::MerchantCostItemForUi(FWowLuaContext* Context, int32 MerchantIndex, int32 CostIndex)
+{
+    if (CostIndex < 1 || CostIndex > 5) return {};
+    const auto* VendorItem = Row(Context, MerchantIndex);
+    const auto* Cost = VendorItem && VendorItem->ItemId ? FDbcStore::Get().ItemUi().ExtendedCost(VendorItem->ExtendedCost) : nullptr;
+    if (Cost)
+        for (int32 Slot = 0; Slot < 5; ++Slot)
+            if (Cost->Items[Slot] && --CostIndex == 0) return {Cost->Items[Slot], Cost->Counts[Slot]};
+    return {};
+}
+
 void WowLuaApi::RegisterMerchantApi(lua_State* L)
 {
     Register(L,"GetMerchantNumItems",[](lua_State* S)->int {auto* C=GetContext(S); lua_pushinteger(S,C && C->ConnectionManager && C->ConnectionManager->PacketHandler.Merchant.Open?C->ConnectionManager->PacketHandler.Merchant.Items.Num():0); return 1;});
@@ -131,8 +142,20 @@ void WowLuaApi::RegisterMerchantApi(lua_State* L)
     Register(L,"GetMerchantItemMaxStack",[](lua_State* S)->int {auto* C=GetContext(S); const auto* I=Row(C,luaL_checkinteger(S,1)); const auto* T=I?QueryItemTemplate(C,I->ItemId):nullptr; lua_pushinteger(S,I && I->BuyCount<=1 && T?T->MaxStack:1); return 1;});
     Register(L,"GetMerchantItemCostInfo",[](lua_State* S)->int {auto* C=GetContext(S); const auto* I=Row(C,luaL_checkinteger(S,1)); const auto* Cost=I?FDbcStore::Get().ItemUi().ExtendedCost(I->ExtendedCost):nullptr; int32 Count=0; if(Cost) for(auto Id:Cost->Items) Count+=Id!=0; lua_pushinteger(S,Cost?Cost->Honor:0); lua_pushinteger(S,Cost?Cost->Arena:0); lua_pushinteger(S,Count); return 3;});
     Register(L,"GetMerchantItemCostItem",[](lua_State* S)->int {
-        auto* C=GetContext(S); const auto* I=Row(C,luaL_checkinteger(S,1)); const auto* Cost=I?FDbcStore::Get().ItemUi().ExtendedCost(I->ExtendedCost):nullptr; int32 Index=luaL_checkinteger(S,2);
-        if(Cost) for(int32 N=0;N<5;++N) if(Cost->Items[N] && --Index==0) { lua_pushstring(S,TCHAR_TO_UTF8(*ItemIconForUi(C,Cost->Items[N]))); lua_pushinteger(S,Cost->Counts[N]); lua_pushstring(S,TCHAR_TO_UTF8(*ItemLinkForUi(C,Cost->Items[N]))); return 3; }
+        const double MerchantIndex = luaL_checknumber(S, 1);
+        const double CostIndex = luaL_checknumber(S, 2);
+        auto* Context = GetContext(S);
+        if (MerchantIndex >= 1 && MerchantIndex <= MAX_int32 && CostIndex >= 1 && CostIndex < 6)
+        {
+            const auto Cost = MerchantCostItemForUi(Context, static_cast<int32>(MerchantIndex), static_cast<int32>(CostIndex));
+            if (Cost.ItemId)
+            {
+                lua_pushstring(S, TCHAR_TO_UTF8(*ItemIconForUi(Context, Cost.ItemId)));
+                lua_pushinteger(S, Cost.Count);
+                lua_pushstring(S, TCHAR_TO_UTF8(*ItemLinkForUi(Context, Cost.ItemId)));
+                return 3;
+            }
+        }
         lua_pushnil(S); lua_pushinteger(S,0); return 2;
     });
     Register(L,"BuyMerchantItem",[](lua_State* S)->int {auto* C=GetContext(S); const auto* I=Row(C,luaL_checkinteger(S,1)); if(I) { C->ConnectionManager->ClearCursorPayload(); C->ConnectionManager->SendBuyVendorSlot(I->Slot,FMath::Clamp(int32(luaL_optinteger(S,2,1)),1,255)); } return 0;});
@@ -159,6 +182,7 @@ void WowLuaApi::RegisterMerchantApi(lua_State* L)
 #else
 void WowLuaApi::RegisterMerchantApi(lua_State*) {}
 void WowLuaApi::UpdateMerchant(lua_State*) {}
+WowLuaApi::FMerchantCostItem WowLuaApi::MerchantCostItemForUi(FWowLuaContext*, int32, int32) { return {}; }
 bool WowLuaApi::CanUseItem(FWowLuaContext*,const FWowItemTemplate&) { return false; }
 uint32 WowLuaApi::ItemRepairCost(FWowLuaContext*,const FWowItemEntity&) { return 0; }
 FWowItemEntity* WowLuaApi::BuybackItemForUi(FWowLuaContext*,int32,int32*) { return nullptr; }

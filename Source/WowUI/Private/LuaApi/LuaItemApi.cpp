@@ -49,33 +49,167 @@ FString Icon(const FWowItemTemplate* T)
         return TEXT("Interface\\Icons\\")+Display->Icon1;
     return TEXT("Interface\\Icons\\INV_Misc_QuestionMark");
 }
-TArray<uint32> CurrencyRows(FWowLuaContext* C)
+constexpr uint16 CurrencySlotStart = PlayerField::BASE + 0x019C;
+constexpr uint16 CurrencySlotCount = 32;
+
+struct FCurrencyDisplayRow
 {
-    TArray<uint32> Rows; const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; if(!P) return Rows;
-    const uint64 Known=P->GetField64(PlayerField::BASE+0x01E4);
-    for(const auto& Currency:FDbcStore::Get().Currencies()) if(Known&(1ULL<<(Currency.Bit-1))) { Rows.AddUnique(Currency.Item); Template(C,Currency.Item); }
-    Rows.Sort(); return Rows;
+    const FDbcStore::FCurrencyCategory* Header = nullptr;
+    uint32 ItemId = 0;
+    bool bExpanded = false;
+    bool bUnused = false;
+    bool bWatched = false;
+};
+
+uint64 KnownCurrencyMask(const FWowLuaContext* Context)
+{
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    return Player ? Player->GetField64(PlayerField::BASE + 0x01E4) : 0;
 }
-int32 CurrencyCount(FWowLuaContext* C,uint32 Id)
+
+FString CurrencyPreferenceKey(uint32 ItemId, bool bBackpack)
 {
-    const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; if(!P) return 0;
-    if(Id==43307 || Id==43308) return P->GetField(PlayerField::BASE+(Id==43307?0x046A:0x0469));
-    int32 Count=0; for(int32 I=0;I<32;++I) if(const auto* Item=C->EntityManager->FindItem(P->GetField64(PlayerField::BASE+0x019C+I*2)); Item && Item->Entry==Id) Count+=Item->GetStackCount();
+    return bBackpack ? FString::Printf(TEXT("currencyWatch%u"), ItemId)
+        : FString::Printf(TEXT("currencyUnused%u"), ItemId);
+}
+
+using FCurrencyDisplayRows = TArray<FCurrencyDisplayRow, TInlineAllocator<40>>;
+
+FCurrencyDisplayRows CurrencyDisplayRows(lua_State* L, bool bPrefetch = false)
+{
+    FCurrencyDisplayRows Rows;
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    if (!Player) return Rows;
+    const uint64 Known = Player->GetField64(PlayerField::BASE + 0x01E4);
+
+    struct FKnownCurrency
+    {
+        const FDbcStore::FCurrency* Currency;
+        const FWowItemTemplate* Item;
+        bool bUnused;
+        bool bWatched;
+    };
+    TArray<FKnownCurrency, TInlineAllocator<32>> KnownRows;
+    const auto& Store = FDbcStore::Get();
+    bool bAnyUnused = false;
+    for (const auto& Currency : Store.Currencies())
+    {
+        const bool bKnown = (Known & (1ULL << (Currency.Bit - 1))) != 0;
+        if (!bKnown && bAnyUnused) continue;
+        const bool bUnused = WowLuaApi::GetUiPreference(L, CurrencyPreferenceKey(Currency.Item, false)) != 0;
+        bAnyUnused |= bUnused;
+        if (!bKnown) continue;
+        const bool bWatched = WowLuaApi::GetUiPreference(L, CurrencyPreferenceKey(Currency.Item, true)) != 0;
+        const auto* Item = Context->ConnectionManager
+            ? Context->ConnectionManager->PacketHandler.ItemTemplates.Find(Currency.Item) : nullptr;
+        if (bPrefetch && !Item) Item = Template(Context, Currency.Item);
+        KnownRows.Add({&Currency, Item, bUnused, bWatched});
+    }
+
+    KnownRows.StableSort([](const FKnownCurrency& Left, const FKnownCurrency& Right)
+    {
+        const bool bLeftNamed = Left.Item && !Left.Item->Name.IsEmpty();
+        const bool bRightNamed = Right.Item && !Right.Item->Name.IsEmpty();
+        if (bLeftNamed != bRightNamed) return bLeftNamed;
+        return bLeftNamed && Left.Item->Name.Compare(Right.Item->Name, ESearchCase::IgnoreCase) < 0;
+    });
+
+    const auto& Categories = Store.CurrencyCategories();
+    for (int32 Index = 0; Index < Categories.Num(); ++Index)
+    {
+        const auto& Category = Categories[Index];
+        // 12340 treats the last sorted category as the destination for unused currencies.
+        const bool bUnusedCategory = Index == Categories.Num() - 1;
+        const bool bHasNativeCurrency = KnownRows.ContainsByPredicate([&Category](const FKnownCurrency& Row)
+        {
+            return Row.Currency->Category == Category.Id;
+        });
+        if (!bHasNativeCurrency && !(bUnusedCategory && bAnyUnused)) continue;
+
+        const bool bExpanded = !Context->CollapsedCurrencyCategories.Contains(Category.Id);
+        Rows.Add({&Category, 0, bExpanded, bUnusedCategory, false});
+        if (!bExpanded) continue;
+
+        for (const auto& Row : KnownRows)
+        {
+            if (bUnusedCategory ? Row.bUnused : !Row.bUnused && Row.Currency->Category == Category.Id)
+                Rows.Add({nullptr, Row.Currency->Item, false, Row.bUnused, Row.bWatched});
+        }
+    }
+    return Rows;
+}
+
+uint32 BackpackCurrencyAt(lua_State* L, int32 Index)
+{
+    if (Index < 1) return 0;
+    const uint64 Known = KnownCurrencyMask(WowLuaApi::GetContext(L));
+    // The backpack follows CurrencyTypes.dbc record order, independently of the visible list.
+    for (const auto& Currency : FDbcStore::Get().Currencies())
+    {
+        if ((Known & (1ULL << (Currency.Bit - 1))) &&
+            WowLuaApi::GetUiPreference(L, CurrencyPreferenceKey(Currency.Item, true)) && --Index == 0)
+            return Currency.Item;
+    }
+    return 0;
+}
+
+uint32 CurrencyAt(lua_State* L, int32 Index, bool bBackpack)
+{
+    if (Index < 1) return 0;
+    if (bBackpack) return BackpackCurrencyAt(L, Index);
+    const auto Rows = CurrencyDisplayRows(L);
+    return Rows.IsValidIndex(Index - 1) ? Rows[Index - 1].ItemId : 0;
+}
+
+const FWowItemEntity* FindCurrencyInstance(const FWowLuaContext& Context, uint32 Id);
+
+int32 CurrencyCount(FWowLuaContext* Context, uint32 Id)
+{
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    if (!Player) return 0;
+    if (Id == 43307 || Id == 43308)
+        return Player->GetField(PlayerField::BASE + (Id == 43307 ? 0x046A : 0x0469));
+    const auto* Item = FindCurrencyInstance(*Context, Id);
+    return Item ? Item->GetStackCount() : 0;
+}
+
+int PushAbsentCurrency(lua_State* L, int Count)
+{
+    for (int Index = 0; Index < Count; ++Index) lua_pushnil(L);
     return Count;
 }
-int CurrencyInfo(lua_State* L,uint32 Id,bool Backpack)
+
+int PushCurrencyInfo(lua_State* L, const FCurrencyDisplayRow& Row, bool bBackpack)
 {
-    auto* C=WowLuaApi::GetContext(L); const auto* T=Template(C,Id);
-    lua_pushstring(L,TCHAR_TO_UTF8(*(T?T->Name:FString(TEXT("Retrieving item information...")))));
-    if(!Backpack)
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto* Item = Template(Context, Row.ItemId);
+    if (bBackpack && !Item) return PushAbsentCurrency(L, 5);
+
+    if (Row.Header)
+        lua_pushstring(L, TCHAR_TO_UTF8(*Row.Header->Name));
+    else if (Item && !Item->Name.IsEmpty())
+        lua_pushstring(L, TCHAR_TO_UTF8(*Item->Name));
+    else
+        lua_pushnil(L);
+
+    if (!bBackpack)
     {
-        lua_pushboolean(L,0); lua_pushboolean(L,1);
-        lua_pushboolean(L,WowLuaApi::GetUiPreference(L,FString::Printf(TEXT("currencyUnused%u"),Id))!=0);
-        lua_pushboolean(L,WowLuaApi::GetUiPreference(L,FString::Printf(TEXT("currencyWatch%u"),Id))!=0);
+        lua_pushboolean(L, Row.Header != nullptr);
+        lua_pushboolean(L, Row.bExpanded);
+        lua_pushboolean(L, Row.bUnused);
+        lua_pushboolean(L, Row.bWatched);
     }
-    lua_pushinteger(L,CurrencyCount(C,Id)); lua_pushinteger(L,Id==43307?1:Id==43308?2:0); lua_pushstring(L,TCHAR_TO_UTF8(*Icon(T))); lua_pushinteger(L,Id);
-    return Backpack?5:9;
+    lua_pushinteger(L, Row.ItemId ? CurrencyCount(Context, Row.ItemId) : 0);
+    lua_pushinteger(L, Row.ItemId == 43307 ? 1 : Row.ItemId == 43308 ? 2 : 0);
+    if (Item)
+        lua_pushstring(L, TCHAR_TO_UTF8(*Icon(Item)));
+    else
+        lua_pushnil(L);
+    lua_pushinteger(L, Row.ItemId);
+    return bBackpack ? 5 : 9;
 }
+
 FColor QualityBytes(uint32 Value)
 {
     // These bytes are part of the hyperlink protocol: approximating the RGB
@@ -1372,6 +1506,129 @@ int WowLuaApi::SetMerchantItemTooltip(lua_State* L)
     else { C->FrameManager->TooltipClearLines(Handle(L)); C->FrameManager->SetFrameVisible(Handle(L),false); }
     return 0;
 }
+namespace
+{
+int32 TooltipIndex(double Value)
+{
+    return FMath::IsFinite(Value) && Value >= 1 && Value <= MAX_int32 ? static_cast<int32>(Value) : 0;
+}
+
+int32 ReadOwnerIndex(lua_State* L, const char* Key)
+{
+    lua_pushstring(L, Key);
+    lua_rawget(L, -2);
+    const int32 Index = TooltipIndex(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+    return Index;
+}
+
+void ReadTooltipOwnerIndices(lua_State* L, FWowLuaContext& Context, int64 Owner, FIndexedItemTooltip& Source)
+{
+    if (Owner < 0 || !Context.EventSystem || !Context.EventSystem->PushFrameObject(Owner, L)) return;
+    if (lua_istable(L, -1))
+    {
+        Source.Index = ReadOwnerIndex(L, "index");
+        if (Source.Kind == EIndexedItemTooltip::MerchantCost) Source.CostIndex = ReadOwnerIndex(L, "item");
+    }
+    lua_pop(L, 1);
+}
+
+const FWowItemEntity* FindCurrencyInstance(const FWowLuaContext& Context, uint32 Id)
+{
+    const auto* Player = Context.EntityManager ? Context.EntityManager->GetLocalPlayer() : nullptr;
+    if (!Player) return nullptr;
+    for (uint16 Slot = 0; Slot < CurrencySlotCount; ++Slot)
+    {
+        const auto* Item = Context.EntityManager->FindItem(Player->GetField64(CurrencySlotStart + Slot * 2));
+        if (Item && Item->Entry == Id) return Item;
+    }
+    return nullptr;
+}
+
+void UpdateIndexedItemTooltip(lua_State* L, FWowLuaContext& Context, int64 H, FIndexedItemTooltip Source, bool bNew)
+{
+    auto& Frames = *Context.FrameManager;
+    const auto* State = Frames.GetTooltipState(H);
+    if (!State) return;
+
+    const bool bOwnerShown = State->OwnerHandle < 0 || Frames.IsFrameHierarchyShown(State->OwnerHandle);
+    uint32 Id = 0;
+    const FWowItemEntity* Item = nullptr;
+    if (bOwnerShown)
+    {
+        if (!bNew) ReadTooltipOwnerIndices(L, Context, Source.IndexOwner, Source);
+        if (Source.Kind == EIndexedItemTooltip::MerchantCost)
+        {
+            if (Context.ConnectionManager && Context.ConnectionManager->PacketHandler.Merchant.Guid == Source.MerchantGuid)
+                Id = WowLuaApi::MerchantCostItemForUi(&Context, Source.Index, Source.CostIndex).ItemId;
+        }
+        else
+        {
+            Id = CurrencyAt(L, Source.Index, Source.Kind == EIndexedItemTooltip::BackpackCurrency);
+            if (Id) Item = FindCurrencyInstance(Context, Id);
+        }
+    }
+    if (!Id)
+    {
+        Frames.TooltipClearLines(H);
+        Frames.SetFrameVisible(H, false);
+        return;
+    }
+
+    const auto* Definition = Template(&Context, Id);
+    const uint64 ItemGuid = Item ? Item->Guid : 0;
+    if (!bNew && State->ItemId == Id && State->ItemGuid == ItemGuid && Source.bHasTemplate == (Definition != nullptr)) return;
+    ItemTooltip(L, &Context, H, Definition, Id, Item);
+    Source.bHasTemplate = Definition != nullptr;
+    Frames.GetTooltipState(H)->IndexedItem = Source;
+}
+
+int SetIndexedItemTooltip(lua_State* L, EIndexedItemTooltip Kind, int32 Index, int32 CostIndex = 0)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->FrameManager) return 0;
+    const int64 H = Handle(L);
+    const auto* State = Context->FrameManager->GetTooltipState(H);
+    if (!State) return 0;
+
+    FIndexedItemTooltip Source{Kind, Index, CostIndex};
+    if (Kind == EIndexedItemTooltip::MerchantCost && Context->ConnectionManager)
+        Source.MerchantGuid = Context->ConnectionManager->PacketHandler.Merchant.Guid;
+
+    // Stock buttons are recycled as pages and the currency list scroll. Follow
+    // their fields if they describe the requested row. Explicit calls on other
+    // tooltip owners continue to use their passed indices.
+    if (State->OwnerHandle >= 0 && Kind != EIndexedItemTooltip::BackpackCurrency)
+    {
+        const int64 Owner = Kind == EIndexedItemTooltip::CurrencyList ?
+            Context->FrameManager->GetParentHandle(State->OwnerHandle) : State->OwnerHandle;
+        auto OwnerSource = Source;
+        OwnerSource.Index = OwnerSource.CostIndex = 0;
+        ReadTooltipOwnerIndices(L, *Context, Owner, OwnerSource);
+        if (Index > 0 && OwnerSource.Index == Index && OwnerSource.CostIndex == CostIndex) Source.IndexOwner = Owner;
+    }
+    UpdateIndexedItemTooltip(L, *Context, H, Source, true);
+    return 0;
+}
+}
+
+int WowLuaApi::SetMerchantCostItemTooltip(lua_State* L)
+{
+    const int32 MerchantIndex = TooltipIndex(luaL_checknumber(L, 2));
+    const int32 CostIndex = TooltipIndex(luaL_checknumber(L, 3));
+    return SetIndexedItemTooltip(L, EIndexedItemTooltip::MerchantCost, MerchantIndex, CostIndex);
+}
+
+int WowLuaApi::SetCurrencyTokenTooltip(lua_State* L)
+{
+    return SetIndexedItemTooltip(L, EIndexedItemTooltip::CurrencyList, TooltipIndex(luaL_checknumber(L, 2)));
+}
+
+int WowLuaApi::SetBackpackTokenTooltip(lua_State* L)
+{
+    return SetIndexedItemTooltip(L, EIndexedItemTooltip::BackpackCurrency, TooltipIndex(luaL_checknumber(L, 2)));
+}
+
 int WowLuaApi::SetBuybackItemTooltip(lua_State* L)
 {
     auto* C=GetContext(L); if(!C || !C->FrameManager) return 0;
@@ -1592,48 +1849,39 @@ int SpellTargetItem(lua_State* L)
 
 // Argument errors in Lua 5.1 can longjmp. Keep the row allocation out of
 // the registered validation frames.
-FORCENOINLINE int PushCurrencyListItem(lua_State* L, lua_Integer Index)
+FORCENOINLINE int PushCurrencyListItem(lua_State* L, int32 Index)
 {
-    const auto Rows = CurrencyRows(WowLuaApi::GetContext(L));
-    if (Index >= 1 && Index <= Rows.Num())
-        return CurrencyInfo(L, Rows[static_cast<int32>(Index) - 1], false);
-    lua_pushnil(L);
-    return 1;
+    if (Index < 1) return PushAbsentCurrency(L, 9);
+    const auto Rows = CurrencyDisplayRows(L);
+    return Rows.IsValidIndex(Index - 1) ? PushCurrencyInfo(L, Rows[Index - 1], false) : PushAbsentCurrency(L, 9);
 }
 
-FORCENOINLINE int PushWatchedCurrency(lua_State* L, lua_Integer Index)
+FORCENOINLINE int PushWatchedCurrency(lua_State* L, int32 Index)
 {
-    if (Index > 0 && Index <= 3)
-    {
-        for (const uint32 Id : CurrencyRows(WowLuaApi::GetContext(L)))
-        {
-            if (WowLuaApi::GetUiPreference(L, FString::Printf(TEXT("currencyWatch%u"), Id)) && --Index == 0)
-                return CurrencyInfo(L, Id, true);
-        }
-    }
-    lua_pushnil(L);
-    return 1;
+    if (const uint32 Id = BackpackCurrencyAt(L, Index))
+        return PushCurrencyInfo(L, {nullptr, Id}, true);
+    return PushAbsentCurrency(L, 5);
 }
 
-FORCENOINLINE void SetCurrencyFlag(lua_State* L, lua_Integer Index, bool bBackpack, bool bEnabled)
+FORCENOINLINE void SetCurrencyCategoryExpanded(lua_State* L, int32 Index, bool bExpanded)
 {
+    if (Index < 1) return;
     auto* Context = WowLuaApi::GetContext(L);
-    const auto Rows = CurrencyRows(Context);
-    if (Index < 1 || Index > Rows.Num()) return;
-    const uint32 Item = Rows[static_cast<int32>(Index) - 1];
-
-    if (bBackpack)
-    {
-        int32 Watched = 0;
-        for (const uint32 Currency : Rows)
-            Watched += WowLuaApi::GetUiPreference(L, FString::Printf(TEXT("currencyWatch%u"), Currency)) != 0;
-        if (!bEnabled || Watched < 3)
-            WowLuaApi::SetUiPreference(L, FString::Printf(TEXT("currencyWatch%u"), Item), bEnabled);
-    }
+    const auto Rows = CurrencyDisplayRows(L);
+    if (!Context || !Rows.IsValidIndex(Index - 1) || !Rows[Index - 1].Header) return;
+    const uint32 Category = Rows[Index - 1].Header->Id;
+    if (bExpanded)
+        Context->CollapsedCurrencyCategories.Remove(Category);
     else
-    {
-        WowLuaApi::SetUiPreference(L, FString::Printf(TEXT("currencyUnused%u"), Item), bEnabled);
-    }
+        Context->CollapsedCurrencyCategories.Add(Category);
+}
+
+FORCENOINLINE void SetCurrencyFlag(lua_State* L, int32 Index, bool bBackpack, bool bEnabled)
+{
+    const uint32 Item = CurrencyAt(L, Index, false);
+    if (!Item) return;
+    WowLuaApi::SetUiPreference(L, CurrencyPreferenceKey(Item, bBackpack), bEnabled);
+    auto* Context = WowLuaApi::GetContext(L);
     if (Context && Context->EventSystem)
         Context->EventSystem->FireEvent(TEXT("CURRENCY_DISPLAY_UPDATE"));
 }
@@ -1824,6 +2072,51 @@ void WowLuaApi::UpdateItemComparisons(lua_State* L)
     lua_pushboolean(L,Compare); lua_setfield(L,Tip,"comparing"); lua_settop(L,Top);
 }
 
+void WowLuaApi::UpdateCurrencyState(lua_State* L)
+{
+    auto* Context = GetContext(L);
+    if (!Context || !Context->EventSystem || !Context->ConnectionManager || !Context->EntityManager) return;
+    const auto* Player = Context->EntityManager->GetLocalPlayer();
+    if (!Player)
+    {
+        Context->CurrencyPlayer = 0;
+        Context->CollapsedCurrencyCategories.Reset();
+        return;
+    }
+
+    // MainMenuBar reveals the currency tab on discovery. Subsequent stack
+    // changes and late template replies must refresh the existing rows too.
+    const bool bEntering = Context->CurrencyPlayer != Player->Guid;
+    if (bEntering && Context->CurrencyPlayer) Context->CollapsedCurrencyCategories.Reset();
+    const uint64 Known = Player->GetField64(PlayerField::BASE + 0x01E4);
+    const bool bListChanged = Known != Context->KnownCurrencies;
+    bool bBalanceChanged = false;
+    uint64 Loaded = 0;
+    if (Known)
+    {
+        const auto& Store = FDbcStore::Get();
+        if (!Store.IsDeferredLoaded()) return;
+        for (const auto& Row : Store.Currencies())
+        {
+            const uint64 Mask = 1ULL << (Row.Bit - 1);
+            if (!(Known & Mask)) continue;
+            if (Context->ConnectionManager->PacketHandler.ItemTemplates.Contains(Row.Item)) Loaded |= Mask;
+            int32& Previous = Context->CurrencyBalances[Row.Bit - 1];
+            const int32 Count = CurrencyCount(Context, Row.Item);
+            bBalanceChanged |= Count != Previous;
+            Previous = Count;
+        }
+    }
+    const bool bRefresh = bEntering || bBalanceChanged || Loaded != Context->LoadedCurrencies;
+    Context->CurrencyPlayer = Player->Guid;
+    Context->KnownCurrencies = Known;
+    Context->LoadedCurrencies = Loaded;
+    if (bListChanged && !bEntering)
+        Context->EventSystem->FireEvent(TEXT("KNOWN_CURRENCY_TYPES_UPDATE"));
+    else if (bRefresh)
+        Context->EventSystem->FireEvent(TEXT("CURRENCY_DISPLAY_UPDATE"));
+}
+
 void WowLuaApi::UpdateDynamicItemTooltips(lua_State* L)
 {
     auto* Context = GetContext(L);
@@ -1833,6 +2126,13 @@ void WowLuaApi::UpdateDynamicItemTooltips(lua_State* L)
     for (const int64 Handle : Frames.GetVisibleDynamicItemTooltips())
     {
         auto* State = Frames.GetTooltipState(Handle);
+        if (!State) continue;
+        if (State->IndexedItem)
+        {
+            UpdateIndexedItemTooltip(L, *Context, Handle, State->IndexedItem.GetValue(), false);
+            State = Frames.GetTooltipState(Handle);
+            if (!State || !Frames.IsFrameVisible(Handle)) continue;
+        }
         if (State->PendingProfessionItem && Context->ConnectionManager &&
             Context->ConnectionManager->PacketHandler.ItemTemplates.Contains(State->ItemId))
         {
@@ -2173,28 +2473,40 @@ void WowLuaApi::RegisterItemApi(lua_State* L)
         return PushSpellCooldown(S, Id, bSpellAction);
     });
     RegisterItem(L,"GetContainerItemCooldown",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Item=BagItem(C,luaL_checkinteger(S,1),luaL_checkinteger(S,2)); return PushItemCooldown(S,C,Item?Item->Entry:0); });
-    RegisterItem(L,"GetCurrencyListSize",[](lua_State* S)->int { lua_pushinteger(S,CurrencyRows(GetContext(S)).Num()); return 1; });
+    RegisterItem(L, "GetCurrencyListSize", [](lua_State* S) -> int
+    {
+        lua_pushinteger(S, CurrencyDisplayRows(S, true).Num());
+        return 1;
+    });
     RegisterItem(L, "GetCurrencyListInfo", [](lua_State* S) -> int
     {
-        const lua_Integer Index = luaL_checkinteger(S, 1);
+        const int32 Index = TooltipIndex(luaL_checknumber(S, 1));
         return PushCurrencyListItem(S, Index);
     });
     RegisterItem(L, "GetBackpackCurrencyInfo", [](lua_State* S) -> int
     {
-        const lua_Integer Index = luaL_checkinteger(S, 1);
+        const int32 Index = TooltipIndex(luaL_checknumber(S, 1));
         return PushWatchedCurrency(S, Index);
+    });
+    RegisterItem(L, "ExpandCurrencyList", [](lua_State* S) -> int
+    {
+        const int32 Index = TooltipIndex(luaL_checknumber(S, 1));
+        const double Expand = luaL_checknumber(S, 2);
+        if (FMath::IsFinite(Expand) && Expand >= MIN_int32 && Expand <= MAX_int32)
+            SetCurrencyCategoryExpanded(S, Index, static_cast<int32>(Expand) != 0);
+        return 0;
     });
     RegisterItem(L, "SetCurrencyBackpack", [](lua_State* S) -> int
     {
-        const lua_Integer Index = luaL_checkinteger(S, 1);
-        const bool bWatch = lua_toboolean(S, 2) && (!lua_isnumber(S, 2) || lua_tonumber(S, 2) != 0);
+        const int32 Index = TooltipIndex(luaL_checknumber(S, 1));
+        const bool bWatch = lua_isboolean(S, 2) ? lua_toboolean(S, 2) != 0 : luaL_checknumber(S, 2) != 0;
         SetCurrencyFlag(S, Index, true, bWatch);
         return 0;
     });
     RegisterItem(L, "SetCurrencyUnused", [](lua_State* S) -> int
     {
-        const lua_Integer Index = luaL_checkinteger(S, 1);
-        const bool bUnused = lua_toboolean(S, 2) && (!lua_isnumber(S, 2) || lua_tonumber(S, 2) != 0);
+        const int32 Index = TooltipIndex(luaL_checknumber(S, 1));
+        const bool bUnused = lua_isboolean(S, 2) ? lua_toboolean(S, 2) != 0 : luaL_checknumber(S, 2) != 0;
         SetCurrencyFlag(S, Index, false, bUnused);
         return 0;
     });
@@ -2263,6 +2575,7 @@ int WowLuaApi::IsTooltipEquippedItem(lua_State*) { return 0; }
 void WowLuaApi::UpdateItemComparisons(lua_State*) {}
 void WowLuaApi::UpdateInventoryAlerts(lua_State*) {}
 void WowLuaApi::UpdateDynamicItemTooltips(lua_State*) {}
+void WowLuaApi::UpdateCurrencyState(lua_State*) {}
 FString WowLuaApi::FormatTooltipDuration(lua_State*, const TCHAR*, uint32, const FString&) { return {}; }
 int WowLuaApi::TryOnItem(lua_State*) { return 0; }
 const FWowItemTemplate* WowLuaApi::QueryItemTemplate(FWowLuaContext*,uint32) { return nullptr; }
@@ -2274,6 +2587,9 @@ FString WowLuaApi::ItemLinkForUi(FWowLuaContext*,const FWowGuildBankItem&) { ret
 void WowLuaApi::ShowGuildBankItemTooltip(lua_State*,const FWowGuildBankItem*) {}
 FString WowLuaApi::ItemIconForUi(FWowLuaContext*,uint32,uint32) { return {}; }
 int WowLuaApi::SetMerchantItemTooltip(lua_State*) { return 0; }
+int WowLuaApi::SetMerchantCostItemTooltip(lua_State*) { return 0; }
+int WowLuaApi::SetCurrencyTokenTooltip(lua_State*) { return 0; }
+int WowLuaApi::SetBackpackTokenTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetInboxItemTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetAuctionItemTooltip(lua_State*) { return 0; }
 int WowLuaApi::SetAuctionSellItemTooltip(lua_State*) { return 0; }

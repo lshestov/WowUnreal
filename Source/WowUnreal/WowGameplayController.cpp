@@ -2302,6 +2302,13 @@ bool AWowGameplayController::IsBindingKeyHeld(const FKey& Key) const
 
 bool AWowGameplayController::DispatchDiscreteBinding(const FString& Action, const FKey& Virtual, bool bDown)
 {
+    if (const TCHAR* Script = FWowKeyBindings::PanelScript(Action))
+    {
+        if (bDown && UIManager && UIManager->IsUILoaded())
+            if (auto* Lua = UIManager->GetLuaVM())
+                Lua->ExecuteString(Script, TEXT("=panel_binding"));
+        return true;
+    }
     struct FTargetBinding { const TCHAR* Next; const TCHAR* Previous; EWowTargetSearch Search; };
     static constexpr FTargetBinding TargetBindings[] = {
         {TEXT("TARGETNEARESTENEMY"), TEXT("TARGETPREVIOUSENEMY"), EWowTargetSearch::Enemy},
