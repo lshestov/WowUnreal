@@ -1,0 +1,17 @@
+{
+  "description": "Restore stock Blizzard Raid UI positions before its ADDON_LOADED event in a rebuilt UI",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    { "op": "lua_wait", "condition": "PlayerFrame and PlayerFrame:IsVisible() and RaidFrame_LoadUI and GetNumRaidMembers()==0", "timeout": 35 },
+    {
+      "op": "lua",
+      "code": "RaidFrame_LoadUI(); assert(select(2,IsAddOnLoaded('Blizzard_RaidUI'))==1); RAID_PULLOUT_POSITIONS['1']={point='CENTER',relativePoint='CENTER',x=93,y=-61,settings={}}; RAID_SINGLE_POSITIONS[1]={point='TOPLEFT',relativePoint='TOPLEFT',x=71,y=-44,name='QANoRoster',settings={}}; print('QA_RAID_SAVED seeded'); QARaidPreviousVm=true; ReloadUI()"
+    },
+    { "op": "lua_wait", "condition": "not QARaidPreviousVm and PlayerFrame and PlayerFrame:IsVisible() and RaidFrame_LoadUI", "timeout": 35 },
+    {
+      "op": "lua",
+      "code": "local name='Blizzard_RaidUI'; assert(not IsAddOnLoaded(name), 'offline raid module unexpectedly loaded early'); local calls,ready,group,member=0; local watcher=CreateFrame('Frame',nil,UIParent); watcher:RegisterEvent('ADDON_LOADED'); watcher:SetScript('OnEvent',function(_,event,addon) if addon==name then calls=calls+1; ready=select(2,IsAddOnLoaded(name)); group=RAID_PULLOUT_POSITIONS and RAID_PULLOUT_POSITIONS['1']; member=RAID_SINGLE_POSITIONS and RAID_SINGLE_POSITIONS[1] end end); RaidFrame_LoadUI(); assert(calls==1 and ready==1, 'expected completed RaidUI inside ADDON_LOADED'); assert(group and group.x==93 and group.y==-61 and group.point=='CENTER', 'saved raid group position was overwritten before ADDON_LOADED'); assert(member and member.x==71 and member.y==-44 and member.name=='QANoRoster', 'saved single raid frame position was overwritten before ADDON_LOADED'); assert(group==RAID_PULLOUT_POSITIONS['1'] and member==RAID_SINGLE_POSITIONS[1]); print('QA_RAID_SAVED restored-before-addon-loaded')"
+    }
+  ]
+}

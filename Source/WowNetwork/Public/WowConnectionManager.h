@@ -24,6 +24,9 @@ DECLARE_DELEGATE_OneParam(FOnWowStanceInput,bool);
 DECLARE_DELEGATE_TwoParams(FOnWowLocalCastSent,uint32,uint8);
 DECLARE_DELEGATE_RetVal_OneParam(uint64,FOnWowActionTarget,uint64);
 
+enum class EWowItemBindPrompt : uint8 { Use, AutoEquip, Equip };
+DECLARE_DELEGATE_RetVal_TwoParams(bool, FOnWowItemBindPrompt, EWowItemBindPrompt, uint32);
+
 enum class EWowActionInvocationKind : uint8
 {
     None,
@@ -255,8 +258,14 @@ public:
     UFUNCTION(BlueprintCallable) void SendSellItem(int64 VendorGuid, int64 ItemGuid, int32 Count = 1);
 
     /** Auto-equip an inventory item from the specified bag/slot. */
-    void SendAutoEquipItem(uint8 SourceBag, uint8 SourceSlot);
-    void SendSwapItem(uint8 SourceBag,uint8 SourceSlot,uint8 DestinationBag,uint8 DestinationSlot);
+    bool SendAutoEquipItem(uint8 SourceBag, uint8 SourceSlot);
+    bool SendSwapItem(uint8 SourceBag, uint8 SourceSlot, uint8 DestinationBag, uint8 DestinationSlot);
+    void SendAutoEquipItemToSlot(uint8 SourceBag, uint8 SourceSlot, uint64 ItemGuid, uint8 DestinationSlot);
+    FOnWowItemBindPrompt OnItemBindPrompt;
+    bool FinishItemEquipBinding(uint32 Index, bool bAccept);
+    void FinishItemUseBinding(bool bAccept, uint32 Index = 0);
+    void ClearPendingItemBinding();
+    uint64 ResolveInventorySlotGuid(uint8 Bag, uint8 Slot) const;
     void SendUseItem(uint8 Bag,uint8 Slot,uint64 ItemGuid,uint32 SpellId,uint64 ExplicitTargetGuid=0,int32 GlyphSocket=-1);
     void SendOpenItem(uint8 Bag, uint8 Slot, uint64 ItemGuid);
     bool SubmitSocketGems(uint64 ItemGuid, const uint64 (&Gems)[3]);
@@ -494,6 +503,8 @@ private:
     friend class FWowDuelCommandsTest;
     friend class FWowAutoSelfCastTest;
     friend class FWowPlayerActionPickupTest;
+    friend class FWowCompanionActionPickupTest;
+    friend class FWowItemBindingTest;
     friend class FWowMultiCastActionSlotTest;
     friend class FWowActionButtonTransitionTest;
     friend class FWowWorldEntryRecoveryTest;
@@ -580,7 +591,21 @@ private:
         EItemSpellConfirmation ConfirmationKind = EItemSpellConfirmation::None;
     };
     FPendingItemSpell PendingItemSpell;
+    enum class EItemBindingOperation : uint8 { Use, AutoEquip, Swap, EquipSlot };
+    struct FPendingItemBinding
+    {
+        EItemBindingOperation Operation = EItemBindingOperation::Use;
+        uint64 PlayerGuid = 0, SourceGuid = 0, DestinationGuid = 0, TargetGuid = 0;
+        uint32 Index = 0, SpellId = 0, TargetMask = 0, GlyphSocket = 0;
+        uint8 SourceBag = 255, SourceSlot = 0, DestinationBag = 255, DestinationSlot = 0;
+    };
+    TOptional<FPendingItemBinding> PendingItemBinding;
+    uint32 NextItemBindingIndex = 0x80000000u;
+    bool AwaitItemBinding(FPendingItemBinding Request, uint64 BindingGuid, uint32 Bonding);
+    void FinishItemBinding(FPendingItemBinding Request, bool bAccept);
     void SendResolvedItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
+        uint64 TargetGuid, uint32 TargetMask, uint32 GlyphSocket);
+    void WriteItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
         uint64 TargetGuid, uint32 TargetMask, uint32 GlyphSocket);
     uint32 PendingFriendlySpell = 0;
     const FWowItemEntity* ResolvePendingItemSpellSource() const;

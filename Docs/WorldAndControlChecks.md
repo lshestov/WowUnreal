@@ -122,6 +122,28 @@ On 1E6D681C6E4B, the two moving views and the first frame at the end of the turn
 
 [294](../Scripts/Verification/294-outland-live-camera.json) uses the normal player camera in a disposable GM session with the same display settings. In the continuous mode on 1E6D681C6E4B, the 83 steps included walking on the Hellfire terrain, right-dragging, hovering over the two-layer overlap, then leaving and re-entering Outland. Four mouse input samples rotated the camera by 3.15 or 3.85 degrees. The log showed capture release on map 0 and resubmission on map 530. The fixed-phase images cover a moving camera. They cannot establish GPU frame ownership under temporal upscaling.
 
+### First capture of the base sky
+
+On the original stopped overlap view, sky model 10 alone produced RGB
+20, 3, 16 at the center of the test patch. The same background with models
+off was 168, 161, 166. Register the copy material with its transform before
+the first capture, even when the initial diagnostic frame only displays the
+model layers. Enable the base on the subsequent request.
+
+On 87047F3BA4CD, with model weights 0.198665 and 0.808653, the 9×9 patch starting
+at (466, 86) in void-overlap.png differed between the settled and continuous
+modes by 0.42 codes on average and at most one code. The earlier
+maximum was 42. Compare the maximum absolute RGB channel error of each
+pixel at 1280×900 and phase zero. Use [Verify-BaseSky.ps1](../Scripts/Verification/Verify-BaseSky.ps1) with
+four reference directories (off, only-10, mixed, continuous) and the
+three candidate directories (only-10, mixed, continuous). The only-10
+control and the unchanged
+continuous view distinguish a restored background from simply dimming both
+paths. The same build passed the 83 steps of [294](../Scripts/Verification/294-outland-live-camera.json)
+in continuous mode. Both map transitions released or restored the expected
+sky. Keep the renderer opt-in until ordinary temporal sampling, different
+resolutions, streaming and the frame budget have been measured.
+
 ## Live interface and movement checks
 
 Use disposable characters as described in [Interface verification](InterfaceVerification.md). On Windows Development A7A5EA3F8D1B, the following live checks used a separate realm with sound disabled.

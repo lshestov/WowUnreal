@@ -1,0 +1,417 @@
+{
+  "description": "Two unbound robe copies swap between real bags without prompting. Move unbound dice A away through a witnessed empty slot, put same-entry dice B in its old slot, then reject the old confirmation.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "bind-bag-swap-tx-010C",
+      "opcode": "010C",
+      "phase": "bind-bag-swap",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "bind-bag-swap-rx-0112",
+      "opcode": "0112",
+      "phase": "bind-bag-swap",
+      "direction": "rx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-move-first-tx-010C",
+      "opcode": "010C",
+      "phase": "bind-move-first",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "bind-move-second-tx-010C",
+      "opcode": "010C",
+      "phase": "bind-move-second",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "bind-fresh-accept-tx-00AB",
+      "opcode": "00AB",
+      "phase": "bind-fresh-accept",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 24,
+      "maxBytes": 24
+    },
+    {
+      "name": "bind-bag-swap-tx-00AB",
+      "opcode": "00AB",
+      "phase": "bind-bag-swap",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-bag-swap-tx-010A",
+      "opcode": "010A",
+      "phase": "bind-bag-swap",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-bag-swap-tx-010F",
+      "opcode": "010F",
+      "phase": "bind-bag-swap",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-open-tx-00AB",
+      "opcode": "00AB",
+      "phase": "bind-stale-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-open-tx-010A",
+      "opcode": "010A",
+      "phase": "bind-stale-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-open-tx-010F",
+      "opcode": "010F",
+      "phase": "bind-stale-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-move-first-tx-00AB",
+      "opcode": "00AB",
+      "phase": "bind-move-first",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-move-first-tx-010A",
+      "opcode": "010A",
+      "phase": "bind-move-first",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-move-first-tx-010F",
+      "opcode": "010F",
+      "phase": "bind-move-first",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-move-second-tx-00AB",
+      "opcode": "00AB",
+      "phase": "bind-move-second",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-move-second-tx-010A",
+      "opcode": "010A",
+      "phase": "bind-move-second",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-move-second-tx-010F",
+      "opcode": "010F",
+      "phase": "bind-move-second",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-confirm-tx-00AB",
+      "opcode": "00AB",
+      "phase": "bind-stale-confirm",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-confirm-tx-010A",
+      "opcode": "010A",
+      "phase": "bind-stale-confirm",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-confirm-tx-010F",
+      "opcode": "010F",
+      "phase": "bind-stale-confirm",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-fresh-open-tx-00AB",
+      "opcode": "00AB",
+      "phase": "bind-fresh-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-fresh-open-tx-010A",
+      "opcode": "010A",
+      "phase": "bind-fresh-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-fresh-open-tx-010F",
+      "opcode": "010F",
+      "phase": "bind-fresh-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-open-tx-010C",
+      "opcode": "010C",
+      "phase": "bind-stale-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-open-tx-010D",
+      "opcode": "010D",
+      "phase": "bind-stale-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-confirm-tx-010C",
+      "opcode": "010C",
+      "phase": "bind-stale-confirm",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-stale-confirm-tx-010D",
+      "opcode": "010D",
+      "phase": "bind-stale-confirm",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-fresh-open-tx-010C",
+      "opcode": "010C",
+      "phase": "bind-fresh-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-fresh-open-tx-010D",
+      "opcode": "010D",
+      "phase": "bind-fresh-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-fresh-accept-tx-010C",
+      "opcode": "010C",
+      "phase": "bind-fresh-accept",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "bind-fresh-accept-tx-010D",
+      "opcode": "010D",
+      "phase": "bind-fresh-accept",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitIsDeadOrGhost('player'))\nassert(GetItemCount(36862)==0 and GetItemCount(2572)==0)\nQABindGuard={}\nlocal q=QABindGuard\nfunction q.id(pos) return GetContainerItemID(pos[1],pos[2]) end\nfunction q.find(id)\n    local result={}\n    for bag=0,4 do\n        for slot=1,GetContainerNumSlots(bag) do\n            if GetContainerItemID(bag,slot)==id then result[#result+1]={bag,slot} end\n        end\n    end\n    return result\nend\nfunction q.free(bag)\n    for slot=1,GetContainerNumSlots(bag) do\n        if not GetContainerItemID(bag,slot) then return {bag,slot} end\n    end\nend\nfunction q.move(source,dest)\n    assert(not CursorHasItem())\n    PickupContainerItem(source[1],source[2])\n    assert(CursorHasItem())\n    PickupContainerItem(dest[1],dest[2])\n    assert(not CursorHasItem())\nend\nfunction q.use(pos) UseContainerItem(pos[1],pos[2]) end\nfunction q.tooltip(pos,expected)\n    GameTooltip:SetOwner(UIParent,'ANCHOR_NONE')\n    GameTooltip:SetBagItem(pos[1],pos[2])\n    local found=false\n    for i=1,GameTooltip:NumLines() do\n        local line=_G['GameTooltipTextLeft'..i]\n        if line and line:GetText()==expected then found=true end\n    end\n    GameTooltip:Hide()\n    return found\nend\nfunction q.noBind()\n    return not StaticPopup_FindVisible('USE_BIND') and not StaticPopup_FindVisible('EQUIP_BIND')\n        and not StaticPopup_FindVisible('AUTOEQUIP_BIND')\nend\nfunction q.click(popup,button)\n    assert(_G[popup:GetName()..'Button'..button]):Click()\nend\nlocal needed=0\nfor bag=1,2 do if GetContainerNumSlots(bag)==0 then needed=needed+1 end end\nq.needed=needed\nif needed>0 then SendChatMessage('.additem 4496 '..needed,'SAY') end\nSendChatMessage('.additem 36862 2','SAY')\nSendChatMessage('.additem 2572 2','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "#QABindGuard.find(4496)>=QABindGuard.needed and #QABindGuard.find(36862)==2 and #QABindGuard.find(2572)==2",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nif GetContainerNumSlots(1)==0 then\n    local source=assert(q.find(4496)[1])\n    PickupContainerItem(source[1],source[2]); assert(CursorHasItem())\n    PickupInventoryItem(20)\nend"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetContainerNumSlots(1)>0",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nif GetContainerNumSlots(2)==0 then\n    local source=assert(q.find(4496)[1])\n    PickupContainerItem(source[1],source[2]); assert(CursorHasItem())\n    PickupInventoryItem(21)\nend"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetContainerNumSlots(2)>0",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nlocal robes=q.find(2572); q.robes=robes\nq.leftRobe=assert(q.free(1)); q.move(robes[1],q.leftRobe); assert(q.noBind())"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QABindGuard.id(QABindGuard.leftRobe)==2572 and not QABindGuard.id(QABindGuard.robes[1])",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nq.rightRobe=assert(q.free(2)); q.move(q.robes[2],q.rightRobe); assert(q.noBind())"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QABindGuard.id(QABindGuard.rightRobe)==2572 and not QABindGuard.id(QABindGuard.robes[2])",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nOpenBag(1); OpenBag(2)\nassert(q.tooltip(q.leftRobe,ITEM_BIND_ON_EQUIP) and q.tooltip(q.rightRobe,ITEM_BIND_ON_EQUIP))\nprint('QA_MOVE bind-bag-swap')\nq.move(q.leftRobe,q.rightRobe)\nassert(q.noBind())"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.8
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nassert(q.noBind() and q.tooltip(q.leftRobe,ITEM_BIND_ON_EQUIP) and q.tooltip(q.rightRobe,ITEM_BIND_ON_EQUIP))\nprint('QA_MOVE bind-dice-setup')\nlocal copies=q.find(36862); assert(#copies==2); q.copies=copies\nq.home=assert(q.free(1)); q.move(copies[1],q.home)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QABindGuard.id(QABindGuard.home)==36862 and not QABindGuard.id(QABindGuard.copies[1])",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nq.bSlot=assert(q.free(2))\nq.move(q.copies[2],q.bSlot)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QABindGuard.id(QABindGuard.bSlot)==36862 and not QABindGuard.id(QABindGuard.copies[2])",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nassert(q.noBind() and q.tooltip(q.home,ITEM_BIND_ON_USE) and q.tooltip(q.bSlot,ITEM_BIND_ON_USE))\nprint('QA_MOVE bind-stale-open')\nq.use(q.home)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('USE_BIND')",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nq.oldPopup=assert(StaticPopup_FindVisible('USE_BIND'))\nq.oldToken=q.oldPopup.data\nassert(q.tooltip(q.home,ITEM_BIND_ON_USE) and q.tooltip(q.bSlot,ITEM_BIND_ON_USE))"
+    },
+    {
+      "op": "capture",
+      "name": "01-use-bind-original-copy"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nq.aMoved=assert(q.free(2))\nprint('QA_MOVE bind-move-first')\nq.move(q.home,q.aMoved)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QABindGuard.id(QABindGuard.home) and QABindGuard.id(QABindGuard.aMoved)==36862 and QABindGuard.id(QABindGuard.bSlot)==36862",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nprint('QA_MOVE bind-move-second')\nq.move(q.bSlot,q.home)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QABindGuard.id(QABindGuard.bSlot) and QABindGuard.id(QABindGuard.home)==36862 and QABindGuard.id(QABindGuard.aMoved)==36862",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nassert(q.tooltip(q.home,ITEM_BIND_ON_USE) and q.tooltip(q.aMoved,ITEM_BIND_ON_USE))\nprint('QA_MOVE bind-stale-confirm')\nif q.oldPopup:IsShown() then assert(q.oldPopup.which=='USE_BIND'); q.click(q.oldPopup,1) end\nassert(type(ConfirmBindOnUse)=='function')\nConfirmBindOnUse()\nif type(q.oldToken)=='number' then ConfirmBindOnUse(q.oldToken) end\nassert(q.noBind())"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.8
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nassert(q.tooltip(q.home,ITEM_BIND_ON_USE) and q.tooltip(q.aMoved,ITEM_BIND_ON_USE))\nassert(GetItemCount(36862)==2 and q.noBind())\nprint('QA_MOVE bind-fresh-open')\nq.use(q.home)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('USE_BIND')",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "02-use-bind-fresh-copy"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QABindGuard\nprint('QA_MOVE bind-fresh-accept')\nq.click(assert(StaticPopup_FindVisible('USE_BIND')),1)\nConfirmBindOnUse()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QABindGuard.noBind() and QABindGuard.tooltip(QABindGuard.home,ITEM_SOULBOUND) and QABindGuard.tooltip(QABindGuard.aMoved,ITEM_BIND_ON_USE) and GetItemCount(36862)==2",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE bind-protection-done')"
+    }
+  ]
+}

@@ -15,6 +15,7 @@ struct FWowPendingEquipConfirmation
         FWowInventoryFailure Failure;
         uint64 Player = 0;
         uint32 Index = 0;
+        uint64 Destination = 0;
     };
     TOptional<FSwap> Swap;
     uint32 NextIndex = 0;
@@ -149,7 +150,7 @@ bool MatchesSource(const FWowPacketHandler& Packets, const FWowInventoryFailure&
     return Actual && Actual->Bag == Bag && Actual->Slot == Failure.SourceSlot;
 }
 
-void StartBindConfirmation(FWowLuaContext& Context, const FWowInventoryFailure& Failure)
+void StartBindConfirmation(lua_State* L, FWowLuaContext& Context, const FWowInventoryFailure& Failure)
 {
     auto& Connection = *Context.ConnectionManager;
     const auto& Packets = Connection.PacketHandler;
@@ -157,22 +158,31 @@ void StartBindConfirmation(FWowLuaContext& Context, const FWowInventoryFailure& 
     const auto* Item = Packets.EntityManager.FindItem(Failure.Item);
     if (!SourceBag || !Item || !MatchesSource(Packets, Failure, SourceBag.GetValue())
         || Connection.HasCursorPayload() || Connection.IsItemInOutgoingMail(Failure.Item) || Connection.IsItemInTrade(Failure.Item)) return;
-    if (Failure.DestinationContainer && !ContainerWireSlot(Packets, Failure.DestinationContainer)) return;
+    const auto DestinationBag = ContainerWireSlot(Packets, Failure.DestinationContainer);
+    if (Failure.DestinationContainer && !DestinationBag) return;
 
     if (!Context.PendingEquip) Context.PendingEquip = MakeShared<FWowPendingEquipConfirmation>();
     auto& Pending = *Context.PendingEquip;
     const uint32 Index = Pending.NextIndex++;
-    Pending.Swap = FWowPendingEquipConfirmation::FSwap{Failure, Packets.EntityManager.LocalPlayerGuid, Index};
+    const uint64 Destination = Failure.DestinationContainer ? Connection.ResolveInventorySlotGuid(DestinationBag.GetValue(), Failure.Bag) : 0;
+    Pending.Swap = FWowPendingEquipConfirmation::FSwap{Failure, Packets.EntityManager.LocalPlayerGuid, Index, Destination};
     Connection.PickupBagItemCursor(SourceBag.GetValue(), uint8(Failure.SourceSlot), Item->Entry);
-    Context.EventSystem->FireEventNumbers(TEXT("AUTOEQUIP_BIND_CONFIRM"), {double(Index)});
+    if (!WowLuaApi::DispatchItemBindPrompt(L, EWowItemBindPrompt::AutoEquip, Index) &&
+        Pending.Swap && Pending.Swap->Index == Index)
+    {
+        Pending.Swap.Reset();
+        if (const auto* Held = Connection.GetCursorItem(); Held && Held->Guid == Failure.Item)
+            Connection.ClearCursorPayload();
+    }
 }
 
 int FinishBindConfirmation(lua_State* L, bool bEquip)
 {
     auto* Context = WowLuaApi::GetContext(L);
-    if (!Context || !Context->ConnectionManager || !Context->PendingEquip || !lua_isnumber(L, 1)) return 0;
+    if (!Context || !Context->ConnectionManager || !lua_isnumber(L, 1)) return 0;
     const double Arg = lua_tonumber(L, 1);
     if (!(Arg >= 0 && Arg <= MAX_uint32 && FMath::FloorToDouble(Arg) == Arg)) return 0;
+    if (Context->ConnectionManager->FinishItemEquipBinding(static_cast<uint32>(Arg), bEquip) || !Context->PendingEquip) return 0;
 
     auto& Pending = Context->PendingEquip->Swap;
     if (!Pending || Pending->Index != uint32(Arg)) return 0;
@@ -181,29 +191,121 @@ int FinishBindConfirmation(lua_State* L, bool bEquip)
     auto& Connection = *Context->ConnectionManager;
     const auto& Packets = Connection.PacketHandler;
     if (Swap.Player != Packets.EntityManager.LocalPlayerGuid) return 0;
-    if (const auto* Cursor = Connection.GetCursorItem(); Cursor && Cursor->Guid == Swap.Failure.Item)
-        Connection.ClearCursorPayload();
-    if (bEquip)
+    const auto* Cursor = Connection.GetCursorItem();
+    const bool bStillHeld = Cursor && Cursor->Guid == Swap.Failure.Item;
+    if (bStillHeld) Connection.ClearCursorPayload();
+    if (bEquip && bStillHeld && Connection.GetState() == EWowSessionState::WorldInGame)
     {
         const auto SourceBag = ContainerWireSlot(Packets, Swap.Failure.SourceContainer);
         if (SourceBag && MatchesSource(Packets, Swap.Failure, SourceBag.GetValue())
             && !Connection.IsItemInTrade(Swap.Failure.Item) && !Connection.IsItemInOutgoingMail(Swap.Failure.Item))
         {
             if (!Swap.Failure.DestinationContainer)
-                Connection.SendAutoEquipItem(SourceBag.GetValue(), uint8(Swap.Failure.SourceSlot));
-            else if (const auto DestinationBag = ContainerWireSlot(Packets, Swap.Failure.DestinationContainer))
-                Connection.SendSwapItem(SourceBag.GetValue(), uint8(Swap.Failure.SourceSlot), DestinationBag.GetValue(), Swap.Failure.Bag);
+                Connection.SendRawPacket(WowOpcode::CMSG_AUTOEQUIP_ITEM, {SourceBag.GetValue(), uint8(Swap.Failure.SourceSlot)});
+            else if (const auto DestinationBag = ContainerWireSlot(Packets, Swap.Failure.DestinationContainer);
+                DestinationBag && Connection.ResolveInventorySlotGuid(DestinationBag.GetValue(), Swap.Failure.Bag) == Swap.Destination)
+                Connection.SendRawPacket(WowOpcode::CMSG_SWAP_ITEM, {DestinationBag.GetValue(), Swap.Failure.Bag, SourceBag.GetValue(), uint8(Swap.Failure.SourceSlot)});
         }
     }
     UnlockInventoryItem(*Context, Swap.Failure.Item);
     return 0;
 }
+
+int CloseUseBindPrompt(lua_State* L)
+{
+    if (auto* Context = WowLuaApi::GetContext(L); Context && Context->ConnectionManager && lua_istable(L, 1))
+    {
+        lua_getfield(L, 1, "__wowUseBindIndex");
+        const double Index = lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        if (Index > 0 && Index <= MAX_uint32 && FMath::FloorToDouble(Index) == Index)
+            Context->ConnectionManager->FinishItemUseBinding(false, uint32(Index));
+    }
+    if (lua_isfunction(L, lua_upvalueindex(1)))
+    {
+        lua_pushvalue(L, lua_upvalueindex(1));
+        lua_pushvalue(L, 1);
+        lua_pushvalue(L, 2);
+        lua_call(L, 2, 0);
+    }
+    return 0;
+}
+
+bool InstallUseBindClose(lua_State* L)
+{
+    const int32 Top = lua_gettop(L);
+    lua_getglobal(L, "StaticPopupDialogs");
+    if (lua_istable(L, -1)) lua_getfield(L, -1, "USE_BIND");
+    const bool bHasDialog = lua_gettop(L) == Top + 2 && lua_istable(L, -1);
+    if (bHasDialog)
+    {
+        lua_getfield(L, -1, "OnHide");
+        if (lua_tocfunction(L, -1) != CloseUseBindPrompt)
+        {
+            lua_pushcclosure(L, CloseUseBindPrompt, 1);
+            lua_setfield(L, -2, "OnHide");
+        }
+    }
+    lua_settop(L, Top);
+    return bHasDialog;
+}
+}
+
+bool WowLuaApi::DispatchItemBindPrompt(lua_State* L, EWowItemBindPrompt Prompt, uint32 Index)
+{
+    const auto* Context = GetContext(L);
+    if (!Context || !Context->EventSystem) return false;
+    const char* Popup = "USE_BIND";
+    if (Prompt == EWowItemBindPrompt::Use)
+    {
+        // Never attach a second request to an earlier popup left open by an addon.
+        lua_getglobal(L, "StaticPopup_FindVisible");
+        if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
+        lua_pushstring(L, Popup);
+        const bool bAvailable = lua_pcall(L, 1, 1, 0) == 0 && lua_isnil(L, -1);
+        lua_pop(L, 1);
+        if (!bAvailable) return false;
+        if (!InstallUseBindClose(L)) return false;
+        Context->EventSystem->FireEvent(TEXT("USE_BIND_CONFIRM"));
+    }
+    else if (Prompt == EWowItemBindPrompt::AutoEquip)
+    {
+        Popup = "AUTOEQUIP_BIND";
+        Context->EventSystem->FireEventNumbers(TEXT("AUTOEQUIP_BIND_CONFIRM"), {double(Index)});
+    }
+    else
+    {
+        Popup = "EQUIP_BIND";
+        Context->EventSystem->FireEventNumbers(TEXT("EQUIP_BIND_CONFIRM"), {double(Index)});
+    }
+    lua_getglobal(L, "StaticPopup_FindVisible");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
+    lua_pushstring(L, Popup);
+    bool bShown = lua_pcall(L, 1, 1, 0) == 0 && lua_istable(L, -1);
+    if (bShown && Prompt == EWowItemBindPrompt::Use)
+    {
+        lua_pushnumber(L, Index);
+        lua_setfield(L, -2, "__wowUseBindIndex");
+    }
+    else if (bShown)
+    {
+        lua_getfield(L, -1, "data");
+        bShown = lua_isnumber(L, -1) && lua_tonumber(L, -1) == Index;
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return bShown;
 }
 
 void WowLuaApi::RegisterInventoryFailureApi(lua_State* L)
 {
     lua_register(L, "EquipPendingItem", [](lua_State* S) -> int { return FinishBindConfirmation(S, true); });
     lua_register(L, "CancelPendingEquip", [](lua_State* S) -> int { return FinishBindConfirmation(S, false); });
+    lua_register(L, "ConfirmBindOnUse", [](lua_State* S) -> int {
+        if (auto* Context = GetContext(S); Context && Context->ConnectionManager)
+            Context->ConnectionManager->FinishItemUseBinding(true);
+        return 0;
+    });
 }
 
 void WowLuaApi::DispatchInventoryFailure(lua_State* L, const FWowInventoryFailure& Failure)
@@ -236,7 +338,7 @@ void WowLuaApi::DispatchInventoryFailure(lua_State* L, const FWowInventoryFailur
             Message = InventoryText(L, "ERR_ITEM_MAX_COUNT");
         break;
     case FWowInventoryFailure::BindConfirm:
-        StartBindConfirmation(*Context, Failure);
+        StartBindConfirmation(L, *Context, Failure);
         break;
     default:
         if (Key) Message = InventoryText(L, Key);
@@ -253,4 +355,5 @@ void WowLuaApi::DispatchInventoryFailure(lua_State* L, const FWowInventoryFailur
 #else
 void WowLuaApi::RegisterInventoryFailureApi(lua_State*) {}
 void WowLuaApi::DispatchInventoryFailure(lua_State*, const FWowInventoryFailure&) {}
+bool WowLuaApi::DispatchItemBindPrompt(lua_State*, EWowItemBindPrompt, uint32) { return false; }
 #endif

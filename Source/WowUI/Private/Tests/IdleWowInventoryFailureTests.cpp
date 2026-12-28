@@ -55,6 +55,10 @@ bool FIdleWowInventoryFailureTest::RunTest(const FString&)
 
     if (!Lua.ExecuteString(TEXT(R"LUA(
         InventoryErrors, InventoryUnlocks, InventoryPrompts = {}, {}, {}
+        -- This fixture loads the error frame only. Model UIParent's assignment of the popup token.
+        function StaticPopup_FindVisible(which)
+            if which == 'AUTOEQUIP_BIND' and not BlockInventoryPopup then return {data=InventoryPrompts[#InventoryPrompts]} end
+        end
         local probe=CreateFrame('Frame')
         probe:RegisterEvent('UI_ERROR_MESSAGE')
         probe:RegisterEvent('ITEM_UNLOCKED')
@@ -124,6 +128,9 @@ bool FIdleWowInventoryFailureTest::RunTest(const FString&)
             CancelPendingEquip(InventoryPrompts[1]); assert(not CursorHasItem() and GetContainerItemID(0,1)==2572)
         )LUA")));
 
+    Lua.ExecuteString(TEXT("BlockInventoryPopup=true"));
+    Send(FWowInventoryFailure::BindConfirm, 0, {1, 0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    TestTrue(TEXT("An unavailable popup releases the cursor"), Lua.ExecuteString(TEXT("assert(#InventoryPrompts==2 and not CursorHasItem())")));
     TestTrue(TEXT("The dead-panel error uses the stock localized one-string event and UIErrorsFrame"),
         Lua.ExecuteString(TEXT(R"LUA(
             local events = {}

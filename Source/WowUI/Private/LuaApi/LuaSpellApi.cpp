@@ -1,6 +1,7 @@
 #include "LuaApiRegistry.h"
 #include "../WowModifiedClicks.h"
 #include "WowConnectionManager.h"
+#include "WowOpcodes.h"
 #include "WowEntityManager.h"
 #include "WowFrameManager.h"
 #include "WowEventSystem.h"
@@ -24,6 +25,9 @@ extern "C" {
 }
 namespace
 {
+constexpr uint32 MountSkill = 777;
+constexpr uint32 CritterSkill = 778;
+
 int32 ProgressionRank(const FSpellDbcEntry& S)
 {
     return S.ProgressionRank();
@@ -31,7 +35,7 @@ int32 ProgressionRank(const FSpellDbcEntry& S)
 bool VisibleInBook(const FSpellDbcEntry& S)
 {
     if((S.Attributes&0xa0) || (S.AttributesEx4&0x8000) || S.EffectApplyAuraName[0]==78) return false;
-    if(const auto* Abilities=FDbcStore::Get().SpellBook().Abilities(S.ID)) for(const auto& A:*Abilities) if(A.Skill==777 || A.Skill==778) return false;
+    if(const auto* Abilities=FDbcStore::Get().SpellBook().Abilities(S.ID)) for(const auto& A:*Abilities) if(A.Skill==MountSkill || A.Skill==CritterSkill) return false;
     return true;
 }
 void RegisterSpell(lua_State* L,const char* Name,lua_CFunction Function) { lua_pushcfunction(L,Function); lua_setglobal(L,Name); }
@@ -57,10 +61,30 @@ TArray<uint32> CompanionsForSkill(FWowLuaContext* C, uint32 Skill)
         for(const auto& A:*Abilities) if(A.Skill==Skill && FDbcStore::Get().Spells().GetById(Id)) { Result.Add(Id); break; }
     Result.Sort([](uint32 A,uint32 B){return FDbcStore::Get().Spells().GetById(A)->SpellName<FDbcStore::Get().Spells().GetById(B)->SpellName;}); return Result;
 }
-TArray<uint32> Companions(lua_State* L)
+uint32 ReadCompanionSkill(lua_State* L)
 {
-    const FString Kind = UTF8_TO_TCHAR(luaL_checkstring(L, 1));
-    return CompanionsForSkill(WowLuaApi::GetContext(L), Kind == TEXT("MOUNT") ? 777 : Kind == TEXT("CRITTER") ? 778 : 0);
+    const char* Kind = lua_tostring(L, 1);
+    if (!Kind) return 0;
+    if (FCStringAnsi::Stricmp(Kind, "MOUNT") == 0) return MountSkill;
+    if (FCStringAnsi::Stricmp(Kind, "CRITTER") == 0) return CritterSkill;
+    return 0;
+}
+
+uint32 ResolveCompanionSpell(lua_State* L, const char* Usage)
+{
+    const uint32 Skill = ReadCompanionSkill(L);
+    const double Slot = lua_tonumber(L, 2);
+    // Test the representation before comparing with zero. Optimized Win64
+    // builds can take the equality branch for an unordered comparison.
+    if (Skill && !FMath::IsFinite(Slot)) return 0;
+    if (!Skill || Slot == 0)
+    {
+        luaL_error(L, "%s", Usage);
+        return 0;
+    }
+
+    const auto List = CompanionsForSkill(WowLuaApi::GetContext(L), Skill);
+    return Slot >= 1 && Slot < List.Num() + 1.0 ? List[static_cast<int32>(Slot) - 1] : 0;
 }
 FWowSpellBookView* Book(FWowLuaContext* C)
 {
@@ -583,22 +607,28 @@ int WowLuaApi::SetAuraTooltip(lua_State* L,const char* DefaultFilter)
     }
     return 0;
 }
-int WowLuaApi::PushCursorSpellInfo(lua_State* L, uint32 SpellId)
+int WowLuaApi::PushCompanionSpellInfo(lua_State* L, uint32 SpellId)
 {
-    auto* Context = GetContext(L);
-    // The cursor keeps the stable spell ID for the server. Lua needs the
-    // current one-based slot in the same list that the spell book displays.
     if (const auto* Abilities = FDbcStore::Get().SpellBook().Abilities(SpellId))
     {
         for (const auto& Ability : *Abilities)
         {
-            if (Ability.Skill != 777 && Ability.Skill != 778) continue;
+            if (Ability.Skill != MountSkill && Ability.Skill != CritterSkill) continue;
             lua_pushliteral(L, "companion");
-            lua_pushinteger(L, CompanionsForSkill(Context, Ability.Skill).Find(SpellId) + 1);
-            lua_pushstring(L, Ability.Skill == 777 ? "MOUNT" : "CRITTER");
+            lua_pushinteger(L, CompanionsForSkill(GetContext(L), Ability.Skill).Find(SpellId) + 1);
+            lua_pushstring(L, Ability.Skill == MountSkill ? "MOUNT" : "CRITTER");
             return 3;
         }
     }
+    return 0;
+}
+
+int WowLuaApi::PushCursorSpellInfo(lua_State* L, uint32 SpellId)
+{
+    const int CompanionInfoCount = PushCompanionSpellInfo(L, SpellId);
+    if (CompanionInfoCount) return CompanionInfoCount;
+
+    auto* Context = GetContext(L);
     const auto* Player = Book(Context);
     int32 Slot = Player ? Player->Spells.Find(SpellId) : INDEX_NONE;
     bool bPet = false;
@@ -643,17 +673,91 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         lua_pushboolean(S, !bCancel || !(Spell->Attributes & 0x80000000u));
         return 3;
     });
-    RegisterSpell(L,"GetNumCompanions",[](lua_State* S)->int { lua_pushinteger(S,Companions(S).Num()); return 1; });
-    RegisterSpell(L,"GetCompanionInfo",[](lua_State* S)->int {
-        const auto List=Companions(S); const int32 I=luaL_checkinteger(S,2)-1; if(!List.IsValidIndex(I)) { lua_pushnil(S); return 1; }
-        const auto* Spell=FDbcStore::Get().Spells().GetById(List[I]); uint32 Creature=0; for(int32 N=0;N<3;++N) if(Spell->Effect[N]==28 || Spell->EffectApplyAuraName[N]==78) Creature=Spell->EffectMiscValue[N];
-        const auto* Icon=FDbcStore::Get().SpellIcons().GetById(Spell->SpellIconID); auto* C=GetContext(S); const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; bool Active=false;
-        if(P) { for(const auto& Aura:P->Auras) Active|=Aura.bActive && Aura.SpellId==List[I]; const auto* Critter=C->EntityManager->Find(P->GetField64(UnitField::CRITTER)); Active|=Critter && Critter->Entry==Creature; }
-        lua_pushinteger(S,Creature); lua_pushstring(S,TCHAR_TO_UTF8(*Spell->SpellName)); lua_pushinteger(S,List[I]); lua_pushstring(S,Icon?TCHAR_TO_UTF8(*Icon->TexturePath):""); lua_pushboolean(S,Active); return 5;
+    RegisterSpell(L, "GetNumCompanions", [](lua_State* S) -> int {
+        const uint32 Skill = ReadCompanionSkill(S);
+        if (!Skill) return luaL_error(S, "Usage: GetNumCompanions(type)");
+        lua_pushinteger(S, CompanionsForSkill(GetContext(S), Skill).Num());
+        return 1;
     });
-    RegisterSpell(L,"CallCompanion",[](lua_State* S)->int { const auto List=Companions(S); const int32 I=luaL_checkinteger(S,2)-1; auto* C=GetContext(S); if(List.IsValidIndex(I)) C->ConnectionManager->SendCastSpell(List[I],C->EntityManager->LocalPlayerGuid); return 0; });
-    RegisterSpell(L,"DismissCompanion",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) { const FString Kind=UTF8_TO_TCHAR(luaL_checkstring(S,1)); if(Kind==TEXT("MOUNT")) C->ConnectionManager->SendRawPacket(0x375,{}); else if(Kind==TEXT("CRITTER")) { const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const uint64 Guid=P?P->GetField64(UnitField::CRITTER):0; if(Guid) { TArray<uint8> Data; Data.Append(reinterpret_cast<const uint8*>(&Guid),8); C->ConnectionManager->SendRawPacket(0x48D,Data); } } } return 0; });
-    RegisterSpell(L,"GetCompanionCooldown",[](lua_State* S)->int { const auto List=Companions(S); const int32 I=luaL_checkinteger(S,2)-1; return PushSpellCooldown(S,List.IsValidIndex(I)?List[I]:0); });
+    RegisterSpell(L, "GetCompanionInfo", [](lua_State* S) -> int {
+        const uint32 SpellId = ResolveCompanionSpell(S, "Usage: GetCompanionInfo(type, index)");
+        if (!SpellId) return 0;
+
+        const auto& Dbc = FDbcStore::Get();
+        const auto* Spell = Dbc.Spells().GetById(SpellId);
+        uint32 Creature = 0;
+        for (int32 Effect = 0; Effect < 3; ++Effect)
+            if (Spell->Effect[Effect] == 28 || Spell->EffectApplyAuraName[Effect] == 78) Creature = Spell->EffectMiscValue[Effect];
+        const auto* Context = GetContext(S);
+        const auto* Player = Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+        const bool bMount = ReadCompanionSkill(S) == MountSkill;
+        bool bActive = false;
+        if (Player && bMount)
+        {
+            bActive = Player->Auras.ContainsByPredicate([SpellId](const auto& Aura) {
+                return Aura.bActive && Aura.SpellId == SpellId;
+            });
+        }
+        else if (Player && Creature)
+        {
+            // Creature GUIDs carry their template entry before the separate object-create packet.
+            const uint64 Critter = Player->GetField64(UnitField::CRITTER);
+            bActive = static_cast<uint32>((Critter >> 24) & 0x00FFFFFFu) == Creature;
+        }
+        const auto* Icon = Dbc.SpellIcons().GetById(bActive && Spell->ActiveIconID ? Spell->ActiveIconID : Spell->SpellIconID);
+        lua_pushinteger(S, Creature);
+        lua_pushstring(S, TCHAR_TO_UTF8(*Spell->SpellName));
+        lua_pushinteger(S, SpellId);
+        lua_pushstring(S, Icon ? TCHAR_TO_UTF8(*Icon->TexturePath) : "");
+        if (bActive) lua_pushinteger(S, 1);
+        else lua_pushnil(S);
+        return 5;
+    });
+    RegisterSpell(L, "PickupCompanion", [](lua_State* S) -> int {
+        const uint32 SpellId = ResolveCompanionSpell(S, "Usage: PickupCompanion(type, index)");
+        auto* Context = GetContext(S);
+        if (!SpellId || !Context || !Context->ConnectionManager) return 0;
+
+        auto& Connection = *Context->ConnectionManager;
+        const bool bHadSpell = Connection.HasCursorSpellPayload();
+        ClearGuildBankItemCursor(Context);
+        if (Connection.HasCursorPayload()) Connection.ClearCursorPayload();
+        if (!bHadSpell) Connection.PickupSpellCursor(SpellId);
+        return 0;
+    });
+    RegisterSpell(L, "CallCompanion", [](lua_State* S) -> int {
+        const uint32 SpellId = ResolveCompanionSpell(S, "Usage: CallCompanion(type, index)");
+        auto* Context = GetContext(S);
+        if (SpellId && Context && Context->ConnectionManager && Context->EntityManager)
+        {
+            Context->ConnectionManager->SendCastSpell(SpellId, Context->EntityManager->LocalPlayerGuid);
+        }
+        return 0;
+    });
+    RegisterSpell(L, "DismissCompanion", [](lua_State* S) -> int {
+        const uint32 Skill = ReadCompanionSkill(S);
+        if (!Skill) return luaL_error(S, "Usage: DismissCompanion(type)");
+        auto* Context = GetContext(S);
+        if (!Context || !Context->ConnectionManager) return 0;
+        if (Skill == MountSkill)
+        {
+            Context->ConnectionManager->PacketHandler.RequestDismount();
+            return 0;
+        }
+        const auto* Player = Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+        const uint64 Guid = Player ? Player->GetField64(UnitField::CRITTER) : 0;
+        if (Guid)
+        {
+            TArray<uint8> Data;
+            Data.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+            Context->ConnectionManager->SendRawPacket(WowOpcode::CMSG_DISMISS_CRITTER, Data);
+        }
+        return 0;
+    });
+    RegisterSpell(L, "GetCompanionCooldown", [](lua_State* S) -> int {
+        const uint32 Id = ResolveCompanionSpell(S, "Usage: GetCompanionCooldown(type, index)");
+        return Id ? PushSpellCooldown(S, Id) : 0;
+    });
     RegisterSpell(L,"GetNumSpellTabs",[](lua_State* S)->int { const auto* B=Book(GetContext(S)); lua_pushinteger(S,B?B->Tabs.Num():0); return 1; });
     RegisterSpell(L,"GetSpellTabInfo",[](lua_State* S)->int {
         const auto* B=Book(GetContext(S)); const int32 I=luaL_optinteger(S,1,1)-1;

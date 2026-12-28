@@ -16,6 +16,15 @@ bool LoadLooseAddonForAutomation(const FString& Name, const FString& Root, FWowL
 
 namespace
 {
+bool WriteFixtureAddon(const FString& Root, const FString& Name, const FString& Metadata, const FString& Code)
+{
+    const FString Directory = FPaths::Combine(Root, TEXT("Interface"), TEXT("AddOns"), Name);
+    return IFileManager::Get().MakeDirectory(*Directory, true)
+        && FFileHelper::SaveStringToFile(TEXT("## Interface: 30300\n") + Metadata + TEXT("Test.lua\n"),
+            *FPaths::Combine(Directory, Name + TEXT(".toc")))
+        && FFileHelper::SaveStringToFile(Code, *FPaths::Combine(Directory, TEXT("Test.lua")));
+}
+
 struct FAddonTestUi
 {
     FWowLuaVM Lua;
@@ -117,23 +126,15 @@ bool FHudAddonStateDependencies::RunTest(const FString&)
         TEXT("AddonDeps-") + FGuid::NewGuid().ToString(EGuidFormats::Digits));
     auto& Files = IFileManager::Get();
     ON_SCOPE_EXIT { Files.DeleteDirectory(*Root, false, true); };
-    const auto WriteAddon = [&](const FString& Name, const FString& Metadata, const FString& Code)
-    {
-        const FString Directory = FPaths::Combine(Root, TEXT("Interface"), TEXT("AddOns"), Name);
-        return Files.MakeDirectory(*Directory, true)
-            && FFileHelper::SaveStringToFile(TEXT("## Interface: 30300\n") + Metadata + TEXT("Test.lua\n"),
-                *FPaths::Combine(Directory, Name + TEXT(".toc")))
-            && FFileHelper::SaveStringToFile(Code, *FPaths::Combine(Directory, TEXT("Test.lua")));
-    };
     if (!TestTrue(TEXT("Prepare only owned fixture files"),
-        WriteAddon(TEXT("QaAddonBase"), TEXT("## DefaultState: disabled\n"), TEXT(R"LUA(
+        WriteFixtureAddon(Root, TEXT("QaAddonBase"), TEXT("## DefaultState: disabled\n"), TEXT(R"LUA(
             BaseRuns=(BaseRuns or 0)+1
             local began,done=IsAddOnLoaded('qaaddonbase')
             BaseBegan=began
             BaseFinished=done
             BaseReopened,BaseReopenReason=LoadAddOn('QaAddonBase')
         )LUA"))
-        && WriteAddon(TEXT("QaAddonDependent"), TEXT("## RequiredDeps: QaAddonBase\n## LoadOnDemand: 1\n"),
+        && WriteFixtureAddon(Root, TEXT("QaAddonDependent"), TEXT("## RequiredDeps: QaAddonBase\n## LoadOnDemand: 1\n"),
             TEXT("DependentRuns=(DependentRuns or 0)+1")))) return false;
 
     FAddonTestUi Ui;
@@ -178,16 +179,14 @@ bool FHudAddonSavedVariables::RunTest(const FString&)
 
     FWowSavedVariables::SetIdentity(Account, TEXT("Offline"), TEXT("First"));
     const FString Name = TEXT("QaSavedAddon");
-    FWowTocData Toc;
-    Toc.SavedVariables.Add(TEXT("QaAddonAccountValue"));
-    Toc.SavedVariablesPerCharacter.Add(TEXT("QaAddonCharacterValue"));
-    const auto Load = [&](FAddonTestUi& Ui)
-    {
-        FWowSavedVariables::LoadForAddon(Ui.Lua.GetState(), Name, Toc);
-    };
+    if (!WriteFixtureAddon(Sandbox, Name,
+        TEXT("## SavedVariables: QaAddonAccountValue\n## SavedVariablesPerCharacter: QaAddonCharacterValue\n"),
+        TEXT("QaAddonAccountValue=4; QaAddonCharacterValue=5"))) return false;
+    const auto Load = [&](FAddonTestUi& Ui) { return LoadLooseAddonForAutomation(Name, Sandbox, Ui.Lua); };
     {
         FAddonTestUi Active;
-        FWowSavedVariables::RegisterAddon(Active.Lua.GetState(), Name, Toc);
+        if (!Load(Active) || !Active.Lua.ExecuteString(TEXT("assert(QaAddonAccountValue==4 and QaAddonCharacterValue==5)")))
+            return false;
         if (!Active.Lua.ExecuteString(TEXT("QaAddonAccountValue=42; QaAddonCharacterValue=19"))) return false;
         FWowSavedVariables::SaveAll(Active.Lua.GetState());
 
@@ -196,7 +195,7 @@ bool FHudAddonSavedVariables::RunTest(const FString&)
         FAddonTestUi Disabled;
         if (!Disabled.Lua.ExecuteString(TEXT("QaAddonAccountValue=7; QaAddonCharacterValue=9"))) return false;
         FWowSavedVariables::SaveAll(Disabled.Lua.GetState());
-        Load(Disabled);
+        if (!Load(Disabled)) return false;
         TestTrue(TEXT("Reloading without the addon preserves both stored scopes"),
             Disabled.Lua.ExecuteString(TEXT("assert(QaAddonAccountValue==42 and QaAddonCharacterValue==19)")));
 
@@ -205,8 +204,7 @@ bool FHudAddonSavedVariables::RunTest(const FString&)
     }
 
     FAddonTestUi Restored;
-    if (!Restored.Lua.ExecuteString(TEXT("QaAddonAccountValue=4; QaAddonCharacterValue=5"))) return false;
-    Load(Restored);
+    if (!Load(Restored)) return false;
     return TestTrue(TEXT("Explicit nil overrides addon initialization after another reload"),
         Restored.Lua.ExecuteString(TEXT("assert(QaAddonAccountValue==nil and QaAddonCharacterValue==nil)")));
 }

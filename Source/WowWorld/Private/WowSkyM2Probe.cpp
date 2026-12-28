@@ -294,7 +294,7 @@ bool FWowSkyM2Probe::LoadModel(const FWowSkyboxLayer& Layer)
     return true;
 }
 
-void FWowSkyM2Probe::CopyBase(const FView& View)
+void FWowSkyM2Probe::CopyBase(const FView& View, bool bIncludeInCapture)
 {
     if (!View.Draw.bDrawBase) return;
     const auto Parts = {Owner.SkydomeMesh.Get(), Owner.CloudMesh.Get(), Owner.SunDiscMesh.Get(),
@@ -304,6 +304,9 @@ void FWowSkyM2Probe::CopyBase(const FView& View)
     {
         auto& Slot = BaseCopies[Index++];
         if (!Source || !Source->IsVisible()) continue;
+        auto* Material = Source == Owner.SkydomeMesh.Get() ? Owner.SkydomeMaterial.Get() : Source->GetMaterial(0);
+        auto Transform = Source->GetComponentTransform();
+        Transform.AddToTranslation(-View.Eye);
         if (!Slot.IsValid())
         {
             auto* Copy = NewObject<UStaticMeshComponent>(&Owner, NAME_None, RF_Transient);
@@ -317,15 +320,18 @@ void FWowSkyM2Probe::CopyBase(const FView& View)
             Copy->bAffectDynamicIndirectLighting = false;
             Copy->SetVisibleInSceneCaptureOnly(true);
             Copy->SetTranslucentSortPriority(-128 + Source->TranslucencySortPriority);
+            Copy->SetMaterial(0, Material);
+            Copy->SetWorldTransform(Transform);
             Copy->RegisterComponent();
             Slot = Copy;
         }
-        auto* Copy = Slot.Get();
-        Copy->SetMaterial(0, Source == Owner.SkydomeMesh.Get() ? Owner.SkydomeMaterial.Get() : Source->GetMaterial(0));
-        auto Transform = Source->GetComponentTransform();
-        Transform.AddToTranslation(-View.Eye);
-        Copy->SetWorldTransform(Transform);
-        Capture->ShowOnlyComponent(Copy);
+        else
+        {
+            auto* Copy = Slot.Get();
+            if (Copy->GetMaterial(0) != Material) Copy->SetMaterial(0, Material);
+            Copy->SetWorldTransform(Transform);
+        }
+        if (bIncludeInCapture) Capture->ShowOnlyComponent(Slot.Get());
     }
 }
 
@@ -584,7 +590,9 @@ void FWowSkyM2Probe::UpdateContinuous(const FView& View)
 void FWowSkyM2Probe::PrepareCapture(const FView& View, bool bWithoutBase)
 {
     Capture->ShowOnlyComponents.Reset();
-    if (!bWithoutBase) CopyBase(View);
+    // Register the fully configured base before the models-only ticket.
+    // Its visibility in that ticket is still limited by the show-only list.
+    CopyBase(View, !bWithoutBase);
     for (int32 Index = 0; Index < View.Draw.Layers.Num(); ++Index)
     {
         const auto& Layer = View.Draw.Layers[Index];

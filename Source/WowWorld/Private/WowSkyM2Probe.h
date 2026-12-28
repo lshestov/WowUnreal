@@ -71,7 +71,7 @@ private:
     void UpdateContinuous(const FView& View);
     void Enqueue(const FView& View, bool bWithoutBase);
     void ReleaseCapture();
-    void CopyBase(const FView& View);
+    void CopyBase(const FView& View, bool bIncludeInCapture);
     void SetComposited(bool bEnabled);
     void Restore(const TCHAR* Reason);
     void LogState(const TCHAR* State, const FView* View = nullptr);

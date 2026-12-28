@@ -1,0 +1,135 @@
+{
+  "description": "Drag a cat and a horse through both stock companion tabs and put each on the action bar. Check cursor identity, second pickup, server writes and removal.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpells": [
+    10673,
+    470
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "place-critter",
+      "opcode": "0128",
+      "direction": "tx",
+      "phase": "place-critter",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "place-mount",
+      "opcode": "0128",
+      "direction": "tx",
+      "phase": "place-mount",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "remove-actions",
+      "opcode": "0128",
+      "direction": "tx",
+      "phase": "remove-actions",
+      "minCount": 2,
+      "maxCount": 2
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame:IsVisible() and GetNumCompanions('MOUNT')==1 and GetNumCompanions('CRITTER')==1",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not HasAction(11) and not HasAction(12) and not GetCursorInfo()); ToggleCharacter('PetPaperDollFrame'); PetPaperDollFrame_SetTab(2)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PetPaperDollFrame:IsVisible() and PetPaperDollFrameCompanionFrame.mode=='CRITTER' and CompanionButton1:IsVisible() and select(3,GetCompanionInfo('CRITTER',1))==10673",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "tab-critter"
+    },
+    {
+      "op": "lua",
+      "code": "local b=CompanionButton1; local d=assert(b:GetScript('OnDragStart')); d(b); local kind,index,book=GetCursorInfo(); assert(kind=='companion' and index==1 and book=='CRITTER' and CursorHasSpell()); PickupCompanion('CRITTER',2); assert(GetCursorInfo()=='companion'); PickupCompanion('CRITTER',1); assert(not GetCursorInfo()); d(b); assert(CursorHasSpell()); PickupCompanion('MOUNT',1); assert(not GetCursorInfo()); d(b); assert(CursorHasSpell())"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE place-critter')"
+    },
+    {
+      "op": "lua",
+      "code": "PlaceAction(11); local kind,index,book,id=GetActionInfo(11); assert(kind=='companion' and index==1 and book=='CRITTER' and id==10673 and not GetCursorInfo(),tostring(kind)..' '..tostring(index)..' '..tostring(book)..' '..tostring(id))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ActionButton11:IsVisible() and HasAction(11) and GetActionTexture(11)~=nil",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "PetPaperDollFrame_SetTab(3)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PetPaperDollFrame:IsVisible() and PetPaperDollFrameCompanionFrame.mode=='MOUNT' and CompanionButton1:IsVisible() and select(3,GetCompanionInfo('MOUNT',1))==470",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "tab-mount"
+    },
+    {
+      "op": "lua",
+      "code": "local b=CompanionButton1; local d=assert(b:GetScript('OnDragStart')); d(b); local kind,index,book=GetCursorInfo(); assert(kind=='companion' and index==1 and book=='MOUNT' and CursorHasSpell()); PickupCompanion('MOUNT',2); assert(GetCursorInfo()=='companion'); PickupCompanion('MOUNT',1); assert(not GetCursorInfo()); d(b); assert(CursorHasSpell()); PickupCompanion('CRITTER',1); assert(not GetCursorInfo()); d(b); assert(CursorHasSpell())"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE place-mount')"
+    },
+    {
+      "op": "lua",
+      "code": "PlaceAction(12); local kind,index,book,id=GetActionInfo(12); assert(kind=='companion' and index==1 and book=='MOUNT' and id==470 and not GetCursorInfo(),tostring(kind)..' '..tostring(index)..' '..tostring(book)..' '..tostring(id))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ActionButton12:IsVisible() and HasAction(12) and GetActionTexture(12)~=nil",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "ToggleCharacter('PetPaperDollFrame')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not PetPaperDollFrame:IsVisible() and ActionButton11:IsVisible() and ActionButton12:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "both-actions"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE remove-actions')"
+    },
+    {
+      "op": "lua",
+      "code": "for i,k in ipairs({'CRITTER','MOUNT'}) do PickupAction(10+i); local t,n,b=GetCursorInfo(); assert(t=='companion' and n==1 and b==k); ClearCursor(); assert(not HasAction(10+i) and not GetCursorInfo()) end"
+    }
+  ]
+}

@@ -1,0 +1,170 @@
+{
+  "description": "Use a real Renew on a disposable human priest. Releasing Alt before the base F10 binding keeps self-cast, while an exact Alt-F10 binding consumes Alt and casts on the selected friendly mage.",
+  "qaClass": 5,
+  "qaLevel": 14,
+  "qaGm": false,
+  "qaSpells": [
+    139
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "nothing-while-alt-binding-held",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "alt-held",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-self-cast-after-alt-release",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "alt-released-first",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "one-ally-cast-when-alt-is-consumed",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "alt-consumed-by-chord",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "exactly-two-cast-requests",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 2,
+      "maxCount": 2
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "peer_start",
+      "timeout": 40
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "timeout": 25
+    },
+    {
+      "op": "peer_target",
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsPlayer('target') and UnitName('target')==QAUiPeerName and UnitCanAssist('player','target') and IsSpellKnown(139) and not InCombatLockdown()",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='PRIEST'); local q={player=assert(UnitGUID('player')),ally=assert(UnitGUID('target')),casts={},owner=CreateFrame('Frame',nil,UIParent),observer=CreateFrame('Frame',nil,UIParent),selfcast=GetModifiedClick('SELFCAST'),auto=GetCVar('autoSelfCast')}; QARenewModifiers=q; assert(q.player~=q.ally); SetModifiedClick('SELFCAST','ALT'); SetCVar('autoSelfCast','0'); assert(GetModifiedClick('SELFCAST')=='ALT' and not SpellIsTargeting()); q.observer:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED'); q.observer:SetScript('OnEvent',function(_,_,...) local _,kind,source,_,_,recipient,_,_,spell=...; if kind=='SPELL_CAST_SUCCESS' and source==q.player and spell==139 then table.insert(q.casts,recipient); print('QA_RENEW_MODIFIER_TARGET '..recipient) end end); SetOverrideBindingSpell(q.owner,true,'F10',GetSpellInfo(139)); assert(GetBindingAction('F10',true)=='SPELL '..GetSpellInfo(139) and GetBindingAction('ALT-F10',true)==''); print('QA_MOVE alt-held')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftAlt",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "press"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.2
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsAltKeyDown() and #QARenewModifiers.casts==0)"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftAlt",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not IsAltKeyDown() and #QARenewModifiers.casts==0); print('QA_MOVE alt-released-first')"
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "#QARenewModifiers.casts==1 and QARenewModifiers.casts[1]==QARenewModifiers.player and UnitGUID('target')==QARenewModifiers.ally and not SpellIsTargeting()",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "renew-self-with-mage-selected"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.9
+    },
+    {
+      "op": "lua",
+      "code": "local q=QARenewModifiers; SetOverrideBindingSpell(q.owner,true,'ALT-F10',GetSpellInfo(139)); assert(GetBindingAction('ALT-F10',true)=='SPELL '..GetSpellInfo(139)); print('QA_MOVE alt-consumed-by-chord')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftAlt",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "press"
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsAltKeyDown() and #QARenewModifiers.casts==1)"
+    },
+    {
+      "op": "input_key",
+      "name": "F10",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "#QARenewModifiers.casts==2 and QARenewModifiers.casts[2]==QARenewModifiers.ally and UnitGUID('target')==QARenewModifiers.ally and not SpellIsTargeting()",
+      "timeout": 12
+    },
+    {
+      "op": "input_key",
+      "name": "LeftAlt",
+      "event": "release"
+    },
+    {
+      "op": "capture",
+      "name": "renew-mage-with-alt-consumed"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QARenewModifiers; assert(#q.casts==2 and not IsAltKeyDown()); q.observer:UnregisterAllEvents(); ClearOverrideBindings(q.owner); SetModifiedClick('SELFCAST',q.selfcast); SetCVar('autoSelfCast',q.auto); ClearTarget()"
+    },
+    {
+      "op": "peer_cleanup",
+      "timeout": 30
+    }
+  ],
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 14,
+  "peerOffset": 3
+}

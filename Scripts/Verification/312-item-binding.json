@@ -1,0 +1,399 @@
+{
+  "description": "Use real unbound Worn Troll Dice and robe instances on a disposable human warrior. Cancel and accept the stock dialogs, verify server-owned binding, and cover auto-equip, reverse drag, explicit slot and ordinary equipment.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "use-open-sends-no-use",
+      "opcode": "00AB",
+      "phase": "use-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "use-cancel-ignores-later-confirm",
+      "opcode": "00AB",
+      "phase": "use-cancel",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "use-escape-cancels-request",
+      "phase": "use-escape",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "use-reload-cancels-request",
+      "phase": "use-reload",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "use-reopen-sends-no-use",
+      "opcode": "00AB",
+      "phase": "use-reopen",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "use-accept-once",
+      "opcode": "00AB",
+      "phase": "use-accept",
+      "direction": "tx",
+      "minBytes": 24,
+      "maxBytes": 24,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "already-bound-use-direct",
+      "opcode": "00AB",
+      "phase": "use-bound",
+      "direction": "tx",
+      "minBytes": 24,
+      "maxBytes": 24,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "autoequip-open-sends-no-equip",
+      "opcode": "010A",
+      "phase": "auto-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "autoequip-cancel-sends-no-equip",
+      "opcode": "010A",
+      "phase": "auto-cancel",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "autoequip-reopen-sends-no-equip",
+      "opcode": "010A",
+      "phase": "auto-reopen",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "autoequip-accept-once",
+      "opcode": "010A",
+      "phase": "auto-accept",
+      "direction": "tx",
+      "minBytes": 2,
+      "maxBytes": 2,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "reverse-swap-open-sends-no-swap",
+      "opcode": "010C",
+      "phase": "reverse-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "reverse-swap-accept-once",
+      "opcode": "010C",
+      "phase": "reverse-accept",
+      "direction": "tx",
+      "minBytes": 4,
+      "maxBytes": 4,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "explicit-slot-open-sends-no-equip",
+      "opcode": "010F",
+      "phase": "slot-open",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "explicit-slot-accept-once",
+      "opcode": "010F",
+      "phase": "slot-accept",
+      "direction": "tx",
+      "minBytes": 9,
+      "maxBytes": 9,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "ordinary-equip-direct",
+      "opcode": "010A",
+      "phase": "ordinary-equip",
+      "direction": "tx",
+      "minBytes": 2,
+      "maxBytes": 2,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "use-completes",
+      "direction": "rx",
+      "opcode": "0132",
+      "phase": "use-accept",
+      "minCount": 1
+    },
+    {
+      "name": "only-two-use-requests",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 2,
+      "maxCount": 2
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitIsDeadOrGhost('player')); QAChest=GetInventorySlotInfo('ChestSlot'); QALegs=GetInventorySlotInfo('LegsSlot'); QABindStart=GetInventoryItemID('player',QAChest); function QABindSlot(id) for b=0,4 do for s=1,GetContainerNumSlots(b) do if GetContainerItemID(b,s)==id then return b,s end end end end; function QABindClick(which,button) local p=assert(StaticPopup_FindVisible(which)); assert(_G[p:GetName()..'Button'..button]):Click() end; function QABindTooltip(id,expected,equipped) GameTooltip:SetOwner(UIParent,'ANCHOR_NONE'); if equipped then GameTooltip:SetInventoryItem('player',equipped) else local b,s=QABindSlot(id); if not b then return false end; GameTooltip:SetBagItem(b,s) end; local ok=false; for i=1,GameTooltip:NumLines() do local line=_G['GameTooltipTextLeft'..i]; if line and line:GetText()==expected then ok=true end end; GameTooltip:Hide(); return ok end; for _,id in ipairs({36862,2572,6238,6241,10045}) do SendChatMessage('.additem '..id..' 1','SAY') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QABindTooltip(36862,ITEM_BIND_ON_USE) and QABindTooltip(2572,ITEM_BIND_ON_EQUIP) and QABindTooltip(6238,ITEM_BIND_ON_EQUIP) and QABindTooltip(6241,ITEM_BIND_ON_EQUIP) and QABindSlot(10045)",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "OpenBackpack()"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE use-open'); UseContainerItem(QABindSlot(36862))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('USE_BIND') and QABindTooltip(36862,ITEM_BIND_ON_USE)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-use-bind"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE use-cancel'); QABindClick('USE_BIND',2); assert(type(ConfirmBindOnUse)=='function'); ConfirmBindOnUse(); assert(not StaticPopup_FindVisible('USE_BIND'))"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QABindTooltip(36862,ITEM_BIND_ON_USE))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE use-escape'); TargetUnit('player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsUnit('target','player')",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "UseContainerItem(QABindSlot(36862))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('USE_BIND')",
+      "timeout": 12
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('USE_BIND') and UnitIsUnit('target','player') and not GameMenuFrame:IsShown()",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "ConfirmBindOnUse(); assert(QABindTooltip(36862,ITEM_BIND_ON_USE)); ClearTarget()"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE use-reload'); UseContainerItem(QABindSlot(36862))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('USE_BIND')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QABeforeBindReload=true; ReloadUI()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QABeforeBindReload and UnitName('player') and StaticPopup_FindVisible and not StaticPopup_FindVisible('USE_BIND')",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "ConfirmBindOnUse(); assert(UnitName('player'):match('^Uiq') and not UnitIsDeadOrGhost('player')); QAChest=GetInventorySlotInfo('ChestSlot'); QALegs=GetInventorySlotInfo('LegsSlot'); QABindStart=GetInventoryItemID('player',QAChest); function QABindSlot(id) for b=0,4 do for s=1,GetContainerNumSlots(b) do if GetContainerItemID(b,s)==id then return b,s end end end end; function QABindClick(which,button) local p=assert(StaticPopup_FindVisible(which)); assert(_G[p:GetName()..'Button'..button]):Click() end; function QABindTooltip(id,expected,equipped) GameTooltip:SetOwner(UIParent,'ANCHOR_NONE'); if equipped then GameTooltip:SetInventoryItem('player',equipped) else local b,s=QABindSlot(id); if not b then return false end; GameTooltip:SetBagItem(b,s) end; local ok=false; for i=1,GameTooltip:NumLines() do local line=_G['GameTooltipTextLeft'..i]; if line and line:GetText()==expected then ok=true end end; GameTooltip:Hide(); return ok end;  OpenBackpack()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QABindTooltip(36862,ITEM_BIND_ON_USE) and QABindTooltip(2572,ITEM_BIND_ON_EQUIP) and QABindTooltip(6238,ITEM_BIND_ON_EQUIP) and QABindTooltip(6241,ITEM_BIND_ON_EQUIP) and QABindSlot(10045)",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE use-reopen'); UseContainerItem(QABindSlot(36862))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('USE_BIND')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE use-accept'); QABindClick('USE_BIND',1); ConfirmBindOnUse()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('USE_BIND') and QABindTooltip(36862,ITEM_SOULBOUND) and select(2,GetContainerItemCooldown(QABindSlot(36862)))>0",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 11
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE use-bound'); UseContainerItem(QABindSlot(36862)); assert(not StaticPopup_FindVisible('USE_BIND'))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE auto-open'); UseContainerItem(QABindSlot(2572))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('AUTOEQUIP_BIND') and GetInventoryItemID('player',QAChest)==QABindStart and QABindTooltip(2572,ITEM_BIND_ON_EQUIP)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "02-autoequip-bind"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE auto-cancel'); QABindClick('AUTOEQUIP_BIND',2); assert(not StaticPopup_FindVisible('AUTOEQUIP_BIND'))"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.8
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetInventoryItemID('player',QAChest)==QABindStart and QABindTooltip(2572,ITEM_BIND_ON_EQUIP))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE auto-reopen'); UseContainerItem(QABindSlot(2572))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('AUTOEQUIP_BIND')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE auto-accept'); QABindClick('AUTOEQUIP_BIND',1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',QAChest)==2572 and QABindTooltip(2572,ITEM_SOULBOUND,QAChest)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE reverse-open'); PickupInventoryItem(QAChest); PickupContainerItem(QABindSlot(6238))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('EQUIP_BIND') and GetInventoryItemID('player',QAChest)==2572 and QABindTooltip(6238,ITEM_BIND_ON_EQUIP)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "03-swap-bind"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE reverse-accept'); QABindClick('EQUIP_BIND',1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',QAChest)==6238 and QABindTooltip(6238,ITEM_SOULBOUND,QAChest)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE slot-open'); EquipItemByName(6241,QAChest)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('EQUIP_BIND') and GetInventoryItemID('player',QAChest)==6238",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE slot-accept'); QABindClick('EQUIP_BIND',1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',QAChest)==6241 and QABindTooltip(6241,ITEM_SOULBOUND,QAChest)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ordinary-equip'); UseContainerItem(QABindSlot(10045)); assert(not StaticPopup_FindVisible('AUTOEQUIP_BIND') and not StaticPopup_FindVisible('EQUIP_BIND'))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',QALegs)==10045",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "04-items-confirmed"
+    }
+  ]
+}

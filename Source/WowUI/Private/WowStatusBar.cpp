@@ -161,10 +161,18 @@ void FWowFrameManager::UpdateStatusBarTexture(int64 Handle, bool bUpdateVisibili
     {
         if (bUpdateVisibility)
         {
-            if (auto* Layout = FindRegionLayout(Image)) Layout->bUnanchored = false;
-            UnanchoredRegions.Remove(State->Region);
-            Image->SetVisibility(GetStatusBarWidget(Handle)->GetPercent() > 0.f
-                ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+            if (auto* Layout = FindRegionLayout(Image))
+            {
+                Layout->bUnanchored = false;
+                UnanchoredRegions.Remove(State->Region);
+                if (GetStatusBarWidget(Handle)->GetPercent() > 0.f)
+                {
+                    if (Image->GetVisibility() == ESlateVisibility::Collapsed)
+                        Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+                    ApplyRegionDrawLayer(*Layout);
+                }
+                else Image->SetVisibility(ESlateVisibility::Collapsed);
+            }
         }
         InvalidateStatusBarFillLayout(State->Region);
     }

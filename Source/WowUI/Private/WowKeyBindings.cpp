@@ -3,12 +3,15 @@
 #include "WowEventSystem.h"
 #include "WowSavedVariables.h"
 #include "WowModifiedClicks.h"
+#include "WowFrameManager.h"
 
 #if __has_include("lua.h")
 extern "C" {
 #include "lua.h"
 #include "lauxlib.h"
 }
+DEFINE_LOG_CATEGORY_STATIC(LogWowKeyBindings, Log, All);
+
 namespace
 {
 struct FBinding { const char* Action; const char* Key; FKey Native; const char* SecondaryKey = ""; };
@@ -40,6 +43,170 @@ const TArray<FBinding>& Defaults()
         {"HEADER_VEHICLE","",{}},{"VEHICLEPREVSEAT","",{}},{"VEHICLENEXTSEAT","",{}}
     }; return Values;
 }
+enum class ESpecialBinding : uint8 { None, Click, Item, Macro, Spell };
+struct FSpecialBindingType
+{
+    const TCHAR* Prefix;
+    const char* LuaFunction;
+    ESpecialBinding Kind;
+};
+
+const FSpecialBindingType* SpecialType(const FString& Command)
+{
+    static constexpr FSpecialBindingType Types[] = {
+        {TEXT("CLICK "), nullptr, ESpecialBinding::Click},
+        {TEXT("ITEM "), "UseItemByName", ESpecialBinding::Item},
+        {TEXT("MACRO "), "RunMacro", ESpecialBinding::Macro},
+        {TEXT("SPELL "), "CastSpellByName", ESpecialBinding::Spell},
+    };
+    for (const auto& Type : Types)
+        if (Command.StartsWith(Type.Prefix)) return &Type;
+    return nullptr;
+}
+
+bool IsRegisteredCommand(const FString& Command)
+{
+    if (SpecialType(Command) || Command == TEXT("SCREENSHOT") || Command == TEXT("TOGGLEWORLDMAPSIZE"))
+        return true;
+    for (const auto& Default : Defaults())
+        if (!FCStringAnsi::Strstr(Default.Action, "HEADER_") && Command == UTF8_TO_TCHAR(Default.Action))
+            return true;
+    return false;
+}
+
+struct FOverrideBinding
+{
+    int64 Owner;
+    bool bPriority;
+    FString Command;
+};
+using FOverrideBindings = TMap<FString, TArray<FOverrideBinding>>;
+constexpr char OverrideBindingsKey[] = "IdleWowOverrideBindings";
+
+FOverrideBindings* OverrideBindings(lua_State* L)
+{
+    lua_getfield(L, LUA_REGISTRYINDEX, OverrideBindingsKey);
+    auto* Result = static_cast<FOverrideBindings*>(lua_touserdata(L, -1));
+    lua_pop(L, 1);
+    return Result;
+}
+
+void RegisterOverrideStorage(lua_State* L)
+{
+    if (OverrideBindings(L)) return;
+    new (lua_newuserdata(L, sizeof(FOverrideBindings))) FOverrideBindings();
+    lua_newtable(L);
+    lua_pushcfunction(L, [](lua_State* S) -> int
+    {
+        static_cast<FOverrideBindings*>(lua_touserdata(S, 1))->~FOverrideBindings();
+        return 0;
+    });
+    lua_setfield(L, -2, "__gc");
+    lua_setmetatable(L, -2);
+    lua_setfield(L, LUA_REGISTRYINDEX, OverrideBindingsKey);
+}
+
+const FString* OverrideAction(lua_State* L, const FString& Key)
+{
+    const auto* Overrides = OverrideBindings(L);
+    const auto* Entries = Overrides ? Overrides->Find(Key) : nullptr;
+    if (!Entries || Entries->IsEmpty()) return nullptr;
+    for (const auto& Entry : *Entries)
+        if (Entry.bPriority) return &Entry.Command;
+    return &(*Entries)[0].Command;
+}
+
+int64 CanonicalFrameHandle(lua_State* L, int32 Table)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (!lua_istable(L, Table) || !Context || !Context->FrameManager || !Context->EventSystem)
+        return INDEX_NONE;
+    Table = Table > 0 ? Table : lua_gettop(L) + Table + 1;
+    lua_pushliteral(L, "__handle");
+    lua_rawget(L, Table);
+    const int64 Handle = lua_type(L, -1) == LUA_TNUMBER ? lua_tointeger(L, -1) : INDEX_NONE;
+    lua_pop(L, 1);
+    if (!Context->FrameManager->GetFrameDef(Handle) || !Context->EventSystem->PushFrameObject(Handle, L))
+        return INDEX_NONE;
+    const bool bCanonical = lua_rawequal(L, Table, -1) != 0;
+    lua_pop(L, 1);
+    return bCanonical ? Handle : INDEX_NONE;
+}
+
+int64 OverrideOwner(lua_State* L)
+{
+    const int64 Direct = CanonicalFrameHandle(L, 1);
+    if (Direct != INDEX_NONE || !lua_istable(L, 1)) return Direct;
+
+    // RestrictedFrames passes a surrogate with the real frame at index one.
+    // Use the canonical handle so both representations update the same entry.
+    const int32 Top = lua_gettop(L);
+    lua_rawgeti(L, 1, 1);
+    int64 Owner = CanonicalFrameHandle(L, -1);
+    if (Owner != INDEX_NONE &&
+        (!lua_getmetatable(L, -1) || !lua_getmetatable(L, 1) || !lua_rawequal(L, -1, -2)))
+        Owner = INDEX_NONE;
+    lua_settop(L, Top);
+    return Owner;
+}
+
+bool BindingBool(lua_State* L, int32 Index)
+{
+    switch (lua_type(L, Index))
+    {
+        case LUA_TBOOLEAN: return lua_toboolean(L, Index) != 0;
+        case LUA_TNUMBER: return lua_tointeger(L, Index) != 0;
+        case LUA_TSTRING:
+        {
+            const char* Text = lua_tostring(L, Index);
+            return (*Text >= '1' && *Text <= '9') || *Text == 't' || *Text == 'T' ||
+                *Text == 'y' || *Text == 'Y' || FCStringAnsi::Stricmp(Text, "on") == 0 ||
+                FCStringAnsi::Stricmp(Text, "enabled") == 0;
+        }
+        default: return false;
+    }
+}
+
+int SetOverrideBinding(lua_State* L, const TCHAR* Prefix = TEXT(""), bool bClick = false)
+{
+    const int64 Owner = OverrideOwner(L);
+    if (Owner == INDEX_NONE) return luaL_argerror(L, 1, "frame owner expected");
+    const char* RawKey = luaL_checkstring(L, 3);
+    const char* RawCommand = *Prefix ? luaL_checkstring(L, 4) : lua_tostring(L, 4);
+    FString Key = FString(UTF8_TO_TCHAR(RawKey)).ToUpper();
+    if (Key.IsEmpty()) return 0;
+    FString Command;
+    if (RawCommand) Command = FString(Prefix) + UTF8_TO_TCHAR(RawCommand);
+    if (bClick)
+    {
+        const char* Button = lua_tostring(L, 5);
+        Command += TEXT(":");
+        Command += Button ? UTF8_TO_TCHAR(Button) : TEXT("LeftButton");
+    }
+
+    auto* Overrides = OverrideBindings(L);
+    auto* Entries = Command.IsEmpty() ? Overrides->Find(Key) : &Overrides->FindOrAdd(Key);
+    if (!Entries) return 0;
+    Entries->RemoveAll([Owner](const auto& Entry) { return Entry.Owner == Owner; });
+    if (!Command.IsEmpty())
+        Entries->Insert(FOverrideBinding{Owner, BindingBool(L, 2), MoveTemp(Command)}, 0);
+    else if (Entries->IsEmpty())
+        Overrides->Remove(Key);
+    return 0;
+}
+
+int ClearOverrideBindings(lua_State* L)
+{
+    const int64 Owner = OverrideOwner(L);
+    if (Owner == INDEX_NONE) return luaL_argerror(L, 1, "frame owner expected");
+    for (auto It = OverrideBindings(L)->CreateIterator(); It; ++It)
+    {
+        It.Value().RemoveAll([Owner](const auto& Entry) { return Entry.Owner == Owner; });
+        if (It.Value().IsEmpty()) It.RemoveCurrent();
+    }
+    return 0;
+}
+
 void Preferences(lua_State* L)
 {
     lua_getglobal(L,"IdleWowUIState");
@@ -74,30 +241,184 @@ TArray<FString> Keys(lua_State* L,const FString& Action)
 }
 void Register(lua_State* L,const char* Name,lua_CFunction Fn) { lua_pushcfunction(L,Fn); lua_setglobal(L,Name); }
 }
-FString FWowKeyBindings::Action(lua_State* L,const FString& Key,bool AllowModifierFallback)
+FString FWowKeyBindings::Action(lua_State* L, const FString& Key, bool bAllowModifierFallback, bool bIncludeOverrides,
+    FString* MatchedChord)
 {
-    if(!L) return {};
-    const auto Values=Bindings(L); FString Name=Key.ToUpper();
-    // An exact assignment, including an explicitly unbound chord, takes priority.
-    if(const auto* Exact=Values.Find(Name)) return *Exact;
-    if(!AllowModifierFallback) return {};
+    if (MatchedChord) MatchedChord->Reset();
+    if (!L) return {};
+    const auto Values = Bindings(L);
+    FString Name = Key.ToUpper();
+    const auto Select = [&Name, MatchedChord](const FString& Command)
+    {
+        if (MatchedChord) *MatchedChord = Name;
+        return Command;
+    };
+    const auto* Override = bIncludeOverrides ? OverrideAction(L, Name) : nullptr;
+    if (Override)
+    {
+        if (IsRegisteredCommand(*Override)) return Select(*Override);
+        if (!bAllowModifierFallback) return {};
+    }
+    // An exact saved assignment, including an explicitly unbound chord, takes priority over fallback.
+    else if (const auto* Exact = Values.Find(Name)) return Select(*Exact);
+    if (!bAllowModifierFallback) return {};
     for(bool Removed=true; Removed;)
     {
         Removed=false;
         for(const TCHAR* Prefix:{TEXT("ALT-"),TEXT("CTRL-"),TEXT("SHIFT-"),TEXT("LALT-"),TEXT("RALT-"),TEXT("LCTRL-"),TEXT("RCTRL-"),TEXT("LSHIFT-"),TEXT("RSHIFT-")})
             if(Name.StartsWith(Prefix)) {Name.RightChopInline(FCString::Strlen(Prefix)); Removed=true; break;}
     }
-    return Values.FindRef(Name);
+    if (const auto* BaseOverride = bIncludeOverrides ? OverrideAction(L, Name) : nullptr)
+        return IsRegisteredCommand(*BaseOverride) ? Select(*BaseOverride) : FString();
+    return Select(Values.FindRef(Name));
 }
+
+bool FWowKeyBindings::IsSpecialAction(const FString& Command)
+{
+    return SpecialType(Command) != nullptr;
+}
+
+FWowKeyBindings::FSpecialBinding FWowKeyBindings::ResolveSpecialAction(
+    lua_State* L, const FString& Chord, const FString& Command)
+{
+    FSpecialBinding Binding;
+    Binding.Chord = Chord;
+    Binding.Command = Command;
+    const auto* Type = SpecialType(Command);
+    if (!L || !Type) return Binding;
+    Binding.ModifiersAtPress = WowModifiedClicks::PhysicalModifiers(L);
+    if (Type->Kind != ESpecialBinding::Click) return Binding;
+
+    FString FrameName;
+    if (!Command.Mid(FCString::Strlen(Type->Prefix)).Split(TEXT(":"), &FrameName, &Binding.Button))
+        return Binding;
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->FrameManager) return Binding;
+
+    lua_pushstring(L, TCHAR_TO_UTF8(*FrameName));
+    lua_rawget(L, LUA_GLOBALSINDEX);
+    const int64 Handle = CanonicalFrameHandle(L, -1);
+    lua_pop(L, 1);
+    const auto* Frame = Context->FrameManager->GetFrameDef(Handle);
+    if (Frame && !Frame->bAnonymous && Frame->Type != EWowFrameType::WorldFrame &&
+        Frame->Name.Equals(FrameName, ESearchCase::CaseSensitive))
+        Binding.ClickFrame = Handle;
+    return Binding;
+}
+
+bool FWowKeyBindings::DismissPopups(lua_State* L)
+{
+    if (!L) return false;
+    lua_getglobal(L, "StaticPopup_EscapePressed");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
+    const bool bHandled = lua_pcall(L, 0, 1, 0) == 0 && lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return bHandled;
+}
+
+void FWowKeyBindings::DispatchSpecialAction(lua_State* L, const FSpecialBinding& Binding, bool bDown)
+{
+    if (!L) return;
+    const auto* Type = SpecialType(Binding.Command);
+    if (!Type) return;
+    const auto* Context = WowLuaApi::GetContext(L);
+    auto* Frames = Context ? Context->FrameManager : nullptr;
+    if (Type->Kind == ESpecialBinding::Click)
+    {
+        if (Frames && Binding.ClickFrame != INDEX_NONE)
+            Frames->DispatchBindingClick(Binding.ClickFrame, Binding.Button, Binding.SourceKey, bDown);
+        return;
+    }
+    if (bDown) return;
+
+    const FString Argument = Binding.Command.Mid(FCString::Strlen(Type->Prefix));
+    lua_getglobal(L, Type->LuaFunction);
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 1);
+        return;
+    }
+    // The macro API treats strings as names. The binding syntax also accepts a numeric slot.
+    bool bMacroIndex = Type->Kind == ESpecialBinding::Macro && !Argument.IsEmpty();
+    for (const TCHAR Char : Argument) bMacroIndex &= Char >= TEXT('0') && Char <= TEXT('9');
+    if (bMacroIndex) lua_pushnumber(L, FCString::Atod(*Argument));
+    else lua_pushstring(L, TCHAR_TO_UTF8(*Argument));
+
+    FString UnusedButton;
+    TGuardValue<FString> MacroButton(Frames && Type->Kind == ESpecialBinding::Macro
+        ? Frames->CurrentMouseButton : UnusedButton, TEXT("LeftButton"));
+    if (lua_pcall(L, 1, 0, 0) != 0)
+    {
+        const char* Error = lua_tostring(L, -1);
+        UE_LOG(LogWowKeyBindings, Error, TEXT("%s: %hs"), *Binding.Command, Error ? Error : "Lua error");
+        lua_pop(L, 1);
+    }
+}
+
+void FWowKeyBindings::ReleaseSpecialAction(lua_State* L, const FSpecialBinding& Pressed)
+{
+    // Resolve the original chord again, even if its modifiers were released first.
+    FString MatchedChord;
+    auto Released = ResolveSpecialAction(L, Pressed.Chord, Action(L, Pressed.Chord, true, true, &MatchedChord));
+    Released.SourceKey = Pressed.SourceKey;
+    if (Pressed.ClickFrame != Released.ClickFrame)
+    {
+        CancelSpecialAction(L, Pressed);
+        // An assignment to a new click target cannot complete a press on that target.
+        if (Released.ClickFrame != INDEX_NONE) return;
+    }
+    const auto* Type = SpecialType(Released.Command);
+    const FKey& Key = Pressed.SourceKey;
+    auto* Context = L ? WowLuaApi::GetContext(L) : nullptr;
+    if (Context && Type && Type->Kind != ESpecialBinding::Click && !Key.IsMouseButton() &&
+        Key != EKeys::MouseScrollUp && Key != EKeys::MouseScrollDown)
+    {
+        // Keep modifiers held during either edge, except those consumed by the resolved binding.
+        const uint8 Mask = (Pressed.ModifiersAtPress | Released.ModifiersAtPress) &
+            ~WowModifiedClicks::ChordModifiers(MatchedChord);
+        TGuardValue<TOptional<uint8>> Modifiers(Context->BindingModifiers, TOptional<uint8>(Mask));
+        DispatchSpecialAction(L, Released, false);
+    }
+    else
+    {
+        DispatchSpecialAction(L, Released, false);
+    }
+}
+
+void FWowKeyBindings::CancelSpecialAction(lua_State* L, const FSpecialBinding& Binding)
+{
+    const auto* Context = L ? WowLuaApi::GetContext(L) : nullptr;
+    if (Context && Context->FrameManager && Binding.ClickFrame != INDEX_NONE)
+        Context->FrameManager->DispatchBindingClick(Binding.ClickFrame, Binding.Button, Binding.SourceKey, false, true);
+}
+
 void FWowKeyBindings::RegisterApi(lua_State* L)
 {
     WowModifiedClicks::RegisterApi(L);
+    RegisterOverrideStorage(L);
     Register(L,"GetNumBindings",[](lua_State* S)->int { lua_pushinteger(S,Defaults().Num()); return 1; });
     Register(L,"GetBinding",[](lua_State* S)->int { const int32 I=luaL_checkinteger(S,1)-1; if(!Defaults().IsValidIndex(I)) { lua_pushnil(S); return 1; } const auto& D=Defaults()[I]; lua_pushstring(S,D.Action); const auto Bound=Keys(S,UTF8_TO_TCHAR(D.Action)); for(int32 N=0;N<2;++N) { if(Bound.IsValidIndex(N)) lua_pushstring(S,TCHAR_TO_UTF8(*Bound[N])); else lua_pushnil(S); } return 3; });
     Register(L,"GetBindingKey",[](lua_State* S)->int { const auto Bound=Keys(S,UTF8_TO_TCHAR(luaL_checkstring(S,1))); for(const auto& Key:Bound) lua_pushstring(S,TCHAR_TO_UTF8(*Key)); return Bound.Num(); });
-    Register(L,"GetBindingAction",[](lua_State* S)->int { const FString Value=Action(S,UTF8_TO_TCHAR(luaL_checkstring(S,1))); lua_pushstring(S,TCHAR_TO_UTF8(*Value)); return 1; });
-    lua_getglobal(L,"GetBindingAction"); lua_setglobal(L,"GetBindingByKey");
-    lua_getglobal(L,"GetBindingAction"); lua_setglobal(L,"GetBindingFromClick");
+    Register(L, "GetBindingAction", [](lua_State* S) -> int
+    {
+        const FString Value = Action(S, UTF8_TO_TCHAR(luaL_checkstring(S, 1)), false, BindingBool(S, 2));
+        lua_pushstring(S, TCHAR_TO_UTF8(*Value));
+        return 1;
+    });
+    Register(L, "GetBindingByKey", [](lua_State* S) -> int
+    {
+        const FString Value = Action(S, UTF8_TO_TCHAR(luaL_checkstring(S, 1)), true, true);
+        if (Value.IsEmpty()) return 0;
+        lua_pushstring(S, TCHAR_TO_UTF8(*Value));
+        return 1;
+    });
+    lua_getglobal(L, "GetBindingByKey"); lua_setglobal(L, "GetBindingFromClick");
+    Register(L, "SetOverrideBinding", [](lua_State* S) -> int { return SetOverrideBinding(S); });
+    Register(L, "SetOverrideBindingClick", [](lua_State* S) -> int { return SetOverrideBinding(S, TEXT("CLICK "), true); });
+    Register(L, "SetOverrideBindingItem", [](lua_State* S) -> int { return SetOverrideBinding(S, TEXT("ITEM ")); });
+    Register(L, "SetOverrideBindingMacro", [](lua_State* S) -> int { return SetOverrideBinding(S, TEXT("MACRO ")); });
+    Register(L, "SetOverrideBindingSpell", [](lua_State* S) -> int { return SetOverrideBinding(S, TEXT("SPELL ")); });
+    Register(L, "ClearOverrideBindings", ClearOverrideBindings);
     Register(L, "RunBinding", [](lua_State* S)->int {
         const FString Command = UTF8_TO_TCHAR(luaL_checkstring(S, 1));
         const bool bDown = !lua_isstring(S, 2) || FCStringAnsi::Stricmp(lua_tostring(S, 2), "up") != 0;
@@ -133,7 +454,13 @@ void FWowKeyBindings::RegisterApi(lua_State* L)
     });
 }
 #else
-FString FWowKeyBindings::Action(lua_State*,const FString&,bool) { return {}; }
+FString FWowKeyBindings::Action(lua_State*, const FString&, bool, bool, FString*) { return {}; }
+bool FWowKeyBindings::IsSpecialAction(const FString&) { return false; }
+FWowKeyBindings::FSpecialBinding FWowKeyBindings::ResolveSpecialAction(lua_State*, const FString&, const FString&) { return {}; }
+bool FWowKeyBindings::DismissPopups(lua_State*) { return false; }
+void FWowKeyBindings::DispatchSpecialAction(lua_State*, const FSpecialBinding&, bool) {}
+void FWowKeyBindings::ReleaseSpecialAction(lua_State*, const FSpecialBinding&) {}
+void FWowKeyBindings::CancelSpecialAction(lua_State*, const FSpecialBinding&) {}
 void FWowKeyBindings::RegisterApi(lua_State*) {}
 #endif
 FString FWowKeyBindings::KeyName(const FKey& Key)

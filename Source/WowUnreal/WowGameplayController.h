@@ -10,6 +10,7 @@
 #include "Components/PointLightComponent.h"
 #include "WowAnimationController.h"
 #include "WowEquipmentManager.h"
+#include "WowKeyBindings.h"
 #include "Formats/Dbc/AreaTriggerDbc.h"
 #include "WowGameplayController.generated.h"
 
@@ -64,6 +65,7 @@ public:
     virtual void FlushPressedKeys() override;
     virtual void ProcessPlayerInput(float DeltaTime,bool bGamePaused) override;
     TMap<FKey,FKey> HeldBindingKeys;
+    TMap<FKey, FWowKeyBindings::FSpecialBinding> HeldSpecialBindings;
     TSet<FKey> PressedBindingKeys, HeldBindingCommands, PulsedBindingKeys;
     TMap<FKey, int32> HeldBonusButtons;
     bool bProbeSyntheticKeyboard=false;
@@ -193,6 +195,8 @@ public:
     uint64 LastRaidGroupGuid = 0;
     uint64 LastKnownLocalPetGuid = 0;
     uint64 LastKnownLocalCharmGuid = 0;
+    uint64 LastKnownLocalCritterGuid = 0;
+    uint32 LastKnownLocalMountAura = 0;
 
     /** Party invite dialog widget */
     TSharedPtr<SWowPartyInvite> PartyInviteWidget;

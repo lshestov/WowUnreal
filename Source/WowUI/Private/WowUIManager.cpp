@@ -137,6 +137,7 @@ void UWowUIManager::InitializeCore()
 	FrameManager->OnPortrait=[this](const FString& Name,UImage* Image,uint64 Guid){ ModelRenderer->Portrait(Name,Image,Guid); };
 	FrameManager->OnUnitModel=[this](int64 Handle,uint64 Guid){ ModelRenderer->Model(Handle,Guid); };
 	FrameManager->OnCreatureModel=[this](int64 Handle,uint32 Display){ ModelRenderer->CreatureModel(Handle,Display); };
+	FrameManager->OnCreatureModelEntry = [this](int64 Handle, uint32 Entry) { ModelRenderer->CreatureModelEntry(Handle, Entry); };
 	FrameManager->OnModelFacing=[this](int64 Handle,float Yaw){ ModelRenderer->Facing(Handle,Yaw); };
     FrameManager->OnModelScale=[this](int64 Handle,float Value){ ModelRenderer->Scale(Handle,Value); };
     FrameManager->OnModelPosition=[this](int64 Handle,const FVector& Value){ ModelRenderer->Position(Handle,Value); };
@@ -165,6 +166,8 @@ void UWowUIManager::Deinitialize()
         ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
+        ConnectionManager->OnItemBindPrompt.Unbind();
+        ConnectionManager->ClearPendingItemBinding();
         ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
 	}
 	ModelRenderer.Reset();
@@ -793,6 +796,8 @@ void UWowUIManager::ProcessPendingReload()
 {
     if(!bReloadRequested || !bUILoaded || !RootCanvas || !LoadedMpq || !LoadedCache) return;
     bReloadRequested=false;
+    // The popup and its callbacks belong to the VM that is about to be retired.
+    if(ConnectionManager) ConnectionManager->ClearPendingItemBinding();
     if(ConnectionManager) ConnectionManager->CloseMerchant();
     if(ConnectionManager) ConnectionManager->CloseBank();
     if(ConnectionManager) { ConnectionManager->CloseMail(); ConnectionManager->SendCancelTrade(); }
@@ -926,6 +931,8 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
         ConnectionManager->PacketHandler.OnRuneTypeChanged.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnServerMotdReceived.RemoveAll(this);
 		ConnectionManager->PacketHandler.OnMirrorTimer.RemoveAll(this);
+        ConnectionManager->OnItemBindPrompt.Unbind();
+        ConnectionManager->ClearPendingItemBinding();
         ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
 	}
 	ConnectionManager = InConnectionManager;
@@ -987,6 +994,12 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
         ConnectionManager->PacketHandler.OnMirrorTimer.AddUObject(this, &UWowUIManager::OnMirrorTimer);
         ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
         ConnectionManager->PacketHandler.OnInventoryFailure.AddUObject(this, &UWowUIManager::OnInventoryFailure);
+        ConnectionManager->OnItemBindPrompt.BindWeakLambda(this, [this](EWowItemBindPrompt Prompt, uint32 Index)
+        {
+            if (!bUILoaded || !LuaVM || !LuaVM->GetState()) return false;
+            LuaVM->BeginCallback();
+            return WowLuaApi::DispatchItemBindPrompt(LuaVM->GetState(), Prompt, Index);
+        });
         ConnectionManager->PacketHandler.OnRunePowerChanged.RemoveAll(this);
         ConnectionManager->PacketHandler.OnRunePowerChanged.AddUObject(this, &UWowUIManager::OnRunePowerChanged);
         ConnectionManager->PacketHandler.OnArenaUnitDestroyed.RemoveAll(this);

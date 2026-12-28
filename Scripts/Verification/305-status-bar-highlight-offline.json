@@ -1,0 +1,27 @@
+{
+  "description": "The StatusBar fill's HIGHLIGHT layer stays hidden after progress updates outside the bar, appears on hover, and recovers after zero progress.",
+  "character": "",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"UIParent and PlayerFrame and PlayerFrame:IsVisible()","timeout":30},
+    {"op":"lua","code":"local bar=CreateFrame('StatusBar','QAHighlightBar',UIParent); bar:SetFrameStrata('TOOLTIP'); bar:SetPoint('CENTER',UIParent,'CENTER',-120,100); bar:SetSize(216,18); bar:EnableMouse(true); bar:SetMinMaxValues(0,100); local fill=bar:CreateTexture('QAHighlightFill','ARTWORK'); fill:SetTexture([[Interface\\TargetingFrame\\UI-StatusBar]]); fill:SetVertexColor(.12,.62,.92); bar:SetStatusBarTexture(fill,'HIGHLIGHT'); bar:SetValue(30); assert(bar:GetStatusBarTexture()==fill and fill:GetDrawLayer()=='HIGHLIGHT'); local outside=CreateFrame('Frame','QAHighlightOutside',UIParent); outside:SetFrameStrata('TOOLTIP'); outside:SetPoint('CENTER',UIParent,'CENTER',120,100); outside:SetSize(40,40); outside:EnableMouse(true); outside:SetScript('OnEnter',function() bar:SetValue(65) end)"},
+    {"op":"hover_frame","name":"QAHighlightBar"},
+    {"op":"inspect_frame","name":"QAHighlightFill","label":"hover-30","expectedDrawn":true,"requirePaintedTexture":true},
+    {"op":"hover_frame","name":"QAHighlightOutside"},
+    {"op":"lua","code":"assert(QAHighlightBar:GetValue()==65 and math.abs(QAHighlightFill:GetWidth()/QAHighlightBar:GetWidth()-.65)<.005)"},
+    {"op":"inspect_frame","name":"QAHighlightFill","label":"outside-65","expectedDrawn":false},
+    {"op":"capture","name":"01-outside-at-65-percent"},
+    {"op":"hover_frame","name":"QAHighlightBar"},
+    {"op":"inspect_frame","name":"QAHighlightFill","label":"hover-65","expectedDrawn":true,"requirePaintedTexture":true},
+    {"op":"capture","name":"02-hover-at-65-percent"},
+    {"op":"lua","code":"QAHighlightBar:SetValue(0); assert(not QAHighlightFill:IsShown())"},
+    {"op":"inspect_frame","name":"QAHighlightFill","label":"hover-zero","expectedDrawn":false},
+    {"op":"lua","code":"QAHighlightBar:SetValue(80); assert(QAHighlightBar:GetStatusBarTexture()==QAHighlightFill)"},
+    {"op":"inspect_frame","name":"QAHighlightFill","label":"hover-80","expectedDrawn":true,"requirePaintedTexture":true},
+    {"op":"hover_frame","name":"QAHighlightOutside"},
+    {"op":"inspect_frame","name":"QAHighlightFill","label":"outside-65-again","expectedDrawn":false},
+    {"op":"lua","code":"QAHighlightFill:SetDrawLayer('BORDER'); QAHighlightBar:SetValue(50)"},
+    {"op":"inspect_frame","name":"QAHighlightFill","label":"outside-border-50","expectedDrawn":true,"requirePaintedTexture":true}
+  ]
+}

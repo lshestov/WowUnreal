@@ -26,6 +26,17 @@ const FAction* Action(const FString& Name)
     for(const auto& A:Actions) if(Name.Equals(UTF8_TO_TCHAR(A.Name),ESearchCase::IgnoreCase)) return &A;
     return nullptr;
 }
+uint8 Modifier(const FString& Token)
+{
+    static constexpr struct { const TCHAR* Name; uint8 Mask; } Names[] = {
+        {TEXT("SHIFT"), 3}, {TEXT("LSHIFT"), 1}, {TEXT("RSHIFT"), 2},
+        {TEXT("CTRL"), 12}, {TEXT("LCTRL"), 4}, {TEXT("RCTRL"), 8},
+        {TEXT("ALT"), 48}, {TEXT("LALT"), 16}, {TEXT("RALT"), 32},
+    };
+    for (const auto& Entry : Names)
+        if (Token == Entry.Name) return Entry.Mask;
+    return 0;
+}
 struct FClick {uint8 Modifiers=0,Button=0; FString Text;};
 bool Parse(FString Text,FClick& Out)
 {
@@ -35,15 +46,8 @@ bool Parse(FString Text,FClick& Out)
     for(int32 I=0;I<Tokens.Num();++I)
     {
         const auto& T=Tokens[I];
-        if(T==TEXT("SHIFT")) Out.Modifiers|=3;
-        else if(T==TEXT("LSHIFT")) Out.Modifiers|=1;
-        else if(T==TEXT("RSHIFT")) Out.Modifiers|=2;
-        else if(T==TEXT("CTRL")) Out.Modifiers|=12;
-        else if(T==TEXT("LCTRL")) Out.Modifiers|=4;
-        else if(T==TEXT("RCTRL")) Out.Modifiers|=8;
-        else if(T==TEXT("ALT")) Out.Modifiers|=48;
-        else if(T==TEXT("LALT")) Out.Modifiers|=16;
-        else if(T==TEXT("RALT")) Out.Modifiers|=32;
+        const uint8 Mask = Modifier(T);
+        if (Mask) Out.Modifiers |= Mask;
         else if(I==Tokens.Num()-1 && T.Len()==7 && T.StartsWith(TEXT("BUTTON")) && T[6]>='1' && T[6]<='5') Out.Button=T[6]-'0';
         else return false;
     }
@@ -83,10 +87,10 @@ FORCENOINLINE bool Store(lua_State* L,const char* Name,const char* Text)
     Preferences(L); lua_pushstring(L,TCHAR_TO_UTF8(*B.Text)); lua_setfield(L,-2,A->Name); lua_pop(L,1);
     return true;
 }
-uint8 Pressed(lua_State* L)
+uint8 PhysicalMask(const FWowLuaContext* C)
 {
     uint8 Keys=0;
-    if(const auto* C=WowLuaApi::GetContext(L); C && C->KeyDown)
+    if(C && C->KeyDown)
     {
         const FKey Codes[]={EKeys::LeftShift,EKeys::RightShift,EKeys::LeftControl,EKeys::RightControl,EKeys::LeftAlt,EKeys::RightAlt};
         for(int32 I=0;I<UE_ARRAY_COUNT(Codes);++I) if(C->KeyDown(Codes[I])) Keys|=1<<I;
@@ -98,6 +102,11 @@ uint8 Pressed(lua_State* L)
         Keys=(M.IsLeftShiftDown()?1:0)|(M.IsRightShiftDown()?2:0)|(M.IsLeftControlDown()?4:0)|(M.IsRightControlDown()?8:0)|(M.IsLeftAltDown()?16:0)|(M.IsRightAltDown()?32:0);
     }
     return Keys;
+}
+uint8 Pressed(lua_State* L)
+{
+    const auto* C = WowLuaApi::GetContext(L);
+    return C && C->BindingModifiers.IsSet() ? C->BindingModifiers.GetValue() : PhysicalMask(C);
 }
 bool Active(lua_State* L,const FClick& B,uint8 Keys)
 {
@@ -111,6 +120,24 @@ bool Active(lua_State* L,const FClick& B,uint8 Keys)
     return true;
 }
 }
+uint8 WowModifiedClicks::PhysicalModifiers(lua_State* L)
+{
+    return PhysicalMask(WowLuaApi::GetContext(L));
+}
+
+uint8 WowModifiedClicks::ChordModifiers(FString Chord)
+{
+    uint8 Mask = 0;
+    for (int32 Separator = 0; Chord.FindChar(TEXT('-'), Separator) && Separator > 0;)
+    {
+        const uint8 Prefix = Modifier(Chord.Left(Separator));
+        if (!Prefix) break;
+        Mask |= Prefix;
+        Chord.RightChopInline(Separator + 1);
+    }
+    return Mask;
+}
+
 void WowModifiedClicks::Save(lua_State* L)
 {
     Preferences(L); Copy(L,-1); lua_setfield(L,LUA_REGISTRYINDEX,"IdleWowModifiedClicksSaved"); lua_pop(L,1);
@@ -160,4 +187,6 @@ void WowModifiedClicks::RegisterApi(lua_State*) {}
 void WowModifiedClicks::Save(lua_State*) {}
 void WowModifiedClicks::Load(lua_State*,bool) {}
 uint64 WowModifiedClicks::ActionTarget(lua_State*,uint64 Selected) {return Selected;}
+uint8 WowModifiedClicks::PhysicalModifiers(lua_State*) {return 0;}
+uint8 WowModifiedClicks::ChordModifiers(FString) {return 0;}
 #endif

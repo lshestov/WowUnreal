@@ -89,7 +89,7 @@ FString FWowFrameManager::GetButtonState(int64 Handle) const
     const auto* Button=GetButtonWidget(Handle);
     if(Button && !Button->GetIsEnabled()) return TEXT("DISABLED");
     const auto* State=ButtonVisualStates.Find(Handle);
-    return State && (State->ForcedPressed || State->MousePressed)?TEXT("PUSHED"):TEXT("NORMAL");
+    return State && (State->ForcedPressed || State->MousePressed || !State->BindingPresses.IsEmpty())?TEXT("PUSHED"):TEXT("NORMAL");
 }
 
 void FWowFrameManager::RefreshButtonVisuals(int64 Handle)
@@ -171,7 +171,7 @@ void FWowFrameManager::SetButtonEnabled(int64 Handle,bool Enabled)
     auto* Button=GetButtonWidget(Handle);
     if(!Button) { if(auto* Slider=GetSliderWidget(Handle)) Slider->SetIsEnabled(Enabled); return; }
     if(Button->GetIsEnabled()==Enabled) return;
-    if(!Enabled) { auto& Visual=ButtonVisualStates.FindOrAdd(Handle); Visual.MousePressed=false; Visual.ForcedPressed=false; Visual.PressLocked=false; }
+    if(!Enabled) { auto& Visual=ButtonVisualStates.FindOrAdd(Handle); Visual.MousePressed=false; Visual.ForcedPressed=false; Visual.PressLocked=false; Visual.BindingPresses.Reset(); }
     Button->SetIsEnabled(Enabled); RefreshButtonVisuals(Handle);
     if(EventSystem) EventSystem->RunFrameScript(Handle,Enabled?TEXT("OnEnable"):TEXT("OnDisable"));
 }

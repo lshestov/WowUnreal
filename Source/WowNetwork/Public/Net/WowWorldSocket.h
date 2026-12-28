@@ -67,6 +67,8 @@ private:
     friend class FWowDuelCommandsTest;
     friend class FWowAutoSelfCastTest;
     friend class FWowPlayerActionPickupTest;
+    friend class FWowCompanionActionPickupTest;
+    friend class FWowItemBindingTest;
     friend class FWowMultiCastActionSlotTest;
     friend class FWowActionButtonTransitionTest;
 #endif

@@ -103,6 +103,7 @@ void LightPortrait(TConstArrayView<UMeshComponent*> Meshes,const FTransform& Bod
 
 struct FWowUiModelRenderer::FSlot
 {
+    uint32 CreatureEntry = 0;
     uint32 CreatureDisplay = 0;
     TWeakObjectPtr<UImage> Image;
     TWeakObjectPtr<ASceneCapture2D> Camera;
@@ -232,7 +233,10 @@ void FWowUiModelRenderer::Model(int64 Handle,uint64 Guid)
     const FString Key=FString::Printf(TEXT("Model_%lld"),Handle);
     if(Slots.Contains(Key))
     {
-        auto& S=*Slots[Key]; S.CreatureDisplay=0; Configure(Key,S.Image.Get(),Guid,Handle,false);
+        auto& S = *Slots[Key];
+        S.CreatureEntry = 0;
+        S.CreatureDisplay = 0;
+        Configure(Key, S.Image.Get(), Guid, Handle, false);
         // FrameXML creates some model frames before the network player exists.
         const auto* Def=Frames.GetFrameDef(Handle);
         const bool OwnPreview=(Def && Def->Type==EWowFrameType::DressUpModel) || (Context.EntityManager && Context.EntityManager->FindPlayer(Guid));
@@ -255,15 +259,29 @@ void FWowUiModelRenderer::CreatureModel(int64 Handle, uint32 Display)
     const FString Key = FString::Printf(TEXT("Model_%lld"), Handle);
     if (const auto* Existing = Slots.Find(Key); Existing && (*Existing)->CreatureDisplay == Display) return;
     Model(Handle, 0);
-    if (auto* Slot = Slots.Find(Key))
+    if (auto* Slot = Slots.Find(Key); Slot && Display) SetCreatureDisplay(**Slot, Display);
+}
+
+void FWowUiModelRenderer::SetCreatureDisplay(FSlot& View, uint32 Display)
+{
+    View.CreatureDisplay = Display;
+    View.Preview = MakeUnique<FWowUiDressUpPreview>();
+    View.Preview->SetCreatureDisplay(Display);
+    View.NextCapture = 0;
+    View.bLogged = false;
+    if (View.Image.IsValid()) View.Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+}
+
+void FWowUiModelRenderer::CreatureModelEntry(int64 Handle, uint32 Entry)
+{
+    const FString Key = FString::Printf(TEXT("Model_%lld"), Handle);
+    const auto* Existing = Slots.Find(Key);
+    if (!Existing || (*Existing)->CreatureEntry != Entry || !Entry)
     {
-        auto& View = **Slot;
-        View.CreatureDisplay = Display;
-        View.Preview = MakeUnique<FWowUiDressUpPreview>();
-        View.Preview->SetCreatureDisplay(Display);
-        View.NextCapture = 0;
-        if (View.Image.IsValid()) View.Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Model(Handle, 0);
+        if (auto* Slot = Slots.Find(Key)) (*Slot)->CreatureEntry = Entry;
     }
+    if (Entry && Context.ConnectionManager) Context.ConnectionManager->SendCreatureQuery(Entry, 0);
 }
 
 void FWowUiModelRenderer::Facing(int64 Handle,float Radians)
@@ -436,6 +454,19 @@ void FWowUiModelRenderer::Tick(UWorld* World)
         }
         if(S.bPortrait && !Frames.IsRegionOwnerDrawn(Pair.Key)) continue;
         if(S.Handle>=0 && !Frames.IsFrameDrawn(S.Handle)) { if(S.Preview && S.Preview->GetActor()) S.Preview->ReleaseActor(); continue; }
+        if (S.CreatureEntry && !S.CreatureDisplay && Context.ConnectionManager)
+        {
+            const auto& Templates = Context.ConnectionManager->PacketHandler.CreatureQueryDetails;
+            if (const auto* Details = Templates.Find(S.CreatureEntry))
+            {
+                for (const uint32 Display : Details->DisplayIds)
+                {
+                    if (!Display) continue;
+                    SetCreatureDisplay(S, Display);
+                    break;
+                }
+            }
+        }
         if(!S.Image.IsValid() || (!S.Guid && !S.CreatureDisplay) || Now<S.NextCapture) continue;
         if(S.Image->GetVisibility()==ESlateVisibility::Collapsed) continue;
         const auto* Unit=S.bPortrait && Context.ConnectionManager ? Context.ConnectionManager->PacketHandler.FindUiUnit(S.Guid) : nullptr;
@@ -577,8 +608,9 @@ void FWowUiModelRenderer::Tick(UWorld* World)
         }
         if(!S.bLogged)
         {
-            UE_LOG(LogTemp,Log,TEXT("UiModel: %s guid=%llu camera=%s target=%s fov=%.1f headSocket=%d"),
-                *Pair.Key,S.Guid,*Position.ToString(),*Focus.ToString(),Capture->FOVAngle,Body->DoesSocketExist(TEXT("WowPortraitHead")));
+            UE_LOG(LogTemp,Log,TEXT("UiModel: %s guid=%llu camera=%s target=%s fov=%.1f headSocket=%d entry=%u display=%u"),
+                *Pair.Key,S.Guid,*Position.ToString(),*Focus.ToString(),Capture->FOVAngle,Body->DoesSocketExist(TEXT("WowPortraitHead")),
+                S.CreatureEntry,S.CreatureDisplay);
             S.bLogged=true;
         }
         Capture->SetWorldLocationAndRotation(Position,(Focus-Position).Rotation());

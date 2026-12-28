@@ -367,8 +367,30 @@ void AWowGameplayController::BindEntityEvents()
 	{
         // Preserve remove/reapply transitions even if both arrive in one frame.
         UpdateSpellEffects();
-		if(Guid==ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid) FireUIEvent(TEXT("UNIT_AURA"),{TEXT("player")});
-		else if(Guid==TargetGuid) FireUIEvent(TEXT("UNIT_AURA"),{TEXT("target")});
+        const auto& Entities = ConnectionManager->PacketHandler.EntityManager;
+        if (Guid == Entities.LocalPlayerGuid)
+        {
+            FireUIEvent(TEXT("UNIT_AURA"), {TEXT("player")});
+            uint32 MountAura = 0;
+            if (const auto* Player = Entities.GetLocalPlayer())
+            {
+                for (const auto& Aura : Player->Auras)
+                {
+                    if (!Aura.bActive) continue;
+                    const auto* Spell = FDbcStore::Get().Spells().GetById(Aura.SpellId);
+                    if (!Spell || (Spell->EffectApplyAuraName[0] != 78 && Spell->EffectApplyAuraName[1] != 78 &&
+                        Spell->EffectApplyAuraName[2] != 78)) continue;
+                    MountAura = Aura.SpellId;
+                    break;
+                }
+            }
+            if (LastKnownLocalMountAura != MountAura)
+            {
+                LastKnownLocalMountAura = MountAura;
+                FireUIEvent(TEXT("COMPANION_UPDATE"), {TEXT("MOUNT")});
+            }
+        }
+        else if (Guid == TargetGuid) FireUIEvent(TEXT("UNIT_AURA"), {TEXT("target")});
 	});
 	ConnectionManager->PacketHandler.OnComboPointsUpdated.AddWeakLambda(this, [this]()
 	{
@@ -1474,6 +1496,12 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 			const FWowUnitEntity* UnitEntity = static_cast<const FWowUnitEntity*>(&Entity);
 			const uint64 CurrentPetGuid = UnitEntity->GetField64(UnitField::SUMMON);
 			const uint64 CurrentCharmGuid = UnitEntity->GetField64(UnitField::CHARM);
+            const uint64 CritterGuid = UnitEntity->GetField64(UnitField::CRITTER);
+            if (LastKnownLocalCritterGuid != CritterGuid)
+            {
+                LastKnownLocalCritterGuid = CritterGuid;
+                FireUIEvent(TEXT("COMPANION_UPDATE"), {TEXT("CRITTER")});
+            }
 			const uint64 PreviousPetGuid = LastKnownLocalPetGuid;
 			if (CurrentPetGuid != PreviousPetGuid || CurrentCharmGuid != LastKnownLocalCharmGuid)
 			{
@@ -1862,6 +1890,8 @@ void AWowGameplayController::PrepareCharacterSelect()
         bLeftMouseWasDown = bRightMouseWasDown = false;
         LastKnownLocalPetGuid = 0;
         LastKnownLocalCharmGuid = 0;
+        LastKnownLocalCritterGuid = 0;
+        LastKnownLocalMountAura = 0;
         LastPetPower = {};
         bWasInCombat = bPlayerHealthInitialized = false;
     }
@@ -2324,6 +2354,13 @@ bool AWowGameplayController::DispatchDiscreteBinding(const FString& Action, cons
                 Lua->ExecuteString(TargetScript, TEXT("=target_binding"));
         return true;
     }
+    if (Action == TEXT("TOGGLEWORLDMAPSIZE") || Action == TEXT("SCREENSHOT"))
+    {
+        if (bDown && UIManager && UIManager->GetLuaVM())
+            UIManager->GetLuaVM()->ExecuteString(Action == TEXT("SCREENSHOT") ? TEXT("Screenshot()") :
+                TEXT("if WorldMapFrame and WorldMapFrame:IsShown() then WorldMapFrame_ToggleWindowSize() end"), TEXT("=run_binding"));
+        return true;
+    }
     // Discrete bindings are already resolved to commands. UE's key chord filters
     // must not reinterpret a remapped key or one pressed with modifiers.
     if (Virtual.IsValid() && InputComponent)
@@ -2364,13 +2401,6 @@ void AWowGameplayController::RunBindingCommand(const FString& Command, bool bDow
         if (!bBonus || !HeldBonusButtons.FindKey(Slot)) DispatchActionButtonBinding(Slot, bBonus, bDown);
         return;
     }
-    if (Action == TEXT("TOGGLEWORLDMAPSIZE") || Action == TEXT("SCREENSHOT"))
-    {
-        if (bDown && UIManager->GetLuaVM())
-            UIManager->GetLuaVM()->ExecuteString(Action == TEXT("SCREENSHOT") ? TEXT("Screenshot()") :
-                TEXT("if WorldMapFrame and WorldMapFrame:IsShown() then WorldMapFrame_ToggleWindowSize() end"), TEXT("=run_binding"));
-        return;
-    }
     const FKey Virtual = FWowKeyBindings::GameplayKey(Action);
     if (DispatchDiscreteBinding(Action, Virtual, bDown) || !Virtual.IsValid()) return;
 
@@ -2386,6 +2416,10 @@ void AWowGameplayController::RunBindingCommand(const FString& Command, bool bDow
 
 void AWowGameplayController::CancelScriptBindings()
 {
+    if (auto* VM = UIManager ? UIManager->GetLuaVM() : nullptr)
+        for (const auto& Held : HeldSpecialBindings)
+            FWowKeyBindings::CancelSpecialAction(VM->GetState(), Held.Value);
+    HeldSpecialBindings.Reset();
     const auto ReleasedKeys = MoveTemp(ScriptBindingKeys);
     ScriptBindingKeys.Reset();
     for (const FKey& Key : ReleasedKeys)
@@ -2409,6 +2443,7 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 {
 	if(GameplayProbe && !bProbeSyntheticKeyboard) return true;
 	const bool Wheel=Params.Key==EKeys::MouseScrollUp || Params.Key==EKeys::MouseScrollDown;
+	const bool PrimaryMouse=Params.Key==EKeys::LeftMouseButton || Params.Key==EKeys::RightMouseButton;
 	const bool bReleasedScriptKey = Params.Event == IE_Released && ScriptBindingKeys.Contains(Params.Key);
 	if(Params.Event==IE_Pressed && !Wheel) PressedBindingKeys.Add(Params.Key);
 	else if(Params.Event==IE_Released) PressedBindingKeys.Remove(Params.Key);
@@ -2430,6 +2465,28 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 			HeldBonusButtons.Remove(Params.Key);
 			if (!HeldBonusButtons.FindKey(Slot) && !ScriptBonusButtons.Contains(Slot))
 				DispatchActionButtonBinding(Slot, true, false);
+		}
+		return true;
+	}
+	if (HeldSpecialBindings.Contains(Params.Key))
+	{
+		if (Params.Event == IE_Released)
+		{
+			FWowKeyBindings::FSpecialBinding Binding;
+			HeldSpecialBindings.RemoveAndCopyValue(Params.Key, Binding);
+			if (auto* VM = UIManager ? UIManager->GetLuaVM() : nullptr)
+			{
+				auto* Frames = UIManager->GetFrameManager();
+				const bool bFrameConsumed = !PrimaryMouse && Frames &&
+					Frames->DispatchKeyboard(FWowKeyBindings::KeyName(Params.Key), false);
+				if (bFrameConsumed || (!Params.Key.IsMouseButton() && IsWowUiConsumingKeyboardInput()))
+					FWowKeyBindings::CancelSpecialAction(VM->GetState(), Binding);
+				else
+				{
+					VM->BeginCallback();
+					FWowKeyBindings::ReleaseSpecialAction(VM->GetState(), Binding);
+				}
+			}
 		}
 		return true;
 	}
@@ -2473,10 +2530,9 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 		{
 			// A bound wheel command must not also zoom the camera through MouseWheelAxis.
 			if(Params.Key==EKeys::MouseWheelAxis && Params.AmountDepressed!=0 &&
-				!FWowKeyBindings::Action(Lua,ChordFor(Params.AmountDepressed>0?EKeys::MouseScrollUp:EKeys::MouseScrollDown),true).IsEmpty()) return true;
+				!FWowKeyBindings::Action(Lua,ChordFor(Params.AmountDepressed>0?EKeys::MouseScrollUp:EKeys::MouseScrollDown),true,true).IsEmpty()) return true;
 			return Super::InputKey(Params);
 		}
-		const bool PrimaryMouse=Params.Key==EKeys::LeftMouseButton || Params.Key==EKeys::RightMouseButton;
 		const FString Name=FWowKeyBindings::KeyName(Params.Key);
 		if(!PrimaryMouse && UIManager->GetFrameManager()->DispatchKeyboard(Name,Params.Event==IE_Pressed || Params.Event==IE_Repeat))
 		{
@@ -2496,7 +2552,21 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 		// Primary mouse clicks on frames retain their ordinary UI dispatch.
 		if(!PrimaryMouse || (!IsPointerOverNativeWindow() && GetUiFrameUnderCursor()<0))
 		{
-			const FString Action = FWowKeyBindings::Action(Lua, ChordFor(Params.Key), true);
+			const FString Chord = ChordFor(Params.Key);
+			const FString Action = FWowKeyBindings::Action(Lua, Chord, true, true);
+			if (FWowKeyBindings::IsSpecialAction(Action))
+			{
+				if (Params.Event == IE_Pressed)
+				{
+					auto Binding = FWowKeyBindings::ResolveSpecialAction(Lua, Chord, Action);
+					Binding.SourceKey = Params.Key;
+					if (!Wheel) HeldSpecialBindings.Add(Params.Key, Binding);
+					UIManager->GetLuaVM()->BeginCallback();
+					FWowKeyBindings::DispatchSpecialAction(Lua, Binding, true);
+					if (Wheel) FWowKeyBindings::ReleaseSpecialAction(Lua, Binding);
+				}
+				return true;
+			}
 			static constexpr TCHAR BonusPrefix[] = TEXT("BONUSACTIONBUTTON");
 			if (Action.StartsWith(BonusPrefix))
 			{
@@ -7014,6 +7084,13 @@ void AWowGameplayController::OnEscapeKey()
 	{
 		return; // Don't process escape when typing in chat
 	}
+
+    // Let stock dialogs handle Escape before the cursor or the selected unit changes.
+    if (UIManager && UIManager->GetLuaVM() && UIManager->GetLuaVM()->IsInitialized())
+    {
+        UIManager->GetLuaVM()->BeginCallback();
+        if (FWowKeyBindings::DismissPopups(UIManager->GetLuaVM()->GetState())) return;
+    }
 
     if(ConnectionManager && (ConnectionManager->HasPendingGlyph() || ConnectionManager->HasPendingItemSpell() ||
         ConnectionManager->HasPendingWorldItemSpell()))

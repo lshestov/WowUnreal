@@ -735,10 +735,6 @@ bool LoadAddonInternal(
 
 	UE_LOG(LogWowAddon, Log, TEXT("Loading addon: %s (%s) - %d files"), *AddonName, *Toc.Title, Toc.Files.Num());
 
-	// Load saved variables before addon code runs
-	FWowSavedVariables::LoadForAddon(LuaVM->GetState(), AddonName, Toc);
-	FWowSavedVariables::RegisterAddon(State, AddonName, Toc);
-
 	FString BasePath = FString::Printf(TEXT("Interface\\AddOns\\%s\\"), *AddonName);
 	TSet<FString> VisitedXmlFiles;
 	if (EventSystem)
@@ -774,6 +770,11 @@ bool LoadAddonInternal(
 		EventSystem->EndOnLoadBatch();
 		UE_LOG(LogWowAddon,Log,TEXT("Addon %s OnLoad batch: %.1f ms"),*AddonName,(FPlatformTime::Seconds()-Started)*1000);
 	}
+
+	// The addon may initialize its own defaults. Restore the saved values before
+	// its ADDON_LOADED handlers can read them.
+	FWowSavedVariables::LoadForAddon(State, AddonName, Toc);
+	FWowSavedVariables::RegisterAddon(State, AddonName, Toc);
 
     if (AddonName.Equals(TEXT("Blizzard_Calendar"), ESearchCase::IgnoreCase))
         WowLuaApi::InstallCalendarMenus(*LuaVM);

@@ -157,6 +157,171 @@ bool FIdleWowNativeBindingsTest::RunTest(const FString&)
     Check(TEXT("Start a scripted move before focus loss"),TEXT("RunBinding('MOVEFORWARD')"));
     Controller->FlushPressedKeys();
     TestTrue(TEXT("Focus-loss flush clears held script movement"), !Controller->IsInputKeyDown(EKeys::W) && Controller->ScriptBindingKeys.IsEmpty());
+    Check(TEXT("Overrides accept a canonical frame or its RestrictedFrames surrogate and never become saved keys"), TEXT(R"LUA(
+        OverrideA = CreateFrame('Frame', nil, UIParent)
+        OverrideB = CreateFrame('Frame', nil, UIParent)
+        local surrogate = setmetatable({[0] = OverrideA[0], [1] = OverrideA}, getmetatable(OverrideA))
+        assert(not pcall(SetOverrideBinding, {__handle = OverrideA.__handle}, true, 'F8', 'TOGGLEBACKPACK'))
+        assert(not pcall(ClearOverrideBindings, {OverrideA}))
+        assert(not pcall(SetOverrideBindingMacro, OverrideA, true, 'F8'))
+        assert(select('#', SetOverrideBinding(OverrideA, false, 'f8', 'TOGGLESPELLBOOK')) == 0)
+        SetOverrideBinding(OverrideB, 0, 'F8', 'TOGGLEBACKPACK')
+        assert(GetBindingAction('F8', true) == 'TOGGLEBACKPACK')
+        SetOverrideBinding(surrogate, true, 'F8', 'TOGGLESPELLBOOK')
+        SetOverrideBinding(OverrideB, 'false', 'F8', 'TOGGLEBACKPACK')
+        assert(GetBindingAction('F8', 0) == '' and GetBindingAction('F8', 1) == 'TOGGLESPELLBOOK')
+        for _,key in ipairs({GetBindingKey('TOGGLESPELLBOOK')}) do assert(key ~= 'F8') end
+        assert(GetBindingByKey('F8') == 'TOGGLESPELLBOOK')
+        SetOverrideBinding(OverrideB, true, 'F8', 'TOGGLEBACKPACK')
+        assert(GetBindingAction('F8', true) == 'TOGGLEBACKPACK')
+        SetOverrideBinding(surrogate, true, 'F8', 'TOGGLESPELLBOOK')
+        assert(GetBindingAction('F8', true) == 'TOGGLESPELLBOOK')
+        SetOverrideBinding(OverrideA, false, 'F8', 'TOGGLESPELLBOOK')
+        assert(GetBindingAction('F8', true) == 'TOGGLEBACKPACK')
+        SetOverrideBinding(OverrideB, nil, 'F8', '')
+        assert(GetBindingAction('F8', true) == 'TOGGLESPELLBOOK')
+        SetOverrideBinding(surrogate, true, 'F8', nil)
+        assert(GetBindingAction('F8', true) == '')
+    )LUA"));
+    Check(TEXT("Install one override on a saved key and another via the same owner"), TEXT(R"LUA(
+        assert(SetBinding('F8','TOGGLEBACKPACK'))
+        SetOverrideBinding(OverrideA, true, 'F8', 'TOGGLESPELLBOOK')
+        SetOverrideBinding(OverrideA, false, 'F7', 'MOVEFORWARD')
+        SetOverrideBinding(OverrideB, false, 'F7', 'MOVEBACKWARD')
+        assert(GetBindingAction('F8')=='TOGGLEBACKPACK')
+    )LUA"));
+    Tap(EKeys::F8);
+    Check(TEXT("The native command uses the override and clearing its owner preserves another owner"), TEXT(R"LUA(
+        assert(BookToggles == 8)
+        assert(select('#', ClearOverrideBindings(OverrideA)) == 0)
+        assert(GetBindingAction('F8', true) == 'TOGGLEBACKPACK')
+        assert(GetBindingAction('F7', true) == 'MOVEBACKWARD')
+        ClearOverrideBindings(OverrideB)
+    )LUA"));
+
+    Check(TEXT("Set up named click and typed release actions"), TEXT(R"LUA(
+        BindingTrace = {}
+        local function trace(value) table.insert(BindingTrace, value) end
+        local button=CreateFrame('Button','OverrideClickTarget',UIParent)
+        button:SetScript('OnMouseDown', function(_, b) trace(b .. ':down') end)
+        button:SetScript('OnMouseUp', function(_, b) trace(b .. ':up') end)
+        button:SetScript('OnClick', function(_, b, down) trace(b .. ':' .. (down and 'clickDown' or 'clickUp')) end)
+        SetOverrideBindingClick(OverrideA, false, 'F8', button:GetName())
+        assert(GetBindingAction('F8', true) == 'CLICK OverrideClickTarget:LeftButton')
+        SetOverrideBindingClick(OverrideA, true, 'CTRL-F8', button:GetName(), 'RightButton')
+        SetOverrideBindingMacro(OverrideA, false, 'F9', 37)
+        SetOverrideBindingItem(OverrideA, false, 'F10', 'Item with spaces')
+        SetOverrideBindingSpell(OverrideA, false, 'F11', 'Spell(Rank 2)')
+        assert(GetBindingAction('F9', true) == 'MACRO 37')
+        assert(GetBindingAction('F10', true) == 'ITEM Item with spaces')
+        assert(GetBindingAction('F11', true) == 'SPELL Spell(Rank 2)')
+        OriginalCastSpellByName, OriginalUseItemByName, OriginalRunMacro = CastSpellByName, UseItemByName, RunMacro
+        function RunMacro(value) trace(type(value) .. ':' .. tostring(value)) end
+        function UseItemByName(value) trace('item:' .. value) end
+        function CastSpellByName(value) trace('spell:' .. value) end
+    )LUA"));
+    Input(EKeys::LeftControl); Input(EKeys::F8); Input(EKeys::F8, IE_Repeat);
+    Check(TEXT("The named button receives mouse-down once and displays its pressed state"), TEXT(
+        "assert(table.concat(BindingTrace,',') == 'RightButton:down' and OverrideClickTarget:GetButtonState() == 'PUSHED')"));
+    Input(EKeys::LeftControl, IE_Released, 0); Input(EKeys::F8, IE_Released, 0);
+    Check(TEXT("A named virtual right button uses the default up click phase after Ctrl is released"), TEXT(
+        "assert(table.concat(BindingTrace,',') == 'RightButton:down,RightButton:up,RightButton:clickUp')"));
+    Check(TEXT("Register a down-only phase and exercise the default named button"), TEXT(
+        "OverrideClickTarget:RegisterForClicks('AnyDown'); BindingTrace = {}"));
+    Tap(EKeys::F8);
+    Check(TEXT("Only the registered click phase invokes OnClick"), TEXT(
+        "assert(table.concat(BindingTrace,',') == 'LeftButton:down,LeftButton:clickDown,LeftButton:up'); BindingTrace = {}"));
+    Input(EKeys::F9); Input(EKeys::F10); Input(EKeys::F11); Input(EKeys::F11, IE_Repeat);
+    Check(TEXT("Neither press nor repeat runs macro, item or spell actions"), TEXT("assert(#BindingTrace == 0)"));
+    Check(TEXT("Reassign one held override before release"), TEXT(
+        "SetOverrideBindingSpell(OverrideA, false, 'F11', 'Replacement spell')"));
+    Input(EKeys::F9, IE_Released, 0); Input(EKeys::F10, IE_Released, 0); Input(EKeys::F11, IE_Released, 0);
+    Check(TEXT("Release runs each typed action once, using the active command for the original chord"), TEXT(
+        "assert(table.concat(BindingTrace,',') == 'number:37,item:Item with spaces,spell:Replacement spell'); BindingTrace = {}"));
+    Check(TEXT("Observe the effective modifiers inside the key-bound spell action"), TEXT(R"LUA(
+        local original = CastSpellByName
+        function CastSpellByName(value)
+            if value == 'Visible ALT' or value == 'Consumed ALT' then
+                table.insert(BindingTrace, value .. ':' .. tostring(IsAltKeyDown()))
+            else
+                original(value)
+            end
+        end
+        SetOverrideBindingSpell(OverrideA, false, 'F12', 'Visible ALT')
+    )LUA"));
+    Input(EKeys::LeftAlt); Input(EKeys::F12); Input(EKeys::LeftAlt, IE_Released, 0); Input(EKeys::F12, IE_Released, 0);
+    Check(TEXT("An unconsumed modifier survives an earlier physical release"), TEXT(R"LUA(
+        assert(table.concat(BindingTrace, ',') == 'Visible ALT:true' and not IsAltKeyDown())
+        SetOverrideBindingSpell(OverrideA, false, 'ALT-F12', 'Consumed ALT')
+        BindingTrace = {}
+    )LUA"));
+    Input(EKeys::LeftAlt); Tap(EKeys::F12); Input(EKeys::LeftAlt, IE_Released, 0);
+    Check(TEXT("A modifier used by the selected chord does not reach the spell"), TEXT(
+        "assert(table.concat(BindingTrace, ',') == 'Consumed ALT:false'); BindingTrace = {}"));
+    Input(EKeys::F8); Input(EKeys::F9); Controller->FlushPressedKeys();
+    Check(TEXT("Focus loss returns the virtual button to normal without activating a release binding"), TEXT(
+        "assert(OverrideClickTarget:GetButtonState() == 'NORMAL' and #BindingTrace == 2)"));
+    Input(EKeys::F8, IE_Released, 0); Input(EKeys::F9, IE_Released, 0);
+    Check(TEXT("Late hardware releases cannot activate already cancelled bindings"), TEXT(R"LUA(
+        assert(#BindingTrace == 2 and GetBindingAction('F9',true) == 'MACRO 37')
+    )LUA"));
+    Check(TEXT("Set up keyboard capture that can receive an outstanding release"), TEXT(R"LUA(
+        BindingTrace = {}
+        BindingCapture:SetScript('OnKeyUp', function(_, key) table.insert(BindingTrace, 'keyUp:' .. key) end)
+        OverrideClickTarget:RegisterForClicks('AnyUp')
+    )LUA"));
+    Input(EKeys::F11);
+    Check(TEXT("Open the capture after pressing the spell binding"), TEXT("BindingCapture:Show()"));
+    Input(EKeys::F11, IE_Released, 0);
+    Check(TEXT("The keyboard capture gets key-up instead of casting the spell"), TEXT(
+        "assert(table.concat(BindingTrace, ',') == 'keyUp:F11'); BindingCapture:Hide(); BindingTrace = {}"));
+    Input(EKeys::F8);
+    Check(TEXT("Open the capture while a virtual click is held"), TEXT(
+        "assert(OverrideClickTarget:GetButtonState() == 'PUSHED'); BindingCapture:Show()"));
+    Input(EKeys::F8, IE_Released, 0);
+    Check(TEXT("The capture cancels the pressed visual and prevents the virtual click"), TEXT(R"LUA(
+        assert(table.concat(BindingTrace, ',') == 'LeftButton:down,keyUp:F8')
+        assert(OverrideClickTarget:GetButtonState() == 'NORMAL')
+        BindingCapture:Hide()
+        BindingTrace = {}
+    )LUA"));
+    Tap(EKeys::F9);
+    Check(TEXT("The next macro still activates after the keyboard capture closes"), TEXT(R"LUA(
+        assert(table.concat(BindingTrace, ',') == 'number:37')
+        SetOverrideBindingClick(OverrideA, false, 'F9', 'OverrideClickTarget', 'RightButton')
+        BindingTrace = {}
+    )LUA"));
+
+    Input(EKeys::F8);
+    Check(TEXT("Disabling a button cancels its original key"), TEXT("OverrideClickTarget:Disable(); OverrideClickTarget:Enable()"));
+    Input(EKeys::F9);
+    Input(EKeys::F8, IE_Released, 0);
+    Check(TEXT("The old release leaves the new press held"), TEXT(R"LUA(
+        assert(table.concat(BindingTrace, ',') == 'LeftButton:down,RightButton:down')
+        assert(OverrideClickTarget:GetButtonState() == 'PUSHED')
+    )LUA"));
+    Input(EKeys::F9, IE_Released, 0);
+    Check(TEXT("Only the physical key that owns the new press completes the click"), TEXT(R"LUA(
+        assert(table.concat(BindingTrace, ',') == 'LeftButton:down,RightButton:down,RightButton:up,RightButton:clickUp')
+        assert(OverrideClickTarget:GetButtonState() == 'NORMAL')
+        BindingTrace = {}
+    )LUA"));
+    Input(EKeys::F8);
+    Check(TEXT("Change the click registration from the mouse-up script"), TEXT(R"LUA(
+        OverrideClickTarget:SetScript('OnMouseUp', function(self, button)
+            table.insert(BindingTrace, button .. ':up')
+            self:RegisterForClicks('AnyDown')
+        end)
+    )LUA"));
+    Input(EKeys::F8, IE_Released, 0);
+    Check(TEXT("Mouse-up registration changes take effect on that edge"), TEXT(R"LUA(
+        assert(table.concat(BindingTrace, ',') == 'LeftButton:down,LeftButton:up')
+        assert(OverrideClickTarget:GetButtonState() == 'NORMAL')
+        LoadBindings(0)
+        assert(GetBindingAction('F8') == '' and GetBindingAction('F8',true) == 'CLICK OverrideClickTarget:LeftButton')
+        ClearOverrideBindings(OverrideA)
+        CastSpellByName, UseItemByName, RunMacro = OriginalCastSpellByName, OriginalUseItemByName, OriginalRunMacro
+    )LUA"));
     UI->bUILoaded = false;
 
     // Real native key 2 -> stance bar button 2 -> spell 78 -> wire packet.

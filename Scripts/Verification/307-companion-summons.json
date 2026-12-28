@@ -1,0 +1,294 @@
+{
+  "description": "Use the stock companion buttons to preview, summon and dismiss the Bombay Cat and Black Stallion. Verify the active state, cast completion, the cat and mount actors, and the dismiss requests on a disposable character.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpells": [
+    10673,
+    470,
+    33388
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaVerifyWorldState": {
+    "localDismount": true
+  },
+  "qaPacketFrames": [
+    {
+      "name": "critter-preview-query",
+      "direction": "tx",
+      "opcode": "0060",
+      "phase": "critter-preview",
+      "minCount": 1,
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "critter-preview-reply",
+      "direction": "rx",
+      "opcode": "0061",
+      "phase": "critter-preview",
+      "minCount": 1
+    },
+    {
+      "name": "critter-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "critter-summon",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "critter-cast-completes",
+      "direction": "rx",
+      "opcode": "0132",
+      "phase": "critter-summon",
+      "minCount": 1
+    },
+    {
+      "name": "critter-dismiss-guid",
+      "direction": "tx",
+      "opcode": "048D",
+      "phase": "critter-dismiss",
+      "minCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "maxCount": 1
+    },
+    {
+      "name": "mount-preview-query",
+      "direction": "tx",
+      "opcode": "0060",
+      "phase": "mount-preview",
+      "minCount": 1,
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "mount-preview-reply",
+      "direction": "rx",
+      "opcode": "0061",
+      "phase": "mount-preview",
+      "minCount": 1
+    },
+    {
+      "name": "mount-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "mount-summon",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "mount-cast-completes",
+      "direction": "rx",
+      "opcode": "0132",
+      "phase": "mount-summon",
+      "minCount": 1
+    },
+    {
+      "name": "mount-aura-applied",
+      "direction": "rx",
+      "opcode": "0496",
+      "phase": "mount-summon",
+      "minCount": 1
+    },
+    {
+      "name": "mount-dismiss-request",
+      "direction": "tx",
+      "opcode": "0375",
+      "phase": "mount-dismiss",
+      "minCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0,
+      "maxCount": 1
+    },
+    {
+      "name": "mount-dismiss-world-update",
+      "direction": "rx",
+      "opcode": "03AC",
+      "phase": "mount-dismiss",
+      "minCount": 1,
+      "minBytes": 2,
+      "maxBytes": 9
+    },
+    {
+      "name": "mount-aura-removed",
+      "direction": "rx",
+      "opcode": "0496",
+      "phase": "mount-dismiss",
+      "minCount": 1
+    },
+    {
+      "name": "only-stock-summons-send-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 2,
+      "maxCount": 2
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 125
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame:IsVisible() and GetNumCompanions('MOUNT')==1 and GetNumCompanions('CRITTER')==1",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitIsDeadOrGhost('player') and not IsMounted()); function QACompanionTab(id) PetPaperDollFrame_SetTab(id); if PetPaperDollFrame_FindCompanionIndex()~=1 then CompanionButton1:Click('LeftButton') end end; function QACompanionState(kind,active) local creature,name,spell,icon,live=GetCompanionInfo(kind,1); local mount=kind=='MOUNT'; local label=active and (mount and BINDING_NAME_DISMOUNT or PET_DISMISS) or (mount and MOUNT or SUMMON); return PetPaperDollFrame:IsVisible() and PetPaperDollFrameCompanionFrame.mode==kind and PetPaperDollFrame_FindCompanionIndex()==1 and creature==(mount and 308 or 7385) and spell==(mount and 470 or 10673) and IsSpellKnown(spell) and GetSpellInfo(spell)==name and (GetSpellLink(spell) or ''):find('|Hspell:'..spell..'|h',1,true) and name and name~='' and icon and icon~='' and CompanionModelFrame:IsVisible() and CompanionSelectedName:GetText()==name and CompanionSummonButton:IsVisible() and CompanionSummonButton:IsEnabled() and (not not live)==active and (not not CompanionButton1.active)==active and (not not CompanionButton1ActiveTexture:IsShown())==active and CompanionSummonButton:GetText()==label end"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE critter-preview'); ToggleCharacter('PetPaperDollFrame'); QACompanionTab(2)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACompanionState('CRITTER',false)",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "capture",
+      "name": "01-bombay-cat-preview"
+    },
+    {
+      "op": "remember_units",
+      "entry": 7385
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE critter-summon'); CompanionSummonButton:Click('LeftButton')"
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 7385,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('target') and UnitName('target')==select(2,GetCompanionInfo('CRITTER',1)) and select(5,GetCompanionInfo('CRITTER',1))",
+      "timeout": 12
+    },
+    {
+      "op": "wait_unit_animation",
+      "unit": "target",
+      "id": 0,
+      "timeout": 12
+    },
+    {
+      "op": "frame_camera_target",
+      "sideView": true,
+      "distance": 370,
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-bombay-cat-world"
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 500
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACompanionState('CRITTER',true)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "03-bombay-cat-active"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE critter-dismiss'); CompanionSummonButton:Click('LeftButton')"
+    },
+    {
+      "op": "wait_new_unit_removed",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACompanionState('CRITTER',false)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "04-bombay-cat-dismissed"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE mount-preview'); QACompanionTab(3)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACompanionState('MOUNT',false)",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "capture",
+      "name": "05-black-stallion-preview"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE mount-summon'); CompanionSummonButton:Click('LeftButton')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsMounted() and UnitBuff('player',(GetSpellInfo(470)))",
+      "timeout": 15
+    },
+    {
+      "op": "wait_unit_animation",
+      "unit": "mount",
+      "id": 0,
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "06-black-stallion-world"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACompanionState('MOUNT',true)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "07-black-stallion-active"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE mount-dismiss'); CompanionSummonButton:Click('LeftButton')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsMounted() and not UnitBuff('player',(GetSpellInfo(470)))",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACompanionState('MOUNT',false)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "08-black-stallion-dismissed"
+    }
+  ]
+}

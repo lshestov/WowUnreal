@@ -108,6 +108,7 @@ namespace WowOpcode
     inline constexpr uint16 MSG_MOVE_SET_SWIM_BACK_SPEED = 0x00D5;
     inline constexpr uint16 MSG_MOVE_SET_TURN_RATE       = 0x00D8;
     inline constexpr uint16 CMSG_CANCEL_MOUNT_AURA       = 0x0375;
+    inline constexpr uint16 CMSG_DISMISS_CRITTER         = 0x048D;
     inline constexpr uint16 MSG_MOVE_SET_FLIGHT_SPEED      = 0x037E;
     inline constexpr uint16 MSG_MOVE_SET_FLIGHT_BACK_SPEED = 0x0380;
     inline constexpr uint16 MSG_MOVE_SET_PITCH_RATE        = 0x045B;
@@ -290,6 +291,7 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_AUTOSTORE_BAG_ITEM      = 0x010B;
     inline constexpr uint16 CMSG_SWAP_ITEM               = 0x010C;
     inline constexpr uint16 CMSG_SWAP_INV_ITEM           = 0x010D;
+    inline constexpr uint16 CMSG_AUTOEQUIP_ITEM_SLOT     = 0x010F;
     inline constexpr uint16 CMSG_SPLIT_ITEM              = 0x010E;
     inline constexpr uint16 CMSG_AUTOSTORE_LOOT_ITEM     = 0x0108;
     inline constexpr uint16 CMSG_DESTROYITEM             = 0x0111;

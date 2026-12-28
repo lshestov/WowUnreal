@@ -7,10 +7,10 @@ uint32 UWowConnectionManager::GetCursorItemCount() const
 }
 #include "WowUpdateFields.h"
 
-const FWowItemEntity* UWowConnectionManager::ResolveCursorSource(uint8 Bag,uint8 Slot) const
+uint64 UWowConnectionManager::ResolveInventorySlotGuid(uint8 Bag, uint8 Slot) const
 {
-    if(((Bag==255 && Slot>=39 && Slot<74) || (Bag>=67 && Bag<=73)) && !PacketHandler.CurrentBankerGuid) return nullptr;
-    const auto& Entities=PacketHandler.EntityManager; const auto* Player=Entities.GetLocalPlayer(); if(!Player) return nullptr;
+    if(((Bag==255 && Slot>=39 && Slot<74) || (Bag>=67 && Bag<=73)) && !PacketHandler.CurrentBankerGuid) return 0;
+    const auto& Entities=PacketHandler.EntityManager; const auto* Player=Entities.GetLocalPlayer(); if(!Player) return 0;
     uint64 Guid=0;
     if(Bag==255 && Slot<74) Guid=Player->GetField64(PlayerField::INV_SLOT_HEAD+uint16(Slot)*2);
     else if (Bag == 255 && Slot >= PlayerField::KEYRING_FIRST_SLOT
@@ -21,7 +21,12 @@ const FWowItemEntity* UWowConnectionManager::ResolveCursorSource(uint8 Bag,uint8
         const uint64 ContainerGuid=Bag>=19 && Bag<=22?Player->GetBagGuid(Bag-18):Bag>=67 && Bag<=73?Player->GetBankBagGuid(Bag-67):0;
         if(const auto* Container=Entities.FindContainer(ContainerGuid); Container && Slot<Container->GetNumSlots()) Guid=Container->GetItemGuidAtSlot(Slot);
     }
-    return Entities.FindItem(Guid);
+    return Guid;
+}
+
+const FWowItemEntity* UWowConnectionManager::ResolveCursorSource(uint8 Bag, uint8 Slot) const
+{
+    return PacketHandler.EntityManager.FindItem(ResolveInventorySlotGuid(Bag, Slot));
 }
 
 const FWowItemEntity* UWowConnectionManager::GetCursorItem() const

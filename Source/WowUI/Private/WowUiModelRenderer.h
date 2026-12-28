@@ -16,6 +16,7 @@ public:
     void Portrait(const FString& Name,class UImage* Image,uint64 Guid);
     void Model(int64 Handle,uint64 Guid);
     void CreatureModel(int64 Handle, uint32 Display);
+    void CreatureModelEntry(int64 Handle, uint32 Entry);
     void Facing(int64 Handle,float Radians);
     void Scale(int64 Handle,float Value);
     void Position(int64 Handle,const FVector& Value);
@@ -36,6 +37,7 @@ private:
     void TickItemModels(double Now);
     bool SetPortraitArt(FSlot& Slot,const FString& Art);
     void ShowTemporaryPortrait(FSlot& Slot);
+    void SetCreatureDisplay(FSlot& Slot, uint32 Display);
     FWowFrameManager& Frames;
     FWowLuaContext& Context;
     TMap<FString,TUniquePtr<FSlot>> Slots;

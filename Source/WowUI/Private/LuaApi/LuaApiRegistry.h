@@ -38,6 +38,7 @@ struct FWowTradeSkillUiView;
 struct FWowWhoUiView;
 struct FWowPendingEquipConfirmation;
 struct FWowInventoryFailure;
+enum class EWowItemBindPrompt : uint8;
 struct FWowDeathUiView;
 struct FWowItemTemplate;
 struct FWowItemEntity;
@@ -137,6 +138,7 @@ struct FWowLuaContext
     uint32 LastWmoHash=0;
     TFunction<AActor*(uint64)> ResolveActor;
     TFunction<bool(const FKey&)> KeyDown;
+    TOptional<uint8> BindingModifiers;
     TFunction<void(const FString&, bool)> RunBindingCommand;
     TFunction<void()> CancelScriptBindings;
     TFunction<void()> ReloadUI;
@@ -190,6 +192,7 @@ namespace WowLuaApi
     int SetExistingSocketGemTooltip(lua_State* L);
     void RegisterInventoryFailureApi(lua_State* L);
     void DispatchInventoryFailure(lua_State* L, const FWowInventoryFailure& Failure);
+    bool DispatchItemBindPrompt(lua_State* L, EWowItemBindPrompt Prompt, uint32 Index);
     void RegisterTrainerApi(lua_State* L);
     void RegisterTradeSkillApi(lua_State* L);
     bool TryOpenTradeSkill(lua_State* L, uint32 Spell);
@@ -251,6 +254,7 @@ namespace WowLuaApi
     int SetBuybackItemTooltip(lua_State* L);
     void RegisterSpellApi(lua_State* L);
     int PushCursorSpellInfo(lua_State* L, uint32 SpellId);
+    int PushCompanionSpellInfo(lua_State* L, uint32 SpellId);
     void RegisterTotemApi(lua_State* L);
     void RegisterItemTextApi(lua_State* L);
     void NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Kind,bool HasRequest=true,uint8 Counter=0);

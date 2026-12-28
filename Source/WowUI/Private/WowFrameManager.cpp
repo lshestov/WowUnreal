@@ -2821,6 +2821,45 @@ void FWowFrameManager::DispatchMouseUp(int64 Handle, const FString& Button)
 	EventSystem->RunFrameScript(Handle, TEXT("OnMouseUp"), {Button});
 }
 
+void FWowFrameManager::DispatchBindingClick(int64 Handle, const FString& Button, const FKey& SourceKey, bool bDown, bool bCancel)
+{
+	if (!EventSystem || !Frames.Contains(Handle)) return;
+	const auto* Widget = GetButtonWidget(Handle);
+	if (Widget)
+	{
+		auto& Visual = ButtonVisualStates.FindOrAdd(Handle);
+		if (bDown)
+		{
+			if (!Widget->GetIsEnabled()) return;
+			Visual.BindingPresses.Add(SourceKey);
+		}
+		else if (!Visual.BindingPresses.Remove(SourceKey))
+		{
+			return;
+		}
+		RefreshButtonVisuals(Handle);
+	}
+	if (bCancel || (Widget && !Widget->GetIsEnabled())) return;
+
+	TGuardValue<FString> MouseButtonGuard(CurrentMouseButton, Button);
+	EventSystem->RunFrameScript(Handle, bDown ? TEXT("OnMouseDown") : TEXT("OnMouseUp"), {Button});
+
+	const auto* Entry = Frames.Find(Handle);
+	const auto* Visual = ButtonVisualStates.Find(Handle);
+	if (!Widget || !Entry || (bDown && (!Visual || !Visual->BindingPresses.Contains(SourceKey)))) return;
+
+	// The mouse script can change registration for this edge. A virtual mouse
+	// event uses the phase of any registered button and passes its own name.
+	bool bRegistered = !bDown && !Entry->bHasExplicitClickRegistration;
+	if (Entry->bHasExplicitClickRegistration)
+	{
+		const TCHAR* Phase = bDown ? TEXT("DOWN") : TEXT("UP");
+		for (const FString& Token : Entry->RegisteredClicks)
+			bRegistered |= Token.EndsWith(Phase);
+	}
+	if (bRegistered) DispatchClick(Handle, Button, bDown);
+}
+
 void FWowFrameManager::DispatchClick(int64 Handle, const FString& Button, bool bMouseDown)
 {
 	if (!EventSystem || Handle < 0 || FramesDispatchingClick.Contains(Handle)) return;

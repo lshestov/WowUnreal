@@ -1814,6 +1814,11 @@ static int L_GetActionInfo(lua_State* L)
             switch (ActionType)
             {
             case 0: // Spell
+                if (WowLuaApi::PushCompanionSpellInfo(L, ActionId))
+                {
+                    lua_pushinteger(L, ActionId);
+                    return 4;
+                }
                 lua_pushstring(L, "spell");
                 lua_pushnumber(L, ActionId);
                 return 2;

@@ -1009,7 +1009,7 @@ bool UWowConnectionManager::PlaceCursorIntoContainerSlot(uint8 DestinationBag, u
         return true;
     }
 
-    SendSwapItem(CursorPayload.SourceBag,CursorPayload.SourceSlot,DestinationBag,DestinationSlot);
+    if (!SendSwapItem(CursorPayload.SourceBag, CursorPayload.SourceSlot, DestinationBag, DestinationSlot)) return false;
     ClearCursorPayload();
     return true;
 }
@@ -1084,7 +1084,7 @@ bool UWowConnectionManager::AutoEquipCursorItem()
         return false;
     }
 
-    SendAutoEquipItem(CursorPayload.SourceBag, CursorPayload.SourceSlot);
+    if (!SendAutoEquipItem(CursorPayload.SourceBag, CursorPayload.SourceSlot)) return false;
     ClearCursorPayload();
     return true;
 }
@@ -1387,28 +1387,6 @@ void UWowConnectionManager::SendSellItem(int64 VendorGuid, int64 ItemGuid, int32
     UE_LOG(LogWowNet, Log, TEXT("Sell item %lld (count=%d) to vendor %lld"), ItemGuid, Count, VendorGuid);
 }
 
-void UWowConnectionManager::SendAutoEquipItem(uint8 SourceBag, uint8 SourceSlot)
-{
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame)
-    {
-        return;
-    }
-
-    TArray<uint8> Data;
-    Data.Reserve(2);
-    Data.Add(SourceBag);
-    Data.Add(SourceSlot);
-
-    WorldSocket->SendPacket(WowOpcode::CMSG_AUTOEQUIP_ITEM, Data);
-    UE_LOG(LogWowNet, Log, TEXT("Auto equip item from bag=%u slot=%u"), SourceBag, SourceSlot);
-}
-
-void UWowConnectionManager::SendSwapItem(uint8 SourceBag,uint8 SourceSlot,uint8 DestinationBag,uint8 DestinationSlot)
-{
-    if(!WorldSocket.IsValid() || State!=EWowSessionState::WorldInGame) return;
-    WorldSocket->SendPacket(WowOpcode::CMSG_SWAP_ITEM,{DestinationBag,DestinationSlot,SourceBag,SourceSlot});
-}
-
 namespace
 {
 constexpr uint32 ItemUseGameObjectTarget = 0x0800;
@@ -1462,7 +1440,7 @@ void UWowConnectionManager::SendUseItem(uint8 Bag,uint8 Slot,uint64 ItemGuid,uin
     SendResolvedItemUse(Bag, Slot, ItemGuid, SpellId, ExplicitTargetGuid, TargetMask, GlyphSocket < 0 ? 0 : GlyphSocket);
 }
 
-void UWowConnectionManager::SendResolvedItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
+void UWowConnectionManager::WriteItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
     uint64 ExplicitTargetGuid, uint32 TargetMask, uint32 GlyphSocket)
 {
     const uint8 Count = NextSpellCastCount++;
@@ -1991,6 +1969,7 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 
 void UWowConnectionManager::ResetCharacterState()
 {
+    PendingItemBinding.Reset();
     PacketHandler.CurrentDuel.Clear();
     PacketHandler.Calendar = {};
     PacketHandler.ResetLocalSheathRequest();

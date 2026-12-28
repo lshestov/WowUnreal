@@ -315,10 +315,12 @@ public:
 	void DispatchMouseDown(int64 Handle, const FString& Button);
 	void DispatchMouseUp(int64 Handle, const FString& Button);
 	void DispatchClick(int64 Handle, const FString& Button, bool bMouseDown);
+	void DispatchBindingClick(int64 Handle, const FString& Button, const FKey& SourceKey, bool bDown, bool bCancel = false);
 	bool DispatchReceiveDrag(int64 Handle);
 	TFunction<void(const FString&,UImage*,uint64)> OnPortrait;
 	TFunction<void(int64,uint64)> OnUnitModel;
 	TFunction<void(int64,uint32)> OnCreatureModel;
+	TFunction<void(int64,uint32)> OnCreatureModelEntry;
 	TFunction<void(int64,float)> OnModelFacing;
     TFunction<void(int64,float)> OnModelScale;
     TFunction<void(int64,const FVector&)> OnModelPosition;
@@ -520,6 +522,7 @@ private:
 		TMap<FString,FString> Regions;
 		FString AppliedFont;
 		bool MousePressed=false, ForcedPressed=false, PressLocked=false, HighlightLocked=false;
+		TSet<FKey> BindingPresses;
 	};
 	TMap<int64,FButtonVisualState> ButtonVisualStates;
 	TMap<FString,bool> ButtonRegionHidden;

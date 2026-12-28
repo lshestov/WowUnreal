@@ -145,6 +145,16 @@ static int LF_ModelUnit(lua_State* L)
     return 0;
 }
 
+static int LF_ModelCreature(lua_State* L)
+{
+    const double Entry = luaL_checknumber(L, 2);
+    if (!(Entry >= 0 && Entry <= MAX_int32)) return luaL_argerror(L, 2, "creature entry out of range");
+    auto* Context = WowLuaApi::GetContext(L);
+    if (Context && Context->FrameManager && Context->FrameManager->OnCreatureModelEntry)
+        Context->FrameManager->OnCreatureModelEntry(GetFrameHandle(L, 1), static_cast<uint32>(Entry));
+    return 0;
+}
+
 static int LF_ModelSequence(lua_State* L, bool bExplicitTime)
 {
     const uint32 Sequence=luaL_checkinteger(L,2);
@@ -4394,7 +4404,7 @@ static const luaL_Reg FrameMethods[] =
 	{"SetFacing", [](lua_State* L) -> int { return LF_ModelScalar(L,false,false); }},
     {"GetFacing", [](lua_State* L) -> int { return LF_ModelScalar(L,false,true); }},
 	{"SetUnit", LF_ModelUnit},
-	{"SetCreature", [](lua_State* L) -> int { return 0; }},
+	{"SetCreature", LF_ModelCreature},
 	{"SetCamera", [](lua_State* L) -> int { return 0; }},
 	{"RefreshUnit", LF_ModelUnit},
 	{"SetPortraitZoom", [](lua_State* L) -> int { return 0; }},

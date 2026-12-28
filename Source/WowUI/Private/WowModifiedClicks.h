@@ -8,4 +8,6 @@ namespace WowModifiedClicks
     void Save(lua_State* L);
     void Load(lua_State* L,bool Defaults);
     uint64 ActionTarget(lua_State* L,uint64 Selected);
+    uint8 PhysicalModifiers(lua_State* L);
+    uint8 ChordModifiers(FString Chord);
 }

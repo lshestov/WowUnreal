@@ -334,6 +334,78 @@ names and 57 method names without functions. EnableAllAddOns,
 DisableAllAddOns and GetStatusBarTexture now resolve. The counts still include
 conditional calls and local callbacks.
 
+### Saved positions, companions and temporary keys
+
+[304](../Scripts/Verification/304-raid-positions-offline.json) runs the stock
+Blizzard_RaidUI loader twice. The single unit and group positions must be
+available during ADDON_LOADED after ReloadUI. Addon defaults run before the
+saved tables are restored. [305](../Scripts/Verification/305-status-bar-highlight-offline.json)
+checks HIGHLIGHT fills outside and inside the hovered region and after zero
+progress. A value change alone used to expose the hidden fill.
+
+[306](../Scripts/Verification/306-companion-actions.json) drags a Bombay Cat
+and a Black Stallion through their respective tabs and onto the action bar.
+[307](../Scripts/Verification/307-companion-summons.json) waits for both
+creature queries and inspects the stock preview. Compare 1280×900 captures
+with the empty cat panel from the previous release using
+[Verify-CompanionPreview.py](../Scripts/Verification/Verify-CompanionPreview.py).
+The query results select displays 5556 and 2402. The check also requires
+server-side summon, dismissal of the active critter by GUID and dismount.
+These tests cover those two creatures and one character.
+
+[308](../Scripts/Verification/308-override-bindings-offline.json) checks
+temporary bindings owned by frames. [310](../Scripts/Verification/310-override-binding-release-offline.json)
+includes two held keys, changed click registration and a keyboard handler
+which starts consuming input before key-up. [309](../Scripts/Verification/309-override-bindings-renew.json)
+uses a temporary priest. The direct click, released click and spell binding
+produce exactly three Renew requests. A rejected macro condition and clearing
+the owner produce none. [311](../Scripts/Verification/311-override-selfcast.json)
+uses a second player, a mage. A held Alt modifier survives early
+release when F10 is bound. An explicit Alt-F10 consumes that modifier.
+Compare the two recipients in the combat log with the player and target GUIDs.
+
+### Confirmation before binding an item
+
+[312](../Scripts/Verification/312-item-binding.json) starts with unbound
+Worn Troll Dice. Opening, cancelling, pressing Escape with a selected target,
+reloading the UI and confirming after cancellation must send zero 0x00AB
+requests. The first accepted use and a later bound use send one each.
+Check the localized tooltip for binding changes. The same run covers
+auto-equip (0x010A), reverse drag (0x010C), explicit slot (0x010F) and
+ordinary gear. [313](../Scripts/Verification/313-item-binding-replacement.json)
+moves two copies through a witnessed empty slot, tries an old confirmation
+and then accepts a fresh one. Only the replacement should bind, and only
+after the new OK. Swapping robes between two bags needs no confirmation.
+
+The editor also covers a changed destination, the boundary between bank
+storage and equipped bank bags, and the absence of a popup. The 12340 merchant code buys into an empty slot directly with
+0x01A3. A saved equipment set records gear already worn in each slot.
+Neither path was part of these live confirmation checks.
+
+### Remaining stock interactions
+
+Windows build 87047F3BA4CD reported 233 global names and 57 method names
+without functions on the sampled objects. Eight previously missing globals
+are callable now, including PickupCompanion, ConfirmBindOnUse and six
+binding functions. The startup inventory samples generic objects. A missing method there
+may still exist on the specific widget. AchievementUI supplies Saturate
+and Desaturate on its own rows, icons and shields. The stock send-money
+and COD inputs call SetSendMailMoney and SetSendMailCOD. Four generic
+MoneyFrame branches for picking up or adding amounts have no assigned
+frame type in the sampled XML. The map debug template uses GetRegions
+but the original and the client both report zero debug objects.
+
+Two groups warrant direct client checks.
+
+* Hover an item cost at a vendor and a tracked token in both the currency
+  list and backpack. MoneyFrame.xml calls SetMerchantCostItem. TokenUI
+  calls SetCurrencyToken and SetBackpackToken. Try both cost indices for
+  product 27637 at vendor 18822 and pin only the second of two currencies.
+  Honor and Arena use different handlers.
+* Check the binding list, tooltip and pressed key for TOGGLEACHIEVEMENT,
+  TOGGLECURRENCY, TOGGLECHARACTER4 and TOGGLEPETBOOK against 12340.
+  The stock XML references them but the native command list omits them.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

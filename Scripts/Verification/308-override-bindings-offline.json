@@ -1,0 +1,32 @@
+{
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and SpellBookFrame and GetFrameHandle and GetMacroIndexByName","timeout":30},
+    {"op":"lua","code":"LoadBindings(0); assert(SetBinding('F8','TOGGLESPELLBOOK')); QAOverrideA=CreateFrame('Frame',nil,UIParent); QAOverrideB=CreateFrame('Frame',nil,UIParent); QAOverrideHandle=assert(GetFrameHandle(QAOverrideA)); QAOverrideTrace={}; QAOverrideButton=CreateFrame('Button','QAOverrideButton',UIParent,'UIPanelButtonTemplate'); QAOverrideButton:SetSize(298,35); QAOverrideButton:SetPoint('CENTER',UIParent,'CENTER',0,-110); QAOverrideButton:SetText('Override ready'); QAOverrideButton:RegisterForClicks('AnyUp'); QAOverrideButton:SetScript('OnMouseDown',function(self,button) self:SetText('Key held: '..button); table.insert(QAOverrideTrace,'down:'..button) end); QAOverrideButton:SetScript('OnMouseUp',function(self,button) table.insert(QAOverrideTrace,'up:'..button) end); QAOverrideButton:SetScript('OnClick',function(self,button,down) assert(not down); self:SetText('Clicked: '..button); table.insert(QAOverrideTrace,'click:'..button) end); QAOverrideHandle:SetBindingClick(false,'F8','QAOverrideButton','RightButton'); SetOverrideBinding(QAOverrideB,true,'F8','TOGGLECHARACTER0'); assert(GetBindingAction('F8')=='TOGGLESPELLBOOK' and GetBindingAction('F8',true)=='TOGGLECHARACTER0'); ClearOverrideBindings(QAOverrideB); assert(GetBindingAction('F8',true)=='CLICK QAOverrideButton:RightButton')"},
+    {"op":"input_key","name":"F8","event":"press"},
+    {"op":"lua","code":"assert(QAOverrideButton:IsVisible() and QAOverrideButton:GetText()=='Key held: RightButton' and QAOverrideButton:GetButtonState()=='PUSHED'); assert(table.concat(QAOverrideTrace,',')=='down:RightButton' and not SpellBookFrame:IsVisible())"},
+    {"op":"capture","name":"01-override-held"},
+    {"op":"input_key","name":"F8","event":"release"},
+    {"op":"lua","code":"assert(QAOverrideButton:GetText()=='Clicked: RightButton' and QAOverrideButton:GetButtonState()=='NORMAL' and table.concat(QAOverrideTrace,',')=='down:RightButton,up:RightButton,click:RightButton'); assert(not SpellBookFrame:IsVisible())"},
+    {"op":"capture","name":"02-override-released"},
+    {"op":"lua","code":"QAOverrideHandle:ClearBinding('F8'); assert(GetBindingAction('F8',true)=='TOGGLESPELLBOOK'); assert(GetMacroIndexByName('QAOverride')==0); QAMacroOverride=assert(CreateMacro('QAOverride',1,'/click QAOverrideButton LeftButton',true)); QAOverrideHandle:SetBindingMacro(false,'F9',QAMacroOverride); assert(GetBindingAction('F9',true)=='MACRO '..QAMacroOverride)"},
+    {"op":"input_key","name":"F9","event":"press"},
+    {"op":"lua","code":"assert(#QAOverrideTrace==3 and QAOverrideButton:GetText()=='Clicked: RightButton')"},
+    {"op":"input_key","name":"F9","event":"release"},
+    {"op":"lua","code":"assert(#QAOverrideTrace==4 and QAOverrideTrace[4]=='click:LeftButton' and QAOverrideButton:GetText()=='Clicked: LeftButton'); local oldItem,oldSpell=UseItemByName,CastSpellByName; QAUnhookOverride=function() UseItemByName=oldItem; CastSpellByName=oldSpell end; function UseItemByName(arg) table.insert(QAOverrideTrace,'item:'..arg) end; function CastSpellByName(arg) table.insert(QAOverrideTrace,'spell:'..arg) end; QAOverrideHandle:SetBindingItem(false,'F10','Hearthstone'); QAOverrideHandle:SetBindingSpell(false,'CTRL-F11','Heroic Strike(Rank 1)'); SetOverrideBinding(QAOverrideB,false,'F12','TOGGLESPELLBOOK')"},
+    {"op":"input_key","name":"F10","event":"press"},
+    {"op":"input_key","name":"LeftControl","event":"press"},
+    {"op":"input_key","name":"F11","event":"press"},
+    {"op":"lua","code":"assert(#QAOverrideTrace==4 and GetBindingAction('CTRL-F11',true)=='SPELL Heroic Strike(Rank 1)'); QAOverrideHandle:SetBindingSpell(false,'CTRL-F11','Heroic Strike')"},
+    {"op":"input_key","name":"LeftControl","event":"release"},
+    {"op":"input_key","name":"F11","event":"release"},
+    {"op":"input_key","name":"F10","event":"release"},
+    {"op":"lua","code":"assert(#QAOverrideTrace==6 and QAOverrideTrace[5]=='spell:Heroic Strike' and QAOverrideTrace[6]=='item:Hearthstone'); QAUnhookOverride(); QAOverrideHandle:ClearBindings(); assert(GetBindingAction('F9',true)=='' and GetBindingAction('F10',true)=='' and GetBindingAction('CTRL-F11',true)=='' and GetBindingAction('F12',true)=='TOGGLESPELLBOOK'); ClearOverrideBindings(QAOverrideB); DeleteMacro(QAMacroOverride); assert(GetMacroIndexByName('QAOverride')==0); QAOverrideButton:SetText('Base binding restored')"},
+    {"op":"input_key","name":"F8","event":"press"},
+    {"op":"input_key","name":"F8","event":"release"},
+    {"op":"lua_wait","condition":"SpellBookFrame:IsVisible() and QAOverrideButton:GetText()=='Base binding restored'","timeout":5},
+    {"op":"capture","name":"03-base-binding-restored"},
+    {"op":"lua","code":"HideUIPanel(SpellBookFrame); QAOverrideButton:Hide(); LoadBindings(0)"}
+  ]
+}
