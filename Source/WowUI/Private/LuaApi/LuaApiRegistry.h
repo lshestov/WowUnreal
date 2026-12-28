@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
+#include "../WowStartupDisplay.h"
 
 DECLARE_LOG_CATEGORY_EXTERN(LogWowLuaFrame, Log, All);
 
@@ -46,6 +47,7 @@ struct FWowGuildBankItem;
 struct FWowAuctionRow;
 struct FWowGuildEmblem;
 class FWowLuaVM;
+struct FWowAddonCatalog;
 
 /** Context passed to Lua API functions so they can access game state */
 struct FWowLuaContext
@@ -55,6 +57,9 @@ struct FWowLuaContext
     UWowConnectionManager* ConnectionManager = nullptr;
     FWowEventSystem* EventSystem = nullptr;
     FWowFrameManager* FrameManager = nullptr;
+    TSharedPtr<FWowAddonCatalog> AddonCatalog;
+    TSet<FString> LoadedAddonNames;
+    TSet<FString> LoadingAddonNames;
     struct FCalendarDraft
     {
         FString Title, Description;
@@ -135,6 +140,7 @@ struct FWowLuaContext
     TFunction<void(const FString&, bool)> RunBindingCommand;
     TFunction<void()> CancelScriptBindings;
     TFunction<void()> ReloadUI;
+    WowDisplay::FStartupDisplay StartupDisplay;
     TFunction<void(int64,const FWowGuildEmblem&,uint32)> TabardPreview;
     uint32 FriendRevision = 0, IgnoreRevision = 0;
     uint32 EquipmentSetRevision = 0, EquipmentSetSession = 0, EquipmentSetSwapRevision = 0;
@@ -375,8 +381,10 @@ namespace WowLuaApi
     /** Retrieve context from Lua registry (returns nullptr if not set) */
     FWowLuaContext* GetContext(lua_State* L);
 
-    /** Update the loaded addons list for GetNumAddOns/GetAddOnInfo */
-    void UpdateLoadedAddons(FMpqManager* Mpq);
+    /** Install the addon catalog belonging to the current Lua UI session. */
+    void SetAddonLoaderContext(FMpqManager* Mpq, FWowLuaVM& LuaVM);
+    bool IsAddonEnabled(lua_State* L, const FString& Name, bool bEnabledByDefault);
+    FString ResolveInstalledAddonName(lua_State* L, const FString& Name);
 
     /** Key for the frame metatable in the Lua registry */
     extern const char* FRAME_METATABLE;

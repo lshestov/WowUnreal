@@ -1,5 +1,22 @@
 # World rendering, movement and interface checks
 
+## Player transformation and instant casts
+
+Use temporary characters for [301](../Scripts/Verification/301-winter-veil-snowman.json)
+and [302](../Scripts/Verification/302-manabonked.json). The local player keeps
+the same pawn during both changes. The creature form can supply sex 2 in
+UNIT_FIELD_BYTES_0. Use the transformed display while it is active and read the
+player's own sex from PLAYER_BYTES_3 for the return to the native model.
+[Verify-PlayerTransform.py](../Scripts/Verification/Verify-PlayerTransform.py)
+takes --form snowman or --form sheep, --probe pointing at the session's probe.json
+and --captures pointing at its three PNGs. Both runs restored the original
+13 material slots and equipment. An earlier client passed the packet checks
+while still showing a white humanoid.
+
+Check instant spell 59044 in Dalaran on entry 31400. A zero-duration start
+has no interval for a held hand glow. The normal cast start event and completion
+still run. Channeled beam rendering is a separate concern.
+
 ## Additive lamps in room fog
 
 KalidarStreetLamp01 has two additive layers with material flags 0x13. Both keep their contribution in room fog. NE_LanternBlue01 uses the same blue texture with flags 0x11. Its contribution fades with the lantern depth. The material now reads the M2 NoFog bit per batch. With the SDR room pass enabled, it calculates the contribution relative to the fogged background and compensates for that pass using the opaque depth. The correction is capped at 4×. Fully obscured background pixels still lose the glow. Separate draws still read the same opaque color, so there is a small error where two glows overlap.

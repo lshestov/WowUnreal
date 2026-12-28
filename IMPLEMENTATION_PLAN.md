@@ -171,7 +171,9 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Stock fonts across profiles](Docs/ShutdownAndMaterialsVerification.md#stock-fonts-across-profiles) — compare rendered glyphs in concurrent clients, replace a loose stock font at ReloadUI and check malformed tables and non-Unicode faces.
 - [x] [Window without a swap chain](Docs/PresentationVerification.md#window-without-a-swap-chain) — verify the buffer preference with offscreen D3D12 and compare a windowed refresh request with the active monitor signal.
 - [x] [Input and display timestamps](Docs/PresentationVerification.md#input-and-display-timestamps) — measure a visible UI response separately from post-Present delay and verify the packaged Null RHI client.
+- [x] [Startup display settings](Docs/PresentationVerification.md#startup-display-settings) — retain explicit engine geometry across ReloadUI, restore the saved profile on an ordinary start and reject mismatched latency samples.
 - [ ] Verify physical refresh-rate selection beyond the maximized window and repeat the lag comparison with matched single-frame samples in both settings.
+- [x] [Local transformation](Docs/WorldAndControlChecks.md#player-transformation-and-instant-casts) — render a snowman and sheep and restore the equipped character on the original pawn. Skip held precast effects when a spell starts instantly.
 - [x] [Output recovery and packet timing](Docs/ShutdownAndMaterialsVerification.md#output-recovery-and-packet-timing) — exercise the client with simulated endpoint changes, real XAudio2 switches and per-process output measurements.
 - [ ] Restore and verify normal Windows audio startup after the loopback test. Check physical hot-unplug, a real default change and output continuity on a separate endpoint test setup.
 
@@ -314,7 +316,8 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Quest text and item tooltips](Docs/InterfaceStatus.md#quest-text-and-item-tooltips) — check automatic and manual acceptance, interrupted reveal, tracker links and equipment comparison.
 - [x] [Stock macros, animations, chat colors and gems](Docs/InterfaceStatus.md#macros-socketed-items-and-chat-colors) — verify long frames and overlapping animations, secure clicks, picker input and socketed trade links through the original UI.
 - [x] [Lua argument errors](Docs/InterfaceStatus.md#invalid-arguments-to-lua-functions) — return to protected calls with valid currency and mail state in the editor and packaged client.
-- [ ] Check saved addon enablement across ReloadUI, specialized frame methods and the remaining conditions in the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls).
+- [x] [Addon state and status bars](Docs/InterfaceStatus.md#addon-state-and-status-bars) — check addon enablement across ReloadUI and the texture and layout of stock loot and achievement bars.
+- [ ] Check raid positions on ADDON_LOADED, hover-only fill visibility, companion dragging, binding overrides and the remaining conditions in the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls).
 - [x] The stock Breath bar shows the server's remaining air, refill and stop. Packaged scenario 75 checks the caption over its fill and waits for the bar to disappear after resurfacing.
 - [x] Wrapped chat rows use the same backing text for layout and painting. Verified the line that previously crashed the client during a dive and the Goldshire chat with indentation toggled (scenarios 75 and 53).
 - [x] Moving a conversation from a player's name menu preserves its history and routes new whispers to the named tab. Packaged scenario 76 uses two server characters and checks the history, tab identity, report eligibility and colors before and after recoloring.

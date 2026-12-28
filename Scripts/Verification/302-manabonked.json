@@ -1,0 +1,153 @@
+{
+  "description": "Manabonked (spell 61834, Sheep displays 856 or 857, wire gender 2) and native player/gear restoration",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpells": [750],
+  "qaPosition": {
+    "map": 0,
+    "x": -9452.083,
+    "y": -72.917,
+    "z": 59.35,
+    "facing": 4.71239
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9452.083,
+        -72.917,
+        59.35
+      ],
+      "tolerance": 0.75,
+      "timeout": 10
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": -10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARRIOR' and not UnitInVehicle('player') and not IsMounted()); QAMorph={sex=UnitSex('player'), items={[5]=29012,[16]=25,[17]=17184}, links={}}; assert(QAMorph.sex==2 or QAMorph.sex==3); function QAMorphBag(id) for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==id then return slot end end end; function QAMorphAura() for _,filter in ipairs({'HELPFUL','HARMFUL'}) do for slot=1,40 do local name,_,_,_,_,_,_,_,_,_,id=UnitAura('player',slot,filter); if not name then break end; if id==61834 then return true end end end; return false end; assert(not QAMorphAura()); TargetUnit('player'); assert(UnitIsUnit('target','player')); SendChatMessage('.gm on','SAY'); for slot,id in pairs(QAMorph.items) do if GetInventoryItemID('player',slot)~=id and not QAMorphBag(id) then SendChatMessage('.additem '..id..' 1','SAY') end end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() for slot,id in pairs(QAMorph.items) do if GetInventoryItemID('player',slot)~=id and not QAMorphBag(id) then return false end end return true end)()",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "function QAMorphEquip(slot) local id=QAMorph.items[slot]; if GetInventoryItemID('player',slot)~=id then PickupContainerItem(0,assert(QAMorphBag(id))); assert(CursorHasItem()); AutoEquipCursorItem() end end; QAMorphEquip(5)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',5)==29012",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QAMorphEquip(16)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',16)==25",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QAMorphEquip(17)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',17)==17184",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "for slot,id in pairs(QAMorph.items) do assert(GetInventoryItemID('player',slot)==id); QAMorph.links[slot]=assert(GetInventoryItemLink('player',slot)) end; function QAMorphCheck(phase,sex,aura) assert(UnitSex('player')==sex and QAMorphAura()==aura); for slot,id in pairs(QAMorph.items) do assert(GetInventoryItemID('player',slot)==id and GetInventoryItemLink('player',slot)==QAMorph.links[slot], 'equipped item changed in slot '..slot) end; print(string.format('QA_MORPH %s sex=%d sheep=%s chest=%d weapon=%d shield=%d',phase,sex,tostring(aura),GetInventoryItemID('player',5),GetInventoryItemID('player',16),GetInventoryItemID('player',17))) end; QAMorphCheck('native',QAMorph.sex,false)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "morph-native",
+      "timeout": 25
+    },
+    {
+      "op": "capture",
+      "name": "01-native-gear"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitIsUnit('target','player')); SendChatMessage('.aura 61834','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitSex('player')==4 and QAMorphAura()",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "lua",
+      "code": "QAMorphCheck('sheep',4,true)"
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "morph-sheep",
+      "timeout": 25
+    },
+    {
+      "op": "capture",
+      "name": "02-genderless-sheep"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitIsUnit('target','player')); SendChatMessage('.unaura 61834','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitSex('player')==QAMorph.sex and not QAMorphAura()",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "lua",
+      "code": "QAMorphCheck('restored',QAMorph.sex,false)"
+    },
+    {
+      "op": "inspect_unit_lighting",
+      "label": "morph-restored",
+      "timeout": 25
+    },
+    {
+      "op": "capture",
+      "name": "03-native-gear-restored"
+    }
+  ],
+  "qaSpells": [
+    750
+  ]
+}

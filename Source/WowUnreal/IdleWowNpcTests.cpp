@@ -388,6 +388,12 @@ bool FIdleWowInvisibleCreatureModelTest::RunTest(const FString&)
     TestTrue(TEXT("The placeholder is hidden and has no collision or body"), Hidden->IsHidden() &&
         !Hidden->GetActorEnableCollision() && !Hidden->FindComponentByClass<UMeshComponent>());
     TestEqual(TEXT("The normal update path records the hidden display"), Controller->RenderedCreatureDisplays.FindRef(Guid), HiddenDisplay);
+
+    constexpr uint32 CrystalsongTreeBeam = 59044;
+    Controller->OnSpellStart(Guid, CrystalsongTreeBeam, 0, 0);
+    TestTrue(TEXT("The instant trigger spell has no precast lights"), Controller->ActiveCastEffects.IsEmpty());
+    TestFalse(TEXT("The instant trigger spell holds no authored precast kit"), Controller->AuthoredCastEffects.Contains(Guid));
+
     Controller->OnEntityUpdated(Entity);
     TestTrue(TEXT("Repeated movement or values updates reuse the same hidden actor"), Controller->SpawnedEntityActors.FindRef(Guid).Get() == Hidden);
 
@@ -397,6 +403,22 @@ bool FIdleWowInvisibleCreatureModelTest::RunTest(const FString&)
     if (!TestNotNull(TEXT("A later visible display restores the body"), Restored)) return false;
     TestTrue(TEXT("The restored unit renders at the same position"), Hidden->IsActorBeingDestroyed() && !Restored->IsHidden() &&
         Restored->GetActorLocation().Equals(Location, 0.01) && Restored->FindComponentByClass<USkeletalMeshComponent>());
+
+    Controller->OnSpellStart(Guid, CrystalsongTreeBeam, 0, 0);
+    TestTrue(TEXT("An instant start on a rigged caster does not create generic precast lights"),
+        Controller->ActiveCastEffects.IsEmpty());
+
+    constexpr uint32 Fireball = 3140;
+    constexpr uint8 CastCounter = 7;
+    auto& Casts = Controller->ConnectionManager->PacketHandler.Casts;
+    const double Now = FPlatformTime::Seconds();
+    Casts.Add(Guid, FWowPacketHandler::FCast{Fireball, CastCounter, Now, Now + 3.0, false});
+    Controller->OnSpellStart(Guid, Fireball, 0, 3000);
+    const auto* Authored = Controller->AuthoredCastEffects.Find(Guid);
+    TestTrue(TEXT("A timed cast still starts the matching authored precast kit"),
+        Authored && Authored->Spell == Fireball && Authored->Counter == CastCounter && !Authored->Components.IsEmpty());
+    Casts.Remove(Guid);
+    Controller->StopAuthoredCastEffects(Guid, Fireball, CastCounter);
     return true;
 }
 

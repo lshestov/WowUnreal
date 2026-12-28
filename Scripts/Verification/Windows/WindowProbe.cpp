@@ -269,7 +269,7 @@ public:
     }
 };
 
-void Samples(DWORD pid, int trials, const wchar_t* destination)
+void Samples(DWORD pid, int trials, const wchar_t* destination, bool requireForeground)
 {
     struct Client { DWORD pid; HWND window; } requested{pid, nullptr};
     EnumWindows([](HWND candidate, LPARAM opaque) -> BOOL {
@@ -296,7 +296,14 @@ void Samples(DWORD pid, int trials, const wchar_t* destination)
                 SetWindowPos(lowered, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     } restore;
-    if (GetForegroundWindow() != window && !(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST))
+    if (requireForeground)
+    {
+        std::fprintf(stderr, "Waiting up to 15 seconds for the disposable client to be foreground.\n");
+        const int64_t deadline = Qpc() + 15 * Frequency();
+        while (IsWindow(window) && GetForegroundWindow() != window && Qpc() < deadline) Sleep(50);
+        Require(GetForegroundWindow() == window, "Fixture did not become foreground for matched latency");
+    }
+    else if (GetForegroundWindow() != window && !(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST))
     {
         // Raise only the disposable client, without requesting activation or focus.
         Require(SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE, "Cannot display the test marker");
@@ -309,6 +316,7 @@ void Samples(DWORD pid, int trials, const wchar_t* destination)
     const auto checkStillVisible = [&] {
         const POINT now = VisibleClientCenter(window, pid);
         Require(now.x == center.x && now.y == center.y, "The client window moved during measurement");
+        Require(!requireForeground || GetForegroundWindow() == window, "Fixture left the foreground during matched latency");
     };
     std::fprintf(stderr, "Foreground client at start: %i\n", int(GetForegroundWindow() == window));
     DesktopSampler sampler(monitor, center);
@@ -390,14 +398,14 @@ int wmain(int argc, wchar_t** argv)
         if (argc == 2 && std::wstring(argv[1]) == L"--displays") Displays();
         else if (argc == 2 && std::wstring(argv[1]) == L"--modes") SupportedModes();
         else if (argc == 2 && std::wstring(argv[1]) == L"--adapters") Adapters();
-        else if (argc == 5 && std::wstring(argv[1]) == L"--measure") {
+        else if (argc == 5 && (std::wstring(argv[1]) == L"--measure" || std::wstring(argv[1]) == L"--measure-paired")) {
             const auto pid = std::stoul(argv[2]);
             const auto trials = std::stoi(argv[3]);
             Require(pid > 0 && pid <= std::numeric_limits<DWORD>::max() && trials >= 1 && trials <= 500,
                 "Specify a valid client PID and between 1 and 500 trials");
-            Samples(static_cast<DWORD>(pid), trials, argv[4]);
+            Samples(static_cast<DWORD>(pid), trials, argv[4], std::wstring(argv[1]) == L"--measure-paired");
         } else {
-            std::fputs("Usage: WindowProbe --displays | --modes | --adapters | --measure PID TRIALS CSV\n", stderr);
+            std::fputs("Usage: WindowProbe --displays | --modes | --adapters | --measure PID TRIALS CSV | --measure-paired PID TRIALS CSV\n", stderr);
             return 2;
         }
         return 0;

@@ -23,7 +23,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowSV, Log, All);
 FString FWowSavedVariables::AccountName = TEXT("WowTestUser");
 FString FWowSavedVariables::ServerName = TEXT("WowUnreal");
 FString FWowSavedVariables::CharacterName = TEXT("Player");
-TMap<FString, FWowTocData> FWowSavedVariables::RegisteredAddons;
 
 void FWowSavedVariables::SetIdentity(const FString& Account, const FString& Server, const FString& Character)
 {
@@ -47,12 +46,63 @@ FString FWowSavedVariables::GetCharacterDirectory()
 	return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("WTF"), TEXT("Account"), AccountName, ServerName, CharacterName);
 }
 
-void FWowSavedVariables::RegisterAddon(const FString& AddonName, const FWowTocData& Toc)
+#if HAS_LUA
+namespace
 {
-	if (Toc.SavedVariables.Num() > 0 || Toc.SavedVariablesPerCharacter.Num() > 0)
+// The registry belongs to the Lua VM and is kept until its final save and close.
+char SavedAddonsKey;
+
+void PushSavedAddons(lua_State* L)
+{
+	lua_pushlightuserdata(L, &SavedAddonsKey);
+	lua_rawget(L, LUA_REGISTRYINDEX);
+}
+
+void PushVariableNames(lua_State* L, const TArray<FString>& Names)
+{
+	lua_createtable(L, Names.Num(), 0);
+	for (int32 Index = 0; Index < Names.Num(); ++Index)
 	{
-		RegisteredAddons.Add(AddonName, Toc);
+		lua_pushstring(L, TCHAR_TO_UTF8(*Names[Index]));
+		lua_rawseti(L, -2, Index + 1);
 	}
+}
+
+void ReadVariableNames(lua_State* L, TArray<FString>& Out)
+{
+	const int32 Count = static_cast<int32>(lua_objlen(L, -1));
+	Out.Reserve(Count);
+	for (int32 Index = 1; Index <= Count; ++Index)
+	{
+		lua_rawgeti(L, -1, Index);
+		Out.Emplace(UTF8_TO_TCHAR(lua_tostring(L, -1)));
+		lua_pop(L, 1);
+	}
+}
+}
+#endif
+
+void FWowSavedVariables::RegisterAddon(lua_State* L, const FString& AddonName, const FWowTocData& Toc)
+{
+#if HAS_LUA
+	if (!L || (Toc.SavedVariables.IsEmpty() && Toc.SavedVariablesPerCharacter.IsEmpty())) return;
+	PushSavedAddons(L);
+	if (lua_isnil(L, -1))
+	{
+		lua_pop(L, 1);
+		lua_newtable(L);
+		lua_pushlightuserdata(L, &SavedAddonsKey);
+		lua_pushvalue(L, -2);
+		lua_rawset(L, LUA_REGISTRYINDEX);
+	}
+	lua_createtable(L, 2, 0);
+	PushVariableNames(L, Toc.SavedVariables);
+	lua_rawseti(L, -2, 1);
+	PushVariableNames(L, Toc.SavedVariablesPerCharacter);
+	lua_rawseti(L, -2, 2);
+	lua_setfield(L, -2, TCHAR_TO_UTF8(*AddonName));
+	lua_pop(L, 1);
+#endif
 }
 
 void FWowSavedVariables::LoadForAddon(lua_State* L, const FString& AddonName, const FWowTocData& Toc)
@@ -141,12 +191,9 @@ void FWowSavedVariables::SaveForAddon(lua_State* L, const FString& AddonName, co
 		{
 			FTCHARToUTF8 VarNameUtf8(*VarName);
 			lua_getglobal(L, VarNameUtf8.Get());
-			if (!lua_isnil(L, -1))
-			{
-				Output += VarName + TEXT(" = ");
-				SerializeLuaValue(L, lua_gettop(L), Output, 0);
-				Output += TEXT("\n");
-			}
+			Output += VarName + TEXT(" = ");
+			SerializeLuaValue(L, lua_gettop(L), Output, 0);
+			Output += TEXT("\n");
 			lua_pop(L, 1);
 		}
 
@@ -171,12 +218,9 @@ void FWowSavedVariables::SaveForAddon(lua_State* L, const FString& AddonName, co
 		{
 			FTCHARToUTF8 VarNameUtf8(*VarName);
 			lua_getglobal(L, VarNameUtf8.Get());
-			if (!lua_isnil(L, -1))
-			{
-				Output += VarName + TEXT(" = ");
-				SerializeLuaValue(L, lua_gettop(L), Output, 0);
-				Output += TEXT("\n");
-			}
+			Output += VarName + TEXT(" = ");
+			SerializeLuaValue(L, lua_gettop(L), Output, 0);
+			Output += TEXT("\n");
 			lua_pop(L, 1);
 		}
 
@@ -201,11 +245,30 @@ void FWowSavedVariables::SaveAll(lua_State* L)
 #if HAS_LUA
 	if (!L) return;
 	if (auto* Context=WowLuaApi::GetContext(L); Context && Context->FrameManager) Context->FrameManager->SaveUserPlacedFrames();
-	for (const auto& Pair : RegisteredAddons)
+	PushSavedAddons(L);
+	if (lua_isnil(L, -1))
 	{
-		SaveForAddon(L, Pair.Key, Pair.Value);
+		lua_pop(L, 1);
+		return;
 	}
-	UE_LOG(LogWowSV, Log, TEXT("SaveAll: saved variables for %d addons"), RegisteredAddons.Num());
+
+	int32 Count = 0;
+	lua_pushnil(L);
+	while (lua_next(L, -2))
+	{
+		const FString Name = UTF8_TO_TCHAR(lua_tostring(L, -2));
+		FWowTocData Toc;
+		lua_rawgeti(L, -1, 1);
+		ReadVariableNames(L, Toc.SavedVariables);
+		lua_pop(L, 1);
+		lua_rawgeti(L, -1, 2);
+		ReadVariableNames(L, Toc.SavedVariablesPerCharacter);
+		lua_pop(L, 2);
+		SaveForAddon(L, Name, Toc);
+		++Count;
+	}
+	lua_pop(L, 1);
+	UE_LOG(LogWowSV, Log, TEXT("SaveAll: saved variables for %d addons"), Count);
 #endif
 }
 

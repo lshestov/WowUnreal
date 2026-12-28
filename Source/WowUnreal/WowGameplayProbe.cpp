@@ -2582,6 +2582,40 @@ struct FWowGameplayProbe
         }
 #endif
 #if !UE_BUILD_SHIPPING
+        else if (Op == TEXT("offline_achievement_criteria"))
+        {
+            double Count = 0;
+            if (Handler.EntityManager.LocalPlayerGuid != 1 || !Step->TryGetNumberField(TEXT("count"), Count)
+                || !FMath::IsFinite(Count) || Count < 0 || Count > 50 || FMath::FloorToDouble(Count) != Count)
+            { Failure=TEXT("Offline achievement replay expects the local fixture and 0–50 completed quests"); Finish(C,false); return; }
+
+            // The stock achievement panel requires an earned achievement. Seed the
+            // fresh offline fixture just as a world login supplies prior completions.
+            const auto& Own = Handler.Achievements.Own;
+            if (!Own.Ready && Own.Completed.IsEmpty() && Own.Progress.IsEmpty())
+            {
+                const TArray<uint8> Snapshot{
+                    6, 0, 0, 0, 0, 0, 0, 0, // Level 10, packed 2000-01-01 date.
+                    255, 255, 255, 255,       // End of completed achievements.
+                    255, 255, 255, 255};     // End of criteria progress.
+                Handler.HandlePacket(0x047D, Snapshot);
+                if (!Own.Ready || !Own.Completed.Contains(6))
+                { Failure=TEXT("The offline achievement list did not load the Level 10 completion"); Finish(C,false); return; }
+            }
+
+            // Realm-shaped SMSG_CRITERIA_UPDATE for 50 Quests Completed, criterion 230.
+            TArray<uint8> Payload{230,0,0,0};
+            Payload.Add(Count == 0 ? 0 : 1);
+            if (Count > 0) Payload.Add(static_cast<uint8>(Count));
+            Payload.Add(1); Payload.Add(1); // Packed local player GUID.
+            Payload.AddZeroed(16); // Flags, packed 2000-01-01 date, elapsed, creation elapsed.
+            const uint32 Revision=Handler.Achievements.Revision;
+            Handler.HandlePacket(0x046A, Payload);
+            const auto* Progress=Handler.Achievements.Own.Progress.Find(230);
+            if (!Progress || Progress->Counter != static_cast<uint64>(Count) || Handler.Achievements.Revision == Revision)
+            { Failure=TEXT("The criteria decoder did not advance the offline achievement"); Finish(C,false); return; }
+            Done=true;
+        }
         else if (Op == TEXT("offline_calendar"))
         {
             Failure = RunOfflineCalendarStep(Handler, *Step);

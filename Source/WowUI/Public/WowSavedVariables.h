@@ -18,7 +18,7 @@ public:
 	/** Directory containing character-local client files (not account-wide addon variables). */
 	static FString GetCharacterDirectory();
 
-	/** Load saved variables for an addon before its code runs */
+	/** Load saved variables before ADDON_LOADED */
 	static void LoadForAddon(lua_State* L, const FString& AddonName, const FWowTocData& Toc);
 
 	/** Save variables for an addon (called on shutdown/logout) */
@@ -28,7 +28,7 @@ public:
 	static void SaveAll(lua_State* L);
 
 	/** Register an addon's TOC so we can save on shutdown */
-	static void RegisterAddon(const FString& AddonName, const FWowTocData& Toc);
+	static void RegisterAddon(lua_State* L, const FString& AddonName, const FWowTocData& Toc);
 
 private:
 	/** Serialize a Lua value at the given stack index to a string */
@@ -46,7 +46,4 @@ private:
 	static FString AccountName;
 	static FString ServerName;
 	static FString CharacterName;
-
-	/** Registered addon TOCs for SaveAll */
-	static TMap<FString, FWowTocData> RegisteredAddons;
 };

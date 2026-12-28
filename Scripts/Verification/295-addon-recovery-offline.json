@@ -1,0 +1,86 @@
+{
+  "description": "Exercise stock Macro UI, its disabled dialog, and stock bulk slash commands across UI reloads",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and ShowMacroFrame and RunMacroText",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local name='Blizzard_MacroUI'\nlocal id,_,_,enabled,loadable,reason,security=GetAddOnInfo(name)\nassert(id==name and enabled==1 and loadable==1 and not reason and security=='SECURE')\nlocal began,done=IsAddOnLoaded(name)\nassert(not began and not done and not MacroFrame)\nfor i=1,GetNumAddOns() do assert(GetAddOnInfo(i)~=name) end\nRunMacroText('/macro')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MacroFrame and MacroFrame:IsVisible() and IsAddOnLoaded('Blizzard_MacroUI')",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "01-bundled-macro-before"
+    },
+    {
+      "op": "lua",
+      "code": "local name='Blizzard_MacroUI'\nDisableAddOn('blizzard_macroui')\nlocal _,_,_,enabled,loadable,reason=GetAddOnInfo(name)\nassert(not enabled and loadable==1 and not reason)\nassert(IsAddOnLoaded(name) and MacroFrame:IsVisible())\nprint('QA_ADDON_STATE disabled-preference-still-loaded')\nQAAddonPreviousUi=true\nReloadUI()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAAddonPreviousUi and PlayerFrame and PlayerFrame:IsVisible() and ShowMacroFrame",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local name='Blizzard_MacroUI'\nlocal id,_,_,enabled,loadable,reason=GetAddOnInfo(name)\nassert(id==name and not enabled and not loadable and reason=='DISABLED')\nlocal loaded,why=LoadAddOn(name)\nassert(not loaded and why=='DISABLED' and not IsAddOnLoaded(name) and not MacroFrame)\nif BasicScriptErrors:IsShown() then BasicScriptErrors:Hide() end\nRunMacroText('/macro')\nassert(BasicScriptErrors:IsShown())\nassert(BasicScriptErrorsText:GetText()==format(ADDON_LOAD_FAILED,name,ADDON_DISABLED))\nassert(not MacroFrame and not IsAddOnLoaded(name))\nprint('QA_ADDON_STATE disabled-through-stock-macro '..why)"
+    },
+    {
+      "op": "capture",
+      "name": "02-bundled-macro-disabled"
+    },
+    {
+      "op": "lua",
+      "code": "BasicScriptErrors:Hide()\nRunMacroText('/macro')\nassert(not BasicScriptErrors:IsShown() and not MacroFrame)\nQAAddonPreviousUi=true\nRunMacroText('/disableaddons')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAAddonPreviousUi and PlayerFrame and PlayerFrame:IsVisible() and ShowMacroFrame",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(6,GetAddOnInfo('Blizzard_MacroUI'))=='DISABLED')\nQAAddonPreviousUi=true\nRunMacroText('/enableaddons')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAAddonPreviousUi and PlayerFrame and PlayerFrame:IsVisible() and ShowMacroFrame",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local name='Blizzard_MacroUI'\nassert(select(6,GetAddOnInfo(name))=='DISABLED')\nEnableAddOn(name)\nassert(select(4,GetAddOnInfo(name))==1 and select(5,GetAddOnInfo(name))==1)\nassert(not IsAddOnLoaded(name) and not MacroFrame)\nprint('QA_ADDON_STATE bulk-preserved-bundled-choice')\nQAAddonPreviousUi=true\nReloadUI()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAAddonPreviousUi and PlayerFrame and PlayerFrame:IsVisible() and ShowMacroFrame",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local name='Blizzard_MacroUI'\nassert(select(4,GetAddOnInfo(name))==1 and not IsAddOnLoaded(name) and not MacroFrame)\nQAAddonLoads=0\nlocal watcher=CreateFrame('Frame',nil,UIParent)\nwatcher:RegisterEvent('ADDON_LOADED')\nwatcher:SetScript('OnEvent',function(_,event,addon)\n    if addon:lower()==name:lower() then\n        QAAddonEventName=addon\n        local began,done=IsAddOnLoaded(addon)\n        QAAddonEventLoaded=began==1 and done==1\n        QAAddonLoads=QAAddonLoads+1\n    end\nend)\nlocal loaded,why=LoadAddOn('blizzard_macroui')\nassert(loaded==1 and not why)\nassert(QAAddonEventName==name and QAAddonEventLoaded)\nRunMacroText('/macro')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MacroFrame and MacroFrame:IsVisible() and QAAddonLoads==1 and IsAddOnLoaded('Blizzard_MacroUI')",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(LoadAddOn('Blizzard_MacroUI') and QAAddonLoads==1)\nprint('QA_ADDON_STATE restored-on-demand-once')"
+    },
+    {
+      "op": "capture",
+      "name": "03-bundled-macro-restored"
+    }
+  ]
+}

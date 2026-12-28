@@ -7,6 +7,7 @@
 #include "WowVisibleEquipment.h"
 #include "WowOpcodes.h"
 #include "WowLocalMovementTransitions.h"
+#include "WowLocalPlayerModel.h"
 #include "WowPlayerCharacter.h"
 #include "WowUIManager.h"
 #include "WowFrameManager.h"
@@ -4175,15 +4176,8 @@ void AWowGameplayController::OnSpellStart(uint64 CasterGuid, uint32 SpellId, uin
 
 		// Fire spell casting events
 		FireUIEvent(TEXT("CURRENT_SPELL_CAST_CHANGED"));
-
-		// Spawn hand glow effects for local player
-		SpawnCastGlowEffects(CasterGuid, SpellId);
 	}
-
-	// Spawn spell visual effects for all casters
-
-
-	if (CasterGuid != LocalGuid)
+	else
 	{
 		// Other entity casting
 		UE_LOG(LogWowGameplay, Log, TEXT("Entity %llu started casting spell %u"), CasterGuid, SpellId);
@@ -4192,11 +4186,14 @@ void AWowGameplayController::OnSpellStart(uint64 CasterGuid, uint32 SpellId, uin
 		FString CasterName = FString::Printf(TEXT("Entity %llu"), CasterGuid);
 		FString Message = FString::Printf(TEXT("%s cast %s"), *CasterName, *SpellName);
 		AddCombatMessage(Message, FLinearColor(0.8f, 0.8f, 0.8f, 1.0f));
-
-		// Spawn hand glow effects for other entities
-		SpawnCastGlowEffects(CasterGuid, SpellId);
 	}
-	if(CastTime>0) SynchronizeSpellAnimation(CasterGuid);
+
+	// Instant starts have no cast interval for held precast effects.
+	if (CastTime > 0)
+	{
+		SpawnCastGlowEffects(CasterGuid, SpellId);
+		SynchronizeSpellAnimation(CasterGuid);
+	}
 }
 
 void AWowGameplayController::OnSpellGo(const FWowSpellLaunch& Launch)
@@ -4336,71 +4333,42 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
 	UWorld* World = GetWorld();
 	if (!World) return;
 
-	// Extract race/gender from entity BYTES_0 or cached character info
-	uint8 RaceId = 1;  // Default to Human
-	uint8 Gender = 0;  // Default to Male
-	uint8 SkinColor = 0;
-	uint8 Face = 0;
-	uint8 HairStyle = 0;
-	uint8 HairColor = 0;
-	uint8 FacialHair = 0;
-
-	if (Entity.IsUnit())
+	if (!ConnectionManager) return;
+	const uint32 DisplayOverride = WowLocalPlayerModel::DisplayOverride(Entity);
+	if (DisplayOverride)
 	{
-		const FWowUnitEntity* UnitEntity = static_cast<const FWowUnitEntity*>(&Entity);
-		RaceId = UnitEntity->GetRaceId();
-		Gender = UnitEntity->GetGenderId();
-		UE_LOG(LogWowGameplay, Log, TEXT("Local player race/gender from entity: Race=%d Gender=%d"), RaceId, Gender);
-	}
-
-	// Always look up cached character info (for equipment data + customization fallback)
-	FWowCharacterInfo CachedCharInfoStorage;
-	const FWowCharacterInfo* CachedCharInfo = nullptr;
-	if (ConnectionManager)
-	{
-		const uint64 LocalGuid = ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid;
-		const TArray<FWowCharacterInfo>& CachedChars = ConnectionManager->GetCachedCharacters();
-
-		for (const FWowCharacterInfo& CharInfo : CachedChars)
+		const TArray<uint32> Appearance = {DisplayOverride};
+		if (Appearance != LocalPlayerAppearance || !PlayerChar->GetMesh()->GetSkeletalMeshAsset())
 		{
-			if (static_cast<uint64>(CharInfo.Guid) == LocalGuid)
+			if (PlayerChar->SetCharacterDisplayModel(World, CachedMpq, CachedAssetCache, DisplayOverride))
 			{
-				// GetCachedCharacters returns a copy; retain an owned character
-				// after that temporary list leaves this block.
-				CachedCharInfoStorage = CharInfo;
-				CachedCharInfo = &CachedCharInfoStorage;
-				if (RaceId == 0)
-				{
-					RaceId = CharInfo.Race;
-					Gender = CharInfo.Gender;
-				}
-				UE_LOG(LogWowGameplay, Log, TEXT("Found cached character: Race=%d Gender=%d Equipment=%d slots"),
-					CharInfo.Race, CharInfo.Gender, CharInfo.Equipment.Num());
-				break;
+				ClearWorldHandEquipment(Entity.Guid);
+				LocalPlayerAppearance = Appearance;
 			}
 		}
+		UpdateWorldHandEquipment(Entity, PlayerChar, true);
+		return;
 	}
 
-	// Fallback to default values if still not found
-	if (RaceId == 0)
+	const auto Characters = ConnectionManager->GetCachedCharacters();
+	const auto* Cached = Characters.FindByPredicate([&Entity](const FWowCharacterInfo& Entry)
 	{
-		RaceId = 1; // Human
-		Gender = 0; // Male
-		UE_LOG(LogWowGameplay, Warning, TEXT("Using fallback race/gender for local player: Human Male"));
-	}
-
-	if (CachedCharInfo)
-	{
-		SkinColor = CachedCharInfo->Skin; Face = CachedCharInfo->Face;
-		HairStyle = CachedCharInfo->HairStyle; HairColor = CachedCharInfo->HairColor;
-		FacialHair = CachedCharInfo->FacialHair;
-	}
+		return static_cast<uint64>(Entry.Guid) == Entity.Guid;
+	});
+	const uint8 WireRace = Entity.GetFieldByte(UnitField::BYTES_0, 0);
+	const uint8 RaceId = WireRace ? WireRace : Cached ? Cached->Race : 1;
+	const uint8 Gender = WowLocalPlayerModel::NativeGender(Entity, Cached ? TOptional<uint8>(Cached->Gender) : TOptional<uint8>());
+	const uint8 SkinColor = Cached ? Cached->Skin : 0;
+	const uint8 Face = Cached ? Cached->Face : 0;
+	const uint8 HairStyle = Cached ? Cached->HairStyle : 0;
+	const uint8 HairColor = Cached ? Cached->HairColor : 0;
+	const uint8 FacialHair = Cached ? Cached->FacialHair : 0;
 
 
 	// Character enumeration is a login snapshot. Use current server-visible
 	// item entries so removing or replacing gear also changes the rendered model.
 	TArray<FWowCharacterEquipment> Equipment;
-	TArray<uint32> Appearance={RaceId,Gender,SkinColor,Face,HairStyle,HairColor,FacialHair};
+	TArray<uint32> Appearance={0,RaceId,Gender,SkinColor,Face,HairStyle,HairColor,FacialHair};
 	bool bMetadataReady=true;
 	for (uint8 Slot=0; Slot<19; ++Slot)
 	{
@@ -4422,10 +4390,12 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
     }
 	if (bMetadataReady && (Appearance!=LocalPlayerAppearance || !PlayerChar->GetMesh()->GetSkeletalMeshAsset()))
 	{
-		ClearWorldHandEquipment(Entity.Guid);
-		PlayerChar->SetCharacterModelWithEquipment(World,CachedMpq,CachedAssetCache,
-			RaceId,Gender,SkinColor,Face,HairStyle,HairColor,FacialHair,&Equipment,EmblemPtr);
-		LocalPlayerAppearance=MoveTemp(Appearance);
+		if (PlayerChar->SetCharacterModelWithEquipment(World,CachedMpq,CachedAssetCache,
+			RaceId,Gender,SkinColor,Face,HairStyle,HairColor,FacialHair,&Equipment,EmblemPtr))
+		{
+			ClearWorldHandEquipment(Entity.Guid);
+			LocalPlayerAppearance=MoveTemp(Appearance);
+		}
 	}
 	UpdateWorldHandEquipment(Entity, PlayerChar, true);
 }

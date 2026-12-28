@@ -1,5 +1,23 @@
 # Windows presentation verification
 
+## Startup display settings
+
+On Windows build 103882643CA9, check a clean temporary profile and a conflicting
+saved window size of 1024×768 with D3D12 and -RenderOffscreen. Compare the
+viewport, gxResolution and the stock menu before and after ReloadUI. With
+-windowed the engine kept 1280×720. With just -ResX=1152 -ResY=680 both
+profiles used 1152×680. Without geometry arguments the saved size returned.
+The offscreen virtual display limits an ordinary 1152×800 request. With
+-ForceRes both profiles reported 1152×800. The physical refresh rate was
+outside this test.
+
+Use -WowPresentationProbe for the Development latency marker. In a hidden
+offscreen session it must report no game window swap chain. A run without
+opt-in must keep the probe unavailable. During paired timing use the active
+window, a single DXGI chain over the full interval and the same presentation
+mode throughout. The earlier series below cannot establish an on/off result.
+
+
 The 12340 Direct3D 9 and 9Ex clients wait for an event query before presenting when `gxFixLag` is enabled. `gxTripleBuffer` requests two D3D9 back buffers when VSync is enabled and one otherwise. The captured 12340 profile reported defaults of `1` for `gxVSync`, `0` for `gxTripleBuffer` and `1` for `gxFixLag`. Its active `gxFixLag` was `0`. The 12340 default is adapter-dependent. WowUnreal uses `1` as its default and retains saved overrides. [12340 Direct3D 9 implementation](../../wowdecomp/Engine/Source/Gx/CGxDeviceD3d/CGxDeviceD3d.cpp#L3229), [12340 option registration](../../wowdecomp/WoW/Source/ConsoleDevice/ConsoleDevice_CVar.cpp#L556)
 
 WowUnreal uses `r.FinishCurrentFrame` for `gxFixLag` on the Direct3D RHIs. The installed UE 5.7 D3D12 present path reads the CVar after native presentation. The zero branch waits for the previous GPU frame before issuing the current frame event. The nonzero branch issues the current frame event and waits for it. The two clients place their waits on different sides of `Present`. [Unreal CVar documentation](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-console-variables-reference)

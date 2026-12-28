@@ -14,6 +14,7 @@ FWowFrameManager::FRegionLayout& FWowFrameManager::AddRegionLayout(FRegionLayout
 {
     const FObjectKey Key(Layout.Widget.Get());
     RegionLayoutIndices.FindOrAdd(Key, RegionLayouts.Num());
+    if (!Layout.Anchors.IsEmpty()) bStatusBarAnchorTargetsDirty = true;
     return RegionLayouts.Add_GetRef(MoveTemp(Layout));
 }
 
@@ -221,7 +222,7 @@ FWowFrameManager::FFrameRect FWowFrameManager::GetFrameRect(const FString& Name)
         if (Layout && Anchored && !Layout->bNativeTooltipRow)
         {
             const float Scale = GetEffectiveFrameScale(FindFrame(*Owner));
-            ApplyElementAnchors(Widget, nullptr, Layout->Anchors, Layout->Width, Layout->Height, Layout->bAllPoints, Parent.W / Scale, Parent.H / Scale);
+            ApplyRegionPlacement(*Layout, Parent.W / Scale, Parent.H / Scale);
         }
         const auto* Slot = Widget ? Cast<UCanvasPanelSlot>(Widget->Slot) : nullptr;
         if (Slot && Anchored)
@@ -295,6 +296,41 @@ void FWowFrameManager::InvalidateRegionLayout(const FString& Name)
     else {FrameRects.Empty(); bLayoutDirty=true;}
 }
 
+void FWowFrameManager::InvalidateStatusBarFillLayout(const FString& Name)
+{
+    if (!bLayoutDirty && bStatusBarAnchorTargetsDirty)
+    {
+        StatusBarLayoutAnchorTargets.Reset();
+        const auto AddTargets = [this](const TArray<FWowAnchor>& Anchors)
+        {
+            for (const auto& Anchor : Anchors)
+                if (!Anchor.RelativeTo.IsEmpty()) StatusBarLayoutAnchorTargets.Add(Anchor.RelativeTo);
+        };
+        for (const auto& Pair : Frames)
+        {
+            const auto& Def = Pair.Value.Def;
+            AddTargets(Def.Anchors);
+            // External region anchors also affect the size of unanchored frames.
+            for (const auto& Layer : Def.Layers)
+            {
+                for (const auto& Texture : Layer.Textures) AddTargets(Texture.Anchors);
+                for (const auto& Text : Layer.FontStrings) AddTargets(Text.Anchors);
+            }
+        }
+        for (const auto& Region : RegionLayouts) AddTargets(Region.Anchors);
+        bStatusBarAnchorTargetsDirty = false;
+    }
+    if (bLayoutDirty || StatusBarLayoutAnchorTargets.Contains(Name))
+    {
+        // A dependent frame or region can have dependents of its own.
+        FrameRects.Reset();
+        bLayoutDirty = true;
+        return;
+    }
+    FrameRects.Remove(Name);
+    GetFrameRect(Name);
+}
+
 void FWowFrameManager::SetRegionSize(const FString& Name,float Width,float Height)
 {
     UWidget* Widget=GetNamedTexture(Name); if(!Widget) Widget=GetNamedFontString(Name);
@@ -318,11 +354,23 @@ void FWowFrameManager::SetRegionPoint(const FString& Name,const FWowAnchor& Anch
         Layout->bUnanchored=Clear;
         if(Clear) UnanchoredRegions.Add(Name); else UnanchoredRegions.Remove(Name);
         if(Widget->GetVisibility()!=ESlateVisibility::Collapsed) Widget->SetVisibility(Clear?ESlateVisibility::Hidden:ESlateVisibility::SelfHitTestInvisible);
-        if(Clear) Layout->Anchors.Reset();
+        if (Clear)
+        {
+            bStatusBarAnchorTargetsDirty |= !Layout->Anchors.IsEmpty();
+            Layout->Anchors.Reset();
+        }
         else
         {
-            if(auto* Existing=Layout->Anchors.FindByPredicate([&](const auto& A){return A.Point==Anchor.Point;})) *Existing=Anchor;
-            else Layout->Anchors.Add(Anchor);
+            if (auto* Existing = Layout->Anchors.FindByPredicate([&](const auto& A) { return A.Point == Anchor.Point; }))
+            {
+                bStatusBarAnchorTargetsDirty |= Existing->RelativeTo != Anchor.RelativeTo;
+                *Existing = Anchor;
+            }
+            else
+            {
+                bStatusBarAnchorTargetsDirty |= !Anchor.RelativeTo.IsEmpty();
+                Layout->Anchors.Add(Anchor);
+            }
         }
         InvalidateRegionLayout(Name);
     }
@@ -442,7 +490,7 @@ void FWowFrameManager::RefreshSubtreeLayout(int64 Handle)
             if(R.bNativeTooltipRow) continue;
             if(R.bUnanchored) {if(R.Widget->GetVisibility()!=ESlateVisibility::Collapsed) R.Widget->SetVisibility(ESlateVisibility::Hidden); continue;}
             const auto Owner=GetFrameRect(R.Owner); const float Scale=GetEffectiveFrameScale(FindFrame(R.Owner));
-            ApplyElementAnchors(R.Widget.Get(),nullptr,R.Anchors,R.Width,R.Height,R.bAllPoints,Owner.W/Scale,Owner.H/Scale);
+            ApplyRegionPlacement(R, Owner.W / Scale, Owner.H / Scale);
             ApplyRegionDrawLayer(R);
         }
     }
@@ -473,8 +521,7 @@ void FWowFrameManager::RefreshLayout()
         if (Region.Widget.IsValid())
         {
             if(Region.bUnanchored) { if(Region.Widget->GetVisibility()!=ESlateVisibility::Collapsed) Region.Widget->SetVisibility(ESlateVisibility::Hidden); continue; }
-            ApplyElementAnchors(Region.Widget.Get(), nullptr, Region.Anchors, Region.Width, Region.Height,
-                Region.bAllPoints, Owner.W / Scale, Owner.H / Scale);
+            ApplyRegionPlacement(Region, Owner.W / Scale, Owner.H / Scale);
             ApplyRegionDrawLayer(Region);
         }
     }

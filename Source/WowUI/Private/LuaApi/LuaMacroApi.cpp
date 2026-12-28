@@ -231,7 +231,7 @@ void FWowMacros::RegisterApi(lua_State* L)
 void FWowMacros::LoadSavedVariables(lua_State* L)
 {
     const FWowTocData Toc=MacroToc();
-    FWowSavedVariables::RegisterAddon(TEXT("IdleWowMacros"),Toc); FWowSavedVariables::LoadForAddon(L,TEXT("IdleWowMacros"),Toc);
+    FWowSavedVariables::RegisterAddon(L,TEXT("IdleWowMacros"),Toc); FWowSavedVariables::LoadForAddon(L,TEXT("IdleWowMacros"),Toc);
     lua_pushboolean(L,true); lua_setfield(L,LUA_REGISTRYINDEX,"IdleWowMacrosLoaded");
 }
 bool FWowMacros::RunWireMacro(lua_State* L,uint32 Id)

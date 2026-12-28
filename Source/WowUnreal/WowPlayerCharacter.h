@@ -156,15 +156,18 @@ public:
         uint8 HairColor = 0, uint8 FacialHair = 0);
 
     /** Set the character's visual model with equipment */
-    void SetCharacterModelWithEquipment(UWorld* World, class FMpqManager* Mpq, class FWowAssetCache* Cache,
+    bool SetCharacterModelWithEquipment(UWorld* World, class FMpqManager* Mpq, class FWowAssetCache* Cache,
         uint8 Race, uint8 Gender, uint8 SkinColor = 0, uint8 Face = 0, uint8 HairStyle = 0,
         uint8 HairColor = 0, uint8 FacialHair = 0, const TArray<struct FWowCharacterEquipment>* Equipment = nullptr,
         const struct FWowGuildEmblem* GuildEmblem = nullptr);
+
+    bool SetCharacterDisplayModel(UWorld* World, FMpqManager* Mpq, FWowAssetCache* Cache, uint32 DisplayId);
 
     /** Setup animation controller for local player character model */
     void SetupAnimationController(class UWowAnimationController* AnimController);
 
 private:
+    bool ApplyCharacterActor(AActor* Source);
     void ApplyCameraFade(uint8 Fade);
     UPROPERTY(Transient)
     TArray<FWowCameraFadeMaterial> CameraFadeMaterials;

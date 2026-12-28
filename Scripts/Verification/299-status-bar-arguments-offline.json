@@ -1,0 +1,17 @@
+{
+  "description": "Offline HUD pcall regression covering StatusBar argument validation and surviving the bad input without changing the fill.",
+  "character": "",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"UIParent and PlayerFrame and PlayerFrame:IsVisible()","timeout":30},
+    {"op":"lua","code":"local b=CreateFrame('StatusBar','QAReviewStatusBar',UIParent); b:SetPoint('CENTER',UIParent,'CENTER',0,78); b:SetSize(216,18); b:SetMinMaxValues(0,100); b:SetValue(28); b:SetStatusBarTexture([[Interface\\TargetingFrame\\UI-StatusBar]],'BORDER'); local t=assert(b:GetStatusBarTexture()); t:SetVertexColor(.12,.62,.92); QAReviewSB={bar=b,fill=t,label=b:CreateFontString('QAReviewStatusText','OVERLAY')}; QAReviewSB.label:SetFont([[Fonts\\FRIZQT__.TTF]],12); QAReviewSB.label:SetPoint('BOTTOM',b,'TOP',0,6); QAReviewSB.label:SetText('StatusBar argument recovery'); assert(t:GetParent()==b and t:GetDrawLayer()=='BORDER')"},
+    {"op":"capture","name":"01-before-pcall"},
+    {"op":"lua","code":"local q=QAReviewSB; local ok,e=pcall(q.bar.SetStatusBarTexture,q.bar,true); assert(not ok and type(e)=='string' and e:find('SetStatusBarTexture',1,true)); assert(q.bar:GetStatusBarTexture()==q.fill and q.fill:GetDrawLayer()=='BORDER')"},
+    {"op":"lua","code":"local q=QAReviewSB; local ok,e=pcall(q.bar.SetStatusBarTexture,q.bar,{}); assert(not ok and type(e)=='string' and e:find('Texture',1,true)); assert(q.bar:GetStatusBarTexture()==q.fill and q.fill:GetDrawLayer()=='BORDER')"},
+    {"op":"lua","code":"local q=QAReviewSB; assert(q.label:IsObjectType('FontString')); local ok,e=pcall(q.bar.SetStatusBarTexture,q.bar,q.label); assert(not ok and type(e)=='string' and e:find('Texture',1,true)); assert(q.bar:GetStatusBarTexture()==q.fill and q.fill:GetParent()==q.bar)"},
+    {"op":"lua","code":"local q=QAReviewSB; local ok,e=pcall(q.bar.SetStatusBarTexture,q.bar,q.fill,{}); assert(not ok and type(e)=='string'); assert(q.bar:GetStatusBarTexture()==q.fill and q.fill:GetDrawLayer()=='BORDER')"},
+    {"op":"lua","code":"local q=QAReviewSB; local ok,e=pcall(q.fill.SetDrawLayer,q.fill,'INVALID'); assert(not ok and type(e)=='string' and e:find('Invalid draw layer',1,true)); assert(q.fill:GetDrawLayer()=='BORDER' and q.bar:GetStatusBarTexture()==q.fill); assert(pcall(q.fill.SetDrawLayer,q.fill,'OVERLAY',2)); q.bar:SetValue(72); assert(q.fill:GetDrawLayer()=='OVERLAY' and math.abs(q.fill:GetWidth()/q.bar:GetWidth()-.72)<.01); print('QA_STATUS_BAR_INVALID_RECOVERY_OK')"},
+    {"op":"capture","name":"02-after-pcall"}
+  ]
+}

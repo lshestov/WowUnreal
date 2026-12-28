@@ -14,7 +14,7 @@
 #include "Formats/Dbc/TalentTabDbc.h"
 #include "WowAddonLoader.h"
 #include "Mpq/MpqManager.h"
-#include "Mpq/MpqManager.h"
+#include "WowLuaVM.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -4060,157 +4060,218 @@ static int L_BreakUpLargeNumbers(lua_State* L)
     lua_pushstring(L, Conv.Get());
     return 1;
 }
-static TArray<FWowTocData> LoadedAddons;
-static TArray<FString> LoadedAddonNamesByIndex;
-static TSet<FString> RuntimeLoadedAddons;
-static FMpqManager* AddonLoaderMpq = nullptr;
-static FWowLuaVM* AddonLoaderLuaVM = nullptr;
-static FWowFrameManager* AddonLoaderFrameManager = nullptr;
-static FWowEventSystem* AddonLoaderEventSystem = nullptr;
-
-// Helper function to update the loaded addons list
-namespace WowLuaApi
+struct FWowAddonCatalog
 {
-    void SetAddonLoaderContext(FMpqManager* Mpq, FWowLuaVM* LuaVM, FWowFrameManager* FrameManager, FWowEventSystem* EventSystem)
+    FMpqManager* Mpq = nullptr;
+    FWowLuaVM* LuaVM = nullptr;
+    TArray<FString> IndexedNames;
+    struct FEntry
     {
-        AddonLoaderMpq = Mpq;
-        AddonLoaderLuaVM = LuaVM;
-        AddonLoaderFrameManager = FrameManager;
-        AddonLoaderEventSystem = EventSystem;
-        RuntimeLoadedAddons.Empty();
-        UpdateLoadedAddons(Mpq);
-    }
+        FString Name;
+        FWowTocData Toc;
+        bool bBundled;
+    };
+    TMap<FString, FEntry> AddonsByName;
+};
 
-    void MarkAddonLoaded(const FString& AddonName)
+void WowLuaApi::SetAddonLoaderContext(FMpqManager* Mpq, FWowLuaVM& LuaVM)
+{
+    FWowLuaContext* Context = GetContext(LuaVM.GetState());
+    if (!Context) return;
+
+    auto Catalog = MakeShared<FWowAddonCatalog>();
+    Catalog->Mpq = Mpq;
+    Catalog->LuaVM = &LuaVM;
+    for (const FString& Name : FWowAddonLoader::DiscoverAddons(Mpq))
     {
-        RuntimeLoadedAddons.Add(AddonName.ToLower());
-    }
-
-    void UpdateLoadedAddons(FMpqManager* Mpq)
-    {
-        if (!Mpq) return;
-
-        LoadedAddons.Empty();
-        LoadedAddonNamesByIndex.Empty();
-        TArray<FString> AddonNames = FWowAddonLoader::DiscoverAddons(Mpq);
-
-        for (const FString& AddonName : AddonNames)
+        FWowTocData Toc;
+        if (FWowAddonLoader::ReadAddonToc(Mpq, Name, Toc))
         {
-            FString TocPath = FString::Printf(TEXT("Interface\\AddOns\\%s\\%s.toc"), *AddonName, *AddonName);
-            TArray<uint8> TocData;
-            if (Mpq->ReadFile(TocPath, TocData))
-            {
-                FWowTocData TocInfo = FWowAddonLoader::ParseToc(TocData);
-                if (TocInfo.Title.IsEmpty())
-                    TocInfo.Title = AddonName;
-                LoadedAddons.Add(TocInfo);
-                LoadedAddonNamesByIndex.Add(AddonName);
-            }
+            const bool bBundled = FWowAddonLoader::IsBundledAddon(Mpq, Name);
+            if (!bBundled) Catalog->IndexedNames.Add(Name);
+            Catalog->AddonsByName.Add(Name, FWowAddonCatalog::FEntry{Name, MoveTemp(Toc), bBundled});
         }
     }
+    Catalog->IndexedNames.Sort();
+    Context->AddonCatalog = MoveTemp(Catalog);
+}
+
+static bool PushAddonChoices(lua_State* L, bool bCreate)
+{
+    lua_getglobal(L, "IdleWowUIState");
+    if (!lua_istable(L, -1))
+    {
+        lua_pop(L, 1);
+        if (!bCreate) return false;
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setglobal(L, "IdleWowUIState");
+    }
+    lua_pushliteral(L, "addonEnabled");
+    lua_rawget(L, -2);
+    if (!lua_istable(L, -1))
+    {
+        lua_pop(L, 1);
+        if (!bCreate)
+        {
+            lua_pop(L, 1);
+            return false;
+        }
+        lua_newtable(L);
+        lua_pushliteral(L, "addonEnabled");
+        lua_pushvalue(L, -2);
+        lua_rawset(L, -4);
+    }
+    lua_remove(L, -2);
+    return true;
+}
+
+bool WowLuaApi::IsAddonEnabled(lua_State* L, const FString& Name, bool bEnabledByDefault)
+{
+    if (!L || !PushAddonChoices(L, false)) return bEnabledByDefault;
+    lua_pushstring(L, TCHAR_TO_UTF8(*Name.ToLower()));
+    lua_rawget(L, -2);
+    const bool bEnabled = lua_isboolean(L, -1) ? lua_toboolean(L, -1) != 0 : bEnabledByDefault;
+    lua_pop(L, 2);
+    return bEnabled;
+}
+
+static void SetAddonChoice(lua_State* L, const FString& Name, bool bEnabled)
+{
+    PushAddonChoices(L, true);
+    lua_pushstring(L, TCHAR_TO_UTF8(*Name.ToLower()));
+    lua_pushboolean(L, bEnabled);
+    lua_rawset(L, -3);
+    lua_pop(L, 1);
+}
+
+static const FWowAddonCatalog* GetAddonCatalog(lua_State* L)
+{
+    const FWowLuaContext* Context = WowLuaApi::GetContext(L);
+    return Context ? Context->AddonCatalog.Get() : nullptr;
+}
+
+FString WowLuaApi::ResolveInstalledAddonName(lua_State* L, const FString& Name)
+{
+    const auto* Catalog = GetAddonCatalog(L);
+    const auto* Entry = Catalog ? Catalog->AddonsByName.Find(Name) : nullptr;
+    return Entry ? Entry->Name : Name;
+}
+
+static FString GetAddonArgument(lua_State* L, const FWowAddonCatalog* Catalog, const char* Function)
+{
+    if (lua_isnumber(L, 1))
+    {
+        const int32 Count = Catalog ? Catalog->IndexedNames.Num() : 0;
+        const double Index = lua_tonumber(L, 1);
+        if (!(Index >= 1 && Index < Count + 1.0))
+        {
+            luaL_error(L, "AddOn index must be in the range of 1 to %d", Count);
+            return {};
+        }
+        return Catalog->IndexedNames[static_cast<int32>(Index) - 1];
+    }
+    if (const char* Name = lua_tostring(L, 1)) return UTF8_TO_TCHAR(Name);
+    luaL_error(L, "Usage: %s(index or \"name\")", Function);
+    return {};
 }
 
 static int L_GetNumAddOns(lua_State* L)
 {
-    // For now, return the number of loaded addons
-    // In a full implementation, this would scan all available addons
-    lua_pushnumber(L, LoadedAddons.Num());
+    const auto* Catalog = GetAddonCatalog(L);
+    lua_pushinteger(L, Catalog ? Catalog->IndexedNames.Num() : 0);
     return 1;
 }
 
 static int L_GetAddOnInfo(lua_State* L)
 {
-    // GetAddOnInfo(index) → name, title, notes, loadable, reason, security, newVersion
-    int32 Index = static_cast<int32>(luaL_checknumber(L, 1)) - 1; // Convert 1-based to 0-based
-
-    if (Index >= 0 && Index < LoadedAddons.Num() && Index < LoadedAddonNamesByIndex.Num())
+    const auto* Catalog = GetAddonCatalog(L);
+    const FString Name = GetAddonArgument(L, Catalog, "GetAddOnInfo");
+    const auto* Entry = Catalog ? Catalog->AddonsByName.Find(Name) : nullptr;
+    const FWowTocData* Toc = Entry ? &Entry->Toc : nullptr;
+    lua_pushstring(L, TCHAR_TO_UTF8(*Name));
+    if (Toc)
     {
-        const FWowTocData& Addon = LoadedAddons[Index];
-        const FString& AddonName = LoadedAddonNamesByIndex[Index];
-
-        lua_pushstring(L, TCHAR_TO_UTF8(*AddonName)); // name
-        lua_pushstring(L, TCHAR_TO_UTF8(*Addon.Title)); // title
-        lua_pushstring(L, TCHAR_TO_UTF8(*Addon.Notes)); // notes
-        lua_pushboolean(L, !Addon.bDisabled ? 1 : 0); // loadable
-        lua_pushstring(L, Addon.bDisabled ? "DISABLED" : ""); // reason
-        lua_pushstring(L, "SECURE"); // security
-        lua_pushboolean(L, 0); // newVersion
-        return 7;
+        lua_pushstring(L, TCHAR_TO_UTF8(*Toc->Title));
+        if (Toc->Notes.IsEmpty()) lua_pushnil(L);
+        else lua_pushstring(L, TCHAR_TO_UTF8(*Toc->Notes));
     }
+    else
+    {
+        lua_pushnil(L);
+        lua_pushnil(L);
+    }
+    if (Toc && WowLuaApi::IsAddonEnabled(L, Name, !Toc->bDisabled)) lua_pushinteger(L, 1);
+    else lua_pushnil(L);
 
-    lua_pushnil(L); // name
-    lua_pushnil(L); // title
-    lua_pushnil(L); // notes
-    lua_pushboolean(L, 0); // loadable
-    lua_pushstring(L, "NOT_FOUND"); // reason
-    lua_pushstring(L, "SECURE"); // security
-    lua_pushboolean(L, 0); // newVersion
+    const FString Error = Toc ? FWowAddonLoader::GetAddonLoadError(Name, Catalog->Mpq, L) : TEXT("MISSING");
+    if (Error.IsEmpty())
+    {
+        lua_pushinteger(L, 1);
+        lua_pushnil(L);
+    }
+    else
+    {
+        lua_pushnil(L);
+        lua_pushstring(L, TCHAR_TO_UTF8(*Error));
+    }
+    lua_pushstring(L, Entry && Entry->bBundled ? "SECURE" : "INSECURE");
     return 7;
 }
 
 static int L_IsAddOnLoaded(lua_State* L)
 {
-    const char* AddonName = luaL_checkstring(L, 1);
-    FString AddonNameStr = UTF8_TO_TCHAR(AddonName);
-
-    lua_pushboolean(L, RuntimeLoadedAddons.Contains(AddonNameStr.ToLower()) ? 1 : 0);
-    return 1;
+    const FString Name = GetAddonArgument(L, GetAddonCatalog(L), "IsAddOnLoaded");
+    if (FWowAddonLoader::HasAddonStartedLoading(L, Name)) lua_pushinteger(L, 1);
+    else lua_pushnil(L);
+    if (FWowAddonLoader::IsAddonLoaded(L, Name)) lua_pushinteger(L, 1);
+    else lua_pushnil(L);
+    return 2;
 }
-STUB_RETURN_NONE(EnableAddOn)
-STUB_RETURN_NONE(DisableAddOn)
+
+static int SetAddonEnabled(lua_State* L, bool bEnabled)
+{
+    const auto* Catalog = GetAddonCatalog(L);
+    const FString Name = GetAddonArgument(L, Catalog, bEnabled ? "EnableAddOn" : "DisableAddOn");
+    if (Catalog && Catalog->AddonsByName.Contains(Name)) SetAddonChoice(L, Name, bEnabled);
+    return 0;
+}
+
+static int SetAllAddonsEnabled(lua_State* L, bool bEnabled)
+{
+    if (const auto* Catalog = GetAddonCatalog(L))
+    {
+        for (const FString& Name : Catalog->IndexedNames) SetAddonChoice(L, Name, bEnabled);
+    }
+    return 0;
+}
+
 static int L_LoadAddOn(lua_State* L)
 {
-    FString AddonName;
-    if (lua_isnumber(L, 1))
+    FWowLuaContext* Context = WowLuaApi::GetContext(L);
+    const auto* Catalog = GetAddonCatalog(L);
+    const FString Name = GetAddonArgument(L, Catalog, "LoadAddOn");
+    if (FWowAddonLoader::HasAddonStartedLoading(L, Name))
     {
-        int32 Index = static_cast<int32>(lua_tonumber(L, 1)) - 1;
-        if (Index >= 0 && Index < LoadedAddonNamesByIndex.Num())
+        lua_pushinteger(L, 1);
+        lua_pushnil(L);
+        return 2;
+    }
+    FString Error = FWowAddonLoader::GetAddonLoadError(Name, Catalog ? Catalog->Mpq : nullptr, L);
+    if (Error.IsEmpty())
+    {
+        if (Catalog && FWowAddonLoader::LoadAddon(Name, Catalog->Mpq, Catalog->LuaVM,
+            Context->FrameManager, Context->EventSystem))
         {
-            AddonName = LoadedAddonNamesByIndex[Index];
+            lua_pushinteger(L, 1);
+            lua_pushnil(L);
+            return 2;
         }
-    }
-    else
-    {
-        AddonName = UTF8_TO_TCHAR(luaL_checkstring(L, 1));
+        Error = TEXT("UNKNOWN_ERROR");
     }
 
-    if (AddonName.IsEmpty())
-    {
-        lua_pushboolean(L, 0);
-        lua_pushstring(L, "NOT_FOUND");
-        return 2;
-    }
-
-    if (RuntimeLoadedAddons.Contains(AddonName.ToLower()))
-    {
-        lua_pushboolean(L, 1);
-        lua_pushnil(L);
-        return 2;
-    }
-
-    if (!AddonLoaderMpq || !AddonLoaderLuaVM)
-    {
-        lua_pushboolean(L, 0);
-        lua_pushstring(L, "MISSING_CONTEXT");
-        return 2;
-    }
-
-    const bool bLoaded = FWowAddonLoader::LoadAddon(
-        AddonName,
-        AddonLoaderMpq,
-        AddonLoaderLuaVM,
-        AddonLoaderFrameManager,
-        AddonLoaderEventSystem);
-
-    lua_pushboolean(L, bLoaded ? 1 : 0);
-    if (bLoaded)
-    {
-        lua_pushnil(L);
-    }
-    else
-    {
-        lua_pushstring(L, "FAILED");
-    }
+    lua_pushnil(L);
+    lua_pushstring(L, TCHAR_TO_UTF8(*Error));
     return 2;
 }
 static int L_GetNumBindings(lua_State* L)
@@ -5186,12 +5247,14 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     // Misc
     lua_register(L, "IsLoggedIn", L_IsLoggedIn);
     lua_register(L, "GetFramerate", L_GetFramerate);
-    // Addon/Binding stubs (kept for compatibility)
+    // Addon and binding API
     lua_register(L, "GetAddOnInfo", L_GetAddOnInfo);
     lua_register(L, "GetNumAddOns", L_GetNumAddOns);
     lua_register(L, "IsAddOnLoaded", L_IsAddOnLoaded);
-    lua_register(L, "EnableAddOn", L_EnableAddOn);
-    lua_register(L, "DisableAddOn", L_DisableAddOn);
+    lua_register(L, "EnableAddOn", [](lua_State* S) { return SetAddonEnabled(S, true); });
+    lua_register(L, "DisableAddOn", [](lua_State* S) { return SetAddonEnabled(S, false); });
+    lua_register(L, "EnableAllAddOns", [](lua_State* S) { return SetAllAddonsEnabled(S, true); });
+    lua_register(L, "DisableAllAddOns", [](lua_State* S) { return SetAllAddonsEnabled(S, false); });
     lua_register(L, "LoadAddOn", L_LoadAddOn);
     lua_register(L, "GetNumBindings", L_GetNumBindings);
     lua_register(L, "GetBinding", L_GetBinding);
@@ -7011,4 +7074,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
 #else
 const FAuraInfo* WowLuaApi::FindUnitAura(lua_State*,int32,const char*) { return nullptr; }
 void WowLuaApi::RegisterStubs(lua_State*) {}
+void WowLuaApi::SetAddonLoaderContext(FMpqManager*, FWowLuaVM&) {}
+bool WowLuaApi::IsAddonEnabled(lua_State*, const FString&, bool bEnabledByDefault) { return bEnabledByDefault; }
 #endif

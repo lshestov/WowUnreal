@@ -1170,14 +1170,14 @@ void AWowPlayerCharacter::SetupAnimationController(UWowAnimationController* Anim
 	UE_LOG(LogWowPlayerChar, Log, TEXT("Animation controller setup for local player character"));
 }
 
-void AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqManager* Mpq, FWowAssetCache* Cache,
+bool AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqManager* Mpq, FWowAssetCache* Cache,
 	uint8 Race, uint8 Gender, uint8 SkinColor, uint8 Face, uint8 HairStyle, uint8 HairColor, uint8 FacialHair, const TArray<FWowCharacterEquipment>* Equipment,
     const FWowGuildEmblem* GuildEmblem)
 {
 	if (!World || !Mpq || !Cache)
 	{
 		UE_LOG(LogWowPlayerChar, Warning, TEXT("SetCharacterModelWithEquipment: Missing required parameters"));
-		return;
+		return false;
 	}
 
 	// Build character parameters
@@ -1272,6 +1272,43 @@ void AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqMana
 		Race, Gender, Params.BodyEquipment.ChestDisplayId, Params.BodyEquipment.PantsDisplayId);
     if(GuildEmblem && GuildEmblem->Valid()) {Params.BodyEquipment.UseGuildEmblem=true; Params.BodyEquipment.GuildEmblem=*GuildEmblem;}
 
+	// Create a temporary actor to build the character, then extract its components
+	FVector TempLocation = GetActorLocation() + FVector(0, 0, -10000); // Spawn far below to avoid visual artifacts
+	FRotator TempRotation = GetActorRotation();
+
+	AActor* TempCharacterActor = FWowCharacterBuilder::SpawnCharacterWithEquipment(
+		World, Mpq, Cache, Params, TempLocation, TempRotation);
+
+	// Fallback to simple character spawn without equipment if full version fails
+	if (!TempCharacterActor)
+	{
+		UE_LOG(LogWowPlayerChar, Log, TEXT("Falling back to simple character spawn without equipment"));
+		TempCharacterActor = FWowCharacterBuilder::SpawnCharacter(
+			World, Mpq, Cache, Params.Race, Params.Gender, TempLocation, TempRotation);
+	}
+
+	return ApplyCharacterActor(TempCharacterActor);
+}
+
+bool AWowPlayerCharacter::SetCharacterDisplayModel(UWorld* World, FMpqManager* Mpq, FWowAssetCache* Cache, uint32 DisplayId)
+{
+	if (!World || !Mpq || !Cache || !DisplayId) return false;
+	AActor* Source = FWowCharacterBuilder::SpawnCreatureByDisplayId(World, Mpq, Cache, DisplayId,
+		GetActorLocation() + FVector(0, 0, -10000), GetActorRotation());
+	return ApplyCharacterActor(Source);
+}
+
+bool AWowPlayerCharacter::ApplyCharacterActor(AActor* TempCharacterActor)
+{
+	if (!TempCharacterActor) return false;
+	TArray<USkeletalMeshComponent*> TempMeshes;
+	TempCharacterActor->GetComponents<USkeletalMeshComponent>(TempMeshes);
+	if (TempMeshes.IsEmpty() || !TempMeshes[0]->GetSkeletalMeshAsset())
+	{
+		TempCharacterActor->Destroy();
+		return false;
+	}
+
 	ApplyCameraFade(255);
 	FWowEquipmentManager::ClearEquipment(GetMesh());
 	// Remove any existing skeletal mesh components (except the default one)
@@ -1285,40 +1322,8 @@ void AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqMana
 		}
 	}
 
-	// Create a temporary actor to build the character, then extract its components
-	FVector TempLocation = GetActorLocation() + FVector(0, 0, -10000); // Spawn far below to avoid visual artifacts
-	FRotator TempRotation = GetActorRotation();
 
-	AActor* TempCharacterActor = nullptr;
-
-	// Try the full equipment version first
-	if (Params.Equipment.Num() > 0 ||
-		(Params.BodyEquipment.ChestDisplayId > 0 || Params.BodyEquipment.PantsDisplayId > 0 ||
-		 Params.BodyEquipment.BootsDisplayId > 0 || Params.BodyEquipment.GlovesDisplayId > 0 ||
-		 Params.BodyEquipment.ShirtDisplayId > 0 || Params.BodyEquipment.BracersDisplayId > 0 ||
-		 Params.BodyEquipment.BeltDisplayId > 0 || Params.BodyEquipment.TabardDisplayId > 0 || Params.BodyEquipment.CapeDisplayId > 0))
-	{
-		TempCharacterActor = FWowCharacterBuilder::SpawnCharacterWithEquipment(
-			World, Mpq, Cache, Params, TempLocation, TempRotation);
-	}
-
-	// Fallback to simple character spawn without equipment if full version fails
-	if (!TempCharacterActor)
-	{
-		UE_LOG(LogWowPlayerChar, Log, TEXT("Falling back to simple character spawn without equipment"));
-		TempCharacterActor = FWowCharacterBuilder::SpawnCharacter(
-			World, Mpq, Cache, Params.Race, Params.Gender, TempLocation, TempRotation);
-	}
-
-	if (!TempCharacterActor)
-	{
-		UE_LOG(LogWowPlayerChar, Warning, TEXT("Failed to spawn any character for model extraction"));
-		return;
-	}
-
-	// Extract skeletal mesh components from the temporary actor
-	TArray<USkeletalMeshComponent*> TempMeshes;
-	TempCharacterActor->GetComponents<USkeletalMeshComponent>(TempMeshes);
+	AnimationController = nullptr;
 
 	// Get the animation controller from the temp actor first
 	UWowAnimationController* TempAnimController = FWowCharacterBuilder::GetAnimationController(TempCharacterActor);
@@ -1329,9 +1334,11 @@ void AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqMana
 		USkeletalMeshComponent* MainMesh = TempMeshes[0];
 		if (MainMesh && MainMesh->GetSkeletalMeshAsset())
 		{
+			GetMesh()->EmptyOverrideMaterials();
 			GetMesh()->SetSkeletalMesh(MainMesh->GetSkeletalMeshAsset());
+			GetMesh()->SetRelativeScale3D(MainMesh->GetRelativeScale3D());
 			GetMesh()->SetVisibility(true, true);
-			GetMesh()->SetHiddenInGame(false, true);
+			GetMesh()->SetHiddenInGame(TempCharacterActor->IsHidden(), true);
 			GetMesh()->SetOwnerNoSee(false);
 			GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 
@@ -1419,5 +1426,5 @@ void AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqMana
 	// Clean up the temporary actor
 	TempCharacterActor->Destroy();
 
-	UE_LOG(LogWowPlayerChar, Log, TEXT("Character model with equipment set successfully"));
+	return true;
 }

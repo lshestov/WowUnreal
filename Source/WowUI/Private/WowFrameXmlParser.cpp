@@ -888,6 +888,9 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 	Def.FrameLevel = Node.attribute("frameLevel").as_int(0);
 	Def.FrameID = Node.attribute("id").as_int(0);
 	Def.Orientation = UTF8_TO_TCHAR(Node.attribute("orientation").as_string());
+    if (Def.Type == EWowFrameType::StatusBar)
+        if (const auto Layer = Node.attribute("drawLayer"))
+            Def.BarDrawLayer = FWowFrameXmlParser::ParseDrawLayer(UTF8_TO_TCHAR(Layer.as_string()));
 	Def.MinValue = Node.attribute("minValue").as_float(0.0f);
 	Def.MaxValue = Node.attribute("maxValue").as_float(100.0f);
 	Def.DefaultValue = Node.attribute("defaultValue").as_float(0.0f);
@@ -1126,8 +1129,16 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 			Def.DisabledTextureName = UTF8_TO_TCHAR(Child.attribute("name").as_string());
 			Def.DisabledTextureParentKey = UTF8_TO_TCHAR(Child.attribute("parentKey").as_string());
 		}
-		else if (Tag == TEXT("BarTexture"))
-			Def.BarTexture = UTF8_TO_TCHAR(Child.attribute("file").as_string());
+        else if (Tag == TEXT("BarTexture"))
+        {
+            pugi::xml_document Document;
+            auto Frame = Document.append_child("Frame");
+            auto Texture = Frame.append_child("Layers").append_child("Layer").append_copy(Child);
+            Texture.set_name("Texture");
+            const auto Parsed = ParseFrameNode_Pugi(Frame);
+            if (!Parsed.Layers.IsEmpty() && !Parsed.Layers[0].Textures.IsEmpty())
+                Def.BarTexture = Parsed.Layers[0].Textures[0];
+        }
 		else if (Tag == TEXT("BarColor"))
 			Def.BarColor = FLinearColor(Child.attribute("r").as_float(1), Child.attribute("g").as_float(1),
 				Child.attribute("b").as_float(1), Child.attribute("a").as_float(1));
@@ -1271,6 +1282,9 @@ static FWowFrameDef ParseFrameNode(const FXmlNode* Node)
 	// Type-specific attributes
 	FString Orientation = Node->GetAttribute(TEXT("orientation"));
 	if (!Orientation.IsEmpty()) Def.Orientation = Orientation;
+    const FString BarDrawLayer = Node->GetAttribute(TEXT("drawLayer"));
+    if (Def.Type == EWowFrameType::StatusBar && !BarDrawLayer.IsEmpty())
+        Def.BarDrawLayer = FWowFrameXmlParser::ParseDrawLayer(BarDrawLayer);
 
 	FString MinVal = Node->GetAttribute(TEXT("minValue"));
 	FString MaxVal = Node->GetAttribute(TEXT("maxValue"));
@@ -1393,7 +1407,7 @@ static FWowFrameDef ParseFrameNode(const FXmlNode* Node)
 			Def.DisabledTextureParentKey = Child->GetAttribute(TEXT("parentKey"));
 		}
 		else if (Tag.Equals(TEXT("BarTexture"), ESearchCase::IgnoreCase))
-			Def.BarTexture = Child->GetAttribute(TEXT("file"));
+            Def.BarTexture = ParseTextureNode(Child);
 		else if (Tag.Equals(TEXT("BarColor"), ESearchCase::IgnoreCase))
 			Def.BarColor = ParseColor(Child);
         else if (const auto Part = ParseColorSelectPart(Def.Type, Tag); Part != EWowColorSelectPart::None)

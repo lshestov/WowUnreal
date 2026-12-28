@@ -1,0 +1,20 @@
+{
+  "description": "Offline stock loot-roll timer, moving fill, late frame and region anchors, transitive layout and cache clearing on fill removal.",
+  "character": "",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"GroupLootFrame1 and GroupLootFrame1Timer and GroupLootFrame_OnUpdate and PlayerFrame:IsVisible()","timeout":30},
+    {"op":"lua","code":"local p=GroupLootFrame1; local b=GroupLootFrame1Timer; local q={frame=p,bar=b,rollID=p.rollID,clock=GetLootRollTimeLeft,onShow=p:GetScript('OnShow'),onHide=p:GetScript('OnHide'),left=18000}; QAReviewLoot=q; assert(not p:IsShown()); p:SetScript('OnShow',nil); p:SetScript('OnHide',nil); p.rollID=64999; q.fill=assert(b:GetStatusBarTexture()); assert(q.fill==GroupLootFrame1TimerBar and q.fill:GetParent()==b and q.fill:GetDrawLayer()=='BACKGROUND'); GetLootRollTimeLeft=function(id) if id==64999 then return q.left end return q.clock(id) end; b:SetMinMaxValues(0,60000); p:Show(); GroupLootFrame_OnUpdate(b,0); assert(b:GetValue()==18000 and q.fill:IsShown()); print('QA_STATUS_BAR_LOOT_INITIAL',b:GetWidth(),q.fill:GetWidth())"},
+    {"op":"wait","seconds":0.4},
+    {"op":"capture","name":"01-stock-loot-timer-30-percent"},
+    {"op":"lua","code":"local q=QAReviewLoot; local samples={}; for pass=1,7 do debugprofilestop(); for i=1,160 do q.left=18000+i*43; GroupLootFrame_OnUpdate(q.bar,1/60) end samples[pass]=debugprofilestop() end; table.sort(samples); print('QA_STATUS_BAR_LEAF_TIMER_MS_160',samples[4],samples[7]); q.left=15000; GroupLootFrame_OnUpdate(q.bar,0)"},
+    {"op":"wait","seconds":0.3},
+    {"op":"lua","code":"local q=QAReviewLoot; local d=CreateFrame('Frame','QAReviewLootDirect',UIParent); d:SetSize(8,8); d:SetPoint('LEFT',q.fill,'RIGHT',3,0); local footprint=d:CreateTexture('QAReviewLootDirectColor','OVERLAY'); footprint:SetAllPoints(d); footprint:SetTexture(0,1,1); local k=CreateFrame('Frame','QAReviewLootTransitive',UIParent); k:SetSize(8,8); k:SetPoint('LEFT',d,'RIGHT',3,0); local color=k:CreateTexture('QAReviewLootTransitiveColor','OVERLAY'); color:SetAllPoints(k); color:SetTexture(1,0,1); local r=UIParent:CreateTexture('QAReviewLootDirectRegion','OVERLAY'); r:SetSize(8,8); r:SetTexture(1,1,0); r:SetPoint('BOTTOMLEFT',q.fill,'TOPRIGHT',2,5); q.direct=d; q.dependent=k; q.region=r"},
+    {"op":"wait","seconds":0.3},
+    {"op":"capture","name":"02-direct-and-transitive-anchors-at-25-percent"},
+    {"op":"lua","code":"local q=QAReviewLoot; local a,b,c=q.direct:GetLeft(),q.dependent:GetLeft(),q.region:GetLeft(); q.left=39000; GroupLootFrame_OnUpdate(q.bar,0); local dx=q.bar:GetWidth()*.40; assert(math.abs(q.direct:GetLeft()-a-dx)<.05 and math.abs(q.dependent:GetLeft()-b-dx)<.05 and math.abs(q.region:GetLeft()-c-dx)<.05); assert(math.abs(q.fill:GetWidth()/q.bar:GetWidth()-.65)<.005); print('QA_STATUS_BAR_DEPENDENCIES',q.direct:GetLeft()-a,q.dependent:GetLeft()-b,q.region:GetLeft()-c)"},
+    {"op":"capture","name":"03-anchor-chain-after-progress-change"},
+    {"op":"lua","code":"local q=QAReviewLoot; local old=q.direct:GetLeft(); q.bar:SetStatusBarTexture(nil); assert(q.bar:GetStatusBarTexture()==nil); assert(math.abs(q.direct:GetLeft()-old)>1); q.direct:ClearAllPoints(); q.direct:Hide(); q.dependent:ClearAllPoints(); q.dependent:Hide(); q.region:ClearAllPoints(); q.region:Hide(); q.frame:Hide(); GetLootRollTimeLeft=q.clock; q.frame.rollID=q.rollID; q.frame:SetScript('OnShow',q.onShow); q.frame:SetScript('OnHide',q.onHide); q.bar:SetStatusBarTexture([[Interface\\PaperDollInfoFrame\\UI-Character-Skills-Bar]],'BACKGROUND'); q.bar:SetValue(0); print('QA_STATUS_BAR_LOOT_DONE')"}
+  ]
+}

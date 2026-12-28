@@ -360,7 +360,18 @@ bool FWowFrameManager::ReparentRegion(const FString& Name,int64 ParentHandle)
     }
     const FString Owner = GetFrameName(ParentHandle);
     RegionOwners.Add(Name, Owner);
-    if (auto* Layout = FindRegionLayout(Widget)) Layout->Owner = Owner;
+    if (auto* Layout = FindRegionLayout(Widget))
+    {
+        if (Layout->StatusBarHandle >= 0 && Layout->StatusBarHandle != ParentHandle)
+        {
+            auto& State = StatusBarTextures.FindChecked(Layout->StatusBarHandle);
+            if (EventSystem) EventSystem->ReleaseStatusBarTextureObject(Name, false);
+            State.Region.Reset();
+            State.ExplicitPath = FString();
+            Layout->StatusBarHandle = -1;
+        }
+        Layout->Owner = Owner;
+    }
     FrameRects.Reset(); bLayoutDirty=true; return true;
 }
 
@@ -489,6 +500,7 @@ void FWowFrameManager::SetFrameAnchors(int64 Handle, const TArray<FWowAnchor>& N
 	}
 
 	Entry->Def.Anchors = NewAnchors;
+    bStatusBarAnchorTargetsDirty = true;
 	bLayoutDirty = true;
 	Entry->Def.bSetAllPoints = false;
 
@@ -842,7 +854,8 @@ void FWowFrameManager::MergeTemplate(FWowFrameDef& Target, const FWowFrameDef& T
     if(!(Target.SliderProperties&4) && (Template.SliderProperties&4)) Target.DefaultValue=Template.DefaultValue;
     if(!(Target.SliderProperties&8) && (Template.SliderProperties&8)) Target.ValueStep=Template.ValueStep;
     Target.SliderProperties|=Template.SliderProperties;
-	if(Target.BarTexture.IsEmpty()) Target.BarTexture=Template.BarTexture;
+    if (!Target.BarTexture.IsSet()) Target.BarTexture = Template.BarTexture;
+    if (!Target.BarDrawLayer.IsSet()) Target.BarDrawLayer = Template.BarDrawLayer;
 	if(!Target.BarColor.IsSet()) Target.BarColor=Template.BarColor;
 }
 
@@ -920,7 +933,7 @@ UTextBlock* FWowFrameManager::CreateTextBlock(UObject* Outer)
     auto* Text=NewObject<UWowTextBlock>(Outer); Text->InitializeLabel(this,UIScale); RichTextWidgets.Add(Text); return Text;
 }
 
-void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFrameDef& Def, int64 OwnerHandle)
+void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFrameDef& Def, int64 OwnerHandle, bool bStatusBarFill)
 {
 	if (!Container) return;
 
@@ -992,7 +1005,7 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 				// MainMenuBarLeftEndCap:SetTexture("Interface\\...")
 				if (EventSystem)
 				{
-					EventSystem->CreateTextureRegionGlobal(Tex.Name, OwnerHandle, TEXT("Texture"));
+					EventSystem->CreateTextureRegionGlobal(Tex.Name, OwnerHandle, TEXT("Texture"), FString(), bStatusBarFill);
 					const TCHAR* LayerNames[]={TEXT("BACKGROUND"),TEXT("BORDER"),TEXT("ARTWORK"),TEXT("OVERLAY"),TEXT("HIGHLIGHT")};
 					EventSystem->InitializeTextureRegion(Tex,LayerNames[static_cast<int32>(Layer.Level)]);
 					UE_LOG(LogWowFrame, Verbose, TEXT("    Registered texture region global: %s"), *Tex.Name);
@@ -1607,14 +1620,16 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 
 		FSlateBrush FillBrush;
 		FillBrush.DrawAs = ESlateBrushDrawType::Image;
-		if (!Def.BarTexture.IsEmpty()) FillBrush.SetResourceObject(LoadUITexture(Def.BarTexture));
+        if (Def.BarTexture.IsSet() && !Def.BarTexture->File.IsEmpty())
+            FillBrush.SetResourceObject(LoadUITexture(Def.BarTexture->File));
 
 		FProgressBarStyle BarStyle;
 		BarStyle.SetBackgroundImage(EmptyBrush);
 		BarStyle.SetFillImage(FillBrush);
 		Bar->SetWidgetStyle(BarStyle);
 		Bar->SetBorderPadding(FVector2D::ZeroVector);
-		Bar->SetFillColorAndOpacity(Def.BarColor.Get(Def.BarTexture.IsEmpty() ? FLinearColor::Green : FLinearColor::White));
+        const auto FillColor = Def.BarTexture.IsSet() ? Def.BarTexture->VertexColor : FLinearColor::Green;
+        Bar->SetFillColorAndOpacity(Def.BarColor.Get(FillColor));
 		Bar->SetPercent(0.0f);
 		UCanvasPanel* CanvasPanel = Cast<UCanvasPanel>(Widget);
 		UCanvasPanelSlot* BarSlot = CanvasPanel ? CanvasPanel->AddChildToCanvas(Bar) : nullptr;
@@ -1826,6 +1841,7 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 
 	Frames.Add(Handle, MoveTemp(Entry));
     if(auto* Parent=Frames.Find(Frames[Handle].ParentHandle)) Parent->Children.Add(Handle);
+    if (!Resolved.Anchors.IsEmpty() || !Resolved.Layers.IsEmpty()) bStatusBarAnchorTargetsDirty = true;
 
 	if (!Resolved.Name.IsEmpty())
 	{
@@ -1842,6 +1858,8 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 		}
 	}
 
+    if (Resolved.Type == EWowFrameType::StatusBar && Resolved.BarTexture.IsSet() && !Resolved.BarTexture->Name.IsEmpty())
+        EnsureStatusBarTexture(Handle);
     if(Resolved.Type==EWowFrameType::Slider) SetSliderValue(Handle,Resolved.DefaultValue);
     if (Resolved.Type == EWowFrameType::ColorSelect) RefreshColorSelect(Handle, false);
     if(Resolved.Type==EWowFrameType::MessageFrame || Resolved.Type==EWowFrameType::ScrollingMessageFrame)

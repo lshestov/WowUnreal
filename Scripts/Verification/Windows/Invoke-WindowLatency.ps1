@@ -50,13 +50,13 @@ try {
             Set-Content -Encoding Ascii -LiteralPath (Join-Path $addon 'QAPresentationMarker.lua')
         $arguments = @('/Game/Maps/WowWorld?game=/Script/WowUnreal.WowViewerGameMode','-testscene=ui','-d3d12',
             "-wowdata=`"$data`"","-UserDir=`"$folder/user`"","-abslog=`"$log`"",'-offlinefixture=dwarf-warrior',
-            '-windowed','-ResX=1280','-ResY=900','-nosound','-nosplash','-unattended')
+            '-windowed','-ResX=1280','-ResY=900','-nosound','-nosplash','-unattended','-WowPresentationProbe')
         $client = $null
         $trace = $null
         $traceLifecycle = 'not-started'
         try {
-            # The sampler checks ownership and visibility before posting to this
-            # HWND. It neither activates the game nor sends system-wide input.
+            # Matched sampling requires an already foreground fixture in each block.
+            # The sampler never raises or activates a window in this mode.
             $client = Start-Process -FilePath $Executable -ArgumentList $arguments -WindowStyle Normal -PassThru
             # Attach before the first presents. Stop only our named session.
             $traceClock = [Diagnostics.Stopwatch]::StartNew()
@@ -74,7 +74,8 @@ try {
             } until ($ready)
 
             if ($client.HasExited) { throw 'Fixture exited early' }
-            $sample = Start-Process -FilePath $sampleTool -ArgumentList @('--measure', "$($client.Id)", "$Trials", "`"$sampleCsv`"") `
+            if ($trace.HasExited) { throw 'PresentMon exited before matched sampling' }
+            $sample = Start-Process -FilePath $sampleTool -ArgumentList @('--measure-paired', "$($client.Id)", "$Trials", "`"$sampleCsv`"") `
                 -PassThru -WindowStyle Hidden -RedirectStandardError (Join-Path $folder 'sample-stderr.log')
             try {
                 if (!$sample.WaitForExit(($Trials + 20) * 1000) -or $sample.ExitCode -ne 0) { throw "Display sampling failed. See $folder." }
@@ -102,8 +103,23 @@ try {
             }
             $stats = & (Join-Path $PSScriptRoot 'Measure-WindowLatency.ps1') -SamplesCsv $sampleCsv -PresentsCsv $traceCsv -ExpectedTrials $Trials
             $stats | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $folder 'latency-report.json')
+            $result = $stats | ConvertFrom-Json
+            $nativeMatching = $true
+            $nativeQpc = @{}
+            foreach ($phase in @('ready', 'done')) {
+                $pattern = "latency-$phase-lag$lag pid=$($client.Id) rhi=D3D12 r\.VSync=1 .*r\.FinishCurrentFrame=$lag fixLagSupported=1 swapChain=DXGI address=(0x[0-9a-f]+) qpc=(\d+) bufferCount=3 "
+                $lines = @(Select-String -LiteralPath $log -Pattern $pattern)
+                if ($lines.Count -ne 1 -or !$result.trace.targetChain) { $nativeMatching = $false; continue }
+                $groups = $lines[0].Matches[0].Groups
+                $nativeQpc[$phase] = [long]$groups[2].Value
+                $nativeChain = [Convert]::ToUInt64($groups[1].Value.Substring(2), 16)
+                $traceChain = [Convert]::ToUInt64($result.trace.targetChain.Substring(2), 16)
+                if ($nativeChain -ne $traceChain) { $nativeMatching = $false }
+            }
+            if ($nativeMatching -and ($nativeQpc['ready'] -ge $result.samples[0].inputBefore -or
+                $nativeQpc['done'] -le $result.samples[-1].firstNew)) { $nativeMatching = $false }
             $report.measurements += @{position=$position; gxFixLag=$lag; traceLifecycle=$traceLifecycle;
-                traceExitCode=$trace.ExitCode; result=($stats | ConvertFrom-Json)}
+                traceExitCode=$trace.ExitCode; nativeReceiptMatched=$nativeMatching; result=$result}
         } finally {
             if ($client -and !$client.HasExited) { $client.Kill(); $client.WaitForExit() }
             if ($trace -and !$trace.HasExited -and !$trace.WaitForExit(2000)) {
@@ -119,10 +135,21 @@ try {
     $endDisplays | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $run 'displays-after.csv')
     if (Compare-Object $startDisplays $endDisplays) { throw 'The physical display settings changed during the comparison.' }
     $traceRecorded = @($report.measurements | Where-Object {
-        $_.result.trace.completeTimeWindow -and $_.result.trace.nonVSync -eq 0 -and $_.result.trace.targetChain -and
+        $_.result.trace.completeTimeWindow -and $_.result.trace.nonUnitSync -eq 0 -and $_.result.trace.targetChain -and
         $_.result.trace.displayedWithTiming -gt 0
     }).Count -eq $report.measurements.Count
-    $report.status = if ($traceRecorded) { 'desktop-complete-with-etw' } else { 'desktop-complete-with-incomplete-etw' }
+    $minimumPairs = [int][Math]::Ceiling($Trials / 2.0)
+    $eligible = @($report.measurements | Where-Object {
+        $_.nativeReceiptMatched -and $_.result.foregroundSamples -eq $Trials -and
+        $_.result.trace.uniqueSingleFrameJoins -ge $minimumPairs -and
+        @($_.result.trace.presentModes).Count -eq 1 -and $_.result.trace.presentModes[0]
+    })
+    $modes = @($eligible | ForEach-Object { $_.result.trace.presentModes[0] } | Sort-Object -Unique)
+    $report.status = if ($traceRecorded -and $eligible.Count -eq 3 -and $modes.Count -eq 1) {
+        'matched-single-frame-comparison'
+    } else {
+        'desktop-complete-without-matched-comparison'
+    }
 } catch {
     $report.status = 'failed'
     $report.error = $_.Exception.Message

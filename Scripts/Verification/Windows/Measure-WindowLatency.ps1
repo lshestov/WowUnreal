@@ -75,14 +75,15 @@ $events = @(foreach ($row in $allEtw) {
     }
 })
 $chains = @($events | Group-Object chain | ForEach-Object { @{address=$_.Name; events=$_.Count} })
+$attributedChain = if ($chains.Count -eq 1) { $chains[0].address } else { $null }
 $etwFirst = $null
 $etwLast = $null
-if ($allEtw.Count) {
-    $elapsed = $allEtw | ForEach-Object { [long]$_.QPCTime } | Measure-Object -Minimum -Maximum
+if ($attributedChain) {
+    $chainTrace = @($allEtw | Where-Object { $_.Runtime -eq 'DXGI' -and $_.SwapChainAddress -eq $attributedChain })
+    $elapsed = $chainTrace | ForEach-Object { [long]$_.QPCTime } | Measure-Object -Minimum -Maximum
     $etwFirst = [long]$elapsed.Minimum
     $etwLast = [long]$elapsed.Maximum
 }
-$attributedChain = if ($chains.Count -eq 1) { $chains[0].address } else { $null }
 $displayed = @($events | Where-Object { !$_.dropped -and $_.delay -gt 0 })
 $windowTolerance = 1.0 / $tickMs
 foreach ($trial in $bounds) {
@@ -123,6 +124,8 @@ $upper = Stats $bounds.upperMs
         completeTimeWindow=($null -ne $etwFirst -and $etwFirst -le $begin -and $etwLast -ge [long]$samples[-1].DesktopUpdateQpc);
         rows=$events.Count; dropped=@($events | Where-Object dropped).Count; displayedWithTiming=$displayed.Count;
         chains=$chains; targetChain=$attributedChain; nonVSync=@($events | Where-Object sync -le 0).Count;
+        nonUnitSync=@($events | Where-Object sync -ne 1).Count;
+        presentModes=@($events | ForEach-Object mode | Sort-Object -Unique);
         presentToDisplayByMode=@($displayed | Group-Object mode | ForEach-Object { @{mode=$_.Name; ms=(Stats $_.Group.delay)} });
         trialsWithEtwCandidate=@($bounds | Where-Object etwCandidateCount -gt 0).Count; uniqueSingleFrameJoins=$etwPairs.Count;
         pairedByMode=@($etwPairs | ForEach-Object { $_.etwUniqueNearNew } | Group-Object { $_.mode } | ForEach-Object {

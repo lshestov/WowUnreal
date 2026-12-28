@@ -6,6 +6,7 @@ class FWowLuaVM;
 class FWowFrameXmlParser;
 class FWowFrameManager;
 class FWowEventSystem;
+struct lua_State;
 
 /** TOC file metadata */
 struct FWowTocData
@@ -34,7 +35,12 @@ public:
 	static TArray<FString> DiscoverAddons(FMpqManager* Mpq);
 
 	/** Resolve dependency-ordered load list from discovered addons */
-	static TArray<FString> ResolveLoadOrder(FMpqManager* Mpq, const TArray<FString>& AddonNames);
+	static TArray<FString> ResolveLoadOrder(FMpqManager* Mpq, const TArray<FString>& AddonNames, lua_State* State = nullptr);
+	static bool ReadAddonToc(FMpqManager* Mpq, const FString& AddonName, FWowTocData& OutToc);
+	static bool IsBundledAddon(FMpqManager* Mpq, const FString& AddonName);
+	static bool IsAddonLoaded(lua_State* State, const FString& AddonName);
+	static bool HasAddonStartedLoading(lua_State* State, const FString& AddonName);
+	static FString GetAddonLoadError(const FString& AddonName, FMpqManager* Mpq, lua_State* State);
 
 	/** Load an addon's files (XML and Lua), creating frames via FrameManager */
 	static bool LoadAddon(const FString& AddonName, FMpqManager* Mpq, FWowLuaVM* LuaVM,

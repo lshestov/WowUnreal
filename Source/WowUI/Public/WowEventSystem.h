@@ -77,7 +77,11 @@ public:
 	bool PushFrameObject(int64 Handle, lua_State* TargetState = nullptr);
 
 	/** Create a Lua global table for a named texture/fontstring region */
-	void CreateTextureRegionGlobal(const FString& RegionName, int64 ParentHandle = -1, const FString& ObjectType = TEXT("Texture"), const FString& InitialText = FString());
+	void CreateTextureRegionGlobal(const FString& RegionName, int64 ParentHandle = -1, const FString& ObjectType = TEXT("Texture"),
+        const FString& InitialText = FString(), bool bStatusBarFill = false);
+    void RegisterStatusBarTextureObject(const FString& RegionName, lua_State* Source, int32 ObjectIndex);
+    bool PushStatusBarTextureObject(const FString& RegionName, lua_State* Target);
+    void ReleaseStatusBarTextureObject(const FString& RegionName, bool bClearGlobalAlias);
 	void ApplyRegionFont(const FString& RegionName, const FString& FontName, const FWowFontStringElement* Overrides = nullptr);
 	TOptional<FLinearColor> GetFontObjectColor(const FString& FontName) const;
     static void RegisterFontDefinition(FWowLuaVM* VM,FWowFontManager* Fonts,const FWowXmlDirective& Definition);
@@ -142,6 +146,7 @@ private:
 
 	/** Lua frame object references: Handle -> LuaRef */
 	TMap<int64, int32> FrameObjectRefs;
+    TMap<FString, int32> StatusBarTextureRefs;
 
 	/** Frames that have an OnUpdate script handler */
 	TSet<int64> OnUpdateFrames;

@@ -44,11 +44,6 @@ extern "C" {
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowUIManager, Log, All);
 
-namespace WowLuaApi
-{
-	void SetAddonLoaderContext(FMpqManager* Mpq, FWowLuaVM* LuaVM, FWowFrameManager* FrameManager, FWowEventSystem* EventSystem);
-}
-
 namespace
 {
 FString ResolveFrameXmlAssetPath(const FString& InPath)
@@ -249,11 +244,11 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 		return;
 	}
 
-	WowLuaApi::SetAddonLoaderContext(Mpq, LuaVM.Get(), FrameManager.Get(), EventSystem.Get());
 	if(ConnectionManager) FWowSavedVariables::SetIdentity(ConnectionManager->GetAccountName(),ConnectionManager->GetRealmName(),ConnectionManager->GetCharacterName());
 	FWowTocData Preferences; Preferences.SavedVariablesPerCharacter.Add(TEXT("IdleWowUIState"));
-	FWowSavedVariables::RegisterAddon(TEXT("IdleWowUI"),Preferences);
+	FWowSavedVariables::RegisterAddon(LuaVM->GetState(),TEXT("IdleWowUI"),Preferences);
 	FWowSavedVariables::LoadForAddon(LuaVM->GetState(),TEXT("IdleWowUI"),Preferences);
+	WowLuaApi::SetAddonLoaderContext(Mpq, *LuaVM);
 	WowLuaApi::ApplySavedUiSettings(LuaVM->GetState(), GetGameInstance()->GetWorld());
 	FWowMacros::LoadSavedVariables(LuaVM->GetState());
 	if(ConnectionManager) ConnectionManager->PacketHandler.OnResolveCombatFlags.BindWeakLambda(this,[this](uint64 Guid)->uint32
@@ -815,6 +810,7 @@ void UWowUIManager::ProcessPendingReload()
     // FrameXML must see it during OnLoad to rebuild its unit frame correctly.
     const uint64 FocusGuid=UIContext->FocusGuid;
     const int32 OfflineActionBarPage = UIContext->OfflineActionBarPage;
+    const auto StartupDisplay = UIContext->StartupDisplay;
     auto Action=FrameManager->OnSecureActionDispatch;
     auto Spell=FrameManager->OnSecureSpellDispatch;
     ModelRenderer.Reset(); MapRenderer.Reset(); CursorRenderer.Reset();
@@ -835,6 +831,7 @@ void UWowUIManager::ProcessPendingReload()
     UIContext->ResolveDungeonFloor=MoveTemp(FloorResolver);
     UIContext->FocusGuid=FocusGuid;
     UIContext->OfflineActionBarPage = OfflineActionBarPage;
+    UIContext->StartupDisplay = StartupDisplay;
     FrameManager->OnSecureActionDispatch=Action; FrameManager->OnSecureSpellDispatch=Spell;
     FrameManager->Initialize(RootCanvas);
     SetConnectionManager(ConnectionManager);

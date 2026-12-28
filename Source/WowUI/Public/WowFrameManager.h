@@ -540,6 +540,17 @@ public:
 		return (Found && Found->IsValid()) ? Found->Get() : nullptr;
 	}
 
+    FString GetStatusBarTextureName(int64 Handle) const;
+    FString EnsureStatusBarTexture(int64 Handle);
+    void ClearStatusBarTexture(int64 Handle);
+    void SetUnpromotedStatusBarTexture(int64 Handle, UTexture2D* Texture, const FString& Path,
+        EWowDrawLayer Layer = EWowDrawLayer::ARTWORK);
+    bool AdoptStatusBarTexture(int64 Handle, const FString& Name, EWowDrawLayer Layer);
+    void SetStatusBarPercent(int64 Handle, float Percent);
+    void SetStatusBarOrientation(int64 Handle, bool bVertical);
+    void SetStatusBarColor(int64 Handle, const FLinearColor& Color);
+    FLinearColor GetStatusBarColor(int64 Handle) const;
+
 	/** Get the UProgressBar widget for a StatusBar frame (nullptr if not found or invalid) */
 	UProgressBar* GetStatusBarWidget(int64 Handle) const
 	{
@@ -593,8 +604,21 @@ private:
 		bool bUnanchored=false; // Explicit ClearAllPoints; distinct from XML's implicit owner layout.
         bool bNativeTooltipRow=false;
 		EWowDrawLayer DrawLayer=EWowDrawLayer::ARTWORK;
+        int64 StatusBarHandle = -1;
 	};
-	// Layouts are appended for the lifetime of a frame manager, including after reparenting.
+    struct FStatusBarTexture
+    {
+        FString Region;
+        TOptional<FString> ExplicitPath;
+        EWowDrawLayer PathLayer = EWowDrawLayer::ARTWORK;
+    };
+    TMap<int64, FStatusBarTexture> StatusBarTextures;
+    uint32 StatusBarTextureSerial = 0;
+    TSet<FString> StatusBarLayoutAnchorTargets;
+    bool bStatusBarAnchorTargetsDirty = true;
+    void UpdateStatusBarTexture(int64 Handle, bool bUpdateVisibility);
+    void InvalidateStatusBarFillLayout(const FString& Name);
+    void ApplyRegionPlacement(const FRegionLayout& Region, float Width, float Height);
 	TArray<FRegionLayout> RegionLayouts;
 	TMap<FObjectKey, int32> RegionLayoutIndices;
 	FRegionLayout& AddRegionLayout(FRegionLayout Layout);
@@ -621,7 +645,7 @@ private:
 	void UpdateFrameVisibility(int64 Handle);
 
 	/** Create layer content (textures and fontstrings) inside a frame's canvas */
-	void CreateLayerContent(UCanvasPanel* Container, const FWowFrameDef& Def, int64 OwnerHandle);
+	void CreateLayerContent(UCanvasPanel* Container, const FWowFrameDef& Def, int64 OwnerHandle, bool bStatusBarFill = false);
 	UTextBlock* CreateTextBlock(UObject* Outer);
 
 	/** Resolve template inheritance for a frame definition */

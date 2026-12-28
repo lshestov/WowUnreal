@@ -9,6 +9,7 @@
 #include "LuaApi/LuaApiRegistry.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "HAL/FileManager.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -16,14 +17,8 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowAddon, Log, All);
 
-namespace WowLuaApi
-{
-	void MarkAddonLoaded(const FString& AddonName);
-}
-
 namespace
 {
-TSet<FString> LoadedAddonNames;
 
 FString NormalizeWowPath(const FString& InPath)
 {
@@ -149,15 +144,21 @@ bool TryReadWowFile(const FAddonFiles& Files, const FString& InPath, TArray<uint
 	return false;
 }
 
-bool IsAddonLoaded(const FString& AddonName)
+bool IsValidAddonName(const FString& Name)
 {
-	return LoadedAddonNames.Contains(AddonName.ToLower());
+	return !Name.IsEmpty() && !Name.Contains(TEXT("/")) && !Name.Contains(TEXT("\\"))
+		&& !Name.Contains(TEXT(":")) && Name != TEXT(".") && Name != TEXT("..");
 }
 
-void MarkAddonLoadedInternal(const FString& AddonName)
+bool ReadToc(const FAddonFiles& Files, const FString& Name, FWowTocData& OutToc)
 {
-	LoadedAddonNames.Add(AddonName.ToLower());
-	WowLuaApi::MarkAddonLoaded(AddonName);
+	if (!IsValidAddonName(Name)) return false;
+	const FString Path = FString::Printf(TEXT("Interface\\AddOns\\%s\\%s.toc"), *Name, *Name);
+	TArray<uint8> Data;
+	if (!TryReadWowFile(Files, Path, Data)) return false;
+	OutToc = FWowAddonLoader::ParseToc(Data);
+	if (OutToc.Title.IsEmpty()) OutToc.Title = Name;
+	return true;
 }
 
 bool ProcessXmlDirectivesRecursive(
@@ -251,8 +252,7 @@ bool LoadAddonInternal(
 	const FAddonFiles& Files,
 	FWowLuaVM* LuaVM,
 	FWowFrameManager* FrameManager,
-	FWowEventSystem* EventSystem,
-	TSet<FString>& LoadingStack);
+	FWowEventSystem* EventSystem);
 }
 
 // Well-known Blizzard addon names from WoW 3.3.5 (those shipped inside MPQ)
@@ -283,6 +283,33 @@ static const char* BlizzardAddons[] =
 	"Blizzard_TrainerUI",
 	nullptr
 };
+
+bool FWowAddonLoader::IsBundledAddon(FMpqManager* Mpq, const FString& AddonName)
+{
+	for (int32 Index = 0; BlizzardAddons[Index]; ++Index)
+	{
+		if (AddonName.Equals(UTF8_TO_TCHAR(BlizzardAddons[Index]), ESearchCase::IgnoreCase))
+		{
+			const FString Path = FString::Printf(TEXT("Interface/AddOns/%s/%s.toc"), *AddonName, *AddonName);
+			return Mpq && Mpq->FileExists(Path);
+		}
+	}
+	return false;
+}
+
+bool FWowAddonLoader::IsAddonLoaded(lua_State* State, const FString& AddonName)
+{
+	const FWowLuaContext* Context = WowLuaApi::GetContext(State);
+	return Context && Context->LoadedAddonNames.Contains(AddonName.ToLower());
+}
+
+bool FWowAddonLoader::HasAddonStartedLoading(lua_State* State, const FString& AddonName)
+{
+	const FWowLuaContext* Context = WowLuaApi::GetContext(State);
+	if (!Context) return false;
+	const FString Key = AddonName.ToLower();
+	return Context->LoadingAddonNames.Contains(Key) || Context->LoadedAddonNames.Contains(Key);
+}
 
 FWowTocData FWowAddonLoader::ParseToc(const TArray<uint8>& Data)
 {
@@ -378,6 +405,11 @@ FWowTocData FWowAddonLoader::ParseToc(const TArray<uint8>& Data)
 				{
 					Toc.bLoadOnDemand = Value.Equals(TEXT("1")) || Value.Equals(TEXT("true"), ESearchCase::IgnoreCase);
 				}
+				else if (Key.Equals(TEXT("DefaultState"), ESearchCase::IgnoreCase))
+				{
+					if (Value.Equals(TEXT("disabled"), ESearchCase::IgnoreCase)) Toc.bDisabled = true;
+					else if (Value.Equals(TEXT("enabled"), ESearchCase::IgnoreCase)) Toc.bDisabled = false;
+				}
 				else if (Key.Equals(TEXT("Disabled"), ESearchCase::IgnoreCase))
 				{
 					Toc.bDisabled = Value.Equals(TEXT("1")) || Value.Equals(TEXT("true"), ESearchCase::IgnoreCase);
@@ -447,6 +479,61 @@ TArray<FString> DiscoverAddonsInternal(const FAddonFiles& Files)
 	UE_LOG(LogWowAddon, Log, TEXT("Discovered %d addons"), AddonNames.Num());
 	return AddonNames;
 }
+
+const TCHAR* GetAddonBlock(const FAddonFiles& Files, const FString& Name, const FWowTocData& Toc, lua_State* State)
+{
+	if (!WowLuaApi::IsAddonEnabled(State, Name, !Toc.bDisabled)) return TEXT("DISABLED");
+	const FWowLuaContext* Context = WowLuaApi::GetContext(State);
+	const auto* Rules = Context && Context->ConnectionManager
+		? &Context->ConnectionManager->PacketHandler.RealmAddonRules : nullptr;
+	if (!Rules) return nullptr;
+	if (Rules->IsAwaitingReply()) return TEXT("UNKNOWN_ERROR");
+	if (Rules->HasRestrictions())
+	{
+		if (Rules->IsBanned(Name, Toc.Version)) return TEXT("BANNED");
+		// File lookup ignores case. Match a realm rule against the installed spelling as well.
+		for (const FString& Installed : DiscoverAddonsInternal(Files))
+		{
+			if (Installed.Equals(Name, ESearchCase::IgnoreCase) && !Installed.Equals(Name, ESearchCase::CaseSensitive)
+				&& Rules->IsBanned(Installed, Toc.Version)) return TEXT("BANNED");
+		}
+	}
+	return nullptr;
+}
+
+FString FindLoadError(const FAddonFiles& Files, const FString& Name, lua_State* State, TSet<FString>& Visiting)
+{
+	if (FWowAddonLoader::IsAddonLoaded(State, Name)) return {};
+	if (Visiting.Contains(Name)) return TEXT("UNKNOWN_ERROR");
+	FWowTocData Toc;
+	if (!ReadToc(Files, Name, Toc)) return TEXT("MISSING");
+	if (const TCHAR* Block = GetAddonBlock(Files, Name, Toc, State)) return Block;
+
+	Visiting.Add(Name);
+	ON_SCOPE_EXIT { Visiting.Remove(Name); };
+	for (const FString& Dep : Toc.RequiredDeps)
+	{
+		if (Dep.IsEmpty()) continue;
+		FString Error = FindLoadError(Files, Dep, State, Visiting);
+		if (!Error.IsEmpty())
+		{
+			if (Error == TEXT("UNKNOWN_ERROR") || Error.StartsWith(TEXT("DEP_"))) return Error;
+			return TEXT("DEP_") + Error;
+		}
+	}
+	return {};
+}
+}
+
+bool FWowAddonLoader::ReadAddonToc(FMpqManager* Mpq, const FString& AddonName, FWowTocData& OutToc)
+{
+	return ReadToc(AddonFilesFromMpq(Mpq), AddonName, OutToc);
+}
+
+FString FWowAddonLoader::GetAddonLoadError(const FString& AddonName, FMpqManager* Mpq, lua_State* State)
+{
+	TSet<FString> Visiting;
+	return FindLoadError(AddonFilesFromMpq(Mpq), AddonName, State, Visiting);
 }
 
 TArray<FString> FWowAddonLoader::DiscoverAddons(FMpqManager* Mpq)
@@ -454,7 +541,7 @@ TArray<FString> FWowAddonLoader::DiscoverAddons(FMpqManager* Mpq)
 	return DiscoverAddonsInternal(AddonFilesFromMpq(Mpq));
 }
 
-TArray<FString> FWowAddonLoader::ResolveLoadOrder(FMpqManager* Mpq, const TArray<FString>& AddonNames)
+TArray<FString> FWowAddonLoader::ResolveLoadOrder(FMpqManager* Mpq, const TArray<FString>& AddonNames, lua_State* State)
 {
 	if (!Mpq) return AddonNames;
 	const FAddonFiles Files = AddonFilesFromMpq(Mpq);
@@ -463,12 +550,11 @@ TArray<FString> FWowAddonLoader::ResolveLoadOrder(FMpqManager* Mpq, const TArray
 	TMap<FString, FWowTocData> TocMap;
 	for (const FString& Name : AddonNames)
 	{
-		FString TocPath = FString::Printf(TEXT("Interface\\AddOns\\%s\\%s.toc"), *Name, *Name);
-		TArray<uint8> TocData;
-
-		if (TryReadWowFile(Files, TocPath, TocData))
+		FWowTocData Toc;
+		if (ReadToc(Files, Name, Toc))
 		{
-			TocMap.Add(Name, ParseToc(TocData));
+			Toc.bDisabled = !WowLuaApi::IsAddonEnabled(State, Name, !Toc.bDisabled);
+			TocMap.Add(Name, MoveTemp(Toc));
 		}
 	}
 
@@ -568,85 +654,60 @@ TArray<FString> FWowAddonLoader::ResolveLoadOrder(FMpqManager* Mpq, const TArray
 bool FWowAddonLoader::LoadAddon(const FString& AddonName, FMpqManager* Mpq, FWowLuaVM* LuaVM,
 	FWowFrameManager* FrameManager, FWowEventSystem* EventSystem)
 {
-	TSet<FString> LoadingStack;
-	return LoadAddonInternal(AddonName, AddonFilesFromMpq(Mpq), LuaVM, FrameManager, EventSystem, LoadingStack);
+	return LoadAddonInternal(AddonName, AddonFilesFromMpq(Mpq), LuaVM, FrameManager, EventSystem);
 }
 
 namespace
 {
 bool LoadAddonInternal(
-	const FString& AddonName,
+	const FString& RequestedName,
 	const FAddonFiles& Files,
 	FWowLuaVM* LuaVM,
 	FWowFrameManager* FrameManager,
-	FWowEventSystem* EventSystem,
-	TSet<FString>& LoadingStack)
+	FWowEventSystem* EventSystem)
 {
 	if (!Files.IsValid() || !LuaVM)
 	{
-		UE_LOG(LogWowAddon, Error, TEXT("LoadAddon %s: missing addon files or Lua VM"), *AddonName);
+		UE_LOG(LogWowAddon, Error, TEXT("LoadAddon %s: missing addon files or Lua VM"), *RequestedName);
 		return false;
 	}
 
-    if (AddonName.IsEmpty() || AddonName.Contains(TEXT("/")) || AddonName.Contains(TEXT("\\"))
-        || AddonName.Contains(TEXT(":")) || AddonName == TEXT(".") || AddonName == TEXT("..")) return false;
-    const auto* Context = WowLuaApi::GetContext(LuaVM->GetState());
-    const auto* RealmRules = Context && Context->ConnectionManager
-        ? &Context->ConnectionManager->PacketHandler.RealmAddonRules : nullptr;
-    if (RealmRules && RealmRules->IsAwaitingReply()) return false;
+	lua_State* State = LuaVM->GetState();
+	FWowLuaContext* Context = WowLuaApi::GetContext(State);
+	const FString AddonName = WowLuaApi::ResolveInstalledAddonName(State, RequestedName);
+	if (!Context || !IsValidAddonName(AddonName)) return false;
+	if (FWowAddonLoader::IsAddonLoaded(State, AddonName)) return true;
 
 	const FString LoadingKey = AddonName.ToLower();
-	if (IsAddonLoaded(AddonName))
-	{
-		return true;
-	}
-
-	if (LoadingStack.Contains(LoadingKey))
+	if (Context->LoadingAddonNames.Contains(LoadingKey))
 	{
 		UE_LOG(LogWowAddon, Warning, TEXT("Circular addon dependency detected while loading %s"), *AddonName);
 		return false;
 	}
 
-	LoadingStack.Add(LoadingKey);
-
-	// Read the TOC file
-	FString TocPath = FString::Printf(TEXT("Interface\\AddOns\\%s\\%s.toc"), *AddonName, *AddonName);
-	TArray<uint8> TocData;
-
-	if (!TryReadWowFile(Files, TocPath, TocData))
+	FWowTocData Toc;
+	if (!ReadToc(Files, AddonName, Toc))
 	{
 		UE_LOG(LogWowAddon, Warning, TEXT("Could not find TOC for addon: %s"), *AddonName);
-		LoadingStack.Remove(LoadingKey);
 		return false;
 	}
+	if (GetAddonBlock(Files, AddonName, Toc, State)) return false;
 
-	FWowTocData Toc = FWowAddonLoader::ParseToc(TocData);
-
-    if (RealmRules && RealmRules->HasRestrictions())
-    {
-        if (RealmRules->IsBanned(AddonName, Toc.Version))
-        {
-            LoadingStack.Remove(LoadingKey);
-            return false;
-        }
-        // File lookup is case-insensitive. Compare the installed module spelling as well.
-        for (const FString& Installed : DiscoverAddonsInternal(Files))
-        {
-            if (Installed.Equals(AddonName, ESearchCase::IgnoreCase) && !Installed.Equals(AddonName, ESearchCase::CaseSensitive)
-                && RealmRules->IsBanned(Installed, Toc.Version))
-            {
-                LoadingStack.Remove(LoadingKey);
-                return false;
-            }
-        }
-    }
-
-	if (Toc.bDisabled)
+	// Match GetAddOnInfo before executing any dependency. A disabled or missing
+	// requirement is a loadability state, not a Lua load failure.
+	if (!Toc.RequiredDeps.IsEmpty())
 	{
-		UE_LOG(LogWowAddon, Log, TEXT("Addon %s is disabled, skipping"), *AddonName);
-		LoadingStack.Remove(LoadingKey);
-		return false;
+		TSet<FString> Visiting;
+		Visiting.Add(AddonName);
+		for (const FString& Dep : Toc.RequiredDeps)
+			if (!Dep.IsEmpty() && !FindLoadError(Files, Dep, State, Visiting).IsEmpty()) return false;
 	}
+
+	Context->LoadingAddonNames.Add(LoadingKey);
+	ON_SCOPE_EXIT
+	{
+		Context->LoadingAddonNames.Remove(LoadingKey);
+	};
 
 	for (const FString& Dep : Toc.RequiredDeps)
 	{
@@ -655,29 +716,28 @@ bool LoadAddonInternal(
 			continue;
 		}
 
-		if (!LoadAddonInternal(Dep, Files, LuaVM, FrameManager, EventSystem, LoadingStack))
+		if (!LoadAddonInternal(Dep, Files, LuaVM, FrameManager, EventSystem))
 		{
 			UE_LOG(LogWowAddon, Warning, TEXT("Required dependency %s for addon %s failed to load"), *Dep, *AddonName);
-			LoadingStack.Remove(LoadingKey);
 			return false;
 		}
 	}
 
 	for (const FString& Dep : Toc.OptionalDeps)
 	{
-		if (Dep.IsEmpty() || IsAddonLoaded(Dep))
+		if (Dep.IsEmpty() || FWowAddonLoader::IsAddonLoaded(State, Dep))
 		{
 			continue;
 		}
 
-		LoadAddonInternal(Dep, Files, LuaVM, FrameManager, EventSystem, LoadingStack);
+		LoadAddonInternal(Dep, Files, LuaVM, FrameManager, EventSystem);
 	}
 
 	UE_LOG(LogWowAddon, Log, TEXT("Loading addon: %s (%s) - %d files"), *AddonName, *Toc.Title, Toc.Files.Num());
 
 	// Load saved variables before addon code runs
 	FWowSavedVariables::LoadForAddon(LuaVM->GetState(), AddonName, Toc);
-	FWowSavedVariables::RegisterAddon(AddonName, Toc);
+	FWowSavedVariables::RegisterAddon(State, AddonName, Toc);
 
 	FString BasePath = FString::Printf(TEXT("Interface\\AddOns\\%s\\"), *AddonName);
 	TSet<FString> VisitedXmlFiles;
@@ -720,13 +780,12 @@ bool LoadAddonInternal(
     if (AddonName.Equals(TEXT("Blizzard_GuildBankUI"), ESearchCase::IgnoreCase))
         WowLuaApi::InstallGuildBankPanel(*LuaVM);
 
-	MarkAddonLoadedInternal(AddonName);
+	Context->LoadedAddonNames.Add(LoadingKey);
 	if (EventSystem)
 	{
 		EventSystem->FireEvent(TEXT("ADDON_LOADED"), { AddonName });
 	}
 
-	LoadingStack.Remove(LoadingKey);
 	UE_LOG(LogWowAddon, Log, TEXT("Addon %s loaded successfully"), *AddonName);
 	return true;
 }
@@ -735,8 +794,7 @@ bool LoadAddonInternal(
 #if WITH_DEV_AUTOMATION_TESTS
 bool LoadLooseAddonForAutomation(const FString& AddonName, const FString& Root, FWowLuaVM& Lua)
 {
-	TSet<FString> LoadingStack;
-	return LoadAddonInternal(AddonName, {nullptr, Root}, &Lua, nullptr, nullptr, LoadingStack);
+	return LoadAddonInternal(AddonName, {nullptr, Root}, &Lua, nullptr, nullptr);
 }
 #endif
 
@@ -750,8 +808,7 @@ void FWowAddonLoader::LoadAllAddons(FMpqManager* Mpq, FWowLuaVM* LuaVM,
 	}
 
 	TArray<FString> Discovered = DiscoverAddons(Mpq);
-	TArray<FString> Ordered = ResolveLoadOrder(Mpq, Discovered);
-	LoadedAddonNames.Reset();
+	TArray<FString> Ordered = ResolveLoadOrder(Mpq, Discovered, LuaVM->GetState());
 
 	int32 Loaded = 0;
 	for (const FString& AddonName : Ordered)

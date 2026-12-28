@@ -1,0 +1,21 @@
+{
+  "description": "Capture unchanged anonymous health, mana, breath and experience bars through the legacy painter at both nonzero and zero fill.",
+  "character": "",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and PlayerFrameHealthBar and PlayerFrameManaBar and MainMenuExpBar and MirrorTimer_Show and UnitHealthMax('player')>0 and UnitPowerMax('player',0)>0","timeout":30},
+    {"op":"lua","code":"assert(UnitHealth('player')==1372 and UnitHealthMax('player')==1580 and UnitPower('player',0)==1920 and UnitPowerMax('player',0)==2260); assert(PlayerFrameHealthBar:GetValue()==1372 and PlayerFrameManaBar:GetValue()==1920); QAOfflineBreath=assert(MirrorTimer_Show('BREATH',90000,180000,-1,1,BREATH_LABEL)); QAOfflineBreathBar=_G[QAOfflineBreath:GetName()..'StatusBar']; assert(QAOfflineBreathBar:GetValue()==90); MainMenuExpBar:Show(); MainMenuExpBar:SetMinMaxValues(0,400); MainMenuExpBar:SetValue(40); assert(MainMenuExpBar:GetValue()==40)"},
+    {"op":"inspect_frame","name":"PlayerFrameHealthBar","label":"legacy-health-initial"},
+    {"op":"inspect_frame","name":"PlayerFrameManaBar","label":"legacy-mana-initial"},
+    {"op":"inspect_frame","name":"MainMenuExpBar","label":"legacy-xp-10pct"},
+    {"op":"inspect_frame","name":"MirrorTimer1StatusBar","label":"legacy-breath-half"},
+    {"op":"capture","name":"01-four-original-hud-bars"},
+    {"op":"lua","code":"PlayerFrameHealthBar:SetValue(0); PlayerFrameManaBar:SetValue(565); QAOfflineBreathBar:SetValue(180); MainMenuExpBar:SetValue(0); assert(PlayerFrameHealthBar:GetValue()==0 and PlayerFrameManaBar:GetValue()==565 and QAOfflineBreathBar:GetValue()==180 and MainMenuExpBar:GetValue()==0)"},
+    {"op":"inspect_frame","name":"PlayerFrameHealthBar","label":"legacy-health-empty"},
+    {"op":"inspect_frame","name":"PlayerFrameManaBar","label":"legacy-mana-quarter"},
+    {"op":"inspect_frame","name":"MainMenuExpBar","label":"legacy-xp-empty"},
+    {"op":"inspect_frame","name":"MirrorTimer1StatusBar","label":"legacy-breath-full"},
+    {"op":"capture","name":"02-zero-health-and-xp-control"}
+  ]
+}

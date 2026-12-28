@@ -138,6 +138,13 @@ UGameUserSettings* DisplaySettings(const UWorld* SettingsWorld = nullptr)
         ? UGameUserSettings::GetGameUserSettings() : nullptr;
 }
 
+WowDisplay::FStartupDisplay* StartupDisplay(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    return Context && Context->StartupDisplay.bUseEngineGeometry && DisplaySettings()
+        ? &Context->StartupDisplay : nullptr;
+}
+
 int32 FixedBufferCount()
 {
     return DisplaySettings() ? WowPresentation::FixedWindowBufferCount() : 0;
@@ -160,6 +167,13 @@ FIntPoint ParseDisplaySize(const FString& Value)
 
 FIntPoint DisplaySize(lua_State* L)
 {
+    if (const auto* Startup = StartupDisplay(L))
+    {
+        const FIntPoint Size = Startup->RequestedSize.Get(DisplayViewport()->GetSizeXY());
+        if (IsDisplaySize(Size)) return Size;
+        const FIntPoint EngineSize = DisplaySettings()->GetScreenResolution();
+        return IsDisplaySize(EngineSize) ? EngineSize : DefaultDisplaySize;
+    }
     FString Value;
     if (Preference(L, TEXT("gxresolution"), Value))
     {
@@ -179,6 +193,7 @@ FIntPoint DisplaySize(lua_State* L)
 
 FIntPoint PanelDisplaySize(lua_State* L)
 {
+    if (StartupDisplay(L)) return DisplaySize(L);
     const auto* Viewport = DisplaySettings() ? DisplayViewport() : nullptr;
     if (Viewport && Viewport->GetWindowMode() == EWindowMode::Windowed && IsDisplaySize(Viewport->GetSizeXY()))
         return Viewport->GetSizeXY();
@@ -219,6 +234,28 @@ void ApplyDisplayMode(lua_State* L, const UWorld* SettingsWorld = nullptr)
     Settings->ApplyResolutionSettings(false);
     Settings->ConfirmVideoMode();
     Settings->SaveSettings();
+}
+
+void ApplyDisplayOption(lua_State* L, const FString& Name, const FString& Value, UWorld* SettingsWorld)
+{
+    if (auto* Startup = StartupDisplay(L))
+    {
+        const auto* Viewport = DisplayViewport();
+        const EWindowMode::Type Current = Viewport->GetWindowMode();
+        if (Name == TEXT("gxwindow")) Startup->SetWindowed(Current, Value.ToBool());
+        else if (Name == TEXT("gxmaximize")) Startup->SetMaximized(Current, Value.ToBool());
+        else Startup->RequestedSize = ParseDisplaySize(Value);
+
+        const EWindowMode::Type Mode = Startup->WindowMode(Current);
+        const FIntPoint Size = DisplaySize(L);
+        if (Current != Mode || (Mode != EWindowMode::WindowedFullscreen && Viewport->GetSizeXY() != Size))
+        {
+            // SetCVar has saved the explicit profile choice. Keep the engine's startup geometry out of GameUserSettings.
+            UGameUserSettings::RequestResolutionChange(Size.X, Size.Y, Mode, false);
+        }
+        return;
+    }
+    ApplyDisplayMode(L, SettingsWorld);
 }
 
 #if PLATFORM_WINDOWS
@@ -431,7 +468,13 @@ bool NativeValue(lua_State* L,const FString& Name,FString& Value)
     if (Name == TEXT("gxwindow") || Name == TEXT("gxmaximize"))
     {
         const bool bWindowedFlag = Name == TEXT("gxwindow");
-        if (Preference(L, Name, Value))
+        if (const auto* Startup = StartupDisplay(L))
+        {
+            const EWindowMode::Type Mode = DisplayViewport()->GetWindowMode();
+            const bool bActive = bWindowedFlag ? Startup->IsWindowed(Mode) : Startup->IsMaximized(Mode);
+            Value = bActive ? TEXT("1") : TEXT("0");
+        }
+        else if (Preference(L, Name, Value))
             Value = Value.ToBool() ? TEXT("1") : TEXT("0");
         else
         {
@@ -517,7 +560,7 @@ void ApplyNative(lua_State* L,const FString& Name,const FString& Value,UWorld* S
 #endif
     if (IsDisplayModeOption(Name))
     {
-        ApplyDisplayMode(L, SettingsWorld);
+        ApplyDisplayOption(L, Name, Value, SettingsWorld);
         ApplyGammaSettings(L, SettingsWorld);
         return;
     }
@@ -844,10 +887,18 @@ void WowLuaApi::ApplySavedUiSettings(lua_State* L, UWorld* SettingsWorld)
         }
     }
     lua_pop(L, 1);
+    auto* Context = GetContext(L);
+    if (Context)
+        Context->StartupDisplay.bUseEngineGeometry = DisplaySettings(SettingsWorld)
+            && WowDisplay::FStartupDisplay::HasGeometryArguments(FCommandLine::Get());
+
     FString Mode;
-    if (Preference(L, TEXT("gxwindow"), Mode) || Preference(L, TEXT("gxmaximize"), Mode)
-        || Preference(L, TEXT("gxresolution"), Mode))
+    if ((!Context || Context->StartupDisplay.ShouldRestoreProfileGeometry())
+        && (Preference(L, TEXT("gxwindow"), Mode) || Preference(L, TEXT("gxmaximize"), Mode)
+            || Preference(L, TEXT("gxresolution"), Mode)))
+    {
         ApplyDisplayMode(L, SettingsWorld);
+    }
     ApplyGammaSettings(L, SettingsWorld);
 #if PLATFORM_WINDOWS
     FString Lock;
@@ -860,7 +911,8 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
     Register(L, "IdleWowInstallPresentationPanel", InstallPresentationPanel);
 #if !UE_BUILD_SHIPPING
     FString ProbePath;
-    if (FParse::Value(FCommandLine::Get(), TEXT("-gameplayprobe="), ProbePath) && !ProbePath.IsEmpty())
+    if (FParse::Param(FCommandLine::Get(), TEXT("WowPresentationProbe")) ||
+        (FParse::Value(FCommandLine::Get(), TEXT("-gameplayprobe="), ProbePath) && !ProbePath.IsEmpty()))
         Register(L, "IdleWowPresentationProbe", PresentationProbe);
 #endif
     Register(L,"SetupFullscreenScale",[](lua_State* S)->int {
@@ -971,7 +1023,7 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
         for (const int32 Rate : Rates) lua_pushinteger(S, Rate);
         return Rates.Num();
     });
-    Register(L,"RegisterForSave",[](lua_State* S)->int { for(int32 I=1;I<=lua_gettop(S);++I) { const FString Name=UTF8_TO_TCHAR(luaL_checkstring(S,I)); if(Name.IsEmpty() || Name.Contains(TEXT("/")) || Name.Contains(TEXT("\\"))) continue; FWowTocData Toc; Toc.SavedVariables.Add(Name); FWowSavedVariables::RegisterAddon(TEXT("FrameXML_")+Name,Toc); FWowSavedVariables::LoadForAddon(S,TEXT("FrameXML_")+Name,Toc); } return 0; });
+    Register(L,"RegisterForSave",[](lua_State* S)->int { for(int32 I=1;I<=lua_gettop(S);++I) { const FString Name=UTF8_TO_TCHAR(luaL_checkstring(S,I)); if(Name.IsEmpty() || Name.Contains(TEXT("/")) || Name.Contains(TEXT("\\"))) continue; FWowTocData Toc; Toc.SavedVariables.Add(Name); FWowSavedVariables::RegisterAddon(S,TEXT("FrameXML_")+Name,Toc); FWowSavedVariables::LoadForAddon(S,TEXT("FrameXML_")+Name,Toc); } return 0; });
     Register(L,"PlaySound",[](lua_State* S)->int {
         uint32 Id=0; if(lua_isnumber(S,1)) Id=lua_tointeger(S,1);
         else { const FString Name=UTF8_TO_TCHAR(luaL_checkstring(S,1)); for(const auto& Sound:FDbcStore::Get().SoundEntries().GetAll()) if(Sound.Name.Equals(Name,ESearchCase::IgnoreCase)) { Id=Sound.ID; break; } }

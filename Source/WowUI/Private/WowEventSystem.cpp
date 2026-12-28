@@ -864,7 +864,8 @@ void FWowEventSystem::AliasGlobalObject(const FString& ExistingName, const FStri
 #endif
 }
 
-void FWowEventSystem::CreateTextureRegionGlobal(const FString& RegionName, int64 ParentHandle, const FString& ObjectType, const FString& InitialText)
+void FWowEventSystem::CreateTextureRegionGlobal(const FString& RegionName, int64 ParentHandle, const FString& ObjectType,
+    const FString& InitialText, bool bStatusBarFill)
 {
 #if HAS_LUA
 	if (!LuaVM || RegionName.IsEmpty()) return;
@@ -914,8 +915,68 @@ void FWowEventSystem::CreateTextureRegionGlobal(const FString& RegionName, int64
 		lua_pop(L, 1);
 	}
 
+    if (bStatusBarFill)
+    {
+        if (RegionName.StartsWith(TEXT("__WowStatusFill_")))
+        {
+            lua_pushboolean(L, 1);
+            lua_setfield(L, -2, "__anonymous");
+        }
+        RegisterStatusBarTextureObject(RegionName, L, -1);
+    }
 	// Register as global
 	lua_setglobal(L, UTF8Name.Get());
+#endif
+}
+
+void FWowEventSystem::RegisterStatusBarTextureObject(const FString& RegionName, lua_State* Source, int32 ObjectIndex)
+{
+#if HAS_LUA
+    if (!Source || RegionName.IsEmpty() || !lua_istable(Source, ObjectIndex)) return;
+    lua_pushvalue(Source, ObjectIndex);
+    const int32 Ref = luaL_ref(Source, LUA_REGISTRYINDEX);
+    if (const int32* Previous = StatusBarTextureRefs.Find(RegionName))
+        luaL_unref(Source, LUA_REGISTRYINDEX, *Previous);
+    StatusBarTextureRefs.Add(RegionName, Ref);
+#endif
+}
+
+bool FWowEventSystem::PushStatusBarTextureObject(const FString& RegionName, lua_State* Target)
+{
+#if HAS_LUA
+    const int32* Ref = StatusBarTextureRefs.Find(RegionName);
+    if (Target && Ref)
+    {
+        lua_rawgeti(Target, LUA_REGISTRYINDEX, *Ref);
+        return true;
+    }
+#endif
+    return false;
+}
+
+void FWowEventSystem::ReleaseStatusBarTextureObject(const FString& RegionName, bool bClearGlobalAlias)
+{
+#if HAS_LUA
+    int32 Ref;
+    if (!StatusBarTextureRefs.RemoveAndCopyValue(RegionName, Ref)) return;
+    lua_State* L = LuaVM ? LuaVM->GetState() : nullptr;
+    if (!L) return;
+    if (bClearGlobalAlias)
+    {
+        const FTCHARToUTF8 Name(*RegionName);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, Ref);
+        lua_pushstring(L, Name.Get());
+        lua_rawget(L, LUA_GLOBALSINDEX);
+        const bool bAliasIsFill = lua_rawequal(L, -1, -2) != 0;
+        lua_pop(L, 2);
+        if (bAliasIsFill)
+        {
+            lua_pushstring(L, Name.Get());
+            lua_pushnil(L);
+            lua_rawset(L, LUA_GLOBALSINDEX);
+        }
+    }
+    luaL_unref(L, LUA_REGISTRYINDEX, Ref);
 #endif
 }
 

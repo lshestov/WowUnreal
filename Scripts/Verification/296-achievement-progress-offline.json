@@ -1,0 +1,28 @@
+{
+  "description": "Open the live AchievementUI criterion for 50 Quests Completed and render decoded offline progress through 34%, 74% and 0%.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"PlayerFrame and PlayerFrame:IsVisible() and ToggleAchievementFrame and GetAchievementCriteriaInfo(503,1)","timeout":30},
+    {"op":"offline_achievement_criteria","count":17},
+    {"op":"lua","code":"local _,kind,complete,count,goal,_,flags,_,text,id=GetAchievementCriteriaInfo(503,1); print('QA_CRITERIA_FIELDS',kind,tostring(complete),count,goal,flags,text,id); assert(kind==9 and complete==false and count==17 and goal==50 and flags==1 and text=='17' and id==230, 'Criterion 230 must expose 17/50'); assert(CanShowAchievementUI() and HasCompletedAnyAchievement() and select(4,GetAchievementInfo(6)) and not select(4,GetAchievementInfo(503)), 'Initial achievement list must unlock the panel without completing criterion 230'); assert(not AchievementAlertFrame1 or not AchievementAlertFrame1:IsShown(), 'Loading previous completions must not show an earned toast'); ToggleAchievementFrame(); assert(AchievementFrame and AchievementFrame:IsShown(), 'Stock achievement toggle did not open the panel'); AchievementFrame_SelectAchievement(503,true); function QAProgressMatches(n) local b=AchievementFrameProgressBar1; return b and b:IsVisible() and b:GetValue()==n and b.text and tonumber(b.text:GetText())==n end"},
+    {"op":"lua_wait","condition":"AchievementFrameAchievements.selection==503 and QAProgressMatches(17)","timeout":6},
+    {"op":"lua","code":"local b=AchievementFrameProgressBar1; QAAchievementFill=assert(b:GetStatusBarTexture()); local t=QAAchievementFill; local r,g,k=b:GetStatusBarColor(); assert(t==b:GetStatusBarTexture() and t:GetParent()==b and t:IsShown() and t:IsObjectType('Texture') and t:GetDrawLayer()=='BORDER'); assert(r==0 and math.abs(g-.6)<.01 and k==0); assert(math.abs(t:GetWidth()/b:GetWidth()-.34)<.005)"},
+    {"op":"inspect_frame","name":"AchievementFrameProgressBar1","label":"criterion-bar-34pct"},
+    {"op":"capture","name":"01-stock-quest-count-17"},
+    {"op":"offline_achievement_criteria","count":37},
+    {"op":"lua_wait","condition":"QAProgressMatches(37)","timeout":6},
+    {"op":"lua","code":"local b=AchievementFrameProgressBar1; local t=b:GetStatusBarTexture(); assert(t==QAAchievementFill and math.abs(t:GetWidth()/b:GetWidth()-.74)<.005 and t:GetDrawLayer()=='BORDER'); print('QA_ACHIEVEMENT_REAL_CRITERIA_FILL',b:GetValue(),t:GetWidth(),b:GetWidth())"},
+    {"op":"inspect_frame","name":"AchievementFrameProgressBar1","label":"criterion-bar-74pct"},
+    {"op":"capture","name":"02-stock-quest-count-37"},
+    {"op":"lua","code":"local b=AchievementFrameProgressBar1; QAAchievementFill:SetDrawLayer('OVERLAY',7); QAAchievementFill:SetVertexColor(.12,.45,1); local r,g,k=b:GetStatusBarColor(); assert(math.abs(r-.12)<.01 and math.abs(g-.45)<.01 and k==1 and QAAchievementFill:GetDrawLayer()=='OVERLAY')"},
+    {"op":"capture","name":"03-same-fill-on-overlay-blue"},
+    {"op":"lua","code":"QAAchievementFill:SetDrawLayer('BORDER'); AchievementFrameProgressBar1:SetStatusBarColor(0,.6,0)"},
+    {"op":"offline_achievement_criteria","count":0},
+    {"op":"lua_wait","condition":"QAProgressMatches(0) and not QAAchievementFill:IsShown()","timeout":6},
+    {"op":"inspect_frame","name":"AchievementFrameProgressBar1","label":"criterion-bar-empty"},
+    {"op":"capture","name":"04-stock-quest-count-zero"}
+  ]
+}

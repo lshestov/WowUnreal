@@ -2074,8 +2074,8 @@ static int LF_TextHeight(lua_State* L,bool Get)
 static int LF_DrawLayer(lua_State* L,bool Get)
 {
     if(Get) { lua_getfield(L,1,"__drawLayer"); if(lua_isnil(L,-1)) { lua_pop(L,1); lua_pushstring(L,"ARTWORK"); } lua_getfield(L,1,"__subLevel"); if(!lua_isnumber(L,-1)) { lua_pop(L,1); lua_pushinteger(L,0); } return 2; }
-    const FString Layer=UTF8_TO_TCHAR(luaL_checkstring(L,2)); const TCHAR* Names[]={TEXT("BACKGROUND"),TEXT("BORDER"),TEXT("ARTWORK"),TEXT("OVERLAY"),TEXT("HIGHLIGHT")};
-    int32 Index=-1; for(int32 I=0;I<5;++I) if(Layer==Names[I]) Index=I;
+    const char* Layer=luaL_checkstring(L,2); const char* Names[]={"BACKGROUND","BORDER","ARTWORK","OVERLAY","HIGHLIGHT"};
+    int32 Index=-1; for(int32 I=0;I<5;++I) if(FCStringAnsi::Strcmp(Layer,Names[I])==0) Index=I;
     if(Index<0) return luaL_error(L,"Invalid draw layer");
     const int32 Sub=FMath::Clamp(int32(luaL_optinteger(L,3,0)),-8,7);
     lua_pushvalue(L,2); lua_setfield(L,1,"__drawLayer"); lua_pushinteger(L,Sub); lua_setfield(L,1,"__subLevel");
@@ -2781,7 +2781,7 @@ static int LF_SetMinMaxValues(lua_State* L)
 
 			float Range = MaxValue - MinValue;
 			float Percent = (Range > 0.0f) ? (CurrentValue - MinValue) / Range : 0.0f;
-			ProgressBar->SetPercent(FMath::Clamp(Percent, 0.0f, 1.0f));
+			Ctx->FrameManager->SetStatusBarPercent(Handle, Percent);
 		}
 	}
 
@@ -2835,7 +2835,7 @@ static int LF_SetValue(lua_State* L)
 			float Percent = (Range > 0.0f) ? (Value - MinValue) / Range : 0.0f;
 			float ClampedPercent = FMath::Clamp(Percent, 0.0f, 1.0f);
 
-			ProgressBar->SetPercent(ClampedPercent);
+			Ctx->FrameManager->SetStatusBarPercent(Handle, ClampedPercent);
 		}
 		else if (Slider)
 		{
@@ -2875,31 +2875,85 @@ static int LF_GetValue(lua_State* L)
 	return 1;
 }
 
+static int LF_GetStatusBarTexture(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    auto* Frames = Context ? Context->FrameManager : nullptr;
+    const FString Name = Frames ? Frames->EnsureStatusBarTexture(GetFrameHandle(L)) : FString();
+    if (Name.IsEmpty() || !Context->EventSystem || !Context->EventSystem->PushStatusBarTextureObject(Name, L))
+        lua_pushnil(L);
+    return 1;
+}
+
+// Lua 5.1 can leave a C function via longjmp. Report invalid arguments only
+// after the native helper has returned and released its temporary strings.
+static FORCENOINLINE int ApplyStatusBarTexture(lua_State* L, const char* LayerName)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    auto* Frames = Context ? Context->FrameManager : nullptr;
+    auto* Events = Context ? Context->EventSystem : nullptr;
+    const int64 Handle = GetFrameHandle(L);
+    if (!Frames || !Events || !Frames->GetStatusBarWidget(Handle)) return 0;
+    const auto Layer = FWowFrameXmlParser::ParseDrawLayer(UTF8_TO_TCHAR(LayerName));
+
+    if (lua_isnoneornil(L, 2))
+        Frames->ClearStatusBarTexture(Handle);
+    else if (lua_isstring(L, 2))
+    {
+        const FString Path = UTF8_TO_TCHAR(lua_tostring(L, 2));
+        if (auto* Texture = Frames->LoadUITexture(Path))
+        {
+            const FString Region = Frames->GetStatusBarTextureName(Handle);
+            if (Region.IsEmpty()) Frames->SetUnpromotedStatusBarTexture(Handle, Texture, Path, Layer);
+            else if (Events->PushStatusBarTextureObject(Region, L))
+            {
+                lua_replace(L, 1);
+                lua_settop(L, 2);
+                return 1;
+            }
+        }
+    }
+    else if (lua_istable(L, 2))
+    {
+        lua_pushliteral(L, "__objectType");
+        lua_rawget(L, 2);
+        const bool bTexture = lua_type(L, -1) == LUA_TSTRING && FCStringAnsi::Strcmp(lua_tostring(L, -1), "Texture") == 0;
+        lua_pop(L, 1);
+        if (!bTexture) return -1;
+        lua_pushliteral(L, "__name");
+        lua_rawget(L, 2);
+        const FString Name = lua_isstring(L, -1) ? UTF8_TO_TCHAR(lua_tostring(L, -1)) : TEXT("");
+        lua_pop(L, 1);
+        if (Name.IsEmpty()) return -1;
+        if (Events->PushStatusBarTextureObject(Name, L))
+        {
+            const bool bCanonical = lua_rawequal(L, 2, -1) != 0;
+            lua_pop(L, 1);
+            if (!bCanonical) return -1;
+        }
+        if (Name == Frames->GetStatusBarTextureName(Handle)) return 0;
+        if (!Frames->AdoptStatusBarTexture(Handle, Name, Layer)) return -1;
+        Events->RegisterStatusBarTextureObject(Name, L, 2);
+        lua_pushliteral(L, "__parentHandle");
+        lua_pushinteger(L, Handle);
+        lua_rawset(L, 2);
+        const TCHAR* Layers[] = {TEXT("BACKGROUND"), TEXT("BORDER"), TEXT("ARTWORK"), TEXT("OVERLAY"), TEXT("HIGHLIGHT")};
+        lua_pushliteral(L, "__drawLayer");
+        lua_pushstring(L, TCHAR_TO_UTF8(Layers[static_cast<int32>(Layer)]));
+        lua_rawset(L, 2);
+    }
+    return 0;
+}
 static int LF_SetStatusBarTexture(lua_State* L)
 {
-	luaL_checktype(L, 1, LUA_TTABLE);
-	auto* Ctx = WowLuaApi::GetContext(L);
-	auto* Bar = Ctx && Ctx->FrameManager ? Ctx->FrameManager->GetStatusBarWidget(GetFrameHandle(L)) : nullptr;
-	if (!Bar) return 0;
-	FSlateBrush Brush;
-	Brush.DrawAs = ESlateBrushDrawType::NoDrawType;
-	if (lua_isstring(L, 2))
-	{
-		if (auto* Texture = Ctx->FrameManager->LoadUITexture(UTF8_TO_TCHAR(lua_tostring(L, 2))))
-		{
-			Brush.DrawAs = ESlateBrushDrawType::Image;
-			Brush.SetResourceObject(Texture);
-		}
-	}
-	else if (lua_istable(L, 2))
-	{
-		if (const auto* Image = GetTextureImage(L, 2)) Brush = Image->GetBrush();
-	}
-	auto Style = Bar->GetWidgetStyle();
-	Style.SetFillImage(Brush);
-	Bar->SetWidgetStyle(Style);
-	return 0;
+    if (!lua_isnoneornil(L, 2) && !lua_isstring(L, 2) && !lua_istable(L, 2))
+        return luaL_error(L, "SetStatusBarTexture expects a texture, path or nil");
+    const char* Layer = luaL_optstring(L, 3, "ARTWORK");
+    const int Result = ApplyStatusBarTexture(L, Layer);
+    if (Result < 0) return luaL_error(L, "SetStatusBarTexture requires a Texture");
+    return Result == 1 ? LF_TextureSetTexture(L) : 0;
 }
+
 static int LF_SetStatusBarColor(lua_State* L)
 {
 	luaL_checktype(L, 1, LUA_TTABLE);
@@ -2919,12 +2973,7 @@ static int LF_SetStatusBarColor(lua_State* L)
 	if (Ctx && Ctx->FrameManager)
 	{
 		int64 Handle = GetFrameHandle(L);
-		UProgressBar* ProgressBar = Ctx->FrameManager->GetStatusBarWidget(Handle);
-		if (ProgressBar)
-		{
-			FLinearColor Color(R, G, B, A);
-			ProgressBar->SetFillColorAndOpacity(Color);
-		}
+		Ctx->FrameManager->SetStatusBarColor(Handle, FLinearColor(R,G,B,A));
 	}
 
 	return 0;
@@ -2934,7 +2983,7 @@ static int LF_GetStatusBarColor(lua_State* L)
     luaL_checktype(L,1,LUA_TTABLE);
     FLinearColor Color=FLinearColor::White;
     if(auto* C=WowLuaApi::GetContext(L); C && C->FrameManager)
-        if(const auto* Bar=C->FrameManager->GetStatusBarWidget(GetFrameHandle(L))) Color=Bar->GetFillColorAndOpacity();
+        Color=C->FrameManager->GetStatusBarColor(GetFrameHandle(L));
     lua_pushnumber(L,Color.R); lua_pushnumber(L,Color.G); lua_pushnumber(L,Color.B); lua_pushnumber(L,Color.A);
     return 4;
 }
@@ -2944,7 +2993,7 @@ static int LF_SetOrientation(lua_State* L)
     if(auto* C=WowLuaApi::GetContext(L); C && C->FrameManager)
     {
         C->FrameManager->SetSliderOrientation(GetFrameHandle(L),Vertical);
-        if(auto* Bar=C->FrameManager->GetStatusBarWidget(GetFrameHandle(L))) Bar->SetBarFillType(Vertical?EProgressBarFillType::BottomToTop:EProgressBarFillType::LeftToRight);
+        C->FrameManager->SetStatusBarOrientation(GetFrameHandle(L), Vertical);
     }
     return 0;
 }
@@ -4046,6 +4095,7 @@ static const luaL_Reg FrameMethods[] =
 	{"SetValue", LF_SetValue},
 	{"GetValue", LF_GetValue},
 	{"SetStatusBarTexture", LF_SetStatusBarTexture},
+    {"GetStatusBarTexture", LF_GetStatusBarTexture},
 	{"SetStatusBarColor", LF_SetStatusBarColor},
 	{"GetStatusBarColor", LF_GetStatusBarColor},
 	{"SetOrientation", LF_SetOrientation},

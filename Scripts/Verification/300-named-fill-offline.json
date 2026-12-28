@@ -1,0 +1,10 @@
+{
+  "description": "Removes and restores only the Lua-global alias of a real named XML fill. The StatusBar getter should still return the same Texture object.",
+  "character": "",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {"op":"lua_wait","condition":"GroupLootFrame1Timer and GroupLootFrame1TimerBar and PlayerFrame:IsVisible()","timeout":30},
+    {"op":"lua","code":"local b=GroupLootFrame1Timer; local t=assert(b:GetStatusBarTexture()); local name=t:GetName(); assert(name=='GroupLootFrame1TimerBar' and rawget(_G,name)==t); rawset(_G,name,nil); local ok,x=pcall(b.GetStatusBarTexture,b); rawset(_G,name,t); assert(ok and rawequal(x,t),'StatusBar Texture identity must survive an absent global alias'); assert(t:GetParent()==b and b:GetStatusBarTexture()==t)"}
+  ]
+}

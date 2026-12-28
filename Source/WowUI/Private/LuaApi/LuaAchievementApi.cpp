@@ -202,7 +202,7 @@ void WowLuaApi::UpdateAchievementState(lua_State* L)
     if(V.Player!=Player) {if(V.Player) {V.Tracked.Reset(); SaveTracking(L,C); TrackingEvent(C);} V.Player=Player; V.Loaded=false;}
     if(!V.Loaded && Player && C->ConnectionManager->GetState()==EWowSessionState::WorldInGame && !C->ConnectionManager->GetCharacterName().IsEmpty())
     {
-        V.Loaded=true; FWowTocData Toc; Toc.SavedVariablesPerCharacter.Add(TEXT("WowUnrealTrackedAchievements")); FWowSavedVariables::RegisterAddon(TEXT("WowUnreal_Achievements"),Toc); FWowSavedVariables::LoadForAddon(L,TEXT("WowUnreal_Achievements"),Toc);
+        V.Loaded=true; FWowTocData Toc; Toc.SavedVariablesPerCharacter.Add(TEXT("WowUnrealTrackedAchievements")); FWowSavedVariables::RegisterAddon(L,TEXT("WowUnreal_Achievements"),Toc); FWowSavedVariables::LoadForAddon(L,TEXT("WowUnreal_Achievements"),Toc);
         lua_getglobal(L,"WowUnrealTrackedAchievements"); if(lua_istable(L,-1)) for(int I=1;I<=FMath::Min(10,int(lua_objlen(L,-1)));++I) {lua_rawgeti(L,-1,I); const uint32 Id=lua_tointeger(L,-1); lua_pop(L,1); if(const auto* Row=Data().Achievement(Id); Row && !(Row->Flags&3) && !V.Tracked.Contains(Id)) V.Tracked.Add(Id);} lua_pop(L,1); TrackingEvent(C);
     }
     if(V.Data!=A.DataRevision) {V.Data=A.DataRevision; if(A.Own.Ready) C->EventSystem->FireEvent(TEXT("RECEIVED_ACHIEVEMENT_LIST"));}

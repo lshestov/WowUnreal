@@ -307,6 +307,33 @@ The three newly callable globals are `GetClickFrame`, `GetPlayerInfoByGUID`
 and `SetChatColorNameByClass`. The count cannot measure a stub that already
 returned a function, such as the earlier color picker methods.
 
+### Addon state and status bars
+
+Run [295](../Scripts/Verification/295-addon-recovery-offline.json) in an isolated
+offline profile. Disabling the bundled macro panel takes effect on ReloadUI.
+The ordinary /macro handler reports DISABLED. Enabling the panel leaves it
+unloaded until requested, then ADDON_LOADED fires once. Bulk operations affect
+the indexed addon list. Explicit names also work for bundled modules. Required
+dependencies are checked before their scripts run. The editor tests cover
+separate Lua states, saved preferences and a disabled requirement.
+
+[296](../Scripts/Verification/296-achievement-progress-offline.json) starts
+with a previously earned achievement so the ordinary toggle opens the panel.
+The quest count goes from 17 to 37 out of 50 and back to zero. A color and
+layer change uses the same fill. [297](../Scripts/Verification/297-neighbor-bars-offline.json)
+checks neighboring bars. [298](../Scripts/Verification/298-loot-bar-layout-offline.json)
+changes the loot timer with direct and indirect anchors, then removes the fill.
+[299](../Scripts/Verification/299-status-bar-arguments-offline.json) checks
+invalid calls. [300](../Scripts/Verification/300-named-fill-offline.json) and
+[303](../Scripts/Verification/303-status-bar-transfer-offline.json) retain
+the Lua texture across a global name change and a transfer between two real
+loot timers. Lua garbage collection releases the retired objects.
+
+The startup inventory on Windows build 103882643CA9 recorded 241 global
+names and 57 method names without functions. EnableAllAddOns,
+DisableAllAddOns and GetStatusBarTexture now resolve. The counts still include
+conditional calls and local callbacks.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and
