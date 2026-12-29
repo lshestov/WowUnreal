@@ -123,6 +123,7 @@ struct FWowUiModelRenderer::FSlot
     FVector Position=FVector::ZeroVector;
     TWeakObjectPtr<USkeletalMesh> FramedMesh;
     FBox ReferenceBounds=FBox(ForceInit);
+    double OrbitRadius=0;
 };
 
 struct FWowUiModelRenderer::FItemModel
@@ -169,7 +170,8 @@ void FWowUiModelRenderer::Configure(const FString& Key,UImage* Image,uint64 Guid
             if(const auto* Def=Frames.GetFrameDef(Handle))
             {
                 S.BaseModelScale=Def->ModelScale;
-                if(Def->Type==EWowFrameType::DressUpModel || (Context.EntityManager && Context.EntityManager->FindPlayer(Guid))) S.Preview=MakeUnique<FWowUiDressUpPreview>();
+                if(Def->Type==EWowFrameType::DressUpModel || Def->Type==EWowFrameType::PlayerModel ||
+                    (Context.EntityManager && Context.EntityManager->FindPlayer(Guid))) S.Preview=MakeUnique<FWowUiDressUpPreview>();
             }
             S.ModelScale=View.Scale>0?View.Scale:S.BaseModelScale;
         }
@@ -234,15 +236,21 @@ void FWowUiModelRenderer::Model(int64 Handle,uint64 Guid)
     if(Slots.Contains(Key))
     {
         auto& S = *Slots[Key];
+        const auto* Def=Frames.GetFrameDef(Handle);
+        const bool bPlayerModel=Def && Def->Type==EWowFrameType::PlayerModel;
+        const auto* CurrentUnit=bPlayerModel && S.Preview && Guid && S.Guid==Guid && Context.EntityManager
+            ? Context.EntityManager->FindUnit(Guid) : nullptr;
         S.CreatureEntry = 0;
         S.CreatureDisplay = 0;
         Configure(Key, S.Image.Get(), Guid, Handle, false);
         // FrameXML creates some model frames before the network player exists.
-        const auto* Def=Frames.GetFrameDef(Handle);
-        const bool OwnPreview=(Def && Def->Type==EWowFrameType::DressUpModel) || (Context.EntityManager && Context.EntityManager->FindPlayer(Guid));
+        const bool OwnPreview=bPlayerModel || (Def && Def->Type==EWowFrameType::DressUpModel) ||
+            (Context.EntityManager && Context.EntityManager->FindPlayer(Guid));
         if(OwnPreview && !S.Preview) S.Preview=MakeUnique<FWowUiDressUpPreview>();
         if(!OwnPreview) S.Preview.Reset();
-        if(S.Preview) S.Preview->SetUnit(Guid);
+        // Repeated pet-stat updates keep the idle pose running. Rebuild still
+        // checks the effective display on every capture.
+        if(S.Preview && (!CurrentUnit || CurrentUnit->IsPlayer())) S.Preview->SetUnit(Guid);
         return;
     }
     if(auto* Canvas=Cast<UCanvasPanel>(Frames.GetWidgetForHandle(Handle)))
@@ -519,7 +527,7 @@ void FWowUiModelRenderer::Tick(UWorld* World)
                 if(auto* Candidate=Cast<USkeletalMeshComponent>(Mesh); Candidate && !Candidate->LeaderPoseComponent.IsValid())
                     Body=Candidate;
         }
-        if(!Body) continue;
+        if(!Body || !Body->GetSkeletalMeshAsset()) continue;
         if(S.bPortrait && S.PortraitSource.Get()!=Actor)
         {
             // Portraits are textures. Sample the isolated model in its initial idle pose.
@@ -537,8 +545,12 @@ void FWowUiModelRenderer::Tick(UWorld* World)
         if(S.bPortrait && Meshes.ContainsByPredicate(WaitingForPortraitMesh)) continue;
         if(!S.bPortrait)
         {
-            const FVector2D Size=S.Image->GetCachedGeometry().GetLocalSize();
-            const int32 Width=FMath::Clamp(FMath::RoundToInt(384*Size.X/FMath::Max(Size.Y,1.)/8)*8,128,1024);
+            // The image fills its FrameXML frame. On first show its Slate geometry
+            // still describes the previous paint, which may have had no image.
+            const auto Rect=Frames.GetLayoutRect(S.Handle);
+            if(!FMath::IsFinite(Rect.Z) || !FMath::IsFinite(Rect.W) || Rect.Z<=0 || Rect.W<=0) continue;
+            const double TargetWidth=FMath::Clamp(384.0*Rect.Z/Rect.W,128.0,1024.0);
+            const int32 Width=FMath::RoundToInt(TargetWidth/8.0)*8;
             if(S.Target->SizeX!=Width) S.Target->ResizeTarget(Width,384);
         }
         const auto Bounds=Body->Bounds;
@@ -569,13 +581,20 @@ void FWowUiModelRenderer::Tick(UWorld* World)
             auto* Mesh=Body->GetSkeletalMeshAsset();
             if(S.FramedMesh.Get()!=Mesh)
             {
-                S.FramedMesh=Mesh; S.ReferenceBounds=FBox(ForceInit);
+                S.FramedMesh=Mesh; S.ReferenceBounds=FBox(ForceInit); S.OrbitRadius=0;
                 // Runtime M2 imported bounds include every animation. The rest
                 // vertices give the actual body height without camera/capsule offsets.
                 if(const auto* Data=Mesh?Mesh->GetResourceForRendering():nullptr; Data && !Data->LODRenderData.IsEmpty())
                 {
                     const auto& Vertices=Data->LODRenderData[0].StaticVertexBuffers.PositionVertexBuffer;
-                    for(uint32 I=0;I<Vertices.GetNumVertices();++I) S.ReferenceBounds+=FVector(Vertices.VertexPosition(I));
+                    double RadiusSquared=0;
+                    for(uint32 I=0;I<Vertices.GetNumVertices();++I)
+                    {
+                        const FVector Vertex(Vertices.VertexPosition(I));
+                        S.ReferenceBounds+=Vertex;
+                        RadiusSquared=FMath::Max(RadiusSquared,Vertex.SizeSquared2D());
+                    }
+                    S.OrbitRadius=FMath::Sqrt(RadiusSquared);
                 }
             }
             if(S.ReferenceBounds.IsValid)
@@ -586,13 +605,53 @@ void FWowUiModelRenderer::Tick(UWorld* World)
         }
         Capture->FOVAngle=S.bPortrait?25:30;
         const float Aspect=S.bPortrait?1.f:float(S.Target->SizeX)/S.Target->SizeY;
+        const float HalfFov=FMath::DegreesToRadians(Capture->FOVAngle*.5f);
+        constexpr float Padding=1.12f;
         // FOVAngle is horizontal: retain the full body in wide dress-up panels too.
-        float Distance=S.bPortrait?FMath::Max(HalfHeight*1.8f,140.f):HalfHeight*Aspect*1.12f/FMath::Tan(FMath::DegreesToRadians(15.f));
+        float Distance=S.bPortrait?FMath::Max(HalfHeight*1.8f,140.f):HalfHeight*Aspect*Padding/FMath::Tan(HalfFov);
+        const auto* ModelUnit=!S.bPortrait && S.Guid && Context.EntityManager ? Context.EntityManager->FindUnit(S.Guid) : nullptr;
+        const auto* CameraData=Cast<UWowPortraitCameraData>(Body->GetSkeletalMeshAsset()->GetAssetUserDataOfClass(UWowPortraitCameraData::StaticClass()));
+        const bool bCreature=ModelUnit && !ModelUnit->IsPlayer();
+        const bool bPaperDoll=bCreature && S.Preview && CameraData && CameraData->PaperDollFov>0 &&
+            S.Position.IsNearlyZero() && FMath::IsNearlyEqual(S.ModelScale,S.BaseModelScale);
+        if(bCreature && !bPaperDoll && S.ReferenceBounds.IsValid)
+        {
+            // Without a camera, fit both the near face and the width through a full turn.
+            const FVector Extent=S.ReferenceBounds.GetExtent()*Body->GetComponentTransform().GetScale3D();
+            const float Radius=float(Extent.Size2D());
+            Distance=FMath::Max(Distance+Radius, Radius*Padding/FMath::Sin(HalfFov));
+        }
         if(!S.bPortrait) Distance=FMath::Max(40.f,Distance*S.BaseModelScale/FMath::Max(S.ModelScale,.05f)-S.Position.X*100);
         const FVector Direction=Actor->GetActorForwardVector().RotateAngleAxis(S.Yaw,FVector::UpVector);
         if(!S.bPortrait) Focus-=FVector::CrossProduct(FVector::UpVector,Direction)*S.Position.Y*100+FVector::UpVector*S.Position.Z*100;
         FVector Position=Focus+Direction*Distance;
-        if(S.bPortrait) if(const auto* View=Cast<UWowPortraitCameraData>(Body->GetSkeletalMeshAsset()->GetAssetUserDataOfClass(UWowPortraitCameraData::StaticClass())); View && View->SquareFovDegrees>0)
+        if(bPaperDoll)
+        {
+            // Turning the model about its origin is equivalent to orbiting both
+            // view points the other way. Swapping the M2 X/Y axes reverses yaw.
+            const auto& Transform=Body->GetComponentTransform();
+            FM2Data::FCamera View;
+            View.Fov=CameraData->PaperDollFov;
+            Capture->FOVAngle=View.HorizontalFovDegrees(Aspect);
+            const FVector LocalTarget=CameraData->PaperDollTarget;
+            FVector Eye=CameraData->PaperDollPosition;
+            if(S.OrbitRadius>0)
+            {
+                // Reserve the outer tenth on either side for the rotation and
+                // resistance controls. Fit the tangent to the swept horizontal
+                // circle once for every facing, retaining the authored pitch.
+                const FVector Axis=(Eye-LocalTarget).GetSafeNormal();
+                const double TanHalfWidth=.8*FMath::Tan(FMath::DegreesToRadians(Capture->FOVAngle*.5));
+                const double HalfDepth=FMath::Max(FMath::Abs(S.ReferenceBounds.Min.Z-LocalTarget.Z),
+                    FMath::Abs(S.ReferenceBounds.Max.Z-LocalTarget.Z));
+                const double Required=(S.OrbitRadius+LocalTarget.Size2D())*
+                    FMath::Sqrt(Axis.SizeSquared2D()+1./FMath::Square(TanHalfWidth))+HalfDepth*FMath::Abs(Axis.Z);
+                if(Required>(Eye-LocalTarget).Size()) Eye=LocalTarget+Axis*Required;
+            }
+            Focus=Transform.TransformPosition(LocalTarget.RotateAngleAxis(S.Yaw,FVector::UpVector));
+            Position=Transform.TransformPosition(Eye.RotateAngleAxis(S.Yaw,FVector::UpVector));
+        }
+        if(const auto* View=CameraData; S.bPortrait && View && View->SquareFovDegrees>0)
         {
             FVector LocalPosition=View->Position,LocalTarget=View->Target;
             if(Body->DoesSocketExist(TEXT("WowPortraitHead")))
@@ -608,9 +667,9 @@ void FWowUiModelRenderer::Tick(UWorld* World)
         }
         if(!S.bLogged)
         {
-            UE_LOG(LogTemp,Log,TEXT("UiModel: %s guid=%llu camera=%s target=%s fov=%.1f headSocket=%d entry=%u display=%u"),
+            UE_LOG(LogTemp,Log,TEXT("UiModel: %s guid=%llu camera=%s target=%s fov=%.1f headSocket=%d entry=%u display=%u paperDoll=%d capture=%dx%d"),
                 *Pair.Key,S.Guid,*Position.ToString(),*Focus.ToString(),Capture->FOVAngle,Body->DoesSocketExist(TEXT("WowPortraitHead")),
-                S.CreatureEntry,S.CreatureDisplay);
+                S.CreatureEntry,S.CreatureDisplay,bPaperDoll,S.Target->SizeX,S.Target->SizeY);
             S.bLogged=true;
         }
         Capture->SetWorldLocationAndRotation(Position,(Focus-Position).Rotation());

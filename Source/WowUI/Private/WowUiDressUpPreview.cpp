@@ -5,6 +5,7 @@
 #include "WowEntityManager.h"
 #include "WowVisibleEquipment.h"
 #include "Components/MeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 
 FWowUiDressUpPreview::~FWowUiDressUpPreview() { ReleaseActor(); }
@@ -35,9 +36,10 @@ bool FWowUiDressUpPreview::Rebuild(UWorld* World,FWowLuaContext& Context,FMpqMan
     if(!World || !Mpq || !Cache || !Context.EntityManager || !Context.ConnectionManager) return false;
     const auto* Unit=Context.EntityManager->FindUnit(Guid);
     const auto* Player=Context.EntityManager->FindPlayer(Guid);
-    if(CreatureDisplay || (Portrait && Unit && (!Player || (Unit->GetNativeDisplayId() && Unit->GetNativeDisplayId()!=Unit->GetDisplayId()))))
+    if(CreatureDisplay || (Unit && (!Player || (Portrait && Unit->GetNativeDisplayId() && Unit->GetNativeDisplayId()!=Unit->GetDisplayId()))))
     {
-        const uint32 Display=CreatureDisplay ? CreatureDisplay : Unit->GetDisplayId();
+        uint32 Display=CreatureDisplay ? CreatureDisplay : Unit->GetDisplayId();
+        if(!Display && !Portrait) Display=Unit->GetNativeDisplayId();
         if(!Dirty && Actor.IsValid() && SourceHash==Display) return true;
         if(!Display) return false;
         auto* Model=FWowCharacterBuilder::SpawnCreatureByDisplayId(World,Mpq,Cache,Display,FVector(0,0,-100000));
@@ -45,7 +47,22 @@ bool FWowUiDressUpPreview::Rebuild(UWorld* World,FWowLuaContext& Context,FMpqMan
         ReleaseActor();
         Model->SetFlags(RF_Transient); Model->SetActorEnableCollision(false);
         TInlineComponentArray<UMeshComponent*> Meshes; Model->GetComponents(Meshes);
-        for(auto* Mesh:Meshes) { Mesh->SetVisibleInSceneCaptureOnly(true); Mesh->SetCastShadow(false); }
+        for(auto* Mesh:Meshes)
+        {
+            Mesh->SetVisibleInSceneCaptureOnly(true);
+            Mesh->SetCastShadow(false);
+            if(!Portrait && Unit)
+            {
+                if(auto* Body=Cast<USkeletalMeshComponent>(Mesh); Body && !Body->LeaderPoseComponent.IsValid())
+                {
+                    // This actor is visible only in a scene capture. Pose its own
+                    // Stand before the first capture, even if the live pet is running.
+                    Body->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+                    Body->TickAnimation(0.f,false);
+                    Body->RefreshBoneTransforms();
+                }
+            }
+        }
         Actor=Model; Dirty=false; SourceHash=Display;
         return true;
     }

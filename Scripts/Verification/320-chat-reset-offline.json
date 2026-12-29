@@ -1,0 +1,112 @@
+{
+  "description": "Reproduce the stock chat-reset confirmation in an isolated offline HUD profile. Cancel keeps custom settings. Accept restores both message subscriptions and original colors.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and ChatFrame1 and ChatFrame1:IsVisible() and ChatFrame1Tab:IsVisible() and FCF_GetChatWindowInfo and FCF_ResetChatWindows",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local q={windowEvents=0,colorEvents=0}\nQAChatReset=q\nfunction q.Group(id, group)\n    for _, value in ipairs({GetChatWindowMessages(id)}) do\n        if value==group then return true end\n    end\n    return false\nend\nfunction q.Color(kind, r, g, b)\n    local cr,cg,cb=GetMessageTypeColor(kind)\n    return math.abs(cr-r)<.012 and math.abs(cg-g)<.012 and math.abs(cb-b)<.012\nend\nfunction q.FindMenu()\n    if not DropDownList1 or not DropDownList1:IsVisible() then return false end\n    for i=1,DropDownList1.numButtons or 0 do\n        local button=_G['DropDownList1Button'..i]\n        if button and button:IsVisible() and (button:GetText()==RESET_ALL_WINDOWS or button.value==RESET_ALL_WINDOWS) then\n            q.menu=button:GetName()\n            QAClickChatReset=q.menu\n            return true\n        end\n    end\n    return false\nend\nfunction q.FindPopup()\n    local popup=StaticPopup_FindVisible('RESET_CHAT')\n    if not popup or not popup:IsVisible() then return false end\n    QAAcceptChatReset=assert(popup.button1 or _G[popup:GetName()..'Button1']):GetName()\n    QACancelChatReset=assert(popup.button2 or _G[popup:GetName()..'Button2']):GetName()\n    return true\nend\nassert(q.Group(1,'SAY') and q.Group(1,'SYSTEM') and ChatFrame1:IsEventRegistered('CHAT_MSG_SAY'),\n       'pristine General subscribes to Say and System')\nFCF_SetWindowName(ChatFrame1,'QA Reset Custom')\nFCF_SetChatWindowFontSize(nil,ChatFrame1,18)\nChatFrame_RemoveMessageGroup(ChatFrame1,'SAY')\nChangeChatColor('SAY',.22,.55,.72)\nChangeChatColor('YELL',.31,.61,.41)\nlocal observer=CreateFrame('Frame',nil,UIParent)\nq.observer=observer\nobserver:RegisterEvent('UPDATE_CHAT_WINDOWS')\nobserver:RegisterEvent('UPDATE_CHAT_COLOR')\nobserver:SetScript('OnEvent',function(_,event,kind)\n    if event=='UPDATE_CHAT_WINDOWS' then q.windowEvents=q.windowEvents+1\n    elseif kind=='SAY' then q.colorEvents=q.colorEvents+1 end\nend)"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAChatReset; local name,font=GetChatWindowInfo(1); assert(name=='QA Reset Custom' and font==18 and not q.Group(1,'SAY') and not ChatFrame1:IsEventRegistered('CHAT_MSG_SAY') and q.Group(1,'SYSTEM') and q.Color('SAY',.22,.55,.72) and q.Color('YELL',.31,.61,.41))"
+    },
+    {
+      "op": "click_frame",
+      "name": "ChatFrame1Tab",
+      "button": "RightButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAChatReset.FindMenu()",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAClickChatReset"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAChatReset.FindPopup()",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-stock-chat-reset-confirmation"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACancelChatReset"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('RESET_CHAT')",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAChatReset; local name,font=GetChatWindowInfo(1); assert(name=='QA Reset Custom' and font==18 and not q.Group(1,'SAY') and not ChatFrame1:IsEventRegistered('CHAT_MSG_SAY') and q.Group(1,'SYSTEM') and q.Color('SAY',.22,.55,.72) and q.Color('YELL',.31,.61,.41),'Cancel must retain the customized chat window, filters and palette')"
+    },
+    {
+      "op": "capture",
+      "name": "02-cancel-keeps-custom-chat"
+    },
+    {
+      "op": "click_frame",
+      "name": "ChatFrame1Tab",
+      "button": "RightButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAChatReset.FindMenu()",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAClickChatReset"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAChatReset.FindPopup()",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAChatReset; q.beforeWindows=q.windowEvents; q.beforeColor=q.colorEvents"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAAcceptChatReset"
+    },
+    {
+      "op": "capture",
+      "name": "03-chat-after-reset-accept"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAChatReset\nlocal name,font=GetChatWindowInfo(1)\nlocal r,g,b=GetMessageTypeColor('SAY')\nprint(('QA_CHAT_RESET name=%s font=%s groups1=%d groups2=%d say=%s system=%s windowEvents=%d colorEvents=%d sayRGB=%.2f/%.2f/%.2f')\n    :format(tostring(name),tostring(font),select('#',GetChatWindowMessages(1)),select('#',GetChatWindowMessages(2)),\n            tostring(ChatFrame1:IsEventRegistered('CHAT_MSG_SAY')),tostring(ChatFrame1:IsEventRegistered('CHAT_MSG_SYSTEM')),\n            q.windowEvents-q.beforeWindows,q.colorEvents-q.beforeColor,r,g,b))\nassert(q.Group(1,'SAY') and q.Group(1,'SYSTEM') and q.Group(1,'LOOT'),\n       'Accept must restore General message filters after the stock script clears them')\nassert(ChatFrame1:IsEventRegistered('CHAT_MSG_SAY') and ChatFrame1:IsEventRegistered('CHAT_MSG_SYSTEM'),\n       'Accept must register General to receive ordinary messages again')\nassert(q.Group(2,'COMBAT_XP_GAIN') and q.Group(2,'COMBAT_HONOR_GAIN'),\n       'Accept must restore the separate Combat Log defaults')\nassert(q.Color('SAY',1,1,1) and q.Color('YELL',1,64/255,64/255),\n       'Accept must restore the 12340 palette for both chat types')\nassert(q.windowEvents>q.beforeWindows and q.colorEvents>q.beforeColor,\n       'native defaults must be published to the stock frames')\nlocal _,visualFont=ChatFrame1:GetFont()\nassert(ChatFrame1Tab:GetText()==GENERAL and math.abs(visualFont-14)<0.01 and FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)==ChatFrame1,\n       'Accept must restore the visible General name, font and selected dock tab')\nq.observer:UnregisterAllEvents()"
+    },
+    {
+      "op": "lua",
+      "code": "QAResetOldVM=true; ReloadUI()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAResetOldVM and PlayerFrame and PlayerFrame:IsVisible() and ChatFrame1 and ChatFrame1Tab",
+      "timeout": 28
+    },
+    {
+      "op": "lua",
+      "code": "local q={windowEvents=0,colorEvents=0}\n\nfunction q.Group(id, group)\n    for _, value in ipairs({GetChatWindowMessages(id)}) do\n        if value==group then return true end\n    end\n    return false\nend\nfunction q.Color(kind, r, g, b)\n    local cr,cg,cb=GetMessageTypeColor(kind)\n    return math.abs(cr-r)<.012 and math.abs(cg-g)<.012 and math.abs(cb-b)<.012\nend\nassert(q.Group(1,'SAY') and q.Group(1,'SYSTEM') and q.Group(1,'LOOT') and q.Group(2,'COMBAT_HONOR_GAIN'))\nassert(ChatFrame1:IsEventRegistered('CHAT_MSG_SAY') and ChatFrame1:IsEventRegistered('CHAT_MSG_SYSTEM'))\nassert(q.Color('SAY',1,1,1) and q.Color('YELL',1,64/255,64/255) and ChatFrame1Tab:GetText()==GENERAL)\nprint('QA_CHAT_RESET after reload')"
+    },
+    {
+      "op": "capture",
+      "name": "04-chat-reset-after-reload"
+    }
+  ]
+}

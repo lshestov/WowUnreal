@@ -361,10 +361,12 @@ void FWowEventSystem::FireEvent(const FString& EventName,const TArray<FString>& 
 #if HAS_LUA
     FireEventTyped(EventName,[&](lua_State* L)
     {
-		// Push args
+        // The channel suffix (arg10) is numeric even for unsuffixed channels.
+        // ChatFrame compares it to zero before displaying a join or leave.
+        const bool bChat = EventName.StartsWith(TEXT("CHAT_MSG_"));
 		for (int32 Index = 0; Index < Args.Num(); ++Index)
 		{
-            if ((EventName.StartsWith(TEXT("CHAT_MSG_")) && (Index == 6 || Index == 7 || Index == 10))
+            if ((bChat && (Index == 6 || Index == 7 || Index == 9 || Index == 10 || Index == 12))
                 || ((EventName==TEXT("BAG_UPDATE") || EventName==TEXT("ACTIONBAR_SLOT_CHANGED")) && Index==0))
 				lua_pushnumber(L, FCString::Atoi64(*Args[Index]));
 			else
@@ -374,6 +376,11 @@ void FWowEventSystem::FireEvent(const FString& EventName,const TArray<FString>& 
 			}
 		}
 
+        if (bChat && Args.Num() == 12)
+        {
+            lua_pushinteger(L, 0); // No Battle.net presence for ordinary messages.
+            return 13;
+        }
         return Args.Num();
     });
 #endif

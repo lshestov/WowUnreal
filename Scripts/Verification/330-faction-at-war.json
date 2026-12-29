@@ -1,0 +1,211 @@
+{
+  "description": "Use a disposable GM to cross the Argent Dawn Hostile boundary on the local realm and compare the stock At War checkbox with the server reputation report.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "no-manual-at-war",
+      "direction": "tx",
+      "opcode": "0125",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-server-at-war-override",
+      "direction": "rx",
+      "opcode": "0313",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "faction-unfriendly-start-command",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "faction-unfriendly-start"
+    },
+    {
+      "name": "faction-unfriendly-start-standing",
+      "direction": "rx",
+      "opcode": "0124",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "faction-unfriendly-start",
+      "minBytes": 17
+    },
+    {
+      "name": "faction-hostile-command",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "faction-hostile"
+    },
+    {
+      "name": "faction-hostile-standing",
+      "direction": "rx",
+      "opcode": "0124",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "faction-hostile",
+      "minBytes": 17
+    },
+    {
+      "name": "faction-unfriendly-return-command",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "faction-unfriendly-return"
+    },
+    {
+      "name": "faction-unfriendly-return-standing",
+      "direction": "rx",
+      "opcode": "0124",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "faction-unfriendly-return",
+      "minBytes": 17
+    },
+    {
+      "name": "ordinary-logout",
+      "direction": "tx",
+      "opcode": "004B",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "faction-logout",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "ordinary-logout-complete",
+      "direction": "rx",
+      "opcode": "004D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "faction-logout",
+      "minBytes": 0,
+      "maxBytes": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 65
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('player') and PlayerFrame and PlayerFrame:IsVisible() and GetNumFactions()>0 and ReputationFrame",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "local name=assert(UnitName('player'))\nassert(name:match('^Uiq') and UnitRace('player')=='Human' and select(2,UnitClass('player'))=='WARRIOR')\nQAAtWar={name=name,guid=assert(UnitGUID('player'))}\nTargetUnit('player')\nLoadBindings(0)\nassert(GetBindingAction('U')=='TOGGLECHARACTER2')\nlocal observer=CreateFrame('Frame',nil,UIParent)\nobserver:RegisterEvent('CHAT_MSG_SYSTEM')\nobserver:SetScript('OnEvent',function(_,_,text)\n    if type(text)~='string' then return end\n    local confirmed=text:match('^Faction Argent Dawn %(529%) reputation of .+ was set to ([-%d]+)!$')\n    if confirmed and text:find(QAAtWar.name,1,true) then QAAtWar.confirmed=tonumber(confirmed) end\n    if QAAtWar.inspect and text:match('^529 %- ') and text:find('Argent Dawn',1,true) then\n        local rank,value=text:match(' (%a+) %(([-%d]+)%)')\n        if value and text:find(' [visible]',1,true) then\n            QAAtWar.serverRank=rank\n            QAAtWar.serverStanding=tonumber(value)\n            QAAtWar.serverAtWar=text:find(' [at war]',1,true)~=nil\n        end\n    end\nend)\nfunction QAAtWar.Guard()\n    assert(UnitGUID('player')==QAAtWar.guid and UnitGUID('target')==QAAtWar.guid)\nend\nfunction QAAtWar.Set(phase,value)\n    QAAtWar.Guard()\n    QAAtWar.confirmed=nil\n    print('QA_MOVE '..phase)\n    SendChatMessage('.modify reputation 529 '..value,'SAY')\nend\nfunction QAAtWar.ReadServer(phase)\n    QAAtWar.Guard()\n    QAAtWar.inspect=true\n    QAAtWar.serverRank=nil\n    QAAtWar.serverStanding=nil\n    QAAtWar.serverAtWar=nil\n    print('QA_MOVE '..phase)\n    SendChatMessage('.character reputation '..QAAtWar.name,'SAY')\nend\nfunction QAAtWar.Client(value,rank,war)\n    local faction,_,current,_,_,standing,atWar,toggle=GetFactionInfoByID(529)\n    return QAAtWar.confirmed==value and faction=='Argent Dawn' and standing==value and current==rank\n        and (not not atWar)==war and (not not toggle)==(not war)\nend\nfunction QAAtWar.Row()\n    for i=1,NUM_FACTIONS_DISPLAYED do\n        local row=_G['ReputationBar'..i]\n        if row and row.index and row:IsVisible() and select(14,GetFactionInfo(row.index))==529 then\n            QAAtWarRow=row:GetName()\n            return row\n        end\n    end\nend\nfunction QAAtWar.Panel(label,war)\n    local row=QAAtWar.Row()\n    if not row or not ReputationDetailFrame:IsVisible() or select(14,GetFactionInfo(GetSelectedFaction()))~=529 then return false end\n    local text=_G[row:GetName()..'ReputationBarFactionStanding']\n    return text:IsShown() and text:GetText()==label and ReputationDetailAtWarCheckBox:IsVisible()\n        and (not not ReputationDetailAtWarCheckBox:GetChecked())==war\nend\nlocal _,_,rank,_,_,standing,war=GetFactionInfoByID(529)\nassert(rank==4 and standing==200 and not war,'Unexpected initial Human Argent Dawn state')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('target')==QAAtWar.guid",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAAtWar.Set('faction-unfriendly-start',-3000)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAAtWar.Client(-3000,3,false)",
+      "timeout": 12
+    },
+    {
+      "op": "input_key",
+      "name": "U",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "U",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ReputationFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "ExpandAllFactionHeaders()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAAtWar.Row()",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAAtWarRow"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAAtWar.Panel('Unfriendly',false)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAAtWar.Set('faction-hostile',-3001)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAAtWar.Client(-3001,2,true) and QAAtWar.Panel('Hostile',true)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-hostile-at-war"
+    },
+    {
+      "op": "lua",
+      "code": "QAAtWar.ReadServer('faction-hostile-server')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAAtWar.serverStanding==-3001 and QAAtWar.serverAtWar==true and QAAtWar.serverRank=='Hostile'",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAAtWar.inspect=false; print('QA_FACTION server -3001 at-war'); QAAtWar.Set('faction-unfriendly-return',-3000)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAAtWar.Client(-3000,3,false) and QAAtWar.Panel('Unfriendly',false)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "02-unfriendly-at-peace"
+    },
+    {
+      "op": "lua",
+      "code": "QAAtWar.ReadServer('faction-unfriendly-server')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAAtWar.serverStanding==-3000 and QAAtWar.serverAtWar==false and QAAtWar.serverRank=='Unfriendly'",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAAtWar.inspect=false; print('QA_FACTION server -3000 at-peace'); assert(not UnitAffectingCombat('player')); print('QA_MOVE faction-logout')"
+    }
+  ]
+}

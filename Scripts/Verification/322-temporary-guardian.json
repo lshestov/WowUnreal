@@ -1,0 +1,260 @@
+{
+  "description": "Use a non-GM mage without companions, summon the 45-second Water Elemental, distinguish its spellbook from its unavailable pet sheet and observe natural removal. Also inspect the decoded SUMMON GUID and PETNUMBER on an integrated build.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 70,
+  "qaGm": false,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "qaSpells": [
+    31687
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "single-water-elemental-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "guardian-summon",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "water-elemental-bar",
+      "direction": "rx",
+      "opcode": "0179",
+      "phase": "guardian-summon",
+      "minBytes": 58
+    },
+    {
+      "name": "no-cast-while-checking-guardian-panels",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "guardian-panels",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-command-at-guardian-expiry",
+      "direction": "tx",
+      "opcode": "0175",
+      "phase": "guardian-expiry",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "realm-clears-guardian-action-bar",
+      "phase": "guardian-expiry",
+      "direction": "rx",
+      "opcode": "0179",
+      "minBytes": 8,
+      "maxBytes": 8
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and PetPaperDollFrame and SpellBookFrame and CharacterFrameTab2",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "LoadBindings(0); assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='MAGE'); assert(not UnitExists('pet') and not HasPetUI() and not HasPetSpells() and not UnitInVehicle('player')); assert(GetNumCompanions('CRITTER')==0 and GetNumCompanions('MOUNT')==0); assert(GetBindingAction('SHIFT-P')=='TOGGLECHARACTER3' and GetBindingAction('SHIFT-I')=='TOGGLEPETBOOK')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(PetPaperDollFrame.hidden and not CharacterFrameTab2:IsShown() and not CharacterFrame:IsVisible(),'No pet sheet before the summon')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(31687)",
+      "timeout": 8
+    },
+    {
+      "op": "remember_units",
+      "entry": 510
+    },
+    {
+      "op": "lua",
+      "code": "QAGuardian={started=GetTime()}; ClearTarget(); print('QA_MOVE guardian-summon'); CastSpellByID(31687)"
+    },
+    {
+      "op": "select_new_unit",
+      "entry": 510,
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitName('pet')=='Water Elemental' and UnitIsUnit('target','pet') and PetHasActionBar() and HasPetSpells() and PetActionBarFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "inspect_pet_identity",
+      "label": "water-elemental-summon-field",
+      "hasPetNumber": false,
+      "timeout": 8,
+      "entry": 510
+    },
+    {
+      "op": "lua",
+      "code": "local _,xp=HasPetUI(); assert(not xp); QAGuardian.guid=assert(UnitGUID('pet')); QAGuardian.hidden=not HasPetUI() and PetPaperDollFrame.hidden and not CharacterFrameTab2:IsShown(); print('QA_GUARDIAN present '..QAGuardian.guid..' hidden='..tostring(QAGuardian.hidden)); print('QA_MOVE guardian-panels')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "QAGuardian.blocked=not CharacterFrame:IsVisible() and not PetPaperDollFrame:IsVisible(); print('QA_GUARDIAN shift-p-blocked='..tostring(QAGuardian.blocked))"
+    },
+    {
+      "op": "capture",
+      "name": "01-elemental-character-panel"
+    },
+    {
+      "op": "lua",
+      "code": "if CharacterFrame:IsVisible() then HideUIPanel(CharacterFrame) end"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellBookFrame:IsVisible() and SpellBookFrame.bookType==BOOKTYPE_PET and UnitGUID('pet')==QAGuardian.guid",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-elemental-pet-spellbook"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellBookFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE guardian-expiry')"
+    },
+    {
+      "op": "wait_new_unit_removed",
+      "timeout": 55
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitExists('pet') and not PetHasActionBar() and not HasPetSpells() and not HasPetUI() and PetPaperDollFrame.hidden and not CharacterFrameTab2:IsShown()",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "QAGuardian.elapsed=GetTime()-QAGuardian.started; print(format('QA_GUARDIAN expired %.2f',QAGuardian.elapsed)); assert(QAGuardian.elapsed>=40 and QAGuardian.elapsed<=55,'Expected server removal at the 45-second duration')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not CharacterFrame:IsVisible() and not PetPaperDollFrame:IsVisible()); assert(QAGuardian.hidden and QAGuardian.blocked,'Water Elemental has a bar and spellbook but must never expose the pet sheet')"
+    }
+  ]
+}

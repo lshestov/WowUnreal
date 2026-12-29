@@ -1,0 +1,391 @@
+{
+  "description": "Compare the imp's visible spellbook, tooltip, links, autocast and manual Firebolt with its real pet action bar and combat log.",
+  "qaClass": 9,
+  "qaLevel": 12,
+  "qaGm": false,
+  "qaSpawnEntry": 113,
+  "qaSpawnOffset": 12,
+  "qaSpells": [
+    688
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "real-imp-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "imp-summon",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "real-imp-bar",
+      "direction": "rx",
+      "opcode": "0179",
+      "phase": "imp-summon",
+      "minBytes": 58
+    },
+    {
+      "name": "no-cast-from-imp-sheet-key",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "imp-panel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "two-toggles",
+      "opcode": "02F3",
+      "direction": "tx",
+      "phase": "book-toggle",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "manual-firebolt",
+      "opcode": "0175",
+      "direction": "tx",
+      "phase": "book-cast",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "no-player-cast",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "book-cast",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-bar-change",
+      "opcode": "0174",
+      "direction": "tx",
+      "phase": "imp-panel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-cast-on-cursor-drop",
+      "direction": "tx",
+      "opcode": "0175",
+      "phase": "imp-panel",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and PetPaperDollFrame and SpellBookFrame and CharacterFrameTab2",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "LoadBindings(0); assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARLOCK'); assert(not UnitExists('pet') and not HasPetUI() and not HasPetSpells() and not UnitInVehicle('player')); assert(GetNumCompanions('CRITTER')==0 and GetNumCompanions('MOUNT')==0); assert(GetBindingAction('SHIFT-P')=='TOGGLECHARACTER3' and GetBindingAction('SHIFT-I')=='TOGGLEPETBOOK')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(PetPaperDollFrame.hidden and not CharacterFrameTab2:IsShown() and not CharacterFrame:IsVisible(),'No pet sheet before the summon')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(688)",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE imp-summon'); ClearTarget(); CastSpellByID(688)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Imp' and PetHasActionBar() and PetActionBarFrame:IsVisible() and HasPetUI()",
+      "timeout": 25
+    },
+    {
+      "op": "inspect_pet_identity",
+      "label": "owned-imp-pet-field",
+      "hasPetNumber": true,
+      "timeout": 8,
+      "entry": 416
+    },
+    {
+      "op": "lua",
+      "code": "local sheet,xp=HasPetUI(); assert(sheet and not xp and IsSpellKnown(688)); assert(not PetPaperDollFrame.hidden and CharacterFrameTab2:IsShown()); QAPet=assert(UnitGUID('pet')); print('QA_MOVE imp-panel')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PetPaperDollFrame:IsVisible() and PetPaperDollFramePetFrame:IsVisible() and UnitGUID('pet')==QAPet",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-pet-sheet-first"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.66
+    },
+    {
+      "op": "capture",
+      "name": "02-pet-sheet-settled"
+    },
+    {
+      "op": "lua",
+      "code": "local model=PetModelFrame; assert(model:IsVisible() and UnitGUID('pet')==QAPet and math.abs(model:GetWidth()/model:GetHeight()-318/224)<.01); local before=model:GetFacing(); Model_RotateRight(model,math.pi/3); assert(math.abs(model:GetFacing()-before-math.pi/3)<.001)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.32
+    },
+    {
+      "op": "capture",
+      "name": "03-pet-sheet-rotated"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "PetModelFrame"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('pet')==QAPet and PetPaperDollFramePetFrame:IsVisible()); PetModelFrame:ClearModel()"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.18
+    },
+    {
+      "op": "capture",
+      "name": "04-pet-sheet-empty"
+    },
+    {
+      "op": "lua",
+      "code": "PetModelFrame:SetUnit('pet'); assert(UnitGUID('pet')==QAPet)"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not CharacterFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellBookFrame:IsVisible() and SpellBookFrame.bookType==BOOKTYPE_PET",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "05-visible-book"
+    },
+    {
+      "op": "lua",
+      "code": "local q={ids={6307,7799,4511},names={'Blood Pact','Firebolt','Phase Shift'}}\nQAImpBook=q\nprint('QA_IMP_BOOK',HasPetSpells(),GetSpellName(1,'pet'),GetSpellName(2,'pet'),GetSpellName(3,'pet'))\nassert(HasPetSpells()==3 and not GetSpellName(4,'pet') and not FindSpellBookSlotByID(34947,true))\nfor i,id in ipairs(q.ids) do\n local kind,entry=GetSpellBookItemInfo(i,'pet')\n local name=GetSpellName(i,'pet')\n local button=_G['SpellButton'..(2*i-1)]\n assert(button:GetID()==i and SpellBook_GetSpellID(button:GetID())==i)\n local label=_G[button:GetName()..'SpellName']\n print('QA_IMP_LABEL',i,label:IsVisible(),label:IsShown(),label:GetText(),name,kind,entry,FindSpellBookSlotByID(id,true))\n assert(button:IsVisible() and label:IsVisible() and label:GetText()==q.names[i] and name==q.names[i], 'wrong pet spell or display order')\n assert(kind=='SPELL' and entry==id and FindSpellBookSlotByID(id,true)==i)\n assert((GetSpellLink(i,'pet') or ''):find('Hspell:'..id..'|',1,true))\nend\nfor i=1,10 do if GetPetActionInfo(i)=='Firebolt' then q.bar=i end end\nassert(q.bar and select(2,GetSpellName(2,'pet'))=='Rank 2')\nfunction q.auto()\n local allowed,on=GetSpellAutocast(2,'pet')\n local bar=select(7,GetPetActionInfo(q.bar))\n assert(allowed and (not not bar)==(not not on))\n return not not on\nend\nq.enabled=q.auto()"
+    },
+    {
+      "op": "hover_frame",
+      "name": "SpellButton3"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "capture",
+      "name": "06-firebolt-tooltip"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(SpellButton3) and select(3,GameTooltip:GetSpell())==7799)\nlocal changed,listener=0,CreateFrame('Frame',nil,UIParent)\nlistener:RegisterEvent('CURSOR_UPDATE')\nlistener:SetScript('OnEvent',function() changed=changed+1 end)\nPickupSpell(2,'pet')\nassert(changed>0 and not GetCursorInfo() and not CursorHasSpell(), 'Expected a separate pet action cursor')\nchanged=0\nCastPetAction(QAImpBook.bar)\nassert(changed>0 and GetPetActionInfo(QAImpBook.bar)=='Firebolt', 'Dropping Firebolt onto itself clears the cursor without casting or moving a slot')\nlistener:UnregisterAllEvents()\nprint('QA_IMP_CURSOR',QAImpBook.bar,changed)\nprint('QA_MOVE book-toggle')"
+    },
+    {
+      "op": "click_frame",
+      "name": "SpellButton3",
+      "button": "RightButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAImpBook.auto()~=QAImpBook.enabled",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "SpellButton3",
+      "button": "RightButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAImpBook.auto()==QAImpBook.enabled",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAImpBook\nprint('QA_MOVE book-prepare')\nif q.auto() then DisableSpellAutocast(2,'pet') end\nq.listener=CreateFrame('Frame',nil,UIParent)\nq.listener:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED')\nq.listener:SetScript('OnEvent',function(_,event,...)\n local a={...}\n if a[2]=='SPELL_DAMAGE' and a[6]==q.victim and a[3]==QAPet and a[9]==7799 then q.hit=true end\nend)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAImpBook.auto()",
+      "timeout": 8
+    },
+    {
+      "op": "select_entry",
+      "entry": 30,
+      "maxYards": 85,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 5,
+      "timeout": 27
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAImpBook\nassert(UnitCanAttack('player','target') and not UnitIsDead('target') and SpellBookFrame:IsVisible())\nq.victim=assert(UnitGUID('target'))\nprint('QA_MOVE book-cast')"
+    },
+    {
+      "op": "click_frame",
+      "name": "SpellButton3",
+      "button": "LeftButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAImpBook.hit",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAImpBook\nq.listener:UnregisterAllEvents()\nassert(UnitGUID('pet')==QAPet)\nprint('QA_IMP_BOOK confirmed pet Firebolt damage')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellBookFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE finish-combat')\nlocal q=QAImpBook\nif UnitGUID('target')==q.victim and not UnitIsDead('target') then\n    EnableSpellAutocast(2,BOOKTYPE_PET)\n    PetAttack()\n    StartAttack()\nend"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(not UnitExists('target') or UnitIsDead('target')) and not UnitAffectingCombat('player') and not UnitAffectingCombat('pet')",
+      "timeout": 38
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('pet')==QAPet and not UnitIsDead('pet')); if not QAImpBook.enabled then DisableSpellAutocast(2,BOOKTYPE_PET) end"
+    }
+  ],
+  "qaSpawnGuid": 80361
+}

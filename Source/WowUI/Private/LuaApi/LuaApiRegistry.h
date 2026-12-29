@@ -17,6 +17,7 @@ class UWorld;
 struct FWowEntity;
 struct FAuraInfo;
 struct FWowSpellBookView;
+struct FWowPetSpellBookView;
 struct FWowCombatLogView;
 struct FWowCombatTextView;
 struct FWowClassUiView;
@@ -79,6 +80,7 @@ struct FWowLuaContext
     uint64 CalendarContextEvent = 0;
     uint64 CalendarSelectedGuest = 0;
     TSharedPtr<FWowSpellBookView> SpellBook;
+    TSharedPtr<FWowPetSpellBookView> PetSpellBook;
     uint32 DisplayedPossessionSpellId = 0;
     TSharedPtr<FWowCombatLogView> CombatLog;
     TSharedPtr<FWowCombatTextView> CombatText;
@@ -144,6 +146,7 @@ struct FWowLuaContext
     TFunction<AActor*(uint64)> ResolveActor;
     TFunction<bool(const FKey&)> KeyDown;
     TOptional<uint8> BindingModifiers;
+    TSharedPtr<struct FWowReputationPanel> ReputationPanel;
     TFunction<void(const FString&, bool)> RunBindingCommand;
     TFunction<void()> CancelScriptBindings;
     TFunction<void()> ReloadUI;
@@ -154,6 +157,7 @@ struct FWowLuaContext
     uint32 EquipmentSetIgnoredSlots = 0;
     uint64 SelectedFriend = 0, SelectedIgnore = 0;
     TMap<FName,int32> SelectedRows;
+    TSharedPtr<struct FWowSkillPanel> SkillPanel;
     uint32 SelectedQuestId = 0;
     uint32 AbandonQuestId = 0;
     TArray<uint32> QuestWatchOrder;
@@ -227,6 +231,7 @@ namespace WowLuaApi
     const FWowItemEntity* AuctionSellItemForUi(lua_State* L);
     void RegisterTradeApi(lua_State* L);
     void RegisterChannelApi(lua_State* L);
+    void ResetChatWindowChannelFilters(lua_State* L);
     void RegisterMapApi(lua_State* L);
     void RegisterWorldMapApi(lua_State* L);
     void RegisterQuestMapApi(lua_State* L);
@@ -336,11 +341,13 @@ namespace WowLuaApi
     FLinearColor UnitSelectionColor(const FWowLuaContext* Context,const FWowEntity* Unit);
     void UpdateUnitReactions(lua_State* L);
     void RegisterPanelApi(lua_State* L);
+    void UpdateSkillPanel(lua_State* L);
     void RegisterPetStableApi(lua_State* L);
     void RegisterHunterServiceApi(lua_State* L);
     void InstallHunterPetDialogs(FWowLuaVM& Lua);
     FString SpellIconForUi(FWowLuaContext* Context, uint32 SpellId);
     void RegisterReputationApi(lua_State* L);
+    void UpdateWatchedFaction(lua_State* L);
     void RegisterSettingsApi(lua_State* L);
     void ReleaseDisplaySettings();
     bool IsInstantQuestTextEnabled(lua_State* L);

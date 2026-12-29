@@ -143,7 +143,7 @@ public:
     void CancelFriendlySpell();
     TOptional<uint8> SendTradeSkillCast(uint32 SpellId);
     bool HasPendingGroundSpell() const {return PendingGroundSpell!=0;}
-    void CancelGroundSpell() {if(PendingGroundSpell) {PendingGroundSpell=0; PendingVehicleGroundSlot=INDEX_NONE; PendingVehicleGroundCaster=0; OnCursorChanged.Broadcast();}}
+    void CancelGroundSpell();
     bool PlaceGroundSpell(const FVector& WowPosition);
     uint32 PendingGroundSpell=0;
     int32 PendingVehicleGroundSlot = INDEX_NONE;
@@ -359,6 +359,7 @@ public:
 
     void PickupPetActionCursor(int32 SlotIndex);
     void PickupPetSpellCursor(uint32 SpellId);
+    void CastPetBookSpell(uint32 SpellId, uint64 Target);
     void PlacePetActionCursor(int32 SlotIndex);
     TOptional<FWowPetActionSlot> GetCursorPetAction() const;
     void RefreshPetActionCursor();
@@ -557,6 +558,12 @@ private:
     void SetActionSlotData(int32 SlotIndex, uint32 PackedAction);
     void HoldActionCursor(uint32 PackedAction);
     void ClearPendingCursorTradeOffer();
+    struct FPendingPetGroundSpell
+    {
+        uint64 Caster = 0;
+        uint64 Target = 0;
+    };
+    TOptional<FPendingPetGroundSpell> PendingPetGroundSpell;
     bool CanEditPetActionBar() const;
     bool CanCommandPet() const;
     bool CanUsePetAction(const FWowPetActionSlot& Action) const;

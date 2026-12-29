@@ -520,6 +520,7 @@ void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
 
     if (OnOpenTradeSkill.IsBound() && OnOpenTradeSkill.Execute(uint32(SpellId))) return;
 
+    if (PendingPetGroundSpell) CancelGroundSpell();
     CancelFriendlySpell();
     // Most UI callers pass 0 to mean "use the current selection".
     if(const auto* Spell=FDbcStore::Get().Spells().GetById(SpellId); Spell && (Spell->Targets&0x40))
@@ -647,9 +648,33 @@ uint8 UWowConnectionManager::SendSpellCastWithTarget(uint32 Spell, uint32 Target
     return CastCounter;
 }
 
+void UWowConnectionManager::CancelGroundSpell()
+{
+    if (!PendingGroundSpell) return;
+    PendingGroundSpell = 0;
+    PendingVehicleGroundSlot = INDEX_NONE;
+    PendingVehicleGroundCaster = 0;
+    PendingPetGroundSpell.Reset();
+    OnCursorChanged.Broadcast();
+}
+
 bool UWowConnectionManager::PlaceGroundSpell(const FVector& Position)
 {
-    if(!PendingGroundSpell || !WorldSocket.IsValid() || State!=EWowSessionState::WorldInGame || Position.ContainsNaN() || Position.GetAbsMax()>32000) return false;
+    if (!PendingGroundSpell || State != EWowSessionState::WorldInGame || Position.ContainsNaN() || Position.GetAbsMax() > 32000) return false;
+    if (PendingPetGroundSpell)
+    {
+        const auto Pending = PendingPetGroundSpell.GetValue();
+        if (!PacketHandler.CanTargetPetGroundSpell(Pending.Caster, PendingGroundSpell))
+        {
+            CancelGroundSpell();
+            return false;
+        }
+        const bool bSent = PacketHandler.RequestPetGroundCast(Pending.Caster, PendingGroundSpell,
+            NextSpellCastCount++, Pending.Target, Position);
+        if (bSent) CancelGroundSpell();
+        return bSent;
+    }
+    if (!WorldSocket.IsValid()) return false;
     if (PendingVehicleGroundSlot != INDEX_NONE)
     {
         const int32 Index = PendingVehicleGroundSlot;
@@ -1999,6 +2024,7 @@ void UWowConnectionManager::ResetCharacterState()
     PendingFriendlySpell = 0;
     PendingVehicleGroundSlot = INDEX_NONE;
     PendingVehicleGroundCaster = 0;
+    PendingPetGroundSpell.Reset();
     PacketHandler.CastFailures.Reset();
     PacketHandler.LocalCastRequests.Reset();
     PacketHandler.HasPendingAttackCast = false;

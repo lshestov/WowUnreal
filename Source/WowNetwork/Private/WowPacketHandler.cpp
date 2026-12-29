@@ -3,6 +3,7 @@
 #include "WowOpcodes.h"
 #include "WowUpdateFields.h"
 #include "WowWardenHandler.h"
+#include "Algo/AnyOf.h"
 #include "Misc/ScopeExit.h"
 #include "Formats/Dbc/DbcStore.h"
 #include <ctime>
@@ -353,16 +354,59 @@ void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
     }
     else if(Opcode==0x0122)
     {
-        FPacketReader R(Data); const uint32 Count=R.ReadU32();
-        if(Count<=128 && R.CanRead(Count*5)) { Reputations.SetNum(128); for(uint32 I=0;I<Count;++I) { Reputations[I].Flags=R.ReadU8(); Reputations[I].Standing=int32(R.ReadU32()); } }
+        FPacketReader R(Data);
+        if (!R.CanRead(4)) return;
+        const uint32 Count = R.ReadU32();
+        if (Count <= 128 && R.CanRead(Count * 5))
+        {
+            Reputations.Init(FReputation{}, 128);
+            for (uint32 Index = 0; Index < Count; ++Index)
+            {
+                Reputations[Index].Flags = R.ReadU8();
+                Reputations[Index].Standing = int32(R.ReadU32());
+            }
+        }
     }
     else if(Opcode==0x0123 || Opcode==0x0313)
     {
-        FPacketReader R(Data); if(R.CanRead(4)) { const uint32 I=R.ReadU32(); if(Reputations.IsValidIndex(I)) { if(Opcode==0x0123) Reputations[I].Flags|=1; else if(R.CanRead(1)) Reputations[I].Flags=(Reputations[I].Flags&~2)|(R.ReadU8()?2:0); } }
+        FPacketReader R(Data); if(R.CanRead(4)) { const uint32 I=R.ReadU32(); if(Reputations.IsValidIndex(I)) { if(Opcode==0x0123) Reputations[I].Flags|=1; else if(R.CanRead(1)) Reputations[I].Flags=(Reputations[I].Flags&~2)|(R.ReadU8()&2); } }
     }
-    else if(Opcode==0x0124)
+    else if (Opcode == 0x0124)
     {
-        FPacketReader R(Data); if(R.CanRead(9)) { R.ReadFloat(); R.ReadU8(); const uint32 Count=R.ReadU32(); if(Count<=128 && R.CanRead(Count*8)) for(uint32 N=0;N<Count;++N) { const uint32 I=R.ReadU32(); const int32 Standing=int32(R.ReadU32()); if(Reputations.IsValidIndex(I)) Reputations[I].Standing=Standing; } }
+        FPacketReader Reader(Data);
+        if (!Reader.CanRead(9)) return;
+        Reader.ReadFloat(); // Bonus reputation shown in chat.
+        Reader.ReadU8(); // Show the reputation increase effect.
+        const uint32 Count = Reader.ReadU32();
+        if (Count > 128 || !Reader.CanRead(Count * 8)) return;
+
+        constexpr uint8 Visible = 0x01, AtWar = 0x02, Hidden = 0x04;
+        constexpr int32 PromotionThresholds[] = {-3000, 0, 3000, 9000, 21000, 42000};
+        const auto* Player = EntityManager.GetLocalPlayer();
+        const auto& Factions = FDbcStore::Get().Factions();
+        for (uint32 Entry = 0; Entry < Count; ++Entry)
+        {
+            const uint32 Index = Reader.ReadU32();
+            const int32 Standing = int32(Reader.ReadU32());
+            if (!Reputations.IsValidIndex(Index)) continue;
+            auto& Reputation = Reputations[Index];
+            const int32 Previous = Reputation.Standing;
+            Reputation.Standing = Standing;
+
+            if (!Player) continue;
+            const auto* Faction = Factions.FindByPredicate([Index](const FDbcStore::FFaction& Row) { return Row.Index == int32(Index); });
+            if (!Faction) continue;
+            const int32 Base = Faction->BaseFor(Player->GetRaceId(), Player->GetClassId());
+            const int64 OldValue = int64(Previous) + Base;
+            const int64 NewValue = int64(Standing) + Base;
+
+            // 12340 receives only standing offsets and derives these flags on arrival.
+            if (!(Reputation.Flags & Hidden)) Reputation.Flags |= Visible;
+            if (NewValue < PromotionThresholds[0])
+                Reputation.Flags |= AtWar;
+            else if (Algo::AnyOf(PromotionThresholds, [OldValue, NewValue](int32 Threshold) { return OldValue < Threshold && NewValue >= Threshold; }))
+                Reputation.Flags &= ~AtWar;
+        }
     }
     else if(Opcode==0x03F0 || Opcode==0x03F1 || Opcode==0x03F2) {FPacketReader Users(Data); HandleChannelUserList(Users,Opcode==0x03F1);}
     else
@@ -1980,7 +2024,7 @@ const ANSICHAR* FWowPacketHandler::GetCreatureClassification(const FWowEntity* U
 
 void FWowPacketHandler::ResetSpellCooldowns()
 {
-    VehicleCastRequests.Reset();
+    ControlledCastRequests.Reset();
     PendingLocalSpellCooldowns.Reset();
     SpellCooldowns.Reset();
     CategoryCooldowns.Reset();
@@ -2542,7 +2586,7 @@ void FWowPacketHandler::HandlePetSpells(FPacketReader& R)
     if(R.CanRead(1)) return;
     if(Incoming.PetGuid!=PetActionBar.PetGuid)
     {
-        VehicleCastRequests.Reset();
+        ControlledCastRequests.Reset();
         PetTalents.Reset(); PetFreeTalentPoints=0; HasPetTalentInfo=false; ++PetTalentRevision; ++TalentRevision;
     }
     else

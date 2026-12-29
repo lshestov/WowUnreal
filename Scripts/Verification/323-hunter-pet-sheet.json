@@ -1,0 +1,205 @@
+{
+  "description": "Positive control for the pet sheet and the hunter-XP return value using the proven disposable Stonetusk Boar setup.",
+  "qaClass": 3,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80361,
+  "qaSpawnOffset": 12,
+  "qaSpells": [
+    6991
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "real-hunter-pet-bar",
+      "direction": "rx",
+      "opcode": "0179",
+      "phase": "hunter-boar-create",
+      "minBytes": 58
+    },
+    {
+      "name": "no-cast-from-hunter-sheet-key",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "boar-panel",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and PetPaperDollFrame and SpellBookFrame and CharacterFrameTab2",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "LoadBindings(0); assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='HUNTER'); assert(not UnitExists('pet') and not HasPetUI() and not HasPetSpells() and not UnitInVehicle('player')); assert(GetNumCompanions('CRITTER')==0 and GetNumCompanions('MOUNT')==0); assert(GetBindingAction('SHIFT-P')=='TOGGLECHARACTER3' and GetBindingAction('SHIFT-I')=='TOGGLEPETBOOK')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua",
+      "code": "assert(PetPaperDollFrame.hidden and not CharacterFrameTab2:IsShown() and not CharacterFrame:IsVisible(),'No pet sheet before the summon')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(6991)",
+      "timeout": 8
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "maxYards": 30,
+      "timeout": 18
+    },
+    {
+      "op": "approach",
+      "range": 12,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Stonetusk Boar'); print('QA_MOVE hunter-boar-create'); SendChatMessage('.pet create','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitCreatureFamily('pet')=='Boar' and PetHasActionBar() and PetActionBarFrame:IsVisible() and HasPetUI()",
+      "timeout": 8
+    },
+    {
+      "op": "inspect_pet_identity",
+      "label": "owned-boar-pet-field",
+      "hasPetNumber": true,
+      "timeout": 8,
+      "entry": 113
+    },
+    {
+      "op": "lua",
+      "code": "local sheet,xp=HasPetUI(); assert(sheet and xp and IsSpellKnown(6991)); assert(not PetPaperDollFrame.hidden and CharacterFrameTab2:IsShown()); QAPet=assert(UnitGUID('pet')); print('QA_MOVE boar-panel')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PetPaperDollFrame:IsVisible() and PetPaperDollFramePetFrame:IsVisible() and UnitGUID('pet')==QAPet",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-pet-sheet-first"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.66
+    },
+    {
+      "op": "capture",
+      "name": "02-pet-sheet-settled"
+    },
+    {
+      "op": "lua",
+      "code": "local model=PetModelFrame; assert(model:IsVisible() and UnitGUID('pet')==QAPet and math.abs(model:GetWidth()/model:GetHeight()-318/224)<.01); local before=model:GetFacing(); Model_RotateRight(model,math.pi/3); assert(math.abs(model:GetFacing()-before-math.pi/3)<.001)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.32
+    },
+    {
+      "op": "capture",
+      "name": "03-pet-sheet-rotated"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "PetModelFrame"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('pet')==QAPet and PetPaperDollFramePetFrame:IsVisible()); PetModelFrame:ClearModel()"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.18
+    },
+    {
+      "op": "capture",
+      "name": "04-pet-sheet-empty"
+    },
+    {
+      "op": "lua",
+      "code": "PetModelFrame:SetUnit('pet'); assert(UnitGUID('pet')==QAPet)"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "P",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not CharacterFrame:IsVisible()",
+      "timeout": 8
+    }
+  ]
+}

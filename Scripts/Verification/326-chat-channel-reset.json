@@ -1,0 +1,132 @@
+{
+  "description": "Use the stock /join handler, reset General, rejoin the existing custom channel, verify delivery once and leave.",
+  "qaClass": 1,
+  "qaLevel": 30,
+  "qaGm": false,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-custom-join",
+      "direction": "tx",
+      "opcode": "0097",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "custom-join"
+    },
+    {
+      "name": "rejoin-is-local",
+      "direction": "tx",
+      "opcode": "0097",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "custom-rejoin"
+    },
+    {
+      "name": "reset-keeps-membership",
+      "direction": "tx",
+      "opcode": "0098",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "custom-rejoin"
+    },
+    {
+      "name": "one-message",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "custom-rejoin"
+    },
+    {
+      "name": "one-leave",
+      "direction": "tx",
+      "opcode": "0098",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "custom-leave"
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and DEFAULT_CHAT_FRAME==ChatFrame1 and GetChannelName('General')>0 and GetChannelName('LocalDefense')>0",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "QARejoin={name='IrisPatrol',count=0}\nlocal q=QARejoin\nfunction q.inWindow(w)\n    local channels={GetChatWindowChannels(w)}\n    for i=1,#channels,2 do\n        if strlower(channels[i])==strlower(q.name) then return true end\n    end\n    return false\nend\nlocal add=ChatFrame1.AddMessage\nfunction ChatFrame1:AddMessage(msg,...)\n    if msg==CHAT_INVALID_NAME_NOTICE then q.invalid=true end\n    if msg and strfind(msg,'Patrol check',1,true) then q.count=q.count+1 end\n    return add(self,msg,...)\nend\nassert(GetChannelName(q.name)==0)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE custom-join')"
+    },
+    {
+      "op": "lua",
+      "code": "SlashCmdList.JOIN(QARejoin.name)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetChannelName(QARejoin.name)>0 and QARejoin.inWindow(1)",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE custom-rejoin')"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QARejoin; q.channel=GetChannelName(q.name); FCF_ResetChatWindows()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetChannelName(QARejoin.name)==QARejoin.channel and not QARejoin.inWindow(1)",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "local q=QARejoin; SlashCmdList.JOIN(strlower(q.name))"
+    },
+    {
+      "op": "capture",
+      "name": "01-rejoin-after-reset"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QARejoin\nassert(GetChannelName(q.name)==q.channel and q.inWindow(1) and not q.inWindow(2) and not q.invalid,'Existing channel must return to General without an invalid-name notice')\nSendChatMessage('Patrol check','CHANNEL',nil,q.channel)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QARejoin.count==1",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-channel-after-rejoin"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QARejoin.count==1); print('QA_MOVE custom-leave')"
+    },
+    {
+      "op": "lua",
+      "code": "SlashCmdList.LEAVE(QARejoin.name)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetChannelName(QARejoin.name)==0",
+      "timeout": 10
+    }
+  ]
+}

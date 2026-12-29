@@ -690,12 +690,14 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdateTabardState(LuaVM->GetState());
         WowLuaApi::UpdatePvpState(LuaVM->GetState());
         WowLuaApi::UpdateCurrencyState(LuaVM->GetState());
+        WowLuaApi::UpdateWatchedFaction(LuaVM->GetState());
         DispatchInstanceResetNotices();
         WowLuaApi::UpdateWorldConfirmations(LuaVM->GetState());
         WowLuaApi::UpdateLfgState(LuaVM->GetState());
         WowLuaApi::UpdateAchievementState(LuaVM->GetState());
         WowLuaApi::UpdateUnitReactions(LuaVM->GetState());
         WowLuaApi::UpdateCharacterStats(LuaVM->GetState());
+        WowLuaApi::UpdateSkillPanel(LuaVM->GetState());
         WowLuaApi::UpdateMinimapState(LuaVM->GetState());
         WowLuaApi::UpdateMapState(LuaVM->GetState());
         WowLuaApi::UpdateItemComparisons(LuaVM->GetState());

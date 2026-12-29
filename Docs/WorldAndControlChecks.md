@@ -131,6 +131,30 @@ shoulder. The right shoulder result varies with clip choice and the
 scalp changes sign across frames. Keep the existing tint until the
 pose and light response can be measured independently.
 
+### Character ambient response
+
+In a second local 12340 control the warrior remained in Hyjal, facing
+2.53 radians at 20:41 with glow off. Six lossless frames sampled
+`characterAmbient` at 0.0001, 0.9, 0.6, 0.6, 0.9 and 0.0001. Choose the
+two best held-out contours before examining interior color. Frames 02
+and 04 both fit Stand variation 2, at 240 and 225 ms with 90th-percentile
+contour errors of 1.32 and 1.17 pixels. For each 7×7 sample subtract
+the estimated change due to the normal. Compare the increase from 0.6
+to 0.9 with 0.6 times the room floor RGB (10, 16, 30) multiplied by
+the local atlas sample divided by 255.
+
+| Area | Measured RGB increase | Expected RGB increase |
+| --- | --- | --- |
+| Scalp | 5.42, 7.39, 10.91 | 5.79, 7.91, 11.60 |
+| Left shoulder | 6.11, 8.62, 13.08 | 5.86, 8.16, 12.28 |
+| Right shoulder | 6.10, 8.98, 13.66 | 5.87, 8.19, 12.34 |
+
+The response of these patches is consistent with the room floor.
+The two lowest-setting frames have contour errors above 38 pixels.
+Even the two 0.9 shots differ by 8.07 blue levels at the scalp after
+pose correction. Do not use this sweep to infer an absolute tint or
+to combine the evening captures with the earlier 19:26 control.
+
 ### Gryphon wing contours
 
 [290](../Scripts/Verification/290-gryphon-phase-review.json) exercises two variations of animation 41 on the same Golden Gryphon and returns to variation 0. Use a disposable level 80 GM character. Pass the player's local build 12340 `Gryphon_Mount.m2` and the completed probe to [Verify-GryphonPose.py](../Scripts/Verification/Verify-GryphonPose.py) with `--m2 FILE --probe probe.json --seeded`. The checker reads the animation tracks independently of Unreal and compares eight observed bone positions and the clip phase. Keep both engine frame numbers. A screenshot callback alone cannot establish which pose reached the render thread.
@@ -171,6 +195,54 @@ paths. The same build passed the 83 steps of [294](../Scripts/Verification/294-o
 in continuous mode. Both map transitions released or restored the expected
 sky. Keep the renderer opt-in until ordinary temporal sampling, different
 resolutions, streaming and the frame budget have been measured.
+
+### Sky viewport transitions
+
+On BC2A2B9A5035 compare three D3D12 runs at 100% in SDR with AA,
+bloom and dynamic resolution off. Use the same view as the overlap
+control, then resize the same game window from 1280×900 to 1024×720,
+turn in Hellfire, return to the same overlap at 1280×900, then leave
+map 530 for Westfall and return. Check the actual PNG dimensions and
+the viewport state before comparing. The first attempt with synchronous
+per-object log flushing lagged the actual size changes and was discarded.
+
+In separate fixed and continuous runs the smaller viewport took the
+ordinary rendering path. For a 9×9 patch centered at (376, 72) the
+maximum RGB channel difference against the small control was one code.
+At (470, 90) on return, the mean maximum channel difference from the
+original full-size control with models off exceeded 96 codes. Comparing
+each mode to its own pre-resize image gave 0.40 and 0.41 codes and a
+maximum of one. The map change released and restored the capture. These
+observations verify fallback and restoration at two window sizes. They
+do not establish general support for resized M2 rendering or a GPU cost.
+
+On D2260CE40B67 the same full-size view with TSR (AA 4, SDR, 100%)
+kept the ordinary sky even with continuous model capture requested.
+The client logged no M2 submissions and stayed on the view settings
+guard at the settled overlap and both samples of the Hellfire turn.
+Against the control without the probe, the settled 9×9 patch differed
+by 0.27 codes on average and at most one code in any channel. The turn
+was sampled at slightly different times in each run. This checks the
+fallback only. M2 with temporal history still needs separate validation.
+
+### Streaming between the overlap and Hellfire
+
+On D2260CE40B67 fly from (1450, 2400, 300) to (−213, 3958.5, 120)
+over four seconds within one map 530 step. Compare continuous capture to
+an ordinary run at the same settings (1280×900, D3D12 SDR, AA 0, 100%).
+The last submission before streaming was ticket 868 on frame 2036.
+Frame 2037 retained that ticket and switched to the ordinary sky for
+4.203 seconds. The fourth of 16 motion images was requested on frame
+2075 and written within that interval. At its exact replay pose the
+1290 sky samples differed by at most one code per channel. Ticket 869
+restored the full Hellfire layer on frame 2739. Against the ordinary
+view, the settled samples now differed by 153.66 codes on average.
+
+The settled GPU median was 1.139 ms with capture and 0.644 ms without
+(286 and 294 samples). Wall time medians were 2.37 and 1.78 ms. This
+single pair measures the probe under these conditions only. The visible
+switch during loading, other sizes, temporal history and repeated timing
+controls remain open. The probe stays off by default.
 
 ## Live interface and movement checks
 

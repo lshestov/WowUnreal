@@ -7,6 +7,7 @@
 #include "WowUpdateFields.h"
 #include "WowAnimationController.h"
 #include "WowEventSystem.h"
+#include "WowChatColors.h"
 #include "Coord/WowCoordinate.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Formats/Dbc/SpellDbc.h"
@@ -1334,6 +1335,28 @@ static int L_UnitRangedAttackPower(lua_State* L)
 static int L_GetLocale(lua_State* L)
 {
     lua_pushstring(L, "enUS");
+    return 1;
+}
+
+static int L_GetLocalizedText(lua_State* L)
+{
+    const char* Key = luaL_checkstring(L, 1);
+    const bool bFemale = lua_tointeger(L, 2) == 3;
+    // The client currently reports enUS. Its plural rule selects P1 for
+    // everything except one, including an omitted ordinal (-1).
+    const bool bPlural = !lua_isnumber(L, 3) || lua_tointeger(L, 3) != 1;
+    const auto TryString = [L, Key](const char* Suffix)
+    {
+        lua_pushfstring(L, "%s%s", Key, Suffix);
+        lua_rawget(L, LUA_GLOBALSINDEX);
+        if (lua_type(L, -1) == LUA_TSTRING) return true;
+        lua_pop(L, 1);
+        return false;
+    };
+    if (bPlural && bFemale && TryString("_P1_FEMALE")) return 1;
+    if (bPlural && TryString("_P1")) return 1;
+    if (bFemale && TryString("_FEMALE")) return 1;
+    if (!TryString("")) lua_pushliteral(L, "");
     return 1;
 }
 
@@ -3699,6 +3722,27 @@ struct FWowChatWindows
 {
     TMap<int32,FChatWindowOptions> Options;
 };
+static TArray<FString> DefaultChatGroups(int32 WindowId)
+{
+    // Reset groups use the 12340 s_chatMessageGroups order. TARGETICONS is opt-in.
+    if (WindowId == 1) return {
+        TEXT("SYSTEM"), TEXT("SYSTEM_NOMENU"), TEXT("SAY"), TEXT("EMOTE"), TEXT("YELL"),
+        TEXT("WHISPER"), TEXT("PARTY"), TEXT("PARTY_LEADER"), TEXT("RAID"), TEXT("RAID_LEADER"),
+        TEXT("RAID_WARNING"), TEXT("BATTLEGROUND"), TEXT("BATTLEGROUND_LEADER"), TEXT("GUILD"),
+        TEXT("OFFICER"), TEXT("MONSTER_SAY"), TEXT("MONSTER_YELL"), TEXT("MONSTER_EMOTE"),
+        TEXT("MONSTER_WHISPER"), TEXT("MONSTER_BOSS_EMOTE"), TEXT("MONSTER_BOSS_WHISPER"),
+        TEXT("ERRORS"), TEXT("AFK"), TEXT("DND"), TEXT("IGNORED"), TEXT("BG_HORDE"),
+        TEXT("BG_ALLIANCE"), TEXT("BG_NEUTRAL"), TEXT("COMBAT_FACTION_CHANGE"), TEXT("SKILL"),
+        TEXT("LOOT"), TEXT("MONEY"), TEXT("CHANNEL"), TEXT("ACHIEVEMENT"), TEXT("GUILD_ACHIEVEMENT"),
+        TEXT("BN_WHISPER"), TEXT("BN_WHISPER_INFORM"), TEXT("BN_CONVERSATION"), TEXT("BN_INLINE_TOAST_ALERT")
+    };
+    if (WindowId == 2) return {
+        TEXT("OPENING"), TEXT("TRADESKILLS"), TEXT("PET_INFO"), TEXT("COMBAT_XP_GAIN"),
+        TEXT("COMBAT_HONOR_GAIN"), TEXT("COMBAT_MISC_INFO")
+    };
+    return {};
+}
+
 static FChatWindowOptions& ChatOptions(lua_State* State)
 {
     const int32 Id=luaL_optinteger(State,1,1);
@@ -3711,14 +3755,67 @@ static FChatWindowOptions& ChatOptions(lua_State* State)
     {
         FChatWindowOptions Options; Options.Name=Id==2?TEXT("Combat Log"):TEXT("General");
         Options.Shown=Id==1; Options.Dock=Id>=1 && Id<=2?Id:0;
-        if (Id == 1)
-            Options.Groups = {TEXT("SYSTEM"), TEXT("SAY"), TEXT("EMOTE"), TEXT("YELL"), TEXT("WHISPER"), TEXT("PARTY"),
-                TEXT("RAID"), TEXT("GUILD"), TEXT("OFFICER"), TEXT("LOOT"), TEXT("MONEY"), TEXT("SKILL"),
-                TEXT("OPENING"), TEXT("TRADESKILLS"), TEXT("ACHIEVEMENT"), TEXT("GUILD_ACHIEVEMENT")};
+        Options.Groups = DefaultChatGroups(Id);
         return ChatWindowOptions.Add(Id,MoveTemp(Options));
     }
     return *Existing;
 }
+static void ClearChatWindowPreferences(lua_State* State)
+{
+    lua_getglobal(State, "IdleWowUIState");
+    if (lua_istable(State, -1))
+    {
+        lua_pushnil(State);
+        while (lua_next(State, -2) != 0)
+        {
+            lua_pop(State, 1);
+            if (lua_type(State, -1) != LUA_TSTRING) continue;
+            const char* Key = lua_tostring(State, -1);
+            if (FCStringAnsi::Strncmp(Key, "chat_color_", 11) == 0 ||
+                FCStringAnsi::Strncmp(Key, "chat_class_color_", 17) == 0 ||
+                FCStringAnsi::Strncmp(Key, "channelFilter_", 14) == 0)
+            {
+                // Lua 5.1 allows removing the current entry during lua_next.
+                lua_pushvalue(State, -1);
+                lua_pushnil(State);
+                lua_rawset(State, -4);
+            }
+        }
+    }
+    lua_pop(State, 1);
+}
+
+static int ResetChatWindows(lua_State* State)
+{
+    auto* Context = WowLuaApi::GetContext(State);
+    if (!Context) return 0;
+    if (!Context->ChatWindows) Context->ChatWindows = MakeShared<FWowChatWindows>();
+    auto& Windows = Context->ChatWindows->Options;
+    for (int32 Id = 1; Id <= 10; ++Id)
+    {
+        FChatWindowOptions Defaults;
+        Defaults.FontSize = 0;
+        Defaults.Alpha = 40.f / 255.f;
+        Defaults.Locked = true;
+        if (Id <= 2)
+        {
+            Defaults.Shown = true;
+            Defaults.Dock = Id;
+        }
+        Defaults.Groups = DefaultChatGroups(Id);
+        Windows.Add(Id, MoveTemp(Defaults));
+    }
+
+    ClearChatWindowPreferences(State);
+    WowLuaApi::ResetChatWindowChannelFilters(State);
+    if (Context->EventSystem)
+    {
+        Context->EventSystem->FireEvent(TEXT("UPDATE_CHAT_WINDOWS"));
+        WowChatColors::Publish(State, *Context->EventSystem, true);
+    }
+    return 0;
+}
+
 static bool ChatOptionBool(lua_State* State,int32 Index)
 {
     return lua_isnumber(State,Index)?lua_tonumber(State,Index)!=0:lua_toboolean(State,Index)!=0;
@@ -5813,37 +5910,19 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 5;
     });
     lua_register(L, "GetNumFactions", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
-    lua_register(L, "GetText", [](lua_State* L2) -> int {
-        const char* key = luaL_optstring(L2, 1, "");
-        lua_pushstring(L2, key);
-        return 1;
-    });
-    lua_register(L, "HasPetUI", [](lua_State* L2) -> int {
-        FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
-        if (!Ctx || !Ctx->EntityManager)
-        {
-            lua_pushboolean(L2, 0);
-            lua_pushboolean(L2, 0);
-            return 2;
-        }
-
-        FWowPlayerEntity* Player = Ctx->EntityManager->GetLocalPlayer();
-        if (!Player)
-        {
-            lua_pushboolean(L2, 0);
-            lua_pushboolean(L2, 0);
-            return 2;
-        }
-
-        // Check if player has a pet - look for UNIT_FIELD_SUMMON
-        uint64 PetGuid = Player->GetField64(UnitField::SUMMON);
-        bool HasPet = (PetGuid != 0);
-
-        // Check if it's a hunter pet (class 3 = Hunter)
-        bool IsHunterPet = HasPet && (Player->GetClassId() == 3);
-
-        lua_pushboolean(L2, HasPet);
-        lua_pushboolean(L2, IsHunterPet);
+    lua_register(L, "GetText", L_GetLocalizedText);
+    lua_register(L, "HasPetUI", [](lua_State* S) -> int
+    {
+        const auto* Context = WowLuaApi::GetContext(S);
+        auto* Entities = Context ? Context->EntityManager : nullptr;
+        const auto* Player = Entities ? Entities->GetLocalPlayer() : nullptr;
+        const auto* Pet = Player ? Entities->FindUnit(Player->GetField64(UnitField::SUMMON)) : nullptr;
+        // The action bar can belong to a temporary guardian. The pet sheet
+        // requires a loaded creature with the server's pet stats marker.
+        const bool bHasPetSheet = Pet && !Pet->IsPlayer() && Pet->GetField(UnitField::PETNUMBER) != 0;
+        const auto* Creator = bHasPetSheet ? Entities->FindPlayer(Pet->GetField64(UnitField::CREATEDBY)) : nullptr;
+        lua_pushboolean(S, bHasPetSheet);
+        lua_pushboolean(S, Creator && Creator->GetClassId() == 3);
         return 2;
     });
     lua_register(L, "PetHasActionBar", L_PetHasActionBar);
@@ -5980,6 +6059,7 @@ lua_pushboolean(L2, PLATFORM_MAC);
     });
 
     // ── Final batch: remaining missing functions from error log ──
+    lua_register(L, "ResetChatWindows", ResetChatWindows);
     lua_register(L, "GetChatWindowMessages", [](lua_State* State) -> int {
         const int32 Window = luaL_checkinteger(State, 1);
         if (Window < 1 || Window > 10) return 0;
@@ -6169,22 +6249,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "GetNumVoiceSessionMembersBySessionID", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
 
     // Priority 4 - Additional missing API functions that cause Lua errors
-    lua_register(L, "GetSpellLink", [](lua_State* L2) -> int {
-        int32 SpellId = static_cast<int32>(luaL_checknumber(L2, 1));
-        
-        // Look up spell name from SpellDbc
-        const FSpellDbcEntry* SpellEntry = FDbcStore::Get().Spells().GetById(SpellId);
-        if (SpellEntry)
-        {
-            // Construct WoW spell link: |cff71d5ff|Hspell:ID|h[SpellName]|h|r
-            FString SpellLink = FString::Printf(TEXT("|cff71d5ff|Hspell:%d|h[%s]|h|r"), 
-                SpellId, *SpellEntry->SpellName);
-            lua_pushstring(L2, TCHAR_TO_UTF8(*SpellLink));
-            return 1;
-        }
-        lua_pushnil(L2);
-        return 1;
-    });
     lua_register(L, "CanInspect", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
     lua_register(L, "InspectUnit", [](lua_State* L2) -> int { return 0; });
     lua_register(L, "CheckInteractDistance", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });

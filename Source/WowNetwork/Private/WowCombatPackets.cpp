@@ -331,14 +331,15 @@ void FWowPacketHandler::HandleSpellGo(FPacketReader& R)
     if(RecentSpellLaunches.Num()>=256) for(auto It=RecentSpellLaunches.CreateIterator();It;++It) if(Launch.ReceivedAt-It.Value().ReceivedAt>5) It.RemoveCurrent();
     if(RecentSpellLaunches.Num()<256 || RecentSpellLaunches.Contains(Caster)) RecentSpellLaunches.Add(Caster,Launch);
     StartLocalCastCooldown(Launch, Definition);
-    if (Definition && Caster == PetActionBar.PetGuid && !(Flags & 1u) && IsControlledVehicleCastPending(Counter, Spell))
+    if (Definition && Caster == PetActionBar.PetGuid && !(Flags & 1u) && IsControlledSpellCastPending(Counter, Spell))
     {
-        VehicleCastRequests.Remove(Counter);
+        ControlledCastRequests.Remove(Counter);
         const uint32 CooldownMs = FMath::Max(Definition->RecoveryTime, Definition->CategoryRecoveryTime);
         if (CooldownMs)
         {
             PetActionBar.SpellCooldowns.Add(Spell, {Launch.ReceivedAt, CooldownMs / 1000.0});
-            NotifySpellCooldownChanged(Spell);
+            if (HasOrdinaryPetActionBar()) OnPetCooldownEvent.Broadcast();
+            else NotifySpellCooldownChanged(Spell);
         }
     }
     const auto& Spells=FDbcStore::Get().Spells(); const bool HasCastTime=Definition && Spells.CastTime(Definition->CastingTimeIndex)>0;
@@ -569,9 +570,10 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
         bool bOrdinaryPet = false;
         if (Opcode == WowOpcode::SMSG_PET_CAST_FAILED)
         {
-            if (IsControlledVehicleCastPending(Counter, Spell))
+            if (IsControlledSpellCastPending(Counter, Spell))
             {
-                VehicleCastRequests.Remove(Counter);
+                ControlledCastRequests.Remove(Counter);
+                bOrdinaryPet = HasOrdinaryPetActionBar();
             }
             else
             {

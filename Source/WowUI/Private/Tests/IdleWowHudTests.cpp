@@ -25,6 +25,8 @@
 #include "../WowEditOffsets.h"
 #include "Internationalization/Regex.h"
 #include "ReferenceSkeleton.h"
+#include "EngineUtils.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "../WowMapUi.h"
 #include "../WowMinimapUi.h"
 #include "Formats/DbcParser.h"
@@ -1344,6 +1346,42 @@ bool FHudWintergraspInviteDeadline::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudZoneMinimapScale, "WowUnreal.Hud.ZoneMinimapScale",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudZoneMinimapScale::RunTest(const FString&)
+{
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded())
+    {
+        FString Path;
+        FMpqManager Mpq;
+        if (!TestTrue(TEXT("Open the original Map.dbc archive"),
+            FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+        Dbc.LoadAll(Mpq);
+    }
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    F.Context.ConnectionManager = Connection.Get();
+    auto& Queue = Connection->PacketHandler.Pvp.Queues[0];
+    Queue.Map = 529;
+    Queue.Status = 2;
+    TestTrue(TEXT("A pending Arathi Basin invite leaves the world minimap at the original 1.0 scale"),
+        F.Lua.ExecuteString(TEXT("assert(GetBattlefieldMapIconScale()==1)")));
+    Queue.Status = 3;
+    TestTrue(TEXT("Active Arathi Basin derives its 1.25 scale from the original Map.dbc"),
+        F.Lua.ExecuteString(TEXT("assert(GetBattlefieldMapIconScale()==1.25)")));
+    Queue.Map = 489;
+    TestTrue(TEXT("Active Warsong Gulch uses its independent 1.0 scale"),
+        F.Lua.ExecuteString(TEXT("assert(GetBattlefieldMapIconScale()==1)")));
+    Queue.Map = MAX_uint32;
+    TestTrue(TEXT("An unknown active map uses the original fallback"),
+        F.Lua.ExecuteString(TEXT("assert(GetBattlefieldMapIconScale()==1)")));
+    Queue.Status = 0;
+    return TestTrue(TEXT("Leaving the battlefield restores the outdoor scale"),
+        F.Lua.ExecuteString(TEXT("assert(GetBattlefieldMapIconScale()==1)")));
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPvpState,"WowUnreal.Hud.PvpState",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudPvpState::RunTest(const FString&)
 {
@@ -1605,7 +1643,20 @@ bool FHudLootState::RunTest(const FString&)
     )LUA")));
     H.LootRolls[1].Choice=2; WowLuaApi::UpdateLootState(F.Lua.GetState());
     TestTrue(TEXT("Acknowledged choice cancels only its own stock frame"),F.Lua.ExecuteString(TEXT("assert(LootEvents[5][1]=='CANCEL_LOOT_ROLL' and LootEvents[5][2]==1)")));
-    TestTrue(TEXT("Stock chat notification observer loads"),F.Lua.ExecuteString(TEXT("LOOT_ITEM_SELF_MULTIPLE='You receive loot: %sx%d.'; YOU_LOOT_MONEY='You loot %s'; ReceiptObserver=CreateFrame('Frame'); ReceiptObserver:RegisterEvent('CHAT_MSG_LOOT'); ReceiptObserver:RegisterEvent('CHAT_MSG_MONEY'); Receipts={}; ReceiptObserver:SetScript('OnEvent',function(self,event,...) assert(select('#',...)==12 and type(select(4,...))=='string' and type(select(7,...))=='number'); Receipts[event]=(...) end)")));
+    TestTrue(TEXT("Stock chat notification observer loads"), F.Lua.ExecuteString(TEXT(R"lua(
+        LOOT_ITEM_SELF_MULTIPLE='You receive loot: %sx%d.'
+        YOU_LOOT_MONEY='You loot %s'
+        ReceiptObserver=CreateFrame('Frame')
+        ReceiptObserver:RegisterEvent('CHAT_MSG_LOOT')
+        ReceiptObserver:RegisterEvent('CHAT_MSG_MONEY')
+        Receipts={}
+        ReceiptObserver:SetScript('OnEvent',function(self,event,...)
+            assert(select('#',...)==13 and type(select(4,...))=='string')
+            assert(type(select(7,...))=='number' and type(select(8,...))=='number')
+            assert(select(10,...)==0 and type(select(11,...))=='number' and select(13,...)==0)
+            Receipts[event]=(...)
+        end)
+    )lua")));
     FWowLootNotification Notice; Notice.Player=1; Notice.Item=1206; Notice.Count=3; H.RecordLootNotification(Notice);
     Notice.Money=true; Notice.Count=19; Notice.Sole=true; H.RecordLootNotification(Notice); WowLuaApi::UpdateLootState(F.Lua.GetState());
     TestTrue(TEXT("Item and currency messages have complete stock chat arguments and localized confirmed amounts"),F.Lua.ExecuteString(TEXT("assert(Receipts.CHAT_MSG_LOOT:find('Moss Agate',1,true) and Receipts.CHAT_MSG_LOOT:find('x3.',1,true) and Receipts.CHAT_MSG_MONEY=='You loot 19 Copper')")));
@@ -1736,6 +1787,44 @@ bool FHudLootCursor::RunTest(const FString&)
     Corpse.SetField(UnitField::DYNAMIC_FLAGS,0); Cursor.Tick(F.Lua.GetState());
     const auto* Image=F.Frames.GetNamedTexture(TEXT("IdleWowCursorIcon"));
     TestTrue(TEXT("An exhausted corpse is not advertised as lootable"),Image && Image->GetBrush().GetResourceObject()==F.Frames.LoadUITexture(TEXT("Interface\\Cursor\\Point")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudGroundSpellCursor, "WowUnreal.Hud.GroundSpellCursor",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudGroundSpellCursor::RunTest(const FString&)
+{
+    FString Path;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open the original cursor assets"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+
+    FHudFixture F;
+    FWowAssetCache Cache;
+    F.Frames.SetMpqManager(&Mpq);
+    F.Frames.SetAssetCache(&Cache);
+    TStrongObjectPtr<UWowConnectionManager> Connection{NewObject<UWowConnectionManager>()};
+    TStrongObjectPtr<UCanvasPanel> CursorCanvas{NewObject<UCanvasPanel>()};
+    F.Context.ConnectionManager = Connection.Get();
+    FWowUiCursorRenderer Cursor(F.Frames, F.Context, *CursorCanvas);
+    F.Frames.UpdateMouseHover(200, 200);
+
+    const auto* Point = F.Frames.LoadUITexture(TEXT("Interface\\Cursor\\Point"));
+    const auto* Cast = F.Frames.LoadUITexture(TEXT("Interface\\Cursor\\Cast"));
+    if (!TestTrue(TEXT("Point and Cast are distinct original cursor assets"), Point && Cast && Point != Cast)) return false;
+    const auto CursorTexture = [&]()
+    {
+        Cursor.Tick(F.Lua.GetState());
+        const auto* Image = F.Frames.GetNamedTexture(TEXT("IdleWowCursorIcon"));
+        return Image ? Image->GetBrush().GetResourceObject() : nullptr;
+    };
+    TestTrue(TEXT("The idle pointer uses Point"), CursorTexture() == Point);
+    Connection->PendingGroundSpell = 33395;
+    TestTrue(TEXT("Waiting for the ground click uses Cast even when the pointer has not moved"), CursorTexture() == Cast);
+    TestTrue(TEXT("The stock cancel API closes ground targeting"),
+        F.Lua.ExecuteString(TEXT("assert(SpellIsTargeting()); SpellStopTargeting(); assert(not SpellIsTargeting())")));
+    TestTrue(TEXT("Canceling restores Point without moving the pointer"), CursorTexture() == Point);
     return true;
 }
 
@@ -2448,6 +2537,49 @@ bool FHudWorldMap::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudZoneMinimapBaseTiles, "WowUnreal.Hud.ZoneMinimapBaseTiles",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudZoneMinimapBaseTiles::RunTest(const FString&)
+{
+    FString Path;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open original WorldMap art"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+
+    FHudFixture F;
+    FWowAssetCache Cache;
+    F.Frames.SetMpqManager(&Mpq);
+    F.Frames.SetAssetCache(&Cache);
+
+    if (!TestTrue(TEXT("Set all twelve original Alterac base tiles through the normal texture method"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            local zone = CreateFrame('Frame', 'BattlefieldMinimap', UIParent)
+            local large = CreateFrame('Frame', 'QAFullMapForTiles', UIParent)
+            for i = 1, 12 do
+                local tile = zone:CreateTexture('BattlefieldMinimap'..i, 'BACKGROUND')
+                tile:SetTexture('Interface\\WorldMap\\Alterac\\Alterac'..i)
+            end
+            QAFullMapTile = large:CreateTexture('QAFullMapTile', 'BACKGROUND')
+            QAZoneMapOverlay = zone:CreateTexture('BattlefieldMinimapOverlay1', 'ARTWORK')
+        )LUA")))) return false;
+
+    TestTrue(TEXT("Zone Map base art does not enter the deferred queue"), WowMapUi::View(&F.Context).PendingArt.IsEmpty());
+    for (int32 Index = 1; Index <= 12; ++Index)
+    {
+        const FString Name = FString::Printf(TEXT("BattlefieldMinimap%d"), Index);
+        const auto* Tile = F.Frames.GetNamedTexture(Name);
+        TestTrue(*FString::Printf(TEXT("%s has a brush before the first queue tick"), *Name),
+            Tile && Tile->GetBrush().GetResourceObject());
+    }
+    TestTrue(TEXT("Other world-map art follows the ordinary deferred path"), F.Lua.ExecuteString(TEXT(R"LUA(
+        QAFullMapTile:SetTexture('Interface\\WorldMap\\Elwynn\\Elwynn3')
+        QAZoneMapOverlay:SetTexture('Interface\\WorldMap\\Elwynn\\Elwynn4')
+    )LUA")));
+    TestEqual(TEXT("The large map and Zone Map overlay are both deferred"), WowMapUi::View(&F.Context).PendingArt.Num(), 2);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudChannels,"WowUnreal.Hud.ChannelApi",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudChannels::RunTest(const FString&)
 {
@@ -2602,9 +2734,9 @@ bool FHudInventoryItems::RunTest(const FString&)
             end
         end
         assert(total==4)
-        assert(GetNumSkillLines()==1)
+        assert(GetNumSkillLines()==2 and select(2,GetSkillLineInfo(1))==1)
         local icon,name,active,castable,id=GetShapeshiftFormInfo(1); assert(GetNumShapeshiftForms()==1 and icon and #icon>0 and name=='Battle Stance' and id==2457)
-        local _,_,_,rank,temp,bonus,maximum=GetSkillLineInfo(1); assert(rank==80 and temp==3 and bonus==2 and maximum==100)
+        local _,_,_,rank,pending,modifier,maximum=GetSkillLineInfo(2); assert(rank==82 and pending==0 and modifier==3 and maximum==102)
         local defense,modifier=UnitDefense('player'); assert(defense==80 and modifier==5)
     )LUA")));
     TestTrue(TEXT("Inventory APIs expose actual cached values, links and empty slots"),F.Lua.ExecuteString(TEXT(R"LUA(
@@ -4060,6 +4192,85 @@ bool FHudPortraitArt::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPetModelRefresh, "WowUnreal.Hud.PetModelRefresh",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudPetModelRefresh::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open local build-12340 client archives"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath))) return false;
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+
+    FWowAssetCache Cache;
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Entities = Connection->PacketHandler.EntityManager;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Entities;
+    F.Context.ResolveActor = [](uint64) -> AActor* { return nullptr; };
+
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Create an isolated world for the preview actors"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    ON_SCOPE_EXIT
+    {
+        World->DestroyWorld(false);
+        GEngine->DestroyWorldContext(World);
+    };
+    FWowUiModelRenderer Renderer(F.Frames, F.Context);
+    Renderer.SetAssets(&Mpq, &Cache);
+
+    FWowFrameDef Frame;
+    Frame.Name = TEXT("PetModelRefreshProbe");
+    Frame.Parent = TEXT("UIParent");
+    Frame.Type = EWowFrameType::PlayerModel;
+    // An unanchored canvas is collapsed. Pin both edges to the same point so
+    // Tick updates the actor but does not schedule a scene capture.
+    Frame.Anchors.Add({EWowAnchorPoint::TOPLEFT, TEXT("UIParent"), EWowAnchorPoint::TOPLEFT, 0, 0});
+    Frame.Anchors.Add({EWowAnchorPoint::BOTTOMRIGHT, TEXT("UIParent"), EWowAnchorPoint::TOPLEFT, 0, 0});
+    const int64 Handle = F.Frames.CreateFrame(Frame);
+    if (!TestTrue(TEXT("The model frame exists and has no capture rectangle"),
+        F.Frames.IsFrameDrawn(Handle) && F.Frames.GetLayoutRect(Handle).Z == 0)) return false;
+
+    const auto Refresh = [&](uint64 Guid) -> USkeletalMeshComponent*
+    {
+        Renderer.Model(Handle, Guid);
+        Renderer.Tick(World);
+        for (TActorIterator<AActor> Actor(World); Actor; ++Actor)
+        {
+            if (Actor->IsActorBeingDestroyed()) continue;
+            if (auto* Mesh = Actor->FindComponentByClass<USkeletalMeshComponent>()) return Mesh;
+        }
+        return nullptr;
+    };
+    constexpr uint64 FirstGuid = 101, SecondGuid = 102;
+    constexpr uint32 ImpDisplay = 4449, BoarDisplay = 503;
+    auto& First = Entities.PromoteToTyped(FirstGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    First.SetField(UnitField::NATIVEDISPLAYID, ImpDisplay);
+    auto* Imp = Refresh(FirstGuid);
+    if (!TestNotNull(TEXT("A zero current display falls back to the imp's native display"), Imp)) return false;
+    const auto* ImpAsset = Imp->GetSkeletalMeshAsset();
+    TestTrue(TEXT("Refreshing the same pet keeps the existing animation instance"), Refresh(FirstGuid) == Imp);
+
+    First.SetField(UnitField::DISPLAYID, BoarDisplay);
+    auto* Boar = Refresh(FirstGuid);
+    if (!TestNotNull(TEXT("A new current display updates the same unit's preview"), Boar)) return false;
+    TestTrue(TEXT("The new display takes precedence over the native one"),
+        Boar != Imp && Boar->GetSkeletalMeshAsset() != ImpAsset);
+
+    auto& Second = Entities.PromoteToTyped(SecondGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Second.SetField(UnitField::DISPLAYID, BoarDisplay);
+    auto* Replacement = Refresh(SecondGuid);
+    TestTrue(TEXT("Changing the pet GUID replaces the actor even for the same display"),
+        Replacement && Replacement != Boar);
+    TestNull(TEXT("Clearing the unit releases the preview"), Refresh(0));
+    auto* Reopened = Refresh(SecondGuid);
+    TestTrue(TEXT("Setting a unit after clearing creates a fresh preview"), Reopened && Reopened != Replacement);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPortraitTracking,"WowUnreal.Hud.PortraitTracking",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudPortraitTracking::RunTest(const FString&)
 {
@@ -4946,8 +5157,15 @@ bool FHudAuthoritativeSpellStats::RunTest(const FString&)
     P.SetField(PlayerField::COMBAT_RATING_1 + 24, 251);
     TestTrue(TEXT("The original one-based indices distinguish dodge and parry and include both bounds"), F.Lua.ExecuteString(TEXT(
         "assert(GetCombatRating(1)==11 and GetCombatRating(2)==0 and GetCombatRating(3)==31 and GetCombatRating(4)==41 and GetCombatRating(25)==251)")));
-    TestTrue(TEXT("Both rating functions reject indices outside the original one-based range"), F.Lua.ExecuteString(TEXT(
-        "for _,query in ipairs({GetCombatRating,GetCombatRatingBonus}) do for _,index in ipairs({0,26,math.huge}) do assert(not pcall(query,index)) end end")));
+    TestTrue(TEXT("All rating functions reject indices outside the original one-based range"), F.Lua.ExecuteString(TEXT(
+        "for _,query in ipairs({GetCombatRating,GetCombatRatingBonus,GetMaxCombatRatingBonus}) do for _,index in ipairs({0,26,math.huge}) do assert(not pcall(query,index)) end end")));
+    TestTrue(TEXT("Only the three Wrath resilience ratings have a maximum bonus"), F.Lua.ExecuteString(TEXT(R"lua(
+        for rating=1,25 do
+            local cap=GetMaxCombatRatingBonus(rating)
+            if rating>=15 and rating<=17 then assert(math.abs(cap-33)<0.00001)
+            else assert(cap==-1) end
+        end
+    )lua")));
     TestTrue(TEXT("Register actual character-panel event contracts"),F.Lua.ExecuteString(TEXT("StatEvents={}; StatWatcher=CreateFrame('Frame'); for _,event in ipairs({'UNIT_STATS','PLAYER_DAMAGE_DONE_MODS','UNIT_RESISTANCES','COMBAT_RATING_UPDATE','UNIT_ATTACK_SPEED','UNIT_DAMAGE','UNIT_RANGED_ATTACK_POWER','UNIT_RANGEDDAMAGE','UNIT_LEVEL','PLAYER_XP_UPDATE'}) do StatWatcher:RegisterEvent(event) end; StatWatcher:SetScript('OnEvent',function(self,event,unit) assert(event=='COMBAT_RATING_UPDATE' and unit==nil or unit=='player'); StatEvents[event]=(StatEvents[event] or 0)+1 end)")));
     WowLuaApi::UpdateCharacterStats(F.Lua.GetState()); WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
     TestTrue(TEXT("Initial changes publish once and unchanged polling is silent"),F.Lua.ExecuteString(TEXT("assert(StatEvents.UNIT_STATS==1 and StatEvents.PLAYER_DAMAGE_DONE_MODS==1 and StatEvents.UNIT_RESISTANCES==1 and StatEvents.COMBAT_RATING_UPDATE==1)")));

@@ -455,6 +455,88 @@ The project's J shortcut for the guild stays available.
   also showed internal scaling and DND spells. Check the visible spell
   list separately from opening the book.
 
+### Reset, character panels and pet controls
+
+On Windows Development D2260CE40B67, test with a fresh profile and the original
+12340 FrameXML. The [call inventory](#classifying-the-remaining-framexml-calls)
+now reports 224 global names and 54 method names without callable entries
+across 2,796 sampled chunks. The previous scan found 232 and 54.
+Conditional code, optional addons and aliases still
+require an interaction check.
+
+* [320](../Scripts/Verification/320-chat-reset-offline.json) cancels and then
+  accepts Reset from the stock tab menu. Before the fix, acceptance removed
+  General's subscriptions and stopped at FloatingChatFrame.lua line 1775.
+  Check the selected General tab, 14-point font, General and Combat Log
+  filters, SAY and YELL colors, message events and ReloadUI. Channel notices
+  must carry the numeric channel suffix in argument 10.
+* [326](../Scripts/Verification/326-chat-channel-reset.json) uses the stock
+  /join handler in a disposable session. Keep the existing server membership
+  when General resets. Rejoin using a different case, deliver one message
+  to General, keep Combat Log separate and leave. The first implementation
+  incorrectly reported an invalid channel name. Check 0097 only on the
+  initial join and 0098 only on the final leave.
+* [321](../Scripts/Verification/321-skill-and-reputation-groups.json) opens
+  Skills and Reputation with K and U. Select rows, collapse and expand
+  categories and inspect the watched faction. Only explicit watch and
+  unwatch send 0318. Folding a row must never unlearn a skill, send a war
+  toggle or change the watched identity. Editor also checks the AbandonSkill
+  permission and packet, the 0313 flag mask, and the 0124 standing updates
+  with racial base reputation. In [330](../Scripts/Verification/330-faction-at-war.json),
+  a disposable GM moves Argent Dawn from −3000 to −3001 and back.
+  Compare Hostile and Unfriendly, the checkbox, and the server's own
+  character reputation report after each change. The server sends signed
+  standing changes without an explicit war toggle.
+* [325](../Scripts/Verification/325-character-defenses-offline.json) checks
+  all six Defenses rows. Previously Armor remained in the last row after a
+  missing GetMaxCombatRatingBonus call. Check the Resilience tooltip as well
+  as its label. Editor checks the critical damage reduction cap for Lua
+  rating indices 15 through 17 and the other ratings separately.
+* [327](../Scripts/Verification/327-zone-minimap-offline.json) selects
+  Always Show on the world map, then closes and reopens the zone map
+  with Shift+M. Check the tab, opacity, icon scale and all 12 tile
+  brushes. After repairing OnShow the first image was still missing
+  tiles 9–12. A late capture hid the defect. Bind the small map's base
+  tiles on first show and keep the full map and overlays deferred. Previously
+  GetBattlefieldMapIconScale stopped both OnShow and WORLD_MAP_UPDATE.
+  The outdoor UI and Editor cases for active battlegrounds have different
+  inputs. Map.dbc field 58 is 1.25 in Arathi Basin and 1 in Warsong Gulch.
+
+### Summons and visible spells
+
+* [322](../Scripts/Verification/322-temporary-guardian.json) checks a
+  mage's Water Elemental before and after the summon expires. Its control
+  bar and book do not imply that it has a permanent pet sheet. Compare
+  [323](../Scripts/Verification/323-hunter-pet-sheet.json) on a boar with
+  [324](../Scripts/Verification/324-imp-spellbook.json) on an imp. Only
+  the hunter pet has the experience bar. The visible spell list excludes
+  hidden scaling and internal passive entries. Check the tooltip, link,
+  cursor, two autocast changes, one manual Firebolt and combat damage.
+  The unit cast still uses 0175.
+* [Verify-PetPreview.py](../Scripts/Verification/Verify-PetPreview.py)
+  compares the first, settled and rotated silhouettes with the empty panel.
+  The 128×384 capture on the first frame previously stretched the model
+  horizontally. The 318×224 frame uses a 544×384 capture. Use the authored
+  paper doll camera and a separate standing actor. Pull back when necessary
+  to clear the resistance icons throughout a turn. A repeat SetUnit keeps
+  the actor alive for an unchanged pet. Editor also checks fallback to the
+  native display, a display change, replacement by a new GUID and clearing.
+  The check does not require the exact same animation timestamp as 12340.
+* [328](../Scripts/Verification/328-pet-ground-book.json) and
+  [329](../Scripts/Verification/329-pet-ground-bar.json) choose Freeze
+  through the book and the action bar. Cancel once, place with the viewport
+  and check the root on the intended creature, both cooldowns and loss of
+  targeting when the elemental expires. Run
+  [Verify-PetGroundSpell.py](../Scripts/Verification/Verify-PetGroundSpell.py)
+  on each packet-audit log. Match the single 31-byte 01F0 request to
+  the same pet and sequence in 0132. Require aura application and removal
+  on the same target and an ordinary logout after combat ends.
+  Use spawns 3932 and 3942 on open ground with an 11-yard starting
+  offset. Allow a defeated target to respawn before reuse. An earlier
+  attempt near 3911 had a rock in front of the camera and received a
+  launch without a root. This is not a test of casting through obstacles.
+  The Cast pointer does not preview an area radius on the terrain.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

@@ -19,6 +19,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowPetSpellbookCooldownTest, "WowUnreal.Hud.Pe
 
 bool FWowPetSpellbookCooldownTest::RunTest(const FString&)
 {
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded() || !Dbc.IsDeferredLoaded())
+    {
+        FString DataPath;
+        FMpqManager Mpq;
+        if (!TestTrue(TEXT("Load the original spellbook definitions"),
+            FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath))) return false;
+        if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+        if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    }
     TStrongObjectPtr<UWowConnectionManager> Connection{NewObject<UWowConnectionManager>()};
     TStrongObjectPtr<UCanvasPanel> Canvas{NewObject<UCanvasPanel>()};
     FWowFrameManager Frames;
@@ -65,9 +75,10 @@ bool FWowPetSpellbookCooldownTest::RunTest(const FString&)
     Append(Book, uint32(0));
     Book.Append({0, 0, 0, 0});
     for (int32 Slot = 1; Slot <= WOW_PET_ACTION_SLOT_COUNT; ++Slot) Append(Book, Slot == 4 ? GrowlAction : 0u);
-    Book.Add(2);
-    Append(Book, BiteAction);
+    Book.Add(3);
     Append(Book, GrowlAction);
+    Append(Book, uint32(18728 | (uint32(WowPetActionType::PASSIVE) << 24)));
+    Append(Book, BiteAction);
     Book.Add(0);
     Handler.HandlePacket(WowOpcode::SMSG_PET_SPELLS, Book);
 
@@ -81,7 +92,7 @@ bool FWowPetSpellbookCooldownTest::RunTest(const FString&)
     TestTrue(TEXT("Hunter Growl is learned in pet book slot two and slotted on bar button four"),
         Lua.ExecuteString(TEXT(R"LUA(
             assert(HasPetSpells() == 2 and FindSpellBookSlotByID(14916, true) == 2)
-            assert(FindSpellBookSlotByID(17253, true) == 1)
+            assert(FindSpellBookSlotByID(17253, true) == 1 and not FindSpellBookSlotByID(18728,true))
             local f = CreateFrame('Frame', nil, UIParent)
             events, recent = {}, {}
             for _, name in ipairs({'PET_BAR_UPDATE_COOLDOWN', 'SPELL_UPDATE_COOLDOWN', 'ACTIONBAR_UPDATE_COOLDOWN'}) do
@@ -108,6 +119,11 @@ bool FWowPetSpellbookCooldownTest::RunTest(const FString&)
             local barStart,barDuration,barEnabled = GetPetActionCooldown(4)
             assert(start > 0 and duration == 5 and enabled == 1)
             assert(start == barStart and duration == barDuration and enabled == barEnabled)
+            local tip = CreateFrame('GameTooltip', 'PetBookTestTip', UIParent)
+            tip:SetOwner(UIParent, 'ANCHOR_NONE')
+            assert(tip:SetSpell(2,'pet'))
+            assert(select(3,tip:GetSpell())==14916)
+            assert(not tip:SetSpell(3,'pet') and not tip:IsShown())
             assert(GetSpellCooldown(14916) == start and GetSpellCooldown(2,'PET') == start)
             assert(events.SPELL_UPDATE_COOLDOWN == 1 and events.PET_BAR_UPDATE_COOLDOWN == 1)
             assert(recent.SPELL_UPDATE_COOLDOWN[1] == start and events.ACTIONBAR_UPDATE_COOLDOWN == 1)

@@ -13,6 +13,14 @@
 #include "GameFramework/GameUserSettings.h"
 #include "UnrealClient.h"
 
+struct FWowSkillPanel
+{
+    TSet<uint32> Collapsed;
+    uint32 SelectedId = 0;
+    uint64 PlayerGuid = 0;
+    TArray<uint32, TInlineAllocator<385>> Fields;
+};
+
 #if __has_include("lua.h")
 extern "C" {
 #include "lua.h"
@@ -21,21 +29,116 @@ extern "C" {
 namespace
 {
 void RegisterPanel(lua_State* L,const char* Name,lua_CFunction Fn) { lua_pushcfunction(L,Fn); lua_setglobal(L,Name); }
-struct FSkillRow { uint32 Id=0,Rank=0,Max=0; int32 Temporary=0,Permanent=0; FString Name,Description; bool Abandonable=false; };
-TArray<FSkillRow> Skills(FWowLuaContext* C)
+struct FSkillRow
 {
-    TArray<FSkillRow> Rows; const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; if(!P) return Rows;
-    for(int32 I=0; I<128; ++I)
-    {
-        const uint16 Base=PlayerField::SKILL_INFO+I*3; const uint32 Id=P->GetField(Base)&0xffff;
-        if(const auto* Skill=FDbcStore::Get().SpellBook().Skill(Id))
-        {
-            FSkillRow Row; Row.Id=Id; Row.Name=Skill->Name; Row.Description=Skill->Description; Row.Rank=P->GetField(Base+1)&0xffff; Row.Max=P->GetField(Base+1)>>16;
-            Row.Temporary=int16(P->GetField(Base+2)&0xffff); Row.Permanent=int16(P->GetField(Base+2)>>16); Row.Abandonable=Skill->Category==11; Rows.Add(MoveTemp(Row));
-        }
-    }
-    Rows.Sort([](const auto& A,const auto& B){return A.Name<B.Name;}); return Rows;
+    const FWowSkillLine* Skill = nullptr;
+    const FSpellBookDbc::FSkillCategory* Category = nullptr;
+    uint32 CategoryId = 0;
+    int32 Rank = 0, Maximum = 0, Modifier = 0;
+    uint32 MinLevel = 0, CostIndex = 0;
+    bool bUntrained = false, bAbandonable = false, bExpanded = false;
+};
+
+const FWowPlayerEntity* SkillPlayer(const FWowLuaContext* Context)
+{
+    return Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
 }
+
+TArray<FSkillRow> SkillRows(const FWowLuaContext* Context)
+{
+    TArray<FSkillRow> Rows;
+    const auto* Player = SkillPlayer(Context);
+    if (!Player) return Rows;
+    const auto& Data = FDbcStore::Get().SpellBook();
+    TMap<uint32, TArray<FSkillRow>> Groups;
+    for (int32 Slot = 0; Slot < 128; ++Slot)
+    {
+        const uint16 Field = PlayerField::SKILL_INFO + Slot * 3;
+        const uint32 SkillAndStep = Player->GetField(Field);
+        const uint32 Id = SkillAndStep & 0xFFFF;
+        const auto* Skill = Data.Skill(Id);
+        if (!Skill || !Data.SkillCategory(Skill->Category)) continue;
+        const auto* Info = Data.SkillInfo(Id, Player->GetRaceId(), Player->GetClassId());
+        if (!Info || (Info->Flags & 2)) continue;
+        const uint32 Ranks = Player->GetField(Field + 1);
+        const int32 RawRank = Ranks & 0xFFFF;
+        if (!RawRank && !(Info->Flags & 1) && (!(Info->Flags & 4) || Player->GetLevel() < int32(Info->MinLevel))) continue;
+        const uint32 Bonuses = Player->GetField(Field + 2);
+        const int32 Permanent = int16(Bonuses >> 16);
+        FSkillRow Row;
+        Row.Skill = Skill;
+        Row.Modifier = int16(Bonuses & 0xFFFF);
+        Row.Rank = RawRank ? FMath::Max(0, RawRank + Permanent) : 0;
+        Row.Maximum = (Ranks >> 16) ? FMath::Max(0, int32(Ranks >> 16) + Permanent) : 0;
+        if (Info->Flags & 0x400)
+        {
+            Row.Rank = FMath::Min(Row.Rank, 1);
+            Row.Maximum = 1;
+        }
+        Row.MinLevel = Info->MinLevel;
+        Row.CostIndex = Info->CostIndex + 1;
+        Row.bUntrained = RawRank == 0;
+        Row.bAbandonable = (SkillAndStep >> 16) && (Info->Flags & 0x20);
+        Groups.FindOrAdd(Skill->Category).Add(Row);
+    }
+
+    TArray<uint32> Categories;
+    Groups.GetKeys(Categories);
+    Categories.Sort([&](uint32 A, uint32 B)
+    {
+        const int32 SortA = Data.SkillCategory(A)->SortIndex, SortB = Data.SkillCategory(B)->SortIndex;
+        return SortA == SortB ? A < B : SortA < SortB;
+    });
+    for (uint32 Id : Categories)
+    {
+        FSkillRow Header;
+        Header.Category = Data.SkillCategory(Id);
+        Header.CategoryId = Id;
+        Header.bExpanded = !Context->SkillPanel || !Context->SkillPanel->Collapsed.Contains(Id);
+        Rows.Add(Header);
+        if (!Header.bExpanded) continue;
+        auto& Group = Groups.FindChecked(Id);
+        Group.Sort([](const FSkillRow& A, const FSkillRow& B)
+        {
+            if (A.bUntrained != B.bUntrained) return !A.bUntrained;
+            const int32 Compare = A.Skill->Name.Compare(B.Skill->Name, ESearchCase::IgnoreCase);
+            return Compare == 0 ? A.Skill->Id < B.Skill->Id : Compare < 0;
+        });
+        Rows.Append(Group);
+    }
+    return Rows;
+}
+
+FWowSkillPanel& SkillPanel(FWowLuaContext& Context)
+{
+    if (!Context.SkillPanel) Context.SkillPanel = MakeShared<FWowSkillPanel>();
+    return *Context.SkillPanel;
+}
+
+int SetSkillHeader(lua_State* State, bool bCollapse)
+{
+    const int32 Index = luaL_checkinteger(State, 1);
+    auto* Context = WowLuaApi::GetContext(State);
+    if (!Context) return 0;
+    const auto Rows = SkillRows(Context);
+    auto& Panel = SkillPanel(*Context);
+    if (Index <= 0)
+    {
+        Panel.Collapsed.Reset();
+        if (bCollapse)
+            for (const auto& Row : Rows) if (Row.Category) Panel.Collapsed.Add(Row.CategoryId);
+    }
+    else
+    {
+        if (!Rows.IsValidIndex(Index - 1) || !Rows[Index - 1].Category) return 0;
+        const uint32 Category = Rows[Index - 1].CategoryId;
+        if (bCollapse) Panel.Collapsed.Add(Category);
+        else Panel.Collapsed.Remove(Category);
+    }
+    if (Context->EventSystem) Context->EventSystem->FireEvent(TEXT("SKILL_LINES_CHANGED"));
+    return 0;
+}
+
 int32 Selection(lua_State* L,const TCHAR* Name,bool Set)
 {
     auto* C=WowLuaApi::GetContext(L); if(!C) return 0;
@@ -934,17 +1037,75 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
         else lua_pushnil(S);
         return 1;
     });
-    RegisterPanel(L,"GetNumSkillLines",[](lua_State* S)->int { lua_pushinteger(S,Skills(GetContext(S)).Num()); return 1; });
-    RegisterPanel(L,"GetSkillLineInfo",[](lua_State* S)->int {
-        const auto Rows=Skills(GetContext(S)); const int32 I=luaL_checkinteger(S,1)-1;
-        if(!Rows.IsValidIndex(I)) { lua_pushstring(S,""); lua_pushnil(S); lua_pushnil(S); for(int32 N=0;N<10;++N) lua_pushinteger(S,0); return 13; } const auto& R=Rows[I];
-        lua_pushstring(S,TCHAR_TO_UTF8(*R.Name)); lua_pushnil(S); lua_pushnil(S); lua_pushinteger(S,R.Rank); lua_pushinteger(S,R.Temporary); lua_pushinteger(S,R.Permanent); lua_pushinteger(S,R.Max); lua_pushboolean(S,R.Abandonable);
-        lua_pushnil(S); lua_pushnil(S); lua_pushinteger(S,0); lua_pushinteger(S,0); lua_pushstring(S,TCHAR_TO_UTF8(*R.Description)); return 13;
+    RegisterPanel(L, "GetNumSkillLines", [](lua_State* State) -> int {
+        lua_pushinteger(State, SkillRows(GetContext(State)).Num());
+        return 1;
     });
-    RegisterPanel(L,"GetSkillLineDescription",[](lua_State* S)->int { const auto Rows=Skills(GetContext(S)); const int32 I=luaL_checkinteger(S,1)-1; lua_pushstring(S,TCHAR_TO_UTF8(*(Rows.IsValidIndex(I)?Rows[I].Description:FString()))); return 1; });
-    RegisterPanel(L,"SetSelectedSkill",[](lua_State* S)->int { return Selection(S,TEXT("skill"),true); });
-    RegisterPanel(L,"GetSelectedSkill",[](lua_State* S)->int { return Selection(S,TEXT("skill"),false); });
-    RegisterPanel(L,"GetAdjustedSkillPoints",[](lua_State* S)->int { const auto Rows=Skills(GetContext(S)); int32 Points=0; for(const auto& Row:Rows) Points+=Row.Temporary; lua_pushinteger(S,Points); return 1; });
+    RegisterPanel(L, "GetSkillLineInfo", [](lua_State* State) -> int {
+        const int32 Index = luaL_checkinteger(State, 1);
+        const auto Rows = SkillRows(GetContext(State));
+        const FSkillRow* Row = Index > 0 && Rows.IsValidIndex(Index - 1) ? &Rows[Index - 1] : nullptr;
+        if (Row) lua_pushstring(State, TCHAR_TO_UTF8(*(Row->Category ? Row->Category->Name : Row->Skill->Name)));
+        else lua_pushnil(State);
+        if (Row && Row->Category) lua_pushinteger(State, 1); else lua_pushnil(State);
+        if (Row && Row->bExpanded) lua_pushinteger(State, 1); else lua_pushnil(State);
+        lua_pushinteger(State, Row ? Row->Rank : 0);
+        lua_pushinteger(State, 0);
+        lua_pushinteger(State, Row ? Row->Modifier : 0);
+        lua_pushinteger(State, Row ? Row->Maximum : 0);
+        if (Row && Row->bAbandonable) lua_pushinteger(State, 1); else lua_pushnil(State);
+        lua_pushnil(State);
+        lua_pushnil(State);
+        lua_pushinteger(State, Row ? Row->MinLevel : 0);
+        lua_pushinteger(State, Row ? Row->CostIndex : 0);
+        if (Row && Row->Category) return 12;
+        if (Row && Row->Skill) lua_pushstring(State, TCHAR_TO_UTF8(*Row->Skill->Description)); else lua_pushnil(State);
+        return 13;
+    });
+    RegisterPanel(L, "GetSkillLineDescription", [](lua_State* State) -> int {
+        const int32 Index = luaL_checkinteger(State, 1);
+        const auto Rows = SkillRows(GetContext(State));
+        if (Index > 0 && Rows.IsValidIndex(Index - 1) && Rows[Index - 1].Skill)
+            lua_pushstring(State, TCHAR_TO_UTF8(*Rows[Index - 1].Skill->Description));
+        else lua_pushliteral(State, "");
+        return 1;
+    });
+    RegisterPanel(L, "CollapseSkillHeader", [](lua_State* State) -> int { return SetSkillHeader(State, true); });
+    RegisterPanel(L, "ExpandSkillHeader", [](lua_State* State) -> int { return SetSkillHeader(State, false); });
+    RegisterPanel(L, "SetSelectedSkill", [](lua_State* State) -> int {
+        const int32 Index = luaL_checkinteger(State, 1);
+        auto* Context = GetContext(State);
+        if (!Context) return 0;
+        const auto Rows = SkillRows(Context);
+        const auto* Skill = Index > 0 && Rows.IsValidIndex(Index - 1) ? Rows[Index - 1].Skill : nullptr;
+        SkillPanel(*Context).SelectedId = Skill ? Skill->Id : 0;
+        return 0;
+    });
+    RegisterPanel(L, "GetSelectedSkill", [](lua_State* State) -> int {
+        const auto* Context = GetContext(State);
+        const uint32 Id = Context && Context->SkillPanel ? Context->SkillPanel->SelectedId : 0;
+        const auto Rows = SkillRows(Context);
+        const int32 Index = Rows.IndexOfByPredicate([&](const auto& Row) { return Row.Skill && Row.Skill->Id == Id; });
+        lua_pushinteger(State, Index + 1);
+        return 1;
+    });
+    RegisterPanel(L, "GetAdjustedSkillPoints", [](lua_State* State) -> int {
+        const auto* Player = SkillPlayer(GetContext(State));
+        lua_pushinteger(State, Player ? Player->GetField(PlayerField::CHARACTER_POINTS2) : 0);
+        return 1;
+    });
+    RegisterPanel(L, "AbandonSkill", [](lua_State* State) -> int {
+        const int32 Index = luaL_checkinteger(State, 1);
+        auto* Context = GetContext(State);
+        if (!Context || !Context->ConnectionManager || Context->ConnectionManager->GetState() != EWowSessionState::WorldInGame) return 0;
+        const auto Rows = SkillRows(Context);
+        if (Index <= 0 || !Rows.IsValidIndex(Index - 1) || !Rows[Index - 1].bAbandonable) return 0;
+        const uint32 Id = Rows[Index - 1].Skill->Id;
+        TArray<uint8> Packet;
+        Packet.Append(reinterpret_cast<const uint8*>(&Id), sizeof(Id));
+        Context->ConnectionManager->SendRawPacket(0x0202, Packet);
+        return 0;
+    });
     RegisterPanel(L,"SetGuildRosterSelection",[](lua_State* S)->int { return Selection(S,TEXT("guild"),true); });
     RegisterPanel(L,"GetGuildRosterSelection",[](lua_State* S)->int { return Selection(S,TEXT("guild"),false); });
     RegisterPanel(L,"GetAccountExpansionLevel",[](lua_State* S)->int { lua_pushinteger(S,2); return 1; });
@@ -971,7 +1132,26 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"Screenshot",[](lua_State* S)->int { FScreenshotRequest::RequestScreenshot(false); return 0; });
     RegisterPanel(L,"IsPlayerResolutionAvailable",[](lua_State* S)->int { const auto* Settings=UGameUserSettings::GetGameUserSettings(); lua_pushboolean(S,Settings && Settings->GetScreenResolution().X>=640); return 1; });
 }
+void WowLuaApi::UpdateSkillPanel(lua_State* L)
+{
+    auto* Context = GetContext(L);
+    const auto* Player = SkillPlayer(Context);
+    if (!Player || !Context->EventSystem) return;
+    auto& Panel = SkillPanel(*Context);
+    TArray<uint32, TInlineAllocator<385>> Fields;
+    Fields.Reserve(385);
+    for (uint16 Offset = 0; Offset < 128 * 3; ++Offset)
+        Fields.Add(Player->GetField(PlayerField::SKILL_INFO + Offset));
+    Fields.Add(Player->GetLevel());
+    if (Panel.PlayerGuid == Player->Guid && Panel.Fields == Fields) return;
+    if (Panel.PlayerGuid != Player->Guid) Panel.SelectedId = 0;
+    Panel.PlayerGuid = Player->Guid;
+    Panel.Fields = MoveTemp(Fields);
+    Panel.Collapsed.Reset();
+    Context->EventSystem->FireEvent(TEXT("SKILL_LINES_CHANGED"));
+}
 #else
+void WowLuaApi::UpdateSkillPanel(lua_State*) {}
 uint32 WowLuaApi::QuestJournalId(FWowLuaContext*, int32) { return 0; }
 int32 WowLuaApi::QuestJournalIndex(FWowLuaContext*, uint32) { return 0; }
 int WowLuaApi::SetQuestItemTooltip(lua_State*, int64, bool) { return 0; }

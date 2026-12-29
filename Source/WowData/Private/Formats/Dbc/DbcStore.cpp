@@ -590,6 +590,7 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
         TaxiNodesDbc.LoadPaths(Parser);
 
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SkillLine.dbc"),Parser)) SpellBookDbc.LoadSkills(Parser);
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SkillLineCategory.dbc"), Parser)) SpellBookDbc.LoadSkillCategories(Parser);
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SpellDuration.dbc"),Parser)) SpellDbc.LoadTimes(Parser,false);
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SpellCastTimes.dbc"),Parser)) SpellDbc.LoadTimes(Parser,true);
     MapUiDbc.Load(Mpq);
@@ -657,7 +658,7 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
         {
             FFaction F; F.Id=Parser.GetUInt(I,0); F.Index=int32(Parser.GetUInt(I,1)); F.Parent=Parser.GetUInt(I,18); F.Name=Parser.GetString(I,23); F.Description=Parser.GetString(I,40);
             for(int32 N=0;N<4;++N) { F.Races[N]=Parser.GetUInt(I,2+N); F.Classes[N]=Parser.GetUInt(I,6+N); F.Base[N]=int32(Parser.GetUInt(I,10+N)); }
-            if(F.Index>=0 && F.Index<128) UiFactions.Add(MoveTemp(F));
+            if (F.Id && F.Index >= -1 && F.Index < 128) UiFactions.Add(MoveTemp(F));
         }
     }
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\CurrencyTypes.dbc"),Parser) && Parser.GetFieldCount()>=4)

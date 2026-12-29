@@ -227,6 +227,13 @@ void WowLuaApi::RegisterUnitApi(lua_State* L)
         lua_pushnumber(S, Bonus);
         return 1;
     });
+    RegisterUnit(L, "GetMaxCombatRatingBonus", [](lua_State* State) -> int {
+        const int32 Rating = CombatRatingIndex(State);
+        // 12340 applies this ceiling only to the three crit-taken ratings (15–17 in Lua).
+        constexpr double ResilienceCap = 0x1.080000Bp+5;
+        lua_pushnumber(State, Rating >= 14 && Rating <= 16 ? ResilienceCap : -1.0);
+        return 1;
+    });
     RegisterUnit(L,"GetArmorPenetration",[](lua_State* S)->int { lua_settop(S,0); lua_pushstring(S,"player"); lua_pushnumber(S,Float(S,PlayerField::BASE+0x037C)); return 1; });
     RegisterUnit(L,"GetHonorCurrency",[](lua_State* S)->int { lua_settop(S,0); lua_pushstring(S,"player"); lua_pushinteger(S,Field(S,PlayerField::BASE+0x0469)); return 1; });
     RegisterUnit(L,"GetArenaCurrency",[](lua_State* S)->int { lua_settop(S,0); lua_pushstring(S,"player"); lua_pushinteger(S,Field(S,PlayerField::BASE+0x046A)); return 1; });

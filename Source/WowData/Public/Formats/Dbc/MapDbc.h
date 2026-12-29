@@ -14,6 +14,7 @@ struct FMapDbcEntry
     int32 TimeOfDayOverride = -1; // 62, minutes; -1 uses the realm clock
     uint32 ExpansionID;   // 63
     uint32 MaxPlayers;    // 65
+    float MinimapIconScale = 1.f; // 58
 };
 
 class WOWDATA_API FMapDbc

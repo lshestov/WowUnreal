@@ -1423,6 +1423,25 @@ static int LF_TextureBlendMode(lua_State* L)
     const char* Mode=luaL_checkstring(L,2); lua_pushstring(L,Mode); lua_setfield(L,1,"__blendMode"); ApplyTextureStyle(L); return 0;
 }
 
+static bool IsBattlefieldMinimapBaseTile(lua_State* L, const FWowFrameManager& Frames)
+{
+    constexpr TCHAR MapName[] = TEXT("BattlefieldMinimap");
+    lua_getfield(L, 1, "__name");
+    const char* RegionName = lua_tostring(L, -1);
+    const FString Name = RegionName ? UTF8_TO_TCHAR(RegionName) : TEXT("");
+    lua_pop(L, 1);
+    if (!Name.StartsWith(MapName, ESearchCase::CaseSensitive)) return false;
+
+    const FString Suffix = Name.Mid(UE_ARRAY_COUNT(MapName) - 1);
+    const int32 Index = FCString::Atoi(*Suffix);
+    if (Index < 1 || Index > 12 || Suffix != FString::FromInt(Index)) return false;
+
+    lua_getfield(L, 1, "__parentHandle");
+    const int64 ParentHandle = lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    return Frames.GetFrameName(ParentHandle) == MapName;
+}
+
 // Texture region methods
 static int LF_TextureSetTexture(lua_State* L)
 {
@@ -1485,7 +1504,9 @@ static int LF_TextureSetTexture(lua_State* L)
 	{
 		// First, try to find this texture region by name (from XML Texture name="Foo")
         const FString Path=UTF8_TO_TCHAR(TexturePath);
-        if(Path.StartsWith(TEXT("Interface\\WorldMap\\"),ESearchCase::IgnoreCase) && !WowMapUi::View(Ctx).ApplyingArt && !Ctx->FrameManager->IsUITextureCached(Path))
+        // Stock Zone Map OnShow lays out its icons immediately over these 12 tiles.
+        if (Path.StartsWith(TEXT("Interface\\WorldMap\\"), ESearchCase::IgnoreCase) && !WowMapUi::View(Ctx).ApplyingArt &&
+            !Ctx->FrameManager->IsUITextureCached(Path) && !IsBattlefieldMinimapBaseTile(L, *Ctx->FrameManager))
         {
             lua_getfield(L,1,"__mapArtQueued"); const bool Queued=lua_toboolean(L,-1)!=0; lua_pop(L,1);
             if(!Queued) {lua_pushboolean(L,1); lua_setfield(L,1,"__mapArtQueued"); lua_pushvalue(L,1); WowMapUi::View(Ctx).PendingArt.Add(luaL_ref(L,LUA_REGISTRYINDEX));}

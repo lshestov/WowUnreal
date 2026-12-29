@@ -3595,6 +3595,8 @@ struct FWowGameplayProbe
             if (WorldObject) Step->TryGetBoolField(TEXT("left"), bLeftClick);
             const bool RightButton = Mailbox || Readable || (WorldObject && !bLeftClick);
             const bool ThroughSlate = WorldObject || RightButton || Op==TEXT("click_world_unit_slate");
+            bool bGroundSpell = false;
+            if (Op == TEXT("click_world_unit_slate")) Step->TryGetBoolField(TEXT("groundSpell"), bGroundSpell);
             if (PendingWorldClick)
             {
                 if (!bWorldClickReleased)
@@ -3620,8 +3622,15 @@ struct FWowGameplayProbe
                     bWorldClickReleased=true;
                     return;
                 }
-                Done=WorldObject || (Mailbox ? Handler.CurrentMailboxGuid==PendingWorldClick : Readable ? Handler.ItemText.Guid==PendingWorldClick :
+                Done = bGroundSpell ? !Connection->HasPendingGroundSpell() :
+                    WorldObject || (Mailbox ? Handler.CurrentMailboxGuid==PendingWorldClick : Readable ? Handler.ItemText.Guid==PendingWorldClick :
                     C.TargetGuid==PendingWorldClick && uint64(Connection->GetTargetGuid())==PendingWorldClick);
+                if (bGroundSpell && !Done)
+                {
+                    Failure = TEXT("Viewport click did not place the pending ground spell");
+                    Finish(C,false);
+                    return;
+                }
                 if (!Done && Readable) return;
                 if (!Done)
                 {
@@ -3637,6 +3646,12 @@ struct FWowGameplayProbe
             }
             else
             {
+                if (bGroundSpell && !Connection->HasPendingGroundSpell())
+                {
+                    Failure = TEXT("A ground spell must be pending before the viewport click");
+                    Finish(C,false);
+                    return;
+                }
                 const uint32 Entry=Step->GetIntegerField(TEXT("entry"));
                 bool IncludeDead=false; Step->TryGetBoolField(TEXT("includeDead"),IncludeDead);
                 int32 Width=0,Height=0;
@@ -3652,6 +3667,23 @@ struct FWowGameplayProbe
                     if ((Readable || WorldObject) && !Entity->IsGameObject()) continue;
                     const bool bGameObject = Mailbox || Readable || WorldObject;
                     if (!bGameObject && !IncludeDead && Entity->GetHealth()<=0) continue;
+                    if (bGroundSpell)
+                    {
+                        if (Unit.Key != C.TargetGuid) continue;
+                        const FVector Center = Unit.Value->GetActorLocation();
+                        FHitResult Ground;
+                        const FCollisionQueryParams Params(SCENE_QUERY_STAT(ProbeGroundClick), false, C.GetPawn());
+                        const FVector Vertical = FVector::UpVector * 300.0;
+                        if (!C.GetWorld()->LineTraceSingleByChannel(Ground, Center + Vertical, Center - Vertical, ECC_WorldStatic, Params)) continue;
+                        FVector2D Pixel;
+                        if (!C.ProjectWorldLocationToScreen(Ground.ImpactPoint, Pixel) ||
+                            Pixel.X < 0 || Pixel.X >= Width || Pixel.Y < 0 || Pixel.Y >= Height ||
+                            C.UIManager->GetFrameManager()->HitTestFrames(Pixel.X, Pixel.Y) >= 0) continue;
+                        // Resolve a mouse pixel only. Normal viewport input performs the actual ground trace and cast.
+                        Guid = Unit.Key;
+                        Pointer = Pixel;
+                        break;
+                    }
                     const auto* Body=FindObjectFast<UBoxComponent>(Unit.Value.Get(),bGameObject?TEXT("GameObjectSelection"):TEXT("UnitSelection"));
                     const bool bWmo = WorldObject && Unit.Value->ActorHasTag(TEXT("WowGameObjectWmo"));
                     if (!Body && !bWmo) continue;
@@ -3725,7 +3757,7 @@ struct FWowGameplayProbe
                     if (Op==TEXT("hover_world_unit") || Op==TEXT("hover_world_mailbox") || Op==TEXT("hover_world_object")) Done=true;
                     else
                     {
-                        if (!WorldObject && (Mailbox ? Handler.CurrentMailboxGuid!=0 : Readable ? Handler.ItemText.Guid != 0 : C.TargetGuid==Guid))
+                        if (!bGroundSpell && !WorldObject && (Mailbox ? Handler.CurrentMailboxGuid!=0 : Readable ? Handler.ItemText.Guid != 0 : C.TargetGuid==Guid))
                         {
                             Failure=Mailbox?TEXT("Close the inbox before verifying a world mailbox click"):Readable?TEXT("Close the current page before clicking the world object"):
                                 TEXT("Clear or change the target before verifying a world click");
@@ -3921,9 +3953,22 @@ struct FWowGameplayProbe
         }
         else if (Op==TEXT("approach"))
         {
-            const auto* Actor=C.SpawnedEntityActors.Find(C.TargetGuid);
-            double Range=3; Step->TryGetNumberField(TEXT("range"),Range);
-            if (Actor && IsValid(*Actor)) Done=Walk(C,(*Actor)->GetActorLocation(),Range);
+            bool bWhileInCombat = false;
+            Step->TryGetBoolField(TEXT("whileInCombat"), bWhileInCombat);
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            constexpr uint32 InCombat = 0x00080000u; // UNIT_FLAG_IN_COMBAT in build 12340
+            if (bWhileInCombat && Player && !(Player->GetUnitFlags() & InCombat))
+            {
+                if (auto* Character = Cast<ACharacter>(C.GetPawn()))
+                    Character->GetCharacterMovement()->StopMovementImmediately();
+                Done = true;
+            }
+            else
+            {
+                const auto* Actor=C.SpawnedEntityActors.Find(C.TargetGuid);
+                double Range=3; Step->TryGetNumberField(TEXT("range"),Range);
+                if (Actor && IsValid(*Actor)) Done=Walk(C,(*Actor)->GetActorLocation(),Range);
+            }
         }
         else if (Op==TEXT("remember_position") || Op==TEXT("assert_position_unchanged") || Op==TEXT("wait_position_changed"))
         {
@@ -4159,6 +4204,21 @@ struct FWowGameplayProbe
                 UE_LOG(LogTemp,Log,TEXT("GameplayProbe: contact %s entry=%u travel=%.3f feet=%s hit=%s"),
                     *Step->GetStringField(TEXT("label")),ActualEntry,Measured,*Feet.ToString(),*GetNameSafe(Hit.GetComponent()));
             if (!Camera && !Done) { Failure=TEXT("Player did not stop against the expected object"); Finish(C,false); return; }
+        }
+        else if (Op == TEXT("inspect_pet_identity"))
+        {
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            const uint64 PetGuid = Player ? Player->GetField64(UnitField::SUMMON) : 0;
+            const auto* Pet = Handler.EntityManager.FindUnit(PetGuid);
+            if (!Player || !Pet || !PetGuid) return;
+            const uint32 PetNumber = Pet->GetField(UnitField::PETNUMBER);
+            Done = Pet->Entry == uint32(Step->GetIntegerField(TEXT("entry"))) &&
+                (PetNumber != 0) == Step->GetBoolField(TEXT("hasPetNumber"));
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("petGuid"), FString::Printf(TEXT("%llu"), PetGuid));
+            Row->SetNumberField(TEXT("petNumber"), PetNumber);
+            Row->SetNumberField(TEXT("entry"), Pet->Entry);
+            Inspections->SetObjectField(Step->GetStringField(TEXT("label")), Row);
         }
         else if (Op == TEXT("inspect_pet_control"))
         {
@@ -5348,7 +5408,11 @@ struct FWowGameplayProbe
         }
         else if (Op == TEXT("click_frame") && Step->HasTypedField<EJson::Boolean>(TEXT("nativeMouse")) && Step->GetBoolField(TEXT("nativeMouse")))
         {
-            const FString Name = Step->GetStringField(TEXT("name"));
+            FString Name, Global;
+            if (Step->TryGetStringField(TEXT("nameFromGlobal"), Global))
+                Name = C.UIManager->GetLuaVM()->GetGlobalString(Global);
+            else
+                Name = Step->GetStringField(TEXT("name"));
             FString Button = TEXT("LeftButton");
             Step->TryGetStringField(TEXT("button"), Button);
             if (Button != TEXT("LeftButton") && Button != TEXT("RightButton"))

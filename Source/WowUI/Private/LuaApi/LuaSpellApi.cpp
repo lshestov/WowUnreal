@@ -11,13 +11,22 @@
 
 struct FWowSpellBookView
 {
-    struct FTab { FString Name,Texture; int32 Offset=0,Count=0,HighestOffset=0,HighestCount=0; };
+    struct FTab { FString Name,Texture; uint32 Skill = 0; int32 Offset=0,Count=0,HighestOffset=0,HighestCount=0; };
     TArray<FTab> Tabs;
     TArray<uint32> Spells;
     TArray<int32> HighestSlots;
     TSet<uint32> Known;
     uint8 Class=0,Race=0;
 };
+struct FWowPetSpellBookView
+{
+    uint64 Guid = 0;
+    uint8 Race = 0;
+    uint8 Class = 0;
+    TArray<uint32> KnownSpells;
+    TArray<uint32> Spells;
+};
+
 #if __has_include("lua.h")
 extern "C" {
 #include "lua.h"
@@ -107,7 +116,7 @@ FWowSpellBookView* Book(FWowLuaContext* C)
     {
         auto& Ids=Groups[Key];
         Ids.Sort([&](uint32 A,uint32 Z){ const auto* X=D.Spells().GetById(A); const auto* Y=D.Spells().GetById(Z); const int32 Name=X->SpellName.Compare(Y->SpellName,ESearchCase::IgnoreCase); if(Name) return Name<0; const int32 RankX=ProgressionRank(*X),RankY=ProgressionRank(*Y); const uint32 RX=RankX?RankX:X->SpellLevel,RY=RankY?RankY:Y->SpellLevel; return RX==RY?A<Z:RX<RY; });
-        FWowSpellBookView::FTab Tab; Tab.Name=TEXT("General"); Tab.Texture=TEXT("Interface\\Icons\\Ability_Kick");
+        FWowSpellBookView::FTab Tab; Tab.Skill=Key; Tab.Name=TEXT("General"); Tab.Texture=TEXT("Interface\\Icons\\Ability_Kick");
         if(const auto* Skill=D.SpellBook().Skill(Key)) { Tab.Name=Skill->Name; if(const auto* Icon=D.SpellIcons().GetById(Skill->Icon)) Tab.Texture=Icon->TexturePath; }
         Tab.Offset=B->Spells.Num(); Tab.Count=Ids.Num(); B->Spells.Append(Ids); B->Tabs.Add(MoveTemp(Tab));
     }
@@ -129,6 +138,64 @@ const FWowPetActionBarState* ActivePetBook(const FWowLuaContext* Context)
     return Packets && Packets->HasOrdinaryPetActionBar() ? &Packets->PetActionBar : nullptr;
 }
 
+const FWowPetSpellBookView* PetBook(FWowLuaContext* Context)
+{
+    const auto* Bar = ActivePetBook(Context);
+    const auto& Dbc = FDbcStore::Get();
+    // Both the spell flags and the skill sort order arrive in LoadDeferred.
+    if (!Bar || !Dbc.IsDeferredLoaded()) return nullptr;
+    const auto* Player = Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    const uint8 Race = Player ? Player->GetRaceId() : 0;
+    const uint8 Class = Player ? Player->GetClassId() : 0;
+    if (const auto* View = Context->PetSpellBook.Get();
+        View && View->Guid == Bar->PetGuid && View->Race == Race && View->Class == Class &&
+        View->KnownSpells == Bar->KnownSpells) return View;
+
+    Context->PetSpellBook = MakeShared<FWowPetSpellBookView>();
+    auto& View = *Context->PetSpellBook;
+    View.Guid = Bar->PetGuid;
+    View.Race = Race;
+    View.Class = Class;
+    View.KnownSpells = Bar->KnownSpells;
+
+    struct FDisplaySpell
+    {
+        const FSpellDbcEntry* Spell;
+        int32 Tab;
+        uint32 Rank;
+    };
+    const auto* PlayerBook = Book(Context);
+    TArray<FDisplaySpell, TInlineAllocator<32>> Display;
+    for (const uint32 Id : View.KnownSpells)
+    {
+        const auto* Spell = Dbc.Spells().GetById(Id);
+        // 12340 applies these two visibility flags to the learned pet list.
+        // A visible passive still belongs in the book.
+        if (!Spell || (Spell->Attributes & 0x80) || (Spell->AttributesEx4 & 0x8000)) continue;
+
+        int32 Tab = 0;
+        if (PlayerBook)
+        {
+            const uint32 Skill = Dbc.SpellBook().DisplaySkill(Id, Race, Class);
+            Tab = PlayerBook->Tabs.IndexOfByPredicate([Skill](const auto& Entry) { return Entry.Skill == Skill; });
+            if (Tab == INDEX_NONE) Tab = PlayerBook->Tabs.Num();
+        }
+        const int32 Rank = ProgressionRank(*Spell);
+        Display.Add({Spell, Tab, Rank > 0 ? uint32(Rank) : Spell->SpellLevel});
+    }
+    Display.StableSort([](const FDisplaySpell& A, const FDisplaySpell& B)
+    {
+        if (A.Tab != B.Tab) return A.Tab < B.Tab;
+        const int32 Name = A.Spell->SpellName.Compare(B.Spell->SpellName, ESearchCase::IgnoreCase);
+        if (Name) return Name < 0;
+        if (A.Rank && B.Rank) return A.Rank < B.Rank;
+        return A.Spell->Rank.Compare(B.Spell->Rank, ESearchCase::IgnoreCase) < 0;
+    });
+    View.Spells.Reserve(Display.Num());
+    for (const auto& Entry : Display) View.Spells.Add(Entry.Spell->ID);
+    return &View;
+}
+
 bool HasPetSpell(const FWowPetActionBarState& Bar, uint32 Spell)
 {
     return Bar.KnownSpells.Contains(Spell) || Bar.ActionSlots.ContainsByPredicate([Spell](const FWowPetActionSlot& Slot) {
@@ -145,15 +212,20 @@ uint32 Resolve(lua_State* L,int32 Index=1)
     auto* C=WowLuaApi::GetContext(L);
     if(UsesPetSpellbook(L, Index))
     {
-        const int32 Slot=luaL_checkinteger(L,Index)-1;
-        const auto* Spells=C && C->ConnectionManager?&C->ConnectionManager->PacketHandler.PetActionBar.KnownSpells:nullptr;
-        return Spells && Spells->IsValidIndex(Slot)?(*Spells)[Slot]:0;
+        const double Number = luaL_checknumber(L, Index);
+        const auto* View = PetBook(C);
+        if (!View || !(Number >= 1 && Number < View->Spells.Num() + 1.0)) return 0;
+        return View->Spells[static_cast<int32>(Number) - 1];
     }
     if(lua_type(L,Index+1)==LUA_TSTRING && FCStringAnsi::Stricmp(lua_tostring(L,Index+1),"spell")==0)
     {
         const int32 Slot=luaL_checkinteger(L,Index)-1; auto* B=Book(C); return B && B->Spells.IsValidIndex(Slot)?B->Spells[Slot]:0;
     }
-    if(lua_isnumber(L,Index)) return lua_tointeger(L,Index);
+    if (lua_isnumber(L, Index))
+    {
+        const double Number = lua_tonumber(L, Index);
+        return Number >= 1 && Number <= MAX_uint32 ? static_cast<uint32>(Number) : 0;
+    }
     const FString Name=UTF8_TO_TCHAR(luaL_optstring(L,Index,"")); uint32 Found=0;
     if(C && C->ConnectionManager) for(uint32 Id:C->ConnectionManager->PacketHandler.KnownSpells)
         if(const auto* Spell=FDbcStore::Get().Spells().GetById(Id); Spell && Spell->SpellName.Equals(Name,ESearchCase::IgnoreCase)) Found=FMath::Max(Found,Id);
@@ -162,9 +234,9 @@ uint32 Resolve(lua_State* L,int32 Index=1)
 
 uint32 ResolvePetAutocastSpell(lua_State* L)
 {
-    const auto* Bar = ActivePetBook(WowLuaApi::GetContext(L));
-    if (!Bar) return 0;
     if (lua_isnumber(L, 1)) return UsesPetSpellbook(L, 1) ? Resolve(L) : 0;
+    const auto* View = PetBook(WowLuaApi::GetContext(L));
+    if (!View) return 0;
     if (lua_type(L, 1) != LUA_TSTRING) return 0;
 
     FString Name = UTF8_TO_TCHAR(lua_tostring(L, 1));
@@ -173,7 +245,7 @@ uint32 ResolvePetAutocastSpell(lua_State* L)
     const auto Lookup = [&](const FString& SpellName, const FString& Rank)
     {
         const FSpellDbcEntry* Best = nullptr;
-        for (uint32 Id : Bar->KnownSpells)
+        for (uint32 Id : View->Spells)
         {
             const auto* Spell = FDbcStore::Get().Spells().GetById(Id);
             if (!Spell || !Spell->SpellName.Equals(SpellName, ESearchCase::IgnoreCase) ||
@@ -346,6 +418,22 @@ int SpellInfo(lua_State* L)
     return 9;
 }
 
+int SpellLink(lua_State* L)
+{
+    const uint32 Id = Resolve(L);
+    const auto* Spell = FDbcStore::Get().Spells().GetById(Id);
+    if (!Spell || (Spell->Attributes & 0x180) == 0x180)
+    {
+        lua_pushnil(L);
+        lua_pushnil(L);
+        return 2;
+    }
+    const FString Link = FString::Printf(TEXT("|cff71d5ff|Hspell:%u|h[%s]|h|r"), Id, *Spell->SpellName);
+    lua_pushstring(L, TCHAR_TO_UTF8(*Link));
+    lua_pushnil(L);
+    return 2;
+}
+
 int SpellName(lua_State* L)
 {
     const auto* S=FDbcStore::Get().Spells().GetById(Resolve(L));
@@ -515,6 +603,25 @@ int WowLuaApi::SetSpellTooltip(lua_State* L)
     auto* C=GetContext(L); if(!C || !C->FrameManager) return 0;
     const uint32 Id=Resolve(L,2); lua_getfield(L,1,"__handle"); const int64 H=lua_tointeger(L,-1); lua_pop(L,1);
     const auto* P=C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr;
+    if (UsesPetSpellbook(L, 2))
+    {
+        const auto* Bar = ActivePetBook(C);
+        const auto* Pet = Bar && C->EntityManager ? C->EntityManager->FindUnit(Bar->PetGuid) : nullptr;
+        FString CooldownText;
+        if (Bar && Id && !Bar->HeldSpellCooldowns.Contains(Id))
+        {
+            const auto* Cooldown = Bar->SpellCooldowns.Find(Id);
+            const double Remaining = Cooldown ? Cooldown->Remaining(FPlatformTime::Seconds()) : 0.0;
+            if (Remaining > 0.0)
+                CooldownText = FormatTooltipDuration(L, TEXT("ITEM_COOLDOWN_TIME"),
+                    Remaining >= 60.0 ? FMath::CeilToInt(Remaining) : FMath::FloorToInt(Remaining));
+        }
+        C->FrameManager->TooltipSetSpell(H, Id, Pet ? Pet->GetLevel() : 1, false, nullptr,
+            ETooltipSpellStyle::Default, CooldownText);
+        if (Id) lua_pushinteger(L, 1);
+        else lua_pushnil(L);
+        return 1;
+    }
     C->FrameManager->TooltipSetSpell(H,Id,P?P->GetLevel():1); return 0;
 }
 int WowLuaApi::SetShapeshiftTooltip(lua_State* L)
@@ -632,9 +739,9 @@ int WowLuaApi::PushCursorSpellInfo(lua_State* L, uint32 SpellId)
     const auto* Player = Book(Context);
     int32 Slot = Player ? Player->Spells.Find(SpellId) : INDEX_NONE;
     bool bPet = false;
-    if (Slot == INDEX_NONE && Context && Context->ConnectionManager)
+    if (Slot == INDEX_NONE)
     {
-        Slot = Context->ConnectionManager->PacketHandler.PetActionBar.KnownSpells.Find(SpellId);
+        if (const auto* View = PetBook(Context)) Slot = View->Spells.Find(SpellId);
         bPet = Slot != INDEX_NONE;
     }
     lua_pushliteral(L, "spell");
@@ -766,6 +873,7 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         lua_pushinteger(S,T.Offset); lua_pushinteger(S,T.Count); lua_pushinteger(S,T.HighestOffset); lua_pushinteger(S,T.HighestCount); return 6;
     });
     RegisterSpell(L,"GetSpellName",SpellName); RegisterSpell(L,"GetSpellTexture",SpellTexture);
+    RegisterSpell(L, "GetSpellLink", SpellLink);
     RegisterSpell(L, "IsUsableSpell", [](lua_State* S) -> int
     {
         auto* Context = GetContext(S);
@@ -801,16 +909,16 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
     });
     RegisterSpell(L, "HasPetSpells", [](lua_State* S) -> int
     {
-        const auto* Context = GetContext(S);
-        const auto* Bar = ActivePetBook(Context);
-        if (!Bar || Bar->KnownSpells.IsEmpty())
+        auto* Context = GetContext(S);
+        const auto* View = PetBook(Context);
+        if (!View || View->Spells.IsEmpty())
         {
             lua_pushnil(S);
             lua_pushnil(S);
             return 2;
         }
         const auto* Player = Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
-        lua_pushinteger(S, Bar->KnownSpells.Num());
+        lua_pushinteger(S, View->Spells.Num());
         lua_pushstring(S, Player && Player->GetClassId() == 9 ? "DEMON" : "PET");
         return 2;
     });
@@ -843,7 +951,7 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
     });
     RegisterSpell(L,"FindSpellBookSlotByID",[](lua_State* S)->int {
         const uint32 Id=luaL_checkinteger(S,1); auto* C=GetContext(S); int32 Slot=INDEX_NONE;
-        if(lua_toboolean(S,2)!=0) { if(C && C->ConnectionManager) Slot=C->ConnectionManager->PacketHandler.PetActionBar.KnownSpells.Find(Id); }
+        if (lua_toboolean(S, 2)) { if (const auto* View = PetBook(C)) Slot = View->Spells.Find(Id); }
         else if(const auto* B=Book(C)) Slot=B->Spells.Find(Id);
         if(Slot==INDEX_NONE) lua_pushnil(S); else lua_pushinteger(S,Slot+1); return 1;
     });
@@ -888,7 +996,8 @@ void WowLuaApi::RegisterSpellApi(lua_State* L)
         const uint64 Target = bCastOnSelf
             ? Context->ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid
             : WowModifiedClicks::ActionTarget(S, 0);
-        if (!bCastOnSelf || Target) Context->ConnectionManager->SendCastSpell(Spell, static_cast<int64>(Target));
+        if (UsesPetSpellbook(S, 1)) Context->ConnectionManager->CastPetBookSpell(Spell, Target);
+        else if (!bCastOnSelf || Target) Context->ConnectionManager->SendCastSpell(Spell, static_cast<int64>(Target));
         return 0;
     });
     RegisterSpell(L,"GetNumShapeshiftForms",[](lua_State* S)->int { lua_pushinteger(S,Forms(GetContext(S)).Num()); return 1; });

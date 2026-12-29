@@ -94,7 +94,22 @@ int Join(lua_State* L)
 {
     auto* N=Connection(L); if(!N) return 0;
     FString Name=UTF8_TO_TCHAR(luaL_checkstring(L,1)); const FString Password=UTF8_TO_TCHAR(luaL_optstring(L,2,"")); const int32 Window=luaL_optinteger(L,3,1); uint32 Id=0; int32 Number=0;
-    if(const auto* D=Definition(Name))
+    const auto* ChannelDefinition = Definition(Name);
+    const auto* Existing = ChannelDefinition
+        ? N->PacketHandler.Channels.FindByPredicate([ChannelDefinition](const FWowChannel& Channel) { return Channel.Id == ChannelDefinition->Id; })
+        : N->PacketHandler.FindChannel(Name);
+    if (Existing)
+    {
+        if (Existing->Leaving) return 0;
+        const FString ChannelName = Short(*Existing);
+        // Joining an existing channel only subscribes the selected chat window.
+        if (Window >= 1 && Window <= 10)
+            WowLuaApi::SetUiPreference(L, WindowKey(Window, ChannelName), 1);
+        lua_pushinteger(L, Existing->Id);
+        lua_pushstring(L, TCHAR_TO_UTF8(*ChannelName));
+        return 2;
+    }
+    if(const auto* D=ChannelDefinition)
     {
         const auto* Area=Zone(L); if(!Area) return 0;
         if((D->Flags&0x10) && !(Area->Flags&8)) return 0;
@@ -102,6 +117,8 @@ int Join(lua_State* L)
     }
     if(!N->JoinChannel(Name,Password,Id,Number,Window)) return 0;
     if(Id==1 || Id==2 || Id==22) WowLuaApi::SetUiPreference(L,FString::Printf(TEXT("builtinChannelEnabled%u"),Id),1);
+    // A newly joined custom channel can still have a saved, disabled General filter.
+    if (Id == 0 && Window <= 1) WowLuaApi::SetUiPreference(L, WindowKey(1, Name), 1);
     lua_pushinteger(L,Id); lua_pushstring(L,TCHAR_TO_UTF8(*Name)); return 2;
 }
 int ConfigureWindow(lua_State* L,bool Add)
@@ -132,6 +149,24 @@ void UpdateBuiltin(lua_State* L)
     }
 }
 }
+void WowLuaApi::ResetChatWindowChannelFilters(lua_State* L)
+{
+    // Reset restores only DBC default channels to General. Existing server
+    // memberships stay connected and the normal zone update handles auto-join.
+    for (uint32 Id : {1u, 2u, 22u})
+    {
+        if (const auto* Def = Definition(Id); Def && (Def->Flags & 1))
+            SetUiPreference(L, FString::Printf(TEXT("builtinChannelEnabled%u"), Id), 1);
+    }
+    const auto* N = Connection(L);
+    if (!N) return;
+    for (const auto& Channel : N->PacketHandler.Channels)
+    {
+        const auto* Def = Definition(Channel.Id);
+        if (!Def || !(Def->Flags & 1)) SetUiPreference(L, WindowKey(1, Short(Channel)), 0);
+    }
+}
+
 void WowLuaApi::RegisterChannelApi(lua_State* L)
 {
     Register(L,"JoinChannelByName",Join); Register(L,"JoinTemporaryChannel",Join); Register(L,"JoinPermanentChannel",Join);
@@ -214,5 +249,6 @@ void WowLuaApi::UpdateChannels(lua_State* L)
 }
 #else
 void WowLuaApi::RegisterChannelApi(lua_State*) {}
+void WowLuaApi::ResetChatWindowChannelFilters(lua_State*) {}
 void WowLuaApi::UpdateChannels(lua_State*) {}
 #endif

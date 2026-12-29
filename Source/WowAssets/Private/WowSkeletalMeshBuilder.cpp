@@ -344,12 +344,24 @@ USkeletalMesh* FWowSkeletalMeshBuilder::CreateSkeletalMesh(const FM2Data& Data, 
 	// Component socket lookups use this map, not the mesh-only socket array.
 	SkelMesh->RebuildSocketMap();
 	UWowPortraitCameraData* Portrait=nullptr;
-	for(const auto& View:Data.Cameras) if(View.Type==0)
+	for(const auto& View:Data.Cameras)
 	{
-		Portrait=NewObject<UWowPortraitCameraData>(SkelMesh);
-		Portrait->Position=FVector(View.Position.Y,View.Position.X,View.Position.Z)*FWowCoordinate::SCALE;
-		Portrait->Target=FVector(View.Target.Y,View.Target.X,View.Target.Z)*FWowCoordinate::SCALE;
-		Portrait->SquareFovDegrees=View.HorizontalFovDegrees(1.f); break;
+		if(View.Type!=0 && View.Type!=1) continue;
+		if(!Portrait) Portrait=NewObject<UWowPortraitCameraData>(SkelMesh);
+		const FVector Eye=FVector(View.Position.Y,View.Position.X,View.Position.Z)*FWowCoordinate::SCALE;
+		const FVector Target=FVector(View.Target.Y,View.Target.X,View.Target.Z)*FWowCoordinate::SCALE;
+		if(View.Type==0 && !Portrait->SquareFovDegrees)
+		{
+			Portrait->Position=Eye;
+			Portrait->Target=Target;
+			Portrait->SquareFovDegrees=View.HorizontalFovDegrees(1.f);
+		}
+		if(View.Type==1 && !Portrait->PaperDollFov)
+		{
+			Portrait->PaperDollPosition=Eye;
+			Portrait->PaperDollTarget=Target;
+			Portrait->PaperDollFov=View.Fov;
+		}
 	}
 
 	const FReferenceSkeleton& RefSkel = Skeleton->GetReferenceSkeleton();

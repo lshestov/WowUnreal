@@ -1,0 +1,310 @@
+{
+  "description": "Temporary non-GM warrior checks original Skill and Reputation header buttons, stable selected and watched identities, and watch/unwatch packets.",
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "initial-reputations",
+      "direction": "rx",
+      "opcode": "0122",
+      "minBytes": 644,
+      "maxBytes": 644
+    },
+    {
+      "name": "no-faction-packets-for-collapsing",
+      "phase": "header-clicks",
+      "direction": "tx",
+      "opcode": "0318",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-watch-request",
+      "phase": "watch-stormwind",
+      "direction": "tx",
+      "opcode": "0318",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "no-watch-request-while-collapsing",
+      "phase": "watch-collapsed",
+      "direction": "tx",
+      "opcode": "0318",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-unwatch-request",
+      "phase": "unwatch-stormwind",
+      "direction": "tx",
+      "opcode": "0318",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "no-reputation-mutations",
+      "direction": "tx",
+      "opcode": "0317",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-skill-unlearn",
+      "direction": "tx",
+      "opcode": "0202",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "exactly-two-watch-transmissions",
+      "direction": "tx",
+      "opcode": "0318",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "no-at-war-mutations",
+      "direction": "tx",
+      "opcode": "0125",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and SkillFrame and ReputationFrame and GetNumFactions()>0 and GetNumSkillLines()>0",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='WARRIOR')\nLoadBindings(0)\nassert(GetBindingAction('K')=='TOGGLECHARACTER1' and GetBindingAction('U')=='TOGGLECHARACTER2')\nQAGroup={}\nfunction QAGroup.FindFaction(id)\n    for i=1,GetNumFactions() do if select(14,GetFactionInfo(i))==id then return i,GetFactionInfo(i) end end\nend\nfunction QAGroup.ReputationRow(id,expand)\n    local index=QAGroup.FindFaction(id)\n    if not index then return false end\n    for i=1,NUM_FACTIONS_DISPLAYED do\n        local row=_G['ReputationBar'..i]\n        if row and row.index==index and row:IsVisible() then\n            local button=expand and _G[row:GetName()..'ExpandOrCollapseButton'] or row\n            if button:IsVisible() then QAGroupClick=button:GetName(); return true end\n        end\n    end\n    return false\nend"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE header-clicks')"
+    },
+    {
+      "op": "input_key",
+      "name": "K",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "K",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SkillFrame:IsVisible()",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "01-skill-expanded"
+    },
+    {
+      "op": "lua",
+      "code": "QAGroup.skillCount=GetNumSkillLines()\nlocal label=SkillTypeLabel1\nassert(label:IsVisible() and label.isExpanded and select(2,GetSkillLineInfo(1)), 'SkillFrame must display a live category header')\nQAGroup.firstHeader=GetSkillLineInfo(1)\nQAGroup.visibleCategories=0\nfor i=1,QAGroup.skillCount do if select(2,GetSkillLineInfo(i)) then QAGroup.visibleCategories=QAGroup.visibleCategories+1 end end\nassert(QAGroup.visibleCategories>0 and QAGroup.skillCount>QAGroup.visibleCategories)"
+    },
+    {
+      "op": "click_frame",
+      "name": "SkillTypeLabel1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumSkillLines()<QAGroup.skillCount and SkillTypeLabel1:IsVisible() and not SkillTypeLabel1.isExpanded",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "name": "SkillTypeLabel1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumSkillLines()==QAGroup.skillCount and SkillTypeLabel1.isExpanded",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "name": "SkillFrameCollapseAllButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumSkillLines()==QAGroup.visibleCategories and not SkillFrameCollapseAllButton.isExpanded",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-skill-collapsed"
+    },
+    {
+      "op": "click_frame",
+      "name": "SkillFrameCollapseAllButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumSkillLines()==QAGroup.skillCount",
+      "timeout": 10
+    },
+    {
+      "op": "input_key",
+      "name": "U",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "U",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ReputationFrame:IsVisible() and not SkillFrame:IsVisible()",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "03-reputation-expanded"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAGroup.ReputationRow(469,true)",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "QAGroup.repCount=GetNumFactions(); assert(QAGroup.FindFaction(72),'Stormwind is visible before collapsing Alliance')\nlocal entry=QAGroup.FindFaction(72)\nlocal key=\"FACTION_STANDING_LABEL\"..select(3,GetFactionInfo(entry))\nlocal expected=assert(_G[key])\nassert(expected=='Friendly')\nfor i=1,NUM_FACTIONS_DISPLAYED do\n    local row=_G[\"ReputationBar\"..i]\n    if row and row.index==entry and row:IsVisible() then\n        local label=_G[row:GetName()..\"ReputationBarFactionStanding\"]\n        print('QA_STANDING',key,expected,label:GetText(),row.standingText)\n        assert(label:IsShown() and label:GetText()==expected and row.standingText==expected)\n        return\n    end\nend\nerror('Stormwind standing label missing')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAGroupClick"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAGroup.FindFaction(72) and QAGroup.ReputationRow(469,true) and GetNumFactions()<QAGroup.repCount",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "04-reputation-collapsed"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAGroupClick"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumFactions()==QAGroup.repCount and QAGroup.ReputationRow(72,false)",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAGroupClick"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ReputationDetailFrame:IsVisible() and select(14,GetFactionInfo(GetSelectedFaction()))==72",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE watch-stormwind')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ReputationDetailMainScreenCheckBox"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetWatchedFactionInfo()==GetFactionInfo(QAGroup.FindFaction(72)) and select(12,GetFactionInfo(QAGroup.FindFaction(72)))",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE watch-collapsed')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAGroup.ReputationRow(469,true)",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAGroupClick"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAGroup.FindFaction(72) and GetSelectedFaction()==0 and not ReputationDetailFrame:IsVisible() and GetWatchedFactionInfo() and QAGroup.ReputationRow(469,true)",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAGroupClick"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumFactions()==QAGroup.repCount and QAGroup.ReputationRow(72,false)",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAGroupClick"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ReputationDetailFrame:IsVisible() and ReputationDetailMainScreenCheckBox:GetChecked()",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "05-reputation-watched"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE unwatch-stormwind')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ReputationDetailMainScreenCheckBox"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not GetWatchedFactionInfo()",
+      "timeout": 10
+    },
+    {
+      "op": "input_key",
+      "name": "U",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "U",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not ReputationFrame:IsVisible()",
+      "timeout": 10
+    }
+  ]
+}

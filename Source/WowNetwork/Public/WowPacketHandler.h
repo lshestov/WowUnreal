@@ -882,6 +882,8 @@ public:
     const FWowPetActionSlot* GetControlledVehicleActionSlot(int32 Index) const;
     bool RequestControlledVehicleCast(int32 Slot, uint8 Counter, uint64 TargetGuid, const FVector* Ground = nullptr,
         const struct FWowVehicleSpellTrajectory* Trajectory = nullptr);
+    bool CanTargetPetGroundSpell(uint64 Caster, uint32 Spell) const;
+    bool RequestPetGroundCast(uint64 Caster, uint32 Spell, uint8 Counter, uint64 Target, const FVector& Position);
     bool IsControlledVehicleCastPending(uint8 Counter, uint32 Spell) const;
 
     // Events
@@ -1780,8 +1782,11 @@ private:
 
     // ── Pet system handlers ─────────────────────────────────────────────────
     void HandlePetSpells(FPacketReader& R);
-    struct FVehicleCastRequest { uint64 Caster = 0; uint32 Spell = 0; double Expires = 0.; };
-    TMap<uint8, FVehicleCastRequest> VehicleCastRequests;
+    struct FControlledCastRequest { uint64 Caster = 0; uint32 Spell = 0; double Expires = 0.; };
+    TMap<uint8, FControlledCastRequest> ControlledCastRequests;
+    bool SendControlledSpellCast(const FSpellDbcEntry& Spell, uint8 Counter, uint64 SelectedGuid,
+        const FVector* Ground, const FWowVehicleSpellTrajectory* Trajectory);
+    bool IsControlledSpellCastPending(uint8 Counter, uint32 Spell) const;
     void HandlePetLearnedSpell(FPacketReader& R);
     void HandlePetUnlearnedSpell(FPacketReader& R);
     void HandlePetSpellNotice(FPacketReader& R, bool bLearned);

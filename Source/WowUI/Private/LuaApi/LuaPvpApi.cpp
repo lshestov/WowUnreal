@@ -307,6 +307,12 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
     Reg(L,"JoinBattlefield",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const auto* B=Selected(C); if(!H || !B || !Eligible(C,*B)) return 0; const int32 I=luaL_optinteger(S,1,0)-1; if(B->Type==4) {if(I>=0 && I<3 && H->Pvp.List.Vendor) Send(C,0x358,FWire().Add(H->Pvp.List.Vendor).Add(uint8(I)).Add(uint8(Bool(S,2))).Add(uint8(Bool(S,3)))); return 0;} const uint32 Instance=I>=0 && H->Pvp.List.Type==B->Id && H->Pvp.List.Instances.IsValidIndex(I)?H->Pvp.List.Instances[I]:0; Send(C,0x2EE,FWire().Add(H->Pvp.List.Type==B->Id?H->Pvp.List.Vendor:uint64(0)).Add(B->Id).Add(Instance).Add(uint8(Bool(S,2)))); return 0;});
     Reg(L,"JoinArena",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const int32 Slot=luaL_checkinteger(S,1)-1; if(H && Slot>=0 && Slot<3) Send(C,0x358,FWire().Add(H->Pvp.List.Vendor).Add(uint8(Slot)).Add(uint8(Bool(S,2))).Add(uint8(Bool(S,3)))); return 0;});
     Reg(L,"GetBattlefieldStatus",[](lua_State* S)->int {const auto* Q=Queue(GetContext(S),luaL_checkinteger(S,1)); if(!Q || !Q->Status) {lua_pushstring(S,"none"); return 1;} lua_pushstring(S,Q->Status==1?"queued":Q->Status==2?"confirm":"active"); String(S,QueueName(Q)); lua_pushinteger(S,Q->Instance); lua_pushinteger(S,Q->Min); lua_pushinteger(S,Q->Max); lua_pushinteger(S,Q->Arena); Flag(S,Q->Rated); return 7;});
+    Reg(L, "GetBattlefieldMapIconScale", [](lua_State* State) -> int {
+        const auto* Queue = Active(GetContext(State));
+        const auto* Map = FDbcStore::Get().Maps().GetById(Queue ? Queue->Map : 0);
+        lua_pushnumber(State, Map ? Map->MinimapIconScale : 1.0);
+        return 1;
+    });
     Reg(L,"GetBattlefieldEstimatedWaitTime",[](lua_State* S)->int {const auto* Q=Queue(GetContext(S),luaL_checkinteger(S,1)); lua_pushinteger(S,Q?Q->Wait:0); return 1;});
     Reg(L,"GetBattlefieldTimeWaited",[](lua_State* S)->int {const auto* Q=Queue(GetContext(S),luaL_checkinteger(S,1)); lua_pushnumber(S,Q && Q->Status==1?double(Q->Elapsed)+Elapsed(Q):0); return 1;});
     Reg(L,"GetBattlefieldPortExpiration",[](lua_State* S)->int {const auto* Q=Queue(GetContext(S),luaL_checkinteger(S,1)); lua_pushnumber(S,Q && Q->Status==2?FMath::Max(0.,double(Q->Expiry)-Elapsed(Q))/1000.:0); return 1;});

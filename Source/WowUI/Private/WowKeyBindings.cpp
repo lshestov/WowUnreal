@@ -58,6 +58,7 @@ const TArray<FBinding>& Defaults()
         {"TOGGLEACHIEVEMENT", "Y", EKeys::Y, TEXT("ToggleAchievementFrame()")},
         {"TOGGLESTATISTICS", "SHIFT-Y", {}, TEXT("ToggleAchievementFrame(1)")},
         {"TOGGLECURRENCY", "", {}, TEXT("ToggleCharacter('TokenFrame')")},
+        {"TOGGLEBATTLEFIELDMINIMAP", "SHIFT-M", {}, TEXT("ToggleBattlefieldMinimap()")},
         {"OPENCHAT","ENTER",EKeys::Enter},{"TOGGLEGAMEMENU","ESCAPE",EKeys::Escape},{"TARGETNEARESTENEMY","TAB",EKeys::Tab},
         {"TARGETLASTHOSTILE","G",EKeys::G},{"ASSISTTARGET","F",EKeys::F},{"TARGETLASTTARGET","",{}},
         {"TARGETPREVIOUSENEMY","SHIFT-TAB",{}},{"TARGETNEARESTFRIEND","CTRL-TAB",{}},

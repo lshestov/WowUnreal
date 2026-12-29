@@ -16,6 +16,7 @@ bool FMapDbc::Load(const FDbcParser& Parser)
         E.Flags        = Parser.GetUInt(i, 3);
         E.Name         = Parser.GetString(i, 5);
         E.LoadingScreenID = Parser.GetUInt(i, 57);
+        E.MinimapIconScale = Parser.GetFloat(i, 58);
         E.LinkedZone   = Parser.GetUInt(i, 22);
         E.TimeOfDayOverride = static_cast<int32>(Parser.GetUInt(i, 62));
         E.ExpansionID  = Parser.GetUInt(i, 63);

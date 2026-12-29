@@ -1,0 +1,213 @@
+{
+  "description": "Reproduce the original outdoor Zone Map OnShow, then verify the 12340 Shift+M route without opening the full map.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and WorldMapFrame and WorldMapZoneMinimapDropDownButton",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local _,kind=IsInInstance(); assert(kind=='none' and GetCVar('showBattlefieldMinimap')=='0','Use a fresh outdoor offline HUD profile')"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "WorldMapFrame:IsVisible() and WorldMapZoneMinimapDropDownButton:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldMapZoneMinimapDropDownButton"
+    },
+    {
+      "op": "lua",
+      "code": "assert(DropDownList1:IsVisible(), 'The real Zone Map dropdown did not open')\nfor i=1,DropDownList1.numButtons or 0 do\n    local row = _G['DropDownList1Button'..i]\n    if row and row:IsVisible() and row.value=='2' and row:GetText()==BATTLEFIELD_MINIMAP_SHOW_ALWAYS then\n        QAShowZoneMapButton=row:GetName()\n        break\n    end\nend\nassert(QAShowZoneMapButton,'The original Always Show option is missing')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAShowZoneMapButton"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not WorldMapFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-zone-map-after-always-show"
+    },
+    {
+      "op": "lua",
+      "code": "local zone=assert(GetMapInfo())\nassert(NUM_WORLDMAP_DETAIL_TILES==12)\nfor i=1,12 do\n    local tile=assert(_G['BattlefieldMinimap'..i])\n    assert(tile:IsVisible() and not tile.__mapArtQueued, 'Missing zone tile on first show: '..i)\n    assert(tile:GetTexture():find(zone..i..'$',1), 'Wrong zone tile: '..i)\n    assert(math.abs(tile:GetAlpha()-(1-BattlefieldMinimapOptions.opacity))<0.015)\nend"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap12",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap9",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap10",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap11",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap8",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap7",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap6",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap5",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap4",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap3",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap2",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BattlefieldMinimap1",
+      "requirePaintedTexture": true
+    },
+    {
+      "op": "lua",
+      "code": "local iconApi = type(GetBattlefieldMapIconScale)\nlocal tabVisible = BattlefieldMinimapTab and BattlefieldMinimapTab:IsVisible()\nlocal zone = GetMapInfo()\nprint(('QA_ZONE_MINIMAP cvar=%s zone=%s iconApi=%s tabVisible=%s'):format(GetCVar('showBattlefieldMinimap'),tostring(zone),iconApi,tostring(tabVisible)))\nassert(GetCVar('showBattlefieldMinimap')=='2' and zone, 'Always Show must select the current outdoor zone')\nassert(BattlefieldMinimap and BattlefieldMinimap:IsVisible() and tabVisible, 'The map must complete OnShow and display its tab')\nassert(GetBattlefieldMapIconScale()==1, 'Outdoor map uses the original 1.0 icon scale')\nlocal tex=BattlefieldMinimap1:GetTexture()\nassert(type(tex)=='string' and tex:find(zone,1,true), 'The current zone tile did not load')\nassert(math.abs(BattlefieldMinimap1:GetAlpha()-(1-BattlefieldMinimapOptions.opacity))<0.015, 'The map did not finish applying its saved opacity')\nlocal pois=GetNumMapLandmarks()\nif pois>0 then\n    assert(NUM_BATTLEFIELDMAP_POIS>=pois and BattlefieldMinimapPOI1, 'The zone POI loop did not finish')\nend\nassert(GetBindingAction('SHIFT-M')=='TOGGLEBATTLEFIELDMINIMAP' and GetBindingAction('M')=='TOGGLEWORLDMAP')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not BattlefieldMinimap:IsVisible() and GetCVar('showBattlefieldMinimap')=='0' and not WorldMapFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "BattlefieldMinimap:IsVisible() and BattlefieldMinimapTab:IsVisible() and GetCVar('showBattlefieldMinimap')=='2' and not WorldMapFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-zone-map-reopened-with-shift-m"
+    },
+    {
+      "op": "lua",
+      "code": "local zone=assert(GetMapInfo())\nassert(NUM_WORLDMAP_DETAIL_TILES==12)\nfor i=1,12 do\n    local tile=assert(_G['BattlefieldMinimap'..i])\n    assert(tile:IsVisible() and not tile.__mapArtQueued, 'Missing zone tile on first show: '..i)\n    assert(tile:GetTexture():find(zone..i..'$',1), 'Wrong zone tile: '..i)\n    assert(math.abs(tile:GetAlpha()-(1-BattlefieldMinimapOptions.opacity))<0.015)\nend"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not BattlefieldMinimap:IsVisible() and GetCVar('showBattlefieldMinimap')=='0'",
+      "timeout": 8
+    }
+  ]
+}

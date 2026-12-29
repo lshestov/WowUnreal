@@ -287,7 +287,7 @@ void WowChatColors::RegisterLua(lua_State* L)
 #endif
 }
 
-void WowChatColors::Publish(lua_State* L, FWowEventSystem& Events)
+void WowChatColors::Publish(lua_State* L, FWowEventSystem& Events, bool bPublishDefaultClassColors)
 {
 #if __has_include("lua.h")
     if (!L) return;
@@ -296,7 +296,8 @@ void WowChatColors::Publish(lua_State* L, FWowEventSystem& Events)
         const int32 Saved = WowLuaApi::GetUiPreference(L, PreferenceKey(Color), Color.RGB);
         PublishColor(Events, Color, Saved >= 0 && Saved <= 0xFFFFFF ? uint32(Saved) : Color.RGB);
         const int32 ClassColor = WowLuaApi::GetUiPreference(L, ClassPreferenceKey(Color), INDEX_NONE);
-        if (ClassColor == 0 || ClassColor == 1) PublishClassColor(Events, Color, ClassColor == 1);
+        if (ClassColor == 0 || ClassColor == 1 || bPublishDefaultClassColors)
+            PublishClassColor(Events, Color, ClassColor == 1);
     }
 #endif
 }

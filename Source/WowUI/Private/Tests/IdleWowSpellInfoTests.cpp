@@ -74,8 +74,10 @@ bool FHudSpellInfo::RunTest(const FString&)
     )LUA")));
 
     Packets.PetActionBar.KnownSpells.Add(3110);
-    TestTrue(TEXT("A pet spellbook slot without a pet has no range fields"), Lua.ExecuteString(TEXT("assert(select('#',GetSpellInfo(1,'pet'))==7)")));
+    TestTrue(TEXT("A cached spell list without an active pet bar exposes no visible spellbook slots"),
+        Lua.ExecuteString(TEXT("assert(not GetSpellInfo(1,'pet'))")));
     Player.SetField(UnitField::SUMMON, 2);
+    Packets.PetActionBar.PetGuid = 2;
     auto& Pet = Entities.PromoteToTyped(2, WowTypeMask::OBJECT | WowTypeMask::UNIT);
     Pet.SetField(UnitField::LEVEL, 1);
     TestTrue(TEXT("The pet spellbook uses the actual pet rather than the owning player"), Lua.ExecuteString(TEXT(R"LUA(

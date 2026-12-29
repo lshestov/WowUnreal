@@ -12,6 +12,15 @@ bool FSpellBookDbc::LoadSkills(const FDbcParser& P)
     }
     return true;
 }
+bool FSpellBookDbc::LoadSkillCategories(const FDbcParser& P)
+{
+    if (!P.IsValid() || P.GetFieldCount() < 19) return false;
+    SkillCategories.Reset();
+    for (uint32 Row = 0; Row < P.GetRecordCount(); ++Row)
+        SkillCategories.Add(P.GetUInt(Row, 0), {int32(P.GetUInt(Row, 18)), P.GetString(Row, 1)});
+    return true;
+}
+
 bool FSpellBookDbc::LoadAbilities(const FDbcParser& P)
 {
     if(!P.IsValid() || P.GetFieldCount()<5) return false;
@@ -29,9 +38,23 @@ bool FSpellBookDbc::LoadRaceClassInfo(const FDbcParser& P)
 {
     if(!P.IsValid() || P.GetFieldCount()<8) return false;
     RaceClassInfo.Reset();
-    for(uint32 I=0;I<P.GetRecordCount();++I) RaceClassInfo.FindOrAdd(P.GetUInt(I,1)).Add({P.GetUInt(I,2),P.GetUInt(I,3),P.GetUInt(I,4)});
+    for (uint32 Row = 0; Row < P.GetRecordCount(); ++Row)
+        RaceClassInfo.FindOrAdd(P.GetUInt(Row, 1)).Add({P.GetUInt(Row, 2), P.GetUInt(Row, 3),
+            P.GetUInt(Row, 4), P.GetUInt(Row, 5), P.GetUInt(Row, 7)});
     return true;
 }
+const FSpellBookDbc::FSkillInfo* FSpellBookDbc::SkillInfo(uint32 SkillId, uint8 Race, uint8 Class) const
+{
+    const auto* Infos = RaceClassInfo.Find(SkillId);
+    if (!Infos) return nullptr;
+    const uint32 RaceBit = Race >= 1 && Race <= 32 ? 1u << (Race - 1) : 0;
+    const uint32 ClassBit = Class >= 1 && Class <= 32 ? 1u << (Class - 1) : 0;
+    return Infos->FindByPredicate([&](const FSkillInfo& Info)
+    {
+        return (!Info.RaceMask || (Info.RaceMask & RaceBit)) && (!Info.ClassMask || (Info.ClassMask & ClassBit));
+    });
+}
+
 uint32 FSpellBookDbc::DisplaySkill(uint32 Spell,uint8 Race,uint8 Class) const
 {
     const uint32 RaceBit=Race>=1 && Race<=32?1u<<(Race-1):0,ClassBit=Class>=1 && Class<=32?1u<<(Class-1):0;

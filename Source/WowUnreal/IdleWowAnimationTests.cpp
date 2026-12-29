@@ -91,6 +91,10 @@ bool FIdleWowRuntimeAnimations::RunTest(const FString& Parameters)
         TestTrue(TEXT("Authored camera changes model axes and metres exactly once"),Portrait->Position.Equals(FVector(-40,60,190),.001));
         TestTrue(TEXT("Authored portrait target retains its independent pivot"),Portrait->Target.Equals(FVector(3,6,186),.001));
         TestTrue(TEXT("Captured portraits retain the square render target's horizontal FOV"),FMath::IsNearlyEqual(Portrait->SquareFovDegrees,31.819805f,.0001f));
+        TestTrue(TEXT("Camera 1 keeps its own pose and original FOV until the paper doll aspect is known"),
+            Portrait->PaperDollPosition.Equals(FVector(0,1000,200),.001) &&
+            Portrait->PaperDollTarget.Equals(FVector(0,0,200),.001) &&
+            FMath::IsNearlyEqual(Portrait->PaperDollFov,.6f,.0001f));
     }
     auto* Player = World->SpawnActor<AWowPlayerCharacter>();
     Player->GetMesh()->SetSkeletalMesh(Mesh);

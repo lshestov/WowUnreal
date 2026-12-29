@@ -100,6 +100,7 @@ bool UWowConnectionManager::SendVehicleActionBarSlot(int32 SlotIndex, int64 InTa
     const auto* Spell = VehicleSpell(Slot);
     if (!Spell) return false;
     const uint64 Selected = uint64(InTargetGuid ? InTargetGuid : TargetGuid);
+    if (PendingPetGroundSpell) CancelGroundSpell();
     if (const auto* Missile = FDbcStore::Get().Spells().GetMissile(Spell->MissileId); Missile && (Missile->Flags & 1u))
     {
         const auto* Base = PacketHandler.EntityManager.Find(PacketHandler.PetActionBar.PetGuid);
@@ -124,7 +125,38 @@ bool FWowPacketHandler::RequestControlledVehicleCast(int32 Index, uint8 Counter,
 {
     const auto* Slot = GetControlledVehicleActionSlot(Index);
     const auto* Spell = VehicleSpell(Slot);
-    if (!Spell || !OnSendPacket.IsBound()) return false;
+    return Spell && SendControlledSpellCast(*Spell, Counter, SelectedGuid, Ground, Trajectory);
+}
+
+bool FWowPacketHandler::CanTargetPetGroundSpell(uint64 Caster, uint32 Spell) const
+{
+    if (!HasOrdinaryPetActionBar() || PetActionBar.PetGuid != Caster) return false;
+    const auto* Pet = EntityManager.Find(Caster);
+    if (!Pet || !Pet->IsUnit() || Pet->GetHealth() <= 0) return false;
+
+    const auto* Definition = FDbcStore::Get().Spells().GetById(Spell);
+    if (!Definition || (Definition->Attributes & 0x40) || !(Definition->AttributesEx4 & 0x20) ||
+        !(Definition->Targets & TargetDestination)) return false;
+
+    return PetActionBar.KnownSpells.Contains(Spell) ||
+        PetActionBar.ActionSlots.ContainsByPredicate([Spell](const FWowPetActionSlot& Slot)
+        {
+            return Slot.IsSpell() && Slot.ActionId == Spell;
+        });
+}
+
+bool FWowPacketHandler::RequestPetGroundCast(uint64 Caster, uint32 Spell, uint8 Counter, uint64 Target, const FVector& Position)
+{
+    if (!CanTargetPetGroundSpell(Caster, Spell)) return false;
+    const auto* Definition = FDbcStore::Get().Spells().GetById(Spell);
+    return SendControlledSpellCast(*Definition, Counter, Target, &Position, nullptr);
+}
+
+bool FWowPacketHandler::SendControlledSpellCast(const FSpellDbcEntry& Definition, uint8 Counter, uint64 SelectedGuid,
+    const FVector* Ground, const FWowVehicleSpellTrajectory* Trajectory)
+{
+    if (!OnSendPacket.IsBound()) return false;
+    const auto* Spell = &Definition;
     const auto* Base = EntityManager.Find(PetActionBar.PetGuid);
     const auto* Missile = FDbcStore::Get().Spells().GetMissile(Spell->MissileId);
     const bool bNeedsTrajectory = Missile && (Missile->Flags & 1u);
@@ -172,7 +204,7 @@ bool FWowPacketHandler::RequestControlledVehicleCast(int32 Index, uint8 Counter,
         if (Ground) AppendVehicleGround(Packet, *Ground);
     }
 
-    VehicleCastRequests.Add(Counter, {Base->Guid, Spell->ID, FPlatformTime::Seconds() + 30.});
+    ControlledCastRequests.Add(Counter, {Base->Guid, Spell->ID, FPlatformTime::Seconds() + 30.});
     CastFailures.Remove(Base->Guid);
     OnSendPacket.Execute(WowOpcode::CMSG_PET_CAST_SPELL, Packet);
     return true;
@@ -180,7 +212,12 @@ bool FWowPacketHandler::RequestControlledVehicleCast(int32 Index, uint8 Counter,
 
 bool FWowPacketHandler::IsControlledVehicleCastPending(uint8 Counter, uint32 Spell) const
 {
-    const auto* Request = VehicleCastRequests.Find(Counter);
-    return Request && Request->Spell == Spell && Request->Caster == PetActionBar.PetGuid && HasControlledVehicleActionBar()
-        && Request->Expires > FPlatformTime::Seconds();
+    return HasControlledVehicleActionBar() && IsControlledSpellCastPending(Counter, Spell);
+}
+
+bool FWowPacketHandler::IsControlledSpellCastPending(uint8 Counter, uint32 Spell) const
+{
+    const auto* Request = ControlledCastRequests.Find(Counter);
+    return Request && Request->Spell == Spell && Request->Caster == PetActionBar.PetGuid &&
+        (HasControlledVehicleActionBar() || HasOrdinaryPetActionBar()) && Request->Expires > FPlatformTime::Seconds();
 }

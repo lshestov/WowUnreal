@@ -103,3 +103,24 @@ For each key, the last old color and the first new one bound the response in des
 | Off again | 60 | 39.921–39.927 | 60 | 39 |
 
 On EB62AC763F9F the last interval had 39 matched frames in hardware-composed independent flip. Median input to ETW display was 38.973 ms, with 15.048 ms to Present and 23.946 ms from Present to display. Medians are calculated independently. The other intervals bound input latency but do not support a comparison between settings. The first two series ran in background windows in Composed Flip. The last series ran in the foreground for all 60 trials. Keyboard focus was not recorded separately. A `-fullscreen` launch used a maximized window (`gxWindow=1`, `gxMaximize=1`). The 120 Hz request left the signal unchanged at 143.979 Hz. Exclusive hardware selection remains unverified.
+
+### Foreground comparison in both orders
+
+On EEDD321373A1 two D3D12 runs alternated `gxFixLag` in opposite orders at
+143.979 Hz. Each run kept the same process, VSync at interval one and
+the window in the foreground for all three blocks of 60 key presses.
+All 360 reactions were observed. For 336 the first changed desktop
+frame also had a unique ETW match in independent flip.
+
+| Order | Median WM_KEYDOWN to first changed desktop frame by block (ms) | ETW matches by block | On minus off (ms) |
+| --- | --- | --- | --- |
+| Off, on, off | 40.810–40.816 / 34.406–34.412 / 40.670–40.677 | 50 / 55 / 57 | −6.341 to −6.328 |
+| On, off, on | 34.071–34.078 / 40.598–40.606 / 34.185–34.192 | 58 / 59 / 57 | −6.479 to −6.462 |
+
+These bounds reflect timestamp uncertainty. Compare the middle block
+to the mean of the outer two. The matched frames put most of the
+difference after Present (medians of 24.05–24.25 ms off and 17.90–18.02 ms
+on). On this display and workload, enabling the option shortened the
+time to the first desktop change by about 6.4 ms. This measurement
+excludes the keyboard hardware and panel response. It does not establish
+a physical refresh-rate change.

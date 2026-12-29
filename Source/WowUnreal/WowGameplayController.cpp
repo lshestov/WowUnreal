@@ -6747,6 +6747,7 @@ void AWowGameplayController::RefreshPetPower(uint64 UpdatedGuid, bool bRefreshPe
     const uint64 PetGuid = Entities.GetLocalPetGuid();
     if (UpdatedGuid && UpdatedGuid != PetGuid && UpdatedGuid != Entities.LocalPlayerGuid) return;
 
+    ConnectionManager->RefreshPetActionCursor();
     const auto* Pet = PetGuid ? Entities.FindUnit(PetGuid) : nullptr;
     if (!Pet)
     {

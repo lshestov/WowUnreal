@@ -7,6 +7,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowPetCommands, Log, All);
 namespace
 {
 constexpr uint32 PetSpellIdMask = 0x00FFFFFFu;
+constexpr uint32 SpellAllowsClientTargeting = 0x20;
+constexpr uint32 DestinationTarget = 0x40;
 constexpr uint32 PetActionIdentityMask = 0x3FFFFFFFu;
 constexpr uint32 UnitFlagPossessed = 0x01000000u;
 constexpr uint32 UnitFlagStunned = 0x00040000u;
@@ -137,6 +139,17 @@ void UWowConnectionManager::SendPetActionBarSlot(int32 SlotIndex, int64 InTarget
     if (Slot) SendPetAction(*Slot, InTargetGuid ? InTargetGuid : TargetGuid, SlotIndex);
 }
 
+void UWowConnectionManager::CastPetBookSpell(uint32 SpellId, uint64 Target)
+{
+    if (!PacketHandler.HasOrdinaryPetActionBar() || !PacketHandler.PetActionBar.KnownSpellActions.Contains(SpellId)) return;
+    const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId);
+    if (!Spell || (Spell->Attributes & 0x40)) return;
+
+    FWowPetActionSlot ManualCast;
+    ManualCast.SetPackedData((uint32(WowPetActionType::PASSIVE) << 24) | SpellId);
+    SendPetAction(ManualCast, Target ? Target : TargetGuid, INDEX_NONE);
+}
+
 void UWowConnectionManager::SendPetCommand(uint8 ActionType, uint32 ActionId, uint64 Target)
 {
     const bool bOrder = ActionType == WowPetActionType::COMMAND && ActionId <= WowPetCommand::ATTACK;
@@ -156,6 +169,22 @@ void UWowConnectionManager::SendPetAction(const FWowPetActionSlot& Action, uint6
     auto& Bar = PacketHandler.PetActionBar;
     if (State != EWowSessionState::WorldInGame || !PacketHandler.OnSendPacket.IsBound() ||
         !Bar.PetGuid || !CanUsePetAction(Action)) return;
+
+    if (Action.IsSpell() && PacketHandler.HasOrdinaryPetActionBar())
+    {
+        const auto* Spell = FDbcStore::Get().Spells().GetById(Action.ActionId);
+        if (Spell && (Spell->AttributesEx4 & SpellAllowsClientTargeting) && (Spell->Targets & DestinationTarget))
+        {
+            if (!PacketHandler.CanTargetPetGroundSpell(Bar.PetGuid, Action.ActionId)) return;
+            CancelFriendlySpell();
+            PendingVehicleGroundSlot = INDEX_NONE;
+            PendingVehicleGroundCaster = 0;
+            PendingGroundSpell = Action.ActionId;
+            PendingPetGroundSpell.Emplace(FPendingPetGroundSpell{Bar.PetGuid, Target});
+            OnCursorChanged.Broadcast();
+            return;
+        }
+    }
 
     if (!Action.IsSpell() && (!Action.IsCommand() || Action.ActionId != WowPetCommand::ATTACK)) Target = 0;
     TArray<uint8> Payload;
@@ -196,6 +225,8 @@ TOptional<FWowPetActionSlot> UWowConnectionManager::GetCursorPetAction() const
 void UWowConnectionManager::RefreshPetActionCursor()
 {
     if (CursorPayload.Type == ECursorPayloadType::PetAction && !HasCursorPetActionPayload()) ClearCursorPayload();
+    if (PendingPetGroundSpell && !PacketHandler.CanTargetPetGroundSpell(PendingPetGroundSpell->Caster, PendingGroundSpell))
+        CancelGroundSpell();
 }
 
 void UWowConnectionManager::HoldPetAction(const FWowPetActionSlot& Action)

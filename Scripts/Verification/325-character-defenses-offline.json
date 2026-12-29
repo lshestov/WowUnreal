@@ -1,0 +1,60 @@
+{
+  "description": "Reproduce the stock Defenses dropdown regression and verify the Resilience row and mouseover tooltip.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and PaperDollFrame and PlayerStatFrameLeftDropDownButton",
+      "timeout": 30
+    },
+    {
+      "op": "input_key",
+      "name": "C",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "C",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PaperDollFrame:IsVisible() and PlayerStatFrameLeftDropDownButton:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "PlayerStatFrameLeftDropDownButton"
+    },
+    {
+      "op": "lua",
+      "code": "assert(DropDownList1:IsVisible(), 'The real Character stats menu did not open')\nfor i=1,DropDownList1.numButtons or 0 do\n    local row = _G['DropDownList1Button'..i]\n    if row and row:IsVisible() and row.value=='PLAYERSTAT_DEFENSES' then\n        QADefensesButton=row:GetName()\n        break\n    end\nend\nassert(QADefensesButton,'The Defenses dropdown row is missing')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QADefensesButton"
+    },
+    {
+      "op": "capture",
+      "name": "01-defenses-after-selection"
+    },
+    {
+      "op": "lua",
+      "code": "local label = PlayerStatFrameLeft6Label:GetText() or ''\nprint(('QA_PAPER_DOLL_DEFENSES selected=%s capApi=%s row6=%s tooltip=%s'):format(tostring(UIDropDownMenu_GetSelectedValue(PlayerStatFrameLeftDropDown)),type(GetMaxCombatRatingBonus),label,type(PlayerStatFrameLeft6.tooltip2)))\nassert(UIDropDownMenu_GetSelectedValue(PlayerStatFrameLeftDropDown)=='PLAYERSTAT_DEFENSES', 'The Defenses row was not selected')\nlocal expected = {ARMOR, DEFENSE, STAT_DODGE, STAT_PARRY, STAT_BLOCK, STAT_RESILIENCE}\nfor i=1,6 do\n    local name = 'PlayerStatFrameLeft'..i\n    local row = _G[name]\n    local value = _G[name..'StatText']:GetText()\n    local title = _G[name..'Label']:GetText() or ''\n    assert(row:IsVisible() and expected[i] and title:find(expected[i],1,true), 'Wrong title or hidden Defenses row '..i..': '..title)\n    assert(tostring(value):find('%d') and type(row.tooltip)=='string' and type(row.tooltip2)=='string', 'Missing value or tooltip on Defenses row '..i)\nend\nfor _,rating in ipairs({CR_CRIT_TAKEN_MELEE,CR_CRIT_TAKEN_RANGED,CR_CRIT_TAKEN_SPELL}) do\n    assert(math.abs(GetMaxCombatRatingBonus(rating)-33)<0.0001,'Unexpected resilience cap')\nend\nassert(GetMaxCombatRatingBonus(CR_DODGE)==-1 and not pcall(GetMaxCombatRatingBonus,0))"
+    },
+    {
+      "op": "hover_frame",
+      "name": "PlayerStatFrameLeft6"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GameTooltip:IsVisible() and GameTooltip:IsOwned(PlayerStatFrameLeft6) and GameTooltip:NumLines()>=2",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "02-resilience-tooltip"
+    }
+  ]
+}

@@ -60,11 +60,18 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
     PetSpells.Append({1,0, 0,0,0,0, 1,1, 0,0,
         2,0,0,7, 1,0,0,7, 0x65,0x43,0,0xC1, 0,0,0,1, 1,0,0,6,
         0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,1,
-        2, 0x65,0x43,0,0xC1, 0x59,0x0A,0,0x81, 0});
+        5, 0x59,0x0A,0,0x81, 0x28,0x49,0,0x01, 0x65,0x43,0,0xC1,
+        0x3E,0x09,0,0x81, 0xA4,0x21,0,0x01, 0});
     Packets.HandlePacket(WowOpcode::SMSG_PET_SPELLS, PetSpells);
     if (!TestTrue(TEXT("The paired server's bar and spellbook data are available to Lua"), Lua.ExecuteString(TEXT(R"LUA(
         assert(PetHasActionBar() and select(7, GetPetActionInfo(3)))
         assert(select(1, GetSpellAutocast(2, BOOKTYPE_PET)))
+        assert(HasPetSpells()==3 and FindSpellBookSlotByID(17253,true)==1 and FindSpellBookSlotByID(2649,true)==2)
+        assert(not FindSpellBookSlotByID(18728,true) and not FindSpellBookSlotByID(2366,true))
+        assert(FindSpellBookSlotByID(8612,true)==3 and IsPassiveSpell(3,BOOKTYPE_PET))
+        assert(GetSpellName(1,BOOKTYPE_PET)=='Bite' and GetSpellName(2,BOOKTYPE_PET)=='Growl')
+        assert(select(2,GetSpellBookItemInfo(3,BOOKTYPE_PET))==8612)
+        assert(GetSpellLink(2,BOOKTYPE_PET):find('|Hspell:2649|h',1,true) and not GetSpellLink(4,BOOKTYPE_PET))
         -- Only widget painting is replaced. Original handlers below process each action.
         PetActionBar_Update = function() end
         function TestButton(id)
@@ -86,6 +93,14 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
         TestEqual(TEXT("Outgoing opcode"), Sent[0].Key, Opcode);
         TestEqual(TEXT("Full GUID and exact little-endian payload"), Sent[0].Value, Expected);
     };
+
+    Connection->TargetGuid = PlayerGuid;
+    Expect(TEXT("A manual book click sends Growl with the pet GUID and manual-cast action type"),
+        TEXT("SpellButton_OnClick(TestButton(2), 'LeftButton')"), Lua, WowOpcode::CMSG_PET_ACTION,
+        {0x59,0x0A,0,1, 7,0,0,0,0,0,0,0});
+    Expect(TEXT("A visible passive cannot be cast or picked up from the pet book"),
+        TEXT("SpellButton_OnClick(TestButton(3), 'LeftButton'); SpellButton_OnDrag(TestButton(3))"), Lua);
+    TestFalse(TEXT("Picking up a pet passive leaves the cursor empty"), Connection->HasCursorPayload());
 
     Expect(TEXT("Pickup immediately clears only the spell ID in its old slot"), TEXT(R"LUA(
         PetActionButton_OnDragStart(TestButton(3))
@@ -282,7 +297,48 @@ bool FWowPetActionBarEditingTest::RunTest(const FString&)
     Expect(TEXT("A dead pet cannot receive movement, attack or stance commands"),
         TEXT("PetWait(); PetAttack('focus'); PetDefensiveMode()"), Lua);
     Pet.SetField(UnitField::HEALTH, 100);
+    constexpr uint32 Freeze = 33395;
+    Bar.KnownSpells.Add(Freeze);
+    Bar.KnownSpellActions.FindOrAdd(Freeze).SetPackedData(0x01000000u | Freeze);
+    Bar.ActionSlots[5].SetPackedData(0x01000000u | Freeze);
+    Expect(TEXT("The spellbook click opens ground targeting without sending a pet or player cast"), TEXT(R"LUA(
+        local slot = assert(FindSpellBookSlotByID(33395,true))
+        SpellButton_OnClick(TestButton(slot),'LeftButton')
+        assert(SpellIsTargeting())
+        SpellStopTargeting()
+        assert(not SpellIsTargeting())
+    )LUA"), Lua);
+    TestFalse(TEXT("Canceling ground targeting prevents a later terrain click from casting"),
+        Connection->PlaceGroundSpell(FVector(128.0, -64.0, 8.0)));
+
+    Expect(TEXT("The action bar opens the same targeting state"), TEXT(R"LUA(
+        PetActionButton_OnClick(TestButton(6),'LeftButton')
+        assert(SpellIsTargeting())
+    )LUA"), Lua);
+    Sent.Reset();
+    const uint8 FreezeCounter = Connection->NextSpellCastCount;
+    TestTrue(TEXT("Placing Freeze sends one pet cast with destination coordinates"),
+        Connection->PlaceGroundSpell(FVector(128.0, -64.0, 8.0)));
+    if (TestEqual(TEXT("Only one placement packet"), Sent.Num(), 1))
+    {
+        TArray<uint8> Expected = Guid;
+        Expected.Append({FreezeCounter, 0x73,0x82,0,0, 0, 0x40,0,0,0, 0,
+            0,0,0,0x43, 0,0,0x80,0xC2, 0,0,0,0x41});
+        TestEqual(TEXT("Freeze uses 01F0"), Sent[0].Key, uint32(WowOpcode::CMSG_PET_CAST_SPELL));
+        TestEqual(TEXT("Pet GUID, sequence, spell, destination mask and world coordinates are serialized exactly"),
+            Sent[0].Value, Expected);
+    }
+    TestFalse(TEXT("A successful placement consumes the reticle"), Connection->HasPendingGroundSpell());
+
+    Expect(TEXT("A new Freeze reticle is invalidated as soon as the pet bar is removed"),
+        TEXT("PetActionButton_OnClick(TestButton(6),'LeftButton'); assert(SpellIsTargeting())"), Lua);
     Packets.HandlePacket(WowOpcode::SMSG_PET_SPELLS, {0,0,0,0,0,0,0,0});
+    TestFalse(TEXT("A lost pet clears targeting"), Connection->HasPendingGroundSpell());
+    TestFalse(TEXT("A stale reticle cannot cast from either the player or a replacement pet"),
+        Connection->PlaceGroundSpell(FVector(128.0, -64.0, 8.0)));
+    TestTrue(TEXT("Reticle loss sends no cast"), Sent.IsEmpty());
+
+
     Expect(TEXT("Without a bar none of the slash globals send packets"),
         TEXT("PetWait(); PetFollow(); PetAttack(); PetPassiveMode(); DisableSpellAutocast('Growl')"), Lua);
     return true;
