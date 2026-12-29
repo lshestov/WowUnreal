@@ -2292,7 +2292,7 @@ struct FWowGameplayProbe
                 Connection->SendChatMessage(TEXT(".damage 100000")); Done=true;
             }
         }
-        else if (Op == TEXT("arena_leave_owned"))
+        else if (Op == TEXT("arena_leave_owned") || Op == TEXT("arena_finish_owned") || Op == TEXT("arena_damage_owned"))
         {
             const auto ActiveMatch = [](const FWowPacketHandler& Packets) -> const FWowPvpState::FQueue*
             {
@@ -2319,36 +2319,41 @@ struct FWowGameplayProbe
                 }
                 if (Participants.Num() == 4 && Allies.Num() == 1 && Opponents.Num() == 2)
                 {
-                    const bool OpponentAsked = Opponents[0]->Command(TEXT("arena_leave"), 0, 0);
-                    const bool AllyAsked = Allies[0]->Command(TEXT("arena_leave"), 0, 0);
-                    Done = OpponentAsked && AllyAsked;
+                    if (Op == TEXT("arena_leave_owned"))
+                    {
+                        const bool OpponentAsked = Opponents[0]->Command(TEXT("arena_leave"), 0, 0);
+                        const bool AllyAsked = Allies[0]->Command(TEXT("arena_leave"), 0, 0);
+                        Done = OpponentAsked && AllyAsked;
+                    }
+                    else if (Op == TEXT("arena_damage_owned"))
+                    {
+                        if (!Opponents.ContainsByPredicate([&](const auto* Opponent)
+                            { return Opponent->Guid() == C.TargetGuid && Opponent->Guid() == uint64(Connection->GetTargetGuid()); }))
+                        {
+                            Failure = TEXT("Damage target is not an owned arena opponent");
+                            Finish(C, false);
+                            return;
+                        }
+                        Connection->SendChatMessage(TEXT(".damage 20"));
+                        Done = true;
+                    }
+                    else
+                    {
+                        for (const auto* Opponent : Opponents)
+                        {
+                            C.SetTarget(Opponent->Guid());
+                            if (uint64(Connection->GetTargetGuid()) != Opponent->Guid())
+                            {
+                                Failure = TEXT("Could not select the owned arena opponent");
+                                Finish(C, false);
+                                return;
+                            }
+                            Connection->SendChatMessage(TEXT(".die"));
+                        }
+                        Done = true;
+                    }
                 }
             }
-        }
-        else if(Op==TEXT("arena_finish_owned") || Op==TEXT("arena_damage_owned"))
-        {
-            const auto ActiveQueue=[](const FWowPacketHandler& H)->const FWowPvpState::FQueue* {for(const auto& Q:H.Pvp.Queues) if(Q.Status==3 && Q.Arena==2) return &Q; return nullptr;};
-            const auto* MainQueue=ActiveQueue(Handler);
-            TArray<FWowUiTestPeer*> Opponents;
-            TSet<uint64> OwnedGuids={Handler.EntityManager.LocalPlayerGuid};
-            bool Valid=MainQueue!=nullptr;
-            for(const auto& TestPeer:Peers)
-            {
-                const auto* Queue=TestPeer && TestPeer->Ready()?ActiveQueue(TestPeer->Get()->PacketHandler):nullptr;
-                Valid&=Queue && TestPeer->Get()->PacketHandler.CurrentMapId==Handler.CurrentMapId;
-                if(TestPeer) OwnedGuids.Add(TestPeer->Guid());
-                if(Queue && MainQueue && Queue->Team!=MainQueue->Team) Opponents.Add(TestPeer.Get());
-            }
-            if(!Valid || OwnedGuids.Num()!=4 || Opponents.Num()!=2) {Failure=TEXT("Arena finish requires exactly four owned QA players on the same map"); Finish(C,false); return;}
-            // A real server match result with all four score rows. The guard
-            // above excludes every non-fixture character before either kill.
-            if(Op==TEXT("arena_damage_owned"))
-            {
-                if(!Opponents.ContainsByPredicate([&](const auto* Opponent){return Opponent->Guid()==C.TargetGuid;})) {Failure=TEXT("Damage target is not an owned arena opponent"); Finish(C,false); return;}
-                Connection->SendChatMessage(TEXT(".damage 20"));
-            }
-            else for(auto* Opponent:Opponents) {C.SetTarget(Opponent->Guid()); Connection->SendChatMessage(TEXT(".die"));}
-            Done=true;
         }
 #if !UE_BUILD_SHIPPING
         else if (Op == TEXT("interrupt_own_world") || Op == TEXT("wait_disconnect_notice") ||
@@ -2786,6 +2791,121 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("status"), Queue ? Queue->Status : 0);
             Inspections->SetObjectField(TEXT("wintergrasp:") + Phase, Row);
             Done = true;
+        }
+        else if (Op == TEXT("offline_pvp_sort_fixture"))
+        {
+            // Fixed wire snapshots for the real FrameXML controls in the disconnected HUD.
+            auto* Player = Handler.EntityManager.GetLocalPlayer();
+            if (!Player) return;
+            const FString Phase = Step->GetStringField(TEXT("phase"));
+            const bool bRefresh = Phase.EndsWith(TEXT("_refresh"));
+            struct FRow { uint64 Guid; const ANSICHAR* Name; uint8 Race; uint32 Damage; uint32 Rating; };
+            const FRow Rows[] = {
+                {0x7F00001901ULL, "Qazulu", 1, 100, 1300},
+                {0x7F00001902ULL, "Qaalpha", 1, 300, 1300},
+                {0x7F00001903ULL, "Qamike", 1, 100, 1700},
+                {0x7F00001904ULL, "Qahorde", 2, 900, 0}
+            };
+            TArray<uint8> Data;
+            const auto Add = [&Data](auto Value) { Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+            const auto AddText = [&Data](const ANSICHAR* Value)
+            { Data.Append(reinterpret_cast<const uint8*>(Value), FCStringAnsi::Strlen(Value) + 1); };
+            const auto Deliver = [&](uint16 Opcode) { Handler.HandlePacket(Opcode, Data); Data.Reset(); };
+            if (Phase == TEXT("bg") || Phase == TEXT("bg_refresh"))
+            {
+                if (!bRefresh)
+                {
+                    Add(uint32(0)); // Queue slot
+                    Add(uint64(0x1F90000000020000ULL)); // BG type 2, no arena bracket
+                    Add(uint8(40)); Add(uint8(49)); Add(uint32(1)); Add(uint8(0)); Add(uint32(3));
+                    Add(uint32(489)); Add(uint64(0)); Add(uint32(0)); Add(uint32(1000)); Add(uint8(1));
+                    Deliver(0x02D4);
+                    for (const FRow& Row : Rows)
+                    {
+                        Handler.PlayerNameCache.Add(Row.Guid, UTF8_TO_TCHAR(Row.Name));
+                        Handler.PlayerIdentities.Add(Row.Guid, {Row.Race, 0, 1, FString()});
+                    }
+                }
+                Add(uint8(0)); Add(uint8(0)); Add(uint32(UE_ARRAY_COUNT(Rows))); // Active, non-arena score
+                for (int32 RowIndex = 0; RowIndex < UE_ARRAY_COUNT(Rows); ++RowIndex)
+                {
+                    const auto& Row = Rows[bRefresh ? UE_ARRAY_COUNT(Rows) - 1 - RowIndex : RowIndex];
+                    Add(Row.Guid); Add(uint32(0)); Add(uint32(0)); Add(uint32(0)); Add(uint32(0));
+                    Add(Row.Damage); Add(uint32(0)); Add(uint32(0));
+                }
+                Deliver(0x02E0);
+                Done = Handler.Pvp.Queues[0].Status == 3 && !Handler.Pvp.ScoreArena &&
+                    Handler.Pvp.Scores.Num() == UE_ARRAY_COUNT(Rows);
+            }
+            else if (Phase.StartsWith(TEXT("bg_late_")))
+            {
+                constexpr uint8 OldGuid = 201, NewGuid = 202, ColdGuid = 203;
+                const auto Score = [&](uint64 Guid, uint32 Damage)
+                {
+                    Add(Guid); Add(uint32(0)); Add(uint32(0)); Add(uint32(0)); Add(uint32(0));
+                    Add(Damage); Add(uint32(0)); Add(uint32(0));
+                };
+                const auto SendScores = [&](uint64 Guid, bool bEnded)
+                {
+                    Add(uint8(0)); Add(uint8(bEnded));
+                    if (bEnded) Add(uint8(0)); // Winner 0 is a non-nil winner.
+                    Add(uint32(Guid ? 2 : 0));
+                    if (Guid)
+                    {
+                        Score(Rows[1].Guid, 333);
+                        Score(Guid, 555);
+                    }
+                    const uint32 PriorRevision = Handler.Pvp.ScoreRevision;
+                    Deliver(0x02E0);
+                    return Handler.Pvp.ScoreRevision == PriorRevision + 1;
+                };
+                const auto SendIdentity = [&](uint8 Guid, const ANSICHAR* Name, uint8 Class)
+                {
+                    Add(uint8(1)); Add(Guid); Add(uint8(0)); // Packed GUID and a successful lookup.
+                    AddText(Name); AddText(""); Add(uint8(1)); Add(uint8(0)); Add(Class); Add(uint8(0));
+                    Deliver(0x0051);
+                    const auto* Identity = Handler.PlayerIdentities.Find(Guid);
+                    return Handler.PlayerNameCache.Contains(Guid) && Identity && Identity->Class == Class;
+                };
+                if (Phase == TEXT("bg_late_old")) Done = SendScores(OldGuid, false);
+                else if (Phase == TEXT("bg_late_new")) Done = SendScores(NewGuid, true);
+                else if (Phase == TEXT("bg_late_old_reply")) Done = SendIdentity(OldGuid, "Qaobsolete", 1);
+                else if (Phase == TEXT("bg_late_new_name")) Done = SendIdentity(NewGuid, "Qalate", 0);
+                else if (Phase == TEXT("bg_late_new_class")) Done = SendIdentity(NewGuid, "Qalate", 8);
+                else if (Phase == TEXT("bg_late_empty")) Done = SendScores(0, false);
+                else if (Phase == TEXT("bg_late_cold")) Done = SendScores(ColdGuid, false);
+                else if (Phase == TEXT("bg_late_cold_reply")) Done = SendIdentity(ColdGuid, "Qacold", 2);
+            }
+            else if (Phase == TEXT("roster") || Phase == TEXT("roster_refresh"))
+            {
+                constexpr uint32 TeamId = 1901;
+                constexpr int32 Members = 3;
+                if (!bRefresh)
+                {
+                    Player->SetField(UnitField::LEVEL, 80);
+                    Player->SetField(UnitField::END + 0x454, TeamId);
+                    // The stock PvP panel hides team controls outside an active season.
+                    Add(uint32(3901)); Add(uint32(8)); Deliver(0x02C3);
+                    Add(uint32(3191)); Add(uint32(1)); Deliver(0x02C3);
+                    Add(TeamId); AddText("QA Sort Roster"); Add(uint32(2)); Add(uint32(0xFF202040));
+                    Add(uint32(1)); Add(uint32(0xFFFFFFFF)); Add(uint32(1)); Add(uint32(0xFFFFFFFF));
+                    Deliver(0x034C);
+                    Add(TeamId); Add(uint32(1500)); Add(uint32(6)); Add(uint32(3));
+                    Add(uint32(12)); Add(uint32(6)); Add(uint32(1));
+                    Deliver(0x035B);
+                }
+                Add(TeamId); Add(uint8(0)); Add(uint32(Members)); Add(uint32(2));
+                for (int32 RowIndex = 0; RowIndex < Members; ++RowIndex)
+                {
+                    const FRow& Row = Rows[bRefresh ? Members - 1 - RowIndex : RowIndex];
+                    Add(Row.Guid); Add(uint8(1)); AddText(Row.Name); Add(uint32(1)); Add(uint8(80));
+                    Add(uint8(1)); Add(uint32(3)); Add(uint32(1)); Add(uint32(6)); Add(uint32(2)); Add(Row.Rating);
+                }
+                Deliver(0x034E);
+                const auto* Team = Handler.Pvp.ArenaTeams.Find(TeamId);
+                Done = Handler.ArenaIdentities.Contains(TeamId) && Team && Team->Members.Num() == Members;
+            }
+            if (!Done) { Failure = TEXT("Offline PvP sort fixture rejected its snapshot"); Finish(C, false); return; }
         }
         else if (Op == TEXT("offline_quest_tracker_item"))
         {

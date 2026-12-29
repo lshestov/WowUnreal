@@ -1434,6 +1434,280 @@ bool FHudPvpState::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPvpSorting, "WowUnreal.Hud.PvpSorting",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudPvpSorting::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open the original PvP scripts"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath))) return false;
+
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Packets = Connection->PacketHandler;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Packets.EntityManager;
+    Packets.EntityManager.LocalPlayerGuid = 1;
+    auto& Player = Packets.EntityManager.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 1u | (1u << 8));
+    Player.SetField(UnitField::LEVEL, 80);
+    Player.SetField(UnitField::END + 0x454, 101);
+    const auto ReadStock = [&Mpq](const TCHAR* Path)
+    {
+        TArray<uint8> Bytes;
+        if (!Mpq.ReadFile(Path, Bytes)) return FString();
+        Bytes.Add(0);
+        return FString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData())));
+    };
+    const auto InstallHeaderClick = [&](const TCHAR* Path, const TCHAR* Call, const TCHAR* Callback)
+    {
+        const FString Xml = ReadStock(Path);
+        const int32 At = Xml.Find(Call, ESearchCase::CaseSensitive);
+        if (At == INDEX_NONE) return false;
+        const int32 Begin = Xml.Find(TEXT("<OnClick>"), ESearchCase::CaseSensitive, ESearchDir::FromEnd, At);
+        const int32 End = Xml.Find(TEXT("</OnClick>"), ESearchCase::CaseSensitive, ESearchDir::FromStart, At);
+        return Begin != INDEX_NONE && End != INDEX_NONE && F.Lua.ExecuteString(FString::Printf(
+            TEXT("function %s(self)\n%s\nend"), Callback, *Xml.Mid(Begin + 9, End - Begin - 9)));
+    };
+    const auto InstallSegment = [&](const TCHAR* Path, const TCHAR* First, const TCHAR* Last, bool bMenuBranch = false)
+    {
+        const FString Script = ReadStock(Path);
+        const int32 Start = Script.Find(First, ESearchCase::CaseSensitive);
+        if (Start == INDEX_NONE) return false;
+        const int32 End = Script.Find(Last, ESearchCase::CaseSensitive, ESearchDir::FromStart, Start);
+        if (End == INDEX_NONE || End <= Start) return false;
+        const FString Segment = Script.Mid(Start, End - Start);
+        return F.Lua.ExecuteString(bMenuBranch
+            ? FString(TEXT("function QAArenaPopup(button, name)\n")) + Segment.Mid(4) + TEXT("\nend\nend")
+            : Segment);
+    };
+
+    if (!TestTrue(TEXT("Load the actual XML column handlers and stock roster action code"),
+        F.Lua.ExecuteString(TEXT("StaticPopupDialogs={}")) &&
+        InstallHeaderClick(TEXT("Interface\\FrameXML\\WorldStateFrame.xml"), TEXT("SortBattlefieldScoreData(self.sortType);"), TEXT("QABattlefieldColumn")) &&
+        InstallHeaderClick(TEXT("Interface\\FrameXML\\PVPFrameTemplates.xml"), TEXT("SortArenaTeamRoster(self.sortType);"), TEXT("QAArenaColumn")) &&
+        InstallSegment(TEXT("Interface\\FrameXML\\PVPFrame.lua"), TEXT("function PVPTeamDetailsButton_OnClick("), TEXT("function PVPDropDown_Initialize(")) &&
+        InstallSegment(TEXT("Interface\\FrameXML\\UnitPopup.lua"), TEXT("elseif ( button == \"TEAM_PROMOTE\" ) then"), TEXT("elseif ( button == \"TEAM_LEAVE\" ) then"), true) &&
+        InstallSegment(TEXT("Interface\\FrameXML\\StaticPopup.lua"), TEXT("StaticPopupDialogs[\"CONFIRM_TEAM_PROMOTE\"] ="), TEXT("StaticPopupDialogs[\"HELP_TICKET_QUEUE_DISABLED\"] =")))) return false;
+
+    const auto Append = [](TArray<uint8>& Data, auto Value)
+    {
+        Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+    };
+    const auto WriteName = [](TArray<uint8>& Data, const TCHAR* Name)
+    {
+        const FTCHARToUTF8 Bytes(Name);
+        Data.Append(reinterpret_cast<const uint8*>(Bytes.Get()), Bytes.Length() + 1);
+    };
+    const auto NameReply = [&](uint8 Guid, const TCHAR* Name, uint8 Race, uint8 Class)
+    {
+        TArray<uint8> Reply = {1, Guid, 0}; // One-byte packed GUID and a successful lookup.
+        WriteName(Reply, Name);
+        Reply.Append({0, Race, 0, Class, 0});
+        Packets.HandlePacket(0x0051, Reply);
+    };
+    struct FScoreRow { uint64 Guid; uint32 Blows, Damage, Objective; };
+    const auto DeliverScores = [&](const TArray<FScoreRow>& Rows)
+    {
+        TArray<uint8> Data = {0, 0}; // Battleground, no final winner.
+        Append(Data, uint32(Rows.Num()));
+        for (const auto& Row : Rows)
+        {
+            Append(Data, Row.Guid);
+            Append(Data, Row.Blows);
+            Append(Data, 4u); // Honorable kills.
+            Append(Data, 2u); // Deaths.
+            Append(Data, 20u); // Bonus honor.
+            Append(Data, Row.Damage);
+            Append(Data, 0u); // Healing.
+            Append(Data, 1u); // One objective.
+            Append(Data, Row.Objective);
+        }
+        Packets.HandlePacket(0x02E0, Data);
+        WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    };
+    struct FMember { uint64 Guid; const TCHAR* Name; uint32 Rating, Played, SeasonPlayed; bool bOnline; };
+    const auto DeliverRoster = [&](uint32 Team, const TArray<FMember>& Members)
+    {
+        TArray<uint8> Data;
+        Append(Data, Team);
+        Append(Data, uint8(0)); // No extended member fields.
+        Append(Data, uint32(Members.Num()));
+        Append(Data, 2u); // 2v2.
+        for (const auto& Member : Members)
+        {
+            Append(Data, Member.Guid);
+            Append(Data, uint8(Member.bOnline));
+            WriteName(Data, Member.Name);
+            Append(Data, 1u); // Non-captain.
+            Append(Data, uint8(80));
+            Append(Data, uint8(1)); // Warrior.
+            Append(Data, Member.Played);
+            Append(Data, 1u);
+            Append(Data, Member.SeasonPlayed);
+            Append(Data, 1u);
+            Append(Data, Member.Rating);
+        }
+        Packets.HandlePacket(0x034E, Data);
+        WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    };
+    if (!TestTrue(TEXT("Listen for the original notifications and capture the original arena dialog arguments"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        QAScores, QARoster = 0, 0
+        local listener=CreateFrame('Frame',nil,UIParent)
+        listener:RegisterEvent('UPDATE_BATTLEFIELD_SCORE')
+        listener:RegisterEvent('ARENA_TEAM_ROSTER_UPDATE')
+        listener:SetScript('OnEvent',function(_,event)
+            if event=='UPDATE_BATTLEFIELD_SCORE' then
+                QAScores=QAScores+1
+                if QAWatchScores then
+                    QAPaintedScores={}
+                    for i=1,GetNumBattlefieldScores() do
+                        local name,_,_,_,_,faction,_,_,_,class=GetBattlefieldScore(i)
+                        QAPaintedScores[i]={name,faction,class}
+                    end
+                end
+            else
+                QARoster=QARoster+1
+            end
+        end)
+        PVPTeamDetails={team=1}
+        PVPTeamDetails_Update=function() end
+        GetArenaTeam=function() return 'QA Team' end
+        StaticPopup_Show=function(token,name)
+            QAConfirm={which=token,name=name}
+            return QAConfirm
+        end
+        PVPFrame_ShowDropdown=function(name) QAArenaPopup('TEAM_KICK',name) end
+        ArenaTeamUninviteByName=function(slot,name) QAAction={slot,name} end
+    )LUA")))) return false;
+
+    NameReply(41, TEXT("Zed"), 1, 1);
+    NameReply(42, TEXT("Alba"), 1, 8);
+    NameReply(43, TEXT("Grom"), 2, 1);
+    DeliverScores({{41, 2, 50, 9}, {43, 9, 100, 1}, {42, 2, 50, 2}});
+    TestTrue(TEXT("Battleground header clicks retain the tab and the prior comparator for tied damage"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(GetNumBattlefieldScores()==3 and GetBattlefieldScore(1)=='Grom' and GetBattlefieldScore(2)=='Alba')
+        local before=QAScores
+        SetBattlefieldScoreFaction(1)
+        assert(QAScores==before+1 and GetNumBattlefieldScores()==2)
+        QABattlefieldColumn({sortType='name'})
+        assert(GetBattlefieldScore(1)=='Alba')
+        QABattlefieldColumn({sortType='name'})
+        assert(GetBattlefieldScore(1)=='Zed')
+        QABattlefieldColumn({sortType='damage'})
+        assert(QAScores==before+4 and GetBattlefieldScore(1)=='Zed' and GetBattlefieldStatData(1,1)==9)
+    )LUA")));
+    DeliverScores({{43, 12, 200, 1}, {42, 2, 75, 2}, {41, 2, 50, 9}});
+    TestTrue(TEXT("Replacing the score packet retains faction and sort; objectives follow their sorted row"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(GetNumBattlefieldScores()==2 and GetBattlefieldScore(1)=='Alba' and GetBattlefieldStatData(1,1)==2)
+        QABattlefieldColumn({sortType='stat1'})
+        assert(GetBattlefieldScore(1)=='Zed' and GetBattlefieldStatData(1,1)==9)
+        local before=QAScores
+        QABattlefieldColumn({sortType='stat9'})
+        assert(QAScores==before and GetBattlefieldScore(1)=='Zed')
+        assert(GetBattlefieldScore(0)==nil and GetBattlefieldStatData(1,0)==nil and not pcall(SortBattlefieldScoreData))
+    )LUA")));
+    TestEqual(TEXT("UI sorting keeps the battleground packet order intact"), Packets.Pvp.Scores[0].Guid, uint64(43));
+
+    auto& Opponent = Packets.EntityManager.PromoteToTyped(43, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Opponent.SetField(UnitField::BYTES_0, 2u | (1u << 8)); // Orc warrior, matching the cached identity.
+    const uint32 ScoreRevision = Packets.Pvp.ScoreRevision;
+    TestTrue(TEXT("Watch the stock score event with Name descending before the identity update"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        SetBattlefieldScoreFaction()
+        QABattlefieldColumn({sortType='name'})
+        assert(GetNumBattlefieldScores()==3 and GetBattlefieldScore(1)=='Zed')
+        QAWatchScores, QABefore = true, QAScores
+    )LUA")));
+    NameReply(42, TEXT("Zora"), 1, 8);
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    TestTrue(TEXT("A name reply for an existing GUID resorts rows and refreshes the UI without a score packet"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(QAScores==QABefore+1 and #QAPaintedScores==3)
+        assert(QAPaintedScores[1][1]=='Zora' and QAPaintedScores[2][1]=='Zed' and GetBattlefieldScore(1)=='Zora')
+        QABefore=QAScores
+    )LUA")));
+    NameReply(42, TEXT("Zora"), 1, 8);
+    NameReply(44, TEXT("Other"), 1, 1);
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    TestTrue(TEXT("Repeated and unrelated name replies leave the scoreboard unchanged"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(QAScores==QABefore)
+        SetBattlefieldScoreFaction(1)
+        QABattlefieldColumn({sortType='class'})
+        assert(GetNumBattlefieldScores()==2 and GetBattlefieldScore(1)=='Zora')
+        QABefore=QAScores
+    )LUA")));
+
+    NameReply(42, TEXT("Zora"), 2, 8); // Cached race moves Zora out of the selected faction.
+    Opponent.SetField(UnitField::BYTES_0, 1u | (9u << 8)); // Live fields move Grom in as a human warlock.
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    TestTrue(TEXT("A cached race and live player fields update the faction filter in the same score snapshot"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(QAScores==QABefore+1 and #QAPaintedScores==2)
+        assert(QAPaintedScores[1][1]=='Grom' and QAPaintedScores[1][2]==1 and QAPaintedScores[1][3]=='WARLOCK')
+        assert(QAPaintedScores[2][1]=='Zed' and GetNumBattlefieldScores()==2)
+        QABefore=QAScores
+    )LUA")));
+    Opponent.SetField(UnitField::BYTES_0, 1u | (1u << 8));
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    TestTrue(TEXT("A class-only update restores the previous Name key for tied classes and emits one event"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(QAScores==QABefore+1 and #QAPaintedScores==2)
+        assert(QAPaintedScores[1][1]=='Zed' and QAPaintedScores[2][1]=='Grom' and QAPaintedScores[2][3]=='WARRIOR')
+        QAWatchScores=false
+    )LUA")));
+    TestEqual(TEXT("Identity updates leave the server score revision unchanged"), Packets.Pvp.ScoreRevision, ScoreRevision);
+
+    DeliverScores({});
+    TestTrue(TEXT("An empty scoreboard clears the sorted view"),
+        F.Lua.ExecuteString(TEXT("assert(GetNumBattlefieldScores()==0 and GetBattlefieldScore(1)==nil)")));
+
+    DeliverRoster(101, {{41,TEXT("Zed"),1400,3,14,true}, {42,TEXT("Alba"),1500,5,20,false}, {43,TEXT("Grom"),1500,2,16,true}});
+    TestTrue(TEXT("The stock Name click reverses the initial sort and the selected member retains identity"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(GetNumArenaTeamMembers(1)==3 and GetArenaTeamRosterInfo(1,1)=='Alba')
+        PVPTeamDetailsButton_OnClick({teamIndex=1},'LeftButton')
+        local before=QARoster
+        QAArenaColumn({sortType='name'})
+        assert(QARoster==before+1 and GetArenaTeamRosterInfo(1,1)=='Zed' and GetArenaTeamRosterSelection(1)==3)
+        PVPTeamDetailsButton_OnClick({teamIndex=3},'RightButton')
+        assert(QAConfirm.which=='CONFIRM_TEAM_KICK' and QAConfirm.data==1 and QAConfirm.data2=='Alba')
+        QAArenaColumn({sortType='rating'})
+        assert(GetArenaTeamRosterInfo(1,1)=='Grom' and GetArenaTeamRosterSelection(1)==2)
+    )LUA")));
+    DeliverRoster(101, {{43,TEXT("Grom"),1500,2,16,true}, {41,TEXT("Zed"),1400,3,14,true}, {42,TEXT("Alba"),1600,5,20,true}});
+    TestTrue(TEXT("Refresh reorders by updated rating, and an open stock confirmation keeps its original name"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(GetArenaTeamRosterInfo(1,1)=='Alba' and GetArenaTeamRosterSelection(1)==1)
+        QAArenaColumn({sortType='seasonplayed'})
+        assert(GetArenaTeamRosterInfo(1,1)=='Alba')
+        QAArenaColumn({sortType='seasonplayed'})
+        assert(GetArenaTeamRosterInfo(1,1)=='Zed' and GetArenaTeamRosterSelection(1)==3)
+        StaticPopupDialogs[QAConfirm.which].OnAccept(QAConfirm,QAConfirm.data,QAConfirm.data2)
+        assert(QAAction[1]==1 and QAAction[2]=='Alba')
+        PVPTeamDetailsButton_OnClick({teamIndex=1},'RightButton')
+        assert(QAConfirm.data2=='Zed' and GetArenaTeamRosterSelection(1)==3)
+        assert(GetArenaTeamRosterInfo(0,1)==nil and GetArenaTeamRosterInfo(1,0)==nil and GetArenaTeamRosterSelection(4)==0)
+    )LUA")));
+    TestEqual(TEXT("UI sorting keeps the arena roster packet order intact"), Packets.Pvp.ArenaTeams.FindChecked(101).Members[0].Guid, uint64(43));
+
+    DeliverRoster(101, {{41,TEXT("Zed"),1400,3,14,true}});
+    DeliverRoster(101, {{42,TEXT("Alba"),1600,5,20,true}, {41,TEXT("Zed"),1400,3,14,true}});
+    TestTrue(TEXT("A removed member does not regain a stale selection after a later packet"),
+        F.Lua.ExecuteString(TEXT("assert(GetArenaTeamRosterSelection(1)==0); SetArenaTeamRosterSelection(1,2); assert(GetArenaTeamRosterSelection(1)==2)")));
+    Player.SetField(UnitField::END + 0x454, 202);
+    DeliverRoster(202, {{42,TEXT("Alba"),1600,5,20,true}});
+    return TestTrue(TEXT("A team change clears the old selection even when the new team contains the same GUID"),
+        F.Lua.ExecuteString(TEXT("assert(GetArenaTeamRosterInfo(1,1)=='Alba' and GetArenaTeamRosterSelection(1)==0)")));
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPvpObjectivesAndMenus,"WowUnreal.Hud.PvpObjectivesAndMenus",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudPvpObjectivesAndMenus::RunTest(const FString&)

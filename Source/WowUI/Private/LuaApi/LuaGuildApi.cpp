@@ -90,6 +90,28 @@ void WowLuaApi::RegisterGuildApi(lua_State* L)
 {
     Reg(L,"IsInGuild",[](lua_State* S)->int {Flag(S,Id(GetContext(S))!=0); return 1;});
     Reg(L,"IsGuildLeader",[](lua_State* S)->int {auto* C=GetContext(S); const FString N=UTF8_TO_TCHAR(luaL_optstring(S,1,"")); const auto* H=Handler(C); bool Leader=Id(C) && Rank(C)==0; if(H && !N.IsEmpty()) {Leader=false; for(const auto& M:H->GuildRoster) if(M.Name.Equals(N,ESearchCase::IgnoreCase)) Leader=M.RankId==0;} Flag(S,Leader); return 1;});
+    Reg(L, "UnitIsInMyGuild", [](lua_State* S) -> int {
+        const FString Name = UTF8_TO_TCHAR(luaL_checkstring(S, 1));
+        auto* Context = GetContext(S);
+        const uint32 Guild = Id(Context);
+        if (!Guild || Name.IsEmpty()) { lua_pushnil(S); return 1; }
+
+        const uint64 Guid = ResolveUnitTokenGuid(S);
+        if (const auto* Unit = Context->EntityManager->Find(Guid))
+        {
+            // A streamed player's guild field is more current than a roster response.
+            Flag(S, Unit->IsPlayer() && Unit->GetField(PlayerField::GUILD_ID) == Guild);
+            return 1;
+        }
+
+        const auto* Packets = Handler(Context);
+        const bool bRosterBelongsToGuild = !Context->GuildUi || !Context->GuildUi->Id || Context->GuildUi->Id == Guild;
+        Flag(S, Packets && bRosterBelongsToGuild && Packets->GuildRoster.ContainsByPredicate([&](const FWowGuildMember& Member)
+        {
+            return Guid ? Member.Guid == Guid : Member.Name.Equals(Name, ESearchCase::IgnoreCase);
+        }));
+        return 1;
+    });
     Reg(L,"GetGuildInfo",[](lua_State* S)->int {auto* C=GetContext(S); const auto* U=ResolveUnitToken(S); const uint32 G=U?U->GetField(PlayerField::GUILD_ID):0; const auto* M=Metadata(C,G); if(!M) return 0; const uint32 R=U->GetField(PlayerField::GUILD_RANK); Push(S,M->Name); if(M->Ranks.IsValidIndex(R)) Push(S,M->Ranks[R]); else lua_pushnil(S); lua_pushinteger(S,R); return 3;});
     Reg(L,"GuildRoster",[](lua_State* S)->int {Roster(GetContext(S)); return 0;});
     Reg(L,"GetNumGuildMembers",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const int32 Count=Boolean(S,1) && H?H->GuildRoster.Num():Rows(C).Num(); int32 Online=0; if(H) for(const auto& M:H->GuildRoster) Online+=(M.Status&1)!=0; lua_pushinteger(S,Count); lua_pushinteger(S,Online); return 2;});
@@ -137,7 +159,28 @@ void WowLuaApi::RegisterGuildApi(lua_State* L)
 void WowLuaApi::UpdateGuildState(lua_State* L)
 {
     auto* C=GetContext(L); auto* H=Handler(C); if(!H || !C->EventSystem) return; auto& V=View(C); auto* E=C->EventSystem; const uint32 Guild=Id(C);
-    if(V.Id!=Guild) {const uint32 Old=V.Id; V.Id=Guild; V.Selected=0; V.NextRoster=0; V.MotdKnown=false; if(!Guild && Old) {H->GuildRoster.Reset(); H->GuildRankAccess.Reset(); H->GuildName.Empty(); H->GuildMotd.Empty(); H->GuildInfoText.Empty(); ++H->GuildRevision;} if(Guild) {Roster(C); Send(C,WowOpcode::MSG_GUILD_PERMISSIONS);}}
+    if (V.Id != Guild)
+    {
+        const uint32 Old = V.Id;
+        V.Id = Guild;
+        V.Selected = 0;
+        V.NextRoster = 0;
+        V.MotdKnown = false;
+        if (Old)
+        {
+            H->GuildRoster.Reset();
+            H->GuildRankAccess.Reset();
+            H->GuildName.Empty();
+            H->GuildMotd.Empty();
+            H->GuildInfoText.Empty();
+            ++H->GuildRevision;
+        }
+        if (Guild)
+        {
+            Roster(C);
+            Send(C, WowOpcode::MSG_GUILD_PERMISSIONS);
+        }
+    }
     Query(C,Guild);
     if(const auto* G=H->Guilds.Find(Guild)) H->GuildName=G->Name;
     if(V.Announced!=Guild && (!Guild || H->Guilds.Contains(Guild))) {V.Announced=Guild; E->FireEvent(TEXT("PLAYER_GUILD_UPDATE"),{TEXT("player")});}

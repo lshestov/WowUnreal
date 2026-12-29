@@ -14,7 +14,6 @@ namespace
     constexpr uint8 ACTION_BUTTON_TYPE_SPELL = 0x00;
     constexpr uint8 ACTION_BUTTON_TYPE_ITEM = 0x80;
     constexpr uint32 AUTO_ATTACK_SPELL_ID = 6603;
-    constexpr int32 FirstMultiCastSlot = 132;
     constexpr uint32 MultiCastTotemCategories[] = {4, 2, 5, 3}; // Fire, Earth, Water, Air
     constexpr uint32 MultiCastTotemAttribute = 0x20; // Spell attributes Ex7
     constexpr uint32 PassiveSpellAttribute = 0x40;
@@ -961,6 +960,58 @@ bool UWowConnectionManager::GetCursorInfo(FString& OutType, int32& OutId, FStrin
     return false;
 }
 
+uint32 UWowConnectionManager::MultiCastTotemCategory(int32 SlotIndex)
+{
+    if (SlotIndex < FirstMultiCastSlot || SlotIndex >= FirstMultiCastSlot + MultiCastSlotCount) return 0;
+    return MultiCastTotemCategories[(SlotIndex - FirstMultiCastSlot) % UE_ARRAY_COUNT(MultiCastTotemCategories)];
+}
+
+bool UWowConnectionManager::IsMultiCastTotemForSlot(int32 SlotIndex, const FSpellDbcEntry* Spell)
+{
+    const uint32 Category = MultiCastTotemCategory(SlotIndex);
+    return Category && Spell && !(Spell->Attributes & PassiveSpellAttribute) &&
+        (Spell->AttributesEx7 & MultiCastTotemAttribute) &&
+        (Spell->RequiredTotemCategories[0] == Category || Spell->RequiredTotemCategories[1] == Category);
+}
+
+bool UWowConnectionManager::SetMultiCastAction(int32 SlotIndex, uint32 SpellId)
+{
+    const auto* Player = PacketHandler.EntityManager.GetLocalPlayer();
+    if (!Player || Player->GetClassId() != 7 || !WorldSocket.IsValid() || State != EWowSessionState::WorldInGame ||
+        PacketHandler.bActionButtonsPending || !PacketHandler.bHasActionButtonSnapshot ||
+        !MultiCastTotemCategory(SlotIndex) || !PacketHandler.ActionButtons.IsValidIndex(SlotIndex)) return false;
+    if (SpellId && (!PacketHandler.KnownSpells.Contains(SpellId) ||
+        !IsMultiCastTotemForSlot(SlotIndex, FDbcStore::Get().Spells().GetById(SpellId)))) return false;
+    if (PacketHandler.ActionButtons[SlotIndex] != SpellId)
+    {
+        SetActionSlotData(SlotIndex, SpellId);
+        BroadcastActionButtonsChanged();
+    }
+    return true;
+}
+
+bool UWowConnectionManager::FillEmptyMultiCastActions(int32 Element, uint32 SpellId)
+{
+    const int32 ElementCount = UE_ARRAY_COUNT(MultiCastTotemCategories);
+    const auto* Player = PacketHandler.EntityManager.GetLocalPlayer();
+    if (!Player || Player->GetClassId() != 7 || !WorldSocket.IsValid() || State != EWowSessionState::WorldInGame ||
+        PacketHandler.bActionButtonsPending || !PacketHandler.bHasActionButtonSnapshot ||
+        Element < 0 || Element >= ElementCount || !PacketHandler.KnownSpells.Contains(SpellId) ||
+        PacketHandler.ActionButtons.Num() < FirstMultiCastSlot + MultiCastSlotCount) return false;
+    const int32 First = FirstMultiCastSlot + Element;
+    if (!IsMultiCastTotemForSlot(First, FDbcStore::Get().Spells().GetById(SpellId))) return false;
+
+    bool bChanged = false;
+    for (int32 Slot = First; Slot < FirstMultiCastSlot + MultiCastSlotCount; Slot += ElementCount)
+    {
+        if (PacketHandler.ActionButtons[Slot]) continue;
+        SetActionSlotData(Slot, SpellId);
+        bChanged = true;
+    }
+    if (bChanged) BroadcastActionButtonsChanged();
+    return true;
+}
+
 bool UWowConnectionManager::PlaceCursorIntoActionSlot(int32 SlotIndex)
 {
     if (PacketHandler.bActionButtonsPending || !IsEditablePlayerActionSlot(SlotIndex)) return false;
@@ -989,12 +1040,7 @@ bool UWowConnectionManager::PlaceCursorIntoActionSlot(int32 SlotIndex)
     const uint32 ActionId = static_cast<uint32>(CursorPayload.PrimaryId) & 0x00FFFFFFu;
     const auto* Spell = ActionType == ACTION_BUTTON_TYPE_SPELL ? FDbcStore::Get().Spells().GetById(ActionId) : nullptr;
     if (Spell && (Spell->Attributes & PassiveSpellAttribute)) return false;
-    if (SlotIndex >= FirstMultiCastSlot)
-    {
-        const uint32 Category = MultiCastTotemCategories[(SlotIndex - FirstMultiCastSlot) % UE_ARRAY_COUNT(MultiCastTotemCategories)];
-        if (!Spell || !(Spell->AttributesEx7 & MultiCastTotemAttribute)
-            || (Spell->RequiredTotemCategories[0] != Category && Spell->RequiredTotemCategories[1] != Category)) return false;
-    }
+    if (SlotIndex >= FirstMultiCastSlot && !IsMultiCastTotemForSlot(SlotIndex, Spell)) return false;
 
     const uint32 PackedAction = ActionId | (uint32(ActionType) << 24);
     if (!PackedAction) return false;
@@ -2010,8 +2056,12 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.ResetLocalCombatResources();
     PacketHandler.SetLocalQueuedMeleeSpell(0);
     PacketHandler.KnownSpells.Reset();
+    PacketHandler.SpellLearnOrder.Reset();
+    ++PacketHandler.SpellBookRevision;
     PacketHandler.ActionButtons.Reset();
     PacketHandler.bActionButtonsPending = false;
+    PacketHandler.bHasActionButtonSnapshot = false;
+    PacketHandler.bHasInitialSpellSnapshot = false;
     PacketHandler.QuestLog.Reset();
     PacketHandler.ResetTalentState();
     PacketHandler.Reputations.Reset();

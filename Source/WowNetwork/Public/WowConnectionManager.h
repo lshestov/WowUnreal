@@ -7,6 +7,7 @@
 
 class FWowAuthSocket;
 class FWowWorldSocket;
+struct FSpellDbcEntry;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSessionStateChanged, EWowSessionState, NewState);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRealmList, const TArray<FWowRealmInfo>&, Realms);
@@ -156,6 +157,13 @@ public:
     /** Assign or clear an action bar slot */
     void SendSetActionButton(int32 SlotIndex, uint32 ActionId, uint8 ActionType = 0);
     void SendClearActionButton(int32 SlotIndex);
+
+    static constexpr int32 FirstMultiCastSlot = 132;
+    static constexpr int32 MultiCastSlotCount = 12;
+    static uint32 MultiCastTotemCategory(int32 SlotIndex);
+    static bool IsMultiCastTotemForSlot(int32 SlotIndex, const FSpellDbcEntry* Spell);
+    bool SetMultiCastAction(int32 SlotIndex, uint32 SpellId);
+    bool FillEmptyMultiCastActions(int32 Element, uint32 SpellId);
 
     /** Cursor payload helpers for spell/action pickup flows */
     void PickupSpellCursor(int32 SpellId, const FString& BookType = TEXT("spell"));

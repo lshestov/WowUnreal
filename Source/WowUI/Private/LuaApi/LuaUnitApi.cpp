@@ -180,6 +180,34 @@ void WowLuaApi::UpdateCharacterStats(lua_State* L)
 
 void WowLuaApi::RegisterUnitApi(lua_State* L)
 {
+    RegisterUnit(L, "CheckInteractDistance", [](lua_State* S) -> int {
+        luaL_checkstring(S, 1);
+        const double Index = luaL_checknumber(S, 2);
+        // Inspect, trade, duel and follow. Positions on the wire are already in yards.
+        static constexpr float RangeSquared[] = {900.f, 123.45678f, 100.f, 900.f};
+        if (!(Index >= 1. && Index < 5.)) return PushUnitFlag(S, false);
+        const auto* Context = GetContext(S);
+        const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+        const auto* Unit = LiveUnit(S);
+        if (!Player || !Unit) return PushUnitFlag(S, false);
+        const FVector3f Delta(Player->Movement.Position - Unit->Movement.Position);
+        return PushUnitFlag(S, Delta.SizeSquared() < RangeSquared[int32(Index) - 1]);
+    });
+    RegisterUnit(L, "UnitIsSameServer", [](lua_State* S) -> int {
+        const char* First = luaL_checkstring(S, 1);
+        const char* Second = luaL_checkstring(S, 2);
+        if (!FCStringAnsi::Stricmp(First, Second)) return PushUnitFlag(S, true);
+        const uint64 A = ResolveUnitTokenGuid(S, 1);
+        const uint64 B = ResolveUnitTokenGuid(S, 2);
+        if (A == B) return PushUnitFlag(S, true);
+        const auto* Context = GetContext(S);
+        if (!Context || !Context->ConnectionManager) return PushUnitFlag(S, true);
+        const auto& Names = Context->ConnectionManager->PacketHandler.PlayerIdentities;
+        const auto* Left = Names.Find(A);
+        const auto* Right = Names.Find(B);
+        if (Left && Right) return PushUnitFlag(S, Left->Realm.Equals(Right->Realm, ESearchCase::CaseSensitive));
+        return PushUnitFlag(S, (!Left || Left->Realm.IsEmpty()) && (!Right || Right->Realm.IsEmpty()));
+    });
     RegisterUnit(L, "TargetNearest", SelectNearestUnit<EWowTargetSearch::Any>);
     RegisterUnit(L, "TargetNearestEnemy", SelectNearestUnit<EWowTargetSearch::Enemy>);
     RegisterUnit(L, "TargetNearestEnemyPlayer", SelectNearestUnit<EWowTargetSearch::EnemyPlayer>);

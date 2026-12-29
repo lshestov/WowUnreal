@@ -18,6 +18,7 @@ FWowPacketHandler::FWowPacketHandler()
     RegisterAchievementHandlers();
     RegisterThreatHandlers();
     RegisterTotemHandlers();
+    OnPlayerInventoryUpdate.AddLambda([this] { ++PlayerInventoryRevision; });
     EntityManager.OnEntityDestroyed.AddLambda([this](uint64 Guid)
     {
         if (Guid && Guid == GossipMenu.Guid) CloseGossip();
@@ -726,12 +727,15 @@ void FWowPacketHandler::HandleInitialSpells(FPacketReader& R)
     if (!R.CanRead(SpellCount * 6 + 2)) return;
 
     KnownSpells.Empty(SpellCount);
+    SpellLearnOrder.Reset(SpellCount);
     ResetSpellCooldowns();
     for (int32 i = 0; i < SpellCount; ++i)
     {
         uint32 SpellId = R.ReadU32();
         R.ReadU16(); // unknown (slot?)
-        KnownSpells.Add(SpellId);
+        bool bAlreadyKnown = false;
+        KnownSpells.Add(SpellId, &bAlreadyKnown);
+        if (!bAlreadyKnown) SpellLearnOrder.Add(SpellId);
     }
 
     uint16 CooldownCount = R.ReadU16();
@@ -770,6 +774,8 @@ void FWowPacketHandler::HandleInitialSpells(FPacketReader& R)
     UE_LOG(LogWowPacket, Log, TEXT("INITIAL_SPELLS: %d spells stored, %d cooldowns"), SpellCount, CooldownCount);
 
     // Fire delegate with loaded spells
+    bHasInitialSpellSnapshot = true;
+    ++SpellBookRevision;
     OnInitialSpells.Broadcast(KnownSpells.Array());
 }
 
@@ -815,6 +821,7 @@ void FWowPacketHandler::HandleActionButtons(FPacketReader& R)
     }
 
     bActionButtonsPending = false;
+    bHasActionButtonSnapshot = true;
     OnActionButtonsUpdated.Broadcast();
 }
 
@@ -1658,7 +1665,12 @@ void FWowPacketHandler::HandleLearnedSpell(FPacketReader& R)
     uint16 Unknown = R.ReadU16();
 
     if(!SpellId || SpellId>0xffffffu) return;
-    KnownSpells.Add(SpellId);
+    if (!KnownSpells.Contains(SpellId))
+    {
+        KnownSpells.Add(SpellId);
+        SpellLearnOrder.Add(SpellId);
+        ++SpellBookRevision;
+    }
     ReplaceSpellActions(0,SpellId);
 
     UE_LOG(LogWowPacket, Log, TEXT("LEARNED_SPELL: spell=%u"), SpellId);
@@ -1689,6 +1701,11 @@ void FWowPacketHandler::HandleSupersededSpell(FPacketReader& R)
     if(!OldId || !NewId || OldId==NewId || OldId>0xffffffu || NewId>0xffffffu) return;
     // Superseded ranks are no longer active (e.g. warrior melee abilities).
     // Stackable caster ranks arrive as LEARNED_SPELL and retain prior ranks.
+    const int32 Position = SpellLearnOrder.IndexOfByKey(OldId);
+    if (KnownSpells.Contains(NewId)) SpellLearnOrder.Remove(OldId);
+    else if (Position != INDEX_NONE) SpellLearnOrder[Position] = NewId;
+    else SpellLearnOrder.Add(NewId);
+    ++SpellBookRevision;
     KnownSpells.Remove(OldId);
     KnownSpells.Add(NewId); ReplaceSpellActions(OldId,NewId);
     UE_LOG(LogWowPacket,Log,TEXT("SUPERCEDED_SPELL: %u -> %u"),OldId,NewId);
@@ -1703,7 +1720,11 @@ void FWowPacketHandler::HandleRemovedSpell(FPacketReader& R)
 
     uint32 SpellId = R.ReadU32();
 
-    KnownSpells.Remove(SpellId);
+    if (KnownSpells.Remove(SpellId))
+    {
+        SpellLearnOrder.Remove(SpellId);
+        ++SpellBookRevision;
+    }
 
     UE_LOG(LogWowPacket, Log, TEXT("REMOVED_SPELL: spell=%u"), SpellId);
 }

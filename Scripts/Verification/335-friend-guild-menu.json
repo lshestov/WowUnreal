@@ -1,0 +1,202 @@
+{
+  "description": "Open the stock Friends menu as the leader of an owned temporary guild. Compare an online friend before joining, while a member, and after removal.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaGuild": true,
+  "qaPeer": true,
+  "peerLevel": 20,
+  "peerClass": 1,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "owned-friend-added",
+      "direction": "tx",
+      "opcode": "0069",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "owned-peer-invited",
+      "direction": "tx",
+      "opcode": "0082",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "guild-roster-delivered",
+      "direction": "rx",
+      "opcode": "008A",
+      "minCount": 1
+    },
+    {
+      "name": "guild-leadership-unchanged",
+      "direction": "tx",
+      "opcode": "0090",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "owned-peer-removed",
+      "direction": "tx",
+      "opcode": "008E",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "QAOwnGuild='${QA_GUILD_NAME}'\nassert(UnitName('player'):match('^Uiq') and QAUiPeerName and QAUiPeerName~=UnitName('player') and not IsInGuild())\nSendChatMessage('.guild create '..UnitName('player')..' \"${QA_GUILD_NAME}\"','SAY')\nAddFriend(QAUiPeerName,'Owned guild menu test')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsGuildLeader() and GetGuildInfo('player')==QAOwnGuild and GetNumFriends()==1 and GetFriendInfo(1)==QAUiPeerName and select(5,GetFriendInfo(1))",
+      "timeout": 24
+    },
+    {
+      "op": "lua",
+      "code": "function QAFriendHas(value)\n  if not DropDownList1:IsVisible() or FriendsDropDown.name~=QAUiPeerName then return false end\n  for i=1,DropDownList1.numButtons or 0 do\n    local button=_G['DropDownList1Button'..i]\n    if button and button:IsVisible() and button.value==value then\n      return button:GetName()\n    end\n  end\n  return false\nend\nToggleFriendsPanel()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FriendsFrame:IsVisible() and not GuildFrame:IsShown() and FriendsFrameFriendsScrollFrameButton1:IsVisible() and (FriendsFrameFriendsScrollFrameButton1.name:GetText() or ''):find(QAUiPeerName,1,true)",
+      "timeout": 15
+    },
+    {
+      "op": "click_frame",
+      "name": "FriendsFrameFriendsScrollFrameButton1",
+      "button": "RightButton",
+      "nativeMouse": true,
+      "label": "open-friend-menu-as-leader"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFriendHas('WHISPER') and QAFriendHas('INVITE') and QAFriendHas('CANCEL') and not QAFriendHas('GUILD_PROMOTE')",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "assert(not UnitIsInMyGuild(QAUiPeerName))"
+    },
+    {
+      "op": "capture",
+      "name": "01-leader-menu-for-nonmember"
+    },
+    {
+      "op": "lua",
+      "code": "HideDropDownMenu(1); GuildInvite(QAUiPeerName)"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "guild_accept",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumGuildMembers(true)==2 and UnitIsInMyGuild(QAUiPeerName)==1",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit(QAUiPeerName); assert(UnitName('target')==QAUiPeerName and UnitIsInMyGuild('target')==1)"
+    },
+    {
+      "op": "click_frame",
+      "name": "FriendsFrameFriendsScrollFrameButton1",
+      "button": "RightButton",
+      "nativeMouse": true,
+      "label": "open-member-menu-with-guild-closed"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFriendHas('WHISPER') and QAFriendHas('INVITE') and not QAFriendHas('GUILD_PROMOTE')",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "HideDropDownMenu(1)"
+    },
+    {
+      "op": "click_frame",
+      "name": "FriendsFrameTab3",
+      "nativeMouse": true,
+      "label": "open-stock-guild-tab"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GuildFrame:IsVisible()",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "FriendsFrame_ShowDropdown(QAUiPeerName,1,nil,nil,nil,1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFriendHas('GUILD_PROMOTE') and QAFriendHas('WHISPER')",
+      "timeout": 7
+    },
+    {
+      "op": "capture",
+      "name": "02-leader-menu-for-guild-member"
+    },
+    {
+      "op": "lua",
+      "code": "QAGuildPromoteButton=assert(QAFriendHas('GUILD_PROMOTE'))"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAGuildPromoteButton",
+      "nativeMouse": true,
+      "label": "inspect-leadership-confirmation"
+    },
+    {
+      "op": "lua",
+      "code": "local popup=assert(StaticPopup_FindVisible('CONFIRM_GUILD_PROMOTE'))\nassert(popup.data==QAUiPeerName and IsGuildLeader())\nQAGuildPromoteCancel=assert(popup.button2 or _G[popup:GetName()..'Button2']):GetName()"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAGuildPromoteCancel",
+      "nativeMouse": true,
+      "label": "cancel-leadership-transfer"
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsGuildLeader() and not StaticPopup_FindVisible('CONFIRM_GUILD_PROMOTE')); GuildUninvite(QAUiPeerName)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumGuildMembers(true)==1 and not UnitIsInMyGuild(QAUiPeerName) and not UnitIsInMyGuild('target') and IsGuildLeader()",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "FriendsFrame_ShowDropdown(QAUiPeerName,1,nil,nil,nil,1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFriendHas('WHISPER') and QAFriendHas('INVITE') and not QAFriendHas('GUILD_PROMOTE')",
+      "timeout": 7
+    },
+    {
+      "op": "capture",
+      "name": "03-leader-menu-after-member-removal"
+    }
+  ]
+}

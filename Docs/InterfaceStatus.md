@@ -537,6 +537,107 @@ require an interaction check.
   launch without a root. This is not a test of casting through obstacles.
   The Cast pointer does not preview an area radius on the terrain.
 
+### Shaman multicast bar
+
+The stock UI ran at 1280×900 in the isolated realm. Each
+multicast button now uses page offset 6. The 12 actions occupy slots
+133 through 144 in Lua, 132 through 143 on the wire. The first entry
+is determined by learned order. A higher rank replaces the earlier
+entry without changing its position. The per-character initialization
+mask waits for the full initial spell and action snapshots. Clearing a
+slot must survive a relog.
+
+- [Ordinary totems](../Scripts/Verification/125-shaman-totem-packets.json)
+  and [the three rows](../Scripts/Verification/254-shaman-totem-slots.json)
+  cover replacement, active timers and dismissal. The latter also
+  verifies initial placement before acquiring reagents, clears three
+  slots explicitly and repeats manual placement, wrong-element and
+  ordinary-spell rejection, replacement and the authoritative relog.
+- [Earth menu](../Scripts/Verification/331-shaman-multicast.json).
+  On D2260CE40B67 the first item arrived and the menu failed to
+  appear. With the fix, learning assigns the empty slots and receiving
+  item 5175 reveals the Earth controls. Change page two, leave the
+  third preset alone, and clear the first one while its totem is
+  active. Check two creation packets and a separate dismissal, then
+  receive the restored actions without writing any back.
+- [Call of the Elements](../Scripts/Verification/332-shaman-call.json).
+  Acquiring Fire and then Earth reorders the two visible elements. One
+  012E from the summon button produces two 0413 replies. Dismissing
+  Stoneskin leaves Flametongue running. Dismissing both leaves the
+  presets intact. Editor also rejects changes from another class and
+  from specialization mode 2 until the next complete bar. The interval
+  before the first server indication of a spec change remains untested.
+
+### Arena and battleground sorting
+
+[Scoreboard](../Scripts/Verification/333-battlefield-sort-offline.json)
+and [roster](../Scripts/Verification/334-arena-sort-offline.json) inject
+decoded wire inputs only in the disconnected HUD. Keep the sort
+direction of previously used columns as tie breakers. Check the faction
+filter, selected member GUID and the row rendered after the next packet
+reverses the source order. The roster fixture provides season 8 through
+the world states. Without an active season the stock panel hides teams.
+Editor tests change name, race and class for the same GUID without a new
+score snapshot and check the event and the newly visible order.
+
+[Season roster](../Scripts/Verification/336-arena-roster-sort.json)
+uses a real two-member team and the 034D request and 034E reply.
+Select the first member and reverse the sort. The same member is
+highlighted on the second line.
+[Match results](../Scripts/Verification/337-arena-results-sort.json)
+use four disposable characters in an isolated unrated 2v2. The
+server ignores an active arena score query and sends 02E0 at match
+end. Check the names and damage painted by FrameXML in both
+directions, including equal scores, then leave via the stock button.
+The fixture checks the four participating GUIDs, team assignment
+and reciprocal visibility on the same map before changing health.
+
+[Late names](../Scripts/Verification/340-battlefield-late-names-offline.json)
+delays identity replies to a newer 02E0. FrameXML expects a faction
+on every counted row. With a missing row its call to
+GetBattlefieldTeamInfo raised a Lua error. Keep the previous complete
+table available for sorting and filtering until every name, race and
+class is present. Ignore an obsolete reply and publish the winner with
+the new rows. An empty table must clear the old rows immediately.
+The non-arena checks use a disconnected HUD. A full live battleground
+with players on both sides is still open.
+
+### Menus for players and friends
+
+[Guild leader with an online friend](../Scripts/Verification/335-friend-guild-menu.json).
+Check the menu before the invitation, after the friend joins and after
+removal. With the guild tab open, check the selected member in the
+leadership dialog and cancel it. The session must send no 0090.
+The authoritative field of a visible player takes priority over an old
+roster entry. Editor also checks the realm comparison and a guild change.
+
+Use the stock target menu with a friendly peer at
+[four yards](../Scripts/Verification/338-target-menu-near.json) and
+[sixteen yards](../Scripts/Verification/339-target-menu-medium.json).
+Before the fix, all four distance queries returned false at four
+yards. Now all five actions are enabled there. Only Trade and Duel
+disable at sixteen. Check both the menu and the API. Disabled buttons
+return numeric zero. The test opens the dropdown with the original
+Lua handler and does not start a trade or duel. Editor covers the
+strict 3D thresholds including 10 and 30 yards.
+In the near run only the name was available at selection. A single
+013D carried the selected GUID. The first target health report arrived
+114 ms after selection and the frame showed a portrait and full bar.
+Keep the selected GUID even before fields arrive. Refresh the frame
+when the matching unit becomes visible.
+
+Windows builds BA67613F2173 and 89AB87436645 cover these cases.
+The second changes PvP publication and arena verification. Repeat the
+two live arena scenarios, Call of the Elements and the disconnected
+HUD on that build. The final editor run passed 581 tests.
+Across the two builds the 13 live client launches completed
+445 steps. The ten disconnected HUD runs on 89AB87436645 completed
+346 steps. On the same 2,796 sources the startup probe
+now finds 218 global names and 54 method names without callable
+entries. The six new callable globals cover two multicast functions,
+both sorts and both membership checks. This counts registrations.
+The behavior checks above are separate.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

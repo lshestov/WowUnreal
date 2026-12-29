@@ -1058,6 +1058,11 @@ static int L_UnitIsPlayer(lua_State* L)
 static int L_UnitExists(lua_State* L)
 {
     uint64 Guid = ResolveUnitGuid(L);
+    // A cached player name may select a GUID before the first object update.
+    // The target frame cannot read unit fields until the unit is visible.
+    const char* Token = lua_tostring(L, 1);
+    if (Guid && Token && !FCStringAnsi::Stricmp(Token, "target") && !ResolveUnit(L))
+        Guid = 0;
     lua_pushboolean(L, Guid != 0 ? 1 : 0);
     return 1;
 }
@@ -3407,7 +3412,7 @@ static bool SelectUnit(FWowLuaContext& Context, uint64 Guid)
     if (Context.EventSystem)
     {
         Context.EventSystem->FireEvent(TEXT("PLAYER_TARGET_CHANGED"));
-        if (Guid)
+        if (Guid && Connection.PacketHandler.FindUiUnit(Guid))
         {
             Context.EventSystem->FireEvent(TEXT("UNIT_HEALTH"), {TEXT("target")});
             Context.EventSystem->FireEvent(TEXT("UNIT_POWER"), {TEXT("target")});
@@ -6251,7 +6256,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     // Priority 4 - Additional missing API functions that cause Lua errors
     lua_register(L, "CanInspect", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
     lua_register(L, "InspectUnit", [](lua_State* L2) -> int { return 0; });
-    lua_register(L, "CheckInteractDistance", [](lua_State* L2) -> int { lua_pushboolean(L2, false); return 1; });
     lua_register(L, "GetGuildBankMoney", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
     lua_register(L, "IsSpellKnown", [](lua_State* L2) -> int {
         FWowLuaContext* Ctx = WowLuaApi::GetContext(L2);
@@ -6783,9 +6787,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
     lua_register(L, "PutItemInBackpack", L_PutItemInBackpack);
     lua_register(L, "PutItemInBag", L_PutItemInBag);
     lua_register(L, "DeleteCursorItem", L_DeleteCursorItem);
-
-    // Shaman multi-cast bar
-    lua_register(L, "GetMultiCastBarOffset", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });
 
     // Chat window saved state (persistence)
     lua_register(L, "GetChatWindowSavedDimensions", [](lua_State* L2) -> int {

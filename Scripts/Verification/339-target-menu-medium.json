@@ -1,0 +1,76 @@
+{
+  "description": "Check stock player dropdown actions at 16 yards from an owned friendly player. No trade or duel is started.",
+  "qaClass": 1,
+  "qaLevel": 60,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerLevel": 60,
+  "peerClass": 1,
+  "peerOffset": 16,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "openingMenuNeverInitiatesTrade",
+      "direction": "tx",
+      "opcode": "0116",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 70
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 80
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('player'):match('^Uiq') and QAUiPeerName and QAUiPeerName~=UnitName('player') and UnitExists(QAUiPeerName) and UnitHealthMax(QAUiPeerName)>1",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit(QAUiPeerName)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')==QAUiPeerName and UnitIsPlayer('target') and UnitIsFriend('player','target') and TargetFrame:IsVisible()",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitHealth('target')>1); ToggleDropDownMenu(1, nil, TargetFrameDropDown, 'TargetFrame', 120, 10)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "DropDownList1:IsVisible() and TargetFrameDropDown.which=='PLAYER'",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 1.1
+    },
+    {
+      "op": "capture",
+      "name": "01-target-menu-medium"
+    },
+    {
+      "op": "lua",
+      "code": "local expectClose=false\nlocal choices={}\nfor i=1,DropDownList1.numButtons do\n  local button=_G['DropDownList1Button'..i]\n  if button and button.value and button:IsVisible() then\n    choices[button.value]=button:IsEnabled()==1\n  end\nend\nfor _,action in ipairs({'WHISPER','INSPECT','ACHIEVEMENTS','FOLLOW','TRADE','DUEL'}) do\n  print('QA_RANGE '..action..' '..tostring(choices[action]))\nend\nfor i=1,4 do\n  local canInteract=CheckInteractDistance('target',i)\n  print('QA_DISTANCE '..i..' '..tostring(canInteract))\nend\nfor _,action in ipairs({'WHISPER','INSPECT','ACHIEVEMENTS','FOLLOW'}) do assert(choices[action],action..' should be enabled') end\nassert(choices.TRADE==expectClose and choices.DUEL==expectClose,'Unexpected short range menu state')\nfor i=1,4 do\n  local enabled=expectClose or i==1 or i==4\n  assert(CheckInteractDistance('target',i)==(enabled and 1 or nil))\n  assert(CheckInteractDistance(QAUiPeerName,i)==(enabled and 1 or nil))\nend\nassert(UnitIsSameServer('player','target')==1 and not CheckInteractDistance('target',5))\nHideDropDownMenu(1)"
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 50
+    }
+  ]
+}

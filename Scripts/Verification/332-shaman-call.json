@@ -1,0 +1,165 @@
+{
+  "description": "Call of the Elements reads the learned Fire and Earth presets from the server. Check simultaneous summons and independent dismissal with the original buttons.",
+  "qaClass": 7,
+  "qaLevel": 60,
+  "qaGm": true,
+  "qaSpells": [
+    8227,
+    8071,
+    66842
+  ],
+  "qaSpawnEntry": 240,
+  "qaSpawnOffset": 8,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "sixPageActions",
+      "phase": "login",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 6,
+      "maxCount": 6,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "oneCall",
+      "phase": "call-pair",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "bothElements",
+      "phase": "call-pair",
+      "direction": "rx",
+      "opcode": "0413",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 17,
+      "maxBytes": 17
+    },
+    {
+      "name": "presetsStayIntact",
+      "phase": "call-pair",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "twoDifferentDismissals",
+      "phase": "dismiss-pair",
+      "direction": "tx",
+      "opcode": "0414",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 1,
+      "maxBytes": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(8227) and IsSpellKnown(8071) and IsSpellKnown(66842)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='SHAMAN')\nassert(not GetTotemInfo(1) and not GetTotemInfo(2) and GetMultiCastBarOffset()==6)\nassert(GetMultiCastTotemSpells(1)==8227 and GetMultiCastTotemSpells(2)==8071)\nfunction QAPresets()\n  for i=0,2 do\n    local offset=i*4\n    assert(select(2,GetActionInfo(133+offset))==8227 and select(2,GetActionInfo(134+offset))==8071)\n    assert(not HasAction(135+offset) and not HasAction(136+offset))\n  end\nend\nQAPresets()\nprint('QA_MOVE get-tools')\nSendChatMessage('.additem 5176','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetTotemInfo(1) and GetItemCount(5176)==1 and MultiCastActionBarFrame.numActiveSlots==1 and MultiCastActionButton1.action==133",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.additem 5175','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetTotemInfo(2) and GetItemCount(5175)==1 and MultiCastActionBarFrame.numActiveSlots==2 and MultiCastActionButton1.action==134 and MultiCastActionButton2.action==133 and MultiCastSummonSpellButton:IsVisible() and MultiCastSummonSpellButton.spellId==66842",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "capture",
+      "name": "01-call-two-slots"
+    },
+    {
+      "op": "lua",
+      "code": "QAPresets(); assert(GetTotemTimeLeft(1)==0 and GetTotemTimeLeft(2)==0); print('QA_MOVE call-pair')"
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastSummonSpellButton",
+      "nativeMouse": true,
+      "button": "LeftButton",
+      "label": "shaman-multicastsummonspellbutton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetTotemTimeLeft(1)>25 and GetTotemTimeLeft(2)>25 and TotemFrameTotem1:IsVisible() and TotemFrameTotem2:IsVisible() and select(2,GetTotemInfo(1)):find('Flametongue Totem',1,true) and select(2,GetTotemInfo(2)):find('Stoneskin Totem',1,true)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(TotemFrameTotem1.slot==2 and TotemFrameTotem2.slot==1 and TotemFrame.activeTotems==2)\nassert(GetTotemTimeLeft(3)==0 and GetTotemTimeLeft(4)==0)\nQAFireStart=select(3,GetTotemInfo(1)); QAPresets()"
+    },
+    {
+      "op": "capture",
+      "name": "02-call-two-active"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE dismiss-pair')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TotemFrameTotem1",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "shaman-totemframetotem1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetTotemTimeLeft(2)==0 and GetTotemTimeLeft(1)>0 and select(3,GetTotemInfo(1))==QAFireStart and not TotemFrameTotem1:IsVisible() and TotemFrameTotem2:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "03-fire-still-active"
+    },
+    {
+      "op": "click_frame",
+      "name": "TotemFrameTotem2",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "shaman-totemframetotem2"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetTotemTimeLeft(1)==0 and not TotemFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAPresets(); assert(not GetCursorInfo() and not UnitAffectingCombat('player'))"
+    }
+  ]
+}

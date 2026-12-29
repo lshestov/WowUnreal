@@ -1,0 +1,169 @@
+{
+  "description": "Publish whole score snapshots to the stock HUD after late identities, retaining the previous table, selection and sort in the meantime.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and WorldStateScoreFrame and MiniMapBattlefieldFrame",
+      "timeout": 12
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MiniMapBattlefieldFrame:IsVisible() and MiniMapBattlefieldFrame.status=='active' and GetNumBattlefieldScores()==4",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "MiniMapBattlefieldFrame",
+      "label": "open-scoreboard"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "WorldStateScoreFrame:IsVisible() and WorldStateScoreFrameDamageDone:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameDamageDone",
+      "label": "sort-damage"
+    },
+    {
+      "op": "lua",
+      "code": "QALateScoreEvents=0\nlocal watcher=CreateFrame('Frame')\nwatcher:RegisterEvent('UPDATE_BATTLEFIELD_SCORE')\nwatcher:SetScript('OnEvent',function() QALateScoreEvents=QALateScoreEvents+1 end)\nfunction QALateRows(names, damages)\n  assert(GetNumBattlefieldScores()==#names, 'Unexpected number of published score rows')\n  assert(WorldStateScoreFrame:IsVisible(), 'The real score frame must stay open')\n  for i,name in ipairs(names) do\n    local actual,_,_,_,_,faction,_,_,_,class,damage=GetBattlefieldScore(i)\n    assert(actual==name and faction~=nil and class and damage==damages[i], 'Different row at '..i)\n    local prefix='WorldStateScoreButton'..i\n    assert(_G[prefix]:IsVisible() and _G[prefix..'NameText']:GetText()==name, 'Unexpected painted name at '..i)\n    assert(tonumber(_G[prefix..'Damage']:GetText())==damage, 'Unexpected painted damage at '..i)\n  end\n  assert(not _G['WorldStateScoreButton'..(#names+1)]:IsVisible(), 'An extra row is still painted')\nend\nQALateRows({'Qahorde','Qaalpha','Qamike','Qazulu'},{900,300,100,100})"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg_late_old"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "assert(QALateScoreEvents==0 and GetBattlefieldWinner()==nil, 'A packet with an unknown player must not publish the scoreboard')\nQALateRows({'Qahorde','Qaalpha','Qamike','Qazulu'},{900,300,100,100})"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameTab3",
+      "label": "filter-previous-snapshot-horde"
+    },
+    {
+      "op": "lua",
+      "code": "assert(PanelTemplates_GetSelectedTab(WorldStateScoreFrame)==3 and QALateScoreEvents==1)\nQALateRows({'Qahorde'},{900})"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameTab2",
+      "label": "filter-previous-snapshot-alliance"
+    },
+    {
+      "op": "lua",
+      "code": "assert(PanelTemplates_GetSelectedTab(WorldStateScoreFrame)==2 and QALateScoreEvents==2)\nQALateRows({'Qaalpha','Qamike','Qazulu'},{300,100,100})"
+    },
+    {
+      "op": "capture",
+      "name": "01-score-before-identities"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg_late_new"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg_late_old_reply"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "assert(QALateScoreEvents==2 and GetBattlefieldWinner()==nil, 'An answer for a superseded packet must not publish the winner or any row')\nQALateRows({'Qaalpha','Qamike','Qazulu'},{300,100,100})"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg_late_new_name"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "assert(QALateScoreEvents==2 and GetBattlefieldWinner()==nil, 'A name alone cannot publish the rows without a class')\nQALateRows({'Qaalpha','Qamike','Qazulu'},{300,100,100})"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg_late_new_class"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALateScoreEvents==3 and GetBattlefieldWinner()==0",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "assert(PanelTemplates_GetSelectedTab(WorldStateScoreFrame)==2 and QALateScoreEvents==3)\nQALateRows({'Qalate','Qaalpha'},{555,333})\nassert(select(10,GetBattlefieldScore(1))=='MAGE', 'The published row must have the late class')"
+    },
+    {
+      "op": "capture",
+      "name": "02-score-after-identities"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg_late_empty"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALateScoreEvents==4 and GetBattlefieldWinner()==nil",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QALateRows({},{})"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg_late_cold"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "assert(QALateScoreEvents==4 and GetBattlefieldWinner()==nil, 'A cold packet must leave the empty scoreboard intact')\nQALateRows({},{})\nassert(pcall(WorldStateScoreFrame_Update), 'The stock scoreboard must accept the empty view')"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg_late_cold_reply"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALateScoreEvents==5 and GetNumBattlefieldScores()==2",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "assert(QALateScoreEvents==5 and PanelTemplates_GetSelectedTab(WorldStateScoreFrame)==2 and GetBattlefieldWinner()==nil)\nQALateRows({'Qacold','Qaalpha'},{555,333})"
+    },
+    {
+      "op": "capture",
+      "name": "03-score-after-empty-replacement"
+    }
+  ]
+}

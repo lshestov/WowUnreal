@@ -1,0 +1,185 @@
+{
+  "description": "Check the real active arena season from the offline fixture before exercising the stock arena-roster Name and Rating headers, ties, refreshed snapshots and persistent selection.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and PVPMicroButton and PVPTeam1",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortEvents=0\nlocal frame=CreateFrame('Frame')\nframe:RegisterEvent('ARENA_TEAM_ROSTER_UPDATE')\nframe:SetScript('OnEvent',function() QAPvpSortEvents=QAPvpSortEvents+1 end)"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "roster"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetArenaTeam(1)=='QA Sort Roster' and GetNumArenaTeamMembers(1,true)==3",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local current, previous=GetCurrentArenaSeason(), GetPreviousArenaSeason()\nprint('QA_ARENA_SEASON current='..tostring(current)..' previous='..tostring(previous))\nassert(current==8 and previous==7, 'Offline arena fixture must deliver 3901=8 and 3191=1 before opening the PvP panel')"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPMicroButton",
+      "label": "open-pvp-panel"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PVPFrame:IsVisible() and PVPTeam1:IsVisible() and not PVPFrameOffSeason:IsShown()",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeam1",
+      "label": "open-arena-roster"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PVPTeamDetails:IsVisible() and PVPTeamDetails.team==1 and PVPTeamDetailsButton3:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-arena-roster-before-sort"
+    },
+    {
+      "op": "lua",
+      "code": "function QAPvpCheckRoster(order,ratings,selection)\n  assert(GetNumArenaTeamMembers(1,true)==3 and PVPTeamDetails.team==1,'Arena roster changed')\n  for i,name in ipairs(order) do\n    local actual,_,_,_,_,_,_,_,_,rating=GetArenaTeamRosterInfo(1,i)\n    assert(actual==name and rating==ratings[i],'Unexpected Arena member at '..i)\n    local prefix='PVPTeamDetailsButton'..i\n    assert(_G[prefix]:IsVisible() and _G[prefix..'NameText']:GetText()==name,'Painted Arena name differs at '..i)\n    assert(tonumber(_G[prefix..'RatingText']:GetText())==ratings[i],'Painted Arena rating differs at '..i)\n  end\n  if selection then\n    local index=GetArenaTeamRosterSelection(1)\n    assert(index==selection and GetArenaTeamRosterInfo(1,index)=='Qazulu','The selected arena member moved to a different GUID')\n  end\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsFrameColumnHeader1",
+      "label": "arena-name-desc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckRoster({'Qazulu','Qamike','Qaalpha'},{1300,1700,1300})"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsButton1",
+      "label": "select-qazulu"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetArenaTeamRosterSelection(1)==1 and GetArenaTeamRosterInfo(1,1)=='Qazulu')"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsFrameColumnHeader1",
+      "label": "arena-name-asc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckRoster({'Qaalpha','Qamike','Qazulu'},{1300,1700,1300},3)"
+    },
+    {
+      "op": "capture",
+      "name": "02-arena-name-asc-selected-member"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsFrameColumnHeader5",
+      "label": "arena-rating-desc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckRoster({'Qamike','Qaalpha','Qazulu'},{1700,1300,1300},3)"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsFrameColumnHeader5",
+      "label": "arena-rating-asc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckRoster({'Qaalpha','Qazulu','Qamike'},{1300,1300,1700},2)"
+    },
+    {
+      "op": "capture",
+      "name": "03-arena-rating-asc-with-tie"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "roster_refresh"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckRoster({'Qaalpha','Qazulu','Qamike'},{1300,1300,1700},2)"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsFrameColumnHeader1",
+      "label": "arena-name-retains-asc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckRoster({'Qaalpha','Qamike','Qazulu'},{1300,1700,1300},3)"
+    },
+    {
+      "op": "capture",
+      "name": "04-arena-after-reversed-packet"
+    }
+  ]
+}

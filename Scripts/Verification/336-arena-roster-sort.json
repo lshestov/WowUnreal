@@ -1,0 +1,213 @@
+{
+  "description": "Use real server arena roster with a created 2v2 team and one owned peer. Exercise Name and GUID selection only.",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaArena": true,
+  "qaPeer": true,
+  "peerLevel": 80,
+  "peerClass": 1,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-team-creation-command",
+      "direction": "tx",
+      "opcode": "0095",
+      "phase": "roster-create",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "arenaTeamRosterRequest",
+      "direction": "tx",
+      "opcode": "034D",
+      "minCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "arenaTeamRosterData",
+      "direction": "rx",
+      "opcode": "034E",
+      "phase": "roster-invite",
+      "minCount": 1
+    },
+    {
+      "name": "one-owned-arena-invite",
+      "direction": "tx",
+      "opcode": "034F",
+      "phase": "roster-invite",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 6
+    },
+    {
+      "name": "no-team-remove-during-ui",
+      "direction": "tx",
+      "opcode": "0354",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-team-disband-during-ui",
+      "direction": "tx",
+      "opcode": "0355",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-team-promotion-during-ui",
+      "direction": "tx",
+      "opcode": "0356",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 110
+    },
+    {
+      "op": "lua",
+      "code": "local primary=assert(UnitName('player'))\nlocal primaryGuid=assert(UnitGUID('player'))\nassert(primary:match('^Uiq[a-z]+$') and QAUiPeerName:match('^Uiq[a-z]+$') and QAUiPeerName~=primary)\nassert(QAUiPeerGuid and QAUiPeerGuids[1]==QAUiPeerGuid and tonumber(primaryGuid:sub(3),16)~=QAUiPeerGuid)\nassert(GetNumArenaTeams()==0 and not IsInInstance())\nQAPvpTeam='${QA_ARENA_NAME}'\nassert(QAPvpTeam:match('^QA Arena [a-z]+$'))\nprint('QA_MOVE roster-create')\nSendChatMessage('.arena create '..primary..' \"'..QAPvpTeam..'\" 2','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsArenaTeamCaptain(1) and GetArenaTeam(1)==QAPvpTeam and GetNumArenaTeamMembers(1,true)==1",
+      "timeout": 25
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPMicroButton",
+      "nativeMouse": true,
+      "label": "open-pvp-panel"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PVPFrame:IsVisible() and PVPTeam1:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeam1",
+      "nativeMouse": true,
+      "label": "open-arena-roster"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PVPTeamDetails:IsVisible() and PVPTeamDetails.team==1",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsAddTeamMember",
+      "nativeMouse": true,
+      "label": "invite-owned-peer"
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsArenaTeamCaptain(1) and GetArenaTeam(1)==QAPvpTeam and GetNumArenaTeamMembers(1,true)==1)\nassert(GetArenaTeamRosterInfo(1,1)==UnitName('player') and QAUiPeerNames[1]==QAUiPeerName and QAUiPeerGuids[1]==QAUiPeerGuid)\nfor i=1,4 do\n  local popup=_G['StaticPopup'..i]\n  if popup and popup:IsVisible() and popup.which=='ADD_TEAMMEMBER' then\n    _G[popup:GetName()..'EditBox']:SetText(QAUiPeerName)\n    QAPvpInviteButton=popup:GetName()..'Button1'\n    break\n  end\nend\nassert(QAPvpInviteButton)\nprint('QA_MOVE roster-invite')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAPvpInviteButton",
+      "nativeMouse": true,
+      "label": "submit-owned-peer"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "arena_accept",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumArenaTeamMembers(1,true)==2 and PVPTeamDetailsButton2:IsVisible()",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortEvents=0\nlocal frame=CreateFrame('Frame')\nframe:RegisterEvent('ARENA_TEAM_ROSTER_UPDATE')\nframe:SetScript('OnEvent',function() QAPvpSortEvents=QAPvpSortEvents+1 end)"
+    },
+    {
+      "op": "lua",
+      "code": "local sorted={UnitName('player'),QAUiPeerName}; table.sort(sorted)\nQAPvpLow,QAPvpHigh=sorted[1],sorted[2]\nfunction QAPvpCheckTwo(first,second,index)\n  assert(GetArenaTeam(1)==QAPvpTeam and PVPTeamDetails:IsVisible() and GetNumArenaTeamMembers(1,true)==2)\n  assert(GetArenaTeamRosterInfo(1,1)==first and GetArenaTeamRosterInfo(1,2)==second,'Unexpected Arena member order')\n  assert(PVPTeamDetailsButton1NameText:GetText()==first and PVPTeamDetailsButton2NameText:GetText()==second,'Painted Arena rows differ')\n  if index then\n    assert(GetArenaTeamRosterSelection(1)==index and GetArenaTeamRosterInfo(1,index)==QAPvpHigh,'Selection did not follow the member')\n  end\nend"
+    },
+    {
+      "op": "capture",
+      "name": "01-live-arena-roster-before-sort"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsFrameColumnHeader1",
+      "nativeMouse": true,
+      "label": "arena-live-name-desc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckTwo(QAPvpHigh,QAPvpLow)"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsButton1",
+      "nativeMouse": true,
+      "label": "select-first-arena-member"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckTwo(QAPvpHigh,QAPvpLow,1)"
+    },
+    {
+      "op": "capture",
+      "name": "02-live-arena-name-desc-selected"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPTeamDetailsFrameColumnHeader1",
+      "nativeMouse": true,
+      "label": "arena-live-name-asc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckTwo(QAPvpLow,QAPvpHigh,2)"
+    },
+    {
+      "op": "capture",
+      "name": "03-live-arena-name-asc-selected"
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 110
+    }
+  ]
+}

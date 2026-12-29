@@ -1,0 +1,439 @@
+{
+  "description": "Finish an isolated real 2v2 and exercise physical Name and Damage headers on its published scoreboard.",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPeer": true,
+  "qaExtraPeers": 2,
+  "peerClass": 1,
+  "peerLevel": 80,
+  "qaSpawnEntry": 19911,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "visibility-command-only",
+      "direction": "tx",
+      "opcode": "0095",
+      "phase": "arena-gm-visibility",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "realArenaQueue",
+      "direction": "tx",
+      "opcode": "0358",
+      "phase": "arena-queue",
+      "minCount": 1,
+      "minBytes": 11,
+      "maxBytes": 11
+    },
+    {
+      "name": "realInstanceOwnership",
+      "direction": "rx",
+      "opcode": "032B",
+      "minCount": 2,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "one-active-arena-score-request",
+      "direction": "tx",
+      "opcode": "02E0",
+      "phase": "arena-active-score",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "no-active-arena-score-response",
+      "direction": "rx",
+      "opcode": "02E0",
+      "phase": "arena-active-score",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-owned-arena-damage-command",
+      "direction": "tx",
+      "opcode": "0095",
+      "phase": "arena-damage",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "two-owned-arena-finish-commands",
+      "direction": "tx",
+      "opcode": "0095",
+      "phase": "arena-result-sort",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "serverPublishesArenaResult",
+      "direction": "rx",
+      "opcode": "02E0",
+      "phase": "arena-result-sort",
+      "minCount": 1,
+      "minBytes": 133
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 110
+    },
+    {
+      "op": "peer_start",
+      "peer": 1,
+      "timeout": 110
+    },
+    {
+      "op": "peer_start",
+      "peer": 2,
+      "timeout": 110
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpPrimaryGuid=assert(UnitGUID('player'))\nQAPvpPrimaryName=assert(UnitName('player'))\nassert(QAPvpPrimaryName:match('^Uiq[a-z]+$') and #QAUiPeerNames==3 and #QAUiPeerGuids==3)\nassert(not IsInInstance() and GetBattlefieldStatus(1)=='none')\nQAPvpOwned={[QAPvpPrimaryName]=tonumber(QAPvpPrimaryGuid:sub(3),16)}\nlocal seenGuid={[QAPvpOwned[QAPvpPrimaryName]]=true}\nfor i,name in ipairs(QAUiPeerNames) do\n  local guid=assert(QAUiPeerGuids[i])\n  assert(name:match('^Uiq[a-z]+$') and not QAPvpOwned[name] and guid>0 and not seenGuid[guid])\n  QAPvpOwned[name],seenGuid[guid]=guid,true\nend\nQAJoined={}\nlocal watcher=CreateFrame('Frame')\nwatcher:RegisterEvent('CHAT_MSG_SYSTEM')\nwatcher:SetScript('OnEvent',function(_,_,msg)\n  for _,name in ipairs(QAUiPeerNames) do\n    if msg==string.format(ERR_BG_PLAYER_JOINED_SS,name,name) then QAJoined[name]=true end\n  end\nend)\nprint('QA_MOVE arena-gm-visibility')\nSendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 19911,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "distance": 2.5,
+      "timeout": 30
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "gossip_option",
+      "textContains": "fight in an arena"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ArenaFrame:IsVisible() and IsBattlefieldArena()",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "name": "ArenaZone4"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE arena-queue')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ArenaFrameJoinButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldStatus(1)=='queued'",
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "arena_queue",
+      "slot": 0,
+      "value": 19911,
+      "timeout": 20
+    },
+    {
+      "op": "peer_command",
+      "peer": 1,
+      "action": "arena_queue",
+      "slot": 0,
+      "value": 19911,
+      "timeout": 20
+    },
+    {
+      "op": "peer_command",
+      "peer": 2,
+      "action": "arena_queue",
+      "slot": 0,
+      "value": 19911,
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldStatus(1)=='confirm' and (function() for i=1,4 do local f=_G['StaticPopup'..i]; if f and f:IsVisible() and f.which=='CONFIRM_BATTLEFIELD_ENTRY' then QAEnterButton=f:GetName()..'Button1'; return true end end end)()",
+      "timeout": 60
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAEnterButton"
+    },
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "arena_enter",
+      "timeout": 30
+    },
+    {
+      "op": "peer_command",
+      "peer": 1,
+      "action": "arena_enter",
+      "timeout": 30
+    },
+    {
+      "op": "peer_command",
+      "peer": 2,
+      "action": "arena_enter",
+      "timeout": 30
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldStatus(1)=='active' and IsActiveBattlefieldArena() and next(QAJoined) and not CanShowResetInstances()",
+      "timeout": 20
+    },
+    {
+      "op": "capture",
+      "name": "01-real-teammate-joined"
+    },
+    {
+      "op": "wait",
+      "seconds": 70,
+      "timeout": 85
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumArenaOpponents()==2 and ArenaEnemyFrame1:IsVisible() and ArenaEnemyFrame2:IsVisible()",
+      "timeout": 35
+    },
+    {
+      "op": "lua",
+      "code": "local known={}; for _,name in ipairs(QAUiPeerNames) do known[name]=true end; assert(known[UnitName('arena1')] and known[UnitName('arena2')] and not QAJoined[UnitName('arena1')] and not QAJoined[UnitName('arena2')]); QADestroyed={}"
+    },
+    {
+      "op": "lua",
+      "code": "function QAPvpIsOwnedUnit(unit)\n  local name,guid=UnitName(unit),UnitGUID(unit)\n  return name and guid and QAPvpOwned[name]==tonumber(guid:sub(3),16)\nend\nfunction QAPvpGuardArena()\n  local active,rated=IsActiveBattlefieldArena()\n  local status,_,_,_,_,bracket=GetBattlefieldStatus(1)\n  assert(UnitGUID('player')==QAPvpPrimaryGuid and status=='active' and active and not rated and bracket==2)\n  assert(GetBattlefieldWinner()==nil and GetNumArenaOpponents()==2)\n  assert(QAPvpIsOwnedUnit('arena1') and QAPvpIsOwnedUnit('arena2') and UnitGUID('arena1')~=UnitGUID('arena2'))\n  local ally\n  for _,name in ipairs(QAUiPeerNames) do\n    if name~=UnitName('arena1') and name~=UnitName('arena2') then ally=name end\n  end\n  assert(ally and QAJoined[ally],'An owned teammate must have joined this instance')\n  local groupToken=GetNumRaidMembers()==2 and 'raid2' or GetNumPartyMembers()==1 and 'party1'\n  assert(groupToken and UnitName(groupToken)==ally and QAPvpIsOwnedUnit(groupToken),'Both sides of the arena must be the owned fixture')\nend\nQAPvpGuardArena()\nassert(GetNumBattlefieldScores()==0)\nprint('QA_MOVE arena-active-score')\nRequestBattlefieldScoreData()"
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpGuardArena()\nassert(GetNumBattlefieldScores()==0)\nQAPvpEnemyHealth=UnitHealth('arena1')\nassert(QAPvpEnemyHealth>20)"
+    },
+    {
+      "op": "click_frame",
+      "name": "ArenaEnemyFrame1",
+      "nativeMouse": true,
+      "label": "arena-result-target-owned-enemy"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpGuardArena()\nassert(UnitGUID('target')==UnitGUID('arena1') and QAPvpIsOwnedUnit('target'))\nprint('QA_MOVE arena-damage')"
+    },
+    {
+      "op": "arena_damage_owned",
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitHealth('arena1')<QAPvpEnemyHealth",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpGuardArena()\nprint('QA_MOVE arena-result-sort')"
+    },
+    {
+      "op": "arena_finish_owned",
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldWinner()~=nil and GetNumBattlefieldScores()==4",
+      "timeout": 40
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() for i=1,4 do if not QAPvpOwned[GetBattlefieldScore(i)] then return false end end return true end)()",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpResultEvents=0\nlocal frame=CreateFrame('Frame')\nframe:RegisterEvent('UPDATE_BATTLEFIELD_SCORE')\nframe:SetScript('OnEvent',function() QAPvpResultEvents=QAPvpResultEvents+1 end)\nQAPvpResultRows={}\nlocal min,max=math.huge,-math.huge\nfor i=1,4 do\n  local name,_,_,_,_,_,_,_,_,_,damage=GetBattlefieldScore(i)\n  assert(QAPvpOwned[name] and not QAPvpResultRows[name] and type(damage)=='number','Score must come from an owned arena participant')\n  QAPvpResultRows[name]=damage\n  min,max=math.min(min,damage),math.max(max,damage)\nend\nassert(max>min,'Server scoreboard has identical damage, so the numeric sort cannot be proven')\nlocal counts,tied={},false\nfor _,damage in pairs(QAPvpResultRows) do\n  tied=tied or counts[damage]~=nil\n  counts[damage]=true\nend\nassert(tied,'The match must show at least one numeric tie')\nfunction QAPvpCheckResult(key,reverse)\n  local names={}\n  for name in pairs(QAPvpResultRows) do names[#names+1]=name end\n  table.sort(names,function(a,b)\n    if key=='damage' and QAPvpResultRows[a]~=QAPvpResultRows[b] then\n      if reverse then return QAPvpResultRows[a]<QAPvpResultRows[b] end\n      return QAPvpResultRows[a]>QAPvpResultRows[b]\n    end\n    if key=='damage' or reverse then return a>b end\n    return a<b\n  end)\n  assert(#names==4 and GetNumBattlefieldScores()==4)\n  for i,name in ipairs(names) do\n    local actual,_,_,_,_,_,_,_,_,_,damage=GetBattlefieldScore(i)\n    assert(actual==name and QAPvpResultRows[name]==damage,'Unexpected result score at '..i)\n    local prefix='WorldStateScoreButton'..i\n    assert(_G[prefix]:IsVisible() and _G[prefix..'NameText']:GetText()==name,'Painted result name differs at '..i)\n    assert(tonumber(_G[prefix..'Damage']:GetText())==damage,'Painted result damage differs at '..i)\n  end\nend\nShowUIPanel(WorldStateScoreFrame)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "WorldStateScoreFrame:IsVisible() and WorldStateScoreFrameName:IsVisible() and WorldStateScoreFrameDamageDone:IsVisible() and WorldStateScoreFrameLeaveButton:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-live-arena-result-before-sort"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpResultBaseline=QAPvpResultEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameName",
+      "nativeMouse": true,
+      "label": "arena-result-name-asc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpResultEvents>QAPvpResultBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckResult('name',false)"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpResultBaseline=QAPvpResultEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameName",
+      "nativeMouse": true,
+      "label": "arena-result-name-desc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpResultEvents>QAPvpResultBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckResult('name',true)"
+    },
+    {
+      "op": "capture",
+      "name": "02-live-arena-result-name-desc"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpResultBaseline=QAPvpResultEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameDamageDone",
+      "nativeMouse": true,
+      "label": "arena-result-damage-desc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpResultEvents>QAPvpResultBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckResult('damage',false)"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpResultBaseline=QAPvpResultEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameDamageDone",
+      "nativeMouse": true,
+      "label": "arena-result-damage-asc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpResultEvents>QAPvpResultBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckResult('damage',true)"
+    },
+    {
+      "op": "capture",
+      "name": "03-live-arena-result-damage-asc"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameLeaveButton",
+      "nativeMouse": true,
+      "label": "arena-result-leave"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldStatus(1)=='none' and not IsInInstance()",
+      "timeout": 25
+    },
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "assert_map",
+      "id": 0,
+      "timeout": 20
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "arena_leave",
+      "timeout": 20
+    },
+    {
+      "op": "peer_command",
+      "peer": 1,
+      "action": "arena_leave",
+      "timeout": 20
+    },
+    {
+      "op": "peer_command",
+      "peer": 2,
+      "action": "arena_leave",
+      "timeout": 20
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 110
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 1,
+      "timeout": 110
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 2,
+      "timeout": 110
+    }
+  ]
+}

@@ -17,6 +17,26 @@
   "height": 900,
   "qaPacketFrames": [
     {
+      "name": "initial-nine-without-reagents",
+      "phase": "login",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 9,
+      "maxCount": 9,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "prepare-three-empty-slots",
+      "phase": "prepare-totems",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 3,
+      "maxCount": 3,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
       "name": "assign-totems",
       "phase": "assign-totems",
       "direction": "tx",
@@ -76,6 +96,10 @@
       "op": "lua_wait",
       "condition": "IsSpellKnown(3599) and IsSpellKnown(8071) and IsSpellKnown(8512) and IsSpellKnown(403) and IsSpellKnown(8190)",
       "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not GetCursorInfo())\nlocal fire=GetMultiCastTotemSpells(1)\nassert(fire==3599 or fire==8190)\nfor i=0,2 do\n    local offset=i*4\n    assert(select(2,GetActionInfo(133+offset))==fire and select(2,GetActionInfo(134+offset))==8071 and not HasAction(135+offset) and select(2,GetActionInfo(136+offset))==8512)\nend\nprint('QA_MOVE prepare-totems')\nfor _,slot in ipairs({133,138,144}) do\n    PickupAction(slot)\n    assert(not HasAction(slot) and GetCursorInfo())\n    ClearCursor()\nend"
     },
     {
       "op": "lua",

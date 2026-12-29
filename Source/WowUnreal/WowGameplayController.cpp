@@ -2991,6 +2991,12 @@ void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 {
 	if (!ConnectionManager) return;
 	if (Entity.IsUnit()) RefreshPetPower(Entity.Guid, true);
+	// TargetUnit can select an already named player just before its create update.
+	// Refresh the stock target frame without sending another selection request.
+	if (Entity.IsUnit() && Entity.Guid && Entity.Guid == uint64(ConnectionManager->GetTargetGuid()))
+	{
+		FireUIEvent(TEXT("PLAYER_TARGET_CHANGED"));
+	}
 
 	// Handle local player differently - apply character model to existing pawn
 	if (Entity.Guid == ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid)

@@ -4,10 +4,77 @@
 #include "WowMapUi.h"
 #include "Formats/Dbc/DbcStore.h"
 
+namespace
+{
+struct FPvpSortOrder
+{
+    explicit FPvpSortOrder(int32 Count)
+    {
+        for (int32 Column = 0; Column < Count; ++Column)
+            Columns.Add({Column, false});
+    }
+
+    void Select(int32 Column)
+    {
+        const int32 Position = Columns.IndexOfByPredicate([Column](const FColumn& Key) { return Key.Index == Column; });
+        if (Position == INDEX_NONE) return;
+        auto Key = Columns[Position];
+        if (Position == 0) Key.bReverse = !Key.bReverse;
+        Columns.RemoveAt(Position);
+        Columns.Insert(Key, 0);
+    }
+
+    template<typename FCompare>
+    bool Less(FCompare&& Compare) const
+    {
+        for (const auto& Key : Columns)
+        {
+            const int32 Result = Compare(Key.Index);
+            if (Result != 0) return Key.bReverse ? Result > 0 : Result < 0;
+        }
+        return false;
+    }
+
+private:
+    struct FColumn { int32 Index; bool bReverse; };
+    TArray<FColumn, TInlineAllocator<17>> Columns;
+};
+
+struct FBattlefieldScorePlayer
+{
+    FString Name;
+    uint8 Race = 0;
+    uint8 Class = 0;
+};
+
+struct FBattlefieldScoreRows
+{
+    FPvpSortOrder Sort{17};
+    TArray<FWowPvpState::FScore> Scores;
+    TArray<FBattlefieldScorePlayer> Players;
+    TArray<int32> Indices;
+    FWowPvpState::FTeam Teams[2];
+    uint32 Revision = 0;
+    int32 Winner = -1;
+    bool bArena = false;
+    bool bOrderDirty = true;
+    bool bNotify = false;
+};
+
+struct FArenaRosterSelection
+{
+    uint32 Team = 0;
+    uint64 Guid = 0;
+};
+}
+
 struct FWowPvpUiView
 {
-    uint32 Revision=0,List=0,Scores=0,Positions=0,Arena=0,Invite=0,Result=0,World=MAX_uint32,HonorHash=0,IdentityCount=0;
-    uint32 Selected=0,WorldEvent=0; int32 Instance=0,Faction=-1; uint64 RosterSelection[3]={};
+    uint32 Revision=0,List=0,Positions=0,Arena=0,Invite=0,Result=0,World=MAX_uint32,HonorHash=0;
+    uint32 Selected=0,WorldEvent=0; int32 Instance=0,Faction=-1;
+    FBattlefieldScoreRows BattlefieldRows;
+    FPvpSortOrder ArenaSort{7};
+    FArenaRosterSelection RosterSelection[3];
     double StatusAt=0,ScoreAt=0,PositionAt=0,ListAt=0;
     TArray<uint32> Types;
     TMap<uint32,double> ArenaQueries;
@@ -191,13 +258,191 @@ void ListRequest(FWowLuaContext* C,const FBattlefield* B,uint8 Source)
 uint32 TeamId(FWowLuaContext* C,int32 Slot) {return Slot>=1 && Slot<=3?Field(C,0x454+(Slot-1)*7):0;}
 void QueryTeam(FWowLuaContext* C,uint32 Id,bool Roster=false)
 {if(!C || !Id) return; auto& At=View(C).ArenaQueries.FindOrAdd(Id); if(FPlatformTime::Seconds()<At) return; At=FPlatformTime::Seconds()+4; Send(C,0x34B,FWire().Add(Id)); if(Roster) Send(C,0x34D,FWire().Add(Id));}
-uint8 Race(FWowLuaContext* C,uint64 Guid)
-{auto* H=Handler(C); const auto* U=C && C->EntityManager?C->EntityManager->FindPlayer(Guid):nullptr; if(U) return U->GetRaceId(); const auto* I=H?H->PlayerIdentities.Find(Guid):nullptr; return I?I->Race:0;}
-uint8 Class(FWowLuaContext* C,uint64 Guid)
-{auto* H=Handler(C); const auto* U=C && C->EntityManager?C->EntityManager->FindPlayer(Guid):nullptr; if(U) return U->GetClassId(); const auto* I=H?H->PlayerIdentities.Find(Guid):nullptr; return I?I->Class:0;}
-int32 Faction(FWowLuaContext* C,const FWowPvpState::FScore& S) {const auto* H=Handler(C); return H && H->Pvp.ScoreArena?S.Team:Alliance(Race(C,S.Guid))?1:0;}
-TArray<const FWowPvpState::FScore*> Scores(FWowLuaContext* C)
-{TArray<const FWowPvpState::FScore*> Out; const auto* H=Handler(C); if(H && C) for(const auto& S:H->Pvp.Scores) if(View(C).Faction<0 || Faction(C,S)==View(C).Faction) Out.Add(&S); return Out;}
+int32 ScoreFaction(const FBattlefieldScoreRows& Rows, const FWowPvpState::FScore& Score, uint8 Race)
+{
+    if (Rows.bArena) return Score.Team;
+    return Alliance(Race) ? 1 : 0;
+}
+
+struct FPvpPlayerIdentity
+{
+    uint8 Race;
+    uint8 Class;
+};
+
+FPvpPlayerIdentity PlayerIdentity(const FWowLuaContext& Context, const FWowPacketHandler& Packets, uint64 Guid)
+{
+    const auto* Cached = Packets.PlayerIdentities.Find(Guid);
+    FPvpPlayerIdentity Identity = Cached ? FPvpPlayerIdentity{Cached->Race, Cached->Class} : FPvpPlayerIdentity{};
+    if (const auto* Unit = Context.EntityManager ? Context.EntityManager->FindPlayer(Guid) : nullptr)
+    {
+        if (const uint8 Race = uint8(Unit->GetRaceId())) Identity.Race = Race;
+        if (const uint8 Class = uint8(Unit->GetClassId())) Identity.Class = Class;
+    }
+    return Identity;
+}
+
+void RefreshBattlefieldScorePlayers(const FWowLuaContext& Context, const FWowPacketHandler& Packets,
+    FBattlefieldScoreRows& Rows)
+{
+    const auto& State = Packets.Pvp;
+    const bool bNewSnapshot = Rows.Revision != State.ScoreRevision || Rows.Scores.Num() != State.Scores.Num();
+    bool bChanged = bNewSnapshot;
+
+    // Keep serving the previous complete rows while any identity in the new packet is unresolved.
+    for (int32 Index = 0; Index < State.Scores.Num(); ++Index)
+    {
+        const uint64 Guid = State.Scores[Index].Guid;
+        const FString* Name = Packets.PlayerNameCache.Find(Guid);
+        const auto [Race, Class] = PlayerIdentity(Context, Packets, Guid);
+        if (!Name || Name->IsEmpty() || !Race || !Class) return;
+
+        if (!bChanged)
+        {
+            const auto& Player = Rows.Players[Index];
+            bChanged = !Player.Name.Equals(*Name, ESearchCase::CaseSensitive) ||
+                Player.Race != Race || Player.Class != Class;
+        }
+    }
+    if (!bChanged) return;
+
+    if (bNewSnapshot)
+    {
+        Rows.Revision = State.ScoreRevision;
+        Rows.Scores = State.Scores;
+        Rows.Teams[0] = State.Teams[0];
+        Rows.Teams[1] = State.Teams[1];
+        Rows.Winner = State.Winner;
+        Rows.bArena = State.ScoreArena;
+    }
+    Rows.Players.SetNum(State.Scores.Num());
+    for (int32 Index = 0; Index < State.Scores.Num(); ++Index)
+    {
+        const uint64 Guid = State.Scores[Index].Guid;
+        const auto [Race, Class] = PlayerIdentity(Context, Packets, Guid);
+        Rows.Players[Index] = {Packets.PlayerNameCache.FindChecked(Guid), Race, Class};
+    }
+    Rows.bOrderDirty = true;
+    Rows.bNotify = true;
+}
+
+FBattlefieldScoreRows* PublishedBattlefieldScores(FWowLuaContext* Context)
+{
+    const auto* Packets = Handler(Context);
+    if (!Packets) return nullptr;
+
+    auto& Rows = View(Context).BattlefieldRows;
+    if (Rows.Revision != Packets->Pvp.ScoreRevision || Rows.Scores.Num() != Packets->Pvp.Scores.Num())
+        RefreshBattlefieldScorePlayers(*Context, *Packets, Rows);
+    return &Rows;
+}
+
+void NotifyBattlefieldScores(FWowLuaContext& Context, FBattlefieldScoreRows& Rows)
+{
+    Rows.bNotify = false;
+    if (Context.EventSystem) Context.EventSystem->FireEvent(TEXT("UPDATE_BATTLEFIELD_SCORE"));
+}
+
+int32 Descending(uint32 Left, uint32 Right)
+{
+    return Left == Right ? 0 : Left > Right ? -1 : 1;
+}
+
+const TArray<int32>* Scores(FWowLuaContext* Context)
+{
+    auto* Published = PublishedBattlefieldScores(Context);
+    if (!Published) return nullptr;
+
+    auto& Cache = *Published;
+    const int32 Faction = View(Context).Faction;
+    if (!Cache.bOrderDirty) return &Cache.Indices;
+
+    Cache.bOrderDirty = false;
+    Cache.Indices.Reset();
+    for (int32 Index = 0; Index < Cache.Scores.Num(); ++Index)
+        if (Faction < 0 || ScoreFaction(Cache, Cache.Scores[Index], Cache.Players[Index].Race) == Faction)
+            Cache.Indices.Add(Index);
+
+    Cache.Indices.StableSort([&](int32 LeftIndex, int32 RightIndex)
+    {
+        const auto& Left = Cache.Scores[LeftIndex];
+        const auto& Right = Cache.Scores[RightIndex];
+        const auto& LeftPlayer = Cache.Players[LeftIndex];
+        const auto& RightPlayer = Cache.Players[RightIndex];
+        return Cache.Sort.Less([&](int32 Column)
+        {
+            switch (Column)
+            {
+            case 0: return Descending(Left.Blows, Right.Blows);
+            case 1: return Descending(Left.Deaths, Right.Deaths);
+            case 2: return Descending(Left.Honor, Right.Honor);
+            case 3: return LeftPlayer.Name.Compare(RightPlayer.Name, ESearchCase::CaseSensitive);
+            case 4: return Descending(LeftPlayer.Class, RightPlayer.Class);
+            case 5: return Descending(Left.Kills, Right.Kills);
+            case 6: return Descending(Left.Damage, Right.Damage);
+            case 7: return Descending(Left.Healing, Right.Healing);
+            case 8: return Descending(ScoreFaction(Cache, Right, RightPlayer.Race), ScoreFaction(Cache, Left, LeftPlayer.Race));
+            default:
+                const int32 Stat = Column - 9;
+                const uint32 LeftStat = Left.Extra.IsValidIndex(Stat) ? Left.Extra[Stat] : 0;
+                const uint32 RightStat = Right.Extra.IsValidIndex(Stat) ? Right.Extra[Stat] : 0;
+                return Descending(LeftStat, RightStat);
+            }
+        });
+    });
+    return &Cache.Indices;
+}
+
+int32 ScoreIndex(FWowLuaContext* Context, int32 Index)
+{
+    const auto* Rows = Scores(Context);
+    return Rows && Index >= 1 && Rows->IsValidIndex(Index - 1) ? (*Rows)[Index - 1] : INDEX_NONE;
+}
+
+const FWowPvpState::FArena* ArenaTeam(FWowLuaContext* Context, int32 Slot)
+{
+    const auto* Packets = Handler(Context);
+    const uint32 Id = TeamId(Context, Slot);
+    return Packets && Id ? Packets->Pvp.ArenaTeams.Find(Id) : nullptr;
+}
+
+TArray<const FWowPvpState::FArenaMember*, TInlineAllocator<10>> ArenaRoster(lua_State* State, FWowLuaContext* Context, int32 Slot)
+{
+    TArray<const FWowPvpState::FArenaMember*, TInlineAllocator<10>> Rows;
+    const auto* Team = ArenaTeam(Context, Slot);
+    if (!Team) return Rows;
+
+    for (const auto& Member : Team->Members) Rows.Add(&Member);
+    const auto& Sort = View(Context).ArenaSort;
+    Rows.StableSort([&](const FWowPvpState::FArenaMember& Left, const FWowPvpState::FArenaMember& Right)
+    {
+        return Sort.Less([&](int32 Column)
+        {
+            switch (Column)
+            {
+            case 0: return Left.Name.Compare(Right.Name, ESearchCase::CaseSensitive);
+            case 1: return LocalizedClass(State, Left.Class).Compare(LocalizedClass(State, Right.Class), ESearchCase::IgnoreCase);
+            case 2: return Descending(Left.Games, Right.Games);
+            case 3: return Descending(Left.Wins, Right.Wins);
+            case 4: return Descending(Left.SeasonGames, Right.SeasonGames);
+            case 5: return Descending(Left.SeasonWins, Right.SeasonWins);
+            case 6: return Descending(Left.Rating, Right.Rating);
+            default: return 0;
+            }
+        });
+    });
+    return Rows;
+}
+
+void ReconcileArenaSelection(FWowLuaContext* Context, int32 Slot)
+{
+    auto& Selection = View(Context).RosterSelection[Slot - 1];
+    if (!Selection.Guid) return;
+    const auto* Team = ArenaTeam(Context, Slot);
+    if (Selection.Team != TeamId(Context, Slot) ||
+        (Team && !Team->Members.ContainsByPredicate([&](const auto& Member) { return Member.Guid == Selection.Guid; })))
+        Selection = {};
+}
 TArray<const FPvpUiDbc::FWorldState*> WorldRows(FWowLuaContext* C,bool Stats)
 {
     TArray<const FPvpUiDbc::FWorldState*> Out; const auto* H=Handler(C); if(!H) return Out;
@@ -324,15 +569,103 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
     Reg(L,"CloseBattlefield",[](lua_State*)->int {return 0;}); // Closing a list does not leave its queue.
     Reg(L,"GetRandomBGHonorCurrencyBonuses",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); const auto R=H?H->Pvp.List.RandomReward:FWowPvpState::FRewards(); Flag(S,R.Won); lua_pushinteger(S,R.Honor); lua_pushinteger(S,R.Arena); lua_pushinteger(S,R.LossHonor); lua_pushinteger(S,0); return 5;});
     Reg(L,"GetHolidayBGHonorCurrencyBonuses",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); const auto R=H?H->Pvp.List.Reward:FWowPvpState::FRewards(); Flag(S,R.Won); lua_pushinteger(S,R.Honor); lua_pushinteger(S,R.Arena); lua_pushinteger(S,R.LossHonor); lua_pushinteger(S,0); return 5;});
-    Reg(L,"GetBattlefieldWinner",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); if(H && H->Pvp.Winner>=0) lua_pushinteger(S,H->Pvp.Winner); else lua_pushnil(S); return 1;});
+    Reg(L, "GetBattlefieldWinner", [](lua_State* S) -> int {
+        const auto* Rows = PublishedBattlefieldScores(GetContext(S));
+        if (Rows && Rows->Winner >= 0) lua_pushinteger(S, Rows->Winner);
+        else lua_pushnil(S);
+        return 1;
+    });
     Reg(L,"RequestBattlefieldScoreData",[](lua_State* S)->int {auto* C=GetContext(S); if(C && FPlatformTime::Seconds()>=View(C).ScoreAt) {View(C).ScoreAt=FPlatformTime::Seconds()+1; Send(C,0x2E0);} return 0;});
-    Reg(L,"SetBattlefieldScoreFaction",[](lua_State* S)->int {auto* C=GetContext(S); if(C) View(C).Faction=lua_isnumber(S,1)?FMath::Clamp(int32(lua_tointeger(S,1)),0,1):-1; return 0;});
-    Reg(L,"GetNumBattlefieldScores",[](lua_State* S)->int {lua_pushinteger(S,Scores(GetContext(S)).Num()); return 1;});
-    Reg(L,"GetBattlefieldScore",[](lua_State* S)->int {auto* C=GetContext(S); const auto Rows=Scores(C); const int32 I=luaL_checkinteger(S,1)-1; auto* H=Handler(C); if(!H || !Rows.IsValidIndex(I)) return 0; const auto& R=*Rows[I]; const auto* Name=H->PlayerNameCache.Find(R.Guid); const uint8 Cls=Class(C,R.Guid); if(!Name || !Cls) return 0; String(S,*Name); lua_pushinteger(S,R.Blows); lua_pushinteger(S,R.Kills); lua_pushinteger(S,R.Deaths); lua_pushinteger(S,R.Honor); lua_pushinteger(S,Faction(C,R)); lua_pushinteger(S,0); const auto* RaceInfo=FDbcStore::Get().ChrRaces().GetById(Race(C,R.Guid)); String(S,RaceInfo?RaceInfo->Name:FString()); String(S,LocalizedClass(S,Cls)); lua_pushstring(S,TCHAR_TO_UTF8(ClassFile(Cls))); lua_pushinteger(S,R.Damage); lua_pushinteger(S,R.Healing); return 12;});
-    Reg(L,"GetBattlefieldTeamInfo",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); const int32 I=luaL_checkinteger(S,1); if(!H || I<0 || I>1) return 0; const auto& T=H->Pvp.Teams[I]; String(S,T.Name); lua_pushinteger(S,T.Lost); lua_pushinteger(S,T.Won); lua_pushinteger(S,T.Skill); return 4;});
+    Reg(L, "SetBattlefieldScoreFaction", [](lua_State* S) -> int {
+        auto* Context = GetContext(S);
+        if (!Context) return 0;
+        const int32 FactionIndex = lua_isnumber(S, 1) ? FMath::Clamp(int32(lua_tointeger(S, 1)), 0, 1) : -1;
+        auto& ViewState = View(Context);
+        if (ViewState.Faction != FactionIndex)
+        {
+            ViewState.Faction = FactionIndex;
+            if (auto* Rows = PublishedBattlefieldScores(Context))
+            {
+                Rows->bOrderDirty = true;
+                NotifyBattlefieldScores(*Context, *Rows);
+            }
+        }
+        return 0;
+    });
+    Reg(L, "SortBattlefieldScoreData", [](lua_State* S) -> int {
+        const FString Key = UTF8_TO_TCHAR(luaL_checkstring(S, 1));
+        auto* Context = GetContext(S);
+        if (!Handler(Context)) return 0;
+        static constexpr const TCHAR* Columns[] = {TEXT("kills"), TEXT("deaths"), TEXT("cp"), TEXT("name"),
+            TEXT("class"), TEXT("hk"), TEXT("damage"), TEXT("healing"), TEXT("team")};
+        int32 Column = 0; // 12340 defaults an unrecognized ordinary key to killing blows.
+        if (Key.StartsWith(TEXT("stat"), ESearchCase::IgnoreCase))
+        {
+            const int32 Stat = FCString::Atoi(*Key.Mid(4));
+            if (Stat < 0 || Stat > 8) return 0;
+            Column = 8 + Stat;
+        }
+        else
+        {
+            for (int32 Index = 0; Index < UE_ARRAY_COUNT(Columns); ++Index)
+                if (Key.Equals(Columns[Index], ESearchCase::IgnoreCase)) { Column = Index; break; }
+        }
+        auto& Rows = *PublishedBattlefieldScores(Context);
+        Rows.Sort.Select(Column);
+        Rows.bOrderDirty = true;
+        NotifyBattlefieldScores(*Context, Rows);
+        return 0;
+    });
+    Reg(L, "GetNumBattlefieldScores", [](lua_State* S) -> int {
+        const auto* Rows = Scores(GetContext(S));
+        lua_pushinteger(S, Rows ? Rows->Num() : 0);
+        return 1;
+    });
+    Reg(L, "GetBattlefieldScore", [](lua_State* S) -> int {
+        auto* Context = GetContext(S);
+        const int32 Index = ScoreIndex(Context, luaL_checkinteger(S, 1));
+        if (Index == INDEX_NONE) return 0;
+        const auto& Rows = View(Context).BattlefieldRows;
+        const auto& Row = Rows.Scores[Index];
+        const auto& Player = Rows.Players[Index];
+        String(S, Player.Name);
+        lua_pushinteger(S, Row.Blows);
+        lua_pushinteger(S, Row.Kills);
+        lua_pushinteger(S, Row.Deaths);
+        lua_pushinteger(S, Row.Honor);
+        lua_pushinteger(S, ScoreFaction(Rows, Row, Player.Race));
+        lua_pushinteger(S, 0);
+        const auto* RaceInfo = FDbcStore::Get().ChrRaces().GetById(Player.Race);
+        String(S, RaceInfo ? RaceInfo->Name : FString());
+        String(S, LocalizedClass(S, Player.Class));
+        lua_pushstring(S, TCHAR_TO_UTF8(ClassFile(Player.Class)));
+        lua_pushinteger(S, Row.Damage);
+        lua_pushinteger(S, Row.Healing);
+        return 12;
+    });
+    Reg(L, "GetBattlefieldTeamInfo", [](lua_State* S) -> int {
+        const int32 Index = luaL_checkinteger(S, 1);
+        const auto* Rows = PublishedBattlefieldScores(GetContext(S));
+        if (!Rows || Index < 0 || Index > 1) return 0;
+        const auto& Team = Rows->Teams[Index];
+        String(S, Team.Name);
+        lua_pushinteger(S, Team.Lost);
+        lua_pushinteger(S, Team.Won);
+        lua_pushinteger(S, Team.Skill);
+        return 4;
+    });
     Reg(L,"GetNumBattlefieldStats",[](lua_State* S)->int {lua_pushinteger(S,WorldRows(GetContext(S),true).Num()); return 1;});
     Reg(L,"GetBattlefieldStatInfo",[](lua_State* S)->int {const auto Rows=WorldRows(GetContext(S),true); const int32 I=luaL_checkinteger(S,1)-1; if(!Rows.IsValidIndex(I)) return 0; String(S,Rows[I]->Text); String(S,Rows[I]->Icon); String(S,Rows[I]->Tooltip); return 3;});
-    Reg(L,"GetBattlefieldStatData",[](lua_State* S)->int {const auto Rows=Scores(GetContext(S)); const int32 I=luaL_checkinteger(S,1)-1,J=luaL_checkinteger(S,2)-1; if(!Rows.IsValidIndex(I) || !Rows[I]->Extra.IsValidIndex(J)) return 0; lua_pushinteger(S,Rows[I]->Extra[J]); return 1;});
+    Reg(L, "GetBattlefieldStatData", [](lua_State* S) -> int {
+        auto* Context = GetContext(S);
+        const int32 Index = ScoreIndex(Context, luaL_checkinteger(S, 1));
+        const int32 Stat = luaL_checkinteger(S, 2);
+        if (Index == INDEX_NONE || Stat < 1) return 0;
+        const auto& Stats = View(Context).BattlefieldRows.Scores[Index].Extra;
+        if (!Stats.IsValidIndex(Stat - 1)) return 0;
+        lua_pushinteger(S, Stats[Stat - 1]);
+        return 1;
+    });
     Reg(L,"RequestBattlefieldPositions",[](lua_State* S)->int {auto* C=GetContext(S); if(C && FPlatformTime::Seconds()>=View(C).PositionAt) {View(C).PositionAt=FPlatformTime::Seconds()+1; Send(C,0x2E9);} return 0;});
     Reg(L,"GetNumBattlefieldPositions",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); lua_pushinteger(S,H?H->Pvp.Positions.Num():0); return 1;});
     Reg(L,"GetNumBattlefieldFlagPositions",[](lua_State* S)->int {const auto* H=Handler(GetContext(S)); lua_pushinteger(S,H?H->Pvp.Flags.Num():0); return 1;});
@@ -354,7 +687,7 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
         const auto XY=WowMapUi::Project(C,H->CurrentMapId,FVector(Row.World.X,Row.World.Y,0));
         lua_pushnumber(S,XY.X);
         lua_pushnumber(S,XY.Y);
-        if(Flags) lua_pushstring(S,Alliance(Race(C,Row.Guid))?"Alliance":"Horde");
+        if(Flags) lua_pushstring(S,Alliance(PlayerIdentity(*C, *H, Row.Guid).Race)?"Alliance":"Horde");
         else
         {
             const auto* Name=H->PlayerNameCache.Find(Row.Guid);
@@ -370,11 +703,81 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
     Reg(L,"GetNumArenaOpponents",[](lua_State* S)->int {auto* C=GetContext(S); lua_pushinteger(S,C?C->ArenaOpponents.Num():0); return 1;});
     Reg(L,"IsInArenaTeam",[](lua_State* S)->int {auto* C=GetContext(S); bool In=false; for(int I=1;I<=3;++I) In|=TeamId(C,I)!=0; Flag(S,In); return 1;});
     Reg(L,"ArenaTeamRoster",[](lua_State* S)->int {auto* C=GetContext(S); const uint32 Id=TeamId(C,luaL_checkinteger(S,1)); if(Id) Send(C,0x34D,FWire().Add(Id)); return 0;});
-    Reg(L,"GetNumArenaTeamMembers",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const uint32 Id=TeamId(C,luaL_checkinteger(S,1)); const auto* T=H?H->Pvp.ArenaTeams.Find(Id):nullptr; lua_pushinteger(S,T?T->Members.Num():0); return 1;});
-    Reg(L,"GetArenaTeamRosterInfo",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const auto* T=H?H->Pvp.ArenaTeams.Find(TeamId(C,luaL_checkinteger(S,1))):nullptr; const int I=luaL_checkinteger(S,2)-1; if(!T || !T->Members.IsValidIndex(I)) return 0; const auto& M=T->Members[I]; String(S,M.Name); lua_pushinteger(S,M.Rank); lua_pushinteger(S,M.Level); String(S,LocalizedClass(S,M.Class)); Flag(S,M.Online); lua_pushinteger(S,M.Games); lua_pushinteger(S,M.Wins); lua_pushinteger(S,M.SeasonGames); lua_pushinteger(S,M.SeasonWins); lua_pushinteger(S,M.Rating); return 10;});
+    Reg(L, "GetNumArenaTeamMembers", [](lua_State* S) -> int {
+        const auto* Team = ArenaTeam(GetContext(S), luaL_checkinteger(S, 1));
+        lua_pushinteger(S, Team ? Team->Members.Num() : 0);
+        return 1;
+    });
+    Reg(L, "SortArenaTeamRoster", [](lua_State* S) -> int {
+        const FString Key = UTF8_TO_TCHAR(luaL_checkstring(S, 1));
+        auto* Context = GetContext(S);
+        if (!Handler(Context)) return 0;
+        static constexpr const TCHAR* Columns[] = {TEXT("name"), TEXT("class"), TEXT("played"),
+            TEXT("won"), TEXT("seasonplayed"), TEXT("seasonwon"), TEXT("rating")};
+        int32 Column = 0;
+        for (int32 Index = 0; Index < UE_ARRAY_COUNT(Columns); ++Index)
+            if (Key.Equals(Columns[Index], ESearchCase::IgnoreCase)) { Column = Index; break; }
+        View(Context).ArenaSort.Select(Column);
+        for (int32 Slot = 1; Slot <= 3; ++Slot)
+        {
+            const auto* Team = ArenaTeam(Context, Slot);
+            if (Team && !Team->Members.IsEmpty())
+            {
+                if (Context->EventSystem) Context->EventSystem->FireEvent(TEXT("ARENA_TEAM_ROSTER_UPDATE"));
+                break;
+            }
+        }
+        return 0;
+    });
+    Reg(L, "GetArenaTeamRosterInfo", [](lua_State* S) -> int {
+        const int32 Slot = luaL_checkinteger(S, 1);
+        const int32 Index = luaL_checkinteger(S, 2);
+        const auto Rows = ArenaRoster(S, GetContext(S), Slot);
+        if (Index < 1 || !Rows.IsValidIndex(Index - 1)) return 0;
+        const auto& Member = *Rows[Index - 1];
+        String(S, Member.Name);
+        lua_pushinteger(S, Member.Rank);
+        lua_pushinteger(S, Member.Level);
+        String(S, LocalizedClass(S, Member.Class));
+        Flag(S, Member.Online);
+        lua_pushinteger(S, Member.Games);
+        lua_pushinteger(S, Member.Wins);
+        lua_pushinteger(S, Member.SeasonGames);
+        lua_pushinteger(S, Member.SeasonWins);
+        lua_pushinteger(S, Member.Rating);
+        return 10;
+    });
     Reg(L,"IsArenaTeamCaptain",[](lua_State* S)->int {auto* C=GetContext(S); const int I=luaL_checkinteger(S,1); Flag(S,TeamId(C,I) && !Field(C,0x454+(I-1)*7+2)); return 1;});
-    Reg(L,"SetArenaTeamRosterSelection",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const int I=luaL_checkinteger(S,1)-1,J=luaL_checkinteger(S,2)-1; const auto* T=H?H->Pvp.ArenaTeams.Find(TeamId(C,I+1)):nullptr; if(C && I>=0 && I<3) View(C).RosterSelection[I]=T && T->Members.IsValidIndex(J)?T->Members[J].Guid:0; return 0;});
-    Reg(L,"GetArenaTeamRosterSelection",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const int I=luaL_checkinteger(S,1)-1; int Found=0; const auto* T=H?H->Pvp.ArenaTeams.Find(TeamId(C,I+1)):nullptr; if(C && T && I>=0 && I<3) for(int J=0;J<T->Members.Num();++J) if(T->Members[J].Guid==View(C).RosterSelection[I]) Found=J+1; lua_pushinteger(S,Found); return 1;});
+    Reg(L, "SetArenaTeamRosterSelection", [](lua_State* S) -> int {
+        const int32 Slot = luaL_checkinteger(S, 1);
+        const int32 Index = luaL_checkinteger(S, 2);
+        auto* Context = GetContext(S);
+        if (!Context || Slot < 1 || Slot > 3) return 0;
+        const auto Rows = ArenaRoster(S, Context, Slot);
+        auto& Selection = View(Context).RosterSelection[Slot - 1];
+        if (Index >= 1 && Rows.IsValidIndex(Index - 1))
+            Selection = {TeamId(Context, Slot), Rows[Index - 1]->Guid};
+        else
+            Selection = {};
+        return 0;
+    });
+    Reg(L, "GetArenaTeamRosterSelection", [](lua_State* S) -> int {
+        const int32 Slot = luaL_checkinteger(S, 1);
+        auto* Context = GetContext(S);
+        int32 Index = INDEX_NONE;
+        if (Context && Slot >= 1 && Slot <= 3)
+        {
+            ReconcileArenaSelection(Context, Slot);
+            const uint64 Guid = View(Context).RosterSelection[Slot - 1].Guid;
+            if (Guid)
+            {
+                const auto Rows = ArenaRoster(S, Context, Slot);
+                Index = Rows.IndexOfByPredicate([Guid](const auto* Member) { return Member->Guid == Guid; });
+            }
+        }
+        lua_pushinteger(S, Index + 1);
+        return 1;
+    });
     const char* Control[]={"ArenaTeamInviteByName","ArenaTeamUninviteByName","ArenaTeamSetLeaderByName","ArenaTeamLeave","ArenaTeamDisband"}; const uint32 Ops[]={0x34F,0x354,0x356,0x353,0x355};
     for(int I=0;I<5;++I) {lua_pushinteger(L,Ops[I]); lua_pushcclosure(L,[](lua_State* S)->int {auto* C=GetContext(S); const uint32 Id=TeamId(C,luaL_checkinteger(S,1)),Op=lua_tointeger(S,lua_upvalueindex(1)); if(!Id) return 0; FWire W; W.Add(Id); if(Op<=0x356 && Op!=0x353 && Op!=0x355) {const FString Name=UTF8_TO_TCHAR(luaL_checkstring(S,2)); if(Name.IsEmpty() || FTCHARToUTF8(*Name).Length()>48) return 0; W.Text(Name);} Send(C,Op,W); return 0;},1); lua_setglobal(L,Control[I]);}
     Reg(L,"AcceptArenaTeam",[](lua_State* S)->int {auto* C=GetContext(S); auto* H=Handler(C); if(H && !H->Pvp.Invitation.IsEmpty()) {Send(C,0x351); H->Pvp.Invitation.Empty();} return 0;});
@@ -444,10 +847,22 @@ void WowLuaApi::UpdatePvpState(lua_State* L)
         C->EventSystem->FireEventTyped(Names[E.Kind],[&E](lua_State* S) {lua_pushinteger(S,E.Id); if(E.Kind==0) return 1; if(E.Kind==1 || E.Kind==3) {Flag(S,E.Args[0]!=0); return 2;} if(E.Kind==2) {for(int32 I=0;I<4;++I) Flag(S,E.Args[I]!=0); return 5;} Flag(S,E.Args[0]==0); Flag(S,E.Args[1]!=0); Flag(S,E.Args[2]==2); Flag(S,E.Args[0]==4); return 5;});
     }
     if(C->ConnectionManager->GetState()==EWowSessionState::WorldInGame && FPlatformTime::Seconds()>=V.StatusAt) {V.StatusAt=FPlatformTime::Seconds()+30; Send(C,0x2D3);}
-    const auto Name=[&](uint64 Guid) {if(!Guid || H->PlayerNameCache.Contains(Guid)) return; double& At=V.NameQueries.FindOrAdd(Guid); if(FPlatformTime::Seconds()>=At) {At=FPlatformTime::Seconds()+10; Send(C,0x50,FWire().Add(Guid));}};
-    for(const auto& S:P.Scores) Name(S.Guid); for(const auto& S:P.Positions) Name(S.Guid); for(const auto& S:P.Flags) Name(S.Guid);
-    if(V.Scores!=P.ScoreRevision || V.IdentityCount!=uint32(H->PlayerIdentities.Num())) {V.Scores=P.ScoreRevision; V.IdentityCount=H->PlayerIdentities.Num(); Event(TEXT("UPDATE_BATTLEFIELD_SCORE"));}
+    const auto RequestMissingName=[&](uint64 Guid) {if(!Guid) return; double& At=V.NameQueries.FindOrAdd(Guid); if(FPlatformTime::Seconds()>=At) {At=FPlatformTime::Seconds()+10; Send(C,0x50,FWire().Add(Guid));}};
+    auto& ScoreRows = V.BattlefieldRows;
+    RefreshBattlefieldScorePlayers(*C, *H, ScoreRows);
+    for (const auto& Score : P.Scores)
+    {
+        const auto* Name = H->PlayerNameCache.Find(Score.Guid);
+        const auto [Race, Class] = PlayerIdentity(*C, *H, Score.Guid);
+        if (!Name || Name->IsEmpty() || !Race || !Class) RequestMissingName(Score.Guid);
+    }
+    for (const auto& Position : P.Positions)
+        if (!H->PlayerNameCache.Contains(Position.Guid)) RequestMissingName(Position.Guid);
+    for (const auto& Flag : P.Flags)
+        if (!H->PlayerNameCache.Contains(Flag.Guid)) RequestMissingName(Flag.Guid);
+    if (ScoreRows.bNotify) NotifyBattlefieldScores(*C, ScoreRows);
     if(V.Positions!=P.PositionRevision) {V.Positions=P.PositionRevision; Event(TEXT("UPDATE_BATTLEFIELD_POSITIONS"));}
+    for (int32 Slot = 1; Slot <= 3; ++Slot) ReconcileArenaSelection(C, Slot);
     if(V.Arena!=P.ArenaRevision) {V.Arena=P.ArenaRevision; Event(TEXT("ARENA_TEAM_UPDATE")); Event(TEXT("ARENA_TEAM_ROSTER_UPDATE"));}
     if(V.ArenaResult!=P.ArenaResultRevision)
     {

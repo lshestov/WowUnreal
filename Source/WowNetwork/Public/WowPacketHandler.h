@@ -332,6 +332,9 @@ public:
 
     /** Known spell IDs (populated from SMSG_INITIAL_SPELLS) */
     TSet<uint32> KnownSpells;
+    // The first totem on each flyout depends on the order supplied by the server.
+    TArray<uint32> SpellLearnOrder;
+    uint32 SpellBookRevision = 0;
 
     /** Quest log entries */
     TArray<FWowQuestLogEntry> QuestLog;
@@ -543,6 +546,9 @@ public:
     /** Action bar data (144 slots, first 12 are main action bar) */
     TArray<uint32> ActionButtons;
     bool bActionButtonsPending = false; // A specialization change awaits the server's full bar.
+    bool bHasActionButtonSnapshot = false;
+    bool bHasInitialSpellSnapshot = false;
+    uint32 PlayerInventoryRevision = 0;
 
     /** Player name cache */
     TMap<uint64, FString> PlayerNameCache;

@@ -1,0 +1,654 @@
+{
+  "description": "Expose the stock multicasting bar with the first Earth Totem. Assign, cast and clear Earth totems using the original controls, with cursor and server-slot checks.",
+  "qaClass": 7,
+  "qaLevel": 60,
+  "qaGm": true,
+  "qaSpells": [
+    403,
+    8071,
+    2484,
+    66842,
+    66843,
+    66844
+  ],
+  "qaSpawnEntry": 240,
+  "qaSpawnOffset": 8,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "assignThreeOnInitialSpellAndActionSnapshots",
+      "phase": "login",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 3,
+      "maxCount": 3,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "presetThirdPage",
+      "phase": "seed-earth",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "firstEarthTotemItem",
+      "phase": "receive-earth-item",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 45,
+      "maxBytes": 45
+    },
+    {
+      "name": "noReassignmentOnComponentArrival",
+      "phase": "receive-earth-item",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "pageOneFlyoutAssignment",
+      "phase": "pick-first-earth",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "flyoutAssignmentDoesNotCast",
+      "phase": "pick-first-earth",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "firstRealTotemCreated",
+      "phase": "cast-first-earth",
+      "direction": "rx",
+      "opcode": "0413",
+      "minBytes": 17,
+      "maxBytes": 17,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "castLeavesActionsAlone",
+      "phase": "cast-first-earth",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "replaceWithoutChangingCursor",
+      "phase": "pick-second-earth",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "replaceDoesNotCast",
+      "phase": "pick-second-earth",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "rejectOrdinaryCursorWithoutWriting",
+      "phase": "reject-ordinary-cursor",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "rejectOrdinaryCursorWithoutCasting",
+      "phase": "reject-ordinary-cursor",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "replacementTotemCreated",
+      "phase": "cast-second-earth",
+      "direction": "rx",
+      "opcode": "0413",
+      "minBytes": 17,
+      "maxBytes": 17,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "pageSwitchDoesNotWriteActions",
+      "phase": "open-page-two",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "editSecondPageEarthOnly",
+      "phase": "pick-page-two-earth",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "returningToPageOneDoesNotWriteActions",
+      "phase": "return-page-one",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "clearEarthSlotOnly",
+      "phase": "clear-earth-action",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "clearingActionDoesNotDismissTotem",
+      "phase": "clear-earth-action",
+      "direction": "tx",
+      "opcode": "0414",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "dismissActiveEarthTotem",
+      "phase": "dismiss-earth-totem",
+      "direction": "tx",
+      "opcode": "0414",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "dismissLeavesActionSlotsAlone",
+      "phase": "dismiss-earth-totem",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 5,
+      "maxBytes": 5
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(403) and IsSpellKnown(8071) and IsSpellKnown(2484) and IsSpellKnown(66842) and IsSpellKnown(66843) and IsSpellKnown(66844)",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='SHAMAN' and UnitRace('player')=='Draenei')\nassert(GetItemCount(5175)==0 and not GetTotemInfo(2) and GetTotemTimeLeft(2)==0 and not GetCursorInfo())\nassert(MultiCastActionBarFrame and not MultiCastActionBarFrame:IsVisible())\nQAShamanBefore={}\nlocal reserved={[134]=true,[138]=true,[142]=true}\nfor slot=1,144 do if not reserved[slot] then QAShamanBefore[slot]={GetActionInfo(slot)} end end\nfunction QAShamanUntouched()\n  for slot,was in pairs(QAShamanBefore) do\n    local kind,id,detail=GetActionInfo(slot)\n    assert(kind==was[1] and id==was[2] and detail==was[3],'An unrelated action slot changed: '..slot)\n  end\nend\nfunction QAShamanSlot(slot,spell)\n  local kind,id=GetActionInfo(slot)\n  return kind=='spell' and id==spell\nend\nfunction QAShamanPick(id)\n  local slot=assert(FindSpellBookSlotByID(id))\n  PickupSpell(slot,'spell')\n  assert(CursorHasSpell() and select(2,GetCursorInfo())==slot)\nend\nfunction QAShamanCursor(id)\n  local kind,slot=GetCursorInfo()\n  return kind=='spell' and slot==FindSpellBookSlotByID(id)\nend\nfunction QAShamanButton(button,slot)\n  if not button or not button:IsVisible() or button.action~=slot then return false end\n  local icon=_G[button:GetName()..'Icon']\n  if not HasAction(slot) then return not icon:IsShown() end\n  return icon:IsVisible() and icon:GetTexture()==GetActionTexture(slot)\nend\nfunction QAShamanChoose(id)\n  assert(MultiCastFlyoutFrame:IsVisible())\n  for _,button in ipairs(MultiCastFlyoutFrame.buttons or {}) do\n    if button:IsVisible() and button.spellId==id then\n      QAShamanChoice=button:GetName()\n      return\n    end\n  end\n  error('No visible original flyout button for spell '..id)\nend\nQAShamanRefreshes=0\nQAShamanTotemEvents={}\nlocal observer=CreateFrame('Frame')\nobserver:RegisterEvent('UPDATE_MULTI_CAST_ACTIONBAR')\nobserver:RegisterEvent('PLAYER_TOTEM_UPDATE')\nobserver:SetScript('OnEvent',function(_,event,slot)\n  if event=='UPDATE_MULTI_CAST_ACTIONBAR' then\n    QAShamanRefreshes=QAShamanRefreshes+1\n  else\n    assert(slot==2,'An unrelated element received a totem update')\n    QAShamanTotemEvents[#QAShamanTotemEvents+1]={GetTotemInfo(slot)}\n  end\nend)\nlocal first,second=GetMultiCastTotemSpells(2)\nassert((first==8071 or first==2484) and second and first~=second)\nfor _,slot in ipairs({134,138,142}) do assert(QAShamanSlot(slot,first),'Initial Earth action missing at '..slot) end\nQAShamanSeed=second\nprint('QA_MOVE seed-earth')\nQAShamanPick(second)\nPlaceAction(142)\nassert(QAShamanSlot(142,second) and QAShamanCursor(first))\nClearCursor()\nassert(not GetCursorInfo())\nQAShamanUntouched()"
+    },
+    {
+      "op": "capture",
+      "name": "01-shaman-without-earth-component"
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanBeforeItem=QAShamanRefreshes\nprint('QA_MOVE receive-earth-item')\nSendChatMessage('.additem 5175','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(5175)==1 and GetTotemInfo(2)",
+      "timeout": 18
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAShamanRefreshes>QAShamanBeforeItem and MultiCastActionBarFrame:IsVisible() and HasMultiCastActionBar() and HasAction(134) and HasAction(138)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetMultiCastBarOffset()==6 and type(GetMultiCastTotemSpells)=='function' and type(SetMultiCastSpell)=='function')\nlocal first,second,extra=GetMultiCastTotemSpells(2)\nassert(not extra and ((first==8071 and second==2484) or (first==2484 and second==8071)))\nfor _,slot in ipairs({6,10,134,138,142}) do\n  local a,b=GetMultiCastTotemSpells(slot)\n  assert(a==first and b==second,'The same element must wrap on all pages')\nend\nassert(select('#',GetMultiCastTotemSpells(1))==0 and select('#',GetMultiCastTotemSpells(3))==0)\nQAShamanDefault,QAShamanOther=first,second\nassert(second==QAShamanSeed,'The prefilled slot must differ from the auto-fill default')\nassert(QAShamanSlot(134,first) and QAShamanSlot(138,first) and QAShamanSlot(142,QAShamanSeed),'Component arrival must preserve the three existing slots')\nassert(MultiCastActionBarFrame.numActiveSlots==1 and MultiCastSlotButton1:GetID()==2 and MultiCastActionButton1:GetID()==2)\nassert(QAShamanButton(MultiCastActionButton1,134))\nlocal found,name,start,duration,icon=GetTotemInfo(2)\nassert(found and name=='' and start==0 and duration==0 and icon=='' and #QAShamanTotemEvents==0)\nassert(not GetTotemInfo(1) and not GetTotemInfo(3) and not GetTotemInfo(4) and not GetCursorInfo())\nQAShamanUntouched()"
+    },
+    {
+      "op": "capture",
+      "name": "02-shaman-earth-bar-autofilled"
+    },
+    {
+      "op": "hover_frame",
+      "name": "MultiCastActionButton1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrameOpenButton:IsVisible() and MultiCastFlyoutFrameOpenButton.type=='slot' and MultiCastFlyoutFrameOpenButton.parent==MultiCastSlotButton1",
+      "timeout": 7
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastFlyoutFrameOpenButton",
+      "nativeMouse": true,
+      "label": "open-earth-flyout"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrame:IsVisible() and MultiCastFlyoutFrame.type=='slot'",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "local visible={}\nfor _,button in ipairs(MultiCastFlyoutFrame.buttons or {}) do\n  if button:IsVisible() then\n    assert(button.icon and button.icon:GetTexture() and not visible[button.spellId])\n    visible[button.spellId]=true\n  end\nend\nassert(visible[0] and visible[8071] and visible[2484] and not visible[403])\nlocal count=0; for _ in pairs(visible) do count=count+1 end; assert(count==3)"
+    },
+    {
+      "op": "capture",
+      "name": "03-shaman-earth-flyout-two-totems-and-clear"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE pick-first-earth')"
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanChoose(QAShamanOther)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAShamanChoice",
+      "nativeMouse": true,
+      "label": "choose-other-earth-page-one"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAShamanSlot(134,QAShamanOther) and QAShamanButton(MultiCastActionButton1,134) and not MultiCastFlyoutFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(not GetCursorInfo() and GetTotemTimeLeft(2)==0 and QAShamanSlot(138,QAShamanDefault) and QAShamanSlot(142,QAShamanSeed)); QAShamanUntouched()"
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanLastStart=0; print('QA_MOVE cast-first-earth')"
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastActionButton1",
+      "nativeMouse": true,
+      "label": "cast-selected-earth-page-one"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local ready,name,start,duration,icon=GetTotemInfo(2); return ready and name:find((GetSpellInfo(QAShamanOther)),1,true) and start>QAShamanLastStart and duration>25 and #icon>0 and GetTotemTimeLeft(2)>15 end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(#QAShamanTotemEvents>=1); QAShamanLastStart=select(3,GetTotemInfo(2)); QAShamanUntouched()"
+    },
+    {
+      "op": "capture",
+      "name": "04-first-selected-live-totem"
+    },
+    {
+      "op": "hover_frame",
+      "name": "MultiCastActionButton1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrameOpenButton:IsVisible() and MultiCastFlyoutFrameOpenButton.type=='slot' and MultiCastFlyoutFrameOpenButton.parent==MultiCastSlotButton1",
+      "timeout": 7
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastFlyoutFrameOpenButton",
+      "nativeMouse": true,
+      "label": "reopen-earth-flyout"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrame:IsVisible() and MultiCastFlyoutFrame.type=='slot'",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanPick(403); assert(MultiCastFlyoutFrame:IsVisible()); print('QA_MOVE pick-second-earth')"
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanChoose(QAShamanDefault)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAShamanChoice",
+      "nativeMouse": true,
+      "label": "choose-another-totem-with-cursor-held"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAShamanSlot(134,QAShamanDefault) and QAShamanButton(MultiCastActionButton1,134) and not MultiCastFlyoutFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAShamanCursor(403) and select(3,GetTotemInfo(2))==QAShamanLastStart); QAShamanUntouched()"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE reject-ordinary-cursor')"
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastActionButton1",
+      "nativeMouse": true,
+      "label": "reject-lightning-bolt-on-earth-button"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAShamanCursor(403) and QAShamanSlot(134,QAShamanDefault) and select(3,GetTotemInfo(2))==QAShamanLastStart); ClearCursor(); assert(not GetCursorInfo()); QAShamanUntouched()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetTime()-QAShamanLastStart>=1.6 and select(2,GetSpellCooldown(QAShamanDefault))==0",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-second-earth')"
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastActionButton1",
+      "nativeMouse": true,
+      "label": "cast-replacement-earth-page-one"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local ready,name,start,duration,icon=GetTotemInfo(2); return ready and name:find((GetSpellInfo(QAShamanDefault)),1,true) and start>QAShamanLastStart and duration>25 and #icon>0 and GetTotemTimeLeft(2)>15 end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(#QAShamanTotemEvents>=2); QAShamanLastStart=select(3,GetTotemInfo(2)); QAShamanUntouched()"
+    },
+    {
+      "op": "capture",
+      "name": "05-second-selected-live-totem"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE open-page-two')"
+    },
+    {
+      "op": "hover_frame",
+      "name": "MultiCastSummonSpellButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrameOpenButton:IsVisible() and MultiCastFlyoutFrameOpenButton.type=='page' and MultiCastFlyoutFrameOpenButton.parent==MultiCastSummonSpellButton",
+      "timeout": 7
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastFlyoutFrameOpenButton",
+      "nativeMouse": true,
+      "label": "open-call-totem-pages"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrame:IsVisible() and MultiCastFlyoutFrame.type=='page'",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanChoose(66843)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAShamanChoice",
+      "nativeMouse": true,
+      "label": "select-call-of-the-ancestors-page"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastActionBarFrame.currentPage==2 and MultiCastActionPage2:IsVisible() and QAShamanButton(MultiCastActionButton5,138)",
+      "timeout": 12
+    },
+    {
+      "op": "hover_frame",
+      "name": "MultiCastActionButton5"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrameOpenButton:IsVisible() and MultiCastFlyoutFrameOpenButton.type=='slot' and MultiCastFlyoutFrameOpenButton.parent==(MultiCastActionButton5.slotButton)",
+      "timeout": 7
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastFlyoutFrameOpenButton",
+      "nativeMouse": true,
+      "label": "open-earth-flyout-on-page-two"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrame:IsVisible() and MultiCastFlyoutFrame.type=='slot'",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE pick-page-two-earth')"
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanChoose(QAShamanOther)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAShamanChoice",
+      "nativeMouse": true,
+      "label": "assign-earth-page-two"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAShamanSlot(138,QAShamanOther) and QAShamanButton(MultiCastActionButton5,138) and not MultiCastFlyoutFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAShamanSlot(134,QAShamanDefault) and QAShamanSlot(142,QAShamanSeed) and not GetCursorInfo()); QAShamanUntouched()"
+    },
+    {
+      "op": "capture",
+      "name": "06-shaman-second-page-edited"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE return-page-one')"
+    },
+    {
+      "op": "hover_frame",
+      "name": "MultiCastSummonSpellButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrameOpenButton:IsVisible() and MultiCastFlyoutFrameOpenButton.type=='page' and MultiCastFlyoutFrameOpenButton.parent==MultiCastSummonSpellButton",
+      "timeout": 7
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastFlyoutFrameOpenButton",
+      "nativeMouse": true,
+      "label": "reopen-call-totem-pages"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrame:IsVisible() and MultiCastFlyoutFrame.type=='page'",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanChoose(66842)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAShamanChoice",
+      "nativeMouse": true,
+      "label": "return-to-call-of-the-elements-page"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastActionBarFrame.currentPage==1 and MultiCastActionPage1:IsVisible() and QAShamanButton(MultiCastActionButton1,134)",
+      "timeout": 12
+    },
+    {
+      "op": "hover_frame",
+      "name": "MultiCastActionButton1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrameOpenButton:IsVisible() and MultiCastFlyoutFrameOpenButton.type=='slot' and MultiCastFlyoutFrameOpenButton.parent==MultiCastSlotButton1",
+      "timeout": 7
+    },
+    {
+      "op": "click_frame",
+      "name": "MultiCastFlyoutFrameOpenButton",
+      "nativeMouse": true,
+      "label": "reopen-earth-flyout-to-clear"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MultiCastFlyoutFrame:IsVisible() and MultiCastFlyoutFrame.type=='slot'",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE clear-earth-action')"
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanChoose(0)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAShamanChoice",
+      "nativeMouse": true,
+      "label": "clear-earth-action-using-none"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HasAction(134) and MultiCastSlotButton1:IsVisible() and MultiCastSlotButton1:GetID()==2 and not MultiCastActionButton1Icon:IsVisible() and not MultiCastFlyoutFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(not GetCursorInfo() and QAShamanSlot(138,QAShamanOther) and QAShamanSlot(142,QAShamanSeed)); assert(GetTotemTimeLeft(2)>0 and select(3,GetTotemInfo(2))==QAShamanLastStart and TotemFrameTotem1:IsVisible()); QAShamanUntouched()"
+    },
+    {
+      "op": "capture",
+      "name": "07-earth-action-cleared-totem-still-active"
+    },
+    {
+      "op": "lua",
+      "code": "QAShamanBeforeDismiss=#QAShamanTotemEvents; print('QA_MOVE dismiss-earth-totem')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TotemFrameTotem1",
+      "nativeMouse": true,
+      "label": "dismiss-earth-totem-with-stock-right-click",
+      "button": "RightButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "#QAShamanTotemEvents>QAShamanBeforeDismiss and GetTotemInfo(2) and GetTotemTimeLeft(2)==0 and not TotemFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(2,GetTotemInfo(2))=='' and not HasAction(134) and QAShamanSlot(138,QAShamanOther) and QAShamanSlot(142,QAShamanSeed)); QAShamanUntouched()"
+    },
+    {
+      "op": "capture",
+      "name": "08-earth-totem-dismissed"
+    }
+  ],
+  "qaRelogPacketFrames": [
+    {
+      "name": "completeSavedActionButtons",
+      "direction": "rx",
+      "opcode": "0129",
+      "minBytes": 577,
+      "maxBytes": 577,
+      "minCount": 1
+    },
+    {
+      "name": "noMulticastReapplyAfterRelog",
+      "direction": "tx",
+      "opcode": "0128",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(5175)==1 and GetTotemInfo(2) and GetMultiCastBarOffset()==6 and MultiCastActionBarFrame:IsVisible() and MultiCastSlotButton1:IsVisible() and HasAction(138) and HasAction(142)",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "local kindTwo,spellTwo=GetActionInfo(138)\nlocal kindThree,spellThree=GetActionInfo(142)\nassert(kindTwo=='spell' and kindThree=='spell' and spellTwo==spellThree and (spellTwo==8071 or spellTwo==2484))\nassert(not HasAction(134) and not MultiCastActionButton1Icon:IsVisible(),'The manually cleared slot was filled again on login')\nassert(not GetCursorInfo() and not TotemFrame:IsVisible() and GetTotemTimeLeft(2)==0)\nassert(MultiCastActionBarFrame.currentPage==1 and MultiCastSlotButton1:GetID()==2)"
+    },
+    {
+      "op": "capture",
+      "name": "09-relog-earth-action-stays-cleared"
+    }
+  ]
+}

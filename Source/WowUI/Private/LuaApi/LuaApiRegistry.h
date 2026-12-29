@@ -158,6 +158,7 @@ struct FWowLuaContext
     uint64 SelectedFriend = 0, SelectedIgnore = 0;
     TMap<FName,int32> SelectedRows;
     TSharedPtr<struct FWowSkillPanel> SkillPanel;
+    TSharedPtr<struct FWowMultiCastView> MultiCast;
     uint32 SelectedQuestId = 0;
     uint32 AbandonQuestId = 0;
     TArray<uint32> QuestWatchOrder;
@@ -272,6 +273,7 @@ namespace WowLuaApi
     int PushCursorSpellInfo(lua_State* L, uint32 SpellId);
     int PushCompanionSpellInfo(lua_State* L, uint32 SpellId);
     void RegisterTotemApi(lua_State* L);
+    void UpdateMultiCastBar(lua_State* L);
     void RegisterItemTextApi(lua_State* L);
     void NotifyCastState(lua_State* L,uint64 Caster,uint32 Spell,uint8 Kind,bool HasRequest=true,uint8 Counter=0);
     void RegisterClassApi(lua_State* L);

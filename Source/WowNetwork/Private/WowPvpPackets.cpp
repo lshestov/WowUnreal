@@ -14,7 +14,16 @@ void FWowPacketHandler::RegisterPvpHandlers()
     Handlers.Add(0x349,&FWowPacketHandler::HandleArenaResult); Handlers.Add(0x357,&FWowPacketHandler::HandleArenaEvent);
     Handlers.Add(0x4DE,&FWowPacketHandler::HandleWorldPvpEntry); Handlers.Add(0x4E1,&FWowPacketHandler::HandleWorldPvpQueueInvite); Handlers.Add(0x4E4,&FWowPacketHandler::HandleWorldPvpQueued); Handlers.Add(0x4E0,&FWowPacketHandler::HandleWorldPvpEntered); Handlers.Add(0x4E6,&FWowPacketHandler::HandleWorldPvpLeft);
 }
-void FWowPacketHandler::ResetPvpState() {const uint32 Revision=Pvp.Revision+1,Sequence=Pvp.NextWorldEvent; Pvp=FWowPvpState(); Pvp.Revision=Revision; Pvp.NextWorldEvent=Sequence;}
+void FWowPacketHandler::ResetPvpState()
+{
+    const uint32 Revision = Pvp.Revision + 1;
+    const uint32 ScoreRevision = Pvp.ScoreRevision + 1;
+    const uint32 Sequence = Pvp.NextWorldEvent;
+    Pvp = FWowPvpState();
+    Pvp.Revision = Revision;
+    Pvp.ScoreRevision = ScoreRevision;
+    Pvp.NextWorldEvent = Sequence;
+}
 
 void FWowPacketHandler::HandleBattlegroundPlayerJoined(FPacketReader& R) { HandleBattlegroundNotice(R, true); }
 void FWowPacketHandler::HandleBattlegroundPlayerLeft(FPacketReader& R) { HandleBattlegroundNotice(R, false); }

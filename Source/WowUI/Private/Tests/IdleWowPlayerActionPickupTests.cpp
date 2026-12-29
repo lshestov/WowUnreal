@@ -3,6 +3,9 @@
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
 #include "../LuaApi/LuaApiRegistry.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Components/CanvasPanel.h"
+#include "WowEventSystem.h"
+#include "WowFrameManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
@@ -214,6 +217,148 @@ bool FWowMultiCastActionSlotTest::RunTest(const FString&)
         !Client->PlaceCursorIntoActionSlot(131) && !Client->PlaceCursorIntoActionSlot(144) && Queue.IsEmpty() &&
         Client->PlaceCursorIntoActionSlot(143) && Buttons[143] == WindfuryTotem && !Client->HasCursorPayload() &&
         PacketEquals(143, WindfuryTotem) && Queue.IsEmpty());
+
+    // Exercise the Lua flyout and automatic initialization through the real packet writer.
+    auto& Handler = Client->PacketHandler;
+    Handler.EntityManager.LocalPlayerGuid = 1;
+    auto& Player = Handler.EntityManager.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 11u | (7u << 8));
+    Player.SetField(UnitField::LEVEL, 40);
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize the stock multicast Lua fixture"), Lua.Initialize())) return false;
+    FWowLuaContext Context;
+    FWowEventSystem Events;
+    FWowFrameManager Frames;
+    TStrongObjectPtr<UCanvasPanel> Canvas(NewObject<UCanvasPanel>());
+    Context.ConnectionManager = Client.Get();
+    Context.EntityManager = &Handler.EntityManager;
+    Context.FrameManager = &Frames;
+    Context.EventSystem = &Events;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); Lua.Shutdown(); };
+    Events.SetLuaVM(&Lua);
+    Events.SetFrameManager(&Frames);
+    Frames.SetEventSystem(&Events);
+    Frames.Initialize(Canvas.Get());
+    Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+
+    FString DataPath;
+    FMpqManager Mpq;
+    TArray<uint8> ScriptBytes;
+    if (!TestTrue(TEXT("Read the original action-page calculation"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath) &&
+        Mpq.ReadFile(TEXT("Interface\\FrameXML\\ActionButton.lua"), ScriptBytes))) return false;
+    ScriptBytes.Add(0);
+    const FString Script = UTF8_TO_TCHAR(reinterpret_cast<const char*>(ScriptBytes.GetData()));
+    const int32 ScriptStart = Script.Find(TEXT("function ActionButton_CalculateAction ("));
+    const int32 ScriptEnd = Script.Find(TEXT("function ActionButton_UpdateAction ("));
+    if (!TestTrue(TEXT("Load the original action-page calculation"), ScriptStart != INDEX_NONE && ScriptEnd > ScriptStart &&
+        Lua.ExecuteString(Script.Mid(ScriptStart, ScriptEnd - ScriptStart)))) return false;
+    if (!TestTrue(TEXT("The stock FrameXML addresses multicast slots on all three pages"), Lua.ExecuteString(TEXT(R"LUA(
+        SecureButton_GetModifiedAttribute=function() return nil end
+        NUM_ACTIONBAR_PAGES=6
+        NUM_ACTIONBAR_BUTTONS=12
+        assert(GetMultiCastBarOffset()==6)
+        for id=1,12 do
+            local action={buttonType='MULTICASTACTIONBUTTON',GetID=function() return id end}
+            assert(ActionButton_CalculateAction(action,'LeftButton')==132+id)
+        end
+        QAEvents=0
+        local listener=CreateFrame('Frame',nil,UIParent)
+        listener:RegisterEvent('UPDATE_MULTI_CAST_ACTIONBAR')
+        listener:SetScript('OnEvent',function() QAEvents=QAEvents+1 end)
+    )LUA")))) return false;
+
+    const auto Append = [](TArray<uint8>& Data, auto Value)
+    {
+        Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+    };
+    constexpr uint32 EarthbindTotem = 2484;
+    TArray<uint8> Spells = {0};
+    const uint32 Known[] = {SearingTotem, 6363u, StoneskinTotem, EarthbindTotem, WindfuryTotem};
+    Append(Spells, uint16(UE_ARRAY_COUNT(Known)));
+    for (const uint32 Spell : Known)
+    {
+        Append(Spells, Spell);
+        Append(Spells, uint16(0));
+    }
+    Append(Spells, uint16(0));
+    Handler.HandlePacket(WowOpcode::SMSG_INITIAL_SPELLS, Spells);
+    WowLuaApi::UpdateMultiCastBar(Lua.GetState());
+    TestTrue(TEXT("Flyouts use known spells, keep the highest rank and repeat the element on every page"),
+        Lua.ExecuteString(TEXT(R"LUA(
+        assert(select('#',GetMultiCastTotemSpells(1))==1 and GetMultiCastTotemSpells(133)==6363)
+        assert(GetMultiCastTotemSpells(134)==8071 and select(2,GetMultiCastTotemSpells(138))==2484)
+        assert(select('#',GetMultiCastTotemSpells(135))==0 and GetMultiCastTotemSpells(144)==8512)
+        assert(QAEvents==1)
+    )LUA")));
+    TestTrue(TEXT("Known totems alone do not send an action update"), Queue.IsEmpty());
+
+    auto& EarthTotemItem = Handler.EntityManager.PromoteToTyped(2, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    EarthTotemItem.Entry = 5175;
+    Player.SetField(PlayerField::PACK_SLOT_START, 2);
+    Handler.OnPlayerInventoryUpdate.Broadcast();
+    WowLuaApi::UpdateMultiCastBar(Lua.GetState());
+    FWowWorldSocket::FQueuedPacket Query;
+    TestTrue(TEXT("The unknown totem component requests its template once"),
+        Queue.Dequeue(Query) && Query.Opcode == WowOpcode::CMSG_ITEM_QUERY_SINGLE && Queue.IsEmpty());
+    TestTrue(TEXT("An unresolved component cannot activate the element"),
+        Lua.ExecuteString(TEXT("assert(not GetTotemInfo(2) and QAEvents==1)")));
+
+    TArray<uint8> Template;
+    Append(Template, uint32(5175));
+    Template.AddZeroed(12); // Class, subclass and sound override.
+    const FTCHARToUTF8 ItemName(TEXT("Earth Totem"));
+    Template.Append(reinterpret_cast<const uint8*>(ItemName.Get()), ItemName.Length() + 1);
+    Template.AddZeroed(3 + 88 + 196 + 1); // Alternate names, fixed fields and empty description.
+    Template.AddZeroed(15 * 4); // Page text through bag family.
+    Append(Template, uint32(2)); // Required tool category for Earth.
+    Template.AddZeroed(52); // Socket fields and the remaining item-query fields.
+    Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE, Template);
+    WowLuaApi::UpdateMultiCastBar(Lua.GetState());
+    TestTrue(TEXT("The item template updates the stock panel before action edits become safe"),
+        Lua.ExecuteString(TEXT("assert(GetTotemInfo(2) and QAEvents==2 and (not IdleWowUIState or not IdleWowUIState.autoFilledMultiCastSlots))")) && Queue.IsEmpty());
+
+    const auto ActionSnapshot = [&](uint32 FirstEarth, uint32 SecondEarth, uint32 ThirdEarth)
+    {
+        TArray<uint8> Data = {1};
+        for (int32 Slot = 0; Slot < 144; ++Slot)
+            Append(Data, Slot == 133 ? FirstEarth : Slot == 137 ? SecondEarth : Slot == 141 ? ThirdEarth : 0u);
+        return Data;
+    };
+    Handler.HandlePacket(WowOpcode::SMSG_ACTION_BUTTONS, ActionSnapshot(0, EarthbindTotem, 0));
+    WowLuaApi::UpdateMultiCastBar(Lua.GetState());
+    TestTrue(TEXT("Autofill follows book order, skips occupied rows and includes spells without a component"),
+        Buttons[133] == StoneskinTotem && Buttons[137] == EarthbindTotem && Buttons[141] == StoneskinTotem &&
+        PacketEquals(132, 6363) && PacketEquals(136, 6363) && PacketEquals(140, 6363) &&
+        PacketEquals(133, StoneskinTotem) && PacketEquals(141, StoneskinTotem) &&
+        PacketEquals(135, WindfuryTotem) && PacketEquals(139, WindfuryTotem) && PacketEquals(143, WindfuryTotem) &&
+        Queue.IsEmpty());
+    TestTrue(TEXT("The character stores all three one-shot bits and receives a single slot update"),
+        Lua.ExecuteString(TEXT("assert(IdleWowUIState.autoFilledMultiCastSlots==11 and QAEvents==3)")));
+
+    Client->PickupSpellCursor(Renew, TEXT("spell"));
+    Handler.HandlePacket(WowOpcode::SMSG_ACTION_BUTTONS, {2});
+    TestTrue(TEXT("Pending specialization layouts reject flyout writes"),
+        Lua.ExecuteString(TEXT("SetMultiCastSpell(134,2484)")) && Buttons[133] == StoneskinTotem && Queue.IsEmpty());
+    Handler.HandlePacket(WowOpcode::SMSG_ACTION_BUTTONS, ActionSnapshot(EarthbindTotem, StoneskinTotem, EarthbindTotem));
+    TestTrue(TEXT("The flyout rejects other elements, normal slots, unknown and invalid spell IDs"),
+        Lua.ExecuteString(TEXT("SetMultiCastSpell(134,3599); SetMultiCastSpell(134,8160); SetMultiCastSpell(12,8071); SetMultiCastSpell(145,8071); SetMultiCastSpell(134,-1)")) &&
+        Buttons[133] == EarthbindTotem && Queue.IsEmpty());
+    TestTrue(TEXT("Flyout replacement and clear write exact actions without swapping or releasing the cursor"),
+        Lua.ExecuteString(TEXT("SetMultiCastSpell(134,8071); SetMultiCastSpell(134,0)")) &&
+        Buttons[133] == 0 && CursorEquals(TEXT("spell"), Renew) &&
+        PacketEquals(133, StoneskinTotem) && PacketEquals(133, 0) && Queue.IsEmpty());
+    Context.MultiCast.Reset();
+    Handler.HandlePacket(WowOpcode::SMSG_ACTION_BUTTONS, ActionSnapshot(0, StoneskinTotem, EarthbindTotem));
+    WowLuaApi::UpdateMultiCastBar(Lua.GetState());
+    TestTrue(TEXT("Reloading the view never reapplies a manually cleared slot"), Buttons[133] == 0 && Queue.IsEmpty());
+    // Both direct edits and automatic filling require the current player to be a shaman.
+    Handler.EntityManager.GetLocalPlayer()->SetField(UnitField::BYTES_0, 11u | (1u << 8));
+    TestTrue(TEXT("Other classes cannot clear or assign any saved multicast action"),
+        Lua.ExecuteString(TEXT("SetMultiCastSpell(138,0); SetMultiCastSpell(134,8071)")) &&
+        !Client->FillEmptyMultiCastActions(1, StoneskinTotem) &&
+        Buttons[133] == 0 && Buttons[137] == StoneskinTotem && Queue.IsEmpty());
     return true;
 }
 #endif

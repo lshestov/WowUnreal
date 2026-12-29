@@ -1,0 +1,172 @@
+{
+  "description": "Exercise real BG scoreboard headers with decoded offline snapshots, an Alliance view and tied damage.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and WorldStateScoreFrame and MiniMapBattlefieldFrame",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortEvents=0\nlocal frame=CreateFrame('Frame')\nframe:RegisterEvent('UPDATE_BATTLEFIELD_SCORE')\nframe:SetScript('OnEvent',function() QAPvpSortEvents=QAPvpSortEvents+1 end)"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldStatus(1)=='active' and not IsActiveBattlefieldArena() and MiniMapBattlefieldFrame:IsVisible() and MiniMapBattlefieldFrame.status=='active' and GetNumBattlefieldScores()==4",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "MiniMapBattlefieldFrame",
+      "label": "open-bg-scoreboard"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "WorldStateScoreFrame:IsVisible() and WorldStateScoreFrameName:IsVisible() and WorldStateScoreFrameDamageDone:IsVisible() and WorldStateScoreFrameTab2:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-bg-all-before-sort"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameTab2",
+      "label": "select-alliance"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PanelTemplates_GetSelectedTab(WorldStateScoreFrame)==2 and GetNumBattlefieldScores()==3",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "function QAPvpCheckBg(order,damage)\n  assert(PanelTemplates_GetSelectedTab(WorldStateScoreFrame)==2 and GetNumBattlefieldScores()==3,'Alliance filter was lost')\n  for i,name in ipairs(order) do\n    local actual,_,_,_,_,faction,_,_,_,_,value=GetBattlefieldScore(i)\n    assert(actual==name and faction==1 and value==damage[i],'Unexpected Alliance score at '..i)\n    local prefix='WorldStateScoreButton'..i\n    assert(_G[prefix]:IsVisible() and _G[prefix..'NameText']:GetText()==name,'Painted BG name differs at '..i)\n    assert(tonumber(_G[prefix..'Damage']:GetText())==damage[i],'Painted BG damage differs at '..i)\n  end\n  assert(not WorldStateScoreButton4:IsVisible(),'A filtered-out score remained visible')\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameName",
+      "label": "bg-name-asc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckBg({'Qaalpha','Qamike','Qazulu'},{300,100,100})"
+    },
+    {
+      "op": "capture",
+      "name": "02-bg-alliance-name-asc"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameName",
+      "label": "bg-name-desc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckBg({'Qazulu','Qamike','Qaalpha'},{100,100,300})"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameDamageDone",
+      "label": "bg-damage-desc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckBg({'Qaalpha','Qazulu','Qamike'},{300,100,100})"
+    },
+    {
+      "op": "capture",
+      "name": "03-bg-alliance-damage-desc-with-tie"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameDamageDone",
+      "label": "bg-damage-asc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckBg({'Qazulu','Qamike','Qaalpha'},{100,100,300})"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "offline_pvp_sort_fixture",
+      "phase": "bg_refresh"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckBg({'Qazulu','Qamike','Qaalpha'},{100,100,300})"
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpSortBaseline=QAPvpSortEvents"
+    },
+    {
+      "op": "click_frame",
+      "name": "WorldStateScoreFrameName",
+      "label": "bg-name-retains-desc"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPvpSortEvents>QAPvpSortBaseline",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAPvpCheckBg({'Qazulu','Qamike','Qaalpha'},{100,100,300})"
+    },
+    {
+      "op": "capture",
+      "name": "04-bg-alliance-after-reversed-packet"
+    }
+  ]
+}
