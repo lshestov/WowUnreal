@@ -647,6 +647,24 @@ uint8 UWowConnectionManager::SendSpellCastWithTarget(uint32 Spell, uint32 Target
     return CastCounter;
 }
 
+uint64 UWowConnectionManager::GetPendingGroundSpellCasterGuid() const
+{
+    if (!PendingGroundSpell || State != EWowSessionState::WorldInGame) return 0;
+    if (PendingPetGroundSpell)
+    {
+        const uint64 Caster = PendingPetGroundSpell->Caster;
+        return PacketHandler.CanTargetPetGroundSpell(Caster, PendingGroundSpell) ? Caster : 0;
+    }
+    if (PendingVehicleGroundSlot != INDEX_NONE)
+    {
+        const auto* Action = PacketHandler.GetControlledVehicleActionSlot(PendingVehicleGroundSlot);
+        return Action && Action->ActionId == PendingGroundSpell && PendingVehicleGroundCaster == PacketHandler.PetActionBar.PetGuid
+            ? PendingVehicleGroundCaster : 0;
+    }
+    const auto* Player = PacketHandler.EntityManager.GetLocalPlayer();
+    return Player && !Player->IsDead() ? Player->Guid : 0;
+}
+
 void UWowConnectionManager::CancelGroundSpell()
 {
     if (!PendingGroundSpell) return;

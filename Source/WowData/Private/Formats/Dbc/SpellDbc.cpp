@@ -79,8 +79,40 @@ bool FSpellDbc::LoadRadii(const FDbcParser& Parser)
 {
     if(!Parser.IsValid() || Parser.GetFieldCount()<4) return false;
     Radii.Reset();
-    for(uint32 I=0; I<Parser.GetRecordCount(); ++I) Radii.Add(Parser.GetUInt(I,0),Parser.GetFloat(I,1));
+    for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+    {
+        Radii.Add(Parser.GetUInt(Row, 0), FRadius{Parser.GetFloat(Row, 1), Parser.GetFloat(Row, 2)});
+    }
     return true;
+}
+
+bool FSpellDbcEntry::UsesFriendlyRange() const
+{
+    if (Targets & 0x100) return true;
+    if (Targets & 0x80) return false;
+    static constexpr uint32 Harmful[] = {2, 6, 15, 16, 24, 28, 53, 54, 93};
+    static constexpr uint32 Helpful[] = {3, 4, 5, 20, 21, 27, 29, 30, 31, 33, 34, 35, 45, 56, 57, 58, 59, 61, 62};
+    for (int32 Index = 0; Index < 3; ++Index)
+        for (const uint32 Target : {EffectImplicitTargetA[Index], EffectImplicitTargetB[Index]})
+            if (MakeArrayView(Harmful).Contains(Target)) return false;
+    for (int32 Index = 0; Index < 3; ++Index)
+        for (const uint32 Target : {EffectImplicitTargetA[Index], EffectImplicitTargetB[Index]})
+            if ((Target == 1 && EffectApplyAuraName[Index] != 4) || MakeArrayView(Helpful).Contains(Target)) return true;
+    return false;
+}
+
+float FSpellDbc::GroundTargetRadius(uint32 SpellId, int32 CasterLevel) const
+{
+    const auto* Spell = GetById(SpellId);
+    if (!Spell) return 0.f;
+
+    const auto RadiusAtLevel = [this, CasterLevel](uint32 RadiusId)
+    {
+        const auto* Radius = Radii.Find(RadiusId);
+        return Radius ? Radius->Base + CasterLevel * Radius->PerLevel : 0.f;
+    };
+    // Spell_C_GetSpellRadius in 12340 uses the first two effect slots.
+    return FMath::Max(RadiusAtLevel(Spell->EffectRadiusIndex[0]), RadiusAtLevel(Spell->EffectRadiusIndex[1]));
 }
 
 namespace
@@ -235,7 +267,11 @@ FString FSpellDbc::Description(uint32 Id,int32 Level,bool Aura,const FSpellTextS
                     Value=FString::Printf(TEXT("%d to %d"),Points,Maximum);
                 else Value=FString::FromInt(Match.GetCaptureGroup(4)[0]=='M'?Maximum:Points);
             }
-            else if(Token=='a') Value=FString::Printf(TEXT("%g"),Radii.FindRef(Referenced->EffectRadiusIndex[Effect]));
+            else if(Token=='a')
+            {
+                const auto* Radius = Radii.Find(Referenced->EffectRadiusIndex[Effect]);
+                Value = FString::Printf(TEXT("%g"), Radius ? Radius->Base : 0.f);
+            }
             else if(Token=='t') Value=FString::Printf(TEXT("%g"),Referenced->EffectAmplitude[Effect]/1000.f);
             else if(Token=='u') Value=FString::FromInt(Referenced->StackAmount);
             else if(Token=='h') Value=FString::FromInt(Referenced->ProcChance);

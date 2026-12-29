@@ -4,6 +4,7 @@
 #include "WowFontManager.h"
 #include "WowTerrainMaterial.h"
 #include "Engine/Texture2D.h"
+#include "ProceduralMeshComponent.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "WowUIManager.h"
@@ -117,6 +118,12 @@ void AWowGameplayController::RemoveUnitNameLayer()
 
 void AWowGameplayController::EndPlay(const EEndPlayReason::Type Reason)
 {
+    SetGroundSpellReticleState(EGroundSpellReticle::Hidden);
+    if (IsValid(GroundSpellReticle))
+    {
+        if (auto* Preview = GroundSpellReticle->GetOwner(); IsValid(Preview)) Preview->Destroy();
+    }
+    GroundSpellReticle = nullptr;
     CancelAutoFollow();
     ClearMountedActors();
     ClearRetiringGameObjectVisuals();

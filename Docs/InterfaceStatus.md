@@ -638,6 +638,79 @@ entries. The six new callable globals cover two multicast functions,
 both sorts and both membership checks. This counts registrations.
 The behavior checks above are separate.
 
+### Ground spell indicators
+
+When a ground spell is pending, the game projects the 12340
+SpellShadow textures onto collision triangles. Hover and placement
+share the same world ray. Clip the receiver to the square around the
+hit and fade across two yards of height on either side. The preview
+does not intercept the click. Surfaces without collision, including
+some decorative meshes and liquids, are outside this check.
+
+The references are Spell_C_GetSpellRadius, Spell_C_HandleTerrainRay
+and DrawSpellCursorShadow in 12340. Use the higher radius of effects
+one and two at the caster's level, apply spell modifier 6 and cap
+the indicator at 20 yards. Spell range uses a separate modifier.
+The distance is measured from the player, controlled pet or vehicle.
+Within range a green indicator marks the area. A red indicator of
+1.39 yards marks points outside range up to four times the maximum.
+Hide the preview beyond that and when a UI frame takes the pointer.
+The server decides whether the spell succeeds.
+
+- [Flamestrike](../Scripts/Verification/341-ground-player.json)
+  has a five-yard radius. Before this change only the Cast pointer
+  appeared. Inspect the terrain, move onto the portrait, return to
+  the world and cancel with Escape without sending a spell packet.
+  Check the [30-yard range](../Scripts/Verification/342-ground-range.json)
+  separately from radius and compare two points on the
+  [inn floor](../Scripts/Verification/343-ground-wmo.json) in Goldshire.
+- [Spellbook](../Scripts/Verification/328-pet-ground-book.json) and
+  [pet bar](../Scripts/Verification/329-pet-ground-bar.json) casts
+  of Freeze use an eight-yard radius and a 45-yard range from the
+  elemental. Match the pet and victim, one destination packet,
+  the matching SPELL_GO and the application and removal of the root.
+  Check cancellation and expiry of the pet with a second spell armed.
+- [Obstructed terrain](../Scripts/Verification/344-ground-rock.json)
+  uses a third boar near the rock at spawn 3911. The
+  [log check](../Scripts/Verification/Verify-PetGroundObstruction.py)
+  matches the caster, target and cast counter. A launch without an
+  observed effect is distinct from an explicit line-of-sight refusal
+  (0138 result 47). In this run the server sent SPELL_GO.
+  There was no root or change in health over 4.011 seconds.
+  The boar patrols. Check the aim again on repeat runs.
+
+### Main menu performance tooltip
+
+On 89AB87436645 the menu tooltip could draw the latency and frame
+rate once, then MainMenuBar.lua line 519 failed on a missing
+UpdateAddOnMemoryUsage. The UI disabled the button's OnUpdate.
+The [stock test](../Scripts/Verification/345-main-menu-memory-offline.json)
+checks the automatic refresh, re-entry and both levels of detail.
+For [one load-on-demand addon](../Scripts/Verification/346-main-menu-addon-offline.json)
+use [Invoke-AddonMemoryHud.ps1](../Scripts/Verification/Invoke-AddonMemoryHud.ps1)
+with a fresh run name. The runner links the MPQ archives into a
+private data directory and creates the fixture there. Check name
+and index lookup, the unloaded state and the displayed usage after
+loading 512 retained strings.
+
+UpdateAddOnMemoryUsage samples live Lua payload bytes. Queries
+return the last sample in KiB. Allocation headers count against the
+VM budget. An allocation keeps its owner through resizing and is
+removed from that owner's count when freed. The owner is the addon
+being loaded or the addon script called by the engine. Nested calls
+between addons within one Lua callback share that owner. This differs
+from the original's VM-level tracking. Shared allocations outside
+these contexts remain unattributed.
+
+Windows Development 1B19A26B7490 passed 231 steps across 6 sessions
+on the isolated realm and 251 steps in 7 offline HUD sessions.
+All 583 editor tests passed without test warnings. In the 1280 by
+900 range check the green indicator spanned 318 pixels before and
+after moving beyond maximum range. The FrameXML scan now reports
+216 global names and 54 method names without callable functions in this
+sample. Verify vehicles, different owner and pet ranges and liquid
+surfaces separately.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

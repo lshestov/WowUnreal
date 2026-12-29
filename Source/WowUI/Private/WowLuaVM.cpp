@@ -34,42 +34,128 @@ FString FWowLuaVM::GetGlobalString(const FString& Name) const
 
 // ── Memory Allocator ─────────────────────────────────────────────────────────────
 
-void* FWowLuaVM::LuaAlloc(void* ud, void* ptr, size_t osize, size_t nsize)
+void* FWowLuaVM::LuaAlloc(void* UserData, void* Pointer, size_t, size_t NewSize)
 {
-	FWowLuaVM* VM = static_cast<FWowLuaVM*>(ud);
-	const SIZE_T OldSize = ptr ? static_cast<SIZE_T>(osize) : 0;
-	const SIZE_T NewSize = static_cast<SIZE_T>(nsize);
+    struct alignas(16) FBlock
+    {
+        FAddonMemory* Owner;
+        SIZE_T PayloadSize;
+    };
+    constexpr SIZE_T HeaderSize = sizeof(FBlock);
+    constexpr SIZE_T Maximum = TNumericLimits<SIZE_T>::Max();
 
-	if (nsize == 0)
-	{
-		// Free
-		if (ptr)
-		{
-			VM->MemoryUsed = VM->MemoryUsed >= OldSize ? VM->MemoryUsed - OldSize : 0;
-			FMemory::Free(ptr);
-		}
-		return nullptr;
-	}
+    auto& VM = *static_cast<FWowLuaVM*>(UserData);
+    auto* OldBlock = Pointer ? static_cast<FBlock*>(Pointer) - 1 : nullptr;
+    const SIZE_T OldSize = OldBlock ? OldBlock->PayloadSize : 0;
+    const SIZE_T Base = VM.MemoryUsed - (OldBlock ? OldSize + HeaderSize : 0);
+    FAddonMemory* Owner = OldBlock ? OldBlock->Owner : VM.ActiveAddonMemory;
+    if (!NewSize)
+    {
+        if (OldBlock)
+        {
+            if (Owner) Owner->LiveBytes -= OldSize;
+            VM.MemoryUsed = Base;
+            FMemory::Free(OldBlock);
+        }
+        return nullptr;
+    }
 
-	// Only growth counts against the limit. Shrinks are always allowed.
-	if (VM->MemoryLimit > 0 && NewSize > OldSize)
-	{
-		const SIZE_T Growth = NewSize - OldSize;
-		if (VM->MemoryUsed + Growth > VM->MemoryLimit)
-		{
-			UE_LOG(LogWowLua, Error, TEXT("Lua memory limit exceeded (%zu / %zu bytes)"),
-				VM->MemoryUsed + Growth, VM->MemoryLimit);
-			return nullptr; // Allocation denied — triggers Lua out-of-memory error
-		}
-	}
+    if (NewSize > Maximum - HeaderSize || Base > Maximum - HeaderSize - NewSize) return nullptr;
 
-	void* NewPtr = FMemory::Realloc(ptr, nsize);
-	if (NewPtr)
-	{
-		const SIZE_T TrimmedUsage = VM->MemoryUsed >= OldSize ? VM->MemoryUsed - OldSize : 0;
-		VM->MemoryUsed = TrimmedUsage + NewSize;
-	}
-	return NewPtr;
+    const SIZE_T Next = Base + HeaderSize + NewSize;
+    if (VM.MemoryLimit && Next > VM.MemoryLimit && (!OldBlock || NewSize > OldSize))
+    {
+        UE_LOG(LogWowLua, Error, TEXT("Lua memory limit exceeded (%zu / %zu bytes)"), Next, VM.MemoryLimit);
+        return nullptr;
+    }
+
+    auto* Block = static_cast<FBlock*>(FMemory::Realloc(OldBlock, HeaderSize + NewSize, alignof(FBlock)));
+    if (!Block) return nullptr;
+    Block->Owner = Owner;
+    Block->PayloadSize = NewSize;
+    VM.MemoryUsed = Next;
+    if (Owner) Owner->LiveBytes = Owner->LiveBytes - OldSize + NewSize;
+    return Block + 1;
+}
+
+FWowLuaVM::FAddonMemoryScope::FAddonMemoryScope(FWowLuaVM& InVM, const FString& Name)
+    : VM(InVM), Previous(VM.ActiveAddonMemory)
+{
+    auto& Entry = VM.AddonMemory.FindOrAdd(Name);
+    if (!Entry)
+    {
+        Entry = MakeUnique<FAddonMemory>();
+        Entry->Name = Name;
+    }
+    VM.ActiveAddonMemory = Entry.Get();
+}
+
+FWowLuaVM::FAddonMemoryScope::~FAddonMemoryScope()
+{
+    VM.ActiveAddonMemory = Previous;
+}
+
+FWowLuaVM* FWowLuaVM::FromState(lua_State* State)
+{
+#if HAS_LUA
+    if (State)
+    {
+        void* UserData = nullptr;
+        if (lua_getallocf(State, &UserData) == LuaAlloc) return static_cast<FWowLuaVM*>(UserData);
+    }
+#endif
+    return nullptr;
+}
+
+FWowLuaVM::FAddonMemory* FWowLuaVM::FindAddonBySource(const ANSICHAR* Source) const
+{
+    if (!Source || AddonMemory.IsEmpty()) return nullptr;
+    if (*Source == '@' || *Source == '=') ++Source;
+    constexpr ANSICHAR Prefix[] = "Interface\\AddOns\\";
+    constexpr int32 PrefixLength = UE_ARRAY_COUNT(Prefix) - 1;
+    if (FCStringAnsi::Strnicmp(Source, Prefix, PrefixLength) != 0) return nullptr;
+    Source += PrefixLength;
+    const ANSICHAR* End = FCStringAnsi::Strchr(Source, '\\');
+    if (!End || End == Source) return nullptr;
+    const FUTF8ToTCHAR Name(Source, End - Source);
+    const auto* Entry = AddonMemory.Find(FString(Name.Length(), Name.Get()));
+    return Entry ? Entry->Get() : nullptr;
+}
+
+int32 FWowLuaVM::CallWithAddonMemory(lua_State* State, int32 Args, int32 Results)
+{
+#if HAS_LUA
+    auto* VM = FromState(State);
+    if (!VM || VM->AddonMemory.IsEmpty() || !lua_isfunction(State, -Args - 1) || !lua_checkstack(State, 1))
+        return lua_pcall(State, Args, Results, 0);
+
+    lua_Debug Info{};
+    lua_pushvalue(State, -Args - 1);
+    lua_getinfo(State, ">S", &Info);
+    auto* Owner = VM->FindAddonBySource(Info.source);
+    TGuardValue<FAddonMemory*> Attribution(VM->ActiveAddonMemory, Owner ? Owner : VM->ActiveAddonMemory);
+    return lua_pcall(State, Args, Results, 0);
+#else
+    return 0;
+#endif
+}
+
+FString FWowLuaVM::GetAddonChunkName(const FString& ChunkName) const
+{
+    return ActiveAddonMemory
+        ? FString::Printf(TEXT("@Interface\\AddOns\\%s\\%s"), *ActiveAddonMemory->Name, *ChunkName)
+        : ChunkName;
+}
+
+void FWowLuaVM::UpdateAddonMemoryUsage()
+{
+    for (auto& Pair : AddonMemory) Pair.Value->SampledBytes = Pair.Value->LiveBytes;
+}
+
+SIZE_T FWowLuaVM::GetAddonMemoryUsage(const FString& Name) const
+{
+    const auto* Entry = AddonMemory.Find(Name);
+    return Entry ? (*Entry)->SampledBytes : 0;
 }
 
 // ── Instruction Hook ─────────────────────────────────────────────────────────────
@@ -129,11 +215,11 @@ bool FWowLuaVM::Initialize(bool bGameplay)
 	if (L) Shutdown();
 	bGameplayVm=bGameplay;
 
-	// Create state with custom memory allocator
+	// Include state creation in the same allocator budget.
+	MemoryUsed = 0;
 	L = lua_newstate(LuaAlloc, this);
 	if (!L) return false;
 
-	MemoryUsed = 0; // Reset counter
 
 	luaL_openlibs(L);
 	SandboxGlobals();
@@ -159,6 +245,8 @@ void FWowLuaVM::Shutdown()
 		if(bGameplayVm) FWowSavedVariables::SaveAll(L);
 		lua_close(L);
 		L = nullptr;
+		ActiveAddonMemory = nullptr;
+		AddonMemory.Reset();
 		MemoryUsed = 0;
 		PressureCollectionWatermark=0;
 	}
@@ -268,8 +356,10 @@ bool FWowLuaVM::CollectGarbageIfNeeded(double PressureThreshold)
 	}
 
 	const double ClampedThreshold = FMath::Clamp(PressureThreshold, 0.0, 1.0);
-	const SIZE_T PressureLimit = static_cast<SIZE_T>(static_cast<double>(MemoryLimit) * ClampedThreshold);
-	if (MemoryUsed < PressureLimit || (MemoryUsed<PressureCollectionWatermark && MemoryUsed<MemoryLimit*9/10))
+    const SIZE_T PressureLimit = ClampedThreshold >= 1.0 ? MemoryLimit
+        : static_cast<SIZE_T>(static_cast<double>(MemoryLimit) * ClampedThreshold);
+    const SIZE_T EmergencyLimit = MemoryLimit - MemoryLimit / 10;
+	if (MemoryUsed < PressureLimit || (MemoryUsed<PressureCollectionWatermark && MemoryUsed < EmergencyLimit))
 	{
 		return false;
 	}
@@ -279,7 +369,8 @@ bool FWowLuaVM::CollectGarbageIfNeeded(double PressureThreshold)
 	// live heap on every callback cannot reclaim it and stalls every frame.
 	// Allow bounded growth before the next pressure collection; the allocator's
 	// hard limit and an emergency collection at 90% remain in force.
-	PressureCollectionWatermark=MemoryUsed+FMath::Max<SIZE_T>(1024*1024,MemoryLimit/20);
+    const SIZE_T Headroom = FMath::Max<SIZE_T>(1024 * 1024, MemoryLimit / 20);
+    PressureCollectionWatermark = MemoryUsed + FMath::Min(Headroom, TNumericLimits<SIZE_T>::Max() - MemoryUsed);
 	return true;
 #else
 	return false;
@@ -290,6 +381,7 @@ bool FWowLuaVM::ExecuteString(const FString& Code, const FString& ChunkName)
 {
 #if HAS_LUA
 	if (!L) return false;
+	TGuardValue<FAddonMemory*> Attribution(ActiveAddonMemory, ActiveAddonMemory);
 
 	// Reset instruction counter for this execution
 	lua_pushinteger(L, 0);
@@ -310,6 +402,7 @@ bool FWowLuaVM::ExecuteBuffer(const TArray<uint8>& Buffer, const FString& ChunkN
 {
 #if HAS_LUA
 	if (!L) return false;
+	TGuardValue<FAddonMemory*> Attribution(ActiveAddonMemory, ActiveAddonMemory);
 
 	// Reset instruction counter for this execution
 	lua_pushinteger(L, 0);

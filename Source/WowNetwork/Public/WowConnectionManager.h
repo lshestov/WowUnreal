@@ -144,6 +144,7 @@ public:
     void CancelFriendlySpell();
     TOptional<uint8> SendTradeSkillCast(uint32 SpellId);
     bool HasPendingGroundSpell() const {return PendingGroundSpell!=0;}
+    uint64 GetPendingGroundSpellCasterGuid() const;
     void CancelGroundSpell();
     bool PlaceGroundSpell(const FVector& WowPosition);
     uint32 PendingGroundSpell=0;

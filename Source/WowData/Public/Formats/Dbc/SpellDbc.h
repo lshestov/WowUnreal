@@ -21,6 +21,7 @@ struct FSpellDbcEntry
         return !(Attributes & 0x80) && !(AttributesEx & 0x10000000); // DO_NOT_DISPLAY / NO_AURA_ICON
     }
     bool IsNextMeleeSwing() const { return (Attributes & 0x404) != 0; }
+    WOWDATA_API bool UsesFriendlyRange() const;
     uint64 Stances;
     uint64 StancesNot;
     uint32 Targets;
@@ -130,6 +131,8 @@ public:
     const FCastTiming* GetCastTiming(uint32 Id) const { return CastTimings.Find(Id); }
     FString Description(uint32 Id,int32 Level=1,bool Aura=false,const FSpellTextStats& Stats={}) const;
     const FRange* GetRange(uint32 ID) const { return Ranges.Find(ID); }
+    // Radius of the pending ground-target preview in yards, before spell modifiers and the drawing limit.
+    float GroundTargetRadius(uint32 SpellId, int32 CasterLevel) const;
     const TArray<FSpellDbcEntry>& GetAll() const { return Entries; }
     int32 Num() const { return Entries.Num(); }
 
@@ -138,7 +141,8 @@ private:
     TMap<uint32, int32> IdIndex;
     TMap<uint32, FRange> Ranges;
     TMap<uint32, uint32> CategoryFlags;
-    TMap<uint32,float> Radii;
+    struct FRadius { float Base; float PerLevel; };
+    TMap<uint32, FRadius> Radii;
     TMap<uint32,FDurationTiming> Durations;
     TMap<uint32,float> CastTimes;
     TMap<uint32,FCastTiming> CastTimings;

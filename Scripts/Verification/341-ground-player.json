@@ -1,0 +1,179 @@
+{
+  "description": "Inspect Flamestrike over the world, a stock frame and open terrain. Escape must leave the target intact without sending a spell.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 70,
+  "qaGm": false,
+  "qaSpawnEntry": 5992,
+  "qaSpawnGuid": 3932,
+  "qaSpawnOffset": 11,
+  "qaSpells": [
+    2120
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "no-012E-while-aiming",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "ground-aim",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-01F0-while-aiming",
+      "direction": "tx",
+      "opcode": "01F0",
+      "phase": "ground-aim",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-0175-while-aiming",
+      "direction": "tx",
+      "opcode": "0175",
+      "phase": "ground-aim",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 65
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and IsSpellKnown(2120)",
+      "timeout": 20
+    },
+    {
+      "op": "select_entry",
+      "entry": 5992,
+      "maxYards": 38,
+      "timeout": 19
+    },
+    {
+      "op": "approach",
+      "range": 14,
+      "timeout": 17
+    },
+    {
+      "op": "frame_camera_target",
+      "entry": 5992,
+      "distance": 650,
+      "timeout": 8
+    },
+    {
+      "op": "hover_world_unit",
+      "entry": 5992,
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "01-before"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not SpellIsTargeting() and UnitName('target')=='Ashmane Boar'); QAGroundVictim=assert(UnitGUID('target')); print('QA_MOVE ground-aim'); CastSpellByID(2120)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting()",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "02-over-boar"
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.07,
+      "y": 0.048
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "03-over-portrait"
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.6,
+      "y": 0.63
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "04-open-ground"
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.63,
+      "y": 0.28
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "05-toward-horizon"
+    },
+    {
+      "op": "hover_world_unit",
+      "entry": 5992,
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "06-return"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellIsTargeting() and UnitGUID('target')==QAGroundVictim",
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "07-cancelled"
+    }
+  ]
+}

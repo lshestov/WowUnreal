@@ -1,0 +1,377 @@
+{
+  "description": "Exercise stock Water Elemental Freeze through the viewport at the 3911 rock line. Verify one acknowledged cast without damage or root with Verify-PetGroundObstruction.py. The verifier reports a matching LOS refusal separately from Spell Go without an effect.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 70,
+  "qaGm": false,
+  "qaSpawnEntry": 5992,
+  "qaSpawnGuid": 3911,
+  "qaSpawnOffset": 20,
+  "qaSpells": [
+    31687,
+    38697
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "real-elemental-summon",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "freeze-summon",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "realm-elemental-action-bar",
+      "direction": "rx",
+      "opcode": "0179",
+      "phase": "freeze-summon",
+      "minCount": 1,
+      "minBytes": 68
+    },
+    {
+      "name": "freeze-cancel-without-0175",
+      "direction": "tx",
+      "opcode": "0175",
+      "phase": "freeze-cancel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "freeze-cancel-without-01F0",
+      "direction": "tx",
+      "opcode": "01F0",
+      "phase": "freeze-cancel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "freeze-cancel-without-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "freeze-cancel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "freeze-aim-without-0175",
+      "direction": "tx",
+      "opcode": "0175",
+      "phase": "freeze-aim",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "freeze-aim-without-01F0",
+      "direction": "tx",
+      "opcode": "01F0",
+      "phase": "freeze-aim",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "freeze-aim-without-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "freeze-aim",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-destination-only-pet-cast",
+      "direction": "tx",
+      "opcode": "01F0",
+      "phase": "freeze-place",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 31,
+      "maxBytes": 31
+    },
+    {
+      "name": "no-ordinary-pet-action-on-placement",
+      "direction": "tx",
+      "opcode": "0175",
+      "phase": "freeze-place",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-player-cast-on-placement",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "freeze-place",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-fallback-while-losing-pet",
+      "phase": "freeze-expiring-pet",
+      "direction": "tx",
+      "opcode": "0175",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "realm-clears-ephemeral-pet-bar",
+      "phase": "freeze-expiring-pet",
+      "direction": "rx",
+      "opcode": "0179",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "no-player-cast-while-losing-pet",
+      "phase": "freeze-expiring-pet",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-normal-logout",
+      "phase": "freeze-logout",
+      "direction": "tx",
+      "opcode": "004B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "one-logout-response",
+      "phase": "freeze-logout",
+      "direction": "rx",
+      "opcode": "004C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "normal-logout-completed",
+      "phase": "freeze-logout",
+      "direction": "rx",
+      "opcode": "004D",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 65
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and PetActionBarFrame and SpellBookFrame and IsSpellKnown(31687) and IsSpellKnown(38697)",
+      "timeout": 20
+    },
+    {
+      "op": "select_entry",
+      "entry": 5992,
+      "maxYards": 38,
+      "timeout": 19
+    },
+    {
+      "op": "approach",
+      "range": 18,
+      "timeout": 17
+    },
+    {
+      "op": "frame_camera_target",
+      "entry": 5992,
+      "distance": 650,
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "LoadBindings(0); assert(UnitName('player'):match('^Uiq') and select(2,UnitClass('player'))=='MAGE' and not UnitExists('pet') and not UnitInVehicle('player')); assert(UnitName('target')=='Ashmane Boar' and UnitCanAttack('player','target') and not UnitIsDeadOrGhost('target') and UnitHealth('target')>1000); QAFreeze={victim=assert(UnitGUID('target')),health=UnitHealth('target'),applied=0,removed=0}; FocusUnit('target'); assert(UnitGUID('focus')==QAFreeze.victim); print('QA_MOVE freeze-summon'); CastSpellByID(31687)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitName('pet')=='Water Elemental' and PetHasActionBar() and HasPetSpells() and PetActionBarFrame:IsVisible()",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAFreeze.pet=assert(UnitGUID('pet')); QAFreeze.petSeenAt=GetTime(); assert(UnitGUID('target')==QAFreeze.victim and not HasPetUI())\nQAFreeze.bookSlot=assert(FindSpellBookSlotByID(33395,true))\nlocal water=assert(FindSpellBookSlotByID(31707,true))\nassert(GetSpellName(QAFreeze.bookSlot,BOOKTYPE_PET)=='Freeze')\nassert(select(2,GetSpellBookItemInfo(QAFreeze.bookSlot,BOOKTYPE_PET))==33395)\nfor i=1,10 do if GetPetActionInfo(i)=='Freeze' then QAFreeze.barSlot=i end end\nQAFreezeBar=assert(_G['PetActionButton'..assert(QAFreeze.barSlot)]):GetName()\nif select(2,GetSpellAutocast(water,BOOKTYPE_PET)) then DisableSpellAutocast(water,BOOKTYPE_PET) end\nPetPassiveMode()\nPetFollow()\nfunction QAFreezeAura()\n  if UnitGUID('target')~=QAFreeze.victim then return end\n  for i=1,40 do\n    local name,_,_,_,_,duration,expires,_,_,_,id=UnitDebuff('target',i)\n    if not name then return end\n    if id==33395 and expires>GetTime() then return duration end\n  end\nend\nassert(not QAFreezeAura())\nlocal watcher=CreateFrame('Frame',nil,UIParent)\nwatcher:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED')\nwatcher:SetScript('OnEvent',function(_,_,...)\n    local row={...}\n    if row[3]~=QAFreeze.pet or row[6]~=QAFreeze.victim or row[9]~=33395 then return end\n    if row[2]=='SPELL_AURA_APPLIED' then\n        QAFreeze.applied=QAFreeze.applied+1\n        print('QA_FREEZE applied '..row[3]..' '..row[6]..' '..row[9])\n    elseif row[2]=='SPELL_AURA_REMOVED' then\n        QAFreeze.removed=QAFreeze.removed+1\n        print('QA_FREEZE removed '..row[3]..' '..row[6]..' '..row[9])\n    end\nend)\nprint('QA_FREEZE pair '..QAFreeze.pet..' '..QAFreeze.victim)"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "I",
+      "event": "release"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellBookFrame:IsVisible() and SpellBookFrame.bookType==BOOKTYPE_PET",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAFreezeBook=nil\nfor index=1,SPELLS_PER_PAGE do\n    local button=_G['SpellButton'..index]\n    if button and button:IsVisible() and SpellBook_GetSpellID(button:GetID())==QAFreeze.bookSlot then\n        QAFreezeBook=button:GetName()\n        break\n    end\nend\nassert(QAFreezeBook,'Visible Freeze button missing from the pet book')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE freeze-cancel')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAFreezeBook",
+      "nativeMouse": true,
+      "label": "book-freeze-1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting()",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellIsTargeting() and QAFreeze.applied==0 and not QAFreezeAura()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE freeze-aim')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAFreezeBook",
+      "nativeMouse": true,
+      "label": "book-freeze-2"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and UnitGUID('target')==QAFreeze.victim and not QAFreezeAura()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-freeze-ground-reticle"
+    },
+    {
+      "op": "lua",
+      "code": "HideUIPanel(SpellBookFrame); assert(SpellIsTargeting())"
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 650,
+      "timeout": 5
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.5,
+      "y": 0.33
+    },
+    {
+      "op": "wait",
+      "seconds": 0.16
+    },
+    {
+      "op": "capture",
+      "name": "01b-rock-aim"
+    },
+    {
+      "op": "lua",
+      "code": "assert(SpellIsTargeting() and UnitGUID('pet')==QAFreeze.pet and UnitGUID('target')==QAFreeze.victim)\nassert(not UnitIsDeadOrGhost('target') and UnitHealth('target')==QAFreeze.health and not QAFreezeAura())\nQARock={health=UnitHealth('target'), samples=0, effects=0}\nlocal observer=CreateFrame('Frame')\nobserver:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED')\nobserver:SetScript('OnEvent',function(_,_,...)\n  local row={...}\n  local event=row[2]\n  if row[3]==QAFreeze.pet and row[6]==QAFreeze.victim and row[9]==33395\n     and (event=='SPELL_DAMAGE' or event=='SPELL_PERIODIC_DAMAGE' or event=='SPELL_AURA_APPLIED'\n          or event=='SPELL_AURA_REFRESH' or event=='SPELL_AURA_APPLIED_DOSE') then\n    QARock.effects=QARock.effects+1\n    print('QA_ROCK effect '..event)\n  end\nend)\nprint('QA_MOVE freeze-place')\nprint(('QA_ROCK baseline pet=%s target=%s health=%d'):format(QAFreeze.pet,QAFreeze.victim,QARock.health))"
+    },
+    {
+      "op": "click_world_unit_slate",
+      "entry": 5992,
+      "groundSpell": true,
+      "nativeMouse": true,
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "assert(not SpellIsTargeting()); QARock.started=GetTime()"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 10,
+      "condition": "(function()\n  assert(UnitGUID('target')==QAFreeze.victim and UnitGUID('pet')==QAFreeze.pet and not UnitIsDeadOrGhost('target'))\n  assert(UnitHealth('target')==QARock.health and QAFreeze.applied==0 and not QAFreezeAura() and QARock.effects==0)\n  QARock.samples=QARock.samples+1\n  return GetTime()-QARock.started>=4 and QARock.samples>=4\nend)()"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QAFreeze.victim and UnitGUID('pet')==QAFreeze.pet and not UnitIsDeadOrGhost('target'))\nassert(UnitHealth('target')==QARock.health and not QAFreezeAura() and QAFreeze.applied==0 and QARock.effects==0)\nprint(('QA_ROCK observed pet=%s target=%s health=%d aura=0 effects=0 samples=%d seconds=%.3f'):format(QAFreeze.pet,QAFreeze.victim,UnitHealth('target'),QARock.samples,GetTime()-QARock.started))"
+    },
+    {
+      "op": "capture",
+      "name": "02-rock-after-freeze-no-root"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE freeze-expiring-pet')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitExists('pet') and not PetHasActionBar() and not SpellIsTargeting()",
+      "timeout": 47
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_ROCK pet-cleared')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE freeze-cleanup')\nif UnitAffectingCombat('player') and UnitGUID('target')~=QAFreeze.victim and UnitGUID('focus')==QAFreeze.victim then\n    TargetUnit('focus')\nend\nif UnitAffectingCombat('player') then\n    assert(UnitGUID('target')==QAFreeze.victim,'Lost the saved boar while still in combat')\nend\nQAFreeze.cleanupLast=GetTime()-5"
+    },
+    {
+      "op": "approach",
+      "range": 20,
+      "timeout": 16,
+      "whileInCombat": true
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function()\n    if not UnitAffectingCombat('player') then return true end\n    if UnitGUID('target')==QAFreeze.victim and UnitCanAttack('player','target')\n        and not UnitIsDeadOrGhost('target') and not UnitCastingInfo('player')\n        and GetTime()-QAFreeze.cleanupLast>=3.2 then\n        QAFreeze.cleanupLast=GetTime()\n        CastSpellByID(38697,'target')\n    end\n    return false\nend)()",
+      "timeout": 45
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitAffectingCombat('player') and not UnitIsDeadOrGhost('player') and not UnitCastingInfo('player') and GetUnitSpeed('player')==0",
+      "timeout": 8
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE freeze-logout')"
+    }
+  ]
+}

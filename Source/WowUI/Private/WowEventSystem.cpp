@@ -166,7 +166,7 @@ namespace
 		SetWowHandlerGlobals(L, lua_gettop(L), 0, TArray<int32>(), SavedGlobals);
 
 		const double Started=FPlatformTime::Seconds();
-		if (lua_pcall(L, 1, 0, 0) != 0)
+		if (FWowLuaVM::CallWithAddonMemory(L, 1, 0) != 0)
 		{
 			RestoreLuaGlobals(L, SavedGlobals);
 			UE_LOG(LogWowEvent, Error, TEXT("OnLoad error [%lld] %s: %hs"),
@@ -512,7 +512,7 @@ void FWowEventSystem::FireEventTyped(const FString& EventName,TFunctionRef<int32
 		TArray<FLuaSavedGlobal> SavedGlobals;
 		SetWowHandlerGlobals(L, SelfIndex, EventIndex, LegacyArgIndices, SavedGlobals);
 		const double Started=FPlatformTime::Seconds();
-		const int32 ErrorStatus = lua_pcall(L, NumArgs, 0, 0);
+		const int32 ErrorStatus = FWowLuaVM::CallWithAddonMemory(L, NumArgs, 0);
 		RestoreLuaGlobals(L, SavedGlobals);
 		if (ErrorStatus != 0)
 		{
@@ -617,7 +617,7 @@ void FWowEventSystem::SetFrameScript(int64 Handle, const FString& ScriptName, co
 		? FString::Printf(TEXT("return function(...)\n%s\nend"), *Code)
 		: FString::Printf(TEXT("return function(%s)\n%s\nend"), *Params, *Code);
 	FTCHARToUTF8 UTF8Code(*Wrapped);
-	FString ChunkName = FString::Printf(TEXT("=[%lld]:%s"), Handle, *ScriptName);
+	const FString ChunkName = LuaVM->GetAddonChunkName(FString::Printf(TEXT("=[%lld]:%s"), Handle, *ScriptName));
 	FTCHARToUTF8 UTF8Chunk(*ChunkName);
 
 	if (luaL_loadbuffer(L, UTF8Code.Get(), UTF8Code.Length(), UTF8Chunk.Get()) != 0)
@@ -1291,7 +1291,7 @@ bool FWowEventSystem::RunFrameScript(int64 Handle, const FString& ScriptName, co
 
 	TArray<FLuaSavedGlobal> SavedGlobals;
 	SetWowHandlerGlobals(L, SelfIndex, 0, LegacyArgIndices, SavedGlobals);
-	const int32 ErrorStatus = lua_pcall(L, NumArgs, 0, 0);
+	const int32 ErrorStatus = FWowLuaVM::CallWithAddonMemory(L, NumArgs, 0);
 	RestoreLuaGlobals(L, SavedGlobals);
 	if (ErrorStatus != 0)
 	{
@@ -1351,7 +1351,7 @@ bool FWowEventSystem::RunFrameClickScript(int64 Handle, const FString& ScriptNam
 
 	TArray<FLuaSavedGlobal> SavedGlobals;
 	SetWowHandlerGlobals(L, SelfIndex, 0, LegacyArgIndices, SavedGlobals);
-	const int32 ErrorStatus = lua_pcall(L, NumArgs, 0, 0);
+	const int32 ErrorStatus = FWowLuaVM::CallWithAddonMemory(L, NumArgs, 0);
 	RestoreLuaGlobals(L, SavedGlobals);
 	if (ErrorStatus != 0)
 	{
@@ -2077,7 +2077,7 @@ void FWowEventSystem::TickOnUpdate(float DeltaTime)
 		TArray<FLuaSavedGlobal> SavedGlobals;
 		SetWowHandlerGlobals(L, lua_gettop(L) - 1, 0, LegacyArgIndices, SavedGlobals);
 
-		const int32 ErrorStatus = lua_pcall(L, 2, 0, 0);
+		const int32 ErrorStatus = FWowLuaVM::CallWithAddonMemory(L, 2, 0);
 		RestoreLuaGlobals(L, SavedGlobals);
 		if (ErrorStatus != 0)
 		{

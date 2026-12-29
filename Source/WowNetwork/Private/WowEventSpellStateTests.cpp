@@ -24,6 +24,12 @@ bool FWowEventSpellStateTest::RunTest(const FString&)
         Handler.ApplySpellModifier(Spell, EOp::CastTime, 2000), 1440.0);
     TestEqual(TEXT("A cast-time modifier does not change cooldowns"),
         Handler.ApplySpellModifier(Spell, EOp::Cooldown, 2000), 2000.0);
+    Handler.HandlePacket(WowOpcode::SMSG_SET_FLAT_SPELL_MODIFIER, {7, 6, 2, 0, 0, 0});
+    Handler.HandlePacket(WowOpcode::SMSG_SET_PCT_SPELL_MODIFIER, {95, 6, 25, 0, 0, 0});
+    TestEqual(TEXT("Ground area modifiers change the projected radius"),
+        Handler.ApplySpellModifier(Spell, EOp::Radius, 8), 12.5);
+    TestEqual(TEXT("A larger area does not extend casting range"),
+        Handler.ApplySpellModifier(Spell, EOp::Range, 45), 45.0);
     Spell.AttributesEx3 = 0x20000000;
     TestEqual(TEXT("An unaffected spell ignores active modifiers"), Handler.ApplySpellModifier(Spell, EOp::CastTime, 2000), 2000.0);
     Spell.AttributesEx3 = 0;

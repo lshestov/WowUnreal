@@ -66,7 +66,6 @@
 #include "WowPlayerMovementComponent.h"
 #include "WowTerrainMaterial.h"
 #include "ProceduralMeshComponent.h"
-#include "Components/DecalComponent.h"
 #include "Widgets/SViewport.h"
 #include "SWowCastBar.h"
 #include "WowFloatingText.h"
@@ -344,6 +343,7 @@ void AWowGameplayController::BindEntityEvents()
     });
     ConnectionManager->OnCursorChanged.AddWeakLambda(this,[this, bHeldBankMoney = false, bHeldWalletMoney = false]() mutable
 	{
+        if (!ConnectionManager->HasPendingGroundSpell()) SetGroundSpellReticleState(EGroundSpellReticle::Hidden);
         const bool bBankMoney = ConnectionManager->GetGuildBankCursorMoney() != 0;
         const bool bWalletMoney = ConnectionManager->GetCursorMoney() != 0;
         const bool bRefreshBank = bHeldBankMoney != bBankMoney;
@@ -1710,6 +1710,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 	if(ConnectionManager && ConnectionManager->GetState()!=EWowSessionState::WorldInGame && !bOfflineUiPreview)
 	{
 		UpdateGameObjectHover(0);
+		SetGroundSpellReticleState(EGroundSpellReticle::Hidden);
 		UpdateGameplayCursor(*this, EMouseCursor::Default);
 		return;
 	}
@@ -1782,6 +1783,8 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 
 	}
+
+    UpdateGroundSpellReticle();
 
 	// Update tooltip manager
 	if (TooltipManager && FSlateApplication::IsInitialized())
@@ -1877,6 +1880,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 void AWowGameplayController::PrepareCharacterSelect()
 {
+    SetGroundSpellReticleState(EGroundSpellReticle::Hidden);
     CancelAutoFollow();
     ClearControlledUnitMovement(false);
     // A disconnected session will never receive a matching mouse-up or
@@ -2792,11 +2796,11 @@ void AWowGameplayController::OnLeftClick()
 
     if(ConnectionManager && ConnectionManager->HasPendingGroundSpell())
     {
-        float X=0,Y=0; FVector Origin,Direction; FHitResult Hit;
-        if(GetMousePosition(X,Y) && DeprojectScreenPositionToWorld(X,Y,Origin,Direction))
+        FVector2D Pointer;
+        FHitResult Floor;
+        if (GetWorldPointer(Pointer) && TraceGroundSpellSurface(Pointer, Floor))
         {
-            FCollisionQueryParams Params; Params.AddIgnoredActor(GetPawn());
-            if(GetWorld()->LineTraceSingleByChannel(Hit,Origin,Origin+Direction*100000,ECC_WorldStatic,Params)) ConnectionManager->PlaceGroundSpell(FWowCoordinate::UEToWow(Hit.ImpactPoint));
+            ConnectionManager->PlaceGroundSpell(FWowCoordinate::UEToWow(Floor.ImpactPoint));
         }
         return;
     }
@@ -3860,6 +3864,7 @@ void AWowGameplayController::OnTeleportRequest(uint64 Guid, uint32 OrderCounter,
 
 void AWowGameplayController::OnMapTransfer(uint32 MapId, float X, float Y, float Z, float Orientation, uint32 TransportEntry)
 {
+    SetGroundSpellReticleState(EGroundSpellReticle::Hidden);
     CancelAutoFollow();
     TargetCycle = {};
     ClearControlledUnitMovement(false);

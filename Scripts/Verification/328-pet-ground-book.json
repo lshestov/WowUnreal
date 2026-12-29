@@ -322,6 +322,19 @@
       "timeout": 5
     },
     {
+      "op": "hover_world_unit",
+      "entry": 5992,
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.38
+    },
+    {
+      "op": "capture",
+      "name": "01b-freeze-over-boar"
+    },
+    {
       "op": "lua",
       "code": "print('QA_MOVE freeze-place')"
     },

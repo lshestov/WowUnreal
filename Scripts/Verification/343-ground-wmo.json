@@ -1,0 +1,183 @@
+{
+  "description": "Aim Flamestrike at two points on the Lion's Pride Inn common-room WMO floor, then cancel with Escape at the second point and verify zero combat packets. Recheck the minimap on the normal camera after loading.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 70,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 0,
+    "x": -9468.11333,
+    "y": 37.0639,
+    "z": 56.96606,
+    "facing": 4.59022
+  },
+  "qaSpells": [
+    2120
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "no-player-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "phase": "ground-wmo-aim",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-attack",
+      "direction": "tx",
+      "opcode": "0141",
+      "phase": "ground-wmo-aim",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-pet-action",
+      "direction": "tx",
+      "opcode": "0175",
+      "phase": "ground-wmo-aim",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-npc-interaction",
+      "direction": "tx",
+      "opcode": "017B",
+      "phase": "ground-wmo-aim",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-pet-cast",
+      "direction": "tx",
+      "opcode": "01F0",
+      "phase": "ground-wmo-aim",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 65
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9468.11333,
+        37.0639,
+        56.96606
+      ],
+      "tolerance": 0.65,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and IsSpellKnown(2120) and GetZoneText()==\"Lion's Pride Inn\" and IsIndoors() and not IsOutdoors()",
+      "timeout": 20
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        -9467.8672,
+        37.041,
+        61.35
+      ],
+      "yaw": 0,
+      "pitch": -76
+    },
+    {
+      "op": "inspect_wmo_portals",
+      "label": "ground-wmo-common-room",
+      "roots": [
+        53
+      ],
+      "timeout": 12
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.22,
+      "y": 0.58
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "01-wmo-floor-before"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not SpellIsTargeting() and not UnitExists('target')); print('QA_MOVE ground-wmo-aim'); CastSpellByID(2120)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and not UnitExists('target')",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "02-wmo-floor-first"
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.76,
+      "y": 0.64
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "03-wmo-floor-second"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellIsTargeting() and not UnitExists('target')",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 0.36
+    },
+    {
+      "op": "capture",
+      "name": "04-wmo-floor-cancelled"
+    },
+    {
+      "op": "liquid_camera",
+      "reset": true
+    },
+    {
+      "op": "wait",
+      "seconds": 9.5
+    },
+    {
+      "op": "capture",
+      "name": "05-inn-normal-camera-late"
+    }
+  ]
+}

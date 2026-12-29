@@ -1146,7 +1146,7 @@ public:
     const FCooldownInfo* GetActiveItemCooldown(uint32 ItemId) const;
     const FCooldownInfo* GetActiveItemEquipCooldown(uint32 ItemId, uint32 SpellId) const;
     void ResetSpellCooldowns();
-    enum class ESpellModifierOp : uint8 { Duration = 1, Range = 5, CastTime = 10, Cooldown = 11, Cost = 14 };
+    enum class ESpellModifierOp : uint8 { Duration = 1, Range = 5, Radius = 6, CastTime = 10, Cooldown = 11, Cost = 14 };
     double ApplySpellModifier(const FSpellDbcEntry& Spell, ESpellModifierOp Operation, double Value, bool bApplyFlat = true) const;
     void ResetSpellModifiers();
     void TrackLocalSpellCooldownRequest(uint8 Counter, uint32 SpellId, uint64 ItemGuid = 0, uint32 ItemId = 0);

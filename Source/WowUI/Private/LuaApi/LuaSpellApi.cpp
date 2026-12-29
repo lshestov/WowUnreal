@@ -352,21 +352,6 @@ double SpellCastTimeMs(const FSpellDbcEntry& Spell, const FSpellDbc& Data, const
     return FMath::RoundToDouble(FMath::Max(0.0, Time));
 }
 
-bool UsesFriendlyRange(const FSpellDbcEntry& Spell)
-{
-    if (Spell.Targets & 0x100) return true;
-    if (Spell.Targets & 0x80) return false;
-    static constexpr uint32 Harmful[] = {2, 6, 15, 16, 24, 28, 53, 54, 93};
-    static constexpr uint32 Helpful[] = {3, 4, 5, 20, 21, 27, 29, 30, 31, 33, 34, 35, 45, 56, 57, 58, 59, 61, 62};
-    for (int32 Index = 0; Index < 3; ++Index)
-        for (const uint32 Target : {Spell.EffectImplicitTargetA[Index], Spell.EffectImplicitTargetB[Index]})
-            if (MakeArrayView(Harmful).Contains(Target)) return false;
-    for (int32 Index = 0; Index < 3; ++Index)
-        for (const uint32 Target : {Spell.EffectImplicitTargetA[Index], Spell.EffectImplicitTargetB[Index]})
-            if ((Target == 1 && Spell.EffectApplyAuraName[Index] != 4) || MakeArrayView(Helpful).Contains(Target)) return true;
-    return false;
-}
-
 int SpellInfo(lua_State* L)
 {
     const auto& Dbc = FDbcStore::Get();
@@ -407,7 +392,7 @@ int SpellInfo(lua_State* L)
         if (Spell->IsNextMeleeSwing()) Max = 100.0;
         else
         {
-            const int32 Side = UsesFriendlyRange(*Spell) ? 1 : 0;
+            const int32 Side = Spell->UsesFriendlyRange() ? 1 : 0;
             Min = Range->Min[Side] + (Range->Flags & 2 ? 5.0 : 0.0);
             Max = Range->Max[Side];
             if (Packets) Max = Packets->ApplySpellModifier(*Spell, EModifier::Range, Max);

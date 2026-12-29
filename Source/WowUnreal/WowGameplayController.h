@@ -572,6 +572,26 @@ private:
     void UpdateTargetHighlight();
     void AlignTargetHighlightToFloor();
 
+    enum class EGroundSpellReticle : uint8 { Hidden, Valid, OutOfRange };
+    bool TraceGroundSpellSurface(const FVector2D& Pointer, FHitResult& Hit) const;
+    void UpdateGroundSpellReticle();
+    void SetGroundSpellReticleState(EGroundSpellReticle State, uint32 Spell = 0, uint64 Caster = 0,
+        float Radius = 0.0f, double Distance = -1.0);
+    UPROPERTY(Transient)
+    TObjectPtr<class UProceduralMeshComponent> GroundSpellReticle;
+    UPROPERTY(Transient)
+    TObjectPtr<class UTexture2D> GroundSpellReticleValidTexture;
+    UPROPERTY(Transient)
+    TObjectPtr<class UTexture2D> GroundSpellReticleInvalidTexture;
+    TWeakObjectPtr<class UPrimitiveComponent> GroundSpellReticleSurface;
+    FVector GroundSpellReticleCenter = FVector::ZeroVector;
+    double NextGroundSpellProjection = 0.0;
+    float GroundSpellReticleRadius = 0.0f;
+    uint64 GroundSpellReticleCaster = 0;
+    uint32 GroundSpellReticleSpell = 0;
+    uint8 GroundSpellReticleTexturesLoaded = 0;
+    EGroundSpellReticle GroundSpellReticleState = EGroundSpellReticle::Hidden;
+
     // Death + looting
     void OnEntityDeath(uint64 Guid);
     TSet<uint64> DeadEntityGuids; // Entities that died and are lootable corpses

@@ -4283,6 +4283,21 @@ static FString GetAddonArgument(lua_State* L, const FWowAddonCatalog* Catalog, c
     return {};
 }
 
+static int L_UpdateAddOnMemoryUsage(lua_State* L)
+{
+    if (auto* VM = FWowLuaVM::FromState(L)) VM->UpdateAddonMemoryUsage();
+    return 0;
+}
+
+static int L_GetAddOnMemoryUsage(lua_State* L)
+{
+    const FString Name = GetAddonArgument(L, GetAddonCatalog(L), "GetAddOnMemoryUsage");
+    const auto* VM = FWowLuaVM::FromState(L);
+    const SIZE_T Bytes = VM ? VM->GetAddonMemoryUsage(Name) : 0;
+    lua_pushnumber(L, static_cast<double>(Bytes) / 1024.0);
+    return 1;
+}
+
 static int L_GetNumAddOns(lua_State* L)
 {
     const auto* Catalog = GetAddonCatalog(L);
@@ -5356,6 +5371,8 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "GetFramerate", L_GetFramerate);
     // Addon and binding API
     lua_register(L, "GetAddOnInfo", L_GetAddOnInfo);
+    lua_register(L, "UpdateAddOnMemoryUsage", L_UpdateAddOnMemoryUsage);
+    lua_register(L, "GetAddOnMemoryUsage", L_GetAddOnMemoryUsage);
     lua_register(L, "GetNumAddOns", L_GetNumAddOns);
     lua_register(L, "IsAddOnLoaded", L_IsAddOnLoaded);
     lua_register(L, "EnableAddOn", [](lua_State* S) { return SetAddonEnabled(S, true); });

@@ -733,6 +733,7 @@ bool LoadAddonInternal(
 		LoadAddonInternal(Dep, Files, LuaVM, FrameManager, EventSystem);
 	}
 
+	FWowLuaVM::FAddonMemoryScope Attribution(*LuaVM, AddonName);
 	UE_LOG(LogWowAddon, Log, TEXT("Loading addon: %s (%s) - %d files"), *AddonName, *Toc.Title, Toc.Files.Num());
 
 	FString BasePath = FString::Printf(TEXT("Interface\\AddOns\\%s\\"), *AddonName);

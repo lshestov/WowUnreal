@@ -1,0 +1,116 @@
+{
+  "character": "",
+  "width": 1280,
+  "height": 900,
+  "offlineFixture": "dwarf-warrior",
+  "description": "Stock 1280x900 HUD. Hover the menu micro button, wait for its periodic refresh and verify both tooltip detail settings without a third-party addon.",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and MainMenuMicroButton and MainMenuMicroButton:IsVisible() and GameTooltip and InterfaceOptionsHelpPanelBeginnerTooltips",
+      "timeout": 35
+    },
+    {
+      "op": "lua",
+      "code": "QAMemoryHUD={originalTips=GetCVar('showNewbieTips')}\nlocal qa=QAMemoryHUD\nfunction qa.setTips(on)\n    local button=assert(InterfaceOptionsHelpPanelBeginnerTooltips)\n    button:SetChecked(on)\n    InterfaceOptionsPanel_CheckButton_Update(button)\n    local expected=on and '1' or '0'\n    assert(GetCVar('showNewbieTips')==expected and SHOW_NEWBIE_TIPS==expected,'Stock beginner tooltip option did not apply')\nend\nfunction qa.text()\n    local lines={}\n    for i=1,GameTooltip:NumLines() do\n        local row=_G['GameTooltipTextLeft'..i]\n        if row and row:IsVisible() then lines[#lines+1]=row:GetText() or '' end\n    end\n    return lines\nend\nfunction qa.hasNumber(lines,template)\n    local position=assert(template:find('%.0f',1,true))\n    local prefix,suffix=template:sub(1,position-1),template:sub(position+4)\n    for _,text in ipairs(lines) do\n        if text:sub(1,#prefix)==prefix and text:sub(#text-#suffix+1)==suffix then\n            local value=tonumber(text:sub(#prefix+1,#text-#suffix))\n            if value and value>=0 then return true end\n        end\n    end\n    return false\nend\nfunction qa.tip(detailed,withMemory)\n    if GetMouseFocus()~=MainMenuMicroButton or not MainMenuMicroButton.hover\n       or not GameTooltip:IsVisible() or not GameTooltip:IsOwned(MainMenuMicroButton) then return false end\n    local lines=qa.text()\n    if not (lines[1] and lines[1]:find(MAINMENU_BUTTON,1,true)\n       and qa.hasNumber(lines,MAINMENUBAR_LATENCY_LABEL) and qa.hasNumber(lines,MAINMENUBAR_FPS_LABEL)) then return false end\n    local counts={}\n    for _,text in ipairs(lines) do counts[text]=(counts[text] or 0)+1 end\n    local tipCount=detailed and 1 or 0\n    if (counts[NEWBIE_TOOLTIP_MAINMENU] or 0)~=tipCount or (counts[NEWBIE_TOOLTIP_LATENCY] or 0)~=tipCount\n       or (counts[NEWBIE_TOOLTIP_FRAMERATE] or 0)~=tipCount\n       or (counts[NEWBIE_TOOLTIP_MEMORY] or 0)~=(detailed and withMemory and 1 or 0) then return false end\n    local memLines={}\n    local kbPrefix=TOTAL_MEM_KB_ABBR:match('^(.-)%%')\n    local mbPrefix=TOTAL_MEM_MB_ABBR:match('^(.-)%%')\n    for _,text in ipairs(lines) do\n        if text:sub(1,#kbPrefix)==kbPrefix or text:sub(1,#mbPrefix)==mbPrefix\n           or text:match('^%(%d+ KB%) ') or text:match('^%(%d+%.%d+ MB%) ') then\n            memLines[#memLines+1]=text\n        end\n    end\n    if not withMemory then return #memLines==0 end\n    local rows,total={},0\n    for i=1,GetNumAddOns() do\n        local size=GetAddOnMemoryUsage(i)\n        total=total+size\n        if size>0 then rows[#rows+1]={index=i,name=GetAddOnInfo(i),size=size} end\n    end\n    table.sort(rows,function(a,b) if a.size==b.size then return a.index<b.index end return a.size>b.size end)\n    if total<=0 or #memLines~=1+math.min(3,#rows) then return false end\n    local expected=total>1000 and format(TOTAL_MEM_MB_ABBR,total/1000) or format(TOTAL_MEM_KB_ABBR,total)\n    if memLines[1]~=expected then return false end\n    for i=1,math.min(3,#rows) do\n        local row=rows[i]\n        expected=row.size>1000 and format(ADDON_MEM_MB_ABBR,row.size/1000,row.name)\n            or format(ADDON_MEM_KB_ABBR,row.size,row.name)\n        if memLines[i+1]~=expected then return false end\n    end\n    return true\nend\nqa.setTips(true)\nassert(GetNumAddOns()==0,'Use clean stock data without loose third-party AddOns')"
+    },
+    {
+      "op": "hover_frame",
+      "name": "MainMenuMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMemoryHUD.tip(true,false)",
+      "timeout": 9
+    },
+    {
+      "op": "capture",
+      "name": "01-menu-detailed-tooltips"
+    },
+    {
+      "op": "lua",
+      "code": "QAMemoryHUD.sawTimerAdvance=false"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function()\n    local remaining=MainMenuMicroButton.updateInterval\n    local interval=PERFORMANCEBAR_UPDATE_INTERVAL\n    if remaining<interval-0.8 then QAMemoryHUD.sawTimerAdvance=true end\n    return QAMemoryHUD.sawTimerAdvance and remaining>interval-0.8 and QAMemoryHUD.tip(true,false)\nend)()",
+      "timeout": 17
+    },
+    {
+      "op": "capture",
+      "name": "02-menu-detailed-after-stock-onupdate"
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.62,
+      "y": 0.46
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMouseFocus()~=MainMenuMicroButton and not MainMenuMicroButton.hover and (not GameTooltip:IsVisible() or not GameTooltip:IsOwned(MainMenuMicroButton))",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "QAMemoryHUD.setTips(false)"
+    },
+    {
+      "op": "hover_frame",
+      "name": "MainMenuMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMemoryHUD.tip(false,false)",
+      "timeout": 9
+    },
+    {
+      "op": "capture",
+      "name": "03-menu-brief-tooltips"
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.62,
+      "y": 0.46
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMouseFocus()~=MainMenuMicroButton and not MainMenuMicroButton.hover and (not GameTooltip:IsVisible() or not GameTooltip:IsOwned(MainMenuMicroButton))",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "QAMemoryHUD.setTips(true)"
+    },
+    {
+      "op": "hover_frame",
+      "name": "MainMenuMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMemoryHUD.tip(true,false)",
+      "timeout": 9
+    },
+    {
+      "op": "capture",
+      "name": "04-menu-detailed-reentered"
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.62,
+      "y": 0.46
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMouseFocus()~=MainMenuMicroButton and not MainMenuMicroButton.hover and (not GameTooltip:IsVisible() or not GameTooltip:IsOwned(MainMenuMicroButton))",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "QAMemoryHUD.setTips(QAMemoryHUD.originalTips=='1')\nprint('QA_ADDON_MEMORY tooltip-cycle-passed')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(select('#',UpdateAddOnMemoryUsage())==0)\nassert(not pcall(GetAddOnMemoryUsage,1),'The empty stock addon catalog has no index 1')\nlocal name='Blizzard_MacroUI'\nassert(not IsAddOnLoaded(name),'Macro UI already loaded in the clean HUD')\nlocal before=GetAddOnMemoryUsage(name)\nassert(type(before)=='number' and before==0)\nassert(LoadAddOn(name)==1 and IsAddOnLoaded(name))\nUpdateAddOnMemoryUsage()\nlocal loaded=GetAddOnMemoryUsage(name)\nassert(type(loaded)=='number' and loaded>=0 and loaded<math.huge)\nassert(GetNumAddOns()==0,'Loading a bundled module must not add an indexed addon')\nprint(('QA_ADDON_MEMORY bundled before=%.3f after=%.3f'):format(before,loaded))"
+    }
+  ]
+}
