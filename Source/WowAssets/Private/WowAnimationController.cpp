@@ -31,6 +31,10 @@ void UWowAnimationController::InitializeRuntime(USkeletalMeshComponent* InMeshCo
     RuntimeInstance = Cast<UWowM2AnimInstance>(MeshComponent->GetAnimInstance());
     if (!RuntimeInstance) return;
     RuntimeInstance->InitializeModel(RuntimeModel);
+    // A unit can have a timed Stand with no bone keys and only animate when hit.
+    // Use the explicit reference-pose path without changing generic clip playback.
+    if (RuntimeInstance->GetM2AnimationId() != 0 && RuntimeInstance->HasM2GameObjectReferencePose(0))
+        RuntimeInstance->PlayM2GameObjectState(0, true);
     UE_LOG(LogWowAnim, Verbose, TEXT("Runtime M2 controller: %d clips, initial AnimID=%d"),
         RuntimeModel->AnimationTracks.Num(), RuntimeInstance->GetM2AnimationId());
 }
@@ -632,7 +636,13 @@ bool UWowAnimationController::PlayAnimationById(EWowAnimId AnimId, bool bLooping
     if (RuntimeInstance)
     {
         if(AnimId==EWowAnimId::Death || AnimId==EWowAnimId::Dead) StopSpellAnimation(true);
-        bool bStarted = RuntimeInstance->PlayM2Animation(static_cast<int32>(AnimId), bLooping);
+        const auto PlayStand = [this, bLooping]()
+        {
+            return bLooping ? RuntimeInstance->PlayM2GameObjectState(int32(EWowAnimId::Stand), false)
+                            : RuntimeInstance->PlayM2Animation(int32(EWowAnimId::Stand), false);
+        };
+        bool bStarted = AnimId == EWowAnimId::Stand ? PlayStand()
+            : RuntimeInstance->PlayM2Animation(static_cast<int32>(AnimId), bLooping);
         if (!bStarted)
         {
             switch (AnimId)
@@ -649,7 +659,7 @@ bool UWowAnimationController::PlayAnimationById(EWowAnimId AnimId, bool bLooping
                 // 12340 AnimationData: weapon stances fall back to ReadyUnarmed (25), then Stand (0).
                 if (AnimId != EWowAnimId::ReadyUnarmed)
                     bStarted = RuntimeInstance->PlayM2Animation(int32(EWowAnimId::ReadyUnarmed),bLooping);
-                if (!bStarted) bStarted = RuntimeInstance->PlayM2Animation(int32(EWowAnimId::Stand),bLooping);
+                if (!bStarted) bStarted = PlayStand();
                 break;
             }
             default: break;

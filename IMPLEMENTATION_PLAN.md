@@ -350,7 +350,7 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [ ] Compare the Wintergrasp graveyard implementation with the ordinary battleground queue, including capture of an occupied graveyard.
 - [x] [Calendar holidays](Docs/InterfaceStatus.md#calendar-holidays). Verify the fishing card, event boundaries across the new year and independent weekly and Darkmoon filters.
 - [ ] Compare the separate raid reset rows and holiday display for other region and time settings.
-- [ ] Verify Escape during normal casts, channels and automatic ranged attacks. Check SpellStopCasting results, duplicate private errors and the order of public and private failures.
+- [x] [Stopping a cast with Escape](Docs/InterfaceStatus.md#stopping-a-cast-with-escape). Verify a heal, a channel, ranged auto fire, idle Escape, retained selection and private and public reports of one interruption.
 - [x] [Ejecting a vehicle passenger](Docs/InterfaceStatus.md#ejecting-a-vehicle-passenger). Check the driver, passenger and stale seat menu, plus a non-ejectable seat in the editor.
 - [x] [Barber shop and player appearance](Docs/InterfaceStatus.md#barber-shop-and-player-appearance). Check the chair, selection, reset, cancellation, insufficient funds, free and paid purchases and the new appearance after login.
 - [x] [Help, ticket status and Auto-Unstuck](Docs/InterfaceStatus.md#help-ticket-status-and-auto-unstuck). Check retry after a Knowledge Base failure, two server destinations, cooldown, creating, editing and abandoning tickets on a disposable realm.
@@ -359,7 +359,7 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Mail confirmations](Docs/InterfaceStatus.md#mail-confirmations). Keep the original COD attachment after reordering, reject changed gifts and recover from a missing response. Verify scrolling in mail and the guild bank.
 - [ ] Synchronize trade offer versions with the realm. The current realm sends a constant in the revision fields. Check rapid edits, a change during a button press and both confirmations after changing an offer.
 - [x] [Rest, AFK and DND](Docs/InterfaceStatus.md#rest-afk-and-dnd). Compare the portrait, XP tooltip and open Friends panel. Cover distant group member flags in the editor.
-- [ ] Check the XP bar and rest marker on entry with delayed next-level XP. The disconnected test starts without the normal XP fields and initializes the stock bars once.
+- [ ] Follow the XP gain flag (0x02000000) and its two events when disabling and re-enabling XP at the NPC. The Lua API currently always returns false. Check the separate case of an initially missing next-level XP value in the offline test. Normal login includes that field in the player creation update.
 - [ ] Open the correct profession from its spell, list its recipes and compare tool requirements with inventory. The current panel accepts only First Aid. Include a multi-purpose tool and a nearby crafting station.
 - [x] [Self-target resources](Docs/InterfaceStatus.md#self-target-resources-and-mounted-poses). Verify the player and target bars at release and resurrection and compare the low health warning with build 12340.
 - [x] [Mounted poses](Docs/InterfaceStatus.md#self-target-resources-and-mounted-poses). Check both drivers on a Chopper during and after the summon gesture, including the occupied sidecar.

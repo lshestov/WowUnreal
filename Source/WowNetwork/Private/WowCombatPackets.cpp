@@ -395,8 +395,9 @@ FIntPoint CastFailureWordRange(uint8 Reason)
         default: return {0,0};
     }
 }
+}
 
-const TCHAR* SpellFailureKey(uint8 Reason)
+const TCHAR* FWowPacketHandler::SpellFailureKey(uint8 Reason)
 {
     static const TCHAR* Keys[] = {
 #include "WowSpellFailureKeys.inl"
@@ -404,6 +405,8 @@ const TCHAR* SpellFailureKey(uint8 Reason)
     return Reason < UE_ARRAY_COUNT(Keys) ? Keys[Reason] : TEXT("SPELL_FAILED_ERROR");
 }
 
+namespace
+{
 const TCHAR* PetSpellFailureKey(uint8 Reason)
 {
     switch (Reason)
@@ -415,51 +418,82 @@ const TCHAR* PetSpellFailureKey(uint8 Reason)
         case 97: return TEXT("ERR_PET_SPELL_OUT_OF_RANGE");
         case 103: return TEXT("ERR_PET_SPELL_ROOTED");
         case 109: return TEXT("ERR_PET_SPELL_TARGETS_DEAD");
-        default: return SpellFailureKey(Reason);
+        default: return FWowPacketHandler::SpellFailureKey(Reason);
     }
 }
 }
-void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source,const FWowCastFailureArgs& Args)
+void FWowPacketHandler::HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source,
+    const FWowCastFailureArgs& Args, bool bOrdinaryPet, bool bControlledRequest)
 {
-    if (Caster && Caster == EntityManager.LocalPlayerGuid)
+    const bool bLocal = Caster && Caster == EntityManager.LocalPlayerGuid;
+    const bool bVehicle = Caster && Caster == PetActionBar.PetGuid && HasControlledVehicleActionBar();
+    const bool bPrivate = Source == ECastFailurePacket::Private;
+    const bool bLocalRequest = bLocal && Spell && LocalCastRequests.FindRef(Counter) == Spell;
+    const auto* PendingCooldown = bLocal ? PendingLocalSpellCooldowns.Find(Counter) : nullptr;
+    const bool bMatchingCooldown = PendingCooldown && PendingCooldown->SpellId == Spell;
+    const auto* Active = Casts.Find(Caster);
+    const bool bMatchingCast = Active && Active->Spell == Spell && Active->Counter == Counter;
+    const bool bCorrelated = bLocalRequest || bMatchingCooldown || bControlledRequest ||
+        (bVehicle && IsControlledSpellCastPending(Counter, Spell)) || ((bLocal || bVehicle) && bMatchingCast);
+
+    // A start or a locally issued request clears this record. An observer or an
+    // untracked pet can reuse the same counter (often zero) without either boundary.
+    const uint8 SourceBit = static_cast<uint8>(Source);
+    auto* Failure = CastFailures.Find(Caster);
+    const bool bSameAttempt = Failure && Failure->Spell == Spell && Failure->Counter == Counter &&
+        (Failure->bCorrelated || !(Failure->Received & SourceBit));
+    if (!bSameAttempt)
     {
-        const auto* Pending = PendingLocalSpellCooldowns.Find(Counter);
-        if (Pending && Pending->SpellId == Spell) PendingLocalSpellCooldowns.Remove(Counter);
-        if (GlobalSpellCooldown.IsSet() && GlobalSpellCooldown->SpellId == Spell &&
+        if (CastFailures.Num() >= 256) CastFailures.Reset();
+        Failure = &CastFailures.Add(Caster, {Spell, Counter});
+    }
+    Failure->Received |= SourceBit;
+    Failure->bCorrelated |= bCorrelated;
+    Failure->bHiddenRequest |= bLocalRequest && HiddenFromCombatLog(FDbcStore::Get().Spells().GetById(Spell));
+
+    // Public result zero can be the only failure packet for a caster. End the
+    // cast once, but let a later private reason publish the missing diagnostic.
+    Failure->bPrivateSuppressesMessage |= bPrivate && Reason == 27;
+    const bool bMeaningfulReason = Reason != 0 && Reason != 27 && !Failure->bPrivateSuppressesMessage;
+    const bool bNeedsPrivateDetails = (bLocal || bVehicle) && CastFailureWordRange(Reason).Y != 0;
+    const bool bReport = bMeaningfulReason && !Failure->bReported && (bPrivate || !bNeedsPrivateDetails);
+    const bool bDirect = bPrivate && bMeaningfulReason && !Failure->bDirectMessageReported &&
+        (bOrdinaryPet || Failure->bHiddenRequest);
+    Failure->bReported |= bReport;
+    Failure->bDirectMessageReported |= bDirect;
+
+    if (!bSameAttempt)
+    {
+        const bool bDifferentCast = Active && !bMatchingCast;
+        const bool bDifferentQueue = bLocal && LocalQueuedMeleeSpell &&
+            (LocalQueuedMeleeSpell != Spell || LocalQueuedMeleeCounter != Counter);
+        if (bMatchingCast) Casts.Remove(Caster);
+        if (bMatchingCooldown) PendingLocalSpellCooldowns.Remove(Counter);
+        if (bLocal && GlobalSpellCooldown.IsSet() && GlobalSpellCooldown->SpellId == Spell &&
             GlobalSpellCooldown->RequestCounter.IsSet() && GlobalSpellCooldown->RequestCounter.GetValue() == Counter)
         {
             GlobalSpellCooldown.Reset();
             NotifySpellCooldownChanged(Spell);
         }
+        if (bLocal && LocalQueuedMeleeSpell == Spell && LocalQueuedMeleeCounter == Counter)
+            SetLocalQueuedMeleeSpell(0);
+        if (bReport) RecordCastFailure(Caster, Spell, Reason, Args);
+        OnCastResult.ExecuteIfBound(Caster, Spell, Counter, false, Reason);
+        OnCastState.ExecuteIfBound(Caster, Spell, Reason == 40 ? 7 : 2, Counter);
+        if (!bDifferentCast && !bDifferentQueue) OnSpellFailure.Broadcast(Caster, Spell, Reason);
     }
-    // A cast can produce a private result and two public failure messages.
-    // A fresh start/request or a repeated source begins a new attempt.
-    const bool bControlledCaster = Caster == EntityManager.LocalPlayerGuid ||
-        (Caster == PetActionBar.PetGuid && HasControlledVehicleActionBar());
-    const bool PrivateDetails = bControlledCaster && CastFailureWordRange(Reason).Y != 0;
-    const uint8 SourceBit=static_cast<uint8>(Source);
-    if(auto* Previous=CastFailures.Find(Caster); Previous && Previous->Spell==Spell &&
-        Previous->Counter==Counter && !(Previous->Received & SourceBit))
+    else if (bReport)
+        RecordCastFailure(Caster, Spell, Reason, Args);
+
+    if (bDirect)
     {
-        Previous->Received |= SourceBit;
-        if (PrivateDetails && Source == ECastFailurePacket::Private)
-            RecordCastFailure(Caster,Spell,Reason,Args);
-        return;
+        FWowCombatEntry Message;
+        Message.Source = Caster;
+        Message.Spell = Spell;
+        Message.CastFailureArgs = Args;
+        Message.Values = {V::L(bOrdinaryPet ? PetSpellFailureKey(Reason) : SpellFailureKey(Reason))};
+        OnDirectCastFailureMessage.ExecuteIfBound(Message);
     }
-    if(CastFailures.Num()>=256) CastFailures.Reset();
-    CastFailures.Add(Caster,{Spell,Counter,SourceBit});
-    const bool DifferentQueue=Caster==EntityManager.LocalPlayerGuid && LocalQueuedMeleeSpell
-        && (LocalQueuedMeleeSpell!=Spell || LocalQueuedMeleeCounter!=Counter);
-    if(Caster==EntityManager.LocalPlayerGuid && LocalQueuedMeleeSpell==Spell && LocalQueuedMeleeCounter==Counter)
-        SetLocalQueuedMeleeSpell(0);
-    if (!PrivateDetails || Source == ECastFailurePacket::Private)
-        RecordCastFailure(Caster,Spell,Reason,Args);
-    const auto* Active=Casts.Find(Caster);
-    const bool DifferentCast=Active && (Active->Spell!=Spell || Active->Counter!=Counter);
-    if(Active && !DifferentCast) Casts.Remove(Caster);
-    OnCastResult.ExecuteIfBound(Caster,Spell,Counter,false,Reason);
-    OnCastState.ExecuteIfBound(Caster,Spell,Reason==40?7:2,Counter);
-    if(!DifferentCast && !DifferentQueue) OnSpellFailure.Broadcast(Caster,Spell,Reason);
 }
 void FWowPacketHandler::RecordCastFailure(uint64 Caster,uint32 Spell,uint8 Reason,const FWowCastFailureArgs& Args)
 {
@@ -576,10 +610,12 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
         if (Args.Count > 1) Args.Second = R.ReadU32();
         uint64 Caster = EntityManager.LocalPlayerGuid;
         bool bOrdinaryPet = false;
+        bool bControlledRequest = false;
         if (Opcode == WowOpcode::SMSG_PET_CAST_FAILED)
         {
             if (IsControlledSpellCastPending(Counter, Spell))
             {
+                bControlledRequest = true;
                 ControlledCastRequests.Remove(Counter);
                 bOrdinaryPet = HasOrdinaryPetActionBar();
             }
@@ -593,22 +629,7 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
             }
             Caster = PetActionBar.PetGuid;
         }
-        // A hidden ability (e.g. Auto-Unstuck) never reaches the combat-log
-        // listener. Capture the user's request before the result consumes it.
-        const bool bHiddenRequest = Caster == EntityManager.LocalPlayerGuid && Spell &&
-            LocalCastRequests.FindRef(Counter) == Spell &&
-            HiddenFromCombatLog(FDbcStore::Get().Spells().GetById(Spell));
-        HandleCastFailure(Caster,Spell,Counter,Reason,ECastFailurePacket::Private,Args);
-        if ((bOrdinaryPet || bHiddenRequest) && Reason && Reason != 27)
-        {
-            // Only the private response produces a UI cue. Public combat rows retain their existing deduplication.
-            FWowCombatEntry Failure;
-            Failure.Source = Caster;
-            Failure.Spell = Spell;
-            Failure.CastFailureArgs = Args;
-            Failure.Values = {V::L(bOrdinaryPet ? PetSpellFailureKey(Reason) : SpellFailureKey(Reason))};
-            OnDirectCastFailureMessage.ExecuteIfBound(Failure);
-        }
+        HandleCastFailure(Caster, Spell, Counter, Reason, ECastFailurePacket::Private, Args, bOrdinaryPet, bControlledRequest);
         return;
     }
     else if(Opcode==0x024E) // periodic aura log; every effect is validated before publishing any

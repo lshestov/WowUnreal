@@ -1,0 +1,371 @@
+{
+  "description": "With Marshal Dughan selected, cancel self-targeted Heal using the real input path after dismissing a test dialog with the first Escape. Keep the selection, observe one interruption, and complete a subsequent cast.",
+  "qaRace": 1,
+  "qaClass": 5,
+  "qaLevel": 20,
+  "qaSpells": [
+    2054
+  ],
+  "qaGm": false,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-selection",
+      "opcode": "013D",
+      "direction": "tx",
+      "phase": "cast-select",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "idle-escape-clears-selection",
+      "opcode": "013D",
+      "direction": "tx",
+      "phase": "cast-idle-escape",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-other-selection-requests",
+      "opcode": "013D",
+      "direction": "tx",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "one-escape-stop",
+      "opcode": "012F",
+      "direction": "tx",
+      "phase": "cast-stop",
+      "minBytes": 5,
+      "maxBytes": 5,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-other-stop-requests",
+      "opcode": "012F",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "only-planned-spell-requests",
+      "opcode": "012E",
+      "direction": "tx",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "cast-begin-request",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "cast-begin",
+      "minBytes": 12,
+      "maxBytes": 19,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "cast-recast-request",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "cast-recast",
+      "minBytes": 12,
+      "maxBytes": 19,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "cast-idle-012E",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "cast-idle",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cast-idle-012F",
+      "opcode": "012F",
+      "direction": "tx",
+      "phase": "cast-idle",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cast-idle-after-012E",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "cast-idle-after",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cast-idle-after-012F",
+      "opcode": "012F",
+      "direction": "tx",
+      "phase": "cast-idle-after",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cast-idle-escape-012E",
+      "opcode": "012E",
+      "direction": "tx",
+      "phase": "cast-idle-escape",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cast-idle-escape-012F",
+      "opcode": "012F",
+      "direction": "tx",
+      "phase": "cast-idle-escape",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-tx-013B",
+      "opcode": "013B",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-tx-0136",
+      "opcode": "0136",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-tx-026D",
+      "opcode": "026D",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-tx-0142",
+      "opcode": "0142",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-tx-0095",
+      "opcode": "0095",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "interrupted-private-result",
+      "opcode": "0130",
+      "direction": "rx",
+      "phase": "cast-stop",
+      "minBytes": 6,
+      "maxBytes": 6,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "interruption-first-broadcast",
+      "opcode": "0133",
+      "direction": "rx",
+      "phase": "cast-stop",
+      "minBytes": 8,
+      "maxBytes": 15,
+      "minCount": 1
+    },
+    {
+      "name": "interruption-second-broadcast",
+      "opcode": "02A6",
+      "direction": "rx",
+      "phase": "cast-stop",
+      "minBytes": 8,
+      "maxBytes": 15,
+      "minCount": 1
+    },
+    {
+      "name": "no-request-on-modal-012F",
+      "phase": "cast-modal",
+      "direction": "tx",
+      "opcode": "012F",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-request-on-modal-013D",
+      "phase": "cast-modal",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 75
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player')==20 and GetRealZoneText()=='Elwynn Forest' and IsOutdoors() and not IsInInstance() and not UnitIsDeadOrGhost('player') and not UnitAffectingCombat('player') and not IsMounted() and not UnitOnTaxi('player') and not UnitExists('target') and IsSpellKnown(2054)",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-select')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 240,
+      "maxYards": 10,
+      "timeout": 14
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')=='Marshal Dughan' and UnitGUID('target') and not UnitCanAttack('player','target')",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q = {own=UnitGUID('player'), target=UnitGUID('target'), n={}}\nassert(UnitName('player'):match('^Uiq[a-z]+$') and q.own and q.target and q.own~=q.target)\nassert(UnitName('target')=='Marshal Dughan' and not UnitIsPlayer('target') and not UnitCanAttack('player','target'))\nassert(not IsInGuild() and GetNumFriends()==0 and GetNumPartyMembers()==0 and GetNumRaidMembers()==0)\nassert(not UnitHasVehicleUI('player') and not UnitUsingVehicle('player'))\nQACancel35=q\n\nfunction q.ready()\n    return UnitGUID('target')==q.target and UIParent:IsVisible() and not GameMenuFrame:IsShown()\n        and not UnitAffectingCombat('player') and not SpellIsTargeting()\nend\n\nfunction q.idle(...)\n    assert(select('#',...)==1 and (...)==nil, 'SpellStopCasting must return one nil when idle')\nend\n\nfunction q.reset()\n    q.n={}\n    q.stoppedAt=nil\nend\n\nfunction q.count(name)\n    return q.n[name] or 0\nend\n\nfunction q.add(name)\n    q.n[name]=q.count(name)+1\nend\n\nlocal watch=CreateFrame('Frame',nil,UIParent)\nfor _,event in ipairs({'UNIT_SPELLCAST_START','UNIT_SPELLCAST_INTERRUPTED','UNIT_SPELLCAST_SUCCEEDED',\n    'UNIT_SPELLCAST_CHANNEL_START','UNIT_SPELLCAST_CHANNEL_STOP','UI_ERROR_MESSAGE','COMBAT_LOG_EVENT_UNFILTERED'}) do\n    watch:RegisterEvent(event)\nend\nwatch:SetScript('OnEvent',function(_,event,...)\n    local first,second,source=...\n    if event=='UI_ERROR_MESSAGE' then\n        q.add('ui-error')\n        if first==SPELL_FAILED_INTERRUPTED or first==INTERRUPTED then q.add('interrupted-error') end\n    elseif event=='COMBAT_LOG_EVENT_UNFILTERED' then\n        if source==q.own and select(9,...)==q.spell then q.add(second) end\n    elseif first=='player' and select(5,...)==q.spell then\n        q.add(event)\n        if event=='UNIT_SPELLCAST_CHANNEL_STOP' then q.stoppedAt=GetTime() end\n    end\nend)\nq.spell=2054\nassert(q.ready())"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-idle'); assert(QACancel35.ready()); QACancel35.idle(SpellStopCasting())"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-begin'); QACancel35.reset(); CastSpellByID(2054,'player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitCastingInfo('player')==GetSpellInfo(2054) and CastingBarFrame.casting and QACancel35.count('UNIT_SPELLCAST_START')==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-modal')\nassert(StaticPopupDialogs.QA_CAST_PRIORITY==nil)\nStaticPopupDialogs.QA_CAST_PRIORITY={text=\"Escape priority\",button1=OK,hideOnEscape=1,timeout=0,whileDead=1}\nQACancel35.modal=assert(StaticPopup_Show(\"QA_CAST_PRIORITY\"))\nassert(QACancel35.modal:IsVisible() and UnitCastingInfo('player')==GetSpellInfo(2054))"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QACancel35.modal:IsVisible() and QACancel35.ready() and UnitCastingInfo('player')==GetSpellInfo(2054) and CastingBarFrame.casting",
+      "timeout": 2
+    },
+    {
+      "op": "lua",
+      "code": "StaticPopupDialogs.QA_CAST_PRIORITY=nil; QACancel35.modal=nil"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-stop'); local name,_,_,_,_,ends=UnitCastingInfo('player'); assert(QACancel35.ready() and name==GetSpellInfo(2054) and ends/1000-GetTime()>0.6, 'The heal must still be casting when Escape is sent')"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACancel35.ready() and not UnitCastingInfo('player') and not CastingBarFrame.casting and QACancel35.count('UNIT_SPELLCAST_INTERRUPTED')==1 and QACancel35.count('SPELL_CAST_FAILED')==1",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-heal-interrupted-target-kept",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 1.6
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACancel35; assert(q.ready() and q.count('UNIT_SPELLCAST_START')==1 and q.count('UNIT_SPELLCAST_INTERRUPTED')==1 and q.count('interrupted-error')==1 and q.count('ui-error')==1 and q.count('SPELL_CAST_FAILED')==1 and q.count('SPELL_HEAL')==0 and q.count('UNIT_SPELLCAST_SUCCEEDED')==0)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-recast'); QACancel35.reset(); CastSpellByID(2054,'player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACancel35.count('SPELL_HEAL')==1 and QACancel35.count('UNIT_SPELLCAST_SUCCEEDED')==1 and QACancel35.ready()",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACancel35; assert(q.count('UNIT_SPELLCAST_START')==1 and q.count('SPELL_CAST_FAILED')==0 and q.count('UNIT_SPELLCAST_INTERRUPTED')==0 and q.count('ui-error')==0 and not UnitCastingInfo('player'))"
+    },
+    {
+      "op": "capture",
+      "name": "02-matching-heal-completed-target-kept",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-idle-after'); assert(QACancel35.ready()); QACancel35.idle(SpellStopCasting())"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.3
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-idle-escape'); assert(QACancel35.ready())"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitExists('target') and not GameMenuFrame:IsShown() and not UnitCastingInfo('player') and not UnitChannelInfo('player')",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cast-complete'); print('QA_CANCEL_SUCCESS cast')"
+    }
+  ]
+}

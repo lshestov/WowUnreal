@@ -55,6 +55,8 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_SET_SELECTION            = 0x013D;
     inline constexpr uint16 CMSG_MESSAGECHAT            = 0x0095;
     inline constexpr uint16 CMSG_CAST_SPELL             = 0x012E;
+    inline constexpr uint16 CMSG_CANCEL_CAST            = 0x012F;
+    inline constexpr uint16 CMSG_CANCEL_CHANNELLING     = 0x013B;
     inline constexpr uint16 CMSG_ATTACKSWING            = 0x0141;
     inline constexpr uint16 CMSG_ATTACKSTOP             = 0x0142;
     inline constexpr uint16 SMSG_ATTACKSTART            = 0x0143;

@@ -109,4 +109,115 @@ bool FWowCastFailureWords::RunTest(const FString&)
     TestEqual(TEXT("Totem orders support zero, one or two items"), Failures, 5);
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCastFailureCorrelation, "WowUnreal.Network.CastFailureCorrelation",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowCastFailureCorrelation::RunTest(const FString&)
+{
+    constexpr uint8 Local = 42;
+    constexpr uint8 Observer = 71;
+    constexpr uint8 OtherObserver = 72;
+    constexpr uint32 Spell = 133;
+    FWowPacketHandler Handler;
+    Handler.EntityManager.LocalPlayerGuid = Local;
+
+    struct FResult { uint64 Caster; uint8 Counter; uint8 Reason; };
+    TArray<FResult> Results;
+    int32 States = 0;
+    int32 Failures = 0;
+    Handler.OnCastResult.BindLambda([&](uint64 Caster, uint32 Id, uint8 Counter, bool bSuccess, uint8 Reason)
+    {
+        if (bSuccess) return;
+        Results.Add({Caster, Counter, Reason});
+        // Match the stock Lua bridge, which consumes a locally issued request
+        // on the first terminal result. Later packets must not need that entry.
+        if (Caster == Local && Handler.LocalCastRequests.FindRef(Counter) == Id)
+            Handler.LocalCastRequests.Remove(Counter);
+    });
+    Handler.OnCastState.BindLambda([&](uint64, uint32, uint8 Kind, uint8)
+    {
+        if (Kind == 2 || Kind == 7) ++States;
+    });
+    Handler.OnSpellFailure.AddLambda([&](uint64, uint32, uint8) { ++Failures; });
+    const auto Reply = [&](uint32 Opcode, uint8 Caster, uint8 Counter, uint8 Reason)
+    {
+        TArray<uint8> Packet;
+        if (Opcode != WowOpcode::SMSG_CAST_FAILED) Packet.Append({1, Caster});
+        Packet.Append({Counter, static_cast<uint8>(Spell), 0, 0, 0, Reason});
+        Handler.HandlePacket(Opcode, Packet);
+    };
+    const auto Private = [&](uint8 Counter, uint8 Reason)
+    {
+        Reply(WowOpcode::SMSG_CAST_FAILED, Local, Counter, Reason);
+    };
+    const auto Nearby = [&](uint8 Caster, uint8 Counter, uint8 Reason)
+    {
+        Reply(WowOpcode::SMSG_SPELL_FAILURE, Caster, Counter, Reason);
+    };
+    const auto Other = [&](uint8 Caster, uint8 Counter, uint8 Reason)
+    {
+        Reply(WowOpcode::SMSG_SPELL_FAILED_OTHER, Caster, Counter, Reason);
+    };
+
+    Handler.LocalCastRequests.Add(9, Spell);
+    Other(Local, 9, 0);
+    Nearby(Local, 9, 0);
+    TestTrue(TEXT("A public-only zero result ends the cast but reports no fabricated error"),
+        Results.Num() == 1 && Results[0].Reason == 0 && !Handler.LocalCastRequests.Contains(9) && Handler.CombatHistory.Num() == 0);
+    Private(9, 51);
+    Private(9, 51);
+    Nearby(Local, 9, 0);
+    TestTrue(TEXT("A later private moving failure is reported once, with no second lifecycle notification"),
+        Results.Num() == 1 && States == 1 && Failures == 1 && Handler.CombatHistory.Num() == 1);
+    const auto* Moving = Handler.CombatHistory.Find(Handler.CombatHistory.First());
+    TestTrue(TEXT("The delayed diagnostic uses the exact private failure reason"), Moving && Moving->Values.Num() == 1 &&
+        Moving->Values[0].String == TEXT("SPELL_FAILED_MOVING"));
+
+    Handler.LocalCastRequests.Add(10, Spell);
+    Private(10, 40);
+    Private(10, 40);
+    Other(Local, 10, 40);
+    Nearby(Local, 10, 40);
+    TestTrue(TEXT("Private-first interruption and both public companions complete exactly one different local attempt"),
+        Results.Num() == 2 && Results.Last().Counter == 10 && Results.Last().Reason == 40 &&
+        States == 2 && Failures == 2 && Handler.CombatHistory.Num() == 2);
+
+    const auto StartZero = [&]
+    {
+        Handler.LocalCastRequests.Add(0, Spell);
+        Handler.HandlePacket(WowOpcode::SMSG_SPELL_START,
+            {1, Local, 1, Local, 0, static_cast<uint8>(Spell), 0, 0, 0,
+            0, 0, 0, 0, 0xD0, 0x07, 0, 0, 0, 0, 0, 0});
+    };
+    StartZero();
+    Private(0, 51);
+    Private(0, 51);
+    Nearby(Local, 0, 0);
+    StartZero();
+    Nearby(Local, 0, 0);
+    Private(0, 51);
+    Private(0, 51);
+    TestTrue(TEXT("Two separate real starts can reuse zero, and repeats within each do not count as new casts"),
+        Results.Num() == 4 && Results[2].Counter == 0 && Results[2].Reason == 51 &&
+        Results[3].Counter == 0 && Results[3].Reason == 0 && States == 4 && Failures == 4 &&
+        Handler.CombatHistory.Num() == 6);
+
+    Nearby(Observer, 0, 40);
+    Other(OtherObserver, 0, 40);
+    Other(Observer, 0, 40);
+    Nearby(OtherObserver, 0, 40);
+    Nearby(Observer, 0, 40);
+    Other(Observer, 0, 40);
+    TestTrue(TEXT("Untracked observers keep distinct caster identities and can repeat a zero count without a start"),
+        Results.Num() == 7 && Results[4].Caster == Observer && Results[5].Caster == OtherObserver &&
+        Results[6].Caster == Observer && States == 7 && Failures == 7 && Handler.CombatHistory.Num() == 9);
+
+    Handler.LocalCastRequests.Add(11, Spell);
+    Private(11, 27);
+    Nearby(Local, 11, 40);
+    Other(Local, 11, 40);
+    TestTrue(TEXT("A private DONT_REPORT also suppresses a later public interruption message"),
+        Results.Num() == 8 && Results.Last().Reason == 27 && States == 8 && Failures == 8 && Handler.CombatHistory.Num() == 9);
+    return true;
+}
 #endif

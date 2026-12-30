@@ -5889,7 +5889,12 @@ void AWowGameplayController::OnSpellFailure(uint64 CasterGuid, uint32 SpellId, u
 		constexpr uint8 SpellFailedDontReport = 27;
 		constexpr uint8 SpellFailedInterrupted = 40;
 		constexpr uint8 SpellFailedNotReady = 67;
-		if (FailureReason == SpellFailedDontReport)
+		if (!FailureReason)
+		{
+			// A public cancellation can arrive before the private diagnostic.
+			UE_LOG(LogWowGameplay, Verbose, TEXT("Spell %u ended without a public reason"), SpellId);
+		}
+		else if (FailureReason == SpellFailedDontReport)
 		{
 			// Suppressed triggered spells still end matching cast visuals.
 			UE_LOG(LogWowGameplay, Verbose, TEXT("Silent spell result for %u"), SpellId);
@@ -5908,7 +5913,18 @@ void AWowGameplayController::OnSpellFailure(uint64 CasterGuid, uint32 SpellId, u
 		}
 		else
 		{
-			UE_LOG(LogWowGameplay, Warning, TEXT("Spell %u failed with reason %u"), SpellId, FailureReason);
+			// Keep the diagnostic and use the same result table as the combat log.
+			// Named rejections such as a missing reagent are ordinary gameplay.
+			const TCHAR* Key = FWowPacketHandler::SpellFailureKey(FailureReason);
+			if (FCString::Strcmp(Key, TEXT("SPELL_FAILED_ERROR")) == 0 ||
+				FCString::Strcmp(Key, TEXT("SPELL_FAILED_UNKNOWN")) == 0)
+			{
+				UE_LOG(LogWowGameplay, Warning, TEXT("Spell %u failed with reason %u"), SpellId, FailureReason);
+			}
+			else
+			{
+				UE_LOG(LogWowGameplay, Log, TEXT("Spell %u rejected with %s (%u)"), SpellId, Key, FailureReason);
+			}
 		}
 
 		// Hide cast bar widget
@@ -5930,9 +5946,7 @@ void AWowGameplayController::OnSpellFailure(uint64 CasterGuid, uint32 SpellId, u
 		// Remove hand glow effects
 		RemoveCastGlowEffects(CasterGuid);
 
-		// Fire spell failure event
-
-		// TODO: Show error message based on failure reason
+		// The packet handler delivers the localized reason separately from cast state.
 	}
 	else
 	{
@@ -7117,6 +7131,16 @@ void AWowGameplayController::OnEscapeKey()
     {
         UIManager->GetLuaVM()->BeginCallback();
         if (FWowKeyBindings::DismissPopups(UIManager->GetLuaVM()->GetState())) return;
+    }
+
+    // With an active cast, the stock Escape handler closes menus before
+    // SpellStopCasting and consumes a successful stop before clearing the target.
+    if (ConnectionManager && ConnectionManager->HasSpellToStop())
+    {
+        auto* Lua = UIManager ? UIManager->GetLuaVM() : nullptr;
+        if (Lua && Lua->IsInitialized() &&
+            Lua->ExecuteString(TEXT("ToggleGameMenu()"), TEXT("=keybind_EscapeCast"))) return;
+        if (ConnectionManager->StopCasting()) return;
     }
 
     if(ConnectionManager && (ConnectionManager->HasPendingGlyph() || ConnectionManager->HasPendingItemSpell() ||

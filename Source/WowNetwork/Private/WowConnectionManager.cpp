@@ -546,6 +546,54 @@ bool UWowConnectionManager::SetSelectionAndUpdateMelee(int64 InTargetGuid)
     return bRestarted;
 }
 
+namespace
+{
+const FWowPacketHandler::FCast* ActiveSpellForStop(const FWowPacketHandler& H)
+{
+    const auto* Cast = H.Casts.Find(H.EntityManager.LocalPlayerGuid);
+    if (!Cast || !Cast->Spell || Cast->Ends <= FPlatformTime::Seconds()) return nullptr;
+    // Auto Shot and Shoot wind-ups use the repeat request, even if a
+    // SPELL_START is still present when the player presses Escape again.
+    if (Cast->Spell == H.LocalAutoRepeatSpell || Cast->Spell == 75 || Cast->Spell == 5019) return nullptr;
+    const auto* Spell = FDbcStore::Get().Spells().GetById(Cast->Spell);
+    return Spell && (Spell->AttributesEx2 & 0x20) ? nullptr : Cast;
+}
+}
+
+bool UWowConnectionManager::HasSpellToStop() const
+{
+    const auto& H = PacketHandler;
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !H.EntityManager.LocalPlayerGuid)
+        return false;
+    const auto* Player = H.EntityManager.GetLocalPlayer();
+    if (Player && Player->GetField64(UnitField::CHARMEDBY)) return false;
+    return H.LocalAutoRepeatSpell || ActiveSpellForStop(H);
+}
+
+bool UWowConnectionManager::StopCasting()
+{
+    if (!HasSpellToStop()) return false;
+    auto& H = PacketHandler;
+    if (const auto* Cast = ActiveSpellForStop(H))
+    {
+        TArray<uint8> Data;
+        if (!Cast->Channel) Data.Add(Cast->Counter);
+        Data.Append(reinterpret_cast<const uint8*>(&Cast->Spell), sizeof(Cast->Spell));
+        // AzerothCore directs CANCEL_CHANNELLING to the current mover.
+        // Remove the owner's aura instead while controlling a pet.
+        const uint64 Mover = H.GetActiveMover();
+        const bool bOtherMover = Mover && Mover != H.EntityManager.LocalPlayerGuid;
+        const uint16 Opcode = !Cast->Channel ? WowOpcode::CMSG_CANCEL_CAST :
+            (bOtherMover ? WowOpcode::CMSG_CANCEL_AURA : WowOpcode::CMSG_CANCEL_CHANNELLING);
+        WorldSocket->SendPacket(Opcode, Data);
+        return true;
+    }
+    if (!H.LocalAutoRepeatSpell) return false;
+    WorldSocket->SendPacket(WowOpcode::CMSG_CANCEL_AUTO_REPEAT_SPELL);
+    H.SetLocalAutoRepeatSpell(0);
+    return true;
+}
+
 void UWowConnectionManager::RequestUnstuck()
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame ||

@@ -1253,6 +1253,61 @@ bool FNearTeleportPackets::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowStopCasting, "WowUnreal.UI.StopCasting", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FIdleWowStopCasting::RunTest(const FString&)
+{
+    TStrongObjectPtr<UWowConnectionManager> C(NewObject<UWowConnectionManager>());
+    auto Socket = WowTestUtils::AttachTestWorldSocket(*C, 2);
+    auto& H = C->PacketHandler;
+    H.EntityManager.LocalPlayerGuid = 1;
+    auto& Player = H.EntityManager.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    FWowLuaVM Lua;
+    Lua.Initialize();
+    FWowLuaContext Context;
+    Context.ConnectionManager = C.Get();
+    Context.EntityManager = &H.EntityManager;
+    lua_pushlightuserdata(Lua.GetState(), &Context);
+    lua_setfield(Lua.GetState(), LUA_REGISTRYINDEX, "WowLuaContext");
+
+    uint32 Opcode = 0;
+    TArray<uint8> Body;
+    auto Pop = [&]() { return WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body); };
+    const auto Idle = [&]() {
+        return !C->HasSpellToStop() && Lua.ExecuteString(TEXT("local function check(...) assert(select('#', ...) == 1 and (...) == nil) end check(SpellStopCasting())")) && !Pop();
+    };
+    const auto Stop = [&]() {
+        return C->HasSpellToStop() && Lua.ExecuteString(TEXT("local function check(...) assert(select('#', ...) == 1 and (...) == 1) end check(SpellStopCasting())")) && Pop();
+    };
+    const double Now = FPlatformTime::Seconds();
+    H.Casts.Add(2, {133, 42, Now, Now + 30.0, false});
+    H.LocalQueuedMeleeSpell = 78;
+    TestTrue(TEXT("No local cast returns one nil without interrupting the queued strike"), Idle() && H.LocalQueuedMeleeSpell == 78);
+    H.Casts.Add(1, {133, 42, Now - 10.0, Now - 5.0, false});
+    TestTrue(TEXT("Expired cast does not generate a request"), Idle());
+
+    H.Casts.Add(1, {2054, 17, Now, Now + 30.0, false});
+    WowTestUtils::SetGuidField64(Player, UnitField::CHARMEDBY, 2);
+    TestTrue(TEXT("A charmed player cannot cancel the controller's action"), Idle());
+    WowTestUtils::SetGuidField64(Player, UnitField::CHARMEDBY, 0);
+    H.LocalAutoRepeatSpell = 75;
+    const TArray<uint8> CancelHeal{17, 6, 8, 0, 0};
+    TestTrue(TEXT("A different cast has priority over automatic fire"),
+        Stop() && Opcode == 0x012F && Body == CancelHeal && !Pop() && H.LocalAutoRepeatSpell == 75);
+    H.Casts.Remove(1);
+    TestTrue(TEXT("Auto Shot stops without clearing selection or sending a second request"),
+        Stop() && Opcode == 0x026D && Body.IsEmpty() && !Pop() && !H.LocalAutoRepeatSpell && C->GetTargetGuid() == 2);
+    TestTrue(TEXT("A second attempt has nothing left to cancel"), Idle());
+    H.LocalAutoRepeatSpell = 5019;
+    H.Casts.Add(1, {5019, 0, Now, Now + 30.0, false});
+    TestTrue(TEXT("Wand repeat sends only the repeat cancellation while winding up"),
+        Stop() && Opcode == 0x026D && Body.IsEmpty() && !Pop() && !H.LocalAutoRepeatSpell);
+    TestTrue(TEXT("A stale repeat wind-up cannot become a normal cast"), Idle());
+    lua_pushnil(Lua.GetState());
+    lua_setfield(Lua.GetState(), LUA_REGISTRYINDEX, "WowLuaContext");
+    Lua.Shutdown();
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMacroCastPackets,"WowUnreal.UI.MacroCastPackets",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FMacroCastPackets::RunTest(const FString&)
 {
@@ -1285,7 +1340,8 @@ bool FMacroCastPackets::RunTest(const FString&)
     }
     H.ActiveMoverOverride.Reset();
     P.Reset(); Guid(1); U32(0); H.HandlePacket(0x13A,P); TestFalse(TEXT("Server channel stop clears active state"),H.Casts.Contains(1));
-    H.Casts.Add(1,{78,7,0,5,false});
+    const double CastStart = FPlatformTime::Seconds();
+    H.Casts.Add(1,{78,7,CastStart,CastStart+5,false});
     TestTrue(TEXT("Cancel cast keeps its request counter and spell identity"),Lua.ExecuteString(TEXT("SpellStopCasting()")) && WowTestUtils::DequeueClientPacket(*Socket,Opcode,Payload) && Opcode==0x12F && Payload.Num()==5 && Payload[0]==7 && Payload[1]==78);
     lua_pushnil(Lua.GetState()); lua_setfield(Lua.GetState(),LUA_REGISTRYINDEX,"WowLuaContext"); Lua.Shutdown();
     C->NextSpellCastCount=255; C->SendCastSpell(78,2); C->SendCastSpell(78,2);

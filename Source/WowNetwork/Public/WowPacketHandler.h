@@ -297,7 +297,17 @@ public:
     TMap<uint64,FCast> Casts;
     // Wrath reports a local rejection privately and then broadcasts the same cast.
     enum class ECastFailurePacket : uint8 { Private=1, Failure=2, FailedOther=4 };
-    struct FCastFailure {uint32 Spell=0; uint8 Counter=0; uint8 Received=0;};
+    struct FCastFailure
+    {
+        uint32 Spell = 0;
+        uint8 Counter = 0;
+        uint8 Received = 0;
+        bool bCorrelated = false;
+        bool bReported = false;
+        bool bPrivateSuppressesMessage = false;
+        bool bDirectMessageReported = false;
+        bool bHiddenRequest = false;
+    };
     TMap<uint64,FCastFailure> CastFailures;
     TMap<uint8,uint32> LocalCastRequests;
     uint8 PendingAttackCounter=0;
@@ -1009,6 +1019,7 @@ public:
     FOnSpellGo OnSpellGo;
     FOnSpellLaunch OnSpellLaunch;
     FOnSpellFailure OnSpellFailure;
+    static const TCHAR* SpellFailureKey(uint8 Reason);
     FOnSpellCooldown OnSpellCooldown;
     FOnAttackerStateUpdate OnAttackerStateUpdate;
     FOnAttackStart OnAttackStart;
@@ -1510,7 +1521,8 @@ private:
     void HandleCombatPacket(uint32 Opcode,FPacketReader& R);
     void RecordSpellCombat(FWowCombatEntry Entry);
     void RecordCastFailure(uint64 Caster,uint32 Spell,uint8 Reason,const FWowCastFailureArgs& Args);
-    void HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source,const FWowCastFailureArgs& Args = {});
+    void HandleCastFailure(uint64 Caster,uint32 Spell,uint8 Counter,uint8 Reason,ECastFailurePacket Source,
+        const FWowCastFailureArgs& Args = {}, bool bOrdinaryPet = false, bool bControlledRequest = false);
     void RecordUnitDeath(uint64 Guid);
     void RecordAuraChanges(uint64 Guid,const TArray<FAuraInfo>& Previous,bool Initial);
     void HandleAttackStart(FPacketReader& R);

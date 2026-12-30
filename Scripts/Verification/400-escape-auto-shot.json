@@ -1,0 +1,273 @@
+{
+  "description": "A disposable dwarf hunter Auto Shots a stationary Darnassus Heroic Training Dummy. Native Escape stops the repeat while retaining its target. The next idle Escape clears selection, and a third opens the menu.",
+  "qaClass": 3,
+  "qaLevel": 20,
+  "qaGm": false,
+  "qaSpells": [
+    75
+  ],
+  "qaSpawnEntry": 31146,
+  "qaSpawnGuid": 48323,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-auto-shot-request",
+      "phase": "ranged-start",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "server-launches-auto-shot",
+      "phase": "ranged-start",
+      "direction": "rx",
+      "opcode": "0132",
+      "minCount": 1
+    },
+    {
+      "name": "only-one-stop-in-entire-session",
+      "direction": "tx",
+      "opcode": "026D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "active-escape-sends-an-empty-stop",
+      "phase": "ranged-escape",
+      "direction": "tx",
+      "opcode": "026D",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "server-confirms-cancellation",
+      "phase": "ranged-escape",
+      "direction": "rx",
+      "opcode": "029C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 2,
+      "maxBytes": 9
+    },
+    {
+      "name": "active-escape-keeps-selection",
+      "phase": "ranged-escape",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "ranged-no-melee-start",
+      "direction": "tx",
+      "opcode": "0141",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "ranged-no-melee-stop",
+      "phase": "ranged-escape",
+      "direction": "tx",
+      "opcode": "0142",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-restart-during-quiescence",
+      "phase": "ranged-quiet",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-shot-for-two-weapon-periods",
+      "phase": "ranged-quiet",
+      "direction": "rx",
+      "opcode": "0132",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "idle-selected-does-not-send-stop",
+      "phase": "idle-selected",
+      "direction": "tx",
+      "opcode": "026D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "idle-selected-clears-selection-once",
+      "phase": "idle-selected",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "idle-unselected-does-not-send-stop",
+      "phase": "idle-menu",
+      "direction": "tx",
+      "opcode": "026D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "idle-unselected-does-not-send-selection",
+      "phase": "idle-menu",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 1,
+      "timeout": 120
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 65
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame:IsVisible() and IsSpellKnown(75) and FindSpellBookSlotByID(75) and GetInventoryItemID('player',18)==2508 and GetInventoryItemID('player',0)==2516 and GetItemCount(2516)>10",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and select(2,UnitClass('player'))=='HUNTER' and select(2,UnitRace('player'))=='Dwarf'); assert(not UnitExists('pet') and not UnitInVehicle('player') and not UnitIsDeadOrGhost('player')); assert(GetActionBarPage()==1 and not GameMenuFrame:IsShown()); local slot=assert(FindSpellBookSlotByID(75)); ClearCursor(); PickupSpell(slot,'spell'); assert(CursorHasSpell()); PlaceAction(12); ClearCursor(); local kind,id=GetActionInfo(12); assert(kind=='spell' and id==75 and ActionButton12.action==12 and not GetCursorInfo()); QARanged35={starts=0,stops=0,selections=0}; local frame=CreateFrame('Frame',nil,UIParent); frame:RegisterEvent('START_AUTOREPEAT_SPELL'); frame:RegisterEvent('STOP_AUTOREPEAT_SPELL'); frame:RegisterEvent('PLAYER_TARGET_CHANGED'); frame:SetScript('OnEvent',function(_,event) local q=QARanged35; if event=='START_AUTOREPEAT_SPELL' then q.starts=q.starts+1 elseif event=='STOP_AUTOREPEAT_SPELL' then q.stops=q.stops+1 else q.selections=q.selections+1 end end)"
+    },
+    {
+      "op": "select_entry",
+      "entry": 31146,
+      "maxYards": 24,
+      "timeout": 22
+    },
+    {
+      "op": "approach",
+      "range": 12,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')=='Heroic Training Dummy' and UnitCanAttack('player','target') and not UnitIsDeadOrGhost('target') and UnitHealth('target')>0 and TargetFrame:IsVisible() and ActionButton12:IsVisible() and IsActionInRange(12)==1",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local q=QARanged35; q.target=assert(UnitGUID('target')); q.beforeSelection=q.selections; assert(q.starts==0 and q.stops==0 and not IsAutoRepeatSpell(75) and not IsAutoRepeatAction(12) and not IsCurrentSpell(6603) and not SpellIsTargeting() and not GameMenuFrame:IsVisible()); print('QA_MOVE ranged-start')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton12",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QARanged35.starts==1 and QARanged35.stops==0 and IsAutoRepeatSpell(75) and IsAutoRepeatAction(12) and ActionButton_IsFlashing(ActionButton12) and UnitGUID('target')==QARanged35.target and not UnitIsDeadOrGhost('target')",
+      "timeout": 14
+    },
+    {
+      "op": "capture",
+      "name": "01-auto-shot-active"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QARanged35; assert(q.starts==1 and q.stops==0 and q.selections==q.beforeSelection and IsAutoRepeatSpell(75) and UnitGUID('target')==q.target and not UnitIsDeadOrGhost('target') and not GameMenuFrame:IsVisible()); print('QA_MOVE ranged-escape')"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QARanged35.stops==1 and QARanged35.starts==1 and QARanged35.selections==QARanged35.beforeSelection and not IsAutoRepeatSpell(75) and not IsAutoRepeatAction(12) and not ActionButton_IsFlashing(ActionButton12) and UnitGUID('target')==QARanged35.target and not UnitIsDeadOrGhost('target') and TargetFrame:IsVisible() and not GameMenuFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-auto-shot-stopped-target-retained"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==QARanged35.target and QARanged35.starts==1 and QARanged35.stops==1 and not IsAutoRepeatSpell(75)); print('QA_MOVE ranged-quiet')"
+    },
+    {
+      "op": "wait",
+      "seconds": 4.9
+    },
+    {
+      "op": "lua",
+      "code": "local q=QARanged35; assert(q.starts==1 and q.stops==1 and q.selections==q.beforeSelection and UnitGUID('target')==q.target and not IsAutoRepeatSpell(75) and not IsCurrentSpell(6603)); print('QA_MOVE idle-selected')"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitExists('target') and UnitGUID('target')==nil and not TargetFrame:IsVisible() and not GameMenuFrame:IsVisible() and QARanged35.selections==QARanged35.beforeSelection+1 and QARanged35.stops==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE idle-menu')"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GameMenuFrame:IsVisible() and not UnitExists('target') and QARanged35.starts==1 and QARanged35.stops==1",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "03-idle-escape-menu"
+    },
+    {
+      "op": "click_frame",
+      "name": "GameMenuButtonContinue",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not GameMenuFrame:IsVisible() and not UnitAffectingCombat('player') and not UnitExists('target') and not IsAutoRepeatSpell(75) and QARanged35.stops==1",
+      "timeout": 14
+    }
+  ]
+}

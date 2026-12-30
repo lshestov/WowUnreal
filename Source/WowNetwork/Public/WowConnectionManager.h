@@ -134,6 +134,8 @@ public:
 
     /** Cast a spell on the current target (or self if no target) */
     UFUNCTION(BlueprintCallable) void SendCastSpell(int32 SpellId, int64 TargetGuid = 0);
+    bool HasSpellToStop() const;
+    bool StopCasting();
     void RequestUnstuck();
     bool bAutoSelfCast = true;
     DECLARE_DELEGATE_RetVal_ThreeParams(TOptional<uint64>, FResolveFriendlySpellTarget, uint32, uint64, bool);

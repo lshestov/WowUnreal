@@ -155,13 +155,16 @@ bool FWowServerSpellCooldownTest::RunTest(const FString&)
     Other = Fireball;
     Other[13] = Other[14] = 0; // Fireball has no authored individual/category recovery.
     Handler.HandlePacket(0x0134, Other);
-    AddExpectedMessagePlain(TEXT("Spell 133 failed with reason 51"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Exact, 1);
+    TestEqual(TEXT("Moving is a named gameplay rejection"), FString(Handler.SpellFailureKey(51)), FString(TEXT("SPELL_FAILED_MOVING")));
+    TestEqual(TEXT("Reagents have a localized failure key"), FString(Handler.SpellFailureKey(100)), FString(TEXT("SPELL_FAILED_REAGENTS")));
     Handler.HandlePacket(0x0130, {7, 133, 0, 0, 0, 51}); // counter, spell ID, SPELL_FAILED_MOVING
     CheckLua(TEXT("Foreign packets, incomplete lists and cast rejections leave both timers alone"), TEXT(R"lua(
         assert(GetSpellCooldown(133) == fireballStart and GetActionCooldown(1) == fireballStart)
         assert(bookEvents == 1 and actionEvents == 1 and bagEvents == 0)
     )lua"));
     TestEqual(TEXT("Private cast rejection still reaches the cast result callback"), RejectedCasts, 1);
+    AddExpectedMessagePlain(TEXT("Spell 133 failed with reason 255"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Exact, 1);
+    Handler.HandlePacket(0x0130, {8, 133, 0, 0, 0, 255});
 
     Other = Fireball;
     Other.Append({116, 0, 0, 0, 0xe8, 0x03, 0, 0}); // Frostbolt, 1000 ms.

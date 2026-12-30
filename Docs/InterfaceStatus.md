@@ -1388,6 +1388,55 @@ unavailable pose is 91. On summon, the upper body also plays the
 brief casting gesture from visual kit 8569. Compare the seated pose
 again after the gesture has finished.
 
+### Stopping a cast with Escape
+
+Escape uses the original menu handler during a spell. A modal
+dialog can consume the key first. On a successful cancellation
+SpellStopCasting returns the number 1. This keeps the selection
+intact. Without an active action it returns one nil and sends no
+cancel request, so ordinary targeting and menu behavior continues.
+
+* [398](../Scripts/Verification/398-escape-cast.json) uses the press
+  and release input path with Marshal Dughan selected. A priest casts
+  Heal on themself. The first Escape closes a test dialog. The next
+  interrupts Heal with a single 012F containing the counter and
+  spell ID. One interruption reaches the bar, combat log and error
+  display. A second Heal completes with the same target selected.
+* [399](../Scripts/Verification/399-escape-channel.json) interrupts
+  Evocation before its scheduled end using 013B. This checks the
+  WowUnreal and AzerothCore channel contract. The exact behavior of
+  Escape during an established channel in build 12340 remains
+  unverified. [225](../Scripts/Verification/225-eyes-of-the-beast.json)
+  exercises 0136 owner aura removal with a pet as mover. The verification
+  now measures the camera against the standing hunter's eye height
+  from M2 attachment 17 and the collision limits after control returns.
+  During possession it still checks the moving pet. Both comparisons
+  keep the 0.25 yard tolerance.
+* [400](../Scripts/Verification/400-escape-auto-shot.json) uses a
+  Darnassus training dummy. One 026D stops Auto Shot while keeping
+  the dummy selected. A second Escape clears the target and a third
+  opens the game menu. The dummy also exercises a 167 ms embedded
+  Stand sequence with no bone keys. The runtime can select the
+  reference pose for this loop when no keyed Stand is available.
+  ReferenceStand checks the original model and its keyed hit reaction.
+
+The client correlates the private failure (0130) and the two public
+forms (0133 and 02A6) by caster, counter, spell and the last request
+or start. A public zero can end a cast before its private reason
+arrives. That later reason can add a missing error without ending the
+cast again. A new request or start allows reuse of the same counter.
+For a remote actor without a start or a known request, two identical
+packets may represent separate actions. The client preserves those
+repeated observations. The editor test CastFailureCorrelation covers
+both orders and repeats. [88](../Scripts/Verification/88-spell-failure-packets.json)
+checks the localized missing reagent message, combat log entry and a
+direct interruption of Fireball.
+Named spell rejections now retain the reason code and localization key
+at normal log verbosity. The reagent case must still produce one
+player message and one combat log entry. Generic errors, unknown results
+and out-of-range reasons remain warnings. The editor sends 51 for
+movement and 255 for an unknown result through the same controller.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

@@ -164,21 +164,11 @@ void FWowMacros::RegisterApi(lua_State* L)
     Register(L,"_IdleWowResolveMacroItem",[](lua_State* S)->int { const auto Item=ResolveItem(S); if(Item.Id) lua_pushinteger(S,Item.Id); else lua_pushnil(S); return 1; });
     Register(L,"_IdleWowMacroItemSpell",[](lua_State* S)->int {const auto Item=ResolveItem(S); auto* C=WowLuaApi::GetContext(S); const auto* T=C && C->ConnectionManager?C->ConnectionManager->PacketHandler.ItemTemplates.Find(Item.Id):nullptr; if(T && T->UseSpellId) lua_pushinteger(S,T->UseSpellId); else lua_pushnil(S); return 1;});
     Register(L,"UnitCastingInfo",[](lua_State* S)->int{return CastInfo(S,false);}); Register(L,"UnitChannelInfo",[](lua_State* S)->int{return CastInfo(S,true);});
-    Register(L,"SpellStopCasting",[](lua_State* S)->int {
-        auto* C=WowLuaApi::GetContext(S); if(!C || !C->ConnectionManager) return 0;
-        auto* N=C->ConnectionManager;
-        auto& Packets=N->PacketHandler;
-        const auto* Cast=Packets.Casts.Find(Packets.EntityManager.LocalPlayerGuid);
-        const uint32 Spell=Cast?Cast->Spell:0; const bool Channel=Cast && Cast->Channel;
-        TArray<uint8> Data; if(!Channel) Data.Add(Cast?Cast->Counter:uint8(0));
-        Data.Append(reinterpret_cast<const uint8*>(&Spell),4);
-        // The channel belongs to the player. AzerothCore routes CANCEL_CHANNELLING to the current mover.
-        const uint64 Mover = Packets.GetActiveMover();
-        if (Channel && Mover && Mover != Packets.EntityManager.LocalPlayerGuid)
-            N->SendRawPacket(0x0136, Data);
-        else
-            N->SendRawPacket(Channel ? 0x013B : 0x012F, Data);
-        return 0;
+    Register(L, "SpellStopCasting", [](lua_State* S) -> int {
+        auto* C = WowLuaApi::GetContext(S);
+        if (C && C->ConnectionManager && C->ConnectionManager->StopCasting()) lua_pushinteger(S, 1);
+        else lua_pushnil(S);
+        return 1;
     });
     Register(L,"CancelUnitBuff",[](lua_State* S)->int{CancelAura(S,false); return 0;}); Register(L,"CancelShapeshiftForm",[](lua_State* S)->int{CancelAura(S,true); return 0;});
     Register(L, "EquipItemByName", [](lua_State* S) -> int {
