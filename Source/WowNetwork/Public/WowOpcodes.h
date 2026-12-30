@@ -20,6 +20,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_GMRESPONSE_RECEIVED            = 0x04EF;
     inline constexpr uint16 CMSG_GMRESPONSE_RESOLVE             = 0x04F0;
     inline constexpr uint16 SMSG_GMRESPONSE_STATUS_UPDATE       = 0x04F1;
+    inline constexpr uint16 CMSG_GM_REPORT_LAG                  = 0x0502;
 
     inline constexpr uint16 CMSG_CALENDAR_GET_CALENDAR    = 0x0429;
     inline constexpr uint16 CMSG_CALENDAR_GET_EVENT       = 0x042A;

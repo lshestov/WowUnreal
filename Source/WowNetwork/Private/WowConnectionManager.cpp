@@ -2076,6 +2076,29 @@ void UWowConnectionManager::SendRawPacket(uint32 Opcode, const TArray<uint8>& Da
     WorldSocket->SendPacket(Opcode, Data);
 }
 
+bool UWowConnectionManager::SendLagReport(uint32 ReportType, const FVector& Position)
+{
+    if (ReportType >= 6 || State != EWowSessionState::WorldInGame ||
+        !WorldSocket.IsValid() || !WorldSocket->bRunning.Load() || !PacketHandler.EntityManager.GetLocalPlayer() ||
+        PacketHandler.CurrentMapId == MAX_uint32 || Position.ContainsNaN() ||
+        Position.GetAbsMax() > TNumericLimits<float>::Max())
+        return false;
+
+    TArray<uint8> Data;
+    Data.Reserve(20);
+    const auto Append = [&Data](const auto& Value)
+    {
+        Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+    };
+    Append(ReportType);
+    Append(PacketHandler.CurrentMapId);
+    Append(float(Position.X));
+    Append(float(Position.Y));
+    Append(float(Position.Z));
+    WorldSocket->SendPacket(WowOpcode::CMSG_GM_REPORT_LAG, Data);
+    return true;
+}
+
 void UWowConnectionManager::SendNameQuery(int64 Guid)
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;

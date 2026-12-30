@@ -480,6 +480,7 @@ public:
 
     /** Send a raw packet (for advanced use) */
     void SendRawPacket(uint32 Opcode, const TArray<uint8>& Data = {});
+    bool SendLagReport(uint32 ReportType, const FVector& Position);
 
     /** Send name query for a player */
     UFUNCTION(BlueprintCallable) void SendNameQuery(int64 Guid);
@@ -526,6 +527,7 @@ private:
     friend class FWowQuestWorldItemTargetTest;
     friend class FWowDuelCommandsTest;
     friend class FWowAutoUnstuckTest;
+    friend class FWowHelpLagReportTest;
     friend class FWowMailConfirmationUiTest;
     friend class FWowAreaSpiritHealerUiTest;
     friend class FWowAutoSelfCastTest;

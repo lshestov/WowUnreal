@@ -1,0 +1,300 @@
+{
+  "description": "On a disposable loopback realm with an isolated support database, send the two end categories from the stock Report Lag panel. Check Cancel first, then verify both messages and close each with Okay. Verify the two rows separately in the disposable database. Do not run against a shared realm.",
+  "qaClass": 1,
+  "qaRace": 5,
+  "qaLevel": 6,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 1,
+    "x": 2001.4,
+    "y": -4790,
+    "z": 57.08,
+    "facing": 0.14
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "two-reports",
+      "direction": "tx",
+      "opcode": "0502",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "lag-cancel",
+      "direction": "tx",
+      "opcode": "0502",
+      "phase": "lag-cancel",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "lag-loot",
+      "direction": "tx",
+      "opcode": "0502",
+      "phase": "lag-loot",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "lag-spell",
+      "direction": "tx",
+      "opcode": "0502",
+      "phase": "lag-spell",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-other-report-0205",
+      "direction": "tx",
+      "opcode": "0205",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-other-report-0207",
+      "direction": "tx",
+      "opcode": "0207",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-other-report-0217",
+      "direction": "tx",
+      "opcode": "0217",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-other-report-04F0",
+      "direction": "tx",
+      "opcode": "04F0",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-other-report-04F3",
+      "direction": "tx",
+      "opcode": "04F3",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-other-report-029A",
+      "direction": "tx",
+      "opcode": "029A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-other-report-032A",
+      "direction": "tx",
+      "opcode": "032A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-other-report-01CA",
+      "direction": "tx",
+      "opcode": "01CA",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-other-report-03C7",
+      "direction": "tx",
+      "opcode": "03C7",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 1,
+      "timeout": 136
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 85
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        2001.4,
+        -4790,
+        57.08
+      ],
+      "tolerance": 2,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpMicroButton and HelpMicroButton:IsVisible() and UnitLevel(\"player\")==6",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName(\"player\"):match(\"^Uiq[a-z]+$\") and not HelpFrame:IsShown())\nassert(STATIC_CONSTANTS.STATIC_CONSTANTS==0)\nfor i,name in ipairs({\"Loot\",\"AuctionHouse\",\"Mail\",\"Chat\",\"Movement\",\"Spell\"}) do\n    assert(STATIC_CONSTANTS[name]==i)\nend\nprint(\"QA_MOVE lag-cancel\")"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "label": "open-help",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "KnowledgeBaseFrame:IsVisible() and KnowledgeBaseErrorFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameLag",
+      "label": "open-lag-page",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameLag:IsVisible() and HelpFrameLagLoot:IsVisible() and HelpFrameLagSpell:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-categories"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameLagCancel",
+      "label": "cancel-report",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "KnowledgeBaseFrame:IsVisible() and not HelpFrameLag:IsShown() and not StaticPopup_Visible('LAG_SUCCESS')",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameLag",
+      "label": "show-loot",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameLag:IsVisible() and HelpFrameLagLoot:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE lag-loot')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameLagLoot",
+      "label": "send-loot",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsShown() and StaticPopup_Visible(\"LAG_SUCCESS\") and not StaticPopup_Visible(\"IDLEWOW_LAG_REPORT_UNAVAILABLE\")",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local box=assert(StaticPopup_Visible(\"LAG_SUCCESS\"))\nassert(_G[box..\"Text\"]:GetText()==HELPFRAME_REPORTLAG_TEXT1)\nQALagOK=box..\"Button1\"\nassert(_G[QALagOK]:IsVisible() and _G[QALagOK]:GetText()==OKAY)"
+    },
+    {
+      "op": "capture",
+      "name": "02-loot"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QALagOK",
+      "label": "close-loot",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsShown() and not StaticPopup_Visible(\"LAG_SUCCESS\")",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print(\"QA_MOVE lag-done\")"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "label": "open-help-again",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "KnowledgeBaseFrame:IsVisible() and KnowledgeBaseErrorFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameLag",
+      "label": "show-spell",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameLag:IsVisible() and HelpFrameLagSpell:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE lag-spell')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameLagSpell",
+      "label": "send-spell",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsShown() and StaticPopup_Visible(\"LAG_SUCCESS\") and not StaticPopup_Visible(\"IDLEWOW_LAG_REPORT_UNAVAILABLE\")",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local box=assert(StaticPopup_Visible(\"LAG_SUCCESS\"))\nassert(_G[box..\"Text\"]:GetText()==HELPFRAME_REPORTLAG_TEXT1)\nQALagOK=box..\"Button1\"\nassert(_G[QALagOK]:IsVisible() and _G[QALagOK]:GetText()==OKAY)"
+    },
+    {
+      "op": "capture",
+      "name": "03-spell"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QALagOK",
+      "label": "close-spell",
+      "nativeMouse": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsShown() and not StaticPopup_Visible(\"LAG_SUCCESS\")",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print(\"QA_MOVE lag-done\")"
+    }
+  ]
+}

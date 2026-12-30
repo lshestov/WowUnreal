@@ -6787,7 +6787,6 @@ lua_pushboolean(L2, PLATFORM_MAC);
 
     // Critical functions needed by FrameXML Lua files during load
     lua_register(L, "FillLocalizedClassList", L_FillLocalizedClassList);
-    lua_register(L, "RegisterStaticConstants", [](lua_State* L2) -> int { return 0; });
 
     // Trade system
     lua_register(L, "GetCursorMoney", [](lua_State* L2) -> int { lua_pushnumber(L2, 0); return 1; });

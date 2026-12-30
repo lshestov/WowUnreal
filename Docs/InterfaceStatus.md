@@ -1054,7 +1054,8 @@ Two separate negative checks failed on this build as expected. Running
 the stock /fstack handler stopped in Blizzard_DebugTools.lua at line 535
 on the missing SetFrameStack. Constructing WorldMapDebugObjectTemplate
 explicitly stopped in OnLoad at GetRegions. The latter is a debug-only
-template. Both remain open and are excluded from the passing counts.
+template. Both were excluded from this run's passing counts.
+[The follow-up](#regions-and-the-frame-stack) covers both stock calls.
 
 Windows Development F6C562E37FF5 passed 106 steps in three live sessions,
 67 steps in four offline sessions and 598 editor tests. Each of the
@@ -1166,8 +1167,8 @@ still work. The server message fires both the 12340 event table's
 KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATED and KnowledgeBaseFrame.lua's
 KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATE once, after chat delivery.
 An empty FontString returns nil while a cleared EditBox returns an
-empty string. Report Lag displays a localized unavailable dialog until
-the reporting service and its constants are bound.
+empty string. [Report Lag](#reporting-lag-from-help) works independently
+of the knowledge base and keeps the panel open when offline.
 
 [385](../Scripts/Verification/385-auto-unstuck.json) and
 [386](../Scripts/Verification/386-auto-unstuck-fallback.json) select a
@@ -1271,10 +1272,10 @@ a departure or a kit change. The editor covers two different seat
 layouts, a non-ejectable seat and a nested vehicle. The live check
 uses the stationary Chopper.
 
-### Remaining direct calls after the vehicle and spirit guide checks
+### Remaining direct calls after the Help and lag report checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 165 still
+names. Of the 289 globals in the first classified list, 164 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
@@ -1285,11 +1286,21 @@ are useful for choosing tests.
 | Outside the current Windows sample | 25 |
 | Conditional on a specific interaction | 8 |
 | Lua callbacks | 5 |
-| Missing gameplay feature | 1 |
+| Missing gameplay feature | 0 |
 
 The eight conditional names concern the old mail money fields, skill
-points and forced exit. The last feature in this classification is
-lag reporting. Separate checks of actual controls are still necessary.
+points and forced exit. The stock mail inputs use SetSendMailMoney
+and SetSendMailCOD. The skill purchase buttons are hidden with the
+current skill data. The QUIT popup would use ForceQuit, but the
+current Exit Game action requests immediate process exit. The logout
+countdown uses the separate CAMP popup. Check cancellation of a delayed
+exit as a separate task.
+
+The historical categories describe the original call sites. In
+particular, the five GMSurvey functions have a server prerequisite.
+04F1 with the survey flag raises GMSURVEY_DISPLAY. Opening the survey
+then needs GMSurveyQuestion, followed by GMSurveyAnswer and the three
+submission functions. Verify this path on an isolated realm.
 A registered function may return a constant. A native panel may also
 have functional defects even if it bypasses all of the original Lua
 calls.
@@ -1494,6 +1505,33 @@ to the same bank, then goes underwater and back. Verify the layer
 moves to 1,400 yards, stays there at 1,404, returns to 59.15 on the
 descent and preserves air and water fog. [175](../Scripts/Verification/175-serpent-lake-distance-fog.json)
 checks the separate exponential range in Outland.
+
+### Reporting lag from Help
+
+The six labels on the Report Lag panel come from the original HelpFrame.
+Constants.lua calls RegisterStaticConstants to populate STATIC_CONSTANTS.
+The six values go from 1 for Loot to 6 for Spell. The 20-byte 0502
+payload carries the zero-based category, map ID and the character's
+three coordinates in yards. Use the current actor's feet when available.
+The network position can lag behind, especially after a local move.
+
+The public GMReportLag binding has no Lua results. A separate submission
+result lets the Help buttons keep the panel open and show the localized
+unavailable message offline. The stock success message means that the
+client queued the report. AzerothCore does not send an acknowledgement.
+
+* [405](../Scripts/Verification/405-report-lag.json) writes two rows to
+  the realm's support database. **Use a disposable local realm only.**
+  Cancelling must send no report. Submit Loot and Spell from the stock
+  buttons, dismiss each message with Okay, and check one 0502 for each
+  action. Before discarding the database, verify two lag_reports rows
+  for the temporary character, types 0 and 5, map 1 and the character's
+  position in Orgrimmar. Check ticket and survey counts separately.
+* [384](../Scripts/Verification/384-help-offline.json) verifies the
+  unavailable message, Escape handling, KB retry and return to Help.
+  The editor test Hud.HelpLagReport checks all six categories, wire
+  length, field order, a map change, stale network coordinates, invalid
+  inputs, missing player and stopped or missing sockets.
 
 ## Remaining compatibility work
 

@@ -1,11 +1,14 @@
 #include "LuaHelpApi.h"
 #include "LuaApiRegistry.h"
+#include "WowConnectionManager.h"
 #include "WowEventSystem.h"
 #include "WowLuaVM.h"
+#include "WowMinimapUi.h"
 
 #if __has_include("lua.h")
 extern "C" {
 #include "lua.h"
+#include "lauxlib.h"
 }
 
 namespace
@@ -16,6 +19,63 @@ enum EKnowledgeBaseFailure : uint8
     QueryFailure = 1 << 1,
     ArticleFailure = 1 << 2
 };
+
+constexpr const char* LagConstants[] = {
+    "STATIC_CONSTANTS", "Loot", "AuctionHouse", "Mail", "Chat", "Movement", "Spell"
+};
+
+int RegisterStaticConstants(lua_State* L)
+{
+    if (lua_type(L, 1) != LUA_TTABLE)
+        return luaL_error(L, "Usage: RegisterStaticConstants(table)");
+
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(LagConstants); ++Index)
+    {
+        lua_pushnumber(L, Index);
+        lua_setfield(L, 1, LagConstants[Index]);
+    }
+    return 0;
+}
+
+int32 LagReportType(lua_State* L)
+{
+    if (!lua_isnumber(L, 1)) return INDEX_NONE;
+    const lua_Number Kind = lua_tonumber(L, 1);
+    if (!(Kind >= 1 && Kind < UE_ARRAY_COUNT(LagConstants))) return INDEX_NONE;
+    const int32 Type = static_cast<int32>(Kind);
+    return Kind == Type ? Type - 1 : INDEX_NONE;
+}
+
+bool SubmitLagReport(lua_State* L, int32 ReportType)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    auto* Connection = Context ? Context->ConnectionManager : nullptr;
+    if (!Connection || Connection->GetState() != EWowSessionState::WorldInGame ||
+        Context->EntityManager != &Connection->PacketHandler.EntityManager)
+        return false;
+
+    const auto* Player = Context->EntityManager->GetLocalPlayer();
+    if (!Player) return false;
+
+    const FVector Position = WowMinimapUi::Position(Context, Player->Guid);
+    return Connection->SendLagReport(uint32(ReportType), Position);
+}
+
+int GMReportLag(lua_State* L)
+{
+    const int32 ReportType = LagReportType(L);
+    if (ReportType == INDEX_NONE)
+        return luaL_error(L, "Usage: GMReportLag(number)");
+    SubmitLagReport(L, ReportType);
+    return 0;
+}
+
+int TryReportLag(lua_State* L)
+{
+    const int32 ReportType = LagReportType(L);
+    lua_pushboolean(L, ReportType != INDEX_NONE && SubmitLagReport(L, ReportType));
+    return 1;
+}
 
 char PendingKnowledgeBaseEvents;
 
@@ -67,6 +127,8 @@ void WowLuaHelp::RegisterWowLuaHelpApi(lua_State* L)
     lua_register(L, "KBQuery_IsLoaded", IsLoaded);
     lua_register(L, "KBArticle_IsLoaded", IsLoaded);
     lua_register(L, "KBSystem_GetServerNotice", GetServerNotice);
+    lua_register(L, "RegisterStaticConstants", RegisterStaticConstants);
+    lua_register(L, "GMReportLag", GMReportLag);
 }
 
 void WowLuaHelp::DispatchKnowledgeBaseEvents(lua_State* L)
@@ -86,12 +148,17 @@ void WowLuaHelp::DispatchKnowledgeBaseEvents(lua_State* L)
 
 void WowLuaHelp::InstallLagReportGuard(FWowLuaVM& Lua)
 {
+    // The stock API returns no values. Keep a private result for the Help
+    // buttons so a disconnected session cannot show a successful submission.
+    if (!Lua.GetState()) return;
+    lua_register(Lua.GetState(), "IdleWowTryReportLag", TryReportLag);
     Lua.ExecuteString(TEXT(R"LUA(
+        local submit = IdleWowTryReportLag
+        IdleWowTryReportLag = nil
         if type(HelpReportLag) ~= "function" or type(StaticPopupDialogs) ~= "table" then
             return
         end
 
-        local report = HelpReportLag
         local unavailableDialog = "IDLEWOW_LAG_REPORT_UNAVAILABLE"
         StaticPopupDialogs[unavailableDialog] = {
             text = ERR_SYSTEM_DISABLED,
@@ -101,11 +168,13 @@ void WowLuaHelp::InstallLagReportGuard(FWowLuaVM& Lua)
             hideOnEscape = 1,
         }
         HelpReportLag = function(kind)
-            if type(GMReportLag) == "function" and type(STATIC_CONSTANTS) == "table"
-                and type(STATIC_CONSTANTS[kind]) == "number" then
-                return report(kind)
+            local category = type(STATIC_CONSTANTS) == "table" and STATIC_CONSTANTS[kind]
+            if type(category) == "number" and submit(category) then
+                HideUIPanel(HelpFrame)
+                StaticPopup_Show("LAG_SUCCESS")
+            else
+                StaticPopup_Show(unavailableDialog)
             end
-            StaticPopup_Show(unavailableDialog)
         end
     )LUA"), TEXT("=idlewow_help_lag_report_guard"));
 }
