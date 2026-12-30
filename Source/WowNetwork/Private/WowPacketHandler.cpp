@@ -2798,8 +2798,7 @@ void FWowPacketHandler::HandleTradeStatus(FPacketReader& R)
     }
     else if(Status==WowTradeStatus::OPEN_WINDOW)
     {
-        if (Next.ProposalReply == EWowTradeProposalReply::BusyBlocked ||
-            Next.ProposalReply == EWowTradeProposalReply::Ignored) return;
+        if (Next.HasBusyIncomingReply() || Next.ProposalReply == EWowTradeProposalReply::Ignored) return;
         const uint64 Partner = Next.TraderGuid;
         const uint64 CursorItem = Next.CursorItemOnOpen;
         const uint32 CursorCount = Next.CursorCountOnOpen;
@@ -2824,7 +2823,7 @@ void FWowPacketHandler::HandleTradeStatus(FPacketReader& R)
     {
         if(Status==WowTradeStatus::CLOSE_WINDOW) { Next.Result=R.ReadU32(); Next.TargetResult=R.ReadU8()!=0; Next.LimitedItem=R.ReadU32(); }
         Next.bLocallyInitiated = false;
-        if (Status != WowTradeStatus::BUSY || Next.ProposalReply != EWowTradeProposalReply::BusyBlocked)
+        if (Status != WowTradeStatus::BUSY || !Next.HasBusyIncomingReply())
             Next.ProposalReply = EWowTradeProposalReply::None;
         Next.bTradeOpen=false; Next.TraderGuid=0; Next.bLocalAccepted=Next.bTargetAccepted=false;
         Next.PlayerMoney=Next.TargetMoney=Next.PlayerSpell=Next.TargetSpell=0;

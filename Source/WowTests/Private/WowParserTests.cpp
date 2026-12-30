@@ -1838,8 +1838,53 @@ bool FTradeProposalReplies::RunTest(const FString&)
         !Handler.CurrentTrade.TraderGuid && Handler.CurrentTrade.ProposalReply == EWowTradeProposalReply::BusyBlocked);
 
     bBlock = false;
+    const auto CheckUnavailable = [&](const TCHAR* Label)
+    {
+        Propose(2);
+        TestTrue(Label, TakePacket() && Opcode == WowOpcode::CMSG_BUSY_TRADE && Payload.IsEmpty() &&
+            Handler.CurrentTrade.ProposalReply == EWowTradeProposalReply::BusyUnavailable);
+        Propose(2);
+        TestFalse(TEXT("Repeating a rejected proposal does not send another reply"), TakePacket());
+        Open();
+        TestFalse(TEXT("A premature open result cannot override the busy reply"), Handler.CurrentTrade.bTradeOpen);
+        Status(WowTradeStatus::BUSY);
+        Open();
+        TestTrue(TEXT("A late open result cannot override the echoed busy reply"),
+            !Handler.CurrentTrade.TraderGuid && !Handler.CurrentTrade.bTradeOpen &&
+            Handler.CurrentTrade.ProposalReply == EWowTradeProposalReply::BusyUnavailable);
+    };
+
+    Handler.Auction.Guid = 55;
+    CheckUnavailable(TEXT("An active auction sends one empty CMSG_BUSY_TRADE with blockTrades off"));
+    TestEqual(TEXT("Refusing trade preserves the active auction"), Handler.Auction.Guid, uint64(55));
+    bBlock = true;
+    CheckUnavailable(TEXT("An active auction takes precedence over the blockTrades error"));
+    bBlock = false;
+    Handler.CloseAuctionHouse();
+
+    Handler.EntityManager.LocalPlayerGuid = 1;
+    auto& Local = Handler.EntityManager.PromoteToTyped(1, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Local.SetField(UnitField::HEALTH, 50);
+    Local.SetField(UnitField::MAXHEALTH, 50);
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE, {1, 1, 0});
+    TestEqual(TEXT("Server control revocation clears the active mover"), Handler.GetActiveMover(), uint64(0));
+    CheckUnavailable(TEXT("An authoritative control loss sends a silent busy reply"));
+    Handler.HandlePacket(WowOpcode::SMSG_CLIENT_CONTROL_UPDATE, {1, 1, 1});
+    TestEqual(TEXT("Server control grant restores the regular mover"), Handler.GetActiveMover(), uint64(1));
+
+    auto& Proposer = Handler.EntityManager.PromoteToTyped(2, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Proposer.SetField(UnitField::MAXHEALTH, 50);
+    Proposer.SetField(UnitField::HEALTH, 0);
+    CheckUnavailable(TEXT("A proposer who died after initiating trade elicits BUSY"));
+    Proposer.SetField(UnitField::HEALTH, 1);
+    Proposer.SetField(PlayerField::FLAGS, 0x10);
+    CheckUnavailable(TEXT("A ghost proposer elicits BUSY even with one health"));
+    Proposer.SetField(UnitField::HEALTH, 50);
+    Proposer.SetField(PlayerField::FLAGS, 0);
+    Proposer.SetField(UnitField::DYNAMIC_FLAGS, WowDynFlags::DEAD);
+
     Propose(2);
-    TestTrue(TEXT("An unchecked option sends CMSG_BEGIN_TRADE after the previous rejection"),
+    TestTrue(TEXT("After recovery, a living proposer with Feign Death still sends CMSG_BEGIN_TRADE"),
         TakePacket() && Opcode == 0x0117 && Payload.IsEmpty());
     Open();
     TestTrue(TEXT("Accepted incoming proposal opens with its own partner"),
@@ -1894,8 +1939,10 @@ bool FTradeProposalReplies::RunTest(const FString&)
 
 
     bBlock = false;
+    Handler.Auction.Guid = 55;
     Propose(IgnoredGuid);
-    TestTrue(TEXT("An ignored sender receives one empty CMSG_IGNORE_TRADE"),
+    Handler.CloseAuctionHouse();
+    TestTrue(TEXT("An ignored sender receives one empty CMSG_IGNORE_TRADE even during an auction"),
         TakePacket() && Opcode == WowOpcode::CMSG_IGNORE_TRADE && Payload.IsEmpty() && !TakePacket());
     TestTrue(TEXT("The proposal event exposes the actual full GUID and no open trade"),
         Updates.Last().Status == WowTradeStatus::BEGIN_TRADE && Updates.Last().Partner == IgnoredGuid && !Updates.Last().bOpen &&

@@ -1195,8 +1195,8 @@ messages are attached. Acknowledgements for creation and editing are
 followed by a fresh snapshot. The editor covers switching queue status
 while composing, stale revisions, a GM response split within UTF-8,
 follow-up, resolution, the survey signal, malformed replies and session
-reset. Survey questions and submission, a real Knowledge Base service
-and the lag-report packet remain separate work.
+reset. See [GM ticket surveys](#gm-ticket-surveys) and [Report Lag](#reporting-lag-from-help).
+The Knowledge Base still needs a compatible service.
 
 ### Calendar holidays
 
@@ -1275,13 +1275,13 @@ uses the stationary Chopper.
 ### Remaining direct calls after the Help and lag report checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 163 still
+names. Of the 289 globals in the first classified list, 158 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
 | Original caller classification | Names |
 | --- | ---: |
-| Requires another service or feature | 77 |
+| Requires another service or feature | 72 |
 | Uses a different route in this client | 49 |
 | Outside the current Windows sample | 25 |
 | Conditional on a specific interaction | 7 |
@@ -1300,14 +1300,12 @@ depend on rows that the ordinary skill list does not supply. AzerothCore marks
 both 021F and 0220 as STATUS_NEVER. The trainer purchase path is separate.
 
 The ordinary trade proposal uses native handling. The active trade buttons
-use `CloseTrade`. Check the incoming proposal while an auction is open in
-addition to the older `BeginTrade` and `CancelTrade` references.
+use `CloseTrade`. See [incoming trade while browsing auctions](#incoming-trade-while-browsing-auctions)
+for the busy reply and the next proposal after the auction closes.
 
-The historical categories describe the original call sites. In
-particular, the five GMSurvey functions have a server prerequisite.
-04F1 with the survey flag raises GMSURVEY_DISPLAY. Opening the survey
-then needs GMSurveyQuestion, followed by GMSurveyAnswer and the three
-submission functions. Verify this path on an isolated realm.
+The inventory counts only direct calls. For example, the stock
+[GM survey](#gm-ticket-surveys) uses five direct globals. The client also
+implements the sixth function `GMSurveyNumAnswers`.
 A registered function may return a constant. A native panel may also
 have functional defects even if it bypasses all of the original Lua
 calls.
@@ -1611,6 +1609,67 @@ Block model over multiple frames, checks both additive sections, then cancels
 the aura from the buff button. The editor test
 `WowUnreal.Gameplay.PersistentSpellDepth` also covers a fading opaque pass
 and the depth-test and depth-write flags.
+
+## GM ticket surveys
+
+A resolved response sends one empty 04F0. A 04F1 reply with the value 1
+publishes `GMSURVEY_DISPLAY`. Opening the invitation loads the stock
+Blizzard_GMSurveyUI AddOn on demand. A zero value closes the ticket without
+opening a survey. A refresh of the Help panel may
+send 0211 and receive the same 04EF again. The replay has to match the
+original response and must not create another survey. The survey remains separate from the closed ticket while
+0218 and the empty 0212 arrive. The visible invitation belongs to one
+revision. Hiding the panel temporarily leaves the invitation available.
+Cancel and X retire it. A withdrawal by the realm clears a stale panel.
+
+GMSurveyCurrentSurvey, GMSurveySurveys, GMSurveyQuestions and GMSurveyAnswers
+supply the survey, question IDs, prompts and ranks. The current enUS client
+uses survey 9 and questions 35 through 41. The Lua API takes one-based
+question and answer indices. The wire uses question IDs and zero-based
+radio button ranks. Unanswered questions keep rank 0. Submission writes one
+032A with a zero question terminator when fewer than ten questions are
+present. There is no separate reply to this packet.
+
+[Submit](../Scripts/Verification/429-ticket-survey-submit.json),
+[Cancel](../Scripts/Verification/430-ticket-survey-cancel.json) and
+[no invitation](../Scripts/Verification/431-ticket-no-survey.json) require
+a disposable, loopback-only realm. The operator or isolated test driver
+must first identify the one open ticket by the temporary character, GUID
+and exact test marker. Resolve only that ticket through the local QA console
+using the response marker from the scenario. The ordinary packet runner
+alone cannot provide the operator response or verify persistence.
+
+Check the offer byte in the audit log. Verify the closed ticket and
+`gm_survey` and `gm_subsurvey` rows before removing the temporary character.
+Submit must store ranks 11 and 2, then five zeros, with the exact UTF-8
+comment. Cancel and no invitation must leave both counts unchanged.
+`WowUnreal.Hud.GMSurvey` also covers duplicate submission, malformed
+responses, a temporarily hidden form and a withdrawal.
+
+### Character database prerequisite
+
+Some Playerbot databases have an additional required `gm_survey.maxMMR`
+column with no default. The stock survey insert omits this arena field.
+MySQL error 1364 then rolls back both the survey and the answers even
+though the client has sent 032A and displayed the normal confirmation.
+Check the character database schema and server log if this occurs.
+The companion character database update `rev_1798653755631725100.sql`
+sets a default of zero only when this column is present, required and has
+no default. It leaves existing data intact. The survey protocol itself
+has no arena field.
+
+## Incoming trade while browsing auctions
+
+[428](../Scripts/Verification/428-auction-incoming-trade.json) uses the
+auction house and a second temporary account. With trade blocking off
+and the sender outside the ignore list, the recipient replies 0118 and
+keeps browsing. Only the sender sees a busy notification. Closing the
+auction house lets the next proposal use 0117. The Cancel button closes
+the empty trade with one 011C. The network peer observes all three states.
+
+`WowUnreal.Network.TradeProposalReplies` also checks the busy response
+during loss of control and for a dead or ghost sender, plus ignore-list
+precedence and late open-window packets.
 
 ## Remaining compatibility work
 

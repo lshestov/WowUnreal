@@ -1,5 +1,6 @@
 #include "LuaTicketApi.h"
 #include "LuaApiRegistry.h"
+#include "Formats/Dbc/DbcStore.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
 #include "WowLuaVM.h"
@@ -42,6 +43,117 @@ int Snapshot(lua_State* L)
     else lua_pushnil(L);
     lua_pushnumber(L, C ? C->TicketActionsSent : 0);
     return 3;
+}
+
+const FWowGMSurveyQuestion* SurveyQuestion(lua_State* L)
+{
+    const lua_Integer Index = luaL_checkinteger(L, 1);
+    const auto* Survey = FDbcStore::Get().GMSurveys().ForLocale(0);
+    return Survey && Index >= 1 && Index <= Survey->Questions.Num() ? &Survey->Questions[int32(Index - 1)] : nullptr;
+}
+
+int QuerySurveyQuestion(lua_State* L)
+{
+    const auto* Question = SurveyQuestion(L);
+    if (Question) lua_pushstring(L, TCHAR_TO_UTF8(*Question->Text));
+    else lua_pushnil(L);
+    return 1;
+}
+
+int QuerySurveyNumAnswers(lua_State* L)
+{
+    const auto* Question = SurveyQuestion(L);
+    int32 Count = 0;
+    if (Question)
+        for (const FString& Answer : Question->Answers) Count += !Answer.IsEmpty();
+    lua_pushinteger(L, Count);
+    return 1;
+}
+
+int QuerySurveyAnswer(lua_State* L)
+{
+    const auto* Question = SurveyQuestion(L);
+    const lua_Integer Index = luaL_checkinteger(L, 2);
+    if (Question && Index >= 1 && Index <= Question->Answers.Num() && !Question->Answers[int32(Index - 1)].IsEmpty())
+        lua_pushstring(L, TCHAR_TO_UTF8(*Question->Answers[int32(Index - 1)]));
+    else lua_pushnil(L);
+    return 1;
+}
+
+TOptional<FString> ReadSurveyComment(lua_State* L, int32 Index)
+{
+    size_t Size = 0;
+    const char* Bytes = luaL_checklstring(L, Index, &Size);
+    if (Size > 2000 || size_t(FCStringAnsi::Strlen(Bytes)) != Size) return {};
+    if (!Size) return FString();
+    const FUTF8ToTCHAR Decoded(Bytes, int32(Size));
+    const FTCHARToUTF8 RoundTrip(Decoded.Get(), Decoded.Length());
+    if (RoundTrip.Length() != int32(Size) || FMemory::Memcmp(Bytes, RoundTrip.Get(), Size) != 0) return {};
+    return FString(Decoded.Length(), Decoded.Get());
+}
+
+int StageSurveyAnswer(lua_State* L)
+{
+    const lua_Integer Index = luaL_checkinteger(L, 1);
+    const lua_Integer Rank = luaL_checkinteger(L, 2);
+    const auto Comment = ReadSurveyComment(L, 3);
+    const auto* C = WowLuaApi::GetContext(L);
+    auto* H = Handler(L);
+    if (H && C->VisibleSurveyRevision.IsSet() && Index >= 1 && Index <= FWowGMSurvey::MaxQuestions &&
+        Rank >= 0 && Rank < FWowGMSurveyQuestion::MaxAnswers && Comment.IsSet())
+        H->SetTicketSurveyAnswer(C->VisibleSurveyRevision.GetValue(), int32(Index - 1), int32(Rank), Comment.GetValue());
+    return 0;
+}
+
+template<bool ReportResult>
+int StageSurveyComment(lua_State* L)
+{
+    const auto Comment = ReadSurveyComment(L, 1);
+    const auto* C = WowLuaApi::GetContext(L);
+    auto* H = Handler(L);
+    const bool bAccepted = H && C->VisibleSurveyRevision.IsSet() && Comment.IsSet() &&
+        H->SetTicketSurveyComment(C->VisibleSurveyRevision.GetValue(), Comment.GetValue());
+    if constexpr (ReportResult)
+    {
+        lua_pushboolean(L, bAccepted);
+        return 1;
+    }
+    else return 0;
+}
+
+int SurveyAvailable(lua_State* L)
+{
+    const auto* C = WowLuaApi::GetContext(L);
+    const auto* H = Handler(L);
+    lua_pushboolean(L, H && C->VisibleSurveyRevision.IsSet() && H->CanUseTicketSurvey(C->VisibleSurveyRevision.GetValue()));
+    return 1;
+}
+
+template<bool ReportResult>
+int SendSurvey(lua_State* L)
+{
+    auto* C = WowLuaApi::GetContext(L);
+    auto* H = Handler(L);
+    const bool bSent = H && C->VisibleSurveyRevision.IsSet() && H->SubmitTicketSurvey(C->VisibleSurveyRevision.GetValue());
+    if (bSent) C->VisibleSurveyRevision.Reset();
+    if constexpr (ReportResult)
+    {
+        lua_pushboolean(L, bSent);
+        return 1;
+    }
+    else return 0;
+}
+
+int DismissSurvey(lua_State* L)
+{
+    auto* C = WowLuaApi::GetContext(L);
+    auto* H = Handler(L);
+    if (H && C->VisibleSurveyRevision.IsSet())
+    {
+        H->DismissTicketSurvey(C->VisibleSurveyRevision.GetValue());
+        C->VisibleSurveyRevision.Reset();
+    }
+    return 0;
 }
 
 enum class ETicketAction { Create, Update, MoreHelp, Resolve, Delete };
@@ -102,6 +214,16 @@ void WowLuaTickets::Register(lua_State* L)
     lua_register(L, "GMResponseNeedMoreHelp", SendTicketAction<ETicketAction::MoreHelp>);
     lua_register(L, "GMResponseResolve", SendTicketAction<ETicketAction::Resolve>);
     lua_register(L, "IdleWowTicketSnapshot", Snapshot);
+    lua_register(L, "GMSurveyQuestion", QuerySurveyQuestion);
+    lua_register(L, "GMSurveyNumAnswers", QuerySurveyNumAnswers);
+    lua_register(L, "GMSurveyAnswer", QuerySurveyAnswer);
+    lua_register(L, "GMSurveyAnswerSubmit", StageSurveyAnswer);
+    lua_register(L, "GMSurveyCommentSubmit", StageSurveyComment<false>);
+    lua_register(L, "IdleWowStageSurveyComment", StageSurveyComment<true>);
+    lua_register(L, "GMSurveySubmit", SendSurvey<false>);
+    lua_register(L, "IdleWowCanSubmitSurvey", SurveyAvailable);
+    lua_register(L, "IdleWowTrySubmitSurvey", SendSurvey<true>);
+    lua_register(L, "IdleWowDismissSurvey", DismissSurvey);
 }
 
 void WowLuaTickets::Update(lua_State* L)
@@ -110,6 +232,22 @@ void WowLuaTickets::Update(lua_State* L)
     auto* H = Handler(L);
     if (!H || !C->EventSystem) return;
     H->UpdateTickets();
+    // A withdrawn invitation can arrive with no change to the ticket itself.
+    // Retire that specific revision before publishing any replacement.
+    if (C->VisibleSurveyRevision.IsSet() && !H->CanUseTicketSurvey(C->VisibleSurveyRevision.GetValue()))
+    {
+        C->VisibleSurveyRevision.Reset();
+        lua_getglobal(L, "IdleWowRetireSurvey");
+        if (lua_isfunction(L, -1))
+        {
+            if (lua_pcall(L, 0, 0, 0) != 0)
+            {
+                UE_LOG(LogTemp, Warning, TEXT("Failed to retire the previous GM survey panel"));
+                lua_pop(L, 1);
+            }
+        }
+        else lua_pop(L, 1);
+    }
     if (H->Tickets.Events.IsEmpty()) return;
     auto& UI = *C->EventSystem;
     const auto Batch = MoveTemp(H->Tickets.Events);
@@ -147,7 +285,11 @@ void WowLuaTickets::Update(lua_State* L)
             break;
         case EWowTicketEvent::Survey:
             C->VisibleTicketRevision = Event.Revision;
-            UI.FireEvent(TEXT("GMSURVEY_DISPLAY"));
+            if (H->CanUseTicketSurvey(Event.Revision))
+            {
+                C->VisibleSurveyRevision = Event.Revision;
+                UI.FireEvent(TEXT("GMSURVEY_DISPLAY"));
+            }
             break;
         case EWowTicketEvent::Error:
             UI.FireEvent(TEXT("UI_ERROR_MESSAGE"), {UI.ResolveText(Event.ErrorKey)});
@@ -159,6 +301,44 @@ void WowLuaTickets::Update(lua_State* L)
 void WowLuaTickets::InstallGuards(FWowLuaVM& Lua)
 {
     Lua.ExecuteString(TEXT(R"LUA(
+        local loadSurvey = GMSurveyFrame_LoadUI
+        if loadSurvey then
+            local setup
+            function IdleWowRetireSurvey()
+                if TicketStatusFrame and TicketStatusFrame.hasGMSurvey then
+                    TicketStatusFrame.hasGMSurvey = false
+                    TicketStatusFrame:Hide()
+                end
+                if GMSurveyFrame and GMSurveyFrame:IsShown() then HideUIPanel(GMSurveyFrame) end
+                if GMSurveyFrameComment then GMSurveyFrameComment:SetText("") end
+            end
+            GMSurveyFrame_LoadUI = function()
+                loadSurvey()
+                if not GMSurveyFrame or setup == GMSurveyFrame then return end
+                setup = GMSurveyFrame
+                local function cancelSurvey()
+                    IdleWowDismissSurvey()
+                    IdleWowRetireSurvey()
+                end
+                GMSurveyCloseButton:HookScript("OnClick", cancelSurvey)
+                GMSurveyCancelButton:HookScript("OnClick", cancelSurvey)
+                GMSurveyFrame:HookScript("OnHide", function()
+                    if TicketStatusFrame.hasGMSurvey and IdleWowCanSubmitSurvey() then
+                        TicketStatusFrame:Show()
+                    end
+                end)
+                GMSurveySubmitButton:SetScript("OnClick", function()
+                    if not IdleWowCanSubmitSurvey() then return end
+                    for i = 1, GMSurveyFrame.numQuestions do
+                        GMSurveyAnswerSubmit(i, _G["GMSurveyQuestion"..i].selectedRadioButton, "")
+                    end
+                    if not IdleWowStageSurveyComment(GMSurveyFrameComment:GetText()) then return end
+                    if not IdleWowTrySubmitSurvey() then return end
+                    IdleWowRetireSurvey()
+                    UIErrorsFrame:AddMessage(GMSURVEY_SUBMITTED, NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b, 1)
+                end)
+            end
+        end
         if not (HelpFrame and HelpFrameOpenTicket and HelpFrame_ShowFrame and StaticPopupDialogs) then return end
         local state = IdleWowTicketSnapshot
         local show = HelpFrame_ShowFrame

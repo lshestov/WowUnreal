@@ -18,6 +18,7 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_GM_TICKET_STATUS_UPDATE        = 0x0328;
     inline constexpr uint16 SMSG_GMRESPONSE_DB_ERROR            = 0x04EE;
     inline constexpr uint16 SMSG_GMRESPONSE_RECEIVED            = 0x04EF;
+    inline constexpr uint16 CMSG_GMSURVEY_SUBMIT               = 0x032A;
     inline constexpr uint16 CMSG_GMRESPONSE_RESOLVE             = 0x04F0;
     inline constexpr uint16 SMSG_GMRESPONSE_STATUS_UPDATE       = 0x04F1;
     inline constexpr uint16 CMSG_GM_REPORT_LAG                  = 0x0502;

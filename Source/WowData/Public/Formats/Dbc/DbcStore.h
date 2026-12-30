@@ -40,6 +40,7 @@
 #include "Formats/Dbc/CharacterCreationDbc.h"
 #include "Formats/Dbc/BarberShopDbc.h"
 #include "Formats/Dbc/WowHolidayDbc.h"
+#include "Formats/Dbc/WowGMSurveyDbc.h"
 #include "Formats/Dbc/TaxiNodesDbc.h"
 #include "Formats/Dbc/ItemUiDbc.h"
 #include "Formats/Dbc/MapUiDbc.h"
@@ -135,6 +136,7 @@ public:
     const FCharacterCreationDbc& CharacterCreation() const { return CharacterCreationDbc; }
     const FBarberShopDbc& BarberShop() const { return BarberShopDbc; }
     const FWowHolidayDbc& Holidays() const { return HolidayDbc; }
+    const FWowGMSurveyDbc& GMSurveys() const { return GMSurveyDbc; }
     FTaxiNodesDbc& TaxiNodes() { return TaxiNodesDbc; }
 
     const FMapDbc& Maps() const { return MapDbc; }
@@ -188,6 +190,7 @@ private:
     FCharacterCreationDbc CharacterCreationDbc;
     FBarberShopDbc BarberShopDbc;
     FWowHolidayDbc HolidayDbc;
+    FWowGMSurveyDbc GMSurveyDbc;
     FMapDbc MapDbc;
     FAreaTableDbc AreaTableDbc;
     FLightDbc LightDbc;

@@ -694,7 +694,8 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
         if (Action == TEXT("trade_ignore_wait_status"))
         {
             const bool bOpen = Value == WowTradeStatus::OPEN_WINDOW;
-            if ((!bOpen && Value != WowTradeStatus::IGNORE_YOU && Value != WowTradeStatus::TRADE_CANCELED) ||
+            if ((!bOpen && Value != WowTradeStatus::BUSY && Value != WowTradeStatus::IGNORE_YOU &&
+                Value != WowTradeStatus::TRADE_CANCELED) ||
                 Trade.Status != Value || Trade.bTradeOpen != bOpen ||
                 Trade.TraderGuid != (bOpen ? MasterGuid : 0)) return false;
             UE_LOG(LogTemp, Log, TEXT("QA_TRADE_IGNORE_PEER status %llu %llu %u"),

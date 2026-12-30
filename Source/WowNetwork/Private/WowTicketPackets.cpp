@@ -1,4 +1,9 @@
 #include "WowPacketHandler.h"
+#include "Formats/Dbc/DbcStore.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogWowTicketAudit, Log, All);
 
 namespace
 {
@@ -46,10 +51,10 @@ bool ReadTicketText(FPacketReader& Reader, FString& Text)
     return ReadStringBytes(Reader, MaxTicketBytes, Bytes) && DecodeString(Bytes, Text);
 }
 
-const TCHAR* EncodeTicketText(const FString& Text, TArray<uint8>& Body)
+const TCHAR* EncodeTicketText(const FString& Text, TArray<uint8>& Body, bool bAllowBlank = false)
 {
     if (Text.Len() > MaxTicketCharacters * 2) return TEXT("ERR_TICKET_TEXT_TOO_LONG");
-    if (Text.TrimStartAndEnd().IsEmpty()) return TEXT("ERR_TICKET_NO_TEXT");
+    if (!bAllowBlank && Text.TrimStartAndEnd().IsEmpty()) return TEXT("ERR_TICKET_NO_TEXT");
     const FTCHARToUTF8 Encoded(*Text, Text.Len());
     int32 Characters = 0;
     for (int32 Index = 0; Index < Encoded.Length(); ++Index)
@@ -121,6 +126,10 @@ void FWowPacketHandler::QueueTicketSurvey()
 {
     if (Tickets.SurveyRevision == Tickets.Revision) return;
     Tickets.SurveyRevision = Tickets.Revision;
+    Tickets.bSurveyOffered = true;
+    Tickets.SurveyAnswers.Reset();
+    Tickets.SurveyAnswers.SetNum(FWowGMSurvey::MaxQuestions);
+    Tickets.SurveyComment.Reset();
     FWowTicketEvent Event;
     Event.Kind = EWowTicketEvent::Survey;
     Event.Status = 1;
@@ -135,7 +144,12 @@ void FWowPacketHandler::PublishTicket(FWowTicketEvent Event, bool bReplay)
         !Event.Response.Equals(Previous.Response, ESearchCase::CaseSensitive);
     const bool bPublish = bReplay || bIdentityChanged || !Tickets.bTicketKnown;
 
-    if (bIdentityChanged) ++Tickets.Revision;
+    if (bIdentityChanged)
+    {
+        if (Event.Kind == EWowTicketEvent::Ticket || Event.Kind == EWowTicketEvent::Response)
+            DismissTicketSurvey(Tickets.SurveyRevision);
+        ++Tickets.Revision;
+    }
     if (Tickets.TicketId && Event.TicketId != Tickets.TicketId) Tickets.ClosedTicketId = Tickets.TicketId;
     Event.Revision = Tickets.Revision;
     Tickets.TicketId = Event.TicketId;
@@ -284,6 +298,62 @@ bool FWowPacketHandler::ResolveTicket(uint32 ExpectedRevision)
         SendTicketAction(FWowTicketState::EAction::Resolve, WowOpcode::CMSG_GMRESPONSE_RESOLVE);
 }
 
+bool FWowPacketHandler::CanUseTicketSurvey(uint32 OfferRevision) const
+{
+    return IsTicketSession() && OnSendPacket.IsBound() && Tickets.bSurveyOffered &&
+        Tickets.SurveyRevision == OfferRevision && FDbcStore::Get().GMSurveys().ForLocale(0);
+}
+
+bool FWowPacketHandler::SetTicketSurveyAnswer(uint32 OfferRevision, int32 Question, int32 Rank, const FString& Comment)
+{
+    if (!CanUseTicketSurvey(OfferRevision)) return false;
+    const auto& Survey = *FDbcStore::Get().GMSurveys().ForLocale(0);
+    if (!Survey.Questions.IsValidIndex(Question)) return false;
+    const auto& Answers = Survey.Questions[Question].Answers;
+    TArray<uint8> Encoded;
+    if (!Answers.IsValidIndex(Rank) || Answers[Rank].IsEmpty() || EncodeTicketText(Comment, Encoded, true)) return false;
+    Tickets.SurveyAnswers[Question] = {uint8(Rank), Comment};
+    return true;
+}
+
+bool FWowPacketHandler::SetTicketSurveyComment(uint32 OfferRevision, const FString& Comment)
+{
+    if (!CanUseTicketSurvey(OfferRevision)) return false;
+    TArray<uint8> Encoded;
+    if (EncodeTicketText(Comment, Encoded, true)) return false;
+    Tickets.SurveyComment = Comment;
+    return true;
+}
+
+bool FWowPacketHandler::SubmitTicketSurvey(uint32 OfferRevision)
+{
+    if (!CanUseTicketSurvey(OfferRevision)) return false;
+    const auto& Survey = *FDbcStore::Get().GMSurveys().ForLocale(0);
+    TArray<uint8> Body;
+    WriteField(Body, Survey.Id);
+    for (int32 Index = 0; Index < Survey.Questions.Num(); ++Index)
+    {
+        const auto& Answer = Tickets.SurveyAnswers[Index];
+        WriteField(Body, Survey.Questions[Index].Id);
+        WriteField(Body, Answer.Rank);
+        if (EncodeTicketText(Answer.Comment, Body, true)) return false;
+    }
+    if (Survey.Questions.Num() < FWowGMSurvey::MaxQuestions) WriteField(Body, uint32(0));
+    if (EncodeTicketText(Tickets.SurveyComment, Body, true)) return false;
+    // The realm sends no acknowledgement. Retire the invitation before
+    // calling the transport so repeated or reentrant submission is silent.
+    DismissTicketSurvey(OfferRevision);
+    return OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_GMSURVEY_SUBMIT, Body);
+}
+
+void FWowPacketHandler::DismissTicketSurvey(uint32 OfferRevision)
+{
+    if (!Tickets.bSurveyOffered || Tickets.SurveyRevision != OfferRevision) return;
+    Tickets.bSurveyOffered = false;
+    Tickets.SurveyAnswers.Reset();
+    Tickets.SurveyComment.Reset();
+}
+
 void FWowPacketHandler::HandleTicketStatus(FPacketReader& Reader)
 {
     if (!IsTicketSession() || Reader.Remaining() != 4) return;
@@ -413,6 +483,7 @@ void FWowPacketHandler::HandleTicketStatusUpdate(FPacketReader& Reader)
         Tickets.ReadDeadline = 0.;
         PublishTicket(FWowTicketEvent{});
         if (Status == 3) QueueTicketSurvey();
+        else DismissTicketSurvey(Tickets.SurveyRevision);
         break;
     }
     default:
@@ -445,14 +516,18 @@ void FWowPacketHandler::HandleTicketResponse(FPacketReader& Reader)
 void FWowPacketHandler::HandleTicketResponseStatus(FPacketReader& Reader)
 {
     using EAction = FWowTicketState::EAction;
-    if (!IsTicketSession() || Reader.Remaining() != 1 || Tickets.Action != EAction::Resolve) return;
+    if (!IsTicketSession() || Reader.Remaining() != 1) return;
     const uint8 Survey = Reader.ReadU8();
     if (Survey > 1) return;
+    if (FParse::Param(FCommandLine::Get(), TEXT("WowPacketAudit")))
+        UE_LOG(LogWowTicketAudit, Log, TEXT("gm-survey-offer=%u"), uint32(Survey));
+    if (Tickets.Action != EAction::Resolve) return;
 
     Tickets.Action = EAction::None;
     Tickets.ActionDeadline = 0.;
     PublishTicket(FWowTicketEvent{});
     if (Survey) QueueTicketSurvey();
+    else DismissTicketSurvey(Tickets.SurveyRevision);
 }
 
 void FWowPacketHandler::HandleTicketResponseError(FPacketReader& Reader)

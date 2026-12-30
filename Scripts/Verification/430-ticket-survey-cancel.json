@@ -1,0 +1,425 @@
+{
+  "description": "Resolve the one owned GM ticket, open the offered stock survey, enter a draft, and Cancel without sending a survey or restoring the old response.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "qaSpawnStatic": true,
+  "width": 1280,
+  "height": 900,
+  "qaSurvey42": {
+    "mode": "cancel",
+    "manualWorldConsole": true,
+    "isolatedWorldRequired": true,
+    "readyMarker": "QA_SURVEY42_READY",
+    "ownerPattern": "^Uiq[a-z]{7}$",
+    "ticketMarker": "QA42-{nonce}-ticket",
+    "responseMarker": "QA42-{nonce}-answer",
+    "expectedOfferByte": 1,
+    "offerAuditMarker": "gm-survey-offer="
+  },
+  "qaPacketFrames": [
+    {
+      "name": "fixed-owned-create",
+      "direction": "tx",
+      "opcode": "0205",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 49,
+      "maxBytes": 49,
+      "phase": "survey-ticket-create"
+    },
+    {
+      "name": "create-results",
+      "direction": "rx",
+      "opcode": "0206",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4,
+      "phase": "survey-ticket-create"
+    },
+    {
+      "name": "owned-gm-reply",
+      "direction": "rx",
+      "opcode": "04EF",
+      "minCount": 1,
+      "maxCount": 2,
+      "minBytes": 51,
+      "maxBytes": 51,
+      "phase": "survey-gm-reply"
+    },
+    {
+      "name": "cancel-confirms-no-resolve",
+      "direction": "tx",
+      "opcode": "04F0",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "survey-confirm-cancel"
+    },
+    {
+      "name": "only-one-resolve-request",
+      "direction": "tx",
+      "opcode": "04F0",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "confirmed-native-resolve",
+      "direction": "tx",
+      "opcode": "04F0",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0,
+      "phase": "survey-resolve"
+    },
+    {
+      "name": "server-offer-byte",
+      "direction": "rx",
+      "opcode": "04F1",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 1,
+      "maxBytes": 1,
+      "phase": "survey-resolve"
+    },
+    {
+      "name": "server-ticket-delete",
+      "direction": "rx",
+      "opcode": "0218",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4,
+      "phase": "survey-resolve"
+    },
+    {
+      "name": "server-empty-ticket",
+      "direction": "rx",
+      "opcode": "0212",
+      "minCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4,
+      "phase": "survey-resolve"
+    },
+    {
+      "name": "no-abandon-command",
+      "direction": "tx",
+      "opcode": "0217",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "zero-survey-submissions",
+      "direction": "tx",
+      "opcode": "032A",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 75
+    },
+    {
+      "op": "lua",
+      "code": "local name = assert(UnitName('player'))\nassert(name:match('^Uiq[a-z]+$') and #name == 10 and UnitLevel('player') == 1 and not UnitIsDeadOrGhost('player'))\nlocal nonce = name:sub(-7)\nlocal q = {name = name, nonce = nonce, ticket = 'QA42-'..nonce..'-ticket', response = 'QA42-'..nonce..'-answer',\n           comment = 'QA42-'..nonce..'-survey é', responses = 0, offers = 0, empty = 0}\nassert(#q.ticket == 19 and #q.response == 19 and #q.comment == 22)\nQASurvey42 = q\nlocal listener = CreateFrame('Frame', nil, UIParent)\nfor _, event in ipairs({'UPDATE_GM_STATUS', 'UPDATE_TICKET', 'GMRESPONSE_RECEIVED', 'GMSURVEY_DISPLAY'}) do\n    listener:RegisterEvent(event)\nend\nlistener:SetScript('OnEvent', function(_, event, ...)\n    if event == 'UPDATE_GM_STATUS' then\n        local status = ...\n        q.queue = status\n    elseif event == 'UPDATE_TICKET' then\n        if select('#', ...) == 0 then\n            q.current = nil\n            q.empty = q.empty + 1\n        else\n            local category, description = ...\n            q.current = description\n        end\n    elseif event == 'GMRESPONSE_RECEIVED' then\n        assert(select('#', ...) == 2)\n        q.replyTicket, q.replyText = ...\n        assert(q.replyTicket == q.ticket and q.replyText == q.response)\n        q.responses = q.responses + 1\n        assert(q.responses <= 2)\n    else\n        assert(select('#', ...) == 0)\n        q.offers = q.offers + 1\n    end\nend)\nfunction QASurvey42ResolveConfirm()\n    local popup = StaticPopup_FindVisible('GM_RESPONSE_RESOLVE_CONFIRM')\n    if not popup or not popup:IsVisible() then return false end\n    local name = popup:GetName()\n    local yes, no = _G[name .. 'Button1'], _G[name .. 'Button2']\n    if not yes:IsVisible() or yes:GetText() ~= YES or not no:IsVisible() or no:GetText() ~= NO then return false end\n    QASurvey42Yes = yes:GetName()\n    QASurvey42No = no:GetName()\n    return true\nend\nfunction QASurvey42Closed()\n    return not HelpFrame_HaveGMTicket() and not HelpFrame_HaveGMResponse() and\n        not HelpFrame:IsVisible() and not StaticPopup_FindVisible('GM_RESPONSE_RESOLVE_CONFIRM') and\n        not TicketStatusFrame.hasGMSurvey and not TicketStatusFrame:IsVisible() and\n        (not GMSurveyFrame or not GMSurveyFrame:IsVisible())\nend"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "nativeMouse": true,
+      "label": "click-HelpMicroButton",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and QASurvey42.queue == GMTICKET_QUEUE_STATUS_ENABLED and HelpFrame_IsGMTicketQueueActive() and KnowledgeBaseFrameGMTalk:IsVisible()",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "assert(not HelpFrame_HaveGMTicket() and not HelpFrame_HaveGMResponse() and not TicketStatusFrame:IsVisible() and not IsAddOnLoaded('Blizzard_GMSurveyUI'))"
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameGMTalk",
+      "nativeMouse": true,
+      "label": "click-KnowledgeBaseFrameGMTalk",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameGMTalk:IsVisible() and HelpFrameGMTalkOpenTicket:IsVisible()",
+      "timeout": 9
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameGMTalkOpenTicket",
+      "nativeMouse": true,
+      "label": "click-HelpFrameGMTalkOpenTicket",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameOpenTicket:IsVisible() and HelpFrameOpenTicketEditBox:GetText() == '' and HelpFrameOpenTicketSubmit:GetText() == SUBMIT",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "HelpFrameOpenTicketEditBox:SetText(QASurvey42.ticket); assert(HelpFrameOpenTicketEditBox:GetText() == QASurvey42.ticket)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE survey-ticket-create')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameOpenTicketSubmit",
+      "nativeMouse": true,
+      "label": "click-HelpFrameOpenTicketSubmit",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsVisible() and HelpFrame_HaveGMTicket() and TicketStatusFrame:IsVisible() and QASurvey42.current == QASurvey42.ticket",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-owned-ticket",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE survey-gm-reply')"
+    },
+    {
+      "op": "lua",
+      "code": "local q = QASurvey42; assert(q.responses == 0 and q.offers == 0 and q.current == q.ticket and HelpFrame_HaveGMTicket()); print('QA_SURVEY42_READY ' .. q.name .. ' ' .. q.nonce)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(QASurvey42.responses == 1 or QASurvey42.responses == 2) and HelpFrame_HaveGMResponse() and TicketStatusFrameButton:IsVisible() and TicketStatusTitleText:GetText() == GM_RESPONSE_ALERT",
+      "timeout": 180
+    },
+    {
+      "op": "lua",
+      "code": "local q = QASurvey42; assert(q.replyTicket == q.ticket and q.replyText == q.response and q.offers == 0 and not HelpFrame_HaveGMTicket())"
+    },
+    {
+      "op": "click_frame",
+      "name": "TicketStatusFrameButton",
+      "nativeMouse": true,
+      "label": "open-native-response",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and HelpFrameViewResponse:IsVisible() and HelpFrameViewResponseIssueResolved:IsVisible() and HelpFrameViewResponseIssueBody:GetText() == QASurvey42.ticket..'\\n' and HelpFrameViewResponseMessageBody:GetText() == QASurvey42.response..'\\n'",
+      "timeout": 9
+    },
+    {
+      "op": "capture",
+      "name": "02-native-gm-response",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE survey-confirm-cancel')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "assert(QASurvey42.replyTicket == QASurvey42.ticket and QASurvey42.replyText == QASurvey42.response); print('QA_SURVEY42_REPLIES '..QASurvey42.responses)"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameViewResponseIssueResolved",
+      "nativeMouse": true,
+      "label": "open-resolve-confirm-first",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASurvey42ResolveConfirm()",
+      "timeout": 9
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QASurvey42No",
+      "nativeMouse": true,
+      "label": "decline-resolve-confirm",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('GM_RESPONSE_RESOLVE_CONFIRM') and HelpFrame_HaveGMResponse() and HelpFrameViewResponse:IsVisible() and (QASurvey42.responses == 1 or QASurvey42.responses == 2) and QASurvey42.offers == 0",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE survey-resolve')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameViewResponseIssueResolved",
+      "nativeMouse": true,
+      "label": "open-resolve-confirm-again",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASurvey42ResolveConfirm()",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "QASurvey42.beforeResolveEmpty = QASurvey42.empty"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QASurvey42Yes",
+      "nativeMouse": true,
+      "label": "confirm-issue-resolved",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASurvey42.offers == 1 and QASurvey42.empty > QASurvey42.beforeResolveEmpty and not HelpFrame_HaveGMTicket() and not HelpFrame_HaveGMResponse() and not HelpFrame:IsVisible() and TicketStatusFrame.hasGMSurvey == true and TicketStatusFrameButton:IsVisible() and TicketStatusTitleText:GetText() == CHOSEN_FOR_GMSURVEY and not IsAddOnLoaded('Blizzard_GMSurveyUI')",
+      "timeout": 14
+    },
+    {
+      "op": "capture",
+      "name": "03-native-survey-invitation",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE survey-open')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TicketStatusFrameButton",
+      "nativeMouse": true,
+      "label": "open-stock-survey-addon",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "select(2, IsAddOnLoaded('Blizzard_GMSurveyUI')) == 1 and GMSurveyFrame and GMSurveyFrame:IsVisible() and GMSurveyFrame.numQuestions == 7 and not TicketStatusFrame:IsVisible() and GMSurveyQuestion1RadioButton11:IsVisible()",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "for i = 1, 7 do\n    local row = assert(_G['GMSurveyQuestion'..i]); local text = assert(_G['GMSurveyQuestion'..i..'Text']):GetText()\n    assert(row:IsShown() and type(text) == 'string' and #text > 10 and text == GMSurveyQuestion(i))\n    assert(row.selectedRadioButton == 0)\nend\nassert(GMSurveyQuestion(8) == nil or GMSurveyQuestion(8) == '')\nassert(GMSurveyQuestion1RadioButton11Score:GetText() == '10' and GMSurveyQuestion2RadioButton2Score:GetText() == NO)"
+    },
+    {
+      "op": "capture",
+      "name": "04-stock-survey-questions",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "GMSurveyQuestion1RadioButton11",
+      "nativeMouse": true,
+      "label": "draft-recommendation-ten",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "assert(GMSurveyQuestion1.selectedRadioButton == 11 and GMSurveyQuestion1RadioButton11:GetChecked() == 1); GMSurveyScrollFrame:SetVerticalScroll(GMSurveyScrollFrame:GetVerticalScrollRange())"
+    },
+    {
+      "op": "click_frame",
+      "name": "GMSurveyFrameComment",
+      "nativeMouse": true,
+      "label": "draft-comment-input",
+      "timeout": 6
+    },
+    {
+      "op": "input_text",
+      "text": "QA42-"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GMSurveyFrameComment:GetText()=='QA42-'",
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "GMSurveyFrameComment:Insert(QASurvey42.nonce)"
+    },
+    {
+      "op": "input_text",
+      "text": "-survey é"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GMSurveyFrameComment:GetText()==QASurvey42.comment",
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "GMSurveyFrameComment:ClearFocus()"
+    },
+    {
+      "op": "capture",
+      "name": "05-survey-draft-before-cancel",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE survey-draft-cancel')"
+    },
+    {
+      "op": "click_frame",
+      "name": "GMSurveyCancelButton",
+      "nativeMouse": true,
+      "label": "cancel-native-survey",
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_SURVEY42_END '..QASurvey42.responses..' '..QASurvey42.offers..' '..tostring(QASurvey42Closed()))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASurvey42Closed() and (QASurvey42.responses == 1 or QASurvey42.responses == 2) and QASurvey42.offers == 1",
+      "timeout": 9
+    },
+    {
+      "op": "wait",
+      "seconds": 1,
+      "timeout": 3
+    },
+    {
+      "op": "lua",
+      "code": "assert(QASurvey42Closed() and QASurvey42.offers == 1); print('QA_SURVEY42_CANCELED')"
+    },
+    {
+      "op": "capture",
+      "name": "06-draft-canceled",
+      "timeout": 8
+    }
+  ]
+}

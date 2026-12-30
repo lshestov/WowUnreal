@@ -1891,10 +1891,20 @@ EWowTradeProposalReply UWowConnectionManager::RespondToTradeProposal(bool bBlock
         UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_IGNORE_TRADE"));
         return Trade.ProposalReply;
     }
-    else if (bBlockIncomingTrades)
-        Trade.ProposalReply = EWowTradeProposalReply::BusyBlocked;
     else
-        Trade.ProposalReply = EWowTradeProposalReply::Begin;
+    {
+        const auto* Player = PacketHandler.EntityManager.FindPlayer(Proposer);
+        constexpr uint32 PlayerGhostFlag = 0x10;
+        const bool bProposerDeadOrGhost = Player &&
+            ((Player->GetMaxHealth() > 0 && Player->GetHealth() <= 0) || (Player->GetPlayerFlags() & PlayerGhostFlag));
+        const bool bControlLost = PacketHandler.ActiveMoverOverride.IsSet() && !PacketHandler.GetActiveMover();
+        // 12340 treats an active auction, lost client control and a dying proposer as a
+        // silent busy reply. The blockTrades preference is checked after these conditions.
+        if (PacketHandler.Auction.Guid || bControlLost || bProposerDeadOrGhost)
+            Trade.ProposalReply = EWowTradeProposalReply::BusyUnavailable;
+        else
+            Trade.ProposalReply = bBlockIncomingTrades ? EWowTradeProposalReply::BusyBlocked : EWowTradeProposalReply::Begin;
+    }
 
     const bool bBegin = Trade.ProposalReply == EWowTradeProposalReply::Begin;
     WorldSocket->SendPacket(bBegin ? WowOpcode::CMSG_BEGIN_TRADE : WowOpcode::CMSG_BUSY_TRADE, {});

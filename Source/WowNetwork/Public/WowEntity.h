@@ -306,6 +306,7 @@ enum class EWowTradeProposalReply : uint8
     BusyCrossed,
     BusyBlocked,
     Ignored,
+    BusyUnavailable,
 };
 
 // Trade window state
@@ -344,6 +345,11 @@ struct FWowTradeState
     uint32 TargetSpell = 0;
     TArray<FWowTradeItem> PlayerItems;
     TArray<FWowTradeItem> TargetItems;
+
+    bool HasBusyIncomingReply() const
+    {
+        return ProposalReply == EWowTradeProposalReply::BusyBlocked || ProposalReply == EWowTradeProposalReply::BusyUnavailable;
+    }
 
     void FinishIgnoredProposal()
     {

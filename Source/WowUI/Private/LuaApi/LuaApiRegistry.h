@@ -57,6 +57,7 @@ struct FWowLuaContext
 {
     TSharedPtr<struct FWowChatWindows> ChatWindows;
     TOptional<uint32> VisibleTicketRevision;
+    TOptional<uint32> VisibleSurveyRevision;
     uint32 TicketActionsSent = 0;
     FWowEntityManager* EntityManager = nullptr;
     UWowConnectionManager* ConnectionManager = nullptr;

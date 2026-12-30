@@ -950,6 +950,10 @@ void AWowGameplayController::BindEntityEvents()
         }
         auto* Events=UIManager?UIManager->GetEventSystem():nullptr;
         auto* Frames=UIManager?UIManager->GetFrameManager():nullptr;
+        // AzerothCore echoes BUSY to both participants. Only the initiator
+        // sees a failure message when the recipient is unavailable.
+        if (Trade.Status == WowTradeStatus::BUSY && Trade.ProposalReply == EWowTradeProposalReply::BusyUnavailable)
+            return;
         if (Trade.Status == WowTradeStatus::IGNORE_YOU)
         {
             // This terminal result carries the original request's partner in the event.

@@ -811,6 +811,11 @@ public:
     bool DeleteTicket(uint32 ExpectedRevision);
     bool RequestMoreTicketHelp(const FString& Text, uint32 ExpectedRevision);
     bool ResolveTicket(uint32 ExpectedRevision);
+    bool CanUseTicketSurvey(uint32 OfferRevision) const;
+    bool SetTicketSurveyAnswer(uint32 OfferRevision, int32 Question, int32 Rank, const FString& Comment);
+    bool SetTicketSurveyComment(uint32 OfferRevision, const FString& Comment);
+    bool SubmitTicketSurvey(uint32 OfferRevision);
+    void DismissTicketSurvey(uint32 OfferRevision);
     void UpdateTickets();
     void ResetTickets();
 

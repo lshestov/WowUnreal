@@ -50,7 +50,16 @@ private:
 
     uint64 PlayerGuid = 0;
     uint32 ClosedTicketId = 0;
+    struct FSurveyAnswer
+    {
+        uint8 Rank = 0;
+        FString Comment;
+    };
+
     uint32 SurveyRevision = 0;
+    bool bSurveyOffered = false;
+    TArray<FSurveyAnswer> SurveyAnswers;
+    FString SurveyComment;
     double StatusDeadline = 0.;
     double ReadDeadline = 0.;
     double ActionDeadline = 0.;

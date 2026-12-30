@@ -327,6 +327,17 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
         UE_LOG(LogDbcStore, Warning, TEXT("Unexpected holiday DBC layout"));
     }
 
+    FDbcParser SurveyCurrent, Surveys, SurveyQuestions, SurveyAnswers;
+    GMSurveyDbc = {};
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\GMSurveyCurrentSurvey.dbc"), SurveyCurrent) &&
+        LoadSingleDbc(Mpq, TEXT("DBFilesClient\\GMSurveySurveys.dbc"), Surveys) &&
+        LoadSingleDbc(Mpq, TEXT("DBFilesClient\\GMSurveyQuestions.dbc"), SurveyQuestions) &&
+        LoadSingleDbc(Mpq, TEXT("DBFilesClient\\GMSurveyAnswers.dbc"), SurveyAnswers))
+    {
+        if (GMSurveyDbc.Load(SurveyCurrent, Surveys, SurveyQuestions, SurveyAnswers))
+            ++Loaded;
+    }
+
     bLoaded = Loaded > 0;
     UE_LOG(LogDbcStore, Log, TEXT("DbcStore: loaded %d essential DBC tables (Tier 1)"), Loaded);
     return bLoaded;
