@@ -978,6 +978,69 @@ bool FBankPackets::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMailRecovery, "WowUnreal.UI.MailRecovery", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FMailRecovery::RunTest(const FString&)
+{
+    auto* C = NewObject<UWowConnectionManager>();
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*C, 0);
+    auto& H = C->PacketHandler;
+    constexpr uint64 FirstBox = 0xF110000012345678ull;
+    constexpr uint64 SecondBox = FirstBox + 1;
+    C->OpenMail(FirstBox);
+    FWowMailMessage Mail;
+    Mail.MessageId = 77;
+    Mail.Money = 500;
+    FWowMailAttachment Attachment;
+    Attachment.ItemGuidLow = 900;
+    Mail.Attachments.Add(Attachment);
+    H.MailInbox.Add(Mail);
+    H.MailInboxTotalCount = 1;
+    int32 Errors = 0;
+    H.OnMailResult.AddLambda([&](const FWowMailResult& Result) { if (Result.Error) ++Errors; });
+    uint32 Opcode = 0;
+    TArray<uint8> Body;
+    const auto Sent = [&](uint32 Expected) { return WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body) && Opcode == Expected; };
+    const TArray<uint8> Status{0, 0, 0, 0, 0, 0, 0, 0};
+    const TArray<uint8> EmptyInbox{0, 0, 0, 0, 0};
+
+    TestTrue(TEXT("Queuing take item leaves server-owned state intact"), C->SendMailAction(77, 2, 900) && Sent(0x0246));
+    H.PendingMailDeadline = FPlatformTime::Seconds() - 1;
+    C->CloseMail();
+    C->OpenMail(SecondBox);
+    C->TickMailState();
+    TestTrue(TEXT("Wait for the older status response before sending the recovery barrier"), Sent(0x0284) &&
+        !WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body) && H.PendingMailAction == 2);
+    H.HandlePacket(0x0284, Status);
+    C->TickMailState();
+    TestTrue(TEXT("Recover with one list request and one ordered status request, without retrying the action"),
+        Sent(0x023A) && Sent(0x0284) && !WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body));
+    H.HandlePacket(0x023B, EmptyInbox);
+    TestTrue(TEXT("An inbox push alone cannot close an uncertain payment"), H.PendingMailAction == 2 && Errors == 0);
+    H.HandlePacket(0x0284, Status);
+    TestTrue(TEXT("The completed read barrier releases the mail UI without another action packet"),
+        H.PendingMailAction < 0 && !H.MailRecoveryRevision && Errors == 1 &&
+        !WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body));
+
+    H.MailComposer.Money = 10;
+    H.MailComposer.Showing = true;
+    TestTrue(TEXT("After recovery the player can start one new send"), C->SendMail(TEXT("Other"), TEXT("Subject"), TEXT("Body")) && Sent(0x0238));
+    H.PendingMailDeadline = FPlatformTime::Seconds() - 1;
+    C->TickMailState();
+    TestTrue(TEXT("An uncertain send also performs only the two recovery reads"), Sent(0x023A) && Sent(0x0284));
+    H.HandlePacket(0x0284, Status);
+    TestTrue(TEXT("A response with no valid list keeps the send pending and preserves the draft"),
+        H.PendingMailAction == 0 && H.MailComposer.Sending && H.MailComposer.Money == 10 && Errors == 1);
+    H.PendingMailDeadline = FPlatformTime::Seconds() - 1;
+    C->TickMailState();
+    TestTrue(TEXT("A bounded retry reads state rather than retrying the mail"), Sent(0x023A) && Sent(0x0284));
+    H.HandlePacket(0x023B, EmptyInbox);
+    H.HandlePacket(0x0284, Status);
+    TestTrue(TEXT("An uncertain send unlocks without clearing the draft or sending again"), H.PendingMailAction < 0 &&
+        !H.MailComposer.Sending && H.MailComposer.Showing && H.MailComposer.Money == 10 && Errors == 2 &&
+        !WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMailPackets,"WowUnreal.UI.MailPackets",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FMailPackets::RunTest(const FString&)
 {
@@ -1017,6 +1080,11 @@ bool FMailPackets::RunTest(const FString&)
     Ack.Reset(); Put(Ack,uint32(78)); Put(Ack,uint32(2)); Put(Ack,uint32(0)); Put(Ack,uint32(0x8899)); Put(Ack,uint32(3)); H.HandlePacket(0x0239,Ack);
     TestTrue(TEXT("Unrelated result cannot complete a pending operation"),H.PendingMailAction==2 && H.MailInbox[0].Attachments.Num()==1);
     Ack[0]=77; Short=Ack; Short.Pop(); H.HandlePacket(0x0239,Short); TestEqual(TEXT("Partial item result keeps the attachment"),H.MailInbox[0].Attachments.Num(),1);
+    auto OtherItem = Ack;
+    OtherItem[12] ^= 1;
+    H.HandlePacket(0x0239, OtherItem);
+    TestTrue(TEXT("A true result for the wrong attachment cannot unlock the pending action"),
+        H.PendingMailAction == 2 && H.MailInbox[0].Attachments.Num() == 1);
     H.HandlePacket(0x0239,Ack); TestTrue(TEXT("Only acknowledged item is removed"),H.MailInbox[0].Attachments.IsEmpty() && H.MailInbox[0].Money==50);
     TestTrue(TEXT("Take-money request starts"),C->SendMailAction(77,1)); WowTestUtils::DequeueClientPacket(*Socket,Op,Data);
     TestEqual(TEXT("Money remains until acknowledgement"),H.MailInbox[0].Money,50u);
@@ -1336,6 +1404,43 @@ bool FChannelSlashPackets::RunTest(const FString&)
     Handler.HandlePacket(0x009B, Reply);
     TestFalse(TEXT("A late roster during leave cannot recreate slash output"), Channel.ChatRoster.IsSet());
 
+    Lua.Shutdown();
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChatPresencePackets, "WowUnreal.UI.ChatPresencePackets",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FChatPresencePackets::RunTest(const FString&)
+{
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, 0);
+    auto& Entities = Connection->PacketHandler.EntityManager;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 1); // Human, Common is the normal chat language.
+
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize Lua"), Lua.Initialize(false))) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Entities;
+    WowLuaApi::RegisterAll(Lua.GetState());
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+
+    uint32 Opcode = 0;
+    TArray<uint8> Body;
+    const TArray<uint8> Away{0x17, 0, 0, 0, 0, 0, 0, 0, 0};
+    const TArray<uint8> Busy{0x18, 0, 0, 0, 7, 0, 0, 0, 0};
+    TestTrue(TEXT("The stock AFK command sends an empty auto-reply field and LANG_UNIVERSAL"),
+        Lua.ExecuteString(TEXT("SendChatMessage('', 'AFK')")) &&
+        WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body) && Opcode == WowOpcode::CMSG_MESSAGECHAT && Body == Away);
+    TestTrue(TEXT("The stock DND command sends an empty auto-reply field in the default language"),
+        Lua.ExecuteString(TEXT("SendChatMessage('', 'DND')")) &&
+        WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body) && Opcode == WowOpcode::CMSG_MESSAGECHAT && Body == Busy);
+    TestTrue(TEXT("Status requests leave the local flags to the server and empty ordinary chat stays suppressed"),
+        Lua.ExecuteString(TEXT("SendChatMessage('', 'SAY')")) &&
+        !WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body) && Player.GetField(PlayerField::FLAGS) == 0);
     Lua.Shutdown();
     return true;
 }

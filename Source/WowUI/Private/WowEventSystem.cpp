@@ -619,10 +619,13 @@ void FWowEventSystem::SetFrameScript(int64 Handle, const FString& ScriptName, co
 	// vararg (...) instead of named params so all args are forwarded correctly.
 	// Named params like (self, elapsed, ...) consume args, making ... incomplete.
 	// Detect by checking for the exact pattern our wrapper generates.
-	bool bIsFunctionHandler = Code.StartsWith(TEXT("local fn = _G[\""));
+	const bool bIsFunctionHandler = Code.StartsWith(TEXT("local fn = _G[\""));
+	// MailFrame and GuildBankUI read w and h in inline XML. Preserve the
+	// long names for existing handlers and the original arguments for function=.
+	const TCHAR* CursorAliases = ScriptName == TEXT("OnCursorChanged") ? TEXT("local w, h = width, height\n") : TEXT("");
 	FString Wrapped = bIsFunctionHandler
 		? FString::Printf(TEXT("return function(...)\n%s\nend"), *Code)
-		: FString::Printf(TEXT("return function(%s)\n%s\nend"), *Params, *Code);
+		: FString::Printf(TEXT("return function(%s)\n%s%s\nend"), *Params, CursorAliases, *Code);
 	FTCHARToUTF8 UTF8Code(*Wrapped);
 	const FString ChunkName = LuaVM->GetAddonChunkName(FString::Printf(TEXT("=[%lld]:%s"), Handle, *ScriptName));
 	FTCHARToUTF8 UTF8Chunk(*ChunkName);

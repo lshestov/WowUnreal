@@ -285,7 +285,6 @@ private:
     // Delayed health/mana event firing (to ensure bars update after login)
     FTimerHandle DelayedHealthUpdateTimer;
     bool bDelayedHealthUpdateFired = false;
-    int32 LastHudPowerType = -1;
     int32 LastHudForm = -1;
 
     // Server position sync
@@ -481,7 +480,7 @@ private:
         double CombinedFlightStarted = 0.0;
         int32 FlightOrientationDirection = 0;
         uint32 CombinedFlightInput = 0;
-        bool bPoseReported = false;
+        int32 LastReportedRiderPose = INDEX_NONE;
         bool bWasFlying = false;
         bool bFlightReported = false;
         bool bGroundOrientationReported = false;
@@ -757,13 +756,18 @@ private:
     UFUNCTION()
     void OnPlayerInventoryUpdated();
 
-    /** Handle unit health updates from server */
-    UFUNCTION()
-    void OnUnitHealthUpdate(uint64 EntityGuid);
-
-    /** Handle unit power updates from server */
-    UFUNCTION()
-    void OnUnitPowerUpdate(uint64 EntityGuid);
+    struct FHudUnitResources
+    {
+        uint64 Guid = 0;
+        int32 Health = 0;
+        int32 MaxHealth = 0;
+        uint8 PowerType = 0;
+        int32 Power[7] = {};
+        int32 MaxPower[7] = {};
+    };
+    FHudUnitResources PlayerHudResources;
+    FHudUnitResources TargetHudResources;
+    void RefreshUnitFrameResources(const FWowUnitEntity& Unit);
 
     struct FPetPowerState
     {

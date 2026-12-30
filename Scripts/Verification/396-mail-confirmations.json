@@ -1,0 +1,600 @@
+{
+  "description": "Ordinary disposable Alliance pair: snapshot gift consent, preserve paid-mail identity through an inbox index shift, then close and reopen a second COD confirmation.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 10,
+  "peerOffset": 2,
+  "peerOffsetY": 0,
+  "qaPosition": {
+    "map": 0,
+    "x": -9457,
+    "y": 46.9,
+    "z": 56.44,
+    "facing": 0.9
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "exactlyFourSends",
+      "direction": "tx",
+      "opcode": "0238",
+      "minCount": 4,
+      "maxCount": 4
+    },
+    {
+      "name": "staleRecipientSendsNothing",
+      "direction": "tx",
+      "opcode": "0238",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "gift-stale-recipient"
+    },
+    {
+      "name": "staleAmountSendsNothing",
+      "direction": "tx",
+      "opcode": "0238",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "gift-stale-amount"
+    },
+    {
+      "name": "confirmedGift",
+      "direction": "tx",
+      "opcode": "0238",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "gift-confirmed"
+    },
+    {
+      "name": "shirtCod",
+      "direction": "tx",
+      "opcode": "0238",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "send-cod-a"
+    },
+    {
+      "name": "bootsCod",
+      "direction": "tx",
+      "opcode": "0238",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "send-cod-b"
+    },
+    {
+      "name": "emptySpacer",
+      "direction": "tx",
+      "opcode": "0238",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "send-spacer"
+    },
+    {
+      "name": "sendAcknowledgements",
+      "direction": "rx",
+      "opcode": "0239",
+      "minCount": 4,
+      "maxCount": 4,
+      "minBytes": 12,
+      "maxBytes": 12
+    }
+  ],
+  "qaRelogPacketFrames": [
+    {
+      "name": "onlyOnePaidAttachment",
+      "direction": "tx",
+      "opcode": "0246",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "noPurchaseDuringReindex",
+      "direction": "tx",
+      "opcode": "0246",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "cod-shift"
+    },
+    {
+      "name": "acceptedTrackedAttachment",
+      "direction": "tx",
+      "opcode": "0246",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cod-accept",
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "acceptedAttachmentReply",
+      "direction": "rx",
+      "opcode": "0239",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cod-accept",
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "deleteExactlyOneEmptySpacer",
+      "direction": "tx",
+      "opcode": "0249",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cod-shift",
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "serverRefreshAfterRemovingSpacer",
+      "direction": "rx",
+      "opcode": "023B",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cod-refresh"
+    },
+    {
+      "name": "noPurchaseOnClose",
+      "direction": "tx",
+      "opcode": "0246",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "cod-close"
+    },
+    {
+      "name": "noPurchaseOnReopen",
+      "direction": "tx",
+      "opcode": "0246",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "cod-reopen"
+    },
+    {
+      "name": "newInboxRequestOnReopen",
+      "direction": "tx",
+      "opcode": "023A",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cod-reopen",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "newInboxOnReopen",
+      "direction": "rx",
+      "opcode": "023B",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cod-reopen"
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 65
+    },
+    {
+      "op": "lua",
+      "code": "QAMailSender='${MAIL33_SENDER}'; QAMailReceiver='${MAIL33_RECEIVER}'; assert(UnitName('player')==QAMailSender and QAMailReceiver~=QAMailSender and GetMoney()==5000); QAMailEvents=CreateFrame('Frame'); QAMailEvents.sent=0; QAMailEvents.failed=0; QAMailEvents:RegisterEvent('MAIL_SEND_SUCCESS'); QAMailEvents:RegisterEvent('MAIL_FAILED'); QAMailEvents:SetScript('OnEvent',function(s,e) if e=='MAIL_SEND_SUCCESS' then s.sent=s.sent+1 else s.failed=s.failed+1 end end); function QAMailDraft(subject) assert(SendMailFrame:IsVisible()); SendMailNameEditBox:SetText(QAMailReceiver); SendMailSubjectEditBox:SetText(subject); SendMailBodyEditBox:SetText('Disposable P33 mail fixture'); SendMailFrame_CanSend() end; function QAMailPrice(amount,cod) SendMailRadioButton_OnClick(cod and 2 or 1); MoneyInputFrame_SetCopper(SendMailMoney,amount); SendMailFrame_CanSend(); assert(SendMailMailButton:IsEnabled()==1 and MoneyInputFrame_GetCopper(SendMailMoney)==amount) end; function QAMailPopup(which,amount,name) local d=StaticPopup_FindVisible(which); if not d or not d.moneyFrame:IsVisible() or d.moneyFrame.staticMoney~=amount then return false end; return not name or _G[d:GetName()..'Text']:GetText():find(name,1,true)~=nil end"
+    },
+    {
+      "op": "click_world_mailbox",
+      "entry": 142075,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MailFrame:IsVisible() and InboxFrame:IsVisible() and GetInboxNumItems()==0",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "MailFrameTab2",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAMailDraft('P33 Gift'); QAMailPrice(59,false)"
+    },
+    {
+      "op": "click_frame",
+      "name": "SendMailMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailPopup('SEND_MONEY',59,QAMailReceiver)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-gift-consent"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE gift-stale-recipient')"
+    },
+    {
+      "op": "lua",
+      "code": "SendMailNameEditBox:SetText(QAMailSender); assert(SendMailNameEditBox:GetText()==QAMailSender and QAMailPopup('SEND_MONEY',59,QAMailReceiver))"
+    },
+    {
+      "op": "lua",
+      "code": "QAMailButton=assert(StaticPopup_FindVisible('SEND_MONEY')):GetName()..'Button1'"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('SEND_MONEY') and QAMailEvents.sent==0 and QAMailEvents.failed==0 and GetMoney()==5000",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MAIL33 gift-recipient-rejected')"
+    },
+    {
+      "op": "lua",
+      "code": "QAMailDraft('P33 Gift'); QAMailPrice(59,false)"
+    },
+    {
+      "op": "click_frame",
+      "name": "SendMailMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailPopup('SEND_MONEY',59,QAMailReceiver)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE gift-stale-amount')"
+    },
+    {
+      "op": "lua",
+      "code": "MoneyInputFrame_SetCopper(SendMailMoney,79); assert(MoneyInputFrame_GetCopper(SendMailMoney)==79 and QAMailPopup('SEND_MONEY',59,QAMailReceiver))"
+    },
+    {
+      "op": "lua",
+      "code": "QAMailButton=assert(StaticPopup_FindVisible('SEND_MONEY')):GetName()..'Button1'"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('SEND_MONEY') and QAMailEvents.sent==0 and QAMailEvents.failed==0 and GetMoney()==5000",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MAIL33 gift-amount-rejected')"
+    },
+    {
+      "op": "lua",
+      "code": "QAMailDraft('P33 Gift'); QAMailPrice(59,false)"
+    },
+    {
+      "op": "click_frame",
+      "name": "SendMailMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailPopup('SEND_MONEY',59,QAMailReceiver)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE gift-confirmed')"
+    },
+    {
+      "op": "lua",
+      "code": "QAMailButton=assert(StaticPopup_FindVisible('SEND_MONEY')):GetName()..'Button1'"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailEvents.sent==1 and QAMailEvents.failed==0 and GetMoney()==4911",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MAIL33 gift-sent')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',4)==38 and GetItemInfo(38)",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "ClearCursor(); PickupInventoryItem(4); assert(CursorHasItem()); ClickSendMailItemButton(1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetSendMailItemLink(1) and GetSendMailItemLink(1):find('item:38:',1,true) and not CursorHasItem()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAMailDraft('P33 COD A'); QAMailPrice(73,true); assert(GetSendMailItemLink(1):find('item:38:',1,true))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE send-cod-a')"
+    },
+    {
+      "op": "click_frame",
+      "name": "SendMailMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailEvents.sent==2 and QAMailEvents.failed==0 and not GetSendMailItemLink(1)",
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',8)==40 and GetItemInfo(40)",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "ClearCursor(); PickupInventoryItem(8); assert(CursorHasItem()); ClickSendMailItemButton(1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetSendMailItemLink(1) and GetSendMailItemLink(1):find('item:40:',1,true) and not CursorHasItem()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAMailDraft('P33 COD B'); QAMailPrice(137,true); assert(GetSendMailItemLink(1):find('item:40:',1,true))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE send-cod-b')"
+    },
+    {
+      "op": "click_frame",
+      "name": "SendMailMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailEvents.sent==3 and QAMailEvents.failed==0 and not GetSendMailItemLink(1)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QAMailDraft('P33 Spacer'); QAMailPrice(0,false)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE send-spacer')"
+    },
+    {
+      "op": "click_frame",
+      "name": "SendMailMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailEvents.sent==4 and QAMailEvents.failed==0 and GetMoney()==4821",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MAIL33 sent-four')"
+    },
+    {
+      "op": "lua",
+      "code": "CloseMail(); assert(not MailFrame:IsVisible())"
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 65
+    },
+    {
+      "op": "lua",
+      "code": "QAMailSender='${MAIL33_SENDER}'; QAMailReceiver='${MAIL33_RECEIVER}'; assert(UnitName('player')==QAMailReceiver and QAMailReceiver~=QAMailSender and GetMoney()==5000 and GetItemCount(38)==0 and GetItemCount(40)==0); QAMailEvents=CreateFrame('Frame'); QAMailEvents.updates=0; QAMailEvents:RegisterEvent('MAIL_INBOX_UPDATE'); QAMailEvents:SetScript('OnEvent',function(s) s.updates=s.updates+1 end); function QAMailHas(i,subject,cod,amount,entry) local _,_,sender,title,money,price=GetInboxHeaderInfo(i); local link=GetInboxItemLink(i,1); return sender==QAMailSender and title==subject and money==amount and price==cod and (not entry or (link and link:find('item:'..entry..':',1,true))) end; function QAMailPopup(which,amount,name) local d=StaticPopup_FindVisible(which); if not d or not d.moneyFrame:IsVisible() or d.moneyFrame.staticMoney~=amount then return false end; return not name or _G[d:GetName()..'Text']:GetText():find(name,1,true)~=nil end"
+    },
+    {
+      "op": "click_world_mailbox",
+      "entry": 142075,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MailFrame:IsVisible() and GetInboxNumItems()==4 and QAMailHas(1,'P33 Spacer',0,0) and QAMailHas(2,'P33 COD B',137,0,40) and QAMailHas(3,'P33 COD A',73,0,38) and QAMailHas(4,'P33 Gift',0,59)",
+      "timeout": 20
+    },
+    {
+      "op": "click_frame",
+      "name": "MailItem2Button",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "OpenMailFrame:IsVisible() and OpenMailSubject:GetText()=='P33 COD B' and OpenMailAttachmentButton1:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "OpenMailAttachmentButton1",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailPopup('COD_CONFIRMATION',137)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "02-cod-before-inbox-shift"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cod-shift')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAMailHas(1,'P33 Spacer',0,0) and InboxItemCanDelete(1) and InboxFrame.openMailID==2); DeleteInboxItem(1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInboxNumItems()==3 and QAMailHas(1,'P33 COD B',137,0,40) and QAMailHas(2,'P33 COD A',73,0,38) and InboxFrame.openMailID==1 and OpenMailSubject:GetText()=='P33 COD B' and QAMailPopup('COD_CONFIRMATION',137) and GetMoney()==5000",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cod-refresh')"
+    },
+    {
+      "op": "lua",
+      "code": "QAMailUpdateCount=QAMailEvents.updates; CheckInbox()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailEvents.updates>QAMailUpdateCount and InboxFrame.openMailID==1 and OpenMailSubject:GetText()=='P33 COD B' and QAMailPopup('COD_CONFIRMATION',137) and GetMoney()==5000",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "03-same-cod-after-inbox-shift"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MAIL33 same-cod-after-shift')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cod-accept')"
+    },
+    {
+      "op": "lua",
+      "code": "QAMailButton=assert(StaticPopup_FindVisible('COD_CONFIRMATION')):GetName()..'Button1'"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAMailButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==4863 and GetItemCount(40)==1 and GetItemCount(38)==0 and QAMailHas(2,'P33 COD A',73,0,38) and QAMailHas(1,'P33 COD B',0,0)",
+      "timeout": 19
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MAIL33 original-cod-paid')"
+    },
+    {
+      "op": "click_frame",
+      "name": "OpenMailCloseButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MailFrame:IsVisible() and not OpenMailFrame:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "MailItem2Button",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "OpenMailFrame:IsVisible() and OpenMailSubject:GetText()=='P33 COD A' and OpenMailAttachmentButton1:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "OpenMailAttachmentButton1",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMailPopup('COD_CONFIRMATION',73)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "04-second-cod-before-close"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cod-close')"
+    },
+    {
+      "op": "click_frame",
+      "name": "InboxCloseButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not MailFrame:IsVisible() and not OpenMailFrame:IsVisible() and not StaticPopup_FindVisible('COD_CONFIRMATION') and GetMoney()==4863 and GetItemCount(38)==0",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MAIL33 closed-without-paying')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cod-reopen')"
+    },
+    {
+      "op": "lua",
+      "code": "QAMailUpdateCount=QAMailEvents.updates"
+    },
+    {
+      "op": "click_world_mailbox",
+      "entry": 142075,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "MailFrame:IsVisible() and QAMailEvents.updates>QAMailUpdateCount and GetInboxNumItems()==3 and QAMailHas(2,'P33 COD A',73,0,38) and QAMailHas(3,'P33 Gift',0,59) and not StaticPopup_FindVisible('COD_CONFIRMATION') and GetMoney()==4863 and GetItemCount(38)==0",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "05-reopened-unpaid-cod"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MAIL33 reopen-preserved-unpaid-cod')"
+    },
+    {
+      "op": "lua",
+      "code": "CloseMail()"
+    }
+  ]
+}

@@ -1435,6 +1435,52 @@ bool FHudPvpState::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPlayerFlagNotification, "WowUnreal.Hud.PlayerFlagNotification",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudPlayerFlagNotification::RunTest(const FString&)
+{
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Entities = Connection->PacketHandler.EntityManager;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    FHudFixture F;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Entities;
+    constexpr uint32 Timer = 0x40000;
+    Player.SetField(PlayerField::FLAGS, Timer);
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    if (!TestTrue(TEXT("Observe the original player unit signal"), F.Lua.ExecuteString(TEXT(R"LUA(
+        QAPresenceEvents = {}
+        local observer = CreateFrame("Frame")
+        observer:RegisterEvent("PLAYER_FLAGS_CHANGED")
+        observer:SetScript("OnEvent", function(_, _, unit, ...)
+            assert(unit == "player" and select("#", ...) == 0)
+            QAPresenceEvents[#QAPresenceEvents + 1] = {
+                UnitIsAFK(unit) or false, UnitIsDND(unit) or false
+            }
+        end)
+        QAPvpTimer = GetPVPTimer()
+        assert(QAPvpTimer > 1000)
+    )LUA")))) return false;
+
+    Player.SetField(PlayerField::FLAGS, Timer | 0x02);
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    TestTrue(TEXT("A single AFK transition emits one unit event without restarting the active PvP timer"),
+        F.Lua.ExecuteString(TEXT("assert(#QAPresenceEvents == 1 and QAPresenceEvents[1][1] == 1 and not QAPresenceEvents[1][2] and GetPVPTimer() <= QAPvpTimer)")));
+
+    Player.SetField(PlayerField::FLAGS, Timer | 0x04);
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    TestTrue(TEXT("A single snapshot switches directly from AFK to DND"),
+        F.Lua.ExecuteString(TEXT("assert(#QAPresenceEvents == 2 and not QAPresenceEvents[2][1] and QAPresenceEvents[2][2] == 1 and GetPVPTimer() <= QAPvpTimer)")));
+
+    Player.SetField(PlayerField::FLAGS, Timer);
+    WowLuaApi::UpdatePvpState(F.Lua.GetState());
+    return TestTrue(TEXT("Clearing DND emits one event without altering the PvP state"),
+        F.Lua.ExecuteString(TEXT("assert(#QAPresenceEvents == 3 and not QAPresenceEvents[3][1] and not QAPresenceEvents[3][2] and GetPVPTimer() <= QAPvpTimer)")));
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPvpSorting, "WowUnreal.Hud.PvpSorting",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
@@ -5316,7 +5362,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMultiLineEditor,"WowUnreal.Hud.MultiLineEdi
 bool FHudMultiLineEditor::RunTest(const FString&)
 {
     FHudFixture F;
-    const FString Xml=TEXT("<Ui><EditBox name='MacroEditorTest' multiLine='true' letters='255'><Size x='180' y='64'/><Anchors><Anchor point='CENTER'/></Anchors><Scripts><OnCursorChanged>assert(type(x)=='number' and type(y)=='number' and height>0); CursorEvents=(CursorEvents or 0)+1</OnCursorChanged><OnTextChanged>TextEvents=(TextEvents or 0)+1</OnTextChanged></Scripts></EditBox></Ui>");
+    const FString Xml=TEXT("<Ui><EditBox name='MacroEditorTest' multiLine='true' letters='255'><Size x='180' y='64'/><Anchors><Anchor point='CENTER'/></Anchors><Scripts><OnCursorChanged>assert(type(x)=='number' and type(y)=='number' and w==width and h==height and h>0); self.cursorOffset=y-10; self.cursorHeight=h; CursorEvents=(CursorEvents or 0)+1</OnCursorChanged><OnTextChanged>assert(self.cursorOffset + self.cursorHeight); TextEvents=(TextEvents or 0)+1</OnTextChanged></Scripts></EditBox></Ui>");
     const FTCHARToUTF8 Utf8(*Xml); TArray<uint8> Bytes; Bytes.Append(reinterpret_cast<const uint8*>(Utf8.Get()),Utf8.Length());
     const auto Parsed=FWowFrameXmlParser::ParseXml(Bytes,TEXT("MacroEditor"));
     if(!TestEqual(TEXT("Multiline edit box parses"),Parsed.Num(),1)) return false;
@@ -5527,6 +5573,137 @@ bool FHudRestedExperience::RunTest(const FString&)
     Player.SetField(PlayerField::BYTES_2,6u<<24);
     WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
     TestTrue(TEXT("Recruit-a-friend uses its own DBC row with no rested pool"),F.Lua.ExecuteString(TEXT("local id,_,factor=GetRestState(); assert(id==6 and factor==2 and GetXPExhaustion()==nil)")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudRestingState, "WowUnreal.Hud.RestingState",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudRestingState::RunTest(const FString&)
+{
+    FString DataPath;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath))
+    {
+        AddError(TEXT("Supply -wowdata=<existing Data>"));
+        return false;
+    }
+    FMpqManager Mpq;
+    if (!Mpq.Initialize(DataPath)) return false;
+    FWowEntityManager Entities;
+    FHudFixture F;
+    F.Context.EntityManager = &Entities;
+    for (const TCHAR* Path : {TEXT("Interface\\FrameXML\\UnitFrame.lua"), TEXT("Interface\\FrameXML\\PlayerFrame.lua")})
+    {
+        TArray<uint8> Script;
+        if (!TestTrue(Path, Mpq.ReadFile(Path, Script))) return false;
+        Script.Add(0);
+        if (!TestTrue(Path, F.Lua.ExecuteString(UTF8_TO_TCHAR(
+            reinterpret_cast<const char*>(Script.GetData()))))) return false;
+    }
+    if (!TestTrue(TEXT("Bind the original portrait handler to the resting event"), F.Lua.ExecuteString(TEXT(R"LUA(
+        PlayerFrame = CreateFrame("Frame", "PlayerFrame", UIParent)
+        PlayerFrame.unit = "player"
+        for _, name in ipairs({"PlayerStatusTexture", "PlayerRestIcon", "PlayerAttackIcon",
+            "PlayerRestGlow", "PlayerAttackGlow", "PlayerStatusGlow", "PlayerAttackBackground"}) do
+            PlayerFrame:CreateTexture(name)
+        end
+        RestingValues = {}
+        PlayerFrame:RegisterEvent("PLAYER_UPDATE_RESTING")
+        PlayerFrame:SetScript("OnEvent", function(self, event, ...)
+            assert(select("#", ...) == 0)
+            RestingValues[#RestingValues+1] = IsResting() or false
+            PlayerFrame_OnEvent(self, event, ...)
+        end)
+        PlayerFrame_UpdateStatus()
+        assert(select("#", IsResting()) == 1 and IsResting() == nil)
+        assert(select("#", GetTimeToWellRested()) == 1 and GetTimeToWellRested() == nil)
+        assert(not PlayerRestIcon:IsShown())
+    )LUA")))) return false;
+
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
+    Player.SetField(PlayerField::FLAGS, 0x02);
+    WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
+    TestTrue(TEXT("Being AFK outside an inn never activates the resting portrait"), F.Lua.ExecuteString(
+        TEXT("assert(IsResting() == nil and not PlayerRestIcon:IsShown() and #RestingValues == 0)")));
+
+    Player.SetField(PlayerField::FLAGS, 0x22);
+    WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
+    TestTrue(TEXT("The resting bit enables the stock portrait and emits one event"), F.Lua.ExecuteString(
+        TEXT("assert(IsResting() == 1 and PlayerRestIcon:IsShown() and #RestingValues == 1 and RestingValues[1] == 1)")));
+
+    Player.SetField(PlayerField::FLAGS, 0x20);
+    WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
+    WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
+    TestTrue(TEXT("Clearing AFK and reading the same snapshot do not replay the resting event"), F.Lua.ExecuteString(
+        TEXT("assert(IsResting() == 1 and PlayerRestIcon:IsShown() and #RestingValues == 1)")));
+
+    Player.SetField(PlayerField::FLAGS, 0x02);
+    WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
+    TestTrue(TEXT("Leaving a rest area emits one event even if AFK is set"), F.Lua.ExecuteString(
+        TEXT("assert(IsResting() == nil and not PlayerRestIcon:IsShown() and #RestingValues == 2 and RestingValues[2] == false)")));
+
+    Player.SetField(PlayerField::FLAGS, 0);
+    WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
+    TestTrue(TEXT("Clearing the remaining AFK flag does not affect rest"), F.Lua.ExecuteString(
+        TEXT("assert(IsResting() == nil and not PlayerRestIcon:IsShown() and #RestingValues == 2 and GetTimeToWellRested() == nil)")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPlayerPresenceFlags, "WowUnreal.Hud.PlayerPresenceFlags",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudPlayerPresenceFlags::RunTest(const FString&)
+{
+    TStrongObjectPtr<UWowConnectionManager> Connection{NewObject<UWowConnectionManager>()};
+    auto& Handler = Connection->PacketHandler;
+    auto& Entities = Handler.EntityManager;
+    FHudFixture F;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Entities;
+    Entities.LocalPlayerGuid = 1;
+    auto& Local = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    auto& Peer = Entities.PromoteToTyped(2, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Connection->SendSetSelection(Peer.Guid);
+    Local.SetField(UnitField::FACTIONTEMPLATE, 1);
+    Peer.SetField(UnitField::FACTIONTEMPLATE, 1);
+    auto& Member = Handler.GroupInfo.Members.Emplace_GetRef();
+    Member.Guid = Peer.Guid;
+    Handler.GroupInfo.MemberCount = 2;
+    auto& Remote = Handler.RemoteGroupMembers.FindOrAdd(Peer.Guid);
+    Remote.Status = 0xC1;
+
+    Local.SetField(PlayerField::FLAGS, 0x01);
+    Peer.SetField(PlayerField::FLAGS, 0x01);
+    TestTrue(TEXT("Group leadership grants neither presence flag, even with cached group flags"), F.Lua.ExecuteString(
+        TEXT("assert(UnitIsAFK('player') == nil and UnitIsDND('player') == nil and UnitIsAFK('target') == nil and UnitIsDND('party1') == nil)")));
+
+    Local.SetField(PlayerField::FLAGS, 0x02);
+    Peer.SetField(PlayerField::FLAGS, 0x04);
+    TestTrue(TEXT("A single AFK or DND bit only sets its own Lua result"), F.Lua.ExecuteString(
+        TEXT("assert(UnitIsAFK('player') == 1 and UnitIsDND('player') == nil and UnitIsAFK('target') == nil and UnitIsDND('target') == 1)")));
+
+    Local.SetField(PlayerField::FLAGS, 0x04);
+    Peer.SetField(PlayerField::FLAGS, 0x02);
+    TestTrue(TEXT("The two bits use the same mapping for self and the nearby player"), F.Lua.ExecuteString(
+        TEXT("assert(UnitIsAFK('player') == nil and UnitIsDND('player') == 1 and UnitIsAFK('party1') == 1 and UnitIsDND('party1') == nil)")));
+
+    Local.SetField(PlayerField::FLAGS, 0x06);
+    Peer.SetField(PlayerField::FLAGS, 0x06);
+    TestTrue(TEXT("Both states can be read independently"), F.Lua.ExecuteString(
+        TEXT("assert(UnitIsAFK('player') == 1 and UnitIsDND('player') == 1 and UnitIsAFK('party1') == 1 and UnitIsDND('target') == 1)")));
+
+    Entities.Remove(2);
+    Remote.Status = 0x41;
+    TestTrue(TEXT("A remote party member uses the AFK bit from party stats"), F.Lua.ExecuteString(
+        TEXT("assert(UnitIsAFK('party1') == 1 and UnitIsDND('party1') == nil)")));
+    Remote.Status = 0x81;
+    TestTrue(TEXT("A remote party member uses the DND bit from party stats"), F.Lua.ExecuteString(
+        TEXT("assert(UnitIsAFK('party1') == nil and UnitIsDND('party1') == 1)")));
+    Remote.Status = 0xC1;
+    TestTrue(TEXT("Remote party stats can represent both and missing units return nil"), F.Lua.ExecuteString(
+        TEXT("assert(UnitIsAFK('party1') == 1 and UnitIsDND('party1') == 1 and UnitIsAFK('focus') == nil and UnitIsDND('focus') == nil)")));
     return true;
 }
 

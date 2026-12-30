@@ -34,7 +34,12 @@ bool ReadRewards(FPacketReader& R, FWowQuestDetails& Quest, bool bOffer)
         }
     }
     if (!R.CanRead(bOffer ? 104 : 100)) return false;
-    Quest.RewardMoney=R.ReadU32(); Quest.RewardXP=R.ReadU32();
+    const int32 Money = static_cast<int32>(R.ReadU32());
+    if (Money < 0)
+        Quest.RequiredMoney = static_cast<uint32>(-static_cast<int64>(Money));
+    else
+        Quest.RewardMoney = static_cast<uint32>(Money);
+    Quest.RewardXP = R.ReadU32();
     Quest.HonorTenths=R.ReadU32(); Quest.HonorMultiplier=R.ReadFloat();
     if (bOffer) R.ReadU32(); // additional offer field in build 12340
     Quest.DisplaySpell=R.ReadU32(); Quest.CastSpell=int32(R.ReadU32()); Quest.TitleId=R.ReadU32();

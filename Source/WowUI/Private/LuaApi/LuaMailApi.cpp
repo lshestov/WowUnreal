@@ -2,6 +2,9 @@
 #include "WowConnectionManager.h"
 #include "WowEntityManager.h"
 #include "WowEventSystem.h"
+#include "WowLuaVM.h"
+#include <new>
+#include <type_traits>
 #include "Formats/Dbc/DbcStore.h"
 #include "GameFramework/Actor.h"
 
@@ -207,6 +210,181 @@ int InvoiceInfo(lua_State* L)
     for(int32 I=1;I<=5;++I) lua_pushnumber(L,double(Value(I)));
     const uint32 Time=uint32(Value(6)); lua_pushinteger(L,(Time>>6)&31); lua_pushinteger(L,Time&63); return 10;
 }
+int InboxKey(lua_State* L)
+{
+    const lua_Integer Index = luaL_checkinteger(L, 1);
+    auto* C = WowLuaApi::GetContext(L);
+    const auto* H = Handler(C);
+    const auto* Mail = Index > 0 && Index <= MAX_int32 ? Row(C, int32(Index)) : nullptr;
+    if (!H || !H->CurrentMailboxGuid || !Mail) return 0;
+    const bool bIncludeSender = lua_toboolean(L, 2) != 0;
+    lua_pushnumber(L, H->MailboxRevision);
+    lua_pushnumber(L, Mail->MessageId);
+    if (!bIncludeSender) return 2;
+    // A GUID is wider than the exact integer range of stock Lua numbers.
+    const FString SenderKey = FString::Printf(TEXT("%016llX"), Mail->SenderGuid);
+    lua_pushstring(L, TCHAR_TO_UTF8(*SenderKey));
+    return 3;
+}
+
+int FindInboxKey(lua_State* L)
+{
+    const double Revision = luaL_checknumber(L, 1);
+    const double Message = luaL_checknumber(L, 2);
+    const auto* H = Handler(WowLuaApi::GetContext(L));
+    if (!H || !H->CurrentMailboxGuid || H->MailboxRevision != Revision ||
+        !(Message > 0 && Message <= MAX_uint32) || Message != uint32(Message)) return 0;
+    const uint32 MessageId = uint32(Message);
+    const int32 Index = H->MailInbox.IndexOfByPredicate([MessageId](const auto& Mail) { return Mail.MessageId == MessageId; });
+    if (Index == INDEX_NONE) return 0;
+    lua_pushinteger(L, Index + 1);
+    return 1;
+}
+
+struct FMailAttachmentSnapshot
+{
+    struct FEntry
+    {
+        uint64 Guid = 0;
+        uint32 Count = 0;
+        bool operator==(const FEntry&) const = default;
+    };
+    static constexpr int32 Capacity = 12;
+    FEntry Items[Capacity]{};
+
+    bool operator==(const FMailAttachmentSnapshot&) const = default;
+};
+
+FMailAttachmentSnapshot OutgoingAttachments(const UWowConnectionManager& Connection)
+{
+    FMailAttachmentSnapshot Snapshot;
+    const auto& Draft = Connection.PacketHandler.MailComposer;
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Snapshot.Items); ++Index)
+    {
+        if (!Draft.Items[Index]) continue;
+        Snapshot.Items[Index].Guid = Draft.Items[Index];
+        if (const auto* Item = Connection.GetOutgoingMailItem(Index))
+            Snapshot.Items[Index].Count = uint32(Item->GetStackCount());
+    }
+    return Snapshot;
+}
+
+FMailAttachmentSnapshot InboxAttachments(const FWowMailMessage& Message)
+{
+    FMailAttachmentSnapshot Snapshot;
+    // The packet reader and consent checks bound this list to the 12340 mail limit.
+    for (int32 Index = 0; Index < Message.Attachments.Num(); ++Index)
+    {
+        const auto& Item = Message.Attachments[Index];
+        Snapshot.Items[Index] = {Item.ItemGuidLow, Item.Count};
+    }
+    return Snapshot;
+}
+
+struct FMailInboxConsent
+{
+    uint32 Revision;
+    uint32 MessageId;
+    uint32 Action;
+    uint32 Money;
+    uint32 COD;
+    uint32 AttachmentGuid;
+    FMailAttachmentSnapshot DeletedAttachments;
+};
+
+// Lua owns these userdata blocks. Neither type needs a destructor or owns C++ storage.
+static_assert(std::is_trivially_destructible_v<FMailInboxConsent> &&
+    std::is_trivially_destructible_v<FMailAttachmentSnapshot>);
+
+int CaptureInboxConsent(lua_State* L)
+{
+    const lua_Integer Index = luaL_checkinteger(L, 1);
+    const lua_Integer Action = luaL_checkinteger(L, 2);
+    const lua_Integer AttachmentIndex = luaL_optinteger(L, 3, 0);
+    if (Index < 1 || Index > MAX_int32 || (Action != 2 && Action != 4) ||
+        (Action == 2 && (AttachmentIndex < 1 || AttachmentIndex > 12))) return 0;
+    auto* C = WowLuaApi::GetContext(L);
+    const auto* H = Handler(C);
+    const auto* Mail = Row(C, int32(Index));
+    if (!H || !H->CurrentMailboxGuid || !Mail) return 0;
+    const auto* Item = Action == 2 ? Attachment(Mail, int32(AttachmentIndex)) : nullptr;
+    if ((Action == 2 && (!Mail->COD || !Item || !Item->ItemGuidLow)) ||
+        (Action == 4 && (!CanDelete(*Mail) || Mail->Attachments.Num() > FMailAttachmentSnapshot::Capacity))) return 0;
+    new (lua_newuserdata(L, sizeof(FMailInboxConsent))) FMailInboxConsent{
+        H->MailboxRevision, Mail->MessageId, uint32(Action), Mail->Money, Mail->COD, Item ? Item->ItemGuidLow : 0,
+        Action == 4 ? InboxAttachments(*Mail) : FMailAttachmentSnapshot{}};
+    lua_pushcclosure(L, [](lua_State* S) -> int
+    {
+        const lua_Integer CurrentIndex = luaL_checkinteger(S, 1);
+        const auto* Consent = static_cast<const FMailInboxConsent*>(lua_touserdata(S, lua_upvalueindex(1)));
+        auto* Context = WowLuaApi::GetContext(S);
+        const auto* Current = Handler(Context);
+        const auto* Message = CurrentIndex > 0 && CurrentIndex <= MAX_int32 ? Row(Context, int32(CurrentIndex)) : nullptr;
+        if (!Consent || !Current || !Current->CurrentMailboxGuid || Current->MailboxRevision != Consent->Revision ||
+            !Message || Message->MessageId != Consent->MessageId || Message->Money != Consent->Money || Message->COD != Consent->COD)
+            return 0;
+        if (Consent->Action == 2)
+        {
+            const auto* Player = Current->EntityManager.GetLocalPlayer();
+            if (!Player || Player->GetCoinage() < Consent->COD)
+            {
+                MailError(Context, TEXT("ERR_NOT_ENOUGH_MONEY"));
+                return 0;
+            }
+        }
+        else if (Message->Attachments.Num() > UE_ARRAY_COUNT(Consent->DeletedAttachments.Items) ||
+            InboxAttachments(*Message) != Consent->DeletedAttachments)
+            return 0;
+        lua_pushboolean(S, Context->ConnectionManager->SendMailAction(Consent->MessageId, Consent->Action, Consent->AttachmentGuid));
+        return 1;
+    }, 1);
+    return 1;
+}
+
+int CaptureGiftConsent(lua_State* L)
+{
+    luaL_checkstring(L, 1);
+    const double Amount = luaL_checknumber(L, 2);
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto* H = Handler(Context);
+    if (!H || !H->CurrentMailboxGuid || !H->MailComposer.Showing ||
+        !(Amount > 0 && Amount <= MAX_int32) || Amount != uint32(Amount)) return 0;
+    lua_pushvalue(L, 1);
+    lua_pushnumber(L, Amount);
+    lua_pushnumber(L, H->MailboxRevision);
+    new (lua_newuserdata(L, sizeof(FMailAttachmentSnapshot))) FMailAttachmentSnapshot(OutgoingAttachments(*Context->ConnectionManager));
+    lua_pushcclosure(L, [](lua_State* S) -> int
+    {
+        const char* Recipient = luaL_checkstring(S, 1);
+        const double CurrentAmount = luaL_checknumber(S, 2);
+        const char* Subject = luaL_checkstring(S, 3);
+        const char* Body = luaL_optstring(S, 4, "");
+        auto* Context = WowLuaApi::GetContext(S);
+        auto* Current = Handler(Context);
+        const double Amount = lua_tonumber(S, lua_upvalueindex(2));
+        const auto* Items = static_cast<const FMailAttachmentSnapshot*>(lua_touserdata(S, lua_upvalueindex(4)));
+        if (!Current || !Current->CurrentMailboxGuid || !Current->MailComposer.Showing || Current->MailComposer.Sending ||
+            Current->MailboxRevision != uint32(lua_tonumber(S, lua_upvalueindex(3))) || Amount != CurrentAmount ||
+            FCStringAnsi::Strcmp(Recipient, lua_tostring(S, lua_upvalueindex(1))) != 0 ||
+            !Items || OutgoingAttachments(*Context->ConnectionManager) != *Items) return 0;
+        const auto* Player = Current->EntityManager.GetLocalPlayer();
+        if (!Player || Player->GetCoinage() < uint32(Amount))
+        {
+            MailError(Context, TEXT("ERR_NOT_ENOUGH_MONEY"));
+            return 0;
+        }
+        auto& Draft = Current->MailComposer;
+        const uint32 Previous = Draft.Money;
+        Draft.Money = uint32(Amount);
+        const bool bSent = Context->ConnectionManager->SendMail(UTF8_TO_TCHAR(Recipient), UTF8_TO_TCHAR(Subject), UTF8_TO_TCHAR(Body));
+        if (!bSent) Draft.Money = Previous;
+        else if (Previous != uint32(Amount)) Event(Context, TEXT("SEND_MAIL_MONEY_CHANGED"));
+        lua_pushboolean(S, bSent);
+        return 1;
+    }, 4);
+    return 1;
+}
+
 int SendItem(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); const auto* Item=C && C->ConnectionManager?C->ConnectionManager->GetOutgoingMailItem(luaL_optinteger(L,1,1)-1):nullptr;
@@ -220,6 +398,10 @@ int SendItem(lua_State* L)
 void WowLuaApi::RegisterMailApi(lua_State* L)
 {
     Register(L,"GetInboxNumItems",[](lua_State* S)->int { auto* H=Handler(GetContext(S)); lua_pushinteger(S,H?H->MailInbox.Num():0); lua_pushinteger(S,H?H->MailInboxTotalCount:0); return 2; });
+    Register(L,"IdleWowMailInboxKey",InboxKey);
+    Register(L,"IdleWowMailFindInboxKey",FindInboxKey);
+    Register(L,"IdleWowMailCaptureInboxConsent",CaptureInboxConsent);
+    Register(L,"IdleWowMailCaptureGiftConsent",CaptureGiftConsent);
     Register(L,"GetInboxHeaderInfo",HeaderInfo); Register(L,"GetInboxItem",InboxItem); Register(L,"GetInboxText",InboxText); Register(L,"GetInboxInvoiceInfo",InvoiceInfo);
     Register(L,"GetInboxItemLink",[](lua_State* S)->int {
         auto* C=GetContext(S);
@@ -304,6 +486,127 @@ void WowLuaApi::RegisterMailApi(lua_State* L)
     });
 }
 
+void WowLuaApi::InstallMailConfirmations(FWowLuaVM& Lua)
+{
+    Lua.ExecuteString(TEXT(R"LUA(
+        if not (MailFrame and InboxFrame and StaticPopupDialogs) then return end
+        local key, find = IdleWowMailInboxKey, IdleWowMailFindInboxKey
+        local openMail = InboxFrame_OnClick
+        local onMailEvent = MailFrame:GetScript("OnEvent")
+        local openedRevision, openedMessage
+        local function hideInboxConfirmations()
+            StaticPopup_Hide("COD_CONFIRMATION")
+            StaticPopup_Hide("DELETE_MAIL")
+            StaticPopup_Hide("DELETE_MONEY")
+            StaticPopup_Hide("CONFIRM_REPORT_SPAM_MAIL")
+        end
+        local function closeInboxConfirmations()
+            openedRevision, openedMessage = nil, nil
+            hideInboxConfirmations()
+        end
+        OpenMailFrame:HookScript("OnHide", closeInboxConfirmations)
+        InboxFrame_OnClick = function(self, index, ...)
+            local revision, message
+            if self:GetChecked() then revision, message = key(index) end
+            if revision ~= openedRevision or message ~= openedMessage then hideInboxConfirmations() end
+            openedRevision, openedMessage = revision, message
+            return openMail(self, index, ...)
+        end
+        if onMailEvent then
+            MailFrame:SetScript("OnEvent", function(self, event, ...)
+                if event == "MAIL_INBOX_UPDATE" and openedMessage and (InboxFrame.openMailID or 0) > 0 then
+                    local position = find(openedRevision, openedMessage)
+                    InboxFrame.openMailID = position
+                    if not position then
+                        closeInboxConfirmations()
+                        HideUIPanel(OpenMailFrame)
+                    end
+                elseif event == "MAIL_CLOSED" then
+                    closeInboxConfirmations()
+                    StaticPopup_Hide("SEND_MONEY")
+                end
+                return onMailEvent(self, event, ...)
+            end)
+        end
+        local function clearConsentOnHide(dialog)
+            local hide = dialog.OnHide
+            dialog.OnHide = function(self, ...)
+                self.IdleWowMailConsent = nil
+                if hide then return hide(self, ...) end
+            end
+        end
+        local function installInboxConsent(which, action)
+            local dialog = StaticPopupDialogs[which]
+            clearConsentOnHide(dialog)
+            local show = dialog.OnShow
+            dialog.OnShow = function(self, ...)
+                local position = openedMessage and find(openedRevision, openedMessage)
+                self.IdleWowMailConsent = position and position == InboxFrame.openMailID and
+                    IdleWowMailCaptureInboxConsent(position, action, action == 2 and OpenMailFrame.lastTakeAttachment or 0)
+                if show then return show(self, ...) end
+            end
+            dialog.OnAccept = function(self)
+                local consent = self.IdleWowMailConsent
+                self.IdleWowMailConsent = nil
+                if consent and OpenMailFrame:IsVisible() and consent(InboxFrame.openMailID or 0) and action == 4 then
+                    InboxFrame.openMailID = nil
+                    HideUIPanel(OpenMailFrame)
+                end
+            end
+        end
+        installInboxConsent("COD_CONFIRMATION", 2)
+        installInboxConsent("DELETE_MAIL", 4)
+        installInboxConsent("DELETE_MONEY", 4)
+
+        local report = StaticPopupDialogs.CONFIRM_REPORT_SPAM_MAIL
+        if report then
+            clearConsentOnHide(report)
+            local reportShow = report.OnShow
+            report.OnShow = function(self, ...)
+                self.IdleWowMailConsent = nil
+                local position = openedMessage and find(openedRevision, openedMessage)
+                if position and position == InboxFrame.openMailID and CanComplainInboxItem(position) then
+                    -- Stock sets the popup's data index after OnShow, and a later
+                    -- inbox refresh can move the selected message to another row.
+                    local revision, message, sender = key(position, true)
+                    self.IdleWowMailConsent = function(index)
+                        local currentRevision, currentMessage, currentSender = key(index, true)
+                        if currentRevision == revision and currentMessage == message and currentSender == sender
+                            and CanComplainInboxItem(index) then
+                            ComplainInboxItem(index)
+                        end
+                    end
+                end
+                if reportShow then return reportShow(self, ...) end
+            end
+            report.OnAccept = function(self)
+                local consent = self.IdleWowMailConsent
+                self.IdleWowMailConsent = nil
+                if consent and OpenMailFrame:IsVisible() then
+                    consent(InboxFrame.openMailID or 0)
+                end
+            end
+        end
+
+        local gift = StaticPopupDialogs.SEND_MONEY
+        clearConsentOnHide(gift)
+        local giftShow = gift.OnShow
+        gift.OnShow = function(self, ...)
+            self.IdleWowMailConsent = IdleWowMailCaptureGiftConsent(SendMailNameEditBox:GetText(), MoneyInputFrame_GetCopper(SendMailMoney))
+            if giftShow then return giftShow(self, ...) end
+        end
+        gift.OnAccept = function(self)
+            local consent = self.IdleWowMailConsent
+            self.IdleWowMailConsent = nil
+            if not (consent and SendMailFrame:IsVisible() and SendMailSendMoneyButton:GetChecked() and
+                consent(SendMailNameEditBox:GetText(), MoneyInputFrame_GetCopper(SendMailMoney),
+                    SendMailSubjectEditBox:GetText(), SendMailBodyEditBox:GetText())) then
+                SendMailFrame_CanSend()
+            end
+        end
+    )LUA"), TEXT("=mail_confirmations"));
+}
+
 void WowLuaApi::UpdateMail(lua_State* L)
 {
     auto* C=GetContext(L); auto* H=Handler(C); if(!H) return; C->ConnectionManager->TickMailState();
@@ -320,4 +623,5 @@ void WowLuaApi::UpdateMail(lua_State* L)
 #else
 void WowLuaApi::RegisterMailApi(lua_State*) {}
 void WowLuaApi::UpdateMail(lua_State*) {}
+void WowLuaApi::InstallMailConfirmations(FWowLuaVM&) {}
 #endif

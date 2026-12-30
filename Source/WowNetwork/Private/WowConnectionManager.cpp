@@ -461,7 +461,10 @@ TArray<uint8> UWowConnectionManager::BuildChatPacket(const FString& Message,int3
 
 void UWowConnectionManager::SendChatMessage(const FString& Message,int32 Type,const FString& Target,int32 Language)
 {
-    if(!WorldSocket || State!=EWowSessionState::WorldInGame || Message.IsEmpty() || ((Type==7 || Type==17) && Target.IsEmpty())) return;
+    const bool bPresence = Type == ChatTypeAFK || Type == ChatTypeDND;
+    if (!WorldSocket || State != EWowSessionState::WorldInGame ||
+        (Message.IsEmpty() && !bPresence) || ((Type == 7 || Type == 17) && Target.IsEmpty())) return;
+    if (Type == ChatTypeAFK) Language = 0; // 12340 uses LANG_UNIVERSAL for AFK.
     FString Recipient=Target;
     if(Type==17)
     {
@@ -471,7 +474,14 @@ void UWowConnectionManager::SendChatMessage(const FString& Message,int32 Type,co
         Recipient=Channel->Name;
     }
     WorldSocket->SendPacket(WowOpcode::CMSG_MESSAGECHAT,BuildChatPacket(Message,Type,Recipient,Language));
-    UE_LOG(LogWowNet, Log, TEXT("Sent chat (type=%d language=%d target=%s): %s"), Type,Language,*Recipient,*Message);
+    if (bPresence)
+    {
+        UE_LOG(LogWowNet, Log, TEXT("Sent chat status (type=%d language=%d)"), Type, Language);
+    }
+    else
+    {
+        UE_LOG(LogWowNet, Log, TEXT("Sent chat (type=%d language=%d target=%s): %s"), Type,Language,*Recipient,*Message);
+    }
 }
 
 void UWowConnectionManager::SendSetSelection(int64 InTargetGuid)
@@ -1956,7 +1966,7 @@ void UWowConnectionManager::SendBankerActivate(int64 BankerGuid)
 void UWowConnectionManager::SendGetMailList(int64 MailboxGuid)
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
-    if(!MailboxGuid || PacketHandler.MailListPending || PacketHandler.PendingMailAction>=0) return;
+    if(!MailboxGuid || PacketHandler.MailListPending || PacketHandler.PendingMailAction>=0 || PacketHandler.MailRecoveryRevision) return;
     PacketHandler.MailListPending=true; PacketHandler.NextMailQuery=FPlatformTime::Seconds()+60;
 
     TArray<uint8> Data;

@@ -59,7 +59,7 @@ bool UWowGameUI::CloseActiveWindow()
     if(LootWindow.IsValid() && LootWindow->GetVisibility().IsVisible()) { OnCloseLoot(); return true; }
     if (QuestDialog.IsValid() && QuestDialog->GetVisibility().IsVisible())
     {
-        if (QuestDialog->CancelGossipConfirmation()) return true;
+        if (QuestDialog->CancelConfirmation()) return true;
         OnQuestDecline();
         HideQuestDialog();
         return true;
@@ -169,7 +169,15 @@ void UWowGameUI::ShowQuestDialog(const FWowQuestDetails& QuestDetails)
     PrepareQuestDialog(Sharer ? Sharer : QuestDetails.QuestGiverGuid, &QuestDetails);
     if (QuestDialog.IsValid())
     {
-        QuestDialog->ShowQuestDetails(FormatQuest(QuestDetails,ConnectionManager));
+        bool bPvPRealm = false;
+        if (ConnectionManager)
+        {
+            const auto& Realms = ConnectionManager->GetCachedRealms();
+            if (const auto* Realm = Realms.FindByPredicate([this](const auto& Entry)
+                { return Entry.Name == ConnectionManager->GetRealmName(); }))
+                bPvPRealm = Realm->Type == 1 || Realm->Type == 8;
+        }
+        QuestDialog->ShowQuestDetails(FormatQuest(QuestDetails,ConnectionManager), bPvPRealm);
         UE_LOG(LogWowGameUI, Log, TEXT("Showing quest dialog"));
     }
 }
@@ -214,7 +222,7 @@ void UWowGameUI::SelectGossipQuest(uint32 Id)
     const auto& Menu=ConnectionManager->PacketHandler.GossipMenu;
     const auto* Quest=Menu.Quests.FindByPredicate([Id](const auto& Q){return Q.Id==Id;});
     if (!Quest) return;
-    if (Quest->Icon==4)
+    if (Quest->IsActive())
     {
         TriggerQuestCompletionTutorial(GetWorld(), ConnectionManager);
         ConnectionManager->SendQuestComplete(Menu.Guid,Id);

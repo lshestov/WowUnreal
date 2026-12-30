@@ -230,6 +230,7 @@ namespace WowLuaApi
     void RegisterTaxiApi(lua_State* L);
     void UpdateTaxi(lua_State* L);
     void RegisterMailApi(lua_State* L);
+    void InstallMailConfirmations(FWowLuaVM& Lua);
     void UpdateMail(lua_State* L);
     void RegisterAuctionApi(lua_State* L);
     void RegisterCalendarApi(lua_State* L);

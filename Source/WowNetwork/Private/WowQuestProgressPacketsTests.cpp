@@ -163,4 +163,48 @@ bool FWowQuestObjectiveFieldRefresh::RunTest(const FString&)
     TestTrue(TEXT("An objective in the upper counter word also refreshes the tracker"), NotifiedCounts == TArray<uint64>{0,1,0x100000001ull});
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowQuestDialogMoney, "WowUnreal.Network.QuestDialogMoney",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowQuestDialogMoney::RunTest(const FString&)
+{
+    auto BuildQuestDialog = [](bool bOffer, uint32 RawMoney)
+    {
+        TArray<uint8> Packet;
+        auto Write32 = [&Packet](uint32 Value)
+        {
+            for (int32 Shift = 0; Shift < 32; Shift += 8)
+                Packet.Add(static_cast<uint8>(Value >> Shift));
+        };
+        Write32(34210); // Giver GUID, low word
+        Write32(0);
+        if (!bOffer) Packet.AddZeroed(8); // Divider GUID
+        Write32(13846);
+        Packet.AddZeroed(bOffer ? 2 : 3); // Title, text and optional objective strings
+        Packet.Add(0); // Activate
+        Write32(0); // Flags
+        Write32(0); // Suggested players
+        if (!bOffer) Packet.Add(0); // Finished
+        if (bOffer) Write32(0); // Detail emotes follow the rewards
+        Write32(0); // Choice items
+        Write32(0); // Fixed items
+        Write32(RawMoney);
+        Packet.AddZeroed(bOffer ? 100 : 96); // XP, honor, spells, bonuses and reputations
+        if (!bOffer) Write32(0); // No emotes on details
+        return Packet;
+    };
+    FWowPacketHandler Handler;
+    Handler.HandlePacket(WowOpcode::SMSG_QUESTGIVER_OFFER_REWARD, BuildQuestDialog(true, 0xFFFE7960u));
+    TestEqual(TEXT("An offer preserves a signed ten-gold fee"), Handler.QuestDetails.RequiredMoney, 100000u);
+    TestEqual(TEXT("A fee does not become a positive reward"), Handler.QuestDetails.RewardMoney, 0u);
+    Handler.HandlePacket(WowOpcode::SMSG_QUESTGIVER_QUEST_DETAILS, BuildQuestDialog(false, 0x80000000u));
+    TestEqual(TEXT("The minimum signed amount fits the unsigned fee field"), Handler.QuestDetails.RequiredMoney, 2147483648u);
+    Handler.HandlePacket(WowOpcode::SMSG_QUESTGIVER_OFFER_REWARD, BuildQuestDialog(true, 12345u));
+    TestEqual(TEXT("A positive reward amount stays a reward"), Handler.QuestDetails.RewardMoney, 12345u);
+    TestEqual(TEXT("A fresh offer has no stale fee"), Handler.QuestDetails.RequiredMoney, 0u);
+    Handler.HandlePacket(WowOpcode::SMSG_QUESTGIVER_OFFER_REWARD, BuildQuestDialog(true, 0u));
+    TestEqual(TEXT("A free offer has no stale reward"), Handler.QuestDetails.RewardMoney, 0u);
+    return true;
+}
+
 #endif

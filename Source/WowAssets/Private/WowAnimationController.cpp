@@ -577,6 +577,29 @@ bool UWowAnimationController::PlayStandPose(EWowAnimId AnimId, bool bLooping)
     return true;
 }
 
+bool UWowAnimationController::PlayMountedRiderPose(int32 AnimationId)
+{
+    if (!MeshComponent || AnimationId <= 0 || AnimationId >= 506) return false;
+    if (RuntimeInstance)
+    {
+        if (!RuntimeInstance->PlayM2Animation(AnimationId, true)) return false;
+    }
+    else
+    {
+        UAnimSequence* Clip = AnimationCache.FindRef(AnimationId).Get();
+        if (!Clip) return false;
+        if (CurrentAnimation != Clip)
+        {
+            MeshComponent->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+            MeshComponent->PlayAnimation(Clip, true);
+            CurrentAnimation = Clip;
+        }
+    }
+    bPlayingOneShot = false;
+    bPlayingStandPose = true;
+    return true;
+}
+
 bool UWowAnimationController::PlayMountHoverPose()
 {
     if (!RuntimeInstance) return PlayStandPose(EWowAnimId::SwimIdle);

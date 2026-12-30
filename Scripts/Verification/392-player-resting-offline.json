@@ -1,0 +1,132 @@
+{
+  "description": "Replay rest, AFK and DND update fields on the disconnected HUD. Observe the stock portrait, resting event and rested XP tooltip. The disconnected fixture starts with zero next-level XP. Once populated, run the stock XP and exhaustion bar login handlers before observing the live flag transitions.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and MainMenuExpBar and ExhaustionTick and GameTooltip",
+      "timeout": 30
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 0,
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitXP(\"player\")==90 and UnitXPMax(\"player\")==400 and GetXPExhaustion()==90 and IsResting()==nil and not PlayerRestIcon:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "MainMenuExpBar_Update()\nReputationWatchBar_Update()\nExhaustionTick_OnEvent(ExhaustionTick,\"PLAYER_ENTERING_WORLD\")\nassert(MainMenuExpBar:IsVisible() and ExhaustionTick:IsVisible())\nQAResting392={}\nlocal observer=CreateFrame(\"Frame\",nil,UIParent)\nobserver:RegisterEvent(\"PLAYER_UPDATE_RESTING\")\nobserver:SetScript(\"OnEvent\",function(_,event,...)\n    assert(select(\"#\",...)==0)\n    QAResting392[#QAResting392+1]=IsResting() or false\nend)\nassert(select(\"#\",GetTimeToWellRested())==1 and GetTimeToWellRested()==nil)\nassert(GetRestState()==1 and UnitIsAFK(\"player\")==nil and UnitIsDND(\"player\")==nil)\nSHOW_NEWBIE_TIPS = \"0\"\n"
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 2,
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsAFK(\"player\")==1 and UnitIsDND(\"player\")==nil and IsResting()==nil and #QAResting392==0 and not PlayerRestIcon:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-afk-outside-inn",
+      "timeout": 7
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 34,
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsAFK(\"player\")==1 and UnitIsDND(\"player\")==nil and IsResting()==1 and #QAResting392==1 and QAResting392[1]==1 and PlayerRestIcon:IsVisible() and ExhaustionTick:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "hover_frame",
+      "name": "ExhaustionTick",
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GameTooltip:IsVisible() and GameTooltipTextLeft1 and GameTooltipTextLeft1:GetText() and GameTooltipTextLeft1:GetText():find((select(2,GetRestState())),1,true)",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "local lines={}\nfor i=1,GameTooltip:NumLines() do\n    local line=_G[\"GameTooltipTextLeft\"..i]\n    if line then lines[#lines+1]=line:GetText() or \"\" end\nend\nlocal text=table.concat(lines,\" \")\nassert(text:find((select(2,GetRestState())),1,true) and not text:find(\"additional\",1,true))\nassert(GetTimeToWellRested()==nil and GetXPExhaustion()==90)\n"
+    },
+    {
+      "op": "capture",
+      "name": "02-resting-icon-and-xp-tooltip",
+      "timeout": 7
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 38,
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsAFK(\"player\")==1 and UnitIsDND(\"player\")==1 and #QAResting392==1 and IsResting()==1 and PlayerRestIcon:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 32,
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsAFK(\"player\")==nil and UnitIsDND(\"player\")==nil and #QAResting392==1 and IsResting()==1 and PlayerRestIcon:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 32,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(#QAResting392==1 and GetXPExhaustion()==90)"
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 2,
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsAFK(\"player\")==1 and UnitIsDND(\"player\")==nil and IsResting()==nil and #QAResting392==2 and QAResting392[2]==false and not PlayerRestIcon:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "03-left-inn-still-afk",
+      "timeout": 7
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 4,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitIsAFK(\"player\")==nil and UnitIsDND(\"player\")==1 and IsResting()==nil and #QAResting392==2 and not PlayerRestIcon:IsVisible())"
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 0,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitIsAFK(\"player\")==nil and UnitIsDND(\"player\")==nil and IsResting()==nil and #QAResting392==2 and GetXPExhaustion()==90 and not PlayerRestIcon:IsVisible())"
+    }
+  ]
+}

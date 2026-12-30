@@ -2561,7 +2561,13 @@ void FWowPacketHandler::HandleShowMailbox(FPacketReader& R)
         return;
     }
 
-    CurrentMailboxGuid = R.ReadU64();
+    const uint64 Guid = R.ReadU64();
+    if (Guid != CurrentMailboxGuid)
+    {
+        ++MailboxRevision;
+        MailListPending = false;
+        CurrentMailboxGuid = Guid;
+    }
 
     UE_LOG(LogWowPacket, Log, TEXT("SHOW_MAILBOX: mailbox GUID %llu"), CurrentMailboxGuid);
     OnMailboxShown.Broadcast(CurrentMailboxGuid);
@@ -2572,6 +2578,7 @@ void FWowPacketHandler::HandleMailListResult(FPacketReader& R)
     MailListPending=false;
     if(!R.CanRead(5)) return;
     const uint32 Total=R.ReadU32(); const uint8 Count=R.ReadU8(); TArray<FWowMailMessage> Parsed;
+    TSet<uint32> MessageIds;
     const auto ReadText=[](FPacketReader& Reader,FString& Out)
     {
         const int32 Start=Reader.Pos; Out=Reader.ReadCString(); return Reader.Pos>Start && Reader.Data[Reader.Pos-1]==0;
@@ -2584,6 +2591,8 @@ void FWowPacketHandler::HandleMailListResult(FPacketReader& R)
         FPacketReader M(R.Data+R.Pos,End-R.Pos); FWowMailMessage Row;
         if(!M.CanRead(5)) return;
         Row.MessageId=M.ReadU32(); Row.MessageType=M.ReadU8();
+        if (!Row.MessageId || MessageIds.Contains(Row.MessageId)) return;
+        MessageIds.Add(Row.MessageId);
         if(!M.CanRead(Row.MessageType==0?8:4)) return;
         if(Row.MessageType==0) Row.SenderGuid=M.ReadU64(); else Row.SenderEntry=M.ReadU32();
         if(!M.CanRead(28)) return;
@@ -2609,6 +2618,7 @@ void FWowPacketHandler::HandleMailListResult(FPacketReader& R)
     }
     if (R.Remaining() || Total < Count) return;
     MailInbox=MoveTemp(Parsed); MailInboxTotalCount=Total;
+    if (MailRecoveryRevision && MailRecoveryRevision == MailboxRevision) bMailRecoveryListReceived = true;
     OnMailListReceived.Broadcast(MailInbox);
 }
 

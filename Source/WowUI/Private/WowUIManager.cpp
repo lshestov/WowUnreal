@@ -388,6 +388,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	WowMirrorTimerUi::FixFrameHandlers(*LuaVM);
 	WowPetActionUi::InstallTooltipRefresh(*LuaVM);
     WowLuaApi::InstallQuestConfirmationDialog(*LuaVM);
+    WowLuaApi::InstallMailConfirmations(*LuaVM);
     WowLuaApi::InstallHunterPetDialogs(*LuaVM);
     WowLuaApi::InstallUnitMenuGuards(*LuaVM);
     WowLuaApi::InstallVehicleSeatMenu(*LuaVM);

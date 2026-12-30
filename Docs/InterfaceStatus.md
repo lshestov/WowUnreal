@@ -1294,6 +1294,100 @@ A registered function may return a constant. A native panel may also
 have functional defects even if it bypasses all of the original Lua
 calls.
 
+### Quest charges and PvP warnings
+
+The quest dialog reads the signed amount in the detail and reward
+packets. A negative amount is a fee. The original QuestFrame and
+StaticPopup handlers ask the player to confirm a fee before selecting
+a reward. The native dialog shows the fee on the parchment, then
+repeats the amount in the confirmation. The choice, quest giver and
+target must still match when the player confirms.
+
+* [393](../Scripts/Verification/393-quest-charge.json) gives a new
+  level 77 character exactly 10 gold and adds quest 13846 directly
+  to the log on the test realm. It exercises turn-in at Squire Artie
+  without the progression prerequisites. Cancel, Escape and changing
+  the target all preserve the balance and the journal entry. The
+  final confirmation sends one 018E, receives 0191 and spends
+  100,000 copper. The pre-fix client displayed a reward of
+  429,486 gold, 72 silver and 96 copper.
+* [394](../Scripts/Verification/394-pvp-quest-warning.json) uses
+  Blackriver Brawl on a PvE realm. The warning can be dismissed
+  before the first 0189. Accepting it adds the quest to the journal.
+  The editor covers PvP realms and normal positive rewards.
+* [51](../Scripts/Verification/51-northshire-first-quest.json)
+  exercises a normal quest from acceptance through the XP update.
+
+### Mail confirmations
+
+The open letter follows its message ID when the inbox order changes.
+The client captures the mailbox session, the current amount and the
+attachment's GUID when a COD prompt is shown. Closing the letter
+clears the prompt. Delete and gift confirmation also check which
+items and counts the player saw. A money gift requires the same
+amount and recipient. A missing result triggers an inbox refresh and
+a status query. The client never resends the original transaction
+automatically.
+
+[396](../Scripts/Verification/396-mail-confirmations.json) requires
+a disposable, isolated pair of characters and control of delivery
+time. The harness advances delivery only for the two test COD
+letters between sessions. The sender tries changing the recipient
+and amount before confirming the original 59 copper gift. The
+recipient removes an empty letter, requests a fresh list and pays
+137 copper for the same pair of boots at its new position. Closing
+the other prompt leaves the 73 copper attachment in the inbox. The editor
+exercises replacement of an attachment, changes to a gift and
+recovery after a lost response. The spam popup also checks the sender
+and original message. This last action uses a simulated socket in the
+editor. The tests send no reports to a live service.
+
+[397](../Scripts/Verification/397-mail-and-bank-scroll-offline.json)
+loads the stock mail and guild bank text boxes. Inline XML handlers for
+OnCursorChanged receive x, y, w and h. Width and height also remain
+available under the longer names width and height. Both handlers
+must pass a numeric line height to ScrollingEdit when text changes.
+The mail test also exercises typing in the live sender's window.
+
+### Rest, AFK and DND
+
+[392](../Scripts/Verification/392-player-resting-offline.json) replays
+player update fields with a fixed rested XP pool. The offline warrior
+starts with no next-level XP. The probe initializes the original bars
+once after supplying XP, before observing any flag changes. It does
+not cover the order of updates during login. The stock portrait
+and XP tooltip follow the rest area flag (0x20). Entering or leaving
+rest emits PLAYER_UPDATE_RESTING without arguments. Build 12340
+returns nil for GetTimeToWellRested. This avoids displaying a
+fictitious wait of zero minutes.
+
+[395](../Scripts/Verification/395-player-afk-dnd.json) changes the
+status of a disposable character with an empty contact list. The
+Friends panel stays open throughout /afk, /dnd and /dnd again.
+The server owns each change. The visible unit's AFK and DND flags
+are 0x02 and 0x04. A distant group member has a separate status
+field with bits 0x40 and 0x80.
+
+### Self-target resources and mounted poses
+
+A unit can simultaneously be the local player and the selected
+target. The controller compares a snapshot of health and power after
+each object or power update and delivers each change to both aliases.
+[389](../Scripts/Verification/389-spirit-guide-warsong.json) gives a
+repeatable visual check on the two health bars at release and after
+resurrection. The low health warning on release follows the original
+Blizzard_CombatText threshold. The editor covers changing targets, maximum-only
+changes and updates of the same value through two packet types.
+
+The mounted aura selects a rider animation from its visual state
+kit. [391](../Scripts/Verification/391-vehicle-passenger-eject.json)
+uses a Chopper and swaps the rider roles. Compare both drivers with
+the 484 clip. The editor checks the other faction's motorcycle, an
+ordinary horse and a model missing this clip. The fallback for an
+unavailable pose is 91. On summon, the upper body also plays the
+brief casting gesture from visual kit 8569. Compare the seated pose
+again after the gesture has finished.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

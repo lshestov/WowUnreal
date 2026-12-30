@@ -439,6 +439,39 @@ static EWowUnitRelationship GetUnitRelationship(const FWowLuaContext* Ctx, const
     return Rank>=5?EWowUnitRelationship::Friendly:Rank<4?EWowUnitRelationship::Hostile:EWowUnitRelationship::Neutral;
 }
 
+template <uint32 PlayerFlag, uint16 GroupFlag>
+static int L_UnitPresenceFlag(lua_State* L)
+{
+    luaL_checkstring(L, 1);
+    const auto* Context = WowLuaApi::GetContext(L);
+    const uint64 Guid = ResolveUnitGuid(L);
+    const auto* Entities = Context ? Context->EntityManager : nullptr;
+    const auto* Unit = Guid && Entities ? Entities->Find(Guid) : nullptr;
+    bool bSet = false;
+    if (Unit && Unit->IsPlayer())
+    {
+        const auto* Player = static_cast<const FWowPlayerEntity*>(Unit);
+        bSet = (Player->GetPlayerFlags() & PlayerFlag) != 0;
+        if constexpr (PlayerFlag == WowPlayerFlags::AFK)
+        {
+            const auto* Local = Entities->GetLocalPlayer();
+            bSet = bSet && Local && !WowLuaApi::CanUnitAttack(Context, Local, Player);
+        }
+    }
+    else if (!Unit && Guid && Context && Context->ConnectionManager)
+    {
+        const auto& Handler = Context->ConnectionManager->PacketHandler;
+        if (Handler.GroupInfo.FindMember(Guid))
+        {
+            if (const auto* Member = Handler.RemoteGroupMembers.Find(Guid))
+                bSet = (Member->Status & GroupFlag) != 0;
+        }
+    }
+
+    if (bSet) lua_pushnumber(L, 1.0); else lua_pushnil(L);
+    return 1;
+}
+
 static int L_UnitPlayerOrPetInGroup(lua_State* L,bool Raid)
 {
     const auto* C=WowLuaApi::GetContext(L); const uint64 Guid=ResolveUnitGuid(L);
@@ -597,21 +630,10 @@ static int L_InCombatLockdown(lua_State* L)
 
 static int L_IsResting(lua_State* L)
 {
-    FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    if (Ctx && Ctx->EntityManager)
-    {
-        FWowEntity* LocalPlayer = Ctx->EntityManager->GetLocalPlayer();
-        if (LocalPlayer)
-        {
-            // Check PLAYER_FLAGS for PLAYER_FLAGS_RESTING (0x0002)
-            FWowPlayerEntity PlayerEntity(*LocalPlayer);
-            uint32 PlayerFlags = PlayerEntity.GetPlayerFlags();
-            bool IsResting = (PlayerFlags & 0x0002) != 0;
-            lua_pushboolean(L, IsResting);
-            return 1;
-        }
-    }
-    lua_pushboolean(L, false);
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    if (Player && (Player->GetPlayerFlags() & WowPlayerFlags::RESTING)) lua_pushnumber(L, 1.0);
+    else lua_pushnil(L);
     return 1;
 }
 
@@ -1495,6 +1517,8 @@ static int L_SendChatMessage(lua_State* L)
         else if (strcmp(chatType, "EMOTE") == 0) Type = 10;
         else if (strcmp(chatType, "CHANNEL") == 0) Type = 17;
         else if (strcmp(chatType, "RAID_WARNING") == 0) Type = 40;
+        else if (strcmp(chatType, "AFK") == 0) Type = UWowConnectionManager::ChatTypeAFK;
+        else if (strcmp(chatType, "DND") == 0) Type = UWowConnectionManager::ChatTypeDND;
         else if (strcmp(chatType,"SAY")!=0) return 0;
         const auto* Player=Ctx->EntityManager?Ctx->EntityManager->GetLocalPlayer():nullptr;
         const uint8 Race=Player?Player->GetRaceId():1;
@@ -5225,10 +5249,8 @@ void WowLuaApi::RegisterStubs(lua_State* L)
         lua_pushnumber(L2,Color.R); lua_pushnumber(L2,Color.G); lua_pushnumber(L2,Color.B); lua_pushnumber(L2,Color.A); return 4;
     });
 
-    // GetTimeToWellRested — returns seconds until fully rested (0 = already rested)
-    lua_register(L, "GetTimeToWellRested", [](lua_State* L2) -> int {
-        lua_pushnumber(L2, 0); return 1;
-    });
+    // The Wrath client does not provide a countdown to full rest.
+    lua_register(L, "GetTimeToWellRested", [](lua_State* S) -> int { lua_pushnil(S); return 1; });
 
     lua_register(L, "UnitBuff", L_UnitBuff);
     lua_register(L, "UnitDebuff", L_UnitDebuff);
@@ -5844,32 +5866,10 @@ lua_pushboolean(L2, PLATFORM_MAC);
         }
         return 1;
     });
-    lua_register(L, "UnitIsAFK", [](lua_State* L2) -> int {
-        // UnitIsAFK(unit) → boolean (true if AFK)
-        FWowEntity* Entity = ResolveUnit(L2, 1);
-        if (Entity && Entity->IsPlayer()) {
-            FWowPlayerEntity* Player = static_cast<FWowPlayerEntity*>(Entity);
-            uint32 PlayerFlags = Player->GetPlayerFlags();
-            // PLAYER_FLAG_AFK = 0x01
-            lua_pushboolean(L2, (PlayerFlags & 0x01) != 0);
-        } else {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
-    lua_register(L, "UnitIsDND", [](lua_State* L2) -> int {
-        // UnitIsDND(unit) → boolean (true if Do Not Disturb)
-        FWowEntity* Entity = ResolveUnit(L2, 1);
-        if (Entity && Entity->IsPlayer()) {
-            FWowPlayerEntity* Player = static_cast<FWowPlayerEntity*>(Entity);
-            uint32 PlayerFlags = Player->GetPlayerFlags();
-            // PLAYER_FLAG_DND = 0x02
-            lua_pushboolean(L2, (PlayerFlags & 0x02) != 0);
-        } else {
-            lua_pushboolean(L2, false);
-        }
-        return 1;
-    });
+    const auto UnitIsAFK = L_UnitPresenceFlag<WowPlayerFlags::AFK, WowGroupMemberStatus::AFK>;
+    const auto UnitIsDND = L_UnitPresenceFlag<WowPlayerFlags::DND, WowGroupMemberStatus::DND>;
+    lua_register(L, "UnitIsAFK", UnitIsAFK);
+    lua_register(L, "UnitIsDND", UnitIsDND);
     lua_register(L, "UnitXP", L_UnitXP);
     lua_register(L, "UnitXPMax", L_UnitXPMax);
 

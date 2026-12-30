@@ -41,7 +41,7 @@ public:
     void PrepareItems(class UWowUIManager& UI, class UWowConnectionManager* Connection, const FWowQuestDetails& Quest);
 
     /** Show quest details dialog (for new quest) */
-    void ShowQuestDetails(const FWowQuestDetails& QuestDetails);
+    void ShowQuestDetails(const FWowQuestDetails& QuestDetails, bool bPvPRealm = false);
 
     /** Show quest reward dialog (for quest completion) */
     void ShowQuestReward(const FWowQuestDetails& QuestDetails);
@@ -52,7 +52,7 @@ public:
     void UpdateGossipGreeting(const FString& Greeting);
     bool IsShowingGossip(uint64 Revision) const;
     void ShowGossipConfirmation(const FString& Text, uint32 Money, FSimpleDelegate OnAccept);
-    bool CancelGossipConfirmation();
+    bool CancelConfirmation();
     bool IsConfirmingGossip() const;
     void AcceptCurrentQuest();
     void CompleteCurrentQuest();
@@ -61,7 +61,7 @@ public:
 private:
     FSlateBrush Background[4];
     FSlateBrush AutoAcceptBottomRight;
-    FSlateBrush PanelHighlight, CloseHighlight, AvailableIcon, ActiveIcon, GossipIcon, Book, GreetingFooter, SectionDivider;
+    FSlateBrush PanelHighlight, CloseHighlight, AvailableIcon, ActiveIcon, IncompleteIcon, GossipIcon, Book, GreetingFooter, SectionDivider;
     FSlateBrush ItemNameFrame, SelectedItemHighlight, MoneyIcons[3];
     FSlateBrush ScrollKnob, ScrollArrowHighlight[2];
     FButtonStyle ScrollArrowStyle[2];
@@ -96,15 +96,25 @@ private:
 
     TSharedPtr<SScrollBox> ContentArea;
     TSharedPtr<SHorizontalBox> ButtonArea;
-    TSharedPtr<class SBox> GossipConfirmationArea;
+    TSharedPtr<class SBox> ConfirmationArea;
 
     FWowQuestDetails CurrentQuest;
     bool bUsesGossipFrame = false;
     bool bIsRewardDialog = false;
     uint64 ShownGossipRevision = 0;
-    uint64 GossipConfirmationSerial = 0;
+    uint64 ConfirmationSerial = 0;
+    bool bDeclineQuestOnCancel = false;
+    bool bPvPQuestNeedsConfirmation = false;
     int32 SelectedRewardChoice = 0;
 
+    enum class EQuestConfirmationAction { Accept, Complete };
+    bool IsConfirming() const;
+    bool ClearConfirmation();
+    void ShowConfirmation(const FString& Text, uint32 Money, const FString& AcceptLabel, FSimpleDelegate OnAccept, bool bDeclineQuest);
+    void ShowQuestConfirmation(EQuestConfirmationAction Action);
+    void SubmitConfirmedQuest(EQuestConfirmationAction Action, uint64 InitialTarget);
+    FReply OnConfirmationAccepted(uint64 Serial, FSimpleDelegate OnAccept);
+    FReply OnConfirmationCancelled(uint64 Serial);
     FReply OnAcceptClicked();
     FReply OnContinueClicked();
     FReply OnDeclineClicked();

@@ -391,6 +391,7 @@ struct FWowQuestDetails
     TArray<FWowQuestRewardItem> RewardItems;
     TArray<FWowQuestRewardItem> ChoiceRewards;
     uint32 RewardMoney = 0;
+    uint32 RequiredMoney = 0;
     uint32 RewardXP = 0;
     uint64 DividerGuid=0;
     uint32 Flags=0, SuggestedPlayers=0, HonorTenths=0, DisplaySpell=0, TitleId=0, Talents=0, ArenaPoints=0, FactionMask=0;
@@ -426,6 +427,9 @@ struct FWowGossipQuest
     int32 Level = 0;
     bool bRepeatable = false;
     FString Title;
+
+    bool IsActive() const { return Icon == 3 || IsComplete(); }
+    bool IsComplete() const { return Icon == 4; }
 };
 
 struct FWowGossipMenu

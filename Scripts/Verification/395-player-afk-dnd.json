@@ -1,0 +1,207 @@
+{
+  "description": "On a disposable loopback clone with one ordinary character and an empty contacts list, change AFK and DND through the stock chat edit box and capture the open Friends panel after each server-confirmed status.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "presence-afk-0095",
+      "opcode": "0095",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "presence-afk",
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "presence-dnd-0095",
+      "opcode": "0095",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "presence-dnd",
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "presence-clear-0095",
+      "opcode": "0095",
+      "direction": "tx",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "presence-clear",
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "three-status-packets-only",
+      "opcode": "0095",
+      "direction": "tx",
+      "minCount": 3,
+      "maxCount": 3
+    },
+    {
+      "name": "no-contact-write-0069",
+      "opcode": "0069",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-contact-write-006A",
+      "opcode": "006A",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-contact-write-006B",
+      "opcode": "006B",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-contact-write-006C",
+      "opcode": "006C",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-contact-write-006D",
+      "opcode": "006D",
+      "direction": "tx",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 75
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player')==1 and GetRealZoneText()=='Elwynn Forest' and IsOutdoors() and not IsInInstance() and not IsResting() and not UnitIsDeadOrGhost('player') and not UnitAffectingCombat('player') and not UnitIsAFK('player') and not UnitIsDND('player')",
+      "timeout": 20
+    },
+    {
+      "op": "click_frame",
+      "name": "SocialsMicroButton",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FriendsFrame and FriendsFrame:IsVisible() and PanelTemplates_GetSelectedTab(FriendsFrame)==1 and FriendsFrameStatusDropDown:IsVisible() and FriendsFrameStatusDropDown.status==1 and FriendsFrameStatusDropDownStatus:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local name=UnitName('player')\nassert(name:match('^Uiq[a-z]+$') and not IsInGuild() and GetNumFriends()==0 and GetNumIgnores()==0)\nassert(GetNumPartyMembers()==0 and GetNumRaidMembers()==0 and not BNConnected())\nQAPresence33={}\nlocal observer=CreateFrame('Frame',nil,UIParent)\nobserver:RegisterEvent('PLAYER_FLAGS_CHANGED')\nobserver:SetScript('OnEvent',function(_,event,unit,...)\n    if unit=='player' then\n        local state=UnitIsAFK(unit)==1 and 2 or UnitIsDND(unit)==1 and 3 or 1\n        QAPresence33[#QAPresence33+1]={state=state,extra=select('#',...)}\n    end\nend)\nfunction QAPresence33Ready(status,count)\n    if not FriendsFrame:IsVisible() or not FriendsFrameStatusDropDown:IsVisible()\n        or not FriendsFrameStatusDropDownStatus:IsVisible() or IsResting() or UnitAffectingCombat('player') then return false end\n    local expected=({FRIENDS_TEXTURE_ONLINE,FRIENDS_TEXTURE_AFK,FRIENDS_TEXTURE_DND})[status]\n    local state=QAPresence33[count]\n    local afk,dnd=UnitIsAFK('player'),UnitIsDND('player')\n    return #QAPresence33==count and (count==0 or (state and state.state==status and state.extra==0))\n        and FriendsFrameStatusDropDown.status==status and FriendsFrameStatusDropDownStatus:GetTexture()==expected\n        and afk==(status==2 and 1 or nil) and dnd==(status==3 and 1 or nil)\nend\nfunction QAPresence33Slash(command)\n    assert(command=='/afk' or command=='/dnd')\n    assert(FriendsFrame:IsVisible() and not UnitAffectingCombat('player') and not IsResting())\n    local box=ChatEdit_ChooseBoxForSend(ChatFrame1)\n    box:SetText(command)\n    ChatEdit_SendText(box,0)\n    assert(box:GetText()=='')\nend"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPresence33Ready(1,0)",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE presence-afk'); QAPresence33Slash('/afk')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPresence33Ready(2,1)",
+      "timeout": 12
+    },
+    {
+      "op": "hover_frame",
+      "name": "FriendsFrameStatusDropDownMouseOver",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GameTooltip:IsVisible() and GameTooltipTextLeft1 and (GameTooltipTextLeft1:GetText() or ''):gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r','')==format(FRIENDS_LIST_STATUS_TOOLTIP,FRIENDS_LIST_AWAY):gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r','')",
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "01-friends-away",
+      "timeout": 8
+    },
+    {
+      "op": "hover_frame",
+      "name": "SocialsMicroButton",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE presence-dnd'); QAPresence33Slash('/dnd')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPresence33Ready(3,2)",
+      "timeout": 12
+    },
+    {
+      "op": "hover_frame",
+      "name": "FriendsFrameStatusDropDownMouseOver",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GameTooltip:IsVisible() and GameTooltipTextLeft1 and (GameTooltipTextLeft1:GetText() or ''):gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r','')==format(FRIENDS_LIST_STATUS_TOOLTIP,FRIENDS_LIST_BUSY):gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r','')",
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "02-friends-busy",
+      "timeout": 8
+    },
+    {
+      "op": "hover_frame",
+      "name": "SocialsMicroButton",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE presence-clear'); QAPresence33Slash('/dnd')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPresence33Ready(1,3)",
+      "timeout": 12
+    },
+    {
+      "op": "hover_frame",
+      "name": "FriendsFrameStatusDropDownMouseOver",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GameTooltip:IsVisible() and GameTooltipTextLeft1 and (GameTooltipTextLeft1:GetText() or ''):gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r','')==format(FRIENDS_LIST_STATUS_TOOLTIP,FRIENDS_LIST_AVAILABLE):gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r','')",
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "03-friends-available",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAPresence33Ready(1,3) and GetNumFriends()==0 and GetNumIgnores()==0); print('QA_MOVE presence-complete'); print('QA_PRESENCE33_READY_AWAY_BUSY_AVAILABLE')"
+    }
+  ]
+}

@@ -6,6 +6,8 @@ namespace
 template<typename T> void Append(TArray<uint8>& B,T Value) { const int32 At=B.AddUninitialized(sizeof(T)); FMemory::Memcpy(B.GetData()+At,&Value,sizeof(T)); }
 void Text(TArray<uint8>& B,const FString& Value) { FTCHARToUTF8 Utf8(*Value); B.Append(reinterpret_cast<const uint8*>(Utf8.Get()),Utf8.Length()); B.Add(0); }
 FWowMailMessage* Mail(FWowPacketHandler& H,uint32 Id) { return H.MailInbox.FindByPredicate([Id](const auto& M){return M.MessageId==Id;}); }
+constexpr double MailReplySeconds = 15.0;
+constexpr double MailRecoveryRetrySeconds = 5.0;
 }
 bool UWowConnectionManager::FindCarriedItemPosition(uint64 Guid,uint8& Bag,uint8& Slot) const
 {
@@ -37,11 +39,18 @@ void UWowConnectionManager::ClearOutgoingMail(bool Force)
 void UWowConnectionManager::OpenMail(uint64 Guid)
 {
     if(!Guid || State!=EWowSessionState::WorldInGame) return;
-    if(PacketHandler.CurrentMailboxGuid!=Guid) ClearOutgoingMail();
+    if(PacketHandler.CurrentMailboxGuid!=Guid)
+    {
+        ++PacketHandler.MailboxRevision;
+        PacketHandler.MailListPending = false;
+        ClearOutgoingMail();
+    }
     PacketHandler.CurrentMailboxGuid=Guid; PacketHandler.NextMailQuery=0;
 }
 void UWowConnectionManager::CloseMail()
 {
+    if (PacketHandler.CurrentMailboxGuid) ++PacketHandler.MailboxRevision;
+    PacketHandler.MailListPending = false;
     PacketHandler.CurrentMailboxGuid=0; PacketHandler.AutoLootMailId=0; PacketHandler.MailComposer.Showing=false; ClearOutgoingMail(); QueryNextMailTime();
 }
 bool UWowConnectionManager::ClickOutgoingMailAttachment(int32 Index,bool Remove)
@@ -105,13 +114,17 @@ void UWowConnectionManager::ResetMailState()
     PacketHandler.MailComposer=FWowMailComposer(); PacketHandler.RecentMailSenders.Empty();
     PacketHandler.RequestedMailNames.Empty(); PacketHandler.RequestedMailCreatures.Empty();
     PacketHandler.PendingMailAction=-1; PacketHandler.PendingMailId=PacketHandler.PendingMailItem=PacketHandler.AutoLootMailId=0;
+    PacketHandler.PendingMailDeadline = 0;
+    ++PacketHandler.MailboxRevision;
+    PacketHandler.MailRecoveryRevision = 0;
+    PacketHandler.bMailRecoveryListReceived = false;
     PacketHandler.MailListPending=PacketHandler.HasUnreadMail=PacketHandler.MailStatusPending=false; PacketHandler.NextMailQuery=PacketHandler.NextMailStatusQuery=0;
 }
 
 bool UWowConnectionManager::SendMail(const FString& Receiver,const FString& Subject,const FString& Body)
 {
     auto& H=PacketHandler; auto& C=H.MailComposer;
-    if(!WorldSocket || State!=EWowSessionState::WorldInGame || !H.CurrentMailboxGuid || !C.Stationery || H.PendingMailAction>=0 || C.Pending.Index>=0 || C.LockIndex>=0 || C.Sending || Receiver.IsEmpty() || Receiver.Len()>64 || Subject.IsEmpty() || Subject.Len()>255 || Body.Len()>8000 || (C.Money && C.COD)) return false;
+    if(!WorldSocket || State!=EWowSessionState::WorldInGame || !H.CurrentMailboxGuid || !C.Stationery || H.PendingMailAction>=0 || H.MailRecoveryRevision || C.Pending.Index>=0 || C.LockIndex>=0 || C.Sending || Receiver.IsEmpty() || Receiver.Len()>64 || Subject.IsEmpty() || Subject.Len()>255 || Body.Len()>8000 || (C.Money && C.COD)) return false;
     TArray<uint8> Data; Append(Data,H.CurrentMailboxGuid); Text(Data,Receiver); Text(Data,Subject); Text(Data,Body);
     uint8 Count=0;
     for(int32 I=0;I<12;++I) if(C.Items[I]) { if(!GetOutgoingMailItem(I)) return false; ++Count; }
@@ -120,12 +133,13 @@ bool UWowConnectionManager::SendMail(const FString& Receiver,const FString& Subj
     for(int32 I=0;I<12;++I) if(C.Items[I]) { Append(Data,uint8(I)); Append(Data,C.Items[I]); }
     Append(Data,C.Money); Append(Data,C.COD); Append(Data,uint64(0)); Append(Data,uint8(0));
     H.PendingMailAction=0; H.PendingMailId=H.PendingMailItem=0; C.Sending=true;
+    H.PendingMailDeadline = FPlatformTime::Seconds() + MailReplySeconds;
     WorldSocket->SendPacket(0x0238,Data); H.OnMailSendInfoChanged.Broadcast(); return true;
 }
 bool UWowConnectionManager::SendMailAction(uint32 Id,uint32 Action,uint32 Attachment)
 {
     auto& H=PacketHandler; auto* M=Mail(H,Id);
-    if(!WorldSocket || State!=EWowSessionState::WorldInGame || !H.CurrentMailboxGuid || H.PendingMailAction>=0 || !M) return false;
+    if(!WorldSocket || State!=EWowSessionState::WorldInGame || !H.CurrentMailboxGuid || H.PendingMailAction>=0 || H.MailRecoveryRevision || !M) return false;
     uint32 Opcode=0;
     switch(Action)
     {
@@ -138,7 +152,9 @@ bool UWowConnectionManager::SendMailAction(uint32 Id,uint32 Action,uint32 Attach
     }
     TArray<uint8> Data; Append(Data,H.CurrentMailboxGuid); Append(Data,Id);
     if(Action==2) Append(Data,Attachment); else if(Action==3) Append(Data,M->SenderGuid); else if(Action==4) Append(Data,uint32(0));
-    H.PendingMailAction=int32(Action); H.PendingMailId=Id; H.PendingMailItem=Attachment; WorldSocket->SendPacket(Opcode,Data); return true;
+    H.PendingMailAction=int32(Action); H.PendingMailId=Id; H.PendingMailItem=Attachment;
+    H.PendingMailDeadline = FPlatformTime::Seconds() + MailReplySeconds;
+    WorldSocket->SendPacket(Opcode,Data); return true;
 }
 bool UWowConnectionManager::MarkMailRead(uint32 Id)
 {
@@ -149,14 +165,27 @@ bool UWowConnectionManager::MarkMailRead(uint32 Id)
 }
 void UWowConnectionManager::StartMailAutoLoot(uint32 Id)
 {
-    const auto* M=Mail(PacketHandler,Id); if(!M || M->COD || PacketHandler.PendingMailAction>=0) return;
+    const auto* M=Mail(PacketHandler,Id); if(!M || M->COD || PacketHandler.PendingMailAction>=0 || PacketHandler.MailRecoveryRevision) return;
     PacketHandler.AutoLootMailId=Id; MarkMailRead(Id); TickMailState();
 }
 void UWowConnectionManager::TickMailState()
 {
     if(State!=EWowSessionState::WorldInGame) return;
     auto& H=PacketHandler; auto& C=H.MailComposer; const double Now=FPlatformTime::Seconds();
-    if(Now>=H.NextMailStatusQuery && !H.MailStatusPending) QueryNextMailTime();
+    if (WorldSocket && H.CurrentMailboxGuid && H.PendingMailAction >= 0 && H.PendingMailDeadline > 0 &&
+        Now >= H.PendingMailDeadline && !H.MailRecoveryRevision && !H.MailStatusPending)
+    {
+        // AC processes these mail requests in order on the world session. The status reply
+        // follows the old action and the recovery list, even if an unsolicited list arrives.
+        H.MailRecoveryRevision = H.MailboxRevision;
+        H.bMailRecoveryListReceived = false;
+        H.MailListPending = true;
+        TArray<uint8> Query;
+        Append(Query, H.CurrentMailboxGuid);
+        WorldSocket->SendPacket(WowOpcode::CMSG_GET_MAIL_LIST, Query);
+        QueryNextMailTime();
+    }
+    else if(Now>=H.NextMailStatusQuery && !H.MailStatusPending) QueryNextMailTime();
     if(C.Pending.Index>=0)
     {
         const auto Pending=C.Pending; const auto* Item=ResolveCursorSource(Pending.Bag,Pending.Slot); const auto* Source=H.EntityManager.FindItem(Pending.SourceGuid);
@@ -179,7 +208,7 @@ void UWowConnectionManager::TickMailState()
     if(C.LockIndex>=0 && !C.LockNotified) if(const auto* Item=GetOutgoingMailItem(C.LockIndex); Item && H.ItemTemplates.Contains(Item->Entry))
     { C.LockNotified=true; H.OnMailLockItems.Broadcast(C.LockIndex+1,Item->Guid); }
     if(C.LockIndex>=0 && !GetOutgoingMailItem(C.LockIndex)) RespondOutgoingMailLock(C.LockIndex,false);
-    if(H.AutoLootMailId && H.PendingMailAction<0 && H.CurrentMailboxGuid)
+    if(H.AutoLootMailId && H.PendingMailAction<0 && !H.MailRecoveryRevision && H.CurrentMailboxGuid)
     {
         auto* M=Mail(H,H.AutoLootMailId);
         if(!M || M->COD) H.AutoLootMailId=0;
@@ -195,9 +224,11 @@ void FWowPacketHandler::HandleMailResult(FPacketReader& R)
     FWowMailResult Result; Result.Id=R.ReadU32(); Result.Action=R.ReadU32(); Result.Error=R.ReadU32();
     if(Result.Error==1) { if(!R.CanRead(4)) return; Result.EquipError=R.ReadU32(); }
     else if(Result.Action==2) { if(!R.CanRead(8)) return; Result.ItemGuid=R.ReadU32(); Result.Count=R.ReadU32(); }
-    if(int32(Result.Action)!=PendingMailAction || Result.Id!=PendingMailId) return;
+    if (R.Remaining() || int32(Result.Action)!=PendingMailAction || Result.Id!=PendingMailId ||
+        (!Result.Error && Result.Action == 2 && Result.ItemGuid != PendingMailItem)) return;
     Result.Index=MailInbox.IndexOfByPredicate([&](const auto& M){return M.MessageId==Result.Id;})+1;
     PendingMailAction=-1; PendingMailId=PendingMailItem=0;
+    PendingMailDeadline = 0;
     if(!Result.Error)
     {
         if(Result.Action==0) { const bool Showing=MailComposer.Showing; MailComposer=FWowMailComposer(); MailComposer.Showing=Showing; }
@@ -221,16 +252,37 @@ void FWowPacketHandler::HandleMailResult(FPacketReader& R)
 void FWowPacketHandler::HandleNextMailTime(FPacketReader& R)
 {
     if(!R.CanRead(8)) return;
-    const float Time=R.ReadFloat(); const uint32 Count=R.ReadU32(); if(Count>255 || !R.CanRead(Count*24)) return;
+    const float Time=R.ReadFloat(); const uint32 Count=R.ReadU32(); if(!FMath::IsFinite(Time) || Count>255 || R.Remaining()!=int32(Count*24)) return;
     TArray<FWowRecentMailSender> Senders;
     for(uint32 I=0;I<Count;++I) { FWowRecentMailSender S; S.Guid=R.ReadU64(); S.Entry=R.ReadU32(); S.Type=R.ReadU32(); S.Stationery=R.ReadU32(); S.TimeLeft=R.ReadFloat(); Senders.Add(S); }
     RecentMailSenders=MoveTemp(Senders); HasUnreadMail=Time>=0; MailStatusPending=false;
-    NextMailStatusQuery=Time>0?FPlatformTime::Seconds()+Time:DBL_MAX; OnPendingMailChanged.Broadcast();
+    NextMailStatusQuery=Time>0?FPlatformTime::Seconds()+Time:DBL_MAX;
+    if (MailRecoveryRevision)
+    {
+        const bool bRecoveredInbox = bMailRecoveryListReceived && MailRecoveryRevision == MailboxRevision;
+        MailRecoveryRevision = 0;
+        bMailRecoveryListReceived = false;
+        MailListPending = false;
+        if (PendingMailAction >= 0 && bRecoveredInbox)
+        {
+            FWowMailResult Result;
+            Result.Id = PendingMailId;
+            Result.Action = uint32(PendingMailAction);
+            Result.Error = MAX_uint32; // No acknowledgement arrived. Do not retry the action.
+            PendingMailAction = -1;
+            PendingMailId = PendingMailItem = AutoLootMailId = 0;
+            PendingMailDeadline = 0;
+            MailComposer.Sending = false;
+            OnMailResult.Broadcast(Result);
+        }
+        else if (PendingMailAction >= 0) PendingMailDeadline = FPlatformTime::Seconds() + MailRecoveryRetrySeconds;
+    }
+    OnPendingMailChanged.Broadcast();
 }
 void FWowPacketHandler::HandleReceivedMail(FPacketReader& R)
 {
     if(!R.CanRead(4)) return;
-    R.ReadU32(); HasUnreadMail=true; NextMailStatusQuery=0; MailStatusPending=false; OnPendingMailChanged.Broadcast();
+    R.ReadU32(); HasUnreadMail=true; NextMailStatusQuery=0; OnPendingMailChanged.Broadcast();
 }
 
 void UWowConnectionManager::CheckOutgoingMailRefund(int32 Index)

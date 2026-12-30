@@ -934,6 +934,10 @@ public:
     TArray<FWowRecentMailSender> RecentMailSenders;
     uint32 AutoLootMailId=0,PendingMailId=0,PendingMailItem=0;
     int32 PendingMailAction=-1;
+    double PendingMailDeadline=0;
+    uint32 MailboxRevision=0;
+    uint32 MailRecoveryRevision=0;
+    bool bMailRecoveryListReceived=false;
     bool MailListPending=false,HasUnreadMail=false;
     double NextMailQuery=0;
     bool MailStatusPending=false;

@@ -3697,6 +3697,33 @@ struct FWowGameplayProbe
             if (!Failure.IsEmpty()) { Finish(C, false); return; }
             Done = true;
         }
+        else if (Op == TEXT("offline_player_rest"))
+        {
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            constexpr uint32 FlagMask = WowPlayerFlags::AFK | WowPlayerFlags::DND | WowPlayerFlags::RESTING;
+            int32 Flags = 0;
+            if (!Player || Player->Guid != 1 || !Step->TryGetNumberField(TEXT("flags"), Flags) ||
+                Flags < 0 || (uint32(Flags) & ~FlagMask))
+            { Failure = TEXT("Rest fixture requires the offline player and resting, AFK or DND flags"); Finish(C, false); return; }
+
+            const uint16 Fields[] = {PlayerField::FLAGS, PlayerField::BYTES_2, PlayerField::XP,
+                PlayerField::NEXT_LEVEL_XP, PlayerField::REST_STATE_EXPERIENCE};
+            const uint32 Values[] = {(Player->GetPlayerFlags() & ~FlagMask) | uint32(Flags),
+                (Player->GetPlayerBytes2() & 0x00FFFFFFu) | (1u << 24), 90, 400, 45};
+            TArray<uint32> Mask;
+            Mask.AddZeroed(PlayerField::REST_STATE_EXPERIENCE / 32 + 1);
+            for (const uint16 Field : Fields) Mask[Field / 32] |= 1u << (Field % 32);
+            TArray<uint8> Payload;
+            const auto Write = [&Payload](uint32 Value) { Payload.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+            Write(1); // One UPDATETYPE_VALUES block for packed local player GUID 1.
+            Payload.Append({0, 1, 1, uint8(Mask.Num())});
+            for (const uint32 Word : Mask) Write(Word);
+            for (const uint32 Value : Values) Write(Value);
+            Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Payload);
+            if (Player->GetPlayerFlags() != Values[0] || Player->GetField(PlayerField::REST_STATE_EXPERIENCE) != Values[4])
+            { Failure = TEXT("Rest fixture fields were not applied"); Finish(C, false); return; }
+            Done = true;
+        }
         else if (Op == TEXT("offline_calendar"))
         {
             Failure = RunOfflineCalendarStep(Handler, *Step);

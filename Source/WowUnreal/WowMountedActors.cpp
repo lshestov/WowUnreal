@@ -5,6 +5,8 @@
 #include "WowConnectionManager.h"
 #include "WowEntity.h"
 #include "WowM2AnimInstance.h"
+#include "Algo/AnyOf.h"
+#include "Formats/Dbc/DbcStore.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
@@ -16,10 +18,28 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowMountPresentation, Log, All);
 namespace
 {
 constexpr auto RiderSeat = FWowEquipmentManager::EAttachmentPoint::ShieldInHand; // M2 attachment 0 on a mount.
-constexpr auto RiderPose = static_cast<EWowAnimId>(91); // Original client ANIM_MOUNT.
+constexpr int32 DefaultRiderPose = 91; // Original client ANIM_MOUNT.
+constexpr uint32 MountedAuraType = 78;
 constexpr uint32 LongitudinalFlight = WowMovementFlags::FORWARD | WowMovementFlags::BACKWARD;
 constexpr uint32 LateralFlight = WowMovementFlags::STRAFE_LEFT | WowMovementFlags::STRAFE_RIGHT;
 constexpr uint32 VerticalFlight = WowMovementFlags::ASCENDING | WowMovementFlags::DESCENDING;
+
+int32 FindMountedRiderPose(const FWowEntity& Rider)
+{
+    const auto& Dbc = FDbcStore::Get();
+    for (const auto& Aura : Rider.Auras)
+    {
+        if (!Aura.bActive) continue;
+        const auto* Spell = Dbc.Spells().GetById(Aura.SpellId);
+        if (!Spell || !Algo::AnyOf(Spell->EffectApplyAuraName, [](uint32 AuraType) { return AuraType == MountedAuraType; }))
+            continue;
+        // The mounted aura's state kit selects the rider's base pose independently of the mount model.
+        const auto* Visual = Dbc.SpellVisuals().GetById(Spell->SpellVisual[0]);
+        const auto* Kit = Visual ? Dbc.SpellVisualKits().GetById(Visual->StateKit) : nullptr;
+        if (Kit && Kit->AnimID > 0) return Kit->AnimID;
+    }
+    return DefaultRiderPose;
+}
 
 bool IsMountAuditEnabled()
 {
@@ -267,14 +287,19 @@ bool AWowGameplayController::UpdateMountedActor(const FWowEntity& Entity, AActor
             else Animation->UpdateAnimationState(Entity.Movement);
         }
     }
-    const bool bPlayingPose = RiderAnimation.PlayStandPose(RiderPose);
-    if (!Mounted->bPoseReported && IsMountAuditEnabled())
+    const int32 RequestedPose = FindMountedRiderPose(Entity);
+    int32 PlayedPose = 0;
+    if (RiderAnimation.PlayMountedRiderPose(RequestedPose)) PlayedPose = RequestedPose;
+    else if (RequestedPose != DefaultRiderPose && RiderAnimation.PlayMountedRiderPose(DefaultRiderPose))
+        PlayedPose = DefaultRiderPose;
+
+    if (IsMountAuditEnabled() && Mounted->LastReportedRiderPose != PlayedPose)
     {
-        Mounted->bPoseReported = true;
+        Mounted->LastReportedRiderPose = PlayedPose;
         UE_LOG(LogWowMountPresentation, Log, TEXT("mount-attached display=%u local=%d attachment=0 pose=%d seat-z=%.2f"),
-            DisplayId, LocalCharacter ? 1 : 0, bPlayingPose ? 91 : 0, Mounted->SeatOffset.Z);
+            DisplayId, LocalCharacter ? 1 : 0, PlayedPose, Mounted->SeatOffset.Z);
     }
-    return bPlayingPose;
+    return PlayedPose != 0;
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -526,6 +551,59 @@ bool FIdleWowMountedActors::RunTest(const FString&)
     };
     VerifyRider(Local, Local->AnimationController, 1);
     VerifyRider(Remote, FWowCharacterBuilder::GetAnimationController(Remote), 2);
+
+    const auto VerifyMountedAura = [&](AActor* Rider, UWowAnimationController* Animation, uint64 Guid,
+        uint32 Display, uint32 Spell, int32 ExpectedPose, bool bAuraFirst)
+    {
+        if (!TestTrue(TEXT("The test rider has an M2 runtime"), Rider && Animation && Animation->GetRuntimeInstance())) return;
+        FWowPlayerEntity Entity;
+        Entity.Guid = Guid;
+        Entity.VehicleId = (Display == 25870 || Display == 25871) ? 318 : 0;
+        auto& Aura = Entity.Auras[0];
+        Aura.SpellId = Spell;
+        Aura.bActive = bAuraFirst;
+        if (bAuraFirst)
+            TestFalse(TEXT("Receiving an aura before the display does not attach a mount"),
+                Controller->UpdateMountedActor(Entity, *Rider, *Animation));
+
+        Entity.SetField(UnitField::MOUNTDISPLAYID, Display);
+        if (!bAuraFirst)
+            TestTrue(TEXT("The display alone starts the default rider pose while waiting for the aura"),
+                Controller->UpdateMountedActor(Entity, *Rider, *Animation) &&
+                Animation->GetRuntimeInstance()->GetM2AnimationId() == 91);
+        Aura.bActive = true;
+        const auto* Runtime = Animation->GetRuntimeInstance();
+        TestTrue(FString::Printf(TEXT("Display %u with aura %u uses rider clip %d"), Display, Spell, ExpectedPose),
+            Controller->UpdateMountedActor(Entity, *Rider, *Animation) && Runtime->GetM2AnimationId() == ExpectedPose);
+
+        Aura.bActive = false;
+        TestTrue(TEXT("A removed aura restores the default pose on the still-attached mount"),
+            Controller->UpdateMountedActor(Entity, *Rider, *Animation) && Runtime->GetM2AnimationId() == 91);
+        Aura.bActive = true;
+        Controller->UpdateMountedActor(Entity, *Rider, *Animation);
+        Entity.SetField(UnitField::MOUNTDISPLAYID, 0);
+        TestFalse(TEXT("Clearing the display dismounts even if the aura is still present"),
+            Controller->UpdateMountedActor(Entity, *Rider, *Animation));
+        Animation->UpdateAnimationState(FWowMovementInfo{});
+        TestEqual(TEXT("Ground locomotion replaces the mounted clip"), Runtime->GetM2AnimationId(), 0);
+    };
+
+    auto* RemoteAnimation = FWowCharacterBuilder::GetAnimationController(Remote);
+    VerifyMountedAura(Local, Local->AnimationController, 1, 25870, 60424, 484, false);
+    VerifyMountedAura(Remote, RemoteAnimation, 2, 25871, 55531, 484, true);
+    VerifyMountedAura(Local, Local->AnimationController, 1, 2404, 458, 91, true);
+
+    if (Remote && RemoteAnimation && RemoteAnimation->GetRuntimeModel())
+    {
+        auto ModelWithoutReclinedMount = MakeShared<FM2Data>(*RemoteAnimation->GetRuntimeModel());
+        const int32 Removed = ModelWithoutReclinedMount->AnimationTracks.RemoveAll(
+            [](const FM2AnimationData& Clip) { return Clip.AnimationId == 484; });
+        if (TestTrue(TEXT("The fixture removed an original ReclinedMount clip"), Removed > 0))
+        {
+            RemoteAnimation->InitializeRuntime(RemoteAnimation->GetModelMesh(), ModelWithoutReclinedMount);
+            VerifyMountedAura(Remote, RemoteAnimation, 2, 25871, 55531, 91, true);
+        }
+    }
     Controller->ClearMountedActors();
     World->DestroyWorld(false);
     GEngine->DestroyWorldContext(World);

@@ -517,12 +517,6 @@ void AWowGameplayController::BindEntityEvents()
 	ConnectionManager->PacketHandler.OnPlayerInventoryUpdate.AddUObject(
 		this, &AWowGameplayController::OnPlayerInventoryUpdated);
 
-	// Listen for unit health/power updates to fire UI events
-	ConnectionManager->PacketHandler.OnUnitHealthUpdate.AddUObject(
-		this, &AWowGameplayController::OnUnitHealthUpdate);
-	ConnectionManager->PacketHandler.OnUnitPowerUpdate.AddUObject(
-		this, &AWowGameplayController::OnUnitPowerUpdate);
-
 	// Bind combat log events
 	ConnectionManager->PacketHandler.OnSpellStart.AddUObject(
 		this, &AWowGameplayController::OnSpellStart);
@@ -1434,42 +1428,23 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 	if (Entity.IsGameObject()) SyncGameObjectVisual(static_cast<const FWowGameObjectEntity&>(Entity));
 
 	const uint64 LocalGuid = ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid;
-	const bool bUnitFramesReady = UIManager && UIManager->IsUILoaded();
 
-	// Track health changes for combat log and death detection
+	// Track health changes for combat log and death detection.
 	static TMap<uint64, int32> LastKnownHealth;
-	static TMap<uint64, int32> LastKnownMana;
-	int32 CurrentHealth = Entity.GetHealth();
-	int32 CurrentMana = 0;
-	if (Entity.IsUnit())
-	{
-		const FWowUnitEntity* UnitEntity = static_cast<const FWowUnitEntity*>(&Entity);
-		CurrentMana = UnitEntity->GetPower(UnitEntity->GetPowerTypeId());
-	}
-	int32* OldHealthPtr = LastKnownHealth.Find(Entity.Guid);
-	int32* OldManaPtr = LastKnownMana.Find(Entity.Guid);
-
-	bool HealthChanged = (OldHealthPtr && *OldHealthPtr != CurrentHealth) || (!OldHealthPtr && CurrentHealth > 0);
-	bool ManaChanged = Entity.IsUnit() && ((OldManaPtr && *OldManaPtr != CurrentMana) || (!OldManaPtr && CurrentMana > 0));
-
-	if (HealthChanged && OldHealthPtr)
+	const int32 CurrentHealth = Entity.GetHealth();
+	const int32* OldHealthPtr = LastKnownHealth.Find(Entity.Guid);
+	if (OldHealthPtr && *OldHealthPtr != CurrentHealth)
 	{
 		OnEntityHealthChanged(Entity, *OldHealthPtr, CurrentHealth);
 	}
 
-	// Fire UI events for health/mana changes
 	if (Entity.Guid == LocalGuid)
 	{
 		SyncActiveFishingNode(Entity.GetField64(UnitField::CHANNEL_OBJECT));
 		if (Entity.IsUnit())
 		{
 			const auto& Unit = static_cast<const FWowUnitEntity&>(Entity);
-			const int32 PowerType = Unit.GetPowerTypeId(), Form = Unit.GetFieldByte(UnitField::BYTES_2, 3);
-			if (PowerType != LastHudPowerType || ManaChanged)
-			{
-				LastHudPowerType = PowerType;
-				FireUIEvent(TEXT("UNIT_DISPLAYPOWER"), {TEXT("player")});
-			}
+			const int32 Form = Unit.GetFieldByte(UnitField::BYTES_2, 3);
 			if (Form != LastHudForm)
 			{
 				LastHudForm = Form;
@@ -1477,19 +1452,8 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 				FireUIEvent(TEXT("UPDATE_SHAPESHIFT_FORM"));
 			}
 		}
-		// Keep re-firing all unit events on every entity update until MaxHealth is valid.
-		// Entity fields arrive across multiple SMSG_UPDATE_OBJECT packets; health/mana
-		// fields may not be present in the first update.
 		if (!bPlayerHealthInitialized)
 		{
-			if (bUnitFramesReady)
-			{
-				FireUIEvent(TEXT("UNIT_HEALTH"), {TEXT("player")});
-				FireUIEvent(TEXT("UNIT_MAXHEALTH"), {TEXT("player")});
-				FireUIEvent(TEXT("UNIT_MANA"), {TEXT("player")});
-				FireUIEvent(TEXT("UNIT_MAXMANA"), {TEXT("player")});
-				FireUIEvent(TEXT("UNIT_POWER"), {TEXT("player")});
-			}
 			if (Entity.GetMaxHealth() > 0)
 			{
 				bPlayerHealthInitialized = true;
@@ -1498,18 +1462,6 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 				UE_LOG(LogWowGameplay, Log, TEXT("Player health initialized (MaxHP=%d HP=%d)"),
 					Entity.GetMaxHealth(), Entity.GetHealth());
 			}
-		}
-
-		if (bUnitFramesReady && HealthChanged)
-		{
-			FireUIEvent(TEXT("UNIT_HEALTH"), {TEXT("player")});
-			FireUIEvent(TEXT("UNIT_MAXHEALTH"), {TEXT("player")});
-		}
-		if (bUnitFramesReady && ManaChanged)
-		{
-			FireUIEvent(TEXT("UNIT_MANA"), {TEXT("player")});
-			FireUIEvent(TEXT("UNIT_MAXMANA"), {TEXT("player")});
-			FireUIEvent(TEXT("UNIT_POWER"), {TEXT("player")});
 		}
 
 		// Check for combat state changes on local player
@@ -1570,21 +1522,6 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 			LastPlayerFlags = UnitFlags;
 		}
 	}
-	else if (bUnitFramesReady && Entity.Guid == TargetGuid)
-	{
-		if (HealthChanged)
-		{
-			FireUIEvent(TEXT("UNIT_HEALTH"), {TEXT("target")});
-			FireUIEvent(TEXT("UNIT_MAXHEALTH"), {TEXT("target")});
-		}
-		if (ManaChanged)
-		{
-			FireUIEvent(TEXT("UNIT_MANA"), {TEXT("target")});
-			FireUIEvent(TEXT("UNIT_MAXMANA"), {TEXT("target")});
-		}
-	}
-
-	RefreshPetPower(Entity.Guid);
 
 	// Only start tracking once we've seen a positive health value
 	// This prevents false death triggers from entities whose fields aren't populated yet
@@ -1592,10 +1529,9 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 	{
 		LastKnownHealth.Add(Entity.Guid, CurrentHealth);
 	}
-	if (Entity.IsUnit() && (CurrentMana > 0 || OldManaPtr))
-	{
-		LastKnownMana.Add(Entity.Guid, CurrentMana);
-	}
+	if (Entity.IsUnit())
+		RefreshUnitFrameResources(static_cast<const FWowUnitEntity&>(Entity));
+	RefreshPetPower(Entity.Guid);
 
 	if (Entity.Guid == LocalGuid)
 	{
@@ -1932,6 +1868,8 @@ void AWowGameplayController::PrepareCharacterSelect()
         LastPetPower = {};
         bWasInCombat = bPlayerHealthInitialized = false;
     }
+    PlayerHudResources = {};
+    TargetHudResources = {};
     PendingKeyUse.Reset();
     UpdateGameObjectHover(0);
     DialogEmoteQueues.Reset();
@@ -6419,12 +6357,6 @@ void AWowGameplayController::OnEntityHealthChanged(const FWowEntity& Entity, int
 	if (NewHealth <= 0 && OldHealth > 0 && Entity.Guid != LocalGuid && !DeadEntityGuids.Contains(Entity.Guid))
 	{
 		OnEntityDeath(Entity.Guid);
-
-		// Fire health event if it's our target
-		if (Entity.Guid == TargetGuid)
-		{
-			FireUIEvent(TEXT("UNIT_HEALTH"), {TEXT("target")});
-		}
 	}
 }
 
@@ -6765,65 +6697,65 @@ void AWowGameplayController::OnPlayerInventoryUpdated()
     }
 }
 
-void AWowGameplayController::OnUnitHealthUpdate(uint64 EntityGuid)
+void AWowGameplayController::RefreshUnitFrameResources(const FWowUnitEntity& Unit)
 {
-	if (!UIManager || !UIManager->IsUILoaded()) return;
+    const uint64 Guid = Unit.Guid;
+    const bool bPlayer = Guid && Guid == ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid;
+    const bool bTarget = Guid && Guid == uint64(ConnectionManager->GetTargetGuid());
+    if (!bPlayer && !bTarget) return;
 
-	FWowEventSystem* EventSystem = UIManager->GetEventSystem();
-	if (!EventSystem) return;
+    // Both 0480 and the object-update fields publish OnEntityUpdated after storing
+    // the values. Compare once here before notifying any UI aliases of this unit.
+    auto& Saved = bPlayer ? PlayerHudResources : TargetHudResources;
+    const FHudUnitResources Previous = Saved;
+    FHudUnitResources Current;
+    Current.Guid = Guid;
+    Current.Health = Unit.GetHealth();
+    Current.MaxHealth = Unit.GetMaxHealth();
+    Current.PowerType = Unit.GetPowerTypeId();
+    for (uint8 Type = 0; Type < UE_ARRAY_COUNT(Current.Power); ++Type)
+    {
+        Current.Power[Type] = Unit.GetPower(Type);
+        Current.MaxPower[Type] = Unit.GetMaxPower(Type);
+    }
+    Saved = Current;
+    if (!UIManager || !UIManager->IsUILoaded()) return;
 
-	// Determine which unit was updated
-	FString UnitToken;
-	if (ConnectionManager && EntityGuid == ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid)
-	{
-		UnitToken = TEXT("player");
-	}
-	else if (ConnectionManager && EntityGuid == static_cast<uint64>(ConnectionManager->GetTargetGuid()))
-	{
-		UnitToken = TEXT("target");
-	}
-	else
-	{
-		// For other units, we don't currently fire UNIT_HEALTH events
-		// TODO: Add support for party/raid members if needed
-		return;
-	}
+    static constexpr const TCHAR* PowerEvents[] = {
+        TEXT("UNIT_MANA"), TEXT("UNIT_RAGE"), TEXT("UNIT_FOCUS"), TEXT("UNIT_ENERGY"),
+        TEXT("UNIT_HAPPINESS"), nullptr, TEXT("UNIT_RUNIC_POWER")};
+    static constexpr const TCHAR* MaxPowerEvents[] = {
+        TEXT("UNIT_MAXMANA"), TEXT("UNIT_MAXRAGE"), TEXT("UNIT_MAXFOCUS"), TEXT("UNIT_MAXENERGY"),
+        TEXT("UNIT_MAXHAPPINESS"), nullptr, TEXT("UNIT_MAXRUNIC_POWER")};
+    const bool bNewUnit = Previous.Guid != Guid;
+    const auto Notify = [&](bool bForTarget)
+    {
+        // Addons can change the selection synchronously in any of these handlers.
+        const auto Emit = [&](const TCHAR* Event)
+        {
+            if (ConnectionManager && Guid == (bForTarget ? uint64(ConnectionManager->GetTargetGuid())
+                : ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid))
+                FireUIEvent(Event, {bForTarget ? TEXT("target") : TEXT("player")});
+        };
+        if (bNewUnit || Previous.Health != Current.Health) Emit(TEXT("UNIT_HEALTH"));
+        if (bNewUnit || Previous.MaxHealth != Current.MaxHealth) Emit(TEXT("UNIT_MAXHEALTH"));
+        if (bNewUnit || Previous.PowerType != Current.PowerType) Emit(TEXT("UNIT_DISPLAYPOWER"));
 
-	// Fire UNIT_HEALTH event with unit token
-	TArray<FString> Args;
-	Args.Add(UnitToken);
-	EventSystem->FireEvent(TEXT("UNIT_HEALTH"), Args);
-}
-
-void AWowGameplayController::OnUnitPowerUpdate(uint64 EntityGuid)
-{
-	if (!UIManager || !UIManager->IsUILoaded()) return;
-
-	FWowEventSystem* EventSystem = UIManager->GetEventSystem();
-	if (!EventSystem) return;
-
-	// Determine which unit was updated
-	FString UnitToken;
-	if (ConnectionManager && EntityGuid == ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid)
-	{
-		UnitToken = TEXT("player");
-	}
-	else if (ConnectionManager && EntityGuid == static_cast<uint64>(ConnectionManager->GetTargetGuid()))
-	{
-		UnitToken = TEXT("target");
-	}
-	else
-	{
-		// For other units, we don't currently fire UNIT_POWER events
-		// TODO: Add support for party/raid members if needed
-		return;
-	}
-
-	// Fire UNIT_POWER and UNIT_MANA events with unit token
-	TArray<FString> Args;
-	Args.Add(UnitToken);
-	EventSystem->FireEvent(TEXT("UNIT_POWER"), Args);
-	EventSystem->FireEvent(TEXT("UNIT_MANA"), Args);  // WoW 3.3.5 compatibility alias
+        bool bPowerChanged = false;
+        for (uint8 Type = 0; Type < UE_ARRAY_COUNT(Current.Power); ++Type)
+        {
+            // The alternate bar needs mana too, even on the first update in cat form.
+            const bool bInitial = bNewUnit && (Type == Current.PowerType || Current.MaxPower[Type] || Current.Power[Type]);
+            const bool bValue = bInitial || (!bNewUnit && Previous.Power[Type] != Current.Power[Type]);
+            const bool bMaximum = bInitial || (!bNewUnit && Previous.MaxPower[Type] != Current.MaxPower[Type]);
+            if (bValue && PowerEvents[Type]) Emit(PowerEvents[Type]);
+            if (bMaximum && MaxPowerEvents[Type]) Emit(MaxPowerEvents[Type]);
+            bPowerChanged |= bValue || bMaximum;
+        }
+        if (bPowerChanged) Emit(TEXT("UNIT_POWER"));
+    };
+    if (bPlayer) Notify(false);
+    if (bTarget) Notify(true);
 }
 
 void AWowGameplayController::RefreshPetPower(uint64 UpdatedGuid, bool bRefreshPetFrame)

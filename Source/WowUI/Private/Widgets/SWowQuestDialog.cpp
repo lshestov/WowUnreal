@@ -113,7 +113,7 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
     {
         const auto Arrow = SNew(SButton).Tag(FName(Index == 0 ? TEXT("QuestScrollUp") : TEXT("QuestScrollDown")))
             .ButtonStyle(&ScrollArrowStyle[Index]).ContentPadding(0)
-            .Visibility_Lambda([this] { return IsConfirmingGossip() ? EVisibility::Hidden : EVisibility::Visible; })
+            .Visibility_Lambda([this] { return IsConfirming() ? EVisibility::Hidden : EVisibility::Visible; })
             .IsEnabled_Lambda([this,Index]
             {
                 if (Index == 0) return ContentArea->GetScrollOffset() > .005f;
@@ -133,11 +133,11 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
         }));
         Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(328,Index == 0 ? 81 : 399,18,16))[Arrow];
     }
-    auto HasRange = [this] { return !IsConfirmingGossip() && ContentArea->GetScrollOffsetOfEnd() >= 1.f; };
+    auto HasRange = [this] { return !IsConfirming() && ContentArea->GetScrollOffsetOfEnd() >= 1.f; };
     auto Fraction = [this] { return FMath::Clamp(ContentArea->GetScrollOffset() / FMath::Max(1.f,ContentArea->GetScrollOffsetOfEnd()),0.f,1.f); };
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset_Lambda([Fraction] { return FMargin(328,97 + Fraction() * 278,18,24); })
         [SNew(SImage).Image(&ScrollKnob)
-            .Visibility_Lambda([this] { return IsConfirmingGossip() ? EVisibility::Hidden : EVisibility::HitTestInvisible; })];
+            .Visibility_Lambda([this] { return IsConfirming() ? EVisibility::Hidden : EVisibility::HitTestInvisible; })];
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(328,109,18,278))
         [SNew(SSlider).Orientation(Orient_Vertical).IndentHandle(false).IsFocusable(false).RenderOpacity(0)
             .Visibility_Lambda([HasRange] { return HasRange() ? EVisibility::Visible : EVisibility::Hidden; })
@@ -151,7 +151,7 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
         [SAssignNew(ButtonArea,SHorizontalBox)];
 
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(23,81,322,358))
-        [SAssignNew(GossipConfirmationArea,SBox).Visibility(EVisibility::Collapsed)];
+        [SAssignNew(ConfirmationArea,SBox).Visibility(EVisibility::Collapsed)];
 
     SetVisibility(EVisibility::Collapsed);
 }
@@ -204,6 +204,7 @@ void SWowQuestDialog::SetPresentation(UWowUIManager& UI, const FString& Name, ui
     Load(RowStyle.Hovered,TEXT("Interface\\QuestFrame\\UI-QuestTitleHighlight"),false,true);
     Load(AvailableIcon,TEXT("Interface\\GossipFrame\\AvailableQuestIcon"));
     Load(ActiveIcon,TEXT("Interface\\GossipFrame\\ActiveQuestIcon"));
+    Load(IncompleteIcon,TEXT("Interface\\GossipFrame\\IncompleteQuestIcon"));
     Load(GossipIcon,TEXT("Interface\\GossipFrame\\GossipGossipIcon"));
     Load(Book,TEXT("Interface\\QuestFrame\\UI-QuestLog-BookIcon"));
     Load(GreetingFooter,TEXT("Interface\\QuestFrame\\UI-Quest-BotLeftPatch"));
@@ -491,11 +492,13 @@ TSharedRef<SWidget> SWowQuestDialog::GossipRow(const FString& Label,const FSlate
                 [ParchmentText(Label,RowText,275)]];
 }
 
-void SWowQuestDialog::ShowQuestDetails(const FWowQuestDetails& QuestDetails)
+void SWowQuestDialog::ShowQuestDetails(const FWowQuestDetails& QuestDetails, bool bPvPRealm)
 {
     ContentArea->ScrollToStart();
     CurrentQuest = QuestDetails;
     bIsRewardDialog = false;
+    constexpr uint32 PvPQuestFlag = 0x2000;
+    bPvPQuestNeedsConfirmation = !bPvPRealm && (QuestDetails.Flags & PvPQuestFlag) != 0;
     SetQuestApiActive(true);
     SelectedRewardChoice = 0;
 
@@ -522,7 +525,7 @@ void SWowQuestDialog::ShowQuestReward(const FWowQuestDetails& QuestDetails)
 void SWowQuestDialog::CloseDialog()
 {
     ResetOfferReveal();
-    CancelGossipConfirmation();
+    ClearConfirmation();
     ShownGossipRevision = 0;
     SetQuestApiActive(false);
     if (Portrait.IsValid()) Portrait->SetVisibility(ESlateVisibility::Collapsed);
@@ -548,7 +551,7 @@ void SWowQuestDialog::CompleteCurrentQuest()
 void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
 {
     ResetOfferReveal();
-    CancelGossipConfirmation();
+    ClearConfirmation();
     ShownGossipRevision = Menu.Revision;
     SetQuestApiActive(false);
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
@@ -567,14 +570,14 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
     auto AddQuestRow = [&](const FWowGossipQuest& Quest)
     {
         ContentArea->AddSlot().Padding(0,0,0,Menu.bQuestList ? 2 : 3)
-            [GossipRow(Quest.Title,Quest.Icon==4?&ActiveIcon:&AvailableIcon,
+            [GossipRow(Quest.Title, Quest.IsComplete() ? &ActiveIcon : Quest.IsActive() ? &IncompleteIcon : &AvailableIcon,
             FOnClicked::CreateLambda([this,Id=Quest.Id](){OnGossipQuest.ExecuteIfBound(Id); return FReply::Handled();}))];
     };
     if (Menu.bQuestList)
     {
         auto AddSection = [&](const TCHAR* Heading,bool bActive)
         {
-            auto IsInSection = [bActive](const FWowGossipQuest& Quest){ return (Quest.Icon == 4) == bActive; };
+            auto IsInSection = [bActive](const FWowGossipQuest& Quest){ return Quest.IsActive() == bActive; };
             if (!Menu.Quests.ContainsByPredicate(IsInSection)) return false;
             ContentArea->AddSlot().Padding(10,10,20,5)
                 [ParchmentText(Heading,TitleText,270)];
@@ -583,7 +586,7 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
             return true;
         };
         const bool bHasActive = AddSection(TEXT("Current Quests"),true);
-        if (bHasActive && Menu.Quests.ContainsByPredicate([](const FWowGossipQuest& Quest){ return Quest.Icon != 4; }))
+        if (bHasActive && Menu.Quests.ContainsByPredicate([](const FWowGossipQuest& Quest){ return !Quest.IsActive(); }))
             ContentArea->AddSlot().HAlign(HAlign_Left).Padding(22,10,0,0)
                 [SNew(SBox).WidthOverride(256).HeightOverride(32)[SNew(SImage).Image(&SectionDivider)]];
         AddSection(TEXT("Available Quests"),false);
@@ -620,13 +623,24 @@ bool SWowQuestDialog::IsShowingGossip(uint64 Revision) const
 
 bool SWowQuestDialog::IsConfirmingGossip() const
 {
-    return GossipConfirmationArea && GossipConfirmationArea->GetVisibility().IsVisible();
+    return IsConfirming() && !bDeclineQuestOnCancel;
+}
+
+bool SWowQuestDialog::IsConfirming() const
+{
+    return ConfirmationArea && ConfirmationArea->GetVisibility().IsVisible();
 }
 
 void SWowQuestDialog::ShowGossipConfirmation(const FString& Text, uint32 Money, FSimpleDelegate OnAccept)
 {
-    CancelGossipConfirmation();
-    const uint64 Serial = ++GossipConfirmationSerial;
+    ShowConfirmation(Text, Money, Label(TEXT("ACCEPT"), TEXT("Accept")), MoveTemp(OnAccept), false);
+}
+
+void SWowQuestDialog::ShowConfirmation(const FString& Text, uint32 Money, const FString& AcceptLabel, FSimpleDelegate OnAccept, bool bDeclineQuest)
+{
+    ClearConfirmation();
+    const uint64 Serial = ++ConfirmationSerial;
+    bDeclineQuestOnCancel = bDeclineQuest;
     const auto Prompt = SNew(SVerticalBox);
     Prompt->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(10,14,20,0)
         [ParchmentText(Text, BodyText, 275)];
@@ -634,7 +648,7 @@ void SWowQuestDialog::ShowGossipConfirmation(const FString& Text, uint32 Money, 
     {
         Prompt->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(10,12,20,0)
             [SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,8,0)
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,16,0)
                     [ParchmentText(Label(TEXT("REQUIRED_MONEY"), TEXT("Required Money:")), BodyText, 200)]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                     [MoneyAmount(Money, true)]];
@@ -644,30 +658,46 @@ void SWowQuestDialog::ShowGossipConfirmation(const FString& Text, uint32 Money, 
         [SNew(SBox).HeightOverride(22.f)
             [SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().AutoWidth()
-                    [PanelButton(Label(TEXT("ACCEPT"), TEXT("Accept")), FOnClicked::CreateLambda([this, Serial, OnAccept]
-                    {
-                        if (Serial == GossipConfirmationSerial && CancelGossipConfirmation()) OnAccept.ExecuteIfBound();
-                        return FReply::Handled();
-                    }))]
+                    [PanelButton(AcceptLabel,
+                        FOnClicked::CreateSP(this, &SWowQuestDialog::OnConfirmationAccepted, Serial, MoveTemp(OnAccept)),
+                        bDeclineQuest && Money ? 120.f : 78.f)]
                 + SHorizontalBox::Slot().FillWidth(1.f)[SNew(SSpacer)]
                 + SHorizontalBox::Slot().AutoWidth()
-                    [PanelButton(Label(TEXT("CANCEL"), TEXT("Cancel")), FOnClicked::CreateLambda([this, Serial]
-                    {
-                        if (Serial == GossipConfirmationSerial) CancelGossipConfirmation();
-                        return FReply::Handled();
-                    }))]]];
+                    [PanelButton(Label(TEXT("CANCEL"), TEXT("Cancel")),
+                        FOnClicked::CreateSP(this, &SWowQuestDialog::OnConfirmationCancelled, Serial))]]];
     ContentArea->SetVisibility(EVisibility::Hidden);
     ButtonArea->SetVisibility(EVisibility::Hidden);
-    GossipConfirmationArea->SetContent(Prompt);
-    GossipConfirmationArea->SetVisibility(EVisibility::Visible);
+    ConfirmationArea->SetContent(Prompt);
+    ConfirmationArea->SetVisibility(EVisibility::Visible);
 }
 
-bool SWowQuestDialog::CancelGossipConfirmation()
+FReply SWowQuestDialog::OnConfirmationAccepted(uint64 Serial, FSimpleDelegate OnAccept)
 {
-    if (!IsConfirmingGossip()) return false;
-    ++GossipConfirmationSerial;
-    GossipConfirmationArea->SetVisibility(EVisibility::Collapsed);
-    GossipConfirmationArea->SetContent(SNullWidget::NullWidget);
+    if (Serial == ConfirmationSerial && ClearConfirmation()) OnAccept.ExecuteIfBound();
+    return FReply::Handled();
+}
+
+FReply SWowQuestDialog::OnConfirmationCancelled(uint64 Serial)
+{
+    if (Serial == ConfirmationSerial) CancelConfirmation();
+    return FReply::Handled();
+}
+
+bool SWowQuestDialog::CancelConfirmation()
+{
+    const bool bCloseQuest = bDeclineQuestOnCancel;
+    if (!ClearConfirmation()) return false;
+    if (bCloseQuest) OnDeclineClicked();
+    return true;
+}
+
+bool SWowQuestDialog::ClearConfirmation()
+{
+    if (!IsConfirming()) return false;
+    ++ConfirmationSerial;
+    bDeclineQuestOnCancel = false;
+    ConfirmationArea->SetVisibility(EVisibility::Collapsed);
+    ConfirmationArea->SetContent(SNullWidget::NullWidget);
     ContentArea->SetVisibility(EVisibility::Visible);
     ButtonArea->SetVisibility(EVisibility::Visible);
     return true;
@@ -763,7 +793,7 @@ void SWowQuestDialog::Tick(const FGeometry& AllottedGeometry, const double InCur
 void SWowQuestDialog::RefreshContent()
 {
     ResetOfferReveal();
-    CancelGossipConfirmation();
+    ClearConfirmation();
     ShownGossipRevision = 0;
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
     bUsesGossipFrame = false;
@@ -815,6 +845,15 @@ void SWowQuestDialog::RefreshContent()
     }
     else
     {
+        if (CurrentQuest.RequiredMoney)
+        {
+            ContentArea->AddSlot().HAlign(HAlign_Left).Padding(5,10,0,0)
+                [SNew(SHorizontalBox)
+                    +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,16,0)
+                        [ParchmentText(Label(TEXT("REQUIRED_MONEY"),TEXT("Required Money:")), BodyText, 200)]
+                    +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                        [MoneyAmount(CurrentQuest.RequiredMoney, true)]];
+        }
         if (!CurrentQuest.Objectives.IsEmpty())
         {
             AddParagraph(Label(TEXT("QUEST_OBJECTIVES"),TEXT("Quest Objectives")),TitleText,10);
@@ -930,7 +969,13 @@ void SWowQuestDialog::RefreshContent()
 
 FReply SWowQuestDialog::OnAcceptClicked()
 {
-    if (OfferGradient.IsValid()) return FReply::Handled();
+    if (IsConfirming() || bIsRewardDialog || CurrentQuest.RequestedItems.IsSet() ||
+        !CurrentQuest.QuestId || OfferGradient.IsValid()) return FReply::Handled();
+    if (!CurrentQuest.bAutoAccepted && bPvPQuestNeedsConfirmation)
+    {
+        ShowQuestConfirmation(EQuestConfirmationAction::Accept);
+        return FReply::Handled();
+    }
     // QuestFrameDetailPanel uses its single Accept button to dismiss an
     // auto-accepted quest. The server has already written the journal slot.
     if (!CurrentQuest.bAutoAccepted && OnQuestAccept.IsBound())
@@ -965,22 +1010,61 @@ FReply SWowQuestDialog::OnDeclineClicked()
 
 FReply SWowQuestDialog::OnCompleteClicked()
 {
+    if (IsConfirming() || !bIsRewardDialog || !CurrentQuest.QuestId) return FReply::Handled();
     if (!CurrentQuest.ChoiceRewards.IsEmpty() && !CurrentQuest.ChoiceRewards.IsValidIndex(SelectedRewardChoice))
     {
         if (ItemUI.IsValid() && ItemUI->GetEventSystem())
             ItemUI->GetEventSystem()->FireEvent(TEXT("UI_ERROR_MESSAGE"),{Label(TEXT("ERR_QUEST_MUST_CHOOSE"),TEXT("You must choose a reward."))});
         return FReply::Handled();
     }
-    if (OnQuestComplete.IsBound())
+    if (CurrentQuest.RequiredMoney)
     {
-        OnQuestComplete.Execute(CurrentQuest.QuestGiverGuid, CurrentQuest.QuestId, SelectedRewardChoice);
+        ShowQuestConfirmation(EQuestConfirmationAction::Complete);
+        return FReply::Handled();
     }
+    OnQuestComplete.ExecuteIfBound(CurrentQuest.QuestGiverGuid, CurrentQuest.QuestId, SelectedRewardChoice);
     CloseDialog();
     return FReply::Handled();
 }
 
+void SWowQuestDialog::ShowQuestConfirmation(EQuestConfirmationAction Action)
+{
+    const bool bPaid = Action == EQuestConfirmationAction::Complete;
+    const FString Text = bPaid
+        ? Label(TEXT("CONFIRM_COMPLETE_EXPENSIVE_QUEST"),
+            TEXT("Completing this quest requires the following amount of gold. Are you sure you want to complete this quest?"))
+        : Label(TEXT("CONFIRM_ACCEPT_PVP_QUEST"),
+            TEXT("Accepting this quest will flag you for PvP as long as the quest is in your log.  Do you wish to accept?"));
+    const FString AcceptLabel = bPaid ? Label(TEXT("COMPLETE_QUEST"), TEXT("Complete Quest")) : Label(TEXT("ACCEPT"), TEXT("Accept"));
+    const uint64 Target = ItemConnection.IsValid() ? uint64(ItemConnection->GetTargetGuid()) : 0;
+    ShowConfirmation(Text, bPaid ? CurrentQuest.RequiredMoney : 0, AcceptLabel,
+        FSimpleDelegate::CreateSP(this, &SWowQuestDialog::SubmitConfirmedQuest, Action, Target), true);
+}
+
+void SWowQuestDialog::SubmitConfirmedQuest(EQuestConfirmationAction Action, uint64 InitialTarget)
+{
+    const uint64 Giver = CurrentQuest.QuestGiverGuid;
+    const uint32 Quest = CurrentQuest.QuestId;
+    const int32 Reward = SelectedRewardChoice;
+    if (const auto* Connection = ItemConnection.Get())
+    {
+        const auto& Offer = Connection->PacketHandler.QuestDetails;
+        if (Connection->GetState() != EWowSessionState::WorldInGame || uint64(Connection->GetTargetGuid()) != InitialTarget ||
+            Offer.QuestGiverGuid != Giver || Offer.QuestId != Quest)
+        {
+            CloseDialog();
+            return;
+        }
+    }
+    CloseDialog();
+    if (Action == EQuestConfirmationAction::Complete)
+        OnQuestComplete.ExecuteIfBound(Giver, Quest, Reward);
+    else
+        OnQuestAccept.ExecuteIfBound(Giver, Quest);
+}
+
 FReply SWowQuestDialog::OnRewardItemClicked(int32 RewardIndex)
 {
-    SelectedRewardChoice = RewardIndex;
+    if (!IsConfirming()) SelectedRewardChoice = RewardIndex;
     return FReply::Handled();
 }

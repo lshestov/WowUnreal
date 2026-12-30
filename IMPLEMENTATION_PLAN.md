@@ -355,12 +355,14 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Barber shop and player appearance](Docs/InterfaceStatus.md#barber-shop-and-player-appearance). Check the chair, selection, reset, cancellation, insufficient funds, free and paid purchases and the new appearance after login.
 - [x] [Help, ticket status and Auto-Unstuck](Docs/InterfaceStatus.md#help-ticket-status-and-auto-unstuck). Check retry after a Knowledge Base failure, two server destinations, cooldown, creating, editing and abandoning tickets on a disposable realm.
 - [ ] Check the GM response and survey UI on an isolated realm, the lag reporting controls, and Knowledge Base content if a provider is configured. Keep the error and retry path usable without it.
-- [ ] Verify signed quest charges and PvP warnings in the native quest dialog. Include cancellation, a replaced offer and a normal positive reward.
-- [ ] Check COD when a letter moves to another row, changes to a gift after the confirmation opens and missing mail responses. Check the server's verification of a changed trade offer separately.
-- [ ] Compare the rest icon, XP tooltip and AFK and DND indicators with the independent player flags. Include group members outside of visibility and changes while the friends window is open.
-- [ ] Compare profession tool requirements with the actual inventory, including tools usable for more than one recipe.
-- [ ] Refresh both health bars when the player targets themself. During release in Warsong Gulch the player showed 1 of 9,531 HP while the target bar still looked full. Compare the low-health warning with build 12340 too.
-- [ ] Compare the seated pose of a Human driver on the Chopper with the rider animation and seat records. The left arm points above the handlebar in the still captures, including when both seats are occupied.
+- [x] [Quest charges and PvP warnings](Docs/InterfaceStatus.md#quest-charges-and-pvp-warnings). Check the fee, cancellation, target change, PvE warning and ordinary positive rewards.
+- [x] [Mail confirmations](Docs/InterfaceStatus.md#mail-confirmations). Keep the original COD attachment after reordering, reject changed gifts and recover from a missing response. Verify scrolling in mail and the guild bank.
+- [ ] Synchronize trade offer versions with the realm. The current realm sends a constant in the revision fields. Check rapid edits, a change during a button press and both confirmations after changing an offer.
+- [x] [Rest, AFK and DND](Docs/InterfaceStatus.md#rest-afk-and-dnd). Compare the portrait, XP tooltip and open Friends panel. Cover distant group member flags in the editor.
+- [ ] Check the XP bar and rest marker on entry with delayed next-level XP. The disconnected test starts without the normal XP fields and initializes the stock bars once.
+- [ ] Open the correct profession from its spell, list its recipes and compare tool requirements with inventory. The current panel accepts only First Aid. Include a multi-purpose tool and a nearby crafting station.
+- [x] [Self-target resources](Docs/InterfaceStatus.md#self-target-resources-and-mounted-poses). Verify the player and target bars at release and resurrection and compare the low health warning with build 12340.
+- [x] [Mounted poses](Docs/InterfaceStatus.md#self-target-resources-and-mounted-poses). Check both drivers on a Chopper during and after the summon gesture, including the occupied sidecar.
 - [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.
 - [x] [Ground spell indicators](Docs/InterfaceStatus.md#ground-spell-indicators) show the radius and range on terrain and inn floors. Compare the pet spell on open ground with a cast by the rock and record the actual server response. Keep vehicle range and liquid surfaces for a separate check.
 - [x] [Main menu performance tooltip](Docs/InterfaceStatus.md#main-menu-performance-tooltip) updates while open and reports sampled Lua usage including a newly loaded addon.

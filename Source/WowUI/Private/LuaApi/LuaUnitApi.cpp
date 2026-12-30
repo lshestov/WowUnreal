@@ -161,6 +161,12 @@ void WowLuaApi::UpdateCharacterStats(lua_State* L)
         const auto* Before=C->CharacterStatFields.Find(Index);
         if(!Before || *Before!=Value) {C->CharacterStatFields.Add(Index,Value); Changed.Add(Watch.Event);}
     }
+    // PLAYER_UPDATE_RESTING follows the rest-area flag, independently of XP and AFK.
+    const uint32 Resting = P->GetPlayerFlags() & WowPlayerFlags::RESTING;
+    uint32& PreviousResting = C->CharacterStatFields.FindOrAdd(PlayerField::FLAGS);
+    const bool bRestingChanged = PreviousResting != Resting;
+    PreviousResting = Resting;
+
     // The rest-state byte also changes independently of the rested XP pool.
     // A state transition carries no unit argument in build 12340.
     const uint32 RestState=P->GetFieldByte(PlayerField::BYTES_2,3);
@@ -174,6 +180,8 @@ void WowLuaApi::UpdateCharacterStats(lua_State* L)
     }
 
     // Publish after the complete snapshot, so original handlers read one state.
+    if (C->EventSystem && bRestingChanged)
+        C->EventSystem->FireEvent(TEXT("PLAYER_UPDATE_RESTING"));
     if(C->EventSystem) for(const auto& Event:Changed)
         C->EventSystem->FireEvent(Event,Event==TEXT("COMBAT_RATING_UPDATE")?TArray<FString>():TArray<FString>{TEXT("player")});
 }

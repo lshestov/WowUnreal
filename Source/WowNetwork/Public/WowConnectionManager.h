@@ -88,6 +88,8 @@ public:
 #if !UE_BUILD_SHIPPING
     bool InterruptLocalWorldForProbe(uint16 VaultOpcode = 0);
 #endif
+    static constexpr int32 ChatTypeAFK = 0x17;
+    static constexpr int32 ChatTypeDND = 0x18;
     static TArray<uint8> BuildChatPacket(const FString& Message,int32 Type,const FString& Target,int32 Language);
     static TArray<uint8> BuildChatComplaintPacket(uint64 SenderGuid, uint32 SenderContext, uint32 Type,
         uint32 ChannelId, uint32 AgeSeconds, const FString& Description);
@@ -522,6 +524,7 @@ private:
     friend class FWowQuestWorldItemTargetTest;
     friend class FWowDuelCommandsTest;
     friend class FWowAutoUnstuckTest;
+    friend class FWowMailConfirmationUiTest;
     friend class FWowAreaSpiritHealerUiTest;
     friend class FWowAutoSelfCastTest;
     friend class FWowPlayerActionPickupTest;

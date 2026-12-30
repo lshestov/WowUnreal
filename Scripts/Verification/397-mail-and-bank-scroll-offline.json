@@ -1,0 +1,16 @@
+{
+  "description": "Use the original mail and guild bank XML to check inline OnCursorChanged names and the measured line height expected by ScrollingEdit. This offline probe never sends mail or saves a note.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "SendMailBodyEditBox and ScrollingEdit_OnCursorChanged and ScrollingEdit_OnTextChanged",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "if not GuildBankTabInfoEditBox then assert(LoadAddOn(\"Blizzard_GuildBankUI\")) end\nassert(GuildBankTabInfoEditBox)\nfor _, box in ipairs({SendMailBodyEditBox, GuildBankTabInfoEditBox}) do\n    local cursor = assert(box:GetScript(\"OnCursorChanged\"))\n    local changed = assert(box:GetScript(\"OnTextChanged\"))\n    box.cursorHeight = nil\n    cursor(box,13,-47,1,16)\n    assert(box.cursorHeight==16 and box.cursorOffset==-57 and box.handleCursorChange)\n    changed(box,false)\n    cursor(box,0,0,1,12)\n    assert(box.cursorHeight==12 and box.cursorOffset==-10)\n    changed(box,true)\nend\nprint(\"QA_INLINE_CURSOR verified mail and guild bank\")"
+    }
+  ]
+}

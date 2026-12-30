@@ -82,7 +82,7 @@ struct FWowPvpUiView
     uint32 ArenaResult=0,Level=0;
     bool InArena=false;
     uint64 FlagPlayer = 0;
-    uint32 PlayerPvpFlags = 0;
+    uint32 PlayerFlags = 0;
     double FlagExpiresAt = 0;
     TSet<uint64> VisibleOpponents;
     TMap<uint64, int32> ArenaPets;
@@ -182,24 +182,19 @@ uint32 Field(FWowLuaContext* C,uint32 Offset) {const auto* P=Player(C); return P
 constexpr uint32 PvpDesired = 0x200;
 constexpr uint32 PvpTimer = 0x40000;
 
-uint32 PlayerPvpFlags(FWowLuaContext* Context)
-{
-    const auto* Local = Player(Context);
-    return Local ? Local->GetField(PlayerField::FLAGS) & (PvpDesired | PvpTimer) : 0;
-}
-
-bool UpdateFlagTimer(FWowPvpUiView& State, const FWowPlayerEntity* Local, uint32 Flags)
+bool UpdatePlayerFlags(FWowPvpUiView& State, const FWowPlayerEntity* Local)
 {
     const uint64 Guid = Local ? Local->Guid : 0;
-    if (State.FlagPlayer == Guid && State.PlayerPvpFlags == Flags) return false;
+    const uint32 Flags = Local ? Local->GetPlayerFlags() : 0;
+    if (State.FlagPlayer == Guid && State.PlayerFlags == Flags) return false;
     if ((Flags & PvpTimer) && !(Flags & PvpDesired))
     {
-        if (State.FlagPlayer != Guid || !(State.PlayerPvpFlags & PvpTimer) || !State.FlagExpiresAt)
+        if (State.FlagPlayer != Guid || !(State.PlayerFlags & PvpTimer) || !State.FlagExpiresAt)
             State.FlagExpiresAt = FPlatformTime::Seconds() + 300.0;
     }
     else State.FlagExpiresAt = 0;
     State.FlagPlayer = Guid;
-    State.PlayerPvpFlags = Flags;
+    State.PlayerFlags = Flags;
     return true;
 }
 bool Alliance(uint8 Race) {return Race==1 || Race==3 || Race==4 || Race==7 || Race==11;}
@@ -510,11 +505,13 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
         return 0;
     });
     Reg(L, "GetPVPDesired", [](lua_State* S) {
-        lua_pushinteger(S, (PlayerPvpFlags(GetContext(S)) & PvpDesired) ? 1 : 0);
+        const auto* Local = Player(GetContext(S));
+        lua_pushinteger(S, Local && (Local->GetPlayerFlags() & PvpDesired) ? 1 : 0);
         return 1;
     });
     Reg(L, "IsPVPTimerRunning", [](lua_State* S) {
-        Flag(S, (PlayerPvpFlags(GetContext(S)) & PvpTimer) != 0);
+        const auto* Local = Player(GetContext(S));
+        Flag(S, Local && (Local->GetPlayerFlags() & PvpTimer));
         return 1;
     });
     Reg(L, "GetPVPTimer", [](lua_State* S) {
@@ -526,7 +523,7 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
             const auto& State = View(Context);
             const double Now = FPlatformTime::Seconds();
             Remaining = 301000;
-            if (PlayerPvpFlags(Context) & PvpTimer && State.FlagPlayer == Local->Guid && (State.PlayerPvpFlags & PvpTimer))
+            if ((Local->GetPlayerFlags() & PvpTimer) && State.FlagPlayer == Local->Guid && (State.PlayerFlags & PvpTimer))
                 Remaining = State.FlagExpiresAt > Now ? 1000 + (State.FlagExpiresAt - Now) * 1000 : 999;
         }
         lua_pushnumber(S, Remaining);
@@ -857,7 +854,8 @@ void WowLuaApi::UpdatePvpState(lua_State* L)
     DeliverBattlegroundNotices(*C, *H);
     const auto Event=[&](const TCHAR* Name) {C->EventSystem->FireEvent(Name);};
     const auto* LocalPlayer=Player(C); const uint32 Level=LocalPlayer?uint32(LocalPlayer->GetLevel()):0;
-    if (UpdateFlagTimer(V, LocalPlayer, PlayerPvpFlags(C))) Event(TEXT("PLAYER_FLAGS_CHANGED"));
+    if (UpdatePlayerFlags(V, LocalPlayer) && LocalPlayer)
+        C->EventSystem->FireEvent(TEXT("PLAYER_FLAGS_CHANGED"), {TEXT("player")});
     if(Level!=V.Level) {V.Level=Level; Event(TEXT("PVPQUEUE_ANYWHERE_UPDATE_AVAILABLE"));}
     if(V.Revision!=P.Revision)
     {
