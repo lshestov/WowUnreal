@@ -7,6 +7,7 @@ class UWorld;
 class FMpqManager;
 class FWowAssetCache;
 struct FWowLuaContext;
+struct FWowPlayerEntity;
 
 /** Owns an isolated UI actor. Changes never touch live meshes or inventory. */
 class FWowUiDressUpPreview
@@ -25,8 +26,18 @@ public:
     uint64 Guid=0;
     bool Dirty=true;
 private:
+    friend class FHudDressUpWeaponPreview;
+
+    struct FItemOverride
+    {
+        uint32 Entry = 0;
+        uint32 InventoryType = 0;
+    };
+
+    TMap<int32, uint32> PreviewItems(const FWowPlayerEntity& Player) const;
+
     bool Undressed=false;
-    TMap<int32,uint32> Overrides;
+    TMap<int32, FItemOverride> Overrides;
     TWeakObjectPtr<AActor> Actor;
     uint32 SourceHash=0;
     uint32 CreatureDisplay=0;

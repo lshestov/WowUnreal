@@ -130,6 +130,106 @@ int Moderation(lua_State* L,uint32 Opcode)
 {
     auto* N=Connection(L); auto* C=Resolve(L); if(N && C) N->ChannelCommand(Opcode,C->Name,UTF8_TO_TCHAR(luaL_optstring(L,2,""))); return 0;
 }
+struct FChannelListLine
+{
+    FString Text, Channel;
+    int32 Number = 0;
+    uint32 Id = 0;
+};
+
+void EmitChannelList(FWowEventSystem& Events, const FChannelListLine& Line)
+{
+    const FString Display = Line.Number ? FString::Printf(TEXT("%d. %s"), Line.Number, *Line.Channel) : FString();
+    Events.FireEvent(TEXT("CHAT_MSG_CHANNEL_LIST"), {Line.Text, {}, {}, Display, {}, {},
+        FString::FromInt(Line.Id), FString::FromInt(Line.Number), Line.Channel, {}, {}, {}});
+}
+
+int ListChannels(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* N = Connection(L);
+    if (!Context || !Context->EventSystem || !N) return 0;
+    TArray<const FWowChannel*> Joined;
+    for (const FWowChannel& Channel : N->PacketHandler.Channels)
+        if (Channel.Number && !Channel.Leaving) Joined.Add(&Channel);
+    Joined.Sort([](const FWowChannel& A, const FWowChannel& B) { return A.Number < B.Number; });
+    FChannelListLine Line;
+    for (const FWowChannel* Channel : Joined)
+        Line.Text += FString::Printf(TEXT("[%d. %s] "), Channel->Number, *Channel->Name);
+    EmitChannelList(*Context->EventSystem, Line);
+    return 0;
+}
+
+int ListChannelByName(lua_State* L)
+{
+    const FString Name = UTF8_TO_TCHAR(luaL_checkstring(L, 1));
+    auto* N = Connection(L);
+    if (!N) return 0;
+    if (const auto* Channel = Resolve(L)) N->RequestChannelChatRoster(Channel->Name);
+    else if (!lua_isnumber(L, 1)) N->RequestChannelChatRoster(Name);
+    return 0;
+}
+
+FString ChatRosterName(const UWowConnectionManager& N, uint64 Guid)
+{
+    const auto& H = N.PacketHandler;
+    FString Name = Guid == H.EntityManager.LocalPlayerGuid ? N.GetCharacterName() : FString();
+    if (Name.IsEmpty()) Name = H.PlayerNameCache.FindRef(Guid);
+    if (const auto* Identity = H.PlayerIdentities.Find(Guid); !Name.IsEmpty() && Identity && !Identity->Realm.IsEmpty())
+        Name += TEXT("-") + Identity->Realm;
+    return Name;
+}
+
+void UpdateChatRosters(UWowConnectionManager& N, FWowEventSystem& Events, double Now)
+{
+    TArray<FChannelListLine> Lines;
+    for (FWowChannel& Channel : N.PacketHandler.Channels)
+    {
+        if (Channel.bChatRosterQueued && !Channel.RosterPending && !Channel.Leaving)
+            N.RequestChannelChatRoster(Channel.Name);
+        if (!Channel.ChatRoster.IsSet()) continue;
+
+        auto& Roster = Channel.ChatRoster.GetValue();
+        TArray<FString> Entries;
+        bool bWaiting = false;
+        for (const FWowChannelMember& Member : Roster.Members)
+        {
+            FString Name = ChatRosterName(N, Member.Guid);
+            if (Name.IsEmpty())
+            {
+                if (Now < Roster.NameDeadline)
+                {
+                    if (!Roster.bQueriedNames) N.SendNameQuery(Member.Guid);
+                    bWaiting = true;
+                }
+                continue;
+            }
+            // Stock ChatFrame uses this text as part of its format string.
+            Name.ReplaceInline(TEXT("%"), TEXT("%%"));
+            const TCHAR* Prefix = Member.Flags & 1 ? TEXT("*") : Member.Flags & 2 ? TEXT("@") : Member.Flags & 4 ? TEXT("") : TEXT("#");
+            Entries.Add(Prefix + Name);
+        }
+        Roster.bQueriedNames = true;
+        if (bWaiting) continue;
+
+        FString Line;
+        for (const FString& Entry : Entries)
+        {
+            const int32 JoinedBytes = FTCHARToUTF8(*Line).Length() + 2 + FTCHARToUTF8(*Entry).Length();
+            if (!Line.IsEmpty() && JoinedBytes >= 256)
+            {
+                Lines.Add({MoveTemp(Line), Channel.Name, Channel.Number, Channel.Id});
+                Line.Reset();
+            }
+            if (!Line.IsEmpty()) Line += TEXT(", ");
+            Line += Entry;
+        }
+        if (!Line.IsEmpty()) Lines.Add({MoveTemp(Line), Channel.Name, Channel.Number, Channel.Id});
+        Channel.ChatRoster.Reset();
+    }
+    for (const FChannelListLine& Line : Lines) EmitChannelList(Events, Line);
+}
+
 void UpdateBuiltin(lua_State* L)
 {
     auto* N=Connection(L); if(!N || N->GetState()!=EWowSessionState::WorldInGame) return;
@@ -172,6 +272,8 @@ void WowLuaApi::RegisterChannelApi(lua_State* L)
     Register(L,"JoinChannelByName",Join); Register(L,"JoinTemporaryChannel",Join); Register(L,"JoinPermanentChannel",Join);
     Register(L,"LeaveChannelByName",[](lua_State* S)->int {if(auto* N=Connection(S)) if(const auto* C=Resolve(S)) {if(C->Id==1 || C->Id==2 || C->Id==22) SetUiPreference(S,FString::Printf(TEXT("builtinChannelEnabled%u"),C->Id),0); N->LeaveChannel(C->Name);} return 0;});
     Register(L,"GetChannelList",[](lua_State* S)->int {const auto* N=Connection(S); if(!N) return 0; TArray<FWowChannel> All=N->PacketHandler.Channels; All.Sort([](const FWowChannel& A,const FWowChannel& B){return A.Number<B.Number;}); for(const auto& C:All) {lua_pushinteger(S,C.Number); lua_pushstring(S,TCHAR_TO_UTF8(*Short(C)));} return All.Num()*2;});
+    Register(L,"ListChannels",ListChannels);
+    Register(L,"ListChannelByName",ListChannelByName);
     Register(L,"GetChannelName",[](lua_State* S)->int {const auto* C=Resolve(S); lua_pushinteger(S,C?C->Number:0); lua_pushstring(S,C?TCHAR_TO_UTF8(*C->Name):nullptr); lua_pushinteger(S,0); return 3;});
     Register(L,"GetChatWindowChannels",[](lua_State* S)->int {const auto* N=Connection(S); const int32 Window=luaL_checkinteger(S,1); if(!N || Window<1 || Window>10) return 0; int32 Count=0; for(const auto& C:N->PacketHandler.Channels) if(Included(S,Window,C)) {lua_pushstring(S,TCHAR_TO_UTF8(*Short(C))); lua_pushinteger(S,C.Id); Count+=2;} return Count;});
     Register(L,"AddChatWindowChannel",[](lua_State* S)->int{return ConfigureWindow(S,true);}); Register(L,"RemoveChatWindowChannel",[](lua_State* S)->int{return ConfigureWindow(S,false);});
@@ -204,6 +306,7 @@ void WowLuaApi::RegisterChannelApi(lua_State* L)
     Register(L,"ChannelMute",[](lua_State* S)->int{return Moderation(S,0x00A1);}); Register(L,"ChannelUnmute",[](lua_State* S)->int{return Moderation(S,0x00A2);});
     Register(L,"ChannelModerator",[](lua_State* S)->int{return Moderation(S,0x009F);}); Register(L,"ChannelUnmoderator",[](lua_State* S)->int{return Moderation(S,0x00A0);});
     Register(L,"SetChannelPassword",[](lua_State* S)->int{return Moderation(S,0x009C);}); Register(L,"SetChannelOwner",[](lua_State* S)->int{return Moderation(S,0x009D);}); Register(L,"GetChannelOwner",[](lua_State* S)->int{return Moderation(S,0x009E);});
+    Register(L,"DisplayChannelOwner",[](lua_State* S)->int{return Moderation(S,0x009E);});
     Register(L,"ChannelToggleAnnouncements",[](lua_State* S)->int{return Moderation(S,0x00A7);});
     Register(L,"IsDisplayChannelOwner",[](lua_State* S)->int {const auto All=Rows(S); const int32 I=luaL_optinteger(S,1,Selected(S))-1; bool Owner=false; if(All.IsValidIndex(I)) for(const auto& M:Members(S,All[I])) if(Connection(S) && M.Guid==Connection(S)->PacketHandler.EntityManager.LocalPlayerGuid) Owner=(M.Flags&1)!=0; Flag(S,Owner); return 1;});
     Register(L,"IsDisplayChannelModerator",[](lua_State* S)->int {const auto All=Rows(S); const int32 I=luaL_optinteger(S,1,Selected(S))-1; bool Moderator=false; if(All.IsValidIndex(I)) for(const auto& M:Members(S,All[I])) if(Connection(S) && M.Guid==Connection(S)->PacketHandler.EntityManager.LocalPlayerGuid) Moderator=(M.Flags&3)!=0; Flag(S,Moderator); return 1;});
@@ -213,8 +316,16 @@ void WowLuaApi::UpdateChannels(lua_State* L)
     auto* C=GetContext(L); auto* N=Connection(L); if(!C || !N || !C->EventSystem) return;
     auto& H=N->PacketHandler; auto& V=View(L); const double Now=FPlatformTime::Seconds();
     for(auto It=H.ChannelJoins.CreateIterator();It;++It) if(Now>It.Value().Deadline) {It.RemoveCurrent(); ++H.ChannelRevision;}
-    for(auto& Channel:H.Channels) if((Channel.RosterPending || Channel.Leaving) && Now-Channel.RequestAt>15) {Channel.RosterPending=Channel.Leaving=false; ++H.ChannelRevision;}
+    for (auto& Channel : H.Channels)
+    {
+        if ((Channel.RosterPending || Channel.Leaving) && Now - Channel.RequestAt > 15)
+        {
+            Channel.RosterPending = Channel.Leaving = Channel.bRosterForChat = false;
+            ++H.ChannelRevision;
+        }
+    }
     UpdateBuiltin(L);
+    UpdateChatRosters(*N, *C->EventSystem, Now);
     if(V.Revision==H.ChannelRevision && V.Names==H.PlayerNameCache.Num() && V.GroupCount==H.GroupInfo.MemberCount && H.ChannelNotices.IsEmpty()) return;
     V.Revision=H.ChannelRevision; V.Names=H.PlayerNameCache.Num(); V.GroupCount=H.GroupInfo.MemberCount;
     FString Membership; for(const auto& Channel:H.Channels) Membership+=FString::Printf(TEXT("%d:%s;"),Channel.Number,*Channel.Name);

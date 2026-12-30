@@ -489,6 +489,9 @@ public:
     TOptional<uint32> ClientCacheVersion;
     uint64 LearnedDanceMoves = 0;
     TSet<uint32> RequestedItems;
+    TSet<uint32> MissingItemTemplates;
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnItemTemplateReceived, uint32);
+    FOnItemTemplateReceived OnItemTemplateReceived;
     TMap<uint32,FWowItemTemplate> ItemTemplates;
     FWowMerchantState Merchant;
     uint64 CurrentBankerGuid=0;

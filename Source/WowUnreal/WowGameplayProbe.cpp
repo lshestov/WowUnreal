@@ -40,6 +40,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
+#include "Misc/Crc.h"
 #include "RenderTimer.h"
 #include "RHIStats.h"
 #include "HAL/PlatformMemory.h"
@@ -765,6 +766,9 @@ struct FWowGameplayProbe
     FString SwingCapture;
     TWeakObjectPtr<ACameraActor> SideCamera;
     TWeakObjectPtr<UBoxComponent> SideTarget;
+#if !UE_BUILD_SHIPPING
+    FString PeerOutfitExpectedAtlas[2];
+#endif
     FVector SideCameraOffset = FVector::ZeroVector;
     TWeakObjectPtr<UPrimitiveComponent> Avoiding;
     float AvoidSide=1;
@@ -2038,6 +2042,159 @@ struct FWowGameplayProbe
         return true;
     }
 
+#if !UE_BUILD_SHIPPING
+    static TSharedRef<FJsonObject> PeerOutfitFields(const FWowEntity& Player)
+    {
+        const auto Row = MakeShared<FJsonObject>();
+        Row->SetStringField(TEXT("guid"), FString::Printf(TEXT("%llu"), Player.Guid));
+        Row->SetNumberField(TEXT("skin"), Player.GetFieldByte(PlayerField::BYTES, 0));
+        Row->SetNumberField(TEXT("face"), Player.GetFieldByte(PlayerField::BYTES, 1));
+        Row->SetNumberField(TEXT("hairStyle"), Player.GetFieldByte(PlayerField::BYTES, 2));
+        Row->SetNumberField(TEXT("hairColor"), Player.GetFieldByte(PlayerField::BYTES, 3));
+        Row->SetNumberField(TEXT("facialStyle"), Player.GetFieldByte(PlayerField::BYTES_2, 0));
+        constexpr uint8 Slots[] = {PlayerField::EQUIPMENT_SLOT_SHIRT, PlayerField::EQUIPMENT_SLOT_LEGS,
+            PlayerField::EQUIPMENT_SLOT_FEET, PlayerField::EQUIPMENT_SLOT_MAINHAND};
+        for (const uint8 Slot : Slots)
+        {
+            Row->SetNumberField(FString::FromInt(Slot), Player.GetField(PlayerField::VISIBLE_ITEM_BASE + 2 * Slot));
+        }
+        return Row;
+    }
+
+    static UTexture2D* FindPeerOutfitAtlas(const USkeletalMeshComponent& Mesh)
+    {
+        UTexture2D* Atlas = nullptr;
+        for (const auto* Material : Mesh.GetMaterials())
+        {
+            UTexture* Texture = nullptr;
+            if (!Material || !Material->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseTexture")), Texture))
+                continue;
+            auto* Candidate = Cast<UTexture2D>(Texture);
+            if (Candidate && Candidate->GetSizeX() == Candidate->GetSizeY() && Candidate->GetSizeX() >= 256 &&
+                (!Atlas || Candidate->GetSizeX() > Atlas->GetSizeX()))
+                Atlas = Candidate;
+        }
+        return Atlas;
+    }
+
+    static TArray<uint8> ReadPeerOutfitAtlas(UTexture2D* Atlas)
+    {
+        auto* PlatformData = Atlas ? Atlas->GetPlatformData() : nullptr;
+        if (!PlatformData || PlatformData->Mips.IsEmpty()) return {};
+        auto& Bulk = PlatformData->Mips[0].BulkData;
+        const int64 Size = Bulk.GetBulkDataSize();
+        if (!Bulk.IsBulkDataLoaded() || Size <= 0 || Size > MAX_int32) return {};
+        TArray<uint8> Pixels;
+        if (const auto* Data = static_cast<const uint8*>(Bulk.LockReadOnly()))
+            Pixels.Append(Data, int32(Size));
+        Bulk.Unlock();
+        return Pixels;
+    }
+
+    static FString PeerOutfitAtlasCrc(const TArray<uint8>& Pixels)
+    {
+        return Pixels.IsEmpty() ? FString() : FString::Printf(TEXT("%08X"), FCrc::MemCrc32(Pixels.GetData(), Pixels.Num()));
+    }
+
+    static FString ExpectedPeerOutfitAtlasCrc(AWowGameplayController& C, bool bShirtEquipped)
+    {
+        // The runner verifies these customization values and item display IDs
+        // against the server's saved character and the original 12340 DBCs.
+        FWowCharacterTexture::FCustomization Look;
+        Look.RaceId = 1;
+        Look.SkinColor = 4;
+        Look.FaceVariation = 1;
+        Look.HairStyle = 1;
+        Look.HairColor = 4;
+        auto* Base = FWowCharacterTexture::BuildCompositeTexture(C.CachedMpq, C.CachedAssetCache, Look);
+        auto Pixels = ReadPeerOutfitAtlas(Base);
+        if (!Base || Base->GetPixelFormat() != PF_R8G8B8A8 ||
+            Pixels.Num() != int64(Base->GetSizeX()) * Base->GetSizeY() * 4) return {};
+
+        FWowCharacterTexture::FBodyEquipment Items;
+        Items.RaceId = 1;
+        Items.ShirtDisplayId = bShirtEquipped ? 9891 : 0;
+        Items.PantsDisplayId = 9892;
+        Items.BootsDisplayId = 10141;
+        FWowCharacterTexture::ApplyEquipmentOverlays(Pixels, Base->GetSizeX(), Base->GetSizeY(),
+            Items, C.CachedMpq, C.CachedAssetCache);
+        return PeerOutfitAtlasCrc(Pixels);
+    }
+
+    bool SamplePeerOutfit(AWowGameplayController& C, FWowEntityManager& Entities, const FJsonObject& Step)
+    {
+        const uint64 Guid = uint64(Spec->GetNumberField(TEXT("qaOutfitPeerGuid")));
+        const FString Label = Step.GetStringField(TEXT("label"));
+        if (!Guid || Guid == Entities.LocalPlayerGuid || !Peer || Peer->Guid() != Guid)
+        {
+            Failure = TEXT("Outfit observations require the exact owned QA peer");
+            return false;
+        }
+        const auto* ObserverPeer = Entities.FindPlayer(Guid);
+        auto* Actor = C.SpawnedEntityActors.FindRef(Guid).Get();
+        const auto* Hand = C.WorldHandEquipment.Find(Guid);
+        if (Label == TEXT("peerAbsent"))
+        {
+            if (!Peer->Complete() || ObserverPeer || IsValid(Actor) || Hand) return false;
+            const auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("guid"), FString::Printf(TEXT("%llu"), Guid));
+            Row->SetBoolField(TEXT("entityGone"), true);
+            Row->SetBoolField(TEXT("actorGone"), true);
+            Row->SetBoolField(TEXT("attachmentGone"), true);
+            Inspections->SetObjectField(Label, Row);
+            return true;
+        }
+        const FWowEntityManager* OwnerEntities = Peer->Ready() ? &Peer->Get()->PacketHandler.EntityManager : nullptr;
+        const auto* Owner = OwnerEntities ? OwnerEntities->GetLocalPlayer() : nullptr;
+        if (!Owner || Owner->Guid != Guid || !ObserverPeer || !IsValid(Actor)) return false;
+
+        const bool bShirtEquipped = Step.GetBoolField(TEXT("shirtEquipped"));
+        constexpr uint16 ShirtField = PlayerField::VISIBLE_ITEM_BASE + 2 * PlayerField::EQUIPMENT_SLOT_SHIRT;
+        const uint64 Equipped = Owner->GetEquipmentItemGuid(PlayerField::EQUIPMENT_SLOT_SHIRT);
+        if ((Equipped != 0) != bShirtEquipped || ObserverPeer->GetField(ShirtField) != (bShirtEquipped ? 38u : 0u))
+            return false;
+
+        const auto* Mesh = FindObjectFast<USkeletalMeshComponent>(Actor, TEXT("CharacterMesh"));
+        auto* Atlas = Mesh ? FindPeerOutfitAtlas(*Mesh) : nullptr;
+        const FString BodyAtlas = PeerOutfitAtlasCrc(ReadPeerOutfitAtlas(Atlas));
+        if (BodyAtlas.IsEmpty()) return false;
+        bool bBaseline = false;
+        Spec->TryGetBoolField(TEXT("qaOutfitExpectBaseline"), bBaseline);
+        if (!bBaseline)
+        {
+            FString& Expected = PeerOutfitExpectedAtlas[bShirtEquipped ? 1 : 0];
+            if (Expected.IsEmpty()) Expected = ExpectedPeerOutfitAtlasCrc(C, bShirtEquipped);
+            if (Expected.IsEmpty() || BodyAtlas != Expected) return false;
+        }
+
+        const auto Row = PeerOutfitFields(*ObserverPeer);
+        uint64 ShirtGuid = Equipped;
+        if (!ShirtGuid)
+        {
+            for (uint8 BagSlot = 0; BagSlot < 16; ++BagSlot)
+            {
+                const auto* Item = OwnerEntities->FindItem(Owner->GetBackpackItemGuid(BagSlot));
+                if (Item && Item->Entry == 38) { ShirtGuid = Item->Guid; break; }
+            }
+        }
+        Row->SetNumberField(TEXT("shirtGuidLow"), uint32(ShirtGuid));
+        Row->SetBoolField(TEXT("shirtEquippedByOwner"), Equipped != 0);
+        Row->SetStringField(TEXT("bodyAtlasCrc"), BodyAtlas);
+        Row->SetBoolField(TEXT("bodyAtlasMatchesRealmLook"), !bBaseline);
+        const auto* Hair = FindObjectFast<USkeletalMeshComponent>(Actor, TEXT("HairMesh"));
+        Row->SetBoolField(TEXT("hairVisible"), Hair && Hair->IsVisible() && Hair->GetSkeletalMeshAsset());
+        const auto* Sword = Hand ? Cast<UPrimitiveComponent>(Hand->Slots[0].Component.Get()) : nullptr;
+        Row->SetNumberField(TEXT("weaponDisplay"), Hand ? Hand->Slots[0].DisplayId : 0);
+        Row->SetBoolField(TEXT("weaponVisible"), Sword && Sword->IsVisible() && Sword->IsRegistered());
+        const FVector Position = FWowCoordinate::UEToWow(Actor->GetActorLocation());
+        Row->SetNumberField(TEXT("x"), Position.X);
+        Row->SetNumberField(TEXT("y"), Position.Y);
+        Row->SetNumberField(TEXT("z"), Position.Z);
+        Inspections->SetObjectField(Label, Row);
+        return ShirtGuid != 0;
+    }
+#endif
+
     void Tick(AWowGameplayController& C)
     {
         if (SideCamera.IsValid() && C.GetViewTarget() == SideCamera.Get() && SideTarget.IsValid() && C.GetPawn())
@@ -2224,6 +2381,33 @@ struct FWowGameplayProbe
                 }
             }
 #if !UE_BUILD_SHIPPING
+            else if (Op == TEXT("peer_outfit_watch_create"))
+            {
+                const uint64 Guid = uint64(Spec->GetNumberField(TEXT("qaOutfitPeerGuid")));
+                auto& Entities = Handler.EntityManager;
+                if (!Guid || Guid == Entities.LocalPlayerGuid || Entities.Find(Guid))
+                {
+                    Failure = TEXT("Must observe the owned peer before its create update");
+                    Finish(C, false);
+                    return;
+                }
+                Entities.OnEntityCreated.AddWeakLambda(&C, [Guid, &C, Report = Inspections](const FWowEntity& Entity)
+                {
+                    if (Entity.Guid != Guid || !Entity.IsPlayer() || Report->HasField(TEXT("peerCreate"))) return;
+                    const auto Row = PeerOutfitFields(Entity);
+                    int32 ColdBodyTemplates = 0;
+                    for (const uint32 Entry : {38u, 39u, 40u})
+                        if (!C.ConnectionManager->PacketHandler.ItemTemplates.Contains(Entry)) ++ColdBodyTemplates;
+                    Row->SetNumberField(TEXT("coldBodyTemplates"), ColdBodyTemplates);
+                    Report->SetObjectField(TEXT("peerCreate"), Row);
+                });
+                Done = true;
+            }
+            else if (Op == TEXT("peer_outfit_sample"))
+            {
+                Done = SamplePeerOutfit(C, Handler.EntityManager, *Step);
+                if (!Failure.IsEmpty()) { Finish(C, false); return; }
+            }
             else if (Op == TEXT("peer_click_foreign_fishing_bobber"))
             {
                 const FString Label = Step->GetStringField(TEXT("label"));

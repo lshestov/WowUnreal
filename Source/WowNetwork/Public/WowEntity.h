@@ -1435,6 +1435,12 @@ struct FWowGlyphChange
 };
 
 struct FWowChannelMember { uint64 Guid=0; uint8 Flags=0; };
+struct FWowChannelChatRoster
+{
+    TArray<FWowChannelMember> Members;
+    double NameDeadline = 0;
+    bool bQueriedNames = false;
+};
 struct FWowChannel
 {
     FString Name;
@@ -1444,6 +1450,9 @@ struct FWowChannel
     TArray<FWowChannelMember> Members;
     bool RosterKnown=false,RosterPending=false,Leaving=false;
     double RequestAt=0;
+    bool bRosterForChat = false;
+    bool bChatRosterQueued = false;
+    TOptional<FWowChannelChatRoster> ChatRoster;
 };
 struct FWowChannelJoin { int32 Number=0,Window=1; uint32 Id=0; double Deadline=0; };
 struct FWowChannelNotice

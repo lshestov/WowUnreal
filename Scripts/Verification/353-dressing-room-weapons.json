@@ -1,0 +1,39 @@
+{
+  "description": "Open the stock dressing room with a dwarf hunter, preview a gun and a bow, then reset without changing the live weapons.",
+  "networkTrace": true,
+  "qaClass": 3,
+  "qaRace": 3,
+  "qaLevel": 1,
+  "qaGm": false,
+  "width": 1600,
+  "height": 1000,
+  "qaPacketFrames": [
+    {"name":"neverSwappedItems","direction":"tx","opcode":"010C","minCount":0,"maxCount":0},
+    {"name":"neverSwappedEquipmentSlots","direction":"tx","opcode":"010D","minCount":0,"maxCount":0},
+    {"name":"neverAutoEquippedItems","direction":"tx","opcode":"010A","minCount":0,"maxCount":0},
+    {"name":"neverEquippedToSlot","direction":"tx","opcode":"010F","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","timeout":140},
+    {"op":"wait_floor","timeout":80},
+    {"op":"lua_wait","condition":"GetInventoryItemID('player',4)==148 and GetInventoryItemID('player',16)==12282 and GetInventoryItemID('player',18)==2508 and IsDressableItem(148) and IsDressableItem(2508) and IsDressableItem(2504)","timeout":30},
+    {"op":"lua","code":"function QAAssertStartingWeapons() assert(GetInventoryItemID('player',16)==12282 and not GetInventoryItemID('player',17) and GetInventoryItemID('player',18)==2508 and GetInventoryItemID('player',4)==148) end; QAAssertStartingWeapons(); DressUpItemLink(GetInventoryItemLink('player',4))"},
+    {"op":"lua_wait","condition":"DressUpFrame:IsVisible() and DressUpModel:IsVisible() and DressUpFrameResetButton:IsVisible()","timeout":10},
+    {"op":"lua","code":"DressUpModel:SetRotation(.32)"},
+    {"op":"wait","seconds":1.5},
+    {"op":"capture","name":"01-opening-axe-in-right-hand"},
+    {"op":"lua","code":"DressUpItemLink(GetInventoryItemLink('player',18)); QAAssertStartingWeapons()"},
+    {"op":"wait","seconds":1},
+    {"op":"capture","name":"02-explicit-gun-replaces-axe"},
+    {"op":"click_frame","name":"DressUpFrameResetButton","label":"resetAfterGun","nativeMouse":true},
+    {"op":"wait","seconds":1},
+    {"op":"capture","name":"03-reset-restores-axe"},
+    {"op":"lua","code":"DressUpItemLink('item:2504'); QAAssertStartingWeapons()"},
+    {"op":"wait","seconds":1},
+    {"op":"capture","name":"04-explicit-bow-in-left-hand"},
+    {"op":"click_frame","name":"DressUpFrameResetButton","label":"resetAfterBow","nativeMouse":true},
+    {"op":"wait","seconds":1},
+    {"op":"lua","code":"QAAssertStartingWeapons(); assert(DressUpFrame:IsVisible())"},
+    {"op":"capture","name":"05-reset-after-bow-restores-axe"}
+  ]
+}

@@ -4,6 +4,7 @@
 #include "WowTargetCycle.h"
 #include "WowVehicleSpell.h"
 #include "WowEntity.h"
+#include "WowRemotePlayerAppearance.h"
 #include "GameFramework/PlayerController.h"
 #include "Fonts/SlateFontInfo.h"
 #include "Math/InterpCurve.h"
@@ -128,6 +129,8 @@ private:
     friend class FIdleWowNativeBindingsTest;
     friend class FIdleWowNpcFacingTest;
     friend class FIdleWowRemotePlayerSpawnFloorTest;
+    friend class FIdleWowRemotePlayerAppearanceTest;
+    friend class FIdleWowLocalOutfitTest;
     friend class FIdleWowInvisibleCreatureModelTest;
     friend class FIdleWowSelfBotMovementTest;
     friend class FIdleWowNpcFamilyScaleTest;
@@ -443,6 +446,12 @@ private:
     TMap<uint32, FIntVector4> GameObjectDestructibleModels;
     void OnEntityDestroyed(uint64 Guid);
     void SpawnEntityModel(const FWowEntity& Entity);
+    void InstallEntityModel(const FWowEntity& Entity, AActor* SpawnedActor);
+    void ObserveRemotePlayerAppearance(const FWowEntity& Entity);
+    void ClearRemotePlayerItemWaiters(uint64 Guid);
+    void OnRemotePlayerItemTemplate(uint32 Entry);
+    void UpdateRemotePlayerModels();
+    void RefreshRemotePlayerModel(const FWowEntity& Entity);
     void SetupLocalPlayerCharacterModel(const FWowEntity& Entity);
     void UpdateWorldHandEquipment(const FWowEntity& Entity, AActor* Actor, bool bLocalPlayer = false);
     void ClearWorldHandEquipment(uint64 Guid);
@@ -522,6 +531,17 @@ private:
     TMap<uint64, TObjectPtr<AActor>> SpawnedEntityActors;
     TMap<uint64, TSharedPtr<FWowPosedGameObjectSelection>> PosedGameObjectSelections;
     TMap<uint64, uint32> RenderedCreatureDisplays;
+
+    struct FRemotePlayerModel
+    {
+        FWowRemotePlayerAppearance Desired;
+        TOptional<FWowRemotePlayerAppearance> Rendered;
+        TArray<WowBodyItemVisual::FDisplay, TInlineAllocator<UE_ARRAY_COUNT(WowBodyItemVisual::Slots)>> RenderedBody;
+        TArray<uint32, TInlineAllocator<UE_ARRAY_COUNT(WowBodyItemVisual::Slots)>> WaitingFor;
+    };
+    TMap<uint64, FRemotePlayerModel> RemotePlayerModels;
+    TMultiMap<uint32, uint64> RemotePlayerItemWaiters;
+    TSet<uint64> DirtyRemotePlayerModels;
 
     struct FUnitOverhead
     {

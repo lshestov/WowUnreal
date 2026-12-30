@@ -503,6 +503,8 @@ void AWowGameplayController::BindEntityEvents()
 		this, &AWowGameplayController::OnEntityCreated);
 	ConnectionManager->PacketHandler.EntityManager.OnEntityDestroyed.AddUObject(
 		this, &AWowGameplayController::OnEntityDestroyed);
+	ConnectionManager->PacketHandler.OnItemTemplateReceived.AddUObject(
+		this, &AWowGameplayController::OnRemotePlayerItemTemplate);
 	ConnectionManager->PacketHandler.OnEntityDeath.AddUObject(
 		this, &AWowGameplayController::OnEntityDeath);
 
@@ -1604,7 +1606,8 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 	}
 	else
 	{
-		if (Entity.IsUnit() && !Entity.IsPlayer())
+		if (Entity.IsPlayer()) ObserveRemotePlayerAppearance(Entity);
+		else if (Entity.IsUnit())
 		{
 			const uint32 Display = Entity.GetDisplayId() ? Entity.GetDisplayId() : Entity.GetNativeDisplayId();
 			if (Display && Display != RenderedCreatureDisplays.FindRef(Entity.Guid))
@@ -1820,6 +1823,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 	// Advance the surface before CharacterMovement carries the pawn for this frame.
 	TickTransportVisuals();
 	// Passengers, including usable game objects, follow this frame's deck pose.
+	UpdateRemotePlayerModels();
 	UpdateEntitySplineMovement(DeltaTime);
 
 	// Keep-alive
@@ -1925,6 +1929,9 @@ void AWowGameplayController::PrepareCharacterSelect()
     TransportPlayback.Reset();
     bAwaitingTransportWorldSpawn = false;
     RenderedCreatureDisplays.Reset();
+    RemotePlayerModels.Reset();
+    RemotePlayerItemWaiters.Reset();
+    DirtyRemotePlayerModels.Reset();
     RemotePlayerSpawnFloorOffsets.Reset();
     NpcGroundOffsets.Reset(); NpcReferenceFeet.Reset(); LocalPlayerAppearance.Reset();
     bHasServerPosition=false;
@@ -3047,7 +3054,8 @@ void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 	// Skip if already spawned
 	if (SpawnedEntityActors.Contains(Entity.Guid)) return;
 
-	SpawnEntityModel(Entity);
+	if (Entity.IsPlayer()) ObserveRemotePlayerAppearance(Entity);
+	else SpawnEntityModel(Entity);
 }
 
 void AWowGameplayController::OnEntityDeath(uint64 Guid)
@@ -3127,6 +3135,9 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
         ConnectionManager->PacketHandler.CloseTrainer();
     if (ConnectionManager && (ConnectionManager->PacketHandler.Auction.Guid == Guid ||
         ConnectionManager->PacketHandler.Auction.RequestedGuid == Guid)) ConnectionManager->PacketHandler.CloseAuctionHouse();
+    ClearRemotePlayerItemWaiters(Guid);
+    RemotePlayerModels.Remove(Guid);
+    DirtyRemotePlayerModels.Remove(Guid);
 	RenderedCreatureDisplays.Remove(Guid);
 	ClearWorldHandEquipment(Guid);
     StopAuthoredCastEffects(Guid,0,0); LastVisualLaunches.Remove(Guid);
@@ -3191,47 +3202,18 @@ void AWowGameplayController::SpawnEntityModel(const FWowEntity& Entity)
 	float OriDeg = FMath::IsFinite(Entity.Movement.Orientation) ? Entity.Movement.Orientation : 0.0f;
 	FRotator Rot(0.0f, -FMath::RadiansToDegrees(OriDeg), 0.0f);
 
-	AActor* SpawnedActor = nullptr;
+    const uint32 DisplayId = Entity.GetDisplayId() ? Entity.GetDisplayId() : Entity.GetNativeDisplayId();
+    if (!DisplayId) return;
 
-	if (Entity.IsPlayer())
-	{
-		// Players: spawn by race/gender from UNIT_BYTES_0
-		const FWowUnitEntity* UnitEntity = static_cast<const FWowUnitEntity*>(&Entity);
-		uint8 RaceId = UnitEntity->GetRaceId();
-		uint8 GenderId = UnitEntity->GetGenderId();
+    auto* SpawnedActor = FWowCharacterBuilder::SpawnCreatureByDisplayId(
+        World, CachedMpq, CachedAssetCache, DisplayId, UEPos, Rot);
+    UE_LOG(LogWowGameplay, Log, TEXT("Spawned creature model: GUID=%llu DisplayId=%d at %s"),
+        Entity.Guid, DisplayId, *UEPos.ToString());
+    InstallEntityModel(Entity, SpawnedActor);
+}
 
-		if (RaceId > 0)
-		{
-			UEPos = ResolveRemotePlayerSpawnPosition(Entity, UEPos);
-			auto Race = static_cast<FWowCharacterBuilder::ERace>(RaceId);
-			auto Gender = static_cast<FWowCharacterBuilder::EGender>(GenderId);
-
-			SpawnedActor = FWowCharacterBuilder::SpawnCharacter(
-				World, CachedMpq, CachedAssetCache, Race, Gender, UEPos, Rot);
-
-			UE_LOG(LogWowGameplay, Log, TEXT("Spawned player model: GUID=%llu Race=%d Gender=%d at %s"),
-				Entity.Guid, RaceId, GenderId, *UEPos.ToString());
-		}
-	}
-	else
-	{
-		// NPCs/creatures: spawn by DisplayId
-		uint32 DisplayId = Entity.GetDisplayId();
-		if (DisplayId == 0)
-		{
-			DisplayId = Entity.GetNativeDisplayId();
-		}
-
-		if (DisplayId > 0)
-		{
-			SpawnedActor = FWowCharacterBuilder::SpawnCreatureByDisplayId(
-				World, CachedMpq, CachedAssetCache, DisplayId, UEPos, Rot);
-
-			UE_LOG(LogWowGameplay, Log, TEXT("Spawned creature model: GUID=%llu DisplayId=%d at %s"),
-				Entity.Guid, DisplayId, *UEPos.ToString());
-		}
-	}
-
+void AWowGameplayController::InstallEntityModel(const FWowEntity& Entity, AActor* SpawnedActor)
+{
 	if (SpawnedActor)
 	{
 		AActor* Previous = SpawnedEntityActors.FindRef(Entity.Guid);
@@ -3241,6 +3223,11 @@ void AWowGameplayController::SpawnEntityModel(const FWowEntity& Entity)
 			// interpolated position, facing, target and combat state.
 			SpawnedActor->SetActorLocationAndRotation(Previous->GetActorLocation(), Previous->GetActorQuat());
 			ClearWorldHandEquipment(Entity.Guid);
+            if (Entity.IsPlayer())
+            {
+                ClearMountedActor(Entity.Guid);
+                ClearVehicleRiderPresentation(Entity.Guid);
+            }
 			UnitOverheads.Remove(Entity.Guid);
 			NpcReferenceFeet.Remove(Entity.Guid);
 			NpcGroundOffsets.Remove(Entity.Guid);
@@ -3251,6 +3238,10 @@ void AWowGameplayController::SpawnEntityModel(const FWowEntity& Entity)
 		ApplyUnitScale(SpawnedActor, Entity);
 		// Tag actor with GUID for targeting
 		SpawnedActor->Tags.Add(FName(*FString::Printf(TEXT("%llu"), Entity.Guid)));
+		if (Entity.IsPlayer() && !IsValid(Previous))
+			UE_LOG(LogWowGameplay, Log, TEXT("Spawned player model: GUID=%llu Race=%d Gender=%d at %s"),
+				Entity.Guid, Entity.GetFieldByte(UnitField::BYTES_0, 0), WowLocalPlayerModel::NativeGender(Entity, {}),
+				*SpawnedActor->GetActorLocation().ToString());
 		SpawnedEntityActors.Add(Entity.Guid, SpawnedActor);
 		UpdateWorldHandEquipment(Entity, SpawnedActor);
 
@@ -4453,22 +4444,30 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
 	const uint8 FacialHair = Cached ? Cached->FacialHair : 0;
 
 
-	// Character enumeration is a login snapshot. Use current server-visible
-	// item entries so removing or replacing gear also changes the rendered model.
+	// Only items with body slots can change this mesh. Item.dbc can provide
+	// the initial visual while the authoritative item template is in flight.
 	TArray<FWowCharacterEquipment> Equipment;
-	TArray<uint32> Appearance={0,RaceId,Gender,SkinColor,Face,HairStyle,HairColor,FacialHair};
-	bool bMetadataReady=true;
-	for (uint8 Slot=0; Slot<19; ++Slot)
+	TArray<uint32> Appearance = {0, RaceId, Gender, SkinColor, Face, HairStyle, HairColor, FacialHair};
+	const auto& Packets = ConnectionManager->PacketHandler;
+	const auto& DbcItems = FDbcStore::Get().ItemUi();
+	for (const uint8 Slot : WowBodyItemVisual::Slots)
 	{
-		if (Slot >= PlayerField::EQUIPMENT_SLOT_MAINHAND && Slot <= PlayerField::EQUIPMENT_SLOT_RANGED) continue;
-		const uint32 Entry=WowVisibleEquipment::GetEntry(Entity,Slot);
-		Appearance.Add(Entry);
-		if (!Entry) continue;
-		const auto* Item=ConnectionManager->PacketHandler.ItemTemplates.Find(Entry);
-		if (!Item) { ConnectionManager->RequestItemTemplate(Entry); bMetadataReady=false; continue; }
-		FWowCharacterEquipment Gear;
-		Gear.Slot=Slot; Gear.DisplayId=Item->DisplayId; Gear.InventoryType=Item->InventoryType;
-		Equipment.Add(Gear);
+		const uint32 Entry = WowVisibleEquipment::GetEntry(Entity, Slot);
+		const auto* Item = Packets.ItemTemplates.Find(Entry);
+		if (Entry && !Item) ConnectionManager->RequestItemTemplate(Entry);
+
+		const auto Visual = WowBodyItemVisual::Find(Entry, Item, DbcItems);
+		const auto Display = Visual.Get(WowBodyItemVisual::FDisplay{});
+		Appearance.Add(Display.DisplayId);
+		Appearance.Add(Display.InventoryType);
+		if (Display.DisplayId)
+		{
+			FWowCharacterEquipment Gear;
+			Gear.Slot = Slot;
+			Gear.DisplayId = Display.DisplayId;
+			Gear.InventoryType = Display.InventoryType;
+			Equipment.Add(Gear);
+		}
 	}
     FWowGuildEmblem Emblem; const FWowGuildEmblem* EmblemPtr=nullptr;
     if(Entity.GetField(PlayerField::VISIBLE_ITEM_BASE+18*2)==5976)
@@ -4476,7 +4475,7 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
         const auto* Guild=ConnectionManager->PacketHandler.Guilds.Find(Entity.GetField(PlayerField::GUILD_ID));
         if(Guild) {Emblem={Guild->Emblem[0],Guild->Emblem[1],Guild->Emblem[2],Guild->Emblem[3],Guild->Emblem[4]}; EmblemPtr=&Emblem; Appearance.Add(Emblem.Hash());}
     }
-	if (bMetadataReady && (Appearance!=LocalPlayerAppearance || !PlayerChar->GetMesh()->GetSkeletalMeshAsset()))
+	if (Appearance != LocalPlayerAppearance || !PlayerChar->GetMesh()->GetSkeletalMeshAsset())
 	{
 		if (PlayerChar->SetCharacterModelWithEquipment(World,CachedMpq,CachedAssetCache,
 			RaceId,Gender,SkinColor,Face,HairStyle,HairColor,FacialHair,&Equipment,EmblemPtr))

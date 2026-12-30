@@ -19,6 +19,7 @@
 #include "WowAddonLoader.h"
 #include "../WowUiCursorRenderer.h"
 #include "../WowUiModelRenderer.h"
+#include "../WowUiDressUpPreview.h"
 #include "../WowModifiedClicks.h"
 #include "../WowChatEditMarshaller.h"
 #include "../WowEditColorMarshaller.h"
@@ -2882,6 +2883,71 @@ bool FHudChannels::RunTest(const FString&)
     )LUA")));
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudChannelSlashLists, "WowUnreal.Hud.ChannelSlashLists",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudChannelSlashLists::RunTest(const FString&)
+{
+    FHudFixture F;
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Handler = Connection->PacketHandler;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Handler.EntityManager;
+    auto& Second = Handler.Channels.AddDefaulted_GetRef();
+    Second.Name = TEXT("QaRoster");
+    Second.Number = 4;
+    auto& First = Handler.Channels.AddDefaulted_GetRef();
+    First.Name = TEXT("General - Goldshire");
+    First.Id = 1;
+    First.Number = 1;
+    auto& Leaving = Handler.Channels.AddDefaulted_GetRef();
+    Leaving.Name = TEXT("Departure");
+    Leaving.Number = 5;
+    Leaving.Leaving = true;
+    Leaving.RequestAt = FPlatformTime::Seconds();
+
+    if (!TestTrue(TEXT("The local list is ordered and has the stock positional event shape"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            QaChannelLists={}
+            local watcher=CreateFrame('Frame')
+            watcher:RegisterEvent('CHAT_MSG_CHANNEL_LIST')
+            watcher:SetScript('OnEvent',function(_,_,...) table.insert(QaChannelLists,{...}) end)
+            assert(select('#',ListChannels())==0)
+            assert(#QaChannelLists==1 and #QaChannelLists[1]==13)
+            local event=QaChannelLists[1]
+            assert(event[1]=='[1. General - Goldshire] [4. QaRoster] ' and event[4]=='' and event[8]==0)
+        )LUA")))) return false;
+
+    auto& Chat = Handler.Channels[0].ChatRoster;
+    Chat.Emplace(FWowChannelChatRoster{{{10, 3}, {11, 2}, {12, 4}, {13, 0}}, FPlatformTime::Seconds() + 30.0});
+    Handler.PlayerNameCache.Add(10, TEXT("Owner"));
+    Handler.PlayerNameCache.Add(11, TEXT("Moderator"));
+    Handler.PlayerNameCache.Add(13, TEXT("Member"));
+    WowLuaApi::UpdateChannels(F.Lua.GetState());
+    TestTrue(TEXT("Chat output waits for a missing member identity"), F.Lua.ExecuteString(TEXT("assert(#QaChannelLists==1)")));
+    Handler.PlayerNameCache.Add(12, TEXT("Visitor"));
+    Handler.PlayerIdentities.FindOrAdd(12).Realm = TEXT("OtherRealm");
+    WowLuaApi::UpdateChannels(F.Lua.GetState());
+    WowLuaApi::UpdateChannels(F.Lua.GetState());
+    TestTrue(TEXT("Names, role markers, and channel arguments publish exactly once after resolution"),
+        F.Lua.ExecuteString(TEXT(R"LUA(
+            assert(#QaChannelLists==2 and #QaChannelLists[2]==13)
+            local event=QaChannelLists[2]
+            assert(event[1]=='*Owner, @Moderator, Visitor-OtherRealm, #Member')
+            assert(event[4]=='4. QaRoster' and event[7]==0 and event[8]==4 and event[9]=='QaRoster')
+        )LUA")));
+
+    Chat.Emplace(FWowChannelChatRoster{{{10, 1}, {14, 0}}, FPlatformTime::Seconds() - 1.0});
+    WowLuaApi::UpdateChannels(F.Lua.GetState());
+    TestTrue(TEXT("An unresolved name expires without discarding the resolved members"),
+        F.Lua.ExecuteString(TEXT("assert(#QaChannelLists==3 and QaChannelLists[3][1]=='*Owner')")));
+    Chat.Emplace(FWowChannelChatRoster{{{10, 1}}, FPlatformTime::Seconds() + 30.0});
+    Handler.ResetChannels();
+    WowLuaApi::UpdateChannels(F.Lua.GetState());
+    TestTrue(TEXT("Session reset drops a pending list without emitting it"),
+        F.Lua.ExecuteString(TEXT("assert(#QaChannelLists==3)")));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudLinkTooltips,"WowUnreal.Hud.LinkTooltips",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FHudLinkTooltips::RunTest(const FString&)
 {
@@ -3713,6 +3779,59 @@ bool FHudDressUpApi::RunTest(const FString&)
     TestTrue(TEXT("Position request"),Position.Equals(FVector(.2,-.3,.4),.001)); TestEqual(TEXT("Only wearable item is tried"),Tried.Num(),1);
     TestTrue(TEXT("Undress and reset have distinct requests"),Dressed.Num()==2 && !Dressed[0] && Dressed[1]);
     TestEqual(TEXT("Preview never mutates authoritative equipment"),Player.GetField(PlayerField::INV_SLOT_HEAD+15*2),123u);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudDressUpWeaponPreview, "WowUnreal.Hud.DressUpWeaponPreview", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudDressUpWeaponPreview::RunTest(const FString&)
+{
+    constexpr uint8 MainHand = PlayerField::EQUIPMENT_SLOT_MAINHAND;
+    constexpr uint8 OffHand = PlayerField::EQUIPMENT_SLOT_OFFHAND;
+    constexpr uint8 Ranged = PlayerField::EQUIPMENT_SLOT_RANGED;
+    constexpr uint8 Shirt = PlayerField::EQUIPMENT_SLOT_SHIRT;
+    constexpr uint32 Axe = 12282, Gun = 2508, Bow = 2504, Sword = 25, Shield = 2212, TrapperShirt = 148;
+    const auto Visible = [](uint8 Slot) { return PlayerField::VISIBLE_ITEM_BASE + 2 * Slot; };
+    FWowPlayerEntity Player;
+    Player.SetField(Visible(MainHand), Axe);
+    Player.SetField(Visible(Ranged), Gun);
+    Player.SetField(Visible(Shirt), TrapperShirt);
+    FWowUiDressUpPreview Preview;
+    Preview.SetUnit(1);
+    const auto Check = [&](const TCHAR* Phase, uint32 Main, uint32 Off, uint32 WornShirt)
+    {
+        const auto Items = Preview.PreviewItems(Player);
+        TestEqual(FString::Printf(TEXT("%s right hand"), Phase), Items.FindRef(MainHand), Main);
+        TestEqual(FString::Printf(TEXT("%s left hand"), Phase), Items.FindRef(OffHand), Off);
+        TestEqual(FString::Printf(TEXT("%s shirt"), Phase), Items.FindRef(Shirt), WornShirt);
+        TestFalse(FString::Printf(TEXT("%s has no third weapon"), Phase), Items.Contains(Ranged));
+    };
+
+    Check(TEXT("Starting dwarf hunter"), Axe, 0, TrapperShirt);
+    Preview.TryOn(Gun, 26);
+    Check(TEXT("Explicit gun"), Gun, 0, TrapperShirt);
+    Preview.Dress(true);
+    Check(TEXT("Reset restores melee outfit"), Axe, 0, TrapperShirt);
+    Preview.TryOn(Bow, 15);
+    Check(TEXT("Explicit bow"), 0, Bow, TrapperShirt);
+    Preview.TryOn(Sword, 21);
+    Check(TEXT("Melee weapon replaces previewed bow"), Sword, 0, TrapperShirt);
+
+    Player.SetField(Visible(MainHand), Sword);
+    Player.SetField(Visible(OffHand), Shield);
+    Preview.Dress(true);
+    Check(TEXT("Reset restores sword and shield"), Sword, Shield, TrapperShirt);
+    Preview.TryOn(Gun, 26);
+    Check(TEXT("Gun clears the shield"), Gun, 0, TrapperShirt);
+    Preview.TryOn(Shield, 14);
+    Check(TEXT("Shield replaces previewed gun"), 0, Shield, TrapperShirt);
+    Preview.Dress(false);
+    Check(TEXT("Undress clears the outfit"), 0, 0, 0);
+    Preview.TryOn(Gun, 26);
+    Check(TEXT("Gun over an undressed preview"), Gun, 0, 0);
+    Preview.Dress(true);
+    Check(TEXT("Reset after undress restores equipment"), Sword, Shield, TrapperShirt);
+    TestEqual(TEXT("World ranged slot never changed"), Player.GetField(Visible(Ranged)), Gun);
+    TestEqual(TEXT("World main hand never changed"), Player.GetField(Visible(MainHand)), Sword);
+    TestEqual(TEXT("World off hand never changed"), Player.GetField(Visible(OffHand)), Shield);
     return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudFrameSizeChanged, "WowUnreal.Hud.FrameSizeChanged", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)

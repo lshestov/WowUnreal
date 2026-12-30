@@ -623,6 +623,67 @@ AActor* FWowCharacterBuilder::SpawnCharacter(UWorld* World, FMpqManager* Mpq, FW
     return SpawnM2Actor(World, Mpq, Cache, ModelPath, Location, Rotation, 1.0f, CompositeTex, &Cust);
 }
 
+void FWowCharacterBuilder::AddCharacterEquipment(FCharacterParams& Params, uint32 DisplayId,
+    uint32 InventoryType, uint8 Slot)
+{
+    if (!DisplayId) return;
+
+    using Point = FWowEquipmentManager::EAttachmentPoint;
+    switch (InventoryType)
+    {
+    case 1:
+        Params.Equipment.Add({DisplayId, Point::Helmet});
+        break;
+    case 3:
+        Params.Equipment.Add({DisplayId, Point::RightShoulder});
+        Params.Equipment.Add({DisplayId, Point::LeftShoulder});
+        break;
+    case 4:
+        Params.BodyEquipment.ShirtDisplayId = DisplayId;
+        break;
+    case 5:
+    case 20:
+        Params.BodyEquipment.ChestDisplayId = DisplayId;
+        Params.BodyEquipment.bIsRobeEquipped = InventoryType == 20;
+        break;
+    case 6:
+        Params.BodyEquipment.BeltDisplayId = DisplayId;
+        break;
+    case 7:
+        Params.BodyEquipment.PantsDisplayId = DisplayId;
+        break;
+    case 8:
+        Params.BodyEquipment.BootsDisplayId = DisplayId;
+        break;
+    case 9:
+        Params.BodyEquipment.BracersDisplayId = DisplayId;
+        break;
+    case 10:
+        Params.BodyEquipment.GlovesDisplayId = DisplayId;
+        break;
+    case 16:
+        Params.BodyEquipment.CapeDisplayId = DisplayId;
+        break;
+    case 19:
+        Params.BodyEquipment.TabardDisplayId = DisplayId;
+        break;
+    case 13:
+    case 14:
+    case 15:
+    case 17:
+    case 21:
+    case 22:
+    case 23:
+    case 26:
+    {
+        constexpr uint8 OffHandSlot = 16;
+        const bool bOffHand = Slot == OffHandSlot || InventoryType == 22 || InventoryType == 14 || InventoryType == 23;
+        Params.Equipment.Add({DisplayId, bOffHand ? Point::LeftHand : Point::RightHand});
+        break;
+    }
+    }
+}
+
 AActor* FWowCharacterBuilder::SpawnCharacterWithEquipment(UWorld* World, FMpqManager* Mpq, FWowAssetCache* Cache,
     const FCharacterParams& Params, const FVector& Location, const FRotator& Rotation)
 {

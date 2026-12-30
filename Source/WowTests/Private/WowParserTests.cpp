@@ -1265,6 +1265,81 @@ bool FChannelPackets::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChannelSlashPackets, "WowUnreal.UI.ChannelSlashPackets",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FChannelSlashPackets::RunTest(const FString&)
+{
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, 0);
+    auto& Handler = Connection->PacketHandler;
+    auto& Channel = Handler.Channels.AddDefaulted_GetRef();
+    Channel.Name = TEXT("QaRoster");
+    Channel.Number = 4;
+
+    uint32 Opcode = 0;
+    TArray<uint8> Payload;
+    const TArray<uint8> Name{'Q','a','R','o','s','t','e','r',0};
+    const auto Expect = [&](uint32 Expected)
+    {
+        return WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload) && Opcode == Expected && Payload == Name;
+    };
+    TArray<uint8> Reply{1};
+    Reply.Append(Name);
+    Reply.Append({1, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 1});
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize Lua"), Lua.Initialize(false))) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    WowLuaApi::RegisterAll(Lua.GetState());
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+
+    TestTrue(TEXT("A panel selection sends its own display-list query"),
+        Connection->RequestChannelRoster(Channel.Name) && Expect(0x03D2));
+    TestTrue(TEXT("By-name lookup queues behind the same channel's window request"),
+        Lua.ExecuteString(TEXT("ListChannelByName('qaroster')")) && Channel.bChatRosterQueued && !Channel.bRosterForChat);
+    TestFalse(TEXT("The two indistinguishable response types are never in flight together"),
+        WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload));
+    Handler.HandlePacket(0x009B, Reply);
+    TestTrue(TEXT("AzerothCore's first reply only updates the panel"),
+        Channel.RosterKnown && !Channel.RosterPending && Channel.bChatRosterQueued && !Channel.ChatRoster.IsSet());
+    TestFalse(TEXT("The panel may not overtake an already queued chat query"), Connection->RequestChannelRoster(Channel.Name, true));
+
+    TestTrue(TEXT("A resolved number uses the named 009A request"),
+        Lua.ExecuteString(TEXT("ListChannelByName('4')")) && Expect(0x009A) && Channel.bRosterForChat);
+    TArray<uint8> Truncated = Reply;
+    Truncated.Pop();
+    Handler.HandlePacket(0x009B, Truncated);
+    TestTrue(TEXT("Truncated reply does not consume the slash request"), Channel.bRosterForChat && !Channel.ChatRoster.IsSet());
+    Handler.HandlePacket(0x009B, Reply);
+    TestTrue(TEXT("AzerothCore's display-style reply fulfills the explicit request"),
+        Channel.ChatRoster.IsSet() && Channel.ChatRoster->Members.Num() == 1 &&
+        Channel.ChatRoster->Members[0].Guid == 7 && !Channel.bRosterForChat);
+    Channel.ChatRoster.Reset();
+
+    TestTrue(TEXT("A second explicit request accepts the native text reply tag"),
+        Lua.ExecuteString(TEXT("ListChannelByName('QaRoster')")) && Expect(0x009A));
+    Reply[0] = 0;
+    Reply.Last() = 2;
+    Handler.HandlePacket(0x009B, Reply);
+    TestTrue(TEXT("A native text reply sets only the chat roster"),
+        Channel.ChatRoster.IsSet() && Channel.ChatRoster->Members[0].Flags == 2 && Channel.Members[0].Flags == 1);
+    TestTrue(TEXT("The stock owner API uses the exact existing owner query"),
+        Lua.ExecuteString(TEXT("DisplayChannelOwner('4')")) && Expect(0x009E));
+    TestTrue(TEXT("Unknown ordinals produce no request"), Lua.ExecuteString(TEXT("ListChannelByName('6')")) &&
+        !WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload));
+    TArray<uint8> Leave{0, 0, 0, 0};
+    Leave.Append(Name);
+    TestTrue(TEXT("Leaving clears unpublished slash output"), Connection->LeaveChannel(Channel.Name) &&
+        WowTestUtils::DequeueClientPacket(*Socket, Opcode, Payload) && Opcode == 0x0098 &&
+        Payload == Leave && !Channel.ChatRoster.IsSet());
+    Reply[0] = 1;
+    Handler.HandlePacket(0x009B, Reply);
+    TestFalse(TEXT("A late roster during leave cannot recreate slash output"), Channel.ChatRoster.IsSet());
+
+    Lua.Shutdown();
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMapPoiPackets,"WowUnreal.UI.MapPoiPackets",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FMapPoiPackets::RunTest(const FString&)
 {

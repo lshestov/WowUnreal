@@ -8,6 +8,19 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 
+namespace
+{
+constexpr uint32 BowOrCrossbow = 15;
+constexpr uint32 TwoHandWeapon = 17;
+constexpr uint32 ThrownWeapon = 25;
+constexpr uint32 RangedRightHand = 26;
+
+bool IsExplicitRangedWeapon(uint32 InventoryType)
+{
+    return InventoryType == BowOrCrossbow || InventoryType == ThrownWeapon || InventoryType == RangedRightHand;
+}
+}
+
 FWowUiDressUpPreview::~FWowUiDressUpPreview() { ReleaseActor(); }
 void FWowUiDressUpPreview::ReleaseActor() { if(Actor.IsValid()) Actor->Destroy(); Actor.Reset(); Dirty=true; }
 void FWowUiDressUpPreview::SetUnit(uint64 UnitGuid) { Guid=UnitGuid; CreatureDisplay=0; Undressed=false; Overrides.Empty(); Dirty=true; if(!Guid) ReleaseActor(); }
@@ -21,15 +34,46 @@ int32 FWowUiDressUpPreview::SlotForType(uint32 Type)
 {
     // Zero-based equipment slots. Nonvisual accessories are accepted by IsDressableItem
     // but do not change a character mesh.
-    static const int32 Slots[]={-1,0,-1,2,3,4,5,6,7,8,9,-1,-1,15,16,17,14,15,-1,18,4,15,16,16,-1,17,17,-1,-1};
+    static const int32 Slots[]={-1,0,-1,2,3,4,5,6,7,8,9,-1,-1,15,16,16,14,15,-1,18,4,15,16,16,-1,15,15,-1,-1};
     return Type<UE_ARRAY_COUNT(Slots)?Slots[Type]:-1;
 }
 void FWowUiDressUpPreview::TryOn(uint32 Id,uint32 Type)
 {
-    const int32 Slot=SlotForType(Type); if(Slot<0) return;
-    Overrides.Add(Slot,Id); if(Type==17) Overrides.Add(16,0); Dirty=true;
+    const int32 Slot = SlotForType(Type);
+    if (Slot < 0) return;
+
+    constexpr int32 MainHand = PlayerField::EQUIPMENT_SLOT_MAINHAND;
+    constexpr int32 OffHand = PlayerField::EQUIPMENT_SLOT_OFFHAND;
+    if (Slot == MainHand || Slot == OffHand)
+    {
+        const int32 OtherHand = Slot == MainHand ? OffHand : MainHand;
+        const auto* Other = Overrides.Find(OtherHand);
+        // Ranged previews occupy one hand and clear its incompatible partner.
+        if (IsExplicitRangedWeapon(Type) || Type == TwoHandWeapon || (Other && IsExplicitRangedWeapon(Other->InventoryType)))
+            Overrides.Add(OtherHand, FItemOverride{});
+    }
+    Overrides.Add(Slot, FItemOverride{Id, Type});
+    Dirty = true;
 }
 void FWowUiDressUpPreview::Dress(bool Dressed) { Undressed=!Dressed; Overrides.Empty(); Dirty=true; }
+
+TMap<int32, uint32> FWowUiDressUpPreview::PreviewItems(const FWowPlayerEntity& Player) const
+{
+    TMap<int32, uint32> Items;
+    if (!Undressed)
+    {
+        for (uint8 Slot = 0; Slot <= PlayerField::EQUIPMENT_SLOT_TABARD; ++Slot)
+        {
+            // The original Dress/RefreshUnit starts in melee pose. A ranged item
+            // appears only when the player explicitly tries it on.
+            if (Slot == PlayerField::EQUIPMENT_SLOT_RANGED) continue;
+            const uint32 Entry = WowVisibleEquipment::GetEntry(Player, Slot);
+            if (Entry) Items.Add(Slot, Entry);
+        }
+    }
+    for (const auto& Override : Overrides) Items.Add(Override.Key, Override.Value.Entry);
+    return Items;
+}
 bool FWowUiDressUpPreview::Rebuild(UWorld* World,FWowLuaContext& Context,FMpqManager* Mpq,FWowAssetCache* Cache,bool Portrait)
 {
     if(Actor.IsValid() && Actor->GetWorld()!=World) ReleaseActor();
@@ -70,25 +114,28 @@ bool FWowUiDressUpPreview::Rebuild(UWorld* World,FWowLuaContext& Context,FMpqMan
     uint32 CurrentHash=HashCombine(GetTypeHash(Player->GetPlayerBytes()),GetTypeHash(Player->GetPlayerBytes2() & 255u));
     CurrentHash=HashCombine(CurrentHash,GetTypeHash(Player->GetRaceId()|(Player->GetGenderId()<<8)));
     for (uint8 Slot=0; Slot<=PlayerField::EQUIPMENT_SLOT_TABARD; ++Slot)
+    {
+        if (Slot == PlayerField::EQUIPMENT_SLOT_RANGED) continue;
         CurrentHash=HashCombine(CurrentHash,WowVisibleEquipment::GetEntry(*Player,Slot));
+    }
     const auto* Guild=Context.ConnectionManager->PacketHandler.Guilds.Find(Player->GetField(PlayerField::GUILD_ID));
     if(Guild) for(uint32 Value:Guild->Emblem) CurrentHash=HashCombineFast(CurrentHash,Value);
     if(CurrentHash!=SourceHash) Dirty=true;
     if(!Dirty) return Actor.IsValid();
     auto* Connection=Context.ConnectionManager;
-    TMap<int32,uint32> Items;
-    if(!Undressed) for(uint8 Slot=0;Slot<=PlayerField::EQUIPMENT_SLOT_TABARD;++Slot)
-    {
-        const uint32 Entry=WowVisibleEquipment::GetEntry(*Player,Slot);
-        if(Entry) Items.Add(Slot,Entry);
-    }
-    for(const auto& Override:Overrides) Items.Add(Override.Key,Override.Value);
+    TMap<int32, uint32> Items = PreviewItems(*Player);
     bool Ready=true;
     for(const auto& Item:Items) if(Item.Value && !Connection->PacketHandler.ItemTemplates.Contains(Item.Value)) { Connection->RequestItemTemplate(Item.Value); Ready=false; }
     if(!Ready) return false;
     // Trying an offhand item replaces a two-hander; trying a two-hander cleared
     // the offhand above. Other slots and previous preview choices are retained.
-    if(Overrides.FindRef(16)) if(const auto* Main=Connection->PacketHandler.ItemTemplates.Find(Items.FindRef(15)); Main && Main->InventoryType==17) Items.Remove(15);
+    constexpr int32 MainHand = PlayerField::EQUIPMENT_SLOT_MAINHAND;
+    constexpr int32 OffHand = PlayerField::EQUIPMENT_SLOT_OFFHAND;
+    if (Overrides.FindRef(OffHand).Entry)
+    {
+        const auto* Main = Connection->PacketHandler.ItemTemplates.Find(Items.FindRef(MainHand));
+        if (Main && Main->InventoryType == TwoHandWeapon) Items.Remove(MainHand);
+    }
     FWowCharacterBuilder::FCharacterParams Params;
     const uint8 Race=Player->GetRaceId(),Gender=Player->GetGenderId();
     Params.Race=static_cast<FWowCharacterBuilder::ERace>(Race); Params.Gender=static_cast<FWowCharacterBuilder::EGender>(Gender);
@@ -113,7 +160,7 @@ bool FWowUiDressUpPreview::Rebuild(UWorld* World,FWowLuaContext& Context,FMpqMan
             case 16: Body.CapeDisplayId=Display; break;
             case 19: Body.TabardDisplayId=Display; break;
             case 13: case 14: case 15: case 17: case 21: case 22: case 23: case 25: case 26:
-                Params.Equipment.Add({Display,Item.Key==16?Attach::LeftHand:Attach::RightHand}); break;
+                Params.Equipment.Add({Display,Item.Key == OffHand ? Attach::LeftHand : Attach::RightHand}); break;
         }
     }
     if(Guild && Items.FindRef(18)==5976) {Body.UseGuildEmblem=true; Body.GuildEmblem={Guild->Emblem[0],Guild->Emblem[1],Guild->Emblem[2],Guild->Emblem[3],Guild->Emblem[4]};}

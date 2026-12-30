@@ -71,6 +71,9 @@ public:
     static AActor* SpawnCharacterWithEquipment(UWorld* World, FMpqManager* Mpq, FWowAssetCache* Cache,
         const FCharacterParams& Params, const FVector& Location, const FRotator& Rotation = FRotator::ZeroRotator);
 
+    /** Map an Item template display and inventory type to character render parameters. */
+    static void AddCharacterEquipment(FCharacterParams& Params, uint32 DisplayId, uint32 InventoryType, uint8 Slot);
+
     /** Spawn a creature/NPC by display ID from CreatureDisplayInfo.dbc */
     static AActor* SpawnCreatureByDisplayId(UWorld* World, FMpqManager* Mpq, FWowAssetCache* Cache,
         uint32 DisplayId, const FVector& Location, const FRotator& Rotation = FRotator::ZeroRotator);

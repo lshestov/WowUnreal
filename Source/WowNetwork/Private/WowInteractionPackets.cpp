@@ -480,7 +480,17 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     if (!R.CanRead(4)) return;
     FWowItemTemplate Item;
     Item.Id = R.ReadU32();
-    if (!Item.Id || (Item.Id & 0x80000000u) || !R.CanRead(12)) return;
+    if (Item.Id & 0x80000000u)
+    {
+        const uint32 Entry = Item.Id & 0x7fffffffu;
+        if (R.Remaining() == 0 && RequestedItems.Contains(Entry) && !ItemTemplates.Contains(Entry))
+        {
+            MissingItemTemplates.Add(Entry);
+            OnItemTemplateReceived.Broadcast(Entry);
+        }
+        return;
+    }
+    if (!Item.Id || !R.CanRead(12)) return;
     Item.Class = R.ReadU32();
     Item.Subclass = R.ReadU32();
     R.Skip(4); // Sound override subclass.
@@ -574,7 +584,9 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     Item.DurationSeconds = R.ReadU32();
     R.Skip(8); // Item limit category, holiday.
 
+    MissingItemTemplates.Remove(Item.Id);
     const auto& Stored=ItemTemplates.Add(Item.Id,MoveTemp(Item));
+    OnItemTemplateReceived.Broadcast(Stored.Id);
     // WatchFrame decides whether to allocate an item button on QUEST_LOG_UPDATE.
     // The item query can finish after the owned stack and quest have arrived.
     const bool bRefreshTracker = Stored.UseSpellId && QuestLog.ContainsByPredicate([&](const auto& Row)

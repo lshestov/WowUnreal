@@ -764,6 +764,53 @@ The offline HUD checks passed 223 steps in 6 sessions. All 590 editor
 tests passed without test warnings. The FrameXML inventory now lists
 199 global names and 54 method names without callable functions in this sample.
 
+### Player appearance, weapon previews and channel lists
+
+[352](../Scripts/Verification/352-observe-player-outfit.json) uses a level
+one human mage observing a human warrior on a second disposable account.
+The native peer controls the warrior. Set the warrior's skin, face,
+hairstyle, hair color and facial hair to 4, 1, 1, 4 and 0 in the offline
+fixture. Pass its verified GUID as `qaOutfitPeerGuid` on both launches.
+The mage starts with no templates for items 38, 39 or 40.
+
+The control client received the right fields but displayed the default
+body and no hair. Its body atlas checksum stayed at FF1BDD81 when the
+warrior removed and re-equipped his shirt. The fixed client showed the
+chosen appearance, trousers, boots and sword. Its atlas matched the
+expected skin and clothing at each step. The checksum changed from
+5D8C8712 to 46955369 and back to 5D8C8712 without moving. Verify
+that the actor and sword disappear on logout and the same GUID returns
+with the same clothes. The test positions the warrior with a horizontal
+offset at the mage's elevation. It does not test foot contact on slopes.
+
+The local and remote models use visible body slots, honoring hidden
+helms and cloaks. Item.dbc can provide an early display, and an incoming
+server template can supersede it. A missing ring template no longer
+delays a local clothing change. The editor checks unavailable custom
+items and late replies. Remote updates process at most four players per
+frame. Check query load and unwanted inventory notifications in crowds.
+
+[353](../Scripts/Verification/353-dressing-room-weapons.json) opens
+the stock dressing room on a dwarf hunter with axe 12282 and gun 2508.
+Inspect the right hand after opening and each Reset. The axe appears
+alone. Trying on the gun replaces the axe. Bow 2504 appears in the left
+hand. Both real weapons stay equipped throughout. No equip or swap
+packet should be sent.
+
+[354](../Scripts/Verification/354-channel-commands.json) uses the stock
+chat box. Check /chatlist locally, /chatwho by name and number and
+/owner. The channel pane shows both names and the owner's crown without
+printing an extra roster in chat. After the other player leaves, a new
+query returns only the owner. AzerothCore can reply with the same 009B
+display flag for both the pane and a chat request. The client tracks
+the outstanding request per channel.
+
+Windows Development 1EAE503202BE passed 96 steps in four sessions
+on the isolated realm and 153 steps in six offline HUD sessions. All
+595 editor tests passed without test warnings. The FrameXML inventory
+now lists 196 global names and 54 method names without callable functions
+in the current sample.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

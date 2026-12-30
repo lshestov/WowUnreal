@@ -45,12 +45,39 @@ bool UWowConnectionManager::JoinChannel(const FString& Name,const FString& Passw
 bool UWowConnectionManager::LeaveChannel(const FString& Name)
 {
     auto* Row=PacketHandler.FindChannel(Name); if(!WorldSocket || State!=EWowSessionState::WorldInGame || !Row || Row->Leaving) return false;
-    TArray<uint8> Data={0,0,0,0}; Text(Data,Row->Name); WorldSocket->SendPacket(0x0098,Data); Row->Leaving=true; Row->RequestAt=FPlatformTime::Seconds(); return true;
+    TArray<uint8> Data={0,0,0,0}; Text(Data,Row->Name); WorldSocket->SendPacket(0x0098,Data); Row->Leaving=true; Row->RequestAt=FPlatformTime::Seconds();
+    Row->bRosterForChat = Row->bChatRosterQueued = false;
+    Row->ChatRoster.Reset();
+    return true;
 }
 bool UWowConnectionManager::RequestChannelRoster(const FString& Name,bool Refresh)
 {
-    auto* Row=PacketHandler.FindChannel(Name); if(!WorldSocket || State!=EWowSessionState::WorldInGame || !Row || Row->Leaving || Row->RosterPending || (Row->RosterKnown && !Refresh)) return false;
+    auto* Row=PacketHandler.FindChannel(Name); if(!WorldSocket || State!=EWowSessionState::WorldInGame || !Row || Row->Leaving || Row->RosterPending || Row->bChatRosterQueued || (Row->RosterKnown && !Refresh)) return false;
     TArray<uint8> Data; Text(Data,Row->Name); WorldSocket->SendPacket(0x03D2,Data); Row->RosterPending=true; Row->RequestAt=FPlatformTime::Seconds(); return true;
+}
+void UWowConnectionManager::RequestChannelChatRoster(const FString& Name)
+{
+    if (!WorldSocket || State != EWowSessionState::WorldInGame) return;
+    FWowChannel* Row = PacketHandler.FindChannel(Name);
+    if (Row)
+    {
+        if (Row->Leaving || Row->bRosterForChat || Row->ChatRoster.IsSet()) return;
+        // AzerothCore uses display-list (1) replies for both opcodes. Only
+        // one request per channel can be in flight when they share this reply.
+        if (Row->RosterPending)
+        {
+            Row->bChatRosterQueued = true;
+            return;
+        }
+        Row->bChatRosterQueued = false;
+        Row->RosterPending = Row->bRosterForChat = true;
+        Row->RequestAt = FPlatformTime::Seconds();
+    }
+    else if (!ValidChannel(Name)) return;
+
+    TArray<uint8> Data;
+    Text(Data, Row ? Row->Name : Name);
+    WorldSocket->SendPacket(0x009A, Data);
 }
 bool UWowConnectionManager::ChannelCommand(uint32 Opcode,const FString& Name,const FString& Argument)
 {
@@ -84,12 +111,25 @@ void FWowPacketHandler::HandleChannelNotify(FPacketReader& R)
         const auto* Pending=ChannelJoins.Find(JoinKey); Notice.Number=Pending?Pending->Number:(Row?Row->Number:Notice.Id==1?1:Notice.Id==2?2:Notice.Id==22?3:FreeNumber(*this)); Notice.Window=Pending?Pending->Window:1;
         if(!Notice.Number) return;
         if(!Row) {FWowChannel New; New.Name=Notice.Channel; New.Number=Notice.Number; Channels.Add(MoveTemp(New)); Row=&Channels.Last();}
-        if(!Row->Name.Equals(Notice.Channel,ESearchCase::IgnoreCase)) {Row->Name=Notice.Channel; Row->Members.Reset(); Row->RosterKnown=Row->RosterPending=false; Row->Count=0;}
+        if (!Row->Name.Equals(Notice.Channel, ESearchCase::IgnoreCase))
+        {
+            Row->Name = Notice.Channel;
+            Row->Members.Reset();
+            Row->RosterKnown = Row->RosterPending = false;
+            Row->bRosterForChat = Row->bChatRosterQueued = false;
+            Row->ChatRoster.Reset();
+            Row->Count = 0;
+        }
         Row->Id=Notice.Id; Row->Number=Notice.Number; Row->Flags=Notice.Flags; Row->Leaving=false; ChannelJoins.Remove(JoinKey);
     }
     if(Row)
     {
         Notice.Number=Row->Number; Notice.Id=Row->Id;
+        if (Notice.Type == 5)
+        {
+            Row->RosterPending = Row->bRosterForChat = Row->bChatRosterQueued = false;
+            Row->ChatRoster.Reset();
+        }
         if(Notice.Type==12) {if(auto* Member=Row->Members.FindByPredicate([&](const FWowChannelMember& M){return M.Guid==Notice.Actor;})) Member->Flags=Notice.Flags;}
         if(Notice.Type==8) {for(auto& Member:Row->Members) {Member.Flags&=~uint8(1); if(Member.Guid==Notice.Actor) Member.Flags|=1;}}
         if(Notice.Type==3 || ((Notice.Type==18 || Notice.Type==20) && Notice.Target==EntityManager.LocalPlayerGuid)) Channels.RemoveAll([&](const FWowChannel& C){return C.Name.Equals(Notice.Channel,ESearchCase::IgnoreCase);});
@@ -100,11 +140,37 @@ void FWowPacketHandler::HandleChannelNotify(FPacketReader& R)
 }
 void FWowPacketHandler::HandleChannelList(FPacketReader& R)
 {
-    if(!R.CanRead(1)) return; R.ReadU8(); FString Name; if(!ReadChannelText(R,Name,100) || !R.CanRead(5)) return;
-    const uint8 Flags=R.ReadU8(); const uint32 Count=R.ReadU32(); if(Count>10000 || R.Remaining()!=int64(Count)*9) return;
-    TArray<FWowChannelMember> Members; Members.Reserve(Count); TSet<uint64> Seen;
-    for(uint32 I=0;I<Count;++I) {FWowChannelMember Member; Member.Guid=R.ReadU64(); Member.Flags=R.ReadU8(); if(!Member.Guid || Seen.Contains(Member.Guid)) return; Seen.Add(Member.Guid); Members.Add(Member);}
-    if(auto* Row=FindChannel(Name)) {Row->Members=MoveTemp(Members); Row->Flags=Flags; Row->Count=Count; Row->RosterKnown=true; Row->RosterPending=false; ++ChannelRevision;}
+    if (!R.CanRead(1)) return;
+    const uint8 Display = R.ReadU8();
+    FString Name;
+    if (Display > 1 || !ReadChannelText(R, Name, 100) || !R.CanRead(5)) return;
+    const uint8 Flags = R.ReadU8();
+    const uint32 Count = R.ReadU32();
+    if (Count > 10000 || R.Remaining() != int64(Count) * 9) return;
+    FWowChannel* Row = FindChannel(Name);
+    if (!Row || Row->Leaving || (!Display && !Row->bRosterForChat)) return;
+
+    TArray<FWowChannelMember> Members;
+    Members.Reserve(Count);
+    TSet<uint64> Seen;
+    for (uint32 Index = 0; Index < Count; ++Index)
+    {
+        const FWowChannelMember Member{R.ReadU64(), R.ReadU8()};
+        if (!Member.Guid || Seen.Contains(Member.Guid)) return;
+        Seen.Add(Member.Guid);
+        Members.Add(Member);
+    }
+    if (Row->bRosterForChat && Count)
+        Row->ChatRoster.Emplace(FWowChannelChatRoster{Members, FPlatformTime::Seconds() + 5.0});
+    if (Display)
+    {
+        Row->Members = MoveTemp(Members);
+        Row->Flags = Flags;
+        Row->Count = Count;
+        Row->RosterKnown = true;
+    }
+    Row->RosterPending = Row->bRosterForChat = false;
+    ++ChannelRevision;
 }
 void FWowPacketHandler::HandleChannelUserList(FPacketReader& R,bool Remove)
 {

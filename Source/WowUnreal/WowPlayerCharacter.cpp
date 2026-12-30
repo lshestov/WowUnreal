@@ -1198,73 +1198,11 @@ bool AWowPlayerCharacter::SetCharacterModelWithEquipment(UWorld* World, FMpqMana
 		Params.BodyEquipment.RaceId = Race;
 		Params.BodyEquipment.Gender = Gender;
 
-		// Map equipment slots based on inventory type
-		// WoW 3.3.5 equipment slots: https://wowdev.wiki/Inventory_type
 		for (const FWowCharacterEquipment& EquipItem : *Equipment)
 		{
-			if (EquipItem.DisplayId > 0)
-			{
-				switch (EquipItem.InventoryType)
-				{
-				case 1:
-					Params.Equipment.Add({uint32(EquipItem.DisplayId), FWowEquipmentManager::EAttachmentPoint::Helmet});
-					break;
-				case 3:
-					Params.Equipment.Add({uint32(EquipItem.DisplayId), FWowEquipmentManager::EAttachmentPoint::RightShoulder});
-					Params.Equipment.Add({uint32(EquipItem.DisplayId), FWowEquipmentManager::EAttachmentPoint::LeftShoulder});
-					break;
-				case 16:
-					Params.BodyEquipment.CapeDisplayId = EquipItem.DisplayId;
-					break;
-				case 4:  // Shirt
-					Params.BodyEquipment.ShirtDisplayId = EquipItem.DisplayId;
-					break;
-				case 5:  // Chest
-					Params.BodyEquipment.ChestDisplayId = EquipItem.DisplayId;
-					Params.BodyEquipment.bIsRobeEquipped = false;
-					break;
-				case 20: // Robe (hides leg geosets)
-					Params.BodyEquipment.ChestDisplayId = EquipItem.DisplayId;
-					Params.BodyEquipment.bIsRobeEquipped = true;
-					break;
-				case 6:  // Waist/Belt
-					Params.BodyEquipment.BeltDisplayId = EquipItem.DisplayId;
-					break;
-				case 7:  // Legs/Pants
-					Params.BodyEquipment.PantsDisplayId = EquipItem.DisplayId;
-					break;
-				case 8:  // Feet/Boots
-					Params.BodyEquipment.BootsDisplayId = EquipItem.DisplayId;
-					break;
-				case 9:  // Wrists/Bracers
-					Params.BodyEquipment.BracersDisplayId = EquipItem.DisplayId;
-					break;
-				case 10: // Hands/Gloves
-					Params.BodyEquipment.GlovesDisplayId = EquipItem.DisplayId;
-					break;
-				case 19: // Tabard
-					Params.BodyEquipment.TabardDisplayId = EquipItem.DisplayId;
-					break;
-				case 13: // One-hand weapon
-				case 15: // Ranged bow/gun
-				case 17: // Two-hand weapon
-				case 21: // Main hand
-				case 22: // Off hand
-				case 14: // Shield
-				case 23: // Held in off hand
-				case 26: // Ranged wand/thrown
-				{
-					FWowCharacterBuilder::FEquipmentSlot Slot;
-					Slot.ItemDisplayId = EquipItem.DisplayId;
-					Slot.AttachPoint = (EquipItem.Slot == 16 || EquipItem.InventoryType == 22 || EquipItem.InventoryType == 14 || EquipItem.InventoryType == 23)
-						? FWowEquipmentManager::EAttachmentPoint::LeftHand
-						: FWowEquipmentManager::EAttachmentPoint::RightHand;
-					Params.Equipment.Add(Slot);
-					break;
-				}
-				}
-				UE_LOG(LogWowPlayerChar, Log, TEXT("  Equip slot: invType=%d displayId=%d"), EquipItem.InventoryType, EquipItem.DisplayId);
-			}
+			if (EquipItem.DisplayId <= 0) continue;
+			FWowCharacterBuilder::AddCharacterEquipment(Params, EquipItem.DisplayId, EquipItem.InventoryType, EquipItem.Slot);
+			UE_LOG(LogWowPlayerChar, Log, TEXT("  Equip slot: invType=%d displayId=%d"), EquipItem.InventoryType, EquipItem.DisplayId);
 		}
 	}
 

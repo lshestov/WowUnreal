@@ -345,14 +345,34 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
         Client->SendQuestAccept(int64(Offer.QuestGiverGuid), int32(Value));
         return Offer.bShareResponseSent;
     }
+#if !UE_BUILD_SHIPPING
+    if (Action == TEXT("outfit_remove_recruits_shirt"))
+    {
+        constexpr uint8 ShirtSlot = PlayerField::EQUIPMENT_SLOT_SHIRT;
+        constexpr uint32 RecruitsShirt = 38;
+        const auto& Entities = Client->PacketHandler.EntityManager;
+        const auto* Player = Entities.GetLocalPlayer();
+        if (Slot != ShirtSlot || Value != RecruitsShirt || !Player || Player->Guid != CharacterGuid ||
+            Player->GetRaceId() != 1 || Player->GetClassId() != 1 || Player->GetGenderId() != 0 ||
+            !Entities.Find(MasterGuid)) return false;
+        const auto* Shirt = Entities.FindItem(Player->GetEquipmentItemGuid(ShirtSlot));
+        if (!Shirt || Shirt->Entry != RecruitsShirt) return false;
+        for (uint8 Index = 0; Index < 16; ++Index)
+        {
+            if (!Player->GetBackpackItemGuid(Index))
+                return Client->SendSwapItem(255, ShirtSlot, 255, 23 + Index);
+        }
+        return false;
+    }
+#endif
     if(Action==TEXT("equip_carried_item"))
     {
         for(const auto* Item:Client->PacketHandler.EntityManager.GetInventoryItems())
         {
             uint8 Bag=0,Position=0;
             if(Item->Entry!=Value || !Client->FindCarriedItemPosition(Item->Guid,Bag,Position)) continue;
-            Client->SendAutoEquipItem(Bag,Position);
-            return true;
+            // A cold item query can defer the request. Retry the step until a packet is actually sent.
+            return Client->SendAutoEquipItem(Bag,Position);
         }
         return false;
     }
@@ -534,6 +554,21 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
             }
             return false;
         }
+        return false;
+    }
+    if (Action == TEXT("join_test_channel") || Action == TEXT("leave_test_channel"))
+    {
+        if (Slot != 0 || Value != 0 || !CharacterGuid || CharacterGuid == MasterGuid) return false;
+        const FString Channel = FString::Printf(TEXT("QaRoster%llu"), CharacterGuid);
+        const auto* Joined = Client->PacketHandler.FindChannel(Channel);
+        if (Action == TEXT("join_test_channel"))
+        {
+            if (Joined) return !Joined->Leaving;
+            Client->JoinChannel(Channel, TEXT("OwnedRosterProbe"));
+            return false;
+        }
+        if (!Joined) return true;
+        Client->LeaveChannel(Channel);
         return false;
     }
     auto& T=Client->PacketHandler.CurrentTrade;
