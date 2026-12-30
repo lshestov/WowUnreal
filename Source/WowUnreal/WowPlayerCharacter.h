@@ -59,6 +59,8 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
     TObjectPtr<UCameraComponent> FollowCamera;
 
+    void SetBarberCameraPose(TOptional<uint16> SeatedAnimation);
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera")
     float MinCameraDistance = 0.0f;
 
@@ -222,6 +224,8 @@ private:
     };
     FCameraHeightBlend CameraPivotHeight;
     FCameraHeightBlend CameraMountLift;
+    TOptional<uint16> BarberCameraPose;
+    bool GetBarberCameraView(FMinimalViewInfo& View) const;
     TOptional<float> DefaultHorizontalCameraFov;
     void RefreshDefaultCameraFieldOfView();
     void SampleFlightLookPitch();

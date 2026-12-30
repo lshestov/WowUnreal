@@ -528,6 +528,7 @@ private:
     friend class FWowMultiCastActionSlotTest;
     friend class FWowActionButtonTransitionTest;
     friend class FWowItemAppearanceQueriesTest;
+    friend class FIdleWowLocalOutfitTest;
     friend class FWowWorldEntryRecoveryTest;
     friend class FWowWorldSocketRecoveryTest;
     friend class AWowLoginTestGameMode;

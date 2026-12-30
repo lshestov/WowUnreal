@@ -664,6 +664,17 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
     if(bUILoaded && LuaVM) WowLuaApi::UpdateMapArt(LuaVM->GetState());
     if(bUILoaded && LuaVM) WowLuaApi::UpdateThreatEvents(LuaVM->GetState());
     if(bUILoaded && LuaVM) WowLuaApi::UpdateVehicleAim(LuaVM->GetState());
+    if (bUILoaded && LuaVM && UIContext && ConnectionManager)
+    {
+        auto& Packets = ConnectionManager->PacketHandler;
+        if (Packets.Barber.Deadline > 0 && FPlatformTime::Seconds() >= Packets.Barber.Deadline)
+            Packets.UpdateBarberShop();
+        if (!Packets.Barber.Events.IsEmpty() || UIContext->bBarberShopOpenPublished != Packets.Barber.Open)
+        {
+            LuaVM->BeginCallback();
+            WowLuaApi::UpdateBarberShopUi(LuaVM->GetState());
+        }
+    }
     if(bUILoaded && CursorRenderer && LuaVM) CursorRenderer->Tick(LuaVM->GetState());
     if(ModelRenderer) ModelRenderer->Tick(World);
     if(bUILoaded && LuaVM) FWowCombatTextUi::Tick(LuaVM->GetState(),World);

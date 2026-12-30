@@ -38,6 +38,7 @@
 #include "Formats/Dbc/CharacterFacialHairStylesDbc.h"
 #include "Formats/Dbc/CharStartOutfitDbc.h"
 #include "Formats/Dbc/CharacterCreationDbc.h"
+#include "Formats/Dbc/BarberShopDbc.h"
 #include "Formats/Dbc/TaxiNodesDbc.h"
 #include "Formats/Dbc/ItemUiDbc.h"
 #include "Formats/Dbc/MapUiDbc.h"
@@ -130,6 +131,7 @@ public:
     FCharacterFacialHairStylesDbc& CharacterFacialHairStyles() { return CharacterFacialHairStylesDbc; }
     FCharStartOutfitDbc& CharStartOutfit() { return CharStartOutfitDbc; }
     const FCharacterCreationDbc& CharacterCreation() const { return CharacterCreationDbc; }
+    const FBarberShopDbc& BarberShop() const { return BarberShopDbc; }
     FTaxiNodesDbc& TaxiNodes() { return TaxiNodesDbc; }
 
     const FMapDbc& Maps() const { return MapDbc; }
@@ -181,6 +183,7 @@ public:
 
 private:
     FCharacterCreationDbc CharacterCreationDbc;
+    FBarberShopDbc BarberShopDbc;
     FMapDbc MapDbc;
     FAreaTableDbc AreaTableDbc;
     FLightDbc LightDbc;

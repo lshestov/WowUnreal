@@ -213,6 +213,9 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_INSTANCE_DIFFICULTY     = 0x033B;
     inline constexpr uint16 SMSG_STANDSTATE_UPDATE       = 0x029D;
     inline constexpr uint16 CMSG_STANDSTATECHANGE        = 0x0101;
+    inline constexpr uint16 CMSG_ALTER_APPEARANCE        = 0x0426;
+    inline constexpr uint16 SMSG_ENABLE_BARBER_SHOP      = 0x0427;
+    inline constexpr uint16 SMSG_BARBER_SHOP_RESULT      = 0x0428;
     inline constexpr uint16 SMSG_CANCEL_COMBAT           = 0x014E;
     inline constexpr uint16 SMSG_PLAY_OBJECT_SOUND       = 0x0278;
     inline constexpr uint16 SMSG_FISH_NOT_HOOKED          = 0x01C8;

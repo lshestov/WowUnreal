@@ -358,6 +358,11 @@ bool FIdleWowMinimumCameraVisibility::RunTest(const FString&)
 void AWowPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
     Super::CalcCamera(DeltaTime, OutResult);
+    if (GetBarberCameraView(OutResult))
+    {
+        ApplyCameraFade(255);
+        return;
+    }
     uint8 Fade = 255;
     if (!ControlledUnitMovement.IsValid() && IsPlayerControlled() && IsLocallyControlled() &&
         CameraBoom && FollowCamera && FollowCamera->IsActive())

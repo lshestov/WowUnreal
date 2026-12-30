@@ -297,6 +297,8 @@ void AWowPlayerCharacter::ApplyHorizontalInput(FVector2D Input, const FRotator& 
 	GetCharacterMovement()->bOrientRotationToMovement = !bIsBackpedaling && !bStrafing;
 	RefreshGroundSpeed();
 	if (Input.IsNearlyZero()) return;
+	if (auto* PlayerController = Cast<AWowGameplayController>(GetController()))
+		PlayerController->CancelBarberShopForMovement();
 
 	if (bIsAutoRunning)
 	{
@@ -402,6 +404,36 @@ double CameraAnimationHeightDelta(const FM2Data& Model, uint16 AnimationId)
     const auto* Sequence = FindSequence(AnimationId);
     return Stand && Sequence ? double(Sequence->BoundsMaxZ) - Stand->BoundsMaxZ : 0.0;
 }
+}
+
+void AWowPlayerCharacter::SetBarberCameraPose(TOptional<uint16> SeatedAnimation)
+{
+    BarberCameraPose = SeatedAnimation;
+}
+
+bool AWowPlayerCharacter::GetBarberCameraView(FMinimalViewInfo& View) const
+{
+    if (!BarberCameraPose.IsSet() || !GetWorld() || !IsLocallyControlled()) return false;
+
+    const FVector Feet = GetActorLocation() - FVector(0, 0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+    const double ModelYard = FWowCoordinate::SCALE * GetMesh()->GetComponentScale().Z;
+    const auto Model = AnimationController ? AnimationController->GetRuntimeModel() : nullptr;
+    const auto* EyeAttachment = Model ? CameraAttachment(*Model, 0x11) : nullptr;
+    const double SeatedEyeHeight = EyeAttachment
+        ? EyeAttachment->Position.Z + 0.097222224 + CameraAnimationHeightDelta(*Model, BarberCameraPose.GetValue())
+        : 1.6;
+    const double Radius = Model && FMath::IsFinite(Model->BoundingSphereRadius) ? Model->BoundingSphereRadius : 1.5;
+    // Keep the portrait between the customer and the counter. Decorative wigs on the
+    // counter are render-only and are invisible to the camera collision sweep.
+    const double Distance = FMath::Clamp(Radius * 0.72, 1.05, 1.35) * ModelYard;
+    const FVector Focus = Feet + FVector(0, 0, FMath::Max(0.9, SeatedEyeHeight) * ModelYard);
+    const FVector Desired = Focus + GetActorForwardVector() * Distance + FVector(0, 0, 0.13 * ModelYard);
+    FHitResult Hit;
+    const FCollisionQueryParams Query(SCENE_QUERY_STAT(BarberShopCamera), false, this);
+    View.Location = GetWorld()->SweepSingleByChannel(Hit, Focus, Desired, FQuat::Identity, ECC_Camera,
+        FCollisionShape::MakeSphere(5.f), Query) ? Hit.Location : Desired;
+    View.Rotation = (Focus - View.Location).GetSafeNormal(UE_SMALL_NUMBER, -GetActorForwardVector()).Rotation();
+    return true;
 }
 
 void AWowPlayerCharacter::FCameraHeightBlend::Reset(double Height)
@@ -536,7 +568,7 @@ void AWowPlayerCharacter::OnLook(const FInputActionValue& Value)
 
 	// Standard UE5: right mouse held = orbit camera
 	APlayerController* PC = Cast<APlayerController>(GetController());
-	if (!PC) return;
+	if (!PC || BarberCameraPose.IsSet()) return;
 
 	if (PC->IsInputKeyDown(EKeys::RightMouseButton))
 	{
@@ -601,6 +633,8 @@ void AWowPlayerCharacter::Jump()
 {
 	auto* Movement = GetCharacterMovement();
 	if (bAwaitingSpiritRelease || bServerSplineMovement || IsMoveInputIgnored() || Movement->MovementMode == MOVE_None) return;
+	if (auto* PlayerController = Cast<AWowGameplayController>(GetController()))
+		PlayerController->CancelBarberShopForMovement();
 	bAscendHeld = true;
 	if (Movement->IsSwimming() || Movement->IsFlying()) return;
 	if (!bCanFly)
@@ -780,6 +814,7 @@ void AWowPlayerCharacter::ApplyCameraZoomPreference()
 
 void AWowPlayerCharacter::OnZoom(const FInputActionValue& Value)
 {
+    if (BarberCameraPose.IsSet()) return;
     const float Minimum = CameraVehicleId ? SeatMinDistance : MinCameraDistance;
     const float Maximum = GetCameraZoomLimit(GetCameraZoomFactor());
     CameraBoom->TargetArmLength = FMath::Clamp(CameraBoom->TargetArmLength - Value.Get<float>() * 50.f, Minimum, Maximum);
@@ -837,7 +872,10 @@ void AWowPlayerCharacter::OnToggleAutoRun()
     if (auto* Mover = ControlledUnitMovement.Get()) { Mover->OnToggleAutoRun(); return; }
     if (bAwaitingSpiritRelease || bServerSplineMovement || IsMoveInputIgnored()) return;
     if (auto* PlayerController = Cast<AWowGameplayController>(GetController()))
+    {
         PlayerController->CancelAutoFollow();
+        if (!bIsAutoRunning) PlayerController->CancelBarberShopForMovement();
+    }
 	bIsAutoRunning = !bIsAutoRunning;
 	if (bIsAutoRunning)
 	{
@@ -1136,9 +1174,8 @@ void AWowPlayerCharacter::SetCharacterModel(UWorld* World, FMpqManager* Mpq, FWo
 			USkeletalMeshComponent* ExtraMesh = TempMeshes[i];
 			if (ExtraMesh && ExtraMesh->GetSkeletalMeshAsset())
 			{
-				// Create a new skeletal mesh component on our character
-				FString ComponentName = FString::Printf(TEXT("CharacterMesh_%d"), i);
-				USkeletalMeshComponent* NewMeshComp = NewObject<USkeletalMeshComponent>(this, *ComponentName);
+				// A recently destroyed component can still own render resources when swapping outfits.
+				USkeletalMeshComponent* NewMeshComp = NewObject<USkeletalMeshComponent>(this);
 				NewMeshComp->SetupAttachment(GetMesh());
 				NewMeshComp->SetSkeletalMesh(ExtraMesh->GetSkeletalMeshAsset());
 				NewMeshComp->SetCastShadow(true);
@@ -1153,7 +1190,7 @@ void AWowPlayerCharacter::SetCharacterModel(UWorld* World, FMpqManager* Mpq, FWo
 				}
 
 				NewMeshComp->RegisterComponent();
-				UE_LOG(LogWowPlayerChar, Log, TEXT("Added additional character mesh component: %s"), *ComponentName);
+				UE_LOG(LogWowPlayerChar, Log, TEXT("Added additional character mesh component: %s"), *NewMeshComp->GetName());
 			}
 		}
 	}
@@ -1337,9 +1374,8 @@ bool AWowPlayerCharacter::ApplyCharacterActor(AActor* TempCharacterActor)
 			USkeletalMeshComponent* ExtraMesh = TempMeshes[i];
 			if (ExtraMesh && ExtraMesh->GetSkeletalMeshAsset())
 			{
-				// Create a new skeletal mesh component on our character
-				FString ComponentName = FString::Printf(TEXT("CharacterMesh_%d"), i);
-				USkeletalMeshComponent* NewMeshComp = NewObject<USkeletalMeshComponent>(this, *ComponentName);
+				// A recently destroyed component can still own render resources when swapping outfits.
+				USkeletalMeshComponent* NewMeshComp = NewObject<USkeletalMeshComponent>(this);
 				NewMeshComp->SetupAttachment(GetMesh());
 				NewMeshComp->SetSkeletalMesh(ExtraMesh->GetSkeletalMeshAsset());
 				NewMeshComp->SetCastShadow(true);
@@ -1354,7 +1390,7 @@ bool AWowPlayerCharacter::ApplyCharacterActor(AActor* TempCharacterActor)
 				}
 
 				NewMeshComp->RegisterComponent();
-				UE_LOG(LogWowPlayerChar, Log, TEXT("Added additional character mesh component: %s"), *ComponentName);
+				UE_LOG(LogWowPlayerChar, Log, TEXT("Added additional character mesh component: %s"), *NewMeshComp->GetName());
 			}
 		}
 	}

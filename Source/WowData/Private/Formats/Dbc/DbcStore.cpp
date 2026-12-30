@@ -555,6 +555,11 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\ChrClasses.dbc"), Parser))
         CharacterCreationDbc.LoadClasses(Parser);
 
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\BarberShopStyle.dbc"), Parser) && BarberShopDbc.LoadStyles(Parser))
+        ++Loaded;
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\gtBarberShopCostBase.dbc"), Parser) && BarberShopDbc.LoadBaseCosts(Parser))
+        ++Loaded;
+
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\CharStartOutfit.dbc"), Parser))
     {
         CharStartOutfitDbc.Load(Parser);

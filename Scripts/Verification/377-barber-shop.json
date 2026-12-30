@@ -1,0 +1,783 @@
+{
+  "qaClass": 1,
+  "qaRace": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "description": "Native chair preview, Reset, Cancel, and free level-one appearance change persisted across relog",
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 120
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "select_entry",
+      "entry": 29142,
+      "timeout": 15
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 300,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitLevel('player')==1 and UnitSex('player')==2 and select(2,UnitClass('player'))=='WARRIOR' and select(2,UnitRace('player'))=='Human'); assert(GetMoney()==0)"
+    },
+    {
+      "op": "lua",
+      "code": "QABarberEvents={}; QABarberWatcher=CreateFrame('Frame'); QABarberWatcher:SetScript('OnEvent',function(_,event) QABarberEvents[event]=(QABarberEvents[event] or 0)+1; print('QA_BARBER_EVENT '..event..' '..QABarberEvents[event]) end); for _,event in ipairs({'BARBER_SHOP_OPEN','BARBER_SHOP_CLOSE','BARBER_SHOP_SUCCESS','BARBER_SHOP_APPEARANCE_APPLIED'}) do QABarberWatcher:RegisterEvent(event) end"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.25
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "preview": false,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-before-haircut",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-open')"
+    },
+    {
+      "op": "frame_camera_target",
+      "gameObjectEntry": 190711,
+      "minYards": 2,
+      "maxYards": 2.95,
+      "distance": 250,
+      "label": "first-chair-range",
+      "timeout": 15
+    },
+    {
+      "op": "click_world_object",
+      "entry": 190711,
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "BarberShopFrame and BarberShopFrame:IsVisible() and QABarberEvents.BARBER_SHOP_OPEN==1 and select(4,GetBarberShopStyleInfo(1)) and GetBarberShopStyleInfo(1)=='Bald' and select(4,GetBarberShopStyleInfo(2)) and select(4,GetBarberShopStyleInfo(3)) and not BarberShopFrameSelector4:IsShown()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetBarberShopTotalCost()==0 and BarberShopFrameOkayButton:IsEnabled()==0 and BarberShopFrameResetButton:IsEnabled()==0)"
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "preview": true,
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "02-chair-original-hair",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-preview')"
+    },
+    {
+      "op": "click_frame",
+      "name": "BarberShopFrameSelector1Next",
+      "nativeMouse": true,
+      "timeout": 8,
+      "label": "salon-18-BarberShopFrameSelector1Next"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "BarberShopFrame:IsVisible() and not select(4,GetBarberShopStyleInfo(1)) and GetBarberShopStyleInfo(1)=='Peasant' and select(4,GetBarberShopStyleInfo(2)) and select(4,GetBarberShopStyleInfo(3)) and GetBarberShopTotalCost()==0 and BarberShopFrameMoneyFrame.staticMoney==0 and BarberShopFrameOkayButton:IsEnabled()==1 and BarberShopFrameResetButton:IsEnabled()==1",
+      "timeout": 8
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "preview": true,
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "03-chair-preview",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-reset')"
+    },
+    {
+      "op": "click_frame",
+      "name": "BarberShopFrameResetButton",
+      "nativeMouse": true,
+      "timeout": 8,
+      "label": "salon-24-BarberShopFrameResetButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "BarberShopFrame:IsVisible() and QABarberEvents.BARBER_SHOP_OPEN==1 and not QABarberEvents.BARBER_SHOP_CLOSE and BarberShopFrameOkayButton:IsEnabled()==0 and BarberShopFrameResetButton:IsEnabled()==0 and GetBarberShopTotalCost()==0 and select(4,GetBarberShopStyleInfo(1)) and GetBarberShopStyleInfo(1)=='Bald' and select(4,GetBarberShopStyleInfo(2)) and select(4,GetBarberShopStyleInfo(3)) and not BarberShopFrameSelector4:IsShown()",
+      "timeout": 8
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "preview": true,
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "04-reset-stays-seated",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-discard-preview')"
+    },
+    {
+      "op": "click_frame",
+      "name": "BarberShopFrameSelector1Next",
+      "nativeMouse": true,
+      "timeout": 8,
+      "label": "salon-30-BarberShopFrameSelector1Next"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "BarberShopFrame:IsVisible() and not select(4,GetBarberShopStyleInfo(1)) and GetBarberShopStyleInfo(1)=='Peasant' and select(4,GetBarberShopStyleInfo(2)) and select(4,GetBarberShopStyleInfo(3)) and GetBarberShopTotalCost()==0 and BarberShopFrameMoneyFrame.staticMoney==0 and BarberShopFrameOkayButton:IsEnabled()==1 and BarberShopFrameResetButton:IsEnabled()==1",
+      "timeout": 8
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "preview": true,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-cancel')"
+    },
+    {
+      "op": "click_frame",
+      "name": "BarberShopFrameCancelButton",
+      "nativeMouse": true,
+      "timeout": 8,
+      "label": "salon-34-BarberShopFrameCancelButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not BarberShopFrame:IsShown() and GetMoney()==0 and QABarberEvents.BARBER_SHOP_CLOSE==1 and not QABarberEvents.BARBER_SHOP_SUCCESS",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 0.75
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "preview": false,
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "05-cancel-restores-world",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-retreat')"
+    },
+    {
+      "op": "remember_position",
+      "timeout": 5
+    },
+    {
+      "op": "input_key",
+      "name": "S",
+      "event": "press",
+      "timeout": 3
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "input_key",
+      "name": "S",
+      "event": "release",
+      "timeout": 3
+    },
+    {
+      "op": "wait_position_changed",
+      "minimumYards": 0.7,
+      "label": "barber-retreat-distance",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-reopen')"
+    },
+    {
+      "op": "frame_camera_target",
+      "gameObjectEntry": 190711,
+      "minYards": 0.7,
+      "maxYards": 2.95,
+      "distance": 250,
+      "label": "second-chair-range",
+      "timeout": 15
+    },
+    {
+      "op": "click_world_object",
+      "entry": 190711,
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "BarberShopFrame:IsVisible() and QABarberEvents.BARBER_SHOP_OPEN==2 and select(4,GetBarberShopStyleInfo(1)) and GetBarberShopStyleInfo(1)=='Bald' and select(4,GetBarberShopStyleInfo(2)) and select(4,GetBarberShopStyleInfo(3)) and not BarberShopFrameSelector4:IsShown()",
+      "timeout": 8
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "preview": true,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-confirm')"
+    },
+    {
+      "op": "click_frame",
+      "name": "BarberShopFrameSelector1Next",
+      "nativeMouse": true,
+      "timeout": 8,
+      "label": "salon-52-BarberShopFrameSelector1Next"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "BarberShopFrame:IsVisible() and not select(4,GetBarberShopStyleInfo(1)) and GetBarberShopStyleInfo(1)=='Peasant' and select(4,GetBarberShopStyleInfo(2)) and select(4,GetBarberShopStyleInfo(3)) and GetBarberShopTotalCost()==0 and BarberShopFrameMoneyFrame.staticMoney==0 and BarberShopFrameOkayButton:IsEnabled()==1 and BarberShopFrameResetButton:IsEnabled()==1",
+      "timeout": 8
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "preview": true,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-apply'); QABarberBeforeApply=QABarberEvents.BARBER_SHOP_APPEARANCE_APPLIED or 0"
+    },
+    {
+      "op": "click_frame",
+      "name": "BarberShopFrameOkayButton",
+      "nativeMouse": true,
+      "timeout": 8,
+      "label": "salon-56-BarberShopFrameOkayButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not BarberShopFrame:IsShown() and GetMoney()==0 and QABarberEvents.BARBER_SHOP_CLOSE==2 and QABarberEvents.BARBER_SHOP_SUCCESS==1 and QABarberEvents.BARBER_SHOP_APPEARANCE_APPLIED==QABarberBeforeApply+1",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "preview": false,
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "06-applied-in-world",
+      "timeout": 8
+    },
+    {
+      "op": "key",
+      "name": "C",
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame and CharacterFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "07-applied-paper-doll",
+      "timeout": 8
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "timeout": 180
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitLevel('player')==1 and UnitSex('player')==2 and select(2,UnitClass('player'))=='WARRIOR' and select(2,UnitRace('player'))=='Human'); assert(GetMoney()==0)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE barber-relog')"
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "preview": false,
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "08-login-position",
+      "timeout": 6
+    },
+    {
+      "op": "input_key",
+      "name": "S",
+      "event": "press",
+      "timeout": 3
+    },
+    {
+      "op": "wait",
+      "seconds": 0.4
+    },
+    {
+      "op": "input_key",
+      "name": "S",
+      "event": "release",
+      "timeout": 3
+    },
+    {
+      "op": "wait",
+      "seconds": 0.75
+    },
+    {
+      "op": "wait_player_appearance",
+      "body": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "rendered": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "preview": false,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "08-relog-world",
+      "timeout": 8
+    },
+    {
+      "op": "key",
+      "name": "C",
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame and CharacterFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "09-relog-paper-doll",
+      "timeout": 8
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "one-native-apply-tx",
+      "direction": "tx",
+      "opcode": "0426",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "one-native-apply-rx",
+      "direction": "rx",
+      "opcode": "0428",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "two-native-chair-opens",
+      "direction": "rx",
+      "opcode": "0427",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "apply-body",
+      "direction": "tx",
+      "opcode": "0426",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-apply",
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "apply-result-body",
+      "direction": "rx",
+      "opcode": "0428",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-apply",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "cancel-stand-tx",
+      "direction": "tx",
+      "opcode": "0101",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-cancel",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "cancel-stand-rx",
+      "direction": "rx",
+      "opcode": "029D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-cancel",
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "barber-open-use",
+      "direction": "tx",
+      "opcode": "00B1",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-open",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "barber-open-enable",
+      "direction": "rx",
+      "opcode": "0427",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-open",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "barber-open-seat",
+      "direction": "rx",
+      "opcode": "029D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-open",
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "barber-reopen-use",
+      "direction": "tx",
+      "opcode": "00B1",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-reopen",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "barber-reopen-enable",
+      "direction": "rx",
+      "opcode": "0427",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-reopen",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "barber-reopen-seat",
+      "direction": "rx",
+      "opcode": "029D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "barber-reopen",
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "barber-preview-no-stand-tx",
+      "direction": "tx",
+      "opcode": "0101",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "barber-preview"
+    },
+    {
+      "name": "barber-preview-no-stand-rx",
+      "direction": "rx",
+      "opcode": "029D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "barber-preview"
+    },
+    {
+      "name": "barber-reset-no-stand-tx",
+      "direction": "tx",
+      "opcode": "0101",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "barber-reset"
+    },
+    {
+      "name": "barber-reset-no-stand-rx",
+      "direction": "rx",
+      "opcode": "029D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "barber-reset"
+    },
+    {
+      "name": "barber-discard-preview-no-stand-tx",
+      "direction": "tx",
+      "opcode": "0101",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "barber-discard-preview"
+    },
+    {
+      "name": "barber-discard-preview-no-stand-rx",
+      "direction": "rx",
+      "opcode": "029D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "barber-discard-preview"
+    },
+    {
+      "name": "barber-confirm-no-stand-tx",
+      "direction": "tx",
+      "opcode": "0101",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "barber-confirm"
+    },
+    {
+      "name": "barber-confirm-no-stand-rx",
+      "direction": "rx",
+      "opcode": "029D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "barber-confirm"
+    }
+  ],
+  "qaRelogPacketFrames": [
+    {
+      "name": "relog-no-alter",
+      "direction": "tx",
+      "opcode": "0426",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "relog-no-shop-enable",
+      "direction": "rx",
+      "opcode": "0427",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "relog-no-shop-result",
+      "direction": "rx",
+      "opcode": "0428",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "qaPosition": {
+    "map": 0,
+    "x": -8744.54,
+    "y": 655.55,
+    "z": 105.2,
+    "facing": 4.98
+  }
+}

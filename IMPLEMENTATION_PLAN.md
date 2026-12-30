@@ -343,7 +343,8 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Creatures made of particles](Docs/InterfaceStatus.md#creatures-made-of-particles). Render the Nagrand gas cloud and two related displays. Verify the hidden trigger and display transitions.
 - [x] [Ignored trades and guild roster updates](Docs/InterfaceStatus.md#ignored-trades-and-guild-roster-updates). Check ignore and unblock in both directions, the initiator's message after retargeting and visible guild membership after removal.
 - [ ] Implement GetRegions and the /fstack tooltip. See [the receiver audit](Docs/FrameXmlMethods-12340.md) for conditional movie, input language and secure header methods.
-- [ ] Restore chair interaction, previews, cancellation and purchases at the barber shop. Check appearance after login.
+- [x] [Barber shop and player appearance](Docs/InterfaceStatus.md#barber-shop-and-player-appearance). Check the chair, selection, reset, cancellation, insufficient funds, free and paid purchases and the new appearance after login.
+- [ ] Restore the Help window and ticket lifecycle. Opening Help reaches missing GetGMStatus and KBSetup_BeginLoading. Check the stuck-character action separately from ticket creation and service availability.
 - [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.
 - [x] [Ground spell indicators](Docs/InterfaceStatus.md#ground-spell-indicators) show the radius and range on terrain and inn floors. Compare the pet spell on open ground with a cast by the rock and record the actual server response. Keep vehicle range and liquid surfaces for a separate check.
 - [x] [Main menu performance tooltip](Docs/InterfaceStatus.md#main-menu-performance-tooltip) updates while open and reports sampled Lua usage including a newly loaded addon.

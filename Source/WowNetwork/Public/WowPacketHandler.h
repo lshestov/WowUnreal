@@ -15,6 +15,7 @@
 #include "WowRealmAddonRules.h"
 #include "WowAuctionHouse.h"
 #include "WowCalendar.h"
+#include "WowBarberSession.h"
 
 struct FSpellDbcEntry;
 
@@ -713,6 +714,14 @@ public:
     void ResetEquipmentSets();
     uint8 GetLocalStandState() const;
     bool RequestLocalStandState(uint8 State);
+    FWowBarberSession Barber;
+    void BeginBarberInteraction(uint64 ChairGuid);
+    void CloseBarberShop();
+    bool CancelBarberShop();
+    bool ApplyBarberStyle();
+    bool ResetBarberShop();
+    bool NextBarberStyle(int32 Slot, bool bBackward);
+    void UpdateBarberShop();
     bool RequestDismount();
     void ResetLocalStandState() { PendingLocalStandState.Reset(); }
     bool SaveEquipmentSet(const FString& Name, const FString& Icon, uint32 IgnoredSlots,
@@ -1742,6 +1751,9 @@ private:
     void HandleAiReaction(FPacketReader& R);
     void HandleAccountDataTimes(FPacketReader& R);
     void HandleStandStateUpdate(FPacketReader& R);
+    void HandleEnableBarberShop(FPacketReader& R);
+    void HandleBarberShopResult(FPacketReader& R);
+    bool CanEditBarberStyle();
     struct FPetNameTarget
     {
         uint64 Guid = 0;

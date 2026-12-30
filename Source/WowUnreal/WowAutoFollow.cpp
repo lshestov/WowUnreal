@@ -92,6 +92,7 @@ void AWowGameplayController::UpdateAutoFollow()
     const double Restart = StartDistance * FMath::Max(1.f, LocalUnit->Movement.RunSpeed / 7.f);
     bAutoFollowMoving = bAutoFollowMoving ? DistanceSquared > FMath::Square(StopDistance)
         : DistanceSquared >= FMath::Square(Restart);
+    if (bAutoFollowMoving) CancelBarberShopForMovement();
     Follower->SetAutoFollowDirection(bAutoFollowMoving ? Offset.GetSafeNormal2D() : FVector::ZeroVector);
 }
 

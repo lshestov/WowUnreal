@@ -404,6 +404,14 @@ void FWowPacketHandler::ApplyUpdateBlock(const FObjectUpdate& Update)
     FWowEntity& Entity = EntityManager.PromoteToTyped(Guid, BaseEntity.TypeMask);
     if (auto* Object = EntityManager.FindGameObject(Guid)) Object->WorldRotation = Update.WorldRotation;
     Entity.ObjectTypeId = Update.ObjectType;
+    if (Entity.IsPlayer())
+    {
+        // A player create omits zero-valued public fields. Materialize those defaults
+        // for its appearance, including when a map transfer retained the local entity.
+        for (const uint16 Field : {PlayerField::BYTES, PlayerField::BYTES_2})
+            if (!Update.Fields.ContainsByPredicate([Field](const auto& Value) { return Value.Key == Field; }))
+                Entity.SetField(Field, 0);
+    }
     Entity.Entry = Entity.GetField(ObjectField::ENTRY);
     Entity.Scale = Entity.GetFieldFloat(ObjectField::SCALE_X);
     if (Entity.Scale == 0.f) Entity.Scale = 1.f;
@@ -444,6 +452,9 @@ void FWowPacketHandler::ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& F
                 Delta == int64(PendingGuildBankMoneyWithdrawal->Amount))
                 PendingGuildBankMoneyWithdrawal->bSawCredit = true;
         }
+        if (bLocalPlayer && Index == PlayerField::BYTES_2 &&
+            Entity.GetFieldByte(Index, 2) != static_cast<uint8>(Field.Value >> 16))
+            bInventoryUpdated = true; // Only the bank bag count belongs to inventory.
         Entity.SetField(Index, Field.Value);
         if (Entity.IsItem() && !Field.Value && Index >= ItemField::ENCHANTMENT_1_1
             && Index <= ItemField::ENCHANTMENT_12_3 && (Index - ItemField::ENCHANTMENT_1_1) % 3 == 0)
@@ -458,7 +469,7 @@ void FWowPacketHandler::ApplyUpdateFields(const TArray<TPair<uint16, uint32>>& F
                 || (Index >= PlayerField::BANK_SLOT_START && Index <= PlayerField::BANK_SLOT_END)
                 || (Index >= PlayerField::BANKBAG_SLOT_1 && Index <= PlayerField::BANKBAG_SLOT_END)
                 || (Index >= PlayerField::KEYRING_SLOT_START && Index <= PlayerField::KEYRING_SLOT_END)
-                || Index == PlayerField::AMMO_ID || Index == PlayerField::BYTES_2);
+                || Index == PlayerField::AMMO_ID);
         bHealthUpdated |= Entity.IsUnit() && (Index == UnitField::HEALTH || Index == UnitField::MAXHEALTH);
         bPowerUpdated |= Entity.IsUnit() && ((Index >= UnitField::POWER1 && Index <= UnitField::POWER7)
             || (Index >= UnitField::MAXPOWER1 && Index <= UnitField::MAXPOWER7));

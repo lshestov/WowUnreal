@@ -1,4 +1,5 @@
 #include "WowGameplayController.h"
+#include "WowPlayerCharacter.h"
 #include "CollisionQueryParams.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -22,6 +23,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Mpq/MpqManager.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "ProceduralMeshComponent.h"
@@ -745,6 +747,8 @@ bool CanHighlightObject(const FWowGameObjectEntity& Object, const FWowPacketHand
     // CGGameObject_C::CanHighlight looks up property 20, distinct from
     // the dynamic flag for quest sparkles and from permission to use a lock.
     const uint8 Type = Object.GetGameObjectType();
+    if (Type == WowGameObjectType::BARBER_CHAIR)
+        return !(Object.GetGameObjectFlags() & InUse) && !HasGameObjectUseRestriction(Object);
     if (Type == WowGameObjectType::FISHING_NODE)
         return OwnsActiveFishingNode(Object, Packets.EntityManager.GetLocalPlayer()) &&
             !(Object.GetGameObjectFlags() & InUse) && !HasGameObjectUseRestriction(Object);
@@ -928,6 +932,12 @@ FVector InteractionFeet(const APawn& Pawn)
     return Feet;
 }
 
+bool InBarberChairRange(const FVector& Feet, const FVector& Seat)
+{
+    // 12340 uses the single chair slot and a strict three-yard limit for the initial click.
+    return FVector::DistSquared(Feet, Seat) < FMath::Square(3. * FWowCoordinate::SCALE);
+}
+
 constexpr double VaultRange = 5. * FWowCoordinate::SCALE;
 }
 
@@ -957,7 +967,9 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     const bool bGuildBank = Type == WowGameObjectType::GUILD_BANK;
     const bool bQuestgiver = Type == WowGameObjectType::QUESTGIVER;
     const bool bFishingNode = Type == WowGameObjectType::FISHING_NODE;
-    if (!bMailbox && !bGuildBank && !bQuestgiver && !bFishingNode && !MayHavePageText(Type) && !IsWorldContainerOrSwitch(Type)) return;
+    const bool bBarberChair = Type == WowGameObjectType::BARBER_CHAIR;
+    if (!bMailbox && !bGuildBank && !bQuestgiver && !bFishingNode && !bBarberChair &&
+        !MayHavePageText(Type) && !IsWorldContainerOrSwitch(Type)) return;
     const auto DisplayError = [this](const TCHAR* Key, const TCHAR* Fallback)
     {
         const auto* Events = UIManager ? UIManager->GetEventSystem() : nullptr;
@@ -966,7 +978,7 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     };
     auto& Packets = ConnectionManager->PacketHandler;
     const auto* Template = Packets.GameObjectTemplates.Find(Entity.Entry);
-    if (!bMailbox && !bGuildBank && !bFishingNode && !Template)
+    if (!bMailbox && !bGuildBank && !bFishingNode && !bBarberChair && !Template)
     {
         Packets.RequestGameObjectTemplate(Entity.Entry, Entity.Guid);
         return;
@@ -981,8 +993,11 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
     const double InteractionRange = bGuildBank ? VaultRange : bFishingNode ? FishingInteractionRange :
         bQuestgiver || Type == WowGameObjectType::TEXT_OBJECT ? ShopInteractionRange : 5. * FWowCoordinate::SCALE;
     const bool bUseDisplayBounds = bGuildBank || bQuestgiver || bFishingNode || bQuestGoober;
-    const FVector PlayerPosition = bUseDisplayBounds ? InteractionFeet(*PlayerPawn) : PlayerPawn->GetActorLocation();
-    const bool bInRange = bUseDisplayBounds
+    const FVector PlayerPosition = bUseDisplayBounds || bBarberChair ? InteractionFeet(*PlayerPawn) : PlayerPawn->GetActorLocation();
+    // The realm checks a barber chair's origin, rather than the edge of its selection box.
+    const bool bInRange = bBarberChair
+        ? InBarberChairRange(PlayerPosition, Actor->GetActorLocation())
+        : bUseDisplayBounds
         ? IsWithinGameObjectDisplayRange(*Actor, GameObjectDisplayBounds.Find(Object.GetGameObjectDisplayId()), PlayerPosition, InteractionRange)
         : GameObjectInteractionBounds(*Actor).ComputeSquaredDistanceToPoint(PlayerPosition) <= FMath::Square(InteractionRange);
     if (!bInRange)
@@ -1016,7 +1031,19 @@ void AWowGameplayController::InteractWithGameObject(const FWowEntity& Entity)
         ConnectionManager->ActivateGuildBank(Entity.Guid);
         return;
     }
-    if (bMailbox)
+    if (bBarberChair)
+    {
+        Packets.UpdateBarberShop();
+        const auto* Self = Packets.EntityManager.GetLocalPlayer();
+        if (!Self || Self->IsDead() || Self->GetMountDisplayId() || Self->Movement.TransportGuid ||
+            Self->GetDisplayId() != Self->GetNativeDisplayId() || Packets.GetActiveMover() != Self->Guid ||
+            Packets.Barber.ChairGuid || Packets.Barber.Open || Packets.Barber.Submitted.IsSet()) return;
+        CancelAutoFollow();
+        if (auto* PlayerCharacter = Cast<AWowPlayerCharacter>(GetPawn())) PlayerCharacter->bIsAutoRunning = false;
+        ConnectionManager->SendGameObjectUse(static_cast<int64>(Entity.Guid));
+        Packets.BeginBarberInteraction(Entity.Guid);
+    }
+    else if (bMailbox)
     {
         UE_LOG(LogWowGameObjectVisuals, Log, TEXT("Opening mailbox guid=%llu entry=%u"), Entity.Guid, Entity.Entry);
         ShowMailbox(static_cast<int64>(Entity.Guid));
@@ -1237,6 +1264,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     const bool bGeneric = Type == WowGameObjectType::GENERIC;
     const bool bQuestgiver = Type == WowGameObjectType::QUESTGIVER;
     const bool bFishingNode = Type == WowGameObjectType::FISHING_NODE;
+    const bool bBarberChair = Type == WowGameObjectType::BARBER_CHAIR;
     const bool IsDuelArbiter=Type==DuelArbiterType;
     const bool bDoor = Type == WowGameObjectType::DOOR;
     const bool IsContainerOrSwitch = IsWorldContainerOrSwitch(Type);
@@ -1284,10 +1312,11 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         return Requirement.X == 1 && Requirement.Y != 0;
     });
     const bool bQuestGoober = Template && IsPageLessQuestGoober(*Template);
-    const bool bExistingSelection = IsMailbox || bGuildBank || bQuestgiver || bFishingNode || IsReadable || IsContainerOrSwitch || bHasItemLock;
+    const bool bExistingSelection = IsMailbox || bGuildBank || bQuestgiver || bFishingNode || bBarberChair ||
+        IsReadable || IsContainerOrSwitch || bHasItemLock;
     const bool bHasSelection = bExistingSelection || bQuestGoober;
     const bool IsSelectable = bHasSelection && !(Entity.GetGameObjectFlags() & NotSelectable) &&
-        (!(bFishingNode || bQuestGoober) || (ConnectionManager && CanHighlightObject(Entity, ConnectionManager->PacketHandler)));
+        (!(bFishingNode || bQuestGoober || bBarberChair) || (ConnectionManager && CanHighlightObject(Entity, ConnectionManager->PacketHandler)));
     const bool HasVisual=DisplayId!=0 && (bHasSelection || bGeneric || Type==SpellFocusType || IsDuelArbiter || bDestructible);
     // ResetAnimState uses the replicated display state. startOpen affects
     // the lock's CheckPropState, not the pose of an already spawned door.
@@ -1513,7 +1542,9 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
         if (IsReadable) Actor->Tags.Add(TEXT("WowReadableObject"));
     }
     // Generic objects can have authored geometry without an interaction box.
-    if (bGeneric || (bExistingSelection && !bFishingNode)) AddGameObjectCollision(*Mesh, *Model);
+    // Barber chairs use a selection shell. Blocking the pawn with the seat mesh
+    // would lift the server's chair teleport out of its seated origin.
+    if (bGeneric || (bExistingSelection && !bFishingNode && !bBarberChair)) AddGameObjectCollision(*Mesh, *Model);
     SyncGameObjectCollision(*Actor, IsSelectable, bSolid, this);
     SpawnedEntityActors.Add(Entity.Guid,Actor);
     if (IsContainerOrSwitch && (Template || bDoor || Type == WowGameObjectType::CHEST))
@@ -1521,7 +1552,7 @@ void AWowGameplayController::SyncGameObjectVisual(const FWowGameObjectEntity& En
     if (bFishingNode) StartFishingAnimation(Entity, *Actor);
     StartGameObjectDespawn(Entity,*Actor);
     UE_LOG(LogWowGameObjectVisuals,Log,TEXT("%s visual guid=%llu entry=%u display=%u model=%s"),
-        bGuildBank?TEXT("Guild vault"):IsMailbox?TEXT("Mailbox"):bQuestgiver?TEXT("Questgiver"):bFishingNode?TEXT("Fishing node"):IsReadable?TEXT("Readable object"):(IsContainerOrSwitch || bGeneric)?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
+        bGuildBank?TEXT("Guild vault"):IsMailbox?TEXT("Mailbox"):bQuestgiver?TEXT("Questgiver"):bFishingNode?TEXT("Fishing node"):bBarberChair?TEXT("Barber chair"):IsReadable?TEXT("Readable object"):(IsContainerOrSwitch || bGeneric)?TEXT("World object"):IsDuelArbiter?TEXT("Duel arbiter"):TEXT("Spell focus"),
         Entity.Guid,Entity.Entry,DisplayId,**Path);
 }
 
@@ -1804,6 +1835,73 @@ bool FIdleWowGameObjectItemTarget::RunTest(const FString&)
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowGameObjectQuestgiver, "WowUnreal.GameObject.Questgiver",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowBarberChairTest, "WowUnreal.GameObject.BarberChair",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+
+bool FIdleWowBarberChairTest::RunTest(const FString&)
+{
+    TestTrue(TEXT("The use radius stops before three yards"),
+        InBarberChairRange(FVector(2.99 * FWowCoordinate::SCALE, 0, 0), FVector::ZeroVector) &&
+        !InBarberChairRange(FVector(0, 3. * FWowCoordinate::SCALE, 0), FVector::ZeroVector));
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) || !Mpq.Initialize(DataPath))
+    {
+        AddError(TEXT("Supply -wowdata=<original Data directory>"));
+        return false;
+    }
+    FWowAssetCache Cache;
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    ON_SCOPE_EXIT
+    {
+        GEngine->DestroyWorldContext(World);
+        World->DestroyWorld(false);
+    };
+
+    auto* Controller = World->SpawnActor<AWowGameplayController>();
+    Controller->CachedMpq = &Mpq;
+    Controller->CachedAssetCache = &Cache;
+    Controller->ConnectionManager = NewObject<UWowConnectionManager>(Controller);
+    auto& Handler = Controller->ConnectionManager->PacketHandler;
+    constexpr uint64 ChairGuid = 0xF11002E8F700D6B5ull;
+    auto& Chair = static_cast<FWowGameObjectEntity&>(Handler.EntityManager.PromoteToTyped(ChairGuid,
+        WowTypeMask::OBJECT | WowTypeMask::GAMEOBJECT));
+    Chair.Entry = 190711;
+    Chair.Movement.Position = FVector(10, -5, 1);
+    Chair.SetField(GameObjectField::DISPLAY_ID, 7896);
+    Chair.SetField(GameObjectField::BYTES_1, ReadyState | (WowGameObjectType::BARBER_CHAIR << 8));
+    Controller->SyncGameObjectVisual(Chair);
+    auto* Actor = Controller->SpawnedEntityActors.FindRef(ChairGuid).Get();
+    if (!TestNotNull(TEXT("The Stormwind chair renders with just replicated display and type"), Actor)) return false;
+    auto* Selection = FindObjectFast<UBoxComponent>(Actor, SelectionName);
+    if (!TestNotNull(TEXT("A selection shell belongs to the chair"), Selection)) return false;
+
+    const FVector Mid = Selection->GetComponentLocation();
+    const auto TraceChair = [Controller, Mid]
+    {
+        return Controller->TraceWorldUnit(Mid + FVector(0, 0, 250), Mid - FVector(0, 0, 250));
+    };
+    TestTrue(TEXT("The chair has a hit target that can highlight"), !Actor->IsHidden() &&
+        CanHighlightObject(Chair, Handler) && TraceChair() == ChairGuid);
+    const auto* Mesh = Cast<UPrimitiveComponent>(Actor->GetRootComponent());
+    TestTrue(TEXT("The selection proxy cannot catch the pawn on the teleport into the seat"),
+        Selection->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Ignore && Mesh &&
+        Mesh->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+
+    Chair.SetField(GameObjectField::FLAGS, NotSelectable);
+    Controller->SyncGameObjectVisual(Chair);
+    TestTrue(TEXT("A disabled chair remains rendered without highlighting or picking"),
+        Controller->SpawnedEntityActors.FindRef(ChairGuid).Get() == Actor && !Actor->IsHidden() &&
+        !CanHighlightObject(Chair, Handler) && TraceChair() == 0);
+    Chair.SetField(GameObjectField::FLAGS, 0);
+    Controller->SyncGameObjectVisual(Chair);
+    TestEqual(TEXT("Clearing the restriction restores selection on the existing chair"), TraceChair(), ChairGuid);
+    return true;
+}
 
 bool FIdleWowGameObjectQuestgiver::RunTest(const FString&)
 {

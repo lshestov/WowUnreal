@@ -83,6 +83,8 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_SPELL_FAILED_OTHER,       &FWowPacketHandler::HandleSpellFailedOther);
     Handlers.Add(WowOpcode::SMSG_CANCEL_COMBAT,            &FWowPacketHandler::HandleCancelCombat);
     Handlers.Add(WowOpcode::SMSG_STANDSTATE_UPDATE,        &FWowPacketHandler::HandleStandStateUpdate);
+    Handlers.Add(WowOpcode::SMSG_ENABLE_BARBER_SHOP,       &FWowPacketHandler::HandleEnableBarberShop);
+    Handlers.Add(WowOpcode::SMSG_BARBER_SHOP_RESULT,       &FWowPacketHandler::HandleBarberShopResult);
     Handlers.Add(WowOpcode::SMSG_INSTANCE_DIFFICULTY,      &FWowPacketHandler::HandleInstanceDifficulty);
     Handlers.Add(WowOpcode::SMSG_PLAY_OBJECT_SOUND,        &FWowPacketHandler::HandlePlayObjectSound);
     Handlers.Add(WowOpcode::SMSG_PLAY_SPELL_VISUAL,         &FWowPacketHandler::HandlePlaySpellVisual);
@@ -325,7 +327,15 @@ FWowPacketHandler::FWowPacketHandler()
 
 void FWowPacketHandler::HandlePacket(uint16 Opcode, const TArray<uint8>& Data)
 {
-    ON_SCOPE_EXIT { if (!DeferredDismounts.IsEmpty()) FinishDeferredDismounts(); };
+    ON_SCOPE_EXIT
+    {
+        if (!DeferredDismounts.IsEmpty()) FinishDeferredDismounts();
+        if ((Barber.ChairGuid || Barber.Submitted.IsSet()) &&
+            (Opcode == WowOpcode::SMSG_UPDATE_OBJECT || Opcode == WowOpcode::SMSG_COMPRESSED_UPDATE_OBJECT ||
+             Opcode == WowOpcode::SMSG_DESTROY_OBJECT || Opcode == WowOpcode::SMSG_STANDSTATE_UPDATE ||
+             Opcode == WowOpcode::MSG_MOVE_TELEPORT_ACK))
+            UpdateBarberShop();
+    };
     // Reject values beyond the opcode range used by the world protocol.
     if (Opcode > 0x0FFF)
     {
@@ -1909,6 +1919,9 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
            MapId, X, Y, Z, Orientation, TransportEntry);
 
     RememberResettableInstance(CurrentMapId, MapId);
+    Barber.Submitted.Reset();
+    Barber.Pending = false;
+    CloseBarberShop();
     ClearInstanceBoot();
     CloseGuildBank();
     DeclineQuestConfirmation();
@@ -2485,6 +2498,8 @@ void FWowPacketHandler::HandleStandStateUpdate(FPacketReader& R)
     const uint8 State = R.ReadU8();
     auto* Player = EntityManager.GetLocalPlayer();
     if (!Player || State>WowStandState::SUBMERGED) return;
+    if (Barber.ChairGuid && State >= WowStandState::SIT_LOW && State <= WowStandState::SIT_HIGH)
+        PendingLocalStandState.Reset();
     if (PendingLocalStandState.IsSet() && PendingLocalStandState.GetValue() == State) PendingLocalStandState.Reset();
     if (Player->GetStandState()==State) return;
     const uint32 Bytes = Player->GetField(UnitField::BYTES_1);

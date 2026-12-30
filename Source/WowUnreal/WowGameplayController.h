@@ -138,7 +138,9 @@ private:
     friend class FIdleWowMountedActors;
     friend class FIdleWowGameObjectDespawnVisual;
     friend class FIdleWowGameObjectQuestgiver;
+    friend class FIdleWowBarberChairTest;
     friend class FIdleWowGameObjectPosedSelection;
+    friend class AWowPlayerCharacter;
     friend class FQueuedMeleeFeedbackTest;
     TSharedPtr<struct FWowGameplayProbe> GameplayProbe;
     bool bGameplayProbeChecked=false;
@@ -517,6 +519,12 @@ private:
     TMap<uint64, FWorldHandEquipment> WorldHandEquipment;
     FTimerHandle LocalPlayerModelRetry;
     TArray<uint32> LocalPlayerAppearance;
+    TArray<uint32> BarberPreviewAppearance;
+    TWeakObjectPtr<AWowPlayerCharacter> BarberCameraPawn;
+    uint32 BarberPresentationRevision = 0;
+    bool IsBarberPreviewFor(const FWowEntity& Entity) const;
+    void UpdateBarberPresentation();
+    void CancelBarberShopForMovement();
     void CacheWorldResources();
 
     // Entity movement interpolation

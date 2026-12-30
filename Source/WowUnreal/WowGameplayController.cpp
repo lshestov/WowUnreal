@@ -8,6 +8,7 @@
 #include "WowOpcodes.h"
 #include "WowLocalMovementTransitions.h"
 #include "WowLocalPlayerModel.h"
+#include "WowBarberShop.h"
 #include "WowPlayerCharacter.h"
 #include "WowUIManager.h"
 #include "WowFrameManager.h"
@@ -1712,6 +1713,7 @@ void AWowGameplayController::Tick(float DeltaTime)
     UpdateDialogEmotes();
 	UpdateLocalSplineMovement(DeltaTime);
     UpdateControlledUnitMovement();
+    UpdateBarberPresentation();
 
     if (AutoFollowGuid)
     {
@@ -1908,6 +1910,9 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 void AWowGameplayController::PrepareCharacterSelect()
 {
+    if (auto* BarberPawn = BarberCameraPawn.Get()) BarberPawn->SetBarberCameraPose({});
+    BarberCameraPawn.Reset();
+    BarberPreviewAppearance.Reset();
     SetGroundSpellReticleState(EGroundSpellReticle::Hidden);
     CancelAutoFollow();
     ClearControlledUnitMovement(false);
@@ -1984,6 +1989,11 @@ void AWowGameplayController::SetSitOrDescendInput(bool bPressed)
 		|| StancePawn->IsMoveInputIgnored() || !Movement->IsMovingOnGround()
 		|| StancePlayer->IsOnTaxi() || (StancePlayer->GetField(UnitField::FLAGS_2) & 1u)) return;
 
+	if (Packets.Barber.ChairGuid || Packets.Barber.Open)
+	{
+		CancelBarberShopForMovement();
+		return;
+	}
 	if (Packets.GetLocalStandState() != WowStandState::STAND)
 	{
 		Packets.RequestLocalStandState(WowStandState::STAND);
@@ -2153,7 +2163,14 @@ void AWowGameplayController::SendMovementUpdate(bool bSendRegularMovement, bool 
 	constexpr uint32 StandOnMove = WowLocalMovement::HorizontalMask | WowMovementFlags::FALLING
 		| WowMovementFlags::SWIMMING | WowMovementFlags::FLYING;
 	if (!Vehicle && !Controlled && (MoveFlags & StandOnMove))
-		ConnectionManager->PacketHandler.RequestLocalStandState(WowStandState::STAND);
+	{
+		auto& Handler = ConnectionManager->PacketHandler;
+		if (!Handler.Barber.ChairGuid && !Handler.Barber.Open)
+			Handler.RequestLocalStandState(WowStandState::STAND);
+		// The initial chair teleport can settle onto the floor without any player input.
+		else if ((MoveFlags & WowLocalMovement::HorizontalMask) || (LocalCharacter && LocalCharacter->IsRealmKnockback()))
+			CancelBarberShopForMovement();
+	}
 	const uint32 ChangedFlags = MoveFlags ^ LastSentMovementFlags;
 	const bool bSwimChanged = (ChangedFlags & WowMovementFlags::SWIMMING) != 0;
 	const bool bStartingFlight = (ChangedFlags & MoveFlags & WowMovementFlags::FLYING) != 0;
@@ -3077,11 +3094,12 @@ void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 	if (!Entity.IsUnit() && !Entity.IsPlayer()) return;
 
 	RemotePlayerSpawnFloorOffsets.Remove(Entity.Guid);
-	// Skip if already spawned
-	if (SpawnedEntityActors.Contains(Entity.Guid)) return;
-
-	if (Entity.IsPlayer()) ObserveRemotePlayerAppearance(Entity);
-	else SpawnEntityModel(Entity);
+	if (Entity.IsPlayer())
+	{
+		ObserveRemotePlayerAppearance(Entity);
+		return;
+	}
+	if (!SpawnedEntityActors.Contains(Entity.Guid)) SpawnEntityModel(Entity);
 }
 
 void AWowGameplayController::OnEntityDeath(uint64 Guid)
@@ -3375,8 +3393,9 @@ void AWowGameplayController::UpdateWorldHandEquipment(const FWowEntity& Entity, 
         const uint32 InventoryType = ServerItem ? ServerItem->InventoryType : DbcItem ? DbcItem->InventoryType : 0;
         const auto Attachment = FWowEquipmentManager::GetWorldHandAttachment(
             Slot, InventoryType, DbcItem ? DbcItem->Sheath : 0, SheathState);
+        const bool bBarberShield = bLocalPlayer && Slot == 1 && InventoryType == 14 && IsBarberPreviewFor(Entity);
         FWowEquipmentManager::UpdateWorldHandSlot(CachedMpq, CachedAssetCache, Mesh, *Model,
-            Equipment.Slots[Slot], DisplayId, Attachment);
+            Equipment.Slots[Slot], bBarberShield ? 0 : DisplayId, Attachment);
         const uint32 Enchantments = Entity.IsPlayer()
             ? Entity.GetField(PlayerField::VISIBLE_ITEM_BASE + 2 * (PlayerField::EQUIPMENT_SLOT_MAINHAND + Slot) + 1) : 0;
         UpdateHandItemVisual(Equipment.Visuals[Slot], Equipment.Slots[Slot], Enchantments);
@@ -4443,12 +4462,13 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
 	if (DisplayOverride)
 	{
 		const TArray<uint32> Appearance = {DisplayOverride};
-		if (Appearance != LocalPlayerAppearance || !PlayerChar->GetMesh()->GetSkeletalMeshAsset())
+		if (Appearance != LocalPlayerAppearance || !BarberPreviewAppearance.IsEmpty() || !PlayerChar->GetMesh()->GetSkeletalMeshAsset())
 		{
 			if (PlayerChar->SetCharacterDisplayModel(World, CachedMpq, CachedAssetCache, DisplayOverride))
 			{
 				ClearWorldHandEquipment(Entity.Guid);
 				LocalPlayerAppearance = Appearance;
+				BarberPreviewAppearance.Reset();
 			}
 		}
 		UpdateWorldHandEquipment(Entity, PlayerChar, true);
@@ -4463,12 +4483,17 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
 	const uint8 WireRace = Entity.GetFieldByte(UnitField::BYTES_0, 0);
 	const uint8 RaceId = WireRace ? WireRace : Cached ? Cached->Race : 1;
 	const uint8 Gender = WowLocalPlayerModel::NativeGender(Entity, Cached ? TOptional<uint8>(Cached->Gender) : TOptional<uint8>());
-	const uint8 SkinColor = Cached ? Cached->Skin : 0;
-	const uint8 Face = Cached ? Cached->Face : 0;
-	const uint8 HairStyle = Cached ? Cached->HairStyle : 0;
-	const uint8 HairColor = Cached ? Cached->HairColor : 0;
-	const uint8 FacialHair = Cached ? Cached->FacialHair : 0;
-
+	// Character enumeration is a bootstrap snapshot. World fields remain authoritative
+	// after a barber update, including when a style or the entire packed field becomes zero.
+	const uint32* AppearanceBytes = Entity.Fields.Find(PlayerField::BYTES);
+	const uint32* AppearanceBytes2 = Entity.Fields.Find(PlayerField::BYTES_2);
+	const bool bBarberPreview = IsBarberPreviewFor(Entity);
+	const auto* Preview = bBarberPreview ? &ConnectionManager->PacketHandler.Barber.Selection.Current : nullptr;
+	const uint8 SkinColor = Preview ? Preview->Skin : AppearanceBytes ? uint8(*AppearanceBytes) : Cached ? Cached->Skin : 0;
+	const uint8 Face = AppearanceBytes ? uint8(*AppearanceBytes >> 8) : Cached ? Cached->Face : 0;
+	const uint8 HairStyle = Preview ? Preview->Hair : AppearanceBytes ? uint8(*AppearanceBytes >> 16) : Cached ? Cached->HairStyle : 0;
+	const uint8 HairColor = Preview ? Preview->Color : AppearanceBytes ? uint8(*AppearanceBytes >> 24) : Cached ? Cached->HairColor : 0;
+	const uint8 FacialHair = Preview ? Preview->Facial : AppearanceBytes2 ? uint8(*AppearanceBytes2) : Cached ? Cached->FacialHair : 0;
 
 	// Only items with body slots can change this mesh. Item.dbc can provide
 	// the initial visual while the authoritative item template is in flight.
@@ -4478,6 +4503,18 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
 	const auto& DbcItems = FDbcStore::Get().ItemUi();
 	for (const uint8 Slot : WowBodyItemVisual::Slots)
 	{
+		if (bBarberPreview && (Slot == PlayerField::EQUIPMENT_SLOT_HEAD || Slot == PlayerField::EQUIPMENT_SLOT_SHOULDERS))
+			continue;
+		if (bBarberPreview && Slot == PlayerField::EQUIPMENT_SLOT_TABARD)
+		{
+			// Temporary 12340 barber bib. The equipped tabard remains in the world fields.
+			FWowCharacterEquipment Bib;
+			Bib.Slot = Slot;
+			Bib.DisplayId = 54559;
+			Bib.InventoryType = 19;
+			Equipment.Add(Bib);
+			continue;
+		}
 		const uint32 Entry = WowVisibleEquipment::GetEntry(Entity, Slot);
 		const auto* Item = Packets.ItemTemplates.Find(Entry);
 		if (Entry && !Item) ConnectionManager->RequestItemTemplate(Entry);
@@ -4496,18 +4533,21 @@ void AWowGameplayController::SetupLocalPlayerCharacterModel(const FWowEntity& En
 		}
 	}
     FWowGuildEmblem Emblem; const FWowGuildEmblem* EmblemPtr=nullptr;
-    if(Entity.GetField(PlayerField::VISIBLE_ITEM_BASE+18*2)==5976)
+    if(!bBarberPreview && Entity.GetField(PlayerField::VISIBLE_ITEM_BASE+18*2)==5976)
     {
         const auto* Guild=ConnectionManager->PacketHandler.Guilds.Find(Entity.GetField(PlayerField::GUILD_ID));
         if(Guild) {Emblem={Guild->Emblem[0],Guild->Emblem[1],Guild->Emblem[2],Guild->Emblem[3],Guild->Emblem[4]}; EmblemPtr=&Emblem; Appearance.Add(Emblem.Hash());}
     }
-	if (Appearance != LocalPlayerAppearance || !PlayerChar->GetMesh()->GetSkeletalMeshAsset())
+	TArray<uint32>& RenderedAppearance = bBarberPreview ? BarberPreviewAppearance : LocalPlayerAppearance;
+	if (Appearance != RenderedAppearance || (!bBarberPreview && !BarberPreviewAppearance.IsEmpty()) ||
+		!PlayerChar->GetMesh()->GetSkeletalMeshAsset())
 	{
 		if (PlayerChar->SetCharacterModelWithEquipment(World,CachedMpq,CachedAssetCache,
 			RaceId,Gender,SkinColor,Face,HairStyle,HairColor,FacialHair,&Equipment,EmblemPtr))
 		{
 			ClearWorldHandEquipment(Entity.Guid);
-			LocalPlayerAppearance=MoveTemp(Appearance);
+			RenderedAppearance = MoveTemp(Appearance);
+			if (!bBarberPreview) BarberPreviewAppearance.Reset();
 		}
 	}
 	UpdateWorldHandEquipment(Entity, PlayerChar, true);

@@ -970,8 +970,8 @@ in Lua bytecode. The original interface declares 897 names in 1,223
 places. Its Lua code writes 876 of those names. Nine others are already
 in the direct-call sample. Use --script-probe and --script-log with
 [374](../Scripts/Verification/374-script-functions-offline.json) for the
-remaining twelve. Ten are functions at runtime. ApplyBarberShopStyle is
-present in the original client and missing here. The other absent name,
+remaining twelve. Ten were functions on BA79E7D7BDB8. The barber shop
+now registers ApplyBarberShopStyle as well. The other absent name,
 CalendarViewEventFrame_OnUpdate, appears only in the original XML.
 A declaration alone does not establish that the handler runs.
 
@@ -1059,6 +1059,48 @@ template. Both remain open and are excluded from the passing counts.
 Windows Development F6C562E37FF5 passed 106 steps in three live sessions,
 67 steps in four offline sessions and 598 editor tests. Each of the
 three display captures contained four emitters and live particles.
+
+### Barber shop and player appearance
+
+Right-clicking a chair uses the original three-yard interaction limit.
+Wait for the server to enable the shop and confirm a chair pose before
+opening Blizzard_BarbershopUI. Changing a selector rebuilds the local
+mesh with a temporary bib. Reset keeps the customer seated and Cancel
+returns to the normal camera and clothing. Both leave the player's
+world fields intact. Movement interrupts the interaction, including a
+late seating reply. Map transfer and logout clear the pending order.
+
+Use [377](../Scripts/Verification/377-barber-shop.json) on an isolated
+realm with the original enUS data. The temporary level-one warrior
+visits the middle Stormwind chair twice. Compare the rendered model
+with the replicated skin, face, hair, color and facial style during
+preview, after Reset and Cancel, after purchase and on the next login.
+The one free order changes Bald to Peasant and sends style IDs 64 and
+85 with color index 0 and no skin change. The server may acknowledge
+the order before standing the player up and replicating the change.
+Send BARBER_SHOP_APPEARANCE_APPLIED only when the new fields match.
+
+[378](../Scripts/Verification/378-barber-cost.json) checks the paid
+service at level 20 with an empty wallet. Inspect the error, retained
+selection and absence of 0426. The same haircut with 1,088 copper
+costs the full balance. The displayed total uses AzerothCore's debit,
+including truncation after combining services. Build 12340 prices a
+Tauren skin change at half the base rate, while this realm charges
+three quarters. The selector cost preserves the original DBC value.
+The Tauren selector and the 20 race and sex combinations are covered
+in the editor.
+
+Windows Development 52EB38CD662A passed 204 steps across five sessions
+with temporary characters, 60 offline HUD steps and 604 editor tests.
+The original inventory fell from 194 to 186 non-function globals.
+The additional XML sample now resolves 11 of 12 named handlers.
+
+A separate negative control on F6C562E37FF5 opened Help with the stock
+micro button. The panel and the Stuck page appeared but HelpFrame.lua
+line 61 and KnowledgeBaseFrame.lua line 48 raised Lua errors. The
+existing GetGMTicket stub also returns without querying the realm.
+The stock /ginfo handler reached a missing GuildInfo in ChatFrame.lua
+line 1921. Both negative controls are excluded from the passing counts.
 
 ## Remaining compatibility work
 

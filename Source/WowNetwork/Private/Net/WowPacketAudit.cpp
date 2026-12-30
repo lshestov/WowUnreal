@@ -203,6 +203,24 @@ namespace WowPacketAudit
             FPacketReader Reader(Payload, PayloadBytes);
             UE_LOG(LogWowPacketAuditMovement, Log, TEXT("set-active-mover guid=%llu"), Reader.ReadU64());
         }
+#if !UE_BUILD_SHIPPING
+        if (Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_ALTER_APPEARANCE && PayloadBytes == 16)
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            const uint32 Hair = Reader.ReadU32(), Color = Reader.ReadU32(), Facial = Reader.ReadU32(), Skin = Reader.ReadU32();
+            UE_LOG(LogWowPacketAuditGameObject, Log, TEXT("barber-order hair=%u color=%u facial=%u skin=%u"),
+                Hair, Color, Facial, Skin);
+        }
+        else if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_BARBER_SHOP_RESULT && PayloadBytes == 4)
+        {
+            FPacketReader Reader(Payload, PayloadBytes);
+            UE_LOG(LogWowPacketAuditGameObject, Log, TEXT("barber-result code=%u"), Reader.ReadU32());
+        }
+        else if (Direction == EDirection::Rx && Opcode == WowOpcode::SMSG_STANDSTATE_UPDATE && PayloadBytes == 1)
+        {
+            UE_LOG(LogWowPacketAuditMovement, Log, TEXT("stand-state pose=%u"), uint32(Payload[0]));
+        }
+#endif
         QuestInteraction(Direction, Opcode, FPacketReader(Payload, PayloadBytes));
         FishingInteraction(Direction, Opcode, FPacketReader(Payload, PayloadBytes));
         if (Direction == EDirection::Tx && Opcode == WowOpcode::CMSG_PET_CAST_SPELL && PayloadBytes >= 18)

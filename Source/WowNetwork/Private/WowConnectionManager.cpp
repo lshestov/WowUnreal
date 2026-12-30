@@ -345,6 +345,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
     PacketHandler.EntityManager.LocalPlayerGuid = static_cast<uint64>(G);
     PacketHandler.ResetLocalSheathRequest();
     PacketHandler.ResetLocalStandState();
+    PacketHandler.Barber = {};
     PacketHandler.CompletedQuests.Reset();
     PacketHandler.QuestLog.Reset();
     PacketHandler.ResetTotems();
@@ -2145,6 +2146,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.ResetSocketGems();
     PacketHandler.ResetThreatState();
     PacketHandler.ResetLocalStandState();
+    PacketHandler.Barber = {};
     RepairCursor = false;
     PacketHandler.GuildCanRepair = false;
     PacketHandler.GuildRepairRequested = false;

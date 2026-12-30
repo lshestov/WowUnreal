@@ -136,6 +136,7 @@ struct FWowLuaContext
     TOptional<bool> LastThreatWarningEnabled;
     uint64 TutorialsShown = 0;
     uint8 InventoryAlerts[12] = {};
+    bool bBarberShopOpenPublished = false;
     uint64 CurrencyPlayer = 0;
     TSet<uint32> CollapsedCurrencyCategories;
     uint64 KnownCurrencies = 0;
@@ -207,6 +208,8 @@ namespace WowLuaApi
     void DispatchInventoryFailure(lua_State* L, const FWowInventoryFailure& Failure);
     bool DispatchItemBindPrompt(lua_State* L, EWowItemBindPrompt Prompt, uint32 Index);
     void RegisterTrainerApi(lua_State* L);
+    void RegisterBarberShopApi(lua_State* L);
+    void UpdateBarberShopUi(lua_State* L);
     void RegisterTradeSkillApi(lua_State* L);
     bool TryOpenTradeSkill(lua_State* L, uint32 Spell);
     void UpdateTradeSkill(lua_State* L);

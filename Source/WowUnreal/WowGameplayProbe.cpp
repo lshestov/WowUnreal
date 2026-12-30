@@ -5533,6 +5533,25 @@ struct FWowGameplayProbe
             }
             Done=true;
         }
+        else if (Op == TEXT("wait_player_appearance"))
+        {
+            // Compare replicated customization with the most recent successful local mesh build.
+            const auto* Player = Handler.EntityManager.GetLocalPlayer();
+            const bool bPreview = Step->GetBoolField(TEXT("preview"));
+            const auto& Model = bPreview ? C.BarberPreviewAppearance : C.LocalPlayerAppearance;
+            const auto& Body = Step->GetArrayField(TEXT("body"));
+            const auto& Rendered = Step->GetArrayField(TEXT("rendered"));
+            if (!Player || Model.Num() < 8 || Body.Num() != 5 || Rendered.Num() != 5 ||
+                C.IsBarberPreviewFor(*Player) != bPreview || C.BarberPreviewAppearance.IsEmpty() == bPreview) return;
+            Done = true;
+            for (int32 Part = 0; Part < 5; ++Part)
+            {
+                const uint8 Value = Part == 4 ? Player->GetFieldByte(PlayerField::BYTES_2, 0)
+                    : Player->GetFieldByte(PlayerField::BYTES, Part);
+                if (Value != Body[Part]->AsNumber() || Model[Part + 3] != Rendered[Part]->AsNumber())
+                    Done = false;
+            }
+        }
         else if (Op == TEXT("wait_sheath_mode"))
         {
             const auto* Player = Handler.EntityManager.GetLocalPlayer();
