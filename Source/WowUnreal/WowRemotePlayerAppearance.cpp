@@ -118,7 +118,7 @@ void AWowGameplayController::RefreshRemotePlayerModel(const FWowEntity& Entity)
         {
             Model->WaitingFor.AddUnique(Entry);
             RemotePlayerItemWaiters.AddUnique(Entry, Entity.Guid);
-            ConnectionManager->RequestItemTemplate(Entry);
+            ConnectionManager->RequestItemTemplate(Entry, /*bAppearanceOnly=*/true);
             bComplete &= Visual.IsSet();
         }
     }

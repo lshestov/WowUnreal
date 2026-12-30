@@ -55,6 +55,8 @@ class WOWNETWORK_API UWowConnectionManager : public UObject
 {
     GENERATED_BODY()
 public:
+    UWowConnectionManager();
+
     enum class ESelectionRelation : uint8
     {
         None,
@@ -269,6 +271,8 @@ public:
 
     /** Auto-equip an inventory item from the specified bag/slot. */
     bool SendAutoEquipItem(uint8 SourceBag, uint8 SourceSlot);
+    void AwaitBagEquipTemplate(uint8 SourceBag, uint8 SourceSlot, uint64 ItemGuid);
+    bool CancelDeferredEquipment();
     bool SendSwapItem(uint8 SourceBag, uint8 SourceSlot, uint8 DestinationBag, uint8 DestinationSlot);
     void SendAutoEquipItemToSlot(uint8 SourceBag, uint8 SourceSlot, uint64 ItemGuid, uint8 DestinationSlot);
     FOnWowItemBindPrompt OnItemBindPrompt;
@@ -401,7 +405,7 @@ public:
     void SendQuestRequestReward(uint64 NpcGuid, uint32 QuestId);
     void SendQuestAbandon(uint32 QuestId);
     void SendLootMoney();
-    void RequestItemTemplate(uint32 ItemId);
+    void RequestItemTemplate(uint32 ItemId, bool bAppearanceOnly = false);
     void RequestQuestTemplate(uint32 QuestId);
     int32 GetBonusActionOffset() const;
     static constexpr int32 ActionBarPageCount = 6;
@@ -519,6 +523,7 @@ private:
     friend class FWowIndexedItemTooltipTest;
     friend class FWowMultiCastActionSlotTest;
     friend class FWowActionButtonTransitionTest;
+    friend class FWowItemAppearanceQueriesTest;
     friend class FWowWorldEntryRecoveryTest;
     friend class FWowWorldSocketRecoveryTest;
     friend class AWowLoginTestGameMode;
@@ -616,11 +621,38 @@ private:
         uint64 PlayerGuid = 0, SourceGuid = 0, DestinationGuid = 0, TargetGuid = 0;
         uint32 Index = 0, SpellId = 0, TargetMask = 0, GlyphSocket = 0;
         uint8 SourceBag = 255, SourceSlot = 0, DestinationBag = 255, DestinationSlot = 0;
+        uint64 EquipmentSourceContainer = 0, EquipmentDestinationContainer = 0, EquipmentBanker = 0;
+        bool bDeferredEquipment = false;
+        bool IsSameEquipmentAction(const FPendingItemBinding& Other) const
+        {
+            return Operation == Other.Operation && SourceGuid == Other.SourceGuid && DestinationGuid == Other.DestinationGuid &&
+                SourceBag == Other.SourceBag && SourceSlot == Other.SourceSlot &&
+                DestinationBag == Other.DestinationBag && DestinationSlot == Other.DestinationSlot;
+        }
     };
+    struct FEquipmentTemplateWait
+    {
+        FPendingItemBinding Request;
+        uint64 BindingGuid = 0;
+        uint32 Entry = 0;
+        double Deadline = 0;
+        bool bFromBagClick = false;
+        bool bHadCursor = false;
+    };
+    TOptional<FEquipmentTemplateWait> DeferredEquipment;
+    TOptional<FPendingItemBinding> LastResumedEquipment;
+    double LastResumedEquipmentUntil = 0;
+    bool bFinishingDeferredEquipment = false;
     TOptional<FPendingItemBinding> PendingItemBinding;
     uint32 NextItemBindingIndex = 0x80000000u;
     bool AwaitItemBinding(FPendingItemBinding Request, uint64 BindingGuid, uint32 Bonding);
     void FinishItemBinding(FPendingItemBinding Request, bool bAccept);
+    uint64 EquipmentSlotContainer(uint8 Bag, uint8 Slot) const;
+    bool EquipmentSlotsMatch(const FPendingItemBinding& Request) const;
+    bool CanResumeEquipment(const FEquipmentTemplateWait& Wait) const;
+    void ResumeEquipmentAfterInventoryUpdate();
+    bool TryEquipmentAction(FPendingItemBinding Request, uint64 BindingGuid, bool bFromBagClick = false);
+    void WriteEquipmentAction(const FPendingItemBinding& Request);
     void SendResolvedItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
         uint64 TargetGuid, uint32 TargetMask, uint32 GlyphSocket);
     void WriteItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,

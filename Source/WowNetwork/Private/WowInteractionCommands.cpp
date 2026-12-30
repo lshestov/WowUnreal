@@ -113,11 +113,19 @@ void UWowConnectionManager::SendQuestAbandon(uint32 Quest)
         }
 }
 
-void UWowConnectionManager::RequestItemTemplate(uint32 Id)
+void UWowConnectionManager::RequestItemTemplate(uint32 Id, bool bAppearanceOnly)
 {
-    if (!Id || PacketHandler.ItemTemplates.Contains(Id) || PacketHandler.RequestedItems.Contains(Id) || GetState()!=EWowSessionState::WorldInGame) return;
+    if (!Id || PacketHandler.ItemTemplates.Contains(Id) || GetState() != EWowSessionState::WorldInGame) return;
+
+    // A real consumer can join a pending appearance query without sending it twice.
+    if (!bAppearanceOnly) PacketHandler.AppearanceOnlyItemQueries.Remove(Id);
+    if (PacketHandler.RequestedItems.Contains(Id)) return;
+
     PacketHandler.RequestedItems.Add(Id);
-    TArray<uint8> Data; Append(Data,Id); SendRawPacket(WowOpcode::CMSG_ITEM_QUERY_SINGLE,Data);
+    if (bAppearanceOnly) PacketHandler.AppearanceOnlyItemQueries.Add(Id);
+    TArray<uint8> Data;
+    Append(Data, Id);
+    SendRawPacket(WowOpcode::CMSG_ITEM_QUERY_SINGLE, Data);
 }
 
 int32 UWowConnectionManager::GetBonusActionOffset() const

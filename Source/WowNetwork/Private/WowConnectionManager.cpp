@@ -28,6 +28,11 @@ namespace
 
 void UWowConnectionManager::SetState(EWowSessionState S)
 {
+    if (S != EWowSessionState::WorldInGame)
+    {
+        CancelDeferredEquipment();
+        LastResumedEquipment.Reset();
+    }
     State = S;
     OnStateChanged.Broadcast(S);
 }
@@ -139,6 +144,12 @@ void UWowConnectionManager::SelectRealm(int32 I)
     WorldSocket->OnPacket.BindWeakLambda(this, [this, Source = WorldSocket.Get()](uint16 Opcode, const TArray<uint8>& Data)
     {
         if (WorldSocket.Get() != Source) return;
+        if (Opcode == WowOpcode::SMSG_TRANSFER_PENDING && (Data.Num() == 4 || Data.Num() == 12))
+        {
+            LastResumedEquipment.Reset();
+            ClearPendingItemBinding();
+            if (WorldSocket.Get() != Source) return;
+        }
         // Intercept char create/delete results
         if(Opcode==0x004C && Data.Num()>=5)
         {
@@ -418,7 +429,12 @@ void UWowConnectionManager::SendMovement(int32 Opcode, const FVector& Position, 
 
 void UWowConnectionManager::RequestLogout()
 {
-    if(WorldSocket && State==EWowSessionState::WorldInGame) WorldSocket->SendPacket(0x004B,{});
+    if (const auto Socket = WorldSocket; Socket && State == EWowSessionState::WorldInGame)
+    {
+        ClearPendingItemBinding();
+        if (WorldSocket == Socket && State == EWowSessionState::WorldInGame)
+            Socket->SendPacket(0x004B, {});
+    }
 }
 
 void UWowConnectionManager::CancelLogout()
@@ -2064,6 +2080,8 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 void UWowConnectionManager::ResetCharacterState()
 {
     PendingItemBinding.Reset();
+    CancelDeferredEquipment();
+    LastResumedEquipment.Reset();
     PacketHandler.CurrentDuel.Clear();
     PacketHandler.Calendar = {};
     PacketHandler.ResetLocalSheathRequest();

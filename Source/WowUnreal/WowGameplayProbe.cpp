@@ -8,6 +8,7 @@
 #include "WowInventoryManager.h"
 #include "WowLuaVM.h"
 #include "WowFrameManager.h"
+#include "WowEventSystem.h"
 #include "WowWorldCollision.h"
 #include "WowWorldManager.h"
 #include "WowOutdoorWaterSubsystem.h"
@@ -1196,6 +1197,84 @@ struct FWowGameplayProbe
     }
 
 #if !UE_BUILD_SHIPPING
+    static constexpr uint32 ColdShirtEntry = 38;
+    uint64 ColdShirtGuid = 0;
+    uint8 ColdShirtBagIndex = 0;
+
+    bool PrepareColdStarterShirt(AWowGameplayController& C, UWowConnectionManager& Connection, const FString& FrameName)
+    {
+        const auto Realms = Connection.GetCachedRealms();
+        if (ColdShirtGuid || Realms.Num() != 1 || Realms[0].Address != TEXT("127.0.0.1") || Realms[0].Port != 8085 ||
+            !Connection.GetAccountName().StartsWith(TEXT("QA_UI_")) || !Connection.GetCharacterName().StartsWith(TEXT("Uiq")) ||
+            Connection.GetState() != EWowSessionState::WorldInGame || Connection.HasCursorPayload() ||
+            Connection.HasPendingItemSpell() || Connection.HasPendingWorldItemSpell()) return false;
+        auto& Handler = Connection.PacketHandler;
+        const auto* Player = Handler.EntityManager.GetLocalPlayer();
+        if (!Player || Player->GetRaceId() != 1 || Player->GetClassId() != 1 || Player->GetGenderId() != 0 ||
+            Player->GetEquipmentItemGuid(PlayerField::EQUIPMENT_SLOT_SHIRT) || Handler.CurrentTrade.bTradeOpen ||
+            Handler.Merchant.Open || Handler.CurrentMailboxGuid || Handler.CurrentBankerGuid || Handler.GuildBankOpen)
+            return false;
+
+        auto* Frames = C.UIManager->GetFrameManager();
+        const auto* Events = C.UIManager->GetEventSystem();
+        const int64 Button = Frames->FindFrame(FrameName);
+        if (!Events || Button < 0 || !Frames->IsFrameDrawn(Button) || !FrameName.StartsWith(TEXT("ContainerFrame")) ||
+            Frames->HitTestFrames(SlateClickPoint.X, SlateClickPoint.Y) != Button ||
+            !Frames->IsFrameClickRegistered(Button, TEXT("RightButton"), false) ||
+            Frames->IsFrameClickRegistered(Button, TEXT("RightButton"), true)) return false;
+        const int64 Bag = Frames->GetParentHandle(Button);
+        const int32 Slot = Events->GetFrameID(Button);
+        if (Bag < 0 || Events->GetFrameID(Bag) != 0 || Slot < 1 || Slot > 16) return false;
+
+        const auto* Shirt = Handler.EntityManager.FindItem(Player->GetBackpackItemGuid(Slot - 1));
+        const auto* Cached = Handler.ItemTemplates.Find(ColdShirtEntry);
+        if (!Shirt || Shirt->Entry != ColdShirtEntry || Shirt->GetOwnerGuid() != Player->Guid ||
+            Shirt->GetStackCount() != 1 || Shirt->GetItemFlags() & (1u | 8u) ||
+            !Cached || Cached->InventoryType != 4 || Cached->Bonding != 0) return false;
+
+        ColdShirtGuid = Shirt->Guid;
+        ColdShirtBagIndex = Slot - 1;
+        // A parsed template proves that the warm request completed. Forget just
+        // this template and its deduplication marker before the registered up-click.
+        Handler.ItemTemplates.Remove(ColdShirtEntry);
+        Handler.RequestedItems.Remove(ColdShirtEntry);
+        const auto Proof = MakeShared<FJsonObject>();
+        Inspections->SetObjectField(TEXT("coldShirt"), Proof);
+        const bool bCached = Handler.ItemTemplates.Contains(ColdShirtEntry);
+        const bool bRequested = Handler.RequestedItems.Contains(ColdShirtEntry);
+        Proof->SetBoolField(TEXT("cachedBeforeClick"), bCached);
+        Proof->SetBoolField(TEXT("requestedBeforeClick"), bRequested);
+        Handler.OnOpcodeReceived.AddWeakLambda(&C, [&Handler, Proof](uint16 Opcode)
+        {
+            if (Opcode != WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE || Proof->HasField(TEXT("receivedAt"))) return;
+            const auto* Template = Handler.ItemTemplates.Find(ColdShirtEntry);
+            if (!Template || Template->InventoryType != 4 || Template->Bonding != 0) return;
+            Proof->SetNumberField(TEXT("receivedAt"), FPlatformTime::Seconds());
+            UE_LOG(LogTemp, Log, TEXT("QA_COLD_SHIRT received %u"), ColdShirtEntry);
+        });
+        UE_LOG(LogTemp, Log, TEXT("QA_COLD_SHIRT armed %u %llu %d %d %d"),
+            ColdShirtEntry, ColdShirtGuid, Slot, int32(bCached), int32(bRequested));
+        return !bCached && !bRequested;
+    }
+
+    bool ObserveColdStarterShirt(const UWowConnectionManager& Connection, double Now)
+    {
+        const auto& Handler = Connection.PacketHandler;
+        const TSharedPtr<FJsonObject>* Proof = nullptr;
+        double ReceivedAt = 0;
+        if (!ColdShirtGuid || !Inspections->TryGetObjectField(TEXT("coldShirt"), Proof) ||
+            !(*Proof)->TryGetNumberField(TEXT("receivedAt"), ReceivedAt) || Now - ReceivedAt < 1.0) return false;
+        const auto* Player = Handler.EntityManager.GetLocalPlayer();
+        if (!Player) return false;
+        const bool bInBackpack = Player->GetBackpackItemGuid(ColdShirtBagIndex) == ColdShirtGuid;
+        const bool bEquipped = Player->GetEquipmentItemGuid(PlayerField::EQUIPMENT_SLOT_SHIRT) == ColdShirtGuid;
+        (*Proof)->SetBoolField(TEXT("inOriginalBackpackSlot"), bInBackpack);
+        (*Proof)->SetBoolField(TEXT("equippedSameItem"), bEquipped);
+        UE_LOG(LogTemp, Log, TEXT("QA_COLD_SHIRT observed %llu %d %d"),
+            ColdShirtGuid, int32(bInBackpack), int32(bEquipped));
+        return true;
+    }
+
     bool ClickForeignFishingBobber(AWowGameplayController& C, const FWowUiTestPeer& FishingPeer, const FString& Label)
     {
         auto& Observing = C.ConnectionManager->PacketHandler;
@@ -2269,6 +2348,10 @@ struct FWowGameplayProbe
         {
             Done = ObserveRemotePlayerPose(C, *Step, Now);
             if (!Failure.IsEmpty()) { Finish(C, false); return; }
+        }
+        else if (Op == TEXT("qa_cold_shirt_observe"))
+        {
+            Done = ObserveColdStarterShirt(*Connection, Now);
         }
         else if (Op == TEXT("qa_guild_sync"))
         {
@@ -5751,6 +5834,16 @@ struct FWowGameplayProbe
                 return;
             }
             if (GFrameCounter == DialogPressFrame) return;
+#if !UE_BUILD_SHIPPING
+            bool bColdStarterShirt = false;
+            if (Step->TryGetBoolField(TEXT("coldStarterShirt"), bColdStarterShirt) && bColdStarterShirt &&
+                (!bRightClick || !PrepareColdStarterShirt(C, *Connection, Name)))
+            {
+                Failure = TEXT("Cold starter shirt fixture requires the owned shirt in the exact right-clicked backpack slot");
+                Finish(C, false);
+                return;
+            }
+#endif
             if (!RouteViewportClick(C, false, bRightClick))
             {
                 Failure = FString::Printf(TEXT("Slate did not handle a mouse release at '%s'"), *Name);

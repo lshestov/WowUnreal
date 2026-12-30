@@ -371,7 +371,13 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
         {
             uint8 Bag=0,Position=0;
             if(Item->Entry!=Value || !Client->FindCarriedItemPosition(Item->Guid,Bag,Position)) continue;
-            // A cold item query can defer the request. Retry the step until a packet is actually sent.
+            // The test peer polls this command. Resolve the template before dispatch so it
+            // cannot enqueue a deferred user action and then wait for a second dispatch.
+            if (!Client->PacketHandler.ItemTemplates.Contains(Item->Entry))
+            {
+                Client->RequestItemTemplate(Item->Entry);
+                return false;
+            }
             return Client->SendAutoEquipItem(Bag,Position);
         }
         return false;

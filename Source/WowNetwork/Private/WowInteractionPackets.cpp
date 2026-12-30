@@ -486,6 +486,7 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
         if (R.Remaining() == 0 && RequestedItems.Contains(Entry) && !ItemTemplates.Contains(Entry))
         {
             MissingItemTemplates.Add(Entry);
+            AppearanceOnlyItemQueries.Remove(Entry);
             OnItemTemplateReceived.Broadcast(Entry);
         }
         return;
@@ -584,6 +585,7 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     Item.DurationSeconds = R.ReadU32();
     R.Skip(8); // Item limit category, holiday.
 
+    const bool bAppearanceOnly = AppearanceOnlyItemQueries.Remove(Item.Id) != 0;
     MissingItemTemplates.Remove(Item.Id);
     const auto& Stored=ItemTemplates.Add(Item.Id,MoveTemp(Item));
     OnItemTemplateReceived.Broadcast(Stored.Id);
@@ -598,6 +600,9 @@ void FWowPacketHandler::HandleItemQueryResponse(FPacketReader& R)
     bool LootChanged=false;
     for (auto& LootItem : Loot.Items) if (LootItem.ItemId==Stored.Id) { LootItem.Name=Stored.Name; LootItem.Quality=Stored.Quality; LootChanged=true; }
     if (LootChanged) {++Loot.Revision; OnLootOpened.Broadcast(Loot.Guid,Loot.Type,Loot.Gold,Loot.Items);}
-    OnPlayerInventoryUpdate.Broadcast();
+    // A stack can enter a local bag while an appearance request is in flight.
+    // Consult current owned slots even if no UI consumer requested the stack yet.
+    if (!bAppearanceOnly || EntityManager.HasInventoryItemEntry(Stored.Id, CurrentBankerGuid != 0))
+        OnPlayerInventoryUpdate.Broadcast();
     if (bRefreshTracker) OnQuestLogChanged.Broadcast();
 }

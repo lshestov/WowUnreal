@@ -490,6 +490,7 @@ public:
     uint64 LearnedDanceMoves = 0;
     TSet<uint32> RequestedItems;
     TSet<uint32> MissingItemTemplates;
+    TSet<uint32> AppearanceOnlyItemQueries;
     DECLARE_MULTICAST_DELEGATE_OneParam(FOnItemTemplateReceived, uint32);
     FOnItemTemplateReceived OnItemTemplateReceived;
     TMap<uint32,FWowItemTemplate> ItemTemplates;

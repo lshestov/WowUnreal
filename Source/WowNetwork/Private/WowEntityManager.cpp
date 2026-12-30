@@ -1,18 +1,49 @@
 #include "WowEntityManager.h"
 
+namespace
+{
+bool VisitInventoryItems(const FWowEntityManager& Entities, bool bIncludeBank, bool bIncludeSpecialSlots,
+    TFunctionRef<bool(const FWowItemEntity&)> Visit)
+{
+    const auto* Player = Entities.GetLocalPlayer();
+    if (!Player) return false;
+
+    const auto VisitGuid = [&](uint64 Guid)
+    {
+        const auto* Item = Entities.FindItem(Guid);
+        return Item && Visit(*Item);
+    };
+    const int32 SlotLimit = bIncludeSpecialSlots ? 150 : 74;
+    for (int32 Slot = 0; Slot < SlotLimit; ++Slot)
+    {
+        if ((Slot >= 39 && Slot < 74 && !bIncludeBank) || (Slot >= 74 && Slot < 86)) continue;
+        const uint64 Guid = Player->GetField64(PlayerField::INV_SLOT_HEAD + Slot * 2);
+        if (VisitGuid(Guid)) return true;
+
+        if ((Slot >= 19 && Slot <= 22) || (bIncludeBank && Slot >= 67 && Slot <= 73))
+            if (const auto* Bag = Entities.FindContainer(Guid))
+                for (int32 Index = 0; Index < Bag->GetNumSlots(); ++Index)
+                    if (VisitGuid(Bag->GetItemGuidAtSlot(Index))) return true;
+    }
+    return false;
+}
+}
+
 TArray<const FWowItemEntity*> FWowEntityManager::GetInventoryItems(bool IncludeBank, bool IncludeSpecialSlots) const
 {
-    TArray<const FWowItemEntity*> Items; const auto* Player=GetLocalPlayer(); if(!Player) return Items;
-    const auto Add=[&](uint64 Guid) { if(const auto* Item=FindItem(Guid)) Items.AddUnique(Item); };
-    const int32 SlotLimit = IncludeSpecialSlots ? 150 : 74;
-    for(int32 Slot=0;Slot<SlotLimit;++Slot)
+    TArray<const FWowItemEntity*> Items;
+    VisitInventoryItems(*this, IncludeBank, IncludeSpecialSlots, [&](const FWowItemEntity& Item)
     {
-        if((Slot>=39 && Slot<74 && !IncludeBank) || (Slot>=74 && Slot<86)) continue;
-        const uint64 Guid=Player->GetField64(PlayerField::INV_SLOT_HEAD+Slot*2); Add(Guid);
-        if((Slot>=19 && Slot<=22) || (IncludeBank && Slot>=67 && Slot<=73))
-            if(const auto* Bag=FindContainer(Guid)) for(int32 I=0;I<Bag->GetNumSlots();++I) Add(Bag->GetItemGuidAtSlot(I));
-    }
+        Items.AddUnique(&Item);
+        return false;
+    });
     return Items;
+}
+
+bool FWowEntityManager::HasInventoryItemEntry(uint32 Entry, bool bIncludeBank) const
+{
+    return Entry && VisitInventoryItems(*this, bIncludeBank, true,
+        [Entry](const FWowItemEntity& Item) { return Item.GetField(ObjectField::ENTRY) == Entry; });
 }
 
 namespace

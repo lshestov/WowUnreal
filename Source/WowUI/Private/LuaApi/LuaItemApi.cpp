@@ -815,6 +815,11 @@ int Use(lua_State* L)
     }
     const bool bGift = Item && Item->IsWrapped();
     if (!bGift && Item && WowLuaApi::UsePetitionItem(C, Item->Guid, Item->Entry, T)) return 0;
+    if (!bGift && Item && !T)
+    {
+        C->ConnectionManager->AwaitBagEquipTemplate(B, S, Item->Guid);
+        return 0;
+    }
     if (!bGift && T && T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item->Guid, T->StartQuest);
     else if (!bGift && T && (T->PageText || Item->HasLetterText())) C->ConnectionManager->SendReadItem(B, S, Item->Guid);
     else if (!bGift && T && T->Class == 6) C->ConnectionManager->PacketHandler.SetAmmo(Item->Entry);

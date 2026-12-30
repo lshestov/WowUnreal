@@ -811,6 +811,37 @@ on the isolated realm and 153 steps in six offline HUD sessions. All
 now lists 196 global names and 54 method names without callable functions
 in the current sample.
 
+### Equipping an item before the template arrives
+
+[355](../Scripts/Verification/355-cold-shirt.json) starts with the human
+warrior's shirt in his backpack. The test removes the cached record and
+completed request marker for item 38 just before the stock button receives
+a single right-button release. It leaves the bag item, its GUID and the
+server response intact. The control client sent 0056 and received 0058.
+The same shirt remained in the bag. The updated client followed the reply
+with exactly one 010A and displayed the same item in the shirt slot.
+
+An equipment action waiting for a template expires in ten seconds.
+Check the player, slots, containers, bank and cursor again on completion.
+The editor tests cover dismissing the action, moving the item, a missing
+template reply, world transfer, duplicates and the bind confirmation.
+The live shirt was unbound. Verify /equip, action buttons and use of
+consumables separately.
+
+[356](../Scripts/Verification/356-observer-bags.json) repeats the
+[observer setup](#player-appearance-weapon-previews-and-channel-lists)
+and counts BAG_UPDATE between peer arrival and targeting. In both
+sessions three clothing replies reached the client and the observer
+received zero bag events in that interval. A local consumer can join
+an in-flight appearance request. Its reply must still notify the local
+inventory. The same applies if the item enters a local bag while the
+request is pending. The editor tests cover both orderings. Repeat under
+crowd load to measure the number of unique requests and frame cost.
+
+Windows Development D4F50E83A6C1 passed 77 steps across 4 live sessions
+and 153 steps in six offline HUD sessions. All 596 editor tests passed
+without test warnings. The FrameXML inventory is unchanged.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and
