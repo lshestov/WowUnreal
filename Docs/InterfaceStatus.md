@@ -1553,7 +1553,7 @@ The reference for these checks is build 12340, particularly TradeSkillFrame, Spe
 | [Switching professions](../Scripts/Verification/411-profession-switch.json) | A smith at 75 selected Wrist from the slot menu, searched for Bracers and switched to Cooking at 36 and back. The stock panel restored the learned recipes and closed on the next use. |
 | [First Aid](../Scripts/Verification/192-first-aid-single-and-batch.json) and [tooltips](../Scripts/Verification/256-recipe-tooltips.json) | One bandage followed by a batch of three each received a server item notification. The output and reagent tooltips retained their own quantities. |
 
-The editor checks include WowUnreal.Hud.ProfessionTools, FirstAid, ProfessionTooltips and StockInlineLabels. The client scenarios use temporary characters on a disposable realm. They do not cover every recipe, linked views, vellum or every locale.
+The editor checks include WowUnreal.Hud.ProfessionTools, FirstAid, ProfessionTooltips and StockInlineLabels. The client scenarios use temporary characters on a disposable realm. See [profession links](#profession-links-in-chat) for read-only lists. Separate checks remain for uncommon recipes, vellum and additional locales.
 
 ## Exit Game and Logout
 
@@ -1670,6 +1670,104 @@ the empty trade with one 011C. The network peer observes all three states.
 `WowUnreal.Network.TradeProposalReplies` also checks the busy response
 during loss of control and for a dead or ghost sender, plus ignore-list
 precedence and late open-window packets.
+
+## Chat language selection and comprehension
+
+The original chat menu reads the default language from the character's
+race and lists available languages in Languages.dbc order. Learning a
+language, gaining or losing comprehension and switching characters can
+change the list. Losing the local player clears its cached list silently.
+The next available list triggers `LANGUAGE_LIST_CHANGED`. The client
+resolves language names for `SendChatMessage` and also accepts numeric
+language IDs.
+
+The receiver checks learned language spells, the applicable race and
+class rows, skill ranks, bonuses and comprehension auras. Full
+comprehension preserves the text and hyperlinks. With less than full
+skill the client removes markup, then selects words from LanguageWords.dbc
+before delivering the message to Lua. Universal messages and AddOn
+traffic bypass substitution. While the language data loads the original
+message remains intact.
+
+Use temporary characters and the enUS data from build 12340.
+
+- [Dwarf hunter](../Scripts/Verification/432-dwarf-chat-language.json) and
+  [Forsaken warrior](../Scripts/Verification/433-forsaken-chat-language.json)
+  choose Dwarvish and Gutterspeak respectively in the stock submenu.
+  Each then switches back to Common or Orcish. Check the two outgoing
+  0095 messages and the languages of both echoes. Only the non-default
+  language gets a bracketed prefix.
+- [One item link in two languages](../Scripts/Verification/434-foreign-chat-links.json)
+  uses one human listener and one dwarf sender. Use an isolated fixture that sets
+  the secondary character to race 3 and class 3 before creation. The
+  generic secondary character is a human mage and cannot run this case.
+  Cross-faction chat must be off. The sender says the same line in Dwarvish and Common. Both
+  incoming packets contain the original item link, with language IDs 6
+  and 7 respectively. The listener sees `Mitta Mitta Frean GA` followed
+  by one space for the first line. Only the second link can open the
+  Linen Cloth tooltip for item 2589.
+- `WowUnreal.UI.ChatLanguagePackets` also exercises an Orc, learned and
+  unlearned speech, partial skill, name and ID arguments, malformed
+  markup, a multibyte boundary, the GM flag and an aura change.
+
+### Menu captions and shortcut columns
+
+A button caption without an explicit point follows the left, right or
+center alignment of the normal font. Apply that font even on buttons
+without textures before the menu measures the label. Changing the state
+can change the text color without moving the label. The right-aligned
+shortcut remains independent. Check Battleground and Macro in the two
+language menu captures. `WowUnreal.Hud.ButtonCaptionAnchors` also covers
+an explicit point in XML and moving a caption from Lua.
+
+### Item links before the template arrives
+
+In the two-player chat check the first click on Linen Cloth sends 0056.
+The open tooltip needs the 0058 result even if the pointer never moves.
+Keep the original item fields while waiting and rebuild the visible
+tooltip once from the received template. The title must say Linen Cloth
+and the returned link must retain its level 10 field. Changing the
+tooltip to a different item cancels the pending refresh. The editor
+checks also add an extra line after the refresh and verify that the
+client does not rebuild the tooltip again.
+
+## Profession links in chat
+
+The profession window and the second result of `GetSpellLink` share
+a link for eligible skill lines. The bit positions follow the first
+contiguous block in SkillLineAbility.dbc, including duplicate spell IDs
+for different classes. The link encodes six entries per character,
+starting at the low bit. For First Aid the opening ability and Linen
+Bandage produce `FAAAAA` for a mage. The opener and Heavy Linen Bandage
+produce `JAAAAA` for a mage and `BAAAIA` for a death knight.
+
+Opening the link displays a read-only list. The recipes and rank come
+from the link. Materials and tools come from the viewer's inventory.
+The owner name can arrive later. Even a link to the current player
+cannot start a craft or resume a series. Opening the learned profession
+again restores the local list. Filters persist within one profession.
+
+[First Aid links](../Scripts/Verification/435-profession-links.json)
+uses two temporary mages. The first inserts a link with the stock button
+and whispers it to the second. The second whispers a controlled Heavy
+Linen Bandage list with its own GUID. Check that the received link opens
+the other list, hides both craft buttons and sends no 012E on an explicit
+`DoTradeSkill`. Reopen the local list and make one Linen Bandage. One
+012E and a 0166 must accompany the change from four pieces of Linen Cloth
+to three and from zero bandages to one.
+
+`WowUnreal.Hud.ProfessionLinks` also checks malformed payloads, different
+class rows, the player's own link, a delayed name and a replacement spell
+set of the same size.
+
+The link button uses the active chat edit box. An ordinary FrameXML button
+can receive a mouse press through the game viewport. Keep the active chat
+editor focused across that press so the click script can insert the link.
+An explicit request to clear focus or transfer it to another field takes
+precedence. [Active chat focus](../Scripts/Verification/436-active-chat-focus.json)
+checks an ordinary click, insertion in the middle of a draft, the new caret
+position and a transfer to a different edit box. Run this case in the
+offline HUD with native mouse input.
 
 ## Remaining compatibility work
 

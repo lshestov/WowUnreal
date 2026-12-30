@@ -415,7 +415,9 @@ int SpellLink(lua_State* L)
     }
     const FString Link = FString::Printf(TEXT("|cff71d5ff|Hspell:%u|h[%s]|h|r"), Id, *Spell->SpellName);
     lua_pushstring(L, TCHAR_TO_UTF8(*Link));
-    lua_pushnil(L);
+    const FString TradeLink = WowLuaApi::TradeSkillListLink(L, Id);
+    if (TradeLink.IsEmpty()) lua_pushnil(L);
+    else lua_pushstring(L, TCHAR_TO_UTF8(*TradeLink));
     return 2;
 }
 

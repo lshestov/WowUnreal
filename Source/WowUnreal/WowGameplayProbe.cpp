@@ -3526,11 +3526,55 @@ struct FWowGameplayProbe
             }
 #endif
             else if(Op==TEXT("peer_target")) {if(Peer && Peer->Ready() && Handler.EntityManager.Find(Peer->Guid())) {C.SetTarget(Peer->Guid()); Done=true;}}
+#if !UE_BUILD_SHIPPING
+            else if (Op == TEXT("peer_test_language_say"))
+            {
+                bool bLanguagePair = false;
+                double Language = 0;
+                const auto* Listener = Handler.EntityManager.GetLocalPlayer();
+                const auto* Speaker = Peer && Peer->Ready() ? Peer->Get()->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
+                if (!Spec->TryGetBoolField(TEXT("qaLanguagePair"), bLanguagePair) || !bLanguagePair ||
+                    PeerIndex != 0 || !FounderGuids.IsEmpty() || !Listener || !Speaker ||
+                    Listener->GetRaceId() != 1 || Speaker->GetRaceId() != 3 || Speaker->GetClassId() != 3 ||
+                    (Listener->GetField(PlayerField::FLAGS) & 0x8) || (Speaker->GetField(PlayerField::FLAGS) & 0x8) ||
+                    !Handler.EntityManager.FindPlayer(Speaker->Guid) ||
+                    !Peer->Get()->PacketHandler.EntityManager.FindPlayer(Listener->Guid) ||
+                    Peer->Get()->PacketHandler.CurrentMapId != Handler.CurrentMapId ||
+                    !Step->TryGetNumberField(TEXT("language"), Language) || (Language != 6 && Language != 7))
+                {
+                    Failure = TEXT("Language SAY requires the owned non-GM human listener and dwarf hunter peer");
+                    Finish(C, false);
+                    return;
+                }
+                const FString Label = Language == 6 ? TEXT("dwarvishWire") : TEXT("commonWire");
+                const FString Line = TEXT("Trade |cffffffff|Hitem:2589:0:0:0:0:0:0:0:10|h[Linen Cloth]|h|r 42!");
+                Handler.OnChatMessage.AddWeakLambda(&C, [Guid = Speaker->Guid, Label, Line, Report = Inspections]
+                    (uint8 Type, uint32 WireLanguage, uint64 Sender, const FString&, const FString& Body,
+                        const FString&, uint32, uint32)
+                {
+                    if (Type != 1 || Sender != Guid || Report->HasField(Label)) return;
+                    const auto Row = MakeShared<FJsonObject>();
+                    Row->SetStringField(TEXT("senderGuid"), FString::Printf(TEXT("%llu"), Sender));
+                    Row->SetNumberField(TEXT("language"), WireLanguage);
+                    Row->SetBoolField(TEXT("unchangedTestLine"), Body == Line);
+                    Report->SetObjectField(Label, Row);
+                });
+                Peer->Get()->SendChatMessage(Line, 1 /* SAY */, {}, int32(Language));
+                Done = true;
+            }
+#endif
             else if (Op == TEXT("peer_whisper"))
             {
                 if (Peer && Peer->Ready())
                 {
-                    Peer->Get()->SendChatMessage(Step->GetStringField(TEXT("text")), 7 /* WHISPER */, Connection->GetCharacterName());
+                    FString Text, Global;
+                    if (Step->TryGetStringField(TEXT("textFromGlobal"), Global))
+                    {
+                        Text = C.UIManager->GetLuaVM()->GetGlobalString(Global);
+                        if (Text.IsEmpty()) return;
+                    }
+                    else Text = Step->GetStringField(TEXT("text"));
+                    Peer->Get()->SendChatMessage(Text, 7 /* WHISPER */, Connection->GetCharacterName());
                     Done = true;
                 }
             }

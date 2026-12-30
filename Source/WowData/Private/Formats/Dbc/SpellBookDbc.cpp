@@ -8,6 +8,7 @@ bool FSpellBookDbc::LoadSkills(const FDbcParser& P)
     {
         FWowSkillLine S; S.Id=P.GetUInt(I,0); S.Category=P.GetUInt(I,1); S.Name=P.GetString(I,3); S.Icon=P.GetUInt(I,37);
         S.Description=P.GetString(I,20);
+        S.bCanLink = P.GetFieldCount() >= 56 && P.GetUInt(I,55) != 0;
         for (uint32 Column = 38; Column < 54 && Column < P.GetFieldCount(); ++Column)
         {
             S.AlternateVerb = P.GetString(I, Column);
@@ -30,12 +31,25 @@ bool FSpellBookDbc::LoadAbilities(const FDbcParser& P)
 {
     if(!P.IsValid() || P.GetFieldCount()<5) return false;
     BySpell.Reset();
+    BySkillInLinkOrder.Reset();
+    uint32 PreviousSkill = MAX_uint32;
+    TArray<FWowSkillAbility>* LinkBlock = nullptr;
     for(uint32 I=0; I<P.GetRecordCount(); ++I)
     {
         FWowSkillAbility A; A.Skill=P.GetUInt(I,1); A.Spell=P.GetUInt(I,2); A.RaceMask=P.GetUInt(I,3); A.ClassMask=P.GetUInt(I,4);
         A.TrivialRankHigh = P.GetUInt(I, 10);
         A.TrivialRankLow = P.GetUInt(I, 11);
         BySpell.FindOrAdd(A.Spell).Add(A);
+        // Stock trade links address the first contiguous block for each skill.
+        // Its DBC row positions include openers and class-specific duplicates.
+        if (PreviousSkill != A.Skill)
+        {
+            PreviousSkill = A.Skill;
+            const auto* Skill = Skills.Find(A.Skill);
+            LinkBlock = Skill && Skill->bCanLink && !BySkillInLinkOrder.Contains(A.Skill)
+                ? &BySkillInLinkOrder.Add(A.Skill) : nullptr;
+        }
+        if (LinkBlock) LinkBlock->Add(A);
     }
     return true;
 }

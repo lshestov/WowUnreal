@@ -190,6 +190,7 @@ struct FWowLuaContext
     bool bWorldItemTargetUnderPointer = false;
     FString CursorTexture;
     bool CursorHidden=false,SoftwareCursorVisible=false;
+    TArray<uint32> PublishedChatLanguages;
 };
 
 namespace WowLuaApi
@@ -200,6 +201,7 @@ namespace WowLuaApi
     bool PushClassInfo(lua_State* L, uint8 ClassId);
     void RegisterItemApi(lua_State* L);
     void UpdateInventoryAlerts(lua_State* L);
+    WOWUI_API void UpdateChatLanguages(lua_State* L);
     void UpdateCurrencyState(lua_State* L);
     void RegisterSocketingApi(lua_State* L);
     void UpdateSocketing(lua_State* L);
@@ -216,6 +218,8 @@ namespace WowLuaApi
     void UpdateBarberShopUi(lua_State* L);
     void RegisterTradeSkillApi(lua_State* L);
     bool TryOpenTradeSkill(lua_State* L, uint32 Spell);
+    bool TryOpenTradeSkillLink(lua_State* L, const FString& Link);
+    FString TradeSkillListLink(lua_State* L, uint32 Spell);
     void UpdateTradeSkill(lua_State* L);
     void NotifyTradeSkillCast(lua_State* L, uint32 Spell, uint8 Counter, bool bSuccess);
     void RegisterEquipmentSetApi(lua_State* L);

@@ -724,6 +724,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdateUnitReactions(LuaVM->GetState());
         WowLuaApi::UpdateCharacterStats(LuaVM->GetState());
         WowLuaApi::UpdateSkillPanel(LuaVM->GetState());
+        WowLuaApi::UpdateChatLanguages(LuaVM->GetState());
         WowLuaTickets::Update(LuaVM->GetState());
         WowLuaApi::UpdateMultiCastBar(LuaVM->GetState());
         WowLuaApi::UpdateMinimapState(LuaVM->GetState());

@@ -1,0 +1,143 @@
+{
+  "description": "Use two live disposable world connections to compare the same item-linked Dwarvish and Common SAY on the human listener.",
+  "qaLanguagePair": true,
+  "qaGm": false,
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaPeer": true,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 4,
+  "peerOffset": 4,
+  "peerLevel": 10,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "owned-dwarvish-say",
+      "phase": "pair-dwarvish",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "owned-common-say",
+      "phase": "pair-common",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "linked-item-request",
+      "phase": "pair-link",
+      "direction": "tx",
+      "opcode": "0056",
+      "minCount": 1
+    },
+    {
+      "name": "linked-item-reply",
+      "phase": "pair-link",
+      "direction": "rx",
+      "opcode": "0058",
+      "minCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('player'):match('^Uiq') and GetDefaultLanguage()=='Common' and GetNumLanguages()==1 and GetLanguageByIndex(1)=='Common' and ChatFrame1:IsVisible()",
+      "timeout": 12
+    },
+    {
+      "op": "peer_start",
+      "timeout": 85
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "timeout": 20
+    },
+    {
+      "op": "peer_target",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAUiPeerName:match('^Uiq') and QAUiPeerName~=UnitName('player') and UnitName('target')==QAUiPeerName and select(2,UnitRace('target'))=='Dwarf'",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAItemSpeech='Trade |cffffffff|Hitem:2589:0:0:0:0:0:0:0:10|h[Linen Cloth]|h|r 42!'\nQAUnknownSpeech=\"Mitta Mitta Frean GA \"\nQAHeard={}\nlocal events=CreateFrame('Frame',nil,UIParent)\nevents:RegisterEvent('CHAT_MSG_SAY')\nevents:SetScript('OnEvent',function(_,_,text,sender,language)\n  if sender==QAUiPeerName then QAHeard[#QAHeard+1]={text=text,language=language} end\nend)\nQALastChat=ChatFrame1:GetNumMessages()\nfunction QAPeerRow(label)\n  for i=ChatFrame1:GetNumMessages(),QALastChat+1,-1 do\n    local line=ChatFrame1:GetMessageInfo(i)\n    if line and line:find(QAUiPeerName,1,true) and line:find(label,1,true) then return line end\n  end\nend\nfunction QAUnclear()\n  local row=QAPeerRow('Mitta Mitta Frean GA')\n  return #QAHeard==1 and QAHeard[1].language=='Dwarvish' and QAHeard[1].text==QAUnknownSpeech\n     and row and row:find('[Dwarvish]',1,true) and not row:find('|Hitem:',1,true)\nend\nfunction QAUnderstood()\n  local row=QAPeerRow('Linen Cloth')\n  return #QAHeard==2 and QAHeard[2].language=='Common' and QAHeard[2].text==QAItemSpeech\n     and row and row:find('|Hitem:2589:',1,true) and not row:find('[Common]',1,true)\nend\nprint('QA_MOVE pair-dwarvish')"
+    },
+    {
+      "op": "peer_test_language_say",
+      "language": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAUnclear()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-foreign-dwarvish"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE pair-common')"
+    },
+    {
+      "op": "peer_test_language_say",
+      "language": 7
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAUnderstood()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-dwarvish-and-common"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE pair-link')"
+    },
+    {
+      "op": "click_link",
+      "name": "ChatFrame1",
+      "data": "item:2589:0:0:0:0:0:0:0:10",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemInfo(2589)=='Linen Cloth'",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local name,link=ItemRefTooltip:GetItem() return ItemRefTooltip:IsVisible() and name=='Linen Cloth' and link and link:find('item:2589:0:0:0:0:0:0:0:10|h',1,true) and ItemRefTooltipTextLeft1:GetText()=='Linen Cloth' end)()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "03-understood-link-open"
+    },
+    {
+      "op": "peer_cleanup",
+      "timeout": 70
+    }
+  ]
+}

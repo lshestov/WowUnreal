@@ -10,6 +10,7 @@
 #include "WowAnimationController.h"
 #include "WowEventSystem.h"
 #include "WowChatColors.h"
+#include "WowChatLanguage.h"
 #include "Coord/WowCoordinate.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Formats/Dbc/SpellDbc.h"
@@ -1500,6 +1501,52 @@ static int L_GetScreenHeight(lua_State* L)
 }
 
 // ─── Chat ─────────────────────────────────────────────────────────────────────
+namespace
+{
+uint32 DefaultChatLanguage(const FWowPlayerEntity* Player)
+{
+    const uint8 Race = Player ? Player->GetRaceId() : 1;
+    if (const auto* Entry = FDbcStore::Get().ChrRaces().GetById(Race))
+        return Entry->BaseLanguage;
+    // Keep chat packet defaults in test and offline contexts without DBC data.
+    return (Race == 1 || Race == 3 || Race == 4 || Race == 7 || Race == 11) ? 7 : 1;
+}
+
+TArray<uint32> KnownChatLanguages(lua_State* L, const FWowPlayerEntity& Player)
+{
+    TArray<uint32> Known;
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->ConnectionManager) return Known;
+    const auto Ranks = WowChatLanguage::SkillRanks(Player, Context->ConnectionManager->PacketHandler.KnownSpells);
+    for (const auto& Language : FDbcStore::Get().ChatLanguages())
+        if (Ranks.Contains(Language.Id)) Known.Add(Language.Id);
+    return Known;
+}
+
+const FWowPlayerEntity* ChatPlayer(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    return Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+}
+}
+
+void WowLuaApi::UpdateChatLanguages(lua_State* L)
+{
+    auto* Context = GetContext(L);
+    if (!Context || !Context->EventSystem) return;
+    const auto* Player = ChatPlayer(L);
+    if (!Player)
+    {
+        Context->PublishedChatLanguages.Reset();
+        return;
+    }
+    if (!FDbcStore::Get().AreChatLanguagesReady()) return;
+    TArray<uint32> Languages = KnownChatLanguages(L, *Player);
+    if (Context->PublishedChatLanguages == Languages) return;
+    Context->PublishedChatLanguages = MoveTemp(Languages);
+    Context->EventSystem->FireEvent(TEXT("LANGUAGE_LIST_CHANGED"));
+}
+
 static int L_SendChatMessage(lua_State* L)
 {
     FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
@@ -1520,11 +1567,27 @@ static int L_SendChatMessage(lua_State* L)
         else if (strcmp(chatType, "AFK") == 0) Type = UWowConnectionManager::ChatTypeAFK;
         else if (strcmp(chatType, "DND") == 0) Type = UWowConnectionManager::ChatTypeDND;
         else if (strcmp(chatType,"SAY")!=0) return 0;
-        const auto* Player=Ctx->EntityManager?Ctx->EntityManager->GetLocalPlayer():nullptr;
-        const uint8 Race=Player?Player->GetRaceId():1;
-        int32 Language=(Race==1 || Race==3 || Race==4 || Race==7 || Race==11)?7:1;
-        if(lua_isnumber(L,3)) Language=lua_tointeger(L,3);
-        else if(lua_isstring(L,3)) { const FString Lang=UTF8_TO_TCHAR(lua_tostring(L,3)); if(Lang==TEXT("Orcish")) Language=1; else if(Lang==TEXT("Universal")) Language=0; }
+        const auto* Player = ChatPlayer(L);
+        int32 Language = int32(DefaultChatLanguage(Player));
+        if (lua_isnumber(L, 3))
+            Language = lua_tointeger(L, 3);
+        else if (lua_type(L, 3) == LUA_TSTRING)
+        {
+            const char* Name = lua_tostring(L, 3);
+            const auto* Match = FDbcStore::Get().ChatLanguages().FindByPredicate([Name](const auto& Entry)
+            {
+                return Entry.Name.Equals(UTF8_TO_TCHAR(Name), ESearchCase::IgnoreCase);
+            });
+            if (!Match) return luaL_error(L, "SendChatMessage(): Unknown language");
+            if (!Player || (Match->Id != uint32(Language) && !KnownChatLanguages(L, *Player).Contains(Match->Id)))
+            {
+                if (Ctx->EventSystem)
+                    Ctx->EventSystem->FireChatMessage(0, 0, 0, {},
+                        Ctx->EventSystem->ResolveText(TEXT("ERR_CANT_SPEAK_LANGAGE")), {});
+                return 0;
+            }
+            Language = int32(Match->Id);
+        }
         Ctx->ConnectionManager->SendChatMessage(UTF8_TO_TCHAR(msg),Type,UTF8_TO_TCHAR(luaL_optstring(L,4,"")),Language);
     }
     return 0;
@@ -1557,22 +1620,33 @@ static int L_DoEmote(lua_State* L)
 
 static int L_GetNumLanguages(lua_State* L)
 {
-    lua_pushnumber(L, 1); // Just Common for now
+    const auto* Player = ChatPlayer(L);
+    if (!Player) return 0;
+    lua_pushinteger(L, KnownChatLanguages(L, *Player).Num());
     return 1;
 }
 
 static int L_GetDefaultLanguage(lua_State* L)
 {
-    lua_pushstring(L, "Common");
+    const auto* Player = ChatPlayer(L);
+    if (!Player) return 0;
+    const auto* Language = FDbcStore::Get().ChatLanguage(DefaultChatLanguage(Player));
+    if (!Language) return 0;
+    lua_pushstring(L, TCHAR_TO_UTF8(*Language->Name));
     return 1;
 }
 
 static int L_GetLanguageByIndex(lua_State* L)
 {
-    // GetLanguageByIndex(index) → languageName, languageId
-    lua_pushstring(L, "Common");
-    lua_pushnumber(L, 7); // LANG_COMMON = 7 in WoW
-    return 2;
+    const double Index = luaL_checknumber(L, 1);
+    const auto* Player = ChatPlayer(L);
+    if (!Player) return 0;
+    const TArray<uint32> Known = KnownChatLanguages(L, *Player);
+    if (!FMath::IsFinite(Index) || Index < 1 || Index >= Known.Num() + 1) return 0;
+    const auto* Language = FDbcStore::Get().ChatLanguage(Known[int32(Index) - 1]);
+    if (!Language) return 0;
+    lua_pushstring(L, TCHAR_TO_UTF8(*Language->Name));
+    return 1;
 }
 
 // ─── Action bar functions ───────────────────────────────────────────────────────
@@ -7167,6 +7241,7 @@ lua_pushboolean(L2, PLATFORM_MAC);
 #else
 const FAuraInfo* WowLuaApi::FindUnitAura(lua_State*,int32,const char*) { return nullptr; }
 void WowLuaApi::RegisterStubs(lua_State*) {}
+void WowLuaApi::UpdateChatLanguages(lua_State*) {}
 void WowLuaApi::SetAddonLoaderContext(FMpqManager*, FWowLuaVM&) {}
 bool WowLuaApi::IsAddonEnabled(lua_State*, const FString&, bool bEnabledByDefault) { return bEnabledByDefault; }
 #endif

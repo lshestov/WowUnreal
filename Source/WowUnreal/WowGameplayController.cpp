@@ -2462,6 +2462,8 @@ bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 	if(GameplayProbe && !bProbeSyntheticKeyboard) return true;
 	const bool Wheel=Params.Key==EKeys::MouseScrollUp || Params.Key==EKeys::MouseScrollDown;
 	const bool PrimaryMouse=Params.Key==EKeys::LeftMouseButton || Params.Key==EKeys::RightMouseButton;
+	if (PrimaryMouse && Params.Event == IE_Pressed && UIManager && UIManager->GetFrameManager())
+		UIManager->GetFrameManager()->PreserveChatEditFocusOnButtonPress(GetUiFrameUnderCursor());
 	const bool bReleasedScriptKey = Params.Event == IE_Released && ScriptBindingKeys.Contains(Params.Key);
 	if(Params.Event==IE_Pressed && !Wheel) PressedBindingKeys.Add(Params.Key);
 	else if(Params.Event==IE_Released) PressedBindingKeys.Remove(Params.Key);

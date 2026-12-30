@@ -1,0 +1,141 @@
+{
+  "description": "Open the stock language menu on a disposable Forsaken warrior. Verify the server echoes Gutterspeak and Orcish SAY messages and only the former gets a label.",
+  "qaRace": 5,
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaSpawnEntry": 12636,
+  "qaSpawnOffset": 3,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "gutterspeak-say",
+      "phase": "language-gutterspeak",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "orcish-say",
+      "phase": "language-orcish",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('player'):match('^Uiq') and ChatFrameMenuButton:IsVisible() and not UnitIsDeadOrGhost('player') and GetDefaultLanguage()=='Orcish' and GetNumLanguages()==2",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAChatLanguages={}\nlocal events=CreateFrame('Frame',nil,UIParent)\nevents:RegisterEvent('CHAT_MSG_SAY')\nevents:SetScript('OnEvent',function(_,_,text,sender,language)\n  if sender==UnitName('player') then QAChatLanguages[text]=language end\nend)\nfunction QALanguageRow(label)\n  for i=1,LanguageMenu.numButtons do\n    local row=_G['LanguageMenuButton'..i]\n    if row:IsVisible() and row:GetText()==label then return row:GetName() end\n  end\nend\nfunction QASendLanguage(text)\n  local box=ChatFrame1EditBox\n  ChatEdit_ActivateChat(box); box:SetText('/say '..text); ChatEdit_SendText(box,0); ChatEdit_DeactivateChat(box)\nend\nfunction QAChatLine(text)\n  for i=ChatFrame1:GetNumMessages(),1,-1 do\n    local line=ChatFrame1:GetMessageInfo(i)\n    if line and line:find(text,1,true) then return line end\n  end\nend\nfunction QALanguageOpener()\n  if not ChatMenu:IsVisible() then return end\n  for i=1,ChatMenu.numButtons do\n    local row=_G['ChatMenuButton'..i]\n    if row and row:IsVisible() and row.nested=='LanguageMenu' then\n      QALanguageOpenerName=row:GetName()\n      return true\n    end\n  end\nend"
+    },
+    {
+      "op": "click_frame",
+      "name": "ChatFrameMenuButton",
+      "nativeMouse": true,
+      "label": "choose-language-4",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALanguageOpener()",
+      "timeout": 8
+    },
+    {
+      "op": "hover_frame",
+      "nameFromGlobal": "QALanguageOpenerName",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "LanguageMenu:IsVisible() and QALanguageRow('Gutterspeak') and QALanguageRow('Orcish')",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-language-menu"
+    },
+    {
+      "op": "lua",
+      "code": "QALanguageButton=assert(QALanguageRow('Gutterspeak'))"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QALanguageButton",
+      "nativeMouse": true,
+      "label": "choose-language-10",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(ChatFrame1EditBox.language=='Gutterspeak'); print('QA_MOVE language-gutterspeak'); QASendLanguage('p45 forsaken')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAChatLanguages['p45 forsaken']=='Gutterspeak' and (QAChatLine('p45 forsaken') or ''):find('[Gutterspeak]',1,true)",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "ChatFrameMenuButton",
+      "nativeMouse": true,
+      "label": "choose-language-13",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALanguageOpener()",
+      "timeout": 8
+    },
+    {
+      "op": "hover_frame",
+      "nameFromGlobal": "QALanguageOpenerName",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "LanguageMenu:IsVisible() and QALanguageRow('Orcish')",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QALanguageButton=assert(QALanguageRow('Orcish'))"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QALanguageButton",
+      "nativeMouse": true,
+      "label": "choose-language-18",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(ChatFrame1EditBox.language=='Orcish'); print('QA_MOVE language-orcish'); QASendLanguage('p45 orcish')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAChatLanguages['p45 orcish']=='Orcish' and QAChatLine('p45 orcish') and not QAChatLine('p45 orcish'):find('[Orcish]',1,true)",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-local-and-default-language"
+    }
+  ],
+  "qaSpawnStatic": true
+}

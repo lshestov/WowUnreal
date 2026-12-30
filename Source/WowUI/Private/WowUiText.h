@@ -18,19 +18,30 @@ inline FString WowQuestText(FString Text,const FString& Name,uint8 ClassId,const
 }
 
 /** Strip WoW control codes while retaining hyperlink labels and escaped pipes. */
-inline FString WowUiPlainText(const FString& Text)
+inline FString WowUiPlainText(const FString& Text, bool bStripLinkBrackets = false)
 {
     FString Out;
+    bool bInLink = false;
     for(int32 I=0; I<Text.Len(); ++I)
     {
-        if(Text[I]!='|' || I+1>=Text.Len()) { Out.AppendChar(Text[I]); continue; }
+        if(Text[I]!='|' || I+1>=Text.Len())
+        {
+            if (bStripLinkBrackets && Text[I] == '|') break;
+            if(!bStripLinkBrackets || !bInLink || (Text[I]!='[' && Text[I]!=']')) Out.AppendChar(Text[I]);
+            continue;
+        }
         const TCHAR Code=Text[I+1];
-        if(Code=='c' && I+9<Text.Len()) { I+=9; continue; }
-        if(Code=='r' || Code=='h') { ++I; continue; }
+        if (Code == 'c' || (bStripLinkBrackets && Code == 'C'))
+        {
+            if (I + 9 < Text.Len()) { I += 9; continue; }
+            if (bStripLinkBrackets) break;
+        }
+        if(Code=='r' || Code=='h') { if(Code=='h') bInLink=false; ++I; continue; }
         if(Code=='H' || Code=='T')
         {
             const int32 End=Text.Find(Code=='H'?TEXT("|h"):TEXT("|t"),ESearchCase::CaseSensitive,ESearchDir::FromStart,I+2);
-            if(End>=0) { I=End+1; continue; }
+            if(End>=0) { if(Code=='H') bInLink=true; I=End+1; continue; }
+            if (bStripLinkBrackets) break;
         }
         if(Code=='|') { Out.AppendChar('|'); ++I; continue; }
         if(Code=='n') { Out.AppendChar('\n'); ++I; continue; }

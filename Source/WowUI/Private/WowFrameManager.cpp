@@ -1021,6 +1021,16 @@ UTextBlock* FWowFrameManager::CreateTextBlock(UObject* Outer)
     auto* Text=NewObject<UWowTextBlock>(Outer); Text->InitializeLabel(this,UIScale); RichTextWidgets.Add(Text); return Text;
 }
 
+// CSimpleButton::SetFontString in build 12340 anchors a caption without points
+// using the normal font. Subsequent visual states replace the style only.
+static FWowAnchor DefaultButtonCaptionAnchor(const FWowEventSystem* Events, const FString& NormalFont)
+{
+    const FString Justification = Events ? Events->GetFontObjectHorizontalJustification(NormalFont) : FString();
+    const EWowAnchorPoint Point = Justification == TEXT("LEFT") ? EWowAnchorPoint::LEFT :
+        Justification == TEXT("RIGHT") ? EWowAnchorPoint::RIGHT : EWowAnchorPoint::CENTER;
+    return {Point, FString(), Point, 0, 0};
+}
+
 void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFrameDef& Def, int64 OwnerHandle, bool bStatusBarFill)
 {
 	if (!Container) return;
@@ -1268,6 +1278,8 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 			TextWidget->SetVisibility(FS.bHidden ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 
 			const bool IsCaption=FS.Name==Def.Name+TEXT("Text") || FS.Name==Def.Name+TEXT("NormalText") || FS.ParentKey==TEXT("normalText");
+            if (IsCaption && FS.Anchors.IsEmpty() && (Def.Type == EWowFrameType::Button || Def.Type == EWowFrameType::CheckButton))
+                FS.Anchors.Add(DefaultButtonCaptionAnchor(EventSystem, Def.NormalFont));
 			const FString Caption=FS.Text.IsEmpty() && IsCaption?Def.ButtonText:FS.Text;
 			const FString ResolvedCaption=EventSystem?EventSystem->ResolveText(Caption):Caption;
 			if (!Caption.IsEmpty())
@@ -1581,7 +1593,15 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 				if(!FontManager) FontInfo.Size=FMath::Max(1,FMath::RoundToInt(9.f*UIScale));
 				ButtonText->SetFont(FontInfo);
 				AddFillChild(ButtonText, 250, ESlateVisibility::HitTestInvisible);
-				if(auto* TextSlot=Cast<UCanvasPanelSlot>(ButtonText->Slot)) { TextSlot->SetAnchors(FAnchors(.5f,.5f)); TextSlot->SetAlignment(FVector2D(.5f,.5f)); TextSlot->SetPosition(FVector2D::ZeroVector); TextSlot->SetAutoSize(true); }
+                const FWowAnchor CaptionAnchor = DefaultButtonCaptionAnchor(EventSystem, Def.NormalFont);
+                if (auto* TextSlot = Cast<UCanvasPanelSlot>(ButtonText->Slot))
+                {
+                    const FVector2D Alignment = GetAnchorPointOffset(CaptionAnchor.Point, 1.f, 1.f);
+                    TextSlot->SetAnchors(FAnchors(Alignment.X, Alignment.Y));
+                    TextSlot->SetAlignment(Alignment);
+                    TextSlot->SetPosition(FVector2D::ZeroVector);
+                    TextSlot->SetAutoSize(true);
+                }
 				PrimaryTextWidgets.Add(Handle, ButtonText);
 
 				if (!Def.Name.IsEmpty())
@@ -1589,7 +1609,7 @@ UWidget* FWowFrameManager::CreateWidgetForFrame(const FWowFrameDef& Def, int64 H
 					const FString ButtonTextName = Def.Name + TEXT("Text");
 					NamedFontStringWidgets.Add(ButtonTextName, ButtonText);
 					RegionOwners.Add(ButtonTextName,Def.Name);
-					AddRegionLayout({ButtonText,Def.Name,{{EWowAnchorPoint::CENTER,TEXT(""),EWowAnchorPoint::CENTER,0,0}},0,0,false});
+					AddRegionLayout({ButtonText,Def.Name,{CaptionAnchor},0,0,false});
 					if (EventSystem)
 					{
 						EventSystem->CreateTextureRegionGlobal(ButtonTextName, Handle, TEXT("FontString"),Caption);
@@ -2031,6 +2051,13 @@ int64 FWowFrameManager::CreateFrame(const FWowFrameDef& Def)
 		if (!Resolved.DisabledTextureName.IsEmpty())
 			EventSystem->CreateTextureRegionGlobal(Resolved.DisabledTextureName, Handle, TEXT("Texture"));
 		for(const auto& Pair:Resolved.ButtonTextureRegions) EnsureButtonTexture(Handle,Pair.Key);
+        if (GetButtonWidget(Handle) && (!Resolved.NormalFont.IsEmpty() ||
+            !Resolved.HighlightFont.IsEmpty() || !Resolved.DisabledFont.IsEmpty()))
+        {
+            // Textureless buttons need their normal font before OnLoad measures text.
+            ButtonVisualStates.FindOrAdd(Handle);
+            RefreshButtonVisuals(Handle);
+        }
 
 		for (const FString& NamedObject : Resolved.NamedObjectGlobals)
 		{
@@ -3777,7 +3804,8 @@ TArray<int64, TInlineAllocator<4>> FWowFrameManager::GetVisibleDynamicItemToolti
 {
     TArray<int64, TInlineAllocator<4>> Handles;
     for (const auto& Entry : TooltipStates)
-        if ((Entry.Value.TimedItemGuid || Entry.Value.PendingProfessionItem || Entry.Value.IndexedItem || !Entry.Value.PendingSetMembers.IsEmpty()) && IsFrameVisible(Entry.Key))
+        if ((Entry.Value.TimedItemGuid || Entry.Value.PendingProfessionItem || Entry.Value.PendingHyperlinkAttributes ||
+            Entry.Value.IndexedItem || !Entry.Value.PendingSetMembers.IsEmpty()) && IsFrameVisible(Entry.Key))
             Handles.Add(Entry.Key);
     return Handles;
 }

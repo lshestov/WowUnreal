@@ -1,11 +1,13 @@
 #include "WowEventSystem.h"
 #include "WowChatColors.h"
+#include "WowChatLanguage.h"
 #include "WowLuaVM.h"
 #include "WowFrameTypes.h"
 #include "WowFrameManager.h"
 #include "WowFontManager.h"
 #include "LuaApi/LuaApiRegistry.h"
 #include "WowConnectionManager.h"
+#include "WowUpdateFields.h"
 #include "Formats/Dbc/DbcStore.h"
 
 #if __has_include("lua.h")
@@ -259,17 +261,32 @@ void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 Sender
 	if((Type==48 || Type==49) && Achievement)
 		if(const auto* Row=FDbcStore::Get().Achievements().Achievement(Achievement))
 			Body.ReplaceInline(TEXT("$a"),*FString::Printf(TEXT("|cffffff00|Hachievement:%u:%016llX:1:0:0:0:0:0:0:0|h[%s]|h|r"),Achievement,SenderGuid,*Row->Name),ESearchCase::CaseSensitive);
-	const FString LanguageName = Language == 7 ? TEXT("Common") : Language == 1 ? TEXT("Orcish") : TEXT("");
     uint32 ChannelId=0; int32 ChannelNumber=0; FString Display=Channel;
 #if HAS_LUA
     const auto* Context = LuaVM && LuaVM->GetState() ? WowLuaApi::GetContext(LuaVM->GetState()) : nullptr;
     const auto* Connection = Context ? Context->ConnectionManager : nullptr;
     if (Type == 17 && Connection)
         if (const auto* Row = Connection->PacketHandler.FindChannel(Channel)) {ChannelId=Row->Id; ChannelNumber=Row->Number; Display=FString::Printf(TEXT("%d. %s"),ChannelNumber,*Row->Name);}
-    const uint64 LocalGuid = Connection ? Connection->PacketHandler.EntityManager.LocalPlayerGuid : 0;
+    const auto* Entities = Context && Context->EntityManager ? Context->EntityManager :
+        (Connection ? &Connection->PacketHandler.EntityManager : nullptr);
+    const uint64 LocalGuid = Entities ? Entities->LocalPlayerGuid : 0;
+    const auto* Player = Entities ? Entities->GetLocalPlayer() : nullptr;
+    if (Player && Language && Language != MAX_uint32)
+    {
+        constexpr uint32 GameMaster = 0x8;
+        if (Player->GetField(PlayerField::FLAGS) & GameMaster)
+            Language = 0;
+        else if (Connection && FDbcStore::Get().AreChatLanguagesReady())
+        {
+            const auto Ranks = WowChatLanguage::SkillRanks(*Player, Connection->PacketHandler.KnownSpells);
+            Body = WowChatLanguage::Translate(Body, Language, Ranks.FindRef(Language));
+        }
+    }
 #else
     const uint64 LocalGuid = 0;
 #endif
+	const auto* LanguageEntry = FDbcStore::Get().ChatLanguage(Language);
+	const FString LanguageName = LanguageEntry ? LanguageEntry->Name : FString();
     if (ChatLogFile) WriteChatLog(Type, Language, Kind, SenderName, Body, Display);
     const uint32 LineId = RecordChat(Type, SenderGuid, SenderContext, ChannelId, SenderName, Body, Channel, LocalGuid);
 	FireEvent(Event, {Body,SenderName,LanguageName,Display,TEXT(""),Flags,FString::FromInt(ChannelId),FString::FromInt(ChannelNumber),Channel,TEXT(""),LexToString(LineId),
@@ -1185,6 +1202,27 @@ TOptional<FLinearColor> FWowEventSystem::GetFontObjectColor(const FString& FontN
     }
     lua_pop(L, 1);
     return Color;
+#else
+    return {};
+#endif
+}
+
+FString FWowEventSystem::GetFontObjectHorizontalJustification(const FString& FontName) const
+{
+#if HAS_LUA
+    if (!LuaVM || FontName.IsEmpty()) return {};
+    lua_State* L = LuaVM->GetState();
+    if (!L) return {};
+    FString Justification;
+    lua_getglobal(L, TCHAR_TO_UTF8(*FontName));
+    if (lua_istable(L, -1))
+    {
+        lua_getfield(L, -1, "__justifyH");
+        if (const char* Value = lua_tostring(L, -1)) Justification = UTF8_TO_TCHAR(Value);
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return Justification;
 #else
     return {};
 #endif

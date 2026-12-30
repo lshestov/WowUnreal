@@ -5,6 +5,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "WowSingleLineEditBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/SViewport.h"
 
 TSharedRef<SWidget> UWowSingleLineEditBox::RebuildWidget()
 {
@@ -38,8 +39,39 @@ void FWowFrameManager::NotifyEditFocus(int64 Handle)
     FocusedEditHandle=Handle;
     if(EventSystem && Handle>=0) EventSystem->RunFrameScript(Handle,TEXT("OnEditFocusGained"));
 }
+void FWowFrameManager::PreserveChatEditFocusOnButtonPress(int64 Handle)
+{
+    ChatEditBeforeButtonPress = -1;
+    const auto* Edit = GetMultiLineEditBoxWidget(FocusedEditHandle);
+    if (Edit && Edit->IsChatEditor() && Edit->HasEditFocus() && GetButtonWidget(Handle))
+    {
+        ChatEditBeforeButtonPress = FocusedEditHandle;
+        ChatButtonPressFrame = GFrameCounter;
+    }
+}
+
 void FWowFrameManager::SyncEditFocus()
 {
+    if (ChatEditBeforeButtonPress >= 0)
+    {
+        const int64 Handle = ChatEditBeforeButtonPress;
+        auto* Edit = GetMultiLineEditBoxWidget(Handle);
+        if (GFrameCounter - ChatButtonPressFrame > 1 || !Edit || !Edit->GetIsEnabled() || !IsFrameHierarchyShown(Handle))
+            ChatEditBeforeButtonPress = -1;
+        else if (!Edit->HasEditFocus())
+        {
+            ChatEditBeforeButtonPress = -1;
+            if (FSlateApplication::IsInitialized())
+            {
+                auto& Slate = FSlateApplication::Get();
+                const auto Viewport = Slate.GetGameViewport();
+                // FrameXML buttons are hit-tested by the controller, after Slate gives the viewport focus.
+                if (Slate.IsActive() && Viewport && Slate.GetKeyboardFocusedWidget().Get() == Viewport.Get())
+                    Edit->SetKeyboardFocus();
+            }
+        }
+    }
+
     int64 Current=-1;
     for(const auto& Pair:EditBoxWidgets) if(IsFrameHierarchyShown(Pair.Key) && HasEditFocus(Pair.Key)) {Current=Pair.Key; break;}
     if(Current<0) for(const auto& Pair:MultiLineEditBoxWidgets) if(IsFrameHierarchyShown(Pair.Key) && HasEditFocus(Pair.Key)) {Current=Pair.Key; break;}
@@ -47,6 +79,7 @@ void FWowFrameManager::SyncEditFocus()
 }
 void FWowFrameManager::SetEditFocus(int64 Handle,bool Focus)
 {
+    if (!Focus && ChatEditBeforeButtonPress == Handle) ChatEditBeforeButtonPress = -1;
     if(Focus)
     {
         if(!IsFrameHierarchyShown(Handle)) return;

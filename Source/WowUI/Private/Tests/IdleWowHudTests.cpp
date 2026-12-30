@@ -1,5 +1,6 @@
 #include "Misc/AutomationTest.h"
 #include "WowFrameManager.h"
+#include "WowTooltipTestFonts.h"
 #include "WowFontManager.h"
 #include "WowFrameXmlParser.h"
 #include "WowEventSystem.h"
@@ -87,6 +88,139 @@ struct FHudFixture
     }
     ~FHudFixture() { WowLuaApi::ClearContext(Lua.GetState()); Lua.Shutdown(); }
 };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudButtonCaptionAnchors, "WowUnreal.Hud.ButtonCaptionAnchors",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FHudButtonCaptionAnchors::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Mount build 12340 FrameXML"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath))) return false;
+
+    FWowFontManager Fonts;
+    FWowAssetCache Assets;
+    FHudFixture F;
+    F.Frames.SetMpqManager(&Mpq);
+    F.Frames.SetAssetCache(&Assets);
+    if (!WowTooltipTest::LoadFonts(*this, F.Lua, Mpq, F.Frames, Fonts)) return false;
+
+    const auto ReadScript = [&Mpq](const TCHAR* Name) -> FString
+    {
+        TArray<uint8> Bytes;
+        if (!Mpq.ReadFile(FString(TEXT("Interface\\FrameXML\\")) + Name, Bytes)) return {};
+        Bytes.Add(0);
+        return UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()));
+    };
+    const FString UIMenuScript = ReadScript(TEXT("UIMenu.lua"));
+    const FString ChatScript = ReadScript(TEXT("ChatFrame.lua"));
+    const int32 ChatMenuStart = ChatScript.Find(TEXT("function ChatMenu_OnLoad("));
+    const int32 ChatMenuEnd = ChatScript.Find(TEXT("function ChatMenu_OnShow("));
+    if (!TestTrue(TEXT("Read stock menu and chat list setup"),
+        !UIMenuScript.IsEmpty() && ChatMenuStart >= 0 && ChatMenuEnd > ChatMenuStart &&
+        F.Lua.ExecuteString(UIMenuScript, TEXT("=StockUIMenu")) &&
+        F.Lua.ExecuteString(ChatScript.Mid(ChatMenuStart, ChatMenuEnd - ChatMenuStart), TEXT("=StockChatMenu_OnLoad")))) return false;
+
+    TArray<uint8> MenuXml;
+    if (!TestTrue(TEXT("Read the stock UIMenu XML"), Mpq.ReadFile(TEXT("Interface\\FrameXML\\UIMenu.xml"), MenuXml))) return false;
+    int32 Templates = 0;
+    for (const auto& Definition : FWowFrameXmlParser::ParseXml(MenuXml, TEXT("StockUIMenu.xml")))
+    {
+        if (Definition.Type == FWowXmlDirective::EType::Frame && Definition.FrameDef.bVirtual)
+        {
+            F.Frames.CreateFrame(Definition.FrameDef);
+            ++Templates;
+        }
+    }
+    if (!TestTrue(TEXT("Load the two stock menu templates"), Templates >= 2)) return false;
+
+    if (!TestTrue(TEXT("Populate and autosize the menu through its unmodified scripts"), F.Lua.ExecuteString(TEXT(R"lua(
+        SAY_MESSAGE, PARTY_MESSAGE, RAID_MESSAGE = 'Say', 'Party Chat', 'Raid'
+        BATTLEGROUND_MESSAGE, GUILD_MESSAGE, YELL_MESSAGE = 'Battleground', 'Guild Chat', 'Yell'
+        WHISPER_MESSAGE, EMOTE_MESSAGE, REPLY_MESSAGE = 'Whisper', 'Emote', 'Reply'
+        LANGUAGE, VOICEMACRO_LABEL, MACRO = 'Language', 'Voice Emote', 'Macro'
+        SLASH_SAY1, SLASH_PARTY1, SLASH_RAID1 = '/s', '/p', '/raid'
+        SLASH_BATTLEGROUND1, SLASH_GUILD1, SLASH_YELL1 = '/bg', '/g', '/y'
+        SLASH_WHISPER1, SLASH_EMOTE1, SLASH_REPLY1, SLASH_MACRO1 = '/w', '/e', '/r', '/macro'
+        TOOLTIP_DEFAULT_COLOR, TOOLTIP_DEFAULT_BACKGROUND_COLOR = {r=1,g=1,b=1}, {r=0,g=0,b=0}
+        local menu=CreateFrame('Frame','QaCaptionMenu',UIParent,'UIMenuTemplate')
+        menu:SetPoint('TOPLEFT',UIParent,'TOPLEFT',70,-80)
+        ChatMenu_OnLoad(menu); menu:Show()
+        assert(menu.numButtons==12 and QaCaptionMenuButton4:GetText()=='Battleground')
+        assert(QaCaptionMenuButton12:GetText()=='Macro')
+        assert(QaCaptionMenuButton4ShortcutText:GetText()=='/bg' and QaCaptionMenuButton12ShortcutText:GetText()=='/macro')
+        assert(QaCaptionMenuButton4Text:GetJustifyH()=='LEFT' and QaCaptionMenuButton12Text:GetJustifyH()=='LEFT')
+        assert(QaCaptionMenuButton4:GetTextWidth()>QaCaptionMenuButton12:GetTextWidth())
+    )lua")))) return false;
+
+    F.Frames.RefreshLayout();
+    const auto CheckRow = [&](const TCHAR* RowName)
+    {
+        const FString Name(RowName);
+        const auto Button = F.Frames.GetLayoutRect(F.Frames.FindFrame(Name));
+        const auto Caption = F.Frames.GetRegionRect(Name + TEXT("Text"));
+        const auto Shortcut = F.Frames.GetRegionRect(Name + TEXT("ShortcutText"));
+        TestTrue(FString::Printf(TEXT("%s has separate, aligned caption and shortcut columns"), RowName),
+            Caption.Z > 1 && Shortcut.Z > 1 && FMath::IsNearlyEqual(Caption.X, Button.X, .1) &&
+            FMath::IsNearlyEqual(Shortcut.X + Shortcut.Z, Button.X + Button.Z, .1) &&
+            Shortcut.X - (Caption.X + Caption.Z) >= 10);
+    };
+    CheckRow(TEXT("QaCaptionMenuButton4"));
+    CheckRow(TEXT("QaCaptionMenuButton12"));
+
+    const FString Xml = TEXT(R"xml(<Ui>
+        <Button name="QaCaptionCenter" parent="UIParent" text="Centered"><Size x="140" y="20"/></Button>
+        <Button name="QaCaptionRight" parent="UIParent" text="Right"><Size x="140" y="20"/>
+            <NormalFont style="GameFontNormalRight"/><HighlightFont style="GameFontHighlightLeft"/>
+        </Button>
+        <Button name="QaCaptionUnanchored" parent="UIParent" text="Explicit region"><Size x="140" y="20"/>
+            <ButtonText name="$parentText"/><NormalFont style="GameFontNormalLeft"/>
+        </Button>
+        <Button name="QaCaptionExplicit" parent="UIParent" text="Inlaid"><Size x="140" y="20"/>
+            <NormalFont style="GameFontNormalLeft"/>
+            <ButtonText name="$parentText"><Anchors><Anchor point="RIGHT" x="-7" y="0"/></Anchors></ButtonText>
+        </Button>
+    </Ui>)xml");
+    const FTCHARToUTF8 XmlUtf8(*Xml);
+    TArray<uint8> Definitions;
+    Definitions.Append(reinterpret_cast<const uint8*>(XmlUtf8.Get()), XmlUtf8.Length());
+    int32 Buttons = 0;
+    for (const auto& Entry : FWowFrameXmlParser::ParseXml(Definitions, TEXT("CaptionAnchorControls.xml")))
+    {
+        if (Entry.Type != FWowXmlDirective::EType::Frame) continue;
+        F.Frames.CreateFrame(Entry.FrameDef);
+        ++Buttons;
+    }
+    if (!TestTrue(TEXT("Create centered, right-aligned and XML-authored button labels"), Buttons == 4)) return false;
+    const auto RightOffset = [&](const TCHAR* ButtonName)
+    {
+        const auto Button = F.Frames.GetLayoutRect(F.Frames.FindFrame(ButtonName));
+        const auto Caption = F.Frames.GetRegionRect(FString(ButtonName) + TEXT("Text"));
+        return Button.X + Button.Z - Caption.X - Caption.Z;
+    };
+    const auto CheckCenter = [&]()
+    {
+        const auto Button = F.Frames.GetLayoutRect(F.Frames.FindFrame(TEXT("QaCaptionCenter")));
+        const auto Caption = F.Frames.GetRegionRect(TEXT("QaCaptionCenterText"));
+        return Caption.Z > 1 && FMath::IsNearlyEqual(Button.X + Button.Z * .5, Caption.X + Caption.Z * .5, .1);
+    };
+    TestTrue(TEXT("Default button text remains centered"), CheckCenter());
+    TestTrue(TEXT("An implicit right caption follows resizing"),
+        F.Lua.ExecuteString(TEXT("QaCaptionRight:SetWidth(200); assert(QaCaptionRightText:GetJustifyH()=='RIGHT')")) &&
+        FMath::IsNearlyZero(RightOffset(TEXT("QaCaptionRight")), .1));
+    TestTrue(TEXT("Changing the visual state does not move the default caption anchor"),
+        F.Lua.ExecuteString(TEXT("QaCaptionRight:LockHighlight(); assert(QaCaptionRightText:GetJustifyH()=='LEFT')")) &&
+        FMath::IsNearlyZero(RightOffset(TEXT("QaCaptionRight")), .1));
+    const auto Button = F.Frames.GetLayoutRect(F.Frames.FindFrame(TEXT("QaCaptionUnanchored")));
+    const auto Caption = F.Frames.GetRegionRect(TEXT("QaCaptionUnanchoredText"));
+    TestTrue(TEXT("An XML caption without points follows its normal font"), Caption.Z > 1 && FMath::IsNearlyEqual(Caption.X, Button.X, .1));
+    TestTrue(TEXT("An authored XML caption keeps its right anchor and inset"),
+        FMath::IsNearlyEqual(RightOffset(TEXT("QaCaptionExplicit")), 7., .1));
+    TestTrue(TEXT("A subsequent Lua anchor is preserved across state changes and resize"),
+        F.Lua.ExecuteString(TEXT("QaCaptionRightText:ClearAllPoints(); QaCaptionRightText:SetPoint('RIGHT',QaCaptionRight,'RIGHT',-13,0); QaCaptionRight:UnlockHighlight(); QaCaptionRight:SetWidth(175)")) &&
+        FMath::IsNearlyEqual(RightOffset(TEXT("QaCaptionRight")), 13., .1));
+    return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMacroClick, "WowUnreal.Hud.MacroClick",

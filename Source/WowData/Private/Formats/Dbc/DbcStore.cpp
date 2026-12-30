@@ -226,6 +226,33 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
         }
     }
 
+    Languages.Reset();
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\Languages.dbc"), Parser) && Parser.GetFieldCount() >= 18)
+    {
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            FString Name;
+            for (uint32 Column = 1; Column <= 16 && Name.IsEmpty(); ++Column)
+                Name = Parser.GetString(Row, Column);
+            if (!Name.IsEmpty())
+                Languages.Add({ Parser.GetUInt(Row, 0), MoveTemp(Name) });
+        }
+        ++Loaded;
+    }
+
+    LanguageWords.Reset();
+    if (TryLoadSingleDbc(Mpq, TEXT("DBFilesClient\\LanguageWords.dbc"), Parser) && Parser.GetFieldCount() == 3)
+    {
+        for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+        {
+            FString Word = Parser.GetString(Row, 2);
+            const int32 Bytes = FTCHARToUTF8(*Word).Length();
+            if (Bytes > 0 && Bytes <= 18 && !Word.Contains(TEXT("|")))
+                LanguageWords.FindOrAdd(Parser.GetUInt(Row, 1)).FindOrAdd(Bytes).Add(MoveTemp(Word));
+        }
+        ++Loaded;
+    }
+
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\CharSections.dbc"), Parser))
     {
         CharSectionsDbc.Load(Parser);
@@ -345,6 +372,7 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
 
 void FDbcStore::LoadDeferred(FMpqManager& Mpq)
 {
+    bDeferredLoaded.store(false, std::memory_order_release);
     // Load Tier 2 (Deferred) DBC tables that can wait
     FDbcParser Parser;
     int32 Loaded = 0;
@@ -620,7 +648,7 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\TaxiPath.dbc"), Parser))
         TaxiNodesDbc.LoadPaths(Parser);
 
-    if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SkillLine.dbc"),Parser)) SpellBookDbc.LoadSkills(Parser);
+    const bool bLoadedSkills = LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SkillLine.dbc"), Parser) && SpellBookDbc.LoadSkills(Parser);
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SkillLineCategory.dbc"), Parser)) SpellBookDbc.LoadSkillCategories(Parser);
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SpellDuration.dbc"),Parser)) SpellDbc.LoadTimes(Parser,false);
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SpellCastTimes.dbc"),Parser)) SpellDbc.LoadTimes(Parser,true);
@@ -628,8 +656,20 @@ void FDbcStore::LoadDeferred(FMpqManager& Mpq)
     PvpUiDbc.Load(Mpq);
     LfgUiDbc.Load(Mpq);
     AchievementUiDbc.Load(Mpq);
-    if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SkillLineAbility.dbc"),Parser)) SpellBookDbc.LoadAbilities(Parser);
-    if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\SkillRaceClassInfo.dbc"),Parser)) SpellBookDbc.LoadRaceClassInfo(Parser);
+    const bool bLoadedAbilities = LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SkillLineAbility.dbc"), Parser) && SpellBookDbc.LoadAbilities(Parser);
+    const bool bLoadedRaceClass = LoadSingleDbc(Mpq, TEXT("DBFilesClient\\SkillRaceClassInfo.dbc"), Parser) && SpellBookDbc.LoadRaceClassInfo(Parser);
+
+    LanguageSpells.Reset();
+    constexpr uint32 LanguageEffect = 39;
+    if (bLoadedSkills && bLoadedAbilities && bLoadedRaceClass)
+    {
+        for (const FSpellDbcEntry& Spell : SpellDbc.GetAll())
+        {
+            const uint32 Language = uint32(Spell.EffectMiscValue[0]);
+            if (Spell.Effect[0] == LanguageEffect && Language && ChatLanguage(Language))
+                LanguageSpells.FindOrAdd(Language).Add(Spell.ID);
+        }
+    }
     if(LoadSingleDbc(Mpq,TEXT("DBFilesClient\\CreatureFamily.dbc"),Parser)) TalentTabDbc.LoadPetFamilies(Parser);
     PetFoodNames.Reset();
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\ItemPetFood.dbc"), Parser) && Parser.GetFieldCount() == 18)

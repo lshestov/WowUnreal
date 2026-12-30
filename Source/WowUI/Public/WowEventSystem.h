@@ -93,6 +93,7 @@ public:
     void ReleaseStatusBarTextureObject(const FString& RegionName, bool bClearGlobalAlias);
 	void ApplyRegionFont(const FString& RegionName, const FString& FontName, const FWowFontStringElement* Overrides = nullptr);
 	TOptional<FLinearColor> GetFontObjectColor(const FString& FontName) const;
+    FString GetFontObjectHorizontalJustification(const FString& FontName) const;
     static void RegisterFontDefinition(FWowLuaVM* VM,FWowFontManager* Fonts,const FWowXmlDirective& Definition);
 	void InitializeTextureRegion(const FWowTextureElement& Texture,const FString& Layer);
     /** Parent is on top of the Lua stack; pushes its new animation group. */

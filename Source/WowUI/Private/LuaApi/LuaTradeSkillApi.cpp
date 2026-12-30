@@ -19,6 +19,9 @@ constexpr uint32 CreateRandomItemEffect = 59;
 constexpr uint32 CreateItem2Effect = 157;
 constexpr uint32 CreateItemEffect = 24;
 constexpr uint32 OpenTradeSkillEffect = 47;
+constexpr TCHAR LinkAlphabet[] = TEXT("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+constexpr int32 TradeLinkBufferSize = 256;
+constexpr uint64 PlayerGuidMask = 0x0000FFFFFFFFFFFFull;
 
 struct FReagent
 {
@@ -64,14 +67,17 @@ struct FCraftBatch
 struct FWowTradeSkillUiView
 {
     uint64 Player = 0;
-    uint32 Skill = 0, Rank = 0, MaxRank = 0, Selected = 0;
+    uint64 LinkedOwner = 0;
+    uint32 Opener = 0, Skill = 0, Rank = 0, MaxRank = 0, Selected = 0;
     uint32 DisplaySlots = 0, SlotFilter = MAX_uint32, TargetingSpell = 0;
     TSet<uint32> KnownSpells;
+    TMap<uint32, int32> LinkedOrdinals;
     TMap<uint32, uint32> Counts;
     int32 TemplateCount = 0;
     bool bOnlyMakeable = false, bOnlySkillUps = false;
     int32 MinItemLevel = 0, MaxItemLevel = 0;
     FString Search;
+    FString LinkedOwnerName;
     TSet<FString> CollapsedGroups, HiddenGroups;
     TArray<FString> Groups;
     TArray<FRecipe> Recipes;
@@ -146,17 +152,45 @@ uint32 SkillRanks(const FWowPlayerEntity* Player, uint32 Skill)
     return 0;
 }
 
-const FWowSkillAbility* ProfessionAbility(uint32 Spell, const FWowPlayerEntity& Player, uint32 Skill = 0)
+bool MatchesPlayer(const FWowSkillAbility& Ability, const FWowPlayerEntity& Player)
 {
-    const auto* Abilities = FDbcStore::Get().SpellBook().Abilities(Spell);
     const auto Matches = [](uint32 Mask, uint8 Id)
     {
         return !Mask || (Id > 0 && Id <= 32 && (Mask & (1u << (Id - 1))));
     };
+    return Matches(Ability.RaceMask, Player.GetRaceId()) && Matches(Ability.ClassMask, Player.GetClassId());
+}
+
+const FWowSkillAbility* ProfessionAbility(uint32 Spell, const FWowPlayerEntity& Player, uint32 Skill = 0)
+{
+    const auto* Abilities = FDbcStore::Get().SpellBook().Abilities(Spell);
     return Abilities ? Abilities->FindByPredicate([&](const FWowSkillAbility& A)
     {
-        return (!Skill || A.Skill == Skill) && Matches(A.RaceMask, Player.GetRaceId()) && Matches(A.ClassMask, Player.GetClassId());
+        return (!Skill || A.Skill == Skill) && MatchesPlayer(A, Player);
     }) : nullptr;
+}
+
+bool ReadLinkNumber(const FString& Field, uint32 Radix, uint64 Limit, uint64& Value)
+{
+    Value = 0;
+    if (Field.IsEmpty()) return false;
+    for (const TCHAR Char : Field)
+    {
+        const TCHAR Upper = FChar::ToUpper(Char);
+        int32 Digit = -1;
+        if (Upper >= '0' && Upper <= '9') Digit = Upper - '0';
+        else if (Upper >= 'A' && Upper <= 'F') Digit = Upper - 'A' + 10;
+        if (Digit < 0 || uint32(Digit) >= Radix || Value > (Limit - uint32(Digit)) / Radix) return false;
+        Value = Value * Radix + uint32(Digit);
+    }
+    return true;
+}
+
+FString TradeOwnerName(const FWowLuaContext& C, uint64 Guid)
+{
+    const auto& Packets = C.ConnectionManager->PacketHandler;
+    if (const auto* Name = Packets.PlayerNameCache.Find(Guid)) return *Name;
+    return Guid == C.EntityManager->LocalPlayerGuid ? C.ConnectionManager->GetCharacterName() : FString();
 }
 
 // The dropdown lists slot names, not inventory types. Paired rings, trinkets
@@ -245,13 +279,17 @@ TArray<FRecipe> ReadRecipes(FWowLuaContext& C, const FWowTradeSkillUiView& V)
     TArray<FRecipe> Recipes;
     TOptional<TArray<uint32>> Categories;
     const auto& Dbc = FDbcStore::Get();
-    const auto& Player = *C.EntityManager->GetLocalPlayer();
+    const auto* Player = C.EntityManager->GetLocalPlayer();
+    const auto* LinkedAbilities = V.LinkedOwner ? Dbc.SpellBook().LinkAbilities(V.Skill) : nullptr;
     const auto& Skill = *Dbc.SpellBook().Skill(V.Skill);
     for (uint32 Id : V.KnownSpells)
     {
         const auto* Spell = Dbc.Spells().GetById(Id);
         if (!Spell || !(Spell->Attributes & TradeSpellAttribute)) continue;
-        const auto* Ability = ProfessionAbility(Id, Player, V.Skill);
+        const int32* Ordinal = V.LinkedOwner ? V.LinkedOrdinals.Find(Id) : nullptr;
+        const FWowSkillAbility* Ability = nullptr;
+        if (Ordinal && LinkedAbilities && LinkedAbilities->IsValidIndex(*Ordinal)) Ability = &(*LinkedAbilities)[*Ordinal];
+        else if (!V.LinkedOwner && Player) Ability = ProfessionAbility(Id, *Player, V.Skill);
         if (!Ability) continue;
 
         auto& R = Recipes.AddDefaulted_GetRef();
@@ -339,8 +377,8 @@ bool Refresh(FWowLuaContext& C, FWowTradeSkillUiView& V, uint32 Ranks)
         Counts.FindOrAdd(Item->Entry) += FMath::Max(1, Item->GetStackCount());
 
     const bool bRankChanged = V.Rank != (Ranks & 0xffffu) || V.MaxRank != (Ranks >> 16);
-    bool bSpellsChanged = V.KnownSpells.Num() != Packets.KnownSpells.Num();
-    if (!bSpellsChanged)
+    bool bSpellsChanged = !V.LinkedOwner && V.KnownSpells.Num() != Packets.KnownSpells.Num();
+    if (!V.LinkedOwner && !bSpellsChanged)
         for (uint32 Id : Packets.KnownSpells)
             if (!V.KnownSpells.Contains(Id)) { bSpellsChanged = true; break; }
     if (!bRankChanged && !bSpellsChanged && V.TemplateCount == Packets.ItemTemplates.Num()
@@ -377,6 +415,26 @@ void ClearTradeSkillView(FWowLuaContext& C)
     if (const auto Previous = MoveTemp(C.TradeSkillUi)) CancelRecipeTarget(C, *Previous);
 }
 
+void ShowTradeSkillView(lua_State* L, FWowLuaContext& C, TSharedRef<FWowTradeSkillUiView> V, uint32 Ranks)
+{
+    if (const auto Previous = C.TradeSkillUi; Previous && Previous->Skill == V->Skill)
+    {
+        V->Selected = Previous->Selected;
+        V->SlotFilter = Previous->SlotFilter;
+        V->bOnlyMakeable = Previous->bOnlyMakeable;
+        V->bOnlySkillUps = Previous->bOnlySkillUps;
+        V->MinItemLevel = Previous->MinItemLevel;
+        V->MaxItemLevel = Previous->MaxItemLevel;
+        V->Search = MoveTemp(Previous->Search);
+        V->HiddenGroups = MoveTemp(Previous->HiddenGroups);
+        V->CollapsedGroups = MoveTemp(Previous->CollapsedGroups);
+    }
+    ClearTradeSkillView(C);
+    C.TradeSkillUi = V;
+    Refresh(C, *V, Ranks);
+    Fire(L, TEXT("TRADE_SKILL_SHOW"));
+}
+
 void Close(lua_State* L)
 {
     auto* C = WowLuaApi::GetContext(L);
@@ -400,7 +458,7 @@ bool CheckTools(lua_State* L, const FRecipe& R)
 
 bool CastNext(FWowLuaContext& C, FWowTradeSkillUiView& V, const FRecipe& R, uint32 Count)
 {
-    if (!Count || !R.Available) return false;
+    if (V.LinkedOwner || !Count || !R.Available) return false;
     const auto& Packets = C.ConnectionManager->PacketHandler;
     const auto* Spell = FDbcStore::Get().Spells().GetById(R.Spell);
     const float CastSeconds = FDbcStore::Get().Spells().CastTime(Spell->CastingTimeIndex);
@@ -459,24 +517,109 @@ bool WowLuaApi::TryOpenTradeSkill(lua_State* L, uint32 Id)
     if (!Ability || !FDbcStore::Get().SpellBook().Skill(Ability->Skill)) return false;
     const uint32 Ranks = SkillRanks(Player, Ability->Skill);
     if (!Ranks || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.KnownSpells.Contains(Id)) return true;
-    if (C->TradeSkillUi && C->TradeSkillUi->Player == Player->Guid && C->TradeSkillUi->Skill == Ability->Skill)
+    if (C->TradeSkillUi && !C->TradeSkillUi->LinkedOwner && C->TradeSkillUi->Player == Player->Guid && C->TradeSkillUi->Skill == Ability->Skill)
     {
         Close(L);
         return true;
     }
-    ClearTradeSkillView(*C);
-    C->TradeSkillUi = MakeShared<FWowTradeSkillUiView>();
-    C->TradeSkillUi->Skill = Ability->Skill;
-    C->TradeSkillUi->Player = Player->Guid;
-    Refresh(*C, *C->TradeSkillUi, Ranks);
-    Fire(L, TEXT("TRADE_SKILL_SHOW"));
+    auto V = MakeShared<FWowTradeSkillUiView>();
+    V->Opener = Id;
+    V->Skill = Ability->Skill;
+    V->Player = Player->Guid;
+    ShowTradeSkillView(L, *C, V, Ranks);
+    return true;
+}
+
+FString WowLuaApi::TradeSkillListLink(lua_State* L, uint32 Id)
+{
+    const auto* C = GetContext(L);
+    const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    const auto& Dbc = FDbcStore::Get();
+    const auto* Spell = Dbc.Spells().GetById(Id);
+    if (!Player || !C->ConnectionManager || !Spell || Spell->Effect[0] != OpenTradeSkillEffect) return {};
+    const auto* Ability = ProfessionAbility(Id, *Player);
+    const auto* Skill = Ability ? Dbc.SpellBook().Skill(Ability->Skill) : nullptr;
+    const auto* Rows = Skill && Skill->bCanLink ? Dbc.SpellBook().LinkAbilities(Skill->Id) : nullptr;
+    const uint32 Ranks = Skill ? SkillRanks(Player, Skill->Id) : 0;
+    if (!Rows || !Ranks) return {};
+
+    const auto& Known = C->ConnectionManager->PacketHandler.KnownSpells;
+    FString Bitmap;
+    Bitmap.Reserve(FMath::DivideAndRoundUp(Rows->Num(), 6));
+    int32 Bits = 0;
+    for (int32 Index = 0; Index < Rows->Num(); ++Index)
+    {
+        const auto& Row = (*Rows)[Index];
+        if (Known.Contains(Row.Spell) && MatchesPlayer(Row, *Player)) Bits |= 1 << (Index % 6);
+        if (Index % 6 == 5 || Index == Rows->Num() - 1)
+        {
+            Bitmap.AppendChar(LinkAlphabet[Bits]);
+            Bits = 0;
+        }
+    }
+    const FString Link = FString::Printf(TEXT("|cffffd000|Htrade:%u:%u:%u:%llX:%s|h[%s]|h|r"),
+        Id, Ranks & 0xffffu, Ranks >> 16, static_cast<unsigned long long>(Player->Guid), *Bitmap, *Spell->SpellName);
+    return FTCHARToUTF8(*Link).Length() < TradeLinkBufferSize ? Link : FString();
+}
+
+bool WowLuaApi::TryOpenTradeSkillLink(lua_State* L, const FString& Link)
+{
+    if (!Link.StartsWith(TEXT("trade:"), ESearchCase::CaseSensitive) || Link.Len() >= TradeLinkBufferSize) return false;
+    TArray<FString> Parts;
+    Link.ParseIntoArray(Parts, TEXT(":"), false);
+    if (Parts.Num() != 6) return false;
+    uint64 Id, Rank, Maximum, Owner;
+    if (!ReadLinkNumber(Parts[1], 10, MAX_uint32, Id) || !ReadLinkNumber(Parts[2], 10, MAX_uint16, Rank) ||
+        !ReadLinkNumber(Parts[3], 10, MAX_uint16, Maximum) || !ReadLinkNumber(Parts[4], 16, PlayerGuidMask, Owner) ||
+        !Id || !Owner || !Rank || Rank > Maximum) return false;
+
+    auto* C = GetContext(L);
+    const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    const auto& Dbc = FDbcStore::Get();
+    const auto* Spell = Dbc.Spells().GetById(uint32(Id));
+    if (!Player || !C->ConnectionManager || !Spell || Spell->Effect[0] != OpenTradeSkillEffect) return false;
+    const auto* Abilities = Dbc.SpellBook().Abilities(uint32(Id));
+    const auto* Ability = Abilities ? Abilities->FindByPredicate([&Dbc](const FWowSkillAbility& A)
+    {
+        const auto* Skill = Dbc.SpellBook().Skill(A.Skill);
+        return Skill && Skill->bCanLink;
+    }) : nullptr;
+    const auto* Rows = Ability ? Dbc.SpellBook().LinkAbilities(Ability->Skill) : nullptr;
+    if (!Rows || Parts[5].Len() != FMath::DivideAndRoundUp(Rows->Num(), 6)) return false;
+
+    auto V = MakeShared<FWowTradeSkillUiView>();
+    V->Opener = uint32(Id);
+    V->Skill = Ability->Skill;
+    V->Player = Player->Guid;
+    V->LinkedOwner = Owner;
+    for (int32 Group = 0; Group < Parts[5].Len(); ++Group)
+    {
+        const TCHAR* Symbol = FCString::Strchr(LinkAlphabet, Parts[5][Group]);
+        if (!Symbol || !*Symbol) return false;
+        const int32 Bits = int32(Symbol - LinkAlphabet);
+        const int32 Count = FMath::Min(6, Rows->Num() - Group * 6);
+        if (Bits >> Count) return false;
+        for (int32 Index = 0; Index < Count; ++Index)
+        {
+            if (!(Bits & (1 << Index))) continue;
+            const int32 Ordinal = Group * 6 + Index;
+            const uint32 RecipeSpell = (*Rows)[Ordinal].Spell;
+            V->LinkedOrdinals.FindOrAdd(RecipeSpell, Ordinal);
+            V->KnownSpells.Add(RecipeSpell);
+        }
+    }
+
+    V->LinkedOwnerName = TradeOwnerName(*C, Owner);
+    if (V->LinkedOwnerName.IsEmpty() && Owner != Player->Guid)
+        C->ConnectionManager->SendNameQuery(int64(Owner));
+    ShowTradeSkillView(L, *C, V, uint32(Rank) | (uint32(Maximum) << 16));
     return true;
 }
 
 void WowLuaApi::NotifyTradeSkillCast(lua_State* L, uint32 Spell, uint8 Counter, bool bSuccess)
 {
     auto* V = View(L);
-    if (!V || V->Batch.Spell != Spell || V->Batch.Counter != Counter) return;
+    if (!V || V->LinkedOwner || V->Batch.Spell != Spell || V->Batch.Counter != Counter) return;
     if (bSuccess) V->Batch.bCastSucceeded = true;
     else Stop(L, *V);
 }
@@ -486,9 +629,9 @@ void WowLuaApi::UpdateTradeSkill(lua_State* L)
     auto* C = GetContext(L);
     const auto V = C ? C->TradeSkillUi : nullptr;
     if (!V) return;
-    const auto* Player = C->EntityManager->GetLocalPlayer();
-    const uint32 Ranks = SkillRanks(Player, V->Skill);
-    if (!Ranks || Player->Guid != V->Player)
+    const auto* Player = C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
+    const uint32 Ranks = V->LinkedOwner ? V->Rank | (V->MaxRank << 16) : SkillRanks(Player, V->Skill);
+    if (!Player || !C->ConnectionManager || !Ranks || Player->Guid != V->Player)
     {
         Close(L);
         return;
@@ -496,7 +639,12 @@ void WowLuaApi::UpdateTradeSkill(lua_State* L)
 
     if (V->TargetingSpell && C->ConnectionManager->GetPendingItemSpellId() != V->TargetingSpell)
         V->TargetingSpell = 0;
-    const bool bUpdated = Refresh(*C, *V, Ranks);
+    bool bUpdated = Refresh(*C, *V, Ranks);
+    if (V->LinkedOwner && V->LinkedOwnerName.IsEmpty())
+    {
+        V->LinkedOwnerName = TradeOwnerName(*C, V->LinkedOwner);
+        bUpdated |= !V->LinkedOwnerName.IsEmpty();
+    }
     auto& Batch = V->Batch;
     if (Batch.Spell)
     {
@@ -837,7 +985,7 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
         const auto V = C ? C->TradeSkillUi : nullptr;
         const auto* Selected = Recipe(S, luaL_checkinteger(S, 1));
         const lua_Integer Count = luaL_optinteger(S, 2, 1);
-        if (!Selected || Count <= 0 || V->Batch.Spell) return 0;
+        if (!Selected || !V || V->LinkedOwner || Count <= 0 || V->Batch.Spell) return 0;
         const uint32 Spell = Selected->Spell;
         CancelRecipeTarget(*C, *V);
         if (C->TradeSkillUi != V) return 0;
@@ -879,11 +1027,27 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
         else lua_pushnil(S);
         return 1;
     });
-    lua_register(L, "GetTradeSkillListLink", [](lua_State* S) { lua_pushnil(S); return 1; });
-    lua_register(L, "IsTradeSkillLinked", [](lua_State* S) { lua_pushnil(S); return 1; });
+    lua_register(L, "GetTradeSkillListLink", [](lua_State* S)
+    {
+        const auto* V = View(S);
+        const FString Link = V && !V->LinkedOwner ? TradeSkillListLink(S, V->Opener) : FString();
+        if (Link.IsEmpty()) lua_pushnil(S);
+        else PushText(S, Link);
+        return 1;
+    });
+    lua_register(L, "IsTradeSkillLinked", [](lua_State* S)
+    {
+        const auto* V = View(S);
+        PushFlag(S, V && V->LinkedOwner);
+        if (V && V->LinkedOwner && !V->LinkedOwnerName.IsEmpty()) PushText(S, V->LinkedOwnerName);
+        else lua_pushnil(S);
+        return 2;
+    });
 }
 #else
 bool WowLuaApi::TryOpenTradeSkill(lua_State*, uint32) { return false; }
+bool WowLuaApi::TryOpenTradeSkillLink(lua_State*, const FString&) { return false; }
+FString WowLuaApi::TradeSkillListLink(lua_State*, uint32) { return {}; }
 void WowLuaApi::NotifyTradeSkillCast(lua_State*, uint32, uint8, bool) {}
 void WowLuaApi::UpdateTradeSkill(lua_State*) {}
 int WowLuaApi::SetTradeSkillItemTooltip(lua_State*, int64) { return 0; }

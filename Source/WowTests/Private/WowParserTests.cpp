@@ -1501,6 +1501,291 @@ bool FChatPresencePackets::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChatLanguagePackets, "WowUnreal.UI.ChatLanguagePackets",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FChatLanguagePackets::RunTest(const FString&)
+{
+    auto& Mpq = WowTestUtils::GetMpq();
+    auto& Data = FDbcStore::Get();
+    if (!TestTrue(TEXT("Mount build 12340 data with -wowdata"), Mpq.IsInitialized())) return false;
+    if (!Data.IsLoaded() && !TestTrue(TEXT("Load base DBC data"), Data.LoadAll(Mpq))) return false;
+    if (!Data.IsDeferredLoaded()) Data.LoadDeferred(Mpq);
+
+    const auto* Dwarvish = Data.ChatLanguage(6);
+    const auto* Common = Data.ChatLanguage(7);
+    const auto* Orcish = Data.ChatLanguage(1);
+    const auto* Titan = Data.ChatLanguage(9);
+    const auto* DwarfSpells = Data.ChatLanguageSpells(6);
+    if (!TestTrue(TEXT("Localized rows and language spell mapping"), Dwarvish && Common && Orcish && Titan &&
+        DwarfSpells && DwarfSpells->Contains(672))) return false;
+
+    TArray<uint8> ChatScript;
+    if (!TestTrue(TEXT("Read stock ChatFrame Lua"), Mpq.ReadFile(TEXT("Interface\\FrameXML\\ChatFrame.lua"), ChatScript))) return false;
+    ChatScript.Add(0);
+    const FString Script = UTF8_TO_TCHAR(reinterpret_cast<const char*>(ChatScript.GetData()));
+
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, 0);
+    auto& Packets = Connection->PacketHandler;
+    auto& Entities = Packets.EntityManager;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 3 | (1 << 8)); // Dwarf warrior.
+    Packets.KnownSpells.Append({668u, 672u}); // Common and Dwarvish language spells.
+    Player.SetField(PlayerField::SKILL_INFO, 98); // Common.
+    Player.SetField(PlayerField::SKILL_INFO + 3, 111); // Dwarvish.
+    Player.SetField(PlayerField::SKILL_INFO + 1, 300u | (300u << 16));
+    Player.SetField(PlayerField::SKILL_INFO + 4, 300u | (300u << 16));
+
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize Lua"), Lua.Initialize(false))) return false;
+    TStrongObjectPtr<UCanvasPanel> Root(NewObject<UCanvasPanel>());
+    FWowFrameManager Frames;
+    FWowEventSystem Events;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Entities;
+    Context.FrameManager = &Frames;
+    Context.EventSystem = &Events;
+    Events.SetLuaVM(&Lua);
+    Events.SetFrameManager(&Frames);
+    Frames.SetEventSystem(&Events);
+    Frames.Initialize(Root.Get());
+    Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+    auto* State = Lua.GetState();
+    WowLuaApi::RegisterAll(State);
+    WowLuaApi::SetContext(State, &Context);
+    const auto PushName = [State](const char* Variable, const FString& Name)
+    {
+        lua_pushstring(State, TCHAR_TO_UTF8(*Name));
+        lua_setglobal(State, Variable);
+    };
+    PushName("QADwarvish", Dwarvish->Name);
+    PushName("QACommon", Common->Name);
+    PushName("QAOrcish", Orcish->Name);
+    PushName("QATitan", Titan->Name);
+
+    const auto InstallStock = [&Lua, &Script](const TCHAR* Begin, const TCHAR* End)
+    {
+        const int32 Start = Script.Find(Begin);
+        const int32 Stop = Script.Find(End, ESearchCase::CaseSensitive, ESearchDir::FromStart, Start);
+        return Start >= 0 && Stop > Start && Lua.ExecuteString(Script.Mid(Start, Stop - Start));
+    };
+    const bool bLoaded = TestTrue(TEXT("Install stock language menu callbacks and text dispatch"),
+        InstallStock(TEXT("function LanguageMenu_OnEvent("), TEXT("function ChatFrame_ActivateCombatMessages(")) &&
+        InstallStock(TEXT("function ChatEdit_SendText("), TEXT("function ChatEdit_OnEnterPressed(")));
+    if (bLoaded)
+    {
+        TestTrue(TEXT("The stock menu chooses the learned Dwarvish row and uses the race default at entry"),
+            Lua.ExecuteString(TEXT(R"LUA(
+                function UIMenu_Initialize(menu) menu.rows = {} end
+                function UIMenu_AddButton(menu, label, _, action)
+                    local id = #menu.rows + 1
+                    menu.rows[id] = { label = label, action = action, GetParent = function() return menu end,
+                        GetID = function() return id end }
+                end
+                function UIMenu_AutoSize() end
+                function ChatEdit_ParseText() end
+                QAEdit = { GetText = function() return 'probe' end, GetAttribute = function() return 'SAY' end }
+                ChatMenu = { chatFrame = { editBox = QAEdit }, Hide = function() end }
+                QAMenu = { GetParent = function() return ChatMenu end, Hide = function() end }
+                QAEvents = CreateFrame('Frame', nil, UIParent)
+                QAEvents:RegisterEvent('LANGUAGE_LIST_CHANGED')
+                QAEvents:RegisterEvent('CHAT_MSG_SAY')
+                QAEvents:RegisterEvent('CHAT_MSG_SYSTEM')
+                QAEvents:RegisterEvent('CHAT_MSG_PARTY')
+                QAEvents:RegisterEvent('CHAT_MSG_ACHIEVEMENT')
+                QAChanges = 0
+                QAEvents:SetScript('OnEvent', function(_, event, text, sender, language)
+                    if event == 'LANGUAGE_LIST_CHANGED' then
+                        QAChanges = QAChanges + 1
+                        LanguageMenu_OnEvent(QAMenu, event)
+                    else
+                        QAReceived = { text, sender, language, event }
+                    end
+                end)
+                function QAChoose(name)
+                    for _, row in ipairs(QAMenu.rows) do
+                        if row.label == name then row.action(row); return true end
+                    end
+                    return false
+                end
+                LanguageMenu_OnEvent(QAMenu, 'PLAYER_ENTERING_WORLD')
+                assert(#QAMenu.rows == 2 and QAEdit.language == QACommon)
+                assert(select('#', GetLanguageByIndex(1)) == 1 and select('#', GetLanguageByIndex(0)) == 0)
+                assert(select('#', GetLanguageByIndex(3)) == 0 and not pcall(GetLanguageByIndex, false))
+                assert(QAChoose(QADwarvish) and QAEdit.language == QADwarvish)
+            )LUA")));
+        uint32 Opcode = 0;
+        TArray<uint8> Body;
+        const auto ExpectSay = [&](uint8 Language)
+        {
+            const TArray<uint8> Expected{1, 0, 0, 0, Language, 0, 0, 0, 'p', 'r', 'o', 'b', 'e', 0};
+            return WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body) && Opcode == WowOpcode::CMSG_MESSAGECHAT &&
+                Body == Expected && !WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body);
+        };
+        TestTrue(TEXT("Dwarvish stock SendText serializes type SAY and language 6"),
+            Lua.ExecuteString(TEXT("ChatEdit_SendText(QAEdit)")) && ExpectSay(6));
+        TestTrue(TEXT("Common uses language 7 and numeric language IDs stay supported"),
+            Lua.ExecuteString(TEXT("assert(QAChoose(QACommon)); ChatEdit_SendText(QAEdit)")) && ExpectSay(7) &&
+            Lua.ExecuteString(TEXT("SendChatMessage('probe', 'SAY', 6)")) && ExpectSay(6));
+        TestTrue(TEXT("Unknown and unlearned names cannot send as the race language"),
+            Lua.ExecuteString(TEXT("assert(not pcall(SendChatMessage, 'probe', 'SAY', 'QAUnknown')); SendChatMessage('probe', 'SAY', QATitan)")) &&
+            !WowTestUtils::DequeueClientPacket(*Socket, Opcode, Body));
+
+        Packets.PlayerNameCache.Add(2, TEXT("Peer"));
+        const auto Subscription = Packets.OnChatMessage.AddLambda([&Events](uint8 Type, uint32 Language, uint64 SenderGuid,
+            const FString& Sender, const FString& Message, const FString& Channel, uint32 Achievement, uint32 SenderContext)
+        {
+            Events.FireChatMessage(Type, Language, SenderGuid, Sender, Message, Channel, Achievement, {}, SenderContext);
+        });
+        const auto ReceiveChat = [&Packets](uint32 Language, const FString& Message, uint8 Type = 1, uint32 Achievement = 0)
+        {
+            const FTCHARToUTF8 Text(*Message);
+            TArray<uint8> Incoming{Type};
+            const auto Append = [&Incoming](auto Value)
+            {
+                Incoming.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+            };
+            Append(Language);
+            Append(uint64(2)); // Sender.
+            Append(uint32(0)); // Sender context.
+            Append(uint64(1)); // Recipient.
+            Append(uint32(Text.Length() + 1));
+            Incoming.Append(reinterpret_cast<const uint8*>(Text.Get()), Text.Length());
+            Incoming.Append({0, 0}); // Terminator and chat flags.
+            if (Achievement) Append(Achievement);
+            Packets.HandlePacket(WowOpcode::SMSG_MESSAGECHAT, Incoming);
+        };
+        const FString ItemSpeech = TEXT("Trade |cffffffff|Hitem:2589|h[Linen Cloth]|h|r 42!");
+        PushName("QAItemSpeech", ItemSpeech);
+        const bool bPreviouslyLoaded = Data.bDeferredLoaded.exchange(false);
+        ReceiveChat(7, ItemSpeech);
+        Data.bDeferredLoaded.store(bPreviouslyLoaded);
+        TestTrue(TEXT("Common arriving during deferred DBC load keeps its exact content and link"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==QAItemSpeech and QAReceived[3]==QACommon)")));
+        ReceiveChat(6, ItemSpeech);
+        TestTrue(TEXT("Fully learned Dwarvish keeps the exact text, sender, language and item hyperlink"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==QAItemSpeech and QAReceived[2]=='Peer' and QAReceived[3]==QADwarvish)")));
+        ReceiveChat(0, ItemSpeech, 0); // CHAT_MSG_SYSTEM.
+        TestTrue(TEXT("Universal system chat keeps markup without a label prefix"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==QAItemSpeech and QAReceived[3]=='' and QAReceived[4]=='CHAT_MSG_SYSTEM')")));
+        ReceiveChat(0, ItemSpeech, 48, 6); // CHAT_MSG_ACHIEVEMENT.
+        TestTrue(TEXT("Universal achievement chat keeps markup"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==QAItemSpeech and QAReceived[4]=='CHAT_MSG_ACHIEVEMENT')")));
+        ReceiveChat(MAX_uint32, ItemSpeech, 2); // Guild/party addon payloads bypass the speech filter.
+        TestTrue(TEXT("LANG_ADDON bypasses translation"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==QAItemSpeech and QAReceived[4]=='CHAT_MSG_PARTY')")));
+        ReceiveChat(1, ItemSpeech);
+        TestTrue(TEXT("Unlearned Orcish uses the original word list and formatting before CHAT_MSG_SAY"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==\"No'ku No'ku No'bu IL \" and QAReceived[3]==QAOrcish)")));
+        ReceiveChat(1, ItemSpeech);
+        TestTrue(TEXT("The same incoming word choice is repeatable"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==\"No'ku No'ku No'bu IL \")")));
+        ReceiveChat(999, TEXT("Trade"));
+        TestTrue(TEXT("A language with no dictionary entry does not reveal the original word"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]=='...')")));
+
+        Player.SetField(PlayerField::SKILL_INFO + 6, 109); // Orcish as a synthetic partial skill.
+        Player.SetField(PlayerField::SKILL_INFO + 7, 150u | (300u << 16));
+        ReceiveChat(1, ItemSpeech);
+        TestTrue(TEXT("A skill field alone does not grant comprehension"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==\"No'ku No'ku No'bu IL \")")));
+        Packets.KnownSpells.Add(669);
+        ReceiveChat(1, ItemSpeech);
+        TestTrue(TEXT("A racial skill ability must match the listener's race"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==\"No'ku No'ku No'bu IL \")")));
+        Player.SetField(UnitField::BYTES_0, 2 | (1 << 8)); // Orc warrior.
+        ReceiveChat(1, ItemSpeech);
+        TestTrue(TEXT("Partial proficiency reveals selected words but no hyperlink"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==\"Trade No'ku No'bu 42 \" and QAReceived[3]==QAOrcish)")));
+        ReceiveChat(1, TEXT("Trade |Hitem:2589"));
+        TestTrue(TEXT("An unterminated item tag discards its metadata"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]=='Trade ')")));
+        ReceiveChat(1, TEXT("Trade |TInterface\\Icons\\INV_Misc_QuestionMark"));
+        TestTrue(TEXT("An unterminated texture discards its path"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]=='Trade ')")));
+        ReceiveChat(1, TEXT("Trade |cffffff"));
+        TestTrue(TEXT("A truncated color tag discards its payload"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]=='Trade ')")));
+        const FString LongSpeech = FString::ChrN(2998, ' ') + TEXT("\u00e9Trade");
+        ReceiveChat(1, LongSpeech);
+        TestTrue(TEXT("The bounded speech scan stops before a split UTF-8 codepoint"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==' ')")));
+        Player.SetField(PlayerField::SKILL_INFO + 8, 0xFF9Cu); // Temporary -100, leaving effective rank 50.
+        ReceiveChat(1, ItemSpeech);
+        TestTrue(TEXT("A negative temporary bonus reduces proficiency"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==\"No'ku No'ku No'bu IL \")")));
+        Player.SetField(PlayerField::SKILL_INFO + 8, 150); // Temporary bonus reaches 300.
+        ReceiveChat(1, ItemSpeech);
+        TestTrue(TEXT("A temporary language bonus can make the original markup visible"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==QAItemSpeech and QAReceived[3]==QAOrcish)")));
+        Player.SetField(PlayerField::SKILL_INFO + 8, (0x8000u << 16) | 0xFFFFu); // Permanent 32768, temporary -1.
+        ReceiveChat(1, ItemSpeech);
+        TestTrue(TEXT("Permanent language bonuses are unsigned and temporary bonuses are signed"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==QAItemSpeech)")));
+        Player.SetField(PlayerField::SKILL_INFO + 6, 0);
+        Player.SetField(PlayerField::SKILL_INFO + 7, 0);
+        Player.SetField(PlayerField::SKILL_INFO + 8, 0);
+        Player.SetField(UnitField::BYTES_0, 3 | (1 << 8)); // Restore the Dwarf for the menu checks.
+        Packets.KnownSpells.Remove(669);
+
+        Player.SetField(PlayerField::FLAGS, 0x8);
+        ReceiveChat(1, ItemSpeech);
+        TestTrue(TEXT("A GM listener sees the original speech as Universal"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==QAItemSpeech and QAReceived[3]=='')")));
+        Player.SetField(PlayerField::FLAGS, 0);
+
+        WowLuaApi::UpdateChatLanguages(State);
+        Player.SetField(UnitField::FLAGS_2, 0x8);
+        Player.Auras[0].bActive = true;
+        Player.Auras[0].SpellId = 44311; // Build 12340 comprehension test aura, language 9.
+        WowLuaApi::UpdateChatLanguages(State);
+        TestTrue(TEXT("Comprehension adds the named language and publishes it to the open menu"),
+            Lua.ExecuteString(TEXT("assert(QAChanges==2 and #QAMenu.rows==3 and QAChoose(QATitan)); ChatEdit_SendText(QAEdit)")) && ExpectSay(9));
+        ReceiveChat(9, ItemSpeech);
+        TestTrue(TEXT("The comprehension aura also preserves a real incoming link"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]==QAItemSpeech and QAReceived[3]==QATitan)")));
+        Player.Auras[0].bActive = false;
+        WowLuaApi::UpdateChatLanguages(State);
+        WowLuaApi::UpdateChatLanguages(State);
+        TestTrue(TEXT("Removing comprehension clears its menu selection once"),
+            Lua.ExecuteString(TEXT("assert(QAChanges==3 and #QAMenu.rows==2 and QAEdit.language~=QATitan and not QAChoose(QATitan))")));
+        ReceiveChat(9, ItemSpeech);
+        TestTrue(TEXT("Losing comprehension also hides foreign link content before Lua"),
+            Lua.ExecuteString(TEXT("assert(QAReceived[1]~=QAItemSpeech and not QAReceived[1]:find('|H',1,true) and QAReceived[3]==QATitan)")));
+        Packets.OnChatMessage.Remove(Subscription);
+
+        Player.SetField(UnitField::BYTES_0, 2 | (1 << 8)); // Orc warrior.
+        Packets.KnownSpells.Reset();
+        Packets.KnownSpells.Add(669);
+        Player.SetField(PlayerField::SKILL_INFO, 109);
+        Player.SetField(PlayerField::SKILL_INFO + 3, 0);
+        TestTrue(TEXT("Orc uses the Orcish menu row, default label and wire value"),
+            Lua.ExecuteString(TEXT("LanguageMenu_OnEvent(QAMenu, 'PLAYER_ENTERING_WORLD'); "
+                "assert(#QAMenu.rows==1 and QAMenu.rows[1].label==QAOrcish and QAEdit.language==QAOrcish); ChatEdit_SendText(QAEdit)")) &&
+            ExpectSay(1));
+        WowLuaApi::UpdateChatLanguages(State);
+        const TArray<uint32> OrcishList{1};
+        TestTrue(TEXT("The active Orcish list is published"), Context.PublishedChatLanguages == OrcishList &&
+            Lua.ExecuteString(TEXT("assert(QAChanges==4)")));
+        Entities.LocalPlayerGuid = 0;
+        WowLuaApi::UpdateChatLanguages(State);
+        WowLuaApi::UpdateChatLanguages(State);
+        TestTrue(TEXT("Losing the local player clears the cache without calling FrameXML with a nil count"),
+            Context.PublishedChatLanguages.IsEmpty() && Lua.ExecuteString(TEXT(
+                "assert(QAChanges==4 and select('#', GetNumLanguages())==0 and select('#', GetDefaultLanguage())==0)")));
+        Entities.LocalPlayerGuid = 1;
+        WowLuaApi::UpdateChatLanguages(State);
+        WowLuaApi::UpdateChatLanguages(State);
+        TestTrue(TEXT("Returning to the world publishes the recovered list once"),
+            Context.PublishedChatLanguages == OrcishList && Lua.ExecuteString(TEXT("assert(QAChanges==5 and #QAMenu.rows==1)")));
+    }
+    Lua.Shutdown();
+    return bLoaded;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMapPoiPackets,"WowUnreal.UI.MapPoiPackets",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
 bool FMapPoiPackets::RunTest(const FString&)
 {

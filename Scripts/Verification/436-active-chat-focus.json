@@ -1,0 +1,40 @@
+{
+  "description": "A native FrameXML button click preserves the active chat edit box, inserts the original link at the caret, and still allows focus to move to a different edit box.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "ChatFrame1 and ChatFrame1.editBox and ChatEdit_ActivateChat and ChatEdit_InsertLink",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QA54={preservedClicks=0,insertedClicks=0,link='|cffffd000|Htrade:3273:1:75:1A2B:FAAAAA|h[First Aid]|h|r'}\nlocal function button(name, y, click)\n local b=CreateFrame('Button',name,UIParent,'UIPanelButtonTemplate')\n b:SetPoint('CENTER',UIParent,'CENTER',0,y)\n b:SetSize(166,28)\n b:SetText(name)\n b:RegisterForClicks('LeftButtonUp')\n b:SetScript('OnClick',click)\nend\nbutton('QA54KeepFocus',140,function() QA54.preservedClicks=QA54.preservedClicks+1 end)\nbutton('QA54InsertLink',95,function() QA54.insertedClicks=QA54.insertedClicks+1; assert(ChatEdit_InsertLink(QA54.link)) end)\nlocal other=CreateFrame('EditBox','QA54OtherEdit',UIParent,'InputBoxTemplate')\nother:SetPoint('CENTER',UIParent,'CENTER',0,50); other:SetSize(166,26); other:SetAutoFocus(false); other:SetText('other')\nlocal chat=ChatFrame1.editBox\nChatEdit_ActivateChat(chat); chat:SetText('beforeafter'); chat:SetCursorPosition(6)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ChatEdit_GetActiveWindow()==ChatFrame1.editBox and ChatFrame1.editBox:HasFocus() and QA54KeepFocus:IsVisible() and QA54InsertLink:IsVisible() and QA54OtherEdit:IsVisible()",
+      "timeout": 8
+    },
+    {"op":"click_frame","name":"QA54KeepFocus","nativeMouse":true,"label":"frame-click-keeps-chat-focus","timeout":8},
+    {
+      "op": "lua",
+      "code": "local chat=ChatFrame1.editBox; assert(QA54.preservedClicks==1 and ChatEdit_GetActiveWindow()==chat and chat:HasFocus() and chat:GetText()=='beforeafter' and chat:GetCursorPosition()==6)"
+    },
+    {"op":"click_frame","name":"QA54InsertLink","nativeMouse":true,"label":"stock-chat-insertion-after-frame-click","timeout":8},
+    {
+      "op": "lua",
+      "code": "local chat=ChatFrame1.editBox; local inserted='before '..QA54.link; assert(QA54.insertedClicks==1 and ChatEdit_GetActiveWindow()==chat and chat:HasFocus()); assert(chat:GetText()==inserted..'after' and chat:GetCursorPosition()==#inserted)"
+    },
+    {"op":"capture","name":"01-framexml-link-in-active-chat"},
+    {"op":"click_frame","name":"QA54OtherEdit","nativeMouse":true,"label":"another-editbox-can-take-focus","timeout":8},
+    {
+      "op": "lua_wait",
+      "condition": "QA54OtherEdit:HasFocus() and ChatEdit_GetActiveWindow()~=ChatFrame1.editBox and not ChatFrame1.editBox:HasFocus()",
+      "timeout": 8
+    }
+  ]
+}

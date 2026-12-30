@@ -11,6 +11,7 @@
 #include "WowFrameManager.h"
 #include "WowLuaVM.h"
 #include "WowTextBlock.h"
+#include "WowUpdateFields.h"
 #include "../LuaApi/LuaApiRegistry.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
@@ -180,7 +181,11 @@ bool FWowHudChatColors::RunTest(const FString&)
         assert(ChatTypeInfo.SAY.colorNameByClass==false)
     )LUA")));
     Packets.EntityManager.LocalPlayerGuid = 77;
-    Packets.EntityManager.PromoteToTyped(77, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    auto& Listener = Packets.EntityManager.PromoteToTyped(77, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Listener.SetField(UnitField::BYTES_0, 1u | (1u << 8)); // Human warrior.
+    Listener.SetField(PlayerField::SKILL_INFO, 98); // Common.
+    Listener.SetField(PlayerField::SKILL_INFO + 1, 300u | (300u << 16));
+    Packets.KnownSpells.Add(668);
     Packets.ChatComplaintMode = 2;
     Events.FireChatMessage(7, 7, 2, TEXT("Other"), TEXT("reportable text"), FString());
     Events.FireChatMessage(1, 7, 77, TEXT("Self"), TEXT("self echo"), FString());

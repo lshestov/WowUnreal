@@ -143,6 +143,29 @@ bool FIdleWowItemMetadataTooltipTest::RunTest(const FString&)
     TestEqual(TEXT("Two empty yellow sockets use the stock yellow art"), YellowArt, 2);
     TestEqual(TEXT("The empty red socket uses the stock red art"), RedArt, 1);
 
+    TestTrue(TEXT("A chat link can open before the item's template arrives"), Lua.ExecuteString(TEXT(
+        "QALinenPayload='item:2589:0:0:0:0:0:0:0:10'; ItemDataTip:SetHyperlink(QALinenPayload); "
+        "assert(ItemText(RETRIEVING_ITEM_INFO)==1)")));
+    WowLuaApi::UpdateDynamicItemTooltips(Lua.GetState());
+    auto& Linen = Packets.ItemTemplates.FindOrAdd(2589);
+    Linen.Id = 2589;
+    Linen.Name = TEXT("Linen Cloth");
+    WowLuaApi::UpdateDynamicItemTooltips(Lua.GetState());
+    TestTrue(TEXT("The visible link resolves once and preserves the render level without another click"),
+        Lua.ExecuteString(TEXT(
+            "local name,link=ItemDataTip:GetItem(); assert(name=='Linen Cloth' and link:find('|H'..QALinenPayload..'|h',1,true)) "
+            "assert(ItemText('Linen Cloth')==1 and ItemText(RETRIEVING_ITEM_INFO)==0); ItemDataTip:AddLine('Keep this row')")));
+    WowLuaApi::UpdateDynamicItemTooltips(Lua.GetState());
+    TestTrue(TEXT("Refreshing a resolved link leaves addon rows intact"), Lua.ExecuteString(TEXT(
+        "assert(ItemText('Keep this row')==1); ItemDataTip:SetHyperlink('item:2592'); "
+        "assert(ItemText(RETRIEVING_ITEM_INFO)==1); ItemDataTip:SetBagItem(0,4)")));
+    auto& Wool = Packets.ItemTemplates.FindOrAdd(2592);
+    Wool.Id = 2592;
+    Wool.Name = TEXT("Wool Cloth");
+    WowLuaApi::UpdateDynamicItemTooltips(Lua.GetState());
+    TestTrue(TEXT("A late root template cannot replace another tooltip"), Lua.ExecuteString(TEXT(
+        "assert(ItemText('Hearthstone')==1 and ItemText('Wool Cloth')==0)")));
+
     Packets.ItemTemplates.Remove(29016);
     Packets.ItemTemplates.Remove(29017);
     TestTrue(TEXT("A cold item link reserves both missing set rows"), Lua.ExecuteString(TEXT(

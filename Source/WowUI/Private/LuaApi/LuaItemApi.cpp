@@ -897,7 +897,7 @@ int PushStats(lua_State* L,const TMap<FString,float>& Values,int32 OptionalTable
     for(const auto& Stat:Values) if(!FMath::IsNearlyZero(Stat.Value)) { lua_pushnumber(L,Stat.Value); lua_setfield(L,-2,TCHAR_TO_UTF8(*Stat.Key)); }
     return 1;
 }
-enum class EItemTooltipView { Standard, Comparison, QuestPreview, SocketPreview, ProfessionPreview };
+enum class EItemTooltipView { Standard, Comparison, QuestPreview, SocketPreview, ProfessionPreview, Hyperlink };
 
 FString ItemBinding(lua_State* L, const FWowItemTemplate& Data, const FWowItemEntity* Instance)
 {
@@ -1235,7 +1235,10 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
     State->ItemId = Id;
     if (Item && Item->Guid && C->EntityManager && C->EntityManager->FindItem(Item->Guid) == Item)
         State->ItemGuid = Item->Guid;
-    State->ItemName = T ? ItemName(*T, RandomPropertyId) : TEXT("Retrieving item information...");
+    if (!T && View == EItemTooltipView::Hyperlink)
+        State->PendingHyperlinkAttributes = HyperlinkAttributes ? *HyperlinkAttributes : FString();
+    State->ItemName = T ? ItemName(*T, RandomPropertyId) :
+        Localized(L, TEXT("RETRIEVING_ITEM_INFO"), TEXT("Retrieving item information..."));
     if(View==EItemTooltipView::Comparison) F->TooltipAddLine(H,Localized(L,TEXT("CURRENTLY_EQUIPPED"),TEXT("Currently Equipped")),1,.82f,0,false);
     const FLinearColor Color=Quality(T?T->Quality:1);
     F->TooltipAddLine(H,State->ItemName,Color.R,Color.G,Color.B,false);
@@ -1962,11 +1965,34 @@ int ConfirmItemSpell(lua_State* L)
 }
 }
 
+namespace
+{
+void ShowLinkedItem(lua_State* L, FWowLuaContext* Context, int64 Handle, const FWowItemTemplate* Definition,
+    uint32 Id, const FString& Link, const TArray<FString>& Parts)
+{
+    FWowItemEntity LinkedItem;
+    if (Parts.Num() > 1 && Parts[0] == TEXT("item") && ParseItemLinkFields(Parts, Id, LinkedItem))
+    {
+        const FString Attributes = Link.Mid(Parts[1].Len() + 6);
+        ItemTooltip(L, Context, Handle, Definition, Id, &LinkedItem, EItemTooltipView::Hyperlink, nullptr, &Attributes);
+    }
+    else
+        ItemTooltip(L, Context, Handle, Definition, Id, nullptr, EItemTooltipView::Hyperlink);
+}
+}
+
 int WowLuaApi::SetHyperlinkTooltip(lua_State* L)
 {
     auto* C=GetContext(L); if(!C || !C->FrameManager) return 0;
     FString Link=UTF8_TO_TCHAR(luaL_checkstring(L,2)); const int32 Header=Link.Find(TEXT("|H")); if(Header>=0) Link=Link.Mid(Header+2);
     const int32 End=Link.Find(TEXT("|h")); if(End>=0) Link.LeftInline(End);
+    if (Link.StartsWith(TEXT("trade:"), ESearchCase::CaseSensitive))
+    {
+        C->FrameManager->TooltipClearLines(Handle(L));
+        C->FrameManager->SetFrameVisible(Handle(L), false);
+        TryOpenTradeSkillLink(L, Link);
+        return 0;
+    }
     TArray<FString> Parts; Link.ParseIntoArray(Parts,TEXT(":"),false);
     const uint32 Id = Parts.Num() > 1 ? FCString::Strtoui64(*Parts[1],nullptr,10) : Parts.Num() == 1 && !Parts[0].IsEmpty() ? ItemId(L,2) : 0;
     if (Parts.Num() > 1 && Parts[0] == TEXT("quest") && Id)
@@ -1985,15 +2011,7 @@ int WowLuaApi::SetHyperlinkTooltip(lua_State* L)
     }
     else if (Id && (Parts.Num() == 1 || Parts[0] == TEXT("item") || Parts[0] == TEXT("currency")))
     {
-        const auto* ItemTemplate = Template(C, Id);
-        FWowItemEntity LinkedItem;
-        if (Parts[0] == TEXT("item") && ParseItemLinkFields(Parts, Id, LinkedItem))
-        {
-            const FString Attributes = Link.Mid(Parts[1].Len() + 6);
-            ItemTooltip(L, C, Handle(L), ItemTemplate, Id, &LinkedItem, EItemTooltipView::Standard, nullptr, &Attributes);
-        }
-        else
-            ItemTooltip(L, C, Handle(L), ItemTemplate, Id);
+        ShowLinkedItem(L, C, Handle(L), Template(C, Id), Id, Link, Parts);
         return 0;
     }
     C->FrameManager->TooltipClearLines(Handle(L)); C->FrameManager->SetFrameVisible(Handle(L),false);
@@ -2134,6 +2152,22 @@ void WowLuaApi::UpdateDynamicItemTooltips(lua_State* L)
     {
         auto* State = Frames.GetTooltipState(Handle);
         if (!State) continue;
+        if (State->PendingHyperlinkAttributes && Context->ConnectionManager)
+        {
+            // A click can open ItemRefTooltip before SMSG_ITEM_QUERY_SINGLE_RESPONSE.
+            // Rebuild only this still-visible link, without another request or mouse event.
+            const uint32 Id = State->ItemId;
+            if (const auto* Definition = Context->ConnectionManager->PacketHandler.ItemTemplates.Find(Id))
+            {
+                FString Link = FString::Printf(TEXT("item:%u"), Id);
+                const FString& Attributes = State->PendingHyperlinkAttributes.GetValue();
+                if (!Attributes.IsEmpty()) Link += TEXT(":") + Attributes;
+                TArray<FString> Parts;
+                Link.ParseIntoArray(Parts, TEXT(":"), false);
+                ShowLinkedItem(L, Context, Handle, Definition, Id, Link, Parts);
+            }
+            continue;
+        }
         if (State->IndexedItem)
         {
             UpdateIndexedItemTooltip(L, *Context, Handle, State->IndexedItem.GetValue(), false);

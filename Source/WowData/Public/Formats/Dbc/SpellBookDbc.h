@@ -7,6 +7,7 @@ struct FWowSkillLine
     uint32 Id=0,Category=0,Icon=0;
     FString Name,Description;
     FString AlternateVerb;
+    bool bCanLink = false;
 };
 struct FWowSkillAbility
 {
@@ -27,9 +28,11 @@ public:
     const FSkillInfo* SkillInfo(uint32 SkillId, uint8 Race, uint8 Class) const;
     const FWowSkillLine* Skill(uint32 Id) const { return Skills.Find(Id); }
     const TArray<FWowSkillAbility>* Abilities(uint32 Spell) const { return BySpell.Find(Spell); }
+    const TArray<FWowSkillAbility>* LinkAbilities(uint32 Skill) const { return BySkillInLinkOrder.Find(Skill); }
 private:
     TMap<uint32,FWowSkillLine> Skills;
     TMap<uint32,TArray<FWowSkillAbility>> BySpell;
+    TMap<uint32,TArray<FWowSkillAbility>> BySkillInLinkOrder;
     TMap<uint32, FSkillCategory> SkillCategories;
     TMap<uint32,TArray<FSkillInfo>> RaceClassInfo;
 };

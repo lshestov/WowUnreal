@@ -109,6 +109,20 @@ public:
     FLightFloatParamsDbc& LightFloatParams() { return LightFloatParamsDbc; }
     FLiquidTypeDbc& LiquidTypes() { return LiquidTypeDbc; }
     FAnimationDataDbc& AnimationData() { return AnimationDataDbc; }
+    struct FChatLanguage { uint32 Id = 0; FString Name; };
+    const TArray<FChatLanguage>& ChatLanguages() const { return Languages; }
+    using FChatLanguageWords = TMap<int32, TArray<FString>>;
+    const FChatLanguageWords* ChatLanguageWords(uint32 Id) const { return LanguageWords.Find(Id); }
+    const FChatLanguage* ChatLanguage(uint32 Id) const
+    {
+        return Languages.FindByPredicate([Id](const FChatLanguage& Language) { return Language.Id == Id; });
+    }
+    bool AreChatLanguagesReady() const { return IsDeferredLoaded() && !LanguageSpells.IsEmpty(); }
+    const TArray<uint32>* ChatLanguageSpells(uint32 Id) const
+    {
+        return AreChatLanguagesReady() ? LanguageSpells.Find(Id) : nullptr;
+    }
+
     FChrRacesDbc& ChrRaces() { return ChrRacesDbc; }
     FCharSectionsDbc& CharSections() { return CharSectionsDbc; }
     FCreatureDisplayInfoDbc& CreatureDisplayInfo() { return CreatureDisplayInfoDbc; }
@@ -201,6 +215,9 @@ private:
     FLiquidTypeDbc LiquidTypeDbc;
     FAnimationDataDbc AnimationDataDbc;
     FChrRacesDbc ChrRacesDbc;
+    TArray<FChatLanguage> Languages;
+    TMap<uint32, FChatLanguageWords> LanguageWords;
+    TMap<uint32, TArray<uint32>> LanguageSpells;
     FCharSectionsDbc CharSectionsDbc;
     FCreatureDisplayInfoDbc CreatureDisplayInfoDbc;
     FCreatureDisplayInfoExtraDbc CreatureDisplayInfoExtraDbc;
@@ -255,4 +272,7 @@ private:
     TMap<uint32,FGlyphSlot> GlyphSlots;
     bool bLoaded = false;
     std::atomic<bool> bDeferredLoaded{false};
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FChatLanguagePackets;
+#endif
 };

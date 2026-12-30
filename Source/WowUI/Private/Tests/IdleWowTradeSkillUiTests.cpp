@@ -406,4 +406,122 @@ bool FIdleWowProfessionToolsTest::RunTest(const FString&)
             "assert(ProfessionCloses == ClosesBeforeToggle + 1 and GetNumTradeSkills() == 0)")));
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowTradeSkillLinksTest, "WowUnreal.Hud.ProfessionLinks",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowTradeSkillLinksTest::RunTest(const FString&)
+{
+    auto& Dbc = FDbcStore::Get();
+    FString Path;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Read the original 12340 profession tables"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    const auto* Rows = Dbc.SpellBook().LinkAbilities(129);
+    if (!TestTrue(TEXT("First Aid has 34 authored positions, including the class-specific duplicate"),
+        Rows && Rows->Num() == 34 && (*Rows)[2].Spell == 3275 && (*Rows)[3].Spell == 3276 && (*Rows)[27].Spell == 3276)) return false;
+
+    FWowLuaVM Lua;
+    if (!Lua.Initialize()) return false;
+    const TStrongObjectPtr<UCanvasPanel> Canvas(NewObject<UCanvasPanel>());
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Packets = Connection->PacketHandler;
+    auto& Entities = Packets.EntityManager;
+    FWowFrameManager Frames;
+    FWowEventSystem Events;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Entities;
+    Context.FrameManager = &Frames;
+    Context.EventSystem = &Events;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); Lua.Shutdown(); };
+    Events.SetLuaVM(&Lua);
+    Events.SetFrameManager(&Frames);
+    Frames.SetEventSystem(&Events);
+    Frames.Initialize(Canvas.Get());
+    Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+
+    constexpr uint64 LocalGuid = 0x1A2B, OtherGuid = 0x2B;
+    Entities.LocalPlayerGuid = LocalGuid;
+    auto& Player = Entities.PromoteToTyped(LocalGuid, WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 1u | (8u << 8)); // Human mage
+    Player.SetField(PlayerField::SKILL_INFO, 129);
+    Player.SetField(PlayerField::SKILL_INFO + 1, 40u | (75u << 16));
+    Packets.KnownSpells.Append({3273, 3275, 116});
+
+    TestTrue(TEXT("Open the normal local profession"), WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 3273));
+    if (!TestTrue(TEXT("Build the exact known-spell bitmap in both native link APIs"), Lua.ExecuteString(TEXT(R"LUA(
+        function RecipeRow(id)
+            for i = 1, GetNumTradeSkills() do
+                if GetTradeSkillInfo(i) == GetSpellInfo(id) then return i end
+            end
+        end
+        local expected = '|cffffd000|Htrade:3273:40:75:1A2B:FAAAAA|h[First Aid]|h|r'
+        local spell, profession = GetSpellLink(3273)
+        assert(spell:find('|Hspell:3273|h',1,true) and profession == expected and GetTradeSkillListLink() == expected)
+        assert(select(2,GetSpellLink(116)) == nil and not IsTradeSkillLinked())
+        assert(RecipeRow(3275) and not RecipeRow(3276))
+        Tip = CreateFrame('GameTooltip', 'LinkProfessionTooltip', UIParent)
+        Tip:SetOwner(UIParent, 'ANCHOR_NONE')
+        Tip:SetHyperlink('trade:3273:55:150:2B:JAAAAA')
+        local linked, author = IsTradeSkillLinked()
+        local _, value, cap = GetTradeSkillLine()
+        assert(linked == 1 and not author and value == 55 and cap == 150)
+        assert(RecipeRow(3276) and not RecipeRow(3275) and not Tip:IsShown())
+    )LUA")))) return false;
+
+    Packets.PlayerNameCache.Add(OtherGuid, TEXT("Recipeowner"));
+    // Simulate the spellbook update after a specialization switch with no change in count.
+    Packets.KnownSpells.Remove(3275);
+    Packets.KnownSpells.Add(7928);
+    WowLuaApi::UpdateTradeSkill(Lua.GetState());
+    TestTrue(TEXT("Resolve the owner without replacing the snapshot with the viewer's spellbook"), Lua.ExecuteString(TEXT(R"LUA(
+        local linked, author = IsTradeSkillLinked()
+        assert(linked == 1 and author == 'Recipeowner' and not GetTradeSkillListLink())
+        assert(RecipeRow(3276) and not RecipeRow(3275) and not RecipeRow(7928))
+        for _, malformed in ipairs({
+            'trade:3273:151:150:2B:JAAAAA', 'trade:3273:55:150:2B:JAAAA',
+            'trade:3273:55:150:2B:JA!AAA', 'trade:3273:55:150:2B:JAAAA/',
+            'trade:3273:55:150:GG:JAAAAA', 'trade:116:55:150:2B:JAAAAA',
+        }) do
+            Tip:SetHyperlink(malformed)
+            assert(IsTradeSkillLinked() and RecipeRow(3276))
+        end
+        LinkErrors = 0
+        local listener = CreateFrame('Frame')
+        listener:RegisterEvent('UI_ERROR_MESSAGE')
+        listener:SetScript('OnEvent', function() LinkErrors = LinkErrors + 1 end)
+        DoTradeSkill(assert(RecipeRow(3276)), 2)
+        assert(LinkErrors == 0 and GetTradeskillRepeatCount() == 1 and IsTradeSkillLinked())
+    )LUA")));
+
+    TestTrue(TEXT("Opening the local spellbook entry replaces a foreign view of the same skill"),
+        WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 3273));
+    TestTrue(TEXT("Local state reflects the changed spellbook and restores the local rank"), Lua.ExecuteString(TEXT(R"LUA(
+        local _, value, cap = GetTradeSkillLine()
+        assert(value == 40 and cap == 75 and not IsTradeSkillLinked())
+        assert(not RecipeRow(3275) and RecipeRow(7928) and not RecipeRow(3276))
+        assert(GetTradeSkillListLink() == '|cffffd000|Htrade:3273:40:75:1A2B:BBAAAA|h[First Aid]|h|r')
+    )LUA")));
+    Packets.KnownSpells.Remove(7928);
+    Packets.KnownSpells.Add(3275);
+    WowLuaApi::UpdateTradeSkill(Lua.GetState());
+    TestTrue(TEXT("The open local view and link follow an equal-size change of learned spells"), Lua.ExecuteString(TEXT(R"LUA(
+        assert(RecipeRow(3275) and not RecipeRow(7928) and not RecipeRow(3276))
+        assert(GetTradeSkillListLink() == '|cffffd000|Htrade:3273:40:75:1A2B:FAAAAA|h[First Aid]|h|r')
+        Tip:SetHyperlink(GetTradeSkillListLink())
+        assert(IsTradeSkillLinked() and RecipeRow(3275))
+        DoTradeSkill(assert(RecipeRow(3275)))
+        assert(LinkErrors == 0 and GetTradeskillRepeatCount() == 1)
+        Tip:SetHyperlink('trade:3273:70:75:2B:BAAAIA')
+        assert(IsTradeSkillLinked() and RecipeRow(3276) and not RecipeRow(7928))
+    )LUA")));
+    TestTrue(TEXT("Return from a snapshot with the Death Knight row"), WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 3273));
+    TestTrue(TEXT("The second local click closes the normal profession"), WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 3273));
+    TestTrue(TEXT("Close clears both ordinary and linked state"), Lua.ExecuteString(TEXT("assert(GetNumTradeSkills()==0 and not IsTradeSkillLinked())")));
+    return true;
+}
 #endif

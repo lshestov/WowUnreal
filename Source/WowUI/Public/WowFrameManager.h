@@ -83,6 +83,8 @@ struct FTooltipState
     uint64 TimedItemGuid = 0;
     int32 ItemDurationLine = INDEX_NONE;
     TOptional<FProfessionItemTooltipPreview> PendingProfessionItem;
+    // Set only while a linked item's template is missing. Short links have no attributes.
+    TOptional<FString> PendingHyperlinkAttributes;
     TOptional<FIndexedItemTooltip> IndexedItem;
     uint32 ItemDurationDisplaySeconds = 0;
     // Single-line index and item entry for each outstanding set member.
@@ -105,6 +107,7 @@ struct FTooltipState
         TimedItemGuid = 0;
         ItemDurationLine = INDEX_NONE;
         PendingProfessionItem.Reset();
+        PendingHyperlinkAttributes.Reset();
         IndexedItem.Reset();
         ItemDurationDisplaySeconds = 0;
         PendingSetMembers.Reset();
@@ -356,6 +359,7 @@ public:
 	void TickWidgetEvents();
     bool HasEditFocus(int64 Handle) const;
     void SetEditFocus(int64 Handle,bool Focus);
+    void PreserveChatEditFocusOnButtonPress(int64 Handle);
     void NotifyEditorTextChanged(int64 Handle,const FString& Value,bool FromUser);
     void SyncEditFocus();
     void NotifyEditFocus(int64 Handle);
@@ -451,6 +455,8 @@ private:
 	int64 FrameAboveNativeWindows = -1;
     int64 FocusedEditHandle=-1;
     uint32 EditFocusRevision=0;
+    int64 ChatEditBeforeButtonPress = -1;
+    uint64 ChatButtonPressFrame = 0;
     int64 HyperlinkHoverFrame=-1,HyperlinkPressedFrame=-1;
     FString HyperlinkHoverData,HyperlinkHoverText,HyperlinkPressedData,HyperlinkPressedButton;
 	FVector2D LastPointerPosition=FVector2D::ZeroVector;

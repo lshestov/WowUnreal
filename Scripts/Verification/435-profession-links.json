@@ -1,0 +1,190 @@
+{
+  "description": "Link local First Aid from the stock panel, open a distinct recipe snapshot sent by the owned peer, then return to the local book and craft a bandage.",
+  "qaClass": 8,
+  "qaRace": 1,
+  "qaLevel": 12,
+  "qaGm": true,
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 12,
+  "peerSpells": [
+    3273,
+    3276
+  ],
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "own-profession-link-sent",
+      "phase": "profession-share",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "own-profession-link-echoed",
+      "phase": "profession-share",
+      "direction": "rx",
+      "opcode": "0096",
+      "minCount": 1
+    },
+    {
+      "name": "peer-snapshot-arrived",
+      "phase": "profession-inspect",
+      "direction": "rx",
+      "opcode": "0096",
+      "minCount": 1
+    },
+    {
+      "name": "inspection-cannot-craft",
+      "phase": "profession-inspect",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-ordinary-craft",
+      "phase": "profession-make",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "ordinary-craft-confirmed",
+      "phase": "profession-make",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "peer_start",
+      "timeout": 60
+    },
+    {
+      "op": "lua",
+      "code": "local name=UnitName('player'); QA48OwnGuid=assert(tonumber(UnitGUID('player'):sub(3),16)); assert(name:match('^Uiq') and QAUiPeerName:match('^Uiq') and QAUiPeerName~=name and QAUiPeerGuid>0 and QAUiPeerGuid~=QA48OwnGuid); ClearTarget(); SendChatMessage('.learn 3273','SAY'); SendChatMessage('.additem 2589 4','SAY'); function QA48Recipe(id) local expected=GetSpellInfo(id); for i=1,GetNumTradeSkills() do if GetTradeSkillInfo(i)==expected then return i end end end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(3273) and IsSpellKnown(3275) and not IsSpellKnown(3276) and GetItemCount(2589)==4 and GetItemCount(1251)==0",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "CastSpell(assert(FindSpellBookSlotByID(3273)),'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeSkillFrame and TradeSkillFrame:IsShown() and TradeSkillLinkButton:IsVisible() and QA48Recipe(3275) and not QA48Recipe(3276)",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "ChatEdit_ActivateChat(ChatFrame1.editBox); ChatFrame1.editBox:SetText('')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ChatEdit_GetActiveWindow()==ChatFrame1.editBox and ChatFrame1.editBox:IsVisible() and ChatFrame1.editBox:HasFocus()",
+      "timeout": 3
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillLinkButton",
+      "nativeMouse": true,
+      "label": "stock-first-aid-link",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "local _,own=GetSpellLink(3273)\nlocal name,rank,maximum=GetTradeSkillLine()\nlocal expected=string.format('|cffffd000|Htrade:3273:1:75:%X:FAAAAA|h[%s]|h|r',QA48OwnGuid,GetSpellInfo(3273))\nassert(own==expected and own==GetTradeSkillListLink() and name==GetSpellInfo(3273) and rank==1 and maximum==75)\nlocal chat=ChatFrame1.editBox\nlocal inserted=chat:GetText():match('^%s*(.-)%s*$')\nassert(ChatEdit_GetActiveWindow()==chat and chat:HasFocus(), 'click moved focus out of the active chat editor')\nassert(inserted==own, 'chat entry did not retain the complete link')\nlocal raw=string.format('trade:3273:55:150:%X:JAAAAA',QAUiPeerGuid)\nQA48ReceivedData=raw\nQA48PeerLink=string.format('|cffffd000|H%s|h[%s]|h|r',raw,GetSpellInfo(3273))\nlocal listener=CreateFrame('Frame')\nlistener:RegisterEvent('CHAT_MSG_WHISPER_INFORM')\nlistener:RegisterEvent('CHAT_MSG_WHISPER')\nlistener:SetScript('OnEvent',function(_,event,message,sender,...)\n  local guid=select(10,...)\n  if sender~=QAUiPeerName or guid~=string.format('0x%016X',QAUiPeerGuid) then return end\n  if event=='CHAT_MSG_WHISPER_INFORM' and message==own then QA48OwnLinkEcho=true end\n  if event=='CHAT_MSG_WHISPER' and message==QA48PeerLink then QA48Received=true end\nend)\nprint('QA_MOVE profession-share')\nSendChatMessage(inserted,'WHISPER',nil,QAUiPeerName)\nChatEdit_DeactivateChat(chat)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA48OwnLinkEcho",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE profession-inspect')"
+    },
+    {
+      "op": "peer_whisper",
+      "textFromGlobal": "QA48PeerLink"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA48Received",
+      "timeout": 8
+    },
+    {
+      "op": "click_link",
+      "name": "ChatFrame1",
+      "dataFromGlobal": "QA48ReceivedData",
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "select(2,IsTradeSkillLinked())==QAUiPeerName and QA48Recipe(3276) and not QA48Recipe(3275) and not TradeSkillCreateButton:IsShown() and not TradeSkillCreateAllButton:IsShown() and not TradeSkillLinkButton:IsShown()",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "local _,rank,maximum=GetTradeSkillLine(); assert(rank==55 and maximum==150 and not ItemRefTooltip:IsVisible() and not GetTradeSkillListLink()); local row=assert(QA48Recipe(3276)); TradeSkillFrame_SetSelection(row); DoTradeSkill(row,2); assert(GetItemCount(2589)==4 and GetItemCount(1251)==0)"
+    },
+    {
+      "op": "capture",
+      "name": "01-foreign-first-aid-read-only"
+    },
+    {
+      "op": "lua",
+      "code": "CastSpell(assert(FindSpellBookSlotByID(3273)),'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeSkillFrame:IsShown() and not IsTradeSkillLinked() and QA48Recipe(3275) and not QA48Recipe(3276) and TradeSkillCreateButton:IsShown() and TradeSkillLinkButton:IsShown()",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-local-first-aid-restored"
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrame_SetSelection(assert(QA48Recipe(3275))); print('QA_MOVE profession-make')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "nativeMouse": true,
+      "label": "ordinary-first-aid-craft",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(1251)==1 and GetItemCount(2589)==3",
+      "timeout": 22
+    },
+    {
+      "op": "capture",
+      "name": "03-local-bandage-made"
+    },
+    {
+      "op": "peer_cleanup",
+      "timeout": 60
+    }
+  ]
+}
