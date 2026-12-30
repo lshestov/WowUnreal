@@ -25,9 +25,11 @@
 #if UE_BUILD_DEVELOPMENT
 namespace
 {
+constexpr float FullModelAlpha = .99998999f;
+
 bool SkyOpaqueBase(const FM2RenderPass& Pass, float Alpha)
 {
-    return Pass.BaseMaterialBlendMode <= 1 && Alpha >= .99998999f;
+    return Pass.BaseMaterialBlendMode <= 1 && Alpha >= FullModelAlpha;
 }
 }
 
@@ -188,6 +190,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     Model=MoveTemp(InModel); Random.Initialize(GetUniqueID());
     bPersistentGeometry = !PersistentRenderPasses.IsEmpty();
     const bool bUseModelMaterials = bGlueScene || bPersistentGeometry;
+    const bool bUseSpellDepth = bSpellOpaqueDepth && !bUseModelMaterials;
     // The full-screen portal has 87 emitters. It shares the existing 8192-particle
     // login budget, while in-world effects keep their smaller per-model limit.
     const int32 EmitterLimit = bGlueScene ? 128 : 64;
@@ -228,6 +231,25 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
                 Textures.Add(Second);
             }
         }
+        UMaterialInstanceDynamic* SpellDepthMaterial = nullptr;
+        constexpr uint16 TwoSided = 0x4;
+        constexpr uint16 NoDepthTestOrWrite = 0x8 | 0x10;
+        if (bUseSpellDepth && Pass.BlendMode == 0 && Pass.BaseMaterialBlendMode == 0 &&
+            !(Pass.Flags & NoDepthTestOrWrite))
+        {
+            // Keep the spell's unlit colour and texture sampling. Only this
+            // pass may switch to depth-writing geometry at full model alpha.
+            const TCHAR* DepthPath = Pass.Flags & TwoSided
+                ? TEXT("/Game/Materials/M_WowM2Opaque")
+                : TEXT("/Game/Materials/M_WowGlueOpaque");
+            if (auto* DepthParent = LoadObject<UMaterial>(nullptr, DepthPath))
+            {
+                SpellDepthMaterial = UMaterialInstanceDynamic::Create(DepthParent, this);
+                SpellDepthMaterial->SetTextureParameterValue(TEXT("ParticleTexture"), Texture);
+            }
+        }
+        const bool bAuthoredWinding = bUseModelMaterials || (SpellDepthMaterial && !(Pass.Flags & TwoSided));
+
         // Skin section vertex ranges address the skin lookup, while the parser
         // resolves triangle indices to the M2 vertex array. Build a compact
         // section from those resolved indices, including nonidentity lookups.
@@ -239,9 +261,9 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
         {
             const int32 A=Model->Indices[Triangle],B=Model->Indices[Triangle+1],C=Model->Indices[Triangle+2];
             if(!Model->Vertices.IsValidIndex(A) || !Model->Vertices.IsValidIndex(B) || !Model->Vertices.IsValidIndex(C)) continue;
-            // Original Glue batches cull clockwise source faces. The model
+            // Original M2 batches cull clockwise source faces. The model
             // coordinate reflection already changes their winding for UE.
-            const int32 Corners[]={A,bUseModelMaterials?B:C,bUseModelMaterials?C:B};
+            const int32 Corners[]={A,bAuthoredWinding?B:C,bAuthoredWinding?C:B};
             for(const int32 Index:Corners)
             {
                 auto* Local=Remap.Find(Index);
@@ -264,6 +286,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
             }
             SkyProbeAlphaMaterials.Add(Alpha);
         }
+        if (bUseSpellDepth) SpellDepthMaterials.Add(SpellDepthMaterial);
         GeometryPasses.Add(I); Textures.Add(Texture); Materials.Add(Material);
         GeometryVertices.Add(MoveTemp(Vertices)); GeometryTriangles.Add(MoveTemp(Triangles));
     }
@@ -524,6 +547,11 @@ void UWowM2EmitterComponent::RenderGeometry()
             Color.A *= SkyProbeWeight;
             SkyProbeAlphas[S] = Color.A;
         }
+        auto* Material = Materials[MaterialSlot].Get();
+        if (SpellDepthMaterials.IsValidIndex(S) && SpellDepthMaterials[S] && Color.A >= FullModelAlpha)
+            Material = SpellDepthMaterials[S].Get();
+        if (bSkyProbe && SkyProbeAlphaMaterials[S] && Color.A < FullModelAlpha)
+            Material = SkyProbeAlphaMaterials[S].Get();
         if (bPersistentGeometry && Color.A < .0001f)
         {
             if (Draw->IsMeshSectionVisible(Section)) Draw->SetMeshSectionVisible(Section,false);
@@ -579,13 +607,8 @@ void UWowM2EmitterComponent::RenderGeometry()
         else
         {
             Draw->CreateMeshSection_LinearColor(Section,Positions,GeometryTriangles[S],Normals,UV,UV1,EmptyUV,EmptyUV,Colors,Tangents,false,false);
-            Draw->SetMaterial(Section,Materials[MaterialSlot]);
         }
-        if (bSkyProbe && SkyProbeAlphaMaterials[S])
-        {
-            auto* Material = Color.A < .99998999f ? SkyProbeAlphaMaterials[S].Get() : Materials[MaterialSlot].Get();
-            if (Draw->GetMaterial(Section) != Material) Draw->SetMaterial(Section, Material);
-        }
+        if (Draw->GetMaterial(Section) != Material) Draw->SetMaterial(Section, Material);
     }
 }
 void UWowM2EmitterComponent::UpdateRibbons(float Delta,float TimeMs)

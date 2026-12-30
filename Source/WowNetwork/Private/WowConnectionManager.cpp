@@ -34,6 +34,8 @@ void UWowConnectionManager::SetState(EWowSessionState S)
         LastResumedItemAction.Reset();
     }
     State = S;
+    if (State != EWowSessionState::WorldInGame)
+        ResetLogout();
     OnStateChanged.Broadcast(S);
 }
 
@@ -150,27 +152,9 @@ void UWowConnectionManager::SelectRealm(int32 I)
             ClearPendingItemBinding();
             if (WorldSocket.Get() != Source) return;
         }
+        if (HandleLogoutPacket(Opcode, Data)) return;
+
         // Intercept char create/delete results
-        if(Opcode==0x004C && Data.Num()>=5)
-        {
-            FPacketReader Reader(Data); const uint32 Reason=Reader.ReadU32(); const bool Instant=Reader.ReadU8()!=0;
-            UE_LOG(LogWowNet,Log,TEXT("Logout response: reason=%u instant=%u"),Reason,uint32(Instant));
-            OnLogoutResponse.Broadcast(Reason,Instant); return;
-        }
-        if(Opcode==0x004D)
-        {
-            PacketHandler.ClearCharacterAccountTimes();
-            PacketHandler.LearnedDanceMoves = 0;
-            PacketHandler.ResetChatComplaintState();
-            PacketHandler.ResetRealmClock();
-            PacketHandler.ResetMirrorTimers();
-            OnLogoutComplete.Broadcast();
-            if (WorldSocket.Get() != Source) return;
-            TArray<uint64> Guids; PacketHandler.EntityManager.GetAll().GetKeys(Guids);
-            for(uint64 Guid:Guids) PacketHandler.EntityManager.Remove(Guid);
-            ResetCharacterState();
-            RequestCharacterList(); return;
-        }
         if (Opcode == WowOpcode::SMSG_CHAR_CREATE || Opcode == WowOpcode::SMSG_CHAR_DELETE)
         {
             uint8 Result = Data.Num() > 0 ? Data[0] : 0xFF;
@@ -320,7 +304,8 @@ void UWowConnectionManager::RequestCharacterList()
 {
     UE_LOG(LogWowNet, Log, TEXT("Requesting character list"));
 
-    if (!WorldSocket.IsValid())
+    const auto Socket = WorldSocket;
+    if (!Socket)
     {
         UE_LOG(LogWowNet, Error, TEXT("No world socket connection"));
         OnError.Broadcast(TEXT("Not connected to world server"));
@@ -328,7 +313,8 @@ void UWowConnectionManager::RequestCharacterList()
     }
 
     SetState(EWowSessionState::WorldRequestingCharList);
-    WorldSocket->SendCharEnum();
+    if (WorldSocket == Socket && State == EWowSessionState::WorldRequestingCharList)
+        Socket->SendCharEnum();
 }
 
 void UWowConnectionManager::EnterWorld(int64 G)
@@ -428,19 +414,141 @@ void UWowConnectionManager::SendMovement(int32 Opcode, const FVector& Position, 
     SendMovementInfo(Opcode,Move);
 }
 
-void UWowConnectionManager::RequestLogout()
+bool UWowConnectionManager::RequestLogout(EWowLogoutMode Mode)
 {
-    if (const auto Socket = WorldSocket; Socket && State == EWowSessionState::WorldInGame)
+    const auto Socket = WorldSocket;
+    if (!Socket || !Socket->bRunning.Load() || State != EWowSessionState::WorldInGame
+        || LogoutPhase != ELogoutPhase::Idle || bExitGameRequested)
+        return false;
+
+    // Clearing an item binding can run Lua before the request is queued.
+    LogoutMode = Mode;
+    LogoutPhase = ELogoutPhase::PreparingRequest;
+    ClearPendingItemBinding();
+    if (WorldSocket != Socket || State != EWowSessionState::WorldInGame || LogoutPhase != ELogoutPhase::PreparingRequest)
+        return false;
+    if (!Socket->bRunning.Load())
     {
-        ClearPendingItemBinding();
-        if (WorldSocket == Socket && State == EWowSessionState::WorldInGame)
-            Socket->SendPacket(0x004B, {});
+        ResetLogout();
+        return false;
     }
+    LogoutPhase = ELogoutPhase::AwaitingResponse;
+    Socket->SendPacket(WowOpcode::CMSG_LOGOUT_REQUEST, {});
+    return true;
 }
 
 void UWowConnectionManager::CancelLogout()
 {
-    if(WorldSocket && State==EWowSessionState::WorldInGame) WorldSocket->SendPacket(0x004E,{});
+    if (!WorldSocket || !WorldSocket->bRunning.Load() || State != EWowSessionState::WorldInGame)
+        return;
+    if (LogoutPhase != ELogoutPhase::AwaitingResponse && LogoutPhase != ELogoutPhase::Countdown)
+        return;
+
+    LogoutPhase = ELogoutPhase::Cancelling;
+    WorldSocket->SendPacket(WowOpcode::CMSG_LOGOUT_CANCEL, {});
+}
+
+void UWowConnectionManager::ForceQuit()
+{
+    if (LogoutPhase != ELogoutPhase::Completing)
+        RequestExitGame(false);
+}
+
+void UWowConnectionManager::RequestExitGame(bool bWorldLogoutCompleted)
+{
+    if (bExitGameRequested)
+        return;
+    bExitGameRequested = true;
+    LogoutPhase = ELogoutPhase::Completing;
+    OnExitGame.Broadcast(bWorldLogoutCompleted);
+}
+
+void UWowConnectionManager::ResetLogout()
+{
+    LogoutPhase = ELogoutPhase::Idle;
+    LogoutMode = EWowLogoutMode::CharacterList;
+}
+
+bool UWowConnectionManager::HandleLogoutPacket(uint16 Opcode, const TArray<uint8>& Data)
+{
+    if (Opcode != WowOpcode::SMSG_LOGOUT_RESPONSE && Opcode != WowOpcode::SMSG_LOGOUT_CANCEL_ACK
+        && Opcode != WowOpcode::SMSG_LOGOUT_COMPLETE)
+        return false;
+
+    const auto Socket = WorldSocket;
+    if (!Socket || State != EWowSessionState::WorldInGame)
+        return true;
+
+    if (Opcode == WowOpcode::SMSG_LOGOUT_RESPONSE)
+    {
+        if (LogoutPhase != ELogoutPhase::AwaitingResponse || Data.Num() != 5 || Data[4] > 1)
+            return true;
+        FPacketReader Reader(Data);
+        const uint32 Reason = Reader.ReadU32();
+        const bool bInstant = Reader.ReadU8() != 0;
+        const EWowLogoutMode Mode = LogoutMode;
+        if (Reason != 0)
+            ResetLogout();
+        else
+            LogoutPhase = bInstant ? ELogoutPhase::AwaitingComplete : ELogoutPhase::Countdown;
+        UE_LOG(LogWowNet, Log, TEXT("Logout response: reason=%u instant=%u"), Reason, uint32(bInstant));
+        OnLogoutResponse.Broadcast(Mode, Reason, bInstant);
+        return true;
+    }
+
+    if (Opcode == WowOpcode::SMSG_LOGOUT_CANCEL_ACK)
+    {
+        if (LogoutPhase != ELogoutPhase::Cancelling || !Data.IsEmpty())
+            return true;
+        // The stock popup can call CancelLogout again when LOGOUT_CANCEL hides it.
+        OnLogoutCancelAcknowledged.Broadcast();
+        if (WorldSocket == Socket && State == EWowSessionState::WorldInGame && LogoutPhase == ELogoutPhase::Cancelling)
+            ResetLogout();
+        return true;
+    }
+
+    if (!Data.IsEmpty() || LogoutPhase == ELogoutPhase::Completing)
+        return true;
+    // The server can finish before the pending cancel reaches it.
+    const EWowLogoutMode Mode = LogoutMode;
+    LogoutPhase = ELogoutPhase::Completing;
+    const auto IsCurrent = [&]
+    {
+        return WorldSocket == Socket && State == EWowSessionState::WorldInGame && LogoutPhase == ELogoutPhase::Completing;
+    };
+    PacketHandler.ClearCharacterAccountTimes();
+    PacketHandler.LearnedDanceMoves = 0;
+    PacketHandler.ResetChatComplaintState();
+    PacketHandler.ResetRealmClock();
+    if (!IsCurrent())
+        return true;
+    PacketHandler.ResetMirrorTimers();
+    if (!IsCurrent())
+        return true;
+    OnLogoutComplete.Broadcast();
+    if (!IsCurrent())
+        return true;
+    if (Mode == EWowLogoutMode::ExitGame)
+    {
+        RequestExitGame(true);
+        return true;
+    }
+
+    TArray<uint64> Guids;
+    PacketHandler.EntityManager.GetAll().GetKeys(Guids);
+    for (uint64 Guid : Guids)
+    {
+        if (!IsCurrent())
+            return true;
+        PacketHandler.EntityManager.Remove(Guid);
+    }
+    if (IsCurrent())
+    {
+        ResetCharacterState();
+        if (IsCurrent())
+            RequestCharacterList();
+    }
+    return true;
 }
 
 TArray<uint8> UWowConnectionManager::BuildChatPacket(const FString& Message,int32 Type,const FString& Target,int32 Language)

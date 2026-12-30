@@ -1275,7 +1275,7 @@ uses the stationary Chopper.
 ### Remaining direct calls after the Help and lag report checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 164 still
+names. Of the 289 globals in the first classified list, 163 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
@@ -1284,17 +1284,24 @@ are useful for choosing tests.
 | Requires another service or feature | 77 |
 | Uses a different route in this client | 49 |
 | Outside the current Windows sample | 25 |
-| Conditional on a specific interaction | 8 |
+| Conditional on a specific interaction | 7 |
 | Lua callbacks | 5 |
 | Missing gameplay feature | 0 |
 
-The eight conditional names concern the old mail money fields, skill
-points and forced exit. The stock mail inputs use SetSendMailMoney
-and SetSendMailCOD. The skill purchase buttons are hidden with the
-current skill data. The QUIT popup would use ForceQuit, but the
-current Exit Game action requests immediate process exit. The logout
-countdown uses the separate CAMP popup. Check cancellation of a delayed
-exit as a separate task.
+The original eighth conditional name, `ForceQuit`, now has a runtime
+binding. See [Exit Game and Logout](#exit-game-and-logout).
+
+### Reading the remaining global names
+
+The stock send-mail form uses MoneyInputFrame and the setters for money and
+COD in MailFrame.lua. Four unused pickup and drop callbacks in MoneyFrame.lua
+still reference old globals. The skill-point purchase controls in SkillFrame.xml
+depend on rows that the ordinary skill list does not supply. AzerothCore marks
+both 021F and 0220 as STATUS_NEVER. The trainer purchase path is separate.
+
+The ordinary trade proposal uses native handling. The active trade buttons
+use `CloseTrade`. Check the incoming proposal while an auction is open in
+addition to the older `BeginTrade` and `CancelTrade` references.
 
 The historical categories describe the original call sites. In
 particular, the five GMSurvey functions have a server prerequisite.
@@ -1549,6 +1556,61 @@ The reference for these checks is build 12340, particularly TradeSkillFrame, Spe
 | [First Aid](../Scripts/Verification/192-first-aid-single-and-batch.json) and [tooltips](../Scripts/Verification/256-recipe-tooltips.json) | One bandage followed by a batch of three each received a server item notification. The output and reagent tooltips retained their own quantities. |
 
 The editor checks include WowUnreal.Hud.ProfessionTools, FirstAid, ProfessionTooltips and StockInlineLabels. The client scenarios use temporary characters on a disposable realm. They do not cover every recipe, linked views, vellum or every locale.
+
+## Exit Game and Logout
+
+In the world, Exit Game and Logout remember different destinations and both
+request logout with an empty 004B. Only the first pending request takes effect.
+The server decides whether to wait. A delayed 004C triggers the original
+`PLAYER_QUITING` or `PLAYER_CAMPING` event. UIParent opens the corresponding
+20-second StaticPopup. The spelling of `PLAYER_QUITING` matches build 12340.
+
+The window can call `CancelLogout()` through more than one handler. The client
+sends one 004E, waits for 004F and keeps the character in the world. Completion
+can win a race against cancellation. An immediate reply skips the dialog.
+On 004D the client either asks for the character list on the same connection
+or closes the process. Exit Now uses `ForceQuit()` without sending a second
+request or a cancellation.
+
+The following routes use the game menu on disposable characters. The timer
+cases need an ordinary account outside a rest area.
+
+- [Cancel](../Scripts/Verification/420-quit-cancel.json) and
+  [Escape](../Scripts/Verification/421-quit-escape.json) stay in the world past
+  the original deadline, then use a separate Logout.
+- [Exit Now](../Scripts/Verification/422-quit-now.json),
+  [full timer](../Scripts/Verification/423-quit-timer.json) and
+  [immediate exit](../Scripts/Verification/424-quit-instant.json) set
+  `qaExpectedNaturalExit`. The probe saves the completed steps without asking
+  the engine to exit. The runner checks the actual process result, action,
+  timing, packet order, server reply, log closure and character cleanup.
+- [Logout](../Scripts/Verification/425-logout-timer.json) waits for
+  `PLAYER_LEAVING_WORLD`, a new roster and the rendered character screen.
+- `WowUnreal.Hud.LogoutLifecycle` checks the stock Lua popup handlers,
+  malformed replies, rejection, duplicate clicks, expiry and cancellation
+  races. `WowUnreal.Network.WorldSocketRecovery` covers the same-socket
+  character list and incomplete packets.
+
+## Depth in persistent spell effects
+
+The emitter uses an opaque parent only for a fully opaque, depth-tested M2
+pass with depth writes enabled. The material returns to the alpha path when
+the sampled model alpha fades. Neighboring translucent and additive passes,
+particles and ribbons keep their own materials. Alpha-key passes still need
+a separate threshold comparison.
+
+[426](../Scripts/Verification/426-banner-depth.json) looks at the Horde banner
+on the training dummy in Darnassus. With a fixed camera it samples scene depth
+for the effect alone, the full scene and the scene without that effect. At
+least 12 pixels must agree with the foreground effect within 3 cm and place it
+at least 12 cm in front of actual background geometry. The two measured
+views had 2,876 and 2,199 matching pixels at 480 by 338.
+
+[427](../Scripts/Verification/427-ice-block-alpha.json) samples the same Ice
+Block model over multiple frames, checks both additive sections, then cancels
+the aura from the buff button. The editor test
+`WowUnreal.Gameplay.PersistentSpellDepth` also covers a fading opaque pass
+and the depth-test and depth-write flags.
 
 ## Remaining compatibility work
 

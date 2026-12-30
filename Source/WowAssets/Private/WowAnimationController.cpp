@@ -615,7 +615,7 @@ bool UWowAnimationController::PlayMountHoverPose()
 
 float UWowAnimationController::PlayEmoteSequence(uint32 AnimationId)
 {
-    if (AnimationId>=506) return 0.f;
+    if (CurrentState == EWowAnimState::Dead || AnimationId >= 506) return 0.f;
     if (AnimationId<=MAX_uint8)
     {
         if (!PlayAnimationById(static_cast<EWowAnimId>(AnimationId),false)) return 0.f;

@@ -53,6 +53,11 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_CHAR_ENUM              = 0x0037;
     inline constexpr uint16 CMSG_CHAR_DELETE            = 0x0038;
     inline constexpr uint16 CMSG_PLAYER_LOGIN           = 0x003D;
+    inline constexpr uint16 CMSG_LOGOUT_REQUEST         = 0x004B;
+    inline constexpr uint16 SMSG_LOGOUT_RESPONSE        = 0x004C;
+    inline constexpr uint16 SMSG_LOGOUT_COMPLETE        = 0x004D;
+    inline constexpr uint16 CMSG_LOGOUT_CANCEL          = 0x004E;
+    inline constexpr uint16 SMSG_LOGOUT_CANCEL_ACK      = 0x004F;
     inline constexpr uint16 CMSG_SET_SELECTION            = 0x013D;
     inline constexpr uint16 CMSG_MESSAGECHAT            = 0x0095;
     inline constexpr uint16 CMSG_CAST_SPELL             = 0x012E;

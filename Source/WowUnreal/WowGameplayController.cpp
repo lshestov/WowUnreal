@@ -93,6 +93,15 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowGameplay, Log, All);
 
 namespace
 {
+bool IsFeignDeathPose(const FWowEntity& Unit)
+{
+    // 12340 animates the DYNAMIC_FLAGS 0x20 transition and keeps the pose
+    // while UNIT_FIELD_FLAGS_2 reports Feign Death.
+    constexpr uint32 FeignDeathFlag2 = 0x00000001;
+    return (Unit.GetField(UnitField::DYNAMIC_FLAGS) & WowDynFlags::DEAD) != 0
+        || (Unit.GetField(UnitField::FLAGS_2) & FeignDeathFlag2) != 0;
+}
+
 bool UsesRemoteFootMovement(const FWowEntity& Entity, uint64 ControlledUnitGuid)
 {
     const auto& Move = Entity.Movement;
@@ -4547,7 +4556,7 @@ void AWowGameplayController::UpdatePlayerAnimations()
 				AnimController->SetCombatReadyAnimation(static_cast<EWowAnimId>(GetMeleeSequences(Handler,*Self).Ready));
 				if (UpdateMountedActor(*Self, *PlayerChar, *AnimController)) return;
 			}
-            if (PlayerChar->IsAwaitingSpiritRelease())
+            if (PlayerChar->IsAwaitingSpiritRelease() || (Self && IsFeignDeathPose(*Self)))
             {
                 AnimController->UpdateDeathPose();
                 return;
@@ -4619,11 +4628,12 @@ void AWowGameplayController::UpdateEntityAnimations()
 			continue;
 		}
 
-		if (DeadEntityGuids.Contains(Guid))
+		if (DeadEntityGuids.Contains(Guid) || IsFeignDeathPose(*Entity))
 		{
 			AnimController->UpdateDeathPose();
 			continue;
 		}
+		AnimController->RestoreLivingPose();
 
 		// Determine NPC movement state for animation.
 		// For NPCs, we rely on spline state (from SMSG_MONSTER_MOVE) rather than

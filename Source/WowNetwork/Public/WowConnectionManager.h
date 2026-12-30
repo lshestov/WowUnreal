@@ -14,8 +14,12 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRealmList, const TArray<FWowRealm
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCharacterList, const TArray<FWowCharacterInfo>&, Characters);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWowError, const FString&, Msg);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCharCreateResult, uint8, ResultCode);
-DECLARE_MULTICAST_DELEGATE_TwoParams(FOnLogoutResponse, uint32, bool);
+enum class EWowLogoutMode : uint8 { CharacterList, ExitGame };
+
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnLogoutResponse, EWowLogoutMode, uint32, bool);
 DECLARE_MULTICAST_DELEGATE(FOnLogoutComplete);
+DECLARE_MULTICAST_DELEGATE(FOnLogoutCancelAcknowledged);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnExitGame, bool /* bWorldLogoutCompleted */);
 DECLARE_MULTICAST_DELEGATE(FOnWorldConnectionLost);
 DECLARE_MULTICAST_DELEGATE(FOnWowCursorChanged);
 DECLARE_DELEGATE_RetVal_OneParam(bool,FOnWowMacroUse,uint32);
@@ -79,10 +83,13 @@ public:
     UFUNCTION(BlueprintCallable) void CreateCharacter(const FString& Name, uint8 Race, uint8 Class, uint8 Gender, uint8 Skin = 0, uint8 Face = 0, uint8 HairStyle = 0, uint8 HairColor = 0, uint8 FacialHair = 0);
     UFUNCTION(BlueprintCallable) void DeleteCharacter(int64 Guid);
     UFUNCTION(BlueprintCallable) void Disconnect();
-    void RequestLogout();
+    bool RequestLogout(EWowLogoutMode Mode = EWowLogoutMode::CharacterList);
     void CancelLogout();
+    void ForceQuit();
     FOnLogoutResponse OnLogoutResponse;
     FOnLogoutComplete OnLogoutComplete;
+    FOnLogoutCancelAcknowledged OnLogoutCancelAcknowledged;
+    FOnExitGame OnExitGame;
     // Fires on the game thread after an unexpected loss has cleared the session.
     FOnWorldConnectionLost OnWorldConnectionLost;
 #if !UE_BUILD_SHIPPING
@@ -530,6 +537,7 @@ private:
     friend class FWowDuelCommandsTest;
     friend class FWowAutoUnstuckTest;
     friend class FWowHelpLagReportTest;
+    friend class FWowLogoutLifecycleTest;
     friend class FWowMailConfirmationUiTest;
     friend class FWowAreaSpiritHealerUiTest;
     friend class FWowAutoSelfCastTest;
@@ -586,6 +594,22 @@ private:
     friend class FWowServerMotdTest;
     EWowSessionState State = EWowSessionState::Disconnected;
     void SetState(EWowSessionState S);
+    enum class ELogoutPhase : uint8
+    {
+        Idle,
+        PreparingRequest,
+        AwaitingResponse,
+        Countdown,
+        Cancelling,
+        AwaitingComplete,
+        Completing
+    };
+    void ResetLogout();
+    void RequestExitGame(bool bWorldLogoutCompleted);
+    bool HandleLogoutPacket(uint16 Opcode, const TArray<uint8>& Data);
+    ELogoutPhase LogoutPhase = ELogoutPhase::Idle;
+    EWowLogoutMode LogoutMode = EWowLogoutMode::CharacterList;
+    bool bExitGameRequested = false;
     void BroadcastActionButtonsChanged();
     void EnsureActionButtonCapacity(int32 SlotIndex);
     void SetActionSlotData(int32 SlotIndex, uint32 PackedAction);

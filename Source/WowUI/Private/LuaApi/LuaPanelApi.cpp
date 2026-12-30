@@ -622,6 +622,19 @@ int WowLuaApi::SetQuestRewardSpellTooltip(lua_State* L, int64 Handle, bool bQues
     return 0;
 }
 
+static int ForceQuitFromLua(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (Context && Context->ConnectionManager && Context->ConnectionManager->OnExitGame.IsBound())
+        Context->ConnectionManager->ForceQuit();
+    else
+    {
+        FWowSavedVariables::SaveAll(L);
+        FPlatformMisc::RequestExit(false);
+    }
+    return 0;
+}
+
 void WowLuaApi::RegisterPanelApi(lua_State* L)
 {
     RegisterPanel(L, "CloseGossip", [](lua_State* S) {
@@ -730,7 +743,13 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
         if(Rank<=0) lua_pushnil(S); else { const FString Name=FString::Printf(TEXT("PVP_RANK_%d_%d%s"),Rank,Race && Race->FactionGroup==1?1:0,P && P->GetGenderId()==1?TEXT("_FEMALE"):TEXT("")); lua_getglobal(S,TCHAR_TO_UTF8(*Name)); } lua_pushinteger(S,Rank>=5?Rank-4:0); return 2;
     });
     RegisterPanel(L,"ReloadUI",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ReloadUI) C->ReloadUI(); return 0; });
-    RegisterPanel(L,"Logout",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) { FWowSavedVariables::SaveAll(S); C->ConnectionManager->RequestLogout(); } return 0; });
+    RegisterPanel(L, "Logout", [](lua_State* S) -> int
+    {
+        const auto* Context = GetContext(S);
+        if (Context && Context->ConnectionManager && Context->ConnectionManager->RequestLogout())
+            FWowSavedVariables::SaveAll(S);
+        return 0;
+    });
     RegisterPanel(L,"CancelLogout",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->CancelLogout(); return 0; });
     RegisterPanel(L,"GetGuildRosterMOTD",[](lua_State* S)->int { auto* C=GetContext(S); lua_pushstring(S,C && C->ConnectionManager?TCHAR_TO_UTF8(*C->ConnectionManager->PacketHandler.GuildMotd):""); return 1; });
     RegisterPanel(L, "KBSystem_GetMOTD", [](lua_State* S) -> int
@@ -1141,7 +1160,19 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     });
     RegisterPanel(L,"SetActionBarToggles",[](lua_State* S)->int { for(int32 I=1;I<=4;++I) SetUiPreference(S,FString::Printf(TEXT("actionbar%d"),I),!lua_isnil(S,I) && lua_toboolean(S,I) && (!lua_isnumber(S,I) || lua_tonumber(S,I)!=0)); return 0; });
     RegisterPanel(L,"GetActionBarToggles",[](lua_State* S)->int { for(int32 I=1;I<=4;++I) { if(GetUiPreference(S,FString::Printf(TEXT("actionbar%d"),I))) lua_pushinteger(S,1); else lua_pushnil(S); } return 4; });
-    RegisterPanel(L,"Quit",[](lua_State* S)->int { FWowSavedVariables::SaveAll(S); FPlatformMisc::RequestExit(false); return 0; });
+    RegisterPanel(L, "ForceQuit", &ForceQuitFromLua);
+    RegisterPanel(L, "Quit", [](lua_State* S) -> int
+    {
+        const auto* Context = GetContext(S);
+        if (Context && Context->ConnectionManager && Context->ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+        {
+            if (Context->ConnectionManager->RequestLogout(EWowLogoutMode::ExitGame))
+                FWowSavedVariables::SaveAll(S);
+        }
+        else
+            ForceQuitFromLua(S);
+        return 0;
+    });
     RegisterPanel(L,"Screenshot",[](lua_State* S)->int { FScreenshotRequest::RequestScreenshot(false); return 0; });
     RegisterPanel(L,"IsPlayerResolutionAvailable",[](lua_State* S)->int { const auto* Settings=UGameUserSettings::GetGameUserSettings(); lua_pushboolean(S,Settings && Settings->GetScreenResolution().X>=640); return 1; });
 }

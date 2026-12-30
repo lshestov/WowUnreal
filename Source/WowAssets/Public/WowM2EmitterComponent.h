@@ -19,6 +19,7 @@ class WOWASSETS_API UWowM2EmitterComponent : public USceneComponent
 {
     friend class FGraphicsParticleDensity;
     friend class FWowM2WorldEmitterCapture;
+    friend class FWowPersistentSpellDepthTest;
     GENERATED_BODY()
 public:
     UWowM2EmitterComponent();
@@ -41,6 +42,7 @@ public:
     // their existing material path and particle budgets.
     void ConfigureGlueScene() {bGlueScene=true;}
     void ConfigureWorldAnimation() {bWorldAnimation=true;}
+    void ConfigureSpellOpaqueDepth() {bSpellOpaqueDepth=true;}
     void SetDisplayOpacity(float Opacity) {DisplayOpacity=FMath::Clamp(Opacity,0.f,1.f);}
 #if UE_BUILD_DEVELOPMENT
     bool ConfigureWorldEmitterCapture();
@@ -74,12 +76,14 @@ private:
     bool LoopAnimation=false;
     bool bGlueScene=false;
     bool bPersistentGeometry=false;
+    bool bSpellOpaqueDepth=false;
     bool bSkyProbe=false;
     float SkyProbeWeight=1.f;
     int32 SkyProbePhaseMs=INDEX_NONE;
     TOptional<FRotator> SkyProbeRotation;
     TArray<float> SkyProbeAlphas;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> SkyProbeAlphaMaterials;
+    UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> SpellDepthMaterials;
     bool bWorldAnimation=false;
     float DisplayOpacity=1.f;
     FRandomStream WorldAnimationRandom;

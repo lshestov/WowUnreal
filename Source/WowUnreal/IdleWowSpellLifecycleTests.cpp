@@ -1,4 +1,4 @@
-﻿#include "Misc/AutomationTest.h"
+#include "Misc/AutomationTest.h"
 #include "WowPacketHandler.h"
 #include "WowGameplayController.h"
 #include "WowConnectionManager.h"
@@ -13,6 +13,12 @@
 #include "WowAssetCache.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/ScopeExit.h"
+#include "ProceduralMeshComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 namespace
@@ -192,6 +198,141 @@ bool FSpellCharacterAnimations::RunTest(const FString&)
         TestFalse(TEXT("Cancellation discards the queued hold"),Runtime->HasM2SpellAnimation());
     }
     World->DestroyWorld(false); GEngine->DestroyWorldContext(World);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowPersistentSpellDepthTest, "WowUnreal.Gameplay.PersistentSpellDepth",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowPersistentSpellDepthTest::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open the local 12340 assets"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath))) return false;
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded() && !Dbc.LoadAll(Mpq)) return false;
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+
+    constexpr uint32 Banner = 61574, IceBlock = 45438;
+    constexpr int32 BannerOpaquePass = 1;
+    const auto BannerModel = FWowDoodadManager::GetOrParseM2(TEXT("Spells\\HordeCTFflag_spell.m2"), &Mpq);
+    if (!TestTrue(TEXT("The banner has one opaque strip between two alpha batches"), BannerModel &&
+        BannerModel->RenderPasses.Num() == 3 && BannerModel->RenderPasses[0].BlendMode == 2 &&
+        BannerModel->RenderPasses[BannerOpaquePass].BlendMode == 0 &&
+        BannerModel->RenderPasses[BannerOpaquePass].Flags == 0 && BannerModel->RenderPasses[2].BlendMode == 2))
+        return false;
+
+    FWowAssetCache Cache;
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    ON_SCOPE_EXIT { World->DestroyWorld(false); GEngine->DestroyWorldContext(World); };
+
+    auto* Controller = World->SpawnActor<AWowGameplayController>();
+    auto* Target = World->SpawnActor<AActor>();
+    if (!TestTrue(TEXT("Create a controller and spell target"), Controller && Target)) return false;
+    Target->SetRootComponent(NewObject<USceneComponent>(Target));
+    Target->GetRootComponent()->RegisterComponent();
+    Controller->ConnectionManager = NewObject<UWowConnectionManager>(Controller);
+    Controller->CachedMpq = &Mpq;
+    Controller->CachedAssetCache = &Cache;
+    constexpr uint64 TargetGuid = 0xF130000071000101ULL;
+    Controller->SpawnedEntityActors.Add(TargetGuid, Target);
+    auto& Entity = Controller->ConnectionManager->PacketHandler.EntityManager.PromoteToTyped(
+        TargetGuid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    for (const uint32 Spell : {Banner, IceBlock})
+    {
+        auto& Aura = Entity.Auras.AddDefaulted_GetRef();
+        Aura.SpellId = Spell;
+        Aura.CasterGuid = TargetGuid;
+        Aura.bActive = true;
+    }
+    Controller->UpdateSpellEffects();
+
+    auto FindAura = [Target](uint32 Spell) -> UWowM2EmitterComponent*
+    {
+        const FName Tag(*FString::Printf(TEXT("spell:%u"), Spell));
+        for (auto* Effect : TInlineComponentArray<UWowM2EmitterComponent*>(Target))
+            if (Effect->ComponentHasTag(TEXT("phase:aura")) && Effect->ComponentHasTag(Tag))
+                return Effect;
+        return nullptr;
+    };
+    auto CheckBlend = [&](const TCHAR* Label, const UWowM2EmitterComponent& Effect, int32 Pass, EBlendMode Blend)
+    {
+        const int32 RenderedPass = Effect.GeometryPasses.IndexOfByKey(Pass);
+        const auto* Material = RenderedPass != INDEX_NONE && Effect.Mesh
+            ? Effect.Mesh->GetMaterial(Effect.GetEmitterCount() + RenderedPass) : nullptr;
+        return TestTrue(Label, Material && Material->GetBlendMode() == Blend);
+    };
+    const auto* Flag = FindAura(Banner);
+    const auto* Ice = FindAura(IceBlock);
+    if (!TestTrue(TEXT("Production persistent aura updates attach both original models"), Flag && Ice)) return false;
+    TestTrue(TEXT("The same procedural model retains every banner batch"), Flag->GetGeometryCount() == 3);
+    CheckBlend(TEXT("The fully opaque banner section uses a depth-writing base material"), *Flag, BannerOpaquePass, BLEND_Opaque);
+    CheckBlend(TEXT("The banner cloth still blends"), *Flag, 0, BLEND_Translucent);
+    CheckBlend(TEXT("The second blended section sharing the standard texture still blends"), *Flag, 2, BLEND_Translucent);
+    TestEqual(TEXT("Both Ice Block batches stay present"), Ice->GetGeometryCount(), 2);
+    CheckBlend(TEXT("Ice Block base keeps its animated additive material"), *Ice, 0, BLEND_Additive);
+    CheckBlend(TEXT("Ice Block overlay keeps its animated additive material"), *Ice, 1, BLEND_Additive);
+
+    // Clone the real geometry and give its opaque section an authored fade.
+    // The source depth flags and each of the two alpha tracks matter.
+    auto FadeModel = MakeShared<FM2Data>(*BannerModel);
+    auto MakeFade = [](FM2ParticleFloatTrack& Track)
+    {
+        Track.Interpolation = 1;
+        auto& Sequence = Track.Sequences.AddDefaulted_GetRef();
+        Sequence.Times = {0, 500, 1000};
+        Sequence.Values = {1.f, .5f, 1.f};
+    };
+    const int32 Weight = FadeModel->TextureWeights.AddDefaulted();
+    const int32 Color = FadeModel->Colors.AddDefaulted();
+    MakeFade(FadeModel->TextureWeights[Weight]);
+    MakeFade(FadeModel->Colors[Color].Alpha);
+    const FM2RenderPass Source = FadeModel->RenderPasses[BannerOpaquePass];
+    auto& Animated = FadeModel->RenderPasses[BannerOpaquePass];
+    Animated.AlphaIndex = Weight;
+    Animated.ColorIndex = Color;
+    const int32 NoDepthTest = FadeModel->RenderPasses.Add(Source);
+    FadeModel->RenderPasses[NoDepthTest].Flags |= 0x8;
+    const int32 NoDepthWrite = FadeModel->RenderPasses.Add(Source);
+    FadeModel->RenderPasses[NoDepthWrite].Flags |= 0x10;
+
+    auto MakeEffect = [&](TSharedPtr<const FM2Data> Model)
+    {
+        auto* Effect = NewObject<UWowM2EmitterComponent>(Target);
+        Target->AddInstanceComponent(Effect);
+        Effect->SetupAttachment(Target->GetRootComponent());
+        Effect->ConfigureSpellOpaqueDepth();
+        Effect->RegisterComponent();
+        return Effect->Initialize(MoveTemp(Model), &Mpq, &Cache, 60.f) ? Effect : nullptr;
+    };
+    auto* Fade = MakeEffect(FadeModel);
+    if (!TestNotNull(TEXT("The fading opaque fixture renders"), Fade)) return false;
+    CheckBlend(TEXT("Model and texture alphas of one allow depth writes"), *Fade, BannerOpaquePass, BLEND_Opaque);
+    CheckBlend(TEXT("An opaque material with the no-depth-test flag stays on its existing path"), *Fade, NoDepthTest, BLEND_Translucent);
+    CheckBlend(TEXT("An opaque material with the no-depth-write flag stays on its existing path"), *Fade, NoDepthWrite, BLEND_Translucent);
+    Fade->AnimationTimeMs = 500.f;
+    Fade->RenderGeometry();
+    CheckBlend(TEXT("A partial model alpha restores the original translucent draw"), *Fade, BannerOpaquePass, BLEND_Translucent);
+    const auto* Section = Fade->Mesh->GetProcMeshSection(Fade->GetEmitterCount() + Fade->GeometryPasses.IndexOfByKey(BannerOpaquePass));
+    TestTrue(TEXT("The rendered vertex alpha keeps the product of colour and texture weight"),
+        Section && !Section->ProcVertexBuffer.IsEmpty() &&
+        FMath::Abs(int32(Section->ProcVertexBuffer[0].Color.A) - 64) <= 1);
+    Fade->AnimationTimeMs = 1000.f;
+    Fade->RenderGeometry();
+    CheckBlend(TEXT("The same section writes depth again when the fade ends"), *Fade, BannerOpaquePass, BLEND_Opaque);
+
+    const auto Fire = FWowDoodadManager::GetOrParseM2(TEXT("Spells\\Fire_Cast_Hand.m2"), &Mpq);
+    const auto* Sprite = MakeEffect(Fire);
+    if (!TestTrue(TEXT("Particle-only spells still create their authored emitters"), Sprite &&
+        Sprite->GetEmitterCount() == 3 && Sprite->GetGeometryCount() == 0)) return false;
+    for (int32 Index = 0; Index < Sprite->GetEmitterCount(); ++Index)
+    {
+        const auto& SourceEmitter = Fire->ParticleEmitters[Sprite->ActiveEmitters[Index]];
+        const EBlendMode Blend = SourceEmitter.BlendMode == 2 ? BLEND_Translucent : BLEND_Additive;
+        TestEqual(TEXT("Each particle keeps its existing blend parent"), Sprite->Materials[Index]->GetBlendMode(), Blend);
+    }
     return true;
 }
 #endif

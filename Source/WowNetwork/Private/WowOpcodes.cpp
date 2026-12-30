@@ -199,6 +199,11 @@ const TCHAR* WowOpcode::GetName(uint16 Opcode)
     case MSG_MOVE_SET_FACING:           return TEXT("MSG_MOVE_SET_FACING");
     case MSG_MOVE_SET_PITCH:            return TEXT("MSG_MOVE_SET_PITCH");
     case CMSG_PLAYER_LOGIN:             return TEXT("CMSG_PLAYER_LOGIN");
+    case CMSG_LOGOUT_REQUEST:           return TEXT("CMSG_LOGOUT_REQUEST");
+    case SMSG_LOGOUT_RESPONSE:          return TEXT("SMSG_LOGOUT_RESPONSE");
+    case SMSG_LOGOUT_COMPLETE:          return TEXT("SMSG_LOGOUT_COMPLETE");
+    case CMSG_LOGOUT_CANCEL:            return TEXT("CMSG_LOGOUT_CANCEL");
+    case SMSG_LOGOUT_CANCEL_ACK:        return TEXT("SMSG_LOGOUT_CANCEL_ACK");
     case CMSG_CHAR_ENUM:                return TEXT("CMSG_CHAR_ENUM");
     case CMSG_KEEP_ALIVE:               return TEXT("CMSG_KEEP_ALIVE");
     case CMSG_GAMEOBJ_USE:              return TEXT("CMSG_GAMEOBJ_USE");

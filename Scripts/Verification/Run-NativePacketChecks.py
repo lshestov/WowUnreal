@@ -240,6 +240,64 @@ def frame_checks(timeline, expectations):
     return checks
 
 
+def check_logout_responses(log_file, expected):
+    responses = []
+    phase = 'login'
+    for line in log_file.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        if marker := PHASES.search(line):
+            phase = marker[2]
+        if reply := re.search(r'LogWowNet: Logout response: reason=(\d+) instant=([01])$', line):
+            responses.append(dict(phase=phase, reason=int(reply[1]), instant=int(reply[2])))
+    return responses == expected
+
+
+def check_natural_exit(log_file, expected, steps, report):
+    """Distinguish a client Quit from a successful probe closing its own process."""
+    from datetime import datetime
+    text = log_file.read_text(encoding="utf-8-sig", errors="replace")
+    lines = text.splitlines()
+    kind = expected['kind']
+    if kind not in ('exit-now', 'countdown', 'instant'):
+        raise ValueError('Unknown natural exit policy')
+    checks = {
+        'quitLastAction': (len(steps) == expected['actionStep'] == report.get('completedSteps')
+                           and len(report.get('steps', [])) == len(steps)),
+        'quitClientOwnedExit': ('GameplayProbe: observing natural client exit' in text
+                                and 'GameplayProbe: FAIL' not in text and 'Log file closed' in text),
+    }
+    armed = next((i for i, line in enumerate(lines) if expected['armedMarker'] in line), None)
+    action = next((i for i, line in enumerate(lines)
+                   if line.endswith(f"GameplayProbe: step {len(steps)-1} {steps[-1]['op']}")), None)
+    shutdown = next((i for i, line in enumerate(lines) if 'LogCore: Engine exit requested' in line), None)
+    responses = [i for i, line in enumerate(lines) if 'direction=rx opcode=0x004C bytes=5' in line]
+    completes = [i for i, line in enumerate(lines) if 'direction=rx opcode=0x004D bytes=0' in line]
+    if None in (armed, action, shutdown) or not responses:
+        return {**checks, 'quitTimingMarkers': False}, {}
+    response = responses[-1]
+    expected_instant = int(kind == 'instant')
+    checks['quitNoUnexpectedPopup'] = not any(marker in text for marker in expected.get('forbiddenMarkers', []))
+    checks['quitActionInPhase'] = any('QA_MOVE ' + expected['phase'] in line for line in lines[:action])
+    checks['quitResponse'] = (f'Logout response: reason=0 instant={expected_instant}' in '\n'.join(lines[response:shutdown+1]))
+    checks['quitOrder'] = armed <= action <= shutdown and (
+        (action < response if expected_instant else response < action))
+    checks['quitCompletion'] = (not completes if kind == 'exit-now' else
+                                len(completes) == 1 and max(action, response) < completes[0] <= shutdown)
+    checks['quitNoCancel'] = not any(re.search(r'opcode=0x004[AEF]\b', line) for line in lines[response:])
+    def stamp(i):
+        return datetime.strptime(lines[i].split(']')[0], '[%Y.%m.%d-%H.%M.%S:%f')
+    elapsed = (stamp(shutdown) - stamp(action)).total_seconds()
+    checks['quitElapsed'] = expected['minElapsedSeconds'] <= elapsed <= expected['maxElapsedSeconds']
+    measurement = dict(kind=kind, elapsedSeconds=elapsed)
+    if kind == 'countdown':
+        request = next((i for i, line in enumerate(lines) if 'direction=tx opcode=0x004B bytes=0' in line), None)
+        if request is None or not any('QA_MOVE ' + expected['requestPhase'] in line for line in lines[:request]):
+            return {**checks, 'quitRequest': False}, measurement
+        duration = (stamp(shutdown) - stamp(request)).total_seconds()
+        measurement['requestSeconds'] = duration
+        checks['quitFullTimer'] = expected['minRequestElapsedSeconds'] <= duration <= expected['maxRequestElapsedSeconds']
+    return checks, measurement
+
+
 def check_world_session_fields(log_file, timeline):
     account_times, instance = [], []
     with log_file.open(encoding='utf-8-sig', errors='replace') as stream:
@@ -1310,7 +1368,7 @@ def main():
                 owned = {'pid': process.pid, 'output': scenario['output'],
                          'steps': scenario['output'] if selection else str(launch_spec)}
                 peer.write_json(manifest, owned)
-                process_exit = process.wait(timeout=720)
+                process_exit = process.wait(timeout=210 if scenario.get('qaExpectedNaturalExit') else 720)
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -1334,6 +1392,12 @@ def main():
         else:
             checks = {}
         checks.update(frame_checks(timeline, expectations))
+        if expected := scenario.get('qaLogoutResponses'):
+            checks['logoutReplies'] = check_logout_responses(log_file, expected)
+        if expected := scenario.get('qaExpectedNaturalExit'):
+            terminal, measurement = check_natural_exit(log_file, expected, scenario['steps'], report or {})
+            checks.update(terminal)
+            peer.write_json(run / 'client-exit.json', measurement)
         if selection:
             preview = report.get('preview', {}) if report else {}
             checks['renderedPetFromOwnedRealmCharacter'] = (preview.get('class') == fixture['class']

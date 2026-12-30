@@ -109,6 +109,7 @@ public:
 private:
     friend struct FWowGameplayProbe;
     friend class FIdleWowAutoFollowTest;
+    friend class FWowPersistentSpellDepthTest;
     uint64 AutoFollowGuid = 0;
     TWeakObjectPtr<AWowPlayerCharacter> AutoFollowCharacter;
     bool bAutoFollowMoving = false;
@@ -123,6 +124,7 @@ private:
     TSet<FKey> ScriptBindingKeys;
     TSet<int32> ScriptActionButtons, ScriptBonusButtons;
     friend class FIdleWowDeathLifetimeTest;
+    friend class FIdleWowFeignDeathPoseTest;
     friend class FIdleWowWorldPickTest;
     friend class FIdleWowMouseTargetPolicyTest;
     friend class FIdleWowCorpseLootInteractionTest;
@@ -804,8 +806,13 @@ private:
     AActor* SpellActor(uint64 Guid) const;
     void OnDirectSpellVisual(uint64 Guid, uint32 KitId, bool bImpact);
     FVector SpellAttachment(AActor* Actor,uint32 Attachment,const FVector& Offset=FVector::ZeroVector) const;
-    UWowM2EmitterComponent* SpawnSpellModel(AActor* Actor,uint32 Effect,uint32 Attachment,float Duration,bool WorldSpace=false,const FVector& Position=FVector::ZeroVector,const FString& ModelPath=FString(),bool bPreserveImpact=false);
-    TArray<TWeakObjectPtr<UWowM2EmitterComponent>> SpawnSpellKit(AActor* Actor,uint32 Kit,float Duration,const TCHAR* Phase,uint32 Spell,uint64 Caster,uint8 Counter,bool WorldSpace=false,const FVector& Position=FVector::ZeroVector,bool bPreserveImpact=false);
+    enum class ESpellModelDepth : uint8 { Existing, Persistent };
+    UWowM2EmitterComponent* SpawnSpellModel(AActor* Actor,uint32 Effect,uint32 Attachment,float Duration,bool WorldSpace=false,
+        const FVector& Position=FVector::ZeroVector,const FString& ModelPath=FString(),bool bPreserveImpact=false,
+        ESpellModelDepth Depth=ESpellModelDepth::Existing);
+    TArray<TWeakObjectPtr<UWowM2EmitterComponent>> SpawnSpellKit(AActor* Actor,uint32 Kit,float Duration,const TCHAR* Phase,
+        uint32 Spell,uint64 Caster,uint8 Counter,bool WorldSpace=false,const FVector& Position=FVector::ZeroVector,
+        bool bPreserveImpact=false,ESpellModelDepth Depth=ESpellModelDepth::Existing);
     void TransferSpellImpacts(AActor* Previous,AActor* Replacement);
     void ClearSpellImpacts(const AActor* Target = nullptr);
     struct FSpellImpactEffect

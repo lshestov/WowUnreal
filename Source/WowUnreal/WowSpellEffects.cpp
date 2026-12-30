@@ -95,7 +95,8 @@ void AttachSpellModel(UWowM2EmitterComponent& Component,AActor& Actor,uint32 Att
 }
 }
 
-UWowM2EmitterComponent* AWowGameplayController::SpawnSpellModel(AActor* Actor,uint32 EffectId,uint32 Attachment,float Duration,bool WorldSpace,const FVector& Position,const FString& ModelPath,bool bPreserveImpact)
+UWowM2EmitterComponent* AWowGameplayController::SpawnSpellModel(AActor* Actor,uint32 EffectId,uint32 Attachment,float Duration,
+    bool WorldSpace,const FVector& Position,const FString& ModelPath,bool bPreserveImpact,ESpellModelDepth Depth)
 {
     if(!IsValid(Actor) || (!EffectId && ModelPath.IsEmpty())) return nullptr;
     CacheWorldResources(); if(!CachedMpq || !CachedAssetCache) return nullptr;
@@ -107,6 +108,7 @@ UWowM2EmitterComponent* AWowGameplayController::SpawnSpellModel(AActor* Actor,ui
     AActor* EffectOwner = bPreserveImpact ? SpellImpactOwner.Get() : Actor;
     if (!EffectOwner) return nullptr;
     auto* Component=NewObject<UWowM2EmitterComponent>(EffectOwner); EffectOwner->AddInstanceComponent(Component);
+    if (Depth == ESpellModelDepth::Persistent) Component->ConfigureSpellOpaqueDepth();
     if (WorldSpace) {Component->SetAbsolute(true,true,true); Component->SetWorldLocation(Position);}
     else AttachSpellModel(*Component, *Actor, Attachment);
     const float Scale=Effect && FMath::IsFinite(Effect->Scale) && Effect->Scale>0?FMath::Clamp(Effect->Scale,.01f,10.f):1.f;
@@ -115,15 +117,17 @@ UWowM2EmitterComponent* AWowGameplayController::SpawnSpellModel(AActor* Actor,ui
     if (bPreserveImpact) SpellImpactEffects.Add({Component, Actor, Attachment, WorldSpace});
     return Component;
 }
-TArray<TWeakObjectPtr<UWowM2EmitterComponent>> AWowGameplayController::SpawnSpellKit(AActor* Actor,uint32 KitId,float Duration,const TCHAR* Phase,uint32 Spell,uint64 Caster,uint8 Counter,bool WorldSpace,const FVector& Position,bool bPreserveImpact)
+TArray<TWeakObjectPtr<UWowM2EmitterComponent>> AWowGameplayController::SpawnSpellKit(AActor* Actor,uint32 KitId,float Duration,
+    const TCHAR* Phase,uint32 Spell,uint64 Caster,uint8 Counter,bool WorldSpace,const FVector& Position,bool bPreserveImpact,
+    ESpellModelDepth Depth)
 {
     TArray<TWeakObjectPtr<UWowM2EmitterComponent>> Result;
     const auto* Kit=FDbcStore::Get().SpellVisualKits().GetById(KitId); if(!Kit || !IsValid(Actor)) return Result;
     if (!WorldSpace) StartHandItemTrails(*Actor, Caster, *Kit);
     struct FSlot {uint32 Attachment,Effect;};
     const FSlot Slots[]={{20,Kit->HeadEffectID},{34,Kit->ChestEffectID},{19,Kit->BaseEffectID},{21,Kit->LeftHandEffectID},{22,Kit->RightHandEffectID},{17,Kit->BreathEffectID},{15,Kit->LeftWeaponEffectID},{16,Kit->RightWeaponEffectID},{23,Kit->SpecialEffectIDs[0]},{24,Kit->SpecialEffectIDs[1]},{25,Kit->SpecialEffectIDs[2]}};
-    for(const auto& Slot:Slots) if(auto* Effect=SpawnSpellModel(Actor,Slot.Effect,Slot.Attachment,Duration,WorldSpace,Position,FString(),bPreserveImpact)) Result.Add(Effect);
-    if(auto* Effect=SpawnSpellModel(Actor,Kit->WorldEffectID,19,Duration,true,WorldSpace?Position:SpellAttachment(Actor,19),FString(),bPreserveImpact)) Result.Add(Effect);
+    for(const auto& Slot:Slots) if(auto* Effect=SpawnSpellModel(Actor,Slot.Effect,Slot.Attachment,Duration,WorldSpace,Position,FString(),bPreserveImpact,Depth)) Result.Add(Effect);
+    if(auto* Effect=SpawnSpellModel(Actor,Kit->WorldEffectID,19,Duration,true,WorldSpace?Position:SpellAttachment(Actor,19),FString(),bPreserveImpact,Depth)) Result.Add(Effect);
     for(const auto& Weak:Result) if(auto* E=Weak.Get()) {E->ComponentTags.Add(*FString::Printf(TEXT("spell:%u"),Spell)); E->ComponentTags.Add(*FString::Printf(TEXT("phase:%s"),Phase));}
     if(Result.Num()) UE_LOG(LogTemp,Log,TEXT("Authored phase=%s spell=%u caster=%llu counter=%u kit=%u components=%d"),Phase,Spell,Caster,Counter,KitId,Result.Num());
     return Result;
@@ -295,7 +299,9 @@ void AWowGameplayController::UpdateSpellEffects()
             if(PersistentSpellEffects.Num()>=256) return;
             FVisualState New; New.Unit=Unit; New.Caster=Caster; New.Spell=Spell; New.Counter=Counter; New.Channel=Channel; New.DoneKit=Done;
             New.RequiredAuraVisionMask = RequiredAuraVisionMask;
-            New.Components=SpawnSpellKit(SpellActor(Unit),Kit,FMath::Min(60.f,float(End-Now)+.25f),Channel?TEXT("channel"):TEXT("aura"),Spell,Caster,Counter);
+            New.Components = SpawnSpellKit(SpellActor(Unit), Kit, FMath::Min(60.f, float(End - Now) + .25f),
+                Channel ? TEXT("channel") : TEXT("aura"), Spell, Caster, Counter,
+                false, FVector::ZeroVector, false, ESpellModelDepth::Persistent);
             State=&PersistentSpellEffects.Add(Key,MoveTemp(New));
         }
         for(const auto& Weak:State->Components) if(auto* E=Weak.Get()) E->ExtendEmission(FMath::Min(Now+60,End+.25));
@@ -328,7 +334,9 @@ void AWowGameplayController::UpdateSpellEffects()
         if(!State && PersistentSpellEffects.Num()<256)
         {
             FVisualState New; New.Unit=Pair.Key; New.Caster=Dynamic->GetCasterGuid(); New.Spell=Dynamic->GetSpellId(); New.Updated=Now;
-            New.Components=SpawnSpellKit(this,V->PersistentAreaKit,60,TEXT("persistent-area"),New.Spell,New.Caster,0,true,FWowCoordinate::WowToUE(Dynamic->Movement.Position));
+            New.Components = SpawnSpellKit(this, V->PersistentAreaKit, 60, TEXT("persistent-area"),
+                New.Spell, New.Caster, 0, true, FWowCoordinate::WowToUE(Dynamic->Movement.Position),
+                false, ESpellModelDepth::Persistent);
             State=&PersistentSpellEffects.Add(Key,MoveTemp(New));
         }
         const auto* Kit=FDbcStore::Get().SpellVisualKits().GetById(V->PersistentAreaKit); int32 Proc=-1;
@@ -343,7 +351,12 @@ void AWowGameplayController::UpdateSpellEffects()
                 FVector Position=FWowCoordinate::WowToUE(Dynamic->Movement.Position)+FVector(FMath::Cos(Angle)*Radius,FMath::Sin(Angle)*Radius,0);
                 FHitResult Hit; FCollisionQueryParams Params; Params.AddIgnoredActor(GetPawn());
                 if(GetWorld()->LineTraceSingleByChannel(Hit,Position+FVector(0,0,1666),Position-FVector(0,0,3333),ECC_WorldStatic,Params)) Position=Hit.ImpactPoint;
-                if(auto* E=SpawnSpellModel(this,0,19,0,true,Position,Path)) {E->ComponentTags.Add(*FString::Printf(TEXT("spell:%u"),State->Spell)); E->ComponentTags.Add(TEXT("phase:persistent-area")); State->Components.Add(E);}
+                if (auto* E = SpawnSpellModel(this, 0, 19, 0, true, Position, Path, false, ESpellModelDepth::Persistent))
+                {
+                    E->ComponentTags.Add(*FString::Printf(TEXT("spell:%u"), State->Spell));
+                    E->ComponentTags.Add(TEXT("phase:persistent-area"));
+                    State->Components.Add(E);
+                }
             }
             State->Components.RemoveAll([](const auto& E){return !E.IsValid();});
         }

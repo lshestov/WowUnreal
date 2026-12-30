@@ -96,6 +96,20 @@ deselection.
   remote raid pets, charm precedence, repeated and out-of-order state changes,
   Lua closure, malformed replies, reentrant closure and live loot sources.
 
+### Feign Death animation
+
+The living hunter and remote players can enter the death pose without entering
+the corpse or spirit-release state. The animation uses the dynamic dead flag
+and the Feign Death bit of UNIT_FIELD_FLAGS_2. It returns to the living pose
+once both flags clear. The editor test `WowUnreal.Animation.FeignDeathPose`
+checks the last frame of the fall, split field updates and a real death later.
+
+[418](../Scripts/Verification/418-hunter-feign-death.json) casts learned spell
+5384 on the hunter and checks health, cancellation and cooldown.
+[419](../Scripts/Verification/419-party-feign-recovery.json) observes the pose
+from another character with the same party target before, during and after
+the aura. These checks cover standing characters on land.
+
 Verification covers truncated/trailing payloads, duplicate slots/candidates,
 signed random-property links, money rows, confirmed awards, roll eligibility,
 monotonic IDs, typed stock events, repeated opens and corpse model lifetime.

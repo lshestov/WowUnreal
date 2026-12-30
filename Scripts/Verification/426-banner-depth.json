@@ -1,0 +1,144 @@
+{
+  "description": "Use the genuine persistent Banner of the Horde on the Darnassus Heroic Training Dummy. At a fixed camera, compare the rendered scene depth for the effect alone, the whole world, and the same view with this effect excluded only from the auxiliary capture.",
+  "qaRace": 3,
+  "qaClass": 3,
+  "qaLevel": 20,
+  "qaGm": false,
+  "qaSpawnEntry": 31146,
+  "qaSpawnGuid": 48323,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 1,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(UnitName('player') or ''):match('^Uiq[a-z]+$') and select(2, UnitRace('player')) == 'Dwarf' and not UnitIsDeadOrGhost('player') and not UnitAffectingCombat('player')",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE banner-selection')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 31146,
+      "maxYards": 24,
+      "timeout": 18
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target') == 'Heroic Training Dummy' and not UnitIsDeadOrGhost('target')",
+      "timeout": 10
+    },
+    {
+      "op": "wait_spell_effect",
+      "entry": 31146,
+      "spell": 61574,
+      "phase": "aura",
+      "requireAura": true,
+      "minGeometry": 3,
+      "label": "server-banner-aura",
+      "timeout": 12
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.06,
+      "y": 0.84
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        10010.41,
+        2252.81,
+        1335.65
+      ],
+      "pitch": -15.255118703057777,
+      "yaw": -180,
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-banner-front"
+    },
+    {
+      "op": "inspect_spell_depth",
+      "unit": "target",
+      "entry": 31146,
+      "targetPosition": [
+        9999.41,
+        2252.81,
+        1329.65
+      ],
+      "spell": 61574,
+      "model": "HordeCTFflag_spell.m2",
+      "geometryPasses": 3,
+      "minVisibleDepthPixels": 12,
+      "label": "banner-front-depth",
+      "timeout": 8
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        9988.41,
+        2252.81,
+        1335.65
+      ],
+      "pitch": -15.255118703057777,
+      "yaw": 0,
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-banner-back"
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        10007.41,
+        2260.81,
+        1336.65
+      ],
+      "pitch": -19.47122063449069,
+      "yaw": -135,
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "03-banner-overlap"
+    },
+    {
+      "op": "inspect_spell_depth",
+      "unit": "target",
+      "entry": 31146,
+      "targetPosition": [
+        9999.41,
+        2252.81,
+        1329.65
+      ],
+      "spell": 61574,
+      "model": "HordeCTFflag_spell.m2",
+      "geometryPasses": 3,
+      "minVisibleDepthPixels": 12,
+      "label": "banner-depth-overlap",
+      "timeout": 8
+    },
+    {
+      "op": "liquid_camera",
+      "reset": true
+    }
+  ]
+}

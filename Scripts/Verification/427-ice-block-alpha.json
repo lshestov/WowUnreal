@@ -1,0 +1,158 @@
+{
+  "description": "Cast the ordinary Mage Ice Block from the action bar. Sample actual per-section alpha across successive frames of the same state model, verify both additive sections, then cancel from the native buff icon and check that the server removes both aura and model.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 40,
+  "qaGm": false,
+  "qaSpells": [
+    45438
+  ],
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-mage-cast",
+      "phase": "ice-block-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "server-spell-go",
+      "phase": "ice-block-cast",
+      "direction": "rx",
+      "opcode": "0132",
+      "minCount": 1
+    },
+    {
+      "name": "server-applies-aura",
+      "phase": "ice-block-cast",
+      "direction": "rx",
+      "opcode": "0496",
+      "minCount": 1
+    },
+    {
+      "name": "one-buff-icon-cancel",
+      "phase": "ice-block-cancel",
+      "direction": "tx",
+      "opcode": "0136",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "server-removes-aura",
+      "phase": "ice-block-cancel",
+      "direction": "rx",
+      "opcode": "0496",
+      "minCount": 1
+    },
+    {
+      "name": "no-second-mage-cast",
+      "phase": "ice-block-cancel",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 75
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(UnitName('player') or ''):match('^Uiq[a-z]+$') and select(2, UnitClass('player')) == 'MAGE' and IsSpellKnown(45438) and FindSpellBookSlotByID(45438) and not UnitIsDeadOrGhost('player') and not UnitAffectingCombat('player')",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "function QA41FindIceBlock()\n    for index = 1, 40 do\n        if select(11, UnitBuff('player', index)) == 45438 then return index end\n    end\nend\nassert(not QA41FindIceBlock() and GetActionBarPage() == 1 and ActionButton12.action == 12)\nlocal spell = assert(FindSpellBookSlotByID(45438))\nClearCursor(); PickupSpell(spell, 'spell'); assert(CursorHasSpell()); PlaceAction(12); ClearCursor()\nlocal kind, id = GetActionInfo(12); assert(kind == 'spell' and id == 45438 and ActionButton12:IsVisible())"
+    },
+    {
+      "op": "wait_no_spell_effect",
+      "spell": 45438,
+      "phase": "aura",
+      "label": "ice-before-cast",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ice-block-cast')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ActionButton12",
+      "nativeMouse": true,
+      "label": "ice-block-button",
+      "timeout": 5
+    },
+    {
+      "op": "sample_spell_alpha",
+      "unit": "player",
+      "spell": 45438,
+      "model": "icebarrier_state.m2",
+      "additiveSections": 2,
+      "sampleSeconds": 1.75,
+      "minAlphaSpan": 12,
+      "minPeakAlpha": 96,
+      "label": "ice-block-animated-alpha",
+      "timeout": 7
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA41FindIceBlock() and _G['BuffButton' .. QA41FindIceBlock()] and _G['BuffButton' .. QA41FindIceBlock()]:IsVisible()",
+      "timeout": 3
+    },
+    {
+      "op": "capture",
+      "name": "01-ice-block-active",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local i = assert(QA41FindIceBlock()); local button = assert(_G['BuffButton' .. i]); assert(button:IsVisible() and button:GetID() == i); QA41IceBlockBuffButton = button:GetName(); print('QA_MOVE ice-block-cancel')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QA41IceBlockBuffButton",
+      "button": "RightButton",
+      "nativeMouse": true,
+      "label": "cancel-ice-block-buff",
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QA41FindIceBlock()",
+      "timeout": 10
+    },
+    {
+      "op": "wait_no_spell_effect",
+      "spell": 45438,
+      "phase": "aura",
+      "label": "ice-after-cancel",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-ice-block-removed",
+      "timeout": 8
+    }
+  ]
+}

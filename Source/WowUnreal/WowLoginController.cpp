@@ -23,6 +23,7 @@
 #include "WowAudioManager.h"
 #include "WowUIManager.h"
 #include "WowLuaVM.h"
+#include "WowSavedVariables.h"
 #include "WowEventSystem.h"
 #include "SWowLoadingScreen.h"
 #include "SWowCombatLog.h"
@@ -59,6 +60,12 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowLogin, Log, All);
 
 namespace
 {
+void HideLogoutPopups(UWowUIManager& UI)
+{
+    if (UI.IsUILoaded() && UI.GetLuaVM())
+        UI.GetLuaVM()->ExecuteString(TEXT("StaticPopup_Hide('CAMP'); StaticPopup_Hide('QUIT')"), TEXT("=logout_cleanup"));
+}
+
 void ApplyWowLoginUiInputMode(APlayerController* PlayerController, const TSharedPtr<SWidget>& WidgetToFocus)
 {
     if (!PlayerController)
@@ -126,11 +133,29 @@ void AWowLoginController::StartLoginFlow()
     ConnectionManager->OnError.AddDynamic(this, &AWowLoginController::OnError);
     ConnectionManager->OnWorldConnectionLost.AddUObject(this, &AWowLoginController::OnWorldConnectionLost);
     ConnectionManager->OnCharCreateResult.AddDynamic(this, &AWowLoginController::OnCharCreateResult);
-    ConnectionManager->OnLogoutResponse.AddWeakLambda(this,[this](uint32 Reason,bool Instant)
+    ConnectionManager->OnLogoutResponse.AddWeakLambda(this, [this](EWowLogoutMode Mode, uint32 Reason, bool bInstant)
     {
-        auto* UI=GetGameInstance()->GetSubsystem<UWowUIManager>(); if(!UI || !UI->GetLuaVM()) return;
-        if(Reason) UI->GetEventSystem()->FireEvent(TEXT("UI_ERROR_MESSAGE"),{Reason==1?TEXT("You can't log out while in combat."):TEXT("You can't log out right now.")});
-        else if(!Instant) UI->GetLuaVM()->ExecuteString(TEXT("StaticPopup_Show('CAMP')"),TEXT("=logout_countdown"));
+        const auto* UI = GetGameInstance()->GetSubsystem<UWowUIManager>();
+        if (!UI || !UI->IsUILoaded()) return;
+        auto* Events = UI->GetEventSystem();
+        if (Reason != 0)
+            Events->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Events->ResolveText(TEXT("ERR_LOGOUT_FAILED"))});
+        else if (!bInstant)
+            Events->FireEvent(Mode == EWowLogoutMode::ExitGame ? TEXT("PLAYER_QUITING") : TEXT("PLAYER_CAMPING"));
+    });
+    ConnectionManager->OnLogoutCancelAcknowledged.AddWeakLambda(this, [this]
+    {
+        if (const auto* UI = GetGameInstance()->GetSubsystem<UWowUIManager>(); UI && UI->IsUILoaded())
+            UI->GetEventSystem()->FireEvent(TEXT("LOGOUT_CANCEL"));
+    });
+    ConnectionManager->OnExitGame.AddWeakLambda(this, [this](bool bWorldLogoutCompleted)
+    {
+        if (!bWorldLogoutCompleted)
+        {
+            if (const auto* UI = GetGameInstance()->GetSubsystem<UWowUIManager>(); UI && UI->GetLuaVM())
+                FWowSavedVariables::SaveAll(UI->GetLuaVM()->GetState());
+        }
+        FPlatformMisc::RequestExit(false);
     });
     ConnectionManager->OnLogoutComplete.AddWeakLambda(this,[this]
     {
@@ -139,7 +164,11 @@ void AWowLoginController::StartLoginFlow()
         if(auto* Gameplay=Cast<AWowGameplayController>(UGameplayStatics::GetPlayerController(this,0))) Gameplay->PrepareCharacterSelect();
         if(auto* UI=GetGameInstance()->GetSubsystem<UWowUIManager>())
         {
-            UI->GetEventSystem()->FireEvent(TEXT("PLAYER_LEAVING_WORLD")); UI->SetWorldUiVisible(false);
+            HideLogoutPopups(*UI);
+            UI->GetEventSystem()->FireEvent(TEXT("PLAYER_LEAVING_WORLD"));
+            if (UI->GetLuaVM())
+                FWowSavedVariables::SaveAll(UI->GetLuaVM()->GetState());
+            UI->SetWorldUiVisible(false);
         }
         if(auto* PC=UGameplayStatics::GetPlayerController(this,0)) if(APawn* Pawn=PC->GetPawn())
         {
@@ -352,9 +381,10 @@ void AWowLoginController::OnWorldConnectionLost()
     // connection must not replay a pending create/delete request or autologin.
     bCreationPending = bCharacterDeletePending = bAutoEnterAfterCreate = false;
     HighlightedCharacterGuid = 0;
-    if (bWorldEntryComplete)
+    if (auto* UI = GetGameInstance()->GetSubsystem<UWowUIManager>(); UI && UI->IsUILoaded())
     {
-        if (auto* UI = GetGameInstance()->GetSubsystem<UWowUIManager>(); UI && UI->IsUILoaded())
+        HideLogoutPopups(*UI);
+        if (bWorldEntryComplete)
             UI->GetEventSystem()->FireEvent(TEXT("PLAYER_LEAVING_WORLD"));
     }
     ResetFailedWorldEntry();

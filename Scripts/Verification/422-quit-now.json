@@ -1,0 +1,248 @@
+{
+  "description": "In non-resting Elwynn Forest, wait for the real Quit countdown and press its Exit now button while more than 12 seconds remain.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaInitialOwnLogout": true,
+  "qaPacketFrames": [
+    {
+      "name": "quit-now-start-004b",
+      "direction": "tx",
+      "opcode": "004B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0,
+      "phase": "quit-now-start"
+    },
+    {
+      "name": "quit-now-start-004c",
+      "direction": "rx",
+      "opcode": "004C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 5,
+      "maxBytes": 5,
+      "phase": "quit-now-start"
+    },
+    {
+      "name": "quit-now-start-004d",
+      "direction": "rx",
+      "opcode": "004D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "quit-now-start"
+    },
+    {
+      "name": "quit-now-start-004e",
+      "direction": "tx",
+      "opcode": "004E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "quit-now-start"
+    },
+    {
+      "name": "quit-now-start-004f",
+      "direction": "rx",
+      "opcode": "004F",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "quit-now-start"
+    },
+    {
+      "name": "quit-now-exit-004b",
+      "direction": "tx",
+      "opcode": "004B",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "quit-now-exit"
+    },
+    {
+      "name": "quit-now-exit-004c",
+      "direction": "rx",
+      "opcode": "004C",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "quit-now-exit"
+    },
+    {
+      "name": "quit-now-exit-004d",
+      "direction": "rx",
+      "opcode": "004D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "quit-now-exit"
+    },
+    {
+      "name": "quit-now-exit-004e",
+      "direction": "tx",
+      "opcode": "004E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "quit-now-exit"
+    },
+    {
+      "name": "quit-now-exit-004f",
+      "direction": "rx",
+      "opcode": "004F",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "quit-now-exit"
+    },
+    {
+      "name": "total-004a",
+      "direction": "tx",
+      "opcode": "004A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "total-004b",
+      "direction": "tx",
+      "opcode": "004B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "total-004c",
+      "direction": "rx",
+      "opcode": "004C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 5,
+      "maxBytes": 5
+    },
+    {
+      "name": "total-004d",
+      "direction": "rx",
+      "opcode": "004D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "total-004e",
+      "direction": "tx",
+      "opcode": "004E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "total-004f",
+      "direction": "rx",
+      "opcode": "004F",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "qaLogoutResponses": [
+    {
+      "phase": "quit-now-start",
+      "reason": 0,
+      "instant": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 75
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(UnitName('player') or ''):match('^Uiq[a-z]+$') and UnitLevel('player') == 1 and GetRealZoneText() == 'Elwynn Forest' and IsOutdoors() and not IsResting() and not IsInInstance() and not UnitIsDeadOrGhost('player') and not UnitAffectingCombat('player') and not UnitIsAFK('player') and not UnitIsDND('player')",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "QA40 = { guid = UnitGUID('player'), quit = 0, camp = 0, leaving = 0 }\nlocal watcher = CreateFrame('Frame', nil, UIParent)\nfor _, event in ipairs({'PLAYER_QUITING', 'PLAYER_CAMPING', 'PLAYER_LEAVING_WORLD'}) do\n    watcher:RegisterEvent(event)\nend\nwatcher:SetScript('OnEvent', function(_, event)\n    if event == 'PLAYER_QUITING' then\n        QA40.quit = QA40.quit + 1\n    elseif event == 'PLAYER_CAMPING' then\n        QA40.camp = QA40.camp + 1\n        QA40.campAt = GetTime()\n    else\n        QA40.leaving = QA40.leaving + 1\n        QA40.leavingAt = GetTime()\n    end\n    print('QA_LOGOUT40_EVENT ' .. event)\nend)\nfunction QA40Owned()\n    return QA40.guid and UnitGUID('player') == QA40.guid and QA40.leaving == 0\nend\nfunction QA40Popup(kind)\n    local dialog = StaticPopup_FindVisible(kind)\n    if not dialog or not dialog:IsVisible() or GameMenuFrame:IsVisible() or\n       StaticPopup_FindVisible(kind == 'QUIT' and 'CAMP' or 'QUIT') or\n       type(dialog.timeleft) ~= 'number' or dialog.timeleft <= 0 or dialog.timeleft > 20 then\n        return\n    end\n    local name = dialog:GetName()\n    local first = _G[name .. 'Button1']\n    local second = _G[name .. 'Button2']\n    local text = _G[name .. 'Text']:GetText() or ''\n    local shownTime = tonumber(text:match('^%s*(%d+)'))\n    if not first:IsVisible() or first:IsEnabled() ~= 1 or\n       not shownTime or math.abs(shownTime - math.ceil(dialog.timeleft)) > 1 then\n        return\n    end\n    if kind == 'QUIT' then\n        if first:GetText() ~= QUIT_NOW or not second:IsVisible() or second:IsEnabled() ~= 1 or\n           second:GetText() ~= CANCEL or not text:find(' until exit', 1, true) or\n           QA40.quit ~= 1 or QA40.camp ~= 0 then return end\n    else\n        if first:GetText() ~= CANCEL or second:IsVisible() or\n           not text:find(' until logout', 1, true) or QA40.camp ~= 1 then return end\n    end\n    QA40PopupFirstButton = first:GetName()\n    QA40PopupSecondButton = second:GetName()\n    return dialog.timeleft\nend\nfunction QA40NoPopup()\n    return not StaticPopup_FindVisible('QUIT') and not StaticPopup_FindVisible('CAMP')\nend"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA40Owned() and QA40NoPopup())"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GameMenuFrame:IsVisible() and GameMenuButtonQuit:IsVisible() and GameMenuButtonQuit:IsEnabled() == 1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA40Owned() and QA40NoPopup()); print('QA_MOVE quit-now-start')"
+    },
+    {
+      "op": "click_frame",
+      "name": "GameMenuButtonQuit",
+      "nativeMouse": true,
+      "label": "quit-now-start-menu",
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA40Owned() and QA40Popup('QUIT')",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QA40.initial = assert(QA40Popup('QUIT')); assert(QA40.initial >= 15)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA40Owned() and QA40Popup('QUIT') and QA40Popup('QUIT') <= QA40.initial - 1",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-quit-countdown",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE quit-now-exit')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QA40Owned() and QA40Popup('QUIT') and QA40Popup('QUIT') > 12); print('QA_LOGOUT40_ARMED exit-now')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QA40PopupFirstButton",
+      "nativeMouse": true,
+      "label": "quit-exit-now-button",
+      "timeout": 5
+    }
+  ],
+  "qaExpectedNaturalExit": {
+    "kind": "exit-now",
+    "phase": "quit-now-exit",
+    "armedMarker": "QA_LOGOUT40_ARMED exit-now",
+    "actionStep": 17,
+    "minElapsedSeconds": 0,
+    "maxElapsedSeconds": 7,
+    "forbiddenMarkers": [
+      "QA_LOGOUT40_EVENT PLAYER_CAMPING"
+    ]
+  }
+}

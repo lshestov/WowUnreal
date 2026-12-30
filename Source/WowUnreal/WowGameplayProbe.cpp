@@ -28,6 +28,7 @@
 #include "WowItemMotionTrailComponent.h"
 #include "WowGraphicsSnapshot.h"
 #include "WowViewDepthSnapshot.h"
+#include "WowSpellDepthProbe.h"
 #include "WowWmoPortalSnapshot.h"
 #include "WowLoginScene.h"
 #include "WowLoginController.h"
@@ -344,6 +345,7 @@ struct FWowGameplayProbe
         double Time = FPlatformTime::Seconds();
     };
     bool bMeasureFirstControllable = false;
+    FWowSpellAlphaSamples SpellAlphaSamples;
     TOptional<FInputFrame> WorldVerifyFrame, WaitWorldFrame, WaitFloorFrame;
 
     struct FRemotePlayerPose
@@ -1528,7 +1530,7 @@ struct FWowGameplayProbe
     }
 #endif
 
-    void Finish(AWowGameplayController& Controller,bool Passed)
+    void Finish(AWowGameplayController& Controller,bool Passed, bool bObserveNaturalExit = false)
     {
         if (bFinished) return;
         bFinished=true;
@@ -1539,7 +1541,9 @@ struct FWowGameplayProbe
             Controller.ConnectionManager->PacketHandler.OnSendPacket.Unbind();
 #endif
         ReleaseNativeDialogButton();
-        RestoreSlateCursor();
+        // A terminal native click is reported in the frame that queues mouse-up.
+        // Keep the pointer over its button until PlayerInput dispatches the release.
+        if (!bObserveNaturalExit) RestoreSlateCursor();
         if (auto* Character=Cast<ACharacter>(Controller.GetPawn())) Character->GetCharacterMovement()->StopMovementImmediately();
         Controller.StopAutoAttack();
         const auto Report=MakeShared<FJsonObject>();
@@ -1580,6 +1584,13 @@ struct FWowGameplayProbe
             for(const auto& TestPeer:Peers) if(TestPeer) TestPeer->Stop();
             if(!Passed && !Output.IsEmpty()) FScreenshotRequest::RequestScreenshot(Output/TEXT("failure.png"),true,false);
             FailureExitAt=FPlatformTime::Seconds()+(Passed?0:2); return;
+        }
+        // A successful final action is only half of a Quit test. Let the client
+        // close itself and let the external runner verify the packets and exit.
+        if (Passed && bObserveNaturalExit)
+        {
+            UE_LOG(LogTemp, Log, TEXT("GameplayProbe: observing natural client exit"));
+            return;
         }
         if (Passed) FPlatformMisc::RequestExitWithStatus(false,0);
         else
@@ -3083,6 +3094,161 @@ struct FWowGameplayProbe
         return bReady;
     }
 
+#if !UE_BUILD_SHIPPING
+    bool InspectSpellVisual(AWowGameplayController& C, const TSharedPtr<FJsonObject>& Step, const FString& Op, double Now)
+    {
+        auto& Handler = C.ConnectionManager->PacketHandler;
+        bool Done = false;
+        const uint32 Spell = Step->GetIntegerField(TEXT("spell"));
+        const FString WhichUnit = Step->GetStringField(TEXT("unit"));
+        const uint64 Guid = WhichUnit == TEXT("player") ? Handler.EntityManager.LocalPlayerGuid : C.TargetGuid;
+        const auto* Unit = Handler.EntityManager.FindUnit(Guid);
+        AActor* Actor = C.SpellActor(Guid);
+        if (!Actor || !Unit) return false;
+        double Entry = 0;
+        if (Step->TryGetNumberField(TEXT("entry"), Entry) && Unit->Entry != uint32(Entry))
+        {
+            Failure = TEXT("Selected unit is not the expected spell depth fixture");
+            Finish(C, false);
+            return false;
+        }
+        const TArray<TSharedPtr<FJsonValue>>* ExpectedPosition = nullptr;
+        if (Step->TryGetArrayField(TEXT("targetPosition"), ExpectedPosition) && ExpectedPosition->Num() == 3)
+        {
+            const FVector Position((*ExpectedPosition)[0]->AsNumber(), (*ExpectedPosition)[1]->AsNumber(), (*ExpectedPosition)[2]->AsNumber());
+            if (FVector::DistSquared(Unit->Movement.Position, Position) > FMath::Square(2.0))
+            {
+                Failure = TEXT("Selected unit is away from the expected spell depth fixture");
+                Finish(C, false);
+                return false;
+            }
+        }
+        const bool bAura = Unit->Auras.ContainsByPredicate([Spell](const FAuraInfo& Aura)
+        {
+            return Aura.bActive && Aura.SpellId == Spell;
+        });
+        const auto* Effect = bAura ? FWowSpellDepthProbe::Find(*Actor, Spell, Step->GetStringField(TEXT("model"))) : nullptr;
+        if (!Effect)
+        {
+            if (Op == TEXT("sample_spell_alpha") && bInvoked)
+            {
+                Failure = TEXT("Spell aura or its visual disappeared during alpha sampling");
+                Finish(C, false);
+            }
+            return false;
+        }
+        const FString Label = Step->GetStringField(TEXT("label"));
+        if (Op == TEXT("inspect_spell_depth"))
+        {
+            const auto Report = FWowSpellDepthProbe::Capture(C, *Effect);
+            if (!Report)
+            {
+                Failure = TEXT("Could not read the spell depth render targets");
+                Finish(C, false);
+                return false;
+            }
+            Report->SetBoolField(TEXT("serverAuraActive"), bAura);
+            Inspections->SetObjectField(Label, Report);
+            const bool bDepth = Report->GetNumberField(TEXT("visibleInFrontPixels")) >= Step->GetNumberField(TEXT("minVisibleDepthPixels"));
+            if (!bDepth || Effect->GetGeometryCount() != Step->GetIntegerField(TEXT("geometryPasses")))
+            {
+                Failure = TEXT("The spell effect did not write the expected scene depth in front of the world");
+                Finish(C, false);
+                return false;
+            }
+            Done = true;
+        }
+        else
+        {
+            if (!bInvoked)
+            {
+                SpellAlphaSamples = FWowSpellAlphaSamples{};
+                bInvoked = true;
+            }
+            if (!SpellAlphaSamples.Add(*Effect, Now))
+            {
+                Failure = TEXT("Spell effect was replaced during alpha sampling");
+                Finish(C, false);
+                return false;
+            }
+            if (Now - SpellAlphaSamples.GetFirstSampleTime() >= Step->GetNumberField(TEXT("sampleSeconds")))
+            {
+                const auto Report = SpellAlphaSamples.Report(Now);
+                Report->SetBoolField(TEXT("serverAuraActive"), bAura);
+                Report->SetNumberField(TEXT("geometryPasses"), Effect->GetGeometryCount());
+                Inspections->SetObjectField(Label, Report);
+                if (SpellAlphaSamples.GetSampleCount() < 3
+                    || SpellAlphaSamples.GetAdditiveSections() != Step->GetIntegerField(TEXT("additiveSections"))
+                    || SpellAlphaSamples.GetMaxAlpha() < Step->GetIntegerField(TEXT("minPeakAlpha"))
+                    || SpellAlphaSamples.GetMaxAlphaSpan() < Step->GetIntegerField(TEXT("minAlphaSpan")))
+                {
+                    Failure = TEXT("The spell lost its additive geometry or temporal vertex alpha");
+                    Finish(C, false);
+                    return false;
+                }
+                Done = true;
+            }
+        }
+        return Done;
+    }
+#endif
+
+    bool FrameCameraTarget(AWowGameplayController& C, const TSharedPtr<FJsonObject>& Step)
+    {
+        auto& Handler = C.ConnectionManager->PacketHandler;
+        bool Done = false;
+        auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
+        double Entry = 0;
+        uint64 Guid = C.TargetGuid;
+        if (Pawn && Step->TryGetNumberField(TEXT("gameObjectEntry"), Entry))
+        {
+            Guid = 0;
+            double Closest = DBL_MAX;
+            for (const auto& Pair : C.SpawnedEntityActors)
+            {
+                const auto* Object = Handler.EntityManager.FindGameObject(Pair.Key);
+                if (!Object || Object->Entry != uint32(Entry) || !IsValid(Pair.Value)) continue;
+                const double Distance = FVector::DistSquared(Pawn->GetActorLocation(), Pair.Value->GetActorLocation());
+                if (Distance >= Closest) continue;
+                Guid = Pair.Key;
+                Closest = Distance;
+            }
+        }
+        const auto* Actor = C.SpawnedEntityActors.Find(Guid);
+        if (Entry && !Actor) return false;
+        if(!Pawn || !Pawn->CameraBoom || !Actor || !IsValid(*Actor)) {Failure=TEXT("Camera framing requires a rendered target and player"); Finish(C,false); return false;}
+        const auto Direction=(*Actor)->GetActorLocation()-Pawn->GetActorLocation();
+        if (Entry)
+        {
+            const FVector Feet = Pawn->GetActorLocation() - FVector(0, 0, Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+            const double Yards = FVector::Dist(Feet, (*Actor)->GetActorLocation()) / FWowCoordinate::SCALE;
+            double MinYards = 0, MaxYards = DBL_MAX;
+            Step->TryGetNumberField(TEXT("minYards"), MinYards);
+            Step->TryGetNumberField(TEXT("maxYards"), MaxYards);
+            if (Yards < MinYards || Yards > MaxYards)
+            {
+                Failure = FString::Printf(TEXT("Camera target is %.2f yd from player, outside %.2f–%.2f yd"), Yards, MinYards, MaxYards);
+                Finish(C, false);
+                return false;
+            }
+            FString Label;
+            if (Step->TryGetStringField(TEXT("label"), Label)) Inspections->SetNumberField(Label, Yards);
+            const FVector Origin = FWowCoordinate::UEToWow((*Actor)->GetActorLocation());
+            UE_LOG(LogTemp, Log, TEXT("GameplayProbe: frame_camera_target entry=%u guid=%llu yards=%.3f origin=(%.3f,%.3f,%.3f)"),
+                uint32(Entry), Guid, Yards, Origin.X, Origin.Y, Origin.Z);
+        }
+        double Distance=1000; Step->TryGetNumberField(TEXT("distance"),Distance);
+        Distance = FMath::Clamp(Distance,200.,2000.);
+        bool SideView=false; Step->TryGetBoolField(TEXT("sideView"),SideView);
+        if (SideView) Done = FrameFromSide(C, *Actor->Get(), Distance);
+        else
+        {
+            if (SideCamera.IsValid() && C.GetViewTarget() == SideCamera.Get()) C.SetViewTarget(Pawn);
+            C.SetControlRotation(FRotator(-15,Direction.Rotation().Yaw,0)); Pawn->CameraBoom->TargetArmLength=Distance; Done=true;
+        }
+        return Done;
+    }
+
     void Tick(AWowGameplayController& C)
     {
 #if !UE_BUILD_SHIPPING
@@ -3093,6 +3259,7 @@ struct FWowGameplayProbe
         for(const auto& TestPeer:Peers) if(TestPeer) TestPeer->Tick();
         if (bFinished)
         {
+            if (SavedSlateCursor.IsSet()) RestoreSlateCursor();
             // A failed owned probe skips its normal Logout() step. Keep the original
             // failure and screenshot, then allow the realm to start a normal logout.
             if (FailureExitAt > 0 && FPlatformTime::Seconds() >= FailureExitAt &&
@@ -5881,58 +6048,12 @@ struct FWowGameplayProbe
                 Done = FFileHelper::SaveStringToFile(Text, *(Output / (Step->GetStringField(TEXT("name")) + TEXT(".json"))));
             }
         }
-        else if(Op==TEXT("frame_camera_target"))
-        {
-            auto* Pawn = Cast<AWowPlayerCharacter>(C.GetPawn());
-            double Entry = 0;
-            uint64 Guid = C.TargetGuid;
-            if (Pawn && Step->TryGetNumberField(TEXT("gameObjectEntry"), Entry))
-            {
-                Guid = 0;
-                double Closest = DBL_MAX;
-                for (const auto& Pair : C.SpawnedEntityActors)
-                {
-                    const auto* Object = Handler.EntityManager.FindGameObject(Pair.Key);
-                    if (!Object || Object->Entry != uint32(Entry) || !IsValid(Pair.Value)) continue;
-                    const double Distance = FVector::DistSquared(Pawn->GetActorLocation(), Pair.Value->GetActorLocation());
-                    if (Distance >= Closest) continue;
-                    Guid = Pair.Key;
-                    Closest = Distance;
-                }
-            }
-            const auto* Actor = C.SpawnedEntityActors.Find(Guid);
-            if (Entry && !Actor) return;
-            if(!Pawn || !Pawn->CameraBoom || !Actor || !IsValid(*Actor)) {Failure=TEXT("Camera framing requires a rendered target and player"); Finish(C,false); return;}
-            const auto Direction=(*Actor)->GetActorLocation()-Pawn->GetActorLocation();
-            if (Entry)
-            {
-                const FVector Feet = Pawn->GetActorLocation() - FVector(0, 0, Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-                const double Yards = FVector::Dist(Feet, (*Actor)->GetActorLocation()) / FWowCoordinate::SCALE;
-                double MinYards = 0, MaxYards = DBL_MAX;
-                Step->TryGetNumberField(TEXT("minYards"), MinYards);
-                Step->TryGetNumberField(TEXT("maxYards"), MaxYards);
-                if (Yards < MinYards || Yards > MaxYards)
-                {
-                    Failure = FString::Printf(TEXT("Camera target is %.2f yd from player, outside %.2f–%.2f yd"), Yards, MinYards, MaxYards);
-                    Finish(C, false);
-                    return;
-                }
-                FString Label;
-                if (Step->TryGetStringField(TEXT("label"), Label)) Inspections->SetNumberField(Label, Yards);
-                const FVector Origin = FWowCoordinate::UEToWow((*Actor)->GetActorLocation());
-                UE_LOG(LogTemp, Log, TEXT("GameplayProbe: frame_camera_target entry=%u guid=%llu yards=%.3f origin=(%.3f,%.3f,%.3f)"),
-                    uint32(Entry), Guid, Yards, Origin.X, Origin.Y, Origin.Z);
-            }
-            double Distance=1000; Step->TryGetNumberField(TEXT("distance"),Distance);
-            Distance = FMath::Clamp(Distance,200.,2000.);
-            bool SideView=false; Step->TryGetBoolField(TEXT("sideView"),SideView);
-            if (SideView) Done = FrameFromSide(C, *Actor->Get(), Distance);
-            else
-            {
-                if (SideCamera.IsValid() && C.GetViewTarget() == SideCamera.Get()) C.SetViewTarget(Pawn);
-                C.SetControlRotation(FRotator(-15,Direction.Rotation().Yaw,0)); Pawn->CameraBoom->TargetArmLength=Distance; Done=true;
-            }
-        }
+#if !UE_BUILD_SHIPPING
+        else if (Op == TEXT("inspect_spell_depth") || Op == TEXT("sample_spell_alpha"))
+            Done = InspectSpellVisual(C, Step, Op, Now);
+#endif
+        else if (Op == TEXT("frame_camera_target"))
+            Done = FrameCameraTarget(C, Step);
         else if(Op==TEXT("wait_spell_missile"))
         {
             const uint32 Spell=Step->GetIntegerField(TEXT("spell")),Entry=Step->GetIntegerField(TEXT("targetEntry"));
@@ -7147,6 +7268,12 @@ struct FWowGameplayProbe
             if (LastEquippedItem) Result->SetNumberField(TEXT("equippedItem"),LastEquippedItem);
             if (const auto* Target=Handler.EntityManager.Find(C.TargetGuid)) Result->SetNumberField(TEXT("targetHealth"),Target->GetHealth());
             Results.Add(MakeShared<FJsonValueObject>(Result)); ++Index; StepStarted=0; bInvoked=false;
+#if !UE_BUILD_SHIPPING
+            // Exit Now can request shutdown during the mouse release. Save the
+            // result in this frame, before the next Tick can be skipped.
+            if (Index == Steps.Num() && Spec->HasTypedField<EJson::Object>(TEXT("qaExpectedNaturalExit")))
+                Finish(C, true, true);
+#endif
         }
     }
 };

@@ -1,0 +1,127 @@
+{
+  "description": "Cast the learned Feign Death on an owned level 35 hunter. Check that the player and target stay alive and selected during the pose, the aura can be cancelled, and recovery begins afterwards.",
+  "qaRace": 3,
+  "qaClass": 3,
+  "qaLevel": 35,
+  "qaSpells": [
+    5384
+  ],
+  "qaGm": false,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "qaSpawnStatic": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "feign-cast-012E",
+      "phase": "feign-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "feign-cast-0496",
+      "phase": "feign-cast",
+      "direction": "rx",
+      "opcode": "0496",
+      "minCount": 1
+    },
+    {
+      "name": "feign-remove-0136",
+      "phase": "feign-remove",
+      "direction": "tx",
+      "opcode": "0136",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "feign-remove-0496",
+      "phase": "feign-remove",
+      "direction": "rx",
+      "opcode": "0496",
+      "minCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 115
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 40
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": -21
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(UnitName('player') or ''):match('^Uiq[a-z]+$') and UnitLevel('player') == 35 and IsSpellKnown(5384) and UnitHealth('player') > 0 and not UnitAffectingCombat('player')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "function QAFeignAura(unit)\n    for _, filter in ipairs({'HELPFUL', 'HARMFUL'}) do\n        for slot = 1, 40 do\n            local name, _, _, _, _, _, _, _, _, _, spell = UnitAura(unit, slot, filter)\n            if not name then break end\n            if spell == 5384 then return true end\n        end\n    end\n    return false\nend\nQAFeignHunter=UnitGUID('player')\nfunction QAFeignAlive() return QAFeignHunter == UnitGUID('player') and QAFeignHunter == UnitGUID('target') and UnitHealth('player') > 0 and not UnitIsDeadOrGhost('player') and not UnitIsGhost('player') and TargetFrame:IsVisible() end\nassert(not QAFeignAura('player')); TargetUnit('player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFeignAlive()",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "01-hunter-ready"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feign-cast'); CastSpellByID(5384)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFeignAlive() and QAFeignAura('player')",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 4
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAFeignAlive() and QAFeignAura('player')); print('QA_FEIGN_HUNTER_ACTIVE',UnitHealth('player'))"
+    },
+    {
+      "op": "capture",
+      "name": "02-hunter-feigning"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feign-remove'); CancelUnitBuff('player',(GetSpellInfo(5384)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFeignAlive() and not QAFeignAura('player')",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 3
+    },
+    {
+      "op": "lua",
+      "code": "local start,duration,enabled=GetSpellCooldown(5384); assert(QAFeignAlive() and not QAFeignAura('player') and duration>5 and start>0 and enabled==1); print('QA_FEIGN_HUNTER_RECOVERY',duration)"
+    },
+    {
+      "op": "capture",
+      "name": "03-hunter-recovered"
+    }
+  ]
+}
