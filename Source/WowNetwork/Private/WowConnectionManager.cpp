@@ -1648,6 +1648,7 @@ void UWowConnectionManager::SendDestroyItem(uint8 Bag, uint8 Slot, uint8 Count)
 void UWowConnectionManager::SendInitiateTrade(int64 TargetGuidToTrade)
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !TargetGuidToTrade) return;
+    PacketHandler.CurrentTrade.ExpireIgnoreReply(FPlatformTime::Seconds());
     if (PacketHandler.CurrentTrade.TraderGuid || PacketHandler.CurrentTrade.bTradeOpen) return;
 
     TArray<uint8> Data;
@@ -1680,9 +1681,19 @@ EWowTradeProposalReply UWowConnectionManager::RespondToTradeProposal(bool bBlock
         Trade.ProposalReply != EWowTradeProposalReply::None)
         return EWowTradeProposalReply::None;
 
-    // The 12340 client treats a proposal received while it has a request pending as busy.
     if (Trade.bLocallyInitiated)
         Trade.ProposalReply = EWowTradeProposalReply::BusyCrossed;
+    else if (const uint64 Proposer = Trade.TraderGuid; PacketHandler.IsChatComplaintIgnored(Proposer) ||
+        PacketHandler.IgnoreList.ContainsByPredicate([Proposer](const FWowFriendInfo& Entry) { return Entry.Guid == Proposer; }))
+    {
+        // Wrath checks the sender's ignore status before the general blockTrades option.
+        constexpr double IgnoreReplyTimeoutSeconds = 10.0;
+        Trade.ProposalReply = EWowTradeProposalReply::Ignored;
+        Trade.IgnoreReplyDeadline = FPlatformTime::Seconds() + IgnoreReplyTimeoutSeconds;
+        WorldSocket->SendPacket(WowOpcode::CMSG_IGNORE_TRADE, {});
+        UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_IGNORE_TRADE"));
+        return Trade.ProposalReply;
+    }
     else if (bBlockIncomingTrades)
         Trade.ProposalReply = EWowTradeProposalReply::BusyBlocked;
     else

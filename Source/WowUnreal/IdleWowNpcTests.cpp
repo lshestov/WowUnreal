@@ -17,6 +17,7 @@
 #include "WowCharacterBuilder.h"
 #include "WowAnimationController.h"
 #include "WowM2AnimInstance.h"
+#include "WowM2EmitterComponent.h"
 #include "WowRuntimeMeshMaterials.h"
 #include "WowPacketHandler.h"
 #include "WowGameplayController.h"
@@ -397,11 +398,27 @@ bool FIdleWowInvisibleCreatureModelTest::RunTest(const FString&)
     Controller->OnEntityUpdated(Entity);
     TestTrue(TEXT("Repeated movement or values updates reuse the same hidden actor"), Controller->SpawnedEntityActors.FindRef(Guid).Get() == Hidden);
 
+    constexpr uint32 CloudDisplay = 22460;
+    Entity.SetField(UnitField::DISPLAYID, CloudDisplay);
+    Controller->OnEntityUpdated(Entity);
+    auto* Cloud = Controller->SpawnedEntityActors.FindRef(Guid).Get();
+    if (!TestNotNull(TEXT("The Nagrand cloud spawns without triangles"), Cloud)) return false;
+    auto* Effects = Cloud->FindComponentByClass<UWowM2EmitterComponent>();
+    if (!TestNotNull(TEXT("The cloud uses its M2 emitters"), Effects)) return false;
+    TestTrue(TEXT("The hidden trigger is replaced by a visible emitter-only unit"),
+        Hidden->IsActorBeingDestroyed() && !Cloud->IsHidden() && !Cloud->GetActorEnableCollision() &&
+        Effects->GetEmitterCount() == 4 && Effects->GetGeometryCount() == 0 && Effects->IsEmitting() &&
+        Effects->GetRelativeScale3D().Equals(FVector(2.0)) && Effects->GetComponentLocation().Equals(Location, 0.01));
+    Controller->OnEntityUpdated(Entity);
+    TestTrue(TEXT("Value updates keep the running cloud instead of restarting it"),
+        Controller->SpawnedEntityActors.FindRef(Guid).Get() == Cloud &&
+        Cloud->FindComponentByClass<UWowM2EmitterComponent>() == Effects);
+
     Entity.SetField(UnitField::DISPLAYID, VisibleDisplay);
     Controller->OnEntityUpdated(Entity);
     auto* Restored = Controller->SpawnedEntityActors.FindRef(Guid).Get();
     if (!TestNotNull(TEXT("A later visible display restores the body"), Restored)) return false;
-    TestTrue(TEXT("The restored unit renders at the same position"), Hidden->IsActorBeingDestroyed() && !Restored->IsHidden() &&
+    TestTrue(TEXT("The restored unit renders at the same position"), Cloud->IsActorBeingDestroyed() && !Restored->IsHidden() &&
         Restored->GetActorLocation().Equals(Location, 0.01) && Restored->FindComponentByClass<USkeletalMeshComponent>());
 
     Controller->OnSpellStart(Guid, CrystalsongTreeBeam, 0, 0);

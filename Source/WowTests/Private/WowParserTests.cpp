@@ -1631,11 +1631,19 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTradeProposalReplies, "WowUnreal.Network.Trade
 bool FTradeProposalReplies::RunTest(const FString&)
 {
     TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
-    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, 0);
+    const auto Socket = WowTestUtils::AttachTestWorldSocket(*Connection, 99);
     auto& Handler = Connection->PacketHandler;
     bool bBlock = true;
+    struct FTradeUpdate
+    {
+        uint32 Status;
+        uint64 Partner;
+        bool bOpen;
+    };
+    TArray<FTradeUpdate> Updates;
     Handler.OnTradeUpdated.AddLambda([&](const FWowTradeState& State)
     {
+        Updates.Add({State.Status, State.TraderGuid, State.bTradeOpen});
         if (State.Status == WowTradeStatus::BEGIN_TRADE) Connection->RespondToTradeProposal(bBlock);
     });
     const auto Propose = [&](uint64 Guid)
@@ -1703,6 +1711,103 @@ bool FTradeProposalReplies::RunTest(const FString&)
         Status(0);
         TestFalse(TEXT("Busy terminates the in-flight local request"), Handler.CurrentTrade.bLocallyInitiated);
     }
+
+    constexpr uint64 IgnoredGuid = 0x0000000100000002ull;
+    Handler.PlayerNameCache.Add(IgnoredGuid, TEXT("Ignored fixture"));
+    const auto UpdateIgnore = [&](uint8 Result)
+    {
+        TArray<uint8> Packet{Result};
+        Packet.Append(reinterpret_cast<const uint8*>(&IgnoredGuid), sizeof(IgnoredGuid));
+        Handler.HandlePacket(WowOpcode::SMSG_FRIEND_STATUS, Packet);
+    };
+    UpdateIgnore(15);
+    TestTrue(TEXT("The server's ignore result adds the full character GUID"),
+        Handler.IgnoreList.Num() == 1 && Handler.IgnoreList[0].Guid == IgnoredGuid);
+    Connection->SendInitiateTrade(3);
+    TestTrue(TEXT("A local request establishes an unrelated partner"), TakePacket() && Opcode == WowOpcode::CMSG_INITIATE_TRADE);
+    Propose(IgnoredGuid);
+    TestTrue(TEXT("A crossed request remains busy even when the new sender is ignored"),
+        TakePacket() && Opcode == WowOpcode::CMSG_BUSY_TRADE && Payload.IsEmpty() && !TakePacket() &&
+        Handler.CurrentTrade.TraderGuid == 3 && Handler.CurrentTrade.ProposalReply == EWowTradeProposalReply::BusyCrossed);
+    Status(WowTradeStatus::BUSY);
+
+
+    bBlock = false;
+    Propose(IgnoredGuid);
+    TestTrue(TEXT("An ignored sender receives one empty CMSG_IGNORE_TRADE"),
+        TakePacket() && Opcode == WowOpcode::CMSG_IGNORE_TRADE && Payload.IsEmpty() && !TakePacket());
+    TestTrue(TEXT("The proposal event exposes the actual full GUID and no open trade"),
+        Updates.Last().Status == WowTradeStatus::BEGIN_TRADE && Updates.Last().Partner == IgnoredGuid && !Updates.Last().bOpen &&
+        Handler.CurrentTrade.ProposalReply == EWowTradeProposalReply::Ignored);
+    const double Deadline = Handler.CurrentTrade.IgnoreReplyDeadline;
+    Propose(IgnoredGuid);
+    TestTrue(TEXT("Duplicate proposals do not resend the refusal or extend its deadline"),
+        !TakePacket() && Handler.CurrentTrade.IgnoreReplyDeadline == Deadline);
+    int32 Before = Updates.Num();
+    Open();
+    Handler.HandlePacket(WowOpcode::SMSG_TRADE_STATUS, {14, 0, 0, 0, 1});
+    TestTrue(TEXT("Stray open and malformed acknowledgement leave the pending refusal intact"),
+        Updates.Num() == Before && !Handler.CurrentTrade.bTradeOpen && Handler.CurrentTrade.TraderGuid == IgnoredGuid && !TakePacket());
+    Status(WowTradeStatus::IGNORE_YOU);
+    TestTrue(TEXT("The recipient consumes its own acknowledgement without a UI error event or a packet"),
+        Updates.Num() == Before && !Handler.CurrentTrade.TraderGuid && !Handler.CurrentTrade.bTradeOpen && !TakePacket());
+
+    bBlock = true;
+    Propose(IgnoredGuid);
+    TestTrue(TEXT("Character ignore wins when blockTrades is enabled too"),
+        TakePacket() && Opcode == WowOpcode::CMSG_IGNORE_TRADE && Payload.IsEmpty());
+    Before = Updates.Num();
+    Connection->TickTradeState();
+    TestTrue(TEXT("Tick waits for the server before the refusal deadline"),
+        Handler.CurrentTrade.TraderGuid == IgnoredGuid && Updates.Num() == Before && !TakePacket());
+    Handler.CurrentTrade.IgnoreReplyDeadline = FPlatformTime::Seconds() - 1.0;
+    Connection->TickTradeState();
+    Open();
+    Status(WowTradeStatus::IGNORE_YOU);
+    TestTrue(TEXT("Expiry releases the partner and discards late results without a packet or UI event"),
+        !Handler.CurrentTrade.TraderGuid && !Handler.CurrentTrade.bTradeOpen && Updates.Num() == Before && !TakePacket());
+
+    Propose(2);
+    TestTrue(TEXT("An ordinary sender with the same low GUID word gets the blockTrades busy reply"),
+        TakePacket() && Opcode == WowOpcode::CMSG_BUSY_TRADE && Payload.IsEmpty());
+    Status(WowTradeStatus::BUSY);
+    UpdateIgnore(16);
+    bBlock = false;
+    Propose(IgnoredGuid);
+    TestTrue(TEXT("Server-confirmed unignore allows a fresh proposal from the same player"),
+        Handler.IgnoreList.IsEmpty() && TakePacket() && Opcode == WowOpcode::CMSG_BEGIN_TRADE && Payload.IsEmpty());
+    Open();
+    TestTrue(TEXT("The player can trade normally after unignore"),
+        Handler.CurrentTrade.bTradeOpen && Handler.CurrentTrade.TraderGuid == IgnoredGuid);
+    Connection->SendCancelTrade();
+    TestTrue(TEXT("Closing a real trade still sends only CMSG_CANCEL_TRADE"),
+        TakePacket() && Opcode == WowOpcode::CMSG_CANCEL_TRADE && Payload.IsEmpty() && !TakePacket());
+    Status(WowTradeStatus::TRADE_CANCELED);
+
+    Handler.HandlePacket(WowOpcode::SMSG_FEATURE_SYSTEM_STATUS, {1, 0});
+    Handler.EntityManager.LocalPlayerGuid = 99;
+    TestTrue(TEXT("A test complaint through the attached socket records the reported sender"),
+        Connection->SendChatComplaint(IgnoredGuid, 0, 1, 0, 1, TEXT("Trade test")) &&
+        TakePacket() && Opcode == WowOpcode::CMSG_COMPLAIN && !TakePacket() &&
+        Handler.HasComplainedAboutChatSender(IgnoredGuid));
+    Propose(IgnoredGuid);
+    TestTrue(TEXT("A report in mode 1 does not ignore a trade proposal"), TakePacket() && Opcode == WowOpcode::CMSG_BEGIN_TRADE);
+    Status(WowTradeStatus::TRADE_CANCELED);
+    Handler.HandlePacket(WowOpcode::SMSG_FEATURE_SYSTEM_STATUS, {2, 0});
+    Propose(IgnoredGuid);
+    TestTrue(TEXT("A sender reported in mode 2 is ignored by the Wrath rule"),
+        TakePacket() && Opcode == WowOpcode::CMSG_IGNORE_TRADE && Payload.IsEmpty());
+    Connection->SendInitiateTrade(IgnoredGuid);
+    TestFalse(TEXT("The refused request still owns the pending slot before its deadline"), TakePacket());
+    Handler.CurrentTrade.IgnoreReplyDeadline = FPlatformTime::Seconds() - 1.0;
+    Connection->SendInitiateTrade(IgnoredGuid);
+    TestTrue(TEXT("A new outbound request can start after expiry without waiting for the UI tick"),
+        TakePacket() && Opcode == WowOpcode::CMSG_INITIATE_TRADE && Payload.Num() == sizeof(IgnoredGuid));
+    Before = Updates.Num();
+    Status(WowTradeStatus::IGNORE_YOU);
+    TestTrue(TEXT("An initiator gets the real error status and saved partner even after the persistent state is cleared"),
+        Updates.Num() == Before + 1 && Updates.Last().Status == WowTradeStatus::IGNORE_YOU &&
+        Updates.Last().Partner == IgnoredGuid && !Updates.Last().bOpen && !Handler.CurrentTrade.TraderGuid && !TakePacket());
     return true;
 }
 

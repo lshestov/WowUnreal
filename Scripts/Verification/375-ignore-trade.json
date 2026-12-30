@@ -1,0 +1,697 @@
+{
+  "description": "Exercise both directions of live IgnoreList trade handling between two ordinary owned characters with blockTrades off.",
+  "width": 1280,
+  "height": 900,
+  "qaClass": 1,
+  "qaLevel": 20,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 20,
+  "peerOffset": 4,
+  "qaPacketFrames": [
+    {
+      "name": "primary-add-ignore-request",
+      "direction": "tx",
+      "opcode": "006C",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-add-ignore"
+    },
+    {
+      "name": "primary-add-ignore-server-confirmed",
+      "direction": "rx",
+      "opcode": "0068",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-add-ignore",
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "primary-remove-ignore-request",
+      "direction": "tx",
+      "opcode": "006D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-remove-ignore",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "primary-remove-ignore-server-confirmed",
+      "direction": "rx",
+      "opcode": "0068",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-remove-ignore",
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "primary-inbound-ignored-initiate",
+      "direction": "tx",
+      "opcode": "0116",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-inbound-ignored",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "primary-inbound-ignored-real-proposal",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-inbound-ignored",
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "primary-inbound-ignored-reply",
+      "direction": "tx",
+      "opcode": "0119",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-inbound-ignored",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "primary-inbound-ignored-opposite-reply",
+      "direction": "tx",
+      "opcode": "0117",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "primary-inbound-ignored"
+    },
+    {
+      "name": "primary-inbound-ignored-terminal-in-both-clients",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "primary-inbound-ignored",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "primary-inbound-ignored-opened-in-both-clients",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "primary-inbound-ignored",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "primary-inbound-ignored-cancel",
+      "direction": "tx",
+      "opcode": "011C",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "primary-inbound-ignored"
+    },
+    {
+      "name": "primary-inbound-allowed-initiate",
+      "direction": "tx",
+      "opcode": "0116",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-inbound-allowed",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "primary-inbound-allowed-real-proposal",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-inbound-allowed",
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "primary-inbound-allowed-reply",
+      "direction": "tx",
+      "opcode": "0117",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-inbound-allowed",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "primary-inbound-allowed-opposite-reply",
+      "direction": "tx",
+      "opcode": "0119",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "primary-inbound-allowed"
+    },
+    {
+      "name": "primary-inbound-allowed-terminal-in-both-clients",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "primary-inbound-allowed",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "primary-inbound-allowed-opened-in-both-clients",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "primary-inbound-allowed",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "primary-inbound-allowed-cancel",
+      "direction": "tx",
+      "opcode": "011C",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "primary-inbound-allowed",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "peer-add-ignore-request",
+      "direction": "tx",
+      "opcode": "006C",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-add-ignore"
+    },
+    {
+      "name": "peer-add-ignore-server-confirmed",
+      "direction": "rx",
+      "opcode": "0068",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-add-ignore",
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "peer-remove-ignore-request",
+      "direction": "tx",
+      "opcode": "006D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-remove-ignore",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "peer-remove-ignore-server-confirmed",
+      "direction": "rx",
+      "opcode": "0068",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-remove-ignore",
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "peer-inbound-ignored-initiate",
+      "direction": "tx",
+      "opcode": "0116",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-inbound-ignored",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "peer-inbound-ignored-real-proposal",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-inbound-ignored",
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "peer-inbound-ignored-reply",
+      "direction": "tx",
+      "opcode": "0119",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-inbound-ignored",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "peer-inbound-ignored-opposite-reply",
+      "direction": "tx",
+      "opcode": "0117",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "peer-inbound-ignored"
+    },
+    {
+      "name": "peer-inbound-ignored-terminal-in-both-clients",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "peer-inbound-ignored",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "peer-inbound-ignored-opened-in-both-clients",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "peer-inbound-ignored",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "peer-inbound-ignored-cancel",
+      "direction": "tx",
+      "opcode": "011C",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "peer-inbound-ignored"
+    },
+    {
+      "name": "peer-inbound-allowed-initiate",
+      "direction": "tx",
+      "opcode": "0116",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-inbound-allowed",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "peer-inbound-allowed-real-proposal",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-inbound-allowed",
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "peer-inbound-allowed-reply",
+      "direction": "tx",
+      "opcode": "0117",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-inbound-allowed",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "peer-inbound-allowed-opposite-reply",
+      "direction": "tx",
+      "opcode": "0119",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "peer-inbound-allowed"
+    },
+    {
+      "name": "peer-inbound-allowed-terminal-in-both-clients",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "peer-inbound-allowed",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "peer-inbound-allowed-opened-in-both-clients",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "peer-inbound-allowed",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "peer-inbound-allowed-cancel",
+      "direction": "tx",
+      "opcode": "011C",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-inbound-allowed",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "no-busy",
+      "direction": "tx",
+      "opcode": "0118",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-accept",
+      "direction": "tx",
+      "opcode": "011A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-unaccept",
+      "direction": "tx",
+      "opcode": "011B",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-set-item",
+      "direction": "tx",
+      "opcode": "011D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-clear-item",
+      "direction": "tx",
+      "opcode": "011E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-set-gold",
+      "direction": "tx",
+      "opcode": "011F",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-send-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "initiator-selected-self-before-ignore-reply",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "peer-inbound-ignored",
+      "minBytes": 8,
+      "maxBytes": 8
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 95
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 40
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 55
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "peer": 0,
+      "timeout": 16
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 9
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('target') and UnitName('target')==QAUiPeerName and UnitIsPlayer('target') and UnitCanCooperate('player','target') and CheckInteractDistance('target',2) and TargetFrame:IsVisible() and not TradeFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "timeout": 8,
+      "action": "trade_ignore_watch",
+      "value": 0,
+      "slot": 0
+    },
+    {
+      "op": "peer_assert",
+      "peer": 0,
+      "timeout": 4,
+      "field": "money",
+      "value": 0
+    },
+    {
+      "op": "lua",
+      "code": "local q={shows=0,ignored=0,blocked=0,canceled=0,ignoreUiError=0,wrongPartner=0,initialMoney=GetMoney(),name=QAUiPeerName}\nQATradeIgnore=q\nassert(UnitName('player'):match('^Uiq[a-z]+$') and q.name:match('^Uiq[a-z]+$') and UnitName('player')~=q.name)\nassert(q.initialMoney==0 and GetNumIgnores()==0 and not GetCursorInfo() and not UnitAffectingCombat('player'))\nSetCVar('blockTrades','0')\nassert(GetCVar('blockTrades')=='0')\nfunction q.slash(command)\n    local box=ChatEdit_ChooseBoxForSend(DEFAULT_CHAT_FRAME)\n    box:SetText(command..' '..q.name)\n    ChatEdit_SendText(box,0)\n    assert(box:GetText()=='')\nend\nfunction q.ignoredName()\n    return GetNumIgnores()==1 and GetIgnoreName(1)==q.name\nend\nfunction q.openMenu()\n    assert(UnitName('target')==q.name and CheckInteractDistance('target',2) and not GetCursorInfo())\n    ToggleDropDownMenu(1,nil,TargetFrameDropDown,'TargetFrame',120,10)\nend\nfunction q.tradeRow()\n    if not DropDownList1:IsVisible() or UIDROPDOWNMENU_OPEN_MENU~=TargetFrameDropDown then return false end\n    for i=1,DropDownList1.numButtons do\n        local row=_G['DropDownList1Button'..i]\n        if row:IsVisible() and row:IsEnabled()==1 and row.value=='TRADE' then\n            QATradeIgnoreButton=row:GetName()\n            return true\n        end\n    end\n    return false\nend\nfunction q.emptyOffer()\n    assert(not GetCursorInfo() and GetMoney()==q.initialMoney)\n    assert(GetPlayerTradeMoney()==0 and GetTargetTradeMoney()==0)\n    for i=1,7 do\n        assert(not GetTradePlayerItemLink(i) and not GetTradeTargetItemLink(i))\n    end\nend\nlocal observer=CreateFrame('Frame',nil,UIParent)\nq.observer=observer\nobserver:RegisterEvent('TRADE_SHOW')\nobserver:RegisterEvent('CHAT_MSG_SYSTEM')\nobserver:RegisterEvent('UI_ERROR_MESSAGE')\nlocal patternText=format(ERR_IGNORING_YOU_S,'QA_TRADE_PARTNER')\nlocal start,finish=assert(patternText:find('QA_TRADE_PARTNER',1,true))\nlocal prefix,suffix=patternText:sub(1,start-1),patternText:sub(finish+1)\nlocal ignoredText=format(ERR_IGNORING_YOU_S,q.name)\nlocal blockedText=format(ERR_TRADE_BLOCKED_S or 'You have blocked trade requests from %s.',q.name)\nlocal function isIgnoreNotice(message)\n    return type(message)=='string' and message:sub(1,#prefix)==prefix\n           and (#suffix==0 or message:sub(-#suffix)==suffix)\nend\nfunction q.visibleIgnoreNotices()\n    local count=0\n    for i=1,ChatFrame1:GetNumMessages() do\n        local text=ChatFrame1:GetMessageInfo(i)\n        if type(text)=='string' and text:find(ignoredText,1,true) then count=count+1 end\n    end\n    return count\nend\nassert(ChatFrame1:IsVisible() and ChatFrame1:IsEventRegistered('CHAT_MSG_SYSTEM'))\nassert(q.visibleIgnoreNotices()==0)\nobserver:SetScript('OnEvent',function(_,event,message)\n    if event=='TRADE_SHOW' then q.shows=q.shows+1\n    elseif event=='CHAT_MSG_SYSTEM' then\n        if message==ignoredText then q.ignored=q.ignored+1\n        elseif isIgnoreNotice(message) then q.wrongPartner=q.wrongPartner+1 end\n    elseif isIgnoreNotice(message) then q.ignoreUiError=q.ignoreUiError+1\n    elseif message==blockedText then q.blocked=q.blocked+1\n    elseif message==ERR_TRADE_CANCELLED then q.canceled=q.canceled+1 end\nend)\nprint('QA_MOVE primary-add-ignore')\nq.slash('/ignore')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QATradeIgnore.ignoredName()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE primary-inbound-ignored')\nassert(GetCVar('blockTrades')=='0')"
+    },
+    {
+      "op": "peer_trade",
+      "peer": 0,
+      "timeout": 6,
+      "action": "initiate"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "timeout": 8,
+      "action": "trade_ignore_wait_status",
+      "value": 14,
+      "slot": 0
+    },
+    {
+      "op": "peer_trade_wait_primary_idle",
+      "peer": 0,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "local q=QATradeIgnore; assert(q.ignoredName() and not TradeFrame:IsVisible() and q.shows==0 and q.ignored==0 and q.wrongPartner==0 and q.ignoreUiError==0 and q.blocked==0 and q.visibleIgnoreNotices()==0); q.emptyOffer(); print('QA_TRADE_IGNORE primary-inbound-rejected')"
+    },
+    {
+      "op": "capture",
+      "name": "01-primary-inbound-rejected",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE primary-remove-ignore')\nQATradeIgnore.slash('/unignore')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumIgnores()==0",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE primary-inbound-allowed')\nassert(GetCVar('blockTrades')=='0')"
+    },
+    {
+      "op": "peer_trade",
+      "peer": 0,
+      "timeout": 6,
+      "action": "initiate"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "timeout": 8,
+      "action": "trade_ignore_wait_status",
+      "value": 2,
+      "slot": 0
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeFrame:IsVisible() and TradeFrameRecipientNameText:GetText()==QAUiPeerName and QATradeIgnore.shows==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QATradeIgnore.emptyOffer(); print('QA_TRADE_IGNORE primary-inbound-open')"
+    },
+    {
+      "op": "capture",
+      "name": "02-primary-inbound-open",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeFrameCancelButton",
+      "nativeMouse": true,
+      "label": "cancel-visible-inbound-trade",
+      "timeout": 6
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "timeout": 8,
+      "action": "trade_ignore_wait_status",
+      "value": 3,
+      "slot": 0
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeFrame:IsVisible() and QATradeIgnore.canceled==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE peer-add-ignore')"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "timeout": 8,
+      "action": "trade_ignore_add",
+      "value": 0,
+      "slot": 0
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE peer-inbound-ignored')\nQATradeIgnore.openMenu()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QATradeIgnore.tradeRow()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local row=assert(_G[QATradeIgnoreButton])\nassert(row:IsVisible() and row:IsEnabled()==1 and UnitName('target')==QAUiPeerName)\nUIDropDownMenuButton_OnClick(row)\nTargetUnit('player')\nassert(UnitIsUnit('target','player'))\nprint('QA_TRADE_IGNORE primary-retargeted-before-ignore')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QATradeIgnore.ignored==1 and QATradeIgnore.visibleIgnoreNotices()==1 and UnitIsUnit('target','player') and not TradeFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "timeout": 8,
+      "action": "trade_ignore_wait_cleared",
+      "value": 0,
+      "slot": 0
+    },
+    {
+      "op": "lua",
+      "code": "local q=QATradeIgnore; assert(q.shows==1 and q.ignored==1 and q.wrongPartner==0 and q.ignoreUiError==0 and q.blocked==0 and GetNumIgnores()==0); q.emptyOffer(); print('QA_TRADE_IGNORE peer-inbound-rejected')"
+    },
+    {
+      "op": "capture",
+      "name": "03-peer-inbound-rejected",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE peer-remove-ignore')"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "timeout": 8,
+      "action": "trade_ignore_remove",
+      "value": 0,
+      "slot": 0
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit(QAUiPeerName)\nprint('QA_MOVE peer-inbound-allowed')\nQATradeIgnore.openMenu()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QATradeIgnore.tradeRow()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QATradeIgnoreButton",
+      "nativeMouse": true,
+      "label": "trade-from-primary-to-unignored-peer",
+      "timeout": 6
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "timeout": 8,
+      "action": "trade_ignore_wait_status",
+      "value": 2,
+      "slot": 0
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeFrame:IsVisible() and TradeFrameRecipientNameText:GetText()==QAUiPeerName and QATradeIgnore.shows==2",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QATradeIgnore.emptyOffer(); print('QA_TRADE_IGNORE peer-inbound-open')"
+    },
+    {
+      "op": "capture",
+      "name": "04-peer-inbound-open",
+      "timeout": 6
+    },
+    {
+      "op": "peer_trade",
+      "peer": 0,
+      "timeout": 6,
+      "action": "cancel"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "timeout": 8,
+      "action": "trade_ignore_wait_status",
+      "value": 3,
+      "slot": 0
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeFrame:IsVisible() and QATradeIgnore.canceled==2",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q=QATradeIgnore; assert(q.shows==2 and q.ignored==1 and q.wrongPartner==0 and q.ignoreUiError==0 and q.blocked==0 and q.visibleIgnoreNotices()==1 and GetNumIgnores()==0); q.emptyOffer(); q.observer:UnregisterAllEvents(); print('QA_TRADE_IGNORE both-trades-closed'); print('QA_MOVE trade-cleanup')"
+    },
+    {
+      "op": "peer_assert",
+      "peer": 0,
+      "timeout": 4,
+      "field": "money",
+      "value": 0
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 70
+    }
+  ]
+}

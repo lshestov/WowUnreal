@@ -985,6 +985,81 @@ During the arena tests the client also rejected the emitter-only gas
 cloud in Nagrand (display 22460). The arena results above cover the
 team and banner, with the creature rendering issue recorded separately.
 
+### Ignored trades and guild roster updates
+
+With a player on the server ignore list and blockTrades disabled, a
+request from that player used to open the exchange window. The client
+sent CMSG_BEGIN_TRADE (0117). It now checks the full sender GUID, replies
+with CMSG_IGNORE_TRADE (0119) once and consumes the server's status 14
+echo without opening a window. The initiator gets one system chat line
+with the partner's name even if the selected unit has changed. If the
+server never responds, the client releases the pending request after
+ten seconds without resending the reply.
+
+[375](../Scripts/Verification/375-ignore-trade.json) runs both directions
+with two ordinary characters. Only the main player has a rendered UI.
+The other session uses the normal network handler. Check the ignore
+list, the order of the four requests, visible names, exactly one chat
+line, and a normal exchange followed by cancellation after each removal
+from the ignore list. No money or items are offered. The editor test
+WowUnreal.Network.TradeProposalReplies also checks blockTrades, crossed
+requests, stale replies and a different GUID with the same low word.
+
+[335](../Scripts/Verification/335-friend-guild-menu.json) now checks the
+visible roster names and counters in addition to the friend menu. With
+the guild panel open, the old client could show two members after the
+server returned one. Publish a new guild revision on the next UI tick
+without waiting for the 200 ms periodic update. The test removes the
+second character, checks the roster request and reply, and verifies a
+single visible row and matching totals.
+
+### Creatures made of particles
+
+During arena registration the client rejected Nagrand's gas cloud on
+every attempt to attach its model. It has a valid empty skin and four
+particle emitters. Spawn the existing M2 effect renderer on the unit's
+root, inherit display scale and opacity and keep the effect alive until
+the actor is removed. Missing skins still fail validation. Invisible
+trigger units remain hidden. WowUnreal.Npc.InvisibleCreatureModel covers
+the switch from a skeletal unit to an invisible trigger to a cloud and
+back, including reuse of the cloud during updates.
+
+[376](../Scripts/Verification/376-windy-cloud.json) selects a Windy Cloud
+in Nagrand and frames the same target again after 62 seconds. Check both
+screenshots and verify that the log contains one spawn for this display
+and no missing-geometry warnings. The camera follows the unit at each
+capture, so the exact view depends on the cloud's path.
+
+The Windows model viewer supports captures of emitter-only displays
+using -capturecreatures=22460,17054,28065 with -capturecreatureoutput.
+It frames the particles after they start, then records emitter and
+particle counts and saves a PNG for each display. This covers both M2
+files and a translucent variant. It does not measure exact particle
+density or visual parity with a specific frame of the original game.
+
+### Method calls by receiver
+
+The [method inventory](FrameXmlMethods-12340.md) classifies all 54
+method names that were absent on six generic objects during the stock
+interface scan. The receiver at each call site matters. Of these names,
+34 are Lua methods or callbacks, six are string operations, and seven
+are available on ColorSelect or animation objects. Seven native methods
+remain unimplemented. Three require a movie player, one switches input
+languages, one belongs to secure group headers and one enumerates
+regions for a debug map marker. The seventh displays the frame stack
+under the pointer in the stock debug tools. These categories describe
+the stock call sites, without assuming addon compatibility.
+
+Two separate negative checks failed on this build as expected. Running
+the stock /fstack handler stopped in Blizzard_DebugTools.lua at line 535
+on the missing SetFrameStack. Constructing WorldMapDebugObjectTemplate
+explicitly stopped in OnLoad at GetRegions. The latter is a debug-only
+template. Both remain open and are excluded from the passing counts.
+
+Windows Development F6C562E37FF5 passed 106 steps in three live sessions,
+67 steps in four offline sessions and 598 editor tests. Each of the
+three display captures contained four emitters and live particles.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

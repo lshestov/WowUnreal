@@ -643,6 +643,75 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
         Client->LeaveChannel(Channel);
         return false;
     }
+#if !UE_BUILD_SHIPPING
+    if (Action.StartsWith(TEXT("trade_ignore_")))
+    {
+        auto& Packets = Client->PacketHandler;
+        const auto& Trade = Packets.CurrentTrade;
+        const FString MasterName = Packets.PlayerNameCache.FindRef(MasterGuid);
+        const auto* Master = Packets.EntityManager.Find(MasterGuid);
+        if (Slot != 0 || !Master || !Master->IsPlayer() || MasterGuid == CharacterGuid ||
+            !WowQaPlayerFixtures::IsQaCharacterName(MasterName)) return false;
+
+        if (Action == TEXT("trade_ignore_watch"))
+        {
+            if (Value || bWatchTradeIgnores || !Packets.IgnoreList.IsEmpty() || Trade.TraderGuid || Trade.bTradeOpen)
+                return false;
+            bWatchTradeIgnores = true;
+            return true;
+        }
+        if (!bWatchTradeIgnores) return false;
+        if (Action == TEXT("trade_ignore_wait_cleared"))
+        {
+            if (Value || Trade.TraderGuid || Trade.bTradeOpen ||
+                !Packets.IgnoreList.ContainsByPredicate([this](const FWowFriendInfo& Row)
+                    { return Row.Guid == MasterGuid; })) return false;
+            UE_LOG(LogTemp, Log, TEXT("QA_TRADE_IGNORE_PEER cleared %llu %llu 0"), CharacterGuid, MasterGuid);
+            return true;
+        }
+        if (Action == TEXT("trade_ignore_wait_status"))
+        {
+            const bool bOpen = Value == WowTradeStatus::OPEN_WINDOW;
+            if ((!bOpen && Value != WowTradeStatus::IGNORE_YOU && Value != WowTradeStatus::TRADE_CANCELED) ||
+                Trade.Status != Value || Trade.bTradeOpen != bOpen ||
+                Trade.TraderGuid != (bOpen ? MasterGuid : 0)) return false;
+            UE_LOG(LogTemp, Log, TEXT("QA_TRADE_IGNORE_PEER status %llu %llu %u"),
+                CharacterGuid, MasterGuid, Trade.Status);
+            return true;
+        }
+        if (Value || Trade.TraderGuid || Trade.bTradeOpen) return false;
+        const bool bIgnore = Action == TEXT("trade_ignore_add");
+        if (!bIgnore && Action != TEXT("trade_ignore_remove")) return false;
+        const bool bIgnored = Packets.IgnoreList.ContainsByPredicate([this](const FWowFriendInfo& Row)
+        {
+            return Row.Guid == MasterGuid;
+        });
+        if (PendingIgnoreRevision.IsSet())
+        {
+            if (bIgnore != bPendingIgnoreState || Packets.IgnoreRevision == PendingIgnoreRevision.GetValue() ||
+                bIgnored != bIgnore || Packets.IgnoreList.Num() != (bIgnore ? 1 : 0)) return false;
+            PendingIgnoreRevision.Reset();
+            UE_LOG(LogTemp, Log, TEXT("QA_TRADE_IGNORE_PEER social %llu %llu %d"),
+                CharacterGuid, MasterGuid, int32(bIgnore));
+            return true;
+        }
+        if (bIgnored == bIgnore || Packets.IgnoreList.Num() != (bIgnored ? 1 : 0)) return false;
+
+        PendingIgnoreRevision = Packets.IgnoreRevision;
+        bPendingIgnoreState = bIgnore;
+        TArray<uint8> Data;
+        if (bIgnore)
+        {
+            const FTCHARToUTF8 Name(*MasterName);
+            Data.Append(reinterpret_cast<const uint8*>(Name.Get()), Name.Length());
+            Data.Add(0);
+        }
+        else
+            Data.Append(reinterpret_cast<const uint8*>(&MasterGuid), sizeof(MasterGuid));
+        Client->SendRawPacket(bIgnore ? WowOpcode::CMSG_ADD_IGNORE : WowOpcode::CMSG_DEL_IGNORE, Data);
+        return false;
+    }
+#endif
     auto& T=Client->PacketHandler.CurrentTrade;
     if(T.TraderGuid && T.TraderGuid!=MasterGuid) return false;
     if(Action==TEXT("initiate")) {Client->SendInitiateTrade(int64(MasterGuid)); return true;}

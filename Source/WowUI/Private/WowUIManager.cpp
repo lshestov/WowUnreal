@@ -99,6 +99,7 @@ void UWowUIManager::Initialize(FSubsystemCollectionBase& Collection)
 
 void UWowUIManager::InitializeCore()
 {
+    LastGuildUiRevision = 0;
 	// Create core UI systems
 	LuaVM = MakeUnique<FWowLuaVM>();
 	FrameManager = MakeUnique<FWowFrameManager>();
@@ -684,6 +685,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdatePossessionState(LuaVM->GetState());
         WowLuaApi::UpdateDeathState(LuaVM->GetState());
         WowLuaApi::UpdateLootState(LuaVM->GetState());
+        LastGuildUiRevision = ConnectionManager ? ConnectionManager->PacketHandler.GuildRevision : 0;
         WowLuaApi::UpdateGuildState(LuaVM->GetState());
         WowLuaApi::UpdateGuildBank(LuaVM->GetState());
         WowLuaApi::UpdateSocialState(LuaVM->GetState());
@@ -717,6 +719,14 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdateAuction(LuaVM->GetState());
         WowLuaApi::UpdateTrade(LuaVM->GetState());
         WowLuaApi::UpdateChannels(LuaVM->GetState());
+    }
+    else if (bUILoaded && LuaVM && ConnectionManager &&
+             LastGuildUiRevision != ConnectionManager->PacketHandler.GuildRevision)
+    {
+        // Publish new guild data on the UI tick, after packet handling has finished.
+        LastGuildUiRevision = ConnectionManager->PacketHandler.GuildRevision;
+        LuaVM->BeginCallback();
+        WowLuaApi::UpdateGuildState(LuaVM->GetState());
     }
     if(MapRenderer) MapRenderer->Tick(World);
 }
@@ -946,6 +956,8 @@ void UWowUIManager::SetConnectionManager(UWowConnectionManager* InConnectionMana
         ConnectionManager->ClearPendingItemBinding();
         ConnectionManager->PacketHandler.OnInventoryFailure.RemoveAll(this);
 	}
+    if (ConnectionManager != InConnectionManager)
+        LastGuildUiRevision = 0;
 	ConnectionManager = InConnectionManager;
     if(FrameManager) FrameManager->SetSpellSource(InConnectionManager);
 

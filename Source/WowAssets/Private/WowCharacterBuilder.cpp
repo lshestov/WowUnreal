@@ -1,5 +1,6 @@
 #include "WowCharacterBuilder.h"
 #include "WowM2Cache.h"
+#include "WowM2EmitterComponent.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Misc/ScopeExit.h"
 #include "WowSkeletalMeshBuilder.h"
@@ -915,9 +916,12 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
     }
 
     const bool bHasGeometry = !M2Data->Vertices.IsEmpty() && !M2Data->Indices.IsEmpty();
-    // The trigger model in CreatureModelData 1731 ships with an empty primary skin.
-    if (!bHasGeometry && !(M2Data->bHasAuthoredEmptySkin &&
-                           NormPath == TEXT("creature\\invisiblestalker\\invisiblestalker.m2")))
+    // An authored empty skin can be an invisible trigger or a creature
+    // rendered entirely by particle emitters. A missing or corrupt skin is neither.
+    const bool bEmitterOnly = M2Data->bHasAuthoredEmptySkin && !M2Data->ParticleEmitters.IsEmpty();
+    const bool bInvisibleTrigger = M2Data->bHasAuthoredEmptySkin &&
+        NormPath == TEXT("creature\\invisiblestalker\\invisiblestalker.m2");
+    if (!bHasGeometry && !bInvisibleTrigger && !bEmitterOnly)
     {
         UE_LOG(LogWowCharacter, Warning, TEXT("M2 has no geometry: %s"), *ModelPath);
         return nullptr;
@@ -926,7 +930,7 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
     AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform(Rotation, Location));
     if (!Actor) return nullptr;
 
-    if (!bHasGeometry || DisplayOpacity <= 0.0f)
+    if (bInvisibleTrigger || DisplayOpacity <= 0.0f)
         Actor->SetActorHiddenInGame(true);
 
     USceneComponent* Root = NewObject<USceneComponent>(Actor, TEXT("Root"));
@@ -939,6 +943,25 @@ AActor* FWowCharacterBuilder::SpawnM2Actor(UWorld* World, FMpqManager* Mpq, FWow
     if (!bHasGeometry)
     {
         Actor->SetActorEnableCollision(false);
+        if (!Actor->IsHidden())
+        {
+            auto* Effects = NewObject<UWowM2EmitterComponent>(Actor);
+            Actor->AddInstanceComponent(Effects);
+            Effects->SetupAttachment(Root);
+            Effects->SetRelativeScale3D(FVector(Scale));
+            Effects->RegisterComponent();
+            Effects->ConfigureWorldAnimation();
+            Effects->SetDisplayOpacity(DisplayOpacity);
+            if (!Effects->Initialize(M2Data, Mpq, Cache, 60.f, false, false))
+            {
+                UE_LOG(LogWowCharacter, Warning, TEXT("M2 has no supported creature emitters: %s"), *ModelPath);
+                Actor->Destroy();
+                return nullptr;
+            }
+            // The unit owns the effect for its entire life, including movement
+            // and idle periods longer than the spell renderer's one-minute cap.
+            Effects->ExtendEmission(TNumericLimits<double>::Max());
+        }
         return Actor;
     }
 

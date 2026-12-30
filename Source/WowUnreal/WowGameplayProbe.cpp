@@ -3271,6 +3271,11 @@ struct FWowGameplayProbe
             {
                 if(Peer) {double Slot=0,Value=0; Step->TryGetNumberField(TEXT("slot"),Slot); Step->TryGetNumberField(TEXT("value"),Value); Done=Peer->Command(Step->GetStringField(TEXT("action")),int32(Slot),uint32(Value));}
             }
+            else if (Op == TEXT("peer_trade_wait_primary_idle"))
+            {
+                const auto& Trade = Handler.CurrentTrade;
+                Done = Peer && Peer->Ready() && !Trade.TraderGuid && !Trade.bTradeOpen;
+            }
             else if(Op==TEXT("peer_assert"))
             {
                 if(!Peer || !Peer->Ready()) {Failure=TEXT("QA peer is not ready"); Finish(C,false); return;}

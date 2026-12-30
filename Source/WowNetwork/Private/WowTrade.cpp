@@ -255,7 +255,9 @@ void UWowConnectionManager::ResetTradeState()
 }
 void UWowConnectionManager::TickTradeState()
 {
-    auto& T=PacketHandler.CurrentTrade; if(!T.bTradeOpen) return;
+    auto& T=PacketHandler.CurrentTrade;
+    T.ExpireIgnoreReply(FPlatformTime::Seconds());
+    if(!T.bTradeOpen) return;
     const auto* Player=PacketHandler.EntityManager.GetLocalPlayer();
     if(State!=EWowSessionState::WorldInGame || !Player || !Player->GetHealth() || (T.PendingKind && FPlatformTime::Seconds()>=T.PendingDeadline)) { SendCancelTrade(); return; }
     if(T.PendingKind==5)

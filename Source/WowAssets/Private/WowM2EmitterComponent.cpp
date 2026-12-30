@@ -746,7 +746,8 @@ void UWowM2EmitterComponent::Render()
             const auto& DrawParticle = DrawParticles[Slot];
             const auto& P = Particles[DrawParticle.Index];
             const FVector& Center = DrawParticle.Center;
-            const float Age=FMath::Clamp(P.Age/P.Life,0.f,1.f); const FVector3f RGB=E.ColorCurve.Sample(Age,FVector3f(1)); const float Alpha=E.AlphaCurve.Sample(Age,1.f);
+            const float Age=FMath::Clamp(P.Age/P.Life,0.f,1.f); const FVector3f RGB=E.ColorCurve.Sample(Age,FVector3f(1));
+            const float Alpha = E.AlphaCurve.Sample(Age, 1.f) * DisplayOpacity;
             const auto Scale=E.ScaleCurve.Sample(Age,FVector2f(1)); const FVector2f Size(Scale.X*(1+P.ScaleSeed.X*E.ScaleVariance.X),Scale.Y*(1+P.ScaleSeed.Y*E.ScaleVariance.Y));
             const float Angle=P.Spin+P.Age*P.SpinRate,Cos=FMath::Cos(Angle),Sin=FMath::Sin(Angle);
             const FVector X=Right*Cos+Up*Sin,Y=Up*Cos-Right*Sin;

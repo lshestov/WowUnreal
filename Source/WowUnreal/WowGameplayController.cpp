@@ -948,6 +948,26 @@ void AWowGameplayController::BindEntityEvents()
         }
         auto* Events=UIManager?UIManager->GetEventSystem():nullptr;
         auto* Frames=UIManager?UIManager->GetFrameManager():nullptr;
+        if (Trade.Status == WowTradeStatus::IGNORE_YOU)
+        {
+            // This terminal result carries the original request's partner in the event.
+            if (Events && Trade.TraderGuid)
+            {
+                auto& Packets = ConnectionManager->PacketHandler;
+                FString Name = Packets.PlayerNameCache.FindRef(Trade.TraderGuid);
+                if (Name.IsEmpty() && Packets.EntityManager.FindPlayer(Trade.TraderGuid))
+                    Name = Events->ResolveText(TEXT("UNKNOWNOBJECT"));
+                if (!Name.IsEmpty() && Name != TEXT("UNKNOWNOBJECT"))
+                {
+                    FString Message = Events->ResolveText(TEXT("ERR_IGNORING_YOU_S"));
+                    if (Message.ReplaceInline(TEXT("%1$s"), *Name) || Message.ReplaceInline(TEXT("%s"), *Name))
+                        Events->FireChatMessage(0, 0, 0, {}, Message, {});
+                }
+            }
+            // A rejected request has no FrameXML trade window or bags to refresh.
+            if (UIManager && UIManager->IsUILoaded() && Frames &&
+                !Frames->IsFrameDrawn(Frames->FindFrame(TEXT("TradeFrame")))) return;
+        }
         if(UIManager && UIManager->IsUILoaded() && Events && Frames)
         {
             if(Trade.bTradeOpen)
@@ -996,7 +1016,6 @@ void AWowGameplayController::BindEntityEvents()
         case 10: Key=TEXT("ERR_TRADE_TOO_FAR"); break;
         case 11: Key=TEXT("ERR_PLAYER_WRONG_FACTION"); break;
         case 12: Key=Trade.Result==4?TEXT("ERR_BAG_FULL"):Trade.Result==50?TEXT("ERR_INV_FULL"):Trade.Result==29?TEXT("ERR_NOT_ENOUGH_MONEY"):TEXT("ERR_TRADE_CANCELLED"); break;
-        case 14: Key=TEXT("ERR_IGNORING_YOU_S"); break;
         case 15: Key=TEXT("ERR_GENERIC_STUNNED"); break;
         case 16: Key=TEXT("ERR_TARGET_STUNNED"); break;
         case 17: Key=TEXT("ERR_PLAYER_DEAD"); break;

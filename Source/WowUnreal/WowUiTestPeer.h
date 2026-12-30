@@ -26,6 +26,11 @@ private:
     uint32 FounderArenaSize = 0;
     uint64 SigningPetitionGuid = 0;
     uint32 SigningPetitionId = 0;
+#if !UE_BUILD_SHIPPING
+    bool bWatchTradeIgnores = false;
+    bool bPendingIgnoreState = false;
+    TOptional<uint32> PendingIgnoreRevision;
+#endif
     bool Creating=false,Entering=false,Stopping=false,Deleting=false,Finished=false,Cleanup=false,WorldReady=false;
     bool KeepCharacterOnLogout=false;
     double LastPing=0,StopAt=0;

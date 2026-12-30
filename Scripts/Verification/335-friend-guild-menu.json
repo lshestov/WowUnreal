@@ -1,5 +1,5 @@
 {
-  "description": "Open the stock Friends menu as the leader of an owned temporary guild. Compare an online friend before joining, while a member, and after removal.",
+  "description": "Verify the stock Friends menu and the visible guild roster before and after the removal of an owned temporary guild member.",
   "qaClass": 8,
   "qaLevel": 20,
   "qaGm": true,
@@ -43,6 +43,22 @@
       "opcode": "008E",
       "minCount": 1,
       "maxCount": 1
+    },
+    {
+      "name": "request-roster-after-removal",
+      "direction": "tx",
+      "opcode": "0089",
+      "phase": "guild-member-removal",
+      "minCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "fresh-roster-after-removal",
+      "direction": "rx",
+      "opcode": "008A",
+      "phase": "guild-member-removal",
+      "minCount": 1
     }
   ],
   "steps": [
@@ -70,7 +86,7 @@
     },
     {
       "op": "lua",
-      "code": "function QAFriendHas(value)\n  if not DropDownList1:IsVisible() or FriendsDropDown.name~=QAUiPeerName then return false end\n  for i=1,DropDownList1.numButtons or 0 do\n    local button=_G['DropDownList1Button'..i]\n    if button and button:IsVisible() and button.value==value then\n      return button:GetName()\n    end\n  end\n  return false\nend\nToggleFriendsPanel()"
+      "code": "function QAFriendHas(value)\n  if not DropDownList1:IsVisible() or FriendsDropDown.name~=QAUiPeerName then return false end\n  for i=1,DropDownList1.numButtons or 0 do\n    local button=_G['DropDownList1Button'..i]\n    if button and button:IsVisible() and button.value==value then\n      return button:GetName()\n    end\n  end\n  return false\nend\nfunction QAGuildVisibleRoster(count, hasFriend)\n  if not (GuildFrame:IsVisible() and GuildPlayerStatusFrame:IsVisible()) then return false end\n  local expected={[UnitName('player')]=true}\n  if hasFriend then expected[QAUiPeerName]=true end\n  local visible=0\n  for i=1,GUILDMEMBERS_TO_DISPLAY do\n    local prefix='GuildFrameButton'..i\n    if _G[prefix]:IsVisible() then\n      local name=_G[prefix..'Name']:GetText()\n      if not name or not expected[name] then return false end\n      expected[name]=nil\n      visible=visible+1\n    end\n  end\n  return visible==count and not next(expected)\n      and GuildFrameTotals:IsVisible() and GuildFrameTotals:GetText()==string.format(GUILD_TOTAL,count)\n      and GuildFrameOnlineTotals:IsVisible() and GuildFrameOnlineTotals:GetText()==string.format(GUILD_TOTALONLINE,count)\nend\nToggleFriendsPanel()"
     },
     {
       "op": "lua_wait",
@@ -149,7 +165,7 @@
     },
     {
       "op": "lua_wait",
-      "condition": "QAFriendHas('GUILD_PROMOTE') and QAFriendHas('WHISPER')",
+      "condition": "QAFriendHas('GUILD_PROMOTE') and QAFriendHas('WHISPER') and QAGuildVisibleRoster(2,true)",
       "timeout": 7
     },
     {
@@ -178,7 +194,7 @@
     },
     {
       "op": "lua",
-      "code": "assert(IsGuildLeader() and not StaticPopup_FindVisible('CONFIRM_GUILD_PROMOTE')); GuildUninvite(QAUiPeerName)"
+      "code": "assert(IsGuildLeader() and not StaticPopup_FindVisible('CONFIRM_GUILD_PROMOTE')); print('QA_MOVE guild-member-removal'); GuildUninvite(QAUiPeerName)"
     },
     {
       "op": "lua_wait",
@@ -191,7 +207,7 @@
     },
     {
       "op": "lua_wait",
-      "condition": "QAFriendHas('WHISPER') and QAFriendHas('INVITE') and not QAFriendHas('GUILD_PROMOTE')",
+      "condition": "QAFriendHas('WHISPER') and QAFriendHas('INVITE') and not QAFriendHas('GUILD_PROMOTE') and QAGuildVisibleRoster(1,false)",
       "timeout": 7
     },
     {

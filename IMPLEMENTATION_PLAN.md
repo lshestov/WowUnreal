@@ -340,8 +340,9 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Charters and banner colors](Docs/InterfaceStatus.md#charters-and-banner-colors). Verify a nine-signature guild, 3v3 and 5v5 teams and the banner color picker with confirmation and cancellation.
 - [x] [Menu actions and confirmations](Docs/InterfaceStatus.md#menu-actions-and-confirmations). Check stale party, guild and arena selections, role changes and four occupied dialogs.
 - [x] [Lua result lists and player logs](Docs/InterfaceStatus.md#lua-result-lists-and-player-logs). Restore unpack and select ranges, empty chat link fields, iteration results and both log commands. Verify the files after ReloadUI.
-- [ ] Render creatures made of particles without a triangle mesh and verify the Nagrand gas cloud (22460).
-- [ ] Check the incoming trade ignore response in both directions, including unblock and the message shown to the initiator.
+- [x] [Creatures made of particles](Docs/InterfaceStatus.md#creatures-made-of-particles). Render the Nagrand gas cloud and two related displays. Verify the hidden trigger and display transitions.
+- [x] [Ignored trades and guild roster updates](Docs/InterfaceStatus.md#ignored-trades-and-guild-roster-updates). Check ignore and unblock in both directions, the initiator's message after retargeting and visible guild membership after removal.
+- [ ] Implement GetRegions and the /fstack tooltip. See [the receiver audit](Docs/FrameXmlMethods-12340.md) for conditional movie, input language and secure header methods.
 - [ ] Restore chair interaction, previews, cancellation and purchases at the barber shop. Check appearance after login.
 - [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.
 - [x] [Ground spell indicators](Docs/InterfaceStatus.md#ground-spell-indicators) show the radius and range on terrain and inn floors. Compare the pet spell on open ground with a cast by the rock and record the actual server response. Keep vehicle range and liquid surfaces for a separate check.

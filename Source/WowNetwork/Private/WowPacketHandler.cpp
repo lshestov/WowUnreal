@@ -2734,6 +2734,21 @@ void FWowPacketHandler::HandleTradeStatus(FPacketReader& R)
     const uint32 Status=R.ReadU32();
     const int32 Extra=Status==WowTradeStatus::BEGIN_TRADE?8:Status==WowTradeStatus::OPEN_WINDOW?4:Status==WowTradeStatus::CLOSE_WINDOW?9:(Status==22 || Status==23)?1:0;
     if(!R.CanRead(Extra)) return;
+    if (Status == WowTradeStatus::IGNORE_YOU && R.Remaining()) return;
+    CurrentTrade.ExpireIgnoreReply(FPlatformTime::Seconds());
+    uint64 IgnoringPartner = 0;
+    if (Status == WowTradeStatus::IGNORE_YOU)
+    {
+        if (CurrentTrade.ProposalReply == EWowTradeProposalReply::Ignored)
+        {
+            // AzerothCore echoes IGNORE_YOU to the recipient as well as the initiator.
+            // The recipient initiated no trade and has no window to close.
+            CurrentTrade.FinishIgnoredProposal();
+            return;
+        }
+        if (!CurrentTrade.bTradeOpen && !CurrentTrade.bLocallyInitiated) return;
+        IgnoringPartner = CurrentTrade.TraderGuid;
+    }
     auto Next=CurrentTrade; Next.Status=Status; Next.Result=Next.LimitedItem=0; Next.TargetResult=false; Next.ErrorSlot=255;
     if(Status==WowTradeStatus::BEGIN_TRADE)
     {
@@ -2749,7 +2764,8 @@ void FWowPacketHandler::HandleTradeStatus(FPacketReader& R)
     }
     else if(Status==WowTradeStatus::OPEN_WINDOW)
     {
-        if (Next.ProposalReply == EWowTradeProposalReply::BusyBlocked) return;
+        if (Next.ProposalReply == EWowTradeProposalReply::BusyBlocked ||
+            Next.ProposalReply == EWowTradeProposalReply::Ignored) return;
         const uint64 Partner = Next.TraderGuid;
         const uint64 CursorItem = Next.CursorItemOnOpen;
         const uint32 CursorCount = Next.CursorCountOnOpen;
@@ -2782,7 +2798,17 @@ void FWowPacketHandler::HandleTradeStatus(FPacketReader& R)
         Next.PendingKind=0; Next.PendingGuid=0; Next.PendingSlot=-1;
         Next.Split=FWowTradeState::FSplit(); Next.ReturnCursorGuid=0;
     }
-    CurrentTrade=MoveTemp(Next); OnTradeUpdated.Broadcast(CurrentTrade);
+    CurrentTrade = MoveTemp(Next);
+    if (IgnoringPartner)
+    {
+        // The wire result has no GUID. Supply the rejected request's partner to the UI
+        // for its error text, while leaving the stored trade clear for another request.
+        auto Result = CurrentTrade;
+        Result.TraderGuid = IgnoringPartner;
+        OnTradeUpdated.Broadcast(Result);
+        return;
+    }
+    OnTradeUpdated.Broadcast(CurrentTrade);
 }
 
 void FWowPacketHandler::HandleTradeStatusExtended(FPacketReader& R)

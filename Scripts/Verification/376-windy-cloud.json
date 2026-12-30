@@ -1,0 +1,117 @@
+{
+  "description": "Track a live Windy Cloud on both sides of the one-minute effect lifetime in Nagrand.",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 530,
+    "x": -2240,
+    "y": 6750,
+    "z": -7.48,
+    "facing": 1.55
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "server-world-objects",
+      "direction": "rx",
+      "opcode": "01F6",
+      "minCount": 1
+    },
+    {
+      "name": "cloud-selection",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 85
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 30
+    },
+    {
+      "op": "assert_map",
+      "timeout": 5,
+      "id": 530
+    },
+    {
+      "op": "select_entry",
+      "entry": 24222,
+      "includeDead": true,
+      "timeout": 22
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')=='Windy Cloud'",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 4,
+      "timeout": 14
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 470,
+      "timeout": 5
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": 1,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Windy Cloud')",
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "01-windy-cloud",
+      "timeout": 5
+    },
+    {
+      "op": "wait",
+      "seconds": 62,
+      "timeout": 72
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 470,
+      "timeout": 5
+    },
+    {
+      "op": "set_camera_pitch",
+      "pitch": 1,
+      "timeout": 4
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Windy Cloud')",
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "02-windy-cloud",
+      "timeout": 5
+    }
+  ]
+}

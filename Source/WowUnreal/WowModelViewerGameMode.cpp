@@ -6,6 +6,7 @@
 #include "WowEquipmentManager.h"
 #include "WowAnimationController.h"
 #include "WowM2AnimInstance.h"
+#include "WowM2EmitterComponent.h"
 #include "UnrealClient.h"
 #include "WowDebugHUD.h"
 #include "Formats/Dbc/DbcStore.h"
@@ -448,6 +449,38 @@ void AWowModelViewerGameMode::CaptureCreaturePose(TArray<uint32> Displays, FStri
 
     auto* Animation = FWowCharacterBuilder::GetAnimationController(CurrentModelActor);
     auto* Runtime = Animation ? Animation->GetRuntimeInstance() : nullptr;
+    if (!Runtime && CurrentModelActor && CurrentModelActor->FindComponentByClass<UWowM2EmitterComponent>())
+    {
+        // Wait for emission before framing a unit without skeletal bounds.
+        FTimerHandle FrameTimer;
+        GetWorldTimerManager().SetTimer(FrameTimer, [this, Displays = MoveTemp(Displays), Output, DisplayIndex, Display]()
+        {
+            auto* Effects = IsValid(CurrentModelActor) ? CurrentModelActor->FindComponentByClass<UWowM2EmitterComponent>() : nullptr;
+            auto* PC = GetWorld()->GetFirstPlayerController();
+            auto* Camera = PC ? Cast<AWowOrbitCamera>(PC->GetPawn()) : nullptr;
+            if (!Camera || !Effects || Effects->GetParticleCount() == 0)
+            {
+                UE_LOG(LogModelViewer, Error, TEXT("CreatureEmitterCapture display=%u missing active particles"), Display);
+                FPlatformMisc::RequestExitWithStatus(false, 3);
+                return;
+            }
+            const FBox Bounds = CurrentModelActor->GetComponentsBoundingBox(true);
+            Camera->OrbitDistance = FMath::Max(135.f, 3.2f * float(Bounds.GetExtent().GetMax()));
+            Camera->SetFocalPoint(Bounds.GetCenter());
+            UE_LOG(LogModelViewer, Display, TEXT("CreatureEmitterCapture display=%u emitters=%d particles=%d"),
+                Display, Effects->GetEmitterCount(), Effects->GetParticleCount());
+            FTimerHandle ShotTimer;
+            GetWorldTimerManager().SetTimer(ShotTimer, [this, Displays, Output, DisplayIndex, Display]()
+            {
+                FScreenshotRequest::RequestScreenshot(Output / FString::Printf(TEXT("%u-emitters.png"), Display), false, false);
+                FTimerHandle NextTimer;
+                GetWorldTimerManager().SetTimer(NextTimer,
+                    [this, Displays, Output, DisplayIndex]() { CaptureCreaturePose(Displays, Output, DisplayIndex + 1, 0); },
+                    0.35f, false);
+            }, 0.25f, false);
+        }, 2.f, false);
+        return;
+    }
     if (!Runtime)
     {
         UE_LOG(LogModelViewer, Error, TEXT("CreaturePoseCapture display=%u missing runtime animation"), Display);

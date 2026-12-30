@@ -120,6 +120,7 @@ private:
 	bool bUILoaded = false;
     bool bWorldEntryPending = false;
     double NextItemComparisonUpdate=0;
+    uint32 LastGuildUiRevision = 0;
     uint32 WorldMouseoverType=0;
     uint32 WorldLootAssignmentRevision=0;
 

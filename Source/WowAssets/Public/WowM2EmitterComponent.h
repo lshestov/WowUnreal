@@ -41,6 +41,7 @@ public:
     // their existing material path and particle budgets.
     void ConfigureGlueScene() {bGlueScene=true;}
     void ConfigureWorldAnimation() {bWorldAnimation=true;}
+    void SetDisplayOpacity(float Opacity) {DisplayOpacity=FMath::Clamp(Opacity,0.f,1.f);}
 #if UE_BUILD_DEVELOPMENT
     bool ConfigureWorldEmitterCapture();
     void ConfigureSkyProbe();
@@ -80,6 +81,7 @@ private:
     TArray<float> SkyProbeAlphas;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> SkyProbeAlphaMaterials;
     bool bWorldAnimation=false;
+    float DisplayOpacity=1.f;
     FRandomStream WorldAnimationRandom;
     int32 WorldIdleSequence=INDEX_NONE;
     double WorldSequenceStartMs=0;

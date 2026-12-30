@@ -305,6 +305,7 @@ enum class EWowTradeProposalReply : uint8
     Begin,
     BusyCrossed,
     BusyBlocked,
+    Ignored,
 };
 
 // Trade window state
@@ -321,6 +322,7 @@ struct FWowTradeState
     uint32 CursorCountOnOpen=0;
     bool bLocallyInitiated = false;
     EWowTradeProposalReply ProposalReply = EWowTradeProposalReply::None;
+    double IgnoreReplyDeadline = 0;
     struct FSplit
     {
         int32 Index=-1;
@@ -342,6 +344,19 @@ struct FWowTradeState
     uint32 TargetSpell = 0;
     TArray<FWowTradeItem> PlayerItems;
     TArray<FWowTradeItem> TargetItems;
+
+    void FinishIgnoredProposal()
+    {
+        *this = FWowTradeState{};
+        // A new proposal or outbound request replaces this marker. An old open result cannot.
+        ProposalReply = EWowTradeProposalReply::Ignored;
+    }
+
+    void ExpireIgnoreReply(double Now)
+    {
+        if (ProposalReply == EWowTradeProposalReply::Ignored && TraderGuid && Now >= IgnoreReplyDeadline)
+            FinishIgnoredProposal();
+    }
 };
 
 // Quest reward item
