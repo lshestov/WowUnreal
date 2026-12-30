@@ -5,13 +5,7 @@
 
 uint64 WowLuaApi::ResolveGroupPetGuid(const FWowPacketHandler& Handler, uint64 OwnerGuid)
 {
-    if (const auto* Owner = Handler.EntityManager.Find(OwnerGuid); Owner && Owner->IsPlayer())
-    {
-        const uint64 Charm = Owner->GetField64(UnitField::CHARM);
-        return Charm ? Charm : Owner->GetField64(UnitField::SUMMON);
-    }
-    const auto* Remote = Handler.RemoteGroupMembers.Find(OwnerGuid);
-    return Remote && (Remote->Status & WowGroupMemberStatus::ONLINE) ? Remote->Pet.Guid : 0;
+    return Handler.GetGroupPetGuid(OwnerGuid);
 }
 
 struct FWowGroupUiView

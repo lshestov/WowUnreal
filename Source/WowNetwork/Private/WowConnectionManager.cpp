@@ -529,11 +529,8 @@ bool UWowConnectionManager::SetSelectionAndUpdateMelee(int64 InTargetGuid)
     FMemory::Memcpy(Data.GetData(), &G, 8);
 
     WorldSocket->SendPacket(WowOpcode::CMSG_SET_SELECTION, Data);
-    if (bUpdateAttack && PacketHandler.LocalAutoRepeatSpell && (!G || bStopAutoAttackOnTargetChange))
-    {
-        WorldSocket->SendPacket(WowOpcode::CMSG_CANCEL_AUTO_REPEAT_SPELL);
-        PacketHandler.SetLocalAutoRepeatSpell(0);
-    }
+    if (bUpdateAttack && (!G || bStopAutoAttackOnTargetChange))
+        CancelAutoRepeat();
     const bool bRestarted = bWasInMelee && G && !bStopAutoAttackOnTargetChange &&
         CanContinueMeleeOnTarget.IsBound() && CanContinueMeleeOnTarget.Execute(G);
     if (bRestarted)
@@ -588,9 +585,14 @@ bool UWowConnectionManager::StopCasting()
         WorldSocket->SendPacket(Opcode, Data);
         return true;
     }
-    if (!H.LocalAutoRepeatSpell) return false;
+    return CancelAutoRepeat();
+}
+
+bool UWowConnectionManager::CancelAutoRepeat()
+{
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !PacketHandler.LocalAutoRepeatSpell) return false;
     WorldSocket->SendPacket(WowOpcode::CMSG_CANCEL_AUTO_REPEAT_SPELL);
-    H.SetLocalAutoRepeatSpell(0);
+    PacketHandler.SetLocalAutoRepeatSpell(0);
     return true;
 }
 
@@ -1517,15 +1519,22 @@ void UWowConnectionManager::SendLoot(int64 CorpseGuid)
 
 void UWowConnectionManager::SendLootRelease(int64 CorpseGuid)
 {
-    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame || !CorpseGuid) return;
+
+    const uint64 Guid = static_cast<uint64>(CorpseGuid);
+    const bool bActive = PacketHandler.Loot.Open && PacketHandler.Loot.Guid == Guid;
+    if (!bActive && PacketHandler.PendingLootGuid != Guid) return;
 
     TArray<uint8> Data;
-    Data.SetNumUninitialized(8);
-    uint64 Guid = static_cast<uint64>(CorpseGuid);
-    FMemory::Memcpy(Data.GetData(), &Guid, 8);
-
+    Data.SetNumUninitialized(sizeof(Guid));
+    FMemory::Memcpy(Data.GetData(), &Guid, sizeof(Guid));
     WorldSocket->SendPacket(WowOpcode::CMSG_LOOT_RELEASE, Data);
-    UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_LOOT_RELEASE for corpse %llu"), Guid);
+    UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_LOOT_RELEASE for source %llu"), Guid);
+    if (bActive)
+    {
+        ++PacketHandler.PendingLocalLootReleases.FindOrAdd(Guid);
+        PacketHandler.ReleaseActiveLootSource();
+    }
 }
 
 void UWowConnectionManager::SendLootItem(int32 LootSlot)

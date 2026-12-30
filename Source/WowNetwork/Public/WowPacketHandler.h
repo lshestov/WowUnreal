@@ -85,7 +85,7 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FOnAttackStop, uint64 /*AttackerGuid*/, uin
 DECLARE_MULTICAST_DELEGATE_FourParams(FOnLootOpened, uint64 /*LootGuid*/, uint8 /*LootType*/, uint32 /*Gold*/, const TArray<FWowLootItem>& /*Items*/);
 DECLARE_MULTICAST_DELEGATE(FOnLootClosed);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnInventoryFailure, const FWowInventoryFailure&);
-DECLARE_MULTICAST_DELEGATE_OneParam(FOnLootCompleted, uint64 /*LootGuid*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnLootSourceReleased, uint64 /*LootGuid*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnVendorOpened, uint64 /*VendorGuid*/, const TArray<FWowVendorItem>& /*Items*/);
 DECLARE_MULTICAST_DELEGATE(FOnVendorUpdated);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnVendorError,uint8 /*Code*/,bool /*Sale*/);
@@ -924,6 +924,8 @@ public:
     FString PendingGroupInviter;
     uint32 LastPartyCommandValue=0;
     FWowEntity* FindUiUnit(uint64 Guid);
+    uint64 GetGroupPetGuid(uint64 OwnerGuid) const;
+    bool IsGroupMemberOrPet(uint64 Guid) const;
     void CacheGroupUnit(uint64 Guid);
     void ResetGroupState();
 
@@ -1027,7 +1029,7 @@ public:
     FOnLootOpened OnLootOpened;
     FOnLootClosed OnLootClosed;
     FOnInventoryFailure OnInventoryFailure;
-    FOnLootCompleted OnLootCompleted;
+    FOnLootSourceReleased OnLootSourceReleased;
     FOnVendorOpened OnVendorOpened;
     struct FTrainerOffer
     {
@@ -1557,6 +1559,8 @@ private:
     void HandleLootResponse(FPacketReader& R);
     void HandleLootList(FPacketReader& R);
     void HandleLootReleaseResponse(FPacketReader& R);
+    void ReleaseActiveLootSource();
+    TMap<uint64, uint32> PendingLocalLootReleases;
     void HandleItemPushResult(FPacketReader& R);
     void HandleLootMoneyNotify(FPacketReader& R);
     void HandleListInventory(FPacketReader& R);

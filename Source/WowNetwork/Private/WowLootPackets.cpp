@@ -38,6 +38,7 @@ void FWowPacketHandler::ResetLootState()
     // UI contexts can survive a session transition. Keep their public IDs and
     // event sequence monotonic so an old frame cannot suppress a new roll.
     LootRolls.Reset(); LootRollEvents.Reset(); LootNotifications.Reset(); ++LootRollRevision;
+    PendingLocalLootReleases.Reset();
     PendingLootGuid=MasterLootGuid=LastLootErrorGuid=0; MasterLootCandidates.Reset(); ++MasterLootRevision;
     LastLootError=0; ++LootErrorRevision;
 }

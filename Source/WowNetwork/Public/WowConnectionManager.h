@@ -136,6 +136,7 @@ public:
     UFUNCTION(BlueprintCallable) void SendCastSpell(int32 SpellId, int64 TargetGuid = 0);
     bool HasSpellToStop() const;
     bool StopCasting();
+    bool CancelAutoRepeat();
     void RequestUnstuck();
     bool bAutoSelfCast = true;
     DECLARE_DELEGATE_RetVal_ThreeParams(TOptional<uint64>, FResolveFriendlySpellTarget, uint32, uint64, bool);
@@ -516,6 +517,7 @@ private:
     uint8 SendSpellCastWithTarget(uint32 SpellId, uint32 TargetMask, uint64 Guid);
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FIdleWowCorpseLootInteractionTest;
+    friend class FIdleWowTargetLifecycleTest;
     friend class FIdleWowNativeBindingsTest;
     friend class FIdleWowPartyInvitePacketTest;
     friend class FWowPetActionBarEditingTest;

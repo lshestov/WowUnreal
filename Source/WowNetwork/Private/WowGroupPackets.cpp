@@ -29,6 +29,30 @@ FWowEntity* FWowPacketHandler::FindUiUnit(uint64 Guid)
     return nullptr;
 }
 
+uint64 FWowPacketHandler::GetGroupPetGuid(uint64 OwnerGuid) const
+{
+    if (const auto* Owner = EntityManager.Find(OwnerGuid); Owner && Owner->IsPlayer())
+    {
+        const uint64 Charm = Owner->GetField64(UnitField::CHARM);
+        return Charm ? Charm : Owner->GetField64(UnitField::SUMMON);
+    }
+
+    const auto* Remote = RemoteGroupMembers.Find(OwnerGuid);
+    return Remote && (Remote->Status & WowGroupMemberStatus::ONLINE) ? Remote->Pet.Guid : 0;
+}
+
+bool FWowPacketHandler::IsGroupMemberOrPet(uint64 Guid) const
+{
+    if (!Guid) return false;
+    const uint64 LocalGuid = EntityManager.LocalPlayerGuid;
+    if (Guid == LocalGuid || Guid == GetGroupPetGuid(LocalGuid)) return true;
+
+    for (const auto& Member : GroupInfo.Members)
+        if (Guid == Member.Guid || Guid == GetGroupPetGuid(Member.Guid)) return true;
+
+    return false;
+}
+
 void FWowPacketHandler::CacheGroupUnit(uint64 Guid)
 {
     const auto* E=EntityManager.Find(Guid); if(!E || !E->IsUnit()) return;

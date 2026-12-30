@@ -1,0 +1,225 @@
+{
+  "description": "On the isolated loopback copy, make one disposable Uiq Hunter's pet from the established Stonetusk Boar fixture. Verify both the local pet token and the realm's owner fields before using .die on that exact living pet. Capture selection clearing on death with the pet still present, then deliberately reselect the corpse and read the realm's dynamic flags.",
+  "qaRace": 3,
+  "qaClass": 3,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 113,
+  "qaSpawnGuid": 80361,
+  "qaSpawnOffset": 12,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "select-owned-pet-once",
+      "phase": "pet-select",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "one-die-command",
+      "phase": "pet-die",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "realm-object-update",
+      "phase": "pet-die",
+      "direction": "rx",
+      "opcode": "00A9",
+      "minCount": 1
+    },
+    {
+      "name": "one-death-deselection",
+      "phase": "pet-die",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "reselect-dead-pet-once",
+      "phase": "pet-reselect",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "no-second-death-deselection",
+      "phase": "pet-flags",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "begin-hunter-logout",
+      "direction": "tx",
+      "opcode": "004B",
+      "phase": "pet-logout",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "server-removes-pet-on-logout",
+      "direction": "rx",
+      "opcode": "00AA",
+      "phase": "pet-logout",
+      "minCount": 1,
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "hunter-leaves-world",
+      "direction": "rx",
+      "opcode": "004D",
+      "phase": "pet-logout",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua",
+      "code": "local ownerName = assert(UnitName('player'))\nassert(ownerName:match('^Uiq[a-z]+$') and select(2, UnitClass('player')) == 'HUNTER' and UnitLevel('player') == 20)\nassert(not UnitExists('pet') and not UnitExists('target') and not UnitIsDeadOrGhost('player') and not UnitAffectingCombat('player') and GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0 and not UnitInVehicle('player'))\nQAPet39 = {owner = assert(UnitGUID('player')), ownerName = ownerName, deaths = 0, clears = 0, fields = {}}\nlocal watcher = CreateFrame('Frame', 'QAPet39Watch')\nfor _, event in ipairs({'CHAT_MSG_SYSTEM', 'COMBAT_LOG_EVENT_UNFILTERED', 'PLAYER_TARGET_CHANGED'}) do watcher:RegisterEvent(event) end\nwatcher:SetScript('OnEvent', function(_, event, ...)\n    local qa = QAPet39\n    if event == 'COMBAT_LOG_EVENT_UNFILTERED' and qa.armed then\n        local _, subevent, _, _, _, dest = ...\n        if subevent == 'UNIT_DIED' and dest == qa.pet then qa.deaths = qa.deaths + 1 end\n    elseif event == 'PLAYER_TARGET_CHANGED' and qa.armed and not UnitGUID('target') then\n        qa.clears = qa.clears + 1\n    elseif event == 'CHAT_MSG_SYSTEM' then\n        local message = ...\n        if type(message) ~= 'string' then return end\n        local spawn, guid = message:match('DB GUID: (%d+), current GUID: GUID Full: (0x%x+)')\n        if spawn and qa.source and guid:lower() == qa.source:lower() then qa.spawn = tonumber(spawn) end\n        local subject, field, value = message:match('^The uint32 value of GUID Full: (0x%x+) Type: Pet .- in (%d+) is: (%d+)%s*$')\n        if field and qa.pet and subject:lower() == qa.pet:lower() then qa.fields[tonumber(field)] = tonumber(value) end\n    end\nend)\nfunction QAPet39Owned()\n    local qa = QAPet39\n    return UnitGUID('player') == qa.owner and UnitName('player') == qa.ownerName and qa.fields[14] == tonumber(qa.owner:sub(11, 18), 16) and qa.fields[15] == tonumber(qa.owner:sub(3, 10), 16)\nend"
+    },
+    {
+      "op": "select_entry",
+      "entry": 113,
+      "timeout": 18
+    },
+    {
+      "op": "approach",
+      "range": 12,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "local qa = QAPet39; assert(UnitName('target') == 'Stonetusk Boar' and UnitHealth('target') > 0 and not UnitExists('pet')); qa.source = assert(UnitGUID('target')); SendChatMessage('.npc info', 'SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPet39.spawn == 80361",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local qa = QAPet39; assert(qa.spawn == 80361 and UnitGUID('target') == qa.source and UnitName('target') == 'Stonetusk Boar' and UnitHealth('target') > 0 and not UnitExists('pet') and UnitGUID('player') == qa.owner); SendChatMessage('.pet create', 'SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitExists('pet') and UnitCreatureFamily('pet') == 'Boar' and PetName:GetText() == UnitName('pet') and UnitHealth('pet') > 0",
+      "timeout": 12
+    },
+    {
+      "op": "inspect_pet_identity",
+      "label": "owner-summon-boar",
+      "entry": 113,
+      "hasPetNumber": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local qa = QAPet39; qa.pet = assert(UnitGUID('pet')); assert(qa.pet:match('^0xF140') and qa.pet ~= qa.source and qa.pet ~= qa.owner and not UnitIsPlayer('pet') and not UnitIsCharmed('pet') and not UnitIsPossessed('pet')); PetPassiveMode(); print('QA_MOVE pet-select'); TargetUnit('pet'); assert(UnitGUID('target') == qa.pet)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('target') == QAPet39.pet and UnitHealth('target') > 0 and TargetFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitExists('pet') and UnitGUID('pet') == QAPet39.pet and UnitGUID('target') == QAPet39.pet); print('QA_MOVE pet-owner'); SendChatMessage('.debug getvalue 14 1', 'SAY'); SendChatMessage('.debug getvalue 15 1', 'SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPet39Owned()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-owned-pet-selected-alive"
+    },
+    {
+      "op": "lua",
+      "code": "local qa = QAPet39\nassert(QAPet39Owned() and qa.spawn == 80361 and qa.pet:match('^0xF140') and not UnitAffectingCombat('player') and not UnitIsDeadOrGhost('player'))\nassert(UnitExists('pet') and UnitExists('target') and UnitGUID('pet') == qa.pet and UnitGUID('target') == qa.pet and UnitIsUnit('target', 'pet') and UnitHealth('pet') > 0 and UnitHealth('target') > 0 and not UnitIsDeadOrGhost('target') and not UnitIsCharmed('pet') and not UnitIsPossessed('pet') and UnitCreatureFamily('pet') == 'Boar' and TargetFrame:IsVisible())\nprint('QA_PET39_OWNER_VERIFIED', qa.owner, qa.pet)\nqa.armed = true\nprint('QA_MOVE pet-die')\nSendChatMessage('.die', 'SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPet39.deaths == 1 and QAPet39.clears == 1 and not UnitGUID('target') and not TargetFrame:IsVisible() and UnitExists('pet') and UnitGUID('pet') == QAPet39.pet and UnitHealth('pet') == 0 and UnitIsDead('pet') and not UnitIsDeadOrGhost('player')",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 3.3
+    },
+    {
+      "op": "capture",
+      "name": "02-death-clears-target-pet-still-present"
+    },
+    {
+      "op": "lua",
+      "code": "local qa = QAPet39; assert(not UnitExists('target') and UnitGUID('pet') == qa.pet and UnitIsDead('pet') and qa.deaths == 1 and qa.clears == 1); print('QA_MOVE pet-reselect'); TargetUnit('pet'); assert(UnitGUID('target') == qa.pet and UnitIsDead('target'))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('target') == QAPet39.pet and UnitIsDead('target') and TargetFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target') == QAPet39.pet and UnitIsDead('target')); print('QA_MOVE pet-flags'); SendChatMessage('.debug getvalue 79 1', 'SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAPet39.fields[79] ~= nil",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local qa = QAPet39; assert(qa.fields[79] == 0 and QAPet39Owned() and qa.deaths == 1 and qa.clears == 1 and UnitGUID('target') == qa.pet and UnitGUID('pet') == qa.pet and UnitIsDead('target') and TargetFrame:IsVisible()); QAPet39Watch:UnregisterAllEvents(); print('QA_PET39_FINISHED', qa.pet, qa.fields[79], qa.deaths, qa.clears)"
+    },
+    {
+      "op": "capture",
+      "name": "03-deliberately-reselected-pet-corpse"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "lua",
+      "code": "local qa=QAPet39; assert(QAPet39Owned() and UnitGUID('target') == qa.pet and UnitIsDead('target') and TargetFrame:IsVisible()); print('QA_MOVE pet-logout')"
+    }
+  ]
+}

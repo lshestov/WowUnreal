@@ -1,0 +1,208 @@
+{
+  "description": "Use the realm's aura command on the verified disposable peer to apply 5384. The living non-party peer loses target selection on the primary. The scenario verifies the spell aura and positive health on that same peer.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 20,
+  "peerOffset": 3,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "qaSpawnStatic": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "select-the-owned-peer-once",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "feign-solo-select",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "query-the-server-selection-once",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "feign-solo-server-target",
+      "minBytes": 14,
+      "maxBytes": 14
+    },
+    {
+      "name": "realm-replies-in-chat",
+      "direction": "rx",
+      "opcode": "0096",
+      "minCount": 1,
+      "phase": "feign-solo-server-target"
+    },
+    {
+      "name": "no-target-change-during-verification",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "feign-solo-server-target"
+    },
+    {
+      "name": "send-one-guarded-aura-command",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "feign-solo-aura",
+      "minBytes": 19,
+      "maxBytes": 19
+    },
+    {
+      "name": "receive-an-aura-update",
+      "direction": "rx",
+      "opcode": "0496",
+      "minCount": 1,
+      "phase": "feign-solo-aura"
+    },
+    {
+      "name": "no-client-spell-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "feign-solo-aura"
+    },
+    {
+      "name": "solo-clears-the-target-once",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "feign-solo-aura",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "no-group-invitation",
+      "direction": "tx",
+      "opcode": "006E",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 115
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 40
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player')==20 and not UnitGUID('target')); SendChatMessage('.gm off', 'SAY')"
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 45
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "peer": 0,
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "local me, player = UnitName('player'), UnitGUID('player')\nassert(me and me:match('^Uiq[a-z]+$') and player and UnitLevel('player') == 20)\nassert(not UnitGUID('target') and not UnitIsDeadOrGhost('player') and not UnitAffectingCombat('player'))\nassert(GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0 and not IsInInstance())\nassert(type(QAUiPeerNames) == 'table' and #QAUiPeerNames == 1 and type(QAUiPeerGuids) == 'table' and #QAUiPeerGuids == 1)\nlocal name, guid = QAUiPeerNames[1], QAUiPeerGuids[1]\nassert(type(name) == 'string' and name:match('^Uiq[a-z]+$') and name ~= me and name == QAUiPeerName)\nassert(type(guid) == 'number' and guid >= 1 and guid <= 4294967295 and guid == math.floor(guid)\n    and guid == QAUiPeerGuid and tonumber(player:sub(3), 16) ~= guid)\nQAFeign39 = { ownName = me, ownHex = player, name = name, guid = guid, clears = 0, deaths = 0, guidReplies = 0 }\n\nlocal watcher = CreateFrame('Frame', 'QAFeign39Watcher')\nfor _, event in ipairs({'CHAT_MSG_SYSTEM', 'COMBAT_LOG_EVENT_UNFILTERED', 'PLAYER_TARGET_CHANGED'}) do\n    watcher:RegisterEvent(event)\nend\nwatcher:SetScript('OnEvent', function(_, event, ...)\n    local qa = QAFeign39\n    if event == 'CHAT_MSG_SYSTEM' and qa.querying then\n        local text = ...\n        if type(text) ~= 'string' or not text:find('Object GUID is:', 1, true) then return end\n        qa.guidReplies = qa.guidReplies + 1\n        local hex, low = text:match('^Object GUID is: GUID Full: (0x%x+) Type: Player%s+Low: (%d+)$')\n        if not hex or hex:lower() ~= qa.peerHex:lower() or tonumber(low) ~= qa.guid\n            or tonumber(hex:sub(3), 16) ~= qa.guid then\n            qa.wrongServerTarget = true\n            return\n        end\n        qa.serverHex = hex:lower()\n    elseif event == 'COMBAT_LOG_EVENT_UNFILTERED' and qa.sentAura then\n        local _, subevent, _, _, _, dest = ...\n        if subevent == 'UNIT_DIED' and (dest == qa.peerHex or dest == qa.ownHex) then\n            qa.deaths = qa.deaths + 1\n        end\n    elseif event == 'PLAYER_TARGET_CHANGED' and qa.sentAura and not UnitGUID('target') then\n        qa.clears = qa.clears + 1\n        print('QA_FEIGN39_SELECTION_CLEAR', qa.peerHex, qa.clears)\n    end\nend)\n\nfunction QAFeign39Aura(unit)\n    for _, filter in ipairs({'HELPFUL', 'HARMFUL'}) do\n        for slot = 1, 40 do\n            local name, _, _, _, _, _, _, _, _, _, spell = UnitAura(unit, slot, filter)\n            if not name then break end\n            if spell == 5384 then return true end\n        end\n    end\n    return false\nend\n\nfunction QAFeign39Owned()\n    local qa = QAFeign39\n    return UnitName('player') == qa.ownName and UnitGUID('player') == qa.ownHex\n        and not UnitIsDeadOrGhost('player') and not IsInInstance()\n        and #QAUiPeerNames == 1 and #QAUiPeerGuids == 1\n        and QAUiPeerName == qa.name and QAUiPeerNames[1] == qa.name\n        and QAUiPeerGuid == qa.guid and QAUiPeerGuids[1] == qa.guid\nend\n\nfunction QAFeign39Roster()\n    local qa = QAFeign39\n    if not qa.grouped then\n        return GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0 and not UnitExists('party1')\n    end\n    local guid = UnitGUID('party1')\n    return GetNumPartyMembers() == 1 and GetNumRaidMembers() == 0 and guid\n        and tonumber(guid:sub(3), 16) == qa.guid and UnitName('party1') == qa.name\nend\n\nfunction QAFeign39Selected()\n    local qa = QAFeign39\n    local actual = UnitGUID('target')\n    return QAFeign39Owned() and QAFeign39Roster() and actual and actual ~= qa.ownHex\n        and tonumber(actual:sub(3), 16) == qa.guid and UnitGUID(qa.name) == actual\n        and UnitName('target') == qa.name and UnitIsPlayer('target') and UnitIsVisible('target')\n        and not UnitIsDeadOrGhost('target') and UnitHealth('target') > 0 and TargetFrame:IsVisible()\nend\n\nfunction QAFeign39Verified()\n    local qa = QAFeign39\n    return QAFeign39Selected() and qa.peerHex == UnitGUID('target')\n        and qa.serverHex == qa.peerHex:lower() and qa.guidReplies == 1 and not qa.wrongServerTarget\nend\n\nfunction QAFeign39During()\n    local qa = QAFeign39\n    if not QAFeign39Owned() or not QAFeign39Roster() or qa.deaths ~= 0\n        or UnitGUID(qa.name) ~= qa.peerHex or not UnitIsPlayer(qa.name) or not UnitIsVisible(qa.name)\n        or UnitHealth(qa.name) <= 0 or UnitIsDeadOrGhost(qa.name)\n        or not QAFeign39Aura(qa.name) or QAFeign39Aura('player') then\n        return false\n    end\n    if qa.grouped then\n        return qa.clears == 0 and UnitGUID('target') == qa.peerHex and TargetFrame:IsVisible()\n            and UnitGUID('party1') == qa.peerHex and UnitHealth('party1') > 0\n    end\n    return qa.clears == 1 and not UnitGUID('target') and not UnitExists('target') and not TargetFrame:IsVisible()\nend\nQAFeign39.grouped = false"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAFeign39Owned() and QAFeign39Roster() and not UnitGUID('target'))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feign-solo-select')"
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFeign39Selected() and not QAFeign39Aura('target')",
+      "timeout": 10
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 400,
+      "sideView": true
+    },
+    {
+      "op": "capture",
+      "name": "01-feign-solo-peer-before-aura"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feign-solo-server-target')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAFeign39Selected())\nlocal qa = QAFeign39\nassert(not qa.querying and not qa.sentAura)\nqa.peerHex, qa.querying = UnitGUID('target'), true\nSendChatMessage('.guid', 'SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFeign39Verified()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feign-solo-aura')"
+    },
+    {
+      "op": "lua",
+      "code": "local qa = QAFeign39\nassert(not qa.sentAura and QAFeign39Verified() and UnitGUID('target') == qa.peerHex)\nassert(not QAFeign39Aura('target') and not QAFeign39Aura('player'))\nqa.querying = false\nqa.sentAura = true\nprint('QA_FEIGN39_EXPECTED', qa.peerHex, qa.grouped and 1 or 0)\nSendChatMessage('.aura 5384', 'SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAFeign39During()",
+      "timeout": 16
+    },
+    {
+      "op": "wait",
+      "seconds": 4
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAFeign39During()); print('QA_FEIGN39_AURA', QAFeign39.peerHex, UnitHealth(QAFeign39.name), QAFeign39.clears)"
+    },
+    {
+      "op": "capture",
+      "name": "02-feign-solo-active-aura"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE feign-solo-cleanup')"
+    },
+    {
+      "op": "lua",
+      "code": "QAFeign39Watcher:UnregisterAllEvents()"
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 75
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitIsDeadOrGhost('player') and not QAFeign39Aura('player') and GetNumPartyMembers()==0 and GetNumRaidMembers()==0",
+      "timeout": 12
+    }
+  ]
+}

@@ -13,7 +13,8 @@ struct FWowLootUiView
     uint64 ConfirmCorpse=0;
     int32 ConfirmSlot=0;
     uint64 AutoGuid=0;
-    bool AutoCoinSent=false,CloseSent=false;
+    bool AutoCoinSent=false;
+    bool PublishingLootClosed=false;
     bool WaitingForItemNames=false;
     TSet<int32> AutoSlots;
 };
@@ -73,8 +74,9 @@ void Chat(FWowLuaContext* C,const TCHAR* Event,const FString& Text,uint64 Player
 }
 void Close(FWowLuaContext* C)
 {
-    const auto* H=Handler(C); if(!H || !H->Loot.Open || View(C).CloseSent || C->ConnectionManager->GetState()!=EWowSessionState::WorldInGame) return;
-    C->ConnectionManager->SendLootRelease(H->Loot.Guid); View(C).CloseSent=true;
+    const auto* H = Handler(C);
+    if (!H || !H->Loot.Open || View(C).PublishingLootClosed) return;
+    C->ConnectionManager->SendLootRelease(H->Loot.Guid);
 }
 void Vote(FWowLuaContext* C,uint32 Id,int32 Choice,bool Confirm)
 {
@@ -184,17 +186,29 @@ void WowLuaApi::UpdateLootState(lua_State* L)
     auto* C=GetContext(L); auto* H=Handler(C); if(!H || !C->EventSystem) return;
     auto& V=View(C); auto* E=C->EventSystem; const auto& Loot=H->Loot;
     const bool Opened=Loot.Open && (!V.Loot.Open || V.Loot.Guid!=Loot.Guid || V.Loot.OpenSerial!=Loot.OpenSerial);
-    if(V.Loot.Open && (!Loot.Open || V.Loot.Guid!=Loot.Guid)) {E->FireEvent(TEXT("LOOT_CLOSED")); V.ConfirmSlot=0;}
+    if (V.Loot.Open && (!Loot.Open || V.Loot.Guid != Loot.Guid))
+    {
+        // LootFrame's OnHide calls CloseLoot synchronously. A new source may
+        // already be open when the old frame receives its closing event.
+        TGuardValue<bool> Publishing(V.PublishingLootClosed, true);
+        V.ConfirmSlot = 0;
+        E->FireEvent(TEXT("LOOT_CLOSED"));
+    }
     if(Opened)
     {
-        V.AutoGuid=IsAutoLooting(L)?Loot.Guid:0; V.AutoCoinSent=false; V.AutoSlots.Reset(); V.CloseSent=false; V.ConfirmSlot=0;
+        V.AutoGuid=IsAutoLooting(L)?Loot.Guid:0; V.AutoCoinSent=false; V.AutoSlots.Reset(); V.ConfirmSlot=0;
         V.WaitingForItemNames = true;
     }
     if(Loot.Open)
     {
         const bool UpdateVisibleSlots = !V.WaitingForItemNames;
         bool AllNamesReady = true;
-        if(UpdateVisibleSlots && V.Loot.Gold && !Loot.Gold && Loot.HasMoneySlot) E->FireEventNumbers(TEXT("LOOT_SLOT_CLEARED"),{1});
+        const uint32 OpenSerial = Loot.OpenSerial;
+        if (UpdateVisibleSlots && V.Loot.Gold && !Loot.Gold && Loot.HasMoneySlot)
+        {
+            E->FireEventNumbers(TEXT("LOOT_SLOT_CLEARED"), {1});
+            if (!Loot.Open || Loot.OpenSerial != OpenSerial) return;
+        }
         TMap<int32,uint64> Signatures;
         for(int32 Row=0;Row<Loot.Items.Num();++Row)
         {
@@ -202,13 +216,19 @@ void WowLuaApi::UpdateLootState(lua_State* L)
             const auto* T=QueryItemTemplate(C,I.ItemId); const uint64 Signature=(uint64(T?GetTypeHash(T->Name):0)<<32)|uint64(I.SlotType)|(uint64(I.bLooted)<<8);
             if (!I.bLooted && I.ItemId && !T) AllNamesReady = false;
             Signatures.Add(Index,Signature); const auto* Old=V.SlotSignatures.Find(Index);
-            if(UpdateVisibleSlots && Old && *Old!=Signature) E->FireEventNumbers(I.bLooted?TEXT("LOOT_SLOT_CLEARED"):TEXT("LOOT_SLOT_CHANGED"),{double(Index)});
+            if (UpdateVisibleSlots && Old && *Old != Signature)
+            {
+                E->FireEventNumbers(I.bLooted ? TEXT("LOOT_SLOT_CLEARED") : TEXT("LOOT_SLOT_CHANGED"), {double(Index)});
+                if (!Loot.Open || Loot.OpenSerial != OpenSerial) return;
+            }
         }
         V.SlotSignatures=MoveTemp(Signatures);
         if (V.WaitingForItemNames && AllNamesReady)
         {
             V.WaitingForItemNames = false;
+            V.Loot = Loot;
             E->FireEventNumbers(TEXT("LOOT_OPENED"), {V.AutoGuid ? 1. : 0.});
+            if (!Loot.Open || Loot.OpenSerial != OpenSerial) return;
         }
     }
     else { V.SlotSignatures.Reset(); V.WaitingForItemNames = false; }

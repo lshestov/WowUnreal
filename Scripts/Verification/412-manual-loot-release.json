@@ -1,0 +1,416 @@
+{
+  "description": "On an owned solo character, kill the same Northshire wolf used by the melee fixture, verify its selection clears on death, and reselect the corpse. Click the native stock LootCloseButton with items still inside. Verify the target clears, the server acknowledges the release, and the same corpse offers the exact same loot when reopened. Collect the saved contents through LootSlot and verify the full award and final selection clear.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": false,
+  "qaSpawnEntry": 69,
+  "qaSpawnGuid": 80161,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 2.5,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-clear-on-death",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-kill",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "select-the-corpse-first-time",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-first-select",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "first-open-request",
+      "direction": "tx",
+      "opcode": "015D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-first-open",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "first-populated-response",
+      "direction": "rx",
+      "opcode": "0160",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-first-open",
+      "minBytes": 36
+    },
+    {
+      "name": "no-collection-on-first-open",
+      "direction": "tx",
+      "opcode": "0108",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "loot-first-open"
+    },
+    {
+      "name": "no-money-collection-on-first-open",
+      "direction": "tx",
+      "opcode": "015E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "loot-first-open"
+    },
+    {
+      "name": "close-releases-once",
+      "direction": "tx",
+      "opcode": "015F",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-manual-close",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "close-receives-one-release-ack",
+      "direction": "rx",
+      "opcode": "0161",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-manual-close",
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "uncollected-close-clears-target-once",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-manual-close",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "close-sends-no-item-pickup",
+      "direction": "tx",
+      "opcode": "0108",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "loot-manual-close"
+    },
+    {
+      "name": "close-sends-no-money-pickup",
+      "direction": "tx",
+      "opcode": "015E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "loot-manual-close"
+    },
+    {
+      "name": "close-produces-no-item-push",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "loot-manual-close"
+    },
+    {
+      "name": "select-the-same-corpse-again",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-reselect",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "reopen-request",
+      "direction": "tx",
+      "opcode": "015D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-reopen",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "reopen-populated-response",
+      "direction": "rx",
+      "opcode": "0160",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-reopen",
+      "minBytes": 36
+    },
+    {
+      "name": "reopen-keeps-corpse-selected",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "loot-reopen"
+    },
+    {
+      "name": "reopen-sends-no-item-pickup",
+      "direction": "tx",
+      "opcode": "0108",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "loot-reopen"
+    },
+    {
+      "name": "reopen-sends-no-money-pickup",
+      "direction": "tx",
+      "opcode": "015E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "loot-reopen"
+    },
+    {
+      "name": "collect-sends-item-pickup",
+      "direction": "tx",
+      "opcode": "0108",
+      "minCount": 1,
+      "phase": "loot-collect",
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "collect-receives-item-push",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "phase": "loot-collect",
+      "minBytes": 45,
+      "maxBytes": 45
+    },
+    {
+      "name": "finished-loot-releases-once",
+      "direction": "tx",
+      "opcode": "015F",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-collect",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "finished-loot-receives-one-release-ack",
+      "direction": "rx",
+      "opcode": "0161",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-collect",
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "finished-loot-clears-target-once",
+      "direction": "tx",
+      "opcode": "013D",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "loot-collect",
+      "minBytes": 8,
+      "maxBytes": 8
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 180
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "time",
+      "minutes": 630
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player') == 20\n    and not UnitIsDeadOrGhost('player') and not UnitExists('target')\n    and GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0 and not CursorHasItem())\nSetCVar('autoLootDefault', '0')\nSetCVar('lootUnderMouse', '0')\nassert(GetCVar('autoLootDefault') == '0' and not IsModifiedClick('AUTOLOOTTOGGLE'))\nQALoot39 = { deaths = 0, clears = 0, opens = 0, closes = 0 }\nlocal watcher = CreateFrame('Frame', 'QALoot39Watcher')\nfor _, event in ipairs({'COMBAT_LOG_EVENT_UNFILTERED', 'PLAYER_TARGET_CHANGED', 'LOOT_OPENED', 'LOOT_CLOSED'}) do\n    watcher:RegisterEvent(event)\nend\nwatcher:SetScript('OnEvent', function(_, event, ...)\n    local qa = QALoot39\n    if event == 'COMBAT_LOG_EVENT_UNFILTERED' then\n        local _, subevent, _, _, _, dest = ...\n        if qa.corpse and subevent == 'UNIT_DIED' and dest == qa.corpse then qa.deaths = qa.deaths + 1 end\n    elseif event == 'PLAYER_TARGET_CHANGED' and qa.corpse and not UnitExists('target') then\n        qa.clears = qa.clears + 1\n        print('QA_LOOT_CLEAR', qa.clears)\n    elseif event == 'LOOT_OPENED' then\n        qa.opens = qa.opens + 1\n        qa.autoLoot = ...\n        qa.lootTarget = UnitGUID('target')\n    elseif event == 'LOOT_CLOSED' then\n        qa.closes = qa.closes + 1\n    end\nend)\n\nfunction QALoot39Snapshot()\n    local snapshot = { links = {}, counts = {}, slots = {} }\n    for slot = 1, GetNumLootItems() do\n        if LootSlotIsItem(slot) then\n            local link = assert(GetLootSlotLink(slot), 'Missing live loot item link')\n            local id = assert(tonumber(link:match('item:(%d+)')))\n            local _, _, quantity, _, locked = GetLootSlotInfo(slot)\n            assert(type(quantity) == 'number' and quantity > 0 and not locked)\n            snapshot.slots[#snapshot.slots + 1] = slot\n            snapshot.links[#snapshot.links + 1] = link .. ':' .. quantity\n            snapshot.counts[id] = (snapshot.counts[id] or 0) + quantity\n        elseif LootSlotIsCoin(slot) then\n            snapshot.coinSlot = slot\n            snapshot.coinText = assert(select(2, GetLootSlotInfo(slot)))\n        end\n    end\n    table.sort(snapshot.links)\n    snapshot.signature = table.concat(snapshot.links, '\\n')\n    return snapshot\nend\n\nfunction QALoot39Open(count)\n    local qa = QALoot39\n    return qa.opens == count and qa.autoLoot == 0 and qa.lootTarget == qa.corpse\n        and UnitGUID('target') == qa.corpse and UnitIsDead('target') and TargetFrame:IsVisible()\n        and LootFrame:IsVisible() and LootCloseButton:IsVisible()\nend\n\nfunction QALoot39Awards(received)\n    local qa = QALoot39\n    for id, quantity in pairs(qa.initial.counts) do\n        if GetItemCount(id) ~= qa.inventory[id] + (received and quantity or 0) then return false end\n    end\n    if received and qa.initial.coinSlot then return GetMoney() > qa.money end\n    return GetMoney() == qa.money\nend"
+    },
+    {
+      "op": "select_entry",
+      "entry": 69,
+      "maxYards": 8,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 2.5,
+      "timeout": 30
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 480,
+      "sideView": true
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.76,
+      "y": 0.37
+    },
+    {
+      "op": "lua",
+      "code": "local qa=QALoot39; qa.corpse=assert(UnitGUID('target')); assert(UnitName('target')=='Diseased Timber Wolf' and UnitHealth('target')>0 and TargetFrame:IsVisible()); print('QA_LOOT_GUID',qa.corpse)"
+    },
+    {
+      "op": "capture",
+      "name": "01-wolf-selected-alive"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE loot-kill')"
+    },
+    {
+      "op": "start_melee"
+    },
+    {
+      "op": "wait_dead",
+      "timeout": 65
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALoot39.deaths==1 and QALoot39.clears==1 and not UnitExists('target') and not TargetFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 3.3
+    },
+    {
+      "op": "capture",
+      "name": "02-death-clears-selection"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE loot-first-select')"
+    },
+    {
+      "op": "select_last_corpse",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('target')==QALoot39.corpse and UnitIsDead('target') and TargetFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE loot-first-open')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_loot",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALoot39Open(1) and QALoot39.clears==1 and GetNumLootItems()>0",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local qa = QALoot39\nqa.initial = QALoot39Snapshot()\nassert(qa.initial.counts[4865] or qa.initial.counts[7073] or qa.initial.counts[7074], 'Expected an item from the guaranteed wolf loot group')\nqa.inventory = {}\nqa.money = GetMoney()\nfor id in pairs(qa.initial.counts) do qa.inventory[id] = GetItemCount(id) end\nassert(#qa.initial.slots > 0)\nprint('QA_LOOT_ITEMS_BEFORE', #qa.initial.slots)"
+    },
+    {
+      "op": "capture",
+      "name": "03-uncollected-loot"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE loot-manual-close')"
+    },
+    {
+      "op": "click_frame",
+      "name": "LootCloseButton",
+      "nativeMouse": true,
+      "timeout": 8,
+      "label": "manualLootClose"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALoot39.closes==1 and QALoot39.opens==1 and QALoot39.clears==2 and not LootFrame:IsShown() and GetNumLootItems()==0 and not UnitExists('target') and not TargetFrame:IsVisible() and QALoot39Awards(false)",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "04-manual-close-clears-selection"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE loot-reselect')"
+    },
+    {
+      "op": "select_last_corpse",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitGUID('target')==QALoot39.corpse and UnitIsDead('target') and TargetFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE loot-reopen')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_loot",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALoot39Open(2) and QALoot39.clears==2 and QALoot39.closes==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local qa = QALoot39\nqa.reopened = QALoot39Snapshot()\nassert(qa.reopened.signature == qa.initial.signature and qa.reopened.coinText == qa.initial.coinText,\n    'The same corpse must retain every link and quantity when the loot window is closed')\nassert(QALoot39Awards(false))\nprint('QA_LOOT_ITEMS_REOPENED', #qa.reopened.slots)"
+    },
+    {
+      "op": "capture",
+      "name": "05-reopened-same-loot"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE loot-collect')"
+    },
+    {
+      "op": "lua",
+      "code": "local loot = QALoot39.reopened\nassert(QALoot39Open(2) and QALoot39Awards(false))\nif loot.coinSlot then LootSlot(loot.coinSlot) end\nfor _, slot in ipairs(loot.slots) do LootSlot(slot) end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QALoot39.closes==2 and QALoot39.opens==2 and QALoot39.clears==3 and QALoot39.deaths==1 and not LootFrame:IsShown() and GetNumLootItems()==0 and not UnitExists('target') and not TargetFrame:IsVisible() and QALoot39Awards(true)",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "lua",
+      "code": "assert(QALoot39.closes==2 and QALoot39.clears==3 and QALoot39Awards(true)); QALoot39Watcher:UnregisterAllEvents(); print('QA_LOOT_FINISHED',QALoot39.corpse)"
+    },
+    {
+      "op": "capture",
+      "name": "06-collected-loot-clears-selection"
+    }
+  ]
+}

@@ -56,6 +56,46 @@ timer could hide valid loot or remove a resurrected model; retaining models
 after server removal could leave unlootable ghosts. Both paths are removed.
 Target frames clear when a removed unit has no remaining remote group state.
 
+## Selection on death and loot release
+
+Build 12340 checks the dynamic dead flag together with party or raid membership
+in `CGUnit_C::DropTargetOnDeath`. The client stops an active ranged repeat
+even when it keeps the target. A normal kill on AzerothCore can have zero
+health without flag 0x20. A unit with Feign Death can have the flag and
+positive health. A flagged player or pet in the group stays selected. The
+local player's own pet qualifies. The current charm takes priority over a
+summoned pet, and a remote pet needs an online roster entry.
+
+The controller handles one transition per unit. It checks the connection's
+latest selection again after cancelling auto-repeat in case a Lua callback
+selected someone else. The player can deliberately reselect a corpse. The
+stock `LootFrame` can call `CloseLoot()` from its own hide handler.
+
+As in `CGGameUI::CloseLoot`, releasing a selected dead unit clears selection
+even with items or money left. The client sends 015F before 013D. A late
+0161 for that close cannot clear the next target or a reopened window on
+the same corpse. A matching server-initiated release can close active loot.
+A living pickpocket victim, a container or a chest does not trigger corpse
+deselection.
+
+### Verification
+
+- [412](../Scripts/Verification/412-manual-loot-release.json) uses the real
+  close button, compares the contents before and after reopening, then
+  checks the award. [45](../Scripts/Verification/45-target-death-loot.json)
+  also covers a normal kill, reselection and completion.
+- [413](../Scripts/Verification/413-party-death.json) and
+  [414](../Scripts/Verification/414-other-player-death.json) compare ordinary
+  player death in and out of a party. [415](../Scripts/Verification/415-hunter-pet-death.json)
+  verifies the hunter's pet GUID and both owner fields before the kill.
+- [416](../Scripts/Verification/416-party-feign.json) and
+  [417](../Scripts/Verification/417-other-player-feign.json) apply aura 5384
+  to a verified disposable peer. These check selection while the aura is
+  active. They do not test casting Feign Death from a hunter's action bar.
+- `WowUnreal.World.TargetDeathAndLootLifecycle` checks the write queue,
+  remote raid pets, charm precedence, repeated and out-of-order state changes,
+  Lua closure, malformed replies, reentrant closure and live loot sources.
+
 Verification covers truncated/trailing payloads, duplicate slots/candidates,
 signed random-property links, money rows, confirmed awards, roll eligibility,
 monotonic IDs, typed stock events, repeated opens and corpse model lifetime.

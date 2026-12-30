@@ -627,6 +627,8 @@ private:
 
     // Death + looting
     void OnEntityDeath(uint64 Guid);
+    void HandleTargetDeath(const FWowEntity& Unit);
+    TSet<uint64> TargetDeathGuids;
     TSet<uint64> DeadEntityGuids; // Entities that died and are lootable corpses
 
     // Mouse click polling (reliable across all input modes)

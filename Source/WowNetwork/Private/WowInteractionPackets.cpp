@@ -416,24 +416,47 @@ void FWowPacketHandler::HandleLootClearMoney(FPacketReader& R)
     OnLootOpened.Broadcast(Loot.Guid,Loot.Type,Loot.Gold,Loot.Items);
 }
 
+void FWowPacketHandler::ReleaseActiveLootSource()
+{
+    if (!Loot.Open) return;
+
+    const uint64 Guid = Loot.Guid;
+    const uint32 Revision = Loot.Revision + 1;
+    Loot = FWowLootState();
+    Loot.Revision = Revision;
+    if (PendingLootGuid == Guid) PendingLootGuid = 0;
+    MasterLootGuid = 0;
+    MasterLootCandidates.Reset();
+    ++MasterLootRevision;
+    OnLootSourceReleased.Broadcast(Guid);
+    OnLootClosed.Broadcast();
+}
+
 void FWowPacketHandler::HandleLootReleaseResponse(FPacketReader& R)
 {
-    if (R.Remaining()!=9) return;
-    const uint64 Guid=R.ReadU64(); const uint8 Released=R.ReadU8(); if(Released>1) return;
-    if(Guid && PendingLootGuid==Guid && Loot.Guid!=Guid)
-    {PendingLootGuid=0; LastLootErrorGuid=Guid; LastLootError=255; ++LootErrorRevision;}
-    if (Released && Guid==Loot.Guid)
+    if (R.Remaining() != 9) return;
+    const uint64 Guid = R.ReadU64();
+    const uint8 Released = R.ReadU8();
+    if (!Guid || Released > 1) return;
+
+    // The local close already ended its window. The realm acknowledges in
+    // request order; a newer open of this GUID is a different loot session.
+    if (auto* LocalCloses = PendingLocalLootReleases.Find(Guid))
     {
-        const bool Completed=Loot.Open && !Loot.Gold &&
-            !Loot.Items.ContainsByPredicate([](const FWowLootItem& Item){return !Item.bLooted;});
-        const uint32 Revision=Loot.Revision+1; Loot=FWowLootState(); Loot.Revision=Revision;
-        if (PendingLootGuid == Guid) PendingLootGuid = 0;
-        MasterLootGuid=0; MasterLootCandidates.Reset(); ++MasterLootRevision;
-        // Preserve the acknowledged corpse identity after resetting the loot window.
-        // A cancelled/denied/stale release must not deselect a different unit.
-        if(Completed) OnLootCompleted.Broadcast(Guid);
-        OnLootClosed.Broadcast();
+        if (--*LocalCloses == 0) PendingLocalLootReleases.Remove(Guid);
+        return;
     }
+
+    if (PendingLootGuid == Guid && Loot.Guid != Guid)
+    {
+        PendingLootGuid = 0;
+        LastLootErrorGuid = Guid;
+        LastLootError = 255;
+        ++LootErrorRevision;
+    }
+
+    if (Released && Loot.Open && Guid == Loot.Guid)
+        ReleaseActiveLootSource();
 }
 
 void FWowPacketHandler::HandleItemPushResult(FPacketReader& R)

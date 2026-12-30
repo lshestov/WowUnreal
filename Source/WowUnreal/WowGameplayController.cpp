@@ -882,14 +882,12 @@ void AWowGameplayController::BindEntityEvents()
 			}
 		});
 
-    ConnectionManager->PacketHandler.OnLootCompleted.AddWeakLambda(this,[this](uint64 Guid)
+    ConnectionManager->PacketHandler.OnLootSourceReleased.AddWeakLambda(this, [this](uint64 Guid)
     {
-        const auto* Unit=ConnectionManager->PacketHandler.EntityManager.Find(Guid);
-        if(Unit && Unit->IsUnit() && !Unit->IsPlayer() && Unit->GetHealth()==0 &&
-            uint64(ConnectionManager->GetTargetGuid())==Guid)
-        {
+        if (!ConnectionManager || uint64(ConnectionManager->GetTargetGuid()) != Guid) return;
+        const auto* Unit = ConnectionManager->PacketHandler.EntityManager.Find(Guid);
+        if (Unit && Unit->IsUnit() && Unit->GetHealth() <= 0)
             SetTarget(0);
-        }
     });
 
 	ConnectionManager->PacketHandler.OnVendorOpened.AddLambda(
@@ -1427,6 +1425,14 @@ void AWowGameplayController::OnEntityUpdated(const FWowEntity& Entity)
 
 	if (Entity.IsGameObject()) SyncGameObjectVisual(static_cast<const FWowGameObjectEntity&>(Entity));
 
+    if (Entity.IsUnit())
+    {
+        if (Entity.GetField(UnitField::DYNAMIC_FLAGS) & WowDynFlags::DEAD)
+            HandleTargetDeath(Entity);
+        else if (Entity.GetHealth() > 0 && Entity.GetFieldByte(UnitField::BYTES_1, 0) != WowStandState::DEAD)
+            TargetDeathGuids.Remove(Entity.Guid);
+    }
+
 	const uint64 LocalGuid = ConnectionManager->PacketHandler.EntityManager.LocalPlayerGuid;
 
 	// Track health changes for combat log and death detection.
@@ -1890,7 +1896,7 @@ void AWowGameplayController::PrepareCharacterSelect()
     }
     for(auto& Pair:SpawnedEntityActors) if(IsValid(Pair.Value)) Pair.Value->Destroy();
     RemoveUnitNameLayer();
-    SpawnedEntityActors.Reset(); UnitOverheads.Reset(); NextOverheadUpdate = 0; DeadEntityGuids.Reset();
+    SpawnedEntityActors.Reset(); UnitOverheads.Reset(); NextOverheadUpdate = 0; DeadEntityGuids.Reset(); TargetDeathGuids.Reset();
     PosedGameObjectSelections.Reset();
     TransportSurfaceGuids.Reset();
     TransportPlayback.Reset();
@@ -3040,6 +3046,24 @@ void AWowGameplayController::OnEntityCreated(const FWowEntity& Entity)
 	if (!SpawnedEntityActors.Contains(Entity.Guid)) SpawnEntityModel(Entity);
 }
 
+void AWowGameplayController::HandleTargetDeath(const FWowEntity& Unit)
+{
+    const uint64 Guid = Unit.Guid;
+    bool bAlreadyHandled = false;
+    TargetDeathGuids.Add(Guid, &bAlreadyHandled);
+    if (bAlreadyHandled || !ConnectionManager || uint64(ConnectionManager->GetTargetGuid()) != Guid) return;
+
+    const uint32 DynamicFlags = Unit.GetField(UnitField::DYNAMIC_FLAGS);
+    const bool bMember = ConnectionManager->PacketHandler.IsGroupMemberOrPet(Guid);
+    const bool bKeepTarget = (DynamicFlags & WowDynFlags::DEAD) && bMember;
+    UE_LOG(LogWowGameplay, Log, TEXT("Target death flags=0x%08x memberOrPet=%d keep=%d"),
+        DynamicFlags, bMember, bKeepTarget);
+    ConnectionManager->CancelAutoRepeat();
+    // Stopping the repeat publishes a Lua event that can change selection.
+    if (!bKeepTarget && ConnectionManager && uint64(ConnectionManager->GetTargetGuid()) == Guid)
+        SetTarget(0);
+}
+
 void AWowGameplayController::OnEntityDeath(uint64 Guid)
 {
 	UE_LOG(LogWowGameplay, Log, TEXT("Entity %llu died"), Guid);
@@ -3050,15 +3074,9 @@ void AWowGameplayController::OnEntityDeath(uint64 Guid)
 	// Track as dead/lootable
 	DeadEntityGuids.Add(Guid);
 
-    // Deselect the dying creature once; it remains in the world and can be
-    // deliberately selected again for looting. Players remain targetable for
-    // resurrection. The connection owns the newest selection, including Lua
-    // changes that have not yet reached this controller's next tick.
-    if(ConnectionManager && uint64(ConnectionManager->GetTargetGuid())==Guid)
-    {
-        const auto* Unit=ConnectionManager->PacketHandler.EntityManager.Find(Guid);
-        if(Unit && Unit->IsUnit() && !Unit->IsPlayer()) SetTarget(0);
-    }
+    if (ConnectionManager)
+        if (const auto* Unit = ConnectionManager->PacketHandler.EntityManager.Find(Guid); Unit && Unit->IsUnit())
+            HandleTargetDeath(*Unit);
 
 	// Stop any active spline movement — dead entities don't walk
 	if (ConnectionManager)
@@ -3127,6 +3145,7 @@ void AWowGameplayController::OnEntityDestroyed(uint64 Guid)
 	NpcReferenceFeet.Remove(Guid);
     RemotePlayerSpawnFloorOffsets.Remove(Guid);
     DeadEntityGuids.Remove(Guid);
+    TargetDeathGuids.Remove(Guid);
 
 	TObjectPtr<AActor>* ActorPtr = SpawnedEntityActors.Find(Guid);
 	if (ActorPtr && *ActorPtr)

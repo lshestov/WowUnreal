@@ -60,6 +60,7 @@ private:
     friend class FWowWorldSocketIdleProbeTest;
     friend class FIdleWowWorldSocketLifetimeTest;
     friend class FIdleWowCorpseLootInteractionTest;
+    friend class FIdleWowTargetLifecycleTest;
     friend class FIdleWowNativeBindingsTest;
     friend class FIdleWowPartyInvitePacketTest;
     friend class FWowBagItemOpeningTest;
