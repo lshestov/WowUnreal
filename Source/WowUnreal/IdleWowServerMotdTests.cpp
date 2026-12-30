@@ -35,10 +35,14 @@ bool FWowServerMotdTest::RunTest(const FString&)
         local listener = CreateFrame('Frame', nil, UIParent)
         listener:RegisterEvent('CHAT_MSG_SYSTEM')
         listener:RegisterEvent('KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATED')
+        listener:RegisterEvent('KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATE')
         listener:SetScript('OnEvent', function(_, event, message, sender, language, channel, target, flags)
             if event == 'CHAT_MSG_SYSTEM' then
                 assert(sender == '' and language == '' and channel == '' and target == '' and flags == 'MOTD')
                 chat[#chat + 1] = message
+            elseif event == 'KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATE' then
+                frameXmlNotices = (frameXmlNotices or 0) + 1
+                assert(frameXmlNotices == notices and cached == KBSystem_GetMOTD())
             else
                 notices = notices + 1
                 cached = KBSystem_GetMOTD()
@@ -66,7 +70,7 @@ bool FWowServerMotdTest::RunTest(const FString&)
     UI->SetConnectionManager(Connection.Get());
     CheckLua(TEXT("Ready chat gets two ordered lines once, and the Knowledge Base sees them joined"), TEXT(R"lua(
         assert(#chat == 2 and chat[1] == firstLine and chat[2] == secondLine)
-        assert(notices == 1 and linesWhenNotified == 2 and cached == firstLine..'\n'..secondLine)
+        assert(notices == 1 and frameXmlNotices == 1 and linesWhenNotified == 2 and cached == firstLine..'\n'..secondLine)
     )lua"));
 
     TArray<uint8> Invalid = Packet;
@@ -100,7 +104,7 @@ bool FWowServerMotdTest::RunTest(const FString&)
     UI->DispatchPendingServerMotd();
     CheckLua(TEXT("A new session gets the same welcome once and no text leaks from the previous session"), TEXT(R"lua(
         assert(#chat == 4 and chat[3] == firstLine and chat[4] == secondLine)
-        assert(notices == 3 and linesWhenNotified == 4 and cached == firstLine..'\n'..secondLine)
+        assert(notices == 3 and frameXmlNotices == 3 and linesWhenNotified == 4 and cached == firstLine..'\n'..secondLine)
     )lua"));
     return true;
 }

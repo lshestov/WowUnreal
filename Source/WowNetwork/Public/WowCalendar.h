@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Formats/Dbc/WowHolidayDbc.h"
 
 struct FWowCalendarInvite
 {
@@ -69,6 +70,8 @@ struct WOWNETWORK_API FWowCalendar
     uint32 Pending = 0;
     TArray<FWowCalendarEvent> Events;
     TArray<FWowCalendarLockout> Lockouts;
+    TMap<uint32, FWowHolidayOverride> HolidayOverrides;
+    uint64 HolidayRevision = 0;
     uint64 SelectedLockout = 0;
     TOptional<FDateTime> DisplayMonth;
     TOptional<FWowCalendarEvent> Details;

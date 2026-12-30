@@ -1098,7 +1098,7 @@ The additional XML sample now resolves 11 of 12 named handlers.
 A separate negative control on F6C562E37FF5 opened Help with the stock
 micro button. The panel and the Stuck page appeared but HelpFrame.lua
 line 61 and KnowledgeBaseFrame.lua line 48 raised Lua errors. The
-existing GetGMTicket stub also returns without querying the realm.
+GetGMTicket stub on that build also returned without querying the realm.
 The stock /ginfo handler reached a missing GuildInfo in ChatFrame.lua
 line 1921. Both negative controls are excluded from the passing counts.
 
@@ -1154,6 +1154,77 @@ two realm sessions completed 80. The direct-call inventory over 2,796
 source fragments went from 186 to 183 globals without a function in
 the offline snapshot. The generic method probe went from 54 to 52.
 Those inventories include conditional and specialized receivers.
+
+### Help, ticket status and Auto-Unstuck
+
+[384](../Scripts/Verification/384-help-offline.json) uses the Help
+micro button. The project has no Knowledge Base provider. Setup, query
+and article operations deliver the corresponding load failure on the
+UI tick. Duplicate requests of one kind in that tick coalesce. Top
+Issues retries setup, the error is localized and Cancel and Escape
+still work. The server message fires both the 12340 event table's
+KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATED and KnowledgeBaseFrame.lua's
+KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATE once, after chat delivery.
+An empty FontString returns nil while a cleared EditBox returns an
+empty string. Report Lag displays a localized unavailable dialog until
+the reporting service and its constants are bound.
+
+[385](../Scripts/Verification/385-auto-unstuck.json) and
+[386](../Scripts/Verification/386-auto-unstuck-fallback.json) select a
+friendly NPC and use the stock Help button. The explicit empty target
+mask keeps that selection out of the spell request. The learned spell has effect 84 in its
+first slot, which selects 7355 on this realm. A ready Hearthstone
+permits travel from Goldshire to the bind point in Northshire. An
+unavailable Hearthstone gives a short local displacement. The Windows control measured 551.67 and 5.00 yards
+respectively. A second attempt produces the localized ability cooldown message without
+moving the player or creating a combat log entry.
+
+[387](../Scripts/Verification/387-ticket.json) is **only for an isolated
+disposable realm**. The player requests a reply, cancels a draft edit,
+saves a change and declines and then accepts the confirmation to abandon.
+The realm retains a closed ticket in memory. Stop this world and
+discard its database copy after verification. Never run this scenario
+on a shared realm.
+
+The client reads status and the current ticket independently. A write
+requires the matching displayed revision. Creation and editing require
+an enabled queue. The request includes the current map and position
+and two zero counts for chat history. No previous chat or private
+messages are attached. Acknowledgements for creation and editing are
+followed by a fresh snapshot. The editor covers switching queue status
+while composing, stale revisions, a GM response split within UTF-8,
+follow-up, resolution, the survey signal, malformed replies and session
+reset. Survey questions and submission, a real Knowledge Base service
+and the lag-report packet remain separate work.
+
+### Calendar holidays
+
+[388](../Scripts/Verification/388-calendar-holidays.json) combines the
+three enUS holiday tables with the schedules from the realm. As in
+12340, a nonempty holiday list in SMSG_CALENDAR_SEND_CALENDAR
+replaces the previous overrides. A zero count for the same player
+keeps the previous list. A malformed packet cannot partly update
+the calendar. A new session starts with the local schedule.
+
+The December 2026 and January 2027 controls expect Winter Veil through
+January 1. The next day has the Kalu'ak Fishing Derby at 14:00.
+Darkmoon Faire runs from January 3 through January 9 after two hidden
+setup days. On February 8 the server supplies Love is in the Air beyond
+the dates in the original file. The fishing card opens with local
+artwork and description, with no request for a player event.
+Changing the weekly and Darkmoon filters independently preserves the
+other rows. The earlier month and clock controls now count holiday
+rows separately from invitations and raid lockouts.
+
+This client uses region 1 with no extra timezone adjustment. The
+calendar packet omits both settings. The tests cover the enUS client
+and this realm's schedule. They do not check NPC availability during
+the holidays or the separate raid reset list.
+
+On Windows Development FC8F4F3B8D58 the inventory of 2,796 interface
+fragments now reports 170 globals without functions, down from 183.
+This includes conditional calls and optional services. A working
+failure callback for a missing service counts as a function here.
 
 ## Remaining compatibility work
 

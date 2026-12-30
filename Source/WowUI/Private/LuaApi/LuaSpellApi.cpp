@@ -732,6 +732,12 @@ int WowLuaApi::PushCursorSpellInfo(lua_State* L, uint32 SpellId)
 void WowLuaApi::RegisterSpellApi(lua_State* L)
 {
     RegisterSpell(L, "GetSpellInfo", SpellInfo);
+    RegisterSpell(L, "Stuck", [](lua_State* State) -> int
+    {
+        const auto* Context = GetContext(State);
+        if (Context && Context->ConnectionManager) Context->ConnectionManager->RequestUnstuck();
+        return 0;
+    });
     RegisterSpell(L, "IsPossessBarVisible", [](lua_State* S) -> int
     {
         lua_pushboolean(S, ShowsPossessionBar(FindPossessionSpell(S)));

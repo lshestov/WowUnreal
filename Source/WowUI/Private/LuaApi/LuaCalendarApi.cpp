@@ -4,6 +4,7 @@
 #include "WowFrameManager.h"
 #include "WowLuaVM.h"
 #include "Formats/Dbc/DbcStore.h"
+#include "Formats/Dbc/WowHolidayDbc.h"
 
 #if __has_include("lua.h")
 extern "C" {
@@ -11,8 +12,37 @@ extern "C" {
 #include "lauxlib.h"
 }
 
+// DBC occurrences and selections live with this Lua UI. The network owns only server overrides.
+struct FWowCalendarHolidayUi
+{
+    struct FSelection
+    {
+        uint32 Id;
+        int32 Stage;
+        FDateTime Start;
+        FDateTime Date;
+    };
+
+    const FWowPacketHandler* Source = nullptr;
+    uint64 Revision = 0;
+    FDateTime Today;
+    uint8 Faction = 0;
+    TMap<FDateTime, TArray<FWowHolidayOccurrence>> Months;
+    TOptional<FDateTime> OfflineMonth;
+    TOptional<FSelection> Selected;
+    TOptional<FSelection> Context;
+};
+
 namespace
 {
+FWowCalendarHolidayUi* CalendarHolidayUi(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    if (!Context) return nullptr;
+    if (!Context->CalendarHolidays) Context->CalendarHolidays = MakeShared<FWowCalendarHolidayUi>();
+    return Context->CalendarHolidays.Get();
+}
+
 FWowPacketHandler* CalendarPackets(lua_State* L)
 {
     const auto* Context = WowLuaApi::GetContext(L);
@@ -102,26 +132,6 @@ uint64 ContextEventId(lua_State* L)
     return Context ? Context->CalendarContextEvent : 0;
 }
 
-int PushCalendarEventIndex(lua_State* L, uint64 EventId)
-{
-    const auto* P = CalendarPackets(L);
-    if (!P || !EventId) return 0;
-    const auto First = P->Calendar.Month(P->CalendarToday());
-    FDateTime Last;
-    int32 Index = 0;
-    for (const auto& Event : P->Calendar.Events)
-    {
-        if (Last != Event.Start.GetDate()) { Last = Event.Start.GetDate(); Index = 0; }
-        ++Index;
-        if (Event.Id != EventId) continue;
-        lua_pushinteger(L, (Last.GetYear() - First.GetYear()) * 12 + Last.GetMonth() - First.GetMonth());
-        lua_pushinteger(L, Last.GetDay());
-        lua_pushinteger(L, Index);
-        return 3;
-    }
-    return 0;
-}
-
 int CalendarWeekday(FDateTime Day)
 {
     // Lua starts with Sunday at one. UE starts with Monday at zero.
@@ -144,26 +154,219 @@ int CalendarPending(lua_State* L)
     return 1;
 }
 
-FDateTime CalendarMonth(lua_State* L)
+FDateTime CalendarMonth(lua_State* L, int32 Offset)
 {
-    const auto* P = CalendarPackets(L);
-    const int32 Offset = int32(lua_tointeger(L, 1));
-    return P ? P->Calendar.Month(P->CalendarToday(), Offset) : FWowCalendar().Month(FDateTime::Today(), Offset);
+    if (const auto* P = CalendarPackets(L)) return P->Calendar.Month(P->CalendarToday(), Offset);
+    FWowCalendar Local;
+    if (const auto* Ui = CalendarHolidayUi(L)) Local.DisplayMonth = Ui->OfflineMonth;
+    return Local.Month(FDateTime::Today(), Offset);
 }
 
-bool ShowCalendarLockouts(lua_State* L)
+FDateTime CalendarMonth(lua_State* L)
+{
+    return CalendarMonth(L, int32(lua_tointeger(L, 1)));
+}
+
+void SetCalendarMonth(lua_State* L, FDateTime Month)
+{
+    if (auto* P = CalendarPackets(L)) P->Calendar.DisplayMonth = Month;
+    else if (auto* Ui = CalendarHolidayUi(L)) Ui->OfflineMonth = Month;
+}
+
+struct FCalendarDayRow
+{
+    const FWowCalendarEvent* Event = nullptr;
+    const FWowCalendarLockout* Lockout = nullptr;
+    const FWowHolidayOccurrence* Holiday = nullptr;
+    int32 SequenceIndex = 0;
+    int32 SequenceLength = 1;
+
+    int32 SequenceKind() const
+    {
+        if (SequenceLength <= 1) return 4;
+        if (!SequenceIndex) return 1;
+        return SequenceIndex + 1 == SequenceLength ? 2 : 3;
+    }
+
+    FDateTime HolidayTime() const
+    {
+        const auto Start = Holiday->Start;
+        const auto End = Holiday->End;
+        if (SequenceKind() == 2)
+            return End == End.GetDate() ? End - FTimespan::FromMinutes(1) : End;
+        return Start == Start.GetDate() ? Start + FTimespan::FromMinutes(1) : Start;
+    }
+};
+
+using FCalendarDayRows = TArray<FCalendarDayRow, TInlineAllocator<16>>;
+
+bool CalendarFilter(lua_State* L, const char* Name)
 {
     lua_getglobal(L, "GetCVarBool");
-    lua_pushliteral(L, "calendarShowLockouts");
+    lua_pushstring(L, Name);
     lua_call(L, 1, 1);
     const bool bShow = lua_toboolean(L, -1) != 0;
     lua_pop(L, 1);
     return bShow;
 }
 
-const FWowCalendarLockout* CalendarLockoutAt(lua_State* L, const FWowPacketHandler& P)
+uint8 CalendarFaction(lua_State* L, const FWowPacketHandler* P)
 {
-    return ShowCalendarLockouts(L) ? P.Calendar.FindLockout(CalendarMonth(L), lua_tointeger(L, 2), lua_tointeger(L, 3)) : nullptr;
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Entities = P ? &P->EntityManager : Context ? Context->EntityManager : nullptr;
+    const auto* Player = Entities ? Entities->GetLocalPlayer() : nullptr;
+    const uint8 Race = Player ? Player->GetRaceId() : 0;
+    switch (Race)
+    {
+    case 1: case 3: case 4: case 7: case 11: return 1;
+    case 2: case 5: case 6: case 8: case 10: return 2;
+    default: return 3;
+    }
+}
+
+const TArray<FWowHolidayOccurrence>& HolidaysInMonth(lua_State* L, FWowCalendarHolidayUi& Ui,
+    const FWowPacketHandler* P, FDateTime Month)
+{
+    const uint64 Revision = P ? P->Calendar.HolidayRevision : 0;
+    const FDateTime Today = P ? P->CalendarToday() : FDateTime::Today();
+    const uint8 Faction = CalendarFaction(L, P);
+    if (Ui.Source != P || Ui.Revision != Revision || Ui.Today != Today || Ui.Faction != Faction)
+    {
+        Ui.Source = P;
+        Ui.Revision = Revision;
+        Ui.Today = Today;
+        Ui.Faction = Faction;
+        Ui.Months.Reset();
+    }
+    if (const auto* Cached = Ui.Months.Find(Month)) return *Cached;
+    if (Ui.Months.Num() >= 3) Ui.Months.Reset();
+
+    const FDateTime End = FWowCalendar().Month(Month, 1);
+    static const TMap<uint32, FWowHolidayOverride> NoOverrides;
+    // The local client data uses enUS. The calendar packet provides no region or UTC offset.
+    constexpr uint8 Region = 1;
+    constexpr int32 TimezoneMinutes = 0;
+    return Ui.Months.Add(Month, FDbcStore::Get().Holidays().GetOccurrences(
+        Month, End, Today, Region, Faction, TimezoneMinutes, P ? P->Calendar.HolidayOverrides : NoOverrides));
+}
+
+FCalendarDayRows CalendarRowsOn(lua_State* L, FDateTime Date)
+{
+    FCalendarDayRows Rows;
+    const auto* P = CalendarPackets(L);
+    auto* Ui = CalendarHolidayUi(L);
+    if (P)
+        for (const auto& Event : P->Calendar.Events)
+            if (Event.Start.GetDate() == Date) Rows.Add({&Event});
+
+    // 12340 sorts player/guild events first, then holidays, then raid rows.
+    const bool Filters[] = {
+        CalendarFilter(L, "calendarShowWeeklyHolidays"),
+        CalendarFilter(L, "calendarShowDarkmoon"),
+        CalendarFilter(L, "calendarShowBattlegrounds"),
+    };
+    const bool bShowLockouts = P && !P->Calendar.Lockouts.IsEmpty() && CalendarFilter(L, "calendarShowLockouts");
+    const int32 FirstHoliday = Rows.Num();
+    if (Ui)
+    {
+        const auto Month = FDateTime(Date.GetYear(), Date.GetMonth(), 1);
+        for (const auto& Holiday : HolidaysInMonth(L, *Ui, P, Month))
+        {
+            if (Holiday.FilterType >= 0 && Holiday.FilterType < int32(UE_ARRAY_COUNT(Filters)) && !Filters[Holiday.FilterType]) continue;
+            const auto First = Holiday.Start.GetDate();
+            if (Holiday.End <= Holiday.Start || Date < First) continue;
+            const auto Last = (Holiday.End - FTimespan(1)).GetDate();
+            if (Date > Last) continue;
+            Rows.Add({nullptr, nullptr, &Holiday, (Date - First).GetDays(), (Last - First).GetDays() + 1});
+        }
+    }
+
+    if (Rows.Num() - FirstHoliday > 1)
+    {
+        MakeArrayView(Rows.GetData() + FirstHoliday, Rows.Num() - FirstHoliday).StableSort(
+            [](const FCalendarDayRow& A, const FCalendarDayRow& B)
+            {
+                if (A.Holiday->Priority != B.Holiday->Priority) return A.Holiday->Priority > B.Holiday->Priority;
+                if (A.SequenceKind() != B.SequenceKind()) return A.SequenceKind() < B.SequenceKind();
+                if (A.HolidayTime() != B.HolidayTime()) return A.HolidayTime() < B.HolidayTime();
+                const int32 NameOrder = A.Holiday->Name.Compare(B.Holiday->Name, ESearchCase::IgnoreCase);
+                if (NameOrder) return NameOrder < 0;
+                if (A.Holiday->Id != B.Holiday->Id) return A.Holiday->Id < B.Holiday->Id;
+                return A.Holiday->Stage < B.Holiday->Stage;
+            });
+    }
+    if (bShowLockouts)
+        for (const auto& Lockout : P->Calendar.Lockouts)
+            if (Lockout.Reset.GetDate() == Date) Rows.Add({nullptr, &Lockout});
+    return Rows;
+}
+
+TOptional<FDateTime> CalendarDay(lua_State* L)
+{
+    const auto First = CalendarMonth(L);
+    const auto Day = lua_tointeger(L, 2);
+    if (Day < 1 || Day > FDateTime::DaysInMonth(First.GetYear(), First.GetMonth())) return {};
+    return First + FTimespan::FromDays(Day - 1);
+}
+
+FCalendarDayRow CalendarRowAt(lua_State* L)
+{
+    const auto Day = CalendarDay(L);
+    const auto Index = lua_tointeger(L, 3);
+    if (!Day || Index < 1) return {};
+    const auto Rows = CalendarRowsOn(L, *Day);
+    return Index <= Rows.Num() ? Rows[int32(Index - 1)] : FCalendarDayRow{};
+}
+
+int PushCalendarRowIndex(lua_State* L, FDateTime Date, int32 Index)
+{
+    const auto First = CalendarMonth(L, 0);
+    lua_pushinteger(L, (Date.GetYear() - First.GetYear()) * 12 + Date.GetMonth() - First.GetMonth());
+    lua_pushinteger(L, Date.GetDay());
+    lua_pushinteger(L, Index + 1);
+    return 3;
+}
+
+int PushCalendarEventIndex(lua_State* L, uint64 EventId)
+{
+    const auto* P = CalendarPackets(L);
+    if (!P || !EventId) return 0;
+    const auto* Event = P->Calendar.Events.FindByPredicate([EventId](const auto& Row) { return Row.Id == EventId; });
+    if (!Event) return 0;
+    const auto Date = Event->Start.GetDate();
+    const auto Rows = CalendarRowsOn(L, Date);
+    const int32 Index = Rows.IndexOfByPredicate([Event](const auto& Row) { return Row.Event == Event; });
+    return Index != INDEX_NONE ? PushCalendarRowIndex(L, Date, Index) : 0;
+}
+
+FWowCalendarHolidayUi::FSelection HolidaySelection(const FWowHolidayOccurrence& Holiday, FDateTime Date)
+{
+    return {Holiday.Id, int32(Holiday.Stage), Holiday.Start, Date};
+}
+
+int PushCalendarHolidayIndex(lua_State* L, FWowCalendarHolidayUi::FSelection Selection)
+{
+    const auto Rows = CalendarRowsOn(L, Selection.Date);
+    const int32 Index = Rows.IndexOfByPredicate([&Selection](const auto& Row)
+    {
+        return Row.Holiday && Row.Holiday->Id == Selection.Id && int32(Row.Holiday->Stage) == Selection.Stage &&
+            Row.Holiday->Start == Selection.Start;
+    });
+    return Index != INDEX_NONE ? PushCalendarRowIndex(L, Selection.Date, Index) : 0;
+}
+
+const FWowCalendarEvent* CalendarEventAt(lua_State* L)
+{
+    return CalendarRowAt(L).Event;
+}
+
+void ClearCalendarHolidaySelection(lua_State* L)
+{
+    if (auto* Ui = CalendarHolidayUi(L))
+    {
+        Ui->Selected.Reset();
+        Ui->Context.Reset();
+    }
 }
 
 void PushLockoutName(lua_State* L, const FWowCalendarLockout& Lockout)
@@ -202,11 +405,31 @@ void PushCalendarBool(lua_State* L, bool Value)
 int CalendarDayEvent(lua_State* L)
 {
     const auto* P = CalendarPackets(L);
-    const auto* E = P ? P->Calendar.Find(CalendarMonth(L), lua_tointeger(L, 2), lua_tointeger(L, 3)) : nullptr;
-    if (!E)
+    const auto Row = CalendarRowAt(L);
+    if (Row.Holiday)
     {
-        const auto* Lockout = P ? CalendarLockoutAt(L, *P) : nullptr;
-        if (!Lockout) { lua_pushnil(L); return 1; }
+        const auto Time = Row.HolidayTime();
+        const char* Sequence = Row.SequenceKind() == 1 ? "START" : Row.SequenceKind() == 2 ? "END" :
+            Row.SequenceKind() == 3 ? "ONGOING" : "";
+        lua_pushstring(L, TCHAR_TO_UTF8(*Row.Holiday->Name));
+        lua_pushinteger(L, Time.GetHour());
+        lua_pushinteger(L, Time.GetMinute());
+        lua_pushliteral(L, "HOLIDAY");
+        lua_pushstring(L, Sequence);
+        lua_pushinteger(L, 0);
+        lua_pushstring(L, TCHAR_TO_UTF8(*Row.Holiday->Texture));
+        lua_pushliteral(L, "");
+        lua_pushinteger(L, 1);
+        lua_pushliteral(L, "");
+        lua_pushinteger(L, 0);
+        lua_pushinteger(L, 1);
+        lua_pushinteger(L, Row.SequenceIndex + 1);
+        lua_pushinteger(L, Row.SequenceLength);
+        lua_pushliteral(L, "");
+        return 15;
+    }
+    if (const auto* Lockout = Row.Lockout)
+    {
         PushLockoutName(L, *Lockout);
         lua_pushinteger(L, Lockout->Reset.GetHour());
         lua_pushinteger(L, Lockout->Reset.GetMinute());
@@ -222,6 +445,18 @@ int CalendarDayEvent(lua_State* L)
         lua_pushinteger(L, 1);
         lua_pushinteger(L, 1);
         PushLockoutDifficulty(L, *Lockout);
+        return 15;
+    }
+    const auto* E = Row.Event;
+    if (!E || !P)
+    {
+        lua_pushnil(L);
+        for (int32 Slot = 2; Slot <= 15; ++Slot)
+        {
+            if (Slot == 4 || Slot == 5 || Slot == 7 || Slot == 8 || Slot == 10 || Slot == 15)
+                lua_pushliteral(L, "");
+            else lua_pushinteger(L, 0);
+        }
         return 15;
     }
     lua_pushstring(L, TCHAR_TO_UTF8(*E->Title));
@@ -241,14 +476,6 @@ int CalendarDayEvent(lua_State* L)
     lua_pushinteger(L, 1);
     lua_pushliteral(L, "");
     return 15;
-}
-
-const FWowCalendarEvent* CalendarEventAt(lua_State* L, const FWowPacketHandler& P)
-{
-    const auto Day = lua_tointeger(L, 2);
-    const auto Index = lua_tointeger(L, 3);
-    if (Day < 1 || Day > 31 || Index < 1 || Index > P.Calendar.Events.Num()) return nullptr;
-    return P.Calendar.Find(CalendarMonth(L), int32(Day), int32(Index));
 }
 
 bool CanSubmitCalendarDraft(lua_State* L)
@@ -349,18 +576,16 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarSetAbsMonth", [](lua_State* S) -> int
     {
-        if (auto* P = CalendarPackets(S))
-        {
-            const int32 Month = lua_tointeger(S, 1);
-            const int32 Year = luaL_optinteger(S, 2, P->CalendarToday().GetYear());
-            if (Year >= 2000 && Year <= 2031 && Month >= 1 && Month <= 12)
-                P->Calendar.DisplayMonth = FDateTime(Year, Month, 1);
-        }
+        const auto* P = CalendarPackets(S);
+        const int32 Month = lua_tointeger(S, 1);
+        const int32 Year = luaL_optinteger(S, 2, (P ? P->CalendarToday() : FDateTime::Today()).GetYear());
+        if (Year >= 2000 && Year <= 2031 && Month >= 1 && Month <= 12)
+            SetCalendarMonth(S, FDateTime(Year, Month, 1));
         return 0;
     });
     lua_register(L, "CalendarSetMonth", [](lua_State* S) -> int
     {
-        if (auto* P = CalendarPackets(S)) P->Calendar.DisplayMonth = CalendarMonth(S);
+        SetCalendarMonth(S, CalendarMonth(S));
         return 0;
     });
     lua_register(L, "CalendarGetMonth", [](lua_State* S) -> int
@@ -374,44 +599,78 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarGetNumDayEvents", [](lua_State* S) -> int
     {
-        const auto* P = CalendarPackets(S);
-        const auto First = CalendarMonth(S);
-        const int32 Day = lua_tointeger(S, 2);
-        int32 Count = 0;
-        if (P && Day > 0 && Day <= FDateTime::DaysInMonth(First.GetYear(), First.GetMonth()))
-        {
-            const auto Date = First + FTimespan::FromDays(Day-1);
-            Count = P->Calendar.CountEventsOn(Date);
-            if (ShowCalendarLockouts(S))
-                for (const auto& Lockout : P->Calendar.Lockouts)
-                    if (Lockout.Reset.GetDate() == Date) ++Count;
-        }
-        lua_pushinteger(S, Count);
+        const auto Date = CalendarDay(S);
+        lua_pushinteger(S, Date ? CalendarRowsOn(S, *Date).Num() : 0);
         return 1;
     });
     lua_register(L, "CalendarGetFirstPendingInvite", [](lua_State* S) -> int
     {
-        const auto* P = CalendarPackets(S);
-        const auto First = CalendarMonth(S);
-        if (P) for (int32 Index = 1; ; ++Index)
+        const auto Date = CalendarDay(S);
+        if (Date)
         {
-            const auto* E = P->Calendar.Find(First, lua_tointeger(S, 2), Index);
-            if (!E) break;
-            if (E->Invitation && E->Invitation->IsPending()) { lua_pushinteger(S, Index); return 1; }
+            const auto Rows = CalendarRowsOn(S, *Date);
+            const int32 Index = Rows.IndexOfByPredicate([](const auto& Row)
+            {
+                return Row.Event && Row.Event->Invitation && Row.Event->Invitation->IsPending();
+            });
+            lua_pushinteger(S, Index + 1);
+            return 1;
         }
         lua_pushinteger(S, 0);
         return 1;
     });
     lua_register(L, "CalendarGetDayEvent", CalendarDayEvent);
+    lua_register(L, "CalendarGetHolidayInfo", [](lua_State* S) -> int
+    {
+        const auto Row = CalendarRowAt(S);
+        if (Row.Holiday)
+        {
+            lua_pushstring(S, TCHAR_TO_UTF8(*Row.Holiday->Name));
+            lua_pushstring(S, TCHAR_TO_UTF8(*Row.Holiday->Description));
+            lua_pushstring(S, TCHAR_TO_UTF8(*Row.Holiday->Texture));
+        }
+        else
+        {
+            lua_pushnil(S);
+            lua_pushnil(S);
+            lua_pushnil(S);
+        }
+        return 3;
+    });
     lua_register(L, "CalendarOpenEvent", [](lua_State* S) -> int
     {
-        if (auto* P = CalendarPackets(S))
+        const auto Row = CalendarRowAt(S);
+        auto* P = CalendarPackets(S);
+        if (Row.Holiday)
         {
-            if (const auto* E = P->Calendar.Find(CalendarMonth(S), lua_tointeger(S, 2), lua_tointeger(S, 3)))
+            if (P && (P->Calendar.HasPendingAction() || P->Calendar.DetailRequest)) return 0;
+            auto* Ui = CalendarHolidayUi(S);
+            auto* Context = WowLuaApi::GetContext(S);
+            if (!Ui || !Context) return 0;
+            const auto Date = CalendarDay(S);
+            if (!Date) return 0;
+            if (P)
+            {
+                P->Calendar.Selected = 0;
+                P->Calendar.Details.Reset();
+                P->Calendar.SelectedLockout = 0;
+            }
+            Ui->Selected = HolidaySelection(*Row.Holiday, *Date);
+            Ui->Context.Reset();
+            Context->CalendarDraft.Reset();
+            Context->CalendarContextEvent = 0;
+            Context->CalendarSelectedGuest = 0;
+            if (Context->EventSystem) Context->EventSystem->FireEvent(TEXT("CALENDAR_OPEN_EVENT"), {TEXT("HOLIDAY")});
+            return 0;
+        }
+        if (P)
+        {
+            if (const auto* E = Row.Event)
             {
                 const bool bWasViewingLockout = P->Calendar.SelectedLockout != 0;
                 if (P->QueryCalendarEvent(E->Id))
                 {
+                    ClearCalendarHolidaySelection(S);
                     if (auto* Context = WowLuaApi::GetContext(S))
                     {
                         Context->CalendarSelectedGuest = 0;
@@ -429,9 +688,10 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
                     }
                 }
             }
-            else if (const auto* Lockout = CalendarLockoutAt(S, *P))
+            else if (const auto* Lockout = Row.Lockout)
             {
                 if (P->Calendar.HasPendingAction() || P->Calendar.DetailRequest) return 0;
+                ClearCalendarHolidaySelection(S);
                 P->Calendar.Selected = 0;
                 P->Calendar.Details.Reset();
                 P->Calendar.SelectedLockout = Lockout->Id;
@@ -448,32 +708,26 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarGetEventIndex", [](lua_State* S) -> int
     {
+        if (const auto* Ui = CalendarHolidayUi(S); Ui && Ui->Selected)
+            return PushCalendarHolidayIndex(S, *Ui->Selected);
         const auto* P = CalendarPackets(S);
-        if (P && P->Calendar.SelectedLockout && ShowCalendarLockouts(S))
+        if (P && P->Calendar.SelectedLockout)
         {
-            const auto First = P->Calendar.Month(P->CalendarToday());
+            const uint64 Id = P->Calendar.SelectedLockout;
             for (const auto& Lockout : P->Calendar.Lockouts)
             {
-                if (Lockout.Id != P->Calendar.SelectedLockout) continue;
-                const FDateTime Date = Lockout.Reset.GetDate();
-                int32 Index = P->Calendar.CountEventsOn(Date) + 1;
-                for (const auto& Earlier : P->Calendar.Lockouts)
-                {
-                    if (Earlier.Id == Lockout.Id) break;
-                    if (Earlier.Reset.GetDate() == Date) ++Index;
-                }
-                lua_pushinteger(S, (Date.GetYear() - First.GetYear()) * 12 + Date.GetMonth() - First.GetMonth());
-                lua_pushinteger(S, Date.GetDay());
-                lua_pushinteger(S, Index);
-                return 3;
+                if (Lockout.Id != Id) continue;
+                const auto Date = Lockout.Reset.GetDate();
+                const auto Rows = CalendarRowsOn(S, Date);
+                const int32 Index = Rows.IndexOfByPredicate([Id](const auto& Row) { return Row.Lockout && Row.Lockout->Id == Id; });
+                return Index != INDEX_NONE ? PushCalendarRowIndex(S, Date, Index) : 0;
             }
         }
         return PushCalendarEventIndex(S, P ? P->Calendar.Selected : 0);
     });
     lua_register(L, "CalendarGetRaidInfo", [](lua_State* S) -> int
     {
-        const auto* P = CalendarPackets(S);
-        const auto* Lockout = P ? CalendarLockoutAt(S, *P) : nullptr;
+        const auto* Lockout = CalendarRowAt(S).Lockout;
         if (!Lockout) { lua_pushnil(S); return 1; }
         PushLockoutName(S, *Lockout);
         lua_pushliteral(S, "RAID_LOCKOUT");
@@ -486,6 +740,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     });
     lua_register(L, "CalendarCloseEvent", [](lua_State* S) -> int
     {
+        ClearCalendarHolidaySelection(S);
         if (auto* P = CalendarPackets(S)) { P->Calendar.Selected = 0; P->Calendar.SelectedLockout = 0; P->Calendar.Details.Reset(); }
         if (auto* Context = WowLuaApi::GetContext(S))
         {
@@ -523,6 +778,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     {
         const auto* P = LiveCalendarPackets(S);
         if (!P || !P->CanCreateCalendarEvent()) return RejectCalendarMutation(S);
+        ClearCalendarHolidaySelection(S);
         WowLuaApi::GetContext(S)->CalendarDraft.Emplace();
         return 0;
     });
@@ -660,15 +916,24 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     {
         if (auto* Context = WowLuaApi::GetContext(S))
         {
-            const auto* P = LiveCalendarPackets(S);
-            const auto* Event = P ? CalendarEventAt(S, *P) : nullptr;
-            Context->CalendarContextEvent = Event ? Event->Id : 0;
+            auto* Ui = CalendarHolidayUi(S);
+            const auto Row = CalendarRowAt(S);
+            const auto Date = CalendarDay(S);
+            if (Row.Holiday && Date) Ui->Context = HolidaySelection(*Row.Holiday, *Date);
+            else Ui->Context.Reset();
+            Context->CalendarContextEvent = Row.Event && LiveCalendarPackets(S) ? Row.Event->Id : 0;
         }
         return 0;
     });
-    lua_register(L, "CalendarContextGetEventIndex", [](lua_State* S) -> int { return PushCalendarEventIndex(S, ContextEventId(S)); });
+    lua_register(L, "CalendarContextGetEventIndex", [](lua_State* S) -> int
+    {
+        if (const auto* Ui = CalendarHolidayUi(S); Ui && Ui->Context)
+            return PushCalendarHolidayIndex(S, *Ui->Context);
+        return PushCalendarEventIndex(S, ContextEventId(S));
+    });
     lua_register(L, "CalendarContextEventGetCalendarType", [](lua_State* S) -> int
     {
+        if (const auto* Ui = CalendarHolidayUi(S); Ui && Ui->Context) { lua_pushliteral(S, "HOLIDAY"); return 1; }
         const auto* P = LiveCalendarPackets(S);
         const uint64 Id = ContextEventId(S);
         const auto* Event = P ? P->Calendar.Events.FindByPredicate([Id](const auto& Value) { return Value.Id == Id; }) : nullptr;
@@ -679,7 +944,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "CalendarContextEventCanEdit", [](lua_State* S) -> int
     {
         const auto* P = LiveCalendarPackets(S);
-        const auto* Event = P ? CalendarEventAt(S, *P) : nullptr;
+        const auto* Event = P ? CalendarEventAt(S) : nullptr;
         PushCalendarBool(S, Event && P->CanManageCalendarEvent(Event->Id) && !P->Calendar.HasPendingAction());
         return 1;
     });
@@ -694,13 +959,13 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
         const uint64 Id = ContextEventId(S);
         const auto* Event = lua_gettop(S) == 0
             ? P->Calendar.Events.FindByPredicate([Id](const auto& Row) { return Row.Id == Id; })
-            : CalendarEventAt(S, *P);
+            : CalendarEventAt(S);
         return CanLeaveCalendarInvite(*P, Event) && P->RemoveCalendarEvent(Event->Id) ? 0 : RejectCalendarMutation(S);
     });
     lua_register(L, "IdleWowCalendarCanLeave", [](lua_State* S) -> int
     {
         const auto* P = LiveCalendarPackets(S);
-        lua_pushboolean(S, P && CanLeaveCalendarInvite(*P, CalendarEventAt(S, *P)));
+        lua_pushboolean(S, P && CanLeaveCalendarInvite(*P, CalendarEventAt(S)));
         return 1;
     });
     lua_register(L, "IdleWowCalendarCanCreate", [](lua_State* S) -> int
@@ -712,7 +977,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "IdleWowCalendarCanRsvp", [](lua_State* S) -> int
     {
         const auto* P = LiveCalendarPackets(S);
-        const auto* Event = P ? CalendarEventAt(S, *P) : nullptr;
+        const auto* Event = P ? CalendarEventAt(S) : nullptr;
         lua_pushboolean(S, Event && P->CanRsvpCalendarEvent(Event->Id) && !P->Calendar.HasPendingAction());
         return 1;
     });
@@ -726,6 +991,7 @@ void WowLuaApi::RegisterCalendarApi(lua_State* L)
     lua_register(L, "CalendarEventGetCalendarType", [](lua_State* S) -> int
     {
         if (IsNewCalendarDraft(S)) { lua_pushliteral(S, "PLAYER"); return 1; }
+        if (const auto* Ui = CalendarHolidayUi(S); Ui && Ui->Selected) { lua_pushliteral(S, "HOLIDAY"); return 1; }
         const auto* P = CalendarPackets(S);
         if (!P || !P->Calendar.Details) return 0;
         lua_pushstring(S, TCHAR_TO_UTF8(P->Calendar.Details->CalendarType()));

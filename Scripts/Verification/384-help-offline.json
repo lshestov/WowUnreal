@@ -1,0 +1,188 @@
+{
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and UnitLevel('player') == 42 and HelpMicroButton and HelpMicroButton:IsVisible()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "assert(HelpFrame and not HelpFrame:IsShown() and KnowledgeBaseFrame)\nQAHelpFailures, QAHelpSuccesses = 0, 0\nlocal observer = CreateFrame(\"Frame\")\nobserver:RegisterEvent(\"KNOWLEDGE_BASE_SETUP_LOAD_FAILURE\")\nobserver:RegisterEvent(\"KNOWLEDGE_BASE_SETUP_LOAD_SUCCESS\")\nobserver:SetScript(\"OnEvent\", function(_, event)\n    if event == \"KNOWLEDGE_BASE_SETUP_LOAD_FAILURE\" then\n        QAHelpFailures = QAHelpFailures + 1\n    else\n        QAHelpSuccesses = QAHelpSuccesses + 1\n    end\nend)\nfunction QAHelpReady(n)\n    return HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible()\n        and KnowledgeBaseErrorFrame:IsVisible()\n        and KnowledgeBaseErrorFrameText:GetText() == KBASE_ERROR_LOAD_FAILURE\n        and KBASE_SETUP_LOADED == 0 and not KBSetup_IsLoaded()\n        and KnowledgeBaseFrameTopIssuesButton:IsEnabled() == 1\n        and QAHelpFailures == n and QAHelpSuccesses == 0\nend"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "label": "open-stock-help"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHelpReady(1)",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "local left,bottom,width,height = HelpFrame:GetRect()\nlocal parentLeft,parentBottom,parentWidth,parentHeight = UIParent:GetRect()\nassert(left and bottom and parentLeft and parentBottom and width > 500 and height > 400)\nassert(left >= parentLeft-1 and bottom >= parentBottom-1\n    and left+width <= parentLeft+parentWidth+1 and bottom+height <= parentBottom+parentHeight+1)\nlocal function inside(frame)\n    local x,y,w,h = frame:GetRect()\n    assert(x and y and w > 0 and h > 0 and x >= left-1 and y >= bottom-1\n        and x+w <= left+width+1 and y+h <= bottom+height+1, frame:GetName())\nend\ninside(KnowledgeBaseFrameCancel)\ninside(KnowledgeBaseFrameTopIssuesButton)\ninside(KnowledgeBaseErrorFrame)\nassert(not KnowledgeBaseMotdTextFrame:IsShown() and not KnowledgeBaseServerMessageTextFrame:IsShown())\nassert(not KnowledgeBaseMotdLabel:IsShown() and not KnowledgeBaseServerMessageLabel:IsShown())\nassert(KnowledgeBaseFrameSearchButton:IsEnabled() == 0)\nassert(KnowledgeBaseFrameCategoryDropDownButton:IsEnabled() == 0\n    and KnowledgeBaseFrameSubCategoryDropDownButton:IsEnabled() == 0)\nassert(KnowledgeBaseArticleListFramePreviousButton:IsEnabled() == 0\n    and KnowledgeBaseArticleListFrameNextButton:IsEnabled() == 0)\nassert(not KnowledgeBaseArticleListFrame:IsShown() and not KnowledgeBaseArticleScrollFrame:IsShown())\nassert(HelpFrame.back == KnowledgeBaseFrameCancel and KBSystem_GetServerNotice() == nil)\nprint('QA_HELP29_LAYOUT '..width..' '..height)"
+    },
+    {
+      "op": "capture",
+      "name": "01-help-kb-unavailable",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameTopIssuesButton",
+      "label": "retry-stock-top-issues"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHelpReady(2) and KBASE_CURRENT_PAGE == 1 and KBASE_SEARCH_PERFORMED == 0",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameStuck",
+      "label": "open-stock-character-stuck"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameStuck:IsVisible() and HelpFrameStuckStuck:IsVisible() and not KnowledgeBaseFrame:IsShown()",
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "02-help-character-stuck",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameStuckCancel",
+      "label": "return-from-stuck"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHelpReady(3) and not HelpFrameStuck:IsShown()",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameLag",
+      "label": "open-stock-report-lag"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameLag:IsVisible() and not KnowledgeBaseFrame:IsShown()",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameLagLoot",
+      "label": "reject-unavailable-lag-report"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameLag:IsVisible() and StaticPopup_Visible('IDLEWOW_LAG_REPORT_UNAVAILABLE') and not StaticPopup_Visible('LAG_SUCCESS')",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "local popup = _G[StaticPopup_Visible('IDLEWOW_LAG_REPORT_UNAVAILABLE')]; assert(popup and _G[popup:GetName()..'Text']:GetText() == ERR_SYSTEM_DISABLED); print('QA_HELP29_LAG_UNAVAILABLE')"
+    },
+    {
+      "op": "capture",
+      "name": "03-help-lag-unavailable",
+      "timeout": 6
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameLag:IsVisible() and not StaticPopup_Visible('IDLEWOW_LAG_REPORT_UNAVAILABLE')",
+      "timeout": 6
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHelpReady(4) and not HelpFrameLag:IsShown()",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameEditBox",
+      "label": "focus-stock-search-box"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "KnowledgeBaseFrameEditBox:HasFocus()",
+      "timeout": 6
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHelpReady(4) and not KnowledgeBaseFrameEditBox:HasFocus()",
+      "timeout": 6
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsShown() and not KnowledgeBaseFrame:IsShown() and not GameMenuFrame:IsShown()",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "label": "reopen-stock-help"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAHelpReady(5) and HelpFrame.back == KnowledgeBaseFrameCancel",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameCancel",
+      "label": "close-stock-help-cancel"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsShown() and not KnowledgeBaseFrame:IsShown() and QAHelpFailures == 5 and QAHelpSuccesses == 0",
+      "timeout": 6
+    }
+  ]
+}

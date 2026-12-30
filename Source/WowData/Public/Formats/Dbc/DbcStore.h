@@ -39,6 +39,7 @@
 #include "Formats/Dbc/CharStartOutfitDbc.h"
 #include "Formats/Dbc/CharacterCreationDbc.h"
 #include "Formats/Dbc/BarberShopDbc.h"
+#include "Formats/Dbc/WowHolidayDbc.h"
 #include "Formats/Dbc/TaxiNodesDbc.h"
 #include "Formats/Dbc/ItemUiDbc.h"
 #include "Formats/Dbc/MapUiDbc.h"
@@ -132,6 +133,7 @@ public:
     FCharStartOutfitDbc& CharStartOutfit() { return CharStartOutfitDbc; }
     const FCharacterCreationDbc& CharacterCreation() const { return CharacterCreationDbc; }
     const FBarberShopDbc& BarberShop() const { return BarberShopDbc; }
+    const FWowHolidayDbc& Holidays() const { return HolidayDbc; }
     FTaxiNodesDbc& TaxiNodes() { return TaxiNodesDbc; }
 
     const FMapDbc& Maps() const { return MapDbc; }
@@ -184,6 +186,7 @@ public:
 private:
     FCharacterCreationDbc CharacterCreationDbc;
     FBarberShopDbc BarberShopDbc;
+    FWowHolidayDbc HolidayDbc;
     FMapDbc MapDbc;
     FAreaTableDbc AreaTableDbc;
     FLightDbc LightDbc;

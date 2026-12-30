@@ -60,7 +60,7 @@
     },
     {
       "op": "lua",
-      "code": "local m,y,n,w=CalendarGetMonth(); assert(m==12 and y==2026 and n==31 and w==3 and QACalEvents.CALENDAR_UPDATE_EVENT_LIST==1); assert(CalendarGetNumDayEvents(0,30)==0 and CalendarGetNumDayEvents(0,32)==0 and CalendarGetDayEvent(1,1,1)=='New Year'); QACalCell(31,'Last Day',true)"
+      "code": "function QAOnlyHolidays(day,expected) local found=0; for i=1,CalendarGetNumDayEvents(0,day) do local title,_,_,kind=CalendarGetDayEvent(0,day,i); assert(kind=='HOLIDAY' and title and title~=''); if title==expected then found=found+1 end end; return found==1 end; local m,y,n,w=CalendarGetMonth(); assert(m==12 and y==2026 and n==31 and w==3 and QACalEvents.CALENDAR_UPDATE_EVENT_LIST==1); assert(QAOnlyHolidays(30,'Feast of Winter Veil') and CalendarGetNumDayEvents(0,32)==0 and CalendarGetDayEvent(1,1,1)=='New Year'); QACalCell(31,'Last Day',true)"
     },
     {
       "op": "capture",
@@ -72,7 +72,7 @@
     },
     {
       "op": "lua",
-      "code": "local m,y,n,w=CalendarGetMonth(); assert(m==1 and y==2027 and n==31 and w==6); assert(CalendarMonthName:GetText()==MONTH_JANUARY and tonumber(CalendarYearName:GetText())==2027); assert(CalendarGetNumDayEvents(0,2)==0 and CalendarGetDayEvent(-1,31,1)=='Last Day'); QACalCell(1,'New Year',false)"
+      "code": "local m,y,n,w=CalendarGetMonth(); assert(m==1 and y==2027 and n==31 and w==6); assert(CalendarMonthName:GetText()==MONTH_JANUARY and tonumber(CalendarYearName:GetText())==2027); assert(QAOnlyHolidays(2,\"Kalu'ak Fishing Derby\") and CalendarGetDayEvent(-1,31,1)=='Last Day'); QACalCell(1,'New Year',false)"
     },
     {
       "op": "capture",

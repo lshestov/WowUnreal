@@ -99,10 +99,10 @@ bool FCombatOrdinaryPetSpellResults::RunTest(const FString&)
     TestTrue(TEXT("Provide distinct localized error strings"), Fixture.Lua.ExecuteString(TEXT(
         "ERR_PET_SPELL_OUT_OF_RANGE='Pet range failure'; SPELL_FAILED_OUT_OF_RANGE='Generic range failure'; "
         "PETTAME_DEAD='Revive the pet first'; ERR_TAME_FAILED='Tame error: %s'")));
-    Handler.OnPetCastFailureMessage.BindLambda([&](const FWowCombatEntry& Failure)
+    Handler.OnDirectCastFailureMessage.BindLambda([&](const FWowCombatEntry& Failure)
     {
         TestEqual(TEXT("The current ordinary pet is the caster"), Failure.Source, Pet);
-        FWowCombatLogUi::ShowPetCastError(Fixture.Lua.GetState(), Failure);
+        FWowCombatLogUi::ShowDirectCastError(Fixture.Lua.GetState(), Failure);
     });
     Handler.OnPetTameFailure.BindLambda([&](uint8 Reason) { Fixture.Events.FirePetTameFailure(Reason); });
     int32 CooldownEvents = 0;

@@ -1,0 +1,660 @@
+{
+  "description": "One ordinary owned character requests a GM reply, checks and edits the original ticket, cancels a draft, then declines and confirms abandon in the stock Help window. Disposable loopback clone only.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "qaSpawnStatic": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "query-ticket-at-entry-and-help",
+      "direction": "tx",
+      "opcode": "0211",
+      "minCount": 1,
+      "maxCount": 24,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "query-queue",
+      "direction": "tx",
+      "opcode": "021A",
+      "minCount": 1,
+      "maxCount": 16,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "queue-status-reply",
+      "direction": "rx",
+      "opcode": "021B",
+      "minCount": 1,
+      "maxCount": 16,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "empty-ticket-at-entry",
+      "direction": "rx",
+      "opcode": "0212",
+      "minCount": 1,
+      "maxCount": 10,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "create-once",
+      "direction": "tx",
+      "opcode": "0205",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "ticket-create",
+      "minBytes": 53,
+      "maxBytes": 53
+    },
+    {
+      "name": "create-ack",
+      "direction": "rx",
+      "opcode": "0206",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "ticket-create",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "create-follows-with-query",
+      "direction": "tx",
+      "opcode": "0211",
+      "minCount": 1,
+      "maxCount": 4,
+      "phase": "ticket-create",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "first-description",
+      "direction": "rx",
+      "opcode": "0212",
+      "minCount": 1,
+      "maxCount": 4,
+      "phase": "ticket-create",
+      "minBytes": 47,
+      "maxBytes": 47
+    },
+    {
+      "name": "cancel-refresh-is-read-only",
+      "direction": "tx",
+      "opcode": "0211",
+      "minCount": 1,
+      "maxCount": 5,
+      "phase": "ticket-cancel",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "cancel-restores-last-description",
+      "direction": "rx",
+      "opcode": "0212",
+      "minCount": 1,
+      "maxCount": 5,
+      "phase": "ticket-cancel",
+      "minBytes": 47,
+      "maxBytes": 47
+    },
+    {
+      "name": "edit-once",
+      "direction": "tx",
+      "opcode": "0207",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "ticket-edit",
+      "minBytes": 22,
+      "maxBytes": 22
+    },
+    {
+      "name": "edit-ack",
+      "direction": "rx",
+      "opcode": "0208",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "ticket-edit",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "edit-follows-with-query",
+      "direction": "tx",
+      "opcode": "0211",
+      "minCount": 1,
+      "maxCount": 4,
+      "phase": "ticket-edit",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "confirmed-edited-description",
+      "direction": "rx",
+      "opcode": "0212",
+      "minCount": 1,
+      "maxCount": 4,
+      "phase": "ticket-edit",
+      "minBytes": 45,
+      "maxBytes": 45
+    },
+    {
+      "name": "decline-abandon-does-not-send",
+      "direction": "tx",
+      "opcode": "0217",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "ticket-abandon-no"
+    },
+    {
+      "name": "confirm-abandon-once",
+      "direction": "tx",
+      "opcode": "0217",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "ticket-abandon-yes",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "abandon-ack",
+      "direction": "rx",
+      "opcode": "0218",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "ticket-abandon-yes",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "no-ticket-after-abandon",
+      "direction": "rx",
+      "opcode": "0212",
+      "minCount": 1,
+      "maxCount": 4,
+      "phase": "ticket-abandon-yes",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "total-create",
+      "direction": "tx",
+      "opcode": "0205",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "total-edit",
+      "direction": "tx",
+      "opcode": "0207",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "total-abandon",
+      "direction": "tx",
+      "opcode": "0217",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-other-create",
+      "direction": "tx",
+      "opcode": "04F3",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-resolve",
+      "direction": "tx",
+      "opcode": "04F0",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-survey",
+      "direction": "tx",
+      "opcode": "032A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-lag",
+      "direction": "tx",
+      "opcode": "0502",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-bug",
+      "direction": "tx",
+      "opcode": "01CA",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-complaint",
+      "direction": "tx",
+      "opcode": "03C7",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-toggle",
+      "direction": "tx",
+      "opcode": "029A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-mail",
+      "direction": "tx",
+      "opcode": "0238",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-gm-response",
+      "direction": "rx",
+      "opcode": "04EF",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-survey-selection",
+      "direction": "rx",
+      "opcode": "04F1",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 70
+    },
+    {
+      "op": "lua",
+      "code": "local name=UnitName('player')\nassert(name:match('^Uiq[a-z]+$') and #name==10 and UnitLevel('player')==1 and not UnitIsDeadOrGhost('player'))\nlocal token=name:sub(-7)\nlocal q={original='P29 QA '..token..' original',edited='P29 QA '..token..' edited',\n         draft='P29 QA '..token..' unsaved',revision=0,empty=0,responses=0,seen={}}\nQATicket29=q\nassert(#q.original==23 and #q.edited==21 and not HelpFrame_HaveGMTicket())\nq.listener=CreateFrame('Frame',nil,UIParent)\nq.listener:RegisterEvent('UPDATE_GM_STATUS')\nq.listener:RegisterEvent('UPDATE_TICKET')\nq.listener:RegisterEvent('GMRESPONSE_RECEIVED')\nq.listener:RegisterEvent('GMSURVEY_DISPLAY')\nq.listener:SetScript('OnEvent',function(_,event,...)\n    if event=='UPDATE_GM_STATUS' then\n        local status=...\n        assert(select('#',...)==1 and type(status)=='number')\n        q.queue=status\n    elseif event=='UPDATE_TICKET' then\n        q.revision=q.revision+1\n        if select('#',...)==0 then\n            q.empty=q.empty+1\n            q.current=nil\n        else\n            local category,description,age,oldest,updated,assigned,viewed=...\n            assert(select('#',...)==7 and type(category)=='number' and category==0 and type(description)=='string')\n            assert(type(age)=='number' and type(oldest)=='number' and type(updated)=='number'\n                   and type(assigned)=='number' and type(viewed)=='number')\n            q.current=description\n            q.seen[description]=(q.seen[description] or 0)+1\n        end\n    else\n        q.responses=q.responses+1\n    end\nend)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-help')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-4-HelpMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and QATicket29.queue==GMTICKET_QUEUE_STATUS_ENABLED and HelpFrame_IsGMTicketQueueActive() and KnowledgeBaseFrameGMTalk:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(not HelpFrame_HaveGMTicket() and not HelpFrame_HaveGMResponse() and not TicketStatusFrame:IsVisible())"
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameGMTalk",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-7-KnowledgeBaseFrameGMTalk"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameGMTalk:IsVisible() and HelpFrameGMTalkOpenTicket:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameGMTalkOpenTicket",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-9-HelpFrameGMTalkOpenTicket"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameOpenTicket:IsVisible() and HelpFrameOpenTicketEditBox:GetText()=='' and HelpFrameOpenTicketSubmit:GetText()==SUBMIT",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "HelpFrameOpenTicketEditBox:SetText(QATicket29.original); assert(HelpFrameOpenTicketEditBox:GetText()==QATicket29.original)"
+    },
+    {
+      "op": "capture",
+      "name": "01-talk-to-gm-draft",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-create')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameOpenTicketSubmit",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-14-HelpFrameOpenTicketSubmit"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsVisible() and HelpFrame_HaveGMTicket() and TicketStatusFrame:IsVisible() and QATicket29.current==QATicket29.original",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(QATicket29.seen[QATicket29.original] and not HelpFrame_HaveGMResponse()); print('QA_TICKET29_CREATED')"
+    },
+    {
+      "op": "capture",
+      "name": "02-created-status",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-review')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-19-HelpMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and KnowledgeBaseFrameEditTicket:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameEditTicket",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-21-KnowledgeBaseFrameEditTicket"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameOpenTicket:IsVisible() and HelpFrameOpenTicketEditBox:GetText()==QATicket29.original",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(HelpFrameOpenTicketSubmit:GetText()==EDIT_TICKET); QATicket29.beforeCancel=QATicket29.revision; HelpFrameOpenTicketEditBox:SetText(QATicket29.draft); assert(HelpFrameOpenTicketEditBox:GetText()==QATicket29.draft)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.75
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-cancel'); KnowledgeBaseFrameEditTicket:HookScript(\"OnClick\",function() local box=HelpFrameOpenTicketEditBox; print(\"QA_TICKET29_REOPEN\",tostring(HelpFrameOpenTicket:IsVisible()),tostring(box:GetText()==QATicket29.original),tostring(box:GetText()==QATicket29.draft)) end)"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameOpenTicketCancel",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-26-HelpFrameOpenTicketCancel"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and not HelpFrameOpenTicket:IsVisible() and QATicket29.revision>QATicket29.beforeCancel and QATicket29.current==QATicket29.original and not QATicket29.seen[QATicket29.draft]",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameEditTicket",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-28-KnowledgeBaseFrameEditTicket"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameOpenTicket:IsVisible()",
+      "timeout": 3
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameOpenTicket:IsVisible() and HelpFrameOpenTicketEditBox:GetText()==QATicket29.original",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "03-canceled-edit-restores-original",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_TICKET29_CANCELED_DRAFT'); HelpFrameOpenTicketEditBox:SetText(QATicket29.edited); assert(HelpFrameOpenTicketEditBox:GetText()==QATicket29.edited)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-edit')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameOpenTicketSubmit",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-33-HelpFrameOpenTicketSubmit"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsVisible() and HelpFrame_HaveGMTicket() and TicketStatusFrame:IsVisible() and QATicket29.current==QATicket29.edited",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(QATicket29.seen[QATicket29.edited] and not QATicket29.seen[QATicket29.draft]); print('QA_TICKET29_EDITED')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-review-edit')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-37-HelpMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and KnowledgeBaseFrameEditTicket:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameEditTicket",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-39-KnowledgeBaseFrameEditTicket"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameOpenTicket:IsVisible() and HelpFrameOpenTicketEditBox:GetText()==QATicket29.edited",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "04-confirmed-edited-ticket",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameOpenTicketCancel",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-42-HelpFrameOpenTicketCancel"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and QATicket29.current==QATicket29.edited",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-abandon-no')"
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameAbandonTicket",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-45-KnowledgeBaseFrameAbandonTicket"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('HELP_TICKET_ABANDON_CONFIRM') and not HelpFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local p=assert(StaticPopup_FindVisible('HELP_TICKET_ABANDON_CONFIRM'))\nQATicket29Yes=assert(p.button1 or _G[p:GetName()..'Button1']):GetName()\nQATicket29No=assert(p.button2 or _G[p:GetName()..'Button2']):GetName()"
+    },
+    {
+      "op": "capture",
+      "name": "05-abandon-confirmation",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QATicket29No",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-49-QATicket29No"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('HELP_TICKET_ABANDON_CONFIRM') and HelpFrame_HaveGMTicket() and TicketStatusFrame:IsVisible() and QATicket29.current==QATicket29.edited",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_TICKET29_DECLINED_ABANDON')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-abandon-open')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-53-HelpMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and KnowledgeBaseFrameAbandonTicket:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameAbandonTicket",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-55-KnowledgeBaseFrameAbandonTicket"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('HELP_TICKET_ABANDON_CONFIRM') and not HelpFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local p=assert(StaticPopup_FindVisible('HELP_TICKET_ABANDON_CONFIRM'))\nQATicket29Yes=assert(p.button1 or _G[p:GetName()..'Button1']):GetName()\nQATicket29No=assert(p.button2 or _G[p:GetName()..'Button2']):GetName()"
+    },
+    {
+      "op": "lua",
+      "code": "assert(HelpFrame_HaveGMTicket() and QATicket29.current==QATicket29.edited and QATicket29.responses==0); QATicket29.beforeAbandon=QATicket29.empty"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-abandon-yes')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QATicket29Yes",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-60-QATicket29Yes"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('HELP_TICKET_ABANDON_CONFIRM') and not HelpFrame_HaveGMTicket() and not TicketStatusFrame:IsVisible() and not QATicket29.current and QATicket29.empty>QATicket29.beforeAbandon",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.75
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-proof')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-64-HelpMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and KnowledgeBaseFrameGMTalk:IsVisible() and not KnowledgeBaseFrameEditTicket:IsVisible() and not KnowledgeBaseFrameAbandonTicket:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QATicket29.responses==0 and not QATicket29.seen[QATicket29.draft] and not HelpFrame_HaveGMTicket() and not HelpFrame_HaveGMResponse() and not TicketStatusFrame:IsVisible() and HelpFrameOpenTicketEditBox:GetText()==''); print('QA_TICKET29_ABANDONED')"
+    },
+    {
+      "op": "capture",
+      "name": "06-after-abandon",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameCloseButton",
+      "nativeMouse": true,
+      "timeout": 6,
+      "label": "click-68-HelpFrameCloseButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsVisible() and not TicketStatusFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ticket-complete')"
+    }
+  ]
+}

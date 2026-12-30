@@ -16,6 +16,7 @@
 #include "WowAuctionHouse.h"
 #include "WowCalendar.h"
 #include "WowBarberSession.h"
+#include "WowTicketState.h"
 
 struct FSpellDbcEntry;
 
@@ -281,7 +282,7 @@ public:
     FThreatEvents TakeThreatEvents();
     void ResetThreatState();
     FOnWowCombatLog OnCombatLog;
-    FOnWowCombatLog OnPetCastFailureMessage;
+    FOnWowCombatLog OnDirectCastFailureMessage;
     FOnWowCombatFlags OnResolveCombatFlags;
     FOnWowCastResult OnCastResult;
     FOnWowCastState OnCastState;
@@ -778,6 +779,17 @@ public:
     bool IsChannelInviteIgnored(uint64 Inviter) const;
     void DeclineChannelInvite(const FString& Channel);
     void ResetChannels();
+
+    FWowTicketState Tickets;
+    bool RequestTicketStatus();
+    bool RequestTicket();
+    bool CreateTicket(const FString& Text, bool bNeedResponse, uint32 ExpectedRevision);
+    bool UpdateTicket(const FString& Text, uint32 ExpectedRevision);
+    bool DeleteTicket(uint32 ExpectedRevision);
+    bool RequestMoreTicketHelp(const FString& Text, uint32 ExpectedRevision);
+    bool ResolveTicket(uint32 ExpectedRevision);
+    void UpdateTickets();
+    void ResetTickets();
 
     /** Guild roster */
     TArray<FWowGuildMember> GuildRoster;
@@ -1424,6 +1436,8 @@ private:
     TArray<uint64> ComplainedChatSenders;
     void RememberChatComplaint(uint64 SenderGuid);
     void HandleServerMotd(FPacketReader& R);
+    // Remains monotonic when the character's calendar is reset.
+    uint64 CalendarHolidaySerial = 0;
     void HandleCalendarPending(FPacketReader& R);
     void HandleCalendarList(FPacketReader& R);
     void HandleCalendarEvent(FPacketReader& R);
@@ -1525,6 +1539,27 @@ private:
     TOptional<double> QuestResetAt;
     TOptional<double> NextQuestResetQueryAt;
     void RegisterItemTextHandlers();
+    void RegisterTicketHandlers();
+    bool BeginTicketSession();
+    bool IsTicketSession() const;
+    bool CanChangeTicket(uint32 ExpectedRevision, EWowTicketEvent RequiredKind, bool bRequireEnabled);
+    bool SendTicketQuery();
+    bool SendTicketAction(FWowTicketState::EAction Action, uint16 Opcode, const TArray<uint8>& Body = {});
+    bool SendNewTicket(const FString& Text, bool bNeedResponse, bool bFollowUp);
+    void PublishTicket(FWowTicketEvent Event, bool bReplay = false);
+    void QueueTicketEvent(FWowTicketEvent Event);
+    void TicketError(const TCHAR* Key);
+    void QueueTicketSurvey();
+    void HandleTicketStatus(FPacketReader& Reader);
+    void HandleTicketSnapshot(FPacketReader& Reader);
+    void HandleTicketCreated(FPacketReader& Reader);
+    void HandleTicketUpdated(FPacketReader& Reader);
+    void HandleTicketDeleted(FPacketReader& Reader);
+    void HandleTicketStatusUpdate(FPacketReader& Reader);
+    void HandleTicketResponse(FPacketReader& Reader);
+    void HandleTicketResponseStatus(FPacketReader& Reader);
+    void HandleTicketResponseError(FPacketReader& Reader);
+    void HandleTicketSave(FPacketReader& Reader, bool bCreate);
     void HandleSocketGemsResult(FPacketReader& R);
     uint64 PendingSocketItem = 0;
     double PendingSocketUntil = 0.;

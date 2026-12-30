@@ -132,6 +132,7 @@ public:
 
     /** Cast a spell on the current target (or self if no target) */
     UFUNCTION(BlueprintCallable) void SendCastSpell(int32 SpellId, int64 TargetGuid = 0);
+    void RequestUnstuck();
     bool bAutoSelfCast = true;
     DECLARE_DELEGATE_RetVal_ThreeParams(TOptional<uint64>, FResolveFriendlySpellTarget, uint32, uint64, bool);
     FResolveFriendlySpellTarget ResolveFriendlySpellTarget;
@@ -519,6 +520,7 @@ private:
     friend class FIdleWowGuildBankAdministrationTest;
     friend class FWowQuestWorldItemTargetTest;
     friend class FWowDuelCommandsTest;
+    friend class FWowAutoUnstuckTest;
     friend class FWowAutoSelfCastTest;
     friend class FWowPlayerActionPickupTest;
     friend class FWowCompanionActionPickupTest;

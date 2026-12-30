@@ -2,6 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Formats/Dbc/MapDbc.h"
+#include "UObject/StrongObjectPtr.h"
+#include "WowConnectionManager.h"
 #include "WowPacketHandler.h"
 
 namespace
@@ -340,6 +342,118 @@ bool FWowCalendarReadTest::RunTest(const FString&)
     Client.HandlePacket(CalendarList, CalendarSnapshot(false).Bytes);
     TestTrue(TEXT("Removal clears the selected event and details"), Calendar.Events.IsEmpty() &&
         Calendar.Selected == 0 && !Calendar.Details && Lists == 4 && Pending == 3);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowCalendarHolidaySnapshotTest, "WowUnreal.Network.CalendarHolidaySnapshot",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowCalendarHolidaySnapshotTest::RunTest(const FString&)
+{
+    constexpr uint32 WinterVeil = 141, Darkmoon = 375;
+    constexpr uint32 Dec15 = 0x1AB39000, WeeklySunday = 0x1FFFC380;
+    TStrongObjectPtr<UWowConnectionManager> Connection{NewObject<UWowConnectionManager>()};
+    auto& Client = Connection->PacketHandler;
+    auto& Calendar = Client.Calendar;
+    Client.EntityManager.LocalPlayerGuid = Player;
+    int32 Lists = 0;
+    uint64 NotifiedRevision = 0;
+    const auto Listener = Client.OnCalendarList.AddLambda([&]
+    {
+        ++Lists;
+        NotifiedRevision = Calendar.HolidayRevision;
+    });
+
+    const auto BuildSnapshot = [](uint32 Count)
+    {
+        auto Wire = CalendarSnapshot(false);
+        Wire.Bytes.SetNum(Wire.Bytes.Num() - int32(sizeof(uint32)));
+        Wire.Add(Count);
+        return Wire;
+    };
+    const auto AddHoliday = [](FCalendarWire& Wire, uint32 Id, const char* Texture)
+    {
+        Wire.Add(Id).Add<uint32>(3).Add<uint32>(1).Add<int32>(-2).Add<int32>(-1);
+        for (int32 Slot = 0; Slot < 26; ++Slot) Wire.Add(Slot == 0 ? Dec15 : Slot == 25 ? WeeklySunday : 0u);
+        for (int32 Slot = 0; Slot < 10; ++Slot) Wire.Add(Slot == 0 ? 432u : Slot == 9 ? 24u : 0u);
+        for (int32 Slot = 0; Slot < 10; ++Slot) Wire.Add(Slot == 0 ? 3u : Slot == 9 ? 1u : 0u);
+        Wire.Text(Texture);
+    };
+
+    Client.HandlePacket(CalendarList, CalendarSnapshot(false).Bytes);
+    TestTrue(TEXT("A fresh empty holiday section leaves the DBC fallback available"),
+        Calendar.HolidayOverrides.IsEmpty() && Calendar.HolidayRevision == 0 && Lists == 1);
+
+    Client.HandlePacket(CalendarList, CalendarSnapshot(true, 0, NewYear, "January raid", true).Bytes);
+    const uint64 FirstRevision = Calendar.HolidayRevision;
+    TestTrue(TEXT("A two-entry holiday section commits with the preceding events, locks and resets"),
+        Calendar.HolidayOverrides.Num() == 2 && Calendar.HolidayOverrides.Contains(WinterVeil) &&
+        Calendar.HolidayOverrides.Contains(181u) && Calendar.Events.Num() == 1 && Calendar.Lockouts.Num() == 1 &&
+        FirstRevision != 0 && Lists == 2 && NotifiedRevision == FirstRevision);
+
+    auto Candidate = BuildSnapshot(1);
+    AddHoliday(Candidate, Darkmoon, "");
+    auto Truncated = Candidate.Bytes;
+    Truncated.Pop();
+    Client.HandlePacket(CalendarList, Truncated);
+    auto Unterminated = Candidate.Bytes;
+    Unterminated.Last() = 'x';
+    Client.HandlePacket(CalendarList, Unterminated);
+    auto Trailing = Candidate.Bytes;
+    Trailing.Add(0);
+    Client.HandlePacket(CalendarList, Trailing);
+    Client.HandlePacket(CalendarList, BuildSnapshot(MAX_uint32).Bytes);
+    auto Duplicate = BuildSnapshot(2);
+    AddHoliday(Duplicate, Darkmoon, "Calendar_DarkmoonFaire");
+    AddHoliday(Duplicate, Darkmoon, "Calendar_WinterVeil");
+    Client.HandlePacket(CalendarList, Duplicate.Bytes);
+    auto ZeroId = BuildSnapshot(1);
+    AddHoliday(ZeroId, 0, "");
+    Client.HandlePacket(CalendarList, ZeroId.Bytes);
+    auto Oversize = BuildSnapshot(1);
+    AddHoliday(Oversize, Darkmoon, "1234567890123456789012345678901234567890123456789012345678901234");
+    Client.HandlePacket(CalendarList, Oversize.Bytes);
+    TestTrue(TEXT("Invalid holiday tails preserve the entire previous snapshot and emit no list event"),
+        Calendar.HolidayOverrides.Num() == 2 && Calendar.HolidayOverrides.Contains(WinterVeil) &&
+        !Calendar.HolidayOverrides.Contains(Darkmoon) && Calendar.HolidayRevision == FirstRevision &&
+        Calendar.Events.Num() == 1 && Calendar.Lockouts.Num() == 1 && Lists == 2);
+
+    Client.HandlePacket(CalendarList, Candidate.Bytes);
+    const auto* Holiday = Calendar.HolidayOverrides.Find(Darkmoon);
+    const uint64 SecondRevision = Calendar.HolidayRevision;
+    TestTrue(TEXT("The complete section replaces old IDs and preserves all holiday fields"),
+        Calendar.HolidayOverrides.Num() == 1 && Holiday && Holiday->Id == Darkmoon &&
+        Holiday->Region == 3 && Holiday->Looping == 1 && Holiday->Priority == -2 && Holiday->FilterType == -1 &&
+        Holiday->Dates[0] == Dec15 && Holiday->Dates[25] == WeeklySunday &&
+        Holiday->Duration[0] == 432 && Holiday->Duration[9] == 24 &&
+        Holiday->Flags[0] == 3 && Holiday->Flags[9] == 1 && Holiday->Texture.IsEmpty() &&
+        SecondRevision > FirstRevision && Lists == 3 && NotifiedRevision == SecondRevision);
+
+    Client.HandlePacket(CalendarList, CalendarSnapshot(false).Bytes);
+    TestTrue(TEXT("An empty refresh of the same session preserves its overrides"),
+        Calendar.HolidayOverrides.Contains(Darkmoon) && Calendar.HolidayRevision == SecondRevision && Lists == 4);
+
+    Client.HandlePacket(0x003E, FCalendarWire().Add<uint32>(1).Add<uint64>(0).Add<uint64>(0).Bytes);
+    TestTrue(TEXT("A map transfer within the same realm preserves its calendar overrides"),
+        Client.CurrentMapId == 1 && Calendar.HolidayOverrides.Contains(Darkmoon) &&
+        Calendar.HolidayRevision == SecondRevision && Lists == 4);
+
+    Connection->Disconnect();
+    TestTrue(TEXT("World disconnect discards server holiday data"),
+        Calendar.HolidayOverrides.IsEmpty() && Calendar.HolidayRevision == 0);
+    Client.EntityManager.LocalPlayerGuid = Player;
+    Client.HandlePacket(CalendarList, CalendarSnapshot(false).Bytes);
+    TestTrue(TEXT("The same character's new session starts with the DBC fallback"),
+        Calendar.HolidayOverrides.IsEmpty() && Calendar.HolidayRevision == 0 && Lists == 5);
+    auto Reconnect = BuildSnapshot(1);
+    AddHoliday(Reconnect, WinterVeil, "Calendar_WinterVeil");
+    Client.HandlePacket(CalendarList, Reconnect.Bytes);
+    const auto* AfterReconnect = Calendar.HolidayOverrides.Find(WinterVeil);
+    TestTrue(TEXT("A fresh server snapshot after relog has a unique revision and full texture name"),
+        AfterReconnect && AfterReconnect->Texture == TEXT("Calendar_WinterVeil") &&
+        Calendar.HolidayRevision > SecondRevision && Lists == 6 && NotifiedRevision == Calendar.HolidayRevision);
+
+    Client.OnCalendarList.Remove(Listener);
     return true;
 }
 

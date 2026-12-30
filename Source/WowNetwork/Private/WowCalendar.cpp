@@ -39,6 +39,37 @@ bool SkipRecords(FPacketReader& R, int32 Width)
     return true;
 }
 
+bool ReadHolidayOverrides(FPacketReader& R, TMap<uint32, FWowHolidayOverride>& Overrides)
+{
+    if (!R.CanRead(4)) return false;
+    const uint32 Count = R.ReadU32();
+    constexpr int32 FixedBytes = (5 + FWowHolidayOverride::DateCount + 2 * FWowHolidayOverride::StageCount) * 4;
+    constexpr int32 TextureBytes = 64;
+    if (Count > uint32(R.Remaining() / (FixedBytes + 1))) return false;
+
+    for (uint32 Index = 0; Index < Count; ++Index)
+    {
+        if (!R.CanRead(FixedBytes + 1)) return false;
+        const uint32 Id = R.ReadU32();
+        if (!Id || Overrides.Contains(Id)) return false;
+
+        FWowHolidayOverride Holiday;
+        Holiday.Id = Id;
+        Holiday.Region = R.ReadU32();
+        Holiday.Looping = R.ReadU32();
+        Holiday.Priority = int32(R.ReadU32());
+        Holiday.FilterType = int32(R.ReadU32());
+        for (uint32& Date : Holiday.Dates) Date = R.ReadU32();
+        for (uint32& Duration : Holiday.Duration) Duration = R.ReadU32();
+        for (uint32& Flags : Holiday.Flags) Flags = R.ReadU32();
+
+        if (!std::memchr(R.Data + R.Pos, 0, FMath::Min(R.Remaining(), TextureBytes))) return false;
+        Holiday.Texture = R.ReadCString();
+        Overrides.Add(Id, MoveTemp(Holiday));
+    }
+    return true;
+}
+
 constexpr uint8 InviteAccepted = 1;
 constexpr uint8 InviteDeclined = 2;
 constexpr uint8 InviteTentative = 8;
@@ -607,17 +638,20 @@ void FWowPacketHandler::HandleCalendarList(FPacketReader& R)
     }
     if (!R.CanRead(4)) return;
     R.Skip(4);
-    if (!SkipRecords(R, 12) || !R.CanRead(4)) return;
-    const uint32 Holidays = R.ReadU32();
-    for (uint32 I = 0; I < Holidays; ++I)
+    TMap<uint32, FWowHolidayOverride> HolidayOverrides;
+    if (!SkipRecords(R, 12) || !ReadHolidayOverrides(R, HolidayOverrides) || R.Remaining()) return;
+
+    // In 12340 only a nonempty holiday section replaces the overrides.
+    if (!HolidayOverrides.IsEmpty())
     {
-        constexpr int32 Fixed = (5 + 26 + 10 + 10) * 4;
-        if (!R.CanRead(Fixed)) return;
-        R.Skip(Fixed);
-        FString Texture;
-        if (!CalendarString(R, Texture)) return;
+        Calendar.HolidayOverrides = MoveTemp(HolidayOverrides);
+        Calendar.HolidayRevision = ++CalendarHolidaySerial;
     }
-    if (R.Remaining()) return;
+    else if (Calendar.SnapshotPlayer != EntityManager.LocalPlayerGuid)
+    {
+        Calendar.HolidayOverrides.Reset();
+        Calendar.HolidayRevision = 0;
+    }
     Events.StableSort([](const auto& A, const auto& B) { return A.Start < B.Start; });
     Calendar.Events = MoveTemp(Events);
     Calendar.Lockouts = MoveTemp(Lockouts);

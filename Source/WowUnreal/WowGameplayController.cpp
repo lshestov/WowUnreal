@@ -5944,6 +5944,7 @@ void AWowGameplayController::OnSpellFailure(uint64 CasterGuid, uint32 SpellId, u
 		constexpr uint8 SpellFailedBadTargets = 12;
 		constexpr uint8 SpellFailedDontReport = 27;
 		constexpr uint8 SpellFailedInterrupted = 40;
+		constexpr uint8 SpellFailedNotReady = 67;
 		if (FailureReason == SpellFailedDontReport)
 		{
 			// Suppressed triggered spells still end matching cast visuals.
@@ -5952,6 +5953,10 @@ void AWowGameplayController::OnSpellFailure(uint64 CasterGuid, uint32 SpellId, u
 		else if (FailureReason == SpellFailedInterrupted)
 		{
 			UE_LOG(LogWowGameplay, Log, TEXT("Spell %u interrupted"), SpellId);
+		}
+		else if (FailureReason == SpellFailedNotReady)
+		{
+			UE_LOG(LogWowGameplay, Log, TEXT("Spell %u is still on cooldown"), SpellId);
 		}
 		else if (FailureReason == SpellFailedBadTargets)
 		{

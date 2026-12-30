@@ -25,6 +25,7 @@ FWowPacketHandler::FWowPacketHandler()
         if (Guid && Guid == GossipMenu.Guid) CloseGossip();
     });
     RegisterItemTextHandlers();
+    RegisterTicketHandlers();
     Handlers.Add(WowOpcode::SMSG_SOCKET_GEMS_RESULT, &FWowPacketHandler::HandleSocketGemsResult);
     Handlers.Add(WowOpcode::MSG_RANDOM_ROLL, &FWowPacketHandler::HandleRandomRoll);
     Handlers.Add(WowOpcode::SMSG_SPIRIT_HEALER_CONFIRM, &FWowPacketHandler::HandleSpiritHealerConfirm);

@@ -5,6 +5,22 @@
 // Reference: azerothcore-wotlk/src/server/game/Server/Protocol/Opcodes.h
 namespace WowOpcode
 {
+    inline constexpr uint16 CMSG_GMTICKET_CREATE                = 0x0205;
+    inline constexpr uint16 SMSG_GMTICKET_CREATE                = 0x0206;
+    inline constexpr uint16 CMSG_GMTICKET_UPDATETEXT            = 0x0207;
+    inline constexpr uint16 SMSG_GMTICKET_UPDATETEXT            = 0x0208;
+    inline constexpr uint16 CMSG_GMTICKET_GETTICKET             = 0x0211;
+    inline constexpr uint16 SMSG_GMTICKET_GETTICKET             = 0x0212;
+    inline constexpr uint16 CMSG_GMTICKET_DELETETICKET          = 0x0217;
+    inline constexpr uint16 SMSG_GMTICKET_DELETETICKET          = 0x0218;
+    inline constexpr uint16 CMSG_GMTICKET_SYSTEMSTATUS          = 0x021A;
+    inline constexpr uint16 SMSG_GMTICKET_SYSTEMSTATUS          = 0x021B;
+    inline constexpr uint16 SMSG_GM_TICKET_STATUS_UPDATE        = 0x0328;
+    inline constexpr uint16 SMSG_GMRESPONSE_DB_ERROR            = 0x04EE;
+    inline constexpr uint16 SMSG_GMRESPONSE_RECEIVED            = 0x04EF;
+    inline constexpr uint16 CMSG_GMRESPONSE_RESOLVE             = 0x04F0;
+    inline constexpr uint16 SMSG_GMRESPONSE_STATUS_UPDATE       = 0x04F1;
+
     inline constexpr uint16 CMSG_CALENDAR_GET_CALENDAR    = 0x0429;
     inline constexpr uint16 CMSG_CALENDAR_GET_EVENT       = 0x042A;
     inline constexpr uint16 CMSG_CALENDAR_ADD_EVENT       = 0x042D;

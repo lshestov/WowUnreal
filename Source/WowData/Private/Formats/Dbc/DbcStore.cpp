@@ -312,6 +312,18 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
         ++Loaded;
     }
 
+    FDbcParser HolidaysParser;
+    FDbcParser HolidayNamesParser;
+    FDbcParser HolidayDescriptionsParser;
+    HolidayDbc = {};
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\Holidays.dbc"), HolidaysParser) &&
+        LoadSingleDbc(Mpq, TEXT("DBFilesClient\\HolidayNames.dbc"), HolidayNamesParser) &&
+        LoadSingleDbc(Mpq, TEXT("DBFilesClient\\HolidayDescriptions.dbc"), HolidayDescriptionsParser) &&
+        !HolidayDbc.Load(HolidaysParser, HolidayNamesParser, HolidayDescriptionsParser))
+    {
+        UE_LOG(LogDbcStore, Warning, TEXT("Unexpected holiday DBC layout"));
+    }
+
     bLoaded = Loaded > 0;
     UE_LOG(LogDbcStore, Log, TEXT("DbcStore: loaded %d essential DBC tables (Tier 1)"), Loaded);
     return bLoaded;

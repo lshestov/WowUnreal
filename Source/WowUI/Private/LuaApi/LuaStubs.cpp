@@ -1,4 +1,6 @@
 #include "LuaApiRegistry.h"
+#include "LuaHelpApi.h"
+#include "LuaTicketApi.h"
 #include "WowEntityManager.h"
 #include "WowEntity.h"
 #include "WowConnectionManager.h"
@@ -3857,6 +3859,9 @@ static FString GetDefaultCVarValue(const FString& Name)
     static const TMap<FString, FString> ExplicitDefaults = {
         { TEXT("deselectonclick"), TEXT("1") },
         { TEXT("questpoi"), TEXT("1") },
+        { TEXT("calendarshowweeklyholidays"), TEXT("1") },
+        { TEXT("calendarshowdarkmoon"), TEXT("1") },
+        { TEXT("calendarshowbattlegrounds"), TEXT("0") },
         { TEXT("unitnamenpc"), TEXT("0") },
         { TEXT("buffdurations"), TEXT("1") },
         { TEXT("ubertooltips"), TEXT("1") },
@@ -7100,8 +7105,9 @@ lua_pushboolean(L2, PLATFORM_MAC);
         return 1;
     });
 
-    // GM ticket system
-    lua_register(L, "GetGMTicket", [](lua_State* L2) -> int { return 0; });
+    // Help and GM ticket system
+    WowLuaHelp::RegisterWowLuaHelpApi(L);
+    WowLuaTickets::Register(L);
     lua_register(L, "GMEuropaBugsEnabled", [](lua_State* L2) -> int {
         lua_pushboolean(L2, false);
         return 1;

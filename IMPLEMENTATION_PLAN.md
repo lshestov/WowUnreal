@@ -169,7 +169,8 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Base sky at mixed weights](Docs/WorldAndControlChecks.md#first-capture-of-the-base-sky) — compare the stationary and continuous overlap, then recheck the gameplay camera on both sides of a map transfer.
 - [x] [Sky viewport transitions](Docs/WorldAndControlChecks.md#sky-viewport-transitions). Resize an active Outland view, check fallback when the viewport is unsupported and restore the original size in both experimental modes.
 - [x] [Check the TSR guard and streaming transition](Docs/WorldAndControlChecks.md#streaming-between-the-overlap-and-hellfire) on a moving Outland camera. Compare the ordinary sky during streaming and the restored Hellfire layer, and record a first paired timing.
-- [ ] Address the visible switch during loading, verify actual M2 rendering at other resolutions and with temporal sampling, and repeat frame time measurements before enabling M2 skies by default.
+- [ ] Address the visible switch during loading. The Hellfire flight restored the ordinary sky for 4.203 seconds with the same M2 model on both sides. Check local geometry readiness separately from the global streaming queue, including the case where a nearby roof loads above a stationary camera.
+- [ ] Verify actual M2 rendering at other resolutions and with temporal sampling, and repeat frame time measurements before enabling M2 skies by default.
 - [x] [World emitter variations](Docs/WorldGlowAndEmitters.md#steam) — follow weighted Idle links on placed WMO props, verify the timing of tram pipes 03 and 04, and preserve the active clip on game objects.
 - [x] [Font resources and inheritance](Docs/ShutdownAndMaterialsVerification.md#font-resources-and-inheritance) — reject non-font resources, propagate inherited changes, preserve local XML and Lua overrides, and load distinct addon faces sharing a filename.
 - [x] [Stock fonts across profiles](Docs/ShutdownAndMaterialsVerification.md#stock-fonts-across-profiles) — compare rendered glyphs in concurrent clients, replace a loose stock font at ReloadUI and check malformed tables and non-Unicode faces.
@@ -346,10 +347,13 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Guild information and channel invitations](Docs/InterfaceStatus.md#guild-information-and-channel-invitations). Check both guild commands, join, decline, ignore and the server's acknowledgement behavior.
 - [x] [Closing the Skills tab](Docs/InterfaceStatus.md#closing-the-skills-tab). Verify Close, reopening and switching tabs with unchanged skill ranks and points.
 - [ ] Check the battleground spirit healer window, resurrection queue timer and cancellation against the realm.
-- [ ] Populate the calendar with holidays and verify the stock detail card and start and end dates.
+- [x] [Calendar holidays](Docs/InterfaceStatus.md#calendar-holidays). Verify the fishing card, event boundaries across the new year and independent weekly and Darkmoon filters.
+- [ ] Compare the separate raid reset rows and holiday display for other region and time settings.
+- [ ] Verify Escape during normal casts, channels and automatic ranged attacks. Check SpellStopCasting results, duplicate private errors and the order of public and private failures.
 - [ ] Check the seat menu and passenger ejection on a player-owned vehicle. Include a passenger seat where the action is unavailable.
 - [x] [Barber shop and player appearance](Docs/InterfaceStatus.md#barber-shop-and-player-appearance). Check the chair, selection, reset, cancellation, insufficient funds, free and paid purchases and the new appearance after login.
-- [ ] Restore the Help window and ticket lifecycle. Opening Help reaches missing GetGMStatus and KBSetup_BeginLoading. Check the stuck-character action separately from ticket creation and service availability.
+- [x] [Help, ticket status and Auto-Unstuck](Docs/InterfaceStatus.md#help-ticket-status-and-auto-unstuck). Check retry after a Knowledge Base failure, two server destinations, cooldown, creating, editing and abandoning tickets on a disposable realm.
+- [ ] Check the GM response and survey UI on an isolated realm, the lag reporting controls, and Knowledge Base content if a provider is configured. Keep the error and retry path usable without it.
 - [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.
 - [x] [Ground spell indicators](Docs/InterfaceStatus.md#ground-spell-indicators) show the radius and range on terrain and inn floors. Compare the pet spell on open ground with a cast by the rock and record the actual server response. Keep vehicle range and liquid surfaces for a separate check.
 - [x] [Main menu performance tooltip](Docs/InterfaceStatus.md#main-menu-performance-tooltip) updates while open and reports sampled Lua usage including a newly loaded addon.

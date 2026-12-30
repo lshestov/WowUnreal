@@ -298,13 +298,19 @@ bool FHudAddonMemoryUsage::RunTest(const FString&)
             local released=(QaWithCallback-GetAddOnMemoryUsage('QaAddonMemoryA'))*1024
             assert(released>=48000 and released<48128,('Callback released %.0f bytes'):format(released))
             assert(GetAddOnMemoryUsage('QaAddonMemoryB')==QaSizeB)
+            -- A callback can grow the VM's shared tables. Compare each owner
+            -- immediately before releasing its payload, after the callback.
+            QaBeforeFreeA=GetAddOnMemoryUsage('QaAddonMemoryA')
+            QaBeforeFreeB=GetAddOnMemoryUsage('QaAddonMemoryB')
             QaMemoryA,QaMemoryB=nil,nil
         )LUA")));
-    Ui.Lua.CollectGarbage();
+    if (!TestTrue(TEXT("Both released payloads settle"), CollectUntilStable())) return false;
     TestTrue(TEXT("GC removes retained memory from both owners"),
         Ui.Lua.ExecuteString(TEXT(R"LUA(
             UpdateAddOnMemoryUsage()
-            assert(GetAddOnMemoryUsage('QaAddonMemoryA')<QaSizeA and GetAddOnMemoryUsage('QaAddonMemoryB')<QaSizeB)
+            local a=(QaBeforeFreeA-GetAddOnMemoryUsage('QaAddonMemoryA'))*1024
+            local b=(QaBeforeFreeB-GetAddOnMemoryUsage('QaAddonMemoryB'))*1024
+            assert(a>=64000 and b>=12000,('Freed %.0f and %.0f bytes'):format(a,b))
         )LUA")));
     TestTrue(TEXT("The total memory sandbox stays active"),
         Ui.Lua.GetMemoryUsage() > 0 && Ui.Lua.GetMemoryUsage() <= Ui.Lua.GetMemoryLimit());

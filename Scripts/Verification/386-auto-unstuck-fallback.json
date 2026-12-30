@@ -1,0 +1,420 @@
+{
+  "qaGm": false,
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "description": "Optional shared no-ready-Hearthstone branch, using the owned stone normally before testing Stuck",
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 120
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 75
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('player'):match('^Uiq') and UnitLevel('player')==1 and IsSpellKnown(7355) and GetItemCount(6948)==1 and not UnitAffectingCombat('player') and not UnitIsDeadOrGhost('player') and not UnitOnTaxi('player') and not IsMounted()",
+      "timeout": 20
+    },
+    {
+      "op": "select_entry",
+      "entry": 240,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "function QAStuckWhenReady(spell)\n    local start, duration = GetSpellCooldown(spell)\n    return start == 0 and duration == 0 or start and duration and start + duration <= GetTime()\nend\nassert(UnitName('target')=='Marshal Dughan' and not UnitCanAttack('player','target') and not UnitAffectingCombat('player'))\nassert(QAStuckWhenReady(7355), 'A fresh fixture must have Stuck ready')\nlocal _,duration=GetItemCooldown(6948)\nassert(duration==0, 'A fresh fixture must have Hearthstone ready')\nlocal own,target=UnitGUID('player'),UnitGUID('target')\nassert(own and target and own~=target)\nprint('QA_STUCK29_READY '..own..' '..target)\nQAStuckErrors=CreateFrame('Frame',nil,UIParent)\nQAStuckErrors:RegisterEvent('UI_ERROR_MESSAGE')\nQAStuckErrors:SetScript('OnEvent',function(_,event,text)\n    if QAStuckRetry and text==ERR_ABILITY_COOLDOWN then\n        print('QA_STUCK29_RETRY_NOT_READY')\n    end\nend)"
+    },
+    {
+      "op": "remember_position",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stuck-prime')"
+    },
+    {
+      "op": "lua",
+      "code": "UseItemByName(6948)"
+    },
+    {
+      "op": "wait_position_changed",
+      "minimumYards": 450,
+      "label": "stuck-prime-hearth-displacement",
+      "timeout": 35
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "((select(2,GetItemCooldown(6948)) or 0)>0 or not QAStuckWhenReady(8690)) and QAStuckWhenReady(7355)",
+      "timeout": 8
+    },
+    {
+      "op": "select_entry",
+      "entry": 823,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Deputy Willem' and UnitGUID('target')~=UnitGUID('player') and not UnitCanAttack('player','target') and not UnitAffectingCombat('player')); print('QA_STUCK29_HEARTH_COOLING')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stuck-help')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "nativeMouse": true,
+      "timeout": 10,
+      "label": "click-14-HelpMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and KnowledgeBaseFrameStuck:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameStuck",
+      "nativeMouse": true,
+      "timeout": 10,
+      "label": "click-16-KnowledgeBaseFrameStuck"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameStuck:IsVisible() and HelpFrameStuckStuck:IsVisible() and HelpFrameStuckStuck:IsEnabled()==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Deputy Willem' and UnitGUID('target')~=UnitGUID('player') and not UnitCanAttack('player','target') and not UnitAffectingCombat('player')); print('QA_STUCK29_SELECTED '..UnitGUID('target'))"
+    },
+    {
+      "op": "remember_position",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-stock-auto-unstuck",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stuck-first')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameStuckStuck",
+      "nativeMouse": true,
+      "timeout": 10,
+      "label": "click-22-HelpFrameStuckStuck"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "wait_position_changed",
+      "minimumYards": 1,
+      "label": "stuck-server-displacement",
+      "timeout": 30
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAStuckWhenReady(7355)",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-after-realm-teleport",
+      "timeout": 8
+    },
+    {
+      "op": "select_entry",
+      "entry": 823,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stuck-neighbor-help')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpMicroButton",
+      "nativeMouse": true,
+      "timeout": 10,
+      "label": "click-30-HelpMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrame:IsVisible() and KnowledgeBaseFrame:IsVisible() and KnowledgeBaseFrameStuck:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "KnowledgeBaseFrameStuck",
+      "nativeMouse": true,
+      "timeout": 10,
+      "label": "click-32-KnowledgeBaseFrameStuck"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HelpFrameStuck:IsVisible() and HelpFrameStuckStuck:IsVisible() and HelpFrameStuckStuck:IsEnabled()==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Deputy Willem' and UnitGUID('target')~=UnitGUID('player') and not UnitCanAttack('player','target') and not UnitAffectingCombat('player') and not QAStuckWhenReady(7355)); QAStuckRetry=true"
+    },
+    {
+      "op": "remember_position",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stuck-neighbor')"
+    },
+    {
+      "op": "click_frame",
+      "name": "HelpFrameStuckStuck",
+      "nativeMouse": true,
+      "timeout": 10,
+      "label": "click-37-HelpFrameStuckStuck"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not HelpFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "assert_position_unchanged",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(not QAStuckWhenReady(7355)); print('QA_STUCK29_STILL_COOLING')"
+    },
+    {
+      "op": "capture",
+      "name": "03-neighbor-at-same-position",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE stuck-complete')"
+    }
+  ],
+  "qaPacketFrames": [
+    {
+      "name": "ticket-status-read-only",
+      "direction": "tx",
+      "opcode": "021A",
+      "minCount": 1,
+      "maxCount": 8,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "ticket-list-read-only",
+      "direction": "tx",
+      "opcode": "0211",
+      "minCount": 1,
+      "maxCount": 8,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "ticket-status-reply",
+      "direction": "rx",
+      "opcode": "021B",
+      "minCount": 1,
+      "maxCount": 8,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "no-ticket-on-owned-player",
+      "direction": "rx",
+      "opcode": "0212",
+      "minCount": 1,
+      "maxCount": 8,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "stuck-one-untargeted-size",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "stuck-first",
+      "minBytes": 10,
+      "maxBytes": 10
+    },
+    {
+      "name": "stuck-near-teleport",
+      "direction": "rx",
+      "opcode": "00C7",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "stuck-first"
+    },
+    {
+      "name": "stuck-near-teleport-ack",
+      "direction": "tx",
+      "opcode": "00C7",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "stuck-first"
+    },
+    {
+      "name": "stuck-no-map-transfer",
+      "direction": "rx",
+      "opcode": "003E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "stuck-first"
+    },
+    {
+      "name": "retry-at-most-one-untargeted-size",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 1,
+      "phase": "stuck-neighbor",
+      "minBytes": 10,
+      "maxBytes": 10
+    },
+    {
+      "name": "retry-no-teleport",
+      "direction": "rx",
+      "opcode": "00C7",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "stuck-neighbor"
+    },
+    {
+      "name": "retry-no-transfer",
+      "direction": "rx",
+      "opcode": "003E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "stuck-neighbor"
+    },
+    {
+      "name": "no-ticket-create",
+      "direction": "tx",
+      "opcode": "0205",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-ticket-edit",
+      "direction": "tx",
+      "opcode": "0207",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-ticket-delete",
+      "direction": "tx",
+      "opcode": "0217",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-lag-report",
+      "direction": "tx",
+      "opcode": "0502",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-survey",
+      "direction": "tx",
+      "opcode": "032A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-ticket-resolve",
+      "direction": "tx",
+      "opcode": "04F0",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-bug-report",
+      "direction": "tx",
+      "opcode": "01CA",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-complaint",
+      "direction": "tx",
+      "opcode": "03C7",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "prime-one-owned-item",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "stuck-prime"
+    },
+    {
+      "name": "prime-hearth-teleport",
+      "direction": "rx",
+      "opcode": "00C7",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "stuck-prime"
+    },
+    {
+      "name": "prime-hearth-ack",
+      "direction": "tx",
+      "opcode": "00C7",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "stuck-prime"
+    },
+    {
+      "name": "no-alternate-ticket-create",
+      "direction": "tx",
+      "opcode": "04F3",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-ticket-system-toggle",
+      "direction": "tx",
+      "opcode": "029A",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ]
+}

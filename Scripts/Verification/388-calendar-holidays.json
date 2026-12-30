@@ -1,0 +1,162 @@
+{
+  "description": "Open holiday details across a year boundary on the local calendar with dynamic realm dates.",
+  "qaClass": 1,
+  "qaLevel": 12,
+  "qaGm": false,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "pendingQuery",
+      "direction": "tx",
+      "opcode": "0447",
+      "maxBytes": 0,
+      "maxCount": 1
+    },
+    {
+      "name": "pendingCount",
+      "direction": "rx",
+      "opcode": "0448",
+      "minBytes": 4,
+      "maxBytes": 4,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "openCalendar",
+      "direction": "tx",
+      "opcode": "0429",
+      "maxBytes": 0,
+      "maxCount": 1
+    },
+    {
+      "name": "calendarList",
+      "direction": "rx",
+      "opcode": "0436",
+      "minBytes": 2032,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-get-event-for-holiday",
+      "direction": "tx",
+      "opcode": "042A",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')); QACalendar=CreateFrame('Frame'); QACalendar:RegisterEvent('CALENDAR_UPDATE_EVENT_LIST'); QACalendar:SetScript('OnEvent',function() QACalendarReceived=true end); ToggleCalendar()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACalendarReceived and CalendarFrame and CalendarFrame:IsVisible() and CalendarMonthName:GetText() and CalendarMonthName:GetText()~=''",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local w,m,d,y=CalendarGetDate(); local shown,year,days,first=CalendarGetMonth(); local pending=CalendarGetNumPendingInvites(); assert(shown==m and y==year and days>=28 and days<=31 and w==(first+d-2)%7+1 and pending==0); print(format('QA_CALENDAR_PENDING %d', pending)); CalendarSetAbsMonth(12,2026); CalendarFrame_Update(); QACalNextMonth,QACalNextYear=CalendarGetMonth(1)"
+    },
+    {
+      "op": "lua",
+      "code": "function QACalendarReadMonth()\n  local month,year,days=CalendarGetMonth()\n  assert(CalendarFrame:IsVisible() and CalendarFrame.viewedMonth==month and CalendarFrame.viewedYear==year and CalendarMonthName:GetText()==_G['MONTH_'..({'JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'})[month]] and tonumber(CalendarYearName:GetText())==year and CalendarGetNumPendingInvites()==0)\n  local cells={}\n  for index=1,42 do\n    local button=assert(_G[\"CalendarDayButton\"..index])\n    if button.monthOffset==0 then\n      assert(button:IsVisible() and tonumber(_G[button:GetName()..'DateFrameDate']:GetText())==button.day and not cells[button.day])\n      cells[button.day]=button\n    end\n  end\n  local total=0\n  for day=1,days do\n    local button=assert(cells[day]); local count=CalendarGetNumDayEvents(0,day); local first=button.firstEventButton\n    assert(CalendarGetFirstPendingInvite(0,day)==0 and not _G[button:GetName()..'PendingInviteTexture']:IsVisible())\n    local visible=0\n    for i=1,count do\n      local title,_,_,kind,sequence=CalendarGetDayEvent(0,day,i)\n      assert(kind=='HOLIDAY' and type(title)=='string' and #title>0)\n      local name,body=CalendarGetHolidayInfo(0,day,i)\n      assert(name==title and type(body)=='string' and #body>0)\n      if sequence~='ONGOING' then visible=visible+1 end\n    end\n    assert(button.numViewableEvents==visible and (not not first)==(visible>0))\n    total=total+count\n  end\n  assert(total>0, 'Weekly holidays must be present even on a realm with no player events')\n  print(format('QA_CALENDAR_MONTH %04d%02d %d %d',year,month,days,total))\nend; QACalendarReadMonth(); local found=0; for i=1,CalendarGetNumDayEvents(0,30) do if CalendarGetDayEvent(0,30,i)=='Feast of Winter Veil' then found=found+1 end end; assert(found==1)"
+    },
+    {
+      "op": "capture",
+      "name": "01-calendar-realm-month"
+    },
+    {
+      "op": "click_frame",
+      "name": "CalendarNextMonthButton",
+      "timeout": 8,
+      "label": "cal-7-CalendarNextMonthButton"
+    },
+    {
+      "op": "lua",
+      "code": "assert(CalendarFrame.viewedMonth==QACalNextMonth and CalendarFrame.viewedYear==QACalNextYear); QACalendarReadMonth()"
+    },
+    {
+      "op": "capture",
+      "name": "02-calendar-next-month"
+    },
+    {
+      "op": "lua",
+      "code": "local function holiday(day,title,expectedHour)\n    local found,index=0\n    for i=1,CalendarGetNumDayEvents(0,day) do\n        local name,hour,minute,kind,part=CalendarGetDayEvent(0,day,i)\n        if kind=='HOLIDAY' and name==title then\n            found=found+1\n            index=i\n            if expectedHour then assert(hour==expectedHour and minute==0) end\n        end\n    end\n    assert(found<=1,'Duplicate '..title)\n    return index\nend\nQAHolidayFind=holiday\nlocal month,year=CalendarGetMonth()\nassert(month==1 and year==2027,'Use December 2026 as the previous month for this control')\nlocal veil='Feast of Winter Veil'\nlocal faire='Darkmoon Faire'\nlocal derby=\"Kalu'ak Fishing Derby\"\nlocal fishing='Stranglethorn Fishing Extravaganza'\nassert(holiday(1,veil) and not holiday(2,veil))\nassert(not holiday(2,faire) and holiday(3,faire) and holiday(9,faire) and not holiday(10,faire))\nlocal derbyIndex=assert(holiday(2,derby,14))\nassert(holiday(3,fishing,14))\nlocal name,body=CalendarGetHolidayInfo(0,2,derbyIndex)\nassert(name==derby and #body>12)\nQAHolidayBody=body\nfor i=1,42 do\n    local cell=_G['CalendarDayButton'..i]\n    if cell.monthOffset==0 and cell.day==2 then\n        for n=1,8 do\n            local event=_G[cell:GetName()..'EventButton'..n]\n            if event and event:IsVisible() and event.eventIndex==derbyIndex then\n                QAHolidayButton=event:GetName()\n            end\n        end\n    end\nend\nassert(QAHolidayButton)"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 8,
+      "nameFromGlobal": "QAHolidayButton",
+      "label": "cal-11-QAHolidayButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CalendarViewHolidayFrame and CalendarViewHolidayFrame:IsVisible() and CalendarViewHolidayTitleFrameText:GetText()==\"Kalu'ak Fishing Derby\" and CalendarViewHolidayDescription:GetText()==QAHolidayBody and CalendarViewHolidayInfoTexture:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.91,
+      "y": 0.66
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CalendarViewHolidayFrame and CalendarViewHolidayFrame:IsVisible() and CalendarViewHolidayTitleFrameText:GetText()==\"Kalu'ak Fishing Derby\" and CalendarViewHolidayDescription:GetText()==QAHolidayBody and CalendarViewHolidayInfoTexture:IsVisible() and not GameTooltip:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "03-fishing-derby"
+    },
+    {
+      "op": "click_frame",
+      "name": "CalendarViewHolidayCloseButton",
+      "timeout": 5,
+      "label": "cal-14-CalendarViewHolidayCloseButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CalendarFrame:IsVisible() and not CalendarViewHolidayFrame:IsVisible()",
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "local function toggleCVar(name,value)\n    SetCVar(name,value)\n    CalendarFrame_Update()\nend\nlocal derby=\"Kalu'ak Fishing Derby\"\nlocal fair='Darkmoon Faire'\nlocal fishing='Stranglethorn Fishing Extravaganza'\nassert(QAHolidayFind(2,derby) and QAHolidayFind(3,fishing) and QAHolidayFind(3,fair))\ntoggleCVar('calendarShowWeeklyHolidays',0)\nassert(not QAHolidayFind(2,derby) and not QAHolidayFind(3,fishing) and QAHolidayFind(3,fair))\ntoggleCVar('calendarShowWeeklyHolidays',1)\ntoggleCVar('calendarShowDarkmoon',0)\nassert(QAHolidayFind(2,derby) and QAHolidayFind(3,fishing) and not QAHolidayFind(3,fair))\ntoggleCVar('calendarShowDarkmoon',1)\nassert(QAHolidayFind(3,fair))"
+    },
+    {
+      "op": "click_frame",
+      "name": "CalendarNextMonthButton",
+      "timeout": 6,
+      "label": "cal-17-CalendarNextMonthButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CalendarFrame.viewedMonth==2 and CalendarFrame.viewedYear==2027 and QAHolidayFind(8,'Love is in the Air')",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "04-realm-february"
+    },
+    {
+      "op": "lua",
+      "code": "ToggleCalendar(); assert(not CalendarFrame:IsVisible())"
+    }
+  ]
+}

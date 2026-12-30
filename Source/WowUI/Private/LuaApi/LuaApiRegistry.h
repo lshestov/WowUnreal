@@ -56,6 +56,8 @@ struct FWowAddonCatalog;
 struct FWowLuaContext
 {
     TSharedPtr<struct FWowChatWindows> ChatWindows;
+    TOptional<uint32> VisibleTicketRevision;
+    uint32 TicketActionsSent = 0;
     FWowEntityManager* EntityManager = nullptr;
     UWowConnectionManager* ConnectionManager = nullptr;
     FWowEventSystem* EventSystem = nullptr;
@@ -78,6 +80,7 @@ struct FWowLuaContext
         bool bLocked = false;
     };
     TOptional<FCalendarDraft> CalendarDraft;
+    TSharedPtr<struct FWowCalendarHolidayUi> CalendarHolidays;
     uint64 CalendarContextEvent = 0;
     uint64 CalendarSelectedGuest = 0;
     TSharedPtr<FWowSpellBookView> SpellBook;

@@ -536,6 +536,27 @@ bool UWowConnectionManager::SetSelectionAndUpdateMelee(int64 InTargetGuid)
     return bRestarted;
 }
 
+void UWowConnectionManager::RequestUnstuck()
+{
+    if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame ||
+        !PacketHandler.EntityManager.GetLocalPlayer()) return;
+
+    constexpr uint32 UnstuckEffect = 84;
+    const auto& Spells = FDbcStore::Get().Spells();
+    // The Wrath spellbook remembers the last learned spell with this first effect.
+    for (int32 Index = PacketHandler.SpellLearnOrder.Num() - 1; Index >= 0; --Index)
+    {
+        const uint32 SpellId = PacketHandler.SpellLearnOrder[Index];
+        const auto* Spell = Spells.GetById(SpellId);
+        if (!Spell || Spell->Effect[0] != UnstuckEffect || !PacketHandler.KnownSpells.Contains(SpellId))
+            continue;
+
+        // Zero in SendCastSpell would resolve the current selection.
+        SendSpellCastWithTarget(SpellId, 0, 0);
+        return;
+    }
+}
+
 void UWowConnectionManager::SendCastSpell(int32 SpellId, int64 InTargetGuid)
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
@@ -2127,6 +2148,7 @@ void UWowConnectionManager::ResetCharacterState()
     CancelItemSpell();
     PacketHandler.ResetGroupState();
     PacketHandler.ResetChannels();
+    PacketHandler.ResetTickets();
     PacketHandler.ResetMapState();
     PacketHandler.ClearInstanceLockWarning();
     PacketHandler.ResetGossipState();

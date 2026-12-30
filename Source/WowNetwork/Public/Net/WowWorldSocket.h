@@ -65,6 +65,7 @@ private:
     friend class FWowBagItemOpeningTest;
     friend class FWowQuestWorldItemTargetTest;
     friend class FWowDuelCommandsTest;
+    friend class FWowAutoUnstuckTest;
     friend class FWowAutoSelfCastTest;
     friend class FWowPlayerActionPickupTest;
     friend class FWowCompanionActionPickupTest;

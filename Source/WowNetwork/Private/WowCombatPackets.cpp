@@ -6,6 +6,11 @@ namespace
 {
 using V=FWowCombatValue;
 
+bool HiddenFromCombatLog(const FSpellDbcEntry* Spell)
+{
+    return Spell && ((Spell->Attributes & 0x180) != 0 || Spell->SpellName.IsEmpty());
+}
+
 bool HasOpenStableAura(const TArray<FAuraInfo>& Auras)
 {
     constexpr uint32 OpenStableAura = 292;
@@ -131,7 +136,10 @@ void FWowPacketHandler::RecordCombat(FWowCombatEntry Entry)
 void FWowPacketHandler::RecordSpellCombat(FWowCombatEntry Entry)
 {
     if(const auto* Spell=FDbcStore::Get().Spells().GetById(Entry.Spell))
-    {if((Spell->Attributes&0x180) || Spell->SpellName.IsEmpty()) return; Entry.School=Spell->SchoolMask;}
+    {
+        if (HiddenFromCombatLog(Spell)) return;
+        Entry.School = Spell->SchoolMask;
+    }
     RecordCombat(MoveTemp(Entry));
 }
 void FWowPacketHandler::RecordUnitDeath(uint64 Target)
@@ -585,16 +593,21 @@ void FWowPacketHandler::HandleCombatPacket(uint32 Opcode,FPacketReader& R)
             }
             Caster = PetActionBar.PetGuid;
         }
+        // A hidden ability (e.g. Auto-Unstuck) never reaches the combat-log
+        // listener. Capture the user's request before the result consumes it.
+        const bool bHiddenRequest = Caster == EntityManager.LocalPlayerGuid && Spell &&
+            LocalCastRequests.FindRef(Counter) == Spell &&
+            HiddenFromCombatLog(FDbcStore::Get().Spells().GetById(Spell));
         HandleCastFailure(Caster,Spell,Counter,Reason,ECastFailurePacket::Private,Args);
-        if (bOrdinaryPet && Reason && Reason != 27)
+        if ((bOrdinaryPet || bHiddenRequest) && Reason && Reason != 27)
         {
             // Only the private response produces a UI cue. Public combat rows retain their existing deduplication.
             FWowCombatEntry Failure;
             Failure.Source = Caster;
             Failure.Spell = Spell;
             Failure.CastFailureArgs = Args;
-            Failure.Values = {V::L(PetSpellFailureKey(Reason))};
-            OnPetCastFailureMessage.ExecuteIfBound(Failure);
+            Failure.Values = {V::L(bOrdinaryPet ? PetSpellFailureKey(Reason) : SpellFailureKey(Reason))};
+            OnDirectCastFailureMessage.ExecuteIfBound(Failure);
         }
         return;
     }

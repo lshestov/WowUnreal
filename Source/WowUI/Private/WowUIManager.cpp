@@ -12,6 +12,8 @@
 #include "WowModifiedClicks.h"
 #include "WowAddonLoader.h"
 #include "LuaApi/LuaApiRegistry.h"
+#include "LuaApi/LuaHelpApi.h"
+#include "LuaApi/LuaTicketApi.h"
 #include "Mpq/MpqManager.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Components/CanvasPanel.h"
@@ -259,9 +261,9 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	{ return LuaVM?WowLuaApi::CombatLogFlags(WowLuaApi::GetContext(LuaVM->GetState()),Guid):0x80000000u; });
 	if(ConnectionManager) ConnectionManager->PacketHandler.OnCombatLog.BindWeakLambda(this,[this](const FWowCombatEntry& Entry)
 	{ if(LuaVM) FWowCombatLogUi::Dispatch(LuaVM->GetState(),Entry); });
-    if (ConnectionManager) ConnectionManager->PacketHandler.OnPetCastFailureMessage.BindWeakLambda(this, [this](const FWowCombatEntry& Entry)
+    if (ConnectionManager) ConnectionManager->PacketHandler.OnDirectCastFailureMessage.BindWeakLambda(this, [this](const FWowCombatEntry& Entry)
     {
-        if (bUILoaded && LuaVM) FWowCombatLogUi::ShowPetCastError(LuaVM->GetState(), Entry);
+        if (bUILoaded && LuaVM) FWowCombatLogUi::ShowDirectCastError(LuaVM->GetState(), Entry);
     });
     if (ConnectionManager) ConnectionManager->PacketHandler.OnPetTameFailure.BindWeakLambda(this, [this](uint8 Reason)
     {
@@ -389,6 +391,8 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
     WowLuaApi::InstallHunterPetDialogs(*LuaVM);
     WowLuaApi::InstallUnitMenuGuards(*LuaVM);
     WowLuaApi::InstallArenaBannerColorPicker(*LuaVM);
+    WowLuaHelp::InstallLagReportGuard(*LuaVM);
+    WowLuaTickets::InstallGuards(*LuaVM);
 
     // The stock name is centred over a slightly wider painted strip. Use its
     // available width so Slate's glyph advances don't cut off the two ends.
@@ -661,6 +665,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         bInventoryAlertsDirty = false;
         WowLuaApi::UpdateInventoryAlerts(LuaVM->GetState());
     }
+    if(bUILoaded && LuaVM) WowLuaHelp::DispatchKnowledgeBaseEvents(LuaVM->GetState());
     if(bUILoaded && LuaVM) WowLuaApi::UpdateMapArt(LuaVM->GetState());
     if(bUILoaded && LuaVM) WowLuaApi::UpdateThreatEvents(LuaVM->GetState());
     if(bUILoaded && LuaVM) WowLuaApi::UpdateVehicleAim(LuaVM->GetState());
@@ -717,6 +722,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdateUnitReactions(LuaVM->GetState());
         WowLuaApi::UpdateCharacterStats(LuaVM->GetState());
         WowLuaApi::UpdateSkillPanel(LuaVM->GetState());
+        WowLuaTickets::Update(LuaVM->GetState());
         WowLuaApi::UpdateMultiCastBar(LuaVM->GetState());
         WowLuaApi::UpdateMinimapState(LuaVM->GetState());
         WowLuaApi::UpdateMapState(LuaVM->GetState());
@@ -1087,7 +1093,9 @@ void UWowUIManager::DispatchPendingServerMotd()
 
     for (const FString& Line : Lines.GetValue())
         EventSystem->FireChatMessage(0, 0, 0, FString(), Line, FString(), 0, TEXT("MOTD"));
+    // The 12340 event table uses UPDATED. KnowledgeBaseFrame.lua listens for UPDATE.
     EventSystem->FireEvent(TEXT("KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATED"));
+    EventSystem->FireEvent(TEXT("KNOWLEDGE_BASE_SYSTEM_MOTD_UPDATE"));
 }
 
 void UWowUIManager::OnMirrorTimer(EWowMirrorTimerEvent Event, uint32 Slot)

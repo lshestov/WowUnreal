@@ -2693,19 +2693,37 @@ static int LF_GetText(lua_State* L)
 	if(auto* Edit=GetMultiLineEditor(L)) { const FString Text=Edit->LuaText(); lua_pushstring(L,TCHAR_TO_UTF8(*Text)); return 1; }
 	const auto* Context = WowLuaApi::GetContext(L);
 	const auto* Def = Context && Context->FrameManager ? Context->FrameManager->GetFrameDef(GetOptionalFrameHandle(L, 1)) : nullptr;
-	// Lua reads the original markup; the native text widget paints plain glyphs.
-	if ((Def && Def->Type == EWowFrameType::SimpleHTML) || TableRepresentsRegion(L, 1))
+	const bool bRegion = TableRepresentsRegion(L, 1);
+	bool bFontString = false;
+	if (bRegion)
 	{
-		lua_getfield(L,1,"__text");
-		if(lua_isstring(L,-1)) return 1;
-		lua_pop(L,1);
+		lua_getfield(L, 1, "__objectType");
+		bFontString = lua_isstring(L, -1) && FCStringAnsi::Strcmp(lua_tostring(L, -1), "FontString") == 0;
+		lua_pop(L, 1);
+	}
+	// Lua reads the original markup; the native text widget paints plain glyphs.
+	if ((Def && Def->Type == EWowFrameType::SimpleHTML) || bRegion)
+	{
+		lua_getfield(L, 1, "__text");
+		if (lua_isstring(L, -1))
+		{
+			// A FontString with no text returns nil in 12340.
+			if (bFontString && lua_objlen(L, -1) == 0)
+			{
+				lua_pop(L, 1);
+				lua_pushnil(L);
+			}
+			return 1;
+		}
+		lua_pop(L, 1);
 	}
 	// Try to get text from widget first
 	FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
 	if (UTextBlock* TextBlock = GetTextBlockWidgetForTable(L, 1))
 	{
 		FString TextContent = TextBlock->GetText().ToString();
-		lua_pushstring(L, (const char*)StringCast<UTF8CHAR>(*TextContent).Get());
+		if (bFontString && TextContent.IsEmpty()) lua_pushnil(L);
+		else lua_pushstring(L, (const char*)StringCast<UTF8CHAR>(*TextContent).Get());
 		return 1;
 	}
 	else if (UEditableTextBox* EditBox = GetEditBoxWidgetForTable(L, 1))
@@ -2717,7 +2735,7 @@ static int LF_GetText(lua_State* L)
 
 	// Fallback to stored value
 	lua_getfield(L, 1, "__text");
-	if (lua_isnil(L, -1))
+	if (!bFontString && lua_isnil(L, -1))
 	{
 		lua_pop(L, 1);
 		lua_pushstring(L, "");

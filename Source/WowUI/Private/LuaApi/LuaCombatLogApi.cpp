@@ -389,11 +389,23 @@ void FWowCombatLogUi::UpdatePendingCastErrors(lua_State* L)
         else if (!Text.bSilent && !Text.Text.IsEmpty()) C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Text.Text});
     }
 }
-void FWowCombatLogUi::ShowPetCastError(lua_State* L, const FWowCombatEntry& Entry)
+void FWowCombatLogUi::ShowDirectCastError(lua_State* L, const FWowCombatEntry& Entry)
 {
     const auto* C = WowLuaApi::GetContext(L);
     if (!C || !C->EventSystem) return;
-    const auto Error = ResolveCastError(L, Entry, false);
+    auto Error = ResolveCastError(L, Entry, false);
+    if (!Entry.Values.IsEmpty() && Entry.Values[0].String == TEXT("SPELL_FAILED_NOT_READY"))
+    {
+        if (const auto* Spell = FDbcStore::Get().Spells().GetById(Entry.Spell))
+        {
+            // 12340 distinguishes potions, food, physical abilities and spells.
+            const TCHAR* Key = Spell->Category == 4 || Spell->Category == 9 ? TEXT("ERR_POTION_COOLDOWN") :
+                Spell->Category == 10 || Spell->Category == 11 ? TEXT("ERR_FOOD_COOLDOWN") :
+                (Spell->Attributes & 0x10) ? TEXT("ERR_ABILITY_COOLDOWN") : TEXT("ERR_SPELL_COOLDOWN");
+            const FString Localized = CombatGlobalText(L, Key);
+            if (!Localized.IsEmpty()) Error.Text = Localized;
+        }
+    }
     if (!Error.bSilent && !Error.Text.IsEmpty()) C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Error.Text});
 }
 
@@ -413,7 +425,7 @@ void FWowCombatLogUi::ShowMissingReagentError(lua_State* L, const FString& Name)
     C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"), {Error});
 }
 #else
-void FWowCombatLogUi::ShowPetCastError(lua_State*, const FWowCombatEntry&) {}
+void FWowCombatLogUi::ShowDirectCastError(lua_State*, const FWowCombatEntry&) {}
 void FWowCombatLogUi::ShowMissingReagentError(lua_State*, const FString&) {}
 void FWowCombatLogUi::RegisterApi(lua_State*) {}
 void FWowCombatLogUi::Dispatch(lua_State*,const FWowCombatEntry&) {}
