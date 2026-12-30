@@ -769,11 +769,6 @@ static int LF_Hide(lua_State* L)
 	if (Ctx && Ctx->FrameManager)
 	{
 		Ctx->FrameManager->SetFrameVisible(Handle, false);
-		if(const auto* Def=Ctx->FrameManager->GetFrameDef(Handle); Def && Def->Type==EWowFrameType::GameTooltip)
-		{
-			lua_pushnil(L); lua_setfield(L,1,"__tooltipOwner");
-			Ctx->FrameManager->GetTooltipState(Handle)->OwnerHandle=-1;
-		}
 	}
 	return 0;
 }
@@ -3720,8 +3715,18 @@ static int LF_TooltipSetOwner(lua_State* L)
 	const char* AnchorType = luaL_optstring(L, 3, "ANCHOR_CURSOR");
 
 	Ctx->FrameManager->TooltipSetOwner(TooltipHandle, OwnerHandle, UTF8_TO_TCHAR(AnchorType));
-	lua_pushvalue(L,2); lua_setfield(L,1,"__tooltipOwner");
 	return 0;
+}
+
+static int LF_TooltipGetOwner(lua_State* L)
+{
+    luaL_checktype(L, 1, LUA_TTABLE);
+    const auto* Ctx = WowLuaApi::GetContext(L);
+    const FWowFrameManager* Frames = Ctx ? Ctx->FrameManager : nullptr;
+    const auto* State = Frames ? Frames->GetTooltipState(GetOptionalFrameHandle(L)) : nullptr;
+    if (!State || State->OwnerHandle < 0 || !Ctx->EventSystem || !Ctx->EventSystem->PushFrameObject(State->OwnerHandle, L))
+        lua_pushnil(L);
+    return 1;
 }
 
 // tooltip:AddLine(text, r, g, b, wrap)
@@ -4168,7 +4173,7 @@ static const luaL_Reg FrameMethods[] =
 	{"SetCooldown", LF_SetCooldown},
 
 	// Additional stubs to prevent OnUpdate error spam
-	{"IsOwned", [](lua_State* L) -> int { lua_getfield(L,1,"__tooltipOwner"); lua_pushboolean(L,lua_rawequal(L,-1,2)); return 1; }},
+	{"IsOwned", [](lua_State* L) -> int { LF_TooltipGetOwner(L); lua_pushboolean(L, !lua_isnil(L,-1) && lua_rawequal(L,-1,2)); return 1; }},
 	{"GetFontString", [](lua_State* L) -> int {
 		luaL_checktype(L, 1, LUA_TTABLE);
 		lua_getfield(L, 1, "__name");
@@ -4553,11 +4558,7 @@ static const luaL_Reg FrameMethods[] =
 		lua_getfield(L, 1, "__texture");
 		return 1;
 	}},
-	{"GetOwner", [](lua_State* L) -> int {
-		luaL_checktype(L, 1, LUA_TTABLE);
-		lua_getfield(L, 1, "__tooltipOwner");
-		return 1;
-	}},
+	{"GetOwner", LF_TooltipGetOwner},
 
 	// Font access
 	{"SetFont", LF_FontStringSetFont},

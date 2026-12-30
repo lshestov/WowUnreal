@@ -232,6 +232,8 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_ADDON_INFO              = 0x02EF;
     inline constexpr uint16 SMSG_WARDEN_DATA             = 0x02E6;
     inline constexpr uint16 SMSG_MOTD                    = 0x033D;
+    inline constexpr uint16 CMSG_QUERY_TIME              = 0x01CE;
+    inline constexpr uint16 SMSG_QUERY_TIME_RESPONSE     = 0x01CF;
     inline constexpr uint16 SMSG_TIME_SYNC_REQ           = 0x0390;
     inline constexpr uint16 SMSG_POWER_UPDATE            = 0x0480;
     inline constexpr uint16 SMSG_UPDATE_COMBO_POINTS     = 0x039D;
@@ -425,6 +427,23 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_LEARN_TALENT            = 0x0251;
     inline constexpr uint16 SMSG_TALENTS_INFO            = 0x04C0;
     inline constexpr uint16 CMSG_LEARN_TALENTS_MULTIPLE  = 0x04C1;
+
+    // Guild and arena charters
+    inline constexpr uint16 CMSG_PETITION_SHOWLIST          = 0x01BB;
+    inline constexpr uint16 SMSG_PETITION_SHOWLIST          = 0x01BC;
+    inline constexpr uint16 CMSG_PETITION_BUY               = 0x01BD;
+    inline constexpr uint16 CMSG_PETITION_SHOW_SIGNATURES   = 0x01BE;
+    inline constexpr uint16 SMSG_PETITION_SHOW_SIGNATURES   = 0x01BF;
+    inline constexpr uint16 CMSG_PETITION_SIGN              = 0x01C0;
+    inline constexpr uint16 SMSG_PETITION_SIGN_RESULTS      = 0x01C1;
+    inline constexpr uint16 MSG_PETITION_DECLINE            = 0x01C2;
+    inline constexpr uint16 CMSG_OFFER_PETITION             = 0x01C3;
+    inline constexpr uint16 CMSG_TURN_IN_PETITION           = 0x01C4;
+    inline constexpr uint16 SMSG_TURN_IN_PETITION_RESULTS   = 0x01C5;
+    inline constexpr uint16 CMSG_PETITION_QUERY             = 0x01C6;
+    inline constexpr uint16 SMSG_PETITION_QUERY_RESPONSE    = 0x01C7;
+    inline constexpr uint16 MSG_PETITION_RENAME             = 0x02C1;
+    inline constexpr uint16 SMSG_OFFER_PETITION_ERROR      = 0x038F;
 
     // ── Social / Guild / Friends ────────────────────────────────────────────────
     inline constexpr uint16 SMSG_FRIEND_LIST             = 0x0067;

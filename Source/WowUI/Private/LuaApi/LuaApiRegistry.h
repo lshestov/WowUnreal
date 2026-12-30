@@ -30,6 +30,7 @@ struct FWowGuildUiView;
 struct FWowGuildBankUiView;
 struct FWowInspectUiView;
 struct FWowTabardUiView;
+struct FWowPetitionUiView;
 struct FWowPvpUiView;
 struct FWowLfgUiView;
 struct FWowLfrUiView;
@@ -118,6 +119,7 @@ struct FWowLuaContext
     } WorldConfirmationUi;
     TSharedPtr<FWowInspectUiView> InspectUi;
     TSharedPtr<FWowTabardUiView> TabardUi;
+    TSharedPtr<FWowPetitionUiView> PetitionUi;
     TSharedPtr<FWowPvpUiView> PvpUi;
     TSharedPtr<FWowLfgUiView> LfgUi;
     TSharedPtr<FWowLfrUiView> LfrUi;
@@ -320,6 +322,7 @@ namespace WowLuaApi
     void UpdateInspectState(lua_State* L);
     int SetInspectTalentTooltip(lua_State* L);
     void RegisterTabardApi(lua_State* L);
+    void RegisterPetitionApi(lua_State* L);
     void RegisterPvpApi(lua_State* L);
     void RegisterLfgApi(lua_State* L);
     void UpdateLfgState(lua_State* L);
@@ -334,6 +337,8 @@ namespace WowLuaApi
     void NotifyArenaUnitDestroyed(lua_State* L, uint64 Guid);
     uint64 ArenaPetGuid(const FWowEntity* Owner);
     void UpdateTabardState(lua_State* L);
+    void UpdatePetitionState(lua_State* L);
+    bool UsePetitionItem(FWowLuaContext* Context, uint64 Guid, uint32 Entry, const FWowItemTemplate* Item);
     int TabardModelMethod(lua_State* L,int32 Method);
     int SetLootItemTooltip(lua_State* L);
     int SetLootRollItemTooltip(lua_State* L);

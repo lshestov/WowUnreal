@@ -155,6 +155,126 @@ void FWowUiTestPeer::Tick()
 bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
 {
     if(!Ready()) return false;
+    if (Action == TEXT("petition_decline") || Action == TEXT("petition_sign"))
+    {
+        auto& Packets = Client->PacketHandler;
+        const auto& Charter = Packets.Petition.Charter;
+        if (!Charter.IsReady() || !Charter.bOffer || Charter.bSignPending ||
+            !Charter.Guid || !Charter.PetitionId || Charter.OwnerGuid != MasterGuid ||
+            Charter.SenderGuid != MasterGuid || Charter.TeamSize != Value ||
+            Charter.Signatures.Contains(CharacterGuid))
+        {
+            return false;
+        }
+        const uint64 ItemGuid = Charter.Guid;
+        const uint32 PetitionId = Charter.PetitionId;
+        const bool bSign = Action == TEXT("petition_sign");
+        const bool bSent = bSign ? Packets.SignPetition() : Packets.DeclinePetition();
+        if (!bSent) return false;
+        if (bSign)
+        {
+            SigningPetitionGuid = ItemGuid;
+            SigningPetitionId = PetitionId;
+        }
+        UE_LOG(LogTemp, Log, TEXT("QA_CHARTER_PEER %s %llu %u %llu %llu"), *Action,
+            ItemGuid, PetitionId, MasterGuid, CharacterGuid);
+        return true;
+    }
+    if (Action == TEXT("petition_wait_signed"))
+    {
+        const auto& State = Client->PacketHandler.Petition;
+        const auto& Result = State.SignResult;
+        if (!SigningPetitionGuid || !SigningPetitionId || !State.SignResultRevision ||
+            Result.Guid != SigningPetitionGuid || Result.SignerGuid != CharacterGuid ||
+            Result.Code != 0 || !Result.bLocalSigner)
+        {
+            return false;
+        }
+        UE_LOG(LogTemp, Log, TEXT("QA_CHARTER_PEER signed %llu %u %llu %llu"),
+            SigningPetitionGuid, SigningPetitionId, MasterGuid, CharacterGuid);
+        SigningPetitionGuid = 0;
+        SigningPetitionId = 0;
+        return true;
+    }
+#if !UE_BUILD_SHIPPING
+    if (Action == TEXT("petition_owner_registrar") || Action == TEXT("petition_owner_buy") ||
+        Action == TEXT("petition_owner_open") || Action == TEXT("petition_owner_offer"))
+    {
+        constexpr uint32 RegistrarEntry = 4974, CharterEntry = 5863;
+        constexpr uint32 CharterCost = 1000, RequiredSignatures = 9;
+        auto& Packets = Client->PacketHandler;
+        auto& Entities = Packets.EntityManager;
+        const auto* Owner = Entities.GetLocalPlayer();
+        const auto* Signer = Entities.FindPlayer(MasterGuid);
+        if (Cleanup || Slot != 0 || !Owner || Owner->Guid != CharacterGuid ||
+            !Signer || Signer->Guid == CharacterGuid || Packets.CurrentMapId != 0 ||
+            Owner->GetField(PlayerField::GUILD_ID) || Signer->GetField(PlayerField::GUILD_ID) ||
+            (Action == TEXT("petition_owner_offer") ? Value > 1 : Value != 0))
+            return false;
+
+        FString Title = TEXT("QA UI ");
+        for (int32 Index = 0; Index < 8; ++Index)
+        {
+            const TCHAR Digit = FChar::ToLower(Token[Index]);
+            const int32 Offset = FChar::IsDigit(Digit) ? Digit - TEXT('0') : Digit - TEXT('a') + 10;
+            Title.AppendChar(TCHAR(TEXT('a') + Offset));
+        }
+        const FWowItemEntity* CharterItem = nullptr;
+        for (const auto* Item : Entities.GetInventoryItems(false, false))
+        {
+            if (Item->Entry != CharterEntry) continue;
+            if (CharterItem || Item->GetOwnerGuid() != CharacterGuid) return false;
+            CharterItem = Item;
+        }
+
+        if (Action == TEXT("petition_owner_registrar"))
+        {
+            if (Owner->GetCoinage() != CharterCost || CharterItem) return false;
+            for (const auto& Pair : Entities.GetAll())
+            {
+                const auto* Npc = Pair.Value.Get();
+                if (Npc && Npc->IsUnit() && Npc->Entry == RegistrarEntry && FVector::DistSquared(Owner->Movement.Position, Npc->Movement.Position) <= 25.0)
+                    return Packets.RequestPetitionRegistrar(Npc->Guid);
+            }
+            return false;
+        }
+        if (Action == TEXT("petition_owner_buy"))
+        {
+            const auto& Registrar = Packets.Petition.Registrar;
+            const auto* Npc = Entities.FindUnit(Registrar.Guid);
+            if (Owner->GetCoinage() != CharterCost || CharterItem || !Npc || Npc->Entry != RegistrarEntry ||
+                FVector::DistSquared(Owner->Movement.Position, Npc->Movement.Position) > 25.0 || Registrar.bArena || Registrar.Offers.Num() != 1)
+                return false;
+            const auto& Offer = Registrar.Offers[0];
+            if (Offer.Index != 1 || Offer.ItemEntry != CharterEntry || Offer.Cost != CharterCost ||
+                Offer.TeamSize != 0 || Offer.RequiredSignatures != RequiredSignatures)
+                return false;
+            if (!Packets.BuyPetition(Offer.Index, Title)) return false;
+            // Keep the charter available for proof after logout. The owned fixture driver deletes the peer.
+            KeepCharacterOnLogout = true;
+            return true;
+        }
+
+        if (!CharterItem || Owner->GetCoinage() != 0) return false;
+        if (Action == TEXT("petition_owner_open")) return Packets.OpenPetitionItem(CharterItem->Guid);
+
+        const auto& State = Packets.Petition;
+        const auto& Charter = State.Charter;
+        if (!Charter.IsReady() || Charter.bOffer || Charter.TeamSize != 0 ||
+            Charter.Guid != CharterItem->Guid || Charter.OwnerGuid != CharacterGuid || Charter.Name != Title ||
+            Charter.RequiredSignatures != RequiredSignatures || Charter.MaxSignatures != RequiredSignatures ||
+            Charter.Signatures.Num() != int32(Value))
+            return false;
+        if (Value == 1 && (!Charter.Signatures.Contains(MasterGuid) || !State.SignResultRevision ||
+            State.SignResult.Guid != Charter.Guid || State.SignResult.SignerGuid != MasterGuid ||
+            State.SignResult.bLocalSigner || State.SignResult.Code != 0))
+            return false;
+        if (!Packets.OfferPetition(MasterGuid)) return false;
+        UE_LOG(LogTemp, Log, TEXT("QA_SIGNER_OFFER %llu %u %llu %llu %u"),
+            Charter.Guid, Charter.PetitionId, CharacterGuid, MasterGuid, Value);
+        return true;
+    }
+#endif
     if (Action == TEXT("auction_open"))
     {
         auto& H = Client->PacketHandler;

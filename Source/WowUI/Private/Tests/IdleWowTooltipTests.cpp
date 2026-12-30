@@ -87,6 +87,28 @@ bool FHudTooltipReuse::RunTest(const FString&)
         assert(tip:IsOwned(UIParent), 'SetText preserves the owner')
         assert(GameTooltipTextLeft1:GetText() == 'Occupied vehicle seat', 'SetText draws the first line')
     )LUA")));
+    TestTrue(TEXT("Hiding an owner branch retires both child and independent tooltips"), Lua.ExecuteString(TEXT(R"LUA(
+        local panel = CreateFrame('Frame', 'TipPanel', UIParent)
+        local owner = CreateFrame('Button', 'TipButton', panel)
+        local child = CreateFrame('GameTooltip', 'PanelTip', panel)
+        child:SetOwner(panel, 'ANCHOR_CURSOR_RIGHT')
+        child:SetText('0/8')
+        GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
+        GameTooltip:SetText('Reward')
+        assert(GameTooltip:GetOwner()==owner and child:GetOwner()==panel)
+        panel:Hide()
+        panel:Show()
+        assert(not GameTooltip:IsShown() and not child:IsShown())
+        assert(not GameTooltip:IsOwned(owner) and not child:GetOwner())
+        child:SetOwner(panel, 'ANCHOR_CURSOR_RIGHT')
+        child:SetText('1/8')
+        assert(child:IsVisible() and PanelTipTextLeft1:GetText()=='1/8')
+        GameTooltip:SetOwner(UIParent, 'ANCHOR_NONE')
+        GameTooltip:SetText('Independent')
+        panel:Hide()
+        assert(GameTooltip:IsVisible() and GameTooltip:IsOwned(UIParent) and not child:IsShown())
+        GameTooltip:Hide()
+    )LUA")));
     auto& Entities=*Context.EntityManager;
     Entities.LocalPlayerGuid=1;
     auto& Player=Entities.PromoteToTyped(1,WowTypeMask::PLAYER|WowTypeMask::UNIT);

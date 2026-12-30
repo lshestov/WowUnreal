@@ -619,7 +619,10 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
 {
     DispatchWorldEntryEvents();
     if (bUILoaded && ConnectionManager && ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+    {
+        ConnectionManager->PacketHandler.RefreshQuestResetTimer(FPlatformTime::Seconds());
         ConnectionManager->PacketHandler.TickCalendarAction();
+    }
     if (bUILoaded && UIContext && LuaVM)
     {
         UIContext->bWorldItemTargetUnderPointer = bWorldItemTargetUnderPointer;
@@ -688,6 +691,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
         WowLuaApi::UpdateSocketing(LuaVM->GetState());
         WowLuaApi::UpdateInspectState(LuaVM->GetState());
         WowLuaApi::UpdateTabardState(LuaVM->GetState());
+        WowLuaApi::UpdatePetitionState(LuaVM->GetState());
         WowLuaApi::UpdatePvpState(LuaVM->GetState());
         WowLuaApi::UpdateCurrencyState(LuaVM->GetState());
         WowLuaApi::UpdateWatchedFaction(LuaVM->GetState());

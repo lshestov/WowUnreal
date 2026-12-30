@@ -13,6 +13,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogWowPacket, Log, All);
 FWowPacketHandler::FWowPacketHandler()
 {
     RegisterPvpHandlers();
+    RegisterPetitionHandlers();
     RegisterInstanceResetHandlers();
     RegisterLfgHandlers();
     RegisterAchievementHandlers();
@@ -551,7 +552,7 @@ void FWowPacketHandler::HandleQuestQueryResponse(FPacketReader& R)
         Q.CreatureId[I] = R.ReadU32();
         Q.CreatureCount[I] = R.ReadU32();
         Q.ObjectiveSourceItemId[I] = R.ReadU32();
-        R.Skip(4); // Source-item count is unused by the tracker.
+        Q.ObjectiveSourceItemCount[I] = R.ReadU32();
     }
     for(int32 I=0; I<6; ++I) { Q.ItemId[I]=R.ReadU32(); Q.ItemCount[I]=R.ReadU32(); }
     for(int32 I=0; I<4; ++I) Q.ObjectiveText[I]=R.ReadCString();

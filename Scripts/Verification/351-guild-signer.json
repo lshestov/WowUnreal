@@ -1,0 +1,402 @@
+{
+  "description": "Verify the real recipient's guild charter panel, refusal, retry, successful signature and a signed repeat offer on the isolated realm.",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPeer": true,
+  "qaSpawnEntry": 4974,
+  "qaSpawnGuid": 79681,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": -2.5,
+  "peerClass": 1,
+  "peerLevel": 80,
+  "peerOffset": 2,
+  "peerOffsetY": 1,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "registrar-list-request",
+      "direction": "tx",
+      "opcode": "01BB",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "registrar-list-response",
+      "direction": "rx",
+      "opcode": "01BC",
+      "minBytes": 33,
+      "maxBytes": 33,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "owner-buys-charter",
+      "direction": "tx",
+      "opcode": "01BD",
+      "minBytes": 96,
+      "maxBytes": 96,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "owner-requests-signatures",
+      "direction": "tx",
+      "opcode": "01BE",
+      "phase": "first-charter-delivery",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "owner-and-first-recipient-signature-lists",
+      "direction": "rx",
+      "opcode": "01BF",
+      "phase": "first-charter-delivery",
+      "minBytes": 21,
+      "maxBytes": 21,
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "owner-and-first-recipient-detail-queries",
+      "direction": "tx",
+      "opcode": "01C6",
+      "phase": "first-charter-delivery",
+      "minBytes": 12,
+      "maxBytes": 12,
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "owner-and-first-recipient-details",
+      "direction": "rx",
+      "opcode": "01C7",
+      "phase": "first-charter-delivery",
+      "minBytes": 88,
+      "maxBytes": 88,
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "first-offer",
+      "direction": "tx",
+      "opcode": "01C3",
+      "phase": "first-charter-delivery",
+      "minBytes": 20,
+      "maxBytes": 20,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "recipient-decline-request",
+      "direction": "tx",
+      "opcode": "01C2",
+      "minBytes": 8,
+      "maxBytes": 8,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "second-offer",
+      "direction": "tx",
+      "opcode": "01C3",
+      "phase": "offer-before-sign",
+      "minBytes": 20,
+      "maxBytes": 20,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "second-recipient-signature-list",
+      "direction": "rx",
+      "opcode": "01BF",
+      "phase": "offer-before-sign",
+      "minBytes": 21,
+      "maxBytes": 21,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "second-recipient-query",
+      "direction": "tx",
+      "opcode": "01C6",
+      "phase": "offer-before-sign",
+      "minBytes": 12,
+      "maxBytes": 12,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "second-recipient-details",
+      "direction": "rx",
+      "opcode": "01C7",
+      "phase": "offer-before-sign",
+      "minBytes": 88,
+      "maxBytes": 88,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "recipient-sign-request",
+      "direction": "tx",
+      "opcode": "01C0",
+      "phase": "recipient-sign",
+      "minBytes": 9,
+      "maxBytes": 9,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "recipient-sign-result",
+      "direction": "rx",
+      "opcode": "01C1",
+      "phase": "recipient-sign",
+      "minBytes": 20,
+      "maxBytes": 20,
+      "minCount": 1,
+      "maxCount": 2
+    },
+    {
+      "name": "third-offer",
+      "direction": "tx",
+      "opcode": "01C3",
+      "phase": "offer-already-signed",
+      "minBytes": 20,
+      "maxBytes": 20,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "recipient-sees-own-signature",
+      "direction": "rx",
+      "opcode": "01BF",
+      "phase": "offer-already-signed",
+      "minBytes": 33,
+      "maxBytes": 33,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "third-recipient-query",
+      "direction": "tx",
+      "opcode": "01C6",
+      "phase": "offer-already-signed",
+      "minBytes": 12,
+      "maxBytes": 12,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "third-recipient-details",
+      "direction": "rx",
+      "opcode": "01C7",
+      "phase": "offer-already-signed",
+      "minBytes": 88,
+      "maxBytes": 88,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "only-one-physical-decline",
+      "direction": "tx",
+      "opcode": "01C2",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "only-one-physical-signature",
+      "direction": "tx",
+      "opcode": "01C0",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-gm-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "owner-and-recipient-sign-results",
+      "direction": "rx",
+      "opcode": "01C1",
+      "minBytes": 20,
+      "maxBytes": 20,
+      "minCount": 2,
+      "maxCount": 2
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 110
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "peer": 0,
+      "timeout": 35
+    },
+    {
+      "op": "lua",
+      "code": "assert(PetitionFrame and not PetitionFrame:IsVisible(), 'Expected an empty stock petition window')\nassert(UnitName('player'):match('^Uiq[a-z]+$') and QAUiPeerName:match('^Uiq[a-z]+$'))\nassert(UnitName('player')~=QAUiPeerName and QAUiPeerGuid==QAUiPeerGuids[1] and UnitLevel('player')==80 and not IsInGuild())\nassert(GetItemCount(5863)==0 and GetMoney()==0, 'The UI primary is the disposable recipient')\nlocal expectedTitle='${QA_SIGNER_TITLE}'\nQASignerClosed=0\nQASignerSuccess=0\nlocal watcher=CreateFrame('Frame')\nwatcher:RegisterEvent('PETITION_CLOSED')\nwatcher:RegisterEvent('CHAT_MSG_SYSTEM')\nwatcher:SetScript('OnEvent',function(_,event,message)\n    if event=='PETITION_CLOSED' then QASignerClosed=QASignerClosed+1 end\n    if event=='CHAT_MSG_SYSTEM' and message==ERR_PETITION_SIGNED then QASignerSuccess=QASignerSuccess+1 end\nend)\nfunction QASignerWindow(signed)\n    if not PetitionFrame:IsVisible() then return false end\n    local kind,title,_,cap,owner,origin,minimum=GetPetitionInfo()\n    local recipient=UnitName('player')\n    local expectedRow=signed and recipient or NOT_YET_SIGNED\n    local expectedCount=signed and 1 or 0\n    return kind=='guild' and title==expectedTitle and cap==9 and minimum==9\n        and owner==QAUiPeerName and not origin and GetNumPetitionNames()==expectedCount\n        and PetitionFrameCharterName:IsVisible() and PetitionFrameCharterName:GetText()==expectedTitle\n        and PetitionFrameMasterName:IsVisible() and PetitionFrameMasterName:GetText()==QAUiPeerName\n        and PetitionFrameMemberName1:IsVisible() and PetitionFrameMemberName1:GetText()==expectedRow\n        and PetitionFrameInstructions:GetText()==GUILD_PETITION_MEMBER_INSTRUCTIONS\n        and PetitionFrameSignButton:IsVisible() and PetitionFrameSignButton:GetText()==SIGN_CHARTER\n        and PetitionFrameSignButton:IsEnabled()==(signed and 0 or 1)\n        and (not not CanSignPetition())==(not signed)\n        and PetitionFrameCancelButton:IsVisible() and PetitionFrameCancelButton:GetText()==CLOSE\n        and not PetitionFrameRenameButton:IsVisible() and not PetitionFrameRequestButton:IsVisible()\nend"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_owner_registrar",
+      "value": 0,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE owner-buy')"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_owner_buy",
+      "value": 0,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE first-charter-delivery')"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_owner_open",
+      "value": 0,
+      "timeout": 20
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_owner_offer",
+      "value": 0,
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASignerWindow(false)",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "01-recipient-charter"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE recipient-decline')"
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameCancelButton",
+      "label": "decline-recipient-charter",
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASignerClosed==1 and not PetitionFrame:IsVisible() and GetPetitionInfo()==nil and QASignerSuccess==0",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "02-recipient-after-decline"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE offer-before-sign')"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_owner_offer",
+      "value": 0,
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASignerWindow(false)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE recipient-sign')"
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameSignButton",
+      "label": "sign-recipient-charter",
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASignerClosed==2 and QASignerSuccess==1 and not PetitionFrame:IsVisible() and GetPetitionInfo()==nil",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "03-recipient-after-sign"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE offer-already-signed')"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_owner_offer",
+      "value": 1,
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASignerWindow(true)",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "04-recipient-signed-charter"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE recipient-close-signed')"
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameCancelButton",
+      "label": "close-signed-recipient-charter",
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QASignerClosed==3 and QASignerSuccess==1 and not PetitionFrame:IsVisible() and GetPetitionInfo()==nil",
+      "timeout": 15
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 75
+    }
+  ]
+}

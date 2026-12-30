@@ -1413,7 +1413,7 @@ struct FWowQuestTemplate
     int32 RewardFactionValue[5]={},RewardFactionOverride[5]={};
     FString Title,Objectives,Details,AreaDescription,CompletedText;
     uint32 CreatureId[4]={},CreatureCount[4]={},ItemId[6]={},ItemCount[6]={};
-    uint32 ObjectiveSourceItemId[4] = {};
+    uint32 ObjectiveSourceItemId[4] = {}, ObjectiveSourceItemCount[4] = {};
     FString ObjectiveText[4];
 };
 

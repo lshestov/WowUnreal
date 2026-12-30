@@ -63,6 +63,7 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
     if (!R.CanRead(4) || !ReadQuests(R,R.ReadU32(),Menu.Quests)) return;
     PendingBinderGuid=0;
     bShowBinderConfirmation=false;
+    ClosePetitionRegistrar();
     Menu.Revision = ++GossipMenuRevision;
     GossipMenu=MoveTemp(Menu);
     if (const auto* Cached = NpcTextCache.Find(GossipMenu.TextId))
@@ -99,6 +100,7 @@ EWowGossipSelectionResult FWowPacketHandler::SubmitGossipOption(uint64 Revision,
     Request.Append(reinterpret_cast<const uint8*>(&OptionId), sizeof(OptionId));
     // Keep the paid action locked until the server closes or replaces this menu.
     GossipMenu.bConfirmationSubmitted = bConfirmed;
+    ExpectPetitionRegistrarFromGossip(GossipMenu.Guid);
     OnSendPacket.Execute(WowOpcode::CMSG_GOSSIP_SELECT_OPTION, Request);
     return EResult::Sent;
 }

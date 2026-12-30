@@ -21,6 +21,8 @@ private:
     TStrongObjectPtr<UWowConnectionManager> Client;
     FString Path,Token,Character,Failure,LastPhase;
     uint64 MasterGuid=0,CharacterGuid=0;
+    uint64 SigningPetitionGuid = 0;
+    uint32 SigningPetitionId = 0;
     bool Creating=false,Entering=false,Stopping=false,Deleting=false,Finished=false,Cleanup=false,WorldReady=false;
     bool KeepCharacterOnLogout=false;
     double LastPing=0,StopAt=0;

@@ -383,6 +383,7 @@ void FWowPacketHandler::HandleGuildResult(FPacketReader& R)
     if (Command == 21 && Code != 0) CloseGuildBank();
     // HandleMemberDepositMoney rejects a full bank with MOVE_ITEM / ERR_GUILD_BANK_FULL.
     if (Command == 22 && Code == 28) PendingGuildBankDeposit.Reset();
+    HandlePetitionCommandError(false, Command, Code);
     GuildResultCommand=Command; GuildResultName=Name; GuildResultCode=Code; ++GuildResultRevision;
 }
 void FWowPacketHandler::HandleGuildLog(FPacketReader& R)

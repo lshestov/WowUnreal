@@ -1,0 +1,436 @@
+{
+  "description": "Real server 2v2 charter purchase, peer signature, banner submission and persistent team",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 80,
+  "width": 1280,
+  "height": 900,
+  "peerOffset": 2,
+  "peerOffsetY": 1,
+  "qaPacketFrames": [
+    {
+      "name": "registrar-gossip-select",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-registrar",
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "real-charter-list",
+      "direction": "rx",
+      "opcode": "01BC",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 81,
+      "maxBytes": 81,
+      "phase": "charter-registrar"
+    },
+    {
+      "name": "charter-buy",
+      "direction": "tx",
+      "opcode": "01BD",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-buy",
+      "minBytes": 99,
+      "maxBytes": 99
+    },
+    {
+      "name": "charter-item-push",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-buy"
+    },
+    {
+      "name": "owned-charter-signatures-request",
+      "direction": "tx",
+      "opcode": "01BE",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "phase": "charter-open"
+    },
+    {
+      "name": "owned-empty-charter-signatures",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 21,
+      "maxBytes": 21,
+      "phase": "charter-open"
+    },
+    {
+      "name": "owned-charter-information",
+      "direction": "rx",
+      "opcode": "01C7",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-open"
+    },
+    {
+      "name": "offer-then-peer-sign",
+      "direction": "tx",
+      "opcode": "01C3",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 20,
+      "maxBytes": 20,
+      "phase": "charter-sign"
+    },
+    {
+      "name": "peer-sign",
+      "direction": "tx",
+      "opcode": "01C0",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 9,
+      "maxBytes": 9,
+      "phase": "charter-sign"
+    },
+    {
+      "name": "owner-and-peer-sign-result",
+      "direction": "rx",
+      "opcode": "01C1",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 20,
+      "maxBytes": 20,
+      "phase": "charter-sign"
+    },
+    {
+      "name": "charter-turn-in",
+      "direction": "tx",
+      "opcode": "01C4",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 28,
+      "maxBytes": 28,
+      "phase": "charter-turn-in"
+    },
+    {
+      "name": "charter-turn-in-result",
+      "direction": "rx",
+      "opcode": "01C5",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4,
+      "phase": "charter-turn-in"
+    },
+    {
+      "name": "no-gm-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "second-real-charter-list",
+      "direction": "rx",
+      "opcode": "01BC",
+      "phase": "charter-registrar-return",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 81,
+      "maxBytes": 81
+    },
+    {
+      "name": "peer-receives-real-offer",
+      "direction": "rx",
+      "opcode": "01BF",
+      "phase": "charter-sign",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 21,
+      "maxBytes": 21
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "assert_map",
+      "id": 530
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 110
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "peer": 0,
+      "timeout": 35
+    },
+    {
+      "op": "lua",
+      "code": "QACharterKind='arena'; QACharterName='${QA_ARENA_NAME}'; QACharterEntry=23560; QACharterMin=1\nassert(UnitName('player'):match('^Uiq[a-z]+$') and QAUiPeerName:match('^Uiq[a-z]+$') and UnitName('player')~=QAUiPeerName)\nassert(QAUiPeerGuid==QAUiPeerGuids[1] and UnitLevel('player')==80 and not UnitAffectingCombat('player') and not IsInGuild())\nassert(not GetArenaTeam(1) and GetItemCount(QACharterEntry)==0 and GetMoney()==3000000)\nlocal errors=CreateFrame('Frame'); errors:RegisterEvent('UI_ERROR_MESSAGE'); errors:SetScript('OnEvent',function(_,_,message) if message==ERR_PETITION_NOT_ENOUGH_SIGNATURES then QACharterRefusals=(QACharterRefusals or 0)+1 end end)\nQACharterSigned=0\nlocal system=CreateFrame('Frame')\nsystem:RegisterEvent('CHAT_MSG_SYSTEM')\nsystem:SetScript('OnEvent',function(_,_,msg)\n    if msg==format(ERR_PETITION_SIGNED_S,QAUiPeerName) then QACharterSigned=QACharterSigned+1 end\nend)\nfunction QACharterSlot()\n    for slot=1,GetContainerNumSlots(0) do\n        if GetContainerItemID(0,slot)==QACharterEntry then return slot end\n    end\nend\nfunction QACharterBagButton()\n    local slot=QACharterSlot()\n    if not slot then return end\n    for i=1,NUM_CONTAINER_FRAMES do\n        local bag=_G['ContainerFrame'..i]\n        if bag and bag:IsVisible() and bag:GetID()==0 then\n            return bag:GetName()..'Item'..(bag.size+1-slot)\n        end\n    end\nend\nfunction QACharterOpen(expected)\n    if not (PetitionFrame and PetitionFrame:IsVisible()) then return false end\n    local kind,title,_,cap,owner,owned,required=GetPetitionInfo()\n    return kind==QACharterKind and title==QACharterName and cap>=QACharterMin and owner==UnitName('player')\n        and owned and required==QACharterMin and GetNumPetitionNames()==expected\n        and PetitionFrameMasterName:GetText()==owner and PetitionFrameRequestButton:IsVisible()\n        and not PetitionFrameSignButton:IsVisible()\nend"
+    },
+    {
+      "op": "select_entry",
+      "entry": 18897,
+      "timeout": 25
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 265,
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE charter-registrar')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 17
+    },
+    {
+      "op": "dialog_button",
+      "text": "How do I form an arena team?",
+      "label": "charter-registrar",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ArenaRegistrarFrame and ArenaRegistrarFrame:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumPetitionItems()==3 and GetPetitionItemInfo(1) and GetPetitionItemInfo(2) and GetPetitionItemInfo(3)",
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(3,GetPetitionItemInfo(1))==800000 and select(3,GetPetitionItemInfo(2))==1200000 and select(3,GetPetitionItemInfo(3))==2000000)"
+    },
+    {
+      "op": "capture",
+      "name": "charter-arena-vendor"
+    },
+    {
+      "op": "click_frame",
+      "name": "ArenaRegistrarButton1",
+      "nativeMouse": true,
+      "label": "charter-buy-page"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ArenaRegistrarPurchaseFrame:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "ArenaRegistrarFrameEditBox:SetText(QACharterName); print('QA_MOVE charter-buy')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ArenaRegistrarFramePurchaseButton",
+      "nativeMouse": true,
+      "label": "charter-buy-submit"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(QACharterEntry)==1 and GetMoney()==3000000-800000 and not ArenaRegistrarFrame:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "if not IsBagOpen(0) then OpenBackpack() end; QACharterBag=assert(QACharterBagButton()); print('QA_MOVE charter-open')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACharterBag",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "charter-open"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACharterOpen(0)",
+      "timeout": 16
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')==QAUiPeerName and tonumber(UnitGUID('target'):sub(3),16)==QAUiPeerGuid); print('QA_MOVE charter-sign')"
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-for-signature"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_sign",
+      "value": 2,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_wait_signed",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACharterOpen(1) and GetPetitionNameInfo(1)==QAUiPeerName and PetitionFrameMemberName1:GetText()==QAUiPeerName and QACharterSigned==1",
+      "timeout": 16
+    },
+    {
+      "op": "capture",
+      "name": "charter-arena-signed"
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameCancelButton",
+      "nativeMouse": true,
+      "label": "close-signed-owner-charter"
+    },
+    {
+      "op": "lua",
+      "code": "if IsBagOpen(0) then CloseBackpack() end"
+    },
+    {
+      "op": "select_entry",
+      "entry": 18897,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE charter-registrar-return')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 17
+    },
+    {
+      "op": "dialog_button",
+      "text": "How do I form an arena team?",
+      "label": "charter-registrar-return",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ArenaRegistrarFrame and ArenaRegistrarFrame:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HasFilledPetition() and ArenaRegistrarButton4:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "click_frame",
+      "name": "ArenaRegistrarButton4",
+      "nativeMouse": true,
+      "label": "start-banner"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PVPBannerFrame:IsVisible() and PVPBannerFrame.teamSize==2 and PVPBannerFrameAcceptButton:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "QACharterIcon=assert(PVPBannerFrameStandardEmblem.id); QACharterBorder=assert(PVPBannerFrameStandardBorder.id); PVPBannerFrameStandardBanner:SetVertexColor(1,0,0); PVPBannerFrameStandardEmblem:SetVertexColor(0,1,0); PVPBannerFrameStandardBorder:SetVertexColor(0,0,1); print('QA_CHARTER_BANNER '..QACharterIcon..' '..QACharterBorder)"
+    },
+    {
+      "op": "capture",
+      "name": "charter-arena-banner"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE charter-turn-in')"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPBannerFrameAcceptButton",
+      "nativeMouse": true,
+      "label": "charter-arena-register"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(QACharterEntry)==0 and IsArenaTeamCaptain(1) and GetArenaTeam(1)==QACharterName and GetMoney()==2200000",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "ArenaTeamRoster(1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumArenaTeamMembers(1,true)==2",
+      "timeout": 25
+    },
+    {
+      "op": "capture",
+      "name": "charter-arena-complete"
+    },
+    {
+      "op": "peer_disconnect",
+      "peer": 0,
+      "timeout": 70
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetArenaTeam(1)=='${QA_ARENA_NAME}' and IsArenaTeamCaptain(1) and GetItemCount(23560)==0",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "ArenaTeamRoster(1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumArenaTeamMembers(1,true)==2",
+      "timeout": 25
+    }
+  ],
+  "qaArena": true,
+  "qaPosition": {
+    "map": 530,
+    "x": -2162.02,
+    "y": 6664.19,
+    "z": 2.58939,
+    "facing": 0.7854
+  }
+}

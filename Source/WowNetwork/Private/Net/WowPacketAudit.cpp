@@ -146,6 +146,12 @@ namespace WowPacketAudit
             const uint64 Guid = Reader.ReadU64();
             UE_LOG(LogWowPacketAuditQuest, Log, TEXT("quest-accept guid=%llu quest=%u"), Guid, Reader.ReadU32());
         }
+        else if (Direction == EDirection::Rx && Opcode == SMSG_QUERY_TIME_RESPONSE && Reader.Remaining() == 8)
+        {
+            const uint32 Epoch = Reader.ReadU32();
+            const uint32 Remaining = Reader.ReadU32();
+            UE_LOG(LogWowPacketAuditQuest, Log, TEXT("quest-reset-time epoch=%u remaining=%u"), Epoch, Remaining);
+        }
         else if (Direction == EDirection::Rx && Opcode == SMSG_QUEST_UPDATE_ADD_KILL && Reader.Remaining() == 24)
         {
             const uint32 Quest = Reader.ReadU32(), Entry = Reader.ReadU32();

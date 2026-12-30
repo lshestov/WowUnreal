@@ -744,6 +744,12 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"UnitSex",[](lua_State* S)->int { const auto* E=ResolveUnitToken(S); lua_pushinteger(S,E?E->GetFieldByte(UnitField::BYTES_0,2)+2:0); return 1; });
     RegisterPanel(L,"GetDailyQuestsCompleted",[](lua_State* S)->int { auto* C=GetContext(S); const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; int32 Count=0; if(P) for(int32 I=0;I<25;++I) Count+=P->GetField(PlayerField::BASE+0x046C+I)!=0; lua_pushinteger(S,Count); return 1; });
     RegisterPanel(L,"GetMaxDailyQuests",[](lua_State* S)->int { lua_pushinteger(S,25); return 1; });
+    RegisterPanel(L,"GetQuestResetTime",[](lua_State* S)->int {
+        const auto* C = GetContext(S);
+        lua_pushinteger(S, C && C->ConnectionManager
+            ? C->ConnectionManager->PacketHandler.QuestResetSeconds(FPlatformTime::Seconds()) : 0);
+        return 1;
+    });
     RegisterPanel(L,"GetAbandonQuestName",[](lua_State* S)->int {
         auto* C = GetContext(S);
         const auto* T = QuestData(C, C ? QuestById(C, C->AbandonQuestId) : nullptr);

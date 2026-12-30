@@ -63,6 +63,7 @@ void WowLuaApi::RegisterAll(lua_State* L)
     RegisterThreatApi(L);
     RegisterInspectApi(L);
     RegisterTabardApi(L);
+    RegisterPetitionApi(L);
     RegisterPvpApi(L);
     RegisterLfgApi(L);
     RegisterRaidBrowserApi(L);

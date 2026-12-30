@@ -6,6 +6,7 @@
 #include "WowWardenHandler.h"
 #include "WowCombatLog.h"
 #include "WowPvpState.h"
+#include "WowPetitionState.h"
 #include "WowLfgState.h"
 #include "WowAchievementState.h"
 #include "WowSpellLaunch.h"
@@ -360,6 +361,10 @@ public:
     void ResetItemText();
     TSet<uint32> CompletedQuests;
     void QueryCompletedQuests();
+    void StartQuestResetTimer(double Now);
+    void RefreshQuestResetTimer(double Now);
+    int32 QuestResetSeconds(double Now) const;
+    void ResetQuestResetTimer();
 
     struct FTotemSlot
     {
@@ -524,6 +529,18 @@ public:
     struct FArenaIdentity {uint32 Id=0,Size=0,Background=0,Emblem=0,EmblemColor=0,Border=0,BorderColor=0; FString Name;};
     TMap<uint32,FArenaIdentity> ArenaIdentities;
     FWowPvpState Pvp;
+    FWowPetitionState Petition;
+    bool RequestPetitionRegistrar(uint64 NpcGuid);
+    void ClosePetitionRegistrar();
+    bool BuyPetition(uint32 VendorIndex, const FString& Name);
+    bool OpenPetitionItem(uint64 ItemGuid);
+    bool OfferPetition(uint64 TargetGuid);
+    bool SignPetition(uint8 Choice = 1);
+    bool DeclinePetition();
+    void ClosePetition();
+    bool RenamePetition(uint64 ItemGuid, const FString& Name);
+    bool TurnInPetition(uint64 ItemGuid, const FWowPetitionBanner* Banner = nullptr);
+    void ResetPetitionState();
     FWowLfgState Lfg;
     void ResetLfgState();
     FWowAchievementState Achievements;
@@ -1246,6 +1263,31 @@ private:
     void HandleAchievementDeleted(FPacketReader& R);
     void HandleCriteriaDeleted(FPacketReader& R);
     void RegisterPvpHandlers();
+    void RegisterPetitionHandlers();
+    void ExpectPetitionRegistrarFromGossip(uint64 Guid);
+    void HandlePetitionRegistrar(FPacketReader& R);
+    void HandlePetitionSignatures(FPacketReader& R);
+    void HandlePetitionDetails(FPacketReader& R);
+    void HandlePetitionSignResult(FPacketReader& R);
+    void HandlePetitionDecline(FPacketReader& R);
+    void HandlePetitionOfferError(FPacketReader& R);
+    void HandlePetitionTurnInResult(FPacketReader& R);
+    void HandlePetitionRename(FPacketReader& R);
+    void HandlePetitionCommandError(bool bArena, uint32 Action, uint32 Code);
+    void ClearPetition();
+    bool RequestPetitionSignatures();
+    void RequestPetitionDetails();
+    void RequestPetitionNames();
+
+    uint64 ExpectedPetitionRegistrarGuid = 0;
+    uint64 PendingPetitionRenameGuid = 0;
+    FString PendingPetitionRenameName;
+    uint64 PendingPetitionTurnInGuid = 0;
+    uint32 PendingPetitionTurnInRegistrarRevision = 0;
+    bool bPendingPetitionArenaTurnIn = false;
+    bool bPendingPetitionSignatures = false;
+    bool bPendingPetitionDetails = false;
+    TSet<uint64> PetitionOfferTargets;
     void RegisterInstanceResetHandlers();
     void HandleSavedInstances(FPacketReader& R);
     void HandleCalendarLockoutUpdated(FPacketReader& R);
@@ -1455,6 +1497,9 @@ private:
     void HandleQuestgiverOfferReward(FPacketReader& R);
     void HandleQuestgiverQuestComplete(FPacketReader& R);
     void RegisterQuestProgressHandlers();
+    void HandleQueryTimeResponse(FPacketReader& R);
+    TOptional<double> QuestResetAt;
+    TOptional<double> NextQuestResetQueryAt;
     void RegisterItemTextHandlers();
     void HandleSocketGemsResult(FPacketReader& R);
     uint64 PendingSocketItem = 0;

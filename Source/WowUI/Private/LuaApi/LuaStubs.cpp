@@ -170,6 +170,7 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
     if(UnitToken.Equals(TEXT("npc"),ESearchCase::IgnoreCase) && Ctx->ConnectionManager)
     {
         const auto& Handler=Ctx->ConnectionManager->PacketHandler;
+        if (Handler.Petition.Registrar.Guid) return Handler.Petition.Registrar.Guid;
         if (Handler.TaxiData.bTaxiWindowOpen) return Handler.TaxiData.NpcGuid;
         if (Handler.Auction.Guid) return Handler.Auction.Guid;
         return Handler.Tabard.Open?Handler.Tabard.Vendor:Handler.CurrentTrade.bTradeOpen?Handler.CurrentTrade.TraderGuid:Handler.Merchant.Open?Handler.Merchant.Guid:Handler.CurrentBankerGuid?Handler.CurrentBankerGuid:Handler.GossipMenu.Guid;

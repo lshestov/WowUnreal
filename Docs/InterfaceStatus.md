@@ -711,6 +711,59 @@ after moving beyond maximum range. The FrameXML scan now reports
 sample. Verify vehicles, different owner and pet ranges and liquid
 surfaces separately.
 
+### Charters and quest tooltips
+
+[347](../Scripts/Verification/347-quest-map-objectives.json) uses the
+original Northshire quest pin. Hover it, close the map, kill one Kobold
+Vermin and open the map again. Both the pin and the sidebar changed
+from 0/8 to 1/8. Previously the hover first failed in WorldMapFrame.lua
+and then retained 0/8 across a parent hide. A tooltip now releases its
+owner when that owner's branch disappears. The editor separately covers
+intermediate item objectives, including sparse slots and bank counts.
+
+[348](../Scripts/Verification/348-daily-reset.json) completes quest 11945
+with Utaik. The temporary character receives eight units of item 35711
+via a GM command. Acceptance and turn-in use the quest panels. The
+journal showed 1/25 and a localized countdown after turn-in and relog.
+Pair each empty 01CE request with the eight-byte 01CF reply. Subtract
+elapsed time from the second word and compare against GetQuestResetTime
+at capture within two seconds. Both sessions identified the same reset.
+Timer expiry, missing replies and the reset boundary have editor coverage.
+
+Use two temporary accounts on the isolated realm for the next three
+specs. The visible client runs the stock UI and the other player uses
+the native test peer. The fixture must fund only the offline owner
+and expand placeholders in both code and conditions, including relog.
+For each suffix, map the first eight hex digits of the owner's fixture
+token to letters a through p in order.
+
+- [349](../Scripts/Verification/349-guild-charter.json) gives the primary
+  3,000,000 copper. Use `${QA_CHARTER_NAME}` with prefix `QA UI `.
+  Check the 1,000 copper purchase, refusal, next offer, signature and
+  rejection on turn-in. The same item and signature must survive relog.
+- [350](../Scripts/Verification/350-arena-charter.json) uses the same
+  budget and `${QA_ARENA_NAME}` with prefix `QA Arena `. The signed
+  2v2 charter cost 800,000 copper. The probe sets three banner colors
+  programmatically and clicks the stock Accept button. Verify the
+  captain, both members, chosen emblem and colors, and absence of the
+  spent charter on the server before and after relog.
+- [351](../Scripts/Verification/351-guild-signer.json) funds the peer
+  with 1,000 copper and uses its `${QA_SIGNER_TITLE}` with prefix
+  `QA UI `. The visible recipient declines, then signs. A third offer
+  shows one signature with signing disabled. Inspect the system messages
+  in both roles. Verify cleanup against the pre-run database snapshot.
+
+A full nine-signature guild registration, 3v3 and 5v5 registration and
+manual banner color selection remain open.
+
+The live checks covered 276 steps across 8 sessions.
+Windows Development C9E2BB6AA201 and 3C9FE91B6EE7 differ in the
+argument checks of the editor test for system chat. The final build
+repeated the recipient check.
+The offline HUD checks passed 223 steps in 6 sessions. All 590 editor
+tests passed without test warnings. The FrameXML inventory now lists
+199 global names and 54 method names without callable functions in this sample.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

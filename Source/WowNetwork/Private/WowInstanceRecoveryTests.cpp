@@ -10,6 +10,15 @@ bool FWowWorldEntryRecoveryTest::RunTest(const FString&)
 {
     auto* Client = NewObject<UWowConnectionManager>();
     auto& Handler = Client->PacketHandler;
+    int32 QuestResetRequests = 0;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>& Body)
+    {
+        if (Opcode == 0x01CE)
+        {
+            TestTrue(TEXT("World entry queries the reset timer with an empty packet"), Body.IsEmpty());
+            ++QuestResetRequests;
+        }
+    });
     Client->CachedCharacters.AddDefaulted_GetRef().Guid = 65;
     Handler.EntityManager.LocalPlayerGuid = 65;
     Client->AwaitWorldEntry();
@@ -19,6 +28,7 @@ bool FWowWorldEntryRecoveryTest::RunTest(const FString&)
     TestTrue(TEXT("Return to the existing roster"), Client->GetState() == EWowSessionState::WorldHaveCharList
         && Client->GetCachedCharacters().Num() == 1 && Handler.EntityManager.LocalPlayerGuid == 0);
     TestTrue(TEXT("Keep the transfer lock explanation"), Client->GetLoginRejection().Get(255) == 6);
+    TestEqual(TEXT("Refusal leaves the reset timer inactive"), QuestResetRequests, 0);
 
     Handler.EntityManager.LocalPlayerGuid = 65;
     Client->AwaitWorldEntry();
@@ -29,13 +39,22 @@ bool FWowWorldEntryRecoveryTest::RunTest(const FString&)
     TestTrue(TEXT("A later successful login is not undone by a stale refusal"),
         Client->GetState() == EWowSessionState::WorldInGame && !Client->GetLoginRejection().IsSet()
         && Handler.EntityManager.LocalPlayerGuid == 65 && Handler.CurrentMapId == 1);
+    TestEqual(TEXT("A confirmed world entry queries the daily reset"), QuestResetRequests, 1);
+    Handler.HandlePacket(0x01CF, {0,0,0,0, 60,0,0,0});
+    TestTrue(TEXT("The current character can read the reply"),
+        Handler.QuestResetSeconds(FPlatformTime::Seconds()) > 0);
     int32 Entries = 0, Refusals = 0;
     const auto Entry = Handler.OnLoginVerifyWorld.AddLambda([&Entries](uint32,float,float,float,float) { ++Entries; });
     const auto Refusal = Handler.OnLoginRejected.AddLambda([&Refusals](uint8) { ++Refusals; });
     Client->AwaitWorldEntry();
+    TestEqual(TEXT("A pending login starts with no reset time"), Handler.QuestResetSeconds(FPlatformTime::Seconds()), 0);
     Client->Disconnect();
     TestTrue(TEXT("Disconnect releases both pending login callbacks"),
         !Client->EnterWorldHandle.IsValid() && !Client->LoginRejectedHandle.IsValid());
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>&)
+    {
+        if (Opcode == 0x01CE) ++QuestResetRequests;
+    });
     Client->AwaitWorldEntry();
     Handler.HandlePacket(0x0041, {6});
     Client->AwaitWorldEntry();
@@ -44,6 +63,8 @@ bool FWowWorldEntryRecoveryTest::RunTest(const FString&)
     Handler.OnLoginRejected.Remove(Refusal);
     TestTrue(TEXT("Independent listeners survive cancellation, rejection and retry"),
         Entries == 1 && Refusals == 1 && Client->GetState() == EWowSessionState::WorldInGame);
+    TestEqual(TEXT("The next confirmed entry sends a fresh reset query"), QuestResetRequests, 2);
+    Handler.OnSendPacket.Unbind();
     return true;
 }
 

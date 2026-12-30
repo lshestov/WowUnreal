@@ -1,0 +1,503 @@
+{
+  "description": "Real server guild purchase, peer decline and signature, refusal and retained charter",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 80,
+  "width": 1280,
+  "height": 900,
+  "peerOffset": 2,
+  "peerOffsetY": 1,
+  "qaPacketFrames": [
+    {
+      "name": "registrar-gossip-select",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-registrar",
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "real-charter-list",
+      "direction": "rx",
+      "opcode": "01BC",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 33,
+      "maxBytes": 33,
+      "phase": "charter-registrar"
+    },
+    {
+      "name": "charter-buy",
+      "direction": "tx",
+      "opcode": "01BD",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-buy",
+      "minBytes": 96,
+      "maxBytes": 96
+    },
+    {
+      "name": "charter-item-push",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-buy"
+    },
+    {
+      "name": "owned-charter-signatures-request",
+      "direction": "tx",
+      "opcode": "01BE",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "phase": "charter-open"
+    },
+    {
+      "name": "owned-empty-charter-signatures",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 21,
+      "maxBytes": 21,
+      "phase": "charter-open"
+    },
+    {
+      "name": "owned-charter-information",
+      "direction": "rx",
+      "opcode": "01C7",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-open"
+    },
+    {
+      "name": "offer-then-peer-sign",
+      "direction": "tx",
+      "opcode": "01C3",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 20,
+      "maxBytes": 20,
+      "phase": "charter-sign"
+    },
+    {
+      "name": "peer-sign",
+      "direction": "tx",
+      "opcode": "01C0",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 9,
+      "maxBytes": 9,
+      "phase": "charter-sign"
+    },
+    {
+      "name": "owner-and-peer-sign-result",
+      "direction": "rx",
+      "opcode": "01C1",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 20,
+      "maxBytes": 20,
+      "phase": "charter-sign"
+    },
+    {
+      "name": "charter-turn-in",
+      "direction": "tx",
+      "opcode": "01C4",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "phase": "charter-turn-in"
+    },
+    {
+      "name": "charter-turn-in-result",
+      "direction": "rx",
+      "opcode": "01C5",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4,
+      "phase": "charter-turn-in"
+    },
+    {
+      "name": "no-gm-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "offer-for-decline",
+      "direction": "tx",
+      "opcode": "01C3",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 20,
+      "maxBytes": 20,
+      "phase": "charter-decline"
+    },
+    {
+      "name": "peer-decline",
+      "direction": "tx",
+      "opcode": "01C2",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "phase": "charter-decline"
+    },
+    {
+      "name": "zero-signatures-after-decline",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 21,
+      "maxBytes": 21,
+      "phase": "charter-reopen-decline"
+    },
+    {
+      "name": "retained-charter-signatures",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 33,
+      "maxBytes": 33,
+      "phase": "charter-reopen-refused"
+    },
+    {
+      "name": "second-real-charter-list",
+      "direction": "rx",
+      "opcode": "01BC",
+      "phase": "charter-registrar-return",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 33,
+      "maxBytes": 33
+    },
+    {
+      "name": "peer-receives-real-offer",
+      "direction": "rx",
+      "opcode": "01BF",
+      "phase": "charter-sign",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 21,
+      "maxBytes": 21
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 110
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "peer": 0,
+      "timeout": 35
+    },
+    {
+      "op": "lua",
+      "code": "QACharterKind='guild'; QACharterName='${QA_CHARTER_NAME}'; QACharterEntry=5863; QACharterMin=9\nassert(UnitName('player'):match('^Uiq[a-z]+$') and QAUiPeerName:match('^Uiq[a-z]+$') and UnitName('player')~=QAUiPeerName)\nassert(QAUiPeerGuid==QAUiPeerGuids[1] and UnitLevel('player')==80 and not UnitAffectingCombat('player') and not IsInGuild())\nassert(not GetArenaTeam(1) and GetItemCount(QACharterEntry)==0 and GetMoney()==3000000)\nlocal errors=CreateFrame('Frame'); errors:RegisterEvent('UI_ERROR_MESSAGE'); errors:SetScript('OnEvent',function(_,_,message) if message==ERR_PETITION_NOT_ENOUGH_SIGNATURES then QACharterRefusals=(QACharterRefusals or 0)+1 end end)\nQACharterSigned=0\nlocal system=CreateFrame('Frame')\nsystem:RegisterEvent('CHAT_MSG_SYSTEM')\nsystem:SetScript('OnEvent',function(_,_,msg)\n    if msg==format(ERR_PETITION_SIGNED_S,QAUiPeerName) then QACharterSigned=QACharterSigned+1 end\nend)\nfunction QACharterSlot()\n    for slot=1,GetContainerNumSlots(0) do\n        if GetContainerItemID(0,slot)==QACharterEntry then return slot end\n    end\nend\nfunction QACharterBagButton()\n    local slot=QACharterSlot()\n    if not slot then return end\n    for i=1,NUM_CONTAINER_FRAMES do\n        local bag=_G['ContainerFrame'..i]\n        if bag and bag:IsVisible() and bag:GetID()==0 then\n            return bag:GetName()..'Item'..(bag.size+1-slot)\n        end\n    end\nend\nfunction QACharterOpen(expected)\n    if not (PetitionFrame and PetitionFrame:IsVisible()) then return false end\n    local kind,title,_,cap,owner,owned,required=GetPetitionInfo()\n    return kind==QACharterKind and title==QACharterName and cap>=QACharterMin and owner==UnitName('player')\n        and owned and required==QACharterMin and GetNumPetitionNames()==expected\n        and PetitionFrameMasterName:GetText()==owner and PetitionFrameRequestButton:IsVisible()\n        and not PetitionFrameSignButton:IsVisible()\nend"
+    },
+    {
+      "op": "select_entry",
+      "entry": 4974,
+      "timeout": 25
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 265,
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE charter-registrar')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 17
+    },
+    {
+      "op": "dialog_button",
+      "text": "How do I form a guild?",
+      "label": "charter-registrar",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GuildRegistrarFrame and GuildRegistrarFrame:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetGuildCharterCost()==1000)"
+    },
+    {
+      "op": "capture",
+      "name": "charter-guild-vendor"
+    },
+    {
+      "op": "click_frame",
+      "name": "GuildRegistrarButton1",
+      "nativeMouse": true,
+      "label": "charter-buy-page"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GuildRegistrarPurchaseFrame:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "GuildRegistrarFrameEditBox:SetText(QACharterName); print('QA_MOVE charter-buy')"
+    },
+    {
+      "op": "click_frame",
+      "name": "GuildRegistrarFramePurchaseButton",
+      "nativeMouse": true,
+      "label": "charter-buy-submit"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(QACharterEntry)==1 and GetMoney()==3000000-1000 and not GuildRegistrarFrame:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "if not IsBagOpen(0) then OpenBackpack() end; QACharterBag=assert(QACharterBagButton()); print('QA_MOVE charter-open')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACharterBag",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "charter-open"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACharterOpen(0)",
+      "timeout": 16
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')==QAUiPeerName and tonumber(UnitGUID('target'):sub(3),16)==QAUiPeerGuid); print('QA_MOVE charter-decline')"
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-for-decline"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_decline",
+      "value": 0,
+      "timeout": 25
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameCancelButton",
+      "nativeMouse": true,
+      "label": "close-declined-owner-charter"
+    },
+    {
+      "op": "lua",
+      "code": "if not IsBagOpen(0) then OpenBackpack() end; QACharterBag=assert(QACharterBagButton()); print('QA_MOVE charter-reopen-decline')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACharterBag",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "charter-reopen-decline"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACharterOpen(0)",
+      "timeout": 16
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')==QAUiPeerName and tonumber(UnitGUID('target'):sub(3),16)==QAUiPeerGuid); print('QA_MOVE charter-sign')"
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-for-signature"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_sign",
+      "value": 0,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "petition_wait_signed",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACharterOpen(1) and GetPetitionNameInfo(1)==QAUiPeerName and PetitionFrameMemberName1:GetText()==QAUiPeerName and QACharterSigned==1",
+      "timeout": 16
+    },
+    {
+      "op": "capture",
+      "name": "charter-guild-signed"
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameCancelButton",
+      "nativeMouse": true,
+      "label": "close-signed-owner-charter"
+    },
+    {
+      "op": "lua",
+      "code": "if IsBagOpen(0) then CloseBackpack() end"
+    },
+    {
+      "op": "select_entry",
+      "entry": 4974,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE charter-registrar-return')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 17
+    },
+    {
+      "op": "dialog_button",
+      "text": "How do I form a guild?",
+      "label": "charter-registrar-return",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GuildRegistrarFrame and GuildRegistrarFrame:IsVisible()",
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "assert(not QACharterRefusals and not IsInGuild()); QACharterBeforeReject=assert(GetContainerItemLink(0,QACharterSlot())); print('QA_MOVE charter-turn-in')"
+    },
+    {
+      "op": "click_frame",
+      "name": "GuildRegistrarButton2",
+      "nativeMouse": true,
+      "label": "charter-guild-request-registration"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACharterRefusals==1 and not IsInGuild() and GetItemCount(QACharterEntry)==1 and GetMoney()==2999000",
+      "timeout": 16
+    },
+    {
+      "op": "capture",
+      "name": "charter-guild-refused"
+    },
+    {
+      "op": "lua",
+      "code": "if GuildRegistrarFrame:IsVisible() then HideUIPanel(GuildRegistrarFrame) end; assert(GetContainerItemLink(0,QACharterSlot())==QACharterBeforeReject)"
+    },
+    {
+      "op": "lua",
+      "code": "if not IsBagOpen(0) then OpenBackpack() end; QACharterBag=assert(QACharterBagButton()); print('QA_MOVE charter-reopen-refused')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACharterBag",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "charter-reopen-refused"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACharterOpen(1)",
+      "timeout": 16
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetPetitionNameInfo(1)==QAUiPeerName and PetitionFrameMemberName1:GetText()==QAUiPeerName",
+      "timeout": 16
+    },
+    {
+      "op": "peer_disconnect",
+      "peer": 0,
+      "timeout": 70
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "timeout": 150
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsInGuild() and GetItemCount(5863)==1 and GetMoney()==2999000",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "for slot=1,GetContainerNumSlots(0) do if GetContainerItemID(0,slot)==5863 then UseContainerItem(0,slot); return end end; error('retained charter missing')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PetitionFrame:IsVisible() and select(2,GetPetitionInfo())=='${QA_CHARTER_NAME}' and select(7,GetPetitionInfo())==9 and GetNumPetitionNames()==1",
+      "timeout": 25
+    }
+  ],
+  "qaSpawnEntry": 4974,
+  "qaSpawnGuid": 79681,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": -2.5
+}

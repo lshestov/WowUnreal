@@ -29,6 +29,105 @@ void Icons(FWowLuaContext* C)
         A.X=FMath::Clamp(A.X+Delta.X,.01,.99); A.Y=FMath::Clamp(A.Y+Delta.Y,.01,.99); B.X=FMath::Clamp(B.X-Delta.X,.01,.99); B.Y=FMath::Clamp(B.Y-Delta.Y,.01,.99);
     }
 }
+uint32 QuestIdAt(FWowLuaContext* Context, lua_State* L, int32 Argument)
+{
+    const lua_Integer Index = lua_tointeger(L, Argument);
+    return Index > 0 && Index <= MAX_int32 ? WowLuaApi::QuestJournalId(Context, int32(Index)) : 0;
+}
+
+const FWowQuestTemplate* DropQuest(FWowLuaContext* Context, uint32 Id)
+{
+    if (!Id || !Context || !Context->ConnectionManager) return nullptr;
+    auto& Packets = Context->ConnectionManager->PacketHandler;
+    if (!Packets.EntityManager.GetLocalPlayer() || !Packets.QuestLog.ContainsByPredicate([Id](const auto& Entry)
+        { return Entry.QuestId == Id; })) return nullptr;
+    Context->ConnectionManager->RequestQuestTemplate(Id);
+    return Packets.QuestTemplates.Find(Id);
+}
+
+uint64 CountDropItems(const TArray<const FWowItemEntity*>& Items, uint32 Id)
+{
+    constexpr uint32 Wrapped = 0x08, Broken = 0x10;
+    uint64 Count = 0;
+    for (const auto* Item : Items)
+    {
+        if (Item->Entry != Id) continue;
+        const uint32 Flags = Item->GetField(ItemField::FLAGS);
+        if ((Flags & Broken) || (!(Flags & Wrapped) && Item->GetMaxDurability() && !Item->GetDurability())) continue;
+        Count += Item->GetField(ItemField::STACK_COUNT);
+    }
+    return Count;
+}
+
+int NumQuestItemDrops(lua_State* L)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    const uint32 Selected = Context ? Context->SelectedQuestId : 0;
+    const uint32 QuestId = lua_isnumber(L, 1) ? QuestIdAt(Context, L, 1) : Selected;
+    const auto* Quest = DropQuest(Context, QuestId);
+    TArray<uint32, TInlineAllocator<4>> DropIds;
+    if (Quest)
+    {
+        for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(Quest->ObjectiveSourceItemId); ++Slot)
+        {
+            const uint32 Id = Quest->ObjectiveSourceItemId[Slot];
+            if (int32(Id) > 0 && (Id != Quest->SourceItemId || int32(Quest->ObjectiveSourceItemCount[Slot]) > 1))
+                DropIds.Add(Id);
+        }
+    }
+
+    int32 Count = 0;
+    if (!DropIds.IsEmpty())
+    {
+        // The quest log's bag search includes the bank when its items are known.
+        const auto Items = Context->ConnectionManager->PacketHandler.EntityManager.GetInventoryItems(true);
+        for (const uint32 Id : DropIds) Count += CountDropItems(Items, Id) == 0;
+    }
+    lua_pushinteger(L, Count);
+    return 1;
+}
+
+int QuestLogItemDrop(lua_State* L)
+{
+    lua_Integer Wanted = luaL_checkinteger(L, 1);
+    auto* Context = WowLuaApi::GetContext(L);
+    uint32 QuestId = QuestIdAt(Context, L, 2);
+    if (!QuestId && Context) QuestId = Context->SelectedQuestId;
+    const auto* Quest = DropQuest(Context, QuestId);
+    if (Quest && Wanted > 0)
+    {
+        // Row lookup counts every populated slot. The count API only counts missing drops.
+        for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(Quest->ObjectiveSourceItemId); ++Slot)
+        {
+            const uint32 Id = Quest->ObjectiveSourceItemId[Slot];
+            if (int32(Id) <= 0 || --Wanted != 0) continue;
+            const uint32 Required = Quest->ObjectiveSourceItemCount[Slot];
+            const auto Items = Context->ConnectionManager->PacketHandler.EntityManager.GetInventoryItems(true);
+            const uint64 Current = FMath::Min(CountDropItems(Items, Id), uint64(Required));
+            const auto* Item = WowLuaApi::QueryItemTemplate(Context, Id);
+            lua_getglobal(L, "format");
+            lua_getglobal(L, "QUEST_ITEMS_NEEDED");
+            if (!lua_isstring(L, -1))
+            {
+                lua_pop(L, 1);
+                lua_pushliteral(L, "%s: %d/%d");
+            }
+            lua_pushstring(L, Item ? TCHAR_TO_UTF8(*Item->Name) : " ");
+            lua_pushinteger(L, Current);
+            lua_pushinteger(L, Required);
+            lua_call(L, 4, 1);
+            lua_pushliteral(L, "item");
+            if (Current >= Required) lua_pushinteger(L, 1);
+            else lua_pushnil(L);
+            return 3;
+        }
+    }
+    lua_pushnil(L);
+    lua_pushnil(L);
+    lua_pushnil(L);
+    return 3;
+}
+
 int Leaderboard(lua_State* L)
 {
     auto* C=WowLuaApi::GetContext(L); const int32 Raw=luaL_checkinteger(L,1),Index=luaL_checkinteger(L,2);
@@ -63,6 +162,8 @@ void WowLuaApi::RegisterQuestMapApi(lua_State* L)
         lua_pushinteger(S,Area); lua_pushinteger(S,Floor); return 2;
     });
     Reg(L,"GetQuestPOILeaderBoard",Leaderboard);
+    Reg(L, "GetNumQuestItemDrops", NumQuestItemDrops);
+    Reg(L, "GetQuestLogItemDrop", QuestLogItemDrop);
     // This compatibility entry point is also empty in build 12340; FrameXML sets its atlas.
     Reg(L,"QuestPOIUpdateTexture",[](lua_State*)->int {return 0;});
     Reg(L,"SetPOIIconOverlapDistance",[](lua_State* S)->int {if(auto* C=GetContext(S)) View(C).IconOverlap=FMath::Clamp(float(luaL_checknumber(S,1)),0.f,.1f); return 0;});

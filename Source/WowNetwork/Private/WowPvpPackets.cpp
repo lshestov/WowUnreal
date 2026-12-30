@@ -112,7 +112,7 @@ void FWowPacketHandler::HandleArenaStats(FPacketReader& R)
 void FWowPacketHandler::HandleArenaInvite(FPacketReader& R)
 {FString Inviter,Name; if(!Text(R,Inviter) || !Text(R,Name) || R.Remaining() || Inviter.IsEmpty() || Name.IsEmpty()) return; Pvp.Inviter=MoveTemp(Inviter); Pvp.Invitation=MoveTemp(Name); ++Pvp.InviteRevision;}
 void FWowPacketHandler::HandleArenaResult(FPacketReader& R)
-{if(!R.CanRead(4)) return; const uint32 Action=R.ReadU32(); FString Team,Name; if(Action>14 || !Text(R,Team) || !Text(R,Name) || R.Remaining()!=4) return; const uint32 Error=R.ReadU32(); if(Error>30) return; Pvp.ArenaError=Error; Pvp.ArenaResultTeam=MoveTemp(Team); Pvp.ArenaResultPlayer=MoveTemp(Name); ++Pvp.ArenaResultRevision;}
+{if(!R.CanRead(4)) return; const uint32 Action=R.ReadU32(); FString Team,Name; if(Action>14 || !Text(R,Team) || !Text(R,Name) || R.Remaining()!=4) return; const uint32 Error=R.ReadU32(); if(Error>30) return; HandlePetitionCommandError(true, Action, Error); Pvp.ArenaError=Error; Pvp.ArenaResultTeam=MoveTemp(Team); Pvp.ArenaResultPlayer=MoveTemp(Name); ++Pvp.ArenaResultRevision;}
 void FWowPacketHandler::HandleArenaEvent(FPacketReader& R)
 {
     if(!R.CanRead(2)) return; const uint8 Kind=R.ReadU8(),Count=R.ReadU8(); if(Kind<3 || Kind>8 || Count>3) return; for(int32 I=0;I<Count;++I) {FString S; if(!Text(R,S)) return;} if(R.Remaining()==8) R.ReadU64(); if(R.Remaining()) return;

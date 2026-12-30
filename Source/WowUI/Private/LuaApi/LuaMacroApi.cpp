@@ -217,7 +217,9 @@ void FWowMacros::RegisterApi(lua_State* L)
     Register(L,"UseItemByName",[](lua_State* S)->int {
         auto* C=WowLuaApi::GetContext(S); const auto Item=ResolveItem(S); if(!C || !C->ConnectionManager || !Item.Id) return 0;
         bool Valid; uint64 Target=ExplicitTarget(S,2,Valid); if(!Valid) return 0; if(!lua_isstring(S,2)) Target=WowModifiedClicks::ActionTarget(S,Target);
-        if(const auto* T=C->ConnectionManager->PacketHandler.ItemTemplates.Find(Item.Id))
+        const auto* T = C->ConnectionManager->PacketHandler.ItemTemplates.Find(Item.Id);
+        if (WowLuaApi::UsePetitionItem(C, Item.Guid, Item.Id, T)) return 0;
+        if(T)
         { if(T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item.Guid,T->StartQuest); else if(T->UseSpellId) C->ConnectionManager->SendUseItem(Item.Bag,Item.Slot,Item.Guid,T->UseSpellId,Target); else if(T->InventoryType && (Item.Bag!=255 || Item.Slot>=19)) C->ConnectionManager->SendAutoEquipItem(Item.Bag,Item.Slot); }
         return 0;
     });

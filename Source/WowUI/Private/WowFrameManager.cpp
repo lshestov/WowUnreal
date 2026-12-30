@@ -268,7 +268,11 @@ void FWowFrameManager::SetFrameVisible(int64 Handle, bool bVisible)
 	FFrameEntry* Entry = Frames.Find(Handle);
 	if (!Entry) return;
     if (!bVisible)
-        if (auto* Tooltip = TooltipStates.Find(Handle)) Tooltip->IndexedItem.Reset();
+        if (auto* Tooltip = TooltipStates.Find(Handle))
+        {
+            Tooltip->IndexedItem.Reset();
+            Tooltip->OwnerHandle = -1;
+        }
 	if(Entry->Def.bHidden==!bVisible) return;
 	TArray<int64> Descendants={Handle};
 	for(int32 I=0; I<Descendants.Num(); ++I)
@@ -280,6 +284,22 @@ void FWowFrameManager::SetFrameVisible(int64 Handle, bool bVisible)
 	FrameRects.Reset(); bLayoutDirty=true;
 
 	for(const int64 Child:Descendants) UpdateFrameVisibility(Child);
+    if (!bVisible && !TooltipStates.IsEmpty())
+    {
+        // A map tooltip can be a child of the panel that owns it. Hiding the
+        // parent must also clear the tip's own shown flag before the next open.
+        // OnHide may reassign another tooltip, so recheck each owner outside the map iteration.
+        TArray<int64, TInlineAllocator<4>> Owned;
+        for (const auto& Pair : TooltipStates)
+            if (WasDrawn.FindRef(Pair.Value.OwnerHandle) && IsFrameVisible(Pair.Key))
+                Owned.Add(Pair.Key);
+        for (const int64 Tip : Owned)
+        {
+            const auto* State = TooltipStates.Find(Tip);
+            if (State && WasDrawn.FindRef(State->OwnerHandle) && !IsFrameHierarchyShown(State->OwnerHandle))
+                SetFrameVisible(Tip, false);
+        }
+    }
 	if(EventSystem) for(const int64 Child:Descendants)
 	{
 		const bool Drawn=IsFrameHierarchyShown(Child);

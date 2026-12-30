@@ -353,6 +353,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
 
 void UWowConnectionManager::AwaitWorldEntry()
 {
+    PacketHandler.ResetQuestResetTimer();
     LoginRejection.Reset();
     if (LoginRejectedHandle.IsValid()) PacketHandler.OnLoginRejected.Remove(LoginRejectedHandle);
     LoginRejectedHandle = PacketHandler.OnLoginRejected.AddWeakLambda(this, [this](uint8 Reason)
@@ -373,7 +374,11 @@ void UWowConnectionManager::AwaitWorldEntry()
         LoginRejectedHandle.Reset();
         UE_LOG(LogWowNet, Log, TEXT("Entered world: map=%d pos=(%.1f, %.1f, %.1f) orient=%.2f"), MapId, X, Y, Z, Orientation);
         SetState(EWowSessionState::WorldInGame);
-        if (State == EWowSessionState::WorldInGame) PacketHandler.QueryCalendarPending();
+        if (State == EWowSessionState::WorldInGame)
+        {
+            PacketHandler.StartQuestResetTimer(FPlatformTime::Seconds());
+            PacketHandler.QueryCalendarPending();
+        }
     });
 
     SetState(EWowSessionState::WorldEnteringWorld);
@@ -2105,6 +2110,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.ResetMapState();
     PacketHandler.ClearInstanceLockWarning();
     PacketHandler.ResetGossipState();
+    PacketHandler.ResetPetitionState();
     PacketHandler.Merchant.Clear();
     PacketHandler.CurrentBankerGuid = 0;
     ResetMailState();
@@ -2114,6 +2120,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.ResetContacts();
     PacketHandler.ResetEquipmentSets();
     PacketHandler.CompletedQuests.Reset();
+    PacketHandler.ResetQuestResetTimer();
     PacketHandler.ResetTotems();
     PacketHandler.ResetItemText();
     PacketHandler.ResetSocketGems();

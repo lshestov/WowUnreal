@@ -1,0 +1,394 @@
+{
+  "description": "Complete the Utaik daily with eight server inventory items and hover the original quest-log reset tooltip in two independent client sessions.",
+  "qaClass": 1,
+  "qaLevel": 72,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 571,
+    "x": 3142.8,
+    "y": 4886.5,
+    "z": 3.13888,
+    "facing": 3.9
+  },
+  "qaVerifyQuestReward": 11945,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "loginResetTimeRequest",
+      "direction": "tx",
+      "opcode": "01CE",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "realmResetTimeResponse",
+      "direction": "rx",
+      "opcode": "01CF",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "acceptDailyQuest",
+      "phase": "daily-accept",
+      "direction": "tx",
+      "opcode": "0189",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "maxCount": 1
+    },
+    {
+      "name": "requiredItems",
+      "phase": "daily-turn-in",
+      "direction": "rx",
+      "opcode": "018B",
+      "minBytes": 16
+    },
+    {
+      "name": "requestDailyReward",
+      "phase": "daily-turn-in",
+      "direction": "tx",
+      "opcode": "018C",
+      "minBytes": 12,
+      "maxBytes": 12,
+      "maxCount": 1
+    },
+    {
+      "name": "offerDailyReward",
+      "phase": "daily-turn-in",
+      "direction": "rx",
+      "opcode": "018D",
+      "minBytes": 16
+    },
+    {
+      "name": "chooseDailyReward",
+      "phase": "daily-turn-in",
+      "direction": "tx",
+      "opcode": "018E",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "maxCount": 1
+    },
+    {
+      "name": "realmDailyCompletion",
+      "phase": "daily-turn-in",
+      "direction": "rx",
+      "opcode": "0191",
+      "minBytes": 24,
+      "maxBytes": 24,
+      "maxCount": 1
+    }
+  ],
+  "qaRelogPacketFrames": [
+    {
+      "name": "relogResetTimeRequest",
+      "direction": "tx",
+      "opcode": "01CE",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "relogResetTimeResponse",
+      "direction": "rx",
+      "opcode": "01CF",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "noSecondTurnIn",
+      "direction": "tx",
+      "opcode": "018E",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "assert_map",
+      "id": 571,
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and UnitLevel('player')==72 and GetItemCount(35711)==0 and GetBindingAction('L')=='TOGGLEQUESTLOG' and select(2,GetNumQuestLogEntries())==0); SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "input_key",
+      "name": "L",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "L",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QuestLogFrame:IsVisible() and GetDailyQuestsCompleted()==0 and GetMaxDailyQuests()==25 and not QuestLogDailyQuestCount:IsVisible() and not QuestLogDailyQuestCountMouseOverFrame:IsVisible()",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "01-journal-before-first-daily"
+    },
+    {
+      "op": "input_key",
+      "name": "L",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "L",
+      "event": "release"
+    },
+    {
+      "op": "select_entry",
+      "entry": 26213,
+      "maxYards": 12,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Utaik'); print('QA_MOVE daily-accept')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "Preparing for the Worst",
+      "label": "utaik-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog",
+      "id": 11945,
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "utaik-accept",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_quest",
+      "id": 11945,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "function QAQuest22DailyRow() for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==11945 then return i end end end; local i=assert(QAQuest22DailyRow()); assert(select(8,GetQuestLogTitle(i)) and GetItemCount(35711)==0 and GetDailyQuestsCompleted()==0); TargetUnit('player'); assert(UnitName('player'):match('^Uiq') and UnitIsUnit('target','player')); SendChatMessage('.additem 35711 8','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local i=QAQuest22DailyRow(); return i and GetItemCount(35711)==8 and select(7,GetQuestLogTitle(i))==1 and GetDailyQuestsCompleted()==0 end)()",
+      "timeout": 20
+    },
+    {
+      "op": "select_entry",
+      "entry": 26213,
+      "maxYards": 12,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Utaik'); print('QA_MOVE daily-turn-in')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "Preparing for the Worst",
+      "label": "utaik-quest-progress",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog",
+      "id": 11945,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Kaskala Supplies",
+      "timeout": 10
+    },
+    {
+      "op": "check_quest_item_layout",
+      "label": "eight-kaskala-supplies",
+      "items": [
+        35711
+      ],
+      "count": 8,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Continue",
+      "enabled": true,
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-utaik-eight-kaskala-supplies"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Continue",
+      "label": "utaik-continue",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Complete Quest",
+      "enabled": true,
+      "timeout": 15
+    },
+    {
+      "op": "dialog_button",
+      "text": "Complete Quest",
+      "label": "utaik-turn-in",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 10
+    },
+    {
+      "op": "wait_quest_removed",
+      "id": 11945,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAQuest22DailyRow() and GetItemCount(35711)==0 and GetDailyQuestsCompleted()==1",
+      "timeout": 15
+    },
+    {
+      "op": "input_key",
+      "name": "L",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "L",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QuestLogFrame:IsVisible() and QuestLogDailyQuestCount:IsVisible() and QuestLogDailyQuestCountMouseOverFrame:IsVisible() and QuestLogDailyQuestCount:GetText()==format(QUEST_LOG_DAILY_COUNT_TEMPLATE,1,25)",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "function QAQuest22DailySample(edge)\n    local counter=QuestLogDailyQuestCountMouseOverFrame\n    assert(GetMouseFocus()==counter and GameTooltip:IsVisible() and GameTooltip:IsOwned(counter))\n    local lines={}\n    for i=1,GameTooltip:NumLines() do lines[i]=_G['GameTooltipTextLeft'..i]:GetText() end\n    local text=table.concat(lines,'\\n'):gsub('\\r\\n','\\n')\n    local seconds=GetQuestResetTime()\n    assert(type(seconds)=='number' and seconds>0 and seconds<=86400)\n    local function rendered(value)\n        return (value:gsub('(%d+) |4([^:;]+):([^;]+);',function(n,one,many)\n            return n..' '..(tonumber(n)==1 and one or many)\n        end))\n    end\n    local match,expected\n    for shift=-3,3 do\n        expected=rendered(format(QUEST_LOG_DAILY_TOOLTIP,25,SecondsToTime(seconds+shift,nil,1)))\n        if rendered(text)==expected then match=true;break end\n    end\n    assert(match,('Daily reset mismatch. Got %q, expected %q'):format(text,expected))\n    print(('QA_QUEST22_DAILY %s seconds=%d | %s'):format(edge,seconds,rendered(text):gsub('\\n',' ')))\nend"
+    },
+    {
+      "op": "hover_frame",
+      "name": "QuestLogDailyQuestCountMouseOverFrame"
+    },
+    {
+      "op": "lua",
+      "code": "QAQuest22DailySample('before')"
+    },
+    {
+      "op": "capture",
+      "name": "03-daily-reset-after-turn-in"
+    },
+    {
+      "op": "lua",
+      "code": "QAQuest22DailySample('after')"
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "assert_map",
+      "id": 571,
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('player'):match('^Uiq') and GetItemCount(35711)==0 and select(2,GetNumQuestLogEntries())==0 and GetDailyQuestsCompleted()==1 and GetMaxDailyQuests()==25",
+      "timeout": 15
+    },
+    {
+      "op": "input_key",
+      "name": "L",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "L",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QuestLogFrame:IsVisible() and QuestLogDailyQuestCount:IsVisible() and QuestLogDailyQuestCountMouseOverFrame:IsVisible() and QuestLogDailyQuestCount:GetText()==format(QUEST_LOG_DAILY_COUNT_TEMPLATE,1,25)",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "function QAQuest22DailySample(edge)\n    local counter=QuestLogDailyQuestCountMouseOverFrame\n    assert(GetMouseFocus()==counter and GameTooltip:IsVisible() and GameTooltip:IsOwned(counter))\n    local lines={}\n    for i=1,GameTooltip:NumLines() do lines[i]=_G['GameTooltipTextLeft'..i]:GetText() end\n    local text=table.concat(lines,'\\n'):gsub('\\r\\n','\\n')\n    local seconds=GetQuestResetTime()\n    assert(type(seconds)=='number' and seconds>0 and seconds<=86400)\n    local function rendered(value)\n        return (value:gsub('(%d+) |4([^:;]+):([^;]+);',function(n,one,many)\n            return n..' '..(tonumber(n)==1 and one or many)\n        end))\n    end\n    local match,expected\n    for shift=-3,3 do\n        expected=rendered(format(QUEST_LOG_DAILY_TOOLTIP,25,SecondsToTime(seconds+shift,nil,1)))\n        if rendered(text)==expected then match=true;break end\n    end\n    assert(match,('Daily reset mismatch. Got %q, expected %q'):format(text,expected))\n    print(('QA_QUEST22_DAILY %s seconds=%d | %s'):format(edge,seconds,rendered(text):gsub('\\n',' ')))\nend"
+    },
+    {
+      "op": "hover_frame",
+      "name": "QuestLogDailyQuestCountMouseOverFrame"
+    },
+    {
+      "op": "lua",
+      "code": "QAQuest22DailySample('before')"
+    },
+    {
+      "op": "capture",
+      "name": "04-daily-reset-after-relog"
+    },
+    {
+      "op": "lua",
+      "code": "QAQuest22DailySample('after')"
+    }
+  ]
+}

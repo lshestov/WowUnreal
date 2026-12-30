@@ -870,7 +870,8 @@ void WowLuaApi::UpdatePvpState(lua_State* L)
         if(P.ArenaError)
         {
             const TMap<uint32,const char*> Errors={{1,"ERR_ARENA_TEAM_INTERNAL"},{2,"ERR_ALREADY_IN_ARENA_TEAM"},{3,"ERR_ALREADY_IN_ARENA_TEAM_S"},{4,"ERR_INVITED_TO_ARENA_TEAM"},{5,"ERR_ALREADY_INVITED_TO_ARENA_TEAM_S"},{6,"ERR_ARENA_TEAM_NAME_INVALID"},{7,"ERR_ARENA_TEAM_NAME_EXISTS_S"},{8,"ERR_ARENA_TEAM_PERMISSIONS"},{9,"ERR_ARENA_TEAM_PLAYER_NOT_IN_TEAM"},{10,"ERR_ARENA_TEAM_PLAYER_NOT_IN_TEAM_SS"},{11,"ERR_ARENA_TEAM_PLAYER_NOT_FOUND_S"},{12,"ERR_ARENA_TEAM_NOT_ALLIED"},{19,"ERR_ARENA_TEAM_IGNORING_YOU_S"},{21,"ERR_ARENA_TEAM_TARGET_TOO_LOW_S"},{22,"ERR_ARENA_TEAM_TARGET_TOO_HIGH_S"},{23,"ERR_ARENA_TEAM_TOO_MANY_MEMBERS_S"},{27,"ERR_ARENA_TEAM_NOT_FOUND"},{30,"ERR_ARENA_TEAMS_LOCKED"}};
-            const char* const* Key=Errors.Find(P.ArenaError); lua_getglobal(L,Key?*Key:"ERR_ARENA_TEAM_INTERNAL"); FString Message=lua_isstring(L,-1)?UTF8_TO_TCHAR(lua_tostring(L,-1)):TEXT(""); lua_pop(L,1); Message=Message.Replace(TEXT("%s"),*P.ArenaResultPlayer); C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"),{Message});
+            const char* const* Key=Errors.Find(P.ArenaError); lua_getglobal(L,Key?*Key:"ERR_ARENA_TEAM_INTERNAL"); FString Message=lua_isstring(L,-1)?UTF8_TO_TCHAR(lua_tostring(L,-1)):TEXT(""); lua_pop(L,1); const FString& Argument = P.ArenaError == 7 ? P.ArenaResultTeam : P.ArenaResultPlayer;
+             Message=Message.Replace(TEXT("%s"),*Argument); C->EventSystem->FireEvent(TEXT("UI_ERROR_MESSAGE"),{Message});
         }
     }
     if(V.Invite!=P.InviteRevision) {V.Invite=P.InviteRevision; if(!P.Invitation.IsEmpty()) C->EventSystem->FireEvent(TEXT("ARENA_TEAM_INVITE_REQUEST"),{P.Inviter,P.Invitation});}
