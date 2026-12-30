@@ -1,0 +1,69 @@
+{
+  "description": "Consume one cold Tough Hunk of Bread by right-clicking its real stock backpack button.",
+  "networkTrace": true,
+  "qaClass": 1,
+  "qaRace": 1,
+  "qaLevel": 1,
+  "qaGm": true,
+  "width": 1600,
+  "height": 1000,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and not UnitAffectingCombat('player') and not CursorHasItem()); if not CharacterFrame:IsVisible() then ToggleCharacter('PaperDollFrame') end; if not IsBagOpen(0) then OpenBackpack() end"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetItemCount(4540)==0); TargetUnit('player'); assert(UnitIsUnit('target','player')); SendChatMessage('.additem 4540 1','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(4540)==1 and GetItemInfo(4540)",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY'); ClearTarget(); assert(not UnitExists('target')); SetCVar('autoSelfCast','0'); for s=1,GetContainerNumSlots(0) do if GetContainerItemID(0,s)==4540 then QAColdSlot=s; break end end; assert(QAColdSlot)"
+    },
+    {
+      "op": "lua",
+      "code": "QAColdActions=0; for i=1,NUM_CONTAINER_FRAMES do local b=_G['ContainerFrame'..i]; if b:IsVisible() and b:GetID()==0 then QAColdButton=b:GetName()..'Item'..(b.size+1-QAColdSlot); break end end; local button=assert(_G[QAColdButton]); assert(button:IsVisible() and button:GetID()==QAColdSlot and button:GetParent():GetID()==0 and GetContainerItemID(0,QAColdSlot)==4540); button:HookScript('OnClick',function(self,mouse) QAColdActions=QAColdActions+1; print('QA_COLD_ACTION click '..tostring(mouse)..' '..QAColdActions) end)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "01-before-one-click"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAColdButton",
+      "button": "RightButton",
+      "label": "coldBackpackBreadRightClick",
+      "nativeMouse": true,
+      "coldBackpackBread": true
+    },
+    {
+      "op": "qa_cold_action_observe",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAColdActions==1 and not CursorHasItem() and not StaticPopup_FindVisible('AUTOEQUIP_BIND')); local count=GetItemCount(4540); assert(count==0 or (count==1 and GetContainerItemID(0,QAColdSlot)==4540)); GameTooltip:Hide()"
+    },
+    {
+      "op": "capture",
+      "name": "02-after-one-click"
+    }
+  ]
+}

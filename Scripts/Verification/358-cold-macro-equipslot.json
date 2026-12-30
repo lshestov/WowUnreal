@@ -1,0 +1,87 @@
+{
+  "description": "Issue one cold macro-equipslot action using the real visible button 12 in the warrior stance and owned item 38.",
+  "networkTrace": true,
+  "qaClass": 1,
+  "qaRace": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "width": 1600,
+  "height": 1000,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and not UnitAffectingCombat('player') and not CursorHasItem()); if not CharacterFrame:IsVisible() then ToggleCharacter('PaperDollFrame') end; if not IsBagOpen(0) then OpenBackpack() end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetInventoryItemID('player',4)==38 and GetItemCount(38,false)==1 and IsDressableItem(38)",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "for s=1,GetContainerNumSlots(0) do if not GetContainerItemID(0,s) then QAColdSlot=s; break end end; assert(QAColdSlot); PickupInventoryItem(4); assert(CursorHasItem()); PickupContainerItem(0,QAColdSlot); assert(not CursorHasItem())"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetContainerItemID(0,QAColdSlot)==38 and not GetInventoryItemID('player',4) and IsDressableItem(38)",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetActionBarPage()==1 and GetBonusBarOffset()==1 and BonusActionBarFrame:IsShown()); QAColdButtonName='BonusActionButton12'; QAColdButton=assert(_G[QAColdButtonName]); QAColdActionSlot=84; assert(QAColdButton.action==QAColdActionSlot and not HasAction(QAColdActionSlot) and not GetCursorInfo())"
+    },
+    {
+      "op": "lua",
+      "code": "QAColdBody='/equipslot 4 item:38'; QAColdMacro=assert(CreateMacro('QAColdAction',1,QAColdBody,true)); assert(GetMacroBody(QAColdMacro)==QAColdBody); PickupMacro(QAColdMacro); PlaceAction(QAColdActionSlot); assert(not GetCursorInfo())"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAColdButton:IsVisible() and QAColdButton.action==QAColdActionSlot and GetActionInfo(QAColdActionSlot)=='macro' and GetActionText(QAColdActionSlot)=='QAColdAction'",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "QAColdActions=0; QAColdButton:HookScript('OnClick',function(self,mouse) QAColdActions=QAColdActions+1; print('QA_COLD_ACTION click '..tostring(mouse)..' '..QAColdActions) end)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "01-before-one-click"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BonusActionButton12"
+    },
+    {
+      "op": "click_frame",
+      "button": "LeftButton",
+      "label": "coldActionButtonClick",
+      "nativeMouse": true,
+      "coldAction": "macro-equipslot",
+      "nameFromGlobal": "QAColdButtonName"
+    },
+    {
+      "op": "qa_cold_action_observe",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAColdActions==1 and not CursorHasItem() and not StaticPopup_FindVisible('AUTOEQUIP_BIND')); local bag=GetContainerItemID(0,QAColdSlot); local equipped=GetInventoryItemID('player',4); assert((not bag and equipped==38) or (bag==38 and not equipped)); GameTooltip:Hide()"
+    },
+    {
+      "op": "capture",
+      "name": "02-after-one-click"
+    }
+  ]
+}

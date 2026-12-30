@@ -1224,7 +1224,15 @@ def main():
         tables = {}
         for query in STATE_QUERIES:
             table = query.split()[query.split().index('FROM') + 1]
-            rows = peer.sql(query)
+            # A missing stdout read is indistinguishable from an empty table.
+            # Only retry this read-only snapshot, never a fixture mutation.
+            for attempt in range(3):
+                result_rows = peer.sql(query + "\nSELECT 'qa_snapshot_complete';")
+                if result_rows and result_rows[-1] == ['qa_snapshot_complete']:
+                    rows = result_rows[:-1]
+                    break
+            else:
+                raise RuntimeError(f'Incomplete verification snapshot of {table}')
             tables[table] = (len(rows), hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest())
         return tables
 
@@ -1243,6 +1251,16 @@ def main():
         result['ownedAuctionSettlementHeld'] = True
 
     def run_native_probe(fixture, run_name, scenario):
+        if scenario.get('qaRelogPeerOnTerrain' if sessions else 'qaPeerOnTerrain'):
+            from native_peer_ground import place_owned_peer
+            placement = place_owned_peer(peer, fixture, ROOT / 'runtime/server/data/maps')
+            result.setdefault('terrainPlacements', []).append(placement)
+            scenario = {**scenario, 'qaOutfitPeerGuid': placement['guid']}
+            if any(step['op'].startswith('peer_crowd_') for step in scenario['steps']):
+                scenario['qaCrowdPeerGuid'] = placement['guid']
+        elif scenario.get('qaRelogPeerOnTerrain') and not sessions:
+            # Observe the copied height in the control run, prior to correcting it.
+            scenario = {**scenario, 'qaOutfitPeerGuid': int(fixture['secondary']['guid'])}
         if args.seed_equipment_baseline and not sessions:
             seed_equipment_baseline(peer, fixture)
         if sessions and scenario.get('qaMailEnchantFixture'):
@@ -1475,6 +1493,43 @@ def main():
                    'checks': checks}
         if report:
             inspections = report.get('ui', {})
+            if any(step.get('coldAction') or step.get('coldBackpackBread') for step in scenario['steps']):
+                source = next(step for step in scenario['steps'] if step.get('coldAction') or step.get('coldBackpackBread'))
+                consumable = source.get('coldBackpackBread') or source.get('coldAction') == 'action-consumable'
+                evidence = inspections.get('coldAction', {})
+                checks['coldInput'] = (evidence.get('cachedBeforeClick') is False and
+                                       evidence.get('requestedBeforeClick') is False and bool(evidence.get('receivedAt')))
+                checks['singleItemResolved'] = (evidence.get('inOriginalBackpackSlot') is False and
+                                                 evidence.get('equippedSameItem') is (not consumable) and
+                                                 evidence.get('stillOwned') is (not consumable))
+                if source.get('coldAction'):
+                    button = inspections.get('BonusActionButton12', {})
+                    checks['clickedActiveStanceButton'] = (button.get('hit') == 'BonusActionButton12' and
+                                                            button.get('drawn') is True and button.get('inViewport') is True)
+                summary['coldItemAction'] = evidence
+            if any(step['op'] == 'peer_ground_sample' for step in scenario['steps']):
+                from native_peer_ground import check_ground_samples
+                summary['groundSamples'], report_checks = check_ground_samples(
+                    inspections, bool(sessions), ROOT / 'runtime/server/data/maps')
+                checks.update(report_checks)
+            if any(step['op'] == 'peer_crowd_finish' for step in scenario['steps']):
+                data = inspections.get('crowdQueries', {})
+                rows = data.get('items', [])
+                sent = {row['entry']: row['requestedByMs'] for row in rows}
+                direct = sent.pop(data.get('directEntry'), None)
+                background = sorted(sent.values())
+                checks['completeOutfitObserved'] = (data.get('coldCreateOutfit') is True and len(rows) == 11
+                                                    and len(background) == 10 and all('receivedMs' in row for row in rows))
+                # A tooltip request can share a socket frame with the first background group.
+                # Check the two paths by entry, including every later background request.
+                checks['initialItemRequestLimit'] = (len(background) == 10 and
+                    1 <= data.get('firstBatch', 0) == background.count(background[0]) <= 4)
+                checks['subsequentItemRequestLimit'] = (len(background) == 10 and
+                    all(t - background[0] >= (i - 3) * 125 - 50 for i, t in enumerate(background) if i >= 4))
+                checks['foregroundItemPriority'] = (direct is not None and data.get('directImmediate') is True
+                    and data.get('directEntry') == 11364 and data.get('backgroundBeforeDirect') == data.get('firstBatch')
+                    and bool(background) and direct == background[0] < background[-1])
+                summary['outfitQueries'] = data
             outputs = {key: value for key, value in inspections.items() if key.startswith('audio:')}
             if outputs:
                 summary['audioOutputs'] = outputs

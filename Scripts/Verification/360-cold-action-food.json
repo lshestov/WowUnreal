@@ -1,0 +1,86 @@
+{
+  "description": "Issue one cold action-consumable action using the real visible button 12 in the warrior stance and owned item 4540.",
+  "networkTrace": true,
+  "qaClass": 1,
+  "qaRace": 1,
+  "qaLevel": 1,
+  "qaGm": true,
+  "width": 1600,
+  "height": 1000,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and not UnitAffectingCombat('player') and not CursorHasItem()); if not CharacterFrame:IsVisible() then ToggleCharacter('PaperDollFrame') end; if not IsBagOpen(0) then OpenBackpack() end"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetItemCount(4540)==0); TargetUnit('player'); assert(UnitIsUnit('target','player')); SendChatMessage('.additem 4540 1','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(4540)==1 and GetItemInfo(4540)",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY'); ClearTarget(); assert(not UnitExists('target')); SetCVar('autoSelfCast','0'); for s=1,GetContainerNumSlots(0) do if GetContainerItemID(0,s)==4540 then QAColdSlot=s; break end end; assert(QAColdSlot)"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetActionBarPage()==1 and GetBonusBarOffset()==1 and BonusActionBarFrame:IsShown()); QAColdButtonName='BonusActionButton12'; QAColdButton=assert(_G[QAColdButtonName]); QAColdActionSlot=84; assert(QAColdButton.action==QAColdActionSlot and not HasAction(QAColdActionSlot) and not GetCursorInfo())"
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetContainerItemID(0,QAColdSlot)==4540); PickupContainerItem(0,QAColdSlot); assert(CursorHasItem()); PlaceAction(QAColdActionSlot); assert(not GetCursorInfo())"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAColdButton:IsVisible() and QAColdButton.action==QAColdActionSlot and GetActionInfo(QAColdActionSlot)=='item' and select(2,GetActionInfo(QAColdActionSlot))==4540 and GetContainerItemID(0,QAColdSlot)==4540",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "QAColdActions=0; QAColdButton:HookScript('OnClick',function(self,mouse) QAColdActions=QAColdActions+1; print('QA_COLD_ACTION click '..tostring(mouse)..' '..QAColdActions) end)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.5
+    },
+    {
+      "op": "capture",
+      "name": "01-before-one-click"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "BonusActionButton12"
+    },
+    {
+      "op": "click_frame",
+      "button": "LeftButton",
+      "label": "coldActionButtonClick",
+      "nativeMouse": true,
+      "coldAction": "action-consumable",
+      "nameFromGlobal": "QAColdButtonName"
+    },
+    {
+      "op": "qa_cold_action_observe",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAColdActions==1 and not CursorHasItem() and not StaticPopup_FindVisible('AUTOEQUIP_BIND')); local count=GetItemCount(4540); assert(count==0 or (count==1 and GetContainerItemID(0,QAColdSlot)==4540)); GameTooltip:Hide()"
+    },
+    {
+      "op": "capture",
+      "name": "02-after-one-click"
+    }
+  ]
+}

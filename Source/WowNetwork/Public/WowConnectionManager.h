@@ -271,8 +271,11 @@ public:
 
     /** Auto-equip an inventory item from the specified bag/slot. */
     bool SendAutoEquipItem(uint8 SourceBag, uint8 SourceSlot);
-    void AwaitBagEquipTemplate(uint8 SourceBag, uint8 SourceSlot, uint64 ItemGuid);
-    bool CancelDeferredEquipment();
+    void AwaitBagItemTemplate(uint8 SourceBag, uint8 SourceSlot, uint64 ItemGuid, uint64 TargetGuid);
+    void AwaitNamedItemTemplate(uint8 SourceBag, uint8 SourceSlot, uint64 ItemGuid, uint64 TargetGuid);
+    void InvalidateDeferredMacroItem();
+    void EquipFromCommand(uint8 SourceBag, uint8 SourceSlot, uint64 ItemGuid, uint8 DestinationSlot = 255);
+    bool CancelDeferredItemAction();
     bool SendSwapItem(uint8 SourceBag, uint8 SourceSlot, uint8 DestinationBag, uint8 DestinationSlot);
     void SendAutoEquipItemToSlot(uint8 SourceBag, uint8 SourceSlot, uint64 ItemGuid, uint8 DestinationSlot);
     FOnWowItemBindPrompt OnItemBindPrompt;
@@ -520,6 +523,7 @@ private:
     friend class FWowPlayerActionPickupTest;
     friend class FWowCompanionActionPickupTest;
     friend class FWowItemBindingTest;
+    friend class FDeferredItemActionsTest;
     friend class FWowIndexedItemTooltipTest;
     friend class FWowMultiCastActionSlotTest;
     friend class FWowActionButtonTransitionTest;
@@ -615,6 +619,14 @@ private:
     };
     FPendingItemSpell PendingItemSpell;
     enum class EItemBindingOperation : uint8 { Use, AutoEquip, Swap, EquipSlot };
+    enum class EItemTemplateAction : uint8 { Equipment, EquipCommand, BagClick, NamedUse, ActionBar };
+    struct FItemActionButton
+    {
+        int32 Slot = INDEX_NONE;
+        uint32 Packed = 0;
+        int32 VisibleBase = INDEX_NONE;
+    };
+    FItemActionButton ItemActionMacroButton;
     struct FPendingItemBinding
     {
         EItemBindingOperation Operation = EItemBindingOperation::Use;
@@ -622,36 +634,47 @@ private:
         uint32 Index = 0, SpellId = 0, TargetMask = 0, GlyphSocket = 0;
         uint8 SourceBag = 255, SourceSlot = 0, DestinationBag = 255, DestinationSlot = 0;
         uint64 EquipmentSourceContainer = 0, EquipmentDestinationContainer = 0, EquipmentBanker = 0;
-        bool bDeferredEquipment = false;
-        bool IsSameEquipmentAction(const FPendingItemBinding& Other) const
+        bool bDeferredItemAction = false;
+        EItemTemplateAction TemplateAction = EItemTemplateAction::Equipment;
+        FItemActionButton ActionButton;
+        uint64 SelectedTarget = 0;
+        int32 SourceCount = 0;
+        bool bInCombat = false;
+        bool IsSameItemAction(const FPendingItemBinding& Other) const
         {
             return Operation == Other.Operation && SourceGuid == Other.SourceGuid && DestinationGuid == Other.DestinationGuid &&
                 SourceBag == Other.SourceBag && SourceSlot == Other.SourceSlot &&
                 DestinationBag == Other.DestinationBag && DestinationSlot == Other.DestinationSlot;
         }
     };
-    struct FEquipmentTemplateWait
+    struct FItemTemplateWait
     {
         FPendingItemBinding Request;
         uint64 BindingGuid = 0;
         uint32 Entry = 0;
         double Deadline = 0;
-        bool bFromBagClick = false;
         bool bHadCursor = false;
     };
-    TOptional<FEquipmentTemplateWait> DeferredEquipment;
-    TOptional<FPendingItemBinding> LastResumedEquipment;
-    double LastResumedEquipmentUntil = 0;
-    bool bFinishingDeferredEquipment = false;
+    TOptional<FItemTemplateWait> DeferredItemAction;
+    TOptional<FPendingItemBinding> LastResumedItemAction;
+    double LastResumedItemActionUntil = 0;
+    bool bFinishingDeferredItemAction = false;
     TOptional<FPendingItemBinding> PendingItemBinding;
     uint32 NextItemBindingIndex = 0x80000000u;
     bool AwaitItemBinding(FPendingItemBinding Request, uint64 BindingGuid, uint32 Bonding);
     void FinishItemBinding(FPendingItemBinding Request, bool bAccept);
     uint64 EquipmentSlotContainer(uint8 Bag, uint8 Slot) const;
-    bool EquipmentSlotsMatch(const FPendingItemBinding& Request) const;
-    bool CanResumeEquipment(const FEquipmentTemplateWait& Wait) const;
-    void ResumeEquipmentAfterInventoryUpdate();
-    bool TryEquipmentAction(FPendingItemBinding Request, uint64 BindingGuid, bool bFromBagClick = false);
+    bool ItemSlotsMatch(const FPendingItemBinding& Request) const;
+    bool CanResumeItemAction(const FItemTemplateWait& Wait) const;
+    bool ItemActionContextMatches(const FPendingItemBinding& Request) const;
+    void InvalidateDeferredItemContext();
+    void AwaitItemTemplate(uint8 SourceBag, uint8 SourceSlot, uint64 ItemGuid, uint64 TargetGuid, EItemTemplateAction Action);
+    bool UseActionItem(uint32 ItemId, uint64 Target, FItemActionButton ActionButton);
+    void ResumeItemActionAfterInventoryUpdate();
+    bool TryItemAction(FPendingItemBinding Request, uint64 BindingGuid);
+    bool TryResolvedItemUse(FPendingItemBinding Request);
+    bool IsRepeatedDeferredItemAction(const FPendingItemBinding& Request) const;
+    void RememberResumedItemAction(const FPendingItemBinding& Request);
     void WriteEquipmentAction(const FPendingItemBinding& Request);
     void SendResolvedItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
         uint64 TargetGuid, uint32 TargetMask, uint32 GlyphSocket);

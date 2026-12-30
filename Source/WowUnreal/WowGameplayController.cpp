@@ -1824,6 +1824,11 @@ void AWowGameplayController::Tick(float DeltaTime)
 	TickTransportVisuals();
 	// Passengers, including usable game objects, follow this frame's deck pose.
 	UpdateRemotePlayerModels();
+	if (ConnectionManager && ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+	{
+		for (const uint32 Entry : TakeRemotePlayerItemQueries(FPlatformTime::Seconds()))
+			ConnectionManager->RequestItemTemplate(Entry, /*bAppearanceOnly=*/true);
+	}
 	UpdateEntitySplineMovement(DeltaTime);
 
 	// Keep-alive
@@ -1931,6 +1936,8 @@ void AWowGameplayController::PrepareCharacterSelect()
     RenderedCreatureDisplays.Reset();
     RemotePlayerModels.Reset();
     RemotePlayerItemWaiters.Reset();
+    // The destination owns its own waiters. Keep the time budget across map transfers.
+    RemotePlayerItemQueries.Reset();
     DirtyRemotePlayerModels.Reset();
     RemotePlayerSpawnFloorOffsets.Reset();
     NpcGroundOffsets.Reset(); NpcReferenceFeet.Reset(); LocalPlayerAppearance.Reset();
@@ -7121,7 +7128,7 @@ void AWowGameplayController::OnEscapeKey()
         ConnectionManager->ClearCursorPayload(); return;
     }
     if (UIManager && UIManager->CancelGuildBankItemCursor()) return;
-    if (ConnectionManager && ConnectionManager->CancelDeferredEquipment()) return;
+    if (ConnectionManager && ConnectionManager->CancelDeferredItemAction()) return;
 
 	// 1. Stop auto-attack
 	if (bIsAutoAttacking)

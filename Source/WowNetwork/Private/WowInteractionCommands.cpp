@@ -163,6 +163,7 @@ bool UWowConnectionManager::ChangeActionBarPage(int32 Page)
 {
     if (Page < 1 || Page > ActionBarPageCount || Page == ActionBarPage) return false;
     ActionBarPage = Page;
+    InvalidateDeferredItemContext();
     return true;
 }
 

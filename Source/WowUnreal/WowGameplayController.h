@@ -130,6 +130,7 @@ private:
     friend class FIdleWowNpcFacingTest;
     friend class FIdleWowRemotePlayerSpawnFloorTest;
     friend class FIdleWowRemotePlayerAppearanceTest;
+    friend class FIdleWowRemotePlayerItemCrowdTest;
     friend class FIdleWowLocalOutfitTest;
     friend class FIdleWowInvisibleCreatureModelTest;
     friend class FIdleWowSelfBotMovementTest;
@@ -448,7 +449,8 @@ private:
     void SpawnEntityModel(const FWowEntity& Entity);
     void InstallEntityModel(const FWowEntity& Entity, AActor* SpawnedActor);
     void ObserveRemotePlayerAppearance(const FWowEntity& Entity);
-    void ClearRemotePlayerItemWaiters(uint64 Guid);
+    void ClearRemotePlayerItemWaiters(uint64 Guid, TConstArrayView<uint32> RetainedEntries = {});
+    TArray<uint32> TakeRemotePlayerItemQueries(double Now);
     void OnRemotePlayerItemTemplate(uint32 Entry);
     void UpdateRemotePlayerModels();
     void RefreshRemotePlayerModel(const FWowEntity& Entity);
@@ -541,6 +543,10 @@ private:
     };
     TMap<uint64, FRemotePlayerModel> RemotePlayerModels;
     TMultiMap<uint32, uint64> RemotePlayerItemWaiters;
+    TArray<uint32> RemotePlayerItemQueries;
+    static constexpr double RemotePlayerItemQueryBurst = 4.0;
+    double RemotePlayerItemQueryCredit = RemotePlayerItemQueryBurst;
+    TOptional<double> RemotePlayerItemQueryTime;
     TSet<uint64> DirtyRemotePlayerModels;
 
     struct FUnitOverhead

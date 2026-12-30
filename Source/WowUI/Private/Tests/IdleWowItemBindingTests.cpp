@@ -2,7 +2,11 @@
 
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
 #include "../LuaApi/LuaApiRegistry.h"
+#include "Formats/Dbc/DbcStore.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
+#include "Mpq/MpqManager.h"
 #include "Net/WowWorldSocket.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WowConnectionManager.h"
@@ -249,7 +253,7 @@ bool FWowItemBindingTest::RunTest(const FString&)
     AddCold(45, 3328, BagRobe);
     TestTrue(TEXT("A cold right click awaiting a reply can be explicitly canceled with no cursor"),
         Lua.ExecuteString(TEXT("UseContainerItem(0,2)")) && ExpectsQuery(3328) &&
-        Client->CancelDeferredEquipment() && !Client->HasCursorPayload());
+        Client->CancelDeferredItemAction() && !Client->HasCursorPayload());
     Answer(3328, 20, 0);
     TestTrue(TEXT("Canceled right click stays canceled"), Socket.SendQueue.IsEmpty());
 
@@ -285,17 +289,17 @@ bool FWowItemBindingTest::RunTest(const FString&)
     Client->RequestItemTemplate(DeniedEntry, /*bAppearanceOnly=*/true);
     TestTrue(TEXT("The denied item starts with one appearance request"), ExpectsQuery(DeniedEntry));
     TestTrue(TEXT("A real click raises the request and waits for its result"),
-        Lua.ExecuteString(TEXT("UseContainerItem(0,2)")) && Client->DeferredEquipment.IsSet() &&
+        Lua.ExecuteString(TEXT("UseContainerItem(0,2)")) && Client->DeferredItemAction.IsSet() &&
         !Handler.AppearanceOnlyItemQueries.Contains(DeniedEntry) && Socket.SendQueue.IsEmpty());
     const uint32 RejectedWireEntry = DeniedEntry | 0x80000000u;
     TArray<uint8> Rejected;
     Rejected.Append(reinterpret_cast<const uint8*>(&RejectedWireEntry), sizeof(RejectedWireEntry));
     Handler.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE, Rejected);
     TestTrue(TEXT("A negative reply cancels the equipment wait without an inventory update"),
-        !Client->DeferredEquipment && Handler.MissingItemTemplates.Contains(DeniedEntry) && Socket.SendQueue.IsEmpty());
+        !Client->DeferredItemAction && Handler.MissingItemTemplates.Contains(DeniedEntry) && Socket.SendQueue.IsEmpty());
     TestTrue(TEXT("Repeated input cannot revive a denied wait"),
         Lua.ExecuteString(TEXT("UseContainerItem(0,2); UseContainerItem(0,2)")) &&
-        !Client->DeferredEquipment && Socket.SendQueue.IsEmpty());
+        !Client->DeferredItemAction && Socket.SendQueue.IsEmpty());
     Answer(DeniedEntry, 20, 0);
     TestTrue(TEXT("A later successful cache fill cannot execute denied input"), Socket.SendQueue.IsEmpty());
 
@@ -324,6 +328,230 @@ bool FWowItemBindingTest::RunTest(const FString&)
         Lua.ExecuteString(TEXT("ClearCursor(); PickupContainerItem(0,2); assert(CursorHasItem())")) &&
         !Client->PendingItemBinding && Equip(OldCursorPrompt) && Socket.SendQueue.IsEmpty());
     Client->ClearCursorPayload();
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeferredItemActionsTest, "WowUnreal.Hud.DeferredItemActions",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FDeferredItemActionsTest::RunTest(const FString&)
+{
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded())
+    {
+        FString DataPath;
+        FMpqManager Mpq;
+        if (!TestTrue(TEXT("Load the client spell records"),
+            FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) &&
+            Mpq.Initialize(DataPath) && Dbc.LoadAll(Mpq))) return false;
+    }
+
+    TStrongObjectPtr<UWowConnectionManager> Client{NewObject<UWowConnectionManager>()};
+    Client->State = EWowSessionState::WorldInGame;
+    Client->WorldSocket = MakeShared<FWowWorldSocket, ESPMode::ThreadSafe>();
+    auto& Queue = Client->WorldSocket->SendQueue;
+    auto& H = Client->PacketHandler;
+    H.EntityManager.LocalPlayerGuid = 1;
+    auto& Player = H.EntityManager.PromoteToTyped(1, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Player.SetField(UnitField::LEVEL, 20);
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize Lua"), Lua.Initialize(false))) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Client.Get();
+    Context.EntityManager = &H.EntityManager;
+    WowLuaApi::RegisterAll(Lua.GetState());
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); };
+
+    const auto AddCold = [&](uint32 Guid, uint32 Entry)
+    {
+        auto& Item = H.EntityManager.PromoteToTyped(Guid, WowTypeMask::ITEM);
+        Item.Entry = Entry;
+        Item.SetField(ItemField::STACK_COUNT, 2);
+        Item.SetField(ItemField::OWNER, 1);
+        Player.SetField(PlayerField::PACK_SLOT_START, Guid);
+        H.OnPlayerInventoryUpdate.Broadcast();
+    };
+    const auto ReadPacket = [&](uint16 ExpectedOpcode) -> TArray<uint8>
+    {
+        FWowWorldSocket::FQueuedPacket Packet;
+        if (!Queue.Dequeue(Packet) || Packet.Opcode != ExpectedOpcode || Packet.Frame.Num() < 6) return {};
+        return TArray<uint8>(Packet.Frame.GetData() + 6, Packet.Frame.Num() - 6);
+    };
+    const auto ExpectsQuery = [&](uint32 Entry)
+    {
+        const auto Payload = ReadPacket(WowOpcode::CMSG_ITEM_QUERY_SINGLE);
+        return Payload.Num() == 4 && FMemory::Memcmp(Payload.GetData(), &Entry, 4) == 0 && Queue.IsEmpty();
+    };
+    const auto Answer = [&](uint32 Entry, uint32 InventoryType, uint32 Bonding, uint32 Class = 4,
+        uint32 Subclass = 0, uint32 Spell = 0)
+    {
+        TArray<uint8> Reply;
+        const auto Word = [&](int32 Offset, uint32 Value) { FMemory::Memcpy(Reply.GetData() + Offset, &Value, sizeof(Value)); };
+        Reply.AddZeroed(16); // Entry, class, subclass, sound override.
+        Word(0, Entry);
+        Word(4, Class);
+        Word(8, Subclass);
+        Reply.Append({'T', 'e', 's', 't', 0, 0, 0, 0});
+        const int32 Fixed = Reply.AddZeroed(88 + 196);
+        Word(Fixed + 24, InventoryType);
+        Word(Fixed + 88 + 72, Spell); // First use spell, after scaling, damage, armor and resistances.
+        Word(Fixed + 88 + 196 - 4, Bonding);
+        Reply.AddZeroed(1 + 116);
+        H.HandlePacket(WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE, Reply);
+    };
+    const auto Used = [&](uint64 Guid, uint32 Spell, uint64 Target)
+    {
+        const auto Payload = ReadPacket(WowOpcode::CMSG_USE_ITEM);
+        if (Payload.Num() < 24) return false;
+        return Payload == UWowConnectionManager::BuildUseItemPacket(255, 23, Guid, Spell, Target, 0, Payload[2]) &&
+            Queue.IsEmpty();
+    };
+    constexpr int32 Button = 11;
+    H.ActionButtons.SetNumZeroed(144);
+    const auto Assign = [&](uint32 Packed)
+    {
+        H.ActionButtons[Button] = Packed;
+        H.OnActionButtonsUpdated.Broadcast();
+    };
+    const TArray<uint8> AutoEquip{255, 23};
+    uint32 Consent = 0;
+    int32 Prompts = 0;
+    Client->OnItemBindPrompt.BindLambda([&](EWowItemBindPrompt Prompt, uint32 Index)
+    {
+        TestTrue(TEXT("Cold explicit equipment has the stock equip prompt"), Prompt == EWowItemBindPrompt::Equip);
+        Consent = Index;
+        ++Prompts;
+        return true;
+    });
+
+    AddCold(20, 38);
+    TestTrue(TEXT("The /equip item reference retains the owned item while looking up stats"),
+        Lua.ExecuteString(TEXT("EquipItemByName('item:38'); EquipItemByName('item:38')")) && ExpectsQuery(38));
+    Answer(38, 4, 0);
+    TestTrue(TEXT("The original /equip reference writes one auto-equip"),
+        ReadPacket(WowOpcode::CMSG_AUTOEQUIP_ITEM) == AutoEquip && Queue.IsEmpty());
+    Answer(38, 4, 0);
+    TestTrue(TEXT("A subsequent duplicate reply is silent"), Queue.IsEmpty());
+
+    AddCold(21, 6238);
+    TestTrue(TEXT("The /equipslot entry defers an unknown BoE robe"),
+        Lua.ExecuteString(TEXT("EquipItemByName('item:6238',5)")) && ExpectsQuery(6238));
+    Answer(6238, 20, 2);
+    TestTrue(TEXT("Stats alone do not consent to deferred BoE"), Prompts == 1 && Consent && Queue.IsEmpty());
+    const TArray<uint8> EquipToChest{21, 0, 0, 0, 0, 0, 0, 0, 4};
+    TestTrue(TEXT("The BoE confirmation writes the original GUID to the specified slot once"),
+        Client->FinishItemEquipBinding(Consent, true) &&
+        ReadPacket(WowOpcode::CMSG_AUTOEQUIP_ITEM_SLOT) == EquipToChest && !Client->FinishItemEquipBinding(Consent, true));
+
+    AddCold(22, 10045);
+    Assign(0x80000000u | 10045);
+    Client->UseActionSlot(Button);
+    TestTrue(TEXT("An item button pins the owned source, not a reconstruction after the reply"), ExpectsQuery(10045));
+    Answer(10045, 7, 0);
+    TestTrue(TEXT("The unchanged button auto-equips once"),
+        ReadPacket(WowOpcode::CMSG_AUTOEQUIP_ITEM) == AutoEquip && Queue.IsEmpty());
+
+    AddCold(23, 2572);
+    Assign(0x40000001u);
+    Client->OnMacroUse.BindLambda([&](uint32)
+    {
+        return Lua.ExecuteString(TEXT("EquipItemByName('item:2572')"));
+    });
+    Client->UseActionSlot(Button);
+    TestTrue(TEXT("The action bar macro issues one query"), ExpectsQuery(2572));
+    Assign(0);
+    Assign(0x40000001u);
+    Answer(2572, 20, 2);
+    TestTrue(TEXT("Replacing and restoring a macro button revokes the earlier choice"), Prompts == 1 && Queue.IsEmpty());
+
+    AddCold(24, 4540);
+    Assign(0x80000000u | 4540);
+    Client->UseActionSlot(Button);
+    Client->UseActionSlot(Button);
+    TestTrue(TEXT("A cold food button starts one metadata lookup"), ExpectsQuery(4540));
+    Answer(4540, 0, 0, 0, 5, 433);
+    TestTrue(TEXT("The self-only food consumes from the original GUID without another click"), Used(24, 433, 0));
+    Client->UseActionSlot(Button);
+    TestTrue(TEXT("An extra click cannot use the same stack twice before a response"), Queue.IsEmpty());
+
+    AddCold(25, 118);
+    TestTrue(TEXT("The /use item reference captures the explicit player target"),
+        Lua.ExecuteString(TEXT("UseItemByName('item:118','player')")) && ExpectsQuery(118));
+    Answer(118, 0, 0, 0, 1, 439);
+    TestTrue(TEXT("The ordinary potion preserves the captured target and original stack"), Used(25, 439, 1));
+
+    AddCold(26, 117);
+    TestTrue(TEXT("A bag click on a cold consumable also waits for the template"),
+        Lua.ExecuteString(TEXT("UseContainerItem(0,1)")) && ExpectsQuery(117));
+    Answer(117, 0, 0, 0, 5, 433);
+    TestTrue(TEXT("The bag cold path uses the original stack rather than treating it as equipment"), Used(26, 433, 0));
+
+    AddCold(27, 159);
+    Assign(0x80000000u | 159);
+    Client->UseActionSlot(Button);
+    TestTrue(TEXT("An unconfirmed action is pending before changing pages"), ExpectsQuery(159));
+    TestTrue(TEXT("Paging away and back changes the visible context twice"), Client->ChangeActionBarPage(2) &&
+        Client->ChangeActionBarPage(1));
+    Answer(159, 0, 0, 0, 5, 433);
+    TestTrue(TEXT("Returning to the original page does not revive that use"), Queue.IsEmpty());
+
+    AddCold(28, 858);
+    TestTrue(TEXT("A pending /use has a selected-target snapshot"),
+        Lua.ExecuteString(TEXT("UseItemByName('item:858')")) && ExpectsQuery(858));
+    Client->SendSetSelection(100);
+    ReadPacket(WowOpcode::CMSG_SET_SELECTION);
+    Client->SendSetSelection(0);
+    ReadPacket(WowOpcode::CMSG_SET_SELECTION);
+    Answer(858, 0, 0, 0, 1, 439);
+    TestTrue(TEXT("Changing the target and returning cancels the queued use"), Queue.IsEmpty());
+
+    AddCold(29, 2862);
+    TestTrue(TEXT("Unknown bag contents also use the usual metadata query"),
+        Lua.ExecuteString(TEXT("UseContainerItem(0,1)")) && ExpectsQuery(2862));
+    Answer(2862, 0, 0, 0, 6, 433);
+    TestTrue(TEXT("A cold item enhancement never begins targeting or emits a use"),
+        !Client->HasPendingItemSpell() && !Client->HasCursorPayload() && Queue.IsEmpty());
+
+    AddCold(30, 2455);
+    TestTrue(TEXT("The class alone is insufficient to resume a cold potion use"),
+        Lua.ExecuteString(TEXT("UseItemByName('item:2455')")) && ExpectsQuery(2455));
+    Answer(2455, 0, 0, 0, 1, 1538);
+    TestTrue(TEXT("Effects that select a game object cannot replay as an ordinary consumable"),
+        !Client->HasPendingWorldItemSpell() && Queue.IsEmpty());
+
+    AddCold(31, 6098);
+    TestTrue(TEXT("A named equip waits for the chosen instance"),
+        Lua.ExecuteString(TEXT("EquipItemByName('item:6098')")) && ExpectsQuery(6098));
+    AddCold(32, 6098);
+    Player.SetField(PlayerField::PACK_SLOT_START, 31);
+    Answer(6098, 20, 0);
+    TestTrue(TEXT("Replacing the source with a second copy invalidates the first click even if its item returns"),
+        Queue.IsEmpty());
+
+    AddCold(34, 1205);
+    Assign(0x80000000u | 1205);
+    Client->UseActionSlot(Button);
+    TestTrue(TEXT("The drink waits for item information"), ExpectsQuery(1205));
+    Player.SetField(UnitField::FLAGS, 0x00080000u);
+    H.EntityManager.OnEntityUpdated.Broadcast(Player);
+    Player.SetField(UnitField::FLAGS, 0);
+    H.EntityManager.OnEntityUpdated.Broadcast(Player);
+    Answer(1205, 0, 0, 0, 5, 430);
+    TestTrue(TEXT("A combat interruption invalidates the drink even after leaving combat"), Queue.IsEmpty());
+
+
+    AddCold(33, 6264);
+    Assign(0x40000001u);
+    Client->OnMacroUse.BindLambda([&](uint32)
+    {
+        return Lua.ExecuteString(TEXT("EquipItemByName('item:6264')"));
+    });
+    Client->UseActionSlot(Button);
+    TestTrue(TEXT("The cold macro has a pending item lookup"), ExpectsQuery(6264));
+    Client->InvalidateDeferredMacroItem();
+    Answer(6264, 20, 0);
+    TestTrue(TEXT("Editing the macro body cancels its pending action without changing its button"), Queue.IsEmpty());
     return true;
 }
 #endif

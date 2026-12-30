@@ -30,8 +30,8 @@ void UWowConnectionManager::SetState(EWowSessionState S)
 {
     if (S != EWowSessionState::WorldInGame)
     {
-        CancelDeferredEquipment();
-        LastResumedEquipment.Reset();
+        CancelDeferredItemAction();
+        LastResumedItemAction.Reset();
     }
     State = S;
     OnStateChanged.Broadcast(S);
@@ -146,7 +146,7 @@ void UWowConnectionManager::SelectRealm(int32 I)
         if (WorldSocket.Get() != Source) return;
         if (Opcode == WowOpcode::SMSG_TRANSFER_PENDING && (Data.Num() == 4 || Data.Num() == 12))
         {
-            LastResumedEquipment.Reset();
+            LastResumedItemAction.Reset();
             ClearPendingItemBinding();
             if (WorldSocket.Get() != Source) return;
         }
@@ -502,6 +502,7 @@ bool UWowConnectionManager::SetSelectionAndUpdateMelee(int64 InTargetGuid)
         }
     }
     TargetGuid = InTargetGuid;
+    if (bTargetChanged) InvalidateDeferredItemContext();
     if (!WorldSocket.IsValid()) return false;
 
     const bool bUpdateAttack = bTargetChanged && State == EWowSessionState::WorldInGame;
@@ -1302,6 +1303,7 @@ bool UWowConnectionManager::UseActionSlot(int32 SlotIndex, uint64 ExplicitTarget
     const int64 EffectiveTarget = ExplicitTarget ? static_cast<int64>(ExplicitTarget) : GetTargetGuid();
     if (bVehicleSlot)
     {
+        CancelDeferredItemAction();
         return SendVehicleActionBarSlot(SlotIndex - VehicleActionStart, EffectiveTarget);
     }
 
@@ -1310,6 +1312,11 @@ bool UWowConnectionManager::UseActionSlot(int32 SlotIndex, uint64 ExplicitTarget
     {
         return false;
     }
+
+    const FItemActionButton Source{SlotIndex, PacketHandler.ActionButtons[SlotIndex], GetVisibleActionSlot(0)};
+    if ((DeferredItemAction && DeferredItemAction->Request.ActionButton.Slot != SlotIndex) ||
+        (Invocation.Kind != EWowActionInvocationKind::ItemUse && Invocation.Kind != EWowActionInvocationKind::Macro))
+        CancelDeferredItemAction();
 
     switch (Invocation.Kind)
     {
@@ -1328,30 +1335,13 @@ bool UWowConnectionManager::UseActionSlot(int32 SlotIndex, uint64 ExplicitTarget
         return true;
 
     case EWowActionInvocationKind::ItemUse:
-    {
-        RequestItemTemplate(Invocation.ActionId);
-        const auto* T=PacketHandler.ItemTemplates.Find(Invocation.ActionId);
-        const auto* Player=PacketHandler.EntityManager.GetLocalPlayer();
-        if(!T || !Player) return false;
-        const auto Use=[&](uint64 Guid,uint8 Bag,uint8 Slot)->bool
-        {
-            const auto* Item=PacketHandler.EntityManager.FindItem(Guid);
-            if(!Item || Item->Entry!=Invocation.ActionId) return false;
-            if(T->StartQuest) { SendItemQuestQuery(Guid,T->StartQuest); return true; }
-            if (T->PageText || Item->HasLetterText()) { SendReadItem(Bag, Slot, Guid); return true; }
-            if(T->UseSpellId) { SendUseItem(Bag,Slot,Guid,T->UseSpellId,Invocation.TargetGuid); return true; }
-            if(T->InventoryType) { SendAutoEquipItem(Bag,Slot); return true; }
-            return false;
-        };
-        for(uint8 Slot=0; Slot<19; ++Slot) if(Use(Player->GetEquipmentItemGuid(Slot),255,Slot)) return true;
-        for(uint8 Slot=0; Slot<16; ++Slot) if(Use(Player->GetBackpackItemGuid(Slot),255,Slot+23)) return true;
-        for(uint8 Bag=1; Bag<=4; ++Bag) if(const auto* Container=PacketHandler.EntityManager.FindContainer(Player->GetBagGuid(Bag)))
-            for(int32 Slot=0; Slot<Container->GetNumSlots(); ++Slot) if(Use(Container->GetItemGuidAtSlot(Slot),Bag+18,Slot)) return true;
-        return false;
-    }
+        return UseActionItem(Invocation.ActionId, Invocation.TargetGuid, Source);
 
     case EWowActionInvocationKind::Macro:
+    {
+        const TGuardValue<FItemActionButton> MacroButton(ItemActionMacroButton, Source);
         return OnMacroUse.IsBound() && OnMacroUse.Execute(Invocation.ActionId);
+    }
 
     case EWowActionInvocationKind::EquipmentSet:
         if (const auto* Set = PacketHandler.FindEquipmentSet(Invocation.ActionId); Set && OnEquipmentSetAction.IsBound())
@@ -2080,8 +2070,8 @@ void UWowConnectionManager::SendLearnPreviewTalents(const TArray<FWowTalentInfo>
 void UWowConnectionManager::ResetCharacterState()
 {
     PendingItemBinding.Reset();
-    CancelDeferredEquipment();
-    LastResumedEquipment.Reset();
+    CancelDeferredItemAction();
+    LastResumedItemAction.Reset();
     PacketHandler.CurrentDuel.Clear();
     PacketHandler.Calendar = {};
     PacketHandler.ResetLocalSheathRequest();

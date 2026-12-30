@@ -817,7 +817,8 @@ int Use(lua_State* L)
     if (!bGift && Item && WowLuaApi::UsePetitionItem(C, Item->Guid, Item->Entry, T)) return 0;
     if (!bGift && Item && !T)
     {
-        C->ConnectionManager->AwaitBagEquipTemplate(B, S, Item->Guid);
+        uint64 Target = 0;
+        if (ItemTarget(L, 3, Target)) C->ConnectionManager->AwaitBagItemTemplate(B, S, Item->Guid, Target);
         return 0;
     }
     if (!bGift && T && T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item->Guid, T->StartQuest);

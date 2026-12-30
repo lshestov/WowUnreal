@@ -36,30 +36,86 @@ bool FWowRemotePlayerAppearance::operator==(const FWowRemotePlayerAppearance& Ot
 
 void AWowGameplayController::ObserveRemotePlayerAppearance(const FWowEntity& Entity)
 {
+    if (!ConnectionManager) return;
     const auto Desired = FWowRemotePlayerAppearance::Read(Entity);
     if (!Desired.Race) return;
 
     auto& Model = RemotePlayerModels.FindOrAdd(Entity.Guid);
     if (Model.Desired == Desired) return;
 
-    ClearRemotePlayerItemWaiters(Entity.Guid);
+    ClearRemotePlayerItemWaiters(Entity.Guid, Desired.BodyEntries);
     Model.Desired = Desired;
     DirtyRemotePlayerModels.Add(Entity.Guid);
+
+    const auto& Packets = ConnectionManager->PacketHandler;
+    for (const uint32 Entry : Desired.BodyEntries)
+    {
+        if (!Entry || Packets.ItemTemplates.Contains(Entry) || Packets.MissingItemTemplates.Contains(Entry) ||
+            Model.WaitingFor.Contains(Entry)) continue;
+
+        if (!RemotePlayerItemWaiters.Contains(Entry) && !Packets.RequestedItems.Contains(Entry))
+            RemotePlayerItemQueries.Add(Entry);
+        RemotePlayerItemWaiters.Add(Entry, Entity.Guid);
+        Model.WaitingFor.Add(Entry);
+    }
 }
 
-void AWowGameplayController::ClearRemotePlayerItemWaiters(uint64 Guid)
+void AWowGameplayController::ClearRemotePlayerItemWaiters(uint64 Guid, TConstArrayView<uint32> RetainedEntries)
 {
-    if (auto* Model = RemotePlayerModels.Find(Guid))
+    auto* Model = RemotePlayerModels.Find(Guid);
+    if (!Model) return;
+
+    for (int32 Index = Model->WaitingFor.Num() - 1; Index >= 0; --Index)
     {
-        for (const uint32 Entry : Model->WaitingFor) RemotePlayerItemWaiters.RemoveSingle(Entry, Guid);
-        Model->WaitingFor.Reset();
+        const uint32 Entry = Model->WaitingFor[Index];
+        if (RetainedEntries.Contains(Entry)) continue;
+
+        Model->WaitingFor.RemoveAtSwap(Index, 1, EAllowShrinking::No);
+        RemotePlayerItemWaiters.RemoveSingle(Entry, Guid);
+        if (!RemotePlayerItemWaiters.Contains(Entry)) RemotePlayerItemQueries.RemoveSingle(Entry);
     }
 }
 
 void AWowGameplayController::OnRemotePlayerItemTemplate(uint32 Entry)
 {
-    for (auto It = RemotePlayerItemWaiters.CreateConstKeyIterator(Entry); It; ++It)
-        DirtyRemotePlayerModels.Add(It.Value());
+    RemotePlayerItemQueries.RemoveSingle(Entry);
+    for (auto It = RemotePlayerItemWaiters.CreateKeyIterator(Entry); It; ++It)
+    {
+        const uint64 Guid = It.Value();
+        if (auto* Model = RemotePlayerModels.Find(Guid))
+        {
+            Model->WaitingFor.RemoveSingleSwap(Entry, EAllowShrinking::No);
+            DirtyRemotePlayerModels.Add(Guid);
+        }
+        It.RemoveCurrent();
+    }
+}
+
+TArray<uint32> AWowGameplayController::TakeRemotePlayerItemQueries(double Now)
+{
+    TArray<uint32> Ready;
+    if (RemotePlayerItemQueries.IsEmpty() || !ConnectionManager) return Ready;
+
+    // 12340 permits 512 item-cache queries per minute. Smooth the background
+    // stream to 8 per second with a small burst. Direct consumers send immediately.
+    constexpr double ItemsPerSecond = 8.0;
+    if (RemotePlayerItemQueryTime.IsSet())
+        RemotePlayerItemQueryCredit = FMath::Min(RemotePlayerItemQueryBurst,
+            RemotePlayerItemQueryCredit + (Now - RemotePlayerItemQueryTime.GetValue()) * ItemsPerSecond);
+    RemotePlayerItemQueryTime = Now;
+
+    const auto& Packets = ConnectionManager->PacketHandler;
+    int32 Processed = 0;
+    for (; Processed < RemotePlayerItemQueries.Num() && RemotePlayerItemQueryCredit >= 1.0; ++Processed)
+    {
+        const uint32 Entry = RemotePlayerItemQueries[Processed];
+        if (Packets.RequestedItems.Contains(Entry) || Packets.ItemTemplates.Contains(Entry) ||
+            Packets.MissingItemTemplates.Contains(Entry)) continue;
+        Ready.Add(Entry);
+        RemotePlayerItemQueryCredit -= 1.0;
+    }
+    RemotePlayerItemQueries.RemoveAt(0, Processed, EAllowShrinking::No);
+    return Ready;
 }
 
 void AWowGameplayController::UpdateRemotePlayerModels()
@@ -85,7 +141,6 @@ void AWowGameplayController::RefreshRemotePlayerModel(const FWowEntity& Entity)
     auto* Model = RemotePlayerModels.Find(Entity.Guid);
     if (!Model) return;
 
-    ClearRemotePlayerItemWaiters(Entity.Guid);
     const auto& Desired = Model->Desired;
 
     const auto& Packets = ConnectionManager->PacketHandler;
@@ -114,13 +169,7 @@ void AWowGameplayController::RefreshRemotePlayerModel(const FWowEntity& Entity)
         FWowCharacterBuilder::AddCharacterEquipment(Params, Display.DisplayId, Display.InventoryType,
             WowBodyItemVisual::Slots[Index]);
 
-        if (Entry && !Item && !Packets.MissingItemTemplates.Contains(Entry))
-        {
-            Model->WaitingFor.AddUnique(Entry);
-            RemotePlayerItemWaiters.AddUnique(Entry, Entity.Guid);
-            ConnectionManager->RequestItemTemplate(Entry, /*bAppearanceOnly=*/true);
-            bComplete &= Visual.IsSet();
-        }
+        if (!Visual.IsSet() && !Packets.MissingItemTemplates.Contains(Entry)) bComplete = false;
     }
 
     const AActor* Previous = SpawnedEntityActors.FindRef(Entity.Guid);

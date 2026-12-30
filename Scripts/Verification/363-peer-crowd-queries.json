@@ -1,0 +1,164 @@
+{
+  "description": "Prepare one owned level 40 warrior through authorized GM commands. Observe its eleven cold visible templates with a separate cold Windows observer login.",
+  "networkTrace": true,
+  "qaClass": 8,
+  "qaLevel": 40,
+  "qaGm": true,
+  "qaPeer": true,
+  "qaPeerOnTerrain": true,
+  "qaRelogPeerOnTerrain": true,
+  "peerClass": 1,
+  "peerLevel": 40,
+  "peerOffset": 2.8,
+  "peerOffsetY": -2,
+  "width": 1600,
+  "height": 1000,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "peer_start",
+      "timeout": 65
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "timeout": 30
+    },
+    {
+      "op": "peer_target",
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAUiPeerName and QAUiPeerName:match('^Uiq[a-z]+$') and UnitName('player'):match('^Uiq[a-z]+$') and UnitIsPlayer('target') and not UnitIsUnit('target','player') and UnitName('target')==QAUiPeerName and select(2,UnitClass('target'))=='WARRIOR'",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitIsPlayer('target') and UnitName('target')==QAUiPeerName and not UnitIsUnit('target','player')); for _,id in ipairs({3889,1769,2575,1770,3376,201,202,3377,1767,1766,11364}) do assert(GetItemCount(id)==0); SendChatMessage('.additem '..id..' 1','SAY') end"
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 3889,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 1769,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 2575,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 1770,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 3376,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 201,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 202,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 3377,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 1767,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 1766,
+      "timeout": 25
+    },
+    {
+      "op": "peer_command",
+      "action": "equip_carried_item",
+      "value": 11364,
+      "timeout": 25
+    },
+    {
+      "op": "peer_crowd_check_outfit",
+      "timeout": 15
+    },
+    {
+      "op": "peer_disconnect",
+      "timeout": 75
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "peer_crowd_arm"
+    },
+    {
+      "op": "peer_start",
+      "timeout": 65
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "timeout": 30
+    },
+    {
+      "op": "peer_crowd_finish",
+      "timeout": 20
+    },
+    {
+      "op": "peer_target",
+      "timeout": 15
+    },
+    {
+      "op": "frame_camera_target",
+      "sideView": true,
+      "distance": 470,
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "01-paced-peer-outfit"
+    },
+    {
+      "op": "peer_disconnect",
+      "timeout": 75
+    }
+  ]
+}

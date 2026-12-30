@@ -186,12 +186,10 @@ void FWowMacros::RegisterApi(lua_State* L)
         if (!Context || !Context->ConnectionManager) return 0;
         auto& Connection = *Context->ConnectionManager;
         const auto Item = ResolveItem(S);
-        const auto* Template = Connection.PacketHandler.ItemTemplates.Find(Item.Id);
-        if (!Item.Guid || !Template || !Template->InventoryType ||
-            Connection.IsItemInTrade(Item.Guid) || Connection.IsItemInOutgoingMail(Item.Guid)) return 0;
-        if (lua_isnoneornil(S, 2)) Connection.SendAutoEquipItem(Item.Bag, Item.Slot);
+        if (!Item.Guid || Connection.IsItemInTrade(Item.Guid) || Connection.IsItemInOutgoingMail(Item.Guid)) return 0;
+        if (lua_isnoneornil(S, 2)) Connection.EquipFromCommand(Item.Bag, Item.Slot, Item.Guid);
         else if (const double Slot = luaL_checknumber(S, 2); Slot >= 1 && Slot < 20)
-            Connection.SendAutoEquipItemToSlot(Item.Bag, Item.Slot, Item.Guid, static_cast<uint8>(Slot) - 1);
+            Connection.EquipFromCommand(Item.Bag, Item.Slot, Item.Guid, static_cast<uint8>(Slot) - 1);
         return 0;
     });
     Register(L,"StartAttack",[](lua_State* S)->int {auto* C=WowLuaApi::GetContext(S); if(!C || !C->ConnectionManager) return 0; const auto* Unit=lua_isnoneornil(S,1) || (lua_isstring(S,1) && !*lua_tostring(S,1))?C->ConnectionManager->PacketHandler.EntityManager.Find(C->ConnectionManager->GetTargetGuid()):WowLuaApi::ResolveUnitToken(S); if(Unit && Unit->IsUnit() && Unit->GetHealth()>0 && !(WowLuaApi::CombatLogFlags(C,Unit->Guid)&0x10)) C->ConnectionManager->SendAttackSwing(Unit->Guid); return 0;});
@@ -221,6 +219,7 @@ void FWowMacros::RegisterApi(lua_State* L)
         if (WowLuaApi::UsePetitionItem(C, Item.Guid, Item.Id, T)) return 0;
         if(T)
         { if(T->StartQuest) C->ConnectionManager->SendItemQuestQuery(Item.Guid,T->StartQuest); else if(T->UseSpellId) C->ConnectionManager->SendUseItem(Item.Bag,Item.Slot,Item.Guid,T->UseSpellId,Target); else if(T->InventoryType && (Item.Bag!=255 || Item.Slot>=19)) C->ConnectionManager->SendAutoEquipItem(Item.Bag,Item.Slot); }
+        else if (Item.Guid) C->ConnectionManager->AwaitNamedItemTemplate(Item.Bag, Item.Slot, Item.Guid, Target);
         return 0;
     });
     Register(L,"_IdleWowPickupMacro",[](lua_State* S)->int { auto* C=WowLuaApi::GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->PickupMacroCursor(luaL_checkinteger(S,1)); return 0; });
@@ -229,6 +228,7 @@ void FWowMacros::RegisterApi(lua_State* L)
     Register(L,"_IdleWowMacrosChanged",[](lua_State* S)->int {
         auto* C=WowLuaApi::GetContext(S); if(!C) return 0;
         const uint32 Deleted=luaL_optinteger(S,1,0);
+        if (C->ConnectionManager) C->ConnectionManager->InvalidateDeferredMacroItem();
         if(Deleted && C->ConnectionManager)
         {
             auto& Handler=C->ConnectionManager->PacketHandler;

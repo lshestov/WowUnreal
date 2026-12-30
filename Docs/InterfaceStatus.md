@@ -825,8 +825,8 @@ An equipment action waiting for a template expires in ten seconds.
 Check the player, slots, containers, bank and cursor again on completion.
 The editor tests cover dismissing the action, moving the item, a missing
 template reply, world transfer, duplicates and the bind confirmation.
-The live shirt was unbound. Verify /equip, action buttons and use of
-consumables separately.
+The live shirt was unbound. Tests 357 through 361 below extend coverage
+to commands, buttons and consumables.
 
 [356](../Scripts/Verification/356-observer-bags.json) repeats the
 [observer setup](#player-appearance-weapon-previews-and-channel-lists)
@@ -835,11 +835,57 @@ sessions three clothing replies reached the client and the observer
 received zero bag events in that interval. A local consumer can join
 an in-flight appearance request. Its reply must still notify the local
 inventory. The same applies if the item enters a local bag while the
-request is pending. The editor tests cover both orderings. Repeat under
-crowd load to measure the number of unique requests and frame cost.
+request is pending. The editor tests cover both orderings. See test 363 below for the traffic measurement.
 
 Windows Development D4F50E83A6C1 passed 77 steps across 4 live sessions
 and 153 steps in six offline HUD sessions. All 596 editor tests passed
+without test warnings. The FrameXML inventory is unchanged.
+
+### Delayed item actions, remote clothing and foot placement
+
+On Windows the test removes just one completed template and its request
+marker as the stock button receives a single mouse release. The control
+builds sent 0056 and received 0058 in every case. The shirt or bread
+remained untouched. With the new handler each reply led to one action.
+
+| Input | Result |
+| --- | --- |
+| [357](../Scripts/Verification/357-cold-macro-equip.json) and [359](../Scripts/Verification/359-cold-action-equip.json), /equip item:38 and the item button | 010A and the same shirt GUID equipped |
+| [358](../Scripts/Verification/358-cold-macro-equipslot.json), /equipslot 4 item:38 | 010F and the same shirt GUID in slot 4 |
+| [360](../Scripts/Verification/360-cold-action-food.json) and [361](../Scripts/Verification/361-cold-bag-consumable.json), item 4540 on the bar and in the backpack | 00AB with the owned bread and its use spell, then inventory consumption |
+
+The warrior's stance maps the last visible button to slot 84. The probe
+checks the button actually hit. Recheck identity, stack size, action,
+stance, combat, target, cursor and open services before resuming the
+one pending action. Keep the ten-second expiry and binding confirmation.
+Automatic delayed use is limited to food and potions whose DBC effects
+target only the caster. A name with no known item ID, interactive targets,
+letters and quest starters still require known item data.
+
+[363](../Scripts/Verification/363-peer-crowd-queries.json) observes a
+single player after eleven different pieces of equipment have persisted
+on the server. On re-entry the control sent all eleven requests in one
+frame. Four background queries and one priority request went first.
+All eleven sends spanned 755 ms. The responses spanned 754 ms.
+The four-request burst
+and eight per second thereafter are local choices for background work
+informed by the 512 item requests per minute in build 12340. An editor
+test simulates 32 players, repeats, despawns and foreground consumers.
+This measures query volume. Dense-city frame times remain unmeasured.
+
+[362](../Scripts/Verification/362-peer-ground.json) compares the same
+character at the same XY with two spawn heights. The old test placement
+copied the observer's Z across a slope. The left and right gaps were -18.4 and
+-18.1 cm at that height, 1.2 and 1.4 cm at terrain height plus two
+centimetres, and 2.2 and 1.7 cm after walking three yards. The driver now samples
+the realm terrain tile for outdoor peers in 352, 356 and 363. The probe
+checks deformed sole vertices against the client floor at entry,
+movement start, mid-stride and stop. Player movement and spawn coordinates
+in normal play are unchanged. This check covers outdoor terrain on one
+slope and one model. It does not resolve interior floors or platforms.
+
+Windows Development 7B0D07803B3D passed 207 steps in 12 live sessions
+and 153 steps in six offline sessions. All 598 editor tests passed
 without test warnings. The FrameXML inventory is unchanged.
 
 ## Remaining compatibility work

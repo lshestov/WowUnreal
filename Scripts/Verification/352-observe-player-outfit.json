@@ -5,6 +5,8 @@
   "qaLevel": 1,
   "qaGm": false,
   "qaPeer": true,
+  "qaPeerOnTerrain": true,
+  "qaRelogPeerOnTerrain": true,
   "peerClass": 1,
   "peerLevel": 1,
   "peerOffset": 2.8,

@@ -1,0 +1,123 @@
+{
+  "description": "Inspect the same human warrior on a copied height then his actual outdoor surface. Sample the visible soles before movement, during the first movement relay and after stopping.",
+  "networkTrace": true,
+  "qaClass": 8,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 1,
+  "peerOffset": 2.8,
+  "peerOffsetY": -2,
+  "width": 1600,
+  "height": 1000,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "peer_outfit_watch_create"
+    },
+    {
+      "op": "peer_start",
+      "timeout": 65
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "timeout": 30
+    },
+    {
+      "op": "peer_target",
+      "timeout": 20
+    },
+    {
+      "op": "frame_camera_target",
+      "sideView": true,
+      "distance": 470,
+      "timeout": 15
+    },
+    {
+      "op": "peer_ground_sample",
+      "phase": "entry",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "01-copied-height"
+    },
+    {
+      "op": "peer_disconnect",
+      "timeout": 75
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "peer_outfit_watch_create"
+    },
+    {
+      "op": "peer_start",
+      "timeout": 65
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "timeout": 30
+    },
+    {
+      "op": "peer_target",
+      "timeout": 20
+    },
+    {
+      "op": "frame_camera_target",
+      "sideView": true,
+      "distance": 470,
+      "timeout": 15
+    },
+    {
+      "op": "peer_ground_sample",
+      "phase": "entry",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "02-terrain-height"
+    },
+    {
+      "op": "peer_ground_sample",
+      "phase": "walk",
+      "timeout": 15
+    },
+    {
+      "op": "peer_ground_sample",
+      "phase": "stop",
+      "timeout": 15
+    },
+    {
+      "op": "frame_camera_target",
+      "sideView": true,
+      "distance": 655,
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "03-after-walk"
+    },
+    {
+      "op": "peer_disconnect",
+      "timeout": 75
+    }
+  ],
+  "qaRelogPeerOnTerrain": true
+}

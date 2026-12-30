@@ -39,6 +39,8 @@
 #include "Camera/PlayerCameraManager.h"
 #include "EngineUtils.h"
 #include "Engine/SkeletalMesh.h"
+#include "Rendering/SkeletalMeshRenderData.h"
+#include "WowOpcodes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "Misc/Crc.h"
@@ -1198,23 +1200,69 @@ struct FWowGameplayProbe
 
 #if !UE_BUILD_SHIPPING
     static constexpr uint32 ColdShirtEntry = 38;
-    uint64 ColdShirtGuid = 0;
-    uint8 ColdShirtBagIndex = 0;
+    static constexpr uint32 ColdBreadEntry = 4540;
+    uint64 ColdItemGuid = 0;
+    uint8 ColdItemBagIndex = 0;
+    bool bColdActionButton = false;
 
-    bool PrepareColdStarterShirt(AWowGameplayController& C, UWowConnectionManager& Connection, const FString& FrameName)
+    bool PrepareColdBackpackItem(AWowGameplayController& C, UWowConnectionManager& Connection, int32 Slot,
+        uint32 Entry, bool bActionButton)
     {
         const auto Realms = Connection.GetCachedRealms();
-        if (ColdShirtGuid || Realms.Num() != 1 || Realms[0].Address != TEXT("127.0.0.1") || Realms[0].Port != 8085 ||
+        if (ColdItemGuid || Realms.Num() != 1 || Realms[0].Address != TEXT("127.0.0.1") || Realms[0].Port != 8085 ||
             !Connection.GetAccountName().StartsWith(TEXT("QA_UI_")) || !Connection.GetCharacterName().StartsWith(TEXT("Uiq")) ||
             Connection.GetState() != EWowSessionState::WorldInGame || Connection.HasCursorPayload() ||
-            Connection.HasPendingItemSpell() || Connection.HasPendingWorldItemSpell()) return false;
+            Connection.HasPendingItemSpell() || Connection.HasPendingWorldItemSpell() || Slot < 1 || Slot > 16)
+            return false;
         auto& Handler = Connection.PacketHandler;
         const auto* Player = Handler.EntityManager.GetLocalPlayer();
         if (!Player || Player->GetRaceId() != 1 || Player->GetClassId() != 1 || Player->GetGenderId() != 0 ||
-            Player->GetEquipmentItemGuid(PlayerField::EQUIPMENT_SLOT_SHIRT) || Handler.CurrentTrade.bTradeOpen ||
-            Handler.Merchant.Open || Handler.CurrentMailboxGuid || Handler.CurrentBankerGuid || Handler.GuildBankOpen)
-            return false;
+            (Entry == ColdShirtEntry && Player->GetEquipmentItemGuid(PlayerField::EQUIPMENT_SLOT_SHIRT)) ||
+            Handler.CurrentTrade.bTradeOpen || Handler.Merchant.Open || Handler.CurrentMailboxGuid ||
+            Handler.CurrentBankerGuid || Handler.GuildBankOpen) return false;
 
+        const auto* Item = Handler.EntityManager.FindItem(Player->GetBackpackItemGuid(Slot - 1));
+        const auto* Cached = Handler.ItemTemplates.Find(Entry);
+        const uint32 InventoryType = Entry == ColdShirtEntry ? 4 : 0;
+        const uint32 UseSpell = Entry == ColdBreadEntry ? 433 : 0;
+        UE_LOG(LogTemp, Log, TEXT("QA_COLD_QUERY slot=%d entry=%u owned=%d count=%d flags=%u inventory=%u spell=%u binding=%u"),
+            Slot, Item ? Item->Entry : 0u, int32(Item && Item->GetOwnerGuid() == Player->Guid),
+            Item ? int32(Item->GetStackCount()) : 0, Item ? Item->GetItemFlags() : 0u,
+            Cached ? uint32(Cached->InventoryType) : 0u, Cached ? Cached->UseSpellId : 0u, Cached ? uint32(Cached->Bonding) : 0u);
+        if (!Item || Item->Entry != Entry || Item->GetOwnerGuid() != Player->Guid || Item->GetStackCount() != 1 ||
+            (Item->GetItemFlags() & (1u | 8u)) || !Cached || Cached->InventoryType != InventoryType ||
+            Cached->UseSpellId != UseSpell || Cached->Bonding != 0) return false;
+
+        ColdItemGuid = Item->Guid;
+        ColdItemBagIndex = Slot - 1;
+        bColdActionButton = bActionButton;
+        const TCHAR* Audit = bActionButton ? TEXT("QA_COLD_ACTION") : TEXT("QA_COLD_SHIRT");
+        // Forget only the template from the completed warm query and its deduplication marker.
+        Handler.ItemTemplates.Remove(Entry);
+        Handler.RequestedItems.Remove(Entry);
+        const auto Proof = MakeShared<FJsonObject>();
+        Inspections->SetObjectField(bActionButton ? TEXT("coldAction") : TEXT("coldShirt"), Proof);
+        const bool bCached = Handler.ItemTemplates.Contains(Entry);
+        const bool bRequested = Handler.RequestedItems.Contains(Entry);
+        Proof->SetBoolField(TEXT("cachedBeforeClick"), bCached);
+        Proof->SetBoolField(TEXT("requestedBeforeClick"), bRequested);
+        Handler.OnOpcodeReceived.AddWeakLambda(&C, [&Handler, Proof, Entry, InventoryType, UseSpell, Audit](uint16 Opcode)
+        {
+            if (Opcode != WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE || Proof->HasField(TEXT("receivedAt"))) return;
+            const auto* Template = Handler.ItemTemplates.Find(Entry);
+            if (!Template || Template->InventoryType != InventoryType || Template->Bonding != 0 ||
+                Template->UseSpellId != UseSpell) return;
+            Proof->SetNumberField(TEXT("receivedAt"), FPlatformTime::Seconds());
+            UE_LOG(LogTemp, Log, TEXT("%s received %u"), Audit, Entry);
+        });
+        UE_LOG(LogTemp, Log, TEXT("%s armed %u %llu %d %d %d"),
+            Audit, Entry, ColdItemGuid, Slot, int32(bCached), int32(bRequested));
+        return !bCached && !bRequested;
+    }
+
+    bool PrepareColdBackpackClick(AWowGameplayController& C, UWowConnectionManager& Connection, const FString& FrameName,
+        uint32 Entry)
+    {
         auto* Frames = C.UIManager->GetFrameManager();
         const auto* Events = C.UIManager->GetEventSystem();
         const int64 Button = Frames->FindFrame(FrameName);
@@ -1223,55 +1271,81 @@ struct FWowGameplayProbe
             !Frames->IsFrameClickRegistered(Button, TEXT("RightButton"), false) ||
             Frames->IsFrameClickRegistered(Button, TEXT("RightButton"), true)) return false;
         const int64 Bag = Frames->GetParentHandle(Button);
-        const int32 Slot = Events->GetFrameID(Button);
-        if (Bag < 0 || Events->GetFrameID(Bag) != 0 || Slot < 1 || Slot > 16) return false;
-
-        const auto* Shirt = Handler.EntityManager.FindItem(Player->GetBackpackItemGuid(Slot - 1));
-        const auto* Cached = Handler.ItemTemplates.Find(ColdShirtEntry);
-        if (!Shirt || Shirt->Entry != ColdShirtEntry || Shirt->GetOwnerGuid() != Player->Guid ||
-            Shirt->GetStackCount() != 1 || Shirt->GetItemFlags() & (1u | 8u) ||
-            !Cached || Cached->InventoryType != 4 || Cached->Bonding != 0) return false;
-
-        ColdShirtGuid = Shirt->Guid;
-        ColdShirtBagIndex = Slot - 1;
-        // A parsed template proves that the warm request completed. Forget just
-        // this template and its deduplication marker before the registered up-click.
-        Handler.ItemTemplates.Remove(ColdShirtEntry);
-        Handler.RequestedItems.Remove(ColdShirtEntry);
-        const auto Proof = MakeShared<FJsonObject>();
-        Inspections->SetObjectField(TEXT("coldShirt"), Proof);
-        const bool bCached = Handler.ItemTemplates.Contains(ColdShirtEntry);
-        const bool bRequested = Handler.RequestedItems.Contains(ColdShirtEntry);
-        Proof->SetBoolField(TEXT("cachedBeforeClick"), bCached);
-        Proof->SetBoolField(TEXT("requestedBeforeClick"), bRequested);
-        Handler.OnOpcodeReceived.AddWeakLambda(&C, [&Handler, Proof](uint16 Opcode)
-        {
-            if (Opcode != WowOpcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE || Proof->HasField(TEXT("receivedAt"))) return;
-            const auto* Template = Handler.ItemTemplates.Find(ColdShirtEntry);
-            if (!Template || Template->InventoryType != 4 || Template->Bonding != 0) return;
-            Proof->SetNumberField(TEXT("receivedAt"), FPlatformTime::Seconds());
-            UE_LOG(LogTemp, Log, TEXT("QA_COLD_SHIRT received %u"), ColdShirtEntry);
-        });
-        UE_LOG(LogTemp, Log, TEXT("QA_COLD_SHIRT armed %u %llu %d %d %d"),
-            ColdShirtEntry, ColdShirtGuid, Slot, int32(bCached), int32(bRequested));
-        return !bCached && !bRequested;
+        return Bag >= 0 && Events->GetFrameID(Bag) == 0 &&
+            PrepareColdBackpackItem(C, Connection, Events->GetFrameID(Button), Entry, Entry == ColdBreadEntry);
     }
 
-    bool ObserveColdStarterShirt(const UWowConnectionManager& Connection, double Now)
+    bool PrepareColdActionButton(AWowGameplayController& C, UWowConnectionManager& Connection, const FString& FrameName,
+        const FString& Mode)
+    {
+        const int32 ActionSlot = Connection.GetVisibleActionSlot(11);
+        if (ActionSlot != 11 && ActionSlot != 83) return false;
+        constexpr uint32 MacroAction = 64;
+        constexpr uint32 ItemAction = 128;
+        const bool bMacro = Mode == TEXT("macro-equip") || Mode == TEXT("macro-equipslot");
+        const bool bConsumable = Mode == TEXT("action-consumable");
+        if (FrameName != (ActionSlot == 83 ? TEXT("BonusActionButton12") : TEXT("ActionButton12")) ||
+            (!bMacro && !bConsumable && Mode != TEXT("action-equip")))
+            return false;
+        const uint32 Entry = bConsumable ? ColdBreadEntry : ColdShirtEntry;
+        auto* Frames = C.UIManager->GetFrameManager();
+        const int64 Button = Frames->FindFrame(FrameName);
+        auto& Handler = Connection.PacketHandler;
+        UE_LOG(LogTemp, Log, TEXT("QA_COLD_ACTION button=%lld hit=%lld drawn=%d up=%d down=%d packed=%u cursor=%d"),
+            Button, Frames->HitTestFrames(SlateClickPoint.X, SlateClickPoint.Y), int32(Frames->IsFrameDrawn(Button)),
+            int32(Frames->IsFrameClickRegistered(Button, TEXT("LeftButton"), false)),
+            int32(Frames->IsFrameClickRegistered(Button, TEXT("LeftButton"), true)),
+            Connection.GetActionSlotData(ActionSlot), int32(Connection.HasCursorPayload()));
+        if (Button < 0 || !Frames->IsFrameDrawn(Button) ||
+            Frames->HitTestFrames(SlateClickPoint.X, SlateClickPoint.Y) != Button ||
+            !Frames->IsFrameClickRegistered(Button, TEXT("LeftButton"), false) ||
+            Frames->IsFrameClickRegistered(Button, TEXT("LeftButton"), true) ||
+            !Handler.ActionButtons.IsValidIndex(ActionSlot)) return false;
+
+        const uint32 Packed = Handler.ActionButtons[ActionSlot];
+        if ((Packed >> 24) != (bMacro ? MacroAction : ItemAction) || (!bMacro && (Packed & 0xFFFFFF) != Entry))
+            return false;
+        const auto* Player = Handler.EntityManager.GetLocalPlayer();
+        if (!Player) return false;
+        int32 BagSlot = 0;
+        for (int32 BagIndex = 0; BagIndex < 16; ++BagIndex)
+        {
+            const auto* Item = Handler.EntityManager.FindItem(Player->GetBackpackItemGuid(BagIndex));
+            if (!Item || Item->Entry != Entry) continue;
+            if (BagSlot) return false;
+            BagSlot = BagIndex + 1;
+        }
+        return PrepareColdBackpackItem(C, Connection, BagSlot, Entry, true);
+    }
+
+    bool ObserveColdBackpackItem(const UWowConnectionManager& Connection, double Now)
     {
         const auto& Handler = Connection.PacketHandler;
         const TSharedPtr<FJsonObject>* Proof = nullptr;
         double ReceivedAt = 0;
-        if (!ColdShirtGuid || !Inspections->TryGetObjectField(TEXT("coldShirt"), Proof) ||
+        if (!ColdItemGuid || !Inspections->TryGetObjectField(bColdActionButton ? TEXT("coldAction") : TEXT("coldShirt"), Proof) ||
             !(*Proof)->TryGetNumberField(TEXT("receivedAt"), ReceivedAt) || Now - ReceivedAt < 1.0) return false;
         const auto* Player = Handler.EntityManager.GetLocalPlayer();
         if (!Player) return false;
-        const bool bInBackpack = Player->GetBackpackItemGuid(ColdShirtBagIndex) == ColdShirtGuid;
-        const bool bEquipped = Player->GetEquipmentItemGuid(PlayerField::EQUIPMENT_SLOT_SHIRT) == ColdShirtGuid;
+        const bool bInBackpack = Player->GetBackpackItemGuid(ColdItemBagIndex) == ColdItemGuid;
+        const bool bEquipped = Player->GetEquipmentItemGuid(PlayerField::EQUIPMENT_SLOT_SHIRT) == ColdItemGuid;
+        const bool bOwned = Handler.EntityManager.GetInventoryItems().ContainsByPredicate([this](const FWowItemEntity* Item)
+        {
+            return Item->Guid == ColdItemGuid;
+        });
         (*Proof)->SetBoolField(TEXT("inOriginalBackpackSlot"), bInBackpack);
         (*Proof)->SetBoolField(TEXT("equippedSameItem"), bEquipped);
-        UE_LOG(LogTemp, Log, TEXT("QA_COLD_SHIRT observed %llu %d %d"),
-            ColdShirtGuid, int32(bInBackpack), int32(bEquipped));
+        (*Proof)->SetBoolField(TEXT("stillOwned"), bOwned);
+        if (bColdActionButton)
+        {
+            UE_LOG(LogTemp, Log, TEXT("QA_COLD_ACTION observed %llu %d %d %d"),
+                ColdItemGuid, int32(bInBackpack), int32(bEquipped), int32(bOwned));
+        }
+        else
+        {
+            UE_LOG(LogTemp, Log, TEXT("QA_COLD_SHIRT observed %llu %d %d"),
+                ColdItemGuid, int32(bInBackpack), int32(bEquipped));
+        }
         return true;
     }
 
@@ -2200,6 +2274,134 @@ struct FWowGameplayProbe
         return PeerOutfitAtlasCrc(Pixels);
     }
 
+    // Sample the deformed body vertices used by the remote model. A root or an
+    // ankle bone alone cannot tell whether the visible boot is below the terrain.
+    bool SamplePeerFeet(AWowGameplayController& C, const FJsonObject& Step, double Now)
+    {
+        const uint64 Guid = uint64(Spec->GetNumberField(TEXT("qaOutfitPeerGuid")));
+        if (!Guid || !Peer || !Peer->Ready() || Peer->Guid() != Guid ||
+            Peer->Get()->PacketHandler.CurrentMapId != 0) return false;
+        auto* Owner = Peer->Get()->PacketHandler.EntityManager.GetLocalPlayer();
+        const auto* Remote = C.ConnectionManager->PacketHandler.EntityManager.FindPlayer(Guid);
+        AActor* Actor = C.SpawnedEntityActors.FindRef(Guid).Get();
+        if (!Owner || Owner->Guid != Guid || !Remote || !IsValid(Actor)) return false;
+        const FString Phase = Step.GetStringField(TEXT("phase"));
+        const auto& Move = Remote->Movement;
+        const bool bMoving = (Move.MoveFlags & WowLocalMovement::HorizontalMask) != 0;
+        const FVector Root = Actor->GetActorLocation();
+        const FVector Network = FWowCoordinate::WowToUE(Move.Position);
+        if (Phase == TEXT("walk"))
+        {
+            // Short, bounded walk by the owned peer, with ground support from
+            // the loaded level instead of copying the starting Z along a slope.
+            if (!bInvoked)
+            {
+                if (!Move.bPositionFromCreate || bMoving || !Inspections->HasField(TEXT("entry"))) return false;
+                bInvoked = true;
+                FootOrigin = Owner->Movement.Position;
+                FootSentAt = Now;
+                Owner->Movement.Orientation = 0;
+                Peer->Get()->SendMovement(WowOpcode::MSG_MOVE_START_FORWARD, FootOrigin, 0, 1);
+                return false;
+            }
+            if (!Move.bPositionFromCreate && bMoving && !Inspections->HasField(TEXT("start")))
+            {
+                if (!MeasurePeerFeet(*Actor, Network, Move, TEXT("start"))) return false;
+            }
+            if (!Inspections->HasField(TEXT("start"))) return false;
+            if (bMoving && Move.Position.X > FootOrigin.X + .5 && !Inspections->HasField(TEXT("stride")))
+            {
+                if (!MeasurePeerFeet(*Actor, Network, Move, TEXT("stride"))) return false;
+            }
+            if (Now - FootSentAt < .1) return false;
+            const double X = FMath::Min(3., Owner->Movement.Position.X - FootOrigin.X + FMath::Min(.8, (Now - FootSentAt) * 5.));
+            const bool bStop = X >= 3.;
+            FVector Next = FootOrigin + FVector(X, 0, 0);
+            FHitResult Hit;
+            if (!FWowWorldCollision::FindFloor(C.GetWorld(), FWowCoordinate::WowToUE(Next), Actor, Hit, 50, 50))
+                return false;
+            Next.Z = (Hit.ImpactPoint.Z + 2.) / FWowCoordinate::SCALE;
+            Owner->Movement.Position = Next;
+            FootSentAt = Now;
+            Peer->Get()->SendMovement(bStop ? WowOpcode::MSG_MOVE_STOP : WowOpcode::MSG_MOVE_HEARTBEAT, Next, 0, bStop ? 0 : 1);
+            return bStop;
+        }
+        if (bMoving || Now - StepStarted < .8 || (Phase == TEXT("entry")) != Move.bPositionFromCreate) return false;
+        if (Phase == TEXT("stop") && (!Move.Position.Equals(Owner->Movement.Position, .02) ||
+            !Root.Equals(Network, 1.0))) return false;
+        return MeasurePeerFeet(*Actor, Network, Move, Phase);
+    }
+
+    FVector FootOrigin = FVector::ZeroVector;
+    double FootSentAt = 0;
+
+    bool MeasurePeerFeet(AActor& Actor, const FVector& Network, const FWowMovementInfo& Move, const FString& Phase)
+    {
+        auto* Mesh = FindObjectFast<USkeletalMeshComponent>(&Actor, TEXT("CharacterMesh"));
+        const auto* Data = Mesh && Mesh->GetSkeletalMeshAsset() ? Mesh->GetSkeletalMeshAsset()->GetResourceForRendering() : nullptr;
+        if (!Data || Data->LODRenderData.IsEmpty() || !Mesh->IsVisible()) return false;
+        const auto& Lod = Data->LODRenderData[0];
+        const auto& Rest = Lod.StaticVertexBuffers.PositionVertexBuffer;
+        const auto* Weights = Mesh->GetSkinWeightBuffer(0);
+        if (!Weights || !Weights->GetNeedsCPUAccess() || !Rest.GetVertexData()) return false;
+        TArray<FMatrix44f> Matrices;
+        TArray<FVector3f> Points;
+        Mesh->GetCurrentRefToLocalMatrices(Matrices, 0);
+        if (Matrices.IsEmpty()) return false;
+        USkinnedMeshComponent::ComputeSkinnedPositions(Mesh, Points, Matrices, Lod, *Weights);
+        if (uint32(Points.Num()) != Rest.GetNumVertices()) return false;
+        // The human bind pose faces local +Y. Classify before animation so a
+        // foot crossing the midline during a stride stays on the correct side.
+        // Trace under each sole vertex. On sloping ground the lowest point
+        // in world space need not have the least clearance.
+        const FVector Root = Actor.GetActorLocation();
+        const auto Row = MakeShared<FJsonObject>();
+        double Gaps[2] = { 1e9, 1e9 };
+        int32 Samples[2] = {};
+        const auto Sample = [&](const FVector& P, int32 Side)
+        {
+            FHitResult Hit;
+            if (FMath::Abs(P.Z - Root.Z) > 140. ||
+                !FWowWorldCollision::FindFloor(Actor.GetWorld(), P, &Actor, Hit, 60, 160)) return false;
+            const double Gap = P.Z - Hit.ImpactPoint.Z;
+            if (Side != 2)
+            {
+                ++Samples[Side];
+                if (Gap >= Gaps[Side]) return true;
+                Gaps[Side] = Gap;
+            }
+            const FString Key = Side == 2 ? TEXT("root") : Side ? TEXT("left") : TEXT("right");
+            Row->SetNumberField(Key + TEXT("ZCm"), P.Z);
+            Row->SetNumberField(Key + TEXT("FloorCm"), Hit.ImpactPoint.Z);
+            Row->SetNumberField(Key + TEXT("GapCm"), Gap);
+            return true;
+        };
+        for (const auto& Section : Lod.RenderSections)
+        {
+            if (!Section.IsValid() || !Mesh->IsMaterialSectionShown(Section.MaterialIndex, 0)) continue;
+            const uint32 End = Section.BaseVertexIndex + Section.NumVertices;
+            if (End > Rest.GetNumVertices()) return false;
+            for (uint32 I = Section.BaseVertexIndex; I < End; ++I)
+            {
+                const auto Bind = Rest.VertexPosition(I);
+                if (Bind.Z > 18.f || FMath::Abs(Bind.X) < 1.f) continue;
+                const FVector P = Mesh->GetComponentTransform().TransformPosition(FVector(Points[I]));
+                if (!Sample(P, Bind.X > 0 ? 1 : 0)) return false;
+            }
+        }
+        if (!Samples[0] || !Samples[1] || !Sample(Root, 2)) return false;
+        Row->SetNumberField(TEXT("rightSamples"), Samples[0]);
+        Row->SetNumberField(TEXT("leftSamples"), Samples[1]);
+        Row->SetBoolField(TEXT("create"), Move.bPositionFromCreate);
+        Row->SetNumberField(TEXT("flags"), Move.MoveFlags);
+        Row->SetNumberField(TEXT("x"), Move.Position.X);
+        Row->SetNumberField(TEXT("y"), Move.Position.Y);
+        Row->SetNumberField(TEXT("networkZCm"), Network.Z);
+        Row->SetNumberField(TEXT("vertices"), Points.Num());
+        Inspections->SetObjectField(Phase, Row);
+        return true;
+    }
+
     bool SamplePeerOutfit(AWowGameplayController& C, FWowEntityManager& Entities, const FJsonObject& Step)
     {
         const uint64 Guid = uint64(Spec->GetNumberField(TEXT("qaOutfitPeerGuid")));
@@ -2274,8 +2476,128 @@ struct FWowGameplayProbe
     }
 #endif
 
+#if !UE_BUILD_SHIPPING
+    struct FCrowdPeerQueries
+    {
+        static constexpr uint32 Entries[] = {3889, 1769, 2575, 1770, 3376, 201, 202, 3377, 1767, 1766, 11364};
+        static constexpr uint32 DirectEntry = 11364;
+        uint64 Guid = 0;
+        double CreatedAt = 0;
+        TMap<uint32, double> Requested;
+        TMap<uint32, double> Received;
+        int32 FirstBatch = 0;
+        int32 BackgroundBeforeDirect = 0;
+        bool bDirectImmediate = false;
+        bool bVisibleOutfit = false;
+        bool bComplete = false;
+    };
+    TSharedPtr<FCrowdPeerQueries> CrowdQueries;
+
+    static bool IsCrowdOutfit(const FWowEntity& Entity)
+    {
+        for (int32 EntryIndex = 0; EntryIndex < UE_ARRAY_COUNT(FCrowdPeerQueries::Entries); ++EntryIndex)
+        {
+            const uint8 Slot = WowBodyItemVisual::Slots[EntryIndex];
+            if (Entity.GetField(PlayerField::VISIBLE_ITEM_BASE + 2 * Slot) != FCrowdPeerQueries::Entries[EntryIndex])
+                return false;
+        }
+        // The displayed costume includes the helm and cloak.
+        return (Entity.GetField(PlayerField::FLAGS) & 0xC00) == 0;
+    }
+
+    bool ArmCrowdPeerQueries(AWowGameplayController& C)
+    {
+        const uint64 Guid = uint64(Spec->GetNumberField(TEXT("qaCrowdPeerGuid")));
+        auto& Packets = C.ConnectionManager->PacketHandler;
+        if (!Guid || Guid == Packets.EntityManager.LocalPlayerGuid || CrowdQueries ||
+            Packets.EntityManager.Find(Guid)) return false;
+        for (const uint32 Entry : FCrowdPeerQueries::Entries)
+            if (Packets.RequestedItems.Contains(Entry) || Packets.ItemTemplates.Contains(Entry)) return false;
+
+        CrowdQueries = MakeShared<FCrowdPeerQueries>();
+        CrowdQueries->Guid = Guid;
+        Packets.EntityManager.OnEntityCreated.AddWeakLambda(&C, [Audit = CrowdQueries](const FWowEntity& Entity)
+        {
+            if (Entity.Guid != Audit->Guid || !Entity.IsPlayer() || Audit->CreatedAt) return;
+            Audit->CreatedAt = FPlatformTime::Seconds();
+            Audit->bVisibleOutfit = IsCrowdOutfit(Entity);
+            UE_LOG(LogTemp, Log, TEXT("QA_CROWD_BEGIN guid=%llu"), Audit->Guid);
+        });
+        Packets.OnItemTemplateReceived.AddWeakLambda(&C, [Audit = CrowdQueries, &Packets](uint32 Entry)
+        {
+            if (!Audit->CreatedAt || Audit->bComplete || !Packets.ItemTemplates.Contains(Entry) ||
+                Audit->Received.Contains(Entry)) return;
+            for (const uint32 Expected : FCrowdPeerQueries::Entries)
+            {
+                if (Expected != Entry) continue;
+                Audit->Received.Add(Entry, (FPlatformTime::Seconds() - Audit->CreatedAt) * 1000.0);
+                break;
+            }
+        });
+        return true;
+    }
+
+    void TickCrowdPeerQueries(AWowGameplayController& C)
+    {
+        if (!CrowdQueries || !CrowdQueries->CreatedAt || CrowdQueries->bComplete || !C.ConnectionManager) return;
+        auto& Audit = *CrowdQueries;
+        auto& Packets = C.ConnectionManager->PacketHandler;
+        const double Elapsed = (FPlatformTime::Seconds() - Audit.CreatedAt) * 1000.0;
+        for (const uint32 Entry : FCrowdPeerQueries::Entries)
+            if (Packets.RequestedItems.Contains(Entry) && !Audit.Requested.Contains(Entry))
+                Audit.Requested.Add(Entry, Elapsed);
+        if (!Audit.FirstBatch && !Audit.Requested.IsEmpty()) Audit.FirstBatch = Audit.Requested.Num();
+
+        // The native probe ticks ahead of the appearance pump. Join the queue
+        // through the same direct API used by a foreground tooltip request.
+        if (Audit.FirstBatch && !Audit.bDirectImmediate && Audit.Requested.Num() < UE_ARRAY_COUNT(FCrowdPeerQueries::Entries) &&
+            !Packets.RequestedItems.Contains(FCrowdPeerQueries::DirectEntry))
+        {
+            Audit.BackgroundBeforeDirect = Audit.Requested.Num();
+            C.ConnectionManager->RequestItemTemplate(FCrowdPeerQueries::DirectEntry);
+            Audit.bDirectImmediate = Packets.RequestedItems.Contains(FCrowdPeerQueries::DirectEntry) &&
+                !Packets.AppearanceOnlyItemQueries.Contains(FCrowdPeerQueries::DirectEntry);
+            if (Audit.bDirectImmediate) Audit.Requested.Add(FCrowdPeerQueries::DirectEntry, Elapsed);
+        }
+    }
+
+    bool FinishCrowdPeerQueries(AWowGameplayController& C)
+    {
+        if (!CrowdQueries || !CrowdQueries->bVisibleOutfit || !Peer || !Peer->Ready() ||
+            Peer->Guid() != CrowdQueries->Guid || !C.SpawnedEntityActors.FindRef(CrowdQueries->Guid) ||
+            CrowdQueries->Received.Num() != UE_ARRAY_COUNT(FCrowdPeerQueries::Entries) ||
+            CrowdQueries->Requested.Num() != UE_ARRAY_COUNT(FCrowdPeerQueries::Entries)) return false;
+
+        auto& Audit = *CrowdQueries;
+        const auto Row = MakeShared<FJsonObject>();
+        Row->SetStringField(TEXT("guid"), LexToString(Audit.Guid));
+        Row->SetBoolField(TEXT("coldCreateOutfit"), Audit.bVisibleOutfit);
+        Row->SetNumberField(TEXT("firstBatch"), Audit.FirstBatch);
+        Row->SetNumberField(TEXT("directEntry"), FCrowdPeerQueries::DirectEntry);
+        Row->SetNumberField(TEXT("backgroundBeforeDirect"), Audit.BackgroundBeforeDirect);
+        Row->SetBoolField(TEXT("directImmediate"), Audit.bDirectImmediate);
+        TArray<TSharedPtr<FJsonValue>> Items;
+        for (const uint32 Entry : FCrowdPeerQueries::Entries)
+        {
+            const auto Item = MakeShared<FJsonObject>();
+            Item->SetNumberField(TEXT("entry"), Entry);
+            Item->SetNumberField(TEXT("requestedByMs"), Audit.Requested.FindChecked(Entry));
+            Item->SetNumberField(TEXT("receivedMs"), Audit.Received.FindChecked(Entry));
+            Items.Add(MakeShared<FJsonValueObject>(Item));
+        }
+        Row->SetArrayField(TEXT("items"), Items);
+        Inspections->SetObjectField(TEXT("crowdQueries"), Row);
+        Audit.bComplete = true;
+        UE_LOG(LogTemp, Log, TEXT("QA_CROWD_END guid=%llu"), Audit.Guid);
+        return true;
+    }
+#endif
+
     void Tick(AWowGameplayController& C)
     {
+#if !UE_BUILD_SHIPPING
+        TickCrowdPeerQueries(C);
+#endif
         if (SideCamera.IsValid() && C.GetViewTarget() == SideCamera.Get() && SideTarget.IsValid() && C.GetPawn())
             SideCamera->SetActorLocation(SideViewFocus(*C.GetPawn(), *SideTarget.Get()) + SideCameraOffset);
         for(const auto& TestPeer:Peers) if(TestPeer) TestPeer->Tick();
@@ -2349,9 +2671,9 @@ struct FWowGameplayProbe
             Done = ObserveRemotePlayerPose(C, *Step, Now);
             if (!Failure.IsEmpty()) { Finish(C, false); return; }
         }
-        else if (Op == TEXT("qa_cold_shirt_observe"))
+        else if (Op == TEXT("qa_cold_shirt_observe") || Op == TEXT("qa_cold_action_observe"))
         {
-            Done = ObserveColdStarterShirt(*Connection, Now);
+            Done = ObserveColdBackpackItem(*Connection, Now);
         }
         else if (Op == TEXT("qa_guild_sync"))
         {
@@ -2464,6 +2786,25 @@ struct FWowGameplayProbe
                 }
             }
 #if !UE_BUILD_SHIPPING
+            else if (Op == TEXT("peer_crowd_check_outfit"))
+            {
+                const auto* Owner = Peer && Peer->Ready() ? Peer->Get()->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
+                Done = Owner && Owner->Guid == uint64(Spec->GetNumberField(TEXT("qaCrowdPeerGuid"))) && IsCrowdOutfit(*Owner);
+            }
+            else if (Op == TEXT("peer_crowd_arm"))
+            {
+                if (!ArmCrowdPeerQueries(C))
+                {
+                    Failure = TEXT("The owned peer and all eleven outfit templates must be cold");
+                    Finish(C, false);
+                    return;
+                }
+                Done = true;
+            }
+            else if (Op == TEXT("peer_crowd_finish"))
+            {
+                Done = FinishCrowdPeerQueries(C);
+            }
             else if (Op == TEXT("peer_outfit_watch_create"))
             {
                 const uint64 Guid = uint64(Spec->GetNumberField(TEXT("qaOutfitPeerGuid")));
@@ -2485,6 +2826,10 @@ struct FWowGameplayProbe
                     Report->SetObjectField(TEXT("peerCreate"), Row);
                 });
                 Done = true;
+            }
+            else if (Op == TEXT("peer_ground_sample"))
+            {
+                Done = SamplePeerFeet(C, *Step, Now);
             }
             else if (Op == TEXT("peer_outfit_sample"))
             {
@@ -5835,11 +6180,22 @@ struct FWowGameplayProbe
             }
             if (GFrameCounter == DialogPressFrame) return;
 #if !UE_BUILD_SHIPPING
-            bool bColdStarterShirt = false;
-            if (Step->TryGetBoolField(TEXT("coldStarterShirt"), bColdStarterShirt) && bColdStarterShirt &&
-                (!bRightClick || !PrepareColdStarterShirt(C, *Connection, Name)))
+            bool bColdStarterShirt = false, bColdBackpackBread = false;
+            Step->TryGetBoolField(TEXT("coldStarterShirt"), bColdStarterShirt);
+            Step->TryGetBoolField(TEXT("coldBackpackBread"), bColdBackpackBread);
+            if ((bColdStarterShirt || bColdBackpackBread) &&
+                (!bRightClick || bColdStarterShirt == bColdBackpackBread ||
+                    !PrepareColdBackpackClick(C, *Connection, Name, bColdBackpackBread ? ColdBreadEntry : ColdShirtEntry)))
             {
-                Failure = TEXT("Cold starter shirt fixture requires the owned shirt in the exact right-clicked backpack slot");
+                Failure = TEXT("Cold backpack fixture requires the owned item in the exact right-clicked slot");
+                Finish(C, false);
+                return;
+            }
+            FString ColdActionMode;
+            if (Step->TryGetStringField(TEXT("coldAction"), ColdActionMode) &&
+                (bRightClick || !PrepareColdActionButton(C, *Connection, Name, ColdActionMode)))
+            {
+                Failure = TEXT("Cold action fixture requires the exact owned backpack item and action button");
                 Finish(C, false);
                 return;
             }
