@@ -1,0 +1,190 @@
+{
+  "description": "An undead warrior watches Undercity and tries to disable XP at Slahtz with one copper missing. The confirmation must keep the original bar, flag and money.",
+  "qaRace": 5,
+  "qaClass": 1,
+  "qaLevel": 6,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 1,
+    "x": 2001.4,
+    "y": -4790,
+    "z": 57.08,
+    "facing": 0.14
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-open",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "menu",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1
+    },
+    {
+      "name": "exact-number-of-orders",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-premature-payment",
+      "phase": "xp-low",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "watch-faction",
+      "direction": "tx",
+      "opcode": "0318",
+      "minBytes": 4,
+      "maxBytes": 4,
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 1,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 85
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName(\"player\"):match(\"^Uiq[a-z]+$\") and UnitLevel(\"player\")==6)\nXP36Events={}\nXP36Errors=0\nXP36Flags=0\nfunction XP36State(disabled,watched)\n    if IsXPUserDisabled()~=disabled then return false end\n    if not MainMenuExpBar or not MainMenuBarMaxLevelBar or not ReputationWatchStatusBar then return false end\n    if (MainMenuExpBar:IsVisible() and true or false)==disabled then return false end\n    if disabled and ExhaustionTick:IsVisible() then return false end\n    if not disabled and (UnitXPMax(\"player\")<1 or select(2,MainMenuExpBar:GetMinMaxValues())~=UnitXPMax(\"player\") or MainMenuExpBar:GetValue()~=UnitXP(\"player\")) then return false end\n    if watched then\n        return GetWatchedFactionInfo()==\"Undercity\" and ReputationWatchBar:IsVisible() and not MainMenuBarMaxLevelBar:IsVisible() and math.abs(ReputationWatchStatusBar:GetHeight()-(disabled and 13 or 8))<.01\n    end\n    return not GetWatchedFactionInfo() and not ReputationWatchBar:IsVisible() and (MainMenuBarMaxLevelBar:IsVisible() and true or false)==disabled\nend\nfunction XP36Watch()\n    for i=1,GetNumFactions() do\n        if GetFactionInfo(i)==\"Undercity\" then SetWatchedFactionIndex(i) return end\n    end\n    error(\"Expected a visible home city on the reputation panel\")\nend\nlocal observer=CreateFrame(\"Frame\",nil,UIParent)\nfor _,name in ipairs({\"PLAYER_FLAGS_CHANGED\",\"DISABLE_XP_GAIN\",\"ENABLE_XP_GAIN\",\"UI_ERROR_MESSAGE\"}) do observer:RegisterEvent(name) end\nobserver:SetScript(\"OnEvent\",function(_,event,...)\n    local arg=(...)\n    if event==\"UI_ERROR_MESSAGE\" then\n        if arg==ERR_NOT_ENOUGH_MONEY then XP36Errors=XP36Errors+1 end\n    elseif event==\"PLAYER_FLAGS_CHANGED\" then\n        if arg==\"player\" then XP36Flags=XP36Flags+1; XP36LastFlag=IsXPUserDisabled() end\n    else\n        local disabled=IsXPUserDisabled()\n        print(\"QA_XP_EVENT \"..event..\" \"..tostring(disabled)..\" \"..XP36Flags)\n        assert(select(\"#\",...)==0 and disabled==(event==\"DISABLE_XP_GAIN\") and XP36Flags>0 and XP36LastFlag==disabled)\n        XP36Events[#XP36Events+1]=event\n    end\nend)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==0 and XP36State(false,false)",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "01-entry"
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('player'); assert(UnitIsUnit('target','player')); SendChatMessage('.modify money 99999','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==99999",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "XP36Watch()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "XP36State(false,true)",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-watch"
+    },
+    {
+      "op": "select_entry",
+      "entry": 35364,
+      "timeout": 23
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 22
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 16
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "I no longer wish to gain experience.",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE xp-low')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "I no longer wish to gain experience.",
+      "label": "xp-low-option",
+      "click": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Are you certain you wish to stop gaining experience?",
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Required Money",
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "10",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "03-prompt"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "low",
+      "click": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "I no longer wish to gain experience.",
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "XP36Errors==1",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.38
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetMoney()==99999 and #XP36Events==0 and XP36State(false,true))"
+    },
+    {
+      "op": "capture",
+      "name": "04-no-payment"
+    }
+  ]
+}

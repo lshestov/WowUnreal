@@ -179,6 +179,14 @@
       "timeout": 14
     },
     {
+      "op": "inspect_fog",
+      "label": "darnassus",
+      "cameraType": 0,
+      "heightFog": true,
+      "timeout": 6,
+      "maxFogLayerDelta": 327.69
+    },
+    {
       "op": "capture",
       "name": "01-auto-shot-active"
     },
@@ -254,6 +262,14 @@
       "op": "lua_wait",
       "condition": "GameMenuFrame:IsVisible() and not UnitExists('target') and QARanged35.starts==1 and QARanged35.stops==1",
       "timeout": 8
+    },
+    {
+      "op": "inspect_fog",
+      "label": "darnassusLater",
+      "cameraType": 0,
+      "heightFog": true,
+      "timeout": 6,
+      "maxFogLayerDelta": 327.69
     },
     {
       "op": "capture",

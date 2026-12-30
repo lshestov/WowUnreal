@@ -185,6 +185,7 @@ namespace WowPlayerFlags
     inline constexpr uint32 AFK     = 0x00000002;
     inline constexpr uint32 DND     = 0x00000004;
     inline constexpr uint32 RESTING = 0x00000020;
+    inline constexpr uint32 NO_XP_GAIN = 0x02000000;
 }
 
 // Player fields (offset from UNIT_END) — subset

@@ -1359,6 +1359,19 @@ bool AWowSkyManager::UpdateFog(bool bRefresh)
     const FVector CameraPosition = Camera ? Camera->GetCameraLocation() : FVector::ZeroVector;
     if (!bRefresh && PreviousFogEye.IsSet() && PreviousFogEye.GetValue() == CameraPosition) return false;
     PreviousFogEye = CameraPosition;
+    // UE clamps the fog observer to 65,536 cm above the layer and adds
+    // the excess height to every ray, even when height falloff is zero.
+    // Recenter only this uniform layer on large vertical moves. Keep the
+    // start, density and colour from the zone, including during flight.
+    if (HeightFog && Camera && HeightFog->FogHeightFalloff == 0.f)
+    {
+        FVector Origin = HeightFog->GetComponentLocation();
+        if (FMath::Abs(CameraPosition.Z - Origin.Z) > 32768.)
+        {
+            Origin.Z = CameraPosition.Z;
+            HeightFog->SetWorldLocation(Origin);
+        }
+    }
     const auto Liquid = Camera && LiquidWorld.IsValid() ? LiquidWorld->FindLiquidSurface(CameraPosition, true) : TOptional<FWowLiquidSurface>();
     if (!bRefresh && (Liquid ? Liquid->Type : 0) == FogState.CameraLiquidType) return false;
     if (!HeightFog)

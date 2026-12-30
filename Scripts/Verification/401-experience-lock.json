@@ -1,0 +1,661 @@
+{
+  "description": "Cancel, then disable XP at Behsten. Verify the XP bar and flag on a fresh login. Watch Stormwind and re-enable on the exact remaining balance. Check both stock XP events and the reputation bar height. Compare two ordinary Defias Thug kills at level 6 with XP disabled and enabled. Only travel and the initial purse use GM commands.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 6,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -8419,
+    "y": 282.6,
+    "z": 120.986,
+    "facing": 3.35
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-open",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "menu",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1
+    },
+    {
+      "name": "exact-number-of-orders",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-premature-payment",
+      "phase": "xp-cancel",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-confirmed-choice",
+      "phase": "xp-pay",
+      "direction": "tx",
+      "opcode": "017C",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "closed-by-server",
+      "direction": "rx",
+      "opcode": "017E",
+      "phase": "xp-pay",
+      "minCount": 1
+    },
+    {
+      "name": "credited-solo-kill",
+      "phase": "xp-fight",
+      "direction": "rx",
+      "opcode": "01F5",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "ordinary-fireball",
+      "phase": "xp-fight",
+      "direction": "rx",
+      "opcode": "0132",
+      "minBytes": 24
+    },
+    {
+      "name": "xp-reward",
+      "phase": "xp-fight",
+      "direction": "rx",
+      "opcode": "01D0",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 85
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName(\"player\"):match(\"^Uiq[a-z]+$\") and UnitLevel(\"player\")==6)\nXP36Events={}\nXP36Errors=0\nXP36Flags=0\nfunction XP36State(disabled,watched)\n    if IsXPUserDisabled()~=disabled then return false end\n    if not MainMenuExpBar or not MainMenuBarMaxLevelBar or not ReputationWatchStatusBar then return false end\n    if (MainMenuExpBar:IsVisible() and true or false)==disabled then return false end\n    if disabled and ExhaustionTick:IsVisible() then return false end\n    if not disabled and (UnitXPMax(\"player\")<1 or select(2,MainMenuExpBar:GetMinMaxValues())~=UnitXPMax(\"player\") or MainMenuExpBar:GetValue()~=UnitXP(\"player\")) then return false end\n    if watched then\n        return GetWatchedFactionInfo()==\"Stormwind\" and ReputationWatchBar:IsVisible() and not MainMenuBarMaxLevelBar:IsVisible() and math.abs(ReputationWatchStatusBar:GetHeight()-(disabled and 13 or 8))<.01\n    end\n    return not GetWatchedFactionInfo() and not ReputationWatchBar:IsVisible() and (MainMenuBarMaxLevelBar:IsVisible() and true or false)==disabled\nend\nfunction XP36Watch()\n    for i=1,GetNumFactions() do\n        if GetFactionInfo(i)==\"Stormwind\" then SetWatchedFactionIndex(i) return end\n    end\n    error(\"Expected a visible home city on the reputation panel\")\nend\nlocal observer=CreateFrame(\"Frame\",nil,UIParent)\nfor _,name in ipairs({\"PLAYER_FLAGS_CHANGED\",\"DISABLE_XP_GAIN\",\"ENABLE_XP_GAIN\",\"UI_ERROR_MESSAGE\"}) do observer:RegisterEvent(name) end\nobserver:SetScript(\"OnEvent\",function(_,event,...)\n    local arg=(...)\n    if event==\"UI_ERROR_MESSAGE\" then\n        if arg==ERR_NOT_ENOUGH_MONEY then XP36Errors=XP36Errors+1 end\n    elseif event==\"PLAYER_FLAGS_CHANGED\" then\n        if arg==\"player\" then XP36Flags=XP36Flags+1; XP36LastFlag=IsXPUserDisabled() end\n    else\n        local disabled=IsXPUserDisabled()\n        print(\"QA_XP_EVENT \"..event..\" \"..tostring(disabled)..\" \"..XP36Flags)\n        assert(select(\"#\",...)==0 and disabled==(event==\"DISABLE_XP_GAIN\") and XP36Flags>0 and XP36LastFlag==disabled)\n        XP36Events[#XP36Events+1]=event\n    end\nend)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==0 and XP36State(false,false)",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "01-entry"
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('player'); assert(UnitIsUnit('target','player')); SendChatMessage('.modify money 200000','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==200000",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "select_entry",
+      "entry": 35365,
+      "timeout": 23
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 22
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 16
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "I no longer wish to gain experience.",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE xp-cancel')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "I no longer wish to gain experience.",
+      "label": "xp-cancel-option",
+      "click": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Are you certain you wish to stop gaining experience?",
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Required Money",
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "10",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "03-prompt"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Cancel",
+      "label": "cancel",
+      "click": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "I no longer wish to gain experience.",
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "XP36Errors==0",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.38
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetMoney()==200000 and #XP36Events==0 and XP36State(false,false))"
+    },
+    {
+      "op": "capture",
+      "name": "04-no-payment"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "I no longer wish to gain experience.",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE xp-pay')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "I no longer wish to gain experience.",
+      "label": "xp-pay-option",
+      "click": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Are you certain you wish to stop gaining experience?",
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Required Money",
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "10",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetMoney()==200000 and #XP36Events==0); XP36Flags=0; XP36LastFlag=nil"
+    },
+    {
+      "op": "capture",
+      "name": "05-confirm"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "pay",
+      "click": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==100000 and #XP36Events==1 and XP36Events[1]=='DISABLE_XP_GAIN' and XP36State(true,false)",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7
+    },
+    {
+      "op": "lua",
+      "code": "assert(#XP36Events==1 and XP36Errors==0 and XP36State(true,false))"
+    },
+    {
+      "op": "capture",
+      "name": "06-confirmed"
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); SendChatMessage('.go xyz -8968.84 -411.607 69.65 0 3.14159','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -8968.84,
+        -411.607,
+        69.65
+      ],
+      "tolerance": 4,
+      "timeout": 30
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 45
+    },
+    {
+      "op": "wait",
+      "seconds": 1.55
+    },
+    {
+      "op": "select_entry",
+      "entry": 38,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 8,
+      "timeout": 18
+    },
+    {
+      "op": "wait",
+      "seconds": 0.75
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE xp-fight'); assert(IsXPUserDisabled()==true and UnitLevel('player')==6); XP36Enemy=UnitGUID('target'); assert(not UnitIsDead('target') and UnitCanAttack('player','target')); XP36Slain=0; local death=CreateFrame('Frame'); death:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED'); death:SetScript('OnEvent',function(_,_,time,kind,source,_,_,victim) if kind=='PARTY_KILL' and source==UnitGUID('player') and victim==XP36Enemy then XP36Slain=XP36Slain+1 end end)"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and UnitName('target')=='Defias Thug' and IsSpellKnown(143)); QAXPBefore=UnitXP('player'); QAXPVictim=UnitName('target'); QAKillXP=nil; QALastCast=0; local watcher=CreateFrame('Frame'); watcher:RegisterEvent('CHAT_MSG_COMBAT_XP_GAIN'); watcher:SetScript('OnEvent',function(_,_,text) if type(text)=='string' and text:find(QAXPVictim,1,true) and text:lower():find('experience',1,true) and text:match('%d+') then QAKillXP=text end end); ChatFrame_AddMessageGroup(ChatFrame1,'COMBAT_XP_GAIN')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() if QAKillXP or UnitIsDead('target') or not UnitExists('target') then return true end; if UnitCanAttack('player','target') and not UnitCastingInfo('player') and GetTime()-QALastCast>1.2 then QALastCast=GetTime(); CastSpellByID(143) end return false end)()",
+      "timeout": 24
+    },
+    {
+      "op": "lua_wait",
+      "condition": "XP36Slain==1 and not UnitAffectingCombat('player')",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 1.05
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsXPUserDisabled()==true and #XP36Events==1 and not QAKillXP and UnitXP('player')==QAXPBefore and XP36State(true,false)); print('QA_XP_KILL '..QAXPVictim..' '..QAXPBefore..' '..UnitXP('player')..' disabled='..tostring(IsXPUserDisabled()))"
+    },
+    {
+      "op": "capture",
+      "name": "07-defias"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE xp-done')"
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); SendChatMessage('.go xyz -8419 282.6 120.986 0 3.35','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -8419,
+        282.6,
+        120.986
+      ],
+      "tolerance": 4,
+      "timeout": 30
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 45
+    },
+    {
+      "op": "wait",
+      "seconds": 1.55
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsXPUserDisabled()==true and GetMoney()==100000 and #XP36Events==1)"
+    }
+  ],
+  "qaRelogPacketFrames": [
+    {
+      "name": "one-open",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "menu",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1
+    },
+    {
+      "name": "exact-number-of-orders",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "one-confirmed-choice",
+      "phase": "xp-pay",
+      "direction": "tx",
+      "opcode": "017C",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "closed-by-server",
+      "direction": "rx",
+      "opcode": "017E",
+      "phase": "xp-pay",
+      "minCount": 1
+    },
+    {
+      "name": "watch-faction",
+      "direction": "tx",
+      "opcode": "0318",
+      "minBytes": 4,
+      "maxBytes": 4,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "credited-solo-kill",
+      "phase": "xp-fight",
+      "direction": "rx",
+      "opcode": "01F5",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "ordinary-fireball",
+      "phase": "xp-fight",
+      "direction": "rx",
+      "opcode": "0132",
+      "minBytes": 24
+    },
+    {
+      "name": "xp-reward",
+      "phase": "xp-fight",
+      "direction": "rx",
+      "opcode": "01D0",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 85
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName(\"player\"):match(\"^Uiq[a-z]+$\") and UnitLevel(\"player\")==6)\nXP36Events={}\nXP36Errors=0\nXP36Flags=0\nfunction XP36State(disabled,watched)\n    if IsXPUserDisabled()~=disabled then return false end\n    if not MainMenuExpBar or not MainMenuBarMaxLevelBar or not ReputationWatchStatusBar then return false end\n    if (MainMenuExpBar:IsVisible() and true or false)==disabled then return false end\n    if disabled and ExhaustionTick:IsVisible() then return false end\n    if not disabled and (UnitXPMax(\"player\")<1 or select(2,MainMenuExpBar:GetMinMaxValues())~=UnitXPMax(\"player\") or MainMenuExpBar:GetValue()~=UnitXP(\"player\")) then return false end\n    if watched then\n        return GetWatchedFactionInfo()==\"Stormwind\" and ReputationWatchBar:IsVisible() and not MainMenuBarMaxLevelBar:IsVisible() and math.abs(ReputationWatchStatusBar:GetHeight()-(disabled and 13 or 8))<.01\n    end\n    return not GetWatchedFactionInfo() and not ReputationWatchBar:IsVisible() and (MainMenuBarMaxLevelBar:IsVisible() and true or false)==disabled\nend\nfunction XP36Watch()\n    for i=1,GetNumFactions() do\n        if GetFactionInfo(i)==\"Stormwind\" then SetWatchedFactionIndex(i) return end\n    end\n    error(\"Expected a visible home city on the reputation panel\")\nend\nlocal observer=CreateFrame(\"Frame\",nil,UIParent)\nfor _,name in ipairs({\"PLAYER_FLAGS_CHANGED\",\"DISABLE_XP_GAIN\",\"ENABLE_XP_GAIN\",\"UI_ERROR_MESSAGE\"}) do observer:RegisterEvent(name) end\nobserver:SetScript(\"OnEvent\",function(_,event,...)\n    local arg=(...)\n    if event==\"UI_ERROR_MESSAGE\" then\n        if arg==ERR_NOT_ENOUGH_MONEY then XP36Errors=XP36Errors+1 end\n    elseif event==\"PLAYER_FLAGS_CHANGED\" then\n        if arg==\"player\" then XP36Flags=XP36Flags+1; XP36LastFlag=IsXPUserDisabled() end\n    else\n        local disabled=IsXPUserDisabled()\n        print(\"QA_XP_EVENT \"..event..\" \"..tostring(disabled)..\" \"..XP36Flags)\n        assert(select(\"#\",...)==0 and disabled==(event==\"DISABLE_XP_GAIN\") and XP36Flags>0 and XP36LastFlag==disabled)\n        XP36Events[#XP36Events+1]=event\n    end\nend)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==100000 and XP36State(true,false)",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "01-entry"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "XP36Watch()"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_XP_REP '..tostring(GetWatchedFactionInfo())..' locked '..tostring(IsXPUserDisabled())..' rep '..tostring(ReputationWatchBar:IsVisible())..' XP '..tostring(MainMenuExpBar:IsVisible())..' cap '..tostring(MainMenuBarMaxLevelBar:IsVisible())..' size '..tostring(ReputationWatchStatusBar:GetHeight())..' scale '..tostring(ReputationWatchStatusBar:GetEffectiveScale())..' tick '..tostring(ExhaustionTick:IsVisible()))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "XP36State(true,true)",
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-watch"
+    },
+    {
+      "op": "select_entry",
+      "entry": 35365,
+      "timeout": 23
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 22
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 16
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "I wish to start gaining experience again.",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE xp-pay')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "I wish to start gaining experience again.",
+      "label": "xp-pay-option",
+      "click": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Are you certain you wish to start gaining experience again?",
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Required Money",
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "10",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetMoney()==100000 and #XP36Events==0); XP36Flags=0; XP36LastFlag=nil"
+    },
+    {
+      "op": "capture",
+      "name": "05-confirm"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "pay",
+      "click": true,
+      "timeout": 8
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==0 and #XP36Events==1 and XP36Events[1]=='ENABLE_XP_GAIN' and XP36State(false,true)",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7
+    },
+    {
+      "op": "lua",
+      "code": "assert(#XP36Events==1 and XP36Errors==0 and XP36State(false,true))"
+    },
+    {
+      "op": "capture",
+      "name": "06-confirmed"
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); SendChatMessage('.go xyz -8982.59 -312.364 72 0 3.14159','SAY')"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -8982.59,
+        -312.364,
+        72
+      ],
+      "tolerance": 4,
+      "timeout": 30
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 45
+    },
+    {
+      "op": "wait",
+      "seconds": 1.55
+    },
+    {
+      "op": "select_entry",
+      "entry": 38,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 8,
+      "timeout": 18
+    },
+    {
+      "op": "wait",
+      "seconds": 0.75
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE xp-fight'); assert(IsXPUserDisabled()==false and UnitLevel('player')==6); XP36Enemy=UnitGUID('target'); assert(not UnitIsDead('target') and UnitCanAttack('player','target')); XP36Slain=0; local death=CreateFrame('Frame'); death:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED'); death:SetScript('OnEvent',function(_,_,time,kind,source,_,_,victim) if kind=='PARTY_KILL' and source==UnitGUID('player') and victim==XP36Enemy then XP36Slain=XP36Slain+1 end end)"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and UnitName('target')=='Defias Thug' and IsSpellKnown(143)); QAXPBefore=UnitXP('player'); QAXPVictim=UnitName('target'); QAKillXP=nil; QALastCast=0; local watcher=CreateFrame('Frame'); watcher:RegisterEvent('CHAT_MSG_COMBAT_XP_GAIN'); watcher:SetScript('OnEvent',function(_,_,text) if type(text)=='string' and text:find(QAXPVictim,1,true) and text:lower():find('experience',1,true) and text:match('%d+') then QAKillXP=text end end); ChatFrame_AddMessageGroup(ChatFrame1,'COMBAT_XP_GAIN')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() if QAKillXP or UnitIsDead('target') or not UnitExists('target') then return true end; if UnitCanAttack('player','target') and not UnitCastingInfo('player') and GetTime()-QALastCast>1.2 then QALastCast=GetTime(); CastSpellByID(143) end return false end)()",
+      "timeout": 24
+    },
+    {
+      "op": "lua_wait",
+      "condition": "XP36Slain==1 and not UnitAffectingCombat('player')",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 1.05
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAKillXP and UnitXP('player')>QAXPBefore",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsXPUserDisabled()==false and #XP36Events==1 and QAKillXP and UnitXP('player')>QAXPBefore and XP36State(false,true)); print('QA_XP_KILL '..QAXPVictim..' '..QAXPBefore..' '..UnitXP('player')..' disabled='..tostring(IsXPUserDisabled()))"
+    },
+    {
+      "op": "capture",
+      "name": "07-defias"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE xp-done')"
+    }
+  ],
+  "qaSpells": [
+    143
+  ]
+}

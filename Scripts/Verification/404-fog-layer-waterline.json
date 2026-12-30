@@ -1,0 +1,212 @@
+{
+  "description": "Move only the camera over Crystal Lake from 59.15 to 1400 yards and back, then cross the waterline in both directions. Keep the same observer, horizontal location, time and field of view.",
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 0,
+    "x": -9452.083,
+    "y": -72.917,
+    "z": 59.35,
+    "facing": 4.71239
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 130
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 40
+    },
+    {
+      "op": "time",
+      "minutes": 630
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        -9452.083,
+        -102.083,
+        59.15
+      ],
+      "yaw": 270,
+      "pitch": -8
+    },
+    {
+      "op": "inspect_liquid",
+      "label": "lakeCameraInAir",
+      "type": 5,
+      "wmo": false,
+      "position": [
+        -9452.083,
+        -102.083,
+        57.631
+      ],
+      "surfaceZ": 57.631,
+      "cameraType": 0,
+      "breathDraining": false,
+      "timeout": 8,
+      "heightFog": true,
+      "maxFogLayerDelta": 327.69
+    },
+    {
+      "op": "capture",
+      "name": "01-lake-air"
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        -9452.083,
+        -102.083,
+        1400
+      ],
+      "yaw": 270,
+      "pitch": -8
+    },
+    {
+      "op": "inspect_liquid",
+      "label": "lakeHigh",
+      "type": 5,
+      "wmo": false,
+      "position": [
+        -9452.083,
+        -102.083,
+        57.631
+      ],
+      "surfaceZ": 57.631,
+      "cameraType": 0,
+      "breathDraining": false,
+      "timeout": 8,
+      "heightFog": true,
+      "maxFogLayerDelta": 327.69,
+      "fogLayerZ": 1400
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        -9452.083,
+        -102.083,
+        1404
+      ],
+      "yaw": 270,
+      "pitch": -8
+    },
+    {
+      "op": "inspect_liquid",
+      "label": "lakeHighStill",
+      "type": 5,
+      "wmo": false,
+      "position": [
+        -9452.083,
+        -102.083,
+        57.631
+      ],
+      "surfaceZ": 57.631,
+      "cameraType": 0,
+      "breathDraining": false,
+      "timeout": 8,
+      "heightFog": true,
+      "maxFogLayerDelta": 327.69,
+      "fogLayerZ": 1400
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        -9452.083,
+        -102.083,
+        59.15
+      ],
+      "yaw": 270,
+      "pitch": -8
+    },
+    {
+      "op": "inspect_liquid",
+      "label": "lakeReturned",
+      "type": 5,
+      "wmo": false,
+      "position": [
+        -9452.083,
+        -102.083,
+        57.631
+      ],
+      "surfaceZ": 57.631,
+      "cameraType": 0,
+      "breathDraining": false,
+      "timeout": 8,
+      "heightFog": true,
+      "maxFogLayerDelta": 327.69,
+      "fogLayerZ": 59.15
+    },
+    {
+      "op": "capture",
+      "name": "01b-lake-returned"
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        -9452.083,
+        -102.083,
+        56.9
+      ],
+      "yaw": 270,
+      "pitch": -8
+    },
+    {
+      "op": "inspect_liquid",
+      "label": "lakeCameraUnderwater",
+      "type": 5,
+      "wmo": false,
+      "position": [
+        -9452.083,
+        -102.083,
+        57.631
+      ],
+      "surfaceZ": 57.631,
+      "cameraType": 5,
+      "breathDraining": false,
+      "timeout": 8,
+      "heightFog": true,
+      "maxFogLayerDelta": 327.69,
+      "fogLayerZ": 59.15
+    },
+    {
+      "op": "capture",
+      "name": "02-lake-underwater"
+    },
+    {
+      "op": "liquid_camera",
+      "position": [
+        -9452.083,
+        -102.083,
+        59.15
+      ],
+      "yaw": 270,
+      "pitch": -8
+    },
+    {
+      "op": "inspect_liquid",
+      "label": "lakeCameraResurfaced",
+      "type": 5,
+      "wmo": false,
+      "position": [
+        -9452.083,
+        -102.083,
+        57.631
+      ],
+      "surfaceZ": 57.631,
+      "cameraType": 0,
+      "breathDraining": false,
+      "timeout": 8,
+      "heightFog": true,
+      "maxFogLayerDelta": 327.69,
+      "fogLayerZ": 59.15
+    },
+    {
+      "op": "capture",
+      "name": "03-lake-resurfaced"
+    }
+  ]
+}

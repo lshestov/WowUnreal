@@ -3,6 +3,7 @@
 #include "WowEntityManager.h"
 #include "WowFrameManager.h"
 #include "WowEventSystem.h"
+#include "WowLuaVM.h"
 #include "Formats/Dbc/DbcStore.h"
 
 #if __has_include("lua.h")
@@ -154,6 +155,8 @@ void WowLuaApi::UpdateCharacterStats(lua_State* L)
         {PlayerField::COMBAT_RATING_1,25,TEXT("COMBAT_RATING_UPDATE")},
         {UnitField::LEVEL,1,TEXT("UNIT_LEVEL")}
     };
+    const uint32* PreviousXpMax = C->CharacterStatFields.Find(PlayerField::NEXT_LEVEL_XP);
+    const bool bFirstXpRange = (!PreviousXpMax || !*PreviousXpMax) && P->GetField(PlayerField::NEXT_LEVEL_XP);
     TSet<FString> Changed;
     for(const auto& Watch:Watches) for(uint16 I=0;I<Watch.Count;++I)
     {
@@ -161,11 +164,29 @@ void WowLuaApi::UpdateCharacterStats(lua_State* L)
         const auto* Before=C->CharacterStatFields.Find(Index);
         if(!Before || *Before!=Value) {C->CharacterStatFields.Add(Index,Value); Changed.Add(Watch.Event);}
     }
-    // PLAYER_UPDATE_RESTING follows the rest-area flag, independently of XP and AFK.
-    const uint32 Resting = P->GetPlayerFlags() & WowPlayerFlags::RESTING;
-    uint32& PreviousResting = C->CharacterStatFields.FindOrAdd(PlayerField::FLAGS);
-    const bool bRestingChanged = PreviousResting != Resting;
-    PreviousResting = Resting;
+    const uint32 PlayerFlags = P->GetPlayerFlags();
+    const uint32* PreviousFlags = C->CharacterStatFields.Find(PlayerField::FLAGS);
+    const uint32 ChangedFlags = (PreviousFlags ? *PreviousFlags : 0u) ^ PlayerFlags;
+    const bool bRestingChanged = (ChangedFlags & WowPlayerFlags::RESTING) != 0;
+    // The creation snapshot supplies the XP flag without a toggle event in 12340.
+    const bool bXpGainChanged = PreviousFlags && (ChangedFlags & WowPlayerFlags::NO_XP_GAIN);
+    C->CharacterStatFields.Add(PlayerField::FLAGS, PlayerFlags);
+
+    // At 0/0 TextStatusBar hides the XP bar. Its OnValueChanged returns
+    // immediately while hidden. Let the stock reputation layout decide which
+    // bars to show before the XP and rest listeners position the rested tick.
+    // Normal player creation already contains the range.
+    if (bFirstXpRange && C->EventSystem)
+    {
+        if (auto* VM = FWowLuaVM::FromState(L))
+            VM->ExecuteString(TEXT(R"lua(
+                if MainMenuExpBar and ReputationWatchBar and MainMenuExpBar_Update and ReputationWatchBar_Update
+                    and not MainMenuExpBar:IsShown() and not MainMenuExpBar.pauseUpdates then
+                    MainMenuExpBar_Update()
+                    ReputationWatchBar_Update()
+                end
+            )lua"), TEXT("=LateExperienceRange"));
+    }
 
     // The rest-state byte also changes independently of the rested XP pool.
     // A state transition carries no unit argument in build 12340.
@@ -182,12 +203,24 @@ void WowLuaApi::UpdateCharacterStats(lua_State* L)
     // Publish after the complete snapshot, so original handlers read one state.
     if (C->EventSystem && bRestingChanged)
         C->EventSystem->FireEvent(TEXT("PLAYER_UPDATE_RESTING"));
+    if (C->EventSystem && bXpGainChanged)
+    {
+        const bool bXpDisabled = (PlayerFlags & WowPlayerFlags::NO_XP_GAIN) != 0;
+        C->EventSystem->FireEvent(bXpDisabled ? TEXT("DISABLE_XP_GAIN") : TEXT("ENABLE_XP_GAIN"));
+    }
     if(C->EventSystem) for(const auto& Event:Changed)
         C->EventSystem->FireEvent(Event,Event==TEXT("COMBAT_RATING_UPDATE")?TArray<FString>():TArray<FString>{TEXT("player")});
 }
 
 void WowLuaApi::RegisterUnitApi(lua_State* L)
 {
+    RegisterUnit(L, "IsXPUserDisabled", [](lua_State* S) -> int {
+        const auto* Context = GetContext(S);
+        const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+        if (!Player) return 0;
+        lua_pushboolean(S, (Player->GetPlayerFlags() & WowPlayerFlags::NO_XP_GAIN) != 0);
+        return 1;
+    });
     RegisterUnit(L, "CheckInteractDistance", [](lua_State* S) -> int {
         luaL_checkstring(S, 1);
         const double Index = luaL_checknumber(S, 2);

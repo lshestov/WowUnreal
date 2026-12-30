@@ -39,6 +39,7 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "EngineUtils.h"
 #include "Engine/SkeletalMesh.h"
 #include "Rendering/SkeletalMeshRenderData.h"
@@ -3757,16 +3758,18 @@ struct FWowGameplayProbe
         else if (Op == TEXT("offline_player_rest"))
         {
             const auto* Player = Handler.EntityManager.GetLocalPlayer();
-            constexpr uint32 FlagMask = WowPlayerFlags::AFK | WowPlayerFlags::DND | WowPlayerFlags::RESTING;
+            constexpr uint32 FlagMask = WowPlayerFlags::AFK | WowPlayerFlags::DND | WowPlayerFlags::RESTING | WowPlayerFlags::NO_XP_GAIN;
             int32 Flags = 0;
+            int32 CurrentXp = 90;
             if (!Player || Player->Guid != 1 || !Step->TryGetNumberField(TEXT("flags"), Flags) ||
+                (Step->HasField(TEXT("xp")) && (!Step->TryGetNumberField(TEXT("xp"), CurrentXp) || CurrentXp < 0 || CurrentXp >= 400)) ||
                 Flags < 0 || (uint32(Flags) & ~FlagMask))
-            { Failure = TEXT("Rest fixture requires the offline player and resting, AFK or DND flags"); Finish(C, false); return; }
+            { Failure = TEXT("Rest fixture requires the offline player, 0 to 399 XP and only rest, XP, AFK or DND flags"); Finish(C, false); return; }
 
             const uint16 Fields[] = {PlayerField::FLAGS, PlayerField::BYTES_2, PlayerField::XP,
                 PlayerField::NEXT_LEVEL_XP, PlayerField::REST_STATE_EXPERIENCE};
             const uint32 Values[] = {(Player->GetPlayerFlags() & ~FlagMask) | uint32(Flags),
-                (Player->GetPlayerBytes2() & 0x00FFFFFFu) | (1u << 24), 90, 400, 45};
+                (Player->GetPlayerBytes2() & 0x00FFFFFFu) | (1u << 24), uint32(CurrentXp), 400, 45};
             TArray<uint32> Mask;
             Mask.AddZeroed(PlayerField::REST_STATE_EXPERIENCE / 32 + 1);
             for (const uint16 Field : Fields) Mask[Field / 32] |= 1u << (Field % 32);
@@ -6308,6 +6311,24 @@ struct FWowGameplayProbe
             Row->SetNumberField(TEXT("fogStartYards"), Fog.StartYards);
             Row->SetNumberField(TEXT("fogEndYards"), Fog.EndYards);
             Row->SetNumberField(TEXT("fogDensity"), Fog.Density);
+            const auto* Layer = Sky->FindComponentByClass<UExponentialHeightFogComponent>();
+            const auto* Eye = C.PlayerCameraManager.Get();
+            if (Step->TryGetNumberField(TEXT("fogLayerZ"), Value))
+                Done &= Layer && FMath::Abs(Layer->GetComponentLocation().Z / FWowCoordinate::SCALE - Value) <= .1;
+            if (Step->TryGetNumberField(TEXT("maxFogLayerDelta"), Value))
+                Done &= Layer && Eye && FMath::Abs(Eye->GetCameraLocation().Z - Layer->GetComponentLocation().Z) <= Value * FWowCoordinate::SCALE;
+            if (Layer)
+            {
+                const double LayerZ = Layer->GetComponentLocation().Z;
+                Row->SetNumberField(TEXT("fogLayerZ"), LayerZ / FWowCoordinate::SCALE);
+                Row->SetNumberField(TEXT("fogHeightFalloff"), Layer->FogHeightFalloff);
+                if (Eye)
+                {
+                    const double EyeZ = Eye->GetCameraLocation().Z;
+                    Row->SetNumberField(TEXT("fogEyeZ"), EyeZ / FWowCoordinate::SCALE);
+                    Row->SetNumberField(TEXT("fogObserverClampYards"), FMath::Max(0., EyeZ - LayerZ - 65536.) / FWowCoordinate::SCALE);
+                }
+            }
             Row->SetBoolField(TEXT("indoorDepthFog"), Fog.bIndoorDepthFog);
             Row->SetNumberField(TEXT("fogRate"), Fog.Rate);
             Row->SetStringField(TEXT("fogColor"), Fog.Color.ToString());

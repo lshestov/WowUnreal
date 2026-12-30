@@ -1,0 +1,109 @@
+{
+  "description": "Apply XP fields to an offline dwarf after the bar has loaded. Check stock bar updates without manual FrameXML refresh, then toggle XP with unchanged values and a separate rest flag.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "MainMenuExpBar and MainMenuBarMaxLevelBar and PlayerFrame and ExhaustionTick and PlayerFrame:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "XP36Edges={}\nXP36Updates=0\nXP36LastFlag=nil\nfunction XP36Log(step)\n    local low,high=MainMenuExpBar:GetMinMaxValues()\n    print(\"QA_XP_\"..step..\" \"..UnitXP(\"player\")..\"/\"..UnitXPMax(\"player\")..\" value \"..MainMenuExpBar:GetValue()..\"/\"..high..\" shown \"..tostring(MainMenuExpBar:IsVisible())..\" tick \"..tostring(ExhaustionTick:IsVisible())..\" switches \"..#XP36Edges..\" updates \"..XP36Updates)\nend\nlocal observer=CreateFrame(\"Frame\",nil,UIParent)\nfor _,name in ipairs({\"PLAYER_FLAGS_CHANGED\",\"DISABLE_XP_GAIN\",\"ENABLE_XP_GAIN\",\"PLAYER_XP_UPDATE\"}) do observer:RegisterEvent(name) end\nobserver:SetScript(\"OnEvent\",function(_,event,...)\n    if event==\"PLAYER_FLAGS_CHANGED\" then\n        if (...)==\"player\" then XP36LastFlag=IsXPUserDisabled() end\n    elseif event==\"PLAYER_XP_UPDATE\" then\n        assert((...)==\"player\")\n        XP36Updates=XP36Updates+1\n    else\n        local value=IsXPUserDisabled()\n        assert(select(\"#\",...)==0 and value==(event==\"DISABLE_XP_GAIN\") and XP36LastFlag==value)\n        XP36Edges[#XP36Edges+1]=event\n    end\nend)\nXP36Log(\"initial\")"
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 0,
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.6
+    },
+    {
+      "op": "lua",
+      "code": "XP36Log(\"late\")"
+    },
+    {
+      "op": "capture",
+      "name": "01-late"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "XP36Updates==1 and #XP36Edges==0 and MainMenuExpBar:IsVisible() and MainMenuExpBar:GetValue()==90 and select(2,MainMenuExpBar:GetMinMaxValues())==400 and ExhaustionTick:IsVisible() and IsXPUserDisabled()==false",
+      "timeout": 6
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 33554432,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsXPUserDisabled()==true and not MainMenuExpBar:IsVisible() and not ExhaustionTick:IsVisible() and MainMenuBarMaxLevelBar:IsVisible() and #XP36Edges==1 and XP36Edges[1]==\"DISABLE_XP_GAIN\"",
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "02-disabled"
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 33554432,
+      "timeout": 6
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 33554464,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsResting()==1 and IsXPUserDisabled()==true and #XP36Edges==1 and not MainMenuExpBar:IsVisible() and not ExhaustionTick:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 32,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsResting()==1 and IsXPUserDisabled()==false and #XP36Edges==2 and XP36Edges[2]==\"ENABLE_XP_GAIN\" and MainMenuExpBar:IsVisible() and MainMenuExpBar:GetValue()==90 and select(2,MainMenuExpBar:GetMinMaxValues())==400 and not MainMenuBarMaxLevelBar:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 0,
+      "timeout": 6
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "lua",
+      "code": "XP36Log(\"enabled\"); assert(IsResting()==nil and #XP36Edges==2 and XP36Updates==1 and select(\"#\",IsXPUserDisabled())==1 and IsXPUserDisabled()==false)"
+    },
+    {
+      "op": "capture",
+      "name": "03-enabled"
+    },
+    {
+      "op": "offline_player_rest",
+      "flags": 0,
+      "xp": 91,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "XP36Updates==2 and #XP36Edges==2 and MainMenuExpBar:GetValue()==91 and ExhaustionTick:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "04-refreshed"
+    }
+  ]
+}

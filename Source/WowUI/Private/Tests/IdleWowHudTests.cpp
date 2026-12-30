@@ -9,6 +9,7 @@
 #include "WowEntityManager.h"
 #include "WowVisibleEquipment.h"
 #include "WowConnectionManager.h"
+#include "WowOpcodes.h"
 #include "WowMacros.h"
 #include "WowKeyBindings.h"
 #include "WowCombatLogUi.h"
@@ -5648,6 +5649,200 @@ bool FHudRestingState::RunTest(const FString&)
     WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
     TestTrue(TEXT("Clearing the remaining AFK flag does not affect rest"), F.Lua.ExecuteString(
         TEXT("assert(IsResting() == nil and not PlayerRestIcon:IsShown() and #RestingValues == 2 and GetTimeToWellRested() == nil)")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudExperienceLock, "WowUnreal.Hud.ExperienceLock",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudExperienceLock::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open the original 12340 UI data"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath))) return false;
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    const auto* Faction = Dbc.Factions().FindByPredicate([](const auto& Entry) { return Entry.Id == 72; });
+    if (!TestNotNull(TEXT("Find the original Stormwind faction"), Faction)) return false;
+
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Handler = Connection->PacketHandler;
+    auto& Entities = Handler.EntityManager;
+    FHudFixture F;
+    F.Context.ConnectionManager = Connection.Get();
+    F.Context.EntityManager = &Entities;
+    for (const TCHAR* Name : {TEXT("MainMenuBar.lua"), TEXT("ReputationFrame.lua"), TEXT("TextStatusBar.lua")})
+    {
+        const FString File = FString(TEXT("Interface\\FrameXML\\")) + Name;
+        TArray<uint8> Bytes;
+        if (!TestTrue(Name, Mpq.ReadFile(File, Bytes) && F.Lua.ExecuteBuffer(Bytes, File))) return false;
+    }
+    if (!TestTrue(TEXT("Create the HUD frames and observe XP and resting events"), F.Lua.ExecuteString(TEXT(R"LUA(
+        MainMenuBar = CreateFrame("Frame", "MainMenuBar", UIParent)
+        MainMenuBarArtFrame = CreateFrame("Frame", "MainMenuBarArtFrame", MainMenuBar)
+        MainMenuBarMaxLevelBar = CreateFrame("Frame", "MainMenuBarMaxLevelBar", MainMenuBar)
+        MainMenuExpBar = CreateFrame("StatusBar", "MainMenuExpBar", MainMenuBar)
+        MainMenuExpBar.lockShow = 0
+        local xpText = MainMenuBar:CreateFontString("MainMenuBarExpText")
+        -- TextStatusBarText inherits SystemFont_Outline_Small in Fonts.xml.
+        xpText:SetFont("Fonts\\FRIZQT__.TTF",10,"OUTLINE")
+        SetTextStatusBarText(MainMenuExpBar, xpText)
+        ExhaustionTick = CreateFrame("Frame", "ExhaustionTick", MainMenuBar)
+        ReputationWatchBar = CreateFrame("Frame", "ReputationWatchBar", MainMenuBar)
+        ReputationWatchBar:Hide()
+        ReputationWatchStatusBar = CreateFrame("StatusBar", "ReputationWatchStatusBar", ReputationWatchBar)
+        ReputationWatchBarOverlayFrame = CreateFrame("Frame", "ReputationWatchBarOverlayFrame", ReputationWatchBar)
+        ReputationWatchBarOverlayFrame:CreateFontString("ReputationWatchStatusBarText")
+        ReputationWatchStatusBarText:SetFont("Fonts\\FRIZQT__.TTF",10,"OUTLINE")
+        for i = 0, 3 do
+            ReputationWatchBar:CreateTexture("ReputationWatchBarTexture"..i)
+            ReputationWatchBar:CreateTexture("ReputationXPBarTexture"..i)
+        end
+        ReputationFrame_OnLoad(CreateFrame("Frame"))
+        -- The watched bar calls into the full reputation list when visible.
+        -- This fixture contains just the bars, without the 15 list rows.
+        ReputationFrame_Update = function() end
+        UIParent_ManageFramePositions = function() end
+        updateContainerFrameAnchors = function() end
+        ExperienceEvents, RestingEvents = {}, 0
+        local listener = CreateFrame("Frame")
+        listener:RegisterEvent("ENABLE_XP_GAIN")
+        listener:RegisterEvent("DISABLE_XP_GAIN")
+        listener:RegisterEvent("PLAYER_UPDATE_RESTING")
+        listener:SetScript("OnEvent", function(_, event, ...)
+            assert(select("#", ...) == 0)
+            if event == "PLAYER_UPDATE_RESTING" then
+                RestingEvents = RestingEvents + 1
+            else
+                assert(IsXPUserDisabled() == (event == "DISABLE_XP_GAIN"))
+                ExperienceEvents[#ExperienceEvents + 1] = event
+            end
+        end)
+        assert(select("#", IsXPUserDisabled()) == 0)
+    )LUA")))) return false;
+
+    for (const TCHAR* Name : {TEXT("MainMenuBar.xml"), TEXT("ReputationFrame.xml")})
+    {
+        const FString File = FString(TEXT("Interface\\FrameXML\\")) + Name;
+        TArray<uint8> Bytes;
+        if (!TestTrue(Name, Mpq.ReadFile(File, Bytes))) return false;
+        for (const auto& Directive : FWowFrameXmlParser::ParseXml(Bytes, File))
+        {
+            const auto& Def = Directive.FrameDef;
+            if (Def.Name == TEXT("ReputationWatchBar"))
+                F.Events.CompileFrameScripts(F.Frames.FindFrame(Def.Name), Def);
+            if (Def.Name == TEXT("MainMenuBar"))
+            {
+                if (const auto* ExpBar = Def.Children.FindByPredicate([](const auto& Child) { return Child.Name == TEXT("MainMenuExpBar"); }))
+                    F.Events.CompileFrameScripts(F.Frames.FindFrame(ExpBar->Name), *ExpBar);
+            }
+        }
+    }
+    if (!TestTrue(TEXT("The stock XML subscribes to XP updates and both lock events"), F.Lua.ExecuteString(TEXT(R"LUA(
+        assert(MainMenuExpBar:IsEventRegistered("PLAYER_XP_UPDATE"))
+        assert(ReputationWatchBar:IsEventRegistered("ENABLE_XP_GAIN"))
+        assert(ReputationWatchBar:IsEventRegistered("DISABLE_XP_GAIN"))
+    )LUA")))) return false;
+
+    const auto RefreshHud = [&]
+    {
+        WowLuaApi::UpdateWatchedFaction(F.Lua.GetState());
+        WowLuaApi::UpdateCharacterStats(F.Lua.GetState());
+    };
+    const auto UpdateField = [&](uint8 Guid, uint16 Index, uint32 Value)
+    {
+        const uint8 Words = Index / 32 + 1;
+        const uint32 Mask = 1u << (Index % 32);
+        TArray<uint8> Packet{1, 0, 0, 0, 0, 1, Guid, Words};
+        Packet.AddZeroed((Words - 1) * sizeof(uint32));
+        Packet.Append(reinterpret_cast<const uint8*>(&Mask), sizeof(Mask));
+        Packet.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+        Handler.HandlePacket(WowOpcode::SMSG_UPDATE_OBJECT, Packet);
+    };
+
+    constexpr uint32 PlayerType = WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER;
+    constexpr uint32 Locked = 0x02000000;
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, PlayerType);
+    Player.SetField(UnitField::LEVEL, 20);
+    Player.SetField(PlayerField::FLAGS, Locked | WowPlayerFlags::RESTING);
+    RefreshHud();
+    TestTrue(TEXT("A locked character enters with the stock placeholder and preserves the initial resting event"),
+        F.Lua.ExecuteString(TEXT("assert(IsXPUserDisabled() == true and UnitXPMax('player') == 0 and not MainMenuExpBar:IsShown() and MainMenuBarMaxLevelBar:IsShown() and #ExperienceEvents == 0 and RestingEvents == 1)")));
+
+    UpdateField(1, PlayerField::NEXT_LEVEL_XP, 400);
+    RefreshHud();
+    TestTrue(TEXT("The late XP range reaches the stock bar even while XP is locked"),
+        F.Lua.ExecuteString(TEXT("assert(select(2,MainMenuExpBar:GetMinMaxValues()) == 400 and not MainMenuExpBar:IsShown() and #ExperienceEvents == 0)")));
+
+    UpdateField(1, PlayerField::FLAGS, WowPlayerFlags::RESTING);
+    RefreshHud();
+    TestTrue(TEXT("Unlock restores the normal XP bar and publishes the current flag once"),
+        F.Lua.ExecuteString(TEXT("assert(IsXPUserDisabled() == false and MainMenuExpBar:IsShown() and not MainMenuBarMaxLevelBar:IsShown() and #ExperienceEvents == 1 and ExperienceEvents[1] == 'ENABLE_XP_GAIN' and RestingEvents == 1)")));
+
+    Handler.Reputations.SetNum(128);
+    UpdateField(1, PlayerField::WATCHED_FACTION_INDEX, Faction->Index);
+    RefreshHud();
+    Entities.PromoteToTyped(2, PlayerType);
+    UpdateField(2, PlayerField::FLAGS, Locked);
+    UpdateField(1, PlayerField::FLAGS, WowPlayerFlags::RESTING | WowPlayerFlags::AFK);
+    RefreshHud();
+    TestTrue(TEXT("A remote lock and a local AFK change leave both stock bars in place"),
+        F.Lua.ExecuteString(TEXT("assert(GetWatchedFactionInfo() == 'Stormwind' and ReputationWatchBar:IsShown() and ReputationWatchStatusBar:GetHeight() == 8 and MainMenuExpBar:IsShown() and #ExperienceEvents == 1 and RestingEvents == 1)")));
+
+    UpdateField(1, PlayerField::FLAGS, Locked);
+    RefreshHud();
+    UpdateField(1, PlayerField::FLAGS, Locked);
+    RefreshHud();
+    TestTrue(TEXT("A combined lock and leave-rest update replaces the XP bar once"),
+        F.Lua.ExecuteString(TEXT("assert(IsXPUserDisabled() == true and not MainMenuExpBar:IsShown() and not MainMenuBarMaxLevelBar:IsShown() and not ExhaustionTick:IsShown() and ReputationWatchStatusBar:GetHeight() == 13 and #ExperienceEvents == 2 and ExperienceEvents[2] == 'DISABLE_XP_GAIN' and RestingEvents == 2)")));
+
+    Entities.LocalPlayerGuid = 3;
+    auto& NextPlayer = Entities.PromoteToTyped(3, PlayerType);
+    NextPlayer.SetField(UnitField::LEVEL, 6);
+    NextPlayer.SetField(PlayerField::NEXT_LEVEL_XP, 400);
+    RefreshHud();
+    TestTrue(TEXT("A new unlocked GUID gets the correct initial bar without replaying a toggle"),
+        F.Lua.ExecuteString(TEXT("assert(IsXPUserDisabled() == false and MainMenuExpBar:IsShown() and not ReputationWatchBar:IsShown() and #ExperienceEvents == 2 and RestingEvents == 2)")));
+
+    // Load the bar at 0/0. A real TextStatusBar hides itself at that point,
+    // and changing only the maximum never produces OnValueChanged.
+    Entities.LocalPlayerGuid = 4;
+    auto& DelayedPlayer = Entities.PromoteToTyped(4, PlayerType);
+    DelayedPlayer.SetField(UnitField::LEVEL, 79);
+    RefreshHud();
+    F.Events.FireEvent(TEXT("UPDATE_FACTION"));
+    TestTrue(TEXT("Stock text layout hides the empty range"),
+        F.Lua.ExecuteString(TEXT("assert(MainMenuExpBar.TextString and not MainMenuExpBar:IsShown() and UnitXPMax('player') == 0)")));
+    UpdateField(4, PlayerField::NEXT_LEVEL_XP, 400);
+    RefreshHud();
+    TestTrue(TEXT("Late max alone restores an unlocked bar with no synthetic toggle"),
+        F.Lua.ExecuteString(TEXT("assert(MainMenuExpBar:IsShown() and MainMenuExpBar:GetValue() == 0 and select(2,MainMenuExpBar:GetMinMaxValues()) == 400 and #ExperienceEvents == 2)")));
+    // The controller dispatches the level-up packet separately from the
+    // player fields. The stock bar uses its first argument for the cap.
+    F.Events.FireEventNumbers(TEXT("PLAYER_LEVEL_UP"), {80., 0., 0., 1., 0., 0., 0., 0., 0.});
+    TestTrue(TEXT("The stock bar switches to the cap before the player field update"),
+        F.Lua.ExecuteString(TEXT("assert(not MainMenuExpBar:IsShown() and MainMenuBarMaxLevelBar:IsShown() and MainMenuExpBar.pauseUpdates)")));
+    UpdateField(4, UnitField::LEVEL, 80);
+    UpdateField(4, PlayerField::NEXT_LEVEL_XP, 0);
+    RefreshHud();
+    UpdateField(4, PlayerField::NEXT_LEVEL_XP, 900);
+    RefreshHud();
+    TestTrue(TEXT("The stock level cap still takes precedence over a delayed range"),
+        F.Lua.ExecuteString(TEXT("assert(not MainMenuExpBar:IsShown() and MainMenuBarMaxLevelBar:IsShown() and #ExperienceEvents == 2)")));
+    Entities.LocalPlayerGuid = 5;
+    auto& Entering = Entities.PromoteToTyped(5, PlayerType);
+    Entering.SetField(UnitField::LEVEL, 6);
+    F.Events.FireEvent(TEXT("PLAYER_ENTERING_WORLD"));
+    F.Events.FireEvent(TEXT("UPDATE_FACTION"));
+    TestTrue(TEXT("The entering player has no XP range and no level cap"),
+        F.Lua.ExecuteString(TEXT("assert(not MainMenuExpBar:IsShown() and not MainMenuExpBar.pauseUpdates and UnitXPMax('player') == 0)")));
+    UpdateField(5, PlayerField::NEXT_LEVEL_XP, 400);
+    RefreshHud();
+    TestTrue(TEXT("An XP range arriving between world entry and the first stats poll also shows the bar"),
+        F.Lua.ExecuteString(TEXT("assert(MainMenuExpBar:IsShown() and not MainMenuBarMaxLevelBar:IsShown() and #ExperienceEvents == 2)")));
     return true;
 }
 

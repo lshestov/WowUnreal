@@ -1437,6 +1437,64 @@ player message and one combat log entry. Generic errors, unknown results
 and out-of-range reasons remain warnings. The editor sends 51 for
 movement and 255 for an unknown result through the same controller.
 
+### XP gain and the experience bar
+
+`IsXPUserDisabled()` reads bit 25 of the local player's flags. It
+returns no values before the local player exists and a boolean after
+creation. A fresh snapshot, another player or a repeated flag does not
+emit a toggle. A transition emits one argument-free `DISABLE_XP_GAIN`
+or `ENABLE_XP_GAIN` after `PLAYER_FLAGS_CHANGED`. The cost comes from the
+gossip option. The panel changes on the updated player field.
+
+* [401](../Scripts/Verification/401-experience-lock.json) checks
+  Behsten's two ten-gold choices, cancellation with the
+  original menu still visible, the balance after each purchase and
+  persistence at login. With Stormwind tracked, its
+  reputation bar occupies the XP row at height 13 while locked. When
+  XP resumes the height returns to 8. The level-six mage earns kill
+  credit twice. Compare the enemy GUID in `PARTY_KILL` with the target
+  saved before the fight. Both clients deselect the dead thug.
+  Check the change to XP and 01D0 only during the fight because newly
+  discovered areas can also grant XP. The driver funds the temporary
+  character and moves it between the city and the fighting area.
+* [402](../Scripts/Verification/402-experience-lock-low.json) uses an
+  undead warrior at Slahtz, tracking Undercity. With 99,999 copper,
+  accepting the confirmation gives the localized insufficient funds
+  error and sends no 017C.
+* [403](../Scripts/Verification/403-experience-bars-offline.json) starts
+  with no range. TextStatusBar hides the empty bar. The stock XP bar's
+  OnValueChanged returns immediately when hidden. As the range first
+  becomes available, refresh the range and the stock reputation layout
+  before dispatching the XP and rest updates. Check 90/400, the rested
+  marker, unchanged and combined flags, both transitions and
+  the tick after gaining a further point. The scenario never calls a
+  bar update function to restore visibility. The editor case
+  `Hud.ExperienceLock` also covers a zero numerator and the level cap.
+
+### Fog over elevated terrain
+
+[400](../Scripts/Verification/400-escape-auto-shot.json) observes the
+Darnassus training dummy at about 1,330 yards above sea level. At
+350 yards of view distance the original Light 219 gives a clear first
+35 yards. The attached Horde banner and the selection ring are near
+the camera. Previously both took on the horizon colour and buildings
+vanished behind a solid wall of fog. Disabling height fog recovered them
+but also removed the gradual haze on the distant buildings.
+
+UE clamps the height of the fog observer and adds excess elevation to
+the view ray. The client now moves the uniform fog layer vertically
+when the eye moves more than half of the 65,536 cm allowance. The layer
+has zero height falloff. The sky origin, view distance, zone colour and
+density are unchanged. The diagnostic clamp distance is calculated from
+component and camera transforms. It is not a GPU readback.
+
+[404](../Scripts/Verification/404-fog-layer-waterline.json) raises only
+the camera above Crystal Lake, moves it four yards higher and returns
+to the same bank, then goes underwater and back. Verify the layer
+moves to 1,400 yards, stays there at 1,404, returns to 59.15 on the
+descent and preserves air and water fog. [175](../Scripts/Verification/175-serpent-lake-distance-fog.json)
+checks the separate exponential range in Outland.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and
