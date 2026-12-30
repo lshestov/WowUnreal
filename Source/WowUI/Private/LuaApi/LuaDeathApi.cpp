@@ -78,6 +78,11 @@ bool InWorld(const FWowLuaContext* Context)
         Context->ConnectionManager->GetState() == EWowSessionState::WorldInGame;
 }
 
+FWowPacketHandler* AreaSpiritHandler(const FWowLuaContext* Context)
+{
+    return InWorld(Context) ? &Context->ConnectionManager->PacketHandler : nullptr;
+}
+
 bool SpiritHealerInRange(const FWowLuaContext* Context)
 {
     const auto* Local = Player(Context);
@@ -133,13 +138,87 @@ struct FWowDeathUiView
 {
     uint64 Guid = 0;
     uint32 SpiritHealerRevision = 0;
+    uint64 ShownAreaSpiritHealer = 0;
+    uint32 AreaSpiritHealerRevision = 0;
     EDeathState State = EDeathState::Alive;
     double ReleaseDeadline = 0;
     uint64 NearbyCorpse = 0;
 };
 
+namespace
+{
+void HideAreaSpiritHealer(FWowLuaContext& Context)
+{
+    if (!Context.DeathUi || !Context.DeathUi->ShownAreaSpiritHealer) return;
+    Context.DeathUi->ShownAreaSpiritHealer = 0;
+    Context.EventSystem->FireEvent(TEXT("AREA_SPIRIT_HEALER_OUT_OF_RANGE"));
+}
+
+void SetAreaSpiritPopupDeadline(lua_State* L, double Deadline)
+{
+    // The stock getter returns whole seconds. Keep the dialog's own timer
+    // precise so its deferred label updates even during the last second.
+    const int32 Top = lua_gettop(L);
+    lua_getglobal(L, "StaticPopup_Visible");
+    if (lua_isfunction(L, -1))
+    {
+        lua_pushliteral(L, "AREA_SPIRIT_HEAL");
+        if (lua_pcall(L, 1, 1, 0) == 0 && lua_type(L, -1) == LUA_TSTRING)
+        {
+            lua_getglobal(L, lua_tostring(L, -1));
+            if (lua_istable(L, -1))
+            {
+                lua_pushnumber(L, FMath::Max(UE_DOUBLE_SMALL_NUMBER, Deadline - FPlatformTime::Seconds()));
+                lua_setfield(L, -2, "timeleft");
+            }
+        }
+    }
+    lua_settop(L, Top);
+}
+
+void UpdateAreaSpiritPopup(lua_State* L, FWowLuaContext& Context, const FWowPacketHandler* Handler,
+    EDeathState DeathState)
+{
+    if (!Handler || DeathState != EDeathState::Ghost || !Handler->AreaSpiritHealer.bInRange ||
+        !Handler->AreaSpiritHealer.Guid || Handler->AreaSpiritHealer.Deadline <= FPlatformTime::Seconds())
+    {
+        HideAreaSpiritHealer(Context);
+        return;
+    }
+
+    auto& View = *Context.DeathUi;
+    const auto& State = Handler->AreaSpiritHealer;
+    const uint64 Guid = State.Guid;
+    const uint32 Revision = State.Revision;
+    if (View.ShownAreaSpiritHealer == Guid && View.AreaSpiritHealerRevision == Revision) return;
+    const bool bReplaced = View.ShownAreaSpiritHealer && View.ShownAreaSpiritHealer != Guid;
+    View.ShownAreaSpiritHealer = Guid;
+    View.AreaSpiritHealerRevision = Revision;
+    if (bReplaced) Context.EventSystem->FireEvent(TEXT("AREA_SPIRIT_HEALER_OUT_OF_RANGE"));
+    if (State.Guid != Guid || !State.bInRange) return;
+    // UIParent's real handler accepts the queue before showing StaticPopup.
+    Context.EventSystem->FireEvent(TEXT("AREA_SPIRIT_HEALER_IN_RANGE"));
+    if (State.Guid == Guid && State.bInRange) SetAreaSpiritPopupDeadline(L, State.Deadline);
+}
+}
+
 void WowLuaApi::RegisterDeathApi(lua_State* L)
 {
+    Register(L, "GetAreaSpiritHealerTime", [](lua_State* S) {
+        const auto* Handler = AreaSpiritHandler(GetContext(S));
+        lua_pushinteger(S, Handler ? Handler->GetAreaSpiritHealerTime() : 0);
+        return 1;
+    });
+    Register(L, "AcceptAreaSpiritHeal", [](lua_State* S) {
+        if (auto* Handler = AreaSpiritHandler(GetContext(S)); Handler &&
+            Handler->AreaSpiritHealer.Deadline > FPlatformTime::Seconds())
+            Handler->AcceptAreaSpiritHeal();
+        return 0;
+    });
+    Register(L, "CancelAreaSpiritHeal", [](lua_State* S) {
+        if (auto* Handler = AreaSpiritHandler(GetContext(S))) Handler->CancelAreaSpiritHeal();
+        return 0;
+    });
     Register(L, "GetResSicknessDuration", ResurrectionSicknessDuration);
     Register(L, "CheckSpiritHealerDist", [](lua_State* S) {
         if (SpiritHealerInRange(GetContext(S))) lua_pushinteger(S,1);
@@ -262,15 +341,19 @@ void WowLuaApi::UpdateDeathState(lua_State* L)
 {
     auto* Context = GetContext(L);
     if (!Context || !Context->EventSystem) return;
+    auto* AreaHandler = AreaSpiritHandler(Context);
+    if (AreaHandler) AreaHandler->UpdateAreaSpiritHealer();
     const auto* P = Player(Context);
     if (!P || (!IsGhost(P) && P->GetMaxHealth() <= 0))
     {
+        HideAreaSpiritHealer(*Context);
         Context->DeathUi.Reset();
         return;
     }
 
     if (!Context->DeathUi || Context->DeathUi->Guid != P->Guid)
     {
+        HideAreaSpiritHealer(*Context);
         Context->DeathUi = MakeShared<FWowDeathUiView>();
         Context->DeathUi->Guid = P->Guid;
     }
@@ -312,6 +395,7 @@ void WowLuaApi::UpdateDeathState(lua_State* L)
         View.NearbyCorpse = Corpse;
         Context->EventSystem->FireEvent(Corpse ? TEXT("CORPSE_IN_RANGE") : TEXT("CORPSE_OUT_OF_RANGE"));
     }
+    UpdateAreaSpiritPopup(L, *Context, AreaHandler, NewState);
 }
 #else
 void WowLuaApi::RegisterDeathApi(lua_State*) {}

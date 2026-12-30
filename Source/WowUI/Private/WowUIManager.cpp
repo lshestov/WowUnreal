@@ -390,6 +390,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
     WowLuaApi::InstallQuestConfirmationDialog(*LuaVM);
     WowLuaApi::InstallHunterPetDialogs(*LuaVM);
     WowLuaApi::InstallUnitMenuGuards(*LuaVM);
+    WowLuaApi::InstallVehicleSeatMenu(*LuaVM);
     WowLuaApi::InstallArenaBannerColorPicker(*LuaVM);
     WowLuaHelp::InstallLagReportGuard(*LuaVM);
     WowLuaTickets::InstallGuards(*LuaVM);

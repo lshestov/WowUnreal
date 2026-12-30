@@ -1,0 +1,537 @@
+{
+  "description": "An owned passenger boards the primary Chopper. The owner uses the stock seat menu to eject the passenger. Empty, stale and non-owner seats stay unavailable.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaSpells": [
+    33388,
+    33391,
+    60424
+  ],
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 80,
+  "peerSpells": [
+    33388,
+    33391,
+    60424
+  ],
+  "peerOffset": 3,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "qaSpawnStatic": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "empty-seat-no-eject",
+      "direction": "tx",
+      "opcode": "04A9",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "empty-seat"
+    },
+    {
+      "name": "peer-boarded-owner",
+      "direction": "tx",
+      "opcode": "04A8",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "phase": "owner-boarding"
+    },
+    {
+      "name": "right-click-only-opens-menu",
+      "direction": "tx",
+      "opcode": "04A9",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "owner-menu"
+    },
+    {
+      "name": "owner-ejects-once",
+      "direction": "tx",
+      "opcode": "04A9",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "phase": "owner-eject"
+    },
+    {
+      "name": "server-relieves-passenger-without-self-exit",
+      "direction": "tx",
+      "opcode": "0476",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "owner-eject"
+    },
+    {
+      "name": "owner-chopper-stays-active",
+      "direction": "tx",
+      "opcode": "046D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "owner-eject"
+    },
+    {
+      "name": "peer-reboarded-owner",
+      "direction": "tx",
+      "opcode": "04A8",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "phase": "stale-boarding"
+    },
+    {
+      "name": "peer-exits-voluntarily",
+      "direction": "tx",
+      "opcode": "0476",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0,
+      "phase": "peer-voluntary-exit"
+    },
+    {
+      "name": "old-menu-cannot-eject",
+      "direction": "tx",
+      "opcode": "04A9",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "stale-click"
+    },
+    {
+      "name": "owner-now-boards-peer",
+      "direction": "tx",
+      "opcode": "04A8",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "phase": "passenger-boarding"
+    },
+    {
+      "name": "passenger-cannot-eject",
+      "direction": "tx",
+      "opcode": "04A9",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "passenger-seat"
+    },
+    {
+      "name": "stock-button-leaves-passenger-seat",
+      "direction": "tx",
+      "opcode": "0476",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0,
+      "phase": "passenger-exit"
+    },
+    {
+      "name": "passenger-does-not-dismiss-drivers-vehicle",
+      "direction": "tx",
+      "opcode": "046D",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "passenger-exit"
+    },
+    {
+      "name": "one-eject-total",
+      "direction": "tx",
+      "opcode": "04A9",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 105
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 38
+    },
+    {
+      "op": "peer_start",
+      "timeout": 43,
+      "peer": 0
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "timeout": 12,
+      "peer": 0
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "local own, peer = UnitName(\"player\"), QAUiPeerNames[1]\nassert(own and own:match(\"^Uiq[a-z]+$\") and peer and peer:match(\"^Uiq[a-z]+$\") and own ~= peer)\nassert(UnitLevel(\"player\")==80 and IsSpellKnown(60424) and not UnitIsDeadOrGhost(\"player\"))\nassert(type(CanEjectPassengerFromSeat)==\"function\" and type(EjectPassengerFromSeat)==\"function\")\nlocal _, rows = GetVehicleUIIndicator(224)\nassert(rows==1 and GetVehicleUIIndicatorSeat(224,1)==1)\nlocal q = {seat=1, peer=peer}\nQAPassenger32=q\nfunction q.Seat()\n    local button=VehicleSeatIndicatorButton1\n    if button and VehicleSeatIndicator.currSkin==224 and VehicleSeatIndicator:IsVisible()\n        and button.virtualID==q.seat and button:IsVisible() and button:IsEnabled()==1 then\n        QAPassengerSeatButton=button:GetName()\n        return button\n    end\nend\nfunction q.Occupant()\n    return select(2,UnitVehicleSeatInfo(\"player\",q.seat))\nend\nfunction q.Action()\n    if not DropDownList1:IsVisible() or UIDROPDOWNMENU_OPEN_MENU~=VehicleSeatIndicatorDropDown then return end\n    for i=1,DropDownList1.numButtons or 0 do\n        local row=_G[\"DropDownList1Button\"..i]\n        if row and row:IsVisible() and row:GetText()==EJECT_PASSENGER and row:IsEnabled()==1 then\n            QAPassengerActionButton=row:GetName()\n            return row\n        end\n    end\nend\nfunction q.OwnRide()\n    return IsMounted() and UnitBuff(\"player\",(GetSpellInfo(60424))) and not UnitUsingVehicle(\"player\")\nend\nfunction q.PassengerExit()\n    for _, name in ipairs({\"VehicleMenuBarLeaveButton\",\"MainMenuBarVehicleLeaveButton\"}) do\n        local button=_G[name]\n        if button and button:IsVisible() and button:IsEnabled()==1 then\n            QAPassengerExitButton=name\n            return true\n        end\n    end\nend\nInviteUnit(peer)"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 10,
+      "peer": 0,
+      "action": "group_accept"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "GetNumPartyMembers()==1 and UnitName(\"party1\")==QAPassenger32.peer"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "CastSpellByID(60424)"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "QAPassenger32.OwnRide() and QAPassenger32.Seat() and QAPassenger32.Occupant()==nil"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(CanEjectPassengerFromSeat(1)==false and CanEjectPassengerFromSeat(2)==false)"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE empty-seat')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 6,
+      "nameFromGlobal": "QAPassengerSeatButton",
+      "label": "right-click-empty-seat",
+      "button": "RightButton",
+      "nativeMouse": true
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(QAPassenger32.Seat() and QAPassenger32.Occupant()==nil and not QAPassenger32.Action())"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_PASSENGER32_PROOF empty-seat')"
+    },
+    {
+      "op": "capture",
+      "timeout": 5,
+      "name": "01-empty-seat"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE owner-boarding')"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 10,
+      "peer": 0,
+      "action": "ride_primary"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "QAPassenger32.OwnRide() and UnitInVehicle(\"party1\") and QAPassenger32.Occupant()==QAPassenger32.peer and CanEjectPassengerFromSeat(1) and VehicleSeatIndicatorButton1AllyIcon:IsVisible()"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 10,
+      "peer": 0,
+      "action": "observe_primary_vehicle_seat",
+      "slot": 1,
+      "value": 318
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(VehicleSeatIndicatorButton1AllyIcon:IsVisible())"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE owner-menu')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 6,
+      "nameFromGlobal": "QAPassengerSeatButton",
+      "label": "right-click-occupied-seat",
+      "button": "RightButton",
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "QAPassenger32.Action() and QAPassenger32.Occupant()==QAPassenger32.peer"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_PASSENGER32_PROOF owner-menu')"
+    },
+    {
+      "op": "capture",
+      "timeout": 5,
+      "name": "02-owner-eject-menu"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE owner-eject')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 6,
+      "nameFromGlobal": "QAPassengerActionButton",
+      "label": "eject-owned-passenger",
+      "button": "LeftButton",
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "not UnitUsingVehicle(\"party1\") and QAPassenger32.Occupant()==nil and QAPassenger32.OwnRide() and not QAPassenger32.Action() and not VehicleSeatIndicatorButton1AllyIcon:IsVisible()"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 10,
+      "peer": 0,
+      "action": "observe_primary_vehicle_seat",
+      "slot": -1,
+      "value": 318
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(CanEjectPassengerFromSeat(1)==false and not VehicleSeatIndicatorButton1AllyIcon:IsVisible())"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_PASSENGER32_PROOF owner-eject-received')"
+    },
+    {
+      "op": "capture",
+      "timeout": 5,
+      "name": "03-seat-empty-after-eject"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE stale-boarding')"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 10,
+      "peer": 0,
+      "action": "ride_primary"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "UnitInVehicle(\"party1\") and QAPassenger32.Occupant()==QAPassenger32.peer and CanEjectPassengerFromSeat(1) and VehicleSeatIndicatorButton1AllyIcon:IsVisible()"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 10,
+      "peer": 0,
+      "action": "observe_primary_vehicle_seat",
+      "slot": 1,
+      "value": 318
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE stale-menu')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 6,
+      "nameFromGlobal": "QAPassengerSeatButton",
+      "label": "right-click-before-peer-exits",
+      "button": "RightButton",
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "QAPassenger32.Action()"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "local q=QAPassenger32\nlocal row=assert(q.Action())\nassert(type(row.func)==\"function\")\nq.staleMenu={button=row, callback=row.func, first=row.arg1, second=row.arg2}\n"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE peer-voluntary-exit')"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 10,
+      "peer": 0,
+      "action": "leave_primary_vehicle"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "not UnitUsingVehicle(\"party1\") and QAPassenger32.Occupant()==nil and not CanEjectPassengerFromSeat(1) and not VehicleSeatIndicatorButton1AllyIcon:IsVisible()"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 10,
+      "peer": 0,
+      "action": "observe_primary_vehicle_seat",
+      "slot": -1,
+      "value": 318
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE stale-click')"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "local q=QAPassenger32\nlocal saved=assert(q.staleMenu)\nlocal current=q.Action()\nif current and current==saved.button and current.func==saved.callback then\n    current:Click(\"LeftButton\")\nelse\n    saved.callback(saved.button,saved.first,saved.second,false)\nend\nassert(q.OwnRide() and q.Occupant()==nil and not q.Action())\n"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_PASSENGER32_PROOF stale-click-ignored')"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "CancelUnitBuff(\"player\",(GetSpellInfo(60424)))"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "not IsMounted() and not VehicleSeatIndicator:IsVisible()"
+    },
+    {
+      "op": "wait",
+      "seconds": 2.5,
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE peer-driver')"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 10,
+      "peer": 0,
+      "action": "cast_owned",
+      "slot": 1,
+      "value": 60424
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "UnitBuff(\"party1\",(GetSpellInfo(60424))) and not IsMounted()"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE passenger-boarding')"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "TargetUnit(\"party1\"); assert(UnitIsUnit(\"target\",\"party1\"))"
+    },
+    {
+      "op": "interact",
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "UnitInVehicle(\"player\") and UnitExists(\"vehicle\") and UnitName(\"vehicle\")==QAPassenger32.peer and not UnitControllingVehicle(\"player\") and QAPassenger32.Seat() and QAPassenger32.Occupant()==UnitName(\"player\") and VehicleSeatIndicatorButton1PlayerIcon:IsVisible() and QAPassenger32.PassengerExit()"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(CanEjectPassengerFromSeat(1)==false and QAPassenger32.PassengerExit())"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE passenger-seat')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 6,
+      "nameFromGlobal": "QAPassengerSeatButton",
+      "label": "right-click-from-passenger",
+      "button": "RightButton",
+      "nativeMouse": true
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(UnitInVehicle(\"player\") and not QAPassenger32.Action() and CanEjectPassengerFromSeat(1)==false)"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_PASSENGER32_PROOF passenger-cannot-eject')"
+    },
+    {
+      "op": "capture",
+      "timeout": 5,
+      "name": "04-occupied-seat-without-eject"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE passenger-exit')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 6,
+      "nameFromGlobal": "QAPassengerExitButton",
+      "label": "stock-passenger-exit",
+      "button": "LeftButton",
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "not UnitUsingVehicle(\"player\") and not UnitExists(\"vehicle\") and UnitBuff(\"party1\",(GetSpellInfo(60424)))"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_PASSENGER32_PROOF passenger-exit-received')"
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "timeout": 5,
+      "name": "05-passenger-back-on-foot"
+    },
+    {
+      "op": "peer_cleanup",
+      "timeout": 70,
+      "peer": 0
+    }
+  ]
+}

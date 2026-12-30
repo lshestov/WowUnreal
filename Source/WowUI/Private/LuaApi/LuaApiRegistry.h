@@ -294,6 +294,7 @@ namespace WowLuaApi
     void UpdateCharacterStats(lua_State* L);
     void RegisterGroupApi(lua_State* L);
     void RegisterVehicleApi(lua_State* L);
+    void InstallVehicleSeatMenu(FWowLuaVM& Lua);
     void RegisterVehicleAim(lua_State* L);
     void UpdateVehicleAim(lua_State* L);
     void UpdateVehicleState(lua_State* L);

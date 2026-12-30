@@ -162,6 +162,7 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_MOVE_SPLINE_DONE        = 0x02C9;
     inline constexpr uint16 SMSG_PLAYER_VEHICLE_DATA     = 0x04A7;
     inline constexpr uint16 CMSG_PLAYER_VEHICLE_ENTER    = 0x04A8;
+    inline constexpr uint16 CMSG_CONTROLLER_EJECT_PASSENGER = 0x04A9;
     inline constexpr uint16 SMSG_MOVE_WATER_WALK         = 0x00DE;
     inline constexpr uint16 SMSG_MOVE_LAND_WALK          = 0x00DF;
     inline constexpr uint16 SMSG_MOVE_FEATHER_FALL       = 0x00F2;
@@ -496,7 +497,11 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_WHO                     = 0x0063;
     inline constexpr uint16 MSG_RANDOM_ROLL              = 0x01FB;
     inline constexpr uint16 CMSG_TOGGLE_PVP              = 0x0253;
-    inline constexpr uint16 CMSG_SPIRIT_HEALER_ACTIVATE  = 0x021C;
+    inline constexpr uint16 CMSG_CANCEL_AURA              = 0x0136;
+    inline constexpr uint16 CMSG_AREA_SPIRIT_HEALER_QUERY  = 0x02E2;
+    inline constexpr uint16 CMSG_AREA_SPIRIT_HEALER_QUEUE  = 0x02E3;
+    inline constexpr uint16 SMSG_AREA_SPIRIT_HEALER_TIME   = 0x02E4;
+    inline constexpr uint16 CMSG_SPIRIT_HEALER_ACTIVATE   = 0x021C;
     inline constexpr uint16 SMSG_SPIRIT_HEALER_CONFIRM   = 0x0222;
     inline constexpr uint16 CMSG_ITEM_TEXT_QUERY         = 0x0243;
     inline constexpr uint16 SMSG_ITEM_TEXT_QUERY_RESPONSE = 0x0244;

@@ -23,12 +23,16 @@ FWowPacketHandler::FWowPacketHandler()
     EntityManager.OnEntityDestroyed.AddLambda([this](uint64 Guid)
     {
         if (Guid && Guid == GossipMenu.Guid) CloseGossip();
+        if (Guid == PendingVehiclePassengerEjections.OwnerGuid) ResetVehiclePassengerEjections();
+        else PendingVehiclePassengerEjections.Passengers.Remove(Guid);
     });
+    EntityManager.OnEntityUpdated.AddLambda([this](const FWowEntity& Entity) { ObserveVehiclePassengerEjection(Entity); });
     RegisterItemTextHandlers();
     RegisterTicketHandlers();
     Handlers.Add(WowOpcode::SMSG_SOCKET_GEMS_RESULT, &FWowPacketHandler::HandleSocketGemsResult);
     Handlers.Add(WowOpcode::MSG_RANDOM_ROLL, &FWowPacketHandler::HandleRandomRoll);
     Handlers.Add(WowOpcode::SMSG_SPIRIT_HEALER_CONFIRM, &FWowPacketHandler::HandleSpiritHealerConfirm);
+    Handlers.Add(WowOpcode::SMSG_AREA_SPIRIT_HEALER_TIME, &FWowPacketHandler::HandleAreaSpiritHealerTime);
     Handlers.Add(WowOpcode::SMSG_ITEM_TEXT_QUERY_RESPONSE, &FWowPacketHandler::HandleLetterText);
     // Register handlers
     Handlers.Add(0x02A5,&FWowPacketHandler::HandleForcedReactions);
@@ -537,6 +541,7 @@ void FWowPacketHandler::HandleLoginVerifyWorld(FPacketReader& R)
     CurrentMapId=MapId;
     LastLocalMovementGuid = 0;
     PendingSeatChange = {};
+    ResetVehiclePassengerEjections();
     PendingRideGuid = 0;
     PendingTransportMapTransfer.Reset();
     OnLoginVerifyWorld.Broadcast(MapId, X, Y, Z, O);
@@ -1934,9 +1939,11 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
     CloseItemText();
     ResetMirrorTimers();
     ResetThreatState();
+    ResetAreaSpiritHealer();
     InstanceDifficulty = DynamicDifficulty = 0;
     LastLocalMovementGuid = 0;
     PendingSeatChange = {};
+    ResetVehiclePassengerEjections();
     PendingRideGuid = 0;
     ServerAreaMapId=MapId; ServerZoneId=ServerAreaId=0; WorldStates.Reset(); ++WorldStateRevision;
     // A far teleport replaces visible world objects, while the player,

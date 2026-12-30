@@ -639,6 +639,19 @@ public:
     uint32 SpiritHealerRevision = 0;
     void OfferSpiritHealer(uint64 Guid);
     void AcceptSpiritHealer();
+    struct FWowAreaSpiritHealerState
+    {
+        uint64 Guid = 0;
+        uint32 Revision = 0;
+        double Deadline = 0.;
+        bool bInRange = false;
+    } AreaSpiritHealer;
+    int32 GetAreaSpiritHealerTime() const;
+    bool RequestAreaSpiritHealer(uint64 Guid);
+    bool AcceptAreaSpiritHeal();
+    bool CancelAreaSpiritHeal();
+    void UpdateAreaSpiritHealer();
+    void ResetAreaSpiritHealer();
     void CloseGossip();
 
     void RequestLetterText(uint64 Guid);
@@ -1124,6 +1137,10 @@ public:
     bool RequestVehicleExit();
     bool RequestVehicleSeatStep(bool bNext);
     bool RequestVehicleSeatSwitch(int32 VirtualSeat);
+    // VirtualSeat is zero-based, matching ResolveVehicleVirtualSeat.
+    uint64 GetEjectableVehiclePassenger(int32 VirtualSeat) const;
+    bool RequestVehiclePassengerEject(int32 VirtualSeat, uint64 ExpectedPassengerGuid);
+    void ResetVehiclePassengerEjections();
     void ExpireVehicleSeatChange(double Now);
     const FWowEntity* FindVehicleSeatOccupant(uint64 VehicleGuid, int8 Seat) const;
     const FWowEntity* ResolveVehicleVirtualSeat(const FWowEntity* Unit, int32 VirtualSeat, int8& OutSeat,
@@ -1413,6 +1430,13 @@ private:
         TArray<FSeatRootOrder> RootOrders;
     };
     FVehicleSeatChange PendingSeatChange;
+    struct FPendingVehiclePassengerEjections
+    {
+        uint64 OwnerGuid = 0;
+        uint32 VehicleId = 0;
+        TSet<uint64> Passengers;
+    } PendingVehiclePassengerEjections;
+    void ObserveVehiclePassengerEjection(const FWowEntity& Entity);
     uint64 PendingRideGuid = 0;
     double PendingRideDeadline = 0.0;
     void HandleCancelExpectedRide(FPacketReader& R);
@@ -1766,6 +1790,14 @@ private:
     void HandleCorpseReclaimDelay(FPacketReader& R);
     void HandleResurrectRequest(FPacketReader& R);
     void HandleSpiritHealerConfirm(FPacketReader& R);
+    void HandleAreaSpiritHealerTime(FPacketReader& R);
+    void CloseAreaSpiritHealer();
+    double AreaSpiritGuideDistanceSquared(const FWowPlayerEntity& Player, const FWowEntity* Guide) const;
+    uint64 AreaSpiritHealerPlayer = 0;
+    bool bAreaSpiritHealerQuery = false;
+    bool bAreaSpiritHealerQueueSent = false;
+    bool bAreaSpiritHealerAuraSeen = false;
+    bool bAreaSpiritHealerCancelSent = false;
     void HandleLetterText(FPacketReader& R);
     void SendNextLetterQuery();
     TMap<uint64, FString> LetterTexts;

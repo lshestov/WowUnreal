@@ -539,6 +539,7 @@ namespace WowNpcFlags
     inline constexpr uint32 INNKEEPER       = 0x00010000;
     inline constexpr uint32 BANKER          = 0x00020000;
     inline constexpr uint32 SPIRIT_HEALER   = 0x00004000;
+    inline constexpr uint32 SPIRIT_GUIDE    = 0x00008000;
     inline constexpr uint32 PETITIONER      = 0x00040000;
     inline constexpr uint32 AUCTIONEER      = 0x00200000;
     inline constexpr uint32 STABLEMASTER    = 0x00400000;
@@ -549,7 +550,7 @@ namespace WowNpcFlags
     // Combined mask: any flag that means "talk to me" instead of "attack me"
     inline constexpr uint32 INTERACTABLE = GOSSIP | QUESTGIVER | VENDOR | REPAIR
         | FLIGHTMASTER | TRAINER | TRAINER_CLASS | TRAINER_PROF
-        | INNKEEPER | BANKER | PETITIONER | AUCTIONEER | STABLEMASTER | SPELLCLICK | PLAYER_VEHICLE;
+        | INNKEEPER | BANKER | PETITIONER | AUCTIONEER | STABLEMASTER | SPIRIT_GUIDE | SPELLCLICK | PLAYER_VEHICLE;
 }
 
 namespace WowGameObjectType

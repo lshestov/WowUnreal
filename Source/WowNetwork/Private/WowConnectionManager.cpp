@@ -1902,10 +1902,16 @@ void UWowConnectionManager::SendGossipHello(int64 NpcGuid)
 {
     if (!WorldSocket.IsValid() || State != EWowSessionState::WorldInGame) return;
 
+    const uint64 Guid = static_cast<uint64>(NpcGuid);
+    const auto* Npc = PacketHandler.EntityManager.Find(Guid);
+    if (Npc && (Npc->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::SPIRIT_GUIDE))
+    {
+        PacketHandler.RequestAreaSpiritHealer(Guid);
+        return;
+    }
+
     TArray<uint8> Data;
-    Data.SetNumUninitialized(8);
-    uint64 Guid = static_cast<uint64>(NpcGuid);
-    FMemory::Memcpy(Data.GetData(), &Guid, 8);
+    Data.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
 
     // Use CMSG_GOSSIP_HELLO — the server routes to questgiver/vendor/trainer
     // based on the NPC's flags automatically
@@ -2109,6 +2115,7 @@ void UWowConnectionManager::ResetCharacterState()
     PacketHandler.Calendar = {};
     PacketHandler.ResetLocalSheathRequest();
     PacketHandler.PetActionBar = FWowPetActionBarState();
+    PacketHandler.ResetVehiclePassengerEjections();
     PacketHandler.EntityManager.Clear();
     PacketHandler.EntityManager.LocalPlayerGuid = 0;
     TargetGuid = 0;
@@ -2148,6 +2155,7 @@ void UWowConnectionManager::ResetCharacterState()
     CancelItemSpell();
     PacketHandler.ResetGroupState();
     PacketHandler.ResetChannels();
+    PacketHandler.ResetAreaSpiritHealer();
     PacketHandler.ResetTickets();
     PacketHandler.ResetMapState();
     PacketHandler.ClearInstanceLockWarning();

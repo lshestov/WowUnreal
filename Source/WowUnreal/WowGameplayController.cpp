@@ -4103,9 +4103,15 @@ void AWowGameplayController::InteractWithTarget()
 	if (!TargetEntity->IsUnit()) return;
 	if (ConnectionManager->PacketHandler.GuildBankGuid) ConnectionManager->CloseGuildBank();
 
+	const auto* Unit = static_cast<const FWowUnitEntity*>(TargetEntity);
+	if (Unit->GetNpcFlags() & WowNpcFlags::SPIRIT_GUIDE)
+	{
+		ConnectionManager->SendGossipHello(static_cast<int64>(TargetGuid));
+		return;
+	}
+
 	// A rendered corpse can outlive its loot. Only the current server fields,
 	// not the animation/death cache, decide whether a loot request is valid.
-	const auto* Unit = static_cast<const FWowUnitEntity*>(TargetEntity);
 	if (Unit->GetHealth() <= 0)
 	{
 		if (Unit->IsLootable())

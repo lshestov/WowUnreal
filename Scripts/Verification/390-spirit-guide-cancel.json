@@ -1,0 +1,333 @@
+{
+  "description": "Only for an isolated local test realm configured for one-player Warsong Gulch. Use the owned player's own death and release to verify cancellation across the next wave.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaRace": 1,
+  "qaGm": true,
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnOffset": 4,
+  "qaSpawnStatic": true,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "join-warsong",
+      "direction": "tx",
+      "opcode": "02EE",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 17,
+      "maxBytes": 17
+    },
+    {
+      "name": "release",
+      "direction": "tx",
+      "opcode": "015A",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 1,
+      "maxBytes": 1
+    },
+    {
+      "name": "guide-query",
+      "direction": "tx",
+      "opcode": "02E2",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "guide-time",
+      "direction": "rx",
+      "opcode": "02E4",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "guide-queue",
+      "direction": "tx",
+      "opcode": "02E3",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "no-gossip-queue",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "no-graveyard-offer",
+      "direction": "rx",
+      "opcode": "0222",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "no-direct-revival",
+      "direction": "tx",
+      "opcode": "021C",
+      "minCount": 0,
+      "maxCount": 0,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "clear-waiting-aura",
+      "direction": "tx",
+      "opcode": "0136",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "leave",
+      "direction": "tx",
+      "opcode": "02E1",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 75
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player')==80 and UnitFactionGroup('player')=='Alliance' and not IsInInstance()); SendChatMessage('.gm off','SAY')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1,
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "for i=1,GetNumBattlegroundTypes() do local name,eligible,_,_,id=GetBattlegroundInfo(i); if id==2 then assert(eligible and name=='Warsong Gulch'); QAHealerWS=i end end; assert(QAHealerWS); RequestBattlegroundInstanceInfo(QAHealerWS)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1,
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetBattlefieldStatus(1)=='none'); print('QA_MOVE bg-join'); JoinBattlefield(0,false,false)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldStatus(1)=='confirm' and (function() local popup=StaticPopup_FindVisible('CONFIRM_BATTLEFIELD_ENTRY',1); if popup then QAEnter=popup:GetName()..'Button1'; return true end end)()",
+      "timeout": 55
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAEnter",
+      "label": "accept-solo-warsong",
+      "timeout": 10,
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldStatus(1)=='active' and not IsActiveBattlefieldArena()",
+      "timeout": 65
+    },
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "assert_map",
+      "id": 489,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldInstanceRunTime()>19000 and not UnitBuff('player',(GetSpellInfo(44521)))",
+      "timeout": 145
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and GetBattlefieldStatus(1)=='active' and not UnitIsDeadOrGhost('player')); TargetUnit('player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsUnit('target','player')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitGUID('target')==UnitGUID('player') and UnitName('player'):match('^Uiq[a-z]+$')); print('QA_MOVE bg-self'); SendChatMessage('.die','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsDead('player') and (function() local popup=StaticPopup_FindVisible('DEATH'); if popup and popup.button1:IsEnabled()==1 then QARelease=popup.button1:GetName(); return true end end)()",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE bg-release')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QARelease",
+      "label": "release-owned-player",
+      "timeout": 10,
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitIsGhost('player')",
+      "timeout": 20
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        1415.33,
+        1554.79,
+        343.156
+      ],
+      "tolerance": 6,
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('AREA_SPIRIT_HEAL') and GetAreaSpiritHealerTime()>3 and GetAreaSpiritHealerTime()<=30",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAHealTime=GetAreaSpiritHealerTime(); QAHealAt=GetTime(); function QABgQueued() return UnitBuff('player',(GetSpellInfo(2584))) or UnitDebuff('player',(GetSpellInfo(2584))) end; function QABgTimer() local p=StaticPopup_FindVisible('AREA_SPIRIT_HEAL'); if not p then return nil end; return _G[p:GetName()..'Text']:GetText() end; print('QA_HEAL31_REMAINING '..QAHealTime)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QABgQueued() and QABgTimer() and #QABgTimer()>3",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "01-queued",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAHealText=QABgTimer(); QAHealButton=assert(StaticPopup_FindVisible('AREA_SPIRIT_HEAL')).button1:GetName()"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE bg-cancel')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QAHealButton",
+      "label": "cancel-resurrection",
+      "timeout": 10,
+      "nativeMouse": true
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('AREA_SPIRIT_HEAL') and not QABgQueued() and UnitIsGhost('player')",
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetTime()>=QAHealAt+QAHealTime+2",
+      "timeout": 36
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitIsGhost('player') and not QABgQueued() and not StaticPopup_FindVisible('AREA_SPIRIT_HEAL')); print('QA_HEAL31_CANCELLED')"
+    },
+    {
+      "op": "capture",
+      "name": "03-still-ghost",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE bg-rejoin')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 13116,
+      "includeDead": true,
+      "timeout": 10
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QABgQueued() and StaticPopup_FindVisible('AREA_SPIRIT_HEAL') and GetAreaSpiritHealerTime()>0",
+      "timeout": 9
+    },
+    {
+      "op": "capture",
+      "name": "04-back-in-queue",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitIsDeadOrGhost('player') and UnitHealth('player')>0 and not QABgQueued() and not StaticPopup_FindVisible('AREA_SPIRIT_HEAL')",
+      "timeout": 39
+    },
+    {
+      "op": "capture",
+      "name": "05-alive-again",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE bg-leave'); LeaveBattlefield()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetBattlefieldStatus(1)=='none' and not IsInInstance()",
+      "timeout": 35
+    },
+    {
+      "op": "wait_world",
+      "timeout": 75
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 70
+    },
+    {
+      "op": "assert_map",
+      "id": 0,
+      "timeout": 20
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not UnitIsDeadOrGhost('player') and not StaticPopup_FindVisible('AREA_SPIRIT_HEAL')",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE bg-complete')"
+    }
+  ]
+}

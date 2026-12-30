@@ -346,14 +346,21 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Regions and the frame stack](Docs/InterfaceStatus.md#regions-and-the-frame-stack). Verify the original map debug template and /fstack across hidden frames, levels and strata. See [the receiver audit](Docs/FrameXmlMethods-12340.md) for movie, input language and secure header methods.
 - [x] [Guild information and channel invitations](Docs/InterfaceStatus.md#guild-information-and-channel-invitations). Check both guild commands, join, decline, ignore and the server's acknowledgement behavior.
 - [x] [Closing the Skills tab](Docs/InterfaceStatus.md#closing-the-skills-tab). Verify Close, reopening and switching tabs with unchanged skill ranks and points.
-- [ ] Check the battleground spirit healer window, resurrection queue timer and cancellation against the realm.
+- [x] [Battleground resurrection](Docs/InterfaceStatus.md#resurrection-at-a-battleground-spirit-guide). Check queue entry, timer, cancellation, rejoining and the actual resurrection wave in Warsong Gulch.
+- [ ] Compare the Wintergrasp graveyard implementation with the ordinary battleground queue, including capture of an occupied graveyard.
 - [x] [Calendar holidays](Docs/InterfaceStatus.md#calendar-holidays). Verify the fishing card, event boundaries across the new year and independent weekly and Darkmoon filters.
 - [ ] Compare the separate raid reset rows and holiday display for other region and time settings.
 - [ ] Verify Escape during normal casts, channels and automatic ranged attacks. Check SpellStopCasting results, duplicate private errors and the order of public and private failures.
-- [ ] Check the seat menu and passenger ejection on a player-owned vehicle. Include a passenger seat where the action is unavailable.
+- [x] [Ejecting a vehicle passenger](Docs/InterfaceStatus.md#ejecting-a-vehicle-passenger). Check the driver, passenger and stale seat menu, plus a non-ejectable seat in the editor.
 - [x] [Barber shop and player appearance](Docs/InterfaceStatus.md#barber-shop-and-player-appearance). Check the chair, selection, reset, cancellation, insufficient funds, free and paid purchases and the new appearance after login.
 - [x] [Help, ticket status and Auto-Unstuck](Docs/InterfaceStatus.md#help-ticket-status-and-auto-unstuck). Check retry after a Knowledge Base failure, two server destinations, cooldown, creating, editing and abandoning tickets on a disposable realm.
 - [ ] Check the GM response and survey UI on an isolated realm, the lag reporting controls, and Knowledge Base content if a provider is configured. Keep the error and retry path usable without it.
+- [ ] Verify signed quest charges and PvP warnings in the native quest dialog. Include cancellation, a replaced offer and a normal positive reward.
+- [ ] Check COD when a letter moves to another row, changes to a gift after the confirmation opens and missing mail responses. Check the server's verification of a changed trade offer separately.
+- [ ] Compare the rest icon, XP tooltip and AFK and DND indicators with the independent player flags. Include group members outside of visibility and changes while the friends window is open.
+- [ ] Compare profession tool requirements with the actual inventory, including tools usable for more than one recipe.
+- [ ] Refresh both health bars when the player targets themself. During release in Warsong Gulch the player showed 1 of 9,531 HP while the target bar still looked full. Compare the low-health warning with build 12340 too.
+- [ ] Compare the seated pose of a Human driver on the Chopper with the rider animation and seat records. The left arm points above the handlebar in the still captures, including when both seats are occupied.
 - [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.
 - [x] [Ground spell indicators](Docs/InterfaceStatus.md#ground-spell-indicators) show the radius and range on terrain and inn floors. Compare the pet spell on open ground with a cast by the rock and record the actual server response. Keep vehicle range and liquid surfaces for a separate check.
 - [x] [Main menu performance tooltip](Docs/InterfaceStatus.md#main-menu-performance-tooltip) updates while open and reports sampled Lua usage including a newly loaded addon.

@@ -458,6 +458,28 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
         Client->SendCastSpell(SummonSpell, MasterGuid);
         return true;
     }
+#if !UE_BUILD_SHIPPING
+    if (Action == TEXT("observe_primary_vehicle_seat"))
+    {
+        constexpr uint32 ChopperKit = 318;
+        constexpr int32 PassengerSeat = 1;
+        if ((Slot != PassengerSeat && Slot != -1) || Value != ChopperKit || CharacterGuid == MasterGuid)
+            return false;
+        const auto& Packets = Client->PacketHandler;
+        const auto* Passenger = Packets.EntityManager.GetLocalPlayer();
+        const auto* Driver = Packets.EntityManager.Find(MasterGuid);
+        if (!Passenger || Passenger->Guid != CharacterGuid || !Driver || !Driver->IsPlayer() ||
+            Driver->VehicleId != ChopperKit || !Packets.GroupInfo.FindMember(MasterGuid))
+            return false;
+
+        const auto& Move = Passenger->Movement;
+        const uint64 ExpectedTransport = Slot == PassengerSeat ? MasterGuid : 0;
+        if (Move.TransportGuid != ExpectedTransport || Move.TransportSeat != Slot) return false;
+        UE_LOG(LogTemp, Log, TEXT("QA_PASSENGER32_SEAT %llu %llu %llu %d %u"),
+            CharacterGuid, MasterGuid, Move.TransportGuid, int32(Move.TransportSeat), Driver->VehicleId);
+        return true;
+    }
+#endif
     if (Action == TEXT("ride_primary")) return Client->PacketHandler.RequestSpellClick(MasterGuid);
     if (Action == TEXT("leave_primary_vehicle"))
     {

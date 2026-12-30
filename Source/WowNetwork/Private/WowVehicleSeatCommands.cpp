@@ -7,6 +7,8 @@
 namespace
 {
 constexpr uint32 CanSwitchSeat = 0x04000000;
+constexpr uint32 EjectableSeat = 0x20;
+constexpr uint16 CreatureGuidType = 0xF130;
 
 void AppendSeatTarget(TArray<uint8>& Body, uint64 Guid, uint8 Seat)
 {
@@ -126,4 +128,78 @@ bool FWowPacketHandler::RequestVehicleSeatSwitch(int32 VirtualSeat)
         OnSendPacket.Execute(WowOpcode::CMSG_REQUEST_VEHICLE_SWITCH_SEAT, Body);
     }
     return true;
+}
+
+uint64 FWowPacketHandler::GetEjectableVehiclePassenger(int32 VirtualSeat) const
+{
+    const auto* Owner = EntityManager.GetLocalPlayer();
+    if (!Owner || !Owner->VehicleId || Owner->GetHealth() <= 0 || GetActiveMover() != Owner->Guid || GetRiddenVehicle(Owner))
+        return 0;
+
+    int8 PhysicalSeat = -1;
+    const auto* Base = ResolveVehicleVirtualSeat(Owner, VirtualSeat, PhysicalSeat);
+    // AzerothCore resolves 04A9 on the player's own kit, including while the mount moves.
+    if (Base != Owner) return 0;
+    const auto* Seat = FDbcStore::Get().MapUi().Seat(Owner->VehicleId, PhysicalSeat);
+    if (!Seat || !(Seat->FlagsB & EjectableSeat)) return 0;
+
+    const FWowEntity* Passenger = nullptr;
+    for (const auto& Pair : EntityManager.GetAll())
+    {
+        const auto* Unit = Pair.Value.Get();
+        if (!Unit->IsUnit() || Unit->Movement.TransportGuid != Owner->Guid || Unit->Movement.TransportSeat != PhysicalSeat)
+            continue;
+        // Two movement snapshots may briefly claim the same seat while the realm switches riders.
+        if (Passenger) return 0;
+        Passenger = Unit;
+    }
+    if (!Passenger || !Passenger->Guid || Passenger->Guid == Owner->Guid) return 0;
+    const uint16 GuidType = uint16(Passenger->Guid >> 48);
+    if (Passenger->IsPlayer() ? GuidType != 0 : GuidType != CreatureGuidType) return 0;
+    const auto& Pending = PendingVehiclePassengerEjections;
+    if (Pending.OwnerGuid == Owner->Guid && Pending.VehicleId == Owner->VehicleId && Pending.Passengers.Contains(Passenger->Guid))
+        return 0;
+    return Passenger->Guid;
+}
+
+bool FWowPacketHandler::RequestVehiclePassengerEject(int32 VirtualSeat, uint64 ExpectedPassengerGuid)
+{
+    if (!ExpectedPassengerGuid || !OnSendPacket.IsBound() || GetEjectableVehiclePassenger(VirtualSeat) != ExpectedPassengerGuid)
+        return false;
+
+    const auto* Owner = EntityManager.GetLocalPlayer();
+    auto& Pending = PendingVehiclePassengerEjections;
+    if (Pending.OwnerGuid != Owner->Guid || Pending.VehicleId != Owner->VehicleId)
+    {
+        ResetVehiclePassengerEjections();
+        Pending.OwnerGuid = Owner->Guid;
+        Pending.VehicleId = Owner->VehicleId;
+    }
+    // The realm does not acknowledge the command separately; only a detached passenger or a new kit releases this request.
+    Pending.Passengers.Add(ExpectedPassengerGuid);
+    TArray<uint8> Body;
+    Body.Append(reinterpret_cast<const uint8*>(&ExpectedPassengerGuid), sizeof(ExpectedPassengerGuid));
+    if (OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_CONTROLLER_EJECT_PASSENGER, Body)) return true;
+    Pending.Passengers.Remove(ExpectedPassengerGuid);
+    return false;
+}
+
+void FWowPacketHandler::ObserveVehiclePassengerEjection(const FWowEntity& Entity)
+{
+    auto& Pending = PendingVehiclePassengerEjections;
+    if (Pending.Passengers.IsEmpty()) return;
+    if (Entity.Guid == Pending.OwnerGuid)
+    {
+        if (Entity.VehicleId != Pending.VehicleId || Entity.GetHealth() <= 0)
+            ResetVehiclePassengerEjections();
+    }
+    else if (Entity.Movement.TransportGuid != Pending.OwnerGuid || Entity.Movement.TransportSeat < 0)
+    {
+        Pending.Passengers.Remove(Entity.Guid);
+    }
+}
+
+void FWowPacketHandler::ResetVehiclePassengerEjections()
+{
+    PendingVehiclePassengerEjections = {};
 }

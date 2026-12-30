@@ -1,6 +1,8 @@
 #include "LuaApiRegistry.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
+#include "WowLuaVM.h"
+#include <new>
 #include "Formats/Dbc/DbcStore.h"
 
 uint32 WowLuaApi::ResolveVehicleSeatId(const FWowPacketHandler& Handler, uint64 RiderGuid)
@@ -24,6 +26,53 @@ extern "C" {
 }
 namespace
 {
+FWowPacketHandler* VehicleEjectHandler(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    auto* Connection = Context ? Context->ConnectionManager : nullptr;
+    return Connection && Connection->GetState() == EWowSessionState::WorldInGame ? &Connection->PacketHandler : nullptr;
+}
+
+int32 EjectVehicleSeatIndex(lua_State* L)
+{
+    const lua_Number Index = luaL_checknumber(L, 1);
+    return Index >= 1 && Index <= MAX_int32 ? int32(Index) - 1 : INDEX_NONE;
+}
+
+struct FVehicleEjectSelection
+{
+    uint64 Owner;
+    uint64 Passenger;
+    uint32 VehicleId;
+    int32 Seat;
+};
+
+int CaptureVehiclePassengerEject(lua_State* L)
+{
+    const int32 Seat = EjectVehicleSeatIndex(L);
+    const auto* Handler = VehicleEjectHandler(L);
+    const auto* Owner = Handler ? Handler->EntityManager.GetLocalPlayer() : nullptr;
+    const uint64 Passenger = Owner && Seat != INDEX_NONE ? Handler->GetEjectableVehiclePassenger(Seat) : 0;
+    if (!Passenger)
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    // Store the full GUID in Lua-owned storage rather than converting it to a number.
+    new (lua_newuserdata(L, sizeof(FVehicleEjectSelection))) FVehicleEjectSelection{Owner->Guid, Passenger, Owner->VehicleId, Seat};
+    lua_pushcclosure(L, [](lua_State* S) -> int
+    {
+        const auto* Selection = static_cast<const FVehicleEjectSelection*>(lua_touserdata(S, lua_upvalueindex(1)));
+        auto* CurrentHandler = VehicleEjectHandler(S);
+        const auto* CurrentOwner = CurrentHandler ? CurrentHandler->EntityManager.GetLocalPlayer() : nullptr;
+        if (CurrentOwner && Selection && CurrentOwner->Guid == Selection->Owner && CurrentOwner->VehicleId == Selection->VehicleId)
+            CurrentHandler->RequestVehiclePassengerEject(Selection->Seat, Selection->Passenger);
+        return 0;
+    }, 1);
+    return 1;
+}
+
 struct FVehicleView
 {
     const FWowEntity* Rider = nullptr;
@@ -144,6 +193,22 @@ void WowLuaApi::NotifyGroupVehicleSeat(FWowLuaContext& Context, const FString& T
 void WowLuaApi::RegisterVehicleApi(lua_State* L)
 {
     RegisterVehicleAim(L);
+    lua_register(L, "CanEjectPassengerFromSeat", [](lua_State* S) -> int
+    {
+        const int32 Seat = EjectVehicleSeatIndex(S);
+        const auto* Handler = VehicleEjectHandler(S);
+        lua_pushboolean(S, Handler && Seat != INDEX_NONE && Handler->GetEjectableVehiclePassenger(Seat));
+        return 1;
+    });
+    lua_register(L, "EjectPassengerFromSeat", [](lua_State* S) -> int
+    {
+        const int32 Seat = EjectVehicleSeatIndex(S);
+        if (auto* Handler = VehicleEjectHandler(S); Handler && Seat != INDEX_NONE)
+            if (const uint64 Passenger = Handler->GetEjectableVehiclePassenger(Seat))
+                Handler->RequestVehiclePassengerEject(Seat, Passenger);
+        return 0;
+    });
+    lua_register(L, "IdleWowCaptureVehiclePassengerEject", CaptureVehiclePassengerEject);
     lua_register(L,"UnitInVehicle",[](lua_State* S)->int {if (RiderState(S,false)) lua_pushinteger(S,1); else lua_pushnil(S); return 1;});
     lua_register(L,"UnitUsingVehicle",[](lua_State* S)->int {if (RiderState(S,true)) lua_pushinteger(S,1); else lua_pushnil(S); return 1;});
     lua_register(L,"UnitHasVehicleUI",[](lua_State* S)->int {
@@ -237,6 +302,39 @@ void WowLuaApi::RegisterVehicleApi(lua_State* L)
     });
 }
 
+void WowLuaApi::InstallVehicleSeatMenu(FWowLuaVM& Lua)
+{
+    Lua.ExecuteString(TEXT(R"LUA(
+        local menu = VehicleSeatIndicatorDropDown
+        local stockClick = VehicleSeatIndicatorButton_OnClick
+        local capture = IdleWowCaptureVehiclePassengerEject
+        if not menu or type(stockClick) ~= "function" or type(capture) ~= "function" then return end
+
+        VehicleSeatIndicatorButton_OnClick = function(self, button, ...)
+            if button == "RightButton" then
+                local seat = self.virtualID
+                local ejectPassenger = capture(seat)
+                if ejectPassenger then
+                    ToggleDropDownMenu(1, seat, menu, self:GetName(), 0, -5, ejectPassenger)
+                    return
+                end
+            end
+            return stockClick(self, button, ...)
+        end
+
+        menu.initialize = function(_, level, ejectPassenger)
+            if level ~= 1 or type(ejectPassenger) ~= "function" then return end
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = EJECT_PASSENGER
+            info.func = function()
+                ejectPassenger()
+                PlaySound("UChatScrollButton")
+            end
+            UIDropDownMenu_AddButton(info)
+        end
+    )LUA"), TEXT("=vehicle_passenger_eject_menu"));
+}
+
 void WowLuaApi::UpdateVehicleState(lua_State* L)
 {
     auto* C=GetContext(L);
@@ -302,6 +400,7 @@ void WowLuaApi::UpdateVehicleState(lua_State* L)
 }
 #else
 void WowLuaApi::RegisterVehicleApi(lua_State*) {}
+void WowLuaApi::InstallVehicleSeatMenu(FWowLuaVM&) {}
 void WowLuaApi::UpdateVehicleState(lua_State*) {}
 void WowLuaApi::NotifyGroupVehicleSeat(FWowLuaContext&, const FString&, uint32) {}
 #endif

@@ -515,12 +515,14 @@ private:
     friend class FIdleWowPartyInvitePacketTest;
     friend class FWowPetActionBarEditingTest;
     friend class FWowStockMovementCommandsTest;
+    friend class FWowVehiclePassengerUiTest;
     friend class FWowBagItemOpeningTest;
     friend class FIdleWowGuildBankLogRefreshTest;
     friend class FIdleWowGuildBankAdministrationTest;
     friend class FWowQuestWorldItemTargetTest;
     friend class FWowDuelCommandsTest;
     friend class FWowAutoUnstuckTest;
+    friend class FWowAreaSpiritHealerUiTest;
     friend class FWowAutoSelfCastTest;
     friend class FWowPlayerActionPickupTest;
     friend class FWowCompanionActionPickupTest;

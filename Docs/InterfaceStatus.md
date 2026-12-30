@@ -1226,6 +1226,74 @@ fragments now reports 170 globals without functions, down from 183.
 This includes conditional calls and optional services. A working
 failure callback for a missing service counts as a function here.
 
+### Resurrection at a battleground spirit guide
+
+The original interface automatically joins the queue after receiving a
+server timer. The client looks for a friendly guide within 20 yards
+while the player is a ghost and keeps the selected guide up to 22
+yards. It validates the returned GUID before raising the event.
+A matching timer only opens a dialog. Aura 2584 confirms that the
+realm actually added the player. A duplicate timer cannot extend a
+wave. When the character comes back to life, the client asks
+the realm to remove the waiting aura once, even if the countdown
+already reached zero. The separate spirit healer at an ordinary graveyard still uses
+its own resurrection offer and confirmation.
+
+[389](../Scripts/Verification/389-spirit-guide-warsong.json) and
+[390](../Scripts/Verification/390-spirit-guide-cancel.json) require
+an isolated test realm with one-player battleground testing enabled
+and a 15-second preparation time. The owned Alliance player enters
+Warsong Gulch through the stock invitation, dies after preparation
+and releases at the main graveyard. Compare the countdown with the
+actual wave. In the cancellation case, verify that the character
+remains a ghost after the wave, then interact again with the same
+guide and wait for resurrection. The editor also exercises crossing
+the distance thresholds, unmatched replies and cancellation before
+the waiting aura arrives. Wintergrasp uses a different server
+queue and still needs its own live check.
+
+### Ejecting a vehicle passenger
+
+[391](../Scripts/Verification/391-vehicle-passenger-eject.json) uses
+two disposable group members. Check the indicator on the owner's
+Chopper first with an empty seat and then with a passenger. The
+owner's menu holds the exact passenger GUID, vehicle and seat until
+the action is selected. A voluntary exit invalidates an old menu.
+After the players switch roles, the passenger can leave and has no
+eject action. The test peer observes its own transport GUID and
+seat at both arrivals and both departures.
+
+The realm accepts the eight-byte passenger GUID on the player's own
+vehicle kit. The client checks the DBC seat flag and current occupant
+again when submitting. There is no separate acknowledgement. A second
+request for the same passenger stays blocked until the realm reports
+a departure or a kit change. The editor covers two different seat
+layouts, a non-ejectable seat and a nested vehicle. The live check
+uses the stationary Chopper.
+
+### Remaining direct calls after the vehicle and spirit guide checks
+
+The same 2,796 source fragments contain 17,019 direct calls to 3,957
+names. Of the 289 globals in the first classified list, 165 still
+lack functions in this HUD snapshot. Their original classifications
+are useful for choosing tests.
+
+| Original caller classification | Names |
+| --- | ---: |
+| Requires another service or feature | 77 |
+| Uses a different route in this client | 49 |
+| Outside the current Windows sample | 25 |
+| Conditional on a specific interaction | 8 |
+| Lua callbacks | 5 |
+| Missing gameplay feature | 1 |
+
+The eight conditional names concern the old mail money fields, skill
+points and forced exit. The last feature in this classification is
+lag reporting. Separate checks of actual controls are still necessary.
+A registered function may return a constant. A native panel may also
+have functional defects even if it bypasses all of the original Lua
+calls.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and
