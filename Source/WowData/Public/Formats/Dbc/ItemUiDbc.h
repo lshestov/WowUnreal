@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 class FMpqManager;
 
 /** Client-side item labels, vendor token costs and durability prices from 12340 DBCs. */
@@ -39,6 +40,10 @@ public:
     const FString* PageMaterialName(uint32 Id) const { return PageMaterials.Find(Id); }
     struct FTotemCategory { FString Name; uint32 Type = 0; uint32 Mask = 0; };
     const FTotemCategory* TotemCategory(uint32 Id) const { return TotemCategories.Find(Id); }
+    // One item's DBC compatibility. AzerothCore also checks the item's skill requirement when casting.
+    bool MatchesTotemCategory(uint32 ItemCategoryId, uint32 RequiredCategoryId) const;
+    // Build 12340 combines masks from carried items of the required category type.
+    bool MatchesTotemCategory(TConstArrayView<uint32> ItemCategoryIds, uint32 RequiredCategoryId) const;
     const FString* TotemCategoryName(uint32 Id) const
     {
         const auto* Category = TotemCategory(Id);

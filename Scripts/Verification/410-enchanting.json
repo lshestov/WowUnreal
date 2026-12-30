@@ -1,0 +1,527 @@
+{
+  "description": "Learn Enchanting on a disposable character. Cancel targeting through Escape and window close, check the realm refusal without a rod and make the rod while an enchant is pending. Apply Minor Health to the same bracers, inspect the permanent enchant, cancel replacement and verify no scroll or second charge.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9463.28,
+    "y": 64.49,
+    "z": 56.5,
+    "facing": 0
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "no-trainer-purchase",
+      "direction": "tx",
+      "opcode": "01B2",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "enchant-total-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 3,
+      "maxCount": 3
+    },
+    {
+      "name": "enchant-cancel-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-cancel"
+    },
+    {
+      "name": "enchant-norod-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-norod"
+    },
+    {
+      "name": "enchant-refused-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "enchant-refused",
+      "minBytes": 12,
+      "maxBytes": 19
+    },
+    {
+      "name": "enchant-refused-0130",
+      "direction": "rx",
+      "opcode": "0130",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "enchant-refused",
+      "minBytes": 10,
+      "maxBytes": 14
+    },
+    {
+      "name": "enchant-refused-0166",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-refused"
+    },
+    {
+      "name": "enchant-rod-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "enchant-rod",
+      "minBytes": 10,
+      "maxBytes": 10
+    },
+    {
+      "name": "enchant-rod-0166",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "enchant-rod",
+      "minBytes": 45
+    },
+    {
+      "name": "enchant-applied-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "enchant-applied",
+      "minBytes": 12,
+      "maxBytes": 19
+    },
+    {
+      "name": "enchant-applied-0130",
+      "direction": "rx",
+      "opcode": "0130",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-applied"
+    },
+    {
+      "name": "enchant-applied-0166",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-applied"
+    },
+    {
+      "name": "enchant-replace-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-replace"
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 35
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9463.28,
+        64.49,
+        56.5
+      ],
+      "tolerance": 1.5,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player') == 10 and not UnitIsDeadOrGhost('player'))\nassert(GetItemCount(10940) == 0 and GetItemCount(6218) == 0 and GetItemCount(2853) == 0)\nQAEnchantErrors = {}\nlocal listener = CreateFrame('Frame')\nlistener:RegisterEvent('UI_ERROR_MESSAGE')\nlistener:SetScript('OnEvent', function(_, _, message)\n    if type(message) == 'string' then\n        QAEnchantErrors[message] = (QAEnchantErrors[message] or 0) + 1\n    end\nend)\n\nfunction QAEnchantCommand(command)\n    ClearTarget()\n    assert(UnitName('player'):match('^Uiq[a-z]+$') and not UnitExists('target'))\n    SendChatMessage(command, 'SAY')\nend\n\n\nfunction QAEnchantRow(spell)\n    if not TradeSkillFrame or not TradeSkillFrame:IsVisible() then return end\n    for i = 1, GetNumTradeSkills() do\n        if GetTradeSkillInfo(i) == GetSpellInfo(spell) then return i end\n    end\nend\n\nfunction QAEnchantLink()\n    for i = 1, GetContainerNumSlots(0) do\n        if GetContainerItemID(0, i) == 2853 then\n            return GetContainerItemLink(0, i), i\n        end\n    end\nend\n\nfunction QAEnchantState(ready, dust, expectedEnchant)\n    local row = QAEnchantRow(7418)\n    if not row or GetTradeSkillSelectionIndex() ~= row or TradeSkillFrame.selectedSkill ~= row then return false end\n    local name, rank, max = GetTradeSkillLine()\n    if name ~= 'Enchanting' or rank < 1 or max ~= 75 then return false end\n    local recipe, _, count, _, verb = GetTradeSkillInfo(row)\n    if verb ~= 'Enchant' or count ~= dust or recipe ~= TradeSkillSkillName:GetText() then return false end\n    if TradeSkillCreateButton:GetText() ~= verb or not TradeSkillCreateButton:IsVisible()\n        or TradeSkillCreateAllButton:IsVisible() or TradeSkillInputBox:IsVisible() then return false end\n    local link, slot = QAEnchantLink()\n    if not link or tonumber(link:match('item:2853:(%d+):')) ~= expectedEnchant or slot ~= QAEnchantSlot then return false end\n    if GetTradeSkillItemLink(row) or not GetTradeSkillIcon(row) or GetItemCount(38679) ~= 0 then return false end\n    if GetItemCount(10940) ~= dust or GetItemCount(6218) ~= (ready and (dust == 3 and 1 or 2) or 0) then return false end\n    local reagent, _, required, held = GetTradeSkillReagentInfo(row, 1)\n    if reagent ~= 'Strange Dust' or required ~= 1 or held ~= dust then return false end\n    local tool, available = GetTradeSkillTools(row)\n    if tool ~= 'Runed Copper Rod' or available ~= (ready and 1 or nil) then return false end\n    local expected = ready and tool or RED_FONT_COLOR_CODE..tool..FONT_COLOR_CODE_CLOSE\n    return TradeSkillRequirementText:GetText() == expected and GetTradeskillRepeatCount() == 1\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.learn 7411')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(7411) and FindSpellBookSlotByID(7411)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(7418) then QAEnchantCommand('.learn 7418') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(7418)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(7421) then QAEnchantCommand('.learn 7421') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(7421)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 10940 3')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(10940)==3 and GetItemInfo(10940)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 2853 1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2853)==1 and GetItemInfo(2853)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 2851 1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2851)==1 and GetItemInfo(2851)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 6217 1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(6217)==1 and GetItemInfo(6217)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 10938 1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(10938)==1 and GetItemInfo(10938)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.gm off')"
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantSlot = assert(select(2, QAEnchantLink())); assert(not SpellIsTargeting())"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE enchant-norod')"
+    },
+    {
+      "op": "lua",
+      "code": "CastSpell(assert(FindSpellBookSlotByID(7411)), 'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAEnchantRow(7418) and QAEnchantRow(7421)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrame_SetSelection(assert(QAEnchantRow(7418)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAEnchantState(false, 3, 0)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantErrors = {}"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAEnchantErrors[format(SPELL_FAILED_TOTEM_CATEGORY, 'Runed Copper Rod')]==1 and not SpellIsTargeting() and QAEnchantState(false, 3, 0)",
+      "timeout": 14
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "01-enchant-before-rod"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE enchant-tools')"
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 6218 1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAEnchantState(true, 3, 0)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE enchant-cancel')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and SpellCanTargetItem() == 1 and GetTradeskillRepeatCount() == 1",
+      "timeout": 14
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellIsTargeting() and QAEnchantState(true, 3, 0)",
+      "timeout": 14
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and SpellCanTargetItem() == 1 and GetTradeskillRepeatCount() == 1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "CloseTradeSkill()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsVisible() and not SpellIsTargeting() and GetItemCount(10940)==3",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "CastSpell(assert(FindSpellBookSlotByID(7411)), 'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAEnchantRow(7418) and QAEnchantRow(7421)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrame_SetSelection(assert(QAEnchantRow(7418)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAEnchantState(true, 3, 0)",
+      "timeout": 14
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and SpellCanTargetItem() == 1 and GetTradeskillRepeatCount() == 1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE enchant-refused')"
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantErrors = {}; SpellTargetItem(2851)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "next(QAEnchantErrors) ~= nil and not SpellIsTargeting() and QAEnchantState(true, 3, 0) and GetItemCount(2851)==1",
+      "timeout": 14
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "02-refused-belt"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE enchant-rod')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and SpellCanTargetItem() == 1 and GetTradeskillRepeatCount() == 1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantErrors = {}; TradeSkillFrame_SetSelection(assert(QAEnchantRow(7421)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeSkillCreateAllButton:IsVisible() and TradeSkillCreateButton:GetText()==CREATE and select(3, GetTradeSkillInfo(QAEnchantRow(7421)))==1",
+      "timeout": 14
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellIsTargeting() and GetItemCount(6218)==2 and GetItemCount(6217)==0 and GetItemCount(10938)==0 and GetItemCount(10940)==2",
+      "timeout": 22
+    },
+    {
+      "op": "lua",
+      "code": "assert(next(QAEnchantErrors)==nil); TradeSkillFrame_SetSelection(assert(QAEnchantRow(7418)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAEnchantState(true, 2, 0)",
+      "timeout": 14
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "03-enchant-ready"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and SpellCanTargetItem() == 1 and GetTradeskillRepeatCount() == 1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE enchant-applied')"
+    },
+    {
+      "op": "lua",
+      "code": "PickupContainerItem(0, QAEnchantSlot)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellIsTargeting() and QAEnchantState(true, 1, 41)",
+      "timeout": 22
+    },
+    {
+      "op": "lua",
+      "code": "assert(next(QAEnchantErrors)==nil and GetItemCount(2853)==1)"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "04-enchanted-bracers"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE enchant-replace')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and SpellCanTargetItem() == 1 and GetTradeskillRepeatCount() == 1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "PickupContainerItem(0, QAEnchantSlot)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "StaticPopup_FindVisible('REPLACE_ENCHANT') and SpellCanTargetItem()==1",
+      "timeout": 14
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "05-confirm-replace"
+    },
+    {
+      "op": "lua",
+      "code": "local p=assert(StaticPopup_FindVisible('REPLACE_ENCHANT')); assert(_G[p:GetName()..'Button2']):Click(); SpellStopTargeting()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_FindVisible('REPLACE_ENCHANT') and not SpellIsTargeting() and QAEnchantState(true, 1, 41)",
+      "timeout": 14
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCancelButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsVisible() and GetItemCount(10940)==1 and GetItemCount(38679)==0",
+      "timeout": 14
+    }
+  ]
+}

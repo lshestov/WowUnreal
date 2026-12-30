@@ -406,10 +406,18 @@ bool FSpellDbc::Load(const FDbcParser& Parser)
         E.RangeIndex = Parser.GetUInt(i, 46);
         E.Speed = Parser.GetFloat(i, 47);
         E.StackAmount = Parser.GetUInt(i, 49);
+        for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(E.TotemItems); ++Slot)
+            E.TotemItems[Slot] = Parser.GetUInt(i, 50 + Slot);
         for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(E.Reagent); ++Slot)
         {
             E.Reagent[Slot] = int32(Parser.GetUInt(i, 52 + Slot));
             E.ReagentCount[Slot] = Parser.GetUInt(i, 60 + Slot);
+        }
+        if (Parser.GetFieldCount() > 70)
+        {
+            E.EquippedItemClass = static_cast<int32>(Parser.GetUInt(i, 68));
+            E.EquippedItemSubClassMask = Parser.GetUInt(i, 69);
+            E.EquippedItemInventoryTypeMask = Parser.GetUInt(i, 70);
         }
 
         const uint32 RequiredVision = Parser.GetUInt(i, 221);
@@ -458,6 +466,7 @@ bool FSpellDbc::Load(const FDbcParser& Parser)
         E.DmgClass = Parser.GetUInt(i, 213);
         for (int32 Category = 0; Category < 2; ++Category)
             E.RequiredTotemCategories[Category] = Parser.GetUInt(i, 222 + Category);
+        E.RequiredAreaGroupId = static_cast<int32>(Parser.GetUInt(i, 224));
         E.SchoolMask = Parser.GetUInt(i, 225);
         if (Parser.GetFieldCount() > 226) E.RuneCostId = Parser.GetUInt(i, 226);
         if (Parser.GetFieldCount() > 227) E.MissileId = Parser.GetUInt(i, 227);

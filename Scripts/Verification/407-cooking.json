@@ -1,0 +1,328 @@
+{
+  "description": "Disposable Goldshire cook. With enough meat, the stock Cooking Fire requirement stays normal outside its range, but the server rejects the cast. Use a permanent Cozy Fire and consume one Stringy Wolf Meat to make one Charred Wolf Meat.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9463.28,
+    "y": 64.49,
+    "z": 56.5,
+    "facing": 0
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "no-trainer-purchase",
+      "direction": "tx",
+      "opcode": "01B2",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cooking-book-far-local-only",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "cooking-book-far"
+    },
+    {
+      "name": "cooking-far-request",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cooking-far",
+      "minBytes": 10,
+      "maxBytes": 10
+    },
+    {
+      "name": "cooking-far-private-failure",
+      "direction": "rx",
+      "opcode": "0130",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cooking-far",
+      "minBytes": 10,
+      "maxBytes": 10
+    },
+    {
+      "name": "cooking-far-no-product",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "cooking-far"
+    },
+    {
+      "name": "cooking-book-hearth-local-only",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "cooking-book-hearth"
+    },
+    {
+      "name": "cooking-hearth-request",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cooking-hearth",
+      "minBytes": 10,
+      "maxBytes": 10
+    },
+    {
+      "name": "cooking-hearth-product",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "cooking-hearth",
+      "minBytes": 45
+    },
+    {
+      "name": "cooking-hearth-no-cast-failed",
+      "direction": "rx",
+      "opcode": "0130",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "cooking-hearth"
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 35
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9463.28,
+        64.49,
+        56.5
+      ],
+      "tolerance": 1.5,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitIsDeadOrGhost('player'))\nQA38Errors = {}\nlocal listener = CreateFrame('Frame')\nlistener:RegisterEvent('UI_ERROR_MESSAGE')\nlistener:SetScript('OnEvent', function(_, _, message)\n    if type(message) == 'string' then\n        QA38Errors[message] = (QA38Errors[message] or 0) + 1\n    end\nend)\n\nfunction QA38Command(command)\n    ClearTarget()\n    assert(UnitName('player'):match('^Uiq') and not UnitExists('target'))\n    SendChatMessage(command, 'SAY')\nend\n\nfunction QA38Rank(profession)\n    for i = 1, GetNumSkillLines() do\n        local name, _, _, rank, _, _, maximum = GetSkillLineInfo(i)\n        if name == profession then return rank, maximum end\n    end\nend\n\nfunction QA38Recipe(spell)\n    local expected = GetSpellInfo(spell)\n    for i = 1, GetNumTradeSkills() do\n        local name, kind = GetTradeSkillInfo(i)\n        if name == expected and kind ~= 'header' then return i end\n    end\nend\n\nfunction QA38Link(link, item)\n    return type(link) == 'string' and tonumber(link:match('item:(%d+)')) == item\nend\n\nfunction QA38RecipeReady(profession, spell, product, reagents, available)\n    if not TradeSkillFrame or not TradeSkillFrame:IsVisible() then return false end\n    local row = QA38Recipe(spell)\n    if not row then return false end\n    local name, rank, maximum = GetTradeSkillLine()\n    if name ~= profession or rank ~= QA38Rank(profession) or maximum ~= 75 then return false end\n    if select(3, GetTradeSkillInfo(row)) ~= available then return false end\n    if not QA38Link(GetTradeSkillItemLink(row), product) then return false end\n    local low, high = GetTradeSkillNumMade(row)\n    if low ~= 1 or high ~= 1 or GetTradeSkillNumReagents(row) ~= #reagents then return false end\n    for slot, reagent in ipairs(reagents) do\n        local id, count, owned = unpack(reagent)\n        local reagentName, _, required, held = GetTradeSkillReagentInfo(row, slot)\n        if reagentName ~= GetItemInfo(id) or required ~= count or held ~= owned\n            or not QA38Link(GetTradeSkillReagentItemLink(row, slot), id) then\n            return false\n        end\n    end\n    return row\nend\n\nfunction QA38ToolsMatch(row, expected, ...)\n    if select('#', ...) ~= #expected * 2 then return false end\n    for i, tool in ipairs(expected) do\n        local name, enabled = select(i * 2 - 1, ...)\n        if name ~= tool[1] then return false end\n        if tool[2] then\n            if enabled ~= 1 and enabled ~= true then return false end\n        elseif enabled ~= nil then\n            return false\n        end\n    end\n    return true\nend\n\nfunction QA38Tools(spell, expected)\n    local row = QA38Recipe(spell)\n    return row and QA38ToolsMatch(row, expected, GetTradeSkillTools(row))\n        and TradeSkillRequirementText:GetText() == BuildColoredListString(GetTradeSkillTools(row))\nend\n\nfunction QA38Selected()\n    local row = GetTradeSkillSelectionIndex()\n    return row and row > 0 and row == TradeSkillFrame.selectedSkill\nend\n\nfunction QA38Enabled()\n    if not TradeSkillCreateButton then return false end\n    local enabled = TradeSkillCreateButton:IsEnabled()\n    return enabled == 1 or enabled == true\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".learn 2550\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(2550) and QA38Rank('Cooking')==1 and select(2,QA38Rank('Cooking'))==75",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(2538) then QA38Command('.learn 2538') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(2538) and FindSpellBookSlotByID(2550) and QA38Rank('Cooking')==1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".additem 2672 1\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2672)==1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cooking-book-far')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not TradeSkillFrame or not TradeSkillFrame:IsVisible()); CastSpell(assert(FindSpellBookSlotByID(2550)), 'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeSkillFrame and TradeSkillFrame:IsVisible() and GetTradeSkillLine()=='Cooking' and QA38Recipe(2538)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrame_SetSelection(assert(QA38Recipe(2538)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38Selected() and TradeSkillFrameTitleText:GetText()==format(TRADE_SKILL_TITLE,'Cooking') and TradeSkillSkillName:GetText()==GetSpellInfo(2538)",
+      "timeout": 14
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38RecipeReady('Cooking',2538,2679,{{2672,1,1}},1) and QA38Tools(2538,{{\"Cooking Fire\",true}}) and QA38Selected() and GetItemCount(2679)==0 and QA38Enabled() and GetItemCount(2672)==1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(TradeSkillRequirementLabel:IsVisible() and TradeSkillRequirementText:IsVisible()); assert(TradeSkillRequirementText:GetText():find('Cooking Fire',1,true))"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Errors = {}"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cooking-far')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "((QA38Errors[format(SPELL_FAILED_REQUIRES_SPELL_FOCUS,'Cooking Fire')] or 0)==1) and QA38RecipeReady('Cooking',2538,2679,{{2672,1,1}},1) and QA38Tools(2538,{{\"Cooking Fire\",true}}) and QA38Selected() and GetItemCount(2679)==0 and QA38Enabled() and GetItemCount(2672)==1",
+      "timeout": 22
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "01-cooking-requires-fire"
+    },
+    {
+      "op": "lua",
+      "code": "CloseTradeSkill()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsVisible()",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cooking-prepare-hearth')"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".go xyz -9462.30 17.63 57.86 0 0\")"
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9462.3,
+        17.63,
+        57.86
+      ],
+      "tolerance": 0.9,
+      "timeout": 25
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 18
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9462.3,
+        17.63,
+        57.86
+      ],
+      "tolerance": 0.9,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cooking-book-hearth')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not TradeSkillFrame or not TradeSkillFrame:IsVisible()); CastSpell(assert(FindSpellBookSlotByID(2550)), 'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeSkillFrame and TradeSkillFrame:IsVisible() and GetTradeSkillLine()=='Cooking' and QA38Recipe(2538)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrame_SetSelection(assert(QA38Recipe(2538)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38Selected() and TradeSkillFrameTitleText:GetText()==format(TRADE_SKILL_TITLE,'Cooking') and TradeSkillSkillName:GetText()==GetSpellInfo(2538)",
+      "timeout": 14
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38RecipeReady('Cooking',2538,2679,{{2672,1,1}},1) and QA38Tools(2538,{{\"Cooking Fire\",true}}) and QA38Selected() and GetItemCount(2679)==0 and QA38Enabled() and GetItemCount(2672)==1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(TradeSkillRequirementLabel:IsVisible() and TradeSkillRequirementText:IsVisible()); assert(TradeSkillRequirementText:GetText():find('Cooking Fire',1,true))"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "02-cooking-by-cozy-fire"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Errors = {}"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cooking-hearth')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38RecipeReady('Cooking',2538,2679,{{2672,1,0}},0) and QA38Tools(2538,{{\"Cooking Fire\",true}}) and QA38Selected() and GetItemCount(2679)==1 and not QA38Enabled() and GetItemCount(2672)==0",
+      "timeout": 22
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "03-charred-wolf-meat-no-reagents"
+    },
+    {
+      "op": "lua",
+      "code": "assert(next(QA38Errors)==nil)"
+    },
+    {
+      "op": "lua",
+      "code": "CloseTradeSkill()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsVisible()",
+      "timeout": 14
+    }
+  ]
+}

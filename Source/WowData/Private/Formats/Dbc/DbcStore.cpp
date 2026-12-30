@@ -126,6 +126,9 @@ bool FDbcStore::LoadAll(FMpqManager& Mpq)
         }
     }
 
+    if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\AreaGroup.dbc"), Parser) && AreaTableDbc.LoadAreaGroups(Parser))
+        ++Loaded;
+
     if (LoadSingleDbc(Mpq, TEXT("DBFilesClient\\Light.dbc"), Parser))
     {
         LightDbc.Load(Parser,&MapDbc);

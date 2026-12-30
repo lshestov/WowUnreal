@@ -1533,6 +1533,23 @@ client queued the report. AzerothCore does not send an acknowledgement.
   length, field order, a map change, stale network coordinates, invalid
   inputs, missing player and stopped or missing sockets.
 
+## Profession windows, tools and enchanting
+
+An opener now identifies a skill through SkillLineAbility. The frame uses its own rank, known trade spells and localized labels. Switching to another profession resets the selection, search and slot filter. Using the same profession again closes it. A recipe with an item target uses its skill's verb and the item cursor, even when the spell record also contains the ID of a scroll.
+
+The reference for these checks is build 12340, particularly TradeSkillFrame, Spell_C_HaveSpellTokens and the stock TradeSkillFrame_SetSelection. A station or area describes a location. Its label stays white and the server decides whether the player is in range. The original interface counts crafts from consumable reagents. It colors each missing tool red and reports the first missing one before sending a cast. The native FontString now compares the source markup so changing a red requirement back to normal updates the screen even when the letters stay the same.
+
+| Windows client check | Observed result |
+| --- | --- |
+| [Blacksmithing](../Scripts/Verification/406-blacksmithing.json) and [Cooking](../Scripts/Verification/407-cooking.json) | The realm refused 2663 far from an anvil and 2538 far from a fire. Copper Bracers and Charred Wolf Meat arrived at the corresponding Goldshire stations. |
+| [Engineering](../Scripts/Verification/408-engineering.json) | With just the hammer the error named the missing spanner. Two separate tools and one Gnomish Army Knife each produced a Copper Modulator. |
+| [Jewelcrafting](../Scripts/Verification/409-jewelcrafting.json) | The exact kit 20815 changed color without reopening the frame. Two of four Bronze Bars became one Bronze Setting. The kit remained in the bag. |
+| [Enchanting](../Scripts/Verification/410-enchanting.json) | Escape, closing the window and making a rod cancelled the targeting cursor. The realm refused a belt. Applying 7418 to the bracers wrote enchant 41, consumed one dust and produced no scroll. Cancelling replacement preserved both the enchant and the remaining dust. |
+| [Switching professions](../Scripts/Verification/411-profession-switch.json) | A smith at 75 selected Wrist from the slot menu, searched for Bracers and switched to Cooking at 36 and back. The stock panel restored the learned recipes and closed on the next use. |
+| [First Aid](../Scripts/Verification/192-first-aid-single-and-batch.json) and [tooltips](../Scripts/Verification/256-recipe-tooltips.json) | One bandage followed by a batch of three each received a server item notification. The output and reagent tooltips retained their own quantities. |
+
+The editor checks include WowUnreal.Hud.ProfessionTools, FirstAid, ProfessionTooltips and StockInlineLabels. The client scenarios use temporary characters on a disposable realm. They do not cover every recipe, linked views, vellum or every locale.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

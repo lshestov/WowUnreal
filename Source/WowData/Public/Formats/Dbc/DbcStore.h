@@ -57,6 +57,7 @@ public:
     bool LoadAll(FMpqManager& Mpq);
     void LoadDeferred(FMpqManager& Mpq);
     const FItemUiDbc& ItemUi() const { return ItemUiDbc; }
+    const FString* RequiredAreaName(int32 AreaGroupId) const { return AreaTableDbc.RequiredAreaName(AreaGroupId); }
     uint32 SummonSlot(uint32 Id) const {const auto* Slot=SummonSlots.Find(Id); return Slot?*Slot:0;}
     float StatRatio(FName Table,uint32 Id) const { const auto* Values=StatRatios.Find(Table); const auto* Value=Values?Values->Find(Id):nullptr; return Value?*Value:0.f; }
     struct FTitle { uint32 Mask=0; FString Male,Female; };

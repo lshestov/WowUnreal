@@ -45,8 +45,12 @@ struct FSpellDbcEntry
     uint32 RangeIndex;
     float Speed;
     uint32 StackAmount;
+    uint32 TotemItems[2] = {};
     int32 Reagent[8] = {};
     uint32 ReagentCount[8] = {};
+    int32 EquippedItemClass = -1;
+    uint32 EquippedItemSubClassMask = 0;
+    uint32 EquippedItemInventoryTypeMask = 0;
     uint32 ProcChance, ProcCharges, MaxAffectedTargets;
     uint32 Effect[3];
     int32 EffectBasePoints[3];
@@ -84,6 +88,7 @@ struct FSpellDbcEntry
     uint32 SpellFamilyFlags[3] = {};
     uint32 DmgClass;
     uint32 RequiredTotemCategories[2] = {};
+    int32 RequiredAreaGroupId = 0;
     uint32 SchoolMask;
     uint32 RuneCostId = 0;
     uint32 MissileId = 0;

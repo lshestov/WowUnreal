@@ -3070,7 +3070,17 @@ bool FHudInlineLabels::RunTest(const FString&)
         NaturalIcon=UIParent:CreateTexture('NaturalIcon'); assert(not NaturalIcon:IsVisible())
         NaturalIcon:SetTexture('Interface\\Icons\\INV_Misc_QuestionMark'); assert(NaturalIcon:GetWidth()>16)
         NaturalIcon:SetPoint('CENTER'); assert(NaturalIcon:IsVisible() and NaturalIcon:GetWidth()>16)
+        InlineLabel:SetText('Anvil, |cffff0000Blacksmith Hammer|r')
     )LUA")));
+    const auto* Tools = Cast<UWowTextBlock>(F.Frames.GetNamedFontString(TEXT("InlineLabel")));
+    if (!TestNotNull(TEXT("The stock font string has a rendered label"), Tools)) return false;
+    TestTrue(TEXT("The missing tool is drawn with inline color"), Tools->Markup().Formatted);
+    TestTrue(TEXT("Clearing the color keeps the same visible letters"), F.Lua.ExecuteString(TEXT(
+        "InlineLabel:SetText('Anvil, Blacksmith Hammer')")));
+    TestFalse(TEXT("The old red run is removed from the native widget"), Tools->Markup().Formatted);
+    TestTrue(TEXT("Case-only changes reach Slate"), F.Lua.ExecuteString(TEXT(
+        "InlineLabel:SetText('Anvil, BLACKSMITH HAMMER')")) &&
+        Tools->Markup().Plain.Equals(TEXT("Anvil, BLACKSMITH HAMMER"), ESearchCase::CaseSensitive));
     return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudInventoryItems,"WowUnreal.Hud.InventoryItems",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)

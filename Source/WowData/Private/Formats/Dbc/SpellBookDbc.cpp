@@ -8,6 +8,11 @@ bool FSpellBookDbc::LoadSkills(const FDbcParser& P)
     {
         FWowSkillLine S; S.Id=P.GetUInt(I,0); S.Category=P.GetUInt(I,1); S.Name=P.GetString(I,3); S.Icon=P.GetUInt(I,37);
         S.Description=P.GetString(I,20);
+        for (uint32 Column = 38; Column < 54 && Column < P.GetFieldCount(); ++Column)
+        {
+            S.AlternateVerb = P.GetString(I, Column);
+            if (!S.AlternateVerb.IsEmpty()) break;
+        }
         Skills.Add(S.Id,MoveTemp(S));
     }
     return true;

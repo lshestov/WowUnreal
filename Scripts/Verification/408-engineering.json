@@ -1,0 +1,391 @@
+{
+  "description": "Disposable Goldshire engineer at an anvil. Validate Copper Modulator's three reagents and two distinct tool labels, deny a cast with only the hammer, then compare the real two-tool craft and a craft using one Gnomish Army Knife.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9457.8,
+    "y": 87.6,
+    "z": 58.4271,
+    "facing": 0
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "no-trainer-purchase",
+      "direction": "tx",
+      "opcode": "01B2",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "engineering-book-local-only",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "engineering-book"
+    },
+    {
+      "name": "engineering-missing-spanner-no-request",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "engineering-missing-spanner"
+    },
+    {
+      "name": "engineering-missing-spanner-no-server-error",
+      "direction": "rx",
+      "opcode": "0130",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "engineering-missing-spanner"
+    },
+    {
+      "name": "engineering-missing-spanner-no-product",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "engineering-missing-spanner"
+    },
+    {
+      "name": "engineering-tools-request",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "engineering-tools",
+      "minBytes": 10,
+      "maxBytes": 10
+    },
+    {
+      "name": "engineering-tools-product",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "engineering-tools",
+      "minBytes": 45
+    },
+    {
+      "name": "engineering-tools-no-cast-failed",
+      "direction": "rx",
+      "opcode": "0130",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "engineering-tools"
+    },
+    {
+      "name": "engineering-knife-request",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "engineering-knife",
+      "minBytes": 10,
+      "maxBytes": 10
+    },
+    {
+      "name": "engineering-knife-product",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "engineering-knife",
+      "minBytes": 45
+    },
+    {
+      "name": "engineering-knife-no-cast-failed",
+      "direction": "rx",
+      "opcode": "0130",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "engineering-knife"
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 35
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9457.8,
+        87.6,
+        58.4271
+      ],
+      "tolerance": 1.5,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitIsDeadOrGhost('player'))\nQA38Errors = {}\nlocal listener = CreateFrame('Frame')\nlistener:RegisterEvent('UI_ERROR_MESSAGE')\nlistener:SetScript('OnEvent', function(_, _, message)\n    if type(message) == 'string' then\n        QA38Errors[message] = (QA38Errors[message] or 0) + 1\n    end\nend)\n\nfunction QA38Command(command)\n    ClearTarget()\n    assert(UnitName('player'):match('^Uiq') and not UnitExists('target'))\n    SendChatMessage(command, 'SAY')\nend\n\nfunction QA38Rank(profession)\n    for i = 1, GetNumSkillLines() do\n        local name, _, _, rank, _, _, maximum = GetSkillLineInfo(i)\n        if name == profession then return rank, maximum end\n    end\nend\n\nfunction QA38Recipe(spell)\n    local expected = GetSpellInfo(spell)\n    for i = 1, GetNumTradeSkills() do\n        local name, kind = GetTradeSkillInfo(i)\n        if name == expected and kind ~= 'header' then return i end\n    end\nend\n\nfunction QA38Link(link, item)\n    return type(link) == 'string' and tonumber(link:match('item:(%d+)')) == item\nend\n\nfunction QA38RecipeReady(profession, spell, product, reagents, available)\n    if not TradeSkillFrame or not TradeSkillFrame:IsVisible() then return false end\n    local row = QA38Recipe(spell)\n    if not row then return false end\n    local name, rank, maximum = GetTradeSkillLine()\n    if name ~= profession or rank ~= QA38Rank(profession) or maximum ~= 75 then return false end\n    if select(3, GetTradeSkillInfo(row)) ~= available then return false end\n    if not QA38Link(GetTradeSkillItemLink(row), product) then return false end\n    local low, high = GetTradeSkillNumMade(row)\n    if low ~= 1 or high ~= 1 or GetTradeSkillNumReagents(row) ~= #reagents then return false end\n    for slot, reagent in ipairs(reagents) do\n        local id, count, owned = unpack(reagent)\n        local reagentName, _, required, held = GetTradeSkillReagentInfo(row, slot)\n        if reagentName ~= GetItemInfo(id) or required ~= count or held ~= owned\n            or not QA38Link(GetTradeSkillReagentItemLink(row, slot), id) then\n            return false\n        end\n    end\n    return row\nend\n\nfunction QA38ToolsMatch(row, expected, ...)\n    if select('#', ...) ~= #expected * 2 then return false end\n    for i, tool in ipairs(expected) do\n        local name, enabled = select(i * 2 - 1, ...)\n        if name ~= tool[1] then return false end\n        if tool[2] then\n            if enabled ~= 1 and enabled ~= true then return false end\n        elseif enabled ~= nil then\n            return false\n        end\n    end\n    return true\nend\n\nfunction QA38Tools(spell, expected)\n    local row = QA38Recipe(spell)\n    return row and QA38ToolsMatch(row, expected, GetTradeSkillTools(row))\n        and TradeSkillRequirementText:GetText() == BuildColoredListString(GetTradeSkillTools(row))\nend\n\nfunction QA38Selected()\n    local row = GetTradeSkillSelectionIndex()\n    return row and row > 0 and row == TradeSkillFrame.selectedSkill\nend\n\nfunction QA38Enabled()\n    if not TradeSkillCreateButton then return false end\n    local enabled = TradeSkillCreateButton:IsEnabled()\n    return enabled == 1 or enabled == true\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".learn 4036\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(4036) and QA38Rank('Engineering')==1 and select(2,QA38Rank('Engineering'))==75",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".setskill 202 65 75\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38Rank('Engineering')==65",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(3926) then QA38Command('.learn 3926') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(3926) and FindSpellBookSlotByID(4036) and QA38Rank('Engineering')==65",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".additem 4359 4\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(4359)==4",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".additem 2840 2\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2840)==2",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".additem 2589 4\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2589)==4",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".additem 5956 1\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(5956)==1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE engineering-book')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not TradeSkillFrame or not TradeSkillFrame:IsVisible()); CastSpell(assert(FindSpellBookSlotByID(4036)), 'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeSkillFrame and TradeSkillFrame:IsVisible() and GetTradeSkillLine()=='Engineering' and QA38Recipe(3926)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrame_SetSelection(assert(QA38Recipe(3926)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38Selected() and TradeSkillFrameTitleText:GetText()==format(TRADE_SKILL_TITLE,'Engineering') and TradeSkillSkillName:GetText()==GetSpellInfo(3926)",
+      "timeout": 14
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38RecipeReady('Engineering',3926,4363,{{4359,2,4},{2840,1,2},{2589,2,4}},2) and QA38Tools(3926,{{\"Anvil\",true},{\"Blacksmith Hammer\",true},{\"Arclight Spanner\",false}}) and QA38Selected() and GetItemCount(4363)==0 and QA38Enabled() and GetItemCount(5956)==1 and GetItemCount(6219)==0 and GetItemCount(40772)==0 and GetItemCount(4359)==4 and GetItemCount(2840)==2 and GetItemCount(2589)==4",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(TradeSkillRequirementLabel:IsVisible() and TradeSkillRequirementText:IsVisible()); assert(TradeSkillRequirementText:GetText():find('Anvil',1,true)); assert(TradeSkillRequirementText:GetText():find('Blacksmith Hammer',1,true)); assert(TradeSkillRequirementText:GetText():find(RED_FONT_COLOR_CODE..'Arclight Spanner'..FONT_COLOR_CODE_CLOSE,1,true))"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Errors = {}"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE engineering-missing-spanner')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "((QA38Errors[format(SPELL_FAILED_TOTEM_CATEGORY,'Arclight Spanner')] or 0)==1) and QA38RecipeReady('Engineering',3926,4363,{{4359,2,4},{2840,1,2},{2589,2,4}},2) and QA38Tools(3926,{{\"Anvil\",true},{\"Blacksmith Hammer\",true},{\"Arclight Spanner\",false}}) and QA38Selected() and GetItemCount(4363)==0 and QA38Enabled() and GetItemCount(5956)==1 and GetItemCount(6219)==0 and GetItemCount(40772)==0 and GetItemCount(4359)==4 and GetItemCount(2840)==2 and GetItemCount(2589)==4",
+      "timeout": 22
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "01-arclight-spanner-missing"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE engineering-prepare-tools')"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".additem 6219 1\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(6219)==1",
+      "timeout": 14
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38RecipeReady('Engineering',3926,4363,{{4359,2,4},{2840,1,2},{2589,2,4}},2) and QA38Tools(3926,{{\"Anvil\",true},{\"Blacksmith Hammer\",true},{\"Arclight Spanner\",true}}) and QA38Selected() and GetItemCount(4363)==0 and QA38Enabled() and GetItemCount(5956)==1 and GetItemCount(6219)==1 and GetItemCount(40772)==0 and GetItemCount(4359)==4 and GetItemCount(2840)==2 and GetItemCount(2589)==4",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(TradeSkillRequirementLabel:IsVisible() and TradeSkillRequirementText:IsVisible()); assert(TradeSkillRequirementText:GetText():find('Anvil',1,true)); assert(TradeSkillRequirementText:GetText():find('Blacksmith Hammer',1,true)); assert(TradeSkillRequirementText:GetText():find('Arclight Spanner',1,true))"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Errors = {}"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE engineering-tools')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38RecipeReady('Engineering',3926,4363,{{4359,2,2},{2840,1,1},{2589,2,2}},1) and QA38Tools(3926,{{\"Anvil\",true},{\"Blacksmith Hammer\",true},{\"Arclight Spanner\",true}}) and QA38Selected() and GetItemCount(4363)==1 and QA38Enabled() and GetItemCount(5956)==1 and GetItemCount(6219)==1 and GetItemCount(40772)==0 and GetItemCount(4359)==2 and GetItemCount(2840)==1 and GetItemCount(2589)==2",
+      "timeout": 22
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "02-modulator-two-tools"
+    },
+    {
+      "op": "lua",
+      "code": "assert(next(QA38Errors)==nil)"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE engineering-prepare-knife')"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".additem 5956 -1\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(5956)==0",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".additem 6219 -1\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(6219)==0",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command(\".additem 40772 1\")"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(40772)==1",
+      "timeout": 14
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38RecipeReady('Engineering',3926,4363,{{4359,2,2},{2840,1,1},{2589,2,2}},1) and QA38Tools(3926,{{\"Anvil\",true},{\"Blacksmith Hammer\",true},{\"Arclight Spanner\",true}}) and QA38Selected() and GetItemCount(4363)==1 and QA38Enabled() and GetItemCount(5956)==0 and GetItemCount(6219)==0 and GetItemCount(40772)==1 and GetItemCount(4359)==2 and GetItemCount(2840)==1 and GetItemCount(2589)==2",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(TradeSkillRequirementLabel:IsVisible() and TradeSkillRequirementText:IsVisible()); assert(TradeSkillRequirementText:GetText():find('Anvil',1,true)); assert(TradeSkillRequirementText:GetText():find('Blacksmith Hammer',1,true)); assert(TradeSkillRequirementText:GetText():find('Arclight Spanner',1,true))"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Errors = {}"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE engineering-knife')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38RecipeReady('Engineering',3926,4363,{{4359,2,0},{2840,1,0},{2589,2,0}},0) and QA38Tools(3926,{{\"Anvil\",true},{\"Blacksmith Hammer\",true},{\"Arclight Spanner\",true}}) and QA38Selected() and GetItemCount(4363)==2 and not QA38Enabled() and GetItemCount(5956)==0 and GetItemCount(6219)==0 and GetItemCount(40772)==1 and GetItemCount(4359)==0 and GetItemCount(2840)==0 and GetItemCount(2589)==0",
+      "timeout": 22
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "03-modulator-one-knife"
+    },
+    {
+      "op": "lua",
+      "code": "assert(next(QA38Errors)==nil)"
+    },
+    {
+      "op": "lua",
+      "code": "CloseTradeSkill()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsVisible()",
+      "timeout": 14
+    }
+  ]
+}

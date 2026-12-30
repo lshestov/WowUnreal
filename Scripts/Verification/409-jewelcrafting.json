@@ -1,0 +1,325 @@
+{
+  "description": "Use a disposable Goldshire jeweler with four Bronze Bars. Verify that Bronze Setting lists the exact Jeweler's Kit in red while absent, fails on one native Create click without consuming bars, updates the label when the kit appears, crafts one real product, and shows the remaining counts and tool on reopening.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9463.28,
+    "y": 64.49,
+    "z": 56.5,
+    "facing": 0
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "no-trainer-purchase",
+      "direction": "tx",
+      "opcode": "01B2",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-real-craft",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "jewel-book-local-only",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "jewel-book"
+    },
+    {
+      "name": "jewel-craft-blocked-no-request",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "jewel-craft-blocked"
+    },
+    {
+      "name": "jewel-craft-blocked-no-server-error",
+      "direction": "rx",
+      "opcode": "0130",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "jewel-craft-blocked"
+    },
+    {
+      "name": "jewel-missing-kit-no-product",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "jewel-craft-blocked"
+    },
+    {
+      "name": "jewel-craft-request",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "jewel-crafted",
+      "minBytes": 10,
+      "maxBytes": 10
+    },
+    {
+      "name": "jewel-craft-product",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "jewel-crafted",
+      "minBytes": 45
+    },
+    {
+      "name": "jewel-craft-no-failure",
+      "direction": "rx",
+      "opcode": "0130",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "jewel-crafted"
+    },
+    {
+      "name": "jewel-reopened-local-only",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "jewel-reopened"
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 35
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9463.28,
+        64.49,
+        56.5
+      ],
+      "tolerance": 1.5,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player') == 10 and not UnitIsDeadOrGhost('player'))\nassert(GetItemCount(2841) == 0 and GetItemCount(20815) == 0 and GetItemCount(20817) == 0)\nQAJewelErrors = {}\nlocal listener = CreateFrame('Frame')\nlistener:RegisterEvent('UI_ERROR_MESSAGE')\nlistener:SetScript('OnEvent', function(_, _, message)\n    if type(message) == 'string' then\n        QAJewelErrors[message] = (QAJewelErrors[message] or 0) + 1\n    end\nend)\n\nfunction QAJewelCommand(command)\n    ClearTarget()\n    assert(UnitName('player'):match('^Uiq[a-z]+$') and not UnitExists('target'))\n    SendChatMessage(command, 'SAY')\nend\n\nfunction QAJewelRank()\n    for i = 1, GetNumSkillLines() do\n        local name, _, _, rank, _, _, maximum = GetSkillLineInfo(i)\n        if name == GetSpellInfo(25229) then return rank, maximum end\n    end\nend\n\nfunction QAJewelRecipe()\n    if not TradeSkillFrame or not TradeSkillFrame:IsVisible() then return end\n    for i = 1, GetNumTradeSkills() do\n        local name, kind = GetTradeSkillInfo(i)\n        if name == GetSpellInfo(25278) and kind ~= 'header' then return i end\n    end\nend\n\nfunction QAJewelLink(link, item)\n    return type(link) == 'string' and tonumber(link:match('item:(%d+)')) == item\nend\n\nfunction QAJewelTool(ready, ...)\n    if select('#', ...) ~= 2 then return false end\n    local name, available = ...\n    if name ~= \"Jeweler's Kit\" then return false end\n    if ready then return available == 1 or available == true end\n    return available == nil\nend\n\nfunction QAJewelState(ready, bars, product)\n    local row = QAJewelRecipe()\n    if not row or GetTradeSkillSelectionIndex() ~= row or TradeSkillFrame.selectedSkill ~= row then return false end\n    local profession, rank, maximum = GetTradeSkillLine()\n    if profession ~= 'Jewelcrafting' or rank ~= QAJewelRank() or maximum ~= 75 then return false end\n    if TradeSkillFrameTitleText:GetText() ~= format(TRADE_SKILL_TITLE, profession)\n        or TradeSkillSkillName:GetText() ~= 'Bronze Setting' then return false end\n    if GetItemCount(2841) ~= bars or GetItemCount(20817) ~= product\n        or GetItemCount(20815) ~= (ready and 1 or 0) then return false end\n    if select(3, GetTradeSkillInfo(row)) ~= bars / 2 or GetTradeSkillNumReagents(row) ~= 1 then return false end\n    local low, high = GetTradeSkillNumMade(row)\n    if low ~= 1 or high ~= 1 or not QAJewelLink(GetTradeSkillItemLink(row), 20817) then return false end\n    local reagent, _, required, held = GetTradeSkillReagentInfo(row, 1)\n    if reagent ~= 'Bronze Bar' or required ~= 2 or held ~= bars\n        or not QAJewelLink(GetTradeSkillReagentItemLink(row, 1), 2841) then return false end\n    if not QAJewelTool(ready, GetTradeSkillTools(row)) then return false end\n    local kit = \"Jeweler's Kit\"\n    local expected = ready and kit or RED_FONT_COLOR_CODE .. kit .. FONT_COLOR_CODE_CLOSE\n    if not TradeSkillRequirementLabel:IsVisible() or not TradeSkillRequirementText:IsVisible()\n        or TradeSkillRequirementText:GetText() ~= expected then return false end\n    local enabled = TradeSkillCreateButton:IsEnabled()\n    return TradeSkillCreateButton:IsVisible() and (enabled == 1 or enabled == true)\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QAJewelCommand('.learn 25229')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(25229) and QAJewelRank()==1 and select(2,QAJewelRank())==75",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAJewelCommand('.setskill 755 65 75')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAJewelRank()==65",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(25278) then QAJewelCommand('.learn 25278') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(25278) and FindSpellBookSlotByID(25229)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAJewelCommand('.additem 2841 4')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2841)==4 and GetItemCount(20815)==0 and GetItemCount(20817)==0",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAJewelCommand('.gm off')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE jewel-book')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not TradeSkillFrame or not TradeSkillFrame:IsVisible()); CastSpell(assert(FindSpellBookSlotByID(25229)), 'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAJewelRecipe()",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrame_SetSelection(assert(QAJewelRecipe()))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAJewelState(false, 4, 0)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE jewel-kit-missing')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "01-jeweler-kit-missing"
+    },
+    {
+      "op": "lua",
+      "code": "QAJewelErrors = {}"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE jewel-craft-blocked')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAJewelErrors[format(SPELL_FAILED_TOTEMS, \"Jeweler's Kit\")]==1 and QAJewelState(false, 4, 0)",
+      "timeout": 22
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "02-bronze-setting-refused"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE jewel-kit-ready')"
+    },
+    {
+      "op": "lua",
+      "code": "QAJewelCommand('.additem 20815 1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAJewelState(true, 4, 0)",
+      "timeout": 14
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "03-jeweler-kit-ready"
+    },
+    {
+      "op": "lua",
+      "code": "QAJewelErrors = {}"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE jewel-crafted')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAJewelState(true, 2, 1)",
+      "timeout": 22
+    },
+    {
+      "op": "lua",
+      "code": "assert(next(QAJewelErrors)==nil)"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCancelButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsVisible()",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE jewel-reopened')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not TradeSkillFrame or not TradeSkillFrame:IsVisible()); CastSpell(assert(FindSpellBookSlotByID(25229)), 'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAJewelRecipe()",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrame_SetSelection(assert(QAJewelRecipe()))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAJewelState(true, 2, 1)",
+      "timeout": 14
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "04-bronze-setting-reopened"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE jewel-closed')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCancelButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsVisible() and GetItemCount(20815)==1 and GetItemCount(2841)==2 and GetItemCount(20817)==1",
+      "timeout": 14
+    }
+  ]
+}

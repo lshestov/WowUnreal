@@ -82,6 +82,8 @@ bool FWowProfessionTooltips::RunTest(const FString&)
 
     Packets.EntityManager.LocalPlayerGuid = 1;
     auto& Player = Packets.EntityManager.PromoteToTyped(1, WowTypeMask::PLAYER);
+    // Heavy Linen Bandage has separate class masks for death knights and other classes.
+    Player.SetField(UnitField::BYTES_0, 1u | (8u << 8)); // Human mage
     Player.SetField(PlayerField::SKILL_INFO, 129);
     Player.SetField(PlayerField::SKILL_INFO + 1, 40u | (75u << 16));
     Packets.KnownSpells.Append({3273, 3275, 3276});

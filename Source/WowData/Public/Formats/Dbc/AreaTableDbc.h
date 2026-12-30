@@ -22,7 +22,9 @@ class WOWDATA_API FAreaTableDbc
 {
 public:
     bool Load(const FDbcParser& Parser);
+    bool LoadAreaGroups(const FDbcParser& Parser);
     const FAreaTableDbcEntry* GetById(uint32 ID) const;
+    const FString* RequiredAreaName(int32 AreaGroupId) const;
     float GetCharacterAmbientScale(uint32 AreaId) const;
     const TArray<FAreaTableDbcEntry>& GetAll() const { return Entries; }
     int32 Num() const { return Entries.Num(); }
@@ -30,4 +32,5 @@ public:
 private:
     TArray<FAreaTableDbcEntry> Entries;
     TMap<uint32, int32> IdIndex;
+    TMap<uint32, uint32> FirstAreaByGroup;
 };

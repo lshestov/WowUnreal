@@ -6,6 +6,7 @@ struct FWowSkillLine
 {
     uint32 Id=0,Category=0,Icon=0;
     FString Name,Description;
+    FString AlternateVerb;
 };
 struct FWowSkillAbility
 {

@@ -2648,11 +2648,14 @@ static int LF_SetText(lua_State* L)
     }
 	if (UTextBlock* TextBlock = GetTextBlockWidgetForTable(L, 1))
 	{
-		const FString Content = UTF8_TO_TCHAR(Text);
-		const FText TextContent = FText::FromString(bSimpleHtml ? SimpleHtmlDisplayText(Content) : Content);
-		if(!TextBlock->GetText().EqualTo(TextContent))
+		FString Content = UTF8_TO_TCHAR(Text);
+		if (bSimpleHtml) Content = SimpleHtmlDisplayText(Content);
+		// GetText strips inline colors, textures and links. Clearing markup can
+		// leave the same visible letters while changing the rendered widget.
+		const auto* Label = Cast<UWowTextBlock>(TextBlock);
+		if (Label ? !Label->HasSourceText(Content) : !TextBlock->GetText().ToString().Equals(Content, ESearchCase::CaseSensitive))
 		{
-			TextBlock->SetText(TextContent);
+			TextBlock->SetText(FText::FromString(Content));
 			if(Ctx && Ctx->FrameManager) Ctx->FrameManager->InvalidateTextLayout();
 		}
 		if (bSimpleHtml && FrameDef->Width > 0.f)

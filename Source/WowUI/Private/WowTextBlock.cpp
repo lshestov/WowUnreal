@@ -448,7 +448,8 @@ TOptional<FWowLabelMarkup::FLink> UWowTextBlock::HyperlinkAt(FVector2D Local) co
 }
 void UWowTextBlock::SetText(FText InText)
 {
-    const FString Raw=InText.ToString(); if(HasOriginal && Raw==OriginalText) return;
+    const FString Raw = InText.ToString();
+    if (HasSourceText(Raw)) return;
     StringExtent.Reset();
     GradientLayoutText.Reset();
     if (Host) Host->SetRunBounds(FVector2D::ZeroVector, Justification, VAlign_Center);

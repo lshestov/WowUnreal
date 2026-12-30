@@ -18,6 +18,30 @@ FItemUiDbc::FWeaponSequences FItemUiDbc::MeleeSequences(uint32 Entry) const
     return Subclass ? MeleeSequencesForSubclass(*Subclass) : FWeaponSequences{};
 }
 
+bool FItemUiDbc::MatchesTotemCategory(uint32 ItemCategoryId, uint32 RequiredCategoryId) const
+{
+    return MatchesTotemCategory(TConstArrayView<uint32>(&ItemCategoryId, 1), RequiredCategoryId);
+}
+
+bool FItemUiDbc::MatchesTotemCategory(TConstArrayView<uint32> ItemCategoryIds, uint32 RequiredCategoryId) const
+{
+    if (!RequiredCategoryId) return true;
+
+    const FTotemCategory* Required = TotemCategory(RequiredCategoryId);
+    if (!Required) return false;
+
+    uint32 MissingMask = Required->Mask;
+    for (uint32 ItemCategoryId : ItemCategoryIds)
+    {
+        const FTotemCategory* Item = ItemCategoryId ? TotemCategory(ItemCategoryId) : nullptr;
+        if (!Item || Item->Type != Required->Type) continue;
+
+        MissingMask &= ~Item->Mask;
+        if (!MissingMask) return true;
+    }
+    return false;
+}
+
 int32 FItemUiDbc::DefaultReaction(uint32 From,uint32 To) const
 {
     const auto* A=ReactionTemplates.Find(From); const auto* B=ReactionTemplates.Find(To); if(!A || !B) return 0;

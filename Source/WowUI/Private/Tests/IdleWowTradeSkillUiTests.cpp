@@ -1,4 +1,5 @@
 #include "Misc/AutomationTest.h"
+#include "Components/CanvasPanel.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
@@ -7,6 +8,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
+#include "WowFrameManager.h"
 #include "WowLuaVM.h"
 #include "../LuaApi/LuaApiRegistry.h"
 
@@ -43,6 +45,8 @@ bool FIdleWowFirstAidTest::RunTest(const FString&)
 
     E.LocalPlayerGuid = 1;
     auto& Player = E.PromoteToTyped(1, WowTypeMask::PLAYER);
+    // Heavy Linen Bandage has separate class masks for death knights and other classes.
+    Player.SetField(UnitField::BYTES_0, 1u | (8u << 8)); // Human mage
     Player.SetField(PlayerField::SKILL_INFO, 129);
     Player.SetField(PlayerField::SKILL_INFO + 1, 40u | (75u << 16));
     auto& Cloth = E.PromoteToTyped(2, WowTypeMask::ITEM);
@@ -144,6 +148,262 @@ bool FIdleWowFirstAidTest::RunTest(const FString&)
         "assert(#FirstAidErrors==3 and FirstAidErrors[3]==ERR_SPELL_FAILED_REAGENTS_GENERIC)")));
     TestTrue(TEXT("Casting the opener a second time closes and clears the view"), WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 3273));
     TestTrue(TEXT("Closed profession returns no stale recipe rows"), Lua.ExecuteString(TEXT("assert(GetNumTradeSkills()==0)")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowProfessionToolsTest, "WowUnreal.Hud.ProfessionTools",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowProfessionToolsTest::RunTest(const FString&)
+{
+    FString Path;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open the original 12340 trade skill data and UI"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+
+    FWowLuaVM Lua;
+    if (!Lua.Initialize()) return false;
+    const TStrongObjectPtr<UCanvasPanel> Canvas(NewObject<UCanvasPanel>());
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Handler = Connection->PacketHandler;
+    auto& Entities = Handler.EntityManager;
+    FWowFrameManager Frames;
+    FWowEventSystem Events;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Entities;
+    Context.FrameManager = &Frames;
+    Context.EventSystem = &Events;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); Lua.Shutdown(); };
+    Events.SetLuaVM(&Lua);
+    Events.SetFrameManager(&Frames);
+    Frames.SetEventSystem(&Events);
+    Frames.Initialize(Canvas.Get());
+    Events.CreateFrameObject(Frames.FindFrame(TEXT("UIParent")), TEXT("UIParent"));
+    for (const TCHAR* File : {TEXT("Interface\\FrameXML\\GlobalStrings.lua"),
+        TEXT("Interface\\FrameXML\\Constants.lua"), TEXT("Interface\\FrameXML\\UIParent.lua")})
+    {
+        TArray<uint8> Bytes;
+        if (!TestTrue(File, Mpq.ReadFile(File, Bytes) && Lua.ExecuteBuffer(Bytes, File))) return false;
+    }
+
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 1u | (8u << 8)); // Human mage
+    const auto SetSkill = [&](uint16 Slot, uint32 Skill, uint32 Rank, uint32 Cap)
+    {
+        const uint16 Field = PlayerField::SKILL_INFO + 3 * Slot;
+        Player.SetField(Field, Skill);
+        Player.SetField(Field + 1, Rank | (Cap << 16));
+    };
+    SetSkill(0, 164, 24, 75);  // Blacksmithing
+    SetSkill(1, 185, 36, 75);  // Cooking
+    SetSkill(2, 202, 85, 150); // Engineering
+    SetSkill(3, 755, 64, 150); // Jewelcrafting
+    SetSkill(4, 129, 40, 75);  // First Aid, another known recipe source
+    Handler.KnownSpells.Append({2018, 2661, 2663, 2550, 2538, 4036, 3926, 25229, 25278, 3273, 3275, 116});
+
+    const auto SetSlot = [&](uint16 Slot, uint32 Guid)
+    {
+        Player.SetField(PlayerField::INV_SLOT_HEAD + 2 * Slot, Guid);
+    };
+    const auto AddItem = [&](uint16 Slot, uint32 Entry, uint32 Count, const TCHAR* Name, uint32 Category = 0)
+    {
+        const uint32 Guid = 100 + Slot;
+        auto& Item = Entities.PromoteToTyped(Guid, WowTypeMask::ITEM);
+        Item.Entry = Entry;
+        Item.SetField(ObjectField::ENTRY, Entry);
+        Item.SetField(ItemField::STACK_COUNT, Count);
+        auto& ItemTemplate = Handler.ItemTemplates.Add(Entry);
+        ItemTemplate.Id = Entry;
+        ItemTemplate.Name = Name;
+        ItemTemplate.TotemCategory = Category;
+        SetSlot(Slot, Guid);
+    };
+    constexpr uint16 LinenSlot = 26, HammerSlot = 28, SpannerSlot = 29, KnifeSlot = 30, KitSlot = 31;
+    AddItem(23, 2840, 5, TEXT("Copper Bar"));
+    AddItem(24, 2672, 3, TEXT("Stringy Wolf Meat"));
+    AddItem(25, 4359, 5, TEXT("Handful of Copper Bolts"));
+    AddItem(LinenSlot, 2589, 3, TEXT("Linen Cloth"));
+    AddItem(27, 2841, 5, TEXT("Bronze Bar"));
+    // Prime the item-query name without introducing a carried copy of the exact tool.
+    AddItem(KitSlot, 20815, 1, TEXT("Jeweler's Kit"));
+    SetSlot(KitSlot, 0);
+
+    if (!TestTrue(TEXT("Bind the stock tool formatter and watch trade skill events"), Lua.ExecuteString(TEXT(R"LUA(
+        ProfessionShows, ProfessionUpdates, ProfessionCloses = 0, 0, 0
+        local observer = CreateFrame("Frame")
+        observer:RegisterEvent("TRADE_SKILL_SHOW")
+        observer:RegisterEvent("TRADE_SKILL_UPDATE")
+        observer:RegisterEvent("TRADE_SKILL_CLOSE")
+        observer:SetScript("OnEvent", function(_, event)
+            if event == "TRADE_SKILL_SHOW" then
+                ProfessionShows = ProfessionShows + 1
+            elseif event == "TRADE_SKILL_UPDATE" then
+                ProfessionUpdates = ProfessionUpdates + 1
+            else
+                ProfessionCloses = ProfessionCloses + 1
+            end
+        end)
+        function ExpectRecipes(...)
+            local expected = {}
+            for index = 1, select("#", ...) do
+                expected[GetSpellInfo((select(index, ...)))] = true
+            end
+            local first = GetSpellInfo((...))
+            local row
+            for index = 1, GetNumTradeSkills() do
+                local name, difficulty = GetTradeSkillInfo(index)
+                if difficulty ~= "header" then
+                    assert(expected[name], "Unexpected recipe: "..tostring(name))
+                    expected[name] = nil
+                    if name == first then row = index end
+                end
+            end
+            assert(next(expected) == nil)
+            return assert(row)
+        end
+        function ExpectProfession(title, rank, cap, ...)
+            local actual, value, maximum = GetTradeSkillLine()
+            assert(actual == title and value == rank and maximum == cap)
+            return ExpectRecipes(...)
+        end
+        function ExpectTools(row, ...)
+            assert(select("#", GetTradeSkillTools(row)) == select("#", ...))
+            local actual = { GetTradeSkillTools(row) }
+            for index = 1, select("#", ...) do
+                assert(actual[index] == select(index, ...))
+            end
+        end
+        function ExpectReagent(row, slot, name, needed, owned)
+            local actual, _, count, inventory = GetTradeSkillReagentInfo(row, slot)
+            assert(actual == name and count == needed and inventory == owned)
+        end
+    )LUA")))) return false;
+
+    TestTrue(TEXT("Blacksmithing shows its two learned recipes and distinguishes anvil from hammer"),
+        WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 2018) && Lua.ExecuteString(TEXT(R"LUA(
+            local row = ExpectProfession("Blacksmithing", 24, 75, 2663, 2661)
+            assert(ProfessionShows == 1 and GetTradeSkillNumReagents(row) == 1)
+            ExpectTools(row, "Anvil", 1, "Blacksmith Hammer", nil)
+            assert(BuildColoredListString(GetTradeSkillTools(row)) ==
+                "Anvil, "..RED_FONT_COLOR_CODE.."Blacksmith Hammer"..FONT_COLOR_CODE_CLOSE)
+            ExpectReagent(row, 1, "Copper Bar", 2, 5)
+            assert(select(3, GetTradeSkillInfo(row)) == 2)
+        )LUA")));
+
+    TestTrue(TEXT("The slot filter lists only learned output slots and uses exclusive or all selection"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local waist, wrist = GetTradeSkillInvSlots()
+            assert(select("#", GetTradeSkillInvSlots()) == 2 and waist == INVTYPE_WAIST and wrist == INVTYPE_WRIST)
+            assert(GetTradeSkillInvSlotFilter(0) == 1 and GetTradeSkillInvSlotFilter(1) == nil and GetTradeSkillInvSlotFilter(2) == nil)
+
+            SetTradeSkillInvSlotFilter(2, 1, 1)
+            assert(GetTradeSkillInvSlotFilter(0) == nil and GetTradeSkillInvSlotFilter(1) == nil and GetTradeSkillInvSlotFilter(2) == 1)
+            ExpectRecipes(2663)
+
+            SetTradeSkillInvSlotFilter(1, 1, 1)
+            assert(GetTradeSkillInvSlotFilter(0) == nil and GetTradeSkillInvSlotFilter(1) == 1 and GetTradeSkillInvSlotFilter(2) == nil)
+            ExpectRecipes(2661)
+
+            SetTradeSkillInvSlotFilter(0, 1, 1)
+            assert(GetTradeSkillInvSlotFilter(0) == 1)
+            ExpectRecipes(2663, 2661)
+
+            SetTradeSkillInvSlotFilter(2, 1, 1)
+            SetTradeSkillItemNameFilter("Copper Bracers")
+            SelectTradeSkill(ExpectRecipes(2663))
+        )LUA")));
+
+    TestTrue(TEXT("Switching to Cooking resets the slot, search and selection filters"),
+        WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 2550) && Lua.ExecuteString(TEXT(R"LUA(
+            local row = ExpectProfession("Cooking", 36, 75, 2538)
+            assert(ProfessionShows == 2 and GetTradeSkillSelectionIndex() == 0 and GetTradeSkillInvSlotFilter(0) == 1)
+            ExpectTools(row, "Cooking Fire", 1)
+            ExpectReagent(row, 1, "Stringy Wolf Meat", 1, 3)
+            SelectTradeSkill(row)
+        )LUA")));
+    SetSkill(1, 185, 54, 150);
+    WowLuaApi::UpdateTradeSkill(Lua.GetState());
+    TestTrue(TEXT("An open Cooking view refreshes rank and cap while keeping its recipe selected"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            local row = ExpectProfession("Cooking", 54, 150, 2538)
+            assert(GetTradeSkillSelectionIndex() == row)
+        )LUA")));
+
+    TestTrue(TEXT("Engineering presents one station and two missing tools without reducing reagent craft count"),
+        WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 4036) && Lua.ExecuteString(TEXT(R"LUA(
+            EngineeringRow = ExpectProfession("Engineering", 85, 150, 3926)
+            assert(ProfessionShows == 3 and GetTradeSkillNumReagents(EngineeringRow) == 3)
+            ExpectTools(EngineeringRow, "Anvil", 1, "Blacksmith Hammer", nil, "Arclight Spanner", nil)
+            ExpectReagent(EngineeringRow, 1, "Handful of Copper Bolts", 2, 5)
+            ExpectReagent(EngineeringRow, 2, "Copper Bar", 1, 5)
+            ExpectReagent(EngineeringRow, 3, "Linen Cloth", 2, 3)
+            assert(select(3, GetTradeSkillInfo(EngineeringRow)) == 1)
+            SelectTradeSkill(EngineeringRow)
+            UpdatesBeforeHammer = ProfessionUpdates
+        )LUA")));
+    AddItem(HammerSlot, 5956, 1, TEXT("Blacksmith Hammer"), 162);
+    WowLuaApi::UpdateTradeSkill(Lua.GetState());
+    TestTrue(TEXT("A tool-only inventory change refreshes the selected recipe and colors only the missing spanner"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            assert(ProfessionUpdates > UpdatesBeforeHammer and GetTradeSkillSelectionIndex() == EngineeringRow)
+            local errors = {}
+            local listener = CreateFrame("Frame")
+            listener:RegisterEvent("UI_ERROR_MESSAGE")
+            listener:SetScript("OnEvent", function(_, _, message) table.insert(errors, message) end)
+            DoTradeSkill(EngineeringRow)
+            assert(#errors == 1 and errors[1] == format(SPELL_FAILED_TOTEM_CATEGORY, "Arclight Spanner"))
+            listener:UnregisterAllEvents()
+            ExpectTools(EngineeringRow, "Anvil", 1, "Blacksmith Hammer", 1, "Arclight Spanner", nil)
+            assert(BuildColoredListString(GetTradeSkillTools(EngineeringRow)) ==
+                "Anvil, Blacksmith Hammer, "..RED_FONT_COLOR_CODE.."Arclight Spanner"..FONT_COLOR_CODE_CLOSE)
+            assert(select(3, GetTradeSkillInfo(EngineeringRow)) == 1)
+        )LUA")));
+
+    AddItem(SpannerSlot, 6219, 1, TEXT("Arclight Spanner"), 14);
+    WowLuaApi::UpdateTradeSkill(Lua.GetState());
+    TestTrue(TEXT("The separate hammer and spanner satisfy their own categories"), Lua.ExecuteString(TEXT(
+        "ExpectTools(EngineeringRow, 'Anvil', 1, 'Blacksmith Hammer', 1, 'Arclight Spanner', 1)")));
+    SetSlot(HammerSlot, 0);
+    SetSlot(SpannerSlot, 0);
+    AddItem(KnifeSlot, 40772, 1, TEXT("Gnomish Army Knife"), 161);
+    WowLuaApi::UpdateTradeSkill(Lua.GetState());
+    TestTrue(TEXT("One Army Knife covers both categories with the same original category labels"), Lua.ExecuteString(TEXT(
+        "ExpectTools(EngineeringRow, 'Anvil', 1, 'Blacksmith Hammer', 1, 'Arclight Spanner', 1); "
+        "assert(BuildColoredListString(GetTradeSkillTools(EngineeringRow)) == 'Anvil, Blacksmith Hammer, Arclight Spanner')")));
+
+    SetSlot(LinenSlot, 0);
+    WowLuaApi::UpdateTradeSkill(Lua.GetState());
+    TestTrue(TEXT("Missing linen makes the recipe uncraftable while the tool pairs remain available"),
+        Lua.ExecuteString(TEXT(R"LUA(
+            ExpectTools(EngineeringRow, "Anvil", 1, "Blacksmith Hammer", 1, "Arclight Spanner", 1)
+            ExpectReagent(EngineeringRow, 3, "Linen Cloth", 2, 0)
+            assert(select(3, GetTradeSkillInfo(EngineeringRow)) == 0)
+            TradeSkillOnlyShowMakeable(1)
+            assert(GetNumTradeSkills() == 0)
+        )LUA")));
+
+    TestTrue(TEXT("Jewelcrafting resets the filter and checks exact carried item 20815"),
+        WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 25229) && Lua.ExecuteString(TEXT(R"LUA(
+            JewelcraftingRow = ExpectProfession("Jewelcrafting", 64, 150, 25278)
+            assert(ProfessionShows == 4 and GetTradeSkillNumReagents(JewelcraftingRow) == 1)
+            ExpectTools(JewelcraftingRow, "Jeweler's Kit", nil)
+            ExpectReagent(JewelcraftingRow, 1, "Bronze Bar", 2, 5)
+            assert(select(3, GetTradeSkillInfo(JewelcraftingRow)) == 2)
+        )LUA")));
+    SetSlot(KitSlot, 100 + KitSlot);
+    WowLuaApi::UpdateTradeSkill(Lua.GetState());
+    TestTrue(TEXT("Putting the exact kit in the bag satisfies the literal requirement"), Lua.ExecuteString(TEXT(
+        "ExpectTools(JewelcraftingRow, \"Jeweler's Kit\", 1); assert(select(3, GetTradeSkillInfo(JewelcraftingRow)) == 2); "
+        "ClosesBeforeToggle = ProfessionCloses")));
+    TestTrue(TEXT("Reusing the same profession opener closes its view"),
+        WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 25229) && Lua.ExecuteString(TEXT(
+            "assert(ProfessionCloses == ClosesBeforeToggle + 1 and GetNumTradeSkills() == 0)")));
     return true;
 }
 #endif

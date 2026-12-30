@@ -1,6 +1,7 @@
 #include "LuaApiRegistry.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "WowCombatLogUi.h"
+#include "WowCombatLog.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
 #include "WowFrameManager.h"
@@ -13,7 +14,9 @@ extern "C" {
 
 namespace
 {
-constexpr uint32 FirstAidSkill = 129;
+constexpr uint32 TradeSpellAttribute = 0x20;
+constexpr uint32 CreateRandomItemEffect = 59;
+constexpr uint32 CreateItem2Effect = 157;
 constexpr uint32 CreateItemEffect = 24;
 constexpr uint32 OpenTradeSkillEffect = 47;
 
@@ -24,10 +27,21 @@ struct FReagent
     bool operator==(const FReagent&) const = default;
 };
 
+struct FRecipeTool
+{
+    FString Name;
+    bool bAvailable = false;
+    bool operator==(const FRecipeTool&) const = default;
+};
+
 struct FRecipe
 {
     uint32 Spell = 0, Item = 0, Yellow = 0, Gray = 0, Available = 0, ItemLevel = 0;
+    uint32 Slots = 0;
+    bool bCreatesItem = false;
+    uint32 MissingTool = 0, MissingCategory = 0;
     FString Name, ItemName, Group;
+    TArray<FRecipeTool> Tools;
     TArray<FReagent, TInlineAllocator<8>> Reagents;
     bool operator==(const FRecipe&) const = default;
 };
@@ -50,7 +64,11 @@ struct FCraftBatch
 struct FWowTradeSkillUiView
 {
     uint64 Player = 0;
-    uint32 Rank = 0, MaxRank = 0, Selected = 0;
+    uint32 Skill = 0, Rank = 0, MaxRank = 0, Selected = 0;
+    uint32 DisplaySlots = 0, SlotFilter = MAX_uint32, TargetingSpell = 0;
+    TSet<uint32> KnownSpells;
+    TMap<uint32, uint32> Counts;
+    int32 TemplateCount = 0;
     bool bOnlyMakeable = false, bOnlySkillUps = false;
     int32 MinItemLevel = 0, MaxItemLevel = 0;
     FString Search;
@@ -99,8 +117,9 @@ const FRecipe* Recipe(lua_State* L, int32 Index)
     return R && V->Recipes.IsValidIndex(R->Recipe) ? &V->Recipes[R->Recipe] : nullptr;
 }
 
-TPair<int32, int32> RecipeOutputCount(const FSpellDbcEntry& Spell)
+TPair<int32, int32> RecipeOutputCount(const FRecipe& R, const FSpellDbcEntry& Spell)
 {
+    if (!R.Item) return {1, 1};
     const int32 Base = Spell.EffectBasePoints[0];
     const int32 Sides = Spell.EffectDieSides[0];
     return {FMath::Max(1, Base + FMath::Min(1, Sides)), FMath::Max(1, Base + FMath::Max(1, Sides))};
@@ -119,51 +138,145 @@ int32 FirstRecipe(const FWowTradeSkillUiView* V)
     return V->Rows.IndexOfByPredicate([](const FRecipeRow& R) { return R.Recipe != INDEX_NONE; }) + 1;
 }
 
-uint32 SkillRanks(const FWowPlayerEntity* Player)
+uint32 SkillRanks(const FWowPlayerEntity* Player, uint32 Skill)
 {
     if (!Player) return 0;
     for (uint16 Base = PlayerField::SKILL_INFO; Base < PlayerField::SKILL_INFO + 128 * 3; Base += 3)
-        if ((Player->GetField(Base) & 0xffffu) == FirstAidSkill) return Player->GetField(Base + 1);
+        if ((Player->GetField(Base) & 0xffffu) == Skill) return Player->GetField(Base + 1);
     return 0;
 }
 
-const FWowSkillAbility* FirstAidAbility(uint32 Spell)
+const FWowSkillAbility* ProfessionAbility(uint32 Spell, const FWowPlayerEntity& Player, uint32 Skill = 0)
 {
     const auto* Abilities = FDbcStore::Get().SpellBook().Abilities(Spell);
-    return Abilities ? Abilities->FindByPredicate([](const FWowSkillAbility& A) { return A.Skill == FirstAidSkill; }) : nullptr;
+    const auto Matches = [](uint32 Mask, uint8 Id)
+    {
+        return !Mask || (Id > 0 && Id <= 32 && (Mask & (1u << (Id - 1))));
+    };
+    return Abilities ? Abilities->FindByPredicate([&](const FWowSkillAbility& A)
+    {
+        return (!Skill || A.Skill == Skill) && Matches(A.RaceMask, Player.GetRaceId()) && Matches(A.ClassMask, Player.GetClassId());
+    }) : nullptr;
 }
 
-TArray<FRecipe> ReadRecipes(FWowLuaContext& C)
+// The dropdown lists slot names, not inventory types. Paired rings, trinkets
+// and bag slots each have a single entry. Weapons can occupy either hand.
+constexpr const char* ProfessionSlots[] = {
+    "HEADSLOT", "NECKSLOT", "SHOULDERSLOT", "SHIRTSLOT", "CHESTSLOT", "WAISTSLOT",
+    "LEGSSLOT", "FEETSLOT", "WRISTSLOT", "HANDSSLOT", "FINGER0SLOT", "FINGER1SLOT",
+    "TRINKET0SLOT", "TRINKET1SLOT", "BACKSLOT", "MAINHANDSLOT", "SECONDARYHANDSLOT",
+    "RANGEDSLOT", "TABARDSLOT", "BAGSLOT", "BAGSLOT", "BAGSLOT", "BAGSLOT",
+    "ENCHSLOT_WEAPON", "ENCHSLOT_2HWEAPON", "SHIELDSLOT", "NONEQUIPSLOT"
+};
+
+uint32 ProfessionSlotMask(const FSpellDbcEntry& Spell, const FItemUiDbc::FItemModel* Product)
+{
+    constexpr uint32 Other = 1u << 26;
+    constexpr uint32 Hands = (1u << 15) | (1u << 16);
+    constexpr uint32 SlotByType[] = {
+        Other, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 4096, Hands, 65536,
+        131072, 16384, Hands, 524288, 262144, 16, Hands, Hands, 65536, Other,
+        131072, 131072, Other, 131072
+    };
+    if (Product)
+        return Product->InventoryType < UE_ARRAY_COUNT(SlotByType) ? SlotByType[Product->InventoryType] : Other;
+    if (Spell.EquippedItemClass == 2)
+        return Spell.EquippedItemSubClassMask & 1 ? 1u << 23 : 1u << 24;
+    if (Spell.EquippedItemClass == 4)
+    {
+        if (!Spell.EquippedItemInventoryTypeMask && (Spell.EquippedItemSubClassMask & 0x40)) return 1u << 25;
+        for (uint32 Type = 0; Type < UE_ARRAY_COUNT(SlotByType); ++Type)
+            if (Spell.EquippedItemInventoryTypeMask & (1u << Type)) return SlotByType[Type];
+    }
+    return Other;
+}
+
+uint32 ProfessionSlotAt(uint32 Mask, int32 Index)
+{
+    for (uint32 Bit = 1; Bit && Index > 0; Bit <<= 1)
+        if ((Mask & Bit) && --Index == 0) return Bit;
+    return 0;
+}
+
+void ReadTools(FWowLuaContext& C, const FSpellDbcEntry& Spell, const TMap<uint32, uint32>& Counts,
+    TOptional<TArray<uint32>>& Categories, FRecipe& R)
+{
+    const auto& Dbc = FDbcStore::Get();
+    const auto& Items = Dbc.ItemUi();
+    // Focus and area labels describe the station. The realm checks proximity
+    // at cast time. Only the carried tools have a missing (red) state.
+    if (Spell.RequiresSpellFocus)
+        if (const auto* Name = Items.SpellFocusName(Spell.RequiresSpellFocus)) R.Tools.Add({*Name, true});
+    if (Spell.RequiredAreaGroupId > 0)
+        if (const auto* Name = Dbc.RequiredAreaName(Spell.RequiredAreaGroupId)) R.Tools.Add({*Name, true});
+    for (uint32 Id : Spell.TotemItems)
+    {
+        if (!Id) continue;
+        const bool bPresent = Counts.Contains(Id);
+        if (!bPresent && !R.MissingTool) R.MissingTool = Id;
+        if (const auto* Tool = WowLuaApi::QueryItemTemplate(&C, Id)) R.Tools.Add({Tool->Name, bPresent});
+    }
+    for (uint32 Id : Spell.RequiredTotemCategories)
+    {
+        const auto* Name = Id ? Items.TotemCategoryName(Id) : nullptr;
+        if (!Name) continue;
+        if (!Categories.IsSet())
+        {
+            Categories.Emplace();
+            for (const auto* Item : C.EntityManager->GetInventoryItems(false, false))
+                if (const auto* Tool = WowLuaApi::QueryItemTemplate(&C, Item->Entry); Tool && Tool->TotemCategory)
+                    Categories->AddUnique(Tool->TotemCategory);
+        }
+        const bool bPresent = Items.MatchesTotemCategory(Categories.GetValue(), Id);
+        if (!bPresent && !R.MissingCategory) R.MissingCategory = Id;
+        R.Tools.Add({*Name, bPresent});
+    }
+}
+
+int32 DifficultyIndex(uint32 Rank, const FRecipe& R)
+{
+    if (Rank < R.Yellow) return 0;
+    if (Rank < (R.Yellow + R.Gray) / 2) return 1;
+    return Rank < R.Gray ? 2 : 3;
+}
+
+TArray<FRecipe> ReadRecipes(FWowLuaContext& C, const FWowTradeSkillUiView& V)
 {
     TArray<FRecipe> Recipes;
-    TMap<uint32, uint32> Counts;
-    for (const auto* Item : C.EntityManager->GetInventoryItems(false))
-        Counts.FindOrAdd(Item->Entry) += FMath::Max(1, Item->GetStackCount());
-
+    TOptional<TArray<uint32>> Categories;
     const auto& Dbc = FDbcStore::Get();
-    for (uint32 Id : C.ConnectionManager->PacketHandler.KnownSpells)
+    const auto& Player = *C.EntityManager->GetLocalPlayer();
+    const auto& Skill = *Dbc.SpellBook().Skill(V.Skill);
+    for (uint32 Id : V.KnownSpells)
     {
-        const auto* Ability = FirstAidAbility(Id);
-        const auto* Spell = Ability ? Dbc.Spells().GetById(Id) : nullptr;
-        if (!Spell || Spell->Effect[0] != CreateItemEffect || !Spell->EffectItemType[0]) continue;
+        const auto* Spell = Dbc.Spells().GetById(Id);
+        if (!Spell || !(Spell->Attributes & TradeSpellAttribute)) continue;
+        const auto* Ability = ProfessionAbility(Id, Player, V.Skill);
+        if (!Ability) continue;
 
         auto& R = Recipes.AddDefaulted_GetRef();
         R.Spell = Id;
-        R.Item = Spell->EffectItemType[0];
+        // An enchant may name a vellum product, but normally modifies a
+        // selected item in place. It must not wait for a loot notification.
+        const uint32 Kind = Spell->Effect[0];
+        R.bCreatesItem = Kind == CreateItemEffect || Kind == CreateRandomItemEffect || Kind == CreateItem2Effect;
+        R.Item = R.bCreatesItem ? Spell->EffectItemType[0] : 0;
         R.Name = Spell->SpellName;
-        R.Yellow = Ability->TrivialRankLow;
         R.Gray = Ability->TrivialRankHigh;
+        R.Yellow = Ability->TrivialRankLow ? Ability->TrivialRankLow : FMath::Max(25u, R.Gray) - 25;
         R.Available = MAX_uint32;
         if (const auto* Item = WowLuaApi::QueryItemTemplate(&C, R.Item))
         {
             R.ItemName = Item->Name;
             R.ItemLevel = Item->ItemLevel;
         }
-        // Layout uses client data so item-query replies cannot move recipe rows.
-        if (const auto* Model = Dbc.ItemUi().ItemModel(R.Item))
+        // Keep rows stable while item queries are in flight.
+        const auto* Model = R.Item ? Dbc.ItemUi().ItemModel(R.Item) : nullptr;
+        R.Slots = ProfessionSlotMask(*Spell, Model);
+        if (Model)
             if (const auto* Name = Dbc.ItemUi().SubclassName(Model->Class, Model->Subclass)) R.Group = *Name;
-        if (R.Group.IsEmpty())
-            if (const auto* Skill = Dbc.SpellBook().Skill(FirstAidSkill)) R.Group = Skill->Name;
+        if (R.Group.IsEmpty()) R.Group = !R.Item && !Skill.AlternateVerb.IsEmpty() ? Skill.AlternateVerb : Skill.Name;
+        ReadTools(C, *Spell, V.Counts, Categories, R);
 
         for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(Spell->Reagent); ++Slot)
         {
@@ -173,16 +286,19 @@ TArray<FRecipe> ReadRecipes(FWowLuaContext& C)
             auto& Input = R.Reagents.AddDefaulted_GetRef();
             Input.Item = uint32(ReagentId);
             Input.Required = Required;
-            Input.Owned = Counts.FindRef(Input.Item);
+            Input.Owned = V.Counts.FindRef(Input.Item);
             if (const auto* Item = WowLuaApi::QueryItemTemplate(&C, Input.Item)) Input.Name = Item->Name;
             R.Available = FMath::Min(R.Available, Input.Owned / Required);
         }
     }
 
-    Recipes.Sort([](const FRecipe& A, const FRecipe& B)
+    Recipes.Sort([Rank = V.Rank](const FRecipe& A, const FRecipe& B)
     {
         if (A.Group != B.Group) return A.Group < B.Group;
-        if (A.Yellow != B.Yellow) return A.Yellow > B.Yellow;
+        if (DifficultyIndex(Rank, A) != DifficultyIndex(Rank, B))
+            return DifficultyIndex(Rank, A) < DifficultyIndex(Rank, B);
+        if (A.Gray != B.Gray) return A.Gray > B.Gray;
+        if (A.Name != B.Name) return A.Name < B.Name;
         return A.Spell < B.Spell;
     });
     return Recipes;
@@ -192,11 +308,14 @@ void RebuildRows(FWowTradeSkillUiView& V)
 {
     V.Rows.Reset();
     V.Groups.Reset();
+    V.DisplaySlots = 0;
     for (int32 Index = 0; Index < V.Recipes.Num(); ++Index)
     {
         const auto& R = V.Recipes[Index];
         V.Groups.AddUnique(R.Group);
-        if (V.HiddenGroups.Contains(R.Group) || (!V.Search.IsEmpty() && !R.Name.Contains(V.Search) && !R.ItemName.Contains(V.Search))
+        if (V.HiddenGroups.Contains(R.Group)) continue;
+        V.DisplaySlots |= R.Slots;
+        if (!(R.Slots & V.SlotFilter) || (!V.Search.IsEmpty() && !R.Name.Contains(V.Search) && !R.ItemName.Contains(V.Search))
             || (V.bOnlyMakeable && R.Available == 0) || (V.bOnlySkillUps && (V.Rank >= R.Gray || V.Rank >= V.MaxRank))
             || R.ItemLevel < uint32(V.MinItemLevel) || (V.MaxItemLevel > 0 && R.ItemLevel > uint32(V.MaxItemLevel))) continue;
         if (V.Rows.IsEmpty() || V.Rows.Last().Group != R.Group) V.Rows.Add({INDEX_NONE, R.Group});
@@ -212,10 +331,27 @@ void FilterChanged(lua_State* L, FWowTradeSkillUiView& V)
 
 bool Refresh(FWowLuaContext& C, FWowTradeSkillUiView& V, uint32 Ranks)
 {
-    auto Recipes = ReadRecipes(C);
-    if (V.Recipes == Recipes && V.Rank == (Ranks & 0xffffu) && V.MaxRank == (Ranks >> 16)) return false;
+    // This poll runs repeatedly. Avoid querying, rebuilding and sorting
+    // hundreds of recipes until the spell book, inventory or cache changes.
+    const auto& Packets = C.ConnectionManager->PacketHandler;
+    TMap<uint32, uint32> Counts;
+    for (const auto* Item : C.EntityManager->GetInventoryItems(false))
+        Counts.FindOrAdd(Item->Entry) += FMath::Max(1, Item->GetStackCount());
+
+    const bool bRankChanged = V.Rank != (Ranks & 0xffffu) || V.MaxRank != (Ranks >> 16);
+    bool bSpellsChanged = V.KnownSpells.Num() != Packets.KnownSpells.Num();
+    if (!bSpellsChanged)
+        for (uint32 Id : Packets.KnownSpells)
+            if (!V.KnownSpells.Contains(Id)) { bSpellsChanged = true; break; }
+    if (!bRankChanged && !bSpellsChanged && V.TemplateCount == Packets.ItemTemplates.Num()
+        && V.Counts.OrderIndependentCompareEqual(Counts)) return false;
+    if (bSpellsChanged) V.KnownSpells = Packets.KnownSpells;
+    V.Counts = MoveTemp(Counts);
+    V.TemplateCount = Packets.ItemTemplates.Num();
     V.Rank = Ranks & 0xffffu;
     V.MaxRank = Ranks >> 16;
+    auto Recipes = ReadRecipes(C, V);
+    if (!bRankChanged && V.Recipes == Recipes) return false;
     V.Recipes = MoveTemp(Recipes);
     RebuildRows(V);
     return true;
@@ -228,12 +364,38 @@ void Stop(lua_State* L, FWowTradeSkillUiView& V)
     Fire(L, TEXT("UPDATE_TRADESKILL_RECAST"));
 }
 
+void CancelRecipeTarget(FWowLuaContext& C, FWowTradeSkillUiView& V)
+{
+    const uint32 Spell = V.TargetingSpell;
+    V.TargetingSpell = 0;
+    if (Spell && C.ConnectionManager && C.ConnectionManager->GetPendingItemSpellId() == Spell)
+        C.ConnectionManager->CancelItemSpell();
+}
+
+void ClearTradeSkillView(FWowLuaContext& C)
+{
+    if (const auto Previous = MoveTemp(C.TradeSkillUi)) CancelRecipeTarget(C, *Previous);
+}
+
 void Close(lua_State* L)
 {
     auto* C = WowLuaApi::GetContext(L);
     if (!C || !C->TradeSkillUi) return;
-    C->TradeSkillUi.Reset();
+    ClearTradeSkillView(*C);
     Fire(L, TEXT("TRADE_SKILL_CLOSE"));
+}
+
+// Check the first absent tool before sending the cast. The server may
+// return every required category, including tools the player already has.
+bool CheckTools(lua_State* L, const FRecipe& R)
+{
+    if (!R.MissingTool && !R.MissingCategory) return true;
+    FWowCombatEntry Error;
+    Error.Spell = R.Spell;
+    Error.Values.Add(FWowCombatValue::L(R.MissingTool ? TEXT("SPELL_FAILED_TOTEMS") : TEXT("SPELL_FAILED_TOTEM_CATEGORY")));
+    Error.CastFailureArgs = {R.MissingTool ? R.MissingTool : R.MissingCategory, 0, 1};
+    FWowCombatLogUi::ShowDirectCastError(L, Error);
+    return false;
 }
 
 bool CastNext(FWowLuaContext& C, FWowTradeSkillUiView& V, const FRecipe& R, uint32 Count)
@@ -254,10 +416,8 @@ bool CastNext(FWowLuaContext& C, FWowTradeSkillUiView& V, const FRecipe& R, uint
 
 const char* Difficulty(const FWowTradeSkillUiView& V, const FRecipe& R)
 {
-    if (V.Rank < R.Yellow) return "optimal";
-    if (V.Rank < (R.Yellow + R.Gray) / 2) return "medium";
-    if (V.Rank < R.Gray) return "easy";
-    return "trivial";
+    constexpr const char* Names[] = {"optimal", "medium", "easy", "trivial"};
+    return Names[DifficultyIndex(V.Rank, R)];
 }
 
 int ToggleGroups(lua_State* L, bool bExpand)
@@ -292,17 +452,21 @@ int PushLink(lua_State* L, uint32 Id)
 bool WowLuaApi::TryOpenTradeSkill(lua_State* L, uint32 Id)
 {
     const auto* Spell = FDbcStore::Get().Spells().GetById(Id);
-    if (!Spell || Spell->Effect[0] != OpenTradeSkillEffect || !FirstAidAbility(Id)) return false;
+    if (!Spell || Spell->Effect[0] != OpenTradeSkillEffect) return false;
     auto* C = GetContext(L);
     const auto* Player = C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr;
-    const uint32 Ranks = SkillRanks(Player);
+    const auto* Ability = Player ? ProfessionAbility(Id, *Player) : nullptr;
+    if (!Ability || !FDbcStore::Get().SpellBook().Skill(Ability->Skill)) return false;
+    const uint32 Ranks = SkillRanks(Player, Ability->Skill);
     if (!Ranks || !C->ConnectionManager || !C->ConnectionManager->PacketHandler.KnownSpells.Contains(Id)) return true;
-    if (C->TradeSkillUi && C->TradeSkillUi->Player == Player->Guid)
+    if (C->TradeSkillUi && C->TradeSkillUi->Player == Player->Guid && C->TradeSkillUi->Skill == Ability->Skill)
     {
         Close(L);
         return true;
     }
+    ClearTradeSkillView(*C);
     C->TradeSkillUi = MakeShared<FWowTradeSkillUiView>();
+    C->TradeSkillUi->Skill = Ability->Skill;
     C->TradeSkillUi->Player = Player->Guid;
     Refresh(*C, *C->TradeSkillUi, Ranks);
     Fire(L, TEXT("TRADE_SKILL_SHOW"));
@@ -323,26 +487,31 @@ void WowLuaApi::UpdateTradeSkill(lua_State* L)
     const auto V = C ? C->TradeSkillUi : nullptr;
     if (!V) return;
     const auto* Player = C->EntityManager->GetLocalPlayer();
-    const uint32 Ranks = SkillRanks(Player);
+    const uint32 Ranks = SkillRanks(Player, V->Skill);
     if (!Ranks || Player->Guid != V->Player)
     {
         Close(L);
         return;
     }
 
+    if (V->TargetingSpell && C->ConnectionManager->GetPendingItemSpellId() != V->TargetingSpell)
+        V->TargetingSpell = 0;
     const bool bUpdated = Refresh(*C, *V, Ranks);
     auto& Batch = V->Batch;
     if (Batch.Spell)
     {
         const auto& Packets = C->ConnectionManager->PacketHandler;
-        const bool bProductReceived = Batch.bCastSucceeded && Packets.LootNotifications.ContainsByPredicate([&](const FWowLootNotification& Notice)
+        const bool bProductReceived = Batch.bCastSucceeded && (!Batch.Item || Packets.LootNotifications.ContainsByPredicate([&](const FWowLootNotification& Notice)
         {
             return int32(Notice.Sequence - Batch.FirstNotice) >= 0 && Notice.Created && Notice.Player == V->Player && Notice.Item == Batch.Item;
-        });
+        }));
         if (bProductReceived)
         {
             const auto* R = V->Recipes.FindByPredicate([&](const FRecipe& Entry) { return Entry.Spell == Batch.Spell; });
-            if (!R || !CastNext(*C, *V, *R, Batch.Remaining - 1)) Stop(L, *V);
+            if (Batch.Remaining <= 1 || !R || !CheckTools(L, *R) || !CastNext(*C, *V, *R, Batch.Remaining - 1))
+            {
+                if (C->TradeSkillUi == V) Stop(L, *V);
+            }
             else Fire(L, TEXT("UPDATE_TRADESKILL_RECAST"));
         }
         else if (FPlatformTime::Seconds() >= Batch.Deadline) Stop(L, *V);
@@ -378,13 +547,10 @@ int WowLuaApi::SetTradeSkillItemTooltip(lua_State* L, int64 Handle)
         return luaL_error(L, "%s", Error);
     }
 
-    constexpr uint32 CreateRandomItemEffect = 59;
-    constexpr uint32 CreateItem2Effect = 157;
-    const uint32 Kind = Spell->Effect[0];
-    if (Spell->EffectItemType[0] && (Kind == CreateItemEffect || Kind == CreateRandomItemEffect || Kind == CreateItem2Effect))
+    if (R->Item)
     {
-        const auto Count = RecipeOutputCount(*Spell);
-        ShowProfessionItemTooltip(L, Handle, Spell->EffectItemType[0], Count.Key, Count.Value, Kind == CreateItemEffect);
+        const auto Count = RecipeOutputCount(*R, *Spell);
+        ShowProfessionItemTooltip(L, Handle, R->Item, Count.Key, Count.Value, Spell->Effect[0] == CreateItemEffect);
     }
     else
     {
@@ -401,7 +567,7 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
     lua_register(L, "GetTradeSkillLine", [](lua_State* S)
     {
         const auto* V = View(S);
-        const auto* Skill = V ? FDbcStore::Get().SpellBook().Skill(FirstAidSkill) : nullptr;
+        const auto* Skill = V ? FDbcStore::Get().SpellBook().Skill(V->Skill) : nullptr;
         if (Skill) PushText(S, Skill->Name);
         else lua_getglobal(S, "UNKNOWN");
         lua_pushinteger(S, V ? V->Rank : 0);
@@ -431,9 +597,11 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
             lua_pushnil(S);
             lua_pushnil(S);
         }
-        lua_pushinteger(S, R ? R->Available : 0);
+        lua_pushinteger(S, R ? (R->Available == MAX_uint32 ? -1 : int64(R->Available)) : 0);
         PushFlag(S, !R && Entry && !V->CollapsedGroups.Contains(Entry->Group));
-        lua_pushnil(S); // First aid recipes use the default craft verb.
+        const auto* Skill = R && !R->bCreatesItem ? FDbcStore::Get().SpellBook().Skill(V->Skill) : nullptr;
+        if (Skill && !Skill->AlternateVerb.IsEmpty()) PushText(S, Skill->AlternateVerb);
+        else lua_pushnil(S);
         return 5;
     });
     lua_register(L, "SelectTradeSkill", [](lua_State* S)
@@ -474,7 +642,7 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
         const auto* R = Recipe(S, luaL_checkinteger(S, 1));
         const auto* Spell = R ? FDbcStore::Get().Spells().GetById(R->Spell) : nullptr;
         if (!Spell) return 0;
-        const auto Count = RecipeOutputCount(*Spell);
+        const auto Count = RecipeOutputCount(*R, *Spell);
         lua_pushinteger(S, Count.Key);
         lua_pushinteger(S, Count.Value);
         return 2;
@@ -499,7 +667,17 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
         return 4;
     });
     lua_register(L, "GetTradeSkillReagentItemLink", [](lua_State* S) { const auto* Input = Reagent(S); return PushLink(S, Input ? Input->Item : 0); });
-    lua_register(L, "GetTradeSkillTools", [](lua_State*) { return 0; });
+    lua_register(L, "GetTradeSkillTools", [](lua_State* S)
+    {
+        const auto* R = Recipe(S, luaL_checkinteger(S, 1));
+        if (!R || !lua_checkstack(S, R->Tools.Num() * 2)) return 0;
+        for (const auto& Tool : R->Tools)
+        {
+            PushText(S, Tool.Name);
+            PushFlag(S, Tool.bAvailable);
+        }
+        return R->Tools.Num() * 2;
+    });
     lua_register(L, "GetTradeSkillDescription", [](lua_State* S)
     {
         const auto* R = Recipe(S, luaL_checkinteger(S, 1));
@@ -573,10 +751,54 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
             : Index > 0 && V->Groups.IsValidIndex(Index - 1) && !V->HiddenGroups.Contains(V->Groups[Index - 1])));
         return 1;
     });
-    // First aid produces consumables and has no equipment slots to filter.
-    lua_register(L, "GetTradeSkillInvSlots", [](lua_State*) { return 0; });
-    lua_register(L, "SetTradeSkillInvSlotFilter", [](lua_State*) { return 0; });
-    lua_register(L, "GetTradeSkillInvSlotFilter", [](lua_State* S) { PushFlag(S, luaL_checkinteger(S, 1) == 0); return 1; });
+    lua_register(L, "GetTradeSkillInvSlots", [](lua_State* S)
+    {
+        const auto* V = View(S);
+        if (!V || !lua_checkstack(S, UE_ARRAY_COUNT(ProfessionSlots))) return 0;
+        int32 Count = 0;
+        for (uint32 Index = 0; Index < UE_ARRAY_COUNT(ProfessionSlots); ++Index)
+        {
+            if (!(V->DisplaySlots & (1u << Index))) continue;
+            lua_getglobal(S, ProfessionSlots[Index]);
+            ++Count;
+        }
+        return Count;
+    });
+    lua_register(L, "SetTradeSkillInvSlotFilter", [](lua_State* S)
+    {
+        auto* V = View(S);
+        const int32 Index = luaL_checkinteger(S, 1);
+        if (!V) return 0;
+        uint32 Mask = MAX_uint32;
+        if (Index > 0)
+        {
+            const uint32 Bit = ProfessionSlotAt(V->DisplaySlots, Index);
+            if (!Bit) return luaL_argerror(S, 1, "Bad inv slot in SetTradeSkillInvSlotFilter");
+            if (!luaL_checkinteger(S, 2)) Mask = V->SlotFilter & ~Bit;
+            else Mask = luaL_optinteger(S, 3, 0) ? Bit : V->SlotFilter | Bit;
+        }
+        if (Mask != V->SlotFilter)
+        {
+            V->SlotFilter = Mask;
+            RebuildRows(*V);
+            Fire(S, TEXT("TRADE_SKILL_UPDATE"));
+        }
+        return 0;
+    });
+    lua_register(L, "GetTradeSkillInvSlotFilter", [](lua_State* S)
+    {
+        const auto* V = View(S);
+        const int32 Index = luaL_checkinteger(S, 1);
+        if (!V || V->SlotFilter == MAX_uint32) PushFlag(S, Index <= 0);
+        else if (Index <= 0) lua_pushnil(S);
+        else
+        {
+            const uint32 Bit = ProfessionSlotAt(V->DisplaySlots, Index);
+            if (!Bit) return luaL_argerror(S, 1, "Bad inv type in GetTradeSkillInvSlotFilter");
+            PushFlag(S, (V->SlotFilter & Bit) != 0);
+        }
+        return 1;
+    });
     lua_register(L, "CollapseTradeSkillSubClass", [](lua_State* S) { return ToggleGroups(S, false); });
     lua_register(L, "ExpandTradeSkillSubClass", [](lua_State* S) { return ToggleGroups(S, true); });
     lua_register(L, "TradeSkillOnlyShowMakeable", [](lua_State* S)
@@ -617,13 +839,29 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
         const lua_Integer Count = luaL_optinteger(S, 2, 1);
         if (!Selected || Count <= 0 || V->Batch.Spell) return 0;
         const uint32 Spell = Selected->Spell;
-        const uint32 Ranks = SkillRanks(C->EntityManager->GetLocalPlayer());
-        if (!Ranks) return 0;
+        CancelRecipeTarget(*C, *V);
+        if (C->TradeSkillUi != V) return 0;
+        const auto* Player = C->EntityManager->GetLocalPlayer();
+        const uint32 Ranks = SkillRanks(Player, V->Skill);
+        if (!Ranks || Player->Guid != V->Player) return 0;
         const bool bUpdated = Refresh(*C, *V, Ranks);
         const auto* R = V->Recipes.FindByPredicate([&](const FRecipe& Entry) { return Entry.Spell == Spell; });
-        if (R && R->Available && CastNext(*C, *V, *R, uint32(FMath::Min<lua_Integer>(Count, R->Available))))
-            Fire(S, TEXT("UPDATE_TRADESKILL_RECAST"));
-        else if (R && !R->Available)
+        if (!R || !CheckTools(S, *R)) return 0;
+        if (R->Available)
+        {
+            const auto* Data = FDbcStore::Get().Spells().GetById(Spell);
+            if (Data && (Data->Targets & 0x10))
+            {
+                if (C->ConnectionManager->BeginItemSpell(Spell)) V->TargetingSpell = Spell;
+            }
+            else
+            {
+                const uint32 Limit = R->Available == MAX_uint32 ? 1u : R->Available;
+                if (CastNext(*C, *V, *R, uint32(FMath::Min<lua_Integer>(Count, Limit))))
+                    Fire(S, TEXT("UPDATE_TRADESKILL_RECAST"));
+            }
+        }
+        else
         {
             const auto* Missing = R->Reagents.FindByPredicate([](const FReagent& Input)
             {

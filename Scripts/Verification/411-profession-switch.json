@@ -1,0 +1,218 @@
+{
+  "description": "Switch between Blacksmithing and Cooking from the spellbook on the same character. Check the slot dropdown, filtered selection and rank reset while the stock panel stays up, then toggle it closed.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9463.28,
+    "y": 64.49,
+    "z": 56.5,
+    "facing": 0
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "no-casting",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 35
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9463.28,
+        64.49,
+        56.5
+      ],
+      "tolerance": 1.5,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and not UnitIsDeadOrGhost('player'))\nQA38Errors = {}\nlocal listener = CreateFrame('Frame')\nlistener:RegisterEvent('UI_ERROR_MESSAGE')\nlistener:SetScript('OnEvent', function(_, _, message)\n    if type(message) == 'string' then\n        QA38Errors[message] = (QA38Errors[message] or 0) + 1\n    end\nend)\n\nfunction QA38Command(command)\n    ClearTarget()\n    assert(UnitName('player'):match('^Uiq') and not UnitExists('target'))\n    SendChatMessage(command, 'SAY')\nend\n\nfunction QA38Rank(profession)\n    for i = 1, GetNumSkillLines() do\n        local name, _, _, rank, _, _, maximum = GetSkillLineInfo(i)\n        if name == profession then return rank, maximum end\n    end\nend\n\nfunction QA38Recipe(spell)\n    local expected = GetSpellInfo(spell)\n    for i = 1, GetNumTradeSkills() do\n        local name, kind = GetTradeSkillInfo(i)\n        if name == expected and kind ~= 'header' then return i end\n    end\nend\n\n\nQA38Show, QA38Close = 0, 0\nlistener:RegisterEvent('TRADE_SKILL_SHOW')\nlistener:RegisterEvent('TRADE_SKILL_CLOSE')\nlistener:SetScript('OnEvent',function(_,event)\n    if event=='TRADE_SKILL_SHOW' then QA38Show = QA38Show+1 end\n    if event=='TRADE_SKILL_CLOSE' then QA38Close = QA38Close+1 end\nend)\nfunction QA38Switch(id)\n    CastSpell(assert(FindSpellBookSlotByID(id)), 'spell')\nend\nfunction QA38CheckBook(title, expected, times)\n    local name, rank = GetTradeSkillLine()\n    if name ~= title or rank ~= QA38Rank(title) or QA38Show ~= times or QA38Close ~= 0 then return false end\n    if not TradeSkillFrame or not TradeSkillFrame:IsVisible() or TradeSkillFrameTitleText:GetText() ~= format(TRADE_SKILL_TITLE,title) then return false end\n    local wanted = QA38Recipe(expected)\n    if not wanted or GetTradeSkillInvSlotFilter(0) ~= 1 or GetTradeSkillItemNameFilter() ~= '' then return false end\n    local current = GetTradeSkillSelectionIndex()\n    return current and current>0 and GetTradeSkillInfo(current)==TradeSkillSkillName:GetText()\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command('.learn 2018')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FindSpellBookSlotByID(2018) and QA38Rank('Blacksmithing')==1",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command('.setskill 164 75 75')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38Rank('Blacksmithing')==75",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(2661) then QA38Command('.learn 2661') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(2661)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(2663) then QA38Command('.learn 2663') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(2663)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command('.learn 2550')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FindSpellBookSlotByID(2550) and QA38Rank('Cooking')==1",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command('.setskill 185 36 75')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38Rank('Cooking')==36",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(2538) then QA38Command('.learn 2538') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(2538)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QA38Command('.gm off')"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE smith-switch'); QA38Switch(2018)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38CheckBook('Blacksmithing',2663,1) and QA38Recipe(2661) and not QA38Recipe(2538)",
+      "timeout": 15
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillInvSlotDropDownButton",
+      "timeout": 9
+    },
+    {
+      "op": "lua_wait",
+      "condition": "DropDownList1:IsVisible() and DropDownList1.numButtons>1",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "local slots={GetTradeSkillInvSlots()}\nlocal target\nfor i,name in ipairs(slots) do if name==WRISTSLOT then target=i end end\nassert(target)\nQA38WristID=target\nQA38WristRow='DropDownList1Button'..(target+1)\nlocal button=assert(_G[QA38WristRow])\nassert(button:IsVisible() and _G[QA38WristRow..'NormalText']:GetText()==WRISTSLOT)"
+    },
+    {
+      "op": "capture",
+      "name": "00-slots"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QA38WristRow",
+      "timeout": 9
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not DropDownList1:IsVisible() and TradeSkillInvSlotDropDownText:GetText()==WRISTSLOT",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "local target=QA38WristID\nassert(GetTradeSkillInvSlotFilter(target)==1 and not GetTradeSkillInvSlotFilter(0) and QA38Recipe(2663) and not QA38Recipe(2661))\nassert(TradeSkillFrameEditBox:IsVisible()); TradeSkillFrameEditBox:SetText('Bracers')\nTradeSkillFrame_SetSelection(assert(QA38Recipe(2663)))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeSkillSkillName:GetText()==GetSpellInfo(2663) and GetTradeSkillItemNameFilter()=='Bracers' and TradeSkillFrameEditBox:GetText()=='Bracers'",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "01-bracers-filter"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cooking-switch'); QA38Switch(2550)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38CheckBook('Cooking',2538,2) and not QA38Recipe(2661) and not QA38Recipe(2663) and not TradeSkillFrameEditBox:IsVisible()",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "02-cooking"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE smith-restore'); QA38Switch(2018)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA38CheckBook('Blacksmithing',2663,3) and QA38Recipe(2661) and not QA38Recipe(2538)",
+      "timeout": 15
+    },
+    {
+      "op": "wait",
+      "seconds": 0.35
+    },
+    {
+      "op": "capture",
+      "name": "03-unfiltered"
+    },
+    {
+      "op": "lua",
+      "code": "QA38Switch(2018)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsVisible() and QA38Close==1 and QA38Show==3 and GetNumTradeSkills()==0",
+      "timeout": 15
+    }
+  ]
+}

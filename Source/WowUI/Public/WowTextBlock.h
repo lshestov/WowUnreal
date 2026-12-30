@@ -55,6 +55,10 @@ public:
     static void SetWowTextColor(UTextBlock& Widget, const FLinearColor& Color);
     static FLinearColor GetWowTextColor(const UTextBlock& Widget);
     const FWowLabelMarkup& Markup() const { return Parsed; }
+    bool HasSourceText(const FString& Value) const
+    {
+        return HasOriginal && OriginalText.Equals(Value, ESearchCase::CaseSensitive);
+    }
     bool HasDisplayContent() const { return !GetText().IsEmpty() || !Parsed.Icons.IsEmpty(); }
     TArray<FWowHyperlinkRect> HyperlinkRects() const;
     TOptional<FWowLabelMarkup::FLink> HyperlinkAt(FVector2D Local) const;

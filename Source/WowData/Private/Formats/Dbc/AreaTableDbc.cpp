@@ -30,6 +30,31 @@ bool FAreaTableDbc::Load(const FDbcParser& Parser)
     return true;
 }
 
+bool FAreaTableDbc::LoadAreaGroups(const FDbcParser& Parser)
+{
+    if (!Parser.IsValid() || Parser.GetFieldCount() != 8) return false;
+
+    FirstAreaByGroup.Reset();
+    FirstAreaByGroup.Reserve(Parser.GetRecordCount());
+    for (uint32 Row = 0; Row < Parser.GetRecordCount(); ++Row)
+    {
+        const uint32 GroupId = Parser.GetUInt(Row, 0);
+        const uint32 FirstAreaId = Parser.GetUInt(Row, 1);
+        if (GroupId && FirstAreaId) FirstAreaByGroup.Add(GroupId, FirstAreaId);
+    }
+    return true;
+}
+
+const FString* FAreaTableDbc::RequiredAreaName(int32 AreaGroupId) const
+{
+    if (AreaGroupId <= 0) return nullptr;
+
+    // The trade-skill label is the first area even when the group also contains other valid areas.
+    const uint32* AreaId = FirstAreaByGroup.Find(static_cast<uint32>(AreaGroupId));
+    const FAreaTableDbcEntry* Area = AreaId ? GetById(*AreaId) : nullptr;
+    return Area ? &Area->Name : nullptr;
+}
+
 const FAreaTableDbcEntry* FAreaTableDbc::GetById(uint32 ID) const
 {
     const int32* Idx = IdIndex.Find(ID);
