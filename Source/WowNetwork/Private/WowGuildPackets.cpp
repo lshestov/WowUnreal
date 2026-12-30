@@ -243,6 +243,7 @@ void FWowPacketHandler::ResetGuildState()
 {
     GuildRoster.Reset(); GuildRankAccess.Reset(); Guilds.Reset(); GuildQueries.Reset(); GuildEvents.Reset(); GuildLogs.Reset();
     GuildName.Empty(); GuildMotd.Empty(); GuildInfoText.Empty(); GuildInviter.Empty(); GuildInvitation.Empty();
+    GuildInfoReplies.Reset();
     GuildCanRepair=GuildRepairRequested=false; GuildRepairId=0; GuildWithdrawMoney=0;
     PendingGuildBankDeposit.Reset();
     PendingGuildBankMoneyWithdrawal.Reset();
@@ -265,6 +266,46 @@ void FWowPacketHandler::HandleGuildQuery(FPacketReader& R)
     const uint32 Id=G.Id; Guilds.Add(Id,MoveTemp(G)); GuildQueries.Remove(Id); ++GuildRevision;
     const auto* P=EntityManager.GetLocalPlayer(); if(P && P->GetField(PlayerField::GUILD_ID)==Id) GuildName=Guilds[Id].Name;
 }
+void FWowPacketHandler::RequestGuildInfo()
+{
+    // 12340 sends the same empty query when the character has no guild.
+    if (EntityManager.GetLocalPlayer()) OnSendPacket.ExecuteIfBound(WowOpcode::CMSG_GUILD_INFO, {});
+}
+
+void FWowPacketHandler::HandleGuildInfo(FPacketReader& R)
+{
+    // 12340 reads the guild name into a 96-byte buffer, followed by three uint32 words.
+    constexpr int32 MaxNameBytes = 95;
+    constexpr int32 FixedBytes = 3 * sizeof(uint32);
+    if (R.Remaining() < FixedBytes + 2 || R.Remaining() > FixedBytes + MaxNameBytes + 1) return;
+    const int32 NameStart = R.Pos;
+    FGuildInfoReply Reply;
+    if (!Text(R, Reply.Name, MaxNameBytes) || Reply.Name.IsEmpty() || R.Remaining() != FixedBytes) return;
+
+    const FTCHARToUTF8 Name(*Reply.Name);
+    const int32 WireNameBytes = R.Pos - NameStart - 1;
+    if (Name.Length() != WireNameBytes || FMemory::Memcmp(Name.Get(), R.Data + NameStart, WireNameBytes) != 0) return;
+    for (const TCHAR Ch : Reply.Name)
+        if (Ch < 32 || Ch == 127 || Ch == '|') return;
+
+    const uint32 Date = R.ReadU32();
+    const int32 Year = (Date >> 24) & 31;
+    const int32 Month = 1 + ((Date >> 20) & 15);
+    const int32 Day = 1 + ((Date >> 14) & 63);
+    const int32 Weekday = (Date >> 11) & 7;
+    const int32 Hour = (Date >> 6) & 31;
+    const int32 Minute = Date & 63;
+    if (Year == 31 || Weekday == 7 || !FDateTime::Validate(2000 + Year, Month, Day, Hour, Minute, 0, 0)) return;
+
+    const uint32 Members = R.ReadU32();
+    const uint32 Accounts = R.ReadU32();
+    if (Members > MAX_int32 || Accounts > Members) return;
+    Reply.Created = FDateTime(2000 + Year, Month, Day, Hour, Minute);
+    Reply.Members = int32(Members);
+    Reply.Accounts = int32(Accounts);
+    GuildInfoReplies.Add(MoveTemp(Reply));
+}
+
 void FWowPacketHandler::HandleGuildRoster(FPacketReader& R)
 {
     if(!R.CanRead(4)) return;

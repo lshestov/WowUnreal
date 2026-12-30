@@ -369,6 +369,42 @@ bool FWowFrameManager::IsPointerOverFrameAboveNativeWindows(float ScreenX, float
     return false;
 }
 
+TConstArrayView<FString> FWowFrameManager::GetRegionNames(int64 OwnerHandle) const
+{
+    const FFrameEntry* Owner = Frames.Find(OwnerHandle);
+    return Owner ? TConstArrayView<FString>(Owner->Regions) : TConstArrayView<FString>();
+}
+
+FString FWowFrameManager::AllocateAnonymousRegionName()
+{
+    FString Name;
+    do
+    {
+        Name = FString::Printf(TEXT("__WowRegion_%lld"), NextAnonymousRegion++);
+    }
+    while (NamedTextureWidgets.Contains(Name) || NamedFontStringWidgets.Contains(Name));
+    return Name;
+}
+
+void FWowFrameManager::TrackRegion(const FString& Name, int64 OwnerHandle)
+{
+    if (const int64* Previous = RegionParentHandles.Find(Name))
+    {
+        if (*Previous == OwnerHandle) return;
+        if (auto* Owner = Frames.Find(*Previous)) Owner->Regions.RemoveSingle(Name);
+    }
+
+    if (auto* Owner = Frames.Find(OwnerHandle))
+    {
+        Owner->Regions.Add(Name);
+        RegionParentHandles.Add(Name, OwnerHandle);
+    }
+    else
+    {
+        RegionParentHandles.Remove(Name);
+    }
+}
+
 bool FWowFrameManager::ReparentRegion(const FString& Name,int64 ParentHandle)
 {
     auto* Canvas=Cast<UCanvasPanel>(GetWidgetForHandle(ParentHandle));
@@ -394,6 +430,8 @@ bool FWowFrameManager::ReparentRegion(const FString& Name,int64 ParentHandle)
         }
         Layout->Owner = Owner;
     }
+    TrackRegion(Name, ParentHandle);
+    if (EventSystem) EventSystem->SetRegionObjectParent(Name, ParentHandle);
     FrameRects.Reset(); bLayoutDirty=true; return true;
 }
 
@@ -431,10 +469,11 @@ FString FWowFrameManager::CreateFontStringRegion(int64 Parent,const FString& Nam
 {
     auto* Canvas=Cast<UCanvasPanel>(GetWidgetForHandle(Parent)); if(!Canvas && Parent==FindFrame(TEXT("UIParent"))) Canvas=RootCanvas.Get();
     if(!Canvas) return {};
-    FString Key=Name; if(Key.IsEmpty()) { int32 Id=RegionLayouts.Num(); do { Key=FString::Printf(TEXT("_DynamicFontString%d"),Id++); } while(NamedFontStringWidgets.Contains(Key)); }
+    FString Key = Name.IsEmpty() ? AllocateAnonymousRegionName() : Name;
+    Key.ReplaceInline(TEXT("$parent"), *GetFrameName(Parent));
     FWowFrameDef Def; Def.Name=GetFrameName(Parent); const auto Rect=GetLayoutRect(Parent); Def.Width=Rect.Z; Def.Height=Rect.W;
     FWowLayer Layer; Layer.Level=EWowDrawLayer::OVERLAY;
-    FWowFontStringElement Text; Text.Name=Key; Text.Inherits=Inherits;
+    FWowFontStringElement Text; Text.Name=Key; Text.Inherits=Inherits; Text.bAnonymous=Name.IsEmpty();
     ResolveFontStringTemplate(Text);
     for (auto& Anchor : Text.Anchors) Anchor.RelativeTo.ReplaceInline(TEXT("$parent"), *Def.Name);
     Layer.FontStrings.Add(Text); Def.Layers.Add(Layer);
@@ -448,10 +487,10 @@ FString FWowFrameManager::CreateTextureRegion(int64 Parent,const FString& Name,c
     auto* Canvas=Cast<UCanvasPanel>(GetWidgetForHandle(Parent)); if(!Canvas && Parent==FindFrame(TEXT("UIParent"))) Canvas=RootCanvas.Get();
     if(!Canvas) return {};
     FString Key=Name; Key.ReplaceInline(TEXT("$parent"),*GetFrameName(Parent));
-    if(Key.IsEmpty()) { int32 Id=RegionLayouts.Num(); do { Key=FString::Printf(TEXT("_DynamicTexture%d"),Id++); } while(NamedTextureWidgets.Contains(Key)); }
+    if(Key.IsEmpty()) Key = AllocateAnonymousRegionName();
     FWowFrameDef Def; Def.Name=GetFrameName(Parent); const auto Rect=GetLayoutRect(Parent); Def.Width=Rect.Z; Def.Height=Rect.W;
     FWowLayer Layer; Layer.Level=LayerName==TEXT("BACKGROUND")?EWowDrawLayer::BACKGROUND:LayerName==TEXT("BORDER")?EWowDrawLayer::BORDER:LayerName==TEXT("OVERLAY")?EWowDrawLayer::OVERLAY:LayerName==TEXT("HIGHLIGHT")?EWowDrawLayer::HIGHLIGHT:EWowDrawLayer::ARTWORK;
-    FWowTextureElement Texture; Texture.Name=Key; Texture.Inherits=Inherits;
+    FWowTextureElement Texture; Texture.Name=Key; Texture.Inherits=Inherits; Texture.bAnonymous=Name.IsEmpty();
     Texture=ResolveTexture(Texture);
     for(auto& Anchor:Texture.Anchors) Anchor.RelativeTo.ReplaceInline(TEXT("$parent"),*Def.Name);
     Layer.Textures.Add(Texture); Def.Layers.Add(Layer); CreateLayerContent(Canvas,Def,Parent);
@@ -881,27 +920,51 @@ void FWowFrameManager::MergeTemplate(FWowFrameDef& Target, const FWowFrameDef& T
 	if(!Target.BarColor.IsSet()) Target.BarColor=Template.BarColor;
 }
 
+// Preserve the XML's registration sequence independently of the layer arrays used for drawing.
+static int32 OffsetRegionOrder(FWowFrameDef& Def, int32 FirstOrder)
+{
+    int32 NextOrder = 0;
+    for (const FWowLayer& Layer : Def.Layers)
+    {
+        for (const auto& Texture : Layer.Textures) NextOrder = FMath::Max(NextOrder, Texture.XmlRegionOrder + 1);
+        for (const auto& Text : Layer.FontStrings) NextOrder = FMath::Max(NextOrder, Text.XmlRegionOrder + 1);
+    }
+    const auto Offset = [&](auto& Region)
+    {
+        if (Region.XmlRegionOrder == INDEX_NONE) Region.XmlRegionOrder = NextOrder++;
+        Region.XmlRegionOrder += FirstOrder;
+    };
+    for (FWowLayer& Layer : Def.Layers)
+    {
+        for (auto& Texture : Layer.Textures) Offset(Texture);
+        for (auto& Text : Layer.FontStrings) Offset(Text);
+    }
+    return NextOrder;
+}
+
 FWowFrameDef FWowFrameManager::ResolveInherits(const FWowFrameDef& Def) const
 {
-	if (Def.Inherits.IsEmpty()) return Def;
-
 	FWowFrameDef Resolved = Def;
+    if (Def.Inherits.IsEmpty())
+    {
+        OffsetRegionOrder(Resolved, 0);
+        return Resolved;
+    }
 
 	// Parse comma-separated template names
 	TArray<FString> TemplateNames;
 	Def.Inherits.ParseIntoArray(TemplateNames, TEXT(","), true);
 
-	// Apply templates left-to-right (later templates override earlier ones)
-	// Build a merged template first, then merge into the frame def
+    TArray<FWowFrameDef, TInlineAllocator<2>> Sources;
+    int32 NextRegionOrder = 0;
 	for (FString& TplName : TemplateNames)
 	{
 		TplName.TrimStartAndEndInline();
 		const FWowFrameDef* Tpl = Templates.Find(TplName);
 		if (Tpl)
 		{
-			// Recursively resolve the template's own inheritance
-			FWowFrameDef ResolvedTpl = ResolveInherits(*Tpl);
-			MergeTemplate(Resolved, ResolvedTpl);
+			FWowFrameDef& ResolvedTpl = Sources.Add_GetRef(ResolveInherits(*Tpl));
+            NextRegionOrder += OffsetRegionOrder(ResolvedTpl, NextRegionOrder);
 			UE_LOG(LogWowFrame, Verbose, TEXT("Applied template '%s' to frame '%s'"), *TplName, *Def.Name);
 		}
 		else
@@ -909,6 +972,9 @@ FWowFrameDef FWowFrameManager::ResolveInherits(const FWowFrameDef& Def) const
 			UE_LOG(LogWowFrame, Warning, TEXT("Template '%s' not found for frame '%s'"), *TplName, *Def.Name);
 		}
 	}
+
+    OffsetRegionOrder(Resolved, NextRegionOrder);
+    for (const FWowFrameDef& Source : Sources) MergeTemplate(Resolved, Source);
 
 	// Clear the inherits field so we don't re-resolve
 	Resolved.Inherits.Empty();
@@ -993,6 +1059,13 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 	UObject* Outer = Container->GetOuter();
 	if (!Outer) Outer = GetTransientPackage();
 
+    struct FCreatedRegion
+    {
+        int32 Order;
+        FString Name;
+    };
+    TArray<FCreatedRegion, TInlineAllocator<8>> CreatedRegions;
+
 	// Layer draw order: BACKGROUND(0), BORDER(1), ARTWORK(2), OVERLAY(3), HIGHLIGHT(4)
 	int32 LayerZBase = 0;
 
@@ -1003,7 +1076,12 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 		// Create UImage widgets for textures
 		for (const FWowTextureElement& SourceTexture : Layer.Textures)
 		{
-            const FWowTextureElement Tex=ResolveTexture(SourceTexture);
+            FWowTextureElement Tex = ResolveTexture(SourceTexture);
+            if (Tex.Name.IsEmpty())
+            {
+                Tex.Name = AllocateAnonymousRegionName();
+                Tex.bAnonymous = true;
+            }
 			UImage* ImgWidget = NewObject<UImage>(Outer);
 			// Start with transparent brush — prevents default UE white/grey square
 			// from showing before the BLP texture is loaded (or for empty textures).
@@ -1027,7 +1105,8 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 				// MainMenuBarLeftEndCap:SetTexture("Interface\\...")
 				if (EventSystem)
 				{
-					EventSystem->CreateTextureRegionGlobal(Tex.Name, OwnerHandle, TEXT("Texture"), FString(), bStatusBarFill);
+					EventSystem->CreateTextureRegionGlobal(Tex.Name, OwnerHandle, TEXT("Texture"), FString(), bStatusBarFill,
+                        Tex.bAnonymous, !SourceTexture.Name.IsEmpty() && !Tex.ParentKey.IsEmpty());
 					const TCHAR* LayerNames[]={TEXT("BACKGROUND"),TEXT("BORDER"),TEXT("ARTWORK"),TEXT("OVERLAY"),TEXT("HIGHLIGHT")};
 					EventSystem->InitializeTextureRegion(Tex,LayerNames[static_cast<int32>(Layer.Level)]);
 					UE_LOG(LogWowFrame, Verbose, TEXT("    Registered texture region global: %s"), *Tex.Name);
@@ -1137,7 +1216,8 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 				Tex.bSetAllPoints || (Tex.Anchors.IsEmpty() && Tex.Width <= 0 && Tex.Height <= 0), EffectiveParentW, EffectiveParentH);
 			ApplyRegionDrawLayer(AddRegionLayout({ImgWidget, Def.Name, Tex.Anchors, Tex.Width, Tex.Height,
 				Tex.bSetAllPoints || (Tex.Anchors.IsEmpty() && Tex.Width <= 0 && Tex.Height <= 0), false, false, Layer.Level}));
-			if (!Tex.Name.IsEmpty()) RegionOwners.Add(Tex.Name, Def.Name);
+			RegionOwners.Add(Tex.Name, Def.Name);
+            CreatedRegions.Add({Tex.XmlRegionOrder, Tex.Name});
             if(Tex.bSliderThumb) SliderThumbRegions.Add(OwnerHandle,Tex.Name);
             if (Tex.ColorSelectPart != EWowColorSelectPart::None)
                 RegisterColorSelectRegion(OwnerHandle, Tex.ColorSelectPart, Tex.Name, *ImgWidget, Tex.Alpha);
@@ -1171,8 +1251,14 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 		}
 
 		// Create UTextBlock widgets for fontstrings
-		for (const FWowFontStringElement& FS : Layer.FontStrings)
+		for (const FWowFontStringElement& SourceText : Layer.FontStrings)
 		{
+            FWowFontStringElement FS = SourceText;
+            if (FS.Name.IsEmpty())
+            {
+                FS.Name = AllocateAnonymousRegionName();
+                FS.bAnonymous = true;
+            }
 			UTextBlock* TextWidget = CreateTextBlock(Outer);
             if (FS.Name == TEXT("PlayerName") || FS.Name == TEXT("FocusFrameTextureFrameName") ||
                 FS.Name == TEXT("TargetFrameTextureFrameName"))
@@ -1191,7 +1277,7 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 
 			// Anonymous XML regions inherit font colors without creating a Lua global.
 			FLinearColor TextColor = FS.Color;
-			if (EventSystem && FS.Name.IsEmpty() && !FS.bHasColor && !FS.Inherits.IsEmpty())
+			if (EventSystem && FS.bAnonymous && !FS.bHasColor && !FS.Inherits.IsEmpty())
 			{
 				const auto InheritedColor = EventSystem->GetFontObjectColor(FS.Inherits);
 				if (InheritedColor.IsSet()) TextColor = InheritedColor.GetValue();
@@ -1244,14 +1330,16 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
                 }
             }
 			ApplyRegionDrawLayer(AddRegionLayout({TextWidget, Def.Name, FS.Anchors, FS.Width, FS.Height, false, false, NativeTooltipRow, Layer.Level}));
-			if (!FS.Name.IsEmpty()) RegionOwners.Add(FS.Name, Def.Name);
+			RegionOwners.Add(FS.Name, Def.Name);
+            CreatedRegions.Add({FS.XmlRegionOrder, FS.Name});
 
 			if (!FS.Name.IsEmpty())
 			{
 				// Create a Lua global for this fontstring so scripts can access it
 				if (EventSystem)
 				{
-					EventSystem->CreateTextureRegionGlobal(FS.Name, OwnerHandle, TEXT("FontString"),ResolvedCaption);
+					EventSystem->CreateTextureRegionGlobal(FS.Name, OwnerHandle, TEXT("FontString"), ResolvedCaption, false,
+                        FS.bAnonymous, !SourceText.Name.IsEmpty() && !FS.ParentKey.IsEmpty());
 				}
 				NamedFontStringWidgets.Add(FS.Name, TextWidget);
 				if (EventSystem)
@@ -1285,6 +1373,13 @@ void FWowFrameManager::CreateLayerContent(UCanvasPanel* Container, const FWowFra
 			}
 		}
 	}
+    CreatedRegions.StableSort([](const FCreatedRegion& Left, const FCreatedRegion& Right)
+    {
+        const int32 LeftOrder = Left.Order == INDEX_NONE ? MAX_int32 : Left.Order;
+        const int32 RightOrder = Right.Order == INDEX_NONE ? MAX_int32 : Right.Order;
+        return LeftOrder < RightOrder;
+    });
+    for (const FCreatedRegion& Region : CreatedRegions) TrackRegion(Region.Name, OwnerHandle);
 }
 
 // ── Backdrop Creation ────────────────────────────────────────────────────────
@@ -1710,7 +1805,13 @@ void FWowFrameManager::ResolveParentReferences(FWowFrameDef& Def, const FString&
 		// Resolve in texture elements
 		for (FWowTextureElement& Texture : Layer.Textures)
 		{
-			if(Texture.Name.IsEmpty() && !Texture.ParentKey.IsEmpty()) { FString Suffix=Texture.ParentKey; Suffix[0]=FChar::ToUpper(Suffix[0]); Texture.Name=FrameName+Suffix; }
+            if (Texture.Name.IsEmpty() && !Texture.ParentKey.IsEmpty())
+            {
+                FString Suffix = Texture.ParentKey;
+                Suffix[0] = FChar::ToUpper(Suffix[0]);
+                Texture.Name = FrameName + Suffix;
+                Texture.bAnonymous = true;
+            }
 			// Resolve texture name: $parentBorder → ActionButton1Border
 			if (Texture.Name.Contains(TEXT("$parent")) && !FrameName.IsEmpty())
 			{
@@ -1731,7 +1832,13 @@ void FWowFrameManager::ResolveParentReferences(FWowFrameDef& Def, const FString&
 		for (FWowFontStringElement& FontString : Layer.FontStrings)
 		{
 			ResolveFontStringTemplate(FontString);
-			if(FontString.Name.IsEmpty() && !FontString.ParentKey.IsEmpty()) { FString Suffix=FontString.ParentKey; Suffix[0]=FChar::ToUpper(Suffix[0]); FontString.Name=FrameName+Suffix; }
+            if (FontString.Name.IsEmpty() && !FontString.ParentKey.IsEmpty())
+            {
+                FString Suffix = FontString.ParentKey;
+                Suffix[0] = FChar::ToUpper(Suffix[0]);
+                FontString.Name = FrameName + Suffix;
+                FontString.bAnonymous = true;
+            }
 			// Resolve fontstring name: $parentName → PlayerFrameName
 			if (FontString.Name.Contains(TEXT("$parent")) && !FrameName.IsEmpty())
 			{
@@ -3268,14 +3375,14 @@ void FWowFrameManager::TooltipAddDoubleLine(int64 TooltipHandle, const FString& 
 	TooltipUpdateDisplay(TooltipHandle);
 }
 
-void FWowFrameManager::TooltipClearLines(int64 TooltipHandle)
+void FWowFrameManager::TooltipClearLines(int64 TooltipHandle, bool bResize)
 {
 	FTooltipState* State = GetTooltipState(TooltipHandle);
 	if (!State) return;
 
     const bool HadLines = State->GetTotalLines() > 0;
 	State->ClearContent();
-	TooltipUpdateDisplay(TooltipHandle);
+	TooltipUpdateDisplay(TooltipHandle, bResize);
     if (HadLines && EventSystem && EventSystem->HasFrameScript(TooltipHandle, TEXT("OnTooltipCleared")))
         EventSystem->RunFrameScript(TooltipHandle, TEXT("OnTooltipCleared"));
 }
@@ -3329,7 +3436,7 @@ void FWowFrameManager::TooltipAppendText(int64 TooltipHandle, const FString& Tex
 	TooltipUpdateDisplay(TooltipHandle);
 }
 
-void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
+void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle, bool bResize)
 {
 	FTooltipState* State = GetTooltipState(TooltipHandle);
 	if (!State) return;
@@ -3474,6 +3581,7 @@ void FWowFrameManager::TooltipUpdateDisplay(int64 TooltipHandle)
 		}
 	}
 
+    if (!bResize) return;
     const float TooltipWidth = FMath::Max(1.f, ContentWidth + 16 + State->RightPadding.Get(0.f));
     const float TooltipHeight = TextY + 8;
 

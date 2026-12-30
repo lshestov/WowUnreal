@@ -86,6 +86,30 @@ bool UWowConnectionManager::ChannelCommand(uint32 Opcode,const FString& Name,con
     const FTCHARToUTF8 Bytes(*Argument); if(HasArgument && ((Argument.IsEmpty() && Opcode!=0x009C) || Bytes.Length()>(Opcode==0x009C?31:127) || Argument.Contains(TEXT("|")))) return false;
     TArray<uint8> Data; Text(Data,Row->Name); if(HasArgument) Text(Data,Argument); WorldSocket->SendPacket(Opcode,Data); return true;
 }
+bool FWowPacketHandler::IsChannelInviteIgnored(uint64 Inviter) const
+{
+    return IsChatComplaintIgnored(Inviter) ||
+        IgnoreList.ContainsByPredicate([Inviter](const FWowFriendInfo& Contact) { return Contact.Guid == Inviter; });
+}
+
+void FWowPacketHandler::DeclineChannelInvite(const FString& Channel)
+{
+    if (!EntityManager.LocalPlayerGuid || !OnSendPacket.IsBound()) return;
+    // The original resolves a numeric channel to its live slot. A channel name
+    // can be sent before joining it, including during the invite dialog's OnHide.
+    const int64 Number = FCString::Atoi64(*Channel);
+    const auto* Joined = Number ? Channels.FindByPredicate([Number](const FWowChannel& Entry)
+    {
+        return Entry.Number == Number && !Entry.Leaving;
+    }) : nullptr;
+    if (Number && !Joined) return;
+    const FString& Name = Joined ? Joined->Name : Channel;
+    if (!ValidChannel(Name)) return;
+    TArray<uint8> Data;
+    Text(Data, Name);
+    OnSendPacket.Execute(WowOpcode::CMSG_DECLINE_CHANNEL_INVITE, Data);
+}
+
 void FWowPacketHandler::HandleChannelNotify(FPacketReader& R)
 {
     if(!R.CanRead(1)) return;
@@ -93,7 +117,8 @@ void FWowPacketHandler::HandleChannelNotify(FPacketReader& R)
     const auto Guid=[&](uint64& Value){if(!R.CanRead(8)) return false; Value=R.ReadU64(); return true;};
     switch(Notice.Type)
     {
-    case 0: case 1: case 7: case 8: case 13: case 14: case 15: case 16: case 23: case 24: case 34: case 35: if(!Guid(Notice.Actor)) return; break;
+    case 0: case 1: case 7: case 8: case 13: case 14: case 15: case 16: case 23: case FWowChannelNotice::Invite:
+    case 34: case 35: if(!Guid(Notice.Actor)) return; break;
     case 2: if(!R.CanRead(9)) return; Notice.Flags=R.ReadU8(); Notice.Id=R.ReadU32(); R.ReadU32(); if(R.Remaining() && !ReadChannelText(R,Notice.Player)) return; break;
     case 3: if(!R.CanRead(5)) return; Notice.Id=R.ReadU32(); R.ReadU8(); break;
     case 9: case 11: case 22: case 29: case 30: if(!ReadChannelText(R,Notice.Player,127)) return; break;
@@ -101,6 +126,23 @@ void FWowPacketHandler::HandleChannelNotify(FPacketReader& R)
     case 18: case 20: case 21: if(!Guid(Notice.Target) || !Guid(Notice.Actor)) return; break;
     }
     if(R.Remaining()) return;
+    const auto EnqueueNotice = [this](FWowChannelNotice&& Entry)
+    {
+        Entry.ReceivedAt = FPlatformTime::Seconds();
+        if (ChannelNotices.Num() >= 128) ChannelNotices.RemoveAt(0);
+        ChannelNotices.Add(MoveTemp(Entry));
+        ++ChannelRevision;
+    };
+    if (Notice.Type == FWowChannelNotice::Invite)
+    {
+        const uint64 Inviter = Notice.Actor;
+        // 12340 permits only a player GUID and drops ignored invitations before chat or name lookup.
+        if ((Inviter & 0xF000000000000000ull) || !(Inviter & 0xF07FFFFFFFFFFFFFull) ||
+            !ValidChannel(Notice.Channel) || IsChannelInviteIgnored(Inviter)) return;
+        EnqueueNotice(MoveTemp(Notice));
+        RequestPlayerName(Inviter);
+        return;
+    }
     const FString Key=Notice.Channel.ToLower(); FString JoinKey=Key; auto* Row=FindChannel(Notice.Channel);
     if(Notice.Type==2 && Notice.Id && !ChannelJoins.Contains(Key))
         for(const auto& Pair:ChannelJoins) if(Pair.Value.Id==Notice.Id) {JoinKey=Pair.Key; break;}
@@ -135,8 +177,7 @@ void FWowPacketHandler::HandleChannelNotify(FPacketReader& R)
         if(Notice.Type==3 || ((Notice.Type==18 || Notice.Type==20) && Notice.Target==EntityManager.LocalPlayerGuid)) Channels.RemoveAll([&](const FWowChannel& C){return C.Name.Equals(Notice.Channel,ESearchCase::IgnoreCase);});
     }
     if(Notice.Type==4 || Notice.Type==19 || Notice.Type==25 || Notice.Type==26 || Notice.Type==27 || Notice.Type==32 || Notice.Type==33) ChannelJoins.Remove(Key);
-    Notice.ReceivedAt=FPlatformTime::Seconds();
-    if(ChannelNotices.Num()>=128) ChannelNotices.RemoveAt(0); ChannelNotices.Add(MoveTemp(Notice)); ++ChannelRevision;
+    EnqueueNotice(MoveTemp(Notice));
 }
 void FWowPacketHandler::HandleChannelList(FPacketReader& R)
 {

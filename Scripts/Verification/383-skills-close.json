@@ -1,0 +1,96 @@
+{
+  "description": "Close the Skills panel through its bottom button and verify the character window can reopen.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame and PlayerFrame:IsVisible() and UnitLevel('player')==42 and CharacterMicroButton:IsVisible()",
+      "timeout": 30
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterMicroButton",
+      "label": "character"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame:IsVisible() and CharacterFrameTab4:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterFrameTab4",
+      "label": "skills"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SkillFrame:IsVisible() and SkillFrameCancelButton:IsVisible()",
+      "timeout": 7
+    },
+    {
+      "op": "capture",
+      "name": "01-skills-open"
+    },
+    {
+      "op": "lua",
+      "code": "local q=CreateFrame('Frame',nil,UIParent)\nQASkillPanel=q\nq.count=0\nq.points=GetAdjustedSkillPoints()\nq.lines=GetNumSkillLines()\nq:RegisterEvent('SKILL_LINES_CHANGED')\nq:SetScript('OnEvent',function(self) self.count=self.count+1 end)\nassert(type(SkillFrame:GetScript('OnHide'))=='function')"
+    },
+    {
+      "op": "click_frame",
+      "name": "SkillFrameCancelButton",
+      "label": "skills-close"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not CharacterFrame:IsShown() and not SkillFrame:IsShown()",
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "assert(QASkillPanel.count==2,'The button and the OnHide handler each refresh skill lines')\nassert(GetAdjustedSkillPoints()==QASkillPanel.points and GetNumSkillLines()==QASkillPanel.lines)"
+    },
+    {
+      "op": "capture",
+      "name": "02-closed"
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterMicroButton",
+      "label": "reopen"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterFrameTab4",
+      "label": "skills-again"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SkillFrame:IsVisible() and SkillFrameCancelButton:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetAdjustedSkillPoints()==QASkillPanel.points and GetNumSkillLines()==QASkillPanel.lines)\nQASkillPanel.count=0"
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterFrameTab1",
+      "label": "paper-doll"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame:IsVisible() and PaperDollFrame:IsVisible() and not SkillFrame:IsShown() and QASkillPanel.count==1",
+      "timeout": 4
+    },
+    {
+      "op": "capture",
+      "name": "03-paper-doll"
+    }
+  ]
+}

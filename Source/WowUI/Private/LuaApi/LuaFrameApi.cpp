@@ -1128,22 +1128,6 @@ static EWowFrameStrata ParseFrameStrata(const char* Str)
 	return EWowFrameStrata::MEDIUM;
 }
 
-static const char* StrataToString(EWowFrameStrata S)
-{
-	switch (S)
-	{
-	case EWowFrameStrata::BACKGROUND: return "BACKGROUND";
-	case EWowFrameStrata::LOW: return "LOW";
-	case EWowFrameStrata::MEDIUM: return "MEDIUM";
-	case EWowFrameStrata::HIGH: return "HIGH";
-	case EWowFrameStrata::DIALOG: return "DIALOG";
-	case EWowFrameStrata::FULLSCREEN: return "FULLSCREEN";
-	case EWowFrameStrata::FULLSCREEN_DIALOG: return "FULLSCREEN_DIALOG";
-	case EWowFrameStrata::TOOLTIP: return "TOOLTIP";
-	default: return "MEDIUM";
-	}
-}
-
 // frame:SetFrameStrata(strata)
 static int LF_SetFrameStrata(lua_State* L)
 {
@@ -1167,7 +1151,7 @@ static int LF_GetFrameStrata(lua_State* L)
 		const FWowFrameDef* Def = Ctx->FrameManager->GetFrameDef(Handle);
 		if (Def)
 		{
-			lua_pushstring(L, StrataToString(Def->Strata));
+			lua_pushstring(L, FWowFrameManager::FrameStrataName(Def->Strata));
 			return 1;
 		}
 	}
@@ -1279,7 +1263,9 @@ static int LF_SetParent(lua_State* L)
 	if(TableRepresentsRegion(L,1))
 	{
 		lua_getfield(L,1,"__name"); const FString Name=UTF8_TO_TCHAR(lua_tostring(L,-1)?lua_tostring(L,-1):""); lua_pop(L,1);
-		if(C->FrameManager->ReparentRegion(Name,Parent)) { lua_pushinteger(L,Parent); lua_setfield(L,1,"__parentHandle"); } return 0;
+        if (lua_isnoneornil(L, 2)) return luaL_argerror(L, 2, "cannot set a nil parent for fonts or textures");
+        if (!C->FrameManager->ReparentRegion(Name, Parent)) return luaL_argerror(L, 2, "Frame parent expected");
+        return 0;
 	}
 	const int64 Handle=GetOptionalFrameHandle(L); if(Handle<0) return 0;
 	C->FrameManager->ReparentFrame(Handle,Parent);
@@ -1299,6 +1285,32 @@ static int LF_GetParent(lua_State* L)
 	}
 	lua_pushnil(L);
 	return 1;
+}
+
+static TConstArrayView<FString> DirectRegions(lua_State* L)
+{
+    const int64 Handle = GetOptionalFrameHandle(L);
+    if (Handle < 0) luaL_argerror(L, 1, "Frame expected");
+    const auto* Context = WowLuaApi::GetContext(L);
+    return Context && Context->FrameManager ? Context->FrameManager->GetRegionNames(Handle) : TConstArrayView<FString>();
+}
+
+static int LF_GetNumRegions(lua_State* L)
+{
+    lua_pushnumber(L, DirectRegions(L).Num());
+    return 1;
+}
+
+static int LF_GetRegions(lua_State* L)
+{
+    const TConstArrayView<FString> Regions = DirectRegions(L);
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (Regions.IsEmpty() || !Context || !Context->EventSystem) return 0;
+    if (!lua_checkstack(L, Regions.Num())) return luaL_error(L, "Frame:GetRegions(): Stack overflow");
+
+    for (const FString& Name : Regions)
+        if (!Context->EventSystem->PushRegionObject(Name, L)) lua_pushnil(L);
+    return Regions.Num();
 }
 
 // frame:GetChildren()
@@ -1765,9 +1777,9 @@ static FORCENOINLINE int CreateValidatedTexture(lua_State* L, FWowFrameManager& 
 {
     const FString RegionName = UTF8_TO_TCHAR(Name);
     const FString Key = Frames.CreateTextureRegion(Handle, RegionName, UTF8_TO_TCHAR(Layer), UTF8_TO_TCHAR(Inherits));
-    if (Key.IsEmpty()) { lua_pushnil(L); return 1; }
-    lua_getglobal(L, TCHAR_TO_UTF8(*Key));
-    if (RegionName.IsEmpty()) { lua_pushboolean(L, 1); lua_setfield(L, -2, "__anonymous"); }
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (Key.IsEmpty() || !Context || !Context->EventSystem || !Context->EventSystem->PushRegionObject(Key, L))
+        lua_pushnil(L);
     return 1;
 }
 
@@ -2120,8 +2132,12 @@ static FORCENOINLINE int CreateValidatedFontString(lua_State* L, FWowFrameManage
     const FString RegionName = UTF8_TO_TCHAR(Name);
     const FString DrawLayer = UTF8_TO_TCHAR(Layer);
     const FString Key = Frames.CreateFontStringRegion(Handle, RegionName, UTF8_TO_TCHAR(Inherits));
-    if (Key.IsEmpty()) { lua_pushnil(L); return 1; }
-    lua_getglobal(L, TCHAR_TO_UTF8(*Key));
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (Key.IsEmpty() || !Context || !Context->EventSystem || !Context->EventSystem->PushRegionObject(Key, L))
+    {
+        lua_pushnil(L);
+        return 1;
+    }
     if (bBare)
     {
         lua_pushboolean(L, 1); lua_setfield(L, -2, "__needsFont");
@@ -2132,7 +2148,6 @@ static FORCENOINLINE int CreateValidatedFontString(lua_State* L, FWowFrameManage
         Frames.SetRegionDrawLayer(Frames.GetNamedFontString(Key), FWowFrameXmlParser::ParseDrawLayer(DrawLayer));
         lua_pushstring(L, TCHAR_TO_UTF8(*DrawLayer)); lua_setfield(L, -2, "__drawLayer");
     }
-    if (RegionName.IsEmpty()) { lua_pushboolean(L, 1); lua_setfield(L, -2, "__anonymous"); }
     return 1;
 }
 
@@ -4099,6 +4114,8 @@ static const luaL_Reg FrameMethods[] =
 	{"SetParent", LF_SetParent},
 	{"GetParent", LF_GetParent},
 	{"GetChildren", LF_GetChildren},
+	{"GetRegions", LF_GetRegions},
+	{"GetNumRegions", LF_GetNumRegions},
 	{"GetNumChildren", LF_GetNumChildren},
 
 	// ID/Attributes
@@ -4496,6 +4513,17 @@ static const luaL_Reg FrameMethods[] =
 	{"AddDoubleLine", LF_TooltipAddDoubleLine},
 	{"ClearLines", LF_TooltipClearLines},
 	{"NumLines", LF_TooltipNumLines},
+    {"SetFrameStack", [](lua_State* L) -> int
+    {
+        const auto* Context = WowLuaApi::GetContext(L);
+        const int64 Handle = GetFrameHandle(L);
+        auto* Frames = Context ? Context->FrameManager : nullptr;
+        const auto* Definition = Frames ? Frames->GetFrameDef(Handle) : nullptr;
+        if (!Definition || Definition->Type != EWowFrameType::GameTooltip)
+            return luaL_error(L, "SetFrameStack requires a GameTooltip");
+        Frames->TooltipSetFrameStack(Handle, lua_toboolean(L, 2) != 0);
+        return 0;
+    }},
 	{"SetMinimumWidth", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager) C->FrameManager->TooltipSetMinimumWidth(GetFrameHandle(L,1),luaL_checknumber(L,2)); return 0; }},
 	{"GetMinimumWidth", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); const auto* S=C && C->FrameManager?C->FrameManager->GetTooltipState(GetFrameHandle(L,1)):nullptr; lua_pushnumber(L,S?S->MinimumWidth:0); return 1; }},
 	{"AppendText", LF_TooltipAppendText},

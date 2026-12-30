@@ -879,7 +879,7 @@ void FWowEventSystem::AliasGlobalObject(const FString& ExistingName, const FStri
 }
 
 void FWowEventSystem::CreateTextureRegionGlobal(const FString& RegionName, int64 ParentHandle, const FString& ObjectType,
-    const FString& InitialText, bool bStatusBarFill)
+    const FString& InitialText, bool bStatusBarFill, bool bAnonymous, bool bKeepAnonymousAlias)
 {
 #if HAS_LUA
 	if (!LuaVM || RegionName.IsEmpty()) return;
@@ -929,17 +929,57 @@ void FWowEventSystem::CreateTextureRegionGlobal(const FString& RegionName, int64
 		lua_pop(L, 1);
 	}
 
-    if (bStatusBarFill)
+    const bool bTextureOrText = ObjectType == TEXT("Texture") || ObjectType == TEXT("FontString");
+    const bool bAnonymousFill = bStatusBarFill && RegionName.StartsWith(TEXT("__WowStatusFill_"));
+    if (bAnonymous || bAnonymousFill)
     {
-        if (RegionName.StartsWith(TEXT("__WowStatusFill_")))
-        {
-            lua_pushboolean(L, 1);
-            lua_setfield(L, -2, "__anonymous");
-        }
-        RegisterStatusBarTextureObject(RegionName, L, -1);
+        lua_pushboolean(L, 1);
+        lua_setfield(L, -2, "__anonymous");
     }
-	// Register as global
-	lua_setglobal(L, UTF8Name.Get());
+    if (bTextureOrText)
+    {
+        ReleaseRegionObject(RegionName);
+        lua_pushvalue(L, -1);
+        RegionObjectRefs.Add(RegionName, luaL_ref(L, LUA_REGISTRYINDEX));
+    }
+    if (bStatusBarFill) RegisterStatusBarTextureObject(RegionName, L, -1);
+    if (bAnonymous && !bKeepAnonymousAlias) lua_pop(L, 1);
+    else lua_setglobal(L, UTF8Name.Get());
+#endif
+}
+
+bool FWowEventSystem::PushRegionObject(const FString& RegionName, lua_State* Target)
+{
+#if HAS_LUA
+    if (const int32* Ref = RegionObjectRefs.Find(RegionName); Target && Ref)
+    {
+        lua_rawgeti(Target, LUA_REGISTRYINDEX, *Ref);
+        return true;
+    }
+#endif
+    return false;
+}
+
+void FWowEventSystem::SetRegionObjectParent(const FString& RegionName, int64 ParentHandle)
+{
+#if HAS_LUA
+    lua_State* L = LuaVM ? LuaVM->GetState() : nullptr;
+    if (PushRegionObject(RegionName, L))
+    {
+        lua_pushinteger(L, ParentHandle);
+        lua_setfield(L, -2, "__parentHandle");
+        lua_pop(L, 1);
+    }
+#endif
+}
+
+void FWowEventSystem::ReleaseRegionObject(const FString& RegionName)
+{
+#if HAS_LUA
+    int32 Ref;
+    if (lua_State* L = LuaVM ? LuaVM->GetState() : nullptr;
+        L && RegionObjectRefs.RemoveAndCopyValue(RegionName, Ref))
+        luaL_unref(L, LUA_REGISTRYINDEX, Ref);
 #endif
 }
 
@@ -998,7 +1038,8 @@ void FWowEventSystem::InitializeTextureRegion(const FWowTextureElement& Texture,
 {
 #if HAS_LUA
     if(!LuaVM || Texture.Name.IsEmpty()) return;
-    auto* L=LuaVM->GetState(); lua_getglobal(L,TCHAR_TO_UTF8(*Texture.Name));
+    auto* L=LuaVM->GetState();
+    if (!PushRegionObject(Texture.Name, L)) return;
     if(lua_istable(L,-1))
     {
         if(!Texture.File.IsEmpty()) { lua_pushstring(L,TCHAR_TO_UTF8(*Texture.File)); lua_setfield(L,-2,"__texture"); }
@@ -1048,7 +1089,7 @@ void FWowEventSystem::ApplyRegionFont(const FString& RegionName, const FString& 
     if (!LuaVM || !LuaVM->GetState()) return;
     lua_State* L = LuaVM->GetState();
     const int32 Top = lua_gettop(L);
-    lua_getglobal(L, TCHAR_TO_UTF8(*RegionName));
+    if (!PushRegionObject(RegionName, L)) lua_getglobal(L, TCHAR_TO_UTF8(*RegionName));
     if (!lua_istable(L, -1))
     {
         lua_settop(L, Top);

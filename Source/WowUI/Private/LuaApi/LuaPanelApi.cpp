@@ -1095,6 +1095,13 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
         lua_pushinteger(State, Index + 1);
         return 1;
     });
+    RegisterPanel(L, "CancelSkillUps", [](lua_State* State) -> int {
+        // This panel reads committed ranks only. Even with zero pending points,
+        // build 12340 refreshes listeners on both the Close click and OnHide.
+        const auto* Context = GetContext(State);
+        if (Context && Context->EventSystem) Context->EventSystem->FireEvent(TEXT("SKILL_LINES_CHANGED"));
+        return 0;
+    });
     RegisterPanel(L, "GetAdjustedSkillPoints", [](lua_State* State) -> int {
         const auto* Player = SkillPlayer(GetContext(State));
         lua_pushinteger(State, Player ? Player->GetField(PlayerField::CHARACTER_POINTS2) : 0);

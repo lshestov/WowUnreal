@@ -183,6 +183,7 @@ FWowPacketHandler::FWowPacketHandler()
     // ── Social / Guild / Friends handlers ──────────────────────────────────
     Handlers.Add(WowOpcode::SMSG_FRIEND_LIST,              &FWowPacketHandler::HandleFriendList);
     Handlers.Add(WowOpcode::SMSG_FRIEND_STATUS,            &FWowPacketHandler::HandleFriendStatus);
+    Handlers.Add(WowOpcode::SMSG_GUILD_INFO,               &FWowPacketHandler::HandleGuildInfo);
     Handlers.Add(WowOpcode::SMSG_GUILD_ROSTER,             &FWowPacketHandler::HandleGuildRoster);
     Handlers.Add(0x0055, &FWowPacketHandler::HandleGuildQuery);
     Handlers.Add(0x0083, &FWowPacketHandler::HandleGuildInvite);

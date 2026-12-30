@@ -120,6 +120,11 @@ void WowLuaApi::RegisterGuildApi(lua_State* L)
         return 1;
     });
     Reg(L,"GetGuildInfo",[](lua_State* S)->int {auto* C=GetContext(S); const auto* U=ResolveUnitToken(S); const uint32 G=U?U->GetField(PlayerField::GUILD_ID):0; const auto* M=Metadata(C,G); if(!M) return 0; const uint32 R=U->GetField(PlayerField::GUILD_RANK); Push(S,M->Name); if(M->Ranks.IsValidIndex(R)) Push(S,M->Ranks[R]); else lua_pushnil(S); lua_pushinteger(S,R); return 3;});
+    Reg(L, "GuildInfo", [](lua_State* S) -> int
+    {
+        if (auto* H = Handler(GetContext(S))) H->RequestGuildInfo();
+        return 0;
+    });
     Reg(L,"GuildRoster",[](lua_State* S)->int {Roster(GetContext(S)); return 0;});
     Reg(L,"GetNumGuildMembers",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const int32 Count=Boolean(S,1) && H?H->GuildRoster.Num():Rows(C).Num(); int32 Online=0; if(H) for(const auto& M:H->GuildRoster) Online+=(M.Status&1)!=0; lua_pushinteger(S,Count); lua_pushinteger(S,Online); return 2;});
     Reg(L,"GetGuildRosterInfo",[](lua_State* S)->int {auto* C=GetContext(S); const auto* M=Row(C,luaL_checkinteger(S,1)); if(!M) return 0; Push(S,M->Name); Push(S,RankName(C,M->RankId)); lua_pushinteger(S,M->RankId); lua_pushinteger(S,M->Level); Push(S,ClassName(S,*M)); Push(S,Zone(*M)); Push(S,M->PublicNote); Push(S,Allowed(C,0x4000)?M->OfficerNote:FString()); Flag(S,(M->Status&1)!=0); Push(S,(M->Status&4)?Global(S,"DND"):(M->Status&2)?Global(S,"AFK"):FString()); lua_pushstring(S,TCHAR_TO_UTF8(ClassFile(M->Class))); return 11;});
@@ -186,6 +191,19 @@ void WowLuaApi::UpdateGuildState(lua_State* L)
         {
             Roster(C);
             Send(C, WowOpcode::MSG_GUILD_PERMISSIONS);
+        }
+    }
+    const auto InfoReplies = MoveTemp(H->GuildInfoReplies);
+    for (const auto& Reply : InfoReplies)
+    {
+        const FString Name = Format(L, Global(L, "GUILD_NAME_TEMPLATE"), {Reply.Name});
+        const FString Info = Format(L, Global(L, "GUILD_INFO_TEMPLATE"), {
+            LexToString(Reply.Created.GetMonth()), LexToString(Reply.Created.GetDay()),
+            LexToString(Reply.Created.GetYear()), LexToString(Reply.Members), LexToString(Reply.Accounts)});
+        if (!Name.IsEmpty() && !Info.IsEmpty())
+        {
+            E->FireChatMessage(0, 0, 0, FString(), Name, FString());
+            E->FireChatMessage(0, 0, 0, FString(), Info, FString());
         }
     }
     Query(C,Guild);

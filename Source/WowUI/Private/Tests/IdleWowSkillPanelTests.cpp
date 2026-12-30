@@ -90,14 +90,20 @@ bool FWowHudSkillGroups::RunTest(const FString&)
         assert(GetNumSkillLines()==2 and GetSelectedSkill()==0 and QAChanges==3)
         ExpandSkillHeader(0)
         assert(GetNumSkillLines()==4 and GetSelectedSkill()==defense and QAChanges==4)
+        local changes=QAChanges
+        assert(select('#',CancelSkillUps())==0 and QAChanges==changes+1)
+        local _,_,_,after,queued,modifier,cap=GetSkillLineInfo(defense)
+        assert(after==rank and queued==0 and modifier==bonus and cap==maximum)
+        assert(GetAdjustedSkillPoints()==4 and GetSelectedSkill()==defense)
+        assert(select('#',CancelSkillUps(observer))==0 and QAChanges==changes+2)
         CollapseSkillHeader(0)
     )lua")))) return false;
     WowLuaApi::UpdateSkillPanel(Lua.GetState());
     TestTrue(TEXT("An unchanged snapshot preserves the collapsed headers"),
-        Lua.ExecuteString(TEXT("assert(GetNumSkillLines()==2 and QAChanges==5)")));
+        Lua.ExecuteString(TEXT("assert(GetNumSkillLines()==2 and QAChanges==7)")));
     Player.SetField(PlayerField::SKILL_INFO + 4, (100u << 16) | 81);
     WowLuaApi::UpdateSkillPanel(Lua.GetState());
     return TestTrue(TEXT("The real skill-field change expands categories and restores the selected skill"),
-        Lua.ExecuteString(TEXT("assert(QAChanges==6 and GetNumSkillLines()==4 and GetSelectedSkill()==QAExpectedDefense and select(4,GetSkillLineInfo(QAExpectedDefense))==83)")));
+        Lua.ExecuteString(TEXT("assert(QAChanges==8 and GetNumSkillLines()==4 and GetSelectedSkill()==QAExpectedDefense and select(4,GetSkillLineInfo(QAExpectedDefense))==83)")));
 }
 #endif

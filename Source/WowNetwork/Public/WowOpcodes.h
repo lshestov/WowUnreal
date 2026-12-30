@@ -457,6 +457,8 @@ namespace WowOpcode
     inline constexpr uint16 CMSG_ADD_IGNORE              = 0x006C;
     inline constexpr uint16 CMSG_DEL_IGNORE              = 0x006D;
     inline constexpr uint16 CMSG_SET_CONTACT_NOTES       = 0x006B;
+    inline constexpr uint16 CMSG_GUILD_INFO              = 0x0087;
+    inline constexpr uint16 SMSG_GUILD_INFO              = 0x0088;
     inline constexpr uint16 SMSG_GUILD_ROSTER            = 0x008A;
     inline constexpr uint16 SMSG_GUILD_EVENT             = 0x0092;
     inline constexpr uint16 CMSG_GUILD_ROSTER            = 0x0089;
@@ -474,6 +476,7 @@ namespace WowOpcode
     inline constexpr uint16 MSG_QUERY_GUILD_BANK_TEXT    = 0x040A;
     inline constexpr uint16 CMSG_SET_GUILD_BANK_TEXT     = 0x040B;
     inline constexpr uint16 SMSG_CHANNEL_NOTIFY          = 0x0099;
+    inline constexpr uint16 CMSG_DECLINE_CHANNEL_INVITE  = 0x0410;
     inline constexpr uint16 SMSG_WHO                     = 0x0063;
     inline constexpr uint16 MSG_RANDOM_ROLL              = 0x01FB;
     inline constexpr uint16 CMSG_TOGGLE_PVP              = 0x0253;

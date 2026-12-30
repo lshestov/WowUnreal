@@ -1,0 +1,111 @@
+{
+  "description": "Verify the original /fstack command, ordered tooltip rows, pointer refresh, hidden mode and close",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and CharacterMicroButton and CharacterMicroButton:IsVisible() and ChatEdit_ChooseBoxForSend and SlashCmdList.FRAMESTACK",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local q={}\nQAP28Stack=q\nlocal function layer(name,strata,level,mouse,hidden)\n    local f=CreateFrame('Frame',name,UIParent)\n    f:SetWidth(180)\n    f:SetHeight(76)\n    f:SetPoint('CENTER',UIParent,'CENTER',-245,100)\n    f:SetFrameStrata(strata)\n    f:SetFrameLevel(level)\n    f:EnableMouse(mouse)\n    if hidden then f:Hide() else f:Show() end\n    return f\nend\nlocal target=layer('QAP28StackZulu','HIGH',50,true,false)\nlocal fill=target:CreateTexture(nil,'BACKGROUND')\nfill:SetAllPoints(target)\nfill:SetTexture(0.095,0.18,0.3,0.94)\nlocal label=target:CreateFontString(nil,'OVERLAY','GameFontNormal')\nlabel:SetPoint('CENTER',target,'CENTER',0,0)\nlabel:SetText('Frame Stack test surface')\nq.alpha=layer('QAP28Stackalpha','HIGH',50,false,false)\nlayer('QAP28StackUpper','DIALOG',3,false,false)\nlayer('QAP28StackBack','HIGH',35,false,false)\nlayer('QAP28StackHidden','HIGH',40,false,true)\nfunction q.slash(text)\n    local edit=assert(ChatEdit_ChooseBoxForSend(DEFAULT_CHAT_FRAME))\n    edit:SetText(text)\n    ChatEdit_SendText(edit,0)\n    assert(edit:GetText()=='', 'The stock edit box did not consume '..text)\nend\nfunction q.row(text)\n    local tip=FrameStackTooltip\n    if not tip or not tip:IsVisible() then return nil end\n    for i=1,tip:NumLines() do\n        local line=_G['FrameStackTooltipTextLeft'..i]\n        if line and line:GetText()==text then return i end\n    end\nend\nfunction q.coordinates()\n    local line=FrameStackTooltipTextRight1\n    local text=line and line:GetText()\n    if text==string.format('(%.2f, %.2f)',GetCursorPosition()) then return text end\nend\nfunction q.ordered(hidden)\n    if q.row(DEBUG_FRAMESTACK)~=1 or not q.coordinates() then return false end\n    local dialog,upper,high=q.row('DIALOG'),q.row(' <3> QAP28StackUpper'),q.row('HIGH')\n    local alpha,zulu,back=q.row(' <50> QAP28Stackalpha'),q.row(' <50> QAP28StackZulu'),q.row(' <35> QAP28StackBack')\n    local hiddenRow=q.row(' <40> QAP28StackHidden')\n    if not (dialog and upper and high and alpha and zulu and back) then return false end\n    if not (dialog<upper and upper<high and high<alpha and alpha<zulu and zulu<back) then return false end\n    return (hidden and hiddenRow and zulu<hiddenRow and hiddenRow<back) or (not hidden and not hiddenRow)\nend"
+    },
+    {
+      "op": "hover_frame",
+      "name": "QAP28StackZulu"
+    },
+    {
+      "op": "lua",
+      "code": "QAP28Stack.slash('/fstack')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FrameStackTooltip and FrameStackTooltip:IsObjectType('GameTooltip') and QAP28Stack.ordered(false)",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(type(FrameStackTooltip:GetScript('OnUpdate'))=='function'); QAP28Stack.first=QAP28Stack.coordinates(); print('QA_P28_FRAMESTACK_ORDER')"
+    },
+    {
+      "op": "capture",
+      "name": "01-frame-stack-strata-and-levels"
+    },
+    {
+      "op": "lua",
+      "code": "QAP28Stack.alpha:Hide()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FrameStackTooltip:IsVisible() and QAP28Stack.coordinates()==QAP28Stack.first and not QAP28Stack.row(' <50> QAP28Stackalpha') and QAP28Stack.row(' <50> QAP28StackZulu')",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "QAP28Stack.alpha:Show()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAP28Stack.ordered(false)",
+      "timeout": 5
+    },
+    {
+      "op": "hover_frame",
+      "name": "CharacterMicroButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FrameStackTooltip:IsVisible() and QAP28Stack.coordinates() and QAP28Stack.coordinates()~=QAP28Stack.first and QAP28Stack.row(' <'..CharacterMicroButton:GetFrameLevel()..'> CharacterMicroButton') and not QAP28Stack.row(' <50> QAP28StackZulu') and not QAP28Stack.row(' <3> QAP28StackUpper')",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_P28_FRAMESTACK_UPDATED')"
+    },
+    {
+      "op": "capture",
+      "name": "02-frame-stack-over-stock-micro-button"
+    },
+    {
+      "op": "lua",
+      "code": "QAP28Stack.slash('/fstack'); assert(not FrameStackTooltip:IsShown())"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.25
+    },
+    {
+      "op": "lua",
+      "code": "assert(not FrameStackTooltip:IsShown(), 'Hidden tooltip must not reopen during the periodic refresh')"
+    },
+    {
+      "op": "capture",
+      "name": "03-frame-stack-closed"
+    },
+    {
+      "op": "hover_frame",
+      "name": "QAP28StackZulu"
+    },
+    {
+      "op": "lua",
+      "code": "QAP28Stack.slash('/fstack true')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAP28Stack.ordered(true)",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "04-frame-stack-includes-hidden"
+    },
+    {
+      "op": "lua",
+      "code": "QAP28Stack.slash('/fstack'); assert(not FrameStackTooltip:IsVisible()); print('QA_P28_FRAMESTACK_OK')"
+    }
+  ]
+}

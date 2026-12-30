@@ -82,6 +82,8 @@ struct FWowTextureElement
 	bool bHidden = false;
 	// Tex coords
 	float Left = 0.f, Right = 1.f, Top = 0.f, Bottom = 1.f;
+	int32 XmlRegionOrder = INDEX_NONE;
+	bool bAnonymous = false;
 };
 
 /** A font string element within a layer */
@@ -105,6 +107,8 @@ struct FWowFontStringElement
 	FLinearColor Color = FLinearColor::White;
 	float FontHeight = 0.f;
 	FString FontFlags; // OUTLINE, THICKOUTLINE, MONOCHROME
+	int32 XmlRegionOrder = INDEX_NONE;
+	bool bAnonymous = false;
 };
 
 /** A layer containing textures and font strings */

@@ -1102,6 +1102,59 @@ existing GetGMTicket stub also returns without querying the realm.
 The stock /ginfo handler reached a missing GuildInfo in ChatFrame.lua
 line 1921. Both negative controls are excluded from the passing counts.
 
+### Regions and the frame stack
+
+[379](../Scripts/Verification/379-frame-regions.json) creates the original
+WorldMapDebugObjectTemplate on the open world map. Its OnLoad reads
+the first unnamed texture. GetRegions returns each direct region as a
+separate Lua result, retaining source order across texture and font
+string layers. Reparenting changes the old and new lists. Child frames
+and their regions stay separate. The editor also exercises inheritance,
+changing a global alias, and a long list on a Lua coroutine. Native
+composite backdrops do not expose nine individual texture objects.
+
+[380](../Scripts/Verification/380-frame-stack.json) sends /fstack through
+the stock command handler. Check the pointer position, rows grouped by
+strata and sorted by level and name, moving to the Character button,
+closing and reopening with /fstack true. The latter includes hidden
+frames. A very long list can extend below the screen. The overlay respects scroll clipping and labels anonymous
+frames with stable numbers instead of process addresses.
+
+### Guild information and channel invitations
+
+[381](../Scripts/Verification/381-guild-info.json) checks /ginfo with no
+guild, then /ginfo and /guildinfo in a temporary guild with two and one
+members respectively. Each command sends one empty 0087. Only a guild
+member receives 0088. The two system messages show the guild name,
+creation date, member count and distinct account count. The editor
+checks malformed names, dates, lengths and multiple replies per frame.
+
+[382](../Scripts/Verification/382-channel-invite.json) uses an ordinary
+second character in the same process to create a temporary channel and
+invite the player. The stock popup must show both names. Decline sends
+0410. Accept sends 0097 and the stock popup's OnHide then sends 0410.
+The realm logs the latter without reversing the join. The server
+suppresses the next invitation when the sender is ignored. The editor
+also checks the local filter and out-of-order name replies directly.
+
+### Closing the Skills tab
+
+[383](../Scripts/Verification/383-skills-close.json) clicks the bottom
+Close button and reopens the character panel. SkillFrame.xml calls
+CancelSkillUps on click and again on hide. Switching to the character
+tab triggers only the latter. Both calls signal SKILL_LINES_CHANGED
+even when there are no pending points. The editor checks the selected
+skill, rank, bonus, cap and unspent points. The live check in [381](../Scripts/Verification/381-guild-info.json)
+also compares every skill of a level 20 mage across reopen and excludes
+0202, 021F and 0220. This panel reads committed ranks. Legacy point spending and tier purchases remain unsupported.
+
+The Windows Development check passed all 609 editor tests without
+test warnings. Seven offline client launches completed 144 steps, and
+two realm sessions completed 80. The direct-call inventory over 2,796
+source fragments went from 186 to 183 globals without a function in
+the offline snapshot. The generic method probe went from 54 to 52.
+Those inventories include conditional and specialized receivers.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and

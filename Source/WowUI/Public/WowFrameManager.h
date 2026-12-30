@@ -186,6 +186,7 @@ public:
 	void SetFrameSize(int64 Handle, float W, float H);
 	bool ReparentFrame(int64 Handle,int64 ParentHandle);
 	bool ReparentRegion(const FString& Name,int64 ParentHandle);
+	TConstArrayView<FString> GetRegionNames(int64 OwnerHandle) const;
 	FString CreateFontStringRegion(int64 Parent,const FString& Name,const FString& Inherits);
 	FString CreateTextureRegion(int64 Parent,const FString& Name,const FString& Layer,const FString& Inherits);
 	void InvalidateTextLayout() { FrameRects.Reset(); bLayoutDirty=true; }
@@ -228,6 +229,7 @@ public:
 	/** Set frame strata and level */
 	void SetFrameStrata(int64 Handle, EWowFrameStrata Strata);
 	void SetFrameLevel(int64 Handle, int32 Level);
+    static const char* FrameStrataName(EWowFrameStrata Strata);
 
 	/** Get the parent handle of a frame (-1 if none) */
 	int64 GetParentHandle(int64 Handle) const;
@@ -435,6 +437,7 @@ private:
 		TWeakObjectPtr<UWidget> Widget;
 		int64 ParentHandle = -1;
         TArray<int64> Children;
+        TArray<FString> Regions;
 		bool bMouseEnabled = false;
 		bool bKeyboardEnabled = false;
 		bool bMouseWheelEnabled = false;
@@ -501,6 +504,7 @@ private:
 
 	/** Tooltip state storage */
 	TMap<int64, FTooltipState> TooltipStates;
+    TSet<int64> RefreshingFrameStacks;
 
 	FWowEventSystem* EventSystem = nullptr;
     TWeakObjectPtr<UWowConnectionManager> SpellSource;
@@ -584,7 +588,8 @@ public:
 	void TooltipAddLine(int64 TooltipHandle, const FString& Text, float R, float G, float B, bool bWrapText);
 	void TooltipAddDoubleLine(int64 TooltipHandle, const FString& LeftText, const FString& RightText,
 							  float LR, float LG, float LB, float RR, float RG, float RB);
-	void TooltipClearLines(int64 TooltipHandle);
+	void TooltipClearLines(int64 TooltipHandle, bool bResize = true);
+    void TooltipSetFrameStack(int64 TooltipHandle, bool bShowHidden);
 	int32 TooltipNumLines(int64 TooltipHandle) const;
 	void TooltipSetText(int64 TooltipHandle, const FString& Text);
 	void TooltipAppendText(int64 TooltipHandle, const FString& Text);
@@ -594,7 +599,7 @@ public:
     void SetSpellSource(UWowConnectionManager* Source);
     FString DescribeSpell(int32 SpellId,int32 Level,bool Aura=false,const FAuraInfo* Applied=nullptr) const;
 	void TooltipSetUnit(int64 TooltipHandle, const FString& UnitToken);
-	void TooltipUpdateDisplay(int64 TooltipHandle);
+	void TooltipUpdateDisplay(int64 TooltipHandle, bool bResize = true);
 	FTooltipState* GetTooltipState(int64 TooltipHandle);
 	const FTooltipState* GetTooltipState(int64 TooltipHandle) const;
     TArray<int64, TInlineAllocator<4>> GetVisibleDynamicItemTooltips() const;
@@ -610,6 +615,10 @@ private:
 	};
 	TMap<FString, FFrameRect> FrameRects;
 	TMap<FString, FString> RegionOwners;
+    TMap<FString, int64> RegionParentHandles;
+    int64 NextAnonymousRegion = 0;
+    FString AllocateAnonymousRegionName();
+    void TrackRegion(const FString& Name, int64 OwnerHandle);
 	TMap<TWeakObjectPtr<UCanvasPanel>, FString> CanvasNames;
 	struct FRegionLayout
 	{

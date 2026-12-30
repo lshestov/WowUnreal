@@ -1,0 +1,300 @@
+{
+  "description": "Use both stock guild information commands. Match dates and player/account totals before and after removing an owned member. Reopen Skills after Close and verify the character retains every visible skill.",
+  "qaClass": 8,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaGuild": true,
+  "qaPeer": true,
+  "peerLevel": 20,
+  "peerClass": 1,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "guild-both-0087",
+      "phase": "guild-both",
+      "opcode": "0087",
+      "direction": "tx",
+      "minBytes": 0,
+      "maxBytes": 0,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "guild-both-0088",
+      "phase": "guild-both",
+      "opcode": "0088",
+      "direction": "rx",
+      "minBytes": 27,
+      "maxBytes": 27,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "guild-single-0087",
+      "phase": "guild-single",
+      "opcode": "0087",
+      "direction": "tx",
+      "minBytes": 0,
+      "maxBytes": 0,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "guild-single-0088",
+      "phase": "guild-single",
+      "opcode": "0088",
+      "direction": "rx",
+      "minBytes": 27,
+      "maxBytes": 27,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "total-0087",
+      "opcode": "0087",
+      "direction": "tx",
+      "minCount": 3,
+      "maxCount": 3
+    },
+    {
+      "name": "total-0088",
+      "opcode": "0088",
+      "direction": "rx",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "owned-peer-invited",
+      "direction": "tx",
+      "opcode": "0082",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "guild-roster-delivered",
+      "direction": "rx",
+      "opcode": "008A",
+      "minCount": 1
+    },
+    {
+      "name": "owned-peer-removed",
+      "direction": "tx",
+      "opcode": "008E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-member-request",
+      "phase": "guild-none",
+      "opcode": "0087",
+      "direction": "tx",
+      "minBytes": 0,
+      "maxBytes": 0,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-member-no-reply",
+      "phase": "guild-none",
+      "opcode": "0088",
+      "direction": "rx",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-skill-operation-0202",
+      "phase": "skills-close",
+      "direction": "tx",
+      "opcode": "0202",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-skill-operation-021F",
+      "phase": "skills-close",
+      "direction": "tx",
+      "opcode": "021F",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-skill-operation-0220",
+      "phase": "skills-close",
+      "direction": "tx",
+      "opcode": "0220",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "function QAGuildInfoCmd(line)\n    local box=ChatEdit_ChooseBoxForSend(ChatFrame1)\n    box:SetText(line)\n    ChatEdit_SendText(box,0)\n    assert(box:GetText()=='')\nend\nassert(not IsInGuild()); print('QA_MOVE guild-none'); QAGuildInfoCmd('/ginfo')"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.65
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE guild-found')"
+    },
+    {
+      "op": "lua",
+      "code": "QAOwnGuild='${QA_GUILD_NAME}'\nassert(UnitName('player'):match('^Uiq') and QAUiPeerName and QAUiPeerName~=UnitName('player') and not IsInGuild())\nSendChatMessage('.guild create '..UnitName('player')..' \"${QA_GUILD_NAME}\"','SAY')\nAddFriend(QAUiPeerName,'Owned guild menu test')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsGuildLeader() and GetGuildInfo('player')==QAOwnGuild and GetNumFriends()==1 and GetFriendInfo(1)==QAUiPeerName and select(5,GetFriendInfo(1))",
+      "timeout": 24
+    },
+    {
+      "op": "lua",
+      "code": "local stamp=date('*t')\nfunction QAGuildInfoCount(n)\n    local header=string.format(GUILD_NAME_TEMPLATE,QAOwnGuild)\n    local details='Guild created '..stamp.month..'-'..stamp.day..'-'..stamp.year..', '..n..' players, '..n..' accounts'\n    local headers,lines,previous=0,0,false\n    for i=1,ChatFrame1:GetNumMessages() do\n        local text=ChatFrame1:GetMessageInfo(i)\n        if text:find(details,1,true) then assert(previous); lines=lines+1 end\n        previous=text:find(header,1,true)~=nil\n        if previous then headers=headers+1 end\n    end\n    return headers==3-n and lines==1\nend\nGuildInvite(QAUiPeerName)"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "guild_accept",
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumGuildMembers(true)==2 and UnitIsInMyGuild(QAUiPeerName)==1",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE guild-both'); QAGuildInfoCmd('/ginfo')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAGuildInfoCount(2)",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "01-ginfo"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE guild-member-removal'); GuildUninvite(QAUiPeerName)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumGuildMembers(true)==1 and not UnitIsInMyGuild(QAUiPeerName) and IsGuildLeader()",
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE guild-single'); QAGuildInfoCmd('/guildinfo')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAGuildInfoCount(1)",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "02-guildinfo"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAGuildInfoCount(1))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE skills-close'); assert(not CharacterFrame:IsVisible())"
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterMicroButton",
+      "label": "character"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame:IsVisible() and CharacterFrameTab4:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterFrameTab4",
+      "label": "skills"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SkillFrame:IsVisible() and SkillFrameCancelButton:IsVisible() and GetNumSkillLines()>1",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "function QASkillSnapshot()\n    local lines={tostring(GetAdjustedSkillPoints())}\n    for i=1,GetNumSkillLines() do\n        local name,header,_,rank,pending,bonus,cap=GetSkillLineInfo(i)\n        if not header then\n            assert(pending==0)\n            table.insert(lines,table.concat({name,rank,bonus,cap},':'))\n        end\n    end\n    assert(#lines>1)\n    return table.concat(lines,'|')\nend\nQABeforeSkills=QASkillSnapshot()"
+    },
+    {
+      "op": "capture",
+      "name": "03-live-skills"
+    },
+    {
+      "op": "click_frame",
+      "name": "SkillFrameCancelButton",
+      "label": "close"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SkillFrame:IsShown() and not CharacterFrame:IsShown()",
+      "timeout": 4
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterMicroButton",
+      "label": "reopen"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "CharacterFrame:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "name": "CharacterFrameTab4",
+      "label": "skills-again"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SkillFrame:IsVisible() and SkillFrameCancelButton:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(QABeforeSkills==QASkillSnapshot())"
+    },
+    {
+      "op": "capture",
+      "name": "04-live-reopened"
+    },
+    {
+      "op": "click_frame",
+      "name": "SkillFrameCancelButton",
+      "label": "close-again"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not CharacterFrame:IsShown()",
+      "timeout": 4
+    }
+  ]
+}

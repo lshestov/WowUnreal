@@ -1473,6 +1473,7 @@ struct FWowChannel
 struct FWowChannelJoin { int32 Number=0,Window=1; uint32 Id=0; double Deadline=0; };
 struct FWowChannelNotice
 {
+    static constexpr uint8 Invite = 0x18;
     FString Channel,Player;
     uint64 Actor=0,Target=0;
     uint32 Id=0;

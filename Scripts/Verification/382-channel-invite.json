@@ -1,0 +1,365 @@
+{
+  "description": "With two ordinary owned characters, use the stock channel invitation dialog to decline and accept; verify timed non-delivery while the peer is ignored.",
+  "qaClass": 1,
+  "qaLevel": 30,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 30,
+  "qaChannelInvite": true,
+  "qaSpawnEntry": 823,
+  "qaSpawnOffset": 8,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "no-auto-join-before-decline",
+      "phase": "decline-offer",
+      "direction": "tx",
+      "opcode": "0097",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-premature-close-before-decline",
+      "phase": "decline-offer",
+      "direction": "tx",
+      "opcode": "0410",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "decline-sends-onhide-only",
+      "phase": "decline-click",
+      "direction": "tx",
+      "opcode": "0410",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "decline-does-not-join",
+      "phase": "decline-click",
+      "direction": "tx",
+      "opcode": "0097",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-auto-join-before-accept",
+      "phase": "accept-offer",
+      "direction": "tx",
+      "opcode": "0097",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-premature-close-before-accept",
+      "phase": "accept-offer",
+      "direction": "tx",
+      "opcode": "0410",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "accept-sends-one-join",
+      "phase": "accept-click",
+      "direction": "tx",
+      "opcode": "0097",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "accept-still-sends-onhide",
+      "phase": "accept-click",
+      "direction": "tx",
+      "opcode": "0410",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "ordinary-leave-sent-once",
+      "phase": "primary-leave",
+      "direction": "tx",
+      "opcode": "0098",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "ignored-invite-no-join",
+      "phase": "ignored-offer",
+      "direction": "tx",
+      "opcode": "0097",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "ignored-invite-no-decline",
+      "phase": "ignored-offer",
+      "direction": "tx",
+      "opcode": "0410",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "decline-offer-sent",
+      "phase": "decline-offer",
+      "direction": "tx",
+      "opcode": "00A3",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "accept-offer-sent",
+      "phase": "accept-offer",
+      "direction": "tx",
+      "opcode": "00A3",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "ignored-offer-sent",
+      "phase": "ignored-offer",
+      "direction": "tx",
+      "opcode": "00A3",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "decline-offer-channel-notices",
+      "phase": "decline-offer",
+      "direction": "rx",
+      "opcode": "0099",
+      "minCount": 1
+    },
+    {
+      "name": "accept-offer-channel-notices",
+      "phase": "accept-offer",
+      "direction": "rx",
+      "opcode": "0099",
+      "minCount": 1
+    },
+    {
+      "name": "accept-click-channel-notices",
+      "phase": "accept-click",
+      "direction": "rx",
+      "opcode": "0099",
+      "minCount": 1
+    },
+    {
+      "name": "ignored-offer-channel-notices",
+      "phase": "ignored-offer",
+      "direction": "rx",
+      "opcode": "0099",
+      "minCount": 1
+    },
+    {
+      "name": "add-ignore-packet",
+      "phase": "add-ignore",
+      "direction": "tx",
+      "opcode": "006C",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "remove-ignore-packet",
+      "phase": "remove-ignore",
+      "direction": "tx",
+      "opcode": "006D",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and DEFAULT_CHAT_FRAME==ChatFrame1 and StaticPopup1 and GetChannelName('General')>0",
+      "timeout": 15
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 55
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "peer": 0,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and QAUiPeerName:match('^Uiq') and QAUiPeerGuid>0)\nassert(QAUiPeerName~=UnitName('player'))\nlocal q={channel='QaInvite'..QAUiPeerName, peer=QAUiPeerName, requests=0, notices=0}\nQAChannelInvite=q\nfunction q.send(line)\n  local box=ChatEdit_ChooseBoxForSend(ChatFrame1)\n  box:SetText(line); ChatEdit_SendText(box,0); assert(box:GetText()=='')\nend\nfunction q.ignored()\n  for i=1,GetNumIgnores() do if GetIgnoreName(i)==q.peer then return true end end\n  return false\nend\nfunction q.listedInChat()\n  for _, name in pairs(DEFAULT_CHAT_FRAME.channelList or {}) do\n    if name==q.channel then return true end\n  end\n  return false\nend\nfunction q.popup(count)\n  local name=StaticPopup_Visible('CHAT_CHANNEL_INVITE')\n  if name~='StaticPopup1' or q.requests~=count or q.notices~=count or GetChannelName(q.channel)~=0 then return false end\n  local frame=_G[name]\n  local text=_G[name..'Text']:GetText()\n  return frame:IsVisible() and frame.data==q.channel and text and text:find(q.channel,1,true) and text:find(q.peer,1,true)\n    and _G[name..'Button1']:IsVisible() and _G[name..'Button1']:GetText()==ACCEPT\n    and _G[name..'Button2']:IsVisible() and _G[name..'Button2']:GetText()==DECLINE\nend\nlocal observer=CreateFrame('Frame')\nobserver:RegisterEvent('CHANNEL_INVITE_REQUEST')\nobserver:RegisterEvent('CHAT_MSG_CHANNEL_NOTICE_USER')\nobserver:SetScript('OnEvent',function(_,event,first,second,_,_,_,_,_,_,channel)\n  if event=='CHANNEL_INVITE_REQUEST' and first==q.channel and second==q.peer then\n    q.requests=q.requests+1\n  elseif event=='CHAT_MSG_CHANNEL_NOTICE_USER' and first=='INVITE' and second==q.peer and channel==q.channel then\n    q.notices=q.notices+1\n  end\nend)\nassert(not StaticPopup_Visible('CHAT_CHANNEL_INVITE') and not StaticPopup1:IsShown() and GetChannelName(q.channel)==0 and not q.ignored())"
+    },
+    {
+      "op": "peer_channel_invite",
+      "peer": 0,
+      "timeout": 15,
+      "action": "create"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE decline-offer')"
+    },
+    {
+      "op": "peer_channel_invite",
+      "peer": 0,
+      "timeout": 15,
+      "action": "invite"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAChannelInvite.popup(1)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_CHANNEL_INVITE_PROOF decline-visible')"
+    },
+    {
+      "op": "capture",
+      "name": "01-owned-peer-channel-invite",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAChannelInvite.popup(1)); print('QA_MOVE decline-click')"
+    },
+    {
+      "op": "click_frame",
+      "name": "StaticPopup1Button2",
+      "button": "LeftButton",
+      "nativeMouse": true,
+      "label": "decline-channel-invite",
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_Visible('CHAT_CHANNEL_INVITE') and GetChannelName(QAChannelInvite.channel)==0",
+      "timeout": 12
+    },
+    {
+      "op": "wait",
+      "seconds": 0.55,
+      "timeout": 3
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAChannelInvite; assert(q.requests==1 and q.notices==1 and not q.listedInChat()); print('QA_CHANNEL_INVITE_PROOF declined'); print('QA_MOVE accept-offer')"
+    },
+    {
+      "op": "peer_channel_invite",
+      "peer": 0,
+      "timeout": 15,
+      "action": "invite"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAChannelInvite.popup(2)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_CHANNEL_INVITE_PROOF accept-visible')"
+    },
+    {
+      "op": "capture",
+      "name": "02-repeat-invite-preview",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAChannelInvite.popup(2)); print('QA_MOVE accept-click')"
+    },
+    {
+      "op": "click_frame",
+      "name": "StaticPopup1Button1",
+      "button": "LeftButton",
+      "nativeMouse": true,
+      "label": "accept-channel-invite",
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not StaticPopup_Visible('CHAT_CHANNEL_INVITE') and GetChannelName(QAChannelInvite.channel)>0 and QAChannelInvite.listedInChat()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAChannelInvite; assert(q.requests==2 and q.notices==2); print('QA_CHANNEL_INVITE_PROOF joined')"
+    },
+    {
+      "op": "capture",
+      "name": "03-joined-channel-after-accept",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE primary-leave'); QAChannelInvite.send('/leave '..QAChannelInvite.channel)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetChannelName(QAChannelInvite.channel)==0",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE add-ignore'); QAChannelInvite.send('/ignore '..QAChannelInvite.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAChannelInvite.ignored()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE ignored-offer')"
+    },
+    {
+      "op": "peer_channel_invite",
+      "peer": 0,
+      "timeout": 15,
+      "action": "invite"
+    },
+    {
+      "op": "wait",
+      "seconds": 2.5,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAChannelInvite; assert(q.ignored() and q.requests==2 and q.notices==2 and not StaticPopup_Visible('CHAT_CHANNEL_INVITE') and GetChannelName(q.channel)==0); print('QA_CHANNEL_INVITE_PROOF ignored'); print('QA_MOVE remove-ignore'); q.send('/unignore '..q.peer)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAChannelInvite.ignored()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE peer-leave')"
+    },
+    {
+      "op": "peer_channel_invite",
+      "peer": 0,
+      "timeout": 15,
+      "action": "leave"
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 65
+    },
+    {
+      "op": "lua",
+      "code": "assert(not StaticPopup_Visible('CHAT_CHANNEL_INVITE') and GetChannelName(QAChannelInvite.channel)==0); print('QA_CHANNEL_INVITE_PROOF closed')"
+    }
+  ]
+}

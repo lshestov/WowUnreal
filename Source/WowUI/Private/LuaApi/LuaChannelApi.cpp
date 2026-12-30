@@ -302,6 +302,14 @@ void WowLuaApi::RegisterChannelApi(lua_State* L)
     Register(L,"GetActiveVoiceChannel",[](lua_State* S)->int {lua_pushnil(S); return 1;}); Register(L,"SetActiveVoiceChannel",[](lua_State* S)->int {return 0;});
     Register(L,"IsVoiceChatAllowed",[](lua_State* S)->int {lua_pushnil(S); return 1;});
     Register(L,"ChannelInvite",[](lua_State* S)->int{return Moderation(S,0x00A3);}); Register(L,"ChannelKick",[](lua_State* S)->int{return Moderation(S,0x00A4);});
+    Register(L,"DeclineInvite",[](lua_State* State) -> int
+    {
+        size_t Length = 0;
+        const char* Channel = luaL_checklstring(State, 1, &Length);
+        if (auto* ConnectionManager = Connection(State); ConnectionManager && size_t(FCStringAnsi::Strlen(Channel)) == Length)
+            ConnectionManager->PacketHandler.DeclineChannelInvite(UTF8_TO_TCHAR(Channel));
+        return 0;
+    });
     Register(L,"ChannelBan",[](lua_State* S)->int{return Moderation(S,0x00A5);}); Register(L,"ChannelUnban",[](lua_State* S)->int{return Moderation(S,0x00A6);});
     Register(L,"ChannelMute",[](lua_State* S)->int{return Moderation(S,0x00A1);}); Register(L,"ChannelUnmute",[](lua_State* S)->int{return Moderation(S,0x00A2);});
     Register(L,"ChannelModerator",[](lua_State* S)->int{return Moderation(S,0x009F);}); Register(L,"ChannelUnmoderator",[](lua_State* S)->int{return Moderation(S,0x00A0);});
@@ -337,8 +345,25 @@ void WowLuaApi::UpdateChannels(lua_State* L)
     for(const auto& Notice:Notices)
     {
         const auto Person=[&](uint64 Guid){const FString Local=N->GetCharacterName(); return Guid==H.EntityManager.LocalPlayerGuid && !Local.IsEmpty()?Local:H.PlayerNameCache.FindRef(Guid);};
-        bool Wait=false; for(uint64 Guid:{Notice.Actor,Notice.Target}) if(Guid && Person(Guid).IsEmpty() && Now-Notice.ReceivedAt<5) {Wait=true; if(!V.RequestedNames.Contains(Guid)) {V.RequestedNames.Add(Guid); N->SendNameQuery(int64(Guid));}}
-        if(Wait) {H.ChannelNotices.Add(Notice); continue;}
+        if (Notice.Type == FWowChannelNotice::Invite)
+        {
+            // Social state may change while the sender's name is outstanding.
+            if (H.IsChannelInviteIgnored(Notice.Actor)) continue;
+            const FString Inviter = Person(Notice.Actor);
+            if (Inviter.IsEmpty())
+            {
+                if (!H.MissingContactNames.Contains(Notice.Actor) && Now - Notice.ReceivedAt < 5)
+                    H.ChannelNotices.Add(Notice);
+                continue;
+            }
+            C->EventSystem->FireEvent(TEXT("CHANNEL_INVITE_REQUEST"), {Notice.Channel, Inviter});
+            if (H.IsChannelInviteIgnored(Notice.Actor)) continue;
+        }
+        else
+        {
+            bool Wait=false; for(uint64 Guid:{Notice.Actor,Notice.Target}) if(Guid && Person(Guid).IsEmpty() && Now-Notice.ReceivedAt<5) {Wait=true; if(!V.RequestedNames.Contains(Guid)) {V.RequestedNames.Add(Guid); N->SendNameQuery(int64(Guid));}}
+            if(Wait) {H.ChannelNotices.Add(Notice); continue;}
+        }
         const FString Actor=Person(Notice.Actor),Target=Person(Notice.Target);
         const FString Name=Notice.Player.IsEmpty()?(Notice.Target?Target:Actor):Notice.Player; const FString Display=Notice.Number?FString::Printf(TEXT("%d. %s"),Notice.Number,*Notice.Channel):Notice.Channel;
         const bool User=Notice.Type>=7 && Notice.Type!=10 && Notice.Type!=17 && Notice.Type!=19 && Notice.Type!=26 && Notice.Type!=31 && Notice.Type!=32 && Notice.Type!=33;

@@ -342,7 +342,12 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Lua result lists and player logs](Docs/InterfaceStatus.md#lua-result-lists-and-player-logs). Restore unpack and select ranges, empty chat link fields, iteration results and both log commands. Verify the files after ReloadUI.
 - [x] [Creatures made of particles](Docs/InterfaceStatus.md#creatures-made-of-particles). Render the Nagrand gas cloud and two related displays. Verify the hidden trigger and display transitions.
 - [x] [Ignored trades and guild roster updates](Docs/InterfaceStatus.md#ignored-trades-and-guild-roster-updates). Check ignore and unblock in both directions, the initiator's message after retargeting and visible guild membership after removal.
-- [ ] Implement GetRegions and the /fstack tooltip. See [the receiver audit](Docs/FrameXmlMethods-12340.md) for conditional movie, input language and secure header methods.
+- [x] [Regions and the frame stack](Docs/InterfaceStatus.md#regions-and-the-frame-stack). Verify the original map debug template and /fstack across hidden frames, levels and strata. See [the receiver audit](Docs/FrameXmlMethods-12340.md) for movie, input language and secure header methods.
+- [x] [Guild information and channel invitations](Docs/InterfaceStatus.md#guild-information-and-channel-invitations). Check both guild commands, join, decline, ignore and the server's acknowledgement behavior.
+- [x] [Closing the Skills tab](Docs/InterfaceStatus.md#closing-the-skills-tab). Verify Close, reopening and switching tabs with unchanged skill ranks and points.
+- [ ] Check the battleground spirit healer window, resurrection queue timer and cancellation against the realm.
+- [ ] Populate the calendar with holidays and verify the stock detail card and start and end dates.
+- [ ] Check the seat menu and passenger ejection on a player-owned vehicle. Include a passenger seat where the action is unavailable.
 - [x] [Barber shop and player appearance](Docs/InterfaceStatus.md#barber-shop-and-player-appearance). Check the chair, selection, reset, cancellation, insufficient funds, free and paid purchases and the new appearance after login.
 - [ ] Restore the Help window and ticket lifecycle. Opening Help reaches missing GetGMStatus and KBSetup_BeginLoading. Check the stuck-character action separately from ticket creation and service availability.
 - [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.

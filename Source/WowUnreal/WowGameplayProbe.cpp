@@ -651,6 +651,44 @@ struct FWowGameplayProbe
     uint64 StagedVaultWithdrawalGuid = 0;
     bool bSentVaultRejection = false;
 
+    bool RunChannelInvitePeerStep(const FJsonObject& Step, UWowConnectionManager& Primary)
+    {
+        bool bOwnedRoute = false;
+        if (!Spec->TryGetBoolField(TEXT("qaChannelInvite"), bOwnedRoute) || !bOwnedRoute || !Peer || !Peer->Ready())
+            return false;
+
+        auto& Sender = *Peer->Get();
+        const FString Inviter = Sender.GetCharacterName();
+        const FString Invitee = Primary.GetCharacterName();
+        const uint64 InviteeGuid = Primary.PacketHandler.EntityManager.LocalPlayerGuid;
+        if (!WowQaPlayerFixtures::IsQaCharacterName(Inviter) || !WowQaPlayerFixtures::IsQaCharacterName(Invitee) ||
+            !InviteeGuid || InviteeGuid == Peer->Guid() || Primary.GetState() != EWowSessionState::WorldInGame)
+            return false;
+
+        // The freshly generated peer name scopes the custom channel to this fixture.
+        const FString ChannelName = TEXT("QaInvite") + Inviter;
+        const FString Action = Step.GetStringField(TEXT("action"));
+        const auto* Channel = Sender.PacketHandler.FindChannel(ChannelName);
+        if (Action == TEXT("create"))
+        {
+            if (Channel) return !Channel->Leaving;
+            Sender.JoinChannel(ChannelName);
+            return false;
+        }
+        if (Action == TEXT("leave"))
+        {
+            if (!Channel) return true;
+            Sender.LeaveChannel(ChannelName);
+            return false;
+        }
+        if (Action != TEXT("invite") || !Channel || Channel->Leaving || !Sender.PacketHandler.EntityManager.Find(InviteeGuid))
+            return false;
+        if (!Sender.ChannelCommand(0x00A3, ChannelName, Invitee)) return false;
+
+        UE_LOG(LogTemp, Log, TEXT("QA_CHANNEL_INVITE_SENT %s %llu %s %s"), *ChannelName, Peer->Guid(), *Inviter, *Invitee);
+        return true;
+    }
+
     bool RunVaultInterruptionStep(UWowConnectionManager& Connection, const FJsonObject& Step)
     {
         bool bFixture = false;
@@ -3115,6 +3153,10 @@ struct FWowGameplayProbe
             {
                 Done = HandleFounderStep(Op, *Step, C, *Connection);
                 if (!Failure.IsEmpty()) { Finish(C, false); return; }
+            }
+            else if (Op == TEXT("peer_channel_invite"))
+            {
+                Done = FounderGuids.IsEmpty() && PeerIndex == 0 && RunChannelInvitePeerStep(*Step, *Connection);
             }
             else if (!FounderGuids.IsEmpty() && Op != TEXT("peer_wait_for_primary") &&
                 Op != TEXT("peer_target") && Op != TEXT("peer_command"))

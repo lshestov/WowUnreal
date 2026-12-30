@@ -627,6 +627,7 @@ static TArray<FWowLayer> ParseLayers(const FXmlNode* LayersNode)
 	TArray<FWowLayer> Result;
 	if (!LayersNode) return Result;
 
+	int32 RegionOrder = 0;
 	for (const FXmlNode* LayerNode = LayersNode->GetFirstChildNode(); LayerNode; LayerNode = LayerNode->GetNextNode())
 	{
 		if (!LayerNode->GetTag().Equals(TEXT("Layer"), ESearchCase::IgnoreCase))
@@ -646,11 +647,11 @@ static TArray<FWowLayer> ParseLayers(const FXmlNode* LayersNode)
 			FString Tag = Elem->GetTag();
 			if (Tag.Equals(TEXT("Texture"), ESearchCase::IgnoreCase))
 			{
-				Layer.Textures.Add(ParseTextureNode(Elem));
+				Layer.Textures.Add_GetRef(ParseTextureNode(Elem)).XmlRegionOrder = RegionOrder++;
 			}
 			else if (Tag.Equals(TEXT("FontString"), ESearchCase::IgnoreCase))
 			{
-				Layer.FontStrings.Add(ParseFontStringNode(Elem));
+				Layer.FontStrings.Add_GetRef(ParseFontStringNode(Elem)).XmlRegionOrder = RegionOrder++;
 			}
 		}
 
@@ -853,6 +854,7 @@ static TArray<FWowAnchor> ParseAnchors_Pugi(const pugi::xml_node& Anchors)
 static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 {
 	FWowFrameDef Def;
+	int32 RegionOrder = 0;
 	Def.Type = FWowFrameXmlParser::ParseFrameType(UTF8_TO_TCHAR(Node.name()));
 	Def.Name = UTF8_TO_TCHAR(Node.attribute("name").as_string());
 	Def.ButtonText = UTF8_TO_TCHAR(Node.attribute("text").as_string());
@@ -985,7 +987,8 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 
 						if(const auto Anim=Tex.child("Animations")) for(auto C:Anim.children()) if(C.type()==pugi::node_element) T.Animations.Add(ParseAnimationNode(C));
 						T.bXmlDefaults=true;
-						L.Textures.Add(T);
+						T.XmlRegionOrder = RegionOrder++;
+						L.Textures.Add(MoveTemp(T));
 					}
 					else if (TexTag == TEXT("FontString"))
 					{
@@ -1033,7 +1036,8 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 								Color.attribute("a").as_float(1.0f));
 							FS.bHasColor = true;
 						}
-						L.FontStrings.Add(FS);
+						FS.XmlRegionOrder = RegionOrder++;
+						L.FontStrings.Add(MoveTemp(FS));
 					}
 				}
 				Def.Layers.Add(L);
@@ -1201,6 +1205,8 @@ static FWowFrameDef ParseFrameNode_Pugi(const pugi::xml_node& Node)
 			for(auto& ParsedLayer:Parsed.Layers)
 			{
 				for(auto& Text:ParsedLayer.FontStrings) { if(Text.Name.IsEmpty()) Text.Name=TEXT("$parentText"); if(Text.Text.IsEmpty()) Text.Text=Def.ButtonText; }
+				for (FWowFontStringElement& FontString : ParsedLayer.FontStrings)
+                    FontString.XmlRegionOrder = RegionOrder++;
 				Def.Layers.Add(MoveTemp(ParsedLayer));
 			}
 		}

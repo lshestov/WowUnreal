@@ -1,0 +1,53 @@
+{
+  "description": "Open the stock World Map and verify direct regions on its 12340 debug marker template",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and WorldMapFrame and WorldMapButton",
+      "timeout": 30
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "M",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "WorldMapButton:IsVisible() and WorldMapFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetNumMapDebugObjects()==0, 'This fixture has no native debug objects on its active map')\nlocal frame=CreateFrame('Frame','QAP28MapMarker',WorldMapButton,'WorldMapDebugObjectTemplate')\nassert(type(frame:GetScript('OnLoad'))=='function', 'Stock template OnLoad was not loaded')\nlocal region=frame:GetRegions()\nassert(region and region==frame.texture and region:IsObjectType('Texture') and region:GetParent()==frame, 'The template OnLoad must retain its first direct XML Texture')\nassert(region:GetName()==nil, 'A stock anonymous region must not expose an internal name')\nassert(frame:GetNumRegions()==1 and select('#',frame:GetRegions())==1, 'Expected one direct XML region before additions')\nframe:SetWidth(56)\nframe:SetHeight(56)\nframe:SetPoint('CENTER',WorldMapButton,'CENTER',0,0)\nframe:SetFrameLevel(WorldMapButton:GetFrameLevel()+12)\nregion:SetVertexColor(1,0.82,0.2,0.9)\nframe:Show()\nassert(frame:IsVisible() and region:IsVisible())\nprint('QA_P28_REGIONS_XML')"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "01-stock-map-marker"
+    },
+    {
+      "op": "lua",
+      "code": "local frame=QAP28MapMarker\nlocal child=CreateFrame('Frame','QAP28MapMarkerChild',frame)\nassert(child:GetNumRegions()==0 and select('#',child:GetRegions())==0, 'An empty Frame must return no values')\nlocal childTexture=child:CreateTexture(nil,'ARTWORK')\nlocal overlay=frame:CreateFontString('QAP28RegionCaption','OVERLAY','GameFontNormal')\noverlay:SetPoint('TOP',frame,'BOTTOM',0,-5)\noverlay:SetText('Direct regions in creation order')\nlocal background=frame:CreateTexture(nil,'BACKGROUND')\nbackground:SetAllPoints(frame)\nbackground:SetTexture(0.06,0.09,0.17,0.75)\nlocal hidden=frame:CreateTexture('QAP28HiddenRegion','HIGHLIGHT')\nhidden:Hide()\nlocal first, second, third, fourth = frame:GetRegions()\nassert(frame:GetNumRegions()==4 and select('#',frame:GetRegions())==4 and first==frame.texture and second==overlay and third==background and fourth==hidden, 'Expected separate region values in creation order across draw layers')\nassert(select('#',child:GetRegions())==1 and child:GetRegions()==childTexture and frame:GetChildren()==child, 'Child frame and its regions are owned separately')\nassert(second:GetParent()==frame and third:GetParent()==frame and fourth:GetParent()==frame and not fourth:IsShown())\nlocal again={frame:GetRegions()}\nassert(again[1]==first and again[2]==second and again[3]==third and again[4]==fourth, 'Repeat call must retain region identities and order')\nbackground:SetDrawLayer('OVERLAY',1)\nbackground:SetParent(frame)\nlocal same={frame:GetRegions()}\nassert(same[3]==background and same[4]==hidden, 'Layer and same-parent changes leave region order intact')\nbackground:SetParent(child)\nlocal old={frame:GetRegions()}\nlocal moved={child:GetRegions()}\nassert(frame:GetNumRegions()==3 and old[3]==hidden and child:GetNumRegions()==2 and moved[1]==childTexture and moved[2]==background and background:GetParent()==child, 'Reparenting must move the same region to the end of the new owner list')\nbackground:SetParent(frame)\nbackground:SetDrawLayer('BACKGROUND')\nlocal restored={frame:GetRegions()}\nassert(frame:GetNumRegions()==4 and restored[1]==first and restored[2]==overlay and restored[3]==hidden and restored[4]==background, 'Returning to the original owner appends the region')\nprint('QA_P28_REGIONS_ORDER')"
+    },
+    {
+      "op": "capture",
+      "name": "02-marker-and-regions-caption"
+    },
+    {
+      "op": "lua",
+      "code": "local frame=CreateFrame('Frame',nil,UIParent)\nframe:Hide()\nlocal all={}\nfor i=1,40 do\n    all[i]=frame:CreateTexture(nil,i%2==0 and 'BACKGROUND' or 'OVERLAY')\nend\nlocal received={frame:GetRegions()}\nassert(frame:GetNumRegions()==40 and select('#',frame:GetRegions())==40, 'Enumeration must return a region count exceeding Lua minimum stack space')\nfor i=1,40 do assert(received[i]==all[i], 'Region identity or order changed at index '..i) end\nQAP28MapMarker:Hide()\nassert(not QAP28MapMarker.texture:IsVisible())\nprint('QA_P28_REGIONS_OK')"
+    }
+  ]
+}

@@ -1,17 +1,19 @@
 # FrameXML method inventory for build 12340
 
-The HUD scan found the same 54 missing names on the six generic test
-objects. The tables identify the receivers used in the stock interface.
+The initial HUD scan found the same 54 missing names on six generic test
+objects. GetRegions and SetFrameStack have since been verified on their
+[stock receivers](InterfaceStatus.md#regions-and-the-frame-stack).
+The tables identify the receivers used in the stock interface.
 Source references in the call column are relative to Interface. Evidence
 uses the original 12340 client, its Lua modules and the Unreal client.
 
-## Missing native methods
+## Native methods from the original audit
 
 | Method | Classification | Receiver | Stock call | Evidence |
 | --- | --- | --- | --- | --- |
 | `AllowAttributeChanges` | Dormant | new child of SecureGroupHeaderTemplate | FrameXML/SecureTemplates.lua:692 | 12340 CSimpleFrame_Scripts.cpp:625. The method is restricted to untainted execution. No concrete stock secure group header instance in this export. |
 | `EnableSubtitles` | Conditional | MovieFrame | FrameXML/MovieFrame.lua:30 | 12340 CSimpleMovieFrame_Scripts.cpp:52. The stock MovieFrame invokes it on show. No MovieFrame renderer/type in current WowUI. |
-| `GetRegions` | Dormant | WorldMapDebugObjectTemplate Frame | FrameXML/WorldMapFrameTemplates.xml:144 | 12340 CSimpleFrame_Scripts.cpp:249 returns ordered direct regions as multiple results. GetNumMapDebugObjects returns 0 in both WorldMap_Scripts.cpp:345 and LuaWorldMapApi.cpp:171. |
+| `GetRegions` | Implemented | WorldMapDebugObjectTemplate Frame | FrameXML/WorldMapFrameTemplates.xml:144 | 12340 CSimpleFrame_Scripts.cpp:249 returns ordered direct regions as multiple results. GetNumMapDebugObjects returns 0 in both WorldMap_Scripts.cpp:345 and LuaWorldMapApi.cpp:171. |
 | `SetFrameStack` | Reachable | FrameStackTooltip GameTooltip | AddOns/Blizzard_DebugTools/Blizzard_DebugTools.lua:535 | 12340 Tooltip_Scripts.cpp:2499, Tooltip.cpp:7655. Stock /fstack opens the tooltip and updates it every .1 s. No tooltip binding in current WowUI. |
 | `StartMovie` | Conditional | MovieFrame specialized widget | FrameXML/MovieFrame.lua:20 | 12340 CSimpleMovieFrame_Scripts.cpp:23. The stock MovieFrame calls it after PLAY_MOVIE. No MovieFrame renderer/type in current WowUI. |
 | `StopMovie` | Conditional | MovieFrame specialized widget | FrameXML/MovieFrame.lua:35,62 | 12340 CSimpleMovieFrame_Scripts.cpp:43. Stock OnHide and keyboard skip call it. No MovieFrame renderer/type in current WowUI. |

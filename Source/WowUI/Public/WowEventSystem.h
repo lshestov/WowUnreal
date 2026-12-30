@@ -81,9 +81,13 @@ public:
 	/** Push the canonical Lua object, including unnamed frames, onto a stack in this Lua VM. */
 	bool PushFrameObject(int64 Handle, lua_State* TargetState = nullptr);
 
-	/** Create a Lua global table for a named texture/fontstring region */
+	/** Create the canonical Lua texture/fontstring object and export its name when available. */
 	void CreateTextureRegionGlobal(const FString& RegionName, int64 ParentHandle = -1, const FString& ObjectType = TEXT("Texture"),
-        const FString& InitialText = FString(), bool bStatusBarFill = false);
+        const FString& InitialText = FString(), bool bStatusBarFill = false, bool bAnonymous = false,
+        bool bKeepAnonymousAlias = false);
+    bool PushRegionObject(const FString& RegionName, lua_State* Target);
+    void SetRegionObjectParent(const FString& RegionName, int64 ParentHandle);
+    void ReleaseRegionObject(const FString& RegionName);
     void RegisterStatusBarTextureObject(const FString& RegionName, lua_State* Source, int32 ObjectIndex);
     bool PushStatusBarTextureObject(const FString& RegionName, lua_State* Target);
     void ReleaseStatusBarTextureObject(const FString& RegionName, bool bClearGlobalAlias);
@@ -157,6 +161,7 @@ private:
 	/** Lua frame object references: Handle -> LuaRef */
 	TMap<int64, int32> FrameObjectRefs;
     TMap<FString, int32> StatusBarTextureRefs;
+    TMap<FString, int32> RegionObjectRefs;
 
 	/** Frames that have an OnUpdate script handler */
 	TSet<int64> OnUpdateFrames;

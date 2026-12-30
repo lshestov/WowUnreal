@@ -80,7 +80,12 @@ void FWowFrameManager::ClearStatusBarTexture(int64 Handle)
 {
     auto& State = StatusBarTextures.FindOrAdd(Handle);
     FString Name = MoveTemp(State.Region);
-    if (EventSystem) EventSystem->ReleaseStatusBarTextureObject(Name, true);
+    if (EventSystem)
+    {
+        EventSystem->ReleaseStatusBarTextureObject(Name, true);
+        EventSystem->ReleaseRegionObject(Name);
+    }
+    TrackRegion(Name, -1);
     if (auto* Image = GetNamedTexture(Name))
     {
         Image->RemoveFromParent();

@@ -775,6 +775,8 @@ public:
     uint32 ChannelRevision=1;
     FWowChannel* FindChannel(const FString& Name);
     const FWowChannel* FindChannel(const FString& Name) const;
+    bool IsChannelInviteIgnored(uint64 Inviter) const;
+    void DeclineChannelInvite(const FString& Channel);
     void ResetChannels();
 
     /** Guild roster */
@@ -784,6 +786,15 @@ public:
     FString GuildName;
     FString GuildMotd;
     FString GuildInfoText;
+    struct FGuildInfoReply
+    {
+        FString Name;
+        FDateTime Created;
+        int32 Members = 0;
+        int32 Accounts = 0;
+    };
+    TArray<FGuildInfoReply> GuildInfoReplies;
+    void RequestGuildInfo();
     TArray<FWowGuildRankAccess> GuildRankAccess;
     bool GuildCanRepair=false,GuildRepairRequested=false;
     uint32 GuildRepairId=0;
@@ -1564,6 +1575,7 @@ private:
     // ── Social / Guild / Friends handlers ──────────────────────────────────
     void HandleFriendList(FPacketReader& R);
     void HandleFriendStatus(FPacketReader& R);
+    void HandleGuildInfo(FPacketReader& R);
     void HandleGuildRoster(FPacketReader& R);
     void HandleGuildQuery(FPacketReader& R);
     void HandleGuildInvite(FPacketReader& R);
